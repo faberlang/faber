@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_equality_test.rs::decimal_integer_equality_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio aequalis(d64 a, numerus n) → bivalens {
+    redde a ≅ n
+}

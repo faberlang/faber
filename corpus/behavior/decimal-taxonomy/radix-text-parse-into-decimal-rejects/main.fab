@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_taxonomy_test.rs::radix_text_parse_into_decimal_rejects"
+locale = "la"
+diagnostics = ["E1366"]
+
++++ faber
+functio p(textus s) → d64 { redde s ↦ d64 via hex }

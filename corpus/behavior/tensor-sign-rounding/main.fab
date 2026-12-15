@@ -1,0 +1,155 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let tensor<f32, [6]> tf ↤ [-3.5, -2.5, -0.0, 0.0, 2.5, 3.5]
+    # .sign() preserves float cells
+    console.out ⇇ "§\n"(tf.sign())
+
+    # Unconstrained shaped rounding defaults to same-shape signed (ℝ → ℤ)
+    let _ yt ← ⌊tf⌋
+    console.out ⇇ "§\n"(yt)
+    console.out ⇇ "§\n"(tf.floor())
+    console.out ⇇ "§\n"(⌊tf⌋)
+    console.out ⇇ "§\n"(tf.ceiling())
+    console.out ⇇ "§\n"(⌈tf⌉)
+    console.out ⇇ "§\n"(tf.round())
+    console.out ⇇ "§\n"(⌊tf⌉)
+    console.out ⇇ "§\n"(tf.truncate())
+
+    # Explicit integer destinations and store policies materialize directly
+    let ti32[6] ids ← ⌊tf⌋
+    console.out ⇇ "§\n"(ids)
+    console.out ⇇ "§\n"(ids + ⌊tf⌋)
+    let tensor<f32, [4]> t_sat ↤ [-5.2, 0.4, 254.9, 300.7]
+    let tensor<saturating<u8>, [4]> c ← ⌊t_sat⌋
+    console.out ⇇ "§\n"(c)
+    let f32 pos_inf ← 1.0 / 0.0
+    let f32 neg_inf ← -1.0 / 0.0
+    let tensor<f32, [4]> t_sat_inf ↤ [neg_inf, -5.2, 254.9, pos_inf]
+    let tensor<saturating<u8>, [4]> c_inf ← ⌊t_sat_inf⌋
+    console.out ⇇ "§\n"(c_inf)
+    let tensor<f32, [3]> t_wrap ↤ [-1.2, 257.3, 300.7]
+    let tensor<wrapping<u8>, [3]> w ← ⌊t_wrap⌋
+    console.out ⇇ "§\n"(w)
+
+    # Float destinations and float peers stay float via ℤ ↪ ℝ (no i64 detour)
+    let tf32[6] q ← ⌊tf⌋
+    console.out ⇇ "§\n"(q)
+    console.out ⇇ "§\n"(tf - ⌊tf⌋)
+    console.out ⇇ "§\n"(tf - ⌊tf * 1.0⌋)
+    console.out ⇇ "§\n"(⌊tf⌉ * 2.0)
+    console.out ⇇ "§\n"(2.0 * ⌊tf⌉)
+    let f32 h0 ← 1.0e25
+    let tf32[2] huge ↤ [h0, -h0]
+    let tf32[2] huge_r ← ⌊huge⌋
+    console.out ⇇ "§\n"(huge_r[[0]] ≡ huge[[0]])
+    console.out ⇇ "§\n"(huge_r[[1]] ≡ huge[[1]])
+
+    # Signed zero and NaN preservation on float destinations
+    let f64 nan_val ← 0.0 / 0.0
+    let tensor<f64, [7]> td ↤ [-3.5, -0.5, -0.1, -0.0, 0.0, 2.5, nan_val]
+    let tensor<f64, [7]> sd ← td.sign()
+    console.out ⇇ "§\n"(sd[[0]] ≡ -1.0)
+    console.out ⇇ "§\n"(sd[[3]] ≡ -1.0)
+    console.out ⇇ "§\n"(sd[[4]] ≡ 1.0)
+    console.out ⇇ "§\n"(sd[[5]] ≡ 1.0)
+    console.out ⇇ "§\n"(sd[[6]] ≢ sd[[6]])
+    let tensor<f64, [7]> rd ← ⌊td⌉
+    console.out ⇇ "§\n"(rd[[0]] ≡ -4.0)
+    console.out ⇇ "§\n"(rd[[1]].sign() ≡ -1.0)
+    console.out ⇇ "§\n"(rd[[2]].sign() ≡ -1.0)
+    console.out ⇇ "§\n"(rd[[5]] ≡ 2.0)
+    console.out ⇇ "§\n"(rd[[6]] ≢ rd[[6]])
+
+    # Vector receivers: sign, unconstrained signed, integer destination, policy, float peer
+    let vector<f64, [4]> v ↤ [-3.5, -2.5, 2.5, 3.5]
+    console.out ⇇ "§\n"(v.sign())
+    let _ yv ← ⌊v⌋
+    console.out ⇇ "§\n"(yv)
+    console.out ⇇ "§\n"(⌈v⌉)
+    console.out ⇇ "§\n"(⌊v⌉)
+    console.out ⇇ "§\n"(v.truncate())
+    let vector<i32, [4]> iv ← ⌊v⌋
+    console.out ⇇ "§\n"(iv)
+    let vector<f64, [4]> v_sat ↤ [-5.2, 0.4, 254.9, 300.7]
+    let vector<saturating<u8>, [4]> sv ← ⌊v_sat⌋
+    console.out ⇇ "§\n"(sv)
+    let vector<f64, [4]> fv ← ⌊v⌋
+    console.out ⇇ "§\n"(fv)
+    console.out ⇇ "§\n"(v - ⌊v⌋)
+
+    # Matrix receivers: sign, unconstrained signed, integer destination, policy, float peer
+    let matrix<f64, [2, 2]> m ↤ [[-3.5, -2.5], [2.5, 3.5]]
+    console.out ⇇ "§\n"(m.sign())
+    let _ ym ← ⌊m⌋
+    console.out ⇇ "§\n"(ym)
+    console.out ⇇ "§\n"(⌈m⌉)
+    console.out ⇇ "§\n"(⌊m⌉)
+    console.out ⇇ "§\n"(m.truncate())
+    let matrix<i32, [2, 2]> im ← ⌊m⌋
+    console.out ⇇ "§\n"(im)
+    let matrix<f64, [2, 2]> m_sat ↤ [[-5.2, 0.4], [254.9, 300.7]]
+    let matrix<saturating<u8>, [2, 2]> sm ← ⌊m_sat⌋
+    console.out ⇇ "§\n"(sm)
+    let matrix<f64, [2, 2]> fm ← ⌊m⌋
+    console.out ⇇ "§\n"(fm)
+    console.out ⇇ "§\n"(m - ⌊m⌋)
+}
+
++++ text stdout
+[-1.0, -1.0, -1.0, 1.0, 1.0, 1.0]
+[-4, -3, 0, 0, 2, 3]
+[-4, -3, 0, 0, 2, 3]
+[-4, -3, 0, 0, 2, 3]
+[-3, -2, 0, 0, 3, 4]
+[-3, -2, 0, 0, 3, 4]
+[-4, -2, 0, 0, 2, 4]
+[-4, -2, 0, 0, 2, 4]
+[-3, -2, 0, 0, 2, 3]
+[-4, -3, 0, 0, 2, 3]
+[-8, -6, 0, 0, 4, 6]
+[0, 0, 254, 255]
+[0, 0, 254, 255]
+[254, 1, 44]
+[-4.0, -3.0, -0.0, 0.0, 2.0, 3.0]
+[0.5, 0.5, 0.0, 0.0, 0.5, 0.5]
+[0.5, 0.5, 0.0, 0.0, 0.5, 0.5]
+[-8.0, -4.0, -0.0, 0.0, 4.0, 8.0]
+[-8.0, -4.0, -0.0, 0.0, 4.0, 8.0]
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+[-1.0, -1.0, 1.0, 1.0]
+[-4, -3, 2, 3]
+[-3, -2, 3, 4]
+[-4, -2, 2, 4]
+[-3, -2, 2, 3]
+[-4, -3, 2, 3]
+[0, 0, 254, 255]
+[-4.0, -3.0, 2.0, 3.0]
+[0.5, 0.5, 0.5, 0.5]
+[[-1.0, -1.0], [1.0, 1.0]]
+[[-4, -3], [2, 3]]
+[[-3, -2], [3, 4]]
+[[-4, -2], [2, 4]]
+[[-3, -2], [2, 3]]
+[[-4, -3], [2, 3]]
+[[0, 0], [254, 255]]
+[[-4.0, -3.0], [2.0, 3.0]]
+[[0.5, 0.5], [0.5, 0.5]]

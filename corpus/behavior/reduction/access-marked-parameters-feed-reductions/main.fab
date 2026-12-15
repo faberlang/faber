@@ -1,0 +1,51 @@
++++ toml
+origin = "crates/radix-module/src/mir/reduction_access_marker_test.rs"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A reduction whose source is an access-marked parameter (`mut`/`own`) reads
+# the tensor carrier under the marker and returns its value.
+fn argmax_mut(mut tensor<f32, [4]> x) → int {
+    return reduce via argmax from x at [i]
+}
+
+fn sum_mut(mut tensor<f32, [4]> x) → f32 {
+    return reduce via sum from x at [i]
+}
+
+fn max_mut(mut tensor<f32, [4]> x) → f32 {
+    return reduce via max from x at [i]
+}
+
+fn argmax_own(own tensor<f32, [4]> x) → int {
+    return reduce via argmax from x at [i]
+}
+
+fn argmax_plain(tensor<f32, [4]> x) → int {
+    return reduce via argmax from x at [i]
+}
+
+main {
+    mut tensor<f32, [4]> t ← tf32[4] {}
+    t[[2]] ← 5.0 ∷ f32
+    t[[3]] ← 1.5 ∷ f32
+    console.out ⇇ "§\n"( argmax_mut(mut t))
+    console.out ⇇ "§\n"( sum_mut(mut t))
+    console.out ⇇ "§\n"( max_mut(mut t))
+    mut tensor<f32, [4]> u ← tf32[4] {}
+    u[[1]] ← 2.0 ∷ f32
+    console.out ⇇ "§\n"( argmax_plain(u))
+    console.out ⇇ "§\n"( argmax_own(own u))
+}
+
++++ text stdout
+2
+6.5
+5.0
+1
+1

@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/runtime_test.rs::interval_intersection_and_union_report_overlaps_and_gaps"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Overlapping ranges intersect to the shared part and union to the joined
+# span; the joined range is inclusive when either side is. Ranges with a gap
+# between them have neither.
+main {
+    let range<int> left ← 1 ‥ 4
+    let range<int> right ← 3 … 6
+    let range<int> empty_range ← 0 ‥ 0
+    console.out ⇇ "§\n"(left.intersect(right) coalesce empty_range)
+    console.out ⇇ "§\n"(left.union(right) coalesce empty_range)
+    let range<int> first ← 1 ‥ 2
+    let range<int> second ← 4 … 5
+    console.out ⇇ "§\n"(first.intersect(second) ⊨ none)
+    console.out ⇇ "§\n"(first.union(second) ⊨ none)
+}
+
++++ text stdout
+3‥4
+1…6
+true
+true

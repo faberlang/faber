@@ -1,0 +1,90 @@
++++ toml
+locale = "en"
+
++++ faber
+# External emitter plugin protocol helpers for `faber-emit-cobol`.
+
+import from "norma:console"
+
+@ public
+const string TARGET = "cobol"
+
+@ public
+const string OUTPUT_EXT = "cob"
+
+@ public
+const int HIR_SCHEMA = 167
+
+@ public
+const string ISSUE_SCHEMA = "cobol_schema_error"
+
+@ public
+const string ISSUE_UNSUPPORTED = "cobol_target_unsupported"
+
+@ public
+const string ISSUE_NOT_YET = "cobol_target_unsupported_not_yet"
+
+@ public
+const string ISSUE_WIDE_INT = "wide_int_width_target_unsupported_not_yet"
+
+@ public
+const string ISSUE_NON_NATIVE = "non_native_int_width_target_unsupported_not_yet"
+
+@ public
+const string ISSUE_WIDE_OP = "wide_int_operation_target_unsupported_not_yet"
+
+@ public
+fn capabilities_json() → string {
+    return «{
+  "protocol_version": 1,
+  "target": "cobol",
+  "description": "Pure-Faber GnuCOBOL free-format source emitter plugin consuming +++ sexp hir",
+  "output_extension": "cob",
+  "supports_package": false,
+  "supports_build": false,
+  "supports_run": false,
+  "input_tiers": ["hir"],
+  "schema_versions": {
+    "hir": 167
+  }
+}»
+}
+
+@ public
+fn read_all_stdin() → string {
+    mut list<string> lines ← []
+
+    for ∞ {
+        let string ∪ none next ← console.read_line()
+
+        if next ⊨ none then break
+
+        let string line ↤ next
+        lines.append(line + "\n")
+    }
+
+    return lines.join("")
+}
+
+@ public
+fn write_refusal(string kind, string category, string issue, string shape, string message) → void {
+    let string line ← «{"kind":§,"category":§,"issue":§,"target":"cobol","shape":§,"message":§}»(
+        json_escape(kind),
+        json_escape(category),
+        json_escape(issue),
+        json_escape(shape),
+        json_escape(message)
+    )
+
+    do {
+        console.warn_line(line)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn json_escape(string s) → string {
+    let string escaped ← s.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    return «"§"»(escaped)
+}

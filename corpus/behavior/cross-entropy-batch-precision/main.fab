@@ -1,0 +1,45 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel batch_loss(tf32[256, 2] logits, tf32[256, 2] targets) → f32 {
+    return logits.cross_entropy(targets)
+}
+
+@ public
+kernel large_loss(tf32[2, 2] logits, tf32[2, 2] targets) → f32 {
+    return logits.cross_entropy(targets)
+}
+
+main {
+    mut tf32[256, 2] logits ← tf32[256, 2] {}
+    mut tf32[256, 2] targets ← tf32[256, 2] {}
+
+    for range 0 ‥ 256 let i {
+        logits[[i, 0]] ← 100.0
+        targets[[i, 0]] ← 1.0
+        targets[[i, 1]] ← 1.4e-45
+    }
+
+    let f32 device ← batch_loss(logits, targets)
+    let f32 host ← logits.cross_entropy(targets)
+    let tf32[2, 2] large_logits ← [[3.0e38, 0.0], [3.0e38, 0.0]] ↦ tensor<f32, [2, 2]>
+    let tf32[2, 2] large_targets ← [[0.0, 1.0], [0.0, 1.0]] ↦ tensor<f32, [2, 2]>
+    let f32 large_device ← large_loss(large_logits, large_targets)
+    let f32 large_host ← large_logits.cross_entropy(large_targets)
+
+    if (device ↦ f64) ≻ 1.7e-43 and (device ↦ f64) ≺ 1.9e-43 and (host ↦ f64) ≻ 1.7e-43 and (host ↦ f64) ≺ 1.9e-43 and (large_device ↦ f64) ≻ 2.99e38 and (large_device ↦ f64) ≺ 3.01e38 and (large_host ↦ f64) ≻ 2.99e38 and (large_host ↦ f64) ≺ 3.01e38 {
+        console.out ⇇ "§\n"("ok")
+    } else {
+        console.out ⇇ "§\n"("wrong")
+    }
+}
+
++++ text stdout
+ok

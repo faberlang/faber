@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::inferred_generic_intersection_constraint_position"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+implendum Nomen {
+    functio nomen() → textus
+}
+
+implendum Salutans {
+    functio saluta() → textus
+}
+
+functio early(Salutans x) → numerus {
+    redde 1
+}
+
+functio peek<T>(Nomen ∩ T x) → numerus {
+    redde 0
+}
+
+functio caller(Salutans ∩ Nomen ns) → numerus {
+    redde peek(ns)
+}

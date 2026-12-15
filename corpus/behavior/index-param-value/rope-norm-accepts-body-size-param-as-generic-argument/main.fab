@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/index_param_value_test.rs::rope_norm_accepts_body_size_param_as_generic_argument"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio rope_q<T, magnitudo D, magnitudo d, magnitudo P>(tensor<T, [D, d]> input, tensor<T, [P, d, 3]> rota, varia tensor<T, [D, d]> output) → vacuum {
+    output ⇇ input.rope<magnitudo d>(0, rota)
+}

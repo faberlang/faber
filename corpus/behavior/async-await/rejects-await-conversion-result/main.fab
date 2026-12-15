@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+diagnostics = ["E1850"]
+
++++ faber
+fn future() async → int {
+    return 1
+}
+
+fn example() async {
+    await future() ↦ int
+}

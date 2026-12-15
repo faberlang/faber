@@ -1,0 +1,29 @@
++++ toml
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# One aliased import carries both a function call and a contract dispatch:
+# `ops` binds under the alias `o`, so the package identity map, the resolver
+# file interface, and implementor registration are all keyed by `o`.
+
+import from "./ops" let o
+
+fn render(o.Utterable u) → string {
+    return u.speak()
+}
+
+main {
+    console.out ⇇ "§\n"(o.greet("Faber"))
+    let o.Machine m ← o.Machine { wheels = 6 }
+    console.out ⇇ "§\n"(render(m))
+}
+
++++ text stdout
+salve Faber
+machine 6

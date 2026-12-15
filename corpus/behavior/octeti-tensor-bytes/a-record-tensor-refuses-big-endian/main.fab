@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/octeti_tensor_test.rs::record_tensor_is_little_endian_only"
+locale = "en"
+diagnostics = ["E1378"]
+
++++ faber
+class Cell {
+    mut i16 n
+    let list<i8, [4]> values
+}
+
+# A record element has one byte order, fixed by its layout.
+main {
+    let list<b8> raw ← [1, 0, 1, 2, 3, 4, 5, 0, 5, 6, 7, 8]
+    let tensor<Cell, [2]> cells ← raw ↦ tensor<Cell, [2]> via be
+}

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::unknown_non_write_callee_stays_unknown_identifier"
+locale = "la"
+diagnostics = ["E0510"]
+
++++ faber
+incipit { sit _ x ← missing(1) }

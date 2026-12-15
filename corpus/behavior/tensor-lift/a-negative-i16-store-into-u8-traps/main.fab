@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/tensor_lift_test.rs::u8_lanes_widen_at_the_operation_and_trap_at_the_store"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "-1 does not fit in `u8`"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A negative i16 intermediate also fails at the u8 lane store.
+incipit {
+    sit tensor<u8, [3]> a ← [200, 1, 100] ↦ tensor<u8, [3]>
+    sit tensor<i16, [3]> wide ← a - 2
+    varia tensor<u8, [3]> r ← [0, 0, 0] ↦ tensor<u8, [3]>
+    r[1] ← wide[1]
+    console.out ⇇ "§\n"(r.flatten())
+}

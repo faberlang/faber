@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+diagnostics = ["E1259"]
+
++++ faber
+import from "norma:console"
+
+class Item {
+    mut string name
+    mut int key
+}
+
+main {
+    let list<Item> items ← [Item { name = "a", key = 2 }, Item { name = "b", key = 1 }]
+    let list<Item> out ← items.sorted<via desc>(fn (Item x) ∴ x.key)
+    console.out ⇇ "§\n"(out.length())
+}

@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-mir-clif/src/lower/convert_test.rs::raw_bits_pair_only_with_same_width_scalars"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Policy words require an explicit raw scalar conversion before conversion to bits.
+main {
+    let wrapping<u8> w ← 255
+    mut list<b8> bytes ← empty
+    bytes.append((w ↦ u8) ↦ b8)
+    let b8 byte ← bytes[0]
+    console.out ⇇ "§\n"(byte ↦ u8)
+
+    let wrapping<u64> big ← 18446744073709551615
+    let b64 word ← (big ↦ u64) ↦ b64
+    console.out ⇇ "§\n"(word ↦ u64)
+}
+
++++ text stdout
+255
+18446744073709551615

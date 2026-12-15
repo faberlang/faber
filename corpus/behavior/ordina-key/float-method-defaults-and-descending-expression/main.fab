@@ -1,0 +1,44 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Float ordering and stable ties must survive the policy-method implementation.
+class Sample {
+    mut string name
+    mut float key
+}
+
+fn names(list<Sample> samples) → list<string> {
+    return samples.map(fn (Sample sample) ∴ sample.name)
+}
+
+main {
+    mut list<Sample> samples ← [Sample { name = "a", key = 2.5 }, Sample { name = "b", key = -1.5 }, Sample { name = "c", key = 2.5 }, Sample { name = "d", key = -1.5 }]
+    let list<Sample> descending ← sort via desc from samples let sample {
+        return sample.key
+    }
+    console.out ⇇ "§\n"(names(descending))
+    console.out ⇇ "§\n"(names(samples))
+    samples.sort(fn (Sample sample) ∴ sample.key)
+    console.out ⇇ "§\n"(names(samples))
+
+    mut list<float> values ← [2.5, -1.5, 0.5]
+    let list<float> copy ← values.sorted()
+    console.out ⇇ "§\n"(copy)
+    console.out ⇇ "§\n"(values)
+    values.sort()
+    console.out ⇇ "§\n"(values)
+}
+
++++ text stdout
+["a", "c", "b", "d"]
+["a", "b", "c", "d"]
+["b", "d", "a", "c"]
+[-1.5, 0.5, 2.5]
+[2.5, -1.5, 0.5]
+[-1.5, 0.5, 2.5]

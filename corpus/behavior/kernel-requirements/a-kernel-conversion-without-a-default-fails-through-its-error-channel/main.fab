@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A kernel that declares `⇥ string` may convert without a `⊥` default: a value
+# that fits converts, and one that does not fails the conversion through the
+# kernel's error channel, where the launching host catches it.
+@ kernel
+@ public
+fn fill(mut tensor<f32, [8]> f, f32 value) → void {
+    for from f at [i] thread lane let old {
+        f[[i]] ← value
+    }
+}
+
+@ kernel
+@ public
+fn floor_all(tensor<f32, [8]> x, mut tensor<i32, [8]> oi) → void ⇥ string {
+    for from x at [i] thread lane let v {
+        oi[[i]] ← v ↦ i32 via floor
+    }
+}
+
+main {
+    mut tensor<f32, [8]> x ← tf32[8] {}
+    mut tensor<i32, [8]> oi ← ti32[8] {}
+    fill(mut x, 2.75)
+    floor_all(x, mut oi)
+    console.out ⇇ "§\n"(oi[[3]])
+    fill(mut x, 3.0e10)
+
+    do {
+        floor_all(x, mut oi)
+        console.out ⇇ "§\n"("converted")
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+}
+
++++ text stdout
+2
+float to integer conversion out of range

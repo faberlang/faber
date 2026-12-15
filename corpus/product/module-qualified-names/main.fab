@@ -1,0 +1,46 @@
++++ toml
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Names that clash with target-language words cross a module boundary, and an
+# imported generic class is named through an alias with arguments. A plain
+# imported class is constructed by name.
+import from "./kit"
+
+type Counter = kit.Box<int>
+
+fn double(int n) → int ⇥ string {
+    return kit.result(n)
+}
+
+main {
+    console.out ⇇ "§\n"(kit.void())
+    let Counter c ← kit.Box<int> { value = 5 }
+    console.out ⇇ "§\n"(c.value)
+
+    let kit.Token t ← kit.Token { id = 3 }
+    console.out ⇇ "§\n"(t.id)
+
+    do {
+        console.out ⇇ "§\n"(double(4))
+        console.out ⇇ "§\n"(double(-1))
+    }
+    catch e {
+        console.out ⇇ "§\n"("caught §"(e))
+    }
+}
+
++++ text stdout
+1
+5
+3
+8
+caught negative -1

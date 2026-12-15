@@ -1,0 +1,59 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "range_expr"]
+canonical = false
+summary = "A double converted to f32 is rounded before becoming an optional payload."
+syntax = "<float> ↦ f32"
+related = ["reduce", "first"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+# Rust emitter limitation: faber-emit-rust lacks reduction binder conversion lowering.
+[case.targets.rust]
+diagnostics = ["E0025"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let float value ← 16777217.0
+    let f32 rounded ← value ↦ f32
+    let f32 ∪ none held ← rounded
+    console.out ⇇ "§\n"(held)
+    let f32 ∪ none direct ← value ↦ f32
+    console.out ⇇ "§\n"(direct)
+    console.out ⇇ "§\n"(reduce via first from 16777217 … 16777219 let x ↦ f32 {
+        let f32 y ← x + 1.0
+        return y ≻ 16777216.0
+    })
+    console.out ⇇ "§\n"(reduce via first from 16777217 … 16777219 let x ↦ f32 {
+        let f32 wider ← (x + 1.0) - x
+        return wider ≻ 0.0
+    })
+    console.out ⇇ "§\n"(reduce via first from 16777217 … 16777219 let x ↦ f32 {
+        let f32 delta ← ((x + 1.0) ↦ f32) - x
+        return delta ≻ 0.0
+    })
+    console.out ⇇ "§\n"(reduce via first from 16777217 … 16777219 let x ↦ f32 {
+        let f32 y ← -(x + 1.0)
+        return y ≺ -16777216.0
+    })
+    console.out ⇇ "§\n"(reduce via first from 16777217 … 16777219 let x ↦ f32 {
+        let f32 y ← (x + 1.0) ↦ f32
+        return y ≻ 16777216.0
+    })
+}
+
++++ text stdout
+16777216.0
+16777216.0
+16777218
+16777217
+16777218
+16777218
+16777218

@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn check_inf_bytes(inf n) → inf {
+    let list<b8> raw ← n ↦ list<b8> via le
+    return raw ↦ inf via be
+}
+
+main {
+    let inf n ← 123456789012345678901234567890
+    let inf out ← check_inf_bytes(n)
+    console.out ⇇ "§\n"(out)
+}

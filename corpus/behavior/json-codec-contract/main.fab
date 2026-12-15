@@ -1,0 +1,100 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The norma:json codec contract on one executable path: nested values, ASCII
+# and raw non-ASCII text, escapes and control characters, malformed input, and
+# serialization back to the same wire text. Assertions fail the case outright,
+# so the stdout oracle is only reached when every check holds.
+
+import from "norma:json"
+
+fn parse_valid(string wire) → json {
+    do {
+        return json.parse(wire)
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn rejects(string wire) → bool {
+    do {
+        json.parse(wire)
+        return false
+    }
+    catch err {
+        return true
+    }
+}
+
+fn map_of(value tree) → map<string, value> {
+    do {
+        let map<string, value> root ↤ tree
+        return root
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn byte_text(int code) → string {
+    do {
+        return ([code] ↦ list<b8>) ↦ string
+    }
+    catch err {
+        panic err
+    }
+}
+
+main {
+    let json nested ← parse_valid(«{"name":"Ada","counts":[1,2,3],"active":true,"inner":{"note":null}}»)
+    let map<string, value> root ← map_of(nested ↦ value)
+    assert (root.get("name") ↦ string) ≡ "Ada"
+    let list<value> counts ↤ root["counts"]
+    assert counts.length() ≡ 3
+    assert (counts.get(1) ↦ int) ≡ 2
+    assert (root.get("active") ↦ bool)
+    let map<string, value> inner ↤ root["inner"]
+    assert inner.get("note") ⊨ none
+
+    let json unicode ← parse_valid(«{"bmp":"\u03BB","pair":"\uD834\uDD1E","raw":"λ𝄞"}»)
+    let map<string, value> unicodes ← map_of(unicode ↦ value)
+    assert (unicodes.get("bmp") ↦ string) ≡ "λ"
+    assert (unicodes.get("pair") ↦ string) ≡ "𝄞"
+    assert (unicodes.get("raw") ↦ string) ≡ "λ𝄞"
+
+    mut map<string, value> escaped ← empty
+    escaped.put("control", byte_text(1) ↦ value)
+    escaped.put("text", «line§quote: § slash: § tab:§ back:§ form:§»(
+        "\n", «"», "\\", "\t", byte_text(8), byte_text(12)
+    ) ↦ value)
+    escaped.put("unicode", "λ𝄞" ↦ value)
+    let string wire ← json.stringify(escaped ↦ json)
+    assert wire ≡ «{"control":"\u0001","text":"line\nquote: \" slash: \\ tab:\t back:\b form:\f","unicode":"λ𝄞"}»
+    let map<string, value> roundtrip ← map_of(parse_valid(wire) ↦ value)
+    assert (roundtrip.get("control") ↦ string) ≡ byte_text(1)
+    assert (roundtrip.get("unicode") ↦ string) ≡ "λ𝄞"
+
+    let json spaced ← parse_valid("  {\"a\":[ {\"b\":\"λ\"}, true ]} \n")
+    assert json.stringify(spaced) ≡ «{"a":[{"b":"λ"},true]}»
+    assert json.stringify(parse_valid(«{"z":[[],{},[1,{"x":[]}]],"a":{}}»)) ≡ «{"a":{},"z":[[],{},[1,{"x":[]}]]}»
+    assert rejects("{\"a\":[true false]}")
+
+    assert rejects("")
+    assert rejects("{\"a\":1} trailing")
+    assert rejects("{\"a\":1,}")
+    assert rejects("{\"a\":01}")
+    assert rejects("{\"a\":\"line\nbreak\"}")
+    assert rejects("{\"a\":\"\\uD800\"}")
+
+    console.out ⇇ "§\n"("json-codec-contract ok")
+}
+
++++ text stdout
+json-codec-contract ok

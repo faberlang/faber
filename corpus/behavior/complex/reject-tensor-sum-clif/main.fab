@@ -1,0 +1,18 @@
++++ toml
+origin = "complex tensor sum clif"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<cf64> cells ← [1.0 + 2.0 ⅈ, 3.0 - 1.0 ⅈ]
+    let tensor<cf64, [2]> t ← cells ↦ tensor<cf64, [2]>
+    console.out ⇇ "§\n"(t.sum())
+}
+
++++ text stdout
+4.0 + 1.0i

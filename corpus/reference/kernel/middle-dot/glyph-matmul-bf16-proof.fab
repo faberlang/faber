@@ -1,0 +1,66 @@
++++ toml
+term = "⋅"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "kernel_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "shape_suffix", "assignment", "place", "expression", "literal"]
+category = "kernel"
+summary = "Mixed BF16-left/F32-right rank-2 product executes into an F32 output, checking every element against a host scalar oracle."
+related = ["nucleum", "tensor"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Metal execution: faber run --device metal --shuffle-seed 1 <this-file>
+# The explicit seed selects interpreted host setup (the native host JIT has no
+# BF16 tensor carrier); the product kernels still execute on the Metal GPU.
+# The BF16 operand widens at the tile load. Input, accumulation and output
+# retain F32 storage. Host-only conversions prepare exactly representable data;
+# this does not require BF16 lane conversions or BF16 × BF16 admission.
+@ public
+kernel gemm(tbf16[32, 64] weights, tf32[64, 32] input, mut tf32[32, 32] output) → void {
+    output ⇇ weights ⋅ input
+}
+
+main {
+    mut tbf16[32, 64] w ← tensor<bf16, [32, 64]> {}
+    mut tf32[64, 32] x ← tensor<f32, [64, 32]> {}
+    mut tf32[32, 32] y ← tensor<f32, [32, 32]> {}
+
+    for exclusive 32 let row {
+        for exclusive 64 let inner {
+            w[[row, inner]] ← (((row % 5 - 2) ↦ f32) * 0.5 + ((inner % 7 - 3) ↦ f32) * 0.25) ↦ bf16
+        }
+    }
+
+    for exclusive 64 let inner {
+        for exclusive 32 let col {
+            x[[inner, col]] ← ((inner % 3 - 1) ↦ f32) * 0.5 + ((col % 5 - 2) ↦ f32) * 0.25
+        }
+    }
+
+    y.fill(-99.0)
+    gemm(w, x, mut y)
+    mut bool correct ← true
+
+    for exclusive 32 let row {
+        for exclusive 32 let col {
+            mut f32 expected ← 0.0
+
+            for exclusive 64 let inner {
+                expected ← expected + (w[[row, inner]] ↦ f32) * x[[inner, col]]
+            }
+
+            correct ← correct and y[[row, col]] ≡ expected
+        }
+    }
+
+    console.out ⇇ "§\n"(correct)
+    console.out ⇇ "§\n"(y.sum())
+}
+
++++ text stdout
+true
+498.0

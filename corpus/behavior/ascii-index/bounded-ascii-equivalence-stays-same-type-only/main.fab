@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ascii_index_test.rs::bounded_ascii_equivalence_stays_same_type_only"
+locale = "la"
+diagnostics = ["E0872"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit ascii[8] narrow ← 'abc'
+    sit ascii[16] wide ← 'abc'
+
+    si narrow ≡ wide { console.out ⇇ "§\n"( 'same') }
+}

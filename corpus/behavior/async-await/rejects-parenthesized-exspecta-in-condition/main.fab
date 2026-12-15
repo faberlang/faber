@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-parser/src/await_boundary_test.rs::rejects_nested_await_with_parenthesized_promise"
+locale = "la"
+diagnostics = ["E1850"]
+
++++ faber
+functio paratus() fiet → bivalens {
+  redde verum
+}
+
+functio f() fiet → vacuum {
+  si exspecta (paratus()) {
+    tacet
+  }
+}

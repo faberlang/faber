@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/optional_into_plain_test.rs::optional_argument_into_optional_parameter_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio take(numerus ∪ nihil v) → vacuum {
+    console.out ⇇ "§\n"(v)
+}
+
+functio f(numerus ∪ nihil x) → vacuum {
+    take(x)
+}

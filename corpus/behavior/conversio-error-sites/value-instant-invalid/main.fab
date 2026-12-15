@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "value to instant conversion failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let value input ← true ↦ value
+    let instant result ← input ↦ instant
+    console.out ⇇ "§\n"(result ↦ string)
+}

@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Normative grammar gate: validate grammar/sources/source.fg, prose.en.md,
+# grammar.jsonl, and in-memory locale glossary substitution.
+#
+# Reads grammar/ in this repository — run by scripta/check-ecosystem-gates.
+# A missing input is reported as a one-line gate failure
+# (grammar-pipeline.py run_check), never a traceback.
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+status=0
+python3 scripta/grammar-pipeline.py --check "$@" || status=$?
+if [ "$status" -ne 0 ]; then
+  echo "check-grammar: grammar/sources/source.fg, grammar.jsonl, or locale glossaries drifted." >&2
+  echo "check-grammar: update grammar/sources/ and run python3 scripta/grammar-pipeline.py --emit." >&2
+fi
+exit "$status"

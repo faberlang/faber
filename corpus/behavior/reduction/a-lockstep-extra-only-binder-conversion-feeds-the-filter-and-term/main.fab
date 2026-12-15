@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+# Extra-only lockstep reduction binder conversion: the primary binder keeps its
+# raw element type while the lockstep binder converts once per element ahead of
+# the filter with a `⊥` fallback.
+fn mix(tensor<i8, [4]> a, tensor<i8, [4]> b) → int {
+    return ∑ from a with b let j with k ↦ u8 ⊥ 7 if k ≻ 2 ∴ (j ↦ int) + k
+}
+
+main {
+    let tensor<i8, [4]> a ← [-1, 2, 3, 4] ↦ tensor<i8, [4]>
+    let tensor<i8, [4]> b ← [-1, 2, 3, 4] ↦ tensor<i8, [4]>
+    console.out ⇇ "§\n"(mix(a, b))
+}
+
++++ text stdout
+20

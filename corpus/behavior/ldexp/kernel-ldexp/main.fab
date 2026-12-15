@@ -1,0 +1,33 @@
++++ toml
+origin = "issue 3904 / 4019 / 4020"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel scale_lanes(tensor<f32, [4]> src, tensor<i32, [4]> exps, mut tensor<f32, [4]> out) → void {
+    for from src at [i] thread lane let v {
+        out[[i]] ← v.ldexp(exps[[i]])
+    }
+}
+
+main {
+    let tensor<f32, [4]> src ← [1.0, 1.5, -2.0, 0.5] ↦ tensor<f32, [4]>
+    let tensor<i32, [4]> exps ← [3, -1, 2, 0] ↦ tensor<i32, [4]>
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    scale_lanes(src, exps, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+    console.out ⇇ "§\n"(out[[1]])
+    console.out ⇇ "§\n"(out[[2]])
+    console.out ⇇ "§\n"(out[[3]])
+}
+
++++ text stdout
+8.0
+0.75
+-8.0
+0.5

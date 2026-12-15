@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let tf32[2, 4] t ← [[1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0]] ↦ tensor<f32, [2, 4]>
+    mut int row ← 0
+    row ← row + 1
+    let tf32[2] slice ← t[[row, 0 ‥ 4 step 2]]
+    console.out ⇇ "§\n"(slice)
+}
+
++++ text stdout
+[5.0, 7.0]

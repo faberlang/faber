@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+fn evm_entry(u8 a, u8 b) → u8 {
+    let u8 sum ← a + b
+    return sum
+}

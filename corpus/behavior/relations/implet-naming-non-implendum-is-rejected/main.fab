@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/relations_test.rs::implet_naming_non_implendum_is_rejected"
+locale = "en"
+diagnostics = ["E0896"]
+
++++ faber
+import from "norma:console"
+
+class Base {
+    mut string message
+}
+
+class Weird implements Base {
+    mut string note
+}
+
+main {
+    console.out ⇇ "§\n"("kind")
+}

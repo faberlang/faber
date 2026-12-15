@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/itera_apud_test.rs::matrix_apud_typechecks_element_and_two_coordinates"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio grid(matrix<f32, [2, 3]> m) → vacuum {
+    itera ex m apud [i, j] sit cell {
+        sit f32 x ← cell
+        sit numerus a ← i
+        sit numerus b ← j
+        console.out ⇇ "§ § §\n"("§"(x), "§"(a), "§"(b))
+    }
+}

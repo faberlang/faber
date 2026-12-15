@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+bash -n scripta/release-linux-context
+help="$(./scripta/release-linux-context --help)"
+for flag in --radix --out; do
+  grep -Fq -- "$flag" <<<"$help"
+done
+
+dry="$(./scripta/release-linux-context --dry-run \
+  --target x86_64-unknown-linux-gnu --platform linux/amd64 \
+  --radix . \
+  --out /tmp/faber-linux-proof)"
+grep -Fq -- radix-context <<<"$dry"
+for retired in faber-context hosts-context; do
+  if grep -Fq -- "$retired" <<<"$dry"; then
+    echo "error: Linux recipe still passes $retired" >&2
+    exit 1
+  fi
+done
+if grep -Fq -- 'faber-cli' packaging/docker/build-linux.Dockerfile; then
+  echo "error: Linux recipe retains a legacy faber-cli path" >&2
+  exit 1
+fi
+if grep -Fq -- 'COPY . .' packaging/docker/build-linux.Dockerfile; then
+  echo "error: Linux recipe consumes an implicit aggregate context" >&2
+  exit 1
+fi
+echo "explicit Linux context checks passed"

@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_shape_of_static_rank_is_a_bounded_list_of_the_rank"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio runtime_extent(numerus value) → numerus {
+    redde value
+}
+
+incipit {
+    sit tf32[2, 3] grid ← vacua
+    sit numerus n ← runtime_extent(3)
+    sit tf32[2, magnitudo n] dynamic ← vacua
+    sit lista<numerus, [2]> exact ← grid.shape()
+    sit lista<numerus, [2]> inferred ← dynamic.shape()
+    sit numerus second ← grid.shape()[1]
+    console.out ⇇ "§ § §\n"( exact.longitudo(), inferred.longitudo(), second)
+}

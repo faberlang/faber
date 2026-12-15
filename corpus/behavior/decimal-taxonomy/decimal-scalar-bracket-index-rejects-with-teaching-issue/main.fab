@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_taxonomy_test.rs::decimal_scalar_bracket_index_rejects_with_teaching_issue"
+locale = "la"
+diagnostics = ["E1265"]
+
++++ faber
+functio pick(tf32[16] input, d64 id) → f32 {
+    redde input[id]
+}

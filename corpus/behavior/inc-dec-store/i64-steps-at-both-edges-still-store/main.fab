@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-module/src/mir/inc_dec_store_test.rs::in_range_steps_still_store_at_the_edges"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut i64 a ← 9223372036854775806
+    a ↑
+    console.out ⇇ "§\n"(a)
+    mut i64 b ← -9223372036854775807
+    b ↓
+    console.out ⇇ "§\n"(b)
+    mut i64 e ← 9223372036854775807
+    e ↓
+    console.out ⇇ "§\n"(e)
+    mut i64 f ← -9223372036854775808
+    f ↑
+    console.out ⇇ "§\n"(f)
+}
+
++++ text stdout
+9223372036854775807
+-9223372036854775808
+9223372036854775806
+-9223372036854775807

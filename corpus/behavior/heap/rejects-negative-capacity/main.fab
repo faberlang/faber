@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+diagnostics = ["E1420", "E0591"]
+
+[case.expect]
+check_only = true
+
++++ faber
+type Bad = heap<int, size -1>

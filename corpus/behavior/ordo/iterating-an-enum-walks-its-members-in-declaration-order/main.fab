@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/radix-module/src/mir/control_coverage_test.rs::iterating_an_enum_walks_its_members_in_declaration_order"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+enum Status {
+    pending = 10,
+    active,
+    done = -3
+}
+
+main {
+    for from Status let s {
+        switch s {
+            case pending {
+                console.out ⇇ "§\n"(1)
+            }
+            case active {
+                console.out ⇇ "§\n"(2)
+            }
+            case done {
+                console.out ⇇ "§\n"(3)
+            }
+        }
+    }
+}
+
++++ text stdout
+1
+2
+3

@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
+[case.expect]
+exit_nonzero = true
+
++++ faber
+import from "norma:console"
+
+fn pick(u8 v) → u8 {
+    return v
+}
+
+main {
+    let u8 raw ← pick(60)
+    let trapping<unsigned[6], 10‥50> t ← raw
+    console.out ⇇ "§\n"(t)
+}

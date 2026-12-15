@@ -1,0 +1,65 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/octeti_tensor_test.rs::record_tensor_names_truncation_misalignment_trailing_bytes_and_overflow"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Cell {
+    mut i16 n
+    let list<i8, [4]> values
+}
+
+# The byte length must be exactly the row size times the row count: too few
+# bytes (truncated), a fractional last row (misaligned) and extra bytes
+# (trailing) are each a failure the program can catch.
+main {
+    let list<b8> short ← [1, 0, 1, 2, 3, 4, 5, 0]
+
+    do {
+        let tensor<Cell, [2]> bad ← short ↦ tensor<Cell, [2]> via le
+        console.out ⇇ "§\n"("decoded")
+    }
+    catch err {
+        console.out ⇇ "§\n"("truncated")
+    }
+
+    let list<b8> misaligned ← [1, 0, 1, 2, 3, 4, 5, 0, 5, 6, 7]
+
+    do {
+        let tensor<Cell, [2]> bad ← misaligned ↦ tensor<Cell, [2]> via le
+        console.out ⇇ "§\n"("decoded")
+    }
+    catch err {
+        console.out ⇇ "§\n"("misaligned")
+    }
+
+    let list<b8> long ← [1, 0, 1, 2, 3, 4, 5, 0, 5, 6, 7, 8, 9, 9, 9, 9, 9, 9]
+
+    do {
+        let tensor<Cell, [2]> bad ← long ↦ tensor<Cell, [2]> via le
+        console.out ⇇ "§\n"("decoded")
+    }
+    catch err {
+        console.out ⇇ "§\n"("trailing")
+    }
+
+    let list<b8> exact ← [1, 0, 1, 2, 3, 4, 5, 0, 5, 6, 7, 8]
+
+    do {
+        let tensor<Cell, [2]> good ← exact ↦ tensor<Cell, [2]> via le
+        console.out ⇇ "§\n"(good[[1]].n)
+    }
+    catch err {
+        console.out ⇇ "§\n"("unexpected")
+    }
+}
+
++++ text stdout
+truncated
+misaligned
+trailing
+5

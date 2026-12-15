@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-module/src/mir/axis_residual_run_test.rs::parenthesized_and_negative_axes_are_handled_at_the_call_site"
+locale = "en"
+diagnostics = ["E0840"]
+
++++ faber
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let tf32[2, 3] grid ← flat ↦ tf32[2, 3]
+    let tf32[2] rows ← grid.sum(axis -1)
+}

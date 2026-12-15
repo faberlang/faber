@@ -1,0 +1,46 @@
++++ toml
+origin = "crates/faber/tests/run_default_engine_test.rs::kernel_run_time_checks_pass_like_the_reference_on_metal"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn fill(mut tensor<f32, [8]> f, f32 scale) → void {
+    for from f at [i] thread lane let old {
+        f[[i]] ← (i ↦ f32) * scale
+    }
+}
+
+@ kernel
+@ public
+fn floor_all(tensor<f32, [8]> x, mut tensor<i32, [8]> oi) → void ⇥ string {
+    for from x at [i] thread lane let v {
+        oi[[i]] ← v ↦ i32 via floor
+    }
+}
+
+main {
+    mut tensor<f32, [8]> x ← tf32[8] {}
+    mut tensor<i32, [8]> oi ← ti32[8] {}
+    fill(mut x, 0.75)
+    floor_all(x, mut oi)
+    console.out ⇇ "§\n"(oi[[5]])
+    fill(mut x, 1.0e10)
+
+    do {
+        floor_all(x, mut oi)
+        console.out ⇇ "§\n"("converted")
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+}
+
++++ text stdout
+3
+float to integer conversion out of range

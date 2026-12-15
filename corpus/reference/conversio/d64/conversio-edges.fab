@@ -1,0 +1,70 @@
++++ toml
+embed = true
+term = "d64"
+kind = "conversio"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "expression", "conversio_expr", "cast_expr", "fac_stmt", "cape_clause", "call_expr", "call_suffix", "argument_list", "argument", "redde_stmt", "literal", "nota_stmt"]
+category = "conversion"
+canonical = false
+summary = "The d64 carrier edges against int and float: checked widening at ±92233720368 and explicit rounded decimal-to-integer conversion."
+syntax = "n ↦ d64; d ↦ i64 via trunc"
+related = ["↦", "via", "int", "float", "d64"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# d64 — carrier edges against integer and float
+# =============================================================================
+#
+# What this teaches:
+#   • d64 stores an i64 scaled by 10^-8. Integer ↦ d64 therefore fits through
+#     ±92233720368, while 92233720369 is outside the carrier and takes the
+#     explicit recovery value rather than wrapping or clamping.
+#   • Decimal ↦ integer needs a rounding choice. trunc moves toward zero,
+#     floor toward −∞, ceil toward +∞, and half_even rounds to the nearest
+#     integer with ties to even.
+#   • Decimal ↔ float is explicit at the family boundary. The decimal edge
+#     converts to float, and a float at that edge converts back to d64.
+#
+# See also: ↦, via, int, float, d64
+# =============================================================================
+
+main {
+    let d64 fits ← 92233720368 ↦ d64
+    console.out ⇇ "§\n"(fits)
+    let d64 over ← 92233720369 ↦ d64 ⊥ (-1.0)
+    console.out ⇇ "§\n"(over)
+    let d64 top ← 92233720368.54775807
+    console.out ⇇ "§\n"(top ↦ i64 via trunc)
+    console.out ⇇ "§\n"(top ↦ i64 via floor)
+    console.out ⇇ "§\n"(top ↦ i64 via ceil)
+    console.out ⇇ "§\n"(top ↦ i64 via half_even)
+    let d64 low ← -92233720368.54775807
+    console.out ⇇ "§\n"(low ↦ i64 via trunc)
+    console.out ⇇ "§\n"(low ↦ i64 via floor)
+    console.out ⇇ "§\n"(low ↦ i64 via ceil)
+    console.out ⇇ "§\n"(low ↦ i64 via half_even)
+    console.out ⇇ "§\n"(top ↦ float)
+    let d64 back ← 92233720368.0 ↦ d64
+    console.out ⇇ "§\n"(back)
+    console.out ⇇ "§\n"(1e19 ↦ d64 ⊥ (-1.0))
+}
+
++++ text stdout
+92233720368
+-1
+92233720368
+92233720368
+92233720369
+92233720369
+-92233720368
+-92233720369
+-92233720368
+-92233720369
+92233720368.54776
+92233720368
+-1

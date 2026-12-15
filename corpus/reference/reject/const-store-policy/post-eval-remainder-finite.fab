@@ -1,0 +1,19 @@
++++ toml
+embed = true
+term = "post-eval-remainder-finite"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "A finite divisor-sign remainder of an evaluated float is checked."
+syntax = "const f64 BAD = comptime { let f64 x ← -7.5 return x }"
+related = ["trapping", "saturating", "const"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+const f64 BAD = comptime { let f64 x ← -7.5 return x }
+main { let trapping<f64, 0.0 … 0.25> bad ← BAD % 2.0 }

@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "E_DEVICE_KERNEL_FAULT"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "./math" math
+
+main {
+    let ti32[4] a ← ti32[4] {}
+    console.out ⇇ "§\n"(math.safe(a, 7))
+    console.out ⇇ "§\n"(math.scaled(a, 6))
+    console.out ⇇ "§\n"(math.scaled(a, 1000000000))
+}
+
++++ text stdout
+7
+18

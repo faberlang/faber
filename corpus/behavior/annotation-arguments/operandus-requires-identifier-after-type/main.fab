@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::operandus_requires_identifier_after_type"
+locale = "la"
+diagnostics = ["E0141"]
+
++++ faber
+@ operandus textus
+{}

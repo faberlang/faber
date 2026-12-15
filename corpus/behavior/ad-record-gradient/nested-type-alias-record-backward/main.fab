@@ -1,0 +1,70 @@
++++ toml
+locale = "en"
+category = "training"
+summary = "Nested type-aliased records preserve gradients across two-level, three-level, and mixed inline fields."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+type Vec2 = tf32[2]
+type Weights = record<w: tf32[2]>
+type Model = record<enc: Weights, step: int>
+
+type Leaf = record<w: Vec2, unused: tf32[2]>
+type Block = record<leaf: Leaf>
+type DeepModel = record<enc: Block, inline: record<v: tf32[2]>, step: int>
+
+@ faber { lane = "air" }
+@ faber backward "loss_bwd"
+fn loss(Model m) → f32 {
+    return m.enc.w.sum()
+}
+
+@ faber { lane = "air" }
+@ faber backward "deep_loss_bwd"
+fn deep_loss(DeepModel m) → f32 {
+    return (m.enc.leaf.w * 2.0).sum() + (m.inline.v * 3.0).sum()
+}
+
+fn outside(f32 got, f64 want) → int {
+    let _ bits ← (got ↦ b32) ↦ u32
+    let _ exponent ← bits ⇒ 23 ∧ 255 ∷ u32
+
+    if exponent ≡ 255 ∷ u32 then return 1
+
+    if ((got ↦ f64) - want).abs() ≻ 0.00001 then return 1
+
+    return 0
+}
+
+main {
+    let tf32[2] w ← [1.0, 2.0] ↦ tf32[2]
+    let tf32[2] unused ← [3.0, 4.0] ↦ tf32[2]
+    let tf32[2] v ← [5.0, 6.0] ↦ tf32[2]
+    let Model m ← { enc = { w = w }, step = 7 }
+    let _ grads ← loss_bwd(m, null, 2.5)
+    let _ grad ← grads[0]
+    let DeepModel deep ← { enc = { leaf = { w = w, unused = unused } }, inline = { v = v }, step = 11 }
+    let _ deep_grads ← deep_loss_bwd(deep, null, 1.5)
+    let _ deep_grad ← deep_grads[0]
+    mut int bad ← 0
+    bad ← bad + outside(grad.enc.w[[0]], 2.5)
+    bad ← bad + outside(grad.enc.w[[1]], 2.5)
+    bad ← bad + outside(deep_grad.enc.leaf.w[[0]], 3.0)
+    bad ← bad + outside(deep_grad.enc.leaf.w[[1]], 3.0)
+    bad ← bad + outside(deep_grad.enc.leaf.unused[[0]], 0.0)
+    bad ← bad + outside(deep_grad.enc.leaf.unused[[1]], 0.0)
+    bad ← bad + outside(deep_grad.inline.v[[0]], 4.5)
+    bad ← bad + outside(deep_grad.inline.v[[1]], 4.5)
+    console.out ⇇ "§\n"("gradient_outside_tolerance §"(bad))
+    console.out ⇇ "§\n"("grad_step §"(grad.step))
+    console.out ⇇ "§\n"("deep_step §"(deep_grad.step))
+}
+
++++ text stdout
+gradient_outside_tolerance 0
+grad_step 7
+deep_step 11

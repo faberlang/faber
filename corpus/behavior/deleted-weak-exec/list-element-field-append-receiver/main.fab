@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-hir-rust/src/expr/index_place_emit_test.rs::list_element_field_append_receiver_projects_through_get_mut"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A mutating method on a list-typed field of a list element changes the stored
+# field.
+class Q {
+    mut list<int> xs
+}
+
+main {
+    mut list<Q> qs ← [Q { xs = [1] }]
+    qs[0].xs.append(4)
+    console.out ⇇ "§\n"(qs[0].xs)
+}
+
++++ text stdout
+[1, 4]

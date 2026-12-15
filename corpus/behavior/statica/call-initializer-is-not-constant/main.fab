@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/statica_test.rs::call_initializer_is_not_constant"
+locale = "la"
+diagnostics = ["E1632"]
+
++++ faber
+functio f() → numerus { redde 1 }
+fixum numerus N = f()

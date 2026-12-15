@@ -1,0 +1,88 @@
++++ toml
+locale = "en"
+
++++ faber
+fn bound() → int {
+    print "bound"
+    return 3
+}
+
+fn tri(int n) → int {
+    mut int total ← 0
+
+    for range 1 … n let i {
+        total ← total + i
+    }
+
+    return total
+}
+
+main {
+    for exclusive 3 let i {
+        print i
+    }
+
+    for range 5 ‥ 0 let i {
+        print i
+    }
+
+    for range 1 … 3 let i {
+        print i
+    }
+
+    for range 3 … 1 let i {
+        print i
+    }
+
+    for range 2 ‥ 2 let i {
+        print i
+    }
+
+    for range 2 … 2 let i {
+        print i
+    }
+
+    mut int n ← 3
+
+    for exclusive n let i {
+        n ← n + 1
+
+        if i ≡ 1 {
+            continue
+        }
+
+        print i
+    }
+
+    print n
+
+    for exclusive bound() let i {
+        print i
+    }
+
+    let u8 top ← 3
+
+    for range top … 0 let j {
+        print j
+    }
+
+    mut int pairs ← 0
+
+    for exclusive 3 let i {
+        for range i … 0 let j {
+            pairs ← pairs + 1
+
+            if pairs ≡ 5 {
+                break
+            }
+        }
+    }
+
+    print pairs
+    print tri(100)
+
+    for range 250 … 255 let k {
+        let u8 small ← 1
+        print k + small
+    }
+}

@@ -1,0 +1,44 @@
++++ toml
+origin = "crates/mir-emit-harness/src/sexp_valor_test.rs::a_boxed_lista_prints_and_round_trips_like_the_runner"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A list boxed into a value prints in the value's JSON-shaped display (text
+# unquoted) and extracts back to its list; a widening extraction re-boxes each
+# element, and a literal boxes in place.
+main {
+    let list<int> xs ← [1, 2]
+    let value v ← xs ↦ value
+    console.out ⇇ "§\n"(v)
+    let list<int> back ← v ↦ list<int>
+    console.out ⇇ "§\n"(back)
+    let list<string> ss ← ["a", "b"]
+    let value w ← ss ↦ value
+    console.out ⇇ "§\n"(w)
+    let list<string> backs ← w ↦ list<string>
+    console.out ⇇ "§\n"(backs)
+    let list<float> widened ← v ↦ list<float>
+    console.out ⇇ "§\n"(widened)
+    let value literal ← [3, 4] ↦ value
+    console.out ⇇ "§\n"(literal)
+    let list<list<int>> nested ← [[1], [2, 3]]
+    let value nv ← nested ↦ value
+    console.out ⇇ "§\n"(nv)
+    let list<list<int>> nb ← nv ↦ list<list<int>>
+    console.out ⇇ "§\n"(nb)
+}
+
++++ text stdout
+[1, 2]
+[1, 2]
+[a, b]
+["a", "b"]
+[1.0, 2.0]
+[3, 4]
+[[1], [2, 3]]
+[[1], [2, 3]]

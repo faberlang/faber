@@ -1,0 +1,38 @@
++++ toml
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:json/lexer" lexer
+
+@ public
+fn before_three(int n) → bool {
+    return n ≺ 3
+}
+
+@ public
+fn nonzero(int n) → bool {
+    return n ≢ 0
+}
+
+@ public
+fn at_three(int n) → bool {
+    return n ≡ 3
+}
+
+@ public
+fn digit_count() → int {
+    mut int total ← 0
+
+    for exclusive 2 let i while lexer.is_digit(49) {
+        total ← total + 1
+    }
+
+    return total
+}

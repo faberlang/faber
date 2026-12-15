@@ -1,0 +1,31 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Construction from a source value: the source's fields copy through, the
+# braced fields override; on an applied generic class the new value keeps the
+# type arguments.
+class Cista<T> {
+    let T item
+    mut int n
+}
+
+main {
+    let Cista<int> a ← Cista<int> { item = 5, n = 1 }
+    let Cista<int> b ← Cista<int> { n = 9 } from a
+    console.out ⇇ "§ §\n"(a.item, a.n)
+    console.out ⇇ "§ §\n"(b.item, b.n)
+    let Cista<string> s ← Cista<string> { item = "x", n = 2 }
+    let Cista<string> t ← Cista<string> { item = "y" } from s
+    console.out ⇇ "§ § § §\n"(s.item, s.n, t.item, t.n)
+}
+
++++ text stdout
+5 1
+5 9
+x 2 y 2

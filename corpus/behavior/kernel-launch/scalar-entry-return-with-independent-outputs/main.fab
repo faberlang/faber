@@ -1,0 +1,48 @@
++++ toml
+origin = "crates/radix-kir-lower/src/kernel_decomposition_test.rs::scalar_entry_return_with_independent_output_stores_record_decomposition"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A scalar entry return beside two independent whole-tensor stores: the two
+# stores of one domain fuse into one kernel that writes both outputs, and
+# the scalar return is carried by a final group as its own launch, so the
+# host observes both outputs and the return value.
+# Audit: semantic kernel legality admits the numeric return but refuses host-only
+# returns (a_host_typed_return_is_rejected). MIR lowers ⇇ to TensorCopyInto;
+# device_copy_into forwards eligible whole-local destinations as assignments.
+# KIR decomposition records one two-output group plus the scalar group;
+# reading_the_output_parameter_fails_closed pins the refusal.
+@ public
+kernel moments(tensor<f32, [4]> x, mut tensor<f32, [4]> m, mut tensor<f32, [4]> v) → f32 {
+    m ⇇ x + x
+    v ⇇ x ⊙ x
+    return x.sum()
+}
+
+main {
+    let tensor<f32, [4]> x ← tensor<f32, [4]> {}
+    mut tensor<f32, [4]> m ← tensor<f32, [4]> {}
+    mut tensor<f32, [4]> v ← tensor<f32, [4]> {}
+
+    for exclusive 4 let i {
+        x[[i]] ← (i + 1) ↦ f32
+    }
+
+    console.out ⇇ "§\n"(moments(x, mut m, mut v))
+
+    for exclusive 4 let i {
+        console.out ⇇ "§\n"("§ §"(m[[i]], v[[i]]))
+    }
+}
+
++++ text stdout
+10.0
+2.0 1.0
+4.0 4.0
+6.0 9.0
+8.0 16.0

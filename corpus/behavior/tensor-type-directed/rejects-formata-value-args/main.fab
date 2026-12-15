@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_type_directed_test.rs::rejects_formata_value_args"
+locale = "la"
+diagnostics = ["E1272"]
+
++++ faber
+incipit {
+  sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+  sit tf32[2, 2] data ← flat ↦ tf32[2, 2]
+  sit _ view ← data.formata<tf32[4]>([4])
+}

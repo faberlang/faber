@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/conversio_extra_width_argument_test.rs::one_width_marker_and_a_via_clause_stay_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(textus s) → u32 {
+    redde s ↦ u32 via hex ⊥ 0
+}

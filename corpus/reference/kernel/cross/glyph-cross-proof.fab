@@ -1,0 +1,37 @@
++++ toml
+term = "×"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "assignment", "place", "expression", "literal"]
+category = "kernel"
+summary = "Glyph cross-product fail-closed proof kernel: tensor × tensor is rejected at typecheck with glyph_operands_unsupported (× is width-3 vector-only) — never silently lowered on a device lane."
+related = ["nucleum", "tensor"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1157"
+
+[case.expect]
+check_only = true
+
++++ faber
+
+# =============================================================================
+# cuda — × glyph cross-product fail-closed proof kernel
+# =============================================================================
+#
+# What this teaches:
+#   • Fail-closed default — `×` is pinned to width-3 vectors: a tensor ×
+#     tensor pair is rejected at typecheck with the stable
+#     `glyph_operands_unsupported` diagnostic instead of emitting a device
+#     kernel. No silent lowering on metal-text or wgsl-text.
+#   • Honest rows — the tensor × device lane is recorded as fail-closed; the
+#     width-3 vector form lowers on the host lanes, and device kernels reject
+#     vector params at the ABI.
+#
+# See also: nucleum, tensor, cuda
+# =============================================================================
+
+@ kernel
+@ public
+fn cross(tf32[3] a, tf32[3] b, mut tf32[3] out) → void {
+    out ⇇ a × b
+}

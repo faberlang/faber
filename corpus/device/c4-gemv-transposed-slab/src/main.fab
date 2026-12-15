@@ -1,0 +1,76 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# C4 one-row product over a resident-transposed weight: the spanning acceptance
+# case for an owned column split. The weight is stored [N, K] (out-major, the
+# layout a decode GEMV reads), its 64 x 64 f32 extent (16384 bytes) is over one
+# GPU's per-partition budget in the fake-CUDA proof, and the product reads it
+# through a transposed view, so the weight's rows are the output columns and
+# each partition owns a row slab of the transposed weight.
+#
+#   faber run --device cpu corpus/device/c4-gemv-transposed-slab
+#
+# This fixture runs on the CPU device, which never folds a resident transpose:
+# it proves the source form and its numerics, not the split class. The split
+# class is proved by crates/radix-kir-lower/tests/gemv_transposed_slab.rs, which
+# runs the one-row product per partition over the weight slab and compares the
+# column shares with the unsplit run bit for bit at one, two and four
+# partitions.
+#
+# The extents are literal (compile-time): the KIR product recipes lower literal
+# shapes only, so the spanning route reaches the split kernel. The inputs are
+# integer-valued f32 patterns, so every partial sum is an exact integer below
+# 2^24 and the results are exact in any fold order on any device.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of the command above. It is host-semantics output (what ordinary host
+# code computes), kept as data rather than a capture to regenerate; the MIR
+# interpreter is not run to check it. The host reference below re-folds each row
+# in the same integer-exact f32 arithmetic the kernel does, so the mismatch
+# count is exact on every route.
+@ public
+kernel gemv_t<size N, size K>(tensor<f32, [N, K]> w, tensor<f32, [1, K]> x, mut tensor<f32, [1, N]> y) → void {
+    let _ wt ← w.transpose()
+    y ⇇ x ⋅ wt
+}
+
+main {
+    mut tensor<f32, [64, 64]> w ← tf32[64, 64] {}
+    mut tensor<f32, [1, 64]> x ← tf32[1, 64] {}
+
+    for exclusive 64 let r {
+        for exclusive 64 let c {
+            w[[r, c]] ← ((r * 7 + c * 3) % 11 - 5) ↦ f32
+        }
+    }
+
+    for exclusive 64 let c {
+        x[[0, c]] ← (c % 7 - 3) ↦ f32
+    }
+
+    mut tensor<f32, [1, 64]> want ← tf32[1, 64] {}
+
+    for exclusive 64 let r {
+        want[[0, r]] ← reduce via sum exclusive 64 let c {
+            return w[[r, c]] * x[[0, c]]
+        }
+    }
+
+    mut tensor<f32, [1, 64]> y ← tf32[1, 64] {}
+    gemv_t(w, x, mut y)
+
+    let f32 sum ← reduce via sum from y at [r, c] let got { return got }
+    let int bad ← reduce via count from y at [r, c] let got {
+        return got ≢ want[[r, c]]
+    }
+
+    console.out ⇇ "§\n"( sum)
+    console.out ⇇ "§\n"( bad)
+}
+
++++ text stdout
+-9.0
+0

@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<unsigned[6]> fitting_values ← [0, 31]
+    let tensor<unsigned[6], [2]> fitting_source ← fitting_values ↦ tensor<unsigned[6], [2]>
+    let tensor<unsigned[5], [2]> fitting ← fitting_source ↦ tensor<unsigned[5], [2]>
+    console.out ⇇ "§\n"( fitting[[1]])
+    let list<signed[6]> signed_fitting_values ← [-16, 15]
+    let tensor<signed[6], [2]> signed_fitting_source ← signed_fitting_values ↦ tensor<signed[6], [2]>
+    let tensor<signed[5], [2]> signed_fitting ← signed_fitting_source ↦ tensor<signed[5], [2]>
+    console.out ⇇ "§\n"( signed_fitting[[0]])
+    console.out ⇇ "§\n"( signed_fitting[[1]])
+    let list<unsigned[6]> values ← [31, 63]
+    let tensor<unsigned[6], [2]> source ← values ↦ tensor<unsigned[6], [2]>
+
+    do {
+        let tensor<unsigned[5], [2]> narrow ← source ↦ tensor<unsigned[5], [2]>
+        console.out ⇇ "§\n"( narrow[[1]])
+    }
+    catch err {
+        console.out ⇇ "§\n"( "unsigned overflow")
+    }
+
+    let list<signed[6]> signed_values ← [-16, -17]
+    let tensor<signed[6], [2]> signed_source ← signed_values ↦ tensor<signed[6], [2]>
+
+    do {
+        let tensor<signed[5], [2]> narrow ← signed_source ↦ tensor<signed[5], [2]>
+        console.out ⇇ "§\n"( narrow[[1]])
+    }
+    catch err {
+        console.out ⇇ "§\n"( "signed overflow")
+    }
+}
+
++++ text stdout
+31
+-16
+15
+unsigned overflow
+signed overflow

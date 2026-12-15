@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/matrix_intrinsic_test.rs::matrix_elementwise_methods_reject_non_numeric_elements"
+locale = "la"
+diagnostics = ["E1193"]
+
++++ faber
+functio matrix_ops(matrix<textus, [2, 2]> a, matrix<textus, [2, 2]> b) → matrix<textus, [2, 2]> {
+    redde a.addita(b)
+}

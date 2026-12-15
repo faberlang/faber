@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::same_named_fn_does_not_shadow_bare_vacua_marker"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Header {
+    varia textus name = ""
+}
+
+genus Headers {
+    varia lista<Header> entries = vacua
+}
+
+functio vacua() → Headers {
+    redde Headers {}
+}
+
+functio probe() → lista<Header> {
+    varia lista<Header> out ← vacua
+    redde out
+}
+
+functio use_call() → Headers {
+    redde vacua()
+}

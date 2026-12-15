@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::lista_source_ascription_to_generic_map_key_rejects"
+locale = "la"
+diagnostics = ["E1342"]
+
++++ faber
+functio selecta<K, V>(lista<numerus> src) → tabula<K, V> {
+  redde src ∷ tabula<K, V>
+}

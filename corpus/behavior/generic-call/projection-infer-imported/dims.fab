@@ -1,0 +1,14 @@
++++ toml
+locale = "la"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ publica
+implendum Forma { fixum magnitudo D }
+@ publica
+genus Fixed implet Forma { fixum magnitudo D = 3 }
+@ publica
+functio f<M implet Forma>(tensor<f32, [M.D]> x) → tensor<f32, [M.D]> { redde x }

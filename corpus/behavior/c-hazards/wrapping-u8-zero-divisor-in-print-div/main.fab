@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-hir-c/src/numeric_test.rs::modular_zero_divisors_keep_their_failure_in_printed_and_compared_expressions"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stdout_contains = "start"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn probe(wrapping<u8> n, wrapping<u8> d) → void {
+    console.out ⇇ "§\n"(n / d)
+}
+
+main {
+    console.out ⇇ "§\n"("start")
+    probe(7, 0)
+    console.out ⇇ "§\n"("unreachable")
+}

@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+diagnostics = ["E0873"]
+
++++ faber
+class Envelope {
+    let record<items: set<int>> contents
+}
+
+fn equal(Envelope a, Envelope b) → bool {
+    return a ≡ b
+}

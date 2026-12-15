@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A grouped reduction in a kernel needs no `thread lane let … { … }` term:
+# without one, the term is the element itself, and the device still runs it as
+# one whole-grid reduction.
+@ kernel
+@ public
+fn fillw(mut tensor<f32, [10]> w) → void {
+    for from w at [i] thread lane let old {
+        w[[i]] ← (i ↦ f32) * 0.5
+    }
+}
+
+@ kernel
+@ public
+fn per_parity(tensor<f32, [10]> w) → tensor<f32, [2]> {
+    return reduce via sum from w at [i] per [i % 2]
+}
+
+main {
+    mut tensor<f32, [10]> w ← tf32[10] {}
+    fillw(mut w)
+    let tensor<f32, [2]> s ← per_parity(w)
+    console.out ⇇ "§\n"("§ §"(s[[0]], s[[1]]))
+}
+
++++ text stdout
+10.0 12.5

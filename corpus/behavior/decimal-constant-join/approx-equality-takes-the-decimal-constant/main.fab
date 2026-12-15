@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/mir/decimal_constant_join_test.rs::approx_equality_takes_the_decimal_constant"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia d64 d ← 4.2
+    console.out ⇇ "§\n"(d ≅ 4.2)
+    console.out ⇇ "§\n"(4.2 ≅ d)
+    console.out ⇇ "§\n"(d ≇ 4.2)
+}
+
++++ text stdout
+verum
+verum
+falsum

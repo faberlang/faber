@@ -1,0 +1,60 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class State<size D> {
+    let tensor<f32, [D]> input
+    mut tensor<f32, [D]> output
+    let vector<f32, [D]> proj
+    let f32 bias
+}
+
+@ public
+kernel update<size D>(mut State<D> st) → void {
+    for from st.output at [i] thread lane {
+        st.output[[i]] ← st.input[[i]] + st.proj[0] + st.bias
+    }
+}
+
+main {
+    mut tensor<f32, [4]> x4 ← tf32[4] {}
+    mut tensor<f32, [2]> x2 ← tf32[2] {}
+
+    for exclusive 4 let i {
+        x4[[i]] ← i ↦ f32
+    }
+
+    for exclusive 2 let i {
+        x2[[i]] ← (i + 4) ↦ f32
+    }
+
+    mut tensor<f32, [4]> y4 ← tf32[4] {}
+    mut tensor<f32, [2]> y2 ← tf32[2] {}
+    let vector<f32, [4]> p4 ← [2.0, 3.0, 4.0, 5.0] ↦ vector<f32, [4]>
+    let vector<f32, [2]> p2 ← [3.0, 4.0] ↦ vector<f32, [2]>
+    mut State<4> a ← State<4> { input = x4, output = y4, proj = p4, bias = 1.0 }
+    mut State<2> b ← State<2> { input = x2, output = y2, proj = p2, bias = 2.0 }
+    update(mut a)
+    update(mut b)
+
+    for exclusive 4 let i {
+        console.out ⇇ "§\n"(a.output[[i]])
+    }
+
+    for exclusive 2 let i {
+        console.out ⇇ "§\n"(b.output[[i]])
+    }
+}
+
++++ text stdout
+3.0
+4.0
+5.0
+6.0
+9.0
+10.0

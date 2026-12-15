@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/method_receiver_mutation_test.rs::method_that_mutates_a_field_collection_in_place_is_mutating"
+locale = "la"
+diagnostics = ["E1503"]
+
++++ faber
+
+genus Sacculus {
+    varia lista<numerus> xs
+
+    functio adde(numerus x) → vacuum { ego.xs.appende(x) }
+}
+incipit {
+    sit Sacculus s ← Sacculus { xs = [] }
+    s.adde(1)
+}

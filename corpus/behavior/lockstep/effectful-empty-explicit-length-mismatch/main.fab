@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+[case.expect]
+exit_nonzero = true
+stderr_contains = "iteration sources must have equal length"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn below() → int {
+    console.out ⇇ "§\n"("below")
+    return -3
+}
+
+fn stride() → int {
+    console.out ⇇ "§\n"("stride")
+    return 2
+}
+
+main {
+    for inclusive below() with reverse below() … 2 step stride() let i with j {
+        console.out ⇇ "§\n"("body")
+    }
+}
+
++++ text stdout
+below
+below
+stride

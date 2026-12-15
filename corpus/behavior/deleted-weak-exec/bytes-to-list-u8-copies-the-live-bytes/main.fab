@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-hir-rust/src/expr/bytes_list_emit_test.rs::bytes_to_list_u8_emits_one_pass_copy"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A byte list converts to list<u8> element for element, bounded or not; only
+# the live prefix of a bounded list is copied and it is never padded.
+fn live(list<b8, [8]> raw) → list<u8> {
+    return raw ↦ list<u8>
+}
+
+main {
+    let list<b8> raw ← |de ad be ef|
+    let list<u8> plain ← raw ↦ list<u8>
+    console.out ⇇ "§\n"(plain)
+    console.out ⇇ "§\n"(live(|61 62| ↦ list<b8, [8]>))
+    console.out ⇇ "§\n"(live(|| ↦ list<b8, [8]>))
+    console.out ⇇ "§\n"(live(|00 80 ff 01| ↦ list<b8, [8]>))
+    console.out ⇇ "§\n"(live(|00 80 ff 01| ↦ list<b8, [8]>).length())
+}
+
++++ text stdout
+[222, 173, 190, 239]
+[97, 98]
+[]
+[0, 128, 255, 1]
+4

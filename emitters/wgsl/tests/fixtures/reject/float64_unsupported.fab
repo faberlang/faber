@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+
++++ faber
+fn add_f64(float a, float b) → float {
+    return a + b
+}
+
+main {
+    let float r ← add_f64(1.5, 2.5)
+}

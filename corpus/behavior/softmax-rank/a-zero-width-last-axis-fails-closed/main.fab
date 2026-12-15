@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/softmax_rank_test.rs::softmax_zero_width_last_axis_still_rejected"
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "positive dimensions"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Softmax needs at least one entry per row: a zero-width last axis ends the
+# run instead of producing an empty or NaN result.
+fn runtime_extent(int value) → int {
+    return value
+}
+
+main {
+    let int n ← runtime_extent(0)
+    let tf32[2, size n] x ← tf32[2, size n] {}
+    console.out ⇇ "§\n"("before")
+    let tf32[2, size n] y ← x.softmax()
+    console.out ⇇ "§\n"("after")
+}
+
++++ text stdout
+before

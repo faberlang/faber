@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A list literal and a tabula literal ascribed to their types keep their values.
+main {
+    let list<int> xs ← [7, 8, 9] ∷ list<int>
+    console.out ⇇ "§\n"(xs)
+    let map<string, int> m ← { "a": 1, "b": 2 } ∷ map<string, int>
+    console.out ⇇ "§ §\n"(m.length(), m["b"])
+}
+
++++ text stdout
+[7, 8, 9]
+2 2

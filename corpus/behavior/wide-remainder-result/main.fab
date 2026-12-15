@@ -1,0 +1,38 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn remainder(int x) → int {
+    return (x / 64) % 64
+}
+
+fn negative_divisor(int x) → int {
+    return (x / 64) % -64
+}
+
+fn word_remainder(int x, wrapping<u64> divisor) → int {
+    return (x / 64) % divisor
+}
+
+fn wide_remainder(int x) → int {
+    return (x + 9223372036854775807) % 1000
+}
+
+main {
+    console.out ⇇ "§ §\n"(remainder(256), remainder(-65))
+    console.out ⇇ "§ §\n"(negative_divisor(256), negative_divisor(-65))
+    let wrapping<u64> divisor ← 64
+    console.out ⇇ "§ §\n"(word_remainder(256, divisor), word_remainder(-65, divisor))
+    console.out ⇇ "§ §\n"(wide_remainder(9223372036854775807), wide_remainder(-9223372036854775807))
+}
+
++++ text stdout
+4 62
+-60 -2
+4 62
+614 0

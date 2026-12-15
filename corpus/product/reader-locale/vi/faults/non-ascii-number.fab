@@ -1,0 +1,9 @@
++++ toml
+locale = "vi"
+
++++ faber
+# Fault: fullwidth digit in a numeric literal (LEX004 unexpected_character).
+bắtđầu {
+  đặt số đếm ← ７
+  in đếm
+}

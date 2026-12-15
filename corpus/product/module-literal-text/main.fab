@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# String contents are data: merging a package must carry a module's literals,
+# templates and constants byte for byte. Identifier interning normalizes
+# (NFKC), and literal text must not take that path, or `…` prints as `...`,
+# `²` as `2`, `½` as `1⁄2` and `ﬁ` as `fi`.
+import from "./words"
+
+main {
+    console.out ⇇ "§\n"(words.LABEL)
+    console.out ⇇ "§\n"(words.plain())
+    console.out ⇇ "§\n"(words.templated(2))
+    console.out ⇇ "§\n"("entry … x²")
+}
+
++++ text stdout
+const ½ x² …
+literal ﬁ x² …
+template 2 …
+entry … x²

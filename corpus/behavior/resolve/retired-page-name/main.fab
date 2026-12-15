@@ -1,0 +1,6 @@
++++ toml
+locale = "en"
+diagnostics = ["E0528"]
+
++++ faber
+type Bad = p2

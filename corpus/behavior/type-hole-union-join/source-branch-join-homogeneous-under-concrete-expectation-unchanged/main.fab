@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/type_hole_union_join_test.rs::source_branch_join_homogeneous_under_concrete_expectation_unchanged"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit numerus x ← 1
+    sit numerus y ← ubi x ≻ 0 ergo 1 secus 2
+    console.out ⇇ "§\n"(y)
+}

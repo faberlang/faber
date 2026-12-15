@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/k8_filum_calls_test.rs::reduction_term_calling_a_failable_kernel_is_accepted_when_the_caller_can_fail"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum
+functio risky(f32 x) → f32 ⇥ textus {
+    redde x
+}
+
+@ nucleum
+functio k(tensor<f32, [32]> xs) → f32 ⇥ textus {
+    redde reducta via summa ex xs apud [i] filum lane sit s {
+        redde risky(s)
+    }
+}

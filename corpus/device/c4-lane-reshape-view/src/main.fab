@@ -1,0 +1,68 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# A lane body that reshapes its flat input into a rank-two or rank-three view
+# and reads it by multidimensional indices.
+#
+#   faber run --device cpu      radix/corpus/device/c4-lane-reshape-view
+#   faber run --device metal    radix/corpus/device/c4-lane-reshape-view
+#
+# `mirror` reshapes the flat `[12]` input to `[3, 4]` and reads each element
+# together with the element it mirrors across both dimensions; `crossed`
+# reshapes the flat `[9]` input to `[3, 3]` and reads `view[[col, row]]`, so a
+# read at a multidimensional coordinate must land on the flat element the same
+# coordinate names over the original tensor. Neither kernel copies the input:
+# the reshape is a view of the parameter buffer, so the lane reads the source
+# storage in its own flat element order.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/device/c4-lane-reshape-view
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. Every value here is a small exact integer, so no kernel rounding shows.
+
+@ public
+kernel mirror(tensor<f32, [12]> src, mut tensor<f32, [3, 4]> out) → void {
+    for from src at [s] thread lane let v {
+        let tensor<f32, [3, 4]> view ← src.reshape([3, 4])
+        let i32 row ← s / 4
+        let i32 col ← s - row * 4
+        out[[row, col]] ← view[[row, col]] * 2.0 + view[[2 - row, 3 - col]]
+    }
+}
+
+@ public
+kernel crossed(tensor<f32, [9]> src, mut tensor<f32, [3, 3]> out) → void {
+    for from src at [s] thread lane let v {
+        let tensor<f32, [3, 3]> view ← src.reshape([3, 3])
+        let i32 row ← s / 3
+        let i32 col ← s - row * 3
+        out[[row, col]] ← view[[col, row]]
+    }
+}
+
+main {
+    let tensor<f32, [12]> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0] ↦ tensor<f32, [12]>
+    let tensor<f32, [9]> square ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0] ↦ tensor<f32, [9]>
+    mut tensor<f32, [3, 4]> mirrored ← tf32[3, 4] {}
+    mut tensor<f32, [3, 3]> transposed ← tf32[3, 3] {}
+
+    do device {
+        mirror(flat, mut mirrored)
+        crossed(square, mut transposed)
+    }
+    catch err {
+        console.out ⇇ "§\n"( err)
+    }
+
+    console.out ⇇ "§\n"( mirrored)
+    console.out ⇇ "§\n"( transposed)
+}
+
++++ text stdout
+[14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0, 21.0, 22.0, 23.0, 24.0, 25.0]
+[1.0, 4.0, 7.0, 2.0, 5.0, 8.0, 3.0, 6.0, 9.0]

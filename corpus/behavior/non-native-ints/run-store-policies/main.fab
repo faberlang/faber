@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
++++ faber
+import from "norma:console"
+
+fn pick(u8 v) → u8 {
+    return v
+}
+
+fn pick_i8(i8 v) → i8 {
+    return v
+}
+
+main {
+    let u8 raw ← pick(70)
+    let u8 raw2 ← pick(30)
+    let u8 raw4 ← pick(200)
+    let i8 neg ← pick_i8(-100)
+
+    let wrapping<unsigned[6]> w ← raw
+    console.out ⇇ "§\n"(w)
+    let saturating<unsigned[6]> s ← raw
+    console.out ⇇ "§\n"(s)
+    let unsigned[6] recovered ← neg ↦ unsigned[6] ⊥ 0
+    let saturating<unsigned[6]> s2 ← recovered
+    console.out ⇇ "§\n"(s2)
+    let trapping<unsigned[6], 10‥50> t1 ← raw2
+    console.out ⇇ "§\n"(t1)
+    let wrapping<signed[4]> wi ← neg
+    console.out ⇇ "§\n"(wi)
+    let saturating<signed[4]> si ← neg
+    console.out ⇇ "§\n"(si)
+    let wrapping<unsigned[6]> from_big ← raw4
+    console.out ⇇ "§\n"(from_big)
+}
+
++++ text stdout
+6
+63
+0
+30
+-4
+-8
+8

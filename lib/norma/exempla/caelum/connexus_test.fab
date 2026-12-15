@@ -1,0 +1,72 @@
++++ toml
+locale = "en"
+
++++ faber test
+import from "norma:net"
+import from "norma:net/connection"
+import from "norma:net/endpoint"
+import from "norma:net/listener"
+
+# caelum/connexus_test.fab — loopback tests for norma:net/connection.Socket.
+
+describe "socket_read_write_and_close" {
+    test "round-trips hello bytes and observes none after peer close" {
+        do {
+            let listener.Listener server ← net.listen(0)
+            let int port ← server.port()
+            assert port ≻ 0
+            let connection.Socket client ← net.connect("127.0.0.1", port, false)
+            let connection.Socket peer ← server.accept()
+
+            let list<b8> payload ← |68 65 6c 6c 6f|
+            client.write_bytes(payload)
+            mut list<b8> received ← []
+
+            for ∞ while received.length() ≺ payload.length() {
+                let list<b8> ∪ none chunk ← peer.read_bytes(payload.length() - received.length())
+                assert chunk ⊭ none
+                let list<b8> part ← chunk coalesce ||
+                assert part.length() ≻ 0
+                received.extend(part)
+            }
+
+            assert received ≡ payload
+            client.close()
+            let list<b8> ∪ none eof ← peer.read_bytes(1)
+            assert eof ⊨ none
+            peer.close()
+            server.close()
+        }
+        catch err {
+            assert false panic "unexpected I/O fault"
+        }
+    }
+}
+
+describe "socket_endpoints" {
+    test "local and remote endpoints match across the loopback pair" {
+        do {
+            let listener.Listener server ← net.listen(0)
+            let int port ← server.port()
+            let connection.Socket client ← net.connect("127.0.0.1", port, false)
+            let connection.Socket peer ← server.accept()
+
+            let endpoint.Endpoint client_local ← client.local()
+            let endpoint.Endpoint client_remote ← client.remote()
+            let endpoint.Endpoint peer_local ← peer.local()
+            let endpoint.Endpoint peer_remote ← peer.remote()
+
+            assert client_local.host ≡ "127.0.0.1"
+            assert client_remote.port ≡ port
+            assert peer_local.port ≡ port
+            assert peer_remote.port ≡ client_local.port
+
+            client.close()
+            peer.close()
+            server.close()
+        }
+        catch err {
+            assert false panic "unexpected I/O fault"
+        }
+    }
+}

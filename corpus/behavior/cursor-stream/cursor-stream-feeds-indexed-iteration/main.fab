@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::cede_cursor_tests::cursor_stream_feeds_indexed_iteration"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio numeri() fiunt → numerus {
+    cede 0
+    cede 1
+    cede 2
+}
+
+incipit {
+    itera ex numeri() sit n {
+        console.out ⇇ "§\n"(n)
+    }
+}
+
++++ text stdout
+0
+1
+2

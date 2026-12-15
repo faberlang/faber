@@ -1,0 +1,334 @@
++++ toml
+locale = "en"
+
++++ faber
+# Pure-Faber zero-dependency 64-bit x86-64 ELF relocatable object (`.o`) writer (`ET_REL`, `EM_X86_64`).
+
+const int ELFCLASS64 = 2
+const int ELFDATA2LSB = 1
+const int EV_CURRENT = 1
+const int ET_REL = 1
+const int EM_X86_64 = 62
+
+const int SHT_PROGBITS = 1
+const int SHT_SYMTAB = 2
+const int SHT_STRTAB = 3
+const int SHT_RELA = 4
+
+const int SHF_ALLOC = 0x2
+const int SHF_EXECINSTR = 0x4
+const int SHF_INFO_LINK = 0x40
+
+const int STB_LOCAL = 0
+const int STB_GLOBAL = 1
+const int STT_NOTYPE = 0
+const int STT_FUNC = 2
+
+const int R_X86_64_PLT32 = 4
+
+@ public
+class DefinedSym {
+    let string name
+    let int offset
+    let int size
+    let bool global
+}
+
+@ public
+class TextReloc {
+    let int offset
+    let string symbol
+    let int addend
+}
+
+@ public
+fn push_u16_le(mut list<int> out, int v) → void {
+    out.append(v ∧ 0xFF)
+    out.append((v ⇒ 8) ∧ 0xFF)
+}
+
+@ public
+fn push_u32_le(mut list<int> out, int v) → void {
+    out.append(v ∧ 0xFF)
+    out.append((v ⇒ 8) ∧ 0xFF)
+    out.append((v ⇒ 16) ∧ 0xFF)
+    out.append((v ⇒ 24) ∧ 0xFF)
+}
+
+@ public
+fn push_u64_le(mut list<int> out, int v) → void {
+    push_u32_le(mut out, v ∧ 0xFFFFFFFF)
+    push_u32_le(mut out, (v ⇒ 32) ∧ 0xFFFFFFFF)
+}
+
+fn pad_align(mut list<int> out, int align) → void {
+    if align ≼ 1 then return
+
+    let int rem ← out.length() % align
+
+    if rem ≢ 0 {
+        let int need ← align - rem
+
+        for range 0 ‥ need {
+            out.append(0)
+        }
+    }
+}
+
+fn string_bytes(string s) → list<int> {
+    let lb8 raw ↤ s
+    mut list<int> out ← []
+
+    for from raw let b {
+        let u8 u ↤ b
+        let int v ↤ u ⊥ 0
+        out.append(v ∧ 0xFF)
+    }
+
+    return out
+}
+
+fn append_cstr(mut list<int> tab, string s) → int {
+    let int off ← tab.length()
+
+    for from string_bytes(s) let b {
+        tab.append(b)
+    }
+
+    tab.append(0)
+    return off
+}
+
+fn find_name_idx(list<string> names, string target) → int {
+    mut int i ← 0
+
+    for from names let n {
+        if n ≡ target ∴ i
+
+        i ↑
+    }
+
+    return -1
+}
+
+fn sort_strings(mut list<string> items) → void {
+    let int n ← items.length()
+    mut int i ← 1
+
+    for ∞ while i ≺ n {
+        let string key ← items[i]
+        mut int j ← i - 1
+
+        for ∞ while j ≽ 0 and items[j] ≻ key {
+            items[j + 1] ← items[j]
+            j ↓
+        }
+
+        items[j + 1] ← key
+        i ↑
+    }
+}
+
+fn push_shdr(mut list<int> out, int sh_name, int sh_type, int sh_flags, int sh_offset, int sh_size, int sh_link, int sh_info, int sh_addralign, int sh_entsize) → void {
+    push_u32_le(mut out, sh_name)
+    push_u32_le(mut out, sh_type)
+    push_u64_le(mut out, sh_flags)
+    push_u64_le(mut out, 0)
+    push_u64_le(mut out, sh_offset)
+    push_u64_le(mut out, sh_size)
+    push_u32_le(mut out, sh_link)
+    push_u32_le(mut out, sh_info)
+    push_u64_le(mut out, sh_addralign)
+    push_u64_le(mut out, sh_entsize)
+}
+
+@ public
+fn emit_x86_64_object(list<int> text_bytes, list<DefinedSym> defined, list<TextReloc> relocs) → list<int> {
+    let bool has_relocs ← relocs.length() ≻ 0
+    let int text_shndx ← 1
+    let int note_shndx ← when has_relocs then 3 else 2
+    let int symtab_shndx ← note_shndx + 1
+    let int strtab_shndx ← symtab_shndx + 1
+    let int shstrtab_shndx ← strtab_shndx + 1
+    let int shnum ← shstrtab_shndx + 1
+
+    # Collect defined global names sorted deterministically, then undefined external names sorted.
+    mut list<string> def_names ← []
+
+    for from defined let s {
+        if find_name_idx(def_names, s.name) ≺ 0 then def_names.append(s.name)
+    }
+
+    sort_strings(mut def_names)
+
+    mut list<string> undef_names ← []
+
+    for from relocs let r {
+        if find_name_idx(def_names, r.symbol) ≺ 0 and find_name_idx(undef_names, r.symbol) ≺ 0 then undef_names.append(r.symbol)
+    }
+
+    sort_strings(mut undef_names)
+
+    # Build .symtab + .strtab (index 0 = STN_UNDEF; all locals before globals).
+    mut list<int> strtab ← [0]
+    mut list<string> sym_names ← [""]
+    mut list<int> sym_st_name ← [0]
+    mut list<int> sym_st_info ← [0]
+    mut list<int> sym_st_shndx ← [0]
+    mut list<int> sym_st_value ← [0]
+    mut list<int> sym_st_size ← [0]
+
+    for from def_names let name {
+        for from defined let s {
+            if s.name ≡ name and ¬ s.global {
+                sym_names.append(name)
+                sym_st_name.append(append_cstr(mut strtab, name))
+                sym_st_info.append((STB_LOCAL ⇐ 4) ∨ STT_FUNC)
+                sym_st_shndx.append(text_shndx)
+                sym_st_value.append(s.offset)
+                sym_st_size.append(s.size)
+                break
+            }
+        }
+    }
+
+    let int first_global_sym ← sym_names.length()
+
+    for from def_names let name {
+        for from defined let s {
+            if s.name ≡ name and s.global {
+                sym_names.append(name)
+                sym_st_name.append(append_cstr(mut strtab, name))
+                sym_st_info.append((STB_GLOBAL ⇐ 4) ∨ STT_FUNC)
+                sym_st_shndx.append(text_shndx)
+                sym_st_value.append(s.offset)
+                sym_st_size.append(s.size)
+                break
+            }
+        }
+    }
+
+    for from undef_names let name {
+        sym_names.append(name)
+        sym_st_name.append(append_cstr(mut strtab, name))
+        sym_st_info.append((STB_GLOBAL ⇐ 4) ∨ STT_NOTYPE)
+        sym_st_shndx.append(0)
+        sym_st_value.append(0)
+        sym_st_size.append(0)
+    }
+
+    mut list<int> symtab_bytes ← []
+
+    for range 0 ‥ sym_names.length() let i {
+        push_u32_le(mut symtab_bytes, sym_st_name[i])
+        symtab_bytes.append(sym_st_info[i] ∧ 0xFF)
+        symtab_bytes.append(0)
+        push_u16_le(mut symtab_bytes, sym_st_shndx[i])
+        push_u64_le(mut symtab_bytes, sym_st_value[i])
+        push_u64_le(mut symtab_bytes, sym_st_size[i])
+    }
+
+    mut list<int> rela_bytes ← []
+
+    for from relocs let r {
+        let int sym_idx ← find_name_idx(sym_names, r.symbol)
+        let int r_info ← (sym_idx ⇐ 32) ∨ R_X86_64_PLT32
+        push_u64_le(mut rela_bytes, r.offset)
+        push_u64_le(mut rela_bytes, r_info)
+        push_u64_le(mut rela_bytes, r.addend)
+    }
+
+    # Build .shstrtab
+    mut list<int> shstrtab ← [0]
+    let int name_text ← append_cstr(mut shstrtab, ".text")
+    let int name_rela ← when has_relocs then append_cstr(mut shstrtab, ".rela.text") else 0
+    let int name_note ← append_cstr(mut shstrtab, ".note.GNU-stack")
+    let int name_symtab ← append_cstr(mut shstrtab, ".symtab")
+    let int name_strtab ← append_cstr(mut shstrtab, ".strtab")
+    let int name_shstrtab ← append_cstr(mut shstrtab, ".shstrtab")
+
+    # Reserve 64-byte Elf64_Ehdr
+    mut list<int> out ← []
+
+    for range 0 ‥ 64 {
+        out.append(0)
+    }
+
+    # Write section payloads
+    pad_align(mut out, 16)
+    let int off_text ← out.length()
+
+    for from text_bytes let b {
+        out.append(b ∧ 0xFF)
+    }
+
+    mut int off_rela ← 0
+
+    if has_relocs {
+        pad_align(mut out, 8)
+        off_rela ← out.length()
+
+        for from rela_bytes let b {
+            out.append(b)
+        }
+    }
+
+    let int off_note ← out.length()
+
+    pad_align(mut out, 8)
+    let int off_symtab ← out.length()
+
+    for from symtab_bytes let b {
+        out.append(b)
+    }
+
+    let int off_strtab ← out.length()
+
+    for from strtab let b {
+        out.append(b)
+    }
+
+    let int off_shstrtab ← out.length()
+
+    for from shstrtab let b {
+        out.append(b)
+    }
+
+    pad_align(mut out, 8)
+    let int e_shoff ← out.length()
+
+    # Section header 0: SHT_NULL
+    push_shdr(mut out, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+    # Section header 1: .text
+    push_shdr(mut out, name_text, SHT_PROGBITS, SHF_ALLOC ∨ SHF_EXECINSTR, off_text, text_bytes.length(), 0, 0, 16, 0)
+
+    if has_relocs then push_shdr(mut out, name_rela, SHT_RELA, SHF_INFO_LINK, off_rela, rela_bytes.length(), symtab_shndx, text_shndx, 8, 24)
+
+    push_shdr(mut out, name_note, SHT_PROGBITS, 0, off_note, 0, 0, 0, 1, 0)
+    push_shdr(mut out, name_symtab, SHT_SYMTAB, 0, off_symtab, symtab_bytes.length(), strtab_shndx, first_global_sym, 8, 24)
+    push_shdr(mut out, name_strtab, SHT_STRTAB, 0, off_strtab, strtab.length(), 0, 0, 1, 0)
+    push_shdr(mut out, name_shstrtab, SHT_STRTAB, 0, off_shstrtab, shstrtab.length(), 0, 0, 1, 0)
+
+    # Patch Elf64_Ehdr (bytes 0..64)
+    mut list<int> hdr ← [0x7F, 0x45, 0x4C, 0x46, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    push_u16_le(mut hdr, ET_REL)
+    push_u16_le(mut hdr, EM_X86_64)
+    push_u32_le(mut hdr, EV_CURRENT)
+    push_u64_le(mut hdr, 0)
+    push_u64_le(mut hdr, 0)
+    push_u64_le(mut hdr, e_shoff)
+    push_u32_le(mut hdr, 0)
+    push_u16_le(mut hdr, 64)
+    push_u16_le(mut hdr, 0)
+    push_u16_le(mut hdr, 0)
+    push_u16_le(mut hdr, 64)
+    push_u16_le(mut hdr, shnum)
+    push_u16_le(mut hdr, shstrtab_shndx)
+
+    for range 0 ‥ 64 let i {
+        out[i] ← hdr[i]
+    }
+
+    return out
+}

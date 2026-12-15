@@ -1,0 +1,19 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio total(u8 fallback) → numerus {
+    redde reducta via summa ex 254 … 257 sit j ↦ u8 ⊥ fallback si j ≻ 6 ∴ j ↦ numerus
+}
+
+incipit {
+    console.out ⇇ "§\n"(total(7))
+}
+
++++ text stdout
+523

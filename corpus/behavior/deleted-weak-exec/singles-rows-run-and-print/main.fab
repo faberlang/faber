@@ -1,0 +1,110 @@
++++ toml
+origin = "crates/radix-hir-rust/src/expr/rust_route_singles_test.rs::singles_rows_emit_rust_that_compiles_and_runs"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio parse_or_zero(textus ∪ nihil text) → numerus {
+    si text ⊭ nihil ergo redde text ↦ numerus ⊥ 0
+
+    redde 0
+}
+
+functio involve(lista<numerus> values) → lista<numerus> ∪ nihil {
+    redde values
+}
+
+functio literal_absolute() → f32 {
+    sit f32 magnitude ← (-2.0).abs()
+    redde magnitude
+}
+
+incipit {
+    sit lista<numerus> base ← [1, 2]
+    varia lista<numerus> ∪ nihil values ← involve(base)
+    values!appende(3)
+    values!appende(4)
+    console.out ⇇ "§\n"(values!longitudo())
+    console.out ⇇ "§\n"(values![2])
+
+    console.out ⇇ "§\n"(parse_or_zero("12"))
+    console.out ⇇ "§\n"(parse_or_zero("not a number"))
+    console.out ⇇ "§\n"(parse_or_zero(nulla))
+
+    sit u8 small ← 7
+
+    si small ≡ 300 {
+        console.out ⇇ "§\n"("unexpected")
+    }
+    secus {
+        console.out ⇇ "§\n"("different")
+    }
+
+    si -1 ≡ small {
+        console.out ⇇ "§\n"("unexpected")
+    }
+    secus {
+        console.out ⇇ "§\n"("different")
+    }
+
+    si small ≡ 7 {
+        console.out ⇇ "§\n"("equal")
+    }
+    secus {
+        console.out ⇇ "§\n"("unexpected")
+    }
+
+    varia tabula<iuncta<textus>, i32> totals ← vacua
+    totals[["east"]] ← 5
+
+    itera ex totals apud [regio] sit amount {
+        console.out ⇇ "§ §\n"(regio.longitudo(), amount)
+    }
+
+    totals[["x"]] ← 7
+    varia numerus weighted ← 0
+
+    itera ex totals apud [regio] sit amount {
+        weighted ← weighted + (regio.longitudo() ↦ i32) * amount
+    }
+
+    console.out ⇇ "§\n"(weighted)
+
+    sit littera letter ← 'a'
+
+    elige letter {
+        casu 'a' {
+            console.out ⇇ "§\n"("hit")
+        }
+        ceterum {
+            console.out ⇇ "§\n"("miss")
+        }
+    }
+
+    sit f32 two ← 2.0
+
+    si literal_absolute() ≡ two {
+        console.out ⇇ "§\n"("absolute")
+    }
+    secus {
+        console.out ⇇ "§\n"("wrong absolute")
+    }
+}
+
++++ text stdout
+4
+3
+12
+0
+0
+different
+different
+equal
+4 5
+27
+hit
+absolute

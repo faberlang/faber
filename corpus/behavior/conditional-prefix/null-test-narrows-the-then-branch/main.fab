@@ -1,0 +1,10 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(textus ∪ nihil x) → numerus {
+    redde ubi x ⊭ nihil ergo x.longitudo() secus 0
+}

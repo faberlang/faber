@@ -1,0 +1,21 @@
++++ toml
+embed = true
+term = "purus"
+kind = "reject"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "A pure function cannot call an impure closure field."
+syntax = "fn invoke(Holder h) pure → int { return h.cb(1) }"
+related = ["purus"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0982"
+
+[case.expect]
+check_only = true
+
++++ faber
+class Holder { let (int) → int cb }
+fn invoke(Holder h) pure → int { return h.cb(1) }
+main {}

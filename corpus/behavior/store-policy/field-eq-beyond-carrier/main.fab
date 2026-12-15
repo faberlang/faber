@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+diagnostics = ["E1069"]
+
++++ faber
+const i64 A = 10000000000003
+class Box { let saturating<u8> value = A * A * A }
+
+main {}

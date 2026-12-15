@@ -1,0 +1,8 @@
++++ toml
+locale = "la"
+diagnostics = ["E0598"]
+
++++ faber
+incipit {
+    sit complexus<i32> a ← complexus<i32> { re ← 1, im ← 2 }
+}

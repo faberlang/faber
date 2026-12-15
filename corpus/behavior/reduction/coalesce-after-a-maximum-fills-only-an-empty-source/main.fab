@@ -1,0 +1,41 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Ruling 2026-11-12 item 5: `coalesce` after a reduction is the general operator on its
+# result. A maximum over a source that may be empty is `T ∪ none`, and the fallback is used
+# only when the source is empty: it never seeds the fold.
+fn peak<size N>(tensor<f32, [N]> xs) → f32 {
+    return reduce via max from xs at [i] let v {
+        return v
+    } coalesce (-7.0)
+}
+
+fn lowest<size N>(tensor<f32, [N]> xs) → f32 {
+    return reduce via min from xs at [i] let v {
+        return v
+    } coalesce 9.0
+}
+
+main {
+    mut tensor<f32, [3]> a ← tf32[3] {}
+    a[[0]] ← -2.0
+    a[[1]] ← -5.0
+    a[[2]] ← -3.0
+    let tensor<f32, [0]> e ← tf32[0] {}
+    console.out ⇇ "§\n"(peak(a))
+    console.out ⇇ "§\n"(peak(e))
+    console.out ⇇ "§\n"(lowest(a))
+    console.out ⇇ "§\n"(lowest(e))
+}
+
++++ text stdout
+-2.0
+-7.0
+-5.0
+9.0

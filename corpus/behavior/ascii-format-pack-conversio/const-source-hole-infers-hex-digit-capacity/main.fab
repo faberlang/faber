@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ascii_format_pack_conversio_test.rs::const_source_hole_infers_hex_digit_capacity"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit ascii[2] hex ← 255 ↦ ascii[_] via hex
+}

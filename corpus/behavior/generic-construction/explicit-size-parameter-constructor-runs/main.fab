@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/explicit_generic_constructor_test.rs::explicit_size_parameter_constructor_runs"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A constructor with an explicit `size` parameter runs.
+class Box<size N> {
+    mut vector<f32, [N]> minima
+
+    fn scalar() → f32 {
+        return 1.5
+    }
+}
+
+main {
+    let vector<f32, [3]> v ← [1.0, 2.0, 3.0] ↦ vector<f32, [3]>
+    let Box<size 3> b ← Box<size 3> { minima = v }
+    console.out ⇇ "§\n"(b.scalar())
+}
+
++++ text stdout
+1.5

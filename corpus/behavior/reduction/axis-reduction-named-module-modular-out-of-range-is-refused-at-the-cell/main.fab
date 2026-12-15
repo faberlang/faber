@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::axis_reduction_named_module_modular_out_of_range_is_refused_at_the_cell"
+locale = "la"
+diagnostics = ["E1069"]
+
++++ faber
+
+fixum modulus<u8> K = 256
+functio folded(tensor<f32, [2, 3]> g) → tensor<f32, [3]> { redde g.summa(axis K) }

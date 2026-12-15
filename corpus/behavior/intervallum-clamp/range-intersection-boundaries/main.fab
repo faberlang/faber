@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    let range<int> base ← 0 … 10
+    let range<int> left ← base.clamp(-5 … 5)
+    let range<int> right ← base.clamp(5 ‥ 15)
+    let range<int> point ← base.clamp(10 … 15)
+    let range<int> contained ← base.clamp(2 ‥ 4)
+    assert left.length() ≡ 6
+    assert right.length() ≡ 6
+    assert point.length() ≡ 1
+    assert contained.length() ≡ 2
+}

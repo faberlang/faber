@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/relations_test.rs::equality_relation_relaxed_admits_mixed_width_pairs"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    assert 1 ∷ i64 ≅ 1 ∷ u64
+    assert 1 ∷ i64 ≅ 1.0 ∷ f64
+    assert 1 ∷ u64 ≅ 1.0 ∷ f64
+    assert 1 ∷ i64 ≈ 1 ∷ u64
+}

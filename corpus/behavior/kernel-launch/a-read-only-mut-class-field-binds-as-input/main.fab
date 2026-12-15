@@ -1,0 +1,58 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class State {
+    mut tensor<f32, [8]> big
+    mut tensor<f32, [4]> small
+}
+
+@ public
+kernel update(mut State st) → void {
+    for from st.big at [i] thread lane let v {
+        st.big[[i]] ← v + st.small[[i % 4]]
+    }
+}
+
+main {
+    mut tensor<f32, [8]> big ← tf32[8] {}
+    mut tensor<f32, [4]> small ← tf32[4] {}
+
+    for exclusive 8 let i {
+        big[[i]] ← i ↦ f32
+    }
+
+    for exclusive 4 let i {
+        small[[i]] ← (i + 10) ↦ f32
+    }
+
+    mut State st ← State { big = big, small = small }
+    update(mut st)
+
+    for exclusive 8 let i {
+        console.out ⇇ "§\n"(st.big[[i]])
+    }
+
+    for exclusive 4 let i {
+        console.out ⇇ "§\n"(st.small[[i]])
+    }
+}
+
++++ text stdout
+10.0
+12.0
+14.0
+16.0
+14.0
+16.0
+18.0
+20.0
+10.0
+11.0
+12.0
+13.0

@@ -1,0 +1,53 @@
++++ toml
+origin = "crates/radix-module/src/mir/runtime_extent_itera_test.rs::zero_runtime_extent_runs_zero_iterations"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A zero run-time extent runs zero loop iterations, whole-rank or inner.
+fn rt(int v) → int {
+    return v
+}
+
+main {
+    let int n ← rt(0)
+    let int m ← rt(2)
+    let list<f32> none ← []
+    let tf32[2, size n] a ← none ↦ tensor<f32, [2, size n]>
+    let tf32[size n] b ← none ↦ tensor<f32, [size n]>
+    let tf32[size m, 0] e ← none ↦ tensor<f32, [size m, 0]>
+    mut int rank2 ← 0
+
+    for from a at [i, j] let c {
+        rank2 ← rank2 + 1
+    }
+
+    mut int rank1 ← 0
+
+    for from b let c {
+        rank1 ← rank1 + 1
+    }
+
+    for from b at [i] let c {
+        rank1 ← rank1 + 1
+    }
+
+    mut int empty_inner ← 0
+
+    for from e at [i, j] let c {
+        empty_inner ← empty_inner + 1
+    }
+
+    console.out ⇇ "§\n"(rank2)
+    console.out ⇇ "§\n"(rank1)
+    console.out ⇇ "§\n"(empty_inner)
+}
+
++++ text stdout
+0
+0
+0

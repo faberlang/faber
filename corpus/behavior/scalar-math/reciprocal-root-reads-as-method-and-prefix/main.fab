@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-intrinsics/src/registry.rs::rsqrt_scalar_and_lift_rows"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit fractus negzero ← (-0.0).rsqrt()
+    sit fractus neg ← (-1.0).rsqrt()
+    console.out ⇇ "§\n"(4.0.rsqrt())
+    console.out ⇇ "§\n"(rsqrt 2.0)
+    console.out ⇇ "§\n"(negzero)
+    console.out ⇇ "§\n"(rsqrt 4.0)
+    console.out ⇇ "§\n"(0.0.rsqrt())
+    console.out ⇇ "§\n"(neg)
+}
+
++++ text stdout
+0.5
+0.7071067811865475
+-inf
+0.5
+inf
+NaN

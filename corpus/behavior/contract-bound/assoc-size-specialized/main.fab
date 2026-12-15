@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-mir-lower/src/lower/assoc_size_test.rs::assoc_size_specializes_owner_parameter"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+implendum Mensuratum {
+    fixum magnitudo N
+    functio lege() → numerus
+}
+
+genus Arca<magnitudo D> implet Mensuratum {
+    varia numerus pondus
+    fixum magnitudo N = D
+
+    functio lege() → numerus { redde Arca.N }
+}
+
+incipit {
+    sit Arca<magnitudo 3> a ← Arca<magnitudo 3> { pondus ← 0 }
+    sit Arca<magnitudo 7> b ← Arca<magnitudo 7> { pondus ← 0 }
+    console.out ⇇ "§\n"(a.lege())
+    console.out ⇇ "§\n"(b.lege())
+}
+
++++ text stdout
+3
+7

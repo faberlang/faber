@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_lista_conversio_test.rs::octeti_literal_to_lista_u8_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit _ b ← |de ad be ef| ↦ lista<u8>
+}

@@ -1,0 +1,74 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ json
+class Child {
+    mut int value
+}
+
+type MaybeChild = Child ∪ none
+
+@ json
+class NullableSlots {
+    mut list<MaybeChild> items
+    mut map<string, MaybeChild> index
+}
+
+@ json
+class RequiredSlots {
+    mut list<Child> items
+    mut map<string, Child> index
+}
+
+fn nullable(string label, json doc, NullableSlots fallback) → void {
+    let NullableSlots result ← doc ↦ NullableSlots ⊥ fallback
+    console.out ⇇ "§\n"(label)
+    console.out ⇇ "§\n"(result.items)
+    console.out ⇇ "§\n"(result.index)
+}
+
+fn required(string label, json doc, RequiredSlots fallback) → void {
+    let RequiredSlots result ← doc ↦ RequiredSlots ⊥ fallback
+    console.out ⇇ "§\n"(label)
+    console.out ⇇ "§\n"(result.items)
+}
+
+main {
+    let Child sentinel ← Child { value = -1 }
+    let NullableSlots fallback ← NullableSlots { items = [sentinel], index = {} }
+    let RequiredSlots required_fallback ← RequiredSlots { items = [sentinel], index = {} }
+    nullable("mixed", { "items": [null, { "value": 2 }], "index": { "a": null, "b": { "value": 3 } } }, fallback)
+    nullable("bad_list", { "items": [null, true], "index": {} }, fallback)
+    nullable("missing_list", { "items": [{}], "index": {} }, fallback)
+    nullable("bad_map", { "items": [], "index": { "a": true } }, fallback)
+    nullable("missing_map", { "items": [], "index": { "a": {} } }, fallback)
+    required("required_list", { "items": [null], "index": {} }, required_fallback)
+    required("required_map", { "items": [], "index": { "a": null } }, required_fallback)
+}
+
++++ text stdout
+mixed
+[none, Child { value = 2 }]
+{"a": none, "b": Child { value = 3 }}
+bad_list
+[Child { value = -1 }]
+{}
+missing_list
+[Child { value = -1 }]
+{}
+bad_map
+[Child { value = -1 }]
+{}
+missing_map
+[Child { value = -1 }]
+{}
+required_list
+[Child { value = -1 }]
+required_map
+[Child { value = -1 }]

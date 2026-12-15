@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "./math" math
+
+main {
+    let list<f32> flat ← [0.0, 0.0, 0.0, 0.0]
+    let tensor<f32, [2, 2]> x ← flat ↦ tensor<f32, [2, 2]>
+    let list<int> xs ← [0]
+    let list<tensor<f32, [2, 2]>> full ← math.apply<via full>(xs)
+    let list<tensor<f32, [2, 2]>> causal ← math.apply<via causal>(xs)
+    console.out ⇇ "§\n"( x.softmax<via full>())
+    console.out ⇇ "§\n"( full[0])
+    console.out ⇇ "§\n"( x.softmax<via causal>())
+    console.out ⇇ "§\n"( causal[0])
+}
+
++++ text stdout
+[0.5, 0.5, 0.5, 0.5]
+[0.5, 0.5, 0.5, 0.5]
+[1.0, 0.0, 0.5, 0.5]
+[1.0, 0.0, 0.5, 0.5]

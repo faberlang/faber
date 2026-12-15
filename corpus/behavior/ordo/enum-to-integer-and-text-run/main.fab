@@ -1,0 +1,35 @@
++++ toml
+origin = "crates/radix-module/src/mir/ordo_conversio_test.rs::enum_to_integer_and_text_run"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+ordo Color {
+    rubrum,
+    viridis,
+    caeruleum
+}
+
+ordo Status {
+    pendens = 10,
+    actum,
+    finitum = -3,
+    deletum
+}
+
+incipit {
+    console.out ⇇ "§\n"(Color.viridis ↦ numerus)
+    console.out ⇇ "§\n"(Status.actum ↦ numerus)
+    console.out ⇇ "§\n"(Status.deletum ↦ numerus)
+    console.out ⇇ "§\n"(Color.caeruleum ↦ textus)
+}
+
++++ text stdout
+1
+11
+-2
+caeruleum

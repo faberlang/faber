@@ -1,0 +1,488 @@
++++ toml
+locale = "en"
+
++++ faber
+# =============================================================================
+# exact.fab — exact-integer caps, range axes, and generated Odin helpers.
+# =============================================================================
+#
+# This module is imported by emitter.fab, which turns the compiler's canonical
+# high-level intermediate representation (HIR) into Odin. An exact integer is
+# a mathematical integer tracked host-side while compiling, not an Odin value.
+#   • Local and Operand describe the values the emitter tracks while walking
+#     expressions: a source binding and one emitted expression fragment.
+#   • Axis describes one range axis: the Odin pieces for a loop plus the
+#     source-level extent that the emitter uses for lockstep checks.
+#   • in_exact_cap and fold_const_binary enforce the exact-integer cap, while
+#     fits_i64 selects the plain i64 window; constants fold before emission.
+#   • emit_axis_nest and emit_lockstep_loop build nested and lockstep loops.
+#   • exact_int_helpers is a «…» block string holding Odin source for the
+#     sign-and-magnitude helpers. emitter.fab writes it once, only when the
+#     program needs the exact representation.
+#
+# File shape: `+++ toml` above is the frontmatter section; `locale` selects
+# the English reader surface, and `+++ faber` opens the executable body.
+# `@ public` exports a declaration to other modules, while
+# `import from "./hir"` brings in the HIR query helpers used for type codes.
+
+import from "./hir"
+
+# A source binding known to the emitter. `class` declares a record; its
+# fields use the type-first form `let <type> <name>` and have no initializer.
+# `name` is the generated Odin identifier, `ty` is a HIR type code
+# (hir.TY_INT or hir.TY_TEXT), and `const_val` is an i128 exact integer when
+# `has_const` is true, letting the emitter fold references to known constants.
+@ public
+class Local {
+    let string name
+    let int ty
+    let bool has_const
+    let i128 const_val
+}
+
+# One emitted expression fragment, before it is placed into Odin output.
+# `text` is Odin source: a literal, a name, or a call. `ty` and the constant
+# fields match Local. `int_repr` is REPR_I64 for a plain i64 value or
+# REPR_EXACT for a sign-and-magnitude Faber_Exact_Int, so callers know when
+# to widen, narrow, or materialize the fragment before using it.
+@ public
+class Operand {
+    let string text
+    let int ty
+    let bool has_const
+    let i128 const_val
+    let int int_repr
+}
+
+# One range axis. The first five strings are Odin source fragments: `binder`
+# is the loop variable, `init`, `cond`, and `advance` fill
+# `for binder: i64 = init; cond; advance`, and `overflow` is a boolean guard
+# emitted as `if overflow do break` before the next step. The extent_* fields
+# preserve the source range's bounds, step, direction, and inclusive/implied flags; the
+# emitter uses them for lockstep cardinality and coordinate checks, not for
+# the loop body itself.
+@ public
+class Axis {
+    let string binder
+    let string init
+    let string cond
+    let string advance
+    let string overflow
+    let string extent_start
+    let string extent_end
+    let string extent_step
+    let bool extent_inclusive
+    let bool extent_implied
+    let bool extent_descending
+}
+
+# Comparisons use glyphs: ≽ is >=, ≼ is <=, ≻ is >, ≺ is <, ≡ is ==, and
+# ≢ is !=. `fn ... → bool` declares a success return type, and `return`
+# produces the value. This predicate accepts only exact integers inside the
+# asymmetric cap defined with the CAP_* constants below.
+@ public
+fn in_exact_cap(i128 v) → bool {
+    return v ≽ CAP_MIN and v ≼ CAP_MAX
+}
+
+# The plain i64 window is narrower than the exact cap. Values inside it are
+# emitted as ordinary Odin literals; in-cap values outside it need the exact
+# representation.
+@ public
+fn fits_i64(i128 v) → bool {
+    return v ≽ I64_MIN_VAL and v ≼ I64_MAX_VAL
+}
+
+# Map a HIR type code to the Odin type name used in generated declarations.
+@ public
+fn odin_type_name(int ty) → string {
+    if ty ≡ hir.TY_INT then return "i64"
+
+    return "string"
+}
+
+# Body text arrives as lines; each non-empty line is inserted one level
+# deeper without reindenting its own content. `mut` before a parameter type
+# declares a mutable borrow, so `out.append` extends the caller's list.
+# Variables bind with `let <type> <name> ← <value>`; `←` binds a declaration
+# or reassigns a value, while `=` initializes record fields and const values.
+# `for from lines let line` walks a collection. `"..."(args)` is a string
+# template: each `§` hole is replaced by the next argument, as in
+# `"\t§\n"(line)`.
+fn append_indented_lines(mut list<string> out, string body_text) → void {
+    if body_text ≡ "" then return
+
+    let list<string> lines ← body_text.split("\n")
+
+    for from lines let line {
+        if line ≢ "" {
+            out.append("\t§\n"(line))
+        }
+    }
+}
+
+# The neutral axis returned when a range is rejected or unsupported. `Axis {`
+# starts a record literal and `field = value` initializes a field; `=` here is
+# field initialization, not variable assignment. The neutral record starts at
+# 0 with step 1 until the emitter fills in the remaining axis pieces.
+@ public
+fn empty_axis() → Axis {
+    return Axis {
+        binder = "",
+        init = "",
+        cond = "",
+        advance = "",
+        overflow = "",
+        extent_start = "0",
+        extent_end = "0",
+        extent_step = "1",
+        extent_inclusive = false,
+        extent_implied = true,
+        extent_descending = false
+    }
+}
+
+# An ordinary explicit range is strictly ascending. Inverted bounds therefore
+# make an empty walk; they do not silently turn into a countdown. Inclusive
+# ends use <= and exclusive ends use <. The positive `magnitude` is added while
+# ascending, and the guard runs before the for header advances at i64 max.
+@ public
+fn build_explicit_axis(string binder, string start_temp, string end_temp, string magnitude, bool inclusive) → Axis {
+    let string op ← inclusive ✓ "<=" ✗ "<"
+    let string cond ← "§ § §"(binder, op, end_temp)
+    let string advance ← "§ += §"(binder, magnitude)
+    let string overflow ← "§ > 9223372036854775807 - §"(binder, magnitude)
+    return Axis {
+        binder = binder,
+        init = start_temp,
+        cond = cond,
+        advance = advance,
+        overflow = overflow,
+        extent_start = start_temp,
+        extent_end = end_temp,
+        extent_step = magnitude,
+        extent_inclusive = inclusive,
+        extent_implied = false,
+        extent_descending = false
+    }
+}
+
+# A reverse range uses the source's upper bound as its first endpoint (one
+# below it for an exclusive upper bound), then walks down while including the
+# lower bound. Exclusive ranges guard the i64 minimum before forming `upper - 1`;
+# this keeps an empty reverse span from wrapping before its condition runs.
+@ public
+fn build_descending_axis(string binder, string start_temp, string end_temp, string magnitude, bool inclusive) → Axis {
+    let string init ← inclusive ✓ end_temp ✗ "§ - 1 if § > -9223372036854775808 else -9223372036854775808"(end_temp, end_temp)
+    let string cond ← inclusive ✓ "§ >= §"(binder, start_temp) ✗ "§ > -9223372036854775808 && § >= §"(end_temp, binder, start_temp)
+    let string advance ← "§ -= §"(binder, magnitude)
+    let string overflow ← "§ < -9223372036854775808 + §"(binder, magnitude)
+    return Axis {
+        binder = binder,
+        init = init,
+        cond = cond,
+        advance = advance,
+        overflow = overflow,
+        extent_start = start_temp,
+        extent_end = end_temp,
+        extent_step = magnitude,
+        extent_inclusive = inclusive,
+        extent_implied = false,
+        extent_descending = true
+    }
+}
+
+# An implied range axis is the zero-start form: it walks 0 up to the end
+# expression, inclusive or exclusive, and always ascends. Only the upper
+# overflow guard is needed because the binder cannot move downward.
+@ public
+fn build_implied_axis(string binder, string end_temp, string magnitude, bool inclusive) → Axis {
+    let string op ← inclusive ✓ "<=" ✗ "<"
+    let string cond ← "§ § §"(binder, op, end_temp)
+    let string advance ← "§ += §"(binder, magnitude)
+    let string overflow ← "§ > 9223372036854775807 - §"(binder, magnitude)
+    return Axis {
+        binder = binder,
+        init = "0",
+        cond = cond,
+        advance = advance,
+        overflow = overflow,
+        extent_start = "0",
+        extent_end = end_temp,
+        extent_step = magnitude,
+        extent_inclusive = inclusive,
+        extent_implied = true,
+        extent_descending = false
+    }
+}
+
+# Only these HIR arithmetic operators fold at compile time; other operations
+# are emitted for runtime execution instead.
+@ public
+fn is_folding_op(string op) → bool {
+    switch op {
+        case "add" { return true }
+        case "sub" { return true }
+        case "mul" { return true }
+        case "div" { return true }
+        case "mod" { return true }
+    }
+
+    return false
+}
+
+# `→ i128 ⇥ string` returns an exact integer or a recoverable error string:
+# `throw` raises the error and the caller handles it with `do { ... } catch`.
+# Multiplication can leave the cap even when both operands are inside it, so
+# compare magnitudes before multiplying; this also keeps the i128 product safe.
+fn checked_mul_cap(i128 a, i128 b) → i128 ⇥ string {
+    let i128 abs_a ← a ≺ 0 ✓ -a ✗ a
+    let i128 abs_b ← b ≺ 0 ✓ -b ✗ b
+
+    if abs_b ≢ 0 and abs_a ≻ CAP_MAX / abs_b {
+        throw "integer constant beyond the 64-bit representation cap"
+    }
+
+    return a * b
+}
+
+# Fold a constant binary operation over exact integers. Both operands must be
+# inside the cap. Addition and subtraction results are rechecked by the
+# emitter when the folded value is emitted, while multiplication checks its
+# product here. Division and remainder by zero are distinct errors. Faber `/`
+# and `%` already use floor semantics, so i128 division matches the language.
+@ public
+fn fold_const_binary(string op, i128 a, i128 b) → i128 ⇥ string {
+    if ¬in_exact_cap(a) or ¬in_exact_cap(b) {
+        throw "integer constant beyond the 64-bit representation cap"
+    }
+
+    switch op {
+        case "add" { return a + b }
+        case "sub" { return a - b }
+        case "mul" { return checked_mul_cap(a, b) }
+        case "div" {
+            if b ≡ 0 then throw "integer division by zero"
+
+            return a / b
+        }
+        case "mod" {
+            if b ≡ 0 then throw "integer remainder by zero"
+
+            return a % b
+        }
+    }
+
+    return a
+}
+
+# Build nested loops for a range product, or a single range, as one `for` per
+# axis with the leftmost axis outermost. Each `_ = binder` line marks an Odin
+# loop variable as used. append_indented_lines inserts the body one level
+# deeper. `for exclusive count let i` counts upward from 0 and stops before
+# count, so guards and closing braces are emitted from the innermost axis
+# outward: a guard runs after the body, before the for header advances, and
+# breaks before that step could overflow.
+@ public
+fn emit_axis_nest(mut list<string> out, list<Axis> axes, string body_text) → void {
+    for from axes let axis {
+        out.append("\tfor §: i64 = §; §; § {\n"(axis.binder, axis.init, axis.cond, axis.advance))
+    }
+
+    for from axes let axis {
+        out.append("\t\t_ = §\n"(axis.binder))
+    }
+
+    append_indented_lines(mut out, body_text)
+    let int count ← axes.length()
+
+    for exclusive count let i {
+        let Axis axis ← axes[count - 1 - i]
+        out.append("\t\tif § do break\n"(axis.overflow))
+        out.append("\t}\n")
+    }
+}
+
+# Build one loop that walks aligned range axes in lockstep instead of nesting
+# them. Every binder is declared before the loop, the axis conditions are
+# joined with `&&`, and all binders advance after one shared body; the
+# optional coordinate counts iterations from 0. `mut` on a local declares a
+# mutable binding, so `conds` can grow. Overflow guards break the single
+# shared loop. emitter.fab emits equal-length checks before calling, so all
+# axes end together.
+@ public
+fn emit_lockstep_loop(mut list<string> out, list<Axis> axes, string coord_name, string body_text) → void {
+    for from axes let axis {
+        out.append("\t§: i64 = §\n"(axis.binder, axis.init))
+    }
+
+    if coord_name ≢ "" {
+        out.append("\t§: i64 = 0\n"(coord_name))
+    }
+
+    mut list<string> conds ← []
+
+    for from axes let axis {
+        conds.append("(§)"(axis.cond))
+    }
+
+    out.append("\tfor § {\n"(conds.join(" && ")))
+
+    for from axes let axis {
+        out.append("\t\t_ = §\n"(axis.binder))
+    }
+
+    if coord_name ≢ "" {
+        out.append("\t\t_ = §\n"(coord_name))
+    }
+
+    append_indented_lines(mut out, body_text)
+
+    for from axes let axis {
+        out.append("\t\tif § do break\n"(axis.overflow))
+    }
+
+    for from axes let axis {
+        out.append("\t\t§\n"(axis.advance))
+    }
+
+    if coord_name ≢ "" {
+        out.append("\t\t§ += 1\n"(coord_name))
+    }
+
+    out.append("\t}\n")
+}
+
+# Representation tags stored in Operand.int_repr. `const` declares a
+# compile-time constant and binds its value with `=`; variables use `←`.
+@ public
+const int REPR_I64 = 0
+@ public
+const int REPR_EXACT = 1
+
+# Exact-integer bounds. The cap is asymmetric because the generated
+# representation is a sign plus a u64 magnitude: positives reach
+# CAP_MAX = 2^64 - 1, while negatives stop at CAP_MIN = -2^63 (the i64
+# minimum), so every accepted negative still narrows to i64. I64_MIN_VAL and
+# I64_MAX_VAL are the narrower bounds of a plain i64; fits_i64 uses them to
+# choose between a plain literal and the exact representation.
+@ public
+const i128 CAP_MIN = -9223372036854775808
+@ public
+const i128 CAP_MAX = 18446744073709551615
+@ public
+const i128 I64_MIN_VAL = -9223372036854775808
+@ public
+const i128 I64_MAX_VAL = 9223372036854775807
+
+# =============================================================================
+# Exact integer helpers (generated Odin, emitted only when needed)
+# =============================================================================
+#
+# `exact_int_helpers` returns one «…» block string. Guillemet literals need no
+# escaping for quotes, may span lines, and end at the first `»`, so this block
+# can hold Odin source without escaping its quotes. emitter.fab writes it once,
+# before main, only when need_exact_int is set: a constant outside i64, exact
+# arithmetic or conversion, an exact reduction, or exact printing needs these
+# helpers.
+#
+# The generated type is sign-and-magnitude rather than i64: `negative` plus a
+# u64 `magnitude` covers every exact integer in the cap. `make` normalizes
+# zero and rejects a negative magnitude beyond 2^63; `from_i64` converts
+# without negating i64 min; `to_i64` narrows and panics outside i64; `neg`,
+# `add`, `sub`, and `mul` do checked magnitude arithmetic and panic on
+# overflow; `to_string` renders the sign and decimal digits. The literal is
+# data: Faber does not parse the Odin source inside it.
+@ public
+fn exact_int_helpers() → string {
+    return «Faber_Exact_Int :: struct {
+    negative: bool,
+    magnitude: u64,
+}
+
+faber_exact_make :: proc(negative: bool, magnitude: u64) -> Faber_Exact_Int {
+    if negative && magnitude > 9223372036854775808 do panic("integer overflow")
+    return Faber_Exact_Int{negative && magnitude != 0, magnitude}
+}
+
+faber_exact_from_i64 :: proc(value: i64) -> Faber_Exact_Int {
+    if value < 0 {
+        return faber_exact_make(true, u64(-(value + 1)) + 1)
+    }
+    return faber_exact_make(false, u64(value))
+}
+
+faber_exact_to_i64 :: proc(value: Faber_Exact_Int) -> i64 {
+    if value.negative {
+        if value.magnitude > 9223372036854775808 do panic("integer overflow")
+        if value.magnitude == 9223372036854775808 do return -9223372036854775807 - 1
+        return -i64(value.magnitude)
+    }
+    if value.magnitude > 9223372036854775807 do panic("integer overflow")
+    return i64(value.magnitude)
+}
+
+faber_exact_neg :: proc(value: Faber_Exact_Int) -> Faber_Exact_Int {
+    if value.negative && value.magnitude > 9223372036854775808 do panic("integer overflow")
+    return faber_exact_make(!value.negative, value.magnitude)
+}
+
+faber_exact_add :: proc(a, b: Faber_Exact_Int) -> Faber_Exact_Int {
+    if (a.negative && a.magnitude > 9223372036854775808) || (b.negative && b.magnitude > 9223372036854775808) do panic("integer overflow")
+    if a.negative == b.negative {
+        if a.magnitude > 18446744073709551615 - b.magnitude do panic("integer overflow")
+        return faber_exact_make(a.negative, a.magnitude + b.magnitude)
+    }
+    if a.magnitude >= b.magnitude {
+        return faber_exact_make(a.negative, a.magnitude - b.magnitude)
+    }
+    return faber_exact_make(b.negative, b.magnitude - a.magnitude)
+}
+
+faber_exact_sub :: proc(a, b: Faber_Exact_Int) -> Faber_Exact_Int {
+    if (a.negative && a.magnitude > 9223372036854775808) || (b.negative && b.magnitude > 9223372036854775808) do panic("integer overflow")
+    if a.negative != b.negative {
+        if a.magnitude > 18446744073709551615 - b.magnitude do panic("integer overflow")
+        return faber_exact_make(a.negative, a.magnitude + b.magnitude)
+    }
+    if a.magnitude >= b.magnitude {
+        return faber_exact_make(a.negative, a.magnitude - b.magnitude)
+    }
+    return faber_exact_make(!a.negative, b.magnitude - a.magnitude)
+}
+
+faber_exact_mul :: proc(a, b: Faber_Exact_Int) -> Faber_Exact_Int {
+    if (a.negative && a.magnitude > 9223372036854775808) || (b.negative && b.magnitude > 9223372036854775808) do panic("integer overflow")
+    if b.magnitude != 0 && a.magnitude > 18446744073709551615 / b.magnitude do panic("integer overflow")
+    return faber_exact_make(a.negative != b.negative, a.magnitude * b.magnitude)
+}
+faber_exact_to_string :: proc(value: Faber_Exact_Int) -> string {
+    digits: [20]u8
+    count := 0
+    magnitude := value.magnitude
+    if magnitude == 0 {
+        digits[19] = 48
+        count = 1
+    } else {
+        for magnitude > 0 {
+            digits[19-count] = u8(48 + magnitude % 10)
+            magnitude /= 10
+            count += 1
+        }
+    }
+    offset := 0
+    if value.negative {
+        offset = 1
+    }
+    output := make([]u8, offset+count)
+    if value.negative {
+        output[0] = 45
+    }
+    for i in 0..<count {
+        output[offset+i] = digits[20-count+i]
+    }
+    return string(output)
+}
+
+»
+}

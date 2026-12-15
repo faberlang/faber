@@ -1,0 +1,538 @@
+//! Index fault sites of a lane-form or single-lane kernel (gpu-reset design note): the proven-index
+//! analysis, the `TensorElementCount` and `FaultRecord` resources, and the
+//! reflection's `fault_sites`. Only a kernel with an UNPROVEN index carries
+//! them.
+
+use crate::codegen::Target;
+use crate::driver::{AnalyzedModule, Config, Session};
+use crate::mir::{MirLoweringOptions, lower_analyzed_unit};
+use crate::program::analyze_prepared_program_name;
+use radix_mir::{
+    INDEX_FAULT_TEXT, MirFaultKind, MirKernelReflection, MirKernelResourceKind as Kind, MirKernelSignature,
+};
+
+fn analyze(source: &str) -> AnalyzedModule {
+    analyze_prepared_program_name(
+        &Session::new(Config::default().with_target(Target::HirTypeScript)),
+        "fault-sites.fab",
+        &format!("+++\nlocale = \"en\"\n+++\n{source}"),
+    )
+    .unwrap_or_else(|errors| panic!("source must analyze: {errors:?}"))
+}
+
+/// The device-form signature and reflection of the program's first function.
+fn kernel(source: &str) -> (MirKernelSignature, MirKernelReflection) {
+    let unit = analyze(source);
+    let lowered =
+        lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("device lowering validates");
+    let signature = MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(
+        lowered
+            .validated
+            .program()
+            .functions
+            .iter()
+            .find(|function| function.shader_stage == Some(radix_mir::MirKernelShaderStage::Compute))
+            .expect("the program has a compute kernel"),
+        lowered.validated.validation(),
+        &lowered.interner,
+    )
+    .expect("the lane kernel has an ABI signature");
+    let reflection = MirKernelReflection::from_signature("k", &signature, lowered.validated.validation())
+        .expect("the signature reflects");
+    (signature, reflection)
+}
+
+/// `(binding, kind)` of every resource in binding order.
+fn kinds(signature: &MirKernelSignature) -> Vec<(u32, Kind)> {
+    signature
+        .resources_by_binding()
+        .map(|resource| (resource.binding, resource.kind))
+        .collect()
+}
+
+fn has_fault_channel(signature: &MirKernelSignature) -> bool {
+    kinds(signature)
+        .iter()
+        .any(|(_, kind)| matches!(kind, Kind::TensorElementCount { .. } | Kind::FaultRecord { .. }))
+}
+
+/// A generic kernel `k` over `[H, W]` tensors (shared dims are the
+/// same-shape-type evidence) plus a caller, so the kernel is not orphaned.
+fn program(params: &str, body: &str, call: &str) -> String {
+    format!(
+        r#"
+@ kernel
+@ public
+fn k<size H, size W>({params}) → void {{
+    for from src at [i, j] thread lane let x {{
+        {body}
+    }}
+}}
+
+@ cli "fault-sites"
+@ operand int rows
+@ operand int cols
+main args args {{
+    let size R ← args.rows
+    let size C ← args.cols
+    mut tensor<f32, [R, C]> src ← tf32[R, C] {{}}
+    mut tensor<f32, [R, C]> other ← tf32[R, C] {{}}
+    mut tensor<f32, [R, C]> dst ← tf32[R, C] {{}}
+    {call}
+}}
+"#
+    )
+}
+
+const TWO: &str = "tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst";
+const THREE: &str = "tensor<f32, [H, W]> src, tensor<f32, [H, W]> other, mut tensor<f32, [H, W]> dst";
+
+#[test]
+fn a_plain_lane_copy_carries_no_fault_channel() {
+    let (signature, reflection) = kernel(&program(TWO, "dst[[i, j]] ← x", "k(src, mut dst)"));
+    assert!(!has_fault_channel(&signature), "{:?}", kinds(&signature));
+    assert!(reflection.fault_sites.is_empty());
+    let json = serde_json::to_string(&reflection).expect("reflection serializes");
+    assert!(!json.contains("fault_sites"), "an empty site list is not serialized");
+}
+
+#[test]
+fn binder_indexed_loads_and_stores_carry_no_fault_channel() {
+    let (signature, reflection) = kernel(&program(THREE, "dst[[i, j]] ← x + other[[i, j]]", "k(src, other, mut dst)"));
+    assert!(!has_fault_channel(&signature), "{:?}", kinds(&signature));
+    assert!(reflection.fault_sites.is_empty());
+}
+
+#[test]
+fn a_depth_plane_style_vector_kernel_carries_no_fault_channel() {
+    let source = r#"
+@ kernel
+@ public
+fn k<size H, size W>(tensor<vector<f32, size 4>, [H, W]> state, mut tensor<f32, [H, W]> depth) → void {
+    for from state at [i, j] thread lane let c {
+        depth[[i, j]] ← c[0]
+    }
+}
+
+@ cli "fault-sites"
+@ operand int rows
+@ operand int cols
+main args args {
+    let size R ← args.rows
+    let size C ← args.cols
+    mut tensor<vector<f32, size 4>, [R, C]> state ← tensor<vector<f32, size 4>, [R, C]> {}
+    mut tensor<f32, [R, C]> depth ← tf32[R, C] {}
+    k(state, mut depth)
+}
+"#;
+    let (signature, reflection) = kernel(source);
+    assert!(!has_fault_channel(&signature), "{:?}", kinds(&signature));
+    assert!(reflection.fault_sites.is_empty());
+}
+
+#[test]
+fn a_run_time_register_vector_index_gets_a_fault_site_without_a_tensor_count() {
+    let source = r#"
+@ kernel
+@ public
+fn k<size H, size W>(tensor<vector<f32, size 4>, [H, W]> state, i32 pick, mut tensor<f32, [H, W]> depth) → void {
+    for from state at [i, j] thread lane let c {
+        depth[[i, j]] ← c[pick]
+    }
+}
+
+main {
+    mut tensor<vector<f32, size 4>, [2, 2]> state ← tensor<vector<f32, size 4>, [2, 2]> {}
+    mut tensor<f32, [2, 2]> depth ← tf32[2, 2] {}
+    k(state, 1, mut depth)
+}
+"#;
+    let (signature, reflection) = kernel(source);
+    let resource_kinds = kinds(&signature);
+    assert!(
+        resource_kinds
+            .iter()
+            .all(|(_, kind)| !matches!(kind, Kind::TensorElementCount { .. })),
+        "a vector-width guard does not need tensor counts: {resource_kinds:?}"
+    );
+    assert_eq!(
+        resource_kinds.last().map(|(_, kind)| *kind),
+        Some(Kind::FaultRecord { sites: 1 }),
+        "the run-time vector index has one fatal site: {resource_kinds:?}"
+    );
+    assert_eq!(
+        reflection
+            .fault_sites
+            .iter()
+            .map(|site| (site.id, site.kind, site.text.as_str()))
+            .collect::<Vec<_>>(),
+        [(0, MirFaultKind::Fatal, INDEX_FAULT_TEXT)]
+    );
+}
+
+#[test]
+fn a_single_lane_run_time_vector_index_uses_the_same_fault_channel() {
+    let source = r#"
+@ kernel
+@ public
+fn poke(i32 pick, mut tensor<f32, [1]> dst) → void {
+    let vector<f32, size 4> value ← [0.0, 1.0, 2.0, 3.0] ↦ vector<f32, size 4>
+    dst[0] ← value[pick]
+}
+
+main {
+    mut tensor<f32, [1]> dst ← tf32[1] {}
+    poke(-1, mut dst)
+}
+"#;
+    let (signature, reflection) = kernel(source);
+    let resource_kinds = kinds(&signature);
+    assert_eq!(
+        resource_kinds.last().map(|(_, kind)| *kind),
+        Some(Kind::FaultRecord { sites: 1 }),
+        "the single-lane vector index has one fatal site: {resource_kinds:?}"
+    );
+    assert!(
+        resource_kinds
+            .iter()
+            .all(|(_, kind)| !matches!(kind, Kind::TensorElementCount { .. })),
+        "only the vector width is checked: {resource_kinds:?}"
+    );
+    assert_eq!(reflection.fault_sites.len(), 1);
+    assert_eq!(reflection.fault_sites[0].text, INDEX_FAULT_TEXT);
+}
+
+#[test]
+fn a_single_lane_run_time_vector_store_gets_a_fault_site() {
+    let source = r#"
+@ kernel
+@ public
+fn poke(i32 pick, mut tensor<f32, [1]> dst) → void {
+    mut vector<f32, size 4> value ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>
+    value[pick] ← 9.0
+    dst[0] ← value[0] + value[1] + value[2] + value[3]
+}
+
+main {
+    mut tensor<f32, [1]> dst ← tf32[1] {}
+    poke(3, mut dst)
+}
+"#;
+    let (signature, reflection) = kernel(source);
+    let resource_kinds = kinds(&signature);
+    assert_eq!(
+        resource_kinds.last().map(|(_, kind)| *kind),
+        Some(Kind::FaultRecord { sites: 1 }),
+        "the vector store has one fatal site: {resource_kinds:?}"
+    );
+    assert!(
+        resource_kinds
+            .iter()
+            .all(|(_, kind)| !matches!(kind, Kind::TensorElementCount { .. })),
+        "a register-vector store checks its width directly: {resource_kinds:?}"
+    );
+    assert_eq!(reflection.fault_sites.len(), 1);
+    assert_eq!(reflection.fault_sites[0].text, INDEX_FAULT_TEXT);
+}
+
+fn nested_vector_store_source(width: u8, tensor_index: &str, vector_index: &str) -> String {
+    format!(
+        r#"
+@ kernel
+@ public
+fn poke(i32 row, i32 pick, mut tensor<vector<f32, size {width}>, [3]> src) → void {{
+    src[{tensor_index}][{vector_index}] ← 9.0
+}}
+
+main {{
+    mut tensor<vector<f32, size {width}>, [3]> src ← tensor<vector<f32, size {width}>, [3]> {{}}
+    poke(0, 1, mut src)
+}}
+"#
+    )
+}
+
+#[test]
+fn nested_tensor_vector_store_fault_sites_cover_index_combinations() {
+    for (width, tensor_index, vector_index, expected_faults) in [
+        (2, "0", "1", 0_usize),
+        (2, "row", "1", 1),
+        (4, "0", "pick", 1),
+        (4, "row", "pick", 2),
+    ] {
+        let source = nested_vector_store_source(width, tensor_index, vector_index);
+        let (signature, reflection) = kernel(&source);
+        let resources = kinds(&signature);
+        let actual_faults = resources.iter().find_map(|(_, kind)| match kind {
+            Kind::FaultRecord { sites } => Some(*sites as usize),
+            _ => None,
+        });
+        assert_eq!(
+            actual_faults,
+            (expected_faults > 0).then_some(expected_faults),
+            "width {width}, src[{tensor_index}][{vector_index}]: {resources:?}"
+        );
+        assert_eq!(
+            resources
+                .iter()
+                .filter(|(_, kind)| matches!(kind, Kind::TensorElementCount { .. }))
+                .count(),
+            if tensor_index == "row" { 1 } else { 0 },
+            "only a dynamic tensor index needs an element count"
+        );
+        assert_eq!(reflection.fault_sites.len(), expected_faults);
+    }
+}
+
+#[test]
+fn a_shifted_load_counts_the_loaded_tensor_only_and_the_record_is_last() {
+    let (signature, reflection) =
+        kernel(&program(THREE, "dst[[i, j]] ← x + other[[i, j + 1]]", "k(src, other, mut dst)"));
+    let kinds = kinds(&signature);
+    let counts: Vec<Kind> = kinds
+        .iter()
+        .map(|(_, kind)| *kind)
+        .filter(|kind| matches!(kind, Kind::TensorElementCount { .. }))
+        .collect();
+    // `other` is the second tensor parameter, binding 1.
+    assert_eq!(counts, [Kind::TensorElementCount { tensor_binding: 1 }], "{kinds:?}");
+    assert_eq!(
+        kinds.last().map(|(_, kind)| *kind),
+        Some(Kind::FaultRecord { sites: 1 }),
+        "{kinds:?}"
+    );
+    let first_new = kinds
+        .iter()
+        .position(|(_, kind)| matches!(kind, Kind::TensorElementCount { .. }))
+        .expect("count resource");
+    assert!(
+        kinds[..first_new]
+            .iter()
+            .all(|(_, kind)| !matches!(kind, Kind::FaultRecord { .. })),
+        "the count precedes the record"
+    );
+    assert_eq!(reflection.fault_sites.len(), 1);
+    let site = &reflection.fault_sites[0];
+    assert_eq!(
+        (site.id, site.kind, site.text.as_str()),
+        (0, MirFaultKind::Fatal, INDEX_FAULT_TEXT)
+    );
+    let json = serde_json::to_string(&reflection).expect("reflection serializes");
+    assert!(json.contains("fault_sites"));
+    let back: MirKernelReflection = serde_json::from_str(&json).expect("reflection deserializes");
+    assert_eq!(back, reflection, "fault sites round trip");
+}
+
+#[test]
+fn two_unproven_tensors_get_two_counts_and_two_sites() {
+    let (signature, reflection) = kernel(&program(
+        THREE,
+        "dst[[i, j]] ← src[[i + 1, j]] + other[[i, j + 1]]",
+        "k(src, other, mut dst)",
+    ));
+    let kinds = kinds(&signature);
+    let counts: Vec<Kind> = kinds
+        .iter()
+        .map(|(_, kind)| *kind)
+        .filter(|kind| matches!(kind, Kind::TensorElementCount { .. }))
+        .collect();
+    assert_eq!(
+        counts,
+        [
+            Kind::TensorElementCount { tensor_binding: 0 },
+            Kind::TensorElementCount { tensor_binding: 1 }
+        ],
+        "{kinds:?}"
+    );
+    assert_eq!(kinds.last().map(|(_, kind)| *kind), Some(Kind::FaultRecord { sites: 2 }));
+    let ids: Vec<u32> = reflection.fault_sites.iter().map(|site| site.id).collect();
+    assert_eq!(ids, [0, 1], "ids are dense from 0");
+}
+
+/// A single-lane kernel `poke` (no `thread lane` loop, the SingleLane plan):
+/// `src[k + read]` and `dst[k + write]` are unproven, `dst[0]` is a literal
+/// and `body` is the loop body.
+fn single_lane(body: &str, tail: &str) -> String {
+    format!(
+        r#"
+@ kernel
+@ public
+fn poke(tensor<f32, [4]> src, i32 read, i32 write, mut tensor<f32, [8]> dst) → void {{
+    let i32 k_lo ← 0
+    let i32 k_hi ← 4
+    for range k_lo‥k_hi let k {{
+        {body}
+    }}
+    {tail}
+}}
+
+main {{
+    mut tensor<f32, [4]> src ← tf32[4] {{}}
+    mut tensor<f32, [8]> dst ← tf32[8] {{}}
+    poke(src, 0, 0, mut dst)
+}}
+"#
+    )
+}
+
+// ── the checker's proofs (prior work, slice 4) ──────────────────────────
+
+#[test]
+fn a_range_loop_coordinate_the_checker_proved_needs_no_fault_site() {
+    // `k` runs over `0‥4` and both tensors have at least that many elements on
+    // the axis it indexes (`[4]`, `[8]`): the checker proves `0 <= k < extent`
+    // for each access, and the lane analysis reads that proof.
+    let (signature, reflection) = kernel(&single_lane("dst[k] ← src[k] * 2.0", "dst[0] ← dst[0] + 0.5"));
+    assert!(!has_fault_channel(&signature), "{:?}", kinds(&signature));
+    assert!(reflection.fault_sites.is_empty());
+}
+
+#[test]
+fn a_shifted_range_loop_coordinate_keeps_its_fault_site() {
+    // `k + read` has no fact (the c4-index-fault shape): only the load stays
+    // checked; the proven store adds no site.
+    let (signature, reflection) = kernel(&single_lane("dst[k] ← src[k + read]", "dst[0] ← dst[0] + 0.5"));
+    let kinds = kinds(&signature);
+    assert_eq!(
+        kinds.last().map(|(_, kind)| *kind),
+        Some(Kind::FaultRecord { sites: 1 }),
+        "{kinds:?}"
+    );
+    assert_eq!(reflection.fault_sites.len(), 1);
+}
+
+#[test]
+fn a_range_loop_that_overruns_the_extent_keeps_its_fault_site() {
+    // `k` reaches 4 and `src` has 4 elements: the proof must not hold.
+    let source =
+        single_lane("dst[k] ← src[k] * 2.0", "dst[0] ← dst[0] + 0.5").replace("let i32 k_hi ← 4", "let i32 k_hi ← 5");
+    let (signature, reflection) = kernel(&source);
+    let kinds = kinds(&signature);
+    assert_eq!(
+        kinds.last().map(|(_, kind)| *kind),
+        Some(Kind::FaultRecord { sites: 1 }),
+        "{kinds:?}"
+    );
+    assert_eq!(reflection.fault_sites.len(), 1);
+}
+
+#[test]
+fn a_single_lane_kernel_with_unproven_indexes_carries_a_fault_channel() {
+    let (signature, reflection) = kernel(&single_lane("dst[k + write] ← src[k + read] * 2.0", "dst[0] ← dst[0] + 0.5"));
+    let kinds = kinds(&signature);
+    let counts: Vec<Kind> = kinds
+        .iter()
+        .map(|(_, kind)| *kind)
+        .filter(|kind| matches!(kind, Kind::TensorElementCount { .. }))
+        .collect();
+    // `src` is binding 0 and `dst` binding 3: one count each, then the record
+    // with a load site (src) and a store site (dst). The literal `dst[0]` adds
+    // no site.
+    assert_eq!(
+        counts,
+        [
+            Kind::TensorElementCount { tensor_binding: 0 },
+            Kind::TensorElementCount { tensor_binding: 3 }
+        ],
+        "{kinds:?}"
+    );
+    assert_eq!(
+        kinds.last().map(|(_, kind)| *kind),
+        Some(Kind::FaultRecord { sites: 2 }),
+        "{kinds:?}"
+    );
+    let sites: Vec<_> = reflection
+        .fault_sites
+        .iter()
+        .map(|site| (site.id, site.kind, site.text.as_str()))
+        .collect();
+    assert_eq!(
+        sites,
+        [
+            (0, MirFaultKind::Fatal, INDEX_FAULT_TEXT),
+            (1, MirFaultKind::Fatal, INDEX_FAULT_TEXT)
+        ]
+    );
+}
+
+#[test]
+fn a_single_lane_kernel_with_only_literal_indexes_carries_no_fault_channel() {
+    let (signature, reflection) = kernel(&single_lane("dst[1] ← src[3] * 2.0", "dst[0] ← dst[7] + 0.5"));
+    assert!(!has_fault_channel(&signature), "{:?}", kinds(&signature));
+    assert!(reflection.fault_sites.is_empty());
+}
+
+#[test]
+fn a_sequential_tensor_iteration_proves_its_coordinate_binder() {
+    // `for from src at [k]` with no `thread lane` is a counter loop over
+    // `src`'s extent: `src[k]` and the same-shaped `dst[k]` are proven, as the
+    // checker proves them; `src[k + 1]` is not.
+    let source = |body: &str| {
+        format!(
+            r#"
+@ kernel
+@ public
+fn scale(tensor<f32, [8]> src, mut tensor<f32, [8]> dst) → void {{
+    for from src at [k] {{
+        {body}
+    }}
+}}
+
+main {{
+    mut tensor<f32, [8]> src ← tf32[8] {{}}
+    mut tensor<f32, [8]> dst ← tf32[8] {{}}
+    scale(src, mut dst)
+}}
+"#
+        )
+    };
+    let (signature, _) = kernel(&source("dst[k] ← src[k] * 2.0"));
+    assert!(!has_fault_channel(&signature), "{:?}", kinds(&signature));
+    let (signature, reflection) = kernel(&source("dst[k] ← src[k + 1] * 2.0"));
+    assert_eq!(
+        kinds(&signature).last().map(|(_, kind)| *kind),
+        Some(Kind::FaultRecord { sites: 1 }),
+        "{:?}",
+        kinds(&signature)
+    );
+    assert_eq!(reflection.fault_sites.len(), 1);
+}
+
+/// A lane kernel reading one element of a rank-1 parameter at a literal, or at
+/// a module constant, or at a constant expression: each folds to its value
+/// and is proven like the literal it is, so the kernel carries no fault
+/// channel.
+fn constant_index(index: &str) -> String {
+    format!(
+        r#"
+const i32 K = 2
+
+@ kernel
+@ public
+fn k<size H, size W>(tensor<f32, [H, W]> src, tensor<f32, [24]> clock, mut tensor<f32, [H, W]> dst) → void {{
+    for from src at [i, j] thread lane let x {{
+        dst[[i, j]] ← x + clock[{index}]
+    }}
+}}
+
+main {{
+    mut tensor<f32, [2, 2]> src ← tf32[2, 2] {{}}
+    mut tensor<f32, [24]> clock ← tf32[24] {{}}
+    mut tensor<f32, [2, 2]> dst ← tf32[2, 2] {{}}
+    k(src, clock, mut dst)
+}}
+"#
+    )
+}
+
+#[test]
+fn a_literal_or_constant_index_carries_no_fault_channel() {
+    for index in ["2", "K", "K + 1", "[K]"] {
+        let (signature, reflection) = kernel(&constant_index(index));
+        assert!(!has_fault_channel(&signature), "clock[{index}]: {:?}", kinds(&signature));
+        assert!(reflection.fault_sites.is_empty(), "clock[{index}]");
+    }
+    // The control: a lane coordinate is not proven against `clock`'s extent.
+    let (signature, _) = kernel(&constant_index("j"));
+    assert!(has_fault_channel(&signature), "{:?}", kinds(&signature));
+}

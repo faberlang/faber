@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/float_literal_receiver_test.rs::a_literal_receiver_with_no_expected_width_still_defaults_to_f64"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio lit() → f64 {
+    sit f64 y ← 8.0.cbrt() + 1.0
+    redde y
+}

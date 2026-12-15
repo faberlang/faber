@@ -1,0 +1,51 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia tensor<numerus, [2, 3]> grid ← vacua
+    grid[[0, 0]] ← 1
+    grid[[0, 1]] ← 2
+    grid[[0, 2]] ← 3
+    grid[[1, 0]] ← 4
+    grid[[1, 1]] ← 5
+    grid[[1, 2]] ← 6
+    grid.ponde([1, 2], 9)
+    sit lista<numerus> coordinates ← [1, 1]
+    grid.ponde(coordinates, 5)
+    console.out ⇇ "§\n"(grid[[1, 2]])
+    console.out ⇇ "§\n"(grid.accipe([1, 2]))
+    console.out ⇇ "§\n"(grid.accipe(coordinates))
+
+    itera ex grid apud [row, column] sit value {
+        console.out ⇇ "§ § §\n"(row, column, value)
+    }
+
+    varia tensor<numerus, [2]> line ← vacua
+    line[0] ← 7
+    line[1] ← 8
+
+    itera ex line sit value {
+        console.out ⇇ "§\n"(value)
+    }
+}
+
++++ text stdout
+9
+9
+5
+0 0 1
+0 1 2
+0 2 3
+1 0 4
+1 1 5
+1 2 9
+7
+8
+
++++ text stderr

@@ -1,0 +1,20 @@
++++ toml
+embed = true
+term = "reducta"
+kind = "reject"
+grammar = ["reducta_expr", "reducta_op", "reducta_source", "reducta_group", "group_key", "reducta_body"]
+category = "reduction"
+summary = "A lockstep reduction takes no grouping clause."
+syntax = "reducta via <op> ex <tensor> cum <tensor> pro key sit x cum y { redde term }"
+related = ["reducta", "cum", "pro"]
+locale = "la"
+diagnostics = ["E0229"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+functio total(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus {
+    redde reducta via summa ex a cum b pro k sit x cum y { redde x }
+}

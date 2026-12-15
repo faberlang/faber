@@ -1,0 +1,29 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_mut_arg_sibling_test.rs::generic_list_field_construction_conflicts_with_sibling_read"
+locale = "en"
+diagnostics = ["E1534"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+class Store<T> {
+    mut T items
+}
+
+fn apply(mut Store<list<string>> s, list<string> tags) → void {
+    s.items.extend(tags)
+}
+
+fn resolve(list<string> base_items) → Store<list<string>> {
+    mut Store<list<string>> s ← Store { items ← base_items }
+    apply(mut s, base_items)
+    return s
+}
+
+main {
+    let Store<list<string>> s ← resolve(["t"])
+    console.out ⇇ "§\n"(s.items.length())
+}

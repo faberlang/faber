@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/empty_dense_test.rs::empty_tensor_with_size_generic_extent_runs"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A `size`-generic extent flows through `empty`: the returned tensor takes
+# the extent the call supplies.
+fn zeros<size N>() → tensor<f32, [N]> {
+    return empty
+}
+
+main {
+    console.out ⇇ "§\n"(zeros<size 4>().shape()[0])
+}
+
++++ text stdout
+4

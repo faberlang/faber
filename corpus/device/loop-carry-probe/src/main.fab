@@ -1,0 +1,78 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Loop-carried in-place update on the device. A host loop reads
+# `w` in one kernel and rewrites it in a later one:
+#
+#     do all { seed_w(mut w, 3)  for range 0‥3 let step { fwd(w, mut y); upd(y, mut w) } }
+#
+# `fwd` reads the `w` that `upd` wrote one iteration earlier, which is a loop
+# carry (ordered step by step by the host call order), not a dependency cycle.
+# `seed_w` is a kernel with one `mut` tensor and one scalar. The device must
+# print what the MIR runner prints
+# (crates/faber/src/package/device/loop_carry_hw_test.rs).
+#
+#   faber run --device cpu       radix/corpus/acceptance/loop-carry-probe
+#   faber run --device metal     radix/corpus/acceptance/loop-carry-probe
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/loop-carry-probe
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+
+@ public
+kernel seed_w<size N>(mut tensor<f32, [N]> w, i32 salt) → void {
+    for from w at [i] thread lane let v {
+        w[[i]] ← ((i + salt) ↦ f32) + 1.0
+    }
+}
+
+@ public
+kernel fwd<size N>(tensor<f32, [N]> w, mut tensor<f32, [N]> y) → void {
+    for from y at [i] thread lane let v {
+        y[[i]] ← w[[i]] * 2.0
+    }
+}
+
+@ public
+kernel upd<size N>(tensor<f32, [N]> y, mut tensor<f32, [N]> w) → void {
+    for from w at [i] thread lane let v {
+        w[[i]] ← v - 0.1 * y[[i]]
+    }
+}
+
+@ cli { name = "loop-carry-probe" }
+main args args {
+    let size N ← 4
+    mut tensor<f32, [size N]> w ← tf32[size N] {}
+    mut tensor<f32, [size N]> y ← tf32[size N] {}
+
+    do all {
+        seed_w(mut w, 3)
+
+        for exclusive 3 let step {
+            fwd(w, mut y)
+            upd(y, mut w)
+        }
+    }
+    catch err {
+        console.out ⇇ "§\n"( "loop-carry-probe: kernel failure during the run")
+    }
+
+    for exclusive 4 let i {
+        console.out ⇇ "§\n"( w[[i]])
+    }
+}
+
++++ text stdout
+2.0479999
+2.56
+3.072
+3.584

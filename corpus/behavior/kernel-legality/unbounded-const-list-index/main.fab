@@ -1,0 +1,12 @@
++++ toml
+locale = "la"
+diagnostics = ["E0679"]
+
++++ faber
+fixum lista<f32> UNBOUNDED = [0.0, 1.0]
+
+@ nucleum
+@ publica
+functio bad(u32 idx) → f32 {
+    redde UNBOUNDED[idx]
+}

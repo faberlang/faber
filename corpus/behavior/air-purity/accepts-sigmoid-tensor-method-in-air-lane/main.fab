@@ -1,0 +1,11 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ radix { lane = "air" }
+functio sigmoid_op(tf32[2, 2] x) → tf32[2, 2] {
+    redde x.sigmoid()
+}

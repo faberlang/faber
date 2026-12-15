@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+class Par<T> {
+    let T value
+}

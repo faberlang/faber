@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ascii_format_pack_conversio_test.rs::overflow_literal_rejects"
+locale = "la"
+diagnostics = ["E1346"]
+
++++ faber
+incipit { sit _ hex ← 256 ↦ ascii[2] via hex }

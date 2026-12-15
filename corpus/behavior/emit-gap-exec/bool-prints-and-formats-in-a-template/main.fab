@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/mir-emit-harness/src/llvm_text_test.rs::llvm_english_bool_format_is_valid_ir"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A comparison result prints as a word, and a bool inside a template
+# formats the same word.
+main {
+    let bool b ← 1 ≺ 2
+    let bool c ← 2 ≺ 1
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(c)
+    let string s ← "v=§"(b)
+    console.out ⇇ "§\n"(s)
+    console.out ⇇ "§\n"("§/§"(c, b))
+}
+
++++ text stdout
+true
+false
+v=true
+false/true

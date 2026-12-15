@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_call_default_does_not_catch_mori"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "abort: fatalis"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio fragilis(numerus n) → numerus ⇥ textus {
+    si n ≡ 0 {
+        mori "fatalis"
+    }
+
+    redde n
+}
+
+incipit {
+    sit numerus a ← fragilis(0) ⊥ 1
+    console.out ⇇ "§\n"(a)
+}
+
++++ text stdout
+
+

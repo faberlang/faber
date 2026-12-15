@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/z3_signature_lift_test.rs::size_typed_generic_slot_stays_admissible"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn width<size H, size W>(tf32[H, W] t) → int {
+    return H
+}
+
+main {
+}

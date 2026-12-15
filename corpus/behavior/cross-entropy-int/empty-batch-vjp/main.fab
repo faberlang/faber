@@ -1,0 +1,31 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer cross-entropy has zero total weight"
+
+[case.targets.clif-jit]
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ faber { lane = "air" }
+@ faber backward "loss_backward"
+@ public
+kernel loss(tf32[0, 3] logits, tensor<u32, [0]> ids, tf32[0] weights) → f32 {
+    return logits.cross_entropy(ids, weights)
+}
+
+main {
+    let tf32[0, 3] logits ← empty
+    let tensor<u32, [0]> ids ← empty
+    let tf32[0] weights ← empty
+    let _ gradients ← loss_backward(logits, ids, weights, null, 1.0)
+    let tf32[0, 3] gradient ← gradients[0]
+    console.out ⇇ "§\n"( gradient)
+}
+
++++ text stdout

@@ -1,0 +1,55 @@
++++ toml
+embed = true
+term = "record-field-overlap-reject"
+kind = "reject"
+grammar = ["genus_decl", "genus_member", "field_decl", "incipit_stmt", "statement", "statement_core", "sit_decl", "expression", "assignment", "call_expr", "functio_decl", "return_clause", "transfer"]
+category = "kernel"
+canonical = false
+summary = "Constructio generis cuius campi fratres tensorii eandem cellam habent accipitur, sed vocatio nuclei cum ambobus campis scribendis per `SEM057:kernel_argument_overlap` refutatur."
+syntax = "adde_duo(fons, varia p.a, varia p.b)"
+related = ["nucleum", "mutabilitas", "tensor"]
+locale = "la"
+no_expected = "rejects"
+diagnostic = "E1559"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# nucleum — campi fratres eandem cellam habentes in vocatione nuclei collidunt (la)
+# =============================================================================
+#
+# Quid docet:
+#   • Constructio `Par { a = t, b = t }` per se licet: origo cellae per viam
+#     campi servatur neque in constructione refutatur.
+#   • Vocatio `adde_duo(fons, varia p.a, varia p.b)` per
+#     `SEM057:kernel_argument_overlap` refutatur, quia ambo campi eundem
+#     tensorem `t` nominant.
+#   • Exemplum independens (`← exemplum t`) aut tensores distinctos utere ut
+#     campi cellas disiunctas habeant.
+#
+# Vide etiam: nucleum, mutabilitas, tensor
+# =============================================================================
+
+genus Par {
+    varia tf32[3] a
+    varia tf32[3] b
+}
+
+@ publica
+nucleum adde_duo(tf32[3] fons, varia tf32[3] exitus_a, varia tf32[3] exitus_b) → vacuum {
+    exitus_a ⇇ fons
+    exitus_b ⇇ fons
+}
+
+incipit {
+    sit tf32[3] fons ← [1.0, 2.0, 3.0] ↦ tf32[3]
+    varia tf32[3] t ← [4.0, 5.0, 6.0] ↦ tf32[3]
+
+    # Constructio cum cella communi accipitur.
+    varia Par p ← Par { a = t, b = t }
+
+    # Vocatio nuclei cum ambobus campis scribendis super `t` collidit.
+    adde_duo(fons, varia p.a, varia p.b)
+}

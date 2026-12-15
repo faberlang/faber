@@ -1,0 +1,37 @@
++++ toml
+locale = "en"
+diagnostics = ["E0689"]
+
+[case.expect]
+check_only = true
+
++++ faber
+class Mixed<size N> {
+    mut tf32[N] x
+    mut i32 count
+}
+@ public
+kernel write_mixed<size N>(tf32[N] a, mut Mixed<size N> dst) → void {
+    for from a at [i] thread lane let value {
+        dst.x[[i]] ← value
+    }
+}
+@ public
+kernel read_mixed<size N>(Mixed<size N> src, mut tf32[N] out) → void {
+    for from out at [i] thread lane {
+        out[[i]] ← src.x[[i]] + (src.count ↦ f32)
+    }
+}
+main {
+    let tf32[3] a ↤ [1.0, 2.0, 3.0]
+    let tf32[3] x ← tf32[3] {}
+    mut tf32[3] out ← tf32[3] {}
+    mut _ p ← Mixed<size 3> {x ← x, count ← 1}
+
+    do device {
+        write_mixed(a, mut p)
+        read_mixed(p, mut out)
+    } catch err {
+        panic err
+    }
+}

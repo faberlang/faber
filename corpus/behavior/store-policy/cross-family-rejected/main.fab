@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E0877"]
+
++++ faber
+fn wrong(f32 x) → u32 { return x }
+
+main {}

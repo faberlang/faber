@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Point {
+    let int x
+}
+
+fn make() → Point ∪ none {
+    console.out ⇇ "§\n"("make")
+    return Point { x = 7 }
+}
+
+main {
+    console.out ⇇ "§\n"(make()!x)
+}
+
++++ text stdout
+make
+7

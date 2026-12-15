@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/filum_grid_test.rs::grouped_sum_returns_typed_buckets_and_keeps_empty_bucket_identity"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A grouped sum adds each element into the bucket its key names; a bucket no
+# key reaches holds the sum identity, zero.
+fn totals(tensor<f32, [5]> w, tensor<int, [5]> k) → tf32[4] {
+    return reduce via sum from w at [i] per [k[i]]
+}
+
+main {
+    let list<f32> wl ← [2.0, 3.0, 4.0, 5.0, 6.0]
+    let list<int> kl ← [1, 0, 1, 2, 1]
+    let tensor<f32, [5]> w ← wl ↦ tensor<f32, [5]>
+    let tensor<int, [5]> k ← kl ↦ tensor<int, [5]>
+    console.out ⇇ "§\n"(totals(w, k))
+}
+
++++ text stdout
+[3.0, 12.0, 5.0, 0.0]

@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/k8_filum_invariant_test.rs::flattened_lane_row_needs_a_proven_inner_range"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    varia tensor<i32, [3]> lanes ← vacua
+    varia tensor<i32, [906]> scratch ← vacua
+
+    itera ex lanes apud [k] filum lane sit value {
+        sit i32 base ← k * 301
+        sit i32 lo ← 1
+        sit i32 hi ← 301
+
+        itera ab lo ‥ hi sit j {
+            scratch[[base + j]] ← value
+        }
+    }
+}

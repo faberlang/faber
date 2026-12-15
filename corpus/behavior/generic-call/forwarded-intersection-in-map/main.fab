@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
+[case.expect]
+stdout_contains = "forwarded"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+interface A {
+    fn a() → int
+}
+
+interface B {
+    fn b() → int
+}
+
+fn fallback<T>(map<T, A ∩ B> m, T value) → T {
+    return value
+}
+
+fn forward<T>(map<T, A ∩ B> m, T value) → T {
+    return fallback(m, value)
+}
+
+main {
+    let map<string, A ∩ B> empty ← {}
+    console.out ⇇ "§\n"(forward(empty, "forwarded"))
+}

@@ -1,0 +1,16 @@
++++ toml
+embed = true
+category = "console"
+term = "sections"
+kind = "case"
+locale = "en"
+grammar = ["fab_file"]
+diagnostics = ["E0096"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    assert 1 ≡ 1 else "m"
+}

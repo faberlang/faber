@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::a_one_element_key_list_gives_the_rank_one_result"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio listed(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<numerus, [2]> {
+    redde reducta via summa ex xs apud [i] pro [keys[i]]
+}

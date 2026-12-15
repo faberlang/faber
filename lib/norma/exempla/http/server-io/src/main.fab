@@ -1,0 +1,97 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Exemplum server: stream N SSE frames over one connection with O(1)
+# in-language memory (each write is the current event only). Mode `stall`
+# writes large frames so a stalled reader blocks the write loop.
+#
+# `faber check` compiles the listen/open_sse/send_event loop. A rust
+# package run currently hits the faber-runtime tag-pin plus rust-emit
+# residuals in the imported module graph (same window as client-io).
+# N5: `http:*` is served by `faber-leaf` on both runtimes.
+#
+# argv: [mode] [port] [n]
+#   mode = sse (default) | stall
+#   port = listen port (default 18766)
+#   n    = frame count (default 8)
+
+import from "norma:http/server"
+
+import from "norma:http/sse"
+
+import from "norma:http/headers"
+
+import from "norma:http/request" let httpreq
+
+import from "norma:process"
+
+fn arg_at(int index, string fallback) → string {
+    let list<string> args ← process.argv()
+
+    if args.length() ≻ index {
+        let string ∪ none item ← args.get(index)
+
+        if item ⊭ none then return item ↦ string
+    }
+
+    return fallback
+}
+
+# 64 KiB payload via doubling — O(n) copies, not per-byte concat.
+fn stall_frame() → list<b8> {
+    mut string block ← "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+
+    for exclusive 10 {
+        block ← block + block
+    }
+
+    return block ↦ list<b8>
+}
+
+main {
+    let string mode ← arg_at(0, "sse")
+    let int port ↤ arg_at(1, "18766")
+    let int n ↤ arg_at(2, "8")
+    let server.Listener listener ← server.bind(port)
+    console.out ⇇ "§\n"("listening")
+    console.out ⇇ "§\n"(port)
+    let server.Incoming incoming ← server.accept_incoming(listener.handle)
+    console.out ⇇ "§\n"("accepted")
+    console.out ⇇ "§\n"(incoming.id)
+    let httpreq.Request req ← incoming.req
+    console.out ⇇ "§\n"(req.path)
+    let headers.Headers head ← req.headers
+    let bool persist ← server.keep_alive(head)
+    let server.Stream stream ← server.open_sse(incoming)
+
+    if mode ≡ "stall" {
+        let list<b8> frame ← stall_frame()
+        console.out ⇇ "§\n"("frame-bytes")
+        console.out ⇇ "§\n"(frame.length())
+
+        for exclusive n let i {
+            console.out ⇇ "§\n"("write-start")
+            console.out ⇇ "§\n"(i)
+            server.write_chunk(stream, frame)
+            console.out ⇇ "§\n"("write-done")
+            console.out ⇇ "§\n"(i)
+        }
+    }
+    else {
+        for exclusive n let i {
+            console.out ⇇ "§\n"("write-start")
+            console.out ⇇ "§\n"(i)
+            let sse.Event ev ← sse.Event { name = "", data = i ↦ string, id = "", retry = "" }
+            server.send_event(stream, ev)
+            console.out ⇇ "§\n"("write-done")
+            console.out ⇇ "§\n"(i)
+        }
+    }
+
+    server.finish_stream(stream, persist)
+    server.stop(listener.handle)
+    console.out ⇇ "§\n"("done")
+}

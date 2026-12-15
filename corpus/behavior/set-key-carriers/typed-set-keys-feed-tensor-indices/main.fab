@@ -1,0 +1,51 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/runtime_test.rs::map_key_snapshot_restores_nonnegative_signed_integer_carriers"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Set keys have the declared i32 carrier both in a direct walk and after sorting;
+# the lane kernel uses each key as a dynamic tensor index on reference and CPU routes.
+@ public
+kernel mark(mut tensor<f32, [4]> target, i32 index) → void {
+    target[[index]] ← 1.0
+}
+
+main {
+    mut set<i32> seen ← empty
+    seen.add(0)
+    seen.add(2)
+
+    mut tensor<f32, [4]> direct ← tf32[4] {}
+    mut tensor<f32, [4]> dispatched ← tf32[4] {}
+
+    for from seen let index {
+        direct[[index]] ← 1.0
+        mark(mut dispatched, index)
+    }
+
+    console.out ⇇ "§\n"(direct.flatten())
+    console.out ⇇ "§\n"(dispatched.flatten())
+
+    let list<i32> sorted ← sort via asc from seen
+    mut tensor<f32, [4]> ordered ← tf32[4] {}
+    mut tensor<f32, [4]> sorted_dispatch ← tf32[4] {}
+
+    for from sorted let index {
+        ordered[[index]] ← 1.0
+        mark(mut sorted_dispatch, index)
+    }
+
+    console.out ⇇ "§\n"(ordered.flatten())
+    console.out ⇇ "§\n"(sorted_dispatch.flatten())
+}
+
++++ text stdout
+[1.0, 0.0, 1.0, 0.0]
+[1.0, 0.0, 1.0, 0.0]
+[1.0, 0.0, 1.0, 0.0]
+[1.0, 0.0, 1.0, 0.0]

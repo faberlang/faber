@@ -1,0 +1,26 @@
++++ toml
+locale = "la"
+
+[build]
+target = "rust"
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia heap<numerus, magnitudo 2, via ascendens> h ← vacua
+    h.inice(3)
+    h ⇇ 1
+    console.out ⇇ "§\n"(h.inspice() vel 0)
+    console.out ⇇ "§\n"(h.longitudo())
+    console.out ⇇ "§\n"(h.exime() vel 0)
+    console.out ⇇ "§\n"(h.exime() vel 0)
+    console.out ⇇ "§\n"(h.inanis())
+}
+
++++ text stdout
+1
+2
+1
+3
+verum

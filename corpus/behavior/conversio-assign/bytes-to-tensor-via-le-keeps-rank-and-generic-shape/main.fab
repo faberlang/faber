@@ -1,0 +1,86 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn test_do(list<b8> raw) → tensor<u32, [4, 2]> ⇥ string {
+    mut tensor<u32, [4, 2]> p ← tu32[4, 2] {}
+
+    do {
+        p ↤ raw via le
+    }
+    catch err {
+        throw "err"
+    }
+
+    return p
+}
+
+fn test_direct(list<b8> raw) → tensor<u32, [4, 2]> ⇥ string {
+    do {
+        let tensor<u32, [4, 2]> p ← raw ↦ tensor<u32, [4, 2]> via le
+        return p
+    }
+    catch err {
+        throw "err"
+    }
+}
+
+fn test_generic<size R, size HalfC>(list<b8> raw) → tensor<u32, [R, HalfC]> ⇥ string {
+    do {
+        let tensor<u32, [R, HalfC]> p ↤ raw via le
+        return p
+    }
+    catch err {
+        throw "err"
+    }
+}
+
+fn test_generic_explicit<size R, size HalfC>(list<b8> raw) → tensor<u32, [R, HalfC]> ⇥ string {
+    do {
+        let tensor<u32, [R, HalfC]> p ← raw ↦ tensor<u32, [R, HalfC]> via le
+        return p
+    }
+    catch err {
+        throw "err"
+    }
+}
+
+main {
+    let list<b8> raw ← [
+        0x01 ∷ b8, 0x00 ∷ b8, 0x00 ∷ b8, 0x00 ∷ b8,
+        0x02 ∷ b8, 0x00 ∷ b8, 0x00 ∷ b8, 0x00 ∷ b8,
+        0x03 ∷ b8, 0x00 ∷ b8, 0x00 ∷ b8, 0x00 ∷ b8,
+        0x04 ∷ b8, 0x00 ∷ b8, 0x00 ∷ b8, 0x00 ∷ b8,
+        0x05 ∷ b8, 0x00 ∷ b8, 0x00 ∷ b8, 0x00 ∷ b8,
+        0x06 ∷ b8, 0x00 ∷ b8, 0x00 ∷ b8, 0x00 ∷ b8,
+        0x07 ∷ b8, 0x00 ∷ b8, 0x00 ∷ b8, 0x00 ∷ b8,
+        0x08 ∷ b8, 0x00 ∷ b8, 0x00 ∷ b8, 0x00 ∷ b8
+    ]
+
+    do {
+        let tensor<u32, [4, 2]> a ← test_do(raw)
+        console.out ⇇ "test_do: len=§ rank=§\n"(a.length() ↦ string, a.rank() ↦ string)
+        let tensor<u32, [4, 2]> b ← test_direct(raw)
+        console.out ⇇ "test_direct: len=§ rank=§\n"(b.length() ↦ string, b.rank() ↦ string)
+        let tensor<u32, [4, 2]> c ← test_generic<size 4, size 2>(raw)
+        console.out ⇇ "test_generic: len=§ rank=§\n"(c.length() ↦ string, c.rank() ↦ string)
+        let tensor<u32, [4, 2]> d ← test_generic_explicit<size 4, size 2>(raw)
+        console.out ⇇ "test_generic_explicit: len=§ rank=§\n"(d.length() ↦ string, d.rank() ↦ string)
+        console.out ⇇ "cell: § § § §\n"(a[[3, 1]] ↦ string, b[[0, 0]] ↦ string, c[[1, 0]] ↦ string, d[[3, 1]] ↦ string)
+    }
+    catch err {
+        console.out ⇇ "caught\n"
+    }
+}
+
++++ text stdout
+test_do: len=8 rank=2
+test_direct: len=8 rank=2
+test_generic: len=8 rank=2
+test_generic_explicit: len=8 rank=2
+cell: 8 1 3 8

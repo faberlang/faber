@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ascii_format_pack_conversio_test.rs::hint_as_the_capacity_argument_rejects"
+locale = "la"
+diagnostics = ["E0586"]
+
++++ faber
+incipit { sit _ hex ← 255 ↦ ascii<hex> }

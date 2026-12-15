@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
++++ faber
+kernel eval_vec<float R>(R x) → vector<R, [3]> {
+    return [x, x, x] ↦ vector<R, [3]>
+}
+
+@ public
+kernel step<float R, size N>(tensor<R, [N]> src, mut tensor<R, [N]> dst) → void {
+    for from src at [i] thread lane let v {
+        let vector<R, [3]> b ← eval_vec<R>(v)
+        dst[[i]] ← b[0]
+    }
+}
+
+fn run_sim<float R>(int n) → f64 {
+    let size N ← n
+    let tensor<R, [size N]> src ← tensor<R, [size N]> {}
+    mut tensor<R, [size N]> dst ← tensor<R, [size N]> {}
+    step<R>(src, mut dst)
+    return dst[[0]] ↦ f64
+}
+
+main {
+    let f64 ? ← run_sim<f32>(4)
+    let f64 ? ← run_sim<f64>(4)
+}
+
++++ text stdout

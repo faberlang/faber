@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/faber/tests/run_integration_test.rs::run_explicit_process_exit_keeps_its_own_status"
+locale = "en"
+
+[case.expect]
+exit = 3
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:process"
+
+main {
+    process.exit_process(3)
+}
+
++++ text stdout

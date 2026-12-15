@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+diagnostics = ["E1229"]
+
++++ faber
+import from "norma:console"
+
+fn tag<via V ∈ [low, high, low]>(int x) → int {
+    return x
+}
+
+main {
+    console.out ⇇ "§\n"(tag(1))
+}

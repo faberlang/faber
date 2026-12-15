@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn bump(mut int n) → void {
+    n ← n + 1
+}
+main {
+    mut int n ← 4
+    bump(mut n)
+    console.out ⇇ "§\n"(n)
+}
+
++++ text stdout
+5

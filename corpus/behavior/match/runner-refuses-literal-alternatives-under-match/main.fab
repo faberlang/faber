@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_refuses_literal_alternatives_under_match"
+locale = "en"
+diagnostics = ["E0869"]
+
++++ faber
+
+import from "norma:console"
+
+fn g(int x) → int {
+    match x {
+        case -1 or 2 or 3 { return 7 }
+        default { return 0 }
+    }
+}
+main {
+    console.out ⇇ "§\n"(g(-1))
+}

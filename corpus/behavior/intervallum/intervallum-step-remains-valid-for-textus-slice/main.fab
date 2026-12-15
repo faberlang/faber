@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/intervallum_test.rs::intervallum_step_remains_valid_for_textus_slice"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit _ even ← "abcdef"[0 ‥ 6 per 2]
+}

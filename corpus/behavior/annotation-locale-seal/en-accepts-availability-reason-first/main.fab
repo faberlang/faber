@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+[case.expect]
+check_only = true
+
++++ faber
+@ unstable "later" rs
+fn probe() {}

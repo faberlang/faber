@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/inf_type_test.rs::a_constant_lands_in_an_inf_slot"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit inf x ← 0
+    sit inf y ← -5
+    console.out ⇇ "§\n"(x)
+    console.out ⇇ "§\n"(y)
+}

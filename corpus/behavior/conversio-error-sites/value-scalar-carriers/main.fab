@@ -1,0 +1,77 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn float_result(value input) → float {
+    do {
+        let float result ← input ↦ float
+        return result
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+        return 9.0
+    }
+}
+fn bool_result(value input) → bool {
+    do {
+        let bool result ← input ↦ bool
+        return result
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+        return false
+    }
+}
+main {
+    console.out ⇇ "§\n"(float_result("1.5" ↦ value))
+    console.out ⇇ "§\n"(bool_result("true" ↦ value))
+    let u8 a ← 8
+    let u16 b ← 16
+    let u32 c ← 32
+    let u64 d ← 64
+    console.out ⇇ "§\n"(float_result(a ↦ value))
+    console.out ⇇ "§\n"(float_result(b ↦ value))
+    console.out ⇇ "§\n"(float_result(c ↦ value))
+    console.out ⇇ "§\n"(float_result(d ↦ value))
+    let value unsigned_value ← d ↦ value
+    let float recovered_unsigned ← unsigned_value ↦ float ⊥ 99.0
+    console.out ⇇ "§\n"(recovered_unsigned)
+    console.out ⇇ "§\n"(float_result(2 ↦ value))
+    console.out ⇇ "§\n"(float_result(1.5 ↦ value))
+    console.out ⇇ "§\n"(bool_result(true ↦ value))
+    let value invalid_float ← "2.5" ↦ value
+    let value invalid_bool ← "false" ↦ value
+    let float recovered_float ← invalid_float ↦ float ⊥ 7.0
+    let bool recovered_bool ← invalid_bool ↦ bool ⊥ true
+    console.out ⇇ "§\n"(recovered_float)
+    console.out ⇇ "§\n"(recovered_bool)
+    let string text_number ← "1.5"
+    let string text_bool ← "true"
+    let float parsed_number ← text_number ↦ float ⊥ 7.0
+    let bool parsed_bool ← text_bool ↦ bool ⊥ false
+    console.out ⇇ "§\n"(parsed_number)
+    console.out ⇇ "§\n"(parsed_bool)
+}
+
++++ text stdout
+[ERR016] value to float conversion failed
+9.0
+[ERR016] value to bool conversion failed
+false
+8.0
+16.0
+32.0
+64.0
+64.0
+2.0
+1.5
+true
+7.0
+true
+1.5
+true

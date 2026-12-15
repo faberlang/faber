@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::vector_scalar_multiplica_rejects_foreign_element"
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+functio scala(vector<f32, [3]> v, numerus n) → vector<f32, [3]> {
+    redde v.multiplicata(n)
+}

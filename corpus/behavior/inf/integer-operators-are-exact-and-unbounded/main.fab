@@ -1,0 +1,99 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# The unbounded integer `inf` computes exactly: `x ⇐ n` is `x⋅2ⁿ`, `x ⇒ n`
+# is `⌊x/2ⁿ⌋`, `∼x = -x - 1` on infinite two's complement, and division and
+# remainder floor.
+
++++ faber test
+probandum "shifts are exact and unmasked" {
+    proba "one shifted left by 200" {
+        sit inf one ← 1
+        sit inf p ← one ⇐ 200
+        adfirma p ≡ 1606938044258990275541962092341162602522202993782792835301376
+    }
+    proba "two shifted left by 200" {
+        sit inf two ← 2
+        adfirma (two ⇐ 200) ≡ 3213876088517980551083924184682325205044405987565585670602752
+    }
+    proba "a negative value shifts right exactly" {
+        sit inf x ← -1 ⇐ 100
+        adfirma (x ⇒ 98) ≡ -4
+    }
+    proba "past the 64-bit carrier" {
+        sit inf x ← 18446744073709551616
+        adfirma (x ⇒ 64) ≡ 1
+        adfirma (x ⇒ 65) ≡ 0
+        adfirma (x ⇒ 1000) ≡ 0
+    }
+    proba "a small negative floors to minus one" {
+        sit inf x ← -5
+        adfirma (x ⇒ 100) ≡ -1
+    }
+}
+
+probandum "division and remainder floor on inf" {
+    proba "a negative dividend" {
+        sit inf a ← -7
+        adfirma (a / 2) ≡ -4
+        adfirma (a % 2) ≡ 1
+        adfirma (7 / a) ≡ -1
+        adfirma (7 % a) ≡ 0
+    }
+    proba "a far larger negative dividend" {
+        sit inf a ← -100000000000000000000000000000000000000000
+        adfirma (a / 7) ≡ -14285714285714285714285714285714285714286
+        adfirma (a % 7) ≡ 2
+    }
+}
+
+probandum "unary minus and bit-not are exact" {
+    proba "on a small value" {
+        sit inf x ← -7
+        adfirma (∼x) ≡ 6
+        adfirma (-x) ≡ 7
+    }
+    proba "beyond the 64-bit carrier" {
+        sit inf x ← 18446744073709551616
+        adfirma (∼x) ≡ -18446744073709551617
+        adfirma (-x) ≡ -18446744073709551616
+    }
+}
+
+probandum "bitwise ops act on infinite two's complement" {
+    proba "x ∧ -1 = x, sign extension is unbounded" {
+        sit inf x ← -7
+        adfirma (x ∧ -1) ≡ -7
+        adfirma (x ∧ 255) ≡ 249
+        adfirma (x ∨ 8) ≡ -7
+        adfirma (x ⊻ -1) ≡ 6
+    }
+    proba "beyond the 64-bit carrier" {
+        sit inf x ← 18446744073709551616
+        adfirma (x ∧ -1) ≡ 18446744073709551616
+        adfirma (x ∨ 1) ≡ 18446744073709551617
+        adfirma (x ⊻ x) ≡ 0
+    }
+}
+
+probandum "power is exact" {
+    proba "three to the hundredth" {
+        sit inf b ← 3
+        adfirma (b.power(100) ⊥ 0) ≡ 515377520732011331036461129765621272702107522001
+    }
+    proba "zero base" {
+        sit inf z ← 0
+        adfirma (z.power(0) ⊥ -1) ≡ 1
+        adfirma (z.power(5) ⊥ -1) ≡ 0
+    }
+    proba "a negative base crosses the carrier width" {
+        sit inf b ← -2
+        adfirma (b.power(63) ⊥ 0) ≡ -9223372036854775808
+        adfirma (b.power(64) ⊥ 0) ≡ 18446744073709551616
+    }
+}

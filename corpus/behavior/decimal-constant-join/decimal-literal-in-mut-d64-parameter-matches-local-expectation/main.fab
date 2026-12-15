@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_constant_join_test.rs::decimal_literal_in_mut_d64_parameter_matches_local_expectation"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio local() → vacuum {
+    varia d64 p ← 2.5
+    p ← p + 1.0
+}
+
+functio increment(varia d64 p) → vacuum {
+    p ← p + 1.0
+}

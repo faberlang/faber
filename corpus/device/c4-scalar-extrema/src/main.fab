@@ -1,0 +1,47 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Scalar extrema propagate NaN from either operand and preserve zero ordering.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-scalar-extrema
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+@ public
+kernel extrema(f32 left, f32 right, mut tensor<f32, [2]> output) → void {
+    output[0] ← left.minimum(right)
+    output[1] ← left.maximum(right)
+}
+
+main {
+    let tensor<f32, [6]> left ← [NaN, 1.0, NaN, -0.0, 0.0, -3.0] ↦ tensor<f32, [6]>
+    let tensor<f32, [6]> right ← [1.0, NaN, NaN, 0.0, -0.0, 2.0] ↦ tensor<f32, [6]>
+    mut tensor<f32, [2]> output ← tf32[2] {}
+
+    for exclusive 6 let i {
+        extrema(left[i], right[i], mut output)
+        console.out ⇇ "§\n"( output[0])
+        console.out ⇇ "§\n"( output[1])
+    }
+}
+
++++ text stdout
+NaN
+NaN
+NaN
+NaN
+NaN
+NaN
+-0.0
+0.0
+-0.0
+0.0
+-3.0
+2.0

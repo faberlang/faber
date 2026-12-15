@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A `sermo ↦ T` failure inside a function with no failable channel has nowhere
+# to go but the trap: the program ends there.
+fn read(string p) → string {
+    return call 'solum:lege' (p) ↦ string
+}
+
+main {
+    console.out ⇇ "§\n"("before")
+    console.out ⇇ "§\n"(read("/nonexistent/341d49e1-5/sermo-fault.txt"))
+    console.out ⇇ "§\n"("unreached")
+}
+
++++ text stdout
+before

@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::explicit_generic_call_accepts_mixed_hole_and_concrete"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio both<A, B>(A a, B b) → A {
+    redde a
+}
+
+incipit {
+    sit _ x ← both<_, textus>(1, "k")
+    console.out ⇇ "§\n"(x)
+}

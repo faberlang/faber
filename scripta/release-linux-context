@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Build a Linux Faber artifact from the explicit radix source context.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: ./scripta/release-linux-context --target <TRIPLE> --platform <PLATFORM> \
+  --radix <DIR> --out <DIR> [--dry-run]
+
+The only source context is --radix (the radix repository, which carries the
+runtimes in-tree). The recipe produces only a local `/out/faber` artifact.
+EOF
+}
+
+fail() { echo "error: $*" >&2; exit 1; }
+target=""; platform=""; radix=""; out=""; dry_run=false
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --target|--platform|--radix|--out)
+      [[ $# -ge 2 ]] || fail "missing value for $1"
+      key="${1#--}"; key="${key//-/_}"; printf -v "$key" '%s' "$2"; shift ;;
+    --dry-run) dry_run=true ;;
+    -h|--help) usage; exit 0 ;;
+    *) fail "unknown argument $1" ;;
+  esac
+  shift
+done
+for key in target platform radix out; do
+  [[ -n "${!key}" ]] || fail "--${key} is required"
+done
+[[ -d "$radix" ]] || fail "radix context is not a directory: $radix"
+[[ -f "$radix/packaging/docker/build-linux.Dockerfile" ]] || fail "missing Radix Linux recipe"
+
+image="faber-linux-context:${target}"
+cmd=(docker build --platform "$platform" --build-arg "TARGET=$target"
+  --build-context "radix-context=$radix"
+  -t "$image" -f "$radix/packaging/docker/build-linux.Dockerfile" "$radix")
+if [[ "$dry_run" == true ]]; then
+  printf 'dry-run:'; printf ' %q' "${cmd[@]}"; printf '\n'
+  exit 0
+fi
+"${cmd[@]}"
+mkdir -p "$out"
+container="$(docker create "$image")"
+trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+docker cp "$container:/out/faber" "$out/faber"
+test -x "$out/faber"
+echo "built $out/faber from the explicit radix context"

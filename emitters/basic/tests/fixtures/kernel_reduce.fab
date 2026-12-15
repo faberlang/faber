@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# A kernel that reduces a tensor to one number. Reductions are not mapped by
+# this target, so the kernel is rejected by name even though kernels are
+# admitted.
+
+@ kernel
+@ public
+fn total(tf32[4] a) → f32 {
+    return a.sum()
+}
+
+main {
+    let tf32[4] a ← tf32[4] {}
+    let f32 t ← total(a)
+    console.print("§"(t))
+}

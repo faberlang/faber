@@ -1,0 +1,28 @@
++++ toml
+term = "generis"
+kind = "modifier"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "A sibling module exports a non-static function and a class with a non-static method."
+syntax = "fn helper(int x) → int"
+related = ["generis"]
+locale = "en"
+no_expected = "prints-nothing"
+
++++ faber
+@ public
+fn helper(int x) → int {
+    return x + 1
+}
+
+@ public
+class Worker {
+    let int bias
+
+    fn run(int x) → int {
+        return x + self.bias
+    }
+}
+
+main {}

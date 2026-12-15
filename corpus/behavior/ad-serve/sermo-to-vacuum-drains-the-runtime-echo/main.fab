@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::sermo_to_vacuum_drains_runtime_echo"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "a sermo conversio into vacuum drains the route" {
+    proba "echo output drains into vacuum" {
+        sit _ value ← ad 'runtime:echo' ("salve") ↦ vacuum
+        adfirma verum
+    }
+}

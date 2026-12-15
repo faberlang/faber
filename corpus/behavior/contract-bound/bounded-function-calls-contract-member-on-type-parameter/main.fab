@@ -1,0 +1,37 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/contract_bound_test.rs::bounded_function_calls_contract_member_on_type_parameter"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+implendum Comparabile<T> {
+    functio confer(T alius) → numerus
+}
+
+genus Arca implet Comparabile<Arca> {
+    varia numerus pondus
+
+    functio confer(Arca alius) → numerus {
+        redde ego.pondus - alius.pondus
+    }
+}
+
+genus Saccus implet Comparabile<Saccus> {
+    varia numerus massa
+
+    functio confer(Saccus alius) → numerus {
+        redde ego.massa - alius.massa
+    }
+}
+
+genus Lapis {
+    varia numerus massa
+}
+
+functio maior<T implet Comparabile<T>>(T a, T b) → T {
+    si a.confer(b) ≻ 0 ergo redde a
+
+    redde b
+}

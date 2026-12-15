@@ -1,0 +1,41 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "An inclusive zero bound validates its dynamic step before entering the body."
+syntax = "for inclusive <end> step <step> let <item> { ... }"
+related = ["for", "inclusive"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn bound() → int {
+    console.out ⇇ "§\n"("bound")
+    return 0
+}
+
+fn stride() → int {
+    console.out ⇇ "§\n"("step")
+    return 0
+}
+
+main {
+    for inclusive bound() step stride() let i {
+        console.out ⇇ "§\n"(i)
+    }
+}
+
++++ text stdout
+bound
+step

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::instans_cross_precision_ordering_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio before(instans fine, instans<ms> coarse) → bivalens {
+    redde fine ≺ coarse
+}

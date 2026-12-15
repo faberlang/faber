@@ -1,0 +1,132 @@
++++ toml
+origin = "radix cpu-device bug sweep"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# d64 intermediates stay exact until a store: a sum of a product and a quotient, a negated
+# product, a comparison of a product or quotient against a stored value and a literal, and
+# a product or difference converted to an integer by rounding mode. The cpu and Metal devices
+# print the same forty lines.
+@ public
+kernel k_a(tensor<d64, [8]> a, tensor<d64, [8]> b, mut tensor<d64, [8]> out) → void {
+    for from a at [i] thread lane let x {
+        out[i] ← x * b[i] - x / b[i] + 0.25
+    }
+}
+
+@ public
+kernel k_b(tensor<d64, [8]> a, tensor<d64, [8]> b, mut tensor<d64, [8]> out) → void {
+    for from a at [i] thread lane let x {
+        out[i] ← -(x * b[i]) + x * x
+    }
+}
+
+@ public
+kernel k_c(tensor<d64, [8]> a, tensor<d64, [8]> b, mut tensor<i32, [8]> out) → void {
+    for from a at [i] thread lane let x {
+        let i32 lt ← when x * b[i] ≺ x then 1 else 0
+        let i32 eq ← when x * b[i] ≅ 1.0 then 2 else 0
+        let i32 gt ← when 0.5 ≺ x / b[i] then 4 else 0
+        out[i] ← lt + eq + gt
+    }
+}
+
+@ public
+kernel k_d(tensor<d64, [8]> a, tensor<d64, [8]> b, mut tensor<i64, [8]> out) → void {
+    for from a at [i] thread lane let x {
+        out[i] ← x * b[i] ↦ i64 via half_even ⊥ 77
+    }
+}
+
+@ public
+kernel k_e(tensor<d64, [8]> a, tensor<d64, [8]> b, mut tensor<i64, [8]> out) → void {
+    for from a at [i] thread lane let x {
+        out[i] ← (x * b[i] - x / b[i]) ↦ i64 via floor ⊥ 77
+    }
+}
+
+main {
+    mut tensor<d64, [8]> a ← tensor<d64, [8]> {}
+    mut tensor<d64, [8]> b ← tensor<d64, [8]> {}
+    a[0] ← 1.0
+    a[1] ← -1.5
+    a[2] ← 0.00000003
+    a[3] ← 123.45678901
+    a[4] ← -7.25
+    a[5] ← 0.5
+    a[6] ← 99999.99999999
+    a[7] ← 2.5
+    b[0] ← 3.0
+    b[1] ← 0.5
+    b[2] ← 0.5
+    b[3] ← -4.0
+    b[4] ← 0.33333333
+    b[5] ← 1.0
+    b[6] ← 1.00000001
+    b[7] ← 1.0
+    mut tensor<d64, [8]> o1 ← tensor<d64, [8]> {}
+    mut tensor<d64, [8]> o2 ← tensor<d64, [8]> {}
+    mut tensor<i32, [8]> o3 ← tensor<i32, [8]> {}
+    mut tensor<i64, [8]> o4 ← tensor<i64, [8]> {}
+    mut tensor<i64, [8]> o5 ← tensor<i64, [8]> {}
+    k_a(a, b, mut o1)
+    k_b(a, b, mut o2)
+    k_c(a, b, mut o3)
+    k_d(a, b, mut o4)
+    k_e(a, b, mut o5)
+
+    for exclusive 8 let i {
+        console.out ⇇ "§\n"(o1[[i]])
+        console.out ⇇ "§\n"(o2[[i]])
+        console.out ⇇ "§\n"(o3[[i]])
+        console.out ⇇ "§\n"(o4[[i]])
+        console.out ⇇ "§\n"(o5[[i]])
+    }
+}
+
++++ text stdout
+2.91666667
+-2
+0
+3
+2
+2.5
+3
+0
+-1
+2
+0.24999996
+-0.00000001
+1
+0
+-1
+-462.71295879
+15735.4059087
+1
+-494
+-463
+19.58333358
+54.97916664
+0
+-2
+19
+0.25
+-0.25
+0
+0
+0
+0.252
+9999899999.99700001
+4
+100000
+0
+0.25
+3.75
+4
+2
+0

@@ -1,0 +1,113 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:json"
+
+@ json
+class Item {
+    mut int count
+    mut f64 ratio
+    mut int optional_count optional
+}
+
+@ json
+class Container {
+    mut list<Item> items
+    mut map<string, Item> index
+}
+
+@ json
+class Node {
+    mut int count
+    mut list<Node> children
+}
+
+@ json
+class Grid {
+    mut list<list<int>> rows
+}
+
+fn grid(string label, string wire) → void {
+    do {
+        let json doc ← json.parse(wire)
+        let Grid result ← doc ↦ Grid
+        console.out ⇇ "§\n"("grid,§,§"(label, result.rows[1][0]))
+    }
+    catch err {
+        console.out ⇇ "§\n"("failed,§"(label))
+    }
+}
+
+fn recursive(string label, string wire) → void {
+    do {
+        let json doc ← json.parse(wire)
+        let Node result ← doc ↦ Node
+        console.out ⇇ "§\n"("ok,§,§"(label, result.children[0].count))
+    }
+    catch err {
+        console.out ⇇ "§\n"("failed,§"(label))
+    }
+}
+
+fn recover_node(json doc) → void {
+    let Node fallback ← Node { count = -1, children = [] }
+    let Node result ← doc ↦ Node ⊥ fallback
+    console.out ⇇ "§\n"("recovered,§"(result.count))
+}
+
+fn attempt(string label, string wire) → void {
+    do {
+        let json doc ← json.parse(wire)
+        let Container result ← doc ↦ Container
+        console.out ⇇ "§\n"("ok,§,§,§"(label, result.items[0].count, result.index["a"].ratio))
+    }
+    catch err {
+        console.out ⇇ "§\n"("failed,§"(label))
+    }
+}
+
+main {
+    attempt("valid", «{"items":[{"count":1,"ratio":2,"optional_count":null}],"index":{"a":{"count":3,"ratio":4}}}»)
+    attempt("missing", «{"items":[{"ratio":2}],"index":{"a":{"count":3,"ratio":4}}}»)
+    attempt("null", «{"items":[{"count":null,"ratio":2}],"index":{"a":{"count":3,"ratio":4}}}»)
+    attempt("string", «{"items":[{"count":"1","ratio":2}],"index":{"a":{"count":3,"ratio":4}}}»)
+    attempt("bool", «{"items":[{"count":true,"ratio":2}],"index":{"a":{"count":3,"ratio":4}}}»)
+    attempt("fraction", «{"items":[{"count":1.5,"ratio":2}],"index":{"a":{"count":3,"ratio":4}}}»)
+    attempt("map_null", «{"items":[{"count":1,"ratio":2}],"index":{"a":{"count":3,"ratio":null}}}»)
+    attempt("map_missing", «{"items":[{"count":1,"ratio":2}],"index":{"a":{"count":3}}}»)
+    attempt("map_bool", «{"items":[{"count":1,"ratio":2}],"index":{"a":{"count":3,"ratio":false}}}»)
+    attempt("list_null", «{"items":null,"index":{"a":{"count":3,"ratio":4}}}»)
+    attempt("list_missing", «{"index":{"a":{"count":3,"ratio":4}}}»)
+    attempt("map_wrong", «{"items":[{"count":1,"ratio":2}],"index":[]}»)
+    grid("nested", «{"rows":[[1,2],[3]]}»)
+    grid("nested_bad", «{"rows":[[1],["3"]]}»)
+    recursive("recursive", «{"count":1,"children":[{"count":2,"children":[]}]}»)
+    recursive("recursive_missing", «{"count":1,"children":[{"children":[]}]}»)
+    let json broken ← { "count": 1, "children": [{ "count": null, "children": [] }] }
+    recover_node(broken)
+}
+
++++ text stdout
+ok,valid,1,4.0
+failed,missing
+failed,null
+failed,string
+failed,bool
+failed,fraction
+failed,map_null
+failed,map_missing
+failed,map_bool
+failed,list_null
+failed,list_missing
+failed,map_wrong
+grid,nested,3
+failed,nested_bad
+ok,recursive,2
+failed,recursive_missing
+recovered,-1

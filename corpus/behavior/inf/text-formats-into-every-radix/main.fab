@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::text_parses_any_length_and_formats_in_every_sqrt"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# An `inf` value formats into textus in decimal, and into a sized ascii
+# buffer in a named radix.
+incipit {
+    sit inf big ← 18446744073709551616
+    sit inf neg ← -1
+    console.out ⇇ "§\n"(big ↦ textus)
+    console.out ⇇ "§\n"(neg ↦ textus)
+    sit ascii[17] h ← big ↦ ascii[17] via hex
+    console.out ⇇ "§\n"(h)
+}
+
++++ text stdout
+18446744073709551616
+-1
+10000000000000000

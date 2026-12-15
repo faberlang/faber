@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-module/src/mir/tensor_lift_test.rs::times_split_and_remainder_lift_against_a_scalar"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Times, split and remainder lift against a scalar on either side, and a
+# constant adopts the element type: `a * 2` stays f32.
+incipit {
+    sit tensor<f32, [2, 2]> a ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>
+    sit tensor<f32, [2, 2]> r1 ← a * 0.5
+    console.out ⇇ "§\n"(r1.flatten())
+    sit tensor<f32, [2, 2]> r2 ← 2.0 * a
+    console.out ⇇ "§\n"(r2.flatten())
+    sit tensor<f32, [2, 2]> r3 ← a / 2.0
+    console.out ⇇ "§\n"(r3.flatten())
+    sit tensor<f32, [2, 2]> r4 ← a % 2.0
+    console.out ⇇ "§\n"(r4.flatten())
+    sit tensor<f32, [2, 2]> r5 ← a * 2.0
+    console.out ⇇ "§\n"(r5.flatten())
+}
+
++++ text stdout
+[0.5, 1.0, 1.5, 2.0]
+[2.0, 4.0, 6.0, 8.0]
+[0.5, 1.0, 1.5, 2.0]
+[1.0, 0.0, 1.0, 0.0]
+[2.0, 4.0, 6.0, 8.0]

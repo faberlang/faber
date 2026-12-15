@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_endian_conversio_test.rs::bounded_octeti_endian_read_u8_target_rejects"
+locale = "la"
+diagnostics = ["E1397"]
+
++++ faber
+functio r(lista<b8, [1]> b) → u8 { redde b ↦ u8 via le }

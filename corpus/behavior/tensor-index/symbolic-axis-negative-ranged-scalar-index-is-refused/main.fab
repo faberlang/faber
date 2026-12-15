@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/index_containment_test.rs::negative_lo_symbolic_axis_scalar_index_is_refused_by_name"
+locale = "la"
+diagnostics = ["E1168"]
+
++++ faber
+@ nucleum
+functio k<magnitudo A>(tensor<f32, [A]> src, exactus<i32, -1 ‥ A> idx) → vacuum {
+    sit f32 v ← src[idx]
+}

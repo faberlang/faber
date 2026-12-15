@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor get invalid index"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn window<size Shape>(tensor<f32, [4]> t, tensor<f32, Shape> witness, i32 lo, i32 hi) → tensor<f32, Shape> {
+    return t[[lo ‥ hi step 1]]
+}
+
+main {
+    let tf32[4] t ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    console.out ⇇ "§\n"(window(t, t, 2, 0))
+}

@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
+[case.expect]
+exit_nonzero = true
+
++++ faber
+import from "norma:console"
+
+fn stored(inf m) → unsigned[6] {
+    let unsigned[6] x ← m
+    return x
+}
+
+fn too_large() → inf {
+    return 64
+}
+
+main {
+    console.out ⇇ "§\n"(stored(0))
+    console.out ⇇ "§\n"(stored(63))
+    console.out ⇇ "§\n"(stored(too_large()))
+}
+
++++ text stdout
+0
+63

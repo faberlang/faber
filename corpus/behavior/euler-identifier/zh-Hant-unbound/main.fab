@@ -1,0 +1,6 @@
++++ toml
+locale = "zh-Hant"
+diagnostics = ["E0510"]
+
++++ faber
+入口 { 設為 _ x ← ℯ }

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/fieldless_type_access_test.rs::pinned_exception_message_on_unknown_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(quidlibet e) → textus {
+    redde e.nuntius
+}

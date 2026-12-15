@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/scan_test.rs::scan_rejects_unsupported_operator_names_and_missing_required_clauses"
+locale = "la"
+diagnostics = ["E0143"]
+
++++ faber
+functio t(tensor<numerus, [4]> xs) → tensor<numerus, [4]> { scan via summa ex xs filum lane sit value { redde value } }

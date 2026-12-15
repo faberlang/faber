@@ -1,0 +1,11 @@
++++ toml
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<textus> partes ← ["a", "b"]
+    console.out ⇇ "§\n"( partes.conglutina(1))
+}

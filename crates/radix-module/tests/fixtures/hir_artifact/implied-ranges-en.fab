@@ -1,0 +1,76 @@
++++
+locale = "en"
+
++++
+main {
+    for exclusive 4 let i {
+        for inclusive 2 let inner {
+            print i
+        }
+    }
+
+    for inclusive 2 let j {
+        print j
+    }
+
+    for exclusive -3 let negative {
+        print negative
+    }
+
+    for exclusive 6 step 2 let stepped {
+        print stepped
+    }
+
+    for range 0 ‥ 3 let explicit {
+        print explicit
+    }
+
+    for exclusive 2, inclusive 1 let i, j {
+        print i, j
+    }
+
+    for inclusive 1, range 0 ‥ 3 step 2 let outer, inner {
+        print outer, inner
+    }
+
+    for exclusive 5 step 2 with 0 ‥ 5 step 2 let a with b {
+        print a, b
+    }
+
+    for range 0 ‥ 2 with inclusive 1 let a with b {
+        print a, b
+    }
+
+    for inclusive 1, exclusive 2 with inclusive 1 let a, b with c {
+        print a, b, c
+    }
+
+    for exclusive 2 with [3, 4] let a with b {
+        print a, b
+    }
+
+    for exclusive 3 with exclusive 3 let a with b {
+        print a, b
+    }
+
+    for inclusive 2, exclusive 3 with inclusive 2 let a, b with c {
+        print a, b, c
+    }
+
+    for from [1, 2] with [3, 4] let x with y {
+        print x, y
+    }
+
+    print reduce via sum exclusive 4
+    print reduce via sum inclusive 3
+    print reduce via sum inclusive -2
+    print reduce via sum exclusive 4 let k {
+        return k
+    }
+    print reduce via sum inclusive 3 step 2 let k {
+        return k
+    }
+    print reduce via sum exclusive 3 with inclusive 2 let k with l {
+        return k
+    }
+}

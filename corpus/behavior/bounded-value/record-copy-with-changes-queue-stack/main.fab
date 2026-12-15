@@ -1,0 +1,72 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Container {
+    mut int n
+    mut queue<int, [4]> q
+    mut stack<int, [4]> s
+}
+
+main {
+    do {
+        mut record<n: int, q: queue<int, [4]>, s: stack<int, [4]>> original ← { n = 1, q = empty, s = empty }
+        original.q.append(1)
+        original.s.append(4)
+        let record<n: int, q: queue<int, [4]>, s: stack<int, [4]>> updated ← record<n: int, q: queue<int, [4]>, s: stack<int, [4]>> { n = 2 } from original
+        mut Container source ← original ↦ Container
+        mut Container copied ← updated ↦ Container
+        source.q.append(2)
+        copied.q.append(3)
+        source.s.append(5)
+        copied.s.append(6)
+
+        for from source.q let item {
+            console.out ⇇ "§\n"(item)
+        }
+
+        for from copied.q let item {
+            console.out ⇇ "§\n"(item)
+        }
+
+        for from source.s let item {
+            console.out ⇇ "§\n"(item)
+        }
+
+        for from copied.s let item {
+            console.out ⇇ "§\n"(item)
+        }
+
+        console.out ⇇ "§\n"(source.n)
+        console.out ⇇ "§\n"(copied.n)
+
+        # The conversion `original ↦ Container` is an unmarked fresh-value read
+        # of a named place: bounded fields must copy deep, so draining the
+        # source record's queue after the converted copies were mutated proves
+        # the conversion did not share `original`'s carriers.
+        for from original.q let item {
+            console.out ⇇ "§\n"(item)
+        }
+    }
+    catch err {
+        console.out ⇇ "§\n"("unexpected capacity error")
+    }
+}
+
++++ text stdout
+1
+2
+1
+3
+5
+4
+6
+4
+1
+2
+1

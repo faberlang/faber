@@ -1,0 +1,104 @@
++++ toml
+embed = true
+term = "tensor"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "comparison", "equality", "et_expr", "aut_expr", "unary_expr", "ternary", "vel_expr", "expression", "literal", "importa_decl", "transfer", "scriptum_expr", "template_argument"]
+category = "tensor"
+canonical = true
+summary = "Tensor comparisons and logic lift per element: comparisons give a bool tensor, and/or/¬ and the value conditional evaluate both sides, and coalesce each fills the none elements."
+syntax = "tensor ≻ tensor | tensor ≼ scalar | mask and mask | ¬ mask | when mask then a else b | tensor coalesce each fallback"
+related = ["tensor", "vel", "ubi"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+# =============================================================================
+# tensor — Elementwise comparison, logic, select and vel.
+# =============================================================================
+#
+# What this teaches:
+#   • Comparisons — `≺ ≻ ≼ ≽` and `.eq(b)` / `.neq(b)` on tensors give `tensor<bool, S>`, one verdict per element
+#   • Whole values — `≡`, `≢`, `≅`, `≇`, `≈`, and `≉` compare the whole tensor and give one bool (see equality-whole)
+#   • Logic — `and`, `or`, `¬` act per element on bool tensors and always evaluate both sides
+#   • Select — `when mask then a else b` takes `a` where the mask is true and `b` elsewhere; both branches are evaluated
+#   • coalesce each (la `vel singula`) — `t coalesce each v` fills the `none` elements of a `T ∪ none` tensor; a plain `coalesce` acts on the whole tensor, which is never none
+#   • NaN compares false to everything, including itself
+#
+# Common mistakes:
+#   • using a tensor mask as an `if` condition — a mask is a tensor; select or reduce it
+#   • expecting `and` to skip its right side on a mask — both sides run
+#   • using `coalesce each` on a tensor whose elements can never be none, or a plain `coalesce` on any tensor
+#
+# See also: tensor, vel, ubi, equality-whole
+# =============================================================================
+
+# tensor lift — comparisons, logic, select, vel
+#
+# WHY: a comparison is the scalar comparison per element, and its result is a
+# bool tensor of the same shape. Logic and select take such masks.
+#
+# EXPECTED stdout:
+#   [falsum, falsum, verum, verum]
+#   [verum, verum, falsum, falsum]
+#   [falsum, verum, falsum, falsum]
+#   [verum, verum, verum, verum]
+#   [falsum, falsum, verum, verum]
+#   [verum, falsum, falsum, verum]
+#   [falsum, verum, falsum, falsum]
+#   [4.0, 3.0, 3.0, 4.0]
+#   [0.0, 0.0, 1.0, 1.0]
+#   [1, 0, 3, 0]
+
+main {
+    let list<f32> flat_a ← [1.0, 2.0, 3.0, 4.0]
+    let list<f32> flat_b ← [4.0, 3.0, 2.0, 1.0]
+    let tensor<f32, [2, 2]> a ← flat_a ↦ tensor<f32, [2, 2]>
+    let tensor<f32, [2, 2]> b ← flat_b ↦ tensor<f32, [2, 2]>
+    let tensor<bool, [2, 2]> greater ← a ≻ b
+    let list<bool> greater_out ← greater.flatten()
+    console.out ⇇ "§\n"(greater_out)
+    let tensor<bool, [2, 2]> small ← a ≼ 2.0
+    let list<bool> small_out ← small.flatten()
+    console.out ⇇ "§\n"(small_out)
+    let tensor<bool, [2, 2]> level ← a.eq(2.0)
+    let list<bool> level_out ← level.flatten()
+    console.out ⇇ "§\n"(level_out)
+    let tensor<bool, [2, 2]> unlike ← a.neq(b)
+    let list<bool> unlike_out ← unlike.flatten()
+    console.out ⇇ "§\n"(unlike_out)
+    let tensor<bool, [2, 2]> not_small ← ¬ small
+    let list<bool> not_small_out ← not_small.flatten()
+    console.out ⇇ "§\n"(not_small_out)
+    let tensor<bool, [2, 2]> outer ← a ≺ 2.0 or a ≻ 3.0
+    let list<bool> outer_out ← outer.flatten()
+    console.out ⇇ "§\n"(outer_out)
+    let tensor<bool, [2, 2]> inner ← a ≻ 1.0 and small
+    let list<bool> inner_out ← inner.flatten()
+    console.out ⇇ "§\n"(inner_out)
+    let tensor<f32, [2, 2]> bigger ← when greater then a else b
+    let list<f32> bigger_out ← bigger.flatten()
+    console.out ⇇ "§\n"(bigger_out)
+    let tensor<f32, [2, 2]> clipped ← when a ≻ 2.5 then 1.0 else 0.0
+    let list<f32> clipped_out ← clipped.flatten()
+    console.out ⇇ "§\n"(clipped_out)
+    let list<int ∪ none> flat_h ← [1, null, 3, null]
+    let tensor<int ∪ none, [2, 2]> holes ← flat_h ↦ tensor<int ∪ none, [2, 2]>
+    let tensor<int, [2, 2]> zeroed ← holes coalesce each 0
+    let list<int> zeroed_out ← zeroed.flatten()
+    console.out ⇇ "§\n"(zeroed_out)
+}
+
++++ text stdout
+[false, false, true, true]
+[true, true, false, false]
+[false, true, false, false]
+[true, true, true, true]
+[false, false, true, true]
+[true, false, false, true]
+[false, true, false, false]
+[4.0, 3.0, 3.0, 4.0]
+[0.0, 0.0, 1.0, 1.0]
+[1, 0, 3, 0]

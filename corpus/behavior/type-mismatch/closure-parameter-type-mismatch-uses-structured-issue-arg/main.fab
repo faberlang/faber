@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::closure_parameter_type_mismatch_uses_structured_issue_arg"
+locale = "la"
+diagnostics = ["E0852"]
+
++++ faber
+incipit { sit (numerus) → numerus f ← functio (textus x) → numerus { redde 1 } }

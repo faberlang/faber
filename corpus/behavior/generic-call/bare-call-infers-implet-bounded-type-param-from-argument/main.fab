@@ -1,0 +1,30 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+implendum Mensurabile {
+    functio mensura() → numerus
+}
+
+genus Arca implet Mensurabile {
+    varia numerus pondus
+
+    functio mensura() → numerus { redde ego.pondus }
+}
+
+functio idem<M implet Mensurabile>(M v) → M {
+    redde v
+}
+
+incipit {
+    sit _ a ← idem(Arca { pondus = 42 })
+    console.out ⇇ "§\n"(a.mensura())
+}
+
++++ text stdout
+42

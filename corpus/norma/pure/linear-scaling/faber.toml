@@ -1,0 +1,8 @@
+[package]
+name = "linear-scaling"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+entry = "main.fab"

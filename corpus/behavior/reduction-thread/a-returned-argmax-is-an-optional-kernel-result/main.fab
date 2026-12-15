@@ -1,0 +1,73 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A public kernel that returns a whole-grid `thread` reduction may return an
+# optional scalar. Presence comes from the source extent: a non-empty source
+# always has a winner, and an empty one answers `none` without a launch.
+@ kernel
+@ public
+fn t_argmax<size N>(tf32[N] a) → i32 ∪ none {
+    return reduce via argmax from a at [i] thread lane let s {
+        return s
+    }
+}
+
+@ kernel
+@ public
+fn t_argmin<size N>(tf32[N] a) → i32 ∪ none {
+    return reduce via argmin from a at [i] thread lane let s {
+        return s
+    }
+}
+
+@ kernel
+@ public
+fn t_max<size N>(tf32[N] a) → f32 ∪ none {
+    return reduce via max from a at [i] thread lane let s {
+        return s
+    }
+}
+
+@ kernel
+@ public
+fn t_min<size N>(tf32[N] a) → f32 ∪ none {
+    return reduce via min from a at [i] thread lane let s {
+        return s
+    }
+}
+
+main {
+    let tf32[5] values ← [3.0, 1.0, 4.0, 2.0, 3.0] ↦ tensor<f32, [5]>
+    console.out ⇇ "§\n"(t_argmax(values))
+    console.out ⇇ "§\n"(t_argmin(values))
+    console.out ⇇ "§\n"(t_max(values))
+    console.out ⇇ "§\n"(t_min(values))
+    let tf32[4] all_nan ← [NaN, NaN, NaN, NaN] ↦ tensor<f32, [4]>
+    console.out ⇇ "§\n"(t_argmax(all_nan))
+    console.out ⇇ "§\n"(t_argmin(all_nan))
+    let int n ← 0
+    let size N ← n
+    let tf32[size N] empty ← tf32[size N] {}
+    console.out ⇇ "§\n"(t_argmax(empty))
+    console.out ⇇ "§\n"(t_argmin(empty))
+    console.out ⇇ "§\n"(t_max(empty))
+    console.out ⇇ "§\n"(t_min(empty))
+}
+
++++ text stdout
+2
+1
+4.0
+1.0
+0
+0
+none
+none
+none
+none

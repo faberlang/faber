@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::cast_ascription_accepts_narrowed_variant_is_refinement"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+discretio Forma {
+    Circulus {
+        numerus r
+    },
+    Quadratum {
+        numerus s
+    }
+}
+
+functio probe(Forma f) → Forma {
+    adfirma f ⊨ Circulus
+    redde f ∷ Forma
+}

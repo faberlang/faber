@@ -1,0 +1,12 @@
++++ toml
+locale = "la"
+diagnostics = ["E1850"]
+
++++ faber
+functio futurum() fiet → numerus {
+  redde 1
+}
+
+functio exemplum() fiet {
+  sit _ valor ← {"a": 1, exspecta futurum(): 2}
+}

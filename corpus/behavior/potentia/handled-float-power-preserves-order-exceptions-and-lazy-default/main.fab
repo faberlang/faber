@@ -1,0 +1,38 @@
++++ toml
+origin = "crates/radix-module/src/mir/control_coverage_test.rs::kernel_call_default_handles_float_power_once_and_keeps_the_default_lazy"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn base_value() → f32 {
+    console.out ⇇ "§\n"("receiver")
+    return 2.0
+}
+
+fn exponent_value() → f32 {
+    console.out ⇇ "§\n"("argument")
+    return 3.0
+}
+
+fn fallback() → f32 {
+    console.out ⇇ "§\n"("fallback")
+    return 91.0
+}
+
+main {
+    console.out ⇇ "§\n"(base_value().power(exponent_value()) ⊥ fallback())
+    let f64 negative_base ← -2.0
+    console.out ⇇ "§\n"(negative_base.power(0.5) ⊥ fallback())
+    console.out ⇇ "§\n"(10.0.power(400.0) ⊥ fallback())
+}
+
++++ text stdout
+receiver
+argument
+8.0
+NaN
+inf

@@ -1,0 +1,479 @@
+//! KFOR: a counted range loop (`itera ab a‥b fixum j`) inside a `filum` body.
+//!
+//! The independence pass proves the range loop like the `while` loop: its
+//! bounds are evaluated once per lane and read nothing a lane writes, its
+//! binder is iteration-local, and its body meets the same rules as the lane
+//! body. The lockstep form keeps its decline. Every assertion is on the
+//! diagnostic code, issue and named reason arguments, never message text.
+
+use crate::locale::LocalePack;
+use crate::test_support::{analyze_source_la, analyze_source_with_config};
+use radix_diagnostics::DiagnosticId;
+use radix_target::Target;
+
+const CODE: &str = "SEM010";
+
+fn accepted(source: &str) {
+    let result = analyze_source_la(source);
+    assert!(result.success(), "{:?}", result.diagnostics);
+}
+
+fn accepted_en(source: &str) {
+    let mut config = crate::PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    let result = analyze_source_with_config(source, config);
+    assert!(result.success(), "{:?}", result.diagnostics);
+}
+
+fn rejected(source: &str, reason: &str) {
+    let result = analyze_source_la(source);
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(!errors.is_empty(), "body unexpectedly certified");
+    assert!(
+        errors.iter().all(|d| d.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)
+            && crate::semantic_spec(d.kind).code == CODE),
+        "not independence errors: {errors:?}"
+    );
+    assert!(
+        errors.iter().any(|d| d
+            .args
+            .iter()
+            .any(|arg| arg.name == "reason" && arg.value == reason)),
+        "missing reason {reason}: {errors:?}"
+    );
+}
+
+fn refused_with_id(source: &str, id: DiagnosticId, code: &str) {
+    let result = analyze_source_la(source);
+    assert!(
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.is_error()
+                && diagnostic.diagnostic_id == Some(id)
+                && crate::semantic_spec(diagnostic.kind).code == code
+        }),
+        "missing {code}:{id:?}: {:?}",
+        result.diagnostics
+    );
+}
+
+/// A generic row kernel: lane `i` owns `out[i]`, `w` and `x` are read-only,
+/// `n` is a lane-invariant scalar, `tmp` is a second written tensor and
+/// `lens` is a written integer tensor a bound may not read.
+fn kernel(body: &str) -> String {
+    format!(
+        r"@ nucleum
+@ publica
+functio gemv<magnitudo N, magnitudo K>(
+    de tensor<f32, [N]> dom,
+    de tensor<f32, [N, K]> w,
+    de tensor<f32, [K]> x,
+    varia tensor<f32, [N]> out,
+    varia tensor<f32, [N, K]> scratch,
+    varia tensor<f32, [K]> tmp,
+    varia tensor<i32, [N]> lens,
+    i32 n
+) → vacuum {{
+    itera ex dom apud [i] filum lane sit e {{
+        {body}
+    }}
+}}
+"
+    )
+}
+
+/// The same lane body with an outer scalar the lane may not carry state in.
+fn kernel_outer(body: &str) -> String {
+    format!(
+        r"@ nucleum
+@ publica
+functio gemv<magnitudo N, magnitudo K>(
+    de tensor<f32, [N]> dom,
+    de tensor<f32, [N, K]> w,
+    de tensor<f32, [K]> x,
+    varia tensor<f32, [N]> out
+) → vacuum {{
+    varia f32 total ← 0.0
+    itera ex dom apud [i] filum lane sit e {{
+        {body}
+    }}
+}}
+"
+    )
+}
+
+#[test]
+fn single_range_lane_writes_its_binder_coordinate() {
+    accepted(
+        r"@ nucleum
+@ publica
+functio line_lane(varia tensor<f32, [4]> out) → vacuum {
+    itera ab 0‥4 filum lane sit i { out[[i]] ← 1.0 }
+}
+",
+    );
+}
+
+#[test]
+fn range_product_lane_writes_every_coordinate() {
+    accepted(
+        r"@ nucleum
+@ publica
+functio grid_lane<magnitudo N, magnitudo M>(varia tensor<f32, [N, M]> grid) → vacuum {
+    itera ab 0‥N, ab 0‥M filum lane sit i, j { grid[[i, j]] ← 1.0 }
+}
+",
+    );
+}
+
+#[test]
+fn implied_zero_origin_range_lane_is_accepted() {
+    accepted_en(
+        r"@ kernel
+fn line_lane(mut tensor<f32, [16]> out) → void {
+    for exclusive 16 thread lane let i { out[[i]] ← 1.0 }
+}
+",
+    );
+}
+
+#[test]
+fn range_product_lane_rejects_a_missing_coordinate() {
+    rejected(
+        r"@ nucleum
+@ publica
+functio grid_lane<magnitudo N, magnitudo M>(varia tensor<f32, [N, M]> grid) → vacuum {
+    itera ab 0‥N, ab 0‥M filum lane sit i, j { grid[[i, 0]] ← 1.0 }
+}
+",
+        "write_not_own_coordinate",
+    );
+}
+
+#[test]
+fn range_lane_bound_can_read_storage_without_panicking() {
+    accepted(
+        r"@ nucleum
+@ publica
+functio bounded_lane(de tensor<i32, [4]> limits, varia tensor<i32, [4]> out) → vacuum {
+    itera ab 0‥limits[[0]] filum lane sit i { out[[i]] ← i }
+}
+",
+    );
+}
+
+#[test]
+fn thread_range_requires_literal_zero_origin_and_no_step() {
+    refused_with_id(
+        r"@ nucleum
+@ publica
+functio bad_origin(varia tensor<f32, [4]> out) → vacuum {
+    itera ab 1‥4 filum lane sit i { out[[i]] ← 1.0 }
+}
+",
+        DiagnosticId::ForLoopLaneRangeRequiresZeroOrigin,
+        "SEM008",
+    );
+    refused_with_id(
+        r"@ nucleum
+@ publica
+functio bad_step(varia tensor<f32, [8]> out) → vacuum {
+    itera ab 0‥8 per 2 filum lane sit i { out[[i]] ← 1.0 }
+}
+",
+        DiagnosticId::ForLoopLaneRangeRequiresZeroOrigin,
+        "SEM008",
+    );
+}
+
+#[test]
+fn serial_row_dot_with_a_range_loop_accepted() {
+    accepted(&kernel(
+        "varia f32 acc ← 0.0
+        itera ab 0‥n sit j {
+            acc ← acc + w[[i, j]] * x[[j]]
+        }
+        out[[i]] ← acc",
+    ));
+}
+
+#[test]
+fn nested_range_inside_a_range_accepted() {
+    accepted(&kernel(
+        "varia f32 acc ← 0.0
+        itera ab 0‥n sit j {
+            itera ab 0‥n sit k {
+                acc ← acc + w[[i, j]] * x[[k]]
+            }
+        }
+        out[[i]] ← acc",
+    ));
+}
+
+#[test]
+fn literal_generic_and_scalar_parameter_bounds_accepted() {
+    accepted(&kernel(
+        "varia f32 acc ← 0.0
+        itera ab 0‥3 sit a {
+            acc ← acc + w[[i, a]]
+        }
+        itera ab 1‥n sit b {
+            acc ← acc + x[[b]]
+        }
+        out[[i]] ← acc",
+    ));
+}
+
+#[test]
+fn nested_range_clause_reaches_lane_checks() {
+    let result = analyze_source_la(&kernel(
+        "varia f32 acc ← 0.0
+        itera ab 0‥n, ab 0‥n sit a, b {
+            acc ← acc + w[[i, a]] * x[[b]]
+        }
+        out[[i]] ← acc",
+    ));
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.kind == crate::SemanticErrorKind::LoweringError),
+        "nested clauses must reach later checks: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn iteration_local_scratch_inside_the_range_accepted() {
+    accepted(&kernel(
+        "varia f32 acc ← 0.0
+        itera ab 0‥n sit j {
+            sit f32 term ← w[[i, j]] * x[[j]]
+            acc ← acc + term
+        }
+        out[[i]] ← acc",
+    ));
+}
+
+#[test]
+fn lane_owned_scratch_row_with_inner_range_accepted() {
+    accepted(&kernel(
+        "itera ab 0‥n sit j {
+            scratch[[i, j]] ← w[[i, j]]
+        }",
+    ));
+}
+
+#[test]
+fn row_writes_two_constant_fields_accepted() {
+    accepted(&kernel(
+        "scratch[[i, 0]] ← 1.0
+        scratch[[i, 1]] ← 2.0",
+    ));
+    // Reads are compared with the whole write set, not just the last store:
+    // a same-row cell rides the row certificate, a cross-row cell is refused.
+    accepted(&kernel(
+        "scratch[[i, 0]] ← 1.0
+        scratch[[i, 1]] ← 2.0
+        out[[i]] ← scratch[[i, 0]] + scratch[[i, 1]]",
+    ));
+    rejected(
+        &kernel(
+            "scratch[[i, 0]] ← 1.0
+            scratch[[i, 1]] ← 2.0
+            out[[i]] ← scratch[[i + 1, 2]]",
+        ),
+        "written_storage_neighbor_read",
+    );
+}
+
+#[test]
+fn shifted_row_write_is_still_rejected() {
+    rejected(
+        &kernel(
+            "scratch[[i, 0]] ← 1.0
+            scratch[[i + 1, 1]] ← 2.0",
+        ),
+        "inconsistent_written_coordinate",
+    );
+}
+
+#[test]
+fn scratch_write_with_non_lane_leading_coordinate_rejected() {
+    rejected(
+        &kernel(
+            "itera ab 0‥n sit j {
+                scratch[[j, 0]] ← w[[i, j]]
+            }",
+        ),
+        "write_not_own_coordinate",
+    );
+}
+
+#[test]
+fn owned_row_may_not_reuse_the_lane_coordinate_inside() {
+    // The lane's own coordinate owns the row only when it appears once:
+    // reusing it in an inner slot is not row ownership.
+    rejected(
+        &kernel(
+            "itera ab 0‥n sit j {
+                scratch[[i, i]] ← w[[i, j]]
+            }",
+        ),
+        "write_not_own_coordinate",
+    );
+    rejected(
+        &kernel(
+            "itera ab 0‥n sit j {
+                scratch[[i, i + 1]] ← w[[i, j]]
+            }",
+        ),
+        "write_not_own_coordinate",
+    );
+}
+
+#[test]
+fn owned_row_inner_coordinates_may_be_anything() {
+    // Inner coordinates only pick cells inside the lane's own row: a
+    // lane-local def names a cell as well as a loop binder does.
+    accepted(&kernel(
+        "itera ab 0‥n sit j {
+            sit i32 q ← j + 1
+            scratch[[i, q]] ← w[[i, j]]
+        }",
+    ));
+}
+
+#[test]
+fn bound_reading_a_lane_written_tensor_rejected() {
+    // `lens` is written by the lane (at a constant cell), so its value is not a
+    // lane-invariant bound.
+    rejected(
+        &kernel(
+            "lens[[0]] ← 2
+        itera ab 0‥lens[[0]] sit j {
+            out[[i]] ← x[[j]]
+        }",
+        ),
+        "written_storage_neighbor_read",
+    );
+}
+
+#[test]
+fn bound_reading_the_lanes_own_written_cell_rejected() {
+    rejected(
+        &kernel(
+            "lens[[i]] ← 2
+        itera ab 0‥lens[[i]] sit j {
+            out[[i]] ← x[[j]]
+        }",
+        ),
+        "written_storage_neighbor_read",
+    );
+}
+
+#[test]
+fn nested_range_bound_reaches_lane_independence_check() {
+    let result = analyze_source_la(&kernel(
+        "lens[[i]] ← 2
+        itera ab 0‥n, ab 0‥lens[[i]] sit a, b {
+            tmp[[a]] ← x[[b]]
+        }",
+    ));
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.kind == crate::SemanticErrorKind::LoweringError),
+        "nested clauses must reach later checks: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn body_storing_outer_storage_at_a_non_lane_coordinate_rejected() {
+    rejected(
+        &kernel(
+            "itera ab 0‥n sit j {
+            out[[j]] ← x[[j]]
+        }",
+        ),
+        "write_not_own_coordinate",
+    );
+}
+
+#[test]
+fn loop_carried_write_to_outer_state_rejected() {
+    rejected(
+        &kernel_outer(
+            "itera ab 0‥3 sit j {
+            total ← total + x[[j]]
+        }
+        out[[i]] ← total",
+        ),
+        "outer_local_mutation",
+    );
+}
+
+#[test]
+fn lockstep_loop_still_declined() {
+    rejected(
+        r"incipit {
+    varia tensor<f32, [4]> rows ← vacua
+    varia tensor<f32, [4]> out ← vacua
+    sit lista<f32> xs ← [1.0, 2.0]
+    sit lista<f32> ys ← [3.0, 4.0]
+    itera ex rows apud [i] filum lane sit e {
+        itera ex xs cum ys sit a cum b {
+            out[[i]] ← a + b
+        }
+    }
+}",
+        "unproved_loop_form",
+    );
+}
+
+/// A kernel range joins its endpoints by the same rule as the host (ruling 12),
+/// so an integer literal beside an `i32`/`u32` scalar parameter takes the
+/// parameter's width in both places. A float endpoint cannot join, so the
+/// exact-type fallback still rejects it.
+#[test]
+fn sized_int_range_endpoints_join_like_host() {
+    accepted(
+        r"@ nucleum
+@ publica
+functio range_loop(tensor<f32, [8]> x, i32 n) → f32 {
+    varia f32 acc ← 0.0
+    itera ab 0‥n sit k {
+        acc ← acc + x[[k]]
+    }
+    redde acc
+}",
+    );
+    accepted(
+        r"@ nucleum
+@ publica
+functio range_loop(tensor<f32, [8]> x, u32 n) → f32 {
+    varia f32 acc ← 0.0
+    si n ≼ 2147483647 {
+        itera ab 0‥n sit k {
+            acc ← acc + x[[k]]
+        }
+    }
+    redde acc
+}",
+    );
+    crate::test_support::assert_analysis_rejects_with_id_la(
+        r"@ nucleum
+functio bad(i32 x, f32 f) → vacuum {
+    varia f32 acc ← 0.0
+    itera ab 0‥f sit i {
+        acc ← acc
+    }
+}",
+        radix_diagnostics::DiagnosticId::EqualityExactTypesRequired,
+    );
+}

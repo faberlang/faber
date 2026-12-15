@@ -1,0 +1,22 @@
++++ toml
+origin = "complex tensor bridge cell reads"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<cf64> cells ← [1.0000000000000002 - 2.5 ⅈ, -3.5 + 4.25 ⅈ]
+    let tensor<cf64, [2]> t ← cells ↦ tensor<cf64, [2]>
+    console.out ⇇ "§\n"(t[[0]])
+    console.out ⇇ "§\n"(t.get([1]))
+    console.out ⇇ "§\n"(t.flatten())
+}
+
++++ text stdout
+1.0000000000000002 - 2.5i
+-3.5 + 4.25i
+[1.0000000000000002 - 2.5i, -3.5 + 4.25i]

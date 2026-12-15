@@ -1,0 +1,81 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+import from "norma:fault"
+import from "norma:fs"
+import from "norma:process"
+
+main {
+    let string path ← fs.join([fs.temp_dir(), "fs-reader-§"(process.pid())])
+    fs.write_file(path, "ABC")
+    let fs.Reader reader ← fs.reader(path)
+    mut bool invalid ← false
+
+    do {
+        let list<b8> ∪ none ? ← reader.next(0)
+    }
+    catch err {
+        match err {
+            case fault.InvalidArgument let bad_path { invalid ← true }
+            default { assert false panic "expected InvalidArgument" }
+        }
+    }
+
+    assert invalid
+    let list<b8> first ← reader.next(2) ⁇ ||
+    let list<b8> second ← reader.next(2) ⁇ ||
+    assert first ≡ |41 42|
+    assert second ≡ |43|
+    console.out ⇇ "§\n"(first)
+    console.out ⇇ "§\n"(second)
+    let list<b8> ∪ none end ← reader.next(2)
+    assert end ⊨ none
+    console.out ⇇ "§\n"(end)
+    let list<b8> ∪ none again ← reader.next(1)
+    assert again ⊨ none
+    reader.close()
+    reader.close()
+    mut bool closed ← false
+
+    do {
+        let list<b8> ∪ none ? ← reader.next(2)
+    }
+    catch err {
+        match err {
+            case fault.Closed let path { closed ← true }
+            default { assert false panic "expected Closed" }
+        }
+    }
+
+    assert closed
+    let fs.Reader early ← fs.reader(path)
+    early.close()
+
+    do {
+        let list<b8> ∪ none ? ← early.next(1)
+        assert false panic "early close must fail"
+    }
+    catch err {
+        match err {
+            case fault.Closed let closed_path { closed ← true }
+            default { assert false panic "expected Closed" }
+        }
+    }
+
+    fs.write_file(path, "")
+    let fs.Reader empty ← fs.reader(path)
+    let list<b8> ∪ none empty_end ← empty.next(1)
+    assert empty_end ⊨ none
+    empty.close()
+    fs.delete(path)
+}
+
++++ text stdout
+[0x41, 0x42]
+[0x43]
+none

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::rejects_iace_value_that_mismatches_alternate_exit"
+locale = "la"
+diagnostics = ["E0890"]
+
++++ faber
+functio f() → numerus ⇥ numerus { iace "bad" }

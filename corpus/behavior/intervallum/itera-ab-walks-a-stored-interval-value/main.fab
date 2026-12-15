@@ -1,0 +1,34 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower_test.rs::for_range_walks_an_range_value"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# `itera ab` over a stored intervallum value walks it in order: an
+# exclusive range stops below the high bound, an inclusive one reaches it.
+incipit {
+    sit intervallum<numerus> r ← 2 ‥ 5
+
+    itera ab r sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    sit intervallum<numerus> s ← 2 … 5
+
+    itera ab s sit i {
+        console.out ⇇ "§\n"(i)
+    }
+}
+
++++ text stdout
+2
+3
+4
+2
+3
+4
+5

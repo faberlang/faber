@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/slot_pin_run_test.rs::size_type_affine_return_zero_fill_declines_at_the_constructor_gate"
+locale = "en"
+diagnostics = ["E0601"]
+
++++ faber
+import from "norma:console"
+
+fn make<size H, size W>() → tf32[H, W] {
+    let tf32[H + 1, W] out ← tf32[H + 1, W] {}
+    return out
+}
+
+main {
+    do {
+        let tf32[2, 3] a ← make<size 2, size 3>()
+        console.out ⇇ "§\n"("returned")
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught")
+    }
+
+    console.out ⇇ "§\n"("after")
+}

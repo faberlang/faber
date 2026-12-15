@@ -1,0 +1,39 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/named_type_defaults_test.rs::zero_argument_named_types_apply_trailing_defaults"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+typus Alias<T = textus> = T
+
+genus Box<T = textus> {
+    varia T value
+}
+
+discretio Maybe<T = textus> {
+    Some {
+        T value
+    }
+}
+
+implendum Contract<T = textus> {
+    functio read(T value) → textus
+}
+
+functio use_alias(Alias value) → textus {
+    redde value
+}
+
+functio make_box() → Box {
+    redde Box { value = "salve" }
+}
+
+functio make_maybe() → Maybe {
+    redde finge Some { value = "salve" } ∷ Maybe
+}
+
+functio use_contract(Contract value) → numerus {
+    redde 1
+}

@@ -1,0 +1,6 @@
++++ toml
+locale = "la"
+diagnostics = ["E1810"]
+
++++ faber
+functio voca((numerus) → numerus f) → vacuum { fac generis { sit numerus x ← f(1) } }

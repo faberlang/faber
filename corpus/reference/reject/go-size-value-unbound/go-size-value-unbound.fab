@@ -1,0 +1,30 @@
++++ toml
+embed = true
+term = "go size value unbound"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "functio_method_decl", "generic_params", "size_param_list", "size_param", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "incipit_stmt"]
+category = "tensor"
+canonical = false
+summary = "Go binds a witness-less size on a free function from the call's explicit size arguments, but still refuses a method size read as a value with no tensor parameter axis to bind it."
+syntax = "class Grid { fn count<size N>() → int { return N } }"
+related = ["tensor", "size", "generic", "magnitudo"]
+locale = "en"
+diagnostics = ["E1760"]
+
+[build]
+target = "go"
+
++++ faber
+# Go-only companion to reference/concept/size-law: a free-function creator
+# binds its witness-less sizes as leading run-time parameters filled from the
+# call's explicit size arguments, while a method has no caller size argument
+# slot, so Go refuses a method size read as a value with no tensor parameter
+# axis to bind it, by name.
+
+class Grid {
+    fn count<size N>() → int {
+        return N
+    }
+}
+
+main {}

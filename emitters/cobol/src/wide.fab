@@ -1,0 +1,217 @@
++++ toml
+locale = "en"
+
++++ faber
+# Static COBOL runtime subprograms (`FABER-TRAP` and `FABER-WIDE`) and exact
+# 128-bit literal formatting helpers.
+
+@ public
+const int WIDE_OP_ADD = 1
+
+@ public
+const int WIDE_OP_SUB = 2
+
+@ public
+const int WIDE_OP_MUL = 3
+
+@ public
+const int WIDE_OP_COMPARE = 4
+
+@ public
+const int WIDE_OP_ADVANCE = 5
+
+@ public
+const int WIDE_OP_IMPORT = 6
+
+@ public
+const int WIDE_OP_EXPORT = 7
+
+@ public
+fn trap_program() → string {
+    let list<string> lines ← [
+        "IDENTIFICATION DIVISION.",
+        "PROGRAM-ID. FABER-TRAP.",
+        "DATA DIVISION.",
+        "LINKAGE SECTION.",
+        "01 T-CODE PIC 9.",
+        "PROCEDURE DIVISION USING T-CODE.",
+        "    EVALUATE T-CODE",
+        «        WHEN 1 DISPLAY "faber: integer value out of range" UPON SYSERR»,
+        «        WHEN 2 DISPLAY "faber: integer store does not fit its cell" UPON SYSERR»,
+        «        WHEN 3 DISPLAY "faber: division by zero" UPON SYSERR»,
+        «        WHEN 4 DISPLAY "faber: assertion failed" UPON SYSERR»,
+        «        WHEN 5 DISPLAY "range step must be positive" UPON SYSERR»,
+        «        WHEN 6 DISPLAY "iteration sources must have equal length" UPON SYSERR»,
+        "    END-EVALUATE",
+        "    MOVE 1 TO RETURN-CODE",
+        "    STOP RUN.",
+        "END PROGRAM FABER-TRAP.",
+        ""
+    ]
+    return lines.join("\n")
+}
+
+@ public
+fn wide_program() → string {
+    let list<string> lines ← [
+        "IDENTIFICATION DIVISION.",
+        "PROGRAM-ID. FABER-WIDE.",
+        "DATA DIVISION.",
+        "WORKING-STORAGE SECTION.",
+        "01 W-I BINARY-LONG SIGNED.",
+        "01 W-J BINARY-LONG SIGNED.",
+        "01 W-K BINARY-LONG SIGNED.",
+        "01 W-ORDER BINARY-LONG SIGNED.",
+        "01 W-LSIGN PIC 9.",
+        "01 W-RSIGN PIC 9.",
+        "01 W-PART PIC S9(20).",
+        "01 W-CARRY PIC 9(9).",
+        «01 W-ZERO PIC X(45) VALUE ALL "0".»,
+        "01 W-LIMIT PIC X(45).",
+        "01 W-PRODUCT.",
+        "   05 W-DIGIT PIC 9(9) OCCURS 10.",
+        "LINKAGE SECTION.",
+        "01 W-OP PIC 9.",
+        "01 W-LEFT.",
+        "   05 W-L-NEG PIC 9.",
+        "   05 W-L-MAG.",
+        "      10 W-L PIC 9(9) OCCURS 5.",
+        "01 W-RIGHT.",
+        "   05 W-R-NEG PIC 9.",
+        "   05 W-R-MAG.",
+        "      10 W-R PIC 9(9) OCCURS 5.",
+        "01 W-RESULT.",
+        "   05 W-NEG PIC 9.",
+        "   05 W-MAG.",
+        "      10 W-OUT PIC 9(9) OCCURS 5.",
+        "01 W-NATIVE PIC S9(20).",
+        "PROCEDURE DIVISION USING W-OP W-LEFT W-RIGHT W-RESULT W-NATIVE.",
+        "    EVALUATE W-OP",
+        "        WHEN 1 WHEN 2 WHEN 5",
+        "            MOVE W-L-NEG TO W-LSIGN",
+        "            MOVE W-R-NEG TO W-RSIGN",
+        "            IF W-OP = 2 AND W-R-MAG NOT = W-ZERO",
+        "                COMPUTE W-RSIGN = 1 - W-RSIGN",
+        "            END-IF",
+        "            PERFORM W-SUM",
+        "        WHEN 3 PERFORM W-MULTIPLY",
+        "        WHEN 4 PERFORM W-COMPARE",
+        "        WHEN 6 PERFORM W-IMPORT",
+        "        WHEN 7 PERFORM W-EXPORT",
+        "    END-EVALUATE",
+        "    IF W-OP = 1 OR 2 OR 3",
+        "        IF W-MAG = W-ZERO MOVE 0 TO W-NEG END-IF",
+        "        IF W-NEG = 0",
+        «            MOVE "000000170141183460469231731687303715884105727" TO W-LIMIT»,
+        "        ELSE",
+        «            MOVE "000000170141183460469231731687303715884105728" TO W-LIMIT»,
+        "        END-IF",
+        «        IF W-MAG > W-LIMIT CALL "FABER-TRAP" USING BY CONTENT 1 END-IF»,
+        "    END-IF",
+        "    GOBACK.",
+        "W-COMPARE.",
+        "    EVALUATE TRUE",
+        "        WHEN W-L-NEG > W-R-NEG MOVE -1 TO W-NATIVE",
+        "        WHEN W-L-NEG < W-R-NEG MOVE 1 TO W-NATIVE",
+        "        WHEN OTHER",
+        "            PERFORM W-COMPARE-MAGNITUDE",
+        "            IF W-L-NEG = 0 MOVE W-ORDER TO W-NATIVE",
+        "            ELSE COMPUTE W-NATIVE = 0 - W-ORDER END-IF",
+        "    END-EVALUATE.",
+        "W-COMPARE-MAGNITUDE.",
+        "    EVALUATE TRUE",
+        "        WHEN W-L-MAG < W-R-MAG MOVE -1 TO W-ORDER",
+        "        WHEN W-L-MAG > W-R-MAG MOVE 1 TO W-ORDER",
+        "        WHEN OTHER MOVE 0 TO W-ORDER",
+        "    END-EVALUATE.",
+        "W-SUM.",
+        "    MOVE 0 TO W-CARRY",
+        "    IF W-LSIGN = W-RSIGN",
+        "        MOVE W-LSIGN TO W-NEG",
+        "        PERFORM VARYING W-I FROM 5 BY -1 UNTIL W-I < 1",
+        "            COMPUTE W-PART = W-L(W-I) + W-R(W-I) + W-CARRY",
+        "            DIVIDE W-PART BY 1000000000 GIVING W-CARRY REMAINDER W-OUT(W-I)",
+        "        END-PERFORM",
+        "    ELSE",
+        "        PERFORM W-COMPARE-MAGNITUDE",
+        "        EVALUATE W-ORDER",
+        «            WHEN 0 MOVE ALL "0" TO W-RESULT»,
+        "            WHEN OTHER",
+        "                IF W-ORDER > 0 MOVE W-LSIGN TO W-NEG",
+        "                ELSE MOVE W-RSIGN TO W-NEG END-IF",
+        "                PERFORM VARYING W-I FROM 5 BY -1 UNTIL W-I < 1",
+        "                    IF W-ORDER > 0",
+        "                        COMPUTE W-PART = W-L(W-I) - W-R(W-I) - W-CARRY",
+        "                    ELSE",
+        "                        COMPUTE W-PART = W-R(W-I) - W-L(W-I) - W-CARRY",
+        "                    END-IF",
+        "                    MOVE 0 TO W-CARRY",
+        "                    IF W-PART < 0",
+        "                        ADD 1000000000 TO W-PART",
+        "                        MOVE 1 TO W-CARRY",
+        "                    END-IF",
+        "                    MOVE W-PART TO W-OUT(W-I)",
+        "                END-PERFORM",
+        "        END-EVALUATE",
+        "    END-IF.",
+        "W-MULTIPLY.",
+        «    MOVE ALL "0" TO W-PRODUCT»,
+        "    PERFORM VARYING W-I FROM 5 BY -1 UNTIL W-I < 1",
+        "        MOVE 0 TO W-CARRY",
+        "        PERFORM VARYING W-J FROM 5 BY -1 UNTIL W-J < 1",
+        "            COMPUTE W-K = W-I + W-J",
+        "            COMPUTE W-PART = W-DIGIT(W-K) + W-L(W-I) * W-R(W-J) + W-CARRY",
+        "            DIVIDE W-PART BY 1000000000 GIVING W-CARRY REMAINDER W-DIGIT(W-K)",
+        "        END-PERFORM",
+        "        MOVE W-CARRY TO W-DIGIT(W-I)",
+        "    END-PERFORM",
+        "    PERFORM VARYING W-I FROM 1 BY 1 UNTIL W-I > 5",
+        «        IF W-DIGIT(W-I) NOT = 0 CALL "FABER-TRAP" USING BY CONTENT 1 END-IF»,
+        "        COMPUTE W-K = W-I + 5",
+        "        MOVE W-DIGIT(W-K) TO W-OUT(W-I)",
+        "    END-PERFORM",
+        "    COMPUTE W-NEG = FUNCTION ABS(W-L-NEG - W-R-NEG).",
+        "W-IMPORT.",
+        "    MOVE 0 TO W-NEG",
+        "    IF W-NATIVE < 0 MOVE 1 TO W-NEG END-IF",
+        "    COMPUTE W-PART = FUNCTION ABS(W-NATIVE)",
+        "    PERFORM VARYING W-I FROM 5 BY -1 UNTIL W-I < 1",
+        "        COMPUTE W-OUT(W-I) = FUNCTION MOD(W-PART, 1000000000)",
+        "        DIVIDE 1000000000 INTO W-PART",
+        "    END-PERFORM.",
+        "W-EXPORT.",
+        "    MOVE 0 TO W-NATIVE",
+        "    PERFORM VARYING W-I FROM 1 BY 1 UNTIL W-I > 5",
+        "        COMPUTE W-NATIVE = W-NATIVE * 1000000000 + W-L(W-I)",
+        "    END-PERFORM",
+        "    IF W-L-NEG = 1 COMPUTE W-NATIVE = 0 - W-NATIVE END-IF.",
+        "END PROGRAM FABER-WIDE.",
+        ""
+    ]
+    return lines.join("\n")
+}
+
+# Format an `i128` as the 46-byte `FABER-WIDE` literal: 1 sign digit (`0` or
+# `1`) followed by 45 zero-padded decimal magnitude digits.
+@ public
+fn format_exact_literal(i128 value) → string {
+    let string raw ← "§"(value)
+    mut string sign ← "0"
+    mut string mag ← raw
+
+    if raw.starts_with("-") {
+        sign ← "1"
+        mag ← raw.slice(1, raw.length()) ⊥ "0"
+    }
+
+    mut list<string> zeros ← []
+    let int pad ← 45 - mag.length()
+
+    if pad ≻ 0 {
+        for exclusive pad let ? {
+            zeros.append("0")
+        }
+    }
+
+    return "§§§"(sign, zeros.join(""), mag)
+}

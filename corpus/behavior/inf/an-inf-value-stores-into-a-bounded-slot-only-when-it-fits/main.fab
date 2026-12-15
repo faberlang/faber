@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::an_inf_value_stores_into_a_bounded_slot_only_when_it_fits"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# An `inf` value stores into a bounded slot as an implicit checked
+# narrowing when it fits; a store into an `inf` slot is total.
+
++++ faber test
+probandum "an inf value stores into a bounded slot only when it fits" {
+    proba "a fitting value stores" {
+        sit inf t ← 200
+        sit u8 b ← t
+        adfirma b ≡ 200
+    }
+    proba "a store into an inf slot is total" {
+        sit u8 b ← 200
+        sit inf t ← b
+        adfirma t + 100 ≡ 300
+    }
+}

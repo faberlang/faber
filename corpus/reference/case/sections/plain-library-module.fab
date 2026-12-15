@@ -1,0 +1,23 @@
++++ toml
+embed = true
+category = "console"
+term = "sections"
+kind = "case"
+locale = "en"
+grammar = ["fab_file"]
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+# Text helpers shared by the quote service.
+#
+# A plain library module: no markers needed, the whole file is the program.
+# A file like this carries no tests and prints nothing; its run oracle is the
+# clean exit of a module with no `main`.
+
+@ public
+fn cents(int amount) → string {
+    return "§.§"(amount / 100, amount % 100)
+}

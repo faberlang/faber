@@ -1,0 +1,33 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio folium<T, via V>(T valor) → T {
+    redde valor
+}
+
+functio tradit<T, magnitudo N, via V>(tensor<T, [N]> xs) → T {
+    redde folium<T, via V>(xs[[0]])
+}
+
+incipit {
+    varia tensor<f32, [2]> xs ← tf32[2] {}
+    xs[[0]] ← 10.0
+    xs[[1]] ← 20.0
+    sit numerus a ← folium<numerus, via summa>(4)
+    sit f32 b ← tradit<f32, magnitudo 2, via maxima>(xs)
+    sit u32 c ↤ folium<textus, via summa>("ff") via hex ⊥ 0
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(c)
+}
+
++++ text stdout
+4
+10.0
+255

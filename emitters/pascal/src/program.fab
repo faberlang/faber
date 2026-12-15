@@ -1,0 +1,783 @@
++++ toml
+locale = "en"
+
++++ faber
+# Top-level Free Pascal program assembly for `faber-emit-pascal`: module item
+# collection, constant section, function signatures & bodies, forward
+# declarations, entry block, and optional type insertion.
+
+import from "norma:sexp"
+
+import from "./effects"
+
+import from "./expr"
+
+import from "./helpers"
+
+import from "./hir"
+
+import from "./names"
+
+import from "./protocol"
+
+import from "./state"
+
+import from "./stmt"
+
+import from "./types"
+
+@ public
+class EmitOutput {
+    let bool ok
+    let string code
+    let string err_issue
+    let string err_shape
+    let string err_msg
+}
+
+class ConstEntry {
+    let int def_id
+    let int const_node
+}
+
+class EmittedFn {
+    let int def_id
+    let string header
+    let string text
+    let bool has_labels
+    let list<int> callees
+}
+
+class EntryResult {
+    let list<state.NameTy> locals
+    let list<string> labels
+    let string body
+}
+
+fn emit_err(string issue, string shape, string msg) → EmitOutput {
+    return EmitOutput { ok ← false, code ← "", err_issue ← issue, err_shape ← shape, err_msg ← msg }
+}
+
+fn emit_from_emitter(state.Emitter em) → EmitOutput {
+    return EmitOutput { ok ← false, code ← "", err_issue ← em.err_issue, err_shape ← em.err_shape, err_msg ← em.err_msg }
+}
+
+fn validate_artifact_module(sexp.Tree tree, int root, int mod_node, list<int> type_nodes) → EmitOutput ∪ none {
+    if hir.has_hir_error(tree, mod_node) {
+        return emit_err(protocol.ISSUE_UNSUPPORTED, "error placeholder", "unsupported on target pascal: error placeholder")
+    }
+
+    let types.GateResult gate ← types.check_int_width_gate(tree, root, type_nodes)
+
+    if ¬gate.ok then return emit_err(gate.issue, gate.shape, gate.message)
+
+    if hir.has_family_pattern(tree, mod_node) {
+        return emit_err(protocol.ISSUE_NOT_YET, "family pattern", "unsupported on target pascal: family pattern")
+    }
+
+    let list<int> mks ← hir.kids_or_empty(tree, mod_node)
+
+    if mks.length() ≺ 6 {
+        return emit_err("pascal_schema_error", "module", "malformed (module ...) section in HIR artifact")
+    }
+
+    if ¬hir.is_nil(tree, mks[4]) or hir.parse_bool_atom(tree, mks[5]) or hir.kids_or_empty(tree, mks[3]).length() ≻ 1 {
+        return emit_err(protocol.ISSUE_NOT_YET, "entry with arguments, async, or annotations", "unsupported on target pascal: entry with arguments, async, or annotations")
+    }
+
+    return null
+}
+
+fn emit_module_body(sexp.Tree tree, int root, int mod_node) → EmitOutput {
+    let list<int> type_nodes ← hir.extract_type_nodes(tree, root)
+    let hir.DisplayTokens display ← hir.extract_display_tokens(tree, root)
+    let list<int> mks ← hir.kids_or_empty(tree, mod_node)
+    let int items_node ← mks[1]
+    let int entry_node ← mks[2]
+    let names.Namer scope ← names.program_scope()
+    mut state.Emitter em ← state.Emitter {
+        tree ← tree,
+        type_nodes ← type_nodes,
+        display ← display,
+        scope ← scope,
+        named ← types.empty_named_types(),
+        fns ← {},
+        globals ← {},
+        used_helpers ← {},
+        err_issue ← "",
+        err_shape ← "",
+        err_msg ← ""
+    }
+    mut list<effects.FnEntry> fn_items ← []
+    mut list<ConstEntry> const_items ← []
+    collect_items(mut em, items_node, mut fn_items, mut const_items)
+
+    if em.has_err() then return emit_from_emitter(em)
+
+    em.named ← types.build_named_types(em.tree, em.type_nodes, items_node, em.scope)
+
+    if em.named.has_err() {
+        return emit_err(em.named.err_issue, em.named.err_shape, "unsupported on target pascal: §"(em.named.err_shape))
+    }
+
+    let string constants ← emit_constant_section(mut em, const_items)
+
+    if em.has_err() then return emit_from_emitter(em)
+
+    let map<string, effects.FnEffects> fx_map ← effects.analyze(em.tree, em.type_nodes, em.named, fn_items)
+    claim_function_names(mut em, fn_items, fx_map)
+
+    if em.has_err() then return emit_from_emitter(em)
+
+    mut list<EmittedFn> emitted ← []
+
+    for from fn_items let entry {
+        let EmittedFn ef ← emit_function(mut em, entry.def_id, entry.fn_node)
+
+        if em.has_err() then return emit_from_emitter(em)
+
+        emitted.append(ef)
+    }
+
+    let EntryResult er ← emit_entry(mut em, entry_node)
+
+    if em.has_err() then return emit_from_emitter(em)
+
+    let string code ← assemble_program(em, constants, emitted, er)
+    return EmitOutput { ok ← true, code ← code, err_issue ← "", err_shape ← "", err_msg ← "" }
+}
+
+@ public
+fn emit_hir_tree(sexp.Tree tree) → EmitOutput {
+    let int root ← tree.root
+
+    if hir.head_sym(tree, root) ≢ "artifact" {
+        return emit_err("pascal_schema_error", "artifact", "expected top-level (artifact ...) HIR document")
+    }
+
+    let int mod_node ← hir.find_child_by_tag(tree, root, "module")
+
+    if mod_node ≺ 0 {
+        return emit_err("pascal_schema_error", "module", "missing (module ...) section in HIR artifact")
+    }
+
+    let list<int> type_nodes ← hir.extract_type_nodes(tree, root)
+    let EmitOutput ∪ none err ← validate_artifact_module(tree, root, mod_node, type_nodes)
+
+    if err ⊭ none {
+        let EmitOutput out ↤ err
+        return out
+    }
+
+    return emit_module_body(tree, root, mod_node)
+}
+
+fn benign_annotation(sexp.Tree tree, int annot_node) → bool {
+    let list<int> aks ← hir.kids_or_empty(tree, annot_node)
+
+    if aks.length() ≺ 4 then return false
+
+    if hir.parse_bool_atom(tree, aks[3]) then return false
+
+    let string fam ← hir.unquote_string(tree, aks[1])
+    let list<int> fields ← hir.kids_or_empty(tree, aks[2])
+
+    if fam ≡ "publica" or fam ≡ "privata" then return fields.length() ≼ 1
+
+    if fam ≡ "radix" or fam ≡ "faber" {
+        if fields.length() ≡ 2 {
+            let list<int> fks ← hir.kids_or_empty(tree, fields[1])
+            return fks.length() ≽ 2 and hir.unquote_string(tree, fks[1]) ≡ "lane"
+        }
+    }
+
+    return false
+}
+
+fn is_console_import(sexp.Tree tree, int import_node) → bool {
+    let list<int> iks ← hir.kids_or_empty(tree, import_node)
+
+    if iks.length() ≺ 2 then return false
+
+    return hir.unquote_string(tree, iks[1]) ≡ "norma:console"
+}
+
+fn check_item_annotations(mut state.Emitter em, int annots_node) → bool {
+    let list<int> annots ← hir.kids_or_empty(em.tree, annots_node)
+
+    for range 1 ‥ annots.length() let i {
+        if ¬benign_annotation(em.tree, annots[i]) {
+            em.fail_not_yet("annotation")
+            return false
+        }
+    }
+
+    return true
+}
+
+fn collect_one_item(
+    mut state.Emitter em,
+    int def_id,
+    int payload,
+    mut list<effects.FnEntry> fn_items,
+    mut list<ConstEntry> const_items
+) → void {
+    switch hir.head_sym(em.tree, payload) {
+        case "function" {
+            let list<int> fks ← hir.kids_or_empty(em.tree, payload)
+            let list<int> flags ← hir.kids_or_empty(em.tree, fks[9])
+            let bool has_test ← fks.length() ≽ 11 and ¬hir.is_nil(em.tree, fks[10])
+            let bool is_fw_template ← flags.length() ≽ 9 and hir.parse_bool_atom(em.tree, flags[8])
+
+            if ¬has_test and ¬is_fw_template {
+                fn_items.append(effects.FnEntry { def_id ← def_id, fn_node ← payload })
+            }
+        }
+        case "constant" { const_items.append(ConstEntry { def_id ← def_id, const_node ← payload }) }
+        case "struct" {}
+        case "enum" {}
+        case "interface" { em.fail_not_yet("interface declaration") }
+        case "type-alias" {
+            let list<int> taks ← hir.kids_or_empty(em.tree, payload)
+
+            if taks.length() ≽ 3 and hir.kids_or_empty(em.tree, taks[2]).length() ≻ 1 {
+                em.fail_not_yet("generic type alias")
+            }
+        }
+        case "schema" { em.fail_not_yet("schema declaration") }
+        case "import" {
+            if ¬is_console_import(em.tree, payload) {
+                em.fail_not_yet("import (library modules)")
+            }
+        }
+        default {}
+    }
+}
+
+fn collect_items(
+    mut state.Emitter em,
+    int items_node,
+    mut list<effects.FnEntry> fn_items,
+    mut list<ConstEntry> const_items
+) → void {
+    let list<int> ikids ← hir.kids_or_empty(em.tree, items_node)
+
+    for range 1 ‥ ikids.length() let idx {
+        let list<int> ks ← hir.kids_or_empty(em.tree, ikids[idx])
+
+        if ks.length() ≺ 5 then continue
+
+        if ¬check_item_annotations(mut em, ks[3]) then return
+
+        let int def_id ← hir.decode_def_id(em.tree, ks[2])
+        collect_one_item(mut em, def_id, ks[4], mut fn_items, mut const_items)
+
+        if em.has_err() then return
+    }
+}
+
+fn validate_const_cls(mut state.Emitter em, list<int> cks) → types.Ty {
+    if hir.parse_bool_atom(em.tree, cks[4]) or hir.parse_bool_atom(em.tree, cks[5]) or hir.is_nil(em.tree, cks[6]) {
+        em.fail_not_yet("top-level binding that is not a module constant")
+        return types.ty_simple(types.TY_ERR)
+    }
+
+    let int slot_ty ← when ¬hir.is_nil(em.tree, cks[2]) then hir.parse_int_atom(em.tree, cks[2]) else hir.expr_ty(em.tree, cks[3])
+
+    if slot_ty ≺ 0 {
+        em.fail_unsupported("module constant without a resolved type")
+        return types.ty_simple(types.TY_ERR)
+    }
+
+    let types.Ty cls ← when types.is_single(em.tree, em.type_nodes, slot_ty) then types.ty_simple(types.TY_SINGLE) else em.class_of(slot_ty)
+
+    if em.has_err() then return types.ty_simple(types.TY_ERR)
+
+    if cls.kind ≡ types.TY_ENUM or cls.kind ≡ types.TY_RECORD or cls.kind ≡ types.TY_VOID {
+        em.fail_not_yet("module constant of enum or genus type")
+        return types.ty_simple(types.TY_ERR)
+    }
+
+    return cls
+}
+
+fn emit_one_constant(mut state.Emitter em, ConstEntry entry, mut list<string> out) → void {
+    let list<int> cks ← hir.kids_or_empty(em.tree, entry.const_node)
+
+    if cks.length() ≺ 7 then return
+
+    let types.Ty cls ← validate_const_cls(mut em, cks)
+
+    if em.has_err() then return
+
+    let int val_node ← cks[3]
+
+    if ¬hir.plain_literal(em.tree, val_node) {
+        em.fail_not_yet("module constant that is not a plain literal")
+        return
+    }
+
+    let int before ← em.helper_count()
+    mut state.Routine scratch ← state.new_routine(state.RK_ENTRY, types.ty_simple(types.TY_VOID), em.scope)
+    let string txt ← render_constant_value(mut em, mut scratch, cls, val_node, before)
+
+    if em.has_err() then return
+
+    let string pname ← em.scope.claim(hir.unquote_string(em.tree, cks[1]))
+    out.append("  §: § = §;\n"(pname, em.named.ty_pascal(cls), txt))
+    em.globals["§"(entry.def_id)] ← state.NameTy { name ← pname, ty ← cls }
+}
+
+fn emit_constant_section(mut state.Emitter em, list<ConstEntry> constants) → string {
+    if constants.length() ≡ 0 then return ""
+
+    mut list<string> out ← ["\nconst\n"]
+
+    for from constants let entry {
+        emit_one_constant(mut em, entry, mut out)
+
+        if em.has_err() then return ""
+    }
+
+    return out.join("")
+}
+
+fn render_opt_nil_constant(mut state.Emitter em, types.Ty cls) → string {
+    if cls.sub ≡ types.OPT_WIDE {
+        em.fail_not_yet("wide optional constant")
+        return ""
+    }
+
+    if cls.sub ≡ types.OPT_INT or cls.sub ≡ types.OPT_NARROW then return "(faber_some: False; faber_val: 0)"
+
+    if cls.sub ≡ types.OPT_FLOAT or cls.sub ≡ types.OPT_SINGLE then return "(faber_some: False; faber_val: 0.0)"
+
+    if cls.sub ≡ types.OPT_BOOL then return "(faber_some: False; faber_val: False)"
+
+    if cls.sub ≡ types.OPT_TEXT then return "(faber_some: False; faber_val: '')"
+
+    if cls.sub ≡ types.OPT_ENUM {
+        let types.EnumInfo ∪ none eo ← em.named.get_enum(cls.index)
+
+        if eo ⊭ none {
+            let types.EnumInfo einfo ↤ eo
+
+            if einfo.members.length() ≻ 0 then return "(faber_some: False; faber_val: §)"(einfo.members[0].pascal_name)
+        }
+
+        em.fail_unsupported("invalid enum index")
+        return ""
+    }
+
+    em.fail_not_yet("module constant of optional record type")
+    return ""
+}
+
+fn is_nil_const_expr(sexp.Tree tree, int vk) → bool {
+    if vk ≺ 0 or hir.head_sym(tree, vk) ≢ "literal" then return false
+
+    let list<int> lks ← sexp.kids_of(tree, vk)
+    return lks.length() ≽ 2 and hir.head_sym(tree, lks[1]) ≡ "nil"
+}
+
+fn render_opt_payload_constant(
+    mut state.Emitter em,
+    mut state.Routine scratch,
+    types.Ty cls,
+    int vk,
+    int val_node,
+    int before_helpers
+) → string {
+    mut expr.Operand val ← expr.op_err()
+
+    if vk ≽ 0 and hir.head_sym(em.tree, vk) ≡ "literal" {
+        let int lit_kid ← sexp.kids_of(em.tree, vk)[1]
+        val ← expr.literal_in_slot(mut em, lit_kid, cls.opt_payload_value())
+    }
+    else {
+        val ← expr.emit_expr(mut em, mut scratch, val_node)
+    }
+
+    if em.has_err() then return ""
+
+    if ¬val.ty.eq_ty(cls.opt_payload_value()) or val.fx.halts or em.helper_count() ≢ before_helpers {
+        em.fail_not_yet("module constant that is not a plain literal")
+        return ""
+    }
+
+    return "(faber_some: True; faber_val: §)"(val.text)
+}
+
+fn render_opt_constant_value(
+    mut state.Emitter em,
+    mut state.Routine scratch,
+    types.Ty cls,
+    int val_node,
+    int before_helpers
+) → string {
+    if cls.sub ≡ types.OPT_RECORD {
+        em.fail_not_yet("module constant of optional record type")
+        return ""
+    }
+
+    let int vk ← hir.expr_kind(em.tree, val_node)
+
+    if is_nil_const_expr(em.tree, vk) then return render_opt_nil_constant(mut em, cls)
+
+    if cls.sub ≡ types.OPT_SINGLE {
+        let f64 ∪ none rounded ← hir.constant_single(em.tree, val_node)
+
+        if rounded ⊨ none {
+            em.fail_not_yet("single-precision optional module constant")
+            return ""
+        }
+
+        let f64 rv ↤ rounded
+        return "(faber_some: True; faber_val: §)"(hir.format_f64_pascal(rv, ""))
+    }
+
+    if cls.sub ≡ types.OPT_NARROW {
+        let int ∪ none iv ← hir.constant_integer(em.tree, val_node)
+
+        if iv ⊭ none {
+            let int v ↤ iv
+
+            if v ≽ types.narrow_lo(cls.index) and v ≼ types.narrow_hi(cls.index) then return "(faber_some: True; faber_val: §)"(v)
+        }
+
+        em.fail_not_yet("sized optional module constant outside its range")
+        return ""
+    }
+
+    return render_opt_payload_constant(mut em, mut scratch, cls, vk, val_node, before_helpers)
+}
+
+fn render_constant_value(
+    mut state.Emitter em,
+    mut state.Routine scratch,
+    types.Ty cls,
+    int val_node,
+    int before_helpers
+) → string {
+    if cls.kind ≡ types.TY_OPTION then return render_opt_constant_value(mut em, mut scratch, cls, val_node, before_helpers)
+
+    if cls.kind ≡ types.TY_SINGLE {
+        let f64 ∪ none rounded ← hir.constant_single(em.tree, val_node)
+
+        if rounded ⊨ none {
+            em.fail_not_yet("single-precision module constant")
+            return ""
+        }
+
+        let f64 rv ↤ rounded
+        return hir.format_f64_pascal(rv, "")
+    }
+
+    let expr.Operand val ← expr.emit_expr(mut em, mut scratch, val_node)
+
+    if em.has_err() then return ""
+
+    if ¬val.ty.eq_ty(cls.value_ty()) or val.fx.halts or em.helper_count() ≢ before_helpers {
+        em.fail_not_yet("module constant that is not a plain literal")
+        return ""
+    }
+
+    return val.text
+}
+
+fn claim_function_names(
+    mut state.Emitter em,
+    list<effects.FnEntry> fn_items,
+    map<string, effects.FnEffects> fx_map
+) → void {
+    for from fn_items let entry {
+        let list<int> fks ← hir.kids_or_empty(em.tree, entry.fn_node)
+        let string fname ← em.scope.claim(hir.unquote_string(em.tree, fks[1]))
+        mut types.Ty ret ← types.ty_simple(types.TY_VOID)
+
+        if ¬hir.is_nil(em.tree, fks[5]) {
+            let int rty_id ← hir.parse_int_atom(em.tree, fks[5])
+            ret ← when types.is_single(em.tree, em.type_nodes, rty_id) then types.ty_simple(types.TY_SINGLE) else em.class_of(rty_id)
+
+            if em.has_err() then return
+        }
+
+        let list<state.ParamInfo> params ← collect_param_infos(mut em, fks[3])
+
+        if em.has_err() then return
+
+        let string key ← "§"(entry.def_id)
+        let effects.FnEffects fx ← when fx_map.get(key) ⊭ none then fx_map[key] else effects.FnEffects { io ← false, halts ← false, shared ← false }
+        em.fns[key] ← state.FnInfo { name ← fname, ret ← ret, params ← params, fx ← fx }
+    }
+}
+
+fn classify_param_ty(state.Emitter em, int ty_id) → types.Ty {
+    return when types.is_single(em.tree, em.type_nodes, ty_id) then types.ty_simple(types.TY_SINGLE) else em.class_of(ty_id)
+}
+
+fn collect_one_param(mut state.Emitter em, int pnode) → state.ParamInfo ∪ none {
+    let list<int> pks ← hir.kids_or_empty(em.tree, pnode)
+
+    if pks.length() ≺ 8 then return null
+
+    if hir.parse_bool_atom(em.tree, pks[5]) or hir.parse_bool_atom(em.tree, pks[6]) or ¬hir.is_nil(em.tree, pks[7]) {
+        em.fail_not_yet("optional or defaulted parameter")
+        return null
+    }
+
+    let int pty_id ← hir.parse_int_atom(em.tree, pks[3])
+    let int tnode ← when pty_id ≽ 0 and pty_id ≺ em.type_nodes.length() then em.type_nodes[pty_id] else -1
+
+    if tnode ≽ 0 and hir.head_sym(em.tree, tnode) ≡ "ref" {
+        let list<int> rks ← sexp.kids_of(em.tree, tnode)
+        let string mut_str ← sexp.text(em.tree, rks[1])
+        let types.Ty cls ← classify_param_ty(em, hir.parse_int_atom(em.tree, rks[2]))
+        return when em.has_err() then null else state.ParamInfo { ty ← cls, by_ref ← mut_str ≡ "mutable", copy_flag ← mut_str ≡ "copy" }
+    }
+
+    let types.Ty cls ← classify_param_ty(em, pty_id)
+
+    if em.has_err() then return null
+
+    let bool is_copy ← types.is_copy_view(em.tree, em.type_nodes, pty_id)
+    return state.ParamInfo { ty ← cls, by_ref ← sexp.text(em.tree, pks[4]) ≡ "mut", copy_flag ← is_copy }
+}
+
+fn collect_param_infos(mut state.Emitter em, int params_node) → list<state.ParamInfo> {
+    let list<int> pkids ← hir.kids_or_empty(em.tree, params_node)
+    mut list<state.ParamInfo> out ← []
+
+    for range 1 ‥ pkids.length() let idx {
+        let state.ParamInfo ∪ none po ← collect_one_param(mut em, pkids[idx])
+
+        if em.has_err() then return []
+
+        if po ⊭ none {
+            let state.ParamInfo p ↤ po
+            out.append(p)
+        }
+    }
+
+    return out
+}
+
+fn empty_emitted_fn(int def_id) → EmittedFn {
+    return EmittedFn { def_id ← def_id, header ← "", text ← "", has_labels ← false, callees ← [] }
+}
+
+fn flag_is_true(sexp.Tree tree, list<int> flags, int idx) → bool {
+    return flags.length() ≻ idx and hir.parse_bool_atom(tree, flags[idx])
+}
+
+fn validate_function_node(mut state.Emitter em, list<int> fks) → bool {
+    if hir.kids_or_empty(em.tree, fks[2]).length() ≻ 1 {
+        em.fail_not_yet("generic function")
+        return false
+    }
+
+    if ¬hir.is_nil(em.tree, fks[6]) {
+        em.fail_not_yet("error channel (failable function)")
+        return false
+    }
+
+    let list<int> flags ← hir.kids_or_empty(em.tree, fks[9])
+
+    if flag_is_true(em.tree, flags, 1) or flag_is_true(em.tree, flags, 2) {
+        em.fail_not_yet("async or generator function")
+        return false
+    }
+
+    if flag_is_true(em.tree, flags, 7) {
+        em.fail_impossible("device function")
+        return false
+    }
+
+    if (fks.length() ≽ 11 and ¬hir.is_nil(em.tree, fks[10])) or ¬hir.is_nil(em.tree, fks[4]) {
+        em.fail_not_yet("test or command-line entry function")
+        return false
+    }
+
+    if hir.is_nil(em.tree, fks[7]) {
+        em.fail_not_yet("function without a body")
+        return false
+    }
+
+    return true
+}
+
+fn emit_function(mut state.Emitter em, int def_id, int fn_node) → EmittedFn {
+    let list<int> fks ← hir.kids_or_empty(em.tree, fn_node)
+
+    if ¬validate_function_node(mut em, fks) then return empty_emitted_fn(def_id)
+
+    let string fkey ← "§"(def_id)
+
+    if em.fns.get(fkey) ⊨ none {
+        em.fail_unsupported("unregistered function")
+        return empty_emitted_fn(def_id)
+    }
+
+    let state.FnInfo info ← em.fns[fkey]
+    let int rkind ← when info.ret.kind ≡ types.TY_VOID then state.RK_PROCEDURE else state.RK_FUNCTION
+    mut state.Routine rt ← state.new_routine(rkind, info.ret, em.scope)
+    let list<int> pkids ← hir.kids_or_empty(em.tree, fks[3])
+    mut list<string> param_decls ← []
+
+    for range 0 ‥ info.params.length() let idx {
+        let list<int> pks ← hir.kids_or_empty(em.tree, pkids[idx + 1])
+        let int pdef ← hir.decode_def_id(em.tree, pks[1])
+        let state.ParamInfo slot ← info.params[idx]
+        let string pname ← rt.bind_param(pdef, hir.unquote_string(em.tree, pks[2]), slot.ty)
+
+        if types.is_copy_view(em.tree, em.type_nodes, hir.parse_int_atom(em.tree, pks[3])) {
+            rt.mark_copy(pdef)
+        }
+
+        param_decls.append("§§: §"(when slot.by_ref then "var " else "", pname, em.named.ty_pascal(slot.ty)))
+    }
+
+    let string sig ← when param_decls.length() ≡ 0 then "" else "(§)"(param_decls.join("; "))
+    let string header ← when info.ret.kind ≡ types.TY_VOID then "procedure §§;"(info.name, sig) else "function §§: §;"(info.name, sig, em.named.ty_pascal(info.ret))
+    mut state.CodeWriter w ← state.new_writer()
+    w.indent()
+    stmt.emit_block(mut em, mut w, mut rt, fks[7], true)
+
+    if em.has_err() then return empty_emitted_fn(def_id)
+
+    let string lbls ← when rt.labels.length() ≡ 0 then "" else "label §;\n"(rt.labels.join(", "))
+    let string vars ← render_var_section(em, rt.locals)
+    let string full ← "§\n§§begin\n§end;\n"(header, lbls, vars, w.finish())
+    return EmittedFn { def_id ← def_id, header ← header, text ← full, has_labels ← rt.labels.length() ≻ 0, callees ← rt.callees }
+}
+
+fn emit_entry(mut state.Emitter em, int entry_node) → EntryResult {
+    mut state.Routine rt ← state.new_routine(state.RK_ENTRY, types.ty_simple(types.TY_VOID), em.scope)
+    mut state.CodeWriter w ← state.new_writer()
+    w.indent()
+
+    if ¬hir.is_nil(em.tree, entry_node) {
+        stmt.emit_block(mut em, mut w, mut rt, entry_node, false)
+    }
+
+    return EntryResult { locals ← rt.locals, labels ← rt.labels, body ← w.finish() }
+}
+
+fn render_var_section(state.Emitter em, list<state.NameTy> locals) → string {
+    if locals.length() ≡ 0 then return ""
+
+    mut list<string> lines ← ["var\n"]
+
+    for from locals let l {
+        lines.append("  §: §;\n"(l.name, em.named.ty_pascal(l.ty)))
+    }
+
+    return lines.join("")
+}
+
+fn forward_declarations(list<EmittedFn> emitted) → string {
+    mut list<string> out ← []
+
+    for range 0 ‥ emitted.length() let idx {
+        let EmittedFn func ← emitted[idx]
+        mut bool called_earlier ← false
+
+        for range 0 ‥ idx let earlier_idx {
+            for from emitted[earlier_idx].callees let cid {
+                if cid ≡ func.def_id {
+                    called_earlier ← true
+                    break
+                }
+            }
+
+            if called_earlier then break
+        }
+
+        if called_earlier {
+            if out.length() ≡ 0 {
+                out.append("\n")
+            }
+
+            out.append("§ forward;\n"(func.header))
+        }
+    }
+
+    return out.join("")
+}
+
+fn assemble_program(
+    state.Emitter em,
+    string constants,
+    list<EmittedFn> emitted,
+    EntryResult er
+) → string {
+    mut bool needs_goto ← er.labels.length() ≻ 0
+
+    for from emitted let f {
+        if f.has_labels {
+            needs_goto ← true
+            break
+        }
+    }
+
+    mut list<string> head ← []
+    head.append(when needs_goto then "{$mode objfpc}{$H+}{$Q+}{$B-}{$goto on}\n" else "{$mode objfpc}{$H+}{$Q+}{$B-}\n")
+
+    if em.named.has_shared_refs() {
+        head.append("{$interfaces COM}\n")
+    }
+
+    head.append("program §;\n"(names.PROGRAM_NAME))
+    let bool masks_floats ← em.has_helper(helpers.H_FLOAT_MASK)
+
+    if masks_floats {
+        head.append("uses Math;\n")
+    }
+
+    if er.labels.length() ≻ 0 {
+        head.append("label §;\n"(er.labels.join(", ")))
+    }
+
+    mut list<string> tail ← []
+
+    if em.has_helper(helpers.H_WIDE) {
+        tail.append(helpers.WIDE_DECLARATION)
+    }
+
+    tail.append(em.named.declarations())
+    tail.append(em.named.optional_enum_constants())
+    tail.append(constants)
+    tail.append(em.named.optional_enum_helpers())
+    tail.append(helpers.helper_text(em.used_helpers))
+    tail.append(forward_declarations(emitted))
+
+    for from emitted let f {
+        tail.append("\n")
+        tail.append(f.text)
+    }
+
+    tail.append("\n")
+    tail.append(render_var_section(em, er.locals))
+    tail.append("begin\n")
+
+    if masks_floats {
+        tail.append("  SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);\n")
+    }
+
+    tail.append(er.body)
+    tail.append("end.\n")
+    let string head_str ← head.join("")
+    let string tail_str ← tail.join("")
+    let string probe ← "§§"(head_str, tail_str)
+    let list<string> opt_names ← names.opt_type_names()
+    let list<string> opt_texts ← helpers.opt_type_texts()
+    mut list<string> opt_decls ← []
+
+    for range 0 ‥ opt_names.length() let idx {
+        if probe.contains(opt_names[idx]) {
+            opt_decls.append(opt_texts[idx])
+        }
+    }
+
+    return "§§§"(head_str, opt_decls.join(""), tail_str)
+}

@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::shape_changing_call_site_shape_mismatch_rejects"
+locale = "la"
+diagnostics = ["E0899"]
+
++++ faber
+importa ex "norma:console"
+
+functio sdpa_bad<magnitudo B, magnitudo D>(tensor<f32, [B, D]> qb, tensor<f32, [B, D]> kb, tensor<f32, [B, D]> vb) → tensor<f32, [B, D]> {
+    redde qb.matmul(kb)
+}
+
+incipit {
+    sit tensor<f32, [2, 8]> qb ← vacua
+    sit tensor<f32, [3, 4]> kb ← vacua
+    sit tensor<f32, [2, 8]> vb ← vacua
+    sit tensor<f32, [2, 8]> ctx ← sdpa_bad(qb, kb, vb)
+    console.out ⇇ "§\n"( "bad call ok")
+}

@@ -1,0 +1,29 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::k11_ponde_out_of_range_is_caught_in_a_plain_function"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio put(numerus i) → vacuum {
+    varia tf32[2] t ← tf32[2] {}
+
+    fac {
+        t.ponde([i], 1.0)
+    }
+    cape err {
+        console.out ⇇ "§\n"("caught")
+    }
+}
+
+incipit {
+    put(5)
+    console.out ⇇ "§\n"("after")
+}
+
++++ text stdout
+caught
+after

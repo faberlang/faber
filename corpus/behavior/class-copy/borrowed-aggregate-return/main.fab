@@ -1,0 +1,83 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Cell { mut int value }
+class Box {
+    mut Cell child
+
+    fn get() static → Cell {
+        return self.child
+    }
+}
+
+class Node { mut Node ∪ none next
+    let Cell child }
+
+fn node_child(Node input) static → Cell {
+    return input.child
+}
+
+fn child(Box input) static → Cell {
+    return input.child
+}
+
+fn wrapped(Box input) static → record<item: Cell> {
+    return record<item: Cell> { item = input.child }
+}
+
+fn from_record(record<item: Cell> input) static → Cell {
+    return input.item
+}
+
+fn from_record_ref(ref record<item: Cell> input) → Cell {
+    return Cell { value = 8 }
+}
+
+fn from_list(list<Cell> input) static → Cell {
+    return input[0]
+}
+
+main {
+    mut Cell original ← Cell { value = 1 }
+    mut Box box ← Box { child = original }
+    let record<item: Cell> input ← record<item: Cell> { item = original }
+    let list<Cell> items ← [original]
+    mut Cell a ← child(box)
+    a.value ← 2
+    console.out ⇇ "§\n"(original.value)
+    mut record<item: Cell> result ← wrapped(box)
+    mut Cell wrapped_cell ← result.item
+    wrapped_cell.value ← 5
+    console.out ⇇ "§\n"(original.value)
+    mut Cell b ← from_record(input)
+    b.value ← 3
+    console.out ⇇ "§\n"(original.value)
+    mut Cell c ← from_list(items)
+    c.value ← 4
+    console.out ⇇ "§\n"(original.value)
+    mut Cell method ← box.get()
+    method.value ← 6
+    console.out ⇇ "§\n"(original.value)
+    mut Node node ← Node { next = null, child = original }
+    node.next ← node
+    mut Cell through_cycle ← node_child(node)
+    through_cycle.value ← 7
+    console.out ⇇ "§\n"(original.value)
+    let Cell ref_result ← from_record_ref(ref input)
+    console.out ⇇ "§\n"(ref_result.value)
+}
+
++++ text stdout
+2
+5
+3
+4
+6
+7
+8

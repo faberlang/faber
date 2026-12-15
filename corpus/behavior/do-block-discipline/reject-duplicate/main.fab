@@ -1,0 +1,6 @@
++++ toml
+locale = "la"
+diagnostics = ["E0363"]
+
++++ faber
+incipit { fac purus purus { tacet } }

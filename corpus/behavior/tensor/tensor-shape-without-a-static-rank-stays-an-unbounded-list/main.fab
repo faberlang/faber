@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_shape_without_a_static_rank_stays_an_unbounded_list"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio second_extent<magnitudo S>(tensor<f32, S> value) → numerus {
+    sit lista<numerus> dims ← value.shape()
+    redde dims[1]
+}
+
+console.out ⇇ "§\n"( "generic shape keeps the unbounded list")

@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ratio_test.rs::cli_seam_object_pattern_ceteri"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+@ cli { nomen = "tool" }
+@ optio { binding = verbose, brevis = "v", longum = "verbose", typus = bivalens }
+@ optio { binding = limen, brevis = "l", longum = "limen", typus = numerus }
+incipit argumenta args {
+    sit {verbose, ceteri rest} ← args
+    console.out ⇇ "§\n"(verbose)
+    console.out ⇇ "§\n"(rest.limen)
+}

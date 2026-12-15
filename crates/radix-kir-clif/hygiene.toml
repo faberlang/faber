@@ -1,0 +1,16 @@
+subtract_self_expect = false
+companion_convention = false
+exclude_path_suffixes = []
+
+[budgets]
+unwrap = 0
+# WHY: 8 transferred from radix-mir-clif with kir.rs and kir/; net workspace budget unchanged.
+expect = 8
+panic = 0
+unreachable = 0
+todo = 0
+unimplemented = 0
+# WHY: 1 transferred from radix-mir-clif with kir/; net workspace budget unchanged.
+let_underscore = 1
+inline_test_modules = 0
+test_attr_in_production = 0

@@ -1,0 +1,55 @@
++++ toml
+origin = "issue 4515"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let cf64 z64 ← 3.0 + 4.0 ⅈ
+    let f64 n64 ← z64.norm()
+    console.out ⇇ "§\n"(n64)
+    console.out ⇇ "§\n"(n64 ≡ z64.abs())
+
+    let f32 re32 ← 3.0
+    let f32 im32 ← 4.0
+    let cf32 z32 ← re32 + im32 ⅈ
+    let f32 n32 ← z32.norm()
+    console.out ⇇ "§\n"(n32)
+    console.out ⇇ "§\n"(n32 ≡ z32.abs())
+
+    let cf64 pure_imag ← -2.5 ⅈ
+    console.out ⇇ "§\n"(pure_imag.norm() ≡ pure_imag.abs())
+    console.out ⇇ "§\n"(pure_imag.norm())
+
+    let cf64 zero ← cf64 {}
+    console.out ⇇ "§\n"(zero.norm() ≡ zero.abs())
+    console.out ⇇ "§\n"(zero.norm())
+
+    let complex<f16> z16 ← complex<f16> { re ← 3.0, im ← 4.0 }
+    let f16 n16 ← z16.norm()
+    console.out ⇇ "§\n"(n16 ≡ z16.abs())
+    console.out ⇇ "§\n"(n16)
+
+    let complex<float[4, 3]> zp ← complex<float[4, 3]> { re ← 3.0, im ← 4.0 }
+    let float[4, 3] np ← zp.norm()
+    console.out ⇇ "§\n"(np ≡ zp.abs())
+    console.out ⇇ "§\n"(np)
+}
+
++++ text stdout
+5.0
+true
+5.0
+true
+true
+2.5
+true
+0.0
+true
+5.0
+true
+5.0

@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_nonmut_tensor_write_test.rs::bound_fill_of_a_nonmut_tensor_param_is_accepted"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn cleared(tf32[2, 3] src) → tf32[2, 3] {
+    return src.fill(0.0)
+}
+
+main {
+}

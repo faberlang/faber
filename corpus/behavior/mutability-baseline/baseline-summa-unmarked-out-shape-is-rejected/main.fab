@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/mutability_baseline_test.rs::baseline_summa_unmarked_out_shape_is_rejected"
+locale = "la"
+diagnostics = ["E1544"]
+
++++ faber
+
+functio summa(tf32[256] a, tf32[1] out, u32 id) → vacuum {
+    sit f32 total ← a.summa()
+    out[id] ← total
+}

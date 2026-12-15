@@ -1,0 +1,54 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "range step must be positive"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn walk(int n, int stride) → void {
+    for exclusive n let i { console.out ⇇ "a§\n"(i) }
+
+    for inclusive n let i { console.out ⇇ "b§\n"(i) }
+
+    for reverse 0 ‥ n let i { console.out ⇇ "c§\n"(i) }
+
+    for reverse 0 … n let i { console.out ⇇ "d§\n"(i) }
+
+    for reverse 0 … n step stride let i { console.out ⇇ "e§\n"(i) }
+}
+
+main {
+    walk(3, 2)
+    walk(0, 1)
+    walk(-1, 1)
+    let int zero ← 0
+
+    for reverse 0 ‥ zero step zero let i { console.out ⇇ "unexpected\n" }
+}
+
++++ text stdout
+a0
+a1
+a2
+b0
+b1
+b2
+b3
+c2
+c1
+c0
+d3
+d2
+d1
+d0
+e3
+e1
+b0
+d0
+e0

@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-program/src/mir/lane_test.rs::package_mir_shadowed_alias_rewrites_shadowing_local_receiver_namespace_calls"
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "./forma"
+
+import from "./typo"
+
+# The parameter `forma` shadows the import binding `forma`; both modules export `causa`.
+fn dubbia(list<int> forma) → int {
+    let int n ← forma.quantitas(forma)
+    return forma.causa(n)
+}
+
+main {
+    console.out ⇇ "§\n"(dubbia([2, 3, 4]))
+    console.out ⇇ "§\n"(typo.causa(7))
+}
+
++++ text stdout
+4
+9

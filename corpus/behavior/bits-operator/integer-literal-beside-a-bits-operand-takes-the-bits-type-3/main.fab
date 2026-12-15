@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bits_operator_test.rs::integer_literal_beside_a_bits_operand_takes_the_bits_type"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(b8 a) → bivalens {
+    redde a ≽ 128
+}

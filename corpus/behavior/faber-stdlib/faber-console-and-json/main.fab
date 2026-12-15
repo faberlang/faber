@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console"
+import from "faber:json"
+
+main {
+    let value number ← 42 ↦ value
+    let string encoded ← json.stringify(number ↦ json)
+    console.out ⇇ "§\n"(encoded)
+}
+
++++ text stdout
+42

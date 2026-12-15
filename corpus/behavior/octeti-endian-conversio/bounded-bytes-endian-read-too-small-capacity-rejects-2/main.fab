@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_endian_conversio_test.rs::bounded_bytes_endian_read_too_small_capacity_rejects"
+locale = "la"
+diagnostics = ["E1394"]
+
++++ faber
+functio r(lista<b8, [4]> b) → f64 { redde b ↦ f64 via le }

@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::probes_store_or_widen_by_value"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "arithmetic is wide and only the final store is checked" {
+    proba "an in-range sum stores (p01)" {
+        varia u8 x ← 250
+        sit u8 y ← x + 2
+        adfirma y ≡ 252
+    }
+    proba "a wide sum widens the slot (p03)" {
+        varia u8 x ← 250
+        sit numerus w ← x + 10
+        adfirma w ≡ 260
+    }
+    proba "a product over a quotient reduces at the store (p12)" {
+        varia u8 x ← 200
+        sit u8 y ← x * 2 / 4
+        adfirma y ≡ 100
+    }
+    proba "negating i8::MIN is exact (p18)" {
+        varia i8 x ← -128
+        sit numerus y ← (- x)
+        adfirma y ≡ 128
+    }
+}

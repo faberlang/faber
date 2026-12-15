@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-hir-swift/src/expr/inf_test.rs::bounded_set_add_and_has_execute"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A bounded `copia<numerus>` adds and answers membership from a `[1]`
+# literal initialization.
+
+incipit {
+    varia copia<numerus> seen ← [1]
+    seen.adde(2)
+    console.out ⇇ "§\n"(seen.habet(2))
+    console.out ⇇ "§\n"(seen.habet(3))
+}
+
++++ text stdout
+verum
+falsum

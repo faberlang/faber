@@ -1,0 +1,35 @@
++++ toml
+origin = "corpus/behavior/fault-prelude: built-in fault unions resolve through the implicit prelude (issue 2774 part 2)"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The English twin of the fault-prelude case: the en pack re-spells two
+# families (ConversionFault, ArithmeticFault), and the prelude still needs
+# no import for construction, matching, and payload binding.
+fn describe(ConversionFault failure) → string {
+    match failure {
+        case ConversionFault.Failed let from, to {
+            return "ex=" + from + " ad=" + to
+        }
+        case ConversionFault.OutOfRange let from, to {
+            return "extra"
+        }
+        default {
+            return "other"
+        }
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(describe(variant ConversionFault.Failed { from = "text", to = "i32" }))
+    console.out ⇇ "§\n"(describe(variant ConversionFault.OutOfRange { from = "b8", to = "i32" }))
+}
+
++++ text stdout
+ex=text ad=i32
+extra

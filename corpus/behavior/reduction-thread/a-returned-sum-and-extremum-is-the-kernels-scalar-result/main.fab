@@ -1,0 +1,57 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A kernel that returns a whole-grid `thread` reduction gives that scalar as its result,
+# for any source length (the grid is not one workgroup), with or without a term body.
+@ kernel
+@ public
+fn total<size N>(tf32[N] a) → f32 {
+    return reduce via sum from a at [i] thread lane let s {
+        return s
+    }
+}
+
+@ kernel
+@ public
+fn doubled<size N>(tf32[N] a) → f32 {
+    return reduce via sum from a at [i] thread lane let s {
+        return s * 2.0
+    }
+}
+
+@ kernel
+@ public
+fn peak<size N>(tf32[N] a, f32 floor) → f32 {
+    return reduce via max from a at [i] thread lane let s {
+        return s
+    } coalesce floor
+}
+
+main {
+    let tf32[5] small ← [1.0, 2.0, 3.0, 4.0, 5.0] ↦ tensor<f32, [5]>
+    console.out ⇇ "§\n"(total(small))
+    console.out ⇇ "§\n"(doubled(small))
+    console.out ⇇ "§\n"(peak(small, 0.0))
+    let size N ← 1000
+    mut tf32[size N] wide ← tf32[size N] {}
+
+    for exclusive 1000 let i {
+        wide[[i]] ← (i + 1) ↦ f32
+    }
+
+    console.out ⇇ "§\n"(total(wide))
+    console.out ⇇ "§\n"(peak(wide, 0.0))
+}
+
++++ text stdout
+15.0
+30.0
+5.0
+500500.0
+1000.0

@@ -1,0 +1,52 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Tabula<magnitudo N, via M ∈ [full, causal]> {
+    sit tensor<f32, [N, N]> valores
+}
+
+functio fac_causal(tensor<f32, [2, 2]> valores) → Tabula<magnitudo 2, via causal> {
+    redde Tabula<magnitudo 2, via causal> { valores = valores }
+}
+
+functio trans<magnitudo N, via M ∈ [full, causal]>(Tabula<magnitudo N, via M> tabula) → Tabula<magnitudo N, via M> {
+    redde tabula
+}
+
+functio elige_sinistram<via A ∈ [full, causal], via B ∈ [full, causal]>(Tabula<magnitudo 2, via A> sinistra, Tabula<magnitudo 2, via B> dextra) → Tabula<magnitudo 2, via A> {
+    redde sinistra
+}
+
+functio elige_dextram<via A ∈ [full, causal], via B ∈ [full, causal]>(Tabula<magnitudo 2, via A> sinistra, Tabula<magnitudo 2, via B> dextra) → Tabula<magnitudo 2, via B> {
+    redde dextra
+}
+
+functio val_causal(Tabula<magnitudo 2, via causal> tabula) → f32 {
+    sit tensor<f32, [2, 2]> probs ← tabula.valores.softmax<via causal>()
+    redde probs[[0, 0]]
+}
+
+functio val_full(Tabula<magnitudo 2, via full> tabula) → f32 {
+    sit tensor<f32, [2, 2]> probs ← tabula.valores.softmax<via full>()
+    redde probs[[0, 0]]
+}
+
+incipit {
+    sit tensor<f32, [2, 2]> nulla_mat ← tf32[2, 2] {}
+    sit Tabula<magnitudo _, via _> causal_tab ← fac_causal(nulla_mat)
+    sit Tabula<magnitudo 2, via _> tradita ← trans<via _>(causal_tab)
+    sit Tabula<magnitudo 2, via full> full_tab ← Tabula<magnitudo 2, via full> { valores = nulla_mat }
+    sit f32 totalis ← val_full(elige_sinistram<via _, via _>(full_tab, tradita)) + val_causal(elige_dextram<via _, via _>(full_tab, tradita))
+    console.out ⇇ "§\n"(val_causal(tradita))
+    console.out ⇇ "§\n"(totalis)
+}
+
++++ text stdout
+1.0
+1.5

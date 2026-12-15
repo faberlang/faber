@@ -1,0 +1,98 @@
++++ toml
+embed = true
+term = "itera"
+explains = ["itera"]
+kind = "keyword"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "cede_stmt", "itera_stmt", "range_expr", "range_tail", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["itera_stmt", "cede_stmt"]
+category = "loop"
+canonical = true
+summary = "Starts a for-each iteration statement."
+syntax = "itera <mode> <expression> <binding> <block>"
+aliases = ["iterate"]
+related = ["ex", "de", "ab"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+A \texttt{generator} function denotes a lazy sequence
+$\langle y_0, y_1, \dots \rangle$ rather than one value: each \texttt{yield}
+contributes the next term. \texttt{for from g() let n \{ ... \}} consumes that
+sequence in order, one term per iteration, and ends when the sequence does. The
+posture \texttt{stream} yields the same kind of sequence
+asynchronously and is consumed from an async body such as
+\texttt{main async}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare the producer as
+        \texttt{fn name(params) generator → T} and write one
+        \texttt{yield} per term.
+  \item Consume it directly with \texttt{for from name(args) let v}; collect
+        explicitly when a list is needed, either by appending in the loop or
+        with \texttt{gen() ↦ list<T>}.
+  \item Use \texttt{stream} only when the producer awaits.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Assigning a stream to a list (\texttt{E0877}):}
+        \texttt{let list<int> xs ← gen()} is a type mismatch, because a
+        generator call is an iterator, not a list.
+  \item \textbf{\texttt{yield} outside a generator (\texttt{E0850}):} a plain
+        function returns its value with \texttt{return}.
+  \item \textbf{Yielding the wrong type (\texttt{E0877}):} every
+        \texttt{yield} must produce the declared element type.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+fn grena(int n) generator → int {
+    for exclusive n let i {
+        yield i
+    }
+}
+
+fn grena_futurum(int n) stream → int {
+    for exclusive n let i {
+        yield i
+    }
+}
+
+main async {
+    console.out ⇇ "§\n"("Sync cursor iteration:")
+
+    for from grena(3) let n {
+        console.out ⇇ "§\n"("  numerus: §"(n))
+    }
+
+    mut list<int> effecta ← []
+
+    for from grena(5) let n {
+        effecta.append(n * 2)
+    }
+
+    console.out ⇇ "§\n"("Sync collected:")
+    console.out ⇇ "§\n"(effecta)
+    console.out ⇇ "§\n"("Async cursor iteration:")
+
+    for from grena_futurum(3) let n {
+        console.out ⇇ "§\n"("  async numerus: §"(n))
+    }
+}
+
++++ text stdout
+Sync cursor iteration:
+  numerus: 0
+  numerus: 1
+  numerus: 2
+Sync collected:
+[0, 2, 4, 6, 8]
+Async cursor iteration:
+  async numerus: 0
+  async numerus: 1
+  async numerus: 2

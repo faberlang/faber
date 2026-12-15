@@ -1,0 +1,78 @@
++++ toml
+embed = true
+term = "genus"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "genus_decl", "genus_member", "field_decl", "functio_decl", "return_clause", "type_annotation", "owned_type", "base_type", "redde_stmt", "incipit_stmt", "fixum_decl", "typed_constructor", "field_list", "field_init", "field_key", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "array_literal", "nota_stmt"]
+category = "class"
+canonical = false
+summary = "A tuple cell takes `_ [ … ]` or a bare `[ … ]`; a class cell takes a bare `{ field ← value }`."
+syntax = "<type> <name> ← _ [ <value>, … ]  |  <type> <name> ← { <field> ← <value>, … }"
+related = ["genus"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# genus — literals that take the cell's type
+# =============================================================================
+#
+# What this teaches:
+#   • `_ [ a, b ]` builds the expected tuple (or list) from its cell.
+#   • A bare `[ a, b ]` takes a tuple cell's type; with no typed cell it stays a list.
+#   • A bare `{ field ← value }` takes a class cell's type, like `_ { … }`.
+#
+# See also: genus
+# =============================================================================
+
+class Punctum {
+    mut int x = 0
+    mut int y = 0
+}
+
+fn par() → tuple<int, string> {
+    return [3, "c"]
+}
+
+fn origo() → Punctum {
+    return _ { x ← 7, y ← 9 }
+}
+
+fn summa(Punctum p) → int {
+    return p.x + p.y
+}
+
+main {
+    let tuple<int, string> t ← [1, "a"]
+    console.out ⇇ "§\n"(t[0])
+    console.out ⇇ "§\n"(t[1])
+    let tuple<int, string> u ← par()
+    console.out ⇇ "§\n"(u[0])
+    let tuple<int, int> v ← [5, 6]
+    console.out ⇇ "§\n"(v[1])
+    let Punctum p ← _ { x ← 1, y ← 2 }
+    console.out ⇇ "§\n"(p.x)
+    console.out ⇇ "§\n"(p.y)
+    let Punctum q ← origo()
+    console.out ⇇ "§\n"(q.y)
+    console.out ⇇ "§\n"(summa(_ { x ← 10, y ← 20 }))
+    let list<int> xs ← [1, 2, 3]
+    console.out ⇇ "§\n"(xs.length())
+    let list<int> ys ← [4, 5]
+    console.out ⇇ "§\n"(ys.length())
+}
+
++++ text stdout
+1
+a
+3
+6
+1
+2
+9
+30
+3
+2

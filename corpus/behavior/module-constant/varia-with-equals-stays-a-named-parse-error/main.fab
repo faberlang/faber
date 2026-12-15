@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/module_constant_test.rs::varia_with_equals_stays_a_named_parse_error"
+locale = "la"
+diagnostics = ["E0325"]
+
++++ faber
+varia numerus N = 4

@@ -1,0 +1,13 @@
++++ toml
+locale = "la"
+diagnostics = ["E1107"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    fixum u64 a = 1
+    fixum b8 b = 2
+    sit modulus<u8> x ← a + b
+    console.out ⇇ "§\n"( x)
+}

@@ -1,0 +1,121 @@
+//! Exercise test-package linking with a ten-size bank and list-of-tensor fields.
+
+use super::*;
+
+#[test]
+fn eight_large_bank_tests_link() {
+    let dir = crate::test_support::test_temp_dir("large-bank-test-link");
+    let src = dir.as_ref().join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(dir.as_ref().join("faber.toml"), "[package]\nname = \"large-bank\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n").unwrap();
+    fs::write(
+        src.join("main.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    print \"ok\"\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("suite.fab"),
+        include_str!("../../../../corpus/behavior/test-section/ten-size-tensor-bank/main.fab"),
+    )
+    .unwrap();
+    let root = dir.as_ref().to_path_buf();
+    let config = Config::default().with_library_home(root.clone());
+    let mut package = crate::analyze::analyze_package_for_tests(
+        &config,
+        &root,
+        None,
+        &crate::test_support::test_analysis_seams(),
+    )
+    .unwrap_or_else(|errors| panic!("analysis: {errors:?}"));
+    let path = src.join("suite.fab::test");
+    let (id, _) = package.node_by_path(&path).expect("test unit");
+    let id = id.clone();
+    let included = package.imports.local_closure(std::iter::once(&id));
+    package.nodes.retain(|key, _| included.contains(key));
+    package.entry = Some(id.clone());
+    package.roots = vec![id];
+    let functions: Vec<_> = package
+        .nodes
+        .values()
+        .filter(|unit| unit.path == path)
+        .flat_map(|unit| {
+            unit.analysis.hir.items.iter().filter_map(move |item| {
+                if let HirItemKind::Function(function) = &item.kind
+                    && function.test.is_some()
+                {
+                    Some((unit.path.clone(), item.def_id))
+                } else {
+                    None
+                }
+            })
+        })
+        .collect();
+    assert_eq!(functions.len(), 8);
+    let scope = TestPackageScope::for_program(&package, functions.clone());
+    with_linked_test_package_lowered_mir(
+        package,
+        &scope,
+        &config,
+        &crate::test_support::test_mir_seams(),
+        |lowered, ids| {
+            assert_eq!(ids.len(), 8);
+            #[cfg(feature = "mir-clif")]
+            for (index, (path, def)) in functions.iter().enumerate() {
+                let entry = ids[&(path.clone(), *def)];
+                let session = faber_cli::package::CaseDeviceSession::Absent;
+                let mut executor = faber_cli::package::JitCaseExecutor::new(
+                    |_| Some(entry),
+                    |id| {
+                        faber_cli::package::run_test_case(
+                            &lowered.validated,
+                            &lowered.interner,
+                            id,
+                            &session,
+                        )
+                    },
+                );
+                let case = proba::TestCase {
+                    def_id: *def,
+                    name: format!("bank {index}"),
+                    suite_path: "suite.fab".to_owned(),
+                    span: radix_module::lexer::Span::default(),
+                    modifiers: Vec::new(),
+                };
+                let attempt = proba::CaseExecutor::run_attempt(
+                    &mut executor,
+                    &case,
+                    Some(std::time::Duration::from_secs(45)),
+                );
+                assert!(
+                    matches!(attempt.verdict, proba::AttemptVerdict::Completed),
+                    "case {index}: {attempt:?}"
+                );
+            }
+            #[cfg(not(feature = "mir-clif"))]
+            let _ = lowered;
+        },
+    )
+    .unwrap_or_else(|errors| panic!("test linking: {errors:?}"));
+}
+
+#[test]
+fn large_bank_refusal_retains_runtime_shape_issue() {
+    let dir = crate::test_support::test_temp_dir("large-bank-shape-refusal");
+    let entry = dir.as_ref().join("main.fab");
+    fs::write(
+        &entry,
+        include_str!("../../../../corpus/behavior/tensor/return-only-runtime-size-without-explicit-argument-is-refused/main.fab"),
+    )
+    .unwrap();
+    let errors = with_interpreted_lowered_package_mir(
+        &Config::default(),
+        &entry,
+        &crate::test_support::test_mir_seams(),
+        |_| (),
+    )
+    .expect_err("runtime size without a formal carrier must be refused");
+    assert!(errors.iter().any(|error| {
+        error.diagnostic_id
+            == Some(radix_module::diagnostics::DiagnosticId::InvalidMirRuntimeGenericShapeHasNoStableFormalCarrierWitness)
+    }), "expected specific package refusal: {errors:?}");
+}

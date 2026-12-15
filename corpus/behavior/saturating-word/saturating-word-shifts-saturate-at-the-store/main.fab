@@ -1,0 +1,82 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    # Value-returning shift computes on the 64-bit exact carrier; the store saturates.
+    sit saturatus<u8> s8 ← 200
+    sit numerus exact8 ← s8.sinistrata(2) ⊥ -1
+    sit saturatus<u8> clamped8 ← s8.sinistrata(2) ⊥ 0
+    console.out ⇇ "§\n"(exact8)
+    console.out ⇇ "§\n"(clamped8)
+
+    sit saturatus<u16> s16 ← 50000
+    sit numerus exact16 ← s16.sinistrata(1) ⊥ -1
+    sit saturatus<u16> clamped16 ← s16.sinistrata(1) ⊥ 0
+    console.out ⇇ "§\n"(exact16)
+    console.out ⇇ "§\n"(clamped16)
+
+    sit saturatus<i8> si8 ← -100
+    sit numerus exact_i8 ← si8.sinistrata(2) ⊥ 0
+    sit saturatus<i8> clamped_i8 ← si8.sinistrata(2) ⊥ 0
+    console.out ⇇ "§\n"(exact_i8)
+    console.out ⇇ "§\n"(clamped_i8)
+
+    sit saturatus<u32> s32 ← 3000000000
+    sit saturatus<u32> clamped32 ← s32.sinistrata(1) ⊥ 0
+    console.out ⇇ "§\n"(clamped32)
+
+    sit saturatus<u64> s64 ← 100
+    sit saturatus<u64> shifted64 ← s64.sinistrata(2) ⊥ 0
+    console.out ⇇ "§\n"(shifted64)
+
+    # In-place shift computes in the exact carrier and saturates at the place store.
+    varia saturatus<u8> m8 ← 200
+
+    fac {
+        m8.sinistra(2)
+    } cape err {
+        m8 ← 0
+    }
+
+    console.out ⇇ "§\n"(m8)
+
+    varia saturatus<i8> mi8 ← -100
+
+    fac {
+        mi8.sinistra(2)
+    } cape err {
+        mi8 ← 0
+    }
+
+    console.out ⇇ "§\n"(mi8)
+
+    # Right shift and zero shift stay exact.
+    console.out ⇇ "§\n"(s8.dextrata(2) ⊥ -1)
+    sit saturatus<u8> z8 ← 0
+    console.out ⇇ "§\n"(z8.sinistrata(100) ⊥ -1)
+
+    # Negative shift count reports on the error channel.
+    sit saturatus<i8> neg_k ← -1
+    console.out ⇇ "§\n"(si8.sinistrata(neg_k) ⊥ 77)
+}
+
++++ text stdout
+800
+255
+100000
+65535
+-400
+-128
+4294967295
+400
+255
+-128
+50
+0
+77

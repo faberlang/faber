@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::resolve_test_proposed_bounded_cords_typecheck"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+typus X = ascii[8]

@@ -1,0 +1,87 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
++++ faber
+import from "norma:console"
+
+fn neg_three() → inf {
+    return -3
+}
+
+fn neg_pow60() → inf {
+    return -1152921504606846976
+}
+
+fn pos_big() → inf {
+    return 4611686018427387905
+}
+
+fn pos_big2() → inf {
+    return 16777219
+}
+
+fn neg_i23_boundary() → inf {
+    return -8388608
+}
+
+fn pos_i23_boundary() → inf {
+    return 8388608
+}
+
+fn neg_i23_over() → inf {
+    return -8388609
+}
+
+main {
+    let inf m ← neg_three()
+    let wrapping<signed[2]> w ← m
+    console.out ⇇ "§\n"(w)
+    let inf big ← neg_pow60()
+    let wrapping<signed[2]> w2 ← big
+    console.out ⇇ "§\n"(w2)
+    let wrapping<signed[24]> w3 ← big
+    console.out ⇇ "§\n"(w3)
+    let wrapping<signed[24]> w4 ← m
+    console.out ⇇ "§\n"(w4)
+    let inf p ← pos_big()
+    let wrapping<signed[2]> w5 ← p
+    console.out ⇇ "§\n"(w5)
+    let inf p2 ← pos_big2()
+    let wrapping<signed[24]> w6 ← p2
+    console.out ⇇ "§\n"(w6)
+    let saturating<signed[2]> s ← m
+    console.out ⇇ "§\n"(s)
+    let saturating<signed[24]> s2 ← p
+    console.out ⇇ "§\n"(s2)
+    let wrapping<signed[2]> w7 ← m ↦ wrapping<signed[2]>
+    console.out ⇇ "§\n"(w7)
+    let inf lo ← neg_i23_boundary()
+    let wrapping<signed[24]> b1 ← lo
+    console.out ⇇ "§\n"(b1)
+    let inf hi ← pos_i23_boundary()
+    let wrapping<signed[24]> b2 ← hi
+    console.out ⇇ "§\n"(b2)
+    let inf over ← neg_i23_over()
+    let wrapping<signed[24]> b3 ← over
+    console.out ⇇ "§\n"(b3)
+    let wrapping<unsigned[24]> b4 ← m
+    console.out ⇇ "§\n"(b4)
+}
+
++++ text stdout
+1
+0
+0
+-3
+1
+3
+-2
+8388607
+1
+-8388608
+-8388608
+8388607
+16777213

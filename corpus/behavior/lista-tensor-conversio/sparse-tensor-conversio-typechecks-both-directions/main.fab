@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::sparse_tensor_conversio_typechecks_both_directions"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tf32[2, 2] dense ← [[1.0, 0.0], [0.0, 2.0]] ↦ tensor<f32, [2, 2]>
+    sit sf32[2, 2] sparse ← dense ↦ sparsa<f32, [2, 2]>
+    sit tf32[2, 2] roundtrip ← sparse ↦ tensor<f32, [2, 2]>
+    console.out ⇇ "§\n"(roundtrip.longitudo())
+}

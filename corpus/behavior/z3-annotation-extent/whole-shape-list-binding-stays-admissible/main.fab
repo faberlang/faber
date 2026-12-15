@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/z3_annotation_extent_test.rs::whole_shape_list_binding_stays_admissible"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    let list<int> shape ← [2, 2]
+    let tf32[2, 2] data ← flat ↦ tensor<f32, [2, 2]>
+}

@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Replay the released printer protocol for the fill and inline-constant fixtures."""
+import gzip
+import hashlib
+import json
+import os
+import pathlib
+import sys
+
+if sys.argv[1:] == ["capabilities"]:
+    print(json.dumps({"protocol_version": 1, "target": "cuda", "output_extension": "ptx",
+                      "input_tiers": ["kir"], "schema_versions": {"kir": 1},
+                      "kir_target": "nvptx-sm80"}))
+    sys.exit(0)
+document = sys.stdin.buffer.read()
+if not document.startswith(b"+++ sexp kir\n"):
+    sys.exit("expected a canonical KIR document")
+if os.environ.get("MOCK_CUDA_REFUSAL"):
+    print("unpublished PTX")
+    print(json.dumps({"kind": "target_refusal", "category": "unsupported", "message": "mock CUDA refusal"}), file=sys.stderr)
+    sys.exit(0)
+key = hashlib.sha256(document).hexdigest()[:16]
+suffix = ".json" if "--json" in sys.argv else ".ptx.txt"
+fixture = pathlib.Path(__file__).with_name(key + suffix)
+if fixture.exists():
+    reply = fixture.read_bytes()
+else:
+    with gzip.open(fixture.with_name("printer-replies.json.gz"), "rt") as cached:
+        reply = json.load(cached)[fixture.name].encode()
+if suffix == ".ptx.txt" and os.environ.get("MOCK_CUDA_INVALID"):
+    sys.stdout.buffer.write(reply.replace(b".entry kir_", b".entry wrong_"))
+    sys.exit(0)
+if suffix == ".json" and os.environ.get("MOCK_CUDA_INVALID"):
+    records = json.loads(reply)
+    stage = records[0]["dispatch"]["stages"][0]
+    if os.environ["MOCK_CUDA_INVALID"] == "entry":
+        stage["entry"] = "absent_symbol"
+    else:
+        stage["bindings"][0]["slot"] = 17
+    print(json.dumps(records))
+else:
+    sys.stdout.buffer.write(reply)

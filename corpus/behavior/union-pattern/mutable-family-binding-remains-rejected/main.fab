@@ -1,0 +1,11 @@
++++ toml
+locale = "la"
+diagnostics = ["E0669"]
+
++++ faber
+functio probe(ratio<x: numerus> ∪ numerus input) → vacuum {
+    discerne input {
+        casu ratio varia r { tacet }
+        casu _ { tacet }
+    }
+}

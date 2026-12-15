@@ -1,0 +1,9 @@
++++ toml
+origin = "issue-2550"
+locale = "en"
+diagnostics = ["E1361"]
+
++++ faber
+fn f<bits B>(list<B> xs) → string {
+    return xs ↦ string via le ⊥ "?"
+}

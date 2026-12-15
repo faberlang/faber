@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_value_callee_test.rs::generic_named_call_still_infers_from_arguments"
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn id<T>(T x) → T {
+    return x
+}
+
+main {
+    let int y ← id(3)
+    console.out ⇇ "§\n"(y)
+}

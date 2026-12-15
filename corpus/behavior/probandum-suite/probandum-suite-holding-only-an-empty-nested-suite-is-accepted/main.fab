@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/lower/empty_suite_test.rs::probandum_suite_holding_only_an_empty_nested_suite_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+probandum "exterior" {
+    probandum "interior" { }
+}

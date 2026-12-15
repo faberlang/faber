@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_width_literal_test.rs::d_marker_on_fractus_rejects"
+locale = "la"
+diagnostics = ["E0429"]
+
++++ faber
+incipit { sit fractus<d64> a ← 4.2 }

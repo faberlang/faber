@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_construction_test.rs::non_generic_variant_construction_wrong_payload_still_rejected"
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+discretio Eventum {
+    Ictus { numerus vis },
+    Sonitus
+}
+
+functio facere() → Eventum {
+    redde finge Ictus { vis = "x" } ∷ Eventum
+}

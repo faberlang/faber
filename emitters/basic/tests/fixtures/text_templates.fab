@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# diffcheck: run
+
+# `"a § b §1"(x, y)`: text holes concatenate, integer holes lose the sign
+# space, and `§N` picks an argument without advancing the bare-`§` cursor.
+
+main {
+    let string who ← "world"
+    let int n ← 7
+    let int neg ← 0 - 3
+    console.print("§"("hello §"(who)))
+    console.print("§"("n=§ x=§"(n, who)))
+    console.print("§"("neg=§"(neg)))
+    console.print("§"("§1 then §0"("A", "B")))
+    console.print("§"("plain no hole"))
+    console.print("§"("empty§"(7)))
+}

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/conditional_glyph_test.rs::conditional_deep_inside_a_branch_is_rejected"
+locale = "la"
+diagnostics = ["E0382"]
+
++++ faber
+sit _ v ← c ✓ f(d ✓ 1 ✗ 2) ✗ 3

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_endian_conversio_test.rs::textus_hex_parse_still_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit _ n ← "ff" ↦ i32 via hex
+}

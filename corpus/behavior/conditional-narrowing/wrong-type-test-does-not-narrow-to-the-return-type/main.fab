@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/conditional_narrowing_test.rs::wrong_type_test_does_not_narrow_to_the_return_type"
+locale = "la"
+diagnostics = ["E1040"]
+
++++ faber
+functio f(numerus ∪ textus r) → numerus { redde ubi r ⊨ textus ergo r secus 0 }

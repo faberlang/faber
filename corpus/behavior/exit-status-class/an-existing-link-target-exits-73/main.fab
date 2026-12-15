@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/exit_status_test.rs::a_leaf_failure_takes_the_class_of_its_io_fault_variant"
+locale = "en"
+
+[case.expect]
+exit = 73
+stderr_contains = "AlreadyExists"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Creating a link where a file already exists is AlreadyExists, status 73.
+import from "norma:fs"
+
+import from "norma:process"
+
+main {
+    let string run ← fs.join([fs.temp_dir(), "exit-class-exists-§"(process.pid())])
+    fs.create_dir(run)
+    let string file ← fs.join([run, "a.txt"])
+    fs.write_file(file, "x")
+    console.out ⇇ "§\n"("before")
+    fs.create_link(file, file)
+    console.out ⇇ "§\n"("after")
+}
+
++++ text stdout
+before

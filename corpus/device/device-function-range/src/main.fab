@@ -1,0 +1,65 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Recipe decomposition, not a lane-form loop: the carried matrix has a distinct
+# buffer at every iteration. The transpose must run after all four matmuls.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu corpus/device/device-function-range
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+@ public
+kernel advance(tensor<f32, [2, 2]> x, tensor<f32, [2, 2]> w) → tensor<f32, [2, 2]> {
+    mut tensor<f32, [2, 2]> acc ← x ⋅ w
+
+    for exclusive 3 let k {
+        acc ← acc ⋅ w
+    }
+
+    return acc.transpose()
+}
+
+@ public
+kernel advance_range(tensor<f32, [2, 2]> x, tensor<f32, [2, 2]> w) → tensor<f32, [2, 2]> {
+    mut tensor<f32, [2, 2]> acc ← x ⋅ w
+
+    for range 0 ‥ 3 let k {
+        acc ← acc ⋅ w
+    }
+
+    return acc.transpose()
+}
+
+main {
+    let list<f32> xd ← [1.0, 2.0, 3.0, 4.0]
+    let list<f32> wd ← [2.0, 1.0, 0.0, 1.0]
+    let tensor<f32, [2, 2]> x ← xd ↦ tensor<f32, [2, 2]>
+    let tensor<f32, [2, 2]> w ← wd ↦ tensor<f32, [2, 2]>
+    let _ y ← advance(x, w)
+    console.out ⇇ "§\n"( y[[0, 0]] coalesce 0.0)
+    console.out ⇇ "§\n"( y[[0, 1]] coalesce 0.0)
+    console.out ⇇ "§\n"( y[[1, 0]] coalesce 0.0)
+    console.out ⇇ "§\n"( y[[1, 1]] coalesce 0.0)
+    let _ z ← advance_range(x, w)
+    console.out ⇇ "§\n"( z[[0, 0]] coalesce 0.0)
+    console.out ⇇ "§\n"( z[[0, 1]] coalesce 0.0)
+    console.out ⇇ "§\n"( z[[1, 0]] coalesce 0.0)
+    console.out ⇇ "§\n"( z[[1, 1]] coalesce 0.0)
+}
+
++++ text stdout
+16.0
+48.0
+17.0
+49.0
+16.0
+48.0
+17.0
+49.0

@@ -1,0 +1,21 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    # A value-form method result compares directly with its word; only the
+    # in-place (Vacuum) forms are refused.
+    sit saturatus<u8> a ← 10
+    sit modulus<u8> b ← 10
+    console.out ⇇ "§\n"(a.sinistrata(1) ⊥ 0 ≻ a)
+    console.out ⇇ "§\n"(b.divisa(2) ⊥ 0 ≡ b)
+}
+
++++ text stdout
+verum
+falsum

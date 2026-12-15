@@ -1,0 +1,37 @@
++++ toml
+origin = "crates/radix-mir-clif/src/kernel/collective_test.rs::tensor_lift_arithmetic_rounds_wide_scalar_operands_to_binary32"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A binary32 lift rounds its scalar operand to the element width before the
+# operation. The literal is the binary32 tie 1 + 2^-24: at element width it is
+# exactly 1.0, so add and subtract cancel the inputs, multiply keeps 1.5, and
+# divide keeps 1.0. Keeping the wider carrier would leave a residue or move
+# the last bit.
+incipit {
+    sit f32 wide ← 1.000000059604644775390625
+    # Rank-2 literal leaves must be plain literals (SEM016 refuses a negated
+    # leaf), so the negative entry comes from a tensor-tensor lift.
+    sit tensor<f32, [2, 2]> highs ← [[0.0, 1.0], [1.5, 1.0]] ↦ tensor<f32, [2, 2]>
+    sit tensor<f32, [2, 2]> lows ← [[1.0, 0.0], [0.0, 0.0]] ↦ tensor<f32, [2, 2]>
+    sit tensor<f32, [2, 2]> a ← highs - lows
+    sit tensor<f32, [2, 2]> sum ← a + wide
+    console.out ⇇ "§\n"(sum.flatten())
+    sit tensor<f32, [2, 2]> difference ← a - wide
+    console.out ⇇ "§\n"(difference.flatten())
+    sit tensor<f32, [2, 2]> product ← a * wide
+    console.out ⇇ "§\n"(product.flatten())
+    sit tensor<f32, [2, 2]> quotient ← a / wide
+    console.out ⇇ "§\n"(quotient.flatten())
+}
+
++++ text stdout
+[0.0, 2.0, 2.5, 2.0]
+[-2.0, 0.0, 0.5, 0.0]
+[-1.0, 1.0, 1.5, 1.0]
+[-1.0, 1.0, 1.5, 1.0]

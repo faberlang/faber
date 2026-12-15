@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/itera_element_test.rs::itera_ordo_de_enum_source_rejects_not_iterable"
+locale = "la"
+diagnostics = ["E0933"]
+
++++ faber
+importa ex "norma:console"
+
+ordo Color { rubrum, viridis, caeruleum }
+functio f() → vacuum {
+    itera de Color sit c {
+        console.out ⇇ "§\n"(c)
+    }
+}

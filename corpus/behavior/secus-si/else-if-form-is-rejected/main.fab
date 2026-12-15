@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::secus_si_else_if_rejected"
+locale = "la"
+diagnostics = ["E0243"]
+
++++ faber
+si verum { tacet } secus si falsum { tacet }

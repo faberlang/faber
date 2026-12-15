@@ -1,0 +1,39 @@
++++ toml
+embed = true
+term = "⇜"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "assignment", "transfer", "expression", "ternary", "call_expr", "call_suffix", "argument_list", "argument", "incipit_stmt", "nota_stmt", "literal"]
+category = "tensor"
+canonical = false
+summary = "The sink-only glyph ⇜ is retired; ⇇ is the one into-operator."
+syntax = "target ⇜ item — rejected; write target ⇇ item"
+related = ["⇇"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0246"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# ⇇ — the sink-only glyph ⇜ is retired
+# =============================================================================
+#
+# What this teaches:
+#   • `⇇` is the one into-operator, and the (value, target) pair decides
+#     whether it copies into tensor storage or adds one item to a sink
+#   • the diagnostic names ⇇ as the replacement and parsing recovers as ⇇
+#
+# Common mistakes:
+#   • writing ⇜ by habit — it still lexes, but reports the retired glyph
+# =============================================================================
+
+# retired-glyph reject case — expected compile failure
+#
+# This exemplum intentionally fails to compile.
+
+main {
+    let list<string> out ← empty
+    out ⇜ "salve"
+}

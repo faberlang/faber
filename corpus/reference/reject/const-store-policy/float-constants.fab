@@ -1,0 +1,19 @@
++++ toml
+embed = true
+term = "float-constants"
+kind = "operator"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "Export a floating-point constant."
+syntax = "const f64 BAD = 2.0"
+related = ["const"]
+locale = "en"
+no_expected = "declaration-only"
+
++++ faber
+@ public
+const f64 BAD = 2.0
+
+@ public
+const f64 CHAIN = BAD + 1.0

@@ -1,0 +1,84 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A `wrapping<i32>` cell in a kernel lane reduces at the store and reads back
+# signed: 2147483647 + 1 stores -2147483648, -2147483648 - 1 stores 2147483647,
+# 2147483647 * 2 stores -2, shifts act on the exact value and the store reduces
+# (2147483647 ⇐ 2 stores -4), and `⇒` floors (-8 ⇒ 1 is -4). A comparison of
+# two stored cells compares the signed values. Run on `--device cpu` and
+# `--device metal`.
+@ public
+kernel words<size N>(tensor<i32, [N]> x, mut tensor<i32, [N]> inc, mut tensor<i32, [N]> dec, mut tensor<i32, [N]> dbl, mut tensor<i32, [N]> shl, mut tensor<i32, [N]> shr, mut tensor<i32, [N]> less) → void {
+    for from x at [i] thread lane let v {
+        let wrapping<i32> w ← v ↦ wrapping<i32>
+        let wrapping<i32> up ← w + 1
+        let wrapping<i32> down ← w - 1
+        let wrapping<i32> twice ← w * 2
+        let wrapping<i32> left ← w ⇐ 2
+        let wrapping<i32> right ← w ⇒ 1
+        inc[[i]] ← up ↦ i32
+        dec[[i]] ← down ↦ i32
+        dbl[[i]] ← twice ↦ i32
+        shl[[i]] ← left ↦ i32
+        shr[[i]] ← right ↦ i32
+        less[[i]] ← when w ≺ up then 1 else 0
+    }
+}
+
+main {
+    let tensor<i32, [5]> x ← [2147483647, -2147483648, 1073741824, -8, 5] ↦ tensor<i32, [5]>
+    mut tensor<i32, [5]> inc ← ti32[5] {}
+    mut tensor<i32, [5]> dec ← ti32[5] {}
+    mut tensor<i32, [5]> dbl ← ti32[5] {}
+    mut tensor<i32, [5]> shl ← ti32[5] {}
+    mut tensor<i32, [5]> shr ← ti32[5] {}
+    mut tensor<i32, [5]> less ← ti32[5] {}
+    words(x, mut inc, mut dec, mut dbl, mut shl, mut shr, mut less)
+
+    for exclusive 5 let i {
+        console.out ⇇ "§\n"(inc[[i]])
+        console.out ⇇ "§\n"(dec[[i]])
+        console.out ⇇ "§\n"(dbl[[i]])
+        console.out ⇇ "§\n"(shl[[i]])
+        console.out ⇇ "§\n"(shr[[i]])
+        console.out ⇇ "§\n"(less[[i]])
+    }
+}
+
++++ text stdout
+-2147483648
+2147483646
+-2
+-4
+1073741823
+0
+-2147483647
+2147483647
+0
+0
+-1073741824
+1
+1073741825
+1073741823
+-2147483648
+0
+536870912
+1
+-7
+-9
+-16
+-32
+-4
+1
+6
+4
+10
+20
+2
+1

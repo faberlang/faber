@@ -1,0 +1,13 @@
+#!/bin/bash
+# Link one `clif` object against the runtime archive, as `faber build --target
+# clif` does (crates/faber/src/package/clif_build.rs): system C linker plus the
+# platform dead-strip flag. Used by the corpus recipe, whose argv is static.
+#   usage: scripta/clif-link <object> <archive> <output>
+set -euo pipefail
+object="$1"
+archive="$2"
+output="$3"
+case "$(uname -s)" in
+  Darwin) exec cc "$object" "$archive" -Wl,-dead_strip -o "$output" ;;
+  *) exec cc "$object" "$archive" -Wl,--gc-sections -lm -ldl -lpthread -o "$output" ;;
+esac

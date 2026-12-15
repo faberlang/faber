@@ -1,0 +1,7 @@
++++ toml
+locale = "la"
+diagnostics = ["E0705"]
+
++++ faber
+functio tag<via V>(numerus x) → numerus { redde x }
+incipit { sit numerus y ← tag<_>(7) }

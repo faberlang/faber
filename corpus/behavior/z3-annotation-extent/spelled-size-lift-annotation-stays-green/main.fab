@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/z3_annotation_extent_test.rs::spelled_size_lift_annotation_stays_green"
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn runtime_extent(int value) → int {
+    return value
+}
+
+main {
+    let int n ← runtime_extent(2)
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    let tf32[2, size n] a ← flat ↦ tensor<f32, [2, size n]>
+    console.out ⇇ "§\n"(a.shape().get(1))
+}

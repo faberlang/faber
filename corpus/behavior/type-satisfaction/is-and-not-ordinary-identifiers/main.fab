@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn is(int x) → int {
+    return x * 2
+}
+
+fn not(int x) → int {
+    return x + 10
+}
+
+fn add_ordinary_names() → int {
+    let int is ← 1
+    let int not ← 2
+    return is + not
+}
+
+main {
+    console.out ⇇ "§\n"(add_ordinary_names())
+    console.out ⇇ "§\n"(is(3))
+    console.out ⇇ "§\n"(not(4))
+
+    let int ∪ string v ← 5
+    console.out ⇇ "§\n"(v ⊨ int ∪ string)
+    console.out ⇇ "§\n"(v ⊭ string)
+}
+
++++ text stdout
+3
+6
+14
+true
+true

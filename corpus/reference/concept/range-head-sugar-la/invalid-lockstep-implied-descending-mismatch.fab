@@ -1,0 +1,24 @@
++++ toml
+embed = true
+locale = "la"
+term = "range-head-sugar-la"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
+canonical = false
+summary = "Intervalla coniuncta non vacua longitudines inaequales recusant."
+syntax = "itera ante <finis> cum <initium> ‥ <finis> sit <i> cum <j> { ... }"
+related = ["itera", "ante"]
+diagnostics = ["E0924"]
+
+[case.expect]
+check_only = true
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    itera ante 2 cum 0 ‥ -3 sit i cum j {
+        console.out ⇇ "§ §\n"( i, j)
+    }
+}

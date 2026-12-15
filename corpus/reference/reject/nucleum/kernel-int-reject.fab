@@ -1,0 +1,33 @@
++++ toml
+embed = true
+term = "nucleum-int"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "redde_stmt", "expression", "literal"]
+category = "kernel"
+summary = "Written `int` is refused in kernels (`SEM008:nucleum_int_not_allowed`); write `i32` or `i64`."
+syntax = "@ kernel fn k(int x) → void {}"
+related = ["nucleum"]
+locale = "en"
+diagnostics = ["E0680"]
+
+[case.expect]
+check_only = true
+
++++ faber
+# Written `int` in a kernel signature or body is refused; write `i32` or `i64`.
+
+@ kernel
+@ public
+fn bad_param(int x) → void {}
+
+@ kernel
+@ public
+fn bad_return() → int {
+    return 1
+}
+
+@ kernel
+@ public
+fn bad_local() → void {
+    let int x ← 1
+}

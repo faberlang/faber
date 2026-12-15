@@ -1,0 +1,43 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "An empty mixed lockstep axis still evaluates and validates a later range."
+syntax = "for from <list> with <range>, inclusive <end> step <step> let <x> with <i>, <j> { ... }"
+related = ["for", "exclusive", "inclusive"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn bound() → int {
+    console.out ⇇ "§\n"( "bound")
+    return -3
+}
+
+fn stride() → int {
+    console.out ⇇ "§\n"( "step")
+    return -2
+}
+
+main {
+    let list<int> xs ← []
+
+    for from xs with 0 ‥ 0, inclusive bound() step stride() let x with i, j {
+        console.out ⇇ "§ § §\n"( x, i, j)
+    }
+}
+
++++ text stdout
+bound
+step

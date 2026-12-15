@@ -1,0 +1,63 @@
++++ toml
+origin = "crates/radix-hir-rust/src/param_borrow_emit_test.rs::nullable_struct_params_are_lent_through_recursive_fields"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A nullable recursive struct is walked through its fields; copy and own
+# parameters take their own node and read its child; a nullable forwarded
+# through a helper keeps its value.
+class Node {
+    let int key
+    let Node ∪ none left
+    let Node ∪ none right
+}
+
+fn walk(Node ∪ none node) → int {
+    if node ≡ null then return 0
+
+    return node.key + walk(node.left) + walk(node.right)
+}
+
+fn walk_chain(Node ∪ none node) → int {
+    return walk(node?left)
+}
+
+fn copy_child(copy Node node) → Node ∪ none {
+    return node.left
+}
+
+fn own_child(own Node node) → Node ∪ none {
+    return node.left
+}
+
+fn retain_nullable(Node ∪ none node) → Node ∪ none {
+    return node
+}
+
+fn forward_nullable(Node ∪ none node) → Node ∪ none {
+    return retain_nullable(node)
+}
+
+main {
+    let Node leaf ← Node { key = 2, left = null, right = null }
+    let Node ∪ none root ← Node { key = 1, left = leaf, right = null }
+    console.out ⇇ "§\n"(walk(root))
+    console.out ⇇ "§\n"(walk(null))
+    console.out ⇇ "§\n"(walk_chain(root))
+    console.out ⇇ "§\n"(walk(copy_child(copy leaf)))
+    console.out ⇇ "§\n"(walk(forward_nullable(root)))
+    console.out ⇇ "§\n"(walk(own_child(own Node { key = 5, left = leaf, right = null })))
+}
+
++++ text stdout
+3
+0
+2
+0
+3
+2

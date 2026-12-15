@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::generic_call_shares_one_witness_for_repeated_param_symbol"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio pair<T>(T a, T b) → T {
+    redde a
+}
+
+incipit {
+    sit numerus n ← pair(1, 2)
+    console.out ⇇ "§\n"(n)
+}

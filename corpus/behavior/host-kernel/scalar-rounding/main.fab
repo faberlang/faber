@@ -1,0 +1,101 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Scalar lane rounding is the elementwise building block for shaped rounding.
+# Test negative values and both half-even ties, with float and integer results.
+@ kernel
+@ public
+fn rounding(tensor<f32, [4]> x, mut tensor<f32, [28]> floats, mut tensor<i32, [4]> integers) → void {
+    for from x at [lane_index] thread lane let v {
+        # Use a plain integer for the stride, not the bounded lane coordinate.
+        let i64 i ← lane_index
+        floats[[i * 7]] ← v.floor()
+        floats[[i * 7 + 1]] ← v.ceiling()
+        floats[[i * 7 + 2]] ← v.round()
+        floats[[i * 7 + 3]] ← v.truncate()
+        floats[[i * 7 + 4]] ← ⌊v⌋
+        floats[[i * 7 + 5]] ← ⌈v⌉
+        floats[[i * 7 + 6]] ← ⌊v⌉
+        let f32 rounded ← v.round()
+        integers[[i]] ← rounded ↦ i32 via half_even ⊥ 0
+    }
+}
+
+main {
+    let tensor<f32, [4]> x ← [-2.3, -2.5, 2.5, 3.5] ↦ tensor<f32, [4]>
+    mut tensor<f32, [28]> floats ← tf32[28] {}
+    mut tensor<i32, [4]> integers ← ti32[4] {}
+    rounding(x, mut floats, mut integers)
+    console.out ⇇ "§\n"(floats[[0]] ≡ -3.0)
+    console.out ⇇ "§\n"(floats[[1]] ≡ -2.0)
+    console.out ⇇ "§\n"(floats[[2]] ≡ -2.0)
+    console.out ⇇ "§\n"(floats[[3]] ≡ -2.0)
+    console.out ⇇ "§\n"(floats[[4]] ≡ -3.0)
+    console.out ⇇ "§\n"(floats[[5]] ≡ -2.0)
+    console.out ⇇ "§\n"(floats[[6]] ≡ -2.0)
+    console.out ⇇ "§\n"(floats[[7]] ≡ -3.0)
+    console.out ⇇ "§\n"(floats[[8]] ≡ -2.0)
+    console.out ⇇ "§\n"(floats[[9]] ≡ -2.0)
+    console.out ⇇ "§\n"(floats[[10]] ≡ -2.0)
+    console.out ⇇ "§\n"(floats[[11]] ≡ -3.0)
+    console.out ⇇ "§\n"(floats[[12]] ≡ -2.0)
+    console.out ⇇ "§\n"(floats[[13]] ≡ -2.0)
+    console.out ⇇ "§\n"(floats[[14]] ≡ 2.0)
+    console.out ⇇ "§\n"(floats[[15]] ≡ 3.0)
+    console.out ⇇ "§\n"(floats[[16]] ≡ 2.0)
+    console.out ⇇ "§\n"(floats[[17]] ≡ 2.0)
+    console.out ⇇ "§\n"(floats[[18]] ≡ 2.0)
+    console.out ⇇ "§\n"(floats[[19]] ≡ 3.0)
+    console.out ⇇ "§\n"(floats[[20]] ≡ 2.0)
+    console.out ⇇ "§\n"(floats[[21]] ≡ 3.0)
+    console.out ⇇ "§\n"(floats[[22]] ≡ 4.0)
+    console.out ⇇ "§\n"(floats[[23]] ≡ 4.0)
+    console.out ⇇ "§\n"(floats[[24]] ≡ 3.0)
+    console.out ⇇ "§\n"(floats[[25]] ≡ 3.0)
+    console.out ⇇ "§\n"(floats[[26]] ≡ 4.0)
+    console.out ⇇ "§\n"(floats[[27]] ≡ 4.0)
+    console.out ⇇ "§\n"(integers[[0]] ≡ -2)
+    console.out ⇇ "§\n"(integers[[1]] ≡ -2)
+    console.out ⇇ "§\n"(integers[[2]] ≡ 2)
+    console.out ⇇ "§\n"(integers[[3]] ≡ 4)
+}
+
++++ text stdout
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true

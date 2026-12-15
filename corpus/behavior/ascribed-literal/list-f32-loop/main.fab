@@ -1,0 +1,36 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    mut f32 total ← 0.0
+
+    for from ([-4.0, 4.0] ∷ list<f32>) let x {
+        total ← total + x
+    }
+
+    assert total ≡ (0.0 ∷ f32)
+    let list<f32> xs ← [-4.0, 4.0]
+    mut f32 bound ← 0.0
+
+    for from xs let x {
+        bound ← bound + x
+    }
+
+    assert bound ≡ total
+    mut f32 nonzero ← 0.0
+
+    for from ([-2.0, 4.0, 1.0] ∷ list<f32>) let x {
+        nonzero ← nonzero + x
+    }
+
+    assert nonzero ≡ (3.0 ∷ f32)
+    let f64 wide ← 2.0
+    mut f32 converted ← 0.0
+
+    for from ([wide, -1.0] ∷ list<f32>) let x {
+        converted ← converted + x
+    }
+
+    assert converted ≡ (1.0 ∷ f32)
+}

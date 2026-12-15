@@ -1,0 +1,9 @@
++++ toml
+locale = "la"
+diagnostics = ["E1390"]
+
++++ faber
+functio assign(matrix<i32, [2, 2]> a, matrix<f32, [2, 3]> b) {
+    varia matrix<f32, [2, 3]> x ← b
+    x ↤ a
+}

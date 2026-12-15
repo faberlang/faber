@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/littera_conversio_test.rs::numerus_to_littera_propagates_through_text_channel"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(numerus n) → littera ⇥ textus {
+    redde n ↦ littera
+}

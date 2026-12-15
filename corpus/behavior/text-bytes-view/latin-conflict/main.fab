@@ -1,0 +1,13 @@
++++ toml
+locale = "la"
+diagnostics = ["E1535"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia textus text ← "abc"
+    de lista<b8> view ← text.octeti()
+    text[0] ← 'x'
+    console.out ⇇ "§\n"(view.longitudo())
+}

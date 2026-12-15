@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/value_test.rs::interval_displays_its_construction_literal"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A range held in an optional slot prints in its construction form, the same
+# as a plain range; an absent one prints as none.
+main {
+    let range<int> left ← 1 ‥ 4
+    let range<int> right ← 3 … 6
+    let range<int> ∪ none shared ← left.intersect(right)
+    console.out ⇇ "§\n"(shared)
+    let range<int> first ← 1 ‥ 2
+    let range<int> second ← 4 … 5
+    let range<int> ∪ none apart ← first.intersect(second)
+    console.out ⇇ "§\n"(apart)
+}
+
++++ text stdout
+3‥4
+none

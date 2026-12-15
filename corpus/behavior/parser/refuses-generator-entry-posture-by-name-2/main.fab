@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::refuses_generator_entry_posture_by_name"
+locale = "la"
+diagnostics = ["E0361"]
+
++++ faber
+incipit argumenta args fiunt {
+}

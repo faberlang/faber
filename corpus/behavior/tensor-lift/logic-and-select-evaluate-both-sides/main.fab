@@ -1,0 +1,45 @@
++++ toml
+origin = "crates/radix-module/src/mir/tensor_lift_test.rs::logic_and_select_evaluate_both_sides"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Tensor `aut` / `et` and the select conditional evaluate both sides: the
+# tagged operand prints before the result.
+functio noisy(tensor<bivalens, [2]> m, textus tag) → tensor<bivalens, [2]> {
+    console.out ⇇ "§\n"(tag)
+    redde m
+}
+
+functio pick(tensor<f32, [2]> v, textus tag) → tensor<f32, [2]> {
+    console.out ⇇ "§\n"(tag)
+    redde v
+}
+
+incipit {
+    sit lista<bivalens> yes_data ← [verum, verum]
+    sit tensor<bivalens, [2]> yes ← yes_data ↦ tensor<bivalens, [2]>
+    sit lista<bivalens> mix_data ← [verum, falsum]
+    sit tensor<bivalens, [2]> mix ← mix_data ↦ tensor<bivalens, [2]>
+    sit tensor<bivalens, [2]> r ← yes aut noisy(mix, "rhs-or")
+    console.out ⇇ "§\n"(r.flatten())
+    sit tensor<bivalens, [2]> s ← ¬ yes et noisy(mix, "rhs-and")
+    console.out ⇇ "§\n"(s.flatten())
+    sit tensor<f32, [2]> a ← [1.0, 5.0] ↦ tensor<f32, [2]>
+    sit tensor<f32, [2]> b ← [9.0, 2.0] ↦ tensor<f32, [2]>
+    sit tensor<f32, [2]> t ← ubi a ≻ b ergo pick(a, "then") secus pick(b, "else")
+    console.out ⇇ "§\n"(t.flatten())
+}
+
++++ text stdout
+rhs-or
+[verum, verum]
+rhs-and
+[falsum, falsum]
+then
+else
+[9.0, 5.0]

@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "list<b8> to text conversion failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<b8> bytes ← |ff|
+    let string text ← bytes ↦ string
+    console.out ⇇ "§\n"(text)
+}

@@ -1,0 +1,16 @@
+[workspace]
+members = [
+    "isa",
+    "odin",
+    "basic",
+    "evm",
+    "cobol",
+    "pascal",
+    "fortran",
+    "haskell",
+    "wgsl",
+    "wasm",
+    "stablehlo",
+    "sexp",
+    "python",
+]

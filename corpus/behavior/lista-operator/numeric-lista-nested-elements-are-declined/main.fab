@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::numeric_lista_nested_elements_are_declined"
+locale = "la"
+diagnostics = ["E1206"]
+
++++ faber
+functio nested(lista<lista<numerus>> a, numerus scalar) → lista<lista<numerus>> {
+    redde a + scalar
+}

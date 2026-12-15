@@ -1,0 +1,25 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+importa ex "norma:tensor" sit tensor
+
+incipit {
+    varia tf32[2, 3] input ← tf32[2, 3] {}
+    input[[0, 1]] ← 7.0
+    sit tf32[3, 2] permutatum ← input.permuta<tf32[3, 2]>()
+    sit tf32[3, 2] transpositum ← input.transpose(axis 0, axis 1)
+    sit tf32[2, 6] iunctum ← tensor.concat(axis 1, [input, input])
+    console.out ⇇ "§\n"(permutatum[[1, 0]])
+    console.out ⇇ "§\n"(transpositum[[1, 0]])
+    console.out ⇇ "§\n"(iunctum[[0, 1]] + iunctum[[0, 4]])
+}
+
++++ text stdout
+7.0
+7.0
+14.0

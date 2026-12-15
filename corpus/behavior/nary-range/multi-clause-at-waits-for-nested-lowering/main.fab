@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/nary_range_test.rs::multi_clause_at_waits_for_nested_lowering"
+locale = "la"
+diagnostics = ["E0911"]
+
++++ faber
+importa ex "norma:console"
+
+functio coord(numerus m, numerus n) → vacuum {
+    itera ante m, ante n apud [c] sit i, j {
+        console.out ⇇ "§\n"(i)
+    }
+}

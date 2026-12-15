@@ -1,0 +1,15 @@
+[package]
+name = "numba-particles"
+version = "0.1.0"
+edition = "hyginus"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[locale]
+locale = "la"
+
+[build]
+target = "clif"
+kind = "bin"

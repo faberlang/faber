@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_process_package_test.rs::runner_runs_processus_env_provider_fixture"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A set environment variable reads as its text. PATH is set in every
+# environment that can run this program, so the read is a present value, not
+# `none`. The empty-but-set state needs a runner that seeds the environment and
+# is not covered here.
+import from "norma:process"
+
+main {
+    let string ∪ none value ← process.read_env("PATH")
+    console.out ⇇ "§\n"(value ⊭ none)
+}
+
++++ text stdout
+true

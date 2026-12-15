@@ -1,0 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    print 5e-324
+}

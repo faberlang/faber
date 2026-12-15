@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::bare_brace_colon_unquoted_key_rejected"
+locale = "la"
+diagnostics = ["E0188"]
+
++++ faber
+sit _ point ← { x: 10 }

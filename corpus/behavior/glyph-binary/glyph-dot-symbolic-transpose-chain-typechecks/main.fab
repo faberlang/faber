@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/glyph_binary_test.rs::glyph_dot_symbolic_transpose_chain_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio sdpa<magnitudo B, magnitudo D>(tensor<f32, [B, D]> qb, tensor<f32, [B, D]> kb, tensor<f32, [B, D]> vb) → tensor<f32, [B, D]> {
+    redde qb ⋅ kb.transpose() ⋅ vb
+}

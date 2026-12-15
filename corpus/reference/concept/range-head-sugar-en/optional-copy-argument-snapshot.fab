@@ -1,0 +1,117 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr"]
+canonical = false
+summary = "A copied argument is captured before later arguments mutate its payload."
+syntax = "<class> ∪ none"
+related = ["reduce", "first"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Item { mut int value }
+class FloatHolder { mut f32 ∪ none value }
+
+fn bump(mut Item item) → int {
+    item.value ← 8
+    return 0
+}
+
+class Inspector {
+    fn read(copy Item item) → int {
+        return item.value
+    }
+
+    fn read_with(copy Item item, int ignored) → int {
+        return item.value
+    }
+}
+
+type MaybeItem = Item ∪ none
+
+fn inspect(copy Item item, int ignored) → int {
+    return item.value
+}
+
+fn view(Item item, int ignored) → int {
+    return item.value
+}
+
+fn apply((copy Item, int) → int reader, mut Item item) → int {
+    return reader(copy item, bump(mut item))
+}
+
+fn bump_list(mut list<int> values) → int {
+    values[0] ← 8
+    return 0
+}
+
+fn read_list(copy list<int> values, int ignored) → int {
+    return values[0]
+}
+
+fn clone_optional(copy MaybeItem item) → MaybeItem {
+    return item
+}
+
+main {
+    mut Item original ← Item { value = 3 }
+    console.out ⇇ "§\n"(inspect(copy original, bump(mut original)))
+    console.out ⇇ "§\n"(original.value)
+    original.value ← 3
+    console.out ⇇ "§\n"(view(original, bump(mut original)))
+    original.value ← 3
+    console.out ⇇ "§\n"(apply(inspect, mut original))
+    console.out ⇇ "§\n"(original.value)
+    mut list<int> numbers ← [3]
+    console.out ⇇ "§\n"(read_list(copy numbers, bump_list(mut numbers)))
+    console.out ⇇ "§\n"(numbers[0])
+    let Inspector ∪ none missing ← null
+    let Inspector ∪ none present ← Inspector {}
+    console.out ⇇ "§\n"(missing?read(copy original))
+    console.out ⇇ "§\n"(present?read(copy original))
+    original.value ← 3
+    console.out ⇇ "§\n"(missing?read_with(copy original, bump(mut original)))
+    console.out ⇇ "§\n"(original.value)
+    console.out ⇇ "§\n"(present?read_with(copy original, bump(mut original)))
+    console.out ⇇ "§\n"(original.value)
+    let Item ∪ none absent ← null
+    console.out ⇇ "§\n"(clone_optional(copy absent) ⊨ none)
+    let f32 ∪ none negative ← -16777217.0
+    console.out ⇇ "§\n"(negative)
+    let f32 plain ← -16777217.0
+    console.out ⇇ "§\n"(plain)
+    let f32 fraction ← 0.1
+    mut FloatHolder holder ← FloatHolder { value = null }
+    holder.value ← fraction
+    console.out ⇇ "§\n"(holder.value)
+    let f64 ∪ none precise ← 16777217.0
+    console.out ⇇ "§\n"(precise)
+}
+
++++ text stdout
+3
+8
+8
+3
+8
+3
+8
+none
+8
+none
+3
+3
+8
+true
+-16777216.0
+-16777216.0
+0.1
+16777217.0

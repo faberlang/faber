@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn cast(list<b8> xs) → list<float> {
+    return xs ↦ list<float> via le
+}

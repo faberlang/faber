@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/mir/queue_stack_test.rs::queue_stack_elementwise_live_length_mismatch_is_a_hard_runner_error"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "list add length mismatch"
+
++++ faber
+# Elementwise arithmetic on queues with different live lengths aborts the
+# run; nothing is printed.
+incipit {
+    varia queue<numerus> q ← vacua
+    q.appende(1)
+    q.appende(2)
+    varia queue<numerus> r ← vacua
+    r.appende(10)
+    sit queue<numerus> ? ← q + r
+}
+
++++ text stdout

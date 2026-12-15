@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+
++++ faber
+# A math prefix word reads its operand from its own line, so wrapping never
+# breaks between `sin` and `x`.
+fn wave(float x) → float {
+    return (sin x).cos()
+}

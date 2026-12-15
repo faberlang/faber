@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/k8_filum_invariant_test.rs::transposed_column_write_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    varia tensor<numerus, [2]> col ← vacua
+    varia tensor<numerus, [2, 3]> cache ← vacua
+    sit numerus pos ← 1
+
+    itera ex col apud [j] filum lane sit value {
+        cache[[j, pos]] ← value
+    }
+}

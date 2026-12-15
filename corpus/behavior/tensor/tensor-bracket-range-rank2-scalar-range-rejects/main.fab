@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_bracket_test.rs::tensor_bracket_range_rank2_scalar_range_rejects"
+locale = "la"
+diagnostics = ["E1285"]
+
++++ faber
+functio bad(tf32[2, 2] g) → tf32[1] {
+    redde g[0 ‥ 1]
+}

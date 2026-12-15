@@ -1,0 +1,55 @@
++++ toml
+origin = "optional complex tensor reads preserve component format"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn index(int n) → int {
+    return n
+}
+
+main {
+    let list<cf32> fs ← [cf32 { re ← 0.1, im ← -0.2 }]
+    let tensor<cf32, [1]> ft ← fs ↦ tensor<cf32, [1]>
+    let cf32 ff ← cf32 { re ← 7.0, im ← 8.0 }
+    console.out ⇇ "§\n"(ft.get([index(0)]) ⊥ ff)
+    console.out ⇇ "§\n"(ft.get([index(1)]) ⊥ ff)
+    let list<cf64> ds ← [cf64 { re ← 1.0, im ← -2.0 }]
+    let tensor<cf64, [1]> dt ← ds ↦ tensor<cf64, [1]>
+    let cf64 df ← cf64 { re ← 7.0, im ← 8.0 }
+    console.out ⇇ "§\n"(dt.get([index(0)]) ⊥ df)
+    console.out ⇇ "§\n"(dt.get([index(1)]) ⊥ df)
+    let list<complex<f16>> hs ← [complex<f16> { re ← 0.1, im ← -0.1 }]
+    let tensor<complex<f16>, [1]> ht ← hs ↦ tensor<complex<f16>, [1]>
+    let complex<f16> hf ← complex<f16> { re ← 7.0, im ← 8.0 }
+    console.out ⇇ "§\n"(ht.get([index(0)]) ⊥ hf)
+    console.out ⇇ "§\n"(ht.get([index(1)]) ⊥ hf)
+    let list<complex<bf16>> bs ← [complex<bf16> { re ← 256.0, im ← -2.0 }, complex<bf16> { re ← 1.0, im ← 3.0 }]
+    let tensor<complex<bf16>, [2]> bt ← bs ↦ tensor<complex<bf16>, [2]>
+    let complex<bf16> bf ← complex<bf16> { re ← 7.0, im ← 8.0 }
+    let complex<bf16> bsum ← (bt.get([index(0)]) ⊥ bf) + bs[1]
+    console.print("§"(bsum))
+    console.out ⇇ "§\n"(bt.get([index(2)]) ⊥ bf)
+    let list<complex<float[4, 3]>> ps ← [complex<float[4, 3]> { re ← 16.0, im ← -2.0 }, complex<float[4, 3]> { re ← 1.0, im ← 3.0 }]
+    let tensor<complex<float[4, 3]>, [2]> pt ← ps ↦ tensor<complex<float[4, 3]>, [2]>
+    let complex<float[4, 3]> pf ← complex<float[4, 3]> { re ← 7.0, im ← 8.0 }
+    let complex<float[4, 3]> psum ← (pt.get([index(0)]) ⊥ pf) + ps[1]
+    console.print("§"(psum))
+    console.out ⇇ "§\n"(pt.get([index(2)]) ⊥ pf)
+}
+
++++ text stdout
+0.1 - 0.2i
+7.0 + 8.0i
+1.0 - 2.0i
+7.0 + 8.0i
+0.099975586 - 0.099975586i
+7.0 + 8.0i
+256.0 + 1.0i
+7.0 + 8.0i
+16.0 + 1.0i
+7.0 + 8.0i

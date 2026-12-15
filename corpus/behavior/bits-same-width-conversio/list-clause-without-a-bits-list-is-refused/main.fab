@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bits_same_width_conversio_test.rs::list_clause_without_a_bits_list_is_refused"
+locale = "la"
+diagnostics = ["E1361"]
+
++++ faber
+functio f(lista<u8> a) → lista<u16> { redde a ↦ lista<u16> via le }

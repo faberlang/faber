@@ -1,0 +1,46 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Stage evidence for a transpose read by more than one consumer. A single-use
+# transpose folds into its consumer; a shared one must be materialized.
+
+@ public
+kernel transpose_product(tensor<f32, [2, 3]> x, tensor<f32, [2, 3]> w) → tensor<f32, [2, 2]> {
+    let _ wt ← w.transpose()
+    return x ⋅ wt
+}
+
+@ public
+kernel folded_transpose_consumer(tensor<f32, [2, 3]> x, tensor<f32, [2, 3]> w) → tuple<tensor<f32, [2, 2]>, tensor<f32, [2, 2]>> {
+    let _ product ← x ⋅ w.transpose()
+    let _ doubled ← product + product
+    return tuple<tensor<f32, [2, 2]>, tensor<f32, [2, 2]>> [product, doubled]
+}
+
+@ public
+kernel shared_transpose_pair(tensor<f32, [2, 3]> x, tensor<f32, [2, 3]> w) → tuple<tensor<f32, [2, 2]>, tensor<f32, [3, 2]>> {
+    let _ wt ← w.transpose()
+    let _ product ← x ⋅ wt
+    let _ doubled ← wt + wt
+    return tuple<tensor<f32, [2, 2]>, tensor<f32, [3, 2]>> [product, doubled]
+}
+
+main {
+    let list<f32> values ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let tensor<f32, [2, 3]> x ← values ↦ tensor<f32, [2, 3]>
+    let tensor<f32, [2, 3]> w ← values ↦ tensor<f32, [2, 3]>
+    let _ single ← transpose_product(x, w)
+    let [folded_product, folded_view] ← folded_transpose_consumer(x, w)
+    let [shared_product, shared_view] ← shared_transpose_pair(x, w)
+    console.out ⇇ "§\n"( "PASS: transpose stage evidence")
+    assert folded_product[[0, 0]] ≻ 0.0 panic "folded product"
+    assert folded_view[[0, 0]] ≻ 0.0 panic "folded view"
+    assert shared_product[[0, 0]] ≻ 0.0 panic "shared product"
+    assert shared_view[[0, 0]] ≻ 0.0 panic "shared view"
+}
+
++++ text stdout
+PASS: transpose stage evidence

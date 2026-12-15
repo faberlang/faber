@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# ═══════════════════════════════════════════════════════════════════════════
+# FABER RELEASE GATE — EXPENSIVE · SLOW · NOT FOR AGENTS BY DEFAULT
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# This script first exports the public tree, builds faber with its default
+# features, runs the exported workspace tests, then tests the in-tree workspace
+# (faber + exempla + all integration binaries). This takes many minutes even
+# when warm. The commands run are exactly the ones announced: every `===`
+# section header names the command it executes, nothing more.
+#
+# WHEN TO RUN
+#   • Operator is preparing a Faber release (tag / version bump protocol)
+#   • Operator explicitly asked for full-workspace or release-gate verification
+#   • Auditor / theme-boundary closeout when the human requested full proof
+#
+# WHEN NOT TO RUN
+#   • Ordinary implementation loops
+#   • "make sure nothing else broke" after fixing one test
+#   • Agent initiative ("I'll just run the full suite to be safe")
+#   • Any session that only needs confidence on a local change
+#
+# AGENTS: do not invoke this script or `cargo test --workspace` unless the
+# operator message explicitly requests release-gate, full-workspace, or
+# release verification. Prefer:
+#   ./scripta/test                  # validation step 1 default
+#   cargo test -p faber <name>      # single failing test
+#
+# Target verification lives on the corpus verifier, one target per run:
+#   ./scripta/test --full          # stages 1–4 (gate → unit)
+#   ./scripta/corpus-release       # every release target (also: test --release)
+#
+# Usage:
+#   ./scripta/release-gate
+#   ./scripta/release-gate --no-fail-fast
+#   ./scripta/release-gate -- locked-release-build   # also run the full shipping build/package recipe
+#
+# ═══════════════════════════════════════════════════════════════════════════
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+ROOT="$(pwd)"
+if [[ ! -f "$ROOT/Cargo.toml" || ! -d "$ROOT/crates" || ! -d "$ROOT/scripta" ]]; then
+  echo "error: $ROOT is not a radix checkout" >&2
+  exit 1
+fi
+
+NO_FAIL_FAST=1
+LOCKED_RELEASE_BUILD=0
+EXTRA_ARGS=()
+
+usage() {
+  cat <<'EOF'
+Faber RELEASE GATE — expensive full-workspace verification.
+
+  ./scripta/release-gate
+  ./scripta/release-gate --fail-fast
+  ./scripta/release-gate --locked-release-build
+
+This is NOT the agent default. For day-to-day work use ./scripta/test.
+
+Flags:
+  --no-fail-fast           keep going after a failing test target (default:
+                           cargo stops at the first failing target; the gate
+                           proves the full suite)
+  --fail-fast              stop at the first failing test target (cargo's
+                           native behavior)
+  --locked-release-build   run the complete shipping build-and-package recipe
+                           used by release and local builds: pinned Cargo,
+                           path remaps, leakage scan, dev-kit assembly and
+                           verification, archive, and smoke test.
+  -h, --help               this help
+
+Remaining args are forwarded to cargo test.
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --no-fail-fast)
+      NO_FAIL_FAST=1
+      shift
+      ;;
+    --fail-fast)
+      NO_FAIL_FAST=0
+      shift
+      ;;
+    --locked-release-build)
+      LOCKED_RELEASE_BUILD=1
+      shift
+      ;;
+    --)
+      shift
+      EXTRA_ARGS+=("$@")
+      break
+      ;;
+    *)
+      EXTRA_ARGS+=("$1")
+      shift
+      ;;
+  esac
+done
+
+echo "╔══════════════════════════════════════════════════════════════════════╗"
+echo "║  FABER RELEASE GATE — EXPENSIVE · full workspace cargo test          ║"
+echo "║  Do not run from agent loops unless the operator explicitly asked.   ║"
+echo "╚══════════════════════════════════════════════════════════════════════╝"
+
+echo "=== release-gate · public export build and workspace tests ==="
+./scripta/export-public/check-build --test-workspace
+
+if [[ "$LOCKED_RELEASE_BUILD" == "1" ]]; then
+  # This is the complete shipping recipe also called by the release workflow
+  # and local release gate. It owns the build, leakage check, assembly, dev-kit
+  # verification, archive, checksum identity, and archive smoke test.
+  TRIPLE="$(rustc -vV | sed -n 's/^host: //p')"
+  if [[ -z "$TRIPLE" ]]; then
+    echo "release-gate: cannot resolve the host target triple (rustc -vV)" >&2
+    exit 2
+  fi
+  echo "=== release-gate · shipping build and package ($TRIPLE) ==="
+  "$ROOT/scripta/locked-release-build" "$TRIPLE"
+fi
+
+echo "=== release-gate · hygiene ==="
+cargo test -p radix-hygiene --test workspace_budgets
+
+echo "=== release-gate · cargo test --workspace ==="
+# cargo stops at the first failing test target by default; the gate's job is
+# the full suite, so --no-fail-fast is the default and --fail-fast opts out.
+CARGO_TEST_ARGS=()
+if ((NO_FAIL_FAST)); then
+  CARGO_TEST_ARGS+=(--no-fail-fast)
+fi
+if ((${#EXTRA_ARGS[@]} > 0)); then
+cargo test --workspace "${CARGO_TEST_ARGS[@]}" -- "${EXTRA_ARGS[@]}"
+else
+  cargo test --workspace "${CARGO_TEST_ARGS[@]}"
+fi
+
+echo "=== release-gate · ok ==="
+echo "    Target verification is a separate surface:"
+echo "      ./scripta/test --full          # stages 1–4 (gate → unit)"
+echo "      ./scripta/corpus-release       # faber corpus, one run per release target"

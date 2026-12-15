@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+diagnostics = ["E1572"]
+
++++ faber
+@ public
+kernel conditional_alias(tensor<f32, [8]> a, tensor<f32, [8]> b, mut tensor<f32, [8]> out) → void {
+    for from a at [i] thread lane {
+        mut tensor<f32, [2, 4]> chosen ← a.reshape([2, 4])
+        let tensor<f32, [2, 4]> other ← b.reshape([2, 4])
+
+        if i ≡ 0 {
+            chosen ← other
+        }
+
+        out[[i]] ← chosen[[0, i % 4]]
+    }
+}
+
+main {
+    let tensor<f32, [8]> a ← [10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0] ↦ tensor<f32, [8]>
+    let tensor<f32, [8]> b ← [20.0, 21.0, 22.0, 23.0, 24.0, 25.0, 26.0, 27.0] ↦ tensor<f32, [8]>
+    mut tensor<f32, [8]> out ← tf32[8] {}
+    conditional_alias(a, b, mut out)
+}

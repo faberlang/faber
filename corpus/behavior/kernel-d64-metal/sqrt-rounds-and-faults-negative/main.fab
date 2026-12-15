@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "E_DEVICE_KERNEL_FAULT"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel roots(tensor<d64, [2]> a, mut tensor<d64, [2]> out) → void {
+    for from a at [i] thread lane let x {
+        out[i] ← x.sqrt()
+    }
+}
+
+main {
+    mut tensor<d64, [2]> a ← tensor<d64, [2]> {}
+    a[0] ← 2.0
+    a[1] ← 4.0
+    mut tensor<d64, [2]> out ← tensor<d64, [2]> {}
+    roots(a, mut out)
+    console.out ⇇ "§\n"(out[0])
+    console.out ⇇ "§\n"(out[1])
+    a[0] ← -1.0
+    roots(a, mut out)
+}
+
++++ text stdout
+1.41421356
+2

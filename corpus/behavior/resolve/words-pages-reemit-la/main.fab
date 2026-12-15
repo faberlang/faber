@@ -1,0 +1,8 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio inspect(verba[4] value, de paginae[2] buffer, verba[64] wide, de paginae[64] big) {}

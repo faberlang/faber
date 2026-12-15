@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ faber
+class Own {
+    mut string message
+
+    fn message() → string {
+        return self.message
+    }
+}
+
+fn probe() → string {
+    let Own c ← Own { message = "hi" }
+    return c.message()
+}

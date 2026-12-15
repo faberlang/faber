@@ -1,0 +1,38 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/format_test.rs::a_decimal_scientific_layout_emits_the_scientific_kind"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The `e` layout renders a d64 from its exact value in scientific form: no
+# float detour, ties round half to even, a carry past the leading digit moves
+# the exponent, and zero is 0e0.
+main {
+    let d64 a ← 1234.5
+    let d64 tiny ← 0.00000001
+    let d64 neg ← -12.5
+    let d64 near ← 99.95
+    let d64 zero ← 0.0
+    console.out ⇇ "§\n"(a ¶ "e")
+    console.out ⇇ "§\n"(tiny ¶ "e")
+    console.out ⇇ "§\n"(a ¶ ".3e")
+    console.out ⇇ "§\n"(neg ¶ "e")
+    console.out ⇇ "§\n"(near ¶ ".1e")
+    console.out ⇇ "§\n"(zero ¶ "e")
+    console.out ⇇ "§\n"(zero ¶ ".2e")
+    console.out ⇇ "§\n"(a ¶ "")
+}
+
++++ text stdout
+1.2345e3
+1e-8
+1.234e3
+-1.25e1
+1.0e2
+0e0
+0.00e0
+1234.5

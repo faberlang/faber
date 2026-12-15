@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Forwarding `<via Mask>` through a generic helper dispatches both softmax masks:
+# full normalizes both entries of row 0 to [0.5, 0.5], while causal masks column 1
+# of row 0 so row 0 becomes [1.0, 0.0] and row 1 stays [0.5, 0.5].
+fn apply_softmax<via Mask ∈ [full, causal]>(tensor<f32, [2, 2]> x) → tensor<f32, [2, 2]> {
+    return x.softmax<via Mask>()
+}
+
+main {
+    let list<f32> flat ← [0.0, 0.0, 0.0, 0.0]
+    let tensor<f32, [2, 2]> x ← flat ↦ tensor<f32, [2, 2]>
+    console.out ⇇ "§\n"(apply_softmax<via full>(x))
+    console.out ⇇ "§\n"(apply_softmax<via causal>(x))
+}
+
++++ text stdout
+[0.5, 0.5, 0.5, 0.5]
+[1.0, 0.0, 0.5, 0.5]

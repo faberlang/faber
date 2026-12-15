@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/own_param_writable_test.rs::mut_tensor_parameter_may_be_rebound_whole_on_the_host"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn t(tf32[3, 3] a, mut tf32[3, 3] b) → void {
+    b ← a + a
+}
+
+main {
+}

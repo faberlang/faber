@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/praefixum_local_test.rs::a_body_that_ignores_the_type_parameter_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio g<T>(T x) → numerus {
+    fixum numerus n = praefixum {
+        redde 1
+    }
+    redde n
+}
+
+incipit {
+    console.out ⇇ "§\n"( g(1))
+}

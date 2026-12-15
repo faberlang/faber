@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-hir-c/src/bits_test.rs::bits_float_list_views_copy_each_element_at_its_width"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<b32> single_bits ← [1065353216, 1073741824]
+    let list<f32> singles ← single_bits ↦ list<f32>
+    let list<b32> single_back ← singles ↦ list<b32>
+    let list<b64> double_bits ← [4607182418800017408, 4611686018427387904]
+    let list<float> doubles ← double_bits ↦ list<float>
+    let list<b64> double_back ← doubles ↦ list<b64>
+    console.out ⇇ "§\n"(singles)
+    console.out ⇇ "§\n"(doubles)
+    console.out ⇇ "§\n"(single_back[1] ≡ single_bits[1])
+    console.out ⇇ "§\n"(double_back[1] ≡ double_bits[1])
+    console.out ⇇ "§\n"(single_back.length() + double_back.length())
+}
+
++++ text stdout
+[1.0, 2.0]
+[1.0, 2.0]
+true
+true
+4

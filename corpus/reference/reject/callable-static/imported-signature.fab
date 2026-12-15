@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+term = "generis"
+kind = "reject"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "An authored static function cannot call an imported callable without a static signature."
+syntax = "fn invoke(util.Worker w) static → int { return w.run(util.helper(1)) }"
+related = ["generis"]
+no_expected = "rejects"
+diagnostics = ["E1810"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "./util" let util
+
+fn invoke(util.Worker w) static → int {
+    return w.run(1)
+}
+
+main {}

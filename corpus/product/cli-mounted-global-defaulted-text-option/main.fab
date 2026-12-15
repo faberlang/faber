@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/faber/src/package_test.rs::package_mir_cli_mounted_global_defaulted_text_option_executes_without_rust_emit"
+locale = "en"
+
+[case]
+category = "cli"
+args = ["--name=Ian", "jobs", "run"]
+
++++ faber
+import from "./jobs"
+
+@ cli { name = "tool" }
+@ option { binding = name, long = "name", type = string, global = true, coalesce = "worker" }
+@ commands "jobs" ex jobs
+main args args {
+}
+
++++ text stdout
+Ian

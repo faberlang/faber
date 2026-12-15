@@ -1,0 +1,116 @@
++++ toml
+embed = true
+term = "char"
+kind = "conversio"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "inline_default", "expression", "literal", "nota_stmt"]
+category = "conversion"
+canonical = false
+summary = "A char (littera) is a one-letter string: numbers convert to their digits, and code points use the code hint."
+syntax = "<n> ↦ string | ascii | char, <char> ↦ int | string, <string> ↦ char, <char> ↦ u32 via code, <n> ↦ char via code"
+related = ["↦", "char", "string", "ascii", "list<b8>", "code"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# char — conversions of a one-letter string (littera, design note).
+# =============================================================================
+#
+# What this teaches:
+#   • A char means a one-letter string, so a number converted to any text type
+#     is its digits: `7 ↦ string` is "7", `7 ↦ ascii` is "7", `7 ↦ char` is '7'.
+#   • `n ↦ char` fails unless n is a single digit 0–9; `42 ↦ char` fails
+#     because "42" is two letters.
+#   • `c ↦ int` parses the digit and fails otherwise; `c ↦ string` is the
+#     one-letter string and never fails.
+#   • `s ↦ char` is the only letter of s and fails unless s has exactly one.
+#   • `list<b8> ↦ string` decodes UTF-8 and can fail; `list<b8> ↦ ascii` checks every
+#     byte is below 128; one byte converts through a window `b[i‥i+1] ↦ ascii`.
+#   • code points use the `code` hint: `'A' ↦ u32 via code` is 65 and
+#     `65 ↦ char via code` is 'A' (fails above U+10FFFF and on surrogates).
+#   • Every failable row takes a `⊥` default (or propagates through `⇥`).
+#     A one-letter literal is ascii[1], so a bare ascii default needs two.
+#
+# Common mistakes:
+#   • Expecting `65 ↦ char` to be 'A' — without `code` it is the digits rule
+#     and fails (two letters). A byte is a number, so `b ↦ char` is digits too.
+#
+# See also: ↦, char, string, ascii, list<b8>
+# =============================================================================
+
+main {
+    # A number converted to text is its digits.
+    let string s ← 7 ↦ string
+    console.out ⇇ "§\n"(s)
+    let ascii a ← 42 ↦ ascii
+    console.out ⇇ "§\n"(a)
+    let char seven ← 7 ↦ char ⊥ '?'
+    console.out ⇇ "§\n"(seven)
+    let char two ← 42 ↦ char ⊥ '?'
+    console.out ⇇ "§\n"(two)
+
+    # A char parses as its digit.
+    let char d ← '7'
+    let int n ← d ↦ int ⊥ (-1)
+    console.out ⇇ "§\n"(n)
+    let char x ← 'x'
+    let int bad ← x ↦ int ⊥ (-1)
+    console.out ⇇ "§\n"(bad)
+
+    # A char is a one-letter string.
+    let string letter ← x ↦ string
+    console.out ⇇ "§\n"(letter)
+
+    # A string converts to a char only with exactly one letter.
+    let string u ← "ü"
+    let char uc ← u ↦ char ⊥ '?'
+    console.out ⇇ "§\n"(uc)
+    let string pair ← "xy"
+    let char pc ← pair ↦ char ⊥ '?'
+    console.out ⇇ "§\n"(pc)
+
+    # Bytes decode to text; one byte converts through a window.
+    let list<b8> raw ← |68 69 ff|
+    let string hi ← raw[0 ‥ 2] ↦ string ⊥ "?"
+    console.out ⇇ "§\n"(hi)
+    let string broken ← raw ↦ string ⊥ "?"
+    console.out ⇇ "§\n"(broken)
+    let ascii first ← raw[0 ‥ 1] ↦ ascii ⊥ '--'
+    console.out ⇇ "§\n"(first)
+    let ascii high ← raw[2 ‥ 3] ↦ ascii ⊥ '--'
+    console.out ⇇ "§\n"(high)
+
+    # Code points use the code hint.
+    let char big ← 'A'
+    let u32 code ← big ↦ u32 via code
+    console.out ⇇ "§\n"(code)
+    let char back ← 65 ↦ char via code ⊥ '?'
+    console.out ⇇ "§\n"(back)
+    let char surrogate ← 55296 ↦ char via code ⊥ '?'
+    console.out ⇇ "§\n"(surrogate)
+    let char beyond ← 1114112 ↦ char via code ⊥ '?'
+    console.out ⇇ "§\n"(beyond)
+}
+
++++ text stdout
+7
+42
+7
+?
+7
+-1
+x
+ü
+?
+hi
+?
+h
+--
+65
+A
+?
+?

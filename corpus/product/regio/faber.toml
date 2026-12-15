@@ -1,0 +1,8 @@
+[package]
+name = "regio"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "."
+entry = "regio.fab"

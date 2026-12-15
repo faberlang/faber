@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+diagnostics = ["E1926"]
+
++++ faber
+class Animal {
+    @ unstable { target = bogus, ratio = "later" }
+    fn later() → int
+}

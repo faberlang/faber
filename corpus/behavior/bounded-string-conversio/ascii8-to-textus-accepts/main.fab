@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bounded_string_conversio_test.rs::ascii8_to_textus_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio s(ascii[8] b) → textus {
+    redde b ↦ textus
+}

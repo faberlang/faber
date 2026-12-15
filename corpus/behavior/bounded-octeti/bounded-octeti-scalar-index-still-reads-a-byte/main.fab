@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/bounded_octeti_run_test.rs::bounded_octeti_scalar_index_still_reads_a_byte"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<b8> raw ← |07 08|
+    let list<b8, [2]> o ← raw ↦ list<b8, [2]>
+    let u8 first ← o[1]
+    console.out ⇇ "§\n"(first)
+}
+
++++ text stdout
+8

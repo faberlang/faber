@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/radix-module/src/mir/tensor_lift_test.rs::nan_compares_false_everywhere_and_unequal_to_itself"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<f32, [2]> z ← [0.0, 1.0] ↦ tensor<f32, [2]>
+    sit tensor<f32, [2]> n ← z ÷ z
+    sit tensor<bivalens, [2]> lt ← n ≺ n
+    sit tensor<bivalens, [2]> eq ← n.eq(n)
+    sit tensor<bivalens, [2]> ne ← n.neq(n)
+    sit bivalens same ← n ≡ n
+    sit bivalens apart ← n ≢ n
+    console.out ⇇ "§\n"(n.flatten())
+    console.out ⇇ "§\n"(lt.flatten())
+    console.out ⇇ "§\n"(eq.flatten())
+    console.out ⇇ "§\n"(ne.flatten())
+    console.out ⇇ "§\n"(same)
+    console.out ⇇ "§\n"(apart)
+}
+
++++ text stdout
+[NaN, 1.0]
+[falsum, falsum]
+[falsum, verum]
+[verum, falsum]
+falsum
+verum

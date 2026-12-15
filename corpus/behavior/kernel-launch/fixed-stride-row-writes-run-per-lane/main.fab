@@ -1,0 +1,51 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Each lane owns one fixed-stride stripe of a flat scratch tensor: the
+# writes prove the same flattened row (`lane * pitch` plus a residual the
+# counted inner loop keeps inside `[0, pitch)`), so lane i fills slots
+# 4i..4i+3 with v, 2v, 3v, 4v and reads only inside its own stripe.
+# Audit: semantic k8_thread_independence_test admits the same pitch and refuses
+# differing pitches and neighbor reads; k_for_range_test admits owned rows and
+# refuses shifted rows. MIR retains indexed accesses; KIR lowers lane stores.
+@ public
+kernel stripes(tensor<f32, [3]> rows, mut tensor<f32, [12]> out) → void {
+    for from rows at [i] thread lane let v {
+        out[[i * 4]] ← v
+
+        for exclusive 3 let j {
+            out[[i * 4 + j + 1]] ← out[[i * 4 + j]] + v
+        }
+    }
+}
+
+main {
+    let tensor<f32, [3]> rows ← [1.0, 2.0, 3.0] ↦ tensor<f32, [3]>
+    mut tensor<f32, [12]> out ← tf32[12] {}
+
+    stripes(rows, mut out)
+
+    for exclusive 12 let k {
+        console.out ⇇ "§\n"(out[[k]])
+    }
+}
+
++++ text stdout
+1.0
+2.0
+3.0
+4.0
+2.0
+4.0
+6.0
+8.0
+3.0
+6.0
+9.0
+12.0

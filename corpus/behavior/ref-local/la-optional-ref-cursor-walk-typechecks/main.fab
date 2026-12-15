@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/ref_local_test.rs::la_optional_ref_cursor_walk_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Nodus {
+    varia numerus valor
+    varia Nodus proximus sponte
+}
+
+functio ultimus(Nodus caput) → numerus {
+    de Nodus ∪ nihil cursus ← caput
+
+    itera ∞ donec cursus ⊨ nihil {
+        cursus ← cursus.proximus
+    }
+
+    redde caput.valor
+}
+
+incipit {
+    sit Nodus a ← Nodus { valor = 1 }
+    console.out ⇇ "§\n"(ultimus(a))
+}

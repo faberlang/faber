@@ -1,0 +1,30 @@
++++ toml
+embed = true
+term = "u64 mutable call writeback"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "incipit_stmt", "fixum_decl", "call_expr", "call_suffix", "argument_list", "argument", "call_marker", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = false
+summary = "Passing a maximum u64 through an unchanged mut parameter preserves its unsigned bit pattern."
+syntax = "no_op(mut maximum)"
+related = ["u64", "mut", "call"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn no_op(mut u64 value) → void {
+    value ← value
+}
+
+main {
+    mut u64 maximum ← 18446744073709551615
+    no_op(mut maximum)
+    console.out ⇇ "§\n"(maximum)
+}
+
++++ text stdout
+18446744073709551615

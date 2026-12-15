@@ -1,0 +1,34 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel row_maxs<size R, size C>(tensor<f32, [R, C]> xs) → tensor<f32, [R]> {
+    return xs.max(axis 1)
+}
+
+@ public
+kernel col_mins<size R, size C>(tensor<f32, [R, C]> xs) → tensor<f32, [C]> {
+    return xs.min(axis 0)
+}
+
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let tensor<f32, [2, 3]> a ← flat ↦ tensor<f32, [2, 3]>
+    let tensor<f32, [3, 2]> b ← flat ↦ tensor<f32, [3, 2]>
+    console.out ⇇ "§\n"(row_maxs(a))
+    console.out ⇇ "§\n"(col_mins(a))
+    console.out ⇇ "§\n"(row_maxs(b))
+    console.out ⇇ "§\n"(col_mins(b))
+}
+
++++ text stdout
+[3.0, 6.0]
+[1.0, 2.0, 3.0]
+[2.0, 4.0, 6.0]
+[1.0, 2.0]

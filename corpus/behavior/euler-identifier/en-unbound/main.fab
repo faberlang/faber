@@ -1,0 +1,6 @@
++++ toml
+locale = "en"
+diagnostics = ["E0510"]
+
++++ faber
+main { let _ x ← ℯ }

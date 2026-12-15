@@ -1,0 +1,33 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio cast_value<via V>(f64 x) → i32 {
+    redde x ↦ i32 via V ⊥ 0
+}
+
+functio cast_assign<via V>(f64 x) → i32 {
+    varia i32 out ← 0
+    out ↤ x via V ⊥ 0
+    redde out
+}
+
+functio forward<via V>(f64 x) → i32 {
+    redde cast_value<via V>(x)
+}
+
+incipit {
+    console.out ⇇ "§\n"(cast_value<via trunc>(3.75))
+    console.out ⇇ "§\n"(cast_assign<via floor>(3.75))
+    console.out ⇇ "§\n"(forward<via trunc>(-3.75))
+}
+
++++ text stdout
+3
+3
+-3

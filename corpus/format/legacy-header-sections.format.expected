@@ -1,0 +1,13 @@
++++ toml
+category = "console"
+term = "sections"
+kind = "case"
+locale = "en"
+
++++ faber
+main {
+    print "hi faber"
+}
+
++++ text stdout
+hi faber

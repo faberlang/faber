@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::verte_ascription_keeps_modular_widening"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio probe(modulus<u8> m) → modulus<u32> {
+    redde m ∷ modulus<u32>
+}

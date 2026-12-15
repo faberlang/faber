@@ -1,0 +1,36 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "range step must be positive"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn bound(mut int calls) → int {
+    calls ← calls + 1
+    console.out ⇇ "§\n"(calls)
+    return -3
+}
+
+fn stride(mut int calls) → int {
+    calls ← calls + 1
+    console.out ⇇ "§\n"(calls)
+    return 0
+}
+
+main {
+    mut int calls ← 0
+
+    for inclusive bound(mut calls) step stride(mut calls) let i {
+        console.out ⇇ "§\n"("unreached")
+    }
+}
+
++++ text stdout
+1
+2

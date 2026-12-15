@@ -1,0 +1,12 @@
++++ toml
+origin = "issue 3904 / 4019"
+locale = "en"
+diagnostics = ["E1185"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let f64 x ← 1.5
+    console.out ⇇ "§\n"(x.ldexp(2.0))
+}

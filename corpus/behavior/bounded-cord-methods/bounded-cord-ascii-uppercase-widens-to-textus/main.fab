@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-module/src/mir/bounded_cord_methods_test.rs::bounded_cord_ascii_uppercase_widens_to_textus"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit ascii[8] a ← 'abc'
+    console.out ⇇ "§\n"(a.maiuscula())
+}
+
++++ text stdout
+ABC

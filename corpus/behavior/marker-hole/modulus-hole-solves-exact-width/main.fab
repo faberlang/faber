@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/marker_hole_test.rs::modulus_hole_solves_exact_width"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit modulus<u32> m ← 1 ∷ modulus<u32>
+    sit modulus<u32> n ← m
+    console.out ⇇ "§\n"(n)
+}

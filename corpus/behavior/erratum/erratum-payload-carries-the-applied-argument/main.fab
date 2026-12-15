@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/builtins/erratum_test.rs::erratum_payload_carries_the_applied_argument"
+locale = "la"
+diagnostics = ["E1040"]
+
++++ faber
+functio lege(erratum<textus> e) → numerus {
+    redde e.payload
+}

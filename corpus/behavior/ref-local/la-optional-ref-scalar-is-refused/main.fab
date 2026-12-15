@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/ref_local_test.rs::la_optional_ref_scalar_is_refused"
+locale = "la"
+diagnostics = ["E0739"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(numerus ∪ nihil forte) → numerus {
+    de numerus ∪ nihil cursus ← forte
+    redde 5
+}
+
+incipit {
+    console.out ⇇ "§\n"(f(nulla))
+}

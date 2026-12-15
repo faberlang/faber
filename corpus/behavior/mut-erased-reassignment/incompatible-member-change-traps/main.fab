@@ -1,0 +1,42 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "mutable union parameter changed its concrete member"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A `mut` union slot passed from a concrete caller place is restored to that
+# place after the call. A callee that changes the concrete member cannot be
+# stored back, so the restore traps instead of silently discarding the write
+# (the same rule the Rust reference's write-back guard enforces).
+type Figura = Circ ∪ Sq
+
+class Circ {
+    mut int r = 1
+}
+
+class Sq {
+    mut int s = 10
+}
+
+fn replacement() → Figura {
+    return Sq { s = 5 }
+}
+
+fn swap(mut Figura u) → void {
+    u ← replacement()
+}
+
+main {
+    mut Circ c ← Circ { r = 1 }
+    swap(mut c)
+    console.out ⇇ "§\n"(c.r)
+}
+
++++ text stderr

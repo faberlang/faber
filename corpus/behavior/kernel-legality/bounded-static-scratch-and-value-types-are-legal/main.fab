@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/kernel_legality_test.rs::bounded_static_scratch_and_value_types_are_legal"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Pair {
+    varia f32 a
+    varia f32 b
+}
+
+@ nucleum
+@ publica
+functio scratch(f32 x) → f32 {
+    sit Pair p ← Pair { a = x, b = x }
+    sit f32 y ← p.a + p.b
+    redde y
+}

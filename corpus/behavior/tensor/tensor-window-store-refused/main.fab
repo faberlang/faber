@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+diagnostics = ["E1285"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn put(mut tf32[4, 2] t, tf32[2] row, int i) → void {
+    t[i] ← row
+}
+
+main {}

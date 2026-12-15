@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+# verify-main-consistent — merge-agent gate: prove main's committed tree is
+# internally consistent BEFORE merging a packet branch into it.
+#
+# Authority: this file (radix/scripta/verify-main-consistent, versioned).
+# <container>/scripta/verify-main-consistent is a launcher only. Do not keep
+# a forked implementation at the container.
+#
+# Why this exists (incident 2026-08-11): working-tree checks are fooled by
+# untracked files — an untracked directory made main's own stage-1 check pass
+# by accident while a clean packet checkout failed it. Lesson: the merge gate
+# must validate the COMMITTED tree.
+#
+# What it checks, per repo, against HEAD only (no working-tree reads):
+#   1. radix recomposition surfaces: the committed tree must
+#      contain crates/faber/Cargo.toml, crates/radix/Cargo.toml,
+#      and corpus/product/ (checked via the
+#      git archive HEAD listing). A surface present only in the working tree
+#      is the 2026-08-11 incident class and is warned on.
+#   2. (reserved) lint/fmt/tests live in the test lanes; the merge gate
+#      confirms consistency, not full green — the ladder owns green.
+#
+# Exit 0 = committed tree is consistent. Non-zero = findings, do not merge.
+#
+# Invocation: verify-main-consistent <repo-path>
+# cwd is never the default. GNU find percent-format is forbidden
+# (BSD-silent no-op on this Mac outside homebrew PATH).
+
+set -euo pipefail
+
+SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+
+die_usage() {
+    echo "usage: verify-main-consistent <repo-path>" >&2
+    echo "error: explicit repo argument required (cwd is never the default)" >&2
+    exit 2
+}
+
+run_self_test() {
+    local fail=0
+    local tmp repo cwd_out
+
+    fmt_flag="$(printf '%s%s' '-' 'printf')"
+    if grep -F -- "$fmt_flag" "$SELF" | grep -q .; then
+        echo "FAIL: script still uses GNU find percent-format (BSD-incompatible)" >&2
+        fail=1
+    fi
+
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/vmc-selftest.XXXXXX")"
+    trap 'rm -rf "$tmp"' RETURN
+
+    # Fail-as-designed: no repo arg.
+    if "$SELF" >/dev/null 2>"$tmp/no-arg.err"; then
+        echo "FAIL: missing repo arg must be rejected" >&2
+        fail=1
+    else
+        if ! grep -q "explicit repo argument required" "$tmp/no-arg.err"; then
+            echo "FAIL: missing-arg error did not name the contract" >&2
+            fail=1
+        fi
+    fi
+
+    # Fail-as-designed: empty repo arg.
+    if "$SELF" "" >/dev/null 2>"$tmp/empty-arg.err"; then
+        echo "FAIL: empty repo arg must be rejected" >&2
+        fail=1
+    fi
+
+    # The fixture directory is deliberately NOT named "radix": every check
+    # must run (and pass or fail) regardless of the checkout's directory name.
+    repo="$tmp/single"
+    mkdir -p "$repo"
+    git -C "$repo" init -b main >/dev/null 2>&1
+    git -C "$repo" config user.email "t@t"
+    git -C "$repo" config user.name "t"
+    printf '%s\n' '# example' >"$repo/README.md"
+    git -C "$repo" add README.md
+    git -C "$repo" commit -m "i" >/dev/null
+
+    # Fail-as-designed: no recomposition surfaces committed, non-radix name.
+    if (cd /tmp && "$SELF" "$repo") >"$tmp/missing.out" 2>"$tmp/missing.err"; then
+        echo "FAIL: repo missing recomposition surfaces must fail in a non-radix directory" >&2
+        fail=1
+    elif ! grep -q "recomposition surface crates/faber/Cargo.toml is NOT committed" "$tmp/missing.err"; then
+        echo "FAIL: missing-surface finding not reported: $(cat "$tmp/missing.err")" >&2
+        fail=1
+    fi
+
+    mkdir -p "$repo/crates/faber" "$repo/crates/radix" "$repo/corpus/product"
+    printf '%s\n' '[package]' >"$repo/crates/faber/Cargo.toml"
+    printf '%s\n' '[package]' >"$repo/crates/radix/Cargo.toml"
+    printf '%s\n' 'x' >"$repo/corpus/product/.keep"
+    git -C "$repo" add crates corpus/product
+    git -C "$repo" commit -m "surfaces" >/dev/null
+
+    cwd_out="$(
+        cd /tmp
+        "$SELF" "$repo"
+    )" || {
+        echo "FAIL: clean repo from clean cwd must pass" >&2
+        fail=1
+    }
+    if ! grep -q "consistent" <<<"$cwd_out"; then
+        echo "FAIL: clean-repo output missing consistent: $cwd_out" >&2
+        fail=1
+    fi
+    if ! grep -q "recomposition surfaces committed at HEAD" <<<"$cwd_out"; then
+        echo "FAIL: surface check did not run in a non-radix directory: $cwd_out" >&2
+        fail=1
+    fi
+
+    if [[ "$fail" -ne 0 ]]; then
+        echo "verify-main-consistent self-test: $fail failure(s)" >&2
+        exit 1
+    fi
+    echo "verify-main-consistent self-test clean"
+    exit 0
+}
+
+if [[ "${1:-}" == "--self-test" ]]; then
+    run_self_test
+fi
+
+if [[ $# -lt 1 || -z "${1:-}" ]]; then
+    die_usage
+fi
+REPO="$1"
+cd "$REPO"
+
+REPO_NAME="$(basename "$(pwd)")" # banner label only; never gates a check
+FAILURES=0
+
+note_fail() {
+    echo "  FAIL: $*" >&2
+    FAILURES=$((FAILURES + 1))
+}
+
+echo "== verify-main-consistent: $REPO_NAME =="
+
+# --- 1. radix recomposition surfaces ----------------------
+# The faber product moved in-tree (crates/faber, crates/radix)
+# with its corpus at corpus/product/. The committed
+# tree must carry all three surfaces at HEAD; a surface present only in the
+# working tree is the 2026-08-11 incident class (a clean packet checkout
+# would fail the layout-dependent gate).
+# The check runs in every checkout: it never depends on the directory name.
+NEW_SURFACES=(crates/faber/Cargo.toml crates/radix/Cargo.toml corpus/product/)
+ARCHIVED_LIST=$(git archive HEAD 2>/dev/null | tar -t 2>/dev/null || true)
+SURFACES_MISSING=0
+for surface in "${NEW_SURFACES[@]}"; do
+    if ! grep -qx "$surface" <<<"$ARCHIVED_LIST"; then
+        note_fail "recomposition surface $surface is NOT committed at HEAD"
+        SURFACES_MISSING=1
+    fi
+done
+if [[ "$SURFACES_MISSING" -eq 0 ]]; then
+    echo "  ok: recomposition surfaces committed at HEAD (crates/faber, crates/radix, corpus/product/)"
+fi
+# Working-tree untracked warning for the same surfaces (incident class).
+for surface in "${NEW_SURFACES[@]}"; do
+    wt="${surface%/}"
+    if [[ -e "$wt" ]] && ! grep -qx "$surface" <<<"$ARCHIVED_LIST"; then
+        echo "  warn: recomposition surface $surface is present in the working tree but NOT committed (a clean packet checkout will fail the new-layout check):" >&2
+        echo "    $wt" >&2
+    fi
+done
+
+if [[ "$FAILURES" -gt 0 ]]; then
+    echo "== $REPO_NAME: NOT CONSISTENT ($FAILURES finding(s)) — do not merge" >&2
+    exit 1
+fi
+echo "== $REPO_NAME: consistent"

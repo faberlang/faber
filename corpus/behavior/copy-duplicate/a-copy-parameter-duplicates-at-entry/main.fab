@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-module/src/mir/copy_duplicate_test.rs::copy_param_duplicates_at_entry"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A `copy` parameter is a deep duplicate at entry: the callee's append never
+# reaches the caller's list.
+fn take(copy list<int> xs) → int {
+    mut list<int> fresh ← xs
+    fresh.append(5)
+    return fresh.length()
+}
+
+main {
+    let list<int> a ← [1, 2]
+    console.out ⇇ "§\n"(take(copy a))
+    console.out ⇇ "§\n"(a.length())
+}
+
++++ text stdout
+3
+2

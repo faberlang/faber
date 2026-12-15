@@ -1,0 +1,43 @@
++++ toml
+locale = "en"
+summary = "The AD-lane primal gather stops the program on an out-of-range run-time id with the host's named gather error, after the in-range call printed."
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor gather id 9 is out of range for table rows 4"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The from-source Gather receipt for the out-of-range rule the language ruling
+# pins: `table.gather(ids)` with a run-time `tensor<u32, [3]>` ids operand on
+# the AIR/AD lane stops the program with the host's named error when an id is
+# at or past the table's row count, never clamped and never wrapped. The table
+# has 4 rows; the first call gathers ids 2, 0, 2 in range and prints their sum,
+# and the second call's id 9 stops the program before it can print.
+#
+# The VJP companion (ScatterAdd) has no source spelling and reports the same
+# shared wording; its bounds check is pinned by
+# `tensor_scatter_add_accumulates_repeated_ids_and_fails_closed_on_bad_id`
+# in `crates/radix-mir-interpreter/src/lib_test.rs`.
+@ radix { lane = "air" }
+@ radix backward "lege_backward"
+fn lege(tensor<f32, [4, 2]> table, tensor<u32, [3]> ids) → f32 {
+    return table.gather(ids).sum()
+}
+
+main {
+    let tensor<f32, [4, 2]> table ← [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0], [7.0, 8.0]] ↦ tensor<f32, [4, 2]>
+
+    # In range: rows 2, 0, 2 sum to 25.0 and print before the faulting call.
+    console.out ⇇ "§\n"( lege(table, [2, 0, 2] ↦ tensor<u32, [3]>))
+
+    # id 9 is at or past the table's 4 rows: the primal gather stops the program.
+    console.out ⇇ "§\n"( lege(table, [2, 9, 0] ↦ tensor<u32, [3]>))
+}
+
++++ text stdout
+25.0

@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/textus_cursor_test.rs::itera_de_textus_cursor_requires_ex"
+locale = "la"
+diagnostics = ["E0865"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit textus s ← "ab"
+
+    itera de s.cursor() sit c {
+        console.out ⇇ "§\n"(c)
+    }
+}

@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "topk count must be non-negative"
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int> xs ← [3, 1, 2]
+    let [values, indices] ← xs.topk(-1)
+    console.out ⇇ "§\n"(values)
+    console.out ⇇ "§\n"(indices)
+}

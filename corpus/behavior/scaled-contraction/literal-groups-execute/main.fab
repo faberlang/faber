@@ -1,0 +1,24 @@
++++ toml
+origin = "scaled contraction literal group boundary"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit ti8[2, 4] w ← [1, 2, 3, 4, -1, 2, -3, 4] ↦ tensor<i8, [2, 4]>
+    sit tf32[2, 2] s ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [2, 2]>
+    sit tf32[2, 2] b ← [1.0, -1.0, 2.0, -2.0] ↦ tensor<f32, [2, 2]>
+    sit tf32[4] x ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    sit tf32[2] plain ← w.scaled(s) ⋅ x
+    sit tf32[2] biased ← w.scaled(s, b) ⋅ x
+    console.out ⇇ "§\n"(plain.flatten())
+    console.out ⇇ "§\n"(biased.flatten())
+}
+
++++ text stdout
+[55.0, 37.0]
+[51.0, 29.0]

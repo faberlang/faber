@@ -1,0 +1,21 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+importa ex "norma:emitter"
+
+incipit {
+    varia emitter.CodeWriter scriptor ← emitter.CodeWriter {}
+    scriptor.indent()
+    scriptor.write("a\nb")
+    console.out ⇇ "§\n"( scriptor.finish())
+}
+
++++ text stdout
+    a
+    b

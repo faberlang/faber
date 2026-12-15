@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ordering_test.rs::unknown_contract_role_is_rejected"
+locale = "la"
+diagnostics = ["E1490"]
+
++++ faber
+@ radix contract "equality"
+implendum Aequabile<T> {
+    functio equals(T other) → bivalens
+}

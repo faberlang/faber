@@ -1,0 +1,47 @@
+category	path	declaration_occurrence	matched	classification	evidence
+identifier-mixed	crates/faber-prefill-oracle/src/kv_cache_traffic.rs	bytes_written_per_decode_step#1	per=step	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/faber/src/package/device/section.rs	PerStep#1	per=step	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/faber/src/package/device/sync_count_test.rs	per_step_outputs_are_read_back_when_the_host_explicitly_reads_them#1	per=step	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/faber/src/package/device/sync_count_test.rs	per_step_outputs_stay_device_resident_until_an_explicit_host_read#1	per=step	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/faber/tests/device_lane/kv_cache_bench_test.rs	kv_cache_bench_steady_retains_per_step_trace#1	per=step	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/faber/tests/device_lane/kv_recompute_control_test.rs	evaluate_keeps_one_finite_vocab_row_per_step#1	per=step	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-codegen-shared/src/breakable_test.rs	non_breakable_block_is_not_breakable#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-hir-rust/src/expr/exact_int_range_test.rs	masks_not_one_below_a_power_of_two_or_non_literal_are_unknown#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-hir/src/nodes_test.rs	non_glyph_ops_do_not_classify_as_glyph_products#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-hygiene/tests/scanner.rs	non_renderer_tests_do_not_assert_diagnostic_text#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-kir-lower/src/device_program/constructor_test.rs	forward_set_excludes_compute_stage_companions_from_per_step_observation#1	per=step	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-kir-lower/src/device_program/types.rs	PerStep#1	per=step	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-kir-lower/src/device_program/types.rs	PerStep#2	per=step	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-kir-lower/src/device_semantics_test.rs	non_root_launch_with_incoming_edge_is_not_dangling#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-mir-fmir/src/schema/wire.rs	PerStep#1	per=step	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-mir-fmir/src/schema/wire.rs	PerStep#2	per=step	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-mir-interpreter/src/runtime_index_test.rs	a_non_list_is_not_a_bounded_list#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-mir-values/src/routes_test.rs	solum_funde_does_not_convert_a_non_byte_int_list#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-parser/src/expr_test.rs	conversion_integer_non_range_does_not_discard_token#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-parser/src/nondum_function_test.rs	nondum_on_a_non_function_does_not_exempt_nested_functions#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-parser/src/pattern_test.rs	minus_before_a_non_number_is_not_a_pattern#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-parser/src/pattern_test.rs	non_number_in_pattern_position_is_a_nan_literal_not_a_binding#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-semantic/src/passes/air_unroll_test.rs	bounded_list_from_non_full_value_declines_not_concrete#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-semantic/src/passes/borrow_non_null_receiver_test.rs	in_param_written_through_non_null_is_not_unused_mut#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-semantic/src/passes/typecheck/bytes_tensor_conversion_test.rs	non_literal_extents_are_not_rejected_here#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-semantic/src/passes/typecheck/diverging_guard_narrowing_test.rs	non_diverging_loop_guard_does_not_narrow#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-semantic/src/passes/typecheck/ordering_test.rs	tuple_with_a_non_orderable_element_does_not_order#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-semantic/src/passes/typecheck/tensor_lift_test.rs	non_numeric_elements_do_not_lift#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-semantic/src/types_test.rs	bytes_does_not_unify_with_non_u8_list#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-semantic/src/types_test.rs	null_is_not_assignable_to_non_nullable#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-types/src/lattice_property_test.rs	option_to_non_option_via_unboxing_is_not_reflexive#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	crates/radix-types/src/types_test.rs	bytes_does_not_unify_with_non_u8_list#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-mixed	runtime/rust/src/frame_test.rs	non_builtin_route_rejected_by_host_does_not_fall_back#1	non=not	false-positive-matched-pair	ordinary English per or non, not a Faber construct
+identifier-rowless	crates/handroll/src/magnus.rs	signum#1	signum	universal-math-stem	mathematical signum or its numeric helper
+identifier-rowless	crates/radix-hir-fortran/src/helpers.rs	signum_name#1	signum	universal-math-stem	mathematical signum or its numeric helper
+identifier-rowless	crates/radix-hir-fortran/src/helpers.rs	signum_text#1	signum	universal-math-stem	mathematical signum or its numeric helper
+identifier-rowless	crates/radix-mir-clif/src/lower/collections/scalar.rs	collection_signum_float#1	signum	universal-math-stem	mathematical signum or its numeric helper
+identifier-rowless	crates/radix-mir-clif/src/lower/collections/scalar.rs	collection_signum_int#1	signum	universal-math-stem	mathematical signum or its numeric helper
+identifier-rowless	crates/radix-mir-clif/src/lower/decimal_methods.rs	decimal_signum#1	signum	universal-math-stem	mathematical signum or its numeric helper
+identifier-rowless	crates/radix-mir-values/src/decimal.rs	signum#1	signum	universal-math-stem	mathematical signum or its numeric helper
+identifier-rowless	crates/radix-mir/src/validate_intrinsic_test.rs	absolute_signum_f32_receiver_valid_for_all_ops#1	signum	universal-math-stem	mathematical signum or its numeric helper
+identifier-rowless	crates/radix-mir/src/validate_intrinsic_test.rs	absolute_signum_plain_float_receiver_valid_for_all_ops#1	signum	universal-math-stem	mathematical signum or its numeric helper
+identifier-rowless	crates/radix-mir/src/validate_intrinsic_test.rs	absolute_signum_plain_number_receiver_valid_for_all_ops#1	signum	universal-math-stem	mathematical signum or its numeric helper
+identifier-rowless	crates/radix-mir/src/validate_intrinsic_test.rs	absolute_signum_sized_number_receiver_valid_for_all_ops#1	signum	universal-math-stem	mathematical signum or its numeric helper
+identifier-rowless	crates/radix-types/src/vocabulary.rs	Signum#1	signum	universal-math-stem	mathematical signum or its numeric helper
+identifier-rowless	runtime/rust/src/magnus.rs	signum#1	signum	universal-math-stem	mathematical signum or its numeric helper

@@ -1,0 +1,36 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+@ faber { lane = "air" }
+fn attention(tf32[2, 2, 3, 4] query, tf32[2, 3, 4] keys, tf32[2, 3, 4] values) → tf32[3, 16] {
+    return query.attention<via causal>(keys, values, 0.5)
+}
+
+@ public
+@ faber { lane = "air" }
+fn affine(tf32[3, 4] data, tf32[4] gain, tf32[4] bias) → tf32[3, 4] {
+    return data.layer_norm(axis 1, 1e-5, gain, bias)
+}
+
+@ public
+@ faber { lane = "air" }
+@ faber backward "partition_grad"
+fn partition(tf32[3, 4, 2] logits) → tf32[3, 2] {
+    return logits.logsumexp(axis 1)
+}
+
+@ public
+@ faber { lane = "air" }
+@ faber backward "category_grad"
+fn category(tf32[3, 4] scores, tensor<i32, [3]> classes) → f32 {
+    return scores.cross_entropy(classes)
+}
+
+@ public
+@ faber { lane = "air" }
+@ faber backward "positive_grad"
+fn positive(tf32[4] data) → f32 {
+    return data.relu().sum()
+}

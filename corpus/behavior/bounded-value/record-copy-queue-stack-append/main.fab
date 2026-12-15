@@ -1,0 +1,63 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Container {
+    mut queue<int, [4]> q
+    mut stack<int, [4]> s
+}
+
+main {
+    do {
+        mut record<q: queue<int, [4]>, s: stack<int, [4]>> original ← { q = empty, s = empty }
+        original.q.append(8)
+        original.q.append(1)
+        original.q.append(7)
+        console.out ⇇ "§\n"(original.q.remove_first() coalesce -1)
+        original.s.append(4)
+        original.s.append(9)
+        console.out ⇇ "§\n"(original.s.remove_last() coalesce -1)
+        mut Container source ← original ↦ Container
+        mut Container copied ← original ↦ Container
+        source.q.append(2)
+        copied.q.append(3)
+        source.s.append(5)
+        copied.s.append(6)
+        console.out ⇇ "§\n"(source.q.remove_first() coalesce -1)
+        console.out ⇇ "§\n"(source.q.remove_first() coalesce -1)
+        console.out ⇇ "§\n"(source.q.remove_first() coalesce -1)
+        console.out ⇇ "§\n"(copied.q.remove_first() coalesce -1)
+        console.out ⇇ "§\n"(copied.q.remove_first() coalesce -1)
+        console.out ⇇ "§\n"(copied.q.remove_first() coalesce -1)
+        console.out ⇇ "§\n"(source.s.remove_last() coalesce -1)
+        console.out ⇇ "§\n"(source.s.remove_last() coalesce -1)
+        console.out ⇇ "§\n"(copied.s.remove_last() coalesce -1)
+        console.out ⇇ "§\n"(copied.s.remove_last() coalesce -1)
+        console.out ⇇ "§\n"(original.q.remove_first() coalesce -1)
+        console.out ⇇ "§\n"(original.s.remove_last() coalesce -1)
+    }
+    catch err {
+        console.out ⇇ "§\n"("unexpected capacity error")
+    }
+}
+
++++ text stdout
+8
+9
+1
+7
+2
+1
+7
+3
+5
+4
+6
+4
+1
+4

@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/littera_test.rs::multi_char_ascii_does_not_widen_to_littera"
+locale = "la"
+diagnostics = ["E0900"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit littera c ← 'xy'
+    console.out ⇇ "§\n"( c)
+}

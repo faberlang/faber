@@ -1,0 +1,55 @@
+#![cfg(all(feature = "mir-clif", feature = "private-tests"))]
+//! dec1 (ruling 22, design note): a `d64` place expression of any kind (list
+//! element, genus field, tuple position, nested element) compares exactly
+//! against an integer, a float or another decimal, and takes `≅ ≇ ≈ ≉` on the
+//! true value rather than the raw scale-8 carrier.
+
+use crate::mir::clif_harness_test::{ClifRunRequest, run_source_clif_jit};
+
+fn ok(body: &str) -> Vec<String> {
+    let source = format!("genus Pt {{ varia d64 x }}\nincipit {{\n{body}\n}}\n");
+    run_source_clif_jit(&ClifRunRequest::latin("dec.fab", source))
+        .assert_ok()
+        .to_vec()
+}
+
+/// Six comparisons of `place` (holding 0.5) against constants and a float and
+/// an integer variable, then the four value-equality glyphs.
+fn probes(place: &str) -> String {
+    format!(
+        "varia fractus f ← 1.0\nvaria numerus i ← 1\n\
+         nota {place} ≺ 1.0\nnota {place} ≺ 1\nnota {place} ≻ 0\nnota {place} ≺ f\nnota i ≻ {place}\n\
+         nota {place} ≅ 0.5\nnota {place} ≇ 0.5\nnota {place} ≈ 0.5\nnota {place} ≉ 0.5\n\
+         nota {place} ≅ i\nnota {place} ≈ f"
+    )
+}
+
+const HALF: [&str; 11] = [
+    "verum", "verum", "verum", "verum", "verum", "verum", "falsum", "verum", "falsum", "falsum", "falsum",
+];
+
+#[test]
+fn list_element_compares_exactly() {
+    assert_eq!(ok(&format!("varia lista<d64> xs ← [0.5]\n{}", probes("xs[0]"))), HALF);
+}
+
+#[test]
+fn class_field_compares_exactly() {
+    assert_eq!(ok(&format!("varia Pt p ← Pt {{ x = 0.5 }}\n{}", probes("p.x"))), HALF);
+}
+
+#[test]
+fn tuple_position_compares_exactly() {
+    assert_eq!(
+        ok(&format!(
+            "varia d64 a ← 0.5\nvaria iuncta<d64, numerus> t ← iuncta<d64, numerus> [a, 1]\n{}",
+            probes("t[0]")
+        )),
+        HALF
+    );
+}
+
+#[test]
+fn nested_element_compares_exactly() {
+    assert_eq!(ok(&format!("varia lista<lista<d64>> g ← [[0.5]]\n{}", probes("g[0][0]"))), HALF);
+}

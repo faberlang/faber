@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::numeric_lista_untyped_literal_adopts_the_element_type"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio left(lista<f32> xs) → lista<f32> {
+    redde xs * 2.0
+}
+
+functio right(lista<f32> xs) → lista<f32> {
+    redde 0.5 - xs
+}
+
+functio ints(lista<i32> xs) → lista<i32> {
+    redde 2 * xs + 1
+}
+
+functio bytes(lista<u8> xs) → lista<u8> {
+    redde xs + 1
+}

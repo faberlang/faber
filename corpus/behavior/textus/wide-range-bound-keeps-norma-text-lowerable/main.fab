@@ -1,0 +1,27 @@
++++ toml
+origin = "issue 9936"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `text.split_n` walks `for exclusive limit - 1`, whose bound is `signed[128]`
+# exact arithmetic stored into the walk's `int` carrier. The clif backend used
+# to refuse the whole imported module with `representation mismatch
+# WideInt(SignedBits(128)) to Int` before any of it ran.
+import from "norma:text"
+
+main {
+    do {
+        console.out ⇇ "§\n"(text.reverse("ab"))
+        console.out ⇇ "§\n"(text.split_n("a,b,c", ",", 2).length())
+    }
+    catch err {}
+}
+
++++ text stdout
+ba
+2

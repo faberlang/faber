@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_plus_test.rs::tensor_plus_linear_matmul_bias_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio linear<magnitudo M, magnitudo K, magnitudo N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [M, N]> b) → tensor<f32, [M, N]> {
+    redde x ⋅ w + b
+}

@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""run-lang-review: T0 read-only language advisor for `language` issues on faberlang/faber.
+
+Inspects open `language` issues (without `language:ruled` or an existing `<!-- lang-review -->`
+comment) using `pi-json --role lang-review --raw` against live `main` and posts ONE structured
+advisory scoping memo (effort, affected phases/crates, design options, risks, recommendation).
+Strictly read-only on source and NEVER modifies labels, assignees, or issue state.
+"""
+import json, os, re, subprocess, sys, tempfile, tomllib
+
+REPO = os.environ["REPO"]
+ISSUE_NUM = (os.environ.get("ISSUE_NUM") or "").strip()
+MAX_ISSUES = int(os.environ.get("MAX_ISSUES") or "5")
+RUN_URL = os.environ.get("RUN_URL", "")
+MODELS_TOML = os.environ.get("MODELS_TOML", os.path.join(os.environ.get("MACOS_CACHE_ROOT", "/tmp/faber-cache"), "models.toml"))
+ROOT = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
+PI_JSON = os.environ["PI_JSON"]
+MARKER = "<!-- lang-review -->"
+
+
+def flow_enabled():
+    try:
+        with open(MODELS_TOML, "rb") as f:
+            return tomllib.load(f).get("flows", {}).get("lang_review", True)
+    except OSError:
+        return True
+
+
+def gh(*args, check=True):
+    r = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=120)
+    if check and r.returncode:
+        raise RuntimeError(f"gh {' '.join(args[:4])}: {r.stderr.strip()[:300]}")
+    return r.stdout
+
+
+def sanitize_body(text):
+    # Strip control chars, HTML comments, @mentions, auto-closing keywords, and any line that
+    # could match reconciler's RULING_RE (`^\s*(?:#+\s*|\*\*)?Ruling\b`).
+    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f\u200b-\u200f\ufeff]", "", text or "")
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    text = re.sub(r"(?<![`\w])@([A-Za-z0-9-]+)", r"`@\1`", text)
+    text = re.sub(r"(?i)\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+(#\d+)", r"relates to \2", text)
+    text = re.sub(r"(?im)^(\s*(?:#+\s*|\*\*)?)(Ruling\b)", r"\1Proposed \2", text)
+    return text.strip()
+
+
+def has_lang_review(comments):
+    return any(MARKER in (c.get("body") or "") for c in (comments or []))
+
+
+def select_issues():
+    if ISSUE_NUM:
+        if not ISSUE_NUM.isdigit():
+            raise RuntimeError(f"invalid ISSUE_NUM: {ISSUE_NUM!r}")
+        iss = json.loads(gh(
+            "issue", "view", ISSUE_NUM, "-R", REPO,
+            "--json", "number,state,title,body,labels,comments",
+        ))
+        lbls = {l["name"] for l in (iss.get("labels") or [])}
+        if iss.get("state") != "OPEN":
+            print(f"#{ISSUE_NUM}: closed; skipping")
+            return [], 0
+        if "language" not in lbls:
+            print(f"#{ISSUE_NUM}: missing 'language' label; skipping")
+            return [], 0
+        if "language:ruled" in lbls:
+            print(f"#{ISSUE_NUM}: already language:ruled; skipping")
+            return [], 0
+        if has_lang_review(iss.get("comments")):
+            print(f"#{ISSUE_NUM}: already has lang-review; skipping")
+            return [], 0
+        return [iss], 0
+
+    raw = json.loads(gh(
+        "issue", "list", "-R", REPO, "--state", "open",
+        "--label", "language", "--limit", "100",
+        "--json", "number,title,labels",
+    ) or "[]")
+    # Newest first
+    raw.sort(key=lambda x: x["number"], reverse=True)
+    eligible = []
+    for item in raw:
+        lbls = {l["name"] for l in (item.get("labels") or [])}
+        if "language:ruled" in lbls:
+            continue
+        num = item["number"]
+        try:
+            full = json.loads(gh(
+                "issue", "view", str(num), "-R", REPO,
+                "--json", "number,state,title,body,labels,comments",
+            ))
+        except Exception as exc:
+            print(f"select_issues: skipping #{num} (gh issue view failed): {exc}", file=sys.stderr)
+            continue
+        if full.get("state") != "OPEN" or has_lang_review(full.get("comments")):
+            continue
+        eligible.append(full)
+    batch = eligible[:MAX_ISSUES]
+    remaining = max(0, len(eligible) - len(batch))
+    return batch, remaining
+
+
+def build_prompt(issue, sha):
+    lbls = ", ".join(l["name"] for l in (issue.get("labels") or []))
+    comments_md = []
+    for c in (issue.get("comments") or [])[-15:]:
+        body = (c.get("body") or "").strip()
+        if "<!-- reconciler " in body:
+            continue
+        author = (c.get("author") or {}).get("login", "?")
+        comments_md.append(f"### Comment by {author} ({c.get('createdAt', '')}):\n{body[:2500]}")
+    thread = "\n\n".join(comments_md) or "(none)"
+    return f"""You are the **T0 Language Advisor** for Faber / `{REPO}` (checked out strictly read-only at live `main` commit `{sha[:10]}`).
+You have read-only tools ONLY (`read`, `grep`, `find`, `ls`); you CANNOT edit files, run Cargo, or modify GitHub labels/issues.
+
+Your job is to research language issue `#{issue['number']}` against the live codebase and write a crisp, high-signal **advisory scoping memo** for the language designer (Ian) so he can decide whether and how to rule on it.
+
+# Issue #{issue['number']}: {issue['title']}
+- Labels: {lbls or '(none)'}
+
+{(issue.get('body') or '(no description)').strip()[:7000]}
+
+# Existing Comments
+{thread}
+
+# Research & Output Instructions
+1. Inspect the relevant compiler crates/files in live `main` (`read`, `grep`, `find`, `ls`) to ground every claim in real code (`path:line`). Do NOT read `skills/faber/SKILL.md` or `skills/faberlang/SKILL.md` in full — grep only for the specific construct/rule you need.
+2. Output clean Markdown (no surrounding code fences, no HTML comments) with these exact sections:
+   - **### Summary & Core Language Question** (2–4 sentences: what language behavior/surface is being proposed or questioned).
+   - **### Level of Effort & Blast Radius** (`S` / `M` / `L` / `XL`, additive vs. breaking, exact compiler phases & crates touched with `path:line` anchors, corpus/docs/emitter impact).
+   - **### Approaches & Trade-offs** (2–3 concrete design options with pros/cons and how each fits existing Faber invariants).
+   - **### Risks & Interactions** (edge cases, interactions with existing rules/phases/backends, or hidden traps).
+   - **### Recommendation** (which option you recommend, whether it should be split into phases/epic, and a brief proposed decision summary — do NOT write a line beginning with `Ruling:` or `**Ruling:**`).
+3. Keep the memo concise, scannable, and decision-ready (roughly 300–700 words).
+"""
+
+
+def main():
+    if not flow_enabled():
+        print("lang_review flow paused in models.toml; exiting")
+        return
+
+    out_dir = tempfile.mkdtemp(prefix="lang-review-", dir=os.environ.get("RUNNER_TEMP", "/tmp"))
+    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    batch, remaining = select_issues()
+    if not batch:
+        msg = "No unreviewed open `language` issues."
+        print(msg)
+        if os.environ.get("GITHUB_STEP_SUMMARY"):
+            open(os.environ["GITHUB_STEP_SUMMARY"], "a").write(msg + "\n")
+        return
+
+    rows = []
+    for issue in batch:
+        num = issue["number"]
+        print(f"=== Reviewing language issue #{num}: {issue['title']} ===", flush=True)
+        try:
+            prompt_path = os.path.join(out_dir, f"prompt-{num}.md")
+            out_path = os.path.join(out_dir, f"review-{num}.md")
+            with open(prompt_path, "w") as f:
+                f.write(build_prompt(issue, sha))
+
+            r = subprocess.run(["python3", PI_JSON, "--role", "lang-review", "--raw", prompt_path, out_path],
+                               capture_output=True, text=True)
+            if r.returncode != 0 or not os.path.exists(out_path):
+                err = (r.stderr or r.stdout).strip()[-400:]
+                print(f"Issue #{num}: advisor failed (rc={r.returncode}): {err}", file=sys.stderr)
+                rows.append((num, "error", f"advisor failed: {err[:100]}"))
+                remaining += 1
+                continue
+
+            body = sanitize_body(open(out_path).read())
+            if len(body) < 200:
+                print(f"Issue #{num}: advisor output too short ({len(body)} chars)", file=sys.stderr)
+                rows.append((num, "error", "advisor output too short after sanitization"))
+                remaining += 1
+                continue
+
+            # Re-check live comments right before posting to prevent race-condition duplicates.
+            latest = json.loads(gh("issue", "view", str(num), "-R", REPO, "--json", "comments"))
+            if has_lang_review(latest.get("comments")):
+                print(f"Issue #{num}: already reviewed concurrently; skipping post")
+                rows.append((num, "skipped", "already reviewed concurrently"))
+                continue
+
+            comment = (
+                f"## Language Review (T0 Advisor)\n\n"
+                f"{body}\n\n"
+                f"{MARKER}\n"
+                f"---\n"
+                f"<sub>Language review (T0 read-only advisor; no labels or status changed) · [run]({RUN_URL})</sub>"
+            )
+            gh("issue", "comment", str(num), "-R", REPO, "--body", comment)
+            rows.append((num, "reviewed", issue["title"][:120]))
+        except Exception as exc:
+            print(f"Issue #{num}: unexpected error: {exc}", file=sys.stderr)
+            rows.append((num, "error", str(exc).replace("\n", " ")[:120]))
+            remaining += 1
+
+    table = [
+        "| Issue | Status | Note |",
+        "|---|---|---|",
+    ]
+    for num, st, note in rows:
+        table.append(f"| #{num} | {st} | {note} |")
+    if not ISSUE_NUM:
+        table.append(f"\nRemaining unreviewed `language` issues: **{remaining}**")
+    report = "\n".join(table) + "\n"
+    print(report)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        open(os.environ["GITHUB_STEP_SUMMARY"], "a").write(report)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,40 @@
++++ toml
+origin = "crates/radix-program/src/mir/lane_test.rs::package_mir_library_nominal_failable_method_preserves_handler_reachability"
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "./lib"
+
+main {
+    let lib.Divisor ok ← lib.make(25)
+
+    do {
+        let int r ← ok.reciprocal()
+        console.out ⇇ "§\n"(r)
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught")
+    }
+
+    let lib.Divisor bad ← lib.make(0)
+
+    do {
+        let int r2 ← bad.reciprocal()
+        console.out ⇇ "§\n"(r2)
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught")
+    }
+}
+
++++ text stdout
+4
+caught

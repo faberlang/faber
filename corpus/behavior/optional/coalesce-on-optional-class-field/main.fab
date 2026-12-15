@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Coalesce on an `optional` class field handles both present and absent values
+# with effectful (constructor) fallbacks without invalid MIR unwrap errors.
+class Color {
+    mut f32 r
+}
+
+class Scene {
+    mut Color background optional
+}
+
+main {
+    let Scene present ← Scene { background = Color { r = 0.5 } }
+    let Color c1 ← present.background coalesce Color { r = -1.0 }
+    console.out ⇇ "§\n"(c1.r)
+
+    let Scene absent ← Scene {}
+    let Color c2 ← absent.background coalesce Color { r = -1.0 }
+    console.out ⇇ "§\n"(c2.r)
+}
+
++++ text stdout
+0.5
+-1.0

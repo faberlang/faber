@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower_test.rs::reduce_grouping_preserves_source_and_key_tensors"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio count(tensor<bivalens, [3]> values, tensor<numerus, [3]> keys) → tensor<numerus, [2]> {
+    redde reducta via numeratio ex values apud [i] pro [keys[i]] sit v {
+        redde v
+    }
+}
+
+incipit {
+    sit lista<bivalens> values_data ← [verum, falsum, verum]
+    sit tensor<bivalens, [3]> values ← values_data ↦ tensor<bivalens, [3]>
+    sit lista<numerus> keys_data ← [0, 1, 0]
+    sit tensor<numerus, [3]> keys ← keys_data ↦ tensor<numerus, [3]>
+    console.out ⇇ "§\n"(count(values, keys))
+    console.out ⇇ "§\n"(values[0])
+    console.out ⇇ "§\n"(keys[0])
+}
+
++++ text stdout
+[2, 0]
+verum
+0

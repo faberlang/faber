@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    assert true
+    assert 1 ≡ 1 panic "eq"
+
+    let int ∪ none missing ← null
+    let int ∪ none present ← 7
+    console.write_line(«miss=§»(missing coalesce 0))
+    console.write_line(«hit=§»(present coalesce 0))
+
+    let string ∪ none s_miss ← null
+    let string ∪ none s_hit ← "ok"
+    console.write_line(«smiss=§»(s_miss coalesce "none"))
+    console.write_line(«shit=§»(s_hit coalesce "none"))
+
+    console.write_line(«pair=§ §»(3, 4))
+    console.write_line(«label=§»(«ok»))
+    console.write_line(«tri=§ § §»(«a», «b», «c»))
+}

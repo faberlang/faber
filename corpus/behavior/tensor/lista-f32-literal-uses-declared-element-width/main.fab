@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::lista_f32_literal_uses_declared_element_width"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<f32> flat ← [1.0, 2.0]
+    sit tf32[1, 2] grid ← flat ↦ tensor<f32, [1, 2]>
+    sit f32 first ← grid.accipe([0, 0])
+    console.out ⇇ "§\n"(first)
+}

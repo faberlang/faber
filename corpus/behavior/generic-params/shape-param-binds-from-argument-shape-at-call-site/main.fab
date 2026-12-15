@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::shape_param_binds_from_argument_shape_at_call_site"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio sgd_step<magnitudo Figura>(tensor<f32, Figura> param, tensor<f32, Figura> grad, f32 lr) → tensor<f32, Figura> {
+    sit tensor<f32, Figura> lr_fill ← param.reple(lr)
+    sit tensor<f32, Figura> scaled ← grad ⊙ lr_fill
+    redde param - scaled
+}
+
+incipit {
+    sit tensor<f32, [2, 2]> p ← vacua
+    sit tensor<f32, [2, 2]> g ← vacua
+    sit tensor<f32, [2, 2]> r ← sgd_step(p, g, 0.1)
+    console.out ⇇ "§\n"(r.longitudo())
+}

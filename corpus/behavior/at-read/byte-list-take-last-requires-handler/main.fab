@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1137"]
+
++++ faber
+fn f(list<b8> xs, int n) → list<b8> {
+    return xs.take_last(n)
+}

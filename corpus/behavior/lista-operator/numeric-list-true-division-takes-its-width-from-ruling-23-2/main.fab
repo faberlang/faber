@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::numeric_list_true_division_takes_its_width_from_ruling_23"
+locale = "la"
+diagnostics = ["E1040"]
+
++++ faber
+functio kept(lista<numerus> a) → lista<numerus> {
+    redde a ÷ 2
+}

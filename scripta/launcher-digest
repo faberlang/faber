@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Compute the genuine Faber launcher digest from built release evidence.
+
+Used by the `needs-release.yml` publish job before anything is public: the
+release-dist directory carries the two native archives produced by
+`locked-release-build` together with their identity receipts. Every receipt
+must belong to this build (version and source commit), its archive bytes must
+match the receipt's recorded archive digest, the archive must contain exactly
+one regular `bin/faber`, and those launcher bytes must match the receipt's
+recorded binary digest. The digest of the first sorted receipt's launcher is
+printed as `sha256:<64 hex digits>` — the value the publish job re-pins into
+`release-manifest.yaml` before the tag and publication.
+
+This is the publication half of the two-phase launcher-digest contract: a
+tracking issue may omit the digest, preparation then writes the zero
+placeholder, and this script produces the genuine evidence that replaces it
+(see `scripta/prepare-release-branch` and `release-manifest-schema.md` §5).
+
+Stdlib-only python3. Exit codes: 0 = digest printed, 1 = evidence does not
+agree (named reason), 2 = usage error.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+import tarfile
+from pathlib import Path
+
+
+def digest_from_dist(root: Path, version: str, build_sha: str) -> str:
+    receipts = sorted(root.glob("*.identity.json"))
+    if len(receipts) != 2:
+        raise SystemExit(f"expected two archive identity receipts, found {len(receipts)}")
+    digests = []
+    for path in receipts:
+        identity = json.loads(path.read_text(encoding="utf-8"))
+        archive = root / identity["archive"]
+        if identity["version"] != version or identity["sourceCommit"] != build_sha:
+            raise SystemExit(f"identity receipt is not from this build: {path.name}")
+        try:
+            actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+        except OSError as exc:
+            raise SystemExit(f"archive missing or unreadable: {archive.name}: {exc}") from exc
+        if actual != identity["archiveSha256"]:
+            raise SystemExit(f"archive bytes do not match the receipt: {archive.name}")
+        try:
+            with tarfile.open(archive, "r:gz") as tar:
+                members = [m for m in tar.getmembers() if m.name == "bin/faber"]
+                if len(members) != 1 or not members[0].isfile():
+                    raise SystemExit(f"{archive.name}: expected exactly one regular bin/faber")
+                stream = tar.extractfile(members[0])
+                h = hashlib.sha256()
+                for block in iter(lambda: stream.read(1 << 20), b""):
+                    h.update(block)
+        except (OSError, tarfile.TarError, EOFError) as exc:
+            raise SystemExit(f"cannot read launcher archive {archive.name}: {exc}") from exc
+        digest = h.hexdigest()
+        if digest != identity["binarySha256"]:
+            raise SystemExit(f"launcher bytes do not match the receipt: {archive.name}")
+        digests.append("sha256:" + digest)
+    return digests[0]
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if len(args) != 3:
+        print(__doc__.splitlines()[0], file=sys.stderr)
+        print("usage: scripta/launcher-digest <release-dist-dir> <version> <build-sha>", file=sys.stderr)
+        return 2
+    dist, version, build_sha = Path(args[0]), args[1], args[2]
+    if not dist.is_dir():
+        print(f"error: release dist directory not found: {dist}", file=sys.stderr)
+        return 2
+    print(digest_from_dist(dist, version, build_sha))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except SystemExit as exc:
+        if isinstance(exc.code, str):
+            print(f"error: {exc.code}", file=sys.stderr)
+            raise SystemExit(1) from None
+        raise

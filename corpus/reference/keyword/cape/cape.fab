@@ -1,0 +1,76 @@
++++ toml
+embed = true
+term = "cape"
+explains = ["cape"]
+kind = "keyword"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "fac_stmt", "cape_clause", "si_stmt", "iace_stmt", "expression", "comparison", "additive_expr", "literal", "nota_stmt"]
+productions = ["cape_clause"]
+category = "error"
+canonical = true
+summary = "Starts a catch block."
+syntax = "<structured-statement> cape <name> <block>"
+aliases = ["catch"]
+related = ["fac", "iace", "⇥"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+A failable block has two exits: it returns normally, or it leaves along the
+checked error channel carrying a value $t \in T$. A handler closes the second
+exit: in \texttt{do \{ B \} catch e \{ H \}} a throw out of $B$ transfers
+control to $H$ with $e = t$, and the whole statement then completes normally.
+Without a handler the error channel stays open and is passed to the caller's
+\texttt{⇥} type. The handler's name binds the thrown value at its own type: a
+string for \texttt{throw "..."}, the declared error union for a
+\texttt{⇥ E} call, which can be read with \texttt{match}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Attach \texttt{catch} to the narrowest construct that can recover.
+        It is accepted on \texttt{do}, \texttt{for},
+        \texttt{switch}, and on each \texttt{if} / \texttt{elif} /
+        \texttt{else} arm.
+  \item When the caller can decide better than this function, skip the
+        handler and declare \texttt{⇥ E}, so the error propagates.
+  \item Use \texttt{call() ⊥ default} when a fallback value is all the
+        recovery needed.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting \texttt{catch} to intercept \texttt{panic} or
+        \texttt{assert}:} only the checked channel is caught; a panic aborts
+        the program from inside the block.
+  \item \textbf{Throwing from the handler (\texttt{E0889}):} the handler is
+        outside its own \texttt{do} block, so a \texttt{throw} there needs an
+        enclosing \texttt{⇥} type or another handler.
+  \item \textbf{Leaving a failable call unhandled (\texttt{E1137}):} outside a
+        \texttt{do} / \texttt{catch}, a \texttt{⊥ default} or an enclosing
+        \texttt{⇥ E}, a failing call is rejected.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+main {
+    mut int attempt ← 0
+
+    do {
+        attempt ← attempt + 1
+
+        if attempt ≻ 1 {
+            throw "simulated failure"
+        }
+
+        console.out ⇇ "§\n"("attempt §"(attempt))
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught")
+    }
+}
+
++++ text stdout
+attempt 1

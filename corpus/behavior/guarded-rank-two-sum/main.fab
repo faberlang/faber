@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel read_topm_indices<size P, size M>(tensor<i32, [P, M]> ridx, mut tensor<i32, [P]> rsum) → void {
+    for from rsum at [p] thread lane let e {
+        mut i32 acc ← 0
+
+        for exclusive M let m {
+            let i32 picked ← ridx[[p, m]]
+
+            if picked ≽ 0 {
+                acc ← acc + picked
+            }
+        }
+
+        rsum[[p]] ← acc
+    }
+}
+
+main {
+    mut tensor<i32, [2,3]> tail ← ti32[2,3] {}
+    mut tensor<i32, [2,4]> full ← ti32[2,4] {}
+    mut tensor<i32, [2]> total ← ti32[2] {}
+    tail[[0,0]] ← 1
+    tail[[0,1]] ← -1
+    tail[[1,2]] ← 2
+    read_topm_indices(tail, mut total)
+    assert total[[0]] ≡ 1 ∷ i32
+    assert total[[1]] ≡ 2 ∷ i32
+    full[[0,0]] ← 1
+    full[[0,1]] ← -1
+    full[[0,3]] ← 3
+    full[[1,2]] ← 2
+    read_topm_indices(full, mut total)
+    assert total[[0]] ≡ 4 ∷ i32
+    assert total[[1]] ≡ 2 ∷ i32
+}

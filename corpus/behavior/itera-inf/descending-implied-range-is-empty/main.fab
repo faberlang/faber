@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/itera_inf_test.rs::descending_inf_range_uses_the_negative_step"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Implied-zero ranges are strictly ascending (grammar: `exclusive n` is
+# empty when `n <= 0`), so a descending bound walks zero times; the
+# explicit `0 ‥ z` form is the descending walk.
+main {
+    let inf z ← 0 - 3
+
+    for exclusive z let q {
+        console.out ⇇ "§\n"(q)
+    }
+}
+
++++ text stdout

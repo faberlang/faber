@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/cfa_join_test.rs::assignment_on_one_join_edge_drops_the_incoming_fact"
+locale = "la"
+diagnostics = ["E0539"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(textus ∪ nihil x, bivalens c) → numerus {
+adfirma x ⊭ nihil
+si c { x ← nulla } secus { console.out ⇇ "§\n"( x.longitudo()) }
+redde x.longitudo()
+}

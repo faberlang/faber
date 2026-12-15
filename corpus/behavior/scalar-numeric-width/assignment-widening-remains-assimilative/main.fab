@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/scalar_numeric_width_test.rs::assignment_widening_remains_assimilative"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio widen(i16 x) → i32 {
+    redde x
+}

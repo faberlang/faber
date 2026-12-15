@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
++++ faber
+@ answer 'm:fail_with_long_name'
+fn fail(int
+    n) →
+    int
+    ⇥
+    string {
+    throw "bad §"(n)
+}
+
+main {
+    do {
+        let int b
+            ←
+            call
+            'm:fail_with_long_name'
+            (4)
+            ↦
+            int
+        print b
+    }
+    catch e {
+        print e
+    }
+}

@@ -1,0 +1,76 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# The mean-loss gradient is 0.25 in every weight element. Each update is
+# w - 0.25 + drift + 2 * offset; all inputs and expected results are exact f32.
+# The doubled offset keeps each source distinct: swapping drift and offset
+# changes the update, so the two argument routes are separately observable.
+# The loop is a host carrier: carried reduction bodies cannot call the step.
+
+@ radix { lane = "air" }
+@ radix backward "loss_backward"
+@ public
+kernel loss<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [M, N]> b) → f32 {
+    let _ product ← x ⋅ w
+    let _ shifted ← product + b
+    return shifted.mean()
+}
+
+fn step<size K, size N>(tensor<f32, [K, N]> p, tensor<f32, [K, N]> g, tensor<f32, [K, N]> da, tensor<f32, [K, N]> db) → tuple<tensor<f32, [K, N]>, tensor<f32, [K, N]>> {
+    let tensor<f32, [K, N]> delta ← g - da - db - db
+    let tensor<f32, [K, N]> updated ← p - delta
+    return tuple<tensor<f32, [K, N]>, tensor<f32, [K, N]>> [updated, delta]
+}
+
+main {
+    let list<f32> values ← [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+    let list<f32> bias ← [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let list<f32> a0 ← [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]
+    let list<f32> a1 ← [1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5]
+    let list<f32> a2 ← [2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0]
+    let list<f32> b0 ← [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+    let list<f32> b1 ← [2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0]
+    let list<f32> b2 ← [4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0]
+    let tensor<f32, [4, 4]> x ← values ↦ tensor<f32, [4, 4]>
+    mut tensor<f32, [4, 4]> w ← values ↦ tensor<f32, [4, 4]>
+    let tensor<f32, [4, 4]> b ← bias ↦ tensor<f32, [4, 4]>
+    mut list<tensor<f32, [4, 4]>> drifts ← empty
+    mut list<tensor<f32, [4, 4]>> offsets ← empty
+    let tensor<f32, [4, 4]> ta0 ← a0 ↦ tensor<f32, [4, 4]>
+    drifts.append(ta0)
+    let tensor<f32, [4, 4]> tb0 ← b0 ↦ tensor<f32, [4, 4]>
+    offsets.append(tb0)
+    let tensor<f32, [4, 4]> ta1 ← a1 ↦ tensor<f32, [4, 4]>
+    drifts.append(ta1)
+    let tensor<f32, [4, 4]> tb1 ← b1 ↦ tensor<f32, [4, 4]>
+    offsets.append(tb1)
+    let tensor<f32, [4, 4]> ta2 ← a2 ↦ tensor<f32, [4, 4]>
+    drifts.append(ta2)
+    let tensor<f32, [4, 4]> tb2 ← b2 ↦ tensor<f32, [4, 4]>
+    offsets.append(tb2)
+    let int steps ← drifts.length()
+
+    do eligible {
+        for exclusive steps let s {
+            let tensor<f32, [4, 4]> da ← drifts[s]
+            let tensor<f32, [4, 4]> db ← offsets[s]
+            let _ gradients ← loss_backward(x, w, b, null, 1.0)
+            let [dx, dw, db_loss] ← gradients
+            let _ updated ← step(w, dw, da, db)
+            let [w_next, dw_next] ← updated
+            w ← w_next
+            console.out ⇇ "§\n"( w[[0, 0]] coalesce 0.0)
+        }
+    }
+
+    console.out ⇇ "§\n"( w[[0, 1]] coalesce 0.0)
+}
+
++++ text stdout
+3.25
+8.5
+18.25
+18.25

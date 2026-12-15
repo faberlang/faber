@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_bracket_test.rs::matrix_bracket_slot_float_rejects"
+locale = "la"
+diagnostics = ["E1267"]
+
++++ faber
+functio bad(matrix<f32, [2, 3]> m) → vector<f32, [2]> {
+    redde m[[0, 0.5 ‥ 2]]
+}

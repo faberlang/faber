@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "NaN does not fit in `saturating<f32>` (declaration of `result`)"
+
++++ faber
+main {
+    let saturating<f32> input ← 1.0
+    let saturating<f32> result ← input % 0.0
+}

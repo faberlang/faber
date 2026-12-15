@@ -1,0 +1,40 @@
++++ toml
+origin = "issue 6782 / 6908"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn double_signed<signed I>(I x) → I {
+    return x + x
+}
+
+fn double_unsigned<unsigned U>(U x) → U {
+    return x + x
+}
+
+main {
+    let signed[8] s8 ← -32
+    let i32 s32 ← -12
+    let signed[64] s64 ← -1000000
+    let unsigned[8] u8_val ← 50
+    let unsigned[16] u16_val ← 1000
+    let u64 u64_val ← 21
+    console.out ⇇ "§\n"(double_signed(s8))
+    console.out ⇇ "§\n"(double_signed(s32))
+    console.out ⇇ "§\n"(double_signed(s64))
+    console.out ⇇ "§\n"(double_unsigned(u8_val))
+    console.out ⇇ "§\n"(double_unsigned(u16_val))
+    console.out ⇇ "§\n"(double_unsigned(u64_val))
+}
+
++++ text stdout
+-64
+-24
+-2000000
+100
+2000
+42

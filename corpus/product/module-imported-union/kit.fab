@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+
++++ faber
+# kit: an exported union for a sibling module to construct and match.
+module kit
+
+@ public
+union Signal {
+    Idle,
+    Level {
+        int amount
+    }
+}

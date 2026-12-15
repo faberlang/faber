@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Toolchain tests (opt-in; not part of `cargo test` or the ./scripta/test ladder).
+#
+# Rust tests test the compiler in Rust. A test that starts an external
+# toolchain or process (cargo, rustc, go, node, python, racket, llvm-as,
+# wasm-tools, xcrun, a shell, ...) is #[ignore]d out of the normal run and
+# listed in scripta/toolchain-tests.list; this script runs exactly those tests.
+# scripta/test-spawn-audit finds any that slip back into the normal run, and
+# scripta/check-toolchain-test-list (validation step 1) fails an ignored toolchain test
+# that has no list line.
+#
+# Usage:
+#   scripta/toolchain-tests                 run every listed test
+#   scripta/toolchain-tests PACKAGE...      run the listed tests of these packages
+#   scripta/toolchain-tests --list          print the package / target groups and counts
+#
+# Each group is one `cargo test -p <package> <target> -- --ignored --exact <names>`.
+# A group fails when a test fails or when fewer tests ran than are listed
+# (a renamed or deleted test leaves a stale line: fix the list).
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+LIST="$ROOT/scripta/toolchain-tests.list"
+
+# Reject malformed or misspelled platform rows rather than silently skipping them.
+awk -F'\t' '
+  /^#/ || /^[[:space:]]*$/ { next }
+  NF < 3 || NF > 4 || $1 == "" || $2 == "" || $3 == "" || (NF == 4 && $4 != "macos") {
+    print "invalid toolchain test row at line " NR > "/dev/stderr"; bad = 1
+  }
+  END { exit bad }
+' "$LIST"
+
+# Select host-compatible rows before grouping, so skipped names do not become STALE.
+host="$(uname -s)"
+active_rows() {
+  awk -F'\t' -v host="$host" '!/^#/ && NF && (NF == 3 || ($4 == "macos" && host == "Darwin"))' "$LIST"
+}
+
+# Group keys in list order: "<package>\t<selector>".
+groups() {
+  active_rows | cut -f1,2 | awk '!seen[$0]++'
+}
+
+names_for() {
+  local package="$1" selector="$2"
+  active_rows | awk -F'\t' -v p="$package" -v s="$selector" '$1 == p && $2 == s { print $3 }'
+}
+
+if [[ "${1:-}" == "--list" ]]; then
+  while IFS=$'\t' read -r package selector; do
+    printf '%-22s %-28s %4d\n' "$package" "$selector" "$(names_for "$package" "$selector" | wc -l)"
+  done < <(groups)
+  exit 0
+fi
+
+wanted=("$@")
+selected() {
+  [[ ${#wanted[@]} -eq 0 ]] && return 0
+  local package
+  for package in "${wanted[@]}"; do
+    [[ "$package" == "$1" ]] && return 0
+  done
+  return 1
+}
+
+failed=()
+summary=()
+while IFS=$'\t' read -r package selector; do
+  selected "$package" || continue
+  names=()
+  while IFS= read -r name; do names+=("$name"); done < <(names_for "$package" "$selector")
+  echo "=== $package $selector: ${#names[@]} tests ==="
+  started=$SECONDS
+  # shellcheck disable=SC2086  # the selector is `--lib`, `--bin NAME` or `--test NAME`
+  output="$(cargo test -p "$package" $selector -- --ignored --exact "${names[@]}" 2>&1 | tee /dev/stderr)" && rc=0 || rc=$?
+  ran=$(grep -Eo 'test result: [A-Za-z]+\. [0-9]+ passed; [0-9]+ failed' <<<"$output" \
+    | awk '{ passed += $4; failed += $6 } END { print passed + failed + 0 }')
+  verdict=ok
+  if [[ "$rc" -ne 0 ]]; then
+    verdict=FAILED
+  elif [[ "$ran" -ne "${#names[@]}" ]]; then
+    verdict=STALE
+    echo "listed ${#names[@]} tests but $ran ran: a listed name matches no ignored test" >&2
+  fi
+  [[ "$verdict" == ok ]] || failed+=("$package $selector")
+  summary+=("$(printf '%-22s %-28s %4d/%-4d %-6s %4ds' "$package" "$selector" "$ran" "${#names[@]}" "$verdict" $((SECONDS - started)))")
+done < <(groups)
+
+echo "=== toolchain tests ==="
+printf '%s\n' "${summary[@]}"
+if [[ ${#failed[@]} -gt 0 ]]; then
+  printf 'failed: %s\n' "${failed[@]}" >&2
+  exit 1
+fi

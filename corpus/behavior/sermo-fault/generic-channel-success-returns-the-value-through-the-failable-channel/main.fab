@@ -1,0 +1,52 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/sermo_fault_test.rs::generic_channel_success_returns_the_value_through_the_failable_channel"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A generic `read<T>` over the raw route returns the value itself on the
+# value edge; the fixture file is written and removed through the same
+# leaf's routes.
+union Fault {
+    NotFound {
+        string path
+    },
+    Other
+}
+
+@ conversion
+fn fault_from(value raw) → Fault {
+    do {
+        let map<string, value> record ← raw ↦ map<string, value>
+        let string kind ← record["kind"] ↦ string
+        let string path ← record["path"] ↦ string
+
+        if kind ≡ "NotFound" then return variant NotFound { path = path }
+
+        return variant Other
+    }
+    catch err {
+        return variant Other
+    }
+}
+
+@ radix { param = T, allowed = string, allowed = list<string>, allowed = list<b8> }
+fn read<T>(string p) → T ⇥ Fault {
+    return call 'solum:lege' (p) ↦ T
+}
+
+main {
+    let string tmp ← call 'solum:temporarium' ↦ string
+    let string p ← call 'solum:iunge' ([tmp, "pumpfix-g77c071f7-generic-read.txt"]) ↦ string
+    let void w ← call 'solum:conde' ([p, "bridge-ok"]) ↦ void
+    let string text ← read<string>(p)
+    console.out ⇇ "§\n"(text)
+    let void d ← call 'solum:dele' (p) ↦ void
+}
+
++++ text stdout
+bridge-ok

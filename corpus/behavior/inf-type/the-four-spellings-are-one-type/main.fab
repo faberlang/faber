@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/inf_type_test.rs::the_four_spellings_are_one_type"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio tere(inf a, exactus<inf> b, modulus<inf> c, saturatus<inf> d) → inf {
+    sit exactus<inf> e ← a
+    sit modulus<inf> f ← b
+    sit saturatus<inf> g ← c
+    sit inf h ← d
+    redde h
+}

@@ -1,0 +1,97 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Whole-tensor `⇇` stencil statements over shifted views inside device kernels.
+#
+#   faber run --device metal corpus/device/c4-shift-view-whole-tensor -- <rows> <cols> <length>
+#   faber run --device cpu   corpus/device/c4-shift-view-whole-tensor -- <rows> <cols> <length>
+#
+# Each kernel writes a whole-tensor `⇇` expression over `src.shift([...]).edge<via clamp|wrap>()`
+# views at run-time extents. Every value is an exact binary fraction, so every route (`metal`,
+# `cpu`, `reference`) prints the same lines.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu corpus/device/c4-shift-view-whole-tensor -- 4 6 5
+
+@ public
+kernel probe_diff_f<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) relaxed → void {
+    dst ⇇ (src.shift([0, 1]).edge<via clamp>() - src.shift([0, -1]).edge<via clamp>()) * 0.5
+}
+
+@ public
+kernel wrap_stencil<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → void {
+    dst ⇇ src.shift([1, -3]).edge<via wrap>() + src.shift([7, -11]).edge<via wrap>()
+}
+
+@ public
+kernel laplacian<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → void {
+    let tensor<f32, [H, W]> north ← src.shift([-1, 0]).edge<via clamp>()
+    let tensor<f32, [H, W]> south ← src.shift([1, 0]).edge<via clamp>()
+    let tensor<f32, [H, W]> west ← src.shift([0, -1]).edge<via clamp>()
+    let tensor<f32, [H, W]> east ← src.shift([0, 1]).edge<via clamp>()
+    dst ⇇ north + south + west + east - 4.0 * src
+}
+
+@ public
+kernel direct_shift<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → void {
+    dst ⇇ src.shift([-1, 2]).edge<via clamp>()
+}
+
+@ public
+kernel rank_one<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst) → void {
+    dst ⇇ src.shift([-2]).edge<via clamp>() * 100.0 + src.shift([3]).edge<via wrap>()
+}
+
+fn show<size H, size W>(tensor<f32, [H, W]> t) → void {
+    console.out ⇇ "§\n"( t.flatten())
+}
+
+@ cli { name = "c4-shift-view-whole-tensor" }
+@ operand { type = int, binding = rows }
+@ operand { type = int, binding = cols }
+@ operand { type = int, binding = length }
+main args args {
+    let int rows ← args.rows
+    let int cols ← args.cols
+    let int length ← args.length
+    let size H ← rows
+    let size W ← cols
+    let size N ← length
+    mut tensor<f32, [size H, size W]> src ← tf32[size H, size W] {}
+
+    for exclusive rows let i {
+        for exclusive cols let j {
+            src[[i, j]] ← (i * cols + j + 1) ↦ f32
+        }
+    }
+
+    mut tensor<f32, [size H, size W]> dst ← tf32[size H, size W] {}
+    probe_diff_f(src, mut dst)
+    show(dst)
+    wrap_stencil(src, mut dst)
+    show(dst)
+    laplacian(src, mut dst)
+    show(dst)
+    direct_shift(src, mut dst)
+    show(dst)
+    mut tensor<f32, [size N]> line ← tf32[size N] {}
+
+    for exclusive length let k {
+        line[k] ← (k + 1) ↦ f32
+    }
+
+    mut tensor<f32, [size N]> out ← tf32[size N] {}
+    rank_one(line, mut out)
+    console.out ⇇ "§\n"( out.flatten())
+}
+
++++ text stdout
+[0.5, 1.0, 1.0, 1.0, 1.0, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0, 0.5]
+[30.0, 32.0, 34.0, 30.0, 32.0, 28.0, 18.0, 20.0, 22.0, 18.0, 20.0, 16.0, 30.0, 32.0, 34.0, 30.0, 32.0, 28.0, 18.0, 20.0, 22.0, 18.0, 20.0, 16.0]
+[7.0, 6.0, 6.0, 6.0, 6.0, 5.0, 1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 1.0, 0.0, 0.0, 0.0, 0.0, -1.0, -5.0, -6.0, -6.0, -6.0, -6.0, -7.0]
+[3.0, 4.0, 5.0, 6.0, 6.0, 6.0, 3.0, 4.0, 5.0, 6.0, 6.0, 6.0, 9.0, 10.0, 11.0, 12.0, 12.0, 12.0, 15.0, 16.0, 17.0, 18.0, 18.0, 18.0]
+[104.0, 105.0, 101.0, 202.0, 303.0]

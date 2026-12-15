@@ -1,0 +1,51 @@
++++ toml
+embed = true
+term = "textus"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "call_expr", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "text"
+canonical = false
+summary = "s[i] on a string is the i-th Unicode character, not the i-th byte; it dies only when i is out of range."
+syntax = "<string>[<index>]"
+related = ["textus", "textus-quaestiones"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# textus — s[i] is the i-th Unicode character
+# =============================================================================
+#
+# What this teaches:
+#   • `s[i]` on a string counts characters, not bytes: in "Grüße" the
+#     characters at 0, 2 and 3 are G, ü and ß.
+#   • A multi-byte character is one character, so indexing past it lands on
+#     the next one, never inside it.
+#
+# Common mistakes:
+#   • expecting a byte offset — to index per byte, use the ascii type
+#   • indexing past the last character — that dies; it does not wrap or trim
+#
+# See also: textus, textus-quaestiones
+#
+# EXPECTED OUTPUT:
+#   index-unicode.expected
+# =============================================================================
+
+main {
+    let string s ← "Grüße"
+    console.out ⇇ "§\n"(s[0])
+    console.out ⇇ "§\n"(s[2])
+    console.out ⇇ "§\n"(s[3])
+    console.out ⇇ "§\n"(s[4])
+}
+
++++ text stdout
+G
+ü
+ß
+e

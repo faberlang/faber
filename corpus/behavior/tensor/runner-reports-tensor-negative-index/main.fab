@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_reports_tensor_negative_index"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor get invalid index"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tf32[] seed ← vacua
+    varia tf32[2] input ← tf32[2] {}
+    varia numerus index ← 0
+    index ← index - 1
+    console.out ⇇ "§\n"(input.accipe([index]))
+}

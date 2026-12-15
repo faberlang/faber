@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+diagnostics = ["E1539"]
+
++++ faber
+fn make() → ref list<b8> {
+    let string text ← "abc"
+    return text.bytes()
+}
+
+main {}

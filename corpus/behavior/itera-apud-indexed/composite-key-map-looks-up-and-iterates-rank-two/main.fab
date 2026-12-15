@@ -1,0 +1,35 @@
++++ toml
+origin = "crates/radix-module/src/mir/itera_apud_indexed_test.rs::composite_key_map_looks_up_and_iterates_rank_two"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# A composite-key tabula (`tabula<iuncta<K1, K2>, V>`) binds each key part.
+# Map iteration order is unspecified, so the case asserts per-key facts,
+# not line order.
+
++++ faber test
+probandum "composite key map looks up and iterates rank two" {
+    proba "lookup and length" {
+        varia tabula<iuncta<textus, numerus>, numerus> sales ← vacua
+        sales[["east", 2024]] ← 5
+        sales[["west", 2024]] ← 7
+        sales[["east", 2024]] ← 6
+        adfirma sales[["east", 2024]] ≡ 6
+        adfirma sales[["west", 2024]] ≡ 7
+        adfirma sales.longitudo() ≡ 2
+    }
+    proba "each apud part goes back into the key brackets" {
+        varia tabula<iuncta<textus, numerus>, numerus> sales ← vacua
+        sales[["east", 2024]] ← 6
+        sales[["west", 2024]] ← 7
+        varia numerus total ← 0
+        itera ex sales apud [regio, annus] sit v {
+            adfirma sales[[regio, annus]] ≡ v
+            total ← total + v
+        }
+        adfirma total ≡ 13
+    }
+}

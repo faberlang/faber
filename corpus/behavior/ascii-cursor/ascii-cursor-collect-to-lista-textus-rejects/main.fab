@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ascii_cursor_test.rs::ascii_cursor_collect_to_lista_textus_rejects"
+locale = "la"
+diagnostics = ["E1363"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit ascii s ← 'ab'
+    sit lista<textus> xs ← s.cursor() ↦ lista<textus>
+    console.out ⇇ "§\n"( xs)
+}

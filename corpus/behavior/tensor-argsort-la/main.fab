@@ -1,0 +1,21 @@
++++ toml
+locale = "la"
+
+[build]
+target = "clif"
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<i64, [4]> v ↤ [10, 30, 20, 30]
+    console.out ⇇ "§\n"(v.argsort().flatten())
+    console.out ⇇ "§\n"(v.argsort<via descendens>().flatten())
+    sit tensor<i64, [2, 3]> m ↤ [3, 1, 3, 2, 2, 0]
+    console.out ⇇ "§\n"(m.argsort(axis 1).flatten())
+}
+
++++ text stdout
+[0, 2, 1, 3]
+[1, 3, 2, 0]
+[1, 0, 2, 2, 0, 1]

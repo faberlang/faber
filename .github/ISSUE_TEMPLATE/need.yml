@@ -1,0 +1,54 @@
+# The Need form: one small, self-contained piece of work, written so an agent can do it alone
+# (about 30 minutes, landing as one pull request). Larger work is an epic: file its parts as
+# separate needs and add them as sub-issues; order them with "blocked by" where order matters.
+name: Need
+description: One small piece of work an agent (or a person) can do and land as one pull request
+type: Task
+projects: ["faberlang/1"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write for an agent that knows the repository but not this conversation. Never name other issues' internal handles in the title; link issues in the body instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What is wrong or wanted
+      description: The problem or the goal, in plain words.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to see it
+      description: A command, a minimal Faber program, or a failing test that shows the problem today.
+      render: shell
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: A short list of checkable outcomes. The pull request is judged against these.
+      placeholder: |
+        - ...
+        - no test is removed or weakened
+    validations:
+      required: true
+  - type: textarea
+    id: tests
+    attributes:
+      label: Tests to run
+      description: The targeted tests that prove it (the lean Cranelift build is the default).
+      render: shell
+  - type: input
+    id: crates
+    attributes:
+      label: Crates
+      description: The crates this touches, by name (each crate has a label of the same name; add those labels too).
+      placeholder: radix-mir-clif, radix-kir
+  - type: checkboxes
+    id: policy
+    attributes:
+      label: Policy
+      options:
+        - label: This changes the Faber language (needs the operator's sign-off; label it `language`)
+        - label: This is kernel, device or tensor performance work (verify Metal/CUDA correctness; label it `kernel`)

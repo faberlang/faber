@@ -1,0 +1,29 @@
++++ toml
+term = "import-values"
+kind = "concept"
+grammar = ["fab_file", "program"]
+category = "arithmetic"
+canonical = false
+summary = "Export constants for float store policy checks."
+syntax = "const f64 TWO = 2.0"
+related = ["trapping"]
+locale = "en"
+no_expected = "prints-nothing"
+
++++ faber
+@ public
+const f64 TWO = 2.0
+
+@ public
+const i64 TWO_INT = 2
+
+@ public
+const i64 THREE = 3
+
+@ public
+fn computed_float() → f64 { return 2.0 }
+
+@ public
+fn computed_nan() → f64 { return NaN }
+
+main {}

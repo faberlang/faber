@@ -1,0 +1,26 @@
++++ toml
+origin = "corpus/simulations/swarm-decimal/repros/g10b-clif-u64-constant.fab"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The u64 maximum passed as a `wrapping<u64>` argument builds and runs on
+# every target: an integer constant beyond i64 reaches a 64-bit modular
+# parameter as its exact low 64 bits, the logical shift narrows it, and the
+# conversion back to `int` observes `(2^64-1) >> 33` = 2147483647.
+
+fn g(wrapping<u64> h) → int {
+    let wrapping<u64> m ← h ⇒ 33
+    return m ↦ int ⊥ 0
+}
+
+main {
+    console.out ⇇ "§\n"(g(18446744073709551615))
+}
+
++++ text stdout
+2147483647

@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::optio_typus_requires_identifier"
+locale = "la"
+diagnostics = ["E0141"]
+
++++ faber
+@ optio output typus
+{}

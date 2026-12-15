@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::sparse_tensor_conversio_rejects_element_change"
+locale = "la"
+diagnostics = ["E1422"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit tf32[2] dense ← vacua
+  sit sf64[2] sparse ← dense ↦ sf64[2]
+  console.out ⇇ "§\n"( sparse.longitudo())
+}

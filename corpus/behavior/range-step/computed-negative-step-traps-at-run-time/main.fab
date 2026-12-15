@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/range_step_test.rs::computed_negative_step_traps_at_run_time"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "range step must be positive"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A step computed negative before the walk traps before the body runs.
+main {
+    mut int s ← 2
+    s ← s - 5
+
+    for exclusive 2 step s let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("unreached")
+}
+
++++ text stdout
+

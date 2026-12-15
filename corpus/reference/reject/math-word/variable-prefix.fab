@@ -1,0 +1,24 @@
++++ toml
+embed = true
+locale = "en"
+term = "math-word-shadow-variable-prefix"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "unary_expr", "MATH_WORD", "expression", "literal", "redde_stmt"]
+category = "arithmetic"
+summary = "A variable named like a math word refuses the prefix form: neither reading is chosen."
+syntax = "let … cos … / cos <operand> — rejected"
+related = ["math-word"]
+no_expected = "rejects"
+diagnostics = ["E0504"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+main {
+    let f32 cos ← 3.0
+    let f32 x ← 1.0
+    console.out ⇇ "§\n"(cos x)
+}

@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/sink_method_test.rs::sink_method_appends_on_a_set"
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut set<int> ys ← []
+    ys.sink(3)
+    console.out ⇇ "§\n"(ys.length())
+}

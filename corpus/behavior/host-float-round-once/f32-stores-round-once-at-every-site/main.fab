@@ -1,0 +1,74 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A store is any place a value of an f32 expression lands: a `let` or `mut`
+# cell, an assignment, a field, a list element, a call argument, a return, a
+# closure return and a printed operand. Each rounds the f64 value once. The
+# same expression, (a + one) - a, is 1.0 at every site; rounded to f32 after
+# each operation it would be 0.0 at every site.
+class Cell {
+    mut f32 v
+}
+
+fn pass(f32 x) → f32 {
+    return x
+}
+
+fn chain(f32 a, f32 b) → f32 {
+    return a + b - a
+}
+
+main {
+    let f32 a ← 16777216.0 + 0.0
+    let f32 one ← 1.0 + 0.0
+
+    let f32 declared ← a + one - a
+    console.out ⇇ "§\n"(declared)
+
+    mut f32 assigned ← 0.0 + 0.0
+    assigned ← a + one - a
+    console.out ⇇ "§\n"(assigned)
+
+    mut f32 stepped ← 16777216.0 + 0.0
+    stepped ← stepped + one - stepped
+    console.out ⇇ "§\n"(stepped)
+
+    mut Cell cell ← Cell { v = 0.0 + 0.0 }
+    cell.v ← a + one - a
+    console.out ⇇ "§\n"(cell.v)
+
+    mut lf32 held ← [0.0 + 0.0, 0.0 + 0.0]
+    held[0] ← a + one - a
+    console.out ⇇ "§\n"(held[0])
+
+    let lf32 listed ← [a + one - a, a + one - a]
+    console.out ⇇ "§\n"(listed[1])
+
+    console.out ⇇ "§\n"(pass(a + one - a))
+    console.out ⇇ "§\n"(chain(a, one))
+
+    let (f32) capture → f32 shifted ← fn (f32 z) capture → f32 {
+        return z + one - z
+    }
+    console.out ⇇ "§\n"(shifted(a))
+
+    console.out ⇇ "§\n"(0.0 + (a + one - a))
+}
+
++++ text stdout
+1.0
+1.0
+1.0
+1.0
+1.0
+1.0
+1.0
+1.0
+1.0
+1.0

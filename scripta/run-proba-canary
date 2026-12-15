@@ -1,0 +1,335 @@
+#!/usr/bin/env bash
+# Proba canary ratchet runner (validation step 3) and blocked-census worklist.
+#
+# Default: run `faber test` on every live entry in scripta/proba-canary.list.
+# Entries must be fully green (0 failed, 0 blocked). Residuals stay commented
+# in the list with their blocking gap until a follow-on lowering goal turns
+# them green (rpx-03 / rpx-05 pattern).
+#
+#   ./scripta/run-proba-canary                 # canary (fail-closed)
+#   ./scripta/run-proba-canary --census [PATH] # JSON worklist (default: lib/norma)
+#   ./scripta/run-proba-canary --census --output FILE [PATH...]
+#
+# List entries and census paths are relative to this repository root (or
+# absolute). FABER_LIBRARY_HOME, when set, is passed through to `faber test`
+# unchanged; it is never computed here.
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+ROOT="$(pwd)"
+SCRIPTA="$ROOT/scripta"
+
+LIST="$SCRIPTA/proba-canary.list"
+
+MODE="canary"
+OUTPUT=""
+CENSUS_PATHS=()
+
+usage() {
+  cat <<'EOF'
+usage: ./scripta/run-proba-canary [--census] [--output FILE] [PATH...]
+
+  (default)   run faber test on scripta/proba-canary.list (fail-closed)
+  --census    JSON blocked-census worklist for PATH... (default: lib/norma)
+  --output    write census JSON to FILE (also prints to stdout)
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --census)
+      MODE="census"
+      shift
+      ;;
+    --output)
+      [[ $# -ge 2 ]] || { echo "error: --output requires a path" >&2; exit 2; }
+      OUTPUT="$2"
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      CENSUS_PATHS+=("$@")
+      break
+      ;;
+    -*)
+      echo "error: unknown flag $1" >&2
+      usage >&2
+      exit 2
+      ;;
+    *)
+      CENSUS_PATHS+=("$1")
+      shift
+      ;;
+  esac
+done
+
+faber_bin() {
+  if [[ -x "$ROOT/target/debug/faber" ]]; then
+    printf '%s\n' "$ROOT/target/debug/faber"
+  else
+    printf '%s\n' ""
+  fi
+}
+
+# The debug binary is trusted only while it is newer than every workspace
+# source; a stale binary would test an older compiler, so rebuild it when it
+# is missing or out of date before the canary runs.
+ensure_fresh_faber_bin() {
+  local bin stale
+  bin="$(faber_bin)"
+  stale=""
+  if [[ -n "$bin" ]]; then
+    stale="$(find "$ROOT/crates" "$ROOT/Cargo.toml" "$ROOT/Cargo.lock" \
+      -type f -newer "$bin" -print -quit 2>/dev/null)"
+  fi
+  if [[ -n "$stale" || -z "$bin" ]]; then
+    echo "=== rebuilding faber debug binary (missing or stale) ===" >&2
+    cargo build -p faber --offline
+  fi
+}
+
+# Per-entry bound so a hung analysis cannot stall the whole canary ratchet.
+run_faber_test() {
+  local abs="$1"
+  shift
+  local bin
+  bin="$(faber_bin)"
+  if [[ -n "$bin" ]]; then
+    python3 - "$bin" "$abs" "$@" <<'PY'
+import os, subprocess, sys
+cmd = [sys.argv[1], "test", "--device", "interpreter", *sys.argv[3:], sys.argv[2]]
+timeout = int(os.environ.get("CANARY_TIMEOUT_SECONDS", "600"))
+try:
+    sys.exit(subprocess.run(cmd, timeout=timeout).returncode)
+except subprocess.TimeoutExpired:
+    sys.stderr.write(f"error: canary entry timed out after {timeout}s: {sys.argv[2]}\n")
+    sys.exit(124)
+PY
+  else
+    python3 - "$abs" "$@" <<'PY'
+import os, subprocess, sys
+cmd = ["cargo", "run", "-p", "faber", "--quiet", "--", "test", "--device", "interpreter", *sys.argv[2:], sys.argv[1]]
+timeout = int(os.environ.get("CANARY_TIMEOUT_SECONDS", "600"))
+try:
+    sys.exit(subprocess.run(cmd, timeout=timeout).returncode)
+except subprocess.TimeoutExpired:
+    sys.stderr.write(f"error: canary entry timed out after {timeout}s: {sys.argv[1]}\n")
+    sys.exit(124)
+PY
+  fi
+}
+
+resolve_canary_path() {
+  local line="$1"
+  if [[ "$line" = /* ]]; then
+    printf '%s\n' "$line"
+  else
+    printf '%s\n' "$ROOT/$line"
+  fi
+}
+
+run_canary() {
+  local line abs ran=0
+  if [[ ! -f "$LIST" ]]; then
+    echo "error: missing $LIST" >&2
+    return 1
+  fi
+  ensure_fresh_faber_bin
+  echo "=== proba canary ratchet (see $LIST) ==="
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%%#*}"
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [[ -z "$line" ]] && continue
+    abs="$(resolve_canary_path "$line")"
+    if [[ ! -e "$abs" ]]; then
+      echo "error: proba canary path missing: $abs (from $LIST)" >&2
+      return 1
+    fi
+    echo "--- faber test $abs ---"
+    run_faber_test "$abs"
+    ran=$((ran + 1))
+  done <"$LIST"
+  if [[ "$ran" -eq 0 ]]; then
+    echo "error: proba-canary.list has no entries" >&2
+    return 1
+  fi
+  echo "=== proba canary: $ran package(s) ok ==="
+}
+
+package_name() {
+  local path="$1"
+  basename "$path"
+}
+
+run_census() {
+  local paths=(${CENSUS_PATHS[@]+"${CENSUS_PATHS[@]}"})
+  if [[ ${#paths[@]} -eq 0 ]]; then
+    paths=("lib/norma")
+  fi
+
+  local tmpdir
+  tmpdir="$(mktemp -d)"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmpdir'" EXIT
+
+  local path abs i=0 json_file err_file status_file
+  echo "=== proba blocked census (${#paths[@]} package(s)) ===" >&2
+  for path in "${paths[@]}"; do
+    if [[ "$path" = /* ]]; then
+      abs="$path"
+    else
+      abs="$ROOT/$path"
+    fi
+    json_file="$tmpdir/$i.json"
+    err_file="$tmpdir/$i.err"
+    status_file="$tmpdir/$i.status"
+    echo "--- faber test --device interpreter --json $abs ---" >&2
+    # Per-package bound so a hung analysis cannot stall the worklist.
+    set +e
+    python3 - "$json_file" "$err_file" "$status_file" "$abs" "$(faber_bin)" "$ROOT" <<'PY'
+import os, subprocess, sys
+json_file, err_file, status_file, abs_path, bin_path, root = sys.argv[1:7]
+env = os.environ.copy()
+if bin_path:
+    cmd = [bin_path, "test", "--device", "interpreter", "--json", abs_path]
+else:
+    cmd = ["cargo", "run", "-p", "faber", "--quiet", "--", "test", "--device", "interpreter", "--json", abs_path]
+with open(json_file, "w") as stdout, open(err_file, "w") as stderr:
+    try:
+        result = subprocess.run(
+            cmd, stdout=stdout, stderr=stderr, env=env, cwd=root, timeout=180
+        )
+        code = result.returncode
+    except subprocess.TimeoutExpired:
+        stderr.write("error: blocked census timed out after 180s\n")
+        code = 124
+open(status_file, "w").write(str(code) + "\n")
+PY
+    set -e
+    printf '%s\t%s\n' "$abs" "$i" >>"$tmpdir/index"
+    i=$((i + 1))
+  done
+
+  python3 - "$tmpdir" "$OUTPUT" <<'PY'
+import json, os, sys, pathlib
+
+tmpdir = pathlib.Path(sys.argv[1])
+output = sys.argv[2] if len(sys.argv) > 2 else ""
+index_path = tmpdir / "index"
+packages = []
+all_blocked = []
+gap_map = {}
+
+def classify_package_error(stderr: str) -> str:
+    text = stderr.strip()
+    if "no faber.toml found" in text:
+        return "manifest-less directory"
+    if "package analysis failed" in text:
+        return "package analysis failed"
+    first = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    if first.startswith("error: "):
+        first = first[len("error: "):]
+    return first or "package test failed"
+
+def add_gap(gap: str, case: str):
+    entry = gap_map.setdefault(gap, {"gap": gap, "count": 0, "cases": []})
+    entry["count"] += 1
+    entry["cases"].append(case)
+
+for line in index_path.read_text().splitlines():
+    if not line.strip():
+        continue
+    abs_path, idx = line.split("\t", 1)
+    name = os.path.basename(abs_path.rstrip("/"))
+    json_file = tmpdir / f"{idx}.json"
+    err_file = tmpdir / f"{idx}.err"
+    status = int((tmpdir / f"{idx}.status").read_text().strip() or "1")
+    stdout = json_file.read_text() if json_file.exists() else ""
+    stderr = err_file.read_text() if err_file.exists() else ""
+    parsed = None
+    start = stdout.find("{")
+    if start >= 0 and status != 124:
+        try:
+            parsed = json.loads(stdout[start:])
+        except json.JSONDecodeError:
+            parsed = None
+    if parsed is not None:
+        census = parsed.get("census") or {"blocked": [], "gaps": []}
+        blocked = census.get("blocked") or []
+        pkg = {
+            "path": abs_path,
+            "name": name,
+            "exit": status,
+            "passed": parsed.get("passed", 0),
+            "failed": parsed.get("failed", 0),
+            "blocked": parsed.get("blocked", len(blocked)),
+            "skipped": parsed.get("skipped", 0),
+            "error": None,
+            "census": census,
+        }
+        for item in blocked:
+            row = dict(item)
+            row["package"] = name
+            all_blocked.append(row)
+            add_gap(row.get("gap") or "unknown", f"{name}::{row.get('path', '')}")
+        packages.append(pkg)
+        continue
+
+    gap = (
+        "blocked census timed out"
+        if status == 124
+        else classify_package_error(stderr)
+    )
+    err = next(
+        (line[7:] for line in stderr.splitlines() if line.startswith("error: ")),
+        stderr.strip().splitlines()[-1] if stderr.strip() else "package test failed",
+    )
+    census = {
+        "blocked": [],
+        "gaps": [{"gap": gap, "count": 1, "cases": [name]}],
+    }
+    packages.append({
+        "path": abs_path,
+        "name": name,
+        "exit": status,
+        "passed": 0,
+        "failed": 0,
+        "blocked": 0,
+        "skipped": 0,
+        "error": err,
+        "census": census,
+    })
+    add_gap(gap, name)
+
+gaps = [gap_map[key] for key in sorted(gap_map)]
+worklist = {
+    "packages": packages,
+    "blocked": all_blocked,
+    "gaps": gaps,
+    "passed": sum(p.get("passed") or 0 for p in packages),
+    "failed": sum(p.get("failed") or 0 for p in packages),
+    "blocked_count": sum(p.get("blocked") or 0 for p in packages),
+    "package_errors": sum(1 for p in packages if p.get("error")),
+}
+text = json.dumps(worklist, indent=2) + "\n"
+sys.stdout.write(text)
+if output:
+    pathlib.Path(output).write_text(text)
+PY
+}
+
+if [[ "$MODE" == "census" ]]; then
+  run_census
+else
+  if [[ ${#CENSUS_PATHS[@]} -gt 0 || -n "$OUTPUT" ]]; then
+    echo "error: PATH / --output require --census" >&2
+    exit 2
+  fi
+  run_canary
+fi

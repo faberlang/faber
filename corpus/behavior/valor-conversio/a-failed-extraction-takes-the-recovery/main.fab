@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/mir-emit-harness/src/sexp_valor_test.rs::a_failed_extraction_takes_the_recovery_or_raises_the_runner_text"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Punctum {
+    mut int x
+    mut int y
+}
+# An extraction that cannot succeed takes the ⊥ recovery: a list value into a
+# string list, a genus, and a map.
+main {
+    let value xs ← [1, 2] ↦ value
+    let list<string> bad ← xs ↦ list<string> ⊥ ["no"]
+    console.out ⇇ "§\n"(bad)
+    let Punctum miss ← xs ↦ Punctum ⊥ Punctum { x = 1, y = 2 }
+    console.out ⇇ "§\n"(miss)
+    let map<string, int> notmap ← xs ↦ map<string, int> ⊥ { "k": 0 }
+    console.out ⇇ "§\n"(notmap.get("k") coalesce (-1))
+}
+
++++ text stdout
+["no"]
+Punctum { x = 1, y = 2 }
+0

@@ -1,0 +1,10 @@
++++ toml
+locale = "la"
+diagnostics = ["E1138"]
+
++++ faber
+typus Plana = lista<f32>
+
+functio fabrica(Plana plana) → tensor<f32, [4]> {
+    redde plana ↦ tensor<f32, [4]>
+}

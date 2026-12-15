@@ -1,0 +1,16 @@
++++ toml
+locale = "la"
+diagnostics = ["E0539"]
+
++++ faber
+genus G {
+    sit textus ∪ nihil nomen
+}
+
+functio f(G g) → numerus {
+    si g.nomen ⊨ nihil {
+        redde g.nomen.longitudo()
+    }
+
+    redde 0
+}

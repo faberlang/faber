@@ -1,0 +1,19 @@
++++ toml
+embed = true
+term = "⋅"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "expression", "multiplicative_expr"]
+category = "tensor"
+summary = "Retired middle dot is an identifier boundary even without surrounding spaces."
+syntax = "a·b — rejected; write a ⋅ b"
+related = ["vector", "matrix", "tensor"]
+locale = "en"
+diagnostics = ["E0396"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let _ product ← left·right
+}

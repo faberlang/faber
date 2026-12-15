@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::textus_to_sized_numerus_just_over_upper_boundary"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "text to integer conversion out of range"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit u8 v ← "256" ↦ u8
+    console.out ⇇ "§\n"(v)
+}

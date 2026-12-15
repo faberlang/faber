@@ -1,0 +1,23 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Punctum {
+    varia numerus x
+    varia numerus y
+}
+functio fac() fiet → Punctum {
+    redde Punctum { x = 3, y = 4 }
+}
+incipit fiet {
+    sit {x, y} ← exspecta fac()
+    console.out ⇇ "§\n"(x + y)
+}
+
++++ text stdout
+7

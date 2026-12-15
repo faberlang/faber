@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::valor_lista_to_lista_numerus_preserves_dynamic_strictness_per_element"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<valor> raw ← ["5"]
+    sit lista<numerus> parsed ← raw ↦ lista<numerus> ⊥ [0]
+    console.out ⇇ "§\n"(parsed)
+}
+
++++ text stdout
+[0]

@@ -1,0 +1,51 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Infallible rounding methods do not invoke the wrappers' catch handler.
+
+functio prop_pavimentum(fractus x) → numerus ⇥ textus {
+    redde x.floor()
+}
+
+functio prop_rotunda(fractus x) → numerus ⇥ textus {
+    redde x.round()
+}
+
+functio prop_tectum(fractus x) → numerus ⇥ textus {
+    redde x.ceiling()
+}
+
+functio prop_trunca(fractus x) → numerus ⇥ textus {
+    redde x.truncate()
+}
+
+functio check_all(fractus x) → textus {
+    fac {
+        sit numerus a ← prop_pavimentum(x)
+        sit numerus b ← prop_rotunda(x)
+        sit numerus c ← prop_tectum(x)
+        sit numerus d ← prop_trunca(x)
+        redde "ok"
+    } cape e {
+        redde "caught"
+    }
+}
+
+incipit {
+    console.out ⇇ "§\n"(check_all(2.7))
+    console.out ⇇ "§\n"(check_all(-2.3))
+    console.out ⇇ "§\n"(check_all(4.5))
+    console.out ⇇ "§\n"(check_all(-0.5))
+}
+
++++ text stdout
+ok
+ok
+ok
+ok

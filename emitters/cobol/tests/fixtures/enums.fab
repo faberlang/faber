@@ -1,0 +1,105 @@
++++ toml
+locale = "en"
+
++++ faber
+enum Color {
+    rubrum,
+    viridis,
+    caeruleum
+}
+
+enum Code {
+    ok = 0,
+    warn = 10,
+    fail = 20
+}
+
+union State {
+    Idle,
+    Busy
+}
+
+fn shade(Color c) → int {
+    switch c {
+        case Color.rubrum {
+            return 1
+        }
+        case Color.viridis {
+            return 2
+        }
+        case Color.caeruleum {
+            return 3
+        }
+    }
+}
+
+fn flip(State s) → State {
+    match s {
+        case Idle {
+            return Busy
+        }
+        case Busy {
+            return Idle
+        }
+    }
+}
+
+fn bucket(int n) → int {
+    switch n {
+        case 1 {
+            return 100
+        }
+        case -2 {
+            return 300
+        }
+        default {
+            return 0
+        }
+    }
+}
+
+main {
+    let Color c ← Color.viridis
+    print c
+    print Code.warn
+    print c ≡ Color.viridis, c ≢ Color.rubrum
+    print shade(c)
+    let State s ← Idle
+    print s
+    print flip(s)
+    print flip(flip(s))
+    mut Code latest ← Code.ok
+    latest ← Code.fail
+    print "latest §"(latest)
+    print bucket(1)
+    print bucket(-2)
+    print bucket(9)
+    mut int hits ← 0
+
+    for exclusive 6 let i {
+        switch i % 3 {
+            case 0 {
+                hits ← hits + 10
+            }
+            case 1 {
+                hits ← hits + 1
+            }
+            default {
+            }
+        }
+    }
+
+    print hits
+
+    match latest {
+        case Code.ok {
+            print "ok"
+        }
+        case Code.warn {
+            print "warn"
+        }
+        case Code.fail {
+            print "fail"
+        }
+    }
+}

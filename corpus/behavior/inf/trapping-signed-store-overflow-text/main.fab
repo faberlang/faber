@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer overflow"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn store(inf source) {
+    let i8 value ← source
+    console.out ⇇ "§\n"(value)
+}
+
+main {
+    let inf source ← 128
+    store(source)
+}

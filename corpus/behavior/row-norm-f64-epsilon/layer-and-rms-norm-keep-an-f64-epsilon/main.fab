@@ -1,0 +1,111 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `layer_norm(axis 1)` over an f64 tensor with a literal epsilon keeps the epsilon at f64.
+# The rows' variance is of the size of the epsilon (1e-12), so the epsilon rounded to f32
+# would move every element by about 1e-9 relative: the host checks each element against an
+# f64 recompute within 1e-12 relative. An epsilon below f32's range (1e-50) is held at f64
+# too, and gives the normalization with no visible epsilon. Prints the count of elements
+# outside that tolerance. Run on `--device cpu`.
+@ kernel
+@ public
+fn layer_tiny_eps<size R>(tensor<f64, [R, 4]> x, tensor<f64, [4]> g, mut tensor<f64, [R, 4]> o) → void {
+    o ⇇ x.layer_norm(axis 1, 1.0e-12, g)
+}
+
+@ kernel
+@ public
+fn layer_below_f32<size R>(tensor<f64, [R, 4]> x, tensor<f64, [4]> g, mut tensor<f64, [R, 4]> o) → void {
+    o ⇇ x.layer_norm(axis 1, 1.0e-50, g)
+}
+
+@ kernel
+@ public
+fn rms_tiny_eps<size R>(tensor<f64, [R, 4]> x, tensor<f64, [4]> g, mut tensor<f64, [R, 4]> o) → void {
+    o ⇇ x.rms_norm(axis 1, 1.0e-12, g)
+}
+
+@ kernel
+@ public
+fn rms_below_f32<size R>(tensor<f64, [R, 4]> x, tensor<f64, [4]> g, mut tensor<f64, [R, 4]> o) → void {
+    o ⇇ x.rms_norm(axis 1, 1.0e-50, g)
+}
+
+fn want_of<size R>(tensor<f64, [R, 4]> x, tensor<f64, [4]> g, int r, int c, f64 eps, int form) → f64 {
+    mut f64 sum ← 0.0
+    mut f64 sumsq ← 0.0
+
+    for exclusive 4 let j {
+        sum ← sum + x[[r, j]]
+        sumsq ← sumsq + x[[r, j]] * x[[r, j]]
+    }
+
+    let f64 mean ← sum / 4.0
+    mut f64 centered ← 0.0
+
+    for exclusive 4 let j {
+        centered ← centered + (x[[r, j]] - mean) * (x[[r, j]] - mean)
+    }
+
+    if form ≡ 0 then return (x[[r, c]] - mean) / (centered / 4.0 + eps).sqrt() * g[[c]]
+
+    return x[[r, c]] / (sumsq / 4.0 + eps).sqrt() * g[[c]]
+}
+
+fn bad_count<size R>(tensor<f64, [R, 4]> x, tensor<f64, [4]> g, tensor<f64, [R, 4]> o, f64 eps, int form) → int {
+    mut int bad ← 0
+
+    for exclusive 2 let r {
+        for exclusive 4 let c {
+            let f64 want ← want_of(x, g, r, c, eps, form)
+
+            if (o[[r, c]] - want).abs() ≻ 0.000000000001 * want.abs() {
+                bad ← bad + 1
+            }
+        }
+    }
+
+    return bad
+}
+
+main {
+    let size SR ← 2
+    mut tensor<f64, [size SR, 4]> x ← tf64[size SR, 4] {}
+
+    for exclusive 2 let i {
+        for exclusive 4 let j {
+            x[[i, j]] ← 0.000001 * ((i * 3 + j * 2 + 1) ↦ f64)
+        }
+    }
+
+    mut tensor<f64, [4]> g ← tf64[4] {}
+
+    for exclusive 4 let j {
+        g[[j]] ← 1.0 + 0.25 * (j ↦ f64)
+    }
+
+    mut tensor<f64, [size SR, 4]> a ← tf64[size SR, 4] {}
+    layer_tiny_eps(x, g, mut a)
+    console.out ⇇ "§\n"(bad_count(x, g, a, 0.000000000001, 0))
+    mut tensor<f64, [size SR, 4]> b ← tf64[size SR, 4] {}
+    layer_below_f32(x, g, mut b)
+    console.out ⇇ "§\n"(bad_count(x, g, b, 1.0e-50, 0))
+    mut tensor<f64, [size SR, 4]> c ← tf64[size SR, 4] {}
+    rms_tiny_eps(x, g, mut c)
+    console.out ⇇ "§\n"(bad_count(x, g, c, 0.000000000001, 1))
+    mut tensor<f64, [size SR, 4]> d ← tf64[size SR, 4] {}
+    rms_below_f32(x, g, mut d)
+    console.out ⇇ "§\n"(bad_count(x, g, d, 1.0e-50, 1))
+}
+
++++ text stdout
+0
+0
+0
+0

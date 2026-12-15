@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::cast_ascription_rejects_runtime_float_into_integer"
+locale = "la"
+diagnostics = ["E1392"]
+
++++ faber
+functio truncate(fractus x) → numerus {
+    redde x ∷ numerus
+}

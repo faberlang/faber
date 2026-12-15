@@ -1,0 +1,100 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:deque" let deque
+
+main {
+    mut deque.Deque<int> d ← deque.empty<int>()
+    console.out ⇇ "§\n"( d.is_empty())
+    d.append(1)
+    d.append(2)
+    d.prepend(0)
+    console.out ⇇ "§\n"( d.to_list())
+    console.out ⇇ "§\n"( d.length())
+    console.out ⇇ "§\n"( d.first())
+    console.out ⇇ "§\n"( d.last())
+    console.out ⇇ "§\n"( d.pop_front())
+    console.out ⇇ "§\n"( d.pop_back())
+    console.out ⇇ "§\n"( d.to_list())
+    console.out ⇇ "§\n"( d.pop_back())
+    console.out ⇇ "§\n"( d.pop_back())
+    console.out ⇇ "§\n"( d.is_empty())
+    mut deque.Deque<string> e ← deque.from_list<string>(["a", "b", "c"])
+    console.out ⇇ "§\n"( e.length())
+    e.prepend("z")
+    console.out ⇇ "§\n"( e.to_list())
+    console.out ⇇ "§\n"( e.pop_front())
+    console.out ⇇ "§\n"( e.first())
+    mut deque.Deque<int> g ← deque.empty<int>()
+    console.out ⇇ "§\n"( g.first())
+    console.out ⇇ "§\n"( g.pop_front())
+
+    # many ops
+    for exclusive 1000 let i {
+        g.append(i)
+        g.prepend(-i)
+    }
+
+    console.out ⇇ "§\n"( g.length())
+
+    for exclusive 1000 let i {
+        let int ∪ none x ← g.pop_front()
+    }
+
+    console.out ⇇ "§\n"( g.length())
+    console.out ⇇ "§\n"( g.first())
+
+    # Alternating front/back drain exercises half-split rebalancing.
+    mut deque.Deque<int> alt ← deque.from_list<int>([1, 2, 3, 4, 5, 6])
+    mut list<int> drained ← []
+
+    for exclusive 3 let ? {
+        drained.append(alt.pop_front() ⁇ (-1))
+        drained.append(alt.pop_back() ⁇ (-1))
+    }
+
+    assert alt.is_empty()
+    console.out ⇇ "§\n"( drained)
+
+    mut deque.Deque<int> big ← deque.empty<int>()
+
+    for exclusive 1024 let i {
+        big.append(i)
+    }
+
+    for exclusive 512 let i {
+        assert (big.pop_front() ⁇ (-1)) ≡ i
+        assert (big.pop_back() ⁇ (-1)) ≡ 1023 - i
+    }
+
+    assert big.is_empty()
+}
+
++++ text stdout
+true
+[0, 1, 2]
+3
+0
+2
+0
+2
+[1]
+1
+none
+true
+3
+["z", "a", "b", "c"]
+z
+a
+none
+none
+2000
+1000
+0
+[1, 6, 2, 5, 3, 4]

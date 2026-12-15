@@ -1,0 +1,38 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/method_receiver_test.rs::a_projected_receiver_place_is_rebuilt_from_the_write_back"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A writing method on a receiver that is a field or a list element changes the
+# value stored there, not a copy.
+class C {
+    mut int n = 1
+
+    fn set_five() → void {
+        self.n ← 5
+    }
+}
+
+class Outer {
+    mut C inner = C {}
+}
+
+main {
+    mut Outer outer ← Outer {}
+    outer.inner.set_five()
+    console.out ⇇ "§\n"(outer.inner.n)
+    mut list<C> cs ← [C {}, C {}]
+    cs[1].set_five()
+    console.out ⇇ "§\n"(cs[0].n)
+    console.out ⇇ "§\n"(cs[1].n)
+}
+
++++ text stdout
+5
+1
+5

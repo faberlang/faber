@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::tensor_family_conversion_tensor_to_vector_accepts"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0]
+    let tf32[3] t ← flat ↦ tensor<f32, [3]>
+    let vector<f32, [3]> v ← t ↦ vector<f32, [3]>
+    console.out ⇇ "§\n"(v[1])
+}
+
++++ text stdout
+2.0

@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ratio_test.rs::ratio_keyword_label_member_access_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio first() → f32 {
+    sit ratio<fixum: f32> r ← ratio<fixum: f32> { fixum = 1.0 }
+    redde r.fixum
+}

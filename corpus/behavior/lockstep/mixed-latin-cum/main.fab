@@ -1,0 +1,27 @@
++++ toml
+locale = "la"
+[build]
+target = "clif"
+
++++ faber
+importa ex "norma:console"
+
+functio finis(numerus n) → numerus { redde n }
+
+incipit {
+    itera ex [1, 2, 3] cum ante finis(3) sit x cum i {
+        console.out ⇇ "§ §\n"(x, i)
+    }
+
+    itera usque finis(2) cum [1, 2, 3] cum retro 1 … 3 sit i cum x cum j {
+        console.out ⇇ "§ § §\n"(i, x, j)
+    }
+}
+
++++ text stdout
+1 0
+2 1
+3 2
+0 1 3
+1 2 2
+2 3 1

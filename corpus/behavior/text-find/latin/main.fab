@@ -1,0 +1,46 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit textus s ← "aé🦊é"
+    console.out ⇇ "§\n"(s.reperi("a") vel -1)
+    console.out ⇇ "§\n"(s.reperi("é") vel -1)
+    console.out ⇇ "§\n"(s.reperi("é", 2) vel -1)
+    console.out ⇇ "§\n"(s.reperi("🦊é", 1) vel -1)
+    console.out ⇇ "§\n"(s.reperi("x") vel -1)
+    console.out ⇇ "§\n"(s.reperi("", 4) vel -1)
+    console.out ⇇ "§\n"(s.reperi("", 5) vel -1)
+    console.out ⇇ "§\n"(s.reperi("", -1) vel -1)
+    console.out ⇇ "§\n"(s.reperi("é", -1) vel -1)
+    console.out ⇇ "§\n"(s.reperi("") vel -1)
+    console.out ⇇ "§\n"(s.reperi("é", 4) vel -1)
+    sit textus textus_inanis ← ""
+    console.out ⇇ "§\n"(textus_inanis.reperi("") vel -1)
+    console.out ⇇ "§\n"(textus_inanis.reperi("", 1) vel -1)
+    console.out ⇇ "§\n"(textus_inanis.reperi("a") vel -1)
+    sit lista<numerus> xs ← [1, 2]
+    console.out ⇇ "§\n"(xs.reperta(functio (numerus x) ∴ x ≻ 1) vel -1)
+}
+
++++ text stdout
+0
+1
+3
+2
+-1
+4
+-1
+-1
+-1
+0
+-1
+0
+-1
+-1
+2

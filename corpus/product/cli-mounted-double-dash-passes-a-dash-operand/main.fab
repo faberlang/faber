@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-program/src/mir/cli_plan_test.rs::package_mir_cli_double_dash_passes_dash_operand_to_a_mounted_command"
+locale = "en"
+
+[case]
+category = "cli"
+args = ["jobs", "run", "--", "-x"]
+
++++ faber
+import from "./jobs"
+
+@ cli { name = "tool" }
+@ commands "jobs" ex jobs
+main args args {
+}
+
++++ text stdout
+-x

@@ -1,0 +1,143 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Non-native wrapping words reduce mod 2^K at every wrapping operation:
+# negation and + − × wrap per operation, / % floor on the exact values with
+# the reduced result stored, and shifts keep the unmasked-count fills.
+# Signed words print sign-extended; unsigned words print their K-bit value.
+fn id(wrapping<unsigned[6]> v) → wrapping<unsigned[6]> {
+    return v
+}
+
+fn neg_u6(wrapping<unsigned[6]> a) → wrapping<unsigned[6]> {
+    return -a
+}
+
+fn add_u6(wrapping<unsigned[6]> a, wrapping<unsigned[6]> b) → wrapping<unsigned[6]> {
+    return a + b
+}
+
+fn sub_u6(wrapping<unsigned[6]> a, wrapping<unsigned[6]> b) → wrapping<unsigned[6]> {
+    return a - b
+}
+
+fn mul_u6(wrapping<unsigned[6]> a, wrapping<unsigned[6]> b) → wrapping<unsigned[6]> {
+    return a * b
+}
+
+fn div_u6(wrapping<unsigned[6]> a, wrapping<unsigned[6]> b) → wrapping<unsigned[6]> {
+    return id(a / b)
+}
+
+fn rem_u6(wrapping<unsigned[6]> a, wrapping<unsigned[6]> b) → wrapping<unsigned[6]> {
+    return id(a % b)
+}
+
+fn nested_u6(wrapping<unsigned[6]> a) → wrapping<unsigned[6]> {
+    return (a * a + a) * a - 1
+}
+
+fn shl_u6(wrapping<unsigned[6]> a, int n) → wrapping<unsigned[6]> {
+    return id(a ⇐ n)
+}
+
+fn shr_u6(wrapping<unsigned[6]> a, int n) → wrapping<unsigned[6]> {
+    return id(a ⇒ n)
+}
+
+fn add_i4(wrapping<signed[4]> a, wrapping<signed[4]> b) → wrapping<signed[4]> {
+    return a + b
+}
+
+fn sub_i4(wrapping<signed[4]> a, wrapping<signed[4]> b) → wrapping<signed[4]> {
+    return a - b
+}
+
+fn mul_i4(wrapping<signed[4]> a, wrapping<signed[4]> b) → wrapping<signed[4]> {
+    return a * b
+}
+
+fn neg_i4(wrapping<signed[4]> a) → wrapping<signed[4]> {
+    return -a
+}
+
+fn div_i4(wrapping<signed[4]> a, wrapping<signed[4]> b) → wrapping<signed[4]> {
+    return a / b
+}
+
+fn rem_i4(wrapping<signed[4]> a, wrapping<signed[4]> b) → wrapping<signed[4]> {
+    return a % b
+}
+
+fn shl_i4(wrapping<signed[4]> a, int n) → wrapping<signed[4]> {
+    return a ⇐ n
+}
+
+fn shr_i4(wrapping<signed[4]> a, int n) → wrapping<signed[4]> {
+    return a ⇒ n
+}
+
+main {
+    let wrapping<unsigned[6]> five ← 5
+    console.out ⇇ "§\n"(neg_u6(five))
+    console.out ⇇ "§\n"(add_u6(50, 20))
+    console.out ⇇ "§\n"(sub_u6(20, 50))
+    console.out ⇇ "§\n"(mul_u6(9, 9))
+    console.out ⇇ "§\n"(div_u6(50, 7))
+    console.out ⇇ "§\n"(rem_u6(50, 12))
+    console.out ⇇ "§\n"(nested_u6(9))
+    console.out ⇇ "§\n"(shl_u6(1, 5))
+    console.out ⇇ "§\n"(shl_u6(1, 6))
+    console.out ⇇ "§\n"(shl_u6(63, 3))
+    console.out ⇇ "§\n"(shr_u6(63, 3))
+    console.out ⇇ "§\n"(shr_u6(63, 6))
+
+    console.out ⇇ "§\n"(add_i4(7, 1))
+    console.out ⇇ "§\n"(sub_i4(-8, 1))
+    console.out ⇇ "§\n"(mul_i4(5, 5))
+    console.out ⇇ "§\n"(neg_i4(5))
+    console.out ⇇ "§\n"(div_i4(-5, 3))
+    console.out ⇇ "§\n"(rem_i4(-5, 3))
+    console.out ⇇ "§\n"(div_i4(-8, -1))
+    console.out ⇇ "§\n"(rem_i4(-8, -1))
+    console.out ⇇ "§\n"(shl_i4(3, 3))
+    console.out ⇇ "§\n"(shl_i4(3, 4))
+    console.out ⇇ "§\n"(shl_i4(7, 2))
+    console.out ⇇ "§\n"(shr_i4(-8, 3))
+    console.out ⇇ "§\n"(shr_i4(7, 3))
+    console.out ⇇ "§\n"(shr_i4(-8, 7))
+}
+
++++ text stdout
+59
+6
+34
+17
+7
+2
+41
+32
+0
+56
+7
+0
+-8
+7
+-7
+-5
+-2
+1
+-8
+0
+-8
+0
+-4
+-1
+0
+-1

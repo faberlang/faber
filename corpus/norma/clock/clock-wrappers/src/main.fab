@@ -1,0 +1,40 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# norma:time clock wrappers: now, active, the unit constants, sleep and the
+# interval Ticker. Only monotone and range facts are asserted, never a
+# specific instant.
+import from "norma:time"
+
+main {
+    assert time.MILLISECOND() ≡ 1
+    assert time.SECOND() ≡ 1000
+    assert time.MINUTE() ≡ 60000
+    assert time.HOUR() ≡ 3600000
+    assert time.DAY() ≡ 86400000
+    let instant<ns> before ← time.now()
+    time.sleep(2)
+    let instant<ns> after ← time.now()
+    assert after ≽ before
+    let int cpu ← time.active()
+    assert cpu ≽ 0
+    let int mark ← time.monotonic()
+    let time.Ticker ticker ← time.interval(1)
+    let instant<ns> tick ← ticker.next()
+    assert tick ≽ before
+    assert time.monotonic() ≽ mark
+    let time.Ticker slow_ticker ← time.interval(5)
+    let int start ← time.monotonic()
+    let instant<ns> slow_tick ← slow_ticker.next()
+    assert time.monotonic() - start ≽ 4000000
+    console.out ⇇ "§\n"( "clock-wrappers-ok")
+}
+
++++ text stdout
+clock-wrappers-ok

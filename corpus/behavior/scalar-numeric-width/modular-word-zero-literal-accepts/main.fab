@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/scalar_numeric_width_test.rs::modular_word_zero_literal_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit modulus<u32> zero ← 0
+    console.out ⇇ "§\n"(zero)
+}

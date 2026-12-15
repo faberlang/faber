@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Pair {
+    let f32 a
+    let f32 b
+    let f32 c
+}
+
+@ public
+kernel mix(tensor<f32, [4]> input, mut tensor<f32, [4]> output) → void {
+    for from input at [i] thread lane let x {
+        let Pair p ← Pair { a = x, b = x * 2.0, c = 3.0 }
+        output[[i]] ← p.a * p.b + p.c
+    }
+}
+
+main {
+    let list<f32, [4]> values ← [1.0, 2.0, 4.0, 8.0]
+    let tensor<f32, [4]> input ← values ↦ tensor<f32, [4]>
+    mut tensor<f32, [4]> output ← empty
+    mix(input, mut output)
+    console.out ⇇ "§\n"(output[[0]])
+    console.out ⇇ "§\n"(output[[1]])
+    console.out ⇇ "§\n"(output[[2]])
+    console.out ⇇ "§\n"(output[[3]])
+}
+
++++ text stdout
+5.0
+11.0
+35.0
+131.0

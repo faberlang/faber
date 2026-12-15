@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/return_path_test.rs::accepts_handled_where_body_and_catch_both_return"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio divide(numerus a, numerus b) → numerus ⇥ textus {
+    si b ≡ 0 {
+        iace "division by zero"
+    }
+
+    redde a / b
+}
+
+functio tutum(numerus a, numerus b) → numerus {
+    fac {
+        redde divide(a, b)
+    }
+    cape err {
+        redde 0
+    }
+}

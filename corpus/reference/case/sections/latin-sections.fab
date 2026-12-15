@@ -1,0 +1,28 @@
++++ toml
+embed = true
+category = "console"
+term = "sections"
+kind = "case"
+locale = "la"
+grammar = ["fab_file"]
+
+# C target limitation; see radix-hir-c README.
+[case.targets.c.expect]
+exit_nonzero = true
+stderr_contains = ["E1765", "import (library modules)"]
+
++++ faber
+importa ex "norma:console"
+
+functio par(numerus n) → bivalens {
+    redde n % 2 ≡ 0
+}
+
+incipit {
+    console.out ⇇ "§\n"(par(4))
+    console.out ⇇ "§\n"(par(7))
+}
+
++++ text stdout
+verum
+falsum

@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/ad_routes_test.rs::zero_and_one_parameter_handlers_are_legal"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[routes]
+clock = "@demo/clock"
+
++++ faber
+@ ad 'clock:now'
+functio nunc() → numerus {
+    redde 1
+}

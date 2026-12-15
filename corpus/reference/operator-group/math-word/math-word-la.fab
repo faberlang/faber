@@ -1,0 +1,70 @@
++++ toml
+embed = true
+term = "math-word-la"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "type_annotation", "owned_type", "base_type", "incipit_stmt", "unary_expr", "MATH_WORD", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+category = "locale"
+summary = "Prefix math words in Latin source: the standard math names, sin x, atan x, tanh x, and exp x, ln x, abs x."
+syntax = "sin <operand> | atan <operand> | tanh <operand> | exp <operand> | ln <operand> | abs <operand> | …"
+related = ["math-word", "fractus-trig"]
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# =============================================================================
+# math-word-la — Prefix math words in the Latin pack
+# =============================================================================
+#
+# What this teaches:
+#   • A prefix word is the locale's method name: `sin x` is `x.sin()`
+#   • The trigonometric family keeps its standard math names in Latin too,
+#     as `matmul` and `norm` do: `atan x`, `asinh x`, never a Latin coinage
+#   • `exp x`, `ln x` and `abs x` are the canonical method names, the same
+#     spellings English writes, so the prefix word and the method always agree
+#   • A word followed by a keyword stays a name: after `ex`, `sin` reads as a
+#     name, never a prefix; a binding may still carry a word's spelling, but
+#     every bare use of the word is then refused, so the list below is named
+#     `duae` for that reason
+#
+# See also: math-word, fractus-trig
+# =============================================================================
+
+incipit {
+    sit f64 x ← 0.5
+    console.out ⇇ "§\n"(sin x ≡ x.sin())
+    console.out ⇇ "§\n"(atan x ≡ x.atan())
+    console.out ⇇ "§\n"(tanh x ≡ x.tanh())
+    console.out ⇇ "§\n"(asinh x ≡ x.asinh())
+    console.out ⇇ "§\n"(cos 0.0)
+    console.out ⇇ "§\n"(exp x ≡ x.exp())
+    console.out ⇇ "§\n"(ln x ≡ x.ln())
+    console.out ⇇ "§\n"(abs(-x) ≡ (-x).abs())
+
+    sit numerus n ← -7
+    console.out ⇇ "§\n"(abs n ≡ n.abs())
+    console.out ⇇ "§\n"(abs n)
+
+    sit lista<f64> duae ← [1.0, 2.0]
+
+    itera ex duae sit v {
+        console.out ⇇ "§\n"(v)
+    }
+}
+
++++ text stdout
+verum
+verum
+verum
+verum
+1.0
+verum
+verum
+verum
+verum
+7
+1.0
+2.0

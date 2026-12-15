@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/praefixum_test.rs::cycle_through_a_callee_is_rejected"
+locale = "la"
+diagnostics = ["E0580"]
+
++++ faber
+functio lege_a() → numerus {
+    redde A
+}
+fixum numerus A = praefixum {
+    redde lege_a() + 1
+}

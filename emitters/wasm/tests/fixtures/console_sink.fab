@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"(2 + 2)
+}

@@ -1,0 +1,20 @@
++++ toml
+embed = true
+term = "imported-constant-const"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "An imported constant that violates a trapping float cell is refused."
+syntax = "trapping<f64, 0.0 … 1.0> = values.TWO"
+related = ["trapping"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "./import-values" let values
+const trapping<f64, 0.0 … 1.0> X = values.TWO
+main {}

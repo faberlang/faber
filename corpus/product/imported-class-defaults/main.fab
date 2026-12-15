@@ -1,0 +1,46 @@
++++ toml
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An imported class built with only `name`: every omitted field takes the
+# default its declaring module wrote. This long comment in the
+# consumer is distinct text so a default read from the wrong file shows up.
+import from "./decl"
+
+main {
+    let decl.Event e ← decl.Event { name = "tick" }
+    console.out ⇇ "§\n"(e.name)
+    console.out ⇇ "§\n"(e.note)
+    console.out ⇇ "§\n"(e.retry)
+    console.out ⇇ "§\n"(e.n)
+    console.out ⇇ "§\n"(e.neg)
+    console.out ⇇ "§\n"(e.f)
+    console.out ⇇ "§\n"(e.b)
+    console.out ⇇ "§\n"(e.xs.length())
+    console.out ⇇ "§\n"(e.ys.length())
+    console.out ⇇ "§\n"(e.inner.a)
+    console.out ⇇ "§\n"(e.calc)
+    console.out ⇇ "§\n"(e.opt)
+}
+
++++ text stdout
+tick
+declared-default
+R
+5
+-7
+1.5
+true
+2
+0
+3
+6
+optdef

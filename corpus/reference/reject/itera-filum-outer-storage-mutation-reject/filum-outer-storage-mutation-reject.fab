@@ -1,0 +1,31 @@
++++ toml
+embed = true
+locale = "la"
+term = "itera-filum-outer-storage-mutation-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "apud_clause", "filum_clause", "assignment", "expression"]
+canonical = false
+summary = "The lane mutates one outer record field; make a private per-lane counter or reduce lane results."
+no_expected = "rejects"
+diagnostics = ["E0884"]
+
+[case.expect]
+check_only = true
+stderr_contains = "outer_storage_mutation"
+
++++ faber
+
+# This intentionally refused thread loop is not independent. The lane mutates one outer record field; make a private per-lane counter or reduce lane results.
+genus Counter {
+    varia numerus count
+
+    @ nucleum
+    functio bump() → vacuum { ego.count ← ego.count + 1 }
+}
+incipit {
+    varia Counter counter ← Counter { count = 0 }
+    varia tensor<numerus, [4]> lanes ← vacua
+
+    itera ex lanes apud [i] filum lane sit value { counter.bump() }
+}

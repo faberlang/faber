@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+diagnostics = ["E0775"]
+
++++ faber
+import from "norma:console"
+
+fn read_name(string source) → string ⇥ fault.IoFault {
+    return source
+}
+
+main {
+    console.out ⇇ "§\n"(read_name("fn"))
+}

@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-mir-wasm/src/operand_test.rs::tuple_reads_use_the_shared_projection_offset_and_field_type"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn select(tuple<int, bool> values) → bool {
+    return values[1]
+}
+
+main {
+    console.out ⇇ "§\n"(select(tuple<int, bool> [42, true]))
+}
+
++++ text stdout
+true

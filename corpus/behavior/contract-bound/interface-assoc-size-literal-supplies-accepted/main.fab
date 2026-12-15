@@ -1,0 +1,38 @@
++++ toml
+origin = "crates/radix-semantic/src/lower/size_decl_test.rs::assoc_size_supply_rows_accept_literal_and_forwarded_forms"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A genus supplies every declared row of its contract with natural
+# literals; each checked row is recorded against the genus.
+implendum Mensuratum {
+    fixum magnitudo N
+    fixum magnitudo M
+    functio lege() → numerus
+}
+
+genus Arca implet Mensuratum {
+    varia numerus pondus
+
+    fixum magnitudo N = 4
+    fixum magnitudo M = 2
+
+    functio lege() → numerus { redde ego.pondus }
+}
+
+functio idem<M implet Mensuratum>(M v) → M {
+    redde v
+}
+
+incipit {
+    sit _ a ← idem(Arca { pondus ← 42 })
+    console.out ⇇ "§\n"(a.lege())
+}
+
++++ text stdout
+42

@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut list<list<int, [4]>> source ← [[1, 2]]
+    let list<list<int, [4]>> declared ← [copy spread source]
+    let _ inferred ← [copy spread source]
+    let _ inferred_source ← [[3]]
+    let _ inferred_both ← [copy spread inferred_source]
+    source[0][0] ← 9
+    console.out ⇇ "§\n"(declared[0][0])
+    console.out ⇇ "§\n"(inferred[0][0])
+    console.out ⇇ "§\n"(source[0][0])
+    console.out ⇇ "§\n"(inferred_both[0][0])
+    console.out ⇇ "§\n"(inferred_source[0][0])
+}
+
++++ text stdout
+1
+1
+9
+3
+3

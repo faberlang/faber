@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Gate: exempla corpus files must have valid +++ TOML frontmatter.
+#
+# Exits non-zero when any exempla file lacks valid frontmatter. Uses
+# audit-exempla-frontmatter.py --strict (see scripta/audit-exempla-frontmatter.py).
+# Invoked by ./scripta/check-static-gates and housekeeping (see AGENTS.md).
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+python3 scripta/audit-exempla-frontmatter.py --strict

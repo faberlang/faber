@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<b8> raw ← |2a 00 00 00|
+    let u32 value ← raw.slice<size 4>(0) ↦ u32 via le
+    console.out ⇇ "§\n"(value)
+}
+
++++ text stdout
+42

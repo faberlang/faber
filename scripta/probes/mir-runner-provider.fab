@@ -1,0 +1,9 @@
++++ toml
+locale = "la"
+
++++ faber
+importa ex "norma:console" sit { write_partial ut output }
+
+incipit {
+    output("probe")
+}

@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::explicit_generic_call_unsolved_hole_still_errors"
+locale = "la"
+diagnostics = ["E1329"]
+
++++ faber
+functio empty<T>() → T {
+    tacet
+}
+
+incipit {
+    sit _ x ← empty<_>()
+}

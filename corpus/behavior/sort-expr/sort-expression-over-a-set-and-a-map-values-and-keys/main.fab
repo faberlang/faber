@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-module/src/mir/sort_expr_test.rs::sort_expression_over_a_set_and_a_map_values_and_keys"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia copia<numerus> s ← vacua
+    s.adde(5)
+    s.adde(2)
+    s.adde(9)
+    console.out ⇇ "§\n"(ordinata via ascendens ex s)
+    console.out ⇇ "§\n"(ordinata via descendens ex s)
+    varia tabula<textus, numerus> m ← vacua
+    m["b"] ← 20
+    m["a"] ← 30
+    m["c"] ← 10
+    console.out ⇇ "§\n"(ordinata via ascendens ex m)
+    console.out ⇇ "§\n"(ordinata via descendens de m)
+}
+
++++ text stdout
+[2, 5, 9]
+[9, 5, 2]
+[10, 20, 30]
+["c", "b", "a"]

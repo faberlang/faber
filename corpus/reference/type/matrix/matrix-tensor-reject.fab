@@ -1,0 +1,42 @@
++++ toml
+embed = true
+term = "matrix"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "redde_stmt", "expression"]
+category = "device"
+summary = "matrix<T, [R, C]> is not a tensor<T, [R, C]> alias."
+syntax = "matrix<T, [R, C]> != tensor<T, [R, C]>"
+related = ["tensor"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0877"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# matrix — matrix<T, [R, C]> is not a tensor<T, [R, C]> alias
+# =============================================================================
+#
+# What this teaches:
+#   • matrix<T, [R, C]> is not a tensor<T, [R, C]> alias.
+#   • Related keywords: tensor
+#
+# Common mistakes:
+#   • Assigning a `matrix` to a `tensor` without explicit conversion — `matrix` and `tensor` are distinct type constructors; use an explicit bridge.
+#
+# See also: tensor
+# =============================================================================
+
+# matrix — tensor boundary rejection
+#
+# GRAMMAR:
+#   matrix and tensor are separate type constructors.
+#
+# EXPECTED OUTPUT:
+#   reject: matrix is not assignable to tensor without an explicit conversion policy.
+
+fn matrix_is_not_tensor(matrix<f32, [2, 2]> m) → tensor<f32, [2, 2]> {
+    return m
+}

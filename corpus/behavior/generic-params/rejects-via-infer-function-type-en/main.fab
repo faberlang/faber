@@ -1,0 +1,7 @@
++++ toml
+locale = "en"
+diagnostics = ["E0704"]
+
++++ faber
+class Box<via V> { mut int value }
+main { let (Box<via _>) → int handler ← empty }

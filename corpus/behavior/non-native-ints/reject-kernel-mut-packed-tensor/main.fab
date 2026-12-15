@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+diagnostics = ["E0682"]
+
+[case.expect]
+check_only = true
+
++++ faber
+kernel bad(mut tensor<unsigned[6], [4]> out, u32 idx) → void {
+    let unsigned[6] v ← 1
+    out[[idx]] ← v
+}

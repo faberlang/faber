@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::conversio_assign_accepts_field_place"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Persona {
+    varia textus nomen
+    varia numerus aetas
+}
+
+functio muta() → numerus ⇥ textus {
+    varia Persona p ← Persona { nomen = "Ada", aetas = 36 }
+    p.aetas ↤ "37"
+    redde p.aetas
+}

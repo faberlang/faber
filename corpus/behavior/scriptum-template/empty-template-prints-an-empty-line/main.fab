@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_format_string_empty_template"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# An empty scriptum template renders the empty text, and `nota` prints it as
+# one empty line. The sentinel lines pin that empty line in the middle of the
+# output, because the stdout oracle trims empty lines at the section edges.
+incipit {
+    console.out ⇇ "§\n"("ante")
+    console.out ⇇ "§\n"(""())
+    console.out ⇇ "§\n"("post")
+}
+
++++ text stdout
+ante
+
+post

@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    mut wrapping<u8> a ← 250
+    let wrapping<u8> q ← (a + 10) / 2
+    print q
+    let wrapping<u8> r ← (a + 10) % 7
+    print r
+
+    if a + 10 ≻ 200 {
+        print 1
+    }
+    else {
+        print 0
+    }
+
+    print a + 10
+    let wrapping<u16> w ← (a + 10) ↦ wrapping<u16>
+    print w
+    let int wide ← (a + 10) ↦ int
+    print wide
+    let wrapping<u8> x ← 200
+    let wrapping<u8> y ← 100
+    let wrapping<u8> half ← (x + y) / 2
+    print half
+
+    if x + y ≡ 44 {
+        print 1
+    }
+    else {
+        print 0
+    }
+}

@@ -1,0 +1,80 @@
++++ toml
+embed = true
+term = "clausa"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "clausura_expr", "clausura_param", "clausura_params", "return_clause", "itera_stmt", "expression", "equality", "equality_tail", "comparison", "additive_expr", "multiplicative_expr", "literal", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "nota_stmt"]
+category = "function"
+canonical = true
+summary = "Closure and lambda expressions with inferred or annotated types."
+syntax = "fn (<params>) ∴ <expression> | fn (<params>) → <type> ∴ <expression>"
+aliases = ["lambda", "closure"]
+related = ["∴", "functio", "numerus"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# clausa — Closure and lambda expressions with inferred or annotated types.
+# =============================================================================
+#
+# What this teaches:
+#   • Closure syntax — `fn (<params>) ∴ <expression>` defines an inline anonymous
+#     function with inferred return type
+#   • Typed closures — `fn (params) → <type> ∴ <expression>` adds explicit
+#     return type annotation
+#   • Higher-order usage — closures can be stored in variables, passed to
+#     iterators, and used as predicates
+#
+# Common mistakes:
+#   • confusing `clausa` (closure expression) with `functio` (named function declaration), or omitting parentheses on multi-parameter typed closures
+#
+# See also: ∴, functio, numerus
+# =============================================================================
+
+# clausa — closure / lambda expressions
+#
+# fn (<params>) ∴ <expr>
+# fn (<params>) → <typus> ∴ <expr>
+#
+# GRAMMAR:
+#   closureExpr :← 'fn' '(' paramList ')' ('→' type)? '∴' expr
+#
+# EXPECTED OUTPUT:
+#   clausa.expected
+
+main {
+    # Single-parameter closure: fn (int x) ∴ x * 2
+    let (int) → int duplica ← fn (int x) ∴ x * 2
+    console.out ⇇ "§\n"(duplica(5))
+
+    # Multi-parameter typed closure
+    let (int, int) → int adde ← fn (int a, int b) → int ∴ a + b
+    console.out ⇇ "§\n"(adde(3, 4))
+    let list<int, [3]> numeri ← [1, 2, 3]
+    let list<int> duplicati ← numeri.map(fn (int n) ∴ n * 2)
+    let list<int> pares ← numeri.filter(fn (int n) ∴ n % 2 ≡ 0)
+
+    console.out ⇇ "§\n"(duplicati.length())
+    console.out ⇇ "§\n"(duplicati[0])
+    console.out ⇇ "§\n"(duplicati[2])
+    console.out ⇇ "§\n"(pares.length())
+    console.out ⇇ "§\n"(pares[0])
+    let (int) → bool plus ← fn (int n) → bool ∴ n ≻ 0
+    console.out ⇇ "§\n"(plus(10))
+    console.out ⇇ "§\n"(plus(-5))
+}
+
++++ text stdout
+10
+7
+3
+2
+6
+1
+2
+true
+false

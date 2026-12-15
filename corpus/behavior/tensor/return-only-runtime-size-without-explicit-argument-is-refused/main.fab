@@ -1,0 +1,45 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/runtime_shape_test.rs::return_only_runtime_size_without_explicit_argument_is_refused"
+locale = "en"
+diagnostics = ["E0499"]
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "runtime generic shape has no stable formal carrier witness"
+
++++ faber
+import from "norma:console"
+
+class Bank<size A, size B, size C, size D, size E, size F, size G, size H, size I, size J> {
+    mut list<tensor<f32, [A, B]>> weights
+    mut list<tensor<f32, [I, J]>> scales
+}
+
+fn conv<size N, size K>(list<b8> raw) → tensor<f32, [N, K]> ⇥ string {
+    do {
+        return raw ↦ tensor<f32, [N, K]> via le
+    }
+    catch err {
+        throw "bad: §"(err)
+    }
+}
+
+main {
+    let Bank<size 2, size 3, size 4, size 5, size 6, size 7, size 8, size 9, size 10, size 11> bank ← Bank<size 2, size 3, size 4, size 5, size 6, size 7, size 8, size 9, size 10, size 11> {
+        weights = empty, scales = empty
+    }
+    let list<tensor<f32, [2, 3]>> weights ← bank.weights
+    let list<tensor<f32, [10, 11]>> scales ← bank.scales
+    console.out ⇇ "§\n"(weights.length() + scales.length())
+    let list<b8> raw ← |00 00 80 3f 00 00 00 40 00 00 40 40 00 00 80 40 00 00 a0 40 00 00 c0 40|
+    let size A ← 2
+    let size B ← 3
+
+    do {
+        let tensor<f32, [size A, size B]> t ← conv(raw)
+        console.out ⇇ "§\n"(t[[1, 2]])
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+}

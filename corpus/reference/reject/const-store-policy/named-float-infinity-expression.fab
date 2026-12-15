@@ -1,0 +1,21 @@
++++ toml
+embed = true
+term = "named-float-infinity-expression"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "A float expression over a named compile-time constant cannot store infinity into a trapping cell."
+syntax = "trapping<f64> ← LARGE * LARGE"
+related = ["trapping"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+const f64 LARGE = 1.0e308
+main {
+    let trapping<f64> x ← LARGE * LARGE
+}

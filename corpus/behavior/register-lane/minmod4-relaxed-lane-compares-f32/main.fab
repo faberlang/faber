@@ -1,0 +1,51 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A relaxed lane kernel computes minmod4 element by element. Its ordering
+# comparisons write `0.0`, which takes the vector's f32 element rather than the
+# host default f64, so the kernel carries no binary64 scalar.
+#
+#   minmod4(a, b) = sign(a) * min(|a|, |b|) when a * b > 0, else 0
+
+@ public
+kernel minmod4(tensor<f32, [4]> a, tensor<f32, [4]> b, mut tensor<f32, [4]> out) relaxed → void {
+    for from a at [i] thread lane let v {
+        let vector<f32, [4]> va ← [a[[0]], a[[1]], a[[2]], a[[3]]] ↦ vector<f32, [4]>
+        let vector<f32, [4]> vb ← [b[[0]], b[[1]], b[[2]], b[[3]]] ↦ vector<f32, [4]>
+        let vector<f32, [4]> product ← va ⊙ vb
+        let vector<f32, [4]> abs_a ← when va ≽ 0.0 then va else -va
+        let vector<f32, [4]> abs_b ← when vb ≽ 0.0 then vb else -vb
+        let vector<f32, [4]> magnitude ← when abs_a ≼ abs_b then abs_a else abs_b
+        let vector<f32, [4]> small ← when va ≽ 0.0 then magnitude else -magnitude
+        let vector<f32, [4]> zero ← va - va
+        let vector<f32, [4]> picked ← when (product ≼ 0.0) then zero else small
+
+        out[[i]] ← picked[i]
+    }
+}
+
+main {
+    let tensor<f32, [4]> a ← [3.0, -2.0, 5.0, 0.0] ↦ tensor<f32, [4]>
+    let tensor<f32, [4]> b ← [2.0, -4.0, -1.0, 7.0] ↦ tensor<f32, [4]>
+    mut tensor<f32, [4]> out ← tf32[4] {}
+
+    minmod4(a, b, mut out)
+
+    for exclusive 4 let i {
+        console.out ⇇ "§\n"(out[[i]])
+    }
+}
+
++++ text stdout
+2.0
+-2.0
+0.0
+0.0
+
++++ text stderr

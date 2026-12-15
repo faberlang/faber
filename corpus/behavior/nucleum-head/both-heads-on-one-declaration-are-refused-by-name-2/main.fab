@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-parser/src/nucleum_head_test.rs::both_heads_on_one_declaration_are_refused_by_name"
+locale = "la"
+diagnostics = ["E0349"]
+
++++ faber
+@ nucleum laxus
+nucleum k(f32 x) → f32 { redde x }

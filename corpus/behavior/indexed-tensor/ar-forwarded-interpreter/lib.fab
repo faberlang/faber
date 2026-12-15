@@ -1,0 +1,13 @@
++++ toml
+locale = "la"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ publica
+@ radix { lane = "air" }
+functio update<via V ∈ [summa, factum]>(tf32[2, 3] x, tensor<i32, [2]> ids, tf32[2, 2] values) → tf32[2, 3] {
+    redde x.scatter<via V>(axis 1, ids, values)
+}

@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower_test.rs::decimal_sum_is_exact_and_stores_at_scale_eight"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# 0.1 + 0.2 = 0.3 (carrier 30_000_000 at scale 8), printed shortest.
+incipit {
+    sit d64 a ← 0.1
+    sit d64 b ← 0.2
+    sit d64 c ← a + b
+    console.out ⇇ "§\n"(c)
+}
+
++++ text stdout
+0.3

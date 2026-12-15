@@ -1,0 +1,46 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn maybe(bool present) → list<int> ∪ none {
+    if present then return [4]
+
+    return null
+}
+
+fn fallback() → list<int> {
+    console.out ⇇ "§\n"(70)
+    return [7]
+}
+
+fn mark(int n) → int {
+    console.out ⇇ "§\n"(n)
+    return n
+}
+
+main {
+    for exclusive 2 let i {
+        mut list<int> values ← maybe(i ≡ 0) coalesce fallback()
+        values.append(9)
+        console.out ⇇ "§\n"(values.get(0) coalesce -1)
+        console.out ⇇ "§\n"(values.length())
+        mut list<int> literal ← maybe(i ≡ 0) coalesce ([mark(71)] ↦ list<int>)
+        literal.append(9)
+        console.out ⇇ "§\n"(literal.get(0) coalesce -1)
+    }
+}
+
++++ text stdout
+4
+2
+4
+70
+7
+2
+71
+71

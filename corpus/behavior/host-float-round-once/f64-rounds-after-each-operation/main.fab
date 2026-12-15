@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# f64 is the ceiling of host float arithmetic: there is no wider carrier, so an
+# f64 expression rounds after every operation, as IEEE hardware does. 2^53 + 1
+# is a tie that goes to even, so adding one twice stays at 2^53, while adding
+# the two ones first is exact. Typed 0.1 + 0.2 is the familiar
+# 0.30000000000000004; a literal-only 0.1 + 0.2 folds exactly to 0.3 (see
+# reference/literal/float-fold).
+main {
+    let f64 big ← 9007199254740992.0
+    let f64 one ← 1.0
+    console.out ⇇ "§\n"(big + one + one)
+    console.out ⇇ "§\n"(big + (one + one))
+
+    let f64 a ← 0.1
+    let f64 b ← 0.2
+    console.out ⇇ "§\n"(a + b)
+}
+
++++ text stdout
+9007199254740992.0
+9007199254740994.0
+0.30000000000000004

@@ -1,0 +1,49 @@
++++ toml
+origin = "corpus/behavior/fault-prelude: built-in fault unions resolve through the implicit prelude (issue 2774 part 2)"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# The built-in fault unions need no importa: ConversioFault resolves through
+# the implicit prelude, annotates a parameter, constructs `Failed` with its
+# per-site type names, and discerne matches variants with payload binding and
+# a `ceterum` arm.
+functio describa(ConversioFault culpa) → textus {
+    discerne culpa {
+        casu ConversioFault.Failed sit from, to {
+            redde "ex=" + from + " ad=" + to
+        }
+        casu ConversioFault.OutOfRange sit from, to {
+            redde "extra"
+        }
+        ceterum {
+            redde "alia"
+        }
+    }
+}
+
+functio indicat(IndexFault culpa) → textus {
+    discerne culpa {
+        casu IndexFault.NegativeIndex {
+            redde "negativum"
+        }
+        ceterum {
+            redde "alia"
+        }
+    }
+}
+
+incipit {
+    console.out ⇇ "§\n"(describa(finge ConversioFault.Failed { from = "text", to = "i32" }))
+    console.out ⇇ "§\n"(describa(finge ConversioFault.OutOfRange { from = "b8", to = "i32" }))
+    console.out ⇇ "§\n"(indicat(finge IndexFault.NegativeIndex))
+}
+
++++ text stdout
+ex=text ad=i32
+extra
+negativum

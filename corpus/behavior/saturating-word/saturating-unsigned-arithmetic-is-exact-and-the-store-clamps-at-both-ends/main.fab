@@ -1,0 +1,35 @@
++++ toml
+origin = "crates/radix-module/src/mir/saturating_word_test.rs::saturating_unsigned_arithmetic_is_exact_and_the_store_clamps_at_both_ends"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit saturatus<u8> high ← 250
+    sit saturatus<u8> low ← 5
+    console.out ⇇ "§\n"(high + 10)
+    console.out ⇇ "§\n"(low - 10)
+    console.out ⇇ "§\n"(high * 2)
+    console.out ⇇ "§\n"(high + 5)
+    console.out ⇇ "§\n"(low - 5)
+    sit saturatus<u8> up ← high + 10
+    sit saturatus<u8> down ← low - 10
+    sit saturatus<u8> twice ← high * 2
+    console.out ⇇ "§\n"(up)
+    console.out ⇇ "§\n"(down)
+    console.out ⇇ "§\n"(twice)
+}
+
++++ text stdout
+260
+-5
+500
+255
+0
+255
+0
+255

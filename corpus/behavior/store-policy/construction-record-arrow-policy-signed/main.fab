@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let i16 source ← -130
+    let record<clamped: saturating<i8>, wrapped: wrapping<i8>, runtime: wrapping<u8>> gauge ← { clamped ← -120 - 10, wrapped ← -120 - 10, runtime ← source }
+    console.out ⇇ "§\n"(gauge.clamped)
+    console.out ⇇ "§\n"(gauge.wrapped)
+    console.out ⇇ "§\n"(gauge.runtime)
+}
+
++++ text stdout
+-128
+126
+126

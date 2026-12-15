@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/g1_repair_test.rs::integer_constant_outside_a_float_range_is_rejected"
+locale = "la"
+diagnostics = ["E0886"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+sit f16 y ← 65536
+console.out ⇇ "§\n"( y)
+}

@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_reduction_symbolic_returns_element_type"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio totum_sym<magnitudo Figura>(tensor<f32, Figura> grid) → f32 {
+    redde grid.summa()
+}
+
+console.out ⇇ "§\n"("symbolic reduce body ok")

@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_width_test.rs::gather_rejects_list_id_arguments"
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+functio select(tf32[4, 3] table, lista<u32> ids) → tf32[4, 3] {
+    redde table.gather(ids)
+}

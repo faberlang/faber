@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/regex_literal_raw_test.rs::invalid_regex_literal_is_a_named_conversion_failure"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "syntax: unclosed group"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit regex r ← regex /(/
+    console.out ⇇ "§\n"("after literal")
+}

@@ -1,0 +1,43 @@
++++ toml
+origin = "crates/radix-module/src/mir/sink_into_run_test.rs::sink_into_runner_takes_method_and_operator"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+importa ex "norma:fault" sit { IoFault }
+importa ex "norma:sink" sit { Sink }
+
+genus Crater implet Sink<textus> {
+    varia lista<textus> res
+
+    functio sink(textus item) → vacuum ⇥ IoFault {
+        ego.res.appende(item)
+    }
+
+    functio flush() → vacuum ⇥ IoFault {
+    }
+}
+
+functio effunde(varia Crater c) → vacuum ⇥ IoFault {
+    c.sink("primus")
+    c ⇇ "secundus"
+    c.flush()
+}
+
+incipit {
+    varia Crater c ← Crater { res = vacua }
+
+    fac {
+        effunde(varia c)
+    }
+    cape err {
+    }
+
+    console.out ⇇ "§\n"( c.res)
+}
+
++++ text stdout
+["primus", "secundus"]

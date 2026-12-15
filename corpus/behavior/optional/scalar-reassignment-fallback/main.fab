@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn fallback() → int {
+    console.out ⇇ "§\n"("fallback")
+    return 7
+}
+
+main {
+    mut int ∪ none changing ← 2
+    console.out ⇇ "§\n"(changing coalesce fallback())
+    changing ← null
+    console.out ⇇ "§\n"(changing coalesce fallback())
+    changing ← 9
+    console.out ⇇ "§\n"(changing coalesce fallback())
+}
+
++++ text stdout
+2
+fallback
+7
+9

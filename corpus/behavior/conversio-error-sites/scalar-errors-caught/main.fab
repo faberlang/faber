@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn to_float(string input) → float {
+    do {
+        let float result ← input ↦ float
+        return result
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+        return 0.0
+    }
+}
+fn value_float(value input) → float {
+    do {
+        let float result ← input ↦ float
+        return result
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+        return 1.0
+    }
+}
+main {
+    console.out ⇇ "§\n"(to_float("bad"))
+    console.out ⇇ "§\n"(value_float("bad" ↦ value))
+}
+
++++ text stdout
+[ERR016] text to float conversion failed
+0.0
+[ERR016] value to float conversion failed
+1.0

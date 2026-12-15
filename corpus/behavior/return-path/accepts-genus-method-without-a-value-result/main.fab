@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/return_path_test.rs::accepts_genus_method_without_a_value_result"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Counter {
+    functio noop() → vacuum {
+        console.out ⇇ "§\n"("x")
+    }
+}

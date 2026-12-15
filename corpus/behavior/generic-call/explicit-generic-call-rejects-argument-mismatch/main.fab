@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::explicit_generic_call_rejects_argument_mismatch"
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+functio id<T>(T x) → T {
+    redde x
+}
+
+incipit {
+    sit _ x ← id<numerus>("salve")
+}

@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/list_extend_test.rs::extende_rejects_an_argument_that_is_not_a_list"
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+incipit {
+    varia lista<numerus> xs ← vacua
+    xs.extende(3)
+}

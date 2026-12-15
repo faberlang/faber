@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::saturating_chain_division_by_zero_is_an_ordinary_integer_failure"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer division failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Saturating arithmetic is exact integer arithmetic (ruling 3): a zero divisor
+# anywhere in the chain is the integer division failure.
+incipit {
+    varia saturatus<u8> x ← 250
+    varia saturatus<u8> z ← 0
+    sit saturatus<u8> r ← x + x % z
+    console.out ⇇ "§\n"(r)
+}
+
++++ text stdout

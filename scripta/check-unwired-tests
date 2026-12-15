@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Stage-1 gate: every tracked crates/*/src *_test.rs is compiled by a mod.
+
+Agent pull requests repeatedly edited test files that no `mod` declaration
+compiles, so they never ran and tested nothing (issue 2442: agents merged
+edits to `bound_resource_test.rs` and `kernel_admission_test.rs` that no
+module declared). The gate reads `git ls-files` and fails, naming each file,
+when a tracked `*_test.rs` under `crates/*/src` is reached by neither:
+
+  a  a plain `mod <stem>;` in a file whose Rust module directory is the
+     test file's directory (lib.rs / main.rs / mod.rs there, or the
+     parent-name file `foo.rs` for a nested `foo/` directory); or
+  b  a `#[path = "..."]` attribute that resolves (normalized, including
+     `..` segments) to the test file. Repository convention wires most
+     companions as `#[cfg(test)] #[path = "foo_test.rs"] mod tests;`.
+
+Wiring style beyond "compiles at all" is radix-hygiene's companion
+convention, not this gate's concern. A tracked file missing from disk is
+skipped: it is a deletion the next commit records.
+
+Usage:
+  scripta/check-unwired-tests [--root <radix-root>]
+
+Exit codes: 0 clean, 1 unwired files found, 2 usage or unreadable tree.
+"""
+
+import os.path
+import re
+import subprocess
+import sys
+
+if sys.version_info < (3, 11):
+    print(
+        "check-unwired-tests: Python 3.11 or newer is required "
+        f"(found {sys.version_info.major}.{sys.version_info.minor}).",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+
+from pathlib import Path
+
+TEST_FILE_RE = re.compile(r"^crates/[^/]+/src/.*_test\.rs$")
+MOD_DECL_RE = re.compile(r"\bmod\s+([^\s;]+)\s*;")
+PATH_ATTR_RE = re.compile(r'#\[\s*path\s*=\s*"([^"]+)"\s*\]')
+
+
+def tracked_rs_files(root: Path) -> list[str] | None:
+    """Return tracked .rs paths, or None when git cannot read the root."""
+    result = subprocess.run(
+        ["git", "ls-files", "-z", "*.rs"],
+        cwd=root,
+        check=False,
+        capture_output=True,
+        text=True,
+        errors="replace",
+    )
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f"exit {result.returncode}"
+        print(f"error: git ls-files failed in {root}: {detail}", file=sys.stderr)
+        return None
+    return [rel for rel in result.stdout.split("\0") if rel]
+
+
+def strip_comments(text: str) -> str:
+    return re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", text, flags=re.S))
+
+
+def module_dir(rel: str) -> str:
+    """The directory a plain `mod x;` in this file resolves children into."""
+    parent, base = os.path.split(rel)
+    if base == "mod.rs" or base in ("lib.rs", "main.rs") and not parent.endswith("/bin"):
+        return parent
+    if base == "main.rs":  # src/bin/main.rs
+        return os.path.join(parent, "main")
+    return os.path.join(parent, Path(rel).stem)
+
+
+def collect_wired_targets(sources: dict[str, str]) -> set[str]:
+    """Return every repo-relative target path wired by another tracked .rs file.
+
+    Indexes both plain `mod <stem>;` declarations (comment-stripped) and
+    `#[path = "..."]` attributes in a single O(files) pass instead of
+    rescanning every source file per test file.
+    """
+    wired: set[str] = set()
+    for rel, text in sources.items():
+        if "mod" in text:
+            mdir = module_dir(rel)
+            for stem in MOD_DECL_RE.findall(strip_comments(text)):
+                cand = os.path.join(mdir, f"{stem}.rs")
+                if cand != rel:
+                    wired.add(cand)
+        if "path" in text:
+            parent, _ = os.path.split(rel)
+            # mod-rs files resolve attributes against their own directory; non-mod-rs
+            # files against the directory named after the file. Accept either base:
+            # a genuine path mention is wiring, wherever the inline module sits.
+            bases = {parent, os.path.join(parent, Path(rel).stem)}
+            for value in PATH_ATTR_RE.findall(text):
+                for base in bases:
+                    cand = os.path.normpath(os.path.join(base, value))
+                    if cand != rel:
+                        wired.add(cand)
+    return wired
+
+
+def main(argv: list[str]) -> int:
+    root = Path(__file__).resolve().parent.parent
+    args = argv[1:]
+    while args:
+        if args[0] == "--root" and len(args) >= 2:
+            root = Path(args[1])
+            args = args[2:]
+        else:
+            print("usage: check-unwired-tests [--root <dir>]", file=sys.stderr)
+            return 2
+    files = tracked_rs_files(root)
+    if files is None:
+        return 2
+    sources: dict[str, str] = {}
+    for rel in files:
+        path = root / rel
+        if path.is_file():
+            try:
+                sources[rel] = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                sources[rel] = ""
+    wired_targets = collect_wired_targets(sources)
+    test_files = [rel for rel in files if TEST_FILE_RE.match(rel)]
+    offenders = [
+        target
+        for target in test_files
+        if target in sources and target not in wired_targets
+    ]
+    print(
+        f"=== check-unwired-tests · {len(test_files)} tracked *_test.rs "
+        "under crates/*/src ==="
+    )
+    if not offenders:
+        print("ok: every tracked test file is compiled by a mod declaration")
+        return 0
+    for target in offenders:
+        print(f"offender: {target}: not compiled by any mod declaration")
+    print(
+        f"error: {len(offenders)} unwired test file(s) under crates/*/src "
+        "never compile and test nothing; wire or remove them",
+        file=sys.stderr,
+    )
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

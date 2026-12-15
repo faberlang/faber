@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-hir-c/src/reject_test.rs::integer_remainder_by_zero_reaches_the_runtime_helper"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stdout_contains = "before"
+stderr_contains = "division failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"("before")
+    console.out ⇇ "§\n"(7 % 0)
+    console.out ⇇ "§\n"("unreachable")
+}

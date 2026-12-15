@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/argmaxima_test.rs::argmax_rejects_non_numeric_list_elements"
+locale = "la"
+diagnostics = ["E1205"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<textus> xs ← vacua
+    sit numerus ∪ nihil winner ← xs.argminima()
+    console.out ⇇ "§\n"( winner)
+}

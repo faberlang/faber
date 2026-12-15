@@ -1,0 +1,39 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_try_call_fac_cape_fixture"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio divide(numerus a, numerus b) → numerus ⇥ textus {
+    si b ≡ 0 {
+        iace "division by zero"
+    }
+
+    redde a / b
+}
+
+functio tutum(numerus a, numerus b) → numerus {
+    fac {
+        redde divide(a, b)
+    }
+    cape err {
+        console.err ⇇ "§\n"(err)
+        redde 0
+    }
+}
+
+incipit {
+    console.out ⇇ "§\n"(tutum(10, 2))
+    console.out ⇇ "§\n"(tutum(10, 0))
+}
+
++++ text stdout
+5
+0
+
++++ text stderr
+division by zero

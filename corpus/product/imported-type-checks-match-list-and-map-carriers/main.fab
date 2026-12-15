@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-program/src/mir/lane_test.rs::package_mir_imported_type_checks_match_list_and_map_carriers"
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "./lib"
+
+main {
+    mut map<string, value> row ← {}
+    row.put("name", "Accept" ↦ value)
+    let list<value> rows ← [row ↦ value]
+    assert lib.accepts(rows ↦ value)
+    assert ¬ lib.accepts(row ↦ value)
+    console.out ⇇ "§\n"("accepted")
+}
+
++++ text stdout
+accepted

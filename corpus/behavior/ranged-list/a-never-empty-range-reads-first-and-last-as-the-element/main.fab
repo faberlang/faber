@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-module/src/mir/ranged_list_test.rs::a_never_empty_range_reads_first_and_last_as_the_element"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber test
+test "a never empty range reads first and last as the element" {
+    let list<int, [1 … ∞]> xs ← [4, 5, 6]
+    let int head ← xs.first()
+    let int tail ← xs.last()
+    assert head + tail ≡ 10
+    assert xs.length() ≡ 3
+}

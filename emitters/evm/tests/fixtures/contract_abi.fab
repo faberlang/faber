@@ -1,0 +1,96 @@
++++ toml
+locale = "en"
+
++++ faber
+@ contract { target = "evm" }
+class Arithmetic {
+    @ public
+    fn add(int a, int b) → int {
+        return a + b
+    }
+
+    @ public
+    fn subtract(int a, int b) → int {
+        return a - b
+    }
+
+    fn difference(int a, int b) → int {
+        return a - b
+    }
+
+    fn nested(int a, int b) → int {
+        return self.difference(a, b) * 3 + self.difference(b, a)
+    }
+
+    @ public
+    fn helpers(int a, int b) → int {
+        let int first ← self.nested(a, b)
+        let int second ← self.difference(a, b)
+        return first + second
+    }
+
+    @ public
+    fn identity(int value) → int {
+        return value
+    }
+
+    @ public
+    fn signed8(i8 value) → i8 {
+        return value
+    }
+
+    @ public
+    fn signed16(i16 value) → i16 {
+        return value
+    }
+
+    @ public
+    fn signed32(i32 value) → i32 {
+        return value
+    }
+
+    @ public
+    fn signed64(i64 value) → i64 {
+        return value
+    }
+
+    @ public
+    fn unsigned8(u8 value) → u8 {
+        return value
+    }
+
+    @ public
+    fn unsigned16(u16 value) → u16 {
+        return value
+    }
+
+    @ public
+    fn unsigned32(u32 value) → u32 {
+        return value
+    }
+
+    @ public
+    fn unsigned64(u64 value) → u64 {
+        return value
+    }
+
+    @ public
+    fn enabled(bool flag, int value) → bool {
+        return flag and value ≻ 0
+    }
+
+    @ public
+    fn divide(int a, int b) → int {
+        return a / b
+    }
+
+    @ public
+    fn narrowAdd(u8 a, u8 b) → u8 {
+        return a + b
+    }
+
+    @ public
+    fn finish() → void {
+        return
+    }
+}

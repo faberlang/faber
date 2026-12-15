@@ -1,0 +1,64 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# d64 arithmetic in a kernel lane keeps exact intermediates and rounds half-even
+# at scale 8 only at the store, as on the host: 19.99 * 0.0725 is exactly
+# 1.449275; 0.00000001 * 0.5 is a tie at the eighth place and stores as 0 (the
+# even neighbour); 0.00000001 * 0.5 * 0.5 + 0.00000001 is 1.25e-8 and stores as
+# 0.00000001; quotients round half-even (19.99 / 0.0725 is 275.72413793...). Run
+# on `--device cpu` and `--device metal`.
+@ public
+kernel arith<size N>(tensor<d64, [N]> a, tensor<d64, [N]> b, mut tensor<d64, [N]> prod, mut tensor<d64, [N]> quot, mut tensor<d64, [N]> mix) → void {
+    for from a at [i] thread lane let x {
+        let d64 y ← b[[i]]
+        prod[[i]] ← x * y
+        mix[[i]] ← x * y * y + x
+
+        if y ≻ 0.0 {
+            quot[[i]] ← x / y
+        }
+    }
+}
+
+main {
+    mut tensor<d64, [4]> a ← tensor<d64, [4]> {}
+    mut tensor<d64, [4]> b ← tensor<d64, [4]> {}
+    a[[0]] ← 19.99
+    a[[1]] ← 0.00000001
+    a[[2]] ← 123456.78901234
+    a[[3]] ← 2.5
+    b[[0]] ← 0.0725
+    b[[1]] ← 0.5
+    b[[2]] ← 3.0
+    b[[3]] ← 0.3
+    mut tensor<d64, [4]> p ← tensor<d64, [4]> {}
+    mut tensor<d64, [4]> q ← tensor<d64, [4]> {}
+    mut tensor<d64, [4]> m ← tensor<d64, [4]> {}
+    arith(a, b, mut p, mut q, mut m)
+
+    for exclusive 4 let i {
+        console.out ⇇ "§\n"(p[[i]])
+        console.out ⇇ "§\n"(q[[i]])
+        console.out ⇇ "§\n"(m[[i]])
+    }
+}
+
++++ text stdout
+1.449275
+275.72413793
+20.09507244
+0
+0.00000002
+0.00000001
+370370.36703702
+41152.26300411
+1234567.8901234
+0.75
+8.33333333
+2.725

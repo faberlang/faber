@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A copy-with-changes rebuilds an inherited bounded list as an independent
+# deep copy: writing through the new value never reaches the source.
+class Mutabile {
+    mut int n
+    mut list<int, [4]> gradus
+}
+
+main {
+    mut Mutabile p ← Mutabile { n = 1, gradus = [4, 5] }
+    mut Mutabile q ← Mutabile { n = 9 } from p
+    q.gradus[0] ← 7
+    p.gradus[1] ← 8
+    console.out ⇇ "§\n"(p.gradus[0])
+    console.out ⇇ "§\n"(q.gradus[0])
+    console.out ⇇ "§\n"(p.gradus[1])
+    console.out ⇇ "§\n"(q.gradus[1])
+}
+
++++ text stdout
+4
+7
+8
+5

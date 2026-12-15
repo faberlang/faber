@@ -1,0 +1,36 @@
++++ toml
+locale = "en"
+
++++ faber
+# Compiler-facts fixture: these declarations do not request differentiation
+# or device execution. Parameter identity comes from the analyzed binding.
+type Block = record<w: tensor<f32, [4, 2]>, b: tensor<f16, [2]>>
+
+type Model = record<encoder: Block, head: record<w: tensor<f64, [2, 4]>>, frozen: tensor<f32, [4]>, step: int>
+
+type Selected = record<encoder: Block, head: record<w: tensor<f64, [2, 4]>>>
+
+type Moments = record<encoder: record<w: tensor<f64, [4, 2]>, b: tensor<f64, [2]>>, head: record<w: tensor<f64, [2, 4]>>>
+
+type WrongShape = record<encoder: record<w: tensor<f64, [2, 4]>, b: tensor<f64, [2]>>, head: record<w: tensor<f64, [2, 4]>>>
+
+type WrongDtype = record<encoder: record<w: tensor<f32, [4, 2]>, b: tensor<f64, [2]>>, head: record<w: tensor<f64, [2, 4]>>>
+
+type Missing = record<head: record<w: tensor<f64, [2, 4]>>>
+
+type Extra = record<encoder: record<w: tensor<f64, [4, 2]>, b: tensor<f64, [2]>>, head: record<w: tensor<f64, [2, 4]>>, surprise: tensor<f64, [1]>>
+
+fn inspect(Model model, Model other) → int {
+    return model.step + other.step
+}
+
+fn expected(Selected gradients, Moments moments, WrongShape wrong_shape, WrongDtype wrong_dtype, Missing missing, Extra extra) → int {
+    return 0
+}
+
+# A size-generic alias is an Applied type until declaration-aware elaboration.
+# Inline record types exercise existing symbolic dimensions without claiming
+# that the standalone TypeTable query performs that elaboration.
+fn symbolic<size N>(record<block: record<w: tensor<f32, [N, 2]>, b: tensor<f16, [2]>>, step: int> model, record<block: record<w: tensor<f64, [N, 2]>, b: tensor<f64, [2]>>> moments, record<block: record<w: tensor<f64, [N, 3]>, b: tensor<f64, [2]>>> wrong_shape) → int {
+    return model.step
+}

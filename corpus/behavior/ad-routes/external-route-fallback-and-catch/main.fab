@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
+[routes]
+host = "@demo/host"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+answer 'host:fetch' (string key) external → string
+
+fn fetch_with_default(string key) → string {
+    return call 'host:fetch' (key) ↦ string ⊥ "fallback"
+}
+
+fn fetch_with_catch(string key) → string {
+    do {
+        return call 'host:fetch' (key) ↦ string
+    } catch err {
+        return "caught"
+    }
+}
+
+main {
+    assert fetch_with_default("k") ≡ "fallback"
+    assert fetch_with_catch("k") ≡ "caught"
+}

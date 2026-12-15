@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_reports_nonnull_assertion_failure"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "error: unwrap of none"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Persona {
+    varia textus nomen
+    varia textus urbs sponte
+}
+
+incipit {
+    sit Persona ∪ nihil p ← nulla
+    console.out ⇇ "§\n"(p!nomen)
+}

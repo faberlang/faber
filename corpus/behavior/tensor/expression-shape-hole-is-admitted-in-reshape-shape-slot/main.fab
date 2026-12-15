@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::expression_shape_hole_is_admitted_in_reshape_shape_slot"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<f32, [2, 2]> grid ← vacua
+    sit tensor<f32, [1, 4]> reshaped ← grid.reshape([_, 4])
+    console.out ⇇ "§\n"(reshaped.longitudo())
+}

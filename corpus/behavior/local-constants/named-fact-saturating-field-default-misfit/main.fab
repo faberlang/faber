@@ -1,0 +1,19 @@
++++ toml
+locale = "la"
+diagnostics = ["E1069"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+fixum numerus k = 300
+genus G {
+    sit saturatus<u8> b = k
+}
+
+incipit {
+    sit G g ← G {}
+    console.out ⇇ "§\n"(g.b)
+}

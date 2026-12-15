@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ faber deprecated { since = "1", note = "old", replace = "new", retired = "hyginus" }
+fn old() { }

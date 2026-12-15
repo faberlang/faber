@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/true_division_test.rs::float_beside_integer_constant_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio p(f64 a) → f64 {
+    redde 2.0 ÷ a
+}

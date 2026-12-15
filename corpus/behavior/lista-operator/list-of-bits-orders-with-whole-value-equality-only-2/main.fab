@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::list_of_bits_orders_with_whole_value_equality_only"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio same(lista<b8> a, lista<b8> b) → bivalens {
+    redde a ≡ b
+}

@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/capacity_size_test.rs::a_size_name_is_a_capacity"
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn depth<size N>(queue<int, [N]> q, stack<int, [N]> s) → int {
+    return 0
+}
+
+fn width<size N>(ascii[N] a, string[N] t) → int {
+    return 0
+}
+
+main {
+    console.out ⇇ "§\n"(1)
+}

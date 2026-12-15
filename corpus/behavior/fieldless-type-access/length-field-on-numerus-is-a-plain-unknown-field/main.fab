@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/fieldless_type_access_test.rs::length_field_on_numerus_is_a_plain_unknown_field"
+locale = "la"
+diagnostics = ["E0543"]
+
++++ faber
+functio f(numerus n) → numerus { redde n.length }

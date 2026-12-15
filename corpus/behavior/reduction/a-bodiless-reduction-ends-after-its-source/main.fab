@@ -1,0 +1,42 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Ruling 2026-11-16: a reduction's source is tight, one operand, a parenthesized
+# expression or a written range. A following operator applies to the result, as
+# with a big operator in math: `reduce via sum from xs + 1.0` is the sum of xs,
+# plus one. A compound source is parenthesized.
+fn plus_one(tensor<f32, [3]> xs) → f32 {
+    return reduce via sum from xs + 1.0
+}
+
+fn of_products(tensor<f32, [3]> xs) → f32 {
+    return reduce via sum from (xs ⊙ xs)
+}
+
+fn peak_or<size N>(tensor<f32, [N]> xs) → f32 {
+    return reduce via max from xs coalesce (-7.0)
+}
+
+main {
+    mut tensor<f32, [3]> a ← tf32[3] {}
+    a[[0]] ← 1.0
+    a[[1]] ← 2.0
+    a[[2]] ← -4.0
+    let tensor<f32, [0]> e ← tf32[0] {}
+    console.out ⇇ "§\n"(plus_one(a))
+    console.out ⇇ "§\n"(of_products(a))
+    console.out ⇇ "§\n"(peak_or(a))
+    console.out ⇇ "§\n"(peak_or(e))
+}
+
++++ text stdout
+0.0
+21.0
+2.0
+-7.0

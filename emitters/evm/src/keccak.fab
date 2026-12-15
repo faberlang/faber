@@ -1,0 +1,212 @@
++++ toml
+locale = "en"
+
++++ faber
+# Pure-Faber Keccak-256 (Ethereum original 0x01..0x80 domain padding) and
+# 4-byte ABI function selector computation.
+#
+# Each 64-bit Keccak-f[1600] lane is represented as two unsigned 32-bit halves
+# `(hi, lo)` stored in ordinary signed 64-bit `int` values in `[0, 0xFFFFFFFF]`
+# so all shifts, rotations, and bitwise operations stay exact and portable
+# across both `faber run` and native CLIF builds.
+
+import from "norma:text"
+
+const int MASK32 = 4294967295
+
+fn rotl64_hi(int hi, int lo, int r) → int {
+    if r ≡ 0 then return hi
+
+    if r ≺ 32 {
+        let int a ← (hi ⇐ r) ∧ MASK32
+        let int b ← lo ⇒ (32 - r)
+        return a ∨ b
+    }
+
+    if r ≡ 32 then return lo
+
+    let int s ← r - 32
+    let int a ← (lo ⇐ s) ∧ MASK32
+    let int b ← hi ⇒ (32 - s)
+    return a ∨ b
+}
+
+fn rotl64_lo(int hi, int lo, int r) → int {
+    if r ≡ 0 then return lo
+
+    if r ≺ 32 {
+        let int a ← (lo ⇐ r) ∧ MASK32
+        let int b ← hi ⇒ (32 - r)
+        return a ∨ b
+    }
+
+    if r ≡ 32 then return hi
+
+    let int s ← r - 32
+    let int a ← (hi ⇐ s) ∧ MASK32
+    let int b ← lo ⇒ (32 - s)
+    return a ∨ b
+}
+
+fn keccak_f1600(mut list<int> hi, mut list<int> lo) → void {
+    let list<int> rc_hi ← [
+        0x00000000, 0x00000000, 0x80000000, 0x80000000,
+        0x00000000, 0x00000000, 0x80000000, 0x80000000,
+        0x00000000, 0x00000000, 0x00000000, 0x00000000,
+        0x00000000, 0x80000000, 0x80000000, 0x80000000,
+        0x80000000, 0x80000000, 0x00000000, 0x80000000,
+        0x80000000, 0x80000000, 0x00000000, 0x80000000
+    ]
+    let list<int> rc_lo ← [
+        0x00000001, 0x00008082, 0x0000808A, 0x80008000,
+        0x0000808B, 0x80000001, 0x80008081, 0x00008009,
+        0x0000008A, 0x00000088, 0x80008009, 0x8000000A,
+        0x8000808B, 0x0000008B, 0x00008089, 0x00008003,
+        0x00008002, 0x00000080, 0x0000800A, 0x8000000A,
+        0x80008081, 0x00008080, 0x80000001, 0x80008008
+    ]
+    let list<int> rot ← [
+        0, 1, 62, 28, 27,
+        36, 44, 6, 55, 20,
+        3, 10, 43, 25, 39,
+        41, 45, 15, 21, 8,
+        18, 2, 61, 56, 14
+    ]
+
+    mut list<int> c_hi ← [0, 0, 0, 0, 0]
+    mut list<int> c_lo ← [0, 0, 0, 0, 0]
+    mut list<int> b_hi ← [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ]
+    mut list<int> b_lo ← [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ]
+
+    for range 0 ‥ 24 let round {
+        # Theta step
+        for range 0 ‥ 5 let x {
+            c_hi[x] ← hi[x] ⊻ hi[x + 5] ⊻ hi[x + 10] ⊻ hi[x + 15] ⊻ hi[x + 20]
+            c_lo[x] ← lo[x] ⊻ lo[x + 5] ⊻ lo[x + 10] ⊻ lo[x + 15] ⊻ lo[x + 20]
+        }
+
+        for range 0 ‥ 5 let x {
+            let int prev ← (x + 4) % 5
+            let int next ← (x + 1) % 5
+            let int d_hi ← c_hi[prev] ⊻ rotl64_hi(c_hi[next], c_lo[next], 1)
+            let int d_lo ← c_lo[prev] ⊻ rotl64_lo(c_hi[next], c_lo[next], 1)
+
+            for range 0 ‥ 5 let y {
+                let int idx ← x + y * 5
+                hi[idx] ← hi[idx] ⊻ d_hi
+                lo[idx] ← lo[idx] ⊻ d_lo
+            }
+        }
+
+        # Rho and Pi steps
+        for range 0 ‥ 5 let y {
+            for range 0 ‥ 5 let x {
+                let int idx ← x + y * 5
+                let int dst ← y + ((2 * x + 3 * y) % 5) * 5
+                let int r ← rot[idx]
+                b_hi[dst] ← rotl64_hi(hi[idx], lo[idx], r)
+                b_lo[dst] ← rotl64_lo(hi[idx], lo[idx], r)
+            }
+        }
+
+        # Chi step
+        for range 0 ‥ 5 let y {
+            let int row ← y * 5
+
+            for range 0 ‥ 5 let x {
+                let int i0 ← row + x
+                let int i1 ← row + (x + 1) % 5
+                let int i2 ← row + (x + 2) % 5
+                let int not1_hi ← (∼ b_hi[i1]) ∧ MASK32
+                let int not1_lo ← (∼ b_lo[i1]) ∧ MASK32
+                hi[i0] ← b_hi[i0] ⊻ (not1_hi ∧ b_hi[i2])
+                lo[i0] ← b_lo[i0] ⊻ (not1_lo ∧ b_lo[i2])
+            }
+        }
+
+        # Iota step
+        hi[0] ← hi[0] ⊻ rc_hi[round]
+        lo[0] ← lo[0] ⊻ rc_lo[round]
+    }
+}
+
+# Compute the 32-byte Keccak-256 digest of a byte list (each element in 0..=255).
+@ public
+fn keccak256_bytes(list<int> input) → list<int> {
+    mut list<int> hi ← [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ]
+    mut list<int> lo ← [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ]
+
+    # Build padded message with rate = 136 bytes (1088 bits).
+    mut list<int> msg ← []
+
+    for from input let byte_val {
+        msg.append(byte_val ∧ 0xFF)
+    }
+
+    msg.append(0x01)
+
+    for ∞ {
+        if msg.length() % 136 ≡ 0 then break
+
+        msg.append(0)
+    }
+
+    let int last_idx ← msg.length() - 1
+    msg[last_idx] ← msg[last_idx] ∨ 0x80
+
+    # Absorb 136-byte blocks (17 little-endian 64-bit lanes per block).
+    for exclusive msg.length() step 136 let pos {
+        for range 0 ‥ 17 let lane {
+            let int base ← pos + lane * 8
+            let int w_lo ← msg[base] ∨ (msg[base + 1] ⇐ 8) ∨ (msg[base + 2] ⇐ 16) ∨ (msg[base + 3] ⇐ 24)
+            let int w_hi ← msg[base + 4] ∨ (msg[base + 5] ⇐ 8) ∨ (msg[base + 6] ⇐ 16) ∨ (msg[base + 7] ⇐ 24)
+            lo[lane] ← lo[lane] ⊻ w_lo
+            hi[lane] ← hi[lane] ⊻ w_hi
+        }
+
+        keccak_f1600(mut hi, mut lo)
+    }
+
+    # Squeeze first 32 bytes (4 little-endian 64-bit lanes).
+    mut list<int> out ← []
+
+    for range 0 ‥ 4 let lane {
+        let int w_lo ← lo[lane]
+        let int w_hi ← hi[lane]
+        out.append(w_lo ∧ 0xFF)
+        out.append((w_lo ⇒ 8) ∧ 0xFF)
+        out.append((w_lo ⇒ 16) ∧ 0xFF)
+        out.append((w_lo ⇒ 24) ∧ 0xFF)
+        out.append(w_hi ∧ 0xFF)
+        out.append((w_hi ⇒ 8) ∧ 0xFF)
+        out.append((w_hi ⇒ 16) ∧ 0xFF)
+        out.append((w_hi ⇒ 24) ∧ 0xFF)
+    }
+
+    return out
+}
+
+# Encode a string to UTF-8 bytes via `norma:text`.
+fn string_to_utf8_bytes(string input) → list<int> {
+    let list<b8> raw ← text.encode(input)
+    return raw.map(fn (b8 b) → int ∴ (b ↦ u8) ↦ int)
+}
+
+# Compute the big-endian 4-byte Ethereum ABI selector as an integer in 0..=0xFFFFFFFF.
+@ public
+fn function_selector_u32(string signature) → int {
+    let list<int> digest ← keccak256_bytes(string_to_utf8_bytes(signature))
+    return (digest[0] ⇐ 24) ∨ (digest[1] ⇐ 16) ∨ (digest[2] ⇐ 8) ∨ digest[3]
+}

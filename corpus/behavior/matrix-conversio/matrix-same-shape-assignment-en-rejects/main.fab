@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+diagnostics = ["E1389"]
+
++++ faber
+fn assign(matrix<i32, [2, 2]> a, matrix<f32, [2, 2]> b) {
+    mut matrix<f32, [2, 2]> x ← b
+    x ↤ a
+}

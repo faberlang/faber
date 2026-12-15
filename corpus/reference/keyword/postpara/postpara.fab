@@ -1,0 +1,63 @@
++++ toml
+embed = true
+term = "postpara"
+explains = ["postpara"]
+kind = "keyword"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "probandum_decl", "probandum_body", "praepara_block", "proba_stmt", "adfirma_stmt", "nota_stmt", "expression", "literal"]
+productions = ["praepara_block"]
+category = "testing"
+canonical = true
+summary = "Registers an after-each test hook."
+syntax = "postpara <block>"
+related = ["praepara", "omnia"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+A case with a before-each hook $s$ and an after-each hook $t$ runs as
+$s ;\ c ;\ t$. \texttt{teardown} supplies the suffix $t$: it runs after each
+case of the suite that holds it, to undo what the case or its
+\texttt{setup} left behind. Each case runs in its own process, so a hook's
+effects are rebuilt per case, not shared. The hook runs after a body that
+completes; after a failed assertion, which aborts the case, it does not run.
+Hook output is shown with \texttt{faber test --nocapture}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Pair each \texttt{teardown} with the \texttt{setup} that creates the
+        state it removes, inside the same \texttt{describe}.
+  \item Use \texttt{teardown all} when nested suites need the same cleanup.
+  \item Do not rely on it to clean up after failures: make the matching
+        \texttt{setup} start from a clean state instead.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting it to run after a failing case:} a failed assertion
+        aborts the case and the hook is skipped.
+  \item \textbf{Mixing it up with \texttt{setup}:} they sit at opposite ends
+        of each case.
+  \item \textbf{Putting other statements in the suite (\texttt{E0250}):} a
+        suite body holds hooks, \texttt{test} cases and nested
+        \texttt{describe} blocks only.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+describe "hooks" {
+    teardown {
+        console.out ⇇ "§\n"("after each")
+    }
+    test "sample" {
+        assert true
+    }
+}
+
++++ text stdout

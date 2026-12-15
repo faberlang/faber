@@ -1,0 +1,40 @@
++++ toml
+origin = "crates/mir-emit-harness/src/llvm_text_test.rs::cli_adapter_seeds_record_temps_from_typed_value_table"
+locale = "en"
+
+[case]
+args = ["--verbose", "greet", "Marcus"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A subcommand program parses its argv: the global flag reaches the command's
+# record, the operand binds the name, and the command's body runs.
+@ command { name = "greet" }
+@ description "Greet by name"
+@ operand { type = string, binding = nomen, description = "Name to greet" }
+fn greet() args args → void {
+    if args.verbose {
+        console.out ⇇ "§\n"("verbose")
+    }
+
+    console.out ⇇ "§\n"("Salve, §!"(args.nomen))
+}
+
+@ command { name = "version" }
+fn version() → void {
+    console.out ⇇ "§\n"("exemplum v0.1.0")
+}
+
+@ cli { name = "exemplum" }
+@ version "0.1.0"
+@ option { binding = verbose, short = "v", long = "verbose", type = bool, description = "Enable verbose output", global = true }
+main args args {
+}
+
++++ text stdout
+verbose
+Salve, Marcus!

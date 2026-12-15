@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/saturating_word_test.rs::saturating_word_rejects_decimal_and_missing_widths"
+locale = "la"
+diagnostics = ["E0781"]
+
++++ faber
+functio keep(saturatus<d64> x) → saturatus<d64> {
+    redde x
+}

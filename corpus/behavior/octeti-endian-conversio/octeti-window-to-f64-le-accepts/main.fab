@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_endian_conversio_test.rs::octeti_window_to_f64_le_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio win(lista<b8> corpus) → f64 {
+    redde corpus[0 ‥ 8] ↦ f64 via le
+}

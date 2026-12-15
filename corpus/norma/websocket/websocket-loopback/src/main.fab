@@ -1,0 +1,136 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# websocket-loopback: both ends of one WebSocket upgrade and echo exchange in
+# one program on an ephemeral 127.0.0.1 port. The client handshake is split
+# (connect_open writes the upgrade request, connect_finish reads the 101), so
+# one thread is enough: the server side runs between the two halves and every
+# step's peer bytes are already in the kernel buffers, the same backlog the
+# tcp-loopback proof relies on. No async task, no second process, no fixed
+# port.
+
+import from "norma:http/server"
+
+import from "norma:websocket"
+
+main {
+    let server.Listener listener ← server.bind(0)
+    let int port ← listener.port()
+    assert port ≻ 0
+
+    # Client half one: TCP connect plus the upgrade request, no read yet.
+    let websocket.Socket client ← websocket.connect_open("ws://127.0.0.1:§/chat"(port))
+
+    # Server half: the request bytes are buffered, so accept completes and
+    # websocket.accept writes the 101.
+    let server.Incoming incoming ← listener.accept()
+    let string path ← incoming.req.path
+    let websocket.Socket sock ← websocket.accept(incoming.id)
+    websocket.connect_finish(client)
+
+    # Echo exchange, strictly alternating so neither side waits on the other.
+    client.send("ping")
+    let string got ← sock.receive() coalesce "nil"
+    sock.send("pong")
+    let string ∪ none reply ← client.receive()
+    let string pong ← reply coalesce "nil"
+    assert pong ≡ "pong"
+    client.send_bytes(|41 42|)
+    let websocket.Message binary ← sock.receive_message()
+
+    match binary {
+        case Binary let data { assert data ≡ |41 42| }
+        default { assert false }
+    }
+
+    websocket.send_bytes(sock, ||)
+    let websocket.Message empty_binary ← websocket.receive_message(client)
+
+    match empty_binary {
+        case Binary let data { assert data ≡ || }
+        default { assert false }
+    }
+
+    client.send("")
+    let websocket.Message empty_text ← sock.receive_message()
+
+    match empty_text {
+        case Text let data { assert data ≡ "" }
+        default { assert false }
+    }
+
+    # Empty text is a message, not a close or a binary frame.
+    client.send("")
+    let string empty ← sock.receive() coalesce "nil"
+    assert empty ≡ ""
+
+    # The text facade rejects binary messages.
+    client.send_bytes(|41 42|)
+    mut bool invalid ← false
+
+    do {
+        sock.receive()
+        assert false panic "receive accepted a binary frame"
+    }
+    catch err {
+        match err {
+            case InvalidArgument let path {
+                invalid ← true
+            }
+            default {
+                assert false panic "receive fault was not InvalidArgument"
+            }
+        }
+    }
+
+    assert invalid
+    client.close()
+
+    # The peer close is a clean end: the next receive is none ("nil").
+    let string tail ← sock.receive() coalesce "nil"
+    sock.close()
+    assert path ≡ "/chat"
+    assert got ≡ "ping"
+    assert tail ≡ "nil"
+
+    # Each side observes a peer close on its own connection: close removes
+    # the local handle, so the closer cannot receive afterwards.
+    let websocket.Socket client2 ← websocket.connect_open("ws://127.0.0.1:§/chat"(port))
+    let server.Incoming incoming2 ← listener.accept()
+    let websocket.Socket sock2 ← websocket.accept(incoming2.id)
+    websocket.connect_finish(client2)
+    client2.close()
+    let websocket.Message server_close ← sock2.receive_message()
+
+    match server_close {
+        case Close { }
+        default { assert false }
+    }
+
+    sock2.close()
+
+    let websocket.Socket client3 ← websocket.connect_open("ws://127.0.0.1:§/chat"(port))
+    let server.Incoming incoming3 ← listener.accept()
+    let websocket.Socket sock3 ← websocket.accept(incoming3.id)
+    websocket.connect_finish(client3)
+    sock3.close()
+    let websocket.Message client_close ← client3.receive_message()
+
+    match client_close {
+        case Close { }
+        default { assert false }
+    }
+
+    client3.close()
+    listener.stop()
+    console.out ⇇ "§\n"( "websocket-loopback-ok")
+}
+
++++ text stdout
+websocket-loopback-ok

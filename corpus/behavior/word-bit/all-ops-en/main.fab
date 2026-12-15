@@ -1,0 +1,77 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let i8 neg_one ← -1
+    let i8 min_i8 ← -128
+    let u8 zero_u8 ← 0
+    let u8 pat_u8 ← 129
+    let u8 ab_u8 ← 171
+    let bits[13] one_b13 ← (1 ↦ unsigned[13]) ↦ bits[13]
+    let unsigned[24] val_u24 ← 1193046
+    let bits[1] one_b1 ← (1 ↦ unsigned[1]) ↦ bits[1]
+    let signed[13] neg_s13 ← -1
+    let u64 zero_u64 ← 0
+    let i32 one_i32 ← 1
+    let int dyn_k ← 9
+
+    let u8 r_ones ← neg_one.ones()
+    let u8 r_clz ← min_i8.clz()
+    let u8 r_ctz ← zero_u8.ctz()
+    let u8 r_rotl ← pat_u8.rotl(dyn_k)
+    let u8 r_rotr ← pat_u8.rotr(9)
+    let u8 r_rot0 ← pat_u8.rotl(0)
+    let u8 r_rot8 ← pat_u8.rotr(8)
+    let bits[13] r_rev13 ← one_b13.reverse()
+    let unsigned[24] r_bswap24 ← val_u24.bswap()
+    let u8 r_bswap8 ← ab_u8.bswap()
+    let bits[1] r_rot1 ← one_b1.rotl(37)
+    let unsigned[13] r_ones13 ← neg_s13.ones()
+    let u64 r_clz64 ← zero_u64.clz()
+    let u32 r_clz32 ← one_i32.clz()
+    let i8 r_sign_flip ← (1 ↦ i8).rotl(7)
+
+    mut list<i32> xs ← [10, 20, 30]
+    xs.reverse()
+
+    console.out ⇇ "§\n"(r_ones)
+    console.out ⇇ "§\n"(r_clz)
+    console.out ⇇ "§\n"(r_ctz)
+    console.out ⇇ "§\n"(r_rotl)
+    console.out ⇇ "§\n"(r_rotr)
+    console.out ⇇ "§\n"(r_rot0)
+    console.out ⇇ "§\n"(r_rot8)
+    console.out ⇇ "§\n"(r_rev13 ↦ unsigned[13])
+    console.out ⇇ "§\n"(r_bswap24)
+    console.out ⇇ "§\n"(r_bswap8)
+    console.out ⇇ "§\n"(r_rot1 ↦ unsigned[1])
+    console.out ⇇ "§\n"(r_ones13)
+    console.out ⇇ "§\n"(r_clz64)
+    console.out ⇇ "§\n"(r_clz32)
+    console.out ⇇ "§\n"(r_sign_flip)
+    console.out ⇇ "§\n"(xs[0])
+}
+
++++ text stdout
+8
+0
+8
+3
+192
+129
+129
+4096
+5649426
+171
+1
+13
+64
+31
+-128
+30

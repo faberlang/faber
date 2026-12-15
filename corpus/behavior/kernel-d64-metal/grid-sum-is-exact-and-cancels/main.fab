@@ -1,0 +1,31 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A d64 grid sum folds the i64 mantissa in two words, so a total that leaves
+# the i64 range part way through still cancels exactly: MAX + 1 - MAX is one
+# mantissa unit, 0.00000001 at scale 8.
+@ public
+kernel k_total(tensor<d64, [3]> src, mut tensor<d64, [1]> out) → void {
+    out[0] ← reduce via sum from src at [i] thread lane let v {
+        return v
+    }
+}
+
+main {
+    mut tensor<d64, [3]> src ← tensor<d64, [3]> {}
+    src[0] ← 92233720368.54775807
+    src[1] ← 0.00000001
+    src[2] ← -92233720368.54775807
+    mut tensor<d64, [1]> out ← tensor<d64, [1]> {}
+    k_total(src, mut out)
+    console.out ⇇ "§\n"(out[0])
+}
+
++++ text stdout
+0.00000001

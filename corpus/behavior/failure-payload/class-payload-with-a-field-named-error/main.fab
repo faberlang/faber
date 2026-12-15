@@ -1,0 +1,41 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A failure payload class with a field named like the Go error-formatting
+# helper: the field stays an ordinary field across throw and catch.
+class Record {
+    let string Error
+    let int code
+}
+
+fn load(int code) → int ⇥ Record {
+    if code ≺ 0 {
+        throw Record { Error = "negative", code = code }
+    }
+
+    return code * 2
+}
+
+main {
+    let Record item ← Record { Error = "data", code = 1 }
+    console.out ⇇ "§\n"(item.Error)
+
+    do {
+        console.out ⇇ "§\n"(load(21))
+        console.out ⇇ "§\n"(load(-4))
+    }
+    catch failure {
+        console.out ⇇ "§ §\n"(failure.Error, failure.code)
+    }
+}
+
++++ text stdout
+data
+42
+negative -4

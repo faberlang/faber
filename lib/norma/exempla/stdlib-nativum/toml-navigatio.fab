@@ -1,0 +1,64 @@
++++ toml
+term = "toml"
+kind = "existing-home"
+category = "stdlib"
+canonical = false
+summary = "Native valor navigation over parsed TOML (get, find, require_string)."
+syntax = "toml.parse | valor.get | valor.find | valor.require_string"
+related = ["valor", "toml", "stdlib-nativum"]
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# stdlib-nativum/toml-navigatio — native valor tree walk over parsed TOML
+#
+# EXPECTED OUTPUT:
+#   faber, 1, sample
+
+import from "norma:toml" let toml
+import from "norma:value" let value
+
+fn sampleToml() → string {
+    return «name = "faber"
+version = 1
+id = "sample"»
+}
+
+main {
+    let value doc ← toml.parse(sampleToml())
+
+    assert value.is_map(doc)
+    assert value.is_string(value.get(doc, "name"))
+    assert value.is_int(value.get(doc, "version"))
+    assert value.is_null(doc) ≡ false
+
+    let value name_val ← value.get(doc, "name")
+    let value version_val ← value.get(doc, "version")
+    let value id_val ← value.find(doc, "id")
+    let string name ↤ name_val ⊥ "missing"
+    let int version ↤ version_val ⊥ 0
+    let string id ↤ id_val ⊥ "missing"
+
+    do {
+        let string required ← value.require_string(doc, "id")
+        assert required ≡ "sample"
+    }
+    catch err {
+        assert false
+    }
+
+    assert name ≡ "faber"
+    assert version ≡ 1
+    assert id ≡ "sample"
+
+    do {
+        value.require_string(doc, "absent")
+        assert false
+    }
+    catch err {
+        assert err.contains("missing key")
+    }
+
+    console.out ⇇ "§ § §\n"(name, version, id)
+}

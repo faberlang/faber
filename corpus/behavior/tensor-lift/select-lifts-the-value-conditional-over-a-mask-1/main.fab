@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_lift_test.rs::select_lifts_the_value_conditional_over_a_mask"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> {
+    redde ubi a ≻ b ergo a secus b
+}
+
+functio g(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {
+    redde ubi a ≻ 0.0 ergo a secus 0.0
+}
+
+functio h(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {
+    redde ubi a ≻ 0.0 ergo 1.0 secus a
+}
+
+functio i(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {
+    redde ubi a ≻ 0.0 ergo 1.0 secus 0.0
+}

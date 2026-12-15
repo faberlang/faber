@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A defaulted parameter receives its default when the argument is
+# omitted; the callee only ever sees a value.
+fn greet(string who coalesce "world", int times coalesce 2) → string {
+    return "§ x§"(who, times)
+}
+
+fn secure(bool on coalesce false) → bool {
+    return on
+}
+
+main {
+    console.out ⇇ "§\n"(greet())
+    console.out ⇇ "§\n"(greet("faber"))
+    console.out ⇇ "§\n"(greet("faber", 3))
+    console.out ⇇ "§\n"(secure())
+    console.out ⇇ "§\n"(secure(true))
+}
+
++++ text stdout
+world x2
+faber x2
+faber x3
+false
+true

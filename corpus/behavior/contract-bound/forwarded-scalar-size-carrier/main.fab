@@ -1,0 +1,39 @@
++++ toml
+origin = "crates/radix-mir-lower/src/lower/assoc_size_test.rs::assoc_size_forwarded_scalar_carrier"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Box<size D> {
+    let int id
+}
+
+fn read<size D>(Box<size D> box) → int {
+    return D
+}
+
+fn forward<size D>(Box<size D> box) → int {
+    return read(box)
+}
+
+fn serve(int n) → int {
+    let size D ← n
+    let Box<size D> box ← Box<size D> { id ← 0 }
+    return forward<size D>(box)
+}
+
+main {
+    let Box<size 5> fixed ← Box<size 5> { id ← 0 }
+    console.out ⇇ "§\n"(forward<size 5>(fixed))
+    console.out ⇇ "§\n"(serve(3))
+    console.out ⇇ "§\n"(serve(7))
+}
+
++++ text stdout
+5
+3
+7

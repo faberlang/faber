@@ -1,0 +1,4 @@
+# Saturating-word method suite: the cases carry their stdout oracles in the files.
+# Targets are invocation-scoped: run `faber corpus corpus/behavior/saturating-word-methods --target <t>`.
+version = 1
+cases_dir = "."

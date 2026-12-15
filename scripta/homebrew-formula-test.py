@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Tests for scripta/homebrew-formula: checksum files in, one formula out."""
+
+import importlib.machinery
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).with_name("homebrew-formula")
+MAC = "a" * 64
+LINUX = "b" * 64
+
+
+def load_script():
+    loader = importlib.machinery.SourceFileLoader("homebrew_formula", str(SCRIPT))
+    spec = importlib.util.spec_from_loader("homebrew_formula", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+hf = load_script()
+
+
+def write_checksums(directory, version, entries):
+    for triple, digest in entries.items():
+        name = f"faber-v{version}-{triple}.tar.gz"
+        (Path(directory) / f"{name}.sha256").write_text(f"{digest}  {name}\n")
+
+
+class HomebrewFormulaTest(unittest.TestCase):
+    def test_published_triples_become_branches_in_platform_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_checksums(tmp, "1.20.0", {
+                "x86_64-unknown-linux-gnu": LINUX,
+                "aarch64-apple-darwin": MAC,
+            })
+            text = hf.formula("1.20.0", hf.read_checksums("1.20.0", tmp))
+        self.assertIn('version "1.20.0"', text)
+        mac = text.index("if OS.mac? && Hardware::CPU.arm?")
+        linux = text.index("elsif OS.linux? && Hardware::CPU.intel?")
+        self.assertLess(mac, linux)
+        self.assertIn(
+            "faber-v1.20.0/faber-v1.20.0-aarch64-apple-darwin.tar.gz", text)
+        self.assertIn(f'sha256 "{MAC}"', text)
+        self.assertIn(f'sha256 "{LINUX}"', text)
+        self.assertIn("aarch64-apple-darwin, x86_64-unknown-linux-gnu", text)
+
+    def test_other_versions_in_the_directory_are_ignored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_checksums(tmp, "1.20.0", {"aarch64-apple-darwin": MAC})
+            write_checksums(tmp, "1.19.1", {"x86_64-unknown-linux-gnu": LINUX})
+            found = hf.read_checksums("1.20.0", tmp)
+        self.assertEqual(found, {"aarch64-apple-darwin": MAC})
+
+    def test_unknown_triple_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_checksums(tmp, "1.20.0", {"riscv64gc-unknown-linux-gnu": MAC})
+            with self.assertRaisesRegex(ValueError, "no Homebrew platform"):
+                hf.read_checksums("1.20.0", tmp)
+
+    def test_missing_checksums_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(ValueError, "no faber-v1.20.0"):
+                hf.read_checksums("1.20.0", tmp)
+
+    def test_malformed_digest_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_checksums(tmp, "1.20.0", {"aarch64-apple-darwin": "not-a-digest"})
+            with self.assertRaisesRegex(ValueError, "not a sha256"):
+                hf.read_checksums("1.20.0", tmp)
+
+
+if __name__ == "__main__":
+    unittest.main()

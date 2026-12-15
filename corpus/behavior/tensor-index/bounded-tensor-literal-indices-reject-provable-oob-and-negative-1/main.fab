@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::bounded_tensor_literal_indices_reject_provable_oob_and_negative"
+locale = "la"
+diagnostics = ["E1167"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit tf32[3] grid ← vacua
+  sit _ bad ← grid.accipe([3])
+  console.out ⇇ "§\n"(bad)
+}

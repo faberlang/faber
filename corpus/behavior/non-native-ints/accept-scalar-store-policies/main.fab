@@ -1,0 +1,55 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Non-native scalar store policies: wrapping reduces modulo 2^K with
+# sign extension for iK, saturating clamps to the K-bit range, trapping checks
+# the exact range. Boundaries only move at the store, never per operation.
+main {
+    let inf x ← 200
+    let inf y ← -200
+
+    let wrapping<unsigned[6]> wu ← x
+    console.out ⇇ "§\n"(wu)
+    let wrapping<signed[4]> wi ← x
+    console.out ⇇ "§\n"(wi)
+    let wrapping<signed[4]> win ← y
+    console.out ⇇ "§\n"(win)
+
+    let saturating<unsigned[6]> su ← x
+    console.out ⇇ "§\n"(su)
+    let saturating<signed[4]> si ← x
+    console.out ⇇ "§\n"(si)
+    let saturating<signed[4]> satn ← y
+    console.out ⇇ "§\n"(satn)
+
+    let trapping<unsigned[6], 0‥10> tu ← 5
+    console.out ⇇ "§\n"(tu)
+    let inf m3 ← 0 - 3
+    let trapping<signed[4], -3‥3> ti ← m3
+    console.out ⇇ "§\n"(ti)
+
+    # A policy cell computes in the ether and reduces at the store.
+    let wrapping<unsigned[6]> base ← 60
+    let wrapping<unsigned[6]> moved ← base + 10
+    console.out ⇇ "§\n"(moved)
+    let saturating<unsigned[6]> smoved ← base + 10
+    console.out ⇇ "§\n"(smoved)
+}
+
++++ text stdout
+8
+-8
+-8
+63
+7
+-8
+5
+-3
+6
+63

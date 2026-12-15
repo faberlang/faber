@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower_test.rs::reduce_does_not_overwrite_its_initial_value"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# The fold rewrites its accumulator every step; the initial value is a
+# caller binding and must read the same after the call.
+functio main2() → vacuum {
+    sit lista<numerus> base ← [1]
+    sit lista<numerus> folded ← [3, 4].reducta(functio (lista<numerus> acc, numerus x) ∴ acc.addita(x), base)
+    console.out ⇇ "§\n"(folded.longitudo())
+    console.out ⇇ "§\n"(base.longitudo())
+}
+
+incipit {
+    main2()
+}
+
++++ text stdout
+3
+1

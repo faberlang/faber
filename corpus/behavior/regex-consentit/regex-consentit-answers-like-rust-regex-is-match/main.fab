@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::regex_consentit_answers_like_rust_regex_is_match"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit regex v ← "\\d+" ↦ regex
+    console.out ⇇ "§\n"(v.consentit("abc123"))
+    console.out ⇇ "§\n"(v.consentit("abc"))
+    sit regex anchored ← "^Roma" ↦ regex
+    console.out ⇇ "§\n"(anchored.consentit("Romae"))
+    console.out ⇇ "§\n"(anchored.consentit("in Roma"))
+}
+
++++ text stdout
+verum
+falsum
+verum
+falsum

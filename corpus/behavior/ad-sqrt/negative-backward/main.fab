@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+summary = "Tensor sqrt backward traps on a negative primal element."
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor sqrt of negative float"
+
++++ faber
+@ radix { lane = "air" }
+@ radix backward "sqrt_sum_backward"
+fn sqrt_sum(tensor<f32, [2]> x) → f32 {
+    return x.sqrt().sum()
+}
+
+main {
+    let tensor<f32, [2]> x ← [4.0, -1.0] ↦ tensor<f32, [2]>
+    let _ grads ← sqrt_sum_backward(x, null, 1.0)
+}

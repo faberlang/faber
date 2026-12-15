@@ -1,0 +1,52 @@
++++ toml
+embed = true
+term = "nucleum"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "kernel_decl", "generic_params", "size_param_list", "size_param", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "varia_decl", "fixum_decl", "itera_stmt", "itera_clause", "itera_binding", "apud_clause", "filum_clause", "expression", "assignment", "place", "additive_expr", "multiplicative_expr", "conversio_expr", "literal", "nota_stmt", "incipit_stmt"]
+category = "kernel"
+summary = "Nuclei arithmetica latitudinem fluctionis in f64 tacite amplificari negat (la): nucleus ad declaratam latitudinem singulis operationibus rotat, ita introitus f64 conversio scripta est."
+syntax = "velox[[i]] + tardus[[i]] in @ nucleum"
+related = ["nucleum", "fractus", "f64"]
+locale = "la"
+no_expected = "rejects"
+diagnostic = "E1183"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# nucleum — arithmetica nuclei f64 tacite amplificari negat (la)
+# =============================================================================
+#
+# What this teaches:
+#   • Nucleus fluctiones ad declaratam latitudinem singulis operationibus
+#     rotat, ita operandum in f64 tacite amplificari non potest: par
+#     SEM011:kernel_float_widening_requires_conversion refutatur.
+#   • `f32 + f64` et `i32 + f64` ambo refutantur: una ex parte fluctus ad
+#     f64 est et par nondum congruit.
+#   • Conversio scribitur ubi f64 intellectum est: `v ↦ f64`, deinde in f64
+#     iuxta parem f64 computa, quod mundum probat.
+#
+# Common mistake:
+#   • semantica thesaurarii exercitus (compute-in-f64) in nucleo exspectare.
+#     Nuclei ad scriptam latitudinem rotant; typatio exercitus inmutata manet.
+#
+# Controls (checks clean): exe[[i]] ← (v ↦ f64) + tardus[[i]]
+# See also: nucleum, fractus, f64
+# =============================================================================
+
+@ nucleum
+@ publica
+functio dilate<magnitudo N>(tensor<f32, [N]> velox, tensor<f64, [N]> tardus, varia tensor<f64, [N]> exe) → vacuum {
+    sit i32 n ← 3
+
+    itera ex velox apud [i] filum lane sit v {
+        exe[[i]] ← velox[[i]] + tardus[[i]]
+        exe[[i]] ← n + tardus[[i]]
+    }
+}
+
+incipit {
+    sit i32 quietus ← 0
+}

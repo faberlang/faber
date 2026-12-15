@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/cfa_join_test.rs::loop_entry_drops_facts_for_bindings_touched_by_the_body"
+locale = "la"
+diagnostics = ["E0539"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(textus ∪ nihil x) → numerus {
+adfirma x ⊭ nihil
+itera ∞ donec verum {
+console.out ⇇ "§\n"(x.longitudo())
+x ← nulla
+}
+redde 0
+}

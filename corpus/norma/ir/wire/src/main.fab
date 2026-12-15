@@ -1,0 +1,304 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+import from "norma:sexp" let sexp
+import from "norma:ir/wire" let wire
+
+# Exact native test fixtures, pinned at the revisions below. The HIR section
+# marker is excluded; the wire reader receives the S-expression body.
+# HIR: radix-hir-fhir/tests/lean-consumer/unit.fhir at 201463c455bbd1e8e6b54b27eac475588805b424.
+# KIR: radix-kir-oracle/tests/fixtures/loop_break.kir at 95d8d8d056b17e25c3dc1eff5098256430e3d1a2.
+fn hir_fixture() → string {
+    return "(\n  artifact\n  (header 161 2274128918431553436)\n  (source \"abc123\" \"test.faber\")\n  (interner \"Salve, Munde!\")\n  (\n    type-table\n    (next-index-var 0)\n    (unspecified-shape " + "#nil)\n    (authored-bits 0)\n    (authored-page-width " + "#f)\n    (indices)\n    (\n      types\n      (primitive string)\n      (primitive int)\n      (primitive float)\n      (primitive bool)\n      (primitive none)\n      (primitive void)\n      (primitive never)\n      (primitive unknown)\n      (primitive bytes)\n      (primitive regex)\n      (primitive match)\n      (primitive json)\n      (primitive value)\n      (primitive ascii)\n      (primitive char)\n      (primitive instant)\n      (primitive signed)\n      (primitive unsigned)\n      (primitive decimal)\n    )\n  )\n  (resolved-generic-calls)\n  (\n    tensor-edge-policies\n    (calls)\n    (shifted-expressions)\n    (shifted-view-expressions)\n    (shifted-bindings)\n    (shifted-view-bindings)\n    (checked-call-contexts)\n    (function-requirements)\n    (provider-impls)\n    (ordering-comparisons)\n    (word-routes)\n  )\n  (\n    shape-obligations\n    (calls)\n    (call-size-bindings)\n    (functions)\n    (stores)\n    (function-size-bindings)\n    (proven-indexes)\n  )\n  (provenance)\n  (kernel-requirements)\n  (discard-exprs)\n  (\n    module\n    (items)\n    (\n      block\n      (\n        statements\n        (\n          statement\n          0\n          (span 0 0)\n          (\n            expr\n            (\n              expression\n              2\n              (span 0 0)\n              5\n              (\n                output\n                print\n                (\n                  arguments\n                  (\n                    expression\n                    1\n                    (span 0 0)\n                    0\n                    (literal (string \"Salve, Munde!\"))\n                  )\n                )\n              )\n            )\n          )\n        )\n      )\n      " + "#nil\n      (span 0 0)\n      (discipline " + "#false " + "#false " + "#false)\n      " + "#nil\n      " + "#nil\n    )\n    (annotations)\n    " + "#nil\n    " + "#false\n  )\n  (\n    presentation\n    (\n      trivia\n      (owners)\n      (attachments)\n      (block-ends)\n      (program-end 0 (span 0 0))\n      implicit\n      " + "#nil\n    )\n    (exprs (marks) (payloads))\n    (\n      loops\n      (conv-binders)\n      (axis-sugar)\n      (scan-conversions)\n      (range-coords)\n    )\n    (bindings (discards) (destructures) (modifiers))\n    (decls (dmarks) (ordered-enums) (variant-paths))\n    (authored-types)\n    (reduction-preludes)\n    (test-hooks)\n  )\n  " + "#nil\n  (\n    resolver\n    (namespace-exports)\n    (file-interfaces)\n    (symbols)\n    (imported-nominal-types)\n    (ambiguous-nominal-types)\n    (conversions)\n    (module-bindings)\n    (shader-roles)\n  )\n  (libraries (bindings) (items) (exports) (reexports))\n  (function-facts (entries) " + "#nil)\n  (resolved-uses)\n  (lanes)\n  (gpu-builtins)\n  (providers)\n  (\n    contract-roles\n    (ordering " + "#nil)\n    (ordering-bindings)\n    (closing " + "#nil)\n    (sinking " + "#nil)\n    (sinking-bindings)\n  )\n  (kernel-eligibility)\n  (display-tokens \"true\" \"false\" \"none\" \"tuple\")\n  " + "#nil\n  (deprecations (module " + "#nil) (policies) (definitions) (members))\n  (stamp 42)\n  (portable-policy \"\")\n  (callable-discipline)\n  (conversion-policy-verdicts)\n  (local-constant-facts)\n)\n"
+}
+
+fn kir_fixture() → string {
+    return "(kir (object (\"program\" (object (\"determinism\" (string \"Bounded\")) (\"extent_map\" (object (\"entries\" (array)))) (\"name\" (string \"t\")) (\"scratch\" (array)) (\"selection\" (null)) (\"stages\" (array (object (\"launch\" (object (\"grid\" (array (object (\"Literal\" (number 1))) (object (\"Literal\" (number 1))) (object (\"Literal\" (number 1))))) (\"workgroup\" (array (object (\"Literal\" (number 1))) (object (\"Literal\" (number 1))) (object (\"Literal\" (number 1))))))) (\"span\" (object (\"First\" (object (\"reason\" (string \"Unstated\")))))) (\"work\" (object (\"Kernel\" (object (\"assumptions\" (array)) (\"body\" (array (object (\"Var\" (object (\"ty\" (object (\"Scalar\" (string \"U32\")))) (\"var\" (number 0))))) (object (\"Assign\" (object (\"value\" (object (\"Const\" (object (\"Int\" (object (\"ty\" (string \"U32\")) (\"value\" (string \"1\")))))))) (\"var\" (number 0))))) (object (\"Loop\" (object (\"body\" (array (object (\"Assign\" (object (\"value\" (object (\"Arith\" (array (string \"Mul\") (object (\"Var\" (number 0))) (object (\"Const\" (object (\"Int\" (object (\"ty\" (string \"U32\")) (\"value\" (string \"2\"))))))))))) (\"var\" (number 0))))) (object (\"If\" (object (\"cond\" (object (\"Compare\" (array (string \"Ge\") (object (\"Var\" (number 0))) (object (\"Const\" (object (\"Int\" (object (\"ty\" (string \"U32\")) (\"value\" (string \"100\"))))))))))) (\"else_block\" (array)) (\"then_block\" (array (string \"Break\"))))))))))) (object (\"Store\" (object (\"policy\" (string \"Plain\")) (\"target\" (object (\"Buffer\" (object (\"index\" (object (\"Const\" (object (\"Int\" (object (\"ty\" (string \"U32\")) (\"value\" (string \"0\")))))))) (\"param\" (string \"out\")))))) (\"value\" (object (\"Var\" (number 0)))) (\"width\" (string \"W1\"))))))) (\"domain\" (string \"Cooperative\")) (\"name\" (string \"k\")) (\"params\" (array (object (\"Buffer\" (object (\"access\" (string \"Write\")) (\"align\" (string \"Element\")) (\"elem\" (object (\"Value\" (object (\"Scalar\" (string \"U32\")))))) (\"name\" (string \"out\"))))))) (\"private\" (array)) (\"shared\" (array)) (\"signature\" (array (object (\"Buffer\" (object (\"access\" (string \"Write\")) (\"align\" (string \"Element\")) (\"elem\" (object (\"Value\" (object (\"Scalar\" (string \"U32\")))))) (\"name\" (string \"out\")))))))))))))) (\"target\" (string \"metal\")) (\"tier\" (string \"Default\")))) (\"schema\" (number 1)) (\"target\" (string \"{\\\"schema\\\":1,\\\"id\\\":\\\"metal\\\",\\\"kind\\\":\\\"metal\\\",\\\"subgroup_width\\\":32,\\\"max_workgroup\\\":1024,\\\"max_grid\\\":[4294967295,4294967295,4294967295],\\\"shared_bytes\\\":32768,\\\"shared_banks\\\":null,\\\"shared_pad\\\":0,\\\"vector_width_bytes\\\":16,\\\"vector_align\\\":\\\"element\\\",\\\"uniform_control_required\\\":false,\\\"fragments\\\":[{\\\"elem\\\":\\\"f32\\\",\\\"bits\\\":32,\\\"acc\\\":\\\"f32\\\",\\\"tier\\\":\\\"default\\\",\\\"shape\\\":{\\\"m\\\":8,\\\"n\\\":8,\\\"k\\\":8},\\\"precision\\\":\\\"exact\\\"},{\\\"elem\\\":\\\"f32\\\",\\\"bits\\\":32,\\\"acc\\\":\\\"f32\\\",\\\"tier\\\":\\\"relaxed\\\",\\\"shape\\\":{\\\"m\\\":8,\\\"n\\\":8,\\\"k\\\":8},\\\"precision\\\":\\\"exact\\\"}],\\\"routines\\\":[],\\\"math_library\\\":\\\"metal-precise-fast\\\",\\\"fill\\\":{\\\"grid_partial_cap\\\":1024,\\\"gemv_rows_per_workgroup\\\":8},\\\"max_private_bytes\\\":null,\\\"features\\\":[\\\"shared-memory\\\",\\\"workgroup-barrier\\\",\\\"subgroup-fold\\\",\\\"subgroup-broadcast\\\",\\\"subgroup-shuffle\\\",\\\"atomic-workgroup\\\",\\\"atomic-device\\\",\\\"tile-mma\\\",\\\"dot\\\",\\\"int-dot\\\",\\\"float-from-bits\\\",\\\"float-to-bits\\\",\\\"mul-hi\\\",\\\"decimal128\\\",\\\"packed\\\",\\\"wide-unsigned-carrier\\\",\\\"scan\\\"]}\"))))"
+}
+
+fn parse_hir_ok(string source, sexp.Limits limits, string label) → sexp.Tree {
+    do { return wire.parse_hir(source ↦ list<b8>, limits) }
+    catch err { panic label }
+}
+
+fn parse_kir_ok(string source, sexp.Limits limits, string label) → sexp.Tree {
+    do { return wire.parse_kir(source ↦ list<b8>, limits) }
+    catch err { panic label }
+}
+
+fn hir(sexp.Limits limits) → sexp.Tree {
+    return parse_hir_ok("((a +1) (bits (f64-bits 9223372036854775808)))", limits, "HIR parse failed")
+}
+
+fn hir_long(sexp.Limits limits) → sexp.Tree {
+    return parse_hir_ok("00000000000000000000000000000000000000001", limits, "long integer parse failed")
+}
+
+fn quoted(sexp.Limits limits) → sexp.Tree {
+    return parse_hir_ok("(|1| 1)", limits, "quoted parse failed")
+}
+
+fn kir(sexp.Limits limits) → sexp.Tree {
+    return parse_kir_ok("(object (\"n\" (string \"-42\")) (\"bits\" (number 18446744073709551615)))", limits, "KIR parse failed")
+}
+
+fn bounded(sexp.Limits limits) → sexp.Tree {
+    do { return sexp.parse_bounded("(a)" ↦ list<b8>, limits) }
+    catch err { panic "bounded parse failed" }
+}
+
+fn profile(sexp.Limits limits) → sexp.Tree {
+    do { return sexp.parse_profile("(b)" ↦ list<b8>, limits, 1) }
+    catch err { panic "profile parse failed" }
+}
+
+main {
+    let sexp.Limits limits ← sexp.Limits { bytes = 256, nodes = 32, children = 31, atom_bytes = 64, depth = 8 }
+    let sexp.Tree h ← hir(limits)
+    let sexp.Tree k ← kir(limits)
+    let sexp.Tree bounded_tree ← bounded(limits)
+    let sexp.Tree profile_tree ← profile(limits)
+    let sexp.Tree quoted_tree ← quoted(limits)
+    let sexp.Tree long_integer ← hir_long(limits)
+    let sexp.Limits fixture_limits ← sexp.Limits { bytes = 8192, nodes = 4096, children = 4096, atom_bytes = 4096, depth = 128 }
+    let sexp.Tree native_hir ← parse_hir_ok(hir_fixture(), fixture_limits, "native HIR parse failed")
+    let sexp.Tree native_kir ← parse_kir_ok(kir_fixture(), fixture_limits, "native KIR parse failed")
+
+    do {
+        wire.expect_tag(native_hir, native_hir.root, "artifact")
+        let int header ← wire.child(native_hir, native_hir.root, 1)
+        wire.expect_tag(native_hir, header, "header")
+        assert wire.integer(native_hir, wire.child(native_hir, header, 1), false) ≡ "161"
+        assert wire.integer(native_hir, wire.child(native_hir, header, 2), false) ≡ "2274128918431553436"
+        let int interner ← wire.child(native_hir, native_hir.root, 3)
+        wire.expect_tag(native_hir, interner, "interner")
+        assert wire.string_atom(native_hir, wire.child(native_hir, interner, 1)) ≡ "Salve, Munde!"
+
+        wire.expect_tag(native_kir, native_kir.root, "kir")
+        let int document ← wire.child(native_kir, native_kir.root, 1)
+        wire.expect_tag(native_kir, document, "object")
+        let int schema ← wire.string_field(native_kir, document, 1, "schema", 8)
+        wire.expect_tag(native_kir, schema, "number")
+        assert wire.unsigned_bits(native_kir, wire.child(native_kir, schema, 1)) ≡ "1"
+        let int program ← wire.string_field(native_kir, document, 1, "program", 8)
+        let int name ← wire.string_field(native_kir, program, 1, "name", 16)
+        wire.expect_tag(native_kir, name, "string")
+        assert wire.string_atom(native_kir, wire.child(native_kir, name, 1)) ≡ "t"
+    }
+    catch err { panic "native fixture failed" }
+
+    mut bool quoted_rejected ← false
+    let sexp.Tree kinds ← parse_hir_ok("(#true " + "#nil |#true| +0 -0 18446744073709551615 18446744073709551616 1e3)", limits, "HIR atom parse failed")
+
+    do {
+        assert wire.hir_atom_kind(kinds, wire.child(kinds, kinds.root, 0), 40) ≡ 3
+        assert wire.hir_atom_kind(kinds, wire.child(kinds, kinds.root, 1), 40) ≡ 5
+        assert wire.hir_atom_kind(kinds, wire.child(kinds, kinds.root, 2), 40) ≡ 0
+        assert wire.hir_atom_kind(kinds, wire.child(kinds, kinds.root, 3), 40) ≡ 1
+        assert wire.hir_atom_kind(kinds, wire.child(kinds, kinds.root, 4), 40) ≡ 1
+        assert wire.hir_atom_kind(kinds, wire.child(kinds, kinds.root, 5), 40) ≡ 2
+        assert wire.hir_atom_kind(kinds, wire.child(kinds, kinds.root, 6), 40) ≡ 1
+        assert wire.hir_atom_kind(kinds, wire.child(kinds, kinds.root, 7), 40) ≡ 6
+    }
+    catch err { panic "HIR atom classification failed" }
+
+    let sexp.Tree floats ← parse_hir_ok("(1. 1e-2 .5 1e +inf.0 -nan.0 +nan.0x7ff8000000001234 +nan.0x7ff0000000000000 " + "#t)", limits, "HIR float parse failed")
+
+    do {
+        assert wire.hir_atom_kind(floats, wire.child(floats, floats.root, 0), 40) ≡ 6
+        assert wire.hir_atom_kind(floats, wire.child(floats, floats.root, 1), 40) ≡ 6
+        assert wire.hir_atom_kind(floats, wire.child(floats, floats.root, 2), 40) ≡ 0
+        assert wire.hir_atom_kind(floats, wire.child(floats, floats.root, 3), 40) ≡ 0
+        assert wire.hir_atom_kind(floats, wire.child(floats, floats.root, 4), 40) ≡ 6
+        assert wire.hir_atom_kind(floats, wire.child(floats, floats.root, 5), 40) ≡ 0
+        assert wire.hir_atom_kind(floats, wire.child(floats, floats.root, 6), 40) ≡ 6
+        assert wire.hir_atom_kind(floats, wire.child(floats, floats.root, 7), 40) ≡ 0
+        assert wire.hir_atom_kind(floats, wire.child(floats, floats.root, 8), 40) ≡ 4
+    }
+    catch err { panic "HIR float shapes failed" }
+
+    # Native KIR emitter sample pinned by program_codec_wire_atom_sample.
+    let sexp.Tree emitted ← parse_kir_ok("(array (string \"-170141183460469231731687303715884105728\") (string \"é\\n\\u0001\") (number 9223372036854775808) (number 9221120237041095220) (number 18446744073709551615))", limits, "KIR emitter parse failed")
+
+    do {
+        assert wire.arity(emitted, emitted.root) ≡ 6
+        let int signed ← wire.child(emitted, emitted.root, 1)
+        assert wire.signed_decimal_string(emitted, wire.child(emitted, signed, 1)) ≡ "-170141183460469231731687303715884105728"
+        let int str_node ← wire.child(emitted, emitted.root, 2)
+        let string decoded ← wire.string_atom(emitted, wire.child(emitted, str_node, 1))
+        let list<b8> raw ← decoded ↦ list<b8>
+        assert raw.length() ≡ 4
+        assert ((raw[0] ↦ u8) ↦ int) ≡ 195 and ((raw[1] ↦ u8) ↦ int) ≡ 169
+        assert ((raw[2] ↦ u8) ↦ int) ≡ 10 and ((raw[3] ↦ u8) ↦ int) ≡ 1
+        let int negative_zero ← wire.child(emitted, emitted.root, 3)
+        let int payload ← wire.child(emitted, emitted.root, 4)
+        let int max_bits ← wire.child(emitted, emitted.root, 5)
+        assert wire.unsigned_bits(emitted, wire.child(emitted, negative_zero, 1)) ≡ "9223372036854775808"
+        assert wire.unsigned_bits(emitted, wire.child(emitted, payload, 1)) ≡ "9221120237041095220"
+        assert wire.unsigned_bits(emitted, wire.child(emitted, max_bits, 1)) ≡ "18446744073709551615"
+    }
+    catch err { panic "KIR emitter sample failed" }
+
+    let sexp.Tree numbers ← parse_kir_ok("(0 -0 10.25 -0.0e+10 1E-2 +1 01 1. 1e --1)", limits, "KIR number parse failed")
+
+    do {
+        assert wire.json_number(numbers, wire.child(numbers, numbers.root, 0), 20) ≡ "0"
+        assert wire.json_number(numbers, wire.child(numbers, numbers.root, 1), 20) ≡ "-0"
+        assert wire.json_number(numbers, wire.child(numbers, numbers.root, 2), 20) ≡ "10.25"
+        assert wire.json_number(numbers, wire.child(numbers, numbers.root, 3), 20) ≡ "-0.0e+10"
+        assert wire.json_number(numbers, wire.child(numbers, numbers.root, 4), 20) ≡ "1E-2"
+        mut int refused ← 0
+
+        for range 5 ‥ 10 let i {
+            do { wire.json_number(numbers, wire.child(numbers, numbers.root, i), 20) }
+            catch err { refused ← refused + 1 }
+        }
+
+        do { wire.json_number(numbers, wire.child(numbers, numbers.root, 2), 3) }
+        catch err { refused ← refused + 1 }
+
+        do { wire.json_number(quoted_tree, wire.child(quoted_tree, quoted_tree.root, 0), 20) }
+        catch err { refused ← refused + 1 }
+
+        assert refused ≡ 7
+    }
+    catch err { panic "JSON number syntax failed" }
+
+    mut bool kind_limit ← false
+    mut bool kind_overflow ← false
+    mut bool bad_hash ← false
+    mut bool bad_bare ← false
+    let sexp.Tree forged_large ← sexp.Tree { nodes = [variant Symbol { text = "170141183460469231731687303715884105728" }], kids = [], root = 0 }
+    let sexp.Tree forged_hash ← sexp.Tree { nodes = [variant Symbol { text = "#bogus" }], kids = [], root = 0 }
+    let sexp.Tree forged_bare ← sexp.Tree { nodes = [variant Symbol { text = "a b" }], kids = [], root = 0 }
+
+    do { wire.hir_atom_kind(forged_large, 0, 2) }
+    catch err { kind_limit ← true }
+
+    do { wire.hir_atom_kind(forged_large, 0, 40) }
+    catch err { kind_overflow ← true }
+
+    do { wire.hir_atom_kind(forged_hash, 0, 40) }
+    catch err { bad_hash ← true }
+
+    do { wire.hir_atom_kind(forged_bare, 0, 40) }
+    catch err { bad_bare ← true }
+
+    assert kind_limit and kind_overflow and bad_hash and bad_bare
+
+    do { wire.parse_kir(";comment" ↦ list<b8>, limits)
+        assert false } catch err { assert true }
+
+    do { wire.parse_kir("a;comment" ↦ list<b8>, limits)
+        assert false } catch err { assert true }
+
+    do { wire.parse_kir("a\"b\"" ↦ list<b8>, limits)
+        assert false } catch err { assert true }
+
+    do { wire.parse_kir("(a;comment)" ↦ list<b8>, limits)
+        assert false } catch err { assert true }
+
+    let sexp.Tree adjacent ← parse_kir_ok("(a\"b\")", limits, "KIR delimiter parse failed")
+
+    do {
+        assert wire.arity(adjacent, adjacent.root) ≡ 2
+        assert wire.symbol(adjacent, wire.child(adjacent, adjacent.root, 0)) ≡ "a"
+        assert wire.string_atom(adjacent, wire.child(adjacent, adjacent.root, 1)) ≡ "b"
+    }
+    catch err { panic "KIR delimiter access failed" }
+
+    # Representation gaps between generic norma:sexp and native HIR/KIR profiles.
+    assert sexp.try_parse("\"\\x01\"") ⊨ none
+    assert sexp.try_parse("\"\\b\"") ⊨ none
+    let sexp.Tree hir_gap ← parse_hir_ok("(|a b| \"\\x01\")", limits, "HIR gap parse failed")
+    let sexp.Tree kir_gap ← parse_kir_ok("\"\\b\"", limits, "KIR gap parse failed")
+
+    do {
+        assert wire.symbol(hir_gap, wire.child(hir_gap, hir_gap.root, 0)) ≡ "a b"
+        assert wire.string_atom(hir_gap, wire.child(hir_gap, hir_gap.root, 1)) ≡ "\u{1}"
+        assert wire.string_atom(kir_gap, kir_gap.root) ≡ "\u{8}"
+    }
+    catch err { panic "representation gap check failed" }
+
+    # Duplicate/missing fields, out-of-range handles, forged arena, and budgets.
+    let sexp.Tree dup_fields ← parse_hir_ok("((a 1) (a 2))", limits, "duplicate field parse failed")
+    mut int wire_rejects ← 0
+
+    do { wire.field(dup_fields, dup_fields.root, "a", 2) } catch err { wire_rejects ← wire_rejects + 1 }
+
+    do { wire.field(h, h.root, "missing", 2) } catch err { wire_rejects ← wire_rejects + 1 }
+
+    do { wire.node(h, -1) } catch err { wire_rejects ← wire_rejects + 1 }
+
+    do { wire.child(h, h.root, 9) } catch err { wire_rejects ← wire_rejects + 1 }
+
+    let sexp.Tree forged_window ← sexp.Tree { nodes = [variant List { first = 1, count = 9223372036854775807 }], kids = [], root = 0 }
+
+    do { wire.arity(forged_window, 0) } catch err { wire_rejects ← wire_rejects + 1 }
+
+    assert wire_rejects ≡ 5
+
+    let sexp.Limits tight ← sexp.Limits { bytes = 5, nodes = 3, children = 2, atom_bytes = 1, depth = 1 }
+    mut int parse_rejects ← 0
+
+    do { wire.parse_hir("(a b )" ↦ list<b8>, tight) } catch err { parse_rejects ← parse_rejects + 1 }
+
+    do { wire.parse_hir("((a))" ↦ list<b8>, tight) } catch err { parse_rejects ← parse_rejects + 1 }
+
+    do { wire.parse_hir("\"\\x0G\"" ↦ list<b8>, limits) } catch err { parse_rejects ← parse_rejects + 1 }
+
+    do { wire.parse_kir("\"\\uD800\"" ↦ list<b8>, limits) } catch err { parse_rejects ← parse_rejects + 1 }
+
+    assert parse_rejects ≡ 4
+
+    do {
+        assert wire.integer_bounded(long_integer, long_integer.root, false, 41) ≡ "00000000000000000000000000000000000000001"
+    }
+    catch err { panic "bounded integer failed" }
+
+    do {
+        wire.integer(quoted_tree, wire.child(quoted_tree, quoted_tree.root, 0), false)
+    }
+    catch err { quoted_rejected ← true }
+
+    assert quoted_rejected
+
+    mut bool overflow_rejected ← false
+
+    do {
+        wire.parse_hir("170141183460469231731687303715884105728" ↦ list<b8>, limits)
+    }
+    catch err { overflow_rejected ← true }
+
+    assert overflow_rejected
+
+    do {
+        assert wire.integer(quoted_tree, wire.child(quoted_tree, quoted_tree.root, 1), false) ≡ "1"
+        assert wire.arity(h, h.root) ≡ 2
+        let int a ← wire.field(h, h.root, "a", 2)
+        wire.node(h, a)
+        assert wire.symbol(h, a) ≡ "+1"
+        assert wire.integer(h, a, true) ≡ "+1"
+        let int bits ← wire.field(h, h.root, "bits", 2)
+        wire.expect_arity(h, bits, 2)
+        wire.expect_tag(h, bits, "f64-bits")
+        assert wire.float_bits(h, bits) ≡ "9223372036854775808"
+        let int n ← wire.string_field(k, k.root, 1, "n", 2)
+        let int value ← wire.child(k, n, 1)
+        assert wire.string_atom(k, value) ≡ "-42"
+        assert wire.decimal_string(k, value, 3) ≡ "-42"
+        assert wire.signed_decimal_string(k, value) ≡ "-42"
+        let int b ← wire.string_field(k, k.root, 1, "bits", 2)
+        assert wire.unsigned_bits(k, wire.child(k, b, 1)) ≡ "18446744073709551615"
+        assert wire.symbol(bounded_tree, wire.child(bounded_tree, bounded_tree.root, 0)) ≡ "a"
+        assert wire.symbol(profile_tree, wire.child(profile_tree, profile_tree.root, 0)) ≡ "b"
+    }
+    catch err { panic "wire proof failed" }
+
+    console.out ⇇ "wire-ok\n"
+}
+
++++ text stdout
+wire-ok

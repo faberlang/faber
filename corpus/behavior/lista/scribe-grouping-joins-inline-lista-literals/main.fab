@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::scribe_grouping_joins_inline_lista_literals"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§ §\n"(1, [2])
+    console.out ⇇ "§ §\n"([1], [2])
+    console.out ⇇ "§ §\n"(2, [1])
+    console.out ⇇ "§ § §\n"(1, [2], 3.5)
+    let list<int> l ← [1]
+    console.out ⇇ "§ §\n"(l, 5)
+}
+
++++ text stdout
+1 [2]
+[1] [2]
+2 [1]
+1 [2] 3.5
+[1] 5

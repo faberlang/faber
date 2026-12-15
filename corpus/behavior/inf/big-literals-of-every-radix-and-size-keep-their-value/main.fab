@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::a_big_literal_below_i128_and_beyond_lowers_to_one_constant"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# Big literals in canonical, sign and radix spellings keep their value at
+# every size.
+
++++ faber test
+probandum "big literals of every radix and size keep their value" {
+    proba "canonical, sign and radix spellings" {
+        sit inf a ← 0x10000000000000000
+        sit inf b ← 0b1000000000000000000000000000000000000000000000000000000000000000
+        sit inf c ← 9223372036854775808
+        adfirma a ≡ 18446744073709551616
+        adfirma b ≡ 9223372036854775808
+        adfirma c ≡ 9223372036854775808
+    }
+    proba "a ninety-digit literal" {
+        sit inf z ← 100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+        adfirma z ≡ 100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+    }
+}

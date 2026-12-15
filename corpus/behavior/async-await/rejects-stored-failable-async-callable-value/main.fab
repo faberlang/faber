@@ -1,0 +1,16 @@
++++ toml
+locale = "la"
+
+diagnostics = ["E1829"]
+
++++ faber
+functio fetch() fiet → numerus ⇥ textus {
+    iace "bad"
+}
+
+functio store() → fiet<numerus ⇥ textus> {
+    sit _ operation ← fetch
+    redde operation()
+}
+
+incipit {}

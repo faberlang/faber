@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bounded_lista_test.rs::bounded_lista_sink_requires_alternate_exit"
+locale = "la"
+diagnostics = ["E1137"]
+
++++ faber
+functio grow() → vacuum {
+    varia lista<numerus, [8]> xs ← vacua
+    xs.immerge(1)
+}

@@ -1,0 +1,8 @@
++++ toml
+locale = "la"
+diagnostics = ["E0834"]
+
++++ faber
+functio flumen() flumen → numerus {
+    cede exspecta 1
+}

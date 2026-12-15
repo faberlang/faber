@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut int stride ← 1
+    stride ← stride - 1
+    let int bound ← -3
+
+    console.out ⇇ "§\n"(reduce via sum inclusive bound step stride)
+}
+
++++ text stdout

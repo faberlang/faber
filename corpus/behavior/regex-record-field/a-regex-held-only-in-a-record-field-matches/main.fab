@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/radix-hir-python/src/regex_test.rs::regex_only_in_record_field_emits_namespace"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The only mention of the regex type is a record field. The record must still
+# load and its pattern must match: the field's type may not depend on the
+# regex runtime being named elsewhere in the program.
+class Rule {
+    let regex pattern
+    let string label
+}
+
+fn hit(Rule r, string text) → bool {
+    return r.pattern.matches(text)
+}
+
+main {
+    let Rule r ← Rule { pattern = "[0-9]+" ↦ regex, label = "digits" }
+    console.out ⇇ "§\n"(r.label)
+    console.out ⇇ "§\n"(hit(r, "ab 42"))
+    console.out ⇇ "§\n"(hit(r, "none here"))
+}
+
++++ text stdout
+digits
+true
+false

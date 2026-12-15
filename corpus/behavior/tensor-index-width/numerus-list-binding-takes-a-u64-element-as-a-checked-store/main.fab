@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_width_test.rs::numerus_list_binding_takes_a_u64_element_as_a_checked_store"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio check(tf32[16] input, u64 id) → f32 {
+    sit lista<numerus> idx ← [id]
+    redde input.accipe(idx) ⊥ 0.0
+}

@@ -1,0 +1,31 @@
++++ toml
+embed = true
+term = "imported_function_value"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "redde_stmt", "incipit_stmt", "nota_stmt", "expression", "literal"]
+category = "function"
+canonical = false
+summary = "Exported function used by the imported-function-value exemplum."
+syntax = "@ public fn report(string line) → void"
+related = ["function", "import"]
+locale = "en"
+
+# C target limitation; see radix-hir-c README.
+[case.targets.c.expect]
+exit_nonzero = true
+stderr_contains = ["E1765", "import (library modules)"]
+
++++ faber
+import from "norma:console"
+
+@ public
+fn report(string line) → void {
+    console.out ⇇ "§\n"(line)
+}
+
+main {
+    console.out ⇇ "§\n"("provider")
+}
+
++++ text stdout
+provider

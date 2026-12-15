@@ -1,0 +1,87 @@
++++ toml
+origin = "packed complex list ops"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut list<cf32> xs ← [cf32 { re ← 1.0, im ← 2.0 }, cf32 { re ← -3.0, im ← 4.0 }]
+    xs[0] ← cf32 { re ← 5.0, im ← -6.0 }
+    xs.append(cf32 { re ← 0.5, im ← 1.5 })
+    let list<cf32> more ← xs.added(cf32 { re ← 2.0, im ← -1.0 })
+    console.out ⇇ "§\n"(xs.length())
+    console.out ⇇ "§\n"(more.length())
+    console.out ⇇ "§\n"(xs.first())
+    console.out ⇇ "§\n"(xs.last())
+
+    let list<cf32> mid ← more.slice(1, 3) ⊥ []
+    console.out ⇇ "§\n"(mid)
+    let list<cf32> win ← more[0 ‥ 3 step 2]
+    console.out ⇇ "§\n"(win)
+    console.out ⇇ "§\n"(more.take(2) ⊥ [])
+    console.out ⇇ "§\n"(more.take_last(2) ⊥ [])
+    console.out ⇇ "§\n"(more.drop(2) ⊥ [])
+
+    console.out ⇇ "§\n"(more.contains(cf32 { re ← -3.0, im ← 4.0 }))
+    console.out ⇇ "§\n"(more.contains(cf32 { re ← 9.0, im ← 9.0 }))
+    let cf32 ∪ none found ← more.find(fn (cf32 z) capture ∴ z.im ≺ 0.0)
+    console.out ⇇ "§\n"(found)
+
+    let list<cf32> by_mag ← sort via asc from more let z {
+        return z.abs()
+    }
+    console.out ⇇ "§\n"(by_mag)
+
+    let list<cf32> inv ← xs.invert()
+    console.out ⇇ "§\n"(inv)
+    xs.reverse()
+    console.out ⇇ "§\n"(xs ≡ inv)
+
+    let cf32 ∪ none head ← xs.remove_first()
+    let cf32 ∪ none tail ← xs.remove_last()
+    console.out ⇇ "§\n"(head)
+    console.out ⇇ "§\n"(tail)
+    console.out ⇇ "§\n"(xs)
+
+    let list<cf32> combined ← [spread xs, cf32 { re ← 1.0, im ← 0.0 }, spread mid]
+    console.out ⇇ "§\n"(combined)
+
+    mut f32 re_sum ← 0.0
+
+    for from combined let z {
+        re_sum ← re_sum + z.re
+    }
+
+    console.out ⇇ "§\n"(re_sum)
+
+    let list<b8> raw ← mid ↦ list<b8> via le
+    let list<cf32> decoded ← raw ↦ list<complex<f32>> via le ⊥ []
+    console.out ⇇ "§\n"(decoded ≡ mid)
+}
+
++++ text stdout
+3
+4
+5.0 - 6.0i
+0.5 + 1.5i
+[-3.0 + 4.0i, 0.5 + 1.5i]
+[5.0 - 6.0i, 0.5 + 1.5i]
+[5.0 - 6.0i, -3.0 + 4.0i]
+[0.5 + 1.5i, 2.0 - 1.0i]
+[0.5 + 1.5i, 2.0 - 1.0i]
+true
+false
+5.0 - 6.0i
+[0.5 + 1.5i, 2.0 - 1.0i, -3.0 + 4.0i, 5.0 - 6.0i]
+[0.5 + 1.5i, -3.0 + 4.0i, 5.0 - 6.0i]
+true
+0.5 + 1.5i
+5.0 - 6.0i
+[-3.0 + 4.0i]
+[-3.0 + 4.0i, 1.0 + 0.0i, -3.0 + 4.0i, 0.5 + 1.5i]
+-4.5
+true

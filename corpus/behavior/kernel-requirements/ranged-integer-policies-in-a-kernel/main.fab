@@ -1,0 +1,79 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Ranged integer policies (`saturating`, `wrapping`, `trapping`) are enforced
+# in device kernels at the store boundary.
+@ kernel
+@ public
+fn sat_kernel(tensor<i32, [4]> input, mut tensor<saturating<u32, 0‥8>, [4]> res) → void {
+    for from input at [i] thread lane let v {
+        let saturating<u32, 0‥8> clamped ← v ↦ saturating<u32, 0‥8>
+        res[[i]] ← clamped
+    }
+}
+
+@ kernel
+@ public
+fn wrap_kernel(tensor<i32, [4]> input, mut tensor<wrapping<i32, -2‥3>, [4]> res) → void {
+    for from input at [i] thread lane let v {
+        let wrapping<i32, -2‥3> wrapped ← v ↦ wrapping<i32, -2‥3>
+        res[[i]] ← wrapped
+    }
+}
+
+@ kernel
+@ public
+fn trap_ok_kernel(tensor<i32, [4]> input, mut tensor<trapping<i32, 0‥10>, [4]> res) → void {
+    for from input at [i] thread lane let v {
+        res[[i]] ← v
+    }
+}
+
+main {
+    let list<i32> sat_src ← [-5, 0, 7, 20]
+    let tensor<i32, [4]> sat_in ← sat_src ↦ tensor<i32, [4]>
+    mut tensor<saturating<u32, 0‥8>, [4]> sat_out ← tensor<saturating<u32, 0‥8>, [4]> {}
+    sat_kernel(sat_in, mut sat_out)
+    console.out ⇇ "§\n"(sat_out[[0]])
+    console.out ⇇ "§\n"(sat_out[[1]])
+    console.out ⇇ "§\n"(sat_out[[2]])
+    console.out ⇇ "§\n"(sat_out[[3]])
+
+    let list<i32> wrap_src ← [-3, -2, 2, 3]
+    let tensor<i32, [4]> wrap_in ← wrap_src ↦ tensor<i32, [4]>
+    mut tensor<wrapping<i32, -2‥3>, [4]> wrap_out ← tensor<wrapping<i32, -2‥3>, [4]> {}
+    wrap_kernel(wrap_in, mut wrap_out)
+    console.out ⇇ "§\n"(wrap_out[[0]])
+    console.out ⇇ "§\n"(wrap_out[[1]])
+    console.out ⇇ "§\n"(wrap_out[[2]])
+    console.out ⇇ "§\n"(wrap_out[[3]])
+
+    let list<i32> trap_src ← [0, 1, 5, 9]
+    let tensor<i32, [4]> trap_in ← trap_src ↦ tensor<i32, [4]>
+    mut tensor<trapping<i32, 0‥10>, [4]> trap_out ← tensor<trapping<i32, 0‥10>, [4]> {}
+    trap_ok_kernel(trap_in, mut trap_out)
+    console.out ⇇ "§\n"(trap_out[[0]])
+    console.out ⇇ "§\n"(trap_out[[1]])
+    console.out ⇇ "§\n"(trap_out[[2]])
+    console.out ⇇ "§\n"(trap_out[[3]])
+}
+
++++ text stdout
+0
+0
+7
+7
+2
+-2
+2
+-2
+0
+1
+5
+9

@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::parses_nested_await_binding_inside_conditional_block"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio fetch() fiet → numerus {
+    redde 7
+}
+
+functio caller() fiet → numerus {
+    si verum {
+        sit numerus n ↢ fetch()
+        redde n
+    }
+
+    redde 0
+}

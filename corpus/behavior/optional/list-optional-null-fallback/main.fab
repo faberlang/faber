@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn choose(list<int> ∪ none value) → list<int> ∪ none {
+    return value coalesce null
+}
+
+main {
+    let list<int> ∪ none value ← null
+    console.out ⇇ "§\n"(choose(value) ≡ null)
+    console.out ⇇ "§\n"(choose([1]) ≢ null)
+}
+
++++ text stdout
+true
+true

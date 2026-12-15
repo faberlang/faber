@@ -1,0 +1,4 @@
+{
+  "tier": "preview",
+  "fixture": "tests/fixtures/arithmetic.fab"
+}

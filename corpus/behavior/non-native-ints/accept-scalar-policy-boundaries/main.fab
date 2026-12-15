@@ -1,0 +1,34 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Width boundaries apply at the store, including negative unsigned inputs.
+main {
+    let inf high ← 32
+    let inf low ← -33
+    let wrapping<signed[6]> wh ← high
+    let wrapping<signed[6]> wl ← low
+    let saturating<signed[6]> sh ← high
+    let saturating<signed[6]> sl ← low
+    let wrapping<unsigned[6]> wu ← low
+    let saturating<unsigned[6]> su ← low
+    console.out ⇇ "§\n"(wh)
+    console.out ⇇ "§\n"(wl)
+    console.out ⇇ "§\n"(sh)
+    console.out ⇇ "§\n"(sl)
+    console.out ⇇ "§\n"(wu)
+    console.out ⇇ "§\n"(su)
+}
+
++++ text stdout
+-32
+31
+31
+-32
+31
+0

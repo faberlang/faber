@@ -1,0 +1,45 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::k11_accipe_failure_arrives_through_the_text_conversion_row"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+discretio Erratum {
+    Indicis
+}
+
+@ conversio
+functio ex_textus(textus err) → Erratum {
+    redde finge Indicis ∷ Erratum
+}
+
+functio lege(numerus i) → f32 ⇥ Erratum {
+    varia tf32[2] t ← tf32[2] {}
+    redde t.accipe([i])
+}
+
+functio lege_vel(numerus i) → f32 ⇥ Erratum {
+    varia tf32[2] t ← tf32[2] {}
+    redde t.accipe([i]) ⊥ 7.0
+}
+
+incipit {
+    fac {
+        console.out ⇇ "§\n"(lege(1))
+        console.out ⇇ "§\n"(lege_vel(9))
+        console.out ⇇ "§\n"(lege(9))
+        console.out ⇇ "§\n"("not reached")
+    }
+    cape err {
+        console.out ⇇ "§\n"("caught")
+    }
+}
+
++++ text stdout
+0.0
+7.0
+caught

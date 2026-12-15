@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_rumpe_inside_fac_in_loop_leaves_only_the_fac"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    itera ante 3 sit i {
+        fac {
+            si i ≡ 1 {
+                rumpe
+            }
+
+            console.out ⇇ "§\n"(i)
+        }
+        cape err {
+            console.out ⇇ "§\n"("caught")
+        }
+
+        console.out ⇇ "§\n"("after")
+    }
+}
+
++++ text stdout
+0
+after
+after
+2
+after

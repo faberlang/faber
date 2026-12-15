@@ -1,0 +1,163 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# The error budget of the A2 stencil case and the check that applies it.
+#
+# The kernels are f32 throughout, so no device reproduces the binary64
+# reference (reference.fab, written by crosscheck/ref.js) bit for bit; each
+# rounds, contracts multiply-adds, expands transcendental functions and orders
+# reductions in its own legal way. The case therefore judges each value against
+# a budget derived from the f32 unit roundoff, the number of steps and the
+# magnitude of the quantities. The derivation is in main.fab's header; this
+# module holds its constants and arithmetic, so no number in the check is
+# chosen by looking at a run.
+
+# The unit roundoff of f32, 2^-24: the largest relative error of one correctly
+# rounded operation.
+const float UNIT_ROUNDOFF = 5.9604644775390625e-8
+
+# Rounded operations along the longest dependency chain of one step (the
+# derivation counts 2 x 45 for the two stages, 30 for the friction and
+# Coriolis completion, and 3 library calls of 16 each).
+const float STEP_OPS = 168.0
+
+# The smallest normal f32. A value below it may be flushed to zero by a device,
+# so a reference value that small is matched by zero.
+const float F32_TINY = 1.1754943508222875e-38
+
+# The relative error n dependent steps can accumulate: n * K * u.
+@ public
+fn step_error(int steps) → float {
+    return (steps ↦ float) * STEP_OPS * UNIT_ROUNDOFF
+}
+
+# The largest magnitude among `want`.
+fn largest(list<float> want) → float {
+    mut float m ← 0.0
+
+    for from want let v {
+        m ← m.maximum(v.abs())
+    }
+
+    return m
+}
+
+# The depth budget in metres: every cell of the plane may differ from the
+# reference by n K u times the pressure-flux scale 1/2 g H^2 dt/dx, where H is
+# the deepest reference cell (the term that cancels in the hydrostatic balance
+# and leaves its rounding behind).
+@ public
+fn depth_budget(int steps, float g, float dt, float dx, list<float> want) → float {
+    let float h ← largest(want)
+    return step_error(steps) * 0.5 * g * h * h * dt ÷ dx
+}
+
+# The condition number the clock quantities take on top of the step error: the
+# frame angle and the rotation and acceleration follow the flip rate
+# sin^(2p)(pi t / T), which magnifies a relative error in t by 2p + 1, and the
+# time step and wave speed inherit the depth's relative error, which the flux
+# amplification 1/2 g H dt/dx bounds. The larger of the two.
+@ public
+fn clock_error(int steps, float power, float g, float dt, float dx, list<float> want) → float {
+    let float h ← largest(want)
+    return step_error(steps) * (2.0 * power + 1.0).maximum(0.5 * g * h * dt ÷ dx)
+}
+
+# The largest time step of the loop run: the CFL step at the deepest cell's
+# wave speed, capped by the solver's step limit.
+@ public
+fn loop_dt(float cfl, float dx, float g, float dt_max, list<float> want) → float {
+    let float h ← largest(want)
+    return (cfl * dx ÷ (g * h).sqrt()).minimum(dt_max)
+}
+
+# Cells of `got` outside `bound` of `want` (a missing or non-finite value is
+# outside); each is reported by index.
+@ public
+fn plane_outside(string name, list<float> got, list<float> want, float bound) → int {
+    if got.length() ≢ want.length() {
+        console.out ⇇ "§\n"( "§ has § values, not §"(name, got.length(), want.length()))
+        return want.length()
+    }
+
+    mut int bad ← 0
+
+    for exclusive want.length() let i {
+        let float err ← (got[i] - want[i]).abs()
+
+        if ¬ (err ≼ bound) {
+            console.out ⇇ "§\n"( "§[§] got § want § error § budget §"(name, i, got[i], want[i], err, bound))
+            bad ← bad + 1
+        }
+    }
+
+    return bad
+}
+
+# One group of clock slots: each may differ from the reference by `rel` times
+# the group's scale, plus the f32 flush floor.
+fn group_outside(string name, list<float> got, list<float> want, int first, int count, float scale, float rel) → int {
+    let float bound ← rel * scale + F32_TINY
+    mut int bad ← 0
+
+    for range first ‥ first + count let i {
+        let float err ← (got[i] - want[i]).abs()
+
+        if ¬ (err ≼ bound) {
+            console.out ⇇ "§\n"( "§[§] got § want § error § budget §"(name, i, got[i], want[i], err, bound))
+            bad ← bad + 1
+        }
+    }
+
+    return bad
+}
+
+# Slots of `want` that are zero in the reference, with the group's own scale.
+fn scale_of(list<float> want, int first, int count) → float {
+    mut float m ← 0.0
+
+    for range first ‥ first + count let i {
+        m ← m.maximum(want[i].abs())
+    }
+
+    return m
+}
+
+# The 20 clock values (params.fab): the time as a whole part and a fraction (one
+# quantity, scaled by the step), the step, the wave speed, the frame angle and
+# its rate, two unused slots, then four 3-vectors (rotation and acceleration at
+# the start and end of the step; each a quantity of its own, scaled by its
+# largest component). `rel` is the relative budget of
+# the quantities, n K u times the largest condition number among them.
+@ public
+fn clock_outside(string name, list<float> got, list<float> want, float rel) → int {
+    if got.length() ≢ want.length() {
+        console.out ⇇ "§\n"( "§ has § values, not §"(name, got.length(), want.length()))
+        return want.length()
+    }
+
+    # The time is whole + fraction: compared as one number, to the step's scale.
+    let float time_err ← (got[0] + got[1] - want[0] - want[1]).abs()
+    let float time_bound ← rel * want[2].abs() + F32_TINY
+    mut int bad ← 0
+
+    if ¬ (time_err ≼ time_bound) {
+        console.out ⇇ "§\n"( "§ time got § want § error § budget §"(name, got[0] + got[1], want[0] + want[1], time_err, time_bound))
+        bad ← bad + 1
+    }
+
+    bad ← bad + group_outside(name, got, want, 2, 1, want[2].abs(), rel)
+    bad ← bad + group_outside(name, got, want, 3, 1, want[3].abs(), rel)
+    bad ← bad + group_outside(name, got, want, 4, 1, want[4].abs(), rel)
+    bad ← bad + group_outside(name, got, want, 5, 1, want[5].abs(), rel)
+    bad ← bad + group_outside(name, got, want, 6, 2, 0.0, rel)
+
+    for exclusive 4 let v {
+        bad ← bad + group_outside(name, got, want, 8 + 3 * v, 3, scale_of(want, 8 + 3 * v, 3), rel)
+    }
+
+    return bad
+}

@@ -1,0 +1,85 @@
+[repo]
+fleet_gateway = "https://127.0.0.1:18473/v1"
+# Includes managed PRs plus claims without PRs.
+max_concurrent_prs = 20
+archetypes = ["compiler"]
+branch_prefix = "agent"
+trusted_bots = ["github-actions[bot]", "shipyard-agents[bot]", "faber-agents[bot]", "faber-romanus-agents[bot]"]
+gate_label = "language"
+gate_ruled_label = "language:ruled"
+required_checks = ["build", "fmt", "hygiene", "commit-messages", "static-gates", "pr-review", "faber-idiom-review", "radix-idiom-review"]
+skip_labels = [
+  "language",
+  "epic",
+  "other-repo",
+  "status:releasing",
+  "needs:ceo",
+  "ceo-report",
+  "cto-report",
+  "needs:mentat",
+  "mentat-report",
+  "needs:cso",
+  "cso-report",
+  "needs:auditor",
+  "auditor-report",
+  "needs:release",
+  "release",
+  "needs:compact",
+  "needs:corpus-lean",
+  "needs:corpus-full",
+  "corpus-report",
+  "needs:close-check",
+  "close-check-report",
+  "proof:bench",
+  "proof-bench",
+  "proof:sim",
+  "proof-sim",
+  "proof:paper-00",
+  "proof-paper-00",
+  "faber:explain",
+  "faber:optimize",
+  "locale-sweep",
+]
+
+[agent]
+# Mechanical PR diff cap enforced by Shipyard check-changed unless `allow-large-diff` is applied.
+max_changed_files = 100
+max_diff_lines = 5000
+
+# Set enabled = false to pause a target without changing its interval or workflow.
+# Cranelift (`clif-jit`) stays event-driven off `build-faber.yml` (`needs-corpus-lean.yml`).
+[workflows.corpus-rust]
+workflow = "corpus.yml"
+enabled = false
+every = "6h"
+inputs = { target = "rust", suites = "reference" }
+
+[workflows.corpus-go]
+workflow = "corpus.yml"
+enabled = true
+every = "6h"
+inputs = { target = "go", suites = "reference" }
+
+[workflows.corpus-ts]
+workflow = "corpus.yml"
+enabled = true
+every = "12h"
+inputs = { target = "ts", suites = "reference" }
+
+[workflows.corpus-c]
+workflow = "corpus.yml"
+enabled = true
+every = "12h"
+inputs = { target = "c", suites = "reference" }
+
+[workflows.corpus-python]
+workflow = "corpus.yml"
+enabled = true
+every = "24h"
+inputs = { target = "python", suites = "reference" }
+
+[workflows.corpus-swift]
+workflow = "corpus.yml"
+enabled = true
+every = "24h"
+inputs = { target = "swift", suites = "reference" }

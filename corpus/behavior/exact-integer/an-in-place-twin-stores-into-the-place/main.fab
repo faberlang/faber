@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::in_place_twin_is_a_store_into_the_place"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "the in-place twin stores into the place" {
+    proba "100 adde 100 leaves 200" {
+        varia u8 x ← 100
+        x.adde(100)
+        adfirma x ≡ 200
+    }
+}

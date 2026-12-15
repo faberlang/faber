@@ -1,0 +1,8 @@
++++ toml
+locale = "la"
+diagnostics = ["E0552"]
+
++++ faber
+functio malum() → i32 {
+    redde i32.NAN
+}

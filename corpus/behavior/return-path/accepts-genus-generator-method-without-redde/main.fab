@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/return_path_test.rs::accepts_genus_generator_method_without_redde"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Streamer {
+    functio rangeSync(numerus n) fiunt → numerus {
+        itera ante n sit i {
+            cede i
+        }
+    }
+}

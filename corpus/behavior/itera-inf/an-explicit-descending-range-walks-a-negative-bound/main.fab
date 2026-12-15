@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A reverse two-bound range walks downward from its upper bound to its lower
+# bound, so a negative runtime lower bound still walks: reverse -2 … 0 yields 0, -1, -2.
+main {
+    let inf z ← 0 - 2
+
+    for reverse z … 0 let q {
+        console.out ⇇ "§\n"(q)
+    }
+}
+
++++ text stdout
+0
+-1
+-2

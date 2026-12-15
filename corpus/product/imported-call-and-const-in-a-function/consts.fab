@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+const int BASE = 5
+
+@ public
+fn seven() → int {
+    return 7
+}

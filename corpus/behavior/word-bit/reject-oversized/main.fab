@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+diagnostics = ["E1948"]
+
++++ faber
+fn check_oversized(i128 a, b128 b, bits[128] c, words[3] d) → void {
+    a.clz()
+    b.reverse()
+    c.ones()
+    d.ctz()
+    return
+}
+
+main {}

@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/store_position_test.rs::constant_call_argument_that_traps_is_a_compile_error"
+locale = "la"
+diagnostics = ["E1069"]
+
++++ faber
+importa ex "norma:console"
+
+functio take(u8 v) → vacuum {
+    console.out ⇇ "§\n"(v)
+}
+incipit {
+take(300)
+}

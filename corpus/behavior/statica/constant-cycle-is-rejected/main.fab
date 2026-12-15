@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/statica_test.rs::constant_cycle_is_rejected"
+locale = "la"
+diagnostics = ["E0580"]
+
++++ faber
+fixum numerus A = B + 1
+fixum numerus B = A + 1

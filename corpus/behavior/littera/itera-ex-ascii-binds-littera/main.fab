@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/littera_test.rs::itera_ex_ascii_binds_littera"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(ascii s) → vacuum {
+    itera ex s sit c {
+        sit littera x ← c
+        console.out ⇇ "§\n"(x)
+    }
+}

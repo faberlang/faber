@@ -1,0 +1,33 @@
++++ toml
+embed = true
+term = "ref-bounded-view-escape-store"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "binding_decl", "varia_decl", "ref_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "spelled_lift", "array_literal", "assignment", "transfer", "place", "call_expr", "expression", "literal"]
+category = "binding"
+summary = "Storing a ref view into a longer-lived writable place is refused once: ref_view_escape_store."
+syntax = "ref list<int, [4]> b ← a; mut list<int, [4]> dst ← [5, 6, 7, 8]; dst ← b"
+related = ["ref", "mut", "list<T, size N>", "de", "varia"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1832"
+
+[case.expect]
+check_only = true
+
++++ faber
+
+# =============================================================================
+# mutabilitas — a bounded `ref` view cannot escape by storage
+# =============================================================================
+# Storing the view into a writable destination would let the borrow outlive
+# its source, so the whole-value store is refused. The single diagnostic is
+# `ref_view_escape_store`; re-pointing an existing `ref` view slot
+# (`cur ← other`) stays allowed (ref-bounded-view).
+
+main {
+    mut list<int, [4]> a ← [1, 2, 3, 4]
+
+    ref list<int, [4]> b ← a
+    mut list<int, [4]> dst ← [5, 6, 7, 8]
+    dst ← b
+}

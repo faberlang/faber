@@ -1,0 +1,11 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio promote(matrix<i32, [2, 3]> src) → matrix<f32, [2, 3]> {
+    sit matrix<f32, [2, 3]> dest ↞ src
+    redde dest
+}

@@ -1,0 +1,98 @@
++++ toml
+term = "aleator"
+kind = "concept"
+category = "stdlib"
+canonical = false
+summary = "norma:aleator entropy API contract tests."
+syntax = "norma:aleator — random_float | random_int | random_bytes | uuid | seed (all ad-routed)"
+related = ["aleator", "stdlib-nativum"]
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+
+# stdlib-nativum/aleator — norma:aleator entropy API contract tests
+#
+# All 5 public functions are ad-routed (require host routes at runtime).
+# This exemplum verifies import and function signature availability.
+
+import from "norma:random" let aleator
+
+main {
+    # -----------------------------------------------------------------------
+    # Basic generation
+    # -----------------------------------------------------------------------
+    do {
+        let float val ← aleator.random_float()
+        assert val ≽ 0.0
+        assert val ≺ 1.0
+    }
+    catch err {
+        console.out ⇇ "§\n"("aleator.random_float not available")
+    }
+
+    do {
+        let int val ← aleator.random_int(1, 6)
+        assert val ≽ 1
+        assert val ≼ 6
+    }
+    catch err {
+        console.out ⇇ "§\n"("aleator.random_int not available")
+    }
+
+    # Edge: min = max should return the single value
+    do {
+        let int val ← aleator.random_int(5, 5)
+        assert val ≡ 5
+    }
+    catch err {
+        console.out ⇇ "§\n"("aleator.random_int fixed range not available")
+    }
+
+    # -----------------------------------------------------------------------
+    # Cryptographic generation
+    # -----------------------------------------------------------------------
+    do {
+        let list<b8> val ← aleator.random_bytes(16)
+        assert val.length() ≡ 16
+    }
+    catch err {
+        console.out ⇇ "§\n"("aleator.random_bytes not available")
+    }
+
+    # Edge: n = 0 returns empty bytes
+    do {
+        let list<b8> val ← aleator.random_bytes(0)
+        assert val.length() ≡ 0
+    }
+    catch err {
+        console.out ⇇ "§\n"("aleator.random_bytes(0) not available")
+    }
+
+    do {
+        let string val ← aleator.uuid()
+        assert val.length() ≡ 36
+    }
+    catch err {
+        console.out ⇇ "§\n"("aleator.uuid not available")
+    }
+
+    # -----------------------------------------------------------------------
+    # Seeding (for reproducible tests)
+    # -----------------------------------------------------------------------
+    do {
+        aleator.seed(42)
+    }
+    catch err {
+        console.out ⇇ "§\n"("aleator.seed not available")
+    }
+
+    # Edge: semina with negative value (should reset to true random)
+    do {
+        aleator.seed(-1)
+    }
+    catch err {
+        console.out ⇇ "§\n"("aleator.seed(-1) not available")
+    }
+}

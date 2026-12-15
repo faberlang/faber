@@ -1,0 +1,9 @@
++++ toml
+locale = "zh-Hant"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ JSON
+類型 Probe {}

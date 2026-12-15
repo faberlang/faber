@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/lib_test.rs::closure_capture_projection_write_updates_environment_slot"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A closure that assigns to a captured variable updates the caller's slot,
+# and later calls see the update.
+main {
+    mut int total ← 0
+    let _ bump ← fn (int x) capture ∴ total ← total + x
+    bump(5)
+    bump(7)
+    console.out ⇇ "§\n"(total)
+}
+
++++ text stdout
+12

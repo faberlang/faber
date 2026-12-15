@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E0552"]
+
++++ faber
+fn bad() → i32 {
+    return i32.NAN
+}

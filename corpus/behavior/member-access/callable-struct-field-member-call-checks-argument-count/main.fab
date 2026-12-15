@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::callable_struct_field_member_call_checks_argument_count"
+locale = "la"
+diagnostics = ["E1323"]
+
++++ faber
+genus Eventum { varia textus nomen }
+genus Ligatio { varia (Eventum) → textus nuntius }
+functio usus(Ligatio ligatio) → textus {
+    redde ligatio.nuntius()
+}

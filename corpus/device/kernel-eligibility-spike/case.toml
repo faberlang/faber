@@ -1,0 +1,11 @@
+version = 1
+input = "."
+
+# Ordinary helpers compose into kernels in every device mode; the eligible selection also
+# records that admission policy on the compiled device bodies. A host-needing helper call is
+# refused with SEM008 nucleum_host_call, which the package device test asserts.
+[targets.interpreter]
+device_mode = "eligible"
+
+[targets.c]
+diagnostics = ["E1765"]

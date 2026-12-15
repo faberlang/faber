@@ -1,0 +1,37 @@
++++ toml
+origin = "crates/mir-emit-harness/src/metal_wide_integer_test.rs::a_narrow_expression_with_a_wide_intermediate_is_refused_by_name"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A u32 result computed from a 48-bit intermediate product: the product is
+# exact (not truncated to 32 bits) before the division brings it back in range.
+@ public
+kernel k_wide(tensor<u32, [4]> a, tensor<u32, [4]> b, mut tensor<u32, [4]> out) → void {
+    for from a at [i] thread lane let x {
+        out[i] ← (x ∧ 16777215) * (b[i] ∧ 16777215) / 1048576
+    }
+}
+
+main {
+    let list<u32> al ← [16777215, 1048576, 3, 0]
+    let list<u32> bl ← [16777215, 1048576, 5, 7]
+    let tensor<u32, [4]> a ← al ↦ tensor<u32, [4]>
+    let tensor<u32, [4]> b ← bl ↦ tensor<u32, [4]>
+    mut tensor<u32, [4]> out ← tensor<u32, [4]> {}
+    k_wide(a, b, mut out)
+    console.out ⇇ "§\n"(out[0])
+    console.out ⇇ "§\n"(out[1])
+    console.out ⇇ "§\n"(out[2])
+    console.out ⇇ "§\n"(out[3])
+}
+
++++ text stdout
+268435424
+1048576
+0
+0

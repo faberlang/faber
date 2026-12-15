@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::conversio_assign_evaluates_source_once"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio src() → textus {
+    console.out ⇇ "§\n"("src")
+    redde "42"
+}
+
+incipit {
+    varia numerus count ← 0
+    count ↤ src()
+    console.out ⇇ "§\n"(count)
+}
+
++++ text stdout
+src
+42

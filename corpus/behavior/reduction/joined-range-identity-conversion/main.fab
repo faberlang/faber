@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"(reduce via max exclusive 0 with exclusive 0 let i with j { return i + j } coalesce 9)
+    console.out ⇇ "§\n"(reduce via sum from 1 … 5 step 2 with 10 … 12 let i with j { return i + j })
+    console.out ⇇ "§\n"(reduce via sum from 1 … 3 with 10 … 12 let i with j ↦ f32 { return (i ↦ f32) + j })
+}
+
++++ text stdout
+9
+42
+39.0

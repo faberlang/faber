@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+origin = "issue 7098"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "bounded collection push at capacity"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut list<b8, [2]> source ← || ↦ list<b8, [2]>
+    source.append(1)
+    mut list<b8, [2]> copied ← copy source
+    copied.append(2)
+    console.out ⇇ "§\n"(copied.length())
+    copied.append(3)
+}
+
++++ text stdout
+2

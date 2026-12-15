@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bounded_lista_test.rs::bounded_list_literal_indices_reject_provable_oob_and_negative"
+locale = "la"
+diagnostics = ["E1167"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus, [8]> xs ← vacua
+    sit _ bad ← xs[-1]
+    console.out ⇇ "§\n"(bad)
+}

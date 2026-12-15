@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-module/src/mir/potentia_test.rs::fractus_potentia_runner_is_exact_for_integral_exponents"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit fractus two ← 2.0
+    sit fractus ten ← 10.0
+    sit fractus three ← 3.0
+    console.out ⇇ "§\n"(two.power(3.0))
+    console.out ⇇ "§\n"(two.power(-2.0))
+    console.out ⇇ "§\n"(ten.power(2.0))
+    console.out ⇇ "§\n"(three.power(20.0))
+    console.out ⇇ "§\n"(two.power(0.5))
+}
+
++++ text stdout
+8.0
+0.25
+100.0
+3486784401.0
+1.4142135623730951

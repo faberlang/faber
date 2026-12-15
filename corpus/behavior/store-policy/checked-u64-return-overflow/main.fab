@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "integer overflow"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn checked_return(u128 value) → u64 {
+    return value
+}
+
+main {
+    console.out ⇇ "§\n"(checked_return(18446744073709551615))
+    console.out ⇇ "§\n"(checked_return(18446744073709551616))
+}
+
++++ text stdout
+18446744073709551615

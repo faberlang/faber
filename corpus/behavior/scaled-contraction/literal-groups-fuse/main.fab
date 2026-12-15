@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-module/src/air/lower_scaled_test.rs::scaled_left_literal_groups_lowers_with_peer_weights_and_scales"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio dequant(ti8[2, 4] w, tf32[2, 2] s, tf32[2, 2] b, tf32[4] x) → tf32[2] {
+    redde w.scaled(s, b) ⋅ x
+}

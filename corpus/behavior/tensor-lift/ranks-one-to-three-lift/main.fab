@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-module/src/mir/tensor_lift_test.rs::ranks_one_to_three_lift"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# The lift runs at ranks one to three.
+incipit {
+    sit lista<f32> cube_data ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    sit tensor<f32, [2, 2, 2]> a ← cube_data ↦ tensor<f32, [2, 2, 2]>
+    sit tensor<f32, [2, 2, 2]> r ← a * 2.0
+    sit tensor<bivalens, [2, 2, 2]> m ← a ≻ 4.5
+    console.out ⇇ "§\n"(r.flatten())
+    console.out ⇇ "§\n"(m.flatten())
+    sit tensor<f32, [3]> v ← [1.0, 2.0, 3.0] ↦ tensor<f32, [3]>
+    sit tensor<f32, [3]> w ← v - 1.0
+    console.out ⇇ "§\n"(w.flatten())
+}
+
++++ text stdout
+[2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0]
+[falsum, falsum, falsum, falsum, verum, verum, verum, verum]
+[0.0, 1.0, 2.0]

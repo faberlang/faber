@@ -1,0 +1,38 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 65
+stderr_contains = "integer conversion out of range"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn input(bool high) → i16 {
+    if high { return 128 }
+
+    return 126
+}
+
+fn divisor(bool zero) → i16 {
+    if zero { return 0 }
+
+    return 2
+}
+
+main {
+    let i16 good_input ← input(false)
+    let i16 good_divisor ← divisor(false)
+    let i16 good ← ((good_input ↦ i8) ↦ i16) / good_divisor
+    console.out ⇇ "§\n"(good)
+    let i16 bad_input ← input(true)
+    let i16 bad_divisor ← divisor(true)
+    let i16 bad ← ((bad_input ↦ i8) ↦ i16) / bad_divisor
+    console.out ⇇ "§\n"(bad)
+}
+
++++ text stdout
+63

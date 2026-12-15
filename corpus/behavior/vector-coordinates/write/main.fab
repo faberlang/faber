@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1500"]
+
++++ faber
+fn bad(mut vf32[3] v) → void {
+    v.x ← 1.0
+}

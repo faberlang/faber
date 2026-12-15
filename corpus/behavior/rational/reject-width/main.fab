@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+diagnostics = ["E0708"]
+
+[case.expect]
+check_only = true
+
++++ faber
+type Bad = rational<32>

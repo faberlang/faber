@@ -1,0 +1,28 @@
+# Dialect 1 — appendix written in itself (GSD-1 smoke check).
+# W3C-family ::= ; @-metadata attaches downward; regions are in-file.
+# ISO 14977 is out. Line comments are never normative.
+
+@grammar 1
+@start grammar_file
+
+@lexicon
+IDENTIFIER ::=
+NUMBER ::=
+STRING ::=
+
+@glyphs
+@rewrite
+
+grammar_file ::= preamble* body_item*
+preamble ::= grammar_mark | start_mark
+grammar_mark ::= '@grammar' NUMBER
+start_mark ::= '@start' IDENTIFIER
+body_item ::= region_mark | metadata_line | production
+region_mark ::= '@lexicon' | '@rewrite' | '@glyphs'
+metadata_line ::= '@' IDENTIFIER STRING?
+production ::= IDENTIFIER '::=' expression
+expression ::= sequence ('|' sequence)*
+sequence ::= piece+
+piece ::= atom quantifier?
+atom ::= IDENTIFIER | STRING | '(' expression ')'
+quantifier ::= '?' | '*' | '+'

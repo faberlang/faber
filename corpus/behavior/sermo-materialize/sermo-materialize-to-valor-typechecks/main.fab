@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::sermo_materialize_to_valor_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit _ v ← ad 'runtime:echo' ("salve") ↦ valor
+}

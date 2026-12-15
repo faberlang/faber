@@ -1,0 +1,31 @@
++++ sexp lir
+(
+  lir
+  (schema 1)
+  (name "add_checked")
+  (entries (entry export "add_checked" fn0))
+  (
+    functions
+    (
+      fn
+      fn0
+      "add_checked"
+      (sig (cc fast) (params ptr i64 i64) (rets i64 i32))
+      (
+        block
+        bb0
+        (params (v0 ptr) (v1 i64) (v2 i64))
+        (inst (res (v3 i64) (v4 i8)) (int.ovf sadd.ovf v1 v2))
+        (br v4 (bb2) (bb1 v3))
+      )
+      (
+        block
+        bb1
+        (params (v5 i64))
+        (inst (res (v6 i32)) (const (i32 +0)))
+        (ret v5 v6)
+      )
+      (block bb2 (hint cold) (trap store-overflow 1))
+    )
+  )
+)

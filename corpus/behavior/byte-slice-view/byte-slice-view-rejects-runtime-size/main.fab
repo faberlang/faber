@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+diagnostics = ["E1254"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<b8> raw ← |00 01 02 03|
+    let size n ← 2
+    console.out ⇇ "§\n"( raw.slice<size n>(1).length())
+}

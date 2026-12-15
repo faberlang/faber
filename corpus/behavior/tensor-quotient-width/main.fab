@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let tf32[2] numerator ← [1.0, -1.0] ↦ tensor<f32, [2]>
+    let tf32[2] divisor ← [3.0, 3.0] ↦ tensor<f32, [2]>
+    let tf32[2] pair ← numerator ÷ divisor
+    let tf32[2] broadcast ← numerator / 3.0
+    let tf32[2] reverse ← 1.0 ÷ divisor
+    console.out ⇇ "§ §\n"(pair[0] ↦ f64, pair[1] ↦ f64)
+    console.out ⇇ "§ §\n"(broadcast[0] ↦ f64, broadcast[1] ↦ f64)
+    console.out ⇇ "§ §\n"(reverse[0] ↦ f64, reverse[1] ↦ f64)
+    let ti16[2] ints ← [1, -1] ↦ tensor<i16, [2]>
+    let tf32[2] true_div ← ints ÷ 3
+    console.out ⇇ "§ §\n"(true_div[0] ↦ f64, true_div[1] ↦ f64)
+    let tf64[2] full ← [1.0, -1.0] ↦ tensor<f64, [2]>
+    let tf64[2] control ← full / 3.0
+    console.out ⇇ "§ §\n"(control[0], control[1])
+}
+
++++ text stdout
+0.3333333432674408 -0.3333333432674408
+0.3333333432674408 -0.3333333432674408
+0.3333333432674408 0.3333333432674408
+0.3333333432674408 -0.3333333432674408
+0.3333333333333333 -0.3333333333333333

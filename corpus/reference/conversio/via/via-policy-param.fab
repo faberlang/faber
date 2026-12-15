@@ -1,0 +1,28 @@
++++ toml
+embed = true
+term = "via"
+kind = "conversio"
+grammar = ["conversio_tail", "via_clause", "generic_params", "policy_param"]
+category = "conversion"
+canonical = false
+summary = "A conversion via clause accepts an enclosing via policy parameter in value and assignment forms."
+syntax = "x ↦ i32 via V ⊥ 0; out ↤ x via V ⊥ 0"
+related = ["via", "policy-param"]
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+fn cast_value<via V>(f64 x) → i32 {
+    return x ↦ i32 via V ⊥ 0
+}
+
+@ public
+fn cast_assign<via V>(f64 x) → i32 {
+    mut i32 out ← 0
+    out ↤ x via V ⊥ 0
+    return out
+}

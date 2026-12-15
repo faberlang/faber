@@ -1,0 +1,40 @@
++++ toml
+origin = "crates/radix-hir-rust/src/read_region_emit_test.rs::a_range_one_past_the_extent_traps_on_the_unproven_axis"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor get invalid index"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An end of F + 1 is not an axis fact: the extra row keeps its index check and
+# traps with the runner's index fault before the sum prints.
+fn summa<size F, size N>(tensor<f32, [F, N, 3]> x) → f32 {
+    mut f32 total ← 0.0
+
+    for exclusive F + 1 let f {
+        for exclusive N let n {
+            for exclusive 3 let k {
+                total ← total + x[[f, n, k]]
+            }
+        }
+    }
+
+    return total
+}
+
+main {
+    console.out ⇇ "§\n"("before")
+    let list<f32> cells ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0]
+    let tensor<f32, [2, 2, 3]> x ← cells ↦ tensor<f32, [2, 2, 3]>
+    console.out ⇇ "§\n"(summa(x))
+    console.out ⇇ "§\n"("after")
+}
+
++++ text stdout
+before

@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::negative_shift_count_is_the_runtime_trap"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "negative shift count"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A negative shift count known only at run time is a named run-time error;
+# output before it is kept.
+incipit {
+    sit inf x ← 5
+    varia numerus n ← -1
+    console.out ⇇ "§\n"("a")
+    console.out ⇇ "§\n"(x ⇐ n)
+}
+
++++ text stdout
+a

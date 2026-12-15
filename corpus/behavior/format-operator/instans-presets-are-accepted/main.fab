@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/format_test.rs::instans_presets_are_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(instans t, instans<ms> m) → textus {
+    redde (t ¶ "iso") + (t ¶ "date") + (m ¶ "time")
+}

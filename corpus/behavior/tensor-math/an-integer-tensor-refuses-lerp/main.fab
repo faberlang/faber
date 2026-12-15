@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_math_test.rs::lerp_rejects_integer_elements"
+locale = "en"
+diagnostics = ["E1280"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<i32> l ← [1, 2]
+    let tensor<i32, [2]> t ← l ↦ tensor<i32, [2]>
+    console.out ⇇ "§\n"(t.lerp(t, 0.5))
+}

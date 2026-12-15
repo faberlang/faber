@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_index_test.rs::octeti_literal_static_range_oob_rejects"
+locale = "la"
+diagnostics = ["E0973"]
+
++++ faber
+functio win() → lista<b8> { redde |de ad be ef|[0 ‥ 5] }

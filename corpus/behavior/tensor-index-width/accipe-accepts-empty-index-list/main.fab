@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_width_test.rs::accipe_accepts_empty_index_list"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio check(tf32[16] input) → f32 {
+    sit lista<u32> idx ← []
+    redde input.accipe(idx) ⊥ 0.0
+}

@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/radix-hir-c/src/control_test.rs::a_switch_with_a_break_keeps_the_if_chain"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut int n ← 0
+
+    for ∞ while n ≺ 5 {
+        n ← n + 1
+
+        switch n {
+            case 2 {
+                console.out ⇇ "§\n"("two")
+            }
+            case 3 {
+                break
+            }
+            default {
+                console.out ⇇ "§\n"("other")
+            }
+        }
+    }
+
+    console.out ⇇ "§\n"(n)
+}
+
++++ text stdout
+other
+two
+3

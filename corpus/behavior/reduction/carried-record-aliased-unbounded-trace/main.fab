@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+diagnostics = ["E1835"]
+
++++ faber
+type History = list<int>
+type State = record<history: History, count: int>
+
+main {
+    let State initial ← { history = [1], count = 0 }
+    let State result ← reduce exclusive 3 carry initial as state let i {
+        return state
+    }
+}

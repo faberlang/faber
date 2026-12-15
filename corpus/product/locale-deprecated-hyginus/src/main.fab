@@ -1,0 +1,22 @@
++++ toml
+diagnostics = ["I0008"]
+
+[case]
+category = "locale"
+
++++ faber
+@ public
+fn has_match(list<str_old> items, str_old target, bool ∪ none fallback) → bool {
+    mut bool matched ← fallback or_else items.has_old(target)
+    旧词 from items let item {
+        if item ≡ target {
+            matched ← yes_old
+        }
+    }
+    return matched
+}
+
+main {
+    let list<string> words ← ["alpha", "beta"]
+    has_match(words, "beta", null)
+}

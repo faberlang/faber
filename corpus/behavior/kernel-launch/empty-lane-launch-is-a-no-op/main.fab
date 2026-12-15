@@ -1,0 +1,34 @@
++++ toml
+locale = "en"
+summary = "An empty lane launch returns normally and a subsequent nonempty launch still writes its output."
+
+[case.targets.clif-jit]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel step<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst) → void {
+    for from src at [i] thread lane let v {
+        dst[[i]] ← v + 1.0
+    }
+}
+
+main {
+    let size N ← 0
+    let tensor<f32, [size N]> empty_src ← tensor<f32, [size N]> {}
+    mut tensor<f32, [size N]> empty_dst ← tensor<f32, [size N]> {}
+    step(empty_src, mut empty_dst)
+
+    let size M ← 1
+    let tensor<f32, [size M]> src ← tensor<f32, [size M]> {}
+    mut tensor<f32, [size M]> dst ← tensor<f32, [size M]> {}
+    step(src, mut dst)
+    console.out ⇇ "§\n"(dst[[0]])
+}
+
++++ text stdout
+1.0

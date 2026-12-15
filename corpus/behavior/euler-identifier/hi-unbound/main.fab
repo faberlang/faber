@@ -1,0 +1,6 @@
++++ toml
+locale = "hi"
+diagnostics = ["E0510"]
+
++++ faber
+आरंभ { बैठा _ x ← ℯ }

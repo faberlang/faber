@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bounded_string_conversio_test.rs::ascii4_to_ascii8_resize_grow_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio s(ascii[4] b) → ascii[8] {
+    redde b ↦ ascii[8]
+}

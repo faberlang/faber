@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn at<unsigned U>(list<int> xs, U i) → int {
+    return xs[i]
+}
+
+main {
+    let list<int> xs ← [4, 5, 6]
+    let u64 i ← 18446744073709551615
+    console.out ⇇ "§\n"(at(xs, i))
+}
+
++++ text stderr
+error[ERR019]: array index out of bounds

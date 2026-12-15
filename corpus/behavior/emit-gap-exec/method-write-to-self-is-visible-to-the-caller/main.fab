@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/method_receiver_test.rs::a_method_that_writes_self_is_visible_to_the_caller"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A method that writes `self` changes the caller's receiver; a method that only
+# reads it leaves the receiver as it was.
+class C {
+    mut int n = 1
+
+    fn set_five() → void {
+        self.n ← 5
+    }
+
+    fn read() → int {
+        return self.n
+    }
+}
+
+main {
+    mut C c ← C {}
+    console.out ⇇ "§\n"(c.read())
+    c.set_five()
+    console.out ⇇ "§\n"(c.n)
+    console.out ⇇ "§\n"(c.read())
+}
+
++++ text stdout
+1
+5
+5

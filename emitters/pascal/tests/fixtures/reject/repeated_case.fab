@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
++++ faber
+fn pick(int x) → int {
+    switch x {
+        case 0 {
+            return 10
+        }
+        case -0 {
+            return 11
+        }
+        default {
+            return 0
+        }
+    }
+}
+
+main {
+    print pick(0)
+}

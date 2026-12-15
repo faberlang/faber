@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+const saturating<f32> HIGH = 1.0
+const saturating<f32, 0.0 … 1.0> RANGED = 1.0
+
+main {
+    let trapping<f32> finite32 ← 1.5
+    let trapping<f64> finite64 ← -2.5
+    let saturating<f32> high ← 1.0e39
+    let saturating<f64, 0.0 … 1.0> ranged ← -1.0
+    console.out ⇇ "§\n"((finite32 ↦ f32) ≡ 1.5)
+    console.out ⇇ "§\n"((finite64 ↦ f64) ≡ -2.5)
+    console.out ⇇ "§\n"((HIGH ↦ f32) ≡ 1.0)
+    console.out ⇇ "§\n"((RANGED ↦ f32) ≡ 1.0)
+    console.out ⇇ "§\n"((ranged ↦ f64) ≡ 0.0)
+}
+
++++ text stdout
+true
+true
+true
+true
+true

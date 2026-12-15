@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/faber/src/package_test.rs::package_mir_norma_deque_pops"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:deque" let deque
+
+main {
+  mut deque.Deque<int> d ← deque.from_list<int>([1, 2])
+  console.out ⇇ "§\n"(d.pop_front())
+  console.out ⇇ "§\n"(d.pop_back())
+  console.out ⇇ "§\n"(d.length())
+  mut deque.Deque<int> e ← deque.empty<int>()
+  console.out ⇇ "§\n"(e.pop_front())
+  console.out ⇇ "§\n"(e.pop_back())
+  console.out ⇇ "§\n"(e.length())
+}
+
++++ text stdout
+1
+2
+0
+none
+none
+0

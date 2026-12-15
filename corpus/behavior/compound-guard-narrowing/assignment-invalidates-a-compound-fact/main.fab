@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/compound_guard_narrowing_test.rs::assignment_invalidates_a_compound_fact"
+locale = "la"
+diagnostics = ["E0539"]
+
++++ faber
+functio f(textus ∪ nihil x, textus ∪ nihil y, bivalens a) → numerus {
+    varia textus ∪ nihil v ← x
+
+    si a et v ⊭ nihil {
+        v ← y
+        redde v.longitudo()
+    }
+
+    redde 0
+}

@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/inc_dec_store_test.rs::word_slots_reduce_or_clamp_at_both_ends_on_every_place_kind"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Cell {
+    mut wrapping<i64> mw
+}
+
+main {
+    mut Cell p ← Cell { mw = -9223372036854775808 }
+    p.mw ↓
+    console.out ⇇ "§\n"(p.mw)
+}
+
++++ text stdout
+9223372036854775807

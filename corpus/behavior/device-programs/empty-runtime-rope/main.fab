@@ -1,0 +1,53 @@
++++ toml
+locale = "en"
+category = "device-program"
+summary = "RoPE with an empty runtime row domain skips the device launch."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+const size D = 4
+
+@ public
+kernel rope<size T, size N, size R, size P>(i32 pos, tensor<f32, [T, N]> x, tensor<f32, [R, P, 3]> table) → tensor<f32, [T, N]> {
+    return x.rope<size D>(pos, table)
+}
+
+fn runtime(int value) → int {
+    return value
+}
+
+fn position() → i32 {
+    console.out ⇇ "position evaluated\n"
+    return 0
+}
+
+fn input<size T, size N>(tensor<f32, [T, N]> x) → tensor<f32, [T, N]> {
+    console.out ⇇ "input evaluated\n"
+    return x
+}
+
+fn angles<size R, size P>(tensor<f32, [R, P, 3]> table) → tensor<f32, [R, P, 3]> {
+    console.out ⇇ "table evaluated\n"
+    return table
+}
+
+main {
+    let size T ← runtime(0)
+    let size N ← runtime(6)
+    let size R ← runtime(0)
+    let size P ← runtime(2)
+    let tensor<f32, [T, N]> x ← tf32[T, N] {}
+    let tensor<f32, [R, P, 3]> table ← tf32[R, P, 3] {}
+    let tensor<f32, [T, N]> y ← rope<size T, size N, size R, size P>(position(), input<size T, size N>(x), angles<size R, size P>(table))
+    console.out ⇇ "§\n"(y.shape())
+}
+
++++ text stdout
+position evaluated
+input evaluated
+table evaluated
+[0, 6]

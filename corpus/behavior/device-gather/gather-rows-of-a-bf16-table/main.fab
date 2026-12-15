@@ -1,0 +1,47 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `table.gather(ids)` over a bf16 table yields bf16 rows. Row r holds
+# r * 10 + column + 1, every value an exact bf16, so ids 3, 0, 4, 2 read back
+# 31 and 33, 1 and 3, 41 and 43, 21 and 23 from columns 0 and 2. Run on
+# `--device cpu` and `--device metal`.
+@ kernel
+@ public
+fn rows(tensor<bf16, [5, 3]> table, tensor<u32, [4]> ids, mut tensor<bf16, [4, 3]> out) → void {
+    out ⇇ table.gather(ids)
+}
+
+main {
+    mut tensor<bf16, [5, 3]> table ← tensor<bf16, [5, 3]> {}
+
+    for exclusive 5 let i {
+        for exclusive 3 let j {
+            table[[i, j]] ← ((i * 10 + j + 1) ↦ f32) ↦ bf16
+        }
+    }
+
+    let tensor<u32, [4]> ids ← [3, 0, 4, 2] ↦ tensor<u32, [4]>
+    mut tensor<bf16, [4, 3]> out ← tensor<bf16, [4, 3]> {}
+    rows(table, ids, mut out)
+
+    for exclusive 4 let i {
+        console.out ⇇ "§\n"(out[[i, 0]] ↦ f32)
+        console.out ⇇ "§\n"(out[[i, 2]] ↦ f32)
+    }
+}
+
++++ text stdout
+31.0
+33.0
+1.0
+3.0
+41.0
+43.0
+21.0
+23.0

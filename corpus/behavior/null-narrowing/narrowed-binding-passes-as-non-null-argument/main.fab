@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/null_narrowing_test.rs::narrowed_binding_passes_as_non_null_argument"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio g(textus y) → textus {
+    redde y
+}
+
+functio f(textus ∪ nihil x) → textus {
+    si x ⊭ nihil ergo redde g(x)
+
+    redde ""
+}

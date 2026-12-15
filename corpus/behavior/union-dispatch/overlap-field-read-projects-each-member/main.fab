@@ -1,0 +1,51 @@
++++ toml
+origin = "crates/radix-module/src/mir/union_overlap_dispatch_test.rs::overlap_field_read_projects_each_member"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A field read through a `∪` of nominal members projects each live member.
+genus Circulus {
+    varia textus nomen
+    varia numerus radius
+
+    functio area() → numerus {
+        redde 3 * ego.radius * ego.radius
+    }
+
+    functio scala(numerus k) → numerus {
+        redde k * ego.radius
+    }
+}
+
+genus Quadratum {
+    varia textus nomen
+    varia numerus latus
+
+    functio area() → numerus {
+        redde ego.latus * ego.latus
+    }
+
+    functio scala(numerus k) → numerus {
+        redde k + ego.latus
+    }
+}
+
+typus Figura = Circulus ∪ Quadratum
+
+functio nomen_of(Figura f) → textus {
+    redde f.nomen
+}
+
+incipit {
+    console.out ⇇ "§\n"(nomen_of(Circulus { nomen = "c", radius = 2 }))
+    console.out ⇇ "§\n"(nomen_of(Quadratum { nomen = "q", latus = 3 }))
+}
+
++++ text stdout
+c
+q

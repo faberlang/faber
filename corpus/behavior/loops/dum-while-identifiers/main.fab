@@ -1,0 +1,23 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit numerus dum ← 2
+    sit numerus while ← 3
+    varia numerus n ← 0
+
+    itera ∞ dum n ≺ dum {
+        n ← n + 1
+    }
+
+    console.out ⇇ "§\n"(n + while)
+}
+
++++ text stdout
+5

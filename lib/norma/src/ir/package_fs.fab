@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:fault"
+import from "norma:ir/package" let package
+
+@ conversion
+fn io_fault_from(value raw) → fault.IoFault {
+    return fault.io_fault_from(raw)
+}
+
+# Opens each component relative to the root without following symlinks. This
+# adapter receives only a validated package document handle, never provider coordinates.
+# Go and non-Unix hosts currently refuse this operation rather than follow paths.
+@ public
+fn read(string root, package.DocumentHandle handle, int max_bytes) → list<b8> ⇥ fault.IoFault {
+    let list<value> args ← [root ↦ value, package.document_path(handle) ↦ value, max_bytes ↦ value]
+    return call 'package_fs:read' (args) ↦ list<b8>
+}

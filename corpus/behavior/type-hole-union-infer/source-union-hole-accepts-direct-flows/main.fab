@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/type_hole_union_infer_test.rs::source_union_hole_accepts_direct_flows"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit ∪ x ← 42
+    varia ∪ y ← 1
+    y ← 2
+    console.out ⇇ "§\n"(x)
+    console.out ⇇ "§\n"(y)
+}

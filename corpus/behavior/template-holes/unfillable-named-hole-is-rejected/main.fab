@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/lower/template_holes_test.rs::unfillable_named_hole_is_rejected"
+locale = "la"
+diagnostics = ["E0769"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit textus out ← "§{a} §{b}"(a: "x", extra: "y")
+    console.out ⇇ "§\n"( out)
+}

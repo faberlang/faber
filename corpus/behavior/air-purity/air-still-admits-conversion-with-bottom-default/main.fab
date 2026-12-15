@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/air_purity_test.rs::air_still_admits_conversion_with_bottom_default"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ radix { lane = "air" }
+functio narrow(i16 a) → u8 {
+    redde a ↦ u8 ⊥ 0
+}

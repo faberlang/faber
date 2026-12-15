@@ -1,0 +1,17 @@
+[package]
+name = "radix-abi"
+version = "0.84.0"
+edition = "2024"
+description = "Radix-owned host ABI contract table (runtime symbol names and layout spellings)"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Declared here, not inherited: the faber binary embeds this crate for the
+# embedded runtime build, and that materialized copy has no workspace root.
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+# Operator ruling 2026-10-30: implicit_hasher and must_use_candidate are off workspace-wide.
+implicit_hasher = "allow"
+must_use_candidate = "allow"
+# Operator ruling 2026-11-02: too_many_lines is off workspace-wide, like the two above; its findings are not debt.
+too_many_lines = "allow"

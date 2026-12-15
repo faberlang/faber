@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/scalar_numeric_width_test.rs::modular_word_rename_rejects_out_of_range_literal"
+locale = "la"
+diagnostics = ["E1790"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    console.out ⇇ "§\n"( 4294967296 ∷ modulus<u32>)
+}

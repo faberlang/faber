@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "value to map conversion failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+main {
+    let map<string, value> root ← {"present": 1}
+    let map<string, value> item ↤ root.get("missing")
+}

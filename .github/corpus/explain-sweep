@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""explain-sweep <faber>: run `faber explain` on every term `faber explain --list` names.
+
+`faber explain --list` prints section headings (a line with no indent, such as KEYWORDS) and, under
+each, one row per term: two spaces, the term, two or more spaces, its category, two or more spaces,
+its summary. Terms can hold single spaces and symbols (`non est`, `modulus<u16>`,
+`saturating<W, 0 ‥ ROWS>`), so a row is split on runs of two or more spaces, never on one. A line of
+any other shape is reported, because it means the list's format changed and terms may be missed.
+When `--list --json` works, its terms must be the same set: that checks the parser against the
+compiler's own index.
+
+Each term is then looked up with `faber explain -- "<term>"`, which must exit 0 and print something.
+Appends a Markdown report to the job summary (GITHUB_STEP_SUMMARY, when set), prints one
+`::error::` line per failing term, and exits 1 when the list fails, cannot be read, or any term fails.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+
+ROW = re.compile(r"  (\S.*)")
+
+
+def parse_list(text):
+    """(terms in list order, lines that are neither a heading, a row nor blank)."""
+    terms, odd = [], []
+    for line in text.splitlines():
+        if not line.strip() or not line[0].isspace():
+            continue  # blank, or a section heading
+        m = ROW.fullmatch(line.rstrip())
+        fields = re.split(r" {2,}", m.group(1)) if m else []
+        if len(fields) < 3:
+            odd.append(line)
+        elif fields[0] not in terms:
+            terms.append(fields[0])
+    return terms, odd
+
+
+def run(faber, *args):
+    try:
+        r = subprocess.run([faber, "explain", *args], capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        return 124, "", "timed out after 60 s"
+    return r.returncode, r.stdout, r.stderr
+
+
+def first_line(text):
+    return next((l.strip() for l in text.splitlines() if l.strip()), "")
+
+
+def main():
+    faber = sys.argv[1]
+    rc, out, err = run(faber, "--list")
+    if rc != 0 or not out.strip():
+        print(f"::error::faber explain --list failed (exit {rc}): {first_line(err)}")
+        return 1
+    terms, odd = parse_list(out)
+    problems = [f"unreadable list line: {l!r}" for l in odd]
+    if not terms:
+        problems.append("faber explain --list named no terms")
+    rc, out_json, _ = run(faber, "--list", "--json")
+    if rc == 0:
+        try:
+            indexed = {e["term"] for e in json.loads(out_json)}
+        except (ValueError, KeyError, TypeError) as e:
+            problems.append(f"faber explain --list --json is not a list of terms: {e}")
+        else:
+            for t in sorted(indexed - set(terms)):
+                problems.append(f"in --list --json but not read from --list: {t!r}")
+            for t in sorted(set(terms) - indexed):
+                problems.append(f"read from --list but not in --list --json: {t!r}")
+    failed = []
+    for term in terms:
+        rc, out, err = run(faber, "--", term)  # `--`: a term may start with `-`
+        if rc != 0 or not out.strip():
+            failed.append((term, f"exit {rc}: {first_line(err) or '(no output)'}"))
+    report = [f"### faber explain sweep\n",
+              f"{len(terms)} terms from `faber explain --list`; {len(terms) - len(failed)} explained, "
+              f"{len(failed)} failed."]
+    if problems or failed:
+        report.append("")
+    report += [f"- **list** {p}" for p in problems]
+    report += [f"- **explain failed** `{term}`: {why}" for term, why in failed]
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as f:
+            f.write("\n".join(report) + "\n\n")
+    print(report[1])
+    for p in problems:
+        print(f"::error::explain list: {p}")
+    for term, why in failed:
+        print(f"::error::faber explain {term!r} failed ({why})")
+    return 1 if problems or failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

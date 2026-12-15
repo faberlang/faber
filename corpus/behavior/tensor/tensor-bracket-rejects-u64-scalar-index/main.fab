@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_bracket_test.rs::tensor_bracket_rejects_u64_scalar_index"
+locale = "la"
+diagnostics = ["E1266"]
+
++++ faber
+functio bad(tf32[16] input, u64 id) → f32 {
+    redde input[id]
+}

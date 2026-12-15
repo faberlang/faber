@@ -1,0 +1,12 @@
++++ toml
+origin = "issue 3910"
+locale = "en"
+diagnostics = ["E0438"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let complexus<f32> z ← cf32 { re ← 1.0, im ← 2.0 }
+    console.out ⇇ "§\n"(z)
+}

@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-module/src/mir/scan_reference_test.rs::empty_scan_returns_an_empty_source_shaped_tensor"
+locale = "la"
+
+[case.targets.python]
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A scan over an empty tensor returns an empty source-shaped tensor.
+@ nucleum
+@ publica
+functio empty_scan(tf32[0] xs) → tf32[0] {
+    redde scan via summa ex xs apud [i] order ascendens filum lane sit value {
+        redde value
+    }
+}
+
+incipit {
+    sit tf32[0] xs ← vacua
+    console.out ⇇ "§\n"(empty_scan(xs))
+}
+
++++ text stdout
+[]

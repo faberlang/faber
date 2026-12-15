@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/affine_destination_test.rs::affine_increment_result_stores_into_declared_tensor"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn grow<size N>(tensor<f32, [N + 1]> value) → tensor<f32, [N + 1]> {
+    return value
+}
+
+main {
+    let list<f32> values ← [1.0, 2.0, 3.0, 4.0]
+    let tensor<f32, [4]> four ← values ↦ tensor<f32, [4]>
+    let tensor<f32, [4]> grown ← grow(four)
+    console.out ⇇ "§\n"(grown.shape()[0])
+}
+
++++ text stdout
+4

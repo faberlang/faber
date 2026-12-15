@@ -1,0 +1,45 @@
++++ toml
+origin = "crates/mir-emit-harness/src/sexp_valor_test.rs::the_valor_tag_tests_match_the_runner"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The value tag tests ask what carrier a boxed value is: each primitive and
+# its negatives, a negated tag, and a union tag satisfied by either side.
+main {
+    let value text ← "x"
+    console.out ⇇ "§\n"(text ⊨ string)
+    console.out ⇇ "§\n"(text ⊨ int)
+    console.out ⇇ "§\n"(text ⊨ float)
+    console.out ⇇ "§\n"(text ⊨ list<int>)
+    let value flag ← true
+    console.out ⇇ "§\n"(flag)
+    console.out ⇇ "§\n"(flag ⊨ bool)
+    console.out ⇇ "§\n"(flag ⊭ bool)
+    let float ratio ← 7.0
+    let value fv ← ratio ↦ value
+    console.out ⇇ "§\n"(fv)
+    console.out ⇇ "§\n"(fv ⊨ float)
+    let value n ← 5
+    console.out ⇇ "§\n"(n ⊨ int)
+    console.out ⇇ "§\n"(n ⊨ float)
+    console.out ⇇ "§\n"(n ⊨ string ∪ int)
+}
+
++++ text stdout
+true
+false
+false
+false
+true
+true
+false
+7.0
+true
+true
+false
+true

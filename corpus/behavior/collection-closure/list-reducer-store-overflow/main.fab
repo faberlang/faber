@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer overflow"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int> xs ← [1]
+    let int maximum ← 9223372036854775807
+    console.out ⇇ "§\n"(xs.reduce(fn (int acc, int x) ∴ acc + x, maximum))
+}

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::axis_reduction_named_saturating_local_uses_the_clamped_value"
+locale = "la"
+diagnostics = ["E0840"]
+
++++ faber
+
+functio bad(tensor<f32, [2, 3]> g) → tensor<f32, [2]> {
+    sit saturatus<u8> k ← 300
+    redde g.summa(axis k)
+}

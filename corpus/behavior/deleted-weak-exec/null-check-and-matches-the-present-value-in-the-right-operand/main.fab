@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-hir-rust/src/narrow_shadow_emit_test.rs::null_check_and_matches_the_present_value_in_the_right_operand"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `lower not is none and c ≻ lower`: the right operand reads the narrowed
+# value, and an absent value short-circuits to false.
+fn longer(string c, string ∪ none lower coalesce null) → bool {
+    return lower ⊭ none and c ≻ lower
+}
+
+main {
+    console.out ⇇ "§\n"(longer("b", "a"))
+    console.out ⇇ "§\n"(longer("a", "b"))
+    console.out ⇇ "§\n"(longer("b"))
+}
+
++++ text stdout
+true
+false
+false

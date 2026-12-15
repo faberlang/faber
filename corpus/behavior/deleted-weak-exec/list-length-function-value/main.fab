@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-hir-rust/src/param_borrow_emit_test.rs::list_length_function_values_keep_owned_signatures"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A list-measuring function used as a function value is called through its
+# type with the caller's list.
+type Reader = (list<int>) → int
+
+fn size(list<int> xs) → int {
+    return xs.length()
+}
+
+main {
+    let Reader reader ← size
+    let list<int> values ← [1, 2]
+    console.out ⇇ "§\n"(reader(values))
+    console.out ⇇ "§\n"(size(values))
+}
+
++++ text stdout
+2
+2

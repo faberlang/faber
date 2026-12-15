@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/littera_conversio_test.rs::littera_to_sized_numerus_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(littera c) → u8 {
+    redde c ↦ u8 ⊥ 0
+}

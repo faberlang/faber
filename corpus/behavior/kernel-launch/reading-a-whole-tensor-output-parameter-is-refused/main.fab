@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/faber/tests/run_default_engine_test.rs::a_declined_kernel_is_named_in_the_strict_refusal"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = ["E0051", "reads its output parameter"]
+
+[case.targets.clif-jit.expect]
+exit_nonzero = true
+stderr_contains = [
+    "E_DEVICE_UNSUPPORTED",
+    "reads its output parameter",
+    "a subchain output parameter is write-only",
+]
+
++++ faber
+# A statement that reads a stored mut output parameter refuses: a subchain
+# output parameter is write-only, and independent stores may not hide the read.
+
+@ public
+kernel bad(tensor<f32, [4]> a, mut tensor<f32, [4]> b, mut tensor<f32, [4]> c) → void {
+    b ⇇ a + a
+    c ⇇ b + a
+}
+
+main {
+    let tensor<f32, [4]> a ← tensor<f32, [4]> {}
+    mut tensor<f32, [4]> b ← tensor<f32, [4]> {}
+    mut tensor<f32, [4]> c ← tensor<f32, [4]> {}
+    bad(a, mut b, mut c)
+}

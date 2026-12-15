@@ -1,0 +1,67 @@
++++ toml
+embed = true
+term = "fiunt"
+explains = ["fiunt"]
+kind = "keyword"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "cede_stmt", "incipit_stmt", "nota_stmt", "call_expr", "call_suffix", "argument_list", "expression", "literal"]
+productions = ["callable_posture", "cede_stmt"]
+category = "async"
+canonical = true
+summary = "Callable posture for synchronous stream (generator) functions."
+syntax = "fn name(…) generator → T"
+aliases = ["generator"]
+related = ["cursor", "cede", "fiet"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+\texttt{generator} (Latin \texttt{fiunt}) is the callable posture for a
+function whose result is a sequence: \texttt{generator → T} declares a producer
+of $T$ values and the body gives them one at a time with \texttt{yield v}. It
+follows the parameter list and precedes \texttt{→}. With the separate
+\texttt{stream} posture the sequence is asynchronous, and each item may
+itself be awaited before it is produced. The call returns an
+\texttt{generator<T>}, the reading end of the sequence.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write \texttt{fn f() generator → T \{ yield a yield b \}} and read it
+        with \texttt{for from f() let x}.
+  \item Use \texttt{stream → T} with \texttt{yield await g()} for a
+        stream whose items need a promise.
+  \item State the element type once, in the return clause; every
+        \texttt{yield} must match it.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using the retired annotation (\texttt{E0293}):}
+        \texttt{@ cursor} on a function is refused; write \texttt{generator}
+        after the parameters.
+  \item \textbf{Yielding outside a stream body (\texttt{E0850}):}
+        \texttt{yield} is valid only inside \texttt{generator} or
+        \texttt{stream}.
+  \item \textbf{Reversing the words (\texttt{E0289}):} the asynchronous
+        stream is \texttt{stream}; \texttt{generator async} is
+        refused.
+  \item \textbf{Yielding the wrong type (\texttt{E0877}):}
+        \texttt{yield "a"} in a \texttt{generator → int} body.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+fn stream() generator → int {
+    yield 1
+    yield 2
+}
+
+main {
+    console.out ⇇ "§\n"(stream())
+}
+
++++ text stdout
+[1, 2]

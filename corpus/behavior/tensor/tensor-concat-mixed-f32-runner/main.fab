@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+summary = "Concatenate typed f32 inputs and arithmetic results in both orders."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+import from "norma:tensor" let tensor
+
+main {
+    let tf32[2] a ↤ [1.0, 2.0]
+    let tf32[2] b ↤ [0.1, 0.2]
+    let tf32[2] c ← a + b
+    let tf32[4] d ← tensor.concat(axis 0, [a, c])
+    let tf32[4] e ← tensor.concat(axis 0, [c, a])
+    console.out ⇇ "§\n"(d[[2]])
+    console.out ⇇ "§\n"(e[[0]])
+}
+
++++ text stdout
+1.1
+1.1

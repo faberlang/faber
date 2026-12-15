@@ -1,0 +1,65 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Go keyword, predeclared-identifier and imported-package spellings used as
+# Faber names: functions, parameters and locals, plus distinct non-ASCII
+# function names.
+fn range() → int {
+    return 7
+}
+
+fn init(int map, string fmt) → string {
+    return fmt + "." + (map ↦ string)
+}
+
+fn main_(int len) → int {
+    return len * 2
+}
+
+fn strconv(int x) → int {
+    return x + 100
+}
+
+fn append(int x) → int {
+    return x + 200
+}
+
+fn ต้อนรับ() → string {
+    return "welcome"
+}
+
+fn สอบผ่าน() → string {
+    return "passed"
+}
+
+fn นับคะแนน() → string {
+    return "counted"
+}
+
+main {
+    let int string ← 3
+    let int math ← string + 1
+    let int os ← math * 2
+    let int error ← os + range()
+    let int nil ← error + 1
+    let int var ← nil + 1
+    let int go ← var + 1
+    console.out ⇇ "§ § § § § § §\n"(string, math, os, error, nil, var, go)
+    console.out ⇇ "§\n"(init(4, "fmt"))
+    console.out ⇇ "§\n"(main_(21))
+    console.out ⇇ "§ §\n"(strconv(1), append(2))
+    console.out ⇇ "§ § §\n"(ต้อนรับ(), สอบผ่าน(), นับคะแนน())
+}
+
++++ text stdout
+3 4 8 15 16 17 18
+fmt.4
+42
+101 202
+welcome passed counted

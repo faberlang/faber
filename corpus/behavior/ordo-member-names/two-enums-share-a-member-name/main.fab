@@ -1,0 +1,47 @@
++++ toml
+origin = "crates/radix-hir-ts/src/ordo_member_name_test.rs::two_enums_sharing_a_member_name_declare_distinct_consts"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Two enums in one module share the member names a, b and c; each member keeps
+# its own discriminant and the two sets never alias.
+enum E {
+    a = 5,
+    b,
+    c = 1,
+    d
+}
+
+enum N {
+    a = 16,
+    b = 3,
+    c = 1000
+}
+
+main {
+    console.out ⇇ "§\n"(E.a ↦ int)
+    console.out ⇇ "§\n"(E.b ↦ int)
+    console.out ⇇ "§\n"(E.c ↦ int)
+    console.out ⇇ "§\n"(E.d ↦ int)
+    console.out ⇇ "§\n"(N.a ↦ int)
+    console.out ⇇ "§\n"(N.b ↦ int)
+    console.out ⇇ "§\n"(N.c ↦ int)
+    console.out ⇇ "§\n"(E.a ↦ string)
+    console.out ⇇ "§\n"(N.a ↦ string)
+}
+
++++ text stdout
+5
+6
+1
+2
+16
+3
+1000
+a
+a

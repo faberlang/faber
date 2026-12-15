@@ -1,0 +1,31 @@
++++ toml
+origin = "issue 8737"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio gemv_f16(tensor<f16, [2, 64]> w, tensor<f32, [64]> x) → tensor<f32, [2]> {
+    redde w ⋅ x
+}
+
+functio gemv_f32_f16(tensor<f32, [2, 64]> w, tensor<f16, [64]> x) → tensor<f32, [2]> {
+    redde w ⋅ x
+}
+
+functio gemv_bf16(tensor<bf16, [2, 64]> w, tensor<f32, [64]> x) → tensor<f32, [2]> {
+    redde w ⋅ x
+}
+
+functio gemv_f32_bf16(tensor<f32, [2, 64]> w, tensor<bf16, [64]> x) → tensor<f32, [2]> {
+    redde w ⋅ x
+}
+
+functio gemm_f16(tensor<f32, [4, 64]> x, tensor<f16, [64, 2]> w) → tensor<f32, [4, 2]> {
+    redde x ⋅ w
+}
+
+functio gemm_bf16(tensor<f32, [4, 64]> x, tensor<bf16, [64, 2]> w) → tensor<f32, [4, 2]> {
+    redde x ⋅ w
+}

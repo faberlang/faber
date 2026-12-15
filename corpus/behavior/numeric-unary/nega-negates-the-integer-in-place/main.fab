@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-module/src/mir/numeric_unary_test.rs::negate_negates_integer_in_place"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia numerus x ← 7
+    x.nega()
+    console.out ⇇ "§\n"(x)
+}
+
++++ text stdout
+-7

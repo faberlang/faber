@@ -1,0 +1,42 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+fn value(int n) → int { console.out ⇇ "§\n"(n)
+    return n }
+main {
+    for range value(5) … value(1) step value(2) with value(0) … value(-2) let i with j {
+        console.out ⇇ "§ §\n"("§"(i), "§"(j))
+    }
+
+    for range value(0) ‥ value(0) with value(-2) ‥ value(-2) let i with j {
+        console.out ⇇ "§\n"("unreachable")
+    }
+
+    for range value(1) … value(5) step value(2) with value(-2) … value(0) let i with j {
+        console.out ⇇ "§ §\n"("§"(i), "§"(j))
+    }
+}
+
++++ text stdout
+5
+1
+2
+0
+-2
+0
+0
+-2
+-2
+1
+5
+2
+-2
+0
+1 -2
+3 -1
+5 0

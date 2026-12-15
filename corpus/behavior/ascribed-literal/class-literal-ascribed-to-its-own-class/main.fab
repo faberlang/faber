@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A class construction ascribed to the class it already has.
+class Plain {
+    let int n
+}
+
+main {
+    let Plain p ← Plain { n = 5 } ∷ Plain
+    console.out ⇇ "§\n"(p.n)
+}
+
++++ text stdout
+5

@@ -1,0 +1,56 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut list<int> ∪ none saved ← null
+    mut list<int> ∪ none peer ← null
+
+    for exclusive 0 let i {
+        mut list<int> unused ← [i]
+        saved ← unused
+    }
+
+    console.out ⇇ "§\n"(saved ≡ null)
+
+    for exclusive 2 let i {
+        mut list<int> xs ← [i]
+
+        if i ≡ 1 {
+            peer ← saved
+        }
+
+        xs.append(10)
+
+        if i ≡ 1 {
+            console.out ⇇ "§\n"(saved!length())
+            console.out ⇇ "§\n"(saved!get(0) coalesce -1)
+            console.out ⇇ "§\n"(peer!get(0) coalesce -1)
+        }
+
+        if i ≡ 0 {
+            saved ← xs
+            continue
+        }
+
+        saved ← xs
+    }
+
+    console.out ⇇ "§\n"(saved!length())
+    console.out ⇇ "§\n"(saved!get(0) coalesce -1)
+    console.out ⇇ "§\n"(peer!get(0) coalesce -1)
+}
+
++++ text stdout
+true
+2
+0
+0
+2
+1
+0

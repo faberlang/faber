@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+
++++ faber
+@ private
+const int PRIVATE_N = 320
+
+@ internal
+const int ELEMENTS = PRIVATE_N * 3

@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+edition = "hyginus"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Quaternion {
+    let f32 w
+    let f32 x
+    let f32 y
+    let f32 z
+}
+
+main {
+    # ✗ type restated on both sides — the constructor already names it:
+    #   let Quaternion av ← Quaternion { … }
+    # ✓ left-inferred: the initializer fixes the type
+    let _ av ← Quaternion { w ← 1.0, x ← 0.0, y ← 0.0, z ← 0.0 }
+    console.out ⇇ "§\n"(av.w)
+}

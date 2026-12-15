@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::mir_modular_word_mul_wraps_on_overflow"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit modulus<u32> max ← 4294967295
+    sit modulus<u32> product ← max * 2
+    console.out ⇇ "§\n"(product)
+}
+
++++ text stdout
+4294967294

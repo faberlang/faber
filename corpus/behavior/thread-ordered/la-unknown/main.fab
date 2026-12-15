@@ -1,0 +1,6 @@
++++ toml
+locale = "la"
+diagnostics = ["E0253"]
+
++++ faber
+incipit { redde scan via summa ex [1, 2] apud [i] filum bogus sit x { redde x } }

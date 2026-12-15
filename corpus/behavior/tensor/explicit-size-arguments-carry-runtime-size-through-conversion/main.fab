@@ -1,0 +1,35 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/runtime_shape_test.rs::explicit_size_argument_carries_conversion_shape"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn conv<size N, size K>(list<b8> raw) → tensor<f32, [N, K]> ⇥ string {
+    do {
+        return raw ↦ tensor<f32, [N, K]> via le
+    }
+    catch err {
+        throw "bad: §"(err)
+    }
+}
+
+main {
+    let list<b8> raw ← |00 00 80 3f 00 00 00 40 00 00 40 40 00 00 80 40 00 00 a0 40 00 00 c0 40|
+    let size A ← 2
+    let size B ← 3
+
+    do {
+        let tensor<f32, [size A, size B]> t ← conv<size A, size B>(raw)
+        console.out ⇇ "§\n"(t[[1, 2]])
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+}
+
++++ text stdout
+6.0

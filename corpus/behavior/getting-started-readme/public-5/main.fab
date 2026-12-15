@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+edition = "hyginus"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let b8 pattern ← 0xf3
+    let b8 left ← pattern ⇐ 4
+    let b8 cleared ← (pattern ⇐ 4) ⇒ 4
+    console.out ⇇ "§\n"(left)
+    console.out ⇇ "§\n"(cleared)
+    console.out ⇇ "§\n"(∼pattern)
+
+    let int number ← 0xf3
+    console.out ⇇ "§\n"(number ⇐ 4)
+
+    let f32 one ← 1.0
+    let b32 bits ← one ↦ b32
+    console.out ⇇ "§\n"(bits)
+}
+
++++ text stdout
+0x30
+0x03
+0x0c
+3888
+0x3f800000

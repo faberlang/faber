@@ -1,0 +1,46 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel transpose_store<size N, size P>(tensor<f32, [N, P]> src, mut tensor<f32, [P, N]> o) → void {
+    for from src at [i, p] thread lane let v {
+        o[[p, i]] ← v
+    }
+}
+
+@ public
+kernel transpose_square<size N>(tensor<f32, [N, N]> src, mut tensor<f32, [N, N]> o) → void {
+    for from src at [i, p] thread lane let v {
+        o[[p, i]] ← v
+    }
+}
+
+main {
+    let tensor<f32, [3, 4]> rectangular ← [[1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0], [9.0, 10.0, 11.0, 12.0]] ↦ tensor<f32, [3, 4]>
+    mut tensor<f32, [4, 3]> rectangular_out ← tf32[4, 3] {}
+    transpose_store(rectangular, mut rectangular_out)
+    console.out ⇇ "§\n"( rectangular_out)
+
+    let tensor<f32, [4, 4]> square ← [[1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0], [9.0, 10.0, 11.0, 12.0], [13.0, 14.0, 15.0, 16.0]] ↦ tensor<f32, [4, 4]>
+    mut tensor<f32, [4, 4]> square_out ← tf32[4, 4] {}
+    transpose_store(square, mut square_out)
+    console.out ⇇ "§\n"( square_out)
+
+    mut tensor<f32, [4, 4]> one_size_square_out ← tf32[4, 4] {}
+    transpose_square(square, mut one_size_square_out)
+    console.out ⇇ "§\n"( one_size_square_out)
+
+    let tensor<f32, [3, 5]> tail ← [[1.0, 2.0, 3.0, 4.0, 5.0], [6.0, 7.0, 8.0, 9.0, 10.0], [11.0, 12.0, 13.0, 14.0, 15.0]] ↦ tensor<f32, [3, 5]>
+    mut tensor<f32, [5, 3]> tail_out ← tf32[5, 3] {}
+    transpose_store(tail, mut tail_out)
+    console.out ⇇ "§\n"( tail_out)
+}
+
++++ text stdout
+[1.0, 5.0, 9.0, 2.0, 6.0, 10.0, 3.0, 7.0, 11.0, 4.0, 8.0, 12.0]
+[1.0, 5.0, 9.0, 13.0, 2.0, 6.0, 10.0, 14.0, 3.0, 7.0, 11.0, 15.0, 4.0, 8.0, 12.0, 16.0]
+[1.0, 5.0, 9.0, 13.0, 2.0, 6.0, 10.0, 14.0, 3.0, 7.0, 11.0, 15.0, 4.0, 8.0, 12.0, 16.0]
+[1.0, 6.0, 11.0, 2.0, 7.0, 12.0, 3.0, 8.0, 13.0, 4.0, 9.0, 14.0, 5.0, 10.0, 15.0]

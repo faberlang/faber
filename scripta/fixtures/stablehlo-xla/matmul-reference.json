@@ -1,0 +1,1 @@
+{"cases":[{"name":"dense", "outputs":[{"dtype":"f32","shape":[2,2],"data":[19,22,43,50]}]}]}

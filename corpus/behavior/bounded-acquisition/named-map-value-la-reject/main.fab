@@ -1,0 +1,9 @@
++++ toml
+locale = "la"
+diagnostics = ["E1666"]
+
++++ faber
+incipit {
+    sit lista<numerus, [4]> a ← [1]
+    sit tabula<textus, lista<numerus, [4]>> m ← tabula<textus, lista<numerus, [4]>> { "k" = a }
+}

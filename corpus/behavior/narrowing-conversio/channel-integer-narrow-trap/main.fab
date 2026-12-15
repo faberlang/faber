@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer conversion out of range"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let int source ← 128
+    let i8 result ← call 'runtime:echo' (source) ↦ i8
+    console.out ⇇ "§\n"(result)
+}
+
++++ text stdout

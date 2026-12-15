@@ -1,0 +1,20 @@
++++ toml
+origin = "corpus/behavior/tensor-lift/coalesce-fills-the-none-elements"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# `⁇ singula` implet singulas cellas nullas uno valoris generis cellae.
+incipit {
+    sit lista<numerus ∪ nihil> t_data ← [1, nulla, 3, nulla]
+    sit tensor<numerus ∪ nihil, [2, 2]> t ← t_data ↦ tensor<numerus ∪ nihil, [2, 2]>
+    sit tensor<numerus, [2, 2]> r1 ← t ⁇ singula 0
+    console.out ⇇ "§\n"(r1.flatten())
+}
+
++++ text stdout
+[1, 0, 3, 0]

@@ -1,0 +1,57 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Distinct payloads and signs must not become equal through bitwise equality.
+fn compare(f32 a, f32 b) → void { console.out ⇇ "§ §\n"( a ≡ b, a ≢ b) }
+fn compare64(f64 a, f64 b) → void { console.out ⇇ "§ §\n"( a ≡ b, a ≢ b) }
+
+main {
+    let list<b8> quiet_bytes ← |01 00 c0 7f|
+    let list<b8> negative_bytes ← |02 00 c0 ff|
+    let list<b8> signaling_bytes ← |01 00 80 7f|
+    let f32 quiet ← quiet_bytes ↦ f32 via le
+    let f32 negative ← negative_bytes ↦ f32 via le
+    let f32 signaling ← signaling_bytes ↦ f32 via le
+    compare(quiet, quiet)
+    compare(quiet, negative)
+    compare(negative, quiet)
+    compare(signaling, signaling)
+    compare(signaling, quiet)
+    compare(0.0, -0.0)
+    compare(∞, -∞)
+    let list<b8> quiet64_bytes ← |01 00 00 00 00 00 f8 7f|
+    let list<b8> negative64_bytes ← |02 00 00 00 00 00 f8 ff|
+    let list<b8> signaling64_bytes ← |01 00 00 00 00 00 f0 7f|
+    let f64 quiet64 ← quiet64_bytes ↦ f64 via le
+    let f64 negative64 ← negative64_bytes ↦ f64 via le
+    let f64 signaling64 ← signaling64_bytes ↦ f64 via le
+    compare64(quiet64, quiet64)
+    compare64(quiet64, negative64)
+    compare64(negative64, quiet64)
+    compare64(signaling64, signaling64)
+    compare64(signaling64, quiet64)
+    compare64(0.0, -0.0)
+    compare64(∞, -∞)
+}
+
++++ text stdout
+false true
+false true
+false true
+false true
+false true
+true false
+false true
+false true
+false true
+false true
+false true
+false true
+true false
+false true

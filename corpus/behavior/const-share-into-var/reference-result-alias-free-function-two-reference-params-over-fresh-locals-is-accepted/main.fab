@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/const_share_into_var_test.rs::reference_result_alias_free_function_two_reference_params_over_fresh_locals_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio pick(de lista<numerus> a, de lista<numerus> b) → de lista<numerus> {
+    redde a
+}
+
+functio f() → numerus {
+    varia lista<numerus> a ← [1]
+    varia lista<numerus> b ← [2]
+    varia lista<numerus> y ← pick(a, b)
+    redde y.longitudo()
+}
+
+incipit {
+}

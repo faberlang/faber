@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::an_inf_value_stores_into_a_bounded_slot_only_when_it_fits"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "does not fit in `u8` (declaration of `b`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A declaration store of an `inf` value that does not fit the bounded slot
+# is the same implicit checked narrowing trap.
+incipit {
+    sit inf t ← 18446744073709551616 ⇐ 4
+    sit u8 b ← t
+    console.out ⇇ "§\n"(b)
+}

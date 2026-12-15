@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::reduce_sum_widens_narrow_integer_terms_before_accumulating"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Ruling 21 types an integer sum at the 64-bit cap before the final store.
+functio total(tensor<i8, [2]> a) → numerus {
+    redde reducta via summa ex a
+}
+
+incipit {
+    sit tensor<i8, [2]> a ← [100, 100] ↦ tensor<i8, [2]>
+    console.out ⇇ "§\n"(total(a))
+}
+
++++ text stdout
+200

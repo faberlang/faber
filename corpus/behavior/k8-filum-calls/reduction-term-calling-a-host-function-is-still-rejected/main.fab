@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/k8_thread_methods_test.rs::reduction_term_calling_a_host_function_is_still_rejected"
+locale = "la"
+diagnostics = ["E0991"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+functio host(f32 x) → f32 {
+    sit textus ∪ nihil input ← lege
+    redde x
+}
+@ nucleum
+functio k(tensor<f32, [32]> xs) → f32 {
+    redde reducta via summa ex xs apud [i] filum lane sit s { redde host(s) }
+}

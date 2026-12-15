@@ -1,0 +1,12 @@
++++ toml
+locale = "la"
+diagnostics = ["E1575"]
+
++++ faber
+functio inner<via W>(numerus x) → numerus {
+    redde x
+}
+
+functio outer<via V>(numerus x) → numerus {
+    redde inner<V>(x)
+}

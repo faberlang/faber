@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::tabula_to_lista_values_conversio_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit tabula<textus, numerus> m ← { "a": 1, "b": 2 }
+    sit _ vs ← m ↦ lista<numerus>
+}

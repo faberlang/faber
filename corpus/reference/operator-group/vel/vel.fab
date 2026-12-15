@@ -1,0 +1,134 @@
++++ toml
+embed = true
+term = "vel"
+explains = ["vel"]
+kind = "operator-group"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "functio_decl", "param_list", "parameter", "return_clause", "redde_stmt", "si_stmt", "call_expr", "call_suffix", "argument_list", "argument", "vel_expr", "vel_rhs", "proba_stmt", "adfirma_stmt", "equality", "equality_tail", "expression", "literal", "nota_stmt"]
+productions = ["vel_expr", "vel_rhs"]
+category = "logic"
+canonical = true
+summary = "Provides a default when the left side holds `null`."
+syntax = "<expression> vel <expression>"
+aliases = ["nullish coalescing", "unwrap_or"]
+related = ["nihil"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+\texttt{x coalesce d} (la \texttt{x vel d}) is the eliminator of the optional
+type $T \cup \mathsf{none}$:
+\[
+  x \;\texttt{coalesce}\; d \;=\;
+  \begin{cases} d & x = \texttt{null} \\ x & \text{otherwise.}
+  \end{cases}
+\]
+Only the null value triggers the default, so \texttt{0}, the empty string and
+\texttt{false} are values and survive. It is a word because it short-circuits:
+the right side runs only when the left side is null, so
+\texttt{fortasse(true) coalesce supplementum(9)} never calls
+\texttt{supplementum}. It is not logical \texttt{or}. It binds tighter than
+\texttt{*}, so \texttt{n coalesce 2 * 3} is $(n\ \texttt{coalesce}\ 2) \cdot 3$,
+and it chains to the left.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Default an optional inline: \texttt{name coalesce "ignotus"}.
+  \item Chain fallbacks and end with a value that cannot be null:
+        \texttt{(a coalesce b) coalesce c}.
+  \item Use \texttt{coalesce} for an absent value and \texttt{call() ⊥ default}
+        for a failing call; the two are different channels.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using \texttt{or} as a default (\texttt{E1113}):}
+        \texttt{x or 2} needs Boolean operands.
+  \item \textbf{Writing \texttt{??} (\texttt{E0383}):} the operator is the
+        word \texttt{coalesce}.
+  \item \textbf{Coalescing a non-optional (\texttt{E0877}):}
+        \texttt{1 coalesce 2} has nothing to default; the left side must be
+        \texttt{T ∪ none}.
+  \item \textbf{A fallback of another type (\texttt{E0855}):}
+        \texttt{n coalesce "x"} for an \texttt{int ∪ none} is rejected.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+test "vel supplies a fallback for nihil" {
+    let string ∪ none nomen ← null
+    let _ ostensum ← nomen coalesce "ignotus"
+    assert ostensum ≡ "ignotus"
+}
+
+test "vel preserves non-nihil values" {
+    let int ∪ none nihilum ← 0
+    let string ∪ none vacuus ← ""
+    let bool ∪ none falsus2 ← false
+    assert nihilum coalesce 999 ≡ 0
+    assert vacuus coalesce "defectum" ≡ ""
+    assert falsus2 coalesce true ≡ false
+}
+
+test "vel chains to the first non-nihil value" {
+    let string ∪ none a ← null
+    let string ∪ none b ← null
+    let string ∪ none c ← "inventum"
+    let _ primum ← ((a coalesce b) coalesce c) coalesce "nihil"
+    assert primum ≡ "inventum"
+}
+
+fn fortasse(bool adest) → int ∪ none {
+    if adest then return 7
+
+    return null
+}
+
+fn supplementum(int valor) → int {
+    console.out ⇇ "§\n"("supplementum")
+    return valor
+}
+
+main {
+    let string ∪ none nomen ← null
+    let _ ostensum ← nomen coalesce "ignotus"
+    console.out ⇇ "§\n"(ostensum)
+
+    let string ∪ none adest ← "Marcus"
+    let _ ostensum2 ← adest coalesce "ignotus"
+    console.out ⇇ "§\n"(ostensum2)
+
+    let int ∪ none nihilum ← 0
+    let string ∪ none vacuus ← ""
+    let bool ∪ none falsus2 ← false
+
+    console.out ⇇ "§\n"(nihilum coalesce 999)
+    console.out ⇇ "§\n"(vacuus coalesce "defectum")
+    console.out ⇇ "§\n"(falsus2 coalesce true)
+    let _ alter ← nomen coalesce "defectum"
+    console.out ⇇ "§\n"(alter)
+
+    let string ∪ none a ← null
+    let string ∪ none b ← null
+    let string ∪ none c ← "inventum"
+    let _ primum ← ((a coalesce b) coalesce c) coalesce "nihil"
+    console.out ⇇ "§\n"(primum)
+
+    console.out ⇇ "§\n"(fortasse(true) coalesce supplementum(9))
+    console.out ⇇ "§\n"(fortasse(false) coalesce supplementum(9))
+}
+
++++ text stdout
+ignotus
+Marcus
+0
+
+false
+defectum
+inventum
+7
+supplementum
+9

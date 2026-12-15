@@ -1,0 +1,54 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Top-of-kernel `assert H ∈ 1 … 4096`, `require H * dh ≡ QD`, and ranged scalar
+# `trapping<i32, 1 … 960> dh` discharge intermediate wide-carrier checks without guards.
+@ kernel
+@ public
+fn bounded_strides<size H, size QD>(
+    tensor<f32, [H]> scale,
+    tensor<f32, [QD]> q,
+    trapping<i32, 1 … 960> dh,
+    mut tensor<f32, [H]> out
+) → void ⇥ string {
+    assert H ∈ 1 … 4096 panic "bad-h-bound"
+    require H * dh ≡ QD throw "qd-mismatch"
+
+    for from scale at [h] thread lane let s {
+        mut f32 acc ← 0.0
+
+        for exclusive H let peer {
+            let i32 idx ← peer * dh
+
+            acc ← acc + s + q[[idx]]
+        }
+
+        out[[h]] ← acc
+    }
+}
+
+main {
+    let size H ← 2
+    let size QD ← 6
+    let trapping<i32, 1 … 960> dh ← 3
+    mut tensor<f32, [size H]> scale ← tf32[size H] {}
+    scale[[0]] ← 1.0
+    scale[[1]] ← 2.0
+    mut tensor<f32, [size QD]> q ← tf32[size QD] {}
+    q[[0]] ← 10.25
+    q[[3]] ← 20.25
+    mut tensor<f32, [size H]> out ← tf32[size H] {}
+    bounded_strides(scale, q, dh, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+    console.out ⇇ "§\n"(out[[1]])
+}
+
++++ text stdout
+32.5
+34.5

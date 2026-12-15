@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let string s ← "hé"
+    mut int end ← 1
+    console.out ⇇ "§\n"(s[0 … end])
+    end ← end + 1
+    console.out ⇇ "§\n"(s[0 … end])
+    console.out ⇇ "§\n"("unreachable")
+}
+
++++ text stdout
+hé

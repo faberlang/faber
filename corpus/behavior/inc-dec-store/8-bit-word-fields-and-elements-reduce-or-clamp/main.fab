@@ -1,0 +1,41 @@
++++ toml
+origin = "crates/radix-module/src/mir/inc_dec_store_test.rs::word_slots_reduce_or_clamp_at_both_ends_on_every_place_kind"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Cell {
+    mut wrapping<u8> w
+    mut saturating<u8> s
+}
+
+main {
+    mut Cell p ← Cell { w = 255, s = 255 }
+    p.w ↑
+    p.s ↑
+    console.out ⇇ "§\n"(p.w)
+    console.out ⇇ "§\n"(p.s)
+    mut Cell q ← Cell { w = 0, s = 0 }
+    q.w ↓
+    q.s ↓
+    console.out ⇇ "§\n"(q.w)
+    console.out ⇇ "§\n"(q.s)
+    mut list<wrapping<u8>> xs ← [255]
+    xs[0] ↑
+    console.out ⇇ "§\n"(xs[0])
+    mut list<saturating<u8>> ys ← [0]
+    ys[0] ↓
+    console.out ⇇ "§\n"(ys[0])
+}
+
++++ text stdout
+0
+255
+255
+0
+0
+0

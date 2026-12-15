@@ -1,0 +1,62 @@
++++ toml
+origin = "crates/faber/tests/run_default_engine_test.rs::a_kernel_calling_glyph_kernels_runs_on_metal"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn fill2<size N, size K>(mut tensor<f32, [N, K]> w) → void {
+    for from w at [r, c] thread lane let old {
+        w[[r, c]] ← ((r * 7 + c * 3) % 11 ↦ f32) * 0.25 - 1.25
+    }
+}
+
+@ kernel
+@ public
+fn fill1<size K>(mut tensor<f32, [K]> x) → void {
+    for from x at [c] thread lane let old {
+        x[[c]] ← ((c * 5 + 1) % 13 ↦ f32) * 0.125 - 0.75
+    }
+}
+
+@ kernel
+@ public
+fn gemv<size N, size K>(tensor<f32, [N, K]> gmw, tensor<f32, [K]> gmx, mut tensor<f32, [N]> gmy) → void {
+    gmy ⇇ gmw ⋅ gmx
+}
+
+@ kernel
+@ public
+fn qkv(tensor<f32, [96, 64]> wq, tensor<f32, [32, 64]> wk, tensor<f32, [32, 64]> wv, tensor<f32, [64]> x, mut tensor<f32, [96]> q, mut tensor<f32, [32]> k, mut tensor<f32, [32]> v) → void {
+    gemv(wq, x, mut q)
+    gemv(wk, x, mut k)
+    gemv(wv, x, mut v)
+}
+
+main {
+    mut tensor<f32, [96, 64]> wq ← tf32[96, 64] {}
+    mut tensor<f32, [32, 64]> wk ← tf32[32, 64] {}
+    mut tensor<f32, [32, 64]> wv ← tf32[32, 64] {}
+    mut tensor<f32, [64]> x ← tf32[64] {}
+    mut tensor<f32, [96]> q ← tf32[96] {}
+    mut tensor<f32, [32]> k ← tf32[32] {}
+    mut tensor<f32, [32]> v ← tf32[32] {}
+    fill2(mut wq)
+    fill2(mut wk)
+    fill2(mut wv)
+    fill1(mut x)
+    qkv(wq, wk, wv, x, mut q, mut k, mut v)
+    console.out ⇇ "§\n"(q[[5]] * 32.0)
+    console.out ⇇ "§\n"(k[[7]] * 32.0)
+    console.out ⇇ "§\n"(v[[31]] * 32.0)
+}
+
++++ text stdout
+26.0
+-38.0
+-25.0

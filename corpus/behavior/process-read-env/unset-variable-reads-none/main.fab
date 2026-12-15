@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_process_package_test.rs::runner_processus_read_env_unset_is_none"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An environment variable that is not set reads as `none`.
+import from "norma:process"
+
+main {
+    let string ∪ none value ← process.read_env("FABER_CORPUS_ENV_PROBE_THAT_IS_NEVER_SET")
+    console.out ⇇ "§\n"(value ⊨ none)
+}
+
++++ text stdout
+true

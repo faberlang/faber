@@ -1,0 +1,15 @@
+[package]
+name = "radix-lir-oracle"
+version = "0.84.0"
+edition = "2024"
+description = "Reference interpreter oracle for Faber LIR; depends on radix-lir alone"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Depends on `radix-lir` alone, proving at compile time that LIR is self-contained
+# and carries no hidden `radix-mir` or backend coupling.
+[dependencies]
+radix-lir = { path = "../radix-lir" }
+
+[lints]
+workspace = true

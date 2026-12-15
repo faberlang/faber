@@ -1,0 +1,41 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn convert(inf value) → d64 ⇥ string {
+    return value ↦ d64
+}
+
+main {
+    let inf large ← 18446744073709551616
+
+    do {
+        let d64 result ← large ↦ d64
+        console.out ⇇ "§\n"(result)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    do {
+        console.out ⇇ "§\n"(convert(large))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    console.out ⇇ "§\n"(large ↦ d64 ⊥ 1.5)
+    let inf small ← 7
+    console.out ⇇ "§\n"(small ↦ d64)
+}
+
++++ text stdout
+text to integer conversion out of range
+text to integer conversion out of range
+1.5
+7

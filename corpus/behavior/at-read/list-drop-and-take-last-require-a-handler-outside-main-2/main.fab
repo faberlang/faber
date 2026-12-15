@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/at_read_test.rs::list_drop_and_take_last_require_a_handler_outside_main"
+locale = "la"
+diagnostics = ["E1137"]
+
++++ faber
+functio f(lista<numerus> xs, numerus n) → lista<numerus> {
+    redde xs.ultima(n)
+}

@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The product is exactly half a d64 ulp until assigned to a slot.
+main {
+    let d64 tiny ← 0.00000001
+    let d64 half ← 0.5
+    let d64 stored ← tiny * half
+    let d64 positive ← (tiny * half).sign()
+    let d64 negative ← (-tiny * half).sign()
+    let d64 zero ← (stored * half).sign()
+    console.out ⇇ "§\n"(stored.sign())
+    console.out ⇇ "§\n"(positive)
+    console.out ⇇ "§\n"(negative)
+    console.out ⇇ "§\n"(zero)
+}
+
++++ text stdout
+0
+1
+-1
+0

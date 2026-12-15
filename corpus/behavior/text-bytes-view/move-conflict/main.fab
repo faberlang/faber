@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+diagnostics = ["E1537"]
+
++++ faber
+import from "norma:console"
+
+fn swallow(own string text) → void {
+    console.out ⇇ "§\n"(text.length())
+}
+
+main {
+    mut string text ← "abc"
+    let ref list<b8> view ← text.bytes()
+    swallow(own text)
+    console.out ⇇ "§\n"(view.length())
+}

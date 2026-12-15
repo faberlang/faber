@@ -1,0 +1,71 @@
++++ toml
+origin = "complex tensor lifts and contractions"
+locale = "en"
+
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<cf64> xs ← [1.0 + 2.0 ⅈ, 3.0 - 1.0 ⅈ]
+    let list<cf64> ys ← [1.0 - 2.0 ⅈ, 1.0 + 1.0 ⅈ]
+    let tensor<cf64, [2]> a ← xs ↦ tensor<cf64, [2]>
+    let tensor<cf64, [2]> b ← ys ↦ tensor<cf64, [2]>
+    let tensor<cf64, [2]> product ← a ⊙ b
+    let tensor<cf64, [2]> quotient ← a ⊘ b
+    let cf64 scalar ← 1.0 + 1.0 ⅈ
+    let tensor<cf64, [2]> sum ← a + scalar
+    console.out ⇇ "§\n"(product[[0]])
+    console.out ⇇ "§\n"(quotient[[1]])
+    console.out ⇇ "§\n"(sum[[1]])
+    let tensor<cf64, [2]> reverse ← scalar - a
+    console.out ⇇ "§\n"(reverse[[1]])
+    let tensor<cf64, [2]> added ← a.added(b)
+    let tensor<cf64, [2]> subtracted ← a.subtracted(b)
+    console.out ⇇ "§\n"(added[[1]])
+    console.out ⇇ "§\n"(subtracted[[0]])
+    let list<cf32> ns ← [cf32 { re ← 3.0, im ← -1.0 }]
+    let list<cf32> ms ← [cf32 { re ← 1.0, im ← 1.0 }]
+    let tensor<cf32, [1]> n ← ns ↦ tensor<cf32, [1]>
+    let tensor<cf32, [1]> m ← ms ↦ tensor<cf32, [1]>
+    let tensor<cf32, [1]> np ← n ⊙ m
+    let tensor<cf32, [1]> nq ← n ⊘ m
+    console.out ⇇ "§\n"(np[[0]])
+    console.out ⇇ "§\n"(nq[[0]])
+    let list<cf64> ls ← [1.0 + 1.0 ⅈ, 2.0 + 0.0 ⅈ, 0.0 + 1.0 ⅈ, 1.0 - 1.0 ⅈ]
+    let list<cf64> rs ← [1.0 - 1.0 ⅈ, 0.0 + 1.0 ⅈ, 2.0 + 0.0 ⅈ, 1.0 + 1.0 ⅈ]
+    let tensor<cf64, [2, 2]> left ← ls ↦ tensor<cf64, [2, 2]>
+    let tensor<cf64, [2, 2]> right ← rs ↦ tensor<cf64, [2, 2]>
+    let tensor<cf64, [2, 2]> result ← left ⋅ right
+    console.out ⇇ "§\n"(result[[0, 0]])
+    console.out ⇇ "§\n"(result[[0, 1]])
+    console.out ⇇ "§\n"(result[[1, 0]])
+    console.out ⇇ "§\n"(result[[1, 1]])
+    let list<cf64> vs ← [1.0 - 1.0 ⅈ, 2.0 + 0.0 ⅈ]
+    let tensor<cf64, [2]> v ← vs ↦ tensor<cf64, [2]>
+    let tensor<cf64, [2]> mv ← left ⋅ v
+    console.out ⇇ "§\n"(mv[[0]])
+    console.out ⇇ "§\n"(mv[[1]])
+    let vector<cf64, [2]> va ← [1.0 + 1.0 ⅈ, 2.0 + 0.0 ⅈ] ↦ vector<cf64, [2]>
+    let vector<cf64, [2]> vb ← [1.0 - 1.0 ⅈ, 2.0 + 0.0 ⅈ] ↦ vector<cf64, [2]>
+    console.out ⇇ "§\n"(va ⋅ vb)
+}
+
++++ text stdout
+5.0 + 0.0i
+1.0 - 2.0i
+4.0 + 0.0i
+-2.0 + 2.0i
+4.0 + 0.0i
+0.0 + 4.0i
+4.0 + 2.0i
+1.0 - 2.0i
+6.0 + 0.0i
+1.0 + 3.0i
+3.0 - 1.0i
+1.0 + 0.0i
+6.0 + 0.0i
+3.0 - 1.0i
+6.0 + 0.0i

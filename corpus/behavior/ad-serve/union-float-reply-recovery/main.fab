@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+
+[build]
+target = "ts"
+
+[routes]
+numbers = "@demo/numbers"
+
++++ faber
+import from "norma:console"
+
+@ answer 'numbers:float-or-text'
+fn reply(int value) → float ∪ string {
+    if value ≺ 0 then return "127"
+
+    return value ↦ float
+}
+
+fn narrow(channel source) → i8 {
+    return source ↦ i8 ⊥ 42
+}
+
+fn ordinary(channel source) → int {
+    return source ↦ int
+}
+
+main {
+    console.out ⇇ "§\n"( narrow(call 'numbers:float-or-text' (128)))
+    console.out ⇇ "§\n"( narrow(call 'numbers:float-or-text' (126)))
+    console.out ⇇ "§\n"( narrow(call 'numbers:float-or-text' (-1)))
+    console.out ⇇ "§\n"( ordinary(call 'numbers:float-or-text' (300)))
+}
+
++++ text stdout
+42
+126
+127
+300

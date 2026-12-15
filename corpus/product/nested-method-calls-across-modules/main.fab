@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-program/src/mir/method_call_mir_test.rs::package_mir_nested_library_method_calls_execute"
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Method calls chained through three modules: a cache holds a tensor, whose methods read its shape and a cell. The shape helper and the dtype union live in two more modules.
+import from "./tensor"
+
+main {
+    let tensor.Cache c ← tensor.sample()
+    console.out ⇇ "§\n"(c.key().shape().length())
+
+    do {
+        console.out ⇇ "§\n"(c.key().get([0]))
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught")
+    }
+}
+
++++ text stdout
+2
+1.0

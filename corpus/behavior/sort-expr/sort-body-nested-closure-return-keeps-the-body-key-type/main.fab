@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/sort_expr_test.rs::sort_body_nested_closure_return_keeps_the_body_key_type"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<textus> dump ← ["s"]
+    sit lista<numerus> xs ← [3, 1, 2]
+    console.out ⇇ "§\n"(ordinata via ascendens ex xs sit x {
+        redde x
+        console.out ⇇ "§\n"(functio () → textus {
+            redde "sneak"
+        }())
+    })
+}
+
++++ text stdout
+[1, 2, 3]

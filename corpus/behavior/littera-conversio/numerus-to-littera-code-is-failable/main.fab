@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/littera_conversio_test.rs::numerus_to_littera_code_is_failable"
+locale = "la"
+diagnostics = ["E1956"]
+
++++ faber
+functio f(numerus n) → littera ⇥ numerus { redde n ↦ littera via code }

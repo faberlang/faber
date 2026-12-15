@@ -1,0 +1,127 @@
++++ toml
+origin = "issue 3910"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let cf64 z ← cf64 { re ← 3.0, im ← 4.0 }
+    console.out ⇇ "§\n"(z.conj())
+    console.out ⇇ "§\n"(z.abs())
+
+    # Principal square root on positive, pure imaginary, and negative real axis
+    let cf64 s1 ← cf64 { re ← 3.0, im ← 4.0 }.sqrt()
+    let cf64 s_neg ← cf64 { re ← -1.0, im ← 0.0 }.sqrt()
+    console.out ⇇ "§\n"(s1 ≈ cf64 { re ← 2.0, im ← 1.0 })
+    console.out ⇇ "§\n"(s_neg ≈ cf64 { re ← 0.0, im ← 1.0 })
+
+    # Euler's identity: exp(i * pi) ≈ -1 + 0i, and ln(exp(w)) ≈ w
+    let cf64 ipi ← cf64 { re ← 0.0, im ← π }
+    console.out ⇇ "§\n"(ipi.exp() ≈ cf64 { re ← -1.0, im ← 0.0 })
+    let cf64 w ← cf64 { re ← 0.5, im ← 1.0 }
+    console.out ⇇ "§\n"(w.exp().ln() ≈ w)
+
+    # Complex trig: sin^2(w) + cos^2(w) ≈ 1
+    let cf64 sw ← w.sin()
+    let cf64 cw ← w.cos()
+    let cf64 trig_id ← sw * sw + cw * cw
+    console.out ⇇ "§\n"(trig_id ≈ cf64 { re ← 1.0, im ← 0.0 })
+
+    # Prescaled Smith division near 1e308 (must not overflow intermediate sums)
+    let cf64 big_num ← cf64 { re ← 1e308, im ← 1e308 }
+    let cf64 big_den ← cf64 { re ← 1e308, im ← 1e308 }
+    let cf64 ratio ← big_num / big_den
+    console.out ⇇ "§\n"(ratio ≈ cf64 { re ← 1.0, im ← 0.0 })
+
+    # Extreme multiplication cancellation must yield 0.0 rather than NaN
+    let cf64 cancel_mul ← cf64 { re ← 1e308, im ← 1e308 } * cf64 { re ← 2.0, im ← 2.0 }
+    console.out ⇇ "§\n"(cancel_mul.re ≡ 0.0)
+    console.out ⇇ "§\n"(cancel_mul.im ≡ ∞)
+
+    # Extreme dynamic-range division must preserve representable numerator and denominator terms
+    let cf64 wide_div ← cf64 { re ← 1e308, im ← 1e-308 } / cf64 { re ← 1e-308, im ← 0.0 }
+    console.out ⇇ "§\n"(wide_div.re ≡ ∞)
+    console.out ⇇ "§\n"(wide_div.im ≈ 1.0)
+    let cf64 wide_denom ← cf64 { re ← 1e308, im ← 0.0 } / cf64 { re ← 1e100, im ← 1e-300 }
+    console.out ⇇ "§\n"(wide_denom.re ≈ 1e208)
+    console.out ⇇ "§\n"(wide_denom.im ≈ -1e-192)
+
+    # Overflow-safe principal sqrt near 1e308 and extreme dynamic range
+    let cf64 huge_root ← big_num.sqrt()
+    let cf64 huge_sq ← huge_root * huge_root
+    console.out ⇇ "§\n"(huge_sq ≈ big_num)
+    let cf64 wide_root ← cf64 { re ← 1e308, im ← 1e-100 }.sqrt()
+    console.out ⇇ "§\n"(wide_root.re ≈ 1e154)
+    console.out ⇇ "§\n"(wide_root.im ≈ 5e-255)
+
+    # Overflow-safe ln near 1.7e308 (hypot overflows, but ln(|z|) is finite)
+    let cf64 huge_ln ← cf64 { re ← 1.7e308, im ← 1.7e308 }.ln()
+    console.out ⇇ "§\n"(huge_ln.re.finite())
+    console.out ⇇ "§\n"(huge_ln.im ≈ π / 4.0)
+
+    # Overflowing exp with zero imaginary component must preserve 0.0, not NaN
+    let cf64 huge_exp ← cf64 { re ← 1000.0, im ← 0.0 }.exp()
+    console.out ⇇ "§\n"(huge_exp.re ≡ ∞)
+    console.out ⇇ "§\n"(huge_exp.im ≡ 0.0)
+
+    # Infinite operand division and multiplication must avoid spurious NaN components
+    let cf64 fin_over_inf ← cf64 { re ← 1.0, im ← 1.0 } / cf64 { re ← ∞, im ← 0.0 }
+    console.out ⇇ "§\n"(fin_over_inf ≡ cf64 { re ← 0.0, im ← 0.0 })
+    let cf64 huge_over_inf ← cf64 { re ← 1e308, im ← 1e308 } / cf64 { re ← ∞, im ← ∞ }
+    console.out ⇇ "§\n"(huge_over_inf ≡ cf64 { re ← 0.0, im ← 0.0 })
+    let cf64 inf_over_fin ← cf64 { re ← ∞, im ← 0.0 } / cf64 { re ← 2.0, im ← 0.0 }
+    console.out ⇇ "§\n"(inf_over_fin.re ≡ ∞)
+    console.out ⇇ "§\n"(inf_over_fin.im ≡ 0.0)
+    let cf64 inf_times_fin ← cf64 { re ← ∞, im ← 0.0 } * cf64 { re ← 2.0, im ← 0.0 }
+    console.out ⇇ "§\n"(inf_times_fin.re ≡ ∞)
+    console.out ⇇ "§\n"(inf_times_fin.im ≡ 0.0)
+
+    # Prescaled trig before hyperbolic overflow: sin(1e-300 + 720i).re is finite
+    let cf64 big_sin ← cf64 { re ← 1e-300, im ← 720.0 }.sin()
+    console.out ⇇ "§\n"(big_sin.re.finite())
+    console.out ⇇ "§\n"(big_sin.re ≻ 0.0)
+    console.out ⇇ "§\n"(big_sin.im ≡ ∞)
+
+    # Fuzzy equality must never treat unequal infinities as equal
+    let cf64 inf_c ← cf64 { re ← ∞, im ← 0.0 }
+    console.out ⇇ "§\n"(inf_c ≈ cf64 { re ← 1.0, im ← 0.0 })
+    console.out ⇇ "§\n"(inf_c ≈ cf64 { re ← ∞, im ← 0.0 })
+}
+
++++ text stdout
+3.0 - 4.0i
+5.0
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+false
+true

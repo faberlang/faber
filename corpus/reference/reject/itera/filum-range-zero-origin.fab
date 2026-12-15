@@ -1,0 +1,23 @@
++++ toml
+embed = true
+term = "itera"
+kind = "reject"
+grammar = ["fab_file", "program", "kernel_decl", "itera_stmt", "itera_clause", "itera_binding", "range_expr", "literal"]
+category = "loop"
+canonical = false
+summary = "A thread range must start at literal zero and cannot have a step."
+syntax = "for range 1 ‥ n thread lane let i { }"
+related = ["itera", "filum", "thread"]
+locale = "en"
+diagnostics = ["E0647"]
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+kernel bad_origin(mut tf32[4] out) → void {
+    for range 1 ‥ 4 thread lane let i {
+        out[[i]] ← 1.0
+    }
+}

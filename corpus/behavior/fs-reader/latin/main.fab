@@ -1,0 +1,47 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+importa ex "norma:fault"
+importa ex "norma:fs"
+importa ex "norma:process"
+
+incipit {
+    sit textus via ← fs.iunge([fs.temporarium(), "fs-lector-§"(process.identitas())])
+    fs.scribe(via, "ABC")
+    sit fs.Lector lector ← fs.lector(via)
+    sit lista<b8> prima ← lector.proxima(2) ⁇ ||
+    sit lista<b8> secunda ← lector.proxima(2) ⁇ ||
+    adfirma prima ≡ |41 42|
+    adfirma secunda ≡ |43|
+    console.out ⇇ "§\n"(prima)
+    console.out ⇇ "§\n"(secunda)
+    sit lista<b8> ∪ nihil finis ← lector.proxima(2)
+    adfirma finis ⊨ nihil
+    console.out ⇇ "§\n"(finis)
+    lector.claude()
+    lector.claude()
+    varia bivalens clausus ← falsum
+
+    fac {
+        sit lista<b8> ∪ nihil ? ← lector.proxima(2)
+    }
+    cape culpa {
+        discerne culpa {
+            casu fault.Closed sit iter { clausus ← verum }
+            ceterum { adfirma falsum }
+        }
+    }
+
+    adfirma clausus
+    fs.dele(via)
+}
+
++++ text stdout
+[0x41, 0x42]
+[0x43]
+nihil

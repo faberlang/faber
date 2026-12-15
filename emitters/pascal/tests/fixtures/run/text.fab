@@ -1,0 +1,50 @@
++++ toml
+locale = "en"
+
++++ faber
+fn shout(string word) → string {
+    return word + "!"
+}
+
+fn longer(string a, string b) → string {
+    if a.length() ≻ b.length() then return a
+
+    return b
+}
+
+fn same(string a, string b) → bool {
+    return a ≡ b
+}
+
+main {
+    let string a ← "héllo"
+    let string b ← a + " wörld"
+    print b
+    print b.length()
+    print "".length()
+    print shout("hey")
+    print longer("ab", "abc")
+
+    if "abc" ≺ "abd" {
+        print "ordered"
+    }
+
+    if same(a, "héllo") {
+        print "equal"
+    }
+
+    if a ≢ "hello" {
+        print "different"
+    }
+
+    mut string acc ← ""
+
+    for exclusive 3 let i {
+        acc ← acc + "x"
+    }
+
+    print acc
+    print acc.length()
+    print "tab	and quote'"
+    print "日本語", 3
+}

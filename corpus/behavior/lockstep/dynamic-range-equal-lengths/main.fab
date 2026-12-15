@@ -1,0 +1,107 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn bound(int n) → int { return n }
+
+main {
+    for exclusive bound(3) with reverse bound(8) … 10 let i with j {
+        if i ≡ 1 {
+            continue
+        }
+
+        console.out ⇇ "§ §\n"("§"(i), "§"(j))
+    }
+
+    console.out ⇇ "§\n"("third axis")
+
+    for exclusive bound(2) with reverse bound(9) … 10 with exclusive bound(2) at [k] let i with j with z {
+        console.out ⇇ "§ § § §\n"("§"(k), "§"(i), "§"(j), "§"(z))
+    }
+
+    console.out ⇇ "§\n"("empty")
+
+    for exclusive bound(-1) with inclusive bound(-1) let i with j {
+        console.out ⇇ "§ §\n"("§"(i), "§"(j))
+    }
+
+    for exclusive bound(3) step 2 with exclusive bound(2) let i with j {
+        console.out ⇇ "§ §\n"("§"(i), "§"(j))
+    }
+
+    let int folded ← reduce exclusive bound(3) step 2 with exclusive bound(2) carry 1 as acc let i with j {
+        return 10 * acc + i + j
+    }
+    console.out ⇇ "§\n"(folded)
+}
+
++++ faber test
+fn bound(int n) → int { return n }
+
+# Equal dynamic lengths with different strides retain each binder's own index.
+# `i * 10 + j` sums to 0 + 21, rather than the swapped result 12.
+test "equal dynamic axes retain their own members" {
+    mut int members ← 0
+    mut int pairs ← 0
+
+    for exclusive bound(3) step 2 with exclusive bound(2) let i with j {
+        members ← members + 1
+        pairs ← pairs + i * 10 + j
+    }
+
+    assert members ≡ 2
+    assert pairs ≡ 21
+}
+
+# The stepped axis may also come second.
+test "the stepped axis may come second" {
+    mut int members ← 0
+    mut int pairs ← 0
+
+    for exclusive bound(2) with exclusive bound(3) step 2 let i with j {
+        members ← members + 1
+        pairs ← pairs + i * 10 + j
+    }
+
+    assert members ≡ 2
+    assert pairs ≡ 12
+}
+
+# A carried fold over the same dynamic heads keeps its state across the
+# aligned walk: 1 → 10 * 1 + 0 + 0 = 10 → 10 * 10 + 2 + 1 = 103.
+test "a carried fold walks the aligned lockstep" {
+    let int folded ← reduce exclusive bound(3) step 2 with exclusive bound(2) carry 1 as acc let i with j {
+        return 10 * acc + i + j
+    }
+
+    assert folded ≡ 103
+}
+
+# `stop` leaves the fold with the last accepted state, not the final one.
+test "a carried fold can stop early on the aligned walk" {
+    let int stopped ← reduce exclusive bound(3) step 2 with exclusive bound(2) carry 1 as acc let i with j {
+        if i ≡ 2 {
+            stop
+        }
+
+        return 10 * acc + i + j
+    }
+
+    assert stopped ≡ 10
+}
+
++++ text stdout
+0 10
+2 8
+third axis
+0 0 10 0
+1 1 9 1
+empty
+0 0
+2 1
+103

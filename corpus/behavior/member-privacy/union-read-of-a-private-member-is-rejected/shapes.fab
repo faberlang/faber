@@ -1,0 +1,19 @@
++++ toml
+locale = "la"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ publica
+genus Circulus {
+    @ privata
+    varia textus nomen
+}
+
+@ publica
+genus Quadratum {
+    @ privata
+    varia textus nomen
+}

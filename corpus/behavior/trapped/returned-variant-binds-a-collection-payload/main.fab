@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/discerne_test.rs::runs_trap_returned_variant_collection_payload_projection"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# The `returned` arm of a trapped carrier binds the collection payload and
+# projects it.
+functio make() → lista<numerus> {
+    redde [1, 2]
+}
+
+incipit {
+    sit _ r ← capta {
+        make()
+    }
+
+    discerne r {
+        casu returned sit values {
+            console.out ⇇ "§\n"(values.longitudo())
+        }
+        casu thrown sit error {
+            console.out ⇇ "§\n"(-1)
+        }
+    }
+}
+
++++ text stdout
+2

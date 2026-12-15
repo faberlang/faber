@@ -1,0 +1,222 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# =============================================================================
+# faber-emit-odin — the entry point of a pure-Faber external emit plugin.
+#
+# `faber` resolves a non-builtin `--target odin` to an executable named
+# `faber-emit-<target>`, looked up in the emitter directory and then on PATH.
+# It runs that binary with `capabilities` to negotiate protocol version,
+# input tiers, schema versions, and output extension, then with
+# `emit [path|-]`, which streams Odin source on stdout. The `+++ toml`
+# frontmatter above selects the `en` code locale for this file.
+#
+# This file owns the command surface and the artifact shape checks. The
+# modules split the rest:
+#   - protocol.fab  capabilities JSON, stdin intake, refusal record writer
+#   - hir.fab       HIR artifact queries: tagged children, type-id lookup
+#   - emitter.fab   OdinEmitter: walks the module node and writes Odin text
+#   - exact.fab,    scalar int/text lowering helpers used by the emitter
+#     text.fab
+#
+# The only accepted input tier is HIR: a canonical `+++ sexp hir` document
+# whose body is one S-expression HIR artifact,
+# `(artifact (header ...) ... (type-table ...) (module ...))`. The type table
+# holds every type the module can name, addressed by id; the module holds the
+# code. A failure is a structured refusal — a JSON record with kind,
+# category, issue, target, shape, and message — on stderr plus a protocol
+# exit code, never a stack trace.
+# =============================================================================
+
+# Standard library: argv and exit codes, stdin/stdout/stderr, file reads, and
+# the S-expression reader. Local modules carry the plugin's own logic.
+import from "norma:console"
+import from "norma:emitter"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:sexp"
+import from "./emitter" let odin_emitter
+import from "./hir"
+import from "./protocol"
+
+main {
+    # Faber binds type-first: `let list<string> args` names an immutable
+    # list, and `←` binds the call result. `mut` marks a binding that is
+    # reassigned later in the same scope.
+    let list<string> args ← process.argv()
+
+    # `≺` and `≽` are less-than and greater-equal; they never collide with
+    # the equality glyphs `≡` and `≢`.
+    if args.length() ≺ 1 {
+        console.warn_line("usage: faber-emit-odin <capabilities | emit [path|-]>")
+        process.exit_process(64)
+    }
+
+    let string cmd ← args[0]
+
+    # `capabilities` and `--capabilities` are the handshake: protocol.fab
+    # renders the descriptor as JSON on stdout, and exit 0 lets the compiler
+    # continue to `emit`.
+    #
+    # Fallible calls sit in `do { ... } catch err { ... }`. `let _ ? ← err`
+    # is a discarded binder: `?` states that the caught value is
+    # intentionally unused, so no diagnostic is raised for the binding.
+    if cmd ≡ "capabilities" or cmd ≡ "--capabilities" {
+        do {
+            console.write_line(protocol.capabilities_json())
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(1)
+        }
+
+        process.exit_process(0)
+    }
+
+    # Everything except `emit` is a usage fault: exit 64, the generic
+    # command-line error, after printing the accepted forms.
+    if cmd ≢ "emit" {
+        console.warn_line("usage: faber-emit-odin <capabilities | emit [path|-]>")
+        process.exit_process(64)
+    }
+
+    # Input is either a path argument or stdin. `mut` permits assignment in
+    # both branches, and the empty initializer only creates the binding
+    # before the branch is chosen.
+    mut string document ← ""
+
+    if args.length() ≽ 2 and args[1] ≢ "-" {
+        let string path ← args[1]
+
+        do {
+            document ← fs.read_file<string>(path)
+        }
+        catch err {
+            let _ ? ← err
+            # `"text §"(a, b)` interpolates values into the string, keeping
+            # the surrounding message readable.
+            protocol.write_refusal("refusal", "io", "odin_io_error", "io", "failed to read §"(path))
+            process.exit_process(66)
+        }
+    }
+    else {
+        document ← protocol.read_all_stdin()
+    }
+
+    # A compiler document is several `+++ <name>` sections; only the body
+    # under a single `+++ sexp hir` marker is ours. `select_section` accepts
+    # an optional `sha256:` annotation on that marker and throws when the
+    # marker is missing, duplicated, or malformed. A throwing helper such as
+    # this one returns `⇥ string`, so every call must sit in `do/catch`.
+    mut string section ← ""
+
+    do {
+        section ← emitter.select_section(document, "hir")
+    }
+    catch err {
+        protocol.write_refusal("refusal", "section", "odin_section_error", "section", err)
+        process.exit_process(65)
+    }
+
+    # Parse the section into an S-expression tree: a flat arena of symbol,
+    # string, and list nodes linked by child ids. Each S-expression node is
+    # addressed by its index. The empty tree below only initializes the
+    # `mut` binding before parsing can throw.
+    mut sexp.Tree tree ← sexp.Tree { nodes = [], kids = [], root = 0 }
+
+    do {
+        tree ← sexp.parse(section)
+    }
+    catch err {
+        protocol.write_refusal("refusal", "sexp", "odin_sexp_error", "sexp", sexp.describe(err))
+        process.exit_process(65)
+    }
+
+    # Shape check 1: the root must be an `(artifact ...)` list with a child
+    # after the head symbol. A mismatch refuses under the `artifact` shape,
+    # a fixed label consumers can match instead of parsing prose.
+    let list<int> root_kids ← sexp.kids_of(tree, tree.root)
+
+    if root_kids.length() ≺ 2 or ¬sexp.is_symbol(tree, root_kids[0]) or sexp.text(tree, root_kids[0]) ≢ "artifact" {
+        protocol.write_refusal("refusal", "schema", "odin_schema_error", "artifact", "expected top-level (artifact ...) HIR document")
+        process.exit_process(65)
+    }
+
+    # HIR schema 167 moved the range direction and kind fields and removed
+    # the legacy output expression. Refuse other schema versions before any
+    # positional decoding so a future artifact cannot be miscompiled.
+    let int header_id ← hir.find_child_by_tag(tree, tree.root, "header")
+
+    if header_id ≺ 0 {
+        protocol.write_refusal("refusal", "schema", "odin_schema_error", "hir", "missing HIR schema header")
+        process.exit_process(65)
+    }
+
+    let list<int> header_kids ← sexp.kids_of(tree, header_id)
+
+    if header_kids.length() ≢ 3 or hir.parse_int_atom(tree, header_kids[1]) ≢ 167 {
+        protocol.write_refusal("refusal", "schema", "odin_schema_error", "hir", "unsupported HIR schema version (expected 167)")
+        process.exit_process(65)
+    }
+
+    # Shape check 2: the artifact must carry both a `type-table` and a
+    # `module`. `find_child_by_tag` scans child lists for a head symbol and
+    # returns -1 instead of throwing, so `≺ 0` means "absent".
+    let int tt_id ← hir.find_child_by_tag(tree, tree.root, "type-table")
+    let int mod_id ← hir.find_child_by_tag(tree, tree.root, "module")
+
+    if tt_id ≺ 0 or mod_id ≺ 0 {
+        protocol.write_refusal("refusal", "schema", "odin_schema_error", "artifact", "missing type-table or module section in HIR artifact")
+        process.exit_process(65)
+    }
+
+    # Shape check 3: the type table must contain a `(types ...)` list. All
+    # three shape refusals exit 65, "input data was not usable".
+    let int types_list_id ← hir.find_child_by_tag(tree, tt_id, "types")
+
+    if types_list_id ≺ 0 {
+        protocol.write_refusal("refusal", "schema", "odin_schema_error", "type-table", "missing (types ...) list in type-table")
+        process.exit_process(65)
+    }
+
+    # Collect the declared type nodes. The first child of `(types ...)` is
+    # the literal `types` symbol, not a type, so the loop starts after it:
+    # `1 ‥ n` is a half-open range — 1 inclusive, n exclusive — mirroring
+    # the exclusive bound of `for range`. Type ids then index this list,
+    # keeping id N aligned with the N-th declared type.
+    let list<int> raw_type_kids ← sexp.kids_of(tree, types_list_id)
+    mut list<int> type_nodes ← []
+
+    for range 1 ‥ raw_type_kids.length() let ti {
+        type_nodes.append(raw_type_kids[ti])
+    }
+
+    # The emitter gets the whole tree plus the type table. It walks the
+    # module node, checking each construct against the supported subset, and
+    # returns Odin source or records an error in its own fields.
+    let odin_emitter.OdinEmitter odin ← odin_emitter.OdinEmitter { tree = tree, type_nodes = type_nodes }
+    let string code ← odin.emit_module(mod_id)
+
+    # `test ✓ a ✗ b` picks a branch by a boolean condition. The `not_yet`
+    # category earns the `_not_yet` issue suffix, separating "not
+    # implemented" from "not representable"; exit 2 marks a refusal that is
+    # a target limitation rather than bad input.
+    if odin.has_err() {
+        let string issue ← odin.err_category ≡ "not_yet" ✓ "odin_target_unsupported_not_yet" ✗ "odin_target_unsupported"
+        protocol.write_refusal("refusal", odin.err_category, issue, odin.err_shape, odin.err_msg)
+        process.exit_process(2)
+    }
+
+    # Success writes the program to stdout in one call. A closed pipe is an
+    # internal I/O fault, not a target refusal, so it exits 1 and writes no
+    # refusal record.
+    do {
+        console.write_partial(code)
+    }
+    catch err {
+        let _ ? ← err
+        process.exit_process(1)
+    }
+}

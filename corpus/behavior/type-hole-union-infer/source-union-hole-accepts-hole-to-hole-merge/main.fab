@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/type_hole_union_infer_test.rs::source_union_hole_accepts_hole_to_hole_merge"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit ∪ a ← 1
+    sit ∪ b ← "s"
+    varia ∪ c ← 1
+    c ← a
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(c)
+}

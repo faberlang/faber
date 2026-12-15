@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::negated_i64_min_constant_fits_every_64_bit_slot"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "-2^63 fits every 64-bit slot (lw2, rulings 12, 21)" {
+    proba "by declaration" {
+        sit saturatus<i64> x ← -9223372036854775808
+        varia saturatus<i64> y ← -9223372036854775808
+        sit i64 z ← -9223372036854775808
+        sit numerus w ← -9223372036854775808
+        adfirma x ≡ -9223372036854775808
+        adfirma y ≡ -9223372036854775808
+        adfirma z ≡ -9223372036854775808
+        adfirma w ≡ -9223372036854775808
+    }
+    proba "one below follows the saturating policy" {
+        sit saturatus<i64> v ← -9223372036854775809
+        adfirma v ≡ -9223372036854775808
+    }
+}

@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-lexer/src/scan_test.rs::ordering_lookalikes_suggest_canonical_glyphs"
+diagnostics = ["E0079"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let int a ← 1
+    let int b ← 2
+    console.out ⇇ "§\n"( a ⪯ b)
+}

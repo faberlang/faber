@@ -1,0 +1,44 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# diffcheck: run
+
+# elif chains, early returns, nested loops, a ternary, and calls inside
+# conditions.
+
+fn classify(int n) → int {
+    if n ≺ 0 then return -1
+    elif n ≡ 0 then return 0
+    elif n ≺ 10 then return 1
+
+    return 2
+}
+
+fn clamp(f64 x, f64 lo, f64 hi) → f64 {
+    let f64 floor ← x ≺ lo ✓ lo ✗ x
+    return floor ≻ hi ✓ hi ✗ floor
+}
+
+main {
+    for range -1 … 1 let k {
+        console.print("§"(classify(k * 5)))
+    }
+
+    console.print("§"(classify(40)))
+    mut int pairs ← 0
+
+    for exclusive 4 let a {
+        for range a ‥ 4 let b {
+            if classify(a + b) ≡ 1 {
+                pairs ← pairs + 1
+            }
+        }
+    }
+
+    console.print("§"(pairs))
+    console.print("§"(clamp(7.5, 0.0, 5.0)))
+    console.print("§"(clamp(-2.5, 0.0, 5.0)))
+    console.print("§"(clamp(2.5, 0.0, 5.0)))
+}

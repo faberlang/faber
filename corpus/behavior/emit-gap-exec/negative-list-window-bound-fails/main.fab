@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/index_bound_test.rs::a_negative_slice_bound_fails_and_a_valid_one_runs"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "expected non-negative integer index"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A list window with a negative lower bound dies like a window past the end;
+# it never clamps to zero. A valid window over the same list runs first.
+fn window(list<int> xs, int lo, int hi) → list<int> {
+    return xs[lo ‥ hi]
+}
+
+main {
+    let list<int> xs ← [1, 2]
+    console.out ⇇ "§\n"( window(xs, 0, 2))
+    console.out ⇇ "§\n"( window(xs, -1, 2))
+}
+
++++ text stdout
+[1, 2]

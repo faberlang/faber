@@ -1,0 +1,10 @@
++++ toml
+origin = "complex axis sum requires a numeric scalar reduction term"
+locale = "en"
+diagnostics = ["E1031"]
+
++++ faber
+fn rows(tensor<cf64, [2, 3]> grid) → tensor<cf64, [2]> {
+    return grid.sum(axis 1)
+}
+main { }

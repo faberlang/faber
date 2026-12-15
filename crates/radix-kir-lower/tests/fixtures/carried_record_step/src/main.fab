@@ -1,0 +1,47 @@
++++ toml
+locale = "en"
+
++++ faber
+class Pair {
+    let tensor<f32, [4]> small
+    let tensor<f32, [8]> large
+    let list<i32, [1 … 4]> history
+}
+
+@ kernel
+fn fold(i32 limit, tensor<f32, [4]> replacement_small, tensor<f32, [8]> replacement_large) → f32 {
+    let record<small: tensor<f32, [4]>, nested: record<large: tensor<f32, [8]>>> initial ← { small = replacement_small, nested = { large = replacement_large } }
+    let _ current ← reduce exclusive limit with exclusive limit carry initial as state let left with right {
+        let _ replacement ← { small = replacement_small, nested = { large = replacement_large } }
+
+        if left ≡ right {
+            stop
+        }
+
+        return replacement
+    }
+    return current.small[0]
+}
+
+@ kernel
+fn named_fold(i32 limit, tensor<f32, [4]> small, tensor<f32, [8]> large) → f32 {
+    let Pair initial ← Pair { small = small, large = large, history = [0] }
+    let Pair current ← reduce exclusive limit carry initial as state let i {
+        return state
+    }
+    return current.small[0]
+}
+
+@ kernel
+@ public
+fn sample(tensor<f32, [4]> domain, mut tensor<f32, [4]> out) → void {
+    for from domain at [i] thread lane let x {
+        out[i] ← x + 1.0
+    }
+}
+
+main {
+    let tensor<f32, [4]> domain ← tf32[4] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    sample(domain, mut out)
+}

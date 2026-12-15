@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_mut_arg_sibling_test.rs::generic_string_field_stores_a_fresh_copy"
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Store<T> {
+    mut T item
+}
+
+fn apply(mut Store<string> s, string tag) → void {
+    s.item ← tag
+}
+
+fn resolve(string base_items) → Store<string> {
+    mut Store<string> s ← Store { item ← base_items }
+    apply(mut s, base_items)
+    return s
+}
+
+main {
+    let Store<string> s ← resolve("t")
+    console.out ⇇ "§\n"(s.item)
+}

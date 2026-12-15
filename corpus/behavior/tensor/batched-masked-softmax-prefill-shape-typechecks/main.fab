@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::batched_masked_softmax_prefill_shape_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<f32, [5, 3, 36, 36]> scores ← vacua
+    sit tensor<f32, [36, 36]> causal_mask ← vacua
+    sit tensor<f32, [5, 3, 36, 36]> expanded_mask ← causal_mask.expande([5, 3, 36, 36])
+    sit tensor<f32, [5, 3, 36, 36]> probabilities ← (scores + expanded_mask).softmax()
+    console.out ⇇ "§\n"(probabilities.longitudo())
+}

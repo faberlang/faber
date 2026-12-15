@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_pattern_test.rs::enum_match_behavior_unchanged"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+ordo Colores {
+    Rubrum,
+    Viride
+}
+
+functio describe(Colores c) → textus {
+    discerne c {
+        casu Colores.Rubrum {
+            redde "rubrum"
+        }
+        casu Colores.Viride {
+            redde "viride"
+        }
+    }
+}

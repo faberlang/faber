@@ -1,0 +1,26 @@
++++ toml
+embed = true
+locale = "en"
+term = "sort-via-policy-en"
+kind = "concept"
+category = "sort"
+grammar = ["sort_expr", "sort_direction", "generic_params", "policy_param"]
+canonical = false
+summary = "A sort via clause accepts an enclosing via policy parameter."
+syntax = "fn ordered<via V>(list<int> xs) → list<int> { return sort via V from xs }"
+related = ["sort", "policy-param"]
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
+# Accepted Rust regression: faber-emit-rust lacks sort-expression lowering.
+[case.targets.rust.expect]
+exit_nonzero = true
+stderr_contains = ["rust_sort_expression_reached_codegen_not_yet"]
+
++++ faber
+@ public
+fn ordered<via V>(list<int> xs) → list<int> {
+    return sort via V from xs
+}

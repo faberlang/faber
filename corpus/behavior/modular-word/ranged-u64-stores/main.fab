@@ -1,0 +1,71 @@
++++ toml
+locale = "en"
+target = "clif"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The inclusive end exercises u64::MAX; the other range starts above i64::MAX.
+fn zero() → int {
+    return 0
+}
+
+fn negative() → int {
+    return -1
+}
+
+fn six() → int {
+    return 6
+}
+
+fn echo(trapping<u64, 9223372036854775808 … 18446744073709551615> value) → trapping<u64, 9223372036854775808 … 18446744073709551615> {
+    return value
+}
+
+main {
+    let trapping<u64, 1 … 18446744073709551615> maximum ← 18446744073709551615
+    let trapping<u64, 9223372036854775808 … 18446744073709551615> high ← maximum
+    console.out ⇇ "§\n"(echo(high))
+    let saturating<u64, 9223372036854775808 … 18446744073709551615> clamped ← zero()
+    console.out ⇇ "§\n"(clamped)
+    let wrapping<u64, 9223372036854775808 … 18446744073709551615> wrapped ← zero()
+    console.out ⇇ "§\n"(wrapped)
+    let wrapping<u64, 0 … 18446744073709551615> full ← negative()
+    console.out ⇇ "§\n"(full)
+    let wrapping<u64, 1 … 18446744073709551615> almost_full ← negative()
+    console.out ⇇ "§\n"(almost_full)
+    let wrapping<u64, 0 … 9223372036854775807> half ← negative()
+    console.out ⇇ "§\n"(half)
+    let saturating<u64, 9223372036854775808 … 18446744073709551615> folded ← 0
+    console.out ⇇ "§\n"(folded)
+    let saturating<u64, 9223372036854775808 … 9223372036854775810> upper ← maximum
+    console.out ⇇ "§\n"(upper)
+    let wrapping<u64, 9223372036854775808 … 9223372036854775810> ring ← maximum
+    console.out ⇇ "§\n"(ring)
+    let wrapping<u64, 18446744073709551615 … 18446744073709551615> singleton ← zero()
+    console.out ⇇ "§\n"(singleton)
+    let trapping<i32, -2 … 2> signed ← -2
+    let trapping<u64, 1 … 7> small ← 7
+    console.out ⇇ "§\n"(signed)
+    console.out ⇇ "§\n"(small)
+    let wrapping<i32, -2 … 2> signed_wrap ← six()
+    console.out ⇇ "§\n"(signed_wrap)
+}
+
++++ text stdout
+18446744073709551615
+9223372036854775808
+9223372036854775808
+18446744073709551615
+18446744073709551614
+9223372036854775807
+9223372036854775808
+9223372036854775810
+9223372036854775809
+18446744073709551615
+-2
+7
+1

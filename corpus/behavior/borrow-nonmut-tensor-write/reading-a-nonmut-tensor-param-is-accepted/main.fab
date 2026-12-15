@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_nonmut_tensor_write_test.rs::reading_a_nonmut_tensor_param_is_accepted"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn first(tf32[2, 3] src) → f32 {
+    return src[[0, 0]]
+}
+
+main {
+}

@@ -1,0 +1,40 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::accepts_stored_failable_async_future_without_immediate_alternate_exit"
+locale = "la"
+
+[case.expect]
+check_only = false
+
++++ faber
+importa ex "norma:console"
+
+functio fetch(bivalens fail) fiet → numerus ⇥ textus {
+    si fail { iace "bad" }
+
+    redde 42
+}
+
+functio store(bivalens fail) → fiet<numerus ⇥ textus> {
+    redde fetch(fail)
+}
+
+functio consume(fiet<numerus ⇥ textus> pending) fiet → numerus ⇥ textus {
+    sit numerus value ↢ pending
+    redde value
+}
+
+incipit fiet {
+    fac {
+        sit numerus value ↢ consume(store(falsum))
+        console.out ⇇ "ok:§\n"(value)
+    } cape err { console.out ⇇ "unexpected:§\n"(err) }
+
+    fac {
+        sit numerus value ↢ consume(store(verum))
+        console.out ⇇ "unexpected:§\n"(value)
+    } cape err { console.out ⇇ "err:§\n"(err) }
+}
+
++++ text stdout
+ok:42
+err:bad

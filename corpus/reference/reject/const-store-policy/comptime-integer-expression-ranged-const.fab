@@ -1,0 +1,20 @@
++++ toml
+embed = true
+term = "comptime-integer-expression-ranged-const"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "An integer expression returned by comptime is checked in a ranged trapping float constant."
+syntax = "trapping<f64, 0.0 … 1.0> = BAD"
+related = ["trapping"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+const i64 BAD = comptime { return 1 + 2 }
+const trapping<f64, 0.0 … 1.0> RESULT = BAD
+main {}

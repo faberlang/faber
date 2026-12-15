@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/true_division_test.rs::integer_beside_float_variable_is_rejected"
+locale = "la"
+diagnostics = ["E1204"]
+
++++ faber
+functio p(f64 a, u8 b) → f64 { redde a ÷ b }

@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::math_word_operand_and_call_uses_resolve_to_bindings"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit numerus exponentia ← 130
+
+    si exponentia ≡ 0 {
+        console.out ⇇ "§\n"(exponentia)
+    }
+
+    console.out ⇇ "§\n"(exponentia - 127)
+}

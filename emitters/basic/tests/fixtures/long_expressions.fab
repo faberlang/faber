@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# diffcheck: run
+
+# Long expressions keep a variable instead of growing one line past the BASIC
+# limit; a swap through a temporary reads each value before it is overwritten.
+
+fn poly(int a, int b, int c, int d) → int {
+    let int left ← (a + b) * (c + d) + (a - b) * (c - d)
+    let int right ← (a * b + c * d) * (a * c - b * d) - (a + b + c + d)
+    return left * 3 - right
+}
+
+main {
+    mut int x ← 3
+    mut int y ← 8
+    let int held ← x
+    x ← y
+    y ← held
+    console.print("§"(x))
+    console.print("§"(y))
+    console.print("§"(poly(x, y, x + 1, y - 1)))
+    console.print("§"(poly(1, 2, 3, 4)))
+}

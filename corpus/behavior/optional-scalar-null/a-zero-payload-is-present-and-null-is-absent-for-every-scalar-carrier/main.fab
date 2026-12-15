@@ -1,0 +1,867 @@
++++ toml
+origin = "crates/corpus-matrix/src/exempla_e2e/llvm_optional_scalar_null_test.rs::llvm_host_optional_scalar_null_carriers_match_runner_and_expected"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+type Maybe0 = int ∪ none
+
+fn check_0(Maybe0 value) → void {
+    console.out ⇇ "§\n"(value ≡ null)
+    console.out ⇇ "§\n"(null ≡ value)
+    console.out ⇇ "§\n"(value ≢ null)
+    console.out ⇇ "§\n"(null ≢ value)
+}
+
+type Maybe1 = i8 ∪ none
+
+fn check_1(Maybe1 value) → void {
+    console.out ⇇ "§\n"(value ≡ null)
+    console.out ⇇ "§\n"(null ≡ value)
+    console.out ⇇ "§\n"(value ≢ null)
+    console.out ⇇ "§\n"(null ≢ value)
+}
+
+type Maybe2 = i16 ∪ none
+
+fn check_2(Maybe2 value) → void {
+    console.out ⇇ "§\n"(value ≡ null)
+    console.out ⇇ "§\n"(null ≡ value)
+    console.out ⇇ "§\n"(value ≢ null)
+    console.out ⇇ "§\n"(null ≢ value)
+}
+
+type Maybe3 = i32 ∪ none
+
+fn check_3(Maybe3 value) → void {
+    console.out ⇇ "§\n"(value ≡ null)
+    console.out ⇇ "§\n"(null ≡ value)
+    console.out ⇇ "§\n"(value ≢ null)
+    console.out ⇇ "§\n"(null ≢ value)
+}
+
+type Maybe4 = u8 ∪ none
+
+fn check_4(Maybe4 value) → void {
+    console.out ⇇ "§\n"(value ≡ null)
+    console.out ⇇ "§\n"(null ≡ value)
+    console.out ⇇ "§\n"(value ≢ null)
+    console.out ⇇ "§\n"(null ≢ value)
+}
+
+type Maybe5 = u16 ∪ none
+
+fn check_5(Maybe5 value) → void {
+    console.out ⇇ "§\n"(value ≡ null)
+    console.out ⇇ "§\n"(null ≡ value)
+    console.out ⇇ "§\n"(value ≢ null)
+    console.out ⇇ "§\n"(null ≢ value)
+}
+
+type Maybe6 = u32 ∪ none
+
+fn check_6(Maybe6 value) → void {
+    console.out ⇇ "§\n"(value ≡ null)
+    console.out ⇇ "§\n"(null ≡ value)
+    console.out ⇇ "§\n"(value ≢ null)
+    console.out ⇇ "§\n"(null ≢ value)
+}
+
+type Maybe7 = u64 ∪ none
+
+fn check_7(Maybe7 value) → void {
+    console.out ⇇ "§\n"(value ≡ null)
+    console.out ⇇ "§\n"(null ≡ value)
+    console.out ⇇ "§\n"(value ≢ null)
+    console.out ⇇ "§\n"(null ≢ value)
+}
+
+type Maybe8 = f32 ∪ none
+
+fn check_8(Maybe8 value) → void {
+    console.out ⇇ "§\n"(value ≡ null)
+    console.out ⇇ "§\n"(null ≡ value)
+    console.out ⇇ "§\n"(value ≢ null)
+    console.out ⇇ "§\n"(null ≢ value)
+}
+
+type Maybe9 = f64 ∪ none
+
+fn check_9(Maybe9 value) → void {
+    console.out ⇇ "§\n"(value ≡ null)
+    console.out ⇇ "§\n"(null ≡ value)
+    console.out ⇇ "§\n"(value ≢ null)
+    console.out ⇇ "§\n"(null ≢ value)
+}
+
+type Maybe10 = bool ∪ none
+
+fn check_10(Maybe10 value) → void {
+    console.out ⇇ "§\n"(value ≡ null)
+    console.out ⇇ "§\n"(null ≡ value)
+    console.out ⇇ "§\n"(value ≢ null)
+    console.out ⇇ "§\n"(null ≢ value)
+}
+
+type Maybe11 = b8 ∪ none
+
+fn check_11(Maybe11 value) → void {
+    console.out ⇇ "§\n"(value ≡ null)
+    console.out ⇇ "§\n"(null ≡ value)
+    console.out ⇇ "§\n"(value ≢ null)
+    console.out ⇇ "§\n"(null ≢ value)
+}
+
+type Maybe12 = b16 ∪ none
+
+fn check_12(Maybe12 value) → void {
+    console.out ⇇ "§\n"(value ≡ null)
+    console.out ⇇ "§\n"(null ≡ value)
+    console.out ⇇ "§\n"(value ≢ null)
+    console.out ⇇ "§\n"(null ≢ value)
+}
+
+type Maybe13 = b32 ∪ none
+
+fn check_13(Maybe13 value) → void {
+    console.out ⇇ "§\n"(value ≡ null)
+    console.out ⇇ "§\n"(null ≡ value)
+    console.out ⇇ "§\n"(value ≢ null)
+    console.out ⇇ "§\n"(null ≢ value)
+}
+
+type Maybe14 = b64 ∪ none
+
+fn check_14(Maybe14 value) → void {
+    console.out ⇇ "§\n"(value ≡ null)
+    console.out ⇇ "§\n"(null ≡ value)
+    console.out ⇇ "§\n"(value ≢ null)
+    console.out ⇇ "§\n"(null ≢ value)
+}
+
+main {
+    let list<int> values_0 ← [0]
+    let list<int> empty_0 ← empty
+    console.out ⇇ "§\n"("int first-empty")
+    let int ∪ none option_0_0 ← empty_0.first()
+    check_0(option_0_0)
+    console.out ⇇ "§\n"("int find-missing")
+    let int ∪ none option_0_1 ← values_0.find(fn (int x) ∴ false)
+    check_0(option_0_1)
+    console.out ⇇ "§\n"("int find-present-zero")
+    let int ∪ none option_0_2 ← values_0.find(fn (int x) ∴ true)
+    check_0(option_0_2)
+    console.out ⇇ "§\n"("int first-present-zero")
+    let int ∪ none option_0_3 ← values_0.first()
+    check_0(option_0_3)
+    console.out ⇇ "§\n"("int literal-zero")
+    let int ∪ none option_0_4 ← 0
+    check_0(option_0_4)
+    console.out ⇇ "§\n"("int literal-null")
+    let int ∪ none option_0_5 ← null
+    check_0(option_0_5)
+    let list<i8> values_1 ← [0]
+    let list<i8> empty_1 ← empty
+    console.out ⇇ "§\n"("i8 first-empty")
+    let i8 ∪ none option_1_0 ← empty_1.first()
+    check_1(option_1_0)
+    console.out ⇇ "§\n"("i8 find-missing")
+    let i8 ∪ none option_1_1 ← values_1.find(fn (i8 x) ∴ false)
+    check_1(option_1_1)
+    console.out ⇇ "§\n"("i8 find-present-zero")
+    let i8 ∪ none option_1_2 ← values_1.find(fn (i8 x) ∴ true)
+    check_1(option_1_2)
+    console.out ⇇ "§\n"("i8 first-present-zero")
+    let i8 ∪ none option_1_3 ← values_1.first()
+    check_1(option_1_3)
+    console.out ⇇ "§\n"("i8 literal-zero")
+    let i8 ∪ none option_1_4 ← 0
+    check_1(option_1_4)
+    console.out ⇇ "§\n"("i8 literal-null")
+    let i8 ∪ none option_1_5 ← null
+    check_1(option_1_5)
+    let list<i16> values_2 ← [0]
+    let list<i16> empty_2 ← empty
+    console.out ⇇ "§\n"("i16 first-empty")
+    let i16 ∪ none option_2_0 ← empty_2.first()
+    check_2(option_2_0)
+    console.out ⇇ "§\n"("i16 find-missing")
+    let i16 ∪ none option_2_1 ← values_2.find(fn (i16 x) ∴ false)
+    check_2(option_2_1)
+    console.out ⇇ "§\n"("i16 find-present-zero")
+    let i16 ∪ none option_2_2 ← values_2.find(fn (i16 x) ∴ true)
+    check_2(option_2_2)
+    console.out ⇇ "§\n"("i16 first-present-zero")
+    let i16 ∪ none option_2_3 ← values_2.first()
+    check_2(option_2_3)
+    console.out ⇇ "§\n"("i16 literal-zero")
+    let i16 ∪ none option_2_4 ← 0
+    check_2(option_2_4)
+    console.out ⇇ "§\n"("i16 literal-null")
+    let i16 ∪ none option_2_5 ← null
+    check_2(option_2_5)
+    let list<i32> values_3 ← [0]
+    let list<i32> empty_3 ← empty
+    console.out ⇇ "§\n"("i32 first-empty")
+    let i32 ∪ none option_3_0 ← empty_3.first()
+    check_3(option_3_0)
+    console.out ⇇ "§\n"("i32 find-missing")
+    let i32 ∪ none option_3_1 ← values_3.find(fn (i32 x) ∴ false)
+    check_3(option_3_1)
+    console.out ⇇ "§\n"("i32 find-present-zero")
+    let i32 ∪ none option_3_2 ← values_3.find(fn (i32 x) ∴ true)
+    check_3(option_3_2)
+    console.out ⇇ "§\n"("i32 first-present-zero")
+    let i32 ∪ none option_3_3 ← values_3.first()
+    check_3(option_3_3)
+    console.out ⇇ "§\n"("i32 literal-zero")
+    let i32 ∪ none option_3_4 ← 0
+    check_3(option_3_4)
+    console.out ⇇ "§\n"("i32 literal-null")
+    let i32 ∪ none option_3_5 ← null
+    check_3(option_3_5)
+    let list<u8> values_4 ← [0]
+    let list<u8> empty_4 ← empty
+    console.out ⇇ "§\n"("u8 first-empty")
+    let u8 ∪ none option_4_0 ← empty_4.first()
+    check_4(option_4_0)
+    console.out ⇇ "§\n"("u8 find-missing")
+    let u8 ∪ none option_4_1 ← values_4.find(fn (u8 x) ∴ false)
+    check_4(option_4_1)
+    console.out ⇇ "§\n"("u8 find-present-zero")
+    let u8 ∪ none option_4_2 ← values_4.find(fn (u8 x) ∴ true)
+    check_4(option_4_2)
+    console.out ⇇ "§\n"("u8 first-present-zero")
+    let u8 ∪ none option_4_3 ← values_4.first()
+    check_4(option_4_3)
+    console.out ⇇ "§\n"("u8 literal-zero")
+    let u8 ∪ none option_4_4 ← 0
+    check_4(option_4_4)
+    console.out ⇇ "§\n"("u8 literal-null")
+    let u8 ∪ none option_4_5 ← null
+    check_4(option_4_5)
+    let list<u16> values_5 ← [0]
+    let list<u16> empty_5 ← empty
+    console.out ⇇ "§\n"("u16 first-empty")
+    let u16 ∪ none option_5_0 ← empty_5.first()
+    check_5(option_5_0)
+    console.out ⇇ "§\n"("u16 find-missing")
+    let u16 ∪ none option_5_1 ← values_5.find(fn (u16 x) ∴ false)
+    check_5(option_5_1)
+    console.out ⇇ "§\n"("u16 find-present-zero")
+    let u16 ∪ none option_5_2 ← values_5.find(fn (u16 x) ∴ true)
+    check_5(option_5_2)
+    console.out ⇇ "§\n"("u16 first-present-zero")
+    let u16 ∪ none option_5_3 ← values_5.first()
+    check_5(option_5_3)
+    console.out ⇇ "§\n"("u16 literal-zero")
+    let u16 ∪ none option_5_4 ← 0
+    check_5(option_5_4)
+    console.out ⇇ "§\n"("u16 literal-null")
+    let u16 ∪ none option_5_5 ← null
+    check_5(option_5_5)
+    let list<u32> values_6 ← [0]
+    let list<u32> empty_6 ← empty
+    console.out ⇇ "§\n"("u32 first-empty")
+    let u32 ∪ none option_6_0 ← empty_6.first()
+    check_6(option_6_0)
+    console.out ⇇ "§\n"("u32 find-missing")
+    let u32 ∪ none option_6_1 ← values_6.find(fn (u32 x) ∴ false)
+    check_6(option_6_1)
+    console.out ⇇ "§\n"("u32 find-present-zero")
+    let u32 ∪ none option_6_2 ← values_6.find(fn (u32 x) ∴ true)
+    check_6(option_6_2)
+    console.out ⇇ "§\n"("u32 first-present-zero")
+    let u32 ∪ none option_6_3 ← values_6.first()
+    check_6(option_6_3)
+    console.out ⇇ "§\n"("u32 literal-zero")
+    let u32 ∪ none option_6_4 ← 0
+    check_6(option_6_4)
+    console.out ⇇ "§\n"("u32 literal-null")
+    let u32 ∪ none option_6_5 ← null
+    check_6(option_6_5)
+    let list<u64> values_7 ← [0]
+    let list<u64> empty_7 ← empty
+    console.out ⇇ "§\n"("u64 first-empty")
+    let u64 ∪ none option_7_0 ← empty_7.first()
+    check_7(option_7_0)
+    console.out ⇇ "§\n"("u64 find-missing")
+    let u64 ∪ none option_7_1 ← values_7.find(fn (u64 x) ∴ false)
+    check_7(option_7_1)
+    console.out ⇇ "§\n"("u64 find-present-zero")
+    let u64 ∪ none option_7_2 ← values_7.find(fn (u64 x) ∴ true)
+    check_7(option_7_2)
+    console.out ⇇ "§\n"("u64 first-present-zero")
+    let u64 ∪ none option_7_3 ← values_7.first()
+    check_7(option_7_3)
+    console.out ⇇ "§\n"("u64 literal-zero")
+    let u64 ∪ none option_7_4 ← 0
+    check_7(option_7_4)
+    console.out ⇇ "§\n"("u64 literal-null")
+    let u64 ∪ none option_7_5 ← null
+    check_7(option_7_5)
+    let list<f32> values_8 ← [0.0]
+    let list<f32> empty_8 ← empty
+    console.out ⇇ "§\n"("f32 first-empty")
+    let f32 ∪ none option_8_0 ← empty_8.first()
+    check_8(option_8_0)
+    console.out ⇇ "§\n"("f32 find-missing")
+    let f32 ∪ none option_8_1 ← values_8.find(fn (f32 x) ∴ false)
+    check_8(option_8_1)
+    console.out ⇇ "§\n"("f32 find-present-zero")
+    let f32 ∪ none option_8_2 ← values_8.find(fn (f32 x) ∴ true)
+    check_8(option_8_2)
+    console.out ⇇ "§\n"("f32 first-present-zero")
+    let f32 ∪ none option_8_3 ← values_8.first()
+    check_8(option_8_3)
+    console.out ⇇ "§\n"("f32 literal-zero")
+    let f32 ∪ none option_8_4 ← 0.0 ↦ f32
+    check_8(option_8_4)
+    console.out ⇇ "§\n"("f32 literal-null")
+    let f32 ∪ none option_8_5 ← null
+    check_8(option_8_5)
+    let list<f64> values_9 ← [0.0]
+    let list<f64> empty_9 ← empty
+    console.out ⇇ "§\n"("f64 first-empty")
+    let f64 ∪ none option_9_0 ← empty_9.first()
+    check_9(option_9_0)
+    console.out ⇇ "§\n"("f64 find-missing")
+    let f64 ∪ none option_9_1 ← values_9.find(fn (f64 x) ∴ false)
+    check_9(option_9_1)
+    console.out ⇇ "§\n"("f64 find-present-zero")
+    let f64 ∪ none option_9_2 ← values_9.find(fn (f64 x) ∴ true)
+    check_9(option_9_2)
+    console.out ⇇ "§\n"("f64 first-present-zero")
+    let f64 ∪ none option_9_3 ← values_9.first()
+    check_9(option_9_3)
+    console.out ⇇ "§\n"("f64 literal-zero")
+    let f64 ∪ none option_9_4 ← 0.0
+    check_9(option_9_4)
+    console.out ⇇ "§\n"("f64 literal-null")
+    let f64 ∪ none option_9_5 ← null
+    check_9(option_9_5)
+    let list<bool> values_10 ← [false]
+    let list<bool> empty_10 ← empty
+    console.out ⇇ "§\n"("bool first-empty")
+    let bool ∪ none option_10_0 ← empty_10.first()
+    check_10(option_10_0)
+    console.out ⇇ "§\n"("bool find-missing")
+    let bool ∪ none option_10_1 ← values_10.find(fn (bool x) ∴ false)
+    check_10(option_10_1)
+    console.out ⇇ "§\n"("bool find-present-zero")
+    let bool ∪ none option_10_2 ← values_10.find(fn (bool x) ∴ true)
+    check_10(option_10_2)
+    console.out ⇇ "§\n"("bool first-present-zero")
+    let bool ∪ none option_10_3 ← values_10.first()
+    check_10(option_10_3)
+    console.out ⇇ "§\n"("bool literal-zero")
+    let bool ∪ none option_10_4 ← false
+    check_10(option_10_4)
+    console.out ⇇ "§\n"("bool literal-null")
+    let bool ∪ none option_10_5 ← null
+    check_10(option_10_5)
+    let list<b8> values_11 ← [0]
+    let list<b8> empty_11 ← empty
+    console.out ⇇ "§\n"("b8 first-empty")
+    let b8 ∪ none option_11_0 ← empty_11.first()
+    check_11(option_11_0)
+    console.out ⇇ "§\n"("b8 find-missing")
+    let b8 ∪ none option_11_1 ← values_11.find(fn (b8 x) ∴ false)
+    check_11(option_11_1)
+    console.out ⇇ "§\n"("b8 find-present-zero")
+    let b8 ∪ none option_11_2 ← values_11.find(fn (b8 x) ∴ true)
+    check_11(option_11_2)
+    console.out ⇇ "§\n"("b8 first-present-zero")
+    let b8 ∪ none option_11_3 ← values_11.first()
+    check_11(option_11_3)
+    console.out ⇇ "§\n"("b8 literal-null")
+    let b8 ∪ none option_11_4 ← null
+    check_11(option_11_4)
+    let list<b16> values_12 ← [0]
+    let list<b16> empty_12 ← empty
+    console.out ⇇ "§\n"("b16 first-empty")
+    let b16 ∪ none option_12_0 ← empty_12.first()
+    check_12(option_12_0)
+    console.out ⇇ "§\n"("b16 find-missing")
+    let b16 ∪ none option_12_1 ← values_12.find(fn (b16 x) ∴ false)
+    check_12(option_12_1)
+    console.out ⇇ "§\n"("b16 find-present-zero")
+    let b16 ∪ none option_12_2 ← values_12.find(fn (b16 x) ∴ true)
+    check_12(option_12_2)
+    console.out ⇇ "§\n"("b16 first-present-zero")
+    let b16 ∪ none option_12_3 ← values_12.first()
+    check_12(option_12_3)
+    console.out ⇇ "§\n"("b16 literal-null")
+    let b16 ∪ none option_12_4 ← null
+    check_12(option_12_4)
+    let list<b32> values_13 ← [0]
+    let list<b32> empty_13 ← empty
+    console.out ⇇ "§\n"("b32 first-empty")
+    let b32 ∪ none option_13_0 ← empty_13.first()
+    check_13(option_13_0)
+    console.out ⇇ "§\n"("b32 find-missing")
+    let b32 ∪ none option_13_1 ← values_13.find(fn (b32 x) ∴ false)
+    check_13(option_13_1)
+    console.out ⇇ "§\n"("b32 find-present-zero")
+    let b32 ∪ none option_13_2 ← values_13.find(fn (b32 x) ∴ true)
+    check_13(option_13_2)
+    console.out ⇇ "§\n"("b32 first-present-zero")
+    let b32 ∪ none option_13_3 ← values_13.first()
+    check_13(option_13_3)
+    console.out ⇇ "§\n"("b32 literal-null")
+    let b32 ∪ none option_13_4 ← null
+    check_13(option_13_4)
+    let list<b64> values_14 ← [0]
+    let list<b64> empty_14 ← empty
+    console.out ⇇ "§\n"("b64 first-empty")
+    let b64 ∪ none option_14_0 ← empty_14.first()
+    check_14(option_14_0)
+    console.out ⇇ "§\n"("b64 find-missing")
+    let b64 ∪ none option_14_1 ← values_14.find(fn (b64 x) ∴ false)
+    check_14(option_14_1)
+    console.out ⇇ "§\n"("b64 find-present-zero")
+    let b64 ∪ none option_14_2 ← values_14.find(fn (b64 x) ∴ true)
+    check_14(option_14_2)
+    console.out ⇇ "§\n"("b64 first-present-zero")
+    let b64 ∪ none option_14_3 ← values_14.first()
+    check_14(option_14_3)
+    console.out ⇇ "§\n"("b64 literal-null")
+    let b64 ∪ none option_14_4 ← null
+    check_14(option_14_4)
+}
+
++++ text stdout
+int first-empty
+true
+true
+false
+false
+int find-missing
+true
+true
+false
+false
+int find-present-zero
+false
+false
+true
+true
+int first-present-zero
+false
+false
+true
+true
+int literal-zero
+false
+false
+true
+true
+int literal-null
+true
+true
+false
+false
+i8 first-empty
+true
+true
+false
+false
+i8 find-missing
+true
+true
+false
+false
+i8 find-present-zero
+false
+false
+true
+true
+i8 first-present-zero
+false
+false
+true
+true
+i8 literal-zero
+false
+false
+true
+true
+i8 literal-null
+true
+true
+false
+false
+i16 first-empty
+true
+true
+false
+false
+i16 find-missing
+true
+true
+false
+false
+i16 find-present-zero
+false
+false
+true
+true
+i16 first-present-zero
+false
+false
+true
+true
+i16 literal-zero
+false
+false
+true
+true
+i16 literal-null
+true
+true
+false
+false
+i32 first-empty
+true
+true
+false
+false
+i32 find-missing
+true
+true
+false
+false
+i32 find-present-zero
+false
+false
+true
+true
+i32 first-present-zero
+false
+false
+true
+true
+i32 literal-zero
+false
+false
+true
+true
+i32 literal-null
+true
+true
+false
+false
+u8 first-empty
+true
+true
+false
+false
+u8 find-missing
+true
+true
+false
+false
+u8 find-present-zero
+false
+false
+true
+true
+u8 first-present-zero
+false
+false
+true
+true
+u8 literal-zero
+false
+false
+true
+true
+u8 literal-null
+true
+true
+false
+false
+u16 first-empty
+true
+true
+false
+false
+u16 find-missing
+true
+true
+false
+false
+u16 find-present-zero
+false
+false
+true
+true
+u16 first-present-zero
+false
+false
+true
+true
+u16 literal-zero
+false
+false
+true
+true
+u16 literal-null
+true
+true
+false
+false
+u32 first-empty
+true
+true
+false
+false
+u32 find-missing
+true
+true
+false
+false
+u32 find-present-zero
+false
+false
+true
+true
+u32 first-present-zero
+false
+false
+true
+true
+u32 literal-zero
+false
+false
+true
+true
+u32 literal-null
+true
+true
+false
+false
+u64 first-empty
+true
+true
+false
+false
+u64 find-missing
+true
+true
+false
+false
+u64 find-present-zero
+false
+false
+true
+true
+u64 first-present-zero
+false
+false
+true
+true
+u64 literal-zero
+false
+false
+true
+true
+u64 literal-null
+true
+true
+false
+false
+f32 first-empty
+true
+true
+false
+false
+f32 find-missing
+true
+true
+false
+false
+f32 find-present-zero
+false
+false
+true
+true
+f32 first-present-zero
+false
+false
+true
+true
+f32 literal-zero
+false
+false
+true
+true
+f32 literal-null
+true
+true
+false
+false
+f64 first-empty
+true
+true
+false
+false
+f64 find-missing
+true
+true
+false
+false
+f64 find-present-zero
+false
+false
+true
+true
+f64 first-present-zero
+false
+false
+true
+true
+f64 literal-zero
+false
+false
+true
+true
+f64 literal-null
+true
+true
+false
+false
+bool first-empty
+true
+true
+false
+false
+bool find-missing
+true
+true
+false
+false
+bool find-present-zero
+false
+false
+true
+true
+bool first-present-zero
+false
+false
+true
+true
+bool literal-zero
+false
+false
+true
+true
+bool literal-null
+true
+true
+false
+false
+b8 first-empty
+true
+true
+false
+false
+b8 find-missing
+true
+true
+false
+false
+b8 find-present-zero
+false
+false
+true
+true
+b8 first-present-zero
+false
+false
+true
+true
+b8 literal-null
+true
+true
+false
+false
+b16 first-empty
+true
+true
+false
+false
+b16 find-missing
+true
+true
+false
+false
+b16 find-present-zero
+false
+false
+true
+true
+b16 first-present-zero
+false
+false
+true
+true
+b16 literal-null
+true
+true
+false
+false
+b32 first-empty
+true
+true
+false
+false
+b32 find-missing
+true
+true
+false
+false
+b32 find-present-zero
+false
+false
+true
+true
+b32 first-present-zero
+false
+false
+true
+true
+b32 literal-null
+true
+true
+false
+false
+b64 first-empty
+true
+true
+false
+false
+b64 find-missing
+true
+true
+false
+false
+b64 find-present-zero
+false
+false
+true
+true
+b64 first-present-zero
+false
+false
+true
+true
+b64 literal-null
+true
+true
+false
+false

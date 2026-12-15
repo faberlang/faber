@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::class_fields_and_functions_carry_inf"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Class fields, calls and returns carry `inf`; the composite displays with
+# the full digits.
+genus Capsa {
+    sit inf a
+    sit inf b
+}
+
+functio duplica(inf x) → inf {
+    redde x + x
+}
+
+incipit {
+    sit inf big ← 18446744073709551616
+    sit Capsa c ← Capsa { a = big, b = duplica(big) }
+    console.out ⇇ "§\n"(c)
+    console.out ⇇ "§\n"(c.b - c.a)
+}
+
++++ text stdout
+Capsa { a = 18446744073709551616, b = 36893488147419103232 }
+18446744073709551616

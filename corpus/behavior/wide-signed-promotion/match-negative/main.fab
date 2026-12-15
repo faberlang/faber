@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+diagnostics = ["E0869"]
+
++++ faber
+import from "norma:console"
+
+fn check(u128 value) {
+    match value {
+        case -1 { console.out ⇇ "§\n"( 1) }
+        default { console.out ⇇ "§\n"( 2) }
+    }
+}
+
+main {
+    check(340282366920938463463374607431768211455)
+}

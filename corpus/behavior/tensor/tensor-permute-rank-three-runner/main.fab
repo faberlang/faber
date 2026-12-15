@@ -1,0 +1,24 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia tf32[2, 3, 4] input ← tf32[2, 3, 4] {}
+    input[[1, 2, 3]] ← 9.0
+    sit tf32[4, 2, 3] permutatum ← input.permuta<tf32[4, 2, 3]>()
+    sit tf32[2, 3, 4] restitutum ← permutatum.permuta<tf32[2, 3, 4]>()
+    sit tf32[4, 2, 3] solida ← permutatum.materialize()
+    console.out ⇇ "§\n"(permutatum[[3, 1, 2]])
+    console.out ⇇ "§\n"(restitutum[[1, 2, 3]])
+    console.out ⇇ "§\n"(solida[[3, 1, 2]])
+}
+
++++ text stdout
+9.0
+9.0
+9.0

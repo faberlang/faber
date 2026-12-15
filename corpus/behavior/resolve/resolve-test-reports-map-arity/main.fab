@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::resolve_test_reports_map_arity"
+locale = "la"
+diagnostics = ["E0754"]
+
++++ faber
+typus Bad = tabula

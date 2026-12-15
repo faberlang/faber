@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/itera_binder_test.rs::multiple_range_clauses_are_named_until_nested_lowering_is_added"
+locale = "la"
+diagnostics = ["E0930"]
+
++++ faber
+importa ex "norma:console"
+
+functio shadow(numerus m, numerus k) → vacuum {
+    itera ante m, ante k sit i, k {
+        console.out ⇇ "§\n"(i)
+    }
+}

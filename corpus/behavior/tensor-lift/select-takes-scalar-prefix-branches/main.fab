@@ -1,0 +1,22 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# The prefix conditional takes scalar branches beside tensor branches.
+incipit {
+    sit tensor<f32, [2, 2]> a ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>
+    sit tensor<f32, [2, 2]> b ← [[4.0, 3.0], [2.0, 1.0]] ↦ tensor<f32, [2, 2]>
+    sit tensor<f32, [2, 2]> r1 ← ubi a ≻ 2.5 ergo 1.0 secus 0.0
+    console.out ⇇ "§\n"(r1.flatten())
+    sit tensor<f32, [2, 2]> r2 ← ubi a ≻ b ergo a secus 0.0
+    console.out ⇇ "§\n"(r2.flatten())
+}
+
++++ text stdout
+[0.0, 0.0, 1.0, 1.0]
+[0.0, 0.0, 3.0, 4.0]

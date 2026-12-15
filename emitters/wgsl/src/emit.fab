@@ -1,0 +1,1066 @@
++++ toml
+locale = "en"
+
++++ faber
+# WebGPU Shading Language (.wgsl) source emitter over canonical `+++ sexp hir`.
+
+import from "norma:sexp"
+
+import from "./hir"
+import from "./protocol"
+
+const int BUILTIN_DEF_LIMIT = 4096
+
+@ public
+class EmitOutput {
+    let bool ok
+    let string code
+    let string err_issue
+    let string err_shape
+    let string err_msg
+}
+
+class FnInfo {
+    let int def_id
+    let string name
+    let int ret_ty
+    let bool is_void
+}
+
+class StructInfo {
+    let int def_id
+    let string name
+    let list<string> field_names
+    let list<int> field_tys
+}
+
+class Emitter {
+    let sexp.Tree tree
+    let list<int> type_nodes
+    mut map<string, string> def_names
+    mut map<string, FnInfo> fns
+    mut map<string, StructInfo> structs
+    mut int tmp_counter
+    mut string err_issue
+    mut string err_shape
+    mut string err_msg
+
+    fn has_err() → bool {
+        return self.err_issue.length() ≻ 0
+    }
+
+    fn fail(string issue, string shape, string msg) → void {
+        if self.err_issue.length() ≡ 0 {
+            self.err_issue ← issue
+            self.err_shape ← shape
+            self.err_msg ← msg
+        }
+    }
+
+    fn bind_name(int did, string name) → void {
+        self.def_names[def_key(did)] ← "§"(name)
+    }
+
+    fn fresh_tmp(string prefix) → string {
+        self.tmp_counter ← self.tmp_counter + 1
+        return "fab_§_§"(prefix, self.tmp_counter)
+    }
+}
+
+fn emit_err(string issue, string shape, string msg) → EmitOutput {
+    return EmitOutput { ok ← false, code ← "", err_issue ← issue, err_shape ← shape, err_msg ← msg }
+}
+
+fn def_key(int def_id) → string {
+    return "§"(def_id)
+}
+
+fn sanitize_ident(string raw) → string {
+    let string s ← raw.replace("-", "_").replace(".", "_").replace(":", "_")
+
+    if s.length() ≡ 0 then return "fab_id"
+
+    switch s {
+        case "fn", "let", "var", "const", "struct", "if", "else", "for", "while", "loop",
+             "break", "continue", "return", "switch", "case", "default", "true", "false",
+             "i32", "u32", "f32", "f16", "bool", "vec2", "vec3", "vec4", "mat2x2", "mat3x3",
+             "mat4x4", "array", "ptr", "override", "alias", "discard", "select", "workgroup" {
+            return "fab_§"(s)
+        }
+        default { return s }
+    }
+}
+
+fn wgsl_primitive_type(mut Emitter em, string p) → string {
+    switch p {
+        case "bool" { return "bool" }
+        case "void", "unit", "never" { return "void" }
+        case "int" {
+            em.fail(protocol.ISSUE_UNSUPPORTED, "64-bit integer", "unsupported on target wgsl: 64-bit integer type `int` is not supported in WGSL; use `i32` or `u32`")
+            return ""
+        }
+        case "float" {
+            em.fail(protocol.ISSUE_UNSUPPORTED, "64-bit float", "unsupported on target wgsl: 64-bit float type `float` is not supported in WGSL; use `f32`")
+            return ""
+        }
+        default {
+            em.fail(protocol.ISSUE_UNSUPPORTED, "primitive type §"(p), "unsupported on target wgsl: primitive type `§`"(p))
+            return ""
+        }
+    }
+}
+
+fn wgsl_sized_numeric(mut Emitter em, string fam, string wtxt) → string {
+    if fam ≡ "int" {
+        switch wtxt {
+            case "i32" { return "i32" }
+            case "u32" { return "u32" }
+            case "i64", "u64" {
+                em.fail(protocol.ISSUE_UNSUPPORTED, "64-bit integer", "unsupported on target wgsl: 64-bit integer `§` is not supported in WGSL"(wtxt))
+                return ""
+            }
+            default {
+                em.fail(protocol.ISSUE_WIDE_INT, "integer width §"(wtxt), "unsupported on target wgsl: integer width `§` has no native WGSL scalar"(wtxt))
+                return ""
+            }
+        }
+    }
+
+    if fam ≡ "float" {
+        switch wtxt {
+            case "f32" { return "f32" }
+            case "f64" {
+                em.fail(protocol.ISSUE_UNSUPPORTED, "64-bit float", "unsupported on target wgsl: 64-bit float `f64` is not supported in WGSL")
+                return ""
+            }
+            default {
+                em.fail(protocol.ISSUE_NOT_YET, "float width §"(wtxt), "unsupported on target wgsl: float width `§`"(wtxt))
+                return ""
+            }
+        }
+    }
+
+    em.fail(protocol.ISSUE_NOT_YET, "sized numeric §"(fam), "unsupported on target wgsl: sized numeric family `§`"(fam))
+    return ""
+}
+
+fn wgsl_type(mut Emitter em, int ty_id) → string {
+    let int nid ← hir.resolve_alias_node(em.tree, em.type_nodes, ty_id)
+
+    if nid ≺ 0 {
+        em.fail(protocol.ISSUE_UNSUPPORTED, "unknown type", "unsupported on target wgsl: unknown type")
+        return ""
+    }
+
+    let list<int> ks ← hir.kids_or_empty(em.tree, nid)
+    let string tag ← hir.head_sym(em.tree, nid)
+
+    if tag ≡ "primitive" and ks.length() ≽ 2 {
+        let string p ← hir.atom_text(em.tree, ks[1])
+        return wgsl_primitive_type(mut em, p)
+    }
+
+    if tag ≡ "sized-numeric" and ks.length() ≽ 3 {
+        let string fam ← hir.atom_text(em.tree, ks[1])
+        let string wtxt ← hir.atom_text(em.tree, ks[2])
+        return wgsl_sized_numeric(mut em, fam, wtxt)
+    }
+
+    if (tag ≡ "struct" or tag ≡ "record" or tag ≡ "nominal") and ks.length() ≽ 2 {
+        let int did ← hir.decode_def_id(em.tree, ks[1])
+        let string dk ← def_key(did)
+
+        if dk ∈ em.structs {
+            let StructInfo si ↤ em.structs[dk]
+            return si.name
+        }
+    }
+
+    em.fail(protocol.ISSUE_UNSUPPORTED, "type §"(tag), "unsupported on target wgsl: type kind `§`"(tag))
+    return ""
+}
+
+fn is_void_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
+    let int nid ← hir.resolve_alias_node(tree, type_nodes, ty_id)
+
+    if nid ≺ 0 then return true
+
+    let list<int> ks ← hir.kids_or_empty(tree, nid)
+
+    if hir.head_sym(tree, nid) ≡ "primitive" and ks.length() ≽ 2 {
+        let string p ← hir.atom_text(tree, ks[1])
+        return p ≡ "void" or p ≡ "unit" or p ≡ "never"
+    }
+
+    return false
+}
+
+fn struct_def_from_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
+    let int nid ← hir.resolve_alias_node(tree, type_nodes, ty_id)
+
+    if nid ≺ 0 then return -1
+
+    let list<int> ks ← hir.kids_or_empty(tree, nid)
+    let string tag ← hir.head_sym(tree, nid)
+
+    if (tag ≡ "struct" or tag ≡ "record" or tag ≡ "nominal") and ks.length() ≽ 2 {
+        return hir.decode_def_id(tree, ks[1])
+    }
+
+    return -1
+}
+
+fn emit_int_literal(sexp.Tree tree, list<int> type_nodes, string raw, int ty_id) → string {
+    let int nid ← hir.resolve_alias_node(tree, type_nodes, ty_id)
+
+    if nid ≺ 0 or hir.head_sym(tree, nid) ≢ "sized-numeric" then return raw
+
+    let list<int> tks ← hir.kids_or_empty(tree, nid)
+
+    if tks.length() ≺ 3 then return raw
+
+    let string w ← hir.atom_text(tree, tks[2])
+
+    if w ≡ "u32" then return "§u"(raw)
+
+    if w ≡ "i32" then return "§i"(raw)
+
+    return raw
+}
+
+fn emit_literal_expr(mut Emitter em, int lit, int ty_id) → string {
+    let string ltag ← hir.head_sym(em.tree, lit)
+    let list<int> lks ← hir.kids_or_empty(em.tree, lit)
+
+    if ltag ≡ "int" and lks.length() ≽ 2 {
+        return emit_int_literal(em.tree, em.type_nodes, hir.atom_text(em.tree, lks[1]), ty_id)
+    }
+
+    if ltag ≡ "float-text" and lks.length() ≽ 3 then return hir.atom_text(em.tree, lks[2])
+
+    if ltag ≡ "float" and lks.length() ≽ 2 then return hir.atom_text(em.tree, lks[1])
+
+    if ltag ≡ "bool" and lks.length() ≽ 2 {
+        return when hir.parse_bool_atom(em.tree, lks[1]) then "true" else "false"
+    }
+
+    em.fail(protocol.ISSUE_UNSUPPORTED, "literal §"(ltag), "unsupported on target wgsl: literal `§`"(ltag))
+    return ""
+}
+
+fn emit_path_expr(mut Emitter em, list<int> kks) → string {
+    let string dk ← def_key(hir.decode_def_id(em.tree, kks[1]))
+
+    if dk ∈ em.def_names {
+        let string nm ↤ em.def_names[dk]
+        return nm
+    }
+
+    em.fail(protocol.ISSUE_UNSUPPORTED, "unresolved def", "unresolved definition id in WGSL emitter")
+    return ""
+}
+
+fn emit_unary_expr(mut Emitter em, list<int> kks) → string {
+    let string op ← hir.atom_text(em.tree, kks[1])
+    let string inner ← emit_expr(mut em, kks[2])
+
+    if em.has_err() then return ""
+
+    switch op {
+        case "neg" { return "(-§)"(inner) }
+        case "not" { return "(!§)"(inner) }
+        case "bit-not", "bitnot" { return "(~§)"(inner) }
+        default {
+            em.fail(protocol.ISSUE_NOT_YET, "unary op §"(op), "unsupported on target wgsl: unary op `§`"(op))
+            return ""
+        }
+    }
+}
+
+fn expr_ty_id(sexp.Tree tree, int expr_node) → int {
+    let list<int> eks ← hir.kids_or_empty(tree, expr_node)
+
+    if eks.length() ≽ 4 then return hir.parse_int_atom(tree, eks[3])
+
+    return -1
+}
+
+fn emit_div_mod_expr(mut Emitter em, string op, string lhs, string rhs, int lhs_node) → string {
+    let int lhs_ty ← expr_ty_id(em.tree, lhs_node)
+    let string wty ← wgsl_type(mut em, lhs_ty)
+
+    if em.has_err() then return ""
+
+    if wty ≡ "i32" {
+        if op ≡ "div" or op ≡ "floor-div" then return "faber_floor_div_i32(§, §)"(lhs, rhs)
+
+        return "faber_floor_mod_i32(§, §)"(lhs, rhs)
+    }
+
+    if op ≡ "div" or op ≡ "floor-div" then return "(§ / §)"(lhs, rhs)
+
+    return "(§ % §)"(lhs, rhs)
+}
+
+fn emit_binary_expr(mut Emitter em, list<int> kks) → string {
+    let string op ← hir.atom_text(em.tree, kks[1])
+    let string lhs ← emit_expr(mut em, kks[2])
+    let string rhs ← emit_expr(mut em, kks[3])
+
+    if em.has_err() then return ""
+
+    switch op {
+        case "add" { return "(§ + §)"(lhs, rhs) }
+        case "sub" { return "(§ - §)"(lhs, rhs) }
+        case "mul" { return "(§ * §)"(lhs, rhs) }
+        case "div", "floor-div", "rem", "mod" { return emit_div_mod_expr(mut em, op, lhs, rhs, kks[2]) }
+        case "eq" { return "(§ == §)"(lhs, rhs) }
+        case "ne", "neq", "not-eq" { return "(§ != §)"(lhs, rhs) }
+        case "lt" { return "(§ < §)"(lhs, rhs) }
+        case "le", "lte", "lt-eq" { return "(§ <= §)"(lhs, rhs) }
+        case "gt" { return "(§ > §)"(lhs, rhs) }
+        case "ge", "gte", "gt-eq" { return "(§ >= §)"(lhs, rhs) }
+        case "and" { return "(§ && §)"(lhs, rhs) }
+        case "or" { return "(§ || §)"(lhs, rhs) }
+        case "bit-and", "bitand" { return "(§ & §)"(lhs, rhs) }
+        case "bit-or", "bitor" { return "(§ | §)"(lhs, rhs) }
+        case "bit-xor", "bitxor" { return "(§ ^ §)"(lhs, rhs) }
+        case "shl" { return "(§ << u32(§))"(lhs, rhs) }
+        case "shr" { return "(§ >> u32(§))"(lhs, rhs) }
+        default {
+            em.fail(protocol.ISSUE_NOT_YET, "binary op §"(op), "unsupported on target wgsl: binary op `§`"(op))
+            return ""
+        }
+    }
+}
+
+fn emit_conversion_expr(mut Emitter em, list<int> kks) → string {
+    let string inner ← emit_expr(mut em, kks[1])
+
+    if em.has_err() then return ""
+
+    let int target_ty ← hir.parse_int_atom(em.tree, kks[2])
+    let string wty ← wgsl_type(mut em, target_ty)
+
+    if em.has_err() then return ""
+
+    if wty ≡ "i32" or wty ≡ "u32" or wty ≡ "f32" or wty ≡ "bool" {
+        return "§(§)"(wty, inner)
+    }
+
+    return inner
+}
+
+fn emit_call_expr(mut Emitter em, list<int> kks) → string {
+    let string callee ← emit_expr(mut em, kks[1])
+
+    if em.has_err() then return ""
+
+    let list<int> arg_nodes ← hir.kids_or_empty(em.tree, kks[3])
+    mut list<string> args ← []
+
+    for range 1 ‥ arg_nodes.length() let idx {
+        let list<int> aks ← hir.kids_or_empty(em.tree, arg_nodes[idx])
+
+        if aks.length() ≽ 5 {
+            let string av ← emit_expr(mut em, aks[4])
+
+            if em.has_err() then return ""
+
+            args.append(av)
+        }
+    }
+
+    return "§(§)"(callee, args.join(", "))
+}
+
+fn emit_ascribe_expr(mut Emitter em, list<int> kks) → string {
+    if kks.length() ≺ 4 {
+        em.fail(protocol.ISSUE_NOT_YET, "ascribe", "unsupported on target wgsl: ascribe expression")
+        return ""
+    }
+
+    let int ty_id ← hir.parse_int_atom(em.tree, kks[2])
+    let int did ← struct_def_from_type(em.tree, em.type_nodes, ty_id)
+    let string dk ← def_key(did)
+
+    if ¬(dk ∈ em.structs) then return emit_expr(mut em, kks[1])
+
+    let StructInfo si ↤ em.structs[dk]
+    let list<int> eks ← hir.kids_or_empty(em.tree, kks[3])
+    mut map<string, string> by_name ← {}
+
+    for range 1 ‥ eks.length() let idx {
+        let list<int> entry ← hir.kids_or_empty(em.tree, eks[idx])
+
+        if entry.length() ≽ 3 {
+            let list<int> key_ks ← hir.kids_or_empty(em.tree, entry[1])
+            let string raw_fnm ← when key_ks.length() ≽ 2 then hir.atom_text(em.tree, key_ks[1]) else hir.atom_text(em.tree, entry[1])
+            let string fnm ← sanitize_ident(raw_fnm)
+            let string fv ← emit_expr(mut em, entry[2])
+
+            if em.has_err() then return ""
+
+            by_name[fnm] ← fv
+        }
+    }
+
+    mut list<string> ordered ← []
+
+    for from si.field_names let fnm {
+        if fnm ∈ by_name {
+            let string fv ↤ by_name[fnm]
+            ordered.append(fv)
+        }
+        else {
+            em.fail(protocol.ISSUE_UNSUPPORTED, "missing struct field", "missing field `§` in struct literal"(fnm))
+            return ""
+        }
+    }
+
+    return "§(§)"(si.name, ordered.join(", "))
+}
+
+fn emit_expr_kind(mut Emitter em, string ktag, list<int> kks, int ty_id) → string {
+    switch ktag {
+        case "literal" { return emit_literal_expr(mut em, kks[1], ty_id) }
+        case "path" { return emit_path_expr(mut em, kks) }
+        case "unary" { return emit_unary_expr(mut em, kks) }
+        case "binary" { return emit_binary_expr(mut em, kks) }
+        case "conversion" { return emit_conversion_expr(mut em, kks) }
+        case "call" { return emit_call_expr(mut em, kks) }
+        case "field" {
+            let string base ← emit_expr(mut em, kks[1])
+
+            if em.has_err() then return ""
+
+            return "§.§"(base, sanitize_ident(hir.atom_text(em.tree, kks[2])))
+        }
+        case "ascribe" { return emit_ascribe_expr(mut em, kks) }
+        case "conditional" {
+            let string c ← emit_expr(mut em, kks[1])
+            let string t ← emit_expr(mut em, kks[2])
+            let string e ← emit_expr(mut em, kks[3])
+
+            if em.has_err() then return ""
+
+            return "select(§, §, §)"(e, t, c)
+        }
+        default {
+            em.fail(protocol.ISSUE_UNSUPPORTED, "expression §"(ktag), "unsupported on target wgsl: expression `§`"(ktag))
+            return ""
+        }
+    }
+}
+
+fn emit_expr(mut Emitter em, int expr_node) → string {
+    if em.has_err() then return ""
+
+    let list<int> ks ← hir.kids_or_empty(em.tree, expr_node)
+
+    if ks.length() ≺ 5 or hir.head_sym(em.tree, expr_node) ≢ "expression" {
+        em.fail(protocol.ISSUE_UNSUPPORTED, "malformed expression", "malformed expression node in HIR")
+        return ""
+    }
+
+    let int ty_id ← hir.parse_int_atom(em.tree, ks[3])
+    let int kind_node ← ks[4]
+    let string ktag ← hir.head_sym(em.tree, kind_node)
+    let list<int> kks ← hir.kids_or_empty(em.tree, kind_node)
+    return emit_expr_kind(mut em, ktag, kks, ty_id)
+}
+
+fn emit_block_stmts(mut Emitter em, int block_node, string indent) → list<string> {
+    mut list<string> lines ← []
+    let list<int> bks ← hir.kids_or_empty(em.tree, block_node)
+
+    if bks.length() ≺ 2 then return lines
+
+    let list<int> sks ← hir.kids_or_empty(em.tree, bks[1])
+
+    for range 1 ‥ sks.length() let idx {
+        let list<string> sub ← emit_stmt(mut em, sks[idx], indent)
+
+        if em.has_err() then return lines
+
+        for from sub let ln {
+            lines.append(ln)
+        }
+    }
+
+    return lines
+}
+
+fn emit_if_stmt(mut Emitter em, list<int> ekks, string indent) → list<string> {
+    mut list<string> lines ← []
+    let string cond ← emit_expr(mut em, ekks[1])
+
+    if em.has_err() then return lines
+
+    lines.append("§if (§) {"(indent, cond))
+    let list<string> then_l ← emit_block_stmts(mut em, ekks[2], indent + "    ")
+
+    if em.has_err() then return lines
+
+    for from then_l let ln {
+        lines.append(ln)
+    }
+
+    if ¬hir.is_nil(em.tree, ekks[3]) {
+        lines.append("§} else {"(indent))
+        let list<string> else_l ← emit_block_stmts(mut em, ekks[3], indent + "    ")
+
+        if em.has_err() then return lines
+
+        for from else_l let ln {
+            lines.append(ln)
+        }
+    }
+
+    lines.append("§}"(indent))
+    return lines
+}
+
+fn emit_wgsl_range_step(mut Emitter em, list<int> rks, string wty) → string {
+    if ¬hir.is_nil(em.tree, rks[3]) then return emit_expr(mut em, rks[3])
+
+    return when wty ≡ "u32" then "1u" else "1i"
+}
+
+fn emit_for_stmt(mut Emitter em, list<int> ekks, string indent) → list<string> {
+    let list<string> empty_lines ← []
+
+    if ekks.length() ≺ 12 or hir.atom_text(em.tree, ekks[1]) ≢ "range" {
+        em.fail(protocol.ISSUE_NOT_YET, "for loop", "unsupported on target wgsl: non-range for loop")
+        return empty_lines
+    }
+
+    let int did ← hir.decode_def_id(em.tree, ekks[4])
+    let string bname ← sanitize_ident(hir.atom_text(em.tree, ekks[5]))
+    let int bty ← hir.parse_int_atom(em.tree, ekks[6])
+    let string wty ← wgsl_type(mut em, bty)
+
+    if em.has_err() then return empty_lines
+
+    em.bind_name(did, bname)
+    let list<int> r_expr ← hir.kids_or_empty(em.tree, ekks[7])
+
+    if r_expr.length() ≺ 5 or hir.head_sym(em.tree, r_expr[4]) ≢ "range" {
+        em.fail(protocol.ISSUE_NOT_YET, "for range", "unsupported on target wgsl: non-literal range expression")
+        return empty_lines
+    }
+
+    let list<int> rks ← hir.kids_or_empty(em.tree, r_expr[4])
+
+    if rks.length() ≺ 8 {
+        em.fail(protocol.ISSUE_NOT_YET, "for range", "unsupported on target wgsl: malformed range expression")
+        return empty_lines
+    }
+
+    let string sv ← emit_expr(mut em, rks[1])
+    let string ev ← emit_expr(mut em, rks[2])
+    let string step_v ← emit_wgsl_range_step(mut em, rks, wty)
+    let bool descending ← hir.parse_bool_atom(em.tree, rks[5])
+    let bool inclusive ← hir.atom_text(em.tree, rks[6]) ≡ "inclusive"
+    let string step_fact ← hir.atom_text(em.tree, rks[7])
+
+    if ¬hir.is_nil(em.tree, rks[3]) and step_fact ≢ "known-positive" {
+        em.fail(protocol.ISSUE_NOT_YET, "range step", "unsupported on target wgsl: dynamic or unproven range steps are not supported")
+        return empty_lines
+    }
+
+    if em.has_err() then return empty_lines
+
+    let list<string> body_l ← emit_block_stmts(mut em, ekks[11], indent + "    ")
+
+    if em.has_err() then return empty_lines
+
+    let string tag ← em.fresh_tmp("r")
+    return emit_wgsl_range_loop(tag, bname, wty, sv, ev, step_v, descending, inclusive, body_l, indent)
+}
+
+fn emit_wgsl_range_loop(string tag, string bname, string wty, string sv, string ev, string step_v, bool descending, bool inclusive, list<string> body_l, string indent) → list<string> {
+    mut list<string> lines ← []
+    let string s_tmp ← "§_start"(tag)
+    let string e_tmp ← "§_end"(tag)
+    let string st_tmp ← "§_step"(tag)
+    lines.append("§let §: § = §;"(indent, s_tmp, wty, sv))
+    lines.append("§let §: § = §;"(indent, e_tmp, wty, ev))
+    lines.append("§let §: § = §;"(indent, st_tmp, wty, step_v))
+
+    let string cmp ← when inclusive then "<=" else "<"
+    let string dcmp ← ">="
+
+    if ¬descending {
+        let string done_tmp ← "§_done"(tag)
+        lines.append("§var §: § = §;"(indent, bname, wty, s_tmp))
+        lines.append("§var §: bool = false;"(indent, done_tmp))
+        lines.append("§loop {"(indent))
+        lines.append("§    if (§ || !(§ § §)) { break; }"(indent, done_tmp, bname, cmp, e_tmp))
+
+        for from body_l let ln {
+            lines.append(ln)
+        }
+
+        lines.append("§    continuing {"(indent))
+        lines.append("§        if (§ - § < §) { § = true; } else { § = § + §; }"(indent, e_tmp, bname, st_tmp, done_tmp, bname, bname, st_tmp))
+        lines.append("§    }"(indent))
+        lines.append("§}"(indent))
+        return lines
+    }
+
+    let string valid_tmp ← "§_valid"(tag)
+    let string done_tmp ← "§_done"(tag)
+    lines.append("§var §: bool = true;"(indent, valid_tmp))
+    lines.append("§var §: bool = false;"(indent, done_tmp))
+    lines.append("§var §: § = §;"(indent, bname, wty, e_tmp))
+
+    if inclusive {
+        lines.append("§if (§ < §) { § = false; }"(indent, e_tmp, s_tmp, valid_tmp))
+    }
+    else {
+        lines.append("§if (§ <= §) { § = false; } else { § = § - 1§; }"(indent, e_tmp, s_tmp, valid_tmp, bname, e_tmp, when wty ≡ "u32" then "u" else "i"))
+    }
+
+    lines.append("§loop {"(indent))
+    lines.append("§    if (!§ || § || !(§ § §)) { break; }"(indent, valid_tmp, done_tmp, bname, dcmp, s_tmp))
+
+    for from body_l let ln {
+        lines.append(ln)
+    }
+
+    lines.append("§    continuing {"(indent))
+    lines.append("§        if (§ - § < §) { § = true; } else { § = § - §; }"(indent, bname, s_tmp, st_tmp, done_tmp, bname, bname, st_tmp))
+    lines.append("§    }"(indent))
+    lines.append("§}"(indent))
+    return lines
+}
+
+fn emit_expr_stmt(mut Emitter em, int inner, string indent) → list<string> {
+    mut list<string> lines ← []
+    let list<int> iks ← hir.kids_or_empty(em.tree, inner)
+
+    if iks.length() ≽ 5 {
+        let int ekind ← iks[4]
+        let string ektag ← hir.head_sym(em.tree, ekind)
+        let list<int> ekks ← hir.kids_or_empty(em.tree, ekind)
+
+        switch ektag {
+            case "assign" {
+                let string dst ← emit_expr(mut em, ekks[1])
+                let string src ← emit_expr(mut em, ekks[2])
+
+                if em.has_err() then return lines
+
+                lines.append("§§ = §;"(indent, dst, src))
+                return lines
+            }
+            case "if" { return emit_if_stmt(mut em, ekks, indent) }
+            case "for" { return emit_for_stmt(mut em, ekks, indent) }
+            case "sink-into" {
+                em.fail(protocol.ISSUE_UNSUPPORTED, "host io", "unsupported on target wgsl: host console I/O is not available in WGSL shaders")
+                return lines
+            }
+            default { }
+        }
+    }
+
+    let string ev ← emit_expr(mut em, inner)
+
+    if em.has_err() then return lines
+
+    lines.append("§§;"(indent, ev))
+    return lines
+}
+
+fn emit_local_stmt(mut Emitter em, list<int> lks, string indent) → list<string> {
+    mut list<string> lines ← []
+    let int did ← hir.decode_def_id(em.tree, lks[1])
+    let string nm ← sanitize_ident(hir.atom_text(em.tree, lks[2]))
+    let int ty_id ← hir.parse_int_atom(em.tree, lks[3])
+    let string wty ← wgsl_type(mut em, ty_id)
+
+    if em.has_err() then return lines
+
+    let bool is_m ← lks.length() ≽ 6 and hir.parse_bool_atom(em.tree, lks[5])
+    let string kw ← when is_m then "var" else "let"
+    em.bind_name(did, nm)
+
+    if ¬hir.is_nil(em.tree, lks[4]) {
+        let string iv ← emit_expr(mut em, lks[4])
+
+        if em.has_err() then return lines
+
+        lines.append("§§ §: § = §;"(indent, kw, nm, wty, iv))
+    }
+    else {
+        lines.append("§var §: §;"(indent, nm, wty))
+    }
+
+    return lines
+}
+
+fn emit_stmt_kind(mut Emitter em, string ktag, list<int> kks, string indent) → list<string> {
+    switch ktag {
+        case "local-statement" {
+            let list<int> lks ← hir.kids_or_empty(em.tree, kks[1])
+            return emit_local_stmt(mut em, lks, indent)
+        }
+        case "return" {
+            if kks.length() ≽ 2 and ¬hir.is_nil(em.tree, kks[1]) {
+                let string rv ← emit_expr(mut em, kks[1])
+
+                if em.has_err() then return []
+
+                return ["§return §;"(indent, rv)]
+            }
+
+            return ["§return;"(indent)]
+        }
+        case "expr", "expression" { return emit_expr_stmt(mut em, kks[1], indent) }
+        case "break" { return ["§break;"(indent)] }
+        case "continue" { return ["§continue;"(indent)] }
+        default {
+            em.fail(protocol.ISSUE_NOT_YET, "statement §"(ktag), "unsupported on target wgsl: statement `§`"(ktag))
+            return []
+        }
+    }
+}
+
+fn emit_stmt(mut Emitter em, int stmt_node, string indent) → list<string> {
+    if em.has_err() then return []
+
+    let list<int> sks ← hir.kids_or_empty(em.tree, stmt_node)
+
+    if sks.length() ≺ 4 or hir.head_sym(em.tree, stmt_node) ≢ "statement" {
+        em.fail(protocol.ISSUE_UNSUPPORTED, "malformed statement", "malformed statement node in HIR")
+        return []
+    }
+
+    let int kn ← sks[3]
+    let string ktag ← hir.head_sym(em.tree, kn)
+    let list<int> kks ← hir.kids_or_empty(em.tree, kn)
+    return emit_stmt_kind(mut em, ktag, kks, indent)
+}
+
+fn register_struct(mut Emitter em, int did, list<int> bks) → string {
+    let string sname ← sanitize_ident(hir.atom_text(em.tree, bks[1]))
+    em.bind_name(did, sname)
+    let list<int> flds ← hir.kids_or_empty(em.tree, bks[3])
+    mut list<string> fnames ← []
+    mut list<int> ftys ← []
+    mut list<string> lines ← ["struct § {"(sname)]
+
+    for range 1 ‥ flds.length() let fi {
+        let list<int> fk ← hir.kids_or_empty(em.tree, flds[fi])
+
+        if fk.length() ≽ 4 {
+            let string fnm ← sanitize_ident(hir.atom_text(em.tree, fk[2]))
+            let int fty ← hir.parse_int_atom(em.tree, fk[3])
+            let string wt ← wgsl_type(mut em, fty)
+
+            if em.has_err() then return ""
+
+            fnames.append(fnm)
+            ftys.append(fty)
+            lines.append("    §: §,"(fnm, wt))
+        }
+    }
+
+    lines.append("}")
+    em.structs[def_key(did)] ← StructInfo { def_id ← did, name ← sname, field_names ← fnames, field_tys ← ftys }
+    return lines.join("\n")
+}
+
+fn register_const(mut Emitter em, int did, list<int> bks) → string {
+    let string cname ← sanitize_ident(hir.atom_text(em.tree, bks[1]))
+    let int cty ← hir.parse_int_atom(em.tree, bks[2])
+    let string wt ← wgsl_type(mut em, cty)
+
+    if em.has_err() then return ""
+
+    let string cv ← emit_expr(mut em, bks[3])
+
+    if em.has_err() then return ""
+
+    em.bind_name(did, cname)
+    return "const §: § = §;"(cname, wt, cv)
+}
+
+fn register_item(mut Emitter em, int did, int body, mut list<int> fn_nodes, mut list<int> fn_defs, mut list<string> type_defs, mut list<string> const_defs) → void {
+    let string btag ← hir.head_sym(em.tree, body)
+    let list<int> bks ← hir.kids_or_empty(em.tree, body)
+
+    if btag ≡ "function" {
+        if bks.length() ≺ 10 {
+            em.fail("wgsl_schema_error", "function", "malformed function declaration in HIR artifact")
+            return
+        }
+
+        let string fname ← sanitize_ident(hir.atom_text(em.tree, bks[1]))
+        let int ret_ty ← hir.parse_int_atom(em.tree, bks[5])
+        let bool is_v ← is_void_type(em.tree, em.type_nodes, ret_ty)
+        em.bind_name(did, fname)
+        em.fns[def_key(did)] ← FnInfo { def_id ← did, name ← fname, ret_ty ← ret_ty, is_void ← is_v }
+        fn_nodes.append(body)
+        fn_defs.append(did)
+        return
+    }
+
+    if btag ≡ "struct" {
+        if bks.length() ≺ 4 {
+            em.fail("wgsl_schema_error", "struct", "malformed struct declaration in HIR artifact")
+            return
+        }
+
+        let string td ← register_struct(mut em, did, bks)
+
+        if em.has_err() then return
+
+        type_defs.append(td)
+        return
+    }
+
+    if btag ≡ "const" or btag ≡ "constant" {
+        if bks.length() ≺ 4 {
+            em.fail("wgsl_schema_error", "constant", "malformed constant declaration in HIR artifact")
+            return
+        }
+
+        let string cd ← register_const(mut em, did, bks)
+
+        if em.has_err() then return
+
+        const_defs.append(cd)
+        return
+    }
+
+    em.fail(protocol.ISSUE_NOT_YET, "item §"(btag), "unsupported on target wgsl: item kind `§`"(btag))
+}
+
+fn register_items(mut Emitter em, int items_node, mut list<int> fn_nodes, mut list<int> fn_defs, mut list<string> type_defs, mut list<string> const_defs) → void {
+    let list<int> item_list ← hir.kids_or_empty(em.tree, items_node)
+
+    for range 1 ‥ item_list.length() let idx {
+        let list<int> iks ← hir.kids_or_empty(em.tree, item_list[idx])
+
+        if iks.length() ≺ 5 then continue
+
+        let int did ← hir.decode_def_id(em.tree, iks[2])
+
+        if did ≽ 0 and did ≺ BUILTIN_DEF_LIMIT then continue
+
+        register_item(mut em, did, iks[4], mut fn_nodes, mut fn_defs, mut type_defs, mut const_defs)
+
+        if em.has_err() then return
+    }
+}
+
+fn emit_function_def(mut Emitter em, int fnode, int fdid) → string {
+    let FnInfo info ↤ em.fns[def_key(fdid)]
+    let list<int> fks ← hir.kids_or_empty(em.tree, fnode)
+
+    if fks.length() ≺ 10 {
+        em.fail("wgsl_schema_error", "function", "malformed function declaration in HIR artifact")
+        return ""
+    }
+
+    let list<int> pks ← hir.kids_or_empty(em.tree, fks[3])
+    mut list<string> pdecls ← []
+
+    for range 1 ‥ pks.length() let pi {
+        let list<int> pk ← hir.kids_or_empty(em.tree, pks[pi])
+
+        if pk.length() ≽ 6 {
+            let int pdid ← hir.decode_def_id(em.tree, pk[1])
+            let string pname ← sanitize_ident(hir.atom_text(em.tree, pk[2]))
+            let int pty ← hir.parse_int_atom(em.tree, pk[3])
+            let string wt ← wgsl_type(mut em, pty)
+
+            if em.has_err() then return ""
+
+            em.bind_name(pdid, pname)
+            pdecls.append("§: §"(pname, wt))
+        }
+    }
+
+    let list<string> body_lines ← emit_block_stmts(mut em, fks[7], "    ")
+
+    if em.has_err() then return ""
+
+    mut list<string> flines ← []
+
+    if info.is_void {
+        flines.append("fn §(§) {"(info.name, pdecls.join(", ")))
+    }
+    else {
+        let string rwt ← wgsl_type(mut em, info.ret_ty)
+
+        if em.has_err() then return ""
+
+        flines.append("fn §(§) -> § {"(info.name, pdecls.join(", "), rwt))
+    }
+
+    for from body_lines let bl {
+        flines.append(bl)
+    }
+
+    flines.append("}")
+    return flines.join("\n")
+}
+
+fn assemble_module(list<string> type_defs, list<string> const_defs, list<string> emitted_fns, list<string> main_body, bool has_entry) → string {
+    mut list<string> out ← [
+        "fn faber_floor_div_i32(a: i32, b: i32) -> i32 {",
+        "    var q: i32 = a / b;",
+        "    let r: i32 = a % b;",
+        "    if (r != 0i && ((r < 0i) != (b < 0i))) {",
+        "        q = q - 1i;",
+        "    }",
+        "    return q;",
+        "}",
+        "",
+        "fn faber_floor_mod_i32(a: i32, b: i32) -> i32 {",
+        "    var r: i32 = a % b;",
+        "    if (r != 0i && ((r < 0i) != (b < 0i))) {",
+        "        r = r + b;",
+        "    }",
+        "    return r;",
+        "}",
+        ""
+    ]
+
+    for from type_defs let td {
+        out.append(td)
+        out.append("")
+    }
+
+    for from const_defs let cd {
+        out.append(cd)
+        out.append("")
+    }
+
+    for from emitted_fns let ef {
+        out.append(ef)
+        out.append("")
+    }
+
+    if has_entry {
+        out.append("@compute @workgroup_size(1)")
+        out.append("fn main() {")
+
+        for from main_body let ml {
+            out.append(ml)
+        }
+
+        out.append("}")
+    }
+
+    return out.join("\n") + "\n"
+}
+
+fn validate_module_node(sexp.Tree tree) → int {
+    let int root ← tree.root
+    let list<int> rks ← hir.kids_or_empty(tree, root)
+
+    if rks.length() ≺ 2 or hir.head_sym(tree, root) ≢ "artifact" then return -1
+
+    let int header ← hir.find_child_by_tag(tree, root, "header")
+    let list<int> hks ← hir.kids_or_empty(tree, header)
+
+    if hks.length() ≺ 3 or hir.parse_int_atom(tree, hks[1]) ≢ protocol.HIR_SCHEMA or hir.parse_int_atom(tree, hks[2]) ≢ protocol.HIR_SHAPE_HASH {
+        return -3
+    }
+
+    let int mod_node ← hir.find_child_by_tag(tree, root, "module")
+
+    if mod_node ≺ 0 then return -2
+
+    return mod_node
+}
+
+fn check_preconditions(sexp.Tree tree, int mod_node) → EmitOutput {
+    if hir.tree_contains_tag(tree, mod_node, "error") {
+        return emit_err(protocol.ISSUE_UNSUPPORTED, "error placeholder", "unsupported on target wgsl: error placeholder")
+    }
+
+    if hir.tree_contains_tag(tree, mod_node, "family-pattern") {
+        return emit_err(protocol.ISSUE_NOT_YET, "family pattern", "unsupported on target wgsl: family pattern")
+    }
+
+    let list<int> mks ← hir.kids_or_empty(tree, mod_node)
+
+    if mks.length() ≺ 6 {
+        return emit_err("wgsl_schema_error", "module", "malformed (module ...) section in HIR artifact")
+    }
+
+    if ¬hir.is_nil(tree, mks[4]) or hir.parse_bool_atom(tree, mks[5]) {
+        return emit_err(protocol.ISSUE_NOT_YET, "entry with arguments or async", "unsupported on target wgsl: entry with arguments or async")
+    }
+
+    return EmitOutput { ok ← true, code ← "", err_issue ← "", err_shape ← "", err_msg ← "" }
+}
+
+fn run_emitter(mut Emitter em, int items_node, int entry_node, bool has_entry) → EmitOutput {
+    mut list<int> fn_nodes ← []
+    mut list<int> fn_defs ← []
+    mut list<string> type_defs ← []
+    mut list<string> const_defs ← []
+    register_items(mut em, items_node, mut fn_nodes, mut fn_defs, mut type_defs, mut const_defs)
+
+    if em.has_err() then return emit_err(em.err_issue, em.err_shape, em.err_msg)
+
+    mut list<string> emitted_fns ← []
+
+    for range 0 ‥ fn_nodes.length() let fi {
+        let string fc ← emit_function_def(mut em, fn_nodes[fi], fn_defs[fi])
+
+        if em.has_err() then return emit_err(em.err_issue, em.err_shape, em.err_msg)
+
+        emitted_fns.append(fc)
+    }
+
+    mut list<string> main_body ← []
+
+    if has_entry {
+        main_body ← emit_block_stmts(mut em, entry_node, "    ")
+
+        if em.has_err() then return emit_err(em.err_issue, em.err_shape, em.err_msg)
+    }
+
+    let string code ← assemble_module(type_defs, const_defs, emitted_fns, main_body, has_entry)
+    return EmitOutput { ok ← true, code ← code, err_issue ← "", err_shape ← "", err_msg ← "" }
+}
+
+@ public
+fn emit_hir_tree(sexp.Tree tree) → EmitOutput {
+    let int mod_node ← validate_module_node(tree)
+
+    if mod_node ≡ -1 then return emit_err("wgsl_schema_error", "artifact", "expected top-level (artifact ...) form")
+
+    if mod_node ≡ -3 then return emit_err("wgsl_schema_error", "hir schema", "unsupported HIR schema or wire shape; expected schema 167")
+
+    if mod_node ≺ 0 then return emit_err("wgsl_schema_error", "module", "missing (module ...) section in artifact")
+
+    let EmitOutput pre ← check_preconditions(tree, mod_node)
+
+    if ¬pre.ok then return pre
+
+    let list<int> mks ← hir.kids_or_empty(tree, mod_node)
+    let list<int> type_nodes ← hir.extract_type_nodes(tree, tree.root)
+    let int items_node ← mks[1]
+    let int entry_node ← mks[2]
+    let bool has_entry ← ¬hir.is_nil(tree, entry_node)
+    mut Emitter em ← Emitter {
+        tree ← tree,
+        type_nodes ← type_nodes,
+        def_names ← {},
+        fns ← {},
+        structs ← {},
+        tmp_counter ← 0,
+        err_issue ← "",
+        err_shape ← "",
+        err_msg ← ""
+    }
+    return run_emitter(mut em, items_node, entry_node, has_entry)
+}

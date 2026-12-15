@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bounded_lista_test.rs::unannotated_literal_pair_length_mismatch_rejects_at_typecheck"
+locale = "la"
+diagnostics = ["E1187"]
+
++++ faber
+incipit { sit _ xs ← [1, 2] + [3] }

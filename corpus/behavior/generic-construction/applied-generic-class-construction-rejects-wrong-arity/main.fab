@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_construction_test.rs::applied_generic_class_construction_rejects_wrong_arity"
+locale = "la"
+diagnostics = ["E1700"]
+
++++ faber
+genus Gen<magnitudo N> {
+    varia vector<f32, [N]> lanes
+}
+
+functio facere(vector<f32, [3]> lanes) → Gen<3> {
+    redde Gen<3, 4> { lanes = lanes }
+}

@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/flow_range_access_test.rs::a_map_at_keeps_the_handler_whatever_the_key"
+locale = "la"
+diagnostics = ["E1137"]
+
++++ faber
+functio f(tabula<numerus, numerus> m) → numerus {
+    varia numerus n ← 0
+
+    itera ante 3 sit i { n ← m.apud(i) }
+
+    redde n
+}

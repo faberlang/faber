@@ -1,0 +1,18 @@
++++ toml
+embed = true
+term = "words"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "base_type"]
+category = "words"
+canonical = false
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1348"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad(words[2] a) → i64 {
+    return a ↦ i64 via le
+}

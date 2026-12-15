@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-module/src/mir/tensor_bracket_range_test.rs::tensor_slice_legal_empty_full_and_stepped_windows_are_unchanged"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let tf32[2] grid ← [10.0, 20.0] ↦ tensor<f32, [2]>
+    console.out ⇇ "§\n"(grid.slice(2, 2).flatten())
+    console.out ⇇ "§\n"(grid.slice(0, 2).flatten())
+    console.out ⇇ "§\n"(grid.slice(0, 2, 2).flatten())
+    let int start ← 1
+    let int end ← 2
+
+    do {
+        console.out ⇇ "§\n"(grid.slice(start, end).flatten())
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+}
+
++++ text stdout
+[]
+[10.0, 20.0]
+[10.0]
+[20.0]

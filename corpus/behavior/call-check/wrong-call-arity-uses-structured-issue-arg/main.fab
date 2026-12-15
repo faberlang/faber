@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::wrong_call_arity_uses_structured_issue_arg"
+locale = "la"
+diagnostics = ["E1323"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(numerus x) → numerus { redde x } incipit { console.out ⇇ "§\n"( f()) }

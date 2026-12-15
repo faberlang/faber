@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_member_refinement_test.rs::union_field_miss_is_attributed_error"
+locale = "la"
+diagnostics = ["E0545"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(numerus ∪ textus u) { console.out ⇇ "§\n"( u.magnitudo) }

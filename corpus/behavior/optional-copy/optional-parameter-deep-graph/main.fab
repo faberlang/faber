@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Inner { mut int value }
+class Outer { let Inner item }
+type MaybeOuter = Outer ∪ none
+
+fn snapshot(copy MaybeOuter input) → MaybeOuter {
+    return input
+}
+
+main {
+    mut Inner original ← Inner { value = 1 }
+    let Outer outer ← Outer { item = original }
+    let MaybeOuter held ← outer
+    let MaybeOuter captured ← snapshot(copy held)
+    original.value ← 2
+    let Outer fallback ← Outer { item = original }
+    let Outer actual ← captured coalesce fallback
+    console.out ⇇ "§\n"(actual.item.value)
+    console.out ⇇ "§\n"(original.value)
+}
+
++++ text stdout
+1
+2

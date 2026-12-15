@@ -1,0 +1,8 @@
++++ toml
+locale = "la"
+diagnostics = ["E0919"]
+
++++ faber
+functio f(lista<numerus> a) → lista<numerus> {
+    redde mapa ex a sit x { redde x }
+}

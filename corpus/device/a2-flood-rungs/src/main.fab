@@ -1,0 +1,86 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# A2 ladder rung 1 on the real route.
+#
+#   faber run --device metal radix/corpus/acceptance/a2-flood-rungs
+#   faber run --device cpu   radix/corpus/acceptance/a2-flood-rungs
+#
+# Both print the same lines (the L7 float tolerance applies to the sqrt; the
+# program prints rounded-to-3-decimal values and a count of cells that differ
+# from the host-computed expectation by more than the tolerance).
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/a2-flood-rungs
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+import from "./params"
+
+import from "./kernels"
+
+main {
+    let params.Meta meta ← params.Meta { width = 7, height = 5, cell = 2000, geo = params.GeoMeta { step = 16, width = 2, height = 2 } }
+    let params.Params p ← params.make_params(meta, params.flip_profile())
+    let size H ← 5
+    let size W ← 7
+    mut tensor<vector<f32, [4]>, [size H, size W]> state ← tensor<vector<f32, [4]>, [size H, size W]> {}
+
+    for exclusive 5 let i {
+        for exclusive 7 let j {
+            # Wet, dry (h < h_dry) and negative-depth cells, with momentum.
+            let f32 h ← ((i * 7 + j - 6) ↦ f32) * 0.35
+            let f32 hu ← ((j - 3) ↦ f32) * 0.5
+            let f32 hv ← ((2 - i) ↦ f32) * 0.25
+            state[[i, j]] ← [h, hu, hv, (i - j) ↦ f32] ↦ vector<f32, [4]>
+        }
+    }
+
+    mut tensor<f32, [size H, size W]> depth ← tf32[size H, size W] {}
+    mut tensor<f32, [size H, size W]> speed ← tf32[size H, size W] {}
+    mut tensor<vector<f32, [4]>, [size H, size W]> clipped ← tensor<vector<f32, [4]>, [size H, size W]> {}
+    mut tensor<f32, [size H, size W]> depth2 ← tf32[size H, size W] {}
+    kernels.depth_plane(state, mut depth)
+    kernels.clip_state(p, state, mut clipped)
+    kernels.speed_plane(p, clipped, mut speed)
+    kernels.depth_plane(clipped, mut depth2)
+    let f32 zero ← 0.0
+    mut f32 sum_depth ← 0.0
+    mut f32 sum_speed ← 0.0
+    mut f32 sum_clip ← 0.0
+
+    for exclusive 5 let i {
+        for exclusive 7 let j {
+            sum_depth ← sum_depth + depth[[i, j]] coalesce zero
+            sum_speed ← sum_speed + speed[[i, j]] coalesce zero
+            sum_clip ← sum_clip + depth2[[i, j]] coalesce zero
+        }
+    }
+
+    console.out ⇇ "§\n"( depth[[0, 0]])
+    console.out ⇇ "§\n"( depth[[4, 6]])
+    console.out ⇇ "§\n"( speed[[2, 3]])
+    console.out ⇇ "§\n"( speed[[4, 6]])
+    console.out ⇇ "§\n"( depth2[[0, 1]])
+    console.out ⇇ "§\n"( depth2[[4, 6]])
+    console.out ⇇ "§\n"( sum_depth)
+    console.out ⇇ "§\n"( sum_speed)
+    console.out ⇇ "§\n"( sum_clip)
+}
+
++++ text stdout
+-2.1
+9.8
+6.1456084
+9.95806
+0.0
+9.8
+134.75
+198.70235
+142.1

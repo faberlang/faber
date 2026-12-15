@@ -1,0 +1,36 @@
++++ toml
+term = "⊺"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "assignment", "place", "expression", "literal"]
+category = "kernel"
+summary = "Rank-2 device transpose proof: postfix ⊺ lowers through the existing TensorTranspose plan and Metal transpose emitter."
+related = ["nucleum", "tensor", "⊺"]
+locale = "en"
+no_expected = "needs-device"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# cuda — ⊺ postfix transpose device proof
+# =============================================================================
+#
+# What this teaches:
+#   • Device sugar — `out ⇇ input ⊺` is the source spelling of the existing
+#     `transpone` intrinsic, not a new device operation or plan variant.
+#   • Rank-2 law — `[M,N] → [N,M]`; this `[16,8] → [8,16]` row resolves to
+#     `MirCollectionOp::TensorTranspose` and `CollectionKernelPlan::Transpose`.
+#   • The Metal emitter uses the same validated one-thread-per-output transpose
+#     recipe (`radix-kir-msl/src/emit/transpose.rs`) as the method twin.
+#
+# Rank-1 is permanently declined because it has no row/column distinction.
+# Rank-3+ waits for a batched-transpose consumer.
+#
+# See also: nucleum, tensor, ⊺
+# =============================================================================
+
+@ public
+kernel transpose(tf32[16, 8] input, mut tf32[8, 16] out) → void {
+    out ⇇ input ⊺
+}

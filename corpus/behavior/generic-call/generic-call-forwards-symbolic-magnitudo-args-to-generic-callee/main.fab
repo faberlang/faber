@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::generic_call_forwards_symbolic_magnitudo_args_to_generic_callee"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio sink<magnitudo M, magnitudo N>(tensor<f32, [M, N]> x) → tensor<f32, [M, N]> {
+    redde x
+}
+
+functio forward<magnitudo T, magnitudo D>(tensor<f32, [T, D]> x) → tensor<f32, [T, D]> {
+    redde sink<magnitudo T, magnitudo D>(x)
+}
+
+incipit {
+    sit tensor<f32, [3, 5]> a ← vacua
+    sit tensor<f32, [3, 5]> b ← forward<magnitudo 3, magnitudo 5>(a)
+    console.out ⇇ "§\n"(b.longitudo())
+}

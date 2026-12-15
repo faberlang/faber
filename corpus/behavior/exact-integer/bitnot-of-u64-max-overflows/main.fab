@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::bitnot_of_u64_max_is_past_the_range"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia u64 a ← 18446744073709551615
+    console.out ⇇ "§\n"("a")
+    console.out ⇇ "§\n"(∼ a)
+}
+
++++ text stdout
+a
+-18446744073709551616

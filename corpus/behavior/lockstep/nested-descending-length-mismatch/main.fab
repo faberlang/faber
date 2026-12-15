@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+diagnostics = ["E0924"]
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    for exclusive 2, reverse 0 ‥ 3 with reverse 0 ‥ 1 let outer, i with j {
+    }
+}

@@ -1,0 +1,22 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "160 does not fit in `i8` (assignment to `x`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia i8 x ← 10
+    console.out ⇇ "§\n"("before")
+    x.sinistra(4)
+    console.out ⇇ "§\n"(x)
+}
+
++++ text stdout
+before

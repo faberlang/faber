@@ -1,0 +1,35 @@
++++ toml
+embed = true
+locale = "la"
+term = "itera-filum-overlapping-call-arguments-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "apud_clause", "filum_clause", "assignment", "expression"]
+canonical = false
+summary = "The method receiver aliases a mutable argument; pass disjoint storage or separate the operation."
+no_expected = "rejects"
+diagnostics = ["E0884"]
+
+[case.expect]
+check_only = true
+stderr_contains = "overlapping_call_arguments"
+
++++ faber
+
+# This intentionally refused thread loop is not independent. The method receiver aliases a mutable argument; pass disjoint storage or separate the operation.
+genus Box {
+    varia tensor<numerus, [4]> data
+
+    @ nucleum
+    functio both(varia tensor<numerus, [4]> left, varia tensor<numerus, [4]> right, numerus at) → vacuum {
+        left[at] ← 1
+        right[at] ← 2
+    }
+}
+@ nucleum
+functio kernel(in tensor<numerus, [4]> output, de tensor<numerus, [4]> src) → vacuum {
+    varia Box box ← Box { data = output }
+
+    itera ex src apud [i] filum lane sit value { box.both(varia output, varia box.data, i) }
+}
+incipit {}

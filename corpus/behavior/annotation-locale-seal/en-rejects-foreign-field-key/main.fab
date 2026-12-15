@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-parser/src/annotation_locale_test.rs::en_annotation_field_keys_are_locale_sealed"
+locale = "en"
+diagnostics = ["E1834"]
+
++++ faber
+@ annotation { nombre = 1 }
+class Meta {
+}

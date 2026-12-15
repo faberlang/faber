@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1430"]
+
++++ faber
+fn bad(trapping<i32, 0‥10> x) → b32 {
+    return x ↦ b32
+}

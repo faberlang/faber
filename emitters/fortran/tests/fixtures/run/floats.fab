@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
++++ faber
+fn hypot_sq(f64 a, f64 b) → f64 {
+    return a * a + b * b
+}
+
+main {
+    let f64 h ← hypot_sq(3.0, 4.0)
+
+    if h ≡ 25.0 {
+        print 25
+    } else {
+        print 0
+    }
+}

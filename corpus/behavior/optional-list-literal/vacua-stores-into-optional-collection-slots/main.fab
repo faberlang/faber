@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/optional_list_literal_test.rs::vacua_stores_into_optional_collection_slots"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> ∪ nihil a ← vacua
+    varia lista<numerus> ∪ nihil b ← nulla
+    b ← vacua
+    sit tabula<textus, numerus> ∪ nihil c ← vacua
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(c)
+}

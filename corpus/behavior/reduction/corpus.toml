@@ -1,0 +1,5 @@
+# The reduction case cluster as its own suite root, so
+# `faber corpus corpus/behavior/reduction` runs the cluster instead of
+# refusing the directory as one bare package.
+version = 1
+cases_dir = "."

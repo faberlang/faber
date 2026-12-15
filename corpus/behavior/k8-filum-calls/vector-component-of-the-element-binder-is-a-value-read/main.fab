@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/k8_filum_calls_test.rs::vector_component_of_the_element_binder_is_a_value_read"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio k(de tensor<vector<f32, [4]>, [4]> state, varia tensor<f32, [4]> depth) → vacuum {
+    itera ex state apud [i] filum lane sit c {
+        depth[i] ← c[0]
+    }
+}
+
+incipit {
+}

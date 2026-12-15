@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
+[case.expect]
+exit_nonzero = true
+
++++ faber
+import from "norma:console"
+
+fn mul(signed[6] aa, signed[6] bb) {
+    let signed[6] a ← aa
+    let signed[6] b ← bb
+    let signed[6] result ← a * b
+    console.out ⇇ "§\n"(result)
+}
+main {
+    mul(31, 31)
+}

@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/loop_shape_test.rs::bracket_store_on_list_in_loop_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    varia lista<numerus> xs ← [1, 2, 3]
+
+    itera ex xs sit x {
+        xs[0] ← x
+    }
+}

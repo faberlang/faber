@@ -1,0 +1,10 @@
++++ toml
+locale = "la"
+diagnostics = ["E0366"]
+
++++ faber
+functio heads() → vacuum {
+    itera ante 2 sit i, usque 1 sit j {
+        tacet
+    }
+}

@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/copy_into_test.rs::distinct_mut_parameters_do_not_alias"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn two(mut tf32[3, 3] first, mut tf32[3, 3] second) → void {
+    first ⇇ second.transpose()
+}
+
+main {
+}

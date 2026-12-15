@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/octeti_itera_test.rs::byte_iteration_preserves_continue_and_break"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# `perge` and `rumpe` keep their meaning inside byte iteration.
+incipit {
+    sit lista<b8> input ← |00 7f 80 ff|
+
+    itera ex input sit byte {
+        si byte ≡ 0 {
+            perge
+        }
+
+        si byte ≡ 255 {
+            rumpe
+        }
+
+        console.out ⇇ "§\n"(byte ↦ u8)
+    }
+}
+
++++ text stdout
+127
+128

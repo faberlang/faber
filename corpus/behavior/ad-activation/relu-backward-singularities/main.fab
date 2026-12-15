@@ -1,0 +1,61 @@
++++ toml
+locale = "en"
+summary = "ReLU reverse-AD VJP lowers to select(z > 0.0, upstream, 0.0) so singularity lanes (-1e-30, +1e-30, +inf, -inf, 0.0, -1.0) produce exact gradients without NaN or -0.0."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ radix { lane = "air" }
+@ radix backward "relu_sum_backward"
+fn relu_sum(tensor<f32, [6]> x) → f32 {
+    return x.relu().sum()
+}
+
+main {
+    let f32 pos_inf ← (100.0 ↦ f32).exp()
+    let f32 neg_inf ← -pos_inf
+    let tensor<f32, [6]> z ← [-1.0e-30, 1.0e-30, pos_inf, neg_inf, 0.0, -1.0] ↦ tensor<f32, [6]>
+
+    # Unit upstream: exact [0.0, 1.0, 1.0, 0.0, 0.0, 0.0], no NaN and no -0.0.
+    let _ g1 ← relu_sum_backward(z, null, 1.0)
+    let tensor<f32, [6]> d1 ← g1[0]
+
+    for exclusive 6 let k {
+        console.out ⇇ "§\n"(d1[[k]])
+    }
+
+    # Positive zero check: (+0.0).rsqrt() is inf, (-0.0).rsqrt() is -inf.
+    console.out ⇇ "§\n"(d1[[0]].rsqrt())
+    console.out ⇇ "§\n"(d1[[3]].rsqrt())
+    console.out ⇇ "§\n"(d1[[4]].rsqrt())
+    console.out ⇇ "§\n"(d1[[5]].rsqrt())
+
+    # Zero upstream: z = +inf must produce 0.0, not 0.0 * (inf / inf) = NaN.
+    let _ g0 ← relu_sum_backward(z, null, 0.0)
+    let tensor<f32, [6]> d0 ← g0[0]
+
+    for exclusive 6 let k {
+        console.out ⇇ "§\n"(d0[[k]])
+    }
+}
+
++++ text stdout
+0.0
+1.0
+1.0
+0.0
+0.0
+0.0
+inf
+inf
+inf
+inf
+0.0
+0.0
+0.0
+0.0
+0.0
+0.0

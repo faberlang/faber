@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
++++ faber test
+
+import from "norma:process" let process
+import from "norma:time" let time
+import from "norma:random" let random
+
+describe "n2 leaves" {
+    test "clock sleep zero and monotonic do not go backwards" {
+        time.sleep(0)
+        let int before ← time.monotonic()
+        let int after ← time.monotonic()
+        assert after ≽ before
+    }
+
+    test "seeded random_int is deterministic" {
+        random.seed(7)
+        let int first ← random.random_int(1, 9)
+        random.seed(7)
+        assert random.random_int(1, 9) ≡ first
+    }
+
+    test "process exec returns stdout" {
+        do {
+            assert process.exec("printf proba-ok") ≡ "proba-ok"
+        }
+        catch err {
+            assert false
+        }
+    }
+}

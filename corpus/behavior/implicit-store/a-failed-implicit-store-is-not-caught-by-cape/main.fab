@@ -1,0 +1,29 @@
++++ toml
+origin = "crates/radix-module/src/mir/implicit_store_test.rs::a_failed_implicit_store_is_not_caught_by_catch"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "300 does not fit in `u8` (declaration of `z`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A store that does not fit a trapping slot never enters a `fac … cape`
+# handler: stdout stays exactly empty.
+incipit {
+    sit numerus n ← 300
+
+    fac {
+        sit u8 z ← n
+        console.out ⇇ "§\n"(z)
+    }
+    cape err {
+        console.out ⇇ "§\n"("caught")
+    }
+}
+
++++ text stdout

@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/affine_destination_test.rs::static_affine_decrement_result_stores_into_declared_tensor"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn drop_one<size N>(tensor<f32, [N - 1]> value) → tensor<f32, [N - 1]> {
+    return value
+}
+
+main {
+    let list<f32> values ← [1.0, 2.0, 3.0]
+    let tensor<f32, [3]> three ← values ↦ tensor<f32, [3]>
+    let tensor<f32, [3]> tail ← drop_one(three)
+    console.out ⇇ "§\n"(tail.shape()[0])
+}
+
++++ text stdout
+3

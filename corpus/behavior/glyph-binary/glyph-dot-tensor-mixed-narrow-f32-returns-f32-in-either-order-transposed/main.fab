@@ -1,0 +1,19 @@
++++ toml
+origin = "issue 8737"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio transposed_f16(tensor<f16, [64, 2]> w, tensor<f32, [64]> x) → tensor<f32, [2]> {
+    redde w ⊺.materialize() ⋅ x
+}
+
+functio transposed_bf16(tensor<bf16, [64, 2]> w, tensor<f32, [64]> x) → tensor<f32, [2]> {
+    redde w ⊺.materialize() ⋅ x
+}
+
+functio transposed_widened(tensor<bf16, [64, 2]> w, tensor<f32, [64]> x) → tensor<f32, [2]> {
+    redde (w ⊺.materialize() ↠ f32) ⋅ x
+}

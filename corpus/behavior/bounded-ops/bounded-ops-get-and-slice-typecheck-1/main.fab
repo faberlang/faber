@@ -1,0 +1,29 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/bounded_ops_test.rs::bounded_ops_get_and_slice_typecheck"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio probe(lista<numerus, [8]> xs, textus[8] t, ascii[8] a, lista<b8, [8]> o) → vacuum ⇥ textus {
+    sit numerus ∪ nihil got ← xs.accipe(0)
+    sit lista<numerus> slice ← xs.sectio(0, 2)
+    console.out ⇇ "§\n"(got)
+    console.out ⇇ "§\n"(slice)
+    console.out ⇇ "§\n"(t.accipe(0))
+    console.out ⇇ "§\n"(t.sectio(0, 2))
+    console.out ⇇ "§\n"(a.accipe(0))
+    console.out ⇇ "§\n"(a.sectio(0, 2))
+    console.out ⇇ "§\n"(o.accipe(0))
+    console.out ⇇ "§\n"(o.sectio(0, 2))
+}
+
+incipit {
+    console.out ⇇ "§\n"(0)
+}

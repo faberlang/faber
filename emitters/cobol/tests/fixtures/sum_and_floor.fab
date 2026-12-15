@@ -1,0 +1,50 @@
++++ toml
+locale = "en"
+
++++ faber
+fn sum_to(int n) → int {
+    mut int total ← 0
+
+    for range 1 ‥ n + 1 let i {
+        total ← total + i
+    }
+
+    return total
+}
+
+fn floor_div(int a, int b) → int {
+    return a / b
+}
+
+fn floor_mod(int a, int b) → int {
+    return a % b
+}
+
+fn mix(u8 a, u8 b, u8 c) → u8 {
+    return a + b - c
+}
+
+main {
+    print "sum"
+    print sum_to(10)
+    print floor_div(-7, 2)
+    print floor_mod(-7, 2)
+    print floor_mod(7, -2)
+    print mix(200, 100, 100)
+
+    if sum_to(3) ≻ 5 {
+        print "big"
+    }
+    else {
+        print "small"
+    }
+}
+
++++ text stdout
+sum
+55
+-4
+1
+-1
+200
+big

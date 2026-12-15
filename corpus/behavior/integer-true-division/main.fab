@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let i16 a ← -7
+    let i16 b ← 2
+    let i64 c ← -7
+    let i64 d ← 2
+    let _ narrow ← a ÷ b
+    let f32 narrow32 ← a ÷ b
+    let f64 narrow64 ← a ÷ b
+    let _ wide ← c ÷ d
+    let f32 wide32 ← c ÷ d
+    let f64 wide64 ← c ÷ d
+    console.out ⇇ "§ § § §\n"(a / b, narrow, narrow32, narrow64)
+    console.out ⇇ "§ § § §\n"(c / d, wide, wide32, wide64)
+}
+
++++ text stdout
+-4 -3.5 -3.5 -3.5
+-4 -3.5 -3.5 -3.5

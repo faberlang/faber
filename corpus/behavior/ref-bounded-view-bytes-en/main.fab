@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn lend(ref list<b8, [4]> bytes) → ref list<b8, [4]> {
+    return bytes
+}
+
+main {
+    mut list<b8, [4]> source ← |01 02| ↦ list<b8, [4]>
+    ref list<b8, [4]> view ← source
+    ref list<b8, [4]> forwarded ← lend(view)
+    console.out ⇇ "§\n"(forwarded.length())
+    source.append(3 ↦ u8)
+    console.out ⇇ "§\n"(source.length())
+}
+
++++ text stdout
+2
+3

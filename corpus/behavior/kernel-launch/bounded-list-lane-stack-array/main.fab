@@ -1,0 +1,42 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A lane body may hold a bounded `list<f32, [2]>` stack array. The literal
+# fills both slots, dynamic writes at constant indexes update them, and the
+# reads sum per lane. On the CPU lane the list lowers to a KIR PrivateArray.
+# Audit: semantic bounded-list typing is pinned by bounded_list_test; MIR
+# lower_array preserves ordered elements; KIR requires literal capacity and a
+# full aggregate. lane_local_tensor::unbounded_list_runtime_init_stays_refused
+# pins the adjacent unbounded refusal. Empty does not establish K elements.
+@ public
+kernel lane_stack(tensor<f32, [4]> src, mut tensor<f32, [4]> out) → void {
+    for from src at [i] thread lane let v {
+        mut list<f32, [2]> pair ← [0.0, 0.0]
+        pair[0] ← v
+        pair[1] ← v * 2.0
+        out[[i]] ← pair[0] + pair[1]
+    }
+}
+
+main {
+    let list<f32> xs ← [1.0, 2.0, 3.0, 4.0]
+    let tensor<f32, [4]> x ← xs ↦ tensor<f32, [4]>
+    mut tensor<f32, [4]> out ← tensor<f32, [4]> {}
+    lane_stack(x, mut out)
+
+    for exclusive 4 let i {
+        console.out ⇇ "§\n"(out[[i]])
+    }
+}
+
++++ text stdout
+3.0
+6.0
+9.0
+12.0

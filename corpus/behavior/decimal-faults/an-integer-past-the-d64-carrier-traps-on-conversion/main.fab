@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/mir-emit-harness/src/sexp_decimal_test.rs::decimal_traps_carry_the_runner_text"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "text to integer conversion out of range"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An int inside the carrier converts; one past it traps on the conversion.
+main {
+    let int ok ← 92233720368
+    let int over ← 92233720369
+    console.out ⇇ "§\n"(ok ↦ d64)
+    console.out ⇇ "§\n"(over ↦ d64)
+}
+
++++ text stdout
+92233720368

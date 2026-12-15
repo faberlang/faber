@@ -1,0 +1,53 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A kernel lane reinterprets the bits of an f32 as a b32 and back with `↦`,
+# bit for bit: 1.0 is 0x3f800000, -2.0 is 0xc0000000, 0.5 is 0x3f000000. The
+# lane also round-trips b32 through u32. Run on `--device cpu` and `--device metal`.
+@ public
+kernel to_bits<size N>(tensor<f32, [N]> x, mut tensor<u32, [N]> o) → void {
+    for from x at [i] thread lane let v {
+        let b32 bits ← v ↦ b32
+        o[[i]] ← bits ↦ u32
+    }
+}
+
+@ public
+kernel from_bits<size N>(tensor<u32, [N]> x, mut tensor<f32, [N]> o) → void {
+    for from x at [i] thread lane let v {
+        let b32 bits ← v ↦ b32
+        o[[i]] ← bits ↦ f32
+    }
+}
+
+main {
+    let tensor<f32, [3]> x ← [1.0, -2.0, 0.5] ↦ tensor<f32, [3]>
+    mut tensor<u32, [3]> bits ← tu32[3] {}
+    to_bits(x, mut bits)
+
+    for exclusive 3 let i {
+        console.out ⇇ "§\n"(bits[[i]])
+    }
+
+    let tensor<u32, [3]> raw ← [1065353216, 3221225472, 1056964608] ↦ tensor<u32, [3]>
+    mut tensor<f32, [3]> back ← tf32[3] {}
+    from_bits(raw, mut back)
+
+    for exclusive 3 let i {
+        console.out ⇇ "§\n"(back[[i]])
+    }
+}
+
++++ text stdout
+1065353216
+3221225472
+1056964608
+1.0
+-2.0
+0.5

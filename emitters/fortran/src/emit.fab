@@ -1,0 +1,1360 @@
++++ toml
+locale = "en"
+
++++ faber
+# Modern Fortran (.f90) source emitter over canonical `+++ sexp hir`.
+
+import from "norma:sexp"
+import from "norma:text"
+
+import from "./hir"
+
+import from "./protocol"
+
+@ public
+class EmitOutput {
+    let bool ok
+    let string code
+    let string err_issue
+    let string err_shape
+    let string err_msg
+}
+
+class FnInfo {
+    let int def_id
+    let string name
+    let int ret_ty
+    let bool is_void
+}
+
+class StructInfo {
+    let int def_id
+    let string name
+    let list<string> field_names
+    let list<int> field_tys
+}
+
+class Emitter {
+    let sexp.Tree tree
+    let list<int> type_nodes
+    mut map<string, string> def_names
+    mut map<string, FnInfo> fns
+    mut map<string, StructInfo> structs
+    mut list<string> local_decls
+    mut map<string, bool> declared_locals
+    mut int tmp_counter
+    mut string err_issue
+    mut string err_shape
+    mut string err_msg
+
+    fn has_err() → bool {
+        return self.err_issue.length() ≻ 0
+    }
+
+    fn fail(string issue, string shape, string msg) → void {
+        if self.err_issue.length() ≡ 0 {
+            self.err_issue ← issue
+            self.err_shape ← shape
+            self.err_msg ← msg
+        }
+    }
+
+    fn bind_name(int did, string name) → void {
+        self.def_names[def_key(did)] ← "§"(name)
+    }
+
+    fn fresh_tmp(string prefix) → string {
+        self.tmp_counter ← self.tmp_counter + 1
+        return "fab_§_§"(prefix, self.tmp_counter)
+    }
+
+    fn decl_local(string name, string ftype) → void {
+        if ¬(name ∈ self.declared_locals) {
+            self.declared_locals["§"(name)] ← true
+            self.local_decls.append("    § :: §"(ftype, name))
+        }
+    }
+}
+
+fn emit_err(string issue, string shape, string msg) → EmitOutput {
+    return EmitOutput { ok ← false, code ← "", err_issue ← issue, err_shape ← shape, err_msg ← msg }
+}
+
+fn to_b8(int x) → b8 {
+    let u8 u ← x ↦ u8 ⊥ 0
+    return u ↦ b8
+}
+
+fn ascii_lower(string s) → string {
+    let list<b8> bytes ← text.encode(s)
+    mut list<b8> out ← []
+
+    for from bytes let b {
+        let int c ← (b ↦ u8) ↦ int
+
+        if c ≽ 65 and c ≼ 90 {
+            out.append(to_b8(c + 32))
+        }
+        else {
+            out.append(b)
+        }
+    }
+
+    return text.decode(out) ⊥ s
+}
+
+fn sanitize_ident(string raw) → string {
+    let string s ← raw.replace("-", "_").replace(".", "_").replace(":", "_")
+
+    if s.length() ≡ 0 then return "fab_id"
+
+    let string low ← ascii_lower(s)
+
+    switch low {
+        case "program", "end", "function", "subroutine", "module", "use", "implicit", "none",
+             "integer", "real", "logical", "character", "type", "if", "then", "else", "endif",
+             "do", "while", "exit", "cycle", "return", "call", "write", "print", "read",
+             "parameter", "intent", "result", "recursive", "contains", "only", "intrinsic",
+             "select", "case", "default", "stop", "mod", "abs", "min", "max", "len", "trim",
+             "int", "merge", "iand", "ior", "ieor", "not", "ishft", "true", "false", "kind",
+             "data", "save", "common", "dimension", "allocatable", "target", "pointer", "pure" {
+            return "fab_§"(s)
+        }
+        default {
+            return s
+        }
+    }
+}
+
+fn def_key(int def_id) → string {
+    return "§"(def_id)
+}
+
+fn fortran_primitive_type(mut Emitter em, string p) → string {
+    switch p {
+        case "int" { return "integer(int64)" }
+        case "float" { return "real(real64)" }
+        case "bool" { return "logical" }
+        case "string", "text" { return "character(len=256)" }
+        case "void", "unit", "never" { return "void" }
+        default {
+            em.fail(protocol.ISSUE_NOT_YET, "primitive type §"(p), "unsupported on target fortran: primitive type §"(p))
+            return ""
+        }
+    }
+}
+
+fn fortran_sized_numeric(mut Emitter em, string fam, string wtxt) → string {
+    if fam ≡ "int" {
+        switch wtxt {
+            case "i8" { return "integer(int8)" }
+            case "i16" { return "integer(int16)" }
+            case "i32" { return "integer(int32)" }
+            case "i64" { return "integer(int64)" }
+            default {
+                em.fail(protocol.ISSUE_WIDE_INT, "integer width §"(wtxt), "unsupported on target fortran: integer width has no native carrier")
+                return ""
+            }
+        }
+    }
+
+    if fam ≡ "float" {
+        switch wtxt {
+            case "f32" { return "real(real32)" }
+            case "f64" { return "real(real64)" }
+            default {
+                em.fail(protocol.ISSUE_NOT_YET, "float width §"(wtxt), "unsupported on target fortran: float width §"(wtxt))
+                return ""
+            }
+        }
+    }
+
+    em.fail(protocol.ISSUE_NOT_YET, "sized numeric §"(fam), "unsupported on target fortran: sized numeric family §"(fam))
+    return ""
+}
+
+fn fortran_type(mut Emitter em, int ty_id) → string {
+    let int nid ← hir.resolve_alias_node(em.tree, em.type_nodes, ty_id)
+
+    if nid ≺ 0 {
+        em.fail(protocol.ISSUE_UNSUPPORTED, "unknown type", "unsupported on target fortran: unknown type")
+        return ""
+    }
+
+    let list<int> ks ← hir.kids_or_empty(em.tree, nid)
+    let string tag ← hir.head_sym(em.tree, nid)
+
+    if tag ≡ "primitive" and ks.length() ≽ 2 {
+        let string p ← hir.atom_text(em.tree, ks[1])
+        return fortran_primitive_type(mut em, p)
+    }
+
+    if tag ≡ "sized-numeric" and ks.length() ≽ 3 {
+        let string fam ← hir.atom_text(em.tree, ks[1])
+        let string wtxt ← hir.atom_text(em.tree, ks[2])
+        return fortran_sized_numeric(mut em, fam, wtxt)
+    }
+
+    if (tag ≡ "struct" or tag ≡ "record" or tag ≡ "nominal") and ks.length() ≽ 2 {
+        let int did ← hir.decode_def_id(em.tree, ks[1])
+        let string dk ← def_key(did)
+
+        if dk ∈ em.structs {
+            let StructInfo si ↤ em.structs[dk]
+            return "type(§)"(si.name)
+        }
+    }
+
+    em.fail(protocol.ISSUE_NOT_YET, "type §"(tag), "unsupported on target fortran: type kind `§`"(tag))
+    return ""
+}
+
+fn is_void_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
+    let int nid ← hir.resolve_alias_node(tree, type_nodes, ty_id)
+
+    if nid ≺ 0 then return true
+
+    let list<int> ks ← hir.kids_or_empty(tree, nid)
+
+    if hir.head_sym(tree, nid) ≡ "primitive" and ks.length() ≽ 2 {
+        let string p ← hir.atom_text(tree, ks[1])
+        return p ≡ "void" or p ≡ "unit" or p ≡ "never"
+    }
+
+    return false
+}
+
+fn is_string_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
+    let int nid ← hir.resolve_alias_node(tree, type_nodes, ty_id)
+
+    if nid ≺ 0 then return false
+
+    let list<int> ks ← hir.kids_or_empty(tree, nid)
+
+    if hir.head_sym(tree, nid) ≡ "primitive" and ks.length() ≽ 2 {
+        let string p ← hir.atom_text(tree, ks[1])
+        return p ≡ "string" or p ≡ "text"
+    }
+
+    return false
+}
+
+fn is_bool_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
+    let int nid ← hir.resolve_alias_node(tree, type_nodes, ty_id)
+
+    if nid ≺ 0 then return false
+
+    let list<int> ks ← hir.kids_or_empty(tree, nid)
+
+    if hir.head_sym(tree, nid) ≡ "primitive" and ks.length() ≽ 2 {
+        return hir.atom_text(tree, ks[1]) ≡ "bool"
+    }
+
+    return false
+}
+
+fn is_float_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
+    let int nid ← hir.resolve_alias_node(tree, type_nodes, ty_id)
+
+    if nid ≺ 0 then return false
+
+    let list<int> ks ← hir.kids_or_empty(tree, nid)
+    let string tag ← hir.head_sym(tree, nid)
+
+    if tag ≡ "primitive" and ks.length() ≽ 2 then return hir.atom_text(tree, ks[1]) ≡ "float"
+
+    if tag ≡ "sized-numeric" and ks.length() ≽ 2 then return hir.atom_text(tree, ks[1]) ≡ "float"
+
+    return false
+}
+
+fn escape_fortran_string(string s) → string {
+    return "'§'"(s.replace("'", "''"))
+}
+
+fn expr_ty_id(sexp.Tree tree, int expr_node) → int {
+    let list<int> ks ← hir.kids_or_empty(tree, expr_node)
+
+    if ks.length() ≺ 5 then return -1
+
+    return hir.parse_int_atom(tree, ks[3])
+}
+
+fn emit_literal_expr(mut Emitter em, int lit) → string {
+    let string ltag ← hir.head_sym(em.tree, lit)
+    let list<int> lks ← hir.kids_or_empty(em.tree, lit)
+    let int n ← lks.length()
+
+    switch ltag {
+        case "int" {
+            if n ≽ 2 then return "§_int64"(hir.atom_text(em.tree, lks[1]))
+        }
+        case "float-text" {
+            if n ≽ 3 then return "§_real64"(hir.atom_text(em.tree, lks[2]))
+        }
+        case "float" {
+            if n ≽ 2 then return "§_real64"(hir.atom_text(em.tree, lks[1]))
+        }
+        case "bool" {
+            if n ≽ 2 then return when hir.parse_bool_atom(em.tree, lks[1]) then ".true." else ".false."
+        }
+        case "string", "text" {
+            if n ≽ 2 then return escape_fortran_string(hir.atom_text(em.tree, lks[1]))
+        }
+        default { }
+    }
+
+    em.fail(protocol.ISSUE_NOT_YET, "literal §"(ltag), "unsupported on target fortran: literal `§`"(ltag))
+    return ""
+}
+
+fn emit_unary_expr(mut Emitter em, list<int> kks) → string {
+    let string op ← hir.atom_text(em.tree, kks[1])
+    let string inner ← emit_expr(mut em, kks[2])
+
+    if em.has_err() then return ""
+
+    switch op {
+        case "neg" { return "(-§)"(inner) }
+        case "not" { return "(.not. (§))"(inner) }
+        case "bit-not", "bitnot" { return "not(§)"(inner) }
+        default {
+            em.fail(protocol.ISSUE_NOT_YET, "unary op §"(op), "unsupported on target fortran: unary op `§`"(op))
+            return ""
+        }
+    }
+}
+
+fn emit_fortran_floor_div(mut Emitter em, string lhs, string rhs, int lhs_node) → string {
+    let int lhs_ty ← expr_ty_id(em.tree, lhs_node)
+
+    if is_float_type(em.tree, em.type_nodes, lhs_ty) then return "(§ / §)"(lhs, rhs)
+
+    let string ft ← fortran_type(mut em, lhs_ty)
+
+    if em.has_err() then return ""
+
+    switch ft {
+        case "integer(int32)" { return "int(faber_floor_div(int(§, int64), int(§, int64)), int32)"(lhs, rhs) }
+        case "integer(int16)" { return "int(faber_floor_div(int(§, int64), int(§, int64)), int16)"(lhs, rhs) }
+        case "integer(int8)" { return "int(faber_floor_div(int(§, int64), int(§, int64)), int8)"(lhs, rhs) }
+        default { return "faber_floor_div(§, §)"(lhs, rhs) }
+    }
+}
+
+fn emit_binary_expr(mut Emitter em, list<int> kks, int ty_id) → string {
+    let string op ← hir.atom_text(em.tree, kks[1])
+    let string lhs ← emit_expr(mut em, kks[2])
+    let string rhs ← emit_expr(mut em, kks[3])
+
+    if em.has_err() then return ""
+
+    if op ≡ "add" and is_string_type(em.tree, em.type_nodes, ty_id) {
+        return "(trim(§) // trim(§))"(lhs, rhs)
+    }
+
+    let bool lhs_bool ← is_bool_type(em.tree, em.type_nodes, expr_ty_id(em.tree, kks[2]))
+
+    switch op {
+        case "add" { return "(§ + §)"(lhs, rhs) }
+        case "sub" { return "(§ - §)"(lhs, rhs) }
+        case "mul" { return "(§ * §)"(lhs, rhs) }
+        case "div", "floor-div" { return emit_fortran_floor_div(mut em, lhs, rhs, kks[2]) }
+        case "rem", "mod" { return "modulo(§, §)"(lhs, rhs) }
+        case "eq" { return when lhs_bool then "(§ .eqv. §)"(lhs, rhs) else "(§ == §)"(lhs, rhs) }
+        case "ne", "neq", "not-eq" { return when lhs_bool then "(§ .neqv. §)"(lhs, rhs) else "(§ /= §)"(lhs, rhs) }
+        case "lt" { return "(§ < §)"(lhs, rhs) }
+        case "le", "lte", "lt-eq" { return "(§ <= §)"(lhs, rhs) }
+        case "gt" { return "(§ > §)"(lhs, rhs) }
+        case "ge", "gte", "gt-eq" { return "(§ >= §)"(lhs, rhs) }
+        case "and" { return "(§ .and. §)"(lhs, rhs) }
+        case "or" { return "(§ .or. §)"(lhs, rhs) }
+        case "bit-and", "bitand" { return "iand(§, §)"(lhs, rhs) }
+        case "bit-or", "bitor" { return "ior(§, §)"(lhs, rhs) }
+        case "bit-xor", "bitxor" { return "ieor(§, §)"(lhs, rhs) }
+        case "shl" { return "ishft(§, int(§))"(lhs, rhs) }
+        case "shr" { return "ishft(§, -int(§))"(lhs, rhs) }
+        default {
+            em.fail(protocol.ISSUE_NOT_YET, "binary op §"(op), "unsupported on target fortran: binary op `§`"(op))
+            return ""
+        }
+    }
+}
+
+fn emit_call_expr(mut Emitter em, list<int> kks) → string {
+    let string callee ← emit_expr(mut em, kks[1])
+
+    if em.has_err() then return ""
+
+    let list<int> arg_nodes ← hir.kids_or_empty(em.tree, kks[3])
+    mut list<string> args ← []
+
+    for range 1 ‥ arg_nodes.length() let idx {
+        let list<int> aks ← hir.kids_or_empty(em.tree, arg_nodes[idx])
+
+        if aks.length() ≽ 5 {
+            let string av ← emit_expr(mut em, aks[4])
+
+            if em.has_err() then return ""
+
+            args.append(av)
+        }
+    }
+
+    return "§(§)"(callee, args.join(", "))
+}
+
+fn struct_def_from_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
+    let int nid ← hir.resolve_alias_node(tree, type_nodes, ty_id)
+
+    if nid ≺ 0 then return -1
+
+    let list<int> ks ← hir.kids_or_empty(tree, nid)
+    let string tag ← hir.head_sym(tree, nid)
+
+    if (tag ≡ "struct" or tag ≡ "record" or tag ≡ "nominal") and ks.length() ≽ 2 {
+        return hir.decode_def_id(tree, ks[1])
+    }
+
+    return -1
+}
+
+fn emit_ascribe_expr(mut Emitter em, list<int> kks) → string {
+    if kks.length() ≺ 4 {
+        em.fail(protocol.ISSUE_NOT_YET, "ascribe", "unsupported on target fortran: ascribe expression")
+        return ""
+    }
+
+    let int ty_id ← hir.parse_int_atom(em.tree, kks[2])
+    let int did ← struct_def_from_type(em.tree, em.type_nodes, ty_id)
+    let string dk ← def_key(did)
+
+    if ¬(dk ∈ em.structs) {
+        return emit_expr(mut em, kks[1])
+    }
+
+    let StructInfo si ↤ em.structs[dk]
+    let list<int> eks ← hir.kids_or_empty(em.tree, kks[3])
+    mut map<string, string> by_name ← {}
+
+    for range 1 ‥ eks.length() let idx {
+        let list<int> entry ← hir.kids_or_empty(em.tree, eks[idx])
+
+        if entry.length() ≽ 3 {
+            let list<int> key_ks ← hir.kids_or_empty(em.tree, entry[1])
+            let string raw_fnm ← when key_ks.length() ≽ 2 then hir.atom_text(em.tree, key_ks[1]) else hir.atom_text(em.tree, entry[1])
+            let string fnm ← sanitize_ident(raw_fnm)
+            let string fv ← emit_expr(mut em, entry[2])
+
+            if em.has_err() then return ""
+
+            by_name[fnm] ← fv
+        }
+    }
+
+    mut list<string> ordered ← []
+
+    for from si.field_names let fnm {
+        if fnm ∈ by_name {
+            let string fv ↤ by_name[fnm]
+            ordered.append(fv)
+        }
+        else {
+            em.fail(protocol.ISSUE_UNSUPPORTED, "missing struct field", "missing field `§` in struct literal"(fnm))
+            return ""
+        }
+    }
+
+    return "§(§)"(si.name, ordered.join(", "))
+}
+
+fn emit_struct_literal_expr(mut Emitter em, list<int> kks) → string {
+    let int did ← hir.decode_def_id(em.tree, kks[1])
+    let string dk ← def_key(did)
+
+    if ¬(dk ∈ em.structs) {
+        em.fail(protocol.ISSUE_NOT_YET, "unknown struct literal", "unsupported on target fortran: unknown struct literal")
+        return ""
+    }
+
+    let StructInfo si ↤ em.structs[dk]
+    let list<int> fks ← hir.kids_or_empty(em.tree, kks[2])
+    mut map<string, string> by_name ← {}
+
+    for range 1 ‥ fks.length() let idx {
+        let list<int> entry ← hir.kids_or_empty(em.tree, fks[idx])
+
+        if entry.length() ≽ 3 {
+            let string fnm ← sanitize_ident(hir.atom_text(em.tree, entry[1]))
+            let string fv ← emit_expr(mut em, entry[2])
+
+            if em.has_err() then return ""
+
+            by_name[fnm] ← fv
+        }
+    }
+
+    mut list<string> ordered ← []
+
+    for from si.field_names let fnm {
+        if fnm ∈ by_name {
+            let string fv ↤ by_name[fnm]
+            ordered.append(fv)
+        }
+        else {
+            em.fail(protocol.ISSUE_UNSUPPORTED, "missing struct field", "missing field `§` in struct literal"(fnm))
+            return ""
+        }
+    }
+
+    return "§(§)"(si.name, ordered.join(", "))
+}
+
+fn emit_path_expr(mut Emitter em, list<int> kks) → string {
+    let string dk ← def_key(hir.decode_def_id(em.tree, kks[1]))
+
+    if dk ∈ em.def_names {
+        let string nm ↤ em.def_names[dk]
+        return nm
+    }
+
+    em.fail(protocol.ISSUE_UNSUPPORTED, "unresolved def", "unresolved definition id in Fortran emitter")
+    return ""
+}
+
+fn emit_field_expr(mut Emitter em, list<int> kks) → string {
+    let string base ← emit_expr(mut em, kks[1])
+
+    if em.has_err() then return ""
+
+    return "§%§"(base, sanitize_ident(hir.atom_text(em.tree, kks[2])))
+}
+
+fn emit_conditional_expr(mut Emitter em, list<int> kks) → string {
+    let string c ← emit_expr(mut em, kks[1])
+    let string t ← emit_expr(mut em, kks[2])
+    let string e ← emit_expr(mut em, kks[3])
+
+    if em.has_err() then return ""
+
+    return "merge(§, §, §)"(t, e, c)
+}
+
+fn emit_assign_expr(mut Emitter em, list<int> kks) → string {
+    let string dst ← emit_expr(mut em, kks[1])
+    let string src ← emit_expr(mut em, kks[2])
+
+    if em.has_err() then return ""
+
+    return "§ = §"(dst, src)
+}
+
+fn emit_conversion_expr(mut Emitter em, list<int> kks) → string {
+    let string inner ← emit_expr(mut em, kks[1])
+
+    if em.has_err() then return ""
+
+    let int target_ty ← hir.parse_int_atom(em.tree, kks[2])
+
+    if is_float_type(em.tree, em.type_nodes, target_ty) then return "real(§, real64)"(inner)
+
+    if is_bool_type(em.tree, em.type_nodes, target_ty) or is_string_type(em.tree, em.type_nodes, target_ty) then return inner
+
+    return "int(§, int64)"(inner)
+}
+
+fn emit_expr_kind(mut Emitter em, string ktag, list<int> kks, int ty_id) → string {
+    switch ktag {
+        case "literal" { return emit_literal_expr(mut em, kks[1]) }
+        case "path" { return emit_path_expr(mut em, kks) }
+        case "unary" { return emit_unary_expr(mut em, kks) }
+        case "binary" { return emit_binary_expr(mut em, kks, ty_id) }
+        case "conversion" { return emit_conversion_expr(mut em, kks) }
+        case "call" { return emit_call_expr(mut em, kks) }
+        case "field" { return emit_field_expr(mut em, kks) }
+        case "struct-literal", "construct" { return emit_struct_literal_expr(mut em, kks) }
+        case "ascribe" { return emit_ascribe_expr(mut em, kks) }
+        case "conditional" { return emit_conditional_expr(mut em, kks) }
+        case "assign" { return emit_assign_expr(mut em, kks) }
+        default {
+            em.fail(protocol.ISSUE_NOT_YET, "expression §"(ktag), "unsupported on target fortran: expression `§`"(ktag))
+            return ""
+        }
+    }
+}
+
+fn emit_expr(mut Emitter em, int expr_node) → string {
+    if em.has_err() then return ""
+
+    let list<int> ks ← hir.kids_or_empty(em.tree, expr_node)
+
+    if ks.length() ≺ 5 or hir.head_sym(em.tree, expr_node) ≢ "expression" {
+        em.fail(protocol.ISSUE_UNSUPPORTED, "malformed expression", "malformed expression node in HIR")
+        return ""
+    }
+
+    let int ty_id ← hir.parse_int_atom(em.tree, ks[3])
+    let int kind_node ← ks[4]
+    let string ktag ← hir.head_sym(em.tree, kind_node)
+    let list<int> kks ← hir.kids_or_empty(em.tree, kind_node)
+    return emit_expr_kind(mut em, ktag, kks, ty_id)
+}
+
+fn emit_print_arg(mut Emitter em, int expr_node, string indent) → string {
+    let int ty_id ← expr_ty_id(em.tree, expr_node)
+    let string val ← emit_expr(mut em, expr_node)
+
+    if em.has_err() then return ""
+
+    if is_string_type(em.tree, em.type_nodes, ty_id) {
+        return "§write(*, '(A)') trim(§)"(indent, val)
+    }
+
+    if is_bool_type(em.tree, em.type_nodes, ty_id) {
+        return "§if (§) then\n§    write(*, '(A)') 'true'\n§else\n§    write(*, '(A)') 'false'\n§end if"(indent, val, indent, indent, indent, indent)
+    }
+
+    if is_float_type(em.tree, em.type_nodes, ty_id) {
+        return "§write(*, '(G0)') §"(indent, val)
+    }
+
+    return "§write(*, '(I0)') §"(indent, val)
+}
+
+fn emit_block_stmts(mut Emitter em, int block_node, string indent, bool in_fn, string fn_ret_var) → list<string> {
+    mut list<string> lines ← []
+    let list<int> bks ← hir.kids_or_empty(em.tree, block_node)
+
+    if bks.length() ≺ 2 then return lines
+
+    let list<int> sks ← hir.kids_or_empty(em.tree, bks[1])
+
+    for range 1 ‥ sks.length() let idx {
+        let list<string> sub ← emit_stmt(mut em, sks[idx], indent, in_fn, fn_ret_var)
+
+        if em.has_err() then return lines
+
+        for from sub let ln {
+            lines.append(ln)
+        }
+    }
+
+    return lines
+}
+
+fn emit_sink_stmt(mut Emitter em, list<int> ekks, string indent) → list<string> {
+    mut list<string> lines ← []
+
+    if ekks.length() ≺ 3 {
+        em.fail(protocol.ISSUE_NOT_YET, "sink-into", "unsupported on target fortran: malformed sink-into")
+        return lines
+    }
+
+    let int payload ← ekks[2]
+    let list<int> pks ← hir.kids_or_empty(em.tree, payload)
+
+    if pks.length() ≽ 5 and hir.head_sym(em.tree, pks[4]) ≡ "format-call" {
+        let list<int> fks ← hir.kids_or_empty(em.tree, pks[4])
+
+        if fks.length() ≽ 3 {
+            let list<int> args ← hir.kids_or_empty(em.tree, fks[2])
+
+            for range 1 ‥ args.length() let idx {
+                let string pl ← emit_print_arg(mut em, args[idx], indent)
+
+                if em.has_err() then return lines
+
+                lines.append(pl)
+            }
+
+            return lines
+        }
+    }
+
+    let string pl ← emit_print_arg(mut em, payload, indent)
+
+    if em.has_err() then return lines
+
+    lines.append(pl)
+    return lines
+}
+
+fn emit_range_step_expr(mut Emitter em, list<int> rks) → string {
+    if ¬hir.is_nil(em.tree, rks[3]) then return emit_expr(mut em, rks[3])
+
+    return "1_int64"
+}
+
+fn emit_for_expr_stmt(mut Emitter em, list<int> ekks, string indent, bool in_fn, string fn_ret_var) → list<string> {
+    mut list<string> lines ← []
+
+    if ekks.length() ≺ 12 or hir.atom_text(em.tree, ekks[1]) ≢ "range" {
+        em.fail(protocol.ISSUE_NOT_YET, "for loop", "unsupported on target fortran: non-range for loop")
+        return lines
+    }
+
+    let int did ← hir.decode_def_id(em.tree, ekks[4])
+    let string bname ← sanitize_ident(hir.atom_text(em.tree, ekks[5]))
+    em.bind_name(did, bname)
+    em.decl_local(bname, "integer(int64)")
+    let list<int> r_expr ← hir.kids_or_empty(em.tree, ekks[7])
+
+    if r_expr.length() ≺ 5 or hir.head_sym(em.tree, r_expr[4]) ≢ "range" {
+        em.fail(protocol.ISSUE_NOT_YET, "for range", "unsupported on target fortran: non-literal range expression")
+        return lines
+    }
+
+    let list<int> rks ← hir.kids_or_empty(em.tree, r_expr[4])
+
+    if rks.length() ≺ 6 {
+        em.fail(protocol.ISSUE_NOT_YET, "for range", "unsupported on target fortran: malformed range expression")
+        return lines
+    }
+
+    let string start_v ← emit_expr(mut em, rks[1])
+    let string end_v ← emit_expr(mut em, rks[2])
+    let string step_v ← emit_range_step_expr(mut em, rks)
+    let bool descending ← hir.parse_bool_atom(em.tree, rks[5])
+    let bool inclusive ← hir.atom_text(em.tree, rks[6]) ≡ "inclusive"
+
+    if em.has_err() then return lines
+
+    let list<string> hdr ← emit_fortran_range_header(mut em, bname, start_v, end_v, step_v, descending, inclusive, indent)
+
+    for from hdr let hln {
+        lines.append(hln)
+    }
+
+    let list<string> body_lines ← emit_block_stmts(mut em, ekks[11], indent + "    ", in_fn, fn_ret_var)
+
+    if em.has_err() then return lines
+
+    for from body_lines let ln {
+        lines.append(ln)
+    }
+
+    lines.append("§end do"(indent))
+    lines.append("§end if"(indent))
+    return lines
+}
+
+fn emit_call_stmt(mut Emitter em, int inner, int call_ty, string indent) → list<string> {
+    mut list<string> lines ← []
+    let string call_s ← emit_expr(mut em, inner)
+
+    if em.has_err() then return lines
+
+    if is_void_type(em.tree, em.type_nodes, call_ty) {
+        lines.append("§call §"(indent, call_s))
+    }
+    else {
+        let string tmp ← em.fresh_tmp("discard")
+        let string ft ← fortran_type(mut em, call_ty)
+
+        if em.has_err() then return lines
+
+        em.decl_local(tmp, ft)
+        lines.append("§§ = §"(indent, tmp, call_s))
+    }
+
+    return lines
+}
+
+fn emit_expr_stmt(mut Emitter em, int inner, string indent, bool in_fn, string fn_ret_var) → list<string> {
+    mut list<string> lines ← []
+    let list<int> iks ← hir.kids_or_empty(em.tree, inner)
+
+    if iks.length() ≽ 5 {
+        let int ekind ← iks[4]
+        let string ektag ← hir.head_sym(em.tree, ekind)
+        let list<int> ekks ← hir.kids_or_empty(em.tree, ekind)
+
+        switch ektag {
+            case "assign" {
+                if ekks.length() ≽ 3 {
+                    let string dst ← emit_expr(mut em, ekks[1])
+                    let string src ← emit_expr(mut em, ekks[2])
+
+                    if em.has_err() then return lines
+
+                    lines.append("§§ = §"(indent, dst, src))
+                    return lines
+                }
+            }
+            case "if" {
+                if ekks.length() ≽ 4 then return emit_if_stmt(mut em, ekks, indent, in_fn, fn_ret_var)
+            }
+            case "while" {
+                if ekks.length() ≽ 3 then return emit_while_stmt(mut em, ekks, indent, in_fn, fn_ret_var)
+            }
+            case "for" { return emit_for_expr_stmt(mut em, ekks, indent, in_fn, fn_ret_var) }
+            case "sink-into" { return emit_sink_stmt(mut em, ekks, indent) }
+            case "call" {
+                if ekks.length() ≽ 4 {
+                    let int call_ty ← hir.parse_int_atom(em.tree, iks[3])
+                    return emit_call_stmt(mut em, inner, call_ty, indent)
+                }
+            }
+            default { }
+        }
+    }
+
+    let string ev ← emit_expr(mut em, inner)
+
+    if em.has_err() then return lines
+
+    lines.append("§§"(indent, ev))
+    return lines
+}
+
+fn emit_if_stmt(mut Emitter em, list<int> kks, string indent, bool in_fn, string fn_ret_var) → list<string> {
+    mut list<string> lines ← []
+    let string cond ← emit_expr(mut em, kks[1])
+
+    if em.has_err() then return lines
+
+    lines.append("§if (§) then"(indent, cond))
+    let list<string> then_lines ← emit_block_stmts(mut em, kks[2], indent + "    ", in_fn, fn_ret_var)
+
+    if em.has_err() then return lines
+
+    for from then_lines let ln {
+        lines.append(ln)
+    }
+
+    if ¬hir.is_nil(em.tree, kks[3]) {
+        lines.append("§else"(indent))
+        let list<string> else_lines ← emit_block_stmts(mut em, kks[3], indent + "    ", in_fn, fn_ret_var)
+
+        if em.has_err() then return lines
+
+        for from else_lines let ln {
+            lines.append(ln)
+        }
+    }
+
+    lines.append("§end if"(indent))
+    return lines
+}
+
+fn emit_fortran_range_header(mut Emitter em, string bname, string start_v, string end_v, string step_v, bool descending, bool inclusive, string indent) → list<string> {
+    mut list<string> lines ← []
+    let string lower_tmp ← em.fresh_tmp("lower")
+    let string upper_tmp ← em.fresh_tmp("upper")
+    let string s_tmp ← em.fresh_tmp("start")
+    let string e_tmp ← em.fresh_tmp("end")
+    let string st_tmp ← em.fresh_tmp("step")
+    em.decl_local(lower_tmp, "integer(int64)")
+    em.decl_local(upper_tmp, "integer(int64)")
+    em.decl_local(s_tmp, "integer(int64)")
+    em.decl_local(e_tmp, "integer(int64)")
+    em.decl_local(st_tmp, "integer(int64)")
+    lines.append("§§ = §"(indent, lower_tmp, start_v))
+    lines.append("§§ = §"(indent, upper_tmp, end_v))
+    lines.append("§§ = §"(indent, st_tmp, step_v))
+    lines.append("§if (§ <= 0_int64) error stop 'range step must be positive'"(indent, st_tmp))
+
+    if descending {
+        lines.append(when inclusive then "§if (§ >= §) then"(indent, upper_tmp, lower_tmp) else "§if (§ > §) then"(indent, upper_tmp, lower_tmp))
+        lines.append(when inclusive then "§§ = §"(indent, s_tmp, upper_tmp) else "§§ = (§) - 1_int64"(indent, s_tmp, upper_tmp))
+        lines.append("§§ = §"(indent, e_tmp, lower_tmp))
+        lines.append("§do § = §, §, -§"(indent, bname, s_tmp, e_tmp, st_tmp))
+    }
+    else {
+        lines.append(when inclusive then "§if (§ <= §) then"(indent, lower_tmp, upper_tmp) else "§if (§ < §) then"(indent, lower_tmp, upper_tmp))
+        lines.append("§§ = §"(indent, s_tmp, lower_tmp))
+        lines.append(when inclusive then "§§ = §"(indent, e_tmp, upper_tmp) else "§§ = (§) - 1_int64"(indent, e_tmp, upper_tmp))
+        lines.append("§do § = §, §, §"(indent, bname, s_tmp, e_tmp, st_tmp))
+    }
+
+    return lines
+}
+
+fn emit_for_range_stmt(mut Emitter em, list<int> kks, string indent, bool in_fn, string fn_ret_var) → list<string> {
+    mut list<string> lines ← []
+    let int did ← hir.decode_def_id(em.tree, kks[1])
+    let string bname ← sanitize_ident(hir.atom_text(em.tree, kks[2]))
+    em.bind_name(did, bname)
+    em.decl_local(bname, "integer(int64)")
+    let string start_v ← emit_expr(mut em, kks[3])
+    let string end_v ← emit_expr(mut em, kks[4])
+    let bool inclusive ← hir.parse_bool_atom(em.tree, kks[5])
+
+    if em.has_err() then return lines
+
+    let list<string> hdr ← emit_fortran_range_header(mut em, bname, start_v, end_v, "1_int64", false, inclusive, indent)
+
+    for from hdr let hln {
+        lines.append(hln)
+    }
+
+    let int body_idx ← when kks.length() ≽ 7 then 6 else 5
+    let list<string> body_lines ← emit_block_stmts(mut em, kks[body_idx], indent + "    ", in_fn, fn_ret_var)
+
+    if em.has_err() then return lines
+
+    for from body_lines let ln {
+        lines.append(ln)
+    }
+
+    lines.append("§end do"(indent))
+    lines.append("§end if"(indent))
+    return lines
+}
+
+fn emit_print_stmt(mut Emitter em, list<int> kks, string indent) → list<string> {
+    mut list<string> lines ← []
+    let list<int> args ← hir.kids_or_empty(em.tree, kks[1])
+
+    if args.length() ≽ 2 and hir.head_sym(em.tree, kks[1]) ≡ "arguments" {
+        for range 1 ‥ args.length() let idx {
+            let string pl ← emit_print_arg(mut em, args[idx], indent)
+
+            if em.has_err() then return lines
+
+            lines.append(pl)
+        }
+    }
+    else {
+        let string pl ← emit_print_arg(mut em, kks[1], indent)
+
+        if em.has_err() then return lines
+
+        lines.append(pl)
+    }
+
+    return lines
+}
+
+fn emit_local_stmt(mut Emitter em, list<int> kks, string indent) → list<string> {
+    mut list<string> lines ← []
+    let int did ← hir.decode_def_id(em.tree, kks[1])
+    let string fname ← sanitize_ident(hir.atom_text(em.tree, kks[2]))
+    let int ty_id ← hir.parse_int_atom(em.tree, kks[3])
+    let string ftype ← fortran_type(mut em, ty_id)
+
+    if em.has_err() then return lines
+
+    em.bind_name(did, fname)
+    em.decl_local(fname, ftype)
+
+    if ¬hir.is_nil(em.tree, kks[4]) {
+        let string init_v ← emit_expr(mut em, kks[4])
+
+        if em.has_err() then return lines
+
+        lines.append("§§ = §"(indent, fname, init_v))
+    }
+
+    return lines
+}
+
+fn emit_return_stmt(mut Emitter em, list<int> kks, string indent, bool in_fn, string fn_ret_var) → list<string> {
+    mut list<string> lines ← []
+
+    if kks.length() ≽ 2 and ¬hir.is_nil(em.tree, kks[1]) {
+        let string rv ← emit_expr(mut em, kks[1])
+
+        if em.has_err() then return lines
+
+        if in_fn and fn_ret_var.length() ≻ 0 {
+            lines.append("§§ = §"(indent, fn_ret_var, rv))
+        }
+    }
+
+    lines.append("§return"(indent))
+    return lines
+}
+
+fn emit_while_stmt(mut Emitter em, list<int> kks, string indent, bool in_fn, string fn_ret_var) → list<string> {
+    mut list<string> lines ← []
+    let string cond ← emit_expr(mut em, kks[1])
+
+    if em.has_err() then return lines
+
+    lines.append("§do while (§)"(indent, cond))
+    let list<string> body_lines ← emit_block_stmts(mut em, kks[2], indent + "    ", in_fn, fn_ret_var)
+
+    if em.has_err() then return lines
+
+    for from body_lines let ln {
+        lines.append(ln)
+    }
+
+    lines.append("§end do"(indent))
+    return lines
+}
+
+fn emit_local_wrapped(mut Emitter em, list<int> kks, string indent) → list<string> {
+    if kks.length() ≺ 2 then return []
+
+    let list<int> lks ← hir.kids_or_empty(em.tree, kks[1])
+
+    if lks.length() ≽ 5 then return emit_local_stmt(mut em, lks, indent)
+
+    return []
+}
+
+fn emit_stmt_kind(mut Emitter em, string ktag, list<int> kks, string indent, bool in_fn, string fn_ret_var) → list<string> {
+    switch ktag {
+        case "local" { return emit_local_stmt(mut em, kks, indent) }
+        case "local-statement" { return emit_local_wrapped(mut em, kks, indent) }
+        case "return" { return emit_return_stmt(mut em, kks, indent, in_fn, fn_ret_var) }
+        case "expression", "expr" { return emit_expr_stmt(mut em, kks[1], indent, in_fn, fn_ret_var) }
+        case "if" { return emit_if_stmt(mut em, kks, indent, in_fn, fn_ret_var) }
+        case "while" { return emit_while_stmt(mut em, kks, indent, in_fn, fn_ret_var) }
+        case "for-range" { return emit_for_range_stmt(mut em, kks, indent, in_fn, fn_ret_var) }
+        case "break" { return ["§exit"(indent)] }
+        case "continue" { return ["§cycle"(indent)] }
+        case "print", "write" { return emit_print_stmt(mut em, kks, indent) }
+        default {
+            em.fail(protocol.ISSUE_NOT_YET, "statement §"(ktag), "unsupported on target fortran: statement `§`"(ktag))
+            return []
+        }
+    }
+}
+
+fn emit_stmt(mut Emitter em, int stmt_node, string indent, bool in_fn, string fn_ret_var) → list<string> {
+    if em.has_err() then return []
+
+    let list<int> sks ← hir.kids_or_empty(em.tree, stmt_node)
+
+    if sks.length() ≺ 4 or hir.head_sym(em.tree, stmt_node) ≢ "statement" {
+        em.fail(protocol.ISSUE_UNSUPPORTED, "malformed statement", "malformed statement node in HIR")
+        return []
+    }
+
+    let int kind_node ← sks[3]
+    let string ktag ← hir.head_sym(em.tree, kind_node)
+    let list<int> kks ← hir.kids_or_empty(em.tree, kind_node)
+    return emit_stmt_kind(mut em, ktag, kks, indent, in_fn, fn_ret_var)
+}
+
+fn register_struct(mut Emitter em, int did, list<int> bks) → string {
+    let string sname ← sanitize_ident(hir.atom_text(em.tree, bks[1]))
+    em.bind_name(did, sname)
+    let list<int> flds ← hir.kids_or_empty(em.tree, bks[3])
+    mut list<string> fnames ← []
+    mut list<int> ftys ← []
+    mut list<string> tlines ← ["    type :: §"(sname)]
+
+    for range 1 ‥ flds.length() let fi {
+        let list<int> fk ← hir.kids_or_empty(em.tree, flds[fi])
+
+        if fk.length() ≽ 4 {
+            let string fnm ← sanitize_ident(hir.atom_text(em.tree, fk[2]))
+            let int fty ← hir.parse_int_atom(em.tree, fk[3])
+            let string ft ← fortran_type(mut em, fty)
+
+            if em.has_err() then return ""
+
+            fnames.append(fnm)
+            ftys.append(fty)
+            tlines.append("        § :: §"(ft, fnm))
+        }
+    }
+
+    tlines.append("    end type §"(sname))
+    em.structs[def_key(did)] ← StructInfo { def_id ← did, name ← sname, field_names ← fnames, field_tys ← ftys }
+    return tlines.join("\n")
+}
+
+fn bind_fn_params(mut Emitter em, int params_node, mut list<string> pnames, mut list<string> pdecls) → void {
+    let list<int> pks ← hir.kids_or_empty(em.tree, params_node)
+
+    for range 1 ‥ pks.length() let pi {
+        let list<int> pk ← hir.kids_or_empty(em.tree, pks[pi])
+
+        if pk.length() ≽ 6 {
+            let int pdid ← hir.decode_def_id(em.tree, pk[1])
+            let string pname ← sanitize_ident(hir.atom_text(em.tree, pk[2]))
+            let int pty ← hir.parse_int_atom(em.tree, pk[3])
+            let string mode ← hir.atom_text(em.tree, pk[4])
+            let string ft ← fortran_type(mut em, pty)
+
+            if em.has_err() then return
+
+            em.bind_name(pdid, pname)
+            em.declared_locals["§"(pname)] ← true
+            pnames.append(pname)
+            let string intent ← when mode ≡ "mut" or mode ≡ "mut-borrow" then "inout" else "in"
+            pdecls.append("        §, intent(§) :: §"(ft, intent, pname))
+        }
+    }
+}
+
+fn emit_function_def(mut Emitter em, int fnode, int fdid) → string {
+    let FnInfo info ↤ em.fns[def_key(fdid)]
+    let list<int> fks ← hir.kids_or_empty(em.tree, fnode)
+    em.local_decls ← []
+    em.declared_locals ← {}
+    mut list<string> pnames ← []
+    mut list<string> pdecls ← []
+    bind_fn_params(mut em, fks[3], mut pnames, mut pdecls)
+
+    if em.has_err() then return ""
+
+    let string rvar ← when info.is_void then "" else "fab_res"
+    let list<string> body_lines ← emit_block_stmts(mut em, fks[7], "        ", true, rvar)
+
+    if em.has_err() then return ""
+
+    mut list<string> flines ← []
+
+    if info.is_void {
+        flines.append("    recursive subroutine §(§)"(info.name, pnames.join(", ")))
+        flines.append("        implicit none")
+    }
+    else {
+        let string rft ← fortran_type(mut em, info.ret_ty)
+
+        if em.has_err() then return ""
+
+        flines.append("    recursive function §(§) result(fab_res)"(info.name, pnames.join(", ")))
+        flines.append("        implicit none")
+        flines.append("        § :: fab_res"(rft))
+    }
+
+    for from pdecls let pd {
+        flines.append(pd)
+    }
+
+    for from em.local_decls let ld {
+        flines.append("    " + ld)
+    }
+
+    for from body_lines let bl {
+        flines.append(bl)
+    }
+
+    let string end_kw ← when info.is_void then "subroutine" else "function"
+    flines.append("    end § §"(end_kw, info.name))
+    return flines.join("\n")
+}
+
+fn assemble_program(list<string> type_defs, list<string> const_defs, list<string> local_decls, list<string> main_body, list<string> emitted_fns) → string {
+    mut list<string> out ← [
+        "program main",
+        "    use, intrinsic :: iso_fortran_env, only: int8, int16, int32, int64, real32, real64",
+        "    implicit none"
+    ]
+
+    for from type_defs let td {
+        out.append(td)
+    }
+
+    for from const_defs let cd {
+        out.append(cd)
+    }
+
+    for from local_decls let ld {
+        out.append(ld)
+    }
+
+    for from main_body let ml {
+        out.append(ml)
+    }
+
+    out.append("contains")
+    out.append("    pure function faber_floor_div(a, b) result(q)")
+    out.append("        integer(int64), intent(in) :: a, b")
+    out.append("        integer(int64) :: q, r")
+    out.append("        q = a / b")
+    out.append("        r = mod(a, b)")
+    out.append("        if (r /= 0_int64 .and. ((r < 0_int64) .neqv. (b < 0_int64))) then")
+    out.append("            q = q - 1_int64")
+    out.append("        end if")
+    out.append("    end function faber_floor_div")
+
+    for from emitted_fns let ef {
+        out.append(ef)
+    }
+
+    out.append("end program main")
+    return out.join("\n") + "\n"
+}
+
+fn register_const(mut Emitter em, int did, list<int> bks) → string {
+    let string cname ← sanitize_ident(hir.atom_text(em.tree, bks[1]))
+    let int cty ← hir.parse_int_atom(em.tree, bks[2])
+    let string ft ← fortran_type(mut em, cty)
+
+    if em.has_err() then return ""
+
+    let string cv ← emit_expr(mut em, bks[3])
+
+    if em.has_err() then return ""
+
+    em.bind_name(did, cname)
+    return "    §, parameter :: § = §"(ft, cname, cv)
+}
+
+fn register_items(mut Emitter em, int items_node, mut list<int> fn_nodes, mut list<int> fn_defs, mut list<string> type_defs, mut list<string> const_defs) → void {
+    let list<int> item_list ← hir.kids_or_empty(em.tree, items_node)
+
+    for range 1 ‥ item_list.length() let idx {
+        let list<int> iks ← hir.kids_or_empty(em.tree, item_list[idx])
+
+        if iks.length() ≺ 5 then continue
+
+        let int did ← hir.decode_def_id(em.tree, iks[2])
+        let int body ← iks[4]
+        let string btag ← hir.head_sym(em.tree, body)
+        let list<int> bks ← hir.kids_or_empty(em.tree, body)
+
+        if btag ≡ "function" and bks.length() ≽ 9 {
+            let string fname ← sanitize_ident(hir.atom_text(em.tree, bks[1]))
+            let int ret_ty ← hir.parse_int_atom(em.tree, bks[5])
+            let bool is_v ← is_void_type(em.tree, em.type_nodes, ret_ty)
+            em.bind_name(did, fname)
+            em.fns[def_key(did)] ← FnInfo { def_id ← did, name ← fname, ret_ty ← ret_ty, is_void ← is_v }
+            fn_nodes.append(body)
+            fn_defs.append(did)
+        }
+        elif btag ≡ "struct" and bks.length() ≽ 4 {
+            let string td ← register_struct(mut em, did, bks)
+
+            if em.has_err() then return
+
+            type_defs.append(td)
+        }
+        elif btag ≡ "const" or btag ≡ "constant" {
+            let string cd ← register_const(mut em, did, bks)
+
+            if em.has_err() then return
+
+            const_defs.append(cd)
+        }
+        else {
+            em.fail(protocol.ISSUE_NOT_YET, "item §"(btag), "unsupported on target fortran: item kind `§`"(btag))
+            return
+        }
+    }
+}
+
+fn validate_module_node(sexp.Tree tree) → int {
+    let int root ← tree.root
+    let list<int> rks ← hir.kids_or_empty(tree, root)
+
+    if rks.length() ≺ 2 or hir.head_sym(tree, root) ≢ "artifact" then return -1
+
+    let int mod_node ← hir.find_child_by_tag(tree, root, "module")
+
+    if mod_node ≺ 0 then return -2
+
+    return mod_node
+}
+
+fn validate_hir_schema(sexp.Tree tree) → EmitOutput {
+    let int header ← hir.find_child_by_tag(tree, tree.root, "header")
+
+    if header ≺ 0 {
+        return emit_err("fortran_schema_error", "hir-header", "missing HIR header")
+    }
+
+    let list<int> hks ← hir.kids_or_empty(tree, header)
+
+    if hks.length() ≺ 2 {
+        return emit_err("fortran_schema_error", "hir-header", "malformed HIR header")
+    }
+
+    let int found ← hir.parse_int_atom(tree, hks[1])
+
+    if found ≢ protocol.HIR_SCHEMA {
+        return emit_err("fortran_schema_error", "hir-header", "unsupported HIR schema §; expected §"(found, protocol.HIR_SCHEMA))
+    }
+
+    return EmitOutput { ok ← true, code ← "", err_issue ← "", err_shape ← "", err_msg ← "" }
+}
+
+fn check_module_preconditions(sexp.Tree tree, int mod_node) → EmitOutput {
+    if hir.tree_contains_tag(tree, mod_node, "error") {
+        return emit_err(protocol.ISSUE_UNSUPPORTED, "error placeholder", "unsupported on target fortran: error placeholder")
+    }
+
+    if hir.tree_contains_tag(tree, mod_node, "family-pattern") {
+        return emit_err(protocol.ISSUE_NOT_YET, "family pattern", "unsupported on target fortran: family pattern")
+    }
+
+    let list<int> mks ← hir.kids_or_empty(tree, mod_node)
+
+    if mks.length() ≺ 6 {
+        return emit_err("fortran_schema_error", "module", "malformed (module ...) section in HIR artifact")
+    }
+
+    if ¬hir.is_nil(tree, mks[4]) or hir.parse_bool_atom(tree, mks[5]) {
+        return emit_err(protocol.ISSUE_NOT_YET, "entry with arguments or async", "unsupported on target fortran: entry with arguments or async")
+    }
+
+    return EmitOutput { ok ← true, code ← "", err_issue ← "", err_shape ← "", err_msg ← "" }
+}
+
+fn run_emitter(mut Emitter em, int items_node, int entry_node, bool has_entry) → EmitOutput {
+    mut list<int> fn_nodes ← []
+    mut list<int> fn_defs ← []
+    mut list<string> type_defs ← []
+    mut list<string> const_defs ← []
+    register_items(mut em, items_node, mut fn_nodes, mut fn_defs, mut type_defs, mut const_defs)
+
+    if em.has_err() then return emit_err(em.err_issue, em.err_shape, em.err_msg)
+
+    mut list<string> emitted_fns ← []
+
+    for range 0 ‥ fn_nodes.length() let fi {
+        let string fn_code ← emit_function_def(mut em, fn_nodes[fi], fn_defs[fi])
+
+        if em.has_err() then return emit_err(em.err_issue, em.err_shape, em.err_msg)
+
+        emitted_fns.append(fn_code)
+    }
+
+    em.local_decls ← []
+    em.declared_locals ← {}
+    mut list<string> main_body ← []
+
+    if has_entry {
+        main_body ← emit_block_stmts(mut em, entry_node, "    ", false, "")
+
+        if em.has_err() then return emit_err(em.err_issue, em.err_shape, em.err_msg)
+    }
+
+    let string code ← assemble_program(type_defs, const_defs, em.local_decls, main_body, emitted_fns)
+    return EmitOutput { ok ← true, code ← code, err_issue ← "", err_shape ← "", err_msg ← "" }
+}
+
+@ public
+fn emit_hir_tree(sexp.Tree tree) → EmitOutput {
+    let EmitOutput schema ← validate_hir_schema(tree)
+
+    if ¬schema.ok then return schema
+
+    let int mod_node ← validate_module_node(tree)
+
+    if mod_node ≡ -1 then return emit_err("fortran_schema_error", "artifact", "expected top-level (artifact ...) form")
+
+    if mod_node ≺ 0 then return emit_err("fortran_schema_error", "hir", "missing or malformed (hir ...) section in artifact")
+
+    let EmitOutput pre ← check_module_preconditions(tree, mod_node)
+
+    if ¬pre.ok then return pre
+
+    let list<int> mks ← hir.kids_or_empty(tree, mod_node)
+    let list<int> type_nodes ← hir.extract_type_nodes(tree, tree.root)
+    let int items_node ← mks[1]
+    let int entry_node ← mks[2]
+    let bool has_entry ← ¬hir.is_nil(tree, entry_node)
+    mut Emitter em ← Emitter {
+        tree ← tree,
+        type_nodes ← type_nodes,
+        def_names ← {},
+        fns ← {},
+        structs ← {},
+        local_decls ← [],
+        declared_locals ← {},
+        tmp_counter ← 0,
+        err_issue ← "",
+        err_shape ← "",
+        err_msg ← ""
+    }
+    return run_emitter(mut em, items_node, entry_node, has_entry)
+}

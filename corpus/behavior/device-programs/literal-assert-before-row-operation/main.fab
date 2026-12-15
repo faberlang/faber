@@ -1,0 +1,63 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A literal `assert` before a whole-tensor row operation. The host prelaunch
+# companion checks the guard, and the device body keeps the same literal assert;
+# the row recipe skips that leading pair and lowers the row kernel. The guard is
+# control, not a value prefix, so the row epsilon stays in the row group rather
+# than staging into an earlier kernel. A guard over the row shape (the sibling
+# `leading-asserts-before-row-operations` case) is not admitted by this literal
+# recognizer at all. For the constant nonzero row the RMS result is
+# 2 / sqrt(4 + 0.00001) * 0.5. The other RMS row is zero, and centering
+# a constant row in layer normalization gives zero.
+@ kernel
+@ public
+fn literal_guarded_rms<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, mut tensor<f32, [R, C]> o) → void {
+    assert true
+    o ⇇ x.rms_norm(axis 1, 0.00001, g)
+}
+
+@ kernel
+@ public
+fn literal_guarded_layer<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, mut tensor<f32, [R, C]> o) → void {
+    assert true
+    o ⇇ x.layer_norm(axis 1, 0.00001, g)
+}
+
+main {
+    mut tensor<f32, [2, 4]> x ← tf32[2, 4] {}
+    mut tensor<f32, [2, 4]> constant ← tf32[2, 4] {}
+    mut tensor<f32, [4]> g ← tf32[4] {}
+    mut tensor<f32, [2, 4]> rms ← tf32[2, 4] {}
+    mut tensor<f32, [2, 4]> layer ← tf32[2, 4] {}
+
+    for exclusive 4 let column {
+        x[[0, column]] ← 2.0
+        x[[1, column]] ← 0.0
+        constant[[0, column]] ← 2.0
+        constant[[1, column]] ← 2.0
+    }
+
+    for exclusive 4 let column {
+        g[[column]] ← 0.5
+    }
+
+    literal_guarded_rms(x, g, mut rms)
+    literal_guarded_layer(constant, g, mut layer)
+    console.out ⇇ "§\n"(rms[[0, 0]])
+    console.out ⇇ "§\n"(rms[[1, 3]])
+    console.out ⇇ "§\n"(layer[[0, 0]])
+    console.out ⇇ "§\n"(layer[[1, 3]])
+}
+
++++ text stdout
+0.4999994
+0.0
+0.0
+0.0

@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+diagnostics = ["E0825"]
+
++++ faber
+fn take<size N>(tensor<f32, [N]> first, tensor<f32, [N]> ∪ none second) → void {}
+
+main {
+    let tensor<f32, [4]> four ← tf32[4] {}
+    let tensor<f32, [5]> five ← tf32[5] {}
+    take(four, five)
+}

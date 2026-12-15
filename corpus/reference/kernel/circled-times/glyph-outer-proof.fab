@@ -1,0 +1,38 @@
++++ toml
+term = "⊗"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "assignment", "place", "expression", "literal"]
+category = "kernel"
+summary = "Glyph outer-product fail-closed proof kernel: tensor ⊗ tensor (Kronecker) is rejected at typecheck with glyph_operands_unsupported — never silently lowered on a device lane."
+related = ["nucleum", "tensor"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1157"
+
+[case.expect]
+check_only = true
+
++++ faber
+
+# =============================================================================
+# cuda — ⊗ glyph outer-product fail-closed proof kernel
+# =============================================================================
+#
+# What this teaches:
+#   • Fail-closed default — `⊗` on tensors is Kronecker, which is deferred
+#     (Phase 1 pin): the typecheck rejects the pair with the stable
+#     `glyph_operands_unsupported` diagnostic instead of emitting a device
+#     kernel. No silent lowering on metal-text or wgsl-text.
+#   • Honest rows — the tensor ⊗ device lane is recorded as fail-closed;
+#     only the host-register `vector ⊗ vector → matrix` form lowers (MIR
+#     matrix-register construct), and device kernels reject matrix params at
+#     the ABI.
+#
+# See also: nucleum, tensor, cuda
+# =============================================================================
+
+@ kernel
+@ public
+fn outer(tf32[4] a, tf32[3] b, mut tf32[4, 3] out) → void {
+    out ⇇ a ⊗ b
+}

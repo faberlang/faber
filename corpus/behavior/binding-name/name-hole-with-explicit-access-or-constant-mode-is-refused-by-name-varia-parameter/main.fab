@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::name_hole_with_explicit_access_or_constant_mode_is_refused_by_name"
+locale = "la"
+diagnostics = ["E0141"]
+
++++ faber
+functio f(varia numerus ?) → numerus { redde 1 }

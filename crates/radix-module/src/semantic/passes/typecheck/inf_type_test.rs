@@ -1,0 +1,208 @@
+//! inf track U2, driver level: the catalog `code` and `issue` of every `inf`
+//! rejection, the English spellings, and the carriers every backend emits
+//! (TypeScript carries it as `bigint` since U6t, the Wasm MIR lane through the
+//! Magnus ABI rows; none may print a wrong program).
+
+use super::test_support::compile_for_target_and_get_result_la;
+use crate::codegen::Target;
+use crate::diagnostics::{Diagnostic, DiagnosticId};
+use crate::driver::AnalyzeRequest;
+use crate::{Config, Target as ConfigTarget};
+
+fn pack(id: &str) -> crate::locale::LocalePack {
+    crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(id))
+        .unwrap_or_else(|err| panic!("installed {id} pack should load: {err:?}"))
+}
+
+fn diagnostics_with(config: Config, source: &str) -> Vec<Diagnostic> {
+    let session = crate::driver::Session::new(config);
+    match crate::driver::analyze_source(&session, "test.fab", source, AnalyzeRequest::default()) {
+        Ok(unit) => unit.diagnostics,
+        Err(diagnostics) => diagnostics,
+    }
+}
+
+fn latin(source: &str) -> Vec<Diagnostic> {
+    diagnostics_with(
+        Config::default()
+            .with_latin_locale()
+            .with_target(ConfigTarget::HirRust),
+        source,
+    )
+}
+
+fn english(source: &str) -> Vec<Diagnostic> {
+    diagnostics_with(Config::new().with_locale_pack(pack("en")), source)
+}
+
+fn arg_of<'a>(diagnostic: &'a Diagnostic, name: &str) -> Option<&'a str> {
+    diagnostic
+        .args
+        .iter()
+        .find(|arg| arg.name == name)
+        .map(|arg| arg.value.as_str())
+}
+
+fn assert_accepts(diagnostics: &[Diagnostic]) {
+    assert!(!diagnostics.iter().any(Diagnostic::is_error), "diagnostics: {diagnostics:?}");
+}
+
+fn expect(diagnostics: &[Diagnostic], id: DiagnosticId) -> &Diagnostic {
+    diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.is_error() && diagnostic.diagnostic_id == Some(id))
+        .unwrap_or_else(|| panic!("expected {id:?}, got: {diagnostics:?}"))
+}
+
+const INF_FILE: &str = r"
+genus Capsa {
+    sit inf a
+    sit exactus<inf> b
+    sit modulus<inf> c
+    sit saturatus<inf> d
+}
+
+functio transmitte(inf x) → inf {
+    redde x
+}
+
+incipit {
+    sit inf x ← 0
+    sit inf y ← transmitte(x)
+    sit Capsa c ← Capsa { a = y, b = x, c = y, d = x }
+    sit lista<inf> xs ← [x, y]
+    nota c.a
+    nota xs
+}
+";
+
+const AIR_INF_LOCAL: &str = r#"
+@ radix lane "air"
+functio p(i32 n) → i32 {
+    sit inf x ← 1
+    redde n
+}
+"#;
+
+#[test]
+fn a_file_declaring_the_four_spellings_checks_clean() {
+    assert_accepts(&latin(INF_FILE));
+}
+
+#[test]
+fn the_english_spellings_check_clean() {
+    assert_accepts(&english(
+        r"
+class Box {
+    let inf a
+    let trapping<inf> b
+    let wrapping<inf> c
+    let saturating<inf> d
+}
+
+fn carry(inf x) → saturating<inf> {
+    return x
+}
+
+main {
+    let trapping<inf> t ← 1
+    let wrapping<inf> w ← carry(t)
+    print w
+}
+",
+    ));
+}
+
+#[test]
+fn rejections_carry_their_catalog_code_and_issue() {
+    let tensor = latin("functio f(tensor<inf, [2]> t) → numerus { redde 0 }\n");
+    expect(&tensor, DiagnosticId::TensorElementUnbounded);
+
+    let kernel = latin("@ nucleum\n@ publica\nfunctio k(inf x) → u32 { redde 1 }\n");
+    let host = expect(&kernel, DiagnosticId::KernelHostType);
+    assert_eq!(arg_of(host, "family"), Some("inf"));
+
+    let air = latin(AIR_INF_LOCAL);
+    let air = expect(&air, DiagnosticId::AirUnboundedInteger);
+    assert_eq!(arg_of(air, "lane"), Some("air"));
+
+    let sugar = latin("functio f(linf x) → numerus { redde 0 }\n");
+    expect(&sugar, DiagnosticId::UnknownType);
+
+    // inf track U3: arithmetic and conversions are typed, not rejected.
+    assert_accepts(&latin("functio f(inf a, inf b) → inf { redde a + b }\n"));
+    assert_accepts(&latin("functio f(inf a) → i32 { redde a ↦ i32 ⊥ 0 }\n"));
+    let failable = latin("functio f(inf a) → i32 { redde a ↦ i32 }\n");
+    expect(&failable, DiagnosticId::FailableConversionRequiresHandler);
+    let literal = latin("incipit { sit numerus x ← 18446744073709551616\n nota x }\n");
+    expect(&literal, DiagnosticId::IntLiteralOutOfRange);
+}
+
+const INF_ARITHMETIC: &str = "incipit {\n sit inf x ← 5\n sit inf y ← x * x\n nota y\n}\n";
+const INF_BIG_LITERAL: &str = "incipit {\n sit inf x ← 18446744073709551616\n nota x\n}\n";
+
+/// inf track U4: the U3 fail-closed MIR gate (`inf_mir_unsupported_*`) is gone.
+/// Every `inf` operation lowers to MIR and validates, for the exact MIR runner
+/// to execute; the MIR-backed native targets fail closed at their own layer
+/// (`every_mir_backend_fails_closed`).
+#[test]
+fn inf_operations_lower_to_mir_with_no_gate() {
+    for source in [
+        INF_ARITHMETIC,
+        INF_BIG_LITERAL,
+        "functio f(inf a) → i32 { redde a ↦ i32 ⊥ 0 }\nincipit { nota f(3) }\n",
+        "functio f(inf a) → inf { redde -a }\nincipit { nota f(3) }\n",
+        "functio f(inf a) → inf ⇥ textus { redde a.power(2) }\nincipit { nota f(3) }\n",
+    ] {
+        let session = crate::driver::Session::new(
+            Config::default()
+                .with_latin_locale()
+                .with_target(ConfigTarget::MirStepper),
+        );
+        let unit = crate::driver::analyze_source(&session, "test.fab", source, AnalyzeRequest::default())
+            .unwrap_or_else(|diagnostics| panic!("analysis of {source}: {diagnostics:?}"));
+        crate::mir::dump_analyzed_unit(unit.application_view())
+            .unwrap_or_else(|errors| panic!("MIR lowering of {source}: {errors:?}"));
+    }
+}
+
+/// Value flow never changes a value, so it keeps lowering.
+#[test]
+fn inf_value_flow_still_lowers_to_mir() {
+    let session = crate::driver::Session::new(Config::default().with_latin_locale());
+    let unit =
+        crate::driver::analyze_source(&session, "test.fab", INF_FILE, AnalyzeRequest::default()).expect("inf analysis");
+    crate::mir::dump_analyzed_unit(unit.application_view()).expect("inf lowering");
+}
+
+/// The Faber re-emitter carries `inf` (it only re-spells types).
+#[test]
+fn the_faber_reemitter_keeps_inf() {
+    let result = compile_for_target_and_get_result_la(INF_FILE, Target::HirFaber);
+    assert_accepts(&result.diagnostics);
+}
+
+/// inf-wn: the widening node is the checker's, not the author's, so the Faber
+/// re-emitter prints the authored operand and no `↦ inf`.
+#[test]
+fn the_faber_reemitter_prints_nothing_for_an_implicit_widening() {
+    let source = "sit u64 u ← 5\nsit inf w ← u\nnota w\n";
+    let result = compile_for_target_and_get_result_la(&format!("incipit {{\n{source}}}\n"), Target::HirFaber);
+    assert_accepts(&result.diagnostics);
+    let Some(crate::Output::Faber(output)) = result.output else {
+        panic!("expected Faber output: {:?}", result.diagnostics);
+    };
+    assert!(output.code.contains("inf w ← u"), "{}", output.code);
+    assert!(!output.code.contains('↦'), "{}", output.code);
+}
+
+/// The Wasm MIR lane carries `numerus<inf>`: `crates/radix-mir-wasm/src/inf.rs`
+/// lowers the arithmetic, compare, shift, text and cast rows onto the closed
+/// `radix_abi::SYMBOL_INF_*` imports of `faber_rt_v1`, so the fixture compiles
+/// for Wasm like it does for the other carriers (sexp carries `inf` since
+/// inf-U6x).
+#[test]
+fn the_wasm_mir_backend_carries_inf() {
+    let result = compile_for_target_and_get_result_la(INF_FILE, Target::MirWasm);
+    assert_accepts(&result.diagnostics);
+}

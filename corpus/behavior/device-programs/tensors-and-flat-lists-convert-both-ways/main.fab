@@ -1,0 +1,107 @@
++++ toml
+origin = "crates/faber/tests/run_default_engine_test.rs::tensors_and_flat_lists_convert_like_the_interpreter"
+locale = "en"
+
+[case.expect]
+exit = 65
+stderr_contains = "expected 4 elements, got 1"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn poke(tensor<f32, [4]> src, i32 write, mut tensor<f32, [8]> dst) → void {
+    let i32 lo ← 0
+    let i32 hi ← 4
+
+    for range lo ‥ hi let k {
+        dst[k + write] ← src[k] * 2.0
+    }
+}
+
+fn exact(list<i32> cells) → tensor<i32, [2, 2]> ⇥ string {
+    let tensor<i32, [2, 2]> grid ← cells ↦ tensor<i32, [2, 2]>
+    return grid
+}
+
+main {
+    mut tensor<f32, [4]> src ← tf32[4] {}
+    src[[1]] ← 1.5
+    src[[3]] ← 2.5
+    mut tensor<f32, [8]> dst ← tf32[8] {}
+    poke(src, 0 ↦ i32, mut dst)
+    let list<f32> flat ← dst.flatten()
+    console.out ⇇ "§\n"(flat)
+    console.out ⇇ "§\n"(flat.length())
+    let list<f32> viaconv ← dst ↦ list<f32>
+    console.out ⇇ "§\n"(viaconv ≡ flat)
+    mut list<i32> cells ← empty
+    cells.append(1 ↦ i32)
+    cells.append(2 ↦ i32)
+    cells.append(3 ↦ i32)
+    cells.append(4 ↦ i32)
+
+    do {
+        let tensor<i32, [2, 2]> grid ← exact(cells)
+        console.out ⇇ "§\n"(grid[[1, 0]])
+        let list<i32> back ← grid.flatten()
+        console.out ⇇ "§\n"(back)
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught")
+    }
+
+    cells.append(5 ↦ i32)
+
+    do {
+        let tensor<i32, [2, 2]> grid ← exact(cells)
+        console.out ⇇ "§\n"(grid[[1, 0]])
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught")
+    }
+
+    mut list<bool> flags ← empty
+    flags.append(true)
+    flags.append(false)
+    let tensor<bool, [2]> mask ← flags ↦ tensor<bool, [2]>
+    console.out ⇇ "§\n"(mask[[0]])
+    console.out ⇇ "§\n"(mask.flatten())
+    mut list<f64> wide ← empty
+    wide.append(0.5)
+    wide.append(1.25)
+    let tensor<f64, [2]> pair ← wide ↦ tensor<f64, [2]>
+    console.out ⇇ "§\n"(pair.flatten())
+    mut list<f32, [8]> bounded ← empty
+    bounded.append(1.0)
+    bounded.append(2.0)
+    let tensor<f32, [8]> padded ← bounded ↦ tensor<f32, [8]> ⊥ 9.0
+    console.out ⇇ "§\n"(padded.flatten())
+    let tensor<f32, [4]> fallback ← tf32[4] {}
+    mut list<f32> short ← empty
+    short.append(1.0)
+    let tensor<f32, [4]> rescued ← short ↦ tensor<f32, [4]> ⊥ fallback
+    console.out ⇇ "§\n"(rescued[[0]])
+    console.out ⇇ "§\n"("before")
+    let tensor<f32, [4]> fatal ← short ↦ tensor<f32, [4]>
+    console.out ⇇ "§\n"(fatal[[0]])
+    console.out ⇇ "§\n"("after")
+}
+
++++ text stdout
+[0.0, 3.0, 0.0, 5.0, 0.0, 0.0, 0.0, 0.0]
+8
+true
+3
+[1, 2, 3, 4]
+caught
+true
+[true, false]
+[0.5, 1.25]
+[1.0, 2.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0]
+0.0
+before

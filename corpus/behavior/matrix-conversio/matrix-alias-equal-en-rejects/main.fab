@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+diagnostics = ["E1389"]
+
++++ faber
+type Mat<size R, size C> = matrix<f32, [R, C]>
+fn convert(Mat<2, 2> a) → Mat<2, 2> {
+    return a ↦ Mat<2, 2>
+}

@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+diagnostics = ["E1016"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+main {
+    let int value ← reduce via max from 2 ‥ 2
+    console.out ⇇ "§\n"( value)
+}

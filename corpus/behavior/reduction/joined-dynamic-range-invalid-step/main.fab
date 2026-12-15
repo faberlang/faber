@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+[case.expect]
+exit_nonzero = true
+stderr_contains = "range step must be positive"
+
++++ faber
+fn fold(tensor<int, [0]> a, int n, int stride) → int {
+    return reduce via sum exclusive n with a with exclusive 0 step stride let i with x with j { return i + x + j }
+}
+main {
+    let tensor<int, [0]> a ← empty
+    let int result ← fold(a, 1, 0)
+}
+
++++ text stdout

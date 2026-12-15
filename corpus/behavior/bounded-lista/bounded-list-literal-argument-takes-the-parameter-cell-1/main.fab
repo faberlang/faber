@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bounded_lista_test.rs::bounded_list_literal_argument_takes_the_parameter_cell"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio consume(lista<numerus, [3]> xs) → vacuum {
+    console.out ⇇ "§\n"(xs)
+}
+
+incipit {
+    consume([1, 2])
+}

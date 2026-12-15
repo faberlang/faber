@@ -1,0 +1,4 @@
+@ radix lane "air"
+functio loss(tf32[2, 3] logits, tf32[2, 3] targets) → f32 {
+    redde logits.cross_entropy(targets)
+}

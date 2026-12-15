@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/expanded_axis_test.rs::expanded_axis_out_of_range_is_refused"
+locale = "la"
+diagnostics = ["E0875"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit tf32[2, 3] s ← vacua
+  sit _ r ← s.expande([2, 4, 3], axis 5)
+  console.out ⇇ "§\n"(r)
+}

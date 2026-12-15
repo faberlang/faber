@@ -1,0 +1,40 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/shape_guard_call_test.rs::tensor_shape_guard_before_nontext_try_call_ends_run_with_shape_failure"
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "tensor runtime shape mismatch"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn runtime_extent(int value) → int {
+    return value
+}
+
+# A call whose run-time extents do not agree fails before the callee body
+# runs; nothing catches it here, so the run ends.
+fn same_rows<size N>(ref tf32[N, 2] left, ref tf32[N, 2] right) → int {
+    console.out ⇇ "§\n"("entered")
+    return left.length()
+}
+
+main {
+    let int n ← runtime_extent(2)
+    let int m ← runtime_extent(3)
+    let list<f32> flat_left ← [1.0, 2.0, 3.0, 4.0]
+    let list<f32> flat_right ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let tf32[size n, 2] left ← flat_left ↦ tensor<f32, [size n, 2]>
+    let tf32[size m, 2] right ← flat_right ↦ tensor<f32, [size m, 2]>
+    console.out ⇇ "§\n"(same_rows(left, left))
+    console.out ⇇ "§\n"(same_rows(left, right))
+    console.out ⇇ "§\n"("after")
+}
+
++++ text stdout
+entered
+4

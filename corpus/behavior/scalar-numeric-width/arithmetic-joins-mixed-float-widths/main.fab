@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/scalar_numeric_width_test.rs::arithmetic_joins_mixed_float_widths"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio add(f32 x, f64 y) → f64 {
+    redde x + y
+}

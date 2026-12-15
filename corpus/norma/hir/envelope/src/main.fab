@@ -1,0 +1,1610 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:hir" let hir
+import from "norma:fs" let fs
+import from "norma:hir/envelope" let envelope
+import from "norma:hir/types" let types
+import from "norma:hir/module" let module
+import from "norma:hir/body" let body
+import from "norma:sexp" let sexp
+import from "norma:ir/wire" let wire
+
+# The small fixture is native schema 161; console/provider fixtures below are
+# intentionally projected from schemas 165/164 to the pinned 161 slice, not
+# native compiler output. This is compatibility parity, not current-wire parity.
+# The current native schema also changes expression and presentation shapes
+# (including removal of legacy output), so a header-only bump is not parity.
+# Decode costs (input bytes / wire nodes): small 3245 / 337; projected
+# provider 30309 / 2377. Assertions below measure the actual decoder input.
+# The small native test fixture is pinned at the revision below. The HIR section
+# marker is excluded; the wire reader receives the S-expression body.
+# HIR: radix-hir-fhir/tests/lean-consumer/unit.fhir at 201463c455bbd1e8e6b54b27eac475588805b424.
+fn hir_fixture() → string {
+    return "(\n  artifact\n  (header 161 2274128918431553436)\n  (source \"abc123\" \"test.faber\")\n  (interner \"Salve, Munde!\")\n  (\n    type-table\n    (next-index-var 0)\n    (unspecified-shape " + "#nil)\n    (authored-bits 0)\n    (authored-page-width " + "#f)\n    (indices)\n    (\n      types\n      (primitive string)\n      (primitive int)\n      (primitive float)\n      (primitive bool)\n      (primitive none)\n      (primitive void)\n      (primitive never)\n      (primitive unknown)\n      (primitive bytes)\n      (primitive regex)\n      (primitive match)\n      (primitive json)\n      (primitive value)\n      (primitive ascii)\n      (primitive char)\n      (primitive instant)\n      (primitive signed)\n      (primitive unsigned)\n      (primitive decimal)\n    )\n  )\n  (resolved-generic-calls)\n  (\n    tensor-edge-policies\n    (calls)\n    (shifted-expressions)\n    (shifted-view-expressions)\n    (shifted-bindings)\n    (shifted-view-bindings)\n    (checked-call-contexts)\n    (function-requirements)\n    (provider-impls)\n    (ordering-comparisons)\n    (word-routes)\n  )\n  (\n    shape-obligations\n    (calls)\n    (call-size-bindings)\n    (functions)\n    (stores)\n    (function-size-bindings)\n    (proven-indexes)\n  )\n  (provenance)\n  (kernel-requirements)\n  (discard-exprs)\n  (\n    module\n    (items)\n    (\n      block\n      (\n        statements\n        (\n          statement\n          0\n          (span 0 0)\n          (\n            expr\n            (\n              expression\n              2\n              (span 0 0)\n              5\n              (\n                output\n                print\n                (\n                  arguments\n                  (\n                    expression\n                    1\n                    (span 0 0)\n                    0\n                    (literal (string \"Salve, Munde!\"))\n                  )\n                )\n              )\n            )\n          )\n        )\n      )\n      " + "#nil\n      (span 0 0)\n      (discipline " + "#false " + "#false " + "#false)\n      " + "#nil\n      " + "#nil\n    )\n    (annotations)\n    " + "#nil\n    " + "#false\n  )\n  (\n    presentation\n    (\n      trivia\n      (owners)\n      (attachments)\n      (block-ends)\n      (program-end 0 (span 0 0))\n      implicit\n      " + "#nil\n    )\n    (exprs (marks) (payloads))\n    (\n      loops\n      (conv-binders)\n      (axis-sugar)\n      (scan-conversions)\n      (range-coords)\n    )\n    (bindings (discards) (destructures) (modifiers))\n    (decls (dmarks) (ordered-enums) (variant-paths))\n    (authored-types)\n    (reduction-preludes)\n    (test-hooks)\n  )\n  " + "#nil\n  (\n    resolver\n    (namespace-exports)\n    (file-interfaces)\n    (symbols)\n    (imported-nominal-types)\n    (ambiguous-nominal-types)\n    (conversions)\n    (module-bindings)\n    (shader-roles)\n  )\n  (libraries (bindings) (items) (exports) (reexports))\n  (function-facts (entries) " + "#nil)\n  (resolved-uses)\n  (lanes)\n  (gpu-builtins)\n  (providers)\n  (\n    contract-roles\n    (ordering " + "#nil)\n    (ordering-bindings)\n    (closing " + "#nil)\n    (sinking " + "#nil)\n    (sinking-bindings)\n  )\n  (kernel-eligibility)\n  (display-tokens \"true\" \"false\" \"none\" \"tuple\")\n  " + "#nil\n  (deprecations (module " + "#nil) (policies) (definitions) (members))\n  (stamp 42)\n  (portable-policy \"\")\n  (callable-discipline)\n  (conversion-policy-verdicts)\n  (local-constant-facts)\n)\n"
+}
+
+fn limits() → envelope.Limits {
+    let sexp.Limits budget ← sexp.Limits { bytes = 16384, nodes = 4096, children = 4096, atom_bytes = 4096, depth = 128 }
+    return envelope.Limits { wire = budget, sections = 10 }
+}
+
+fn outcome(string source, envelope.Limits budget) → string {
+    do {
+        hir.decode(source ↦ list<b8>, envelope.OwnerId { value = 1 }, budget)
+        return "ok"
+    }
+    catch err {
+        match err {
+            case Malformed let reason, node { return "malformed" }
+            case UnsupportedSchema let reason { return "schema" }
+            case UnsupportedShape let reason { return "shape" }
+            case LimitExceeded let reason { return "limit" }
+            case InvalidReference let reason { return "reference" }
+            case AliasCycle let reason { return "cycle" }
+            case WrongOwner let reason { return "owner" }
+            case UnsupportedConstruct let reason { return "construct" }
+        }
+    }
+}
+
+fn def_outcome(string source, int expected) → bool {
+    mut sexp.Tree tree ← sexp.Tree { nodes = [], kids = [], root = 0 }
+
+    do { tree ← wire.parse_hir(source ↦ list<b8>, limits().wire) }
+    catch err { return false }
+
+    do {
+        let envelope.DefId id ← envelope.decode_def(tree, tree.root, envelope.OwnerId { value = 1 })
+        return id.raw ≡ expected
+    }
+    catch err { return false }
+}
+
+fn table_tests(string fixture, envelope.Limits budget) → void ⇥ envelope.HirError {
+    let envelope.OwnerId owner ← envelope.OwnerId { value = 1 }
+    let envelope.Envelope unit ← hir.decode(fixture ↦ list<b8>, owner, budget)
+    # Schema-161 small fixture, measured after UTF-8 encoding.
+    assert (fixture ↦ list<b8>).length() ≡ 3245
+    assert unit.tree.nodes.length() ≡ 337
+    let envelope.Envelope other ← hir.decode(fixture ↦ list<b8>, envelope.OwnerId { value = 2 }, budget)
+    let types.Tables table ← hir.decode_tables(unit)
+    let types.Tables other_table ← hir.decode_tables(other)
+    let envelope.Envelope duplicate ← hir.decode(fixture.replace("(interner \"Salve, Munde!\")", "(interner \"Salve, Munde!\" \"Salve, Munde!\")") ↦ list<b8>, owner, budget)
+
+    do {
+        hir.decode_tables(duplicate)
+        panic "duplicate interner entry accepted"
+    }
+    catch err {
+        match err {
+            case Malformed let reason, node { }
+            case _ { panic "wrong error" }
+        }
+    }
+
+    assert table.symbol_count ≡ 1
+    assert table.type_count ≡ 19
+    assert hir.symbol(table, envelope.SymbolId { owner = owner, index = 0 }) ≡ "Salve, Munde!"
+    let string ordered_source ← fixture.replace("(interner \"Salve, Munde!\")", "(interner \"Salve, Munde!\" \"second\")")
+    let envelope.Envelope ordered_unit ← hir.decode(ordered_source ↦ list<b8>, owner, budget)
+    let types.Tables ordered ← hir.decode_tables(ordered_unit)
+    assert hir.symbol(ordered, envelope.SymbolId { owner = owner, index = 0 }) ≡ "Salve, Munde!"
+    assert hir.symbol(ordered, envelope.SymbolId { owner = owner, index = 1 }) ≡ "second"
+
+    let list<string> expected ← ["string", "int", "float", "bool", "none", "void", "never", "unknown", "bytes", "regex", "match", "json", "value", "ascii", "char", "instant", "signed", "unsigned", "decimal"]
+
+    for range 0 ‥ expected.length() let i {
+        let types.TypeNode ty ← hir.type_of(table, envelope.TypeId { owner = owner, index = i })
+
+        match ty {
+            case Primitive let name { assert name ≡ expected[i] }
+            case _ { panic "expected primitive" }
+        }
+
+        let envelope.TypeId resolved ← hir.resolve_alias(table, envelope.TypeId { owner = owner, index = i })
+        assert resolved.index ≡ i
+    }
+
+    do {
+        hir.symbol(table, envelope.SymbolId { owner = other_table.artifact.owner, index = 0 })
+        panic "foreign symbol accepted"
+    }
+    catch err {
+        match err {
+            case WrongOwner let reason { }
+            case _ { panic "wrong error" }
+        }
+    }
+
+    do {
+        hir.type_of(table, envelope.TypeId { owner = other_table.artifact.owner, index = 0 })
+        panic "foreign type accepted"
+    }
+    catch err {
+        match err {
+            case WrongOwner let reason { }
+            case _ { panic "wrong error" }
+        }
+    }
+
+    do {
+        hir.resolve_alias(table, envelope.TypeId { owner = other_table.artifact.owner, index = 0 })
+        panic "foreign alias lookup accepted"
+    }
+    catch err {
+        match err {
+            case WrongOwner let reason { }
+            case _ { panic "wrong error" }
+        }
+    }
+
+    do {
+        hir.symbol(table, envelope.SymbolId { owner = owner, index = -1 })
+        panic "negative symbol accepted"
+    }
+    catch err {
+        match err {
+            case InvalidReference let reason { }
+            case _ { panic "wrong error" }
+        }
+    }
+
+    do {
+        hir.symbol(table, envelope.SymbolId { owner = owner, index = 1 })
+        panic "dangling symbol accepted"
+    }
+    catch err {
+        match err {
+            case InvalidReference let reason { }
+            case _ { panic "wrong error" }
+        }
+    }
+
+    do {
+        hir.type_of(table, envelope.TypeId { owner = owner, index = 19 })
+        panic "dangling type accepted"
+    }
+    catch err {
+        match err {
+            case InvalidReference let reason { }
+            case _ { panic "wrong error" }
+        }
+    }
+
+    let string extra ← "(primitive decimal) (alias (def user 0) 20) (alias (def user 1) 1) (alias (def user 2) 22) (alias (def user 3) 21) (alias (def user 4) 999) (array 1) (struct (def user 5)) (func (type-params) (params (param-type 1 owned " + "#false " + "#true)) 5 " + "#nil " + "#false " + "#false " + "#false " + "#true " + "#false " + "#false) (alias (def user 6) 27) (alias (def user 7) 18446744073709551615) (sized-numeric int i32) (func (type-params) (params (param-type 999 owned " + "#false " + "#false)) 1 " + "#nil " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false) (func (type-params) (params) 999 " + "#nil " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false)"
+    let envelope.Envelope extended ← hir.decode(fixture.replace("(primitive decimal)", extra) ↦ list<b8>, owner, budget)
+    let types.Tables extended_table ← hir.decode_tables(extended)
+    let types.TypeNode alias ← hir.type_of(extended_table, envelope.TypeId { owner = owner, index = 19 })
+
+    match alias {
+        case Alias let definition, target {
+            assert definition.raw ≡ 4096
+            assert target.owner.value ≡ 1
+            assert target.index ≡ 20
+        }
+        case _ { panic "expected alias" }
+    }
+
+    let envelope.TypeId resolved ← hir.resolve_alias(extended_table, envelope.TypeId { owner = owner, index = 19 })
+    assert resolved.index ≡ 1
+
+    let types.TypeNode unsupported ← hir.type_of(extended_table, envelope.TypeId { owner = owner, index = 24 })
+
+    match unsupported {
+        case UnsupportedType let kind, node { assert kind ≡ "array" }
+        case _ { panic "expected unsupported type" }
+    }
+
+    let types.TypeNode nominal ← hir.type_of(extended_table, envelope.TypeId { owner = owner, index = 25 })
+
+    match nominal {
+        case Nominal let kind, definition {
+            assert kind ≡ "struct"
+            assert definition.raw ≡ 4101
+            assert definition.owner.value ≡ 1
+        }
+        case _ { panic "expected nominal" }
+    }
+
+    let types.TypeNode function ← hir.type_of(extended_table, envelope.TypeId { owner = owner, index = 26 })
+
+    match function {
+        case Function let params, result, error_index, flags, type_params {
+            assert params.length() ≡ 1
+            assert params[0].ty.index ≡ 1
+            assert params[0].mode ≡ "owned"
+            assert params[0].is_sponte
+            assert result.index ≡ 5
+            assert error_index ≡ -1
+            assert flags[3]
+        }
+        case _ { panic "expected function" }
+    }
+
+    do {
+        hir.resolve_alias(extended_table, envelope.TypeId { owner = owner, index = 21 })
+        panic "alias cycle accepted"
+    }
+    catch err {
+        match err {
+            case AliasCycle let reason { }
+            case _ { panic "wrong error" }
+        }
+    }
+
+    let types.TypeNode scalar ← hir.type_of(extended_table, envelope.TypeId { owner = owner, index = 29 })
+
+    match scalar {
+        case Scalar let kind, detail, width_node, node {
+            assert kind ≡ "sized-numeric"
+            assert detail ≡ "int"
+            let sexp.SexpNode width ← extended.tree.nodes[width_node]
+
+            match width {
+                case Symbol let name { assert name ≡ "i32" }
+                case _ { panic "expected width" }
+            }
+        }
+        case _ { panic "expected scalar" }
+    }
+
+    do {
+        hir.type_of(extended_table, envelope.TypeId { owner = owner, index = 30 })
+        panic "dangling function parameter accepted"
+    }
+    catch err {
+        match err {
+            case InvalidReference let reason { }
+            case _ { panic "wrong error" }
+        }
+    }
+
+    do {
+        hir.type_of(extended_table, envelope.TypeId { owner = owner, index = 31 })
+        panic "dangling function result accepted"
+    }
+    catch err {
+        match err {
+            case InvalidReference let reason { }
+            case _ { panic "wrong error" }
+        }
+    }
+
+    do {
+        hir.resolve_alias(extended_table, envelope.TypeId { owner = owner, index = 27 })
+        panic "self alias accepted"
+    }
+    catch err {
+        match err {
+            case AliasCycle let reason { }
+            case _ { panic "wrong error" }
+        }
+    }
+
+    do {
+        hir.resolve_alias(extended_table, envelope.TypeId { owner = owner, index = 28 })
+        panic "overflowing alias accepted"
+    }
+    catch err {
+        match err {
+            case InvalidReference let reason { }
+            case _ { panic "wrong error" }
+        }
+    }
+
+    do {
+        hir.resolve_alias(extended_table, envelope.TypeId { owner = owner, index = 23 })
+        panic "dangling alias accepted"
+    }
+    catch err {
+        match err {
+            case InvalidReference let reason { }
+            case _ { panic "wrong error" }
+        }
+    }
+}
+
+fn module_outcome(string source, envelope.Limits budget) → string {
+    do {
+        let envelope.Envelope artifact ← hir.decode(source ↦ list<b8>, envelope.OwnerId { value = 10 }, budget)
+        hir.decode_module(artifact, 4, 4)
+        return "ok"
+    }
+    catch err {
+        match err {
+            case Malformed let reason, node { return "malformed" }
+            case InvalidReference let reason { return "reference" }
+            case UnsupportedConstruct let reason { return "unsupported" }
+            case LimitExceeded let reason { return "limit" }
+            case _ { return "other" }
+        }
+    }
+}
+
+# The same console sink fixture is checked by Rust load_sexp's lean consumer test.
+fn console_sink_test() → void ⇥ envelope.HirError {
+    let string original ← fs.read_file("../../../../crates/radix-hir-fhir/tests/lean-consumer/unit.fhir") ⊥ ""
+    let string fixture ← original.replace("(header 165 1635885849521996299)", "(header 161 2274128918431553436)")
+    assert original ≢ fixture
+    let envelope.Envelope artifact ← hir.decode(fixture ↦ list<b8>, envelope.OwnerId { value = 20 }, limits())
+    let module.Module decoded ← hir.decode_module(artifact, 1, 1)
+    let module.Unit unit ← decoded.units[0]
+    let body.Block block ← hir.decode_block(unit.tables, unit.entry_body)
+    let list<body.Expression> expressions ← hir.walk_block(unit.tables, block, 4)
+    assert block.statements.length() ≡ 1
+    assert block.statements[0].id ≡ 5
+    assert expressions.length() ≡ 4
+    assert expressions[0].id ≡ 4
+    assert expressions[1].id ≡ 2
+    assert expressions[2].id ≡ 1
+    assert expressions[3].id ≡ 3
+    assert expressions[0].kind ≡ "sink-into"
+    assert expressions[0].ty.index ≡ 5
+    assert expressions[1].kind ≡ "field"
+    assert expressions[1].detail ≡ "out"
+    assert expressions[2].kind ≡ "path"
+    assert expressions[2].definition.raw ≡ unit.imports[0].items[0].definition.raw
+    assert expressions[2].definition.owner.value ≡ 20
+    assert expressions[3].kind ≡ "literal"
+    assert expressions[3].ty.index ≡ 0
+    assert expressions[3].literal_value ≡ "Salve, Munde!"
+
+    let string missing ← fixture.replace("(path (def user 2))", "(path (def user 999))")
+    let envelope.Envelope bad ← hir.decode(missing ↦ list<b8>, envelope.OwnerId { value = 20 }, limits())
+    let module.Module bad_module ← hir.decode_module(bad, 1, 1)
+    let module.Unit bad_unit ← bad_module.units[0]
+    let body.Block bad_block ← hir.decode_block(bad_unit.tables, bad_unit.entry_body)
+
+    do {
+        hir.walk_block(bad_unit.tables, bad_block, 4)
+        panic "dangling sink path accepted"
+    }
+    catch err {
+        match err {
+            case InvalidReference let reason { }
+            case _ { panic "wrong sink path error" }
+        }
+    }
+
+    let string unknown_field ← fixture.replace("\"out\"\n                  )", "\"missing\"\n                  )")
+    assert unknown_field ≢ fixture
+    let envelope.Envelope bad_field ← hir.decode(unknown_field ↦ list<b8>, envelope.OwnerId { value = 20 }, limits())
+    let module.Module bad_field_module ← hir.decode_module(bad_field, 1, 1)
+    let module.Unit bad_field_unit ← bad_field_module.units[0]
+    let body.Block bad_field_block ← hir.decode_block(bad_field_unit.tables, bad_field_unit.entry_body)
+
+    do {
+        hir.walk_block(bad_field_unit.tables, bad_field_block, 4)
+        panic "unknown field symbol accepted"
+    }
+    catch err {
+        match err {
+            case InvalidReference let reason { }
+            case _ { panic "wrong sink field error" }
+        }
+    }
+}
+
+# Root unit from package analysis of two console writes; providers are omitted.
+# Rust checks the generated unit and this fixture against the same facts.
+fn generated_console_test() → void ⇥ envelope.HirError {
+    let string original ← fs.read_file("console.fhir") ⊥ ""
+    let string fixture ← original.replace("(header 165 1635885849521996299)", "(header 161 2274128918431553436)")
+    assert original ≢ fixture
+    let sexp.Limits wire_budget ← sexp.Limits { bytes = 65536, nodes = 32768, children = 32768, atom_bytes = 4096, depth = 128 }
+    let envelope.Limits budget ← envelope.Limits { wire = wire_budget, sections = 10 }
+    let envelope.Envelope artifact ← hir.decode(fixture ↦ list<b8>, envelope.OwnerId { value = 30 }, budget)
+    let module.Module decoded ← hir.decode_module(artifact, 0, 0)
+    let module.Unit unit ← decoded.units[0]
+    let body.Block block ← hir.decode_block(unit.tables, unit.entry_body)
+    let list<body.Expression> expressions ← hir.walk_block(unit.tables, block, 8)
+    assert block.statements.length() ≡ 2
+    assert block.statements[0].id ≡ 1
+    assert block.statements[1].id ≡ 6
+    assert expressions.length() ≡ 8
+    let list<int> ids ← [2, 3, 4, 5, 7, 8, 9, 10]
+
+    for range 0 ‥ 8 let i { assert expressions[i].id ≡ ids[i] }
+
+    for from [0, 4] let i {
+        assert expressions[i].kind ≡ "sink-into"
+        assert expressions[i].ty.index ≡ 5
+        assert expressions[i + 1].kind ≡ "field"
+        assert expressions[i + 1].detail ≡ "out"
+        assert expressions[i + 1].ty.index ≡ 33
+        assert expressions[i + 2].kind ≡ "path"
+        assert expressions[i + 2].definition.raw ≡ unit.imports[0].items[0].definition.raw
+        assert expressions[i + 2].definition.owner.value ≡ 30
+        assert expressions[i + 3].kind ≡ "literal"
+        assert expressions[i + 3].ty.index ≡ 0
+    }
+
+    assert expressions[3].literal_value ≡ "first"
+    assert expressions[7].literal_value ≡ "second"
+}
+
+fn route_outcome(string fixture, envelope.Limits budget, string route) → string {
+    let string needle ← "(parameters)\n                            " + "#nil\n                            " + "#nil\n                            (store return"
+    let string replacement ← "(parameters)\n                            " + "#nil\n                            " + route + "\n                            (store return"
+    let string source ← fixture.replace(needle, replacement)
+    assert source ≢ fixture
+
+    do {
+        let envelope.Envelope artifact ← hir.decode(source ↦ list<b8>, envelope.OwnerId { value = 100 }, budget)
+        let module.Module decoded ← hir.decode_module(artifact, 1, 1)
+        let module.Unit provider ← decoded.units[1]
+        let body.Block block ← hir.decode_block(provider.tables, provider.functions[0].body)
+        hir.decode_expression(provider.tables, block.statements[0].expression)
+        return "ok"
+    }
+    catch err {
+        match err {
+            case InvalidReference let reason { return "reference" }
+            case Malformed let reason, node { return "malformed" }
+            case _ { return "other" }
+        }
+    }
+}
+
+# Generated by schema-164 `faber emit -t hir` from a local provider import.
+# The two schema differences below project this fixture onto the pinned 161 slice.
+fn generated_provider_test() → void ⇥ envelope.HirError {
+    let string original ← fs.read_file("provider.fhir") ⊥ ""
+    let string fixture ← original.replace("(header 164 17010403993399033230)", "(header 161 2274128918431553436)").replace("          (authored-wide-int " + "#nil)\n", "")
+    assert original.replace("(header 164 17010403993399033230)", "") ≢ original
+    assert original.replace("          (authored-wide-int " + "#nil)\n", "") ≢ original
+    let sexp.Limits wire_budget ← sexp.Limits { bytes = 65536, nodes = 32768, children = 32768, atom_bytes = 4096, depth = 128 }
+    let envelope.Limits budget ← envelope.Limits { wire = wire_budget, sections = 10 }
+    let envelope.Envelope artifact ← hir.decode(fixture ↦ list<b8>, envelope.OwnerId { value = 100 }, budget)
+    # Cost of the actual projected bytes, not the schema-164 original.
+    assert (fixture ↦ list<b8>).length() ≡ 30309
+    assert artifact.tree.nodes.length() ≡ 2377
+    let module.Module decoded ← hir.decode_module(artifact, 1, 1)
+    assert decoded.units.length() ≡ 2
+    let module.Unit root ← decoded.units[0]
+    let module.Unit provider ← decoded.units[1]
+    assert root.entry_present
+    assert root.entry_args_index ≡ -1
+    assert ¬ root.entry_async
+    assert root.functions.length() ≡ 1
+    assert hir.symbol(root.tables, root.functions[0].name) ≡ "main_value"
+    assert root.functions[0].parameters[0].ty.index ≡ 1
+    assert root.functions[0].return_type.index ≡ 1
+    assert hir.symbol(root.tables, root.imports[0].path) ≡ "./provider"
+    assert provider.parent ≡ 0
+    assert provider.path ≡ "./provider"
+    assert ¬ provider.entry_present
+    assert hir.symbol(provider.tables, provider.functions[0].name) ≡ "twice"
+    assert provider.functions[0].parameters[0].ty.index ≡ 1
+    assert provider.functions[0].return_type.index ≡ 1
+    assert root.imports[0].items[0].definition.raw ≡ provider.functions[0].definition.raw
+    assert root.imports[0].items[0].definition.owner.value ≢ provider.functions[0].definition.owner.value
+    let body.Block entry ← hir.decode_block(root.tables, root.entry_body)
+    let int outer ← entry.statements[0].expression
+    let int kind ← wire.child(root.tables.artifact.tree, outer, 4) ⊥ -1
+    let int arguments ← wire.child(root.tables.artifact.tree, kind, 4) ⊥ -1
+    let int argument ← wire.child(root.tables.artifact.tree, arguments, 1) ⊥ -1
+    let int call_node ← wire.child(root.tables.artifact.tree, argument, 4) ⊥ -1
+    let body.Expression invocation ← hir.decode_expression(root.tables, call_node)
+    assert invocation.kind ≡ "call"
+    assert invocation.ty.index ≡ 1
+    assert invocation.children.length() ≡ 2
+    let body.Expression callee ← hir.decode_expression(root.tables, invocation.children[0])
+    let body.Expression call_argument ← hir.decode_expression(root.tables, invocation.children[1])
+    assert callee.kind ≡ "path"
+    assert callee.definition.raw ≡ root.functions[0].definition.raw
+    assert callee.definition.owner.value ≡ root.tables.artifact.owner.value
+    assert hir.lookup_function_path(root, callee).definition.raw ≡ root.functions[0].definition.raw
+
+    do {
+        hir.lookup_function_path(provider, callee)
+        panic "cross-owner function path accepted"
+    }
+    catch err {
+        match err {
+            case WrongOwner let reason { }
+            case _ { panic "wrong function path owner error" }
+        }
+    }
+
+    do {
+        hir.lookup_function_path(root, call_argument)
+        panic "non-path function lookup accepted"
+    }
+    catch err {
+        match err {
+            case UnsupportedConstruct let reason { }
+            case _ { panic "wrong non-path function lookup error" }
+        }
+    }
+
+    assert call_argument.kind ≡ "literal"
+    assert call_argument.literal_value ≡ "2"
+    let list<body.Expression> call_order ← hir.walk_expression(root.tables, call_node, 3)
+    assert call_order.length() ≡ 3
+    assert call_order[0].kind ≡ "call"
+    assert call_order[1].kind ≡ "path"
+    assert call_order[2].literal_value ≡ "2"
+
+    # The same generated call with an authored integer spelling also loads in Rust.
+    let string spelled_fixture ← fixture.replace("\"import\"", "\"import\" \"0x2\"").replace("(span 113 114)\n                              1\n                              (literal (int 2))", "(span 113 114)\n                              1\n                              (literal (int-text 2 \"0x2\"))")
+    let envelope.Envelope spelled_artifact ← hir.decode(spelled_fixture ↦ list<b8>, envelope.OwnerId { value = 200 }, budget)
+    let module.Module spelled_module ← hir.decode_module(spelled_artifact, 1, 1)
+    let module.Unit spelled_root ← spelled_module.units[0]
+    let body.Block spelled_entry ← hir.decode_block(spelled_root.tables, spelled_root.entry_body)
+    let int spelled_outer ← spelled_entry.statements[0].expression
+    let int spelled_kind ← wire.child(spelled_root.tables.artifact.tree, spelled_outer, 4) ⊥ -1
+    let int spelled_args ← wire.child(spelled_root.tables.artifact.tree, spelled_kind, 4) ⊥ -1
+    let int spelled_arg ← wire.child(spelled_root.tables.artifact.tree, spelled_args, 1) ⊥ -1
+    let int spelled_call_node ← wire.child(spelled_root.tables.artifact.tree, spelled_arg, 4) ⊥ -1
+    let body.Expression spelled_call ← hir.decode_expression(spelled_root.tables, spelled_call_node)
+    let body.Expression spelled_number ← hir.decode_expression(spelled_root.tables, spelled_call.children[1])
+    assert spelled_number.detail ≡ "int-text"
+    assert spelled_number.literal_value ≡ "2"
+    assert hir.symbol(spelled_root.tables, spelled_number.literal_spelling) ≡ "0x2"
+    assert spelled_number.literal_spelling.owner.value ≡ 200
+    assert spelled_number.ty.index ≡ 1
+    assert spelled_number.owner.value ≡ 200
+
+    do {
+        hir.walk_expression(root.tables, call_node, 2)
+        panic "expression traversal budget exceeded"
+    }
+    catch err {
+        match err {
+            case LimitExceeded let reason { }
+            case _ { panic "wrong expression budget error" }
+        }
+    }
+
+    let body.Block function_body ← hir.decode_block(provider.tables, provider.functions[0].body)
+    assert function_body.statements.length() ≡ 1
+    let body.Expression conversion ← hir.decode_expression(provider.tables, function_body.statements[0].expression)
+    assert conversion.kind ≡ "conversion"
+    assert conversion.ty.index ≡ 1
+    let body.Expression product ← hir.decode_expression(provider.tables, conversion.children[0])
+    assert product.kind ≡ "binary"
+    assert product.detail ≡ "mul"
+    assert product.ty.index ≡ 34
+    assert product.children.length() ≡ 2
+    let body.Expression parameter ← hir.decode_expression(provider.tables, product.children[0])
+    let body.Expression factor ← hir.decode_expression(provider.tables, product.children[1])
+    assert parameter.kind ≡ "path"
+    assert parameter.definition.raw ≡ provider.functions[0].parameters[0].definition.raw
+    assert parameter.definition.owner.value ≡ provider.tables.artifact.owner.value
+    assert hir.lookup_parameter_path(provider.tables, provider.functions[0], parameter).definition.raw ≡ parameter.definition.raw
+
+    do {
+        hir.lookup_parameter_path(root.tables, provider.functions[0], parameter)
+        panic "cross-owner parameter path accepted"
+    }
+    catch err {
+        match err {
+            case WrongOwner let reason { }
+            case _ { panic "wrong parameter path owner error" }
+        }
+    }
+
+    do {
+        hir.lookup_parameter_path(root.tables, root.functions[0], callee)
+        panic "missing parameter path accepted"
+    }
+    catch err {
+        match err {
+            case InvalidReference let reason { }
+            case _ { panic "wrong missing parameter path error" }
+        }
+    }
+
+    do {
+        hir.lookup_parameter_path(provider.tables, provider.functions[0], factor)
+        panic "non-path parameter lookup accepted"
+    }
+    catch err {
+        match err {
+            case UnsupportedConstruct let reason { }
+            case _ { panic "wrong non-path parameter lookup error" }
+        }
+    }
+
+    assert factor.kind ≡ "literal"
+    assert factor.detail ≡ "int"
+    assert factor.literal_value ≡ "2"
+    assert conversion.conversion_target.index ≡ 1
+    assert route_outcome(fixture, budget, "(function-route (def hir-synthetic 0) " + "#false)") ≡ "ok"
+    assert route_outcome(fixture, budget, "(function-route (def builtin 1) " + "#false)") ≡ "ok"
+    assert route_outcome(fixture, budget, "(function-route (def user 999) " + "#false)") ≡ "reference"
+    assert route_outcome(fixture, budget, "(function-route (def builtin 1) bogus)") ≡ "malformed"
+    assert route_outcome(fixture, budget, "(enum-route (to-int) (members (conversion-member (def hir-synthetic 0) \"twice\" (none))))") ≡ "ok"
+    assert route_outcome(fixture, budget, "(enum-route (to-int) (members (conversion-member (def builtin 1) \"twice\" (some -9223372036854775808))))") ≡ "ok"
+    assert route_outcome(fixture, budget, "(enum-route (to-int) (members (conversion-member (def builtin 1) \"twice\" (some +9223372036854775807))))") ≡ "ok"
+    assert route_outcome(fixture, budget, "(enum-route (to-int) (members (conversion-member (def builtin 1) \"twice\" (some +9223372036854775808))))") ≡ "malformed"
+    assert route_outcome(fixture, budget, "(enum-route (bogus) (members))") ≡ "malformed"
+    assert route_outcome(fixture, budget, "(enum-route (to-int) (members (conversion-member (def user 999) \"twice\" (none))))") ≡ "reference"
+    let string builtin_source ← fixture.replace("(path (def hir-synthetic 0))", "(path (def builtin 1))")
+    assert builtin_source ≢ fixture
+    let envelope.Envelope builtin_artifact ← hir.decode(builtin_source ↦ list<b8>, envelope.OwnerId { value = 100 }, budget)
+    let module.Module builtin_module ← hir.decode_module(builtin_artifact, 1, 1)
+    let module.Unit builtin_provider ← builtin_module.units[1]
+    let body.Block builtin_block ← hir.decode_block(builtin_provider.tables, builtin_provider.functions[0].body)
+    let list<body.Expression> builtin_walk ← hir.walk_block(builtin_provider.tables, builtin_block, 8)
+    assert builtin_walk[2].definition.raw ≡ 1
+    let string policy_source ← fixture.replace("(conversion-policy-verdicts)", "(conversion-policy-verdicts (verdict 5 3))")
+    let envelope.Envelope policy_artifact ← hir.decode(policy_source ↦ list<b8>, envelope.OwnerId { value = 100 }, budget)
+    let module.Module policy_module ← hir.decode_module(policy_artifact, 1, 1)
+    let module.Unit policy_provider ← policy_module.units[1]
+    let body.Block policy_block ← hir.decode_block(policy_provider.tables, policy_provider.functions[0].body)
+    let body.Expression policy_conversion ← hir.decode_expression(policy_provider.tables, policy_block.statements[0].expression)
+    assert hir.conversion_verdict(policy_provider, policy_conversion) ≡ 3
+    assert hir.conversion_verdict(provider, conversion) ≡ -1
+
+    do {
+        hir.conversion_verdict(root, conversion)
+        panic "conversion verdict crossed owners"
+    }
+    catch err {
+        match err {
+            case WrongOwner let reason { }
+            case _ { panic "wrong conversion verdict owner error" }
+        }
+    }
+
+    do {
+        hir.type_of(provider.tables, root.functions[0].parameters[0].ty)
+        panic "generated parent type crossed owners"
+    }
+    catch err {
+        match err {
+            case WrongOwner let reason { }
+            case _ { panic "wrong generated type owner error" }
+        }
+    }
+
+    do {
+        module.lookup_function(root, provider.functions[0].definition)
+        panic "generated provider definition crossed owners"
+    }
+    catch err {
+        match err {
+            case WrongOwner let reason { }
+            case _ { panic "wrong generated provider owner error" }
+        }
+    }
+}
+
+fn module_tests(string fixture, envelope.Limits budget) → void ⇥ envelope.HirError {
+    # Match the Rust loader's pinned-161 fixture assertions before applying mutations.
+    let envelope.Envelope original_artifact ← hir.decode(fixture ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)
+    let module.Module original_module ← hir.decode_module(original_artifact, 1, 1)
+    let module.Unit original_unit ← original_module.units[0]
+    assert original_module.units.length() ≡ 1
+    assert original_unit.functions.length() ≡ 0
+    assert original_unit.imports.length() ≡ 0
+    let body.Block block ← hir.decode_block(original_unit.tables, original_unit.entry_body)
+    assert block.statements.length() ≡ 1
+    assert block.statements[0].id ≡ 0
+    assert block.tail ≡ -1
+
+    do {
+        hir.lookup_local(original_unit.tables, block, envelope.DefId { owner = original_unit.tables.artifact.owner, raw = 4096 })
+        panic "dangling local accepted"
+    }
+    catch err {
+        match err {
+            case InvalidReference let reason { }
+            case _ { panic "wrong dangling local error" }
+        }
+    }
+
+    do {
+        hir.lookup_local(original_unit.tables, block, envelope.DefId { owner = envelope.OwnerId { value = 10 }, raw = 4096 })
+        panic "cross-owner local accepted"
+    }
+    catch err {
+        match err {
+            case WrongOwner let reason { }
+            case _ { panic "wrong local owner error" }
+        }
+    }
+
+    let body.Expression output ← hir.decode_expression(original_unit.tables, block.statements[0].expression)
+    assert output.kind ≡ "output"
+    assert output.detail ≡ "print"
+    assert output.ty.index ≡ 5
+    assert output.ty.owner.value ≡ 9
+    assert output.children.length() ≡ 1
+    let body.Expression literal ← hir.decode_expression(original_unit.tables, output.children[0])
+    assert literal.kind ≡ "literal"
+    assert literal.detail ≡ "string"
+    assert literal.literal_value ≡ "Salve, Munde!"
+    let list<body.Expression> output_order ← hir.walk_block(original_unit.tables, block, 2)
+    assert output_order.length() ≡ 2
+    assert output_order[0].kind ≡ "output"
+    assert output_order[1].literal_value ≡ "Salve, Munde!"
+    assert literal.ty.index ≡ 0
+
+    # Output variants are wire enums, not arbitrary sink names.
+    for from ["debug", "warn", "write"] let kind {
+        let string variant_source ← fixture.replace("output\n                print", "output\n                " + kind)
+        let envelope.Envelope variant_artifact ← hir.decode(variant_source ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)
+        let module.Module variant_module ← hir.decode_module(variant_artifact, 1, 1)
+        let module.Unit variant_unit ← variant_module.units[0]
+        let body.Block variant_block ← hir.decode_block(variant_unit.tables, variant_unit.entry_body)
+        let body.Expression variant_output ← hir.decode_expression(variant_unit.tables, variant_block.statements[0].expression)
+        assert variant_output.detail ≡ kind
+    }
+
+    let string invalid_output_source ← fixture.replace("output\n                print", "output\n                bogus")
+    let envelope.Envelope invalid_output_artifact ← hir.decode(invalid_output_source ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)
+    let module.Module invalid_output_module ← hir.decode_module(invalid_output_artifact, 1, 1)
+    let module.Unit invalid_output_unit ← invalid_output_module.units[0]
+    let body.Block invalid_output_block ← hir.decode_block(invalid_output_unit.tables, invalid_output_unit.entry_body)
+
+    do {
+        hir.decode_expression(invalid_output_unit.tables, invalid_output_block.statements[0].expression)
+        panic "invalid output kind accepted"
+    }
+    catch err {
+        match err {
+            case Malformed let reason, node { }
+            case _ { panic "wrong invalid output kind error" }
+        }
+    }
+
+    # IntText preserves a source spelling as well as the decoded u64 value.
+    let string spelled_source ← fixture.replace("(interner \"Salve, Munde!\")", "(interner \"Salve, Munde!\" \"0x2a\")").replace("(literal (string \"Salve, Munde!\"))", "(literal (int-text 42 \"0x2a\"))")
+    let envelope.Envelope spelled_artifact ← hir.decode(spelled_source ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)
+    let module.Module spelled_decoded ← hir.decode_module(spelled_artifact, 1, 1)
+    let module.Unit spelled_unit ← spelled_decoded.units[0]
+    let body.Block spelled_block ← hir.decode_block(spelled_unit.tables, spelled_unit.entry_body)
+    let body.Expression spelled_output ← hir.decode_expression(spelled_unit.tables, spelled_block.statements[0].expression)
+    let body.Expression spelled ← hir.decode_expression(spelled_unit.tables, spelled_output.children[0])
+    assert spelled.detail ≡ "int-text"
+    assert spelled.literal_value ≡ "42"
+    assert hir.symbol(spelled_unit.tables, spelled.literal_spelling) ≡ "0x2a"
+    assert literal.literal_spelling.index ≡ -1
+
+    let string missing_spelling ← spelled_source.replace("(int-text 42 \"0x2a\")", "(int-text 42 \"missing\")")
+    let envelope.Envelope missing_artifact ← hir.decode(missing_spelling ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)
+    let module.Module missing_decoded ← hir.decode_module(missing_artifact, 1, 1)
+    let module.Unit missing_unit ← missing_decoded.units[0]
+    let body.Block missing_block ← hir.decode_block(missing_unit.tables, missing_unit.entry_body)
+    let body.Expression missing_output ← hir.decode_expression(missing_unit.tables, missing_block.statements[0].expression)
+
+    do {
+        hir.decode_expression(missing_unit.tables, missing_output.children[0])
+        panic "dangling integer spelling accepted"
+    }
+    catch err {
+        match err {
+            case InvalidReference let reason { }
+            case _ { panic "wrong integer spelling error" }
+        }
+    }
+
+    do {
+        hir.decode_expression(original_unit.tables, -1)
+        panic "dangling expression accepted"
+    }
+    catch err {
+        match err {
+            case InvalidReference let reason { }
+            case _ { panic "wrong dangling expression error" }
+        }
+    }
+
+    let string unsupported_source ← fixture.replace("(literal (string \"Salve, Munde!\"))", "(empty)")
+    let envelope.Envelope unsupported_artifact ← hir.decode(unsupported_source ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)
+    let module.Module unsupported_module ← hir.decode_module(unsupported_artifact, 1, 1)
+    let module.Unit unsupported_unit ← unsupported_module.units[0]
+    let body.Block unsupported_block ← hir.decode_block(unsupported_unit.tables, unsupported_unit.entry_body)
+    let body.Expression unsupported_output ← hir.decode_expression(unsupported_unit.tables, unsupported_block.statements[0].expression)
+
+    do {
+        hir.decode_expression(unsupported_unit.tables, unsupported_output.children[0])
+        panic "unsupported expression accepted"
+    }
+    catch err {
+        match err {
+            case UnsupportedConstruct let reason { }
+            case _ { panic "wrong unsupported expression error" }
+        }
+    }
+
+    assert original_unit.entry_present
+    assert original_unit.entry_args_index ≡ -1
+    assert ¬ original_unit.entry_async
+    let string names ← «(interner "Salve, Munde!" "f" "x" "norma:console" "print")»
+    let string original ← «(interner "Salve, Munde!")»
+    let string function ← «(item 1 (def user 0) (annotations) (function "f" (type-params) (parameters (parameter (def user 1) "x" 1 owned » + "#false" + « » + "#false" + « » + "#nil" + « (span 0 0))) » + "#nil" + « 5 » + "#nil" + « » + "#nil" + « sync-finite (flags » + "#false" + « » + "#false" + « » + "#false" + « » + "#false" + « » + "#false" + « » + "#false" + « » + "#false" + « » + "#false" + « » + "#false" + «) » + "#nil" + «) (span 0 0))»
+    let string import_row ← «(item 2 (def user 2) (annotations) (import "norma:console" (private) (items (import-item (def user 3) "print" » + "#nil" + «)) » + "#true" + « » + "#nil" + «) (span 0 0))»
+    let string source ← fixture.replace(original, names).replace("(items)\n    (\n      block", "(items " + function + " " + import_row + ")\n    (\n      block").replace("(module-bindings)", «(module-bindings (row (def user 2) "norma:console"))»).replace("(libraries (bindings) (items) (exports) (reexports))", «(libraries (bindings (binding (def user 2) (def user 2) (identity (builtin "norma") (path "console")) » + "#nil" + « (methods))) (items (item (def user 3) (def user 3) (identity (builtin "norma") (path "console")) "print" function » + "#false" + « » + "#false" + « » + "#nil" + « » + "#false" + «)) (exports) (reexports))»)
+    let string library_binding ← «(binding (def user 2) (def user 2) (identity (builtin "norma") (path "console")) » + "#nil" + « (methods))»
+    let string library_item ← «(item (def user 3) (def user 3) (identity (builtin "norma") (path "console")) "print" function » + "#false" + " " + "#false" + " " + "#nil" + " " + "#false" + ")"
+    assert module_outcome(source.replace(library_binding, library_binding + " " + library_binding), budget) ≡ "malformed"
+    assert module_outcome(source.replace(library_item, library_item + " " + library_item), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(methods)", «(methods (method "m" "a") (method "m" "b"))»), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(methods)", «(methods (method "m" "a") (method "n" "b"))»), budget) ≡ "ok"
+    assert module_outcome(source.replace("(exports)", «(exports (export (def user 0) (names "a" "a")))»), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(exports)", «(exports (export (def user 0) (names "a")) (export (def user 0) (names "b")))»), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(reexports)", «(reexports (reexport (def user 0) "a" "b") (reexport (def user 0) "a" "c"))»), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(reexports)", «(reexports (reexport (def user 0) "a" "b") (reexport (def user 1) "a" "c"))»), budget) ≡ "ok"
+    assert module_outcome(source.replace("(reexports)", «(reexports (reexport (def user 0) "a" "b") (reexport (def user 0) "b" "c"))»), budget) ≡ "ok"
+    let envelope.Envelope artifact ← hir.decode(source ↦ list<b8>, envelope.OwnerId { value = 10 }, budget)
+    let module.Module decoded ← hir.decode_module(artifact, 4, 4)
+    let module.Unit root ← decoded.units[0]
+    assert root.entry_present
+    assert root.functions.length() ≡ 1
+    assert root.imports.length() ≡ 1
+    assert root.bindings.length() ≡ 1
+    assert root.library_bindings[0].identity.provider ≡ "norma"
+    assert root.library_bindings[0].identity.path[0] ≡ "console"
+    assert root.library_items[0].name ≡ "print"
+    assert root.library_items[0].item_definition.raw ≡ 4099
+    assert root.bindings[0].definition.raw ≡ 4098
+    assert hir.symbol(root.tables, root.bindings[0].path) ≡ "norma:console"
+    assert root.functions[0].parameters[0].ty.index ≡ 1
+    assert root.functions[0].return_index ≡ 5
+    assert hir.symbol(root.tables, root.functions[0].name) ≡ "f"
+    assert hir.symbol(root.tables, root.imports[0].items[0].name) ≡ "print"
+    assert root.imports[0].selective
+    assert decoded.source_digest ≡ "abc123"
+    assert decoded.source_path ≡ "test.faber"
+    let string entry_source ← source.replace("(annotations)\n    " + "#nil" + "\n    " + "#false" + "\n  )", «(annotations (annotation "f" (fields (field "x" (type 1) (span 0 0))) » + "#false" + « » + "#false" + « » + "#nil" + « (span 0 0)))
+    "x"
+    #true
+  )»)
+    let envelope.Envelope entry_artifact ← hir.decode(entry_source ↦ list<b8>, envelope.OwnerId { value = 10 }, budget)
+    let module.Module entry_module ← hir.decode_module(entry_artifact, 1, 1)
+    assert entry_module.units[0].entry_async
+    assert hir.symbol(entry_module.units[0].tables, entry_module.units[0].entry_args) ≡ "x"
+    assert entry_module.units[0].entry_annotations ≢ root.entry_annotations
+    assert module_outcome(entry_source.replace("(type 1)", "(type 999)"), budget) ≡ "reference"
+    assert module_outcome(entry_source.replace("(type 1)", "(type 4294967295)"), budget) ≡ "reference"
+    assert module_outcome(entry_source.replace("(type 1)", "(type 4294967296)"), budget) ≡ "malformed"
+    assert module_outcome(entry_source.replace("(field \"x\"", "(field \"missing\""), budget) ≡ "reference"
+    assert module_outcome(entry_source.replace("statements\n        (", "wrong-statements\n        ("), budget) ≡ "malformed"
+    assert module_outcome(entry_source.replace("(discipline " + "#false", "(discipline bogus"), budget) ≡ "malformed"
+    assert module_outcome(entry_source.replace("(discipline " + "#false" + " " + "#false" + " " + "#false" + ")\n      " + "#nil", "(discipline " + "#false" + " " + "#false" + " " + "#false" + ")\n      bogus"), budget) ≡ "malformed"
+    let string empty_block_tail ← "(discipline " + "#false" + " " + "#false" + " " + "#false" + ")\n      " + "#nil" + "\n      " + "#nil"
+    let string block_with_end ← entry_source.replace(empty_block_tail, "(discipline " + "#false" + " " + "#false" + " " + "#false" + ")\n      do\n      (end 7 (span 0 1))")
+    assert module_outcome(block_with_end, budget) ≡ "ok"
+    assert module_outcome(block_with_end.replace("(end 7 (span 0 1))", "(end 7 (span 1 0))"), budget) ≡ "malformed"
+    assert module_outcome(entry_source.replace("(type 1)", "(bogus 1)"), budget) ≡ "malformed"
+    assert module_outcome(entry_source.replace("(type 1)", "(type 1 2)"), budget) ≡ "malformed"
+    assert module_outcome(entry_source.replace("(type 1)", "(bool bogus)"), budget) ≡ "malformed"
+    assert module_outcome(entry_source.replace("(type 1)", "(float (f64-bits bad))"), budget) ≡ "malformed"
+    assert module_outcome(entry_source.replace("(type 1)", "(float (f64-bits 18446744073709551615))"), budget) ≡ "ok"
+    assert module_outcome(entry_source.replace("(type 1)", "(float (f64-bits 18446744073709551616))"), budget) ≡ "malformed"
+    assert module_outcome(entry_source.replace("(type 1)", "(nil)"), budget) ≡ "ok"
+    assert module_outcome(entry_source.replace("(type 1)", "(int +9223372036854775807)"), budget) ≡ "ok"
+    assert module_outcome(entry_source.replace("(type 1)", "(int -9223372036854775808)"), budget) ≡ "ok"
+    assert module_outcome(entry_source.replace("(type 1)", "(int +9223372036854775808)"), budget) ≡ "malformed"
+    assert module_outcome(entry_source.replace("(type 1)", "(int -9223372036854775809)"), budget) ≡ "malformed"
+    assert module_outcome(entry_source.replace("(type 1)", "(int 3)"), budget) ≡ "malformed"
+    assert module_outcome(entry_source.replace("(type 1)", "(expr bogus)"), budget) ≡ "malformed"
+    assert module_outcome(entry_source.replace("(span 0 0))) " + "#false", "(span 1 0))) " + "#false"), budget) ≡ "malformed"
+    assert module_outcome(entry_source.replace("#false" + " " + "#false" + " " + "#nil" + " (span 0 0)))", "bogus " + "#false" + " " + "#nil" + " (span 0 0)))"), budget) ≡ "malformed"
+    let string provider_types ← "(type-table (next-index-var 0) (unspecified-shape " + "#nil" + ") (authored-bits 0) (authored-page-width " + "#f" + ") (indices) (types (primitive string) (primitive int) (primitive void)))"
+    let string provider_resolver ← "(resolver (namespace-exports) (file-interfaces) (symbols) (imported-nominal-types) (ambiguous-nominal-types) (conversions) (module-bindings) (shader-roles))"
+    let string provider_module ← «(module (items » + function + «) » + "#nil" + « (annotations) » + "#nil" + « » + "#false" + «)»
+    let string carried ← «(providers (provider "p" (unit » + provider_module + " " + provider_types + « (resolved-generic-calls) (interner "f" "x") » + provider_resolver + " (tensor-edge-policies (calls) (shifted-expressions) (shifted-view-expressions) (shifted-bindings) (shifted-view-bindings) (checked-call-contexts) (function-requirements) (provider-impls) (ordering-comparisons) (word-routes)) (shape-obligations (calls) (call-size-bindings) (functions) (stores) (function-size-bindings) (proven-indexes)) (providers) (lanes) (kernel-eligibility) (conversion-policy-verdicts) (local-constant-facts) " + "#nil" + ")))"
+    # Return type 5 is valid in the root but not in this provider's smaller table.
+    let string bad_provider ← source.replace("(providers)", carried)
+    assert module_outcome(bad_provider, budget) ≡ "reference"
+    let string valid_provider ← source.replace("(providers)", carried.replace("#nil 5 " + "#nil", "#nil 2 " + "#nil"))
+    let envelope.Envelope with_provider ← hir.decode(valid_provider ↦ list<b8>, envelope.OwnerId { value = 10 }, budget)
+    let module.Module providers ← hir.decode_module(with_provider, 1, 1)
+    assert providers.units.length() ≡ 2
+    assert providers.units[1].parent ≡ 0
+    assert ¬ providers.units[1].entry_present
+    assert providers.units[1].entry_args_index ≡ -1
+    assert ¬ providers.units[1].entry_async
+    assert providers.units[1].functions[0].definition.raw ≡ root.functions[0].definition.raw
+    assert providers.units[1].functions[0].definition.owner.value ≡ 11
+    let string leaf ← carried.replace("#nil 5 " + "#nil", "#nil 2 " + "#nil")
+    let string nested ← leaf.replace("(providers) (lanes)", leaf + " (lanes)")
+    let string nested_source ← source.replace("(providers)", nested)
+    let envelope.Envelope nested_artifact ← hir.decode(nested_source ↦ list<b8>, envelope.OwnerId { value = 10 }, budget)
+    let module.Module nested_module ← hir.decode_module(nested_artifact, 2, 2)
+    assert nested_module.units.length() ≡ 3
+    assert nested_module.units[2].parent ≡ 1
+    assert nested_module.units[2].tables.artifact.owner.value ≡ 12
+
+    do {
+        hir.decode_module(nested_artifact, 2, 1)
+        panic "provider count exceeded"
+    }
+    catch err {
+        match err {
+            case LimitExceeded let reason { }
+            case _ { panic "wrong provider count error" }
+        }
+    }
+
+    do {
+        hir.type_of(providers.units[1].tables, root.functions[0].parameters[0].ty)
+        panic "foreign provider type accepted"
+    }
+    catch err {
+        match err {
+            case WrongOwner let reason { }
+            case _ { panic "wrong provider owner error" }
+        }
+    }
+
+    do {
+        module.lookup_function(root, providers.units[1].functions[0].definition)
+        panic "foreign parent definition accepted"
+    }
+    catch err {
+        match err {
+            case WrongOwner let reason { }
+            case _ { panic "wrong parent definition owner error" }
+        }
+    }
+
+    do {
+        hir.symbol(providers.units[1].tables, root.functions[0].name)
+        panic "foreign provider symbol accepted"
+    }
+    catch err {
+        match err {
+            case WrongOwner let reason { }
+            case _ { panic "wrong provider symbol owner error" }
+        }
+    }
+
+    assert module.lookup_function(providers.units[1], providers.units[1].functions[0].definition).definition.raw ≡ 4096
+
+    do {
+        module.lookup_function(providers.units[1], root.functions[0].definition)
+        panic "foreign provider definition accepted"
+    }
+    catch err {
+        match err {
+            case WrongOwner let reason { }
+            case _ { panic "wrong provider definition owner error" }
+        }
+    }
+
+    do {
+        hir.symbol(root.tables, providers.units[1].functions[0].name)
+        panic "foreign parent symbol accepted"
+    }
+    catch err {
+        match err {
+            case WrongOwner let reason { }
+            case _ { panic "wrong parent symbol owner error" }
+        }
+    }
+
+    do {
+        hir.decode_module(with_provider, 0, 1)
+        panic "provider depth exceeded"
+    }
+    catch err {
+        match err {
+            case LimitExceeded let reason { }
+            case _ { panic "wrong provider budget error" }
+        }
+    }
+
+    assert module_outcome(source.replace("(def user 1) \"x\"", "(def user 0) \"x\""), budget) ≡ "malformed"
+    let string local_statement ← «(statement 8 (span 0 0) (local-statement (local (def user 0) "x" » + "#nil" + « » + "#nil" + « » + "#false" + « » + "#false" + « » + "#false" + « » + "#nil" + « none)))»
+    let string local_duplicate ← source.replace("statements\n        (", "statements " + local_statement + "\n        (")
+    assert module_outcome(local_duplicate, budget) ≡ "malformed"
+    let string initialized ← local_statement.replace("(def user 0)", "(def user 5)").replace("\"x\" " + "#nil " + "#nil", "\"x\" 1 (expression 9 (span 0 0) 1 (literal (int 7)))")
+    let string local_source ← source.replace("statements\n        (", "statements " + initialized + "\n        (")
+    let envelope.Envelope local_artifact ← hir.decode(local_source ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)
+    let module.Module local_module ← hir.decode_module(local_artifact, 1, 1)
+    let module.Unit local_unit ← local_module.units[0]
+    let body.Block local_block ← hir.decode_block(local_unit.tables, local_unit.entry_body)
+    let string pass_source ← source.replace("statements\n        (", "statements (statement 12 (span 0 0) (pass))\n        (")
+    let envelope.Envelope pass_artifact ← hir.decode(pass_source ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)
+    let module.Module pass_module ← hir.decode_module(pass_artifact, 1, 1)
+    let module.Unit pass_unit ← pass_module.units[0]
+
+    do {
+        hir.decode_block(pass_unit.tables, pass_unit.entry_body)
+        panic "unsupported statement accepted"
+    }
+    catch err {
+        match err {
+            case UnsupportedConstruct let reason { }
+            case _ { panic "wrong unsupported statement error" }
+        }
+    }
+
+    let body.Statement local ← hir.lookup_local(local_unit.tables, local_block, envelope.DefId { owner = local_unit.tables.artifact.owner, raw = 4101 })
+    assert local.id ≡ 8
+    assert local_block.statements[1].kind ≡ "expr"
+    assert local.local_type.index ≡ 1
+    assert hir.symbol(local_unit.tables, local.local_name) ≡ "x"
+    let body.Expression initializer ← hir.decode_expression(local_unit.tables, local.expression)
+    assert initializer.literal_value ≡ "7"
+
+    let string path_source ← local_source.replace("(literal (int 7))", "(path (def user 5))")
+    let envelope.Envelope path_artifact ← hir.decode(path_source ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)
+    let module.Module path_module ← hir.decode_module(path_artifact, 1, 1)
+    let module.Unit path_unit ← path_module.units[0]
+    let body.Block path_block ← hir.decode_block(path_unit.tables, path_unit.entry_body)
+    let body.Expression local_path ← hir.decode_expression(path_unit.tables, path_block.statements[0].expression)
+    assert local_path.definition.raw ≡ 4101
+
+    for range 0 ‥ 4 let id {
+        let string known_source ← path_source.replace("(path (def user 5))", "(path (def user " + (id ↦ string) + "))")
+        let envelope.Envelope known_artifact ← hir.decode(known_source ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)
+        let module.Module known_module ← hir.decode_module(known_artifact, 1, 1)
+        let module.Unit known_unit ← known_module.units[0]
+        let body.Block known_block ← hir.decode_block(known_unit.tables, known_unit.entry_body)
+        let body.Expression known_path ← hir.decode_expression(known_unit.tables, known_block.statements[0].expression)
+        assert known_path.definition.raw ≡ 4096 + id
+    }
+
+    let string call_source ← local_source.replace("(literal (int 7))", "(call (expression 10 (span 0 0) 1 (path (def user 5))) (types) (arguments) (def user 999))")
+    let envelope.Envelope call_artifact ← hir.decode(call_source ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)
+    let module.Module call_module ← hir.decode_module(call_artifact, 1, 1)
+    let module.Unit call_unit ← call_module.units[0]
+    let body.Block call_block ← hir.decode_block(call_unit.tables, call_unit.entry_body)
+
+    do {
+        hir.decode_expression(call_unit.tables, call_block.statements[0].expression)
+        panic "dangling call error conversion accepted"
+    }
+    catch err {
+        match err {
+            case InvalidReference let reason { }
+            case _ { panic "wrong call error conversion error" }
+        }
+    }
+
+    let string known_call_source ← call_source.replace("(arguments) (def user 999)", "(arguments) (def user 5)")
+    let envelope.Envelope known_call_artifact ← hir.decode(known_call_source ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)
+    let module.Module known_call_module ← hir.decode_module(known_call_artifact, 1, 1)
+    let module.Unit known_call_unit ← known_call_module.units[0]
+    let body.Block known_call_block ← hir.decode_block(known_call_unit.tables, known_call_unit.entry_body)
+    assert hir.decode_expression(known_call_unit.tables, known_call_block.statements[0].expression).kind ≡ "call"
+
+    let string dangling_path ← path_source.replace("(path (def user 5))", "(path (def user 999))")
+    let envelope.Envelope dangling_path_artifact ← hir.decode(dangling_path ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)
+    let module.Module dangling_path_module ← hir.decode_module(dangling_path_artifact, 1, 1)
+    let module.Unit dangling_path_unit ← dangling_path_module.units[0]
+    let body.Block dangling_path_block ← hir.decode_block(dangling_path_unit.tables, dangling_path_unit.entry_body)
+
+    do {
+        hir.decode_expression(dangling_path_unit.tables, dangling_path_block.statements[0].expression)
+        panic "dangling path accepted"
+    }
+    catch err {
+        match err {
+            case InvalidReference let reason { }
+            case _ { panic "wrong dangling path error" }
+        }
+    }
+
+    do {
+        hir.walk_expression(dangling_path_unit.tables, dangling_path_block.statements[0].expression, 1)
+        panic "walk accepted dangling path"
+    }
+    catch err {
+        match err {
+            case InvalidReference let reason { }
+            case _ { panic "wrong dangling path walk error" }
+        }
+    }
+
+    # A real expression path resolves only within the requested block and owner.
+    let string output_path_source ← local_source.replace("(literal (string \"Salve, Munde!\"))", "(path (def user 5))")
+    let envelope.Envelope output_path_artifact ← hir.decode(output_path_source ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)
+    let module.Module output_path_module ← hir.decode_module(output_path_artifact, 1, 1)
+    let module.Unit output_path_unit ← output_path_module.units[0]
+    let body.Block output_path_block ← hir.decode_block(output_path_unit.tables, output_path_unit.entry_body)
+    let body.Expression path_output ← hir.decode_expression(output_path_unit.tables, output_path_block.statements[1].expression)
+    let body.Expression path ← hir.decode_expression(output_path_unit.tables, path_output.children[0])
+    let body.Statement resolved ← hir.lookup_local_path(output_path_unit.tables, output_path_block, path)
+    assert resolved.id ≡ 8
+
+    let string missing_path_source ← output_path_source.replace("(path (def user 5))", "(path (def user 3))")
+    let envelope.Envelope missing_path_artifact ← hir.decode(missing_path_source ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)
+    let module.Module missing_path_module ← hir.decode_module(missing_path_artifact, 1, 1)
+    let module.Unit missing_path_unit ← missing_path_module.units[0]
+    let body.Block missing_path_block ← hir.decode_block(missing_path_unit.tables, missing_path_unit.entry_body)
+    let body.Expression missing_path_output ← hir.decode_expression(missing_path_unit.tables, missing_path_block.statements[1].expression)
+    let body.Expression missing_path ← hir.decode_expression(missing_path_unit.tables, missing_path_output.children[0])
+
+    do {
+        hir.lookup_function_path(missing_path_unit, missing_path)
+        panic "non-function path accepted"
+    }
+    catch err {
+        match err {
+            case InvalidReference let reason { }
+            case _ { panic "wrong dangling function path error" }
+        }
+    }
+
+    do {
+        hir.lookup_local_path(missing_path_unit.tables, missing_path_block, missing_path)
+        panic "non-local path accepted"
+    }
+    catch err {
+        match err {
+            case InvalidReference let reason { }
+            case _ { panic "wrong dangling path error" }
+        }
+    }
+
+    let envelope.Envelope foreign_artifact ← hir.decode(output_path_source ↦ list<b8>, envelope.OwnerId { value = 10 }, budget)
+    let module.Module foreign_module ← hir.decode_module(foreign_artifact, 1, 1)
+    let module.Unit foreign_unit ← foreign_module.units[0]
+    let body.Block foreign_block ← hir.decode_block(foreign_unit.tables, foreign_unit.entry_body)
+
+    do {
+        hir.lookup_local_path(foreign_unit.tables, foreign_block, path)
+        panic "cross-owner local path accepted"
+    }
+    catch err {
+        match err {
+            case WrongOwner let reason { }
+            case _ { panic "wrong path owner error" }
+        }
+    }
+
+    do {
+        hir.lookup_local_path(local_unit.tables, local_block, initializer)
+        panic "non-path local lookup accepted"
+    }
+    catch err {
+        match err {
+            case UnsupportedConstruct let reason { }
+            case _ { panic "wrong non-path lookup error" }
+        }
+    }
+
+    let string dangling_type ← local_source.replace("\"x\" 1 (expression 9", "\"x\" 999 (expression 9")
+    let envelope.Envelope dangling_artifact ← hir.decode(dangling_type ↦ list<b8>, envelope.OwnerId { value = 9 }, budget)
+    let module.Module dangling_module ← hir.decode_module(dangling_artifact, 1, 1)
+    let module.Unit dangling_unit ← dangling_module.units[0]
+
+    do {
+        hir.decode_block(dangling_unit.tables, dangling_unit.entry_body)
+        panic "dangling local type accepted"
+    }
+    catch err {
+        match err {
+            case InvalidReference let reason { }
+            case _ { panic "wrong dangling local type error" }
+        }
+    }
+
+    let string closure_parameter ← «(parameter (def user 5) "x" 1 owned » + "#false " + "#false " + "#nil" + " (span 0 0))"
+    let string closure ← "(closure (parameters " + closure_parameter + ") " + "#nil " + "#nil" + « (expression 3 (span 0 0) 1 (literal (int 1))))»
+    let string closure_source ← source.replace(«(literal (string "Salve, Munde!"))», closure)
+    assert module_outcome(closure_source, budget) ≡ "ok"
+    assert module_outcome(closure_source.replace("(def user 5)", "(def user 0)"), budget) ≡ "malformed"
+    let string import_annotation ← «(annotations (annotation "f" (fields (field "x" (expr (expression 3 (span 0 0) 1 » + closure + ")) (span 0 0))) " + "#false " + "#false " + "#nil" + " (span 0 0))) (import"
+    let string annotated_import ← source.replace("(annotations) (import", import_annotation)
+    assert module_outcome(annotated_import, budget) ≡ "ok"
+    assert module_outcome(annotated_import.replace("(def user 5)", "(def user 0)"), budget) ≡ "malformed"
+
+    assert module_outcome(source.replace("\"x\" 1 owned", "\"x\" 999 owned"), budget) ≡ "reference"
+    assert module_outcome(source.replace("\"x\" 1 owned", "\"x\" 4294967295 owned"), budget) ≡ "reference"
+    assert module_outcome(source.replace("\"x\" 1 owned", "\"x\" 4294967296 owned"), budget) ≡ "malformed"
+    assert module_outcome(source.replace("\"x\" 1 owned", "\"missing\" 1 owned"), budget) ≡ "reference"
+    assert module_outcome(source.replace("(span 0 0))) " + "#nil" + " 5", "(bad 0 0))) " + "#nil" + " 5"), budget) ≡ "malformed"
+    assert module_outcome(source.replace("#false" + " " + "#nil" + " (span 0 0)))", "#false" + " bogus (span 0 0)))"), budget) ≡ "malformed"
+    assert module_outcome(source.replace("#nil" + " sync-finite", "bogus sync-finite"), budget) ≡ "malformed"
+    let string function_block ← "(block (statements) " + "#nil" + " (span 0 0) (discipline " + "#false" + " " + "#false" + " " + "#false" + ") " + "#nil" + " " + "#nil" + ")"
+    let string with_function_block ← source.replace("#nil" + " sync-finite", function_block + " sync-finite")
+    assert module_outcome(with_function_block, budget) ≡ "ok"
+    assert module_outcome(with_function_block.replace(function_block, function_block.replace("(statements)", "(invalid)")), budget) ≡ "malformed"
+    assert module_outcome(source.replace(function, function.replace(") (span 0 0))", ") (bad 0 0))")), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(item 1 (def user 0)", "(item bad (def user 0)"), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(item 1 (def user 0)", "(item 4294967296 (def user 0)"), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(span 0 0))) " + "#nil" + " 5", "(span 2 1))) " + "#nil" + " 5"), budget) ≡ "malformed"
+    assert module_outcome(source.replace(function, function.replace(") (span 0 0))", ") (span 0 4294967296))")), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(type-params)", "(type-params (generic))"), budget) ≡ "malformed"
+    let string test_record ← «(test "f" (suite "x") (modifiers (skip "x") (repeat +3)) (boundary 1 3) (span 0 0) » + "#false" + « (hook-bodies (hook-body 2 4 » + "#true" + ")))"
+    let string test_source ← source.replace(function, function.replace("#nil" + ") (span 0 0))", test_record + ") (span 0 0))"))
+    assert module_outcome(test_source, budget) ≡ "ok"
+    assert module_outcome(test_source.replace("(skip \"x\")", "(skip \"missing\")"), budget) ≡ "reference"
+    assert module_outcome(test_source.replace("(repeat +3)", "(repeat bad)"), budget) ≡ "malformed"
+    assert module_outcome(test_source.replace("(skip \"x\")", "(unknown \"x\")"), budget) ≡ "malformed"
+    assert module_outcome(test_source.replace("(boundary 1 3)", "(boundary 3 1)"), budget) ≡ "malformed"
+    assert module_outcome(test_source.replace("(hook-body 2 4", "(hook-body 4 2"), budget) ≡ "malformed"
+    let string schema ← «(schema "x" (columns (column "x" "x" 1 » + "#false" + « 0)))»
+    let string schema_source ← source.replace(function, "(item 1 (def user 0) (annotations) " + schema + " (span 0 0))")
+    assert module_outcome(schema_source, budget) ≡ "unsupported"
+    let string schema_with_provider ← schema_source.replace("(providers)", carried.replace("#nil 5 " + "#nil", "#nil 2 " + "#nil"))
+    assert module_outcome(schema_with_provider, budget) ≡ "unsupported"
+    assert module_outcome(schema_source.replace("(providers)", carried), budget) ≡ "reference"
+    assert module_outcome(schema_source.replace("(providers)", carried.replace("#nil 5 " + "#nil", "#nil 4294967296 " + "#nil")), budget) ≡ "malformed"
+    let string unsupported_provider_module ← «(module (items (item 1 (def user 0) (annotations) » + schema + « (span 0 0))) » + "#nil" + « (annotations) » + "#nil" + " " + "#false" + ")"
+    let string unsupported_provider ← carried.replace(provider_module, unsupported_provider_module)
+    let string nested_bad ← unsupported_provider.replace("(providers) (lanes)", carried.replace("\"p\"", "\"q\"") + " (lanes)")
+    assert module_outcome(source.replace("(providers)", unsupported_provider), budget) ≡ "unsupported"
+    assert module_outcome(source.replace("(providers)", nested_bad), budget) ≡ "reference"
+    let string failed_then_bad ← carried.replace("(providers (provider \"p\"", "(providers (provider \"missing\" (failed \"missing\")) (provider \"p\"")
+    let string failed_only ← source.replace("(providers)", "(providers (provider \"missing\" (failed \"missing\")))")
+    let envelope.Envelope failed_only_artifact ← hir.decode(failed_only ↦ list<b8>, envelope.OwnerId { value = 10 }, budget)
+
+    do {
+        hir.decode_module(failed_only_artifact, 1, 1)
+        panic "failed provider accepted"
+    }
+    catch err {
+        match err {
+            case UnsupportedConstruct let reason { assert reason ≡ "failed provider carriage" }
+            case _ { panic "wrong failed provider error" }
+        }
+    }
+
+    assert module_outcome(source.replace("(providers)", failed_then_bad), budget) ≡ "reference"
+    let string failed_then_good ← failed_then_bad.replace("#nil 5 " + "#nil", "#nil 2 " + "#nil")
+    assert module_outcome(source.replace("(providers)", failed_then_good), budget) ≡ "unsupported"
+    let envelope.Envelope failed_artifact ← hir.decode(source.replace("(providers)", failed_then_good) ↦ list<b8>, envelope.OwnerId { value = 10 }, budget)
+
+    do {
+        hir.decode_module(failed_artifact, 1, 1)
+        panic "failed provider did not consume budget"
+    }
+    catch err {
+        match err {
+            case LimitExceeded let reason { }
+            case _ { panic "wrong failed provider budget error" }
+        }
+    }
+
+    assert module_outcome(schema_source.replace("(discipline " + "#false", "(discipline bogus"), budget) ≡ "malformed"
+    assert module_outcome(schema_source.replace("(def user 2) (annotations) (import", "(def user 0) (annotations) (import"), budget) ≡ "malformed"
+    assert module_outcome(schema_source.replace("(import \"norma:console\"", "(import \"missing\""), budget) ≡ "reference"
+    assert module_outcome(schema_source.replace("(module-bindings (row (def user 2) \"norma:console\"))", "(module-bindings (row (def user 2) \"missing\"))"), budget) ≡ "reference"
+    assert module_outcome(schema_source.replace(schema, "(schema)"), budget) ≡ "malformed"
+    assert module_outcome(schema_source.replace("(column \"x\" \"x\" 1", "(column \"x\" \"x\" 999"), budget) ≡ "reference"
+    assert module_outcome(schema_source.replace("(column \"x\" \"x\" 1", "(column \"x\" \"x\" 4294967295"), budget) ≡ "reference"
+    assert module_outcome(schema_source.replace("(column \"x\" \"x\" 1", "(column \"x\" \"x\" 4294967296"), budget) ≡ "malformed"
+    assert module_outcome(schema_source.replace("(column \"x\" \"x\" 1", "(column \"missing\" \"x\" 1"), budget) ≡ "reference"
+    assert module_outcome(schema_source.replace("(column \"x\" \"x\" 1 " + "#false", "(column \"x\" \"x\" 1 bad"), budget) ≡ "malformed"
+    assert module_outcome(schema_source.replace("#false" + " 0)))", "#false" + " 4294967296)))"), budget) ≡ "malformed"
+    assert module_outcome(schema_source.replace("#false" + " 0)))", "#false" + " 4294967295)))"), budget) ≡ "unsupported"
+    let string alias ← «(type-alias "x" (type-params) 1)»
+    let string alias_source ← source.replace(function, "(item 1 (def user 0) (annotations) " + alias + " (span 0 0))")
+    assert module_outcome(alias_source, budget) ≡ "unsupported"
+    assert module_outcome(alias_source.replace(alias, «(type-alias "x" (type-params) 999)»), budget) ≡ "reference"
+    assert module_outcome(alias_source.replace(alias, «(type-alias "missing" (type-params) 1)»), budget) ≡ "reference"
+    assert module_outcome(alias_source.replace(alias, «(type-alias "x" (bad) 1)»), budget) ≡ "malformed"
+    let string alias_generic ← «(type-params (type-param (def user 4) (span 0 0) (generic-param "x" type any » + "#nil" + " " + "#nil" + ") " + "#nil" + "))"
+    assert module_outcome(alias_source.replace("(type-params)", alias_generic), budget) ≡ "unsupported"
+    assert module_outcome(alias_source.replace("(type-params)", alias_generic.replace("type any", "bogus any")), budget) ≡ "malformed"
+    assert module_outcome(alias_source.replace("(type-params)", alias_generic.replace("(def user 4)", "(def user 0)")), budget) ≡ "malformed"
+    let string structure ← «(struct "x" (type-params) (fields) (methods) (implements))»
+    let string struct_source ← source.replace(function, "(item 1 (def user 0) (annotations) " + structure + " (span 0 0))")
+    assert module_outcome(struct_source, budget) ≡ "unsupported"
+    assert module_outcome(struct_source.replace("(fields) (methods)", "(bad) (methods)"), budget) ≡ "malformed"
+    assert module_outcome(struct_source.replace("struct \"x\"", "struct \"missing\""), budget) ≡ "reference"
+    let string field ← «(field (def user 4) "x" 1 » + "#nil" + " " + "#false" + « (annotations) » + "#nil" + « (span 0 0))»
+    let string field_source ← struct_source.replace("(fields)", "(fields " + field + ")")
+    let string field_initializer ← "(expression 3 (span 0 0) 1 " + closure + ")"
+    let string field_with_initializer ← field_source.replace("#nil (span 0 0))", field_initializer + " (span 0 0))")
+    assert module_outcome(field_with_initializer, budget) ≡ "unsupported"
+    assert module_outcome(field_with_initializer.replace("(def user 5)", "(def user 0)"), budget) ≡ "malformed"
+    assert module_outcome(field_source, budget) ≡ "unsupported"
+    assert module_outcome(field_source.replace("\"x\" 1", "\"x\" 999"), budget) ≡ "reference"
+    assert module_outcome(field_source.replace("(def user 4)", "(def user 0)"), budget) ≡ "malformed"
+    assert module_outcome(field_source.replace("\"x\" 1 " + "#nil", "\"x\" 1 bad"), budget) ≡ "malformed"
+    let string method ← «(method (def user 4) (function "f" (type-params) (parameters) » + "#nil" + " 1 " + "#nil" + " " + "#nil" + « sync-finite (flags » + "#false" + " " + "#false" + " " + "#false" + " " + "#false" + " " + "#false" + " " + "#false" + " " + "#false" + " " + "#false" + " " + "#false" + ") " + "#nil" + «) (annotations) none (span 0 0))»
+    let string method_source ← struct_source.replace("(methods) (implements)", "(methods " + method + ") (implements)")
+    let string method_block ← "(block (statements " + local_statement.replace("(def user 0)", "(def user 5)") + ") " + "#nil" + " (span 0 0) (discipline " + "#false " + "#false " + "#false) " + "#nil " + "#nil)"
+    let string method_with_body ← method_source.replace("#nil sync-finite", method_block + " sync-finite")
+    assert module_outcome(method_with_body, budget) ≡ "unsupported"
+    assert module_outcome(method_with_body.replace("(def user 5)", "(def user 0)"), budget) ≡ "malformed"
+    assert module_outcome(method_source, budget) ≡ "unsupported"
+    assert module_outcome(method_source.replace("#nil" + ") (annotations) none", "(test)" + ") (annotations) none"), budget) ≡ "malformed"
+    assert module_outcome(method_source.replace("(annotations) none (span", "(annotations) bogus (span"), budget) ≡ "malformed"
+    assert module_outcome(method_source.replace("(def user 4)", "(def user 0)"), budget) ≡ "malformed"
+    let string implements_source ← struct_source.replace("(implements)", "(implements (contract (def user 4) 1))")
+    assert module_outcome(implements_source, budget) ≡ "unsupported"
+    assert module_outcome(implements_source.replace("(def user 4) 1", "(def user 4) 999"), budget) ≡ "reference"
+    assert module_outcome(implements_source.replace("(contract (def user 4) 1)", "(contract)"), budget) ≡ "malformed"
+    let string enumeration ← «(enum "x" (type-params) (common-fields) (variants))»
+    let string enum_source ← source.replace(function, "(item 1 (def user 0) (annotations) " + enumeration + " (span 0 0))")
+    assert module_outcome(enum_source, budget) ≡ "unsupported"
+    assert module_outcome(enum_source.replace("(variants)", "(bad)"), budget) ≡ "malformed"
+    let string variant_row ← «(variant (def user 4) "x" (fields (variant-field "x" 1 (span 0 0))) (span 0 0))»
+    let string variant_source ← enum_source.replace("(variants)", "(variants " + variant_row + ")")
+    assert module_outcome(variant_source, budget) ≡ "unsupported"
+    assert module_outcome(variant_source.replace("\"x\" 1 (span", "\"x\" 999 (span"), budget) ≡ "reference"
+    assert module_outcome(variant_source.replace("(def user 4)", "(def user 0)"), budget) ≡ "malformed"
+    let string iface_wire ← «(interface "x" (type-params) (sizes) (methods))»
+    let string interface_source ← source.replace(function, "(item 1 (def user 0) (annotations) " + iface_wire + " (span 0 0))")
+    assert module_outcome(interface_source, budget) ≡ "unsupported"
+    assert module_outcome(interface_source.replace("(sizes) (methods)", "(bad) (methods)"), budget) ≡ "malformed"
+    let string sized_source ← interface_source.replace("(sizes)", «(sizes (size (def user 4) (annotations) "x" (span 0 0)))»)
+    assert module_outcome(sized_source, budget) ≡ "unsupported"
+    assert module_outcome(sized_source.replace("(annotations) \"x\" (span", "(annotations) \"missing\" (span"), budget) ≡ "reference"
+    assert module_outcome(sized_source.replace("(def user 4)", "(def user 0)"), budget) ≡ "malformed"
+    let string iface_method ← «(interface-method (def user 4) (availability) "f" (parameters) 1 » + "#nil" + « sync-finite (flags » + "#false" + " " + "#false" + " " + "#false" + " " + "#false" + «) (span 0 0))»
+    let string iface_method_source ← interface_source.replace("(sizes) (methods)", "(sizes) (methods " + iface_method + ")")
+    assert module_outcome(iface_method_source, budget) ≡ "unsupported"
+    assert module_outcome(iface_method_source.replace("(parameters) 1", "(parameters) 999"), budget) ≡ "reference"
+    assert module_outcome(iface_method_source.replace("sync-finite", "bogus"), budget) ≡ "malformed"
+    assert module_outcome(iface_method_source.replace("(def user 4)", "(def user 0)"), budget) ≡ "malformed"
+    let string constant ← «(constant "x" 1 (expression 1 (span 0 0) 1 (literal (int 1))) » + "#false" + " " + "#false" + " " + "#nil" + ")"
+    let string constant_source ← source.replace(function, "(item 1 (def user 0) (annotations) " + constant + " (span 0 0))")
+    let string constant_with_closure ← constant_source.replace("(literal (int 1))", closure)
+    assert module_outcome(constant_with_closure, budget) ≡ "unsupported"
+    assert module_outcome(constant_with_closure.replace("(def user 5)", "(def user 0)"), budget) ≡ "malformed"
+    assert module_outcome(constant_source, budget) ≡ "unsupported"
+    assert module_outcome(constant_source.replace("constant \"x\" 1", "constant \"x\" 999"), budget) ≡ "reference"
+    assert module_outcome(constant_source.replace("(expression 1 (span 0 0) 1 (literal (int 1)))", "(expression)"), budget) ≡ "malformed"
+    let string generic ← «(type-params (type-param (def user 4) (span 0 0) (generic-param "x" type any » + "#nil" + « » + "#nil" + «) » + "#nil" + «))»
+    assert module_outcome(source.replace("(type-params)", generic), budget) ≡ "unsupported"
+    assert module_outcome(source.replace("(type-params)", generic).replace("\"x\" 1 owned", "\"x\" 4294967296 owned"), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(type-params)", generic.replace("type any", "bogus any")), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(type-params)", generic.replace("type any", "type bogus")), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(type-params)", generic.replace("type any", "type (one-of 999)")), budget) ≡ "reference"
+    assert module_outcome(source.replace("(type-params)", generic.replace("type any", "type (implements (contract (def user 5) 999))")), budget) ≡ "reference"
+    assert module_outcome(source.replace("(type-params)", generic.replace("type any", "type (implements (contract))")), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(type-params)", generic.replace("type any " + "#nil", "type any (type 999)")), budget) ≡ "reference"
+    assert module_outcome(source.replace("(type-params)", generic.replace("type any " + "#nil", "type any (size 1)")), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(type-params)", generic.replace("type any " + "#nil", "type any (type)")), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(type-params)", generic.replace("type any " + "#nil", "size any (size 18446744073709551615)")), budget) ≡ "unsupported"
+    assert module_outcome(source.replace("(type-params)", generic.replace("type any " + "#nil", "size any (size 18446744073709551616)")), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(type-params)", generic.replace("type any " + "#nil", "policy any (policy (infer 7))")), budget) ≡ "unsupported"
+    assert module_outcome(source.replace("(type-params)", generic.replace("type any " + "#nil", "policy any (policy (infer bogus))")), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(type-params)", generic.replace("type any " + "#nil", "policy any (policy (param \"x\"))")), budget) ≡ "unsupported"
+    assert module_outcome(source.replace("(type-params)", generic.replace("type any " + "#nil", "policy any (policy (param \"missing\"))")), budget) ≡ "reference"
+    assert module_outcome(source.replace("(type-params)", generic.replace("type any " + "#nil", "policy any (policy (bad \"x\"))")), budget) ≡ "malformed"
+    let string domain ← «(type-params (type-param (def user 4) (span 0 0) (generic-param "x" policy any » + "#nil" + « (domain listed "x")) (members "x")))»
+    assert module_outcome(source.replace("(type-params)", domain), budget) ≡ "unsupported"
+    assert module_outcome(source.replace("(type-params)", domain.replace("(members \"x\")", "(members \"f\")")), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(type-params)", domain.replace("(domain listed \"x\")", "(domain listed \"missing\")")), budget) ≡ "reference"
+    assert module_outcome(source.replace("(type-params)", domain.replace("(members \"x\")", "(members)")), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(type-params)", generic.replace("(def user 4)", "(def user 0)")), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(type-params)", generic.replace("(def user 4)", "(def user 1)")), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(type-params)", generic).replace("\"x\" 1 owned", "\"x\" 999 owned"), budget) ≡ "reference"
+    assert module_outcome(source.replace("(type-params)", generic).replace("(import \"norma:console\"", "(import \"missing\""), budget) ≡ "reference"
+}
+
+main {
+    let string fixture ← hir_fixture()
+    let envelope.Limits budget ← limits()
+
+    do { generated_console_test() }
+    catch err { panic "generated console test failed" }
+
+    do { console_sink_test() }
+    catch err { panic "console sink test failed" }
+
+    do { generated_provider_test() }
+    catch err { panic "generated provider test failed" }
+
+    do { module_tests(fixture, budget) }
+    catch err { panic "module test failed" }
+
+    do { table_tests(fixture, budget) }
+    catch err { panic "table test failed" }
+
+    assert outcome(fixture, budget) ≡ "ok"
+    assert outcome("+++ sexp hir\n" + fixture, budget) ≡ "ok"
+    assert outcome(fixture.replace("header 161", "header 164"), budget) ≡ "schema"
+    assert outcome(fixture.replace("2274128918431553436", "0"), budget) ≡ "shape"
+    assert outcome(fixture.replace("2274128918431553436", "2274128918431553437"), budget) ≡ "shape"
+    assert outcome(fixture.replace("(interner", "(wrong"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(shifted-expressions)", "(wrong)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(shifted-expressions)", "(shifted-expressions " + "#bogus)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(marks)", "(wrong)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(marks)", "(marks (mark guard-if garbage))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(marks)", "(marks (mark guard-if 1))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(attachments)", "(attachments (attachment 0 garbage))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(owners)", "(owners (owner 0 item garbage))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(owners)", "(owners (owner 0 item (hir 1)))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(attachments)", "(attachments (attachment 0 (leading (newline (span 0 0)))))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(program-end 0 (span 0 0))", "(program-end garbage (span 0 0))"), budget) ≡ "malformed"
+    let string empty_facts ← "(function-facts (entries) " + "#nil)"
+    let string valid_fact ← "(fact " + "#false " + "#false " + "#false " + "#false " + "#false (calls) (captures) (parameters) " + "#nil)"
+    assert outcome(fixture.replace(empty_facts, "(function-facts (entries) garbage)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace(empty_facts, "(function-facts (entries) |" + "#nil|)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace(empty_facts, "(function-facts (entries) (fact))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace(empty_facts, "(function-facts (entries) " + valid_fact + ")"), budget) ≡ "ok"
+    assert outcome(fixture.replace(empty_facts, "(function-facts (entries (entry (def user 0) " + valid_fact + ")) " + "#nil)"), budget) ≡ "ok"
+    assert outcome(fixture.replace(empty_facts, "(function-facts (entries (entry (def user 0) garbage)) " + "#nil)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace(empty_facts, "(function-facts (entries) " + valid_fact.replace("(captures)", "(captures (capture garbage read))") + ")"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(payloads)", "(payloads garbage)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(axis-sugar)", "(axis-sugar (axis-sugar 1 garbage sum))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(axis-sugar)", "(axis-sugar (axis-sugar 1 0 sum))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(discards)", "(discards (discard 0 garbage " + "#false sync))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(discards)", "(discards (discard 0 " + "#nil " + "#false sync))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(destructures)", "(destructures (destructure (stmts) " + "#false garbage " + "#false " + "#false))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(payloads)", "(payloads (embed 0 \"path\"))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(payloads)", "(payloads (template 0 \"x\" (actuals (actual 0 1))))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(payloads)", "(payloads (template 0 \"x\" (actuals (actual \"label\" 1))))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("module\n    (items)", "module\n    (items garbage)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("module\n    (items)", "module\n    (items (item 0 (def user 0) (annotations) (nonsense) (span 0 0)))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(annotations)", "(annotations (annotation 0 (fields) " + "#false " + "#false " + "#nil (span 0 0)))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(annotations)\n    " + "#nil", "(annotations)\n    garbage"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(span 0 0)", "(span 0)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(providers)", "(providers (provider))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(providers)", "(providers (provider garbage garbage))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(providers)", "(providers (provider \"dep.fab\" (failed \"missing\")))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(dmarks)", "(dmarks (dmark garbage (def user 0)))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(dmarks)", "(dmarks (dmark kernel-head garbage))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(dmarks)", "(dmarks (dmark kernel-head (def user 0)))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(module-bindings)", "(module-bindings (row garbage \"m\"))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(module-bindings)", "(module-bindings (row (def user 0) \"m\"))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(exports)", "(exports (export garbage (names \"a\")))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(exports)", "(exports (export (def user 0) (names \"a\")))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(gpu-builtins)", "(gpu-builtins (builtin (def user 0) bogus-builtin))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(gpu-builtins)", "(gpu-builtins (builtin (def user 0) global-invocation-x))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(kernel-eligibility)", "(kernel-eligibility (elig (def user 0) bogus (reasons) (dependencies)))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(kernel-eligibility)", "(kernel-eligibility (elig (def user 0) proven (reasons (missing-body)) (dependencies)))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(local-constant-facts)", "(local-constant-facts (fact garbage garbage (dependencies) " + "#false))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(local-constant-facts)", "(local-constant-facts (fact (def user 0) (def user 1) (dependencies) " + "#false))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(word-routes)", "(word-routes (route 0 bogus u32))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(word-routes)", "(word-routes (route 0 modular u32))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(provenance)", "(provenance (function (def user 0) (bogus) (regions) (last-uses)))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(provenance)", "(provenance (function (def user 0) (none) (regions) (last-uses)))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(lanes)", "(lanes (lane (def user 0) mir garbage))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(lanes)", "(lanes (lane (def user 0) mir " + "#nil))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(resolved-uses)", "(resolved-uses (use garbage path " + "#nil " + "#nil))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(resolved-uses)", "(resolved-uses (use (portable \"x\") path " + "#nil " + "#nil))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(primitive)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(primitive string)", "(primitive nonsense)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(primitive string)", "(tensor-edge-policy clamp)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(tensor-edge-policy reflect)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(tensor-edge-policy wrap)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(tensor-edge-policy garbage)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(primitive string)", "(sized-instant millis)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(sized-instant micros)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(sized-instant nanos)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(sized-instant garbage)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(primitive string)", "(ref immutable 0)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(ref mutable 0)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(ref own 0)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(ref copy 0)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(ref garbage 0)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(primitive string)", "(sized-numeric ascii i32)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(sized-numeric decimal i32)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(sized-numeric garbage i32)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(primitive string)", "(policy-float trapping f32)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(policy-float saturating f32)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(policy-float garbage f32)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(primitive string)", "(marker-hole wrapping 0)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(marker-hole saturating 0)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(marker-hole instant 0)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(marker-hole garbage 0)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(primitive string)", "(ranged-int trapping i32 0 1)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(ranged-int wrapping i32 0 1)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(ranged-int saturating i32 0 1)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(ranged-int garbage i32 0 1)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(primitive string)", "(witness-ranged-int trapping i32 0 1)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(witness-ranged-int wrapping i32 0 1)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(witness-ranged-int saturating i32 0 1)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(witness-ranged-int garbage i32 0 1)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(primitive string)", "(ranged-float trapping f32 (f64-bits 0) (f64-bits 1) " + "#true)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(ranged-float saturating f32 (f64-bits 0) (f64-bits 1) " + "#true)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(ranged-float garbage f32 (f64-bits 0) (f64-bits 1) " + "#true)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(primitive string)", "(policy-float wrapping f32)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(primitive string)", "(ranged-float wrapping f32 (f64-bits 0) (f64-bits 1) " + "#true)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(primitive string)", "(tuple garbage)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(primitive string)", "(tuple 0 1)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(record garbage)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(primitive string)", "(record (field \"a\" 0) (field \"b\" 1))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(alias garbage 0)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(primitive string)", "(alias (def user 0) 0)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(indices)", "(indices (tuple garbage))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(indices)", "(indices (tuple 0 1))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(indices)", "(indices (length-range garbage " + "#nil " + "#true))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(indices)", "(indices (length-range 0 " + "#nil " + "#true))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(kernel-requirements)", "(kernel-requirements (kernel (def user 0) \"k\" (reports (report mir-amd garbage garbage (callees) garbage garbage garbage garbage)) (carried)))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(kernel-requirements)", "(kernel-requirements (kernel (def user 0) \"k\" (reports (report mir-amd " + "#true " + "#false (callees) (widths (width (span 0 0) integer garbage exact)) (extents) (traps) (failures))) (carried)))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(kernel-requirements)", "(kernel-requirements (kernel (def user 0) \"k\" (reports (report mir-amd " + "#true " + "#false (callees) (widths (width (span 0 0) integer (garbage 1) exact)) (extents) (traps) (failures))) (carried)))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(kernel-requirements)", "(kernel-requirements (kernel (def user 0) \"k\" (reports (report mir-amd " + "#true " + "#false (callees) (widths (width (span 0 0) integer (signed-bits 16) exact)) (extents) (traps) (failures))) (carried)))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(kernel-requirements)", "(kernel-requirements (kernel (def user 0) \"k\" (reports (report mir-amd " + "#true " + "#false (callees) (widths (width (span 0 0) integer i32 exact) (width (span 0 0) integer (signed-bits 24) exact) (width (span 0 0) float (float-bits " + "#true 5 4) exact) (width (span 0 0) integer (decimal-bits 32 2) exact)) (extents) (traps) (failures (recursive-call)))) (carried)))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(modular-word garbage)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(primitive string)", "(modular-word (unsigned-bits 24))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(primitive string)", "(bits (bits-width 16))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(primitive string)", "(bits (bits-width 24))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(unspecified-shape " + "#nil)", "(unspecified-shape garbage)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(ordering " + "#nil)", "(ordering garbage)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(ordering-bindings)", "(ordering-bindings garbage)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(definitions)", "(definitions (def-deprecation garbage (deprecation " + "#nil " + "#nil " + "#nil " + "#nil)))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(resolved-generic-calls)", "(resolved-generic-calls (call))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(resolved-generic-calls)", "(resolved-generic-calls (call garbage " + "#nil " + "#nil (bindings)))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(resolved-generic-calls)", "(resolved-generic-calls (call (span 0 0) " + "#nil " + "#nil (bindings (binding \"T\" inferred (type 0)))))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(resolved-generic-calls)", "(resolved-generic-calls (call (span 0 0) " + "#nil " + "#nil (bindings (binding \"T\" inferred (type garbage)))))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(calls)\n    (call-size-bindings)", "(calls (call 1 (wrong)))\n    (call-size-bindings)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(calls)\n    (call-size-bindings)", "(calls (call 1 (relations (relation 0 1 (span 0 0) bogus))))\n    (call-size-bindings)"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(calls)\n    (call-size-bindings)", "(calls (call 1 (relations (relation 0 1 (span 0 0) call))))\n    (call-size-bindings)"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(local-constant-facts)", ""), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(callable-discipline)", "(callable-discipline (row garbage " + "#false " + "#false " + "#false " + "#false))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(callable-discipline)", "(callable-discipline (row (closure 0) " + "#false " + "#false " + "#false " + "#false))"), budget) ≡ "ok"
+    assert outcome(fixture.replace("(conversion-policy-verdicts)", "(conversion-policy-verdicts (verdict 0 garbage))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(conversion-policy-verdicts)", "(conversion-policy-verdicts (verdict 0 65536))"), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(conversion-policy-verdicts)", "(conversion-policy-verdicts (verdict 0 65535))"), budget) ≡ "ok"
+    let string cli_slot ← "  " + "#nil\n  (\n    resolver"
+    let string cli ← "  (cli \"app\" \"args\" not-cli " + "#nil " + "#nil (options) (operands) (options) (operands) (commands) " + "#nil)\n  (\n    resolver"
+    assert outcome(fixture.replace(cli_slot, cli), budget) ≡ "ok"
+    assert outcome(fixture.replace(cli_slot, "  garbage\n  (\n    resolver"), budget) ≡ "malformed"
+    assert outcome(fixture.replace(cli_slot, "  |" + "#nil|\n  (\n    resolver"), budget) ≡ "malformed"
+    assert outcome(fixture.replace(cli_slot, "  (cli)\n  (\n    resolver"), budget) ≡ "malformed"
+    assert outcome(fixture.replace(cli_slot, cli.replace("(commands)", "(bogus)")), budget) ≡ "malformed"
+    assert outcome(fixture.replace(cli_slot, cli.replace("(options)", "(options (option))")), budget) ≡ "malformed"
+    let string constructor_slot ← "  " + "#nil\n  (deprecations"
+    assert outcome(fixture.replace(constructor_slot, "  (def user 0)\n  (deprecations"), budget) ≡ "ok"
+    assert outcome(fixture.replace(constructor_slot, "  (def builtin 0)\n  (deprecations"), budget) ≡ "malformed"
+    assert def_outcome("(def builtin 1)", 1)
+    assert def_outcome("(def user 0)", 4096)
+    assert def_outcome("(def hir-synthetic 0)", 1000000)
+    assert def_outcome("(def closure-lift 0)", 1073741824)
+    assert def_outcome("(def package-mir-synthetic 0)", 2000000000)
+    assert def_outcome("(def provider 0)", 2147479552)
+    assert def_outcome("(def companion 0)", 2147483648)
+    assert def_outcome("(def builtin 4095)", 4095)
+    assert def_outcome("(def user 995903)", 999999)
+    assert def_outcome("(def hir-synthetic 1072741823)", 1073741823)
+    assert def_outcome("(def closure-lift 926258175)", 1999999999)
+    assert def_outcome("(def package-mir-synthetic 147479551)", 2147479551)
+    assert def_outcome("(def provider 4095)", 2147483647)
+    assert def_outcome("(def companion 2147483646)", 4294967294)
+    assert ¬ def_outcome("(def builtin 0)", 0)
+    assert ¬ def_outcome("(def builtin 4096)", 4096)
+    assert ¬ def_outcome("(def user 995904)", 1000000)
+    assert ¬ def_outcome("(def hir-synthetic 1072741824)", 1073741824)
+    assert ¬ def_outcome("(def closure-lift 926258176)", 2000000000)
+    assert ¬ def_outcome("(def package-mir-synthetic 147479552)", 2147479552)
+    assert ¬ def_outcome("(def provider 4096)", 2147483648)
+    assert ¬ def_outcome("(def companion 2147483647)", 4294967295)
+    assert ¬ def_outcome("(def companion 18446744073709551615)", 0)
+    assert ¬ def_outcome("(def other 1)", 1)
+    let sexp.Limits tiny_wire ← sexp.Limits { bytes = 16384, nodes = 3, children = 4096, atom_bytes = 4096, depth = 128 }
+    assert outcome(fixture, envelope.Limits { wire = tiny_wire, sections = 10 }) ≡ "limit"
+
+    do {
+        let envelope.OwnerId owner ← envelope.OwnerId { value = 1 }
+        envelope.check_type_owner(owner, envelope.TypeId { owner = owner, index = 0 })
+        envelope.check_symbol_owner(owner, envelope.SymbolId { owner = owner, index = 0 })
+    }
+    catch err { panic "same-owner handle rejected" }
+
+    do {
+        let envelope.TypeId foreign ← envelope.TypeId { owner = envelope.OwnerId { value = 2 }, index = 0 }
+        envelope.check_type_owner(envelope.OwnerId { value = 1 }, foreign)
+        panic "cross-owner type accepted"
+    }
+    catch err {
+        match err {
+            case WrongOwner let reason { }
+            case _ { panic "wrong type owner error" }
+        }
+    }
+
+    do {
+        let envelope.SymbolId foreign ← envelope.SymbolId { owner = envelope.OwnerId { value = 2 }, index = 0 }
+        envelope.check_symbol_owner(envelope.OwnerId { value = 1 }, foreign)
+        panic "cross-owner symbol accepted"
+    }
+    catch err {
+        match err {
+            case WrongOwner let reason { }
+            case _ { panic "wrong symbol owner error" }
+        }
+    }
+
+    do {
+        let envelope.DefId foreign ← envelope.DefId { owner = envelope.OwnerId { value = 2 }, raw = 4096 }
+        envelope.check_def_owner(envelope.OwnerId { value = 1 }, foreign)
+        panic "cross-owner handle accepted"
+    }
+    catch err {
+        match err {
+            case WrongOwner let reason { }
+            case _ { panic "wrong owner error" }
+        }
+    }
+}
+
++++ text stdout

@@ -1,0 +1,22 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "range step must be positive"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia numerus gradus ← 0
+
+    itera usque -1 per gradus sit i {
+        console.out ⇇ "§\n"("non")
+    }
+}
+
++++ text stdout

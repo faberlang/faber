@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+fn affine<float F, size Out, size Groups>(tensor<F, [Out, Groups]> scales, tensor<F, [Out, Groups]> biases) → f32 {
+    return (scales[[0, 0]] ↦ f32) * 2.0 + (biases[[0, 0]] ↦ f32)
+}
+
+@ public
+fn keep_u<unsigned U>(U x) → U {
+    return x
+}
+
+@ public
+fn keep_b<bits B>(B x) → B {
+    return x
+}
+
+@ public
+fn keep_i<signed I>(I x) → I {
+    return x
+}

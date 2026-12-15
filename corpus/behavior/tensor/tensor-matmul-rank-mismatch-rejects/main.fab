@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_matmul_rank_mismatch_rejects"
+locale = "la"
+diagnostics = ["E0957"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit tensor<numerus, [2]> a ← vacua
+  sit tensor<numerus, [2, 3]> b ← vacua
+  sit tensor<numerus, [1, 3]> c ← a.matmul(b)
+  console.out ⇇ "§\n"( c.longitudo())
+}

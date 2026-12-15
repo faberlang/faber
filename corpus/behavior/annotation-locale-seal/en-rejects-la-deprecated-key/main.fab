@@ -1,0 +1,7 @@
++++ toml
+locale = "en"
+diagnostics = ["E1834"]
+
++++ faber
+@ faber deprecated { ratio = "old" }
+fn old() { }

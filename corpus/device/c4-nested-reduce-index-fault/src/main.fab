@@ -1,0 +1,34 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel indexed_sum<size R, size C>(tensor<f32, [C]> src, tensor<i32, [R]> indices, tensor<f32, [4]> table, mut tensor<f32, [R]> out) → void {
+    for from indices at [i] thread lane let index {
+        let f32 value ← table[[index]]
+        let f32 total ← ∑ from src at [k] thread lane let s ∴ s
+        out[[i]] ← value + total
+    }
+}
+
+@ cli { name = "c4-nested-reduce-index-fault" }
+@ operand { type = int, binding = bad }
+main args args {
+    let int bad ← args.bad
+    mut tensor<f32, [4]> src ← tf32[4] {}
+    mut tensor<i32, [3]> indices ← ti32[3] {}
+    mut tensor<f32, [4]> table ← tf32[4] {}
+
+    if bad ≢ 0 {
+        indices[[1]] ← 4
+    }
+
+    mut tensor<f32, [3]> out ← tf32[3] {}
+    indexed_sum(src, indices, table, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+}
+
++++ text stdout
+0.0

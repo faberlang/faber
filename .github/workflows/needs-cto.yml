@@ -1,0 +1,24 @@
+name: Needs CTO
+run-name: "Needs CTO #${{ github.event_name == 'issues' && github.event.issue.number || inputs.issue }}"
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number
+        required: true
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  cto:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.label.name == 'needs:cto' && github.event.issue.pull_request == null && github.event.issue.state == 'open')
+    uses: faberlang/.github/.github/workflows/org-needs-cto.yml@main
+    secrets: inherit
+    with:
+      issue: ${{ github.event_name == 'issues' && format('{0}', github.event.issue.number) || inputs.issue }}

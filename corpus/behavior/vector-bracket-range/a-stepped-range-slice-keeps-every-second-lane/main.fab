@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-module/src/mir/tensor_bracket_range_test.rs::vector_bracket_range_step_slice_runs"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let vector<f32, [4]> v ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    let vector<f32, [2]> w ← v[0 ‥ 4 step 2]
+    console.out ⇇ "§\n"(w[0])
+    console.out ⇇ "§\n"(w[1])
+}
+
++++ text stdout
+1.0
+3.0

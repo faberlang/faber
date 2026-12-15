@@ -1,0 +1,174 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Pure-Faber external emitter plugin targeting direct AArch64 Mach-O & x86-64 ELF64 `.o` over `+++ sexp lir`.
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "./aarch64"
+
+import from "./macho"
+
+import from "./protocol"
+
+import from "./x86_64"
+
+fn detect_default_arch() → string {
+    let string ∪ none env_arch ← process.read_env("FABER_ISA_ARCH")
+
+    if env_arch ⊨ string {
+        let string val ↤ env_arch
+
+        if val.length() ≻ 0 ∴ val
+    }
+
+    if fs.exists("/proc/version") ∴ "x86_64-unknown-linux-gnu"
+
+    return "aarch64-apple-darwin"
+}
+
+fn is_x86_64_arch(string arch) → bool ∴ arch ≡ "x86_64-unknown-linux-gnu" or arch ≡ "x86_64" or arch ≡ "x86-64" or arch ≡ "amd64"
+
+fn is_aarch64_arch(string arch) → bool ∴ arch ≡ "aarch64-apple-darwin" or arch ≡ "aarch64" or arch ≡ "arm64"
+
+fn read_input_path(string path) → string {
+    if path.length() ≡ 0 or path ≡ "-" ∴ protocol.read_all_stdin()
+
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        protocol.write_refusal("refusal", "io", "isa_io_error", "io", "failed to read §"(path))
+        process.exit_process(66)
+    }
+}
+
+main {
+    let list<string> args ← process.argv()
+
+    if args.length() ≺ 1 {
+        console.warn_line("usage: faber-emit-isa <capabilities | emit [--arch <triple>] [--opt <none|basic>] [path|-]>")
+        process.exit_process(64)
+    }
+
+    let string cmd ← args[0]
+
+    if cmd ≡ "capabilities" or cmd ≡ "--capabilities" {
+        do {
+            console.write_line(protocol.capabilities_json())
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(1)
+        }
+
+        process.exit_process(0)
+    }
+
+    if cmd ≢ "emit" {
+        console.warn_line("usage: faber-emit-isa <capabilities | emit [--arch <triple>] [--opt <none|basic>] [path|-]>")
+        process.exit_process(64)
+    }
+
+    mut string arch ← detect_default_arch()
+    mut bool opt_basic ← true
+    mut string input_path ← ""
+    mut int i ← 1
+
+    for ∞ while i ≺ args.length() {
+        let string arg ← args[i]
+
+        if arg ≡ "--arch" {
+            if i + 1 ≽ args.length() {
+                protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "`--arch` requires a target triple")
+                process.exit_process(64)
+            }
+
+            arch ← args[i + 1]
+            i ← i + 2
+        }
+        elif arg.starts_with("--arch=") {
+            arch ← arg.slice(7, arg.length()) ⊥ arch
+            i ↑
+        }
+        elif arg ≡ "--opt" {
+            if i + 1 ≽ args.length() {
+                protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "`--opt` requires `none` or `basic`")
+                process.exit_process(64)
+            }
+
+            let string oval ← args[i + 1]
+
+            if oval ≡ "none" then opt_basic ← false
+            elif oval ≡ "basic" then opt_basic ← true
+            else {
+                protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "unsupported `--opt` value: " + oval)
+                process.exit_process(64)
+            }
+
+            i ← i + 2
+        }
+        elif arg.starts_with("--opt=") {
+            let string oval ← arg.slice(6, arg.length()) ⊥ ""
+
+            if oval ≡ "none" then opt_basic ← false
+            elif oval ≡ "basic" then opt_basic ← true
+            else {
+                protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "unsupported `--opt` value: " + oval)
+                process.exit_process(64)
+            }
+
+            i ↑
+        }
+        elif arg.starts_with("-") and arg ≢ "-" {
+            protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "unknown flag: " + arg)
+            process.exit_process(64)
+        }
+        else {
+            input_path ← arg
+            i ↑
+        }
+    }
+
+    if ¬ is_x86_64_arch(arch) and ¬ is_aarch64_arch(arch) {
+        protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "unsupported `--arch` value: " + arch)
+        process.exit_process(64)
+    }
+
+    let string doc ← read_input_path(input_path)
+    mut string lir_payload ← ""
+
+    do {
+        lir_payload ← protocol.extract_lir_section(doc)
+    }
+    catch err {
+        protocol.write_refusal("refusal", "section", "isa_missing_lir_section", "section", err)
+        process.exit_process(65)
+    }
+
+    mut list<int> obj_bytes ← []
+
+    do {
+        if is_x86_64_arch(arch) then obj_bytes ← x86_64.compile_lir_sexp_to_elf(lir_payload, opt_basic)
+        else then obj_bytes ← aarch64.compile_lir_sexp_to_macho(lir_payload, opt_basic)
+    }
+    catch err {
+        protocol.write_refusal("refusal", "not_yet", "isa_unsupported_lir", "lir", err)
+        process.exit_process(2)
+    }
+
+    do {
+        console.write_bytes(macho.to_b8_list(obj_bytes))
+    }
+    catch err {
+        let _ ? ← err
+        process.exit_process(1)
+    }
+}

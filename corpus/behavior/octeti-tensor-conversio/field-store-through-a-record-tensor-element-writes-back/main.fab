@@ -1,0 +1,43 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/octeti_tensor_run_test.rs::field_store_through_a_record_tensor_element_writes_back"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A field store through a record tensor element reaches the tensor: a
+# record row decodes to a fresh value on every read, so the store writes
+# the changed element back. The compound `↑`, a store inside a loop and an
+# untouched neighbour row all agree.
+class Cell {
+    mut i16 n
+    let list<i8, [4]> values
+}
+
+fn bump(mut tensor<Cell, [2]> cs) → void {
+    for exclusive 2 let i {
+        cs[[i]].n ← 9 + i
+    }
+}
+
+main {
+    let list<b8> raw ← [1, 0, 1, 2, 3, 4, 5, 0, 5, 6, 7, 8]
+    mut tensor<Cell, [2]> cells ← raw ↦ tensor<Cell, [2]> via le
+    console.out ⇇ "§\n"(cells[[0]].n)
+    bump(mut cells)
+    console.out ⇇ "§\n"(cells[[0]].n)
+    console.out ⇇ "§\n"(cells[[1]].n)
+    cells[[1]].n ↑
+    console.out ⇇ "§\n"(cells[[1]].n)
+    console.out ⇇ "§\n"(cells[[1]].values[2])
+}
+
++++ text stdout
+1
+9
+10
+11
+7

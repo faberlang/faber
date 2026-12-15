@@ -1,0 +1,20 @@
++++ toml
+origin = "complex vector multiplied and divided methods"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let vector<cf64, [2]> a ← [1.0 + 1.0 ⅈ, 2.0 + 0.0 ⅈ] ↦ vector<cf64, [2]>
+    let vector<cf64, [2]> b ← [1.0 - 1.0 ⅈ, 2.0 + 0.0 ⅈ] ↦ vector<cf64, [2]>
+    console.out ⇇ "§\n"(a.multiplied(b) ⋅ b)
+    console.out ⇇ "§\n"(a.divided(b) ⋅ b)
+}
+
++++ text stdout
+10.0 - 2.0i
+3.0 + 1.0i

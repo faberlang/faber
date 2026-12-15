@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::octeti_to_valor_boxes_bytes_as_numerus_lista"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<b8> bytes ← |de ad|
+    sit valor boxed ← bytes ↦ valor
+    console.out ⇇ "§\n"(boxed)
+}
+
++++ text stdout
+[222, 173]

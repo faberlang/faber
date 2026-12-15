@@ -1,0 +1,18 @@
++++ toml
+embed = true
+term = "float-facade"
+kind = "operator"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "Re-export a floating-point constant through a constant chain."
+syntax = "const f64 ALIAS = m.CHAIN"
+related = ["const"]
+locale = "en"
+no_expected = "declaration-only"
+
++++ faber
+import from "./float-constants" let m
+
+@ public
+const f64 ALIAS = m.CHAIN

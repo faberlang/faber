@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+diagnostics = ["E1885", "E1885"]
+
++++ faber
+main {
+    let bool flag ← true
+    let bool a ← not flag
+    let bool b ← not(flag)
+    let bool ? ← a
+    let bool ? ← b
+}

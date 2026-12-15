@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/sort_expr_test.rs::sort_body_returns_the_key"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(lista<textus> xs) → vacuum {
+    sit lista<textus> a ← ordinata via ascendens ex xs sit p {
+        redde p.longitudo()
+    }
+}

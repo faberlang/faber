@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/regex_literal_check_test.rs::unbalanced_pattern_literal_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+exit_nonzero = true
+stderr_contains = "syntax: unclosed group"
+
++++ faber
+@ publica
+functio exercet() → vacuum {
+    sit regex r ← regex /(/
+}

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_width_test.rs::gather_typechecks_with_a_tensor_u32_ids_parameter"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio select(tf32[4, 3] table, tensor<u32, [2]> ids) → tf32[2, 3] {
+    redde table.gather(ids)
+}

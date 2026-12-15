@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer overflow"
+
++++ faber
+import from "norma:console"
+
+main {
+    # The two lengths are both two, but the first endpoint cannot be
+    # narrowed into the MIR range carrier. Entry must trap before the body.
+    for exclusive (9223372036854775807 + 1) step 9223372036854775807 with exclusive 2 let i with j {
+        console.out ⇇ "§\n"("body")
+    }
+}
+
++++ text stdout
+

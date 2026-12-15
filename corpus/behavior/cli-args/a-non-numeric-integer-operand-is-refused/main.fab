@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/faber/src/package_test.rs::package_mir_cli_root_integer_operand_rejects_non_numeric"
+locale = "en"
+
+[case]
+args = ["not-a-number"]
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = ["invalid numerus value 'not-a-number' for operand 'count'", "Usage: tool"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ cli { name = "tool" }
+@ operand { type = int, binding = count }
+main args args {
+    console.out ⇇ "§\n"(args.count)
+}
+
++++ text stdout

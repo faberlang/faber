@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/null_narrowing_test.rs::then_form_narrows_identically"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(textus ∪ nihil x) → bivalens {
+    si x ⊭ nihil ergo redde x.longitudo() ≻ 0
+
+    redde falsum
+}

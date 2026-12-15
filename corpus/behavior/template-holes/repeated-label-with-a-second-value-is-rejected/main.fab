@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/lower/template_holes_test.rs::repeated_label_with_a_second_value_is_rejected"
+locale = "la"
+diagnostics = ["E0756"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit textus out ← "§{a} §{a}"("x", "y")
+    console.out ⇇ "§\n"(out)
+}

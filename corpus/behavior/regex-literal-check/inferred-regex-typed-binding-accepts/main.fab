@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/regex_literal_check_test.rs::inferred_regex_typed_binding_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit regex r ← regex /a/
+}

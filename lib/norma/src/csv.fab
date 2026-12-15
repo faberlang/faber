@@ -1,0 +1,195 @@
++++ toml
+locale = "en"
+
++++ faber
+# csv.fab — CSV wire helpers (native Faber leaf)
+#
+# Public import: importa ex "norma:csv" privata csv
+# Method ledger: docs/stdlib/csv-methods.md
+
+import from "norma:fs"
+import from "norma:fault"
+
+# Incremental form of the parser. A quote or CR at the end of a chunk is
+# held until the next byte decides whether it belongs to a pair.
+@ public
+class Decoder {
+    mut list<string> fields = []
+    mut list<b8> field = []
+    mut bool quoted = false
+    mut bool quote_pending = false
+    mut bool cr_pending = false
+    mut bool field_start = true
+    mut bool pending = false
+
+    fn record() → list<string> {
+        self.fields.append(self.field ↦ string ⊥ "")
+        let list<string> row ← self.fields
+        self.fields ← []
+        self.field ← []
+        self.field_start ← true
+        self.pending ← false
+        return row
+    }
+
+    fn push(b8 byte) → list<string> ∪ none {
+        let int b ← (byte ↦ u8) ↦ int
+
+        if self.cr_pending {
+            self.cr_pending ← false
+
+            if b ≡ 10 then return self.record()
+
+            self.field.append(13 ↦ u8 ↦ b8)
+            self.field_start ← false
+            self.pending ← true
+        }
+
+        if self.quote_pending {
+            self.quote_pending ← false
+
+            if b ≡ 34 {
+                self.field.append(byte)
+                return null
+            }
+
+            self.quoted ← false
+        }
+
+        if self.quoted {
+            if b ≡ 34 {
+                self.quote_pending ← true
+            } else {
+                self.field.append(byte)
+            }
+
+            self.pending ← true
+        } elif b ≡ 34 and self.field_start {
+            self.quoted ← true
+            self.field_start ← false
+            self.pending ← true
+        } elif b ≡ 44 {
+            self.fields.append(self.field ↦ string ⊥ "")
+            self.field ← []
+            self.field_start ← true
+            self.pending ← true
+        } elif b ≡ 10 {
+            return self.record()
+        } elif b ≡ 13 {
+            self.cr_pending ← true
+        } else {
+            self.field.append(byte)
+            self.field_start ← false
+            self.pending ← true
+        }
+
+        return null
+    }
+
+    fn finish() → list<string> ∪ none {
+        if self.cr_pending {
+            self.field.append(13 ↦ u8 ↦ b8)
+            self.cr_pending ← false
+            self.pending ← true
+        }
+
+        if self.pending then return self.record()
+
+        return null
+    }
+}
+
+# The whole-string and streaming interfaces use the same byte transitions.
+@ public
+fn parse(string wire) → list<list<string>> {
+    let list<b8> bytes ← wire ↦ list<b8>
+    mut Decoder decoder ← Decoder {}
+    mut list<list<string>> rows ← []
+
+    for from bytes let byte {
+        let list<string> ∪ none row ← decoder.push(byte)
+
+        if row ⊭ none {
+            let list<string> fallback ← []
+            let list<string> fields ← row ⁇ fallback
+            rows.append(fields)
+        }
+    }
+
+    let list<string> ∪ none last ← decoder.finish()
+
+    if last ⊭ none {
+        let list<string> fallback ← []
+        let list<string> fields ← last ⁇ fallback
+        rows.append(fields)
+    }
+
+    return rows
+}
+
+# Owns the file reader and retains unread bytes after a record boundary.
+@ public
+class Reader {
+    mut fs.Reader source = fs.Reader {}
+    mut Decoder decoder = Decoder {}
+    mut list<b8> chunk = []
+    mut int offset = 0
+    mut int chunk_size = 4096
+    mut bool ended = false
+
+    fn next() → list<string> ∪ none ⇥ fault.IoFault {
+        if self.ended then return null
+
+        for ∞ {
+            if self.offset ≺ self.chunk.length() {
+                let b8 byte ← self.chunk[self.offset]
+                self.offset ← self.offset + 1
+                let list<string> ∪ none row ← self.decoder.push(byte)
+
+                if row ⊭ none then return row
+            } else {
+                let list<b8> ∪ none bytes ← self.source.next(self.chunk_size)
+
+                if bytes ⊨ none {
+                    self.ended ← true
+                    return self.decoder.finish()
+                }
+
+                self.chunk ← bytes ⁇ ||
+                self.offset ← 0
+            }
+        }
+    }
+
+    fn close() → void {
+        self.source.close()
+    }
+}
+
+@ public
+fn reader(fs.Reader source, int chunk_size) → Reader {
+    return Reader { source ← source, chunk_size ← chunk_size }
+}
+
+# Verb: stringify (rows of fields → text)
+# Why: Quote special characters and the ambiguous single empty field.
+@ public
+fn stringify(list<list<string>> map) → string {
+    mut list<string> rows ← []
+
+    for from map let fields {
+        mut list<string> encoded ← []
+
+        for from fields let field {
+            if field.contains(",") or field.contains("\"") or field.contains("\r") or field.contains("\n") or (fields.length() ≡ 1 and field ≡ "") {
+                encoded.append("\"" + field.replace("\"", "\"\"") + "\"")
+            } else {
+                encoded.append(field)
+            }
+        }
+
+        rows.append(encoded.join(","))
+    }
+
+    return rows.join("\n")
+}

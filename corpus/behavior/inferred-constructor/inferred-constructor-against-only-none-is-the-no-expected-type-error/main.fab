@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::inferred_constructor_against_only_none_is_the_no_expected_type_error"
+locale = "la"
+diagnostics = ["E1371"]
+
++++ faber
+incipit { sit nihil p ← _ { x = 1 } }

@@ -1,0 +1,19 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<numerus, [2, 2]> quadrata ← [1, 2, 3, 4] ↦ tensor<numerus, [2, 2]>
+    console.out ⇇ "§\n"(quadrata.flatten())
+    sit lista<numerus> xs ← [1, 2, 3]
+    console.out ⇇ "§\n"(xs[0 ‥ 2])
+}
+
++++ text stdout
+[1, 2, 3, 4]
+[1, 2]

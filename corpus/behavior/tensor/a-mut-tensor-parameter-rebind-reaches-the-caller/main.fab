@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-hir-c/src/tensor_test.rs::a_whole_rebind_of_a_mut_tensor_parameter_reaches_the_caller"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A `mut` tensor parameter is a pointer to the caller's handle, so a whole
+# rebind in the callee is visible to the caller.
+fn twice(mut tf32[2] b) → void {
+    b ← b + b
+}
+
+main {
+    let list<f32> flat ← [1.0, 2.0]
+    mut tf32[2] g ← flat ↦ tensor<f32, [2]>
+    twice(mut g)
+    console.out ⇇ "§ §\n"(g[[0]], g[[1]])
+}
+
++++ text stdout
+2.0 4.0

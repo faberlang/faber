@@ -1,0 +1,47 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn read_u32<via Endian>(list<b8, [4]> raw) → u32 {
+    return raw ↦ u32 via Endian
+}
+
+fn forward_endian<via Endian>(list<b8, [4]> raw) → u32 {
+    return read_u32<via Endian>(raw)
+}
+
+fn parse_assign<via Radix>(string text) → u32 {
+    mut u32 out ← 0
+    out ↤ text via Radix ⊥ 0
+    return out
+}
+
+fn forward_radix<via Radix>(string text) → u32 {
+    return parse_assign<via Radix>(text)
+}
+
+fn parse_failable<via Radix>(string text) → u32 ⇥ string {
+    return text ↦ u32 via Radix
+}
+
+main {
+    let u32 seed ← 16909060
+    let list<b8, [4]> raw ← seed ↦ list<b8, [4]> via be
+    console.out ⇇ "§\n"(forward_endian<via be>(raw))
+    console.out ⇇ "§\n"(forward_endian<via le>(raw))
+    console.out ⇇ "§\n"(forward_radix<via hex>("ff"))
+    console.out ⇇ "§\n"(forward_radix<via bin>("101010"))
+    console.out ⇇ "§\n"(parse_failable<via hex>("2a") ⊥ 0)
+}
+
++++ text stdout
+16909060
+67305985
+255
+42
+42

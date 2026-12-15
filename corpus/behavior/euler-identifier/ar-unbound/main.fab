@@ -1,0 +1,6 @@
++++ toml
+locale = "ar"
+diagnostics = ["E0510"]
+
++++ faber
+بداية { ليكن _ x ← ℯ }

@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-module/src/mir/copy_into_run_test.rs::a_view_source_is_written_into_a_fresh_buffer"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<f32, [2, 3]> a ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ tensor<f32, [2, 3]>
+    varia tensor<f32, [3, 2]> t ← [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]] ↦ tensor<f32, [3, 2]>
+    t ⇇ a.transpose()
+    console.out ⇇ "§\n"(t.flatten())
+}
+
++++ text stdout
+[1.0, 4.0, 2.0, 5.0, 3.0, 6.0]

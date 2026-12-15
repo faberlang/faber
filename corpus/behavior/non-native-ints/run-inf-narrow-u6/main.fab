@@ -1,0 +1,51 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
+[case.expect]
+exit_nonzero = true
+
++++ faber
+import from "norma:console"
+
+fn narrow(inf m) → unsigned[6] {
+    return m ↦ unsigned[6] ⊥ 9
+}
+
+fn narrow_signed(inf m) → signed[4] {
+    return m ↦ signed[4] ⊥ -1
+}
+
+fn caught(inf m) → unsigned[6] {
+    do {
+        return m ↦ unsigned[6]
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+        return 0
+    }
+}
+
+fn too_large() → inf {
+    return 64
+}
+
+main {
+    console.out ⇇ "§\n"(narrow(42))
+    let unsigned[6] recovered ← too_large() ↦ unsigned[6] ⊥ 9
+    console.out ⇇ "§\n"(recovered)
+    console.out ⇇ "§\n"(narrow_signed(-8))
+    console.out ⇇ "§\n"(narrow_signed(8))
+    console.out ⇇ "§\n"(caught(65))
+    console.out ⇇ "§\n"(too_large() ↦ unsigned[6])
+}
+
++++ text stdout
+42
+9
+-8
+-1
+integer conversion out of range
+0

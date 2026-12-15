@@ -1,0 +1,91 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio row() → numerus {
+    console.out ⇇ "§\n"(10)
+    redde 0
+}
+
+functio invalid() → numerus {
+    console.out ⇇ "§\n"(11)
+    redde -1
+}
+
+functio value() → numerus {
+    console.out ⇇ "§\n"(12)
+    redde 8
+}
+
+incipit {
+    varia lista<lista<numerus>> rows ← [[1, 2]]
+    rows[row()].insere(rows[0].longitudo(), 7)
+    rows[0].commuta(0, rows[0].longitudo() - 1)
+    console.out ⇇ "§\n"(rows[0][0])
+    console.out ⇇ "§\n"(rows[0][1])
+    console.out ⇇ "§\n"(rows[0][2])
+
+    fac {
+        rows[row()].insere(invalid(), value())
+    } cape err {
+        console.out ⇇ "§\n"(13)
+    }
+
+    fac {
+        rows[0].commuta(invalid(), value())
+    } cape err {
+        console.out ⇇ "§\n"(14)
+    }
+
+    fac {
+        rows[0].insere(4, value())
+    } cape err {
+        console.out ⇇ "§\n"(15)
+    }
+
+    fac {
+        rows[0].commuta(0, 3)
+    } cape err {
+        console.out ⇇ "§\n"(16)
+    }
+
+    console.out ⇇ "§\n"(rows[0][0])
+    console.out ⇇ "§\n"(rows[0][1])
+    console.out ⇇ "§\n"(rows[0][2])
+    varia lista<numerus> empty ← []
+
+    fac {
+        empty.commuta(0, 0)
+    } cape err {
+        console.out ⇇ "§\n"(17)
+    }
+
+    empty.insere(0, 9)
+    console.out ⇇ "§\n"(empty[0])
+}
+
++++ text stdout
+10
+7
+2
+1
+10
+11
+12
+13
+11
+12
+14
+12
+15
+16
+7
+2
+1
+17
+9

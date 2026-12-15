@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-hir-rust/src/expr/index_place_emit_test.rs::list_element_nested_field_store_projects_through_get_mut"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A nested field store through a variable list index lands on the element.
+class V {
+    mut f64 x = 0.0
+}
+
+class Q {
+    mut V pos = V { x = 0.0 }
+}
+
+main {
+    mut list<Q> qs ← [Q { pos = V { x = 1.0 } }]
+    mut int i ← 0
+    qs[i].pos.x ← 10.0
+    console.out ⇇ "§\n"(qs[0].pos.x)
+}
+
++++ text stdout
+10.0

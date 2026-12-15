@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-hir-cobol/src/emit_test.rs::loop_lockstep_executes_ranges_and_continue"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    for exclusive 5 step 2 with reverse 0 … 10 step 5 at [index] let i with j {
+        if index ≡ 1 { continue }
+
+        console.out ⇇ "§ § §\n"("§"(index), "§"(i), "§"(j))
+    }
+
+    for exclusive 0 with inclusive -1 let x with y { console.out ⇇ "§ §\n"("§"(x), "§"(y)) }
+}
+
++++ text stdout
+0 0 10
+2 4 0

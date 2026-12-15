@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
+[case.targets.clif-jit]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+import from "norma:tensor" let tensor
+
+@ faber { lane = "air" }
+@ faber backward "loss_backward"
+fn loss(tf32[2] w) → f32 {
+    let tf32[4] y ← tensor.concat(axis 0, [w, w])
+    return y.sum()
+}
+
+main {
+    let tf32[2] w ↤ [1.0, 2.0]
+    let _ g ← loss_backward(w, null, 1.0)
+    let tf32[2] dw ← g[0]
+
+    if dw[[0]] ≡ 2.0 then console.out ⇇ "first\n"
+
+    if dw[[1]] ≡ 2.0 then console.out ⇇ "second\n"
+}
+
++++ text stdout
+first
+second

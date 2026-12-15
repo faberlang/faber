@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/shaped_conversion_test.rs::shaped_conversion_accepted_corpus_cases_have_no_errors"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio narrow(vector<f32, [4]> src) → vector<f16, [4]> {
+    sit vector<f16, [4]> dest ↞ src
+    redde dest
+}

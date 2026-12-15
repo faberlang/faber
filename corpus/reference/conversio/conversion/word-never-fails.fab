@@ -1,0 +1,52 @@
++++ toml
+embed = true
+term = "↦"
+kind = "conversio"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_expr", "range_tail", "conversio_expr", "inline_default", "via_clause", "expression", "literal", "nota_stmt"]
+category = "conversion"
+canonical = false
+summary = "Conversions into wrapping and saturating words are total: wrapping reduces modulo the width and saturating clamps."
+syntax = "<expr> ↦ wrapping<W>|saturating<W> [via floor|ceil|half_even|trunc]"
+related = ["↦", "wrapping", "saturating", "numerus"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Policy-word conversions are total: wrapping reduces modulo 2^W and saturating clamps.
+# Do not add a ⊥ default: policy-word recovery is rejected (SEM016:word_conversio_recovery_unsupported).
+main {
+    let int n ← 300
+    console.out ⇇ "§\n"(n ↦ wrapping<u8>)
+    console.out ⇇ "§\n"(n ↦ saturating<u8>)
+    console.out ⇇ "§\n"(-5 ↦ wrapping<u8>)
+    console.out ⇇ "§\n"(-5 ↦ saturating<u8>)
+    let d64 half ← 2.5
+    console.out ⇇ "§\n"(half ↦ wrapping<u8> via half_even)
+    console.out ⇇ "§\n"(half ↦ wrapping<u8> via ceil)
+    console.out ⇇ "§\n"(half ↦ saturating<u8> via half_even)
+
+    # Converting one policy word to another needs no recovery either.
+    let wrapping<u8> wrapped ← n ↦ wrapping<u8>
+    console.out ⇇ "§\n"(wrapped ↦ saturating<i8>)
+    let saturating<u8> clamped ← n ↦ saturating<u8>
+    console.out ⇇ "§\n"(clamped ↦ wrapping<u8>)
+
+    # A literal also takes the total policy-word path, not a failure channel.
+    console.out ⇇ "§\n"(300 ↦ wrapping<u32>)
+}
+
++++ text stdout
+44
+255
+251
+0
+2
+3
+2
+44
+255
+300

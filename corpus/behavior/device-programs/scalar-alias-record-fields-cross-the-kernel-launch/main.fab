@@ -1,0 +1,48 @@
++++ toml
+origin = "crates/faber/tests/run_default_engine_test.rs::scalar_alias_genus_fields_cross_the_jit_device_bridge"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+type Scale = f32
+
+type Gain = Scale
+
+type Bias = i32
+
+type Count = u32
+
+class Params {
+    let Gain scale
+    let Bias bias
+    let Count small
+}
+
+@ public
+kernel affine(tensor<f32, [4]> input, Params p, mut tensor<f32, [4]> output) → void {
+    for from input at [i] thread lane let value {
+        output[[i]] ← value * p.scale + (p.bias ↦ f32) + (p.small ↦ f32)
+    }
+}
+
+main {
+    let list<f32, [4]> values ← [1.0, 2.0, 4.0, 8.0]
+    let tensor<f32, [4]> input ← values ↦ tensor<f32, [4]>
+    let Params p ← Params { small = 250, bias = -7, scale = -1.5 }
+    mut tensor<f32, [4]> output ← empty
+    affine(input, p, mut output)
+    console.out ⇇ "§\n"(output[[0]])
+    console.out ⇇ "§\n"(output[[1]])
+    console.out ⇇ "§\n"(output[[2]])
+    console.out ⇇ "§\n"(output[[3]])
+}
+
++++ text stdout
+241.5
+240.0
+237.0
+231.0

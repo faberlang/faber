@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::param_bound_shape_does_not_fire_sem014_in_library_context"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio sgd_step<T, magnitudo Figura>(tensor<T, Figura> param, tensor<T, Figura> grad, T lr) → tensor<T, Figura> {
+    redde param
+}

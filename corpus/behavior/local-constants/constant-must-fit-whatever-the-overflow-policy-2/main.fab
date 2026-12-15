@@ -1,0 +1,10 @@
++++ toml
+locale = "la"
+
+diagnostics = ["E1069"]
+
++++ faber
+functio f() → modulus<u8> {
+    fixum modulus<u8> w = 300
+    redde w
+}

@@ -1,0 +1,54 @@
++++ toml
+embed = true
+term = "flumen"
+explains = ["flumen"]
+kind = "keyword"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "cede_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "expression", "literal", "nota_stmt", "entry_header"]
+productions = ["callable_posture", "cede_stmt"]
+category = "async"
+canonical = true
+summary = "Callable posture for asynchronous generators."
+syntax = "fn name(…) stream → T"
+aliases = ["stream"]
+related = ["fiunt", "fiet", "cede"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+\texttt{stream} (Latin \texttt{flumen}) declares an asynchronous generator.
+Its body yields values of the declared element type, and may await before
+producing each value. This posture is distinct from both a finite
+asynchronous function and a synchronous generator. The carrier type is
+\texttt{stream<T>} (Latin \texttt{flumen<T>}), or \texttt{stream<T ⇥ E>}
+when it has an alternate exit channel.
+
+\subsection*{Recommended Patterns}
+Use \texttt{yield await f()} to await an item before yielding it, and consume
+the stream in an asynchronous context.
+
+\subsection*{Common Mistakes}
+The retired two-word posture \texttt{async generator} is rejected; use the
+single posture \texttt{stream} instead.
+
++++ faber
+import from "norma:console"
+
+fn value() async → int {
+    return 5
+}
+
+fn values() stream → int {
+    yield await value()
+}
+
+main async {
+    for from values() let n {
+        console.out ⇇ "§\n"(n)
+    }
+}
+
++++ text stdout
+5

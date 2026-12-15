@@ -1,0 +1,40 @@
++++ toml
+locale = "en"
+
++++ faber
+fn widen(u8 a, u8 b) → int {
+    return a + b
+}
+
+fn mid(i16 x) → i32 {
+    return x * 100
+}
+
+fn bump(mut u8 v) → void {
+    v ← v + 1
+}
+
+main {
+    mut u8 small ← 200
+    print small
+    small ← small - 100
+    print small
+    bump(mut small)
+    print small
+    let i8 neg ← -100
+    print neg - 28
+    print widen(250, 250)
+    print mid(-300)
+    mut u32 big ← 4000000000
+    print big + 1000000
+    big ← big - 3999999999
+    print big
+    let i32 lo ← -2147483648
+    print lo
+    let int wide ← lo ↦ int
+    print wide - 1
+    mut u16 w ← 65535
+    w ← w - 1
+    print w
+    print 7 / 2
+}

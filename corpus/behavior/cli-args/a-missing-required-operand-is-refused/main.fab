@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/faber/src/package_test.rs::package_mir_cli_rejects_missing_required_operand"
+locale = "en"
+
+[case]
+args = []
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = ["missing operand 'name'", "Usage: tool"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ cli { name = "tool" }
+@ operand { type = string, binding = name }
+main args args {
+    console.out ⇇ "§\n"(args.name)
+}
+
++++ text stdout

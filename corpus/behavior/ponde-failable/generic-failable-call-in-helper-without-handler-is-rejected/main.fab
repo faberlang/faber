@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ponde_failable_test.rs::generic_failable_call_in_helper_without_handler_is_rejected"
+locale = "la"
+diagnostics = ["E1137"]
+
++++ faber
+importa ex "norma:console"
+
+functio lege<T>(textus p) → T ⇥ textus {
+    iace p
+}
+functio help() → vacuum {
+    console.out ⇇ "§\n"(lege<textus>("x"))
+}

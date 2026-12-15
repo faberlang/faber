@@ -1,0 +1,41 @@
++++ toml
+origin = "crates/radix-module/src/mir/control_coverage_test.rs::match_arm_alternatives_over_payload_variants_bind_the_shared_name"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+union Shape {
+    Circle {
+        int size
+    },
+    Square {
+        int size
+    },
+    Dot
+}
+
+fn measure(Shape s) → int {
+    match s {
+        case Circle let c or Square let c {
+            return 10
+        }
+        case Dot {
+            return 0
+        }
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(measure(variant Circle { size = 2 }))
+    console.out ⇇ "§\n"(measure(variant Square { size = 3 }))
+    console.out ⇇ "§\n"(measure(variant Dot))
+}
+
++++ text stdout
+10
+10
+0

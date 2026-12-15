@@ -1,0 +1,20 @@
++++ toml
+embed = true
+term = "lockstep-and-retired-loop-en"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt"]
+locale = "en"
+diagnostics = ["E0194"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+fn f(list<int> a, list<int> b) → void {
+    for from a and b let x and y {
+        console.out ⇇ "§\n"(x)
+    }
+}

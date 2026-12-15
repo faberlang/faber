@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/const_share_into_var_test.rs::itera_method_source_binder_scalar_element_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(tabula<textus, numerus> p) → numerus {
+    itera ex p.valores() sit r {
+        varia numerus y ← r
+        y ← y + 1
+    }
+
+    redde 0
+}
+
+incipit {
+}

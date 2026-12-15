@@ -1,0 +1,9 @@
++++ toml
+origin = "issue-2550"
+locale = "en"
+diagnostics = ["E1186"]
+
++++ faber
+fn f<bits B>(list<B> a, list<B> b) → bool {
+    return a ≺ b
+}

@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/faber/tests/run_integration_test.rs::run_panic_prints_abort_reason_to_stderr_and_exits_seventy"
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "abort: boom"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"("before")
+    panic "boom"
+}
+
++++ text stdout
+before

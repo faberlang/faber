@@ -1,0 +1,584 @@
++++ toml
+locale = "en"
+
++++ faber
+# A2 ladder, rungs 2 and 3: solver kernels for the A2 flood case, adapted for
+# lane loops and explicit fetch-based stencil reads. `advance` is a kernel with
+# no lane loop (one sequential lane); `wave_speed` is the whole-grid
+# `reduce via max` (C4-8); `stage1` and `stage2` assemble the two-stage SSP
+# Runge-Kutta step from them.
+
+# A2 flood solver: device kernels.
+#
+# Port of src/solver/shader.ts (flood-regional-sim b00944a) for the
+# data-gulf-2000 crust-flip profile: finite volume on a uniform grid,
+# hydrostatic reconstruction (Audusse et al. 2004), HLL fluxes, minmod MUSCL
+# on h, eta, u, v with first order beside dry cells, two-stage SSP
+# Runge-Kutta, open characteristic ghosts at the domain edge, and the
+# crust-flip forces. State per cell is vec4(h, hu, hv, z); rows run north to
+# south, so hv > 0 is southward flow. z is the effective bed.
+#
+# Written in the campaign's target form:
+#   * every per-cell pass is `for from t at [i, j] thread lane let v { … }`
+#     writing only its own coordinate;
+#   * extents are runtime (`size H, size W` signatures, one `kernel` per
+#     signature);
+#   * the CFL signal is a `reduce via max` whose result is written into the
+#     device-resident clock, and the clock is advanced by the `advance`
+#     kernel, so dt is produced and consumed on the device;
+#   * stencil ghosts at the open edge are guard code (the campaign keeps
+#     computed boundaries out of `edge`): every neighbor read goes through
+#     `fetch`, which clamps or builds a ghost.
+#
+# Dead for this profile and therefore not ported: order-1 `euler`, the wall
+# (mirrored) ghost path, coast forcing (`force`, `coastLevel`: both coasts are
+# walls), envelopes, the bulge term (bulge = 0), `sums`/`lattice` sampling and
+# the dry/rest initial modes. The donor's diagnostic atomics (velocity max,
+# most-negative-depth) never feed back into h and are not ported.
+#
+# Time-step bookkeeping differs from the donor in one way that cannot change a
+# value: the donor reduces the next dt's wave speed with atomicMax into a
+# buffer that `advance` reads and zeroes; here `wave_speed` overwrites the same
+# slot with the maximum over the freshly written state, which is the same
+# number.
+
+import from "./params"
+
+const f32 PI = 3.14159265358979
+
+# --- Clock access -----------------------------------------------------------
+
+kernel now(tensor<f32, [8]> clock) → f32 {
+    return clock[params.CLK_T_WHOLE] + clock[params.CLK_T_FRAC]
+}
+
+# --- Small value helpers ----------------------------------------------------
+
+kernel cell(f32 h, f32 hu, f32 hv, f32 z) → vector<f32, [4]> {
+    return [h, hu, hv, z] ↦ vector<f32, [4]>
+}
+
+kernel vec2(f32 x, f32 y) → vector<f32, [2]> {
+    return [x, y] ↦ vector<f32, [2]>
+}
+
+kernel vec3(f32 x, f32 y, f32 z) → vector<f32, [3]> {
+    return [x, y, z] ↦ vector<f32, [3]>
+}
+
+kernel xyz(vector<f32, [4]> v) → vector<f32, [3]> {
+    return vec3(v[0], v[1], v[2])
+}
+
+kernel normalize3(vector<f32, [3]> v) → vector<f32, [3]> {
+    return v / v.dot(v).sqrt()
+}
+
+# Swap the momentum components so the y axis reuses the x-axis code.
+kernel rot(vector<f32, [4]> s) → vector<f32, [4]> {
+    return cell(s[0], s[2], s[1], s[3])
+}
+
+kernel mix4(vector<f32, [4]> a, vector<f32, [4]> b, f32 t) → vector<f32, [4]> {
+    return a * (1.0 - t) + b * t
+}
+
+kernel is_ocean(i32 kind) → bool {
+    return kind ≡ 1 or kind ≡ 2
+}
+
+kernel kind_at<size H, size W>(tensor<u8, [H, W]> kinds, i32 x, i32 y) → i32 {
+    return (kinds[[y, x]] ↦ i32) ∧ 3
+}
+
+# Effective bed before the centrifugal tilt: terrain, floored at the ocean floor.
+kernel z_static<size H, size W>(params.Params p, tensor<f32, [H, W]> elev, tensor<u8, [H, W]> kinds, i32 x, i32 y) → f32 {
+    let f32 z ← elev[[y, x]]
+
+    if is_ocean(kind_at(kinds, x, y)) then return z.maximum(-p.ocean_floor)
+
+    return z
+}
+
+# Depth of the undisturbed starting state (today's sea level), which the far
+# field outside the open edges keeps.
+kernel rest_depth<size H, size W>(params.Params p, tensor<f32, [H, W]> elev, tensor<u8, [H, W]> kinds, i32 x, i32 y) → f32 {
+    if is_ocean(kind_at(kinds, x, y)) then return (-z_static(p, elev, kinds, x, y)).maximum(0.0)
+
+    return 0.0
+}
+
+kernel vel(params.Params p, vector<f32, [4]> s) → vector<f32, [2]> {
+    if s[0] ≺ p.h_dry then return vec2(0.0, 0.0)
+
+    return vec2(s[1] / s[0], s[2] / s[0])
+}
+
+# --- Crust-flip kinematics --------------------------------------------------
+
+# theta'(t) = k sin^(2p)(pi s / T) on 0 < s < T.
+kernel flip_rate(params.Params p, f32 t) → f32 {
+    let f32 s ← t - p.flip_start
+
+    if s ≼ 0.0 or s ≽ p.flip_duration then return 0.0
+
+    return p.flip_k * ((PI * s / p.flip_duration).sin().power(2.0 * p.flip_power) ⊥ NaN)
+}
+
+kernel flip_accel(params.Params p, f32 t) → f32 {
+    let f32 s ← t - p.flip_start
+
+    if s ≼ 0.0 or s ≽ p.flip_duration then return 0.0
+
+    let f32 x ← PI * s / p.flip_duration
+    return p.flip_k * 2.0 * p.flip_power * (x.sin().power(2.0 * p.flip_power - 1.0) ⊥ NaN) * x.cos() * PI / p.flip_duration
+}
+
+kernel rotate_about(vector<f32, [3]> v, vector<f32, [3]> a, f32 angle) → vector<f32, [3]> {
+    let f32 c ← angle.cos()
+    return v * c + a.cross(v) * angle.sin() + a * a.dot(v) * (1.0 - c)
+}
+
+# The flip axis, assembled from the three stored components.
+kernel spin_dir(params.Params p) → vector<f32, [3]> {
+    return vec3(p.axis_x, p.axis_y, p.axis_z)
+}
+
+# Spin axis in crust coordinates: the crust has turned away from it by theta.
+kernel spin_axis(params.Params p, f32 theta) → vector<f32, [3]> {
+    return rotate_about(vec3(0.0, 0.0, 1.0), spin_dir(p), -theta)
+}
+
+# Frame rotation in crust coordinates: the spin plus the flip itself.
+kernel frame_omega(params.Params p, f32 theta, f32 rate) → vector<f32, [3]> {
+    return spin_axis(p, theta) * p.omega0 + spin_dir(p) * rate
+}
+
+# Rate of change of the frame rotation.
+kernel frame_accel(params.Params p, f32 theta, f32 rate, f32 accel) → vector<f32, [3]> {
+    return spin_dir(p) * accel + spin_axis(p, theta).cross(spin_dir(p)) * (rate * p.omega0)
+}
+
+# --- Geo lattice ------------------------------------------------------------
+
+class Geo {
+    let vector<f32, [3]> n
+    let vector<f32, [3]> ex
+    let vector<f32, [3]> ey
+    let f32 tan_lat
+    let f32 east_x
+    let f32 east_y
+}
+
+# Unit up vector, the grid's +x and +y (southward) directions, tan(lat), and
+# the east components of +x and +y at a cell, bilinearly interpolated from the
+# lattice and renormalized.
+kernel geo_at<size GH, size GW>(params.Params p, tensor<vector<f32, [4]>, [GH, GW, 3]> geo, i32 x, i32 y) → Geo {
+    let i32 step ← p.geo_step
+    let i32 cx ← x.maximum(0).minimum(p.width.maximum(1) - 1)
+    let i32 cy ← y.maximum(0).minimum(p.height.maximum(1) - 1)
+
+    if step ≻ 0 {
+        let i32 qx ← cx / step
+        let i32 qy ← cy / step
+        let i32 x0 ← qx.minimum(p.geo_w.maximum(2) - 2)
+        let i32 y0 ← qy.minimum(p.geo_h.maximum(2) - 2)
+        let f32 fx ← (cx ↦ f32) / (step ↦ f32) - (x0 ↦ f32)
+        let f32 fy ← (cy ↦ f32) / (step ↦ f32) - (y0 ↦ f32)
+        let vector<f32, [4]> v0 ← mix4(mix4(geo[[y0, x0, 0]], geo[[y0, x0 + 1, 0]], fx), mix4(geo[[y0 + 1, x0, 0]], geo[[y0 + 1, x0 + 1, 0]], fx), fy)
+        let vector<f32, [4]> v1 ← mix4(mix4(geo[[y0, x0, 1]], geo[[y0, x0 + 1, 1]], fx), mix4(geo[[y0 + 1, x0, 1]], geo[[y0 + 1, x0 + 1, 1]], fx), fy)
+        let vector<f32, [4]> v2 ← mix4(mix4(geo[[y0, x0, 2]], geo[[y0, x0 + 1, 2]], fx), mix4(geo[[y0 + 1, x0, 2]], geo[[y0 + 1, x0 + 1, 2]], fx), fy)
+        return Geo { n = normalize3(xyz(v0)), ex = normalize3(xyz(v1)), ey = normalize3(xyz(v2)), tan_lat = v0[3], east_x = v1[3], east_y = v2[3] }
+    }
+
+    return Geo { n = vec3(0.0, 0.0, 1.0), ex = vec3(1.0, 0.0, 0.0), ey = vec3(0.0, 1.0, 0.0), tan_lat = 0.0, east_x = 0.0, east_y = 0.0 }
+}
+
+# -R (alpha x n) in grid components: the Euler force for alpha = dOmega_f/dt,
+# and the free stream for alpha = theta' a.
+kernel flip_force(params.Params p, Geo g, vector<f32, [3]> alpha) → vector<f32, [2]> {
+    return vec2(alpha.dot(g.ey), -alpha.dot(g.ex)) * p.radius
+}
+
+# Far-field velocity at an edge cell: water that stays put in space, seen from
+# the turning crust, streams at -theta' (a x r).
+kernel far_velocity<size GH, size GW>(params.Params p, tensor<vector<f32, [4]>, [GH, GW, 3]> geo, tensor<f32, [8]> clock, i32 x, i32 y) → vector<f32, [2]> {
+    return flip_force(p, geo_at(p, geo, x, y), spin_dir(p) * clock[params.CLK_THETA_RATE])
+}
+
+# --- Ghost cells and fetch ---------------------------------------------------
+
+# Open-edge ghost d cells out from edge cell (ex, ey), whose inward neighbor is
+# (ix, iy). Characteristic boundary: the outgoing Riemann invariant u + 2c
+# comes from inside, the incoming u - 2c from the undisturbed far field.
+kernel open_ghost<size H, size W, size GH, size GW>(params.Params p, tensor<vector<f32, [4]>, [H, W]> src, tensor<f32, [H, W]> elev, tensor<u8, [H, W]> kinds, tensor<vector<f32, [4]>, [GH, GW, 3]> geo, tensor<f32, [8]> clock, i32 ex, i32 ey, i32 ix, i32 iy, f32 d) → vector<f32, [4]> {
+    let vector<f32, [4]> e ← src[[ey, ex]]
+    let f32 tilt_e ← e[3] - z_static(p, elev, kinds, ex, ey)
+    let vector<f32, [4]> inner ← src[[iy, ix]]
+    let f32 tilt_i ← inner[3] - z_static(p, elev, kinds, ix, iy)
+    let f32 zg ← z_static(p, elev, kinds, ex, ey) + tilt_e + d * (tilt_e - tilt_i)
+    # Valid tensor coordinates are nonnegative; preserve the integer
+    # difference before converting, even on grids beyond f32's exact range.
+    let i32 edge_x ← ex.maximum(0)
+    let i32 edge_y ← ey.maximum(0)
+    let i32 inner_x ← ix.maximum(0)
+    let i32 inner_y ← iy.maximum(0)
+    let vector<f32, [2]> nrm ← vec2((edge_x - inner_x) ↦ f32, (edge_y - inner_y) ↦ f32)
+    let f32 hi ← e[0]
+    let vector<f32, [2]> vi ← vel(p, e)
+    let f32 hf ← rest_depth(p, elev, kinds, ex, ey)
+    mut vector<f32, [2]> vf ← vec2(0.0, 0.0)
+
+    if hf ≻ p.h_dry {
+        vf ← far_velocity(p, geo, clock, ex, ey)
+    }
+
+    let f32 ci ← (p.g * hi).sqrt()
+    let f32 cf ← (p.g * hf).sqrt()
+    let f32 uni ← vi.dot(nrm)
+    let f32 unf ← vf.dot(nrm)
+    mut f32 h ← 0.0
+    mut vector<f32, [2]> v ← vec2(0.0, 0.0)
+
+    if hi ≼ p.h_dry and hf ≼ p.h_dry {
+        h ← 0.0
+    }
+    elif hi ≻ p.h_dry and uni ≽ ci {
+        # supercritical outflow: everything from inside
+        h ← hi
+        v ← vi
+    }
+    elif hf ≻ p.h_dry and unf ≼ -cf {
+        # supercritical inflow: everything from outside
+        h ← hf
+        v ← vf
+    }
+    else {
+        let f32 r_out ← uni + 2.0 * ci
+        let f32 r_in ← unf - 2.0 * cf
+        let f32 un ← 0.5 * (r_out + r_in)
+        let f32 c ← (0.25 * (r_out - r_in)).maximum(0.0)
+        h ← c * c / p.g
+        # tangential velocity from upstream
+        let vector<f32, [2]> upstream ← when un ≽ 0.0 then vi else vf
+        v ← upstream - nrm * upstream.dot(nrm) + nrm * un
+    }
+
+    if h ≺ p.h_dry {
+        v ← vec2(0.0, 0.0)
+    }
+
+    return cell(h, h * v[0], h * v[1], zg)
+}
+
+# question: extents. The donor reads width/height from the uniform block, and
+# so does this port (`p.width`, `p.height`). Kernels have no spelling for a
+# `size` parameter's value (probes/g12), and the guard facts `0 <= cx < p.width`
+# cannot be related to the tensor extent W, so each read keeps its runtime
+# range check (rule 10: out-of-range throws; no clamp is implied).
+#
+# Cell (x, y), or the open-edge ghost when (x, y) is outside the grid. At a
+# corner the x axis steps inward first.
+kernel fetch<size H, size W, size GH, size GW>(params.Params p, tensor<vector<f32, [4]>, [H, W]> src, tensor<f32, [H, W]> elev, tensor<u8, [H, W]> kinds, tensor<vector<f32, [4]>, [GH, GW, 3]> geo, tensor<f32, [8]> clock, i32 x, i32 y) → vector<f32, [4]> {
+    let i32 cx ← x.maximum(0).minimum(p.width.maximum(1) - 1)
+    let i32 cy ← y.maximum(0).minimum(p.height.maximum(1) - 1)
+
+    if x ≡ cx and y ≡ cy then return src[[y, x]]
+
+    mut i32 ix ← cx
+    mut i32 iy ← cy
+    mut f32 d ← 0.0
+
+    if x ≢ cx {
+        ix ← when x ≺ 0 then 1 else p.width.maximum(2) - 2
+
+        if x ≺ 0 {
+            d ← -(x ↦ f32)
+        }
+        else {
+            d ← (x - cx).abs() ↦ f32
+        }
+    }
+    else {
+        iy ← when y ≺ 0 then 1 else p.height.maximum(2) - 2
+
+        if y ≺ 0 {
+            d ← -(y ↦ f32)
+        }
+        else {
+            d ← (y - cy).abs() ↦ f32
+        }
+    }
+
+    return open_ghost(p, src, elev, kinds, geo, clock, cx, cy, ix, iy, d)
+}
+
+# --- Reconstruction and fluxes ----------------------------------------------
+
+kernel minmod(f32 a, f32 b) → f32 {
+    if a * b ≼ 0.0 then return 0.0
+
+    return when a.abs() ≺ b.abs() then a else b
+}
+
+class Rec {
+    let f32 h_e
+    let f32 u_e
+    let f32 v_e
+    let f32 z_e
+    let f32 h_w
+    let f32 u_w
+    let f32 v_w
+    let f32 z_w
+}
+
+# Face values of cell c along an axis, from its neighbors l and r.
+kernel recon(params.Params p, vector<f32, [4]> l, vector<f32, [4]> c, vector<f32, [4]> r) → Rec {
+    let vector<f32, [2]> vc ← vel(p, c)
+    mut f32 sh ← 0.0
+    mut f32 se ← 0.0
+    mut f32 su ← 0.0
+    mut f32 sv ← 0.0
+
+    if l[0] ≻ p.h_dry and c[0] ≻ p.h_dry and r[0] ≻ p.h_dry {
+        let vector<f32, [2]> vl ← vel(p, l)
+        let vector<f32, [2]> vr ← vel(p, r)
+        sh ← minmod(c[0] - l[0], r[0] - c[0])
+        se ← minmod(c[0] + c[3] - (l[0] + l[3]), r[0] + r[3] - (c[0] + c[3]))
+        su ← minmod(vc[0] - vl[0], vr[0] - vc[0])
+        sv ← minmod(vc[1] - vl[1], vr[1] - vc[1])
+    }
+
+    let f32 eta ← c[0] + c[3]
+    let f32 h_e ← c[0] + 0.5 * sh
+    let f32 h_w ← c[0] - 0.5 * sh
+    return Rec { h_e = h_e, h_w = h_w, z_e = eta + 0.5 * se - h_e, z_w = eta - 0.5 * se - h_w, u_e = vc[0] + 0.5 * su, u_w = vc[0] - 0.5 * su, v_e = vc[1] + 0.5 * sv, v_w = vc[1] - 0.5 * sv }
+}
+
+# HLL flux normal to a face: (mass, normal momentum, tangential momentum).
+kernel hll(params.Params p, f32 h_l, f32 u_l, f32 v_l, f32 h_r, f32 u_r, f32 v_r) → vector<f32, [3]> {
+    if h_l ≼ 0.0 and h_r ≼ 0.0 then return vec3(0.0, 0.0, 0.0)
+
+    let f32 c_l ← (p.g * h_l).sqrt()
+    let f32 c_r ← (p.g * h_r).sqrt()
+    mut f32 s_l ← (u_l - c_l).minimum(u_r - c_r)
+    mut f32 s_r ← (u_l + c_l).maximum(u_r + c_r)
+
+    if h_l ≼ 0.0 {
+        s_l ← u_r - 2.0 * c_r
+        s_r ← u_r + c_r
+    }
+
+    if h_r ≼ 0.0 {
+        s_l ← u_l - c_l
+        s_r ← u_l + 2.0 * c_l
+    }
+
+    let vector<f32, [3]> f_l ← vec3(h_l * u_l, h_l * u_l * u_l + 0.5 * p.g * h_l * h_l, h_l * u_l * v_l)
+    let vector<f32, [3]> f_r ← vec3(h_r * u_r, h_r * u_r * u_r + 0.5 * p.g * h_r * h_r, h_r * u_r * v_r)
+
+    if s_l ≽ 0.0 then return f_l
+
+    if s_r ≼ 0.0 then return f_r
+
+    let vector<f32, [3]> u_lv ← vec3(h_l, h_l * u_l, h_l * v_l)
+    let vector<f32, [3]> u_rv ← vec3(h_r, h_r * u_r, h_r * v_r)
+    return (f_l * s_r - f_r * s_l + (u_rv - u_lv) * (s_l * s_r)) / (s_r - s_l)
+}
+
+# dU/dt contribution along one axis for the middle cell of five.
+kernel axis_rhs(params.Params p, vector<f32, [4]> m2, vector<f32, [4]> m1, vector<f32, [4]> c, vector<f32, [4]> p1, vector<f32, [4]> p2) → vector<f32, [3]> {
+    let Rec rc ← recon(p, m1, c, p1)
+    let Rec rp ← recon(p, c, p1, p2)
+    let Rec rm ← recon(p, m2, m1, c)
+    let f32 zs_e ← rc.z_e.maximum(rp.z_w)
+    let f32 h_le ← (rc.h_e + rc.z_e - zs_e).maximum(0.0)
+    let f32 h_re ← (rp.h_w + rp.z_w - zs_e).maximum(0.0)
+    let vector<f32, [3]> f_e ← hll(p, h_le, rc.u_e, rc.v_e, h_re, rp.u_w, rp.v_w) + vec3(0.0, 0.5 * p.g * (rc.h_e * rc.h_e - h_le * h_le), 0.0)
+    let f32 zs_w ← rm.z_e.maximum(rc.z_w)
+    let f32 h_lw ← (rm.h_e + rm.z_e - zs_w).maximum(0.0)
+    let f32 h_rw ← (rc.h_w + rc.z_w - zs_w).maximum(0.0)
+    let vector<f32, [3]> f_w ← hll(p, h_lw, rm.u_e, rm.v_e, h_rw, rc.u_w, rc.v_w) + vec3(0.0, 0.5 * p.g * (rc.h_w * rc.h_w - h_rw * h_rw), 0.0)
+    let vector<f32, [3]> s_c ← vec3(0.0, 0.5 * p.g * (rc.h_w + rc.h_e) * (rc.z_w - rc.z_e), 0.0)
+    return (s_c - (f_e - f_w)) / p.dx
+}
+
+# Right-hand side for cell (x, y): both axes, plus the Euler force of the
+# turning frame on wet cells.
+kernel rhs<size H, size W, size GH, size GW>(params.Params p, tensor<vector<f32, [4]>, [H, W]> src, tensor<f32, [H, W]> elev, tensor<u8, [H, W]> kinds, tensor<vector<f32, [4]>, [GH, GW, 3]> geo, tensor<f32, [8]> clock, i32 x, i32 y, vector<f32, [3]> alpha, Geo g) → vector<f32, [3]> ⇥ string {
+    if x ≽ -2147483646 and x ≼ 2147483645 and y ≽ -2147483646 and y ≼ 2147483645 {
+        let vector<f32, [4]> c ← fetch(p, src, elev, kinds, geo, clock, x, y)
+        let vector<f32, [3]> ax ← axis_rhs(p, fetch(p, src, elev, kinds, geo, clock, x - 2, y), fetch(p, src, elev, kinds, geo, clock, x - 1, y), c, fetch(p, src, elev, kinds, geo, clock, x + 1, y), fetch(p, src, elev, kinds, geo, clock, x + 2, y))
+        let vector<f32, [3]> ay ← axis_rhs(p, rot(fetch(p, src, elev, kinds, geo, clock, x, y - 2)), rot(fetch(p, src, elev, kinds, geo, clock, x, y - 1)), rot(c), rot(fetch(p, src, elev, kinds, geo, clock, x, y + 1)), rot(fetch(p, src, elev, kinds, geo, clock, x, y + 2)))
+        mut vector<f32, [3]> r ← vec3(ax[0] + ay[0], ax[1] + ay[2], ax[2] + ay[1])
+
+        if c[0] ≽ p.h_dry {
+            let vector<f32, [2]> f ← flip_force(p, g, alpha)
+            r ← vec3(r[0], r[1] + c[0] * f[0], r[2] + c[0] * f[1])
+        }
+
+        return r
+    }
+
+    throw "stencil coordinate halo exceeds i32"
+}
+
+# --- Step completion --------------------------------------------------------
+
+kernel clip_dry(params.Params p, vector<f32, [4]> s_in) → vector<f32, [4]> {
+    mut vector<f32, [4]> s ← s_in
+
+    if s[0] ≺ 0.0 {
+        s ← cell(0.0, s[1], s[2], s[3])
+    }
+
+    if s[0] ≺ p.h_dry {
+        s ← cell(s[0], 0.0, 0.0, s[3])
+    }
+
+    return s
+}
+
+# Friction and Coriolis on a completed step. The Coriolis parameter is the
+# vertical part of the frame rotation at the end of the step plus the
+# curvature term.
+kernel finish(params.Params p, tensor<f32, [8]> clock, tensor<vector<f32, [3]>, [4]> om_al, Geo g, vector<f32, [4]> s_in, f32 dt) → vector<f32, [4]> {
+    mut vector<f32, [4]> s ← clip_dry(p, s_in)
+
+    if s[0] ≽ p.h_dry {
+        let vector<f32, [2]> v ← vec2(s[1] / s[0], s[2] / s[0])
+        let f32 sf ← p.g * p.manning * p.manning * v.dot(v).sqrt() / (s[0].power(4.0 ÷ 3.0) ⊥ NaN)
+        let vector<f32, [2]> q0 ← vec2(s[1] / (1.0 + dt * sf), s[2] / (1.0 + dt * sf))
+        let f32 u_east ← v[0] * g.east_x + v[1] * g.east_y
+        # f > 0 turns flow clockwise; with y southward that is this rotation.
+        let vector<f32, [3]> om ← om_al[params.CLK_OM_END]
+        let f32 f ← 2.0 * om.dot(g.n) + u_east * g.tan_lat / p.radius
+        let f32 th ← f * dt
+        let f32 c ← th.cos()
+        let f32 n ← th.sin()
+        s ← cell(s[0], q0[0] * c - q0[1] * n, q0[1] * c + q0[0] * n, s[3])
+    }
+
+    return s
+}
+
+# Largest wave speed of a cell: max(|u|, |v|) + sqrt(g h).
+kernel speed_of(params.Params p, vector<f32, [4]> s) → f32 {
+    let vector<f32, [2]> v ← vel(p, s)
+    return v[0].abs().maximum(v[1].abs()) + (p.g * s[0]).sqrt()
+}
+
+# --- Entry kernels -----------------------------------------------------------
+
+# Starting state: today's sea at rest over the effective bed.
+@ public
+kernel init_state<size H, size W>(params.Params p, tensor<f32, [H, W]> elev, tensor<u8, [H, W]> kinds, mut tensor<vector<f32, [4]>, [H, W]> state) → void {
+    for from elev at [i, j] thread lane let z {
+        state[[i, j]] ← cell(rest_depth(p, elev, kinds, j, i), 0.0, 0.0, z_static(p, elev, kinds, j, i))
+    }
+}
+
+# A `reduce` body may call an inlinable `@ kernel` free function (rule 12.7,
+# landed): the private helper `speed_of` is analysed as inlined, so no hand
+# inlining of vel/speed_of is needed.
+#
+# The CFL signal: the maximum wave speed over the state, written into the
+# device-resident clock. Nothing reads it on the host.
+@ public
+kernel wave_speed<size H, size W>(params.Params p, tensor<vector<f32, [4]>, [H, W]> state, mut tensor<f32, [8]> clock) → void {
+    clock[params.CLK_SPEED] ← reduce via max from state at [i, j] thread lane let s {
+        return speed_of(p, s)
+    } coalesce 0.0
+}
+
+# question: how a device-resident dt / clock is expressed. Written as a plain
+# `mut` tensor mutated by a kernel with no `filum` loop (one sequential lane),
+# because rule 13 keeps residency out of the type and a kernel result stays on
+# the device. The alternative is a `mut` genus or a scalar return value held
+# in a device-resident local; the campaign does not say which is intended.
+#
+# Advance the clock one step. One lane: the new dt comes from the wave speed
+# the previous step wrote, and the frame kinematics for the step are computed
+# here once. Time is a whole-seconds part plus a fraction so f32 never loses
+# the step.
+@ public
+kernel advance(params.Params p, mut tensor<f32, [8]> clock, mut tensor<vector<f32, [3]>, [4]> om_al) → void {
+    let f32 dt_prev ← clock[params.CLK_DT]
+    let f32 f ← clock[params.CLK_T_FRAC] + dt_prev
+    # The clock advances by a nonnegative dt; keep its split in f32.
+    let f32 whole ← ⌊f⌋ ↦ f32
+    clock[params.CLK_T_WHOLE] ← clock[params.CLK_T_WHOLE] + whole
+    clock[params.CLK_T_FRAC] ← f - whole
+    let f32 t ← now(clock)
+    let f32 rate ← flip_rate(p, t)
+    clock[params.CLK_THETA] ← clock[params.CLK_THETA] + 0.5 * dt_prev * (clock[params.CLK_THETA_RATE] + rate)
+    clock[params.CLK_THETA_RATE] ← rate
+    let f32 sp ← clock[params.CLK_SPEED]
+    let f32 dt ← p.dt_max.minimum(p.cfl * p.dx / sp.maximum(0.001))
+    clock[params.CLK_DT] ← dt
+    let f32 rate_end ← flip_rate(p, t + dt)
+    let f32 theta_end ← clock[params.CLK_THETA] + 0.5 * dt * (rate + rate_end)
+    let vector<f32, [3]> om_start ← frame_omega(p, clock[params.CLK_THETA], rate)
+    let vector<f32, [3]> om_end ← frame_omega(p, theta_end, rate_end)
+    let vector<f32, [3]> al_start ← frame_accel(p, clock[params.CLK_THETA], rate, flip_accel(p, t))
+    let vector<f32, [3]> al_end ← frame_accel(p, theta_end, rate_end, flip_accel(p, t + dt))
+    om_al[params.CLK_OM_START] ← om_start
+    om_al[params.CLK_OM_END] ← om_end
+    om_al[params.CLK_AL_START] ← al_start
+    om_al[params.CLK_AL_END] ← al_end
+}
+
+# Centrifugal potential: move the effective bed of the current state by the
+# flip part (the bulge part is zero for this profile). In place: each lane
+# rewrites only the z of its own cell.
+@ public
+kernel potential<size H, size W, size GH, size GW>(params.Params p, tensor<f32, [H, W]> elev, tensor<u8, [H, W]> kinds, tensor<vector<f32, [4]>, [GH, GW, 3]> geo, tensor<f32, [8]> clock, tensor<vector<f32, [3]>, [4]> om_al, mut tensor<vector<f32, [4]>, [H, W]> state) → void {
+    let vector<f32, [3]> spin ← spin_axis(p, clock[params.CLK_THETA]) * p.omega0
+    let vector<f32, [3]> om ← om_al[params.CLK_OM_START]
+    let f32 r2 ← p.radius * p.radius
+
+    for from state at [i, j] thread lane let c {
+        let vector<f32, [3]> n ← geo_at(p, geo, j, i).n
+        let f32 flip ← -0.5 * r2 * (om.dot(om) - om.dot(n) * om.dot(n) - (spin.dot(spin) - spin.dot(n) * spin.dot(n)))
+        state[[i, j]] ← cell(c[0], c[1], c[2], z_static(p, elev, kinds, j, i) + flip / p.g)
+    }
+}
+
+# SSP-RK2 step 1: dst = clip(src + dt L(src, alStart)). The coast forcing the
+# donor applies here is the identity for this profile.
+@ public
+kernel stage1<size H, size W, size GH, size GW>(params.Params p, tensor<f32, [H, W]> elev, tensor<u8, [H, W]> kinds, tensor<vector<f32, [4]>, [GH, GW, 3]> geo, tensor<f32, [8]> clock, tensor<vector<f32, [3]>, [4]> om_al, tensor<vector<f32, [4]>, [H, W]> src, mut tensor<vector<f32, [4]>, [H, W]> dst) → void ⇥ string {
+    let f32 dt ← clock[params.CLK_DT]
+    let vector<f32, [3]> al ← om_al[params.CLK_AL_START]
+
+    for from src at [i, j] thread lane let c {
+        let Geo g ← geo_at(p, geo, j, i)
+        let vector<f32, [3]> r ← rhs(p, src, elev, kinds, geo, clock, j, i, al, g)
+        dst[[i, j]] ← clip_dry(p, cell(c[0] + dt * r[0], c[1] + dt * r[1], c[2] + dt * r[2], c[3]))
+    }
+}
+
+# SSP-RK2 step 2: state = finish((state + stage + dt L(stage, alEnd)) / 2).
+# `stage` holds the stage-1 result; `state` still holds the start of the step
+# and is updated in place at each lane's own coordinate.
+@ public
+kernel stage2<size H, size W, size GH, size GW>(params.Params p, tensor<f32, [H, W]> elev, tensor<u8, [H, W]> kinds, tensor<vector<f32, [4]>, [GH, GW, 3]> geo, tensor<f32, [8]> clock, tensor<vector<f32, [3]>, [4]> om_al, tensor<vector<f32, [4]>, [H, W]> stage, mut tensor<vector<f32, [4]>, [H, W]> state) → void ⇥ string {
+    let f32 dt ← clock[params.CLK_DT]
+    let vector<f32, [3]> al ← om_al[params.CLK_AL_END]
+
+    for from stage at [i, j] thread lane let stage_value {
+        let vector<f32, [4]> u0 ← state[[i, j]]
+        let Geo g ← geo_at(p, geo, j, i)
+        let vector<f32, [3]> r ← rhs(p, stage, elev, kinds, geo, clock, j, i, al, g)
+        state[[i, j]] ← finish(p, clock, om_al, g, cell(0.5 * (u0[0] + stage_value[0] + dt * r[0]), 0.5 * (u0[1] + stage_value[1] + dt * r[1]), 0.5 * (u0[2] + stage_value[2] + dt * r[2]), u0[3]), dt)
+    }
+}
+
+# The h component of the state, as its own tensor, so the host reads one
+# contiguous plane once.
+@ public
+kernel depth_plane<size H, size W>(tensor<vector<f32, [4]>, [H, W]> state, mut tensor<f32, [H, W]> depth) → void {
+    for from state at [i, j] thread lane let c {
+        depth[[i, j]] ← c[0]
+    }
+}

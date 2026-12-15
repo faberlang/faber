@@ -1,0 +1,496 @@
+#!/usr/bin/env python3
+"""Artifact-integrity smoke test for a published Faber release archive.
+
+Installs a release archive into a clean prefix (fresh HOME, minimal PATH, no
+sibling checkouts, no env overrides) and verifies strictly artifact integrity:
+
+  1. ARCHIVE EXTRACTION & LAYOUT (`layout`) — `tar -xzf` succeeds, a `faber`
+     binary is present, and `tar -tzf` contains `bin/faber`.
+  2. EMBEDDED ASSETS (`pack-error`) — isolating `bin/faber` with no `share/`
+     tree still checks a minimal hello-world package (explicit `en` and default
+     locale), explains `E0503` across all embedded diagnostic locales, explains
+     `fn` from the embedded reference, and reports `library_home_source=embedded`
+     from `faber doctor`.
+  3. MINIMAL EXECUTION (`codegen-error`) — `faber run <hello-world>` executes
+     and prints `Salve, munde!` exactly; a Norma consumer also exercises
+     console, text and JSON on the default engine.
+  4. PORTABLE LIBRARY (`codegen-error`) — `faber build --target fhir` prints
+     the bundle directory containing `faber-hir.toml`.
+  5. EXACT VERSION IDENTITY (`version-mismatch`) — `faber --version` first line
+     is exactly `faber <version>`.
+
+Broader compiler, Norma, emitter, and corpus suites remain with nightly jobs;
+this gate also checks a minimal shipped-archive Norma consumer.
+
+Exit codes: 0 = RELEASABLE (or negative proof GREEN), 1 = UNRELEASABLE
+(failing assertion named) or negative proof NOT established, 2 = usage error.
+
+Usage:
+    scripta/smoke-test-release-archive \\
+        --archive <tar.gz> --version 1.5.1 --triple <triple> \\
+        [--expect-fail-class pack-error|version-mismatch|codegen-error|journey-error]
+
+    scripta/smoke-test-release-archive \\
+        --download-into <dir> --version 1.5.1 --triple <triple> \\
+        [--expect-fail-class pack-error|version-mismatch|codegen-error|journey-error]
+
+Exactly one of --archive / --download-into is required.
+"""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+MINIMAL_PATH = "/usr/bin:/bin"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+RELEASE_REPO = "faberlang/releases"
+COMPONENT = "faber"
+
+
+def _load_locale_dirs() -> list[str]:
+    import tomllib
+
+    with (REPO_ROOT / "locale" / "registry.toml").open("rb") as fh:
+        data = tomllib.load(fh)
+    return [entry["id"] for entry in data.get("locales", [])]
+
+
+LOCALE_DIRS = _load_locale_dirs()
+
+PACK_CLASS = "pack-error"
+VERSION_CLASS = "version-mismatch"
+CODEGEN_CLASS = "codegen-error"
+JOURNEY_CLASS = "journey-error"
+LAYOUT_CLASS = "layout"
+
+EXPECTED_CLASSES = (PACK_CLASS, VERSION_CLASS, CODEGEN_CLASS, JOURNEY_CLASS)
+
+
+def run(args: list[str], env: dict[str, str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        args,
+        env=env,
+        cwd=str(cwd),
+        capture_output=True,
+        text=True,
+    )
+
+
+def clean_env(work: Path) -> dict[str, str]:
+    """Fresh consumer environment: fresh HOME, minimal PATH, no overrides."""
+    return {
+        "HOME": str(work / "home"),
+        "PATH": MINIMAL_PATH,
+        "TMPDIR": str(work / "tmp"),
+        "LC_ALL": "C",
+    }
+
+
+def write_hello_world(root: Path) -> Path:
+    """Minimal self-contained hello-world fixture."""
+    (root / "src").mkdir(parents=True, exist_ok=True)
+    (root / "faber.toml").write_text(
+        "[package]\n"
+        'name = "smoke-hello"\n'
+        'version = "0.0.0"\n'
+        "\n"
+        "[paths]\n"
+        'source = "src"\n'
+        'entry = "main.fab"\n'
+        "\n"
+        "[build]\n"
+        'target = "clif"\n'
+        'kind = "bin"\n',
+        encoding="utf-8",
+    )
+    (root / "src" / "main.fab").write_text(
+        'print "Salve, munde!"\n', encoding="utf-8"
+    )
+    return root
+
+
+def write_norma_consumer(root: Path) -> Path:
+    """A small English-language consumer of embedded Norma modules."""
+    write_hello_world(root)
+    manifest = root / "faber.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace("smoke-hello", "smoke-norma")
+        + '\n[locale]\nlocale = "en"\n',
+        encoding="utf-8",
+    )
+    (root / "src" / "main.fab").write_text(
+        'import from "norma:console"\n'
+        'import from "norma:text"\n'
+        'import from "norma:json"\n'
+        '\nmain {\n'
+        '    console.print(text.reverse("roma"))\n'
+        '\n'
+        '    mut string output ← ""\n'
+        '\n'
+        '    do {\n'
+        '        let json doc ← json.parse("{\\"n\\":42}")\n'
+        '        output ← json.stringify(doc)\n'
+        '    }\n'
+        '    catch err {\n'
+        '        output ← "parse failed"\n'
+        '    }\n'
+        '\n'
+        '    console.print(output)\n'
+        '}\n',
+        encoding="utf-8",
+    )
+    return root
+
+
+def fhir_interface_leg(binary: Path, work: Path, env: dict[str, str]) -> tuple[bool, str, str]:
+    """Build a source library and check the printed FHIR artifact is a bundle."""
+    root = work / "fhir-interface"
+    (root / "src").mkdir(parents=True, exist_ok=True)
+    (root / "faber.toml").write_text(
+        '[package]\nname = "smoke-interface"\n'
+        '[library]\nprovider = "smoke-interface"\n'
+        '[locale]\nlocale = "en"\n'
+        '[build]\nkind = "lib"\ntargets = ["rust"]\n',
+        encoding="utf-8",
+    )
+    (root / "src" / "numbers.fab").write_text(
+        "@ public\nfn one() → i32 { return 1 }\n", encoding="utf-8",
+    )
+    res = run([str(binary), "build", "--target", "fhir", str(root)], env, work)
+    expected = root / "target" / "faber-hir"
+    label = "faber build --target fhir prints the target/faber-hir bundle directory"
+    ok = (
+        res.returncode == 0
+        and Path(res.stdout.strip()) == expected
+        and expected.is_dir()
+        and (expected / "faber-hir.toml").is_file()
+    )
+    detail = f"expected bundle: {expected}\n{stderr_detail(res)}"
+    return ok, label, detail
+
+
+def locate_binary(prefix: Path) -> Path | None:
+    direct = prefix / "bin" / "faber"
+    if direct.is_file():
+        return direct
+    for candidate in sorted(prefix.rglob("faber")):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def extract(archive: Path, prefix: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    prefix.mkdir(parents=True, exist_ok=True)
+    return run(["tar", "-xzf", str(archive), "-C", str(prefix)], env, prefix)
+
+
+def stderr_detail(res: subprocess.CompletedProcess[str]) -> str:
+    text = (res.stderr or res.stdout).strip()
+    return text[-2000:] if len(text) > 2000 else text
+
+
+def isolate_bare_binary(binary: Path, work: Path) -> Path:
+    """Copy only the faber binary into a prefix with no share/ tree."""
+    dest = work / "bare" / "bin" / "faber"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(binary, dest)
+    dest.chmod(0o755)
+    return dest
+
+
+def wrap_without_build_locale_tree(cmd: list[str]) -> list[str]:
+    """Deny/hide the build-tree locale/ directory so a regressed binary cannot read it."""
+    repo_locale = REPO_ROOT / "locale"
+    if not repo_locale.exists():
+        return cmd
+    if sys.platform == "darwin" and Path("/usr/bin/sandbox-exec").exists():
+        profile = f'(version 1) (allow default) (deny file-read* (subpath "{repo_locale}"))'
+        return ["/usr/bin/sandbox-exec", "-p", profile, *cmd]
+    bwrap = shutil.which("bwrap")
+    if bwrap:
+        return [bwrap, "--dev-bind", "/", "/", "--tmpfs", str(repo_locale), *cmd]
+    return cmd
+
+
+def bare_binary_assertions(binary: Path, work: Path) -> list[tuple[str, list[str]]]:
+    """Proof that a share-less binary checks minimal source and embeds all locales."""
+    hello = write_hello_world(work / "hello")
+    assertions: list[tuple[str, list[str]]] = [
+        (
+            "bare binary: faber check --locale en <hello-world>",
+            [str(binary), "check", "--locale", "en", str(hello)],
+        ),
+        (
+            "bare binary: faber check <hello-world> (default locale, no --locale)",
+            [str(binary), "check", str(hello)],
+        ),
+    ]
+    for loc in LOCALE_DIRS:
+        assertions.append(
+            (
+                f"bare binary: faber explain E0503 --diagnostics-locale {loc}",
+                [str(binary), "explain", "E0503", "--diagnostics-locale", loc],
+            )
+        )
+    return [(label, wrap_without_build_locale_tree(cmd)) for label, cmd in assertions]
+
+
+def layout_check(
+    archive: Path, env: dict[str, str], work: Path
+) -> tuple[bool, str, str]:
+    res = run(["tar", "-tzf", str(archive)], env, work)
+    if res.returncode != 0:
+        return False, "tar -tzf archive listing", stderr_detail(res)
+    entries = set(res.stdout.splitlines())
+    if "bin/faber" not in entries:
+        return False, "archive layout: bin/faber", ""
+    return True, "archive layout: bin/faber", ""
+
+
+def download_release_archive(
+    dest: Path, version: str, triple: str, release_tag: str | None = None
+) -> Path:
+    """Readback mode: download the release archive + basename-only .sha256
+    from the shared release repo and verify shasum -c."""
+    dest.mkdir(parents=True, exist_ok=True)
+    release_tag = release_tag or f"{COMPONENT}-v{version}"
+    pattern = f"{COMPONENT}-v{version}-{triple}.tar.gz*"
+    res = subprocess.run(
+        [
+            "gh", "release", "download", release_tag,
+            "--repo", RELEASE_REPO,
+            "--dir", str(dest),
+            "--pattern", pattern,
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        raise SystemExit(
+            f"error: gh release download {release_tag} failed: {res.stderr.strip()}"
+        )
+    archive = dest / f"{COMPONENT}-v{version}-{triple}.tar.gz"
+    checksum = dest / (archive.name + ".sha256")
+    if not archive.is_file() or not checksum.is_file():
+        raise SystemExit(
+            f"error: expected {archive.name} + {checksum.name} in {dest}"
+        )
+    shasum = shutil.which("shasum") or shutil.which("sha256sum")
+    if shasum is None:
+        raise SystemExit("error: shasum/sha256sum not found for checksum verification")
+    res = subprocess.run(
+        [shasum, "-c", checksum.name],
+        cwd=str(dest),
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        raise SystemExit(
+            f"error: checksum verification failed for {archive.name}:\n"
+            f"{res.stdout}{res.stderr}"
+        )
+    print(f"downloaded + checksum verified: {archive}")
+    return archive
+
+
+def smoke_archive(
+    archive: Path, version: str, triple: str, work: Path,
+    library_home: Path | None = None,
+    binary_version: str | None = None,
+) -> tuple[bool, str, str, str]:
+    """Run the artifact-integrity smoke suite. Returns (passes, class, label, detail)."""
+    del library_home
+    expected_binary_version = binary_version or version
+    print(f"smoking archive: {archive}")
+    if expected_binary_version != version:
+        print(f"expected version: {version} (binary: {expected_binary_version}, {triple})")
+    else:
+        print(f"expected version: {version} ({triple})")
+
+    (work / "home").mkdir(parents=True, exist_ok=True)
+    (work / "tmp").mkdir(parents=True, exist_ok=True)
+    env = clean_env(work)
+
+    prefix = work / "prefix"
+    result = extract(archive, prefix, env)
+    if result.returncode != 0:
+        return False, LAYOUT_CLASS, "install: tar -xzf extraction", stderr_detail(result)
+    binary = locate_binary(prefix)
+    if binary is None:
+        return False, LAYOUT_CLASS, "install: no faber binary found", ""
+    print(f"clean prefix: {prefix}")
+    print(f"binary: {binary}")
+
+    bare = isolate_bare_binary(binary, work)
+    share_beside_bare = bare.parent.parent / "share"
+    if share_beside_bare.exists():
+        return False, PACK_CLASS, "bare binary: isolated prefix has a share/ tree", str(share_beside_bare)
+    for label, cmd in bare_binary_assertions(bare, work):
+        res = run(cmd, env, work)
+        ok = res.returncode == 0
+        print(f"  [{'PASS' if ok else 'FAIL'}] {label}")
+        if not ok:
+            return False, PACK_CLASS, label, stderr_detail(res)
+
+    label = "bare binary: faber explain fn (embedded reference)"
+    res = run([str(bare), "explain", "fn"], env, work)
+    ok = res.returncode == 0
+    print(f"  [{'PASS' if ok else 'FAIL'}] {label}")
+    if not ok:
+        return False, PACK_CLASS, label, stderr_detail(res)
+
+    label = "faber doctor reports library_home_source=embedded"
+    res = run([str(bare), "doctor"], env, work)
+    ok = res.returncode == 0 and "library_home_source=embedded" in res.stdout
+    print(f"  [{'PASS' if ok else 'FAIL'}] {label}")
+    if not ok:
+        return False, PACK_CLASS, label, stderr_detail(res)
+
+    hello = write_hello_world(work / "hello")
+    label = "faber run <hello-world> prints exact greeting"
+    res = run([str(binary), "run", str(hello)], env, work)
+    ok = res.returncode == 0 and res.stdout.strip() == "Salve, munde!"
+    print(f"  [{'PASS' if ok else 'FAIL'}] {label}")
+    if not ok:
+        return False, CODEGEN_CLASS, label, stderr_detail(res)
+
+    consumer = write_norma_consumer(work / "norma")
+    label = "faber run <norma-consumer> prints text and JSON results"
+    res = run([str(binary), "run", str(consumer)], env, work)
+    ok = res.returncode == 0 and res.stdout == 'amor\n{"n":42}\n'
+    print(f"  [{'PASS' if ok else 'FAIL'}] {label}")
+    if not ok:
+        stdout = res.stdout[-2000:]
+        stderr = res.stderr[-2000:]
+        return False, CODEGEN_CLASS, label, (
+            f"exit status: {res.returncode}\nstdout: {stdout!r}\nstderr: {stderr!r}"
+        )
+
+    ok, label, detail = fhir_interface_leg(binary, work, env)
+    print(f"  [{'PASS' if ok else 'FAIL'}] {label}")
+    if not ok:
+        return False, CODEGEN_CLASS, label, detail
+
+    res = run([str(binary), "--version"], env, work)
+    version_line = res.stdout.splitlines()[0] if res.stdout.splitlines() else ""
+    ok = res.returncode == 0 and version_line == f"faber {expected_binary_version}"
+    label = f"faber --version first line is exactly 'faber {expected_binary_version}'"
+    print(f"  [{'PASS' if ok else 'FAIL'}] {label}")
+    if not ok:
+        return False, VERSION_CLASS, label, stderr_detail(res)
+
+    ok, label, detail = layout_check(archive, env, work)
+    print(f"  [{'PASS' if ok else 'FAIL'}] {label}")
+    if not ok:
+        return False, LAYOUT_CLASS, label, detail
+
+    return True, "", "", ""
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="smoke-test-release-archive",
+        description="Artifact-integrity smoke gate for a Faber release archive.",
+    )
+    parser.add_argument("--archive", type=Path, help="release archive tar.gz to smoke")
+    parser.add_argument(
+        "--version",
+        required=True,
+        help="expected faber archive version, e.g. 1.5.1",
+    )
+    parser.add_argument(
+        "--binary-version",
+        help="expected `faber --version` token when different from --version (e.g. 1.5.1+edge)",
+    )
+    parser.add_argument(
+        "--triple",
+        required=True,
+        help="target triple, e.g. aarch64-apple-darwin",
+    )
+    parser.add_argument(
+        "--download-into",
+        type=Path,
+        help="download the release archive + checksum into this dir and smoke "
+             "the downloaded bytes (readback)",
+    )
+    parser.add_argument(
+        "--release-tag",
+        help="override the releases-repo tag (canary cycles publish under "
+             "faber-v<version>-canary.N while assets stay core-versioned)",
+    )
+    parser.add_argument(
+        "--library-fixture",
+        type=Path,
+        help="accepted for CLI compatibility (unused by artifact-integrity smoke)",
+    )
+    parser.add_argument(
+        "--expect-fail-class",
+        choices=list(EXPECTED_CLASSES),
+        help="negative mode: the archive must be rejected with this class",
+    )
+    args = parser.parse_args(argv)
+    if bool(args.archive) == bool(args.download_into):
+        parser.error("exactly one of --archive / --download-into is required")
+    return args
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv or sys.argv[1:])
+    work = Path(tempfile.mkdtemp(prefix="faber-smoke-"))
+    try:
+        if args.download_into:
+            archive = download_release_archive(
+                args.download_into.resolve(),
+                args.version,
+                args.triple,
+                release_tag=args.release_tag,
+            )
+        else:
+            archive = args.archive.resolve()
+            if not archive.is_file():
+                raise SystemExit(f"error: archive not found: {archive}")
+        passes, cls, label, detail = smoke_archive(
+            archive, args.version, args.triple, work,
+            library_home=args.library_fixture.resolve() if args.library_fixture else None,
+            binary_version=args.binary_version,
+        )
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+    if args.expect_fail_class:
+        if not passes:
+            if cls == args.expect_fail_class:
+                print(
+                    f"negative proof GREEN: {archive.name} rejected with "
+                    f"{cls} (failing assertion: {label})"
+                )
+                return 0
+            print(
+                f"negative proof NOT established: rejected with {cls}, "
+                f"expected {args.expect_fail_class} (failing assertion: {label})"
+            )
+            if detail:
+                print(detail)
+            return 1
+        print(
+            "negative proof NOT established: archive passed the full suite; "
+            f"expected rejection with {args.expect_fail_class}"
+        )
+        return 1
+
+    if passes:
+        print("RELEASABLE")
+        return 0
+    print(f"UNRELEASABLE: failing assertion '{label}' (class {cls})")
+    if detail:
+        print(detail)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

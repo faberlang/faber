@@ -1,0 +1,5 @@
+{
+  "tier": "preview",
+  "fixture": "tests/fixtures/arithmetic.fab",
+  "contains": "\u0000asm"
+}

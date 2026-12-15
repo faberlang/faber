@@ -1,0 +1,7 @@
++++ toml
+locale = "en"
+diagnostics = ["E0355"]
+
++++ faber
+@ JSON
+class Probe {}

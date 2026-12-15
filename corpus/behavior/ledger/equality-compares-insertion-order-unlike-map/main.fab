@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-module/src/mir/ledger_lower_test.rs"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Order is part of a ledger's value: two ledgers with the same entries in the
+# same order are equal, the same entries in a different order are not. The map
+# twin ignores order.
+main {
+    mut ledger<string, int> a ← { "b": 2, "a": 1 }
+    mut ledger<string, int> b ← { "b": 2, "a": 1 }
+    mut ledger<string, int> c ← { "a": 1, "b": 2 }
+    console.out ⇇ "§\n"(a ≡ b)
+    console.out ⇇ "§\n"(a ≡ c)
+    console.out ⇇ "§\n"(a ≢ c)
+    mut map<string, int> m ← { "b": 2, "a": 1 }
+    mut map<string, int> n ← { "a": 1, "b": 2 }
+    console.out ⇇ "§\n"(m ≡ n)
+}
+
++++ text stdout
+true
+false
+true
+true

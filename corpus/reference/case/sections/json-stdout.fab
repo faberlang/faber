@@ -1,0 +1,22 @@
++++ toml
+embed = true
+category = "console"
+term = "sections"
+kind = "case"
+locale = "en"
+grammar = ["fab_file", "toml_section", "faber_section", "file_section", "stream_section"]
+
+# C target limitation; see radix-hir-c README.
+[case.targets.c.expect]
+exit_nonzero = true
+stderr_contains = ["E1765", "import (library modules)"]
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"(«{"label":"caf\u00e9","items":[1,2],"total":42.0}»)
+}
+
++++ json stdout
+{"total": 42, "items": [1, 2], "label": "café"}

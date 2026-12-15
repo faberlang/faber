@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Report legacy diagnostic prose emit sites and test message/help assertions.
+#
+# Analysis-only: always exits 0. Use audit-diagnostic-identity.py --strict to gate.
+# Invoked during housekeeping (see AGENTS.md).
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+python3 scripta/audit-diagnostic-identity.py
+exit 0

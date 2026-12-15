@@ -1,0 +1,46 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# diffcheck: run
+
+# `@ kernel @ public` functions called from host code. On this target each is an
+# ordinary BASIC subroutine that runs sequentially on the CPU. Every value is
+# exact in a 32-bit-mantissa BASIC float.
+
+@ kernel
+@ public
+fn addita(tf32[256] a, tf32[256] b) → tf32[256] {
+    return a + b
+}
+
+@ kernel
+@ public
+fn mescola(tf32[8] a, tf32[8] b) → tf32[8] {
+    let tf32[8] twice ← a * 2.0
+    return twice - b
+}
+
+main {
+    let tf32[256] a ← tf32[256] {}
+    let tf32[256] b ← tf32[256] {}
+    let tf32[256] c ← addita(a, b)
+    let f32 c0 ← c[0]
+    let f32 c100 ← c[100]
+    let f32 c255 ← c[255]
+    console.print("§"(c0))
+    console.print("§"(c100))
+    console.print("§"(c255))
+
+    let list<f32> flat_x ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    let list<f32> flat_y ← [0.5, 0.25, 4.0, 1.0, 0.5, 0.25, 4.0, 1.0]
+    let tf32[8] x ← flat_x ↦ tensor<f32, [8]>
+    let tf32[8] y ← flat_y ↦ tensor<f32, [8]>
+    let tf32[8] m ← mescola(x, y)
+
+    for exclusive 8 let i {
+        let f32 v ← m[i]
+        console.print("§"(v))
+    }
+}

@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/type_pattern_test.rs::type_pattern_exhaustiveness_reports_missing_union_member"
+locale = "la"
+diagnostics = ["E1516"]
+
++++ faber
+genus Formal { varia textus greeting }
+genus Casual { varia textus greeting }
+genus Other { varia textus greeting }
+functio probe(Formal ∪ Casual ∪ Other u) → textus {
+    discerne u {
+        casu Formal sit f { redde f.greeting }
+        casu Casual sit c { redde c.greeting }
+    }
+}

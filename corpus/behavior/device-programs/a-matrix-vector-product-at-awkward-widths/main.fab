@@ -1,0 +1,82 @@
++++ toml
+origin = "crates/faber/tests/run_default_engine_test.rs::a_matrix_vector_product_covers_every_k_remainder_on_metal"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn fill2<size N, size K>(mut tensor<f32, [N, K]> w) → void {
+    for from w at [r, c] thread lane let old {
+        w[[r, c]] ← ((r * 7 + c * 3) % 11 ↦ f32) * 0.25 - 1.25
+    }
+}
+
+@ kernel
+@ public
+fn fill1<size K>(mut tensor<f32, [K]> x) → void {
+    for from x at [c] thread lane let old {
+        x[[c]] ← ((c * 5 + 1) % 13 ↦ f32) * 0.125 - 0.75
+    }
+}
+
+@ kernel
+@ public
+fn gemv<size N, size K>(tensor<f32, [N, K]> gmw, tensor<f32, [K]> gmx, mut tensor<f32, [N]> gmy) → void {
+    gmy ⇇ gmw ⋅ gmx
+}
+
+fn checksum<size N>(tensor<f32, [N]> y) → f64 {
+    mut f64 total ← 0.0
+
+    for exclusive N let r {
+        total ← total + (y[[r]] ↦ f64) * 32.0 * ((r + 1) ↦ f64)
+    }
+
+    return total
+}
+
+main {
+    mut tensor<f32, [13, 7]> w1 ← tf32[13, 7] {}
+    mut tensor<f32, [7]> x1 ← tf32[7] {}
+    mut tensor<f32, [13]> y1 ← tf32[13] {}
+    fill2(mut w1)
+    fill1(mut x1)
+    gemv(w1, x1, mut y1)
+    console.out ⇇ "§\n"(checksum(y1))
+    mut tensor<f32, [20, 130]> w2 ← tf32[20, 130] {}
+    mut tensor<f32, [130]> x2 ← tf32[130] {}
+    mut tensor<f32, [20]> y2 ← tf32[20] {}
+    fill2(mut w2)
+    fill1(mut x2)
+    gemv(w2, x2, mut y2)
+    console.out ⇇ "§\n"(checksum(y2))
+    mut tensor<f32, [9, 1029]> w3 ← tf32[9, 1029] {}
+    mut tensor<f32, [1029]> x3 ← tf32[1029] {}
+    mut tensor<f32, [9]> y3 ← tf32[9] {}
+    fill2(mut w3)
+    fill1(mut x3)
+    gemv(w3, x3, mut y3)
+    console.out ⇇ "§\n"(checksum(y3))
+    let int rows ← 11
+    let int width ← 263
+    let size R ← rows
+    let size K ← width
+    mut tensor<f32, [size R, size K]> w4 ← tf32[size R, size K] {}
+    mut tensor<f32, [size K]> x4 ← tf32[size K] {}
+    mut tensor<f32, [size R]> y4 ← tf32[size R] {}
+    fill2(mut w4)
+    fill1(mut x4)
+    gemv(w4, x4, mut y4)
+    console.out ⇇ "§\n"(checksum(y4))
+}
+
++++ text stdout
+348.0
+955.0
+336.0
+-176.0

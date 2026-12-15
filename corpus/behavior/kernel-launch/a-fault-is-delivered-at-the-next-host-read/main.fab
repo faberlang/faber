@@ -1,0 +1,60 @@
++++ toml
+origin = "corpus/acceptance/c4-kernel-throw"
+locale = "en"
+
+[case.targets.interpreter]
+engine = "cpu"
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.python]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.swift]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.go]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The block reads the faulted output immediately after the launch. The
+# recoverable fault is delivered before that read prints, so neither the value
+# nor the line after it appears; a read after the handler sees the prefix.
+@ public
+kernel thrower(tensor<i32, [32]> src, mut tensor<i32, [32]> out) → void ⇥ string {
+    for from src at [i] thread lane let v {
+        out[[i]] ← v
+
+        if i ≡ 8 {
+            throw "fault at lane 8"
+        }
+    }
+}
+
+main {
+    mut tensor<i32, [32]> src ← ti32[32] {}
+    mut tensor<i32, [32]> out ← ti32[32] {}
+
+    for exclusive 32 let i {
+        src[[i]] ← i + 1
+    }
+
+    do all {
+        thrower(src, mut out)
+        console.out ⇇ "§\n"(out[[0]])
+        console.out ⇇ "§\n"("read returned")
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    console.out ⇇ "§\n"(out[[0]])
+}
+
++++ text stdout
+fault at lane 8
+1

@@ -1,0 +1,24 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Lockstep reducta binder conversions: the primary and the extra binder each take
+# their own `↦` tail, converted once per element ahead of the `si` filter, and the
+# extra tail's `⊥` default recovers a member its target cannot hold.
+functio mixta(tensor<i8, [4]> a, tensor<i8, [4]> b) → numerus {
+    redde reducta via summa ex a cum b sit j ↦ numerus cum k ↦ u8 ⊥ 7 si k ≻ 2 ∴ j + k
+}
+
+incipit {
+    sit tensor<i8, [4]> a ← [-1, 2, 3, 4] ↦ tensor<i8, [4]>
+    sit tensor<i8, [4]> b ← [-1, 2, 3, 4] ↦ tensor<i8, [4]>
+    console.out ⇇ "§\n"(mixta(a, b))
+}
+
++++ text stdout
+20

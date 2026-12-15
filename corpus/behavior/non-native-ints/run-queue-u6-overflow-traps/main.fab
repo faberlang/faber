@@ -1,0 +1,21 @@
++++ toml
+locale = "la"
+
+[build]
+target = "rust"
+
+[case.expect]
+exit_nonzero = true
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia queue<insignatus[6]> q ← vacua
+    q.appende(50)
+    sit queue<insignatus[6]> sums ← q + q
+
+    itera ex sums sit item {
+        console.out ⇇ "§\n"(item)
+    }
+}

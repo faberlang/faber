@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_construction_test.rs::generic_constructor_type_args_annotated_binding_is_expected_expression"
+locale = "la"
+diagnostics = ["E0397"]
+
++++ faber
+genus Something<A> {
+}
+
+incipit {
+    Something<numerus, textus> s ← Something { }
+}

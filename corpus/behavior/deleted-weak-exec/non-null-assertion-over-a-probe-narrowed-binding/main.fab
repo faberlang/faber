@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/radix-hir-rust/src/narrow_shadow_emit_test.rs::non_null_assertion_over_a_probe_narrowed_binding_unwraps_the_option"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `h!` after a none-probe unwraps the present match.
+fn first(string pat, string text) → string {
+    do {
+        let regex r ← pat ↦ regex
+        let _ h ← r.find(text)
+
+        if h ≡ null then return "nomatch"
+
+        return h!group(0) coalesce "none"
+    }
+    catch err {
+        return "error"
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(first("(a)", "a"))
+    console.out ⇇ "§\n"(first("(a)", "b"))
+}
+
++++ text stdout
+a
+nomatch

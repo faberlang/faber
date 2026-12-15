@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# install <cache> <kind> <sha> <commit-epoch> <file>...: install one build of faber on this host (a studio,
+# or the Linux runner on hub).
+#
+# Layout (shared with hub's faber-sync, which copies the studios' builds to the other Macs; hub's own
+# Linux builds stay on hub):
+#   <cache>/<kind>/<sha>/      the build: faber, plus for `full` the release archive, its checksum
+#                              and identity; meta.json; `ok` written last (an incomplete copy has none)
+#   <cache>/<kind>/current     link to the newest complete build by main's commit time
+# `current` only moves forward, so a build finished late for an older commit never replaces a newer
+# one, and it is swapped atomically, so a run that resolved it keeps a binary that stays in place.
+# The newest KEEP builds of each kind are kept; older ones are deleted with rm: regenerable cache,
+# and scripted cache removal is rm (operator 11-23: nobody watches a trash, it only grows).
+set -euo pipefail
+cache=$1 kind=$2 sha=$3 epoch=$4; shift 4
+d=$cache/$kind/$sha
+mkdir -p "$cache/$kind"
+if [ ! -f "$d/ok" ]; then
+  tmp=$cache/$kind/.tmp-$sha-$$
+  rm -rf "$tmp"; mkdir -p "$tmp"
+  cp "$@" "$tmp/"
+  printf '{"sha":"%s","commit_epoch":%s,"built_at":"%s","host":"%s","kind":"%s"}\n' \
+    "$sha" "$epoch" "$(date -u +%FT%TZ)" "$(hostname -s)" "$kind" > "$tmp/meta.json"
+  rm -rf "$d"; mv "$tmp" "$d"; touch "$d/ok"
+fi
+cur=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit_epoch"])' "$cache/$kind/current/meta.json" 2>/dev/null || echo 0)
+if [ "$epoch" -gt "$cur" ]; then
+  # rename(2) swaps the link itself, atomically, on macOS and Linux alike (BSD and GNU mv differ).
+  ln -sfn "$sha" "$cache/$kind/.current-new" \
+    && python3 -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$cache/$kind/.current-new" "$cache/$kind/current"
+  echo "$kind: current -> ${sha:0:10}"
+else
+  echo "$kind: ${sha:0:10} installed; current stays (newer or equal commit already current)"
+fi
+KEEP=${KEEP:-6}
+ls -1t "$cache/$kind" | grep -E '^[0-9a-f]{40}$' | tail -n +$((KEEP + 1)) | while read -r old; do
+  [ "$(readlink "$cache/$kind/current")" = "$old" ] && continue
+  rm -rf "${cache:?}/$kind/$old"
+done

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::grouped_reductions_require_integer_keys_and_supported_operators"
+locale = "la"
+diagnostics = ["E1010"]
+
++++ faber
+functio grouped_first(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<numerus, [2]> {
+    redde reducta via prima ex xs apud [i] pro [keys[i]] sit x {
+        redde verum
+    }
+}

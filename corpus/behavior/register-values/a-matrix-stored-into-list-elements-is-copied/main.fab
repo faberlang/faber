@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A matrix is a register value too: two list elements built from one matrix own
+# separate cells, and a cell write reaches only the element it names.
+main {
+    let matrix<f32, [2, 2]> a ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>
+    mut list<matrix<f32, [2, 2]>> cells ← [a, a]
+    cells[0][[0, 0]] ← 9.0
+    console.out ⇇ "§\n"(a[[0, 0]])
+    console.out ⇇ "§\n"(cells[0][[0, 0]])
+    console.out ⇇ "§\n"(cells[1][[0, 0]])
+}
+
++++ text stdout
+1.0
+9.0
+1.0

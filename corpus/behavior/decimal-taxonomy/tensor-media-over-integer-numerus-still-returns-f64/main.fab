@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_taxonomy_test.rs::tensor_media_over_integer_numerus_still_returns_f64"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<numerus, [3]> grid ← vacua
+    sit f64 mean ← grid.mean()
+    console.out ⇇ "§\n"(mean)
+}

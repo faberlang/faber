@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/scalar_numeric_width_test.rs::modular_word_rejects_unsupported_widths"
+locale = "la"
+diagnostics = ["E0780"]
+
++++ faber
+functio keep(modulus<d64> x) → modulus<d64> {
+    redde x
+}

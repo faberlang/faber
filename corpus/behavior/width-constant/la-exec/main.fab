@@ -1,0 +1,33 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio maximum<signatus I>(I x) → I {
+    fixum I limit = I.MAX
+    redde limit
+}
+
+functio distantia<signatus I>(I x) → I {
+    fixum I limit = I.MAX
+    fixum I zero = limit - limit
+    fixum I one = zero + 1
+    redde one
+}
+
+incipit {
+    console.out ⇇ "§\n"(i32.MAX)
+    console.out ⇇ "§\n"(maximum(1 ↦ i32))
+    console.out ⇇ "§\n"(i64.MIN)
+    console.out ⇇ "§\n"(distantia(1 ↦ i32))
+}
+
++++ text stdout
+2147483647
+2147483647
+-9223372036854775808
+1

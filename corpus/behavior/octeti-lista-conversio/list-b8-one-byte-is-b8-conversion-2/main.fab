@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_lista_conversio_test.rs::list_b8_one_byte_is_b8_conversion"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio w(i8 n) → b8 {
+    redde n ↦ b8
+}

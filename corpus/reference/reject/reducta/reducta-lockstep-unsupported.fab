@@ -1,0 +1,22 @@
++++ toml
+embed = true
+term = "reducta"
+kind = "reject"
+grammar = ["reducta_expr", "reducta_op", "reducta_source", "reducta_body"]
+category = "reduction"
+summary = "A tensor-primary lockstep reduction with optional cells is refused at target qualification by name."
+syntax = "reduce via sum from <tensor> with <range> let x with y { return x + y }"
+related = ["reducta", "cum", "sit"]
+locale = "en"
+diagnostics = ["E0734"]
+
+[build]
+target = "clif"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn total(tensor<int ∪ none, [2]> a) → int {
+    return reduce via sum from a with exclusive 2 let x with y { return (x coalesce 0) + y }
+}

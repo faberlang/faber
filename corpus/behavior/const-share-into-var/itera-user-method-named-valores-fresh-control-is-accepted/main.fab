@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/const_share_into_var_test.rs::itera_user_method_named_valores_fresh_control_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Cista {
+    varia lista<numerus> res
+
+    functio fresca() → lista<lista<numerus>> {
+        redde [[1]]
+    }
+}
+
+functio f(Cista p) → numerus {
+    itera ex p.fresca() sit r {
+        varia lista<numerus> y ← r
+        y.appende(1)
+    }
+
+    redde 0
+}
+
+incipit {
+}

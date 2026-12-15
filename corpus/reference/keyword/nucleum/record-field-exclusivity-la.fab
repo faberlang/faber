@@ -1,0 +1,63 @@
++++ toml
+embed = true
+term = "nucleum"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "genus_decl", "genus_member", "field_decl", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "width_type_sugar", "shape_suffix", "fixum_decl", "typed_constructor", "field_list", "field_init", "field_key", "incipit_stmt", "array_literal", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "transfer", "assignment", "place", "additive_expr"]
+category = "kernel"
+canonical = false
+summary = "Nuclei argumentorum exklusivitas per campos recordi (la): campos fratres unius recordi cellas separatas pro launch tenent, ita `curere(rudis, varia p.a, varia p.b)` licet; idem campus aut recordum integrum non licet."
+syntax = "curere(rudis, varia p.a, varia p.b)"
+related = ["nucleum", "mutabilitas", "genus"]
+locale = "la"
+no_expected = "prints-nothing"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# nucleum — kernel argument exclusivity across record fields (la)
+# =============================================================================
+#
+# What this teaches:
+#   • A record's fields are separate places, so sibling fields with at least
+#     one `varia` are disjoint buffers for a launch: one kernel may write
+#     `p.a` and `p.b` in the same call.
+#   • The same field spelled twice, a whole record beside one of its own
+#     fields, and a prefix path all overlap and are refused with
+#     `kernel_argument_overlap`.
+#
+# See also: nucleum, mutabilitas, genus
+# =============================================================================
+
+genus Par {
+    varia tf32[3] a
+    varia tf32[3] b
+}
+
+@ publica
+nucleum par_exitus(tf32[3] fons, varia tf32[3] exitus_a, varia tf32[3] exitus_b) → vacuum {
+    exitus_a ⇇ fons
+    exitus_b ⇇ fons
+}
+
+functio curere_par(tf32[3] fons, varia tf32[3] exitus_a, varia tf32[3] exitus_b) → vacuum {
+    par_exitus(fons, varia exitus_a, varia exitus_b)
+}
+
+incipit {
+    varia tf32[3] rudis ← tf32[3] {}
+
+    itera ante 3 sit i {
+        rudis[[i]] ← (i + 1) ↦ f32
+    }
+
+    sit tf32[3] cella_a ← tf32[3] {}
+    sit tf32[3] cella_b ← tf32[3] {}
+    varia Par p ← Par { a ← cella_a, b ← cella_b }
+
+    curere_par(rudis, varia p.a, varia p.b)
+
+    varia tf32[3] cella ← tf32[3] {}
+    curere_par(p.a, varia cella, varia p.b)
+}

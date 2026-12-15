@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/regex_literal_check_test.rs::inferred_regex_context_free_is_named_error"
+locale = "la"
+diagnostics = ["E1371"]
+
++++ faber
+importa ex "norma:console"
+
+incipit { console.out ⇇ "§\n"( _ /a/) }

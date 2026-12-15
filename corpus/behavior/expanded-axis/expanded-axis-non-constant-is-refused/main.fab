@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/expanded_axis_test.rs::expanded_axis_non_constant_is_refused"
+locale = "la"
+diagnostics = ["E0874"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit tf32[2, 3] s ← vacua
+  varia numerus k ← 1
+  sit _ r ← s.expande([2, 4, 3], axis k)
+  console.out ⇇ "§\n"(r)
+}

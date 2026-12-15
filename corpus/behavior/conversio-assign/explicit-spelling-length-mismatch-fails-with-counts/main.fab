@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/conversion_check_test.rs::conversion_assign_failure_matches_explicit"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor conversion expected 6 elements, got 3"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A length mismatch in the explicit spelling fails with the same named error
+# and counts as the derived ↤ spelling (see
+# derived-spelling-length-mismatch-fails-with-counts).
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0]
+    mut int n ← 3
+    let tf32[2, size n] a ← flat ↦ tensor<f32, [2, size n]>
+    console.out ⇇ "§\n"(a.shape().get(0))
+    console.out ⇇ "§\n"(a.shape().get(1))
+}
+
++++ text stdout

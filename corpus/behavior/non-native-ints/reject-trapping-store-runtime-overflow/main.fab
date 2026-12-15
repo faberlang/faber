@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "does not fit in `trapping<unsigned[6], 0‥10>`"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A run-time value outside a trapping cell's exact range is a named
+# implicit-store error, not the recoverable conversion channel.
+main {
+    let inf v ← 11
+    let trapping<unsigned[6], 0‥10> bad ← v
+    console.out ⇇ "§\n"(bad)
+}

@@ -1,0 +1,15 @@
++++ toml
+locale = "la"
+diagnostics = ["E1069"]
+
++++ faber
+importa ex "norma:console"
+
+discretio Forma {
+    Plena { exactus<u8> res }
+}
+
+incipit {
+    sit Forma f ← finge Plena { res = 300 }
+    console.out ⇇ "§\n"(f)
+}

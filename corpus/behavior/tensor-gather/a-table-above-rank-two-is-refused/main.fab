@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/lib_test.rs::tensor_gather_rejects_a_table_above_rank_two"
+locale = "en"
+diagnostics = ["E0899"]
+
++++ faber
+# Gather cuts rows at the second extent, so a rank-3 table has no row shape
+# and is refused instead of silently losing its trailing extent.
+fn select(tf32[2, 2, 2] table, tensor<u32, [1]> ids) → tf32[1, 2, 2] {
+    return table.gather(ids)
+}
+
+main {
+}

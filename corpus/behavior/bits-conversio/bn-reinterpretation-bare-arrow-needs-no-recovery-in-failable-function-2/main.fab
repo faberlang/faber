@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bits_conversio_test.rs::bn_reinterpretation_bare_arrow_needs_no_recovery_in_failable_function"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio bits(f32 x) → b32 ⇥ numerus {
+    redde x ↦ b32
+}

@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/first_reduction_test.rs::first_binds_coordinates_for_the_predicate"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# The `apud` coordinates are bound for the predicate: the first element
+# whose coordinate satisfies the test is selected.
+functio elige(tf32[4] x) → fractus ∪ nihil {
+    redde reducta via prima ex x apud [i] sit v {
+        redde i ≻ 1
+    }
+}
+
+incipit {
+    sit lista<f32> flat ← [10.0, 20.0, 30.0, 40.0]
+    sit tf32[4] a ← flat ↦ tensor<f32, [4]>
+    sit fractus out ← elige(a) vel (-9.0)
+    console.out ⇇ "§\n"(out)
+}
+
++++ text stdout
+30.0

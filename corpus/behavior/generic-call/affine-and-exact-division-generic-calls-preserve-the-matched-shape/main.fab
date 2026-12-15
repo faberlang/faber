@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::affine_and_exact_division_generic_calls_preserve_the_matched_shape"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio drop_one<magnitudo N>(tensor<f32, [N - 1]> value) → tensor<f32, [N - 1]> {
+    redde value
+}
+
+functio half_width<magnitudo D>(tensor<f32, [(D) / 2]> value) → tensor<f32, [(D) / 2]> {
+    redde value
+}
+
+functio cancel_offset<magnitudo N>(tensor<f32, [N]> value) → tensor<f32, [N]> {
+    redde value
+}
+
+incipit {
+    sit tensor<f32, [3]> three ← vacua
+    sit tensor<f32, [3]> tail ← drop_one(three)
+    sit tensor<f32, [4]> four ← vacua
+    sit tensor<f32, [4]> half ← half_width(four)
+    sit tensor<f32, [0]> zero ← vacua
+    sit tensor<f32, [0]> canceled ← cancel_offset(zero)
+    console.out ⇇ "§\n"(tail)
+    console.out ⇇ "§\n"(half)
+    console.out ⇇ "§\n"(canceled)
+}

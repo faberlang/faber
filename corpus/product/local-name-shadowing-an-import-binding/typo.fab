@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+fn causa(int n) → int {
+    return n + 2
+}

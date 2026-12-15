@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/contract_bound_test.rs::unbounded_type_parameter_has_no_contract_members"
+locale = "la"
+diagnostics = ["E0547"]
+
++++ faber
+implendum Comparabile<T> {
+    functio confer(T alius) → numerus
+}
+
+functio maior<T>(T a, T b) → numerus { redde a.confer(b) }

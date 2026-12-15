@@ -1,0 +1,76 @@
++++ toml
+locale = "en"
+no_expected = "needs-device"
+
++++ faber
+import from "norma:console"
+
+# Thread-lane kernels preserve per-operation f16 and bf16 rounding across
+# chained arithmetic and math operations rather than leaving intermediates in
+# f32 or f64.
+@ public
+kernel half_round_ops(
+    tensor<f16, [1]> f16_a,
+    tensor<f16, [1]> f16_b,
+    tensor<f16, [1]> f16_three,
+    tensor<f16, [1]> f16_one,
+    tensor<bf16, [1]> bf16_a,
+    tensor<bf16, [1]> bf16_b,
+    mut tensor<u32, [1]> out_f16_add_bits,
+    mut tensor<u32, [1]> out_f16_sqrt_bits,
+    mut tensor<u32, [1]> out_bf16_add_bits
+) → void {
+    for from f16_a at [i] thread lane let a {
+        let f16 b ← f16_b[[i]]
+        let f16 c ← a + b
+        let f16 d ← c + b
+        out_f16_add_bits[[i]] ← ((d ↦ b16) ↦ u16) ↦ u32
+
+        let f16 s ← f16_three[[i]].sqrt()
+        let f16 diff ← s - f16_one[[i]]
+        out_f16_sqrt_bits[[i]] ← ((diff ↦ b16) ↦ u16) ↦ u32
+
+        let bf16 ba ← bf16_a[[i]]
+        let bf16 bb ← bf16_b[[i]]
+        let bf16 bc ← ba + bb
+        let bf16 bd ← bc + bb
+        out_bf16_add_bits[[i]] ← ((bd ↦ b16) ↦ u16) ↦ u32
+    }
+}
+
+main {
+    mut tensor<f16, [1]> f16_a ← tensor<f16, [1]> {}
+    f16_a[[0]] ← (1024.0 ↦ f32) ↦ f16
+    mut tensor<f16, [1]> f16_b ← tensor<f16, [1]> {}
+    f16_b[[0]] ← (0.5 ↦ f32) ↦ f16
+    mut tensor<f16, [1]> f16_three ← tensor<f16, [1]> {}
+    f16_three[[0]] ← (3.0 ↦ f32) ↦ f16
+    mut tensor<f16, [1]> f16_one ← tensor<f16, [1]> {}
+    f16_one[[0]] ← (1.0 ↦ f32) ↦ f16
+
+    mut tensor<bf16, [1]> bf16_a ← tensor<bf16, [1]> {}
+    bf16_a[[0]] ← (128.0 ↦ f32) ↦ bf16
+    mut tensor<bf16, [1]> bf16_b ← tensor<bf16, [1]> {}
+    bf16_b[[0]] ← (0.5 ↦ f32) ↦ bf16
+
+    mut tensor<u32, [1]> out_f16_add_bits ← tensor<u32, [1]> {}
+    mut tensor<u32, [1]> out_f16_sqrt_bits ← tensor<u32, [1]> {}
+    mut tensor<u32, [1]> out_bf16_add_bits ← tensor<u32, [1]> {}
+
+    half_round_ops(
+        f16_a,
+        f16_b,
+        f16_three,
+        f16_one,
+        bf16_a,
+        bf16_b,
+        mut out_f16_add_bits,
+        mut out_f16_sqrt_bits,
+        mut out_bf16_add_bits
+    )
+
+    console.out ⇇ "§\n"("§ § §"(out_f16_add_bits[[0]], out_f16_sqrt_bits[[0]], out_bf16_add_bits[[0]]))
+}
+
++++ text stdout
+25600 14812 17152

@@ -1,0 +1,50 @@
++++ toml
+embed = true
+term = "bounded-value-acquisition"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "binding_decl", "functio_decl", "param_list", "return_clause", "redde_stmt", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "array_literal", "expression"]
+category = "binding"
+summary = "A named bounded buffer can be copied, moved, or borrowed read-only."
+syntax = "let list<int, [4]> b ← copy a"
+related = ["copy", "own", "ref"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn fresh_return() → list<int, [4]> {
+    return [4]
+}
+
+fn local_return() → list<int, [4]> {
+    let list<int, [4]> local ← [3]
+    return local
+}
+
+fn copy_return(list<int, [4]> source) → list<int, [4]> {
+    let list<int, [4]> result ← copy source
+    return result
+}
+
+main {
+    let list<int, [4]> a ← [1]
+    let list<int, [4]> b ← copy a
+    ref list<int, [4]> view ← a
+    console.out ⇇ "§\n"(view[0])
+    let list<int, [4]> c ← own a
+    let (list<int, [4]>) → int read ← fn (list<int, [4]> values) → int ∴ values[0]
+    console.out ⇇ "§\n"(b[0] + read(c))
+    console.out ⇇ "§\n"(local_return()[0])
+    console.out ⇇ "§\n"(copy_return(b)[0])
+    console.out ⇇ "§\n"(fresh_return()[0])
+}
+
++++ text stdout
+1
+2
+3
+1
+4

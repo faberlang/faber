@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_construction_test.rs::non_generic_class_construction_unchanged"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Plana {
+    varia numerus latitudo
+}
+
+functio facere() → Plana {
+    redde Plana { latitudo = 3 } ∷ Plana
+}

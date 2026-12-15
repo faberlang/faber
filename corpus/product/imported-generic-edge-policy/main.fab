@@ -1,0 +1,37 @@
++++ toml
+origin = "crates/radix-program/src/mir/tensor_edge_policy_link_test.rs::imported_generic_limes_dispatch_runs_for_builtin_and_custom_policy"
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An imported generic edge-policy function runs with a built-in policy (clamp) and with a custom policy class. Shifted by one, the last cell reads past the edge: clamp repeats 3.0, the custom remap reads cell 0 and negates it.
+import from "./util" let utilModule
+
+class ZeroGhost {
+    fn remap(vector<int, [1]> coord) → vector<int, [1]> {
+        return [0] ↦ vector<int, [1]>
+    }
+
+    fn transform(vector<int, [1]> coord, f32 value) → f32 {
+        return -value
+    }
+}
+
+main {
+    let tf32[3] source ← [1.0, 2.0, 3.0] ↦ tensor<f32, [3]>
+    let list<f32> clamped ← utilModule.resolve_shift<via clamp>(source)
+    let list<f32> custom ← utilModule.resolve_shift<via ZeroGhost>(source)
+    console.out ⇇ "§\n"(clamped)
+    console.out ⇇ "§\n"(custom)
+}
+
++++ text stdout
+[2.0, 3.0, 3.0]
+[2.0, 3.0, -1.0]

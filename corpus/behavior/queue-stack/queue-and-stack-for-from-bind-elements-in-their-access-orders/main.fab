@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/queue_stack_test.rs::queue_and_stack_for_from_bind_elements_in_their_access_orders"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio queue_iter(queue<numerus> q) → vacuum {
+    itera ex q sit item {
+        console.out ⇇ "§\n"(item)
+    }
+}
+
+functio stack_iter(stack<textus, [2]> s) → vacuum {
+    itera ex s sit item {
+        console.out ⇇ "§\n"(item)
+    }
+}

@@ -1,0 +1,47 @@
++++ toml
+locale = "fr"
+
+[case]
+category = "locale"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importer de "norma:console"
+
+fonction saluer(chaîne invité) → chaîne {
+    soit chaîne message ← "Bonjour, § !"(invité)
+    retourner message
+}
+
+principal {
+    soit chaîne salutation ← saluer("ami")
+    console.out ⇇ "§\n"( salutation)
+}
+
++++ faber test
+
+décrire "terminologie de seconde passe (fr)" {
+    préparera {
+    }
+
+    nettoiera {
+    }
+
+    test "derniers éléments" {
+        soit liste<entier> xs ← [1, 2, 3]
+        soit _ fin ← xs.derniers(2) ⊥ []
+        affirmer fin.longueur() ≡ 2
+    }
+
+    test "biais ajouté" {
+        soit tf32[1, 2] m ← tf32[1, 2] {}
+        soit tf32[2] b ← tf32[2] {}
+        soit _ r ← m.biaisé(b)
+        affirmer r[[0, 0]] ≡ 0.0
+    }
+}
+
++++ text stdout
+Bonjour, ami !

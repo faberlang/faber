@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::textus_to_sized_numerus_rejects_non_numeric_text"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "text to integer conversion failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit u8 v ← "abc" ↦ u8
+    console.out ⇇ "§\n"(v)
+}

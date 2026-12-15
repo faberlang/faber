@@ -1,0 +1,52 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Whole-tensor kernel sign and rounding on the host-kernel path.
+@ public
+kernel shaped_sign(tensor<f32, [7]> x, mut tensor<f32, [7]> out) → void {
+    out ⇇ x.sign()
+}
+
+@ public
+kernel shaped_round(tensor<f32, [7]> x, mut tensor<f32, [7]> out) → void {
+    out ⇇ ⌊x⌉
+}
+
+main {
+    let f32 nan_val ← 0.0 / 0.0
+    let tensor<f32, [7]> x ↤ [-3.5, 2.5, 0.0, -0.0, -0.1, -0.5, nan_val]
+    mut tensor<f32, [7]> signs ← tf32[7] {}
+    mut tensor<f32, [7]> rounded ← tf32[7] {}
+    shaped_sign(x, mut signs)
+    shaped_round(x, mut rounded)
+    console.out ⇇ "§\n"(signs[[0]] ≅ -1.0)
+    console.out ⇇ "§\n"(signs[[1]] ≅ 1.0)
+    console.out ⇇ "§\n"(signs[[2]] ≅ 1.0)
+    console.out ⇇ "§\n"(signs[[3]] ≅ -1.0)
+    console.out ⇇ "§\n"(signs[[6]] ≢ signs[[6]])
+    console.out ⇇ "§\n"(rounded[[0]] ≅ -4.0)
+    console.out ⇇ "§\n"(rounded[[1]] ≅ 2.0)
+    console.out ⇇ "§\n"(rounded[[2]] ≅ 0.0)
+    console.out ⇇ "§\n"(rounded[[4]].sign() ≅ -1.0)
+    console.out ⇇ "§\n"(rounded[[5]].sign() ≅ -1.0)
+    console.out ⇇ "§\n"(rounded[[6]] ≢ rounded[[6]])
+}
+
++++ text stdout
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true

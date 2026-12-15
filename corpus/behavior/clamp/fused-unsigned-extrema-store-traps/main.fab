@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "-1 does not fit in `u64` (declaration of `result`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn narrow(int a, int b) → u64 {
+    let u64 result ← (a + 1).maximum(b)
+    return result
+}
+
+main {
+    console.out ⇇ "§\n"(narrow(0, -5))
+    console.out ⇇ "§\n"(narrow(-2, -5))
+}
+
++++ text stdout
+1

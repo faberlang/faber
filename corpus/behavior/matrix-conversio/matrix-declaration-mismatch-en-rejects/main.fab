@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1390"]
+
++++ faber
+fn convert(matrix<i32, [2, 2]> a) {
+    let matrix<f32, [2, 3]> x ↤ a
+}

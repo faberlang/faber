@@ -1,0 +1,11 @@
++++ toml
+locale = "la"
+diagnostics = ["E0899"]
+
++++ faber
+@ radix lane "air"
+@ radix backward "update_backward"
+functio update(tf32[2, 3] dst, tensor<u32, [4]> ids, tf32[3, 4] src) → tf32[2, 3] {
+    redde dst.scatter(axis 1, ids, src)
+}
+incipit {}

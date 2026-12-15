@@ -1,0 +1,117 @@
++++ toml
+embed = true
+term = "itera"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "itera_stmt", "itera_binding", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = true
+summary = "Direct two-bound ranges ascend (empty when inverted); reverse walks an interval downward; exclusive/inclusive ascend from zero."
+syntax = "for range <a>‥<b> let <i> { }"
+related = ["ex", "de", "ab"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# itera — the four range forms on one runner
+# =============================================================================
+#
+# What this teaches:
+#   • `a‥b` — the glyph range with an EXCLUSIVE end: `5‥5` is empty and its
+#     body never runs, `0‥10 step 4` yields 0, 4, 8.
+#   • `a…b` — the glyph range with an INCLUSIVE end: `5…5` yields 5 once.
+#   • `a until b` (la `usque`) — the word form with an inclusive end:
+#     `3 until 6` yields 3, 4, 5, 6.
+#   • `a before b` (la `ante`) — the word form with an exclusive end:
+#     `3 before 6` yields 3, 4, 5.
+#   • Explicit two-bound `range` walks strictly ascending (empty when inverted).
+#     `for reverse 0…10 step 5` walks `[0, 10]` downward: 10, 5, 0.
+#   • Implied `exclusive` / `inclusive` ranges instead ascend from 0; a
+#     negative bound yields no iterations.
+#   • The loop binder takes no type slot: `for range a‥b let i { }` binds
+#     each element fresh (a `mut i` binder exists for bodies that rebind).
+#
+# Common mistakes:
+#   • Expecting `5‥5` to yield 5 — an exclusive range meets its end
+#     immediately, so nothing prints.
+#   • Writing a negative step — direct range steps must be positive.
+#
+# See also: ex, de, ab
+# =============================================================================
+
+# range-until-before — the four end forms, end to end
+#
+# POLICY:
+#   `‥` and `before` exclude the end bound; `…` and `until` include it.
+#   Direct `range` walks strictly ascending (`-2‥2` climbs from -2 up to 1;
+#   inverted bounds are empty). `reverse` walks an ascending interval downward
+#   (`for reverse -2…2 step 2` yields 2, 0, -2). A negative implied bound yields no iterations.
+
+main {
+    # exclusive glyph form: 5‥5 is empty, so this body never runs
+    for range 5 ‥ 5 let i {
+        console.out ⇇ "§\n"("never5")
+    }
+
+    # inclusive glyph form: 5…5 yields 5 once
+    for range 5 … 5 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    # descending inclusive walk with a positive stride
+    for reverse 0 … 10 step 5 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    # exclusive ascending with a stride: 0, 4, 8
+    for exclusive 10 step 4 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    # until: the inclusive word form
+    for range 3 … 6 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    # before: the exclusive word form
+    for range 3 ‥ 6 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    # a negative start with an exclusive end
+    for range -2 ‥ 2 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    # descending walk over a signed interval
+    for reverse -2 … 2 step 2 let i {
+        console.out ⇇ "§\n"(i)
+    }
+}
+
++++ text stdout
+5
+10
+5
+0
+0
+4
+8
+3
+4
+5
+6
+3
+4
+5
+-2
+-1
+0
+1
+2
+0
+-2

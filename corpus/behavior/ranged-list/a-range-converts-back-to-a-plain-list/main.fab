@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-module/src/mir/ranged_list_test.rs::a_range_converts_back_to_a_plain_list"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber test
+test "a range converts back to a plain list" {
+    let list<int, [1 ‥ 4]> xs ← [1, 2]
+    let list<int> plain ← xs ↦ list<int>
+    assert plain.length() ≡ 2
+}

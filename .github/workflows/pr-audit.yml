@@ -1,0 +1,25 @@
+# PR audit: thin caller delegating to org-level reusable workflow in faberlang/.github.
+# Mints a repo-scoped `faber-romanus-agents` App token via `secrets: inherit` so audit-filed
+# `status:triage` issues immediately trigger event-driven `status-triage.yml`.
+name: PR audit
+run-name: "PR audit (up to ${{ inputs.max_prs || '6' }} PRs)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_prs:
+        description: Maximum unaudited merged PRs to audit in this run
+        required: false
+        default: "6"
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  pr-audit:
+    uses: faberlang/.github/.github/workflows/org-pr-audit.yml@main
+    with:
+      max_prs: ${{ inputs.max_prs || '6' }}
+    secrets: inherit

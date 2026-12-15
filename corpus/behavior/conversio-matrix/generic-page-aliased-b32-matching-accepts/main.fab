@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+type MyB32 = b32
+
+fn convert<page T>(ref T x) → list<MyB32, [2048]> {
+    return x ↦ list<MyB32, [2048]>
+}
+
+main {
+    mut list<b32> src ← []
+
+    for exclusive 2048 let i { src.append(0) }
+
+    let pages[2] value ← src ↦ pages[2]
+    let list<MyB32, [2048]> result ← convert(value)
+    console.out ⇇ "§\n"(result[0])
+}
+
++++ text stdout
+0x00000000

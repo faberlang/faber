@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[build]
+target = "clif"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "out of bounds"
+
++++ faber
+import from "norma:console"
+
+# An index past the view's static size traps even when the backing list still
+# has that byte: the view window is size 2 starting at offset 1 of four bytes.
+main {
+    let list<b8> raw ← |00 01 02 03|
+    let ref list<b8, [2]> view ← raw.slice<size 2>(1)
+    console.out ⇇ "§\n"( view[1] ↦ u8)
+    console.out ⇇ "§\n"( view[2] ↦ u8)
+}
+
++++ text stdout
+2

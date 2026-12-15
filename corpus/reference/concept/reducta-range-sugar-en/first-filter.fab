@@ -1,0 +1,30 @@
++++ toml
+embed = true
+locale = "en"
+term = "reducta-range-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_body", "implied_range"]
+canonical = false
+summary = "First range reductions select elements after filtering and predicate evaluation."
+syntax = "reduce via first inclusive <end> let <binder> if <filter> { return <predicate> }"
+related = ["reduce", "inclusive"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"(reduce via first inclusive 6 let k if k ≻ 1 { return k ≻ 3 })
+    console.out ⇇ "§\n"(reduce via first inclusive 3 let k if k ≻ 3 { return true })
+    console.out ⇇ "§\n"(reduce via first reverse 0 … 5 let k if k ≺ 4 { return k ≺ 2 })
+    console.out ⇇ "§\n"(reduce via first reverse 0 … 3 let k { return false })
+}
+
++++ text stdout
+4
+none
+1
+none

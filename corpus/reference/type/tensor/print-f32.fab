@@ -1,0 +1,30 @@
++++ toml
+embed = true
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "array_literal", "cast_expr", "conversio_expr", "expression", "literal", "nota_stmt", "unary_expr"]
+term = "tensor"
+kind = "type"
+category = "tensor"
+canonical = false
+summary = "Rank-one and rank-two tensors print flat row-major values with binary32 display."
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<f32> values ← [0.1, -2.5, 3.0, 4.25]
+    let tensor<f32, [4]> row ← values ↦ tensor<f32, [4]>
+    let tensor<f32, [2, 2]> grid ← values ↦ tensor<f32, [2, 2]>
+    console.out ⇇ "§\n"(row)
+    console.out ⇇ "§\n"(grid)
+    let tensor<f32, [0]> blank ← empty
+    console.out ⇇ "§\n"(blank)
+}
+
++++ text stdout
+[0.1, -2.5, 3.0, 4.25]
+[0.1, -2.5, 3.0, 4.25]
+[]

@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::unresolved_source_ascription_to_tensor_typechecks"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio asserta<T>(T raw) → tensor<fractus, [8]> {
+    redde raw ∷ tensor<fractus, [8]>
+}
+
+incipit {
+    sit lista<fractus> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    sit tensor<fractus, [8]> shaped ← flat ↦ tensor<fractus, [8]>
+    sit tensor<fractus, [8]> cast ← asserta<tensor<fractus, [8]>>(shaped)
+    console.out ⇇ "§\n"(cast.longitudo())
+}
+
++++ text stdout
+8

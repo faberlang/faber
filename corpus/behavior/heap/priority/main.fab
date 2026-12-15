@@ -1,0 +1,51 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
++++ faber
+import from "norma:console"
+
+main {
+    mut heap<int> low ← heap<int> {}
+    mut heap<int, size 3, via desc> high ← empty
+    console.out ⇇ "§\n"(low.isempty())
+    console.out ⇇ "§\n"(low.pop() coalesce 0)
+    console.out ⇇ "§\n"(high.peek() coalesce 0)
+    low.push(4)
+    low ⇇ 2
+    low.push(3)
+    high.push(4)
+    high ⇇ 2
+    high.push(3)
+    console.out ⇇ "§\n"(low.peek() coalesce 0)
+    console.out ⇇ "§\n"(low.peek() coalesce 0)
+    console.out ⇇ "§\n"(low.length())
+    console.out ⇇ "§\n"(low.pop() coalesce 0)
+    low ⇇ 1
+    console.out ⇇ "§\n"(low.pop() coalesce 0)
+    console.out ⇇ "§\n"(high.pop() coalesce 0)
+    high ⇇ 5
+    console.out ⇇ "§\n"(high.pop() coalesce 0)
+    console.out ⇇ "§\n"(high.pop() coalesce 0)
+    console.out ⇇ "§\n"(high.pop() coalesce 0)
+    console.out ⇇ "§\n"(high.isempty())
+    console.out ⇇ "§\n"(high.length())
+}
+
++++ text stdout
+true
+0
+0
+2
+2
+3
+2
+1
+4
+5
+3
+2
+true
+0

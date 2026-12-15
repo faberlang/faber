@@ -1,0 +1,34 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range", "range_expr"]
+canonical = false
+summary = "A text-converted first predicate selects the original integer item."
+syntax = "reduce via first from <start> … <end> let <binder> ↦ string { return <predicate> }"
+related = ["reduce", "first"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+# Rust emitter limitation: faber-emit-rust lacks reduction binder conversion lowering.
+[case.targets.rust]
+diagnostics = ["E0025"]
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"( reduce via first reverse -3 … 3 let item ↦ string { return item ≡ "-2" })
+    console.out ⇇ "§\n"( reduce via first from 0 … 2 let item ↦ string if item ≢ "0" { return item ≡ "1" })
+    console.out ⇇ "§\n"( reduce via first exclusive -1 let item ↦ string { return item ≡ "0" })
+    console.out ⇇ "§\n"( reduce via first inclusive 0 let item ↦ string { return item ≡ "0" })
+}
+
++++ text stdout
+-2
+1
+none
+0

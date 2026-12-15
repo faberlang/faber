@@ -1,0 +1,24 @@
++++ toml
+embed = true
+locale = "la"
+term = "itera-filum-return-thread-lowering-pending"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "apud_clause", "filum_clause", "redde_stmt"]
+canonical = false
+summary = "Even a lane-local return is refused until lane-return lowering is implemented."
+no_expected = "rejects"
+diagnostics = ["E1037"]
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum
+functio kernel(de tensor<numerus, [4]> src) → vacuum {
+    itera ex src apud [i] filum lane sit value {
+        redde filum
+    }
+}
+
+incipit {}

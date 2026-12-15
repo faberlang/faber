@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_arithmetic_expanded_operands_preserve_result_shape"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tf32[2] a ← vacua
+    sit tf32[2, 1] b ← vacua
+    sit tf32[2, 2] c ← a.expande([2, 2]) + b.expande([2, 2])
+    console.out ⇇ "§\n"(c.longitudo())
+}

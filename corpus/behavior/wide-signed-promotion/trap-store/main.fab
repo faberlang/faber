@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer overflow"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn store(i64 x) {
+    let u128 value ← x
+    console.out ⇇ "§\n"(value)
+}
+
+main {
+    store(-1)
+}

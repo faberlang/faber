@@ -1,0 +1,63 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Pin the streamed file digest and the structured missing-file fault on both
+# the interpreter runner and the generated Rust runtime. The streamed digest
+# crosses the file leaf, so it lives in norma:fs; the in-memory digests of
+# norma:crypto stay leaf-free.
+
+import from "norma:fs" let fs
+import from "norma:process" let process
+import from "norma:fault" let fault
+
+fn digest_file(string path) → string ⇥ fault.IoFault {
+    return fs.digest_file(path)
+}
+
+main {
+    let string temp ← fs.temp_dir()
+    let string run ← fs.join([temp, "fs-digest-file-§"(process.pid())])
+    fs.create_dir(run)
+
+    let string file ← fs.join([run, "known.txt"])
+    fs.write_file(file, "streaming digest\n")
+
+    do {
+        let string digest ← digest_file(file)
+        assert digest ≡ "9fc6b00b90d7ebcd30655ee58aecdce9b989811ac70f783af8abd9f983989478"
+        console.out ⇇ "§\n"( "sha256=§"(digest))
+    }
+    catch err {
+        assert false panic "fs-digest-file: hashing a readable file failed: §"(err)
+    }
+
+    let string missing ← fs.join([run, "missing.txt"])
+
+    do {
+        let string digest ← digest_file(missing)
+        assert false panic "fs-digest-file: hashing a missing file succeeded: §"(digest)
+    }
+    catch err {
+        match err {
+            case NotFound let path {
+                assert path ≡ missing
+                console.out ⇇ "§\n"( "missing kind=NotFound path=missing.txt")
+            }
+            default {
+                assert false panic "fs-digest-file: missing-path fault was not NotFound: §"(err)
+            }
+        }
+    }
+
+    fs.remove_tree(run)
+}
+
++++ text stdout
+sha256=9fc6b00b90d7ebcd30655ee58aecdce9b989811ac70f783af8abd9f983989478
+missing kind=NotFound path=missing.txt

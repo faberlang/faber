@@ -1,0 +1,8 @@
+[package]
+name = "imported-english-reduction-domain-reader-ar"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "."
+entry = "main.fab"

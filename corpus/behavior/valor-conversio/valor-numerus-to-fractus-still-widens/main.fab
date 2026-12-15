@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::valor_numerus_to_fractus_still_widens"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit valor wide ← 7
+    sit fractus recovered ← wide ↦ fractus
+    console.out ⇇ "§\n"(recovered)
+}
+
++++ text stdout
+7.0

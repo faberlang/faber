@@ -1,0 +1,769 @@
+#!/usr/bin/env python3
+"""run-faber-idiom-review: T1+ PR auditor for added/modified `.fab` files.
+
+Evaluates ONLY added/modified (`+`) `.fab` lines against the shared `faber` skill references
+`skills/faber/references/idioms.md` (which owns the canonical review pass),
+`skills/faber/references/patterns.md` and `skills/faber/references/performance.md`
+(embedded directly in the prompt).
+Skips immediately (exit 0) when a PR adds or modifies no non-exempt `.fab` files.
+Mechanically drops any finding targeting unchanged code outside the diff, carries forward prior
+review rounds with a Round-2+ ratchet so blockers are never drip-fed across rounds, and honors
+linked T0 Judge verdicts.
+"""
+import fnmatch
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+PR = os.environ["PR"]
+REPO = os.environ["REPO"]
+RUN_URL = os.environ.get("RUN_URL", "")
+REVIEW_TOOLS = Path(os.environ.get("REVIEW_TOOLS", ".github/review"))
+RUNNER_TEMP = Path(os.environ.get("RUNNER_TEMP", "/tmp"))
+INLINE_DIFF_CAP = 50000
+INCR_DIFF_CAP = 20000
+SCRUB_ENV_KEYS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_READ_TOKEN", "GH_FALLBACK_TOKEN", "APP_TOKEN", "DISPATCH_TOKEN")
+TRUSTED_ASSOC = {"OWNER", "MEMBER", "COLLABORATOR"}
+TRUSTED_BOTS = {"github-actions[bot]", "faber-agents[bot]", "faber-romanus-agents[bot]", "shipyard-agents[bot]"}
+DIFF_COMMON = ("-c", "core.quotepath=false", "diff", "-M", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/")
+
+
+class ReviewHistoryUnavailable(RuntimeError):
+    """A review-history or judge-verdict read failed; never treat it as an empty history."""
+
+
+def run(cmd, check=True):
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if check and r.returncode != 0:
+        raise RuntimeError(f"{' '.join(cmd[:4])}: {(r.stderr or r.stdout).strip()[:300]}")
+    return r.stdout
+
+
+EXEMPT_PREFIXES = ()
+EXEMPT_SEGMENTS = frozenset({
+    "errors", "error", "invalid", "refusal", "refusals",
+    "diagnostic", "diagnostics", "negative", "reject", "unsupported",
+})
+
+
+def parse_ciignore(text, section):
+    if not text:
+        return []
+    cur = "all"
+    pats = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = re.match(r"^\[([a-zA-Z0-9._-]+)\]$", line)
+        if m:
+            cur = m.group(1).lower()
+            continue
+        if cur in ("all", section.lower()):
+            pats.append(line.lstrip("./"))
+    return pats
+
+
+def _glob_to_regex(pat):
+    i, n, out = 0, len(pat), ["^"]
+    while i < n:
+        c = pat[i]
+        if c == "*":
+            if i + 1 < n and pat[i + 1] == "*":
+                if i + 2 < n and pat[i + 2] == "/":
+                    out.append("(?:.*/)?")
+                    i += 3
+                else:
+                    out.append(".*")
+                    i += 2
+            else:
+                out.append("[^/]*")
+                i += 1
+        elif c == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(c))
+            i += 1
+    out.append("$")
+    return re.compile("".join(out))
+
+
+def matches_ciignore(path, patterns):
+    norm = path.lstrip("./")
+    for pat in patterns:
+        if pat.endswith("/"):
+            if norm.startswith(pat) or f"/{pat}" in f"/{norm}":
+                return True
+        elif _glob_to_regex(pat).match(norm):
+            return True
+        elif "/" not in pat and fnmatch.fnmatch(norm.rsplit("/", 1)[-1], pat):
+            return True
+    return False
+
+
+def load_ciignore_patterns(section="faber-idiom"):
+    r = subprocess.run(["git", "show", "origin/main:.ciignore"], capture_output=True, text=True)
+    return parse_ciignore(r.stdout, section) if r.returncode == 0 else []
+
+
+def is_exempt_fab(path, ciignore_pats):
+    if matches_ciignore(path, ciignore_pats):
+        return True
+    if any(path.startswith(pfx) for pfx in EXEMPT_PREFIXES):
+        return True
+    parts = path.lower().split("/")
+    if any(seg in EXEMPT_SEGMENTS for seg in parts[:-1]):
+        return True
+    name = parts[-1]
+    if any(name.endswith(sfx) for sfx in ("-hand.fab", "-lane.fab", "_hand.fab", "_lane.fab")):
+        return True
+    return False
+
+
+def is_synthetic_merge():
+    audit_ref = os.environ.get("AUDIT_REF", "")
+    if audit_ref:
+        return audit_ref.endswith("/merge")
+    return subprocess.run(["git", "rev-parse", "-q", "--verify", "HEAD^2"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def ensure_merge_base():
+    if not is_synthetic_merge():
+        return False
+    if subprocess.run(["git", "rev-parse", "-q", "--verify", "HEAD^1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+        head = run(["git", "rev-parse", "HEAD"]).strip()
+        run(["git", "fetch", "-q", "--depth", "2", "origin", head], check=True)
+        run(["git", "rev-parse", "-q", "--verify", "HEAD^1"], check=True)
+    run(["git", "rev-parse", "-q", "--verify", "HEAD^2"], check=True)
+    if subprocess.run(["git", "merge-base", "HEAD^1", "HEAD^2"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+        git_dir = run(["git", "rev-parse", "--git-dir"]).strip()
+        if Path(git_dir, "shallow").exists():
+            run(["git", "fetch", "-q", "--unshallow", "origin"], check=True)
+        run(["git", "merge-base", "HEAD^1", "HEAD^2"], check=True)
+    return True
+
+
+def map_pr_paths_to_merged_head(paths):
+    """Map PR-side paths (from HEAD^1...HEAD^2) to their locations in the merged tree HEAD
+    when main renamed a file that the PR modified."""
+    out = run(["git", "diff", "--find-renames", "--name-status", "-z", "HEAD^2", "HEAD"], check=True)
+    tokens = out.split("\0")
+    renames = {}
+    i = 0
+    while i < len(tokens) and tokens[i]:
+        status = tokens[i]
+        i += 1
+        if status.startswith(("R", "C")) and i + 1 < len(tokens):
+            old_p, new_p = tokens[i], tokens[i + 1]
+            renames[old_p] = new_p
+            i += 2
+        elif i < len(tokens):
+            i += 1
+    mapped = []
+    for p in paths:
+        target = renames.get(p, p)
+        if target.endswith(".fab") and Path(target).is_file() and target not in mapped:
+            mapped.append(target)
+    return mapped
+
+
+def changed_fab_files():
+    has_merge = ensure_merge_base()
+    if has_merge:
+        out = run(["git", "diff", "--name-only", "-z", "--diff-filter=AMR", "HEAD^1...HEAD^2", "--", "*.fab"], check=True)
+        raw_fab = [p for p in out.split("\0") if p.endswith(".fab")]
+        all_fab = map_pr_paths_to_merged_head(raw_fab)
+        diff_range = ["HEAD^1", "HEAD"]
+    else:
+        base_ref = os.environ.get("BASE_REF") or "origin/main"
+        if subprocess.run(["git", "merge-base", base_ref, "HEAD"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+            git_dir = run(["git", "rev-parse", "--git-dir"]).strip()
+            if Path(git_dir, "shallow").exists():
+                run(["git", "fetch", "-q", "--unshallow", "origin"], check=True)
+            run(["git", "merge-base", base_ref, "HEAD"], check=True)
+        out = run(["git", "diff", "--name-only", "-z", "--diff-filter=AMR", f"{base_ref}...HEAD", "--", "*.fab"], check=True)
+        all_fab = [p for p in out.split("\0") if p.endswith(".fab") and Path(p).is_file()]
+        diff_range = [f"{base_ref}...HEAD"]
+    ciignore_pats = load_ciignore_patterns("faber-idiom")
+    kept = [p for p in all_fab if not is_exempt_fab(p, ciignore_pats)]
+    skipped = len(all_fab) - len(kept)
+    if skipped:
+        print(f"faber-idiom-review: skipped {skipped} exempt .fab file(s) via .ciignore / fixture rules")
+    return kept, diff_range
+
+
+def collect_rename_sources(diff_range, kept_files, scope_spec):
+    """Return old paths for renamed files in kept_files so git diff -M preserves rename pairing."""
+    out = run(["git", *DIFF_COMMON, "--name-status", "-z", "--diff-filter=R", *diff_range, "--", scope_spec], check=False)
+    tokens = out.split("\0")
+    kept_set = {p.lstrip("./") for p in kept_files}
+    sources = []
+    i = 0
+    while i < len(tokens) and tokens[i]:
+        status = tokens[i]
+        i += 1
+        if status.startswith("R") and i + 1 < len(tokens):
+            old_p, new_p = tokens[i].lstrip("./"), tokens[i + 1].lstrip("./")
+            if new_p in kept_set and old_p not in sources:
+                sources.append(old_p)
+            i += 2
+        elif i < len(tokens):
+            i += 1
+    return sources
+
+
+def parse_changed_lines(zero_ctx_diff):
+    """Parse `git -c core.quotepath=false diff -M --unified=0 --no-ext-diff --src-prefix=a/ --dst-prefix=b/`
+    into {path: set(added_or_modified_lines)}. Tracks header vs hunk state so added lines starting with
+    `++ ` (rendered as `+++ `, e.g. Faber `+++ text stdout` section markers) never corrupt state."""
+    changed = {}
+    cur = None
+    in_header = False
+    for line in (zero_ctx_diff or "").splitlines():
+        if line.startswith("diff --git "):
+            cur = None
+            in_header = True
+        elif in_header and line.startswith("+++ "):
+            target = line[4:].strip()
+            if target == "/dev/null":
+                cur = None
+            elif target.startswith("b/"):
+                cur = target[2:].lstrip("./")
+                changed.setdefault(cur, set())
+            else:
+                cur = target.lstrip("./")
+                changed.setdefault(cur, set())
+        elif line.startswith("@@ "):
+            in_header = False
+            if cur is not None:
+                m = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
+                if m:
+                    start = int(m.group(1))
+                    count = int(m.group(2)) if m.group(2) is not None else 1
+                    if count > 0:
+                        changed[cur].update(range(start, start + count))
+    return {p: ls for p, ls in changed.items() if ls}
+
+
+def filter_findings_to_diff(findings, changed_lines):
+    """Mechanically drop any finding that targets unchanged code outside the PR diff.
+    Every blocking finding MUST cite an exact added/modified (`+`) line number in the diff."""
+    kept = []
+    dropped = []
+    for f in findings:
+        norm = (f.get("path") or "").lstrip("./")
+        line = f.get("line")
+        lines_for_file = changed_lines.get(norm)
+        if not lines_for_file:
+            dropped.append((f, "file not in diff"))
+            continue
+        if isinstance(line, int) and not isinstance(line, bool) and line > 0:
+            if line in lines_for_file:
+                kept.append(f)
+            else:
+                dropped.append((f, f"line {line} not in diff"))
+        elif f.get("severity") == "blocking":
+            dropped.append((f, "blocking finding missing diff line number"))
+        else:
+            kept.append(f)
+    return kept, dropped
+
+
+def _gh_json_list(path):
+    """Return the pages of a GitHub list endpoint, raising `ReviewHistoryUnavailable` when the
+    request or its response cannot be trusted. A genuinely empty result is `[]`, not an error."""
+    r = subprocess.run(
+        ["gh", "api", "--paginate", "--slurp", f"repos/{REPO}/{path}"],
+        capture_output=True, text=True,
+    )
+    if r.returncode != 0:
+        detail = (r.stderr or r.stdout).strip()[:300]
+        raise ReviewHistoryUnavailable(f"gh api repos/{REPO}/{path} failed (exit {r.returncode}): {detail}")
+    if not r.stdout.strip():
+        raise ReviewHistoryUnavailable(f"gh api repos/{REPO}/{path} returned no output")
+    try:
+        parsed = json.loads(r.stdout)
+    except ValueError as e:
+        raise ReviewHistoryUnavailable(f"gh api repos/{REPO}/{path} returned invalid JSON: {e}")
+    if not isinstance(parsed, list):
+        raise ReviewHistoryUnavailable(
+            f"gh api repos/{REPO}/{path} returned {type(parsed).__name__}, expected a list of pages"
+        )
+    out = []
+    for pg in parsed:
+        if not isinstance(pg, list):
+            raise ReviewHistoryUnavailable(f"gh api repos/{REPO}/{path} returned a malformed page")
+        for record in pg:
+            if not isinstance(record, dict):
+                raise ReviewHistoryUnavailable(f"gh api repos/{REPO}/{path} returned a malformed record")
+            user = record.get("user")
+            valid_user = user is None or (isinstance(user, dict) and isinstance(user.get("login"), str))
+            extra = "commit_id" if path.endswith("/reviews") else "created_at"
+            if ("user" not in record or not valid_user
+                    or not isinstance(record.get("author_association"), str)
+                    or "body" not in record or not isinstance(record["body"], (str, type(None)))
+                    or extra not in record or not isinstance(record[extra], (str, type(None)))
+                    or (extra == "created_at" and not isinstance(record[extra], str))):
+                raise ReviewHistoryUnavailable(f"gh api repos/{REPO}/{path} returned a malformed record")
+            out.append(record)
+    return out
+
+
+def _is_trusted_comment(c):
+    if c.get("author_association") in TRUSTED_ASSOC:
+        return True
+    login = (c.get("user") or {}).get("login") or ""
+    return login in TRUSTED_BOTS
+
+
+def _is_own_review(rev):
+    if not _is_trusted_comment(rev):
+        return False
+    body = (rev.get("body") or "").lstrip()
+    blines = body.splitlines()
+    if not blines:
+        return False
+    if blines[0].startswith("_Faber Idiom Reviewer:"):
+        return True
+    return any(ln.startswith("**Faber idiom review") for ln in blines[:3])
+
+
+def fetch_prior_idiom_reviews():
+    """Return (rendered_history_md, round_num, last_commit_sha) for trusted prior Faber idiom reviews."""
+    reviews = _gh_json_list(f"pulls/{PR}/reviews")
+    mine = [r for r in reviews if _is_own_review(r)]
+    if not mine:
+        return "", 1, ""
+    blocks = []
+    for idx, rev in enumerate(mine, 1):
+        body = (rev.get("body") or "").strip()
+        sha = (rev.get("commit_id") or "")[:10]
+        blines = body.splitlines()
+        headline = next((ln for ln in blines if ln.startswith("**Faber idiom review")), blines[0] if blines else "")
+        bullets = [ln[:900] for ln in blines if ln.startswith(("- **Blocking**", "- Follow-up:", "- Non-blocking:"))]
+        blocks.append(f"## Round {idx} (commit `{sha or '?'}`): {headline}\n" + ("\n".join(bullets) or "(clean)"))
+    last_sha = (mine[-1].get("commit_id") or "").strip()
+    return "\n\n".join(blocks)[:16000], len(mine) + 1, last_sha
+
+
+def fetch_judge_verdict(pr_body, head_ref):
+    """Return latest trusted <!-- judge-verdict --> comment from the PR or linked issue(s), if any."""
+    pr_verdicts = []
+    for c in _gh_json_list(f"issues/{PR}/comments"):
+        b = (c.get("body") or "").strip()
+        if b.startswith("<!-- judge-verdict") and _is_trusted_comment(c):
+            pr_verdicts.append((c.get("created_at") or "", b))
+    if pr_verdicts:
+        pr_verdicts.sort(key=lambda x: x[0])
+        return pr_verdicts[-1][1][:6000]
+
+    issue_verdicts = []
+    nums = []
+    for m in re.finditer(r"(?i)\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?|refs?)\s*:?\s*(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#(\d+)\b", pr_body or ""):
+        n = int(m.group(1))
+        if n not in nums:
+            nums.append(n)
+    m_br = re.search(r"(?:^|/)issue-(\d+)(?:$|[^0-9])", head_ref or "")
+    if m_br:
+        n = int(m_br.group(1))
+        if n not in nums:
+            nums.insert(0, n)
+    for iss_n in nums[:3]:
+        for c in _gh_json_list(f"issues/{iss_n}/comments"):
+            b = (c.get("body") or "").strip()
+            if b.startswith("<!-- judge-verdict") and _is_trusted_comment(c):
+                issue_verdicts.append((c.get("created_at") or "", b))
+    if not issue_verdicts:
+        return ""
+    issue_verdicts.sort(key=lambda x: x[0])
+    return issue_verdicts[-1][1][:6000]
+
+
+class IncrementalDiffError(RuntimeError):
+    pass
+
+
+def incremental_fix_diff(prev_sha, pathspec):
+    """Diff prev_sha against the PR head (HEAD^2 on synthetic merge commits, else HEAD) so unrelated
+    commits merged to main never leak into the incremental fix diff."""
+    if not prev_sha or not re.fullmatch(r"[0-9a-f]{7,40}", prev_sha):
+        raise IncrementalDiffError("incremental review diff: missing or invalid prior commit SHA")
+    target = "HEAD^2" if is_synthetic_merge() else "HEAD"
+    chk = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", prev_sha, target],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    if chk.returncode != 0:
+        raise IncrementalDiffError(f"incremental review diff: prior commit {prev_sha} is unavailable or not an ancestor of {target}")
+    try:
+        return run(["git", *DIFF_COMMON, prev_sha, target, "--", *pathspec])
+    except (OSError, RuntimeError) as e:
+        raise IncrementalDiffError(f"incremental review diff: git diff failed: {e}") from e
+
+
+def read_doc(relpath):
+    # Always read reference docs from trusted origin/main (or bundled faber-skills in ORG_TOOLS).
+    r = subprocess.run(["git", "show", f"origin/main:{relpath}"], capture_output=True, text=True)
+    if r.returncode == 0:
+        return r.stdout
+    bundled = REVIEW_TOOLS / "faber-skills" / relpath
+    if bundled.is_file():
+        return bundled.read_text(encoding="utf-8", errors="replace")
+    return f"(missing on origin/main and {bundled}: {relpath})"
+
+
+def format_loc(fpath, line):
+    if isinstance(line, int) and not isinstance(line, bool) and line > 0:
+        return f"`{fpath}:{line}`"
+    return f"`{fpath}`"
+
+
+def _fetch_issue_json(repo, num):
+    r = subprocess.run(
+        ["gh", "api", f"repos/{repo}/issues/{num}"],
+        capture_output=True, text=True,
+    )
+    if r.returncode != 0:
+        err = (r.stderr or r.stdout).strip()
+        raise RuntimeError(f"gh api repos/{repo}/issues/{num} failed: {err[:300]}")
+    try:
+        return json.loads(r.stdout)
+    except ValueError as exc:
+        raise RuntimeError(f"invalid JSON from repos/{repo}/issues/{num}: {exc}") from None
+
+
+def run_explain_only_guard(pr_meta):
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import explain_guard
+
+    try:
+        is_explain = explain_guard.is_explain_only_pr(pr_meta, REPO, _fetch_issue_json)
+    except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        print(f"::error::faber-explain-guard issue lookup failed (infrastructure, not a finding): {exc}")
+        return 2
+    if not is_explain:
+        return None
+
+    has_merge = ensure_merge_base()
+    if has_merge:
+        base_ref = "HEAD^1"
+        out = run(["git", "diff", "--no-renames", "--name-only", "-z", "HEAD^1...HEAD^2"], check=True)
+        changed = [p for p in out.split("\0") if p]
+    else:
+        base_ref = os.environ.get("BASE_REF") or "origin/main"
+        if subprocess.run(["git", "merge-base", base_ref, "HEAD"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+            git_dir = run(["git", "rev-parse", "--git-dir"]).strip()
+            if Path(git_dir, "shallow").exists():
+                run(["git", "fetch", "-q", "--unshallow", "origin"], check=True)
+            run(["git", "merge-base", base_ref, "HEAD"], check=True)
+        merge_base = run(["git", "merge-base", base_ref, "HEAD"], check=True).strip()
+        base_ref = merge_base
+        out = run(["git", "diff", "--no-renames", "--name-only", "-z", f"{merge_base}..HEAD"], check=True)
+        changed = [p for p in out.split("\0") if p]
+
+    faber_bin = explain_guard.find_faber_bin()
+    if not faber_bin:
+        print("::error::faber-explain-guard: `faber` binary not found on runner (infrastructure, not a finding)")
+        return 2
+
+    try:
+        findings, fab_files = explain_guard.verify_explain_pr(faber_bin, base_ref, changed, Path.cwd())
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+        print(f"::error::faber-explain-guard error (infrastructure, not a finding): {exc}")
+        return 2
+
+    if findings:
+        body_lines = [
+            f"**Faber explain guard: {len(findings)} blocking** — `faber:explain-only` PRs must only change `#` comments in existing `.fab` files with zero executable-token changes.",
+            "",
+        ]
+        for f in findings:
+            loc = format_loc(f.get("path") or "?", f.get("line"))
+            body_lines.append(f"- **Blocking**: **{f['title']}** — {f['detail']} ({loc})")
+            print(f"FAIL: {f.get('path')}:{f.get('line') or ''} {f['title']} — {f['detail']}")
+        body_lines.append(f"\n<sub>Faber explain guard (mechanical `faber debug lex` + `faber check`) · [run]({RUN_URL})</sub>")
+        post = subprocess.run(
+            ["gh", "api", f"repos/{REPO}/pulls/{PR}/reviews",
+             "-f", "event=COMMENT", "-f", f"body={chr(10).join(body_lines)}"],
+            capture_output=True, text=True,
+        )
+        if post.returncode != 0:
+            print(f"::warning::could not post PR review comment: {(post.stderr or post.stdout).strip()[:300]}")
+        return 1
+
+    print(f"faber-explain-guard: clean ({len(fab_files)} .fab file(s), 0 non-comment token changes, faber check passed)")
+    body = (
+        f"**Faber explain guard: clean** — verified {len(fab_files)} `.fab` file(s) via "
+        f"`faber debug lex` (0 non-comment token changes, 0 inline `#` comments) and `faber check`.\n\n"
+        f"<sub>Faber explain guard (mechanical · LLM idiom audit skipped for `faber:explain-only`) · [run]({RUN_URL})</sub>"
+    )
+    post = subprocess.run(
+        ["gh", "api", f"repos/{REPO}/pulls/{PR}/reviews",
+         "-f", "event=COMMENT", "-f", f"body={body}"],
+        capture_output=True, text=True,
+    )
+    if post.returncode != 0:
+        print(f"::warning::could not post clean PR review record: {(post.stderr or post.stdout).strip()[:300]}")
+    return 0
+
+
+def main():
+    pr_meta = json.loads(run(["gh", "pr", "view", PR, "-R", REPO, "--json", "title,body,headRefOid,headRefName,labels"]))
+    explain_rc = run_explain_only_guard(pr_meta)
+    if explain_rc is not None:
+        return explain_rc
+
+    fab_files, diff_range = changed_fab_files()
+    if not fab_files:
+        print("faber-idiom-review: no added/modified non-exempt .fab files — skipping cleanly.")
+        return 0
+
+    # Run zero-context diff across `*.fab` with `-M` so renames are paired properly instead of
+    # being diffed against /dev/null; then filter to the non-exempt `fab_files`.
+    zero_diff = run(["git", *DIFF_COMMON, "--unified=0", "--diff-filter=AMR", *diff_range, "--", "*.fab"])
+    kept_set = {f.lstrip("./") for f in fab_files}
+    changed_lines = {p: ls for p, ls in parse_changed_lines(zero_diff).items() if p in kept_set}
+    fab_files = [f for f in fab_files if f.lstrip("./") in changed_lines]
+    if not fab_files:
+        print("faber-idiom-review: no added/modified .fab lines in diff (pure renames/deletions only) — skipping cleanly.")
+        return 0
+
+    rename_sources = collect_rename_sources(diff_range, fab_files, "*.fab")
+    diff_pathspec = sorted(set(fab_files) | set(rename_sources))
+
+    print(f"faber-idiom-review: auditing {len(fab_files)} added/modified .fab file(s): {', '.join(fab_files[:10])}")
+    out_dir = RUNNER_TEMP / f"faber-idiom-{PR}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    diff_path = out_dir / "faber.diff"
+
+    try:
+        fab_diff = run(["git", *DIFF_COMMON, "--diff-filter=AMR", *diff_range, "--", *diff_pathspec])
+        diff_path.write_text(fab_diff)
+        diff_inline = fab_diff[:INLINE_DIFF_CAP]
+        trunc = f"\n[TRUNCATED at 50 KB of {len(fab_diff)} bytes — read the rest in {diff_path}]" if len(fab_diff) > INLINE_DIFF_CAP else ""
+
+        title = pr_meta.get("title") or ""
+        body = (pr_meta.get("body") or "")[:3000]
+        head_ref = pr_meta.get("headRefName") or ""
+
+        prior_history, round_num, prev_sha = fetch_prior_idiom_reviews()
+        judge_verdict = fetch_judge_verdict(body, head_ref)
+        incr_diff = incremental_fix_diff(prev_sha, diff_pathspec) if prior_history else ""
+        incr_path = out_dir / "incremental.diff"
+        if prior_history:
+            try:
+                incr_path.write_text(incr_diff)
+            except OSError as e:
+                raise IncrementalDiffError(f"incremental review diff: cannot save {incr_path}: {e}") from e
+
+        idioms_ref = read_doc("skills/faber/references/idioms.md")
+        patterns_ref = read_doc("skills/faber/references/patterns.md")
+        perf_ref = read_doc("skills/faber/references/performance.md")
+
+        if prior_history:
+            round_policy = f"""# Follow-Up Review Ratchet (Round {round_num} — CRITICAL)
+Earlier Faber idiom review rounds already ran on this PR (shown below).
+- Your **ONLY** job on Round {round_num} is to:
+  1. Check whether the **previously listed `blocking` findings** have been resolved.
+  2. Check whether the **new PR commits since `{prev_sha[:10]}`** introduced a brand-new severe violation.
+- **FORBIDDEN:** Do NOT promote earlier `follow-up` items to `blocking`, and do NOT invent new `blocking` findings on code that already existed in an earlier round. If all prior `blocking` findings are resolved and the new fix is clean, return `findings: []`."""
+        else:
+            round_policy = """# Round 1 Comprehensive Pass (CRITICAL)
+This is **Round 1**. Audit ALL added/modified (`+`) `.fab` lines in ONE complete pass so the author sees every finding upfront and is never drip-fed new blockers on later rounds. Strictly separate `blocking` (high-impact violations only) from `follow-up` (residual/minor polish)."""
+
+        history_section = ""
+        if prior_history:
+            history_section += f"\n\n# Prior Faber Idiom Review Rounds\n{prior_history}"
+        if prior_history:
+            incr_trunc = (f"\n[TRUNCATED at {INCR_DIFF_CAP} characters of {len(incr_diff)} — read the complete incremental diff in {incr_path}]"
+                          if len(incr_diff) > INCR_DIFF_CAP else "")
+            history_section += (f"\n\n# Incremental PR Diff Since Last Review (`{prev_sha[:10]}..pr_head`)"
+                                f"\nComplete incremental diff: {incr_path}\n```diff\n{incr_diff[:INCR_DIFF_CAP]}\n```{incr_trunc}")
+        if judge_verdict:
+            history_section += (
+                "\n\n# Binding T0 Judge Verdict (Honor All Settled/Overruled Points)\n"
+                "Do NOT re-block on any finding the Judge overruled or declared settled.\n\n"
+                f"{judge_verdict}"
+            )
+
+        prompt = f"""You are the **Faber Idiom & Performance PR Auditor** for `{REPO}`.
+You have read-only tools (`read`, `grep`, `find`, `ls`) at the PR's merged state; you cannot run commands or edit files.
+
+# Strict Diff-Only Scope (NON-NEGOTIABLE)
+ONLY audit lines actually **added or modified (`+` lines)** in the PR diff below. Unchanged pre-existing code outside the diff **does not exist** as far as you are concerned — NEVER criticize or block on unchanged lines. Every `blocking` finding MUST cite an exact `+` line number from the diff (findings pointing to unchanged lines or missing a line number are mechanically discarded).
+
+{round_policy}
+
+# Blocking vs Follow-up Rubric
+Use **`severity: "blocking"` ONLY** for clear, high-impact violations in newly added/modified `+` lines:
+1. **Hand-rolled tensor/math loops in production, inference, or training hot paths** where a tuned built-in glyph or method exists (`⋅`, `⇇`, `⊙`, `.softmax()`, `reduce`, Norma intrinsics) AND is supported on the target without a known compiler refusal.
+2. **Broken locale mixing or invalid/deprecated syntax** (e.g., mixing `en`/`la` surfaces in one file or using retired syntax).
+3. **Severe algorithmic or allocation cliffs** on hot paths (e.g., O(N²) per-character string list/join allocation where a single built-in replace works).
+
+Use **`severity: "follow-up"`** (non-blocking) for everything residual: minor loop-style cleanups, small cold-path helpers, optional readability polish, or micro-optimizations. Do NOT escalate residual polish to `blocking`.
+
+**Do NOT block on (exemptions — critical):**
+- **Unchanged code outside the PR diff** (never block on context lines or untouched functions).
+- **Independent reference oracles (`*oracle*`, `*ref*`, `*_ref`, naive scalar f64 verification/reference functions in `corpus/` or `faberlang/proof`):** an independent naive scalar f64 reference oracle exists specifically to cross-check the compiler's tensor/AD/device ops — NEVER demand rewriting a reference oracle into tensor `⋅`, `.softmax()`, or device reductions.
+- **Pre-existing code during mechanical / glyph / syntax / rename migrations:** When a diff hunk only renames a glyph, operator, keyword, identifier, or import/path on an existing line, do NOT block on pre-existing loop/math structure.
+- Pure formatting, whitespace, or cosmetic naming preferences (`fmt` handles formatting).
+- **Negative / diagnostic test fixtures** (`.fab` files with `diagnostics` / error expectations intentionally testing parser, semantic, or refusal diagnostics).
+- **Intentional comparison baselines:** explicit `-hand` or `-lane` twin files in `corpus/inference/` or `corpus/training/`.
+- Minimal compiler unit/behavior test fixtures (`corpus/behavior/`, `corpus/reference/`) isolating a single low-level construct.
+- Anything outside `.fab` files (do NOT review Rust/Python/YAML code).
+
+For every finding, cite the exact file, exact `+` line number in the diff, why it matters, and the exact idiomatic Faber replacement.
+
+---
+
+# Core Reference 1: `skills/faber/references/idioms.md` (canonical review pass)
+{idioms_ref}
+
+---
+
+# Core Reference 2: `skills/faber/references/patterns.md` (pattern library)
+{patterns_ref}
+
+---
+
+# Core Reference 3: `skills/faber/references/performance.md`
+{perf_ref}
+
+---
+
+# PR #{PR}: {title}
+{body}{history_section}
+
+# Added/Modified `.fab` Files ({len(fab_files)})
+{chr(10).join('- ' + f for f in fab_files)}
+
+# `.fab` Diff
+```diff
+{diff_inline}
+```{trunc}
+"""
+        prompt_path = out_dir / "prompt.md"
+        prompt_path.write_text(prompt)
+        out_json = out_dir / "result.json"
+
+        pi_json = Path(os.environ["ORG_TOOLS"]) / "agent/pi-json" if os.environ.get("ORG_TOOLS") else (REVIEW_TOOLS / "pi-json")
+        llm_env = {k: v for k, v in os.environ.items() if k not in SCRUB_ENV_KEYS}
+        cmd = [
+            "python3", str(pi_json),
+            "--role", "faber-idiom-review",
+            str(prompt_path),
+            str(REVIEW_TOOLS / "schema.json"),
+            str(out_json),
+        ]
+        res = subprocess.run(cmd, env=llm_env)
+        if res.returncode != 0 or not out_json.is_file():
+            print("::error::faber-idiom-review failed to produce a verdict (infrastructure, not a finding)")
+            return 2
+
+        try:
+            payload = json.loads(out_json.read_text())
+        except ValueError as e:
+            print(f"::error::faber-idiom-review returned invalid JSON: {e}")
+            return 2
+        so = payload.get("structured_output") if isinstance(payload, dict) else None
+        if not isinstance(so, dict) or not isinstance(so.get("summary"), str) or not isinstance(so.get("findings"), list):
+            print("::error::faber-idiom-review verdict malformed (expected {summary: str, findings: list})")
+            return 2
+        findings = so["findings"]
+        for idx, f in enumerate(findings):
+            if (
+                not isinstance(f, dict)
+                or f.get("severity") not in ("blocking", "follow-up")
+                or not isinstance(f.get("path"), str)
+                or not isinstance(f.get("title"), str)
+                or not isinstance(f.get("detail"), str)
+                or ("line" in f and f["line"] is not None and (isinstance(f["line"], bool) or not isinstance(f["line"], int)))
+            ):
+                print(f"::error::faber-idiom-review finding[{idx}] violates verdict schema")
+                return 2
+
+        findings, dropped = filter_findings_to_diff(findings, changed_lines)
+        if dropped:
+            print(f"faber-idiom-review: filtered {len(dropped)} out-of-diff finding(s) on unchanged code:")
+            for df, why in dropped:
+                print(f"  skipped [{df.get('severity')}] {df.get('path')}:{df.get('line', '')} ({why}): {df.get('title', '')}")
+
+        model = payload.get("model") or "unknown"
+        thinking = payload.get("thinking") or "default"
+        summary = so["summary"].strip()
+        blocking = [f for f in findings if f["severity"] == "blocking"]
+        follow_ups = [f for f in findings if f["severity"] != "blocking"]
+
+        header = f"_Faber Idiom Reviewer: `{model}` (`{thinking}`)_\n\n"
+        if blocking:
+            body_lines = [
+                f"{header}**Faber idiom review: {len(blocking)} blocking** — please rewrite the `.fab` code below using canonical/idiomatic Faber.",
+                "",
+                summary,
+                "",
+            ]
+            for f in blocking:
+                fpath = f.get("path") or "?"
+                detail = f["detail"].strip()
+                loc = format_loc(fpath, f.get("line"))
+                body_lines.append(f"- **Blocking**: **{f['title']}** — {detail} ({loc})")
+                print(f"FAIL: {fpath}:{f.get('line', '')} {f['title']} — {detail}")
+            if follow_ups:
+                body_lines.append("")
+                for f in follow_ups[:5]:
+                    fpath = f.get("path") or "?"
+                    detail = f["detail"].strip()
+                    loc = format_loc(fpath, f.get("line"))
+                    body_lines.append(f"- Follow-up: **{f['title']}** — {detail} ({loc})")
+            body_lines.append(f"\n<sub>Faber idiom review (read-only · round {round_num}) · [run]({RUN_URL})</sub>")
+            review_body = "\n".join(body_lines)
+            post = subprocess.run(
+                ["gh", "api", f"repos/{REPO}/pulls/{PR}/reviews",
+                 "-f", "event=COMMENT", "-f", f"body={review_body}"],
+                capture_output=True, text=True,
+            )
+            if post.returncode != 0:
+                print(f"::warning::could not post PR review comment (e.g. read-only fork token); blocking via FAIL output: {(post.stderr or post.stdout).strip()[:300]}")
+            return 1
+
+        headline = (
+            f"{header}**Faber idiom review: clean** ({len(follow_ups)} follow-up suggestion(s))."
+            if follow_ups
+            else f"{header}**Faber idiom review: clean** (no blocking findings)."
+        )
+        body_lines = [headline, "", summary]
+        if follow_ups:
+            body_lines.append("")
+            for f in follow_ups[:5]:
+                fpath = f.get("path") or "?"
+                detail = f["detail"].strip()
+                loc = format_loc(fpath, f.get("line"))
+                body_lines.append(f"- Follow-up: **{f['title']}** — {detail} ({loc})")
+        body_lines.append(f"\n<sub>Faber idiom review (read-only · round {round_num}) · [run]({RUN_URL})</sub>")
+        post = subprocess.run(
+            ["gh", "api", f"repos/{REPO}/pulls/{PR}/reviews",
+             "-f", "event=COMMENT", "-f", f"body={chr(10).join(body_lines)}"],
+            capture_output=True, text=True,
+        )
+        if post.returncode != 0:
+            print(f"::error::could not persist clean review record: {(post.stderr or post.stdout).strip()[:300]}")
+            return 2
+        print(f"faber-idiom-review: clean ({len(fab_files)} .fab file(s), {len(follow_ups)} follow-up) [{model} ({thinking})]")
+        return 0
+    finally:
+        try:
+            diff_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except ReviewHistoryUnavailable as e:
+        print(f"::error::faber-idiom-review: {e} — refusing to treat it as an empty history")
+        sys.exit(2)

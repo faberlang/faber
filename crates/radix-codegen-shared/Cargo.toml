@@ -1,0 +1,24 @@
+[package]
+name = "radix-codegen-shared"
+version = "0.84.0"
+edition = "2024"
+description = "Shared codegen text utilities for the Radix compiler workspace"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+handroll = { path = "../handroll" }
+radix-diagnostics = { path = "../radix-diagnostics" }
+radix-hir = { path = "../radix-hir" }
+radix-intrinsics = { path = "../radix-intrinsics" }
+radix-lexer = { path = "../radix-lexer" }
+radix-runtime-contract = { path = "../radix-runtime-contract" }
+radix-target = { path = "../radix-target" }
+radix-types = { path = "../radix-types" }
+
+[lints]
+workspace = true
+
+[features]
+default = []
+private-tests = []

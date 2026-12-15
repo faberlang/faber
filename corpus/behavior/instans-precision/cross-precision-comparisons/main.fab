@@ -1,0 +1,64 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let instant whole ← "1969-12-31T23:59:59Z" ↦ instant
+    let instant<ms> milli ← "1969-12-31T23:59:59.500Z" ↦ instant<ms>
+    let instant<us> micro ← "1969-12-31T23:59:59.500999Z" ↦ instant<us>
+    let instant<ns> nano ← "1969-12-31T23:59:59.500999999Z" ↦ instant<ns>
+    let instant<ns> later ← "1970-01-01T00:00:00.000000001Z" ↦ instant<ns>
+    console.out ⇇ "§\n"(whole ≅ milli)
+    console.out ⇇ "§\n"(whole ≅ micro)
+    console.out ⇇ "§\n"(whole ≅ nano)
+    console.out ⇇ "§\n"(whole ≼ milli)
+    console.out ⇇ "§\n"(whole ≼ micro)
+    console.out ⇇ "§\n"(whole ≽ milli)
+    console.out ⇇ "§\n"(whole ≽ micro)
+    console.out ⇇ "§\n"(whole ≽ nano)
+    console.out ⇇ "§\n"(whole ≇ milli)
+    console.out ⇇ "§\n"(whole ≇ micro)
+    console.out ⇇ "§\n"(whole ≇ nano)
+    console.out ⇇ "§\n"(micro ≅ whole)
+    console.out ⇇ "§\n"(whole ≼ nano)
+    console.out ⇇ "§\n"(nano ≽ whole)
+    console.out ⇇ "§\n"(whole ≇ later)
+    console.out ⇇ "§\n"(whole ≺ later)
+    console.out ⇇ "§\n"(later ≻ whole)
+    console.out ⇇ "§\n"(milli ≅ micro)
+    console.out ⇇ "§\n"(micro ≅ nano)
+    console.out ⇇ "§\n"(milli ≇ later)
+    console.out ⇇ "§\n"(milli ≇ micro)
+    console.out ⇇ "§\n"(milli ≺ micro)
+    console.out ⇇ "§\n"(nano ≽ later)
+}
+
++++ text stdout
+true
+true
+true
+true
+true
+true
+true
+true
+false
+false
+false
+true
+true
+true
+true
+true
+true
+true
+true
+true
+false
+false
+false

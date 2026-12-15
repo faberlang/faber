@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+diagnostics = ["E0682"]
+
+[case.expect]
+check_only = true
+
++++ faber
+kernel write_generic<unsigned U>(mut tensor<U, [4]> out, U val, u32 idx) → void {
+    out[[idx]] ← val
+}
+
+fn launch_bad(mut tensor<unsigned[6], [4]> out) → void {
+    let unsigned[6] v ← 3
+    let u32 i ← 0
+    write_generic(mut out, v, i)
+}

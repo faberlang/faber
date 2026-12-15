@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_bracket_test.rs::tensor_bracket_rejects_scalar_on_rank2"
+locale = "la"
+diagnostics = ["E1040"]
+
++++ faber
+functio bad(tf32[4, 4] grid, numerus id) → f32 {
+    redde grid[id]
+}

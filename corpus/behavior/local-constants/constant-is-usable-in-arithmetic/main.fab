@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/local_constants_test.rs::constant_is_usable_in_arithmetic"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(numerus p) → numerus {
+    fixum numerus k = 3
+    redde p * k + k
+}

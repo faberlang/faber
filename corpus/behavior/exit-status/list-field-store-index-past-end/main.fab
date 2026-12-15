@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "array index out of bounds"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Row {
+    mut int n
+}
+
+main {
+    mut list<Row> rows ← [Row { n = 1 }]
+    mut int i ← 1
+    i ← i + 5
+    rows[i].n ← 4
+    console.out ⇇ "§\n"(rows)
+}
+
++++ text stdout

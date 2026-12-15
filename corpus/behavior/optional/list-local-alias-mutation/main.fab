@@ -1,0 +1,120 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn fallback() → list<int> {
+    console.out ⇇ "§\n"(70)
+    return [7]
+}
+
+fn mark(int n) → int {
+    console.out ⇇ "§\n"(n)
+    return n
+}
+
+fn forward(list<int> ∪ none value) → list<int> ∪ none {
+    return middle(value)
+}
+
+fn middle(list<int> ∪ none value) → list<int> ∪ none {
+    return identity(value)
+}
+
+fn identity(list<int> ∪ none value) → list<int> ∪ none {
+    return value
+}
+
+fn length(list<int> ∪ none value) → int {
+    return value!length()
+}
+
+main {
+    for exclusive 2 let iteration {
+        mut list<int> values ← [1, 2]
+        mut list<int> ∪ none view ← values
+        mut list<int> ∪ none peer ← values
+        let list<int> ∪ none forwarded ← forward(peer)
+        let list<int> ∪ none independent ← copy view
+        let list<int> chosen ← copy (view coalesce fallback())
+        let list<int> chosen_literal ← copy (view coalesce ([mark(71)] ↦ list<int>))
+        values[0] ← mark(9)
+        view ← null
+        let list<int> missing ← copy (view coalesce fallback())
+        let list<int> missing_literal ← copy (view coalesce ([mark(71)] ↦ list<int>))
+        values.append(mark(3))
+        console.out ⇇ "§\n"(chosen.get(0) coalesce -1)
+        console.out ⇇ "§\n"(missing.get(0) coalesce -1)
+        console.out ⇇ "§\n"(chosen_literal.get(0) coalesce -1)
+        console.out ⇇ "§\n"(missing_literal.get(0) coalesce -1)
+        console.out ⇇ "§\n"(view ≡ null)
+        console.out ⇇ "§\n"(peer!get(0) coalesce -1)
+        console.out ⇇ "§\n"(length(peer))
+        console.out ⇇ "§\n"(length(forwarded))
+        console.out ⇇ "§\n"(length(independent))
+        mut list<int> snapshot ← copy values
+        snapshot[0] ← 77
+        snapshot.append(8)
+        console.out ⇇ "§\n"(peer!get(0) coalesce -1)
+        console.out ⇇ "§\n"(snapshot.length())
+        view ← values
+        values[0] ← 8
+        console.out ⇇ "§\n"(view!get(0) coalesce -1)
+        peer ← null
+        view ← peer
+
+        if false {
+            let list<int> ∪ none unseen ← values
+            console.out ⇇ "§\n"(unseen!length())
+        }
+
+        values.append(5)
+        console.out ⇇ "§\n"(view ≡ null)
+        console.out ⇇ "§\n"(length(forwarded))
+        console.out ⇇ "§\n"(iteration)
+    }
+}
+
++++ text stdout
+9
+70
+71
+3
+1
+7
+1
+71
+true
+9
+3
+3
+2
+9
+4
+8
+true
+4
+0
+9
+70
+71
+3
+1
+7
+1
+71
+true
+9
+3
+3
+2
+9
+4
+8
+true
+4
+1

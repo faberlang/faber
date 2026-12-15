@@ -1,0 +1,12 @@
++++ toml
+locale = "la"
+diagnostics = ["E0833"]
+
++++ faber
+functio unum() → numerus {
+    redde 1
+}
+
+functio flumen() fiunt → numerus {
+    cede exspecta unum()
+}

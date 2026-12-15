@@ -1,0 +1,107 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# C4 inferentia-decode shape: two decode layers over one hidden vector, each a
+# direct single-product GEMV followed by an elementwise pass. The layers are
+# written as separate direct GEMV kernels (`project` instantiated twice) rather
+# than one shared-input GEMV, whose several outputs run whole on the first
+# partition and would gather every slab weight.
+#
+#   faber run --device cpu corpus/device/c4-inferentia-decode
+#
+# For fake-CUDA spanning, the two weights hold 16384 + 2048 = 18432 bytes, more than one fake
+# GPU's `total_bytes` (18000; the derived per-partition budget is 16200) and under two of them.
+# The first layer's 16384 B weight is over a partition's budget and holds as an owned row slab;
+# the second weight, the vectors, and runtime overhead fit beside each slab share. The second
+# layer's weight is 8 x 64 to leave room for the fault arena beside the first slab share.
+#
+# The extents are literal (compile-time): the KIR GEMV recipe lowers literal
+# shapes only, so the spanning route reaches the split kernel. The inputs are
+# integer-valued f32 patterns, so every partial sum is an exact integer below
+# 2^24 and the results are exact in any fold order on any device.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of the command above. It is host-semantics output (what ordinary host
+# code computes), kept as data rather than a capture to regenerate. The
+# fixed per-row golden values independently check the tensor reference.
+@ public
+kernel project<size M, size K>(tensor<f32, [M, K]> w, tensor<f32, [K]> x, mut tensor<f32, [M]> y) → void {
+    y ⇇ w ⋅ x
+}
+
+@ public
+kernel relu<size N>(tensor<f32, [N]> source, mut tensor<f32, [N]> target) → void {
+    target ⇇ source.relu()
+}
+
+main {
+    mut tensor<f32, [64, 64]> wq ← tf32[64, 64] {}
+    mut tensor<f32, [8, 64]> wo ← tf32[8, 64] {}
+    mut tensor<f32, [64]> x ← tf32[64] {}
+
+    for exclusive 64 let r {
+        for exclusive 64 let c {
+            wq[[r, c]] ← ((r * 7 + c * 3) % 11 - 5) ↦ f32
+        }
+    }
+
+    for exclusive 8 let r {
+        for exclusive 64 let c {
+            wo[[r, c]] ← ((r * 5 + c * 2) % 13 - 6) ↦ f32
+        }
+    }
+
+    for exclusive 64 let c {
+        x[[c]] ← (c % 7 - 3) ↦ f32
+    }
+
+    # Layer 1: hidden projection, then the activation.
+    mut tensor<f32, [64]> q ← tf32[64] {}
+    project(wq, x, mut q)
+
+    mut tensor<f32, [64]> h ← tf32[64] {}
+    relu(q, mut h)
+
+    # Layer 2: output projection.
+    mut tensor<f32, [8]> y ← tf32[8] {}
+    project(wo, h, mut y)
+
+    # Elementwise output pass: halve and add a per-row bias.
+    let f32 zero ← 0.0
+    mut tensor<f32, [8]> bias ← tf32[8] {}
+
+    for exclusive 8 let r {
+        bias[[r]] ← (r % 3) ↦ f32
+    }
+
+    mut tensor<f32, [8]> out ← tf32[8] {}
+    out ⇇ y * 0.5 + bias - 1.0
+
+    let tensor<f32, [64]> want_h ← (wq ⋅ x).relu()
+    let tensor<f32, [8]> want_y ← wo ⋅ want_h
+    mut tensor<f32, [8]> golden ← tf32[8] {}
+    golden[[0]] ← -140.0
+    golden[[1]] ← -43.5
+    golden[[2]] ← 72.5
+    golden[[3]] ← 94.5
+    golden[[4]] ← 87.0
+    golden[[5]] ← -50.5
+    golden[[6]] ← -48.0
+    golden[[7]] ← -146.5
+
+    let f32 sum ← reduce via sum from out at [r] let v { return v }
+    let int bad ← reduce via count from out at [r] let got {
+        let f32 expected ← (want_y[[r]] coalesce zero) * 0.5 + ((r % 3) ↦ f32) - 1.0
+        return got ≢ expected or got ≢ (golden[[r]] coalesce zero)
+    }
+
+    console.out ⇇ "§\n"( sum)
+    console.out ⇇ "§\n"( bad)
+}
+
++++ text stdout
+-174.5
+0

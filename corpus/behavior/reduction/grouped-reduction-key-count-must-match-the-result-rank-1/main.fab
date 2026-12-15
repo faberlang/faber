@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::grouped_reduction_key_count_must_match_the_result_rank"
+locale = "la"
+diagnostics = ["E1011"]
+
++++ faber
+functio too_few(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<numerus, [2, 4]> {
+    redde reducta via summa ex xs apud [i] pro [keys[i]]
+}

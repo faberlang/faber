@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/inc_dec_store_test.rs::narrow_slots_trap_at_both_ends_on_every_place_kind"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "256 does not fit in `u8` (assignment)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"("a")
+    mut list<u8> xs ← [255]
+    xs[0] ↑
+    console.out ⇇ "§\n"("after")
+}
+
++++ text stdout
+a

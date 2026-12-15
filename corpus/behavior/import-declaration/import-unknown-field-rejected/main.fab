@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::import_unknown_field_rejected"
+locale = "la"
+diagnostics = ["E0449"]
+
++++ faber
+importa { alienum = "norma:chorda" }

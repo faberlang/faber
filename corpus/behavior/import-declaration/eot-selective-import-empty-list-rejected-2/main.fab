@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::eot_selective_import_empty_list_rejected"
+locale = "la"
+diagnostics = ["E1686"]
+
++++ faber
+importa ex "norma:consolum" sit {  }

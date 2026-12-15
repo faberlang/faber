@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# A kernel with a `mut` out-buffer parameter. By-reference parameters are not
+# mapped by this target, so the kernel is rejected by name.
+
+@ kernel
+@ public
+fn scrivi(tf32[4] a, mut tf32[4] out) → void {
+    out ⇇ a
+}
+
+main {
+    let tf32[4] a ← tf32[4] {}
+    mut tf32[4] o ← tf32[4] {}
+    scrivi(a, mut o)
+    let f32 v ← o[0]
+    console.print("§"(v))
+}

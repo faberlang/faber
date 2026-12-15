@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-program/src/mir/cli_plan_test.rs::package_mir_cli_refuses_an_undeclared_option"
+locale = "en"
+
+[case]
+args = ["--nope"]
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = ["unknown option '--nope'", "Usage: tool"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ cli { name = "tool" }
+@ option { binding = verbose, short = "v", long = "verbose", type = bool }
+@ option { binding = name, short = "n", long = "name", type = string }
+main args args {
+    console.out ⇇ "§\n"(args.verbose)
+    console.out ⇇ "§\n"(args.name coalesce "none")
+}
+
++++ text stdout

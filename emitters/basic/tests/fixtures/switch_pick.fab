@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# diffcheck: run
+
+# A multi-way branch on an integer: an IF chain on this target.
+
+fn pick(int n) → int {
+    switch n {
+        case 1 {
+            return 10
+        }
+        case 2 {
+            return 20
+        }
+        case 5 {
+            return 50
+        }
+        default {
+            return 0
+        }
+    }
+}
+
+main {
+    console.print("§"(pick(1)))
+    console.print("§"(pick(2)))
+    console.print("§"(pick(5)))
+    console.print("§"(pick(9)))
+}

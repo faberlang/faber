@@ -1,0 +1,31 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+implendum Mensurabile {
+    functio mensura() → numerus
+}
+
+genus Arca implet Mensurabile {
+    functio mensura() → numerus { redde 42 }
+}
+
+functio vacuum_valor<M implet Mensurabile>() → M {
+    redde vacuum_valor<M>()
+}
+
+# A return-only M cannot be constructed; this probe is checked but not executed.
+functio proba() {
+    sit _ a ← vacuum_valor<Arca>()
+    console.out ⇇ "§\n"(a.mensura())
+}
+
+incipit {}

@@ -1,0 +1,128 @@
++++ toml
+embed = true
+term = "≈"
+explains = ["≈", "≉"]
+kind = "operator-group"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "redde_stmt", "type_annotation", "owned_type", "base_type", "qualified_type", "comparison", "equality", "equality_tail", "et_expr", "call_expr", "call_suffix", "argument_list", "argument", "unary_expr", "expression", "literal", "nota_stmt"]
+productions = ["equality_tail"]
+category = "comparison"
+canonical = true
+summary = "`≈` between integers is exact tolerance equality: `10^9 ⋅ |a − b| ≤ max(|a|, |b|)` at every width, with no overflow in the difference, the magnitude or the scaled product."
+syntax = "<integer> ≈ <integer> | <integer> ≉ <integer>"
+related = ["≡", "≅"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+\texttt{≈} is tolerance equality, a relation that is reflexive and symmetric but
+not transitive. For floats the tolerance is relative, $10^{-9}$, with no
+absolute floor, so \texttt{0.0 ≈ 1e-13} is false. Between integers the rule is
+decided in exact arithmetic:
+\[
+  a \;\texttt{≈}\; b \;\iff\; 10^{9}\,\lvert a - b \rvert \;\le\;
+  \max(\lvert a \rvert, \lvert b \rvert).
+\]
+The difference, the larger magnitude and the scaled product are never
+truncated, so no pair near a width limit changes its answer, and the
+magnitude of the smallest signed value is compared exactly. Numbers of
+opposite sign are never close unless both are zero. \texttt{≉} is the exact
+negation.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use \texttt{≈} for measured or accumulated quantities where a
+        relative error is the right question, and \texttt{≡} for identity.
+  \item Read the edge of the tolerance as a ratio: a difference of one is
+        inside at $10^{9}$ and outside one below it.
+  \item On tensors, vectors and matrices \texttt{≈} compares the whole value
+        and returns one \texttt{bool}; use \texttt{.eq} for an elementwise
+        mask.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting float rounding on large integers:} above $2^{53}$
+        the rule is integer arithmetic and is not routed through a float.
+  \item \textbf{Using it near zero:} with no absolute tolerance, only
+        \texttt{0 ≈ 0} holds there.
+  \item \textbf{Applying it to text (\texttt{E1211}):} \texttt{"a" ≈ "b"} is
+        refused; \texttt{≈} is numeric, and only \texttt{≅} also compares
+        text.
+  \item \textbf{Applying it to lists (\texttt{E1263}):} fuzzy equality is not
+        admitted on a list; use a tensor or compare element by element.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+fn near64(i64 a, i64 b) → bool {
+    return a ≈ b
+}
+
+fn far64(i64 a, i64 b) → bool {
+    return a ≉ b
+}
+
+fn near32(i32 a, i32 b) → bool {
+    return a ≈ b
+}
+
+fn nearU(u64 a, u64 b) → bool {
+    return a ≈ b
+}
+
+main {
+    console.out ⇇ "§\n"(near64(5, -5))
+    console.out ⇇ "§\n"(near64(-5, 5))
+    console.out ⇇ "§\n"(near64(0, 0))
+    console.out ⇇ "§\n"(near64(9223372036854775807, -9223372036854775807))
+    console.out ⇇ "§\n"(near64(9223372036854775807, -9223372036854775808))
+    console.out ⇇ "§\n"(near32(5, -5))
+    console.out ⇇ "§\n"(near32(2147483647, -2147483648))
+
+    console.out ⇇ "§\n"(near64(-9223372036854775808, -9223372036854775807))
+    console.out ⇇ "§\n"(near64(-9223372036854775808, -9223372036854775808))
+    console.out ⇇ "§\n"(near64(-9223372036854775808, 0))
+    console.out ⇇ "§\n"(near32(-2147483648, -2147483647))
+    console.out ⇇ "§\n"(near32(-2147483648, -2147483638))
+
+    console.out ⇇ "§\n"(near64(1000000000, 999999999))
+    console.out ⇇ "§\n"(near64(999999999, 999999998))
+    console.out ⇇ "§\n"(near32(1000000000, 999999999))
+
+    console.out ⇇ "§\n"(nearU(18446744073709551615, 18446744073709550615))
+    console.out ⇇ "§\n"(nearU(18446744073709551615, 18446744055262807542))
+    console.out ⇇ "§\n"(nearU(18446744073709551615, 18446744055262807541))
+    console.out ⇇ "§\n"(nearU(18446744073709551615, 18446744053709551615))
+    console.out ⇇ "§\n"(nearU(18446744073709551615, 0))
+
+    console.out ⇇ "§\n"(far64(5, -5))
+    console.out ⇇ "§\n"(far64(-9223372036854775808, -9223372036854775807))
+}
+
++++ text stdout
+false
+false
+true
+false
+false
+false
+false
+true
+true
+false
+true
+false
+true
+false
+true
+true
+true
+false
+false
+false
+true
+false

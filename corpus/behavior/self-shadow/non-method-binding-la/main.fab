@@ -1,0 +1,39 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio adde_unum(numerus ego) → numerus {
+    redde ego + 1
+}
+
+functio ex_sit() → numerus {
+    sit numerus ego ← 10
+    sit numerus self ← 2
+    redde ego + self
+}
+
+functio ex_varia() → numerus {
+    varia numerus ego ← 3
+
+    si verum {
+        ego ← ego + 4
+    }
+
+    redde ego
+}
+
+incipit {
+    console.out ⇇ "§\n"(adde_unum(5))
+    console.out ⇇ "§\n"(ex_sit())
+    console.out ⇇ "§\n"(ex_varia())
+}
+
++++ text stdout
+6
+12
+7

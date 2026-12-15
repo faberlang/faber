@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_perge_through_fac_cape_continues_enclosing_loop"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    itera ante 3 sit i {
+        fac {
+            si i ≡ 1 {
+                perge
+            }
+
+            console.out ⇇ "§\n"(i)
+        }
+        cape err {
+            console.out ⇇ "§\n"("caught")
+        }
+    }
+}
+
++++ text stdout
+0
+2

@@ -1,0 +1,41 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower_test.rs::axis_reduction_on_a_rank_three_tensor_sums_and_means_each_axis"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# v[i, j, k] = 1 + 12 i + 4 j + k over [2, 3, 4].
+functio over_first(tensor<f64, [2, 3, 4]> g) → tensor<f64, [3, 4]> {
+    redde g.summa(axis 0)
+}
+
+functio over_second(tensor<f64, [2, 3, 4]> g) → tensor<f64, [2, 4]> {
+    redde g.summa(axis 1)
+}
+
+functio over_third(tensor<f64, [2, 3, 4]> g) → tensor<f64, [2, 3]> {
+    redde g.summa(axis 2)
+}
+
+functio mean_second(tensor<f64, [2, 3, 4]> g) → tensor<f64, [2, 4]> {
+    redde g.mean(axis 1)
+}
+
+incipit {
+    sit lista<f64> data ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0, 21.0, 22.0, 23.0, 24.0]
+    sit tensor<f64, [2, 3, 4]> g ← data ↦ tensor<f64, [2, 3, 4]>
+    console.out ⇇ "§\n"(over_first(g))
+    console.out ⇇ "§\n"(over_second(g))
+    console.out ⇇ "§\n"(over_third(g))
+    console.out ⇇ "§\n"(mean_second(g))
+}
+
++++ text stdout
+[14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 30.0, 32.0, 34.0, 36.0]
+[15.0, 18.0, 21.0, 24.0, 51.0, 54.0, 57.0, 60.0]
+[10.0, 26.0, 42.0, 58.0, 74.0, 90.0]
+[5.0, 6.0, 7.0, 8.0, 17.0, 18.0, 19.0, 20.0]

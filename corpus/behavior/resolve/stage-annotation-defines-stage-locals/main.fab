@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/annotation_contract_test.rs::rejects_vertex_without_contract"
+locale = "la"
+diagnostics = ["E0510", "E1451"]
+
+[case.expect]
+check_only = true
+
++++ faber
+importa ex "norma:console"
+
+# uv is unknown because no stage defines locals.
+@ vertex
+functio v() → vacuum {
+    console.out ⇇ "§\n"(uv)
+}

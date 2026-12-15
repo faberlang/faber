@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
++++ faber
+fn check(int x) {
+    let _ product ← x * x
+    let _ neighbor ← product - 1
+    assert product ≻ neighbor panic "wide comparison"
+    print product
+    let int delta ← neighbor - product
+    print delta
+    let _ negative ← 0 - product
+    assert negative ≺ 0 panic "wide negative product"
+    print negative
+    print product + negative
+}
+
+main {
+    check(9223372036854775807)
+}
+
++++ text stdout
+85070591730234615847396907784232501249
+-1
+-85070591730234615847396907784232501249
+0

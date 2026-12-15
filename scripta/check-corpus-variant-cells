@@ -1,0 +1,287 @@
+#!/usr/bin/env bash
+# Corpus variant-cell ledger gate (corpus-backfill mechanism, unit
+# cafff145). Static-only, cargo-free, cheap-first — invoked by
+# ./scripta/check-static-gates (validation step 1) beside the other static corpus gates.
+#
+# The ledger (corpus/reference/variant-cells.toml) enumerates the claimable variant
+# cells across the registered grammar families, one row per cell.
+#
+# Reject set (static):
+#   - malformed ledger TOML or missing ratchet_baseline
+#   - row schema: non-string id/family/cell, unknown family/status labels,
+#     non-bool expected/required/decline
+#   - duplicate cell ids
+#   - direct rows without an exemplum (a direct cell must be taught)
+#   - orphan exempla (a ledger exemplum path that is not a real corpus .fab)
+#   - stdout-pin claims that disagree with disk (ledger honesty both ways)
+#   - required rows that land bare or without a stdout pin (new grammar surface)
+#   - ratchet: the bare-cell count growing above the recorded baseline
+#
+# The bare-cell count at landing (2026-08-26) is the recorded ratchet
+# baseline; the gate prints it so the baseline is self-documenting. Catch-up
+# batches convert bare -> direct and lower ratchet_baseline in the same
+# commit; new surface landing bare raises the count and fails validation step 1.
+# unit-proven cells and stdout-unpinned admit exempla are reported as
+# informational gaps (counted, non-blocking) — the catch-up waves drive them
+# down alongside the bare cells.
+#
+# Usage:
+#   ./scripta/check-corpus-variant-cells                check the committed ledger
+#   ./scripta/check-corpus-variant-cells --ledger PATH  check a different ledger
+#                                                       (fixtures/tests only)
+#
+# Never runs cargo or a corpus leg.
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+ROOT="$(pwd)"
+# shellcheck source=radix-root.sh
+source "$ROOT/scripta/radix-root.sh"
+assert_radix_root "$ROOT"
+PYTHON="${PYTHON:-python3.11}"
+LEDGER="$ROOT/corpus/reference/variant-cells.toml"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --ledger)
+      [[ $# -ge 2 ]] || { echo "error: --ledger requires a path" >&2; exit 2; }
+      LEDGER="$2"
+      shift 2
+      ;;
+    *)
+      echo "usage: check-corpus-variant-cells [--ledger PATH]" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if ! command -v "$PYTHON" >/dev/null 2>&1; then
+  echo "error: $PYTHON not found (required for the variant-cell gate)" >&2
+  exit 1
+fi
+
+echo "=== check-corpus-variant-cells · static reject set (no cargo) ==="
+
+"$PYTHON" - "$ROOT" "$LEDGER" <<'PY'
+#!/usr/bin/env python3
+"""Static reject-set check for the corpus variant-cell ledger.
+
+Cheap (no cargo): schema/header locks, row shape, exemplum existence,
+stdout-pin disk-truth, required-row guarantees, and the bare-cell ratchet.
+Cell enumeration and family semantics are owned by corpus/reference/variant-cells.toml;
+this gate only rejects.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import tomllib
+
+sys.path.insert(0, str(pathlib.Path(sys.argv[1]) / "scripta"))
+from fab_sections import SplitError  # noqa: E402
+from fab_sections import diagnostics_from_header, has_stream, header_table, split_source  # noqa: E402
+
+FAMILIES = {
+    "itera", "summa", "bounded-conversio", "annotations", "casts", "closures",
+    "await-assignment", "membership", "tensor-views", "tensor-runtime-size", "fac",
+}
+STATUSES = {"direct", "unit-proven", "bare"}
+
+
+def header_diagnostic_tokens(text: str):
+    """The exemplum's reject-oracle tokens from its `diagnostics` header key.
+
+    `None` when the file carries no key (not a reject oracle) or does not parse
+    as a sectioned Faber source with a TOML header; those files are named by the
+    other corpus gates, this one only asks whether an oracle is present.
+    """
+    try:
+        tokens = diagnostics_from_header(header_table(split_source(text)))
+    except (SplitError, TypeError, tomllib.TOMLDecodeError, ValueError):
+        return None
+    return tokens
+
+
+def main() -> int:
+    root = pathlib.Path(sys.argv[1])
+    ledger = pathlib.Path(sys.argv[2])
+    corpus = root / "corpus"
+    errors: list[str] = []
+
+    try:
+        text = ledger.read_text(encoding="utf-8")
+    except OSError as err:
+        print(f"error: cannot read ledger {ledger}: {err}", file=sys.stderr)
+        return 1
+    try:
+        doc = tomllib.loads(text)
+    except Exception as err:  # noqa: BLE001 - any TOML failure is a schema failure
+        print(f"error: ledger parse error: {err}", file=sys.stderr)
+        return 1
+
+    baseline = doc.get("ratchet_baseline")
+    if not isinstance(baseline, int) or isinstance(baseline, bool):
+        errors.append(
+            f"ratchet_baseline {baseline!r} is not an integer "
+            "(bare-cell ratchet baseline must be recorded in the ledger)"
+        )
+        baseline = -1
+
+    rows = doc.get("cells", [])
+    if not isinstance(rows, list):
+        errors.append("ledger has no `cells` array")
+        rows = []
+
+    seen: dict[str, int] = {}
+    bare_cells: list[str] = []
+    unit_cells: list[str] = []
+    unpinned: list[str] = []  # exemplum present, stdout not pinned, not a decline
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            errors.append(f"row #{index} is not a table")
+            continue
+
+        cid = row.get("id", "")
+        if not isinstance(cid, str) or not cid:
+            errors.append(f"row #{index} has an invalid id {cid!r}")
+            continue
+        seen[cid] = seen.get(cid, 0) + 1
+
+        family = row.get("family", "")
+        if family not in FAMILIES:
+            errors.append(f"cell `{cid}` has unknown family {family!r}")
+        cell = row.get("cell", "")
+        if not isinstance(cell, str) or not cell:
+            errors.append(f"cell `{cid}` has an empty descriptor")
+        status = row.get("status", "")
+        if status not in STATUSES:
+            errors.append(
+                f"cell `{cid}` has unknown status {status!r} "
+                f"(expected one of {sorted(STATUSES)})"
+            )
+
+        exemplum = row.get("exemplum")
+        if exemplum is not None and not isinstance(exemplum, str):
+            errors.append(f"cell `{cid}` exemplum is not a string")
+            exemplum = None
+        for field in ("expected", "required", "decline"):
+            value = row.get(field, False)
+            if not isinstance(value, bool):
+                errors.append(f"cell `{cid}` {field} is not a boolean")
+        expected = bool(row.get("expected", False))
+        required = bool(row.get("required", False))
+        decline = bool(row.get("decline", False))
+
+        if exemplum is not None:
+            if not exemplum.endswith(".fab"):
+                errors.append(f"cell `{cid}` exemplum is not a .fab path: {exemplum!r}")
+            elif not (corpus / exemplum).is_file():
+                errors.append(
+                    f"orphan exemplum `{exemplum}` for cell `{cid}` — "
+                    "no such corpus file"
+                )
+            else:
+                # The `expected` claim must match disk truth in both directions: the exemplum
+                # pins stdout with a `+++ text stdout` section (or, for a reject exemplum, the
+                # header `diagnostics` oracle of checker diagnostics).
+                source = corpus / exemplum
+                text = source.read_text(encoding="utf-8")
+                has_expected = (
+                    has_stream(text, "stdout")
+                    or header_diagnostic_tokens(text) is not None
+                )
+                if expected and not has_expected:
+                    errors.append(
+                        f"cell `{cid}` claims a stdout pin for {exemplum} but "
+                        "it has no +++ text stdout section"
+                    )
+                if not expected and has_expected:
+                    errors.append(
+                        f"cell `{cid}` records expected=false but "
+                        f"{exemplum} pins stdout — ledger is stale"
+                    )
+
+        if status == "direct" and exemplum is None:
+            errors.append(
+                f"cell `{cid}` is direct but names no exemplum — "
+                "a direct cell must be taught"
+            )
+        if required:
+            if status != "direct":
+                errors.append(
+                    f"required cell `{cid}` has status {status!r} — "
+                    "new grammar surface must ship a direct exemplum"
+                )
+            if exemplum is None:
+                errors.append(
+                    f"required cell `{cid}` has no exemplum — "
+                    "new grammar surface cannot land bare"
+                )
+            if not decline and not expected:
+                errors.append(
+                    f"required cell `{cid}` is an admit row without a stdout section — "
+                    "new grammar surface must pin stdout"
+                )
+
+        if status == "bare":
+            bare_cells.append(cid)
+        elif status == "unit-proven":
+            unit_cells.append(cid)
+        if exemplum is not None and not expected and not decline:
+            unpinned.append(cid)
+
+    for cid, count in seen.items():
+        if count > 1:
+            errors.append(f"duplicate cell id `{cid}` ({count} rows)")
+
+    bare_count = len(bare_cells)
+    if baseline >= 0 and bare_count > baseline:
+        errors.append(
+            f"ratchet: {bare_count} bare cells exceeds baseline {baseline} — "
+            "bare cells may only shrink; new surface must land with a direct "
+            "exemplum (mark the row required) or lower this baseline in the "
+            "same commit that proves the cells"
+        )
+
+    if errors:
+        print(
+            f"❌ variant-cell ledger check failed ({len(errors)} violation(s)):"
+        )
+        for message in errors:
+            print(f"  - {message}")
+        return 1
+
+    print(
+        f"✅ variant-cell ledger is consistent: {len(rows)} cells / "
+        f"{len(FAMILIES)} families; artifact reads clean"
+    )
+    delta = bare_count - baseline
+    delta_str = f"Δ {delta:+d}" if delta != 0 else "Δ 0"
+    print(
+        f"ratchet: {bare_count} bare cells (baseline {baseline}, {delta_str}) — "
+        "update ratchet_baseline in corpus/reference/variant-cells.toml when a catch-up "
+        "wave lands"
+    )
+    print(
+        f"informational gaps (non-blocking): {len(unit_cells)} unit-proven "
+        f"cells, {len(unpinned)} stdout-unpinned admit exempla"
+    )
+    if bare_cells:
+        print(f"  bare cells ({len(bare_cells)}): {', '.join(sorted(bare_cells))}")
+    if unit_cells:
+        print(
+            f"  unit-proven ({len(unit_cells)}): {', '.join(sorted(unit_cells))}"
+        )
+    if unpinned:
+        print(
+            f"  stdout-unpinned admit exempla ({len(unpinned)}): "
+            f"{', '.join(sorted(unpinned))}"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+PY

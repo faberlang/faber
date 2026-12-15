@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::cede_cursor_tests::cursor_stream_preserves_order_across_many_yields"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio count() fiunt → numerus {
+    cede 10
+    cede 20
+    cede 30
+}
+
+incipit {
+    console.out ⇇ "§\n"(count())
+}
+
++++ text stdout
+[10, 20, 30]

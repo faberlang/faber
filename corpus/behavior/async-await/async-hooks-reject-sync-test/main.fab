@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+diagnostics = ["E0833"]
+
++++ faber
+fn value() async → int { return 1 }
+describe "suite" {
+    async_setup {}
+    test "sync" { let int x ↢ value() }
+}

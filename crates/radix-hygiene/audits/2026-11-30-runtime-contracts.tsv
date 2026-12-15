@@ -1,0 +1,78 @@
+path	line	ordinal	literal	classification	evidence
+crates/radix-abi/src/lib.rs	957	1	nota	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	958	1	nota	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	959	1	nota	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	960	1	nota	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	961	1	nota	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	962	1	nota	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	963	1	nota	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	964	1	nota	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	965	1	nota	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	966	1	nota	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	967	1	nota	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	968	1	mone	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	969	1	mone	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	970	1	mone	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	971	1	mone	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	972	1	mone	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	973	1	scribe	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	974	1	scribe	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	975	1	scribe	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	976	1	scribe	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	977	1	scribe	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	978	1	scribe	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	979	1	vide	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	980	1	vide	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	981	1	vide	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	982	1	vide	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-abi/src/lib.rs	983	1	vide	abi-runtime-key	abi_diagnostics table and v1 symbols
+crates/radix-runtime-contract/src/fault_codes.rs	50	1	ConversioFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/fault_codes.rs	51	1	ConversioFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/fault_codes.rs	66	1	ArithmeticaFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/fault_codes.rs	67	1	ArithmeticaFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/fault_codes.rs	68	1	ArithmeticaFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/fault_codes.rs	69	1	ArithmeticaFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/fault_codes.rs	70	1	ArithmeticaFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/fault_codes.rs	71	1	ArithmeticaFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/fault_codes.rs	83	1	ConversioFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/fault_codes.rs	87	1	ArithmeticaFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/trap.rs	100	1	numerus	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	101	1	fractus	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	102	1	textus	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	103	1	bivalens	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	104	1	instans	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	105	1	littera	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	107	1	valor	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	108	1	lista	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	110	1	tabula	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	111	1	genus	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	112	1	nihil	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	113	1	sermo	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	123	1	bivalens	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	126	1	fractus	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	127	1	instans	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	130	1	lista	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	131	1	littera	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	134	1	nihil	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	135	1	numerus	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	137	1	sermo	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	138	1	tabula	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	141	1	textus	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	142	1	valor	diagnostic-projection	trap.rs Faber type-name projection
+crates/radix-runtime-contract/src/trap.rs	717	1	ConversioFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/trap.rs	718	1	ConversioFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/trap.rs	746	1	ConversioFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/trap.rs	747	1	ConversioFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/trap.rs	831	1	ConversioFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/trap.rs	846	1	ArithmeticaFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/trap.rs	847	1	ArithmeticaFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/trap.rs	848	1	ArithmeticaFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/trap.rs	849	1	ArithmeticaFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/trap.rs	850	1	ArithmeticaFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/trap.rs	851	1	ArithmeticaFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/trap.rs	884	1	ArithmeticaFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/trap.rs	885	1	ArithmeticaFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/trap.rs	886	1	ArithmeticaFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/trap.rs	887	1	ArithmeticaFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/trap.rs	888	1	ArithmeticaFault	stable-fault-identity	fault code registry and trap identity mapping
+crates/radix-runtime-contract/src/trap.rs	889	1	ArithmeticaFault	stable-fault-identity	fault code registry and trap identity mapping

@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_reduction_media_symbolic_returns_float"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio media_sym<magnitudo Figura>(tensor<f32, Figura> grid) → f32 {
+    redde grid.mean()
+}
+
+console.out ⇇ "§\n"("symbolic media body ok")

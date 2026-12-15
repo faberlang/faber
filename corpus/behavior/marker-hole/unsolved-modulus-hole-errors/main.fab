@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/marker_hole_test.rs::unsolved_modulus_hole_errors"
+locale = "la"
+diagnostics = ["E1336"]
+
++++ faber
+functio k() → modulus<_> {
+    tacet
+}

@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/mutability_copy_test.rs::copy_expression_form_does_not_exist"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit { console.out ⇇ "§\n"( copy([1, 2, 3])) }
+
++++ text stdout
+[1, 2, 3]

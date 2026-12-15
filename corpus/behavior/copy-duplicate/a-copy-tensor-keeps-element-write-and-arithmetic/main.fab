@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-module/src/mir/copy_duplicate_test.rs::copy_tensor_keeps_element_write_and_arithmetic"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A `copy`-marked tensor keeps element write and tensor arithmetic: the marker
+# is a binding fact, not a different carrier, and the copy stays independent.
+main {
+    mut tf32[4] a ← tf32[4] {}.fill(1.5)
+    mut tf32[4] w ← copy a
+    w[0] ← 9.0
+    let tf32[4] s ← w + a
+    console.out ⇇ "§\n"(s[0])
+    console.out ⇇ "§\n"(s[1])
+    console.out ⇇ "§\n"(a[0])
+    console.out ⇇ "§\n"(w[0])
+}
+
++++ text stdout
+10.5
+3.0
+1.5
+9.0

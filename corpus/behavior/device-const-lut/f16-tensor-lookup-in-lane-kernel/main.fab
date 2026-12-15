@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A module-level `const tensor<f16, [N]>` lookup table indexed inside a
+# `thread lane` kernel lowers through KIR and widens each half to f32 on load.
+
+const tensor<f16, [4]> F16_TENSOR = [0.0, 0.5, 1.0, 1.5] ↦ tensor<f16, [4]>
+
+@ public
+kernel k_tensor<size N>(tensor<u32, [N]> codes, mut tensor<f32, [N]> out) → void {
+    for from codes at [i] thread lane let c {
+        out[[i]] ← F16_TENSOR[c] ↦ f32
+    }
+}
+
+main {
+    let tensor<u32, [4]> codes ← [0, 1, 2, 3] ↦ tensor<u32, [4]>
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    k_tensor(codes, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+    console.out ⇇ "§\n"(out[[3]])
+}
+
++++ text stdout
+0.0
+1.5

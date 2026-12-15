@@ -1,0 +1,80 @@
++++ toml
+origin = "issue 6782 / 6908"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+const size HALF = 8
+
+fn take_i8(i8 x) → signed[8] {
+    return x
+}
+
+fn take_i16(signed[HALF + 8] x) → i16 {
+    return x
+}
+
+fn take_i32(i32 x) → signed[32] {
+    return x
+}
+
+fn take_i64(signed[64] x) → i64 {
+    return x
+}
+
+fn take_u8(u8 x) → unsigned[8] {
+    return x
+}
+
+fn take_u16(unsigned[HALF + HALF] x) → u16 {
+    return x
+}
+
+fn take_u32(u32 x) → unsigned[32] {
+    return x
+}
+
+fn take_u64(unsigned[64] x) → u64 {
+    return x
+}
+
+main {
+    let signed[8] a ← -128
+    let i8 a2 ← take_i8(a)
+    let signed[16] b ← -1024
+    let i16 b2 ← take_i16(b)
+    let signed[32] c ← -70000
+    let i32 c2 ← take_i32(c)
+    let signed[64] d ← -9223372036854775808
+    let i64 d2 ← take_i64(d)
+    let unsigned[8] e ← 255
+    let u8 e2 ← take_u8(e)
+    let unsigned[16] f ← 65535
+    let u16 f2 ← take_u16(f)
+    let unsigned[32] g ← 4294967295
+    let u32 g2 ← take_u32(g)
+    let unsigned[64] h ← 18446744073709551615
+    let u64 h2 ← take_u64(h)
+    console.out ⇇ "§\n"(a2)
+    console.out ⇇ "§\n"(b2)
+    console.out ⇇ "§\n"(c2)
+    console.out ⇇ "§\n"(d2)
+    console.out ⇇ "§\n"(e2)
+    console.out ⇇ "§\n"(f2)
+    console.out ⇇ "§\n"(g2)
+    console.out ⇇ "§\n"(h2)
+}
+
++++ text stdout
+-128
+-1024
+-70000
+-9223372036854775808
+255
+65535
+4294967295
+18446744073709551615

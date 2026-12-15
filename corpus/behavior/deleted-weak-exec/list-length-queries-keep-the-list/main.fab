@@ -1,0 +1,88 @@
++++ toml
+origin = "crates/radix-hir-rust/src/param_borrow_emit_test.rs::list_length_queries_allow_inferred_slices"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A list parameter that is only measured, walked or element-written keeps its
+# caller's list; a structural append still reaches the caller; an own or copy
+# parameter measures its own list.
+fn size(list<int> xs) → int {
+    return xs.length()
+}
+
+fn bounded_size(list<int, [8]> xs) → int {
+    return xs.length()
+}
+
+fn total_values(list<int> xs) → int {
+    mut int total ← 0
+
+    for exclusive xs.length() let i {
+        total ← total + xs[i]
+    }
+
+    return total
+}
+
+fn forward_size(list<int> xs) → int {
+    return size(xs)
+}
+
+fn replace_first(mut list<int> xs) → int {
+    xs[0] ← 7
+    return xs.length()
+}
+
+fn append_and_size(mut list<int> xs) → int {
+    xs.append(8)
+    return xs.length()
+}
+
+fn keep_after_size(list<int> xs) → list<int> {
+    let int n ← xs.length()
+    return xs
+}
+
+fn owned_size(own list<int> xs) → int {
+    return xs.length()
+}
+
+fn copied_size(copy list<int> xs) → int {
+    return xs.length()
+}
+
+main {
+    mut list<int> values ← [1, 2]
+    mut list<int, [8]> bounded_values ← [1, 2, 3, 4, 5, 6, 7, 8]
+    console.out ⇇ "§\n"(size(values))
+    console.out ⇇ "§\n"(bounded_size(bounded_values))
+    console.out ⇇ "§\n"(total_values(values))
+    console.out ⇇ "§\n"(forward_size(values))
+    console.out ⇇ "§\n"(replace_first(mut values))
+    console.out ⇇ "§\n"(values)
+    console.out ⇇ "§\n"(append_and_size(mut values))
+    console.out ⇇ "§\n"(values)
+    console.out ⇇ "§\n"(keep_after_size(values).length())
+    console.out ⇇ "§\n"(owned_size(own [1, 2, 3]))
+    console.out ⇇ "§\n"(copied_size(copy values))
+    console.out ⇇ "§\n"(values.length())
+}
+
++++ text stdout
+2
+8
+3
+2
+2
+[7, 2]
+3
+[7, 2, 8]
+3
+3
+3
+3

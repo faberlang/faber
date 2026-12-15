@@ -1,0 +1,32 @@
++++ toml
+locale = "la"
+
+[build]
+target = "clif"
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<i64, [4]> v ↤ [10, 30, 20, 30]
+    sit [valores, indices] ← v.topk<magnitudo 2>()
+    console.out ⇇ "§\n"(valores.flatten())
+    console.out ⇇ "§\n"(indices.flatten())
+
+    sit tensor<i64, [2, 3]> m ↤ [5, 2, 9, 1, 2, 8]
+    sit [min_v, min_i] ← m.topk<magnitudo 2, via ascendens>(axis 1)
+    console.out ⇇ "§\n"(min_v.flatten())
+    console.out ⇇ "§\n"(min_i.flatten())
+
+    sit [vac_v, vac_i] ← v.topk<magnitudo 0>()
+    console.out ⇇ "§\n"(vac_v.flatten())
+    console.out ⇇ "§\n"(vac_i.flatten())
+}
+
++++ text stdout
+[30, 30]
+[1, 3]
+[2, 5, 1, 2]
+[1, 0, 0, 1]
+[]
+[]

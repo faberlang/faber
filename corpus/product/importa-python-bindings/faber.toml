@@ -1,0 +1,13 @@
+[package]
+name = "importa-python-bindings"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "."
+entry = "main.fab"
+
+[locale]
+# The fixture uses the grammar-native English surface (`import from`); the
+# product default en reader is pack-authoritative, so declare en.
+locale = "en"

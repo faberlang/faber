@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1069"]
+
++++ faber
+const saturating<f32, 0.0 … 1.0> K = 2.5
+
+main {}

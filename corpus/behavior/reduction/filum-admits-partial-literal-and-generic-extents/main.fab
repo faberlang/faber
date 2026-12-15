@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::filum_admits_partial_literal_and_generic_extents"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ publica
+@ nucleum
+functio partial(tensor<f32, [33]> xs) → f32 {
+    redde reducta via summa ex xs apud [i] filum lane sit s {
+        redde s
+    }
+}
+
+@ publica
+@ nucleum
+functio generic<magnitudo N>(tensor<f32, [N]> xs) → f32 {
+    redde reducta via summa ex xs apud [i] filum lane sit s {
+        redde s
+    }
+}
+
+@ publica
+functio wrapper(tensor<f32, [33]> xs) → f32 {
+    redde partial(xs) + generic(xs)
+}

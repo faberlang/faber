@@ -1,0 +1,42 @@
++++ toml
+origin = "crates/radix-module/src/mir/ordering_test.rs::builtins_order_through_the_bound"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+@ radix contract "ordering"
+implendum Orderable<T> {
+    functio compare(T other) → numerus
+}
+
+genus Persona implet Orderable<Persona> {
+    varia numerus anni
+
+    functio compare(Persona other) → numerus {
+        redde ego.anni - other.anni
+    }
+}
+
+functio maior<T implet Orderable<T>>(T a, T b) → T {
+    si a.compare(b) ≻ 0 ergo redde a
+
+    redde b
+}
+
+incipit {
+    console.out ⇇ "§\n"(maior(3, 9))
+    console.out ⇇ "§\n"(maior("pirum", "malum"))
+    sit fractus top ← maior(1.5, NaN)
+    console.out ⇇ "§\n"(top ≢ top)
+    console.out ⇇ "§\n"(maior(2.5, -1.0))
+}
+
++++ text stdout
+9
+pirum
+verum
+2.5

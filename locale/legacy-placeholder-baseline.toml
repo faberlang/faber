@@ -1,0 +1,5 @@
+# Shrink-only baseline recording the exact pre-existing runtime-placeholder
+# differences (`missing` from en, `extra` beyond en) in legacy packs.
+# Consumed by `scripta/locale-pack-tool.py validate`.
+# Any growth (even on a baselined field) or stale entry (after a field is
+# fixed or removed) fails validation. New locale packs receive zero entries.

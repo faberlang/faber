@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
++++ faber
+import from "norma:console"
+
+fn convert(unsigned[6] a) {
+    console.out ⇇ "§\n"(a ↦ saturating<i8>)
+    let saturating<unsigned[6]> b ← a
+    console.out ⇇ "§\n"(b ↦ i8)
+}
+main {
+    convert(63)
+    convert(0)
+}
+
++++ text stdout
+63
+63
+0
+0

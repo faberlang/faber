@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
+[case]
+category = "cli"
+args = ["jobs", "run"]
+
++++ faber
+import from "./jobs"
+
+@ cli { name = "tool" }
+@ commands "jobs" ex jobs
+main args args {
+}
+
++++ text stdout
+42

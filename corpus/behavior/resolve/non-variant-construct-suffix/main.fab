@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::reports_non_variant_construct_suffix"
+locale = "la"
+diagnostics = ["E0506"]
+
++++ faber
+# The finge path shares the enum-suffix diagnostic policy with the discerne pattern path.
+ordo MyEnum { Red }
+ functio NotAVariant() → vacuum {}
+ incipit { sit _ v ← finge MyEnum.NotAVariant { } }

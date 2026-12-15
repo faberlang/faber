@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::inferred_constructor_with_hole_on_both_sides_is_named_error"
+locale = "la"
+diagnostics = ["E1371"]
+
++++ faber
+incipit { sit _ z ← _ {} }

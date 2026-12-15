@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+diagnostics = ["E1230"]
+
++++ faber
+fn inner<via V ∈ [low, high]>(int x) → int {
+    return x
+}
+
+fn outer<via V ∈ [low, high, middle]>(int x) → int {
+    return inner<via V>(x)
+}
+
+main {}

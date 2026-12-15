@@ -1,0 +1,18 @@
++++ toml
+embed = true
+term = "scan-via-glyph-la"
+kind = "reject"
+category = "tensor"
+grammar = ["scan_expr"]
+locale = "la"
+diagnostics = ["E0143"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+@ nucleum
+functio prefixes(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    redde scan via ∑ ex xs apud [i] filum lane sit value { redde value }
+}

@@ -1,0 +1,117 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+import from "norma:kernel"
+
+# Direct math, a mask/select without math, and the complete lifted composition.
+# Check every element at singleton and multi-workgroup extents against the host,
+# not only a checksum or sampled endpoints.
+#
+# Oracle (acceptance, self-checking): the program recomputes every element on
+# the host in f64 and prints, per kernel and extent, how many kernel values lie
+# outside `abs(got - want) <= kernel.ATOL + kernel.RTOL * abs(want)`, the kernel tolerance (`norma:kernel`). A kernel rounds f32 after every operation (its `sin` and `exp` are
+# the device's), so its last bits differ from the host's and the result is
+# judged within tolerance, never byte for byte. The `+++ text stdout` section
+# below is the expected verdict, the same on every device.
+@ public
+kernel direct_sin<size N>(tensor<f32, [N]> x, mut tensor<f32, [N]> o) → void {
+    o ⇇ x.sin()
+}
+
+@ public
+kernel mask_select<size N>(tensor<f32, [N]> x, mut tensor<f32, [N]> o) → void {
+    o ⇇ (when x ≻ 0.0 then x else -1.0)
+}
+
+@ public
+kernel lifted_select<size N>(tensor<f32, [N]> x, mut tensor<f32, [N]> o) → void {
+    o ⇇ (when x ≻ 0.0 then x.sin() ⊙ (-x).exp() else x.cos() ⊙ x ⊙ x)
+}
+
+fn outside(f64 got, f64 want) → int {
+    if (got - want).abs() ≻ kernel.ATOL + kernel.RTOL * want.abs() then return 1
+
+    return 0
+}
+
+fn input_at(int i) → f64 {
+    return ((i % 9 - 4) ↦ f64) * 0.25
+}
+
+fn want_mask(f64 x) → f64 {
+    if x ≻ 0.0 then return x
+
+    return -1.0
+}
+
+fn want_lifted(f64 x) → f64 {
+    if x ≻ 0.0 then return x.sin() * (-x).exp()
+
+    return x.cos() * x * x
+}
+
+main {
+    mut tensor<f32, [1]> x_single ← tf32[1] {}
+
+    for exclusive 1 let i {
+        x_single[[i]] ← input_at(i) ↦ f32
+    }
+
+    mut tensor<f32, [1]> sin_single ← tf32[1] {}
+    mut tensor<f32, [1]> mask_single ← tf32[1] {}
+    mut tensor<f32, [1]> full_single ← tf32[1] {}
+    direct_sin(x_single, mut sin_single)
+    mask_select(x_single, mut mask_single)
+    lifted_select(x_single, mut full_single)
+    mut int bad_sin_single ← 0
+    mut int bad_mask_single ← 0
+    mut int bad_full_single ← 0
+
+    for exclusive 1 let i {
+        let f64 x ← input_at(i)
+        bad_sin_single ← bad_sin_single + outside(sin_single[[i]] ↦ f64, x.sin())
+        bad_mask_single ← bad_mask_single + outside(mask_single[[i]] ↦ f64, want_mask(x))
+        bad_full_single ← bad_full_single + outside(full_single[[i]] ↦ f64, want_lifted(x))
+    }
+
+    mut tensor<f32, [257]> x_wide ← tf32[257] {}
+
+    for exclusive 257 let i {
+        x_wide[[i]] ← input_at(i) ↦ f32
+    }
+
+    mut tensor<f32, [257]> sin_wide ← tf32[257] {}
+    mut tensor<f32, [257]> mask_wide ← tf32[257] {}
+    mut tensor<f32, [257]> full_wide ← tf32[257] {}
+    direct_sin(x_wide, mut sin_wide)
+    mask_select(x_wide, mut mask_wide)
+    lifted_select(x_wide, mut full_wide)
+    mut int bad_sin_wide ← 0
+    mut int bad_mask_wide ← 0
+    mut int bad_full_wide ← 0
+
+    for exclusive 257 let i {
+        let f64 x ← input_at(i)
+        bad_sin_wide ← bad_sin_wide + outside(sin_wide[[i]] ↦ f64, x.sin())
+        bad_mask_wide ← bad_mask_wide + outside(mask_wide[[i]] ↦ f64, want_mask(x))
+        bad_full_wide ← bad_full_wide + outside(full_wide[[i]] ↦ f64, want_lifted(x))
+    }
+
+    console.out ⇇ "§\n"( "single direct_sin_outside_tolerance §"(bad_sin_single))
+    console.out ⇇ "§\n"( "single mask_select_outside_tolerance §"(bad_mask_single))
+    console.out ⇇ "§\n"( "single lifted_select_outside_tolerance §"(bad_full_single))
+    console.out ⇇ "§\n"( "wide direct_sin_outside_tolerance §"(bad_sin_wide))
+    console.out ⇇ "§\n"( "wide mask_select_outside_tolerance §"(bad_mask_wide))
+    console.out ⇇ "§\n"( "wide lifted_select_outside_tolerance §"(bad_full_wide))
+}
+
++++ text stdout
+single direct_sin_outside_tolerance 0
+single mask_select_outside_tolerance 0
+single lifted_select_outside_tolerance 0
+wide direct_sin_outside_tolerance 0
+wide mask_select_outside_tolerance 0
+wide lifted_select_outside_tolerance 0

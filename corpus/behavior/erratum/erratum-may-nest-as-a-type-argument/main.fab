@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/builtins/erratum_test.rs::erratum_may_nest_as_a_type_argument"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio lege(lista<erratum<numerus>> es) → numerus {
+    redde es[0].payload
+}

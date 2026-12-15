@@ -1,0 +1,13 @@
++++ toml
+locale = "la"
+no_expected = "typecheck-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+implendum Forma<T> { fixum magnitudo D }
+genus Fixed implet Forma<Fixed> { fixum magnitudo D = 3 }
+genus Wrong implet Forma<Fixed> { fixum magnitudo D = 3 }
+functio f<M implet Forma<M>>(tensor<f32, [M.D]> x) → tensor<f32, [M.D]> { redde x }
+functio call(tensor<f32, [3]> x) → tensor<f32, [3]> { redde f(x) }

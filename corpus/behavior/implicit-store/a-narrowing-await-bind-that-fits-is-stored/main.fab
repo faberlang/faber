@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/mir/implicit_store_test.rs::a_narrowing_await_bind_that_fits_is_stored"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio fetch(numerus n) fiet → numerus {
+    redde n
+}
+
+incipit fiet {
+    sit u8 v ↢ fetch(5)
+    console.out ⇇ "§\n"(v)
+}
+
++++ text stdout
+5

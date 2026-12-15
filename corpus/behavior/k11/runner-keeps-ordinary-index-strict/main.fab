@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_keeps_ordinary_index_strict"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "array index out of bounds"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit _ litterae ← ["a", "b", "c"]
+    sit _ idx ← 10
+    console.out ⇇ "§\n"(litterae[idx])
+}

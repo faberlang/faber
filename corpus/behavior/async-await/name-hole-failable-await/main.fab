@@ -1,0 +1,98 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn load(int x) async → int ⇥ string {
+    console.out ⇇ "load:§\n"(x)
+
+    if x ≺ 0 {
+        throw "neg"
+    }
+
+    return x
+}
+
+fn relay(int x) async → void ⇥ string {
+    let int ? ↢ load(x)
+    console.out ⇇ "relay-ok:§\n"(x)
+}
+
+fn ping() async → int {
+    console.out ⇇ "ping\n"
+    return 9
+}
+
+main async {
+    do {
+        let int ? ↢ load(5)
+        let _ ? ↢ load(7)
+        let int ? ← await load(9)
+        console.out ⇇ "ok-done\n"
+    }
+    catch e {
+        console.out ⇇ "unexpected:§\n"(e)
+    }
+
+    let int ? ↢ ping()
+
+    do {
+        let int ? ↢ load(-2)
+        console.out ⇇ "unreachable-assign\n"
+    }
+    catch e {
+        console.out ⇇ "caught:§\n"(e)
+    }
+
+    do {
+        let _ ? ↢ load(-3)
+        console.out ⇇ "unreachable-infer\n"
+    }
+    catch e {
+        console.out ⇇ "caught-infer:§\n"(e)
+    }
+
+    do {
+        let int ? ← await load(-4)
+        console.out ⇇ "unreachable-arrow\n"
+    }
+    catch e {
+        console.out ⇇ "caught-arrow:§\n"(e)
+    }
+
+    do {
+        let void ? ↢ relay(4)
+    }
+    catch e {
+        console.out ⇇ "unexpected-relay:§\n"(e)
+    }
+
+    do {
+        let void ? ↢ relay(-5)
+        console.out ⇇ "unreachable-relay\n"
+    }
+    catch e {
+        console.out ⇇ "relay-caught:§\n"(e)
+    }
+}
+
++++ text stdout
+load:5
+load:7
+load:9
+ok-done
+ping
+load:-2
+caught:neg
+load:-3
+caught-infer:neg
+load:-4
+caught-arrow:neg
+load:4
+relay-ok:4
+load:-5
+relay-caught:neg

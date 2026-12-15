@@ -1,0 +1,97 @@
++++ toml
+locale = "en"
+summary = "Indexed overwrite scatter copies complex cells and resolves duplicate indices in order."
+
+[case.targets.clif-jit]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ radix { lane = "air" }
+fn scatter64(tensor<cf64, [3]> x, tensor<i32, [2]> ids, tensor<cf64, [2]> updates) → tensor<cf64, [3]> {
+    return x.scatter(axis 0, ids, updates)
+}
+
+@ radix { lane = "air" }
+fn scatter_axis1(tensor<cf64, [2, 3]> x, tensor<i32, [2]> ids, tensor<cf64, [2, 2]> updates) → tensor<cf64, [2, 3]> {
+    return x.scatter(axis 1, ids, updates)
+}
+
+@ radix { lane = "air" }
+fn scatter32(tensor<cf32, [3]> x, tensor<i32, [2]> ids, tensor<cf32, [2]> updates) → tensor<cf32, [3]> {
+    return x.scatter(axis 0, ids, updates)
+}
+
+@ radix { lane = "air" }
+fn scatter16(tensor<complex<f16>, [3]> x, tensor<i32, [2]> ids, tensor<complex<f16>, [2]> updates) → tensor<complex<f16>, [3]> {
+    return x.scatter(axis 0, ids, updates)
+}
+
+@ radix { lane = "air" }
+fn scatter_bfloat(tensor<complex<bf16>, [3]> x, tensor<i32, [2]> ids, tensor<complex<bf16>, [2]> updates) → tensor<complex<bf16>, [3]> {
+    return x.scatter(axis 0, ids, updates)
+}
+
+@ radix { lane = "air" }
+fn scatter_custom(tensor<complex<float[4, 3]>, [3]> x, tensor<i32, [2]> ids, tensor<complex<float[4, 3]>, [2]> updates) → tensor<complex<float[4, 3]>, [3]> {
+    return x.scatter(axis 0, ids, updates)
+}
+
+main {
+    let tensor<i32, [2]> ids ← [1, 1] ↦ tensor<i32, [2]>
+    let list<cf64> xs ← [1.0 + 2.0 ⅈ, 3.0 + 4.0 ⅈ, 5.0 + 6.0 ⅈ]
+    let list<cf64> us ← [7.0 + 8.0 ⅈ, 9.0 - 2.0 ⅈ]
+    let tensor<cf64, [3]> x ← xs ↦ tensor<cf64, [3]>
+    let tensor<cf64, [2]> u ← us ↦ tensor<cf64, [2]>
+    let tensor<cf64, [3]> a ← scatter64(x, ids, u)
+    console.out ⇇ "§\n"(a[[0]])
+    console.out ⇇ "§\n"(a[[1]])
+    console.out ⇇ "§\n"(a[[2]])
+    let list<cf64> matrix_cells ← [1.0 + 1.0 ⅈ, 2.0 + 2.0 ⅈ, 3.0 + 3.0 ⅈ, 4.0 + 4.0 ⅈ, 5.0 + 5.0 ⅈ, 6.0 + 6.0 ⅈ]
+    let list<cf64> matrix_updates ← [7.0 + 7.0 ⅈ, 8.0 + 8.0 ⅈ, 9.0 + 9.0 ⅈ, 10.0 + 10.0 ⅈ]
+    let tensor<cf64, [2, 3]> matrix ← matrix_cells ↦ tensor<cf64, [2, 3]>
+    let tensor<cf64, [2, 2]> matrix_u ← matrix_updates ↦ tensor<cf64, [2, 2]>
+    let tensor<cf64, [2, 3]> matrix_result ← scatter_axis1(matrix, ids, matrix_u)
+    console.out ⇇ "§\n"(matrix_result[[0, 1]])
+    console.out ⇇ "§\n"(matrix_result[[1, 1]])
+    console.out ⇇ "§\n"(matrix_result[[1, 2]])
+    let list<cf32> ys ← [cf32 { re ← 1.0, im ← 2.0 }, cf32 { re ← 3.0, im ← 4.0 }, cf32 { re ← 5.0, im ← 6.0 }]
+    let list<cf32> vs ← [cf32 { re ← 7.0, im ← 8.0 }, cf32 { re ← 9.0, im ← -2.0 }]
+    let tensor<cf32, [3]> y ← ys ↦ tensor<cf32, [3]>
+    let tensor<cf32, [2]> v ← vs ↦ tensor<cf32, [2]>
+    let tensor<cf32, [3]> b ← scatter32(y, ids, v)
+    console.out ⇇ "§\n"(b[[1]])
+    let list<complex<f16>> hs ← [complex<f16> { re ← 1.0, im ← 2.0 }, complex<f16> { re ← 3.0, im ← 4.0 }, complex<f16> { re ← 5.0, im ← 6.0 }]
+    let list<complex<f16>> ws ← [complex<f16> { re ← 7.0, im ← 8.0 }, complex<f16> { re ← 9.0, im ← -2.0 }]
+    let tensor<complex<f16>, [3]> h ← hs ↦ tensor<complex<f16>, [3]>
+    let tensor<complex<f16>, [2]> w ← ws ↦ tensor<complex<f16>, [2]>
+    let tensor<complex<f16>, [3]> c ← scatter16(h, ids, w)
+    console.out ⇇ "§\n"(c[[1]])
+    let list<complex<bf16>> bfloat_xs ← [complex<bf16> { re ← 1.0, im ← 2.0 }, complex<bf16> { re ← 3.0, im ← 4.0 }, complex<bf16> { re ← 5.0, im ← 6.0 }]
+    let list<complex<bf16>> bfloat_us ← [complex<bf16> { re ← 7.0, im ← 8.0 }, complex<bf16> { re ← 9.0, im ← -2.0 }]
+    let tensor<complex<bf16>, [3]> bfloat_x ← bfloat_xs ↦ tensor<complex<bf16>, [3]>
+    let tensor<complex<bf16>, [2]> bfloat_u ← bfloat_us ↦ tensor<complex<bf16>, [2]>
+    let tensor<complex<bf16>, [3]> bfloat_result ← scatter_bfloat(bfloat_x, ids, bfloat_u)
+    console.out ⇇ "§\n"(bfloat_result[[1]])
+    let list<complex<float[4, 3]>> custom_xs ← [complex<float[4, 3]> { re ← 1.0, im ← 2.0 }, complex<float[4, 3]> { re ← 3.0, im ← 4.0 }, complex<float[4, 3]> { re ← 5.0, im ← 6.0 }]
+    let list<complex<float[4, 3]>> custom_us ← [complex<float[4, 3]> { re ← 7.0, im ← 8.0 }, complex<float[4, 3]> { re ← 9.0, im ← -2.0 }]
+    let tensor<complex<float[4, 3]>, [3]> custom_x ← custom_xs ↦ tensor<complex<float[4, 3]>, [3]>
+    let tensor<complex<float[4, 3]>, [2]> custom_u ← custom_us ↦ tensor<complex<float[4, 3]>, [2]>
+    let tensor<complex<float[4, 3]>, [3]> custom_result ← scatter_custom(custom_x, ids, custom_u)
+    console.out ⇇ "§\n"(custom_result[[1]])
+}
+
++++ text stdout
+1.0 + 2.0i
+9.0 - 2.0i
+5.0 + 6.0i
+8.0 + 8.0i
+10.0 + 10.0i
+6.0 + 6.0i
+9.0 - 2.0i
+9.0 - 2.0i
+9.0 - 2.0i
+9.0 - 2.0i

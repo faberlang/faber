@@ -1,0 +1,31 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let map<string, value> root ← {"text": "λ", "number": 42, "flag": false, "items": [{"key": "yes"}]}
+    let string text ← root.get("text") ↦ string
+    let int number ← root.get("number") ↦ int
+    let inf big ← root.get("number") ↦ inf
+    let bool flag ← root.get("flag") ↦ bool
+    let list<value> items ↤ root.get("items")
+    let map<string, value> first ↤ items.get(0)
+    let string nested ← first.get("key") ↦ string
+    let value ∪ none explicit ← root.get("items")
+    let list<value> explicit_items ↤ explicit
+    let value ∪ none explicit_text ← root.get("text")
+    let string explicit_result ← explicit_text ↦ string
+    assert explicit_items.length() ≡ 1
+    assert explicit_result ≡ "λ"
+    let string fallback ← root.get("missing") ↦ string ⊥ "absent"
+    let int bad_kind ← root.get("text") ↦ int ⊥ 99
+    console.out ⇇ "§ § § § § § §\n"(text, number, big, flag, nested, fallback, bad_kind)
+}
+
++++ text stdout
+λ 42 42 false yes absent 99

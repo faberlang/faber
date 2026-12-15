@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/lower/template_holes_test.rs::labeled_actual_on_ordinary_call_is_rejected_at_parse"
+locale = "la"
+diagnostics = ["E0191"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(textus x) → textus {
+    redde x
+}
+incipit {
+    sit textus out ← f(greet: "x")
+    console.out ⇇ "§\n"(out)
+}

@@ -1,0 +1,52 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower_test.rs::reduce_arg_extrema_keep_first_index_for_all_nan_sources"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn t_argmax<size N>(tf32[N] a) → i32 {
+    return reduce via argmax from a at [i] thread lane let s {
+        return s
+    } coalesce (-1) ↦ i32
+}
+
+@ kernel
+@ public
+fn t_argmin<size N>(tf32[N] a) → i32 {
+    return reduce via argmin from a at [i] thread lane let s {
+        return s
+    } coalesce (-1) ↦ i32
+}
+
+@ kernel
+@ public
+fn t_argmin_store<size N>(tf32[N] a, mut ti32[1] out) → void {
+    out[0] ← reduce via argmin from a at [i] thread lane let s {
+        return s
+    } coalesce (-1) ↦ i32
+}
+
+main {
+    let tf32[5] values ← [NaN, 3.0, 1.0, NaN, 1.0] ↦ tensor<f32, [5]>
+    let tf32[4] all_nan ← [NaN, NaN, NaN, NaN] ↦ tensor<f32, [4]>
+    mut ti32[1] out ← ti32[1] {}
+    console.out ⇇ "§\n"(t_argmin(values))
+    console.out ⇇ "§\n"(t_argmax(values))
+    t_argmin_store(values, mut out)
+    console.out ⇇ "§\n"(out[0])
+    console.out ⇇ "§\n"(t_argmin(all_nan))
+    console.out ⇇ "§\n"(t_argmax(all_nan))
+}
+
++++ text stdout
+2
+1
+2
+0
+0

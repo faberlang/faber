@@ -1,0 +1,8 @@
++++ toml
+origin = "lowercase transpose lookalike"
+diagnostics = ["E0079"]
+
++++ faber
+fn rejected(tensor<f32, [2, 3]> value) → tensor<f32, [3, 2]> {
+    return valueᵗ
+}

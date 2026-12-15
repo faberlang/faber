@@ -1,0 +1,23 @@
++++ toml
+embed = true
+term = "binder-conversio-type-before-name"
+kind = "reject"
+grammar = ["itera_stmt", "itera_binding"]
+category = "loop"
+canonical = false
+summary = "A loop binder conversion follows its name."
+syntax = "for exclusive 3 let f32 j { ... }"
+related = ["itera", "conversio"]
+locale = "en"
+no_expected = "rejects"
+diagnostics = ["E0367"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+main {
+    for exclusive 3 let f32 j { console.out ⇇ "§\n"( j) }
+}

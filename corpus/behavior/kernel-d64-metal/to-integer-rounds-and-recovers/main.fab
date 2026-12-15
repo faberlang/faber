@@ -1,0 +1,55 @@
++++ toml
+origin = "crates/mir-emit-harness/src/metal_d64_test.rs::d64_to_int_via_half_even_rounds_and_range_checks"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# d64 to i64 with an explicit rounding mode: half_even on the scaled value, floor with a recovery value.
+# Runs on `--device cpu` and `--device metal`.
+@ public
+kernel k_raw(tensor<d64, [4]> a, mut tensor<i64, [4]> out) → void {
+    for from a at [i] thread lane let x {
+        out[i] ← x * 100000000.0 ↦ i64 via half_even
+    }
+}
+
+@ public
+kernel k_floor(tensor<d64, [4]> a, mut tensor<i64, [4]> out) → void {
+    for from a at [i] thread lane let x {
+        out[i] ← x ↦ i64 via floor ⊥ 7
+    }
+}
+
+main {
+    mut tensor<d64, [4]> a ← tensor<d64, [4]> {}
+    a[0] ← 1.5
+    a[1] ← 2.5
+    a[2] ← -1.5
+    a[3] ← 0.12345678
+    mut tensor<i64, [4]> raw ← tensor<i64, [4]> {}
+    mut tensor<i64, [4]> fl ← tensor<i64, [4]> {}
+    k_raw(a, mut raw)
+    k_floor(a, mut fl)
+    console.out ⇇ "§\n"(raw[0])
+    console.out ⇇ "§\n"(raw[1])
+    console.out ⇇ "§\n"(raw[2])
+    console.out ⇇ "§\n"(raw[3])
+    console.out ⇇ "§\n"(fl[0])
+    console.out ⇇ "§\n"(fl[1])
+    console.out ⇇ "§\n"(fl[2])
+    console.out ⇇ "§\n"(fl[3])
+}
+
++++ text stdout
+150000000
+250000000
+-150000000
+12345678
+1
+2
+-2
+0

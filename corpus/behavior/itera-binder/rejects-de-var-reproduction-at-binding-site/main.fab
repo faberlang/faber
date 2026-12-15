@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/itera_binder_test.rs::rejects_de_var_reproduction_at_binding_site"
+locale = "la"
+diagnostics = ["E0180"]
+
++++ faber
+functio bad(lista<numerus> ys) → vacuum {
+    itera de ys varia y {
+        y ← y + 5
+    }
+}

@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Build a CPU refusal ledger from suite=JSONL arguments; write JSON to stdout.
+
+Counts are cases per diagnostic code, not occurrences of a repeated diagnostic. Refusals
+without a recognizable diagnostic remain in the ledger with an empty code list.
+"""
+import json
+import re
+import sys
+from collections import Counter
+
+DIAGNOSTIC = re.compile(r"\b(?:error|warning|info)\[([A-Z][A-Z0-9]*[0-9]+)(?::[^\]]*)?\]")
+REASON_CODE = re.compile(r"(?<![A-Za-z0-9_])[A-Z][A-Z0-9]*[0-9]+(?![A-Za-z0-9_])")
+
+
+def ledger(inputs):
+    cases = []
+    totals = Counter()
+    for suite, path in inputs:
+        with open(path, encoding="utf-8") as stream:
+            for line_number, line in enumerate(stream, 1):
+                try:
+                    row = json.loads(line)
+                except ValueError as error:
+                    raise ValueError(f"{path}:{line_number}: invalid JSON: {error}") from error
+                if row.get("type") != "case" or row.get("status") != "refused":
+                    continue
+                reason = row.get("reason") or ""
+                diagnostics = row.get("diagnostics") or ""
+                codes = sorted(set(REASON_CODE.findall(reason)) | set(DIAGNOSTIC.findall(diagnostics)))
+                cases.append({"suite": suite, "case": row["case"],
+                              "refusal": row.get("refusal"), "reason": row.get("reason"),
+                              "codes": codes, "diagnostics": diagnostics})
+                totals.update(codes)
+    cases.sort(key=lambda row: (row["suite"], row["case"]))
+    return {"cases": cases, "codes": dict(sorted(totals.items()))}
+
+
+def main(args):
+    if not args or any("=" not in arg or not all(arg.split("=", 1)) for arg in args):
+        print("usage: refusal-ledger suite=results.jsonl ...", file=sys.stderr)
+        return 2
+    try:
+        result = ledger(arg.split("=", 1) for arg in args)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        print(f"refusal-ledger: {error}", file=sys.stderr)
+        return 1
+    json.dump(result, sys.stdout, indent=2, sort_keys=True)
+    print()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

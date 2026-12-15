@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::axis_reduction_out_of_range_axis_is_named"
+locale = "la"
+diagnostics = ["E0840"]
+
++++ faber
+
+functio bad(tensor<f32, [2, 3]> g) → tensor<f32, [2]> { redde g.summa(axis 2) }

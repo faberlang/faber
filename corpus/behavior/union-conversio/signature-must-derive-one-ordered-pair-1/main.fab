@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_conversio_test.rs::signature_must_derive_one_ordered_pair"
+locale = "la"
+diagnostics = ["E0609"]
+
++++ faber
+discretio Sourceum { Failed }
+discretio Destinatio { Converted }
+@ conversio
+functio f(Sourceum a, Sourceum b) → Destinatio { redde finge Converted {} ∷ Destinatio }

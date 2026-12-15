@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/radix-module/src/mir/copy_duplicate_test.rs::copy_class_param_leaves_caller_untouched"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A `copy` class parameter duplicates the instance at the call: the callee's
+# mutation is invisible to the caller.
+class C {
+    mut int n = 0
+
+    fn inc() → void {
+        self.n ← self.n + 1
+    }
+}
+
+fn bumpcopy(copy C c) → void {
+    mut C mine ← c
+    mine.inc()
+    console.out ⇇ "§\n"(mine.n)
+}
+
+main {
+    mut C c ← C {}
+    c.inc()
+    bumpcopy(copy c)
+    console.out ⇇ "§\n"(c.n)
+}
+
++++ text stdout
+2
+1

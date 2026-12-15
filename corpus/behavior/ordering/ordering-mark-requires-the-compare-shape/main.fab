@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ordering_test.rs::ordering_mark_requires_the_compare_shape"
+locale = "la"
+diagnostics = ["E1486"]
+
++++ faber
+@ radix contract "ordering"
+implendum Orderable<T> {
+    functio compare(T other) → bivalens
+}

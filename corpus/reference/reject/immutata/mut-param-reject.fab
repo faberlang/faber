@@ -1,0 +1,18 @@
++++ toml
+embed = true
+term = "immutata"
+kind = "reject"
+grammar = ["functio_decl", "func_modifier"]
+category = "function"
+canonical = false
+summary = "Readonly callable constraint violation."
+syntax = "fn inspect(mut int x) readonly → int { return x }"
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0987"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn inspect(mut int x) readonly → int { return x }

@@ -1,0 +1,73 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio pow_u8(modulus<u8> a, modulus<u8> k) → modulus<u8> ⇥ textus {
+    redde a.power(k)
+}
+
+functio pow_u16(modulus<u16> a, modulus<u16> k) → modulus<u16> ⇥ textus {
+    redde a.power(k)
+}
+
+functio pow_u32(modulus<u32> a, modulus<u32> k) → modulus<u32> ⇥ textus {
+    redde a.power(k)
+}
+
+functio pow_u64(modulus<u64> a, modulus<u64> k) → modulus<u64> ⇥ textus {
+    redde a.power(k)
+}
+
+functio pow_i8(modulus<i8> a, modulus<i8> k) → modulus<i8> ⇥ textus {
+    redde a.power(k)
+}
+
+incipit {
+    sit modulus<u8> w8 ← 3
+    sit modulus<u16> w16 ← 16
+    sit modulus<u32> w32 ← 65536
+    sit modulus<u64> w64 ← 2
+    sit modulus<i8> si8 ← -3
+
+    # 3^10 = 59049 ≡ 169 (mod 256); 2^8 ≡ 0 (mod 256); 3^0 = 1
+    console.out ⇇ "§\n"(pow_u8(w8, 10) ⊥ 0)
+    console.out ⇇ "§\n"(pow_u8(2, 8) ⊥ 99)
+    console.out ⇇ "§\n"(pow_u8(w8, 0) ⊥ 99)
+
+    # 16^4 = 65536 ≡ 0 (mod 65536); 16^3 = 4096
+    console.out ⇇ "§\n"(pow_u16(w16, 3) ⊥ 0)
+    console.out ⇇ "§\n"(pow_u16(w16, 4) ⊥ 99)
+
+    # 65536^2 = 2^32 ≡ 0 (mod 2^32)
+    console.out ⇇ "§\n"(pow_u32(w32, 2) ⊥ 99)
+
+    # 2^64 ≡ 0 (mod 2^64); 3^5 = 243
+    console.out ⇇ "§\n"(pow_u64(w64, 64) ⊥ 99)
+    console.out ⇇ "§\n"(pow_u64(3, 5) ⊥ 0)
+
+    # (-3)^3 = -27; (-3)^5 = -243 ≡ 13 (mod 256)
+    console.out ⇇ "§\n"(pow_i8(si8, 3) ⊥ 0)
+    console.out ⇇ "§\n"(pow_i8(si8, 5) ⊥ 0)
+
+    # Negative exponent reports on the error channel.
+    sit modulus<i8> neg_exp ← -1
+    console.out ⇇ "§\n"(pow_i8(si8, neg_exp) ⊥ 42)
+}
+
++++ text stdout
+169
+0
+1
+4096
+0
+0
+0
+243
+-27
+13
+42

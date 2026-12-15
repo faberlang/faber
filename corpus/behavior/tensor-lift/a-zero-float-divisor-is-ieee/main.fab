@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-module/src/mir/tensor_lift_test.rs::a_zero_integer_divisor_traps_and_a_zero_float_divisor_is_ieee"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A zero float divisor is IEEE: infinities and NaN, not a trap.
+incipit {
+    sit tensor<f32, [3]> a ← [1.0, -1.0, 0.0] ↦ tensor<f32, [3]>
+    sit tensor<f32, [3]> r ← a / 0.0
+    console.out ⇇ "§\n"(r.flatten())
+}
+
++++ text stdout
+[inf, -inf, NaN]

@@ -1,0 +1,131 @@
+//! A2-LIFT G02 and the operator-consistency lift: a scalar operator against a
+//! register vector or matrix (`v * s`, `s - m`, `-v`), `÷` and `⊔ ⊓` between
+//! two registers unroll per lane in MIR. Rust, Python, Go and TypeScript
+//! emit the forms their backends own; Swift and Haskell refuse these lifts.
+//! Other unsupported forms retain the named vector or matrix lift diagnostic.
+//! Register `+ -` and `⊙ ⊘` have their own emitters and are not gated here.
+
+use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
+use crate::driver::{Config, ModuleCompileRequest, Session};
+use crate::test_support::diagnostic_arg_eq;
+
+const PRELUDE: &str = "sit vector<f32, magnitudo 3> a ← [1.0, 2.0, 3.0] ↦ vector<f32, magnitudo 3>
+sit vector<f32, magnitudo 3> b ← [3.0, 2.0, 1.0] ↦ vector<f32, magnitudo 3>
+sit matrix<f32, [2, 2]> m ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>
+sit matrix<f32, [2, 2]> n ← [[4.0, 3.0], [2.0, 1.0]] ↦ matrix<f32, [2, 2]>
+sit f32 s ← 2.0
+";
+
+// The shared gate builds through `CodegenError::not_yet`, so each emitted
+// issue carries the gap suffix.
+const VECTOR_ISSUE: &str = "vector_lift_unsupported_on_target_not_yet";
+const MATRIX_ISSUE: &str = "matrix_lift_unsupported_on_target_not_yet";
+
+fn diagnostics(target: Target, body: &str) -> Vec<crate::Diagnostic> {
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_target(target)
+            .with_dev_locale_root(),
+    );
+    let source = format!("incipit {{\n{PRELUDE}{body}\n}}\n");
+    crate::driver::compile(&session, "<test>", &source, ModuleCompileRequest::default()).diagnostics
+}
+
+fn has_codegen_gap(found: &[crate::Diagnostic], gap: &str) -> bool {
+    found.iter().any(|diag| {
+        diag.diagnostic_id == Some(DiagnosticId::CodegenUnsupportedNotYet) && diagnostic_arg_eq(diag, "issue", gap)
+    })
+}
+
+fn rejected_with(target: Target, body: &str, issue: &str) -> bool {
+    has_codegen_gap(&diagnostics(target, body), issue)
+}
+
+const LIFTED: &[&str] = &[
+    "sit vector<f32, magnitudo 3> r ← a * s",
+    "sit vector<f32, magnitudo 3> r ← s * a",
+    "sit vector<f32, magnitudo 3> r ← a / s",
+    "sit vector<f32, magnitudo 3> r ← s - a",
+    "sit vector<f32, magnitudo 3> r ← a + 1.0",
+    "sit vector<f32, magnitudo 3> r ← -a",
+    "sit vector<f32, magnitudo 3> r ← a ÷ s",
+    "sit vector<f32, magnitudo 3> r ← a ÷ b",
+    "sit vector<f32, magnitudo 3> r ← a ⊔ s",
+    "sit vector<f32, magnitudo 3> r ← a ⊓ b",
+    "sit vector<bivalens, magnitudo 3> r ← a ≺ b",
+    "sit vector<bivalens, magnitudo 3> r ← a ≽ s",
+    "sit vector<bivalens, magnitudo 3> r ← s ≻ a",
+    "sit vector<bivalens, magnitudo 3> r ← a ≅ b",
+    "sit vector<bivalens, magnitudo 3> r ← a ≇ s",
+];
+
+const LIFTED_MATRIX: &[&str] = &[
+    "sit matrix<f32, [2, 2]> r ← m * s",
+    "sit matrix<f32, [2, 2]> r ← s * m",
+    "sit matrix<f32, [2, 2]> r ← m / s",
+    "sit matrix<f32, [2, 2]> r ← s - m",
+    "sit matrix<f32, [2, 2]> r ← m + 1.0",
+    "sit matrix<f32, [2, 2]> r ← -m",
+    "sit matrix<f32, [2, 2]> r ← m ÷ s",
+    "sit matrix<f32, [2, 2]> r ← m ÷ n",
+    "sit matrix<f32, [2, 2]> r ← m ⊔ s",
+    "sit matrix<f32, [2, 2]> r ← m ⊓ n",
+    "sit matrix<bivalens, [2, 2]> r ← m ≺ n",
+    "sit matrix<bivalens, [2, 2]> r ← m ≽ s",
+    "sit matrix<bivalens, [2, 2]> r ← s ≻ m",
+    "sit matrix<bivalens, [2, 2]> r ← m ≅ n",
+    "sit matrix<bivalens, [2, 2]> r ← m ≇ s",
+];
+
+/// The logic and select forms over a bool register mask, with the masks
+/// taken as parameters so each form is the first one the gate meets.
+const MASKED: &[(&str, &str)] = &[
+    ("sit vector<bivalens, magnitudo 3> r ← k et k", VECTOR_ISSUE),
+    ("sit vector<bivalens, magnitudo 3> r ← k aut verum", VECTOR_ISSUE),
+    ("sit vector<bivalens, magnitudo 3> r ← ¬ k", VECTOR_ISSUE),
+    ("sit vector<f32, magnitudo 3> r ← k ✓ a ✗ b", VECTOR_ISSUE),
+    ("sit matrix<bivalens, [2, 2]> r ← j et j", MATRIX_ISSUE),
+    ("sit matrix<bivalens, [2, 2]> r ← j aut verum", MATRIX_ISSUE),
+    ("sit matrix<bivalens, [2, 2]> r ← ¬ j", MATRIX_ISSUE),
+    ("sit matrix<f32, [2, 2]> r ← j ✓ m ✗ n", MATRIX_ISSUE),
+];
+
+fn masked_diagnostics(target: Target, body: &str) -> (Vec<crate::Diagnostic>, bool) {
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_target(target)
+            .with_dev_locale_root(),
+    );
+    let source = format!(
+        "functio masked(vector<bivalens, magnitudo 3> k, vector<f32, magnitudo 3> a, vector<f32, magnitudo 3> b, matrix<bivalens, [2, 2]> j, matrix<f32, [2, 2]> m, matrix<f32, [2, 2]> n) {{\n{body}\n}}\nincipit {{\n}}\n"
+    );
+    let result = crate::driver::compile(&session, "<test>", &source, ModuleCompileRequest::default());
+    (result.diagnostics, result.output.is_some())
+}
+
+#[cfg(feature = "hir-faber")]
+#[test]
+fn faber_reemission_keeps_register_logic_and_select() {
+    for (body, _) in MASKED {
+        let (found, _) = masked_diagnostics(Target::HirFaber, body);
+        assert!(
+            !has_codegen_gap(&found, VECTOR_ISSUE) && !has_codegen_gap(&found, MATRIX_ISSUE),
+            "`{body}`: {found:?}"
+        );
+    }
+}
+
+#[cfg(feature = "hir-faber")]
+#[test]
+fn faber_reemission_keeps_the_lifted_register_forms() {
+    for body in LIFTED.iter().chain(LIFTED_MATRIX) {
+        let found = diagnostics(Target::HirFaber, body);
+        assert!(
+            !has_codegen_gap(&found, VECTOR_ISSUE) && !has_codegen_gap(&found, MATRIX_ISSUE),
+            "`{body}`: {found:?}"
+        );
+    }
+}

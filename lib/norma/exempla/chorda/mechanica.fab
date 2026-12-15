@@ -1,0 +1,37 @@
++++ toml
+term = "chorda"
+kind = "concept"
+category = "stdlib"
+canonical = false
+summary = "Assertion-based tests for chorda UTF-8 mechanical trio: encode, decode, try_decode."
+syntax = "encode | decode | try_decode"
+related = ["chorda", "textus", "list<b8>", "stdlib-nativum"]
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+
+# chorda/mechanica — UTF-8 mechanical trio contract tests
+#
+# encode: textus → list<b8> (UTF-8 encode)
+# decode: list<b8> → textus (UTF-8 decode, throws on invalid)
+# try_decode: list<b8> → textus ∪ nihil (tries decode, returns nihil on invalid)
+#
+# N4a: encode/decode/try_decode are ordinary Faber bodies.
+
+import from "norma:text" let chorda
+
+main {
+    let list<b8> hello ← chorda.encode("Salve")
+    assert chorda.decode(hello) ≡ "Salve"
+    assert chorda.decode(chorda.encode("")) ≡ ""
+    assert chorda.decode(chorda.encode("π ≈ 3.14")) ≡ "π ≈ 3.14"
+    assert chorda.decode(|68 65 6c 6c 6f|) ≡ "hello"
+    assert chorda.decode(|ce bb|) ≡ "λ"
+    let string ∪ none ok ← chorda.try_decode(|68 65 6c 6c 6f|)
+    assert (ok coalesce "") ≡ "hello"
+    let string ∪ none bad ← chorda.try_decode(|ff fe|)
+    assert bad ⊨ none
+    console.out ⇇ "§\n"("mechanica-ok")
+}

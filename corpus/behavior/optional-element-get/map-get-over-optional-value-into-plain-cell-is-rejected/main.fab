@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/optional_element_get_test.rs::map_get_over_optional_value_into_plain_cell_is_rejected"
+locale = "la"
+diagnostics = ["E0974"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tabula<textus, numerus ∪ nihil> m ← { "a": 1 }
+    sit numerus a ← m.accipe("a")
+    console.out ⇇ "§\n"(a)
+}

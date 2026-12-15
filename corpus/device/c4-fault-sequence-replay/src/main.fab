@@ -1,0 +1,73 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# A mid-sequence fatal device fault, for fail-closed capture replay.
+#
+# Eight `pick_pair` calls are made with no host read between them, so they
+# queue in one delivery window. Each call reads two data-driven indexes, one
+# into `a` and one into `b`; the compiler cannot prove either is in range, so
+# both carry a bounds compare and a fault site. The fifth call
+# (`fault_at = 4`) receives `bad`, whose first row is 9 and therefore out of
+# `a`'s `[0, 5)` extent; with the default `fault_at = 8` no call matches and
+# every read is in range.
+#
+#     faber run --device cpu corpus/device/c4-fault-sequence-replay -- 8
+#     faber run --device cpu corpus/device/c4-fault-sequence-replay -- 4
+#
+# The first prints the oracle below. The second ends with
+# E_DEVICE_KERNEL_FAULT whose facts name `pick_pair` and call 5; the replay
+# helper in crates/faber attributes it only when its captured prefix agrees.
+@ public
+kernel pick_pair(tensor<i32, [4]> a_pick, tensor<i32, [4]> b_pick, tensor<f32, [5]> a, tensor<f32, [5]> b, mut tensor<f32, [4]> out) → void {
+    for from a_pick at [i] thread lane let ai {
+        let i32 arow ← ai
+        let i32 brow ← b_pick[[i]]
+        out[[i]] ← a[[arow]] + b[[brow]]
+    }
+}
+
+@ cli { name = "c4-fault-sequence-replay" }
+@ operand { type = int, binding = fault_at }
+main args args {
+    let int fault_at ← args.fault_at
+    mut tensor<i32, [4]> ap ← tensor<i32, [4]> {}
+    mut tensor<i32, [4]> bp ← tensor<i32, [4]> {}
+    mut tensor<i32, [4]> bad ← tensor<i32, [4]> {}
+    mut tensor<f32, [5]> a ← tf32[5] {}
+    mut tensor<f32, [5]> b ← tf32[5] {}
+
+    for exclusive 4 let i {
+        ap[[i]] ← i
+        bp[[i]] ← i
+        bad[[i]] ← i
+    }
+
+    bad[[0]] ← 9
+
+    for exclusive 5 let k {
+        a[[k]] ← k ↦ f32
+        b[[k]] ← (10 + k) ↦ f32
+    }
+
+    mut tensor<f32, [4]> out ← tf32[4] {}
+
+    for exclusive 8 let turn {
+        if turn ≡ fault_at {
+            pick_pair(bad, bp, a, b, mut out)
+        }
+        else {
+            pick_pair(ap, bp, a, b, mut out)
+        }
+    }
+
+    let f32 sum ← reduce via sum from out at [i] let s { return s }
+    console.out ⇇ "§\n"( out[[1]])
+    console.out ⇇ "§\n"( sum)
+}
+
++++ text stdout
+12.0
+52.0

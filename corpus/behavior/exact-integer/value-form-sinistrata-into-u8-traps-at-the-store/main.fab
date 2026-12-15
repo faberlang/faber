@@ -1,0 +1,20 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit = 70
+stderr_contains = "400 does not fit in `u8` (declaration of `u_shl`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# The value-form shift twin computes in the exact carrier; only the
+# declaration store checks the narrow slot.
+incipit {
+    sit u8 u ← 200
+    sit u8 u_shl ← u.sinistrata(1)
+    console.out ⇇ "§\n"(u_shl)
+}

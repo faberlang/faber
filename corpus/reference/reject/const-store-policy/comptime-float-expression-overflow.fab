@@ -1,0 +1,19 @@
++++ toml
+embed = true
+term = "comptime-float-expression-overflow"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "A comptime literal expression overflowing f64 is checked at a trapping store."
+syntax = "trapping<f64> ← BAD"
+related = ["trapping"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+const f64 BAD = comptime { return 1.0e308 * 10.0 }
+main { let trapping<f64> result ← BAD }

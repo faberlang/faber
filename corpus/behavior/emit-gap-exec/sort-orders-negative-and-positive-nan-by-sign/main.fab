@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/tensor_helpers_test.rs::sorting_keeps_the_sign_of_a_nan_like_the_runners_total_order"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The total order puts -NaN below every number and +NaN above them, so a
+# negative NaN leads an ascending sort and trails a descending one. Both print
+# as NaN; their position tells them apart.
+main {
+    let list<float> xs ← [1.0, NaN, -NaN, 0.0]
+    console.out ⇇ "§\n"(sort via asc from xs)
+    console.out ⇇ "§\n"(sort via desc from xs)
+}
+
++++ text stdout
+[NaN, 0.0, 1.0, NaN]
+[NaN, 1.0, 0.0, NaN]

@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/optional_into_plain_test.rs::optional_into_sponte_field_initializer_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Node {
+    varia textus name
+    varia textus parent sponte
+}
+
+functio f(textus ∪ nihil p) → Node {
+    redde Node { name = "n", parent = p }
+}

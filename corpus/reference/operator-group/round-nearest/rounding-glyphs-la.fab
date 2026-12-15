@@ -1,0 +1,50 @@
++++ toml
+embed = true
+term = "⌊x⌉"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "unary_expr", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = true
+summary = "Signa rotundandi: pavimentum, tectum, proximum cum paribus ad parem."
+syntax = "⌊x⌋ pavimentum | ⌈x⌉ tectum | ⌊x⌉ proximum (paria ad parem)"
+related = ["⌊x⌋", "⌈x⌉", "⌊x⌉"]
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# =============================================================================
+# ⌊x⌉ — Rounding glyphs in the Latin surface.
+# =============================================================================
+#
+# What this teaches:
+#   • The same three glyphs in every locale; nearest sends ties to even.
+#
+# See also: ⌊x⌋, ⌈x⌉
+# =============================================================================
+
+# EXPECTED OUTPUT:
+#   2, 3, 2, 4, -2, 2, 3
+
+incipit {
+    sit fractus dimidium ← 2.5
+    console.out ⇇ "§\n"(⌊dimidium⌋)
+    console.out ⇇ "§\n"(⌈dimidium⌉)
+    console.out ⇇ "§\n"(⌊dimidium⌉)
+    console.out ⇇ "§\n"(⌊3.5⌉)
+    console.out ⇇ "§\n"(⌊-2.5⌉)
+    console.out ⇇ "§\n"(⌊2.4⌉)
+    console.out ⇇ "§\n"(⌊2.6⌉)
+}
+
++++ text stdout
+2
+3
+2
+4
+-2
+2
+3

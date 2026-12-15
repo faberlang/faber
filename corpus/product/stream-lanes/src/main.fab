@@ -1,0 +1,41 @@
++++ toml
+[case]
+category = "kernel"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `stream-lanes` — a lane kernel larger than the package's `[device]
+# stream_chunk_bytes` limit.
+#
+# What this teaches:
+#   • Chunked streaming is intended for eligible single-partition lane calls
+#     whose backing is larger than one chunk. Admission and execution depend on
+#     the selected device and the kernel’s partition and launch facts.
+#   • The kernel form is the lane form only: a `for from` lane loop with one
+#     write per lane. A call that declares a fault record, has more than one
+#     partition, needs a halo, or is not a lane split is not admitted.
+#
+# This fixture is check-only: the corpus runner refuses kernels, so it proves
+# syntax, not admission or streamed values.
+
+@ kernel
+@ public
+fn bump(tensor<i32, [1805]> v, mut tensor<i32, [1805]> y) → void {
+    for from v at [i] thread lane let x {
+        y[[i]] ← x + 1
+    }
+}
+
+main {
+    mut tensor<i32, [1805]> v ← ti32[1805] {}
+    mut tensor<i32, [1805]> y ← ti32[1805] {}
+    bump(v, mut y)
+    console.out ⇇ "§\n"(y[[0]])
+}

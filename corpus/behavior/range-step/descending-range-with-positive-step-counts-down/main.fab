@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/range_step_test.rs::descending_range_with_positive_step_counts_down"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    for reverse 1 … 10 step 2 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("-")
+
+    for reverse 0 … 10 step 5 let j {
+        console.out ⇇ "§\n"(j)
+    }
+}
+
++++ text stdout
+10
+8
+6
+4
+2
+-
+10
+5
+0

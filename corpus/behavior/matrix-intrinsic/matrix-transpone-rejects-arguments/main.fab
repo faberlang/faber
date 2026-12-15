@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/matrix_intrinsic_test.rs::matrix_transpone_rejects_arguments"
+locale = "la"
+diagnostics = ["E0547"]
+
++++ faber
+functio transpose(matrix<f32, [2, 2]> m) → matrix<f32, [2, 2]> {
+    redde m.transpose(1)
+}

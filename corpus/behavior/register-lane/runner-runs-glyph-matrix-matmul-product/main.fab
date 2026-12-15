@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_glyph_matrix_matmul_product"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit matrix<f32, [2, 2]> left ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>
+    sit matrix<f32, [2, 2]> right ← [[5.0, 6.0], [7.0, 8.0]] ↦ matrix<f32, [2, 2]>
+    sit matrix<f32, [2, 2]> product ← left ⋅ right
+    console.out ⇇ "§\n"(product)
+}
+
++++ text stdout
+[[19.0, 22.0], [43.0, 50.0]]
+
++++ text stderr

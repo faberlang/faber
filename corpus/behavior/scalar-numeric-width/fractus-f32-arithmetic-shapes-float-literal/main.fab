@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/scalar_numeric_width_test.rs::fractus_f32_arithmetic_shapes_float_literal"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio addOne(f32 x) → f32 {
+    redde x + 1.0
+}

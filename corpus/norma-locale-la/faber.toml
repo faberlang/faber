@@ -1,0 +1,11 @@
+[package]
+name = "norma-locale-la"
+version = "0.0.0"
+edition = "balbus"
+
+[paths]
+source = "."
+entry = "latin-consumer.fab"
+
+[locale]
+locale = "la"

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/matrix_intrinsic_test.rs::matrix_matmul_typechecks_same_shape"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio product(matrix<f32, [2, 2]> a, matrix<f32, [2, 2]> b) → matrix<f32, [2, 2]> {
+    redde a.matmul(b)
+}

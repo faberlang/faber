@@ -1,0 +1,28 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia saturatus<u8> s ← 200
+    varia modulus<u16> w ← 300
+    varia u16 p ← 15
+    sit u16 a ← s ∧ p
+    sit u16 b ← w ∨ s
+    sit u16 c ← s ⊻ p
+    sit saturatus<u8> d ← w ∨ s
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(c)
+    console.out ⇇ "§\n"(d)
+}
+
++++ text stdout
+8
+492
+199
+255

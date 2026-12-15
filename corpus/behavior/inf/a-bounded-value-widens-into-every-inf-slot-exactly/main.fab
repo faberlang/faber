@@ -1,0 +1,49 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# A bounded value widens into every `inf` slot exactly; an expression over
+# bounded operands keeps the 64-bit cap, and `(u ↦ inf) + 1` is the opt-in
+# exact form.
+@ publica
+functio take(inf x) → inf {
+    redde x
+}
+
+@ publica
+functio give(u64 v) → inf {
+    redde v
+}
+
+@ publica
+genus Capsa {
+    sit inf f
+}
+
++++ faber test
+probandum "a bounded value widens into every inf slot exactly" {
+    proba "a u64 beyond i64 keeps its value at every site" {
+        sit u64 u ← 18446744073709551615
+        varia inf w ← 0
+        w ← u
+        adfirma w + 1 ≡ 18446744073709551616
+        adfirma take(u) + 1 ≡ 18446744073709551616
+        adfirma give(u) + 1 ≡ 18446744073709551616
+        sit Capsa c ← Capsa { f = u }
+        adfirma c.f + 1 ≡ 18446744073709551616
+        sit lista<inf> xs ← [u, w]
+        adfirma xs[0] + 1 ≡ 18446744073709551616
+    }
+}
+
+probandum "bounded arithmetic into an inf slot keeps the 64-bit cap unless widened first" {
+    proba "the opt-in exact form" {
+        sit u64 u ← 18446744073709551615
+        sit inf w ← (u ↦ inf) + 1
+        adfirma w ≡ 18446744073709551616
+    }
+}

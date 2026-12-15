@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_broadcast_symbolic_stretches_size_one_dim"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio bias_add_sym<magnitudo B, magnitudo D>(tensor<f32, [B, D]> grid, tensor<f32, [B, 1]> bias) → tensor<f32, [B, D]> {
+    redde grid + bias.expande(grid.shape())
+}
+
+console.out ⇇ "§\n"("symbolic broadcast body ok")

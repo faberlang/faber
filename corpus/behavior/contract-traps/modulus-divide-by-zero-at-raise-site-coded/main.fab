@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = ["ERR034"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A zero divisor in a modular-word remainder delivers
+# `ArithmeticaFault.ModulusDivideByZero`.
+fn remainder(wrapping<u32> a, wrapping<u32> b) → wrapping<u32> {
+    return a % b
+}
+
+main {
+    console.out ⇇ "§\n"(remainder(9, 0))
+}
+
++++ text stderr
+error[ERR034]: modular division failed

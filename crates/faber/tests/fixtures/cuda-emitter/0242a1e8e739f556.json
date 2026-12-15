@@ -1,0 +1,74 @@
+[
+  {
+    "name": "k0",
+    "target_id": "nvptx-sm80",
+    "ptx": "// Generated from KIR by the PTX printer. Do not edit.\n.version 7.8\n.target sm_80\n.address_size 64\n\n.visible .entry kir_k0(\n    .param .u64 kir_k0_p0\n)\n.maxntid 64, 1, 1\n{\n    .reg .pred %p<2>;\n    .reg .b32 %r<5>;\n    .reg .f32 %f<3>;\n    .reg .b64 %rd<9>;\n    ld.param.u64 %rd1, [kir_k0_p0];\n    cvta.to.global.u64 %rd2, %rd1;\n    mov.u32 %r1, %ctaid.x;\n    mov.u32 %r2, %ntid.x;\n    mov.u32 %r3, %tid.x;\n    mul.wide.u32 %rd4, %r1, %r2;\n    cvt.u64.u32 %rd5, %r3;\n    add.u64 %rd6, %rd4, %rd5;\n    mov.u64 %rd7, 4;\n    setp.ge.u64 %p1, %rd6, %rd7;\n    @!%p1 bra $L__BB2;\n    ret;\n    bra $L__BB1;\n$L__BB2:\n    mov.s64 %rd3, %rd6;\n    mov.f32 %f2, 0f40000000;\n    mov.f32 %f1, %f2;\n    cvt.u32.u64 %r4, %rd3;\n    mad.wide.u32 %rd8, %r4, 4, %rd2;\n    st.global.f32 [%rd8], %f1;\n    ret;\n$L__BB1:\n    ret;\n}\n",
+    "dispatch": {
+      "program": "k0",
+      "target": "nvptx-sm80",
+      "selection": "Always",
+      "stages": [
+        {
+          "entry": "kir_k0",
+          "launch": {
+            "workgroup": [
+              {
+                "Literal": 64
+              },
+              {
+                "Literal": 1
+              },
+              {
+                "Literal": 1
+              }
+            ],
+            "grid": [
+              {
+                "Literal": 1
+              },
+              {
+                "Literal": 1
+              },
+              {
+                "Literal": 1
+              }
+            ]
+          },
+          "bindings": [
+            {
+              "slot": 0,
+              "source": {
+                "Param": {
+                  "Buffer": {
+                    "name": "b0",
+                    "elem": {
+                      "Value": {
+                        "Scalar": "F32"
+                      }
+                    },
+                    "access": "ReadWrite",
+                    "align": "Element"
+                  }
+                }
+              }
+            }
+          ],
+          "span": {
+            "First": {
+              "reason": "Unstated"
+            }
+          },
+          "wide_buffers": [],
+          "no_buffer_reads": true
+        }
+      ],
+      "extent_map": {
+        "entries": []
+      },
+      "scratch": []
+    },
+    "entries": [
+      "kir_k0"
+    ]
+  }
+]

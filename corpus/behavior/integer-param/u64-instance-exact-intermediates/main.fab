@@ -1,0 +1,31 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 0
+check_only = false
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn roundtrip_up<unsigned U>(U a) → U {
+    return (a + 100) - 100
+}
+
+fn roundtrip_down<unsigned U>(U a) → U {
+    return (a - 100) + 100
+}
+
+main {
+    let u64 max ← 18446744073709551615
+    let u64 zero ← 0
+    console.out ⇇ "§\n"(roundtrip_up(max))
+    console.out ⇇ "§\n"(roundtrip_down(zero))
+}
+
++++ text stdout
+18446744073709551615
+0

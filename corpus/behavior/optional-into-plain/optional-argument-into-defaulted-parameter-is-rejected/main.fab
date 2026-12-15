@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/optional_into_plain_test.rs::optional_argument_into_defaulted_parameter_is_rejected"
+locale = "la"
+diagnostics = ["E0974"]
+
++++ faber
+importa ex "norma:console"
+
+functio take(numerus n vel 3) {
+    console.out ⇇ "§\n"(n)
+}
+
+functio f(numerus ∪ nihil x) {
+    take(x)
+}

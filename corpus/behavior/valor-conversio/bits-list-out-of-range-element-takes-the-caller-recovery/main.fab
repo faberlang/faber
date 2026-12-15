@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/mir-emit-harness/src/bits_list_value_test.rs::bits_list_value_rejects_out_of_range_element"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A byte outside the target width fails the extraction into `list<b8>` and
+# takes the caller's `⊥` recovery instead of an internal failure.
+main {
+    let value boxed ← [300] ↦ value
+    let list<b8> back ← boxed ↦ list<b8> ⊥ []
+    console.out ⇇ "§\n"(back.length())
+}
+
++++ text stdout
+0

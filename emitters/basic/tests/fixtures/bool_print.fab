@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# diffcheck: run
+
+# Boolean print shows the code locale's display word (`true` / `false` in en).
+# BASIC has no ELSE, so the word is cut from "falsetrue" by the value (-1 / 0).
+
+fn is_even(int n) → bool {
+    return n % 2 ≡ 0
+}
+
+main {
+    let bool flag ← 3 ≻ 2
+    console.print("§"(flag))
+    console.print("§"(3 ≺ 2))
+    console.print("§"(is_even(4)))
+    console.print("§"(is_even(7)))
+}

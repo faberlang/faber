@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel reduce_throw(tensor<f32, [4]> src, mut tensor<f32, [4]> out) → void ⇥ string {
+    out[[0]] ← reduce via sum from src at [i] thread lane let v { return v }
+
+    if src[[0]] ≻ 1.0 { throw "fault" }
+}
+main {
+    let tensor<f32, [4]> src ← tf32[4] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+
+    do all { reduce_throw(src, mut out) } catch err { }
+}

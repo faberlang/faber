@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/mir-emit-harness/src/sexp_decimal_test.rs::decimal_traps_carry_the_runner_text"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "text to integer conversion failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A NaN float has no decimal digits: the conversion into d64 fails.
+main {
+    let float zero ← 0.0
+    let float nan ← zero / zero
+    console.out ⇇ "§\n"(nan ↦ d64)
+}

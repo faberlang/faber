@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+main {
+    let int total ← reduce via sum from 3 … -1 step 2 with 4 … 0 step 2 let i with j { return i + j }
+    let int product ← reduce via product from 3 … -1 with 4 … 0 let i with j { return i + j }
+    console.out ⇇ "§ §\n"(total, product)
+}
+
++++ text stdout
+0 1

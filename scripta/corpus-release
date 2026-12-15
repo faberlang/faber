@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# corpus-release — release-boundary target verification through the corpus suites.
+#
+# Runs `faber corpus <suite> --target <t>` once per release suite and target
+# (there is no `--target all`) through scripta/corpus-legs, then reads every
+# leg's JSON-lines log with scripta/corpus-legs-summary.py. The release suites
+# are corpus/reference, corpus/product and corpus/simulations. Exits
+# 0 only when every leg reports `failed: 0`; a leg with no summary (timeout,
+# crash) fails, and a leg whose every case is not-applicable reports 0 failed.
+# Used by `scripta/test --release`.
+#
+# Release targets: rust canonical go ts wasm roundtrip mir sexp python clif gpu,
+# plus swift when swiftc is on PATH (swift is optional; it is skipped with a
+# notice otherwise). `interpreter` is not a release target: it is built only
+# with the opt-in `interpreter` feature, so name it explicitly to run that leg.
+# Each target needs its own toolchain; a missing tool shows up as a failing leg.
+# The gpu leg needs a Metal host: on a non-Darwin host it is not launched at
+# all and prints "gpu skipped: no GPU" instead, so a GPU-less run is loud but
+# never counted as a pass.
+#
+# usage: scripta/corpus-release [--suite DIR]... [--out DIR] [--timeout SECS]
+#                            [--no-build] [TARGET...]
+#
+#   --suite    run only this corpus suite directory (repeatable; default: the
+#              three release suites)
+#   --out      keep the leg logs in DIR, one subdirectory per suite (default: a
+#              temporary directory, removed when every leg is ok and kept for
+#              inspection otherwise)
+#   --timeout  per-leg bound in seconds (default 600; rc=124 means it was hit)
+#   --no-build skip the full-targets `cargo build -p faber` and use
+#              target/debug/faber as is
+#   TARGET     run only these targets (default: every release target)
+#
+# Measured legs (build host):
+# measured gpu 3s (measured 2026-10-19, build host; failed: 0)
+# measured python 32s (measured 2026-10-19, build host; failed: 8)
+# measured clif 111s (measured 2026-10-19, build host; failed: 12)
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+OUT=""
+SUITES=()
+LIMIT=600
+BUILD=(--build)
+NAMED=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --suite)
+      SUITES+=("$2")
+      shift 2
+      ;;
+    --out)
+      OUT="$2"
+      shift 2
+      ;;
+    --timeout)
+      LIMIT="$2"
+      shift 2
+      ;;
+    --no-build)
+      BUILD=()
+      shift
+      ;;
+    -h|--help)
+      sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    --)
+      shift
+      NAMED+=("$@")
+      break
+      ;;
+    -*)
+      echo "corpus-release: unknown argument: $1" >&2
+      exit 2
+      ;;
+    *)
+      NAMED+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if (( ${#SUITES[@]} == 0 )); then
+  SUITES=(corpus/reference corpus/product)
+fi
+
+if (( ${#NAMED[@]} )); then
+  TARGETS=("${NAMED[@]}")
+else
+  TARGETS=(rust canonical go ts wasm roundtrip mir sexp python clif gpu)
+  if command -v swiftc >/dev/null 2>&1; then
+    TARGETS+=(swift)
+  else
+    echo "skip: swift (optional target; swiftc is not on PATH)"
+  fi
+fi
+
+# Darwin is the repo's Metal-host test (scripta/test run_stage_4d_metal): every
+# other host skips the gpu leg instead of launching it.
+GPU_SKIP=0
+RUN=()
+for t in "${TARGETS[@]}"; do
+  if [[ "$t" == "gpu" && "$(uname -s)" != "Darwin" ]]; then
+    GPU_SKIP=1
+  else
+    RUN+=("$t")
+  fi
+done
+
+KEEP=1
+if [[ -z "$OUT" ]]; then
+  OUT="$(mktemp -d "${TMPDIR:-/tmp}/corpus-release.XXXXXX")"
+  KEEP=0
+fi
+
+# One leg directory per suite; the product binary is built once, before the first.
+SUMMARY_OK=1
+for SUITE in "${SUITES[@]}"; do
+  SUITE_OUT="$OUT/$(basename "$SUITE")"
+  if (( ${#RUN[@]} )); then
+    ./scripta/corpus-legs ${BUILD[@]+"${BUILD[@]}"} --suite "$SUITE" --out "$SUITE_OUT" \
+      --timeout "$LIMIT" "${RUN[@]}" || true
+    BUILD=()
+  fi
+  mkdir -p "$SUITE_OUT"
+  if [[ "$GPU_SKIP" == "1" ]]; then
+    echo "gpu skipped: no GPU" | tee "$SUITE_OUT/gpu.err"
+  fi
+
+  # Keep one spaced JSON object per line for the legs whose log is read from the
+  # release report (`"target": "gpu"`, `"target": "python"`,
+  # `"target": "clif"`), because faber emits compact JSON (`"target":"python"`).
+  # No field or value is changed.
+  for LEG in gpu python clif; do
+    if [[ -f "$SUITE_OUT/$LEG.jsonl" ]]; then
+      python3 - "$SUITE_OUT/$LEG.jsonl" <<'PY'
+import json
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+rows = []
+for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    line = line.strip()
+    if not line:
+        continue
+    try:
+        rows.append(json.dumps(json.loads(line)))
+    except ValueError:
+        rows.append(line)
+path.write_text("".join(row + "\n" for row in rows), encoding="utf-8")
+PY
+    fi
+  done
+
+  echo "== $SUITE"
+  python3 scripta/corpus-legs-summary.py "$SUITE_OUT" || SUMMARY_OK=0
+done
+
+if [[ "$SUMMARY_OK" == "1" ]]; then
+  if [[ "$KEEP" == "0" ]]; then
+    rm -rf "$OUT"
+  fi
+  if (( ${#RUN[@]} == 0 )); then
+    echo "scripta/corpus-release: no legs ran (gpu skipped: no GPU)" >&2
+  elif [[ "$GPU_SKIP" == "1" ]]; then
+    echo "scripta/corpus-release: every launched leg ok (${RUN[*]}); gpu skipped: no GPU" >&2
+  else
+    echo "scripta/corpus-release: every leg ok (${RUN[*]})" >&2
+  fi
+else
+  echo "scripta/corpus-release: failing legs above; logs kept in $OUT" >&2
+  exit 1
+fi

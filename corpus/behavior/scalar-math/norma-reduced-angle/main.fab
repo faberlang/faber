@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    console.print("§"((2.0.sin() - 0.9092974268256817).abs() ≺ 0.000000000001))
+    console.print("§"(((-2.0).sin() + 0.9092974268256817).abs() ≺ 0.000000000001))
+    console.print("§"((2.0.cos() + 0.4161468365471424).abs() ≺ 0.000000000001))
+}
+
++++ text stdout
+true
+true
+true

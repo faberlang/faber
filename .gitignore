@@ -1,0 +1,88 @@
+# dependencies (bun install)
+node_modules
+
+# output
+out
+dist
+opus/
+*.tgz
+.*.bun-build
+
+# code coverage
+coverage
+*.lcov
+
+# logs
+logs
+_.log
+report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
+
+# dotenv environment variable files
+.env
+.env.development.local
+.env.test.local
+.env.production.local
+.env.local
+
+# caches
+.eslintcache
+.cache
+*.tsbuildinfo
+
+# IntelliJ based IDEs
+.idea
+
+# Finder (MacOS) folder config
+.DS_Store
+
+# Temp files
+tmp/
+.timing/
+__pycache__/
+.zig-cache/
+.zed/settings.json
+
+# Auto-generated files
+**/norma-registry.gen.*
+**/norma.gen.ts
+
+# Build artifacts
+# lib/norma/
+fons/nanus-go/nanus-go
+
+# Rust build files
+**/target/
+/target-*/
+*.rmeta
+*.profraw
+# Generated Faber→Rust emit artifacts must not live at the repo root;
+# the workspace keeps all hand-written Rust under crates/ or stdlib/.
+/*.rs
+
+# Claude Code: local state stays out of git; the shared skills (links to skills/) are tracked.
+.claude/*
+!.claude/skills/
+
+# Local scratch data
+.vivi/
+
+# Local cargo config (shared target dir, machine-specific)
+/.cargo/
+
+# Raw device-capture process transcripts. llama-cli comparator.stdout
+# can be hundreds of MB; paired-run.json and markdown receipts are the
+# committed record. Fixtures under scripta/testdata/ are not matched.
+docs/**/comparator.stdout
+docs/**/comparator.stderr
+docs/**/faber.stdout
+docs/**/faber.stderr
+# Raw device output (A2 depth fields are 5.4 MB each). Receipts record the
+# SHA-256; the bytes stay out of the tree.
+docs/**/*.f32
+
+# Key material — generated at run time, never tracked.
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks

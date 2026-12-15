@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/format_test.rs::format_yields_textus"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(numerus n, fractus x, textus s) → textus {
+    redde (n ¶ ".2") + (x ¶ "08.3") + (s ¶ "*^9.3")
+}

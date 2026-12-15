@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/axis_reduction_multi_test.rs::repeated_axis_is_rejected"
+locale = "la"
+diagnostics = ["E0842"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<f32, [2, 3, 4, 5]> g ← vacua
+    sit tensor<f32, [2, 5]> kept ← g.summa(axis 1, axis 1)
+    console.out ⇇ "§\n"(kept)
+}

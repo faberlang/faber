@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./kernels" let ks
+
+@ public
+fn probe<size D>(tensor<f32, [D]> hx) → i32 {
+    return ks.width(hx)
+}
+
+@ public
+fn embed<size V, size D>(tensor<f32, [V, D]> table, tensor<i32, [1]> ids, mut tensor<f32, [D]> hidden) → void {
+    mut tensor<f32, [D]> dom ← tf32[D] {}
+    ks.gather(dom, table, ids, mut hidden)
+}

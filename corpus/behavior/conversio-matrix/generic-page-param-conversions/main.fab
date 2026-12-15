@@ -1,0 +1,43 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn page_buffer_roundtrip<page P>(P p) → bool {
+    let P id ← p ↦ P
+    let list<words[32]> w32s ← p ↦ list<words[32]>
+    let P from_w32s ← w32s ↦ P ⊥ p
+    let list<b32> b32s ← p ↦ list<b32>
+    let P from_b32s ← b32s ↦ P ⊥ p
+    let list<b8> b8s ← p ↦ list<b8> via le
+    let P from_b8s ← b8s ↦ P via le ⊥ p
+    return (id ≡ p) and (from_w32s ≡ p) and (from_b32s ≡ p) and (from_b8s ≡ p)
+}
+
+main {
+    mut list<b32> words1 ← []
+
+    for exclusive 1024 let i {
+        words1.append((i ↦ u32) ↦ b32)
+    }
+
+    let pages[1] page1 ← words1 ↦ pages[1]
+    console.out ⇇ "§\n"(page_buffer_roundtrip(page1))
+
+    mut list<b32> words2 ← []
+
+    for exclusive 2048 let i {
+        words2.append((i ↦ u32) ↦ b32)
+    }
+
+    let pages[2] page2 ← words2 ↦ pages[2]
+    console.out ⇇ "§\n"(page_buffer_roundtrip(page2))
+}
+
++++ text stdout
+true
+true

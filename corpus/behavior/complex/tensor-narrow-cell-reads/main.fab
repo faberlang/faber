@@ -1,0 +1,42 @@
++++ toml
+origin = "complex tensor narrow component reads"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<complex<f16>> hs ← [complex<f16> { re ← 2048.0, im ← -2.0 }, complex<f16> { re ← 1.0, im ← 3.0 }]
+    let tensor<complex<f16>, [2]> ht ← hs ↦ tensor<complex<f16>, [2]>
+    console.out ⇇ "§\n"(ht[[0]])
+    console.out ⇇ "§\n"(ht.get([1]))
+    console.out ⇇ "§\n"(ht[[0]] + hs[1])
+    let list<complex<f16>> fractions ← [complex<f16> { re ← 0.1, im ← -0.1 }]
+    let tensor<complex<f16>, [1]> fractional ← fractions ↦ tensor<complex<f16>, [1]>
+    console.out ⇇ "§\n"(fractional[[0]])
+    let list<complex<bf16>> bs ← [complex<bf16> { re ← 256.0, im ← -2.0 }, complex<bf16> { re ← 1.0, im ← 3.0 }]
+    let tensor<complex<bf16>, [2]> bt ← bs ↦ tensor<complex<bf16>, [2]>
+    console.out ⇇ "§\n"(bt[[0]])
+    console.out ⇇ "§\n"(bt.get([1]))
+    console.out ⇇ "§\n"(bt[[0]] + bs[1])
+    let list<complex<float[4, 3]>> ps ← [complex<float[4, 3]> { re ← 16.0, im ← -2.0 }, complex<float[4, 3]> { re ← 1.0, im ← 3.0 }]
+    let tensor<complex<float[4, 3]>, [2]> pt ← ps ↦ tensor<complex<float[4, 3]>, [2]>
+    console.out ⇇ "§\n"(pt[[0]])
+    console.out ⇇ "§\n"(pt.get([1]))
+    console.out ⇇ "§\n"(pt[[0]] + ps[1])
+}
+
++++ text stdout
+2048.0 - 2.0i
+1.0 + 3.0i
+2048.0 + 1.0i
+0.099975586 - 0.099975586i
+256.0 - 2.0i
+1.0 + 3.0i
+256.0 + 1.0i
+16.0 - 2.0i
+1.0 + 3.0i
+16.0 + 1.0i

@@ -1,0 +1,81 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/est_finite_test.rs::float_classification_methods_typecheck_across_float_widths_and_policies"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `.finite()`, `.infinite()`, and `.nan()` partition IEEE-754 floats into
+# three disjoint classes and evaluate their receiver exactly once.
+fn finite64(f64 x) → bool { return x.finite() }
+fn infinite64(f64 x) → bool { return x.infinite() }
+fn nan64(f64 x) → bool { return x.nan() }
+fn finite32(f32 x) → bool { return x.finite() }
+fn infinite32(f32 x) → bool { return x.infinite() }
+fn nan32(f32 x) → bool { return x.nan() }
+
+class Counter {
+    mut int calls = 0
+
+    fn next(f64 v) → f64 {
+        self.calls ← self.calls + 1
+        return v
+    }
+}
+
+main {
+    let f64 zero ← 0.0
+    let f64 quiet ← zero / zero
+    let f64 tiny ← 1.0e-300
+    let f64 scale ← 1.0e20
+    let f64 subnormal ← tiny / scale
+
+    console.out ⇇ "§\n"("f64")
+    console.out ⇇ "§ § §\n"(finite64(quiet), infinite64(quiet), nan64(quiet))
+    console.out ⇇ "§ § §\n"(finite64(∞), infinite64(∞), nan64(∞))
+    console.out ⇇ "§ § §\n"(finite64(-∞), infinite64(-∞), nan64(-∞))
+    console.out ⇇ "§ § §\n"(finite64(zero), infinite64(zero), nan64(zero))
+    console.out ⇇ "§ § §\n"(finite64(-0.0), infinite64(-0.0), nan64(-0.0))
+    console.out ⇇ "§ § §\n"(finite64(1.5), infinite64(1.5), nan64(1.5))
+    console.out ⇇ "§ § §\n"(finite64(subnormal), infinite64(subnormal), nan64(subnormal))
+
+    let f32 zero32 ← 0.0
+    let f32 quiet32 ← zero32 / zero32
+    let f64 tiny32 ← 1.0e-30
+    let f64 scale32 ← 1.0e10
+    let f32 subnormal32 ← (tiny32 / scale32) ↦ f32
+
+    console.out ⇇ "§\n"("f32")
+    console.out ⇇ "§ § §\n"(finite32(quiet32), infinite32(quiet32), nan32(quiet32))
+    console.out ⇇ "§ § §\n"(finite32(∞), infinite32(∞), nan32(∞))
+    console.out ⇇ "§ § §\n"(finite32(-∞), infinite32(-∞), nan32(-∞))
+    console.out ⇇ "§ § §\n"(finite32(zero32), infinite32(zero32), nan32(zero32))
+    console.out ⇇ "§ § §\n"(finite32(-0.0), infinite32(-0.0), nan32(-0.0))
+    console.out ⇇ "§ § §\n"(finite32(1.5), infinite32(1.5), nan32(1.5))
+    console.out ⇇ "§ § §\n"(finite32(subnormal32), infinite32(subnormal32), nan32(subnormal32))
+
+    mut Counter counter ← Counter {}
+    console.out ⇇ "§ § § §\n"(counter.next(NaN).nan(), counter.next(∞).infinite(), counter.next(1.0).finite(), counter.calls)
+}
+
++++ text stdout
+f64
+false false true
+false true false
+false true false
+true false false
+true false false
+true false false
+true false false
+f32
+false false true
+false true false
+false true false
+true false false
+true false false
+true false false
+true false false
+true true true 3

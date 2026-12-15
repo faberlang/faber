@@ -1,0 +1,47 @@
++++ toml
+origin = "corpus/behavior/record-literal/record-genus-conversion-both-ways-la/main.fab"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Ratio et genus eadem campos convertuntur utrimque. Ordo camporum
+# identitatem non mutat: ratio per nomen campi comparatur.
+genus Punctum {
+    sit f32 g
+    sit numerus w
+}
+
+incipit {
+    sit _ nudum ← { g ← 1.0, w ← 2 }
+    console.out ⇇ "§\n"(nudum)
+    sit ratio<*> stella ← ratio<*> { g ← 1.0, w ← 2 }
+    console.out ⇇ "§\n"(stella)
+    sit ratio<g: f32, w: numerus> typum ← { g ← 1.0, w ← 2 }
+    console.out ⇇ "§\n"(typum)
+
+    sit Punctum p ← typum ↦ Punctum
+    console.out ⇇ "§\n"(p.g)
+    console.out ⇇ "§\n"(p.w)
+    sit ratio<g: f32, w: numerus> retro ← p ↦ ratio<g: f32, w: numerus>
+    console.out ⇇ "§\n"(retro)
+
+    sit ratio<w: numerus, g: f32> versum ← ratio<w: numerus, g: f32> { w ← 2, g ← 1.0 }
+    console.out ⇇ "§\n"(versum ≡ typum)
+
+    sit ratio<w: numerus, g: f32> motum ← typum
+    console.out ⇇ "§\n"(motum ≡ typum)
+}
+
++++ text stdout
+{ g = 1.0, w = 2 }
+{ g = 1.0, w = 2 }
+{ g = 1.0, w = 2 }
+1.0
+2
+{ g = 1.0, w = 2 }
+verum
+verum

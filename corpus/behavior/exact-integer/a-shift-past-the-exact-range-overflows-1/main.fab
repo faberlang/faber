@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::shifts_are_unmasked"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# 1 ⇐ 64 evaluates exact 2^64 without a 64-bit intermediate cap.
+incipit {
+    varia u8 a ← 1
+    varia u8 n ← 64
+    console.out ⇇ "§\n"("a")
+    console.out ⇇ "§\n"(a ⇐ n)
+}
+
++++ text stdout
+a
+18446744073709551616

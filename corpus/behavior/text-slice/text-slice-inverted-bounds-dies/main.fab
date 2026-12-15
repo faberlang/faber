@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-hir-swift/src/implied_range_emit_test.rs::text_slice_execution_reports_uncatchable_program_logic_traps"
+locale = "en"
+
+[case.expect]
+# 70 is the program-logic trap status the runtime contract pins on every
+# target; the fragment is the contract wording, while each lane's own
+# `error:`/prefix text around it is not golden.
+exit = 70
+stderr_contains = "text range 3‥1 outside 0‥5"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An inverted slice window (lo > hi) is a program-logic trap, not a
+# catchable error: the runtime aborts instead of clamping.
+
+main {
+    let string s ← "héllo"
+    console.out ⇇ "§\n"(s[3 ‥ 1])
+}
+
++++ text stdout

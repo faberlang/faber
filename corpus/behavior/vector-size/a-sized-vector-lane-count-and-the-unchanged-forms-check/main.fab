@@ -1,0 +1,29 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/ranged_list_test.rs::a_sized_vector_lane_count_and_the_unchanged_forms_check"
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn take<size N>(vector<f32, [N]> v, vf32[N] w) → int {
+    return 0
+}
+
+fn grow<size N>(vector<f32, [N + 1]> v) → int {
+    return 0
+}
+
+fn four(vector<f32, [4]> a, vf32[4] b, vector<f32, [4]> c, vector<f32, [_]> d) → int {
+    return 0
+}
+
+main {
+    let vector<f32, [3]> v ← [1.0, 2.0, 3.0] ↦ vector<f32, [3]>
+    console.out ⇇ "§\n"(v)
+}

@@ -1,0 +1,14 @@
++++ toml
+locale = "la"
+diagnostics = ["E1176"]
+
++++ faber
+importa ex "norma:console"
+
+functio retenta(textus s, textus ∪ nihil infimum vel nulla, textus ∪ nihil supremum vel nulla) → textus {
+    redde s
+}
+
+incipit {
+    console.out ⇇ "§\n"( retenta("hello", "ab", 'z'))
+}

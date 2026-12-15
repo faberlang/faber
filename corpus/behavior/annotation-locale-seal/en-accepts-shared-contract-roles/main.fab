@@ -1,0 +1,40 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ faber contract "ordering"
+interface Orderable<T> {
+    fn compare(T other) → int
+}
+
+@ faber contract "closing"
+interface Closable {
+    fn close() → bool ⇥ string
+}
+
+@ faber contract "sinking"
+interface Sink<T> {
+    fn sink(T item) → void ⇥ string
+    fn flush() → void ⇥ string
+}
+
+@ shader_contract "vertex_layout"
+fn vertex() {}
+
+@ shader_contract "varying"
+fn stage_color() {}
+
+@ shader_contract "fragment_output"
+fn target_color() {}
+
+@ shader_contract "pipeline"
+fn draw_state() {}
+
+@ shader_contract "resource_binding"
+fn tex_binding() {}
+
+@ shader_contract "bound_resource_binding"
+fn bound_tex() {}

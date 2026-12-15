@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/tensor_lift_test.rs::integer_division_and_remainder_floor_per_element"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<i32, [4]> a ← [7, -7, 9, -9] ↦ tensor<i32, [4]>
+    sit tensor<i64, [4]> q ← a / 2
+    sit tensor<u8, [4]> r ← a % 2
+    sit tensor<i8, [4]> s ← a % -2
+    console.out ⇇ "§\n"(q.flatten())
+    console.out ⇇ "§\n"(r.flatten())
+    console.out ⇇ "§\n"(s.flatten())
+}
+
++++ text stdout
+[3, -4, 4, -5]
+[1, 1, 1, 1]
+[-1, -1, -1, -1]

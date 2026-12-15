@@ -1,0 +1,35 @@
++++ toml
+embed = true
+locale = "en"
+term = "sort-map-en"
+kind = "concept"
+category = "sort"
+grammar = ["sort_expr", "sort_direction", "sort_body"]
+canonical = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `from` sorts a map's values; `ref` sorts a map's keys.
+main {
+    mut map<string, int> m ← empty
+    m["gamma"] ← 30
+    m["alpha"] ← 20
+    m["beta"] ← 10
+    m["delta"] ← 20
+    console.out ⇇ "§\n"(sort via asc from m)
+    console.out ⇇ "§\n"(sort via desc from m)
+    console.out ⇇ "§\n"(sort via asc ref m)
+    console.out ⇇ "§\n"(sort via desc ref m)
+    console.out ⇇ "§\n"(m.length())
+}
+
++++ text stdout
+[10, 20, 20, 30]
+[30, 20, 20, 10]
+["alpha", "beta", "delta", "gamma"]
+["gamma", "delta", "beta", "alpha"]
+4

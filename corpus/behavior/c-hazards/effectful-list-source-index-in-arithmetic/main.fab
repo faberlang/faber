@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-hir-c/src/list_test.rs::effectful_and_modular_list_reads_stay_exact"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn source() → list<int> {
+    console.out ⇇ "§\n"("source")
+    return [2, 3]
+}
+
+main {
+    mut int i ← 0
+    let int total ← source()[i] + 1
+    console.out ⇇ "§\n"(total)
+    let list<wrapping<u8>> xs ← [255]
+    let wrapping<u8> wrapped ← xs[0] + 2
+    console.out ⇇ "§\n"(wrapped)
+}
+
++++ text stdout
+source
+3
+1

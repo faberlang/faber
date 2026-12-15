@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-module/src/driver/gather_intrinsic_test.rs::unbounded_list_dynamic_read_oob_remains_nullable"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int> values ← [1, 2]
+    let int i ← 2
+    let int missing ← values.get(i) coalesce 99
+    console.out ⇇ "§\n"(missing)
+}
+
++++ text stdout
+99

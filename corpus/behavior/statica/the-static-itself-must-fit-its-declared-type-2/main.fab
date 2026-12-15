@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/statica_test.rs::the_static_itself_must_fit_its_declared_type"
+locale = "la"
+diagnostics = ["E1069"]
+
++++ faber
+fixum u64 M = 18446744073709551615
+fixum u64 N = M + 1

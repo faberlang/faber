@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_construction_test.rs::non_generic_variant_construction_unchanged"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+discretio Eventum {
+    Ictus {
+        numerus vis
+    },
+    Sonitus
+}
+
+functio facere() → Eventum {
+    redde finge Ictus { vis = 3 } ∷ Eventum
+}
+
+incipit {
+    sit Eventum a ← finge Ictus { vis = 4 } ∷ Eventum
+    sit Eventum b ← finge Eventum.Sonitus ∷ Eventum
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+}

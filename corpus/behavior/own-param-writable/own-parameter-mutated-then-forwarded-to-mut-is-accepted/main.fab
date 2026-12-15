@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/own_param_writable_test.rs::own_parameter_mutated_then_forwarded_to_mut_is_accepted"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn poke(mut list<int> xs) → void {
+    xs.append(4)
+}
+
+fn f(own list<int> xs) → int {
+    xs.append(1)
+    poke(mut xs)
+    return xs.length()
+}
+
+main {
+}

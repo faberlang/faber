@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::unknown_receiver_method_call_still_infers"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio probe(quidlibet s) → quidlibet {
+    redde s.from_flat(3)
+}

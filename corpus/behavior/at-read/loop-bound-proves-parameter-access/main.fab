@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn total(list<int> xs) → int {
+    mut int s ← 0
+
+    for exclusive xs.length() let i {
+        s ← s + xs.at(i)
+    }
+
+    return s
+}
+
+main {
+    console.out ⇇ "§\n"(total([1, 2, 3]))
+}
+
++++ text stdout
+6

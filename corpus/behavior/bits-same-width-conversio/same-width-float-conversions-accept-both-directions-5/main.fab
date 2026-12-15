@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bits_same_width_conversio_test.rs::same_width_float_conversions_accept_both_directions"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(f16 a) → b16 {
+    redde a ↦ b16
+}

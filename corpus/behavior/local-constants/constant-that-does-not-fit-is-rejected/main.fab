@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/local_constants_test.rs::constant_that_does_not_fit_is_rejected"
+locale = "la"
+diagnostics = ["E1069"]
+
++++ faber
+functio f() → numerus {
+    fixum u8 d = 300
+    redde 0
+}

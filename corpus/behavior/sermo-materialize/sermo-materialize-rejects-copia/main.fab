@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::sermo_materialize_rejects_copia"
+locale = "la"
+diagnostics = ["E1418"]
+
++++ faber
+incipit { sit _ s ← ad 'runtime:echo' ("salve") ↦ copia<textus> }

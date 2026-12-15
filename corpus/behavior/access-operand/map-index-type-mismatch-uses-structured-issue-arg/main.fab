@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/access_operand_test.rs::map_index_type_mismatch_uses_structured_issue_arg"
+locale = "la"
+diagnostics = ["E0950"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit tabula<textus, numerus> value ← vacua
+  console.out ⇇ "§\n"(value[1])
+}

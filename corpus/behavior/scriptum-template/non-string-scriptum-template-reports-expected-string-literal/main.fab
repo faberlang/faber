@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/expected_issue_test.rs::non_string_scriptum_template_reports_expected_string_literal"
+locale = "la"
+diagnostics = ["E0149"]
+
++++ faber
+functio f() { scriptum(5) }

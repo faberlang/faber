@@ -1,0 +1,6 @@
++++ toml
+locale = "la"
+diagnostics = ["E1142"]
+
++++ faber
+functio f(fractus n) → textus { redde n ¶ "d" }

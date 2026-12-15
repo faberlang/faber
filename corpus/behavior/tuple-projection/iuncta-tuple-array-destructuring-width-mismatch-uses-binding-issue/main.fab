@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::iuncta_tuple_array_destructuring_width_mismatch_uses_binding_issue"
+locale = "la"
+diagnostics = ["E1082"]
+
++++ faber
+functio bad(iuncta<f32, f32> pair) → f32 {
+    sit [x, y, z] ← pair
+    redde x
+}

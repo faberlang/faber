@@ -1,0 +1,31 @@
++++ toml
+embed = true
+term = "mutabilitas"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "literal", "array_literal", "expr_stmt", "call_expr", "member_suffix"]
+category = "binding"
+summary = "MU-3: unmarked last-use into own is a provably-dead source."
+syntax = "let list<int> b ← own unmarked_a"
+related = ["own"]
+locale = "en"
+
+# C target limitation; see radix-hir-c README.
+[case.targets.c.expect]
+exit_nonzero = true
+stderr_contains = ["E1765", "import (library modules)"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# mutabilitas — unmarked dead into own (MU-3)
+# =============================================================================
+
+main {
+    let list<int> a ← [1, 2, 3]
+    let list<int> b ← own a
+    console.out ⇇ "§\n"(b.length())
+}
+
++++ text stdout
+3

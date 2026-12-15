@@ -1,0 +1,409 @@
+#!/usr/bin/env python3
+"""Count panic paths in the Rust that `faber emit -t rust` writes for the corpus.
+
+The compiler source is held to a banned-pattern ratchet (no `.expect(`,
+`.unwrap()`, `panic!`, `unreachable!`, `let _ =`). The generated Rust is not
+yet held to it. This audit measures how much generated Rust violates the same
+ratchet, bucketed into categories, so a burn-down can show counts only fall.
+
+  scripta/audit-emitted-rust-hygiene                      # scan whole corpus
+  scripta/audit-emitted-rust-hygiene --file corpus/x.fab  # one exemplar
+  scripta/audit-emitted-rust-hygiene --json OUT.json
+  scripta/audit-emitted-rust-hygiene --update-baseline scripta/fixtures/emitted-rust-hygiene.baseline.json
+  scripta/audit-emitted-rust-hygiene --check scripta/fixtures/emitted-rust-hygiene.baseline.json
+
+`--check` exits 1 if any category count is above the baseline, a category
+absent from the baseline appears, or an exemplar that emitted Rust at baseline
+no longer does (which would hide its violations). Counts may only fall.
+
+Corpus = `corpus/**/*.fab` under the radix root (the script's parent dir).
+Python 3 standard library only (system python3 is 3.9).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BASELINE_SCHEMA = 1
+
+# ---------------------------------------------------------------------------
+# Classification tables. Each entry is (regex, category suffix); the first
+# regex that `search`es the message wins. Categories are named
+# `<pattern>:<suffix>`. Anything unmatched lands in `other:<pattern>`.
+# To split or add a category, add a row ABOVE the broader row that catches it.
+#
+# Messages are the string literals inside the call (`.expect("…")` argument or
+# `panic!(…)` arguments joined with a space), so `panic!("{}", "norma:x is
+# deferred …")` is classified on "{} norma:x is deferred …".
+# ---------------------------------------------------------------------------
+
+EXPECT_RULES: list[tuple[str, str]] = [
+    (r"^lista index trap", "lista index trap"),
+    (r"^bounded list literal exceeds capacity", "bounded list literal exceeds capacity"),
+    (r"^tensor flatten cannot read an unresolved shifted optional element",
+     "tensor flatten unresolved shifted optional"),
+    (r"^tensor construction element count does not match shape",
+     "tensor construction element count does not match shape"),
+    (r"^tensor (crea|shape exceeds its static rank|runtime shape boundary check failed)",
+     "tensor shape/boundary check"),
+    (r"^tensor (accipe|ponde) invalid index", "tensor index check"),
+    (r"^tensor (sectio|limes|edge)", "tensor slice/edge check"),
+    (r"^tensor (broadcast|matmul|transpose|copy into|.*mismatch)", "tensor op shape mismatch"),
+    (r"^tensor ", "tensor other"),
+    (r"^sparsa ", "sparsa check"),
+    (r"^failable call failed", "failable call failed"),
+    (r"^nonnull assertion failed", "nonnull assertion failed"),
+    (r"^map missing key", "map missing key"),
+    (r"^octeti ", "octeti check"),
+    (r"^(integer conversion value is outside \w+ range|integer overflow|integer division failed)",
+     "numeric range/division"),
+    (r"conversion (failed|out of range)$", "conversion failed"),
+    (r"^tuus payload conversion failed", "conversion failed"),
+    (r"^channel materialization failed", "channel materialization failed"),
+    (r"^(compiler-proven|ascii literal validated|ascii format pack digits are ascii|ascii_pack_width_overflow)",
+     "compiler-proven literal"),
+    (r"^static route table installed once", "static route table installed once"),
+    (r"^queue/stack elementwise law", "queue/stack elementwise law"),
+    (r"^failable", "failable other"),
+    (r"^(meus\.da failed|operand initialized|failed to read from stdin)", "runtime-invariant"),
+]
+
+PANIC_RULES: list[tuple[str, str]] = [
+    (r"invalid value in JSON document", "invalid JSON value"),
+    (r"is deferred pending Stage \d+ dispatch", "deferred-stub"),
+    (r"^range step must be positive", "range step must be positive"),
+    (r"^iteration sources must have equal length", "iteration length"),
+    (r"^list elementwise length mismatch", "list elementwise length mismatch"),
+    (r"^list<b8> index trap", "list<b8> index trap"),
+    (r"^integer (division failed|overflow)|divisio per nihilum|does not fit in", "numeric range/division"),
+    (r"^(\{\} )?(value out of range|range inverted|index out of bounds|index extra fines)",
+     "range/index"),
+    (r"^\{\}( fatal| infer width stub)?$", "user-message"),
+    (r"^async cursor failed", "async cursor failed"),
+    (r"^handled block did not produce a value", "handled block no value"),
+]
+
+# Matched against the source text immediately BEFORE `.unwrap()` (last ~200
+# characters, same statement-ish window).
+UNWRAP_RULES: list[tuple[str, str]] = [
+    (r"Regex::new\([^;]*\)$", "regex-new"),
+    (r"\.parse::<\w+>\(\)$", "parse-literal"),
+    (r"from_str_radix\([^;]*\)$", "from-str-radix-literal"),
+    (r"\.(clone|as_ref|as_mut|as_deref|take)\(\)$", "narrowed-option"),
+    (r"\b\w+(\.\w+)*$", "narrowed-option-field"),
+]
+
+# Matched against the text right AFTER `let _ = ` (up to ~80 chars).
+LET_UNDERSCORE_RULES: list[tuple[str, str]] = [
+    (r"^&?\w+;", "unused-var"),
+    (r"^(\w+\.)?(done|item|error|send)\(", "dropped-result"),
+    (r"^match 'fac_result", "dropped-result"),
+    (r"^\w+\([^)]*\)\.await", "dropped-result"),
+    (r"^[\w:]+\([^)]*\)\.await", "dropped-result"),
+]
+
+# Plain token patterns: (pattern name, compiled regex). `kind` selects the
+# classifier. Only these are violations.
+VIOLATION_PATTERNS: list[tuple[str, str]] = [
+    ("expect", r"\.expect\("),
+    ("panic", r"\bpanic!\("),
+    ("unwrap", r"\.unwrap\(\)"),
+    ("let_underscore", r"\blet\s+_\s*="),
+    ("unreachable", r"\bunreachable!\("),
+    ("todo", r"\btodo!\("),
+    ("unimplemented", r"\bunimplemented!\("),
+]
+
+# Counted and reported but never part of a violation or the --check ratchet.
+INFORMATIONAL_PATTERNS: list[tuple[str, str]] = [
+    ("ok()", r"\.ok\(\)"),
+    ("unwrap_or_default", r"\bunwrap_or_default\("),
+    ("unwrap_or", r"\.unwrap_or\("),
+    ("unwrap_or_else", r"\.unwrap_or_else\("),
+    ("std::process::exit", r"\bstd::process::exit\("),
+    ("assert!/assert_eq!/assert_ne!", r"\bassert(?:_eq|_ne)?!\("),
+]
+
+STRING_LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+
+def call_literals(text: str, open_idx: int) -> list[str]:
+    """String literals inside the call whose `(` is at `open_idx` - 1.
+
+    `open_idx` is the index just past the opening paren. Walks to the matching
+    close paren, respecting string literals, and returns literal bodies.
+    """
+    depth = 1
+    i = open_idx
+    n = len(text)
+    out: list[str] = []
+    limit = min(n, open_idx + 4000)
+    while i < limit and depth:
+        c = text[i]
+        if c == '"':
+            m = STRING_LITERAL.match(text, i)
+            if not m:
+                break
+            out.append(m.group(1))
+            i = m.end()
+            continue
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+        i += 1
+    return out
+
+
+def first_match(rules: list[tuple[str, str]], text: str) -> str | None:
+    for rx, label in rules:
+        if re.search(rx, text):
+            return label
+    return None
+
+
+def classify(pattern: str, text: str, start: int, end: int) -> str:
+    """Category for a `pattern` hit spanning text[start:end]."""
+    if pattern == "expect":
+        msg = " ".join(call_literals(text, end))
+        label = first_match(EXPECT_RULES, msg)
+    elif pattern == "panic":
+        msg = " ".join(call_literals(text, end))
+        label = first_match(PANIC_RULES, msg)
+    elif pattern == "unwrap":
+        before = text[max(0, start - 200):start]
+        before = before.rsplit(";", 1)[-1].rstrip()
+        label = first_match(UNWRAP_RULES, before)
+    elif pattern == "let_underscore":
+        after = text[end:end + 80].lstrip()
+        label = first_match(LET_UNDERSCORE_RULES, after)
+    else:
+        label = "any"
+    return f"{pattern}:{label}" if label else f"other:{pattern}"
+
+
+COMPILED_VIOLATIONS = [(name, re.compile(rx)) for name, rx in VIOLATION_PATTERNS]
+COMPILED_INFO = [(name, re.compile(rx)) for name, rx in INFORMATIONAL_PATTERNS]
+
+
+def scan_text(text: str) -> tuple[dict[str, int], dict[str, int]]:
+    """(category -> occurrences, informational pattern -> occurrences)."""
+    cats: dict[str, int] = {}
+    for name, rx in COMPILED_VIOLATIONS:
+        for m in rx.finditer(text):
+            cat = classify(name, text, m.start(), m.end())
+            cats[cat] = cats.get(cat, 0) + 1
+    info = {name: len(rx.findall(text)) for name, rx in COMPILED_INFO}
+    return cats, info
+
+
+def pattern_of(category: str) -> str:
+    head, _, tail = category.partition(":")
+    return tail if head == "other" else head
+
+
+def emit_rust(faber: Path, fab: Path, timeout: int) -> str | None:
+    """Rust text, or None when emit fails / times out / produces nothing."""
+    try:
+        proc = subprocess.run(
+            [str(faber), "emit", "-t", "rust", str(fab)],
+            capture_output=True,
+            timeout=timeout,
+            cwd=ROOT,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return None
+    return proc.stdout.decode("utf-8", "replace")
+
+
+def scan_file(faber: Path, rel: str, timeout: int) -> dict:
+    text = emit_rust(faber, ROOT / rel, timeout)
+    if text is None:
+        return {"file": rel, "emitted": False, "categories": {}, "info": {}}
+    cats, info = scan_text(text)
+    return {"file": rel, "emitted": True, "categories": cats, "info": info}
+
+
+def corpus_files() -> list[str]:
+    return sorted(str(p.relative_to(ROOT)) for p in (ROOT / "corpus").rglob("*.fab"))
+
+
+def aggregate(results: list[dict]) -> dict:
+    categories: dict[str, dict[str, int]] = {}
+    info: dict[str, dict[str, int]] = {name: {"occurrences": 0, "files": 0} for name, _ in INFORMATIONAL_PATTERNS}
+    per_file: dict[str, dict[str, int]] = {}
+    no_output: list[str] = []
+    emitted = 0
+    for r in results:
+        if not r["emitted"]:
+            no_output.append(r["file"])
+            continue
+        emitted += 1
+        if r["categories"]:
+            per_file[r["file"]] = dict(sorted(r["categories"].items()))
+        for cat, n in r["categories"].items():
+            slot = categories.setdefault(cat, {"occurrences": 0, "files": 0})
+            slot["occurrences"] += n
+            slot["files"] += 1
+        for name, n in r["info"].items():
+            if n:
+                info[name]["occurrences"] += n
+                info[name]["files"] += 1
+    patterns: dict[str, dict] = {}
+    for cat, slot in categories.items():
+        p = patterns.setdefault(pattern_of(cat), {"occurrences": 0, "files": set()})
+        p["occurrences"] += slot["occurrences"]
+    for fname, cats in per_file.items():
+        for cat in cats:
+            patterns[pattern_of(cat)]["files"].add(fname)
+    pattern_totals = {
+        k: {"occurrences": v["occurrences"], "files": len(v["files"])} for k, v in sorted(patterns.items())
+    }
+    violation_files = len(per_file)
+    return {
+        "schema": BASELINE_SCHEMA,
+        "exemplars": len(results),
+        "emitted": emitted,
+        "no_rust_output": sorted(no_output),
+        "violation_files": violation_files,
+        "violation_occurrences": sum(s["occurrences"] for s in categories.values()),
+        "categories": dict(sorted(categories.items())),
+        "pattern_totals": pattern_totals,
+        "informational": info,
+        "per_file": dict(sorted(per_file.items())),
+    }
+
+
+def baseline_view(agg: dict) -> dict:
+    """The slice of an aggregate that is stored as the baseline."""
+    return {
+        "schema": BASELINE_SCHEMA,
+        "exemplars": agg["exemplars"],
+        "emitted": agg["emitted"],
+        "no_rust_output": agg["no_rust_output"],
+        "violation_occurrences": agg["violation_occurrences"],
+        "categories": agg["categories"],
+        "pattern_totals": agg["pattern_totals"],
+        "informational": agg["informational"],
+    }
+
+
+def check_against(agg: dict, base: dict) -> list[str]:
+    """Human-readable regressions of `agg` versus `base`; empty = ok."""
+    problems: list[str] = []
+    base_cats = base.get("categories", {})
+    for cat, slot in agg["categories"].items():
+        if cat not in base_cats:
+            problems.append(f"new category {cat}: {slot['occurrences']} occurrences in {slot['files']} files")
+        elif slot["occurrences"] > base_cats[cat]["occurrences"]:
+            problems.append(
+                f"category {cat}: {slot['occurrences']} > baseline {base_cats[cat]['occurrences']}"
+            )
+    base_nr = set(base.get("no_rust_output", []))
+    newly_failing = sorted(set(agg["no_rust_output"]) - base_nr)
+    for f in newly_failing:
+        problems.append(f"exemplar no longer emits Rust (violations hidden): {f}")
+    return problems
+
+
+def render(agg: dict, base: dict | None) -> str:
+    lines: list[str] = []
+    base_cats = (base or {}).get("categories", {})
+    lines.append(
+        f"exemplars {agg['exemplars']}, emitted Rust {agg['emitted']}, "
+        f"no-rust-output {len(agg['no_rust_output'])}, files with violations {agg['violation_files']}"
+    )
+    lines.append("")
+    w = max([len(c) for c in agg["categories"]] + [8])
+    head = f"{'category':<{w}}  {'occurrences':>11}  {'files':>5}"
+    if base:
+        head += f"  {'baseline':>8}"
+    lines.append(head)
+    lines.append("-" * len(head))
+    order = sorted(agg["categories"].items(), key=lambda kv: (pattern_of(kv[0]), -kv[1]["occurrences"], kv[0]))
+    for cat, slot in order:
+        row = f"{cat:<{w}}  {slot['occurrences']:>11}  {slot['files']:>5}"
+        if base:
+            b = base_cats.get(cat)
+            row += f"  {(b['occurrences'] if b else '-'):>8}"
+        lines.append(row)
+    lines.append("")
+    lines.append("per-pattern totals (violations)")
+    for k, v in agg["pattern_totals"].items():
+        lines.append(f"  {k:<16} {v['occurrences']:>6} occurrences  {v['files']:>4} files")
+    lines.append(f"  {'TOTAL':<16} {agg['violation_occurrences']:>6} occurrences  {agg['violation_files']:>4} files")
+    lines.append("")
+    lines.append("informational (not violations)")
+    for k, v in agg["informational"].items():
+        lines.append(f"  {k:<32} {v['occurrences']:>6} occurrences  {v['files']:>4} files")
+    lines.append("")
+    lines.append(f"exemplars with no Rust output ({len(agg['no_rust_output'])})")
+    for f in agg["no_rust_output"]:
+        lines.append(f"  {f}")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--faber", default=str(ROOT / "target/debug/faber"), help="faber binary (default target/debug/faber)")
+    ap.add_argument("--jobs", type=int, default=8, help="parallel emit jobs (default 8)")
+    ap.add_argument("--timeout", type=int, default=30, help="per-file emit timeout seconds (default 30)")
+    ap.add_argument("--file", help="scan a single exemplar instead of the corpus")
+    ap.add_argument("--json", metavar="PATH", help="write full results (incl. per-file counts) to PATH")
+    ap.add_argument("--check", metavar="BASELINE", help="exit 1 if any category rose or a new one appeared")
+    ap.add_argument("--update-baseline", metavar="PATH", help="write the baseline file to PATH")
+    args = ap.parse_args(argv)
+
+    faber = Path(args.faber)
+    if not faber.is_file():
+        print(f"error: faber binary not found: {faber}", file=sys.stderr)
+        return 2
+    if args.file:
+        rel = str(Path(args.file).resolve().relative_to(ROOT)) if Path(args.file).is_absolute() else args.file
+        files = [rel]
+    else:
+        files = corpus_files()
+    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+        results = list(pool.map(lambda f: scan_file(faber, f, args.timeout), files))
+    agg = aggregate(results)
+
+    base = None
+    if args.check:
+        base = json.loads(Path(args.check).read_text())
+    print(render(agg, base))
+
+    if args.json:
+        Path(args.json).write_text(json.dumps(agg, indent=2, sort_keys=True) + "\n")
+    if args.update_baseline:
+        if args.file:
+            print("error: refusing to write a baseline from a single-file scan", file=sys.stderr)
+            return 2
+        out = Path(args.update_baseline)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(baseline_view(agg), indent=2, sort_keys=True) + "\n")
+        print(f"\nbaseline written: {out}")
+    if base is not None:
+        if args.file:
+            print("error: --check needs a whole-corpus scan, not --file", file=sys.stderr)
+            return 2
+        problems = check_against(agg, base)
+        if problems:
+            print("\nREGRESSIONS vs baseline:")
+            for p in problems:
+                print(f"  {p}")
+            return 1
+        print("\nOK: no category above baseline")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

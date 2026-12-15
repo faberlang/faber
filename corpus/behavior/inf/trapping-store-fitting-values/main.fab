@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn store(inf x, inf y) {
+    let i8 a ← x
+    let u64 b ← y
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+}
+
+main {
+    let inf x ← -128
+    let inf y ← 255
+    store(x, y)
+}
+
++++ text stdout
+-128
+255

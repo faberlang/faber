@@ -1,0 +1,38 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Data held as `value` prints in the bare JSON-like shape all the way down:
+# text inside it is not quoted, whether the `value` is the collection itself
+# or an element of a typed collection.
+main {
+    let list<value> vals ← ["a" ↦ value, 1 ↦ value]
+    console.out ⇇ "§\n"(vals)
+    let value boxed ← vals ↦ value
+    console.out ⇇ "§\n"(boxed)
+    mut map<string, value> fields ← {}
+    fields.put("k", "v" ↦ value)
+    console.out ⇇ "§\n"(fields)
+    console.out ⇇ "§\n"(fields ↦ value)
+    console.out ⇇ "§\n"("solo" ↦ value)
+    mut map<string, value> doc ← {}
+    doc.put("name", "n" ↦ value)
+    let list<value> items ← ["x" ↦ value, true ↦ value]
+    doc.put("items", items ↦ value)
+    console.out ⇇ "§\n"(doc ↦ value)
+    console.out ⇇ "§\n"("value §"(boxed))
+}
+
++++ text stdout
+[a, 1]
+[a, 1]
+{"k": v}
+{"k": v}
+solo
+{"items": [x, true], "name": n}
+value [a, 1]

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/fieldless_type_access_test.rs::latin_length_field_points_to_the_method"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(lista<numerus> xs) → numerus {
+    redde xs.longitudo()
+}

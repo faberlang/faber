@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-module/src/mir/vector_deferral_test.rs::projected_receiver_is_copied_to_a_temp_before_deferral"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit vf32[3] v ← [3.0, 4.0, 0.0] ↦ vector<f32, [3]>
+    sit lista<vf32[3]> xs ← [v]
+    console.out ⇇ "§\n"(xs[0].norm())
+}
+
++++ text stdout
+5.0

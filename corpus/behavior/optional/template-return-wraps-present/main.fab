@@ -1,0 +1,38 @@
++++ toml
+origin = "crates/radix-mir-lower/src/lower/scriptum_optional_test.rs::optional_template_return_formats_as_textus_before_wrapping_and_validates"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn f(int n) → string ∪ none {
+    if n ≻ 3 then return "too big: §"(n)
+
+    return null
+}
+
+describe "optional template result" {
+    test "present and absent results" tag "optional-template-result" {
+        assert f(5) ⊭ none
+        let string ∪ none actual ← f(5)
+
+        if actual ⊭ none {
+            assert actual ≡ "too big: 5"
+        }
+
+        assert f(1) ⊨ none
+    }
+}
+
+main {
+    assert f(5) ⊭ none
+    console.out ⇇ "§\n"(f(5))
+    console.out ⇇ "§\n"("ok")
+}
+
++++ text stdout
+too big: 5
+ok

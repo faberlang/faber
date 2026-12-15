@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::inferred_constructor_against_optional_genus_builds_the_genus_in_binding_argument_and_return"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus P {
+    varia numerus x = 0
+}
+
+functio f() → P ∪ nihil {
+    redde _ { x = 1 }
+}
+
+functio g(P ∪ nihil p) → numerus {
+    redde 0
+}
+
+incipit {
+    sit P ∪ nihil p ← _ { x = 2 }
+    console.out ⇇ "§\n"(g(_ { x = 3 }))
+    console.out ⇇ "§\n"(g(f()))
+}

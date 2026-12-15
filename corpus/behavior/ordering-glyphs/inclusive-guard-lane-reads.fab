@@ -1,0 +1,67 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel guard_lo(
+    tensor<f32, [4]> src,
+    mut tensor<f32, [4]> out
+) → void {
+    for from src at [i] thread lane let value {
+        if i ≼ 2 {
+            out[[i]] ← value + src[[i + 1]]
+        } else {
+            out[[i]] ← value
+        }
+    }
+}
+
+@ public
+kernel guard_hi(
+    tensor<f32, [4]> src,
+    mut tensor<f32, [4]> out
+) → void {
+    for from src at [i] thread lane let value {
+        if i ≽ 1 {
+            out[[i]] ← value + src[[i - 1]]
+        } else {
+            out[[i]] ← value
+        }
+    }
+}
+
+main {
+    mut tensor<f32, [4]> src ← tf32[4] {}
+    mut tensor<f32, [4]> lo ← tf32[4] {}
+    mut tensor<f32, [4]> hi ← tf32[4] {}
+
+    for exclusive 4 let i {
+        src[[i]] ← (i + 1) ↦ f32
+    }
+
+    guard_lo(src, mut lo)
+    guard_hi(src, mut hi)
+
+    for exclusive 4 let i {
+        console.out ⇇ "§\n"("§"(lo[[i]]))
+    }
+
+    for exclusive 4 let i {
+        console.out ⇇ "§\n"("§"(hi[[i]]))
+    }
+}
+
++++ text stdout
+3.0
+5.0
+7.0
+4.0
+1.0
+3.0
+5.0
+7.0

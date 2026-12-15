@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::decimal_beside_a_nonconstant_integer_compares_exactly"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "a decimal beside a non-constant integer compares exactly (f3, ruling 22)" {
+    proba "0.5 against i64::MAX" {
+        varia d64 d ← 0.5
+        varia numerus i ← 9223372036854775807
+        adfirma d ≺ i
+        adfirma i ≻ d
+        adfirma ¬ (d ≅ i)
+        adfirma i ≇ d
+    }
+    proba "2.0 against 2" {
+        varia d64 d ← 2.0
+        varia numerus i ← 2
+        adfirma d ≅ i
+        adfirma d ≼ i
+        adfirma ¬ (d ≺ i)
+        adfirma ¬ (i ≻ d)
+    }
+    proba "-0.5 against u64::MAX" {
+        varia d64 d ← -0.5
+        varia u64 u ← 18446744073709551615
+        adfirma d ≺ u
+        adfirma ¬ (u ≺ d)
+    }
+}

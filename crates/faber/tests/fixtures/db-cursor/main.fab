@@ -1,0 +1,100 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:db"
+
+import from "norma:value"
+
+import from "norma:process"
+
+fn early(string path) → void ⇥ db.DbFault {
+    let db.RowCursor cursor ← db.query(path, "SELECT NULL", [])
+    return
+}
+
+fn raw_next(int connection) → value ⇥ value {
+    return call 'db:next' (connection) ↦ value
+}
+
+fn raw_closed(int connection) → bool {
+    do {
+        let value ignored ← raw_next(connection)
+        return false
+    }
+    catch fault {
+        return (value.get(fault, "kind") ↦ string ⊥ "invalid") ≡ "Closed"
+    }
+}
+
+fn raw_early(string path) → int ⇥ value {
+    let channel lease ← call 'db:open' (path)
+    let int id ← lease ↦ int
+    let list<value> parameters ← []
+    let list<value> args ← [id ↦ value, "SELECT NULL" ↦ value, parameters ↦ value]
+    let value metadata ← call 'db:query' (args) ↦ value
+    return id
+}
+
+@ cli { name = "db-cursor" }
+@ operand { type = string, binding = database }
+main args args {
+    do {
+        let db.RowCursor cursor ← db.query(args.database, "SELECT NULL AS first, 42 AS second", [])
+        assert (value.get(value.get_index(cursor.columns, 0), "name") ↦ string ⊥ "invalid") ≡ "first"
+        assert (value.get(value.get_index(cursor.columns, 1), "name") ↦ string ⊥ "invalid") ≡ "second"
+        let list<value> ∪ none row ← cursor.next()
+        assert row ⊭ none
+
+        if row ⊭ none {
+            assert row.length() ≡ 2
+            assert value.is_null(row[0])
+            assert (row[1] ↦ int ⊥ (-1)) ≡ 42
+        }
+
+        let list<value> ∪ none end ← cursor.next()
+        assert end ⊨ none
+        mut bool closed_error ← false
+
+        do {
+            cursor.next()
+        }
+        catch closed {
+            closed_error ← closed.kind ≡ "Closed"
+        }
+
+        assert closed_error
+        early(args.database)
+        let int raw_id ← raw_early(args.database) ⊥ (-1)
+        assert raw_closed(raw_id)
+        let db.Connection connection ← db.open(args.database)
+        assert connection.close() ⊥ false
+        let db.RowCursor fresh ← db.query(args.database, "SELECT NULL", [])
+        let list<value> ∪ none first ← fresh.next()
+        assert first ⊭ none
+
+        if first ⊭ none {
+            assert first.length() ≡ 1
+            assert value.is_null(first[0])
+        }
+
+        let list<value> ∪ none fresh_end ← fresh.next()
+        assert fresh_end ⊨ none
+        let db.RowCursor explicitly ← db.query(args.database, "SELECT 1", [])
+        assert explicitly.close() ⊥ false
+        mut bool explicit_closed ← false
+
+        do {
+            explicitly.next()
+        }
+        catch closed {
+            explicit_closed ← closed.kind ≡ "Closed"
+        }
+
+        assert explicit_closed
+    }
+    catch failure {
+        print "unexpected database failure"
+        process.exit_process(1)
+    }
+}

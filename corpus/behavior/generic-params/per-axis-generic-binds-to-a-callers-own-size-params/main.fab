@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::per_axis_generic_binds_to_a_callers_own_size_params"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio pass<magnitudo A, magnitudo B>(tensor<f32, [A, B]> value) → tensor<f32, [A, B]> {
+    redde value
+}
+
+functio caller<magnitudo M, magnitudo N>(tensor<f32, [M, N]> value) → tensor<f32, [M, N]> {
+    redde pass(value)
+}
+
+incipit {
+    sit tensor<f32, [2, 3]> value ← vacua
+    console.out ⇇ "§\n"(caller(value).longitudo())
+}

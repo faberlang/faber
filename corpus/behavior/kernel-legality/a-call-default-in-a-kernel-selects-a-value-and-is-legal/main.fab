@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/kernel_legality_test.rs::a_call_default_in_a_kernel_selects_a_value_and_is_legal"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum
+@ publica
+functio k(tensor<f32, [8]> x, varia tensor<f32, [8]> out) → vacuum {
+    itera ex x apud [i] filum lane sit v {
+        out[i] ← x.accipe([i + 1]) ⊥ 0.0
+    }
+}

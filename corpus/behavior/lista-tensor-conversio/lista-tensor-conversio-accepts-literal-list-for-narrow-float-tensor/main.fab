@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/lista_tensor_conversio_test.rs::lista_tensor_conversio_accepts_literal_list_for_narrow_float_tensor"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tf32[3] row ← [1.0, 2.0, 3.0] ↦ tensor<f32, [3]>
+    console.out ⇇ "§\n"(row.longitudo())
+}

@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_math_test.rs::lerp_accepts_equal_shape_weight_and_rejects_shape_mismatch"
+locale = "en"
+diagnostics = ["E0899"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<f64> la ← [0.0, 10.0]
+    let list<f64> lt ← [0.25, 0.5, 0.75]
+    let tensor<f64, [2]> a ← la ↦ tensor<f64, [2]>
+    let tensor<f64, [3]> t ← lt ↦ tensor<f64, [3]>
+    console.out ⇇ "§\n"(a.lerp(a, t))
+}

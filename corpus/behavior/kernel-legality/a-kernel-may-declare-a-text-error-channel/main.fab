@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/kernel_legality_test.rs::a_kernel_may_declare_a_text_error_channel"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum
+@ publica
+functio k(f32 x) → f32 ⇥ textus {
+    si x ≺ 0.0 {
+        iace 'negative'
+    }
+
+    redde x
+}

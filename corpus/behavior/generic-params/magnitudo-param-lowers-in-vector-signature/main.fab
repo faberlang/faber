@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::magnitudo_param_lowers_in_vector_signature"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio same_width<elem, magnitudo N>(vector<elem, [N]> v) → vector<elem, [N]> {
+    redde v
+}

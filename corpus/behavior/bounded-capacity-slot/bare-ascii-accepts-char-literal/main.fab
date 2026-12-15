@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bounded_capacity_slot_test.rs::bare_ascii_accepts_char_literal"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit ascii c ← 'x'
+    console.out ⇇ "§\n"(c)
+}

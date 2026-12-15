@@ -1,0 +1,27 @@
++++ toml
+origin = "corpus/behavior/k11/k11-index-form-rank-two-out-of-range-is-fatal-with-the-read-trap"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor set invalid index"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio store(numerus row) → vacuum ⇥ textus {
+    varia tf32[2, 2] t ← tf32[2, 2] {}
+    t[[row, 0]] ← 1.0
+}
+
+incipit {
+    fac {
+        store(5)
+    }
+    cape err {
+        console.out ⇇ "§\n"("caught")
+    }
+}

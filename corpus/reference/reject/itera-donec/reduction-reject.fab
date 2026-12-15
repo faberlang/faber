@@ -1,0 +1,24 @@
++++ toml
+embed = true
+locale = "en"
+term = "itera-donec-reduction-reject"
+kind = "reject"
+category = "loop"
+grammar = ["reducta_expr"]
+canonical = false
+summary = "`until` is refused on a reduction head."
+no_expected = "rejects"
+diagnostic = "E1769"
+diagnostics = ["E1769"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int> xs ← [1, 2, 3]
+    let int s ← reduce via sum from xs let x until x ≡ 2 { return x }
+    console.out ⇇ "§\n"(s)
+}

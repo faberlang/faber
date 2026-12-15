@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::constrained_generic_call_accepts_repeated_and_sugar_domains_structurally"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+@ radix { param = T, allowed = i32, allowed = i32 }
+@ radix { param = T, allowed = f32, allowed = f32 }
+functio id<T>(T x) → T {
+    redde x
+}
+
+incipit {
+    sit i32 n ← id<i32>(1 ∷ i32)
+    sit f32 f ← id<f32>(1.0 ∷ f32)
+    console.out ⇇ "§\n"(n)
+    console.out ⇇ "§\n"(f)
+}

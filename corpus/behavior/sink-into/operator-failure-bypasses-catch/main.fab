@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "bounded collection push at capacity"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut list<int, [1]> xs ← [1]
+
+    do {
+        xs ⇇ 2
+        console.out ⇇ "§\n"("unreachable")
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught")
+    }
+
+    console.out ⇇ "§\n"("after")
+}
+
++++ text stdout
+

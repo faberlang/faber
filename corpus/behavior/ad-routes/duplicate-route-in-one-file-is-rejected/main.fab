@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/ad_routes_test.rs::duplicate_route_in_one_file_is_rejected"
+locale = "la"
+diagnostics = ["E0553"]
+
+[routes]
+x = "@demo/x"
+
++++ faber
+@ ad 'x:y'
+functio f() { }
+@ ad 'x:y'
+functio g() { }

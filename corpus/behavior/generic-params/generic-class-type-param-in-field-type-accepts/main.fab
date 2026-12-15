@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::generic_class_type_param_in_field_type_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Something<A> {
+    varia A field
+}

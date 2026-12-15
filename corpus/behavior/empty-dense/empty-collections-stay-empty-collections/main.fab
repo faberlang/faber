@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/empty_dense_test.rs::empty_collections_stay_empty_collections"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `empty` at a list or map slot stays an empty collection of that type.
+main {
+    let list<int> a ← empty
+    let map<string, int> b ← empty
+    console.out ⇇ "§\n"(a.length())
+    console.out ⇇ "§\n"(b.length())
+}
+
++++ text stdout
+0
+0

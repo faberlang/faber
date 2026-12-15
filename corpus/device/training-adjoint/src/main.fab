@@ -1,0 +1,47 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Small linear-bias loss and its generated reverse-mode companion.
+# The forward is matmul, bias add, and mean; the companion exposes the three
+# tensor adjoints in input order.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/training-adjoint
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+
+@ radix { lane = "air" }
+@ radix backward "loss_backward"
+@ public
+kernel loss<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [M, N]> b) → f32 {
+    let _ product ← x ⋅ w
+    let _ shifted ← product + b
+    return shifted.mean()
+}
+
+main {
+    let list<f32> values ← [1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0]
+    let tensor<f32, [4, 4]> x ← values ↦ tensor<f32, [4, 4]>
+    let tensor<f32, [4, 4]> w ← values ↦ tensor<f32, [4, 4]>
+    let tensor<f32, [4, 4]> b ← values ↦ tensor<f32, [4, 4]>
+
+    console.out ⇇ "§\n"( loss(x, w, b))
+    let _ gradients ← loss_backward(x, w, b, null, 1.0)
+    let [dx, dw, db] ← gradients
+    console.out ⇇ "§\n"( dx[[0, 0]] coalesce 0.0)
+    console.out ⇇ "§\n"( dw[[1, 2]] coalesce 0.0)
+    console.out ⇇ "§\n"( db[[3, 3]] coalesce 0.0)
+}
+
++++ text stdout
+27.5
+0.625
+0.5
+0.0625

@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/collection_closure_test.rs::set_mappata_result_is_not_a_lista"
+locale = "la"
+diagnostics = ["E1040"]
+
++++ faber
+functio bad(copia<numerus> s) → lista<numerus> {
+    redde s.mappata(functio (numerus n) ∴ n * 2)
+}

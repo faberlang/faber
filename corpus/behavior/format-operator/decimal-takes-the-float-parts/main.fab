@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/format_test.rs::decimal_takes_the_float_parts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(d64 d) → textus {
+    redde (d ¶ ".2") + (d ¶ "*^+12.3") + (d ¶ "08") + (d ¶ "") + (d ¶ "e") + (d ¶ ".3e")
+}

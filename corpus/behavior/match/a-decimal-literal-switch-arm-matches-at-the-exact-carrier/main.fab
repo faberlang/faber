@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower_test.rs::decimal_literal_switch_matches_at_the_exact_carrier"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Patterns lower through the same exact-carrier seam as the scrutinee, so
+# the case compares Int carrier against Int carrier and hits.
+incipit {
+    sit d64 x ← 4.2
+
+    elige x {
+        casu 4.2 {
+            console.out ⇇ "§\n"("hit")
+        }
+        ceterum {
+            console.out ⇇ "§\n"("miss")
+        }
+    }
+}
+
++++ text stdout
+hit

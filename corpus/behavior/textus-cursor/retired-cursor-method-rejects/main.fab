@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+diagnostics = ["E0547"]
+
++++ faber
+# The text cursor method is `iterator()`; `cursor()` is retired.
+main {
+    let string text ← "salve"
+    let _ chars ← text.cursor()
+}

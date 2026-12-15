@@ -1,0 +1,83 @@
++++ toml
+embed = true
+term = "rumpe"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "fac_stmt", "cape_clause", "si_stmt", "arm", "ergo_joint", "rumpe_stmt", "perge_stmt", "itera_stmt", "sit_decl", "assignment", "place", "comparison", "equality", "equality_tail", "additive_expr", "expression", "literal", "nota_stmt"]
+category = "jump"
+canonical = false
+summary = "Break and continue in nested unbounded and for-range loops."
+syntax = "continue | break inside nested loops"
+related = ["perge", "itera"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# rumpe — break and continue in nested unbounded and range loops
+# =============================================================================
+#
+# What this teaches:
+#   • `rumpe` (break) and `perge` (continue) act on the innermost loop only
+#   • The same rule holds for unbounded and range-based `itera` loops
+#   • `perge` skips the rest of the body; a nested loop does not escape with it
+#
+# Common mistakes:
+#   • Expecting `rumpe` to exit both nested loops
+#   • Expecting `perge` to skip the outer loop's tail
+#
+# See also: perge, itera
+# =============================================================================
+
+main {
+    for range 1 … 3 let out {
+        for range 1 ‥ ∞ let inn {
+            if inn ≡ 2 {
+                continue
+            }
+
+            if inn ≽ 4 {
+                break
+            }
+
+            console.out ⇇ "§\n"("§.§"(out, inn))
+        }
+
+        if out ≡ 2 {
+            continue
+        }
+
+        console.out ⇇ "§\n"("after §"(out))
+    }
+
+    for exclusive 3 let i {
+        for exclusive 3 let j {
+            if j ≡ 1 {
+                continue
+            }
+
+            if i ≡ 1 {
+                break
+            }
+
+            console.out ⇇ "§\n"("ij § §"(i, j))
+        }
+    }
+}
+
++++ text stdout
+1.1
+1.3
+after 1
+2.1
+2.3
+3.1
+3.3
+after 3
+ij 0 0
+ij 0 2
+ij 2 0
+ij 2 2

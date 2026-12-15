@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn update(int index) {
+    mut list<int> values ← [0]
+    values[index + 1] ← 42
+    console.out ⇇ "§\n"("unreachable")
+}
+
+main {
+    update(9223372036854775807)
+}

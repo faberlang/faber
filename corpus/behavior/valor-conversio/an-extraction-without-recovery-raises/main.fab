@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/mir-emit-harness/src/sexp_valor_test.rs::a_failed_extraction_takes_the_recovery_or_raises_the_runner_text"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "value to list conversion failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An extraction that cannot succeed and has no recovery raises instead of
+# producing a wrong value.
+main {
+    let value xs ← [1, 2] ↦ value
+    let list<string> bad ← xs ↦ list<string>
+    console.out ⇇ "§\n"(bad)
+}

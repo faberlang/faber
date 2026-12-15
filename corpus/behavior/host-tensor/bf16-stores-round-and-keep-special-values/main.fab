@@ -1,0 +1,46 @@
++++ toml
+origin = "crates/faber/tests/run_host_tensor_jit_test.rs::bf16_host_tensor_stores_and_flat_lists_match_reference"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut tbf16[12] x ← tensor<bf16, [12]> {}
+    x[0] ← 0.1 ↦ bf16
+    x[1] ← 257.0 ↦ bf16
+    x[2] ← 1.00390625 ↦ bf16
+    x[3] ← 1.01171875 ↦ bf16
+    x[4] ← -0.1 ↦ bf16
+    x[5] ← x[0] * 3.0 ↦ bf16
+    let f64 positive ← ∞
+    let f64 negative ← -∞
+    let f64 quiet ← NaN
+    x[8] ← positive ↦ bf16
+    x[9] ← negative ↦ bf16
+    x[10] ← quiet ↦ bf16
+    x[11] ← -0.0 ↦ bf16
+    console.out ⇇ "§\n"(x.flatten())
+    let list<bf16> values ← [0.1 ↦ bf16, 1.00390625 ↦ bf16, 1.01171875 ↦ bf16]
+    let tbf16[3] y ← values ↦ tensor<bf16, [3]>
+    console.out ⇇ "§\n"(y.flatten())
+    console.out ⇇ "§\n"(y.sum())
+    let tbf16[3] filled ← y.fill(0.1 ↦ bf16)
+    console.out ⇇ "§\n"(filled.flatten())
+    console.out ⇇ "§\n"(y.flatten())
+    mut tbf16[3] inplace ← tensor<bf16, [3]> {}
+    let tbf16[3] alias ← inplace
+    inplace.fill(257.0 ↦ bf16)
+    console.out ⇇ "§\n"(alias.flatten())
+}
+
++++ text stdout
+[0.100097656, 256.0, 1.0, 1.015625, -0.100097656, 0.30078125, 0.0, 0.0, inf, -inf, NaN, -0.0]
+[0.100097656, 1.0, 1.015625]
+2.1157227
+[0.100097656, 0.100097656, 0.100097656]
+[0.100097656, 1.0, 1.015625]
+[256.0, 256.0, 256.0]

@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-module/src/mir/axis_residual_run_test.rs::extrema_methods_reduce_over_an_axis_with_numeric_identities"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let tf32[2, 3] grid ← flat ↦ tensor<f32, [2, 3]>
+    let tf32[2] highs ← grid.max(axis 1)
+    let tf32[2] lows ← grid.min(axis 1)
+    let f32 whole_high ← grid.max()
+    let f32 whole_low ← grid.min()
+    console.out ⇇ "§\n"(highs[0])
+    console.out ⇇ "§\n"(highs[1])
+    console.out ⇇ "§\n"(lows[0])
+    console.out ⇇ "§\n"(lows[1])
+    console.out ⇇ "§\n"(whole_high)
+    console.out ⇇ "§\n"(whole_low)
+}
+
++++ text stdout
+3.0
+6.0
+1.0
+4.0
+6.0
+1.0

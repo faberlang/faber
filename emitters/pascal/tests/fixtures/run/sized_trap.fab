@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    mut u8 x ← 200
+    print x
+    x ← x + 100
+    print "unreachable"
+}

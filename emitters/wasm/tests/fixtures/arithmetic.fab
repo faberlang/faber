@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+const int BASE = 10
+
+fn fib(int n) → int {
+    if n ≼ 1 then return n
+
+    return fib(n - 1) + fib(n - 2)
+}
+
+fn hypot_sq(float a, float b) → float {
+    return a * a + b * b
+}
+
+main {
+    let int f ← fib(BASE)
+    console.write_line(«fib=§»(f))
+    let float h ← hypot_sq(3.0, 4.0)
+    console.write_line(«hypot_sq=§»(h))
+    let int rem ← (47 % 6) + (3 ∧ 7)
+    console.write_line(«rem=§»(rem))
+}

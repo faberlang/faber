@@ -1,0 +1,30 @@
++++ toml
+embed = true
+locale = "la"
+term = "itera-filum-inconsistent-written-coordinate-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "apud_clause", "filum_clause", "assignment", "expression"]
+canonical = false
+summary = "Writes to one storage use incompatible lane-row pitches; choose one consistent disjoint layout."
+no_expected = "rejects"
+diagnostics = ["E0884"]
+
+[case.expect]
+check_only = true
+stderr_contains = "inconsistent_written_coordinate"
+
++++ faber
+
+# This intentionally refused thread loop is not independent. Writes to one storage use incompatible lane-row pitches; choose one consistent disjoint layout.
+incipit {
+    varia tensor<numerus, [3]> lanes ← vacua
+    varia tensor<numerus, [15]> scratch ← vacua
+
+    itera ex lanes apud [i] filum lane sit value {
+        itera ante 4 sit j {
+            scratch[[i * 4 + j]] ← 1
+            scratch[[i * 5 + j]] ← 2
+        }
+    }
+}

@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_construction_test.rs::generic_union_variant_construction_binds_to_applied_expected_type"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+discretio Cista<T> {
+    Plena {
+        T res
+    }
+}
+
+functio facere() → Cista<numerus> {
+    sit Cista<numerus> x ← finge Plena { res = 1 }
+    redde x
+}

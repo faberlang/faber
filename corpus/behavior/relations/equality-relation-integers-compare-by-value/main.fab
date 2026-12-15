@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/word_literal_equality_test.rs::typed_integer_operands_compare_by_exact_value"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"(1 ∷ i64 ≡ 1 ∷ u64)
+    console.out ⇇ "§\n"(1 ∷ i64 ≡ 2 ∷ u64)
+}
+
++++ text stdout
+true
+false

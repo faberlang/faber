@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::k11_accipe_reads_through_a_copy_parameter"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio lege(exemplum tf32[2] t, numerus i) → f32 {
+    redde t.accipe([i]) ⊥ 7.0
+}
+
+incipit {
+    varia tf32[2] t ← tf32[2] {}
+    t[1] ← 4.0
+    console.out ⇇ "§\n"(lege(exemplum t, 1))
+    console.out ⇇ "§\n"(lege(exemplum t, 9))
+}
+
++++ text stdout
+4.0
+7.0

@@ -1,0 +1,502 @@
+# Event-driven Lean CPU corpus workflow (`needs:corpus-lean`).
+#
+# Triggered when `needs:corpus-lean` is applied to an open tracking issue (opened by
+# `build-faber.yml` after synchronous macOS + Linux builds publish to `faber-edge`, or manually)
+# or via `workflow_dispatch`.
+#
+# Runs Cranelift (`clif-jit`, `--device cpu`) across the core suites (`reference`, `product`,
+# `behavior`) using the exact edge binary for that commit (local `full` cache or downloaded from
+# `faber-edge`), records the deterministic status report on the tracking issue, and:
+#   - if NEW regressions (`regressed` / `new_failing`) or suite errors occurred: lists them in the
+#     comment, strips `needs:corpus-lean` and `corpus-report`, adds `faber`, `regression`,
+#     `priority:p1`, `status:triage`, and leaves the issue open for triage;
+#   - otherwise: links any older `still_regressed` / `vs_green` cases to the issue where each
+#     first regressed (persisted in `corpus-handoff/first-regressed.json`), strips
+#     `needs:corpus-lean`, and closes the tracking issue.
+# When the edge run passes with zero suite errors and zero regressions (including `still_regressed`
+# and vs the saved last-green baseline) and all native emitter probes pass, updates `edge-green.json` on `faber-edge` so the nightly
+# release cuts from that verified commit.
+name: Needs Corpus Lean
+run-name: "Needs Corpus Lean #${{ github.event_name == 'issues' && github.event.issue.number || inputs.issue }}"
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Tracking issue number on faberlang/faber
+        required: true
+        type: number
+
+concurrency:
+  group: needs-corpus-lean
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  corpus-lean:
+    name: Corpus Lean (clif-jit CPU)
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.label.name == 'needs:corpus-lean' &&
+       github.event.issue.state == 'open' &&
+       github.event.issue.pull_request == null)
+    runs-on: [self-hosted, faber-corpus]
+    timeout-minutes: 60
+    env:
+      # Phase-1 budget: default suites x (SUITE_TIMEOUT_S + SUITE_CLEANUP_S).  The job
+      # deadline also covers the binary resolver wait and deterministic reporting.
+      SUITE_BUDGET_S: "1860"
+      KIND: lean
+      RESULTS: ${{ vars.MACOS_CACHE_ROOT || '/tmp/faber-cache' }}/corpus-results
+      ISSUE_NUM: ${{ github.event_name == 'issues' && format('{0}', github.event.issue.number) || inputs.issue }}
+    steps:
+      - name: Mint repo-scoped App token
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.FABER_APP_ID }}
+          private-key: ${{ secrets.FABER_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
+          permission-issues: write
+          permission-pull-requests: read
+          permission-metadata: read
+
+      - name: Resolve pinned edge/lean faber binary
+        id: faber
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PUBLISH_TOKEN: ${{ secrets.FABER_PUBLISH_TOKEN }}
+          RELEASE_REPO: faberlang/releases
+          EDGE_TAG: faber-edge
+          TRIPLE: aarch64-apple-darwin
+        run: |
+          set -euo pipefail
+          full_builds=${{ vars.MACOS_CACHE_ROOT || '/tmp/faber-cache' }}/faber-builds/full
+          lean_builds=${{ vars.MACOS_CACHE_ROOT || '/tmp/faber-cache' }}/faber-builds/lean
+          body=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUM" -q .body 2>/dev/null || true)
+          eval "$(python3 - "$body" <<'PY'
+          import json, re, shlex, sys
+          want, is_edge, meta_epoch = "", "false", "0"
+          m = re.search(r"<!--\s*corpus-meta\s+(\{.*?\})\s*-->", sys.argv[1] or "", re.S)
+          if m:
+              try:
+                  meta = json.loads(m.group(1))
+                  sha = str(meta.get("sha") or "").strip().lower()
+                  if re.fullmatch(r"[0-9a-f]{7,40}", sha):
+                      want = sha
+                  if meta.get("edge") is True:
+                      is_edge = "true"
+                  meta_epoch = str(int(meta.get("commit_epoch") or 0))
+              except Exception:
+                  pass
+          print(f"want={shlex.quote(want)}")
+          print(f"is_edge={shlex.quote(is_edge)}")
+          print(f"meta_epoch={shlex.quote(meta_epoch)}")
+          PY
+          )"
+
+          faber_bin=""
+          commit=""
+          commit_epoch="$meta_epoch"
+
+          if [ "$is_edge" = "true" ] && [ -n "$want" ]; then
+            # 1. Fast path: local full (edge) build already installed on this studio.
+            if [ -f "$full_builds/$want/ok" ] && [ -x "$full_builds/$want/faber" ]; then
+              commit=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha"])' "$full_builds/$want/meta.json")
+              commit_epoch=$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1])).get("commit_epoch", 0)))' "$full_builds/$want/meta.json")
+              faber_bin="$full_builds/$want/faber"
+              echo "Resolved local edge full build ${commit:0:10} ($full_builds/$want)"
+            fi
+
+            # 2. Download exact named faber-edge archive + identity from faberlang/releases (no globbing).
+            if [ -z "$faber_bin" ]; then
+              dl="$RUNNER_TEMP/edge-download"
+              rm -rf "$dl" && mkdir -p "$dl"
+              if GH_TOKEN="${PUBLISH_TOKEN:-$GH_TOKEN}" gh release download "$EDGE_TAG" --repo "$RELEASE_REPO" \
+                  --pattern "edge-${TRIPLE}.json" --dir "$dl" --clobber 2>/dev/null; then
+                eval "$(python3 - "$dl/edge-${TRIPLE}.json" <<'PY'
+          import json, shlex, sys
+          d = json.load(open(sys.argv[1]))
+          print(f"edge_sha={shlex.quote(str(d.get('sha', '')).strip().lower())}")
+          print(f"edge_epoch={shlex.quote(str(int(d.get('commit_epoch') or 0)))}")
+          print(f"edge_archive={shlex.quote(str(d.get('archive', '')).strip())}")
+          print(f"edge_checksum={shlex.quote(str(d.get('checksum', '')).strip())}")
+          print(f"edge_identity={shlex.quote(str(d.get('identity', '')).strip())}")
+          PY
+                )"
+                if { [ "$edge_sha" = "$want" ] || [[ "$edge_sha" == "$want"* ]]; } \
+                   && [ -n "$edge_archive" ] && [ -n "$edge_checksum" ] && [ -n "$edge_identity" ]; then
+                  GH_TOKEN="${PUBLISH_TOKEN:-$GH_TOKEN}" gh release download "$EDGE_TAG" --repo "$RELEASE_REPO" \
+                    --pattern "$edge_archive" \
+                    --pattern "$edge_checksum" \
+                    --pattern "$edge_identity" \
+                    --dir "$dl" --clobber
+                  id_sha=$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1])).get("sourceCommit", "")).strip().lower())' "$dl/$edge_identity")
+                  if [ "$id_sha" != "$edge_sha" ]; then
+                    echo "::warning::faber-edge identity sourceCommit (${id_sha}) != edge metadata (${edge_sha}); falling back to studio cache"
+                  else
+                    (cd "$dl" && shasum -a 256 -c "$edge_checksum")
+                    extract="$RUNNER_TEMP/edge-bin"
+                    rm -rf "$extract" && mkdir -p "$extract"
+                    tar -xzf "$dl/$edge_archive" -C "$extract"
+                    [ -x "$extract/bin/faber" ] || { echo "::error::faber-edge archive missing bin/faber"; exit 1; }
+                    commit="$edge_sha"
+                    commit_epoch="$edge_epoch"
+                    faber_bin="$extract/bin/faber"
+                    echo "Resolved verified faber-edge binary ${commit:0:10} ($faber_bin)"
+                  fi
+                fi
+              fi
+            fi
+
+            # 3. Fallback: wait briefly for faber-sync to copy the full edge build onto this studio.
+            if [ -z "$faber_bin" ]; then
+              for _ in $(seq 1 16); do
+                found=()
+                for d in "$full_builds/$want"*; do
+                  [ -f "$d/ok" ] && [ -x "$d/faber" ] && found+=("$d")
+                done
+                if [ "${#found[@]}" -eq 1 ]; then
+                  dir="${found[0]}"
+                  commit=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha"])' "$dir/meta.json")
+                  commit_epoch=$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1])).get("commit_epoch", 0)))' "$dir/meta.json")
+                  [ "$commit" = "$(basename "$dir")" ] || { echo "::error::$dir/meta.json names $commit"; exit 1; }
+                  faber_bin="$dir/faber"
+                  echo "Resolved synced edge full build ${commit:0:10} ($dir)"
+                  break
+                fi
+                [ "${#found[@]}" -gt 1 ] && { echo "::error::$want names more than one full build"; exit 1; }
+                sleep 15
+              done
+            fi
+
+            if [ -z "$faber_bin" ]; then
+              echo "::error::no edge full build of $want available locally or on faber-edge"
+              exit 1
+            fi
+          else
+            if [ -n "$want" ]; then
+              dir=""
+              for _ in $(seq 1 24); do
+                found=()
+                for d in "$lean_builds/$want"*; do [ -f "$d/ok" ] && found+=("$d"); done
+                [ "${#found[@]}" -eq 1 ] && { dir=${found[0]}; break; }
+                [ "${#found[@]}" -gt 1 ] && { echo "::error::$want names more than one build"; exit 1; }
+                sleep 15
+              done
+              if [ -z "$dir" ]; then
+                echo "::error::no complete Build faber lean build of $want on this studio after 6m wait"
+                exit 1
+              fi
+            else
+              dir=$(cd "$lean_builds/current" && pwd -P)
+              [ -f "$dir/ok" ] || { echo "::error::$dir is not a complete build"; exit 1; }
+            fi
+            commit=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha"])' "$dir/meta.json")
+            commit_epoch=$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1])).get("commit_epoch", 0)))' "$dir/meta.json")
+            [ "$commit" = "$(basename "$dir")" ] || { echo "::error::$dir/meta.json names $commit"; exit 1; }
+            faber_bin="$dir/faber"
+            echo "Resolved lean build ${commit:0:10} ($dir)"
+          fi
+
+          {
+            echo "commit=$commit"
+            echo "commit_epoch=$commit_epoch"
+            echo "faber=$faber_bin"
+            echo "is_edge=$is_edge"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Prepare lane and extract corpus tools from origin/main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.faber.outputs.commit }}
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/corpus-tools"
+          rm -rf "$tools" && mkdir -p "$tools"
+          if [ -n "${LANE_REPO:-}" ] || [ -n "${LANE_DIR:-}" ]; then
+            if [ -n "${LANE_REPO:-}" ] && [ -d "$LANE_REPO/.git" ]; then
+              find "$LANE_REPO/.git" -name '*.lock' -delete 2>/dev/null || true
+              git -C "$LANE_REPO" config core.hooksPath /dev/null
+              git -C "$LANE_REPO" show "origin/main:.github/lane/prepare" > "$RUNNER_TEMP/prepare" 2>/dev/null \
+                || cp "$(command -v lane-prepare)" "$RUNNER_TEMP/prepare"
+            else
+              cp "$(command -v lane-prepare)" "$RUNNER_TEMP/prepare"
+            fi
+            repo=$(bash "$RUNNER_TEMP/prepare" "$COMMIT")
+            # Refresh origin/main directly from GitHub into the prepared repo (org-pool lanes
+            # prepare $LANE_DIR/repos/<repo> rather than $LANE_REPO) so we never run a stale script.
+            auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+            GIT_TERMINAL_PROMPT=0 git -C "$repo" \
+              -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+              fetch -q "https://github.com/${GITHUB_REPOSITORY}.git" "+refs/heads/main:refs/remotes/origin/main"
+            git -C "$repo" show "origin/main:.github/corpus/run-needs-corpus" > "$tools/run-needs-corpus"
+            git -C "$repo" show "origin/main:.github/corpus/emitter-issues.py" > "$tools/emitter-issues.py"
+            chmod +x "$tools/run-needs-corpus"
+            echo "REPO_DIR=$repo" >> "$GITHUB_ENV"
+            echo "CORPUS_TOOLS=$tools" >> "$GITHUB_ENV"
+            echo "USE_CHECKOUT=0" >> "$GITHUB_ENV"
+          else
+            echo "REPO_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+            echo "CORPUS_TOOLS=$GITHUB_WORKSPACE/.github/corpus" >> "$GITHUB_ENV"
+            echo "USE_CHECKOUT=1" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/checkout@v4
+        if: env.USE_CHECKOUT == '1'
+        with:
+          ref: ${{ steps.faber.outputs.commit }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      # Use runner-independent workspace-relative paths for `actions/cache`: self-hosted studios
+      # expand `${{ runner.temp }}` to distinct absolute paths (`faber-corpus-01` vs `faber-corpus-02`),
+      # which hashes to different cache versions and isolates the two studios from each other.
+      - name: Clean cache staging directories
+        run: rm -rf "$GITHUB_WORKSPACE/.corpus-handoff" "$GITHUB_WORKSPACE/.edge-green-baseline"
+
+      - name: Restore previous run handoff results
+        uses: actions/cache/restore@v4
+        with:
+          path: .corpus-handoff
+          key: needs-corpus-lean-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: needs-corpus-lean-
+
+      - name: Restore last-green edge baseline
+        uses: actions/cache/restore@v4
+        with:
+          path: .edge-green-baseline
+          key: edge-green-baseline-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: edge-green-baseline-
+
+      - name: Merge previous results into studio history
+        id: merge
+        run: |
+          mkdir -p "$RESULTS" "$RUNNER_TEMP/corpus-evidence"
+          rm -rf "$RUNNER_TEMP/corpus-previous" "$RUNNER_TEMP/corpus-handoff" "$RUNNER_TEMP/edge-green-baseline"
+          if [ -d "$GITHUB_WORKSPACE/.corpus-handoff" ]; then
+            mv "$GITHUB_WORKSPACE/.corpus-handoff" "$RUNNER_TEMP/corpus-previous"
+            for f in "$RUNNER_TEMP"/corpus-previous/*.jsonl; do
+              [ -f "$f" ] || continue
+              [ -e "$RESULTS/$(basename "$f")" ] || cp "$f" "$RESULTS/"
+            done
+          fi
+          mkdir -p "$RUNNER_TEMP/corpus-handoff"
+          if [ -f "$RUNNER_TEMP/corpus-previous/first-regressed.json" ]; then
+            cp -p "$RUNNER_TEMP/corpus-previous/first-regressed.json" "$RUNNER_TEMP/corpus-handoff/"
+          fi
+          if [ -d "$GITHUB_WORKSPACE/.edge-green-baseline" ]; then
+            mv "$GITHUB_WORKSPACE/.edge-green-baseline" "$RUNNER_TEMP/edge-green-baseline"
+          else
+            mkdir -p "$RUNNER_TEMP/edge-green-baseline"
+          fi
+
+      - name: Load native emitter results for this edge commit
+        if: steps.faber.outputs.is_edge == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.FABER_PUBLISH_TOKEN }}
+          COMMIT: ${{ steps.faber.outputs.commit }}
+        run: |
+          # An unavailable receipt is a reportable red result. Never reuse stale evidence.
+          out="$RUNNER_TEMP/corpus-evidence/edge.json"
+          rm -f "$out" "$RUNNER_TEMP/corpus-verdict.json"
+          gh release download faber-edge --repo faberlang/releases --pattern "edge-emitters-$COMMIT.json" --output "$out" || rm -f "$out"
+
+      - name: Run Corpus Lean
+        id: run_corpus
+        working-directory: ${{ env.REPO_DIR }}
+        env:
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ env.ISSUE_NUM }}
+          KIND: lean
+          COMMIT: ${{ steps.faber.outputs.commit }}
+          FABER: ${{ steps.faber.outputs.faber }}
+          RESULTS: ${{ env.RESULTS }}
+          HANDOFF_DIR: ${{ runner.temp }}/corpus-handoff
+          EVIDENCE_DIR: ${{ runner.temp }}/corpus-evidence
+          EDGE_GREEN_BASELINE_DIR: ${{ runner.temp }}/edge-green-baseline
+          VERDICT_PATH: ${{ runner.temp }}/corpus-verdict.json
+          EDGE_BUILD: ${{ steps.faber.outputs.is_edge }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_READ_TOKEN: ${{ github.token }}
+        run: python3 "$CORPUS_TOOLS/run-needs-corpus"
+
+      - name: Promote green edge commit for nightly release
+        id: promote
+        if: steps.faber.outputs.is_edge == 'true' && steps.run_corpus.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.FABER_PUBLISH_TOKEN }}
+          RELEASE_REPO: faberlang/releases
+          EDGE_TAG: faber-edge
+          COMMIT: ${{ steps.faber.outputs.commit }}
+          COMMIT_EPOCH: ${{ steps.faber.outputs.commit_epoch }}
+          VERDICT_PATH: ${{ runner.temp }}/corpus-verdict.json
+          HANDOFF_DIR: ${{ runner.temp }}/corpus-handoff
+          BASELINE_DIR: ${{ runner.temp }}/edge-green-baseline
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          echo "updated_baseline=0" >> "$GITHUB_OUTPUT"
+          if [ ! -f "$VERDICT_PATH" ]; then
+            echo "No verdict file written (flow paused or skipped); leaving edge-green.json unchanged" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          verdict=$(python3 - "$VERDICT_PATH" "$COMMIT" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1]))
+          want = sys.argv[2]
+          if data.get("sha") != want:
+              print(f"mismatch:{data.get('sha')}")
+          elif data.get("green") is True and data.get("emitters_green") is True:
+              print("green")
+          else:
+              print(
+                  f"red:emitters={data.get('emitters_green')},errors={data.get('suite_errors')},regressed={data.get('regressed')},"
+                  f"still_regressed={data.get('still_regressed')},vs_green={data.get('vs_green')}"
+              )
+          PY
+          )
+          if [ "$verdict" != "green" ]; then
+            echo "Edge gate RED at ${COMMIT:0:10} (${verdict}); edge-green.json stays at previous verified commit" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # Query asset inventory loudly so transient API errors never masquerade as missing edge-green.json.
+          assets_list=$(gh api "repos/$RELEASE_REPO/releases/tags/$EDGE_TAG" -q '.assets[].name')
+          prev_epoch=0
+          mkdir -p "$RUNNER_TEMP/edge-green-prev"
+          if grep -qxF "edge-green.json" <<<"$assets_list"; then
+            gh release download "$EDGE_TAG" --repo "$RELEASE_REPO" --pattern "edge-green.json" \
+              --dir "$RUNNER_TEMP/edge-green-prev" --clobber
+            prev_epoch=$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1])).get("commit_epoch", 0)))' \
+              "$RUNNER_TEMP/edge-green-prev/edge-green.json")
+          fi
+          if [ "$COMMIT_EPOCH" -lt "$prev_epoch" ]; then
+            echo "edge-green.json already holds a newer commit (epoch ${prev_epoch} > ${COMMIT_EPOCH}); leaving untouched" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          out="$RUNNER_TEMP/edge-green.json"
+          python3 - "$out" <<'PY'
+          import datetime, json, os, sys
+          payload = {
+              "sha": os.environ["COMMIT"],
+              "commit_epoch": int(os.environ["COMMIT_EPOCH"]),
+              "verified_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "corpus_issue": int(os.environ["ISSUE_NUM"]),
+              "corpus_run_url": os.environ["RUN_URL"],
+              "emitters_green": True,
+              "emitters": json.load(open(os.environ["VERDICT_PATH"]))["emitters"],
+          }
+          with open(sys.argv[1], "w", encoding="utf-8") as f:
+              json.dump(payload, f, indent=2, sort_keys=True)
+              f.write("\n")
+          PY
+          gh release upload "$EDGE_TAG" --repo "$RELEASE_REPO" --clobber "$out"
+
+          # Snapshot this green run's completed JSONL files as the new green baseline for both studios.
+          python3 - "$VERDICT_PATH" "$HANDOFF_DIR" "$BASELINE_DIR" <<'PY'
+          import json, os, shutil, sys
+          verdict = json.load(open(sys.argv[1]))
+          handoff, baseline = sys.argv[2], sys.argv[3]
+          os.makedirs(baseline, exist_ok=True)
+          for key, fname in (verdict.get("jsonl_by_suite") or {}).items():
+              src = os.path.join(handoff, fname)
+              if fname and os.path.isfile(src):
+                  shutil.copy2(src, os.path.join(baseline, f"{key}.jsonl"))
+          PY
+          rm -rf "$GITHUB_WORKSPACE/.edge-green-baseline"
+          cp -pR "$BASELINE_DIR" "$GITHUB_WORKSPACE/.edge-green-baseline"
+          echo "updated_baseline=1" >> "$GITHUB_OUTPUT"
+          echo "Edge gate GREEN: updated edge-green.json -> ${COMMIT:0:10}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Save updated green edge baseline
+        if: steps.promote.outputs.updated_baseline == '1' && github.event_name != 'issues'
+        uses: actions/cache/save@v4
+        with:
+          path: .edge-green-baseline
+          key: edge-green-baseline-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Check whether handoff has completed JSONL
+        id: handoff
+        if: always() && steps.merge.outcome == 'success'
+        run: |
+          has=0
+          for f in "$RUNNER_TEMP"/corpus-handoff/*.jsonl; do
+            [ -f "$f" ] && { has=1; break; }
+          done
+          rm -rf "$GITHUB_WORKSPACE/.corpus-handoff"
+          if [ "$has" = "1" ]; then
+            cp -pR "$RUNNER_TEMP/corpus-handoff" "$GITHUB_WORKSPACE/.corpus-handoff"
+          fi
+          echo "has_files=$has" >> "$GITHUB_OUTPUT"
+
+      - name: Save handoff results for next run
+        if: always() && steps.handoff.outputs.has_files == '1' && github.event_name != 'issues'
+        uses: actions/cache/save@v4
+        with:
+          path: .corpus-handoff
+          key: needs-corpus-lean-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload corpus evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: needs-corpus-lean-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/corpus-evidence
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Identify emitter owners with actionable failures
+        if: steps.faber.outputs.is_edge == 'true' && steps.run_corpus.outcome == 'success'
+        id: owners
+        run: |
+          names=$(python3 "$CORPUS_TOOLS/emitter-issues.py" "$RUNNER_TEMP/corpus-verdict.json" owners)
+          echo "repos=$names" >> "$GITHUB_OUTPUT"
+
+      - name: Mint issue access only for affected repositories
+        if: steps.owners.outputs.repos != ''
+        id: owner-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.FABER_APP_ID }}
+          private-key: ${{ secrets.FABER_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.owners.outputs.repos }}
+          permission-issues: write
+
+      - name: File or update emitter regression reports
+        if: steps.owners.outputs.repos != ''
+        env:
+          GH_TOKEN: ${{ steps.owner-token.outputs.token }}
+        run: python3 "$CORPUS_TOOLS/emitter-issues.py" "$RUNNER_TEMP/corpus-verdict.json" report
+
+      - name: Unblock label on early workflow failure
+        if: failure() || cancelled()
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUM/labels" -q '.[].name' 2>/dev/null || true)
+          has_trigger=$(grep -Fx "needs:corpus-lean" <<<"$labels" || true)
+          has_report=$(grep -Fx "corpus-report" <<<"$labels" || true)
+          if [ -n "$has_trigger" ] || [ -n "$has_report" ]; then
+            msg=$(printf '<!-- corpus-report kind:lean status:workflow-error -->\nCorpus `lean` workflow failed or was cancelled before closeout ([run](%s)). Left open for inspection.' "$RUN_URL")
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUM/comments" \
+              -f body="$msg" >/dev/null || true
+            if [ -n "$has_trigger" ]; then
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUM/labels/needs%3Acorpus-lean" >/dev/null || true
+            fi
+          fi

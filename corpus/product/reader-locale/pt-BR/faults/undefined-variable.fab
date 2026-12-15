@@ -1,0 +1,10 @@
++++ toml
+locale = "pt-BR"
+
++++ faber
+importe de "norma:console"
+
+# Fault: use of an undeclared name (SEM008 undefined_name).
+principal {
+  console.out ⇇ "§\n"( ausente)
+}

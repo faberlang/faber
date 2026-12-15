@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/entry_exit_test.rs::entry_exit_does_not_override_a_body_trap"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer division failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A trap in the entry body surfaces as a runner error with its own identity;
+# the entry `exit 3` clause never runs.
+main exit 3 {
+    let int x ← 0
+    console.out ⇇ "§\n"(100 / x)
+}
+
++++ text stdout

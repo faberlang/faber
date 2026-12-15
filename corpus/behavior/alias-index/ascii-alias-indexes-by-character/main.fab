@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-hir-ts/src/expr_test.rs::alias_of_ascii_index_emits_ascii_index"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An alias of ascii indexes like ascii: each element is one character.
+type Code = ascii
+
+main {
+    let Code c ← 'abc'
+    console.out ⇇ "§\n"(c[0])
+    console.out ⇇ "§\n"(c[2])
+}
+
++++ text stdout
+a
+c

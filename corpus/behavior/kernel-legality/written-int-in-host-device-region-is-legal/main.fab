@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/kernel_legality_test.rs::written_int_in_host_device_region_is_legal"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio host_fn() → vacuum {
+    fac machina {
+        sit numerus x ← 1
+        sit numerus y ← x + 2
+    }
+}

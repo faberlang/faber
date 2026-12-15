@@ -1,0 +1,2529 @@
+#!/usr/bin/env python3
+"""run-needs-corpus: event-driven Lean/Full CPU corpus runner invoked by needs-corpus-{lean,full}.yml.
+
+Workflow lifecycle:
+  1. Validates the tracking issue (open, non-PR, trusted author, corpus label guard on dispatch)
+     and checks models.toml flow switch.
+  2. Runs the deterministic CPU corpus suites (`lean`: clif-jit over reference/product/behavior;
+     `full`: aggregated ts/go/rust/python/swift/c over reference) using the pre-built cached faber
+     binary at the pinned commit with scrubbed env and per-suite timeouts.
+  3. Compares strictly against completed prior JSONLs (having a `summary` record, preferring a
+     different SHA on same-SHA retries) and evaluates the edge-green verdict.
+  4a. For `lean` (100% deterministic, no LLM):
+      - Tracks `case -> {issue, sha}` in `HANDOFF_DIR/first-regressed.json` (pruned when passing).
+        First sightings of `regressed` / `new_failing` / `still_regressed` / `vs_green` all seed
+        an origin (including close-only runs that only see already-open older regressions).
+      - Posts the status table + regression details to the tracking issue.
+      - If NEW regressions (`regressed`, `new_failing`) or `suite_errors` occurred:
+        - When 2+ subsystems have new failures, fans out focused child issues (up to
+          `MAX_LEAN_FANOUT`) and closes the gate rollup if no `suite_errors` or unfiled
+          subsystems remain.
+        - Otherwise strips `needs:corpus-lean` and `corpus-report`, adds `faber` +
+          `regression`/`priority:p1` (or `corpus-failure`/`priority:p2` for pure `new_failing`) +
+          `status:triage`, and leaves the issue open for triage.
+      - Otherwise (including when only older `still_regressed` / `vs_green` cases remain): links
+        any older regressions to the issue where each first regressed, strips `needs:corpus-lean`,
+        and closes the tracking issue as completed.
+  4b. For `full`: matches open `regression` / `corpus-failure` issues against fresh JSONL results, runs a bounded
+      read-only LLM loop (`pi-json --role corpus`, GH tokens scrubbed), applies guardrail-validated
+      actions (close / update / create), posts the receipt, strips `needs:corpus-full`, and closes
+      the tracking issue.
+"""
+
+from __future__ import annotations
+
+import glob
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+from pathlib import Path
+from urllib.parse import quote
+
+REPO = os.environ.get("REPO", "faberlang/faber")
+ISSUE = int(os.environ.get("ISSUE", "0") or "0")
+KIND = (os.environ.get("KIND", "lean") or "lean").strip().lower()
+CADENCE_MODE = os.environ.get("CADENCE_MODE", "").strip().lower() in ("1", "true", "yes")
+CORPUS_TARGETS = os.environ.get("CORPUS_TARGETS", "").strip()
+CORPUS_SUITES = os.environ.get("CORPUS_SUITES", "").strip()
+COMMIT = (os.environ.get("COMMIT", "") or "").strip()
+FABER = os.environ.get("FABER", "")
+RESULTS = os.environ.get("RESULTS", "")
+HANDOFF_DIR = os.environ.get("HANDOFF_DIR", "")
+EVIDENCE_DIR = os.environ.get("EVIDENCE_DIR", "")
+CORPUS_SCHEMA = os.environ.get("CORPUS_SCHEMA", "")
+PI_JSON = os.environ.get("PI_JSON", "")
+EVENT_NAME = os.environ.get("EVENT_NAME", "issues")
+RUN_ID = os.environ.get("RUN_ID", "")
+RUN_URL = os.environ.get("RUN_URL", "")
+MODELS_TOML = Path(os.environ.get("MODELS_TOML", os.path.join(os.environ.get("MACOS_CACHE_ROOT", "/tmp/faber-cache"), "models.toml")))
+RUST_CORPUS_TARGET_DIR = os.environ.get("RUST_CORPUS_TARGET_DIR", os.path.join(os.environ.get("MACOS_CACHE_ROOT", "/tmp/faber-cache"), "corpus-rust-target"))
+
+SERIES = "edge-"
+SUITE_TIMEOUT_S = int(os.environ.get("SUITE_TIMEOUT_S", "600") or "600")
+SUITE_CLEANUP_S = int(os.environ.get("SUITE_CLEANUP_S", "20") or "20")
+LLM_MAX_SECONDS = int(os.environ.get("LLM_MAX_SECONDS", "600") or "600")
+# Total wall-clock allowance for all corpus suites in one run, including the per-suite
+# timeout cleanup.  Zero preserves the legacy behaviour of giving every suite SUITE_TIMEOUT_S.
+SUITE_BUDGET_S = int(os.environ.get("SUITE_BUDGET_S", "0") or "0")
+# Workflow budget inputs, kept in sync with needs-corpus-{lean,full}.yml and their tests:
+# the resolver waits up to 24 * 15s for a build, and the remaining steps (handoff, artifact,
+# unblock label) need a reporting reserve.
+BINARY_RESOLVE_WAIT_S = 360
+REPORT_RESERVE_S = 300
+
+ADJUDICATION_LIMIT = 60
+MAX_CREATE_PER_RUN = 5
+MAX_UPDATE_PER_RUN = 15
+MAX_CLOSE_PER_RUN = 20
+MAX_LEAN_FANOUT = 5
+STICKY = 12
+FIRST_REGRESSED_FILE = "first-regressed.json"
+LEAN_TRIAGE_LABELS = ["faber", "regression", "priority:p1", "status:triage"]
+LEAN_NEW_FAILING_LABELS = ["faber", "corpus-failure", "priority:p2", "status:triage"]
+MAX_LEAN_COMMENT_CASES = 100
+MAX_COMMENT_CHARS = 60000
+CHECKOUT_PREFIX_RE = re.compile(
+    r"(?:/Volumes/[^/\s]+/[^/\s]+/trees/[^/\s]+/repos/[^/\s]+/[^/\s]+/"
+    r"|/Volumes/[^/\s]+/[^/\s]+/trees/[^/\s]+/repo/"
+    r"|/home/runner/work/[^/\s]+/[^/\s]+/"
+    r"|/Users/[^/\s]+/actions-runner[^/\s]*/_work/[^/\s]+/[^/\s]+/)"
+)
+
+SCRUB_ENV_KEYS = frozenset({
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_READ_TOKEN",
+    "APP_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "DISPATCH_TOKEN",
+})
+
+ALLOWED_TARGETS = {"clif-jit", "ts", "go", "rust", "python", "swift", "c"}
+ALLOWED_SUITES = {"reference", "product", "behavior"}
+
+DEFAULTS_BY_KIND = {
+    "lean": {
+        "label": "needs:corpus-lean",
+        "flow": "needs_corpus_lean",
+        "targets": ["clif-jit"],
+        "suites": ["reference", "product", "behavior"],
+    },
+    "full": {
+        "label": "needs:corpus-full",
+        "flow": "needs_corpus_full",
+        "targets": ["rust", "python"],
+        "suites": ["reference"],
+    },
+}
+
+REPORT_LABEL = "corpus-report"
+TRUSTED_ASSOC = {"OWNER", "MEMBER", "COLLABORATOR"}
+TRUSTED_BOTS = {"github-actions[bot]", "faber-agents[bot]", "faber-romanus-agents[bot]", "shipyard-agents[bot]"}
+PROTECTED_ISSUE_LABELS = {
+    "needs:human",
+    "needs-human",
+    "status:parked",
+    "status:claimed",
+    "needs:release",
+    "release",
+    "needs:ceo",
+    "ceo-report",
+    "corpus-report",
+    "needs:corpus-lean",
+    "needs:corpus-full",
+}
+SKIP_MATCH_LABELS = {
+    "build-red",
+    "faber-public-red",
+    "roundtrip-red",
+    "nightly-red",
+    "needs:cuda",
+    "needs:metal",
+    "epic",
+    "corpus-report",
+    "needs:corpus-lean",
+    "needs:corpus-full",
+}
+
+META_RE = re.compile(r"<!--\s*corpus-meta\s+(\{.*?\})\s*-->", re.S)
+REG_CASES_RE = re.compile(r"<!--\s*regression-cases\s+(\{.*?\})\s*-->", re.S)
+INFRA_SIG_RE = re.compile(r"<!--\s*corpus-infra\s+(\{.*?\})\s*-->", re.S)
+FORCE_RE = re.compile(r"<!--\s*corpus-force\s*-->")
+CASE_PATH_RE = re.compile(r"(?<![A-Za-z0-9_.-])((?:reference|product|behavior)/[A-Za-z0-9._/@+-]+)")
+EMITTER_CASE_RE = re.compile(r"(?<![A-Za-z0-9_.-])(compat/[a-z][a-z0-9-]*/[A-Za-z0-9_.-]+)")
+FAB_FILE_RE = re.compile(r"([A-Za-z0-9_./-]+\.fab)\b")
+GPU_MENTION_RE = re.compile(r"(?:--device\s+(?:metal|cuda|amd)\b|\bmetal-oracle\b|\bneeds-device\b)", re.I)
+
+TARGET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("clif-jit", re.compile(r"\b(?:edge-)?clif-jit\b|\bcranelift\b", re.I)),
+    ("ts", re.compile(r"\b(?:edge-ts|hir-?ts|typescript)\b", re.I)),
+    ("go", re.compile(r"\b(?:edge-go|hir-?go)\b", re.I)),
+    ("rust", re.compile(r"\b(?:edge-rust|hir-?rust)\b|\bon the rust route\b|\brustc\b", re.I)),
+    ("python", re.compile(r"\b(?:edge-python|hir-?python)\b", re.I)),
+    ("swift", re.compile(r"\b(?:edge-swift|hir-?swift)\b", re.I)),
+    ("c", re.compile(r"\b(?:edge-c|hir-?c)\b", re.I)),
+]
+
+_PERM_CACHE: dict[str, bool] = {}
+
+
+def log(msg: str) -> None:
+    print(f"[needs-corpus] {msg}", flush=True)
+
+
+def scrubbed_env(base: dict[str, str] | None = None) -> dict[str, str]:
+    src = os.environ if base is None else base
+    return {k: v for k, v in src.items() if k not in SCRUB_ENV_KEYS}
+
+
+def gh(*args: str, check: bool = True, timeout: int = 90, input_text: str | None = None, read_only: bool = False) -> str:
+    def _exec(use_read_token: bool) -> subprocess.CompletedProcess[str]:
+        env = dict(os.environ)
+        if use_read_token and env.get("GH_READ_TOKEN"):
+            env["GH_TOKEN"] = env["GH_READ_TOKEN"]
+        return subprocess.run(
+            ["gh", *args],
+            input=input_text,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=env,
+        )
+
+    use_rt = bool(read_only and os.environ.get("GH_READ_TOKEN"))
+    proc = _exec(use_rt)
+    if proc.returncode != 0 and use_rt and os.environ.get("GH_TOKEN"):
+        err_low = (proc.stderr or proc.stdout).lower()
+        if "http 403" in err_low or "http 401" in err_low or "resource not accessible" in err_low:
+            proc = _exec(False)
+    if proc.returncode != 0:
+        if check:
+            raise RuntimeError(f"gh {' '.join(args[:4])} failed (rc={proc.returncode}): {(proc.stderr or proc.stdout).strip()[:400]}")
+        return ""
+    return proc.stdout
+
+
+def gh_json(*args: str, check: bool = True, timeout: int = 90, input_text: str | None = None, read_only: bool = False):
+    out = gh(*args, check=check, timeout=timeout, input_text=input_text, read_only=read_only)
+    if not out.strip():
+        return None
+    try:
+        return json.loads(out)
+    except ValueError:
+        if check:
+            raise
+        return None
+
+
+def gh_api_write(method: str, path: str, payload: dict | None = None) -> dict | None:
+    args = ["api", "-X", method, path]
+    body = None
+    if payload is not None:
+        args.extend(["--input", "-"])
+        body = json.dumps(payload)
+    out = gh(*args, input_text=body, read_only=False)
+    return json.loads(out) if out.strip() else None
+
+
+class InventoryIncomplete(RuntimeError):
+    """A GitHub inventory used for a safety decision could not be read in full."""
+
+
+PAGE_SIZE = 100
+MAX_INVENTORY_PAGES = 1000
+
+
+def gh_api_paginated(path: str, max_pages: int | None = None, *, require_complete: bool = False) -> list[dict]:
+    """Read a paginated list endpoint.
+
+    With `max_pages=None` (the default) the walk continues until a short page proves the end.
+    Callers that pass `max_pages` ask for a bounded read (for example the recheck-comment scan)
+    and accept a short list. A safety inventory (open regressions, open pull requests) passes
+    `require_complete=True`: an omitted entry could file a duplicate regression issue or close an
+    issue whose `agent/issue-N` pull request is still open, so a bounded read that stops before
+    the end raises `InventoryIncomplete` instead of returning a silently truncated list.
+    """
+    sep = "&" if "?" in path else "?"
+    limit = MAX_INVENTORY_PAGES if max_pages is None else max_pages
+    items: list[dict] = []
+    for page in range(1, limit + 1):
+        chunk = gh_json("api", f"{path}{sep}per_page={PAGE_SIZE}&page={page}", read_only=True) or []
+        if not isinstance(chunk, list) or not chunk:
+            return items
+        items.extend(chunk)
+        if len(chunk) < PAGE_SIZE:
+            return items
+    if require_complete:
+        raise InventoryIncomplete(
+            f"{path}: {limit} page(s) of {PAGE_SIZE} items read ({len(items)} entries) without reaching the last page"
+        )
+    return items
+
+
+INVENTORY_READ_FAILURES = (
+    RuntimeError,  # gh exited non-zero for a failed API call
+    subprocess.SubprocessError,  # spawn failure or gh timeout
+    ValueError,  # unreadable JSON in the response
+    OSError,
+)
+
+
+def load_safety_inventories() -> tuple[list[dict], set[int]]:
+    """Open regressions and the issue numbers of open `agent/issue-N` pull requests.
+
+    Both lists decide whether this run may file or close anything, so they are read to the last
+    page and an incomplete read raises `InventoryIncomplete` rather than acting on a partial view.
+    A failed API call, a timeout and an unreadable response are incomplete reads too: they are
+    reported the same way so the caller still posts its refusal and removes the trigger label.
+    """
+    try:
+        return _read_safety_inventories()
+    except InventoryIncomplete:
+        raise
+    except INVENTORY_READ_FAILURES as e:
+        raise InventoryIncomplete(f"GitHub inventory read failed: {type(e).__name__}: {e}") from e
+
+
+def _read_safety_inventories() -> tuple[list[dict], set[int]]:
+    seen_nums: set[int] = set()
+    open_regressions: list[dict] = []
+    for label in ("regression", "corpus-failure"):
+        for i in gh_api_paginated(f"repos/{REPO}/issues?labels={quote(label, safe='')}&state=open", require_complete=True):
+            if "pull_request" in i:
+                continue
+            num = i.get("number")
+            if isinstance(num, int) and num in seen_nums:
+                continue
+            if isinstance(num, int):
+                seen_nums.add(num)
+            open_regressions.append(i)
+    open_pr_issues: set[int] = set()
+    for p in gh_api_paginated(f"repos/{REPO}/pulls?state=open", require_complete=True):
+        m = re.match(r"^agent/issue-(\d+)\b", (p.get("head") or {}).get("ref") or "")
+        if m:
+            open_pr_issues.add(int(m.group(1)))
+    return open_regressions, open_pr_issues
+
+
+def has_write_access(login: str) -> bool:
+    if not login:
+        return False
+    if login in TRUSTED_BOTS:
+        return True
+    if login not in _PERM_CACHE:
+        resp = gh_json("api", f"repos/{REPO}/collaborators/{quote(login, safe='')}/permission", check=False, read_only=False)
+        if not isinstance(resp, dict) or "permission" not in resp:
+            return False
+        _PERM_CACHE[login] = resp.get("permission", "") in ("admin", "maintain", "write")
+    return _PERM_CACHE[login]
+
+
+def is_trusted_author(item: dict) -> bool:
+    if item.get("author_association") in TRUSTED_ASSOC:
+        return True
+    login = (item.get("user") or {}).get("login") or ""
+    return has_write_access(login)
+
+
+def load_flow_enabled(flow_name: str, models_path: Path = MODELS_TOML) -> bool:
+    try:
+        data = tomllib.loads(models_path.read_text(encoding="utf-8"))
+        return bool((data.get("flows") or {}).get(flow_name, True))
+    except OSError:
+        return True
+    except Exception:
+        return True
+
+
+def parse_corpus_meta(body: str) -> dict:
+    m = META_RE.search(body or "")
+    if not m:
+        return {}
+    try:
+        obj = json.loads(m.group(1))
+        return obj if isinstance(obj, dict) else {}
+    except ValueError:
+        return {}
+
+
+def resolve_targets_and_suites(
+    kind: str,
+    meta: dict,
+    *,
+    env_targets: str = "",
+    env_suites: str = "",
+) -> tuple[list[str], list[str]]:
+    cfg = DEFAULTS_BY_KIND[kind]
+    if env_targets.strip():
+        raw_t = [tok for tok in re.split(r"[\s,]+", env_targets.strip()) if tok]
+        bad_t = [t for t in raw_t if t not in ALLOWED_TARGETS]
+        if bad_t:
+            raise ValueError(f"unsupported target(s) in CORPUS_TARGETS: {bad_t}")
+        targets = list(dict.fromkeys(raw_t))
+    else:
+        raw_targets = meta.get("targets") if isinstance(meta.get("targets"), list) else cfg["targets"]
+        targets = list(dict.fromkeys(str(t) for t in raw_targets if str(t) in ALLOWED_TARGETS)) or list(cfg["targets"])
+    if env_suites.strip():
+        raw_s = [tok for tok in re.split(r"[\s,]+", env_suites.strip()) if tok]
+        bad_s = [s for s in raw_s if s not in ALLOWED_SUITES]
+        if bad_s:
+            raise ValueError(f"unsupported suite(s) in CORPUS_SUITES: {bad_s}")
+        suites = list(dict.fromkeys(raw_s))
+    else:
+        raw_suites = meta.get("suites") if isinstance(meta.get("suites"), list) else cfg["suites"]
+        suites = list(dict.fromkeys(str(s) for s in raw_suites if str(s) in ALLOWED_SUITES)) or list(cfg["suites"])
+    return targets, suites
+
+
+def canonical_case_key(suite: str, case_id: str) -> str:
+    """Normalize a suite-prefixed case id for consistent matching across issues and JSONL."""
+    c = case_id.strip().strip("`.,;:()[]\"'")
+    if c.startswith(f"{suite}/"):
+        c = c[len(suite) + 1 :]
+    if c.startswith("./"):
+        c = c[2:]
+    if suite == "behavior" and c.endswith("/main.fab"):
+        c = c[: -len("/main.fab")]
+    return f"{suite}/{c}"
+
+
+def parse_jsonl_file(path: Path, suite: str) -> tuple[dict[str, dict], dict, list[str]]:
+    """Parse one `faber corpus` JSONL output -> (cases_by_raw_id, summary_dict, error_messages)."""
+    cases: dict[str, dict] = {}
+    summary: dict = {}
+    errors: list[str] = []
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        return {}, {}, [f"could not read {path.name}: {e}"]
+    for line in text.splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        rtype = rec.get("type")
+        if rtype == "summary":
+            summary = rec
+        elif rtype == "error":
+            msg = str(rec.get("message") or "").strip()
+            if msg:
+                errors.append(msg)
+        elif rec.get("case"):
+            cases[str(rec["case"])] = {
+                "case": str(rec["case"]),
+                "canonical": canonical_case_key(suite, str(rec["case"])),
+                "status": rec.get("status"),
+                "reason": rec.get("reason"),
+                "exit": rec.get("exit"),
+                "fingerprint": rec.get("fingerprint"),
+                "refusal": rec.get("refusal"),
+            }
+    return cases, summary, errors
+
+
+def is_designed_refusal(row: dict | None) -> bool:
+    """True for a `refused` row whose own reject oracle expected the diagnostic it produced.
+
+    `faber corpus` classes every `refused` row as `designed`, `not-yet` or `never`. Only `designed`
+    means the case's expectation was met; the capability refusals stay non-passing.
+    """
+    return bool(row) and row.get("status") == "refused" and row.get("refusal") == "designed"
+
+
+def is_satisfied(row: dict | None) -> bool:
+    """True when a case row meets its own expectation: passed, not applicable, or a designed refusal."""
+    return bool(row) and (row.get("status") in ("pass", "not-applicable") or is_designed_refusal(row))
+
+
+def is_proven(row: dict | None) -> bool:
+    """True when a case row exercised its oracle and met it: passed, or refused by design.
+
+    This is the state a later run can regress from, unlike `not-applicable`, which never ran.
+    """
+    return bool(row) and (row.get("status") == "pass" or is_designed_refusal(row))
+
+
+def _run_sha_from_path(target_prefix: str, path: str) -> str | None:
+    name = os.path.basename(path)
+    if not name.startswith(f"{target_prefix}-"):
+        return None
+    m = re.match(r"([0-9a-f]{10})-", name[len(target_prefix) + 1 :])
+    return m.group(1) if m else None
+
+
+def _stamp_from_path(path: str) -> str:
+    return os.path.basename(path).rsplit("-", 1)[-1]
+
+
+def _unchanged(cur: dict | None, prev: dict | None) -> bool:
+    return bool(cur and prev and cur.get("fingerprint") and cur["fingerprint"] == prev.get("fingerprint"))
+
+
+def strip_checkout_paths(text: str, repo_root: str | None = None) -> str:
+    """Strip runner/workspace absolute repo-root prefixes so diagnostic text survives truncation."""
+    s = str(text or "")
+    if not s:
+        return ""
+    roots: list[str] = []
+    raw_root = repo_root
+    if not raw_root:
+        try:
+            raw_root = os.getcwd()
+        except OSError:
+            raw_root = ""
+    if raw_root:
+        roots.append(raw_root)
+        try:
+            resolved = str(Path(raw_root).resolve())
+            if resolved != raw_root:
+                roots.append(resolved)
+        except OSError:
+            pass
+    # Replace longer prefixes first so symlinked macOS paths (`/private/var/...` vs `/var/...`)
+    # cannot strip the inner suffix and leave a stray `/private` fragment.
+    for root in sorted({r.rstrip("/") for r in roots if r and r.rstrip("/")}, key=len, reverse=True):
+        s = s.replace(root + "/", "")
+    return CHECKOUT_PREFIX_RE.sub("", s)
+
+
+def _entry_reason(raw_reason: object, *, limit: int = 240) -> str:
+    return strip_checkout_paths(str(raw_reason or ""))[:limit]
+
+
+def _empty_delta() -> dict:
+    return {
+        "vs_sha": None,
+        "regressed": [],
+        "new_failing": [],
+        "fixed": [],
+        "still_regressed": [],
+        "observed_untracked": [],
+    }
+
+
+def compute_suite_delta(results_dir: str, target_prefix: str, sha10: str, suite: str, current_cases: dict[str, dict], current_path: str) -> dict:
+    """Compute structured regressed/new_failing/fixed/still_regressed matching `.github/corpus/compare`.
+
+    Only completed earlier JSONL files (carrying a `type == "summary"` record) participate as
+    baselines so 1-line errored JSONLs (e.g. rc=78 discovery aborts) never trigger false floods.
+    Prefers the newest completed earlier run with a different SHA so same-SHA retries keep deltas.
+
+    ``observed_untracked`` lists the cases this completed run saw failing or refused without a
+    tracked pass-to-fail transition (a cold start, lost history, or a failure that has been
+    unchanged since before the oldest retained baseline). They are surfaced for adjudication but
+    are never called a pass-to-fail transition.
+
+    A designed refusal (the case's own reject oracle expected the diagnostic) satisfies the case:
+    it lands in no delta bucket, while `not-yet`, `never` and untagged refusals stay non-passing.
+    It is a proven state like a pass, so an unchanged case that refused by design in the baseline
+    and no longer meets its oracle is `regressed` (then `still_regressed`), and one that refused by
+    design after failing is `fixed`.
+    """
+    all_runs = sorted(
+        (r for r in glob.glob(f"{results_dir}/{target_prefix}-*-{suite}-*.jsonl") if _run_sha_from_path(target_prefix, r)),
+        key=_stamp_from_path,
+    )
+    cur_stamp = _stamp_from_path(current_path)
+    earlier_candidates = [r for r in all_runs if _stamp_from_path(r) < cur_stamp]
+
+    completed_earlier: list[tuple[str, dict[str, dict]]] = []
+    # Scan backwards and collect up to STICKY + 4 completed runs to keep I/O bounded.
+    for path in reversed(earlier_candidates):
+        cases, summ, _ = parse_jsonl_file(Path(path), suite)
+        if summ.get("type") == "summary":
+            completed_earlier.append((path, cases))
+            if len(completed_earlier) >= STICKY + 4:
+                break
+    completed_earlier.reverse()
+
+    def _entry(raw_id: str) -> dict:
+        row = current_cases[raw_id]
+        return {
+            "case": f"{suite}/{raw_id}",
+            "canonical": row["canonical"],
+            "status": row.get("status"),
+            "reason": _entry_reason(row.get("reason"), limit=240),
+            "exit": row.get("exit"),
+        }
+
+    def _observed_untracked(exclude: set[str]) -> list[dict]:
+        return [
+            _entry(c) for c in sorted(current_cases)
+            if not is_satisfied(current_cases[c]) and c not in exclude
+        ]
+
+    if not completed_earlier:
+        return {**_empty_delta(), "observed_untracked": _observed_untracked(set())}
+
+    # Prefer newest completed run with a different SHA so same-SHA retries don't mask new_failing.
+    diff_sha_earlier = [(p, c) for p, c in completed_earlier if _run_sha_from_path(target_prefix, p) != sha10]
+    baseline_path, old_cases = diff_sha_earlier[-1] if diff_sha_earlier else completed_earlier[-1]
+    old_sha = _run_sha_from_path(target_prefix, baseline_path)
+
+    regressed_ids = sorted(
+        c for c in current_cases
+        if _unchanged(current_cases[c], old_cases.get(c))
+        and is_proven(old_cases.get(c))
+        and not is_satisfied(current_cases[c])
+    )
+    fixed_ids = sorted(
+        c for c in current_cases
+        if _unchanged(current_cases[c], old_cases.get(c))
+        and not is_satisfied(old_cases.get(c))
+        and is_proven(current_cases[c])
+    )
+    new_failing_ids = sorted(
+        c for c in current_cases
+        if current_cases[c]["status"] == "fail"
+        and not _unchanged(current_cases[c], old_cases.get(c))
+    )
+
+    recent_history = list(reversed(completed_earlier[-STICKY:]))
+    still_rows = []
+    still_ids: set[str] = set()
+    for c in sorted(current_cases):
+        if is_satisfied(current_cases[c]) or c in regressed_ids:
+            continue
+        if _unchanged(current_cases[c], old_cases.get(c)) and is_proven(old_cases.get(c)):
+            continue
+        for back_path, h in recent_history:
+            if _unchanged(current_cases[c], h.get(c)) and is_proven(h.get(c)):
+                item = _entry(c)
+                item["last_passed_sha"] = _run_sha_from_path(target_prefix, back_path)
+                still_rows.append(item)
+                still_ids.add(c)
+                break
+
+    # Anything still failing/refused that neither regressed from a pass nor is already a
+    # transition (unchanged failure with no historical pass, changed refusal) stays visible.
+    transitioned = set(regressed_ids) | set(new_failing_ids) | still_ids
+    return {
+        "vs_sha": old_sha,
+        "regressed": [_entry(c) for c in regressed_ids],
+        "new_failing": [_entry(c) for c in new_failing_ids],
+        "fixed": [f"{suite}/{c}" for c in fixed_ids],
+        "still_regressed": still_rows,
+        "observed_untracked": _observed_untracked(transitioned),
+    }
+
+
+def normalize_infra_sig(text: str) -> str:
+    """Produce a stable signature for deduplicating suite-level infra errors across runs/targets."""
+    m = FAB_FILE_RE.search(text or "")
+    if m:
+        return f"file:{m.group(1).lower()}"
+    compact = re.sub(r"\s+", " ", (text or "").strip().lower())
+    compact = re.sub(r"\b[0-9a-f]{7,40}\b", "<sha>", compact)
+    return f"msg:{compact[:120]}"
+
+
+def plan_suite_timeouts(count: int, budget_s: int, per_suite_max_s: int = SUITE_TIMEOUT_S, cleanup_s: int = SUITE_CLEANUP_S) -> list[int]:
+    """Split a total suite budget across suites, reserving each suite's timeout cleanup.
+
+    The returned timeouts never exceed ``per_suite_max_s``, and their sum plus ``count``
+    cleanup allowances never exceeds ``budget_s`` when a positive budget is supplied.  A
+    zero budget keeps the legacy per-suite maximum so older dispatches behave unchanged.
+    """
+    if count <= 0:
+        return []
+    if budget_s <= 0:
+        return [per_suite_max_s] * count
+    usable = max(0, budget_s - count * cleanup_s)
+    each = min(per_suite_max_s, usable // count)
+    timeouts = [each] * count
+    if each < per_suite_max_s:
+        for i in range(usable - each * count):
+            timeouts[i] += 1
+    return timeouts
+
+
+def run_corpus_suite(
+    faber_bin: str,
+    target: str,
+    suite: str,
+    sha10: str,
+    results_dir: str,
+    handoff_dir: str,
+    evidence_dir: str,
+    timeout_s: int | None = None,
+) -> dict:
+    """Execute one (target, suite) CPU corpus run with scrubbed env and timeout protection."""
+    suite_timeout_s = SUITE_TIMEOUT_S if timeout_s is None else timeout_s
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    out_name = f"{SERIES}{target}-{sha10}-{suite}-{stamp}.jsonl"
+    err_name = f"{SERIES}{target}-{sha10}-{suite}-{stamp}.err"
+    out_path = Path(results_dir) / out_name
+    err_path = Path(evidence_dir) / err_name
+    Path(results_dir).mkdir(parents=True, exist_ok=True)
+    Path(handoff_dir).mkdir(parents=True, exist_ok=True)
+    Path(evidence_dir).mkdir(parents=True, exist_ok=True)
+
+    env = scrubbed_env()
+    env["CARGO_PROFILE_DEV_DEBUG"] = "0"
+    if target == "rust":
+        Path(RUST_CORPUS_TARGET_DIR).mkdir(parents=True, exist_ok=True)
+        env["CARGO_TARGET_DIR"] = RUST_CORPUS_TARGET_DIR
+
+    cmd = [faber_bin, "corpus", f"corpus/{suite}", "--target", target, "--device", "cpu"]
+    t0 = time.monotonic()
+    timed_out = False
+    rc = 0
+    with open(out_path, "wb") as out_f, open(err_path, "wb") as err_f:
+        proc = subprocess.Popen(cmd, stdout=out_f, stderr=err_f, env=env, start_new_session=True)
+        try:
+            rc = proc.wait(timeout=suite_timeout_s)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            rc = 124
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+                proc.wait(timeout=15)
+            except Exception:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait(timeout=5)
+                except Exception:
+                    pass
+    elapsed_s = round(time.monotonic() - t0, 1)
+
+    cases, summary, json_errors = parse_jsonl_file(out_path, suite)
+    stderr_text = err_path.read_text(encoding="utf-8", errors="replace") if err_path.exists() else ""
+    stderr_tail = "\n".join(stderr_text.splitlines()[-25:])
+
+    has_summary = bool(summary and summary.get("type") == "summary")
+    suite_error = None
+    if timed_out:
+        msg = f"corpus/{suite} timed out after {suite_timeout_s}s ({len(cases)} partial cases)"
+        suite_error = {
+            "target": target,
+            "suite": suite,
+            "rc": 124,
+            "message": msg,
+            "sig": normalize_infra_sig(msg),
+            "stderr_tail": stderr_tail[-1000:],
+        }
+    elif not has_summary:
+        msg = "; ".join(json_errors) if json_errors else (stderr_tail.splitlines()[-1] if stderr_tail.strip() else f"exited {rc} without summary record")
+        suite_error = {
+            "target": target,
+            "suite": suite,
+            "rc": rc,
+            "message": msg[:600],
+            "sig": normalize_infra_sig(msg),
+            "stderr_tail": stderr_tail[-1000:],
+        }
+
+    # Always preserve evidence; only save valid completed JSONL to RESULTS/HANDOFF_DIR.
+    shutil.copy2(out_path, Path(evidence_dir) / out_name)
+    if has_summary:
+        shutil.copy2(out_path, Path(handoff_dir) / out_name)
+    else:
+        try:
+            out_path.unlink()
+        except OSError:
+            pass
+
+    delta = (
+        compute_suite_delta(results_dir, f"{SERIES}{target}", sha10, suite, cases, str(out_path))
+        if has_summary
+        else _empty_delta()
+    )
+    return {
+        "target": target,
+        "suite": suite,
+        "rc": rc,
+        "elapsed_s": elapsed_s,
+        "has_summary": has_summary,
+        "summary": summary,
+        "cases": cases,
+        "suite_error": suite_error,
+        "delta": delta,
+        "jsonl_name": out_name if has_summary else "",
+    }
+
+
+def collect_untracked(suite_results: list[dict], tracked_cases: set[tuple[str, str]]) -> list[dict]:
+    """Flatten every delta bucket into untracked entries, deduped per target and excluding tracked cases."""
+    untracked: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for sr in suite_results:
+        t = sr["target"]
+        d = sr["delta"]
+        for bucket in ("regressed", "new_failing", "still_regressed", "observed_untracked"):
+            for item in d.get(bucket) or []:
+                key = (t, item["canonical"])
+                if key in tracked_cases or key in seen:
+                    continue
+                seen.add(key)
+                untracked.append({
+                    "target": t,
+                    "kind": bucket,
+                    "case": item["case"],
+                    "canonical": item["canonical"],
+                    "status": item.get("status"),
+                    "reason": item.get("reason"),
+                })
+    return untracked
+
+
+def extract_issue_cases(issue: dict, run_targets: list[str]) -> tuple[str | None, list[str]]:
+    """Extract (target, list_of_canonical_cases) from an open regression issue, or (None, [])."""
+    labels = {l["name"] for l in (issue.get("labels") or [])}
+    if labels & SKIP_MATCH_LABELS:
+        return None, []
+    title = issue.get("title") or ""
+    body = issue.get("body") or ""
+
+    # 1. Machine-readable structured block takes strict precedence.
+    m = REG_CASES_RE.search(body)
+    if m:
+        try:
+            meta = json.loads(m.group(1))
+            if isinstance(meta, dict):
+                device = str(meta.get("device") or "cpu").lower()
+                if device != "cpu":
+                    return None, []
+                target = str(meta.get("target") or "").strip()
+                raw_cases = meta.get("cases") or []
+                if target in run_targets and isinstance(raw_cases, list):
+                    canon = []
+                    for c in raw_cases:
+                        cs = str(c).strip()
+                        if "/" in cs:
+                            s = cs.split("/", 1)[0]
+                            if s in ALLOWED_SUITES:
+                                canon.append(canonical_case_key(s, cs))
+                    return target, list(dict.fromkeys(canon))
+                return None, []
+        except ValueError:
+            pass
+
+    # 2. Heuristic fallback for existing regression issues.
+    combined = f"{title}\n{body}"
+    if GPU_MENTION_RE.search(combined):
+        return None, []
+
+    title_hits = [t for t, pat in TARGET_PATTERNS if pat.search(title)]
+    if len(title_hits) == 1:
+        target = title_hits[0]
+    elif len(title_hits) > 1:
+        return None, []
+    else:
+        body_hits = [t for t, pat in TARGET_PATTERNS if pat.search(body)]
+        if len(body_hits) != 1:
+            return None, []
+        target = body_hits[0]
+
+    if target not in run_targets:
+        return None, []
+
+    found: list[str] = []
+    for match in CASE_PATH_RE.finditer(body):
+        raw = match.group(1).rstrip(".,;:)]\"'`")
+        suite = raw.split("/", 1)[0]
+        if suite not in ALLOWED_SUITES or len(raw) <= len(suite) + 1:
+            continue
+        # Reference cases always end in `.fab` (avoids prose false-captures like `reference/product`).
+        if suite == "reference" and not raw.endswith(".fab"):
+            continue
+        found.append(canonical_case_key(suite, raw))
+    return target, list(dict.fromkeys(found))
+
+
+def match_open_regressions(
+    open_issues: list[dict],
+    open_pr_issues: set[int],
+    observed_by_target: dict[str, dict[str, dict]],
+    run_targets: list[str],
+) -> tuple[list[dict], set[tuple[str, str]]]:
+    """Match open regression issues against fresh JSONL results."""
+    matched: list[dict] = []
+    tracked: set[tuple[str, str]] = set()
+    for issue in open_issues:
+        if "pull_request" in issue:
+            continue
+        target, cases = extract_issue_cases(issue, run_targets)
+        if not target or not cases:
+            continue
+        for c in cases:
+            tracked.add((target, c))
+
+        obs = observed_by_target.get(target) or {}
+        passed, failing, not_app, not_obs = [], [], [], []
+        for c in cases:
+            row = obs.get(c)
+            if row is None:
+                not_obs.append(c)
+            elif row.get("status") == "pass" or is_designed_refusal(row):
+                passed.append(c)
+            elif row.get("status") == "not-applicable":
+                not_app.append(c)
+            else:
+                failing.append({
+                    "case": c,
+                    "status": row.get("status"),
+                    "reason": _entry_reason(row.get("reason"), limit=200),
+                })
+
+        labels = {l["name"] for l in (issue.get("labels") or [])}
+        num = int(issue["number"])
+        protected = bool(
+            (labels & PROTECTED_ISSUE_LABELS)
+            or issue.get("assignees")
+            or (num in open_pr_issues)
+        )
+        eligible_close = (
+            not protected
+            and len(cases) > 0
+            and len(passed) == len(cases)
+            and not failing
+            and not not_app
+            and not not_obs
+        )
+        matched.append({
+            "issue": num,
+            "title": issue.get("title") or "",
+            "target": target,
+            "labels": sorted(labels),
+            "protected": protected,
+            "cited_count": len(cases),
+            "passed_count": len(passed),
+            "failing": failing,
+            "not_applicable": not_app,
+            "not_observed": not_obs,
+            "eligible_close": eligible_close,
+        })
+    return matched, tracked
+
+
+def collect_existing_infra_sigs(open_issues: list[dict]) -> set[str]:
+    sigs: set[str] = set()
+    for issue in open_issues:
+        if "pull_request" in issue:
+            continue
+        body = issue.get("body") or ""
+        title = issue.get("title") or ""
+        m = INFRA_SIG_RE.search(body)
+        if m:
+            try:
+                s = str(json.loads(m.group(1)).get("sig") or "").strip()
+                if s:
+                    sigs.add(s)
+            except ValueError:
+                pass
+        # Also index any .fab file mentioned in open infra/header issue titles or bodies.
+        if any(tok in title.lower() for tok in ("category", "header", "discovery", "suite error", "rc=78", "corpus suite")):
+            for fm in FAB_FILE_RE.finditer(f"{title}\n{body}"):
+                sigs.add(f"file:{fm.group(1).lower()}")
+    return sigs
+
+
+def collect_green_baseline_regressions(suite_results: list[dict], green_baseline_dir: str) -> list[dict]:
+    """Return unchanged cases that met their oracle in the saved last-green baseline (passed or
+    refused by design) but no longer do."""
+    if not green_baseline_dir:
+        return []
+    base_root = Path(green_baseline_dir)
+    if not base_root.is_dir():
+        return []
+    out: list[dict] = []
+    for sr in suite_results:
+        if not sr.get("has_summary"):
+            continue
+        target = sr.get("target") or ""
+        suite = sr.get("suite") or ""
+        base_path = base_root / f"{target}-{suite}.jsonl"
+        if not base_path.is_file():
+            continue
+        base_cases, base_summ, _ = parse_jsonl_file(base_path, suite)
+        if base_summ.get("type") != "summary":
+            continue
+        cur_cases = sr.get("cases") or {}
+        for cid in sorted(cur_cases):
+            row = cur_cases[cid]
+            if (
+                _unchanged(row, base_cases.get(cid))
+                and is_proven(base_cases.get(cid))
+                and not is_satisfied(row)
+            ):
+                out.append({
+                    "target": target,
+                    "suite": suite,
+                    "case": f"{suite}/{cid}",
+                    "canonical": row.get("canonical") or canonical_case_key(suite, cid),
+                    "status": row.get("status"),
+                    "reason": _entry_reason(row.get("reason"), limit=240),
+                })
+    return out
+
+
+def count_green_baseline_regressions(suite_results: list[dict], green_baseline_dir: str) -> int:
+    """Count unchanged cases that met their oracle in the saved last-green baseline but no longer do."""
+    return len(collect_green_baseline_regressions(suite_results, green_baseline_dir))
+
+
+def evaluate_corpus_green(
+    suite_results: list[dict],
+    suite_errors: list[dict],
+    green_baseline_dir: str = "",
+) -> tuple[bool, int, int, int]:
+    """Return (is_green, regressed, still_regressed, vs_green) for the edge release gate.
+
+    A corpus sweep is green iff at least one suite ran, every suite completed with
+    a valid JSONL summary and zero suite errors, zero cases regressed (`delta.regressed`),
+    zero prior regressions remain unfixed (`delta.still_regressed`), and zero unchanged
+    cases regressed relative to the saved last-green baseline (preventing aging out past
+    `STICKY` runs).
+    """
+    regressed = sum(len((sr.get("delta") or {}).get("regressed") or []) for sr in suite_results)
+    still_regressed = sum(len((sr.get("delta") or {}).get("still_regressed") or []) for sr in suite_results)
+    vs_green = count_green_baseline_regressions(suite_results, green_baseline_dir)
+    if not suite_results or suite_errors:
+        return False, regressed, still_regressed, vs_green
+    if not all(sr.get("has_summary") for sr in suite_results):
+        return False, regressed, still_regressed, vs_green
+    is_green = (regressed == 0) and (still_regressed == 0) and (vs_green == 0)
+    return is_green, regressed, still_regressed, vs_green
+
+
+def format_markdown_table(suite_results: list[dict], sha10: str) -> str:
+    lines = [
+        f"### Corpus `{KIND}` at `{sha10}` (`--device cpu`)",
+        "",
+        "| Target | Suite | Cases | Passed | Refused | Failed | Wall | Delta / Status |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for sr in suite_results:
+        t, s = sr["target"], sr["suite"]
+        if sr["suite_error"]:
+            msg = strip_checkout_paths(sr["suite_error"]["message"]).replace("|", "\\|")[:120]
+            lines.append(f"| `{t}` | `{s}` | - | - | - | - | {sr['elapsed_s']:.1f}s | ERROR (rc={sr['suite_error']['rc']}): {msg} |")
+            continue
+        summ = sr["summary"]
+        d = sr["delta"]
+        observed = len(d.get("observed_untracked") or [])
+        if d["vs_sha"] is None:
+            verdict = "first run (no baseline)"
+            if observed:
+                verdict += f": {observed} observed failing/refused"
+        else:
+            verdict = (
+                f"vs `{d['vs_sha']}`: {len(d['regressed'])} regressed, "
+                f"{len(d['fixed'])} fixed, {len(d['new_failing'])} new failing"
+            )
+            if d["still_regressed"]:
+                verdict += f", {len(d['still_regressed'])} still regressed"
+            if observed:
+                verdict += f", {observed} observed failing/refused without a tracked transition"
+        lines.append(
+            f"| `{t}` | `{s}` | {summ.get('cases', len(sr['cases']))} | {summ.get('passed', '?')} | "
+            f"{summ.get('refused', '?')} | {summ.get('failed', '?')} | {sr['elapsed_s']:.1f}s | {verdict} |"
+        )
+    return "\n".join(lines)
+
+
+def rotated_untracked(entries: list[dict], handoff_dir: str) -> tuple[list[dict], int]:
+    """Rotate the bounded prompt window using the previous successful handoff."""
+    cursor_path = Path(handoff_dir) / "adjudication-cursor.txt" if handoff_dir else None
+    try:
+        cursor = int(cursor_path.read_text(encoding="utf-8")) if cursor_path else 0
+        if cursor < 0:
+            cursor = 0
+    except (OSError, ValueError):
+        cursor = 0
+    if not entries:
+        return entries, cursor
+    start = cursor % len(entries)
+    return entries[start:] + entries[:start], cursor + min(ADJUDICATION_LIMIT, len(entries))
+
+
+def save_adjudication_cursor(handoff_dir: str, cursor: int) -> None:
+    if handoff_dir:
+        path = Path(handoff_dir) / "adjudication-cursor.txt"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{cursor}\n", encoding="utf-8")
+
+
+def build_llm_prompt(
+    sha10: str,
+    targets: list[str],
+    suites: list[str],
+    md_table: str,
+    suite_errors: list[dict],
+    untracked_regressions: list[dict],
+    matched_issues: list[dict],
+    open_regression_titles: list[dict],
+) -> str:
+    eligible_close = [m for m in matched_issues if m["eligible_close"]]
+    changed_or_partial = [
+        m for m in matched_issues
+        if not m["protected"] and not m["eligible_close"] and m["passed_count"] > 0 and m["failing"]
+    ]
+    priority_hint = "priority:p1 (+ status:auto)" if KIND == "lean" else "priority:p3 (no status:auto)"
+    payload = {
+        "kind": KIND,
+        "commit": sha10,
+        "targets": targets,
+        "suites": suites,
+        "suite_errors": suite_errors,
+        "untracked_regressions": untracked_regressions[:ADJUDICATION_LIMIT],
+        "untracked_total_count": len(untracked_regressions),
+        "eligible_close_issues": eligible_close[:30],
+        "partial_progress_issues": changed_or_partial[:25],
+        "open_regression_titles": open_regression_titles[:200],
+    }
+    origin = f"tracking issue #{ISSUE}" if ISSUE > 0 else f"cadence run ({','.join(targets)})"
+    return f"""You are the automated Corpus `{KIND}` adjudicator for `{REPO}` ({origin}, commit `{sha10}`).
+
+## Context
+The deterministic CPU corpus sweep (`--device cpu`, targets={targets}, suites={suites}) has already run using the pinned `{KIND}` binary.
+Your job is to review the structured results below, optionally use your read-only tools (`read`, `grep`, `find`, `ls`) if a suite error (e.g. a malformed `.fab` header causing rc=78) or new regression needs quick inspection to identify the exact file/root cause, and emit bounded JSON actions.
+
+## Deterministic Summary Table
+{md_table}
+
+## Structured Run Evidence
+```json
+{json.dumps(payload, indent=2)}
+```
+
+## Rules (Strict)
+1. **When everything is clean / unchanged** (no `suite_errors`, no `untracked_regressions`, no `eligible_close_issues`, no meaningful `partial_progress_issues`):
+   - Return empty `create_issues`, `update_issues`, and `close_issues`, and a single short sentence in `summary`.
+2. **Closing resolved regressions (`close_issues`):**
+   - ONLY propose issues from `eligible_close_issues` (where 100% of cited cases passed deterministically).
+   - Provide a concise receipt comment noting commit `{sha10}` and that all cited cases passed on `{KIND}`.
+3. **Updating partial progress (`update_issues`):**
+   - Only update an issue from `partial_progress_issues` when a meaningful subset of its cases now pass (e.g. "down from N to M failing at `{sha10}`") so the backlog stays accurate without noise.
+4. **Filing new issues (`create_issues`, max {MAX_CREATE_PER_RUN} per run):**
+   - **Suite errors (`kind: "infra"`):** if `suite_errors` is non-empty (e.g. missing `category` header in a `.fab` file causing discovery abort), check `open_regression_titles` to avoid filing a duplicate; if untracked, inspect the named file if helpful and file ONE clear `kind: "infra"` issue naming the exact file and error (even if multiple targets hit the same header error).
+   - **Untracked regressions (`kind: "regression"`):** group related `untracked_regressions` that share the same target and root cause into ONE cohesive issue (do not spam one issue per case). Include ONLY exact suite-prefixed case IDs that actually failed/refused in `untracked_regressions`. Never file an issue for a failure already covered in `open_regression_titles`. Scope the title and description strictly to the exact listed `cases` (never tell agents to grep-approximate unlisted files across the corpus).
+   - Entries whose `kind` is `observed_untracked` or `new_failing` failed or were refused without a tracked pass-to-fail transition (a cold start, newly added case, lost history, or a failure unchanged since before the oldest retained baseline). File them as `kind: "regression"` in JSON (the executor automatically labels pure `observed_untracked`/`new_failing` issues `corpus-failure` instead of `regression`) and describe them as observed failures, never as a pass-to-fail transition.
+   - Labels are applied automatically by the executor ({priority_hint}; `infra` always gets `priority:p1 + status:auto`).
+5. Keep `summary` concise (1–4 sentences; 1 short sentence if clean).
+"""
+
+
+def resolve_tool_paths() -> tuple[Path, Path]:
+    pi_path = Path(PI_JSON) if PI_JSON else Path("pi-json")
+    schema_path = Path(CORPUS_SCHEMA) if CORPUS_SCHEMA else Path(".github/corpus/needs-corpus-schema.json")
+    return pi_path, schema_path
+
+
+def invoke_llm(prompt_text: str, schema_path: Path, pi_json_path: Path) -> tuple[dict, str]:
+    with tempfile.TemporaryDirectory(prefix="needs-corpus-llm-") as td:
+        prompt_file = Path(td) / "prompt.md"
+        out_file = Path(td) / "out.json"
+        prompt_file.write_text(prompt_text, encoding="utf-8")
+        proc = subprocess.run(
+            [
+                "python3",
+                str(pi_json_path),
+                "--role",
+                "corpus",
+                "--max-seconds",
+                str(LLM_MAX_SECONDS),
+                str(prompt_file),
+                str(schema_path),
+                str(out_file),
+            ],
+            text=True,
+            capture_output=False,
+            check=False,
+            env=scrubbed_env(),
+        )
+        if proc.returncode != 0 or not out_file.exists():
+            raise RuntimeError(f"pi-json --role corpus failed (rc={proc.returncode})")
+        raw = json.loads(out_file.read_text(encoding="utf-8"))
+        structured = raw.get("structured_output")
+        if not isinstance(structured, dict):
+            raise RuntimeError("pi-json returned non-object structured_output")
+        model_label = f"{raw.get('model') or 'unknown'}" + (f" ({raw.get('thinking')})" if raw.get("thinking") else "")
+        return structured, model_label
+
+
+def write_untracked_roster(evidence_dir: str, sha10: str, untracked_regressions: list[dict]) -> Path | None:
+    """Persist the full untracked failure roster in `EVIDENCE_DIR` for workflow artifact handoff."""
+    if not evidence_dir:
+        return None
+    out = Path(evidence_dir) / "untracked-roster.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    by_target: dict[str, list[dict]] = {}
+    for entry in untracked_regressions:
+        by_target.setdefault(entry["target"], []).append({
+            "case": entry["canonical"],
+            "kind": entry["kind"],
+            "status": entry.get("status"),
+            "reason": strip_checkout_paths(str(entry.get("reason") or ""))[:200],
+        })
+    payload = {
+        "sha": sha10,
+        "total": len(untracked_regressions),
+        "by_target": {t: sorted(rows, key=lambda r: r["case"]) for t, rows in sorted(by_target.items())},
+    }
+    out.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return out
+
+
+def validate_and_plan_actions(
+    llm_out: dict,
+    kind: str,
+    run_targets: list[str],
+    observed_by_target: dict[str, dict[str, dict]],
+    matched_issues: list[dict],
+    tracked_cases: set[tuple[str, str]],
+    open_regression_titles: list[dict],
+    existing_infra_sigs: set[str],
+    suite_errors: list[dict],
+    sha10: str,
+    tracking_issue: int,
+    *,
+    untracked_kinds: dict[tuple[str, str], str] | None = None,
+    untracked_totals_by_target: dict[str, int] | None = None,
+) -> tuple[dict, list[str]]:
+    """Apply hard Python guardrails to LLM output. Returns (approved_plan, rejected_notes)."""
+    rejected: list[str] = []
+    eligible_close = {m["issue"]: m for m in matched_issues if m["eligible_close"]}
+    updatable = {m["issue"]: m for m in matched_issues if not m["protected"]}
+    open_titles_lower = [(i["number"], (i.get("title") or "").lower()) for i in open_regression_titles]
+
+    approved_closes: list[dict] = []
+    seen_close: set[int] = set()
+    for op in (llm_out.get("close_issues") or [])[:MAX_CLOSE_PER_RUN]:
+        if not isinstance(op, dict):
+            continue
+        num = op.get("issue")
+        if not isinstance(num, int) or num in seen_close:
+            continue
+        if num not in eligible_close:
+            rejected.append(f"close #{num} rejected: not in deterministic eligible_close set")
+            continue
+        comment = str(op.get("comment") or "").strip() or f"All cited cases passed on Corpus `{kind}` at `{sha10}`."
+        seen_close.add(num)
+        approved_closes.append({"issue": num, "comment": comment})
+
+    approved_updates: list[dict] = []
+    seen_update: set[int] = set()
+    for op in (llm_out.get("update_issues") or [])[:MAX_UPDATE_PER_RUN]:
+        if not isinstance(op, dict):
+            continue
+        num = op.get("issue")
+        if not isinstance(num, int) or num in seen_update or num in seen_close:
+            continue
+        if num not in updatable:
+            rejected.append(f"update #{num} rejected: not an open unprotected matched regression issue")
+            continue
+        comment = str(op.get("comment") or "").strip()
+        if not comment:
+            continue
+        seen_update.add(num)
+        approved_updates.append({"issue": num, "comment": comment, "reason": str(op.get("reason") or "").strip()})
+
+    approved_creates: list[dict] = []
+    newly_tracked: set[tuple[str, str]] = set(tracked_cases)
+    seen_infra_sigs: set[str] = set(existing_infra_sigs)
+    seen_infra_titles: set[str] = set()
+
+    for op in llm_out.get("create_issues") or []:
+        if len(approved_creates) >= MAX_CREATE_PER_RUN:
+            rejected.append(f"create '{str(op.get('title', ''))[:60]}' skipped: hit MAX_CREATE_PER_RUN={MAX_CREATE_PER_RUN}")
+            continue
+        if not isinstance(op, dict):
+            continue
+        title = str(op.get("title") or "").strip()[:200]
+        body = str(op.get("body") or "").strip()
+        target = str(op.get("target") or "").strip()
+        op_kind = str(op.get("kind") or "regression").strip()
+        raw_cases = op.get("cases") if isinstance(op.get("cases"), list) else []
+
+        if not title or not body:
+            rejected.append("create rejected: empty title or body")
+            continue
+        if target not in run_targets:
+            if len(run_targets) == 1:
+                target = run_targets[0]
+            else:
+                rejected.append(f"create '{title[:60]}' rejected: target {target!r} not in run targets {run_targets}")
+                continue
+
+        if op_kind == "infra":
+            if not suite_errors:
+                rejected.append(f"create infra '{title[:60]}' rejected: no suite_errors occurred in this run")
+                continue
+            tl = title.lower()
+            sig = normalize_infra_sig(f"{title}\n{body}")
+            if sig in seen_infra_sigs or tl in seen_infra_titles or any(tl == ot for _, ot in open_titles_lower):
+                rejected.append(f"create infra '{title[:60]}' skipped: duplicate infra signature ({sig})")
+                continue
+            seen_infra_sigs.add(sig)
+            seen_infra_titles.add(tl)
+            labels = ["faber", "regression", "priority:p1", "status:triage", "status:auto"]
+            infra_marker = json.dumps({"sig": sig, "kind": kind}, separators=(",", ":"))
+            origin_note = f"tracking issue #{tracking_issue}" if tracking_issue > 0 else (f"[workflow run]({RUN_URL})" if RUN_URL else "cadence run")
+            final_body = f"<!-- corpus-infra {infra_marker} -->\n\n{body}\n\n_Filed by Corpus `{kind}` run at `{sha10}` ({origin_note})._\n"
+            approved_creates.append({"title": title, "labels": labels, "body": final_body, "cases": [], "target": target, "kind": "infra"})
+            continue
+
+        # Regression issue: verify every cited case was actually observed failing/refused in this run and untracked.
+        # A designed refusal met its own oracle, so it is not a failure and cannot be cited.
+        obs_for_target = observed_by_target.get(target) or {}
+        untracked_cases: list[str] = []
+        raw_kept: list[str] = []
+        for c in raw_cases:
+            cs = str(c).strip().strip("`")
+            if "/" not in cs:
+                continue
+            suite = cs.split("/", 1)[0]
+            if suite not in ALLOWED_SUITES:
+                continue
+            canon = canonical_case_key(suite, cs)
+            row = obs_for_target.get(canon)
+            if row is None or is_satisfied(row):
+                continue
+            if (target, canon) in newly_tracked:
+                continue
+            newly_tracked.add((target, canon))
+            untracked_cases.append(canon)
+            raw_kept.append(cs)
+
+        if not untracked_cases:
+            rejected.append(f"create '{title[:60]}' skipped: no untracked failing cases observed in this run")
+            continue
+
+        if kind == "lean":
+            labels = ["faber", "regression", "priority:p1", "status:triage", "status:auto"]
+        else:
+            has_real_regression = True
+            if untracked_kinds is not None:
+                has_real_regression = any(
+                    untracked_kinds.get((target, canon)) in ("regressed", "still_regressed")
+                    for canon in untracked_cases
+                )
+            cat_label = "regression" if has_real_regression else "corpus-failure"
+            labels = ["faber", cat_label, "priority:p3", "status:triage"]
+
+        marker = json.dumps({"target": target, "device": "cpu", "cases": raw_kept}, separators=(",", ":"))
+        cases_block = "\n".join(f"- `{c}`" for c in raw_kept)
+        parts = [f"<!-- regression-cases {marker} -->", body]
+        if "Cases:" not in body and "### Cases" not in body:
+            parts.append(f"### Cases\n{cases_block}")
+        total_for_target = (untracked_totals_by_target or {}).get(target, 0)
+        if total_for_target > len(raw_kept):
+            art_ref = f" ([workflow run]({RUN_URL}))" if RUN_URL else ""
+            parts.append(
+                f"> **Scope:** Only the exact {len(raw_kept)} case(s) listed in `Cases` above are in scope for this issue "
+                f"(out of {total_for_target} total untracked failures on `{target}`); do not grep-approximate additional files. "
+                f"Full observed roster is recorded in the `untracked-roster.json` evidence artifact{art_ref}."
+            )
+        origin_note = f"tracking issue #{tracking_issue}" if tracking_issue > 0 else (f"[workflow run]({RUN_URL})" if RUN_URL else "cadence run")
+        parts.append(f"_Filed by Corpus `{kind}` run at `{sha10}` ({origin_note})._")
+        approved_creates.append({
+            "title": title,
+            "labels": labels,
+            "body": "\n\n".join(parts) + "\n",
+            "cases": raw_kept,
+            "target": target,
+            "kind": "regression",
+        })
+
+    return {
+        "summary": str(llm_out.get("summary") or "").strip(),
+        "close_issues": approved_closes,
+        "update_issues": approved_updates,
+        "create_issues": approved_creates,
+    }, rejected
+
+
+def upsert_recheck_comment(issue_num: int, body: str) -> None:
+    """Update existing `<!-- corpus-recheck -->` comment in place, or post a new one."""
+    marker = "<!-- corpus-recheck -->"
+    full_body = f"{marker}\n{body}"
+    comments = gh_api_paginated(f"repos/{REPO}/issues/{issue_num}/comments", max_pages=3)
+    existing = None
+    for c in reversed(comments):
+        if marker in (c.get("body") or ""):
+            existing = c
+            break
+    if existing:
+        gh_api_write("PATCH", f"repos/{REPO}/issues/comments/{existing['id']}", {"body": full_body})
+    else:
+        gh_api_write("POST", f"repos/{REPO}/issues/{issue_num}/comments", {"body": full_body})
+
+
+def write_step_summary(markdown: str) -> None:
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    if not summary_path:
+        return
+    try:
+        with open(summary_path, "a", encoding="utf-8") as f:
+            f.write(markdown.rstrip() + "\n")
+    except OSError as exc:
+        log(f"warn: could not write GITHUB_STEP_SUMMARY: {exc}")
+
+
+def delete_label(issue_num: int, label_name: str) -> None:
+    """Remove a label from an issue; ignore HTTP 404 (already absent) and raise on other errors."""
+    try:
+        gh("api", "-X", "DELETE", f"repos/{REPO}/issues/{issue_num}/labels/{quote(label_name, safe='')}", check=True)
+    except RuntimeError as exc:
+        low = str(exc).lower()
+        if "http 404" in low or "404 not found" in low or "label does not exist" in low:
+            return
+        raise
+
+
+def close_tracking_issue(issue_num: int, label_to_remove: str, comment_body: str, *, close: bool = True) -> None:
+    if issue_num <= 0:
+        write_step_summary(comment_body)
+        return
+    gh_api_write("POST", f"repos/{REPO}/issues/{issue_num}/comments", {"body": comment_body})
+    delete_label(issue_num, label_to_remove)
+    if close:
+        gh_api_write("PATCH", f"repos/{REPO}/issues/{issue_num}", {"state": "closed", "state_reason": "completed"})
+
+
+def promote_tracking_issue_to_triage(
+    issue_num: int,
+    labels_to_remove: list[str],
+    labels_to_add: list[str],
+    comment_body: str,
+) -> None:
+    """Post regression details, strip report/trigger labels, and hand the issue to triage."""
+    if issue_num <= 0:
+        write_step_summary(comment_body)
+        return
+    # Post the regression list first so status-triage sees it immediately on the labeled event.
+    gh_api_write("POST", f"repos/{REPO}/issues/{issue_num}/comments", {"body": comment_body})
+    for lbl in labels_to_remove:
+        delete_label(issue_num, lbl)
+    if labels_to_add:
+        gh_api_write("POST", f"repos/{REPO}/issues/{issue_num}/labels", {"labels": labels_to_add})
+
+
+def load_first_regressed(handoff_dir: str) -> dict[str, dict]:
+    """Load `target:canonical -> {issue, sha, kind, recorded_at}` from the handoff cache."""
+    if not handoff_dir:
+        return {}
+    path = Path(handoff_dir) / FIRST_REGRESSED_FILE
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    clean: dict[str, dict] = {}
+    for key, val in raw.items():
+        if not isinstance(key, str) or not isinstance(val, dict):
+            continue
+        target, sep, canon = key.partition(":")
+        if not target or not sep or "/" not in canon:
+            continue
+        issue_num = val.get("issue")
+        if not isinstance(issue_num, int) or isinstance(issue_num, bool) or issue_num <= 0:
+            continue
+        clean[key] = {
+            "issue": issue_num,
+            "sha": str(val.get("sha") or "").strip(),
+            "kind": str(val.get("kind") or "regressed").strip(),
+            "recorded_at": str(val.get("recorded_at") or "").strip(),
+        }
+    return clean
+
+
+def load_latest_first_regressed(handoff_dir: str, results_dir: str = "") -> dict[str, dict]:
+    """Load the newest valid `first-regressed.json` across `handoff_dir` and local `results_dir`."""
+    candidates: list[tuple[int, str]] = []
+    seen: set[str] = set()
+    for d in (handoff_dir, results_dir):
+        if not d:
+            continue
+        p = Path(d) / FIRST_REGRESSED_FILE
+        try:
+            key = str(p.resolve())
+        except OSError:
+            key = str(p)
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        if p.is_file():
+            candidates.append((st.st_mtime_ns, d))
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    for _, d in candidates:
+        p = Path(d) / FIRST_REGRESSED_FILE
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(raw, dict):
+            return load_first_regressed(d)
+    return {}
+
+
+def save_first_regressed(handoff_dir: str, ledger: dict[str, dict]) -> None:
+    if not handoff_dir:
+        return
+    path = Path(handoff_dir) / FIRST_REGRESSED_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(ledger, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def update_first_regressed(
+    ledger: dict[str, dict],
+    suite_results: list[dict],
+    observed_by_target: dict[str, dict[str, dict]],
+    sha10: str,
+    issue_num: int,
+    vs_green_cases: list[dict] | None = None,
+    *,
+    origin_overrides: dict[str, int] | None = None,
+) -> dict[str, dict]:
+    """Prune resolved/removed cases and record first-seen origins against `issue_num` (or split child).
+
+    Seeds `regressed`, `new_failing`, `still_regressed`, and `vs_green` first sightings so
+    already-open older regressions (and vs-last-green-only cases) acquire a ledger origin on
+    the run that first observes them — including close-only lean runs with no new regressions.
+    Existing ledger keys are never overwritten.
+    """
+    updated = {k: dict(v) for k, v in ledger.items()}
+    overrides = origin_overrides or {}
+
+    # 1. Prune cases that now satisfy their oracle (pass/not-applicable/designed refusal), or
+    #    disappeared from a completed suite.
+    completed_suites: set[tuple[str, str]] = set()
+    for sr in suite_results:
+        if sr.get("has_summary"):
+            completed_suites.add((sr["target"], sr["suite"]))
+
+    for key in list(updated):
+        target, sep, canon = key.partition(":")
+        if not sep or "/" not in canon:
+            continue
+        suite = canon.split("/", 1)[0]
+        if (target, suite) not in completed_suites:
+            continue
+        row = (observed_by_target.get(target) or {}).get(canon)
+        if row is None or is_satisfied(row):
+            del updated[key]
+
+    # 2. Record first-seen origin issue for every open regression bucket (including
+    #    still_regressed / vs_green first sightings on close-only lean runs).
+    if issue_num > 0 or overrides:
+        recorded_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+        def _seed(target: str, canon: str, kind: str) -> None:
+            if not target or not canon:
+                return
+            key = f"{target}:{canon}"
+            origin_issue = overrides.get(key, issue_num)
+            if origin_issue <= 0:
+                return
+            if key not in updated or (key in overrides and updated[key].get("issue") == issue_num):
+                updated[key] = {
+                    "issue": origin_issue,
+                    "sha": sha10,
+                    "kind": kind,
+                    "recorded_at": recorded_at,
+                }
+
+        for sr in suite_results:
+            if not sr.get("has_summary"):
+                continue
+            target = sr["target"]
+            delta = sr.get("delta") or {}
+            for bucket in ("regressed", "new_failing", "still_regressed"):
+                for item in delta.get(bucket) or []:
+                    _seed(target, item.get("canonical") or "", bucket)
+        for item in vs_green_cases or []:
+            _seed(str(item.get("target") or ""), str(item.get("canonical") or ""), "vs_green")
+    return updated
+
+
+def _sanitize_inline_code(text: str, *, limit: int = 160) -> str:
+    cleaned = strip_checkout_paths(str(text or ""))
+    return re.sub(r"\s+", " ", cleaned).replace("`", "'").strip()[:limit]
+
+
+def _format_case_bullet(item: dict, *, origin: dict | None = None, current_issue: int = 0) -> str:
+    case_id = item.get("canonical") or item.get("case") or ""
+    status = item.get("status") or "fail"
+    reason = _sanitize_inline_code(item.get("reason") or "", limit=160)
+    meta_parts = [f"`{status}`"]
+    if origin and isinstance(origin.get("issue"), int) and origin["issue"] != current_issue:
+        origin_sha = f" at `{origin['sha']}`" if origin.get("sha") else ""
+        meta_parts.append(f"first regressed in #{origin['issue']}{origin_sha}")
+    elif item.get("last_passed_sha"):
+        meta_parts.append(f"last passed at `{item['last_passed_sha']}`")
+    line = f"- `{case_id}` ({', '.join(meta_parts)})"
+    if reason:
+        line += f": `{reason}`"
+    return line
+
+
+def lean_triage_labels(*, has_regressed: bool, has_suite_error: bool, has_emitter_failure: bool = False) -> list[str]:
+    """Apply `regression` + `priority:p1` for real regressions/errors/emitter gates; `corpus-failure` + `priority:p2` for pure new failing cases."""
+    if has_regressed or has_suite_error or has_emitter_failure:
+        return list(LEAN_TRIAGE_LABELS)
+    return list(LEAN_NEW_FAILING_LABELS)
+
+
+def lean_subsystem_key(target: str, canonical: str) -> str:
+    """Group Lean failures by subsystem (`suite/group` when nested 3+ levels, else `suite`)."""
+    parts = [p for p in (canonical or "").split("/") if p]
+    if len(parts) >= 3:
+        return f"{target}:{parts[0]}/{parts[1]}"
+    if parts:
+        return f"{target}:{parts[0]}"
+    return f"{target}:{canonical}"
+
+
+def collect_lean_buckets(
+    suite_results: list[dict],
+    vs_green_cases: list[dict],
+    first_regressed: dict[str, dict],
+    issue_num: int = 0,
+) -> tuple[list[tuple[str, dict]], list[tuple[str, dict]], list[tuple[str, dict]]]:
+    new_regressed: list[tuple[str, dict]] = []
+    new_failing: list[tuple[str, dict]] = []
+    older_regressions: list[tuple[str, dict]] = []
+    seen_new: set[tuple[str, str]] = set()
+    seen_older: set[tuple[str, str]] = set()
+
+    for sr in suite_results:
+        target = sr["target"]
+        delta = sr.get("delta") or {}
+        for item in delta.get("regressed") or []:
+            key = (target, item["canonical"])
+            origin = first_regressed.get(f"{target}:{item['canonical']}")
+            if origin and origin["issue"] != issue_num:
+                if key not in seen_new and key not in seen_older:
+                    seen_older.add(key)
+                    older_regressions.append((target, item))
+                continue
+            if key not in seen_new:
+                seen_new.add(key)
+                new_regressed.append((target, item))
+        for item in delta.get("new_failing") or []:
+            key = (target, item["canonical"])
+            origin = first_regressed.get(f"{target}:{item['canonical']}")
+            if origin and origin["issue"] != issue_num:
+                if key not in seen_new and key not in seen_older:
+                    seen_older.add(key)
+                    older_regressions.append((target, item))
+                continue
+            if key not in seen_new:
+                seen_new.add(key)
+                new_failing.append((target, item))
+        for item in delta.get("still_regressed") or []:
+            key = (target, item["canonical"])
+            if key not in seen_new and key not in seen_older:
+                seen_older.add(key)
+                older_regressions.append((target, item))
+
+    for item in vs_green_cases:
+        target = item["target"]
+        key = (target, item["canonical"])
+        if key not in seen_new and key not in seen_older:
+            seen_older.add(key)
+            older_regressions.append((target, item))
+
+    return new_regressed, new_failing, older_regressions
+
+
+def group_lean_new_cases(
+    new_regressed: list[tuple[str, dict]],
+    new_failing: list[tuple[str, dict]],
+) -> list[dict]:
+    groups: dict[str, dict] = {}
+    for bucket, rows in (("regressed", new_regressed), ("new_failing", new_failing)):
+        for target, item in rows:
+            gkey = lean_subsystem_key(target, item["canonical"])
+            grp = groups.setdefault(
+                gkey,
+                {
+                    "key": gkey,
+                    "target": target,
+                    "subsystem": gkey.split(":", 1)[1],
+                    "regressed": [],
+                    "new_failing": [],
+                },
+            )
+            grp[bucket].append(item)
+    ordered = sorted(
+        groups.values(),
+        key=lambda g: (not (bool(g["regressed"]) or g["target"] == "emitters"), g["key"]),
+    )
+    return ordered
+
+
+def _load_open_lean_issues() -> list[dict]:
+    """Best-effort list of open `regression` / `corpus-failure` issues for Lean deduplication."""
+    seen: set[int] = set()
+    issues: list[dict] = []
+    for label in ("regression", "corpus-failure"):
+        try:
+            rows = gh_api_paginated(
+                f"repos/{REPO}/issues?state=open&labels={quote(label, safe='')}",
+                require_complete=False,
+            )
+        except Exception as exc:
+            log(f"warn: could not list open {label} issues for lean dedupe: {str(exc)[:200]}")
+            continue
+        for iss in rows:
+            if not isinstance(iss, dict) or "pull_request" in iss:
+                continue
+            num = iss.get("number")
+            if not isinstance(num, int) or num <= 0 or num in seen:
+                continue
+            seen.add(num)
+            issues.append(iss)
+    return issues
+
+
+def extract_open_lean_origins(
+    open_issues: list[dict],
+    run_targets: list[str],
+    *,
+    exclude_issue: int = 0,
+) -> dict[str, dict]:
+    """Map `target:canonical -> {issue, ...}` for cases already cited by open regression/corpus-failure issues."""
+    origins: dict[str, dict] = {}
+    ordered = sorted(
+        (i for i in open_issues if isinstance(i, dict) and isinstance(i.get("number"), int)),
+        key=lambda i: int(i["number"]),
+    )
+    for iss in ordered:
+        if "pull_request" in iss:
+            continue
+        num = int(iss["number"])
+        if num <= 0 or num == exclude_issue:
+            continue
+        labels = {l["name"] for l in (iss.get("labels") or []) if isinstance(l, dict) and l.get("name")}
+        if labels & SKIP_MATCH_LABELS:
+            continue
+        target, cases = extract_issue_cases(iss, run_targets)
+        if target and cases:
+            for c in cases:
+                origins.setdefault(
+                    f"{target}:{c}",
+                    {"issue": num, "sha": "", "kind": "open_issue", "recorded_at": ""},
+                )
+        body = iss.get("body") or ""
+        if "compat/" in body:
+            for line in body.splitlines():
+                if "| pass |" in line or f"not `{REPO}` triage" in line:
+                    continue
+                for m in EMITTER_CASE_RE.finditer(line):
+                    key = m.group(1).rstrip(".,;:)]\"'`")
+                    origins.setdefault(
+                        f"emitters:{key}",
+                        {"issue": num, "sha": "", "kind": "open_issue", "recorded_at": ""},
+                    )
+    return origins
+
+
+def _existing_lean_fanout_children(tracking_issue: int, open_issues: list[dict] | None = None) -> dict[str, int]:
+    """Return `{target:subsystem -> issue_number}` for open children already split from `tracking_issue`."""
+    if tracking_issue <= 0:
+        return {}
+    found: dict[str, int] = {}
+    needle = f"Split from Corpus Lean rollup #{tracking_issue} "
+    sub_re = re.compile(r"\(subsystem `([^`]+)`, target `([^`]+)`")
+    issues = _load_open_lean_issues() if open_issues is None else open_issues
+    for iss in issues:
+        if not isinstance(iss, dict) or "pull_request" in iss:
+            continue
+        body = iss.get("body") or ""
+        if needle not in body:
+            continue
+        m = sub_re.search(body)
+        num = iss.get("number")
+        if m and isinstance(num, int) and num > 0:
+            found[f"{m.group(2)}:{m.group(1)}"] = num
+    return found
+
+
+def fanout_lean_subsystem_issues(
+    groups: list[dict],
+    *,
+    sha10: str,
+    tracking_issue: int,
+    run_url: str,
+    open_issues: list[dict] | None = None,
+) -> tuple[list[dict], dict[str, int], list[dict]]:
+    """Split multi-subsystem Lean failures into focused child issues, returning (filed, origin_overrides, unfiled)."""
+    filed: list[dict] = []
+    origin_overrides: dict[str, int] = {}
+    unfiled: list[dict] = []
+    run_link = f" ([run]({run_url}))" if run_url else ""
+    existing_children = _existing_lean_fanout_children(tracking_issue, open_issues=open_issues)
+
+    for idx, grp in enumerate(groups):
+        target = grp["target"]
+        subsystem = grp["subsystem"]
+        reg_items = grp["regressed"]
+        nf_items = grp["new_failing"]
+        all_items = reg_items + nf_items
+        has_reg = bool(reg_items)
+        has_emit = target == "emitters"
+        labels = lean_triage_labels(has_regressed=has_reg, has_suite_error=False, has_emitter_failure=has_emit)
+
+        existing_num = existing_children.get(grp["key"])
+        if existing_num:
+            filed.append({"number": existing_num, "subsystem": subsystem, "target": target, "count": len(all_items), "labels": labels})
+            for it in all_items:
+                origin_overrides[f"{target}:{it['canonical']}"] = existing_num
+            continue
+
+        if len(filed) >= MAX_LEAN_FANOUT:
+            unfiled.append(grp)
+            continue
+        noun = "regression(s)" if has_reg else "new failing case(s)"
+        title = f"Corpus Lean ({subsystem}): {len(all_items)} {noun} at {sha10}"[:200]
+
+        parts: list[str] = []
+        if target != "emitters":
+            marker = json.dumps(
+                {"target": target, "device": "cpu", "cases": [it["canonical"] for it in all_items[:MAX_LEAN_COMMENT_CASES]]},
+                separators=(",", ":"),
+            )
+            parts.append(f"<!-- regression-cases {marker} -->")
+        parts.append(
+            f"Split from Corpus Lean rollup #{tracking_issue} at `{sha10}`{run_link} "
+            f"(subsystem `{subsystem}`, target `{target}`, `--device cpu`)."
+        )
+        if reg_items:
+            parts.extend(["", f"### New Regressions ({len(reg_items)})"])
+            for it in reg_items[:MAX_LEAN_COMMENT_CASES]:
+                parts.append(_format_case_bullet(it))
+            if len(reg_items) > MAX_LEAN_COMMENT_CASES:
+                parts.append(f"- _...and {len(reg_items) - MAX_LEAN_COMMENT_CASES} more (see workflow evidence artifact)._")
+        if nf_items:
+            parts.extend(["", f"### New Failing Cases ({len(nf_items)})"])
+            for it in nf_items[:MAX_LEAN_COMMENT_CASES]:
+                parts.append(_format_case_bullet(it))
+            if len(nf_items) > MAX_LEAN_COMMENT_CASES:
+                parts.append(f"- _...and {len(nf_items) - MAX_LEAN_COMMENT_CASES} more (see workflow evidence artifact)._")
+        body = "\n".join(parts) + "\n"
+        if len(body) > MAX_COMMENT_CHARS:
+            trunc_note = "\n\n_(Truncated to fit GitHub issue body limit; see workflow evidence artifact for full case list.)_\n"
+            keep_chars = max(0, MAX_COMMENT_CHARS - len(trunc_note))
+            body = body[:keep_chars].rsplit("\n", 1)[0] + trunc_note
+
+        try:
+            created = gh_api_write("POST", f"repos/{REPO}/issues", {"title": title, "body": body, "labels": labels})
+            cnum = int(created["number"]) if isinstance(created, dict) and isinstance(created.get("number"), int) else 0
+            if cnum <= 0:
+                raise RuntimeError("GitHub issue creation returned no issue number")
+            filed.append({"number": cnum, "subsystem": subsystem, "target": target, "count": len(all_items), "labels": labels})
+            for it in all_items:
+                origin_overrides[f"{target}:{it['canonical']}"] = cnum
+        except Exception as exc:
+            log(f"warn: could not fan out subsystem {subsystem}: {str(exc)[:200]}")
+            unfiled.append(grp)
+    return filed, origin_overrides, unfiled
+
+
+def build_lean_report(
+    full_sha: str,
+    sha10: str,
+    md_table: str,
+    suite_results: list[dict],
+    suite_errors: list[dict],
+    is_green: bool,
+    regressed_count: int,
+    still_regressed_count: int,
+    vs_green_cases: list[dict],
+    first_regressed: dict[str, dict],
+    run_url: str,
+    *,
+    issue_num: int = 0,
+    filed_children: list[dict] | None = None,
+    unfiled_keys: set[str] | None = None,
+) -> tuple[bool, str]:
+    """Build deterministic Corpus Lean comment and decide whether the issue stays open for triage.
+
+    Returns `(keep_open, comment_markdown)`.
+    """
+    new_regressed, new_failing, older_regressions = collect_lean_buckets(
+        suite_results, vs_green_cases, first_regressed, issue_num=issue_num
+    )
+    filed_list = filed_children or []
+    if filed_list:
+        allowed_unfiled = unfiled_keys or set()
+        report_regressed = [(t, it) for t, it in new_regressed if lean_subsystem_key(t, it["canonical"]) in allowed_unfiled]
+        report_failing = [(t, it) for t, it in new_failing if lean_subsystem_key(t, it["canonical"]) in allowed_unfiled]
+        keep_open = bool(suite_errors or report_regressed or report_failing)
+    else:
+        report_regressed = new_regressed
+        report_failing = new_failing
+        keep_open = bool(report_regressed or report_failing or suite_errors)
+    has_emit_fail = any(t == "emitters" for t, _ in report_regressed + report_failing)
+    triage_labels = lean_triage_labels(
+        has_regressed=bool(report_regressed),
+        has_suite_error=bool(suite_errors),
+        has_emitter_failure=has_emit_fail,
+    )
+    prio_lbl = next((lb for lb in triage_labels if lb.startswith("priority:")), "priority:p1")
+
+    gate_status = "pass" if is_green else "fail"
+    vs_green_count = len(vs_green_cases)
+    gate_line = (
+        f"**Edge gate:** {'GREEN' if is_green else 'RED'} "
+        f"({len(suite_errors)} suite error(s), {regressed_count} regressed, "
+        f"{still_regressed_count} still regressed, {vs_green_count} vs last green)"
+    )
+
+    if filed_list and not keep_open:
+        refs = ", ".join(f"#{c['number']}" for c in filed_list)
+        summary_line = (
+            f"Split failures across {len(filed_list)} subsystem(s) at `{sha10}` into {refs}; "
+            f"closing this gate rollup."
+        )
+    elif keep_open:
+        trigger_bits = []
+        if report_regressed:
+            trigger_bits.append(f"{len(report_regressed)} new regression(s)")
+        if report_failing:
+            trigger_bits.append(f"{len(report_failing)} new failing case(s)")
+        if suite_errors:
+            trigger_bits.append(f"{len(suite_errors)} suite error(s)")
+        split_prefix = ""
+        if filed_list:
+            refs = ", ".join(f"#{c['number']}" for c in filed_list)
+            split_prefix = f"Split {len(filed_list)} subsystem(s) into {refs}; remaining "
+        summary_line = (
+            f"{split_prefix}{'Found ' if not split_prefix else ''}{', '.join(trigger_bits)} at `{sha10}`; "
+            f"keeping this issue open for `status:triage` (`{prio_lbl}`)."
+        )
+    elif is_green:
+        summary_line = f"No new regressions at `{sha10}`; edge gate is GREEN. Closing."
+    elif older_regressions:
+        summary_line = (
+            f"No new regressions at `{sha10}` ({len(older_regressions)} older regression(s) still open); "
+            f"closing this tracking issue."
+        )
+    else:
+        summary_line = (
+            f"No new `radix` regressions at `{sha10}`; edge gate remains RED on external emitter compatibility "
+            f"(tracked in owner repo). Closing this tracking issue."
+        )
+
+    parts = [f"<!-- corpus-report kind:{KIND} sha:{full_sha} status:{gate_status} -->"]
+    if keep_open and (report_regressed or report_failing):
+        by_target: dict[str, list[str]] = {}
+        for target, item in report_regressed + report_failing:
+            by_target.setdefault(target, []).append(item["canonical"])
+        if len(by_target) == 1 and "emitters" not in by_target:
+            only_target, only_cases = next(iter(by_target.items()))
+            marker = json.dumps(
+                {"target": only_target, "device": "cpu", "cases": only_cases[:MAX_LEAN_COMMENT_CASES]},
+                separators=(",", ":"),
+            )
+            parts.append(f"<!-- regression-cases {marker} -->")
+
+    parts.extend([summary_line, "", gate_line, "", md_table])
+
+    if filed_list:
+        parts.extend(["", "### Split into Subsystem Issues"])
+        for c in filed_list:
+            parts.append(f"- #{c['number']} (`{c['subsystem']}`, {c['count']} case(s))")
+
+    if suite_errors:
+        parts.extend(["", "### Suite Errors"])
+        for err in suite_errors:
+            msg = _sanitize_inline_code(err.get("message") or "", limit=300)
+            parts.append(f"- `{err['target']}/{err['suite']}` (rc={err['rc']}): `{msg}`")
+
+    if report_regressed:
+        parts.extend(["", f"### New Regressions ({len(report_regressed)})"])
+        for target, item in report_regressed[:MAX_LEAN_COMMENT_CASES]:
+            origin = first_regressed.get(f"{target}:{item['canonical']}")
+            parts.append(_format_case_bullet(item, origin=origin, current_issue=issue_num))
+        if len(report_regressed) > MAX_LEAN_COMMENT_CASES:
+            parts.append(f"- _...and {len(report_regressed) - MAX_LEAN_COMMENT_CASES} more (see workflow evidence artifact)._")
+
+    if report_failing:
+        parts.extend(["", f"### New Failing Cases ({len(report_failing)})"])
+        for target, item in report_failing[:MAX_LEAN_COMMENT_CASES]:
+            origin = first_regressed.get(f"{target}:{item['canonical']}")
+            parts.append(_format_case_bullet(item, origin=origin, current_issue=issue_num))
+        if len(report_failing) > MAX_LEAN_COMMENT_CASES:
+            parts.append(f"- _...and {len(report_failing) - MAX_LEAN_COMMENT_CASES} more (see workflow evidence artifact)._")
+
+    if older_regressions:
+        linked_issues: list[int] = []
+        bullets: list[str] = []
+        for target, item in older_regressions[:MAX_LEAN_COMMENT_CASES]:
+            origin = first_regressed.get(f"{target}:{item['canonical']}")
+            if origin and origin["issue"] != issue_num and origin["issue"] not in linked_issues:
+                linked_issues.append(origin["issue"])
+            bullets.append(_format_case_bullet(item, origin=origin, current_issue=issue_num))
+        for target, item in older_regressions[MAX_LEAN_COMMENT_CASES:]:
+            origin = first_regressed.get(f"{target}:{item['canonical']}")
+            if origin and origin["issue"] != issue_num and origin["issue"] not in linked_issues:
+                linked_issues.append(origin["issue"])
+        heading = "### Still Regressed (Prior Runs)" if keep_open else "### Still Regressed"
+        parts.extend(["", f"{heading} ({len(older_regressions)})"])
+        if linked_issues:
+            refs = ", ".join(f"#{n}" for n in sorted(linked_issues))
+            parts.append(f"Tracked by: {refs}")
+            parts.append("")
+        parts.extend(bullets)
+        if len(older_regressions) > MAX_LEAN_COMMENT_CASES:
+            parts.append(f"- _...and {len(older_regressions) - MAX_LEAN_COMMENT_CASES} more (see workflow evidence artifact)._")
+
+    run_link = f" · [run]({run_url})" if run_url else ""
+    footer = f"\n_Deterministic Corpus `{KIND}`{run_link}_"
+    body = "\n".join(parts)
+    if len(body) + len(footer) > MAX_COMMENT_CHARS:
+        trunc_note = "\n\n_(Truncated to fit GitHub comment limit; see workflow evidence artifact for full case list.)_"
+        keep_chars = max(0, MAX_COMMENT_CHARS - len(trunc_note) - len(footer))
+        cut = body[:keep_chars].rsplit("\n", 1)[0]
+        body = cut + trunc_note
+    return keep_open, body + footer
+
+
+EDGE_TRIPLES = ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu")
+
+
+STABLE_EMITTERS = frozenset({"rust", "python", "typescript", "go", "metal", "cuda"})
+
+
+def emitter_results(path: Path, sha: str) -> dict[str, dict]:
+    """Require the stable floor even if one native plan omits a target."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    platforms = data.get("platforms") if isinstance(data, dict) and data.get("sha") == sha else None
+    checks = {}
+    for triple in EDGE_TRIPLES:
+        try:
+            receipt = platforms[triple]["emitters"]
+            if receipt["sha"] == sha and receipt["triple"] == triple and isinstance(receipt["checks"], dict):
+                checks[triple] = {k: v for k, v in receipt["checks"].items()
+                                  if re.fullmatch(r"[a-z][a-z0-9-]*", k) and isinstance(v, dict)}
+        except (KeyError, TypeError):
+            continue
+    cases = {}
+    for target in sorted(STABLE_EMITTERS.union(*checks.values())):
+        rows = [checks.get(t, {}).get(target, {}) for t in EDGE_TRIPLES]
+        tiers = [r.get("tier") for r in rows]
+        tier = "stable" if target in STABLE_EMITTERS or "stable" in tiers else (
+            "experimental" if all(t == "experimental" for t in tiers) else "preview")
+        identities = []
+        for triple, result in zip(EDGE_TRIPLES, rows):
+            key = f"compat/{target}/{triple}"
+            case = cases[key] = dict(canonical=key, tier=tier, status="fail", reason="missing or stale edge receipt")
+            if not result:
+                continue
+            owner, tag, kind = (result.get(k) for k in ("owner", "tag", "kind"))
+            names = {target}
+            if target == "typescript":
+                names.add("ts")
+            if target == "metal":
+                names.add("metal-text")
+            if owner not in ["faberlang/faber", "faberlang/faber-emit", *("faberlang/faber-emit-" + n for n in names)]:
+                continue
+            case["owner"] = owner
+            if result.get("error"):
+                case["reason"] = str(result["error"])[:500]
+            valid = (
+                kind == "builtin" and owner == "faberlang/faber" and tag == sha
+                or kind == "workspace" and owner == "faberlang/faber" and tag == sha
+                or kind == "workspace" and owner == "faberlang/faber-emit" and re.fullmatch(r"[0-9a-f]{40}", str(tag))
+                or kind == "release" and any(owner == "faberlang/faber-emit-" + name and
+                    re.fullmatch(rf"faber-emit-{name}-v\d+\.\d+\.\d+", str(tag)) for name in names)
+            )
+            if not valid:
+                continue
+            case.update(kind=kind, tag=tag)
+            identities.append((owner, tag, kind))
+            if result.get("passed") is True and not result.get("error"):
+                case.update(status="pass", reason="")
+        if len(set(identities)) > 1:
+            for triple in EDGE_TRIPLES:
+                cases[f"compat/{target}/{triple}"].update(status="fail", reason="different native emitter revisions")
+    return cases
+
+
+def emitters_green(cases):
+    if not cases:
+        return False
+    return all(cases.get(f"compat/{target}/{triple}", {}).get("status") == "pass"
+               for target in STABLE_EMITTERS for triple in EDGE_TRIPLES) and all(
+        c["status"] == "pass" for c in cases.values() if c["tier"] == "stable"
+    )
+
+
+def is_external_emitter(case: dict) -> bool:
+    """True when an emitter compatibility probe belongs to an external plugin repository (not REPO)."""
+    owner = (case.get("owner") or "").strip()
+    return bool(owner) and owner != REPO
+
+
+def add_emitter_results(cases, suite_results, observed_by_target, prior, issue_num):
+    """Use the Lean origin ledger for repeat failures, recoveries and relapses.
+
+    External-repo emitter failures (e.g. `faberlang/faber-emit-rust`) still gate `emitters_green`
+    so edge promotion stays RED until fixed, but are routed to their owner repo by `emitter-issues.py`
+    instead of entering `faberlang/faber` implementation triage.
+    """
+    delta = {"new_failing": [], "still_regressed": []}
+    external_failed: list[str] = []
+    lines = ["", "### Emitter compatibility", "", "| Probe | Tier | Version or revision | Result |", "|---|---|---|---|"]
+    for key, case in cases.items():
+        lines.append(f"| `{key}` | {case['tier']} | `{case.get('tag', 'unknown')}` | {case['status']} |")
+        if case["status"] != "pass" and case["tier"] == "stable":
+            if is_external_emitter(case):
+                reason = _sanitize_inline_code(case.get("reason") or "", limit=120)
+                detail = f": `{reason}`" if reason else ""
+                external_failed.append(f"`{key}` ({case['owner']}{detail})")
+                continue
+            origin = prior.get("emitters:" + key)
+            bucket = "still_regressed" if origin and origin["issue"] != issue_num else "new_failing"
+            delta[bucket].append(case)
+    if external_failed:
+        lines.extend([
+            "",
+            f"_External-repo stable emitter failure(s) still block edge promotion and are routed to their owner repo(s) "
+            f"(not `{REPO}` triage): {', '.join(external_failed)}._",
+        ])
+    observed_by_target["emitters"] = cases
+    suite_results.append(dict(target="emitters", suite="compat", has_summary=True, delta=delta))
+    return "\n".join(lines)
+
+
+def write_verdict_file(
+    verdict_path: str,
+    *,
+    kind: str,
+    full_sha: str,
+    is_green: bool,
+    regressed_count: int,
+    still_regressed_count: int,
+    vs_green_count: int,
+    suite_errors_count: int,
+    issue_num: int,
+    run_url: str,
+    suite_results: list[dict],
+    emitters: dict | None = None,
+) -> None:
+    if not verdict_path:
+        return
+    jsonl_by_suite = {
+        f"{sr['target']}-{sr['suite']}": sr["jsonl_name"]
+        for sr in suite_results
+        if sr.get("jsonl_name")
+    }
+    Path(verdict_path).write_text(
+        json.dumps(
+            {
+                "kind": kind,
+                "sha": full_sha,
+                "green": is_green,
+                "emitters_green": emitters_green(emitters),
+                "emitters": emitters,
+                "regressed": regressed_count,
+                "still_regressed": still_regressed_count,
+                "vs_green": vs_green_count,
+                "suite_errors": suite_errors_count,
+                "issue": issue_num,
+                "run_url": run_url,
+                "jsonl_by_suite": jsonl_by_suite,
+            },
+            sort_keys=True,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def main() -> int:
+    if KIND not in DEFAULTS_BY_KIND:
+        raise SystemExit(f"unsupported KIND={KIND!r}; expected 'lean' or 'full'")
+    cfg = DEFAULTS_BY_KIND[KIND]
+    trigger_label = cfg["label"]
+    meta: dict = {}
+
+    if CADENCE_MODE:
+        if ISSUE > 0:
+            raise SystemExit("CADENCE_MODE cannot be combined with a positive ISSUE number")
+    else:
+        if ISSUE <= 0:
+            raise SystemExit("ISSUE env var must be a positive issue number")
+        issue = gh_json("api", f"repos/{REPO}/issues/{ISSUE}", read_only=True)
+        if not isinstance(issue, dict):
+            raise SystemExit(f"could not load issue #{ISSUE}")
+        if "pull_request" in issue:
+            log(f"#{ISSUE} is a pull request; skipping")
+            return 0
+        if issue.get("state") != "open":
+            log(f"#{ISSUE} is already closed; skipping")
+            return 0
+        issue_labels = {l["name"] for l in (issue.get("labels") or [])}
+        if EVENT_NAME == "issues" and trigger_label not in issue_labels:
+            log(f"#{ISSUE} no longer has {trigger_label}; skipping")
+            return 0
+        if EVENT_NAME == "workflow_dispatch" and not (issue_labels & {trigger_label, REPORT_LABEL}):
+            log(f"refusing workflow_dispatch on #{ISSUE}: missing {trigger_label} or {REPORT_LABEL}")
+            return 0
+        if not is_trusted_author(issue):
+            log(f"refusing untrusted author on #{ISSUE}")
+            return 0
+
+        body = issue.get("body") or ""
+        forced = EVENT_NAME == "workflow_dispatch" or bool(FORCE_RE.search(body))
+        if not forced and not load_flow_enabled(cfg["flow"]):
+            log(f"flow {cfg['flow']} is paused in models.toml; closing #{ISSUE}")
+            close_tracking_issue(
+                ISSUE,
+                trigger_label,
+                f"<!-- corpus-report kind:{KIND} paused -->\nFlow `{cfg['flow']}` is currently paused in `models.toml`. Closing without running.",
+                close=True,
+            )
+            return 0
+
+        meta = parse_corpus_meta(body)
+
+    try:
+        targets, suites = resolve_targets_and_suites(
+            KIND, meta, env_targets=CORPUS_TARGETS, env_suites=CORPUS_SUITES
+        )
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    full_sha = (COMMIT or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()).strip()
+    sha10 = full_sha[:10]
+    run_origin = f"issue=#{ISSUE}" if ISSUE > 0 else "cadence"
+    log(f"running Corpus {KIND} at {sha10} (targets={targets}, suites={suites}, {run_origin})")
+
+    # Phase 1: Deterministic CPU corpus sweep
+    suite_results: list[dict] = []
+    observed_by_target: dict[str, dict[str, dict]] = {t: {} for t in targets}
+    suite_errors: list[dict] = []
+
+    suite_timeouts = plan_suite_timeouts(len(targets) * len(suites), SUITE_BUDGET_S)
+    if SUITE_BUDGET_S > 0:
+        log(
+            f"suite budget {SUITE_BUDGET_S}s across {len(suite_timeouts)} run(s) "
+            f"(max {SUITE_TIMEOUT_S}s each, {SUITE_CLEANUP_S}s cleanup each): {suite_timeouts}"
+        )
+
+    suite_index = 0
+    for target in targets:
+        for suite in suites:
+            suite_timeout_s = suite_timeouts[suite_index]
+            suite_index += 1
+            log(f"running {target} / {suite} (timeout={suite_timeout_s}s)...")
+            sr = run_corpus_suite(
+                FABER, target, suite, sha10, RESULTS, HANDOFF_DIR, EVIDENCE_DIR, suite_timeout_s
+            )
+            suite_results.append(sr)
+            if sr["suite_error"]:
+                log(f"  ERROR {target}/{suite}: {sr['suite_error']['message'][:160]}")
+                suite_errors.append(sr["suite_error"])
+            else:
+                summ = sr["summary"]
+                log(
+                    f"  done {target}/{suite} in {sr['elapsed_s']:.1f}s: "
+                    f"cases={summ.get('cases')} passed={summ.get('passed')} failed={summ.get('failed')} refused={summ.get('refused')}"
+                )
+                for row in sr["cases"].values():
+                    observed_by_target[target][row["canonical"]] = row
+
+    md_table = format_markdown_table(suite_results, sha10)
+    green_baseline_dir = os.environ.get("EDGE_GREEN_BASELINE_DIR", "").strip()
+    vs_green_cases = collect_green_baseline_regressions(suite_results, green_baseline_dir)
+    is_green, regressed_count, still_regressed_count, vs_green_count = evaluate_corpus_green(
+        suite_results, suite_errors, green_baseline_dir=green_baseline_dir
+    )
+    emitters = None
+    open_lean_issues: list[dict] = []
+    open_lean_origins: dict[str, dict] = {}
+    effective_first_regressed: dict[str, dict] = {}
+    if KIND == "lean":
+        prior_first_regressed = load_latest_first_regressed(HANDOFF_DIR, RESULTS)
+        open_lean_issues = _load_open_lean_issues()
+        open_lean_origins = extract_open_lean_origins(open_lean_issues, targets, exclude_issue=ISSUE)
+        effective_first_regressed = {**open_lean_origins, **prior_first_regressed}
+        if os.environ.get("EDGE_BUILD") == "true" or meta.get("edge") is True:
+            emitters = emitter_results(Path(EVIDENCE_DIR) / "edge.json", full_sha)
+            md_table += "\n" + add_emitter_results(
+                emitters, suite_results, observed_by_target, effective_first_regressed, ISSUE
+            )
+            # Unlike an ordinary new corpus case, a first failed compatibility probe blocks release.
+            is_green = is_green and emitters_green(emitters)
+            still_regressed_count += len(suite_results[-1]["delta"]["still_regressed"])
+    log(
+        f"edge gate verdict at {sha10}: {'GREEN' if is_green else 'RED'} "
+        f"(suite_errors={len(suite_errors)}, regressed={regressed_count}, "
+        f"still_regressed={still_regressed_count}, vs_green={vs_green_count})"
+    )
+
+    verdict_path = os.environ.get("VERDICT_PATH", "").strip()
+
+    # Deterministic Lean flow: no LLM adjudication. Split multi-subsystem failures into focused
+    # subsystem issues (closing the rollup cleanly when no suite errors remain); keep single-subsystem
+    # or suite-error tracking issues open for triage; otherwise link still-regressed origins and close.
+    if KIND == "lean":
+        new_regressed, new_failing, _ = collect_lean_buckets(
+            suite_results, vs_green_cases, effective_first_regressed, issue_num=ISSUE
+        )
+        groups = group_lean_new_cases(new_regressed, new_failing)
+        filed_children: list[dict] = []
+        origin_overrides: dict[str, int] = {}
+        unfiled_groups: list[dict] = []
+        if len(groups) >= 2 and ISSUE > 0:
+            filed_children, origin_overrides, unfiled_groups = fanout_lean_subsystem_issues(
+                groups, sha10=sha10, tracking_issue=ISSUE, run_url=RUN_URL, open_issues=open_lean_issues
+            )
+        unfiled_keys = {g["key"] for g in unfiled_groups}
+        keep_open, lean_comment = build_lean_report(
+            full_sha=full_sha,
+            sha10=sha10,
+            md_table=md_table,
+            suite_results=suite_results,
+            suite_errors=suite_errors,
+            is_green=is_green,
+            regressed_count=regressed_count,
+            still_regressed_count=still_regressed_count,
+            vs_green_cases=vs_green_cases,
+            first_regressed=effective_first_regressed,
+            run_url=RUN_URL,
+            issue_num=ISSUE,
+            filed_children=filed_children,
+            unfiled_keys=unfiled_keys,
+        )
+        # Always pass ISSUE (even on close-only runs) so still_regressed / vs_green first
+        # sightings seed an origin; later lean runs can then emit Tracked by: links.
+        combined_overrides = {
+            **{k: v["issue"] for k, v in open_lean_origins.items()},
+            **origin_overrides,
+        }
+        updated_first_regressed = update_first_regressed(
+            prior_first_regressed,
+            suite_results,
+            observed_by_target,
+            sha10,
+            ISSUE,
+            vs_green_cases=vs_green_cases,
+            origin_overrides=combined_overrides,
+        )
+        save_first_regressed(HANDOFF_DIR, updated_first_regressed)
+        if RESULTS and RESULTS != HANDOFF_DIR:
+            save_first_regressed(RESULTS, updated_first_regressed)
+        write_verdict_file(
+            verdict_path,
+            kind=KIND,
+            full_sha=full_sha,
+            is_green=is_green,
+            regressed_count=regressed_count,
+            still_regressed_count=still_regressed_count,
+            vs_green_count=vs_green_count,
+            suite_errors_count=len(suite_errors),
+            issue_num=ISSUE,
+            run_url=RUN_URL,
+            suite_results=suite_results,
+            emitters=emitters,
+        )
+        if keep_open:
+            remaining_groups = unfiled_groups if filed_children else groups
+            triage_labels = lean_triage_labels(
+                has_regressed=any(g["regressed"] for g in remaining_groups),
+                has_suite_error=bool(suite_errors),
+                has_emitter_failure=any(g["target"] == "emitters" for g in remaining_groups),
+            )
+            promote_tracking_issue_to_triage(
+                ISSUE,
+                [REPORT_LABEL, trigger_label],
+                triage_labels,
+                lean_comment,
+            )
+            log(f"kept #{ISSUE} open for status:triage ({', '.join(triage_labels)}) at {sha10}")
+        else:
+            close_tracking_issue(ISSUE, trigger_label, lean_comment, close=True)
+            log(f"closed tracking issue #{ISSUE} (filed_children={len(filed_children)} at {sha10}; edge={'GREEN' if is_green else 'RED'})")
+        return 0
+
+    # Phase 2 (`full`): Deterministic open-regression matching (O(1) lookup against fresh JSONL)
+    try:
+        open_regressions, open_pr_issues = load_safety_inventories()
+    except InventoryIncomplete as e:
+        log(f"refusing to act on an incomplete safety inventory: {e}")
+        refusal = (
+            f"<!-- corpus-report kind:{KIND} sha:{sha10} status:inventory-incomplete -->\n"
+            f"Corpus `{KIND}` completed the sweep at `{sha10}` but filed and closed nothing: the GitHub "
+            f"inventory it needs for regression deduplication and open-PR protection is incomplete "
+            f"(`{e}`).\n\n"
+            f"{md_table}\n\n"
+            f"Removed `{trigger_label}` and left this tracking issue open for manual re-dispatch."
+        )
+        close_tracking_issue(ISSUE, trigger_label, refusal, close=False)
+        return 2
+
+    matched_issues, tracked_cases = match_open_regressions(open_regressions, open_pr_issues, observed_by_target, targets)
+    open_regression_titles = [{"number": i["number"], "title": i.get("title") or ""} for i in open_regressions]
+    existing_infra_sigs = collect_existing_infra_sigs(open_regressions)
+
+    untracked_regressions = collect_untracked(suite_results, tracked_cases)
+    write_untracked_roster(EVIDENCE_DIR, sha10, untracked_regressions)
+    untracked_kinds = {(u["target"], u["canonical"]): u["kind"] for u in untracked_regressions}
+    untracked_totals_by_target: dict[str, int] = {}
+    for u in untracked_regressions:
+        untracked_totals_by_target[u["target"]] = untracked_totals_by_target.get(u["target"], 0) + 1
+
+    log(
+        f"matched {len(matched_issues)} open regression(s) "
+        f"({sum(1 for m in matched_issues if m['eligible_close'])} eligible to close), "
+        f"{len(untracked_regressions)} untracked regression(s), {len(suite_errors)} suite error(s)"
+    )
+
+    # Phase 3: Small LLM adjudication loop
+    rotated_regressions, next_cursor = rotated_untracked(untracked_regressions, HANDOFF_DIR)
+    prompt_text = build_llm_prompt(
+        sha10,
+        targets,
+        suites,
+        md_table,
+        suite_errors,
+        rotated_regressions,
+        matched_issues,
+        open_regression_titles,
+    )
+    pi_json_path, schema_path = resolve_tool_paths()
+    try:
+        llm_out, model_label = invoke_llm(prompt_text, schema_path, pi_json_path)
+    except Exception as e:
+        err_msg = str(e)[:400]
+        log(f"LLM adjudication failed: {err_msg}")
+        run_link = f" ([workflow run]({RUN_URL}))" if RUN_URL else ""
+        fail_comment = (
+            f"<!-- corpus-report kind:{KIND} sha:{sha10} status:llm-error -->\n"
+            f"Corpus `{KIND}` deterministic run completed at `{sha10}`{run_link}, "
+            f"but the LLM adjudication step failed: `{err_msg}`.\n\n"
+            f"{md_table}\n\n"
+            f"Removed `{trigger_label}` and left this tracking issue open for inspection or manual re-dispatch."
+        )
+        close_tracking_issue(ISSUE, trigger_label, fail_comment, close=False)
+        return 1
+
+    save_adjudication_cursor(HANDOFF_DIR, next_cursor)
+
+    # Phase 4: Guardrail-validated App-token execution
+    plan, rejected = validate_and_plan_actions(
+        llm_out,
+        KIND,
+        targets,
+        observed_by_target,
+        matched_issues,
+        tracked_cases,
+        open_regression_titles,
+        existing_infra_sigs,
+        suite_errors,
+        sha10,
+        ISSUE,
+        untracked_kinds=untracked_kinds,
+        untracked_totals_by_target=untracked_totals_by_target,
+    )
+
+    executed_notes: list[str] = []
+    action_errors: list[str] = []
+
+    origin_ref = f"#{ISSUE}" if ISSUE > 0 else (f"[run]({RUN_URL})" if RUN_URL else "cadence")
+    for op in plan["close_issues"]:
+        num = op["issue"]
+        try:
+            comment = f"<!-- corpus-recheck-close sha:{sha10} -->\n{op['comment']}\n\n_Verified by Corpus `{KIND}` {origin_ref} at `{sha10}`._"
+            gh_api_write("POST", f"repos/{REPO}/issues/{num}/comments", {"body": comment})
+            gh_api_write("PATCH", f"repos/{REPO}/issues/{num}", {"state": "closed", "state_reason": "completed"})
+            executed_notes.append(f"- Closed #{num} (all cited cases passed at `{sha10}`)")
+        except Exception as e:
+            action_errors.append(f"close #{num} failed: {str(e)[:200]}")
+
+    for op in plan["update_issues"]:
+        num = op["issue"]
+        try:
+            comment = f"{op['comment']}\n\n_Rechecked by Corpus `{KIND}` {origin_ref} at `{sha10}`._"
+            upsert_recheck_comment(num, comment)
+            executed_notes.append(f"- Updated #{num} ({op['reason'] or 'status update'})")
+        except Exception as e:
+            action_errors.append(f"update #{num} failed: {str(e)[:200]}")
+
+    for op in plan["create_issues"]:
+        try:
+            created = gh_api_write("POST", f"repos/{REPO}/issues", {
+                "title": op["title"],
+                "body": op["body"],
+                "labels": op["labels"],
+            })
+            cnum = created["number"] if isinstance(created, dict) and "number" in created else "?"
+            executed_notes.append(f"- Filed #{cnum} (`{op['kind']}`, `{op['target']}`): {op['title']}")
+        except Exception as e:
+            action_errors.append(f"create '{op['title'][:60]}' failed: {str(e)[:200]}")
+
+    run_link = f" · [run]({RUN_URL})" if RUN_URL else ""
+    gate_status = "pass" if is_green else "fail"
+    gate_line = (
+        f"**Edge gate:** {'GREEN' if is_green else 'RED'} "
+        f"({len(suite_errors)} suite error(s), {regressed_count} regressed, "
+        f"{still_regressed_count} still regressed, {vs_green_count} vs last green)"
+    )
+    report_parts = [
+        f"<!-- corpus-report kind:{KIND} sha:{full_sha} status:{gate_status} -->",
+        plan["summary"] or f"Corpus `{KIND}` completed at `{sha10}` with no issues to report.",
+        "",
+        gate_line,
+        "",
+        md_table,
+    ]
+    if executed_notes:
+        report_parts.extend(["", "### Actions Taken", *executed_notes])
+    if action_errors:
+        report_parts.extend(["", "### Action Errors", *(f"- {err}" for err in action_errors)])
+    if rejected:
+        report_parts.extend(["", "<details><summary>Guardrail skips</summary>", "", *(f"- {r}" for r in rejected), "", "</details>"])
+    report_parts.append(f"\n_Model: `{model_label}`{run_link}_")
+
+    write_verdict_file(
+        verdict_path,
+        kind=KIND,
+        full_sha=full_sha,
+        is_green=is_green,
+        regressed_count=regressed_count,
+        still_regressed_count=still_regressed_count,
+        vs_green_count=vs_green_count,
+        suite_errors_count=len(suite_errors),
+        issue_num=ISSUE,
+        run_url=RUN_URL,
+        suite_results=suite_results,
+    )
+
+    close_tracking_issue(ISSUE, trigger_label, "\n".join(report_parts), close=True)
+    if ISSUE > 0:
+        log(f"closed tracking issue #{ISSUE} ({len(executed_notes)} action(s), {len(action_errors)} err(s), {len(rejected)} guardrail skip(s))")
+    else:
+        log(f"completed cadence run ({len(executed_notes)} action(s), {len(action_errors)} err(s), {len(rejected)} guardrail skip(s))")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

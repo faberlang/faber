@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/float_literal_receiver_test.rs::a_method_chain_over_a_literal_takes_the_store_width"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio lit() → f32 {
+    sit f32 y ← 64.0.sqrt().cbrt()
+    redde y
+}

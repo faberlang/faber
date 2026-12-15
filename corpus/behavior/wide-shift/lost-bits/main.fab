@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer overflow"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let u8 count ← 255
+    let u8 base ← 3
+    let u256 value ← base ⇐ count
+    console.out ⇇ "§\n"(value)
+}

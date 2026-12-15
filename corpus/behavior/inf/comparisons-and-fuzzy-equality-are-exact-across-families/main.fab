@@ -1,0 +1,87 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# Comparisons between `inf` and every family are exact, never rounded; fuzzy
+# equality is the integer tolerance between integer-family operands and
+# compares in the float against a float.
+
++++ faber test
+probandum "comparisons against u64 are exact" {
+    proba "2^64 outranks u64 max" {
+        sit inf big ← 18446744073709551616
+        sit u64 u ← 18446744073709551615
+        adfirma big ≻ u
+        adfirma u ≺ big
+        adfirma big ≽ u
+        adfirma big ≡ big
+    }
+}
+
+probandum "comparisons against fractus are exact" {
+    proba "f64 holds 2^64 but not 2^64 + 1" {
+        sit inf a ← 18446744073709551616
+        sit inf b ← 18446744073709551617
+        sit fractus f ← 1.8446744073709552e19
+        adfirma a ≅ f
+        adfirma ¬ (b ≅ f)
+        adfirma b ≻ f
+        adfirma a ≽ f
+    }
+    proba "far beyond the f64 range" {
+        sit inf h ← 10 ⇐ 1100
+        sit fractus f ← 1.0e300
+        adfirma h ≻ f
+        adfirma -h ≺ f
+        sit inf n ← -h
+        adfirma n ≺ f
+    }
+}
+
+probandum "comparisons against d64 are exact" {
+    proba "small values" {
+        sit inf five ← 5
+        sit d64 d ← 1.5
+        adfirma five ≻ d
+        adfirma d ≺ five
+        adfirma ¬ (five ≼ d)
+    }
+    proba "beyond the 64-bit carrier" {
+        sit inf big ← 18446744073709551616
+        sit d64 d ← 1.5
+        adfirma big ≻ d
+        adfirma -big ≺ d
+    }
+}
+
+probandum "fuzzy equality is the integer tolerance between inf operands" {
+    proba "2^64 + 1 within 2^64" {
+        sit inf x ← 18446744073709551617
+        sit inf y ← 18446744073709551616
+        adfirma x ≈ y
+        adfirma ¬ (x ≉ y)
+        adfirma x ≈ x
+    }
+    proba "the tolerance boundary" {
+        sit inf a ← 1000000001
+        sit inf b ← 1000000000
+        adfirma a ≈ b
+        sit inf c ← 2000000000
+        adfirma ¬ (c ≈ b)
+    }
+}
+
+probandum "fuzzy equality against a float converts the inf side" {
+    proba "2^64 + 1 against its f64 rounding" {
+        sit inf x ← 18446744073709551617
+        sit fractus f ← 1.8446744073709552e19
+        adfirma x ≈ f
+        adfirma f ≈ x
+        sit numerus a ← 9007199254740993
+        adfirma ¬ (a ≈ f)
+    }
+}

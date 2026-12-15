@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::ascii_octeti_conversio_roundtrip_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit _ b ← 'hi' ↦ lista<b8>
+    sit _ a ← b ↦ ascii
+}

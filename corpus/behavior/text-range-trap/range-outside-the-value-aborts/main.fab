@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-hir-ts/src/expr_test.rs::text_index_range_traps_outside_the_value"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "text range 2‥99 outside 0‥3"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A text range window must lie inside 0‥len: the in-range window prints, the
+# one past the end aborts instead of clamping to the available characters.
+main {
+    let string s ← "abc"
+    mut int hi ← 2
+    console.out ⇇ "§\n"(s[0 ‥ hi])
+    hi ← hi + 97
+    console.out ⇇ "§\n"(s[2 ‥ hi])
+}
+
++++ text stdout
+ab

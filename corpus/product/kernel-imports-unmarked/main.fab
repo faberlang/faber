@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+diagnostics = ["E0884"]
+
+[case]
+category = "kernel"
+
++++ faber
+import from "./fp" fp
+
+@ public
+kernel apply(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
+    for from src at [i] thread lane let x {
+        dst[[i]] ← fp.affine(x)
+    }
+}
+
+main {}

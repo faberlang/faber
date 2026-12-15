@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::valor_tabula_to_tabula_numerus_preserves_dynamic_strictness_per_value"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tabula<textus, valor> raw ← { "count": "5" }
+    sit tabula<textus, numerus> fallback ← { "count": 0 }
+    sit tabula<textus, numerus> parsed ← raw ↦ tabula<textus, numerus> ⊥ fallback
+    sit lista<numerus> values ← parsed ↦ lista<numerus>
+    console.out ⇇ "§\n"(values)
+}
+
++++ text stdout
+[0]

@@ -1,0 +1,28 @@
++++ toml
+embed = true
+term = "main"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "entry_header", "expression", "call_expr", "call_suffix", "argument_list", "argument", "unary_expr", "literal"]
+category = "package"
+canonical = false
+summary = "A main exit value computed at run time below zero traps as a program-logic fault."
+syntax = "main exit status() { } — traps when the result is -1"
+related = ["main", "exit"]
+locale = "en"
+exit = 70
+no_expected = "traps-by-design"
+
+[case.expect]
+exit = 70
+stderr_contains = "main exit code outside 0..255"
+
++++ faber
+fn status() → int {
+    return -1
+}
+
+main exit status() {
+}
+
++++ text stderr
+error: main exit code outside 0..255

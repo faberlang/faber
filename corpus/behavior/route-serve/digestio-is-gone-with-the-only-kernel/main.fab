@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/route_serve_test.rs::digestio_is_gone_with_the_only_kernel"
+locale = "la"
+
+diagnostics = ["E1934"]
+
++++ faber
+importa ex "norma:console"
+
+# The removed runner-only solum:digestio route fails during resolution.
+incipit {
+    console.out ⇇ "§\n"(ad 'solum:digestio' ("/nonexistent/route-serve-digestio.txt") ↦ textus)
+}

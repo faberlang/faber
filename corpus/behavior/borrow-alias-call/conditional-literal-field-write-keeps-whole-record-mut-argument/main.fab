@@ -1,0 +1,35 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_alias_record_field_test.rs::conditional_literal_field_write_keeps_whole_record_mutable_argument_legal"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+class Diagnostic {
+    mut f64 residual
+    mut string status
+}
+
+fn empty_diagnostic() → Diagnostic {
+    return Diagnostic { residual = 0.0, status = "not_assessed" }
+}
+
+fn store_state(f64 value, mut Diagnostic result) → void {
+    result.residual ← value
+}
+
+fn store_other(f64 value, mut Diagnostic result) → void {
+    result.residual ← result.residual + value
+}
+
+main {
+    mut Diagnostic result ← empty_diagnostic()
+
+    if result.residual ≺ 1.0 {
+        result.status ← "invalid"
+    }
+
+    store_state(2.0, mut result)
+    store_other(3.0, mut result)
+}

@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-hir-c/src/class_const_test.rs::runtime_constants_initialize_in_dependency_order_across_items"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Tab {
+    const list<int> D = [4, 5]
+}
+
+main {
+    console.out ⇇ "§\n"(Tab.D[0])
+    console.out ⇇ "§\n"(Tab.D[1] + 1)
+}
+
++++ text stdout
+4
+6

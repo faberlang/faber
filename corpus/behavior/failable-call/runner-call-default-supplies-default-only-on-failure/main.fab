@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_call_default_supplies_default_only_on_failure"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio dimidium(numerus n) → numerus ⇥ textus {
+    si n % 2 ≢ 0 {
+        iace "impar"
+    }
+
+    redde n / 2
+}
+
+functio subsidium() → numerus {
+    console.out ⇇ "§\n"("subsidium")
+    redde -1
+}
+
+incipit {
+    sit numerus a ← dimidium(8) ⊥ subsidium()
+    sit numerus b ← dimidium(7) ⊥ subsidium()
+    console.out ⇇ "§ §\n"(a, b)
+}
+
++++ text stdout
+subsidium
+4 -1

@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/statica_test.rs::failed_dependency_declared_later_still_reports_its_own_error"
+locale = "la"
+diagnostics = ["E1632"]
+
++++ faber
+functio f() → numerus { redde 1 }
+fixum numerus B = A + 1
+fixum numerus A = f()

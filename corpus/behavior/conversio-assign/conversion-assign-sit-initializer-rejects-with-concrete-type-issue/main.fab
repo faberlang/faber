@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::conversion_assign_sit_initializer_rejects_with_concrete_type_issue"
+locale = "la"
+diagnostics = ["E0268"]
+
++++ faber
+incipit {
+  sit _ answer ↤ "42"
+}

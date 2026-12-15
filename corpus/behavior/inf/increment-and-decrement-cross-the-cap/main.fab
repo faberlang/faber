@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::increment_and_decrement_cross_the_cap"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia inf x ← 18446744073709551615
+    x ↑
+    console.out ⇇ "§\n"(x)
+    x ↓
+    x ↓
+    console.out ⇇ "§\n"(x)
+}
+
++++ text stdout
+18446744073709551616
+18446744073709551614

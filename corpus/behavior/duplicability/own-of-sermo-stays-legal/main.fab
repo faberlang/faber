@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/duplicability_test.rs::own_of_sermo_stays_legal"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio vora(penes sermo s) → numerus {
+    redde 1
+}
+
+incipit {
+    sit sermo s ← ad 'runtime:echo' ("x")
+    console.out ⇇ "§\n"(vora(penes s))
+    sit sermo s2 ← ad 'runtime:echo' ("y")
+    varia sermo taken ← penes s2
+    console.out ⇇ "§\n"(taken)
+}

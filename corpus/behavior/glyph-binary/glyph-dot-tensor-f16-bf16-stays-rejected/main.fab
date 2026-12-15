@@ -1,0 +1,12 @@
++++ toml
+origin = "issue 8737"
+locale = "la"
+diagnostics = ["E1153"]
+
+[case.expect]
+check_only = true
+
++++ faber
+functio mixed(tensor<f16, [2, 64]> w, tensor<bf16, [64]> x) → tensor<f32, [2]> {
+    redde w ⋅ x
+}

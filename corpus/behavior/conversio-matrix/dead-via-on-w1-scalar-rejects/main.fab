@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1348"]
+
++++ faber
+fn bad(words[1] x) → u32 {
+    return x ↦ u32 via le
+}

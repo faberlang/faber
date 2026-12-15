@@ -1,0 +1,31 @@
++++ toml
+embed = true
+term = "textus"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "text"
+canonical = false
+summary = "An unhandled unproven text slice outside `main` is rejected with `failable_call_requires_handler`."
+syntax = "fn f(string s, int a, int b) → string { return s.slice(a, b) }  — rejected"
+related = ["textus", "slice-window", "⊥"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1137"
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+# textus reject case — an unproven `s.slice(a, b)` call outside `main`
+# without a handler, `⊥` default, or `⇥` channel is refused with
+# `failable_call_requires_handler`. This exemplum intentionally fails to check.
+
+fn window(string s, int a, int b) → string {
+    return s.slice(a, b)
+}
+
+main {
+    console.out ⇇ "§\n"(window("abc", 0, 1))
+}

@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_matrix_inversa_2x2_known_inverse"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# inv([[4,7],[2,6]]) = 0.1 ⋅ [[6,-7],[-2,4]]; applying it to e0 gives the
+# first inverse column [0.6, -0.2].
+incipit {
+    sit matrix<f32, [2, 2]> m ← [[4.0, 7.0], [2.0, 6.0]] ↦ matrix<f32, [2, 2]>
+    sit matrix<f32, [2, 2]> id ← [[1.0, 0.0], [0.0, 1.0]] ↦ matrix<f32, [2, 2]>
+    sit matrix<f32, [2, 2]> i ← m.inversa() vel id
+    sit vector<f32, [2]> r ← i.applica([1.0, 0.0] ↦ vector<f32, [2]>)
+    console.out ⇇ "§\n"(r)
+}
+
++++ text stdout
+[0.6, -0.2]
+
++++ text stderr

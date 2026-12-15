@@ -1,0 +1,17 @@
++++ toml
+locale = "la"
+diagnostics = ["E0498"]
+
+[build]
+target = "clif"
+
++++ faber
+# A generic genus whose field applies its own genus to a compound built from
+# its own parameters never closes the applied-class field substitution
+# closure: each materialization pass would intern a structurally larger
+# application, so compilation refuses instead of looping.
+genus Rec<T> {
+    varia Rec<iuncta<T, T>> ∪ nihil next
+}
+
+functio pede(Rec<numerus> r) → vacuum { }

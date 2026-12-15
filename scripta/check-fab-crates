@@ -1,0 +1,447 @@
+#!/usr/bin/env python3
+"""Stage-1 gate: enforce architectural invariants for Faber-authored workspace crates.
+
+Workspace crates migrated via the incremental Rust-to-Faber staircase live under
+`crates/*-fab/` alongside the zero-dependency core runtime `crates/faber-rt-core/`.
+This gate enforces five structural invariants (pure stdlib, no Cargo builds):
+
+1. Zero-dependency core runtime: `crates/faber-rt-core/Cargo.toml` may not
+   declare any normal or build dependencies (pure `std`).
+2. Strict `crates/*-fab` dependency DAG: every `crates/*-fab/Cargo.toml` may
+   depend only on `faber-rt-core` and other `crates/*-fab` workspace crates via
+   local `path` dependencies, with no `build-dependencies`, `version`, `git`,
+   `registry`, or `workspace` dependency entries.
+3. Package layout and generated-file provenance: every `crates/*-fab/` directory
+   must contain `fab/faber.toml` (`[build] kind = "lib"`), at least one `.fab`
+   source file under `fab/src/`, and a `src/lib.rs` whose first non-empty line
+   begins with the emitted library crate header
+   (`// Generated library package crate root`).
+4. Target-neutrality: `.fab` sources under `crates/*-fab/fab/` may not contain
+   target-native imports (`import <target> "..."` / `importa <target> "..."`),
+   keeping migrated compiler crates eligible for MIR/Cranelift self-hosting.
+5. Public-export parity: whenever a crate listed in
+   `scripta/export-public/manifest_rewrite.py`'s `PUBLIC_CRATES` depends on
+   `faber-rt-core` or a `crates/*-fab` crate, that dependency must also be
+   listed in `PUBLIC_CRATES` and kept by `scripta/export-public/paths.txt`.
+
+Usage:
+  scripta/check-fab-crates [--root <radix-root>]
+
+Exit codes: 0 clean, 1 invariant violation(s) found, 2 usage or unreadable tree.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import re
+import sys
+
+if sys.version_info < (3, 11):
+    print(
+        "check-fab-crates: Python 3.11 or newer is required "
+        f"(found {sys.version_info.major}.{sys.version_info.minor}).",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+
+import tomllib
+from pathlib import Path
+
+GENERATED_HEADER_PREFIX = "// Generated library package crate root"
+FORBIDDEN_DEP_KEYS = ("version", "git", "registry", "workspace")
+UNTARGETED_IMPORT_WORDS = frozenset({"from", "ex"})
+
+# Mask comments and string bodies so target-import scanning ignores comments and
+# string literals while preserving line numbers.
+FAB_NON_CODE = re.compile(
+    r'"(?:\\.|[^"\\\n])*"'
+    r"|//[^\n]*"
+    r"|/\*.*?\*/",
+    re.S,
+)
+TARGET_IMPORT_LINE = re.compile(
+    r'^\s*(?:import|importa)\s+([A-Za-z_][A-Za-z0-9_-]*)\s+["«`]'
+)
+
+
+def mask_fab_comments(text: str) -> str:
+    """Replace // and /* ... */ comments with spaces while keeping strings and newlines."""
+
+    def repl(match: re.Match[str]) -> str:
+        token = match.group(0)
+        if token.startswith('"'):
+            return token
+        return re.sub(r"[^\n]", " ", token)
+
+    return FAB_NON_CODE.sub(repl, text)
+
+
+def load_toml(path: Path) -> dict:
+    with path.open("rb") as fh:
+        return tomllib.load(fh)
+
+
+def iter_dep_tables(doc: dict, *, include_dev: bool = False) -> list[tuple[str, dict]]:
+    """Return `(table_label, table_dict)` pairs for dependency tables in a Cargo.toml."""
+    kinds = ["dependencies", "build-dependencies"]
+    if include_dev:
+        kinds.append("dev-dependencies")
+
+    tables: list[tuple[str, dict]] = []
+    for kind in kinds:
+        tbl = doc.get(kind)
+        if isinstance(tbl, dict):
+            tables.append((kind, tbl))
+
+    target_section = doc.get("target")
+    if isinstance(target_section, dict):
+        for cfg, cfg_table in sorted(target_section.items()):
+            if not isinstance(cfg_table, dict):
+                continue
+            for kind in kinds:
+                tbl = cfg_table.get(kind)
+                if isinstance(tbl, dict):
+                    tables.append((f"target.{cfg}.{kind}", tbl))
+
+    return tables
+
+
+def check_rt_core(root: Path, violations: list[str]) -> None:
+    rt_dir = root / "crates" / "faber-rt-core"
+    if not rt_dir.is_dir():
+        return
+
+    manifest = rt_dir / "Cargo.toml"
+    if not manifest.is_file():
+        violations.append("crates/faber-rt-core/Cargo.toml: missing manifest")
+        return
+
+    try:
+        doc = load_toml(manifest)
+    except tomllib.TOMLDecodeError as exc:
+        violations.append(f"crates/faber-rt-core/Cargo.toml: invalid TOML ({exc})")
+        return
+
+    for table_label, table in iter_dep_tables(doc, include_dev=False):
+        if table:
+            names = ", ".join(sorted(table.keys()))
+            violations.append(
+                f"crates/faber-rt-core/Cargo.toml: [{table_label}] must be empty "
+                f"(pure std invariant); found: {names}"
+            )
+
+
+def check_fab_crate(
+    root: Path,
+    crates_root: Path,
+    crate_dir: Path,
+    all_fab_crates: set[str],
+    violations: list[str],
+) -> None:
+    crate_name = crate_dir.name
+    rel_crate = f"crates/{crate_name}"
+    manifest = crate_dir / "Cargo.toml"
+
+    if not manifest.is_file():
+        violations.append(f"{rel_crate}/Cargo.toml: missing Cargo manifest")
+    else:
+        try:
+            doc = load_toml(manifest)
+        except tomllib.TOMLDecodeError as exc:
+            violations.append(f"{rel_crate}/Cargo.toml: invalid TOML ({exc})")
+            doc = None
+
+        if doc is not None:
+            pkg = doc.get("package")
+            pkg_name = pkg.get("name") if isinstance(pkg, dict) else None
+            if pkg_name != crate_name:
+                violations.append(
+                    f"{rel_crate}/Cargo.toml: [package].name is {pkg_name!r}, expected {crate_name!r}"
+                )
+
+            for table_label, table in iter_dep_tables(doc, include_dev=False):
+                if table_label.endswith("build-dependencies"):
+                    if table:
+                        names = ", ".join(sorted(table.keys()))
+                        violations.append(
+                            f"{rel_crate}/Cargo.toml: [{table_label}] is forbidden in "
+                            f"crates/*-fab crates; found: {names}"
+                        )
+                    continue
+
+                for dep_key, spec in sorted(table.items()):
+                    if not isinstance(spec, dict) or not isinstance(spec.get("path"), str):
+                        violations.append(
+                            f"{rel_crate}/Cargo.toml: [{table_label}].{dep_key} must be a local "
+                            "path dependency on faber-rt-core or another crates/*-fab crate"
+                        )
+                        continue
+
+                    bad_keys = [k for k in FORBIDDEN_DEP_KEYS if k in spec]
+                    if bad_keys:
+                        violations.append(
+                            f"{rel_crate}/Cargo.toml: [{table_label}].{dep_key} uses forbidden "
+                            f"dependency key(s): {', '.join(bad_keys)}"
+                        )
+                        continue
+
+                    resolved = (crate_dir / spec["path"]).resolve()
+                    if resolved.parent != crates_root:
+                        violations.append(
+                            f"{rel_crate}/Cargo.toml: [{table_label}].{dep_key} path "
+                            f"{spec['path']!r} escapes crates/"
+                        )
+                        continue
+
+                    target_dir = resolved.name
+                    if target_dir == crate_name:
+                        violations.append(
+                            f"{rel_crate}/Cargo.toml: [{table_label}].{dep_key} cannot depend on itself"
+                        )
+                        continue
+
+                    if target_dir != "faber-rt-core" and target_dir not in all_fab_crates:
+                        violations.append(
+                            f"{rel_crate}/Cargo.toml: [{table_label}].{dep_key} points to "
+                            f"crates/{target_dir}, which is neither faber-rt-core nor a crates/*-fab crate"
+                        )
+                        continue
+
+                    target_manifest = resolved / "Cargo.toml"
+                    if not target_manifest.is_file():
+                        violations.append(
+                            f"{rel_crate}/Cargo.toml: [{table_label}].{dep_key} target "
+                            f"crates/{target_dir}/Cargo.toml does not exist"
+                        )
+                        continue
+
+                    try:
+                        target_doc = load_toml(target_manifest)
+                    except tomllib.TOMLDecodeError as exc:
+                        violations.append(
+                            f"{rel_crate}/Cargo.toml: failed to parse dependency manifest "
+                            f"crates/{target_dir}/Cargo.toml ({exc})"
+                        )
+                        continue
+
+                    expected_pkg = spec.get("package", dep_key)
+                    actual_pkg = (target_doc.get("package") or {}).get("name")
+                    if actual_pkg != expected_pkg:
+                        violations.append(
+                            f"{rel_crate}/Cargo.toml: [{table_label}].{dep_key} expects package "
+                            f"{expected_pkg!r}, but crates/{target_dir}/Cargo.toml defines {actual_pkg!r}"
+                        )
+
+    # Package layout: fab/faber.toml + fab/src/**/*.fab + generated src/lib.rs header
+    fab_manifest = crate_dir / "fab" / "faber.toml"
+    if not fab_manifest.is_file():
+        violations.append(f"{rel_crate}/fab/faber.toml: missing Faber package manifest")
+    else:
+        try:
+            fab_doc = load_toml(fab_manifest)
+        except tomllib.TOMLDecodeError as exc:
+            violations.append(f"{rel_crate}/fab/faber.toml: invalid TOML ({exc})")
+        else:
+            build_kind = (fab_doc.get("build") or {}).get("kind")
+            if build_kind != "lib":
+                violations.append(
+                    f"{rel_crate}/fab/faber.toml: [build].kind must be 'lib' (got {build_kind!r})"
+                )
+
+    fab_src_dir = crate_dir / "fab" / "src"
+    fab_sources = sorted(fab_src_dir.rglob("*.fab")) if fab_src_dir.is_dir() else []
+    if not fab_sources:
+        violations.append(f"{rel_crate}/fab/src: expected at least one .fab source file")
+
+    lib_rs = crate_dir / "src" / "lib.rs"
+    if not lib_rs.is_file():
+        violations.append(f"{rel_crate}/src/lib.rs: missing generated library crate root")
+    else:
+        lib_text = lib_rs.read_text(encoding="utf-8")
+        first_non_empty = next(
+            (line.strip() for line in lib_text.splitlines() if line.strip()),
+            "",
+        )
+        if not first_non_empty.startswith(GENERATED_HEADER_PREFIX):
+            violations.append(
+                f"{rel_crate}/src/lib.rs: first non-empty line must start with "
+                f"{GENERATED_HEADER_PREFIX!r} (got {first_non_empty!r})"
+            )
+
+    # Target-neutrality: forbid target-native imports in crates/*-fab/fab/**/*.fab
+    fab_dir = crate_dir / "fab"
+    if fab_dir.is_dir():
+        for fab_file in sorted(fab_dir.rglob("*.fab")):
+            masked = mask_fab_comments(fab_file.read_text(encoding="utf-8"))
+            rel_file = fab_file.relative_to(root).as_posix()
+            for lineno, line in enumerate(masked.splitlines(), start=1):
+                match = TARGET_IMPORT_LINE.match(line)
+                if match is None:
+                    continue
+                word = match.group(1)
+                if word in UNTARGETED_IMPORT_WORDS:
+                    continue
+                violations.append(
+                    f"{rel_file}:{lineno}: target-native import `{word}` is forbidden in "
+                    "crates/*-fab (keep migrated compiler crates target-neutral)"
+                )
+
+
+def parse_public_crates(manifest_rewrite_path: Path) -> frozenset[str]:
+    tree = ast.parse(
+        manifest_rewrite_path.read_text(encoding="utf-8"),
+        filename=str(manifest_rewrite_path),
+    )
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        if not any(isinstance(t, ast.Name) and t.id == "PUBLIC_CRATES" for t in node.targets):
+            continue
+        value = node.value
+        if (
+            isinstance(value, ast.Call)
+            and isinstance(value.func, ast.Name)
+            and value.func.id in {"frozenset", "set"}
+            and len(value.args) == 1
+        ):
+            literal = ast.literal_eval(value.args[0])
+            if isinstance(literal, (set, frozenset, list, tuple)) and all(
+                isinstance(item, str) for item in literal
+            ):
+                return frozenset(literal)
+        raise ValueError(f"unsupported PUBLIC_CRATES expression in {manifest_rewrite_path}")
+    raise ValueError(f"PUBLIC_CRATES not found in {manifest_rewrite_path}")
+
+
+def load_export_kept(paths_txt: Path):
+    rules: list[re.Pattern[str]] = []
+    for raw in paths_txt.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("regex:"):
+            rules.append(re.compile(line[len("regex:") :]))
+        else:
+            rules.append(re.compile("^" + re.escape(line)))
+    return lambda path: any(rule.match(path) for rule in rules)
+
+
+def check_public_export_parity(root: Path, crates_root: Path, violations: list[str]) -> None:
+    manifest_rewrite_path = root / "scripta" / "export-public" / "manifest_rewrite.py"
+    paths_txt_path = root / "scripta" / "export-public" / "paths.txt"
+
+    if root.resolve() == Path(__file__).resolve().parent.parent and (root / "Cargo.toml").is_file():
+        members = load_toml(root / "Cargo.toml")["workspace"]["members"]
+        public_crates = {Path(m).name for m in members if m.startswith("crates/")}
+        def kept(rel):
+            return (root / rel).is_file()
+    else:
+        if not manifest_rewrite_path.is_file():
+            raise FileNotFoundError(f"missing {manifest_rewrite_path}")
+        if not paths_txt_path.is_file():
+            raise FileNotFoundError(f"missing {paths_txt_path}")
+
+        public_crates = parse_public_crates(manifest_rewrite_path)
+        kept = load_export_kept(paths_txt_path)
+
+    reported_missing: set[tuple[str, str]] = set()
+    for crate_name in sorted(public_crates):
+        crate_dir = crates_root / crate_name
+        manifest = crate_dir / "Cargo.toml"
+        if not manifest.is_file():
+            continue
+        try:
+            doc = load_toml(manifest)
+        except tomllib.TOMLDecodeError as exc:
+            violations.append(f"crates/{crate_name}/Cargo.toml: invalid TOML ({exc})")
+            continue
+
+        for table_label, table in iter_dep_tables(doc, include_dev=True):
+            for dep_key, spec in sorted(table.items()):
+                if not isinstance(spec, dict) or not isinstance(spec.get("path"), str):
+                    continue
+                resolved = (crate_dir / spec["path"]).resolve()
+                if resolved.parent != crates_root:
+                    continue
+                dep_dir = resolved.name
+                if dep_dir != "faber-rt-core" and not dep_dir.endswith("-fab"):
+                    continue
+
+                if dep_dir not in public_crates and ("public_crates", dep_dir) not in reported_missing:
+                    reported_missing.add(("public_crates", dep_dir))
+                    violations.append(
+                        f"scripta/export-public/manifest_rewrite.py: public crate `{crate_name}` "
+                        f"depends on `crates/{dep_dir}` ([{table_label}].{dep_key}), "
+                        f"but `{dep_dir}` is missing from PUBLIC_CRATES"
+                    )
+
+                required_paths = [f"crates/{dep_dir}/Cargo.toml", f"crates/{dep_dir}/src/lib.rs"]
+                if dep_dir.endswith("-fab"):
+                    required_paths.append(f"crates/{dep_dir}/fab/faber.toml")
+
+                for rel_path in required_paths:
+                    if not kept(rel_path) and ("paths", rel_path) not in reported_missing:
+                        reported_missing.add(("paths", rel_path))
+                        violations.append(
+                            f"scripta/export-public/paths.txt: public crate `{crate_name}` "
+                            f"depends on `crates/{dep_dir}` ([{table_label}].{dep_key}), "
+                            f"but `{rel_path}` is not kept by paths.txt"
+                        )
+
+
+def check_repo(root: Path) -> list[str]:
+    crates_root = (root / "crates").resolve()
+    if not crates_root.is_dir():
+        raise FileNotFoundError(f"missing crates directory: {crates_root}")
+
+    fab_crate_dirs = sorted(
+        p for p in crates_root.iterdir() if p.is_dir() and p.name.endswith("-fab")
+    )
+    all_fab_crates = {p.name for p in fab_crate_dirs}
+
+    violations: list[str] = []
+    check_rt_core(root, violations)
+    for crate_dir in fab_crate_dirs:
+        check_fab_crate(root, crates_root, crate_dir, all_fab_crates, violations)
+    check_public_export_parity(root, crates_root, violations)
+    return violations
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        description="Verify structural invariants for Faber-authored workspace crates."
+    )
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=Path(__file__).resolve().parent.parent,
+        help="Repository root directory (defaults to this script's repository root).",
+    )
+    args = parser.parse_args(argv)
+    root = args.root.resolve()
+
+    try:
+        violations = check_repo(root)
+    except (OSError, ValueError) as exc:
+        print(f"check-fab-crates: {exc}", file=sys.stderr)
+        return 2
+
+    if violations:
+        for item in violations:
+            print(f"check-fab-crates: {item}", file=sys.stderr)
+        print(
+            f"check-fab-crates: {len(violations)} violation(s) found",
+            file=sys.stderr,
+        )
+        return 1
+
+    fab_count = sum(
+        1 for p in (root / "crates").iterdir() if p.is_dir() and p.name.endswith("-fab")
+    )
+    print(f"check-fab-crates: ok ({fab_count} *-fab crate(s) verified)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

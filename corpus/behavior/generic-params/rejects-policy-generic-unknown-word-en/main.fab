@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+diagnostics = ["E1146"]
+
++++ faber
+import from "norma:console"
+
+fn fold_vec<via Op>(tensor<f32, [4]> xs) → f32 {
+    return reduce via Op from xs
+}
+
+main {
+    let tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    console.out ⇇ "§\n"(fold_vec<via bogus>(xs))
+}

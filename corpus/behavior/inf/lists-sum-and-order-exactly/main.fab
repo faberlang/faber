@@ -1,0 +1,34 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::list_of_inf_sums_exactly_and_orders_totally"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# `summa` over `lista<inf>` is exact; minimus, maximus, abs and
+# signum are exact.
+
++++ faber test
+probandum "lists of inf sum exactly" {
+    proba "summa" {
+        sit inf big ← 18446744073709551616
+        sit lista<inf> xs ← [big, 2, -big, 7]
+        adfirma xs.summa() ≡ 9
+        sit lista<inf> ys ← [big, big]
+        adfirma ys.summa() ≡ 36893488147419103232
+    }
+}
+
+probandum "inf orders totally" {
+    proba "minimus, maximus, abs, signum" {
+        sit inf big ← 18446744073709551616
+        sit inf small ← 5
+        sit inf nbig ← -big
+        adfirma big.maximus(small) ≡ 18446744073709551616
+        adfirma big.minimus(small) ≡ 5
+        adfirma nbig.abs() ≡ 18446744073709551616
+        adfirma nbig.sign() ≡ -1
+        adfirma small.sign() ≡ 1
+    }
+}

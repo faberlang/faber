@@ -1,0 +1,35 @@
+# Proba canary ratchet for ./scripta/test --stage 3 and ./scripta/run-proba-canary.
+# Paths are relative to the radix repository root, or absolute. Blank lines and # comments are ignored.
+#
+# Ratchet: a package enters this list only when `faber test` reports
+# 0 failed and 0 blocked (fully green under the MIR runner). Residuals stay
+# commented with their blocking gap until a named follow-on lowering goal
+# (rpx-03 / rpx-05 reproducer pattern) turns them green. Do not add a
+# partially-green package. Census of blocked cases:
+#   ./scripta/run-proba-canary --census
+# (default: lib/norma). validation step 3 runs `faber test` (MIR runner
+# exclusive) on listed entries only.
+
+# Minimal package proba boundary (known green under runner), authored in-tree.
+corpus/product/proba-canary
+
+# Residual (not canary): triga — 90 blocked, all
+# "itera ex over tabula before map value iteration MIR lowering"
+# (method-call 186→0 and path-not-local 153→0 at b1db45868 /
+# design topic: mir-receiver-methods; 1 assertion still fails).
+# Follow-on: u11-triga-itera-ex-tabula-mir. Do not re-add until
+# `faber test` on triga is 0 failed / 0 blocked:
+#   triga
+
+# Residual (not canary): gradus — historical measurement only. No Gradus
+# sources are present in this checkout, so current status is unknown. An old
+# generation.proba run reported 21 passed / 12 failed / 0 blocked; cache.proba
+# hung in that run. Do not treat those results as current. Re-add only after
+# running every file from a pinned source snapshot with the current compiler
+# and confirming 0 failed / 0 blocked:
+#   gradus
+
+# Residual (not canary): norma — no root faber.toml (manifest-less library).
+# Follow-on: sibling-repo one-line faber.toml once the E1 diagnostic exists.
+# Re-add when `faber test` on norma is 0 failed / 0 blocked:
+#   norma

@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/ad_routes_test.rs::private_handler_may_shadow_a_host_route"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ privata
+@ ad 'solum:lege'
+functio lege(textus via) → textus {
+    redde via
+}

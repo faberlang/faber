@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-module/src/mir/decimal_constant_join_test.rs::decimal_literal_multiplies_exactly"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia d64 d ← 4.2
+    console.out ⇇ "§\n"(d * 2.0)
+}
+
++++ text stdout
+8.4

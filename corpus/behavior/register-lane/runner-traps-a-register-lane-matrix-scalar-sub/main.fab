@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_traps_a_register_lane_only_at_the_element_store_in_every_form"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit matrix<u8, [2, 2]> m ← [[200, 1], [1, 1]] ↦ matrix<u8, [2, 2]>
+    console.out ⇇ "§\n"(10 - m)
+}
+
++++ text stdout
+
+[[-190, 9], [9, 9]]

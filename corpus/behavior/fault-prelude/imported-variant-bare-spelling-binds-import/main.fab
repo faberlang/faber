@@ -1,0 +1,34 @@
++++ toml
+origin = "issue 3031: a bare variant spelling shared by an imported union and a prelude fault family binds the imported identity, not the prelude one"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# `Overflow` names both the imported MathError variant and the prelude's
+# ArithmeticaFault variant. The import defines the spelling, so the bare
+# arm, the bare construction, and the bare value reference all bind
+# MathError.Overflow; the prelude registration must not shadow it.
+importa ex "./math" math
+
+functio describa(math.MathError culpa) → textus {
+    discerne culpa {
+        casu Overflow {
+            redde "abundat"
+        }
+        ceterum {
+            redde "alia"
+        }
+    }
+}
+
+incipit {
+    sit math.MathError e ← finge Overflow
+    console.out ⇇ "§\n"( describa(e))
+}
+
++++ text stdout
+abundat

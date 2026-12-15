@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/format_test.rs::preset_on_number_is_rejected"
+locale = "la"
+diagnostics = ["E1143"]
+
++++ faber
+functio f(numerus n) → textus { redde n ¶ "iso" }

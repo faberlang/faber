@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn imaginary(f64 x) readonly → cf64 {
+    return x ⅈ
+}
+
+fn rotate(cf64 z) readonly → cf64 {
+    return z ⅈ
+}
+
+main {
+    console.out ⇇ "§\n"(imaginary(2.5))
+    console.out ⇇ "§\n"(rotate(cf64 { re ← 3.0, im ← 4.0 }))
+}
+
++++ text stdout
+0.0 + 2.5i
+-4.0 + 3.0i

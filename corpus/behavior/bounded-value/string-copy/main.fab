@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let string[8] source ← "ab" ↦ string[8]
+    let string[8] snapshot ← copy source
+    console.out ⇇ "§\n"(source ≡ snapshot)
+    console.out ⇇ "§\n"(source)
+    console.out ⇇ "§\n"(snapshot)
+}
+
++++ text stdout
+true
+ab
+ab

@@ -1,0 +1,95 @@
++++ toml
+embed = true
+term = "machina"
+explains = ["machina"]
+kind = "keyword"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "fac_stmt", "fac_modifier", "cape_clause", "expression", "call_expr", "call_suffix", "argument_list", "argument", "literal", "nota_stmt"]
+productions = ["fac_modifier", "fac_stmt"]
+category = "kernel"
+canonical = true
+summary = "A checked device region: `do device { … } catch e { … }` holds kernel launches that stay on the device, with one fault report at the block exit."
+syntax = "do device <block> catch <name> <block>"
+aliases = ["fac machina"]
+related = ["fac", "cape", "omnia"]
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+\texttt{do device \{ ... \} catch e \{ ... \}} (Latin \texttt{fac machina}) is a
+region whose body is checked as device-resident: it may launch kernels, loop
+and branch on values already known on the host, and keep \texttt{mut} scalar
+state, and nothing else. Restricting the body to launches and host-known
+control flow is what lets the compiler keep the data on the device from one
+launch to the next. The optional \texttt{catch} handler is part of the block's
+syntax, as for \texttt{do}, and the handler itself runs outside the region, so
+it may print.
+
+The region is checked in place by \texttt{faber check}, before any code is
+generated, and it runs on both the CPU device and Metal. A recoverable kernel
+error inside the block is deferred to its \texttt{catch} handler at the block
+exit, as with \texttt{do all}; a host read that synchronizes device data may
+surface it earlier. \texttt{faber check --device} lowers the package and
+advises, without running anything, where its kernels run serialized on that
+device. The region is checked, not compiled differently: it lowers as
+\texttt{do all}, with the same launches.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Allocate tensors before the block, launch kernels inside it, and read
+        or print the results after it.
+  \item Drive the block with host-known values: \texttt{for exclusive 8 let k}
+        bounds and \texttt{if k \% 2 ≡ 0} guards over captured scalars.
+  \item Put parallel work in a kernel called from the block, never in a lane
+        loop written in the block itself.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Host work in the region (\texttt{E0678}, \texttt{E0677}):}
+        printing and other host effects, and calls to a function that is not a
+        kernel, are refused.
+  \item \textbf{Building things in the region (\texttt{E0688},
+        \texttt{E0690}):} allocating a tensor or writing a lane loop of your
+        own is refused.
+  \item \textbf{Steering host control by a device value (\texttt{E0689},
+        \texttt{E0674}):} an \texttt{if} on a value just computed by a kernel
+        is refused, and so is a \texttt{break} that leaves the region.
+  \item \textbf{Nesting or stacking (\texttt{E0622}, \texttt{E0363}):} a
+        region inside a region is refused, and \texttt{do all device} has two
+        runtime words.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel bump(tensor<f32, [4]> dom, mut tensor<f32, [4]> t, i32 step) → void {
+    for from dom at [i] thread lane let v {
+        t[[i]] ← v + (step ↦ f32)
+    }
+}
+
+main {
+    mut tensor<f32, [4]> t ← tf32[4] {}
+    let tensor<f32, [4]> z ← tf32[4] {}
+
+    do device {
+        for exclusive 8 let k {
+            bump(z, mut t, k ↦ i32)
+
+            if k % 2 ≡ 0 {
+                bump(z, mut t, 1)
+            }
+        }
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+}

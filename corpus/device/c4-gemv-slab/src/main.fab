@@ -1,0 +1,80 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# C4 direct GEMV over a literal-shaped weight: the spanning acceptance case for
+# owned row slabs. The weight's 64 x 64 f32 extent (16384 bytes) is over one
+# GPU's per-partition budget in the fake-CUDA proof, so the weight and the
+# output hold as owned row slabs and the kernel splits whole workgroups over
+# the output rows.
+#
+#   faber run --device cpu radix/corpus/acceptance/c4-gemv-slab
+#
+# The extents are literal (compile-time): the KIR GEMV recipe lowers literal
+# shapes only, so the spanning route reaches the split kernel. The inputs are
+# integer-valued f32 patterns, so every partial sum is an exact integer below
+# 2^24 and the results are exact in any fold order on any device.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of the command above. It is host-semantics output (what ordinary host
+# code computes), kept as data rather than a capture to regenerate; the MIR
+# interpreter is not run to check it. The host reference below re-folds each
+# row in the same integer-exact f32 arithmetic the kernel does, so the
+# mismatch count is exact on every route.
+@ public
+kernel gemv<size M, size K>(tensor<f32, [M, K]> w, tensor<f32, [K]> x, mut tensor<f32, [M]> y) → void {
+    y ⇇ w ⋅ x
+}
+
+main {
+    mut tensor<f32, [64, 64]> w ← tf32[64, 64] {}
+    mut tensor<f32, [64]> x ← tf32[64] {}
+
+    for exclusive 64 let r {
+        for exclusive 64 let c {
+            w[[r, c]] ← ((r * 7 + c * 3) % 11 - 5) ↦ f32
+        }
+    }
+
+    for exclusive 64 let c {
+        x[[c]] ← (c % 7 - 3) ↦ f32
+    }
+
+    mut tensor<f32, [64]> want ← tf32[64] {}
+
+    for exclusive 64 let r {
+        mut f32 acc ← 0.0
+
+        for exclusive 64 let c {
+            acc ← acc + w[[r, c]] * x[[c]]
+        }
+
+        want[[r]] ← acc
+    }
+
+    mut tensor<f32, [64]> y ← tf32[64] {}
+    gemv(w, x, mut y)
+
+    let f32 zero ← 0.0
+    mut f32 sum ← 0.0
+    mut int bad ← 0
+
+    for exclusive 64 let r {
+        let f32 got ← y[[r]] coalesce zero
+        let f32 expected ← want[[r]] coalesce zero
+        sum ← sum + got
+
+        if got ≢ expected {
+            bad ← bad + 1
+        }
+    }
+
+    console.out ⇇ "§\n"( sum)
+    console.out ⇇ "§\n"( bad)
+}
+
++++ text stdout
+-9.0
+0

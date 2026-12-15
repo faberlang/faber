@@ -1,0 +1,60 @@
++++ toml
+embed = true
+term = "postparabit"
+explains = ["postparabit"]
+kind = "keyword"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "probandum_decl", "probandum_body", "praepara_block", "proba_stmt", "adfirma_stmt", "nota_stmt", "expression", "literal"]
+productions = ["praepara_block"]
+category = "testing"
+canonical = true
+summary = "Registers an async after-each test hook."
+syntax = "postparabit <block>"
+related = ["postpara", "praeparabit"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+\texttt{async\_teardown} is the after-each hook of the \texttt{describe} that
+holds it, marked asynchronous, with the same place in the lifecycle as
+\texttt{teardown}: a case runs as $s ;\ c ;\ t$ and the hook is the final
+$t$. \texttt{teardown async} is a second spelling of the same hook. The
+body is an async context and may use \texttt{await} and \texttt{↢}. Each case runs in its own process, and the hook runs only after a
+body that completes.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Pair it with \texttt{async\_setup} so the two ends of each case match.
+  \item Write the modifiers in the order the grammar fixes: \texttt{all}, then
+        \texttt{async}, as in \texttt{teardown all async \{ ... \}}.
+  \item Prefer plain \texttt{teardown} when the cleanup has no asynchronous
+        part.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Swapping the order of the modifiers (\texttt{E0113}):}
+        \texttt{teardown async all \{ ... \}} is refused; \texttt{all} comes
+        before \texttt{async}.
+  \item \textbf{Confusing it with \texttt{async\_setup}:} they sit at opposite
+        ends of each case.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+describe "async hooks" {
+    async_teardown {
+        console.out ⇇ "§\n"("after each async")
+    }
+    test "sample" {
+        assert true
+    }
+}
+
++++ text stdout

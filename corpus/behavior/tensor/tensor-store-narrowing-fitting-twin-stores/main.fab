@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::tensor_store_narrowing_fitting_twin_stores"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<i8> la ← [40, 1]
+    sit tensor<i8, [2]> a ← la ↦ tensor<i8, [2]>
+    sit tensor<i8, [2]> s ← a + a
+    console.out ⇇ "§\n"(s[0])
+    console.out ⇇ "§\n"(s[1])
+}
+
++++ text stdout
+80
+2

@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/const_share_into_var_test.rs::de_param_const_alias_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Punctum {
+    varia numerus x
+}
+
+functio prend(de Punctum q) → numerus {
+    sit Punctum b ← q
+    redde b.x
+}
+
+incipit {
+}

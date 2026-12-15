@@ -1,0 +1,41 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/ad_serve_test.rs::finish_on_unread_stream_cancels_cursor_handler"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[routes]
+numeri = "@demo/numeri"
+
++++ faber
+importa ex "norma:console"
+
+# `fini` on an unread stream cancels the cursor handler: the cancelled
+# handler is never resumed again, so no `produce 2` ever appears.
+@ ad 'numeri:omnes'
+functio omnes() fiunt → numerus {
+    itera ∞ sit i donec falsum {
+        console.out ⇇ "§\n"("produce §"(i))
+        cede i
+    }
+}
+
+incipit {
+    sit sermo s ← ad 'numeri:omnes'
+    sit tuus<numerus> t ← s.tuus<numerus>()
+    sit scrinium<numerus> ∪ nihil primum ← t.accipe()
+    console.out ⇇ "§\n"(primum?data)
+    sit scrinium<numerus> ∪ nihil secundum ← t.accipe()
+    console.out ⇇ "§\n"(secundum?data)
+    sit status clausum ← t.fini()
+    sit scrinium<numerus> ∪ nihil post ← t.accipe()
+    console.out ⇇ "§\n"(post ≡ nulla)
+}
+
++++ text stdout
+produce 0
+0
+produce 1
+1
+verum

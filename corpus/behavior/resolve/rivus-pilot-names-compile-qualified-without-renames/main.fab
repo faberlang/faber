@@ -1,0 +1,92 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::rivus_pilot_names_compile_qualified_without_renames"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# The five Rivus pilot names compile across distinct unions using qualified references, without renames.
+# This mirrors the pre-rename union set in Rivus diagnostics; resolving a qualified reference to the wrong union would fail the return type.
+discretio Severity {
+    Error,
+    Warning,
+    Info
+}
+
+discretio DiagnosticPhase {
+    Io,
+    Lex,
+    Parse,
+    Resolve,
+    Lower,
+    Typecheck,
+    Analysis,
+    Mir,
+    Codegen,
+    Tool
+}
+
+discretio ParseErrorKind {
+    LexError,
+    InvalidAnnotation,
+    InvalidAssignmentTarget
+}
+
+discretio SemanticErrorKind {
+    UndefinedVariable,
+    DuplicateDefinition,
+    InvalidAnnotation,
+    InvalidAssignmentTarget,
+    Warning
+}
+
+discretio PhaseErrorKind {
+    Lex,
+    Parse,
+    Semantic
+}
+
+functio severity_warning() → Severity {
+    redde Severity.Warning
+}
+
+functio phase_lex() → DiagnosticPhase {
+    redde DiagnosticPhase.Lex
+}
+
+functio phase_parse() → DiagnosticPhase {
+    redde DiagnosticPhase.Parse
+}
+
+functio parse_annotation() → ParseErrorKind {
+    redde ParseErrorKind.InvalidAnnotation
+}
+
+functio parse_assignment_target() → ParseErrorKind {
+    redde ParseErrorKind.InvalidAssignmentTarget
+}
+
+functio semantic_annotation() → SemanticErrorKind {
+    redde SemanticErrorKind.InvalidAnnotation
+}
+
+functio semantic_assignment_target() → SemanticErrorKind {
+    redde SemanticErrorKind.InvalidAssignmentTarget
+}
+
+functio semantic_warning() → SemanticErrorKind {
+    redde SemanticErrorKind.Warning
+}
+
+functio phase_error_lex() → PhaseErrorKind {
+    redde PhaseErrorKind.Lex
+}
+
+functio phase_error_parse() → PhaseErrorKind {
+    redde PhaseErrorKind.Parse
+}
+
+functio phase_error_semantic() → PhaseErrorKind {
+    redde PhaseErrorKind.Semantic
+}

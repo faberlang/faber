@@ -1,0 +1,918 @@
+#!/usr/bin/env python3
+"""perf-ab: A/B walk over prebuilt faber binaries, naming the first median
+step beyond max(dispersion, 5%) per bench case.
+
+  scripta/perf-ab --faber <rev>=<path> [--faber <rev>=<path> ...] --cases <id>,...
+                   [--suite <dir>] [--threads 1,8] [--max-load 4] [--out <dir>]
+  scripta/perf-ab --self-test
+
+Times N prebuilt per-revision faber binaries (one ``--faber REV=PATH``
+per revision, in the order given — the walk order, which must be commit
+order, oldest first, because a ``cause:`` line attributes a step to the
+adjacent revision pair) over the named corpus bench
+cases on ``clif-jit``, then walks each case x column (``clif-jit``,
+``clif-jit@1``, ``clif-jit@8``, ...) across the revisions and prints the
+first median step beyond ``max(dispersion, 5%)`` as
+``cause: <case>/<column> <prev>-><rev> <ms>-><ms> ms (+%)`` — the receipt
+naming the revision pair that slowed the case. A step in the other
+direction prints as ``gain:`` (informational; it never changes the exit).
+A case is named by its corpus id — the case file's path under the suite
+(``integer-collatz/main.fab``), or a bare directory name, which maps to
+``<dir>/main.fab`` — because ``faber perf --case`` matches ids exactly.
+It then prints the four run ``cold_start`` phases (package analysis, MIR
+lowering, host compile, execution, in ms) and their sum per revision and
+case, plus the stdout SHA-256 and sample dispersion. The phase sum is not
+wall time; it excludes work outside the reported phases. Differing stdout
+checksums abort the walk. This lets the residual be attributed to shared
+process startup or steady execution;
+``-`` marks a phase a binary does not report, and a binary that rejects
+``--stats-file`` with Clap's ``unexpected argument '--stats-file' found``
+diagnostic reports all four as ``-`` without aborting the walk. A
+successful exit without a stats file also prints a warning to stderr. Any
+other failed or timed-out phase probe aborts the walk: a broken probe must
+never be mistaken for unavailable phase data. The
+run ends with the last binary's ``faber perf --compare <first> <last>``
+(base vs last); a failing compare is reported and never overrides the
+verdict the walk computed from ``samples_ms``.
+
+This is a compiler-development tool, not a ``faber run`` flag, not a
+``scripta/test`` stage and not a completion gate. It builds nothing and
+runs neither git nor cargo: every revision arrives as a prebuilt binary,
+because the timing box must never build (the nightly perf rule). Build
+each revision's binary somewhere else — a worktree plus
+``scripta/locked-release-build aarch64-apple-darwin``, or a nightly
+release artifact — and hand the paths to this tool.
+
+Exit status: 0 every step within ``max(dispersion, 5%)``; 1 a cause named;
+2 a run could not start or a receipt is unusable (missing binary, nonzero
+``faber perf``, no timed rows, missing case/column, fewer than 3 samples;
+a failed or timed-out ``faber run --stats-file`` phase probe, or a probe
+that cannot start or clear its phase receipt; an unsafe suite shape).
+
+``--self-test`` plants a fake faber (no git, no cargo, no real faber): a
+step change, a phase shift, a binary that rejects ``--stats-file``, a
+within-noise walk, a gain-only walk and a measure failure. It runs on any machine.
+
+Runs from any directory: every subprocess runs at the radix root, a
+relative ``--out`` anchors there, and a relative ``--faber`` path anchors
+at the caller's directory.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import hashlib
+import io
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+DEFAULT_SUITE = "corpus/bench"
+DEFAULT_THREADS = "1,8"
+DEFAULT_MAX_LOAD = 4.0
+DEFAULT_OUT = "target/perf-ab"
+STEP_FLOOR_PCT = 5.0
+# The four cold_start ns fields of a run receipt (faber run --stats-file).
+PHASE_FIELDS = (
+    "package_analysis_ns",
+    "mir_lowering_ns",
+    "host_compile_ns",
+    "execution_ns",
+)
+PHASE_LABELS = ("analysis", "lowering", "host-compile", "execution")
+MEASURE_TIMEOUT_S = 7200
+RUN_TIMEOUT_S = 300
+COMPARE_TIMEOUT_S = 600
+REV_LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+EXIT_WITHIN = 0
+EXIT_CAUSE = 1
+EXIT_COULD_NOT_START = 2
+
+
+class PerfABError(Exception):
+    """A run could not start or a receipt is unusable (exit 2)."""
+
+
+class Step:
+    """One median step beyond the threshold, in walk order."""
+
+    def __init__(
+        self,
+        kind: str,
+        case: str,
+        column: str,
+        prev_rev: str,
+        rev: str,
+        prev_ms: float,
+        ms: float,
+        step_pct: float,
+        threshold_pct: float,
+    ) -> None:
+        self.kind = kind  # "cause" (slower) or "gain" (faster)
+        self.case = case
+        self.column = column
+        self.prev_rev = prev_rev
+        self.rev = rev
+        self.prev_ms = prev_ms
+        self.ms = ms
+        self.step_pct = step_pct
+        self.threshold_pct = threshold_pct
+
+
+class Walk:
+    """The pure result of the median walk: rows, causes, gains."""
+
+    def __init__(self, revs: list[str]) -> None:
+        self.revs = list(revs)
+        self.rows: list[tuple[str, str, list[float]]] = []
+        self.causes: list[Step] = []
+        self.gains: list[Step] = []
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="perf-ab",
+        description="Time prebuilt per-revision faber binaries over bench cases and name the first median step beyond max(dispersion, 5%).",
+    )
+    parser.add_argument("--self-test", action="store_true", help="run the planted fixtures (no git, cargo or faber)")
+    parser.add_argument(
+        "--faber",
+        action="append",
+        default=[],
+        metavar="REV=PATH",
+        help="one prebuilt faber binary per revision, in walk order — commit order, oldest first (repeatable); a relative path anchors at the caller's directory",
+    )
+    parser.add_argument(
+        "--cases",
+        metavar="ID,...",
+        help="corpus bench case ids to time: a bare directory name maps to <dir>/main.fab; an id ending in .fab is used as given",
+    )
+    parser.add_argument("--suite", default=DEFAULT_SUITE, help=f"corpus bench suite directory (default {DEFAULT_SUITE})")
+    parser.add_argument("--threads", default=DEFAULT_THREADS, help=f"clif-jit thread axis passed to faber perf (default {DEFAULT_THREADS})")
+    parser.add_argument("--max-load", type=float, default=DEFAULT_MAX_LOAD, help="load-average gate passed to faber perf (default 4)")
+    parser.add_argument(
+        "--out",
+        default=DEFAULT_OUT,
+        help=(
+            f"receipt and phase output directory; a relative path anchors at the radix root"
+            f" (default {DEFAULT_OUT})"
+        ),
+    )
+    args = parser.parse_args(argv)
+    if args.self_test:
+        if args.faber or args.cases:
+            parser.error("--self-test takes no --faber or --cases")
+    elif not args.cases:
+        parser.error("--cases is required (comma list of bench case ids)")
+    return args
+
+
+def parse_faber_specs(specs: list[str]) -> list[tuple[str, Path]]:
+    """(rev, binary) pairs in walk order; fail closed on a bad spec.
+
+    A relative binary path anchors at the caller's directory, where the
+    existence check runs: the measure subprocesses later chdir to the
+    radix root, and POSIX would resolve a relative argv[0] against that
+    root instead.
+    """
+    revs: list[tuple[str, Path]] = []
+    seen: set[str] = set()
+    for spec in specs:
+        rev, sep, path = spec.partition("=")
+        if not sep or not rev or not path:
+            raise PerfABError(f"--faber expects REV=PATH, got {spec!r}")
+        if not REV_LABEL_RE.fullmatch(rev):
+            raise PerfABError(f"rev label {rev!r} must be [A-Za-z0-9._-] (it names the receipt file)")
+        if rev in seen:
+            raise PerfABError(f"duplicate rev {rev!r}")
+        seen.add(rev)
+        binary = Path(path).resolve()
+        if not binary.is_file():
+            raise PerfABError(f"rev {rev}: faber binary {path} does not exist")
+        revs.append((rev, binary))
+    if len(revs) < 2:
+        raise PerfABError("the walk needs at least two --faber REV=PATH entries")
+    return revs
+
+
+def parse_cases(raw: str) -> list[str]:
+    cases = [case.strip() for case in raw.split(",") if case.strip()]
+    if not cases:
+        raise PerfABError("--cases names no case")
+    return cases
+
+
+def resolve_cases(raw_cases: list[str], suite: str, root: Path) -> list[tuple[str, Path]]:
+    """(corpus id, run entry) per requested case, in one place.
+
+    A corpus bench case id is the case file's path under the suite root
+    (``corpus.rs`` ``case_id``), so the bench ids are
+    ``integer-collatz/main.fab`` &c. A bare directory name maps to
+    ``<name>/main.fab``; an id already ending in ``.fab`` is used as given.
+    The id is what ``faber perf --case`` selects and what the receipt keys
+    the row under; the entry is the file ``faber run`` executes for the
+    phase split. A case whose entry is missing fails closed by name."""
+    resolved: list[tuple[str, Path]] = []
+    seen: set[str] = set()
+    for raw in raw_cases:
+        case_id = raw if raw.endswith(".fab") else f"{raw}/main.fab"
+        if case_id in seen:
+            raise PerfABError(f"duplicate case {case_id}")
+        seen.add(case_id)
+        entry = Path(suite) / case_id
+        if not (root / entry).is_file():
+            raise PerfABError(
+                f"case {raw}: {entry} is not a file; corpus case ids are paths under the "
+                "suite (integer-collatz/main.fab, or the bare directory integer-collatz)"
+            )
+        resolved.append((case_id, entry))
+    return resolved
+
+
+def resolve_suite(suite: str, root: Path) -> None:
+    """Mirror faber perf routing in commands/perf.rs: run and discover_manifests.
+
+    Scenario manifests make perf ignore --case; only corpus suites are safe.
+    Fail closed on unreadable or malformed manifests and directory symlinks.
+    """
+    directory = root / suite
+    corpus = directory / "corpus.toml"
+    if not corpus.is_file():
+        raise PerfABError(f"suite requires {corpus} for corpus --case selection")
+
+    def onerror(exc: OSError) -> None:
+        raise PerfABError(f"cannot inspect suite: {exc}") from exc
+
+    for current, dirs, files in os.walk(directory, onerror=onerror):
+        dirs[:] = sorted(d for d in dirs if d != "target" and not d.startswith("."))
+        for name in dirs:
+            path = Path(current) / name
+            if path.is_symlink():
+                raise PerfABError(f"cannot safely inspect suite directory symlink {path}")
+        if "case.toml" not in files:
+            continue
+        manifest = Path(current) / "case.toml"
+        try:
+            with manifest.open("rb") as source:
+                data = tomllib.load(source)
+        except (OSError, ValueError) as exc:
+            raise PerfABError(f"cannot inspect {manifest}: {exc}") from exc
+        if "perf" in data:
+            raise PerfABError(f"{manifest} has a perf key; scenario routing ignores --case")
+
+
+def stats_filename(rev: str, case_id: str) -> str:
+    """The phase receipt name: rev and case id, ``/`` flattened so the id's
+    separators cannot make the name a path."""
+    return f"{rev}-{case_id}".replace("/", "_") + ".json"
+
+
+def resolve_out(raw: str, root: Path) -> Path:
+    """The receipt and phase directory: a relative ``--out`` anchors at the
+    radix root, because the measure subprocesses run with ``cwd`` at the
+    root and write their receipts there. Anchored locally, the walk runs
+    from any directory; an absolute ``--out`` is used as given."""
+    out = Path(raw)
+    return out if out.is_absolute() else root / out
+
+
+def parse_threads(raw: str) -> list[int]:
+    threads = []
+    for token in raw.split(","):
+        token = token.strip()
+        if not token:
+            continue
+        try:
+            count = int(token)
+        except ValueError:
+            raise PerfABError(f"--threads expects a comma list of counts, got {raw!r}") from None
+        if count < 1:
+            raise PerfABError(f"--threads count {count} is below 1")
+        threads.append(count)
+    if not threads:
+        raise PerfABError("--threads names no count")
+    return threads
+
+
+def median(samples: list[float]) -> float:
+    ordered = sorted(samples)
+    middle = len(ordered) // 2
+    if len(ordered) % 2 == 0:
+        return (ordered[middle - 1] + ordered[middle]) / 2.0
+    return ordered[middle]
+
+
+def percentile(samples: list[float], q: float) -> float:
+    ordered = sorted(samples)
+    position = q * (len(ordered) - 1)
+    lower = int(position)
+    upper = min(lower + 1, len(ordered) - 1)
+    return ordered[lower] + (ordered[upper] - ordered[lower]) * (position - lower)
+
+
+def dispersion_pct(samples: list[float]) -> float:
+    """(p75 - p25) / median * 100, mirroring faber perf's noise estimate."""
+    med = median(samples)
+    if med <= 0.0:
+        raise ValueError("median must be positive")
+    return (percentile(samples, 0.75) - percentile(samples, 0.25)) / med * 100.0
+
+
+def load_receipt_samples(path: Path) -> dict[tuple[str, str], list[float]]:
+    """{(case, column): samples_ms} for every timed cell, mirroring faber
+    perf's receipt reader: the schema-2 results map (samples_ms) and the
+    older results array (rep_ms). Non-passing cells carry no samples."""
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise PerfABError(f"{path}: unreadable receipt ({exc})") from None
+    rows: dict[tuple[str, str], list[float]] = {}
+    results = doc.get("results") if isinstance(doc, dict) else None
+    if isinstance(results, dict):
+        for case, columns in results.items():
+            if not isinstance(columns, dict):
+                continue
+            for column, cell in columns.items():
+                if not isinstance(cell, dict) or cell.get("status") != "pass":
+                    continue
+                samples = _numbers(cell.get("samples_ms"))
+                if samples:
+                    rows[(str(case), str(column))] = samples
+    elif isinstance(results, list):
+        for item in results:
+            if not isinstance(item, dict):
+                continue
+            key = (str(item.get("case", "case")), str(item.get("target", "target")))
+            samples = _numbers(item.get("rep_ms"))
+            if samples:
+                rows[key] = samples
+    return rows
+
+
+def _numbers(value: object) -> list[float]:
+    if not isinstance(value, list):
+        return []
+    return [float(v) for v in value if isinstance(v, (int, float)) and not isinstance(v, bool)]
+
+
+def walk_steps(
+    revs: list[str],
+    samples_by_rev: dict[str, dict[tuple[str, str], list[float]]],
+    cases: list[str],
+) -> Walk:
+    """Walk each case x column across the revisions, in order, and collect
+    the median rows plus the first slower step (cause) and first faster
+    step (gain) per column that clear max(dispersion, 5%). The walked
+    (case, column) universe is the union of the timed cells over all
+    revisions, and every requested case must have a timed row in revs[0]:
+    a gap in the first revision fails closed exactly like a later gap.
+    Pure: no I/O."""
+    first = samples_by_rev[revs[0]]
+    columns = sorted(key for key in first if key[0] in cases)
+    for case in cases:
+        if case not in {key[0] for key in first}:
+            raise PerfABError(f"rev {revs[0]}: no timed row for the requested case {case}")
+    if not columns:
+        raise PerfABError(f"rev {revs[0]}: no timed row for the requested cases")
+    # A column only a later revision timed must not vanish from the walk:
+    # deriving the universe from the union makes revs[0] fail closed on it
+    # in the loop below, just as it already would for revs[1..].
+    columns = sorted({key for rev in revs for key in samples_by_rev[rev] if key[0] in cases})
+    walk = Walk(revs=list(revs))
+    for key in columns:
+        case, column = key
+        medians: list[float] = []
+        for rev in revs:
+            samples = samples_by_rev[rev].get(key)
+            if not samples:
+                raise PerfABError(f"rev {rev}: receipt has no timed row for {case}/{column}")
+            if len(samples) < 3:
+                raise PerfABError(
+                    f"rev {rev}: {case}/{column} has {len(samples)} samples; the walk needs at least 3"
+                )
+            if median(samples) <= 0.0:
+                raise PerfABError(f"rev {rev}: {case}/{column} has a non-positive median")
+            medians.append(median(samples))
+        walk.rows.append((case, column, medians))
+        cause_found = False
+        gain_found = False
+        for index in range(1, len(revs)):
+            prev_rev, rev = revs[index - 1], revs[index]
+            prev_ms, ms = medians[index - 1], medians[index]
+            step_pct = (ms - prev_ms) / prev_ms * 100.0
+            threshold = max(
+                dispersion_pct(samples_by_rev[prev_rev][key]),
+                dispersion_pct(samples_by_rev[rev][key]),
+                STEP_FLOOR_PCT,
+            )
+            if step_pct > threshold and not cause_found:
+                cause_found = True
+                walk.causes.append(
+                    Step("cause", case, column, prev_rev, rev, prev_ms, ms, step_pct, threshold)
+                )
+            elif -step_pct > threshold and not gain_found:
+                gain_found = True
+                walk.gains.append(
+                    Step("gain", case, column, prev_rev, rev, prev_ms, ms, step_pct, threshold)
+                )
+    return walk
+
+
+def format_step(step: Step) -> str:
+    return (
+        f"{step.kind}: {step.case}/{step.column} {step.prev_rev}->{step.rev} "
+        f"{step.prev_ms:.1f}->{step.ms:.1f} ms ({step.step_pct:+.1f}%, threshold {step.threshold_pct:.1f}%)"
+    )
+
+
+def render_walk(walk: Walk) -> None:
+    label_width = max([len("case/column")] + [len(f"{case}/{column}") for case, column, _ in walk.rows])
+    rev_width = max([len(rev) for rev in walk.revs] + [len("ms")])
+    header = "case/column".ljust(label_width) + "".join(rev.rjust(rev_width + 2) for rev in walk.revs)
+    print(header)
+    for case, column, medians in walk.rows:
+        line = f"{case}/{column}".ljust(label_width)
+        line += "".join(f"{ms:>{rev_width + 2}.1f}" for ms in medians)
+        print(line)
+    if walk.causes or walk.gains:
+        print()
+        for step in [*walk.causes, *walk.gains]:
+            print(format_step(step))
+
+
+def phase_values(stats_path: Path) -> list[str]:
+    """The four cold_start phases as ms strings; ``-`` per phase the receipt
+    does not carry, and all ``-`` when the file is absent or unparseable."""
+    values = ["-"] * len(PHASE_FIELDS)
+    try:
+        doc = json.loads(stats_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return values
+    cold = doc.get("cold_start") if isinstance(doc, dict) else None
+    if not isinstance(cold, dict):
+        return values
+    for index, name in enumerate(PHASE_FIELDS):
+        ns = cold.get(name)
+        if isinstance(ns, int) and not isinstance(ns, bool) and ns >= 0:
+            values[index] = f"{ns / 1_000_000.0:.6f}ms"
+    return values
+
+
+def phase_total(stats_path: Path) -> str:
+    """Sum the four reported phases, or mark the total unavailable."""
+    try:
+        doc = json.loads(stats_path.read_text(encoding="utf-8"))
+        cold = doc["cold_start"]
+        values = [cold[name] for name in PHASE_FIELDS]
+        if any(not isinstance(v, int) or isinstance(v, bool) or v < 0 for v in values):
+            return "-"
+        return f"{sum(values) / 1_000_000.0:.6f}ms"
+    except (OSError, ValueError, KeyError, TypeError):
+        return "-"
+
+
+def measure_rev(rev: str, binary: Path, args: argparse.Namespace, cases: list[str], root: Path, out: Path) -> Path:
+    """One full `faber perf` run over the cases; the receipt is the walk input.
+    `cases` are the resolved corpus ids, which `--case` matches exactly."""
+    receipt = out / f"{rev}.json"
+    command = [
+        str(binary),
+        "perf",
+        args.suite,
+        "--targets",
+        "clif-jit",
+        "--threads",
+        args.threads,
+        "--case",
+        ",".join(cases),
+        "--max-load",
+        format(args.max_load, "g"),
+        "--json",
+        str(receipt),
+    ]
+    try:
+        result = subprocess.run(
+            command, cwd=root, capture_output=True, text=True, timeout=MEASURE_TIMEOUT_S
+        )
+    except subprocess.TimeoutExpired:
+        raise PerfABError(f"rev {rev}: `faber perf` timed out after {MEASURE_TIMEOUT_S}s") from None
+    except OSError as exc:
+        raise PerfABError(f"rev {rev}: cannot run {binary} ({exc})") from None
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip().splitlines()
+        raise PerfABError(
+            f"rev {rev}: `faber perf` exited {result.returncode}"
+            + (f": {detail[-1][:300]}" if detail else "")
+        )
+    if not receipt.is_file():
+        raise PerfABError(f"rev {rev}: `faber perf` wrote no receipt at {receipt}")
+    if not load_receipt_samples(receipt):
+        raise PerfABError(f"rev {rev}: receipt {receipt} has no timed rows")
+    return receipt
+
+
+STATS_FLAG_UNKNOWN_MARKER = "error: unexpected argument '--stats-file' found"
+
+
+def unsupported_stats_flag(stderr: bytes | None) -> bool:
+    """Whether captured stderr is Clap's unknown-argument diagnostic naming
+    `--stats-file`: the only probe failure that means the binary predates
+    the flag, so its phases are legitimately unavailable. The bytes decode
+    with errors replaced; any other wording, including a mere mention of
+    the flag, fails closed."""
+    if not stderr:
+        return False
+    text = bytes(stderr).decode("utf-8", errors="replace")
+    return STATS_FLAG_UNKNOWN_MARKER in text.splitlines()
+
+
+def run_phases(
+    revs: list[tuple[str, Path]], resolved: list[tuple[str, Path]], root: Path, out: Path
+) -> None:
+    """Per revision and case, one `faber run --stats-file` on the case's entry
+    file; print the four cold_start phases. A probe that fails with Clap's
+    `unexpected argument '--stats-file' found` diagnostic prints `-` (the
+    binary predates the flag); a successful exit without a receipt is warned
+    about on stderr. Any other failed or timed-out probe, or one that cannot
+    start or clear its receipt, raises `PerfABError` (exit 2) and prints no
+    phase row: a broken probe must never be mistaken for unavailable data."""
+    phase_dir = out / "phases"
+    phase_dir.mkdir(parents=True, exist_ok=True)
+    checksums: dict[str, str] = {}
+    for rev, binary in revs:
+        for case_id, entry in resolved:
+            stats = phase_dir / stats_filename(rev, case_id)
+            command = [
+                str(binary),
+                "run",
+                "--target",
+                "clif-jit",
+                "--device",
+                "cpu",
+                str(entry),
+                "--stats-file",
+                str(stats),
+            ]
+            try:
+                stats.unlink(missing_ok=True)
+            except OSError as exc:
+                raise PerfABError(
+                    f"rev {rev} case {case_id}: cannot clear phase receipt {stats} ({exc})"
+                ) from None
+            try:
+                result = subprocess.run(
+                    command, cwd=root, capture_output=True, timeout=RUN_TIMEOUT_S
+                )
+            except subprocess.TimeoutExpired:
+                raise PerfABError(
+                    f"rev {rev} case {case_id}: `faber run` timed out after {RUN_TIMEOUT_S}s"
+                ) from None
+            except OSError as exc:
+                raise PerfABError(f"rev {rev} case {case_id}: cannot run {binary} ({exc})") from None
+            values = ["-"] * len(PHASE_FIELDS)
+            if result.returncode != 0:
+                if unsupported_stats_flag(result.stderr):
+                    # Older binaries still need an output checksum, even without phase data.
+                    # Ignore any partial receipt left by a rejected probe.
+                    try:
+                        stats.unlink(missing_ok=True)
+                        result = subprocess.run(
+                            command[:-2], cwd=root, capture_output=True, timeout=RUN_TIMEOUT_S
+                        )
+                    except (subprocess.TimeoutExpired, OSError) as exc:
+                        raise PerfABError(f"rev {rev} case {case_id}: checksum probe could not run ({exc})") from None
+                    if result.returncode != 0:
+                        detail = bytes(result.stderr or b"").decode("utf-8", errors="replace").strip().splitlines()
+                        raise PerfABError(
+                            f"rev {rev} case {case_id}: checksum probe exited {result.returncode}"
+                            + (f": {detail[-1][:300]}" if detail else "")
+                        )
+                else:
+                    detail = bytes(result.stderr or b"").decode("utf-8", errors="replace").strip().splitlines()
+                    raise PerfABError(
+                        f"rev {rev} case {case_id}: `faber run` exited {result.returncode}"
+                        + (f": {detail[-1][:300]}" if detail else "")
+                    )
+            elif stats.is_file():
+                values = phase_values(stats)
+            else:
+                print(
+                    f"perf-ab: rev {rev} case {case_id}: `faber run` exited 0 but wrote no stats file at {stats}",
+                    file=sys.stderr,
+                )
+            phases = " ".join(f"{label} {value}" for label, value in zip(PHASE_LABELS, values))
+            if result.returncode == 0:
+                checksum = hashlib.sha256(result.stdout).hexdigest()
+                print(f"checksum: {case_id} {rev} sha256 {checksum}")
+                previous = checksums.setdefault(case_id, checksum)
+                if checksum != previous:
+                    raise PerfABError(f"rev {rev} case {case_id}: stdout checksum differs from earlier revision")
+            total = phase_total(stats) if stats.is_file() else "-"
+            print(f"phases: {case_id} {rev} {phases} total {total}")
+
+
+def final_compare(revs: list[tuple[str, Path]], receipts: dict[str, Path], root: Path) -> None:
+    """End with the last binary's `faber perf --compare` base vs last; a
+    failing compare is reported and never overrides the walk verdict."""
+    first_rev, _ = revs[0]
+    last_rev, last_binary = revs[-1]
+    command = [
+        str(last_binary),
+        "perf",
+        "--compare",
+        str(receipts[first_rev]),
+        str(receipts[last_rev]),
+    ]
+    try:
+        result = subprocess.run(
+            command, cwd=root, capture_output=True, text=True, timeout=COMPARE_TIMEOUT_S
+        )
+    except subprocess.TimeoutExpired:
+        print(
+            f"perf-ab: final `perf --compare` timed out after {COMPARE_TIMEOUT_S}s; the walk verdict above stands",
+            file=sys.stderr,
+        )
+        return
+    except OSError as exc:
+        print(f"perf-ab: final `perf --compare` could not run ({exc}); the walk verdict above stands", file=sys.stderr)
+        return
+    sys.stdout.write(result.stdout)
+    if result.returncode != 0:
+        print(
+            f"perf-ab: final `perf --compare` exited {result.returncode}; the walk verdict above stands",
+            file=sys.stderr,
+        )
+
+
+def main(argv: list[str]) -> int:
+    root = Path(__file__).resolve().parent.parent
+    args = parse_args(argv)
+    if args.self_test:
+        return self_test()
+    try:
+        revs = parse_faber_specs(args.faber)
+        resolved = resolve_cases(parse_cases(args.cases), args.suite, root)
+        resolve_suite(args.suite, root)
+        case_ids = [case_id for case_id, _ in resolved]
+        parse_threads(args.threads)
+        out = resolve_out(args.out, root)
+        out.mkdir(parents=True, exist_ok=True)
+        print(
+            f"perf-ab: {len(revs)} revs ("
+            + " ".join(rev for rev, _ in revs)
+            + f"), cases {','.join(case_ids)}, suite {args.suite}, clif-jit, threads {args.threads}, max-load {format(args.max_load, 'g')}"
+        )
+        receipts: dict[str, Path] = {}
+        samples_by_rev: dict[str, dict[tuple[str, str], list[float]]] = {}
+        for rev, binary in revs:
+            receipts[rev] = measure_rev(rev, binary, args, case_ids, root, out)
+            samples_by_rev[rev] = load_receipt_samples(receipts[rev])
+            print(f"measure: {rev} -> {receipts[rev]}")
+        walk = walk_steps([rev for rev, _ in revs], samples_by_rev, case_ids)
+        render_walk(walk)
+        for case, column, _ in walk.rows:
+            for rev, _ in revs:
+                samples = samples_by_rev[rev][(case, column)]
+                print(f"dispersion: {case}/{column} {rev} {dispersion_pct(samples):.1f}%")
+        run_phases(revs, resolved, root, out)
+        final_compare(revs, receipts, root)
+        if walk.causes:
+            print(f"verdict: {len(walk.causes)} cause(s) named; exit {EXIT_CAUSE}")
+            return EXIT_CAUSE
+        print(f"verdict: every step within max(dispersion, {STEP_FLOOR_PCT:g}%); exit {EXIT_WITHIN}")
+        return EXIT_WITHIN
+    except PerfABError as exc:
+        print(f"perf-ab: {exc}", file=sys.stderr)
+        return EXIT_COULD_NOT_START
+
+
+# ---------------------------------------------------------------- self-test
+
+FAKE_FABER = '''#!/usr/bin/env python3
+import json
+import sys
+from pathlib import Path
+
+argv = sys.argv[1:]
+if argv[:1] == ["perf"]:
+    if "--compare" in argv:
+        print("row                          base ms  cand ms   gain %  noise %  verdict")
+        print("alpha/clif-jit                  50.0     60.0    -20.0      0.0  regression")
+        print("")
+        print("verdict: DISCARD")
+        sys.exit(1)
+    out = Path(argv[argv.index("--json") + 1])
+    rev = out.stem
+    if rev == "fail":
+        sys.exit(3)
+    base = 60.0 if rev == "shift" else (40.0 if rev == "fast" else 50.0)
+    cell = {"status": "pass", "samples_ms": [base] * 5, "median_ms": base}
+    results = {}
+    for case in argv[argv.index("--case") + 1].split(","):
+        if not case.endswith(".fab"):
+            print(f"error: --case {case!r} is not a corpus id ending in .fab", file=sys.stderr)
+            sys.exit(2)
+        results[case] = {column: dict(cell) for column in ("clif-jit", "clif-jit@1", "clif-jit@8")}
+    out.write_text(json.dumps({"schema": 2, "results": results, "host": {"node": "self-test"}}))
+    sys.exit(0)
+if argv[:1] == ["run"]:
+    if "--stats-file" not in argv:
+        sys.exit(0)
+    stats = Path(argv[argv.index("--stats-file") + 1])
+    if "reject" in stats.name:
+        print("error: unexpected argument '--stats-file' found", file=sys.stderr)
+        print("", file=sys.stderr)
+        print("Usage: faber run [OPTIONS] <ENTRY>", file=sys.stderr)
+        print("", file=sys.stderr)
+        print("For more information, try '--help'.", file=sys.stderr)
+        sys.exit(2)
+    if "missing" in stats.name:
+        sys.exit(0)
+    cold = {
+        "package_analysis_ns": 1_500_000,
+        "mir_lowering_ns": 2_500_000,
+        "host_compile_ns": 3_000_000,
+        "execution_ns": 50_000_000,
+        "image_kernel_construction_ns": {},
+        "image_build_ns": 0,
+        "image_kernel_count": 0,
+        "image_build_ns_per_kernel": 0,
+        "emission_ns": 0,
+        "ptx_compile_ns": 0,
+        "metal_library_compile_ns": 0,
+        "metal_pipeline_compile_ns": 0,
+        "module_compile_ns": 0,
+        "cuda_driver_module_load_ns": 0,
+        "model_upload_ns": 0,
+        "model_bytes_uploaded": 0,
+        "session_reuse": False,
+    }
+    if "shift" in stats.name:
+        cold["host_compile_ns"] = 6_000_000
+        cold["execution_ns"] = 60_000_000
+    stats.write_text(json.dumps({
+        "kind": "faber-run-stats",
+        "format_version": 1,
+        "generated_at": "2026-01-01T00:00:00Z",
+        "faber": {"version": "self-test", "commit": None},
+        "package": {"name": "self-test", "entry": "main.fab"},
+        "route": "scena",
+        "host_engine": "clif-jit",
+        "run": {"wall_ms": 0, "exit": 0},
+        "meter": {
+            "clock": "monotonic-ns",
+            "durations": {"method": "reservoir", "size": 256, "exact": False},
+            "self_time": "child-subtracted via call stack",
+            "note": "diagnostic only — never a bench-gate input",
+        },
+        "functions": [],
+        "intrinsics": [],
+        "cold_start": cold,
+    }))
+    sys.exit(0)
+sys.exit(64)
+'''
+
+
+def run_main(argv: list[str]) -> tuple[int, str, str]:
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        code = main(argv)
+    return code, stdout.getvalue(), stderr.getvalue()
+
+
+def self_test() -> int:
+    problems: list[str] = []
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        fake = root / "fake-faber"
+        fake.write_text(FAKE_FABER)
+        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+        suite = root / "suite"
+        for case in ("alpha/main.fab", "beta/main.fab"):
+            entry = suite / case
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            entry.write_text("", encoding="utf-8")
+
+        corpus = suite / "corpus.toml"
+        corpus.write_text("", encoding="utf-8")
+        preflight_args = ["--faber", f"base={fake}", "--faber", f"shift={fake}",
+                          "--cases", "alpha", "--suite", str(suite),
+                          "--out", str(root / "preflight-out")]
+        manifest = suite / "alpha" / "case.toml"
+        manifest.write_text("[perf]\n", encoding="utf-8")
+        code, out, err = run_main(preflight_args)
+        if code != EXIT_COULD_NOT_START or str(manifest) not in err or "--case" not in err or out:
+            problems.append("scenario suite was not refused before measurement by manifest name")
+        manifest.unlink()
+        corpus.unlink()
+        code, out, err = run_main(preflight_args)
+        if code != EXIT_COULD_NOT_START or str(corpus) not in err or out:
+            problems.append("missing corpus.toml was not refused before measurement")
+        corpus.write_text("", encoding="utf-8")
+
+        # Step change (base->shift +20%), phase shift on the same rev, a rev
+        # whose binary rejects --stats-file: a cause is named, phases print
+        # for every rev, and the failing final compare does not override.
+        # The cases mix both id forms: a bare directory name (alpha) and a
+        # full corpus id (beta/main.fab).
+        code, out, err = run_main(
+            [
+                "--faber", f"base={fake}",
+                "--faber", f"shift={fake}",
+                "--faber", f"reject={fake}",
+                "--faber", f"missing={fake}",
+                "--cases", "alpha,beta/main.fab",
+                "--suite", str(suite),
+                "--out", str(root / "out-a"),
+            ]
+        )
+        if code != EXIT_CAUSE:
+            problems.append(f"step-change walk exited {code}, expected {EXIT_CAUSE}")
+        for expected in (
+            "cause: alpha/main.fab/clif-jit base->shift 50.0->60.0 ms (+20.0%, threshold 5.0%)",
+            "cause: beta/main.fab/clif-jit base->shift 50.0->60.0 ms (+20.0%, threshold 5.0%)",
+            "dispersion: alpha/main.fab/clif-jit base 0.0%",
+            "checksum: alpha/main.fab base sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "phases: alpha/main.fab base analysis 1.500000ms lowering 2.500000ms host-compile 3.000000ms execution 50.000000ms total 57.000000ms",
+            "phases: alpha/main.fab shift analysis 1.500000ms lowering 2.500000ms host-compile 6.000000ms execution 60.000000ms",
+            "phases: alpha/main.fab reject analysis - lowering - host-compile - execution -",
+            "phases: beta/main.fab base analysis 1.500000ms lowering 2.500000ms host-compile 3.000000ms execution 50.000000ms",
+            "phases: beta/main.fab reject analysis - lowering - host-compile - execution -",
+            "phases: alpha/main.fab missing analysis - lowering - host-compile - execution -",
+            "verdict: DISCARD",
+        ):
+            if expected not in out:
+                problems.append(f"step-change walk is missing {expected!r}")
+        if "final `perf --compare` exited 1" not in err:
+            problems.append("a failing final compare was not reported as standing")
+        if "rev missing case alpha/main.fab" not in err:
+            problems.append("a successful run without a stats file was not warned about")
+        # The fake faber refuses a case id without a .fab suffix, as the real
+        # `faber perf --case` does.
+        refused = subprocess.run(
+            [str(fake), "perf", str(suite), "--case", "alpha",
+             "--json", str(root / "out-a" / "bad.json")],
+            capture_output=True, text=True,
+        )
+        if refused.returncode == 0:
+            problems.append("the fake faber accepted a case id without .fab")
+
+        # The case id's separators must not turn the stats name into a path.
+        for name in (
+            "base-alpha_main.fab.json",
+            "shift-beta_main.fab.json",
+        ):
+            if not (root / "out-a" / "phases" / name).is_file():
+                problems.append(f"the phase receipt {name} was not written flat")
+
+        # Within-noise in the other direction: a gain line, never a cause,
+        # and the failing final compare does not turn the exit nonzero.
+        code, out, err = run_main(
+            [
+                "--faber", f"base={fake}",
+                "--faber", f"fast={fake}",
+                "--cases", "alpha",
+                "--suite", str(suite),
+                "--out", str(root / "out-b"),
+            ]
+        )
+        if code != EXIT_WITHIN:
+            problems.append(f"gain-only walk exited {code}, expected {EXIT_WITHIN}")
+        if "gain: alpha/main.fab/clif-jit base->fast 50.0->40.0 ms (-20.0%, threshold 5.0%)" not in out:
+            problems.append("the gain-only walk is missing its gain line")
+        if "cause:" in out:
+            problems.append("the gain-only walk named a cause")
+
+        # A measure failure fails closed naming the rev.
+        code, out, err = run_main(
+            [
+                "--faber", f"base={fake}",
+                "--faber", f"fail={fake}",
+                "--cases", "alpha",
+                "--suite", str(suite),
+                "--out", str(root / "out-c"),
+            ]
+        )
+        if code != EXIT_COULD_NOT_START:
+            problems.append(f"a failed measure exited {code}, expected {EXIT_COULD_NOT_START}")
+        if "rev fail:" not in err:
+            problems.append("the failed measure did not name rev fail")
+
+    for problem in problems:
+        print(f"perf-ab: self-test failed: {problem}", file=sys.stderr)
+    if problems:
+        return 1
+    print("perf-ab: self-test ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

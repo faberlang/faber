@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-parser/src/await_boundary_test.rs::rejects_await_in_call_argument"
+locale = "la"
+diagnostics = ["E1850"]
+
++++ faber
+functio fut() fiet → numerus {
+  redde 1
+}
+
+functio g(numerus n) → vacuum {
+}
+
+functio f() fiet → vacuum {
+  g(exspecta fut())
+}

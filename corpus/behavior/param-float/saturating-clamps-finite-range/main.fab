@@ -1,0 +1,60 @@
++++ toml
+origin = "issue 5600"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let f32 hi ← 3.4028235e38
+    let saturating<f32> over ← 1.0e300 ↦ saturating<f32>
+    let saturating<f32> under ← -1.0e300 ↦ saturating<f32>
+    console.out ⇇ "§\n"(hi ≡ (over ↦ f32))
+    console.out ⇇ "§\n"(0.0 - hi ≡ (under ↦ f32))
+
+    let saturating<float[4, 3]> e4m3_hi ← 1000.0 ↦ saturating<float[4, 3]>
+    let saturating<float[4, 3]> e4m3_lo ← -1000.0 ↦ saturating<float[4, 3]>
+    console.out ⇇ "§\n"(e4m3_hi)
+    console.out ⇇ "§\n"(e4m3_lo)
+
+    let inf huge ← 2 ⇐ 2000
+    let saturating<f32> from_inf ← huge ↦ saturating<f32>
+    let saturating<f32> from_neg_inf ← (0 - huge) ↦ saturating<f32>
+    console.out ⇇ "§\n"(hi ≡ (from_inf ↦ f32))
+    console.out ⇇ "§\n"(0.0 - hi ≡ (from_neg_inf ↦ f32))
+
+    let i64 signed_large ← 1000
+    let u64 unsigned_large ← 1000
+    let i64 signed_inside ← 8
+    let saturating<float[0, 4, 0]> signed_result ← signed_large ↦ saturating<float[0, 4, 0]>
+    let saturating<float[0, 4, 0]> unsigned_result ← unsigned_large ↦ saturating<float[0, 4, 0]>
+    let saturating<float[0, 4, 0]> inside_result ← signed_inside ↦ saturating<float[0, 4, 0]>
+    console.out ⇇ "§\n"(signed_result ≅ 128.0)
+    console.out ⇇ "§\n"(unsigned_result ≅ 128.0)
+    console.out ⇇ "§\n"(inside_result ≅ 8.0)
+
+    let saturating<f32> neg_zero ← -0.0
+    console.out ⇇ "§\n"(1.0 / neg_zero)
+
+    let saturating<float[0, 4, 3]> from_negative_text ← "-1" ↦ saturating<float[0, 4, 3]>
+    console.out ⇇ "§\n"(from_negative_text ≅ 0.0)
+    let saturating<float[0, 8, 0]> from_zero_text ← "0" ↦ saturating<float[0, 8, 0]>
+    console.out ⇇ "§\n"(from_zero_text ≻ 0.0)
+}
+
++++ text stdout
+true
+true
+240.0
+-240.0
+true
+true
+true
+true
+true
+-inf
+true
+true

@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "list to pages conversion failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A list<b32> whose length misses the target page count traps at run time; the
+# carrier text names both sides in English (pages, not the canonical label).
+main {
+    let list<b32> short ← [0x00000001_b32]
+    let pages[1] bad ← short ↦ pages[1]
+    console.out ⇇ "§\n"(bad[0][0])
+}

@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bits_conversio_test.rs::typed_destination_conversio_assign_accepts_u16_to_f16"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit u16 dbits ← 15872
+    sit f16 d ↤ dbits
+}

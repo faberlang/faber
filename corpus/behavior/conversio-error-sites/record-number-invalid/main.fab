@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "value to record conversion failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ json
+class Reading {
+    mut i8 count
+}
+
+main {
+    let json input ← { "count": 300 }
+    let Reading result ← input ↦ Reading
+    console.out ⇇ "§\n"(result.count)
+}

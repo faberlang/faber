@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::sink_into_chain_rejected"
+locale = "la"
+diagnostics = ["E0393"]
+
++++ faber
+output ⇇ "a" ⇇ "b"

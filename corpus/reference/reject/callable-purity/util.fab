@@ -1,0 +1,40 @@
++++ toml
+embed = true
+term = "purus"
+kind = "keyword"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "A sibling module exports a class with an impure method."
+syntax = "class Widget { fn impure_method(int x) → int }"
+related = ["purus"]
+locale = "en"
+no_expected = "prints-nothing"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+class Widget {
+    mut int value
+
+    fn grow() pure → void { self.value ↑ }
+
+    fn grow_alias() pure → void {
+        mut Widget alias ← self
+        alias.value ↑
+    }
+
+    fn grow_via_alias() pure → void { self.grow_alias() }
+
+    fn read() pure → int { return self.value }
+
+    fn impure_method(int x) → int {
+        console.out ⇇ "§\n"(x)
+        return x + 1
+    }
+}
+main {}

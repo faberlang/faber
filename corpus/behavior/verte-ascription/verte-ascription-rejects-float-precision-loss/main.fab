@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::verte_ascription_rejects_float_precision_loss"
+locale = "la"
+diagnostics = ["E1392"]
+
++++ faber
+functio narrow(fractus x) → f32 {
+    redde x ∷ f32
+}

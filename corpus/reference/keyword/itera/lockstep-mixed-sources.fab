@@ -1,0 +1,35 @@
++++ toml
+embed = true
+term = "itera"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "itera_stmt", "itera_clause", "itera_binding", "apud_clause", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "Mixed range/list lockstep sources are guarded for equal length."
+syntax = "for from <xs> with <range>"
+related = ["ex", "itera", "apud"]
+locale = "en"
+
+[case.expect]
+check_only = false
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn mixed(list<int> xs, int n) → void {
+    for from xs with 0 ‥ n let x with i {
+        console.out ⇇ "§ §\n"( x, i)
+    }
+}
+
+main {
+    mixed([4, 5, 6], 3)
+}
+
++++ text stdout
+4 0
+5 1
+6 2

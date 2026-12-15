@@ -1,0 +1,12 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+typus Logits<magnitudo B> = tf32[B, 4]
+functio amittit(de Logits<magnitudo 2> logits, tf32[2, 4] destinata) → f32 {
+    redde logits.cross_entropy(destinata)
+}
+incipit {}

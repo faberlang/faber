@@ -1,0 +1,18 @@
++++ toml
+embed = true
+term = "nucleum"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "kernel_decl", "kernel_mode"]
+category = "kernel"
+summary = "The retired kernel-head fragment mode names the kernel and fn alternatives."
+syntax = "nucleum helper() fragment"
+related = ["nucleum"]
+locale = "la"
+no_expected = "rejects"
+diagnostic = "E0350"
+
+[case.expect]
+check_only = true
+
++++ faber
+nucleum helper() fragment { }

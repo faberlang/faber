@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::applied_class_method_argument_type_is_checked"
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+genus Cista<T> {
+    varia T res
+
+    functio idem(T v) → T {
+        redde v
+    }
+}
+
+functio a(Cista<numerus> b) → textus {
+    redde b.idem("x")
+}

@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# ═══════════════════════════════════════════════════════════════════════════
+# FABER RELEASE LEAKAGE SCAN — private-radix leakage gate
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# Implements docs/release/faber/process-local-first.md §4 (threat-model T1):
+# scan a built faber binary for absolute repository paths, cargo-registry paths,
+# and cargo-git paths compiled in via `env!("CARGO_MANIFEST_DIR")` defaults and
+# panic location strings. Reports counts per class; exits nonzero on any hit.
+#
+# Reference calibration (1.9.0 re-canary): pre-remap binary carried
+# 6 workspace + 197 registry occurrences; the locked release build
+# remaps since fb380f4b8 and must report 0/0. Debug builds are not
+# remapped and are expected to hit.
+#
+# Usage:
+#   ./scripta/scan-release-leakage [path-to-faber-binary]
+#   ./scripta/scan-release-leakage -h
+#
+# Exit codes: 0 clean · 1 leakage hit · 2 usage / missing binary
+#
+# ═══════════════════════════════════════════════════════════════════════════
+
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Faber release leakage scan — private-radix leakage gate (§4).
+
+  ./scripta/scan-release-leakage [path-to-faber-binary]
+
+Scans the binary for absolute repository paths, cargo-registry paths, and
+cargo-git paths, prints the count for each class, and exits nonzero on any hit.
+
+Default binary: target/release/faber
+EOF
+}
+
+case "${1:-}" in
+  -h|--help)
+    usage
+    exit 0
+    ;;
+  "")
+    BIN="target/release/faber"
+    ;;
+  *)
+    BIN="$1"
+    ;;
+esac
+
+cd "$(dirname "$0")/.."
+ROOT="$(pwd)"
+REGISTRY_ROOT="${CARGO_HOME:-$HOME/.cargo}/registry"
+GIT_ROOT="${CARGO_HOME:-$HOME/.cargo}/git"
+
+if [[ ! -f "$BIN" ]]; then
+  echo "scan-release-leakage: binary not found: $BIN" >&2
+  exit 2
+fi
+
+# Occurrence counts per class; grep exit 1 means zero matches, not failure.
+count_occurrences() {
+  local pattern="$1"
+  LC_ALL=C grep -a -o -F -- "$pattern" "$BIN" 2>/dev/null | wc -l | tr -d ' ' || true
+}
+
+REPO_HITS="$(count_occurrences "$ROOT")"
+REGISTRY_HITS="$(count_occurrences "$REGISTRY_ROOT")"
+GIT_HITS="$(count_occurrences "$GIT_ROOT")"
+# A target dir outside the checkout (a self-hosted runner's) is a fourth class: build-script output
+# paths compiled in from there would otherwise go unseen.
+TARGET_HITS=0
+TARGET_ROOT=""
+if [[ -n "${CARGO_TARGET_DIR:-}" && -d "$CARGO_TARGET_DIR" ]]; then
+  TARGET_ROOT="$(cd "$CARGO_TARGET_DIR" && pwd -P)"
+  case "$TARGET_ROOT/" in
+    "$ROOT"/*) TARGET_ROOT="" ;;
+    *) TARGET_HITS="$(count_occurrences "$TARGET_ROOT")" ;;
+  esac
+fi
+
+echo "=== scan-release-leakage · $BIN ==="
+echo "repository paths      ($ROOT): $REPO_HITS"
+echo "cargo-registry paths  ($REGISTRY_ROOT): $REGISTRY_HITS"
+echo "cargo-git paths       ($GIT_ROOT): $GIT_HITS"
+[[ -n "$TARGET_ROOT" ]] && echo "target-dir paths      ($TARGET_ROOT): $TARGET_HITS"
+
+TOTAL=$((REPO_HITS + REGISTRY_HITS + GIT_HITS + TARGET_HITS))
+if ((TOTAL > 0)); then
+  echo "scan-release-leakage: FAIL — $TOTAL leakage occurrence(s)"
+  echo "  (matched strings suppressed; inspect with: LC_ALL=C strings '$BIN' | grep -aF '$ROOT')"
+  exit 1
+fi
+
+echo "scan-release-leakage: clean"

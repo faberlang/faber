@@ -1,0 +1,56 @@
++++ toml
+origin = "crates/mir-emit-harness/src/sexp_decimal_test.rs::decimal_conversions_match_the_runner"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# d64 conversions in every direction: half-even to int and to sized integer
+# policies (saturating clamps, wrapping wraps), exact from int, half-even from
+# float, and the decimal digits for string.
+main {
+    let d64 a ← 1.5
+    let d64 n ← -7.5
+    let d64 seven ← 7.0
+    let d64 one ← 1.0
+    let d64 three ← 3.0
+    let d64 third ← one / three
+    let int i ← 3
+    console.out ⇇ "§\n"(a ↦ int via half_even)
+    console.out ⇇ "§\n"(n ↦ int via half_even)
+    console.out ⇇ "§\n"(a + a ↦ int via half_even)
+    console.out ⇇ "§\n"(i ↦ d64)
+    let float f ← 0.30000000000000004
+    console.out ⇇ "§\n"(f ↦ d64)
+    let float tie ← 0.000000015
+    console.out ⇇ "§\n"(tie ↦ d64)
+    console.out ⇇ "§\n"(seven ↦ float)
+    console.out ⇇ "§\n"(third ↦ float)
+    console.out ⇇ "§\n"(n ↦ string)
+    console.out ⇇ "§\n"(a * a ↦ string)
+    console.out ⇇ "§\n"(a ↦ d64)
+    let d64 hi ← 300.7
+    let d64 neg ← -2.5
+    console.out ⇇ "§\n"(hi ↦ saturating<u8> via half_even)
+    console.out ⇇ "§\n"(neg ↦ wrapping<u8> via half_even)
+    console.out ⇇ "§\n"(neg ↦ saturating<u8> via half_even)
+}
+
++++ text stdout
+2
+-8
+3
+3
+0.3
+0.00000002
+7.0
+0.33333333
+-7.5
+2.25
+1.5
+255
+254
+0

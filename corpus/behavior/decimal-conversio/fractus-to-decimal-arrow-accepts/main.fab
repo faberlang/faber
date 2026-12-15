@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_conversio_test.rs::fractus_to_decimal_arrow_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio c(fractus x) → d64 {
+    redde x ↦ d64
+}

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/reducta_test.rs::grouped_reduction_requires_a_key_after_pro"
+locale = "la"
+diagnostics = ["E0397"]
+
++++ faber
+functio t(tensor<numerus, [4]> xs) → tensor<numerus, [2]> { reducta via summa ex xs apud [i] pro }

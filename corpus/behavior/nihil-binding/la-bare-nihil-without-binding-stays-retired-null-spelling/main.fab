@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-parser/src/nihil_binding_test.rs::la_bare_nihil_without_binding_stays_retired_null_spelling"
+locale = "la"
+diagnostics = ["E0409"]
+
++++ faber
+importa ex "norma:console"
+
+functio f() {
+    console.out ⇇ "§"(nihil)
+}

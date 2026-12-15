@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+summary = "Three whole-tensor reductions in one kernel preserve distinct input shapes."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel three_sums(tensor<f32, [2, 3]> a, tensor<f32, [5, 3]> b, tensor<f32, [4, 2]> c) → f32 {
+    let f32 first ← a.sum()
+    let f32 second ← b.sum()
+    let f32 third ← c.sum()
+    return first + second + third
+}
+
+main {
+    let tensor<f32, [2, 3]> a ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] ↦ tensor<f32, [2, 3]>
+    let tensor<f32, [5, 3]> b ← [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0] ↦ tensor<f32, [5, 3]>
+    let tensor<f32, [4, 2]> c ← [2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0] ↦ tensor<f32, [4, 2]>
+    console.out ⇇ "§\n"(three_sums(a, b, c))
+}
+
++++ text stdout
+52.0

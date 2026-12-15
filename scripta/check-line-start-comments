@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+RG="${RG_BIN:-rg}"
+command -v "$RG" >/dev/null 2>&1 || {
+    echo "check-line-start-comments: required tool '$RG' (ripgrep) is not installed" >&2
+    exit 2
+}
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+NORMA_SRC="$ROOT/lib/norma/src"
+
+# Primary patterns: code token immediately before inline #.
+PRIMARY_PATTERNS=(
+    '[;}\w\)]\s+#'
+    ']\s+#'
+    '"\s+#'
+    '`\s+#'
+    '\{\s+#'
+)
+
+# The corpus now contains two intentional `#` placement exempla: one admitted
+# statement-end comment and one parser-refused unfinished-expression comment.
+# Their source and metadata necessarily match this legacy heuristic; the corpus
+# diagnostics/oracle checks cover them instead.
+CORPUS_COMMENT_EXCLUDES=(
+    --glob '*.fab'
+    --glob '!**/inline-comment-statement.fab'
+    --glob '!**/inline-comment-unfinished-expression-reject.fab'
+)
+
+# scan_tree LABEL DIR PATTERN...
+# A missing or .fab-empty tree is a failure (the gate would otherwise claim
+# coverage of nothing). A search that cannot run (rg exit >= 2) is always a
+# failure, never a clean result.
+scan_tree() {
+    local label="$1"
+    local dir="$2"
+    shift 2
+    local patterns=("$@")
+    local hits=""
+
+    if [[ ! -d "$dir" ]]; then
+        echo "line-start comment policy: required tree missing: ${label} ($dir)" >&2
+        return 1
+    fi
+
+    local fab_count
+    fab_count=$("$RG" --files "$dir" --glob '*.fab' | wc -l | tr -d ' ')
+    if [[ "$fab_count" -eq 0 ]]; then
+        echo "line-start comment policy: no .fab files under ${label} ($dir); nothing was scanned" >&2
+        return 1
+    fi
+
+    for pattern in "${patterns[@]}"; do
+        local found rc=0
+        found=$("$RG" -n "${CORPUS_COMMENT_EXCLUDES[@]}" "$pattern" "$dir") || rc=$?
+        if [[ "$rc" -ge 2 ]]; then
+            echo "line-start comment policy: rg failed (exit $rc) scanning ${label} for '$pattern'" >&2
+            return 1
+        fi
+        if [[ -n "$found" ]]; then
+            # S-expression IR sections (`+++ sexp <hir|mir|kir>`) carry `#nil`,
+            # `#true`, `#false`, and `#f` atoms, not Faber comments; keep every
+            # hit outside those sections.
+            found=$(python3 -c '
+import sys
+from pathlib import Path
+
+section_cache = {}
+def in_sexp_section(path_str: str, lineno: int) -> bool:
+    ranges = section_cache.get(path_str)
+    if ranges is None:
+        ranges = []
+        in_sexp = False
+        start = 0
+        lines = Path(path_str).read_text(encoding="utf-8", errors="replace").splitlines()
+        for idx, line in enumerate(lines, start=1):
+            if line.startswith("+++"):
+                if in_sexp:
+                    ranges.append((start, idx - 1))
+                    in_sexp = False
+                if line.startswith("+++ sexp "):
+                    in_sexp = True
+                    start = idx
+        if in_sexp:
+            ranges.append((start, len(lines)))
+        section_cache[path_str] = ranges
+    return any(lo <= lineno <= hi for lo, hi in ranges)
+
+for raw in sys.stdin:
+    line = raw.rstrip("\n")
+    if not line:
+        continue
+    parts = line.split(":", 2)
+    if len(parts) >= 2 and parts[1].isdigit() and in_sexp_section(parts[0], int(parts[1])):
+        continue
+    print(line)
+' <<< "$found")
+        fi
+        if [[ -n "$found" ]]; then
+            hits+="$found"$'\n'
+        fi
+    done
+
+    if [[ -n "$hits" ]]; then
+        echo "inline # comments found in ${label} (must be line-start only outside the explicit boundary fixtures):" >&2
+        echo "$hits" >&2
+        return 1
+    fi
+}
+
+status=0
+scan_tree "exempla corpus" "$ROOT/corpus" "${PRIMARY_PATTERNS[@]}" || status=1
+scan_tree "lib/norma/src" "$NORMA_SRC" "${PRIMARY_PATTERNS[@]}" || status=1
+
+if [[ "$status" -ne 0 ]]; then
+    exit 1
+fi
+
+echo "line-start comment policy: exempla and Norma clean"

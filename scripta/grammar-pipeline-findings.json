@@ -1,0 +1,781 @@
+{
+  "comma_variance": [
+    {
+      "line": 122,
+      "path": "faberlang.dev/generator/grammar/EBNF.ar.md",
+      "production": "annotationFieldList",
+      "snippet": "annotationFieldList   := annotationField (',' annotationField)* ','?"
+    },
+    {
+      "line": 136,
+      "path": "faberlang.dev/generator/grammar/EBNF.ar.md",
+      "production": "annotatioFieldList",
+      "snippet": "annotatioFieldList  := annotatioField (',' annotatioField)* ','?"
+    },
+    {
+      "line": 184,
+      "path": "faberlang.dev/generator/grammar/EBNF.ar.md",
+      "production": "enumDecl",
+      "snippet": "enumDecl   := 'ترتيب' IDENTIFIER '{' enumMember (',' enumMember)* ','? '}'"
+    },
+    {
+      "line": 191,
+      "path": "faberlang.dev/generator/grammar/EBNF.ar.md",
+      "production": "discretioDecl",
+      "snippet": "discretioDecl := 'تمايز' IDENTIFIER typeParams? '{' variant (',' variant)* ','? '}'"
+    },
+    {
+      "line": 205,
+      "path": "faberlang.dev/generator/grammar/EBNF.ar.md",
+      "production": "importFieldList",
+      "snippet": "importFieldList := importField (',' importField)* ','?"
+    },
+    {
+      "line": 643,
+      "path": "faberlang.dev/generator/grammar/EBNF.ar.md",
+      "production": "jsonLiteral",
+      "snippet": "jsonLiteral := '{' (jsonMember (',' jsonMember)* ','?)? '}'"
+    },
+    {
+      "line": 651,
+      "path": "faberlang.dev/generator/grammar/EBNF.ar.md",
+      "production": "jsonObject",
+      "snippet": "jsonObject := '{' (jsonMember (',' jsonMember)* ','?)? '}'"
+    },
+    {
+      "line": 652,
+      "path": "faberlang.dev/generator/grammar/EBNF.ar.md",
+      "production": "jsonArray",
+      "snippet": "jsonArray  := '[' (jsonValue (',' jsonValue)* ','?)? ']'"
+    },
+    {
+      "line": 124,
+      "path": "faberlang.dev/generator/grammar/EBNF.hi.md",
+      "production": "annotationFieldList",
+      "snippet": "annotationFieldList   := annotationField (',' annotationField)* ','?"
+    },
+    {
+      "line": 138,
+      "path": "faberlang.dev/generator/grammar/EBNF.hi.md",
+      "production": "annotatioFieldList",
+      "snippet": "annotatioFieldList  := annotatioField (',' annotatioField)* ','?"
+    },
+    {
+      "line": 182,
+      "path": "faberlang.dev/generator/grammar/EBNF.hi.md",
+      "production": "enumDecl",
+      "snippet": "enumDecl   := 'क्रम' IDENTIFIER '{' enumMember (',' enumMember)* ','? '}'"
+    },
+    {
+      "line": 189,
+      "path": "faberlang.dev/generator/grammar/EBNF.hi.md",
+      "production": "discretioDecl",
+      "snippet": "discretioDecl := 'विभेद' IDENTIFIER typeParams? '{' variant (',' variant)* ','? '}'"
+    },
+    {
+      "line": 203,
+      "path": "faberlang.dev/generator/grammar/EBNF.hi.md",
+      "production": "importFieldList",
+      "snippet": "importFieldList := importField (',' importField)* ','?"
+    },
+    {
+      "line": 536,
+      "path": "faberlang.dev/generator/grammar/EBNF.hi.md",
+      "production": "jsonLiteral",
+      "snippet": "jsonLiteral := '{' (jsonMember (',' jsonMember)* ','?)? '}'"
+    },
+    {
+      "line": 544,
+      "path": "faberlang.dev/generator/grammar/EBNF.hi.md",
+      "production": "jsonObject",
+      "snippet": "jsonObject := '{' (jsonMember (',' jsonMember)* ','?)? '}'"
+    },
+    {
+      "line": 545,
+      "path": "faberlang.dev/generator/grammar/EBNF.hi.md",
+      "production": "jsonArray",
+      "snippet": "jsonArray  := '[' (jsonValue (',' jsonValue)* ','?)? ']'"
+    },
+    {
+      "line": 114,
+      "path": "faberlang.dev/generator/grammar/EBNF.th-TH.md",
+      "production": "annotationFieldList",
+      "snippet": "annotationFieldList   := annotationField (',' annotationField)* ','?"
+    },
+    {
+      "line": 125,
+      "path": "faberlang.dev/generator/grammar/EBNF.th-TH.md",
+      "production": "annotatioFieldList",
+      "snippet": "annotatioFieldList  := annotatioField (',' annotatioField)* ','?"
+    },
+    {
+      "line": 157,
+      "path": "faberlang.dev/generator/grammar/EBNF.th-TH.md",
+      "production": "enumDecl",
+      "snippet": "enumDecl   := 'ลำดับ' IDENTIFIER '{' enumMember (',' enumMember)* ','? '}'"
+    },
+    {
+      "line": 164,
+      "path": "faberlang.dev/generator/grammar/EBNF.th-TH.md",
+      "production": "discretioDecl",
+      "snippet": "discretioDecl := 'สหภาพแยก' IDENTIFIER typeParams? '{' variant (',' variant)* ','? '}'"
+    },
+    {
+      "line": 178,
+      "path": "faberlang.dev/generator/grammar/EBNF.th-TH.md",
+      "production": "importFieldList",
+      "snippet": "importFieldList := importField (',' importField)* ','?"
+    },
+    {
+      "line": 440,
+      "path": "faberlang.dev/generator/grammar/EBNF.th-TH.md",
+      "production": "jsonLiteral",
+      "snippet": "jsonLiteral := '{' (jsonMember (',' jsonMember)* ','?)? '}'"
+    },
+    {
+      "line": 447,
+      "path": "faberlang.dev/generator/grammar/EBNF.th-TH.md",
+      "production": "jsonObject",
+      "snippet": "jsonObject := '{' (jsonMember (',' jsonMember)* ','?)? '}'"
+    },
+    {
+      "line": 448,
+      "path": "faberlang.dev/generator/grammar/EBNF.th-TH.md",
+      "production": "jsonArray",
+      "snippet": "jsonArray := '[' (jsonValue (',' jsonValue)* ','?)? ']'"
+    },
+    {
+      "line": 122,
+      "path": "faberlang.dev/generator/grammar/EBNF.vi.md",
+      "production": "annotationFieldList",
+      "snippet": "annotationFieldList   := annotationField (',' annotationField)* ','?"
+    },
+    {
+      "line": 133,
+      "path": "faberlang.dev/generator/grammar/EBNF.vi.md",
+      "production": "annotatioFieldList",
+      "snippet": "annotatioFieldList  := annotatioField (',' annotatioField)* ','?"
+    },
+    {
+      "line": 166,
+      "path": "faberlang.dev/generator/grammar/EBNF.vi.md",
+      "production": "enumDecl",
+      "snippet": "enumDecl   := 'liệt_kê' IDENTIFIER '{' enumMember (',' enumMember)* ','? '}'"
+    },
+    {
+      "line": 173,
+      "path": "faberlang.dev/generator/grammar/EBNF.vi.md",
+      "production": "discretioDecl",
+      "snippet": "discretioDecl := 'hợp_nhất' IDENTIFIER typeParams? '{' variant (',' variant)* ','? '}'"
+    },
+    {
+      "line": 187,
+      "path": "faberlang.dev/generator/grammar/EBNF.vi.md",
+      "production": "importFieldList",
+      "snippet": "importFieldList := importField (',' importField)* ','?"
+    },
+    {
+      "line": 494,
+      "path": "faberlang.dev/generator/grammar/EBNF.vi.md",
+      "production": "jsonLiteral",
+      "snippet": "jsonLiteral := '{' (jsonMember (',' jsonMember)* ','?)? '}'"
+    },
+    {
+      "line": 501,
+      "path": "faberlang.dev/generator/grammar/EBNF.vi.md",
+      "production": "jsonObject",
+      "snippet": "jsonObject := '{' (jsonMember (',' jsonMember)* ','?)? '}'"
+    },
+    {
+      "line": 502,
+      "path": "faberlang.dev/generator/grammar/EBNF.vi.md",
+      "production": "jsonArray",
+      "snippet": "jsonArray := '[' (jsonValue (',' jsonValue)* ','?)? ']'"
+    },
+    {
+      "line": 123,
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hans.md",
+      "production": "annotationFieldList",
+      "snippet": "annotationFieldList   := annotationField (',' annotationField)* ','?"
+    },
+    {
+      "line": 137,
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hans.md",
+      "production": "annotatioFieldList",
+      "snippet": "annotatioFieldList  := annotatioField (',' annotatioField)* ','?"
+    },
+    {
+      "line": 185,
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hans.md",
+      "production": "enumDecl",
+      "snippet": "enumDecl   := '枚举' IDENTIFIER '{' enumMember (',' enumMember)* ','? '}'"
+    },
+    {
+      "line": 192,
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hans.md",
+      "production": "discretioDecl",
+      "snippet": "discretioDecl := '判别' IDENTIFIER typeParams? '{' variant (',' variant)* ','? '}'"
+    },
+    {
+      "line": 206,
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hans.md",
+      "production": "importFieldList",
+      "snippet": "importFieldList := importField (',' importField)* ','?"
+    },
+    {
+      "line": 650,
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hans.md",
+      "production": "jsonLiteral",
+      "snippet": "jsonLiteral := '{' (jsonMember (',' jsonMember)* ','?)? '}'"
+    },
+    {
+      "line": 658,
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hans.md",
+      "production": "jsonObject",
+      "snippet": "jsonObject := '{' (jsonMember (',' jsonMember)* ','?)? '}'"
+    },
+    {
+      "line": 659,
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hans.md",
+      "production": "jsonArray",
+      "snippet": "jsonArray  := '[' (jsonValue (',' jsonValue)* ','?)? ']'"
+    },
+    {
+      "line": 117,
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hant.md",
+      "production": "annotationFieldList",
+      "snippet": "annotationFieldList   := annotationField (',' annotationField)* ','?"
+    },
+    {
+      "line": 128,
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hant.md",
+      "production": "annotatioFieldList",
+      "snippet": "annotatioFieldList := annotatioField (',' annotatioField)* ','?"
+    },
+    {
+      "line": 172,
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hant.md",
+      "production": "enumDecl",
+      "snippet": "enumDecl   := '列舉' IDENTIFIER '{' enumMember (',' enumMember)* ','? '}'"
+    },
+    {
+      "line": 174,
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hant.md",
+      "production": "discretioDecl",
+      "snippet": "discretioDecl := '分支聯集' IDENTIFIER typeParams? '{' variant (',' variant)* ','? '}'"
+    },
+    {
+      "line": 188,
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hant.md",
+      "production": "importFieldList",
+      "snippet": "importFieldList := importField (',' importField)* ','?"
+    },
+    {
+      "line": 452,
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hant.md",
+      "production": "jsonLiteral",
+      "snippet": "jsonLiteral := '{' (jsonMember (',' jsonMember)* ','?)? '}'"
+    },
+    {
+      "line": 459,
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hant.md",
+      "production": "jsonObject",
+      "snippet": "jsonObject := '{' (jsonMember (',' jsonMember)* ','?)? '}'"
+    },
+    {
+      "line": 460,
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hant.md",
+      "production": "jsonArray",
+      "snippet": "jsonArray  := '[' (jsonValue (',' jsonValue)* ','?)? ']'"
+    }
+  ],
+  "counts": {
+    "comma_variance": 48,
+    "keyword_gaps": 63,
+    "locale_drift": 18,
+    "orphans": 4,
+    "undefined_terminals": 20
+  },
+  "keyword_gaps": [
+    {
+      "literal": "ab",
+      "refs": 1
+    },
+    {
+      "literal": "abstractus",
+      "refs": 1
+    },
+    {
+      "literal": "ante",
+      "refs": 2
+    },
+    {
+      "literal": "argumenta",
+      "refs": 2
+    },
+    {
+      "literal": "ceteri",
+      "refs": 4
+    },
+    {
+      "literal": "ceterum",
+      "refs": 1
+    },
+    {
+      "literal": "clausura",
+      "refs": 1
+    },
+    {
+      "literal": "copy",
+      "refs": 1
+    },
+    {
+      "literal": "cura",
+      "refs": 1
+    },
+    {
+      "literal": "curata",
+      "refs": 1
+    },
+    {
+      "literal": "de",
+      "refs": 2
+    },
+    {
+      "literal": "errata",
+      "refs": 1
+    },
+    {
+      "literal": "est",
+      "refs": 2
+    },
+    {
+      "literal": "ex",
+      "refs": 4
+    },
+    {
+      "literal": "exitus",
+      "refs": 2
+    },
+    {
+      "literal": "false",
+      "refs": 1
+    },
+    {
+      "literal": "fragilis",
+      "refs": 1
+    },
+    {
+      "literal": "fragment",
+      "refs": 2
+    },
+    {
+      "literal": "futurum",
+      "refs": 1
+    },
+    {
+      "literal": "generis",
+      "refs": 1
+    },
+    {
+      "literal": "immutata",
+      "refs": 1
+    },
+    {
+      "literal": "implet",
+      "refs": 1
+    },
+    {
+      "literal": "importa",
+      "refs": 2
+    },
+    {
+      "literal": "in",
+      "refs": 1
+    },
+    {
+      "literal": "incipiet",
+      "refs": 1
+    },
+    {
+      "literal": "incipit",
+      "refs": 1
+    },
+    {
+      "literal": "inter",
+      "refs": 1
+    },
+    {
+      "literal": "intra",
+      "refs": 1
+    },
+    {
+      "literal": "iuncta",
+      "refs": 1
+    },
+    {
+      "literal": "lege",
+      "refs": 1
+    },
+    {
+      "literal": "lineam",
+      "refs": 1
+    },
+    {
+      "literal": "metior",
+      "refs": 1
+    },
+    {
+      "literal": "nexum",
+      "refs": 1
+    },
+    {
+      "literal": "nihil",
+      "refs": 1
+    },
+    {
+      "literal": "nomen",
+      "refs": 1
+    },
+    {
+      "literal": "nucleum",
+      "refs": 2
+    },
+    {
+      "literal": "null",
+      "refs": 1
+    },
+    {
+      "literal": "omitte",
+      "refs": 1
+    },
+    {
+      "literal": "omnia",
+      "refs": 3
+    },
+    {
+      "literal": "optiones",
+      "refs": 1
+    },
+    {
+      "literal": "own",
+      "refs": 1
+    },
+    {
+      "literal": "per",
+      "refs": 2
+    },
+    {
+      "literal": "postpara",
+      "refs": 1
+    },
+    {
+      "literal": "postparabit",
+      "refs": 1
+    },
+    {
+      "literal": "praefixum",
+      "refs": 1
+    },
+    {
+      "literal": "praepara",
+      "refs": 1
+    },
+    {
+      "literal": "praeparabit",
+      "refs": 1
+    },
+    {
+      "literal": "proba",
+      "refs": 1
+    },
+    {
+      "literal": "probandum",
+      "refs": 1
+    },
+    {
+      "literal": "publica",
+      "refs": 1
+    },
+    {
+      "literal": "repete",
+      "refs": 1
+    },
+    {
+      "literal": "scriptum",
+      "refs": 1
+    },
+    {
+      "literal": "sic",
+      "refs": 1
+    },
+    {
+      "literal": "solum",
+      "refs": 1
+    },
+    {
+      "literal": "solum_in",
+      "refs": 1
+    },
+    {
+      "literal": "sparge",
+      "refs": 3
+    },
+    {
+      "literal": "sub",
+      "refs": 1
+    },
+    {
+      "literal": "tag",
+      "refs": 1
+    },
+    {
+      "literal": "temporis",
+      "refs": 1
+    },
+    {
+      "literal": "true",
+      "refs": 1
+    },
+    {
+      "literal": "usque",
+      "refs": 2
+    },
+    {
+      "literal": "ut",
+      "refs": 9
+    },
+    {
+      "literal": "visibilitas",
+      "refs": 1
+    }
+  ],
+  "locale_drift": [
+    {
+      "code": "adStmt",
+      "line": 28,
+      "message": "statement still lists retired adStmt",
+      "path": "faberlang.dev/generator/grammar/EBNF.ar.md"
+    },
+    {
+      "code": "pre_layer_statement",
+      "line": 23,
+      "message": "statement predates the annotation* statementCore layer",
+      "path": "faberlang.dev/generator/grammar/EBNF.ar.md"
+    },
+    {
+      "code": "divergent_frontmatter",
+      "line": 21,
+      "message": "frontmatter spells +++ / tomlBody; canonical uses FRONTMATTER_DELIMITER / TOML_LINES",
+      "path": "faberlang.dev/generator/grammar/EBNF.ar.md"
+    },
+    {
+      "code": "adStmt",
+      "line": 27,
+      "message": "statement still lists retired adStmt",
+      "path": "faberlang.dev/generator/grammar/EBNF.hi.md"
+    },
+    {
+      "code": "pre_layer_statement",
+      "line": 22,
+      "message": "statement predates the annotation* statementCore layer",
+      "path": "faberlang.dev/generator/grammar/EBNF.hi.md"
+    },
+    {
+      "code": "divergent_frontmatter",
+      "line": 20,
+      "message": "frontmatter spells +++ / tomlBody; canonical uses FRONTMATTER_DELIMITER / TOML_LINES",
+      "path": "faberlang.dev/generator/grammar/EBNF.hi.md"
+    },
+    {
+      "code": "adStmt",
+      "line": 24,
+      "message": "statement still lists retired adStmt",
+      "path": "faberlang.dev/generator/grammar/EBNF.th-TH.md"
+    },
+    {
+      "code": "pre_layer_statement",
+      "line": 19,
+      "message": "statement predates the annotation* statementCore layer",
+      "path": "faberlang.dev/generator/grammar/EBNF.th-TH.md"
+    },
+    {
+      "code": "divergent_frontmatter",
+      "line": 17,
+      "message": "frontmatter spells +++ / tomlBody; canonical uses FRONTMATTER_DELIMITER / TOML_LINES",
+      "path": "faberlang.dev/generator/grammar/EBNF.th-TH.md"
+    },
+    {
+      "code": "adStmt",
+      "line": 28,
+      "message": "statement still lists retired adStmt",
+      "path": "faberlang.dev/generator/grammar/EBNF.vi.md"
+    },
+    {
+      "code": "pre_layer_statement",
+      "line": 23,
+      "message": "statement predates the annotation* statementCore layer",
+      "path": "faberlang.dev/generator/grammar/EBNF.vi.md"
+    },
+    {
+      "code": "divergent_frontmatter",
+      "line": 21,
+      "message": "frontmatter spells +++ / tomlBody; canonical uses FRONTMATTER_DELIMITER / TOML_LINES",
+      "path": "faberlang.dev/generator/grammar/EBNF.vi.md"
+    },
+    {
+      "code": "adStmt",
+      "line": 29,
+      "message": "statement still lists retired adStmt",
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hans.md"
+    },
+    {
+      "code": "pre_layer_statement",
+      "line": 24,
+      "message": "statement predates the annotation* statementCore layer",
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hans.md"
+    },
+    {
+      "code": "divergent_frontmatter",
+      "line": 22,
+      "message": "frontmatter spells +++ / tomlBody; canonical uses FRONTMATTER_DELIMITER / TOML_LINES",
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hans.md"
+    },
+    {
+      "code": "adStmt",
+      "line": 26,
+      "message": "statement still lists retired adStmt",
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hant.md"
+    },
+    {
+      "code": "pre_layer_statement",
+      "line": 21,
+      "message": "statement predates the annotation* statementCore layer",
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hant.md"
+    },
+    {
+      "code": "divergent_frontmatter",
+      "line": 19,
+      "message": "frontmatter spells +++ / tomlBody; canonical uses FRONTMATTER_DELIMITER / TOML_LINES",
+      "path": "faberlang.dev/generator/grammar/EBNF.zh-Hant.md"
+    }
+  ],
+  "mode": "audit-md",
+  "orphans": [
+    {
+      "keyword": "figendum",
+      "line": 105,
+      "name": "awaitVarDecl"
+    },
+    {
+      "keyword": "reddet",
+      "line": 604,
+      "name": "returnAwaitStmt"
+    },
+    {
+      "keyword": "tacebit",
+      "line": 605,
+      "name": "awaitDiscardStmt"
+    },
+    {
+      "keyword": "cede",
+      "line": 606,
+      "name": "yieldStmt"
+    }
+  ],
+  "schema": "grammar-pipeline-audit/v1",
+  "sources": {
+    "ebnf": "faber/docs/EBNF.md",
+    "locales": [
+      "faberlang.dev/generator/grammar/EBNF.ar.md",
+      "faberlang.dev/generator/grammar/EBNF.hi.md",
+      "faberlang.dev/generator/grammar/EBNF.th-TH.md",
+      "faberlang.dev/generator/grammar/EBNF.vi.md",
+      "faberlang.dev/generator/grammar/EBNF.zh-Hans.md",
+      "faberlang.dev/generator/grammar/EBNF.zh-Hant.md"
+    ]
+  },
+  "start": "fabFile",
+  "undefined_terminals": [
+    {
+      "name": "ANNOTATION_FIELD_NAME",
+      "refs": 1
+    },
+    {
+      "name": "ANNOTATION_NAME",
+      "refs": 1
+    },
+    {
+      "name": "ASCII_STRING",
+      "refs": 2
+    },
+    {
+      "name": "BACKTICK_STRING",
+      "refs": 1
+    },
+    {
+      "name": "FRONTMATTER_DELIMITER",
+      "refs": 2
+    },
+    {
+      "name": "IDENTIFIER",
+      "refs": 62
+    },
+    {
+      "name": "LISTA_WIDTH_SUGAR",
+      "refs": 1
+    },
+    {
+      "name": "MATRIX_WIDTH_SUGAR",
+      "refs": 1
+    },
+    {
+      "name": "NATURAL",
+      "refs": 2
+    },
+    {
+      "name": "NEWLINE",
+      "refs": 4
+    },
+    {
+      "name": "NON_NEWLINE_TOKEN",
+      "refs": 1
+    },
+    {
+      "name": "NO_NEWLINE",
+      "refs": 1
+    },
+    {
+      "name": "NUMBER",
+      "refs": 7
+    },
+    {
+      "name": "OCTETI_STRING",
+      "refs": 1
+    },
+    {
+      "name": "SPARSA_WIDTH_SUGAR",
+      "refs": 1
+    },
+    {
+      "name": "STRING",
+      "refs": 15
+    },
+    {
+      "name": "TENSOR_WIDTH_SUGAR",
+      "refs": 1
+    },
+    {
+      "name": "TOML_LINES",
+      "refs": 1
+    },
+    {
+      "name": "VECTOR_WIDTH_SUGAR",
+      "refs": 1
+    },
+    {
+      "name": "WIDTH_MARKER",
+      "refs": 1
+    }
+  ]
+}

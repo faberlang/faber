@@ -1,0 +1,46 @@
++++ toml
+embed = true
+term = "param-int"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "generic_params", "type_param_list", "generic_param", "signed_param", "unsigned_param", "fixum_decl", "type_annotation", "owned_type", "base_type", "param_int_type", "figura", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = true
+summary = "Parameterized fixed-width integers `signed[W]` (`W ∈ 2..=65535`) and `unsigned[W]` (`W ∈ 1..=65535`) unifying with power-of-two byte/word aliases (`i8`..`i512`, `u8`..`u512`), bare host defaults `signed` (`≡ i64`) and `unsigned` (`≡ u64`), and `<signed I>` / `<unsigned U>` generics."
+syntax = "signed[W] | unsigned[W] | signed | unsigned"
+related = ["numerus", "param-bits", "wide-int"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn keep_signed<size W>(signed[W] value) → signed[W] {
+    return value
+}
+
+fn double_unsigned<unsigned U>(U value) → U {
+    return value + value
+}
+
+main {
+    let signed[16] narrow ← -512
+    let i16 alias_i16 ← narrow
+    let unsigned[16] doubled ← double_unsigned(1024 ∷ unsigned[16])
+    let signed[32] sym ← keep_signed<size 32>(-42)
+    let signed host_s ← -7
+    let unsigned host_u ← 9223372036854775808
+    console.out ⇇ "§\n"(alias_i16)
+    console.out ⇇ "§\n"(doubled)
+    console.out ⇇ "§\n"(sym)
+    console.out ⇇ "§\n"(host_s)
+    console.out ⇇ "§\n"(host_u)
+}
+
++++ text stdout
+-512
+2048
+-42
+-7
+9223372036854775808

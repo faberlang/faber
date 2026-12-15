@@ -1,0 +1,43 @@
++++ toml
+origin = "crates/radix-module/src/mir/decimal_projection_compare_test.rs::class_field_compares_exactly"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Pt {
+    mut d64 x
+}
+
+main {
+    mut Pt p ← Pt { x = 0.5 }
+    mut f64 f ← 1.0
+    mut int i ← 1
+    console.out ⇇ "§\n"(p.x ≺ 1.0)
+    console.out ⇇ "§\n"(p.x ≺ 1)
+    console.out ⇇ "§\n"(p.x ≻ 0)
+    console.out ⇇ "§\n"(p.x ≺ f)
+    console.out ⇇ "§\n"(i ≻ p.x)
+    console.out ⇇ "§\n"(p.x ≅ 0.5)
+    console.out ⇇ "§\n"(p.x ≇ 0.5)
+    console.out ⇇ "§\n"(p.x ≈ 0.5)
+    console.out ⇇ "§\n"(p.x ≉ 0.5)
+    console.out ⇇ "§\n"(p.x ≅ i)
+    console.out ⇇ "§\n"(p.x ≈ f)
+}
+
++++ text stdout
+true
+true
+true
+true
+true
+true
+false
+true
+false
+false
+false

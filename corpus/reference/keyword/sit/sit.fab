@@ -1,0 +1,70 @@
++++ toml
+embed = true
+term = "sit"
+explains = ["sit"]
+kind = "keyword"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "sit_decl", "fixum_decl", "hole_type", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["sit_decl"]
+category = "binding"
+canonical = true
+summary = "Declares an inferred immutable local."
+syntax = "sit <name> [← <expression>]"
+aliases = []
+related = ["fixum", "varia", "←"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+A \texttt{let} binding is single assignment: it receives its value exactly once
+and never changes. The value may be given at the declaration,
+\texttt{let \_ nomen ← "Marcus"}, or later, as in
+\texttt{let \_ label} followed by \texttt{label ← "deferred"}; in either case
+the checker proves that every read follows the one write. The type slot is
+always written, and \texttt{\_} asks the checker to infer it. Read-only is deep:
+a \texttt{let} container cannot be changed through its name, either.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Make \texttt{let} the default binding and reach for \texttt{mut} only
+        when a value really changes.
+  \item Use \texttt{let \_ x ← expr} to infer the type, or name it,
+        \texttt{let int x ← expr}, when it documents the code.
+  \item Declare first and assign once when the value depends on a branch.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Omitting the type slot (\texttt{E0288}):} \texttt{let x ← 5}
+        needs \texttt{let \_ x ← 5}.
+  \item \textbf{Assigning twice (\texttt{E1502}), or reading before the write
+        (\texttt{E1578}):} a \texttt{let} takes one assignment, and every read
+        must follow it on every path.
+  \item \textbf{Changing a \texttt{let} container (\texttt{E1503} /
+        \texttt{E1662}):} \texttt{xs.append(2)} on a \texttt{let} list is
+        refused, and so is aliasing it into a \texttt{mut} name without
+        \texttt{copy}.
+  \item \textbf{Redeclaring a name in the same scope (\texttt{E0559}).}
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+main {
+    let _ salve ← "Salve"
+    let _ nomen ← "Marcus"
+    let _ nuntius ← "§, §!"(salve, nomen)
+    console.out ⇇ "§\n"(nuntius)
+    let _ label
+    label ← "deferred"
+    console.out ⇇ "§\n"(label)
+    let _ idem ← nuntius
+    console.out ⇇ "§\n"(idem)
+}
+
++++ text stdout
+Salve, Marcus!
+deferred
+Salve, Marcus!

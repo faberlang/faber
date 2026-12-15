@@ -1,0 +1,1368 @@
++++ toml
+locale = "en"
+
++++ faber
+# Shared COBOL lowering state, module symbol registration, and non-recursive
+# COBOL code-emission primitives (temporaries, stores, traps, wide helpers).
+
+import from "norma:sexp"
+
+import from "norma:text"
+
+import from "./hir"
+
+import from "./names"
+
+import from "./protocol"
+
+import from "./types"
+
+import from "./wide"
+
+@ public
+const int SLOT_CELL = 1
+
+@ public
+const int SLOT_OPTION = 2
+
+@ public
+const int SLOT_RECORD = 3
+
+@ public
+const int MAX_TEXT = 120
+
+@ public
+const int MAX_DISPLAY = 160
+
+@ public
+const string WRAPPING_INTERMEDIATE = "wrapping value used before its store (faber run reduces it per operation, the language ruling reduces once at the store; pending upstream fix)"
+
+@ public
+const string SHARED_BINDING = "struct shared by assignment; write `copy` on the binding if a copy is intended"
+
+@ public
+const string SHARED_ARGUMENT = "struct shared by argument; write `copy` on the parameter if a copy is intended"
+
+@ public
+const string SHARED_RESULT = "struct shared by result; a record cannot be returned on this target"
+
+@ public
+const string SHARED_REASSIGN = "struct shared by assignment; bind a new `copy` binding if a copy is intended"
+
+@ public
+const string DEC_LOW = "-92233720368.54775808"
+
+@ public
+const string DEC_HIGH = "92233720368.54775807"
+
+@ public
+class Slot {
+    let int kind
+    let types.Cell cell
+    let int record_def
+}
+
+@ public
+class FnInfo {
+    let string name
+    let list<Slot> params
+    let types.Cell ret
+    let bool ret_has_option
+    let types.Cell ret_option
+}
+
+@ public
+class FnBody {
+    let int def_id
+    let int node_id
+}
+
+@ public
+class Var {
+    let string name
+    let types.Cell cell
+    let bool read_only
+}
+
+@ public
+class OptionVar {
+    let string payload
+    let string presence
+    let types.Cell cell
+    let bool read_only
+}
+
+@ public
+class ConstEntry {
+    let types.Cell cell
+    let int expr_node
+}
+
+@ public
+class EnumInfo {
+    let string name
+    let list<string> variants
+}
+
+@ public
+class RecordFieldDef {
+    let string name
+    let types.Cell cell
+    let int default_expr
+}
+
+@ public
+class RecordFieldWord {
+    let string word
+    let types.Cell cell
+}
+
+@ public
+class RecordInstance {
+    let int def_id
+    let string group
+    let map<string, RecordFieldWord> fields
+}
+
+@ public
+class ExactRange {
+    let string cursor
+    let string end_var
+    let string step
+    let string past
+    let string first
+}
+
+@ public
+class RangeHeader {
+    let string from_v
+    let string until_v
+    let string by_v
+    let bool has_guard
+    let string guard_end
+    let string length_end
+}
+
+@ public
+class RangeLenSpec {
+    let string from_v
+    let string end_v
+    let string by_v
+    let bool inclusive
+    let bool implied
+}
+
+@ public
+class LockstepAxis {
+    let string counter
+    let string from_v
+    let string until_v
+    let string by_v
+    let bool has_guard
+    let string guard_end
+    let types.Cell cell
+    let int def_id
+    let string name
+}
+
+@ public
+class LockstepAdvance {
+    let int depth
+    let list<string> stmts
+}
+
+@ public
+class OptPair {
+    let string value
+    let string tag
+}
+
+@ public
+class CallResult {
+    let string temp
+    let types.Cell cell
+    let bool has_presence
+    let string presence
+}
+
+@ public
+class NameCell {
+    let string name
+    let types.Cell cell
+}
+
+@ public
+class ModuleCtx {
+    let sexp.Tree tree
+    let list<int> type_nodes
+    let hir.DisplayTokens display
+    let bool has_authored_wide
+    mut map<string, FnInfo> funcs
+    mut list<FnBody> bodies
+    mut map<string, ConstEntry> consts
+    mut map<string, EnumInfo> enum_decls
+    mut map<string, int> enum_variants
+    mut map<string, list<RecordFieldDef>> records
+    mut map<string, bool> used_funcs
+    mut string err_issue
+    mut string err_shape
+    mut string err_msg
+
+    fn has_err() → bool {
+        return self.err_issue.length() ≻ 0
+    }
+
+    fn set_err(string issue, string shape, string msg) → void {
+        if self.err_issue.length() ≡ 0 {
+            self.err_issue ← issue
+            self.err_shape ← shape
+            self.err_msg ← msg
+        }
+    }
+
+    fn fail_unsupported(string construct) → void {
+        self.set_err(protocol.ISSUE_UNSUPPORTED, construct, "unsupported on target cobol: §"(construct))
+    }
+
+    fn fail_not_yet(string construct) → void {
+        self.set_err(protocol.ISSUE_NOT_YET, construct, "unsupported on target cobol: §"(construct))
+    }
+
+    fn fail_cell(types.Cell c) → void {
+        self.set_err(c.err_issue, c.err_shape, "unsupported on target cobol: §"(c.err_shape))
+    }
+
+    fn register_item(int item_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.tree, item_node)
+
+        if ks.length() ≺ 5 or hir.head_sym(self.tree, item_node) ≢ "item" then return
+
+        let int def_id ← hir.decode_def_id(self.tree, ks[2])
+        let int payload ← ks[4]
+        let string tag ← hir.head_sym(self.tree, payload)
+
+        if tag ≡ "function" {
+            self.register_function(def_id, payload)
+        }
+        elif tag ≡ "struct" {
+            self.register_struct(def_id, payload)
+        }
+        elif tag ≡ "enum" {
+            # Checked arithmetic can carry compiler-owned fault declarations.
+            if hir.is_builtin_def(def_id) then return
+
+            self.register_enum(def_id, payload)
+        }
+        elif tag ≡ "type-alias" {
+            self.register_type_alias(payload)
+        }
+        elif tag ≡ "constant" {
+            self.register_constant(def_id, payload)
+        }
+        elif tag ≡ "interface" {
+            self.fail_not_yet("interface")
+        }
+        elif tag ≡ "schema" {
+            self.fail_not_yet("schema")
+        }
+        elif tag ≡ "import" {
+            self.fail_not_yet("import")
+        }
+    }
+
+    fn register_type_alias(int node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.tree, node)
+
+        if ks.length() ≽ 3 and hir.kids_or_empty(self.tree, ks[2]).length() ≻ 1 {
+            self.fail_not_yet("generic type alias")
+        }
+    }
+
+    fn validate_const_cell(types.Cell cell, int val_expr) → bool {
+        if cell.kind ≡ types.CELL_TEXT {
+            let int vk ← hir.expr_kind(self.tree, val_expr)
+            let list<int> vks ← hir.kids_or_empty(self.tree, vk)
+
+            if hir.head_sym(self.tree, vk) ≢ "literal" or vks.length() ≺ 2 or hir.head_sym(self.tree, vks[1]) ≢ "string" {
+                self.fail_not_yet("text constant other than a literal")
+                return false
+            }
+
+            return true
+        }
+
+        if cell.kind ≢ types.CELL_INT and cell.kind ≢ types.CELL_BOOL and cell.kind ≢ types.CELL_DEC {
+            self.fail_not_yet("constant of this type")
+            return false
+        }
+
+        return true
+    }
+
+    fn register_constant(int def_id, int node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.tree, node)
+
+        if ks.length() ≺ 7 {
+            self.fail_unsupported("malformed constant")
+            return
+        }
+
+        if hir.parse_bool_atom(self.tree, ks[4]) or hir.parse_bool_atom(self.tree, ks[5]) or hir.is_nil(self.tree, ks[6]) {
+            self.fail_not_yet("module binding other than a constant")
+            return
+        }
+
+        let int val_expr ← ks[3]
+        let int ty_id ← when ¬hir.is_nil(self.tree, ks[2]) then hir.parse_int_atom(self.tree, ks[2]) else hir.expr_ty(self.tree, val_expr)
+
+        if ty_id ≺ 0 {
+            self.fail_unsupported("untyped constant")
+            return
+        }
+
+        let types.Cell cell ← types.cell_of(self.tree, self.type_nodes, ty_id, self.has_authored_wide)
+
+        if cell.is_err() {
+            self.fail_cell(cell)
+            return
+        }
+
+        if ¬self.validate_const_cell(cell, val_expr) then return
+
+        self.consts["§"(def_id)] ← ConstEntry { cell ← cell, expr_node ← val_expr }
+    }
+
+    fn register_enum(int def_id, int node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.tree, node)
+
+        if ks.length() ≺ 5 {
+            self.fail_unsupported("malformed enum")
+            return
+        }
+
+        if hir.kids_or_empty(self.tree, ks[2]).length() ≻ 1 or hir.kids_or_empty(self.tree, ks[3]).length() ≻ 1 {
+            self.fail_not_yet("enum with payload variants")
+            return
+        }
+
+        let string ename ← hir.unquote_string(self.tree, ks[1])
+        mut list<string> vnames ← []
+        mut int idx ← 0
+        mut bool first ← true
+
+        for from hir.kids_or_empty(self.tree, ks[4]) let vnode {
+            if first {
+                first ← false
+                continue
+            }
+
+            let list<int> vks ← hir.kids_or_empty(self.tree, vnode)
+
+            if vks.length() ≺ 4 then continue
+
+            if hir.kids_or_empty(self.tree, vks[3]).length() ≻ 1 {
+                self.fail_not_yet("enum with payload variants")
+                return
+            }
+
+            let int vdef ← hir.decode_def_id(self.tree, vks[1])
+            self.enum_variants["§"(vdef)] ← idx
+            vnames.append(hir.unquote_string(self.tree, vks[2]))
+            idx ← idx + 1
+        }
+
+        self.enum_decls["§"(def_id)] ← EnumInfo { name ← ename, variants ← vnames }
+    }
+
+    fn build_struct_field(int fnode) → RecordFieldDef ∪ none {
+        let list<int> fks ← hir.kids_or_empty(self.tree, fnode)
+
+        if fks.length() ≺ 8 then return null
+
+        if hir.parse_bool_atom(self.tree, fks[5]) or field_is_static(self.tree, fks[6]) {
+            self.fail_not_yet("static or optional struct field")
+            return null
+        }
+
+        let types.Cell cell ← types.cell_of(self.tree, self.type_nodes, hir.parse_int_atom(self.tree, fks[3]), self.has_authored_wide)
+
+        if cell.is_err() {
+            self.fail_cell(cell)
+            return null
+        }
+
+        if cell.kind ≢ types.CELL_INT and cell.kind ≢ types.CELL_BOOL and cell.kind ≢ types.CELL_ENUM {
+            self.fail_not_yet("struct field of this type")
+            return null
+        }
+
+        let int def_expr ← when hir.is_nil(self.tree, fks[7]) then (-1) else fks[7]
+        return RecordFieldDef { name ← hir.unquote_string(self.tree, fks[2]), cell ← cell, default_expr ← def_expr }
+    }
+
+    fn register_struct(int def_id, int node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.tree, node)
+
+        if ks.length() ≺ 6 {
+            self.fail_unsupported("malformed struct")
+            return
+        }
+
+        if hir.kids_or_empty(self.tree, ks[2]).length() ≻ 1 or hir.kids_or_empty(self.tree, ks[4]).length() ≻ 1 or hir.kids_or_empty(self.tree, ks[5]).length() ≻ 1 {
+            self.fail_not_yet("struct with generics, methods or contracts")
+            return
+        }
+
+        mut list<RecordFieldDef> out_fields ← []
+        mut bool first ← true
+
+        for from hir.kids_or_empty(self.tree, ks[3]) let fnode {
+            if first {
+                first ← false
+                continue
+            }
+
+            let RecordFieldDef ∪ none fopt ← self.build_struct_field(fnode)
+
+            if self.has_err() then return
+
+            if fopt ⊭ none {
+                let RecordFieldDef fd ↤ fopt
+                out_fields.append(fd)
+            }
+        }
+
+        self.records["§"(def_id)] ← out_fields
+    }
+
+    fn validate_function_flags(list<int> ks) → bool {
+        if hir.kids_or_empty(self.tree, ks[2]).length() ≻ 1 {
+            self.fail_not_yet("generic function")
+            return false
+        }
+
+        if ¬hir.is_nil(self.tree, ks[4]) {
+            self.fail_not_yet("command-line arguments")
+            return false
+        }
+
+        if ¬hir.is_nil(self.tree, ks[6]) {
+            self.fail_not_yet("failable function")
+            return false
+        }
+
+        let list<int> flags ← hir.kids_or_empty(self.tree, ks[9])
+
+        if flags.length() ≽ 9 {
+            if hir.parse_bool_atom(self.tree, flags[1]) or hir.parse_bool_atom(self.tree, flags[2]) {
+                self.fail_not_yet("async or generator function")
+                return false
+            }
+
+            if hir.parse_bool_atom(self.tree, flags[7]) {
+                self.fail_unsupported("device function")
+                return false
+            }
+        }
+
+        if hir.is_nil(self.tree, ks[7]) {
+            self.fail_not_yet("function without a body")
+            return false
+        }
+
+        return true
+    }
+
+    fn build_scalar_param_slot(int pty) → Slot ∪ none {
+        let types.Cell ∪ none opt_cell ← types.optional_integer_cell(self.tree, self.type_nodes, pty, self.has_authored_wide)
+
+        if opt_cell ⊭ none {
+            let types.Cell oc ↤ opt_cell
+
+            if oc.is_err() {
+                self.fail_cell(oc)
+                return null
+            }
+
+            return Slot { kind ← SLOT_OPTION, cell ← oc, record_def ← -1 }
+        }
+
+        let types.Cell cell ← types.cell_of(self.tree, self.type_nodes, pty, self.has_authored_wide)
+
+        if cell.is_err() {
+            self.fail_cell(cell)
+            return null
+        }
+
+        if cell.kind ≡ types.CELL_INT or cell.kind ≡ types.CELL_BOOL or cell.kind ≡ types.CELL_ENUM or cell.kind ≡ types.CELL_DEC {
+            return Slot { kind ← SLOT_CELL, cell ← cell, record_def ← -1 }
+        }
+
+        self.fail_not_yet("text parameter")
+        return null
+    }
+
+    fn build_param_slot(int pnode) → Slot ∪ none {
+        let list<int> pks ← hir.kids_or_empty(self.tree, pnode)
+
+        if pks.length() ≺ 8 then return null
+
+        if sexp.text(self.tree, pks[4]) ≢ "owned" {
+            self.fail_not_yet("borrowed or moved parameter")
+            return null
+        }
+
+        if hir.parse_bool_atom(self.tree, pks[5]) or hir.parse_bool_atom(self.tree, pks[6]) or ¬hir.is_nil(self.tree, pks[7]) {
+            self.fail_not_yet("optional parameter")
+            return null
+        }
+
+        let int pty ← hir.parse_int_atom(self.tree, pks[3])
+        let types.RecordSlot rs ← types.record_slot(self.tree, self.type_nodes, pty)
+
+        if rs.present {
+            if rs.is_copy then return Slot { kind ← SLOT_RECORD, cell ← types.cell_simple(types.CELL_VOID), record_def ← rs.def_id }
+
+            self.fail_not_yet(SHARED_ARGUMENT)
+            return null
+        }
+
+        return self.build_scalar_param_slot(pty)
+    }
+
+    fn build_fn_return(int rnode, string fname, list<Slot> params) → FnInfo ∪ none {
+        mut types.Cell ret ← types.cell_simple(types.CELL_VOID)
+        mut bool ret_has_opt ← false
+        mut types.Cell ret_opt ← types.cell_simple(types.CELL_VOID)
+
+        if ¬hir.is_nil(self.tree, rnode) {
+            let int rty ← hir.parse_int_atom(self.tree, rnode)
+
+            if types.record_slot(self.tree, self.type_nodes, rty).present {
+                self.fail_not_yet(SHARED_RESULT)
+                return null
+            }
+
+            let types.Cell ∪ none ropt ← types.optional_integer_cell(self.tree, self.type_nodes, rty, self.has_authored_wide)
+
+            if ropt ⊭ none {
+                let types.Cell rc ↤ ropt
+
+                if rc.is_err() {
+                    self.fail_cell(rc)
+                    return null
+                }
+
+                ret ← rc
+                ret_has_opt ← true
+                ret_opt ← rc
+            }
+            else {
+                ret ← types.cell_of(self.tree, self.type_nodes, rty, self.has_authored_wide)
+
+                if ret.is_err() {
+                    self.fail_cell(ret)
+                    return null
+                }
+            }
+        }
+
+        if ret.kind ≡ types.CELL_TEXT {
+            self.fail_not_yet("text return value")
+            return null
+        }
+
+        return FnInfo { name ← fname, params ← params, ret ← ret, ret_has_option ← ret_has_opt, ret_option ← ret_opt }
+    }
+
+    fn register_function(int def_id, int node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.tree, node)
+
+        if ks.length() ≺ 10 then return
+
+        let list<int> flags ← hir.kids_or_empty(self.tree, ks[9])
+
+        if flags.length() ≽ 9 and hir.parse_bool_atom(self.tree, flags[8]) then return
+
+        if ¬self.validate_function_flags(ks) then return
+
+        mut list<Slot> params ← []
+        mut bool first ← true
+
+        for from hir.kids_or_empty(self.tree, ks[3]) let pnode {
+            if first {
+                first ← false
+                continue
+            }
+
+            let Slot ∪ none slot_opt ← self.build_param_slot(pnode)
+
+            if self.has_err() then return
+
+            if slot_opt ⊭ none {
+                let Slot s ↤ slot_opt
+                params.append(s)
+            }
+        }
+
+        let string raw_name ← hir.unquote_string(self.tree, ks[1])
+        let string ∪ none fname_opt ← names.unique_function_word(mut self.used_funcs, raw_name)
+
+        if fname_opt ⊨ none {
+            self.fail_not_yet("non-ASCII identifier")
+            return
+        }
+
+        let string fname ↤ fname_opt
+        let FnInfo ∪ none iopt ← self.build_fn_return(ks[5], fname, params)
+
+        if iopt ⊨ none then return
+
+        let FnInfo info ↤ iopt
+        self.funcs["§"(def_id)] ← info
+        self.bodies.append(FnBody { def_id ← def_id, node_id ← node })
+    }
+}
+
+fn field_is_static(sexp.Tree tree, int anns_node) → bool {
+    mut bool first ← true
+
+    for from hir.kids_or_empty(tree, anns_node) let anode {
+        if first {
+            first ← false
+            continue
+        }
+
+        let list<int> aks ← hir.kids_or_empty(tree, anode)
+
+        if aks.length() ≽ 2 {
+            let string fam ← hir.unquote_string(tree, aks[1])
+
+            if fam ≡ "static" or fam ≡ "statica" then return true
+        }
+    }
+
+    return false
+}
+
+@ public
+fn new_module_ctx(sexp.Tree tree, int artifact_id) → ModuleCtx {
+    let list<int> tnodes ← hir.extract_type_nodes(tree, artifact_id)
+    let hir.DisplayTokens disp ← hir.extract_display_tokens(tree, artifact_id)
+    let bool has_aw ← hir.type_table_provenance_node(tree, artifact_id, "authored-wide-int") ≽ 0
+    return ModuleCtx {
+        tree ← tree,
+        type_nodes ← tnodes,
+        display ← disp,
+        has_authored_wide ← has_aw,
+        funcs ← {},
+        bodies ← [],
+        consts ← {},
+        enum_decls ← {},
+        enum_variants ← {},
+        records ← {},
+        used_funcs ← {},
+        err_issue ← "",
+        err_shape ← "",
+        err_msg ← ""
+    }
+}
+
+# Pure string & constant helpers.
+
+@ public
+fn ring_symbol(string op) → string {
+    if op ≡ "add" then return "+"
+
+    if op ≡ "sub" then return "-"
+
+    return "*"
+}
+
+@ public
+fn negate(string test) → string {
+    let list<b8> bytes ← text.encode(test)
+    let int n ← bytes.length()
+    mut int depth ← 0
+
+    for exclusive n let idx {
+        let int b ← (bytes[idx] ↦ u8) ↦ int
+
+        if b ≡ 40 {
+            depth ← depth + 1
+        }
+        elif b ≡ 41 {
+            if depth ≻ 0 {
+                depth ← depth - 1
+            }
+
+            if depth ≡ 0 and idx + 1 ≺ n then return "NOT (§)"(test)
+        }
+        elif depth ≡ 0 {
+            return "NOT (§)"(test)
+        }
+    }
+
+    if test.starts_with("(") then return "NOT §"(test)
+
+    return "NOT (§)"(test)
+}
+
+@ public
+fn quote_text(string raw) → string ∪ none {
+    if raw.length() ≡ 0 then return null
+
+    if hir.char_count(raw) ≻ MAX_TEXT then return null
+
+    if hir.has_control_char(raw) then return null
+
+    return «"§"»(raw.replace(«"», «""»))
+}
+
+@ public
+fn quote_error_shape(string raw) → string {
+    if raw.length() ≡ 0 then return "empty text literal"
+
+    if hir.char_count(raw) ≻ MAX_TEXT then return "long text literal"
+
+    return "control character in text literal"
+}
+
+@ public
+fn fold_constant(string val_text, types.Cell cell) → string ∪ none {
+    if cell.kind ≢ types.CELL_INT then return val_text
+
+    let i128 ∪ none parsed ← hir.parse_i128_str(val_text)
+
+    if parsed ⊨ none or ¬cell.has_range() then return null
+
+    let i128 value ↤ parsed
+    let i128 lo ← types.range_low(cell.width)
+    let i128 hi ← types.range_high(cell.width)
+
+    if cell.policy ≡ types.POL_TRAP then return "§"(value)
+
+    if cell.policy ≡ types.POL_SAT {
+        if value ≺ lo then return "§"(lo)
+
+        if value ≻ hi then return "§"(hi)
+
+        return "§"(value)
+    }
+
+    let i128 period ← hi - lo + (1 ↦ i128)
+    let i128 rem ← (value - lo) % period
+    let i128 pos ← when rem ≺ (0 ↦ i128) then rem + period else rem
+    return "§"(pos + lo)
+}
+
+@ public
+fn is_decimal_literal_text(string s) → bool {
+    let list<b8> bytes ← text.encode(s)
+
+    for from bytes let b {
+        let int c ← (b ↦ u8) ↦ int
+
+        if ¬((c ≽ 48 and c ≼ 57) or c ≡ 46) then return false
+    }
+
+    return true
+}
+
+@ public
+fn shows_exactly(sexp.Tree tree, int expr_node) → bool {
+    let int e ← hir.strip(tree, expr_node)
+    let int k ← hir.expr_kind(tree, e)
+
+    if k ≺ 0 then return true
+
+    let string tag ← hir.head_sym(tree, k)
+    let list<int> ks ← sexp.kids_of(tree, k)
+
+    if tag ≡ "binary" and ks.length() ≽ 4 {
+        if (sexp.text(tree, ks[1])) ≡ "mul" then return false
+
+        return shows_exactly(tree, ks[2]) and shows_exactly(tree, ks[3])
+    }
+
+    if tag ≡ "unary" and ks.length() ≽ 3 then return shows_exactly(tree, ks[2])
+
+    return true
+}
+
+@ public
+fn repeat_indent(int n) → string {
+    mut list<string> parts ← []
+
+    for exclusive n let ? {
+        parts.append("    ")
+    }
+
+    return parts.join("")
+}
+
+@ public
+class UnitState {
+    mut list<string> lines
+    mut int indent
+    mut list<string> decls
+    mut map<string, bool> declared
+    mut map<string, bool> used
+    mut map<string, Var> vars
+    mut map<string, OptionVar> options
+    mut map<string, string> texts
+    mut map<string, RecordInstance> records
+    mut list<string> callees
+    mut int temp_n
+    mut int edit_n
+    mut int text_n
+    mut int flags_n
+    mut map<string, int> args_n
+    mut int loops
+    mut list<LockstepAdvance> lockstep_advances
+    mut int ranges_n
+    let types.Cell ret
+    let bool ret_has_option
+    let types.Cell ret_option
+    let bool in_main
+    mut bool traps
+    mut bool exact
+    mut int exact_slots
+    mut string err_issue
+    mut string err_shape
+    mut string err_msg
+
+    fn has_err() → bool {
+        return self.err_issue.length() ≻ 0
+    }
+
+    fn set_err(string issue, string shape, string msg) → void {
+        if self.err_issue.length() ≡ 0 {
+            self.err_issue ← issue
+            self.err_shape ← shape
+            self.err_msg ← msg
+        }
+    }
+
+    fn fail_unsupported(string construct) → void {
+        self.set_err(protocol.ISSUE_UNSUPPORTED, construct, "unsupported on target cobol: §"(construct))
+    }
+
+    fn fail_not_yet(string construct) → void {
+        self.set_err(protocol.ISSUE_NOT_YET, construct, "unsupported on target cobol: §"(construct))
+    }
+
+    fn fail_cell(types.Cell c) → void {
+        self.set_err(c.err_issue, c.err_shape, "unsupported on target cobol: §"(c.err_shape))
+    }
+
+    fn fail_wide_op(string marker, string op) → void {
+        self.set_err(protocol.ISSUE_WIDE_OP, op, "operation `§` on `§` is not supported on HirCobol"(op, marker))
+    }
+
+    fn emit(string line) → void {
+        self.lines.append("§§"(repeat_indent(self.indent), line))
+    }
+
+    fn declare(string name, string picture) → void {
+        if self.declared.get(name) ⊨ none {
+            self.declared[name] ← true
+            self.decls.append("01 § §."(name, picture))
+        }
+    }
+
+    fn begin_statement() → void {
+        self.temp_n ← 0
+        self.edit_n ← 0
+        self.text_n ← 0
+        self.flags_n ← 0
+        self.args_n ← {}
+    }
+
+    fn temp() → string {
+        self.temp_n ← self.temp_n + 1
+        let string name ← "T-§"(self.temp_n)
+        self.declare(name, "PIC S9(20)")
+        return name
+    }
+
+    fn dec_temp() → string {
+        self.temp_n ← self.temp_n + 1
+        let string name ← "D-§"(self.temp_n)
+        self.declare(name, "PIC S9(20)V9(8)")
+        return name
+    }
+
+    fn edit_temp() → string {
+        self.edit_n ← self.edit_n + 1
+        let string name ← "E-§"(self.edit_n)
+        self.declare(name, "PIC -(20)9")
+        return name
+    }
+
+    fn flag() → string {
+        self.flags_n ← self.flags_n + 1
+        let string name ← "F-§"(self.flags_n)
+        self.declare(name, "BINARY-CHAR UNSIGNED")
+        return name
+    }
+
+    fn sized_text_temp(int width) → string {
+        self.text_n ← self.text_n + 1
+        let string name ← "B-§-§"(self.text_n, width)
+        self.declare(name, "PIC X(§)"(width))
+        return name
+    }
+
+    fn arg_temp(types.Cell cell) → string {
+        let string usage ← cell.usage()
+
+        if usage.length() ≡ 0 {
+            self.fail_unsupported("argument without storage")
+            return ""
+        }
+
+        let string tag ← cell.tag()
+        let int next_n ← (self.args_n.get(tag) coalesce 0) + 1
+        self.args_n[tag] ← next_n
+        let string name ← "A-§-§"(tag, next_n)
+        self.declare(name, usage)
+        return name
+    }
+
+    fn trap_call(int code) → string {
+        self.traps ← true
+        return «CALL "FABER-TRAP" USING BY CONTENT §»(code)
+    }
+
+    fn guarded(string head, string end_kw, int code) → void {
+        self.emit(head)
+        self.indent ← self.indent + 1
+        let string trap_stmt ← self.trap_call(code)
+        self.emit("ON SIZE ERROR §"(trap_stmt))
+        self.indent ← self.indent - 1
+        self.emit(end_kw)
+    }
+
+    fn guarded_compute(string dest, string expr_text) → void {
+        self.guarded("COMPUTE § = §"(dest, expr_text), "END-COMPUTE", 1)
+    }
+
+    fn wide_val(string value) → string {
+        if value.contains(" ") {
+            let string t ← self.temp()
+            self.guarded_compute(t, value)
+            return t
+        }
+
+        return value
+    }
+
+    fn compute_into(string dest, string value) → void {
+        if value.contains(" ") {
+            self.guarded_compute(dest, value)
+        }
+        else {
+            self.emit("MOVE § TO §"(value, dest))
+        }
+    }
+
+    fn bound_text(i128 bound) → string {
+        let i128 i64_min ← (0 ↦ i128) - (9223372036854775807 ↦ i128) - (1 ↦ i128)
+
+        if bound ≡ i64_min {
+            self.declare("C-I64-MIN", "PIC S9(20) VALUE -9223372036854775808")
+            return "C-I64-MIN"
+        }
+
+        return "§"(bound)
+    }
+
+    fn reduce(string value, int width) → string {
+        let i128 lo ← types.range_low(width)
+        let i128 hi ← types.range_high(width)
+        let i128 modulus ← hi - lo + (1 ↦ i128)
+        let string reduced ← when lo ≡ (0 ↦ i128) then "FUNCTION MOD (§, §)"(value, modulus) else "FUNCTION MOD (§ + §, §) - §"(value, (0 ↦ i128) - lo, modulus, (0 ↦ i128) - lo)
+        let string t ← self.temp()
+        self.guarded_compute(t, reduced)
+        return t
+    }
+
+    fn fit(types.Cell cell, string value, bool has_known, types.Cell known) → string {
+        if cell.kind ≢ types.CELL_INT or ¬cell.has_range() {
+            self.fail_unsupported("store without a range")
+            return ""
+        }
+
+        let i128 lo ← types.range_low(cell.width)
+        let i128 hi ← types.range_high(cell.width)
+        mut string operand ← self.wide_val(value)
+
+        if has_known and known.has_range() {
+            let i128 klo ← types.range_low(known.width)
+            let i128 khi ← types.range_high(known.width)
+
+            if klo ≽ lo and khi ≼ hi then return operand
+        }
+
+        let string low_text ← self.bound_text(lo)
+
+        if cell.policy ≡ types.POL_TRAP {
+            let string trap ← self.trap_call(2)
+            self.emit("IF § < § OR § > § § END-IF"(operand, low_text, operand, hi, trap))
+        }
+        elif cell.policy ≡ types.POL_SAT {
+            if ¬operand.starts_with("T-") {
+                let string t ← self.temp()
+                self.emit("MOVE § TO §"(operand, t))
+                operand ← t
+            }
+
+            self.emit("IF § < § MOVE § TO § END-IF"(operand, low_text, low_text, operand))
+            self.emit("IF § > § MOVE § TO § END-IF"(operand, hi, hi, operand))
+        }
+        else {
+            operand ← self.reduce(operand, cell.width)
+        }
+
+        return operand
+    }
+
+    fn checked_store(string dest, types.Cell cell, string value, bool has_known, types.Cell known) → void {
+        let string operand ← self.fit(cell, value, has_known, known)
+
+        if self.has_err() then return
+
+        self.emit("MOVE § TO §"(operand, dest))
+    }
+
+    fn exact_name() → string {
+        self.exact_slots ← self.exact_slots + 1
+        return "W-§"(self.exact_slots)
+    }
+
+    fn exact_decl(string name) → void {
+        if self.declared.get(name) ⊨ none {
+            self.declared[name] ← true
+            self.decls.append("01 §."(name))
+            self.decls.append("   05 §-NEG PIC 9."(name))
+            self.decls.append("   05 §-DIGIT PIC 9(9) OCCURS 5."(name))
+        }
+    }
+
+    fn exact_temp() → string {
+        let string name ← self.exact_name()
+        self.exact_decl(name)
+        return name
+    }
+
+    fn exact_scalar(string picture) → string {
+        let string name ← self.exact_name()
+        self.declare(name, picture)
+        return name
+    }
+
+    fn exact_call(int op, string l, string r, string out, string scalar) → void {
+        self.exact ← true
+        self.traps ← true
+        self.emit(«CALL "FABER-WIDE" USING BY CONTENT §»(op))
+        self.emit("    BY REFERENCE § § § §"(l, r, out, scalar))
+    }
+
+    fn exact_op(int op, string l, string r) → string {
+        let string out ← self.exact_temp()
+        let string scratch ← self.temp()
+        self.exact_call(op, l, r, out, scratch)
+        return out
+    }
+
+    fn exact_order(string l, string r) → string {
+        let string res ← self.temp()
+        self.exact_call(wide.WIDE_OP_COMPARE, l, r, l, res)
+        return res
+    }
+
+    fn exact_literal(i128 value) → string {
+        let string out ← self.exact_temp()
+        self.emit(«MOVE "§" TO §»(wide.format_exact_literal(value), out))
+        return out
+    }
+
+    fn exact_import(string value) → string {
+        let string out ← self.exact_temp()
+        let string scalar ← self.temp()
+        self.compute_into(scalar, value)
+        self.exact_call(wide.WIDE_OP_IMPORT, out, out, out, scalar)
+        return out
+    }
+
+    fn exact_fit(types.Cell cell, string value) → string {
+        if cell.is_wide() then return value
+
+        if ¬cell.has_range() {
+            self.fail_wide_op("i128", "store")
+            return ""
+        }
+
+        let i128 lo ← types.range_low(cell.width)
+        let i128 hi ← types.range_high(cell.width)
+
+        if cell.policy ≡ types.POL_WRAP {
+            let i128 period ← hi - lo + (1 ↦ i128)
+            let string dividend ← self.exact_scalar("PIC 9(29)")
+            let string out ← self.temp()
+            self.emit("MOVE 0 TO §"(out))
+
+            for range 1 ‥ 6 let i {
+                self.emit("COMPUTE § = § * 1000000000 + §-DIGIT(§)"(dividend, out, value, i))
+                self.emit("COMPUTE § = FUNCTION MOD(§, §)"(out, dividend, period))
+            }
+
+            self.emit("IF §-NEG = 1 COMPUTE § = 0 - § END-IF"(value, out, out))
+            self.emit("COMPUTE § = FUNCTION MOD(§ - (§), §) + (§)"(out, out, lo, period, lo))
+            return out
+        }
+
+        let string lower ← self.exact_literal(lo)
+        let string upper ← self.exact_literal(hi)
+        let string below ← self.exact_order(value, lower)
+        let string above ← self.exact_order(value, upper)
+        let string out ← self.temp()
+
+        if cell.policy ≡ types.POL_SAT {
+            let string lo_txt ← self.bound_text(lo)
+            self.emit("IF § < 0 MOVE § TO §"(below, lo_txt, out))
+            self.emit("ELSE IF § > 0 MOVE § TO § ELSE"(above, hi, out))
+            self.exact_call(wide.WIDE_OP_EXPORT, value, value, value, out)
+            self.emit("END-IF END-IF")
+        }
+        else {
+            let string trap ← self.trap_call(2)
+            self.emit("IF § < 0 OR § > 0 § END-IF"(below, above, trap))
+            self.exact_call(wide.WIDE_OP_EXPORT, value, value, value, out)
+        }
+
+        return out
+    }
+
+    fn guard_range_lengths(list<RangeLenSpec> specs) → void {
+        mut list<string> lengths ← []
+        mut int idx ← 0
+
+        for from specs let spec {
+            let string prefix ← "LEN-§-§"(self.ranges_n, idx)
+            let string dist ← "§-DIST"(prefix)
+            let string mag ← "§-STEP"(prefix)
+            let string count ← "§-COUNT"(prefix)
+            let string rem ← "§-REM"(prefix)
+            self.declare(dist, "PIC S9(20)")
+            self.declare(mag, "PIC S9(20)")
+            self.declare(count, "PIC S9(20)")
+            self.declare(rem, "PIC S9(20)")
+            self.emit("MOVE 0 TO §"(count))
+            let string cmp ← when spec.inclusive then ">=" else ">"
+            let string active ← when spec.implied then "§ § 0"(spec.end_v, cmp) else "1 = 1"
+            self.emit("IF §"(active))
+            self.indent ← self.indent + 1
+            self.emit("COMPUTE § = FUNCTION ABS(§ - §)"(dist, spec.end_v, spec.from_v))
+            self.emit("COMPUTE § = FUNCTION ABS(§)"(mag, spec.by_v))
+            self.emit("DIVIDE § INTO § GIVING § REMAINDER §"(mag, dist, count, rem))
+
+            if spec.inclusive {
+                self.emit("ADD 1 TO §"(count))
+            }
+            else {
+                self.emit("IF § NOT = 0 ADD 1 TO § END-IF"(rem, count))
+            }
+
+            self.indent ← self.indent - 1
+            self.emit("END-IF")
+            lengths.append(count)
+            idx ← idx + 1
+        }
+
+        mut bool first ← true
+
+        for from lengths let length_var {
+            if first {
+                first ← false
+                continue
+            }
+
+            let string trap ← self.trap_call(6)
+            self.emit("IF § NOT = § § END-IF"(lengths[0], length_var, trap))
+        }
+    }
+
+    fn split_lines_from(int mark) → list<string> {
+        mut list<string> pre ← []
+        let int total ← self.lines.length()
+
+        if mark ≺ total {
+            for range mark ‥ total let i {
+                pre.append(self.lines[i])
+            }
+
+            mut list<string> kept ← []
+
+            for exclusive mark let i {
+                kept.append(self.lines[i])
+            }
+
+            self.lines ← kept
+        }
+
+        return pre
+    }
+
+    fn add_callee(string name) → void {
+        for from self.callees let existing {
+            if existing ≡ name then return
+        }
+
+        self.callees.append(name)
+    }
+
+    fn finish_with(string exit_stmt) → void {
+        let string closing ← "§§"(repeat_indent(self.indent), exit_stmt)
+        let int n ← self.lines.length()
+
+        if n ≻ 0 and self.lines[n - 1] ≡ closing {
+            self.lines[n - 1] ← "§."(closing)
+        }
+        else {
+            self.lines.append("§."(closing))
+        }
+    }
+
+    fn repository(string own) → string {
+        mut list<string> filtered ← []
+
+        for from self.callees let callee {
+            if own.length() ≡ 0 or callee ≢ own {
+                filtered.append(callee)
+            }
+        }
+
+        if filtered.length() ≡ 0 then return ""
+
+        mut list<string> out ← ["ENVIRONMENT DIVISION.", "CONFIGURATION SECTION.", "REPOSITORY."]
+        let int last_i ← filtered.length() - 1
+
+        for exclusive filtered.length() let idx {
+            if idx ≡ last_i {
+                out.append("    FUNCTION §."(filtered[idx]))
+            }
+            else {
+                out.append("    FUNCTION §"(filtered[idx]))
+            }
+        }
+
+        return "§\n"(out.join("\n"))
+    }
+
+    fn render_main() → string {
+        self.finish_with("STOP RUN")
+        mut list<string> out ← ["IDENTIFICATION DIVISION.", "PROGRAM-ID. FABER-MAIN."]
+        let string repo ← self.repository("")
+
+        if repo.length() ≻ 0 {
+            out.append(repo.slice(0, repo.length() - 1) ⊥ repo)
+        }
+
+        out.append("DATA DIVISION.")
+
+        if self.decls.length() ≻ 0 {
+            out.append("WORKING-STORAGE SECTION.")
+
+            for from self.decls let d {
+                out.append(d)
+            }
+        }
+
+        out.append("PROCEDURE DIVISION.")
+
+        for from self.lines let line {
+            out.append(line)
+        }
+
+        out.append("END PROGRAM FABER-MAIN.")
+        out.append("")
+        return out.join("\n")
+    }
+
+    fn render_function(string fname, list<string> linkage, list<string> using_names) → string {
+        self.finish_with("GOBACK")
+        mut list<string> out ← ["IDENTIFICATION DIVISION.", "FUNCTION-ID. §."(fname)]
+        let string repo ← self.repository(fname)
+
+        if repo.length() ≻ 0 {
+            out.append(repo.slice(0, repo.length() - 1) ⊥ repo)
+        }
+
+        out.append("DATA DIVISION.")
+
+        if self.decls.length() ≻ 0 {
+            out.append("LOCAL-STORAGE SECTION.")
+
+            for from self.decls let d {
+                out.append(d)
+            }
+        }
+
+        out.append("LINKAGE SECTION.")
+
+        for from linkage let l {
+            out.append(l)
+        }
+
+        if using_names.length() ≡ 0 {
+            out.append("PROCEDURE DIVISION RETURNING R-RESULT.")
+        }
+        else {
+            out.append("PROCEDURE DIVISION USING § RETURNING R-RESULT."(using_names.join(" ")))
+        }
+
+        for from self.lines let line {
+            out.append(line)
+        }
+
+        out.append("END FUNCTION §."(fname))
+        out.append("")
+        return out.join("\n")
+    }
+}
+
+@ public
+fn new_unit(types.Cell ret, bool ret_has_option, types.Cell ret_option, bool in_main) → UnitState {
+    return UnitState {
+        lines ← [],
+        indent ← 1,
+        decls ← [],
+        declared ← {},
+        used ← {},
+        vars ← {},
+        options ← {},
+        texts ← {},
+        records ← {},
+        callees ← [],
+        temp_n ← 0,
+        edit_n ← 0,
+        text_n ← 0,
+        flags_n ← 0,
+        args_n ← {},
+        loops ← 0,
+        lockstep_advances ← [],
+        ranges_n ← 0,
+        ret ← ret,
+        ret_has_option ← ret_has_option,
+        ret_option ← ret_option,
+        in_main ← in_main,
+        traps ← false,
+        exact ← false,
+        exact_slots ← 0,
+        err_issue ← "",
+        err_shape ← "",
+        err_msg ← ""
+    }
+}

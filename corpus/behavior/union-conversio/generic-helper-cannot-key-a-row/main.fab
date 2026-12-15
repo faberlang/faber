@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_conversio_test.rs::generic_helper_cannot_key_a_row"
+locale = "la"
+diagnostics = ["E0606"]
+
++++ faber
+discretio Sourceum { Failed }
+discretio Destinatio { Converted }
+@ conversio
+functio f<T>(T err) → Destinatio { redde finge Converted {} ∷ Destinatio }

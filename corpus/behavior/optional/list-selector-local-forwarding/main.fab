@@ -1,0 +1,54 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn identity(list<int> ∪ none value) → list<int> ∪ none {
+    let list<int> ∪ none saved ← value
+    return saved
+}
+
+fn choose_value(bool flag, list<int> ∪ none left, list<int> ∪ none right) → list<int> ∪ none {
+    let list<int> ∪ none picked ← when flag then left else right
+    return picked
+}
+
+fn choose(bool flag, list<int> ∪ none left, list<int> ∪ none right) → list<int> ∪ none {
+    let list<int> ∪ none first ← identity(left)
+    let list<int> ∪ none second ← choose_value(false, left, right)
+
+    if flag {
+        let list<int> ∪ none branch ← first
+        return branch
+    }
+
+    return second
+}
+
+main {
+    mut list<int> xs ← [1]
+    mut list<int> ys ← [2]
+    mut list<int> ∪ none selected ← xs
+    let list<int> ∪ none first ← choose(true, xs, ys)
+
+    if true {
+        selected ← choose(false, xs, ys)
+    }
+
+    xs.append(3)
+    console.out ⇇ "§\n"(first!length())
+    console.out ⇇ "§\n"(selected!length())
+    ys.append(4)
+    console.out ⇇ "§\n"(selected!length())
+    console.out ⇇ "§\n"(selected!get(0) coalesce -1)
+}
+
++++ text stdout
+2
+1
+2
+2

@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
++++ faber
+const int LIMIT = 10
+
+main {
+    mut int acc ← 0
+
+    for range 1 … LIMIT let i {
+        if i % 2 ≡ 0 {
+            acc ← acc + i
+        }
+    }
+
+    print acc
+}

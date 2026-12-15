@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "integer power failed: negative exponent"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let d64 base ← 1.5
+    let d64 exponent ← -1.0
+    console.out ⇇ "§\n"(base.power(exponent))
+}

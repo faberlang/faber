@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/format_test.rs::integer_kinds_and_sign_are_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(numerus n, u8 b) → textus {
+    redde (n ¶ "+08x") + (b ¶ "b") + (n ¶ ".1e")
+}

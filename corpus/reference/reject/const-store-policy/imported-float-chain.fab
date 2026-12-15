@@ -1,0 +1,21 @@
++++ toml
+embed = true
+term = "imported-float-chain"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "An imported constant violating a float store policy is refused."
+syntax = "trapping<f64> ← m.BAD"
+related = ["trapping", "const"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "./float-facade" let m
+const f64 B = A + 1.0
+const f64 A = m.ALIAS
+main { let trapping<f64, 0.0 … 1.0> x ← B }

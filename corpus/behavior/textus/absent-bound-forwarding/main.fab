@@ -1,0 +1,34 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+import from "norma:text"
+
+fn relay(string ∪ none bound) → string {
+    if bound ⊨ none {
+        return text.keep_between("abc", bound, bound)
+    }
+
+    return "present"
+}
+
+fn relay_drop(string ∪ none bound) → string {
+    if bound ⊭ none then return "present"
+
+    return text.drop_between("abc", bound, bound)
+}
+
+main {
+    console.out ⇇ "§\n"(relay(null))
+    console.out ⇇ "§\n"(relay_drop(null))
+    console.out ⇇ "§\n"(relay("a"))
+}
+
++++ text stdout
+abc
+
+present

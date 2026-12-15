@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::eot_legacy_output_and_input_forms_typecheck_unchanged"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    nota "legacy text"
+    mone "legacy warning"
+    vide "legacy debug"
+    nota "legacy compatibility"
+    sit _ input ← lege
+    nota input
+}

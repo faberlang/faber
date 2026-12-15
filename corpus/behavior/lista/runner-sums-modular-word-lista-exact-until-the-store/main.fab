@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_sums_modular_word_lista_exact_until_the_store"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<modulus<u32>> values ← [4294967295, 1]
+    console.out ⇇ "§\n"(values.summa())
+}
+
++++ text stdout
+4294967296

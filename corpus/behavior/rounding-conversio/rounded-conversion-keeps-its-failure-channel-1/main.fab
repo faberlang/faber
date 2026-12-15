@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/rounding_conversio_test.rs::rounded_conversion_keeps_its_failure_channel"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio r(f64 x) → i32 {
+    redde x ↦ i32 via floor ⊥ 0
+}

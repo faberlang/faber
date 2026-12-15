@@ -1,0 +1,89 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+fn fold(tensor<int, [3]> a, int n, int stride) → int {
+    return reduce via sum from a with exclusive n step stride with reverse 1 … 3 let x with i with j { return x + i + j }
+}
+
+fn reverse(tensor<int, [3]> a, int n) → int {
+    return reduce via sum exclusive n with a let i with x { return i + x }
+}
+
+fn matrix_fold(matrix<int, [2, 2]> a, int n, int stride) → int {
+    return reduce via sum exclusive n with a with reverse 1 … n step stride let i with x with j { return i + x + j }
+}
+
+fn matrix_first(matrix<int, [2, 2]> a, int n) → int {
+    return reduce via sum from a with exclusive n let x with i { return x + i }
+}
+
+fn empty(tensor<int, [0]> a, int n) → int {
+    return reduce via product from a with exclusive n let x with i { return x + i }
+}
+
+fn empty_sum(tensor<int, [0]> a, int n) → int {
+    return reduce via sum from a with exclusive n let x with i { return x + i }
+}
+
+fn empty_all(tensor<int, [0]> a, int n) → bool {
+    return reduce via all from a with exclusive n let x with i { return x ≻ i }
+}
+
+fn empty_any(tensor<int, [0]> a, int n) → bool {
+    return reduce via any from a with exclusive n let x with i { return x ≻ i }
+}
+
+fn tensor_max(tensor<int, [3]> a, int n) → int ∪ none {
+    return reduce via max from a with exclusive n let x with i if x ≻ 0 { return x + i }
+}
+
+fn empty_tensor_max(tensor<int, [0]> a, int n) → int ∪ none {
+    return reduce via max from a with exclusive n let x with i { return x + i }
+}
+
+fn empty_range_max(tensor<int, [0]> a, int n) → int ∪ none {
+    return reduce via max exclusive n with a let i with x { return x + i }
+}
+
+fn zero() → int {
+    return 0
+}
+
+main {
+    let tensor<int, [3]> a ← [10, 11, 12] ↦ tensor<int, [3]>
+    let tensor<int, [0]> b ← empty
+    console.out ⇇ "§\n"(fold(a, 3, 1))
+    console.out ⇇ "§\n"(reverse(a, 3))
+    let matrix<int, [2, 2]> m ← [[1, 2], [3, 4]] ↦ matrix<int, [2, 2]>
+    console.out ⇇ "§\n"(matrix_fold(m, 4, 1))
+    console.out ⇇ "§\n"(matrix_first(m, 4))
+    console.out ⇇ "§\n"(empty(b, 0))
+    console.out ⇇ "§\n"(empty_sum(b, 0))
+    console.out ⇇ "§\n"(empty_all(b, 0))
+    console.out ⇇ "§\n"(empty_any(b, 0))
+    console.out ⇇ "§\n"(reduce via max from b with exclusive zero() let x with i { return x + i })
+    console.out ⇇ "§\n"(reduce via product exclusive zero() with b let i with x { return x + i })
+    console.out ⇇ "§\n"(empty_range_max(b, 0))
+    console.out ⇇ "§\n"(empty_tensor_max(b, 0))
+    console.out ⇇ "§\n"(tensor_max(a, 3))
+}
+
++++ text stdout
+42
+36
+26
+16
+1
+0
+true
+false
+none
+1
+none
+none
+14

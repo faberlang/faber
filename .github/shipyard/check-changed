@@ -1,0 +1,199 @@
+#!/bin/bash
+# check-changed: the lane's proof for one change. Runs `cargo check --locked --all-targets`,
+# formatting, hygiene, open-core boundary, and commit-message checks on only the crates the
+# change touches (no workspace-wide build, no debug test-binary linking).
+#
+# Usage: check-changed [main-branch]      (default origin/main)
+# Compare the working tree (plus untracked files) to the merge base of HEAD and
+# the supplied main tip. A retry branch can be behind main by many unrelated PRs.
+# CHECK_CHANGED_DRY=1 prints the crates (and target features) and stops.
+# Written for macOS /bin/bash 3.2: no arrays, no mapfile.
+set -u
+export FABER_VERIFY_ONLY=1
+
+main_ref="${VIVI_BASE:-refs/remotes/origin/${1:-main}}"
+root=$(git rev-parse --show-toplevel) || { echo "check-changed: not in a git tree"; exit 2; }
+cd "$root" || exit 2
+base=$(git merge-base HEAD "$main_ref") || { echo "check-changed: no merge-base with $main_ref"; exit 2; }
+
+# Hash of everything the proof judges: the base the changes are diffed against, HEAD, the
+# working tree (tracked + staged + untracked file contents), and .commit-message. Recomputed
+# after cargo fmt, which may reformat touched files in place, so a written stamp always
+# matches the tree the next invocation hashes.
+compute_tree_hash() {
+  {
+    printf 'base=%s\n' "$base"
+    git rev-parse HEAD 2>/dev/null
+    git status --porcelain=v1 -uall
+    git diff
+    git diff --cached
+    git ls-files --others --exclude-standard -z | while IFS= read -r -d '' uf; do
+      [ -f "$uf" ] && printf '%s\t%s\n' "$uf" "$(git hash-object -- "$uf" 2>/dev/null || echo err)"
+    done
+    [ -f .commit-message ] && cat .commit-message
+  } | shasum -a 256 | awk '{print $1}'
+}
+
+# Skip duplicate check when run-agent invokes check-changed right after the agent already passed it
+# on the exact same working tree, base, and .commit-message. CHECK_CHANGED_DRY=1 never skips: it
+# must print the crate list even on a stamped tree.
+stamp_file="${RUNNER_TEMP:-}/check-changed-ok.hash"
+tree_hash=""
+if [ -n "${RUNNER_TEMP:-}" ] && [ -z "${VIVI_HEAD:-}" ] && [ "${CHECK_CHANGED_DRY:-0}" != 1 ]; then
+  tree_hash=$(compute_tree_hash)
+  if [ -n "$tree_hash" ] && [ -f "$stamp_file" ] && [ "$(cat "$stamp_file" 2>/dev/null)" = "$tree_hash" ]; then
+    echo "check-changed: ok (unchanged since last passing proof)"
+    exit 0
+  fi
+fi
+
+# Commit messages (11-21): a round whose agent writes no `.commit-message` (or one the
+# runner rejects for naming an issue or branch) is committed with the runner's fallback
+# subject, and that subject then lands on main. Until the runner refuses it itself,
+# this proof catches it: in the check step (VIVI_HEAD set) a round committed with the
+# fallback goes red and back to the agent; when the agent runs this proof, a missing
+# message fails it before the agent finishes.
+FALLBACK="Agent change without a commit message"
+MSG_RULE="write the commit message to .commit-message in the repository root: a subject of at most 72 characters saying what the change does, for a reader of the public history, then a blank line and a short body; never name issues, slices, rounds or branches"
+if [ -n "${VIVI_HEAD:-}" ]; then
+  if [ "$(git log -1 --format=%s "$VIVI_HEAD" 2>/dev/null)" = "$FALLBACK" ]; then
+    echo "check-changed: this round was committed without a usable commit message (it would land as \"$FALLBACK\"). Next round, $MSG_RULE."
+    exit 1
+  fi
+fi
+
+files=$( { git diff --name-only "$base"; git ls-files --others --exclude-standard; } | sort -u )
+
+
+crates=""; crate_dirs=""
+for f in $files; do
+  case "$f" in
+    # A workspace-level change (a dependency, the toolchain): prove the
+    # product crate, which pulls in the compiler core.
+    Cargo.toml|Cargo.lock|rust-toolchain|rust-toolchain.toml|.cargo/*) crates="$crates faber"; continue ;;
+  esac
+  d=$(dirname "$f")
+  while [ "$d" != "." ] && [ "$d" != "/" ]; do
+    if [ -f "$d/Cargo.toml" ] && grep -q '^\[package\]' "$d/Cargo.toml"; then
+      n=$(sed -n 's/^name *= *"\(.*\)".*/\1/p' "$d/Cargo.toml" | head -1)
+      [ -n "$n" ] && crates="$crates $n" && crate_dirs="$crate_dirs $n:$d"
+      break
+    fi
+    d=$(dirname "$d")
+  done
+done
+
+# The hand-in's commit message, judged by the same checker CI's commit-messages job runs
+# (operator 11-22: the agent runs what CI runs, so a red CI never costs a round).
+if [ -z "${VIVI_HEAD:-}" ] && [ -s .commit-message ] && [ -f scripta/check-commit-messages ]; then
+  python3 -c 'import json; print(json.dumps({"sha": "hand-in", "message": open(".commit-message").read(), "parents": 1}))' \
+    | python3 scripta/check-commit-messages --json \
+    || { echo "check-changed: .commit-message breaks the commit-message rules above (CI's commit-messages check). $MSG_RULE."; exit 1; }
+fi
+
+# No early exit when the change touches no crate. The open-core boundary and the presence of
+# `.commit-message` are promised for every hand-in, so a script-only or otherwise non-crate
+# change gets them too; the crate-only work below is what gets gated, not the proof itself.
+crates=$(printf '%s\n' $crates | sort -u | tr '\n' ' ')
+crates=${crates% }
+
+# Target features (operator 2026-11-21): need builds are the lean Cranelift default
+# "unless a specific need requires a specific target (for example, a Go bugfix)". When
+# the change touches a target's own crate (radix-hir-go, radix-mir-llvm, radix-kir-ptx,
+# faber-hir-rust, ...) and also faber or radix, build those with only that target's
+# feature (hir-go, mir-llvm, kir-ptx, hir-rust, ...), never full-targets. The feature
+# name is the crate name without its radix-/faber- prefix, kept only when the product
+# crate's own Cargo.toml declares it.
+features_of() {  # the feature names a manifest declares
+  sed -n '/^\[features\]/,/^\[/p' "$1" 2>/dev/null | sed -n 's/^\([a-z0-9][a-z0-9_-]*\) *=.*/\1/p'
+}
+feats=""
+for product in faber radix; do
+  case " $crates " in *" $product "*) ;; *) continue ;; esac
+  declared=$(features_of "crates/$product/Cargo.toml")
+  for c in $crates; do
+    f=${c#radix-}; f=${f#faber-}
+    [ "$f" = "$c" ] && continue          # not a radix-/faber- crate
+    if printf '%s\n' $declared | grep -qx "$f"; then feats="$feats,$product/$f"; fi
+  done
+done
+feats=${feats#,}
+
+echo "check-changed: base ${base:0:10}; crates: ${crates:-none}${feats:+; target features: $feats}"
+[ "${CHECK_CHANGED_DRY:-0}" = 1 ] && exit 0
+
+pkgs=""
+for c in $crates; do pkgs="$pkgs -p $c"; done
+fargs=""
+[ -n "$feats" ] && fargs="--features $feats"
+
+# Formatting (11-21): rustfmt is mechanical, so no LLM round is spent on it. main
+# itself is not fmt-clean (about 300 files drift), so only the files this change touches
+# count. The agent's proof formats them (cargo fmt, so each crate's own edition applies)
+# and restores any untouched file rustfmt reached through a `mod` declaration; the check
+# step only warns, naming them, if a round was committed unformatted.
+# (No `case` inside $(...): macOS /bin/bash 3.2 cannot parse its unbalanced `)`.)
+rs=$(for f in $files; do [ -f "$f" ] && printf '%s\n' "$f"; done | grep '\.rs$' || true)
+if [ -n "$crates" ] && [ -n "$rs" ]; then
+  if [ -n "${VIVI_HEAD:-}" ]; then
+    root=$(pwd -P)
+    bad=$(cargo fmt $pkgs --check -- -l 2>/dev/null | sed "s|^$root/||" | grep -Fx -f <(printf '%s\n' $rs) || true)
+    # A warning, never red (11-21): a red here parked an issue whose round predated the proof's
+    # formatting, and main itself carries drift in files a change may touch.
+    if [ -n "$bad" ]; then echo "check-changed: warning, not rustfmt-formatted: $(echo $bad)"; fi
+  else
+    # Files outside the change that rustfmt touched go back to their content from just before
+    # it ran, kept as blobs: never to the index's copy. In a merge round the index still holds
+    # the branch's head while the tree holds main's changes too, so `git checkout -- <f>` put
+    # the branch's old copy back over main's (11-22: a merge round lost main's new runtime
+    # symbol and failed its proof).
+    pre=$(mktemp "${TMPDIR:-/tmp}/check-changed-fmt.XXXXXX")
+    for f in $(git diff --name-only); do
+      [ -f "$f" ] && printf '%s %s\n' "$(git hash-object -w -- "$f")" "$f"
+    done > "$pre"
+    cargo fmt $pkgs || { rm -f "$pre"; echo "check-changed: cargo fmt failed"; exit 1; }
+    for f in $(git diff --name-only); do
+      printf '%s\n' $files | grep -qx "$f" && continue
+      blob=$(awk -v f="$f" '$2 == f { print $1 }' "$pre")
+      if [ -n "$blob" ]; then git cat-file blob "$blob" > "$f"; else git checkout -q -- "$f"; fi
+    done
+    rm -f "$pre"
+  fi
+fi
+if [ -z "${VIVI_HEAD:-}" ]; then
+  printf '%s\n' "$files" | python3 .github/shipyard/check-static.py || exit 1
+fi
+if [ -n "$crates" ]; then
+  echo "check-changed: cargo check --locked$pkgs $fargs --all-targets"
+  cargo check --locked $pkgs $fargs --all-targets --quiet || { echo "check-changed: cargo check failed"; exit 1; }
+  # Note: cargo check --all-targets already type-checks libs, bins, and tests without linking
+  # gigabytes of debug test binaries to local build SSDs. Targeted tests are run by the agent.
+  if [ -z "${VIVI_HEAD:-}" ]; then
+    hyg=""
+    for pair in $(printf '%s\n' $crate_dirs | sort -u); do
+      [ -f "${pair#*:}/tests/hygiene.rs" ] && hyg="$hyg -p ${pair%%:*}"
+    done
+    if [ -n "$hyg" ]; then
+      echo "check-changed: cargo test$hyg --test hygiene"
+      cargo test --locked $hyg --test hygiene --quiet || { echo "check-changed: hygiene failed (CI's hygiene check): remove the use it names; hygiene budgets are never raised"; exit 1; }
+    fi
+    echo "check-changed: cargo test -p radix-hygiene --tests"
+    cargo test --locked -p radix-hygiene --tests --quiet || { echo "check-changed: radix-hygiene failed (CI's hygiene check): remove the use it names"; exit 1; }
+  fi
+else
+  echo "check-changed: no Rust crate changed (base ${base:0:10}): crate checks skipped"
+fi
+# Crate-independent checks: every hand-in owes these, crate change or not.
+if [ -z "${VIVI_HEAD:-}" ] && [ -f scripta/check-open-core-boundary ]; then
+  echo "check-changed: open-core boundary"
+  python3 scripta/check-open-core-boundary || { echo "check-changed: the open-core boundary grew (CI's open-core check): keep private-backend references out of the public crates"; exit 1; }
+fi
+if [ -z "${VIVI_HEAD:-}" ] && [ ! -s .commit-message ]; then
+  echo "check-changed: builds are fine, but there is no commit message yet: $MSG_RULE."
+  exit 1
+fi
+if [ -n "$tree_hash" ] && [ -n "${RUNNER_TEMP:-}" ]; then
+  tree_hash=$(compute_tree_hash)  # post-cargo fmt tree: what the next invocation will hash
+  printf '%s\n' "$tree_hash" > "$stamp_file"
+fi
+echo "check-changed: ok"

@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/display_tokens_run_test.rs::english_module_prints_true_false_none_through_the_runner"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let bool yes ← true
+    console.out ⇇ "§\n"(yes)
+    console.out ⇇ "§\n"(¬ yes)
+    let int ∪ none absent ← null
+    console.out ⇇ "§\n"(absent)
+}
+
++++ text stdout
+true
+false
+none

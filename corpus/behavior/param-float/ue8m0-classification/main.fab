@@ -1,0 +1,84 @@
++++ toml
+origin = "issue 12498"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# OCP exponent-only floats (`M = 0`, e.g. `float[0, 8, 0]` / `UE8M0` and signed
+# `float[1, E, 0]`) have no infinity encoding: every non-NaN bit pattern is
+# finite, only the all-ones exponent is NaN, and `.infinite()` is always false
+# while still evaluating its receiver once.
+
+class Counter {
+    mut int calls = 0
+
+    fn next(float[0, 8, 0] v) → float[0, 8, 0] {
+        self.calls ← self.calls + 1
+        return v
+    }
+}
+
+type Scale = float[0, 8, 0]
+
+fn classify_ue8m0(u8 raw) → void {
+    let float[0, 8, 0] v ↤ raw ↦ b8
+    console.out ⇇ "§ § §\n"(v.finite(), v.infinite(), v.nan())
+}
+
+fn classify_s4m0(unsigned[5] raw) → void {
+    let float[1, 4, 0] v ↤ raw ↦ bits[5]
+    console.out ⇇ "§ § §\n"(v.finite(), v.infinite(), v.nan())
+}
+
+main {
+    let float[0, 8, 0] e_one ↤ (127 ∷ u8) ↦ b8
+    assert (e_one ↦ f32) ≡ 1.0 and (e_one ↦ f32).finite()
+    assert e_one.finite() and ¬ e_one.infinite() and ¬ e_one.nan()
+
+    console.out ⇇ "ue8m0\n"
+    classify_ue8m0(0 ∷ u8)
+    classify_ue8m0(127 ∷ u8)
+    classify_ue8m0(254 ∷ u8)
+    classify_ue8m0(255 ∷ u8)
+
+    console.out ⇇ "s4m0\n"
+    classify_s4m0(0 ↦ unsigned[5])
+    classify_s4m0(7 ↦ unsigned[5])
+    classify_s4m0(14 ↦ unsigned[5])
+    classify_s4m0(15 ↦ unsigned[5])
+    classify_s4m0(23 ↦ unsigned[5])
+    classify_s4m0(31 ↦ unsigned[5])
+
+    let Scale aliased ↤ (127 ∷ u8) ↦ b8
+    let saturating<float[0, 8, 0]> sat_max ← ∞ ↦ saturating<float[0, 8, 0]>
+    let trapping<float[0, 8, 0]> trap_one ← 1.0 ↦ trapping<float[0, 8, 0]>
+    console.out ⇇ "§ § §\n"(aliased.finite(), aliased.infinite(), aliased.nan())
+    console.out ⇇ "§ § §\n"(sat_max.finite(), sat_max.infinite(), sat_max.nan())
+    console.out ⇇ "§ § §\n"(trap_one.finite(), trap_one.infinite(), trap_one.nan())
+
+    let float[0, 8, 0] e_nan ↤ (255 ∷ u8) ↦ b8
+    mut Counter counter ← Counter {}
+    console.out ⇇ "§ § § §\n"(counter.next(e_one).finite(), counter.next(e_one).infinite(), counter.next(e_nan).nan(), counter.calls)
+}
+
++++ text stdout
+ue8m0
+true false false
+true false false
+true false false
+false false true
+s4m0
+true false false
+true false false
+true false false
+false false true
+true false false
+false false true
+true false false
+true false false
+true false false
+true false true 3

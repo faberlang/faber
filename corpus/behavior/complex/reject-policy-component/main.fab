@@ -1,0 +1,14 @@
++++ toml
+origin = "issue 3910"
+locale = "en"
+diagnostics = ["E0599"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let complex<trapping<f32>> a ← complex<trapping<f32>> { re ← 1.0, im ← 2.0 }
+    let complex<saturating<f32>> b ← complex<saturating<f32>> { re ← 1.0, im ← 2.0 }
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+}

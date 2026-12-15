@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/relations_test.rs::genus_does_not_flow_into_an_unrelated_genus"
+locale = "en"
+diagnostics = ["E0825"]
+
++++ faber
+class Base {
+    mut string message
+}
+
+class Other {
+    mut string message
+}
+
+fn probe(Base b) → string {
+    return b.message
+}
+
+main {
+    let Other o ← Other {message = "hi"}
+    probe(o)
+}

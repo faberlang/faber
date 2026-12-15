@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-hir-rust/src/narrow_shadow_emit_test.rs::narrowed_region_with_a_mutating_use_keeps_the_option_binding"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A narrowed region that mutates the same binding keeps the write: the append
+# lands on the list and the length read after it sees it.
+main {
+    mut list<float> ∪ none xs ← [1.0]
+
+    if xs ⊭ none {
+        xs.append(2.0)
+        console.out ⇇ "§\n"(xs.length())
+    }
+}
+
++++ text stdout
+2

@@ -1,0 +1,33 @@
+[package]
+name = "radix-air"
+version = "0.84.0"
+edition = "2024"
+description = "Faber AIR (Autograd IR) data model, reverse-mode AD transforms, and gradient-check proofs"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+handroll = { path = "../handroll" }
+radix-air-nodes = { path = "../radix-air-nodes" }
+radix-hir = { path = "../radix-hir" }
+radix-types = { path = "../radix-types" }
+radix-lexer = { path = "../radix-lexer" }
+
+[lints.clippy]
+# Group first at lower priority so per-lint allows below win package-wide.
+pedantic = { level = "deny", priority = -1 }
+# Operator ruling 2026-10-30: implicit_hasher and must_use_candidate are off workspace-wide.
+must_use_candidate = "allow"
+# Structural / intentional (aligned with radix-parser residual policy)
+# Operator ruling 2026-11-02: too_many_lines is off workspace-wide, like the two above; its findings are not debt.
+too_many_lines = "allow"
+too_many_arguments = "allow"
+# Operator ruling 2026-10-30: implicit_hasher remains allowed at this scope.
+implicit_hasher = "allow"
+
+[dev-dependencies]
+radix-mir = { path = "../radix-mir" }
+# Test-side oracle crate (defect-audit P0-1 / design note): the device-path oracle
+# and the equivalence gate compile outside the production crate, with no
+# dependency edge back here — the gate test (`origin_preservation_test.rs`)
+# lives in `radix-air-bridge`'s proof suite.

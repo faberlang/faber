@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/ad_routes_test.rs::generic_handler_is_rejected"
+locale = "la"
+diagnostics = ["E1457"]
+
+[routes]
+x = "@demo/x"
+
++++ faber
+@ ad 'x:y'
+functio f<T>(T a) → T { redde a }

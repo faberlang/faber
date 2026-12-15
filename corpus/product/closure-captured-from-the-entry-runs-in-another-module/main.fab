@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-program/src/mir/lane_test.rs::package_mir_passes_captured_entry_closure_to_linked_library_function"
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "./lib"
+
+main {
+    let int k ← 5
+    console.out ⇇ "§\n"(lib.apply(fn (int x) capture → int ∴ x + k, 37))
+}
+
++++ text stdout
+42

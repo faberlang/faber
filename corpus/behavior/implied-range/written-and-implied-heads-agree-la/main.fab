@@ -1,0 +1,56 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Capita intervalli ab zero scripta et implicita eosdem numeros legunt.
+functio scripta() → numerus {
+    varia numerus summa ← 0
+
+    itera ab 0 ‥ 6 sit i {
+        summa ← summa + i
+    }
+
+    redde summa
+}
+
+functio implicita() → numerus {
+    varia numerus summa ← 0
+
+    itera ante 6 sit i {
+        summa ← summa + i
+    }
+
+    redde summa
+}
+
+incipit {
+    console.out ⇇ "§\n"(scripta())
+    console.out ⇇ "§\n"(implicita())
+
+    console.out ⇇ "§\n"(reducta via summa ex 0 ‥ 5 sit i {
+        redde i
+    })
+    console.out ⇇ "§\n"(reducta via summa ante 5 sit i {
+        redde i
+    })
+
+    console.out ⇇ "§\n"(reducta via summa ex 0 … 5 sit i {
+        redde i
+    })
+    console.out ⇇ "§\n"(reducta via summa usque 5 sit i {
+        redde i
+    })
+}
+
++++ text stdout
+15
+15
+10
+10
+15
+15

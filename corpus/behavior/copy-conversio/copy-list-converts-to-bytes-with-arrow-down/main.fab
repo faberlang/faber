@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-module/src/mir/copy_conversio_test.rs::copy_list_converts_to_bytes_with_arrow_down"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<u8> t ← [1, 2, 3]
+    mut list<u8> b ← copy t
+    let list<b8> o ↤ b
+    console.out ⇇ "§\n"(o.length())
+}
+
++++ text stdout
+3

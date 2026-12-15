@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-module/src/mir/scan_reference_test.rs::grouped_scan_keeps_one_accumulator_per_recurrent_key"
+locale = "la"
+
+[case.targets.python]
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A grouped scan keeps one accumulator per recurrent key.
+@ nucleum
+@ publica
+functio per_paritatem(tensor<f32, [6]> xs) → tensor<f32, [6]> {
+    redde scan via summa ex xs apud [i] pro (i % 2) order ascendens filum lane sit value {
+        redde value
+    }
+}
+
+incipit {
+    sit tensor<f32, [6]> xs ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] ↦ tensor<f32, [6]>
+    console.out ⇇ "§\n"(per_paritatem(xs))
+}
+
++++ text stdout
+[1.0, 2.0, 4.0, 6.0, 9.0, 12.0]

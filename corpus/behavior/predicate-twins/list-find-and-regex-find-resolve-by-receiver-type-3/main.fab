@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/predicate_twins_test.rs::list_find_and_regex_find_resolve_by_receiver_type"
+locale = "la"
+diagnostics = ["E0547"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> xs ← vacua
+    sit _ bad ← xs.inventa(functio (numerus d) ∴ d ≻ 10)
+    console.out ⇇ "§\n"(bad)
+}

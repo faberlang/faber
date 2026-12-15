@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_width_test.rs::accipe_rejects_lista_u64_index"
+locale = "la"
+diagnostics = ["E1276"]
+
++++ faber
+functio bad(tf32[16] input, u64 id) → f32 {
+    sit lista<u64> idx ← [id]
+    redde input.accipe(idx) ⊥ 0.0
+}

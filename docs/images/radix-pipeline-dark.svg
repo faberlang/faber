@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 296" width="960" height="296" role="img" aria-label="Radix Compiler Pipeline: Locale-sealed Source through Front End and Driver into HIR Emitters, AIR/MIR Host Execution, and KIR GPU Sessions">
+  <defs>
+    <clipPath id="rp-clip-d">
+      <rect width="960" height="296" rx="14" />
+    </clipPath>
+    <pattern id="rp-grid-d" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="0.95" fill="#e5b869" opacity="0.14" />
+    </pattern>
+    <linearGradient id="rp-bg-d" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#090c12" />
+      <stop offset="100%" stop-color="#111724" />
+    </linearGradient>
+    <marker id="rp-arr-g-d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#e5b869" />
+    </marker>
+    <marker id="rp-arr-c-d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#38bdf8" />
+    </marker>
+    <marker id="rp-arr-e-d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#34d399" />
+    </marker>
+  </defs>
+
+  <style>
+    .rp-flow { stroke-dasharray: 8 14; animation: rp-move 2.4s linear infinite; }
+    .rp-flow-2 { stroke-dasharray: 8 14; animation: rp-move 2.7s linear -0.8s infinite; }
+    @keyframes rp-move { from { stroke-dashoffset: 44; } to { stroke-dashoffset: 0; } }
+    @media (prefers-reduced-motion: reduce) { .rp-flow, .rp-flow-2 { animation: none; } }
+  </style>
+
+  <g clip-path="url(#rp-clip-d)">
+    <rect width="960" height="296" fill="url(#rp-bg-d)" />
+    <rect width="960" height="296" fill="url(#rp-grid-d)" />
+
+    <text x="34" y="30" fill="#e5b869" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="700" letter-spacing="1.6">SHARED FRONTEND · QUALIFIED DRIVER · HIR EMITTERS · AIR / MIR / KIR EXECUTION</text>
+
+    <!-- Front End Pipeline Column (left) -->
+    <g transform="translate(34, 62)">
+      <rect width="174" height="196" rx="10" fill="#131926" stroke="#334155" stroke-width="1.2" />
+      <rect x="10" y="0" width="154" height="3" rx="1.5" fill="#e5b869" />
+      <text x="14" y="25" fill="#f7f4ec" font-family="ui-monospace, Menlo, monospace" font-size="12.5" font-weight="700">1. Front End</text>
+      <text x="14" y="45" fill="#f3d28f" font-family="ui-monospace, monospace" font-size="10">Source (.fab)</text>
+      <text x="14" y="61" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">Frontmatter + Locale Pack</text>
+      <line x1="14" y1="73" x2="160" y2="73" stroke="#252e40" />
+      <text x="14" y="91" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="10">radix-lexer</text>
+      <text x="14" y="108" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="10">radix-parser / syntax</text>
+      <text x="14" y="125" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="10">radix-semantic</text>
+      <text x="14" y="142" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="10">radix-types / intrinsics</text>
+      <line x1="14" y1="154" x2="160" y2="154" stroke="#252e40" />
+      <text x="14" y="172" fill="#7dd3fc" font-family="ui-monospace, monospace" font-size="10">radix-module/driver</text>
+      <text x="14" y="186" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">Target qualification</text>
+    </g>
+
+    <!-- Connectors Front End -> 3 Backend Tracks -->
+    <g fill="none" stroke-width="1.8">
+      <path d="M 208 118 C 242 118, 240 82, 276 82" stroke="#1e3a5f" />
+      <path d="M 208 160 L 276 160" stroke="#163b33" />
+      <path d="M 208 202 C 242 202, 240 238, 276 238" stroke="#473c2a" />
+
+      <path class="rp-flow" d="M 208 118 C 242 118, 240 82, 276 82" stroke="#38bdf8" marker-end="url(#rp-arr-c-d)" />
+      <path class="rp-flow-2" d="M 208 160 L 276 160" stroke="#34d399" marker-end="url(#rp-arr-e-d)" />
+      <path class="rp-flow" d="M 208 202 C 242 202, 240 238, 276 238" stroke="#e5b869" marker-end="url(#rp-arr-g-d)" />
+    </g>
+
+    <!-- Track A: HIR Backends (top) -->
+    <g transform="translate(280, 46)">
+      <rect width="646" height="68" rx="10" fill="#131e33" stroke="#38bdf8" stroke-opacity="0.55" stroke-width="1.2" />
+      <rect x="0" y="10" width="3.5" height="48" rx="1.5" fill="#38bdf8" />
+      <text x="16" y="24" fill="#7dd3fc" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700">HIR SOURCE &amp; ARTIFACT EMITTERS (crates/radix-hir-*)</text>
+      <text x="16" y="42" fill="#e2e8f0" font-family="ui-monospace, Menlo, monospace" font-size="10.2">faber (format/convert) · fhir · rust · c (C11) · ts · go · swift · python · haskell</text>
+      <text x="16" y="58" fill="#94a3b8" font-family="ui-monospace, Menlo, monospace" font-size="9.8">opt-in novelty: odin · pascal · cobol · fortran</text>
+    </g>
+
+    <!-- Track B: AIR -> MIR Host Execution (middle) -->
+    <g transform="translate(280, 126)">
+      <rect width="646" height="68" rx="10" fill="#122422" stroke="#34d399" stroke-opacity="0.55" stroke-width="1.2" />
+      <rect x="0" y="10" width="3.5" height="48" rx="1.5" fill="#34d399" />
+      <text x="16" y="24" fill="#6ee7b7" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700">AIR → MIR HOST EXECUTION &amp; ARTIFACTS (crates/radix-air*, radix-mir*)</text>
+      <text x="16" y="42" fill="#d1fae5" font-family="ui-monospace, Menlo, monospace" font-size="10.2">clif / clif-jit (default run/test/build) · MIR interpreter (oracle, REPL, -c)</text>
+      <text x="16" y="58" fill="#94a3b8" font-family="ui-monospace, Menlo, monospace" font-size="9.8">fmir / fmir-text · wasm-text · sexp · opt-in experimental: basic · evm</text>
+    </g>
+
+    <!-- Track C: MIR -> KIR Device & GPU Lowering (bottom) -->
+    <g transform="translate(280, 206)">
+      <rect width="646" height="68" rx="10" fill="#181612" stroke="#e5b869" stroke-opacity="0.55" stroke-width="1.2" />
+      <rect x="0" y="10" width="3.5" height="48" rx="1.5" fill="#e5b869" />
+      <text x="16" y="24" fill="#f3d28f" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700">MIR → KIR DEVICE &amp; GPU SESSIONS (crates/radix-kir*, radix-device-*)</text>
+      <text x="16" y="42" fill="#e2e8f0" font-family="ui-monospace, Menlo, monospace" font-size="10.2">CPU (kir-clif) · Metal MSL (kir-msl) · CUDA PTX (kir-ptx) · AMD AMDGCN (kir-llvm) · WGSL</text>
+      <text x="16" y="58" fill="#94a3b8" font-family="ui-monospace, Menlo, monospace" font-size="9.8">In-process sessions via radix-device-{core, cpu, metal, cuda, amd, cluster}</text>
+    </g>
+
+    <rect x="0.75" y="0.75" width="958.5" height="294.5" rx="13.5" fill="none" stroke="#273043" stroke-width="1.5" />
+  </g>
+</svg>

@@ -1,0 +1,25 @@
++++ toml
+embed = true
+term = "binder-conversio-requires-name"
+kind = "reject"
+grammar = ["itera_stmt", "itera_binding", "conversio_tail"]
+category = "loop"
+canonical = false
+summary = "A conversion tail cannot follow a loop pattern."
+syntax = "for from xs let [a, b] ↦ f32 { ... }"
+related = ["itera", "conversio"]
+locale = "en"
+no_expected = "rejects"
+diagnostics = ["E0177"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int> xs ← [1, 2]
+
+    for from xs let [a, b] ↦ f32 { console.out ⇇ "§\n"( a) }
+}

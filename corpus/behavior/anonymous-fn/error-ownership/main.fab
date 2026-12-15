@@ -1,0 +1,36 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio outer() → numerus ⇥ textus {
+    sit _ localis ← functio () ⇥ textus ergo iace "inner"
+
+    fac {
+        localis()
+    } cape err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    redde 7
+}
+
+incipit {
+    sit _ effectus ← functio () { console.out ⇇ "§\n"("block") }
+    effectus()
+
+    fac {
+        console.out ⇇ "§\n"(outer())
+    } cape err {
+        console.out ⇇ "§\n"(err)
+    }
+}
+
++++ text stdout
+block
+inner
+7

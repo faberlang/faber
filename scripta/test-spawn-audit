@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Audit: does any test in the normal run start an external toolchain or process?
+# (opt-in; needs cargo-nextest; about 3-4 minutes on the laptop)
+#
+# Puts logging stand-ins for toolchain commands (cargo, rustc, go, node,
+# python3, racket, llvm-as, wasm-tools, xcrun, cc, sh, ...) first on PATH and
+# runs the normal workspace suite with `cargo nextest run`. Each stand-in
+# records the nextest test that started it (its nearest ancestor run with
+# `--exact`), then runs the real tool. A test that spawns a tool by absolute
+# path is not seen.
+#
+# Prints every test that spawned a tool and exits 1 if there is one. Such a test
+# belongs in scripta/toolchain-tests: #[ignore] it with the reason
+# "toolchain test: spawns <tools>; run with scripta/toolchain-tests" and add its
+# line to scripta/toolchain-tests.list. scripta/check-toolchain-test-list (stage
+# 1) fails the change when the ignored test has no line.
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+command -v cargo-nextest >/dev/null || { echo "test-spawn-audit needs cargo-nextest" >&2; exit 2; }
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/test-spawn-audit.XXXXXX")"
+shims="$work/shims"
+log="$work/spawns.log"
+mkdir -p "$shims"
+: > "$log"
+
+cat > "$work/shim" <<EOF
+#!/bin/bash
+name=\$(basename "\$0")
+pid=\$PPID
+for _ in \$(seq 1 25); do
+  [[ -z "\$pid" || "\$pid" -le 1 ]] && break
+  cmd=\$(ps -o command= -p "\$pid" 2>/dev/null)
+  if [[ "\$cmd" == *" --exact"* ]]; then
+    printf '%s\t%s\n' "\$name" "\$cmd" >> "$log"
+    break
+  fi
+  pid=\$(ps -o ppid= -p "\$pid" 2>/dev/null | tr -d ' ')
+done
+real=\$(PATH="\${PATH//$shims:/}" command -v "\$name")
+exec "\$real" "\$@"
+EOF
+chmod +x "$work/shim"
+for tool in cargo rustc rustup rustfmt go gofmt tsc node npx npm deno bun swift swiftc \
+  xcrun xcodebuild python python3 clang clang++ cc c++ gcc g++ ld lld llvm-as llc opt \
+  llvm-link wat2wasm wasm-tools wasmtime wasmer naga racket raco ghc runghc gfortran fpc \
+  odin cobc nvcc ptxas make cmake java javac ruby perl zig sh bash; do
+  ln -s "$work/shim" "$shims/$tool"
+done
+
+echo "=== test-spawn-audit: cargo nextest run --workspace with logging stand-ins (log: $log) ==="
+PATH="$shims:$PATH" cargo nextest run --workspace --no-fail-fast \
+  --status-level fail --final-status-level fail --hide-progress-bar || true
+
+spawns="$(awk -F'\t' '{
+  n = split($2, parts, " ")
+  name = "?"
+  for (i = 1; i <= n; i++) if (parts[i] == "--exact") { name = parts[i + 1]; break }
+  exe = parts[1]; sub(/.*\//, "", exe); sub(/-[0-9a-f]+$/, "", exe)
+  print exe "\t" name "\t" $1
+}' "$log" | sort -u)"
+
+if [[ -z "$spawns" ]]; then
+  echo "=== test-spawn-audit: no test in the normal run started a toolchain ==="
+  exit 0
+fi
+echo "=== test-spawn-audit: tests that started a toolchain (binary, test, tool) ==="
+printf '%s\n' "$spawns"
+echo "=== $(cut -f1,2 <<<"$spawns" | sort -u | wc -l | tr -d ' ') test(s); move them to scripta/toolchain-tests ===" >&2
+exit 1

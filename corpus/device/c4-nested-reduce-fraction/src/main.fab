@@ -1,0 +1,36 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel fractional_sum<size R, size C>(tensor<f32, [C]> src, tensor<f32, [R]> xs, mut tensor<f32, [R]> out) → void {
+    for from xs at [i] thread lane {
+        let f32 total ← ∑ from src at [k] thread lane let s ∴ s
+        out[[i]] ← total
+    }
+}
+
+@ cli { name = "c4-nested-reduce-fraction" }
+@ operand { type = int, binding = rows }
+@ operand { type = int, binding = cols }
+main args args {
+    let int rows ← args.rows
+    let int cols ← args.cols
+    let size R ← rows
+    let size C ← cols
+    mut tensor<f32, [size R]> xs ← tf32[size R] {}
+    mut tensor<f32, [size C]> src ← tf32[size C] {}
+
+    for exclusive cols let k {
+        src[[k]] ← ((k % 13) ↦ f32) / 10.0
+    }
+
+    mut tensor<f32, [size R]> out ← tf32[size R] {}
+    fractional_sum(src, xs, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+}
+
++++ text stdout
+0.0

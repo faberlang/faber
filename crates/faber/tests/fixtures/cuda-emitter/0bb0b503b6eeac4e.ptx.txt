@@ -1,0 +1,38 @@
+// Generated from KIR by the PTX printer. Do not edit.
+.version 7.8
+.target sm_80
+.address_size 64
+
+.visible .entry kir_k0(
+    .param .u64 kir_k0_p0
+)
+.maxntid 64, 1, 1
+{
+    .reg .pred %p<2>;
+    .reg .b32 %r<5>;
+    .reg .f32 %f<3>;
+    .reg .b64 %rd<9>;
+    ld.param.u64 %rd1, [kir_k0_p0];
+    cvta.to.global.u64 %rd2, %rd1;
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %ntid.x;
+    mov.u32 %r3, %tid.x;
+    mul.wide.u32 %rd4, %r1, %r2;
+    cvt.u64.u32 %rd5, %r3;
+    add.u64 %rd6, %rd4, %rd5;
+    mov.u64 %rd7, 4;
+    setp.ge.u64 %p1, %rd6, %rd7;
+    @!%p1 bra $L__BB2;
+    ret;
+    bra $L__BB1;
+$L__BB2:
+    mov.s64 %rd3, %rd6;
+    mov.f32 %f2, 0f40000000;
+    mov.f32 %f1, %f2;
+    cvt.u32.u64 %r4, %rd3;
+    mad.wide.u32 %rd8, %r4, 4, %rd2;
+    st.global.f32 [%rd8], %f1;
+    ret;
+$L__BB1:
+    ret;
+}

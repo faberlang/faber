@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-hir-python/src/map_set_test.rs::json_map_nested_string_leaves_decode_escapes"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Nested data literals decode the escapes of every string leaf: a quote, a
+# backslash and a Unicode escape.
+main {
+    let json doc ← { "n": ["x\"y", { "b": "\\", "e": "\u{e9}" }] }
+    console.out ⇇ "§\n"(doc)
+}
+
++++ text stdout
+{"n": [x"y, {"b": \, "e": é}]}

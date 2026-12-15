@@ -1,0 +1,76 @@
++++ toml
+origin = "crates/mir-emit-harness/src/scalar_math_test.rs::the_runner_gives_ieee_results_rounded_to_the_receiver_width"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio root32(f32 x) → f32 {
+    redde x.sqrt()
+}
+
+functio root64(f64 x) → f64 {
+    redde x.sqrt()
+}
+
+functio logged(f64 x) → f64 {
+    redde x.ln()
+}
+
+functio decade(f64 x) → f64 {
+    redde x.log10()
+}
+
+functio grown64(f64 x) → f64 {
+    redde x.exp()
+}
+
+functio grown32(f32 x) → f32 {
+    redde x.exp()
+}
+
+functio sine32(f32 x) → f32 {
+    redde x.sin()
+}
+
+functio cosine64(f64 x) → f64 {
+    redde x.cos()
+}
+
+functio tangent64(f64 x) → f64 {
+    redde x.tan()
+}
+
+incipit {
+    console.out ⇇ "§\n"(root32(2.0))
+    console.out ⇇ "§\n"(root64(2.0))
+    console.out ⇇ "§\n"(root64(-1.0))
+    console.out ⇇ "§\n"(logged(0.0))
+    console.out ⇇ "§\n"(logged(-1.0))
+    console.out ⇇ "§\n"(decade(1000.0))
+    console.out ⇇ "§\n"(grown64(1000.0))
+    console.out ⇇ "§\n"(grown64(1000.0) - grown64(1000.0))
+    console.out ⇇ "§\n"(grown32(89.0))
+    console.out ⇇ "§\n"(grown32(1.0))
+    console.out ⇇ "§\n"(sine32(1.0))
+    console.out ⇇ "§\n"(cosine64(0.0))
+    console.out ⇇ "§\n"(tangent64(0.5))
+}
+
++++ text stdout
+1.4142135
+1.4142135623730951
+NaN
+-inf
+NaN
+3.0
+inf
+NaN
+inf
+2.7182817
+0.84147096
+1.0
+0.5463024898437905

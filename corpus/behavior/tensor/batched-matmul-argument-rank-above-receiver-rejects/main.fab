@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::batched_matmul_argument_rank_above_receiver_rejects"
+locale = "la"
+diagnostics = ["E0899"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit tensor<f32, [5, 64, 76]> kt ← vacua
+  sit tensor<f32, [3, 5, 64, 76]> q ← vacua
+  sit tensor<f32, [3, 5, 64, 76]> scores ← kt ⋅ q
+  console.out ⇇ "§\n"( scores.longitudo())
+}

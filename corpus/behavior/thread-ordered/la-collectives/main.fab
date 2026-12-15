@@ -1,0 +1,28 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+@ publica
+nucleum total(tensor<f32, [4]> xs) intutus → f32 {
+    redde reducta via summa ex xs apud [i] filum ordered sit x { redde x }
+}
+
+@ publica
+nucleum prefix(tensor<f32, [4]> xs) laxus → tensor<f32, [4]> {
+    redde scan via summa ex xs apud [i] order ascendens filum ordered sit x { redde x }
+}
+
+incipit {
+    sit tensor<f32, [4]> xs ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    console.out ⇇ "§\n"(total(xs))
+    console.out ⇇ "§\n"(prefix(xs))
+}
+
++++ text stdout
+10.0
+[1.0, 3.0, 6.0, 10.0]

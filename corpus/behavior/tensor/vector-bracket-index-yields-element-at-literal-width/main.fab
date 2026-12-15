@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::vector_bracket_index_yields_element_at_literal_width"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio lane(vector<f32, [3]> v) → f32 {
+    redde v[2]
+}

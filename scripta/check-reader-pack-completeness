@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Keep the installed reader packs complete against the generated scaffold,
+# and keep translated packs from shipping English text: runs the la full gate
+# (keywords + types + diagnostics), the all-packs owned-rows gate (keywords +
+# types), and the identical-to-en gate (translated diagnostics rows must be
+# translated or exempted in the per-pack locale/identical-to-en/<pack>.toml) — the common
+# `locale_pack_completeness` filter matches all three test names.
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+source scripta/test-ran-guard.sh
+
+run_tests_nonempty perl -e 'alarm shift; exec @ARGV' 300 cargo test -p radix-module --lib locale_pack_completeness

@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/conversion_check_test.rs::conversion_assign_tensor_row_runs"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The derived ↤ spelling of a conversion assignment runs the same
+# runtime-axes tensor row as the explicit ↦ spelling.
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    mut int n ← 3
+    mut tf32[2, size n] a ↤ flat
+    console.out ⇇ "§\n"(a.shape().get(0))
+    console.out ⇇ "§\n"(a.shape().get(1))
+}
+
++++ text stdout
+2
+3

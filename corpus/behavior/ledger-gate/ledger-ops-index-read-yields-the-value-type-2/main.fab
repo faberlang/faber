@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/ledger_gate_test.rs::ledger_ops_index_read_yields_the_value_type"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(tabulae<textus, numerus> l) → vacuum {
+    sit numerus v ← l["a"]
+    console.out ⇇ "§\n"(v)
+}

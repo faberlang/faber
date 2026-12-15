@@ -1,0 +1,8 @@
++++ toml
+locale = "he"
+
++++ faber
+# Fault: initializer annotation mismatch.
+ראשי {
+  יהי שלם ערך ← "לא_מספר"
+}

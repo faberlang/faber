@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+fn step(f32 x) pure static → f32 { return x + 1.0 }

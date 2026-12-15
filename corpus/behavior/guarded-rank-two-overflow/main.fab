@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "checked arithmetic failed"
+
++++ faber
+@ public
+kernel read_topm_indices<size P, size M>(tensor<i32, [P, M]> ridx, mut tensor<i32, [P]> rsum) → void {
+    for from rsum at [p] thread lane let e {
+        mut i32 acc ← 0
+
+        for exclusive M let m {
+            let i32 picked ← ridx[[p, m]]
+
+            if picked ≽ 0 {
+                acc ← acc + picked
+            }
+        }
+
+        rsum[[p]] ← acc
+    }
+}
+
+main {
+    mut tensor<i32, [2,4]> idx ← ti32[2,4] {}
+    mut tensor<i32, [2]> total ← ti32[2] {}
+    idx[[0,0]] ← 2147483647
+    idx[[0,1]] ← 1
+    read_topm_indices(idx, mut total)
+}

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/praefixum_local_test.rs::runtime_store_stays_outside_a_constant"
+locale = "la"
+diagnostics = ["E1657"]
+
++++ faber
+incipit {
+    sit numerus n ← praefixum {
+        redde 1
+    }
+}

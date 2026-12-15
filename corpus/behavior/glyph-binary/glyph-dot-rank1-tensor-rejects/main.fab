@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/glyph_binary_test.rs::glyph_dot_rank1_tensor_rejects"
+locale = "la"
+diagnostics = ["E0957"]
+
++++ faber
+functio dot(tensor<f32, [3]> a, tensor<f32, [3]> b) → f32 {
+    redde a ⋅ b
+}

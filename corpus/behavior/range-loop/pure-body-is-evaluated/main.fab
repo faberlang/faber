@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer division failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    for exclusive 0 let i {
+        let int value ← 1 / i
+    }
+
+    console.out ⇇ "§\n"("entered")
+
+    for exclusive 3 let i {
+        let int value ← 1 / (2 - i)
+    }
+
+    console.out ⇇ "§\n"("unreachable")
+}
+
++++ text stdout
+entered

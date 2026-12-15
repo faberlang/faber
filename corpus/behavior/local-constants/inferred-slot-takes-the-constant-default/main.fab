@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/local_constants_test.rs::inferred_slot_takes_the_constant_default"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f() → numerus {
+    fixum _ n = 10
+    redde n
+}

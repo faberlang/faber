@@ -1,0 +1,40 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# diffcheck: run
+
+# Floor division and modulus, true division, int to float conversion, loop
+# control. (float to int is rejected: it can fail; see float_to_int.fab.)
+
+fn half(int n) → f64 {
+    return n ÷ 2
+}
+
+main {
+    mut int i ← 0
+    mut int odds ← 0
+
+    for ∞ {
+        i ↑
+
+        if i ≻ 10 {
+            break
+        }
+
+        if i % 2 ≡ 0 {
+            continue
+        }
+
+        odds ← odds + i
+    }
+
+    console.print("§"(odds))
+    console.print("§"(-7 / 2))
+    console.print("§"(-7 % 2))
+    console.print("§"(7 % -2))
+    console.print("§"(half(7)))
+    let f64 back ← odds ↦ f64
+    console.print("§"(back * 0.5))
+}

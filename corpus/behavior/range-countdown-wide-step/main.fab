@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn walk(int n, signed[128] stride) → void {
+    for reverse 0 … n step stride let i { console.out ⇇ "§\n"(i) }
+}
+
+fn walk_unsigned(int n, unsigned[128] stride) → void {
+    for reverse 0 … n step stride let i { console.out ⇇ "§\n"(i) }
+}
+
+main {
+    walk(3, 9223372036854775808)
+    walk(4, 2)
+    walk(-1, 9223372036854775808)
+    walk_unsigned(3, 340282366920938463463374607431768211455)
+    walk_unsigned(3, 2)
+}
+
++++ text stdout
+3
+4
+2
+0
+3
+3
+1

@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::k11_index_form_out_of_range_is_fatal_even_inside_error_exit_and_cape"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor set invalid index"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio store(numerus i) → vacuum ⇥ textus {
+    varia tf32[2] t ← tf32[2] {}
+    t[i] ← 1.0
+}
+
+incipit {
+    fac {
+        store(5)
+    }
+    cape err {
+        console.out ⇇ "§\n"("caught")
+    }
+}

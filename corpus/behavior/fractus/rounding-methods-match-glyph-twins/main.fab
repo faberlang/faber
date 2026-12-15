@@ -1,0 +1,47 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Float rounding methods (floor, round, ceiling, truncate) are the infallible
+# twins of the rounding glyphs (⌊x⌋, ⌊x⌉, ⌈x⌉): no error channel, same result.
+
+functio prop_floor(fractus x) → numerus {
+    redde x.floor()
+}
+
+functio prop_round(fractus x) → numerus {
+    redde x.round()
+}
+
+incipit {
+    console.out ⇇ "§\n"(2.7.floor())
+    sit numerus a ← (-2.3).ceiling()
+    console.out ⇇ "§\n"(a)
+    sit numerus b ← (-2.9).truncate()
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(2.5.round())
+    console.out ⇇ "§\n"(3.5.round())
+    console.out ⇇ "§\n"(prop_round(4.5))
+    console.out ⇇ "§\n"(prop_floor(-0.5))
+    console.out ⇇ "§\n"(2.7.floor() ≡ ⌊2.7⌋)
+    sit numerus c ← ⌈-2.3⌉
+    console.out ⇇ "§\n"(a ≡ c)
+    console.out ⇇ "§\n"(2.5.round() ≡ ⌊2.5⌉)
+}
+
++++ text stdout
+2
+-2
+-2
+2
+4
+4
+-1
+verum
+verum
+verum

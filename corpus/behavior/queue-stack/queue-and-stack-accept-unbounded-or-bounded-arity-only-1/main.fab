@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/queue_stack_test.rs::queue_and_stack_accept_unbounded_or_bounded_arity_only"
+locale = "la"
+diagnostics = ["E0713"]
+
++++ faber
+typus BadQueue = queue

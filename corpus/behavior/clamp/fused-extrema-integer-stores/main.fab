@@ -1,0 +1,74 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn small(int a, int b) → int {
+    let int result ← (a + 1).minimum(b)
+    return result
+}
+
+fn large(int a, int b) → int {
+    let int result ← (a - 1).maximum(b)
+    return result
+}
+
+fn narrow(int a, int b) → i8 {
+    let i8 result ← (a + 1).minimum(b)
+    return result
+}
+
+fn quotient(int a, int b) → i8 {
+    let i8 result ← a / b
+    return result
+}
+
+fn unsigned_store(int a, int b) → u64 {
+    let u64 result ← (a + 1).maximum(b)
+    return result
+}
+
+fn unsigned_max(u64 a, u64 b) → u64 {
+    let u64 result ← a.maximum(b)
+    return result
+}
+
+main {
+    console.out ⇇ "§\n"(small(10, 20))
+    console.out ⇇ "§\n"(small(30, 20))
+    console.out ⇇ "§\n"(large(10, 20))
+    console.out ⇇ "§\n"(large(30, 20))
+    console.out ⇇ "§\n"(small(9223372036854775807, 20))
+    console.out ⇇ "§\n"(narrow(126, 127))
+    console.out ⇇ "§\n"(narrow(-129, 127))
+    console.out ⇇ "§\n"(quotient(-7, 2))
+    let u64 high ← 18446744073709551615
+
+    if unsigned_max(high, 5 ↦ u64) ≡ high { console.out ⇇ "§\n"(1) } else { console.out ⇇ "§\n"(0) }
+
+    if unsigned_max(5 ↦ u64, high) ≡ high { console.out ⇇ "§\n"(1) } else { console.out ⇇ "§\n"(0) }
+
+    if unsigned_store(10, 5) ≡ 11 { console.out ⇇ "§\n"(1) } else { console.out ⇇ "§\n"(0) }
+
+    let u64 expected ← 9223372036854775808
+
+    if unsigned_store(9223372036854775807, 5) ≡ expected { console.out ⇇ "§\n"(1) } else { console.out ⇇ "§\n"(0) }
+}
+
++++ text stdout
+11
+20
+20
+29
+20
+127
+-128
+-4
+1
+1
+1
+1

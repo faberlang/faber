@@ -1,0 +1,33 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "160 does not fit in `i8`"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio value() → numerus ⇥ textus {
+    redde 160
+}
+
+functio fallback() → i8 {
+    console.out ⇇ "§\n"("unexpected fallback")
+    redde 0
+}
+
+incipit {
+    console.out ⇇ "§\n"("before")
+    sit saturatus<i8> capped ← value() ⊥ 0
+    console.out ⇇ "§\n"(capped)
+    sit i8 x ← value() ⊥ fallback()
+    console.out ⇇ "§\n"(x)
+}
+
++++ text stdout
+before
+127

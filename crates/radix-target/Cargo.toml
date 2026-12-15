@@ -1,0 +1,23 @@
+[package]
+name = "radix-target"
+version = "0.84.0"
+edition = "2024"
+description = "Neutral compilation-target identity: enum, spelling, feature gating"
+license = "MIT OR Apache-2.0"
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+
+[dependencies]
+radix-target-fab = { path = "../radix-target-fab" }
+
+[features]
+# Feature names mirror the radix-module features that gate a `Target`;
+# consumers (radix-module and above) forward them 1:1. The fmir targets are
+# ungated by design (FMIR has no leaf crate) and coverage has no target, so
+# neither has a feature here. No defaults: an unconfigured consumer reports
+# only always-available targets.
+hir-faber = []
+hir-fhir = []
+mir-metal = []
+mir-clif = []

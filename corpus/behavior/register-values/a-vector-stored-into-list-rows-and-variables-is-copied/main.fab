@@ -1,0 +1,37 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A vector is a register value: every store of one copies it. Rows built from
+# one vector, a second variable bound from it, and a row overwritten from a
+# variable each own their lanes, so a lane write reaches only the place it names.
+main {
+    let vector<f32, [4]> one ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    mut list<vector<f32, [4]>> rows ← [one, one]
+    mut vector<f32, [4]> other ← one
+    rows[0][3] ← 9.0
+    other[0] ← 7.0
+    rows[1] ← other
+    other[1] ← 8.0
+    console.out ⇇ "§\n"(rows[0][3])
+    console.out ⇇ "§\n"(rows[1][3])
+    console.out ⇇ "§\n"(one[3])
+    console.out ⇇ "§\n"(rows[1][0])
+    console.out ⇇ "§\n"(rows[1][1])
+    console.out ⇇ "§\n"(other[1])
+    console.out ⇇ "§\n"(one[0])
+}
+
++++ text stdout
+9.0
+4.0
+4.0
+7.0
+2.0
+8.0
+1.0

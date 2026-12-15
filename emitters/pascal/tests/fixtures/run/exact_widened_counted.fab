@@ -1,0 +1,46 @@
++++ toml
+locale = "en"
+
++++ faber
+fn sum_to(int n) → int {
+    mut int total ← 0
+
+    for range 1 ‥ n + 1 let i {
+        total ← total + i
+    }
+
+    return total
+}
+
+fn visit(int n) {
+    mut int visits ← 0
+
+    for range n ‥ n + 1 let i {
+        print i
+        visits ← visits + 1
+    }
+
+    assert visits ≡ 1 panic "range visits"
+}
+
+fn visit_down(int n) {
+    mut int visits ← 0
+
+    for range n ‥ n - 1 let i {
+        print i
+        visits ← visits + 1
+    }
+
+    assert visits ≡ 1 panic "descending range visits"
+}
+
+main {
+    print sum_to(10)
+    visit(9223372036854775807)
+    visit_down(-9223372036854775807 - 1)
+}
+
++++ text stdout
+55
+9223372036854775807
+-9223372036854775808

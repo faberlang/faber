@@ -1,0 +1,100 @@
++++ toml
+embed = true
+term = "⊆"
+explains = ["⊂", "⊆", "⊃", "⊇"]
+kind = "operator-group"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "comparison", "equality", "et_expr", "expression", "literal", "nota_stmt", "expr_stmt"]
+productions = ["comparison"]
+category = "comparison"
+canonical = true
+summary = "Tests strict and inclusive subset and superset relations on sets."
+syntax = "<set> ⊂ <set> | <set> ⊆ <set> | <set> ⊃ <set> | <set> ⊇ <set>"
+related = ["∈", "copia"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+Inclusion is the subset order. \texttt{a ⊆ b} is $a \subseteq b$, a partial
+order: reflexive, antisymmetric and transitive. \texttt{a ⊂ b} is the strict
+form, and \texttt{⊃} and \texttt{⊇} are the converses. The order is partial, so
+two sets can be incomparable (\texttt{small ⊆ other} and \texttt{other ⊆ small}
+may both be false). The empty set is a subset of every set, and equal sets
+satisfy the inclusive relations but not the strict ones, whatever their
+insertion order. The four glyphs sit at the comparison tier and are backed
+one-to-one by \texttt{.subset}, \texttt{.subseteq}, \texttt{.supset} and
+\texttt{.supseteq}; on ranges they compare the represented point sets.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Test containment with the glyph, \texttt{small ⊆ big}, and negate a
+        strict test as \texttt{¬ (big ⊂ small)}.
+  \item Rely on the comparison tier: \texttt{small ⊆ big ≡ true} reads as
+        $(\text{small} \subseteq \text{big}) = \text{true}$, and
+        \texttt{and} joins whole relations.
+  \item Use \texttt{∈} for one element and the inclusion glyphs for a whole
+        set.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Passing a list, string or scalar (\texttt{E1773}):} the
+        operands must be sets or ranges.
+  \item \textbf{Mixing element types (\texttt{E1774}):} a \texttt{set<int>}
+        against a \texttt{set<string>} is rejected.
+  \item \textbf{Writing \texttt{<=} (\texttt{E0381}):} inclusion has no ASCII
+        spelling.
+  \item \textbf{Expecting strict inclusion between equal sets:}
+        \texttt{same ⊂ small} is false while \texttt{⊆} holds.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+main {
+    mut set<int> small ← empty
+    small.add(1)
+    small.add(2)
+
+    mut set<int> big ← empty
+    big.add(1)
+    big.add(2)
+    big.add(3)
+
+    mut set<int> same ← empty
+    same.add(2)
+    same.add(1)
+
+    mut set<int> other ← empty
+    other.add(2)
+    other.add(4)
+
+    let set<int> empty_set ← empty
+
+    console.out ⇇ "§ § § §\n"(small ⊂ big, small ⊆ big, big ⊃ small, big ⊇ small)
+
+    console.out ⇇ "§ § § §\n"(small ⊂ same, small ⊆ same, same ⊃ small, same ⊇ small)
+
+    console.out ⇇ "§ § § §\n"(empty_set ⊂ small, empty_set ⊆ small, small ⊃ empty_set, small ⊇ empty_set)
+    console.out ⇇ "§ § § §\n"(empty_set ⊂ empty_set, empty_set ⊆ empty_set, empty_set ⊃ empty_set, empty_set ⊇ empty_set)
+
+    console.out ⇇ "§ § § §\n"(small ⊂ other, small ⊆ other, small ⊃ other, small ⊇ other)
+
+    console.out ⇇ "§\n"(small ⊂ big and big ⊇ small)
+    console.out ⇇ "§\n"(small ⊆ big ≡ true)
+    console.out ⇇ "§\n"(¬ (big ⊂ small))
+    console.out ⇇ "§\n"(small.union(other) ⊇ small)
+}
+
++++ text stdout
+true true true true
+false true false true
+true true true true
+false true false true
+false false false false
+true
+true
+true
+true

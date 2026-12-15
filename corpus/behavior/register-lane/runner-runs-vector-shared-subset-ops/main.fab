@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_vector_shared_subset_ops"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit vector<f32, [3]> a ← [1.0, 2.0, 3.0] ↦ vector<f32, [3]>
+    sit vector<f32, [3]> b ← [4.0, 5.0, 6.0] ↦ vector<f32, [3]>
+    console.out ⇇ "§\n"(a.addita(b))
+    console.out ⇇ "§\n"(a.subtracta(b))
+    console.out ⇇ "§\n"(a.multiplicata(b))
+    console.out ⇇ "§\n"(a.dot(b))
+    console.out ⇇ "§\n"(a.cross(b))
+}
+
++++ text stdout
+[5.0, 7.0, 9.0]
+[-3.0, -3.0, -3.0]
+[4.0, 10.0, 18.0]
+32.0
+[-3.0, 6.0, -3.0]

@@ -1,0 +1,10 @@
++++ toml
+locale = "la"
+diagnostics = ["E1865"]
+
++++ faber
+importa ex "./shapes" sit shapes
+
+functio f(shapes.Arca a) → shapes.Arca {
+    redde mapa ex a sit x { redde x }
+}

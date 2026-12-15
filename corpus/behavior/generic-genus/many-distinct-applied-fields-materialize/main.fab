@@ -1,0 +1,153 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A finite package interning more than 64 distinct applied-class instances
+# still compiles and runs: materialization bounds the substitution depth of an
+# application lineage, not the package-wide count of distinct applications.
+class Cista<size N> {
+    mut int item
+}
+
+main {
+    let Cista<1> c1 ← Cista { item = 1 }
+    let Cista<2> c2 ← Cista { item = 2 }
+    let Cista<3> c3 ← Cista { item = 3 }
+    let Cista<4> c4 ← Cista { item = 4 }
+    let Cista<5> c5 ← Cista { item = 5 }
+    let Cista<6> c6 ← Cista { item = 6 }
+    let Cista<7> c7 ← Cista { item = 7 }
+    let Cista<8> c8 ← Cista { item = 8 }
+    let Cista<9> c9 ← Cista { item = 9 }
+    let Cista<10> c10 ← Cista { item = 10 }
+    let Cista<11> c11 ← Cista { item = 11 }
+    let Cista<12> c12 ← Cista { item = 12 }
+    let Cista<13> c13 ← Cista { item = 13 }
+    let Cista<14> c14 ← Cista { item = 14 }
+    let Cista<15> c15 ← Cista { item = 15 }
+    let Cista<16> c16 ← Cista { item = 16 }
+    let Cista<17> c17 ← Cista { item = 17 }
+    let Cista<18> c18 ← Cista { item = 18 }
+    let Cista<19> c19 ← Cista { item = 19 }
+    let Cista<20> c20 ← Cista { item = 20 }
+    let Cista<21> c21 ← Cista { item = 21 }
+    let Cista<22> c22 ← Cista { item = 22 }
+    let Cista<23> c23 ← Cista { item = 23 }
+    let Cista<24> c24 ← Cista { item = 24 }
+    let Cista<25> c25 ← Cista { item = 25 }
+    let Cista<26> c26 ← Cista { item = 26 }
+    let Cista<27> c27 ← Cista { item = 27 }
+    let Cista<28> c28 ← Cista { item = 28 }
+    let Cista<29> c29 ← Cista { item = 29 }
+    let Cista<30> c30 ← Cista { item = 30 }
+    let Cista<31> c31 ← Cista { item = 31 }
+    let Cista<32> c32 ← Cista { item = 32 }
+    let Cista<33> c33 ← Cista { item = 33 }
+    let Cista<34> c34 ← Cista { item = 34 }
+    let Cista<35> c35 ← Cista { item = 35 }
+    let Cista<36> c36 ← Cista { item = 36 }
+    let Cista<37> c37 ← Cista { item = 37 }
+    let Cista<38> c38 ← Cista { item = 38 }
+    let Cista<39> c39 ← Cista { item = 39 }
+    let Cista<40> c40 ← Cista { item = 40 }
+    let Cista<41> c41 ← Cista { item = 41 }
+    let Cista<42> c42 ← Cista { item = 42 }
+    let Cista<43> c43 ← Cista { item = 43 }
+    let Cista<44> c44 ← Cista { item = 44 }
+    let Cista<45> c45 ← Cista { item = 45 }
+    let Cista<46> c46 ← Cista { item = 46 }
+    let Cista<47> c47 ← Cista { item = 47 }
+    let Cista<48> c48 ← Cista { item = 48 }
+    let Cista<49> c49 ← Cista { item = 49 }
+    let Cista<50> c50 ← Cista { item = 50 }
+    let Cista<51> c51 ← Cista { item = 51 }
+    let Cista<52> c52 ← Cista { item = 52 }
+    let Cista<53> c53 ← Cista { item = 53 }
+    let Cista<54> c54 ← Cista { item = 54 }
+    let Cista<55> c55 ← Cista { item = 55 }
+    let Cista<56> c56 ← Cista { item = 56 }
+    let Cista<57> c57 ← Cista { item = 57 }
+    let Cista<58> c58 ← Cista { item = 58 }
+    let Cista<59> c59 ← Cista { item = 59 }
+    let Cista<60> c60 ← Cista { item = 60 }
+    let Cista<61> c61 ← Cista { item = 61 }
+    let Cista<62> c62 ← Cista { item = 62 }
+    let Cista<63> c63 ← Cista { item = 63 }
+    let Cista<64> c64 ← Cista { item = 64 }
+    let Cista<65> c65 ← Cista { item = 65 }
+    mut int total ← 0
+    total ← total + c1.item
+    total ← total + c2.item
+    total ← total + c3.item
+    total ← total + c4.item
+    total ← total + c5.item
+    total ← total + c6.item
+    total ← total + c7.item
+    total ← total + c8.item
+    total ← total + c9.item
+    total ← total + c10.item
+    total ← total + c11.item
+    total ← total + c12.item
+    total ← total + c13.item
+    total ← total + c14.item
+    total ← total + c15.item
+    total ← total + c16.item
+    total ← total + c17.item
+    total ← total + c18.item
+    total ← total + c19.item
+    total ← total + c20.item
+    total ← total + c21.item
+    total ← total + c22.item
+    total ← total + c23.item
+    total ← total + c24.item
+    total ← total + c25.item
+    total ← total + c26.item
+    total ← total + c27.item
+    total ← total + c28.item
+    total ← total + c29.item
+    total ← total + c30.item
+    total ← total + c31.item
+    total ← total + c32.item
+    total ← total + c33.item
+    total ← total + c34.item
+    total ← total + c35.item
+    total ← total + c36.item
+    total ← total + c37.item
+    total ← total + c38.item
+    total ← total + c39.item
+    total ← total + c40.item
+    total ← total + c41.item
+    total ← total + c42.item
+    total ← total + c43.item
+    total ← total + c44.item
+    total ← total + c45.item
+    total ← total + c46.item
+    total ← total + c47.item
+    total ← total + c48.item
+    total ← total + c49.item
+    total ← total + c50.item
+    total ← total + c51.item
+    total ← total + c52.item
+    total ← total + c53.item
+    total ← total + c54.item
+    total ← total + c55.item
+    total ← total + c56.item
+    total ← total + c57.item
+    total ← total + c58.item
+    total ← total + c59.item
+    total ← total + c60.item
+    total ← total + c61.item
+    total ← total + c62.item
+    total ← total + c63.item
+    total ← total + c64.item
+    total ← total + c65.item
+    console.out ⇇ "§\n"(total)
+}
+
++++ text stdout
+2145

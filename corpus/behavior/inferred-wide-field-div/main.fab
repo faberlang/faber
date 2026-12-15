@@ -1,0 +1,37 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Counts {
+    let int first
+    let int second
+}
+
+fn averaged(Counts counts) → int {
+    return (counts.first + counts.second + 1) / 2
+}
+
+fn remainder(Counts counts, int extra, int divisor) → int {
+    return (counts.first + counts.second + extra) % divisor
+}
+
+main {
+    console.out ⇇ "§\n"(averaged(Counts { first = 7, second = 0 }))
+    console.out ⇇ "§\n"(averaged(Counts { first = -3, second = -4 }))
+    console.out ⇇ "§\n"(remainder(Counts { first = 2000000000, second = 3000000000 }, 1, 7))
+    console.out ⇇ "§\n"(remainder(Counts { first = -7, second = 2 }, 0, 3))
+}
+
++++ text stdout
+4
+-3
+3
+1

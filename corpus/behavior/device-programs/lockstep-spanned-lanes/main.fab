@@ -1,0 +1,47 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel add_full(tf32[512] a, tf32[512] b, mut tf32[512] out) → void {
+    for from a with b at [i] thread lane let x with y {
+        out[[i]] ← x + y
+    }
+}
+@ public
+kernel add_tail(tf32[521] a, tf32[521] b, mut tf32[521] out) → void {
+    for from a with b at [i] thread lane let x with y {
+        out[[i]] ← x + y
+    }
+}
+main {
+    mut tf32[512] a_full ← tf32[512] {}
+    mut tf32[512] b_full ← tf32[512] {}
+    mut tf32[512] out_full ← tf32[512] {}
+
+    for exclusive 512 let i {
+        a_full[[i]] ← i ↦ f32
+        b_full[[i]] ← 1.0
+    }
+
+    add_full(a_full, b_full, mut out_full)
+
+    for from out_full at [i] let value {
+        assert value ≡ ((i + 1) ↦ f32)
+    }
+
+    mut tf32[521] a_tail ← tf32[521] {}
+    mut tf32[521] b_tail ← tf32[521] {}
+    mut tf32[521] out_tail ← tf32[521] {}
+
+    for exclusive 521 let i {
+        a_tail[[i]] ← i ↦ f32
+        b_tail[[i]] ← 1.0
+    }
+
+    add_tail(a_tail, b_tail, mut out_tail)
+
+    for from out_tail at [i] let value {
+        assert value ≡ ((i + 1) ↦ f32)
+    }
+}

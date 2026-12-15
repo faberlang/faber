@@ -1,0 +1,9 @@
++++ toml
+locale = "la"
+diagnostics = ["E1731"]
+
++++ faber
+@ shader_contract "banana"
+functio contract_fn() → bivalens {
+    redde verum
+}

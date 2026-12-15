@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+diagnostics = ["E1138"]
+
+[routes]
+host = "@demo/host"
+
++++ faber
+answer 'host:fetch' (string key) external → string
+
+fn helper() → string {
+    return call 'host:fetch' ("k") ↦ string
+}
+
+main {
+    let _ ? ← helper()
+}

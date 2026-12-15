@@ -1,0 +1,60 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# A1 ladder, run-time trailing-suffix bias: `o ⇇ x + bias` over `[B,D]`
+# and `[D]`, where both extents are read from `main`. Only the unambiguous
+# run-time suffix is admitted; differing literal shapes remain rejected.
+#
+#   faber run --device metal radix/corpus/acceptance/a1-bias-runtime -- <b> <d>
+#   faber run --device cpu   radix/corpus/acceptance/a1-bias-runtime -- <b> <d>
+#
+# Every output element is printed. The acceptance oracle below is the
+# deterministic exact-binary-fraction case B=2, D=3; device tests also build
+# their oracle directly from these input formulas at other run-time sizes.
+
+@ public
+kernel add_bias<size B, size D>(tensor<f32, [B, D]> x, tensor<f32, [D]> bias, mut tensor<f32, [B, D]> o) → void {
+    o ⇇ x + bias
+}
+
+@ cli { name = "a1-bias-runtime" }
+@ operand { type = int, binding = b }
+@ operand { type = int, binding = d }
+main args args {
+    let int b ← args.b
+    let int d ← args.d
+    let size B ← b
+    let size D ← d
+    mut tensor<f32, [size B, size D]> x ← tf32[size B, size D] {}
+    mut tensor<f32, [size D]> bias ← tf32[size D] {}
+
+    for exclusive b let i {
+        for exclusive d let j {
+            x[[i, j]] ← ((i * 7 + j * 3) % 11 ↦ f32) * 0.25 - 0.125
+        }
+    }
+
+    for exclusive d let j {
+        bias[[j]] ← ((j * 5 + 1) % 7 ↦ f32) * 0.125 + 0.0625
+    }
+
+    mut tensor<f32, [size B, size D]> o ← tf32[size B, size D] {}
+    add_bias(x, bias, mut o)
+
+    for exclusive b let i {
+        for exclusive d let j {
+            console.out ⇇ "§\n"( o[[i, j]])
+        }
+    }
+}
+
++++ text stdout
+0.0625
+1.4375
+1.9375
+1.8125
+3.1875
+0.9375

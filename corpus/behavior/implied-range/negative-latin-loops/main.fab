@@ -1,0 +1,43 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit numerus finis ← -3
+
+    itera ante -3 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera usque -1 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera ante finis sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera usque finis sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    varia numerus visum ← 0
+
+    itera ante 2, usque finis sit i, j {
+        visum ← visum + 1
+    }
+
+    itera ante -3 cum usque -1 sit i cum j {
+        visum ← visum + 1
+    }
+
+    console.out ⇇ "§\n"(visum)
+}
+
++++ text stdout
+0

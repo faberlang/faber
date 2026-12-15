@@ -1,0 +1,40 @@
++++ toml
+origin = "crates/radix-module/src/mir/lista_lift_test.rs::list_comparisons_lift_per_element_on_the_runner"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# `≺ ≻ ≼ ≽` lift per element over numeric lists and scalars;
+# `≅ ≇` and `≡` compare whole lists and return one `bivalens`.
+incipit {
+    sit lista<numerus> xs ← [1, 5, 3]
+    sit lista<numerus> ys ← [2, 4, 3]
+    console.out ⇇ "§\n"(xs ≺ ys)
+    console.out ⇇ "§\n"(xs ≻ ys)
+    console.out ⇇ "§\n"(xs ≼ ys)
+    console.out ⇇ "§\n"(xs ≽ ys)
+    console.out ⇇ "§\n"(xs ≅ ys)
+    console.out ⇇ "§\n"(xs ≇ ys)
+    console.out ⇇ "§\n"(xs ≼ 3)
+    console.out ⇇ "§\n"(3 ≼ xs)
+    console.out ⇇ "§\n"([1, 2] ≺ [1, 3])
+    console.out ⇇ "§\n"([1, 2] ≼ 2)
+    console.out ⇇ "§\n"(xs ≡ ys)
+}
+
++++ text stdout
+[verum, falsum, falsum]
+[falsum, verum, falsum]
+[verum, falsum, verum]
+[falsum, verum, verum]
+falsum
+verum
+[verum, falsum, verum]
+[falsum, verum, verum]
+[falsum, verum]
+[verum, verum]
+falsum

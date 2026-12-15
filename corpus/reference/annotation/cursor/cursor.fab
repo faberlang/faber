@@ -1,0 +1,21 @@
++++ toml
+embed = true
+term = "cursor"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "annotation", "annotation_sugar", "annotation_name"]
+category = "async"
+canonical = false
+summary = "The former generator posture annotation is retired."
+syntax = "@ cursor"
+diagnostics = ["E0293"]
+related = ["fiunt", "fiet"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ cursor
+fn stream() generator → int {
+    yield 1
+}

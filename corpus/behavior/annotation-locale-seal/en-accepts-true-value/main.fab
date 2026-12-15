@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-parser/src/annotation_locale_test.rs::cli_annotation_value_words_are_locale_sealed"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ cli { name = "tool" }
+@ option { binding = flag, long = "flag", type = bool, global = true }
+main args args { }

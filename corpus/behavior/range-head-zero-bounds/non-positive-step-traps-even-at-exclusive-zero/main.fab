@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut int stride ← 2
+    stride ← stride - 5
+
+    for exclusive 0 step stride let i {
+        console.out ⇇ "§\n"(i)
+    }
+}
+
++++ text stdout

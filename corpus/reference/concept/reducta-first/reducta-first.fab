@@ -1,0 +1,94 @@
++++ toml
+embed = true
+term = "reducta-first"
+explains = ["reducta-first"]
+kind = "concept"
+grammar = ["latex_explain_section", "reducta_expr", "reducta_op", "reducta_body", "apud_clause", "reducta_head"]
+productions = ["reducta_expr", "reducta_head", "reducta_op", "reducta_body", "apud_clause"]
+category = "reduction"
+canonical = true
+summary = "First-match reduction: `reduce` via `first` from <tensor> `let` x { `return` <predicate> } yields the first live element (row-major) whose predicate holds, `none` for no match and empty sources."
+syntax = "reduce via first from <source> [at [coords]] let <binder> { return <predicate> }"
+related = ["nihil", "summa"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+\texttt{reduce via first} (Latin \texttt{reducta via prima}) picks the first
+element of a tensor or matrix that satisfies a predicate. Walk the source in
+row-major order, $s_0, s_1, \dots$, and let $p$ be the predicate; the result is
+\[
+  \mathrm{first}(S, p) =
+  \begin{cases}
+    s_k, & k = \min\{\, i : p(s_i) \,\},\\
+    \texttt{none}, & \text{if no such } i \text{ exists.}
+  \end{cases}
+\]
+Because \texttt{none} is a possible answer even over a source that is never
+empty, the result type is always $T \cup \texttt{none}$. The body is the
+predicate and ends in \texttt{return}. Selection is not an early exit: the
+predicate runs on every element, the ones after the first match included, so a
+fault raised by the predicate on a later element still stops the run instead of
+turning into \texttt{none}. \texttt{at [i, j]} names the coordinates, one
+per axis.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Settle the absent case where the value is used, with \texttt{coalesce}:
+        \texttt{reduce via first from xs let x \{ return x ≻ 2.0 \} coalesce 0.0}
+        gives a plain \texttt{float}.
+  \item Bind \texttt{at [i, j]} for a matrix source; one name per axis.
+  \item Keep the predicate pure; it is a fold term, so output and writes
+        outside the body are refused.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Reducing a \texttt{list} (\texttt{E1027}):} the source must be
+        a tensor, a matrix or a written range; convert the list first.
+  \item \textbf{Returning the result as a plain value (\texttt{E1016}):} the
+        reduction can produce no value, so a \texttt{float} result slot needs
+        \texttt{coalesce} or a provably non-empty source.
+  \item \textbf{Expecting an index or an early exit:} the result is the element
+        itself, and the predicate still runs after the first match.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+fn pick_first(tf32[3] xs) → float ∪ none {
+    return reduce via first from xs let x ∴ x ≻ 2.0
+}
+
+fn pick_none(tf32[2] xs) → float ∪ none {
+    return reduce via first from xs let x ∴ x ≻ 9.0
+}
+
+fn pick_empty(tf32[0] xs) → float ∪ none {
+    return reduce via first from xs let x ∴ x ≻ 0.0
+}
+
+fn pick_cell(tf32[2, 2] m) → float ∪ none {
+    return reduce via first from m at [i, j] let x ∴ x ≻ 1.0
+}
+
+main {
+    let tf32[3] xs ← [1.0, 5.0, 3.0] ↦ tensor<f32, [3]>
+    console.out ⇇ "§\n"(pick_first(xs))
+    let tf32[2] ys ← [1.0, 2.0] ↦ tensor<f32, [2]>
+    console.out ⇇ "§\n"(pick_none(ys))
+    let tf32[0] empty_tensor ← empty
+    console.out ⇇ "§\n"(pick_empty(empty_tensor))
+    let list<f32> flat ← [0.5, 2.0, 3.0, 4.0]
+    let tf32[2, 2] m ← flat ↦ tensor<f32, [2, 2]>
+    console.out ⇇ "§\n"(pick_cell(m))
+}
+
++++ text stdout
+5.0
+none
+none
+2.0

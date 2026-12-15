@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    let inf a ← 1
+    let inf b ← 2
+    let inf c ← a + b
+}

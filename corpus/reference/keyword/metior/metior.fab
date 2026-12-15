@@ -1,0 +1,43 @@
++++ toml
+embed = true
+term = "metior"
+explains = ["metior"]
+kind = "keyword"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "proba_stmt", "proba_modifier", "adfirma_stmt", "expression", "literal"]
+productions = ["proba_modifier"]
+category = "testing"
+canonical = true
+summary = "Marks a test for measured execution."
+syntax = "bench"
+related = ["proba", "temporis", "prima"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ latex explain
+\subsection*{Model}
+\texttt{bench} (\texttt{metior}) marks a test for measured execution.
+It is a test modifier, placed after the test name and before its body.
+\texttt{faber test} refuses to run benchmarks; the example is checked for
+compilation rather than executed as an ordinary test.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Give the measured test a descriptive name and keep its body focused.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using the Latin spelling in an English file:} write
+        \texttt{bench}, not \texttt{metior}.
+  \item \textbf{Expecting an ordinary test run to execute it:} benchmark
+        cases are not run by \texttt{faber test}.
+\end{itemize}
+
++++ faber
+test "measured arithmetic" bench {
+    assert 1 + 1 ≡ 2
+}
+
++++ text stdout

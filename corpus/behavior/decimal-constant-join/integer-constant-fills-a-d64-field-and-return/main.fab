@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-module/src/mir/decimal_constant_join_test.rs::integer_constant_fills_a_d64_field_and_return"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus P {
+    varia d64 v
+}
+
+functio five() → d64 {
+    redde 5
+}
+
+incipit {
+    sit P p ← P { v = 7 }
+    console.out ⇇ "§\n"(p.v)
+    console.out ⇇ "§\n"(five())
+}
+
++++ text stdout
+7
+5

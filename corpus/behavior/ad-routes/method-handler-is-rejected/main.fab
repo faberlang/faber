@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/ad_routes_test.rs::method_handler_is_rejected"
+locale = "la"
+diagnostics = ["E1460"]
+
+[routes]
+x = "@demo/x"
+
++++ faber
+genus G {
+    @ ad 'x:y'
+    functio m() { }
+}

@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::display_print_interpolation_and_composites"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# An `inf` value displays in full decimal, alone, interpolated and inside
+# lists.
+incipit {
+    sit inf big ← 18446744073709551616
+    sit inf neg ← -18446744073709551616
+    console.out ⇇ "§\n"(big)
+    console.out ⇇ "§\n"(neg)
+    console.out ⇇ "§\n"("x§y"(big))
+    sit lista<inf> xs ← [big, neg, 1]
+    console.out ⇇ "§\n"(xs)
+}
+
++++ text stdout
+18446744073709551616
+-18446744073709551616
+x18446744073709551616y
+[18446744073709551616, -18446744073709551616, 1]

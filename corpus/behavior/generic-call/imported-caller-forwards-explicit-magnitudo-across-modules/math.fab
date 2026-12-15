@@ -1,0 +1,12 @@
++++ toml
+locale = "la"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ publica
+functio sink<magnitudo M, magnitudo N>(tensor<f32, [M, N]> x) → tensor<f32, [M, N]> {
+    redde x
+}

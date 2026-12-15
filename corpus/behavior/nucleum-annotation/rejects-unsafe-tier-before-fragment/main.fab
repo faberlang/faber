@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-parser/src/nucleum_annotation_test.rs::retired_fragment_behavior_fixtures_report_retirement"
+locale = "la"
+diagnostics = ["E0350"]
+
++++ faber
+@ nucleum intutus fragment
+functio k() → vacuum { }

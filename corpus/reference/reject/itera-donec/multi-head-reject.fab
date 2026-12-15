@@ -1,0 +1,24 @@
++++ toml
+embed = true
+locale = "en"
+term = "itera-donec-multi-head-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt"]
+canonical = false
+summary = "`until` is refused on a comma multi-head `for` loop."
+no_expected = "rejects"
+diagnostic = "E1770"
+diagnostics = ["E1770"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+main {
+    for exclusive 3, exclusive 3 let i, j until i ≡ 1 {
+        console.out ⇇ "§\n"(i + j)
+    }
+}

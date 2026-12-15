@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/scalar_order_test.rs::en_interval_helper_accepts_ascii_literal_bounds"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio drop_between(textus s, textus ∪ nihil infimum vel nulla, textus ∪ nihil supremum vel nulla) → textus {
+    redde s
+}
+
+incipit {
+    console.out ⇇ "§\n"(drop_between("hello", 'a', 'z'))
+}

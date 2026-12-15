@@ -1,0 +1,48 @@
++++ toml
+origin = "crates/radix-mir-lower/src/lower/decimal_switch_test.rs::decimal_integer_switch_patterns_use_scaled_carriers"
+locale = "en"
+
+[case.targets.clif-jit]
+
++++ faber
+fn hexadecimal(d64 n) → int {
+    switch n {
+        case 0xFF { return 1 }
+        case -0xFF { return -1 }
+        default { return 0 }
+    }
+}
+
+fn decimal_pattern(d64 n) → int {
+    switch n {
+        case 255 { return 1 }
+        case -255 { return -1 }
+        default { return 0 }
+    }
+}
+
+fn narrow(decimal[32, 2] n) → int {
+    switch n {
+        case 0xFF { return 1 }
+        case -0xFF { return -1 }
+        default { return 0 }
+    }
+}
+
+main {
+    let d64 positive ← 255.0
+    let d64 tiny ← 0.00000255
+    let d64 negative ← -255.0
+    assert hexadecimal(positive) ≡ 1
+    assert hexadecimal(tiny) ≡ 0
+    assert hexadecimal(negative) ≡ -1
+    assert decimal_pattern(positive) ≡ 1
+    assert decimal_pattern(tiny) ≡ 0
+    assert decimal_pattern(negative) ≡ -1
+    let decimal[32, 2] narrow_positive ← 255.0
+    let decimal[32, 2] narrow_negative ← -255.0
+    let decimal[32, 2] narrow_tiny ← 2.55
+    assert narrow(narrow_positive) ≡ 1
+    assert narrow(narrow_negative) ≡ -1
+    assert narrow(narrow_tiny) ≡ 0
+}

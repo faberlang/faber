@@ -1,0 +1,52 @@
++++ toml
+term = "host lane launch"
+kind = "concept"
+grammar = ["itera_stmt"]
+locale = "en"
+category = "loop"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn start() → int {
+    console.out ⇇ "§\n"(42)
+    return 0
+}
+
+main {
+    let list<int> input ← [2, 4, 6]
+    mut list<int> output ← [0, 0, 0]
+
+    for from input[start() ‥ 3] at [i] thread lane let value {
+        output[i] ← value
+    }
+
+    console.out ⇇ "§\n"(output[0])
+    console.out ⇇ "§\n"(output[1])
+    console.out ⇇ "§\n"(output[2])
+
+    for from input[0 ‥ 3] at [i] thread lane let value {
+        output[i] ← value + 1
+    }
+
+    console.out ⇇ "§\n"(output[0])
+
+    mut list<int> untouched ← [9]
+
+    for from input[0 ‥ 0] at [i] thread lane let value {
+        untouched[i] ← value
+    }
+
+    console.out ⇇ "§\n"(untouched[0])
+}
+
++++ text stdout
+42
+2
+4
+6
+3
+9

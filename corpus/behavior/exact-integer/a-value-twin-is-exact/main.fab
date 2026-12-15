@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::value_twin_is_exact_and_checked_at_the_store"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "the value twin is exact until its store (ss1)" {
+    proba "u8 200 addita 100 is 300" {
+        sit u8 x ← 200
+        adfirma x.addita(100) ≡ 300
+    }
+}

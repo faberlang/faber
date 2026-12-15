@@ -1,0 +1,38 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia u32 a ← 300
+    varia u32 b ← 300
+    varia u32 large ← 4294967295
+    varia i16 negative ← -2
+    varia modulus<u8> one ← 1
+    varia modulus<u8> shift_a ← 200
+    varia modulus<u8> shift_b ← 100
+    sit modulus<u8> product ← a * b
+    sit modulus<u8> nested ← (a * b) + a
+    sit modulus<u8> overflow ← (large * large) * large
+    sit modulus<u8> signed ← negative * a
+    sit modulus<u8> shifted ← one ⇐ (shift_a + shift_b)
+    sit modulus<u8> right_shifted ← one ⇒ (shift_a + shift_b)
+    console.out ⇇ "§\n"(product)
+    console.out ⇇ "§\n"(nested)
+    console.out ⇇ "§\n"(overflow)
+    console.out ⇇ "§\n"(signed)
+    console.out ⇇ "§\n"(shifted)
+    console.out ⇇ "§\n"(right_shifted)
+}
+
++++ text stdout
+144
+188
+255
+168
+0
+0

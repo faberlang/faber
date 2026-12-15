@@ -1,0 +1,47 @@
++++ toml
+locale = "en"
+summary = "Indexed device kernels preserve last-match overwrite, apply product, and accumulate duplicate IDs in an axis-one gather gradient."
+
+[case.targets.clif-jit]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel update(tf32[2, 3] dst, tensor<i32, [3]> ids, tf32[2, 3] src) → tf32[2, 3] {
+    return dst.scatter(axis 1, ids, src)
+}
+
+@ public
+kernel multiply<via V ∈ [sum, product]>(tf32[2, 3] dst, tensor<i32, [3]> ids, tf32[2, 3] src) → tf32[2, 3] {
+    return dst.scatter<via V>(axis 1, ids, src)
+}
+
+@ faber { lane = "air" }
+@ faber backward "pick_backward"
+@ public
+kernel pick(tf32[2, 3] x, tensor<i32, [3]> ids) → f32 {
+    return x.gather(axis 1, ids).sum()
+}
+
+main {
+    let tf32[2, 3] x ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ tensor<f32, [2, 3]>
+    let tf32[2, 3] src ← [[10.0, 20.0, 30.0], [40.0, 50.0, 60.0]] ↦ tensor<f32, [2, 3]>
+    let tensor<i32, [3]> ids ← [2, 0, 2] ↦ tensor<i32, [3]>
+    let tf32[2, 3] updated ← update(x, ids, src)
+    console.out ⇇ "§\n"(updated)
+    console.out ⇇ "§\n"(multiply<via product>(x, ids, src))
+    console.out ⇇ "§\n"(pick(x, ids))
+    let _ gs ← pick_backward(x, ids, null, 1.0)
+    let tf32[2, 3] gradient ← gs[0]
+    console.out ⇇ "§\n"(gradient)
+}
+
++++ text stdout
+[20.0, 2.0, 30.0, 50.0, 5.0, 60.0]
+[20.0, 2.0, 900.0, 200.0, 5.0, 14400.0]
+23.0
+[1.0, 0.0, 2.0, 1.0, 0.0, 2.0]

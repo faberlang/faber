@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Compatibility entrypoint for broad local validation.
+#
+# ./scripta/test --full  →  stages 1–5 (gate → grammar).
+# Prefer explicit stages: ./scripta/test --stage 1-4 (cheap lanes).
+# Target verification is the separate surface: faber corpus corpus/reference
+# --target <t> (release shape: ./scripta/corpus-release).
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+./scripta/test --full "$@"

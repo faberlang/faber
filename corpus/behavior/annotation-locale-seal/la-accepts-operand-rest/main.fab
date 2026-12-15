@@ -1,0 +1,10 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ cli { nomen = "demo" }
+@ operandus ceteri lista<textus> names
+incipit argumenta args {}

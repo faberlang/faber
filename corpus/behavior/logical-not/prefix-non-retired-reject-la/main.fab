@@ -1,0 +1,12 @@
++++ toml
+locale = "la"
+diagnostics = ["E1885", "E1885"]
+
++++ faber
+incipit {
+    sit bivalens signum ← verum
+    sit bivalens a ← non signum
+    sit bivalens b ← non(signum)
+    sit bivalens ? ← a
+    sit bivalens ? ← b
+}

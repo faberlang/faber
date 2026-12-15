@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/k8_filum_independence_test.rs::explicit_copied_storage_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    varia tensor<numerus, [4]> grid ← vacua
+    varia tensor<numerus, [4]> independent ← exemplum grid
+
+    itera ex grid apud [i] filum lane sit value {
+        grid[i] ← independent[0]
+    }
+}

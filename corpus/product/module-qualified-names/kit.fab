@@ -1,0 +1,31 @@
++++ toml
+locale = "en"
+
++++ faber
+# kit: exported names that collide with target-language words, an exported
+# union matched by qualified variant, and a generic class used by alias.
+module kit
+
+@ public
+fn void() → int {
+    return 1
+}
+
+@ public
+fn result(int n) → int ⇥ string {
+    if n ≺ 0 {
+        throw "negative §"(n)
+    }
+
+    return n * 2
+}
+
+@ public
+class Box<T> {
+    let T value
+}
+
+@ public
+class Token {
+    let int id
+}

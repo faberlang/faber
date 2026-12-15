@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
++++ faber
+fn step(int x) → int {
+    return x * 2 - 3
+}
+
+fn nested(int x) → int {
+    let int keep ← x + 5
+    let int first ← step(x)
+    let int second ← step(first)
+    return keep + first * 3 - second
+}
+
+@ public
+fn evm_entry(int a) → int {
+    let int saved ← a * 7 + 11
+    let int first ← nested(a)
+    let int second ← nested(a - 2)
+    return saved + first * 5 - second
+}

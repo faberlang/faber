@@ -1,0 +1,25 @@
++++ toml
+embed = true
+term = "bounded-value-spread"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "binding_decl", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "array_literal", "expression"]
+category = "binding"
+canonical = false
+summary = "Spreading a named list of bounded values requires an explicit acquisition."
+syntax = "[sparge xs] — rejected"
+related = ["copy", "own", "ref"]
+locale = "la"
+diagnostic = "E1666"
+diagnostics = ["E1666"]
+
+[case.expect]
+check_only = true
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<lista<numerus, [4]>> xs ← [[1]]
+    sit _ exitus ← [sparge xs]
+    console.out ⇇ "§\n"(exitus[0][0])
+}

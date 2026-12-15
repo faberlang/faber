@@ -1,0 +1,42 @@
++++ toml
+locale = "en"
+
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+main {
+    let tensor<i64, [4]> v ↤ [10, 30, 20, 30]
+    let [desc_vals, desc_idxs] ← v.topk<size 3>()
+    console.out ⇇ "§\n"(desc_vals.flatten())
+    console.out ⇇ "§\n"(desc_idxs.flatten())
+
+    let [asc_vals, asc_idxs] ← v.topk<size 2, via asc>()
+    console.out ⇇ "§\n"(asc_vals.flatten())
+    console.out ⇇ "§\n"(asc_idxs.flatten())
+
+    let tensor<i64, [2, 3, 2]> cube ↤ [10, 5, 30, 5, 20, 1, 4, 9, 4, 2, 7, 9]
+    let [mid_vals, mid_idxs] ← cube.topk<size 2>(axis 1)
+    console.out ⇇ "§\n"(mid_vals.shape())
+    console.out ⇇ "§\n"(mid_vals.flatten())
+    console.out ⇇ "§\n"(mid_idxs.flatten())
+
+    let [empty_vals, empty_idxs] ← v.topk<size 0>()
+    console.out ⇇ "§\n"(empty_vals.shape())
+    console.out ⇇ "§\n"(empty_vals.flatten())
+    console.out ⇇ "§\n"(empty_idxs.flatten())
+}
+
++++ text stdout
+[30, 30, 20]
+[1, 3, 2]
+[10, 20]
+[0, 2]
+[2, 2, 2]
+[30, 5, 20, 5, 7, 9, 4, 9]
+[1, 0, 2, 1, 2, 0, 0, 2]
+[0]
+[]
+[]

@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_bracket_test.rs::tensor_bracket_range_write_refused"
+locale = "la"
+diagnostics = ["E1266"]
+
++++ faber
+functio put(varia tf32[4] t) → vacuum {
+    t[0 ‥ 2] ← 1.0
+}

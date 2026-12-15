@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/optional_element_get_test.rs::map_get_over_optional_value_stores_into_optional_cell"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tabula<textus, numerus ∪ nihil> m ← { "a": 1 }
+    sit numerus ∪ nihil a ← m.accipe("a")
+    console.out ⇇ "§\n"(a)
+}

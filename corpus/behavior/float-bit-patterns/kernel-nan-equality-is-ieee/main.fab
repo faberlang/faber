@@ -1,0 +1,44 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A lane compares each value with itself. NaN alone is unequal to itself.
+@ public
+kernel compare(tensor<f32, [4]> source, mut tensor<i32, [4]> equal, mut tensor<i32, [4]> unequal) → void {
+    for from source at [i] thread lane let value {
+        if value ≡ value {
+            equal[[i]] ← 1
+        }
+
+        if value ≢ value {
+            unequal[[i]] ← 1
+        }
+    }
+}
+
+main {
+    let f64 zero ← 0.0
+    mut tensor<f32, [4]> source ← tf32[4] {}
+    source[[0]] ← (zero / zero) ↦ f32
+    source[[1]] ← ∞
+    source[[2]] ← -∞
+    source[[3]] ← 0.0
+    mut tensor<i32, [4]> equal ← ti32[4] {}
+    mut tensor<i32, [4]> unequal ← ti32[4] {}
+    compare(source, mut equal, mut unequal)
+
+    for exclusive 4 let i {
+        console.out ⇇ "§ §\n"(equal[[i]], unequal[[i]])
+    }
+}
+
++++ text stdout
+0 1
+1 0
+1 0
+1 0

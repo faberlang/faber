@@ -1,0 +1,37 @@
++++ toml
+embed = true
+term = "↦"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "expression", "literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "nota_stmt"]
+category = "conversion"
+summary = "Bounded list<b8, [N]> converts to an unbounded list<u8> prefix."
+syntax = "list<b8, [N]> ↦ list<u8>"
+related = ["↦", "list<b8>", "lista", "u8"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# bounded list<b8, [N]> to list<u8> — compile-admitted byte-list bridge
+# =============================================================================
+#
+# What this teaches:
+#   • The bounded byte carrier can be widened to the explicit u8 list bridge.
+#   • Only initialized bytes participate; the capacity is not a list length.
+#
+# Common mistakes:
+#   • using an unsized integer element type — the byte bridge requires
+#     `list<u8>`.
+
+main {
+    let list<b8, [8]> raw ← |61 62| ↦ list<b8, [8]>
+    let list<u8> out ← raw ↦ list<u8>
+    console.out ⇇ "§\n"(out)
+}
+
++++ text stdout
+[97, 98]

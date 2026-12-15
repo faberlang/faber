@@ -1,0 +1,71 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range"]
+canonical = false
+summary = "Optional reduction results copy, reassign, test nil and coalesce lazily across calls."
+syntax = "let int ∪ none result ← reduce via max exclusive <end>"
+related = ["reduce", "coalesce", "nulla"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn identity(int ∪ none value) → int ∪ none {
+    return value
+}
+
+fn noisy() → int {
+    console.out ⇇ "§\n"( "fallback")
+    return 42
+}
+
+main {
+    let int ∪ none empty ← reduce via max exclusive 0
+    let int ∪ none winner ← reduce via min inclusive 2
+    console.out ⇇ "§\n"( empty coalesce 7)
+    console.out ⇇ "§\n"( winner coalesce noisy())
+
+    if empty ⊨ none {
+        console.out ⇇ "§\n"( "empty is none")
+    }
+
+    if winner ⊭ none {
+        console.out ⇇ "§\n"( "winner present")
+    }
+
+    mut int ∪ none result ← 5
+    let int ∪ none copy ← result
+    result ← reduce via max reverse -1 … 3 let k {
+        return k * 2
+    }
+    console.out ⇇ "§\n"( copy coalesce 8)
+    console.out ⇇ "§\n"( result coalesce 9)
+    result ← null
+    console.out ⇇ "§\n"( result coalesce 10)
+    console.out ⇇ "§\n"( identity(null))
+    console.out ⇇ "§\n"( identity(12))
+    console.out ⇇ "§\n"( identity(empty))
+    console.out ⇇ "§\n"( identity(winner))
+    console.out ⇇ "§\n"( empty coalesce noisy())
+}
+
++++ text stdout
+7
+0
+empty is none
+winner present
+5
+6
+10
+none
+12
+none
+0
+fallback
+42

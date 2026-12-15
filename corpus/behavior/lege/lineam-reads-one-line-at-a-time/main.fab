@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/lege_read_test.rs::read_read_line_yields_one_line_at_a_time"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit textus ∪ nihil a ← console.read_line()
+    sit textus ∪ nihil b ← console.read_line()
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+}
+
++++ text stdin
+one
+two
+
++++ text stdout
+one
+two

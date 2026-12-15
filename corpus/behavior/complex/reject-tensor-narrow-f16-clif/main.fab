@@ -1,0 +1,19 @@
++++ toml
+origin = "narrow complex f16 list and tensor clif roundtrip"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<complex<f16>> half_list ← [complex<f16> { re ← 1.0, im ← -2.0 }, complex<f16> { re ← -0.5, im ← 4.0 }]
+    let tensor<complex<f16>, [2]> half_tensor ← half_list ↦ tensor<complex<f16>, [2]>
+    let list<complex<f16>> half_back ← half_tensor ↦ list<complex<f16>>
+    console.out ⇇ "§\n"(half_back ≡ half_list)
+}
+
++++ text stdout
+true

@@ -1,0 +1,101 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# A nested scalar-only class parameter on the genus kernel ABI.
+#
+#   faber run --device cpu radix/corpus/device/c4-nested-genus
+#
+# `Config` nests `Inner`, which nests `Deep` and a vector field: every field is
+# a scalar or a vector, so the class packs into uniform bytes recursively.
+# Before nested fields were admitted, the same configuration had to be spelled
+# as one flat class (the workaround): `head`, `factor`, `bias`, `v2` as direct
+# fields. That flattened class is this case's specification — the nested class
+# must pack the same values at the nested offsets and the kernel must read the
+# same numbers through the chained fields `p.inner.factor`, `p.inner.deep.bias`
+# and `p.inner.v2`.
+#
+# Oracle: the `+++ text stdout` section below is the expected stdout of
+#     faber run --device cpu radix/corpus/device/c4-nested-genus
+class Deep {
+    let f32 bias
+}
+
+class Inner {
+    let f32 factor
+    let Deep deep
+    let vector<f32, [2]> v2
+}
+
+class Config {
+    let f32 head
+    let Inner inner
+    let i32 tail
+}
+
+@ kernel
+@ public
+fn probe(Config p, tensor<f32, [_, _]> src, mut tensor<f32, [_, _]> out) → void {
+    for from src at [r, c] thread lane let s {
+        if r ≡ 0 {
+            if c ≡ 0 {
+                out[[r, c]] ← p.head
+            }
+
+            if c ≡ 1 {
+                out[[r, c]] ← p.inner.factor
+            }
+
+            if c ≡ 2 {
+                out[[r, c]] ← p.inner.deep.bias
+            }
+        }
+
+        if r ≡ 1 {
+            if c ≡ 0 {
+                let vector<f32, [2]> v ← p.inner.v2
+                out[[r, c]] ← v[0]
+            }
+
+            if c ≡ 1 {
+                let vector<f32, [2]> v ← p.inner.v2
+                out[[r, c]] ← v[1]
+            }
+
+            if c ≡ 2 {
+                out[[r, c]] ← (p.tail ↦ f32) + (p.inner.factor ↦ f32)
+            }
+        }
+    }
+}
+
+main {
+    let Config p ← Config {
+        head = 0.5,
+        inner = Inner {
+            factor = 1.25,
+            deep = Deep { bias = -2.5 },
+            v2 = [3.5, -4.25] ↦ vector<f32, [2]>
+        },
+        tail = 7
+    }
+    mut tensor<f32, [2, 3]> src ← tf32[2, 3] {}
+    mut tensor<f32, [2, 3]> out ← tf32[2, 3] {}
+    probe(p, src, mut out)
+
+    for exclusive 2 let r {
+        for exclusive 3 let c {
+            console.out ⇇ "§\n"( out[[r, c]])
+        }
+    }
+}
+
++++ text stdout
+0.5
+1.25
+-2.5
+3.5
+-4.25
+8.25

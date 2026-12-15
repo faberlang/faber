@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+diagnostics = ["E1242"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<f32> flat ← [1.0, 0.0, 0.0, 0.0]
+    let tensor<f32, [4]> x ← flat ↦ tensor<f32, [4]>
+    let list<f32> table_flat ← [0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
+    let tensor<f32, [1, 2, 3]> rope_table ← table_flat ↦ tensor<f32, [1, 2, 3]>
+    let tensor<f32, [4]> y ← x.rope_half<size 4>(0, rope_table)
+    console.out ⇇ "§\n"( y)
+}

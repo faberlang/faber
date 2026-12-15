@@ -1,0 +1,10 @@
+# Identical-to-en exemptions for the `fr` reader pack — shrink-only list.
+# Every entry in this file must have pack = "fr".
+#
+# Reason:
+# - "language-neutral": the text has no translatable word — only glyphs,
+#   tokens, placeholders, or code names.
+
+entry = [
+    { pack = "fr", code = "E0576", field = "message", reason = "language-neutral" },
+]

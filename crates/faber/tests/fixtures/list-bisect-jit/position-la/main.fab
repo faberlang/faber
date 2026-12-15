@@ -1,0 +1,33 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> xs ← [10, 20, 20, 30]
+    console.out ⇇ "§\n"(xs.biseca(20))
+    console.out ⇇ "§\n"(xs.biseca<via superior>(20))
+    console.out ⇇ "§\n"(xs.biseca(5))
+    console.out ⇇ "§\n"(xs.biseca(35))
+    console.out ⇇ "§\n"(xs.positio(functio (numerus v) ∴ v ≻ 10))
+    console.out ⇇ "§\n"(xs.positio(functio (numerus v) ∴ v ≻ 99))
+    console.out ⇇ "§\n"(xs.positio(functio (numerus v) ∴ v ≡ 20))
+    sit lista<numerus> vacua ← []
+    console.out ⇇ "§\n"(vacua.biseca(20))
+    console.out ⇇ "§\n"(vacua.biseca<via superior>(20))
+}
+
++++ text stdout
+1
+3
+0
+4
+1
+nihil
+1
+0
+0

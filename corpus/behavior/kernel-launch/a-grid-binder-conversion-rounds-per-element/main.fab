@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn total(tensor<f32, [4]> a) → i32 {
+    return reduce via sum from a at [i] thread lane let x ↦ i32 via floor ⊥ 7 {
+        return x
+    }
+}
+
+main {
+    let tensor<f32, [4]> a ← [1.9, -1.1, 2.6, 9999999999.0] ↦ tensor<f32, [4]>
+    console.out ⇇ "§\n"(total(a))
+}
+
++++ text stdout
+8

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/null_narrowing_test.rs::refinement_restored_after_if_statement"
+locale = "la"
+diagnostics = ["E0539"]
+
++++ faber
+functio f(textus ∪ nihil x) → numerus { si x ⊨ nihil { redde 0 } secus { redde x.longitudo() } redde x.longitudo() }

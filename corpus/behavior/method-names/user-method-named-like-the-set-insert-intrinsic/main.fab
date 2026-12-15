@@ -1,0 +1,36 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A genus whose own method shares the name of the collection intrinsic `adde`:
+# the statement-level call is the user's method, not a list append.
+genus Acervus {
+    varia numerus summa
+
+    functio adde(numerus n) → vacuum {
+        ego.summa ← ego.summa + n
+    }
+
+    functio lege() → numerus {
+        redde ego.summa
+    }
+}
+
+incipit {
+    varia Acervus a ← Acervus { summa = 1 }
+    a.adde(4)
+    a.adde(5)
+    console.out ⇇ "§\n"(a.lege())
+    varia copia<numerus> xs ← [1]
+    xs.adde(2)
+    console.out ⇇ "§\n"(xs.longitudo())
+}
+
++++ text stdout
+10
+2

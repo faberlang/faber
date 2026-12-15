@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_matmul_rank_agnostic_param_rejects"
+locale = "la"
+diagnostics = ["E0958"]
+
++++ faber
+importa ex "norma:console"
+
+functio bad<magnitudo Figura>(tensor<f32, Figura> a, tensor<f32, Figura> b) → tensor<f32, Figura> {
+    redde a.matmul(b)
+}
+
+console.out ⇇ "§\n"("rankagnostic ok")

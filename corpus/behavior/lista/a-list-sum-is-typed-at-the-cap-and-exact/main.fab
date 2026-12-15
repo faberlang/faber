@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::list_sum_is_typed_at_the_cap_and_exact"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "the .summa() method is typed like the construct (ss4, rulings 17, 21)" {
+    proba "i8 terms" {
+        sit lista<i8> a ← [100, 100, -100]
+        adfirma a.summa() ≡ 100
+    }
+    proba "partial sums at the cap are exact" {
+        sit lista<numerus> a ← [9223372036854775807, 1, -1]
+        adfirma a.summa() ≡ 9223372036854775807
+    }
+    proba "u8 terms sum wide" {
+        sit lista<u8> c ← [200, 100]
+        adfirma c.summa() ≡ 300
+    }
+    proba "only the store applies the slot policy" {
+        sit lista<i8> a ← [100, 100, -100]
+        varia i8 t ← a.summa()
+        adfirma t ≡ 100
+    }
+}

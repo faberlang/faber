@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::matrix_conversio_materialization_rejects_literal_source_parametric_shape"
+locale = "la"
+diagnostics = ["E1391"]
+
++++ faber
+functio cast<magnitudo R, magnitudo C>() → matrix<f32, [R, C]> {
+    redde [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [R, C]>
+}

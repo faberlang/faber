@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-module/src/mir/ledger_lower_test.rs::ledger_eq_print_follows_insertion_order"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A ledger prints its entries in insertion order, like a JSON object written
+# in slot order.
+main {
+    mut ledger<string, int> x ← { "b": 2, "a": 1 }
+    console.out ⇇ "§\n"(x)
+}
+
++++ text stdout
+{"b": 2, "a": 1}

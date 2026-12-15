@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+category = "training"
+summary = "Record leaf paths are not valid backward parameter selections."
+diagnostics = ["E1910"]
+
++++ faber
+@ radix { lane = "air", backward = "loss_backward", wrt = ["weights.a"] }
+fn loss(record<a: tf32[2], b: tf32[2]> weights) → f32 {
+    return weights.a.sum() + weights.b.sum()
+}
+
+main {
+    pass
+}

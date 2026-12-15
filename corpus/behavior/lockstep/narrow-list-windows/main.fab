@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn first(list<i16> xs, i16 n) → int {
+    mut i32 total ← 0
+
+    for from xs[0 ‥ n] let x {
+        total ← total + x
+        break
+    }
+
+    return total
+}
+
+main {
+    console.out ⇇ "§\n"(first([3, 5, 7], 2))
+    console.out ⇇ "§\n"(first([3, 5, 7], 0))
+}
+
++++ text stdout
+3
+0

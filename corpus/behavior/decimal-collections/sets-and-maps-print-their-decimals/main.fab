@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-hir-python/src/map_set_test.rs::set_and_map_of_decimals_carry_a_display_hint"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A set and a map holding d64 print their elements as decimals, not as floats
+# or raw integers.
+main {
+    mut set<d64> s ← []
+    s.add(1.5)
+    mut map<string, d64> m ← {}
+    m.put("a", 0.25)
+    m.put("b", 2.0)
+    console.out ⇇ "§\n"(s)
+    console.out ⇇ "§\n"(m)
+}
+
++++ text stdout
+[1.5]
+{"a": 0.25, "b": 2}

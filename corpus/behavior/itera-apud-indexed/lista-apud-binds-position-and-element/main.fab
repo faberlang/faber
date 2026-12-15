@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/itera_apud_indexed_test.rs::lista_apud_binds_position_and_element"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<textus> xs ← ["a", "b", "c"]
+
+    itera ex xs apud [i] sit x {
+        console.out ⇇ "§ §\n"(i, x)
+    }
+}
+
++++ text stdout
+0 a
+1 b
+2 c

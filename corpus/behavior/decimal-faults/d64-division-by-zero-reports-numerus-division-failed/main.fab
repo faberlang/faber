@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/mir-emit-harness/src/sexp_decimal_test.rs::decimal_traps_carry_the_runner_text"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer division failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Dividing a d64 by zero reports the numerus division failure; output before
+# it is kept.
+main {
+    let d64 one ← 1.0
+    let d64 z ← 0.0
+    console.out ⇇ "§\n"(one)
+    console.out ⇇ "§\n"(one / z)
+}
+
++++ text stdout
+1

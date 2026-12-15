@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/literal_inference_test.rs::neg_f32_return"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f() → f32 {
+    redde -1.0
+}

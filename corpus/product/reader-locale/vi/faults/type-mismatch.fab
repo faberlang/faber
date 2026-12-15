@@ -1,0 +1,9 @@
++++ toml
+locale = "vi"
+
++++ faber
+# Fault: text literal bound to a number-typed constant (SEM010).
+bắtđầu {
+  đặt số sai_kiểu ← "chữ"
+  in sai_kiểu
+}

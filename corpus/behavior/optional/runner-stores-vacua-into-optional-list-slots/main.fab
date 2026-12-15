@@ -1,0 +1,34 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_stores_vacua_into_optional_list_slots"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio crea() → lista<numerus> ∪ nihil {
+    redde vacua
+}
+
+functio mensura(lista<numerus> ∪ nihil v) → numerus {
+    redde v!longitudo()
+}
+
+incipit {
+    sit lista<numerus> ∪ nihil a ← vacua
+    console.out ⇇ "§\n"(a!longitudo())
+    varia lista<numerus> ∪ nihil b ← [1, 2]
+    b ← vacua
+    console.out ⇇ "§\n"(b!longitudo())
+    console.out ⇇ "§\n"(mensura(vacua))
+    sit lista<numerus> ∪ nihil c ← crea()
+    console.out ⇇ "§\n"(c!longitudo())
+}
+
++++ text stdout
+0
+0
+0
+0

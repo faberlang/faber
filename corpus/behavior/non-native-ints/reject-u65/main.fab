@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+diagnostics = ["E1172"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad(u65 x) → i32 {
+    return 0
+}

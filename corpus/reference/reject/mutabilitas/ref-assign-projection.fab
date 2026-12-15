@@ -1,0 +1,26 @@
++++ toml
+embed = true
+term = "mutabilitas"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "literal", "array_literal", "expr_stmt", "call_expr", "member_suffix", "assignment", "place"]
+category = "binding"
+summary = "MU-2 red: projection assignment through a ref root is rejected."
+syntax = "let ref list<int> xs; xs[0] ← 9"
+related = ["ref", "lista"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1542"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# mutabilitas — ref projection assignment (MU-2)
+# =============================================================================
+# This exemplum intentionally fails to compile.
+
+main {
+    let ref list<int> xs ← [1, 2, 3]
+    xs[0] ← 9
+}

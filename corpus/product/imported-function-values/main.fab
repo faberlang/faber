@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-program/src/mir/imported_function_value_test.rs::selective_and_namespace_imported_functions_can_be_values"
+locale = "en"
+
+[case]
+category = "package"
+
++++ faber
+# A selectively imported function, a namespace function and a zero-argument sibling function each pass as a function value.
+import from "./util" let { report }
+
+import from "./util"
+
+fn run((string) → void sink) → void {
+    sink("hello")
+}
+
+fn run_zero(() → void sink) → void {
+    sink()
+}
+
+main {
+    run(report)
+    run(util.report)
+    run_zero(util.announce)
+}
+
++++ text stdout
+hello
+hello
+announced

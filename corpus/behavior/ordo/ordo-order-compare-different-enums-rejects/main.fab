@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ordo_order_test.rs::ordo_order_compare_different_enums_rejects"
+locale = "la"
+diagnostics = ["E1208"]
+
++++ faber
+importa ex "norma:console"
+
+ordo Color { rubrum, viridis }
+ordo Gradus { primus, secundus }
+incipit { console.out ⇇ "§\n"( Color.rubrum ≺ Gradus.primus) }

@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+diagnostics = ["E1154"]
+summary = "AIR tensor ⊘ rejects implicit [4,4] with [4] broadcasting."
+
++++ faber
+@ radix { lane = "air" }
+fn calculate(tensor<f32, [4, 4]> a, tensor<f32, [4]> b) → tensor<f32, [4, 4]> {
+    return a ⊘ b
+}

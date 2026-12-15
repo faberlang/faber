@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::generic_method_on_generic_class_dual_witness_call_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Something<A> {
+    functio run<C>(A b, C c) → A {
+        sit C local ← c
+        sit A a2 ← b
+        redde a2
+    }
+}
+
+functio make() → Something<numerus> {
+    redde Something {}
+}
+
+incipit {
+    sit Something<numerus> s ← make()
+    sit numerus result ← s.run<textus>(1, "x")
+    console.out ⇇ "§\n"(result)
+}

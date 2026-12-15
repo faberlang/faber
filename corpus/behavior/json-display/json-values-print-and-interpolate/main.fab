@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A json value prints and interpolates through the json display form.
+main {
+    let json num ← { "n": 1.5 }
+    let json arr ← { "xs": [1, 2, 3] }
+    let json flag ← { "ok": true }
+    console.out ⇇ "§\n"(num)
+    console.out ⇇ "§\n"(arr)
+    console.out ⇇ "§\n"(flag)
+    console.out ⇇ "§\n"("n=§ xs=§"(num, arr))
+    let string text ← "[§]"(flag)
+    console.out ⇇ "§\n"(text)
+}
+
++++ text stdout
+{"n": 1.5}
+{"xs": [1, 2, 3]}
+{"ok": true}
+n={"n": 1.5} xs={"xs": [1, 2, 3]}
+[{"ok": true}]

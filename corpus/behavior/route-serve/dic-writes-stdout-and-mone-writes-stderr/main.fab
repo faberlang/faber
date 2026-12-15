@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/route_serve_test.rs::dic_writes_stdout_and_mone_writes_stderr"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+# `consolum:dic` writes the process's stdout and `consolum:mone` its
+# stderr. Both routes are raw writes: mone emits "ca" then "ve\n" and adds
+# nothing, so the pinned stderr is `cave`.
+importa ex "norma:console"
+
+incipit {
+    sit vacuum ? ← ad 'consolum:dic' ("salve") ↦ vacuum
+    sit vacuum ? ← ad 'consolum:mone' ("ca") ↦ vacuum
+    sit vacuum ? ← ad 'consolum:mone' ("ve\n") ↦ vacuum
+    console.out ⇇ "fin\n"
+}
+
++++ text stdout
+salvefin
+
++++ text stderr
+cave

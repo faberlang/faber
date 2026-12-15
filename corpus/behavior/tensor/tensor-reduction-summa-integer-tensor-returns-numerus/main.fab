@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_reduction_summa_integer_tensor_returns_numerus"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<numerus, [3]> grid ← vacua
+    sit numerus total ← grid.summa()
+    console.out ⇇ "§\n"(total)
+}

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/textus_cursor_test.rs::non_ascii_textus_cursor_types_as_cursor_littera"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio walk(textus s) → fiunt<littera> {
+    redde "é".cursor()
+}

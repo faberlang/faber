@@ -1,0 +1,476 @@
++++ toml
+locale = "en"
+
++++ faber
+# Integer representation bounds, ABI type naming, and explicit scalar
+# observation boundaries for the Shanghai EVM backend.
+
+import from "norma:sexp"
+
+import from "./assemble"
+
+import from "./mir"
+
+@ public
+const i128 MIN_BOUND = -9223372036854775808
+
+@ public
+const i128 MAX_BOUND = 18446744073709551615
+
+@ public
+const i128 I64_MAX_BOUND = 9223372036854775807
+
+@ public
+const int SCALAR_ERR = 0
+
+@ public
+const int SCALAR_BOOL = 1
+
+@ public
+const int SCALAR_INT = 2
+
+@ public
+const int SCALAR_VOID = 3
+
+@ public
+const int POLICY_TRAPPING = 0
+
+@ public
+const int POLICY_WRAPPING = 1
+
+@ public
+const int POLICY_SATURATING = 2
+
+@ public
+class Scalar {
+    let int kind
+    let i128 lo
+    let i128 hi
+    let int policy
+    let string err_issue
+    let string err_shape
+}
+
+fn err_scalar(string issue, string shape) → Scalar {
+    return Scalar {
+        kind ← SCALAR_ERR,
+        lo ← 0,
+        hi ← 0,
+        policy ← POLICY_TRAPPING,
+        err_issue ← issue,
+        err_shape ← shape
+    }
+}
+
+fn int_scalar(i128 lo, i128 hi, int policy) → Scalar {
+    return Scalar {
+        kind ← SCALAR_INT,
+        lo ← lo,
+        hi ← hi,
+        policy ← policy,
+        err_issue ← "",
+        err_shape ← ""
+    }
+}
+
+fn pow2_i128(int count) → i128 {
+    mut i128 val ← 1
+
+    for range 0 ‥ count let ? {
+        val ← val * 2
+    }
+
+    return val
+}
+
+fn i128_min_val() → i128 {
+    let i128 half ← pow2_i128(126)
+    return -half - half
+}
+
+fn i128_max_val() → i128 {
+    let i128 half ← pow2_i128(126)
+    return (half - 1) + half
+}
+
+fn named_width_bounds(string w, int policy) → Scalar {
+    if w ≡ "i8" then return int_scalar(-128, 127, policy)
+
+    if w ≡ "i16" then return int_scalar(-32768, 32767, policy)
+
+    if w ≡ "i32" then return int_scalar(-2147483648, 2147483647, policy)
+
+    if w ≡ "i64" then return int_scalar(MIN_BOUND, I64_MAX_BOUND, policy)
+
+    if w ≡ "u8" then return int_scalar(0, 255, policy)
+
+    if w ≡ "u16" then return int_scalar(0, 65535, policy)
+
+    if w ≡ "u32" then return int_scalar(0, 4294967295, policy)
+
+    if w ≡ "u64" then return int_scalar(0, MAX_BOUND, policy)
+
+    return err_scalar("unsupported_type_not_yet", w)
+}
+
+fn param_width_bounds(string tag, int bits, int policy) → Scalar {
+    if tag ≡ "signed-bits" {
+        if bits ≡ 128 then return int_scalar(i128_min_val(), i128_max_val(), policy)
+
+        if bits ≽ 2 and bits ≼ 127 and bits ≢ 64 {
+            let i128 half ← pow2_i128(bits - 1)
+            return int_scalar(-half, half - 1, policy)
+        }
+
+        return err_scalar("unsupported_type_not_yet", "signed[§]"(bits))
+    }
+
+    if tag ≡ "unsigned-bits" {
+        if bits ≽ 1 and bits ≼ 127 and bits ≢ 64 {
+            let i128 lim ← pow2_i128(bits) - 1
+            return int_scalar(0, lim, policy)
+        }
+
+        return err_scalar("unsupported_type_not_yet", "unsigned[§]"(bits))
+    }
+
+    return err_scalar("unsupported_type_not_yet", tag)
+}
+
+@ public
+fn width_bounds(sexp.Tree htree, int wnode, int policy) → Scalar {
+    if wnode ≺ 0 then return err_scalar("unsupported_type_not_yet", "unknown width")
+
+    if sexp.is_symbol(htree, wnode) then return named_width_bounds(sexp.text(htree, wnode), policy)
+
+    if sexp.is_list(htree, wnode) {
+        let string tag ← mir.head_sym(htree, wnode)
+        let list<int> ks ← sexp.kids_of(htree, wnode)
+
+        if ks.length() ≽ 2 then return param_width_bounds(tag, mir.parse_int_atom(htree, ks[1]), policy)
+    }
+
+    return err_scalar("unsupported_type_not_yet", "numeric width")
+}
+
+fn parse_policy(string name) → int {
+    if name ≡ "wrapping" then return POLICY_WRAPPING
+
+    if name ≡ "saturating" then return POLICY_SATURATING
+
+    return POLICY_TRAPPING
+}
+
+fn primitive_scalar(string p) → Scalar {
+    if p ≡ "bool" then return Scalar { kind ← SCALAR_BOOL, lo ← 0, hi ← 1, policy ← POLICY_TRAPPING, err_issue ← "", err_shape ← "" }
+
+    if p ≡ "void" or p ≡ "never" then return Scalar { kind ← SCALAR_VOID, lo ← 0, hi ← 0, policy ← POLICY_TRAPPING, err_issue ← "", err_shape ← "" }
+
+    if p ≡ "int" then return int_scalar(MIN_BOUND, I64_MAX_BOUND, POLICY_TRAPPING)
+
+    return err_scalar("unsupported_type_not_yet", p)
+}
+
+fn ranged_int_scalar(sexp.Tree htree, list<int> ks) → Scalar {
+    if ks.length() ≺ 5 then return err_scalar("unsupported_type_not_yet", "ranged-int")
+
+    let int pol ← parse_policy(sexp.text(htree, ks[1]))
+    let i128 lo ← mir.parse_i128_atom(htree, ks[3])
+    let i128 hi ← mir.parse_i128_atom(htree, ks[4])
+
+    if lo ≽ MIN_BOUND and hi ≼ MAX_BOUND then return int_scalar(lo, hi, pol)
+
+    return err_scalar("unsupported_type_not_yet", "ranged-int")
+}
+
+fn scalar_from_node(sexp.Tree htree, int nid) → Scalar {
+    let string tag ← mir.head_sym(htree, nid)
+    let list<int> ks ← sexp.kids_of(htree, nid)
+
+    if tag ≡ "primitive" and ks.length() ≽ 2 then return primitive_scalar(sexp.text(htree, ks[1]))
+
+    if tag ≡ "sized-numeric" and ks.length() ≽ 3 and sexp.text(htree, ks[1]) ≡ "int" then return width_bounds(htree, ks[2], POLICY_TRAPPING)
+
+    if tag ≡ "modular-word" and ks.length() ≽ 2 then return width_bounds(htree, ks[1], POLICY_WRAPPING)
+
+    if tag ≡ "saturating-word" and ks.length() ≽ 2 then return width_bounds(htree, ks[1], POLICY_SATURATING)
+
+    if tag ≡ "ranged-int" then return ranged_int_scalar(htree, ks)
+
+    return err_scalar("unsupported_type_not_yet", tag)
+}
+
+@ public
+fn scalar(sexp.Tree htree, list<int> type_nodes, int ty_id) → Scalar {
+    let int peeled ← mir.peel_type(htree, type_nodes, ty_id)
+
+    if peeled ≺ 0 or peeled ≽ type_nodes.length() then return err_scalar("unsupported_type_not_yet", "unknown type")
+
+    return scalar_from_node(htree, type_nodes[peeled])
+}
+
+fn is_wide_staged_width(sexp.Tree htree, int wnode) → bool {
+    if sexp.is_symbol(htree, wnode) then return sexp.text(htree, wnode) ≡ "inf"
+
+    let string wtag ← mir.head_sym(htree, wnode)
+    return wtag ≡ "signed-bits" or wtag ≡ "unsigned-bits"
+}
+
+@ public
+fn staged(sexp.Tree htree, list<int> type_nodes, int ty_id) → Scalar {
+    let int peeled ← mir.peel_type(htree, type_nodes, ty_id)
+
+    if peeled ≺ 0 or peeled ≽ type_nodes.length() then return err_scalar("unsupported_type_not_yet", "unknown type")
+
+    let int nid ← type_nodes[peeled]
+    let list<int> ks ← sexp.kids_of(htree, nid)
+
+    if mir.head_sym(htree, nid) ≡ "sized-numeric" and ks.length() ≽ 3 and sexp.text(htree, ks[1]) ≡ "int" {
+        if is_wide_staged_width(htree, ks[2]) then return int_scalar(MIN_BOUND, MAX_BOUND, POLICY_TRAPPING)
+    }
+
+    return scalar_from_node(htree, nid)
+}
+
+fn is_named_int_width(string w) → bool {
+    return w ≡ "i8" or w ≡ "i16" or w ≡ "i32" or w ≡ "i64" or w ≡ "u8" or w ≡ "u16" or w ≡ "u32" or w ≡ "u64"
+}
+
+@ public
+fn modular_word_key(sexp.Tree htree, list<int> type_nodes, int ty_id) → string {
+    let int resolved ← mir.resolve_alias(htree, type_nodes, ty_id)
+
+    if resolved ≺ 0 or resolved ≽ type_nodes.length() then return ""
+
+    let int nid ← type_nodes[resolved]
+
+    if mir.head_sym(htree, nid) ≢ "modular-word" then return ""
+
+    let list<int> ks ← sexp.kids_of(htree, nid)
+
+    if ks.length() ≺ 2 then return ""
+
+    let int wnode ← ks[1]
+
+    if sexp.is_symbol(htree, wnode) {
+        let string w ← sexp.text(htree, wnode)
+
+        if is_named_int_width(w) then return w
+
+        return ""
+    }
+
+    let string wtag ← mir.head_sym(htree, wnode)
+    let list<int> wks ← sexp.kids_of(htree, wnode)
+
+    if (wtag ≡ "signed-bits" or wtag ≡ "unsigned-bits") and wks.length() ≽ 2 {
+        return "§:§"(wtag, mir.parse_int_atom(htree, wks[1]))
+    }
+
+    return ""
+}
+
+fn fits_signed_bits(i128 val, int bits) → bool {
+    if bits ≡ 128 then return true
+
+    if bits ≺ 2 or bits ≻ 127 or bits ≡ 64 then return false
+
+    let i128 half ← pow2_i128(bits - 1)
+    return val ≽ -half and val ≼ half - 1
+}
+
+fn fits_unsigned_bits(i128 val, int bits) → bool {
+    if bits ≺ 1 or bits ≻ 127 or bits ≡ 64 then return false
+
+    let i128 lim ← pow2_i128(bits) - 1
+    return val ≽ 0 and val ≼ lim
+}
+
+fn constant_fits_param_width(i128 val, string width_key) → bool {
+    if width_key.starts_with("signed-bits:") {
+        let string bstr ← width_key.slice(12, width_key.length()) ⊥ ""
+        let int bits ↤ bstr ⊥ 0
+        return fits_signed_bits(val, bits)
+    }
+
+    if width_key.starts_with("unsigned-bits:") {
+        let string bstr ← width_key.slice(14, width_key.length()) ⊥ ""
+        let int bits ↤ bstr ⊥ 0
+        return fits_unsigned_bits(val, bits)
+    }
+
+    return false
+}
+
+@ public
+fn constant_fits_width_key(i128 val, string width_key) → bool {
+    if is_named_int_width(width_key) {
+        let Scalar sc ← named_width_bounds(width_key, POLICY_WRAPPING)
+        return sc.kind ≡ SCALAR_INT and val ≽ sc.lo and val ≼ sc.hi
+    }
+
+    return constant_fits_param_width(val, width_key)
+}
+
+fn abi_width_name(string w) → string {
+    if w ≡ "i8" then return "int8"
+
+    if w ≡ "i16" then return "int16"
+
+    if w ≡ "i32" then return "int32"
+
+    if w ≡ "i64" then return "int64"
+
+    if w ≡ "u8" then return "uint8"
+
+    if w ≡ "u16" then return "uint16"
+
+    if w ≡ "u32" then return "uint32"
+
+    if w ≡ "u64" then return "uint64"
+
+    return ""
+}
+
+fn abi_width_node(sexp.Tree htree, string tag, list<int> ks) → int {
+    if tag ≡ "sized-numeric" and ks.length() ≽ 3 and sexp.text(htree, ks[1]) ≡ "int" then return ks[2]
+
+    if (tag ≡ "modular-word" or tag ≡ "saturating-word") and ks.length() ≽ 2 then return ks[1]
+
+    if tag ≡ "ranged-int" and ks.length() ≽ 3 then return ks[2]
+
+    return -1
+}
+
+@ public
+fn abi_type_name(sexp.Tree htree, list<int> type_nodes, int ty_id) → string {
+    let Scalar sc ← scalar(htree, type_nodes, ty_id)
+
+    if sc.kind ≡ SCALAR_ERR then return ""
+
+    let int peeled ← mir.peel_type(htree, type_nodes, ty_id)
+    let int nid ← type_nodes[peeled]
+    let string tag ← mir.head_sym(htree, nid)
+    let list<int> ks ← sexp.kids_of(htree, nid)
+
+    if tag ≡ "primitive" and ks.length() ≽ 2 {
+        let string p ← sexp.text(htree, ks[1])
+
+        if p ≡ "bool" then return "bool"
+
+        if p ≡ "void" or p ≡ "never" then return "void"
+
+        if p ≡ "int" then return "int64"
+
+        return ""
+    }
+
+    let int wnode ← abi_width_node(htree, tag, ks)
+
+    if wnode ≽ 0 and sexp.is_symbol(htree, wnode) then return abi_width_name(sexp.text(htree, wnode))
+
+    return ""
+}
+
+@ public
+fn bounds(mut assemble.Assembly asm, i128 lo, i128 hi, int trap) → void {
+    asm.op(0x80)
+    asm.push(lo)
+    asm.op(0x90)
+    asm.op(0x12)
+    asm.jump_if(trap)
+    asm.op(0x80)
+    asm.push(hi)
+    asm.op(0x90)
+    asm.op(0x13)
+    asm.jump_if(trap)
+}
+
+@ public
+fn canonical(mut assemble.Assembly asm, Scalar sc, int trap) → string {
+    if sc.kind ≡ SCALAR_BOOL {
+        bounds(mut asm, 0, 1, trap)
+        return ""
+    }
+
+    if sc.kind ≡ SCALAR_INT {
+        bounds(mut asm, sc.lo, sc.hi, trap)
+        return ""
+    }
+
+    return "void_value"
+}
+
+@ public
+fn observe(mut assemble.Assembly asm, Scalar sc, int trap) → string {
+    if sc.kind ≡ SCALAR_BOOL {
+        bounds(mut asm, 0, 1, trap)
+        return ""
+    }
+
+    if sc.kind ≡ SCALAR_INT {
+        if sc.policy ≡ POLICY_TRAPPING {
+            bounds(mut asm, sc.lo, sc.hi, trap)
+            return ""
+        }
+
+        if sc.policy ≡ POLICY_SATURATING {
+            clamp(mut asm, sc.lo, sc.hi)
+            return ""
+        }
+
+        if sc.policy ≡ POLICY_WRAPPING {
+            wrap(mut asm, sc.lo, sc.hi)
+            return ""
+        }
+    }
+
+    return "void_value"
+}
+
+fn clamp(mut assemble.Assembly asm, i128 lo, i128 hi) → void {
+    let int below ← asm.label()
+    let int above ← asm.label()
+    let int done ← asm.label()
+    asm.op(0x80)
+    asm.push(lo)
+    asm.op(0x90)
+    asm.op(0x12)
+    asm.jump_if(below)
+    asm.op(0x80)
+    asm.push(hi)
+    asm.op(0x90)
+    asm.op(0x13)
+    asm.jump_if(above)
+    asm.jump(done)
+    asm.mark(below)
+    asm.op(0x50)
+    asm.push(lo)
+    asm.jump(done)
+    asm.mark(above)
+    asm.op(0x50)
+    asm.push(hi)
+    asm.mark(done)
+}
+
+fn wrap(mut assemble.Assembly asm, i128 lo, i128 hi) → void {
+    let int nonnegative ← asm.label()
+    let i128 rng ← hi - lo + 1
+    asm.push(lo)
+    asm.op(0x90)
+    asm.op(0x03)
+    asm.push(rng)
+    asm.op(0x90)
+    asm.op(0x07)
+    asm.op(0x80)
+    asm.push(0)
+    asm.op(0x90)
+    asm.op(0x12)
+    asm.op(0x15)
+    asm.jump_if(nonnegative)
+    asm.push(rng)
+    asm.op(0x01)
+    asm.mark(nonnegative)
+    asm.push(lo)
+    asm.op(0x01)
+}

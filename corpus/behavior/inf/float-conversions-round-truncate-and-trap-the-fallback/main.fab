@@ -1,0 +1,55 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# Conversions between `inf` and the float families follow the rounding
+# rules: to floats round nearest-even and overflow to ±∞; from floats
+# truncate with NaN and ±∞ failing to the fallback; `÷` on `inf` is true
+# division in f64.
+
++++ faber test
+probandum "conversions to floats round nearest-even and overflow to infinity" {
+    proba "beyond the finite range is ±∞" {
+        sit inf big ← 18446744073709551616
+        sit inf e ← 10 ⇐ 1100
+        adfirma (big ↦ fractus) ≡ 18446744073709551616.0
+        adfirma (e ↦ fractus) ≡ ∞
+        sit inf ne ← -e
+        adfirma (ne ↦ fractus) ≡ -∞
+    }
+    proba "nearest-even at 2^53" {
+        sit inf a ← 9007199254740993
+        sit inf b ← 9007199254740995
+        adfirma (a ↦ fractus) ≡ 9007199254740992.0
+        adfirma (b ↦ fractus) ≡ 9007199254740996.0
+    }
+}
+
+probandum "conversions from floats truncate and NaN and infinity fail" {
+    proba "truncation" {
+        sit fractus x ← 1.0e25
+        sit fractus y ← -2.9
+        adfirma (x ↦ inf via trunc ⊥ 0) ≡ 10000000000000000905969664
+        adfirma (y ↦ inf via trunc ⊥ 99) ≡ -2
+    }
+    proba "NaN and ±∞ take the fallback" {
+        sit fractus nan ← 0.0 ÷ 0.0
+        sit fractus big ← ∞
+        adfirma (nan ↦ inf via trunc ⊥ 42) ≡ 42
+        adfirma (big ↦ inf via trunc ⊥ 43) ≡ 43
+        adfirma (-big ↦ inf via trunc ⊥ 44) ≡ 44
+    }
+}
+
+probandum "integer division to a float is f64" {
+    proba "true division" {
+        sit inf a ← 7
+        adfirma (a ÷ 2) ≡ 3.5
+        sit inf big ← 18446744073709551616
+        adfirma (big ÷ 2) ≡ 9223372036854775808.0
+    }
+}

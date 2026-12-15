@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-semantic/src/lower/size_decl_test.rs::module_static_size_resolves_in_forward_callable_tensor_extents"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn identity(tensor<f32, [4]> input) → tensor<f32, [4]> {
+    return input
+}
+
+const size N = 4
+
+main {
+    let tensor<f32, [4]> input ← tensor<f32, [4]> {}
+    let tensor<f32, [4]> output ← identity(input)
+    console.out ⇇ "§\n"(output.shape().get(0))
+    console.out ⇇ "§\n"(N)
+}
+
++++ text stdout
+4
+4

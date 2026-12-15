@@ -1,0 +1,43 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ json
+class Child {
+    mut i16 count
+    mut string name
+}
+
+@ json
+class Parent {
+    mut Child child
+}
+
+fn nested(string label, json doc, Parent fallback) → void {
+    let Parent result ← doc ↦ Parent ⊥ fallback
+    console.out ⇇ "§\n"("§,§,§"(label, result.child.count, result.child.name))
+}
+
+main {
+    let Child blank ← Child { count = -1, name = "fallback" }
+    let Parent fallback ← Parent { child = blank }
+    let json good ← { "child": { "count": 12, "name": "ok" } }
+    let json wrong_int ← { "child": { "count": "12", "name": "ok" } }
+    let json overflow ← { "child": { "count": 32768, "name": "ok" } }
+    let json wrong_text ← { "child": { "count": 12, "name": false } }
+    nested("good", good, fallback)
+    nested("wrong_int", wrong_int, fallback)
+    nested("overflow", overflow, fallback)
+    nested("wrong_text", wrong_text, fallback)
+}
+
++++ text stdout
+good,12,ok
+wrong_int,-1,fallback
+overflow,-1,fallback
+wrong_text,-1,fallback

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/builtins/trapped_test.rs::trapped_resolves_with_two_type_arguments"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(trapped<numerus, textus> t) → numerus {
+    redde 0
+}

@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/faber/src/package_test.rs::package_mir_norma_deque_reads"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:deque" let deque
+
+main {
+  mut deque.Deque<int> d ← deque.from_list<int>([1, 2])
+  d.prepend(0)
+  console.out ⇇ "§\n"(d.length())
+  console.out ⇇ "§\n"(d.is_empty())
+  console.out ⇇ "§\n"(d.first())
+  console.out ⇇ "§\n"(d.last())
+  mut deque.Deque<int> e ← deque.empty<int>()
+  console.out ⇇ "§\n"(e.is_empty())
+  console.out ⇇ "§\n"(e.first())
+}
+
++++ text stdout
+3
+false
+0
+2
+true
+none

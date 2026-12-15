@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::approx_over_numeric_lists_keeps_the_deferral_name"
+locale = "la"
+diagnostics = ["E1263"]
+
++++ faber
+functio near(lista<fractus> a, lista<fractus> b) → bivalens {
+    redde a ≈ b
+}

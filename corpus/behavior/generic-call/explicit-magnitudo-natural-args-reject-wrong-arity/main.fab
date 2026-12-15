@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::explicit_magnitudo_natural_args_reject_wrong_arity"
+locale = "la"
+diagnostics = ["E1324"]
+
++++ faber
+functio take<magnitudo M, magnitudo N>(tensor<f32, [M, N]> x) → tensor<f32, [M, N]> {
+    redde x
+}
+
+incipit {
+    sit tensor<f32, [2, 2]> a ← vacua
+    sit tensor<f32, [2, 2]> b ← take<magnitudo 2>(a)
+}

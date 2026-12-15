@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "main exit code outside 0..255"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn code() → int {
+    return 0
+}
+
+main exit code() - 1 {
+    console.out ⇇ "§\n"("before")
+}
+
++++ text stdout
+before

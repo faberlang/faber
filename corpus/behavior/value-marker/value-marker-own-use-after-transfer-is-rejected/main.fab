@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/value_marker_test.rs::value_marker_own_use_after_transfer_is_rejected"
+locale = "la"
+diagnostics = ["E1528"]
+
++++ faber
+
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> a ← own [1, 2, 3]
+    sit lista<numerus> b ← own a
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+}

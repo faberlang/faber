@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-parser/src/nucleum_head_test.rs::conversion_annotation_refuses_the_kernel_head_by_name"
+locale = "la"
+diagnostics = ["E0343"]
+
++++ faber
+@ conversio
+nucleum k(f32 x) → f32 { redde x }

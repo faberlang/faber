@@ -1,0 +1,43 @@
++++ toml
+embed = true
+term = "reducta"
+kind = "keyword"
+grammar = ["reducta_expr", "conversio_tail", "reducta_body"]
+category = "reduction"
+canonical = false
+summary = "A reduction binder conversion precedes its filter and term."
+syntax = "∑ from xs let value ↦ f32 if value ≻ 2.0 ∴ value"
+related = ["sum", "conversion", "tensor"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Lane posture, one verified claim per line:
+#   • MIR-backed lanes lower a well-shaped binder-conversion prelude and run it
+#     before the filter (crates/radix-mir-lower/src/lower/expr.rs); the
+#     converted, filtered reduction in
+#     corpus/behavior/reduction/a-binder-conversion-feeds-the-filter-and-term
+#     is unbound and already runs on every executing lane.
+#   • The roundtrip lane re-emits twice and never executes the program
+#     (crates/faber/src/commands/corpus/external.rs).
+#   • Python refuses a filtered reduction as not-yet
+#     (crates/radix-hir-python/src/reduction.rs).
+# Any other lane posture is the corpus runner's refusal tally, not this file.
+main {
+    let tensor<int, [4]> xs ← [1, 2, 3, 4] ↦ tensor<int, [4]>
+    let f32 total ← ∑ from xs let value ↦ f32 if value ≻ 2.0 ∴ value
+    let f32 range_total ← ∑ from 1 … 4 let value ↦ f32 if value ≺ 3.0 ∴ value
+    let f32 empty_total ← ∑ from 1 … 4 let value ↦ f32 if value ≻ 4.0 ∴ value
+    console.out ⇇ "§\n"(total)
+    console.out ⇇ "§\n"(range_total)
+    console.out ⇇ "§\n"(empty_total)
+}
+
++++ text stdout
+7.0
+3.0
+0.0

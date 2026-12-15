@@ -1,0 +1,16 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> xs ← []
+    console.out ⇇ "§\n"(xs.positio(functio (numerus v) ∴ v ≡ 0))
+}
+
++++ text stdout
+nihil

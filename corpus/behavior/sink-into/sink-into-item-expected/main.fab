@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::sink_into_item_expected"
+locale = "la"
+diagnostics = ["E0126"]
+
++++ faber
+output ⇇

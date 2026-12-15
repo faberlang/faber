@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::generic_call_symbolic_forwarding_rejects_typus_param_in_size_slot"
+locale = "la"
+diagnostics = ["E1150"]
+
++++ faber
+functio sink<magnitudo M, magnitudo N>(tensor<f32, [M, N]> x) → tensor<f32, [M, N]> {
+    redde x
+}
+
+functio wrong<A>(tensor<f32, [2, 4]> x) → tensor<f32, [2, 4]> {
+    redde sink<A, magnitudo 4>(x)
+}
+
+incipit { tacet }

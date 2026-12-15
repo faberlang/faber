@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/itera_inf_test.rs::an_inf_binder_storing_into_a_bounded_slot_is_checked_at_run_time"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "does not fit in `u64`"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The inf binder storing into a `u64` slot is a checked narrowing: the
+# last in-range value passes, the first beyond it traps at run time.
+main {
+    let inf lo ← 18446744073709551615
+    let inf hi ← 18446744073709551618
+
+    for range lo ‥ hi let m {
+        let u64 x ← m
+        console.out ⇇ "§\n"(x)
+    }
+}
+
++++ text stdout
+18446744073709551615

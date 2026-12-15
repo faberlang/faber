@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn inner() async → int {
+    return 14
+}
+
+main async {
+    let int x ← await inner()
+    mut int y ← await inner()
+    let int z ← await (inner())
+    mut int w ← await (inner())
+    console.out ⇇ "§\n"(x + y + z + w)
+}
+
++++ text stdout
+56

@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/mutability_ref_test.rs::ref_param_whole_value_write_re_points_the_parameter"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Punctum {
+    varia numerus x
+}
+
+functio f(de Punctum p, Punctum q) → vacuum {
+    p ← q
+}
+
+incipit {
+}

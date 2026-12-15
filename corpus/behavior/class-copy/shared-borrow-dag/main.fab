@@ -1,0 +1,114 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Cell { mut int value }
+class Node1 { let Cell left
+    let Cell right }
+class Node2 { let Node1 left
+    let Node1 right }
+class Node3 { let Node2 left
+    let Node2 right }
+class Node4 { let Node3 left
+    let Node3 right }
+class Node5 { let Node4 left
+    let Node4 right }
+class Node6 { let Node5 left
+    let Node5 right }
+class Node7 { let Node6 left
+    let Node6 right }
+class Node8 { let Node7 left
+    let Node7 right }
+class Node9 { let Node8 left
+    let Node8 right }
+class Node10 { let Node9 left
+    let Node9 right }
+class Node11 { let Node10 left
+    let Node10 right }
+class Node12 { let Node11 left
+    let Node11 right }
+class Node13 { let Node12 left
+    let Node12 right }
+class Node14 { let Node13 left
+    let Node13 right }
+class Node15 { let Node14 left
+    let Node14 right }
+class Node16 { let Node15 left
+    let Node15 right }
+class Node17 { let Node16 left
+    let Node16 right }
+class Node18 { let Node17 left
+    let Node17 right }
+class Node19 { let Node18 left
+    let Node18 right }
+class Node20 { let Node19 left
+    let Node19 right }
+class Node21 { let Node20 left
+    let Node20 right }
+class Node22 { let Node21 left
+    let Node21 right }
+class Node23 { let Node22 left
+    let Node22 right }
+class Node24 { let Node23 left
+    let Node23 right }
+class Node25 { let Node24 left
+    let Node24 right }
+class Node26 { let Node25 left
+    let Node25 right }
+class Node27 { let Node26 left
+    let Node26 right }
+class Node28 { let Node27 left
+    let Node27 right }
+class Node29 { let Node28 left
+    let Node28 right }
+class Node30 { let Node29 left
+    let Node29 right }
+
+fn inspect(Node30 root, Node30 other) static → Cell {
+    return root.left.left.left.left.left.left.left.left.left.left.left.left.left.left.left.left.left.left.left.left.left.left.left.left.left.left.left.left.left.left
+}
+
+main {
+    mut Cell cell ← Cell { value = 42 }
+    let Node1 n1 ← Node1 { left = cell, right = cell }
+    let Node2 n2 ← Node2 { left = n1, right = n1 }
+    let Node3 n3 ← Node3 { left = n2, right = n2 }
+    let Node4 n4 ← Node4 { left = n3, right = n3 }
+    let Node5 n5 ← Node5 { left = n4, right = n4 }
+    let Node6 n6 ← Node6 { left = n5, right = n5 }
+    let Node7 n7 ← Node7 { left = n6, right = n6 }
+    let Node8 n8 ← Node8 { left = n7, right = n7 }
+    let Node9 n9 ← Node9 { left = n8, right = n8 }
+    let Node10 n10 ← Node10 { left = n9, right = n9 }
+    let Node11 n11 ← Node11 { left = n10, right = n10 }
+    let Node12 n12 ← Node12 { left = n11, right = n11 }
+    let Node13 n13 ← Node13 { left = n12, right = n12 }
+    let Node14 n14 ← Node14 { left = n13, right = n13 }
+    let Node15 n15 ← Node15 { left = n14, right = n14 }
+    let Node16 n16 ← Node16 { left = n15, right = n15 }
+    let Node17 n17 ← Node17 { left = n16, right = n16 }
+    let Node18 n18 ← Node18 { left = n17, right = n17 }
+    let Node19 n19 ← Node19 { left = n18, right = n18 }
+    let Node20 n20 ← Node20 { left = n19, right = n19 }
+    let Node21 n21 ← Node21 { left = n20, right = n20 }
+    let Node22 n22 ← Node22 { left = n21, right = n21 }
+    let Node23 n23 ← Node23 { left = n22, right = n22 }
+    let Node24 n24 ← Node24 { left = n23, right = n23 }
+    let Node25 n25 ← Node25 { left = n24, right = n24 }
+    let Node26 n26 ← Node26 { left = n25, right = n25 }
+    let Node27 n27 ← Node27 { left = n26, right = n26 }
+    let Node28 n28 ← Node28 { left = n27, right = n27 }
+    let Node29 n29 ← Node29 { left = n28, right = n28 }
+    let Node30 n30 ← Node30 { left = n29, right = n29 }
+    mut Cell result ← inspect(n30, n30)
+    result.value ← 43
+    console.out ⇇ "§\n"(cell.value)
+}
+
++++ text stdout
+43

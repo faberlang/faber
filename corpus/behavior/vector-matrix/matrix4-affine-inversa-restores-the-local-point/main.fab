@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_matrix4_affine_inversa_round_trip"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# The inverse of a translation∘scale world matrix restores the local point:
+# [7, 4, -1, 1] maps back to [1, 2, -1, 1].
+incipit {
+    sit matrix<f32, [4, 4]> scale ← [[2.0, 0.0, 0.0, 0.0], [0.0, 3.0, 0.0, 0.0], [0.0, 0.0, 4.0, 0.0], [0.0, 0.0, 0.0, 1.0]] ↦ matrix<f32, [4, 4]>
+    sit matrix<f32, [4, 4]> translation ← [[1.0, 0.0, 0.0, 5.0], [0.0, 1.0, 0.0, 0.0 - 2.0], [0.0, 0.0, 1.0, 3.0], [0.0, 0.0, 0.0, 1.0]] ↦ matrix<f32, [4, 4]>
+    sit matrix<f32, [4, 4]> world ← translation.matmul(scale)
+    sit matrix<f32, [4, 4]> id ← [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]] ↦ matrix<f32, [4, 4]>
+    sit matrix<f32, [4, 4]> inv ← world.inversa() vel id
+    sit vector<f32, [4]> transformed ← [7.0, 4.0, 0.0 - 1.0, 1.0] ↦ vector<f32, [4]>
+    sit vector<f32, [4]> local ← inv.applica(transformed)
+    console.out ⇇ "§\n"(local)
+}
+
++++ text stdout
+[1.0, 2.0, -1.0, 1.0]
+
++++ text stderr

@@ -1,0 +1,14 @@
++++ toml
+origin = "issue 3910"
+locale = "en"
+diagnostics = ["E0597"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let complex<float[0, 8, 0]> a ← complex<float[0, 8, 0]> { re ← 1.0, im ← 2.0 }
+    let complex<float[1, 8, 0]> b ← complex<float[1, 8, 0]> { re ← 1.0, im ← 2.0 }
+    console.out ⇇ "§\n"( a)
+    console.out ⇇ "§\n"( b)
+}

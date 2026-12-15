@@ -1,0 +1,177 @@
++++ toml
+origin = "crates/radix-device-cpu/src/lane_split_test.rs::output_is_byte_identical_at_any_worker_count_partition_count_and_cut"
+locale = "en"
+
+[case.targets.interpreter]
+engine = "cpu"
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.python]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.go]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.swift]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Every lane owns exactly one output cell. A launch splits into
+# min(lanes, 4*N) contiguous chunks, so each declared worker count cuts the
+# lane region differently; the published bytes must not depend on the cut.
+@ public
+kernel scatter(tensor<f32, [128]> src, mut tensor<f32, [128]> out) → void {
+    for from src at [i] thread lane let v {
+        out[[i]] ← v * v - 0.5
+    }
+}
+
+main {
+    mut tensor<f32, [128]> src ← tf32[128] {}
+    mut tensor<f32, [128]> out ← tf32[128] {}
+
+    for exclusive 128 let i {
+        src[[i]] ← (i - 64) ↦ f32
+    }
+
+    scatter(src, mut out)
+
+    for exclusive 128 let i {
+        console.out ⇇ "§\n"(out[[i]])
+    }
+}
+
++++ text stdout
+4095.5
+3968.5
+3843.5
+3720.5
+3599.5
+3480.5
+3363.5
+3248.5
+3135.5
+3024.5
+2915.5
+2808.5
+2703.5
+2600.5
+2499.5
+2400.5
+2303.5
+2208.5
+2115.5
+2024.5
+1935.5
+1848.5
+1763.5
+1680.5
+1599.5
+1520.5
+1443.5
+1368.5
+1295.5
+1224.5
+1155.5
+1088.5
+1023.5
+960.5
+899.5
+840.5
+783.5
+728.5
+675.5
+624.5
+575.5
+528.5
+483.5
+440.5
+399.5
+360.5
+323.5
+288.5
+255.5
+224.5
+195.5
+168.5
+143.5
+120.5
+99.5
+80.5
+63.5
+48.5
+35.5
+24.5
+15.5
+8.5
+3.5
+0.5
+-0.5
+0.5
+3.5
+8.5
+15.5
+24.5
+35.5
+48.5
+63.5
+80.5
+99.5
+120.5
+143.5
+168.5
+195.5
+224.5
+255.5
+288.5
+323.5
+360.5
+399.5
+440.5
+483.5
+528.5
+575.5
+624.5
+675.5
+728.5
+783.5
+840.5
+899.5
+960.5
+1023.5
+1088.5
+1155.5
+1224.5
+1295.5
+1368.5
+1443.5
+1520.5
+1599.5
+1680.5
+1763.5
+1848.5
+1935.5
+2024.5
+2115.5
+2208.5
+2303.5
+2400.5
+2499.5
+2600.5
+2703.5
+2808.5
+2915.5
+3024.5
+3135.5
+3248.5
+3363.5
+3480.5
+3599.5
+3720.5
+3843.5
+3968.5

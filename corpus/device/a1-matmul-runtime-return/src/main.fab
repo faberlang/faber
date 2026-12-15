@@ -1,0 +1,89 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# A1 ladder, matmul with run-time extents: `o ⇇ a ⋅ b` where M, K and N come
+# from program arguments, so no dimension is known at compile time.
+#
+#   faber run --device metal radix/corpus/acceptance/a1-matmul-runtime-return -- <m> <k> <n>
+#   faber run --device cpu   radix/corpus/acceptance/a1-matmul-runtime-return -- <m> <k> <n>
+#
+# Return form: the kernel returns a fresh [M, N] output computed at dispatch. Both inputs use the same
+# deterministic pattern as acceptance/a1-matmul. Every element of `o` is printed.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/a1-matmul-runtime-return -- 3 5 7
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+# Reference shape m=3 k=5 n=7 (the zero-filled K/N tail class); the
+# other classes stay device-workflow in
+# crates/faber/src/package/device/a1_ladder_hw_test.rs.
+
+@ public
+kernel mm<size M, size K, size N>(tensor<f32, [M, K]> a, tensor<f32, [K, N]> b) → tensor<f32, [M, N]> {
+    return a ⋅ b
+}
+
+@ cli { name = "a1-matmul-runtime-return" }
+@ operand { type = int, binding = m }
+@ operand { type = int, binding = k }
+@ operand { type = int, binding = n }
+main args args {
+    let int m ← args.m
+    let int k ← args.k
+    let int n ← args.n
+    let size M ← m
+    let size K ← k
+    let size N ← n
+    mut tensor<f32, [size M, size K]> a ← tf32[size M, size K] {}
+    mut tensor<f32, [size K, size N]> b ← tf32[size K, size N] {}
+
+    for exclusive m let i {
+        for exclusive k let j {
+            a[[i, j]] ← ((i * 7 + j * 3) % 11 ↦ f32) * 0.25 - 1.0
+        }
+    }
+
+    for exclusive k let i {
+        for exclusive n let j {
+            b[[i, j]] ← ((i * 5 + j * 2 + 1) % 13 ↦ f32) * 0.125 - 0.75
+        }
+    }
+
+    mut tensor<f32, [size M, size N]> o ← mm(a, b)
+
+    for exclusive m let i {
+        for exclusive n let j {
+            console.out ⇇ "§\n"( o[[i, j]])
+        }
+    }
+}
+
++++ text stdout
+0.28125
+-0.59375
+-0.65625
+0.5
+0.84375
+-1.25
+0.3125
+-0.625
+0.9375
+1.6875
+0.8125
+-0.875
+-0.53125
+-1.0
+1.21875
+-0.625
+-0.4375
+-0.25
+-0.875
+0.53125
+1.125

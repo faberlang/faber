@@ -1,0 +1,255 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+enum Color {
+    Red,
+    Green,
+    Blue
+}
+
+union Shape {
+    Point,
+    Circle { float radius },
+    Rect { int width int height },
+    Labeled { string tag int score }
+}
+
+fn color_code(Color c) → int {
+    mut int code ← 0
+
+    match c {
+        case Color.Red { code ← 10 }
+        case Color.Green { code ← 20 }
+        case Color.Blue { code ← 30 }
+    }
+
+    return code
+}
+
+fn describe_shape(Shape s) → string {
+    mut string out ← ""
+
+    match s {
+        case Point { out ← "point" }
+        case Circle let r { out ← «circle:§»(r) }
+        case Rect let w, h { out ← «rect:§x§=§»(w, h, w * h) }
+        case Labeled let t, ? { out ← «label:§»(t) }
+    }
+
+    return out
+}
+
+fn classify_int(int n) → string {
+    mut string out ← "other"
+
+    switch n {
+        case 0 { out ← "zero" }
+        case 1, 2 { out ← "small" }
+        case 3 { out ← "three" }
+        default { out ← "many" }
+    }
+
+    return out
+}
+
+fn classify_method(string m) → int {
+    mut int code ← 0
+
+    switch m {
+        case "GET", "HEAD" { code ← 200 }
+        case "POST" { code ← 201 }
+        case "DELETE" { code ← 204 }
+        default { code ← 405 }
+    }
+
+    return code
+}
+
+fn divide(int a, int b) → int ⇥ string {
+    if b ≡ 0 {
+        throw "div-by-zero"
+    }
+
+    return a / b
+}
+
+fn chain_divide(int a, int b, int c) → int ⇥ string {
+    let int first ← divide(a, b)
+    let int second ← divide(first, c)
+    return second + 1
+}
+
+class Tag {
+    let string label
+}
+
+union Tagged {
+    Holder { Tag ∪ none tag }
+}
+
+fn maybe_label(bool ok, string prefix) → string ∪ none {
+    if ¬ok then return null
+
+    return prefix + ":ok"
+}
+
+fn describe_opt_tag(Tag ∪ none t) → string {
+    match t {
+        case none {
+            return "none"
+        }
+        case _ {
+            return "tag:" + (t?label coalesce "missing")
+        }
+    }
+}
+
+fn ascribe_shape(string t, int n) → Shape {
+    return variant Labeled { tag ← t, score ← n } ∷ Shape
+}
+
+fn early_return_in_do(bool stop) → int {
+    do {
+        if stop {
+            return 99
+        }
+
+        let int ? ← divide(10, 0)
+    }
+    catch err {
+        let int ? ← err.length()
+        return -1
+    }
+
+    return 0
+}
+
+main {
+    # 1. switch on int and string
+    console.write_line(«sw:§,§,§,§,§»(classify_int(0), classify_int(1), classify_int(2), classify_int(3), classify_int(9)))
+    console.write_line(«hm:§,§,§,§»(classify_method("GET"), classify_method("HEAD"), classify_method("POST"), classify_method("PUT")))
+
+    # 2. when expressions (int, string, float, bool)
+    let int w1 ← when 3 ≻ 2 then 42 else 7
+    let string w2 ← when false then "yes" else "no"
+    let float w3 ← when 1 ≡ 1 then 1.5 else 2.5
+    let bool w4 ← when w1 ≡ 42 then true else false
+    console.write_line(«when:§,§,§,§»(w1, w2, w3, w4))
+
+    # 3. enum construction, equality, and match
+    let Color c1 ← Color.Red
+    let Color c2 ← Color.Red
+    let Color c3 ← Color.Blue
+    console.write_line(«enum:§,§,§,§»(color_code(c1), color_code(Color.Green), c1 ≡ c2, c1 ≢ c3))
+
+    # 4. tagged union construction, equality, and match with payload bindings
+    let Shape s0 ← variant Point
+    let Shape s1 ← variant Circle { radius ← 2.5 }
+    let Shape s2 ← variant Rect { width ← 3, height ← 4 }
+    let Shape s3 ← variant Labeled { tag ← "ok", score ← 7 }
+    let Shape s2b ← variant Rect { width ← 3, height ← 4 }
+    console.write_line(describe_shape(s0))
+    console.write_line(describe_shape(s1))
+    console.write_line(describe_shape(s2))
+    console.write_line(describe_shape(s3))
+    console.write_line(«ueq:§,§»(s2 ≡ s2b, s2 ≡ s0))
+
+    # 5. failable functions, throw, multi-level propagation, do/catch, early return/break, and ⊥
+    mut int ok_v ← 0
+    mut string caught ← "none"
+
+    do {
+        ok_v ← chain_divide(100, 5, 2)
+        let int ? ← chain_divide(100, 0, 2)
+        ok_v ← -999
+    }
+    catch err {
+        caught ← err
+    }
+
+    console.write_line(«ok:§,caught:§»(ok_v, caught))
+    console.write_line(«early:§,§»(early_return_in_do(true), early_return_in_do(false)))
+
+    # break inside do/catch must balance host catchDepth
+    mut int break_sum ← 0
+
+    for range 0 ‥ 5 let i {
+        do {
+            if i ≡ 2 {
+                break
+            }
+
+            let int q ← divide(10, i + 1)
+            break_sum ← break_sum + q
+        }
+        catch err {
+            let int ? ← err.length()
+            break_sum ← -999
+        }
+    }
+
+    let int fb1 ← divide(10, 0) ⊥ -7
+    let int fb2 ← divide(10, 2) ⊥ -7
+    let string fb3 ← "hi".slice(0, 99) ⊥ "sliced-fb"
+    let int fb4 ← "abc" ↦ int ⊥ -9
+    console.write_line(«fb:§,§,§,§,§»(break_sum, fb1, fb2, fb3, fb4))
+
+    # 6. for from map, map.keys(), map.values(), and list at [i]
+    let map<string, int> scores ← {"a": 10, "b": 20, "c": 30}
+    mut int vsum ← 0
+    mut string kjoin ← ""
+
+    for from scores at [k] let v {
+        if k ≡ "b" then continue
+
+        kjoin ← kjoin + k
+        vsum ← vsum + v
+    }
+
+    let list<string> ks ← scores.keys()
+    let list<int> vs ← scores.values()
+    mut int idx_weighted ← 0
+
+    for from vs at [i] let v {
+        idx_weighted ← idx_weighted + i * v
+    }
+
+    console.write_line(«map:§,§,§,§,§,§»(kjoin, vsum, ks.length(), idx_weighted, scores.get("a") coalesce -1, scores.get("z") coalesce -1))
+
+    # 7. multi-arg format-call (>3 args, mixed types)
+    console.write_line(«fmt6:§|§|§|§|§|§»(1, "two", 3.5, true, 5, "six"))
+
+    # 8. non-struct ascribe, ascii literals, option equality/promotion, type-test match, optional-chain
+    let Shape ascr ← ascribe_shape("ascribed", 9)
+    let string q ← «§»('"')
+    let string ∪ none ml_some ← maybe_label(true, "pfx")
+    let string ∪ none ml_none ← maybe_label(false, "pfx")
+    let string ∪ none ml_same ← maybe_label(true, "pfx")
+    let string ∪ none ml_diff ← maybe_label(true, "other")
+    let Tag ∪ none t_some ← Tag { label ← "hero" }
+    let Tag ∪ none t_none ← null
+    let Tagged h_some ← variant Holder { tag ← Tag { label ← "nested" } }
+    let Tagged h_none ← variant Holder { tag ← null }
+    mut string h_out ← ""
+
+    match h_some {
+        case Holder let inner {
+            h_out ← describe_opt_tag(inner)
+        }
+    }
+
+    mut string h_empty ← ""
+
+    match h_none {
+        case Holder let inner {
+            h_empty ← describe_opt_tag(inner)
+        }
+    }
+
+    console.write_line(«ascr:§|q:§»(describe_shape(ascr), q))
+    console.write_line(«opteq:§,§,§,§,§»(ml_none ≡ null, ml_some ≢ null, ml_some ≡ ml_same, ml_some ≡ ml_diff, ml_some ≡ ml_none))
+    console.write_line(«optch:§|§|§|§»(describe_opt_tag(t_some), describe_opt_tag(t_none), h_out, h_empty))
+}

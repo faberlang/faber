@@ -1,0 +1,103 @@
++++ toml
+origin = "issue 3910"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    # Scalar complex-to-complex and float-to-complex conversions
+    let cf32 a ← cf32 { re ← 1.5, im ← -2.25 }
+    let cf64 widened ← a ↦ cf64
+    let cf32 narrowed ← widened ↦ cf32
+    let cf64 lifted ← (3.5 ↦ f64) ↦ cf64
+    console.out ⇇ "§\n"(widened)
+    console.out ⇇ "§\n"(narrowed)
+    console.out ⇇ "§\n"(lifted)
+
+    # Scalar little-endian & big-endian byte roundtrip
+    let list<b8> le_bytes ← a ↦ list<b8> via le
+    let list<b8> be_bytes ← a ↦ list<b8> via be
+    console.out ⇇ "§\n"(le_bytes.length())
+    console.out ⇇ "§\n"(be_bytes.length())
+    let cf32 from_le ← le_bytes ↦ cf32 via le
+    let cf32 from_be ← be_bytes ↦ cf32 via be
+    console.out ⇇ "§\n"(from_le ≡ a)
+    console.out ⇇ "§\n"(from_be ≡ a)
+
+    # Parameterized 8-bit float[4, 3] complex byte roundtrip (2 bytes total)
+    let complex<float[4, 3]> fp8 ← complex<float[4, 3]> { re ← 1.5, im ← -2.0 }
+    let list<b8> fp8_bytes ← fp8 ↦ list<b8> via le
+    console.out ⇇ "§\n"(fp8_bytes.length())
+    let complex<float[4, 3]> fp8_back ← fp8_bytes ↦ complex<float[4, 3]> via le
+    console.out ⇇ "§\n"(fp8_back ≡ fp8)
+
+    # List<complex<T>> packed [re, im] byte roundtrip
+    let list<cf32> items ← [cf32 { re ← 1.0, im ← 2.0 }, cf32 { re ← -3.0, im ← 4.0 }]
+    let list<b8> packed ← items ↦ list<b8> via be
+    console.out ⇇ "§\n"(packed.length())
+    let list<cf32> unpacked ← packed ↦ list<cf32> via be
+    console.out ⇇ "§\n"(unpacked.length())
+    console.out ⇇ "§\n"(unpacked[0])
+    console.out ⇇ "§\n"(unpacked[1])
+
+    # Recovery on malformed byte length via ⊥ default
+    let list<b8> bad ← [0x00, 0x01, 0x02]
+    let cf32 fallback ← bad ↦ cf32 via le ⊥ cf32 { re ← 9.0, im ← 9.0 }
+    console.out ⇇ "§\n"(fallback)
+
+    # Bounded and ranged collection destination bounds must be enforced on decode & encode
+    let list<cf32, [1]> cap_fb ← [cf32 { re ← 9.0, im ← 9.0 }]
+    let list<cf32, [1]> over_cap ← packed ↦ list<cf32, [1]> via be ⊥ cap_fb
+    console.out ⇇ "§\n"(over_cap.length())
+    console.out ⇇ "§\n"(over_cap[0])
+
+    let list<cf32, [2]> fit_cap ← packed ↦ list<cf32, [2]> via be
+    console.out ⇇ "§\n"(fit_cap.length())
+
+    let list<cf32, [2]> bad_len_cap ← bad ↦ list<cf32, [2]> via be ⊥ [cf32 { re ← 8.0, im ← 8.0 }]
+    console.out ⇇ "§\n"(bad_len_cap.length())
+    console.out ⇇ "§\n"(bad_len_cap[0])
+
+    let list<cf32, [3 ‥ 5]> ranged_fb ← [cf32 { re ← 7.0, im ← 7.0 }, cf32 { re ← 7.0, im ← 7.0 }, cf32 { re ← 7.0, im ← 7.0 }]
+    let list<cf32, [3 ‥ 5]> out_range ← packed ↦ list<cf32, [3 ‥ 5]> via be ⊥ ranged_fb
+    console.out ⇇ "§\n"(out_range.length())
+    console.out ⇇ "§\n"(out_range[0])
+
+    # Byte literals stay byte images: a bounded buffer takes an explicit ↦.
+    let list<b8, [4]> buf_fb ← |AA| ↦ list<b8, [4]>
+    let list<b8, [4]> small_buf ← a ↦ list<b8, [4]> via le ⊥ buf_fb
+    console.out ⇇ "§\n"(small_buf.length())
+
+    let list<b8, [8]> packed_fb ← |BB| ↦ list<b8, [8]>
+    let list<b8, [8]> small_packed ← items ↦ list<b8, [8]> via be ⊥ packed_fb
+    console.out ⇇ "§\n"(small_packed.length())
+}
+
++++ text stdout
+1.5 - 2.25i
+1.5 - 2.25i
+3.5 + 0.0i
+8
+8
+true
+true
+2
+true
+16
+2
+1.0 + 2.0i
+-3.0 + 4.0i
+9.0 + 9.0i
+1
+9.0 + 9.0i
+2
+1
+8.0 + 8.0i
+3
+7.0 + 7.0i
+1
+1

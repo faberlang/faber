@@ -1,0 +1,11 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    varia numerus si ← 1
+    si ← si + 1
+}

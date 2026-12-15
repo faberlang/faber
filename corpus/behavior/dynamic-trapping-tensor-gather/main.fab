@@ -1,0 +1,89 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
+[case]
+args = ["1"]
+
++++ faber
+import from "norma:console"
+
+# Routed-gather admission: an expert id loaded at runtime from an index
+# table is stored in a ranged trapping cell before gathering expert rows.
+# The routing ids are the ramp 0, 1, 2, 3: the lower endpoint, both
+# interior ids and the upper endpoint of 0 ‥ 4, so every stored id is in
+# range and the checked store never faults; the out-of-range fault itself
+# is proven by the radix-kir-lower oracle tests. This case is restricted
+# to the Rust target: the AMD and WGSL device backends have no
+# checked-store guard and cannot dispatch the trapping kernel, while Metal
+# does. The host checks every gathered value against the id it reads back
+# from the table.
+@ kernel
+@ public
+fn fill_w(mut tensor<f32, [4, 8]> w) → void {
+    for from w at [e, c] thread lane let old {
+        let i32 ei ← e ↦ i32
+        let i32 ci ← c ↦ i32
+        w[[e, c]] ← ((ei * 10 + ci) ↦ f32) * 0.5
+    }
+}
+
+@ kernel
+@ public
+fn fill_idx(mut tensor<i32, [4]> idx) → void {
+    for from idx at [t] thread lane let old {
+        let i32 ti ← t ↦ i32
+        idx[[t]] ← ti
+    }
+}
+
+# The broader trapping form: the loaded id is stored straight into a ranged
+# trapping cell, so a store outside 0 ‥ 4 faults instead of clamping. Every
+# stored id is in range here, and the gather reads the same rows.
+@ kernel
+@ public
+fn gather_trapping(tensor<i32, [4]> idx, tensor<f32, [4, 8]> w, mut tensor<f32, [4, 8]> out) → void {
+    for from out at [t, c] thread lane let old {
+        let trapping<i32, 0 ‥ 4> e ← idx[[t]]
+        out[[t, c]] ← w[[e, c]]
+    }
+}
+
+@ cli { name = "dynamic-trapping-tensor-gather" }
+@ operand { type = int, binding = n }
+main args args {
+    let int n ← args.n
+    mut tensor<f32, [4, 8]> w ← empty
+    mut tensor<i32, [4]> idx ← empty
+    mut tensor<f32, [4, 8]> out_trapping ← empty
+    fill_w(mut w)
+    fill_idx(mut idx)
+
+    for exclusive n let step {
+        gather_trapping(idx, w, mut out_trapping)
+    }
+
+    mut int bad ← 0
+
+    for exclusive 4 let t {
+        # Bind the i32 element read before widening into the host counter cell;
+        # MIR lowering does not yet lower a direct `let int e ← idx[[t]]`.
+        let i32 row ← idx[[t]]
+        let int e ← row
+
+        for exclusive 8 let c {
+            let f32 want ← ((e * 10 + c) ↦ f32) * 0.5
+
+            if out_trapping[[t, c]] ≢ want {
+                bad ← bad + 1
+            }
+        }
+    }
+
+    console.out ⇇ "§\n"("bad §"(bad))
+}
+
++++ text stdout
+bad 0

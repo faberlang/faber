@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::non_callable_struct_field_member_call_remains_unknown_method"
+locale = "la"
+diagnostics = ["E0547"]
+
++++ faber
+genus Ligatio { varia textus nuntius }
+functio usus(Ligatio ligatio) → textus {
+    redde ligatio.nuntius("x")
+}

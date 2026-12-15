@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Storing one vector into two tensor rows gives two independent rows. A lane
+# write into row 0 changes neither row 1 nor the original vector.
+main {
+    let vector<f32, [4]> one ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    mut tensor<vector<f32, [4]>, [2]> rows ← tensor<vector<f32, [4]>, [2]> {}
+    rows[0] ← one
+    rows[1] ← one
+    rows[0][3] ← 9.0
+    console.out ⇇ "§\n"(rows[0][3])
+    console.out ⇇ "§\n"(rows[1][3])
+    console.out ⇇ "§\n"(one[3])
+}
+
++++ text stdout
+9.0
+4.0
+4.0

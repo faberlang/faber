@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "float to integer conversion out of range"
+
+[case.targets.wasm.expect]
+exit = 1
+stderr_contains = "trap (kind 1): float to integer conversion out of range"
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let float source ← ∞
+    console.out ⇇ "§\n"(source ↦ inf via trunc)
+}
+
++++ text stdout
+
++++ text stderr
+error[ERR017]: float to integer conversion out of range

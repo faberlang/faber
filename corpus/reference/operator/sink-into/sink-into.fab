@@ -1,0 +1,94 @@
++++ toml
+embed = true
+term = "Sink<T> ⇇ T"
+explains = ["Sink<T> ⇇ T"]
+kind = "operator"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "entry_header", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "genus_decl", "genus_member", "field_decl", "functio_method_decl", "transfer", "assignment", "expression", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "incipit_stmt", "typed_constructor", "field_list", "field_init", "literal", "nota_stmt", "radix_annotation", "radix_directive"]
+productions = ["transfer"]
+category = "tensor"
+canonical = true
+summary = "Sink-into writes one exactly typed item with ⇇, the operator form of sink.sink(item)."
+syntax = "<mut Sink<T>> ⇇ <T>"
+related = ["⇇", "transfer"]
+locale = "en"
+
+[case]
+args = ["sink"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+A \texttt{Sink<T>} is a write-only consumer of one item type $T$: it can accept
+values and be flushed, and it gives nothing back. The statement
+\texttt{sink ⇇ item} is the operator spelling of \texttt{sink.sink(item)}. The
+pair \texttt{(item, sink)} decides what the statement means, and the item type
+must be exactly the $T$ of \texttt{Sink<T>}: there is no implicit conversion. What
+one item and \texttt{flush()} mean is the sink's own choice; here
+\texttt{TextSink} records the items it receives, so the method call and the glyph
+leave the same trace.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Implement \texttt{Sink<T>} with both \texttt{sink} and \texttt{flush},
+        and write with \texttt{sink ⇇ item}.
+  \item Take the sink as a \texttt{mut} parameter and pass it with
+        \texttt{mut sink} so the caller sees the writes.
+  \item Write program output the same way, \texttt{console.out ⇇ "§"(x)},
+        after \texttt{import from "norma:console"}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing an item of the wrong type (\texttt{E1058}):}
+        \texttt{sink ⇇ 5} into a \texttt{Sink<string>}, or a list of strings
+        where one string is expected, is refused.
+  \item \textbf{Chaining (\texttt{E0393}):} \texttt{sink ⇇ "a" ⇇ "b"} is not
+        valid; write one statement per item.
+  \item \textbf{Using the write as a value (\texttt{E0864}):}
+        \texttt{let r ← sink ⇇ "a"} has nothing to bind; the statement has no
+        value.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+import from "norma:fault"
+import from "norma:sink" let { Sink }
+
+class TextSink implements Sink<string> {
+    mut list<string> items = empty
+
+    fn sink(string item) → void ⇥ fault.IoFault {
+        self.items.append(item)
+    }
+
+    fn flush() → void ⇥ fault.IoFault {
+    }
+}
+
+fn write(mut TextSink sink) → void ⇥ fault.IoFault {
+    sink.sink("method")
+    sink ⇇ "operator"
+    sink.flush()
+}
+
+main args args {
+    if args.length() ≻ 0 {
+        assert args[0] ≡ "sink"
+    }
+
+    mut TextSink sink ← TextSink { items = [] }
+
+    do {
+        write(mut sink)
+    }
+    catch error {
+        console.out ⇇ "§\n"( error)
+    }
+
+    console.out ⇇ "§\n"( sink.items)
+}
+
++++ text stdout
+["method", "operator"]

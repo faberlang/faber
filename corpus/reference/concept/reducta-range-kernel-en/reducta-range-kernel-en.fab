@@ -1,0 +1,90 @@
++++ toml
+embed = true
+locale = "en"
+term = "reducta-range-kernel-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_op", "reducta_body", "range_expr", "kernel_decl", "assignment", "place", "transfer", "multiplicative_expr", "adfirma_stmt"]
+canonical = false
+summary = "A matrix product as the GEMM glyph, and a per-lane fold over a range: each lane sums its own weighted output over n, reading a tensor in the term."
+syntax = "s[[t]] ← reduce via sum from 0 ‥ N let n { return <term> }"
+related = ["reduce", "range", "kernel", "thread", "⋅"]
+
+# C target limitation; see radix-hir-c README.
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# a matrix product as the GEMM glyph, and a lane's own fold over a range
+# =============================================================================
+#
+# What this teaches:
+#   • y[t, c] = Σ_k x[t, k] ⋅ w[k, c] is a matrix product, so it is written as
+#     the glyph `y ⇇ x ⋅ w`: the compiler owns the row tiles, the wide loads
+#     and the k reduction behind it
+#   • a fold a lane owns that no glyph covers is written as the sum: here each
+#     lane weights its output row by position, Σ_n (n + 1) ⋅ y[t, n]
+#   • the term body may read other tensors at the binder (`y[[t, n]]`): a tensor
+#     read is a pure read, and the range binder's interval proves the index in
+#     range, as a `for range` binder does
+#   • it replaces the hand-written accumulator loop (`mut f32 acc ← 0.0`,
+#     `for range 0 ‥ N let n { acc ← acc + … }`) with the same meaning
+#
+# Worked values:
+#   x[r, c] = ((3r + 5c + 1) % 7) / 2 − 1 over [2, 3]:  [[-0.5, 2.0, 1.0],
+#                                                        [ 1.0, 0.0, -1.0]]
+#   w[r, c] = ((3r + 5c + 2) % 7) / 2 − 1 over [3, 2]:  [[ 0.0, -1.0],
+#                                                        [ 1.5,  0.5],
+#                                                        [-0.5,  2.0]]
+#   y = x ⋅ w = [[2.5, 3.5], [0.5, -3.0]]
+#   weighted row sums Σ_n (n + 1) y[t, n] = [9.5, -5.5]
+#
+# See also: reducta-range-en, kernel, thread
+# =============================================================================
+
+@ public
+kernel matmul<size T, size K, size N>(tensor<f32, [T, K]> x, tensor<f32, [K, N]> w, mut tensor<f32, [T, N]> y) → void {
+    y ⇇ x ⋅ w
+}
+
+@ public
+kernel rampsum<size T, size N>(tensor<f32, [T, N]> y, mut tensor<f32, [T]> s) → void {
+    for from s at [t] thread lane let old {
+        s[[t]] ← reduce via sum from 0 ‥ N let n {
+            return ((n + 1) ↦ f32) * y[[t, n]]
+        }
+    }
+}
+
+@ public
+kernel fill<size R, size C>(mut tensor<f32, [R, C]> a, i32 seed) → void {
+    for from a at [r, c] thread lane let old {
+        a[[r, c]] ← ((r * 3 + c * 5 + seed) % 7 ↦ f32) * 0.5 - 1.0
+    }
+}
+
+main {
+    mut tensor<f32, [2, 3]> x ← tensor<f32, [2, 3]> {}
+    mut tensor<f32, [3, 2]> w ← tensor<f32, [3, 2]> {}
+    mut tensor<f32, [2, 2]> y ← tensor<f32, [2, 2]> {}
+    mut tensor<f32, [2]> s ← tensor<f32, [2]> {}
+    fill(mut x, 1)
+    fill(mut w, 2)
+    matmul(x, w, mut y)
+    console.out ⇇ "§\n"(y[[0, 0]])
+    console.out ⇇ "§\n"(y[[0, 1]])
+    console.out ⇇ "§\n"(y[[1, 0]])
+    console.out ⇇ "§\n"(y[[1, 1]])
+    rampsum(y, mut s)
+    assert s[[0]] ≅ 9.5
+    assert s[[1]] ≅ -5.5
+}
+
++++ text stdout
+2.5
+3.5
+0.5
+-3.0

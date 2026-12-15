@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    let string<size 8> text ← "Aé" ↦ string<size 8>
+    let ascii<size 8> plain ← 'abc'
+    let ref list<b8> a ← text.bytes()
+    let ref list<b8> b ← plain.bytes()
+    console.out ⇇ "§\n"(a.length())
+    console.out ⇇ "§\n"(a[1] ↦ u8)
+    console.out ⇇ "§\n"(a[2] ↦ u8)
+    console.out ⇇ "§\n"(b[1] ↦ u8)
+    console.out ⇇ "§\n"(text.length())
+}
+
++++ text stdout
+3
+195
+169
+98
+2

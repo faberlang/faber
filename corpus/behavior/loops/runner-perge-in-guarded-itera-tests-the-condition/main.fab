@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_perge_in_guarded_itera_tests_the_condition"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia numerus n ← 0
+
+    varia bivalens first ← verum
+
+    itera ∞ dum first aut n ≺ 4 {
+        first ← falsum
+        n ↑
+
+        si n ≽ 2 {
+            si n ≻ 9 {
+                rumpe
+            }
+
+            perge
+        }
+
+        console.out ⇇ "§\n"(n)
+    }
+
+    console.out ⇇ "§\n"(n)
+}
+
++++ text stdout
+1
+4

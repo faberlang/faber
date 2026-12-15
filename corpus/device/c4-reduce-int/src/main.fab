@@ -1,0 +1,70 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# S-01: integer results of reductions on Metal.
+#
+#   faber run --device metal radix/corpus/acceptance/c4-reduce-int -- <n>
+#
+# `reduce via argmax` / `reduce via argmin` lane regions over a runtime-shaped
+# rank-1 tensor, each stored DIRECTLY into one element of a `mut tensor<i32, [2]>`
+# (no conversion). The kernel-requirements pass proves the index is in
+# [0, n - 1], so the i32 store needs no 64-bit device store. `--device cpu`
+# (the sequential fold, the oracle) prints the same lines byte for byte,
+# including NaN cells (never win) and ties (the first index wins).
+#
+# `count` / `all` / `any` are omitted from this package's coverage. Their
+# predicate-valued lane terms are admitted by the current Metal lowering; the
+# hardware coverage for these result types remains a separate follow-up.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-reduce-int -- 8
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+@ public
+kernel amax<size N>(tensor<f32, [N]> src, mut tensor<i32, [2]> out) → void {
+    out[0] ← reduce via argmax from src at [i] thread lane let v {
+        return v
+    } coalesce 0
+}
+
+@ public
+kernel amin<size N>(tensor<f32, [N]> src, mut tensor<i32, [2]> out) → void {
+    out[1] ← reduce via argmin from src at [i] thread lane let v {
+        return v
+    } coalesce 0
+}
+
+@ cli { name = "c4-reduce-int" }
+@ operand { type = int, binding = n }
+main args args {
+    let int n ← args.n
+    let size N ← n
+    mut tensor<f32, [size N]> wavy ← tf32[size N] {}
+
+    for exclusive n let i {
+        wavy[[i]] ← i * 7 % 13 ↦ f32
+
+        if i * 5 % 17 ≡ 3 {
+            wavy[[i]] ← NaN
+        }
+    }
+
+    mut tensor<i32, [2]> out ← ti32[2] {}
+    amax(wavy, mut out)
+    amin(wavy, mut out)
+    console.out ⇇ "§\n"( n)
+    console.out ⇇ "§\n"( out[0])
+    console.out ⇇ "§\n"( out[1])
+}
+
++++ text stdout
+8
+7
+0

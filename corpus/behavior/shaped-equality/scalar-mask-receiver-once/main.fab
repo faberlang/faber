@@ -1,0 +1,37 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn vector_value() → vector<f32, [3]> {
+    console.out ⇇ "§\n"(11)
+    return [1.0, 2.0, 3.0] ↦ vector<f32, [3]>
+}
+
+fn tensor_value() → tensor<f32, [3]> {
+    console.out ⇇ "§\n"(22)
+    return [1.0, 2.0, 3.0] ↦ tensor<f32, [3]>
+}
+
+fn scalar_value() → f32 {
+    console.out ⇇ "§\n"(33)
+    return 2.0
+}
+
+main {
+    console.out ⇇ "§\n"(vector_value().neq(scalar_value()))
+    let tensor<bool, [3]> mask ← tensor_value().eq(scalar_value())
+    console.out ⇇ "§\n"(mask.flatten())
+}
+
++++ text stdout
+11
+33
+[true, false, true]
+22
+33
+[false, true, false]

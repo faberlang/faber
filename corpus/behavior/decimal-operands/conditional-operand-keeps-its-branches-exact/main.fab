@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-hir-python/src/decimal_golden_test.rs::conditional_operand_of_decimal_arithmetic_keeps_branch_tails_exact"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A conditional used as an operand of decimal arithmetic: its branches are not
+# rounded before the outer product. 1.5 * 0.00000001 is the tie 0.000000015;
+# rounding it to scale eight first would make the final product 0.000002, but
+# the exact value times 100.0 is 0.0000015.
+fn scaled(bool pick, d64 a, d64 r, d64 h) → d64 {
+    let d64 out ← (when pick then a * r else a) * h
+    return out
+}
+
+main {
+    let d64 a ← 1.5
+    let d64 r ← 0.00000001
+    let d64 h ← 100.0
+    console.out ⇇ "§\n"(scaled(true, a, r, h))
+    console.out ⇇ "§\n"(scaled(false, a, r, h))
+}
+
++++ text stdout
+0.0000015
+150

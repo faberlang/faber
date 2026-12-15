@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/access_operand_test.rs::non_null_index_on_tuple_checks_the_bound"
+locale = "la"
+diagnostics = ["E1082"]
+
++++ faber
+functio past(iuncta<numerus, textus> t) → numerus {
+    sit numerus s ← t![5]
+    redde s
+}

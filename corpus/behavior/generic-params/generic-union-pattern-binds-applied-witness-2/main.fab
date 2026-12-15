@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::generic_union_pattern_binds_applied_witness"
+locale = "la"
+diagnostics = ["E0547"]
+
++++ faber
+importa ex "norma:console"
+
+discretio Cista<T> {
+    Plena { T res }
+}
+
+functio legere(Cista<numerus> c) → vacuum {
+    discerne c {
+        casu Plena sit res {
+            console.out ⇇ "§\n"(res.longitudo())
+        }
+    }
+}

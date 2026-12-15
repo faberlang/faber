@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-module/src/mir/inc_dec_store_test.rs::narrow_slots_trap_at_both_ends_on_every_place_kind"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "-129 does not fit in `i8` (assignment to `k`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Cell {
+    mut int c
+    mut u8 b
+    mut i8 k
+    mut u64 u
+}
+
+main {
+    console.out ⇇ "§\n"("a")
+    mut Cell p ← Cell { c = 0, b = 0, k = -128, u = 0 }
+    p.k ↓
+    console.out ⇇ "§\n"("after")
+}
+
++++ text stdout
+a

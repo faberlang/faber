@@ -1,0 +1,12 @@
++++ toml
+locale = "la"
+diagnostics = ["E1666"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus, [4]> a ← [1]
+    sit lista<lista<numerus, [4]>> m ← [a]
+    console.out ⇇ "§\n"(m[0][0])
+}

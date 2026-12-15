@@ -1,0 +1,13 @@
++++ toml
+origin = "issue 3910"
+locale = "en"
+diagnostics = ["E1353"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let complex<float[3, 2]> z ← complex<float[3, 2]> { re ← 1.0, im ← 2.0 }
+    let list<b8> raw ← z ↦ list<b8> via le
+    console.out ⇇ "§\n"( raw.length())
+}

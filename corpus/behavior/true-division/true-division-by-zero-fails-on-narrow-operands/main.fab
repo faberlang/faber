@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::true_division_width_follows_the_operands"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer division failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia u8 a ← 1
+    varia u8 b ← 0
+    console.out ⇇ "§\n"("a")
+    console.out ⇇ "§\n"(a ÷ b)
+}
+
++++ text stdout
+a

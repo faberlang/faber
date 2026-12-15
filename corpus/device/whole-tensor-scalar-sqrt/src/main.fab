@@ -1,0 +1,49 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel sumsq(tensor<f32, [2]> src, mut tensor<f32, [1]> ss) → void {
+    ss[0] ← ∑ from src at [i] thread lane let x ∴ x * x
+}
+
+@ public
+kernel normalize(tensor<f32, [2]> src, tensor<f32, [1]> ss, mut tensor<f32, [2]> dst, f32 eps) → void {
+    let f32 inv ← 1.0 / (ss[0].sqrt() + eps)
+    dst ⇇ src * inv
+}
+
+main {
+    mut tensor<f32, [2]> src ← tf32[2] {}
+    mut tensor<f32, [1]> ss ← tf32[1] {}
+    mut tensor<f32, [2]> dst ← tf32[2] {}
+    src[[0]] ← 3.0
+    src[[1]] ← 4.0
+    sumsq(src, mut ss)
+    normalize(src, ss, mut dst, 1.0)
+    let f32 a ← dst[[0]]
+    let f32 b ← dst[[1]]
+
+    if (a - 0.5).abs() ≺ 0.0001 and (b - (2.0 / 3.0)).abs() ≺ 0.0001 {
+        console.out ⇇ "§\n"( "nonzero ok")
+    } else {
+        console.out ⇇ "§\n"( "nonzero failed")
+    }
+
+    src[[0]] ← 0.0
+    src[[1]] ← 0.0
+    sumsq(src, mut ss)
+    normalize(src, ss, mut dst, 0.25)
+
+    if dst[[0]] ≡ 0.0 and dst[[1]] ≡ 0.0 {
+        console.out ⇇ "§\n"( "zero ok")
+    } else {
+        console.out ⇇ "§\n"( "zero failed")
+    }
+}
+
++++ text stdout
+nonzero ok
+zero ok

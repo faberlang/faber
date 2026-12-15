@@ -1,0 +1,38 @@
++++ toml
+origin = "crates/mir-emit-harness/src/metal_d64_test.rs::d64_store_rounding_emits_constant_power_of_ten_quotient_remainder"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# x * 0.5 lands on a half unit of the eighth decimal: the store rounds half to even.
+# Runs on `--device cpu` and `--device metal`.
+@ public
+kernel k_round(tensor<d64, [4]> a, mut tensor<d64, [4]> out) → void {
+    for from a at [i] thread lane let x {
+        out[i] ← x * 0.5
+    }
+}
+
+main {
+    mut tensor<d64, [4]> a ← tensor<d64, [4]> {}
+    a[0] ← 0.00000003
+    a[1] ← 0.00000001
+    a[2] ← 0.00000005
+    a[3] ← 0.00000007
+    mut tensor<d64, [4]> out ← tensor<d64, [4]> {}
+    k_round(a, mut out)
+    console.out ⇇ "§\n"(out[0])
+    console.out ⇇ "§\n"(out[1])
+    console.out ⇇ "§\n"(out[2])
+    console.out ⇇ "§\n"(out[3])
+}
+
++++ text stdout
+0.00000002
+0
+0.00000002
+0.00000004

@@ -1,0 +1,2137 @@
++++ toml
+locale = "en"
+
++++ faber
+# Expression emission for `faber-emit-pascal`: literals, arithmetic,
+# exact 128-bit intermediates, single-precision floats, optionals,
+# format templates, field reads, calls, and assignable places.
+
+import from "norma:sexp"
+
+import from "norma:text"
+
+import from "./effects"
+
+import from "./helpers"
+
+import from "./hir"
+
+import from "./names"
+
+import from "./state"
+
+import from "./types"
+
+@ public
+const int PREC_ATOM = 0
+
+@ public
+const int PREC_MULT = 2
+
+@ public
+const int PREC_ADD = 3
+
+@ public
+const int PREC_REL = 4
+
+@ public
+const int PREC_PREFIX = 5
+
+@ public
+class Operand {
+    let string text
+    let int prec
+    let types.Ty ty
+    let effects.Fx fx
+
+    fn with_fx(effects.Fx extra) → Operand {
+        return Operand {
+            text ← self.text,
+            prec ← self.prec,
+            ty ← self.ty,
+            fx ← self.fx.then(extra)
+        }
+    }
+
+    fn within(int max_prec, bool strict) → string {
+        if self.prec ≻ max_prec or (strict and self.prec ≡ max_prec and max_prec ≢ PREC_ATOM) {
+            return "(§)"(self.text)
+        }
+
+        return self.text
+    }
+}
+
+@ public
+fn op_atom(string txt, types.Ty ty) → Operand {
+    return Operand { text ← txt, prec ← PREC_ATOM, ty ← ty, fx ← effects.fx_none() }
+}
+
+@ public
+fn op_err() → Operand {
+    return op_atom("", types.ty_simple(types.TY_ERR))
+}
+
+@ public
+fn op_slot(string txt, types.Ty ty) → Operand {
+    if ty.kind ≡ types.TY_NARROW {
+        return op_atom("Int64(§)"(txt), types.ty_simple(types.TY_INT)).with_fx(effects.fx_reads())
+    }
+
+    if ty.kind ≡ types.TY_SINGLE {
+        return op_atom(txt, types.ty_simple(types.TY_FLOAT)).with_fx(effects.fx_reads())
+    }
+
+    return op_atom(txt, ty).with_fx(effects.fx_reads())
+}
+
+@ public
+fn fold_term(Operand val, bool is_product) → string {
+    return val.within(when is_product then PREC_MULT else PREC_ADD, true)
+}
+
+fn note_float(mut state.Emitter em, types.Ty ty) → void {
+    if ty.kind ≡ types.TY_FLOAT {
+        em.need_helper(helpers.H_FLOAT_MASK)
+    }
+}
+
+@ public
+fn wide_text(mut state.Emitter em, Operand operand) → string {
+    em.need_helper(helpers.H_WIDE)
+
+    if operand.ty.kind ≡ types.TY_WIDE then return operand.text
+
+    return "FaberWideFromInt(§)"(operand.text)
+}
+
+@ public
+fn land_wide(mut state.Emitter em, Operand val, types.Ty slot) → Operand {
+    if em.has_err() then return op_err()
+
+    if slot.kind ≡ types.TY_WIDE and val.ty.kind ≡ types.TY_INT {
+        return op_atom(wide_text(mut em, val), types.ty_simple(types.TY_WIDE)).with_fx(val.fx)
+    }
+
+    if val.ty.kind ≢ types.TY_WIDE or slot.kind ≡ types.TY_WIDE then return val
+
+    mut string lo ← ""
+    mut string hi ← ""
+
+    if slot.kind ≡ types.TY_INT {
+        lo ← "Low(Int64)"
+        hi ← "High(Int64)"
+    }
+    elif slot.kind ≡ types.TY_NARROW {
+        lo ← "§"(types.narrow_lo(slot.sub))
+        hi ← "§"(types.narrow_hi(slot.sub))
+    }
+    else {
+        em.fail_wide_op([], "store")
+        return op_err()
+    }
+
+    em.need_helper(helpers.H_WIDE)
+    return op_atom("FaberWideFit(§, §, §)"(val.text, lo, hi), types.ty_simple(types.TY_INT)).with_fx(val.fx).with_fx(effects.fx_halts())
+}
+
+fn wide_binary(mut state.Emitter em, string bop, Operand l, Operand r, list<int> nodes) → Operand {
+    let bool lok ← l.ty.kind ≡ types.TY_INT or l.ty.kind ≡ types.TY_WIDE
+    let bool rok ← r.ty.kind ≡ types.TY_INT or r.ty.kind ≡ types.TY_WIDE
+
+    if ¬lok or ¬rok {
+        em.fail_wide_op(nodes, bop)
+        return op_err()
+    }
+
+    let string left ← wide_text(mut em, l)
+    let string right ← wide_text(mut em, r)
+    let effects.Fx fx ← l.fx.then(r.fx)
+
+    if bop ≡ "add" then return op_atom("FaberWideAdd(§, §)"(left, right), types.ty_simple(types.TY_WIDE)).with_fx(fx).with_fx(effects.fx_halts())
+
+    if bop ≡ "sub" then return op_atom("FaberWideSub(§, §)"(left, right), types.ty_simple(types.TY_WIDE)).with_fx(fx).with_fx(effects.fx_halts())
+
+    if bop ≡ "mul" then return op_atom("FaberWideMul(§, §)"(left, right), types.ty_simple(types.TY_WIDE)).with_fx(fx).with_fx(effects.fx_halts())
+
+    mut string cmp ← ""
+
+    switch bop {
+        case "eq" { cmp ← "=" }
+        case "strict-eq" { cmp ← "=" }
+        case "not-eq" { cmp ← "<>" }
+        case "strict-not-eq" { cmp ← "<>" }
+        case "lt" { cmp ← "<" }
+        case "lt-eq" { cmp ← "<=" }
+        case "gt" { cmp ← ">" }
+        case "gt-eq" { cmp ← ">=" }
+        default {
+            em.fail_wide_op(nodes, bop)
+            return op_err()
+        }
+    }
+
+    return op_atom("(FaberWideCmp(§, §) § 0)"(left, right, cmp), types.ty_simple(types.TY_BOOL)).with_fx(fx)
+}
+
+# ---------------------------------------------------------------------------
+# Top-level expression dispatch
+# ---------------------------------------------------------------------------
+
+fn emit_type_check(mut state.Emitter em, mut state.Routine rt, list<int> ks) → Operand {
+    let int target_ty ← hir.parse_int_atom(em.tree, ks[3])
+
+    if types.is_none_type(em.tree, em.type_nodes, target_ty) {
+        let bool pos ← hir.parse_bool_atom(em.tree, ks[1])
+        return emit_nil_test(mut em, mut rt, ks[2], pos)
+    }
+
+    em.fail_not_yet("type test")
+    return op_err()
+}
+
+fn emit_unary_dispatch(mut state.Emitter em, mut state.Routine rt, list<int> ks, int expr_node) → Operand {
+    let string uop ← sexp.text(em.tree, ks[1])
+
+    if uop ≡ "neg" and is_min_i64_neg(em, ks[2], expr_node) {
+        return op_atom("Low(Int64)", types.ty_simple(types.TY_INT))
+    }
+
+    return emit_unary(mut em, mut rt, uop, ks[2], expr_node, false)
+}
+
+fn emit_method_dispatch(mut state.Emitter em, mut state.Routine rt, list<int> ks) → Operand {
+    let list<int> targs ← hir.kids_or_empty(em.tree, ks[3])
+    let list<int> margs ← hir.kids_or_empty(em.tree, ks[4])
+
+    if targs.length() ≼ 1 and margs.length() ≼ 1 and hir.is_nil(em.tree, ks[5]) {
+        let string mname ← hir.unquote_string(em.tree, ks[2])
+        return emit_method_call(mut em, mut rt, ks[1], mname)
+    }
+
+    em.fail_not_yet("method call")
+    return op_err()
+}
+
+fn emit_conversion_dispatch(mut state.Emitter em, mut state.Routine rt, list<int> ks) → Operand {
+    let int slot_ty ← hir.parse_int_atom(em.tree, ks[2])
+    let list<int> cparams ← hir.kids_or_empty(em.tree, ks[3])
+    let bool no_recovery ← hir.is_nil(em.tree, ks[4])
+    let bool no_route ← hir.is_nil(em.tree, ks[5])
+    let bool is_implicit ← ¬hir.is_nil(em.tree, ks[6])
+
+    if is_implicit and no_recovery and no_route then return emit_implicit_store(mut em, mut rt, ks[1], slot_ty)
+
+    if ¬is_implicit and no_recovery and no_route and cparams.length() ≼ 1 {
+        return emit_explicit_conversion(mut em, mut rt, ks[1], slot_ty)
+    }
+
+    em.fail_not_yet("value conversion")
+    return op_err()
+}
+
+fn emit_expr_kind_more(mut state.Emitter em, mut state.Routine rt, string tag, list<int> ks) → Operand {
+    switch tag {
+        case "method-call" {
+            if ks.length() ≽ 6 then return emit_method_dispatch(mut em, mut rt, ks)
+        }
+        case "field" {
+            if ks.length() ≽ 3 {
+                let string fname ← hir.unquote_string(em.tree, ks[2])
+                return emit_field(mut em, mut rt, ks[1], fname)
+            }
+        }
+        case "conversion" {
+            if ks.length() ≽ 7 then return emit_conversion_dispatch(mut em, mut rt, ks)
+        }
+        case "format-call" {
+            if ks.length() ≽ 3 {
+                let string raw ← hir.unquote_string(em.tree, ks[1])
+                return emit_template_value(mut em, mut rt, raw, ks[2])
+            }
+        }
+        case "ascribe" {
+            if ks.length() ≽ 4 and hir.is_nil(em.tree, ks[3]) {
+                let int slot_ty ← hir.parse_int_atom(em.tree, ks[2])
+                return emit_implicit_store(mut em, mut rt, ks[1], slot_ty)
+            }
+        }
+        default {}
+    }
+
+    em.fail_not_yet(construct_name(tag))
+    return op_err()
+}
+
+fn emit_expr_kind(mut state.Emitter em, mut state.Routine rt, string tag, list<int> ks, int expr_node) → Operand {
+    switch tag {
+        case "path" {
+            if ks.length() ≽ 2 {
+                let int def_id ← hir.decode_def_id(em.tree, ks[1])
+                return emit_path(mut em, rt, def_id)
+            }
+        }
+        case "literal" {
+            if ks.length() ≽ 2 then return emit_literal(mut em, ks[1], expr_node)
+        }
+        case "binary" {
+            if ks.length() ≽ 4 {
+                let string bop ← sexp.text(em.tree, ks[1])
+                return emit_binary(mut em, mut rt, bop, ks[2], ks[3], expr_node, false)
+            }
+        }
+        case "type-check" {
+            if ks.length() ≽ 4 then return emit_type_check(mut em, mut rt, ks)
+        }
+        case "unary" {
+            if ks.length() ≽ 3 then return emit_unary_dispatch(mut em, mut rt, ks, expr_node)
+        }
+        case "call" {
+            if ks.length() ≽ 5 {
+                let bool has_arm ← ¬hir.is_nil(em.tree, ks[4])
+                return emit_call(mut em, mut rt, ks[1], ks[2], ks[3], has_arm)
+            }
+        }
+        default {}
+    }
+
+    return emit_expr_kind_more(mut em, mut rt, tag, ks)
+}
+
+@ public
+fn emit_expr(mut state.Emitter em, mut state.Routine rt, int expr_node) → Operand {
+    if em.has_err() then return op_err()
+
+    let string hkey ← "§"(expr_node)
+
+    if rt.hoisted.get(hkey) ⊭ none {
+        let state.NameTy h ← rt.hoisted[hkey]
+        return op_slot(h.name, h.ty)
+    }
+
+    let int k ← hir.expr_kind(em.tree, expr_node)
+
+    if k ≺ 0 {
+        em.fail_unsupported("malformed expression")
+        return op_err()
+    }
+
+    let string tag ← hir.head_sym(em.tree, k)
+    let list<int> ks ← sexp.kids_of(em.tree, k)
+    return emit_expr_kind(mut em, mut rt, tag, ks, expr_node)
+}
+
+fn is_min_i64_neg(state.Emitter em, int inner_node, int expr_node) → bool {
+    let int ik ← hir.expr_kind(em.tree, inner_node)
+
+    if ik ≺ 0 or hir.head_sym(em.tree, ik) ≢ "literal" then return false
+
+    let list<int> lks ← sexp.kids_of(em.tree, ik)
+
+    if lks.length() ≺ 2 or hir.head_sym(em.tree, lks[1]) ≢ "int" then return false
+
+    let list<int> iks ← sexp.kids_of(em.tree, lks[1])
+
+    if iks.length() ≺ 2 or sexp.text(em.tree, iks[1]) ≢ "9223372036854775808" then return false
+
+    let int ty_id ← hir.expr_ty(em.tree, expr_node)
+
+    if ty_id ≺ 0 then return false
+
+    let types.Ty cls ← types.classify(em.tree, em.type_nodes, em.named, ty_id)
+    return cls.kind ≡ types.TY_INT
+}
+
+# ---------------------------------------------------------------------------
+# Path, field, method call
+# ---------------------------------------------------------------------------
+
+fn emit_path(mut state.Emitter em, state.Routine rt, int def_id) → Operand {
+    let state.NameTy ∪ none v ← rt.lookup_var(def_id)
+
+    if v ⊭ none {
+        let state.NameTy found ↤ v
+
+        if found.ty.kind ≡ types.TY_SINGLE {
+            em.fail_not_yet("single-precision binder outside a comparison")
+            return op_err()
+        }
+
+        return op_slot(found.name, found.ty)
+    }
+
+    let string gkey ← "§"(def_id)
+
+    if em.globals.get(gkey) ⊭ none {
+        let state.NameTy g ← em.globals[gkey]
+        let Operand base ← op_slot(g.name, g.ty)
+        return Operand { text ← base.text, prec ← base.prec, ty ← base.ty, fx ← effects.fx_none() }
+    }
+
+    let int enum_idx ← em.named.find_enum_member_by_def(def_id)
+
+    if enum_idx ≽ 0 {
+        let string mname ← em.named.find_enum_member_pascal(def_id)
+        return op_atom(mname, types.ty_enum(enum_idx))
+    }
+
+    em.fail_not_yet("reference to a name that is not a local, parameter, constant, or enum member")
+    return op_err()
+}
+
+fn enum_member_named(state.Emitter em, int enum_def, string member_name) → Operand ∪ none {
+    let types.Ty ∪ none ety ← em.named.enum_of(enum_def)
+
+    if ety ⊨ none then return null
+
+    let types.Ty ty ↤ ety
+    let types.EnumInfo ∪ none eo ← em.named.get_enum(ty.index)
+
+    if eo ⊨ none then return null
+
+    let types.EnumInfo info ↤ eo
+
+    for from info.members let m {
+        if m.raw_name ≡ member_name then return op_atom(m.pascal_name, ty)
+    }
+
+    return null
+}
+
+fn emit_field(mut state.Emitter em, mut state.Routine rt, int base_node, string field_name) → Operand {
+    let int bk ← hir.expr_kind(em.tree, base_node)
+
+    if bk ≽ 0 and hir.head_sym(em.tree, bk) ≡ "path" {
+        let list<int> pks ← sexp.kids_of(em.tree, bk)
+
+        if pks.length() ≽ 2 {
+            let Operand ∪ none emem ← enum_member_named(em, hir.decode_def_id(em.tree, pks[1]), field_name)
+
+            if emem ⊭ none {
+                let Operand out ↤ emem
+                return out
+            }
+        }
+    }
+
+    let Operand base ← emit_expr(mut em, mut rt, base_node)
+
+    if em.has_err() then return op_err()
+
+    if base.ty.kind ≢ types.TY_RECORD {
+        em.fail_unsupported("field access on a non-genus value")
+        return op_err()
+    }
+
+    let state.NameTy ∪ none fopt ← em.record_field(base.ty.index, field_name)
+
+    if fopt ⊨ none then return op_err()
+
+    let state.NameTy f ↤ fopt
+    return op_slot("§.§"(base.within(PREC_ATOM, false), f.name), f.ty).with_fx(base.fx)
+}
+
+fn emit_method_call(mut state.Emitter em, mut state.Routine rt, int receiver_node, string method) → Operand {
+    let Operand recv ← emit_expr(mut em, mut rt, receiver_node)
+
+    if em.has_err() then return op_err()
+
+    if recv.ty.kind ≡ types.TY_WIDE {
+        em.fail_wide_op([receiver_node], method)
+        return op_err()
+    }
+
+    if recv.ty.kind ≢ types.TY_TEXT or (method ≢ "longitudo" and method ≢ "length") {
+        em.fail_not_yet("method call (only text length is supported)")
+        return op_err()
+    }
+
+    em.need_helper(helpers.H_TEXT_LENGTH)
+    return op_atom("§(§)"(names.TEXT_LENGTH, recv.text), types.ty_simple(types.TY_INT)).with_fx(recv.fx)
+}
+
+# ---------------------------------------------------------------------------
+# Format templates as string values
+# ---------------------------------------------------------------------------
+
+fn eval_template_args(mut state.Emitter em, mut state.Routine rt, int args_node) → list<Operand> {
+    let list<int> akids ← hir.kids_or_empty(em.tree, args_node)
+    mut list<Operand> values ← []
+
+    for range 1 ‥ akids.length() let i {
+        let Operand v ← emit_expr(mut em, mut rt, akids[i])
+
+        if em.has_err() then return []
+
+        values.append(v)
+    }
+
+    return values
+}
+
+fn combine_operand_fx(list<Operand> values) → effects.Fx {
+    mut effects.Fx total ← effects.fx_none()
+
+    for from values let v {
+        total ← total.then(v.fx)
+    }
+
+    return total
+}
+
+fn check_template_reuse(mut state.Emitter em, list<Operand> values, list<int> uses) → bool {
+    for range 0 ‥ values.length() let idx {
+        let Operand v ← values[idx]
+
+        if uses[idx] ≻ 1 and (v.fx.io or v.fx.halts or v.fx.mutates) {
+            em.fail_not_yet(effects.ORDER_CONSTRUCT)
+            return false
+        }
+    }
+
+    return true
+}
+
+fn emit_template_value(mut state.Emitter em, mut state.Routine rt, string raw, int args_node) → Operand {
+    let string decoded ← hir.unescape_faber_text(raw)
+
+    let list<Operand> values ← eval_template_args(mut em, mut rt, args_node)
+
+    if em.has_err() then return op_err()
+
+    mut list<effects.Fx> fxs ← []
+    mut list<string> texts ← []
+    mut list<int> uses ← []
+
+    for from values let v {
+        fxs.append(v.fx)
+        let string t ← hole_text(mut em, v)
+
+        if em.has_err() then return op_err()
+
+        texts.append(t)
+        uses.append(0)
+    }
+
+    if effects.any_conflict(fxs) {
+        em.fail_not_yet(effects.ORDER_CONSTRUCT)
+        return op_err()
+    }
+
+    let list<string> pieces ← split_template_pieces(mut em, decoded, texts, mut uses)
+
+    if em.has_err() or ¬check_template_reuse(mut em, values, uses) then return op_err()
+
+    let string joined ← when pieces.length() ≡ 0 then "''" else pieces.join(" + ")
+    return Operand { text ← joined, prec ← PREC_ADD, ty ← types.ty_simple(types.TY_TEXT), fx ← combine_operand_fx(values) }
+}
+
+fn parse_hole_digits(list<b8> bytes, int start) → list<int> {
+    let int n ← bytes.length()
+    mut int pos ← start
+    mut int acc ← 0
+    mut int has_digits ← 0
+
+    for ∞ {
+        if pos ≽ n then break
+
+        let int d ← (bytes[pos] ↦ u8) ↦ int
+
+        if d ≺ 48 or d ≻ 57 then break
+
+        has_digits ← 1
+        acc ← acc * 10 + (d - 48)
+        pos ← pos + 1
+    }
+
+    return [has_digits, acc, pos]
+}
+
+fn flush_template_lit(mut list<b8> lit, mut list<string> pieces) → void {
+    if lit.length() ≻ 0 {
+        pieces.append(names.pascal_string(text.decode(lit) ⊥ ""))
+        lit ← []
+    }
+}
+
+fn split_template_pieces(mut state.Emitter em, string raw, list<string> texts, mut list<int> uses) → list<string> {
+    let list<b8> bytes ← text.encode(raw)
+    let int n ← bytes.length()
+    mut list<string> pieces ← []
+    mut list<b8> lit ← []
+    mut int next_idx ← 0
+    mut int i ← 0
+
+    for ∞ {
+        if i ≽ n then break
+
+        let int b ← (bytes[i] ↦ u8) ↦ int
+
+        # UTF-8 `§` is `0xC2 0xA7`.
+        if b ≡ 0xC2 and i + 1 ≺ n and ((bytes[i + 1] ↦ u8) ↦ int) ≡ 0xA7 {
+            flush_template_lit(mut lit, mut pieces)
+            let list<int> parsed ← parse_hole_digits(bytes, i + 2)
+            i ← parsed[2]
+            mut int idx ← parsed[1]
+
+            if parsed[0] ≡ 0 {
+                idx ← next_idx
+                next_idx ← next_idx + 1
+            }
+
+            if idx ≺ 0 or idx ≽ texts.length() {
+                em.fail_unsupported("format slot without an argument")
+                return []
+            }
+
+            uses[idx] ← uses[idx] + 1
+            pieces.append(texts[idx])
+        }
+        else {
+            lit.append(bytes[i])
+            i ← i + 1
+        }
+    }
+
+    flush_template_lit(mut lit, mut pieces)
+    return pieces
+}
+
+fn hole_text(mut state.Emitter em, Operand val) → string {
+    if val.ty.kind ≡ types.TY_INT or val.ty.kind ≡ types.TY_NARROW {
+        em.need_helper(helpers.H_INT_TEXT)
+        return "§(§)"(names.INT_TEXT, val.text)
+    }
+
+    if val.ty.kind ≡ types.TY_WIDE then return "FaberWideText(§)"(val.text)
+
+    if val.ty.kind ≡ types.TY_TEXT then return val.within(PREC_MULT, false)
+
+    if val.ty.kind ≡ types.TY_FLOAT {
+        em.need_helper(helpers.H_FLOAT_TEXT)
+        return "§(§)"(names.FLOAT_TEXT, val.text)
+    }
+
+    if val.ty.kind ≡ types.TY_BOOL {
+        if val.fx.io or val.fx.halts or val.fx.mutates {
+            em.fail_not_yet(effects.ORDER_CONSTRUCT)
+            return ""
+        }
+
+        let string no ← em.display.false_tok
+        let string yes ← em.display.true_tok
+        let int no_len ← text.encode(no).length()
+        let int yes_len ← text.encode(yes).length()
+        let int shrink ← no_len - yes_len
+        return "Copy(§, 1 + Ord(§) * §, § - Ord(§) * (§))"(
+            names.pascal_string("§§"(no, yes)),
+            val.text,
+            no_len,
+            no_len,
+            val.text,
+            shrink
+        )
+    }
+
+    em.fail_not_yet("format template hole of this type")
+    return ""
+}
+
+# ---------------------------------------------------------------------------
+# Stores, optionals, and conversions
+# ---------------------------------------------------------------------------
+
+@ public
+fn store_operand(mut state.Emitter em, mut state.Routine rt, int expr_node, types.Ty slot) → Operand {
+    if (slot.kind ≡ types.TY_INT or slot.kind ≡ types.TY_NARROW) and types.can_fuse_trapping_int_store(em.tree, em.type_nodes, expr_node) {
+        let int k ← hir.expr_kind(em.tree, expr_node)
+
+        if k ≽ 0 {
+            let string tag ← hir.head_sym(em.tree, k)
+            let list<int> ks ← sexp.kids_of(em.tree, k)
+
+            if tag ≡ "binary" and ks.length() ≽ 4 {
+                let string bop ← sexp.text(em.tree, ks[1])
+                return emit_binary(mut em, mut rt, bop, ks[2], ks[3], expr_node, true)
+            }
+
+            if tag ≡ "unary" and ks.length() ≽ 3 {
+                let string uop ← sexp.text(em.tree, ks[1])
+                return emit_unary(mut em, mut rt, uop, ks[2], expr_node, true)
+            }
+        }
+    }
+
+    return emit_expr(mut em, mut rt, expr_node)
+}
+
+fn fit_narrow_value(mut state.Emitter em, Operand val, int src_ty_id, int narrow_sub) → Operand {
+    if src_ty_id ≽ 0 {
+        let types.Ty from_cls ← em.class_of(src_ty_id)
+
+        if em.has_err() then return op_err()
+
+        if from_cls.kind ≡ types.TY_NARROW and types.narrow_fits(from_cls.sub, narrow_sub) then return val
+    }
+
+    em.need_helper(helpers.H_FIT)
+    let int lo ← types.narrow_lo(narrow_sub)
+    let int hi ← types.narrow_hi(narrow_sub)
+    let string nname ← types.narrow_name(narrow_sub)
+    return op_atom("§(§, §, §, '§')"(names.FIT, val.text, lo, hi, nname), types.ty_simple(types.TY_INT)).with_fx(val.fx.then(effects.fx_halts()))
+}
+
+fn emit_implicit_store(mut state.Emitter em, mut state.Routine rt, int source_node, int slot_ty_id) → Operand {
+    let types.Ty slot ← em.class_of(slot_ty_id)
+
+    if em.has_err() then return op_err()
+
+    if slot.kind ≡ types.TY_OPTION then return optional_store(mut em, mut rt, source_node, slot)
+
+    let Operand val ← store_operand(mut em, mut rt, source_node, slot)
+
+    if em.has_err() then return op_err()
+
+    if val.ty.kind ≡ types.TY_WIDE or slot.kind ≡ types.TY_WIDE then return land_wide(mut em, val, slot)
+
+    if ¬slot.value_ty().eq_ty(val.ty) or ¬val.ty.is_numeric() {
+        em.fail_not_yet("value conversion")
+        return op_err()
+    }
+
+    if slot.kind ≢ types.TY_NARROW then return val
+
+    let int src_ty_id ← hir.expr_ty(em.tree, source_node)
+    return fit_narrow_value(mut em, val, src_ty_id, slot.sub)
+}
+
+fn probe_single_path(state.Emitter em, state.Routine rt, int def_id) → Operand ∪ none {
+    let state.NameTy ∪ none lv ← rt.lookup_var(def_id)
+
+    if lv ⊭ none {
+        let state.NameTy found ↤ lv
+
+        if found.ty.kind ≡ types.TY_SINGLE then return op_slot(found.name, found.ty)
+
+        return null
+    }
+
+    let string gkey ← "§"(def_id)
+
+    if em.globals.get(gkey) ⊭ none {
+        let state.NameTy g ← em.globals[gkey]
+
+        if g.ty.kind ≡ types.TY_SINGLE then return op_atom(g.name, types.ty_simple(types.TY_FLOAT))
+    }
+
+    return null
+}
+
+fn probe_single_field(mut state.Emitter em, mut state.Routine rt, int base_node, string fname) → Operand ∪ none {
+    let Operand base ← emit_expr(mut em, mut rt, base_node)
+
+    if em.has_err() or base.ty.kind ≢ types.TY_RECORD then return null
+
+    let state.NameTy ∪ none fo ← em.record_field(base.ty.index, fname)
+
+    if fo ⊨ none then return null
+
+    let state.NameTy f ↤ fo
+
+    if f.ty.kind ≢ types.TY_SINGLE then return null
+
+    return op_slot("§.§"(base.within(PREC_ATOM, false), f.name), f.ty).with_fx(base.fx)
+}
+
+fn is_single_call_expr(state.Emitter em, int callee_node) → bool {
+    let int ck ← hir.expr_kind(em.tree, callee_node)
+
+    if ck ≺ 0 or hir.head_sym(em.tree, ck) ≢ "path" then return false
+
+    let list<int> cks ← sexp.kids_of(em.tree, ck)
+
+    if cks.length() ≺ 2 then return false
+
+    let string fn_key ← "§"(hir.decode_def_id(em.tree, cks[1]))
+    return em.fns.get(fn_key) ⊭ none and em.fns[fn_key].ret.kind ≡ types.TY_SINGLE
+}
+
+fn is_single_source_kind(state.Emitter em, int sk, int src_ty_id) → bool {
+    if src_ty_id ≽ 0 and types.is_single(em.tree, em.type_nodes, src_ty_id) then return true
+
+    if sk ≺ 0 then return false
+
+    let string stag ← hir.head_sym(em.tree, sk)
+    let list<int> sks ← sexp.kids_of(em.tree, sk)
+
+    if stag ≡ "conversion" and sks.length() ≽ 7 {
+        let bool explicit ← hir.is_nil(em.tree, sks[6]) and hir.is_nil(em.tree, sks[5]) and hir.is_nil(em.tree, sks[4])
+
+        if explicit and hir.kids_or_empty(em.tree, sks[3]).length() ≼ 1 {
+            return types.is_single(em.tree, em.type_nodes, hir.parse_int_atom(em.tree, sks[2]))
+        }
+    }
+
+    return stag ≡ "call" and sks.length() ≽ 2 and is_single_call_expr(em, sks[1])
+}
+
+fn eval_opt_single_source(mut state.Emitter em, mut state.Routine rt, int source_node, int sk, int src_ty_id) → Operand ∪ none {
+    let f64 ∪ none single_lit ← hir.constant_single(em.tree, source_node)
+
+    if single_lit ⊭ none {
+        let f64 sv ↤ single_lit
+        return op_atom(hir.format_f64_pascal(sv, ""), types.ty_simple(types.TY_FLOAT))
+    }
+
+    if sk ≽ 0 {
+        let string stag ← hir.head_sym(em.tree, sk)
+        let list<int> sks ← sexp.kids_of(em.tree, sk)
+
+        if stag ≡ "path" and sks.length() ≽ 2 {
+            let Operand ∪ none sp ← probe_single_path(em, rt, hir.decode_def_id(em.tree, sks[1]))
+
+            if sp ⊭ none then return sp
+        }
+        elif stag ≡ "field" and sks.length() ≽ 3 {
+            let string fname ← hir.unquote_string(em.tree, sks[2])
+            let Operand ∪ none sf ← probe_single_field(mut em, mut rt, sks[1], fname)
+
+            if em.has_err() or sf ⊭ none then return sf
+        }
+    }
+
+    if is_single_source_kind(em, sk, src_ty_id) then return comparison_operand(mut em, mut rt, source_node)
+
+    return null
+}
+
+fn eval_optional_payload(mut state.Emitter em, mut state.Routine rt, int source_node, int sk, types.Ty slot) → Operand {
+    if sk ≽ 0 and hir.head_sym(em.tree, sk) ≡ "literal" and is_numeric_literal(em.tree, sk) {
+        if slot.sub ≡ types.OPT_SINGLE {
+            em.fail_not_yet("conversion into an optional single-precision slot")
+            return op_err()
+        }
+
+        let list<int> lks ← sexp.kids_of(em.tree, sk)
+        return literal_in_slot(mut em, lks[1], slot.opt_payload_value())
+    }
+
+    return emit_expr(mut em, mut rt, source_node)
+}
+
+fn finish_optional_store(mut state.Emitter em, Operand val, types.Ty slot, int src_ty_id, bool single_ok) → Operand {
+    if val.ty.eq_ty(slot) then return val
+
+    if val.ty.kind ≡ types.TY_OPTION and val.ty.sub ≡ types.OPT_NARROW {
+        if slot.sub ≡ types.OPT_INT or (slot.sub ≡ types.OPT_NARROW and types.narrow_fits(val.ty.index, slot.index)) {
+            return op_atom(val.text, slot).with_fx(val.fx)
+        }
+    }
+
+    if ¬val.ty.eq_ty(slot.opt_payload_value()) or ¬single_ok {
+        em.fail_not_yet("value conversion into an optional slot")
+        return op_err()
+    }
+
+    let Operand fitted ← when slot.sub ≡ types.OPT_NARROW then fit_narrow_value(mut em, val, src_ty_id, slot.index) else val
+    return when em.has_err() then op_err() else wrap_optional_some(mut em, slot, fitted)
+}
+
+@ public
+fn optional_store(mut state.Emitter em, mut state.Routine rt, int source_node, types.Ty slot) → Operand {
+    if slot.kind ≢ types.TY_OPTION {
+        em.fail_not_yet("value conversion")
+        return op_err()
+    }
+
+    if is_nil_literal(em.tree, source_node) {
+        let string nt ← em.opt_none_text(slot)
+        return when em.has_err() then op_err() else op_atom(nt, slot)
+    }
+
+    let int sk ← hir.expr_kind(em.tree, source_node)
+    let int src_ty_id ← hir.expr_ty(em.tree, source_node)
+
+    if slot.sub ≡ types.OPT_SINGLE {
+        let Operand ∪ none sopt ← eval_opt_single_source(mut em, mut rt, source_node, sk, src_ty_id)
+
+        if em.has_err() then return op_err()
+
+        if sopt ⊭ none {
+            let Operand sv ↤ sopt
+            return finish_optional_store(mut em, sv, slot, src_ty_id, true)
+        }
+
+        let Operand pv ← eval_optional_payload(mut em, mut rt, source_node, sk, slot)
+        return when em.has_err() then op_err() else finish_optional_store(mut em, pv, slot, src_ty_id, false)
+    }
+
+    let Operand val ← eval_optional_payload(mut em, mut rt, source_node, sk, slot)
+    return when em.has_err() then op_err() else finish_optional_store(mut em, val, slot, src_ty_id, true)
+}
+
+fn is_numeric_literal(sexp.Tree tree, int lit_kind_node) → bool {
+    let list<int> ks ← hir.kids_or_empty(tree, lit_kind_node)
+
+    if ks.length() ≺ 2 then return false
+
+    let string ltag ← hir.head_sym(tree, ks[1])
+    return ltag ≡ "int" or ltag ≡ "float" or ltag ≡ "float-text"
+}
+
+fn wrap_optional_some(mut state.Emitter em, types.Ty slot, Operand val) → Operand {
+    if slot.sub ≡ types.OPT_RECORD {
+        let types.RecordInfo ∪ none ro ← em.named.get_record(slot.index)
+
+        if ro ⊨ none {
+            em.fail_unsupported("genus index that does not name a genus")
+            return op_err()
+        }
+
+        let types.RecordInfo rec ↤ ro
+        return op_atom("§(§)"(rec.opt_some, val.text), slot).with_fx(val.fx)
+    }
+
+    if slot.sub ≡ types.OPT_ENUM {
+        let types.EnumInfo ∪ none eo ← em.named.get_enum(slot.index)
+
+        if eo ⊨ none {
+            em.fail_unsupported("invalid enum index")
+            return op_err()
+        }
+
+        let types.EnumInfo info ↤ eo
+        return op_atom("§(§)"(info.opt_some, val.text), slot).with_fx(val.fx)
+    }
+
+    if slot.sub ≡ types.OPT_INT or slot.sub ≡ types.OPT_NARROW {
+        em.need_helper(helpers.H_OPT_SOME_INT)
+        return op_atom("FaberOptSomeInt(§)"(val.text), slot).with_fx(val.fx)
+    }
+
+    if slot.sub ≡ types.OPT_FLOAT or slot.sub ≡ types.OPT_SINGLE {
+        em.need_helper(helpers.H_OPT_SOME_FLOAT)
+        return op_atom("FaberOptSomeFloat(§)"(val.text), slot).with_fx(val.fx)
+    }
+
+    if slot.sub ≡ types.OPT_BOOL {
+        em.need_helper(helpers.H_OPT_SOME_BOOL)
+        return op_atom("FaberOptSomeBool(§)"(val.text), slot).with_fx(val.fx)
+    }
+
+    if slot.sub ≡ types.OPT_TEXT {
+        em.need_helper(helpers.H_OPT_SOME_TEXT)
+        return op_atom("FaberOptSomeText(§)"(val.text), slot).with_fx(val.fx)
+    }
+
+    if slot.sub ≡ types.OPT_WIDE {
+        em.fail_wide_op([], "optional wrapping")
+        return op_err()
+    }
+
+    em.fail_unsupported("invalid optional payload")
+    return op_err()
+}
+
+fn convert_to_single(mut state.Emitter em, mut state.Routine rt, int source_node, int src_ty_id) → Operand {
+    if src_ty_id ≽ 0 and types.is_single_operand(em.tree, em.type_nodes, src_ty_id) {
+        return comparison_operand(mut em, mut rt, source_node)
+    }
+
+    if src_ty_id ≽ 0 {
+        let types.Ty sc ← types.classify(em.tree, em.type_nodes, em.named, src_ty_id)
+
+        if sc.kind ≡ types.TY_INT or sc.kind ≡ types.TY_NARROW {
+            let Operand val ← emit_expr(mut em, mut rt, source_node)
+
+            if em.has_err() then return op_err()
+
+            if val.ty.kind ≢ types.TY_INT {
+                em.fail_not_yet("conversion to single precision from a non-integer value")
+                return op_err()
+            }
+
+            note_float(mut em, types.ty_simple(types.TY_FLOAT))
+            em.need_helper(helpers.H_INT_TO_SINGLE)
+            return op_atom("FaberIntToSingle(§)"(val.text), types.ty_simple(types.TY_FLOAT)).with_fx(val.fx)
+        }
+    }
+
+    if src_ty_id ≺ 0 or ¬types.is_double(em.tree, em.type_nodes, src_ty_id) {
+        em.fail_not_yet("conversion to single precision from a non-double value")
+        return op_err()
+    }
+
+    let Operand val ← emit_expr(mut em, mut rt, source_node)
+
+    if em.has_err() then return op_err()
+
+    if val.ty.kind ≢ types.TY_FLOAT {
+        em.fail_not_yet("conversion to single precision from a non-double value")
+        return op_err()
+    }
+
+    note_float(mut em, types.ty_simple(types.TY_FLOAT))
+    em.need_helper(helpers.H_ROUND_SINGLE)
+    return op_atom("FaberRoundSingle(§)"(val.text), types.ty_simple(types.TY_FLOAT)).with_fx(val.fx)
+}
+
+fn convert_int_to_target(mut state.Emitter em, Operand val, types.Ty target) → Operand {
+    if target.kind ≡ types.TY_TEXT {
+        em.need_helper(helpers.H_INT_TEXT)
+        return op_atom("§(§)"(names.INT_TEXT, val.text), types.ty_simple(types.TY_TEXT)).with_fx(val.fx)
+    }
+
+    if target.kind ≡ types.TY_FLOAT then return op_atom("Double(§)"(val.text), types.ty_simple(types.TY_FLOAT)).with_fx(val.fx)
+
+    if target.kind ≡ types.TY_BOOL then return op_atom("(§ <> 0)"(val.text), types.ty_simple(types.TY_BOOL)).with_fx(val.fx)
+
+    if target.kind ≡ types.TY_INT then return val
+
+    if target.kind ≡ types.TY_NARROW {
+        em.need_helper(helpers.H_CONVERT_INT)
+        let int lo ← types.narrow_lo(target.sub)
+        let int hi ← types.narrow_hi(target.sub)
+        return op_atom("FaberConvertInt(§, §, §)"(val.text, lo, hi), types.ty_simple(types.TY_INT)).with_fx(val.fx.then(effects.fx_halts()))
+    }
+
+    em.fail_not_yet("value conversion")
+    return op_err()
+}
+
+fn emit_explicit_conversion(mut state.Emitter em, mut state.Routine rt, int source_node, int slot_ty_id) → Operand {
+    let int src_ty_id ← hir.expr_ty(em.tree, source_node)
+
+    if types.is_single(em.tree, em.type_nodes, slot_ty_id) {
+        return convert_to_single(mut em, mut rt, source_node, src_ty_id)
+    }
+
+    let types.Ty target ← em.class_of(slot_ty_id)
+
+    if em.has_err() then return op_err()
+
+    if target.kind ≡ types.TY_FLOAT and src_ty_id ≽ 0 and types.is_single_operand(em.tree, em.type_nodes, src_ty_id) {
+        return comparison_operand(mut em, mut rt, source_node)
+    }
+
+    let Operand val ← emit_expr(mut em, mut rt, source_node)
+
+    if em.has_err() then return op_err()
+
+    if val.ty.kind ≡ types.TY_WIDE and (target.kind ≡ types.TY_INT or target.kind ≡ types.TY_NARROW) {
+        return land_wide(mut em, val, target)
+    }
+
+    if val.ty.kind ≡ types.TY_INT then return convert_int_to_target(mut em, val, target)
+
+    em.fail_not_yet("value conversion")
+    return op_err()
+}
+
+# ---------------------------------------------------------------------------
+# Literals
+# ---------------------------------------------------------------------------
+
+fn emit_literal(mut state.Emitter em, int lit_node, int expr_node) → Operand {
+    let string ltag ← hir.head_sym(em.tree, lit_node)
+    let list<int> lks ← hir.kids_or_empty(em.tree, lit_node)
+
+    if ltag ≡ "int" and lks.length() ≽ 2 {
+        let string raw ← sexp.text(em.tree, lks[1])
+        let int ∪ none signed ← hir.parse_i64_opt(raw)
+
+        if signed ⊨ none {
+            em.need_helper(helpers.H_WIDE)
+            return op_atom("FaberWideFromText('§')"(raw), types.ty_simple(types.TY_WIDE))
+        }
+    }
+
+    let int ty_id ← hir.expr_ty(em.tree, expr_node)
+    mut types.Ty slot ← types.ty_simple(types.TY_INT)
+
+    if ty_id ≽ 0 {
+        let types.Ty c ← em.class_of(ty_id)
+
+        if em.has_err() then return op_err()
+
+        slot ← c.value_ty()
+    }
+
+    if slot.kind ≡ types.TY_WIDE {
+        if ltag ≡ "int" and lks.length() ≽ 2 {
+            em.need_helper(helpers.H_WIDE)
+            return op_atom("FaberWideFromText('§')"(sexp.text(em.tree, lks[1])), types.ty_simple(types.TY_WIDE))
+        }
+
+        if ltag ≡ "big-int" and lks.length() ≽ 2 {
+            let string raw ← hir.unquote_string(em.tree, lks[1])
+            let i128 ∪ none parsed ← hir.parse_big_int_str(raw)
+
+            if parsed ⊨ none {
+                em.fail_wide_op([expr_node], "literal outside i128")
+                return op_err()
+            }
+
+            let i128 v ↤ parsed
+            em.need_helper(helpers.H_WIDE)
+            return op_atom("FaberWideFromText('§')"(v), types.ty_simple(types.TY_WIDE))
+        }
+
+        em.fail_wide_op([expr_node], "non-integer literal")
+        return op_err()
+    }
+
+    return literal_in_slot(mut em, lit_node, slot)
+}
+
+fn literal_int_in_slot(mut state.Emitter em, string raw, types.Ty slot) → Operand {
+    let int ∪ none signed ← hir.parse_i64_opt(raw)
+
+    if signed ⊨ none {
+        em.fail_not_yet("integer literal beyond i64")
+        return op_err()
+    }
+
+    let int v ↤ signed
+
+    if slot.kind ≡ types.TY_INT then return op_atom("§"(v), types.ty_simple(types.TY_INT))
+
+    if slot.kind ≡ types.TY_FLOAT then return op_atom("§.0"(v), types.ty_simple(types.TY_FLOAT))
+
+    em.fail_unsupported("integer literal in a non-numeric slot")
+    return op_err()
+}
+
+fn literal_float_in_slot(mut state.Emitter em, int lit_node, types.Ty slot) → Operand {
+    if slot.kind ≢ types.TY_FLOAT {
+        em.fail_not_yet("decimal or sized float literal")
+        return op_err()
+    }
+
+    let hir.FloatLit fl ← hir.decode_float_lit(em.tree, lit_node)
+
+    if ¬fl.valid or ¬fl.is_finite {
+        em.fail_not_yet("non-finite float literal")
+        return op_err()
+    }
+
+    if fl.is_subnormal {
+        em.fail_not_yet("subnormal float literal (Free Pascal reads it one bit off)")
+        return op_err()
+    }
+
+    return op_atom(hir.format_f64_pascal(fl.value, fl.raw_text), types.ty_simple(types.TY_FLOAT))
+}
+
+fn fail_unsupported_literal(mut state.Emitter em, string ltag) → Operand {
+    switch ltag {
+        case "big-int" { em.fail_not_yet("integer literal beyond i64") }
+        case "ascii" { em.fail_not_yet("ascii text literal") }
+        case "bytes" { em.fail_not_yet("byte-buffer literal") }
+        case "json" { em.fail_not_yet("json literal") }
+        case "regex" { em.fail_not_yet("regex literal") }
+        case "infinity" { em.fail_not_yet("non-finite float literal") }
+        case "nan" { em.fail_not_yet("non-finite float literal") }
+        default { em.fail_not_yet("literal") }
+    }
+
+    return op_err()
+}
+
+fn literal_nil_in_slot(mut state.Emitter em, types.Ty slot) → Operand {
+    if slot.kind ≡ types.TY_OPTION {
+        let string nt ← em.opt_none_text(slot)
+        return when em.has_err() then op_err() else op_atom(nt, slot)
+    }
+
+    em.fail_unsupported("null literal outside an optional slot")
+    return op_err()
+}
+
+@ public
+fn literal_in_slot(mut state.Emitter em, int lit_node, types.Ty slot) → Operand {
+    let string ltag ← hir.head_sym(em.tree, lit_node)
+    let list<int> lks ← hir.kids_or_empty(em.tree, lit_node)
+
+    switch ltag {
+        case "int" {
+            if lks.length() ≽ 2 {
+                let string raw ← sexp.text(em.tree, lks[1])
+                return literal_int_in_slot(mut em, raw, slot)
+            }
+        }
+        case "float" { return literal_float_in_slot(mut em, lit_node, slot) }
+        case "float-text" { return literal_float_in_slot(mut em, lit_node, slot) }
+        case "bool" {
+            if lks.length() ≽ 2 {
+                let bool b ← hir.parse_bool_atom(em.tree, lks[1])
+                return op_atom(when b then "True" else "False", types.ty_simple(types.TY_BOOL))
+            }
+        }
+        case "string" {
+            if lks.length() ≽ 2 {
+                let string decoded ← hir.unescape_faber_text(hir.unquote_string(em.tree, lks[1]))
+                return op_atom(names.pascal_string(decoded), types.ty_simple(types.TY_TEXT))
+            }
+        }
+        case "nil" { return literal_nil_in_slot(mut em, slot) }
+        default {}
+    }
+
+    return fail_unsupported_literal(mut em, ltag)
+}
+
+# ---------------------------------------------------------------------------
+# Unary, comparison operand, binary, nil test
+# ---------------------------------------------------------------------------
+
+fn is_wide_expr_node(state.Emitter em, int node, bool fuse_native) → bool {
+    if fuse_native then return false
+
+    let int nty ← hir.expr_ty(em.tree, node)
+    return nty ≽ 0 and types.classify(em.tree, em.type_nodes, em.named, nty).kind ≡ types.TY_WIDE
+}
+
+fn emit_scalar_unary(mut state.Emitter em, string uop, Operand inner) → Operand {
+    if uop ≡ "neg" {
+        if ¬inner.ty.is_numeric() {
+            em.fail_unsupported("negation of a non-numeric value")
+            return op_err()
+        }
+
+        return Operand { text ← "-§"(inner.within(PREC_ATOM, false)), prec ← PREC_PREFIX, ty ← inner.ty, fx ← inner.fx }
+    }
+
+    if uop ≡ "not" {
+        if inner.ty.kind ≢ types.TY_BOOL {
+            em.fail_unsupported("logical not of a non-boolean value")
+            return op_err()
+        }
+
+        return Operand { text ← "not §"(inner.within(PREC_ATOM, false)), prec ← PREC_PREFIX, ty ← types.ty_simple(types.TY_BOOL), fx ← inner.fx }
+    }
+
+    if uop ≡ "bit-not" {
+        if inner.ty.kind ≢ types.TY_INT {
+            em.fail_unsupported("bitwise complement of a non-integer value")
+            return op_err()
+        }
+
+        return Operand { text ← "not §"(inner.within(PREC_ATOM, false)), prec ← PREC_PREFIX, ty ← types.ty_simple(types.TY_INT), fx ← inner.fx }
+    }
+
+    em.fail_unsupported("unary operator")
+    return op_err()
+}
+
+fn emit_unary(mut state.Emitter em, mut state.Routine rt, string uop, int operand_node, int node, bool fuse_native) → Operand {
+    let Operand inner ← emit_expr(mut em, mut rt, operand_node)
+
+    if em.has_err() then return op_err()
+
+    if inner.ty.kind ≡ types.TY_WIDE or is_wide_expr_node(em, node, fuse_native) {
+        if uop ≢ "neg" or (inner.ty.kind ≢ types.TY_WIDE and inner.ty.kind ≢ types.TY_INT) {
+            em.fail_wide_op([node, operand_node], uop)
+            return op_err()
+        }
+
+        let string wt ← wide_text(mut em, inner)
+        return op_atom("FaberWideCheck(FaberWideOpposite(§))"(wt), types.ty_simple(types.TY_WIDE)).with_fx(inner.fx).with_fx(effects.fx_halts())
+    }
+
+    return emit_scalar_unary(mut em, uop, inner)
+}
+
+fn single_float_lit_operand(mut state.Emitter em, int lit_node) → Operand ∪ none {
+    let hir.FloatLit fl ← hir.decode_float_lit(em.tree, lit_node)
+
+    if ¬fl.valid then return null
+
+    let f32 s ← fl.value ↦ f32
+    let f64 rounded ← s ↦ f64
+
+    if ¬rounded.finite() {
+        em.fail_not_yet("non-finite single-precision float literal")
+        return op_err()
+    }
+
+    return op_atom(hir.format_f64_pascal(rounded, ""), types.ty_simple(types.TY_FLOAT))
+}
+
+fn single_neg_operand(mut state.Emitter em, mut state.Routine rt, int inner_node) → Operand {
+    let int ity ← hir.expr_ty(em.tree, inner_node)
+
+    if ity ≺ 0 or ¬types.is_single(em.tree, em.type_nodes, ity) {
+        em.fail_not_yet("single-precision negation requiring conversion")
+        return op_err()
+    }
+
+    let Operand inner ← comparison_operand(mut em, mut rt, inner_node)
+    return when em.has_err() then op_err() else Operand { text ← "-§"(inner.within(PREC_ATOM, false)), prec ← PREC_PREFIX, ty ← types.ty_simple(types.TY_FLOAT), fx ← inner.fx }
+}
+
+fn try_single_comparison(mut state.Emitter em, mut state.Routine rt, int expr_node) → Operand ∪ none {
+    let int k ← hir.expr_kind(em.tree, expr_node)
+
+    if k ≺ 0 then return null
+
+    let string tag ← hir.head_sym(em.tree, k)
+    let list<int> ks ← sexp.kids_of(em.tree, k)
+
+    if tag ≡ "path" and ks.length() ≽ 2 {
+        let state.NameTy ∪ none lv ← rt.lookup_var(hir.decode_def_id(em.tree, ks[1]))
+
+        if lv ⊭ none {
+            let state.NameTy found ↤ lv
+
+            if found.ty.kind ≡ types.TY_SINGLE then return op_slot(found.name, found.ty)
+        }
+    }
+    elif tag ≡ "literal" and ks.length() ≽ 2 {
+        return single_float_lit_operand(mut em, ks[1])
+    }
+    elif tag ≡ "unary" and ks.length() ≽ 3 and sexp.text(em.tree, ks[1]) ≡ "neg" {
+        return single_neg_operand(mut em, mut rt, ks[2])
+    }
+
+    return null
+}
+
+@ public
+fn comparison_operand(mut state.Emitter em, mut state.Routine rt, int expr_node) → Operand {
+    let int ty_id ← hir.expr_ty(em.tree, expr_node)
+
+    if ty_id ≽ 0 and types.is_single_operand(em.tree, em.type_nodes, ty_id) {
+        let Operand ∪ none found ← try_single_comparison(mut em, mut rt, expr_node)
+
+        if found ⊭ none {
+            let Operand out ↤ found
+            return out
+        }
+    }
+
+    return emit_expr(mut em, mut rt, expr_node)
+}
+
+fn is_nil_literal(sexp.Tree tree, int expr_node) → bool {
+    let int k ← hir.expr_kind(tree, expr_node)
+
+    if k ≺ 0 or hir.head_sym(tree, k) ≢ "literal" then return false
+
+    let list<int> ks ← sexp.kids_of(tree, k)
+    return ks.length() ≽ 2 and hir.head_sym(tree, ks[1]) ≡ "nil"
+}
+
+fn is_eq_binop(string bop) → bool {
+    return bop ≡ "eq" or bop ≡ "strict-eq" or bop ≡ "not-eq" or bop ≡ "strict-not-eq"
+}
+
+fn is_cmp_binop(string bop) → bool {
+    return is_eq_binop(bop) or bop ≡ "lt" or bop ≡ "gt" or bop ≡ "lt-eq" or bop ≡ "gt-eq"
+}
+
+fn try_nil_binary(mut state.Emitter em, mut state.Routine rt, string bop, int left_node, int right_node) → Operand ∪ none {
+    if ¬is_eq_binop(bop) and bop ≢ "is" and bop ≢ "is-not" then return null
+
+    let bool lnil ← is_nil_literal(em.tree, left_node)
+    let bool rnil ← is_nil_literal(em.tree, right_node)
+    let bool pos ← bop ≡ "is" or bop ≡ "eq" or bop ≡ "strict-eq"
+
+    if rnil and ¬lnil then return emit_nil_test(mut em, mut rt, left_node, pos)
+
+    if lnil and ¬rnil then return emit_nil_test(mut em, mut rt, right_node, pos)
+
+    return null
+}
+
+fn finish_binary(
+    mut state.Emitter em,
+    string bop,
+    Operand l,
+    Operand r,
+    int node,
+    int left_node,
+    int right_node,
+    int nty,
+    bool fuse_native
+) → Operand {
+    if bop ≢ "and" and bop ≢ "or" and l.fx.conflicts(r.fx) {
+        em.fail_not_yet(effects.ORDER_CONSTRUCT)
+        return op_err()
+    }
+
+    if l.ty.kind ≡ types.TY_WIDE or r.ty.kind ≡ types.TY_WIDE or is_wide_expr_node(em, node, fuse_native) {
+        return wide_binary(mut em, bop, l, r, [node, left_node, right_node])
+    }
+
+    if l.ty.kind ≡ types.TY_OPTION and l.ty.eq_ty(r.ty) and is_eq_binop(bop) {
+        return emit_opt_equal(mut em, bop, l, r)
+    }
+
+    return emit_scalar_binary(mut em, bop, l, r, nty)
+}
+
+fn emit_binary(
+    mut state.Emitter em,
+    mut state.Routine rt,
+    string bop,
+    int left_node,
+    int right_node,
+    int node,
+    bool fuse_native
+) → Operand {
+    let int nty ← hir.expr_ty(em.tree, node)
+
+    if nty ≽ 0 and types.is_single(em.tree, em.type_nodes, nty) {
+        return emit_single_binary(mut em, mut rt, bop, left_node, right_node)
+    }
+
+    let Operand ∪ none nil_res ← try_nil_binary(mut em, mut rt, bop, left_node, right_node)
+
+    if nil_res ⊭ none {
+        let Operand out ↤ nil_res
+        return out
+    }
+
+    let bool accepts_f32 ← is_cmp_binop(bop) or (nty ≽ 0 and types.is_raw_double_type(em.tree, em.type_nodes, nty))
+    let Operand l ← when accepts_f32 then comparison_operand(mut em, mut rt, left_node) else emit_expr(mut em, mut rt, left_node)
+
+    if em.has_err() then return op_err()
+
+    let Operand r ← when accepts_f32 then comparison_operand(mut em, mut rt, right_node) else emit_expr(mut em, mut rt, right_node)
+
+    if em.has_err() then return op_err()
+
+    return finish_binary(mut em, bop, l, r, node, left_node, right_node, nty, fuse_native)
+}
+
+fn single_binop_sym(string bop) → string {
+    switch bop {
+        case "add" { return "+" }
+        case "sub" { return "-" }
+        case "mul" { return "*" }
+        case "div" { return "/" }
+        case "true-div" { return "/" }
+        default { return "" }
+    }
+}
+
+fn finish_single_binary(mut state.Emitter em, string bop, string sym, Operand l, Operand r) → Operand {
+    if l.fx.conflicts(r.fx) {
+        em.fail_not_yet(effects.ORDER_CONSTRUCT)
+        return op_err()
+    }
+
+    if ¬l.ty.is_numeric() or ¬r.ty.is_numeric() {
+        em.fail_unsupported("arithmetic on non-numeric values")
+        return op_err()
+    }
+
+    note_float(mut em, types.ty_simple(types.TY_FLOAT))
+
+    if bop ≡ "true-div" and l.ty.kind ≡ types.TY_INT and r.ty.kind ≡ types.TY_INT {
+        em.need_helper(helpers.H_TRUE_DIV_SINGLE)
+        return op_atom("FaberTrueDivSingle(§, §)"(l.text, r.text), types.ty_simple(types.TY_FLOAT)).with_fx(l.fx.then(r.fx).then(effects.fx_halts()))
+    }
+
+    em.need_helper(helpers.H_ROUND_SINGLE)
+    return op_atom("FaberRoundSingle(Double(§) § Double(§))"(l.text, sym, r.text), types.ty_simple(types.TY_FLOAT)).with_fx(l.fx.then(r.fx))
+}
+
+fn emit_single_binary(mut state.Emitter em, mut state.Routine rt, string bop, int left_node, int right_node) → Operand {
+    let string sym ← single_binop_sym(bop)
+
+    if sym.length() ≡ 0 {
+        em.fail_not_yet("single-precision arithmetic")
+        return op_err()
+    }
+
+    let int lty ← hir.expr_ty(em.tree, left_node)
+    let int rty ← hir.expr_ty(em.tree, right_node)
+
+    if lty ≺ 0 or rty ≺ 0 or ¬types.exact_single_operand(em.tree, em.type_nodes, lty) or ¬types.exact_single_operand(em.tree, em.type_nodes, rty) {
+        em.fail_not_yet("single-precision arithmetic with operands requiring conversion")
+        return op_err()
+    }
+
+    let Operand l ← comparison_operand(mut em, mut rt, left_node)
+
+    if em.has_err() then return op_err()
+
+    let Operand r ← comparison_operand(mut em, mut rt, right_node)
+
+    if em.has_err() then return op_err()
+
+    return finish_single_binary(mut em, bop, sym, l, r)
+}
+
+fn opt_equal_helper(mut state.Emitter em, types.Ty ty) → string {
+    if ty.sub ≡ types.OPT_ENUM {
+        let types.EnumInfo ∪ none eo ← em.named.get_enum(ty.index)
+
+        if eo ⊨ none {
+            em.fail_unsupported("invalid enum index")
+            return ""
+        }
+
+        let types.EnumInfo info ↤ eo
+        return info.opt_equal
+    }
+
+    if ty.sub ≡ types.OPT_RECORD {
+        let types.RecordInfo ∪ none ro ← em.named.get_record(ty.index)
+
+        if ro ⊨ none {
+            em.fail_unsupported("genus index that does not name a genus")
+            return ""
+        }
+
+        let types.RecordInfo rec ↤ ro
+        return rec.opt_equal
+    }
+
+    if ty.sub ≡ types.OPT_INT or ty.sub ≡ types.OPT_NARROW {
+        em.need_helper(helpers.H_OPT_EQUAL_INT)
+        return "FaberOptEqualInt"
+    }
+
+    if ty.sub ≡ types.OPT_FLOAT or ty.sub ≡ types.OPT_SINGLE {
+        em.need_helper(helpers.H_OPT_EQUAL_FLOAT)
+        return "FaberOptEqualFloat"
+    }
+
+    if ty.sub ≡ types.OPT_BOOL {
+        em.need_helper(helpers.H_OPT_EQUAL_BOOL)
+        return "FaberOptEqualBool"
+    }
+
+    if ty.sub ≡ types.OPT_TEXT {
+        em.need_helper(helpers.H_OPT_EQUAL_TEXT)
+        return "FaberOptEqualText"
+    }
+
+    if ty.sub ≡ types.OPT_WIDE {
+        em.fail_wide_op([], "optional equality")
+        return ""
+    }
+
+    em.fail_unsupported("invalid optional payload")
+    return ""
+}
+
+fn emit_opt_equal(mut state.Emitter em, string bop, Operand l, Operand r) → Operand {
+    let string helper_name ← opt_equal_helper(mut em, l.ty)
+
+    if em.has_err() then return op_err()
+
+    let string call_txt ← "§(§, §)"(helper_name, l.text, r.text)
+    let string body ← when bop ≡ "not-eq" or bop ≡ "strict-not-eq" then "not (§)"(call_txt) else call_txt
+    return op_atom("(§)"(body), types.ty_simple(types.TY_BOOL)).with_fx(l.fx.then(r.fx))
+}
+
+fn emit_arith_binary(mut state.Emitter em, string bop, Operand l, Operand r) → Operand {
+    if ¬l.ty.is_numeric() or ¬r.ty.is_numeric() {
+        em.fail_unsupported("arithmetic on non-numeric values")
+        return op_err()
+    }
+
+    let types.Ty ty ← when l.ty.kind ≡ types.TY_FLOAT or r.ty.kind ≡ types.TY_FLOAT then types.ty_simple(types.TY_FLOAT) else types.ty_simple(types.TY_INT)
+    note_float(mut em, ty)
+    mut string sym ← "*"
+
+    if bop ≡ "add" {
+        sym ← "+"
+    }
+    elif bop ≡ "sub" {
+        sym ← "-"
+    }
+
+    let int prec ← when bop ≡ "mul" then PREC_MULT else PREC_ADD
+    return infix(l, sym, r, prec, ty)
+}
+
+fn emit_float_div_operands(Operand l, Operand r) → Operand {
+    if l.ty.kind ≢ types.TY_FLOAT and r.ty.kind ≢ types.TY_FLOAT {
+        return infix(l, "/", r, PREC_MULT, types.ty_simple(types.TY_FLOAT))
+    }
+
+    let Operand dl ← op_atom("Double(§)"(l.text), types.ty_simple(types.TY_FLOAT)).with_fx(l.fx)
+    let Operand dr ← op_atom("Double(§)"(r.text), types.ty_simple(types.TY_FLOAT)).with_fx(r.fx)
+    return infix(dl, "/", dr, PREC_MULT, types.ty_simple(types.TY_FLOAT))
+}
+
+fn emit_true_div_binary(mut state.Emitter em, Operand l, Operand r, int node_ty_id) → Operand {
+    if ¬l.ty.is_numeric() or ¬r.ty.is_numeric() {
+        em.fail_unsupported("true division of non-numeric values")
+        return op_err()
+    }
+
+    if node_ty_id ≺ 0 or em.class_of(node_ty_id).kind ≢ types.TY_FLOAT {
+        if ¬em.has_err() {
+            em.fail_not_yet("true division with a single-precision result")
+        }
+
+        return op_err()
+    }
+
+    note_float(mut em, types.ty_simple(types.TY_FLOAT))
+    return emit_float_div_operands(l, r)
+}
+
+fn emit_div_binary(mut state.Emitter em, string bop, Operand l, Operand r, int node_ty_id) → Operand {
+    if bop ≡ "true-div" then return emit_true_div_binary(mut em, l, r, node_ty_id)
+
+    if bop ≡ "div" {
+        if l.ty.kind ≡ types.TY_INT and r.ty.kind ≡ types.TY_INT {
+            em.need_helper(helpers.H_FLOOR_DIV)
+            return op_atom("§(§, §)"(names.FLOOR_DIV, l.text, r.text), types.ty_simple(types.TY_INT)).with_fx(l.fx.then(r.fx))
+        }
+
+        if ¬l.ty.is_numeric() or ¬r.ty.is_numeric() {
+            em.fail_unsupported("division of non-numeric values")
+            return op_err()
+        }
+
+        note_float(mut em, types.ty_simple(types.TY_FLOAT))
+        return emit_float_div_operands(l, r)
+    }
+
+    if l.ty.kind ≡ types.TY_INT and r.ty.kind ≡ types.TY_INT {
+        em.need_helper(helpers.H_FLOOR_MOD)
+        return op_atom("§(§, §)"(names.FLOOR_MOD, l.text, r.text), types.ty_simple(types.TY_INT)).with_fx(l.fx.then(r.fx))
+    }
+
+    em.fail_not_yet("float remainder")
+    return op_err()
+}
+
+fn emit_scalar_binary(mut state.Emitter em, string bop, Operand l, Operand r, int node_ty_id) → Operand {
+    if bop ≡ "add" and l.ty.kind ≡ types.TY_TEXT and r.ty.kind ≡ types.TY_TEXT {
+        return infix(l, "+", r, PREC_ADD, types.ty_simple(types.TY_TEXT))
+    }
+
+    if bop ≡ "add" or bop ≡ "sub" or bop ≡ "mul" then return emit_arith_binary(mut em, bop, l, r)
+
+    if bop ≡ "div" or bop ≡ "true-div" or bop ≡ "mod" then return emit_div_binary(mut em, bop, l, r, node_ty_id)
+
+    switch bop {
+        case "eq" { return compare_op(mut em, l, "=", r) }
+        case "strict-eq" { return compare_op(mut em, l, "=", r) }
+        case "not-eq" { return compare_op(mut em, l, "<>", r) }
+        case "strict-not-eq" { return compare_op(mut em, l, "<>", r) }
+        case "lt" { return compare_op(mut em, l, "<", r) }
+        case "gt" { return compare_op(mut em, l, ">", r) }
+        case "lt-eq" { return compare_op(mut em, l, "<=", r) }
+        case "gt-eq" { return compare_op(mut em, l, ">=", r) }
+        case "and" { return logical_op(mut em, l, "and", r, PREC_MULT) }
+        case "or" { return logical_op(mut em, l, "or", r, PREC_ADD) }
+        case "bit-and" { return bitwise_op(mut em, l, "and", r, PREC_MULT) }
+        case "bit-or" { return bitwise_op(mut em, l, "or", r, PREC_ADD) }
+        case "bit-xor" { return bitwise_op(mut em, l, "xor", r, PREC_ADD) }
+        default {
+            em.fail_not_yet(binop_name(bop))
+            return op_err()
+        }
+    }
+}
+
+fn infix(Operand l, string sym, Operand r, int prec, types.Ty ty) → Operand {
+    return Operand {
+        text ← "§ § §"(l.within(prec, false), sym, r.within(prec, true)),
+        prec ← prec,
+        ty ← ty,
+        fx ← l.fx.then(r.fx)
+    }
+}
+
+fn compare_op(mut state.Emitter em, Operand l, string sym, Operand r) → Operand {
+    if ¬l.ty.eq_ty(r.ty) or l.ty.kind ≡ types.TY_VOID or l.ty.kind ≡ types.TY_RECORD or l.ty.kind ≡ types.TY_OPTION {
+        em.fail_not_yet("comparison outside same-family int, float, bool, text, or enum")
+        return op_err()
+    }
+
+    if l.ty.kind ≡ types.TY_ENUM and sym ≢ "=" and sym ≢ "<>" {
+        em.fail_not_yet("ordering comparison of enum values")
+        return op_err()
+    }
+
+    return Operand {
+        text ← "§ § §"(l.within(PREC_ADD, false), sym, r.within(PREC_ADD, false)),
+        prec ← PREC_REL,
+        ty ← types.ty_simple(types.TY_BOOL),
+        fx ← l.fx.then(r.fx)
+    }
+}
+
+fn logical_op(mut state.Emitter em, Operand l, string sym, Operand r, int prec) → Operand {
+    if l.ty.kind ≢ types.TY_BOOL or r.ty.kind ≢ types.TY_BOOL {
+        em.fail_unsupported("logical operator on non-boolean values")
+        return op_err()
+    }
+
+    return infix(l, sym, r, prec, types.ty_simple(types.TY_BOOL))
+}
+
+fn bitwise_op(mut state.Emitter em, Operand l, string sym, Operand r, int prec) → Operand {
+    if l.ty.kind ≢ types.TY_INT or r.ty.kind ≢ types.TY_INT {
+        em.fail_unsupported("bitwise operator on non-integer values")
+        return op_err()
+    }
+
+    return infix(l, sym, r, prec, types.ty_simple(types.TY_INT))
+}
+
+fn opt_present_helper(mut state.Emitter em, types.Ty ty) → string {
+    if ty.sub ≡ types.OPT_RECORD {
+        let types.RecordInfo ∪ none ro ← em.named.get_record(ty.index)
+
+        if ro ⊨ none {
+            em.fail_unsupported("genus index that does not name a genus")
+            return ""
+        }
+
+        let types.RecordInfo rec ↤ ro
+        return rec.opt_present
+    }
+
+    if ty.sub ≡ types.OPT_ENUM {
+        let types.EnumInfo ∪ none eo ← em.named.get_enum(ty.index)
+
+        if eo ⊨ none {
+            em.fail_unsupported("invalid enum index")
+            return ""
+        }
+
+        let types.EnumInfo info ↤ eo
+        return info.opt_present
+    }
+
+    if ty.sub ≡ types.OPT_INT or ty.sub ≡ types.OPT_NARROW {
+        em.need_helper(helpers.H_OPT_PRESENT_INT)
+        return "FaberOptPresentInt"
+    }
+
+    if ty.sub ≡ types.OPT_FLOAT or ty.sub ≡ types.OPT_SINGLE {
+        em.need_helper(helpers.H_OPT_PRESENT_FLOAT)
+        return "FaberOptPresentFloat"
+    }
+
+    if ty.sub ≡ types.OPT_BOOL {
+        em.need_helper(helpers.H_OPT_PRESENT_BOOL)
+        return "FaberOptPresentBool"
+    }
+
+    if ty.sub ≡ types.OPT_TEXT {
+        em.need_helper(helpers.H_OPT_PRESENT_TEXT)
+        return "FaberOptPresentText"
+    }
+
+    if ty.sub ≡ types.OPT_WIDE {
+        em.fail_wide_op([], "optional unwrapping")
+        return ""
+    }
+
+    em.fail_unsupported("invalid optional payload")
+    return ""
+}
+
+fn emit_nil_test(mut state.Emitter em, mut state.Routine rt, int operand_node, bool positive) → Operand {
+    let Operand val ← emit_expr(mut em, mut rt, operand_node)
+
+    if em.has_err() then return op_err()
+
+    if val.ty.kind ≢ types.TY_OPTION {
+        em.fail_not_yet("nil test on a non-optional value")
+        return op_err()
+    }
+
+    let string helper_name ← opt_present_helper(mut em, val.ty)
+
+    if em.has_err() then return op_err()
+
+    let string call_txt ← "§(§)"(helper_name, val.text)
+    let string body ← when positive then "not (§)"(call_txt) else call_txt
+    return op_atom("(§)"(body), types.ty_simple(types.TY_BOOL)).with_fx(val.fx)
+}
+
+# ---------------------------------------------------------------------------
+# Calls and assignable places
+# ---------------------------------------------------------------------------
+
+fn resolve_callee_def(mut state.Emitter em, int callee_node) → int {
+    let int ck ← hir.expr_kind(em.tree, callee_node)
+
+    if ck ≺ 0 or hir.head_sym(em.tree, ck) ≢ "path" {
+        em.fail_unsupported("call of a non-function value")
+        return -1
+    }
+
+    let list<int> cks ← sexp.kids_of(em.tree, ck)
+
+    if cks.length() ≺ 2 {
+        em.fail_unsupported("call of a non-function value")
+        return -1
+    }
+
+    let int def_id ← hir.decode_def_id(em.tree, cks[1])
+
+    if em.fns.get("§"(def_id)) ⊨ none {
+        em.fail_not_yet("call of a function outside this module (library or imported)")
+        return -1
+    }
+
+    return def_id
+}
+
+fn emit_value_call_arg(mut state.Emitter em, mut state.Routine rt, int arg_expr, state.ParamInfo pinfo) → Operand {
+    mut Operand val ← op_err()
+
+    if pinfo.ty.kind ≡ types.TY_OPTION {
+        val ← optional_store(mut em, mut rt, arg_expr, pinfo.ty)
+    }
+    elif pinfo.ty.kind ≡ types.TY_SINGLE {
+        let int aty ← hir.expr_ty(em.tree, arg_expr)
+
+        if aty ≺ 0 or ¬types.is_single_operand(em.tree, em.type_nodes, aty) {
+            em.fail_not_yet("argument requiring conversion to single precision")
+            return op_err()
+        }
+
+        val ← comparison_operand(mut em, mut rt, arg_expr)
+    }
+    else {
+        val ← store_operand(mut em, mut rt, arg_expr, pinfo.ty)
+    }
+
+    if em.has_err() then return op_err()
+
+    val ← land_wide(mut em, val, pinfo.ty)
+
+    if em.has_err() then return op_err()
+
+    if pinfo.copy_flag and em.named.needs_copy(pinfo.ty) {
+        let string cp ← em.copy_shared_ref(pinfo.ty, val.text)
+        return when em.has_err() then op_err() else op_atom(cp, val.ty).with_fx(val.fx)
+    }
+
+    return val
+}
+
+fn callee_effect(state.FnInfo info) → effects.Fx {
+    mut bool any_by_ref ← false
+
+    for from info.params let p {
+        if p.by_ref {
+            any_by_ref ← true
+            break
+        }
+    }
+
+    return effects.Fx {
+        io ← info.fx.io,
+        halts ← info.fx.halts,
+        mutates ← info.fx.shared or any_by_ref,
+        reads ← info.fx.shared or any_by_ref
+    }
+}
+
+fn emit_call_arg_list(
+    mut state.Emitter em,
+    mut state.Routine rt,
+    state.FnInfo info,
+    list<int> akids,
+    mut list<string> rendered,
+    mut list<effects.Fx> arg_fx
+) → bool {
+    for range 0 ‥ info.params.length() let idx {
+        let list<int> aks ← hir.kids_or_empty(em.tree, akids[idx + 1])
+
+        if aks.length() ≺ 5 {
+            em.fail_unsupported("malformed call argument")
+            return false
+        }
+
+        if ¬hir.is_nil(em.tree, aks[1]) or hir.parse_bool_atom(em.tree, aks[2]) {
+            em.fail_not_yet("named or spread call argument")
+            return false
+        }
+
+        let state.ParamInfo pinfo ← info.params[idx]
+
+        if pinfo.by_ref {
+            let string sh ← shared_argument(mut em, rt, aks[4], pinfo.ty)
+
+            if em.has_err() then return false
+
+            rendered.append(sh)
+            continue
+        }
+
+        let Operand val ← emit_value_call_arg(mut em, mut rt, aks[4], pinfo)
+
+        if em.has_err() then return false
+
+        arg_fx.append(val.fx)
+        rendered.append(val.text)
+    }
+
+    return true
+}
+
+fn emit_call(
+    mut state.Emitter em,
+    mut state.Routine rt,
+    int callee_node,
+    int type_args_node,
+    int args_node,
+    bool has_conversion_arm
+) → Operand {
+    let int def_id ← resolve_callee_def(mut em, callee_node)
+
+    if em.has_err() then return op_err()
+
+    let state.FnInfo info ← em.fns["§"(def_id)]
+
+    if hir.kids_or_empty(em.tree, type_args_node).length() ≻ 1 {
+        em.fail_not_yet("generic call")
+        return op_err()
+    }
+
+    if has_conversion_arm {
+        em.fail_not_yet("conversion-arm call propagation")
+        return op_err()
+    }
+
+    let list<int> akids ← hir.kids_or_empty(em.tree, args_node)
+    let int arg_count ← when akids.length() ≻ 0 then akids.length() - 1 else 0
+
+    if arg_count ≢ info.params.length() {
+        em.fail_not_yet("call with omitted arguments")
+        return op_err()
+    }
+
+    mut list<string> rendered ← []
+    mut list<effects.Fx> arg_fx ← []
+
+    if ¬emit_call_arg_list(mut em, mut rt, info, akids, mut rendered, mut arg_fx) then return op_err()
+
+    if effects.any_conflict(arg_fx) {
+        em.fail_not_yet(effects.ORDER_CONSTRUCT)
+        return op_err()
+    }
+
+    rt.callees.append(def_id)
+    let string call_text ← "§(§)"(info.name, rendered.join(", "))
+    mut effects.Fx total_fx ← callee_effect(info)
+
+    for from arg_fx let afx {
+        total_fx ← total_fx.then(afx)
+    }
+
+    if info.ret.kind ≡ types.TY_NARROW {
+        return op_atom("Int64(§)"(call_text), types.ty_simple(types.TY_INT)).with_fx(total_fx)
+    }
+
+    if info.ret.kind ≡ types.TY_SINGLE then return op_atom(call_text, types.ty_simple(types.TY_FLOAT)).with_fx(total_fx)
+
+    return op_atom(call_text, info.ret).with_fx(total_fx)
+}
+
+fn shared_argument(mut state.Emitter em, state.Routine rt, int arg_expr, types.Ty slot) → string {
+    mut int target ← arg_expr
+    let int ak ← hir.expr_kind(em.tree, arg_expr)
+
+    if ak ≽ 0 and hir.head_sym(em.tree, ak) ≡ "ref" {
+        let list<int> rks ← sexp.kids_of(em.tree, ak)
+
+        if rks.length() ≽ 3 {
+            target ← rks[2]
+        }
+    }
+
+    mut int parent ← target
+
+    for ∞ {
+        let int pk ← hir.expr_kind(em.tree, parent)
+
+        if pk ≺ 0 or hir.head_sym(em.tree, pk) ≢ "field" then break
+
+        let list<int> fks ← sexp.kids_of(em.tree, pk)
+
+        if fks.length() ≺ 3 then break
+
+        let state.NameTy ∪ none po ← emit_place(mut em, rt, fks[1])
+
+        if po ⊨ none then return ""
+
+        let state.NameTy p ↤ po
+
+        if em.named.is_shared_ref_class(p.ty) {
+            em.fail_not_yet("mutable argument of a shared record property")
+            return ""
+        }
+
+        parent ← fks[1]
+    }
+
+    let state.NameTy ∪ none res ← emit_place(mut em, rt, target)
+
+    if res ⊨ none then return ""
+
+    let state.NameTy place ↤ res
+
+    if ¬place.ty.eq_ty(slot) {
+        em.fail_not_yet("mutable argument whose slot type differs from the parameter")
+        return ""
+    }
+
+    return place.name
+}
+
+@ public
+fn emit_place(mut state.Emitter em, state.Routine rt, int target_node) → state.NameTy ∪ none {
+    let int k ← hir.expr_kind(em.tree, target_node)
+
+    if k ≺ 0 {
+        em.fail_not_yet("assignment to a place that is not a variable or field")
+        return null
+    }
+
+    let string tag ← hir.head_sym(em.tree, k)
+    let list<int> ks ← sexp.kids_of(em.tree, k)
+
+    if tag ≡ "path" and ks.length() ≽ 2 {
+        let state.NameTy ∪ none lv ← rt.lookup_var(hir.decode_def_id(em.tree, ks[1]))
+
+        if lv ⊨ none {
+            em.fail_unsupported("reference to a name that is not a local, parameter, or called function")
+            return null
+        }
+
+        return lv
+    }
+
+    if tag ≡ "field" and ks.length() ≽ 3 {
+        let state.NameTy ∪ none bo ← emit_place(mut em, rt, ks[1])
+
+        if bo ⊨ none then return null
+
+        let state.NameTy base ↤ bo
+
+        if base.ty.kind ≢ types.TY_RECORD {
+            em.fail_unsupported("field access on a non-genus value")
+            return null
+        }
+
+        let state.NameTy ∪ none fo ← em.record_field(base.ty.index, hir.unquote_string(em.tree, ks[2]))
+
+        if fo ⊨ none then return null
+
+        let state.NameTy f ↤ fo
+        return state.NameTy { name ← "§.§"(base.name, f.name), ty ← f.ty }
+    }
+
+    em.fail_not_yet("assignment to a place that is not a variable or field")
+    return null
+}
+
+# ---------------------------------------------------------------------------
+# Refusal names
+# ---------------------------------------------------------------------------
+
+fn binop_name(string bop) → string {
+    switch bop {
+        case "dot" { return "tensor glyph product" }
+        case "cross" { return "tensor glyph product" }
+        case "tensor-product" { return "tensor glyph product" }
+        case "hadamard" { return "tensor glyph product" }
+        case "hadamard-div" { return "tensor glyph product" }
+        case "approx-eq" { return "approximate equality" }
+        case "approx-not-eq" { return "approximate equality" }
+        case "fuzzy-eq" { return "fuzzy equality" }
+        case "fuzzy-not-eq" { return "fuzzy equality" }
+        case "coalesce" { return "null coalescing" }
+        case "shl" { return "shift operator (shifts are unmasked and range-checked)" }
+        case "shr" { return "shift operator (shifts are unmasked and range-checked)" }
+        case "is" { return "type test" }
+        case "is-not" { return "type test" }
+        case "in-range" { return "range membership" }
+        case "between" { return "range membership" }
+        case "not-in-range" { return "range membership" }
+        case "not-between" { return "range membership" }
+        default { return "binary operator" }
+    }
+}
+
+@ public
+fn construct_name(string tag) → string {
+    switch tag {
+        case "path" { return "path" }
+        case "literal" { return "literal" }
+        case "empty" { return "empty collection (vacua)" }
+        case "binary" { return "binary expression" }
+        case "unary" { return "unary expression" }
+        case "call" { return "call" }
+        case "gradient" { return "gradient selection" }
+        case "method-call" { return "method call" }
+        case "field" { return "field access" }
+        case "index" { return "index access" }
+        case "optional-chain" { return "optional chaining" }
+        case "non-null" { return "non-null assertion" }
+        case "block-expr" { return "block expression" }
+        case "if" { return "conditional expression (if as a value)" }
+        case "match" { return "discerne or switch" }
+        case "policy-dispatch" { return "compile-time policy dispatch" }
+        case "policy-test" { return "compile-time policy predicate" }
+        case "loop" { return "loop expression" }
+        case "while" { return "while expression" }
+        case "for" { return "for-from iteration loop" }
+        case "for-lockstep" { return "lockstep iteration loop" }
+        case "for-fields" { return "concrete field walk iteration loop" }
+        case "map-fields" { return "concrete field map expression" }
+        case "for-range" { return "range-product iteration loop" }
+        case "reduction" { return "reduction nested in a larger expression" }
+        case "carried-reduction" { return "reducta_carry_target_unsupported" }
+        case "carried-reduce" { return "reducta_carry_target_unsupported" }
+        case "scan" { return "pascal_scan_expression_reached_codegen" }
+        case "sort" { return "sort expression" }
+        case "shaped-conversion" { return "shaped_conversion_target_unsupported" }
+        case "shaped-conversion-assign" { return "shaped_conversion_target_unsupported" }
+        case "shaped-compare" { return "shaped_compare_target_unsupported" }
+        case "range" { return "range value" }
+        case "assign" { return "assignment expression" }
+        case "conversion-assign" { return "conversion assignment" }
+        case "array" { return "list literal" }
+        case "struct-literal" { return "genus literal" }
+        case "tuple" { return "tuple" }
+        case "output" { return "print as a value" }
+        case "format-call" { return "formatted text" }
+        case "read-line" { return "input read" }
+        case "compile-time" { return "compile-time evaluation" }
+        case "embed" { return "file embed" }
+        case "assert" { return "assertion" }
+        case "panic" { return "panic" }
+        case "throw" { return "error channel throw" }
+        case "handled" { return "error channel handler" }
+        case "trap" { return "error channel capture" }
+        case "call-default" { return "error channel call default" }
+        case "closure" { return "closure" }
+        case "legacy-suspend" { return "await" }
+        case "return-await" { return "await" }
+        case "await" { return "await" }
+        case "yield" { return "yield" }
+        case "ascribe" { return "type ascription" }
+        case "conversion" { return "value conversion" }
+        case "widen" { return "integer widening" }
+        case "route" { return "stream route" }
+        case "ref" { return "reference" }
+        case "deref" { return "reference" }
+        case "type-check" { return "type test" }
+        case "copy-into" { return "copy-into statement" }
+        case "sink-into" { return "sink-into statement" }
+        case "format" { return "format operator" }
+        case "marked" { return "value-side copy or own marker" }
+        case "error" { return "error placeholder" }
+        default { return tag }
+    }
+}

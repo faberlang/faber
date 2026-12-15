@@ -1,0 +1,1376 @@
++++ toml
+locale = "en"
+
++++ faber
+# sexp.fab — general-purpose S-expression codec
+#
+# Etymology: "sexp" — S-expression (Lisp reader tradition, kept as-is).
+#
+# A small S-expression layer: an arena value tree (SexpNode,
+# Tree), a strict bounded-depth reader (parse, parse_all, try_parse), and
+# deterministic canonical printers (print, print_forms). It is not a general
+# Lisp reader: no quote macros, no dotted pairs, no numbers, no booleans —
+# lists, symbols, and double-quoted strings only. Zero compiler or plugin
+# concepts: any Faber program may use it as an ordinary wire codec.
+#
+# Guarantees, by construction:
+# - No emitted line starts with "+++", the frontmatter section-marker
+#   invariant. The reader refuses marker-prefixed symbols, and the printers
+#   protect line starts even when a caller constructs a tree directly.
+# - Printing is canonical: a parsed document re-prints to identical text.
+# - Malformed input always yields a structured SexpError carrying one-based
+#   line and column and a zero-based offset — never a panic.
+# - Nesting deeper than max_depth() is refused instead of recursing without
+#   bound.
+#
+# Arena shape: every node lives in Tree.nodes at a stable integer id; a List
+# node stores a [first, first + count) window into Tree.kids, the flattened
+# child-id list. Lists are built after their children (post-order), so a
+# child id is always lower than its list's id. The tree is non-recursive at
+# the type level and safe to pass by value.
+
+# Maximum nesting depth accepted by the reader; deeper documents are refused.
+@ public
+fn max_depth() → int {
+    return 1024
+}
+
+# Why a document is not a valid s-expression, with where reading stopped.
+# line and column are one-based. Generic parsing counts characters; wire
+# profiles and bounded-reader UTF-8 errors count bytes for columns and offsets.
+@ public
+union SexpError {
+    Syntax {
+        int line
+        int column
+        int offset
+        string reason
+    }
+}
+
+# One parsed s-expression node. A List slices the tree's flattened child ids;
+# Symbol and Str carry their decoded text.
+@ public
+union SexpNode {
+    List {
+        int first
+        int count
+    },
+    Symbol {
+        string text
+    },
+    Str {
+        string text
+    }
+}
+
+# The arena: every node at a stable id, plus the flattened child-id list.
+# root names the document's top node: the parsed form for parse, the
+# synthetic form list for parse_all.
+@ public
+class Tree {
+    mut list<SexpNode> nodes
+    mut list<int> kids
+    mut int root
+    # HIR bar-quoted symbols remain symbols, but are not numeric atoms.
+    mut map<int, bool> quoted_symbols = empty
+}
+
+# =============================================================================
+# TREE ACCESS
+# =============================================================================
+
+# The node stored at id. Ids come from the reader; an out-of-range id is a
+# corrupt tree, not malformed input.
+@ public
+fn node(Tree tree, int id) → SexpNode {
+    return tree.nodes[id]
+}
+
+# Node kind probe: 0 list, 1 symbol, 2 string. Dispatch floor for the
+# predicates below.
+fn atom_kind(Tree tree, int id) → int {
+    let SexpNode current ← node(tree, id)
+
+    match current {
+        case List let ?, ? {
+            return 0
+        }
+        case Symbol let ? {
+            return 1
+        }
+        case Str let ? {
+            return 2
+        }
+    }
+}
+
+# Item count of a List node; 0 for an atom.
+@ public
+fn count(Tree tree, int id) → int {
+    let SexpNode current ← node(tree, id)
+
+    match current {
+        case List let ?, n {
+            return n
+        }
+        case _ {
+            return 0
+        }
+    }
+}
+
+# The child ids of a List node, in order; empty for an atom.
+@ public
+fn kids_of(Tree tree, int id) → list<int> {
+    let SexpNode current ← node(tree, id)
+
+    match current {
+        case List let first, n {
+            return tree.kids[first ‥ first + n]
+        }
+        case _ {
+            return []
+        }
+    }
+}
+
+# Decoded text of a Symbol or Str node; refuses a List.
+@ public
+fn text(Tree tree, int id) → string {
+    let SexpNode current ← node(tree, id)
+
+    match current {
+        case Symbol let t {
+            return t
+        }
+        case Str let t {
+            return t
+        }
+        case List let ?, ? {
+            panic "sexp.text: node is a list, not a symbol or string"
+        }
+    }
+}
+
+# Node-kind predicates, for callers that prefer probes over match.
+@ public
+fn is_list(Tree tree, int id) → bool {
+    return atom_kind(tree, id) ≡ 0
+}
+
+@ public
+fn is_symbol(Tree tree, int id) → bool {
+    return atom_kind(tree, id) ≡ 1
+}
+
+@ public
+fn is_string(Tree tree, int id) → bool {
+    return atom_kind(tree, id) ≡ 2
+}
+
+# Human-readable location and reason for a structured error:
+# "line 3, column 7 (offset 24): unexpected ')'".
+@ public
+fn describe(SexpError err) → string {
+    match err {
+        case Syntax let line, column, offset, reason {
+            return "line §, column § (offset §): §"(line, column, offset, reason)
+        }
+        case _ {
+            return ""
+        }
+    }
+}
+
+# =============================================================================
+# READER
+# =============================================================================
+
+# Parse exactly one form; surrounding whitespace and `;` comments are
+# allowed, and trailing content after the form is refused.
+@ public
+fn parse(string doc) → Tree ⇥ SexpError {
+    let list<b8> raw ← doc ↦ list<b8>
+    mut Parser p ← Parser { bytes = raw }
+    let int id ← p.parse_form(1)
+    p.skip_space()
+
+    if p.pos ≺ p.bytes.length() {
+        throw p.fail("trailing content after the top-level form")
+    }
+
+    return p.finish_one(id)
+}
+
+# Opt-in budgets for an untrusted single-form document. Atom budget counts
+# source bytes, including escapes; the node and child budgets are global.
+@ public
+class Limits {
+    let int bytes
+    let int nodes
+    let int children
+    let int atom_bytes
+    let int depth
+}
+
+@ public
+fn parse_bounded(list<b8> raw, Limits limits) → Tree ⇥ SexpError {
+    return parse_profile(raw, limits, 0)
+}
+
+# Profiles: 0 generic, 1 HIR handroll quoting, 2 KIR JSON quoting.
+# Profiles tokenize; they do not validate native numeric or tagged schemas.
+@ public
+fn parse_profile(list<b8> raw, Limits limits, int profile) → Tree ⇥ SexpError {
+    if profile ≺ 0 or profile ≻ 2 {
+        throw variant Syntax { line = 1, column = 1, offset = 0, reason = "unknown profile" }
+    }
+
+    if limits.bytes ≺ 0 or limits.nodes ≺ 0 or limits.children ≺ 0 or limits.atom_bytes ≺ 0 or limits.depth ≺ 0 {
+        throw variant Syntax { line = 1, column = 1, offset = 0, reason = "negative resource limit" }
+    }
+
+    if limits.depth ≻ 1024 {
+        throw variant Syntax { line = 1, column = 1, offset = 0, reason = "depth limit exceeds reader maximum" }
+    }
+
+    if raw.length() ≻ limits.bytes {
+        throw variant Syntax { line = 1, column = 1, offset = 0, reason = "byte limit exceeded" }
+    }
+
+    validate_utf8(raw)
+    mut Parser p ← Parser { bytes = raw, bounded = true, limits = limits, profile = profile }
+    let int id ← p.parse_form(1)
+    p.skip_space()
+
+    if p.pos ≺ p.bytes.length() {
+        throw p.fail("trailing content after the top-level form")
+    }
+
+    return p.finish_one(id)
+}
+
+# Validate without converting the document to another full-sized allocation.
+# Invalid input reports a byte offset rather than a character offset.
+fn validate_utf8(list<b8> bytes) → void ⇥ SexpError {
+    mut int i ← 0
+
+    for ∞ while i ≺ bytes.length() {
+        let int first ← byte_at(bytes, i)
+        mut int count ← 0
+        mut int lower ← 128
+        mut int upper ← 191
+
+        if first ≺ 128 { count ← 1 }
+        elif first ≽ 194 and first ≼ 223 { count ← 2 }
+        elif first ≽ 224 and first ≼ 239 {
+            count ← 3
+
+            if first ≡ 224 { lower ← 160 }
+
+            if first ≡ 237 { upper ← 159 }
+        }
+        elif first ≽ 240 and first ≼ 244 {
+            count ← 4
+
+            if first ≡ 240 { lower ← 144 }
+
+            if first ≡ 244 { upper ← 143 }
+        }
+        else { throw invalid_utf8(bytes, i) }
+
+        if count ≻ bytes.length() - i { throw invalid_utf8(bytes, i) }
+
+        if count ≻ 1 {
+            let int second ← byte_at(bytes, i + 1)
+
+            if second ≺ lower or second ≻ upper { throw invalid_utf8(bytes, i) }
+
+            for range 2 ‥ count let j {
+                let int c ← byte_at(bytes, i + j)
+
+                if c ≺ 128 or c ≻ 191 { throw invalid_utf8(bytes, i) }
+            }
+        }
+
+        i ← i + count
+    }
+}
+
+# Invalid UTF-8 can be found before parsing starts. Locate it without
+# allocating a copy of the input; columns and offsets count bytes.
+fn invalid_utf8(list<b8> bytes, int offset) → SexpError {
+    mut int line ← 1
+    mut int start ← 0
+
+    for exclusive offset let i {
+        if byte_at(bytes, i) ≡ 10 {
+            line ← line + 1
+            start ← i + 1
+        }
+    }
+
+    return variant Syntax { line = line, column = offset - start + 1, offset = offset, reason = "invalid UTF-8" }
+}
+
+# Attempt to parse one form; null instead of an error on malformed input.
+@ public
+fn try_parse(string doc) → Tree ∪ none {
+    do {
+        return parse(doc)
+    }
+    catch err {
+        return null
+    }
+}
+
+# Parse every form in the document (at least one). The returned tree's root
+# is a synthetic List whose kids are the form ids in order; print_forms
+# renders the document without the synthetic parentheses.
+@ public
+fn parse_all(string doc) → Tree ⇥ SexpError {
+    let list<b8> raw ← doc ↦ list<b8>
+    mut Parser p ← Parser { bytes = raw }
+    p.parse_forms()
+    return p.finish_all()
+}
+
+# =============================================================================
+# PRINTER
+# =============================================================================
+
+# Canonical form rendering of a one-form tree (the parse result). A list all
+# of whose items are atoms prints inline; nested lists keep an atom head
+# inline and put remaining items on indented lines. Every emitted line starts with
+# indentation, "(", a safe symbol, or a quote — never "+++".
+@ public
+fn print(Tree tree) → string {
+    mut list<string> out ← []
+    render_form(tree, tree.root, 0, mut out)
+    return marker_safe(out.join(""))
+}
+
+# Canonical rendering of a parse_all tree: each form on its own line, with
+# no synthetic parentheses around the whole document.
+@ public
+fn print_forms(Tree tree) → string {
+    mut list<string> out ← []
+    let SexpNode current ← node(tree, tree.root)
+
+    match current {
+        case List let first, n {
+            mut bool first_form ← true
+
+            for from tree.kids[first ‥ first + n] let child {
+                if ¬ first_form {
+                    out.append("\n")
+                }
+
+                first_form ← false
+                render_form(tree, child, 0, mut out)
+            }
+        }
+        case _ {
+        }
+    }
+
+    return marker_safe(out.join(""))
+}
+
+# Prevent constructed symbols from introducing section markers at line starts.
+fn marker_safe(string rendered) → string {
+    let string safe ← rendered.replace("\n+++", "\n +++").replace("\r+++", "\r +++")
+
+    if safe.starts_with("+++") then return " " + safe
+
+    return safe
+}
+
+# Render one form: atoms inline, all-atom lists inline, any nested list
+# broken one item per line at the deeper indent.
+fn render_form(Tree tree, int id, int depth, mut list<string> out) → void {
+    let SexpNode current ← node(tree, id)
+
+    match current {
+        case Symbol let t {
+            out.append(t)
+        }
+        case Str let t {
+            out.append(quote_text(t))
+        }
+        case List let ?, ? {
+            render_list(tree, id, depth, mut out)
+        }
+    }
+}
+
+# Render a List node: inline when empty or all-atom, else one item per line.
+fn render_list(Tree tree, int id, int depth, mut list<string> out) → void {
+    let SexpNode current ← node(tree, id)
+
+    match current {
+        case List let first, n {
+            if n ≡ 0 {
+                out.append("()")
+                return
+            }
+
+            if all_atoms(tree, first, n) {
+                out.append("(")
+                mut bool first_item ← true
+
+                for from tree.kids[first ‥ first + n] let child {
+                    if ¬ first_item {
+                        out.append(" ")
+                    }
+
+                    first_item ← false
+                    render_form(tree, child, depth, mut out)
+                }
+
+                out.append(")")
+                return
+            }
+
+            let string inner_pad ← pad(depth + 1)
+
+            if atom_kind(tree, tree.kids[first]) ≢ 0 {
+                out.append("(")
+                render_form(tree, tree.kids[first], depth + 1, mut out)
+
+                for from tree.kids[first + 1 ‥ first + n] let child {
+                    out.append("\n")
+                    out.append(inner_pad)
+                    render_form(tree, child, depth + 1, mut out)
+                }
+
+                out.append("\n")
+                out.append(pad(depth))
+                out.append(")")
+                return
+            }
+
+            out.append("(")
+
+            for from tree.kids[first ‥ first + n] let child {
+                out.append("\n")
+                out.append(inner_pad)
+                render_form(tree, child, depth + 1, mut out)
+            }
+
+            out.append("\n")
+            out.append(pad(depth))
+            out.append(")")
+        }
+        case _ {
+        }
+    }
+}
+
+# Whether every child id in the window is an atom.
+fn all_atoms(Tree tree, int first, int n) → bool {
+    for from tree.kids[first ‥ first + n] let child {
+        if atom_kind(tree, child) ≡ 0 then return false
+    }
+
+    return true
+}
+
+# Two-space indent for one nesting level.
+fn pad(int depth) → string {
+    if depth ≼ 0 then return ""
+
+    let b8 sp ← (32 ↦ u8 ⊥ 0) ↦ b8
+    mut list<b8> out ← []
+
+    for exclusive depth {
+        out.append(sp)
+        out.append(sp)
+    }
+
+    return out ↦ string ⊥ ""
+}
+
+# Render decoded text with the reader's five escapes, backslash first.
+fn quote_text(string raw) → string {
+    let string escaped ← raw.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    return "\"" + escaped + "\""
+}
+
+# =============================================================================
+# PARSER STATE
+# =============================================================================
+fn byte_at(list<b8> data, int i) → int {
+    return (data[i] ↦ u8) ↦ int
+}
+
+fn append_bytes_range(mut list<b8> out, list<b8> src, int start, int end) → void {
+    mut int i ← start
+
+    for ∞ while i ≺ end {
+        out.append(src[i])
+        i ← i + 1
+    }
+}
+
+# Byte-oriented scan state over the UTF-8 document. Every byte step is O(1);
+# char_pos tracks Unicode scalar offsets (advancing once per UTF-8 lead byte)
+# so error line/column/offset stay character-accurate.
+class Parser {
+    mut list<b8> bytes
+    mut int pos = 0
+    mut int char_pos = 0
+    mut int line = 1
+    mut int line_start = 0
+    mut int byte_line_start = 0
+    mut list<SexpNode> nodes = []
+    mut list<int> kids = []
+    mut list<int> form_ids = []
+    mut map<int, bool> quoted_symbols = empty
+    let int profile = 0
+    let bool bounded = false
+    let Limits limits = Limits { bytes = 0, nodes = 0, children = 0, atom_bytes = 0, depth = 0 }
+    mut int pending_children = 0
+    mut int pending_nodes = 0
+
+    # Where the character under the cursor sits, as a structured error.
+    fn fail(string why) → SexpError {
+        if self.profile ≢ 0 {
+            return variant Syntax { line = self.line, column = self.pos - self.byte_line_start + 1, offset = self.pos, reason = why }
+        }
+
+        let int col ← self.char_pos - self.line_start + 1
+        return variant Syntax { line = self.line, column = col, offset = self.char_pos, reason = why }
+    }
+
+    # Advance over whitespace, newlines, and `;` line comments.
+    fn skip_space() → void {
+        let int size ← self.bytes.length()
+        mut int pos ← self.pos
+        mut int char_pos ← self.char_pos
+        mut int line ← self.line
+        mut int line_start ← self.line_start
+
+        for ∞ while pos ≺ size {
+            let int c ← byte_at(self.bytes, pos)
+
+            if c ≡ 32 or c ≡ 9 or (self.profile ≡ 2 and (c ≡ 11 or c ≡ 12)) {
+                pos ← pos + 1
+                char_pos ← char_pos + 1
+            }
+            elif c ≡ 10 or c ≡ 13 {
+                pos ← pos + 1
+                char_pos ← char_pos + 1
+
+                if self.profile ≢ 1 and c ≡ 13 and pos ≺ size and byte_at(self.bytes, pos) ≡ 10 {
+                    pos ← pos + 1
+                    char_pos ← char_pos + 1
+                }
+
+                if self.profile ≢ 1 or c ≡ 10 {
+                    line ← line + 1
+                    line_start ← char_pos
+                    self.byte_line_start ← pos
+                }
+            }
+            elif c ≡ 59 and self.profile ≢ 2 {
+                for ∞ while pos ≺ size {
+                    let int b ← byte_at(self.bytes, pos)
+
+                    if b ≡ 10 or (b ≡ 13 and self.profile ≡ 0) {
+                        break
+                    }
+
+                    pos ← pos + 1
+
+                    if b ≺ 128 or b ≽ 192 {
+                        char_pos ← char_pos + 1
+                    }
+                }
+            }
+            else {
+                break
+            }
+        }
+
+        self.pos ← pos
+        self.char_pos ← char_pos
+        self.line ← line
+        self.line_start ← line_start
+    }
+
+    # Parse the next form and answer its node id; depth guards recursion.
+    fn parse_form(int depth) → int ⇥ SexpError {
+        self.skip_space()
+
+        if self.pos ≽ self.bytes.length() {
+            throw self.fail("expected a form at end of input")
+        }
+
+        if self.bounded and self.pending_nodes ≽ self.limits.nodes {
+            throw self.fail("node limit exceeded")
+        }
+
+        if self.bounded {
+            self.pending_nodes ← self.pending_nodes + 1
+        }
+
+        let int c ← byte_at(self.bytes, self.pos)
+
+        if c ≡ 40 {
+            if self.bounded and depth ≻ self.limits.depth {
+                throw self.fail("depth limit exceeded")
+            }
+
+            if depth ≻ max_depth() {
+                throw self.fail("nesting deeper than 1024")
+            }
+
+            return self.parse_list(depth)
+        }
+
+        if c ≡ 41 {
+            throw self.fail("unexpected ')'")
+        }
+
+        if self.profile ≡ 1 and c ≡ 35 {
+            return self.parse_hash_atom()
+        }
+
+        if c ≡ 34 then return self.parse_string_node()
+
+        if c ≡ 124 and self.profile ≡ 1 then return self.parse_wire_quoted(124)
+
+        return self.parse_symbol()
+    }
+
+    # Parse a "(...)" list: children between the parens, closed or refused.
+    fn parse_list(int depth) → int ⇥ SexpError {
+        self.pos ← self.pos + 1
+        self.char_pos ← self.char_pos + 1
+        mut list<int> children ← []
+        let int size ← self.bytes.length()
+        let int child_depth ← depth + 1
+
+        for ∞ while true {
+            self.skip_space()
+
+            if self.pos ≽ size {
+                throw self.fail("unterminated list: expected ')'")
+            }
+
+            if byte_at(self.bytes, self.pos) ≡ 41 {
+                self.pos ← self.pos + 1
+                self.char_pos ← self.char_pos + 1
+                break
+            }
+
+            if self.bounded and self.pending_children ≽ self.limits.children {
+                throw self.fail("child limit exceeded")
+            }
+
+            if self.bounded {
+                self.pending_children ← self.pending_children + 1
+            }
+
+            let int child ← self.parse_form(child_depth)
+            children.append(child)
+        }
+
+        let int at ← self.kids.length()
+
+        for from children let child {
+            self.kids.append(child)
+        }
+
+        let int n ← children.length()
+        let int id ← self.nodes.length()
+        self.nodes.append(variant List { first = at, count = n })
+        return id
+    }
+
+    # Parse a double-quoted string with \n \r \t \" \\ escapes; a raw newline
+    # is refused so a printed string always stays on one line.
+    fn parse_string_node() → int ⇥ SexpError {
+        if self.profile ≢ 0 then return self.parse_wire_quoted(34)
+
+        mut int pos ← self.pos + 1
+        mut int char_pos ← self.char_pos + 1
+        let int size ← self.bytes.length()
+        let int start ← pos
+        mut list<b8> decoded ← []
+        mut bool has_escape ← false
+        mut int chunk_start ← pos
+        mut string value ← ""
+
+        for ∞ while true {
+            if pos ≽ size {
+                self.pos ← pos
+                self.char_pos ← char_pos
+                throw self.fail("unterminated string: expected '\"'")
+            }
+
+            let int c ← byte_at(self.bytes, pos)
+
+            if self.bounded and pos - start ≻ self.limits.atom_bytes {
+                self.pos ← pos
+                self.char_pos ← char_pos
+                throw self.fail("atom limit exceeded")
+            }
+
+            if c ≡ 34 {
+                let int end ← pos
+                pos ← pos + 1
+                char_pos ← char_pos + 1
+
+                if has_escape {
+                    append_bytes_range(mut decoded, self.bytes, chunk_start, end)
+
+                    if self.bounded {
+                        do {
+                            value ← decoded ↦ string
+                        }
+                        catch err {
+                            throw self.fail("invalid UTF-8")
+                        }
+                    }
+                    else {
+                        value ← decoded ↦ string ⊥ ""
+                    }
+                }
+                else {
+                    if self.bounded {
+                        do {
+                            value ← self.bytes[start ‥ end] ↦ string
+                        }
+                        catch err {
+                            throw self.fail("invalid UTF-8")
+                        }
+                    }
+                    else {
+                        value ← self.bytes[start ‥ end] ↦ string ⊥ ""
+                    }
+                }
+
+                break
+            }
+
+            if c ≡ 92 {
+                let int next_pos ← pos + 1
+
+                if next_pos ≽ size {
+                    self.pos ← pos
+                    self.char_pos ← char_pos
+                    throw self.fail("escape at end of input")
+                }
+
+                if self.bounded and next_pos - start ≽ self.limits.atom_bytes {
+                    throw self.fail("atom limit exceeded")
+                }
+
+                let int e ← byte_at(self.bytes, next_pos)
+                self.pos ← pos
+                self.char_pos ← char_pos
+                let int rep ← self.escape_byte(e)
+                has_escape ← true
+                append_bytes_range(mut decoded, self.bytes, chunk_start, pos)
+                decoded.append((rep ↦ u8 ⊥ 0) ↦ b8)
+                pos ← pos + 2
+                char_pos ← char_pos + 2
+                chunk_start ← pos
+            }
+            else {
+                if c ≡ 10 or c ≡ 13 {
+                    self.pos ← pos
+                    self.char_pos ← char_pos
+                    throw self.fail("raw newline in string")
+                }
+
+                pos ← pos + 1
+
+                if c ≺ 128 or c ≽ 192 {
+                    char_pos ← char_pos + 1
+                }
+            }
+        }
+
+        self.pos ← pos
+        self.char_pos ← char_pos
+        let int id ← self.nodes.length()
+        self.nodes.append(variant Str { text = value })
+        return id
+    }
+
+    # Wire quotes are decoded directly, with byte offsets retained for errors.
+    fn parse_wire_quoted(int quote) → int ⇥ SexpError {
+        let int start ← self.pos + 1
+        self.pos ← start
+        self.char_pos ← self.char_pos + 1
+        mut list<b8> out ← []
+
+        for ∞ while self.pos ≺ self.bytes.length() {
+            if self.pos - start ≻ self.limits.atom_bytes {
+                throw self.fail("atom limit exceeded")
+            }
+
+            let int c ← byte_at(self.bytes, self.pos)
+
+            if c ≡ quote {
+                self.pos ← self.pos + 1
+                self.char_pos ← self.char_pos + 1
+                mut string text ← ""
+
+                do {
+                    text ← out ↦ string
+                }
+                catch err {
+                    throw self.fail("invalid UTF-8")
+                }
+
+                let int id ← self.nodes.length()
+
+                if quote ≡ 124 {
+                    self.nodes.append(variant Symbol { text = text })
+                    self.quoted_symbols.put(id, true)
+                }
+                else {
+                    self.nodes.append(variant Str { text = text })
+                }
+
+                return id
+            }
+
+            if c ≺ 32 or (self.profile ≡ 1 and c ≡ 127) {
+                throw self.fail("control character in quoted atom")
+            }
+
+            if c ≢ 92 {
+                if self.pos - start ≽ self.limits.atom_bytes {
+                    throw self.fail("atom limit exceeded")
+                }
+
+                out.append(self.bytes[self.pos])
+                self.pos ← self.pos + 1
+
+                if c ≺ 128 or c ≽ 192 {
+                    self.char_pos ← self.char_pos + 1
+                }
+            }
+            else {
+                self.pos ← self.pos + 1
+                self.char_pos ← self.char_pos + 1
+
+                if self.pos ≽ self.bytes.length() {
+                    throw self.fail("unterminated escape")
+                }
+
+                let int e ← byte_at(self.bytes, self.pos)
+                self.pos ← self.pos + 1
+                self.char_pos ← self.char_pos + 1
+                mut int scalar ← -1
+
+                if e ≡ quote or e ≡ 92 {
+                    scalar ← e
+                }
+                elif e ≡ 110 {
+                    scalar ← 10
+                }
+                elif e ≡ 114 {
+                    scalar ← 13
+                }
+                elif e ≡ 116 {
+                    scalar ← 9
+                }
+                elif self.profile ≡ 2 and e ≡ 47 {
+                    scalar ← 47
+                }
+                elif self.profile ≡ 2 and e ≡ 98 {
+                    scalar ← 8
+                }
+                elif self.profile ≡ 2 and e ≡ 102 {
+                    scalar ← 12
+                }
+                elif self.profile ≡ 1 and e ≡ 120 {
+                    scalar ← self.hex_digits(2)
+                }
+                elif self.profile ≡ 2 and e ≡ 117 {
+                    scalar ← self.hex_digits(4)
+
+                    if scalar ≽ 55296 and scalar ≼ 56319 {
+                        if self.bytes.length() - self.pos ≺ 2 {
+                            throw self.fail("missing low surrogate")
+                        }
+
+                        if byte_at(self.bytes, self.pos) ≢ 92 or byte_at(self.bytes, self.pos + 1) ≢ 117 {
+                            throw self.fail("missing low surrogate")
+                        }
+
+                        self.pos ← self.pos + 2
+                        self.char_pos ← self.char_pos + 2
+                        let int low ← self.hex_digits(4)
+
+                        if low ≺ 56320 or low ≻ 57343 {
+                            throw self.fail("invalid low surrogate")
+                        }
+
+                        scalar ← 65536 + (scalar - 55296) * 1024 + low - 56320
+                    }
+                    elif scalar ≽ 56320 and scalar ≼ 57343 {
+                        throw self.fail("unexpected low surrogate")
+                    }
+                }
+                else {
+                    throw self.fail("unknown escape")
+                }
+
+                if self.pos - start ≻ self.limits.atom_bytes {
+                    throw self.fail("atom limit exceeded")
+                }
+
+                self.append_scalar(mut out, scalar)
+            }
+        }
+
+        throw self.fail("unterminated quoted atom")
+    }
+
+    fn hex_digits(int count) → int ⇥ SexpError {
+        if self.bytes.length() - self.pos ≺ count {
+            throw self.fail("short hex escape")
+        }
+
+        mut int result ← 0
+
+        for exclusive count {
+            let int c ← byte_at(self.bytes, self.pos)
+            mut int digit ← -1
+
+            if c ≽ 48 and c ≼ 57 {
+                digit ← c - 48
+            }
+            elif c ≽ 65 and c ≼ 70 {
+                digit ← c - 65 + 10
+            }
+            elif c ≽ 97 and c ≼ 102 {
+                digit ← c - 97 + 10
+            }
+            else {
+                throw self.fail("invalid hex escape")
+            }
+
+            result ← result * 16 + digit
+            self.pos ← self.pos + 1
+            self.char_pos ← self.char_pos + 1
+        }
+
+        return result
+    }
+
+    fn append_scalar(mut list<b8> out, int scalar) → void {
+        if scalar ≼ 127 {
+            out.append((scalar ↦ u8 ⊥ 0) ↦ b8)
+        }
+        elif scalar ≼ 2047 {
+            out.append(((192 + scalar / 64) ↦ u8 ⊥ 0) ↦ b8)
+            out.append(((128 + scalar % 64) ↦ u8 ⊥ 0) ↦ b8)
+        }
+        elif scalar ≼ 65535 {
+            out.append(((224 + scalar / 4096) ↦ u8 ⊥ 0) ↦ b8)
+            out.append(((128 + (scalar / 64) % 64) ↦ u8 ⊥ 0) ↦ b8)
+            out.append(((128 + scalar % 64) ↦ u8 ⊥ 0) ↦ b8)
+        }
+        else {
+            out.append(((240 + scalar / 262144) ↦ u8 ⊥ 0) ↦ b8)
+            out.append(((128 + (scalar / 4096) % 64) ↦ u8 ⊥ 0) ↦ b8)
+            out.append(((128 + (scalar / 64) % 64) ↦ u8 ⊥ 0) ↦ b8)
+            out.append(((128 + scalar % 64) ↦ u8 ⊥ 0) ↦ b8)
+        }
+    }
+
+    # Decode one backslash escape byte (\n \r \t \" \\); anything else
+    # is a structured refusal.
+    fn escape_byte(int e) → int ⇥ SexpError {
+        if e ≡ 110 then return 10
+
+        if e ≡ 114 then return 13
+
+        if e ≡ 116 then return 9
+
+        if e ≡ 34 then return 34
+
+        if e ≡ 92 then return 92
+
+        throw self.fail("unknown string escape")
+    }
+
+    fn parse_hash_atom() → int ⇥ SexpError {
+        let int id ← self.parse_symbol()
+        let SexpNode current ← self.nodes[id]
+
+        match current {
+            case Symbol let text {
+                if text ≢ "#true" and text ≢ "#false" and text ≢ "#t" and text ≢ "#f" and text ≢ "#nil" {
+                    throw self.fail("unknown hash atom")
+                }
+            }
+            case _ {
+                throw self.fail("expected hash atom")
+            }
+        }
+
+        return id
+    }
+
+    # Handroll refuses digit-only integer atoms outside i128. Scan without
+    # allocating, including arbitrarily many leading zeroes within the budget.
+    fn check_hir_integer(int start, int end) → void ⇥ SexpError {
+        mut int digits ← start
+        mut bool negative ← false
+        let int first ← byte_at(self.bytes, start)
+
+        if first ≡ 43 or first ≡ 45 {
+            negative ← first ≡ 45
+            digits ← digits + 1
+        }
+
+        if digits ≡ end { return }
+
+        for range digits ‥ end let i {
+            let int c ← byte_at(self.bytes, i)
+
+            if c ≺ 48 or c ≻ 57 { return }
+        }
+
+        mut int significant ← digits
+
+        for ∞ while significant ≺ end and byte_at(self.bytes, significant) ≡ 48 {
+            significant ← significant + 1
+        }
+
+        let int size ← end - significant
+
+        if size ≻ 39 { throw self.fail("integer out of range") }
+
+        if size ≺ 39 { return }
+
+        mut string maximum ← "170141183460469231731687303715884105727"
+
+        if negative { maximum ← "170141183460469231731687303715884105728" }
+
+        let list<b8> bound ← maximum ↦ list<b8>
+
+        for exclusive 39 let i {
+            let int c ← byte_at(self.bytes, significant + i)
+            let int b ← byte_at(bound, i)
+
+            if c ≺ b { return }
+
+            if c ≻ b { throw self.fail("integer out of range") }
+        }
+    }
+
+    # Parse a bare symbol: any run of non-delimiter characters. The text must
+    # not start with "+++" so the printer's no-section-marker invariant holds
+    # for every tree the reader can produce.
+    fn parse_symbol() → int ⇥ SexpError {
+        let int start ← self.pos
+        mut int pos ← start
+        mut int char_pos ← self.char_pos
+        let int size ← self.bytes.length()
+
+        for ∞ while pos ≺ size {
+            let int c ← byte_at(self.bytes, pos)
+
+            if (self.profile ≢ 2 and is_delimiter_byte(c)) or (self.profile ≡ 1 and c ≡ 124) or (self.profile ≡ 2 and (c ≡ 40 or c ≡ 41 or c ≡ 34 or c ≡ 59 or c ≡ 32 or (c ≽ 9 and c ≼ 13))) {
+                break
+            }
+
+            if self.profile ≡ 1 and (c ≺ 32 or c ≡ 127) {
+                self.pos ← pos
+                self.char_pos ← char_pos
+                throw self.fail("control character in atom")
+            }
+
+            pos ← pos + 1
+
+            if self.bounded and pos - start ≻ self.limits.atom_bytes {
+                self.pos ← pos
+                self.char_pos ← char_pos
+                throw self.fail("atom limit exceeded")
+            }
+
+            if c ≺ 128 or c ≽ 192 {
+                char_pos ← char_pos + 1
+            }
+        }
+
+        self.pos ← pos
+        self.char_pos ← char_pos
+
+        if pos ≡ start {
+            throw self.fail("expected a form")
+        }
+
+        let int word_len ← pos - start
+
+        if self.profile ≡ 1 { self.check_hir_integer(start, pos) }
+
+        if self.profile ≡ 0 and word_len ≽ 3 {
+            if byte_at(self.bytes, start) ≡ 43 and byte_at(self.bytes, start + 1) ≡ 43 and byte_at(self.bytes, start + 2) ≡ 43 {
+                throw self.fail("symbol must not start with the '+++' section marker")
+            }
+        }
+
+        mut string word ← ""
+
+        if self.bounded {
+            do {
+                word ← self.bytes[start ‥ pos] ↦ string
+            }
+            catch err {
+                throw self.fail("invalid UTF-8")
+            }
+        }
+        else {
+            word ← self.bytes[start ‥ pos] ↦ string ⊥ ""
+        }
+
+        let int id ← self.nodes.length()
+        self.nodes.append(variant Symbol { text = word })
+        return id
+    }
+
+    # One-form finisher: the parsed form is the root.
+    fn finish_one(int id) → Tree {
+        return Tree { nodes = self.nodes, kids = self.kids, root = id, quoted_symbols = self.quoted_symbols }
+    }
+
+    # All-forms finisher: append the collected form ids to the child list and
+    # point a synthetic root List at them, so the document's forms stay its
+    # kids in order at stable ids.
+    fn finish_all() → Tree {
+        let int first ← self.kids.length()
+
+        for from self.form_ids let id {
+            self.kids.append(id)
+        }
+
+        let int root ← self.nodes.length()
+        self.nodes.append(variant List { first = first, count = self.form_ids.length() })
+        return Tree { nodes = self.nodes, kids = self.kids, root = root }
+    }
+
+    # Parse every form in the document; at least one is required.
+    fn parse_forms() → void ⇥ SexpError {
+        self.skip_space()
+
+        if self.pos ≽ self.bytes.length() {
+            throw self.fail("empty document")
+        }
+
+        for ∞ while self.pos ≺ self.bytes.length() {
+            let int id ← self.parse_form(1)
+            self.form_ids.append(id)
+            self.skip_space()
+        }
+    }
+}
+
+# Whether a byte ends a bare symbol.
+fn is_delimiter_byte(int c) → bool {
+    return c ≡ 40 or c ≡ 41 or c ≡ 34 or c ≡ 59 or c ≡ 32 or c ≡ 9 or c ≡ 10 or c ≡ 13
+}
+
++++ faber test
+# Colocated behavior tests for the pure-Faber S-expression codec.
+import from "./sexp" let codec
+
+# Runs parse and panics with the structured error on failure, so a failing
+# conversion inside a test fails the test instead of defaulting away.
+fn parse_ok(string doc) → codec.Tree {
+    do {
+        return codec.parse(doc)
+    }
+    catch err {
+        panic codec.describe(err)
+    }
+}
+
+fn print_ok(string doc) → string {
+    let codec.Tree tree ← parse_ok(doc)
+    return codec.print(tree)
+}
+
+describe "sexp parsing" {
+    test "parses symbols, strings, and nested lists" {
+        let codec.Tree tree ← parse_ok("(define name \"Ada\")")
+        assert codec.is_list(tree, tree.root)
+        assert codec.count(tree, tree.root) ≡ 3
+        assert codec.text(tree, 0) ≡ "define"
+        assert codec.text(tree, 1) ≡ "name"
+        assert codec.is_string(tree, 2)
+        assert codec.text(tree, 2) ≡ "Ada"
+    }
+
+    test "decodes the five string escapes" {
+        let codec.Tree tree ← parse_ok("(\"line\\n\\r\\t\\\"\\\\\")")
+        assert codec.text(tree, 0) ≡ "line\n\r\t\"\\"
+    }
+
+    test "skips whitespace and ; comments" {
+        let codec.Tree tree ← parse_ok("; leading note\n  (a b)  ; trailing note\n")
+        assert codec.count(tree, tree.root) ≡ 2
+        assert codec.text(tree, 0) ≡ "a"
+        assert print_ok("; first\r(a ; second\r\n b) ; end") ≡ "(a b)"
+    }
+
+    test "carries structured errors, never panics" {
+        assert codec.try_parse("(unterminated") ⊨ none
+        assert codec.try_parse("") ⊨ none
+        assert codec.try_parse("(a b) trailing") ⊨ none
+        assert codec.try_parse("(\"bad \\q escape\")") ⊨ none
+        assert codec.try_parse("(\"raw\nnewline\")") ⊨ none
+        assert codec.try_parse("+++plusplus") ⊨ none
+        do {
+            codec.parse("(unterminated")
+            assert false
+        }
+        catch err {
+            let string note ← codec.describe(err)
+            assert note.contains("line")
+        }
+    }
+
+    test "accepts atoms at the nesting bound" {
+        mut string opening ← ""
+        mut string closing ← ""
+
+        for exclusive 1024 {
+            opening ← opening + "("
+            closing ← closing + ")"
+        }
+
+        let codec.Tree symbol_tree ← parse_ok(opening + "symbol" + closing)
+        let codec.Tree string_tree ← parse_ok(opening + "\"string\"" + closing)
+        assert codec.is_list(symbol_tree, symbol_tree.root)
+        assert codec.is_list(string_tree, string_tree.root)
+        assert codec.try_parse(opening + "()" + closing) ⊨ none
+    }
+
+    test "refuses nesting beyond the depth bound" {
+        mut string deep ← ""
+
+        for exclusive 1100 {
+            deep ← deep + "("
+        }
+
+        for exclusive 1100 {
+            deep ← deep + ")"
+        }
+
+        assert codec.try_parse(deep) ⊨ none
+        do {
+            codec.parse(deep)
+            assert false
+        }
+        catch err {
+            match err {
+                case Syntax let line, column, offset, reason {
+                    assert line ≡ 1 and column ≻ 1 and offset ≻ 0
+                    assert reason ≡ "nesting deeper than 1024"
+                }
+            }
+        }
+    }
+
+    test "child windows preserve siblings and are owned" {
+        let codec.Tree tree ← parse_ok("(a (b c) d () (e (f)) z)")
+        mut list<int> children ← codec.kids_of(tree, tree.root)
+        assert children.length() ≡ 6
+        assert codec.text(tree, children[0]) ≡ "a"
+        assert codec.count(tree, children[1]) ≡ 2
+        assert codec.text(tree, children[2]) ≡ "d"
+        assert codec.count(tree, children[3]) ≡ 0
+        assert codec.count(tree, children[4]) ≡ 2
+        children[0] ← children[5]
+        children.append(children[1])
+        let list<int> again ← codec.kids_of(tree, tree.root)
+        assert again.length() ≡ 6
+        assert codec.text(tree, again[0]) ≡ "a"
+        assert codec.text(tree, again[5]) ≡ "z"
+    }
+
+    test "parse_all collects several forms under a synthetic root" {
+        do {
+            let codec.Tree tree ← codec.parse_all("(a b)\n(c)\n")
+            let list<int> roots ← codec.kids_of(tree, tree.root)
+            assert roots.length() ≡ 2
+            assert codec.count(tree, roots[0]) ≡ 2
+            assert codec.count(tree, roots[1]) ≡ 1
+        }
+        catch err {
+            panic codec.describe(err)
+        }
+    }
+}
+
+describe "sexp printing" {
+    test "prints all-atom lists inline" {
+        assert print_ok("(add $u/x \"hi\")") ≡ "(add $u/x \"hi\")"
+        assert print_ok("(  a   b  )") ≡ "(a b)"
+        assert print_ok("()") ≡ "()"
+        assert print_ok("lonely") ≡ "lonely"
+    }
+
+    test "prints nested lists one item per line" {
+        let string printed ← print_ok("(module (schema 1) (name \"odin\"))")
+        assert printed ≡ "(module\n  (schema 1)\n  (name \"odin\")\n)"
+    }
+
+    test "re-prints canonically: print ∘ parse ∘ print is print" {
+        let string once ← print_ok("(module\n  (schema 1)\n  (band $u/add \"x\"))")
+        let codec.Tree reparsed ← parse_ok(once)
+        assert codec.print(reparsed) ≡ once
+    }
+
+    test "print_forms renders each document form without outer parens" {
+        do {
+            let codec.Tree tree ← codec.parse_all("(a b)\n(c)\n")
+            assert codec.print_forms(tree) ≡ "(a b)\n(c)"
+        }
+        catch err {
+            panic codec.describe(err)
+        }
+    }
+
+    test "constructed symbols are marker safe at both boundaries" {
+        let codec.SexpNode symbol ← variant Symbol { text = "+++a\n+++b\r+++c\r\n+++d\n+++e" }
+        let codec.SexpNode root ← variant List { first = 0, count = 1 }
+        let codec.Tree one ← codec.Tree { nodes = [symbol], kids = [], root = 0 }
+        let codec.Tree forms ← codec.Tree { nodes = [symbol, root], kids = [0], root = 1 }
+        let string expected ← " +++a\n +++b\r +++c\r\n +++d\n +++e"
+        assert codec.print(one) ≡ expected
+        assert codec.print_forms(forms) ≡ expected
+        let codec.SexpNode safe ← variant Symbol { text = "safe+++x\n +++y\r++z\r\nend" }
+        let codec.Tree safe_one ← codec.Tree { nodes = [safe], kids = [], root = 0 }
+        let codec.Tree safe_forms ← codec.Tree { nodes = [safe, root], kids = [0], root = 1 }
+        assert codec.print(safe_one) ≡ "safe+++x\n +++y\r++z\r\nend"
+        assert codec.print_forms(safe_forms) ≡ "safe+++x\n +++y\r++z\r\nend"
+    }
+
+    test "UTF-8 and all escapes survive printing and reparsing" {
+        let string encoded ← "(\"éλ\\n終\\r\\t\\\"\\\\\")"
+        let codec.Tree original ← parse_ok(encoded)
+        let string printed ← codec.print(original)
+        assert printed ≡ encoded
+        let codec.Tree again ← parse_ok(printed)
+        assert codec.text(again, codec.kids_of(again, again.root)[0]) ≡ "éλ\n終\r\t\"\\"
+    }
+
+    test "escapes strings so no emitted line starts with +++" {
+        let string printed ← print_ok("(\"line1\\nline2\")")
+        assert printed ≡ "(\"line1\\nline2\")"
+        assert ¬ printed.contains("\nline2")
+    }
+}

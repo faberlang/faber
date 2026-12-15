@@ -1,0 +1,56 @@
++++ toml
+origin = "crates/radix-hir-rust/src/expr/size_witness_range_emit_test.rs::size_witness_range_resolved_affine_stores_emit_destination_checks"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "7 does not fit in `trapping<i32, 1‥7>` (argument"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A ranged cell with an exclusive high end 1 ‥ 7 holds 1 through 6. Math is
+# exact; the slot's policy applies only at the store: wrapping reduces into
+# the range, saturating clamps to its ends, trapping aborts.
+fn wrap(i32 x) → int {
+    let wrapping<i32, 1 ‥ 7> w ← x ↦ wrapping<i32, 1 ‥ 7>
+    return w ↦ int
+}
+
+fn clamp(i32 x) → int {
+    let saturating<i32, 1 ‥ 7> s ← x ↦ saturating<i32, 1 ‥ 7>
+    return s ↦ int
+}
+
+fn take(trapping<i32, 1 ‥ 7> row) → int {
+    return row
+}
+
+fn seven() → i32 {
+    return 7
+}
+
+main {
+    console.out ⇇ "§\n"(wrap(3))
+    console.out ⇇ "§\n"(wrap(7))
+    console.out ⇇ "§\n"(wrap(0))
+    console.out ⇇ "§\n"(wrap(13))
+    console.out ⇇ "§\n"(clamp(100))
+    console.out ⇇ "§\n"(clamp(0))
+    console.out ⇇ "§\n"(clamp(4))
+    console.out ⇇ "§\n"(take(6))
+    console.out ⇇ "§\n"(take(seven()))
+}
+
++++ text stdout
+3
+1
+6
+1
+6
+1
+4
+6

@@ -1,0 +1,54 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel poke(mut tensor<vector<f32, [3]>, [4]> values, i32 lane) → void {
+    values[2][lane] ← 9.0
+}
+
+@ public
+kernel mix(mut tensor<vector<f32, [3]>, [4]> values, i32 lane) → void {
+    values[0][lane] ← values[2][lane]
+    values[3] ← values[1]
+}
+
+main args args {
+    mut tensor<vector<f32, [3]>, [4]> values ← tensor<vector<f32, [3]>, [4]> {}
+    values[0] ← [1.0, 2.0, 3.0] ↦ vector<f32, [3]>
+    values[1] ← [4.0, 5.0, 6.0] ↦ vector<f32, [3]>
+    values[2] ← [7.0, 8.0, 23.0] ↦ vector<f32, [3]>
+    values[3] ← [10.0, 11.0, 12.0] ↦ vector<f32, [3]>
+
+    poke(mut values, 1)
+    # Packed offset 32 reads values[2][2] = 23.0; a 16-byte cell stride reads offset 40 instead.
+    mix(mut values, 2)
+    console.out ⇇ "§\n"( values[0][0])
+    console.out ⇇ "§\n"( values[0][1])
+    console.out ⇇ "§\n"( values[0][2])
+    console.out ⇇ "§\n"( values[1][0])
+    console.out ⇇ "§\n"( values[1][1])
+    console.out ⇇ "§\n"( values[1][2])
+    console.out ⇇ "§\n"( values[2][0])
+    console.out ⇇ "§\n"( values[2][1])
+    console.out ⇇ "§\n"( values[2][2])
+    console.out ⇇ "§\n"( values[3][0])
+    console.out ⇇ "§\n"( values[3][1])
+    console.out ⇇ "§\n"( values[3][2])
+}
+
++++ text stdout
+1.0
+2.0
+23.0
+4.0
+5.0
+6.0
+7.0
+9.0
+23.0
+4.0
+5.0
+6.0

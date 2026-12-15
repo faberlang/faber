@@ -1,0 +1,58 @@
++++ toml
+locale = "en"
+category = "kernel"
+summary = "A device kernel's handled float power admits compound total operands - arithmetic, a member read, a total scalar intrinsic over arithmetic, and a constant vector lane - each lowering once in order, with exceptional inputs keeping their IEEE results and the lazy default never taken."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The A2 flood kernels' handled-power shapes. `shape_power` covers the
+# compound receiver (`(v + 0.0).cos()`, a total scalar intrinsic over float
+# arithmetic) and the compound exponent (`2.0 * p.gain`, arithmetic over a
+# member read of a place). `lane_power` covers the constant vector-lane
+# receiver and arithmetic over literals as the exponent. Float power is total
+# in MIR, so the `⊥ 987654.0` default is never taken: a negative receiver with
+# a half exponent stays NaN and an overflowing power stays infinity, and the
+# printed values prove the default never replaced either.
+@ public
+class Shape {
+    let f32 gain
+}
+
+@ public
+kernel shape_power(Shape p, tensor<f32, [2]> src, mut tensor<f32, [2]> out) → void {
+    for from src at [i] thread lane let v {
+        out[[i]] ← (v + 0.0).cos().power(2.0 * p.gain) ⊥ 987654.0
+    }
+}
+
+@ public
+kernel lane_power(vector<f32, [3]> s, mut tensor<f32, [1]> out) → void {
+    out[[0]] ← s[2].power(1024.0 * 1.0) ⊥ 987654.0
+}
+
+main {
+    let Shape p ← Shape { gain = 0.25 }
+    let tensor<f32, [2]> src ← [0.0, 2.0] ↦ tensor<f32, [2]>
+    let vector<f32, [3]> v ← [1.0, 1.0, 2.0] ↦ vector<f32, [3]>
+    mut tensor<f32, [2]> a ← tf32[2] {}
+    mut tensor<f32, [1]> b ← tf32[1] {}
+
+    do device {
+        shape_power(p, src, mut a)
+        lane_power(v, mut b)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+}
+
++++ text stdout
+[1.0, NaN]
+[inf]

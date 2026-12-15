@@ -1,0 +1,57 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/inf_test.rs::inf_bytes_are_minimal_twos_complement_both_ways"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An inf converts to the minimal two's-complement byte string, big or little
+# endian, and the bytes read back to the same inf: 0 is one zero byte, 255
+# needs a leading zero, -1 is ff, -129 is ff 7f, and the round trip is exact
+# past 64 bits.
+fn show(inf v) → void {
+    let list<b8> be ← v ↦ list<b8> via be
+    let list<b8> le ← v ↦ list<b8> via le
+    console.out ⇇ "§\n"(be)
+    console.out ⇇ "§\n"(le)
+    console.out ⇇ "§\n"(be ↦ inf via be)
+    console.out ⇇ "§\n"(le ↦ inf via le)
+}
+
+main {
+    show(0)
+    show(-1)
+    show(-129)
+    show(255)
+    show(1 ⇐ 64)
+    show(-(1 ⇐ 64) - 1)
+}
+
++++ text stdout
+[0x00]
+[0x00]
+0
+0
+[0xff]
+[0xff]
+-1
+-1
+[0xff, 0x7f]
+[0x7f, 0xff]
+-129
+-129
+[0x00, 0xff]
+[0xff, 0x00]
+255
+255
+[0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+[0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01]
+18446744073709551616
+18446744073709551616
+[0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
+[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe]
+-18446744073709551617
+-18446744073709551617

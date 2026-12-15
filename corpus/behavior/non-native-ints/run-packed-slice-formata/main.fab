@@ -1,0 +1,25 @@
++++ toml
+locale = "la"
+
+[build]
+target = "rust"
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<insignatus[6]> values ← [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    sit tensor<insignatus[6], [4, 3]> t ← values ↦ tensor<insignatus[6], [4, 3]>
+    sit tensor<insignatus[6], [3]> row ← t[[1, 0 ‥ 3]]
+    console.out ⇇ "§\n"(row[[0]])
+    console.out ⇇ "§\n"(row[[2]])
+    sit tensor<insignatus[6], [2, 2, 3]> view ← t.formata<tensor<insignatus[6], [2, 2, 3]>>()
+    console.out ⇇ "§\n"(view[[1, 0, 2]])
+    console.out ⇇ "§\n"(view[[0, 1, 0]])
+}
+
++++ text stdout
+4
+6
+9
+4

@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let instant fallback ← "1979-05-27T07:32:00Z" ↦ instant
+    let value bad ← true ↦ value
+    let instant recovered ← bad ↦ instant ⊥ fallback
+    let value invalid_text ← "not-a-time" ↦ value
+    let instant recovered_text ← invalid_text ↦ instant ⊥ fallback
+    let value valid ← "1970-01-01T00:00:00Z" ↦ value
+    let instant parsed ← valid ↦ instant ⊥ fallback
+    console.out ⇇ "§\n"(recovered ↦ string)
+    console.out ⇇ "§\n"(recovered_text ↦ string)
+    console.out ⇇ "§\n"(parsed ↦ string)
+}
+
++++ text stdout
+1979-05-27T07:32:00Z
+1979-05-27T07:32:00Z
+1970-01-01T00:00:00Z

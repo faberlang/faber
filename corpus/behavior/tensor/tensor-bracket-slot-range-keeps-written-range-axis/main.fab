@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_bracket_test.rs::tensor_bracket_slot_range_keeps_written_range_axis"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio row(tf32[2, 3] g) → tf32[1, 3] {
+    sit tf32[1, 3] s ← g[[1 … 1, 0 ‥ 3]]
+    redde s
+}

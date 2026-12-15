@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_width_test.rs::ponde_accepts_lista_u32_index"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio put(varia tf32[16] output, u32 id, f32 v) → vacuum ⇥ textus {
+    sit lista<u32> idx ← [id]
+    output.ponde(idx, v)
+}

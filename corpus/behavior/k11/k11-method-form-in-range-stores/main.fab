@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::k11_method_form_in_range_stores"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia tf32[2, 2] t ← tf32[2, 2] {}
+
+    fac {
+        t.ponde([1, 0], 4.0)
+    }
+    cape err {
+        console.out ⇇ "§\n"("unexpected")
+    }
+
+    console.out ⇇ "§\n"(t.accipe([1, 0]))
+    console.out ⇇ "§\n"(t.accipe([0, 0]))
+}
+
++++ text stdout
+4.0
+0.0

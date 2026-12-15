@@ -1,0 +1,49 @@
++++ toml
+locale = "en"
+
++++ faber
+# A non-emitter reader for the pinned schema-161 artifact fixture. Run from
+# the repository root with `faber run lib/norma/exempla/hir-reader`.
+# This deliberately retains the 161 compatibility slice: the schema-164
+# provider fixture is projected by rewriting its header and removing its
+# authored-wide-int field. The resulting bytes are not native compiler output.
+# The reader exposes local, expression and return statements; path, scalar
+# literals (including authored integer spellings), calls, output, sink writes,
+# field access, conversion, and unary/binary expression views. Local paths
+# can be looked up in a block.
+# Children and statements are in wire source order. It does not write HIR;
+# canonical schema and writer work continues in prior work–prior work.
+import from "norma:hir" let hir
+import from "norma:hir/envelope" let envelope
+import from "norma:hir/module" let module
+import from "norma:hir/body" let body
+import from "norma:sexp" let sexp
+import from "norma:fs" let fs
+
+fn inspect(string source) → void ⇥ envelope.HirError {
+    let sexp.Limits wire ← sexp.Limits { bytes = 65536, nodes = 32768, children = 32768, atom_bytes = 4096, depth = 128 }
+    let envelope.Limits limits ← envelope.Limits { wire = wire, sections = 10 }
+    let envelope.Envelope artifact ← hir.decode(source ↦ list<b8>, envelope.OwnerId { value = 1 }, limits)
+    let module.Module decoded ← hir.decode_module(artifact, 1, 1)
+    let module.Unit provider ← decoded.units[1]
+    let body.Block block ← hir.decode_block(provider.tables, provider.functions[0].body)
+    let list<body.Expression> expressions ← hir.walk_block(provider.tables, block, 16)
+    assert expressions.length() ≡ 4
+    assert expressions[0].kind ≡ "conversion"
+    assert expressions[1].kind ≡ "binary"
+    assert expressions[2].kind ≡ "path"
+    assert expressions[3].literal_value ≡ "2"
+}
+
+main {
+    # The fixture was produced with schema 164; this reader pins schema 161.
+    let string original ← fs.read_file("corpus/norma/hir/envelope/provider.fhir") ⊥ ""
+    let string fixture ← original.replace("(header 164 17010403993399033230)", "(header 161 2274128918431553436)").replace("          (authored-wide-int " + "#nil)\n", "")
+
+    assert original ≢ fixture
+    assert original.replace("(header 164 17010403993399033230)", "") ≢ original
+    assert original.replace("          (authored-wide-int " + "#nil)\n", "") ≢ original
+
+    do { inspect(fixture) }
+    catch err { panic "HIR reader failed" }
+}

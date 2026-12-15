@@ -1,0 +1,27 @@
++++ toml
+embed = true
+term = "typed handled conversion refusal"
+kind = "reject"
+grammar = ["fab_file", "incipit_stmt", "fixum_decl", "type_annotation", "width_type_sugar", "conversio_expr", "literal"]
+category = "conversion"
+canonical = false
+summary = "Rust refuses a failable list-to-bounded-list conversion in a typed handled channel."
+syntax = "values ↦ list<i32, [2]>"
+related = ["↦", "trap", "list"]
+locale = "en"
+diagnostics = ["E1765"]
+
+[build]
+target = "rust"
+
++++ faber
+main {
+    let list<i32> values ← [1, 2, 3]
+    let _ result ← trap {
+        if false {
+            throw variant ConversionFault.Failed { from = "list<i32>", to = "list<i32, [2]>" }
+        }
+
+        values ↦ list<i32, [2]>
+    }
+}

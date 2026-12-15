@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/air_purity_test.rs::air_lane_admits_whole_construct_fac_and_elige_cape"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ radix { lane = "air" }
+functio a(bivalens bad) → numerus {
+    fac {
+        si bad {
+            iace "x"
+        }
+
+        redde 1
+    }
+    cape err {
+        redde 0
+    }
+
+    redde 2
+}

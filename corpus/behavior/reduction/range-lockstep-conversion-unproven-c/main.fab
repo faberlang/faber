@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+no_expected = "traps-by-design"
+
+[build]
+target = "c"
+
+[case.expect]
+exit = 70
+stderr_contains = "iteration sources must have equal length"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn length() → int { return 3 }
+main {
+    console.out ⇇ "§\n"( "before")
+    console.out ⇇ "§\n"( reduce via sum exclusive length() with exclusive 2 let i ↦ f32 with j ↦ f32 { return i + j })
+}
+
++++ text stdout
+before

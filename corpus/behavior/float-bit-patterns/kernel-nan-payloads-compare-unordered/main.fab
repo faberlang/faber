@@ -1,0 +1,59 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Compare different NaN payloads in both operand positions as well as
+# signed zeros and infinities. Each lane writes both comparison results.
+@ public
+kernel compare(tensor<f32, [6]> left, tensor<f32, [6]> right, mut tensor<i32, [6]> equal, mut tensor<i32, [6]> unequal) → void {
+    for from left at [i] thread lane let value {
+        if value ≡ right[[i]] {
+            equal[[i]] ← 1
+        }
+
+        if value ≢ right[[i]] {
+            unequal[[i]] ← 1
+        }
+    }
+}
+
+main {
+    let list<b8> quiet_bytes ← |01 00 c0 7f|
+    let list<b8> negative_bytes ← |02 00 c0 ff|
+    let f32 quiet ← quiet_bytes ↦ f32 via le
+    let f32 negative ← negative_bytes ↦ f32 via le
+    mut tensor<f32, [6]> left ← tf32[6] {}
+    mut tensor<f32, [6]> right ← tf32[6] {}
+    left[[0]] ← quiet
+    right[[0]] ← negative
+    left[[1]] ← negative
+    right[[1]] ← quiet
+    left[[2]] ← quiet
+    right[[2]] ← 0.0
+    left[[3]] ← 0.0
+    right[[3]] ← quiet
+    left[[4]] ← 0.0
+    right[[4]] ← -0.0
+    left[[5]] ← ∞
+    right[[5]] ← -∞
+    mut tensor<i32, [6]> equal ← ti32[6] {}
+    mut tensor<i32, [6]> unequal ← ti32[6] {}
+    compare(left, right, mut equal, mut unequal)
+
+    for exclusive 6 let i {
+        console.out ⇇ "§ §\n"(equal[[i]], unequal[[i]])
+    }
+}
+
++++ text stdout
+0 1
+0 1
+0 1
+0 1
+1 0
+0 1

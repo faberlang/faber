@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-program/src/mir/lane_test.rs::package_mir_const_data_member_path_initializer_module_private_target_transplants"
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "./math"
+
+main {
+    console.out ⇇ "§\n"(math.ELEMENTS)
+}
+
++++ text stdout
+960

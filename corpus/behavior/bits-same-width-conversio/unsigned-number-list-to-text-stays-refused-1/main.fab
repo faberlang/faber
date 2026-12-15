@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bits_same_width_conversio_test.rs::unsigned_number_list_to_text_stays_refused"
+locale = "la"
+diagnostics = ["E1385"]
+
++++ faber
+functio f(lista<u8> a) → textus { redde a ↦ textus ⊥ "?" }

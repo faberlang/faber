@@ -1,0 +1,18 @@
++++ toml
+embed = true
+term = "const-saturating-float-nan-reject"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "fixum_decl", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "Decline: `NaN` in a compile-time `const saturating<f32>` initializer fails with E1069."
+syntax = "const saturating<f32> BAD = NaN"
+related = ["saturating", "const"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+const saturating<f32> BAD = NaN

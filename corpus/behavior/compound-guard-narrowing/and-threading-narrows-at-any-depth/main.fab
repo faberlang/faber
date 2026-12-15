@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/compound_guard_narrowing_test.rs::and_threading_narrows_at_any_depth"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(textus ∪ nihil x, bivalens a) → bivalens {
+    redde a et x ⊭ nihil et x.longitudo() ≻ 0
+}

@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::arm_not_member_error_survives_where_exhaustiveness_used_to_be_defeated"
+locale = "la"
+diagnostics = ["E0867"]
+
++++ faber
+importa ex "norma:console"
+
+genus Punctum { varia numerus x }
+genus Linea { varia numerus y }
+functio f(Punctum ∪ Linea u) → vacuum {
+    discerne u {
+        casu Punctum { console.out ⇇ "§\n"( 1) }
+        casu Nusquam { console.out ⇇ "§\n"( 2) }
+    }
+}

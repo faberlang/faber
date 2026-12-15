@@ -1,0 +1,67 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::in_place_twin_evaluates_more_than_sixteen_effectful_indices_once"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# The temporaries are not a fixed pool: a place with 20 effectful indices
+# desugars and evaluates each once.
+functio idx(numerus n) → numerus {
+    console.out ⇇ "§\n"("idx")
+    redde n
+}
+
+incipit {
+    varia lista<lista<lista<lista<lista<lista<lista<lista<lista<lista<lista<lista<lista<lista<lista<lista<lista<lista<lista<lista<numerus>>>>>>>>>>>>>>>>>>>> g ← [[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]
+
+    g[idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)].adde(1)
+
+    console.out ⇇ "§\n"(g[idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)][idx(0)])
+}
+
++++ text stdout
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+idx
+2

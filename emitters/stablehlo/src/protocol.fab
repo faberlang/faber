@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+
++++ faber
+# Plugin protocol helpers for faber-emit-stablehlo: capabilities handshake JSON,
+# stdin collection, and structured JSON refusal reporting on stderr.
+
+import from "norma:console"
+
+@ public
+fn capabilities_json() → string {
+    return «{↵  "protocol_version": 1,↵  "target": "stablehlo",↵  "description": "Pure-Faber StableHLO MLIR emitter plugin consuming +++ sexp air",↵  "output_extension": "mlir",↵  "supports_package": false,↵  "supports_build": false,↵  "supports_run": false,↵  "standalone_air": true,↵  "input_tiers": ["air"],↵  "schema_versions": {"air": 1}↵}»
+}
+
+@ public
+fn read_all_stdin() → string {
+    mut list<string> lines ← []
+
+    for ∞ {
+        let string ∪ none next ← console.read_line()
+
+        if next ⊨ none {
+            break
+        }
+
+        let string line ↤ next
+        lines.append(line + "\n")
+    }
+
+    return lines.join("")
+}
+
+@ public
+fn write_refusal(string kind, string category, string issue, string shape, string message) → void {
+    let string line ← «{"kind":§,"category":§,"issue":§,"target":"stablehlo","shape":§,"message":§}»(json_escape(kind), json_escape(category), json_escape(issue), json_escape(shape), json_escape(message))
+
+    do {
+        console.warn_line(line)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn json_escape(string s) → string {
+    let string escaped ← s.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    return «"§"»(escaped)
+}

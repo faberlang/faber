@@ -1,0 +1,172 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:csv"
+import from "norma:fault"
+import from "norma:fs"
+import from "norma:process"
+
+main {
+    let string path ← fs.join([fs.temp_dir(), "csv-stream-§"(process.pid())])
+    let string wire ← "a,\"one\r\ntwo\",\"a\"\"b\"\r\nx,y\n\nq\"u,λ\r雪\nlast,field"
+    let list<list<string>> expected ← csv.parse(wire)
+    fs.write_file(path, wire)
+
+    mut int size ← 1
+
+    for ∞ while size ≺ 13 {
+        let fs.Reader source ← fs.reader(path)
+        let csv.Reader stream ← csv.reader(source, size)
+        mut list<list<string>> actual ← []
+
+        for ∞ {
+            let list<string> ∪ none row ← stream.next()
+
+            if row ⊨ none then break
+
+            let list<string> fallback ← []
+            let list<string> fields ← row ⁇ fallback
+            actual.append(fields)
+        }
+
+        assert actual ≡ expected
+        let list<string> ∪ none again ← stream.next()
+        assert again ⊨ none
+        stream.close()
+        size ← size + 1
+    }
+
+    assert expected.length() ≡ 5 and expected[0].length() ≡ 3
+    assert expected[0][0] ≡ "a" and expected[0][1] ≡ "one\r\ntwo" and expected[0][2] ≡ "a\"b"
+    assert expected[1][0] ≡ "x" and expected[1][1] ≡ "y"
+    assert expected[2].length() ≡ 1 and expected[2][0] ≡ ""
+    assert expected[3][0] ≡ "q\"u" and expected[3][1] ≡ "λ\r雪"
+    assert expected[4][0] ≡ "last" and expected[4][1] ≡ "field"
+    fs.write_file(path, "")
+    let csv.Reader empty ← csv.reader(fs.reader(path), 1)
+    let list<string> ∪ none end ← empty.next()
+    assert end ⊨ none
+    empty.close()
+
+    fs.write_file(path, "a,\"one\ntwo\"")
+    let csv.Reader multiline ← csv.reader(fs.reader(path), 1)
+    let list<string> no_fields ← []
+    let list<string> multiline_row ← multiline.next() ⁇ no_fields
+    assert multiline_row.length() ≡ 2 and multiline_row[1] ≡ "one\ntwo"
+    let list<string> ∪ none multiline_end ← multiline.next()
+    assert multiline_end ⊨ none
+    let list<string> ∪ none multiline_again ← multiline.next()
+    assert multiline_again ⊨ none
+    multiline.close()
+
+    fs.write_file(path, "\"unterminated\nfield")
+    let csv.Reader malformed ← csv.reader(fs.reader(path), 1)
+    let list<string> ∪ none maybe_row ← malformed.next()
+    let list<string> fallback ← []
+    let list<string> row ← maybe_row ⁇ fallback
+    assert row.length() ≡ 1 and row[0] ≡ "unterminated\nfield"
+    let list<string> ∪ none malformed_end ← malformed.next()
+    assert malformed_end ⊨ none
+    malformed.close()
+
+    fs.write_file(path, "a,\"mid\"tail\nnext,\"")
+    let list<list<string>> permissive ← csv.parse("a,\"mid\"tail\nnext,\"")
+    let csv.Reader odd ← csv.reader(fs.reader(path), 1)
+    let list<string> odd_fallback ← []
+    let list<string> odd_first ← odd.next() ⁇ odd_fallback
+    let list<string> odd_second ← odd.next() ⁇ odd_fallback
+    assert odd_first ≡ permissive[0] and odd_second ≡ permissive[1]
+    assert odd_first[1] ≡ "midtail" and odd_second[1] ≡ ""
+    let list<string> ∪ none odd_end ← odd.next()
+    assert odd_end ⊨ none
+    odd.close()
+
+    # Compare edge cases to independently specified whole-string results.
+    assert csv.parse("\r")[0][0] ≡ "\r"
+    assert csv.parse("\"\"\"")[0][0] ≡ "\""
+    assert csv.parse(",\r\n")[0].length() ≡ 2
+    assert csv.parse("\r\r\n")[0][0] ≡ "\r"
+    assert csv.parse("\n").length() ≡ 1
+
+    let list<string> cases ← ["\r", "\"\"\"", ",\r\n", "\r\r\n", "\n", "\"a\"\"b\"", "x\r\"a"]
+
+    for from cases let sample {
+        fs.write_file(path, sample)
+        let list<list<string>> rows ← csv.parse(sample)
+        let csv.Reader split ← csv.reader(fs.reader(path), 1)
+        mut list<list<string>> received ← []
+
+        for ∞ {
+            let list<string> ∪ none next_row ← split.next()
+
+            if next_row ⊨ none then break
+
+            let list<string> no_row ← []
+            let list<string> value ← next_row ⁇ no_row
+            received.append(value)
+        }
+
+        assert received ≡ rows
+        split.close()
+    }
+
+    let csv.Reader invalid ← csv.reader(fs.reader(path), 0)
+    mut bool invalid_size ← false
+
+    do {
+        let list<string> ∪ none ? ← invalid.next()
+    }
+    catch err {
+        match err {
+            case fault.InvalidArgument let bad_path { invalid_size ← true }
+            default { assert false panic "expected InvalidArgument" }
+        }
+    }
+
+    assert invalid_size
+    invalid.close()
+
+    fs.write_file(path, "first\nsecond")
+    let fs.Reader interrupted_source ← fs.reader(path)
+    let csv.Reader interrupted ← csv.reader(interrupted_source, 1)
+    let list<string> before_close ← interrupted.next() ⁇ no_fields
+    assert before_close[0] ≡ "first"
+    interrupted_source.close()
+    mut bool interrupted_failed ← false
+
+    do {
+        let list<string> ∪ none ? ← interrupted.next()
+    }
+    catch err {
+        match err {
+            case fault.Closed let interrupted_path { interrupted_failed ← true }
+            default { assert false panic "expected Closed after first record" }
+        }
+    }
+
+    assert interrupted_failed
+
+    let fs.Reader closed_source ← fs.reader(path)
+    closed_source.close()
+    let csv.Reader closed ← csv.reader(closed_source, 1)
+    mut bool failed ← false
+
+    do {
+        let list<string> ∪ none ? ← closed.next()
+    }
+    catch err {
+        match err {
+            case fault.Closed let closed_path { failed ← true }
+            default { assert false panic "expected Closed" }
+        }
+    }
+
+    assert failed
+    fs.delete(path)
+}
+
++++ text stdout

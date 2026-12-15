@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/intervallum_test.rs::intervallum_stored_intra_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit intervallum<numerus> fines ← 0 ‥ 10
+
+    si 5 ∈ fines {
+        console.out ⇇ "§\n"("ok")
+    }
+}

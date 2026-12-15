@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/radix-module/src/mir/copy_duplicate_test.rs::copy_tensor_rank2_bracket_read_matches_unmarked"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A rank-2 `copy` tensor reads by `[[r, c]]` exactly like the unmarked binding.
+main {
+    mut tf32[2, 3] a ← tf32[2, 3] {}.fill(1.5)
+    mut tf32[2, 3] w ← copy a
+    a[[1, 2]] ← 7.0
+    w[[0, 1]] ← 4.0
+    let u32 r ← 1
+    let u32 c ← 2
+    let f32 lit ← w[[1, 2]]
+    let f32 var_idx ← w[[r, c]]
+    let f32 written ← w[[0, 1]]
+    let f32 source ← a[[1, 2]]
+    console.out ⇇ "§\n"(lit)
+    console.out ⇇ "§\n"(var_idx)
+    console.out ⇇ "§\n"(written)
+    console.out ⇇ "§\n"(source)
+}
+
++++ text stdout
+1.5
+1.5
+4.0
+7.0

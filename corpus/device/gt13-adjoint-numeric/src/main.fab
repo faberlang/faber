@@ -1,0 +1,190 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+import from "norma:kernel"
+
+# Small non-square, signed-input reverse-mode fixture for the Metal adjoint checks.
+#
+# Oracle (acceptance, self-checking): the program recomputes the loss and every
+# adjoint in an independent f64 reverse pass on the host (forward x ⋅ w + b,
+# tanh GELU, squared residual, mean; then the hand-derived backward) and counts
+# the printed values whose kernel result lies outside `abs(got - want) <= kernel.ATOL
+# + kernel.RTOL * abs(want)`, the kernel tolerance (`norma:kernel`). A kernel rounds f32 after
+# every operation, may fuse a multiply into an add and may reorder a reduction,
+# so its last bits differ from the host's and the result is judged within
+# tolerance, never byte for byte. The `+++ text stdout` section below is the
+# expected verdict, the same on every device.
+@ radix { lane = "air" }
+@ radix backward "probe_backward"
+@ public
+kernel probe(tensor<f32, [2, 3]> x, tensor<f32, [3, 2]> w, tensor<f32, [2, 2]> b, tensor<f32, [2, 2]> target) → f32 {
+    let _ product ← x ⋅ w
+    let _ shifted ← product + b
+    let _ activated ← shifted.gelu()
+    let _ residual ← activated - target
+    let _ squared ← residual ⊙ residual
+    return squared.mean()
+}
+
+# Bias-gradient row reduction, exercised with an independent cotangent below.
+@ public
+kernel bias_gradient(tensor<f32, [2, 2]> cotangent, mut tensor<f32, [2]> output) → void {
+    for from output at [col] thread lane {
+        output[[col]] ← cotangent[[0, col]] + cotangent[[1, col]]
+    }
+}
+
+fn outside(f64 got, f64 want) → int {
+    if (got - want).abs() ≻ kernel.ATOL + kernel.RTOL * want.abs() then return 1
+
+    return 0
+}
+
+fn gelu(f64 v) → f64 {
+    let f64 alpha ← (2.0 / π).sqrt()
+    return 0.5 * v * (1.0 + (alpha * (v + 0.044715 * v * v * v)).tanh())
+}
+
+fn gelu_slope(f64 v) → f64 {
+    let f64 alpha ← (2.0 / π).sqrt()
+    let f64 t ← (alpha * (v + 0.044715 * v * v * v)).tanh()
+    return 0.5 * (1.0 + t) + 0.5 * v * (1.0 - t * t) * alpha * (1.0 + 3.0 * 0.044715 * v * v)
+}
+
+# The host f64 reverse pass: [loss, dx (6), dw (6), db (4), dt (4)], row-major.
+fn reference(list<f32> xv, list<f32> wv, list<f32> bv, list<f32> tv) → list<f64> {
+    mut list<f64> shifted ← []
+    mut list<f64> residual ← []
+
+    for exclusive 2 let i {
+        for exclusive 2 let j {
+            mut f64 dot ← 0.0
+
+            for exclusive 3 let k {
+                dot ← dot + (xv[i * 3 + k] ↦ f64) * (wv[k * 2 + j] ↦ f64)
+            }
+
+            let f64 sh ← dot + (bv[i * 2 + j] ↦ f64)
+            shifted.append(sh)
+            residual.append(gelu(sh) - (tv[i * 2 + j] ↦ f64))
+        }
+    }
+
+    mut f64 loss ← 0.0
+
+    for exclusive 4 let q {
+        loss ← loss + residual[q] * residual[q]
+    }
+
+    mut list<f64> d_sh ← []
+
+    for exclusive 4 let q {
+        d_sh.append(0.5 * residual[q] * gelu_slope(shifted[q]))
+    }
+
+    mut list<f64> out ← [loss / 4.0]
+
+    for exclusive 2 let i {
+        for exclusive 3 let k {
+            mut f64 dot ← 0.0
+
+            for exclusive 2 let j {
+                dot ← dot + d_sh[i * 2 + j] * (wv[k * 2 + j] ↦ f64)
+            }
+
+            out.append(dot)
+        }
+    }
+
+    for exclusive 3 let k {
+        for exclusive 2 let j {
+            mut f64 dot ← 0.0
+
+            for exclusive 2 let i {
+                dot ← dot + (xv[i * 3 + k] ↦ f64) * d_sh[i * 2 + j]
+            }
+
+            out.append(dot)
+        }
+    }
+
+    for exclusive 4 let q {
+        out.append(d_sh[q])
+    }
+
+    for exclusive 4 let q {
+        out.append(-0.5 * residual[q])
+    }
+
+    return out
+}
+
+main {
+    let list<f32> x_values ← [1.2, -0.7, 0.3, -1.1, 0.5, 2.0]
+    let tensor<f32, [2, 3]> x ← x_values ↦ tensor<f32, [2, 3]>
+    let list<f32> w_values ← [0.8, -0.4, 0.2, 1.3, -0.6, 0.9]
+    let tensor<f32, [3, 2]> w ← w_values ↦ tensor<f32, [3, 2]>
+    let list<f32> b_values ← [-0.15, 0.25, 0.35, -0.2]
+    let tensor<f32, [2, 2]> b ← b_values ↦ tensor<f32, [2, 2]>
+    let list<f32> target_values ← [0.4, -0.8, 1.2, -0.3]
+    let tensor<f32, [2, 2]> target ← target_values ↦ tensor<f32, [2, 2]>
+
+    let f32 loss ← probe(x, w, b, target)
+    let _ gradients ← probe_backward(x, w, b, target, null, 1.0)
+    let [dx, dw, db, dt] ← gradients
+    let list<f64> want ← reference(x_values, w_values, b_values, target_values)
+
+    mut int bad_loss ← outside(loss ↦ f64, want[0])
+    mut int bad_dx ← 0
+    mut int bad_dw ← 0
+    mut int bad_db ← 0
+    mut int bad_dt ← 0
+
+    for exclusive 2 let i {
+        for exclusive 3 let k {
+            bad_dx ← bad_dx + outside(dx[[i, k]] ↦ f64, want[1 + i * 3 + k])
+        }
+    }
+
+    for exclusive 3 let k {
+        for exclusive 2 let j {
+            bad_dw ← bad_dw + outside(dw[[k, j]] ↦ f64, want[7 + k * 2 + j])
+        }
+    }
+
+    for exclusive 2 let i {
+        for exclusive 2 let j {
+            bad_db ← bad_db + outside(db[[i, j]] ↦ f64, want[13 + i * 2 + j])
+            bad_dt ← bad_dt + outside(dt[[i, j]] ↦ f64, want[17 + i * 2 + j])
+        }
+    }
+
+    let list<f32> cotangent_values ← [1.25, -0.7, -0.375, 2.125]
+    let tensor<f32, [2, 2]> cotangent ← cotangent_values ↦ tensor<f32, [2, 2]>
+    mut tensor<f32, [2]> reduced_bias_gradient ← tf32[2] {}
+    bias_gradient(cotangent, mut reduced_bias_gradient)
+    mut int bad_reduced ← 0
+
+    for exclusive 2 let j {
+        let f64 column ← (cotangent_values[j] ↦ f64) + (cotangent_values[2 + j] ↦ f64)
+        bad_reduced ← bad_reduced + outside(reduced_bias_gradient[[j]] ↦ f64, column)
+    }
+
+    console.out ⇇ "§\n"( "loss_outside_tolerance §"(bad_loss))
+    console.out ⇇ "§\n"( "dx_outside_tolerance §"(bad_dx))
+    console.out ⇇ "§\n"( "dw_outside_tolerance §"(bad_dw))
+    console.out ⇇ "§\n"( "db_outside_tolerance §"(bad_db))
+    console.out ⇇ "§\n"( "dt_outside_tolerance §"(bad_dt))
+    console.out ⇇ "§\n"( "bias_reduction_outside_tolerance §"(bad_reduced))
+}
+
++++ text stdout
+loss_outside_tolerance 0
+dx_outside_tolerance 0
+dw_outside_tolerance 0
+db_outside_tolerance 0
+dt_outside_tolerance 0
+bias_reduction_outside_tolerance 0

@@ -1,0 +1,318 @@
+#!/usr/bin/env bash
+# The complete shipping build-and-package recipe. The release workflow and the
+# local release gate invoke this same command for a target triple; it owns
+# build, verification, packaging, and smoke testing.
+#
+# Rust and Cargo are pinned to RUST_TOOLCHAIN_VERSION. Release-only remaps keep
+# checkout and registry paths out of the binary while the rustc wrapper pins
+# CARGO_MANIFEST_DIR before env!() expansion. SOURCE_DATE_EPOCH defaults to the
+# source commit timestamp, making the archive timestamp stable across callers.
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+ROOT="$(pwd)"
+
+TRIPLE="${1:?usage: locked-release-build <target-triple>}"
+if [[ -z "$TRIPLE" ]]; then
+  echo "locked-release-build: empty target triple" >&2
+  exit 2
+fi
+
+readonly RUST_TOOLCHAIN_VERSION="1.99.1"
+RUST_VERSION="$(rustc --version)"
+CARGO_VERSION="$(cargo --version)"
+if [[ "$RUST_VERSION" != "rustc ${RUST_TOOLCHAIN_VERSION} "* ||
+      "$CARGO_VERSION" != "cargo ${RUST_TOOLCHAIN_VERSION} "* ]]; then
+  echo "locked-release-build: requires Rust/Cargo ${RUST_TOOLCHAIN_VERSION}; found '${RUST_VERSION}' and '${CARGO_VERSION}'" >&2
+  exit 2
+fi
+
+MANIFEST_VERSION="$(awk '
+  /^\[package\]/ { in_package=1; next }
+  /^\[/ && in_package { exit }
+  in_package && /^version[[:space:]]*=/ { gsub(/"/, "", $3); print $3; exit }
+' crates/faber/Cargo.toml)"
+if [[ -z "$MANIFEST_VERSION" ]]; then
+  echo "locked-release-build: cannot read faber version from crates/faber/Cargo.toml" >&2
+  exit 2
+fi
+if [[ -n "${VERSION:-}" && "$VERSION" != "$MANIFEST_VERSION" ]]; then
+  echo "locked-release-build: VERSION=${VERSION} does not match crates/faber/Cargo.toml (${MANIFEST_VERSION})" >&2
+  exit 2
+fi
+VERSION="$MANIFEST_VERSION"
+
+if [[ -z "${SOURCE_DATE_EPOCH:-}" ]]; then
+  SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+fi
+if [[ ! "$SOURCE_DATE_EPOCH" =~ ^[0-9]+$ ]]; then
+  echo "locked-release-build: SOURCE_DATE_EPOCH must be a non-negative integer" >&2
+  exit 2
+fi
+export SOURCE_DATE_EPOCH
+
+CARGO_REGISTRY_ROOT="${CARGO_HOME:-$HOME/.cargo}/registry"
+CARGO_GIT_ROOT="${CARGO_HOME:-$HOME/.cargo}/git"
+# Deny warnings in the recipe itself instead of inheriting a lane's environment:
+# the shipping build and a local release-gate build must compile the same
+# configuration, so a warning that fails one fails the other.
+RELEASE_RUSTFLAGS="${RUSTFLAGS:-} -D warnings"
+RELEASE_RUSTFLAGS+=" --remap-path-prefix=${ROOT}=/faberlang"
+RELEASE_RUSTFLAGS+=" --remap-path-prefix=${CARGO_REGISTRY_ROOT}=/cargo/registry"
+RELEASE_RUSTFLAGS+=" --remap-path-prefix=${CARGO_GIT_ROOT}=/cargo/git"
+# A self-hosted runner keeps its target dir outside the checkout: build-script OUT_DIR paths (the
+# include!/include_bytes! files, the nested clif-runtime build) live there, so it is remapped too,
+# and scan-release-leakage checks it as a fourth class.
+if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
+  mkdir -p "$CARGO_TARGET_DIR"
+  CARGO_TARGET_DIR="$(cd "$CARGO_TARGET_DIR" && pwd -P)"
+  export CARGO_TARGET_DIR
+  case "$CARGO_TARGET_DIR/" in
+    "$ROOT"/*) ;;
+    *) RELEASE_RUSTFLAGS+=" --remap-path-prefix=${CARGO_TARGET_DIR}=/target" ;;
+  esac
+fi
+# Cargo prefers CARGO_ENCODED_RUSTFLAGS over RUSTFLAGS, so a caller that exports it would
+# silently drop both -D warnings and the remaps. Remove it, as the nested clif-runtime build
+# does (crates/faber/build.rs), so RELEASE_RUSTFLAGS is the build's only flags source.
+unset CARGO_ENCODED_RUSTFLAGS
+export CARGO_INCREMENTAL=0
+# Cargo hashes RUSTC_WRAPPER into every crate's fingerprint: keep the wrapper at a
+# deterministic path under the target directory (only rewriting if its content changed)
+# so warm build lanes reuse compiled dependencies across runs instead of recompiling from scratch.
+WRAPPER_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
+mkdir -p "$WRAPPER_DIR"
+RELEASE_RUSTC_WRAPPER="$WRAPPER_DIR/faber-release-rustc-wrapper"
+SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/faber-release-package.XXXXXX")"
+cleanup() {
+  rm -rf "$SCRATCH"
+}
+trap cleanup EXIT
+cat >"$SCRATCH/faber-release-rustc-wrapper" <<'EOF'
+#!/bin/sh
+export CARGO_MANIFEST_DIR=/faberlang
+exec "$@"
+EOF
+chmod +x "$SCRATCH/faber-release-rustc-wrapper"
+if [[ ! -x "$RELEASE_RUSTC_WRAPPER" ]] || ! cmp -s "$SCRATCH/faber-release-rustc-wrapper" "$RELEASE_RUSTC_WRAPPER"; then
+  mv -f "$SCRATCH/faber-release-rustc-wrapper" "$RELEASE_RUSTC_WRAPPER"
+fi
+
+# Linux builds link against an old glibc so one binary runs on every current distribution (operator
+# 2026-11-24: floor 2.28, RHEL 8 / Debian 10 / Ubuntu 20.04 and later). glibc is backward compatible
+# only: a binary linked on the build host's glibc needs that glibc or newer (11-24: hub's Arch
+# glibc 2.44 made the nightlies and faber-edge refuse to start on Ubuntu). cargo-zigbuild links
+# against the floor's symbols; the triple's suffix is zigbuild's, the output path is the plain triple.
+GLIBC_FLOOR="${FABER_GLIBC_FLOOR:-2.28}"
+ZIG_VERSION=""; ZIGBUILD_VERSION=""
+if [[ "$TRIPLE" == *-linux-gnu ]]; then
+  command -v cargo-zigbuild >/dev/null && command -v zig >/dev/null \
+    || { echo "locked-release-build: a Linux release needs cargo-zigbuild and zig on PATH (glibc floor $GLIBC_FLOOR)" >&2; exit 1; }
+  ZIG_VERSION="$(zig version)"; ZIGBUILD_VERSION="$(cargo-zigbuild --version)"
+  RUSTC="$(command -v rustc)" \
+  RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
+    RUSTFLAGS="$RELEASE_RUSTFLAGS" \
+    cargo zigbuild --locked --release -p faber --bin faber \
+      --features full-targets,prebuilt-clif-runtime \
+      --target "$TRIPLE.$GLIBC_FLOOR"
+else
+  RUSTC="$(command -v rustc)" \
+  RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
+    RUSTFLAGS="$RELEASE_RUSTFLAGS" \
+    cargo build --locked --release -p faber --bin faber \
+      --features full-targets,prebuilt-clif-runtime \
+      --target "$TRIPLE"
+fi
+
+BINARY="${CARGO_TARGET_DIR:-target}/$TRIPLE/release/faber"  # a self-hosted runner keeps its warm target dir outside the checkout
+case "$TRIPLE" in
+  *-linux-gnu)
+    # The floor is checked, not assumed: the newest GLIBC_ symbol version the binary needs.
+    NEED="$(objdump -T "$BINARY" | { grep -oE 'GLIBC_[0-9]+(\.[0-9]+)*' || true; } | sed 's/GLIBC_//' | sort -V | tail -n 1)"
+    if [[ -z "$NEED" ]]; then
+      echo "locked-release-build: found no GLIBC_ symbol versions in $BINARY (objdump missing or the binary is not a glibc build); cannot check the floor $GLIBC_FLOOR" >&2; exit 1
+    fi
+    if [[ "$(printf '%s\n%s\n' "$NEED" "$GLIBC_FLOOR" | sort -V | tail -n 1)" != "$GLIBC_FLOOR" ]]; then
+      echo "locked-release-build: $BINARY needs glibc $NEED, above the floor $GLIBC_FLOOR" >&2; exit 1
+    fi
+    echo "glibc floor: needs $NEED (floor $GLIBC_FLOOR)" ;;
+esac
+"$BINARY" --version
+"$ROOT/scripta/scan-release-leakage" "$BINARY"
+
+python3 scripta/assemble-dev-kit \
+  --version "$VERSION" \
+  --triple "$TRIPLE" \
+  --binary "$BINARY" \
+  --out dist \
+  --manifest "$SCRATCH"
+STAGING="dist/dev-kit-${VERSION}-${TRIPLE}"
+python3 scripta/verify-dev-kit \
+  --payload "$STAGING" \
+  --version "$VERSION" \
+  --manifest "$SCRATCH/release-manifest.yaml"
+python3 scripta/package-archive \
+  --staging "$STAGING" \
+  --component faber \
+  --version "$VERSION" \
+  --triple "$TRIPLE" \
+  --out dist
+
+EXPECTED_BINARY_VERSION="$(
+  FABER_BUILD_CHANNEL="${FABER_BUILD_CHANNEL:-}" \
+  VERSION="$VERSION" \
+  python3 - "$ROOT" <<'PY'
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+version = os.environ["VERSION"]
+channel = os.environ.get("FABER_BUILD_CHANNEL", "").strip().lower()
+
+def git_stdout(*args: str) -> str:
+    res = subprocess.run(
+        ["git", "-C", str(root), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return res.stdout.strip() if res.returncode == 0 else ""
+
+def manifest_pinned_for_version(path: Path, want: str) -> bool:
+    if not path.is_file():
+        return False
+    provisional = "sha256:" + ("0" * 64)
+    section = ""
+    in_packs = False
+    in_launcher = False
+    version_ok = False
+    digest_ok = False
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.rstrip()
+        trimmed = line.strip()
+        if not trimmed or trimmed.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0:
+            section = trimmed[:-1] if trimmed.endswith(":") else ""
+            in_packs = False
+            in_launcher = False
+            continue
+        if section == "releaseIntent" and indent == 2 and trimmed.startswith("version:"):
+            val = trimmed.split(":", 1)[1].strip().strip("\"'")
+            version_ok = val == want
+        elif section == "pinnedInputs":
+            if indent == 2:
+                in_packs = trimmed == "packs:"
+                in_launcher = False
+            elif in_packs:
+                if trimmed.startswith("- "):
+                    rest = trimmed[2:].strip()
+                    in_launcher = rest.startswith("name:") and rest.split(":", 1)[1].strip().strip("\"'") == "launcher"
+                elif in_launcher and trimmed.startswith("digest:"):
+                    val = trimmed.split(":", 1)[1].strip().strip("\"'")
+                    digest_ok = val != provisional and bool(re.fullmatch(r"sha256:[0-9a-fA-F]{64}", val))
+    return version_ok and digest_ok
+
+if channel == "edge":
+    is_edge = True
+elif channel in ("stable", "release"):
+    is_edge = False
+else:
+    head = git_stdout("rev-parse", "--verify", "--quiet", "HEAD")
+    shipped = git_stdout("rev-parse", "--verify", "--quiet", f"refs/tags/faber/v{version}^{{commit}}") if head else ""
+    if head and not shipped and manifest_pinned_for_version(root / "release-manifest.yaml", version):
+        shipped = git_stdout("log", "-n", "1", "--format=%H", "--", "release-manifest.yaml")
+    is_edge = bool(head and shipped and head != shipped)
+
+if not is_edge:
+    print(version)
+elif "+" in version:
+    print(version if "edge" in version.split("+", 1)[1].split(".") else f"{version}.edge")
+else:
+    print(f"{version}+edge")
+PY
+)"
+
+ARCHIVE="dist/faber-v${VERSION}-${TRIPLE}.tar.gz"
+CHECKSUM="${ARCHIVE}.sha256"
+python3 scripta/smoke-test-release-archive \
+  --archive "$ARCHIVE" \
+  --version "$VERSION" \
+  --binary-version "$EXPECTED_BINARY_VERSION" \
+  --triple "$TRIPLE"
+python3 - "$ARCHIVE" "$CHECKSUM" <<'PY'
+import hashlib
+import sys
+from pathlib import Path
+
+archive, checksum = map(Path, sys.argv[1:])
+recorded, basename = checksum.read_text(encoding="utf-8").split()
+actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+if basename != archive.name or recorded != actual:
+    raise SystemExit(f"archive checksum mismatch: {checksum}")
+print(f"verified archive identity: {archive.name} sha256:{actual}")
+PY
+
+IDENTITY="${ARCHIVE%.tar.gz}.identity.json"
+RELEASE_COMMIT="$(git rev-parse HEAD)" \
+RELEASE_VERSION="$VERSION" \
+RELEASE_TRIPLE="$TRIPLE" \
+RELEASE_BINARY="$BINARY" \
+RELEASE_ARCHIVE="$ARCHIVE" \
+RELEASE_CHECKSUM="$CHECKSUM" \
+RELEASE_IDENTITY="$IDENTITY" \
+RELEASE_RUST_VERSION="$RUST_VERSION" \
+RELEASE_CARGO_VERSION="$CARGO_VERSION" \
+RELEASE_ZIG_VERSION="$ZIG_VERSION" \
+RELEASE_ZIGBUILD_VERSION="$ZIGBUILD_VERSION" \
+RELEASE_GLIBC_FLOOR="$([[ "$TRIPLE" == *-linux-gnu ]] && echo "$GLIBC_FLOOR")" \
+python3 - <<'PY'
+import hashlib
+import json
+import os
+from pathlib import Path
+
+archive = Path(os.environ["RELEASE_ARCHIVE"])
+binary = Path(os.environ["RELEASE_BINARY"])
+checksum = Path(os.environ["RELEASE_CHECKSUM"])
+identity = {
+    "schemaVersion": 1,
+    "component": "faber",
+    "version": os.environ["RELEASE_VERSION"],
+    "target": os.environ["RELEASE_TRIPLE"],
+    "sourceCommit": os.environ["RELEASE_COMMIT"],
+    "sourceDateEpoch": int(os.environ["SOURCE_DATE_EPOCH"]),
+    "toolchain": {
+        "rustc": os.environ["RELEASE_RUST_VERSION"],
+        "cargo": os.environ["RELEASE_CARGO_VERSION"],
+        "python": __import__("platform").python_version(),
+        # Linux only: the zig linker and glibc floor the binary was built against.
+        **({"zig": os.environ["RELEASE_ZIG_VERSION"], "cargoZigbuild": os.environ["RELEASE_ZIGBUILD_VERSION"],
+            "glibcFloor": os.environ["RELEASE_GLIBC_FLOOR"]} if os.environ.get("RELEASE_ZIG_VERSION") else {}),
+    },
+    "binarySha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+    "archive": archive.name,
+    "archiveSha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+    "checksumFile": checksum.name,
+    "verification": "dev-kit verification and release archive smoke test passed",
+}
+Path(os.environ["RELEASE_IDENTITY"]).write_text(
+    json.dumps(identity, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+)
+print(f"recorded release identity: {os.environ['RELEASE_IDENTITY']}")
+PY
+
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  {
+    echo "archive=$ARCHIVE"
+    echo "checksum=$CHECKSUM"
+    echo "identity=$IDENTITY"
+  } >> "$GITHUB_OUTPUT"
+fi
+
+echo "ok: locked release build and package recipe ($VERSION, $TRIPLE)"

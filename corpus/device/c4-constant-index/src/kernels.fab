@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+
++++ faber
+# Kernels that read one element of a parameter at a compile-time index: a
+# literal, a module constant, and a constant expression. Each is proven in
+# range like the literal it is, so none is checked at run time. The private
+# helper is declared before the public kernels that call it.
+
+const i32 K = 2
+
+kernel cell<size H, size W>(tensor<f32, [H, W]> src, i32 x, i32 y) → f32 {
+    return src[[y, x]]
+}
+
+@ public
+kernel literal<size H, size W>(tensor<f32, [H, W]> src, tensor<f32, [8]> clock, mut tensor<f32, [H, W]> dst) → void {
+    for from src at [i, j] thread lane let v {
+        dst[[i, j]] ← v + clock[2]
+    }
+}
+
+@ public
+kernel constant<size H, size W>(tensor<f32, [H, W]> src, tensor<f32, [8]> clock, mut tensor<f32, [H, W]> dst) → void {
+    for from src at [i, j] thread lane let v {
+        dst[[i, j]] ← v + clock[K] * clock[K + 1]
+    }
+}
+
+@ public
+kernel helper<size H, size W>(tensor<f32, [H, W]> src, tensor<f32, [8]> clock, mut tensor<f32, [H, W]> dst) → void {
+    for from src at [i, j] thread lane let v {
+        dst[[i, j]] ← cell(src, j, i) * clock[[K + 5]]
+    }
+}

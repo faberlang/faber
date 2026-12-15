@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/copy_into_test.rs::kernel_shaped_copy_of_a_transpose_into_the_mut_output_typechecks"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ kernel
+fn transposed(tf32[2, 3] input, mut tf32[3, 2] output) → void {
+    output ⇇ input.transpose()
+}
+
+main {
+}

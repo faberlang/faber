@@ -1,0 +1,5 @@
+# Exercise the inf behavior cases as a standalone corpus suite so
+# `faber corpus corpus/behavior/inf` discovers every case instead of treating
+# the directory as a single package.
+version = 1
+cases_dir = "."

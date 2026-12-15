@@ -1,0 +1,81 @@
+//! Run pins for the bulk byte decode with a `lista<b8>` source (need
+//! 6a13d711, bytes retirement slice 2d): a little-endian decode of a byte
+//! list value, and the clause-free 8-bit element row. Also the run-time
+//! extent form: the target shape names `size` locals whose
+//! values are known only at run time.
+//!
+//! The self-contained decode rows (LE decode, run-time extent, record field
+//! write-back) live in corpus/behavior/octeti-tensor-conversio/; what stays
+//! here needs a real file fixture the single-file case format cannot carry.
+
+use crate::mir::clif_harness_test::{ClifRunRequest, run_source_clif_jit};
+
+/// A bounded range of a real file becomes a tensor of fixed-layout records
+///: `octeti ↦ tensor<Block, [n]> via le` keeps the range's
+/// bytes as the rows and a field read decodes in place. A range that is not a
+/// whole number of rows is a catchable, named failure. Nothing here names a
+/// file format; `Block` is any fixed-layout genus.
+fn record_range_program(path: &str, offset: u32, length: u32) -> String {
+    format!(
+        r#"+++
+locale = "en"
++++
+
+@ public
+class Block {{
+    let f16 scale
+    let list<i8, size 4> values
+}}
+
+fn read_blocks(tensor<Block, [2]> blocks, mut tensor<f32, [2]> out) → void {{
+    for from blocks at [i] let b {{
+        out[[i]] ← (b.scale ↦ f32) + (b.values[1] ↦ f32)
+    }}
+}}
+
+main {{
+    let list<value> args ← ["{path}", {offset}, {length}]
+    let list<b8> raw ← call 'solum:partem' (args) ↦ list<b8>
+    do {{
+        let tensor<Block, [2]> blocks ← raw ↦ tensor<Block, [2]> via le
+        mut tensor<f32, [2]> out ← tf32[2] {{}}
+        read_blocks(blocks, mut out)
+        print out[[0]]
+        print out[[1]]
+    }}
+    catch err {{
+        print "caught"
+    }}
+}}
+"#
+    )
+}
+
+#[test]
+fn real_file_range_loads_as_record_tensor_and_misaligned_range_is_catchable() {
+    // Three bytes of lead, two 6-byte rows (f16 scale + four i8 slots), tail.
+    let rows: [u8; 12] = [
+        0x00, 0x3e, 0xfd, 0x04, 0x05, 0x06, // scale 1.5, values [-3, 4, 5, 6]
+        0x00, 0x41, 0x0a, 0xec, 0x1e, 0xd8, // scale 2.5, values [10, -20, 30, -40]
+    ];
+    let mut file = vec![0xee_u8; 3];
+    file.extend_from_slice(&rows);
+    file.extend_from_slice(&[0xdd; 5]);
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("records.bin");
+    std::fs::write(&path, &file).expect("write fixture");
+    let path = path.to_string_lossy().into_owned();
+
+    let out = run_source_clif_jit(&ClifRunRequest::new(
+        "octeti-record-range.fab",
+        record_range_program(&path, 3, 12),
+    ));
+    assert_eq!(out.assert_ok(), &["5.5", "-17.5"]);
+
+    // Eleven bytes: not a whole number of 6-byte rows.
+    let out = run_source_clif_jit(&ClifRunRequest::new(
+        "octeti-record-range-short.fab",
+        record_range_program(&path, 3, 11),
+    ));
+    assert_eq!(out.assert_ok(), &["caught"]);
+}

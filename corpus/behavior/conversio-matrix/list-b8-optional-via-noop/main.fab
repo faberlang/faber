@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn check_b8_noop(list<b8> xs, list<u8> ys) → list<b8> {
+    let list<b8> a ← xs ↦ list<b8> via le
+    let list<u8> b ← a ↦ list<u8> via be
+    let list<b8> c ← b ↦ list<b8> via le
+    let list<b8> d ← ys ↦ list<b8> via be
+    return d
+}
+
+main {
+    let list<b8> empty_b ← []
+    let list<u8> empty_u ← []
+    let list<b8> out ← check_b8_noop(empty_b, empty_u)
+    console.out ⇇ "§\n"(out)
+}

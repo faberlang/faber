@@ -1,0 +1,25 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Latin locale keeps the untranslated identity fallback for `sqrt` alongside `√`.
+incipit {
+    sit d64 duo ← 2
+    sit d64 quattuor ← 4
+    sit decimalis nuda ← 2
+    console.out ⇇ "§\n"(quattuor.sqrt())
+    console.out ⇇ "§\n"(duo.sqrt())
+    console.out ⇇ "§\n"(√ duo)
+    console.out ⇇ "§\n"(nuda.sqrt())
+}
+
++++ text stdout
+2
+1.41421356
+1.41421356
+1.41421356

@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/compound_guard_narrowing_test.rs::field_path_null_check_narrows_the_branch_body"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus G {
+    varia textus ∪ nihil nomen
+}
+
+functio f(G g) → numerus {
+    si g.nomen ⊭ nihil ergo redde g.nomen.longitudo()
+
+    redde 0
+}

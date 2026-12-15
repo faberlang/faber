@@ -1,0 +1,41 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/relations_test.rs::p14_end_to_end_virtual_dispatch_checks_green"
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+interface Greets {
+    fn greet() → string
+}
+
+class Formal implements Greets {
+    fn greet() → string {
+        return "good evening"
+    }
+}
+
+class Casual implements Greets {
+    fn greet() → string {
+        return "yo"
+    }
+}
+
+fn greet_of(Greets g) → string {
+    return g.greet()
+}
+
+main {
+    let Formal a ← Formal {}
+    let Casual b ← Casual {}
+    let string out1 ← greet_of(a)
+    console.out ⇇ "§\n"(out1)
+    let string out2 ← greet_of(b)
+    console.out ⇇ "§\n"(out2)
+}

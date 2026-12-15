@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# `x ↑` on a sized integer is a store check: the runner traps at 256, BASIC
+# would print it. Rejected by name.
+
+main {
+    mut u8 x ← 255
+    console.print("§"("start"))
+    x ↑
+    console.print("§"(x))
+}

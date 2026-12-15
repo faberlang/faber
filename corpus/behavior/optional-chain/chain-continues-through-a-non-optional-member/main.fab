@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An optional chain through a class-typed field continues into that member's
+# own fields, and an absent link makes the whole chain none.
+class Leaf {
+    let int value
+}
+
+class Branch {
+    let Leaf leaf
+}
+
+class Tree {
+    let Branch ∪ none branch
+}
+
+main {
+    let Tree full ← Tree { branch = Branch { leaf = Leaf { value = 7 } } }
+    let Tree bare ← Tree { branch = null }
+    console.out ⇇ "§\n"(full.branch?leaf?value)
+    console.out ⇇ "§\n"(bare.branch?leaf?value)
+}
+
++++ text stdout
+7
+none

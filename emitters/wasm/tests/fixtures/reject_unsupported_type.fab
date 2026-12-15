@@ -1,0 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    let value v ← 1
+}

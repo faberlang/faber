@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+class Color {
+    let f64 r
+    let f64 g
+    let f64 b
+
+    fn lerp(ref Color other, f64 t) → Color {
+        return Color {
+            r = self.r + (other.r - self.r) * t,
+            g = self.g + (other.g - self.g) * t,
+            b = self.b + (other.b - self.b) * t
+        }
+    }
+}

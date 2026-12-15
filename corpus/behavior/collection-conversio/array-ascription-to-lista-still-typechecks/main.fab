@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::array_ascription_to_lista_still_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit lista<numerus> xs ← [1, 2, 3] ∷ lista<numerus>
+}

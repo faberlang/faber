@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/itera_inf_test.rs::literal_start_against_inf_end_walks_exclusive"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let inf n ← 3
+
+    for exclusive n let i {
+        console.out ⇇ "§\n"(i)
+    }
+}
+
++++ text stdout
+0
+1
+2

@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/tensor_set_param_test.rs::a_set_on_a_moved_parameter_keeps_the_copying_rebind"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A failable `set` on a whole `mut` tensor parameter writes the caller's tensor
+# in place, and the caller reads the new cell afterwards.
+fn put(mut tf32[2] dst) → void {
+    do {
+        dst.set([1], 4.0)
+    }
+    catch err {
+        console.out ⇇ "§\n"("unexpected")
+    }
+}
+
+main {
+    mut tf32[2] t ← tf32[2] {}
+    put(mut t)
+    console.out ⇇ "§\n"(t.get([1]))
+    console.out ⇇ "§\n"(t.get([0]))
+}
+
++++ text stdout
+4.0
+0.0

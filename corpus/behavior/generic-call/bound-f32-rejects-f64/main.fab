@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+diagnostics = ["E0877"]
+
++++ faber
+fn put<T>(mut list<T> xs, T v) → void {
+    xs.append(v)
+}
+
+main {
+    mut list<f32> xs ← []
+    let f64 wide ← 16777217.0
+    put(mut xs, wide)
+}

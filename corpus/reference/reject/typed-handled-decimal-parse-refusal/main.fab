@@ -1,0 +1,26 @@
++++ toml
+embed = true
+term = "typed handled decimal parse refusal"
+kind = "reject"
+grammar = ["fab_file", "incipit_stmt", "nota_stmt", "conversio_expr", "literal"]
+category = "conversion"
+canonical = false
+summary = "Rust refuses a failable decimal parse in a typed handled channel."
+syntax = "trap { throw variant ConversionFault.Failed { from = \"text\", to = \"d64\" }; \"xx\" ↦ d64 }"
+related = ["↦", "d64", "trap"]
+locale = "en"
+diagnostics = ["E1761"]
+
+[build]
+target = "rust"
+
++++ faber
+main {
+    let _ result ← trap {
+        if false {
+            throw variant ConversionFault.Failed { from = "text", to = "d64" }
+        }
+
+        "xx" ↦ d64
+    }
+}

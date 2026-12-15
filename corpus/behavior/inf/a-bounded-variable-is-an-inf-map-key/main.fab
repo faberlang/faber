@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-hir-swift/src/expr/inf_test.rs::inf_map_bounded_variable_keys_execute"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A bounded `numerus` variable widens into an `inf` map key at both the
+# store and the read.
+
+incipit {
+    sit numerus key ← 5
+    varia tabula<inf, textus> names ← vacua
+    names[key] ← "five"
+    console.out ⇇ "§\n"(names[key])
+}
+
++++ text stdout
+five

@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/copy_into_test.rs::a_generic_target_compares_against_a_transpose_in_declared_symbol_space"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn transposed<size T, size d>(tensor<f32, [T, d]> input, mut tensor<f32, [d, T]> output) → void {
+    output ⇇ input.transpose()
+}
+
+main {
+}

@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_width_test.rs::accipe_rank2_accepts_lista_u32_origin"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio pick(tf32[4, 4] grid, u32 r, u32 c) → f32 {
+    sit lista<u32> origin ← [r, c]
+    redde grid.accipe(origin) ⊥ 0.0
+}

@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/k_for_range_test.rs::single_range_lane_writes_its_binder_coordinate"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum
+@ publica
+functio range_lane(varia tensor<f32, [3]> out) → vacuum {
+    itera ante 3 filum lane sit i {
+        out[[i]] ← 1.0
+    }
+}

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::rectangular_lista_literal_to_tensor_conversio_rejects_shape_mismatch"
+locale = "la"
+diagnostics = ["E1408"]
+
++++ faber
+incipit { sit _ t ← [[1.0, 2.0], [3.0, 4.0]] ↦ tf32[3, 3] }

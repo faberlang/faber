@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::numeric_lista_hadamard_glyphs_pair_elementwise"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio multiplica(lista<numerus> a, lista<numerus> b) → lista<numerus> {
+    redde a ⊙ b
+}
+
+functio divide(lista<numerus> a, lista<numerus> b) → lista<numerus> {
+    redde a ⊘ b
+}

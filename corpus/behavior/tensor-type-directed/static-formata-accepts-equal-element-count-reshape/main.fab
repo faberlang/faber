@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_type_directed_test.rs::static_formata_accepts_equal_element_count_reshape"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    sit tf32[2, 3] data ← flat ↦ tensor<f32, [2, 3]>
+    sit tf32[3, 2] view ← data.formata<tensor<f32, [3, 2]>>()
+    console.out ⇇ "§\n"(view.longitudo())
+}

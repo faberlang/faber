@@ -1,0 +1,9 @@
++++ toml
+locale = "la"
+diagnostics = ["E1548"]
+
++++ faber
+functio invalid(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[2, 4] updates, numerus k) → tf32[2, 3] {
+    redde x.scatter(axis 1, axis ids, updates)
+}
+incipit {}

@@ -1,0 +1,309 @@
+//! Union-variant pattern binding tests (uvf-u1).
+//!
+//! Covers the same-module union `match` with named arms + payload bindings
+//! (defect-sprint G2b) and the imported-union consumer match (SEM001). The
+//! fixtures here started as the uvf-u1 probe: they pinned the post-uvn
+//! behavior before the product change. Probe finding — same-module union
+//! match already checked green post-uvn (the goal's G2b claim was a masking
+//! artifact); the imported `discerne` path pattern failed at lowering
+//! (`lower_path_pattern` synthesized a fresh DefId for the terminal segment
+//! instead of resolving the per-union namespace), surfacing as
+//! `unknown_variant` in the pattern typecheck pass.
+
+use std::collections::BTreeMap;
+
+use crate::test_support;
+
+use crate::Primitive;
+use crate::file_interface::{
+    FileExport, FileExportKind, FileInterface, InterfaceEnumVariant, InterfaceNominalExport,
+    InterfaceStructField, InterfaceTypeSnapshot,
+};
+
+// ---------------------------------------------------------------------------
+// Probe P1: same-module union match, named arms + payload bindings
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Probe P2: imported-union consumer match
+// ---------------------------------------------------------------------------
+
+/// Install a producer-shaped file interface: a public union exports as an
+/// `Enum`-kind nominal carrying its variant metadata, exactly as the CLI
+/// export assembly records a `discretio` today.
+fn token_union_interface() -> FileInterface {
+    let mut interface = FileInterface::new();
+    interface.insert(FileExport {
+        name: "TokenKind".to_owned(),
+        kind: FileExportKind::Enum(InterfaceNominalExport {
+            params: Vec::new(),
+            name: "TokenKind".to_owned(),
+            methods: Vec::new(),
+            shared_fields: Vec::new(),
+            radix_contract: None,
+            variants: vec![
+                InterfaceEnumVariant {
+                    name: "Palabra".to_owned(),
+                    fields: Vec::new(),
+                },
+                InterfaceEnumVariant {
+                    name: "Numerus".to_owned(),
+                    fields: vec![InterfaceStructField {
+                        name: "code".to_owned(),
+                        ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
+                        optional: false,
+                        required: true,
+                        default: None,
+                        modifier: None,
+                        visibility: radix_syntax::MemberVisibility::Public,
+                    }],
+                },
+            ],
+        }),
+    });
+    interface
+}
+
+fn analyze_consumer(source: &str) -> crate::test_support::AnalyzedFixture {
+    crate::test_support::analyze_source_with_import_contract_la(
+        source,
+        BTreeMap::from([(
+            "token".to_owned(),
+            BTreeMap::from([(
+                "TokenKind".to_owned(),
+                crate::passes::visibility_annotation::VisibilityTier::Public,
+            )]),
+        )]),
+        BTreeMap::from([("token".to_owned(), token_union_interface())]),
+    )
+}
+
+/// Run the consumer analysis and return the flat diagnostic list (errors and
+/// warnings), matching `driver::analyze_source_la`-style test consumers.
+fn analyze_consumer_diagnostics(source: &str) -> Vec<crate::SemanticError> {
+    analyze_consumer(source).diagnostics.clone()
+}
+
+#[test]
+fn imported_union_consumer_match_via_match_path_pattern() {
+    // uvf-u1 done_when (c): a consumer module importing a union can `match`
+    // its variants with no `unknown_variant`.
+    let source = r#"importa ex "./token" token
+
+functio kind_name(token.TokenKind k) → textus {
+    discerne k {
+        casu token.TokenKind.Palabra { redde "palabra" }
+        casu token.TokenKind.Numerus sit code { redde code ↦ textus }
+    }
+}"#;
+    let diagnostics = analyze_consumer_diagnostics(source);
+    let errors: Vec<_> = diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(
+        errors.is_empty(),
+        "expected imported-union consumer match to check green, got: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn imported_union_consumer_match_via_case_value() {
+    // The `elige`-style `casu` value surface (rivus `case token.TokenKind.X`).
+    let source = r#"importa ex "./token" token
+
+functio is_palabra(token.TokenKind k) → bivalens {
+    elige k {
+        casu token.TokenKind.Palabra { redde verum }
+        ceterum { redde falsum }
+    }
+}"#;
+    let diagnostics = analyze_consumer_diagnostics(source);
+    let errors: Vec<_> = diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(
+        errors.is_empty(),
+        "expected imported-union casu value match to check green, got: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn imported_union_missing_variant_still_errors() {
+    // uvf-u1 done_when (d) on the imported surface: a genuinely-missing
+    // variant name still raises `unknown_variant`.
+    let source = r#"importa ex "./token" token
+
+functio kind_name(token.TokenKind k) → textus {
+    discerne k {
+        casu token.TokenKind.Perculsus { redde "perculsus" }
+    }
+}"#;
+    let diagnostics = analyze_consumer_diagnostics(source);
+    assert!(
+        diagnostics.iter().any(|d| d.is_error()
+            && d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownVariant)),
+        "expected unknown_variant for a missing imported variant, got: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn imported_union_payload_arity_still_checked() {
+    // Payload-arity checking is unchanged: matching a payload-bearing variant
+    // without bindings raises the variant-pattern arity mismatch, exactly as
+    // the enum surface does.
+    let source = r#"importa ex "./token" token
+
+functio kind_name(token.TokenKind k) → textus {
+    discerne k {
+        casu token.TokenKind.Palabra { redde "palabra" }
+        casu token.TokenKind.Numerus { redde "numerus" }
+    }
+}"#;
+    let diagnostics = analyze_consumer_diagnostics(source);
+    assert!(
+        diagnostics.iter().any(|d| d.is_error()
+            && d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::VariantPatternArityMismatch)),
+        "expected payload arity mismatch for an unbound payload arm, got: {diagnostics:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Probe P3: qualified pattern prefixes (CG2-R07 mirror)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn imported_union_full_path_with_local_shadow_binds_imported_identity() {
+    // CG2-R07 mirror: the leading path segment must resolve as a real
+    // qualifier before the penultimate segment's local enum/union name
+    // matches — a local union named `TokenKind` must never capture the
+    // qualified pattern `casu token.TokenKind.Numerus fixum code`, which
+    // binds the imported variant identity through the `token` namespace.
+    let source = r#"importa ex "./token" token
+
+discretio TokenKind {
+    Numerus { numerus code },
+    Palabra
+}
+
+functio kind_name(token.TokenKind k) → textus {
+    discerne k {
+        casu token.TokenKind.Numerus sit code { redde code ↦ textus }
+        ceterum { redde "palabra" }
+    }
+}"#;
+    let mut unit = analyze_consumer(source);
+    assert!(
+        unit.is_ok(),
+        "qualified pattern with a local shadow union should analyze green: {:?}",
+        unit.diagnostics
+    );
+
+    let token = unit.interner.intern("token");
+    let token_kind = unit.interner.intern("TokenKind");
+    let number = unit.interner.intern("Numerus");
+    let imported_number = unit
+        .resolver
+        .namespace_file_type_variant(token, token_kind, number)
+        .expect("token.TokenKind.Numerus must be a known imported variant")
+        .0;
+    let local_number = unit
+        .resolver
+        .variant_child(
+            unit.resolver.lookup(token_kind).expect("local union def"),
+            number,
+        )
+        .expect("local TokenKind.Numerus def");
+    assert_ne!(
+        imported_number, local_number,
+        "local and imported variants must be distinct DefIds"
+    );
+
+    let mut collector = PatternVariantCollector {
+        def_ids: std::collections::HashSet::new(),
+    };
+    radix_hir::visit::walk_program(&mut collector, unit.hir.as_ref().expect("hir"));
+    let variant_defs: std::collections::HashSet<_> = collector
+        .def_ids
+        .into_iter()
+        .filter(|def_id| {
+            unit.resolver
+                .get_symbol(*def_id)
+                .is_some_and(|symbol| symbol.kind == crate::SymbolKind::Variant)
+        })
+        .collect();
+    assert_eq!(
+        variant_defs,
+        std::collections::HashSet::from([imported_number]),
+        "the qualified pattern must bind the imported identity, never the local shadow: {variant_defs:?}"
+    );
+}
+
+/// Collect every variant `DefId` the HIR binds through pattern variants — the
+/// qualified-identity proof surface for the shadow fixture.
+struct PatternVariantCollector {
+    def_ids: std::collections::HashSet<radix_hir::DefId>,
+}
+
+impl radix_hir::visit::HirVisitor for PatternVariantCollector {
+    fn visit_pattern(&mut self, pattern: &radix_hir::HirPattern) {
+        if let radix_hir::HirPattern::Variant(def_id, _) = pattern {
+            self.def_ids.insert(*def_id);
+        }
+        radix_hir::visit::walk_pattern(self, pattern);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Probe P4: elige casu-value qualifiers (CG2-R07 expression-position mirror)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn allows_real_imported_qualified_match_case_value() {
+    // CG2-R07 expression-position pin: a casu value qualified through a real
+    // imported namespace (`token.TokenKind.Palabra`) checks green.
+    let source = r#"importa ex "./token" token
+
+functio is_palabra(token.TokenKind k) → bivalens {
+    elige k {
+        casu token.TokenKind.Palabra { redde verum }
+        ceterum { redde falsum }
+    }
+}"#;
+    let diagnostics = analyze_consumer_diagnostics(source);
+    let errors: Vec<_> = diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(
+        errors.is_empty(),
+        "expected imported-union elige casu value to check green, got: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn match_case_reject_raises_resolve_stage_unknown_variant() {
+    // CG2-R07 expression-position mirror regression pin: the elige reject
+    // must fire in the resolve pass (SEM001.unknown_variant), exactly like
+    // the pattern-position mirror — not only at lowering (SEM008). A merge
+    // fixup (census-schema conflict resolution) dropped the resolve-side
+    // check while the lowering check survived, so the lowering error alone
+    // masked the regression and `missing.A.X` was silently resolved as an
+    // expression through the bare-name fallback.
+    let diagnostics = test_support::compile_and_get_diagnostics_la(
+        r#"discretio A { X }
+
+functio f(A a) → textus {
+    sit numerus missing ← 1
+    elige a {
+        casu missing.A.X { redde "x" }
+        ceterum { redde "?" }
+    }
+    redde missing ↦ textus
+}
+
+incipit {
+    sit A a ← A.X
+    nota f(a)
+}"#,
+    );
+    assert!(
+        diagnostics.iter().any(|d| d.is_error()
+            && crate::semantic_spec(d.kind).code == "SEM001"
+            && d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownVariant)),
+        "expected resolve-stage unknown_variant (SEM001) for an elige casu with a non-namespace prefix, got: {diagnostics:?}"
+    );
+}

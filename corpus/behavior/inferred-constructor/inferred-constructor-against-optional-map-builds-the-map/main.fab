@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::inferred_constructor_against_optional_map_builds_the_map"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio f() → tabula<textus, numerus> ∪ nihil {
+    redde _ { "a": 1 }
+}
+
+functio g(tabula<textus, numerus> ∪ nihil m) → numerus {
+    redde 0
+}
+
+incipit {
+    sit tabula<textus, numerus> ∪ nihil m ← _ { "a": 1 }
+    sit tabula<textus, numerus> ∪ nihil e ← _ {}
+    console.out ⇇ "§\n"(g(_ { "a": 2 }))
+    console.out ⇇ "§\n"(g(f()))
+}

@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+
+diagnostics = ["E0316"]
+
++++ faber
+main {
+    const size N = -1
+}

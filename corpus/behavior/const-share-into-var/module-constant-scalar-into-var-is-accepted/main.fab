@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/const_share_into_var_test.rs::module_constant_scalar_into_var_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+fixum numerus N = 2
+
+incipit {
+    varia numerus b ← N
+    b ← b + 1
+    console.out ⇇ "§\n"(b)
+}

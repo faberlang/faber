@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+fn evm_entry(int a, int b) → int {
+    return (a + b) / 2
+}

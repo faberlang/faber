@@ -1,0 +1,20 @@
++++ toml
+embed = true
+locale = "en"
+term = "math-word-shadow-parameter-prefix"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "unary_expr", "MATH_WORD", "expression", "literal", "redde_stmt"]
+category = "arithmetic"
+summary = "A parameter named like a math word refuses the prefix form."
+syntax = "fn f(… sin …) / sin <operand> — rejected"
+related = ["math-word"]
+no_expected = "rejects"
+diagnostics = ["E0504"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn twice(f64 sin) → f64 {
+    return sin 1.0
+}

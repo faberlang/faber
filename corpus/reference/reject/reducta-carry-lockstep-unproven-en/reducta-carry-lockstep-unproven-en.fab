@@ -1,0 +1,23 @@
++++ toml
+embed = true
+term = "reducta-carry-lockstep-unproven-en"
+kind = "reject"
+category = "reduction"
+grammar = ["carried_reducta_expr"]
+canonical = false
+summary = "A carried reduction head over dynamic sources refuses until equal lockstep lengths are proven."
+syntax = "reduce from <list> with <list> carry <init> as <carry> let <x> with <y> { return <term> }"
+related = ["reduce", "and", "for"]
+locale = "en"
+diagnostics = ["E0925"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+fn fold(list<int> xs, list<int> ys) → int {
+    return reduce from xs with ys carry 0 as acc let x with y {
+        return acc + x * y
+    }
+}

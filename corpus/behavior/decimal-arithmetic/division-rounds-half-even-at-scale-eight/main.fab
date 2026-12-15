@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower_test.rs::decimal_division_rounds_half_even_to_the_larger_scale"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# 1.0 / 3.0 at scale 8 is 0.33333333; 2.0 / 3.0 is 0.66666667.
+incipit {
+    sit d64 one ← 1.0
+    sit d64 two ← 2.0
+    sit d64 three ← 3.0
+    sit d64 q ← one / three
+    console.out ⇇ "§\n"(q)
+    sit d64 w ← two / three
+    console.out ⇇ "§\n"(w)
+}
+
++++ text stdout
+0.33333333
+0.66666667

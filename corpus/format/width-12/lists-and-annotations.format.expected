@@ -1,0 +1,61 @@
++++ toml
+locale = "en"
+
++++ faber
+@ answer 'm:fail_with_long_name'
+fn fail(int
+    n) → int
+    ⇥
+    string {
+    throw "bad §"(n)
+}
+
+class Point {
+    mut int x
+    mut int y
+    mut int z
+}
+
+fn show(int
+    alpha,
+    int
+    beta,
+    int
+    gamma,
+    int
+    delta,
+    int
+    epsilon)
+    → void {
+    print alpha, beta, gamma, delta, epsilon
+}
+
+fn unpack(Point
+    origin)
+    → void {
+    let int x
+        ←
+        origin.x
+    let int y
+        ←
+        origin.y
+    let int z
+        ←
+        origin.z
+    print x
+}
+
+main {
+    show(1,
+        2,
+        3,
+        4,
+        5)
+    unpack(Point {
+        x ←
+        1,
+        y ←
+        2,
+        z ←
+        3 })
+}

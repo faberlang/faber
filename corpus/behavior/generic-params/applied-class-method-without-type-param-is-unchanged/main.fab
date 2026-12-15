@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::applied_class_method_without_type_param_is_unchanged"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Cista<T> {
+    varia T res
+
+    functio numerare() → numerus {
+        redde 1
+    }
+}
+
+functio a(Cista<textus> b) → numerus {
+    redde b.numerare()
+}

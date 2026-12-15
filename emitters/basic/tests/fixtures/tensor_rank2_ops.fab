@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# diffcheck: run
+
+# Rank-2 tensors: a two-dimensional DIM, elementwise operators as nested
+# loops, element reads and writes with two coordinates.
+
+fn mix(tf32[2, 3] a, tf32[2, 3] b) → tf32[2, 3] {
+    let tf32[2, 3] twice ← a * 2.0
+    return twice + b
+}
+
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let tf32[2, 3] a ← flat ↦ tensor<f32, [2, 3]>
+    let tf32[2, 3] b ← tf32[2, 3] {}
+    let tf32[2, 3] c ← mix(a, b)
+    mut tf32[2, 3] w ← tf32[2, 3] {}
+    w[[0, 1]] ← 100.0
+
+    for exclusive 2 let i {
+        for exclusive 3 let j {
+            let f32 x ← c[[i, j]]
+            console.print("§"(x))
+        }
+    }
+
+    let f32 hit ← w[[0, 1]]
+    let f32 rest ← w[[1, 2]]
+    console.print("§"(hit))
+    console.print("§"(rest))
+}

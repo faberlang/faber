@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::typechecks_iace_against_declared_alternate_exit"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f() → numerus ⇥ textus {
+    iace "bad"
+    redde 1
+}

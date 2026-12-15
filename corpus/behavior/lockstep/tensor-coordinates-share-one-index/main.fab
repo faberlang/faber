@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/itera_binder_test.rs::lockstep_equal_shape_independent_tensors_are_admitted"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The at clause of a tensor lockstep head binds the one shared coordinate
+# index; both rank-one sources are read through it, so i, x and y advance
+# together.
+
+main {
+    let tensor<int, [4]> xs ← [3, 1, 4, 1] ↦ tensor<int, [4]>
+    let tensor<int, [4]> ys ← [5, 9, 2, 6] ↦ tensor<int, [4]>
+
+    for from xs with ys at [i] let x with y {
+        console.out ⇇ "§ § §\n"("§"(i), "§"(x), "§"(y))
+    }
+}
+
++++ text stdout
+0 3 5
+1 1 9
+2 4 2
+3 1 6

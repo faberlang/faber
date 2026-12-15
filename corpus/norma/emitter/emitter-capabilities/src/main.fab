@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case]
+args = ["capabilities"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:emitter"
+import from "norma:sexp"
+
+fn sample(sexp.Tree tree) → string ⇥ string {
+    return "sample\n"
+}
+
+main {
+    emitter.serve("mir", "2", "(capabilities mir)", sample)
+}
+
++++ text stdout
+(capabilities mir)

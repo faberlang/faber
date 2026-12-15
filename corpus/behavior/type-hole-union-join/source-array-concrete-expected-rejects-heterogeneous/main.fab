@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/type_hole_union_join_test.rs::source_array_concrete_expected_rejects_heterogeneous"
+locale = "la"
+diagnostics = ["E0856"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> xs ← [1, "x"]
+    console.out ⇇ "§\n"( xs)
+}

@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_keeps_in_range_integer_vector_lanes_exact"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit vector<i8, [2]> edge ← [63, -64] ↦ vector<i8, [2]>
+    console.out ⇇ "§\n"(edge * 2)
+    sit vector<i8, [2]> top ← [127, 0] ↦ vector<i8, [2]>
+    console.out ⇇ "§\n"(top - 127)
+}
+
++++ text stdout
+[126, -128]
+[0, -127]

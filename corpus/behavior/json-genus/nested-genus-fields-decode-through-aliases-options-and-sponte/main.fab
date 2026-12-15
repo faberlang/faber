@@ -1,0 +1,155 @@
++++ toml
+origin = "crates/radix-hir-go/src/expr/go_run_rows_test.rs::nested_genus_fields_decode_through_aliases_options_and_sponte"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A nested genus field decodes by the genus its declaration names, whatever
+# wrapper sits around it: an alias, a nullable union, or a `sponte` slot. A
+# nested object fills the field, `null` and an absent key fill an optional
+# slot's nil, and a wrong-kind payload takes the conversion's recovery arm
+# instead of a Go type-assertion panic.
+
+@ json
+class Child {
+    mut int value
+}
+
+type ChildAlias = Child
+
+@ json
+class WithAlias {
+    mut ChildAlias child
+}
+
+@ json
+class WithOptional {
+    mut Child ∪ none child
+}
+
+@ json
+class WithSponte {
+    mut Child child optional
+}
+
+@ json
+class WithAliasedOptional {
+    mut ChildAlias ∪ none child
+}
+
+@ json
+class WithAliasedSponte {
+    mut ChildAlias child optional
+}
+
+# Each fallback record carries a sentinel -1 so a recovered conversion is
+# distinguishable from a decoded 42 and from an optional slot's none.
+fn alias_line(string label, json doc, WithAlias fallback) → void {
+    let WithAlias decoded ← doc ↦ WithAlias ⊥ fallback
+    console.out ⇇ "§\n"("alias,§,§"(label, decoded.child.value))
+}
+
+fn optional_line(string label, json doc, WithOptional fallback) → void {
+    let WithOptional decoded ← doc ↦ WithOptional ⊥ fallback
+
+    if decoded.child ⊨ none {
+        console.out ⇇ "§\n"("optional,§,none"(label))
+    } else {
+        console.out ⇇ "§\n"("optional,§,§"(label, decoded.child.value))
+    }
+}
+
+fn sponte_line(string label, json doc, WithSponte fallback) → void {
+    let WithSponte decoded ← doc ↦ WithSponte ⊥ fallback
+
+    if decoded.child ⊨ none {
+        console.out ⇇ "§\n"("sponte,§,none"(label))
+    } else {
+        console.out ⇇ "§\n"("sponte,§,§"(label, decoded.child.value))
+    }
+}
+
+fn aliased_optional_line(string label, json doc, WithAliasedOptional fallback) → void {
+    let WithAliasedOptional decoded ← doc ↦ WithAliasedOptional ⊥ fallback
+
+    if decoded.child ⊨ none {
+        console.out ⇇ "§\n"("aliased_optional,§,none"(label))
+    } else {
+        console.out ⇇ "§\n"("aliased_optional,§,§"(label, decoded.child.value))
+    }
+}
+
+fn aliased_sponte_line(string label, json doc, WithAliasedSponte fallback) → void {
+    let WithAliasedSponte decoded ← doc ↦ WithAliasedSponte ⊥ fallback
+
+    if decoded.child ⊨ none {
+        console.out ⇇ "§\n"("aliased_sponte,§,none"(label))
+    } else {
+        console.out ⇇ "§\n"("aliased_sponte,§,§"(label, decoded.child.value))
+    }
+}
+
+main {
+    let Child blank ← Child { value = -1 }
+    let WithAlias alias_fallback ← WithAlias { child = blank }
+    let WithOptional optional_fallback ← WithOptional { child = blank }
+    let WithSponte sponte_fallback ← WithSponte { child = blank }
+    let WithAliasedOptional aliased_optional_fallback ← WithAliasedOptional { child = blank }
+    let WithAliasedSponte aliased_sponte_fallback ← WithAliasedSponte { child = blank }
+
+    let json object ← { "child": { "value": 42 } }
+    let json null_child ← { "child": null }
+    let json absent_child ← { "other": 0 }
+    let json wrong_kind ← { "child": true }
+
+    alias_line("object", object, alias_fallback)
+    alias_line("null", null_child, alias_fallback)
+    alias_line("absent", absent_child, alias_fallback)
+    alias_line("wrong_kind", wrong_kind, alias_fallback)
+
+    optional_line("object", object, optional_fallback)
+    optional_line("null", null_child, optional_fallback)
+    optional_line("absent", absent_child, optional_fallback)
+    optional_line("wrong_kind", wrong_kind, optional_fallback)
+
+    sponte_line("object", object, sponte_fallback)
+    sponte_line("null", null_child, sponte_fallback)
+    sponte_line("absent", absent_child, sponte_fallback)
+    sponte_line("wrong_kind", wrong_kind, sponte_fallback)
+
+    aliased_optional_line("object", object, aliased_optional_fallback)
+    aliased_optional_line("null", null_child, aliased_optional_fallback)
+    aliased_optional_line("absent", absent_child, aliased_optional_fallback)
+    aliased_optional_line("wrong_kind", wrong_kind, aliased_optional_fallback)
+
+    aliased_sponte_line("object", object, aliased_sponte_fallback)
+    aliased_sponte_line("null", null_child, aliased_sponte_fallback)
+    aliased_sponte_line("absent", absent_child, aliased_sponte_fallback)
+    aliased_sponte_line("wrong_kind", wrong_kind, aliased_sponte_fallback)
+}
+
++++ text stdout
+alias,object,42
+alias,null,-1
+alias,absent,-1
+alias,wrong_kind,-1
+optional,object,42
+optional,null,none
+optional,absent,none
+optional,wrong_kind,-1
+sponte,object,42
+sponte,null,none
+sponte,absent,none
+sponte,wrong_kind,-1
+aliased_optional,object,42
+aliased_optional,null,none
+aliased_optional,absent,none
+aliased_optional,wrong_kind,-1
+aliased_sponte,object,42
+aliased_sponte,null,none
+aliased_sponte,absent,none
+aliased_sponte,wrong_kind,-1

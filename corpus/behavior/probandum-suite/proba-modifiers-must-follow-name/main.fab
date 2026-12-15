@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::proba_modifiers_must_follow_name"
+locale = "la"
+diagnostics = ["E0149"]
+
++++ faber
+proba solum tag "parser" "parses input" {}

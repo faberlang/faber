@@ -1,0 +1,40 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::arm_not_member_leaves_members_wildcard_and_default_valid-1"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Closed-set matching permits wildcards and a default after explicitly named members.
+discretio Forma {
+    Circulus {
+        numerus r
+    },
+    Quadratum {
+        numerus s
+    },
+    Punctum
+}
+
+functio f(Forma a, Forma b) → vacuum {
+    discerne a cum b {
+        casu Circulus sit r cum Punctum {
+            console.out ⇇ "§\n"(r)
+        }
+        casu Punctum cum _ {
+            console.out ⇇ "§\n"(1)
+        }
+        casu Quadratum sit s cum _ {
+            console.out ⇇ "§\n"(s)
+        }
+        casu _ cum _ {
+            console.out ⇇ "§\n"(3)
+        }
+    }
+}

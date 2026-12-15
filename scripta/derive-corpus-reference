@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Derive every corpus exemplum's reference-tree path from its frontmatter.
+
+Shape (operator ruling, 2026-11-04):  corpus/reference/<kind>/<term-slug>/<file>.fab
+
+The slug rule is deterministic; the only hand entries are OVERRIDES below,
+each with a reason, and each shown in the dry-run report for review.
+Glyph names derive from the lexer's scanner (crates/radix-lexer/src/scan.rs),
+the assigned per-glyph inventory; EBNF production names are the fallback.
+
+Read-only over corpus/. Use --report FILE to write the full mapping as JSON.
+This is prep for the move; the move itself is a separate, reviewed execution.
+"""
+import argparse
+import collections
+import json
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SCAN = ROOT / "crates/radix-lexer/src/scan.rs"
+
+# Hand entries only where mechanical derivation cannot produce a name.
+# Each entry is shown in the report; keep this list short and reasoned.
+OVERRIDES = {
+    "§": ("text-hole", "operator 2026-11-04: the template-text placeholder marker "
+          "(like % in printf); EBNF scriptum_expr is the production name, but the "
+          "symbol's meaning is text-hole; not a scanner arm (lexed in the string path)"),
+    "?": ("question-dot", "ASCII operator term; token name, not derivable from the "
+          "non-ASCII scanner table"),
+    "!": ("bang-dot", "ASCII operator term; token name"),
+    "?(": ("question-paren", "ASCII operator term; token name"),
+    "@": ("ad-sign", "annotation introducer; token name"),
+    "/": ("slash", "ASCII operator term; token name"),
+    "[]": ("empty-list", "literal form, not an identifier; descriptive"),
+    "⌊x⌉": ("round-nearest", "exemplum: floor, ceiling, and nearest with ties to the "
+             "even neighbour; the language's own word is nearest"),
+    "⌈x⌋": ("round-mixed-delimiters", "not a fourth mode: the exemplum is a reject - "
+             "the mixed rounding delimiters are an error, floor-x-ceil-close would "
+             "bury that"),
+    "⌊⌉": ("round-store-widths", "exemplum: a rounding glyph stored into an i64, a "
+             "smaller signed slot or an unsigned slot gives the same exact integer"),
+    "‥": ("range", "EBNF range_glyph; DotDot would read as punctuation, not meaning"),
+    "⊺": ("transpose", "EBNF transpose_suffix, TokenKind::Transpose; the scanner "
+           "arm is not a plain 'X' => TokenKind match, so the derived table misses it"),
+    # English-first glyph naming (operator 2026-11-04): the glyph layer is being
+    # defined now, so its names are English even where the scanner/EBNF carry the
+    # Latin-era name. Word-term slugs are the language surface and follow the
+    # language's own English migration, not this prep.
+    "↦": ("conversion", "TokenKind::Conversio is Latin-era; English-first"),
+    "↤": ("conversion-assign", "ConversioAssign is Latin-era; English-first"),
+    "∷": ("ascription", "TokenKind::Verte and EBNF cast_expr are era names; the corpus "
+          "prose itself says ascription (no narrowing - a cast would be wrong)"),
+    "@": ("annotation", "the exemplum: introduces an annotation for the following "
+          "declaration or statement; ad-sign was Latin-era"),
+}
+
+
+def glyph_table():
+    table = {}
+    for m in re.finditer(r"'([^'\\]+)' => TokenKind::(\w+)", SCAN.read_text(encoding="utf-8")):
+        g, kind = m.group(1), m.group(2)
+        if ord(g[0]) > 127:
+            table.setdefault(g, dash(kind))
+    return table
+
+
+def dash(camel):
+    return re.sub(r"(?<!^)(?=[A-Z])", "-", camel).lower()
+
+
+def slug_for(term, glyphs):
+    if term in OVERRIDES:
+        return OVERRIDES[term][0]
+    if re.fullmatch(r"[a-z0-9_-]+", term):
+        return term.replace("_", "-")
+    segments, buf = [], ""
+    for ch in term:
+        if ch in glyphs:
+            if buf:
+                segments.append(buf)
+                buf = ""
+            segments.append(glyphs[ch])
+        elif ch.isalnum():
+            buf += ch.lower()
+        elif buf:
+            segments.append(buf)
+            buf = ""
+    if buf:
+        segments.append(buf)
+    return "-".join(segments)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--report", help="write the full mapping as JSON to this path")
+    args = ap.parse_args()
+
+    glyphs = glyph_table()
+    mapping, collisions, needs_name = [], collections.defaultdict(list), []
+    for f in sorted((ROOT / "corpus").rglob("*.fab")):
+        text = f.read_text(encoding="utf-8", errors="replace")[:2000]
+        km = re.search(r'^kind\s*=\s*"([^"]+)"', text, re.M)
+        tm = re.search(r'^term\s*=\s*"([^"]+)"', text, re.M)
+        kind, term = km.group(1), tm.group(1)
+        slug = slug_for(term, glyphs)
+        rel = f.relative_to(ROOT / "corpus")
+        target = f"corpus/reference/{kind}/{slug}/{f.name}"
+        row = {"from": str(rel), "to": target, "kind": kind, "term": term}
+        if not slug or slug == f.name and False:
+            pass
+        if not slug:
+            row["needs-name"] = True
+            needs_name.append(row)
+        mapping.append(row)
+
+    by_target = collections.Counter(r["to"] for r in mapping)
+    for r in mapping:
+        if by_target[r["to"]] > 1:
+            collisions[r["to"]].append(r["from"])
+
+    kinds = collections.Counter(r["kind"] for r in mapping)
+    slugs = {r["to"].split("/")[3] for r in mapping}
+    print(f"files: {len(mapping)}  kinds: {len(kinds)}  term-slugs: {len(slugs)}")
+    for k, n in kinds.most_common():
+        print(f"  {k:16s} {n}")
+    print(f"collisions: {len(collisions)}")
+    for t, srcs in sorted(collisions.items()):
+        print(f"  {t}  <- {srcs}")
+    print(f"needs-name: {len(needs_name)}")
+    for r in needs_name:
+        print(f"  {r['from']}  term={r['term']!r}")
+    print("overrides in effect (review these):")
+    used = {r["term"] for r in mapping} & set(OVERRIDES)
+    for t in sorted(used):
+        print(f"  {t!r} -> {OVERRIDES[t][0]}  ({OVERRIDES[t][1]})")
+    nonascii = [r["to"] for r in mapping if not r["to"].isascii()]
+    print(f"non-ASCII target paths: {len(nonascii)}", nonascii[:5])
+    if args.report:
+        pathlib.Path(args.report).write_text(
+            json.dumps({"glyphs": glyphs, "mapping": mapping}, indent=1, ensure_ascii=False) + "\n",
+            encoding="utf-8")
+        print(f"report: {args.report}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

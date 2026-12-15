@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/expr_test.rs::up_tack_call_default_with_propagation_is_rejected"
+locale = "la"
+diagnostics = ["E0395"]
+
++++ faber
+sit _ n ← f() ⊥ 0 ⇥ textus

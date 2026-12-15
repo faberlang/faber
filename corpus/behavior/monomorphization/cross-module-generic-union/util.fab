@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+union Carrier<S, A> {
+    Primum { S value },
+    Secundum { A alterum }
+}
+
+@ public
+fn primum_value(Carrier<int, bool> c) → int {
+    match c {
+        case Primum let value {
+            return value
+        }
+        case Secundum let alterum {
+            if alterum {
+                return 1
+            }
+
+            return 0
+        }
+    }
+}

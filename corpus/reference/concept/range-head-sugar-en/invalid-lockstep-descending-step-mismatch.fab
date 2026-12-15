@@ -1,0 +1,24 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "range_expr"]
+canonical = false
+summary = "A reverse and an ascending range with unequal stepped lengths are rejected."
+syntax = "for reverse <start> … <end> step <step> with <range> let <item> with <item> { ... }"
+related = ["for", "reverse", "range"]
+diagnostics = ["E0924"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+main {
+    for reverse 0 … 10 step 5 with 0 … 5 step 5 let i with j {
+        console.out ⇇ "§ §\n"( i, j)
+    }
+}

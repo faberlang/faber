@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bounded_lista_test.rs::bounded_lista_d7_conversions_are_explicit"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> unbounded ← [1, 2]
+    sit lista<numerus, [8]> bounded ← unbounded ↦ lista<numerus, [8]>
+    sit lista<numerus> prefix ← bounded ↦ lista<numerus>
+    console.out ⇇ "§\n"(prefix)
+}

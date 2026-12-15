@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/policy_float_test.rs::policy_float_store_text_names_the_slot_and_width"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "NaN does not fit in `f64` (declaration of `u`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A trapping<f64> cell is checked at the store: arithmetic over it never traps,
+# but storing a NaN into a cell does, and the message names the value, the
+# width and the declaring slot.
+main {
+    let trapping<f64> z ← 0.0
+    let trapping<f64> a ← z + 1.5
+    console.out ⇇ "§\n"( a)
+    let trapping<f64> u ← z / z
+    console.out ⇇ "§\n"( u)
+}
+
++++ text stdout
+1.5

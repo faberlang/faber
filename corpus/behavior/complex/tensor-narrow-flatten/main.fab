@@ -1,0 +1,40 @@
++++ toml
+origin = "complex tensor narrow flatten"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<complex<f16>> hs ← [complex<f16> { re ← 0.1, im ← -0.1 }, complex<f16> { re ← 1.0, im ← 3.0 }]
+    let tensor<complex<f16>, [2]> ht ← hs ↦ tensor<complex<f16>, [2]>
+    let list<complex<f16>> hf ← ht.flatten()
+    let list<complex<f16>> hc ← ht ↦ list<complex<f16>>
+    console.out ⇇ "§\n"(hf[0])
+    console.out ⇇ "§\n"(hf ≡ hs)
+    console.out ⇇ "§\n"(hc ≡ hs)
+    console.out ⇇ "§\n"(hf[0] + hs[1])
+    let list<complex<bf16>> bs ← [complex<bf16> { re ← 256.0, im ← -2.0 }, complex<bf16> { re ← 1.0, im ← 3.0 }]
+    let tensor<complex<bf16>, [2]> bt ← bs ↦ tensor<complex<bf16>, [2]>
+    let list<complex<bf16>> bf ← bt.flatten()
+    console.out ⇇ "§\n"(bf[0] + bs[1])
+    console.out ⇇ "§\n"(bf ≡ bs)
+    let list<complex<float[4, 3]>> ps ← [complex<float[4, 3]> { re ← 16.0, im ← -2.0 }, complex<float[4, 3]> { re ← 1.0, im ← 3.0 }]
+    let tensor<complex<float[4, 3]>, [2]> pt ← ps ↦ tensor<complex<float[4, 3]>, [2]>
+    let list<complex<float[4, 3]>> pf ← pt.flatten()
+    console.out ⇇ "§\n"(pf[0] + ps[1])
+    console.out ⇇ "§\n"(pf ≡ ps)
+}
+
++++ text stdout
+0.099975586 - 0.099975586i
+true
+true
+1.0996094 + 2.9003906i
+256.0 + 1.0i
+true
+16.0 + 1.0i
+true

@@ -1,0 +1,8 @@
++++ toml
+locale = "la"
+diagnostics = ["E1837"]
+
++++ faber
+incipit {
+    mapa ex a et b sit x, y { redde x }
+}

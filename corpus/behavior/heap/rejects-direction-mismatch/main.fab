@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+diagnostics = ["E0825"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn only_asc(heap<int, size 2> h) → void {}
+
+fn bad(heap<int, size 2, via desc> h) → void {
+    only_asc(h)
+}

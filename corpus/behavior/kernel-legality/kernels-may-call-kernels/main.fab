@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/kernel_legality_test.rs::kernels_may_call_kernels"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum
+functio bump(f32 x) → f32 {
+    redde x + 1.0
+}
+
+@ nucleum
+@ publica
+functio caller(tensor<f32, [8]> x, varia tensor<f32, [8]> out) → vacuum {
+    itera ex x apud [i] sit v {
+        out[i] ← bump(v)
+    }
+}

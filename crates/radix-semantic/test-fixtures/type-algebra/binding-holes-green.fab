@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+
++++ faber
+fn pair() → string ∪ int {
+    return 5
+}
+
+main {
+    let _ v ← 5
+    print v
+    let ∪ u ← pair()
+    print u
+}

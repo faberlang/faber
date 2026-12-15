@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1267"]
+
++++ faber
+fn fetch(signed[128] row, tensor<i32, [4, 4]> grid) → i32 {
+    return grid[[row, 0]]
+}

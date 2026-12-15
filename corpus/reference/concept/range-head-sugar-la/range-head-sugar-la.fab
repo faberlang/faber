@@ -1,0 +1,205 @@
++++ toml
+embed = true
+locale = "la"
+term = "range-head-sugar-la"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
+canonical = true
+summary = "Intervalla a zero incipientia verbis ante et usque in capite iterationis scribuntur."
+syntax = "itera ante n sit i { … }"
+related = ["itera", "range"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit numerus terminus ← 4
+
+    itera ante terminus sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera ante terminus sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera usque terminus sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera usque terminus sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    sit numerus terminus_negativus ← -3
+    console.out ⇇ "§\n"("ante zero")
+
+    itera ante 0 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("usque zero")
+
+    itera usque 0 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    sit numerus terminus_nullus ← 0
+
+    itera ante terminus_nullus per 2 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera usque terminus_nullus per 2 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    sit numerus zero ← 0
+    console.out ⇇ "§\n"("dynamic zero")
+
+    itera ante zero sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera usque zero sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    varia numerus negativus ← -3
+    console.out ⇇ "§\n"("dynamic negative")
+
+    itera ante negativus sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera usque negativus sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("literal negative")
+
+    itera ante terminus_negativus sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera usque terminus_negativus sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera ante -3 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera usque -3 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("empty ranges with positive strides")
+
+    itera ante 0 per 2 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera usque 0 per 2 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera ante -3 per 2 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera usque -3 per 2 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera ante terminus per 2 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera usque terminus per 2 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera ante terminus_negativus per 2 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera usque terminus_negativus per 2 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera ante 2, usque 1 sit i, j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    itera ante 2 cum usque 1 sit i cum j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    itera ante 2, usque terminus_negativus sit i, j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    itera ante -3 cum usque -1 sit i cum j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    itera retro -2 … 0 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera retro 0 … 10 per 5 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+}
+
++++ text stdout
+0
+1
+2
+3
+0
+1
+2
+3
+0
+1
+2
+3
+4
+0
+1
+2
+3
+4
+ante zero
+usque zero
+0
+0
+dynamic zero
+0
+dynamic negative
+literal negative
+empty ranges with positive strides
+0
+0
+2
+0
+2
+4
+0 0
+0 1
+1 0
+1 1
+0 0
+1 1
+0
+-1
+-2
+10
+5
+0

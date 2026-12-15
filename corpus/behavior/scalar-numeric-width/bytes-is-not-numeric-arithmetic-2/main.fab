@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/scalar_numeric_width_test.rs::bytes_is_not_numeric_arithmetic"
+locale = "la"
+diagnostics = ["E1107"]
+
++++ faber
+incipit {
+    sit b8 left ← 1
+    sit b8 right ← 2
+    sit _ both ← left + right
+}

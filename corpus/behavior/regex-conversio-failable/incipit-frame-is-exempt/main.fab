@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/regex_conversio_failable_test.rs::incipit_frame_is_exempt"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit textus pat ← "a+"
+    sit _ a ← pat ↦ regex
+    sit _ b ← "\\d+" ↦ regex
+}

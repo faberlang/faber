@@ -1,0 +1,36 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn high<size N>(tensor<u64, [N]> xs) → u64 {
+    return xs.max() coalesce 1
+}
+fn low<size N>(tensor<u64, [N]> xs) → u64 {
+    return xs.min() coalesce 2
+}
+main {
+    let list<u64> values ← [9223372036854775808, 9223372036854775809]
+    let tensor<u64, [2]> xs ← values ↦ tensor<u64, [2]>
+    let tensor<u64, [0]> empty_values ← empty
+    let u64 highest ← xs.max()
+    let u64 lowest ← xs.min()
+    console.out ⇇ "§\n"(highest)
+    console.out ⇇ "§\n"(lowest)
+    console.out ⇇ "§\n"(high(xs))
+    console.out ⇇ "§\n"(low(xs))
+    console.out ⇇ "§\n"(high(empty_values))
+    console.out ⇇ "§\n"(low(empty_values))
+}
+
++++ text stdout
+9223372036854775809
+9223372036854775808
+9223372036854775809
+9223372036854775808
+1
+2

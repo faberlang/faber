@@ -1,0 +1,25 @@
++++ toml
+embed = true
+term = "post-eval-ranged-arrow"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "A computed comptime value outside a runtime trapping range is rejected."
+syntax = "let trapping<f64, 0.0 … 1.0> x ← BAD"
+related = ["trapping", "const"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+const f64 BAD = comptime {
+    let f64 value ← 2.0
+
+    if value ≻ 1.0 { return value }
+
+    return 0.0
+}
+main { let trapping<f64, 0.0 … 1.0> x ← BAD }

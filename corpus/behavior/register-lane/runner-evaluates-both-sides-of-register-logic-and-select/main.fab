@@ -1,0 +1,50 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_evaluates_both_sides_of_register_logic_and_select"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio noisy(vector<bivalens, [2]> m, textus tag) → vector<bivalens, [2]> {
+    console.out ⇇ "§\n"(tag)
+    redde m
+}
+
+functio pick(vector<i32, [2]> v, textus tag) → vector<i32, [2]> {
+    console.out ⇇ "§\n"(tag)
+    redde v
+}
+
+functio flaky(matrix<bivalens, [1, 2]> m, textus tag) → matrix<bivalens, [1, 2]> {
+    console.out ⇇ "§\n"(tag)
+    redde m
+}
+
+incipit {
+    sit vector<bivalens, [2]> yes ← [verum, verum] ↦ vector<bivalens, [2]>
+    sit vector<bivalens, [2]> mix ← [verum, falsum] ↦ vector<bivalens, [2]>
+    console.out ⇇ "§\n"(yes aut noisy(mix, "rhs-or"))
+    console.out ⇇ "§\n"(¬ yes et noisy(mix, "rhs-and"))
+    sit vector<i32, [2]> a ← [1, 5] ↦ vector<i32, [2]>
+    sit vector<i32, [2]> b ← [9, 2] ↦ vector<i32, [2]>
+    sit vector<i32, [2]> picked ← ubi a ≻ b ergo pick(a, "then") secus pick(b, "else")
+    console.out ⇇ "§\n"(picked)
+    sit matrix<bivalens, [1, 2]> row ← [[verum, falsum]] ↦ matrix<bivalens, [1, 2]>
+    console.out ⇇ "§\n"(row aut flaky(row, "rhs-matrix"))
+}
+
++++ text stdout
+rhs-or
+[verum, verum]
+rhs-and
+[falsum, falsum]
+then
+else
+[9, 5]
+rhs-matrix
+[[verum, falsum]]
+
++++ text stderr

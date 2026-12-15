@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/null_narrowing_test.rs::rivus_diagnostic_identity_direct_method_compiles_without_captures"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(textus ∪ nihil iss) → textus {
+    si iss ⊭ nihil {
+        si iss.longitudo() ≻ 0 ergo redde iss
+    }
+
+    redde ""
+}

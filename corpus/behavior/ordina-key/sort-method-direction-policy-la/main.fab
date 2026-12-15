@@ -1,0 +1,44 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Res {
+    varia textus nomen
+    varia numerus clavis
+}
+
+functio nomina(lista<Res> res) → lista<textus> {
+    redde res.mappata(functio (Res r) ∴ r.nomen)
+}
+
+incipit {
+    varia lista<numerus> numeri ← [3, 1, 2]
+    sit lista<numerus> copia_desc ← numeri.ordinata<via descendens>()
+    console.out ⇇ "§\n"(copia_desc)
+    console.out ⇇ "§\n"(numeri)
+    numeri.ordina<via descendens>()
+    console.out ⇇ "§\n"(numeri)
+    numeri.ordina<via ascendens>()
+    console.out ⇇ "§\n"(numeri)
+
+    varia lista<Res> res ← [
+        Res { nomen = "a", clavis = 2 },
+        Res { nomen = "b", clavis = 1 },
+        Res { nomen = "c", clavis = 2 },
+        Res { nomen = "d", clavis = 1 }
+    ]
+    res.ordina<via descendens>(functio (Res r) ∴ r.clavis)
+    console.out ⇇ "§\n"(nomina(res))
+}
+
++++ text stdout
+[3, 2, 1]
+[3, 1, 2]
+[3, 2, 1]
+[1, 2, 3]
+["a", "c", "b", "d"]

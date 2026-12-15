@@ -1,0 +1,29 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+importa ex "./forma" fixum Mensuratum
+importa ex "./forma" fixum Vacuum
+
+genus P implet Vacuum { }
+
+genus Arca implet Mensuratum {
+    varia numerus pondus
+
+    fixum magnitudo N = 4
+
+    functio lege() → numerus { redde ego.pondus }
+}
+
+incipit {
+    sit _ a ← Arca { pondus ← 42 }
+    console.out ⇇ "§\n"(a.lege())
+}
+
++++ text stdout
+42

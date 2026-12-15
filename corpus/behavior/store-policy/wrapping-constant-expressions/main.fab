@@ -1,0 +1,23 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia modulus<u8> source ← 200
+    sit modulus<u8> fitting ← source + (254 + 1)
+    sit modulus<u8> outside ← source + (255 + 1)
+    sit modulus<u8> intermediate ← source + (256 - 1)
+    console.out ⇇ "§\n"(fitting)
+    console.out ⇇ "§\n"(outside)
+    console.out ⇇ "§\n"(intermediate)
+}
+
++++ text stdout
+199
+200
+199

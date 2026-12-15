@@ -1,0 +1,34 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# By-value floating-point vector kernel parameters are count-one resources.
+# Distinct argument values ensure that a symmetric call cannot mask a binding
+# error.
+#
+#   faber run --device metal radix/corpus/acceptance/c4-vector-param
+#   faber run --device cpu   radix/corpus/acceptance/c4-vector-param
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-vector-param
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+@ public
+kernel kdot(vf32[4] a, vf32[4] b) → f32 {
+    return a ⋅ b
+}
+
+main {
+    let vf32[4] a ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    let vf32[4] b ← [2.0, 3.0, 4.0, 5.0] ↦ vector<f32, [4]>
+    console.out ⇇ "§\n"( kdot(a, b))
+}
+
++++ text stdout
+40.0

@@ -1,0 +1,51 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel empty_first(tensor<f32, [0, 3]> src, mut tensor<f32, [0, 3]> dst) → void {
+    dst ⇇ src.shift([1, -2]).edge<via clamp>()
+}
+
+@ public
+kernel empty_last(tensor<f32, [3, 0]> src, mut tensor<f32, [3, 0]> dst) → void {
+    dst ⇇ src.shift([-1, 2]).edge<via wrap>()
+}
+
+@ public
+kernel nonempty(tensor<f32, [3]> src, mut tensor<f32, [3]> dst) → void {
+    dst ⇇ src.shift([1]).edge<via wrap>()
+}
+
+main {
+    let tensor<f32, [0, 3]> a ← tf32[0, 3] {}
+    mut tensor<f32, [0, 3]> b ← tf32[0, 3] {}
+    empty_first(a, mut b)
+    console.out ⇇ "§\n"(b.shape()[0])
+    console.out ⇇ "§\n"(b.shape()[1])
+    console.out ⇇ "§\n"(b.flatten())
+    let tensor<f32, [3, 0]> c ← tf32[3, 0] {}
+    mut tensor<f32, [3, 0]> d ← tf32[3, 0] {}
+    empty_last(c, mut d)
+    console.out ⇇ "§\n"(d.shape()[0])
+    console.out ⇇ "§\n"(d.shape()[1])
+    console.out ⇇ "§\n"(d.flatten())
+    let tensor<f32, [3]> e ← [1.0, 2.0, 3.0] ↦ tensor<f32, [3]>
+    mut tensor<f32, [3]> f ← tf32[3] {}
+    nonempty(e, mut f)
+    console.out ⇇ "§\n"(f.flatten())
+}
+
++++ text stdout
+0
+3
+[]
+3
+0
+[]
+[2.0, 3.0, 1.0]

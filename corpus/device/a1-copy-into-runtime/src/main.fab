@@ -1,0 +1,55 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# A1 ladder, elementwise copy-into with a run-time extent: `o ⇇ a + b` where N
+# comes from a program argument, so the shape is known only at the call.
+#
+#   faber run --device metal radix/corpus/acceptance/a1-copy-into-runtime -- <n>
+#   faber run --device cpu   radix/corpus/acceptance/a1-copy-into-runtime -- <n>
+#
+# The output tensor is supplied (assign form). Both inputs are the same
+# deterministic pattern at every element. Every element of `o` is printed.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/a1-copy-into-runtime -- 6
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. Every operand and result is an exact binary fraction, so the sum is exact.
+
+@ public
+kernel add<size N>(tensor<f32, [N]> a, tensor<f32, [N]> b, mut tensor<f32, [N]> o) → void {
+    o ⇇ a + b
+}
+
+@ cli { name = "a1-copy-into-runtime" }
+@ operand { type = int, binding = n }
+main args args {
+    let int n ← args.n
+    let size N ← n
+    mut tensor<f32, [size N]> a ← tf32[size N] {}
+    mut tensor<f32, [size N]> b ← tf32[size N] {}
+
+    for exclusive n let i {
+        a[[i]] ← (i ↦ f32) * 0.25 - 0.0625
+        b[[i]] ← (i ↦ f32) * 0.125 + 0.25
+    }
+
+    mut tensor<f32, [size N]> o ← tf32[size N] {}
+    add(a, b, mut o)
+
+    for exclusive n let i {
+        console.out ⇇ "§\n"( o[[i]])
+    }
+}
+
++++ text stdout
+0.1875
+0.5625
+0.9375
+1.3125
+1.6875
+2.0625

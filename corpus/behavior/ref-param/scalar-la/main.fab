@@ -1,0 +1,7 @@
++++ toml
+locale = "la"
+diagnostics = ["E0739"]
+
++++ faber
+functio prend(de numerus n) → vacuum {}
+incipit {}

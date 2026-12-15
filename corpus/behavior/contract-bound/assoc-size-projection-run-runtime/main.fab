@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+interface Measured { const size N }
+class Box<size D> implements Measured { const size N = D }
+
+fn consume<size D>(tensor<f32, [D]> shape) → int { return D }
+fn forward<M implements Measured>(tensor<f32, [M.N]> shape) {
+    console.out ⇇ "§\n"(consume<size M.N>(shape))
+    console.out ⇇ "§\n"(size M.N)
+}
+fn serve(int n) {
+    let size D ← n
+    let tensor<f32, [size D]> shape ← tf32[size D] {}
+    forward<Box<size D>>(shape)
+}
+
+main {
+    serve(3)
+    serve(7)
+}
+
++++ text stdout
+3
+3
+7
+7

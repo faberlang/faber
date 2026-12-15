@@ -1,0 +1,270 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Integer argmax and argmin over a whole grid (rank-1 sources, n = 3000).
+#
+#   faber run --device cpu   corpus/device/c4-grid-argmax-int -- 3000
+#   faber run --device metal corpus/device/c4-grid-argmax-int -- 3000
+#
+# Each kernel is `reduce via argmax` / `reduce via argmin` over a rank-1
+# runtime-shaped integer source, stored directly into one i32 cell. The
+# element types are i8, i32, u32 and i64. Arg-extrema keep the LOWEST source
+# index on a tie, so every expected line is the first index of its extremum.
+#
+# An `i8` source is a one-byte signed cell: the lane loads it with a sign
+# extension into the i64 fold, so -128 is below every other value and 127
+# above every other value.
+#
+# Data, with n = 3000 and every cell written for 0 <= i < n:
+#   fill v(i) = (i * 7) % 41 - 20, which lies in -20 .. 20 and repeats often.
+#   Source A: the maximum is planted at 1023, 1024, 2047 and 2048; the minimum
+#             is planted once at 0.
+#   Source B: the maximum is planted once at 0; the minimum is planted at 2047
+#             and 2048.
+#   No fill value reaches a planted value, so the planted pair are the only
+#   extrema. Derivation, lowest index of each extremum:
+#     A argmax = 1023  (the tied maxima start at 1023, across the 1024 boundary)
+#     A argmin = 0     (the only minimum of A is at 0)
+#     B argmax = 0     (the only maximum of B is at 0)
+#     B argmin = 2047  (the tied minima start at 2047, across the 2048 boundary)
+#   Planted values:
+#     i8:  max 127, min -128
+#     i32: max 100000, min -100000
+#     u32: max 4294967290 (u32::MAX - 5), min 0; fills at v(i) + 120, 100 .. 140
+#     i64: max 5000000000000 (past 2^40), min -5000000000000
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu corpus/device/c4-grid-argmax-int -- 3000
+# It is hand-derived from the formula above, kept as data rather than a capture
+# to regenerate; the MIR interpreter is not run to check it. The stdout order
+# is n, then for i32, u32, i64 and i8: A argmax, A argmin, B argmax, B argmin.
+
+@ public
+kernel amax_i32_a<size N>(tensor<i32, [N]> src, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmax from src at [i] thread lane let v {
+        return v
+    } coalesce 0
+}
+
+@ public
+kernel amax_i32_b<size N>(tensor<i32, [N]> src, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmax from src at [i] thread lane let v {
+        return v
+    } coalesce 0
+}
+
+@ public
+kernel amin_i32_a<size N>(tensor<i32, [N]> src, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmin from src at [i] thread lane let v {
+        return v
+    } coalesce 0
+}
+
+@ public
+kernel amin_i32_b<size N>(tensor<i32, [N]> src, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmin from src at [i] thread lane let v {
+        return v
+    } coalesce 0
+}
+
+@ public
+kernel amax_u32_a<size N>(tensor<u32, [N]> src, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmax from src at [i] thread lane let v {
+        return v
+    } coalesce 0
+}
+
+@ public
+kernel amax_u32_b<size N>(tensor<u32, [N]> src, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmax from src at [i] thread lane let v {
+        return v
+    } coalesce 0
+}
+
+@ public
+kernel amin_u32_a<size N>(tensor<u32, [N]> src, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmin from src at [i] thread lane let v {
+        return v
+    } coalesce 0
+}
+
+@ public
+kernel amin_u32_b<size N>(tensor<u32, [N]> src, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmin from src at [i] thread lane let v {
+        return v
+    } coalesce 0
+}
+
+@ public
+kernel amax_i64_a<size N>(tensor<i64, [N]> src, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmax from src at [i] thread lane let v {
+        return v
+    } coalesce 0
+}
+
+@ public
+kernel amax_i64_b<size N>(tensor<i64, [N]> src, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmax from src at [i] thread lane let v {
+        return v
+    } coalesce 0
+}
+
+@ public
+kernel amin_i64_a<size N>(tensor<i64, [N]> src, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmin from src at [i] thread lane let v {
+        return v
+    } coalesce 0
+}
+
+@ public
+kernel amin_i64_b<size N>(tensor<i64, [N]> src, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmin from src at [i] thread lane let v {
+        return v
+    } coalesce 0
+}
+
+@ public
+kernel amax_i8_a<size N>(tensor<i8, [N]> src, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmax from src at [i] thread lane let v {
+        return v
+    } coalesce 0
+}
+
+@ public
+kernel amax_i8_b<size N>(tensor<i8, [N]> src, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmax from src at [i] thread lane let v {
+        return v
+    } coalesce 0
+}
+
+@ public
+kernel amin_i8_a<size N>(tensor<i8, [N]> src, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmin from src at [i] thread lane let v {
+        return v
+    } coalesce 0
+}
+
+@ public
+kernel amin_i8_b<size N>(tensor<i8, [N]> src, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmin from src at [i] thread lane let v {
+        return v
+    } coalesce 0
+}
+
+@ cli { name = "c4-grid-argmax-int" }
+@ operand { type = int, binding = n }
+main args args {
+    let int n ← args.n
+    let size N ← n
+    mut tensor<i32, [size N]> hi32 ← ti32[size N] {}
+    mut tensor<i32, [size N]> lo32 ← ti32[size N] {}
+    mut tensor<u32, [size N]> hiu ← tu32[size N] {}
+    mut tensor<u32, [size N]> lou ← tu32[size N] {}
+    mut tensor<i64, [size N]> hi64 ← ti64[size N] {}
+    mut tensor<i64, [size N]> lo64 ← ti64[size N] {}
+    mut tensor<i8, [size N]> hi8 ← ti8[size N] {}
+    mut tensor<i8, [size N]> lo8 ← ti8[size N] {}
+
+    for exclusive n let i {
+        let i64 v ← (i * 7) % 41 - 20
+        hi32[[i]] ← v ↦ i32
+        lo32[[i]] ← v ↦ i32
+        hiu[[i]] ← (v + 120) ↦ u32
+        lou[[i]] ← (v + 120) ↦ u32
+        hi64[[i]] ← v
+        lo64[[i]] ← v
+        hi8[[i]] ← v ↦ i8
+        lo8[[i]] ← v ↦ i8
+    }
+
+    hi32[[0]] ← (-100000) ↦ i32
+    hi32[[1023]] ← 100000 ↦ i32
+    hi32[[1024]] ← 100000 ↦ i32
+    hi32[[2047]] ← 100000 ↦ i32
+    hi32[[2048]] ← 100000 ↦ i32
+    lo32[[0]] ← 100000 ↦ i32
+    lo32[[2047]] ← (-100000) ↦ i32
+    lo32[[2048]] ← (-100000) ↦ i32
+    hiu[[0]] ← 0 ↦ u32
+    hiu[[1023]] ← 4294967290 ↦ u32
+    hiu[[1024]] ← 4294967290 ↦ u32
+    hiu[[2047]] ← 4294967290 ↦ u32
+    hiu[[2048]] ← 4294967290 ↦ u32
+    lou[[0]] ← 4294967290 ↦ u32
+    lou[[2047]] ← 0 ↦ u32
+    lou[[2048]] ← 0 ↦ u32
+    hi64[[0]] ← (-5000000000000) ↦ i64
+    hi64[[1023]] ← 5000000000000 ↦ i64
+    hi64[[1024]] ← 5000000000000 ↦ i64
+    hi64[[2047]] ← 5000000000000 ↦ i64
+    hi64[[2048]] ← 5000000000000 ↦ i64
+    lo64[[0]] ← 5000000000000 ↦ i64
+    lo64[[2047]] ← (-5000000000000) ↦ i64
+    lo64[[2048]] ← (-5000000000000) ↦ i64
+    hi8[[0]] ← (-128) ↦ i8
+    hi8[[1023]] ← 127 ↦ i8
+    hi8[[1024]] ← 127 ↦ i8
+    hi8[[2047]] ← 127 ↦ i8
+    hi8[[2048]] ← 127 ↦ i8
+    lo8[[0]] ← 127 ↦ i8
+    lo8[[2047]] ← (-128) ↦ i8
+    lo8[[2048]] ← (-128) ↦ i8
+
+    mut tensor<i32, [1]> out ← ti32[1] {}
+    console.out ⇇ "§\n"( n)
+    amax_i32_a(hi32, mut out)
+    console.out ⇇ "§\n"( out[0])
+    amin_i32_a(hi32, mut out)
+    console.out ⇇ "§\n"( out[0])
+    amax_i32_b(lo32, mut out)
+    console.out ⇇ "§\n"( out[0])
+    amin_i32_b(lo32, mut out)
+    console.out ⇇ "§\n"( out[0])
+    amax_u32_a(hiu, mut out)
+    console.out ⇇ "§\n"( out[0])
+    amin_u32_a(hiu, mut out)
+    console.out ⇇ "§\n"( out[0])
+    amax_u32_b(lou, mut out)
+    console.out ⇇ "§\n"( out[0])
+    amin_u32_b(lou, mut out)
+    console.out ⇇ "§\n"( out[0])
+    amax_i64_a(hi64, mut out)
+    console.out ⇇ "§\n"( out[0])
+    amin_i64_a(hi64, mut out)
+    console.out ⇇ "§\n"( out[0])
+    amax_i64_b(lo64, mut out)
+    console.out ⇇ "§\n"( out[0])
+    amin_i64_b(lo64, mut out)
+    console.out ⇇ "§\n"( out[0])
+    amax_i8_a(hi8, mut out)
+    console.out ⇇ "§\n"( out[0])
+    amin_i8_a(hi8, mut out)
+    console.out ⇇ "§\n"( out[0])
+    amax_i8_b(lo8, mut out)
+    console.out ⇇ "§\n"( out[0])
+    amin_i8_b(lo8, mut out)
+    console.out ⇇ "§\n"( out[0])
+}
+
++++ text stdout
+3000
+1023
+0
+0
+2047
+1023
+0
+0
+2047
+1023
+0
+0
+2047
+1023
+0
+0
+2047

@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+
++++ faber
+main {
+    panic ArithmeticaFault.ShiftCountTooLarge
+}
+
++++ text stderr
+error[ERR036]: integer overflow

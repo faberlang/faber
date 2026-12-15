@@ -1,0 +1,118 @@
++++ toml
+embed = true
+term = "saturating<W, lo ‥ hi>"
+explains = ["saturating<W, lo ‥ hi>"]
+kind = "operator-group"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "conversio_expr", "unary_expr", "additive_expr", "assignment", "place", "inc_dec_stmt", "expression", "literal", "nota_stmt"]
+productions = ["range_argument", "range_glyph", "range_bound"]
+category = "arithmetic"
+canonical = true
+summary = "A range as the second argument of saturating: a store clamps into the range, not only into the width."
+syntax = "saturating<u32, 0 ‥ 8>"
+related = ["trapping<W, lo ‥ hi>", "wrapping<W, lo ‥ hi>", "‥", "…"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+A ranged \texttt{saturating} cell refines a fixed integer width $W$ with a
+destination interval $[L, U] \subseteq \mathrm{dom}(W)$: closed bounds
+\texttt{lo … hi} set $[L, U] = [\mathrm{lo}, \mathrm{hi}]$, half-open bounds
+\texttt{lo ‥ hi} set $[L, U] = [\mathrm{lo}, \mathrm{hi} - 1]$, and
+$-\infty$ / $\infty$ inherit the corresponding width endpoint. Bare
+\texttt{saturating<u8>} is the same type as \texttt{saturating<u8, 0 … 255>}.
+
+Integer expressions evaluate to an exact mathematical integer
+$v \in \mathbb{Z}$ with no per-operation clamping. The store policy applies
+once when $v$ lands in a \texttt{saturating} destination (declaration,
+assignment, \texttt{↑}/\texttt{↓}, or \texttt{↦} conversion):
+\[
+  \mathrm{sat}_{[L, U]}(v) \;=\; \min(\max(v, L), U).
+\]
+Reading a \texttt{saturating} cell strips its policy and yields an exact
+value in $[L, U]$.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Keep compound arithmetic in one expression before storing so
+        intermediates stay exact and clamp once at the destination boundary
+        (e.g., \texttt{let saturating<u32, 0 ‥ 8> c ← a + b}).
+  \item Use \texttt{lo ‥ hi} for zero-based half-open bounds ($[0, N-1]$) and
+        \texttt{-∞ ‥ hi} / \texttt{lo … ∞} when only one side is constrained.
+  \item Narrow from a wider range by direct store into the narrower
+        destination cell, or enter from \texttt{int} with explicit
+        \texttt{n ↦ saturating<W, lo ‥ hi>} (total; needs no \texttt{⊥}).
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Omitting the policy word (\texttt{E0730}):} writing
+        \texttt{u8<0 ‥ 8>} is rejected; a range always requires an explicit
+        store policy (\texttt{saturating}, \texttt{trapping}, or
+        \texttt{wrapping}).
+  \item \textbf{Omitting one endpoint (\texttt{E0433}):} writing \texttt{0 …}
+        is rejected; spell open ends explicitly with \texttt{-∞} or \texttt{∞}.
+  \item \textbf{Empty or out-of-width bounds (\texttt{E0726} / \texttt{E0727}):}
+        every included value must lie inside $\mathrm{dom}(W)$ with $L \le U$.
+  \item \textbf{Assuming per-operation clamping or mixing families without
+        \texttt{↦} (\texttt{E0877}):} splitting an intermediate into a
+        policy-typed temporary introduces an extra store boundary, and
+        converting from \texttt{int} requires explicit \texttt{↦}.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+main {
+    let saturating<u32, 0 ‥ 8> a ← 20
+    let saturating<u32, 0 ‥ 8> b ← 3
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(a + b)
+    let saturating<u32, 0 ‥ 8> c ← a + b
+    console.out ⇇ "§\n"(c)
+    mut saturating<u32, 0 ‥ 8> level ← 6
+    level ↑
+    level ↑
+    console.out ⇇ "§\n"(level)
+    level ↓
+    level ↓
+    level ↓
+    level ↓
+    level ↓
+    level ↓
+    level ↓
+    level ↓
+    console.out ⇇ "§\n"(level)
+    let saturating<i16, -5 … 5> tilt ← -9
+    console.out ⇇ "§\n"(tilt)
+    let saturating<i32, -∞ ‥ 8> ceiling ← 99
+    let saturating<u32, 4 ‥ ∞> floor ← 1
+    console.out ⇇ "§\n"(ceiling)
+    console.out ⇇ "§\n"(floor)
+    let int n ← 100
+    let saturating<u32, 0 ‥ 8> fromInt ← n ↦ saturating<u32, 0 ‥ 8>
+    console.out ⇇ "§\n"(fromInt)
+    let saturating<u32, 0 ‥ 20> wide ← 15
+    let saturating<u32, 0 ‥ 10> narrow ← wide
+    console.out ⇇ "§\n"(narrow)
+    let saturating<u8> plain ← 300
+    let saturating<u8, 0 … 255> same ← plain
+    console.out ⇇ "§\n"(same)
+}
+
++++ text stdout
+7
+3
+10
+7
+7
+0
+-5
+7
+4
+7
+9
+255

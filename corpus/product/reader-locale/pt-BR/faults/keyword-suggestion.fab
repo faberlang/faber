@@ -1,0 +1,6 @@
++++ toml
+locale = "pt-BR"
+
++++ faber
+# Fault: misspelled/fullwidth keyword (LOCALE002 suggestion).
+ffunção saudar() { }

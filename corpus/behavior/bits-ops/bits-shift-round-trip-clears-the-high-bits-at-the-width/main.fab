@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-module/src/mir/bits_ops_test.rs::bits_shift_round_trip_clears_the_high_bits_at_the_width"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit b8 a ← 171
+    sit b8 t ← a ⇐ 4 ⇒ 4
+    console.out ⇇ "§\n"(t)
+}
+
++++ text stdout
+0x0b

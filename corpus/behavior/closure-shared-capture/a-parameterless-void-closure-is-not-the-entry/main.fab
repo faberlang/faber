@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/driver/closure_shared_capture_test.rs::param_less_void_closure_is_not_the_entry"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let () → void hello ← fn () → void {
+        console.out ⇇ "§\n"("inner")
+    }
+    console.out ⇇ "§\n"("outer")
+    hello()
+}
+
++++ text stdout
+outer
+inner

@@ -1,0 +1,42 @@
++++ toml
+locale = "en"
+
++++ faber
+fn neg_floor_ops(i32 a, i32 b) → i32 {
+    let i32 q ← a / b
+    let i32 r ← a % b
+    return q + r
+}
+
+fn unsigned_ops(u32 a, u32 b) → u32 {
+    return (a / b) + (a % b)
+}
+
+fn sum_ranges(i32 lo, i32 hi) → i32 {
+    mut i32 acc ← 0
+
+    for range lo ‥ hi step 2 let i {
+        acc ← acc + i
+    }
+
+    for reverse lo … hi step 2 let j {
+        if j ≡ 4 then continue
+
+        acc ← acc + j
+    }
+
+    let i32 limit ← 4
+
+    for exclusive limit let k {
+        acc ← acc + k
+    }
+
+    return acc
+}
+
+main {
+    let i32 x ← neg_floor_ops(-7, 2)
+    let u32 y ← unsigned_ops(7, 2)
+    let i32 z ← sum_ranges(0, 10)
+    let i32 total ← x + (y ↦ i32) + z
+}

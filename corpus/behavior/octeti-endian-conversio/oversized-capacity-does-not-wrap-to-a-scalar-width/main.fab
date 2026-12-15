@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-hir-python/src/bits_test.rs::oversized_bounded_byte_capacity_does_not_wrap_to_scalar_width"
+locale = "en"
+diagnostics = ["E1394"]
+
++++ faber
+import from "norma:console"
+
+# A capacity of 2^61 + 1 bytes times eight bits would wrap to eight in 64-bit
+# arithmetic and look like a one-byte scalar. It is refused as a window that
+# does not match the 2, 4 or 8 byte target width.
+main {
+    let u16 n ← 7
+    let list<b8, [2305843009213693953]> o ← n ↦ list<b8, [2305843009213693953]> via le
+    console.out ⇇ "§\n"( o.length())
+}

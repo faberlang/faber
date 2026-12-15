@@ -1,0 +1,23 @@
++++ toml
+embed = true
+term = "reducta-carry-lockstep-mismatch-la"
+kind = "reject"
+category = "reduction"
+grammar = ["carried_reducta_expr"]
+canonical = false
+summary = "Caput reductionis cum statu fontes aequalis longitudinis non probatos retinere vetat; testis litteralis impar recusatur."
+syntax = "reducta ex <lista> cum <lista> fer <init> ut <status> sit <x> cum <y> { redde <terminus> }"
+related = ["reducta", "et", "itera"]
+locale = "la"
+diagnostics = ["E0924"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+functio plica() → numerus {
+    redde reducta ex [1, 2] cum [10, 20, 30] fer 0 ut acc sit x cum y {
+        redde acc + x * y
+    }
+}

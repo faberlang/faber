@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    mut map<string, int> scores ← empty
+    console.write_line(«empty=§»(scores.is_empty()))
+    scores["alice"] ← 10
+    scores["bob"] ← 20
+    console.write_line(«len=§»(scores.length()))
+    console.write_line(«alice=§»(scores["alice"]))
+    console.write_line(«bob=§»(scores["bob"]))
+
+    let map<string, int> seeded ← { "x": 1, "y": 2 }
+    console.write_line(«seeded=§»(seeded.length()))
+    console.write_line(«x=§»(seeded["x"]))
+
+    mut set<int> odds ← [1, 3, 5]
+    console.write_line(«set_len=§»(odds.length()))
+    odds.add(7)
+    console.write_line(«set_len2=§»(odds.length()))
+    console.write_line(«set_empty=§»(odds.is_empty()))
+
+    let string blank ← ""
+    let string name ← "faber"
+    console.write_line(«blank_empty=§»(blank.is_empty()))
+    console.write_line(«name_empty=§»(name.is_empty()))
+    console.write_line(«starts=§»(name.starts_with("fa")))
+    console.write_line(«lower=§»(name.lowercase()))
+}

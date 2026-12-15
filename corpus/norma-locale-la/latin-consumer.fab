@@ -1,0 +1,18 @@
++++ toml
+locale = "la"
+
++++ faber
+importa ex "norma:console"
+
+# Latin consumer of this library. Keywords are Latin.
+# Public members come from locale/la/pack.toml.
+
+importa ex "norma:text" sit chorda
+
+functio probe() → textus {
+    redde chorda.reverse("abc")
+}
+
+incipit {
+    console.out ⇇ "§\n"( probe())
+}

@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+diagnostics = ["E1324"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:tensor" let tensor
+
+fn bad(tf32[2] a, tf32[2] b) → tf32[4] {
+    return tensor.concat<int, int>(axis 0, [a, b])
+}
+
+main { }

@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::policy_word_conversio_needs_no_recovery_or_channel"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio narrow(numerus x, d64 d) → modulus<u8> {
+    sit modulus<u8> a ← x ↦ modulus<u8>
+    sit saturatus<u8> b ← x ↦ saturatus<u8>
+    sit modulus<u8> c ← b ↦ modulus<u8>
+    sit saturatus<i8> e ← a ↦ saturatus<i8>
+    sit modulus<u8> f ← d ↦ modulus<u8> via half_even
+    sit saturatus<u8> g ← d ↦ saturatus<u8> via half_even
+    sit modulus<u32> h ← 300 ↦ modulus<u32>
+    redde a
+}

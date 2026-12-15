@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/air_purity_test.rs::accepts_logarithmus_tensor_method_in_air_lane"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ radix { lane = "air" }
+functio log_op(tf32[2, 2] x) → tf32[2, 2] {
+    redde x.ln()
+}

@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/named_type_defaults_test.rs::named_type_application_rejects_missing_required_arguments"
+locale = "la"
+diagnostics = ["E1700"]
+
++++ faber
+genus Pair<T, U = textus> {
+    varia T first
+    varia U second
+}
+
+functio use(Pair value) → numerus {
+    redde 1
+}

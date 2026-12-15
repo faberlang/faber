@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/discerne_closed_set_test.rs::family_pattern_over_a_union_that_lacks_it_is_rejected"
+locale = "la"
+diagnostics = ["E0870"]
+
++++ faber
+functio probe(lista<numerus, [4]> ∪ lista<numerus, [8]> values) → vacuum {
+    discerne values {
+        casu lista<numerus> { tacet }
+    }
+}

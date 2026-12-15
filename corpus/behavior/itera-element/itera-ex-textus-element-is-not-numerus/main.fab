@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/itera_element_test.rs::itera_ex_textus_element_is_not_numerus"
+locale = "la"
+diagnostics = ["E0900"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(textus s) → vacuum {
+    itera ex s sit c {
+        sit numerus x ← c
+        console.out ⇇ "§\n"( x)
+    }
+}

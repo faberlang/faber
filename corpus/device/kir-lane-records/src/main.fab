@@ -1,0 +1,57 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Record values in a lane kernel, on the CPU device through KIR.
+#
+#   faber run radix/corpus/acceptance/kir-lane-records
+#
+# A class built in the lane is held one variable per field: a `mut` field is
+# written (`p.a ← …`), a record is nested in a record and copied into it, and an
+# integer field is converted for the float result. The Metal route of the old
+# emitter cannot store into a record field, so this package runs on the CPU
+# device (`[device]` in `faber.toml`).
+class Pair {
+    mut f32 a
+    mut f32 b
+}
+
+class Span {
+    let Pair lo
+    let i32 count
+}
+
+@ public
+kernel mix(tensor<f32, [4]> input, mut tensor<f32, [4]> output) → void {
+    for from input at [i] thread lane let x {
+        mut Pair p ← Pair { a = x, b = x * 2.0 }
+        p.a ← p.a + 1.0
+        let Span s ← Span { lo = Pair { a = p.a, b = p.b }, count = 3 }
+
+        if s.count ≻ 2 {
+            output[[i]] ← s.lo.a * s.lo.b + (s.count ↦ f32)
+        }
+        else {
+            output[[i]] ← 0.0
+        }
+    }
+}
+
+main {
+    let list<f32, [4]> values ← [1.0, 2.0, 4.0, 8.0]
+    let tensor<f32, [4]> input ← values ↦ tensor<f32, [4]>
+    mut tensor<f32, [4]> output ← empty
+    mix(input, mut output)
+    console.out ⇇ "§\n"( output[[0]])
+    console.out ⇇ "§\n"( output[[1]])
+    console.out ⇇ "§\n"( output[[2]])
+    console.out ⇇ "§\n"( output[[3]])
+}
+
++++ text stdout
+7.0
+15.0
+43.0
+147.0

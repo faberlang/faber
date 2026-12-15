@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bf16_conversio_test.rs::bf16_to_u16_pattern_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio bits(bf16 x) → u16 {
+    redde (x ↦ b16) ↦ u16
+}

@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+
++++ faber
+# A kernel library: a size-generic public kernel, plus a private helper kernel
+# that never crosses the module boundary.
+module lib
+
+@ public
+kernel add<size N>(tensor<f32, [N]> a, tensor<f32, [N]> b, mut tensor<f32, [N]> out) → void {
+    for from a at [i] thread lane let x {
+        out[i] ← x + b[i]
+    }
+}

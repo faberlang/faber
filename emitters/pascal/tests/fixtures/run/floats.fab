@@ -1,0 +1,75 @@
++++ toml
+locale = "en"
+
++++ faber
+fn half(float x) → float {
+    return x ÷ 2.0
+}
+
+main {
+    print 1e25
+    print 1e300
+    print 1.7976931348623157e308
+    print 6.02214076e23
+    print 18446744073709551616.0
+    print 1.8446744073709552e19
+    print 2.2250738585072014e-308
+    print 1e-20
+    print 1.2345e-17
+    print 1e-300
+    print 0.1
+    print 0.30000000000000004
+    print 1.0 ÷ 3.0
+    print 123456789012345680.0
+    print 9007199254740993.0
+    print 4503599627370497.5
+    print 801846667525819.25
+    print 0.5
+    print 100.0
+    print 0.000001234
+    print 2.5e-10
+    print 9.039853383018716e-5
+    print 94.69121601749095
+    print 0.0000000006401879471190246
+    print 29952249964573151232.0
+    print half(7.0)
+    print half(2.2250738585072014e-308)
+    print half(half(2.2250738585072014e-308))
+    print half(1e-300) * half(1e-300)
+    let float zero ← 0.0
+    let float one ← 1.0
+    let float huge ← 1e308
+    let float notnum ← zero ÷ zero
+    print one ÷ zero
+    print -one ÷ zero
+    print notnum
+    print -notnum
+    print zero
+    print -zero
+    print one ÷ -zero
+    print huge * 10.0
+    print huge - huge
+    print -huge * 10.0
+
+    if notnum ≡ notnum {
+        print "equal"
+    }
+    else {
+        print "not equal"
+    }
+
+    if notnum ≢ notnum {
+        print "differ"
+    }
+
+    if notnum ≺ 1.0 {
+        print "less"
+    }
+    else {
+        print "not less"
+    }
+
+    if one ÷ zero ≻ huge {
+        print "beyond"
+    }
+}

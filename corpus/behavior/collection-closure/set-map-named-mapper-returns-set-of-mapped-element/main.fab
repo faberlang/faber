@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/collection_closure_test.rs::set_map_named_mapper_returns_set_of_mapped_element"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio label(numerus n) → textus {
+    redde "§"(n)
+}
+
+functio labels(copia<numerus> s) → copia<textus> {
+    redde s.mappata(label)
+}

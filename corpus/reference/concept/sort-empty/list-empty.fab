@@ -1,0 +1,29 @@
++++ toml
+embed = true
+locale = "la"
+term = "sort-empty"
+kind = "concept"
+category = "sort"
+grammar = ["sort_expr", "sort_direction", "sort_body"]
+canonical = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Sorting an empty list gives an empty list in both directions.
+incipit {
+    sit lista<numerus> xs ← vacua
+    sit lista<numerus> up ← ordinata via ascendens ex xs
+    sit lista<numerus> down ← ordinata via descendens ex xs
+    console.out ⇇ "§\n"(up)
+    console.out ⇇ "§\n"(down)
+    console.out ⇇ "§\n"(up.longitudo())
+}
+
++++ text stdout
+[]
+[]
+0

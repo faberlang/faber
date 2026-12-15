@@ -1,0 +1,74 @@
++++ toml
+locale = "en"
+
++++ faber
+enum Kind {
+    plain,
+    fizz,
+    buzz,
+    both
+}
+
+class Tally {
+    mut int fizzes
+    mut int buzzes
+}
+
+fn kind_of(int n) → Kind {
+    if n % 15 ≡ 0 then return both
+
+    if n % 3 ≡ 0 then return fizz
+
+    if n % 5 ≡ 0 then return buzz
+
+    return Kind.plain
+}
+
+fn note(mut Tally t, Kind k) → void {
+    match k {
+        case fizz {
+            t.fizzes ← t.fizzes + 1
+        }
+        case buzz {
+            t.buzzes ← t.buzzes + 1
+        }
+        case both {
+            t.fizzes ← t.fizzes + 1
+            t.buzzes ← t.buzzes + 1
+        }
+        case _ {
+        }
+    }
+}
+
+fn word(int n) → string {
+    switch kind_of(n) {
+        case fizz {
+            return "Fizz"
+        }
+        case buzz {
+            return "Buzz"
+        }
+        case both {
+            return "FizzBuzz"
+        }
+        default {
+            return "."
+        }
+    }
+}
+
+main {
+    mut Tally tally ← Tally { fizzes = 0, buzzes = 0 }
+    mut string line ← ""
+
+    for range 1 … 15 let n {
+        note(mut tally, kind_of(n))
+        line ← line + word(n)
+    }
+
+    print line
+    print line.length()
+    print tally.fizzes
+    print tally.buzzes
+}

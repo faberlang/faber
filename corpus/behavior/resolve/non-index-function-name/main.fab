@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::reports_non_index_function_name_with_structured_event"
+locale = "la"
+diagnostics = ["E0882"]
+
++++ faber
+functio f<T>(tensor<numerus, T> value) → vacuum {}

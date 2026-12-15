@@ -1,0 +1,75 @@
++++ toml
+origin = "crates/radix-module/src/mir/reducta_filum_test.rs::thread_argmax_and_argmin_ties_go_to_the_lowest_coordinate"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn t_argmax<size N>(tf32[N] a) → i32 {
+    return reduce via argmax from a at [i] thread lane let s {
+        return s
+    } coalesce (-1) ↦ i32
+}
+
+@ kernel
+@ public
+fn t_argmin<size N>(tf32[N] a) → i32 {
+    return reduce via argmin from a at [i] thread lane let s {
+        return s
+    } coalesce (-1) ↦ i32
+}
+
+@ kernel
+@ public
+fn t_argmax_store<size N>(tf32[N] a, mut ti32[1] out) → void {
+    out[0] ← reduce via argmax from a at [i] thread lane let s {
+        return s
+    } coalesce (-1) ↦ i32
+}
+
+@ kernel
+@ public
+fn t_argmin_store<size N>(tf32[N] a, mut ti32[1] out) → void {
+    out[0] ← reduce via argmin from a at [i] thread lane let s {
+        return s
+    } coalesce (-1) ↦ i32
+}
+
+fn p_argmax<size N>(tf32[N] a) → int {
+    return reduce via argmax from a at [i] let s {
+        return s
+    } coalesce (-1)
+}
+
+fn p_argmin<size N>(tf32[N] a) → int {
+    return reduce via argmin from a at [i] let s {
+        return s
+    } coalesce (-1)
+}
+
+main {
+    let tf32[5] hi ← [3.0, 1.0, 3.0, 2.0, 3.0] ↦ tensor<f32, [5]>
+    let tf32[5] lo ← [4.0, 2.0, 5.0, 2.0, 9.0] ↦ tensor<f32, [5]>
+    mut ti32[1] at ← ti32[1] {}
+    console.out ⇇ "§\n"(t_argmax(hi))
+    console.out ⇇ "§\n"(t_argmin(lo))
+    console.out ⇇ "§\n"(p_argmax(hi))
+    console.out ⇇ "§\n"(p_argmin(lo))
+    t_argmax_store(hi, mut at)
+    console.out ⇇ "§\n"(at[0])
+    t_argmin_store(lo, mut at)
+    console.out ⇇ "§\n"(at[0])
+}
+
++++ text stdout
+0
+1
+0
+1
+0
+1

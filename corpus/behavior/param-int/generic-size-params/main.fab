@@ -1,0 +1,50 @@
++++ toml
+origin = "issue 6782 / 6908"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn keep_signed<size W>(signed[W] x) → signed[W] {
+    return x
+}
+
+fn keep_unsigned<size W>(unsigned[W] x) → unsigned[W] {
+    return x
+}
+
+fn keep_wider<size W>(signed[W + 8] x) → signed[W + 8] {
+    return x
+}
+
+fn cast_signed<size W>(i64 x) → signed[W] ⇥ string {
+    return x ↦ signed[W]
+}
+
+main {
+    let signed[8] s8 ← keep_signed<size 8>(-100)
+    let unsigned[16] u16_v ← keep_unsigned<size 16>(4000)
+    let signed[16] s16 ← keep_wider<size 8>(-300)
+    let signed[16] s16_cast ← cast_signed<size 16>(-42) ⊥ 0
+    let signed[128] s128_in ← -100000000000000000000
+    let unsigned[128] u128_in ← 100000000000000000000
+    let signed[128] s128 ← keep_signed<size 128>(s128_in)
+    let unsigned[128] u128_v ← keep_unsigned<size 128>(u128_in)
+    console.out ⇇ "§\n"(s8)
+    console.out ⇇ "§\n"(u16_v)
+    console.out ⇇ "§\n"(s16)
+    console.out ⇇ "§\n"(s16_cast)
+    console.out ⇇ "§\n"(s128)
+    console.out ⇇ "§\n"(u128_v)
+}
+
++++ text stdout
+-100
+4000
+-300
+-42
+-100000000000000000000
+100000000000000000000

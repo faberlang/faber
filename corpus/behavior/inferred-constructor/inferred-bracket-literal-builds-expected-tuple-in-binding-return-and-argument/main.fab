@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::inferred_bracket_literal_builds_expected_tuple_in_binding_return_and_argument"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio f() → iuncta<numerus, textus> {
+    redde [1, "a"]
+}
+
+functio g(iuncta<numerus, textus> t) → numerus {
+    redde t[0]
+}
+
+incipit {
+    sit iuncta<numerus, textus> t ← [1, "a"]
+    sit iuncta<numerus, numerus> v ← [5, 6]
+    sit lista<numerus> xs ← [1, 2]
+    console.out ⇇ "§\n"(g([3, "c"]))
+    console.out ⇇ "§\n"(g([4, "d"]))
+}

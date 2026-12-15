@@ -1,0 +1,21 @@
++++ toml
+embed = true
+term = "comptime-float-infinity-arrow"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "A float constant returned by comptime is checked at a trapping store."
+syntax = "const f64 BAD = comptime { return ∞ }"
+related = ["trapping"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+const f64 BAD = comptime { return ∞ }
+main {
+    let trapping<f32> bad ← BAD
+}

@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
++++ faber
+class Point {
+    mut int x
+    mut int y
+}
+
+fn norm1(Point p) → int {
+    return p.x + p.y
+}
+
+main {
+    let Point p ← Point { x = 3, y = 4 }
+    print norm1(p)
+}

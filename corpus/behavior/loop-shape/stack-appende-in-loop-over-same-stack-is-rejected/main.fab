@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/loop_shape_test.rs::stack_appende_in_loop_over_same_stack_is_rejected"
+locale = "la"
+diagnostics = ["E1192"]
+
++++ faber
+functio f(varia stack<numerus> s) → vacuum {
+    itera ex s sit x {
+        s.appende(x)
+    }
+}

@@ -1,0 +1,23 @@
++++ toml
+origin = "issue 6782 / 6908"
+locale = "en"
+diagnostics = ["E1916"]
+
++++ faber
+kernel bad_signed_sig(signed x) → i64 {
+    return x
+}
+
+kernel bad_unsigned_sig(unsigned x) → u64 {
+    return x
+}
+
+kernel bad_signed_body(i64 x) → i64 {
+    let signed y ← x
+    return y
+}
+
+kernel bad_unsigned_body(u64 x) → u64 {
+    let unsigned y ← x
+    return y
+}

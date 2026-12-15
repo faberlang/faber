@@ -1,0 +1,62 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/sermo_fault_test.rs::failable_row_error_is_the_propagated_fault"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A registered conversion row that is itself failable is applied on the
+# propagation edge: the row's own failure (and its success value) reach the
+# same alternate exit. The row throws Perit for kind NotFound, so the
+# missing file prints "perit".
+union Fault {
+    Absens,
+    Perit
+}
+
+fn kind_of(value raw) → string {
+    do {
+        let map<string, value> record ← raw ↦ map<string, value>
+        let string kind ← record["kind"] ↦ string
+        return kind
+    }
+    catch err {
+        return ""
+    }
+}
+
+@ conversion
+fn convert_error(value raw) → Fault ⇥ Fault {
+    if kind_of(raw) ≡ "NotFound" {
+        throw variant Perit
+    }
+
+    return variant Absens
+}
+
+fn read(string p) → string ⇥ Fault {
+    return call 'solum:lege' (p) ↦ string
+}
+
+main {
+    do {
+        let string text ← read("/nonexistent/e71f077f/failable-row.txt")
+        console.out ⇇ "§\n"(text)
+    }
+    catch err {
+        match err {
+            case Absens {
+                console.out ⇇ "§\n"("absens")
+            }
+            case Perit {
+                console.out ⇇ "§\n"("perit")
+            }
+        }
+    }
+}
+
++++ text stdout
+perit

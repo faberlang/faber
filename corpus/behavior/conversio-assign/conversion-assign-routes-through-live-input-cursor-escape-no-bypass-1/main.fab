@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::conversion_assign_routes_through_live_input_cursor_escape_no_bypass"
+locale = "la"
+diagnostics = ["E0944"]
+
++++ faber
+incipit {
+  sit sermo s ← ad 'runtime:echo' ("salve")
+  sit tuus<textus> t ← s.tuus<textus>()
+  sit fiunt<scrinium<textus>> c ← t.cursor()
+  c ↤ t.cursor()
+}

@@ -1,0 +1,29 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Unary scalar math lifts over matrix cells cell by cell: each cell goes
+# through its scalar operation and the result matrix is assembled. Absolute
+# value also takes integer cells.
+incipit {
+    sit matrix<f32, [2, 2]> m ← [[-1.5, 2.5], [-3.5, 4.5]] ↦ matrix<f32, [2, 2]>
+    console.out ⇇ "§\n"(m.abs())
+    sit matrix<f32, [2, 2]> p ← [[4.0, 9.0], [16.0, 25.0]] ↦ matrix<f32, [2, 2]>
+    console.out ⇇ "§\n"(p.sqrt())
+    console.out ⇇ "§\n"(p.sin())
+    sit matrix<i32, [2, 2]> n ← [[-5, 6], [7, -8]] ↦ matrix<i32, [2, 2]>
+    console.out ⇇ "§\n"(n.abs())
+}
+
++++ text stdout
+[[1.5, 2.5], [3.5, 4.5]]
+[[2.0, 3.0], [4.0, 5.0]]
+[[-0.7568025, 0.4121185], [-0.2879033, -0.13235176]]
+[[5, 6], [7, 8]]
+
++++ text stderr

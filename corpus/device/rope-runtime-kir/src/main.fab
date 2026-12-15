@@ -1,0 +1,72 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+const size D = 2
+
+@ public
+kernel rope<size T, size N, size P>(int pos, tensor<f32, [T, N]> x, tensor<f32, [T, P, 3]> table) → tensor<f32, [T, N]> {
+    return x.rope<size 2>(pos, table)
+}
+
+fn runtime(int value) → int {
+    return value
+}
+
+main {
+    let int rows ← runtime(2)
+    let int width ← runtime(2)
+    let int dim ← runtime(2)
+    let int pos ← runtime(1)
+    let size T ← rows
+    let size N ← width
+    let size P ← dim / 2
+
+    mut tensor<f32, [size T, size N]> x ← tf32[size T, size N] {}
+
+    for exclusive rows let row {
+        x[[row, 0]] ← 1.0 + (row ↦ f32)
+        x[[row, 1]] ← 0.5 + (row ↦ f32)
+    }
+
+    mut list<f32> table_values ← []
+
+    for exclusive rows {
+        let f32 angle ← pos ↦ f32
+        table_values.append(0.0)
+        table_values.append(angle.cos())
+        table_values.append(angle.sin())
+    }
+
+    let tensor<f32, [size T, size P, 3]> table ← table_values ↦ tensor<f32, [size T, size P, 3]>
+    let tensor<f32, [size T, size N]> y ← rope<size T, size N, size P>(pos, x, table)
+
+    mut bool valid ← true
+
+    for exclusive rows let row {
+        let f32 x0 ← 1.0 + (row ↦ f32)
+        let f32 x1 ← 0.5 + (row ↦ f32)
+        let f32 cosine ← table[[row, 0, 1]]
+        let f32 sine ← table[[row, 0, 2]]
+        let f32 expected0 ← x0 * cosine - x1 * sine
+        let f32 expected1 ← x0 * sine + x1 * cosine
+        let f32 error0 ← y[[row, 0]] - expected0
+        let f32 error1 ← y[[row, 1]] - expected1
+
+        if error0 ≻ 0.0001 or error0 ≺ -0.0001 or error1 ≻ 0.0001 or error1 ≺ -0.0001 {
+            valid ← false
+        }
+    }
+
+    if valid {
+        console.out ⇇ "§\n"( "PASS")
+    }
+    else {
+        console.out ⇇ "§\n"( "FAIL")
+    }
+}
+
++++ text stdout
+PASS

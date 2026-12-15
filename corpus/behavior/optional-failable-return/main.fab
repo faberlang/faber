@@ -1,0 +1,69 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Cursor {
+    let string corpus
+    let int window
+}
+
+union ReadError {
+    Missing {
+        string message
+    }
+}
+
+fn read_text(string path) → string ⇥ ReadError {
+    require path ≢ "" throw variant Missing { message = "missing" }
+    return path
+}
+
+fn parse(string wire) → Cursor ∪ none {
+    if wire ≡ "empty" then return null
+
+    return Cursor { corpus = wire, window = 1 }
+}
+
+fn load(string path) → Cursor ∪ none ⇥ ReadError {
+    require path ≢ "invalid" throw variant Missing { message = "invalid" }
+    mut string wire ← ""
+
+    do {
+        wire ← read_text(path)
+    }
+    catch err {
+        return null
+    }
+
+    return parse(wire)
+}
+
+fn show(string path) {
+    do {
+        let Cursor ∪ none found ← load(path)
+        let Cursor fallback ← Cursor { corpus = "none", window = 0 }
+        let Cursor cursor ← found coalesce fallback
+        console.out ⇇ "§\n"(cursor.corpus)
+    }
+    catch err {
+        console.out ⇇ "§\n"("error")
+    }
+}
+
+main {
+    show("cursor")
+    show("")
+    show("empty")
+    show("invalid")
+}
+
++++ text stdout
+cursor
+none
+none
+error

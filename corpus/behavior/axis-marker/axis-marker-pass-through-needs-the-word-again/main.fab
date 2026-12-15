@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/axis_marker_test.rs::axis_marker_pass_through_needs_the_word_again"
+locale = "la"
+diagnostics = ["E1547"]
+
++++ faber
+functio rows(axis numerus a) → numerus { redde a + 1 }
+functio bare_pass(axis numerus a) → numerus { redde rows(a) }
+incipit { }

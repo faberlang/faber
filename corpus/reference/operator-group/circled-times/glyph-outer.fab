@@ -1,0 +1,60 @@
++++ toml
+embed = true
+term = "⊗"
+explains = ["⊗"]
+kind = "operator-group"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "conversio_expr", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+productions = ["multiplicative_expr"]
+category = "tensor"
+canonical = true
+summary = "Glyph outer product: vector ⊗ vector yields the rank-summed matrix of pairwise products."
+syntax = "<expression> ⊗ <expression>"
+related = ["vector", "matrix"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+\texttt{⊗} on two vectors is the outer product: every left lane is paired with
+every right lane,
+\[
+  (a \otimes b)_{ij} \;=\; a_i \, b_j ,
+\]
+so a width-3 vector and a width-2 vector give a $3 \times 2$ matrix. The rank
+adds, $1 + 1 = 2$; rows come from the left operand and columns from the right.
+For \texttt{[1.0, 2.0, 3.0] ⊗ [4.0, 5.0]} the matrix is
+\texttt{[[4.0, 5.0], [8.0, 10.0], [12.0, 15.0]]}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Bind the result to a matrix whose shape is the two widths,
+        \texttt{matrix<f32, [3, 2]>}.
+  \item Feed the matrix to \texttt{⊙} or \texttt{⋅} for outer-product updates.
+  \item Use \texttt{⋅} for the inner product that collapses vectors to a scalar.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Applying it to matrices or tensors (\texttt{E1157}):}
+        \texttt{matrix ⊗ matrix} and \texttt{tensor ⊗ tensor} are refused; the
+        glyph is vector by vector.
+  \item \textbf{Giving it a scalar (\texttt{E1157}):} \texttt{a ⊗ 2.0} is
+        refused; scale with \texttt{*}.
+  \item \textbf{Swapping the orientation:} \texttt{a ⊗ b} and \texttt{b ⊗ a} are
+        transposes of each other, so rows follow the left operand.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+main {
+    let vf32[3] a ← [1.0, 2.0, 3.0] ↦ vector<f32, [3]>
+    let vf32[2] b ← [4.0, 5.0] ↦ vector<f32, [2]>
+    let matrix<f32, [3, 2]> o ← a ⊗ b
+    console.out ⇇ "§\n"(o)
+}
+
++++ text stdout
+[[4.0, 5.0], [8.0, 10.0], [12.0, 15.0]]

@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+
+[case.expect]
+stderr_contains = ["W0064", "42 73\n"]
+
++++ faber
+main {
+    warn 42, 73
+}
+
++++ text stdout

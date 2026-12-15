@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn fallback() → list<int> {
+    console.out ⇇ "§\n"(90)
+    return [7]
+}
+
+main {
+    mut list<int> xs ← [1]
+    mut list<int> ys ← [2]
+    mut list<int> ∪ none selected ← when false then xs else ys
+    let list<int> ∪ none original ← selected
+    mut list<int> result ← selected coalesce fallback()
+    mut list<int> ∪ none middle ← result
+    mut list<int> descendant ← middle coalesce fallback()
+    let list<int> ∪ none peer ← descendant
+    result.append(3)
+    console.out ⇇ "§\n"(xs.length())
+    console.out ⇇ "§\n"(ys.length())
+    console.out ⇇ "§\n"(original!length())
+    console.out ⇇ "§\n"(peer!length())
+    xs.append(4)
+    console.out ⇇ "§\n"(result.length())
+    ys.append(5)
+    console.out ⇇ "§\n"(result.length())
+    console.out ⇇ "§\n"(peer!length())
+    descendant.append(6)
+    console.out ⇇ "§\n"(ys.length())
+    console.out ⇇ "§\n"(original!length())
+}
+
++++ text stdout
+1
+2
+2
+2
+2
+3
+3
+4
+4

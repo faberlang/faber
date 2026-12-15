@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+diagnostics = ["E0353"]
+
+[routes]
+clock = "@demo/clock"
+
++++ faber
+import from "norma:console"
+
+# `call` is the route opener; the handler annotation is `answer`.
+@ call 'clock/now'
+fn nunc() → int {
+    return 1
+}
+
+main {
+    console.out ⇇ "§\n"( nunc())
+}

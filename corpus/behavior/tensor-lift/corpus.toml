@@ -1,0 +1,5 @@
+# The tensor-lift case cluster as its own suite root, so
+# `faber corpus corpus/behavior/tensor-lift --filter <case>` runs the cluster
+# instead of refusing the directory as one bare package.
+version = 1
+cases_dir = "."

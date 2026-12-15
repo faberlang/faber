@@ -1,0 +1,105 @@
++++ toml
+embed = true
+term = "clausura"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "incipit_stmt", "fixum_decl", "clausura_expr", "clausura_param", "clausura_params", "return_clause", "expr_stmt", "assignment", "itera_stmt", "expression", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "literal", "nota_stmt"]
+category = "function"
+canonical = false
+summary = "A capturing closure shares enclosing bindings by reference; bounded buffers cannot be captured and must be passed as parameters."
+syntax = "fn (<params>) capture → <type> ∴ <expression>"
+aliases = ["shared capture", "capture by reference"]
+related = ["clausura", "∴"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# clausura — shared capture (captured names are the enclosing bindings)
+# =============================================================================
+#
+# What this teaches:
+#   • By reference — a capturing closure does not copy what it captures; a
+#     captured name IS the enclosing binding, so a later outer write is
+#     visible inside the closure. Bounded buffers are the exception: pass
+#     them as closure parameters rather than capturing them (SEM067).
+#   • Writes flow out — a closure that assigns a captured `mut` binding changes the
+#     enclosing binding; an escaping closure (`counter`) keeps its own
+#     binding alive
+#   • Fresh loop bindings — `for … let i` binds a new `i` each iteration,
+#     so closures made in a loop each see their own value
+#
+# Common mistakes:
+#   • expecting a snapshot — capture is not a copy; read the value into a
+#     `let` first if a snapshot is wanted
+#
+# See also: clausura, ∴
+# =============================================================================
+
+# clausura — shared capture
+#
+# EXPECTED OUTPUT:
+#   shared-capture.expected
+
+fn counter() → () capture → int {
+    mut int c ← 0
+    return fn () capture → int {
+        c ← c + 1
+        return c
+    }
+}
+
+fn adder(int k) → (int) capture → int {
+    return fn (int x) capture → int ∴ x + k
+}
+
+main {
+    # An outer write after capture is visible inside.
+    mut int n ← 1
+    let () capture → int peek ← fn () capture → int ∴ n
+    n ← 5
+    console.out ⇇ "§\n"(peek())
+
+    # A closure write is visible outside.
+    let () capture → void bump ← fn () capture → void {
+        n ← n + 1
+    }
+    bump()
+    console.out ⇇ "§\n"(n)
+
+    # Each escaping counter owns its binding.
+    let () capture → int k ← counter()
+    let () capture → int j ← counter()
+    console.out ⇇ "§\n"(k())
+    console.out ⇇ "§\n"(k())
+    console.out ⇇ "§\n"(j())
+
+    # Loop bindings are fresh per iteration.
+    mut list<() capture → int> fs ← empty
+
+    for exclusive 3 let i {
+        fs.append(fn () capture → int ∴ i * 10)
+    }
+
+    for from fs let f {
+        console.out ⇇ "§\n"(f())
+    }
+
+    # An escaping closure keeps its captured parameter.
+    let (int) capture → int add5 ← adder(5)
+    console.out ⇇ "§\n"(add5(1))
+}
+
++++ text stdout
+5
+6
+1
+2
+1
+0
+10
+20
+6

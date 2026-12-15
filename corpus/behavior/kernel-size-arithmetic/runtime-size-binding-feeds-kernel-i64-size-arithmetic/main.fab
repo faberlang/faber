@@ -1,0 +1,43 @@
++++ toml
+origin = "issue-2794"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A kernel's size parameters feed i64 arithmetic (`NR - 2`, a clamp against
+# `NR - 1`) while the caller binds the size at run time from a number and
+# builds the tensor at that extent. The kernel reads `c` at both computed
+# indices and writes the sum into the walked tensor.
+@ publica
+nucleum k<magnitudo NR, magnitudo N>(tensor<f32, [NR]> c, varia tensor<f32, [N]> r) → vacuum {
+    itera ex r apud [i] filum lane sit x {
+        sit i64 u ← NR - 2
+        sit i64 ip ← (i + 1).maximus(0).minimus(NR - 1)
+        r[[i]] ← c[[u]] + c[[ip]] + x
+    }
+}
+
+incipit {
+    sit numerus nr ← 5
+    sit magnitudo NR ← nr
+    varia tensor<f32, [magnitudo NR]> c ← tf32[magnitudo NR] {}
+    varia tensor<f32, [magnitudo 2]> r ← [1.0, 2.0] ↦ tensor<f32, [magnitudo 2]>
+
+    itera ante 5 sit i {
+        c[[i]] ← (i + 1) ↦ f32
+    }
+
+    k<magnitudo NR, magnitudo 2>(c, varia r)
+
+    itera ante 2 sit i {
+        console.out ⇇ "§\n"("§ §"(i, r[[i]]))
+    }
+}
+
++++ text stdout
+0 7.0
+1 9.0

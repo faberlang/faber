@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/expr_test.rs::rejects_trailing_comma_in_ratio_constructor_fields"
+locale = "la"
+diagnostics = ["E0175"]
+
++++ faber
+incipit { sit _ point ← ratio<g: f32> { g = 1.0, } }

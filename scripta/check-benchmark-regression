@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Check benchmark results against a committed baseline for regression.
+#
+# Usage:
+#   ./scripta/check-benchmark-regression BASELINE.json [CURRENT.json]
+#
+# If CURRENT.json is omitted, reads from stdin.
+# Returns exit 0 (pass) or exit 1 (regression detected, or any fail-closed
+# condition: vanished/new labels, rows without a positive numeric median_ms,
+# zero labels, or a stale baseline triple).
+#
+# Thresholds are per-label max(floor, 3*sigma) from the committed same-commit
+# noise table (scripta/benchmarks/noise-table.json); the floor defaults to 10%.
+#
+# Environment variables:
+#   BENCH_REGRESSION_THRESHOLD   Percentage floor (default: 10); per-label
+#                                noise thresholds still apply
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+exec python3 scripta/check-benchmark-regression.py "$@"

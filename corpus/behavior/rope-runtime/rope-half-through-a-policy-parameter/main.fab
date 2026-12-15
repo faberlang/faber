@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Forwarding `<via Layout>` through a generic helper dispatches both rope layouts:
+# interleaved rotates (x[0], x[1]) so the unit lands at x[1], while half rotates
+# (x[0], x[2]) so the unit lands at x[2].
+fn apply_rope<size D, via Layout ∈ [interleaved, half]>(tensor<f32, [4]> x, int pos, tensor<f32, [1, 2, 3]> table) → tensor<f32, [4]> {
+    return x.rope<size D, via Layout>(pos, table)
+}
+
+main {
+    let list<f32> flat ← [1.0, 0.0, 0.0, 0.0]
+    let tensor<f32, [4]> x ← flat ↦ tensor<f32, [4]>
+    let list<f32> table_flat ← [0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
+    let tensor<f32, [1, 2, 3]> rope_table ← table_flat ↦ tensor<f32, [1, 2, 3]>
+    console.out ⇇ "§\n"( apply_rope<size 4, via interleaved>(x, 0, rope_table))
+    console.out ⇇ "§\n"( apply_rope<size 4, via half>(x, 0, rope_table))
+}
+
++++ text stdout
+[0.0, 1.0, 0.0, 0.0]
+[0.0, 0.0, 1.0, 0.0]

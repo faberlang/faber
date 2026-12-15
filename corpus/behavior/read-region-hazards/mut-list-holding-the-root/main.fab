@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A mut list of tensors can hold the caller's own tensor: a write through the
+# list is visible to the by-value tensor read afterwards.
+fn leaf(tensor<i32, [2, 3]> t, i32 j) → i32 {
+    return t[[0, j]]
+}
+
+fn top(tensor<i32, [2, 3]> t, mut list<tensor<i32, [2, 3]>> ls, i32 j) → i32 {
+    let i32 a ← leaf(t, j)
+    ls[0][[0, 0]] ← 100
+    return a + t[[0, 0]] + leaf(t, 0)
+}
+
+main {
+    mut tensor<i32, [2, 3]> a ← [[1, 2, 3], [4, 5, 6]] ↦ tensor<i32, [2, 3]>
+    mut list<tensor<i32, [2, 3]>> l ← [a]
+    console.out ⇇ "§\n"(top(a, mut l, 1))
+    console.out ⇇ "§\n"(a[[0, 0]])
+    console.out ⇇ "§\n"(l[0][[0, 0]])
+}
+
++++ text stdout
+202
+100
+100

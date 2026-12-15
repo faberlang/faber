@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Handoff-cache key gate: a saved handoff cache key carries the run attempt.
+
+A rerun keeps ``github.run_id`` and a cache entry's key is immutable, so a
+second attempt's ``actions/cache/save`` of a key the first attempt created is
+refused and the rerun's results never enter the handoff chain (the defect
+#5697 removed from main-corpus.yml). Every workflow handoff cache therefore
+keys both its restore and its save by ``github.run_id`` and
+``github.run_attempt``, and the attempt rides at the end of the key so the
+unchanged ``restore-keys`` prefix still hands the newest entry to the next run.
+
+Rules, per ``.github/workflows/*.yml``:
+
+- every ``actions/cache/save@v4`` step's ``key`` ends with
+  ``-${{ github.run_id }}-${{ github.run_attempt }}``;
+- every ``actions/cache/restore@v4`` step's ``key`` is the same expression;
+- the key's prefix before that suffix is exactly one of the file's
+  ``restore-keys`` entries, so the next run's prefix restore finds it.
+
+Stdlib-only python3; reads the committed workflows, runs nothing.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+WORKFLOWS = Path(__file__).resolve().parent.parent / ".github" / "workflows"
+
+ATTEMPT_SUFFIX = "${{ github.run_id }}-${{ github.run_attempt }}"
+RUN_ATTEMPT = "github.run_attempt"
+RUN_ID = "github.run_id"
+
+USES = re.compile(
+    r"^\s*(?:-\s+)?uses:\s*(?P<uses>actions/cache/(?P<kind>save|restore)@\S*)\s*$"
+)
+STEP_START = re.compile(r"^\s*-\s")
+
+
+def _step_fields(lines: list[str], start: int) -> dict[str, str]:
+    """Collect ``key`` and ``restore-keys`` from the step that starts at ``start``."""
+    indent = len(lines[start]) - len(lines[start].lstrip())
+    fields: dict[str, str] = {}
+    for line in lines[start + 1 :]:
+        stripped = line.strip()
+        line_indent = len(line) - len(line.lstrip())
+        if stripped and line_indent <= indent and STEP_START.match(line):
+            break
+        if not stripped:
+            continue
+        match = re.match(r"^\s*(key|restore-keys):\s*(.*?)\s*$", line)
+        if match and match.group(1) not in fields:
+            fields[match.group(1)] = match.group(2)
+    return fields
+
+
+def handoff_steps(text: str) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """Return ``(restores, saves)`` field maps for the workflow text."""
+    lines = text.splitlines()
+    restores: list[dict[str, str]] = []
+    saves: list[dict[str, str]] = []
+    for index, line in enumerate(lines):
+        match = USES.match(line)
+        if not match:
+            continue
+        fields = _step_fields(lines, index)
+        (saves if match.group("kind") == "save" else restores).append(fields)
+    return restores, saves
+
+
+def workflow_problems(workflow: Path, text: str) -> list[str]:
+    """Every rule violation in one workflow's handoff cache steps."""
+    problems: list[str] = []
+    restores, saves = handoff_steps(text)
+    prefixes = {fields.get("restore-keys", "") for fields in restores} - {""}
+    keys = {fields.get("key", "") for fields in restores} - {""}
+
+    for fields in restores:
+        key = fields.get("key", "")
+        if RUN_ID not in key or RUN_ATTEMPT not in key:
+            problems.append(
+                f"{workflow}: cache restore key `{key}` must carry "
+                f"`{RUN_ID}` and `{RUN_ATTEMPT}`"
+            )
+        if not fields.get("restore-keys"):
+            problems.append(f"{workflow}: cache restore of `{key}` keeps no restore-keys prefix")
+
+    for fields in saves:
+        key = fields.get("key", "")
+        if RUN_ID not in key or RUN_ATTEMPT not in key:
+            problems.append(
+                f"{workflow}: cache save key `{key}` must carry "
+                f"`{RUN_ID}` and `{RUN_ATTEMPT}`"
+            )
+            continue
+        if key not in keys:
+            problems.append(
+                f"{workflow}: cache save key `{key}` has no restore step with the same key"
+            )
+        if not key.endswith("-" + ATTEMPT_SUFFIX):
+            problems.append(
+                f"{workflow}: cache save key `{key}` must end with `-{ATTEMPT_SUFFIX}` "
+                "so the prefix stays the prefix of every attempt"
+            )
+            continue
+        prefix = key[: -len(ATTEMPT_SUFFIX)]
+        if prefix not in prefixes:
+            problems.append(
+                f"{workflow}: cache save key prefix `{prefix}` is not a restore-keys "
+                f"entry ({sorted(prefixes)}), so the next run cannot restore it"
+            )
+    return problems
+
+
+def run_gate(root: Path = WORKFLOWS) -> list[str]:
+    problems: list[str] = []
+    workflows = sorted(root.glob("*.yml"))
+    if not workflows:
+        return [f"{root}: no workflow files found"]
+    for workflow in workflows:
+        problems.extend(workflow_problems(workflow, workflow.read_text(encoding="utf-8")))
+    return problems
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    root = Path(argv[0]) if argv else WORKFLOWS
+    problems = run_gate(root)
+    for problem in problems:
+        print(problem)
+    if problems:
+        return 1
+    print(f"check-handoff-cache-keys: {len(sorted(root.glob('*.yml')))} workflows keyed by run attempt")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

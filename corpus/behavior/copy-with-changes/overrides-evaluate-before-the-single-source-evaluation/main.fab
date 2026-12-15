@@ -1,0 +1,40 @@
++++ toml
+origin = "crates/faber/src/construction_source_run_test.rs::overrides_evaluate_before_the_single_source_evaluation"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Punctum {
+    let int x
+    mut int y
+    let list<int> gradus
+}
+
+class Mutabile {
+    mut int n
+    mut list<int> gradus
+}
+
+fn fons() → Punctum {
+    console.out ⇇ "§\n"("fons")
+    return Punctum { x = 1, y = 2, gradus = [] }
+}
+
+fn septem() → int {
+    console.out ⇇ "§\n"("septem")
+    return 7
+}
+
+main {
+    let Punctum q ← Punctum { y = septem() } from fons()
+    console.out ⇇ "§\n"(q.y)
+}
+
++++ text stdout
+septem
+fons
+7

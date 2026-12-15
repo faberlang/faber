@@ -1,0 +1,50 @@
++++ toml
+locale = "la"
+
+[build]
+target = "rust"
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia queue<insignatus[6]> q ← vacua
+    q.appende(20)
+    q.appende(30)
+    sit queue<insignatus[6]> sums ← q + q
+
+    itera ex sums sit item {
+        console.out ⇇ "§\n"(item)
+    }
+
+    varia stack<modulus<insignatus[6]>> w ← vacua
+    w.appende(50)
+    sit stack<modulus<insignatus[6]>> wrapped ← w + w
+
+    itera ex wrapped sit item {
+        console.out ⇇ "§\n"(item)
+    }
+
+    varia stack<modulus<signatus[4]>> signed ← vacua
+    signed.appende(-7)
+    sit stack<modulus<signatus[4]>> signed_sum ← signed + signed
+
+    itera ex signed_sum sit item {
+        console.out ⇇ "§\n"(item)
+    }
+
+    varia queue<saturatus<insignatus[6]>> s ← vacua
+    s.appende(50)
+    sit queue<saturatus<insignatus[6]>> saturated ← s + s
+
+    itera ex saturated sit item {
+        console.out ⇇ "§\n"(item)
+    }
+}
+
++++ text stdout
+40
+60
+36
+2
+63

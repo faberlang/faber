@@ -1,0 +1,84 @@
++++ toml
+[case]
+category = "kernel"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# nucleum — a size-generic kernel that carries `@ radix backward`
+# =============================================================================
+#
+# What this teaches:
+#   • A `@ kernel` generic over `size M, K, N` with `@ radix backward` is
+#     instantiated by its concrete caller: the call to the kernel and the call
+#     to its generated companion `loss_backward` both reach concrete device
+#     functions at the caller's shapes (4×4 and 2×8⋅8×4 here). The instance
+#     keeps the template's `@ public`, so it is a launchable entry.
+#   • The device proof is `generic_kernel_with_backward_companion_matches_the_
+#     oracle_on_metal` (crates/faber/src/package/device/
+#     device_lowering_gaps_hw_test.rs:128): Metal prints the oracle's loss and
+#     gradient entries. The CUDA proof is
+#     `generic_backward_companion_matches_the_case_golden_on_cuda`
+#     (crates/faber/src/package/device/cuda_run_route_hw_test.rs): CUDA prints
+#     this case's pinned stdout exactly. The strict-JIT host proof is
+#     `strict_jit_metal_matches_reference_for_a_backward_companion_call`
+#     (crates/faber/tests/run_default_engine_test.rs:3414). The data is small
+#     integers, so the values are exact.
+#
+# See also: nucleum, radix, tensor
+# =============================================================================
+
+@ radix { lane = "air" }
+@ radix backward "loss_backward"
+@ public
+kernel loss<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [M, N]> b) → f32 {
+    let _ h ← x ⋅ w
+    let _ hb ← h + b
+    return hb.mean()
+}
+
+main {
+    let list<f32> d ← [1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0]
+    let tensor<f32, [4, 4]> x ← d ↦ tensor<f32, [4, 4]>
+    let tensor<f32, [4, 4]> b ← d ↦ tensor<f32, [4, 4]>
+    console.out ⇇ "§\n"(loss(x, x, b))
+    let _ grads ← loss_backward(x, x, b, null, 1.0)
+    mut _ churn ← loss_backward(x, x, b, null, 1.0)
+
+    for exclusive 24 let step {
+        churn ← loss_backward(x, x, b, null, 1.0)
+    }
+
+    let [gx, gw, gb] ← grads
+    console.out ⇇ "§\n"(gx[[0, 0]])
+    console.out ⇇ "§\n"(gw[[1, 2]])
+    console.out ⇇ "§\n"(gb[[3, 3]])
+
+    # Instance 2: 2x8 ⋅ 8x4 (8 output elements, exact 1/8 = 0.125)
+    let list<f32> x28d ← [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0]
+    let list<f32> w84d ← [1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 0.0]
+    let list<f32> b24d ← [0.0, 1.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0]
+    let tensor<f32, [2, 8]> x28 ← x28d ↦ tensor<f32, [2, 8]>
+    let tensor<f32, [8, 4]> w84 ← w84d ↦ tensor<f32, [8, 4]>
+    let tensor<f32, [2, 4]> b24 ← b24d ↦ tensor<f32, [2, 4]>
+    console.out ⇇ "§\n"(loss(x28, w84, b24))
+    let _ g24 ← loss_backward(x28, w84, b24, null, 1.0)
+    let [gx28, gw84, gb24] ← g24
+    console.out ⇇ "§\n"(gx28[[0, 0]])
+    console.out ⇇ "§\n"(gw84[[1, 2]])
+    console.out ⇇ "§\n"(gb24[[1, 3]])
+}
+
++++ text stdout
+27.5
+0.625
+0.5
+0.0625
+10.5
+0.375
+0.375
+0.125

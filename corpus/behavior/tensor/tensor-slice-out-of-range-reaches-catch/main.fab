@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-module/src/mir/tensor_bracket_range_test.rs::tensor_slice_out_of_range_reaches_catch_with_bounds"
+term = "tensor"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "fac_stmt", "cape_clause", "conversio_expr"]
+category = "tensor"
+canonical = false
+summary = "An out-of-range tensor slice reports its bounds and axis length through the error channel."
+syntax = "tensor.slice(start, end)"
+related = ["tensor", "slice", "error handling"]
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<f32> plana ← [10.0, 20.0]
+    sit tensor<f32, [2]> grid ← plana ↦ tensor<f32, [2]>
+
+    fac {
+        console.out ⇇ "§\n"(grid.sectio(0, 5).shape())
+    }
+    cape err {
+        console.out ⇇ "§\n"(err)
+    }
+}
+
++++ text stdout
+slice_out_of_range 0 5 2

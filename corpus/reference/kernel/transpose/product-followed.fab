@@ -1,0 +1,53 @@
++++ toml
+term = "transpose"
+kind = "kernel"
+locale = "en"
+category = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "kernel_decl", "param_list", "parameter", "generic_params", "size_param_list", "size_param", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "itera_stmt", "itera_clause", "apud_clause", "filum_clause", "itera_binding", "expression", "assignment", "place", "additive_expr", "multiplicative_expr", "conversio_expr", "array_literal", "array_element_list", "array_element", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "literal", "nota_stmt", "incipit_stmt"]
+summary = "A transposed kernel local feeds a product whose result stays live across a later launch."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The later scale launch must not discard scores or its transposed operand.
+@ public
+kernel fill<size R, size C>(mut tensor<f32, [R, C]> a, i32 seed) → void {
+    for from a at [r, c] thread lane let old {
+        a[[r, c]] ← ((r * 7 + c * 3 + seed) % 17 ↦ f32) * 0.25 - 2.0
+    }
+}
+
+@ public
+kernel scores<size R, size C, size D>(tensor<f32, [R, D]> q, tensor<f32, [C, D]> k, mut tensor<f32, [R, C]> s) → void {
+    let _ kt ← k ⊺
+    s ⇇ q ⋅ kt
+}
+
+@ public
+kernel scale<size R, size C>(tensor<f32, [R, C]> s, mut tensor<f32, [R, C]> o) → void {
+    o ⇇ s * 0.125
+}
+
+main {
+    mut tensor<f32, [64, 32]> q ← empty
+    mut tensor<f32, [48, 32]> k ← empty
+    mut tensor<f32, [64, 48]> s ← empty
+    mut tensor<f32, [64, 48]> o ← empty
+    fill(mut q, 1)
+    fill(mut k, 4)
+    scores(q, k, mut s)
+    scale(s, mut o)
+    console.out ⇇ "§\n"(s[[0, 0]])
+    console.out ⇇ "§\n"(s[[63, 47]])
+    console.out ⇇ "§\n"(s.sum())
+    console.out ⇇ "§\n"(o.sum())
+}
+
++++ text stdout
+7.6875
+-22.25
+1.75
+0.21875

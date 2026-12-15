@@ -1,0 +1,30 @@
++++ toml
+origin = "complex vector added and subtracted methods"
+locale = "en"
+
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+main {
+    let vector<cf64, [2]> a ← [1.0 + 1.0 ⅈ, 2.0 + 0.0 ⅈ] ↦ vector<cf64, [2]>
+    let vector<cf64, [2]> b ← [1.0 - 1.0 ⅈ, 2.0 + 0.0 ⅈ] ↦ vector<cf64, [2]>
+    let vector<cf64, [2]> added ← a.added(b)
+    let vector<cf64, [2]> subtracted ← a.subtracted(b)
+    console.out ⇇ "§\n"(added ⋅ b)
+    console.out ⇇ "§\n"(subtracted ⋅ b)
+    let vector<f32, [2]> x ← [1.0, 2.0] ↦ vector<f32, [2]>
+    let vector<f32, [2]> y ← [3.0, 4.0] ↦ vector<f32, [2]>
+    console.out ⇇ "§\n"(x.added(y) ⋅ y)
+    console.out ⇇ "§\n"(x.subtracted(y) ⋅ y)
+    console.out ⇇ "§\n"(y.norm())
+}
+
++++ text stdout
+10.0 - 2.0i
+2.0 + 2.0i
+36.0
+-14.0
+5.0

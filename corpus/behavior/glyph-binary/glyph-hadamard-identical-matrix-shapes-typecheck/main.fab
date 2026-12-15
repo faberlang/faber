@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/glyph_binary_test.rs::glyph_hadamard_identical_matrix_shapes_typecheck"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio elementwise(matrix<f32, [2, 3]> a, matrix<f32, [2, 3]> b) → matrix<f32, [2, 3]> {
+    redde a ⊙ b
+}

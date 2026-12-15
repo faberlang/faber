@@ -1,0 +1,45 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# A size-generic transpose receives both extents from the program arguments.
+
+@ public
+kernel flip<size R, size C>(tensor<f32, [R, C]> a) → tensor<f32, [C, R]> {
+    return a.transpose()
+}
+
+@ cli { name = "runtime-transpose" }
+@ operand { type = int, binding = rows }
+@ operand { type = int, binding = cols }
+main args args {
+    let int rows ← args.rows
+    let int cols ← args.cols
+    let size R ← rows
+    let size C ← cols
+    mut tensor<f32, [size R, size C]> a ← tf32[size R, size C] {}
+
+    for exclusive rows let i {
+        for exclusive cols let j {
+            a[[i, j]] ← (i * 10 + j) ↦ f32
+        }
+    }
+
+    let tensor<f32, [size C, size R]> out ← flip(a)
+
+    for exclusive cols let i {
+        for exclusive rows let j {
+            console.out ⇇ "§\n"( out[[i, j]])
+        }
+    }
+}
+
++++ text stdout
+0.0
+10.0
+1.0
+11.0
+2.0
+12.0

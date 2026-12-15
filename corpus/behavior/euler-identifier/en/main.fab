@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let f64 ℯ ← 1.0
+    let f64 result ← e + ⅇ + 𝑒
+    let f64 ℯvalue ← result
+    let f64 next ← evalue + ⅇvalue + 𝑒value
+    let f64 a ← exp 1.0
+    let f64 b ← exp e
+    let f64 c ← e.exp()
+}

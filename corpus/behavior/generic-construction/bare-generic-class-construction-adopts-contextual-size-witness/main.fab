@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_construction_test.rs::bare_generic_class_construction_adopts_contextual_size_witness"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Gen<magnitudo N> {
+    varia vector<f32, [N]> lanes
+}
+
+functio facere(vector<f32, [3]> lanes) → Gen<magnitudo 3> {
+    redde Gen { lanes = lanes }
+}

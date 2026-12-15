@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<unsigned[6]> all_ones ← [63 ↦ unsigned[6], 63 ↦ unsigned[6], 63 ↦ unsigned[6], 63 ↦ unsigned[6], 63 ↦ unsigned[6], 63 ↦ unsigned[6], 63 ↦ unsigned[6], 63 ↦ unsigned[6], 63 ↦ unsigned[6], 63 ↦ unsigned[6], 63 ↦ unsigned[6], 63 ↦ unsigned[6], 63 ↦ unsigned[6], 63 ↦ unsigned[6], 63 ↦ unsigned[6], 63 ↦ unsigned[6]]
+    let tensor<unsigned[6], [2, 8]> t ← all_ones ↦ tensor<unsigned[6], [2, 8]>
+    let list<b32> words ← t ↦ list<b32>
+    console.out ⇇ "§\n"(words)
+    let b32 word ← 0xffffffff
+    let list<b32> dirty ← [word, word, word, word]
+    let tensor<unsigned[6], [2, 8]> from_dirty ← dirty ↦ tensor<unsigned[6], [2, 8]>
+    let list<b32> exported ← from_dirty ↦ list<b32>
+    console.out ⇇ "§\n"(exported)
+    console.out ⇇ "§\n"(from_dirty[[0, 7]])
+    console.out ⇇ "§\n"(from_dirty[[1, 0]])
+}
+
++++ text stdout
+[0xffffffff, 0x0000ffff, 0xffffffff, 0x0000ffff]
+[0xffffffff, 0x0000ffff, 0xffffffff, 0x0000ffff]
+63
+63

@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_captured_collection_callback"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit _ xs ← [1, 2, 3] ∷ lista<numerus>
+    sit numerus factor ← 3
+    console.out ⇇ "§\n"(xs.mappata(functio (numerus x) captura ∴ x * factor))
+}
+
++++ text stdout
+[3, 6, 9]

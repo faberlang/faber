@@ -1,0 +1,40 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_method_calls_through_non_null_assertion"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# `value!method()` operates on the asserted payload: reads (`longitudo`) and
+# in-place writes (`appende`) both reach the stored value, and the index read
+# sees the appended elements.
+functio involve(lista<numerus> v) → lista<numerus> ∪ nihil {
+    redde v
+}
+
+functio salve() → textus ∪ nihil {
+    redde 'salve'
+}
+
+functio nihil_textus() → textus ∪ nihil {
+    redde nulla
+}
+
+incipit {
+    sit lista<numerus> base ← [1, 2]
+    varia lista<numerus> ∪ nihil xs ← involve(base)
+    xs!appende(3)
+    xs!appende(4)
+    console.out ⇇ "§\n"(xs!longitudo())
+    sit textus ∪ nihil t ← salve()
+    console.out ⇇ "§\n"(t!longitudo())
+    console.out ⇇ "§\n"(xs![2])
+}
+
++++ text stdout
+4
+5
+3

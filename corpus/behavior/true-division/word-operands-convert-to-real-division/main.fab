@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::true_division_of_words_converts_and_traps_on_zero"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "÷ on word operands is real division" {
+    proba "7 ÷ 2 is 3.5" {
+        varia modulus<u8> a ← 7
+        varia modulus<u8> b ← 2
+        sit fractus q ← a ÷ b
+        adfirma q ≡ 3.5
+    }
+}

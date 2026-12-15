@@ -1,0 +1,29 @@
++++ toml
+embed = true
+locale = "la"
+term = "itera-filum-outer-local-mutation-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "apud_clause", "filum_clause", "assignment", "expression"]
+canonical = false
+summary = "A shared scalar is changed by every lane; use a reduction or accumulate into lane-owned storage."
+no_expected = "rejects"
+diagnostics = ["E0884"]
+
+[case.expect]
+check_only = true
+stderr_contains = "outer_local_mutation"
+
++++ faber
+
+# This intentionally refused thread loop is not independent. A shared scalar is changed by every lane; use a reduction or accumulate into lane-owned storage.
+incipit {
+    varia numerus totalis ← 0
+    varia tensor<numerus, [4]> lanes ← vacua
+    varia tensor<numerus, [4]> output ← vacua
+
+    itera ex lanes apud [i] filum lane sit value {
+        totalis ← totalis + 1
+        output[i] ← value
+    }
+}

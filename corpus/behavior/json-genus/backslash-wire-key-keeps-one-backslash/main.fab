@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A wire key spelled with a backslash escape names a key with one backslash,
+# exactly as the same escape in the object literal does.
+@ json
+class Record {
+    @ json { name = "a\\b" }
+    mut int slashed
+    mut int plain
+}
+
+main {
+    let json doc ← { "a\\b": 4, "plain": 5 }
+    let Record rec ← doc ↦ Record
+    console.out ⇇ "§ §\n"(rec.slashed, rec.plain)
+}
+
++++ text stdout
+4 5

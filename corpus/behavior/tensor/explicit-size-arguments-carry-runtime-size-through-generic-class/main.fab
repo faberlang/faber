@@ -1,0 +1,71 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/runtime_shape_test.rs::explicit_size_argument_carries_generic_class_shape"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Layer<size D, size F> {
+    let tensor<f32, [D]> norm
+    let tensor<f32, [F, D]> up
+}
+
+class Weights<size D, size F> {
+    let tensor<f32, [D]> out_norm
+    let list<Layer<size D, size F>> layers
+}
+
+fn mat<size N, size K>(list<b8> raw, tensor<f32, [N]> rows, tensor<f32, [K]> cols) → tensor<f32, [N, K]> ⇥ string {
+    do {
+        return raw ↦ tensor<f32, [N, K]> via le
+    }
+    catch err {
+        throw "bad: §"(err)
+    }
+}
+
+fn vec<size N>(list<b8> raw, tensor<f32, [N]> shape) → tensor<f32, [N]> ⇥ string {
+    do {
+        return raw ↦ tensor<f32, [N]> via le
+    }
+    catch err {
+        throw "bad: §"(err)
+    }
+}
+
+fn load<size D, size F>(list<b8> v, list<b8> m, tensor<f32, [D]> dw, tensor<f32, [F]> fw, int layers) → Weights<size D, size F> ⇥ string {
+    mut list<Layer<size D, size F>> ls ← []
+
+    for exclusive layers let n {
+        ls.append(Layer<size D, size F> { norm = vec(v, dw), up = mat(m, fw, dw) })
+    }
+
+    return Weights<size D, size F> { out_norm = vec(v, dw), layers = ls }
+}
+
+fn serve(int d, int f, list<b8> v, list<b8> m) → void ⇥ string {
+    let size D ← d
+    let size F ← f
+    let tensor<f32, [size D]> dw ← tf32[size D] {}
+    let tensor<f32, [size F]> fw ← tf32[size F] {}
+    let Weights<size D, size F> w ← load<size D, size F>(v, m, dw, fw, 2)
+    console.out ⇇ "§\n"(w.layers.length())
+}
+
+main {
+    let list<b8> v ← |00 00 80 3f 00 00 00 40 00 00 40 40|
+    let list<b8> m ← |00 00 80 3f 00 00 00 40 00 00 40 40 00 00 80 40 00 00 a0 40 00 00 c0 40|
+
+    do {
+        serve(3, 2, v, m)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+}
+
++++ text stdout
+2

@@ -1,0 +1,156 @@
++++ toml
+locale = "en"
+
++++ faber
+# COBOL user-defined-word naming.
+#
+# Every Faber identifier is prefixed by its role (`F-` function, `P-`
+# parameter, `V-` local, `O-` optional presence flag), upper-cased with `_`
+# mapped to `-`, and made unique within its scope. User-defined functions use
+# an encoded-length budget where every `-` counts twice (GnuCOBOL encodes `-`
+# as `__` inside its 31-character runtime function lookup table).
+
+import from "norma:text"
+
+const int MAX_WORD = 30
+
+const int MAX_ENCODED_FUNCTION = 30
+
+const string UPPER_ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+fn char_cost(int byte, bool is_func) → int {
+    if is_func and byte ≡ 45 then return 2
+
+    return 1
+}
+
+fn text_cost(string s, bool is_func) → int {
+    let list<b8> raw ← text.encode(s)
+    mut int total ← 0
+
+    for from raw let b {
+        total ← total + char_cost((b ↦ u8) ↦ int, is_func)
+    }
+
+    return total
+}
+
+fn ascii_prefix(string s, int room, bool is_func) → string {
+    let list<b8> raw ← text.encode(s)
+    mut int used ← 0
+    mut int keep ← 0
+
+    for from raw let b {
+        let int c ← char_cost((b ↦ u8) ↦ int, is_func)
+
+        if used + c ≻ room then break
+
+        used ← used + c
+        keep ← keep + 1
+    }
+
+    return s.slice(0, keep) ⊥ ""
+}
+
+fn map_ascii_byte(int code) → string {
+    if code ≽ 65 and code ≼ 90 then return UPPER_ALPHA.slice(code - 65, code - 64) ⊥ ""
+
+    if code ≽ 97 and code ≼ 122 then return UPPER_ALPHA.slice(code - 97, code - 96) ⊥ ""
+
+    if code ≽ 48 and code ≼ 57 then return "§"(code - 48)
+
+    if code ≡ 95 then return "-"
+
+    return ""
+}
+
+fn sanitize_body(string raw) → string ∪ none {
+    let list<b8> bytes ← text.encode(raw)
+    mut list<string> parts ← []
+    mut bool last_dash ← false
+
+    for from bytes let b {
+        let int code ← (b ↦ u8) ↦ int
+        let string mapped ← map_ascii_byte(code)
+
+        if mapped.length() ≡ 0 then return null
+
+        if mapped ≡ "-" {
+            if last_dash then continue
+
+            last_dash ← true
+        }
+        else {
+            last_dash ← false
+        }
+
+        parts.append(mapped)
+    }
+
+    mut string out ← parts.join("")
+
+    for ∞ {
+        if out.ends_with("-") {
+            out ← out.slice(0, out.length() - 1) ⊥ ""
+        }
+        else {
+            break
+        }
+    }
+
+    if out.length() ≡ 0 then return "X"
+
+    return out
+}
+
+fn trim_trailing_dashes(string s) → string {
+    mut string out ← s
+
+    for ∞ {
+        if out.ends_with("-") {
+            out ← out.slice(0, out.length() - 1) ⊥ ""
+        }
+        else {
+            break
+        }
+    }
+
+    return out
+}
+
+fn mint(mut map<string, bool> used, string prefix, string raw, bool is_func) → string ∪ none {
+    let string ∪ none body_opt ← sanitize_body(raw)
+
+    if body_opt ⊨ none then return null
+
+    let string body ↤ body_opt
+    let int limit ← when is_func then MAX_ENCODED_FUNCTION else MAX_WORD
+    let string full ← "§-§"(prefix, body)
+    let string base ← trim_trailing_dashes(ascii_prefix(full, limit, is_func))
+    mut string candidate ← base
+    mut int n ← 2
+
+    for ∞ {
+        if used.get(candidate) ⊨ none then break
+
+        let string suffix ← "-§"(n)
+        let int scost ← text_cost(suffix, is_func)
+        let int keep ← when limit ≻ scost then limit - scost else 0
+        let string stem ← ascii_prefix(base, keep, is_func)
+        candidate ← "§§"(stem, suffix)
+        n ← n + 1
+    }
+
+    used[candidate] ← true
+    return candidate
+}
+
+@ public
+fn unique_word(mut map<string, bool> used, string prefix, string raw) → string ∪ none {
+    return mint(mut used, prefix, raw, false)
+}
+
+@ public
+fn unique_function_word(mut map<string, bool> used, string raw) → string ∪ none {
+    return mint(mut used, "F", raw, true)
+}

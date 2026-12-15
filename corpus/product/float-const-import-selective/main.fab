@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "./consts" let { NEGATIVE_ZERO, HALF, HUGE, SMALL }
+
+main {
+    console.out ⇇ "§\n"(NEGATIVE_ZERO)
+    console.out ⇇ "§\n"(HALF)
+    console.out ⇇ "§\n"(HUGE ≻ 1.0e308)
+    console.out ⇇ "§\n"(SMALL)
+    console.out ⇇ "§\n"(SMALL + SMALL)
+    console.out ⇇ "§\n"(1.0 ÷ NEGATIVE_ZERO)
+}
+
++++ text stdout
+-0.0
+0.5
+true
+0.25
+0.5
+-inf

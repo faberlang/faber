@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::generic_genus_field_array_ascription_to_generic_map_key_rejects"
+locale = "la"
+diagnostics = ["E1342"]
+
++++ faber
+genus SortedMap<K, V> {
+  varia tabula<K, V> entries = [] ∷ tabula<K, V>
+}

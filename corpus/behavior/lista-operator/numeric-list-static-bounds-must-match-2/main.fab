@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::numeric_list_static_bounds_must_match"
+locale = "la"
+diagnostics = ["E1187"]
+
++++ faber
+functio mismatch(lista<numerus, [2]> a, lista<numerus, [3]> b) → lista<numerus, [2]> {
+    redde a + b
+}

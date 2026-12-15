@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-parser/src/annotation_locale_test.rs::la_annotation_attachment_target_words_are_locale_sealed"
+locale = "la"
+diagnostics = ["E1834"]
+
++++ faber
+@ annotatio { target = fn }
+genus Meta {
+}

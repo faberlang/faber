@@ -1,0 +1,35 @@
++++ toml
+embed = true
+locale = "la"
+term = "sort-map"
+kind = "concept"
+category = "sort"
+grammar = ["sort_expr", "sort_direction", "sort_body"]
+canonical = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# `from` sorts a map's values; `ref` sorts a map's keys.
+incipit {
+    varia tabula<textus, numerus> m ← vacua
+    m["gamma"] ← 30
+    m["alpha"] ← 20
+    m["beta"] ← 10
+    m["delta"] ← 20
+    console.out ⇇ "§\n"(ordinata via ascendens ex m)
+    console.out ⇇ "§\n"(ordinata via descendens ex m)
+    console.out ⇇ "§\n"(ordinata via ascendens de m)
+    console.out ⇇ "§\n"(ordinata via descendens de m)
+    console.out ⇇ "§\n"(m.longitudo())
+}
+
++++ text stdout
+[10, 20, 20, 30]
+[30, 20, 20, 10]
+["alpha", "beta", "delta", "gamma"]
+["gamma", "delta", "beta", "alpha"]
+4

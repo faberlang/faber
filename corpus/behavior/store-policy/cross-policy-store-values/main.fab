@@ -1,0 +1,36 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia saturatus<u16> high ← 300
+    sit modulus<u8> wrapped ← high
+    sit modulus<u8> wrapped_sum ← high + 0
+    console.out ⇇ "§\n"(wrapped)
+    console.out ⇇ "§\n"(wrapped_sum)
+
+    varia modulus<u16> wide ← 300
+    sit saturatus<u8> clamped ← wide
+    sit saturatus<u8> clamped_sum ← wide + 0
+    console.out ⇇ "§\n"(clamped)
+    console.out ⇇ "§\n"(clamped_sum)
+
+    varia saturatus<i16> negative ← -5
+    sit modulus<u8> wrapped_negative ← negative
+    sit saturatus<u8> clamped_negative ← negative
+    console.out ⇇ "§\n"(wrapped_negative)
+    console.out ⇇ "§\n"(clamped_negative)
+}
+
++++ text stdout
+44
+44
+255
+255
+251
+0

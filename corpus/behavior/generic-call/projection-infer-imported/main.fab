@@ -1,0 +1,13 @@
++++ toml
+locale = "la"
+no_expected = "typecheck-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+importa ex "./dims" dims
+
+functio call(tensor<f32, [3]> x) → tensor<f32, [3]> {
+    redde dims.f(x)
+}

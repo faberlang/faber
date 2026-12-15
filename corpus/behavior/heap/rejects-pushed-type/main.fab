@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+diagnostics = ["E0825"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    mut heap<int> h ← empty
+    h.push("bad")
+}

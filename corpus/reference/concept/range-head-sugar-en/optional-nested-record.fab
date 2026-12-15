@@ -1,0 +1,47 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr"]
+canonical = false
+summary = "Optional records containing optional record fields compare recursively."
+syntax = "<optional> ≡ <optional>"
+related = ["reduce", "max"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Inner { let int value }
+class Outer { let Inner ∪ none item }
+class Boxed { let Inner item }
+
+main {
+    let Inner ∪ none one ← Inner { value = 1 }
+    let Inner ∪ none two ← Inner { value = 2 }
+    let Outer ∪ none a ← Outer { item = one }
+    let Outer ∪ none b ← Outer { item = one }
+    let Outer ∪ none c ← Outer { item = two }
+    let Outer ∪ none d ← Outer { item = null }
+    let Outer ∪ none absent ← null
+    console.out ⇇ "§\n"(a ≡ b)
+    console.out ⇇ "§\n"(a ≡ c)
+    console.out ⇇ "§\n"(a ≡ d)
+    console.out ⇇ "§\n"(d ≡ absent)
+    let Inner inner ← Inner { value = 1 }
+    let Inner different ← Inner { value = 2 }
+    let Boxed ∪ none box1 ← Boxed { item = inner }
+    let Boxed ∪ none box2 ← Boxed { item = different }
+    console.out ⇇ "§\n"(box1 ≡ box2)
+}
+
++++ text stdout
+true
+false
+false
+false
+false

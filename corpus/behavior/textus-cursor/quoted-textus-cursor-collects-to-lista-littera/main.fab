@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/textus_cursor_test.rs::quoted_textus_cursor_collects_to_lista_littera"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<littera> xs ← "ab".cursor() ↦ lista<littera>
+    console.out ⇇ "§\n"(xs)
+}

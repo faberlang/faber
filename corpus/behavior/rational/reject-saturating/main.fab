@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+diagnostics = ["E0781"]
+
+[case.expect]
+check_only = true
+
++++ faber
+type Bad = saturating<rational>

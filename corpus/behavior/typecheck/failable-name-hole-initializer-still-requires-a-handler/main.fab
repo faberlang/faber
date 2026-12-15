@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::failable_name_hole_initializer_still_requires_a_handler"
+locale = "la"
+diagnostics = ["E1137"]
+
++++ faber
+functio may_fail() → numerus ⇥ textus {
+    iace "failed"
+}
+
+functio discard() → vacuum {
+    sit numerus ? ← may_fail()
+}
+
+incipit {
+    discard()
+}

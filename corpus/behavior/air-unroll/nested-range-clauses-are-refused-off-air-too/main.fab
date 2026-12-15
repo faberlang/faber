@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/air_unroll_test.rs::nested_range_clauses_are_refused_off_air_too"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio grid(numerus m, numerus n) → vacuum {
+    itera ante m sit i {
+        itera ante n sit j {
+        }
+    }
+}

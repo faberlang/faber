@@ -1,0 +1,34 @@
++++ toml
+origin = "crates/radix-mir-lower/src/lower/runtime.rs"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn matrix_value() → matrix<f64, [2, 2]> {
+    console.out ⇇ "§\n"(11)
+    return [[0.0, 10.0], [4.0, -2.0]] ↦ matrix<f64, [2, 2]>
+}
+
+fn vector_value() → vector<f64, [3]> {
+    console.out ⇇ "§\n"(22)
+    return [0.0, 10.0, -2.0] ↦ vector<f64, [3]>
+}
+
+main {
+    let matrix<f64, [2, 2]> m ← [[2.0, 20.0], [8.0, 6.0]] ↦ matrix<f64, [2, 2]>
+    console.out ⇇ "§\n"(matrix_value().lerp(m, 0.5))
+    let vector<f64, [3]> v ← [2.0, 21.0, 6.0] ↦ vector<f64, [3]>
+    console.out ⇇ "§\n"(vector_value().lerp(v, 0.5))
+}
+
++++ text stdout
+11
+[[1.0, 15.0], [6.0, 2.0]]
+22
+[1.0, 15.5, 2.0]
+
++++ text stderr

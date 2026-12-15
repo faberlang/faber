@@ -1,0 +1,10 @@
+[package]
+name = "tensor-fragment-tiny-linear-device-relu"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+entry = "main.fab"
+
+[locale]
+locale = "la"

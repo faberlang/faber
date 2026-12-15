@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+[case.expect]
+exit_nonzero = true
+stderr_contains = "iteration sources must have equal length"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn walk(list<int> xs, int n) → void {
+    for from xs with 0 ‥ n let x with i {
+        console.out ⇇ "§\n"("body")
+    }
+}
+
+main {
+    walk([4, 5, 6], 2)
+}
+
++++ text stdout

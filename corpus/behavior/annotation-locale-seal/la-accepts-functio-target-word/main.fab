@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-parser/src/annotation_locale_test.rs::la_annotation_attachment_target_words_are_locale_sealed"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ annotatio { target = functio }
+genus Meta {
+}

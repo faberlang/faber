@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::batched_masked_softmax_non_broadcast_mask_rejects"
+locale = "la"
+diagnostics = ["E0899"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<f32, [5, 3, 1, 76]> scores ← vacua
+    sit tensor<f32, [2, 38]> bad_mask ← vacua
+    sit tensor<f32, [5, 3, 1, 76]> probabilities ← (scores + bad_mask.expande([5, 3, 1, 76])).softmax()
+    console.out ⇇ "§\n"(probabilities.longitudo())
+}

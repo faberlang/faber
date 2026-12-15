@@ -1,0 +1,50 @@
++++ toml
+embed = true
+term = "mutabilitas"
+kind = "concept"
+grammar = ["fab_file", "program", "incipit_stmt", "statement", "statement_core", "block_stmt", "binding_decl", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "genus_decl", "genus_member", "field_decl", "expression", "assignment", "place", "literal", "typed_constructor", "field_list", "field_init", "expr_stmt", "call_expr", "member_suffix", "nota_stmt", "functio_decl", "param_list", "parameter", "return_clause", "redde_stmt", "argument_list", "argument"]
+category = "binding"
+summary = "A mut genus argument beside independent sibling parameters borrows only its own record."
+syntax = "apply_overrides(mut cfg, flag_url, flag_token)"
+related = ["genus", "fixum"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# mutabilitas — mut argument beside independent sibling parameters
+# =============================================================================
+# Passing `mut cfg` to a helper acquires a mutable borrow of that record for
+# the call. The sibling parameters name their own caller storage: a copy-typed
+# field store (`cfg.api_url ← file_url`) keeps a fresh value, so the record's
+# borrow never reaches `flag_url` or `flag_token`, and the call checks cleanly.
+class GlobalConfig {
+    mut string api_url = "https://api.airmada.ai"
+    mut string token = ""
+}
+
+fn apply_overrides(mut GlobalConfig cfg, string url_override, string tok_override) → void {
+    cfg.api_url ← url_override
+    cfg.token ← tok_override
+}
+
+fn resolve_config(string flag_url, string flag_token, string file_url) → GlobalConfig {
+    mut GlobalConfig cfg ← GlobalConfig {}
+    cfg.api_url ← file_url
+    apply_overrides(mut cfg, flag_url, flag_token)
+    return cfg
+}
+
+main {
+    let GlobalConfig c ← resolve_config("https://flags.example", "flag-token", "https://file.example")
+    console.out ⇇ "§\n"(c.api_url)
+    console.out ⇇ "§\n"(c.token)
+}
+
++++ text stdout
+https://flags.example
+flag-token

@@ -1,0 +1,38 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn sgd<T, G>(T params, G grads, f32 lr) → T {
+    return map from params and grads let p and g {
+        match g {
+            case none { return p }
+            case record as r { return sgd(p, r, lr) }
+            case tensor as t { return p - lr * t }
+        }
+    }
+}
+
+main {
+    let record<layer: record<w: tf32[2], frozen: tf32[2]>> p ← record<layer: record<w: tf32[2], frozen: tf32[2]>> { layer = record<w: tf32[2], frozen: tf32[2]> { w = [1.0, 2.0] ↦ tf32[2], frozen = [3.0, 4.0] ↦ tf32[2] } }
+    let record<layer: record<w: tf32[2], frozen: none>> g ← record<layer: record<w: tf32[2], frozen: none>> { layer = record<w: tf32[2], frozen: none> { w = [1.0, 1.0] ↦ tf32[2], frozen = null } }
+    let _ a ← sgd(p, g, 0.5)
+    console.out ⇇ "§\n"(a.layer.w.flatten())
+    console.out ⇇ "§\n"(a.layer.frozen.flatten())
+
+    let record<one: record<x: tf32[1]>, two: record<y: tf32[1]>> q ← record<one: record<x: tf32[1]>, two: record<y: tf32[1]>> { one = record<x: tf32[1]> { x = [4.0] ↦ tf32[1] }, two = record<y: tf32[1]> { y = [8.0] ↦ tf32[1] } }
+    let record<one: record<x: tf32[1]>, two: record<y: none>> h ← record<one: record<x: tf32[1]>, two: record<y: none>> { one = record<x: tf32[1]> { x = [2.0] ↦ tf32[1] }, two = record<y: none> { y = null } }
+    let _ b ← sgd(q, h, 0.5)
+    console.out ⇇ "§\n"(b.one.x.flatten())
+    console.out ⇇ "§\n"(b.two.y.flatten())
+}
+
++++ text stdout
+[0.5, 1.5]
+[3.0, 4.0]
+[3.0]
+[8.0]

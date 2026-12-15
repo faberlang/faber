@@ -1,0 +1,608 @@
++++ toml
+locale = "en"
+
++++ faber
+# Conservative wrapping-store chain analysis (port of radix-mir-evm/src/wrapping.rs).
+#
+# Identifies single-consumer, same-block Add/Sub/Mul chains ending at a named
+# plain `wrapping<W>` local so intermediate ops in that chain can omit the
+# shared `[i64::MIN, u64::MAX]` cap check and reduce once at the wrapping store.
+
+import from "norma:sexp"
+
+import from "./mir"
+
+import from "./numeric"
+
+class ValueDef {
+    let int block_id
+    let int stmt_index
+    let int place_node
+    let int value_node
+    let int value_id
+}
+
+class UseCounts {
+    mut map<string, int> values
+    mut map<string, int> temps
+    mut map<string, int> temp_writes
+
+    fn inc_value(int id) → void {
+        let string k ← "§"(id)
+        let int cur ← self.values.get(k) coalesce 0
+        self.values[k] ← cur + 1
+    }
+
+    fn inc_temp(int id) → void {
+        let string k ← "§"(id)
+        let int cur ← self.temps.get(k) coalesce 0
+        self.temps[k] ← cur + 1
+    }
+
+    fn inc_temp_write(int id) → void {
+        let string k ← "§"(id)
+        let int cur ← self.temp_writes.get(k) coalesce 0
+        self.temp_writes[k] ← cur + 1
+    }
+
+    fn value_reads(int id) → int {
+        return self.values.get("§"(id)) coalesce 0
+    }
+
+    fn temp_reads(int id) → int {
+        return self.temps.get("§"(id)) coalesce 0
+    }
+
+    fn temp_write_count(int id) → int {
+        return self.temp_writes.get("§"(id)) coalesce 0
+    }
+}
+
+class WrapCtx {
+    let sexp.Tree htree
+    let list<int> type_nodes
+    let sexp.Tree mtree
+    let map<string, int> param_tys
+    let map<string, int> local_tys
+    let map<string, bool> local_named
+    let map<string, int> temp_tys
+    let map<string, ValueDef> defs
+    let map<string, ValueDef> temp_defs
+    let UseCounts uses
+}
+
+fn record_write_place(sexp.Tree mtree, int place_node, mut UseCounts uses) → void {
+    if place_node ≺ 0 or mir.is_nil(mtree, place_node) then return
+
+    let int base ← mir.field_val(mtree, place_node, "base")
+
+    if mir.variant_tag(mtree, base) ≡ "Temp" {
+        uses.inc_temp_write(mir.parse_int_atom(mtree, mir.variant_newtype(mtree, base)))
+    }
+}
+
+fn visit_place_projections(sexp.Tree mtree, int place_node, mut UseCounts uses) → void {
+    let int projs ← mir.field_val(mtree, place_node, "projections")
+
+    if projs ≺ 0 or ¬sexp.is_list(mtree, projs) then return
+
+    for from sexp.kids_of(mtree, projs) let proj {
+        if mir.variant_tag(mtree, proj) ≢ "Index" then continue
+
+        let int st ← mir.variant_struct(mtree, proj)
+
+        if st ≽ 0 {
+            visit_operand(mtree, mir.field_val(mtree, st, "index"), mut uses)
+        }
+        else {
+            visit_operand(mtree, mir.variant_newtype(mtree, proj), mut uses)
+        }
+    }
+}
+
+fn visit_operand(sexp.Tree mtree, int op_node, mut UseCounts uses) → void {
+    if op_node ≺ 0 or mir.is_nil(mtree, op_node) then return
+
+    let string tag ← mir.variant_tag(mtree, op_node)
+
+    if tag ≡ "Value" {
+        uses.inc_value(mir.parse_int_atom(mtree, mir.variant_newtype(mtree, op_node)))
+    }
+    elif tag ≡ "Temp" {
+        uses.inc_temp(mir.parse_int_atom(mtree, mir.variant_newtype(mtree, op_node)))
+    }
+    elif tag ≡ "Place" {
+        let int place ← mir.variant_newtype(mtree, op_node)
+        let int base ← mir.field_val(mtree, place, "base")
+
+        if mir.variant_tag(mtree, base) ≡ "Temp" {
+            uses.inc_temp(mir.parse_int_atom(mtree, mir.variant_newtype(mtree, base)))
+        }
+
+        visit_place_projections(mtree, place, mut uses)
+    }
+}
+
+fn visit_operand_list(sexp.Tree mtree, int list_node, mut UseCounts uses) → void {
+    if list_node ≺ 0 or ¬sexp.is_list(mtree, list_node) then return
+
+    for from sexp.kids_of(mtree, list_node) let item {
+        visit_operand(mtree, item, mut uses)
+    }
+}
+
+fn visit_value_kind(sexp.Tree mtree, int kind_node, mut UseCounts uses) → void {
+    let string tag ← mir.variant_tag(mtree, kind_node)
+
+    if tag ≡ "Operand" {
+        visit_operand(mtree, mir.variant_newtype(mtree, kind_node), mut uses)
+    }
+    elif tag ≡ "Unary" {
+        let int st ← mir.variant_struct(mtree, kind_node)
+        visit_operand(mtree, mir.field_val(mtree, st, "operand"), mut uses)
+    }
+    elif tag ≡ "Binary" {
+        let int st ← mir.variant_struct(mtree, kind_node)
+        visit_operand(mtree, mir.field_val(mtree, st, "lhs"), mut uses)
+        visit_operand(mtree, mir.field_val(mtree, st, "rhs"), mut uses)
+    }
+    elif tag ≡ "Aggregate" {
+        let int st ← mir.variant_struct(mtree, kind_node)
+        visit_operand_list(mtree, mir.field_val(mtree, st, "operands"), mut uses)
+    }
+    elif tag ≡ "Cast" {
+        let int st ← mir.variant_struct(mtree, kind_node)
+        visit_operand(mtree, mir.field_val(mtree, st, "operand"), mut uses)
+    }
+}
+
+fn visit_terminator(sexp.Tree mtree, int term_kind, mut UseCounts uses) → void {
+    let string tag ← mir.variant_tag(mtree, term_kind)
+
+    if tag ≡ "Return" {
+        let int inner ← mir.variant_newtype(mtree, term_kind)
+
+        if inner ≽ 0 and ¬mir.is_nil(mtree, inner) then visit_operand(mtree, inner, mut uses)
+    }
+    elif tag ≡ "Branch" {
+        let int st ← mir.variant_struct(mtree, term_kind)
+        visit_operand(mtree, mir.field_val(mtree, st, "condition"), mut uses)
+    }
+    elif tag ≡ "Switch" {
+        let int st ← mir.variant_struct(mtree, term_kind)
+        visit_operand(mtree, mir.field_val(mtree, st, "value"), mut uses)
+    }
+    elif tag ≡ "TryCall" {
+        let int st ← mir.variant_struct(mtree, term_kind)
+        visit_operand_list(mtree, mir.field_val(mtree, st, "args"), mut uses)
+        record_write_place(mtree, mir.field_val(mtree, st, "destination"), mut uses)
+        record_write_place(mtree, mir.field_val(mtree, st, "error_place"), mut uses)
+    }
+}
+
+fn place_is_plain_kind(sexp.Tree mtree, int place_node, string base_kind) → int {
+    if place_node ≺ 0 or mir.is_nil(mtree, place_node) then return -1
+
+    let int projs ← mir.field_val(mtree, place_node, "projections")
+
+    if projs ≽ 0 and sexp.is_list(mtree, projs) and sexp.kids_of(mtree, projs).length() ≻ 0 then return -1
+
+    let int base ← mir.field_val(mtree, place_node, "base")
+
+    if mir.variant_tag(mtree, base) ≢ base_kind then return -1
+
+    return mir.parse_int_atom(mtree, mir.variant_newtype(mtree, base))
+}
+
+fn value_width_key(WrapCtx ctx, int value_node) → string {
+    let int sem ← mir.mir_type_semantic(ctx.mtree, mir.field_val(ctx.mtree, value_node, "ty"))
+    return numeric.modular_word_key(ctx.htree, ctx.type_nodes, sem)
+}
+
+fn is_ring_binary(sexp.Tree mtree, int kind_node) → bool {
+    if mir.variant_tag(mtree, kind_node) ≢ "Binary" then return false
+
+    let int st ← mir.variant_struct(mtree, kind_node)
+    let string op ← mir.variant_tag(mtree, mir.field_val(mtree, st, "op"))
+    return op ≡ "Add" or op ≡ "Sub" or op ≡ "Mul"
+}
+
+fn place_operand_matches(WrapCtx ctx, int place, string width_key) → bool {
+    let int lid ← place_is_plain_kind(ctx.mtree, place, "Local")
+
+    if lid ≽ 0 {
+        let string lkey ← "§"(lid)
+        let int ∪ none pty ← ctx.param_tys.get(lkey)
+
+        if pty ≢ null {
+            let int sem ↤ pty
+            return numeric.modular_word_key(ctx.htree, ctx.type_nodes, sem) ≡ width_key
+        }
+
+        let int ∪ none lty ← ctx.local_tys.get(lkey)
+
+        if lty ≢ null {
+            let int sem ↤ lty
+            return numeric.modular_word_key(ctx.htree, ctx.type_nodes, sem) ≡ width_key
+        }
+
+        return false
+    }
+
+    let int tid ← place_is_plain_kind(ctx.mtree, place, "Temp")
+
+    if tid ≽ 0 {
+        let int ∪ none tty ← ctx.temp_tys.get("§"(tid))
+
+        if tty ≢ null {
+            let int sem ↤ tty
+            return numeric.modular_word_key(ctx.htree, ctx.type_nodes, sem) ≡ width_key
+        }
+    }
+
+    return false
+}
+
+fn operand_matches(WrapCtx ctx, int op_node, string width_key) → bool {
+    let string tag ← mir.variant_tag(ctx.mtree, op_node)
+
+    if tag ≡ "Constant" {
+        let int cnode ← mir.variant_newtype(ctx.mtree, op_node)
+        let string ctag ← mir.variant_tag(ctx.mtree, cnode)
+
+        if ctag ≡ "Int" or ctag ≡ "UInt" {
+            return numeric.constant_fits_width_key(mir.parse_i128_atom(ctx.mtree, mir.variant_newtype(ctx.mtree, cnode)), width_key)
+        }
+
+        return false
+    }
+
+    if tag ≡ "Value" {
+        let int vid ← mir.parse_int_atom(ctx.mtree, mir.variant_newtype(ctx.mtree, op_node))
+        let ValueDef ∪ none vd ← ctx.defs.get("§"(vid))
+
+        if vd ⊨ none then return false
+
+        let ValueDef def_item ↤ vd
+        return value_width_key(ctx, def_item.value_node) ≡ width_key
+    }
+
+    if tag ≡ "Temp" {
+        let int tid ← mir.parse_int_atom(ctx.mtree, mir.variant_newtype(ctx.mtree, op_node))
+        let int ∪ none ty ← ctx.temp_tys.get("§"(tid))
+
+        if ty ⊨ none then return false
+
+        let int sem ↤ ty
+        return numeric.modular_word_key(ctx.htree, ctx.type_nodes, sem) ≡ width_key
+    }
+
+    if tag ≡ "Place" then return place_operand_matches(ctx, mir.variant_newtype(ctx.mtree, op_node), width_key)
+
+    return false
+}
+
+fn operation_operands_match(WrapCtx ctx, int value_node, string width_key) → bool {
+    let int kind ← mir.field_val(ctx.mtree, value_node, "kind")
+
+    if mir.variant_tag(ctx.mtree, kind) ≢ "Binary" then return false
+
+    let int st ← mir.variant_struct(ctx.mtree, kind)
+    return operand_matches(ctx, mir.field_val(ctx.mtree, st, "lhs"), width_key)
+        and operand_matches(ctx, mir.field_val(ctx.mtree, st, "rhs"), width_key)
+}
+
+fn lookup_temp_chain_def(
+    WrapCtx ctx,
+    int tid,
+    mut map<string, bool> seen_temps
+) → ValueDef ∪ none {
+    if tid ≺ 0 then return null
+
+    let string tkey ← "§"(tid)
+
+    if ctx.uses.temp_reads(tid) ≢ 1 or ctx.uses.temp_write_count(tid) ≢ 1 or (seen_temps.get(tkey) coalesce false) then return null
+
+    seen_temps[tkey] ← true
+    let ValueDef ∪ none found ← ctx.temp_defs.get(tkey)
+
+    if found ⊨ none then return null
+
+    let ValueDef def_item ↤ found
+
+    if ctx.uses.value_reads(def_item.value_id) ≢ 0 or place_is_plain_kind(ctx.mtree, def_item.place_node, "Temp") ≢ tid then return null
+
+    return found
+}
+
+fn lookup_chain_def(
+    WrapCtx ctx,
+    int op_node,
+    mut map<string, bool> seen_values,
+    mut map<string, bool> seen_temps
+) → ValueDef ∪ none {
+    let string tag ← mir.variant_tag(ctx.mtree, op_node)
+
+    if tag ≡ "Value" {
+        let int vid ← mir.parse_int_atom(ctx.mtree, mir.variant_newtype(ctx.mtree, op_node))
+        let string vkey ← "§"(vid)
+
+        if ctx.uses.value_reads(vid) ≢ 1 or (seen_values.get(vkey) coalesce false) then return null
+
+        seen_values[vkey] ← true
+        return ctx.defs.get(vkey)
+    }
+
+    if tag ≡ "Temp" then return lookup_temp_chain_def(ctx, mir.parse_int_atom(ctx.mtree, mir.variant_newtype(ctx.mtree, op_node)), mut seen_temps)
+
+    if tag ≡ "Place" then return lookup_temp_chain_def(ctx, place_is_plain_kind(ctx.mtree, mir.variant_newtype(ctx.mtree, op_node), "Temp"), mut seen_temps)
+
+    return null
+}
+
+fn walk_binary_kids(
+    WrapCtx ctx,
+    int block_id,
+    int stmt_index,
+    string width_key,
+    int kind_node,
+    mut map<string, bool> seen_values,
+    mut map<string, bool> seen_temps,
+    mut map<string, bool> eligible
+) → void {
+    let int st ← mir.variant_struct(ctx.mtree, kind_node)
+    let int lhs ← mir.field_val(ctx.mtree, st, "lhs")
+    let int rhs ← mir.field_val(ctx.mtree, st, "rhs")
+
+    if operand_matches(ctx, lhs, width_key) {
+        walk_chain(ctx, block_id, stmt_index, width_key, lhs, mut seen_values, mut seen_temps, mut eligible)
+    }
+
+    if operand_matches(ctx, rhs, width_key) {
+        walk_chain(ctx, block_id, stmt_index, width_key, rhs, mut seen_values, mut seen_temps, mut eligible)
+    }
+}
+
+fn walk_chain(
+    WrapCtx ctx,
+    int block_id,
+    int consumer_index,
+    string width_key,
+    int op_node,
+    mut map<string, bool> seen_values,
+    mut map<string, bool> seen_temps,
+    mut map<string, bool> eligible
+) → void {
+    let ValueDef ∪ none found ← lookup_chain_def(ctx, op_node, mut seen_values, mut seen_temps)
+
+    if found ⊨ none then return
+
+    let ValueDef def_item ↤ found
+
+    if def_item.block_id ≢ block_id or def_item.stmt_index ≽ consumer_index then return
+
+    if value_width_key(ctx, def_item.value_node) ≢ width_key then return
+
+    let int kind ← mir.field_val(ctx.mtree, def_item.value_node, "kind")
+
+    if is_ring_binary(ctx.mtree, kind) and operation_operands_match(ctx, def_item.value_node, width_key) {
+        eligible["§"(def_item.value_id)] ← true
+        walk_binary_kids(ctx, block_id, def_item.stmt_index, width_key, kind, mut seen_values, mut seen_temps, mut eligible)
+    }
+    elif mir.variant_tag(ctx.mtree, kind) ≡ "Operand" {
+        let int inner ← mir.variant_newtype(ctx.mtree, kind)
+
+        if operand_matches(ctx, inner, width_key) {
+            walk_chain(ctx, block_id, def_item.stmt_index, width_key, inner, mut seen_values, mut seen_temps, mut eligible)
+        }
+    }
+}
+
+fn scan_stmt_uses(
+    sexp.Tree mtree,
+    int bid,
+    int idx,
+    int snode,
+    mut UseCounts uses,
+    mut map<string, ValueDef> defs,
+    mut map<string, ValueDef> temp_defs
+) → void {
+    let int kind ← mir.field_val(mtree, snode, "kind")
+    let string stag ← mir.variant_tag(mtree, kind)
+
+    if stag ≡ "Assign" {
+        let int st ← mir.variant_struct(mtree, kind)
+        let int place ← mir.field_val(mtree, st, "place")
+        let int val ← mir.field_val(mtree, st, "value")
+        let int vid ← mir.parse_int_atom(mtree, mir.field_val(mtree, val, "id"))
+        record_write_place(mtree, place, mut uses)
+        visit_place_projections(mtree, place, mut uses)
+        visit_value_kind(mtree, mir.field_val(mtree, val, "kind"), mut uses)
+        let int ptid ← place_is_plain_kind(mtree, place, "Temp")
+        defs["§"(vid)] ← ValueDef {
+            block_id ← bid,
+            stmt_index ← idx,
+            place_node ← place,
+            value_node ← val,
+            value_id ← vid
+        }
+
+        if ptid ≽ 0 and temp_defs.get("§"(ptid)) ⊨ none {
+            temp_defs["§"(ptid)] ← ValueDef {
+                block_id ← bid,
+                stmt_index ← idx,
+                place_node ← place,
+                value_node ← val,
+                value_id ← vid
+            }
+        }
+    }
+    elif stag ≡ "Call" {
+        let int st ← mir.variant_struct(mtree, kind)
+        record_write_place(mtree, mir.field_val(mtree, st, "destination"), mut uses)
+        visit_operand_list(mtree, mir.field_val(mtree, st, "args"), mut uses)
+    }
+    elif stag ≡ "RuntimeCall" {
+        let int st ← mir.variant_struct(mtree, kind)
+        record_write_place(mtree, mir.field_val(mtree, st, "destination"), mut uses)
+        let int call_node ← mir.field_val(mtree, st, "call")
+        visit_operand_list(mtree, mir.field_val(mtree, call_node, "args"), mut uses)
+    }
+    elif stag ≡ "Construct" {
+        let int st ← mir.variant_struct(mtree, kind)
+        record_write_place(mtree, mir.field_val(mtree, st, "destination"), mut uses)
+    }
+}
+
+fn collect_func_slot_maps(
+    sexp.Tree mtree,
+    int func_node,
+    mut map<string, int> param_tys,
+    mut map<string, int> local_tys,
+    mut map<string, bool> local_named,
+    mut map<string, int> temp_tys
+) → void {
+    let int params_node ← mir.field_val(mtree, func_node, "params")
+
+    if params_node ≽ 0 and sexp.is_list(mtree, params_node) {
+        for from sexp.kids_of(mtree, params_node) let pnode {
+            let int lid ← mir.parse_int_atom(mtree, mir.field_val(mtree, pnode, "local"))
+            param_tys["§"(lid)] ← mir.mir_type_semantic(mtree, mir.field_val(mtree, pnode, "ty"))
+        }
+    }
+
+    let int locals_node ← mir.field_val(mtree, func_node, "locals")
+
+    if locals_node ≽ 0 and sexp.is_list(mtree, locals_node) {
+        for from sexp.kids_of(mtree, locals_node) let lnode {
+            let int lid ← mir.parse_int_atom(mtree, mir.field_val(mtree, lnode, "id"))
+            let string lkey ← "§"(lid)
+            local_tys[lkey] ← mir.mir_type_semantic(mtree, mir.field_val(mtree, lnode, "ty"))
+            local_named[lkey] ← ¬mir.is_nil(mtree, mir.field_val(mtree, lnode, "name"))
+        }
+    }
+
+    let int temps_node ← mir.field_val(mtree, func_node, "temps")
+
+    if temps_node ≽ 0 and sexp.is_list(mtree, temps_node) {
+        for from sexp.kids_of(mtree, temps_node) let tnode {
+            let int tid ← mir.parse_int_atom(mtree, mir.field_val(mtree, tnode, "id"))
+            temp_tys["§"(tid)] ← mir.mir_type_semantic(mtree, mir.field_val(mtree, tnode, "ty"))
+        }
+    }
+}
+
+fn collect_wrap_ctx(sexp.Tree htree, list<int> type_nodes, sexp.Tree mtree, int func_node) → WrapCtx {
+    mut UseCounts uses ← UseCounts { values ← {}, temps ← {}, temp_writes ← {} }
+    mut map<string, int> param_tys ← {}
+    mut map<string, int> local_tys ← {}
+    mut map<string, bool> local_named ← {}
+    mut map<string, int> temp_tys ← {}
+    mut map<string, ValueDef> defs ← {}
+    mut map<string, ValueDef> temp_defs ← {}
+    collect_func_slot_maps(mtree, func_node, mut param_tys, mut local_tys, mut local_named, mut temp_tys)
+    let int blocks_node ← mir.field_val(mtree, func_node, "blocks")
+
+    if blocks_node ≽ 0 and sexp.is_list(mtree, blocks_node) {
+        for from sexp.kids_of(mtree, blocks_node) let bnode {
+            let int bid ← mir.parse_int_atom(mtree, mir.field_val(mtree, bnode, "id"))
+            let int stmts_node ← mir.field_val(mtree, bnode, "statements")
+
+            if stmts_node ≽ 0 and sexp.is_list(mtree, stmts_node) {
+                let list<int> stmts ← sexp.kids_of(mtree, stmts_node)
+
+                for range 0 ‥ stmts.length() let idx {
+                    scan_stmt_uses(mtree, bid, idx, stmts[idx], mut uses, mut defs, mut temp_defs)
+                }
+            }
+
+            let int term_node ← mir.field_val(mtree, bnode, "terminator")
+
+            if term_node ≽ 0 {
+                visit_terminator(mtree, mir.field_val(mtree, term_node, "kind"), mut uses)
+            }
+        }
+    }
+
+    return WrapCtx {
+        htree ← htree,
+        type_nodes ← type_nodes,
+        mtree ← mtree,
+        param_tys ← param_tys,
+        local_tys ← local_tys,
+        local_named ← local_named,
+        temp_tys ← temp_tys,
+        defs ← defs,
+        temp_defs ← temp_defs,
+        uses ← uses
+    }
+}
+
+fn named_wrapping_dest_key(WrapCtx ctx, int place) → string {
+    let int lid ← place_is_plain_kind(ctx.mtree, place, "Local")
+
+    if lid ≺ 0 then return ""
+
+    let string lkey ← "§"(lid)
+
+    if ¬(ctx.local_named.get(lkey) coalesce false) then return ""
+
+    let int lsem ← ctx.local_tys.get(lkey) coalesce (-1)
+    return numeric.modular_word_key(ctx.htree, ctx.type_nodes, lsem)
+}
+
+fn try_seed_wrapping_stmt(WrapCtx ctx, int bid, int idx, int snode, mut map<string, bool> eligible) → void {
+    let int kind ← mir.field_val(ctx.mtree, snode, "kind")
+
+    if mir.variant_tag(ctx.mtree, kind) ≢ "Assign" then return
+
+    let int st ← mir.variant_struct(ctx.mtree, kind)
+    let int val ← mir.field_val(ctx.mtree, st, "value")
+    let string width_key ← named_wrapping_dest_key(ctx, mir.field_val(ctx.mtree, st, "place"))
+
+    if width_key.length() ≡ 0 then return
+
+    let int vid ← mir.parse_int_atom(ctx.mtree, mir.field_val(ctx.mtree, val, "id"))
+
+    if value_width_key(ctx, val) ≢ width_key or ctx.uses.value_reads(vid) ≢ 0 then return
+
+    mut map<string, bool> seen_values ← {}
+    mut map<string, bool> seen_temps ← {}
+    let int vkind ← mir.field_val(ctx.mtree, val, "kind")
+
+    if is_ring_binary(ctx.mtree, vkind) and operation_operands_match(ctx, val, width_key) {
+        eligible["§"(vid)] ← true
+        walk_binary_kids(ctx, bid, idx, width_key, vkind, mut seen_values, mut seen_temps, mut eligible)
+    }
+    elif mir.variant_tag(ctx.mtree, vkind) ≡ "Operand" {
+        let int inner ← mir.variant_newtype(ctx.mtree, vkind)
+
+        if operand_matches(ctx, inner, width_key) {
+            walk_chain(ctx, bid, idx, width_key, inner, mut seen_values, mut seen_temps, mut eligible)
+        }
+    }
+}
+
+@ public
+fn wrapping_store_values(sexp.Tree htree, list<int> type_nodes, sexp.Tree mtree, int func_node) → map<string, bool> {
+    mut map<string, bool> eligible ← {}
+    let WrapCtx ctx ← collect_wrap_ctx(htree, type_nodes, mtree, func_node)
+    let int blocks_node ← mir.field_val(mtree, func_node, "blocks")
+
+    if blocks_node ≺ 0 or ¬sexp.is_list(mtree, blocks_node) then return eligible
+
+    for from sexp.kids_of(mtree, blocks_node) let bnode {
+        let int bid ← mir.parse_int_atom(mtree, mir.field_val(mtree, bnode, "id"))
+        let int stmts_node ← mir.field_val(mtree, bnode, "statements")
+
+        if stmts_node ≺ 0 or ¬sexp.is_list(mtree, stmts_node) then continue
+
+        let list<int> stmts ← sexp.kids_of(mtree, stmts_node)
+
+        for range 0 ‥ stmts.length() let idx {
+            try_seed_wrapping_stmt(ctx, bid, idx, stmts[idx], mut eligible)
+        }
+    }
+
+    return eligible
+}

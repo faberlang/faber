@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/k_for_range_test.rs::range_product_lane_writes_every_coordinate"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum
+@ publica
+functio grid_lane<magnitudo N, magnitudo M>(varia tensor<f32, [N, M]> grid) → vacuum {
+    itera ante N, ante M filum lane sit i, j {
+        grid[[i, j]] ← 1.0
+    }
+}
+
+# The same-unit caller keeps the size-generic kernel admitted: without a
+# caller (or a package export) the `@ nucleum` annotation is orphaned.
+functio scribe(varia tensor<f32, [2, 3]> grid) → vacuum {
+    grid_lane(varia grid)
+}

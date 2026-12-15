@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/type_pattern_test.rs::type_pattern_rejects_member_not_in_scrutinee_union"
+locale = "la"
+diagnostics = ["E0870"]
+
++++ faber
+importa ex "norma:console"
+
+genus Formal { varia textus greeting }
+functio probe(textus u) → vacuum {
+    discerne u {
+        casu Formal sit f { console.out ⇇ "§\n"( f) }
+    }
+}

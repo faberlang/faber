@@ -1,0 +1,25 @@
++++ toml
+embed = true
+term = "captura"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "type_annotation", "owned_type", "base_type", "qualified_type", "function_type", "clausura_expr", "incipit_stmt", "expression", "literal", "nota_stmt"]
+category = "function"
+canonical = false
+summary = "A default capture-free closure cannot capture bindings from an enclosing scope."
+syntax = "let (int) → int f ← fn (int x) → int ∴ x + outer — rejected"
+related = ["captura"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0887"
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+main {
+    let int outer ← 10
+    let (int) → int f ← fn (int x) → int ∴ x + outer
+    console.out ⇇ "§\n"(f(5))
+}

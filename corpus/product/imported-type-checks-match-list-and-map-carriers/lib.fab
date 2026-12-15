@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+fn accepts(value raw) → bool {
+    if raw ⊭ list<value> then return false
+
+    let list<value> items ← raw ↦ list<value> ⊥ empty
+
+    for from items let item {
+        if item ⊨ map<string, value> then return true
+    }
+
+    return false
+}

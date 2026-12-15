@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::axis_reduction_named_module_modular_keeps_its_fitted_value"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+fixum modulus<u8> K = 1
+
+functio rows(tensor<f32, [2, 3]> g) → tensor<f32, [2]> {
+    redde g.summa(axis 1)
+}

@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::tensor_family_conversion_tensor_to_matrix_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tf32[2, 3] t ← vacua
+    sit matrix<f32, [2, 3]> m ← t ↦ matrix<f32, [2, 3]>
+    console.out ⇇ "§\n"(m)
+}

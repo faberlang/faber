@@ -1,0 +1,68 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Cell { mut int value }
+class Branch { let Cell child }
+class Pair { let Cell left
+    let Cell right
+    let Branch branch }
+type MaybePair = Pair ∪ none
+
+fn snapshot(MaybePair input) → MaybePair {
+    let MaybePair result ← copy input
+    return result
+}
+
+fn make_list(int value) → list<Cell, size 2> {
+    let Cell cell ← Cell { value = value }
+    let list<Cell, size 2> result ← [cell, cell]
+    return result
+}
+
+fn make_optional_list(int value) → list<Cell ∪ none, size 2> {
+    let Cell cell ← Cell { value = value }
+    let list<Cell ∪ none, size 2> result ← [null, cell]
+    return result
+}
+
+main {
+    mut Cell cell ← Cell { value = 1 }
+    let Branch branch ← Branch { child = cell }
+    let MaybePair input ← Pair { left = cell, right = cell, branch = branch }
+    mut Pair fallback ← Pair { left = cell, right = cell, branch = branch }
+    mut Pair result ← snapshot(input) coalesce fallback
+    mut Cell first ← result.left
+    first.value ← 9
+    console.out ⇇ "§\n"(result.right.value)
+    console.out ⇇ "§\n"(result.branch.child.value)
+    console.out ⇇ "§\n"(cell.value)
+    let Pair other ← snapshot(input) coalesce fallback
+    console.out ⇇ "§\n"(other.left.value)
+    let MaybePair absent ← null
+    console.out ⇇ "§\n"(snapshot(absent) ⊨ none)
+    mut list<Cell, size 2> list ← make_list(3)
+    mut Cell list_first ← list[0]
+    list_first.value ← 12
+    console.out ⇇ "§\n"(list[1].value)
+    let list<Cell ∪ none, size 2> options ← make_optional_list(7)
+
+    for from options let item {
+        console.out ⇇ "§\n"(item ⊨ none)
+    }
+}
+
++++ text stdout
+9
+9
+1
+1
+true
+12
+true
+false

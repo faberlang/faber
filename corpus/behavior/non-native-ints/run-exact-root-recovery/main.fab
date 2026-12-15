@@ -1,0 +1,174 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer conversion value is outside unsigned[6] range"
+
++++ faber
+import from "norma:console"
+
+# Out-of-range conversions into non-native widths ride the recovery/handled
+# ladder on the rust target across the exact-root, checked-narrowing,
+# try_from (saturating source) and ranged-trapping paths: `⊥` yields the
+# default, a `do/catch` catches the failure payload, and a `⇥ string`
+# function propagates it. An uncaught exact root in the entry still traps,
+# naming the width.
+
+fn mix(unsigned[6] a, unsigned[6] b) → unsigned[6] {
+    return (a + b) ↦ unsigned[6] ⊥ 0
+}
+
+fn catch_exact(unsigned[6] a, unsigned[6] b) → unsigned[6] {
+    do {
+        return (a + b) ↦ unsigned[6]
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+        return 0
+    }
+}
+
+fn failable_exact(unsigned[6] a, unsigned[6] b) → unsigned[6] ⇥ string {
+    return (a + b) ↦ unsigned[6]
+}
+
+fn call_failable(unsigned[6] a, unsigned[6] b) → unsigned[6] {
+    do {
+        return failable_exact(a, b)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+        return 0
+    }
+}
+
+fn failable_narrow(u8 raw) → unsigned[6] ⇥ string {
+    return raw ↦ unsigned[6]
+}
+
+fn call_failable_narrow(u8 raw) → unsigned[6] {
+    do {
+        return failable_narrow(raw)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+        return 0
+    }
+}
+
+fn try_from_recover(saturating<i16> s) → unsigned[6] {
+    return s ↦ unsigned[6] ⊥ 0
+}
+
+fn catch_try_from(saturating<i16> s) → unsigned[6] {
+    do {
+        return s ↦ unsigned[6]
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+        return 0
+    }
+}
+
+fn failable_try_from(saturating<i16> s) → unsigned[6] ⇥ string {
+    return s ↦ unsigned[6]
+}
+
+fn call_failable_try_from(saturating<i16> s) → unsigned[6] {
+    do {
+        return failable_try_from(s)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+        return 0
+    }
+}
+
+fn narrow(u8 raw) → unsigned[6] {
+    return raw ↦ unsigned[6] ⊥ 0
+}
+
+fn catch_narrow(u8 raw) → unsigned[6] {
+    do {
+        return raw ↦ unsigned[6]
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+        return 0
+    }
+}
+
+fn clip(u8 raw) → unsigned[6] {
+    let unsigned[6] v ← raw ↦ trapping<unsigned[6], 10‥50> ⊥ 10
+    return v
+}
+
+fn catch_clip(u8 raw) → unsigned[6] {
+    do {
+        let unsigned[6] v ← raw ↦ trapping<unsigned[6], 10‥50>
+        return v
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+        return 0
+    }
+}
+
+fn failable_clip(u8 raw) → unsigned[6] ⇥ string {
+    let unsigned[6] v ← raw ↦ trapping<unsigned[6], 10‥50>
+    return v
+}
+
+fn call_failable_clip(u8 raw) → unsigned[6] {
+    do {
+        return failable_clip(raw)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+        return 0
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(mix(50, 60))
+    console.out ⇇ "§\n"(catch_exact(50, 60))
+    console.out ⇇ "§\n"(call_failable(50, 60))
+    console.out ⇇ "§\n"(narrow(200))
+    console.out ⇇ "§\n"(catch_narrow(200))
+    console.out ⇇ "§\n"(call_failable_narrow(200))
+    console.out ⇇ "§\n"(clip(60))
+    console.out ⇇ "§\n"(catch_clip(60))
+    console.out ⇇ "§\n"(call_failable_clip(60))
+    let saturating<i16> wide ← 300
+    console.out ⇇ "§\n"(try_from_recover(wide))
+    console.out ⇇ "§\n"(catch_try_from(wide))
+    console.out ⇇ "§\n"(call_failable_try_from(wide))
+    let unsigned[6] boom ← (40 + 40) ↦ unsigned[6]
+    console.out ⇇ "§\n"("unreachable")
+}
+
++++ text stdout
+0
+integer conversion value is outside unsigned[6] range
+0
+integer conversion value is outside unsigned[6] range
+0
+0
+integer conversion value is outside unsigned[6] range
+0
+integer conversion value is outside unsigned[6] range
+0
+10
+integer conversion value is outside unsigned[6] range
+0
+integer conversion value is outside unsigned[6] range
+0
+0
+integer conversion value is outside unsigned[6] range
+0
+integer conversion value is outside unsigned[6] range
+0

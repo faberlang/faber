@@ -1,0 +1,52 @@
++++ toml
+[case]
+category = "tensor"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# Cross-package reverse-mode AD — package A primal calling package B layers
+# =============================================================================
+#
+# Package A (`cross-package-ad`) defines `@ radix { lane = "air" }` + `@ radix
+# backward` on `mlp_loss`, calling exported `@ public @ radix { lane = "air" }`
+# layers (`linear` + `gelu_layer`) from dependency package B (`layers:nn`).
+# Lowering imports the dependency AIR bodies into the caller's AIR program and
+# synthesizes companions across the package boundary without collisions.
+
+import from "layers:nn" nn
+
+@ radix { lane = "air" }
+@ radix backward "mlp_loss_backward"
+fn mlp_loss(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> b, tensor<f32, [2, 3]> target) → f32 {
+    let _ h ← nn.linear(x, w, b)
+    let _ act ← nn.gelu_layer(h)
+    let _ diff ← act - target
+    return (diff ⊙ diff).mean()
+}
+
+main {
+    let list<f32> x_data ← [1.0, 2.0, 3.0, 4.0]
+    let list<f32> w_data ← [0.5, -0.5, 1.0, 0.25, 0.5, -0.25]
+    let list<f32> b_data ← [0.1, 0.2, 0.3]
+    let list<f32> t_data ← [1.0, 0.0, 1.0, 0.0, 1.0, 0.0]
+    let tensor<f32, [2, 2]> x ← x_data ↦ tensor<f32, [2, 2]>
+    let tensor<f32, [2, 3]> w ← w_data ↦ tensor<f32, [2, 3]>
+    let tensor<f32, [3]> b ← b_data ↦ tensor<f32, [3]>
+    let tensor<f32, [2, 3]> target ← t_data ↦ tensor<f32, [2, 3]>
+    console.out ⇇ "§\n"(mlp_loss(x, w, b, target))
+    let _ gs ← mlp_loss_backward(x, w, b, target, null, 1.0)
+    console.out ⇇ "§\n"(gs[0] ↦ list<f32>)
+    console.out ⇇ "§\n"(gs[1] ↦ list<f32>)
+    console.out ⇇ "§\n"(gs[2] ↦ list<f32>)
+}
+
++++ text stdout
+2.0865192
+[-0.2210299, 0.11319301, 1.3214211, -0.054131854]
+[2.649938, -0.28565592, 2.2754364, 3.5211303, -0.26575768, 2.9501805]
+[0.8711923, 0.01989825, 0.6747442]

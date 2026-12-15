@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::grouped_reductions_require_integer_keys_and_supported_operators"
+locale = "la"
+diagnostics = ["E1008"]
+
++++ faber
+functio non_integer_key(tensor<numerus, [3]> xs, tensor<fractus, [3]> keys) → tensor<numerus, [2]> {
+    redde reducta via summa ex xs apud [i] pro [keys[i]]
+}

@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::textus_to_unsized_numerus_accepts_wide_value"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit numerus v ← "300" ↦ numerus
+    console.out ⇇ "§\n"(v)
+}
+
++++ text stdout
+300

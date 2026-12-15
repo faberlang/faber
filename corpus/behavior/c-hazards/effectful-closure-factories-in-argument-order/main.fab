@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-hir-c/src/closure_test.rs::effectful_function_factories_are_bound_in_argument_order"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn make_one() → (int) → int {
+    console.out ⇇ "§\n"("one")
+    return fn (int x) ∴ x + 1
+}
+
+fn make_two() → (int) → int {
+    console.out ⇇ "§\n"("two")
+    return fn (int x) ∴ x + 2
+}
+
+fn apply((int) → int first, (int) → int second) → int {
+    return first(0) + second(0)
+}
+
+main {
+    console.out ⇇ "§\n"(apply(make_one(), make_two()))
+}
+
++++ text stdout
+one
+two
+3

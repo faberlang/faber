@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
++++ faber
+# importa-python-bindings bindings — the bindings module of the target-native
+# import proof.
+#
+# `import python "math" m` lives here and nowhere else: the foreign `unknown`
+# values the module hands out never escape this file. Each wrapper names a
+# Faber type in its signature, so the only way out is the scalar door — the
+# implicit store into the declared cell, which the Python emitter lowers to
+# the target's own runtime coercion (`float(...)`, `int(...)`).
+#
+# The wrapper signatures and Python package execution are pinned by the
+# corpus suite; package assembly resolves the ordinary Faber import here.
+import python "math" let m
+
+@ public
+fn root(f64 x) → f64 {
+    return m.sqrt(x)
+}
+
+@ public
+fn ceiling(f64 x) → int {
+    return m.ceil(x)
+}

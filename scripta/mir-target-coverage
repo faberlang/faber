@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Fast MIR target coverage matrix (in-process; no external toolchains).
+#
+# Prints a per-target summary to stderr and exits non-zero if the matrix test fails.
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+source "$ROOT/scripta/test-ran-guard.sh"
+
+run_tests_nonempty cargo test -p corpus-matrix --no-default-features --features mir-core --lib mir_target_coverage_matrix -- --ignored --nocapture

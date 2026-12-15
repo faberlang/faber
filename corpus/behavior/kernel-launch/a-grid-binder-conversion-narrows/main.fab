@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn integer_total(tensor<i8, [4]> a) → i32 {
+    return reduce via sum from a at [i] thread lane let x ↦ u8 {
+        return x ↦ i32
+    }
+}
+
+@ kernel
+@ public
+fn float_total(tensor<f64, [4]> a) → f64 {
+    return reduce via sum from a at [i] thread lane let x ↦ f32 {
+        return (x ↦ f64) - 16777216.0
+    }
+}
+
+main {
+    let tensor<i8, [4]> a ← [1, 2, 3, 4] ↦ tensor<i8, [4]>
+    let tensor<f64, [4]> b ← [16777217.0, 16777217.0, 16777217.0, 16777217.0] ↦ tensor<f64, [4]>
+    console.out ⇇ "§\n"(integer_total(a))
+    console.out ⇇ "§\n"(float_total(b))
+}
+
++++ text stdout
+10
+0.0

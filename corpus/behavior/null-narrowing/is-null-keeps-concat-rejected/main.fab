@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/null_narrowing_test.rs::is_null_keeps_concat_rejected"
+locale = "la"
+diagnostics = ["E1260"]
+
++++ faber
+functio f(textus ∪ nihil x) → textus { si x ⊨ nihil { redde x + "!" } redde "" }

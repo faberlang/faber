@@ -1,0 +1,87 @@
++++ toml
+origin = "corpus/reference/concept/reducta-filum-en"
+locale = "en"
+
+[case.targets.interpreter]
+engine = "cpu"
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.python]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.go]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.swift]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The maximum is tied across the 1,024-lane block boundary and beyond, and the
+# minimum is tied across the next boundary. Arg-extrema keep the lowest
+# row-major coordinate, and the extrema themselves stay at the tied value.
+@ public
+kernel top_index(tensor<f32, [2048]> values, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmax from values at [i] thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel top_value(tensor<f32, [2048]> values, mut tensor<f32, [1]> out) → void {
+    out[0] ← reduce via max from values at [i] thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel bottom_index(tensor<f32, [2048]> values, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmin from values at [i] thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel bottom_value(tensor<f32, [2048]> values, mut tensor<f32, [1]> out) → void {
+    out[0] ← reduce via min from values at [i] thread lane let v {
+        return v
+    }
+}
+
+main {
+    mut tensor<f32, [2048]> values ← tf32[2048] {}
+    mut tensor<i32, [1]> arg_top ← ti32[1] {}
+    mut tensor<f32, [1]> max_top ← tf32[1] {}
+    mut tensor<i32, [1]> arg_bottom ← ti32[1] {}
+    mut tensor<f32, [1]> min_bottom ← tf32[1] {}
+
+    for exclusive 2048 let i {
+        values[[i]] ← 0.0
+    }
+
+    values[[1023]] ← 9.0
+    values[[1500]] ← 9.0
+    values[[2047]] ← 9.0
+    values[[1024]] ← -9.0
+    values[[2000]] ← -9.0
+
+    top_index(values, mut arg_top)
+    top_value(values, mut max_top)
+    bottom_index(values, mut arg_bottom)
+    bottom_value(values, mut min_bottom)
+
+    console.out ⇇ "§\n"(arg_top[0])
+    console.out ⇇ "§\n"(max_top[0])
+    console.out ⇇ "§\n"(arg_bottom[0])
+    console.out ⇇ "§\n"(min_bottom[0])
+}
+
++++ text stdout
+1023
+9.0
+1024
+-9.0

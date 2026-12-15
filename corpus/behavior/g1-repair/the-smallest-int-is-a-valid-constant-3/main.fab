@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/g1_repair_test.rs::the_smallest_int_is_a_valid_constant"
+locale = "la"
+diagnostics = ["E1069"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+sit i32 a ← -9223372036854775808
+console.out ⇇ "§\n"(a)
+}

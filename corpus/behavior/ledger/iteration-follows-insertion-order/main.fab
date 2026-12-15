@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/ledger_lower_test.rs::ledger_run_loop_follows_insertion_order"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Iterating a ledger yields its keys in insertion order, not sorted order.
+main {
+    mut ledger<string, int> x ← { "b": 2, "a": 1, "c": 3 }
+
+    for from x at [name] let count {
+        console.out ⇇ "§\n"(name)
+    }
+}
+
++++ text stdout
+b
+a
+c

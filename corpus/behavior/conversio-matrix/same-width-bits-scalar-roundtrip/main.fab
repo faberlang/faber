@@ -1,0 +1,40 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let u8 u8_in ← 0xa5 ↦ u8
+    let b8 b8_val ← u8_in ↦ b8
+    let u8 u8_out ← b8_val ↦ u8
+    console.out ⇇ "§\n"(u8_out)
+
+    let i16 i16_in ← -42 ↦ i16
+    let b16 b16_val ← i16_in ↦ b16
+    let i16 i16_out ← b16_val ↦ i16
+    console.out ⇇ "§\n"(i16_out)
+
+    let f32 f32_in ← 1.5 ↦ f32
+    let b32 f32_bits ← f32_in ↦ b32
+    let f32 f32_out ← b32_bits_id(f32_bits) ↦ f32
+    console.out ⇇ "§\n"(f32_out)
+
+    let f64 f64_in ← -2.25 ↦ f64
+    let b64 f64_bits ← f64_in ↦ b64
+    let f64 f64_out ← f64_bits ↦ f64
+    console.out ⇇ "§\n"(f64_out)
+}
+
+fn b32_bits_id(b32 x) → b32 {
+    return x
+}
+
++++ text stdout
+165
+-42
+1.5
+-2.25

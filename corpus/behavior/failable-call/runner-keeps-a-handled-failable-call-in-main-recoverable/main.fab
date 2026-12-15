@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_keeps_a_handled_failable_call_in_main_recoverable"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio risky(numerus n) → numerus ⇥ textus {
+    si n ≺ 0 {
+        iace "negative input"
+    }
+
+    redde n + 1
+}
+
+incipit {
+    fac {
+        console.out ⇇ "§\n"(risky(-1))
+    }
+    cape err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    console.out ⇇ "§\n"(risky(4))
+}
+
++++ text stdout
+negative input
+5

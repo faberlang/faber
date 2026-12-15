@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_width_literal_test.rs::d64_literal_past_the_range_edge_rejects"
+locale = "la"
+diagnostics = ["E0866"]
+
++++ faber
+incipit { sit d64 a ← 92233720368.54775808 }

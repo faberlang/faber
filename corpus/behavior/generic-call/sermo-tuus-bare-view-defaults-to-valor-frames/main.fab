@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::sermo_tuus_bare_view_defaults_to_valor_frames"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit sermo s ← ad 'runtime:echo' ("salve")
+    sit tuus<valor> t ← s.tuus()
+
+    itera ex t.cursor() sit frame {
+        sit valor data ← frame.data
+        console.out ⇇ "§\n"(data)
+    }
+}

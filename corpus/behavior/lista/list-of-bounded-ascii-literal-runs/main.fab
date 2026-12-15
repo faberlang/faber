@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::list_of_bounded_ascii_literal_runs"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<ascii[3]> la ← ['abc', 'de']
+    console.out ⇇ "§\n"(la)
+    console.out ⇇ "§\n"(la[1])
+}
+
++++ text stdout
+["abc", "de"]
+de

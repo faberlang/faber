@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/mutability_baseline_test.rs::baseline_const_list_in_place_append_requires_varia"
+locale = "la"
+diagnostics = ["E1503"]
+
++++ faber
+
+incipit {
+    sit lista<numerus> xs ← vacua
+    xs.appende(4)
+}

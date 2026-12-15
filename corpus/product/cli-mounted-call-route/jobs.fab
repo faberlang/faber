@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+@ answer 'math:scale'
+fn scale(int n) → int {
+    return n * 2
+}
+
+@ command { name = "run" }
+fn run() args args → void {
+    let int result ← call 'math:scale' (21) ↦ int
+    console.out ⇇ "§\n"(result)
+}

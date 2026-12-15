@@ -1,0 +1,39 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[routes]
+numeri = "@demo/numeri"
+
++++ faber
+importa ex "norma:console"
+
+@ ad 'numeri:fallax'
+functio fallax() fiunt → numerus ⇥ textus {
+    console.out ⇇ "§\n"("produco")
+    cede 3
+    iace "defecit generator"
+}
+
+incipit {
+    sit sermo s ← ad 'numeri:fallax'
+    console.out ⇇ "§\n"("ante")
+    sit lista<numerus> partes ← s ↦ lista<numerus> ⊥ vacua
+    console.out ⇇ "§\n"("post")
+
+    fac {
+        sit bivalens clausa ← s.close()
+        console.out ⇇ "§\n"(clausa)
+    }
+    cape err {
+        console.out ⇇ "§\n"(err)
+    }
+}
+
++++ text stdout
+ante
+produco
+post
+defecit generator

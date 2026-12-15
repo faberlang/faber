@@ -1,0 +1,38 @@
++++ toml
+origin = "complex tensor bridge sum"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<cf64> cells ← [1.0 + 2.0 ⅈ, 3.0 - 1.0 ⅈ]
+    let tensor<cf64, [2]> wide ← cells ↦ tensor<cf64, [2]>
+    console.out ⇇ "§\n"(wide.sum())
+    let list<cf32> narrow ← [cf32 { re ← 16777216.0, im ← 0.0 }, cf32 { re ← 1.0, im ← 0.0 }]
+    let tensor<cf32, [2]> small ← narrow ↦ tensor<cf32, [2]>
+    console.out ⇇ "§\n"(small.sum())
+    let list<complex<f16>> halves ← [complex<f16> { re ← 2048.0, im ← -2048.0 }, complex<f16> { re ← 1.0, im ← -1.0 }]
+    let tensor<complex<f16>, [2]> half_tensor ← halves ↦ tensor<complex<f16>, [2]>
+    console.out ⇇ "§\n"(half_tensor.sum())
+    let list<complex<f16>> three ← [complex<f16> { re ← 2048.0, im ← -2048.0 }, complex<f16> { re ← 1.0, im ← -1.0 }, complex<f16> { re ← 1.0, im ← -1.0 }]
+    let tensor<complex<f16>, [3]> three_tensor ← three ↦ tensor<complex<f16>, [3]>
+    console.out ⇇ "§\n"(three_tensor.sum())
+    let list<complex<bf16>> bfs ← [complex<bf16> { re ← 256.0, im ← -256.0 }, complex<bf16> { re ← 1.0, im ← -1.0 }]
+    let tensor<complex<bf16>, [2]> bf_tensor ← bfs ↦ tensor<complex<bf16>, [2]>
+    console.out ⇇ "§\n"(bf_tensor.sum())
+    let list<complex<float[4, 3]>> fps ← [complex<float[4, 3]> { re ← 16.0, im ← -16.0 }, complex<float[4, 3]> { re ← 1.0, im ← -1.0 }]
+    let tensor<complex<float[4, 3]>, [2]> fp_tensor ← fps ↦ tensor<complex<float[4, 3]>, [2]>
+    console.out ⇇ "§\n"(fp_tensor.sum())
+}
+
++++ text stdout
+4.0 + 1.0i
+16777216.0 + 0.0i
+2048.0 - 2048.0i
+2050.0 - 2050.0i
+256.0 - 256.0i
+16.0 - 16.0i

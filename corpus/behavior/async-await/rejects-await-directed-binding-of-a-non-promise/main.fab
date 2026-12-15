@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::rejects_await_directed_binding_of_a_non_promise"
+locale = "la"
+diagnostics = ["E0834"]
+
++++ faber
+incipit fiet { sit numerus value ↢ 1 }

@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A host f32 expression computes in f64 and rounds once, where its value is
+# stored. (a + one) - a with a = 2^24 and one = 1 is 1.0: the f64 sum 2^24 + 1
+# is exact, so the subtraction sees it, where rounding the sum to f32 first (a
+# tie, which goes to even) would leave 0.0. The second chain multiplies 0.1 (the
+# f32 nearest it) ten times: the product is rounded to f32 once at the end, not
+# after each of the nine multiplications. The f64 sum is the ceiling: f64 has
+# no wider carrier, so it still rounds after every operation.
+main {
+    let f32 a ← 16777216.0 + 0.0
+    let f32 one ← 1.0 + 0.0
+    let f32 c ← a + one - a
+    console.out ⇇ "§\n"(c)
+
+    let f32 x ← 0.1 + 0.0
+    let f32 y ← x * x * x * x * x * x * x * x * x * x
+    console.out ⇇ "§\n"(y)
+
+    let f64 p ← 0.1
+    let f64 q ← 0.2
+    console.out ⇇ "§\n"(p + q)
+}
+
++++ text stdout
+1.0
+0.000000000100000015
+0.30000000000000004

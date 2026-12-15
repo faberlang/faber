@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-mir-wasm/src/exact_int_test.rs::u64_to_f32_uses_unsigned_single_step_conversion"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A u64 above 2^63 converts as an unsigned value, in one rounding step to f32:
+# 2^63 + 1 rounds to 2^63, and 2^64 - 1 rounds up to 2^64. A signed conversion
+# would give a negative result.
+fn widen(u64 n) → f32 {
+    return n ↦ f32
+}
+
+main {
+    let u64 half ← 9223372036854775807
+    let u64 above ← half + 2
+    let u64 top ← half + half + 1
+    console.out ⇇ "§\n"( widen(above) ↦ f64)
+    console.out ⇇ "§\n"( widen(top) ↦ f64)
+}
+
++++ text stdout
+9223372036854775808.0
+18446744073709551616.0

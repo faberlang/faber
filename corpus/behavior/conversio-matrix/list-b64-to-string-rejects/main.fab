@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1347"]
+
++++ faber
+fn bad(list<b64> xs) → string {
+    return xs ↦ string ⊥ "?"
+}

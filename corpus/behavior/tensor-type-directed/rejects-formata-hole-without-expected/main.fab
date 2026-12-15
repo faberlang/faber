@@ -1,0 +1,9 @@
++++ toml
+locale = "la"
+
+diagnostics = ["E1273"]
+
++++ faber
+functio bad<magnitudo D>(tf32[D] data) {
+    sit _ result ← data.formata<_>()
+}

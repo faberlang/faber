@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-module/src/mir/copy_into_run_test.rs::the_target_keeps_its_storage_identity_for_every_alias"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<f32, [2, 2]> a ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>
+    varia tensor<f32, [2, 2]> b ← [[0.0, 0.0], [0.0, 0.0]] ↦ tensor<f32, [2, 2]>
+    varia tensor<f32, [2, 2]> c ← b
+    b ⇇ a
+    console.out ⇇ "§\n"(c.flatten())
+}
+
++++ text stdout
+[1.0, 2.0, 3.0, 4.0]

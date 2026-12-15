@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "negative shift count"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn calculate(int a, int b, int c) → int {
+    return (a * 3 + b) ⇐ c.minimum(2)
+}
+
+main {
+    console.out ⇇ "§\n"(calculate(-5, 2, -1))
+}
+
++++ text stdout

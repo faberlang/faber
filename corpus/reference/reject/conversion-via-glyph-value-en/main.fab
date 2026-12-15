@@ -1,0 +1,15 @@
++++ toml
+embed = true
+term = "conversion-via-glyph-value-en"
+kind = "reject"
+category = "conversion"
+grammar = ["via_clause"]
+locale = "en"
+diagnostics = ["E0392"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+fn test<via V>() { let _ result ← 1 ↦ i32 via ∑ }

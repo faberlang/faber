@@ -1,0 +1,9 @@
++++ toml
+locale = "la"
+diagnostics = ["E0715"]
+
++++ faber
+@ radix typus I in i32 i64
+functio keep<signatus I>(I value) → I {
+    redde value
+}

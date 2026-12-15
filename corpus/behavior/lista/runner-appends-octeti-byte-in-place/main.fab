@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_appends_octeti_byte_in_place"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+incipit {
+    varia lista<b8> bytes ← |de ad|
+    bytes.appende(190 ∷ b8)
+    console.out ⇇ "§\n"(bytes.longitudo())
+    console.out ⇇ "§\n"(bytes.accipe(2) ↦ u8)
+}
+
++++ text stdout
+3
+190
+
++++ text stderr

@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
+[case.expect]
+exit = 0
+
++++ faber
+import from "norma:console"
+
+fn convert_small(int a, int b, int c) → signed[24] {
+    return (a * b * c) ↦ signed[24] ⊥ 9
+}
+
+main {
+    console.out ⇇ "§\n"(convert_small(2, 3, 4))
+    console.out ⇇ "§\n"(convert_small(1024, 1024, 8))
+}
+
++++ text stdout
+24
+9

@@ -1,0 +1,13 @@
++++ toml
+locale = "la"
+
+diagnostics = ["E1820"]
+
++++ faber
+functio fetch() fiet → numerus ⇥ textus {
+    iace "bad"
+}
+
+functio discard() {
+    fetch()
+}

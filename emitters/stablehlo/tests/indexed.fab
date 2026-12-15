@@ -1,0 +1,20 @@
++++ toml
+locale = "la"
+
++++ faber
+@ faber { lane = "air" }
+functio accumulate(f32 previous, f32 current) → f32 {
+    redde previous + current
+}
+
+@ publica
+@ faber { lane = "air" }
+functio prefix(tf32[6] data, f32 seed) → tf32[6] {
+    redde data.cumulata(accumulate, seed)
+}
+
+@ publica
+@ faber { lane = "air" }
+functio add_columns(tf32[3, 4] destination, tensor<i32, [3]> ids, tf32[3, 3] updates) → tf32[3, 4] {
+    redde destination.scatter<via summa>(axis 1, ids, updates)
+}

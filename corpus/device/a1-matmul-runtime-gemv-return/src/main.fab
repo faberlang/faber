@@ -1,0 +1,67 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# A1 ladder, matrix times vector with run-time extents: `w ⋅ x` where M and K
+# come from program arguments, so no dimension is known at compile time.
+#
+#   faber run --device metal radix/corpus/acceptance/a1-matmul-runtime-gemv-return -- <m> <k>
+#   faber run --device cpu   radix/corpus/acceptance/a1-matmul-runtime-gemv-return -- <m> <k>
+#
+# Return form: the kernel returns a fresh rank-1 [M] output from a rank-2 [M, K]
+# left operand and a rank-1 [K] right operand, computed at dispatch. Both inputs
+# use the same deterministic pattern as corpus/acceptance/a1-matmul-return's GEMV rows.
+# Every element of `y` is printed.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/a1-matmul-runtime-gemv-return -- 5 7
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+# Reference shape m=5 k=7 (a1-matmul-return's non-square GEMV row); the
+# 16x8 GEMV row stays device-workflow.
+
+@ public
+kernel gemv<size M, size K>(tensor<f32, [M, K]> w, tensor<f32, [K]> x) → tensor<f32, [M]> {
+    return w ⋅ x
+}
+
+@ cli { name = "a1-matmul-runtime-gemv-return" }
+@ operand { type = int, binding = m }
+@ operand { type = int, binding = k }
+main args args {
+    let int m ← args.m
+    let int k ← args.k
+    let size M ← m
+    let size K ← k
+    mut tensor<f32, [size M, size K]> w ← tf32[size M, size K] {}
+    mut tensor<f32, [size K]> x ← tf32[size K] {}
+
+    for exclusive m let i {
+        for exclusive k let j {
+            w[[i, j]] ← ((i * 7 + j * 3) % 11 ↦ f32) * 0.25 - 1.0
+        }
+    }
+
+    for exclusive k let j {
+        x[[j]] ← ((j * 5 + 1) % 13 ↦ f32) * 0.125 - 0.75
+    }
+
+    mut tensor<f32, [size M]> y ← gemv(w, x)
+
+    for exclusive m let i {
+        console.out ⇇ "§\n"( y[[i]])
+    }
+}
+
++++ text stdout
+0.1875
+0.15625
+0.46875
+-1.28125
+-1.65625

@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/first_reduction_test.rs::first_over_a_matrix_selects_in_row_major_order"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Over a matrix, `reducta via prima` scans in row-major order: the first
+# live element is the one earliest in that order.
+functio elige(tf32[2, 2] x) → fractus ∪ nihil {
+    redde reducta via prima ex x apud [i, j] sit v {
+        redde v ≻ 1.0
+    }
+}
+
+incipit {
+    sit lista<f32> flat ← [0.5, 2.0, 3.0, 4.0]
+    sit tf32[2, 2] a ← flat ↦ tensor<f32, [2, 2]>
+    sit fractus out ← elige(a) vel (-9.0)
+    console.out ⇇ "§\n"(out)
+}
+
++++ text stdout
+2.0

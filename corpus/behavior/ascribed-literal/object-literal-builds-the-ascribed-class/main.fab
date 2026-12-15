@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An object literal ascribed to a class or an applied generic class
+# constructs it.
+class Box<T> {
+    let T item
+}
+
+class Plain {
+    let int n
+}
+
+main {
+    let Plain p ← Plain { n = 5 }
+    console.out ⇇ "§\n"(p.n)
+    let Box<int> b ← Box<int> { item = 7 }
+    console.out ⇇ "§\n"(b.item)
+    let Box<string> t ← Box<string> { item = "x" }
+    console.out ⇇ "§\n"(t.item)
+    let Box<int> c ← _ { item = 8 }
+    console.out ⇇ "§\n"(c.item)
+}
+
++++ text stdout
+5
+7
+x
+8

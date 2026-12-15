@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/mir-emit-harness/src/llvm_text_test.rs::llvm_emission_uses_post_lowering_interner_snapshot"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A program whose only effect is printing a text literal prints that literal.
+incipit {
+    console.out ⇇ "§\n"("salve")
+}
+
++++ text stdout
+salve

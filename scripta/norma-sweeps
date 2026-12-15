@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Norma-wide sweeps (opt-in; not part of `cargo test` or the ./scripta/test
+# ladder).
+#
+# Each sweep walks the standard library under lib/norma/ and checks every file
+# or package it finds. Sweeps over corpus/ (including corpus/norma-integration)
+# are scripta/corpus-sweeps.
+#
+# Usage:
+#   scripta/norma-sweeps            run every sweep
+#   scripta/norma-sweeps NAME...    run the named sweeps
+#   scripta/norma-sweeps --list     list the sweeps
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+source "$ROOT/scripta/sweeps-lib.sh"
+
+SWEEPS_TITLE="norma sweeps"
+SWEEPS=(
+  modules
+  examples
+  regex-literal-census
+  range-word-heads
+  borrow-region-coverage
+)
+
+describe() {
+  case "$1" in
+    modules) echo "every lib/norma/src module passes faber check on its own" ;;
+    examples) echo "every lib/norma/exempla package passes faber check" ;;
+    regex-literal-census) echo "no lib/norma .fab file lexes an inline regex literal" ;;
+    range-word-heads) echo "no lib/norma file keeps a zero-start range head" ;;
+    borrow-region-coverage) echo "borrow-region facts cover every lib/norma/src unit" ;;
+    *) return 1 ;;
+  esac
+}
+
+run_sweep() {
+  case "$1" in
+    modules) ignored -p faber --test integration norma_module_check_test::norma_modules_pass_faber_check_individually ;;
+    examples) ignored -p faber --test integration norma_examples_check_test::norma_example_packages_pass_faber_check ;;
+    regex-literal-census) ignored -p radix-lexer --lib regex_literal_census_tests::no_norma_fab_file_lexes_an_inline_regex_literal ;;
+    range-word-heads) ignored -p radix-lexer --lib range_word_census_tests::no_norma_fab_file_has_a_zero_start_range_head ;;
+    borrow-region-coverage) ignored -p radix-semantic --lib passes::borrow_region_coverage_test::region_facts_cover_norma ;;
+  esac
+}
+
+sweeps_main "$@"

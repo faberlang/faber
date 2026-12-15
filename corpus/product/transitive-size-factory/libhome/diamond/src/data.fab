@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "diamond:math"
+
+@ public
+class Geometry { let int count }
+
+@ public
+fn make(math.Color color) → Geometry ∪ none {
+    let tensor<f32, [3]> values ← tf32[3] {}
+    let math.Box<size 3> box ← math.Box<size 3> { values = values }
+    return Geometry { count = math.measure(box) + color.value }
+}

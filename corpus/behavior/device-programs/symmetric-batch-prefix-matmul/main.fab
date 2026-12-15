@@ -1,0 +1,86 @@
++++ toml
+origin = "symmetric batch-prefix matmul on CPU device KIR"
+locale = "en"
+diagnostics = ["E0877"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel literal(tf32[4, 4] a, tf32[256, 4, 512] b, mut tf32[256, 4, 512] out) → void {
+    out ⇇ a.matmul(b)
+}
+@ public
+kernel generic<size B, size N>(tf32[4, 4] a, tensor<f32, [B, 4, N]> b, mut tensor<f32, [B, 4, N]> out) → void {
+    out ⇇ a.matmul(b)
+}
+@ public
+kernel prefix(tf32[2, 4, 4] a, tf32[2, 3, 4, 8] b, mut tf32[2, 3, 4, 8] out) → void {
+    out ⇇ a.matmul(b)
+}
+main {
+    mut tf32[4, 4] a ← tf32[4, 4] {}
+
+    for exclusive 4 let i { a[[i, i]] ← 1.0 }
+
+    mut tf32[256, 4, 512] b ← tf32[256, 4, 512] {}
+
+    for exclusive 256 let batch {
+        for exclusive 4 let row {
+            for exclusive 512 let col { b[[batch, row, col]] ← (batch + row + col) ↦ f32 }
+        }
+    }
+
+    mut tf32[256, 4, 512] x ← tf32[256, 4, 512] {}
+    mut tf32[256, 4, 512] y ← tf32[256, 4, 512] {}
+    literal(a, b, mut x)
+    generic(a, b, mut y)
+    mut int errors ← 0
+
+    for exclusive 256 let batch {
+        for exclusive 4 let row {
+            for exclusive 512 let col {
+                if (x[[batch, row, col]] coalesce 0.0) ≢ (b[[batch, row, col]] coalesce 0.0) { errors ← errors + 1 }
+
+                if (y[[batch, row, col]] coalesce 0.0) ≢ (b[[batch, row, col]] coalesce 0.0) { errors ← errors + 1 }
+            }
+        }
+    }
+
+    mut tf32[2, 4, 4] p ← tf32[2, 4, 4] {}
+
+    for exclusive 2 let batch {
+        for exclusive 4 let i { p[[batch, i, i]] ← (batch + 1) ↦ f32 }
+    }
+
+    mut tf32[2, 3, 4, 8] q ← tf32[2, 3, 4, 8] {}
+
+    for exclusive 2 let batch {
+        for exclusive 3 let head {
+            for exclusive 4 let row {
+                for exclusive 8 let col { q[[batch, head, row, col]] ← (head + row + col + 1) ↦ f32 }
+            }
+        }
+    }
+
+    mut tf32[2, 3, 4, 8] z ← tf32[2, 3, 4, 8] {}
+    prefix(p, q, mut z)
+
+    for exclusive 2 let batch {
+        for exclusive 3 let head {
+            for exclusive 4 let row {
+                for exclusive 8 let col {
+                    if (z[[batch, head, row, col]] coalesce 0.0) ≢ (q[[batch, head, row, col]] coalesce 0.0) * ((batch + 1) ↦ f32) { errors ← errors + 1 }
+                }
+            }
+        }
+    }
+
+    console.out ⇇ "§\n"(errors)
+}
+
++++ text stdout
+0

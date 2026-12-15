@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::textus_to_fractus_is_distinct_from_numerus"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit fractus v ← "1.5" ↦ fractus
+    console.out ⇇ "§\n"(v)
+}
+
++++ text stdout
+1.5

@@ -1,0 +1,43 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn fallible() → int ⇥ string {
+    throw "call failed"
+}
+
+fn report(string input, bool call) {
+    do {
+        if call {
+            fallible()
+        }
+
+        let int result ← input ↦ int
+        console.out ⇇ "§\n"(result)
+    } catch err {
+        match err {
+            case ConversionFault let fault {
+                console.out ⇇ "§\n"(fault)
+            }
+            case string let message {
+                console.out ⇇ "§\n"(message)
+            }
+        }
+    }
+}
+
+main {
+    report("bad", false)
+    report("1", true)
+    report("42", false)
+}
+
++++ text stdout
+[ERR016] text to integer conversion failed
+call failed
+42

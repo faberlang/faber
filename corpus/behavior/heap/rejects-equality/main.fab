@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+diagnostics = ["E1878"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+main {
+    mut heap<int> low ← heap<int> {}
+    mut heap<int, via desc> high ← empty
+    console.out ⇇ "§\n"(low ≡ low)
+    console.out ⇇ "§\n"(high ≢ high)
+}

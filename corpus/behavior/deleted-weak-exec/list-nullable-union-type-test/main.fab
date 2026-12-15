@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/radix-hir-rust/src/expr/type_check_emit_test.rs::list_nullable_union_type_test_emits_an_option_presence_check"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `is int` over a nullable element counts the present ones.
+fn present(list<int ∪ none> values) → int {
+    mut int count ← 0
+
+    for from values let value {
+        if value ⊨ int {
+            count ← count + 1
+        }
+    }
+
+    return count
+}
+
+main {
+    console.out ⇇ "§\n"(present([null, 3]))
+    console.out ⇇ "§\n"(present([null, null]))
+    console.out ⇇ "§\n"(present([1, 2, null, 4]))
+}
+
++++ text stdout
+1
+0
+3

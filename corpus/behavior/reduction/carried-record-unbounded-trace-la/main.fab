@@ -1,0 +1,11 @@
++++ toml
+locale = "la"
+diagnostics = ["E1835"]
+
++++ faber
+incipit {
+    sit ratio<historia: lista<numerus>> initium ← { historia = [1] }
+    sit ratio<historia: lista<numerus>> finis ← reducta ante 3 fer initium ut status sit i {
+        redde status
+    }
+}

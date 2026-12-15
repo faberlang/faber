@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Run clippy for the Faber workspace.
+#
+# Default output: the cargo command, workspace crate progress, and diagnostics.
+# Dependency crate "Checking/Compiling" lines are suppressed.
+#
+# This runs the workspace clippy with pedantic denied (Cargo.toml), which is
+# stricter than the validation step 2 gate; use `./scripta/test --stage 2` for the gate.
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+filter_clippy_output() {
+  awk '
+    /^\+ cargo / { print; next }
+    /^    (Checking|Compiling) .*\(/ { print; next }
+    /^    Finished/ { print; next }
+    # --message-format=short diagnostics are one-liners: path:line:col: error|warning: msg
+    /^[^ :][^ ]*:[0-9]+:[0-9]+: (error|warning)/ { print; in_msg = 1; next }
+    /^error(\[|:|$)|^warning:|^   -->|^    =|^help:|^note:|^    \|/ { print; in_msg = 1; next }
+    in_msg {
+      if ($0 ~ /^$/ || $0 ~ /^    (Checking|Compiling|Finished)/) {
+        in_msg = 0
+      } else {
+        print
+      }
+    }
+  '
+}
+
+clippy_args=(--all-targets --all-features --message-format=short -- -D warnings)
+if (("$#" > 0)); then
+  clippy_args+=("$@")
+fi
+
+printf '+ cargo clippy'
+for arg in "${clippy_args[@]}"; do
+  printf ' %q' "$arg"
+done
+printf '\n'
+
+set +e
+cargo clippy "${clippy_args[@]}" 2>&1 | filter_clippy_output
+status=${PIPESTATUS[0]}
+set -e
+
+exit "$status"

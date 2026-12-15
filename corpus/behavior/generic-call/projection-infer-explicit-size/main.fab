@@ -1,0 +1,19 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+implendum Forma { fixum magnitudo D }
+genus Fixed implet Forma { fixum magnitudo D = 3 }
+functio f<M implet Forma, magnitudo N>(tensor<f32, [M.D, N]> x) → tensor<f32, [M.D, N]> { redde x }
+incipit {
+    sit tensor<f32, [3, 2]> x ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] ↦ tensor<f32, [3, 2]>
+    sit _ y ← f<magnitudo 2>(x)
+    console.out ⇇ "§\n"(y.shape()[0])
+}
+
++++ text stdout
+3

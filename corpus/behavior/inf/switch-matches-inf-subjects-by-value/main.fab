@@ -1,0 +1,57 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::switch_matches_inf_subjects_by_value"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# `elige` on an `inf` subject matches by value, beyond and within the
+# 64-bit carriers.
+incipit {
+    sit inf k ← 18446744073709551616 + 1
+
+    elige k {
+        casu 18446744073709551617 {
+            console.out ⇇ "§\n"("hit")
+        }
+        casu 18446744073709551616 {
+            console.out ⇇ "§\n"("miss")
+        }
+        ceterum {
+            console.out ⇇ "§\n"("other")
+        }
+    }
+
+    sit inf e ← 7
+
+    elige e {
+        casu 5 {
+            console.out ⇇ "§\n"("five")
+        }
+        casu 7 {
+            console.out ⇇ "§\n"("seven")
+        }
+        ceterum {
+            console.out ⇇ "§\n"("other")
+        }
+    }
+
+    sit inf n ← -18446744073709551616
+
+    elige n {
+        casu -18446744073709551616 {
+            console.out ⇇ "§\n"("neg")
+        }
+        ceterum {
+            console.out ⇇ "§\n"("other")
+        }
+    }
+}
+
++++ text stdout
+hit
+seven
+neg

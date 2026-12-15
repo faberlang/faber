@@ -1,0 +1,52 @@
++++ toml
+locale = "en"
+
++++ faber
+class Point {
+    mut int x
+    mut int y
+}
+
+class Label {
+    let string name
+    let int code
+}
+
+fn make(int x, int y) → Point {
+    return Point { x = x, y = y }
+}
+
+fn norm1(Point p) → int {
+    return p.x + p.y
+}
+
+fn shift(mut Point p, int dx) → void {
+    p.x ← p.x + dx
+}
+
+fn describe(Label l) → string {
+    return l.name + "!"
+}
+
+fn relabel(Label l) → Label {
+    return l
+}
+
+main {
+    mut Point a ← Point { x = 1, y = 2 }
+    print a.x
+    a.y ← a.y * 10
+    print a.y
+    print norm1(a)
+    shift(mut a, 100)
+    print a.x
+    mut Point b ← make(7, 8)
+    print norm1(b)
+    b ← Point { x = b.y, y = b.x }
+    print b.x
+    print b.y
+    let Label l ← Label { name = "tag", code = 9 }
+    let Label copy ← relabel(l)
+    print describe(copy)
+    print copy.code + l.code
+}

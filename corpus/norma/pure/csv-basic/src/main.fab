@@ -1,0 +1,50 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Pure-module proof for norma:csv (corpus coverage E20).
+# Output must match under `faber run` and a `faber build` Rust binary.
+
+import from "norma:csv"
+
+main {
+    let list<list<string>> rows ← csv.parse("a,b,c\n1,2,3")
+    console.out ⇇ "§\n"( rows)
+    console.out ⇇ "§\n"( rows.length())
+    console.out ⇇ "§\n"( csv.stringify([["x", "y"], ["1", "2"]]))
+    console.out ⇇ "§\n"( csv.parse(""))
+    console.out ⇇ "§\n"( csv.parse("a,,c"))
+    let list<list<string>> quoted ← csv.parse("\"a,b\",\"c\"\"d\"\r\n")
+    assert quoted.length() ≡ 1 and quoted[0].length() ≡ 2
+    assert quoted[0][0] ≡ "a,b" and quoted[0][1] ≡ "c\"d"
+    assert csv.stringify([[""]]) ≡ "\"\""
+    assert csv.stringify([["a,b", "line1\nline2", "x\"y"]]) ≡ "\"a,b\",\"line1\nline2\",\"x\"\"y\""
+    let list<list<string>> single ← csv.parse(csv.stringify([[""]]))
+    assert single.length() ≡ 1 and single[0].length() ≡ 1 and single[0][0] ≡ ""
+    let list<list<string>> special ← csv.parse(csv.stringify([["a,b", "line1\nline2", "x\"y"]]))
+    assert special.length() ≡ 1 and special[0].length() ≡ 3
+    assert special[0][0] ≡ "a,b" and special[0][1] ≡ "line1\nline2" and special[0][2] ≡ "x\"y"
+    let list<list<string>> trailing ← csv.parse("a,b\n")
+    assert trailing.length() ≡ 1 and trailing[0].length() ≡ 2 and trailing[0][0] ≡ "a" and trailing[0][1] ≡ "b"
+    let list<list<string>> edge ← csv.parse("\"a\r\nb\",,\r\n\n\"unfinished")
+    assert edge.length() ≡ 3 and edge[0].length() ≡ 3 and edge[0][0] ≡ "a\r\nb"
+    assert edge[0][1] ≡ "" and edge[0][2] ≡ "" and edge[1][0] ≡ "" and edge[2][0] ≡ "unfinished"
+    let list<list<string>> literals ← csv.parse("a\"b,tail\r")
+    assert literals.length() ≡ 1 and literals[0][0] ≡ "a\"b" and literals[0][1] ≡ "tail\r"
+    let list<list<string>> utf ← csv.parse(csv.stringify([["λ\r雪", "\"", ""], ["", ""]]))
+    assert utf.length() ≡ 2 and utf[0][0] ≡ "λ\r雪" and utf[0][1] ≡ "\"" and utf[0][2] ≡ ""
+    assert utf[1].length() ≡ 2 and utf[1][0] ≡ "" and utf[1][1] ≡ ""
+}
+
++++ text stdout
+[["a", "b", "c"], ["1", "2", "3"]]
+2
+x,y
+1,2
+[]
+[["a", "", "c"]]

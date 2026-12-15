@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-mir-clif/src/lower/operand.rs::round_float_cell"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let saturating<f16> base ← 2048.0
+    let saturating<f16> midpoint ← base + 1.0
+    console.out ⇇ "§\n"(midpoint)
+}
+
++++ text stdout
+2048.0

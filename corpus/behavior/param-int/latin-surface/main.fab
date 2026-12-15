@@ -1,0 +1,37 @@
++++ toml
+origin = "issue 6782 / 6908"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio serva_signatum<magnitudo W>(signatus[W] x) → signatus[W] {
+    redde x
+}
+
+functio duplica_insignatum<insignatus U>(U x) → U {
+    redde x + x
+}
+
+incipit {
+    sit signatus[16] a ← serva_signatum<magnitudo 16>(-256)
+    sit insignatus[8] b ← 42
+    sit insignatus[16] c ← duplica_insignatum(512 ∷ insignatus[16])
+    sit signatus host_s ← -9
+    sit insignatus host_u ← 9223372036854775808
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(c)
+    console.out ⇇ "§\n"(host_s)
+    console.out ⇇ "§\n"(host_u)
+}
+
++++ text stdout
+-256
+42
+1024
+-9
+9223372036854775808

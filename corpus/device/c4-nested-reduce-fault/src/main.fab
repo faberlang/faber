@@ -1,0 +1,58 @@
++++ toml
+locale = "en"
+
++++ faber
+# Cooperative nested reduction with a pre-reduce recoverable throw reachable
+# from a CLI argument.
+#
+#   faber run --device cpu corpus/device/c4-nested-reduce-fault -- <bad>
+#
+# With `bad = 0` every outer lane value is non-negative and the nested sum
+# completes cleanly. With `bad != 0` outer lane 1 holds `-1.0`, hitting the
+# throw before the nested reduction executes.
+#
+# Oracle: the `+++ text stdout` section below is the expected stdout of
+#     faber run --device cpu corpus/device/c4-nested-reduce-fault -- 0
+import from "norma:console"
+
+@ public
+kernel guarded_sum<size R, size C>(tensor<f32, [C]> src, tensor<f32, [R]> xs, mut tensor<f32, [R]> out) → void ⇥ string {
+    for from xs at [i] thread lane let v {
+        if v ≺ 0.0 {
+            throw "negative lane"
+        }
+
+        let f32 total ← ∑ from src at [k] thread lane let s ∴ s
+        out[[i]] ← v + total
+    }
+}
+
+@ cli { name = "c4-nested-reduce-fault" }
+@ operand { type = int, binding = bad }
+main args args {
+    let int bad ← args.bad
+    mut tensor<f32, [4]> src ← tf32[4] {}
+
+    for exclusive 4 let k {
+        src[[k]] ← (k + 1) ↦ f32
+    }
+
+    mut tensor<f32, [3]> xs ← tf32[3] {}
+
+    for exclusive 3 let i {
+        xs[[i]] ← (i + 1) ↦ f32
+    }
+
+    if bad ≢ 0 {
+        xs[[1]] ← -1.0
+    }
+
+    mut tensor<f32, [3]> out ← tf32[3] {}
+    guarded_sum(src, xs, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+    console.out ⇇ "§\n"(out[[2]])
+}
+
++++ text stdout
+11.0
+13.0

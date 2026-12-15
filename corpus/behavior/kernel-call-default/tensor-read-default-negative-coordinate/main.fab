@@ -1,0 +1,34 @@
++++ toml
+locale = "en"
+category = "kernel"
+summary = "A handled device read uses its default for a negative coordinate and reads in-range coordinates."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel gather(tensor<f32, [4]> src, mut tensor<f32, [4]> out) → void {
+    for from src at [i] thread lane let v {
+        out[[i]] ← src.get([i - 1]) ⊥ 99.5
+    }
+}
+
+main {
+    let tensor<f32, [4]> src ← [10.0, 11.0, 12.0, 13.0] ↦ tensor<f32, [4]>
+    mut tensor<f32, [4]> out ← tf32[4] {}
+
+    do device {
+        gather(src, mut out)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    console.out ⇇ "§\n"(out)
+}
+
++++ text stdout
+[99.5, 10.0, 11.0, 12.0]

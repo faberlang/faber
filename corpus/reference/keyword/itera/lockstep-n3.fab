@@ -1,0 +1,60 @@
++++ toml
+embed = true
+term = "itera"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "array_literal", "itera_stmt", "itera_binding", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = true
+summary = "Lockstep walk of three lists with three binders."
+syntax = "for from <a> with <b> with <c> let <x> with <y> with <z> { }"
+related = ["ex", "de", "apud"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# lockstep N=3 — one walk over three aligned lists.
+# =============================================================================
+#
+# What this teaches:
+#   • the source series takes any N — three collections walk in lockstep with
+#     three binders, replacing a `for range` loop whose only job was keeping
+#     three index-aligned lists together
+#
+# Common mistakes:
+#   • nesting pair walks for three lists — the series is flat: one clause,
+#     N sources, N binders
+#
+# See also: ex, apud
+# =============================================================================
+
+main {
+    let list<int> bases ← [100, 200, 300]
+    let list<int> keys ← [1, 2, 3]
+    let list<int> payloads ← [10, 20, 30]
+
+    for from bases with keys with payloads let base with key with payload {
+        let int total ← base + key + payload
+        console.out ⇇ "§\n"(total)
+    }
+
+    let list<int> rows ← [1, 2]
+    let list<int> cols ← [3, 4]
+    let list<int> cells ← [5, 6]
+
+    for from rows with cols with cells let row with col with cell {
+        let int grid ← row * col + cell
+        console.out ⇇ "§\n"(grid)
+    }
+}
+
++++ text stdout
+111
+222
+333
+8
+14

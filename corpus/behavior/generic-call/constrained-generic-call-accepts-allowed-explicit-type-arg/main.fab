@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::constrained_generic_call_accepts_allowed_explicit_type_arg"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+@ radix { param = T, allowed = textus, allowed = lista<textus>, allowed = lista<b8> }
+functio load<T>(T value) → T {
+    redde value
+}
+
+incipit {
+    sit textus body ← load<textus>("body")
+    sit lista<textus> lines ← load<lista<textus>>(["a", "b"])
+    sit lista<b8> bytes ← load<lista<b8>>(|ca fe|)
+    console.out ⇇ "§\n"(body)
+    console.out ⇇ "§\n"(lines)
+    console.out ⇇ "§\n"(bytes)
+}

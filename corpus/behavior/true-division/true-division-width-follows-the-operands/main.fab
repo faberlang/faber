@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::true_division_width_follows_the_operands"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Ruling 23: 8- and 16-bit operands divide in f32; 32/64-bit in f64. A
+# sub-expression keys on its range type: (u8 + u8) is u16, still f32.
+incipit {
+    varia u8 a ← 1
+    varia u8 b ← 3
+    console.out ⇇ "§\n"(a ÷ b)
+    varia i16 c ← 1
+    varia i32 d ← 3
+    console.out ⇇ "§\n"(c ÷ d)
+    console.out ⇇ "§\n"(a ÷ 3)
+    console.out ⇇ "§\n"(7 ÷ 2)
+    console.out ⇇ "§\n"(1 ÷ 3)
+    varia u8 p ← 200
+    varia u8 r ← 100
+    varia u8 s ← 7
+    sit _ q ← (p + r) ÷ s
+    console.out ⇇ "§\n"(q)
+}
+
++++ text stdout
+0.33333334
+0.3333333333333333
+0.33333334
+3.5
+0.3333333333333333
+42.857143

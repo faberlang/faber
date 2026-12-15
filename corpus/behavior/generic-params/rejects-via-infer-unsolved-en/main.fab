@@ -1,0 +1,7 @@
++++ toml
+locale = "en"
+diagnostics = ["E0706"]
+
++++ faber
+class Box<via V> { mut int value }
+main { mut Box<via _> box ← empty }

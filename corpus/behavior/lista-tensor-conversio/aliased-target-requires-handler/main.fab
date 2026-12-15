@@ -1,0 +1,10 @@
++++ toml
+locale = "la"
+diagnostics = ["E1138"]
+
++++ faber
+typus T<magnitudo N> = tensor<f32, [N]>
+
+functio fabrica(lista<f32> plana) → T<4> {
+    redde plana ↦ T<4>
+}

@@ -1,0 +1,108 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Item {
+    mut string name
+    mut int key
+}
+
+class Sample {
+    mut string name
+    mut float key
+}
+
+fn item_names(list<Item> items) → list<string> {
+    return items.map(fn (Item item) ∴ item.name)
+}
+
+fn sample_names(list<Sample> samples) → list<string> {
+    return samples.map(fn (Sample sample) ∴ sample.name)
+}
+
+main {
+    # Keyless in-place sort: default, explicit asc, explicit desc.
+    mut list<int> nums ← [3, 1, 4, 1, 2]
+    nums.sort<via desc>()
+    console.out ⇇ "§\n"(nums)
+    nums.sort<via asc>()
+    console.out ⇇ "§\n"(nums)
+    nums.sort()
+    console.out ⇇ "§\n"(nums)
+
+    # Keyless copy sort: source untouched, chained directions agree.
+    let list<int> source ← [3, 1, 2]
+    let list<int> copy_desc ← source.sorted<via desc>()
+    let list<int> copy_asc ← source.sorted<via asc>()
+    let list<int> copy_chained ← source.sorted<via asc>().sorted<via desc>()
+    console.out ⇇ "§\n"(copy_desc)
+    console.out ⇇ "§\n"(copy_asc)
+    console.out ⇇ "§\n"(copy_chained)
+    console.out ⇇ "§\n"(source)
+
+    # Floats and text.
+    mut list<float> floats ← [2.5, -1.5, 0.5]
+    console.out ⇇ "§\n"(floats.sorted<via desc>())
+    floats.sort<via desc>()
+    console.out ⇇ "§\n"(floats)
+    mut list<string> words ← ["beta", "alpha", "gamma"]
+    console.out ⇇ "§\n"(words.sorted<via desc>())
+    words.sort<via desc>()
+    console.out ⇇ "§\n"(words)
+
+    # Empty list stays empty in both directions.
+    mut list<int> empty ← []
+    empty.sort<via desc>()
+    console.out ⇇ "§\n"(empty)
+    console.out ⇇ "§\n"(empty.sorted<via desc>())
+
+    # Keyed in-place sort preserves equal-key source order (stability).
+    mut list<Item> items ← [
+        Item { name = "a", key = 2 },
+        Item { name = "b", key = 1 },
+        Item { name = "c", key = 2 },
+        Item { name = "d", key = 1 }
+    ]
+    let list<Item> expr_desc ← sort via desc from items let item {
+        return item.key
+    }
+    console.out ⇇ "§\n"(item_names(expr_desc))
+    items.sort<via desc>(fn (Item item) ∴ item.key)
+    console.out ⇇ "§\n"(item_names(items))
+    items.sort<via asc>(fn (Item item) ∴ item.key)
+    console.out ⇇ "§\n"(item_names(items))
+
+    # Keyed in-place float sort preserves ties too.
+    mut list<Sample> samples ← [
+        Sample { name = "x", key = 1.5 },
+        Sample { name = "y", key = -0.5 },
+        Sample { name = "z", key = 1.5 },
+        Sample { name = "w", key = -0.5 }
+    ]
+    samples.sort<via desc>(fn (Sample sample) ∴ sample.key)
+    console.out ⇇ "§\n"(sample_names(samples))
+}
+
++++ text stdout
+[4, 3, 2, 1, 1]
+[1, 1, 2, 3, 4]
+[1, 1, 2, 3, 4]
+[3, 2, 1]
+[1, 2, 3]
+[3, 2, 1]
+[3, 1, 2]
+[2.5, 0.5, -1.5]
+[2.5, 0.5, -1.5]
+["gamma", "beta", "alpha"]
+["gamma", "beta", "alpha"]
+[]
+[]
+["a", "c", "b", "d"]
+["a", "c", "b", "d"]
+["b", "d", "a", "c"]
+["x", "z", "y", "w"]

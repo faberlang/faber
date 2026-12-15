@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-module/src/mir/bits_conversio_run_test.rs::number_to_float_stays_a_value_conversion"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit u16 n ← 15872
+    console.out ⇇ "§\n"(n ↦ f32)
+}
+
++++ text stdout
+15872.0

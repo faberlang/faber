@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_bracket_test.rs::matrix_bracket_write_accepts_coordinate"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio put(varia matrix<f32, [2, 2]> m, numerus r, numerus c, f32 v) → vacuum {
+    m[[r, c]] ← v
+}

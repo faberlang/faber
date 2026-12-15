@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/mir-emit-harness/src/sexp_valor_test.rs::a_boxed_tensor_prints_and_matches_no_type_like_the_runner"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A tensor boxed into a value prints as its flat list and matches no type:
+# neither a plain list nor the tensor it came from.
+main {
+    let tensor<float, [2]> t ← [1.5, 2.5] ↦ tensor<float, [2]>
+    let value tv ← t ↦ value
+    console.out ⇇ "§\n"( tv)
+    console.out ⇇ "§\n"( tv ⊨ list<float>)
+    console.out ⇇ "§\n"( tv ⊨ tensor<float, [2]>)
+}
+
++++ text stdout
+[1.5, 2.5]
+false
+false

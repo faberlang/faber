@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::word_slot_constants_at_the_64_bit_edges"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "word slot constants at the 64-bit edges (lw1, rulings 12, 21)" {
+    proba "i64::MIN folds from -9223372036854775807 - 1" {
+        sit saturatus<i64> x ← -9223372036854775807 - 1
+        adfirma x ≡ -9223372036854775808
+    }
+    proba "u64::MAX by declaration" {
+        sit saturatus<u64> a ← 18446744073709551615
+        sit modulus<u64> b ← 18446744073709551615
+        adfirma a ≡ 18446744073709551615
+        adfirma b ≡ 18446744073709551615
+    }
+    proba "u64::MAX by assignment" {
+        varia saturatus<u64> s ← 0
+        s ← 18446744073709551615
+        adfirma s ≡ 18446744073709551615
+    }
+    proba "as an operand beside a word it wraps at the store" {
+        sit modulus<u64> m ← 5
+        sit modulus<u64> p ← m + 18446744073709551615
+        sit modulus<u64> q ← 18446744073709551615 + m
+        adfirma p ≡ 4
+        adfirma q ≡ 4
+    }
+}

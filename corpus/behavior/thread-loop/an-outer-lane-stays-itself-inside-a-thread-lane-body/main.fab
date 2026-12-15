@@ -1,0 +1,44 @@
++++ toml
+origin = "the `thread lane` directive binds no name: an outer `lane` stays itself inside the body (ruling 2026-11-25)"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `thread lane` is a directive, not a binding: the word after `thread` defines
+# no body-scope symbol, so an ordinary outer binding named `lane` keeps its
+# meaning inside the lane body. Each element stores its own value plus the
+# outer `lane` (100); the loop is metadata-only and keeps the plain order.
+
+fn fill(tensor<i32, [4]> src, mut tensor<i32, [4]> out) → void {
+    let i32 lane ← 100
+
+    for from src at [i] thread lane let v {
+        out[i] ← v + lane
+    }
+}
+
+main {
+    mut tensor<i32, [4]> src ← ti32[4] {}
+    mut tensor<i32, [4]> out ← ti32[4] {}
+
+    for exclusive 4 let i {
+        src[i] ← i + 1
+    }
+
+    fill(src, mut out)
+
+    console.out ⇇ "§\n"(out[0])
+    console.out ⇇ "§\n"(out[1])
+    console.out ⇇ "§\n"(out[2])
+    console.out ⇇ "§\n"(out[3])
+}
+
++++ text stdout
+101
+102
+103
+104

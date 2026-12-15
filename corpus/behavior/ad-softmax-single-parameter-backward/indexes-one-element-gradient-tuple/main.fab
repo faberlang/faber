@@ -1,0 +1,58 @@
++++ toml
+locale = "en"
+category = "training"
+summary = "A single-parameter softmax backward companion returns an indexable one-element gradient tuple."
+work = "Row-wise softmax VJP with distinct and constant upstream gradients"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ radix { lane = "air" }
+@ radix backward "softmax_backward"
+@ public
+kernel row_softmax(tensor<f32, [2, 3]> x) → tensor<f32, [2, 3]> {
+    return x.softmax()
+}
+
+fn outside(f32 got, f32 want) → int {
+    let _ bits ← (got ↦ b32) ↦ u32
+    let _ exponent ← bits ⇒ 23 ∧ 255 ∷ u32
+
+    if exponent ≡ 255 ∷ u32 then return 1
+
+    if (got - want).abs() ≻ 0.00001 then return 1
+
+    return 0
+}
+
+main {
+    let tensor<f32, [2, 3]> x ← [[0.0, 0.0, 0.0], [2.0, 2.0, 2.0]] ↦ tensor<f32, [2, 3]>
+    # For uniform softmax the mathematical row reductions are 1 and 5.
+    # Broadcasting either reduction into the other row changes its middle cell.
+    let tensor<f32, [2, 3]> dy ← [[0.0, 1.0, 2.0], [3.0, 5.0, 7.0]] ↦ tensor<f32, [2, 3]>
+    let _ result ← softmax_backward(x, null, dy)
+    let tensor<f32, [2, 3]> dx ← result[0]
+    mut int bad ← 0
+    bad ← bad + outside(dx[[0, 0]], -0.33333333)
+    bad ← bad + outside(dx[[0, 1]], 0.0)
+    bad ← bad + outside(dx[[0, 2]], 0.33333333)
+    bad ← bad + outside(dx[[1, 0]], -0.66666667)
+    bad ← bad + outside(dx[[1, 1]], 0.0)
+    bad ← bad + outside(dx[[1, 2]], 0.66666667)
+    let tensor<f32, [2, 3]> constant_dy ← [[0.0, 1.0, 2.0], [2.0, 2.0, 2.0]] ↦ tensor<f32, [2, 3]>
+    let _ constant_result ← softmax_backward(x, null, constant_dy)
+    let tensor<f32, [2, 3]> constant_dx ← constant_result[0]
+    bad ← bad + outside(constant_dx[[0, 0]], -0.33333333)
+    bad ← bad + outside(constant_dx[[0, 1]], 0.0)
+    bad ← bad + outside(constant_dx[[0, 2]], 0.33333333)
+    bad ← bad + outside(constant_dx[[1, 0]], 0.0)
+    bad ← bad + outside(constant_dx[[1, 1]], 0.0)
+    bad ← bad + outside(constant_dx[[1, 2]], 0.0)
+    console.out ⇇ "§\n"("softmax_gradient_outside_tolerance §"(bad))
+}
+
++++ text stdout
+softmax_gradient_outside_tolerance 0

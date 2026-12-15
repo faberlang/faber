@@ -1,0 +1,40 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ faber contract "ordering"
+implendum Orderable<T> {
+    functio compare(T other) → numerus
+}
+
+@ faber contract "closing"
+implendum Closable {
+    functio close() → bivalens ⇥ textus
+}
+
+@ faber contract "sinking"
+implendum Sink<T> {
+    functio sink(T res) → vacuum ⇥ textus
+    functio flush() → vacuum ⇥ textus
+}
+
+@ shader_contract "vertex_layout"
+functio vertex() {}
+
+@ shader_contract "varying"
+functio stage_color() {}
+
+@ shader_contract "fragment_output"
+functio target_color() {}
+
+@ shader_contract "pipeline"
+functio draw_state() {}
+
+@ shader_contract "resource_binding"
+functio tex_binding() {}
+
+@ shader_contract "bound_resource_binding"
+functio bound_tex() {}

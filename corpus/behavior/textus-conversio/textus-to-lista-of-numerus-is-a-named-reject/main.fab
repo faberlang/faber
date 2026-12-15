@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::textus_to_lista_of_numerus_is_a_named_reject"
+locale = "la"
+diagnostics = ["E1429"]
+
++++ faber
+incipit {
+  sit _ cs ← "abc" ↦ lista<numerus>
+}

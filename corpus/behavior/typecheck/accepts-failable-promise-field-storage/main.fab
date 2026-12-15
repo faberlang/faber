@@ -1,0 +1,15 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Arca { varia fiet<numerus ⇥ textus> field }
+functio fetch() fiet → numerus ⇥ textus { iace "bad" }
+functio consume(fiet<numerus ⇥ textus> p) → bivalens { redde consume(p) }
+functio test() {
+    varia Arca container ← Arca { field = fetch() }
+    consume(container.field ← fetch())
+}
+incipit {}

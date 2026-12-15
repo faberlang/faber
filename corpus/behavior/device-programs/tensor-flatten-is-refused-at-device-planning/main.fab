@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/faber/src/package/device/runtime_extent_gaps_test.rs::tensor_flatten_is_refused_at_device_planning"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = [
+    "E_DEVICE_UNSUPPORTED",
+    "collection op TensorFlatten has no kernel plan (no recipe and not an elementwise transform)",
+]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn probe(tf32[4] x) → f32 {
+    return x.flatten()[0]
+}
+
+main {
+    let tf32[4] x ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    let f32 y ← probe(x)
+    console.out ⇇ "§\n"(y)
+}

@@ -1,0 +1,132 @@
+[package]
+name = "radix-module"
+version = "0.84.0"
+edition = "2024"
+description = "Recursive descent compiler for Faber → Rust/Faber"
+license = "MIT OR Apache-2.0"
+# The integration tests build as one binary (tests/main.rs declares every file
+# beside it as a module), so the crate is linked once for all of them.
+autotests = false
+
+[lints.clippy]
+# Group first at lower priority so per-lint allows below win package-wide.
+pedantic = { level = "deny", priority = -1 }
+# Operator ruling 2026-10-30: implicit_hasher and must_use_candidate are off workspace-wide.
+must_use_candidate = "allow"
+# Operator ruling 2026-11-02: too_many_lines is off workspace-wide, like the two above; its findings are not debt.
+too_many_lines = "allow"
+# Operator ruling 2026-10-30: implicit_hasher remains allowed at this scope.
+implicit_hasher = "allow"
+# Not a pedantic lint: the default `too_many_arguments` group fits the driver's
+# explicit-signature style; separate from the pedantic debt this scope cleared.
+too_many_arguments = "allow"
+
+# The full-compile benchmark times the compiler pipeline.
+[[example]]
+name = "bench_compile"
+path = "examples/bench_compile.rs"
+
+[dependencies]
+faber-leaf = { path = "../faber-leaf" }
+radix-codegen-shared = { path = "../radix-codegen-shared" }
+radix-target = { path = "../radix-target" }
+radix-intrinsics = { path = "../radix-intrinsics" }
+radix-semantic = { path = "../radix-semantic" }
+radix-hir-faber = { path = "../radix-hir-faber", optional = true }
+radix-mir = { path = "../radix-mir", optional = true }
+radix-kir-lower = { path = "../radix-kir-lower", optional = true }
+radix-mir-lower = { path = "../radix-mir-lower", optional = true }
+radix-mir-clif = { path = "../radix-mir-clif", optional = true }
+radix-abi = { path = "../radix-abi" }
+radix-runtime-contract = { path = "../radix-runtime-contract" }
+radix-mir-values = { path = "../radix-mir-values", optional = true }
+radix-parser = { path = "../radix-parser" }
+radix-diagnostics = { path = "../radix-diagnostics" }
+radix-lexer = { path = "../radix-lexer" }
+radix-syntax = { path = "../radix-syntax" }
+radix-types = { path = "../radix-types" }
+radix-hir = { path = "../radix-hir" }
+radix-hir-fhir = { path = "../radix-hir-fhir", optional = true }
+postcard = { version = "1.1.3", features = ["alloc"] }
+handroll = { path = "../handroll" }
+radix-air = { path = "../radix-air", optional = true }
+radix-air-bridge = { path = "../radix-air-bridge", optional = true }
+radix-lir = { path = "../radix-lir", optional = true }
+radix-lir-lower = { path = "../radix-lir-lower", optional = true }
+radix-kir = { path = "../radix-kir", optional = true }
+ariadne = "0.4"
+unicode-ident = "1"
+unicode-normalization = "0.1"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1"
+toml = "1.1.2"
+wait-timeout = "0.2"
+# Optional: only the `test-support` feature pulls it into a non-test build.
+tempfile = { version = "3", optional = true }
+
+[dev-dependencies]
+radix-program = { path = "../radix-program", default-features = false }
+radix-kir-oracle = { path = "../radix-kir-oracle" }
+radix-kir-clif = { path = "../radix-kir-clif" }
+tempfile = "3"
+# Build-time `praefixum` evaluation runs the lowered MIR on the Cranelift JIT in this process,
+# which needs the runtime's symbols and host calls. The product supplies those host calls, so
+# its tests take them from the product that does: a dev-dependency cycle, allowed by Cargo, and
+# used only by `mir-clif` tests.
+faber = { path = "../faber", default-features = false, features = ["run", "hir-faber"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+metal = "0.33"
+
+[features]
+private-tests = []
+# Real plugin integration fixtures, selected explicitly by the XLA suite.
+external-emitter-tests = ["device", "private-tests", "hir-fhir"]
+default = ["full-targets"]
+full-targets = [
+    "hir-faber",
+    "hir-fhir",
+    "mir-fmir",
+    "mir-metal",
+    "mir-clif",
+    "device",
+    "lir",
+]
+hir-faber = ["dep:radix-hir-faber", "radix-target/hir-faber"]
+hir-fhir = ["mir-core", "dep:radix-hir-fhir", "radix-target/hir-fhir", "radix-semantic/hir-fhir"]
+# U8: every mir-* leaf implies mir-core. FMIR has no façade leaf crate
+# (radix-mir-fmir is consumed directly); the feature admits the MIR lane.
+mir-fmir = ["mir-core"]
+mir-metal = ["mir-core", "radix-target/mir-metal"]
+mir-clif = ["mir-core", "dep:radix-mir-clif", "radix-target/mir-clif"]
+# Default-off = parse → analyze → HIR. The semantic core has no MIR.
+# mir-core admits the MIR lane (types, HIR→MIR lowering, validation);
+# device (autodiff/AIR) implies mir-core and is otherwise independent of
+# every target leaf.
+kir-lower = ["dep:radix-kir-lower"]
+mir-core = ["dep:radix-mir", "kir-lower", "dep:radix-mir-lower", "dep:radix-mir-values"]
+device = ["mir-core", "dep:radix-air", "dep:radix-air-bridge", "kir"]
+# MIR-to-LIR document emission. Follows `radix-lir-lower`: the MIR lane plus
+# the LIR codec and lowering crates. Independent of device and of host triples.
+lir = ["mir-core", "dep:radix-lir", "dep:radix-lir-lower"]
+# The kernel IR alone: enables only `radix-kir`, with no MIR (so a consumer can
+# build, validate and print KIR without the compiler's MIR lane). `device`
+# includes it.
+kir = ["dep:radix-kir"]
+# Test-only helper modules (`test_support`, `backend_smoke`, `mir::test_support`)
+# for sibling test crates (mir-emit-harness). Default-off; no production crate
+# enables it. The helpers need the MIR lane features at compile time, so a
+# consumer enables it together with the targets it probes.
+test-support = ["dep:tempfile"]
+
+[[test]]
+name = "yield_await_wire_test"
+path = "tests/yield_await_wire_test.rs"
+required-features = ["hir-fhir", "hir-faber"]
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/relations_test.rs::p8_subsumption_at_returns_flips_green"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+interface Greets {
+    fn greet() → string
+}
+
+class Hello implements Greets {
+    fn greet() → string {
+        return "hello"
+    }
+}
+
+fn make() → Greets {
+    return Hello {}
+}
+
+main {
+    make()
+}

@@ -1,0 +1,50 @@
++++ toml
+locale = "en"
+
++++ faber
+enum Level {
+    low,
+    high
+}
+
+class Counter {
+    mut int count
+    mut bool armed
+    let u8 limit
+    mut Level level = Level.low
+}
+
+fn run(int n) → int {
+    mut Counter c ← Counter { count = 0, armed = true, limit = 3 }
+
+    for exclusive n let i {
+        if c.armed {
+            c.count ← c.count + i
+        }
+
+        if c.count ≻ c.limit {
+            c.armed ← false
+            c.level ← Level.high
+        }
+    }
+
+    return c.count
+}
+
+main {
+    mut Counter a ← Counter { count = 1, armed = true, limit = 200 }
+    a.count ← a.count + 41
+    print a.count
+    print a.armed
+    print a.limit
+    a.armed ← false
+    print a.armed
+    print a.level
+    print run(6)
+    let Counter b ← Counter { count = 2, armed = false, limit = 1 }
+    print b.count + a.count
+
+    if a.level ≡ Level.low {
+        print "low"
+    }
+}

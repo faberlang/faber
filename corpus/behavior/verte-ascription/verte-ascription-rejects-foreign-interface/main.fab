@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::verte_ascription_rejects_foreign_interface"
+locale = "la"
+diagnostics = ["E0968"]
+
++++ faber
+implendum Nominatum {
+    functio plenum() → textus
+}
+
+genus Civis {
+    varia textus nomen
+}
+
+functio probe(Civis civis) → Nominatum {
+    redde civis ∷ Nominatum
+}

@@ -1,0 +1,178 @@
++++ toml
+embed = true
+term = "¶"
+explains = ["¶"]
+kind = "operator"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "format_expr", "scriptum_expr", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["format_expr"]
+category = "format"
+summary = "Format operator: value ¶ \"spec\" renders a number, `textus`, or `instans` as `textus`."
+syntax = "<value> ¶ \"[fill][align][sign][0][width][.precision][kind]\""
+aliases = ["format"]
+related = ["scriptum", "textus", "instans"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+\texttt{§} says where a value goes; \texttt{¶} says how it is shown.
+\texttt{value ¶ "spec"} is a function from a built-in value and a spec to
+\texttt{string}, and the spec is a small language,
+\[
+  \texttt{[fill][align][sign][0][width][.precision][kind]},
+\]
+the same for every type. Numbers take a precision (\texttt{.2}; an integer
+pads too, so \texttt{42 ¶ ".2"} is \texttt{42.00}), a width, \texttt{0}
+padding, an alignment with an optional fill, a sign, and the kinds \texttt{x},
+\texttt{b}, \texttt{o}, \texttt{e}. Text takes fill, align and width, and
+\texttt{.N} truncates to $N$ characters. An instant takes only the presets
+\texttt{iso}, \texttt{date}, \texttt{time}. The spec must be a string literal,
+so the compiler checks it against the operand's type and the operator itself
+never fails at run time. In the grammar it binds looser than arithmetic and
+tighter than comparison: \texttt{a + b ¶ ".2"} is
+\texttt{(a + b) ¶ ".2"}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Format a hole's argument, not the template:
+        \texttt{"Summa: §"(pretium ¶ ".2")}.
+  \item Lay out columns by giving every row the same spec, as the
+        \texttt{line} function does with \texttt{"<8"}, \texttt{"8.2"} and
+        \texttt{"4"}.
+  \item Use \texttt{08x} for fixed-width hex, and fill with an alignment, as in
+        \texttt{"*>10"}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Computing the spec (\texttt{E0402}):} \texttt{x ¶ spec} with a
+        variable is refused; write the spec as a literal.
+  \item \textbf{Using a part the type does not take (\texttt{E1142}):}
+        \texttt{1.5 ¶ "x"} and \texttt{name ¶ "+5"} are compile errors; a
+        malformed spec is \texttt{E1141} and an instant with anything but a
+        preset is \texttt{E1144}.
+  \item \textbf{Chaining (\texttt{E0401}):} \texttt{x ¶ ".2" ¶ "8"} is refused;
+        parenthesize to format a formatted text.
+  \item \textbf{Formatting your own types (\texttt{E1145}):} \texttt{¶} covers
+        numbers, text and instants; a class or a \texttt{bool} needs a function
+        that returns \texttt{string}.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+fn line(string heading, float value, int tally) → string {
+    return "§|§|§"(heading ¶ "<8", value ¶ "8.2", tally ¶ "4")
+}
+
+fn numbers() → void {
+    let float pretium ← 12.5
+    console.out ⇇ "§\n"("Summa: §"(pretium ¶ ".2"))
+    let int n ← 42
+    console.out ⇇ "§\n"(n ¶ ".2")
+    console.out ⇇ "§\n"("[§]"(n ¶ "5"))
+    console.out ⇇ "§\n"(n ¶ "05")
+    console.out ⇇ "§\n"("[§]"(n ¶ "<5"))
+    console.out ⇇ "§\n"(n ¶ "*^7")
+    console.out ⇇ "§\n"(n ¶ "+")
+    let int a ← 3
+    let int b ← 4
+    console.out ⇇ "§\n"(a + b ¶ ".1")
+}
+
+fn kinds() → void {
+    console.out ⇇ "§\n"(255 ¶ "x")
+    console.out ⇇ "§\n"(255 ¶ "08x")
+    console.out ⇇ "§\n"(5 ¶ "b")
+    console.out ⇇ "§\n"(8 ¶ "o")
+    let float amount ← 1234.5
+    console.out ⇇ "§\n"(amount ¶ "e")
+    console.out ⇇ "§\n"(amount ¶ ".2e")
+    let float factor ← 1.23456
+    console.out ⇇ "§\n"(factor ¶ ".3")
+    console.out ⇇ "§\n"(-1.5 ¶ "08.2")
+    console.out ⇇ "§\n"("[§]"(3.0 ¶ ">6"))
+    let u8 octo ← 200
+    console.out ⇇ "§\n"(octo ¶ "08b")
+}
+
+fn strings() → void {
+    let string nomen ← "Aurelia"
+    console.out ⇇ "§\n"(nomen ¶ ".3")
+    console.out ⇇ "§\n"("[§]"(nomen ¶ "9"))
+    console.out ⇇ "§\n"(nomen ¶ "*>10")
+    console.out ⇇ "§\n"("[§]"(nomen ¶ "^11.3"))
+}
+
+fn instants() → void {
+    do {
+        let instant t ← "1979-05-27T07:32:00Z" ↦ instant
+        console.out ⇇ "§\n"(t ¶ "iso")
+        console.out ⇇ "§\n"(t ¶ "date")
+        console.out ⇇ "§\n"(t ¶ "time")
+        let instant<ms> stamp ← "1979-05-27T07:32:00.123Z" ↦ instant<ms>
+        console.out ⇇ "§\n"(stamp ¶ "iso")
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn edges() → void {
+    console.out ⇇ "§\n"(-42 ¶ "x")
+    let float zero ← 0.0
+    let float notnum ← NaN
+    let float endless ← 1.0 / zero
+    console.out ⇇ "§\n"(notnum ¶ ".2")
+    console.out ⇇ "§\n"(endless ¶ ".2")
+    console.out ⇇ "§\n"(-endless ¶ "")
+    console.out ⇇ "§\n"("[§]"(endless ¶ "4"))
+}
+
+main {
+    numbers()
+    kinds()
+    strings()
+    instants()
+    edges()
+
+    console.out ⇇ "§\n"(line("alpha", 3.5, 7))
+    console.out ⇇ "§\n"(line("beta", 12.25, 42))
+}
+
++++ text stdout
+Summa: 12.50
+42.00
+[   42]
+00042
+[42   ]
+**42***
++42
+7.0
+ff
+000000ff
+101
+10
+1.2345e3
+1.23e3
+1.235
+-0001.50
+[   3.0]
+11001000
+Aur
+[Aurelia  ]
+***Aurelia
+[    Aur    ]
+1979-05-27T07:32:00Z
+1979-05-27
+07:32:00
+1979-05-27T07:32:00.123Z
+-2a
+NaN
+∞
+-∞
+[   ∞]
+alpha   |    3.50|   7
+beta    |   12.25|  42

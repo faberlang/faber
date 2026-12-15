@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ json
+class Empty {
+}
+
+@ json
+class Parent {
+    mut Empty child
+    mut int value
+}
+
+main {
+    let Empty blank ← Empty {}
+    let Parent fallback ← Parent { child = blank, value = 7 }
+    let json object ← { "child": {}, "value": 42 }
+    let Parent decoded ← object ↦ Parent ⊥ fallback
+    console.out ⇇ "§\n"(decoded.value)
+    let json wrong ← { "child": true, "value": 42 }
+    let Parent recovered ← wrong ↦ Parent ⊥ fallback
+    console.out ⇇ "§\n"(recovered.value)
+}
+
++++ text stdout
+42
+7

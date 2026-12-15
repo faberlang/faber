@@ -1,0 +1,58 @@
++++ toml
+locale = "en"
+category = "device-program"
+summary = "Empty matmul contractions clear caller-supplied outputs."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel literal(tensor<f32, [2, 0]> a, tensor<f32, [0, 4]> b, mut tensor<f32, [2, 4]> out) → void {
+    out ⇇ a ⋅ b
+}
+
+@ public
+kernel dynamic<size M, size K, size N>(tensor<f32, [M, K]> a, tensor<f32, [K, N]> b, mut tensor<f32, [M, N]> out) → void {
+    out ⇇ a ⋅ b
+}
+
+fn runtime(int n) → int {
+    return n
+}
+
+main {
+    let tensor<f32, [2, 0]> a ← tf32[2, 0] {}
+    let tensor<f32, [0, 4]> b ← tf32[0, 4] {}
+    mut tensor<f32, [2, 4]> out ← tf32[2, 4] {}
+
+    for exclusive 2 let i {
+        for exclusive 4 let j {
+            out[[i, j]] ← 7.0
+        }
+    }
+
+    literal(a, b, mut out)
+    console.out ⇇ "§\n"(out.flatten())
+    let size M ← runtime(2)
+    let size K ← runtime(0)
+    let size N ← runtime(4)
+    let tensor<f32, [M, K]> x ← tf32[M, K] {}
+    let tensor<f32, [K, N]> y ← tf32[K, N] {}
+    mut tensor<f32, [M, N]> result ← tf32[M, N] {}
+
+    for exclusive 2 let i {
+        for exclusive 4 let j {
+            result[[i, j]] ← 9.0
+        }
+    }
+
+    dynamic<size M, size K, size N>(x, y, mut result)
+    console.out ⇇ "§\n"(result.flatten())
+}
+
++++ text stdout
+[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]

@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/intervallum_test.rs::intervallum_stepped_receiver_query_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit intervallum<numerus, 2> evens ← 0 ‥ 10 per 2
+    sit _ span ← evens.longitudo()
+    sit _ has ← evens.continet(4)
+}

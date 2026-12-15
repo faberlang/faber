@@ -1,0 +1,18 @@
++++ toml
+term = "wide-int"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "type_annotation", "owned_type", "base_type", "param_int_type", "figura"]
+category = "arithmetic"
+canonical = false
+summary = "`unsigned[0]` is rejected because static unsigned integer widths must be at least 1 bit (`1..=65535`)."
+syntax = "unsigned[0] — rejected"
+related = ["wide-int", "param-int"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0703"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad(unsigned[0] x) {}

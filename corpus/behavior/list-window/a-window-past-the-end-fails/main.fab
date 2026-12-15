@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/mir/list_window_test.rs::list_window_past_the_end_fails"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "list range 1‥4 outside 0‥3"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A list window `xs[lo‥hi]` past the end fails; no short slice is printed.
+incipit {
+    sit lista<numerus> xs ← [1, 2, 3]
+    console.out ⇇ "§\n"(xs[1 ‥ 4])
+}
+
++++ text stdout

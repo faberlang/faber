@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_adfirma_uses_custom_message"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "abort: custom failure"
+
++++ faber
+incipit {
+    adfirma falsum mori "custom failure"
+}

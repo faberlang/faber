@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/itera_element_test.rs::itera_ex_symbolic_rank1_tensor_binds_element_type"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio f<magnitudo N>(tensor<f32, [N]> v) → vacuum {
+    itera ex v sit x {
+        sit f32 y ← x
+        console.out ⇇ "§\n"(y)
+    }
+}

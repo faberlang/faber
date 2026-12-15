@@ -1,0 +1,52 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Scores<size N, via M ∈ [full, causal]> {
+    let tensor<f32, [N, N]> values
+}
+
+fn make_causal(tensor<f32, [2, 2]> values) → Scores<size 2, via causal> {
+    return Scores<size 2, via causal> { values = values }
+}
+
+fn pass<size N, via M ∈ [full, causal]>(Scores<size N, via M> scores) → Scores<size N, via M> {
+    return scores
+}
+
+fn pick_left<via A ∈ [full, causal], via B ∈ [full, causal]>(Scores<size 2, via A> left, Scores<size 2, via B> right) → Scores<size 2, via A> {
+    return left
+}
+
+fn pick_right<via A ∈ [full, causal], via B ∈ [full, causal]>(Scores<size 2, via A> left, Scores<size 2, via B> right) → Scores<size 2, via B> {
+    return right
+}
+
+fn eval_causal(Scores<size 2, via causal> scores) → f32 {
+    let tensor<f32, [2, 2]> probs ← scores.values.softmax<via causal>()
+    return probs[[0, 0]]
+}
+
+fn eval_full(Scores<size 2, via full> scores) → f32 {
+    let tensor<f32, [2, 2]> probs ← scores.values.softmax<via full>()
+    return probs[[0, 0]]
+}
+
+main {
+    let tensor<f32, [2, 2]> zeros ← tf32[2, 2] {}
+    let Scores<size _, via _> causal_scores ← make_causal(zeros)
+    let Scores<size 2, via _> passed ← pass<via _>(causal_scores)
+    let Scores<size 2, via full> full_scores ← Scores<size 2, via full> { values = zeros }
+    let f32 combined ← eval_full(pick_left<via _, via _>(full_scores, passed)) + eval_causal(pick_right<via _, via _>(full_scores, passed))
+    console.out ⇇ "§\n"(eval_causal(passed))
+    console.out ⇇ "§\n"(combined)
+}
+
++++ text stdout
+1.0
+1.5

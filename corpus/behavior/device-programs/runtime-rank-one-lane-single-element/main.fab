@@ -1,0 +1,59 @@
++++ toml
+origin = "crates/faber/src/package/device/cuda_kir_only_test.rs::c4_rank1_lane_admits_on_cuda_kir_only"
+locale = "en"
+no_expected = "needs-device"
+
+[case]
+args = ["1"]
+
++++ faber
+import from "norma:console"
+
+# Single-element neighbor of the runtime-shaped rank-1 lane admission fixture.
+@ public
+kernel copy<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst) → void {
+    for from src at [i] thread lane let v {
+        dst[[i]] ← v
+    }
+}
+
+@ cli { name = "c4-rank1-lane" }
+@ operand { type = int, binding = n }
+main args args {
+    let int n ← args.n
+    let size N ← n
+    mut tensor<f32, [size N]> src ← tf32[size N] {}
+
+    for exclusive n let i {
+        src[[i]] ← (i * 3 + 1) ↦ f32
+    }
+
+    mut tensor<f32, [size N]> dst ← tf32[size N] {}
+    copy(src, mut dst)
+    let f32 zero ← 0.0
+    mut f32 sum ← 0.0
+    mut int bad ← 0
+
+    for exclusive n let i {
+        let f32 got ← dst[[i]] coalesce zero
+        let f32 want ← src[[i]] coalesce zero
+        sum ← sum + got
+
+        if got ≢ want {
+            bad ← bad + 1
+        }
+    }
+
+    console.out ⇇ "§\n"( n)
+    console.out ⇇ "§\n"( dst[[0]])
+    console.out ⇇ "§\n"( dst[[n - 1]])
+    console.out ⇇ "§\n"( sum)
+    console.out ⇇ "§\n"( bad)
+}
+
++++ text stdout
+1
+1.0
+1.0
+1.0
+0

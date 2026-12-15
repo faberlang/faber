@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::mir_modular_word_comparison_reads_the_exact_sum"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit modulus<u8> a ← 200
+    sit modulus<u8> b ← 100
+    console.out ⇇ "§\n"(a + b ≡ 44)
+    console.out ⇇ "§\n"(a + b ≻ 255)
+    console.out ⇇ "§\n"(a + b)
+}
+
++++ text stdout
+falsum
+verum
+300

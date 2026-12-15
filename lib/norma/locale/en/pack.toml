@@ -1,0 +1,3103 @@
+# Library-owned member fragment for the English reader surface.
+# Type rows mirror the reader pack; fragment loading merges only members.
+# Canonical names stay the English source spellings in norma/src.
+#
+# Two identities for the same module:
+#   provider = "norma"                      — radix check (`norma:text`)
+#   provider = "package", package = "norma" — faber FileInterface
+#
+# The en pack defines `norma:text` as a total identity: every public member
+# ships a row (identity rows keep the canonical spelling).
+
+[pack]
+id = "en"
+schema_version = 2
+
+[types]
+ratio = "record"
+complexus = "complex"
+rationalis = "rational"
+
+[[library_members]]
+provider = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "reverse"
+surface = "reverse"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "reverse"
+surface = "reverse"
+
+[[library_members]]
+provider = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "join"
+surface = "join"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "join"
+surface = "join"
+
+[[library_members]]
+provider = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "keep_if"
+surface = "keep_if"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "keep_if"
+surface = "keep_if"
+
+[[library_members]]
+provider = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "keep_between"
+surface = "keep_between"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "keep_between"
+surface = "keep_between"
+
+[[library_members]]
+provider = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "drop_between"
+surface = "drop_between"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "drop_between"
+surface = "drop_between"
+
+[[library_members]]
+provider = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "split_frontmatter"
+surface = "split_frontmatter"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "split_frontmatter"
+surface = "split_frontmatter"
+
+[[library_members]]
+provider = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "split_n"
+surface = "split_n"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "split_n"
+surface = "split_n"
+
+[[library_members]]
+provider = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "encode"
+surface = "encode"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "encode"
+surface = "encode"
+
+[[library_members]]
+provider = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "decode"
+surface = "decode"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "decode"
+surface = "decode"
+
+[[library_members]]
+provider = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "count"
+surface = "count"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "count"
+surface = "count"
+
+[[library_members]]
+provider = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "is_palindrome"
+surface = "is_palindrome"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "is_palindrome"
+surface = "is_palindrome"
+
+[[library_members]]
+provider = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "chars"
+surface = "chars"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "chars"
+surface = "chars"
+
+[[library_members]]
+provider = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "drop_if"
+surface = "drop_if"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "drop_if"
+surface = "drop_if"
+
+[[library_members]]
+provider = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "suffix"
+surface = "suffix"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "suffix"
+surface = "suffix"
+
+[[library_members]]
+provider = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "collapse_spaces"
+surface = "collapse_spaces"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "collapse_spaces"
+surface = "collapse_spaces"
+
+[[library_members]]
+provider = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "to_ascii"
+surface = "to_ascii"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "to_ascii"
+surface = "to_ascii"
+
+[[library_members]]
+provider = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "try_to_ascii"
+surface = "try_to_ascii"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "try_to_ascii"
+surface = "try_to_ascii"
+
+[[library_members]]
+provider = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "try_decode"
+surface = "try_decode"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["text"]
+kind = "function"
+canonical = "try_decode"
+surface = "try_decode"
+
+[[library_members]]
+provider = "norma"
+module_path = ["websocket"]
+kind = "type"
+canonical = "Message"
+surface = "Message"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["websocket"]
+kind = "type"
+canonical = "Message"
+surface = "Message"
+
+[[library_members]]
+provider = "norma"
+module_path = ["websocket"]
+kind = "function"
+canonical = "send_bytes"
+surface = "send_bytes"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["websocket"]
+kind = "function"
+canonical = "send_bytes"
+surface = "send_bytes"
+
+[[library_members]]
+provider = "norma"
+module_path = ["websocket"]
+kind = "function"
+canonical = "receive_message"
+surface = "receive_message"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["websocket"]
+kind = "function"
+canonical = "receive_message"
+surface = "receive_message"
+
+[[library_members]]
+provider = "norma"
+module_path = ["websocket"]
+owner = "Socket"
+kind = "method"
+canonical = "send_bytes"
+surface = "send_bytes"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["websocket"]
+owner = "Socket"
+kind = "method"
+canonical = "send_bytes"
+surface = "send_bytes"
+
+[[library_members]]
+provider = "norma"
+module_path = ["websocket"]
+owner = "Socket"
+kind = "method"
+canonical = "receive_message"
+surface = "receive_message"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["websocket"]
+owner = "Socket"
+kind = "method"
+canonical = "receive_message"
+surface = "receive_message"
+
+[[library_members]]
+provider = "norma"
+module_path = ["websocket"]
+kind = "function"
+canonical = "connect"
+surface = "connect"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["websocket"]
+kind = "function"
+canonical = "connect"
+surface = "connect"
+
+[[library_members]]
+provider = "norma"
+module_path = ["websocket"]
+kind = "function"
+canonical = "connect_tls"
+surface = "connect_tls"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["websocket"]
+kind = "function"
+canonical = "connect_tls"
+surface = "connect_tls"
+
+[[library_members]]
+provider = "norma"
+module_path = ["websocket"]
+kind = "function"
+canonical = "connect_open"
+surface = "connect_open"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["websocket"]
+kind = "function"
+canonical = "connect_open"
+surface = "connect_open"
+
+[[library_members]]
+provider = "norma"
+module_path = ["websocket"]
+kind = "function"
+canonical = "connect_finish"
+surface = "connect_finish"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["websocket"]
+kind = "function"
+canonical = "connect_finish"
+surface = "connect_finish"
+
+[[library_members]]
+provider = "norma"
+module_path = ["websocket"]
+kind = "function"
+canonical = "accept"
+surface = "accept"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["websocket"]
+kind = "function"
+canonical = "accept"
+surface = "accept"
+
+[[library_members]]
+provider = "norma"
+module_path = ["websocket"]
+kind = "function"
+canonical = "send_text"
+surface = "send_text"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["websocket"]
+kind = "function"
+canonical = "send_text"
+surface = "send_text"
+
+[[library_members]]
+provider = "norma"
+module_path = ["websocket"]
+kind = "function"
+canonical = "receive_text"
+surface = "receive_text"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["websocket"]
+kind = "function"
+canonical = "receive_text"
+surface = "receive_text"
+
+[[library_members]]
+provider = "norma"
+module_path = ["websocket"]
+kind = "function"
+canonical = "close_socket"
+surface = "close_socket"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["websocket"]
+kind = "function"
+canonical = "close_socket"
+surface = "close_socket"
+
+[[library_members]]
+provider = "norma"
+module_path = ["websocket"]
+kind = "type"
+canonical = "Socket"
+surface = "Socket"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["websocket"]
+kind = "type"
+canonical = "Socket"
+surface = "Socket"
+
+[[library_members]]
+provider = "norma"
+module_path = ["websocket"]
+owner = "Socket"
+kind = "method"
+canonical = "send"
+surface = "send"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["websocket"]
+owner = "Socket"
+kind = "method"
+canonical = "send"
+surface = "send"
+
+[[library_members]]
+provider = "norma"
+module_path = ["websocket"]
+owner = "Socket"
+kind = "method"
+canonical = "receive"
+surface = "receive"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["websocket"]
+owner = "Socket"
+kind = "method"
+canonical = "receive"
+surface = "receive"
+
+[[library_members]]
+provider = "norma"
+module_path = ["websocket"]
+owner = "Socket"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["websocket"]
+owner = "Socket"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "wait"
+surface = "wait"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "wait"
+surface = "wait"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "kill"
+surface = "kill"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "kill"
+surface = "kill"
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "spawn"
+surface = "spawn"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "spawn"
+surface = "spawn"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "spawn"
+surface = "spawn"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "spawn"
+surface = "spawn"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "exec"
+surface = "exec"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "exec"
+surface = "exec"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "exec"
+surface = "exec"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "exec"
+surface = "exec"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "read_env"
+surface = "read_env"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "read_env"
+surface = "read_env"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "read_env"
+surface = "read_env"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "read_env"
+surface = "read_env"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "argv"
+surface = "argv"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "argv"
+surface = "argv"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "argv"
+surface = "argv"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "argv"
+surface = "argv"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "cwd"
+surface = "cwd"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "cwd"
+surface = "cwd"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "cwd"
+surface = "cwd"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "cwd"
+surface = "cwd"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "exit_process"
+surface = "exit_process"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "exit_process"
+surface = "exit_process"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "exit_process"
+surface = "exit_process"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "exit_process"
+surface = "exit_process"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "capture"
+surface = "capture"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "capture"
+surface = "capture"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "capture"
+surface = "capture"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "capture"
+surface = "capture"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "detach"
+surface = "detach"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "detach"
+surface = "detach"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "detach"
+surface = "detach"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "detach"
+surface = "detach"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "exec_async"
+surface = "exec_async"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "exec_async"
+surface = "exec_async"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "exec_async"
+surface = "exec_async"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "exec_async"
+surface = "exec_async"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "chdir"
+surface = "chdir"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "chdir"
+surface = "chdir"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "chdir"
+surface = "chdir"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "chdir"
+surface = "chdir"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "pid"
+surface = "pid"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "pid"
+surface = "pid"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "pid"
+surface = "pid"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "pid"
+surface = "pid"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "type"
+canonical = "Subprocess"
+surface = "Subprocess"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "type"
+canonical = "Subprocess"
+surface = "Subprocess"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "open_pending"
+surface = "open_pending"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "open_pending"
+surface = "open_pending"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "finish_pending"
+surface = "finish_pending"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "finish_pending"
+surface = "finish_pending"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "type"
+canonical = "Request"
+surface = "Request"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "type"
+canonical = "Request"
+surface = "Request"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "type"
+canonical = "Url"
+surface = "Url"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "type"
+canonical = "Url"
+surface = "Url"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "type"
+canonical = "Client"
+surface = "Client"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "type"
+canonical = "Client"
+surface = "Client"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "type"
+canonical = "Receive"
+surface = "Receive"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "type"
+canonical = "Receive"
+surface = "Receive"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "type"
+canonical = "Chunk"
+surface = "Chunk"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "type"
+canonical = "Chunk"
+surface = "Chunk"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "empty"
+surface = "empty"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "empty"
+surface = "empty"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "session"
+surface = "session"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "session"
+surface = "session"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "session_timeout"
+surface = "session_timeout"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "session_timeout"
+surface = "session_timeout"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "split"
+surface = "split"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "split"
+surface = "split"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "is_absolute"
+surface = "is_absolute"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "is_absolute"
+surface = "is_absolute"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "host_header"
+surface = "host_header"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "host_header"
+surface = "host_header"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "request_target"
+surface = "request_target"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "request_target"
+surface = "request_target"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "headers_from_map"
+surface = "headers_from_map"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "headers_from_map"
+surface = "headers_from_map"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "get"
+surface = "get"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "get"
+surface = "get"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "get_with"
+surface = "get_with"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "get_with"
+surface = "get_with"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "get_on"
+surface = "get_on"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "get_on"
+surface = "get_on"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "post"
+surface = "post"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "post"
+surface = "post"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "post_with"
+surface = "post_with"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "post_with"
+surface = "post_with"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "post_on"
+surface = "post_on"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "post_on"
+surface = "post_on"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "put"
+surface = "put"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "put"
+surface = "put"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "put_with"
+surface = "put_with"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "put_with"
+surface = "put_with"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "put_on"
+surface = "put_on"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "put_on"
+surface = "put_on"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "delete"
+surface = "delete"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "delete"
+surface = "delete"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "delete_with"
+surface = "delete_with"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "delete_with"
+surface = "delete_with"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "delete_on"
+surface = "delete_on"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "delete_on"
+surface = "delete_on"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "patch"
+surface = "patch"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "patch"
+surface = "patch"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "patch_with"
+surface = "patch_with"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "patch_with"
+surface = "patch_with"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "patch_on"
+surface = "patch_on"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "patch_on"
+surface = "patch_on"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "send_request"
+surface = "send_request"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "send_request"
+surface = "send_request"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "send"
+surface = "send"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "send"
+surface = "send"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "send_on"
+surface = "send_on"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "send_on"
+surface = "send_on"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "open"
+surface = "open"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "open"
+surface = "open"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "open_on"
+surface = "open_on"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "open_on"
+surface = "open_on"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "receive"
+surface = "receive"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "receive"
+surface = "receive"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "receive_n"
+surface = "receive_n"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "receive_n"
+surface = "receive_n"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+owner = "Receive"
+kind = "method"
+canonical = "next"
+surface = "next"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+owner = "Receive"
+kind = "method"
+canonical = "next"
+surface = "next"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+owner = "Receive"
+kind = "method"
+canonical = "next_n"
+surface = "next_n"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+owner = "Receive"
+kind = "method"
+canonical = "next_n"
+surface = "next_n"
+
+# Owned SQLite resource API (DB2).
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "DbFault"
+surface = "DbFault"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "DbFault"
+surface = "DbFault"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "Connection"
+surface = "Connection"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "Connection"
+surface = "Connection"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "Transaction"
+surface = "Transaction"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "Transaction"
+surface = "Transaction"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "PreparedWrite"
+surface = "PreparedWrite"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "PreparedWrite"
+surface = "PreparedWrite"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "InsertResult"
+surface = "InsertResult"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "InsertResult"
+surface = "InsertResult"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+kind = "function"
+canonical = "open"
+surface = "open"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+kind = "function"
+canonical = "open"
+surface = "open"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "method"
+canonical = "execute"
+surface = "execute"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "method"
+canonical = "execute"
+surface = "execute"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "method"
+canonical = "begin"
+surface = "begin"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "method"
+canonical = "begin"
+surface = "begin"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "method"
+canonical = "prepare"
+surface = "prepare"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "method"
+canonical = "prepare"
+surface = "prepare"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "method"
+canonical = "prepare"
+surface = "prepare"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "method"
+canonical = "prepare"
+surface = "prepare"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "method"
+canonical = "commit"
+surface = "commit"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "method"
+canonical = "commit"
+surface = "commit"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "method"
+canonical = "rollback"
+surface = "rollback"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "method"
+canonical = "rollback"
+surface = "rollback"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "method"
+canonical = "execute"
+surface = "execute"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "method"
+canonical = "execute"
+surface = "execute"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "method"
+canonical = "execute_returning_id"
+surface = "execute_returning_id"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "method"
+canonical = "execute_returning_id"
+surface = "execute_returning_id"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "kind"
+surface = "kind"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "kind"
+surface = "kind"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "operation"
+surface = "operation"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "operation"
+surface = "operation"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "source"
+surface = "source"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "source"
+surface = "source"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "row"
+surface = "row"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "row"
+surface = "row"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "column"
+surface = "column"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "column"
+surface = "column"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "expected"
+surface = "expected"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "expected"
+surface = "expected"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "observed"
+surface = "observed"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "observed"
+surface = "observed"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "primary_code"
+surface = "primary_code"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "primary_code"
+surface = "primary_code"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "extended_code"
+surface = "extended_code"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "extended_code"
+surface = "extended_code"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "message"
+surface = "message"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "DbFault"
+kind = "field"
+canonical = "message"
+surface = "message"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "InsertResult"
+kind = "field"
+canonical = "rows_changed"
+surface = "rows_changed"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "InsertResult"
+kind = "field"
+canonical = "rows_changed"
+surface = "rows_changed"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "InsertResult"
+kind = "field"
+canonical = "returned_id"
+surface = "returned_id"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "InsertResult"
+kind = "field"
+canonical = "returned_id"
+surface = "returned_id"
+
+# Private/internal resource layout remains present in file interfaces.
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "field"
+canonical = "lease"
+surface = "lease"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "field"
+canonical = "lease"
+surface = "lease"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "method"
+canonical = "native_id"
+surface = "native_id"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Connection"
+kind = "method"
+canonical = "native_id"
+surface = "native_id"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "field"
+canonical = "lease"
+surface = "lease"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "field"
+canonical = "lease"
+surface = "lease"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "field"
+canonical = "connection"
+surface = "connection"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "field"
+canonical = "connection"
+surface = "connection"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "method"
+canonical = "native_id"
+surface = "native_id"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "Transaction"
+kind = "method"
+canonical = "native_id"
+surface = "native_id"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "field"
+canonical = "lease"
+surface = "lease"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "field"
+canonical = "lease"
+surface = "lease"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "field"
+canonical = "connection"
+surface = "connection"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "field"
+canonical = "connection"
+surface = "connection"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "field"
+canonical = "transaction"
+surface = "transaction"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "field"
+canonical = "transaction"
+surface = "transaction"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "method"
+canonical = "owner_id"
+surface = "owner_id"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "PreparedWrite"
+kind = "method"
+canonical = "owner_id"
+surface = "owner_id"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "digest_file"
+surface = "digest_file"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "digest_file"
+surface = "digest_file"
+
+[[library_members]]
+provider = "norma"
+module_path = ["crypto"]
+kind = "type"
+canonical = "DigestAlg"
+surface = "DigestAlg"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["crypto"]
+kind = "type"
+canonical = "DigestAlg"
+surface = "DigestAlg"
+
+[[library_members]]
+provider = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "digest"
+surface = "digest"
+
+[[library_members]]
+provider = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "hmac"
+surface = "hmac"
+
+[[library_members]]
+provider = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "verify_ed25519"
+surface = "verify_ed25519"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "digest"
+surface = "digest"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "hmac"
+surface = "hmac"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "verify_ed25519"
+surface = "verify_ed25519"
+
+# norma:sexp — S-expression codec (identity rows, canonical spellings).
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "max_depth"
+surface = "max_depth"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "max_depth"
+surface = "max_depth"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "parse"
+surface = "parse"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "parse"
+surface = "parse"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "try_parse"
+surface = "try_parse"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "try_parse"
+surface = "try_parse"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "parse_all"
+surface = "parse_all"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "parse_all"
+surface = "parse_all"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "print"
+surface = "print"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "print"
+surface = "print"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "print_forms"
+surface = "print_forms"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "print_forms"
+surface = "print_forms"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "node"
+surface = "node"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "node"
+surface = "node"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "count"
+surface = "count"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "count"
+surface = "count"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "kids_of"
+surface = "kids_of"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "kids_of"
+surface = "kids_of"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "text"
+surface = "text"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "text"
+surface = "text"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "is_list"
+surface = "is_list"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "is_list"
+surface = "is_list"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "is_symbol"
+surface = "is_symbol"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "is_symbol"
+surface = "is_symbol"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "is_string"
+surface = "is_string"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "is_string"
+surface = "is_string"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "describe"
+surface = "describe"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "function"
+canonical = "describe"
+surface = "describe"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "type"
+canonical = "Tree"
+surface = "Tree"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "type"
+canonical = "Tree"
+surface = "Tree"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "type"
+canonical = "SexpNode"
+surface = "SexpNode"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "type"
+canonical = "SexpNode"
+surface = "SexpNode"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sexp"]
+kind = "type"
+canonical = "SexpError"
+surface = "SexpError"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sexp"]
+kind = "type"
+canonical = "SexpError"
+surface = "SexpError"
+
+# norma:emitter — target-independent emitter harness.
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+kind = "type"
+canonical = "CodeWriter"
+surface = "CodeWriter"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+kind = "type"
+canonical = "CodeWriter"
+surface = "CodeWriter"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+kind = "type"
+canonical = "Reply"
+surface = "Reply"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+kind = "type"
+canonical = "Reply"
+surface = "Reply"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+kind = "function"
+canonical = "select_section"
+surface = "select_section"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+kind = "function"
+canonical = "select_section"
+surface = "select_section"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+kind = "function"
+canonical = "dispatch"
+surface = "dispatch"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+kind = "function"
+canonical = "dispatch"
+surface = "dispatch"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+kind = "function"
+canonical = "serve"
+surface = "serve"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+kind = "function"
+canonical = "serve"
+surface = "serve"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "indent"
+surface = "indent"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "indent"
+surface = "indent"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "dedent"
+surface = "dedent"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "dedent"
+surface = "dedent"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "write"
+surface = "write"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "write"
+surface = "write"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "writeln"
+surface = "writeln"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "writeln"
+surface = "writeln"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "newline"
+surface = "newline"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "newline"
+surface = "newline"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "ensure_line_start"
+surface = "ensure_line_start"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "ensure_line_start"
+surface = "ensure_line_start"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "finish"
+surface = "finish"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "finish"
+surface = "finish"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "write_raw"
+surface = "write_raw"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "write_raw"
+surface = "write_raw"
+
+[[library_members]]
+provider = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "as_str"
+surface = "as_str"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["emitter"]
+owner = "CodeWriter"
+kind = "method"
+canonical = "as_str"
+surface = "as_str"
+
+[[library_members]]
+provider = "norma"
+module_path = ["net", "unix"]
+kind = "function"
+canonical = "listen_unix"
+surface = "listen_unix"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["net", "unix"]
+kind = "function"
+canonical = "listen_unix"
+surface = "listen_unix"
+
+[[library_members]]
+provider = "norma"
+module_path = ["net", "unix"]
+kind = "function"
+canonical = "connect_unix"
+surface = "connect_unix"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["net", "unix"]
+kind = "function"
+canonical = "connect_unix"
+surface = "connect_unix"
+
+[[library_members]]
+provider = "norma"
+module_path = ["net", "unix"]
+kind = "type"
+canonical = "Socket"
+surface = "Socket"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["net", "unix"]
+kind = "type"
+canonical = "Socket"
+surface = "Socket"
+
+[[library_members]]
+provider = "norma"
+module_path = ["net", "unix"]
+kind = "type"
+canonical = "Listener"
+surface = "Listener"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["net", "unix"]
+kind = "type"
+canonical = "Listener"
+surface = "Listener"
+
+[[library_members]]
+provider = "norma"
+module_path = ["net", "unix"]
+owner = "Socket"
+kind = "method"
+canonical = "read_bytes"
+surface = "read_bytes"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["net", "unix"]
+owner = "Socket"
+kind = "method"
+canonical = "read_bytes"
+surface = "read_bytes"
+
+[[library_members]]
+provider = "norma"
+module_path = ["net", "unix"]
+owner = "Socket"
+kind = "method"
+canonical = "write_bytes"
+surface = "write_bytes"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["net", "unix"]
+owner = "Socket"
+kind = "method"
+canonical = "write_bytes"
+surface = "write_bytes"
+
+[[library_members]]
+provider = "norma"
+module_path = ["net", "unix"]
+owner = "Socket"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["net", "unix"]
+owner = "Socket"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "norma"
+module_path = ["net", "unix"]
+owner = "Listener"
+kind = "method"
+canonical = "accept"
+surface = "accept"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["net", "unix"]
+owner = "Listener"
+kind = "method"
+canonical = "accept"
+surface = "accept"
+
+[[library_members]]
+provider = "norma"
+module_path = ["net", "unix"]
+owner = "Listener"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["net", "unix"]
+owner = "Listener"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs", "lock"]
+kind = "function"
+canonical = "acquire"
+surface = "acquire"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs", "lock"]
+kind = "function"
+canonical = "acquire"
+surface = "acquire"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs", "lock"]
+kind = "function"
+canonical = "release"
+surface = "release"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs", "lock"]
+kind = "function"
+canonical = "release"
+surface = "release"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs", "lock"]
+kind = "function"
+canonical = "with_lock"
+surface = "with_lock"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs", "lock"]
+kind = "function"
+canonical = "with_lock"
+surface = "with_lock"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "reader"
+surface = "reader"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "reader"
+surface = "reader"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "type"
+canonical = "Reader"
+surface = "Reader"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "type"
+canonical = "Reader"
+surface = "Reader"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+owner = "Reader"
+kind = "method"
+canonical = "next"
+surface = "next"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+owner = "Reader"
+kind = "method"
+canonical = "next"
+surface = "next"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+owner = "Reader"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+owner = "Reader"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+owner = "Reader"
+kind = "field"
+canonical = "handle"
+surface = "handle"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+owner = "Reader"
+kind = "field"
+canonical = "handle"
+surface = "handle"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+owner = "Reader"
+kind = "field"
+canonical = "ended"
+surface = "ended"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+owner = "Reader"
+kind = "field"
+canonical = "ended"
+surface = "ended"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+owner = "Reader"
+kind = "field"
+canonical = "closed"
+surface = "closed"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+owner = "Reader"
+kind = "field"
+canonical = "closed"
+surface = "closed"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "RowCursor"
+surface = "RowCursor"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+kind = "type"
+canonical = "RowCursor"
+surface = "RowCursor"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+kind = "function"
+canonical = "query"
+surface = "query"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+kind = "function"
+canonical = "query"
+surface = "query"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "RowCursor"
+kind = "method"
+canonical = "next"
+surface = "next"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "RowCursor"
+kind = "method"
+canonical = "next"
+surface = "next"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "RowCursor"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "RowCursor"
+kind = "method"
+canonical = "close"
+surface = "close"
+
+[[library_members]]
+provider = "norma"
+module_path = ["db"]
+owner = "RowCursor"
+kind = "field"
+canonical = "columns"
+surface = "columns"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["db"]
+owner = "RowCursor"
+kind = "field"
+canonical = "columns"
+surface = "columns"

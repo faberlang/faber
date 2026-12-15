@@ -1,0 +1,61 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A kernel's grouped `max` and `min` run as one whole-grid reduction on the
+# device, with or without a `thread lane` term: each bucket takes the largest
+# (smallest) of its terms, and a bucket no key reaches takes the
+# `coalesce each` value, as on the host.
+@ kernel
+@ public
+fn fillw(mut tensor<f32, [12]> w) → void {
+    for from w at [i] thread lane let old {
+        w[[i]] ← ((i * 7 + 3) % 11 ↦ f32) * 0.5
+    }
+}
+
+@ kernel
+@ public
+fn fillk(mut tensor<i32, [12]> k) → void {
+    for from k at [i] thread lane let old {
+        k[[i]] ← i % 3
+    }
+}
+
+@ kernel
+@ public
+fn largest(tensor<f32, [12]> w, tensor<i32, [12]> kk) → tensor<f32, [4]> {
+    return reduce via max from w at [i] per [kk[i]] coalesce each -1.0
+}
+
+@ kernel
+@ public
+fn smallest(tensor<f32, [12]> w, tensor<i32, [12]> kk) → tensor<f32, [4]> {
+    return reduce via min from w at [i] per kk[i] thread lane let value {
+        return value
+    } coalesce each 9.0
+}
+
+main {
+    mut tensor<f32, [12]> w ← tf32[12] {}
+    mut tensor<i32, [12]> kk ← ti32[12] {}
+    fillw(mut w)
+    fillk(mut kk)
+    let tensor<f32, [4]> hi ← largest(w, kk)
+    let tensor<f32, [4]> lo ← smallest(w, kk)
+
+    for exclusive 4 let g {
+        console.out ⇇ "§\n"("§ § §"(g, hi[[g]], lo[[g]]))
+    }
+}
+
++++ text stdout
+0 1.5 0.0
+1 5.0 3.5
+2 3.0 1.5
+3 -1.0 9.0

@@ -1,0 +1,90 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit numerus finis ← -3
+
+    console.out ⇇ "§\n"("ante literal negative")
+
+    itera ante -3 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("ante dynamic negative")
+
+    itera ante finis per 2 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("usque zero")
+
+    itera usque 0 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("usque negative")
+
+    itera usque -1 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("nested implied ranges")
+
+    itera ante 2, usque 1 sit i, j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    console.out ⇇ "§\n"("nested negative outer")
+
+    itera ante finis per 2, usque 1 sit i, j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    console.out ⇇ "§\n"("nested negative inner")
+
+    itera usque 1, usque finis sit i, j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    console.out ⇇ "§\n"("lockstep implied ranges")
+
+    itera ante 2 cum usque 1 sit i cum j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    console.out ⇇ "§\n"("empty implied reductions")
+    console.out ⇇ "§\n"(reducta via summa ante finis)
+    console.out ⇇ "§\n"(reducta via factum ante finis)
+    console.out ⇇ "§\n"(reducta via maxima ante finis)
+    console.out ⇇ "§\n"(reducta via summa ante finis sit k {
+        redde k
+    })
+}
+
++++ text stdout
+ante literal negative
+ante dynamic negative
+usque zero
+0
+usque negative
+nested implied ranges
+0 0
+0 1
+1 0
+1 1
+nested negative outer
+nested negative inner
+lockstep implied ranges
+0 0
+1 1
+empty implied reductions
+0
+1
+nihil
+0

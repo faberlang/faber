@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/return_path_test.rs::accepts_diverging_loop_without_rumpe"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio serve() → numerus {
+    itera ∞ {
+        console.out ⇇ "§\n"("running")
+    }
+}

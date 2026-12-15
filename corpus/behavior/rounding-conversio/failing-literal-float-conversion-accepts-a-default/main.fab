@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/rounding_conversio_test.rs::failing_literal_float_conversion_accepts_a_default"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio r() → u8 {
+    redde 255.5 ↦ u8 via half_even ⊥ 0
+}

@@ -1,0 +1,30 @@
++++ toml
+embed = true
+locale = "la"
+term = "sort-unordered-reject"
+kind = "reject"
+category = "sort"
+grammar = ["sort_expr", "sort_direction", "sort_body"]
+canonical = false
+summary = "A source with no natural order needs a body that returns a key."
+no_expected = "rejects"
+diagnostic = "E1064"
+
+[case.expect]
+check_only = true
+
++++ faber
+
+importa ex "norma:console"
+
+# This exemplum intentionally fails to compile: Persona has no natural order
+# and the sort has no body.
+genus Persona {
+    varia textus nomen
+    varia numerus aetas
+}
+
+incipit {
+    sit lista<Persona> personae ← [Persona { nomen = "Livia", aetas = 30 }]
+    console.out ⇇ "§\n"(ordinata via ascendens ex personae)
+}

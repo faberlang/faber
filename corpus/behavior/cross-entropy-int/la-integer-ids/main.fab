@@ -1,0 +1,29 @@
++++ toml
+locale = "la"
+
+[case.targets.clif-jit]
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+@ faber { lane = "air" }
+@ faber backward "amittit_backward"
+@ publica
+nucleum amittit(tf32[1, 2] logits, tensor<u32, [1]> ids) → f32 {
+    redde logits.cross_entropy(ids)
+}
+
+incipit {
+    sit tf32[1, 2] logits ← [[1000.0, -1000.0]] ↦ tensor<f32, [1, 2]>
+    sit tensor<u32, [1]> ids ← [1] ↦ tensor<u32, [1]>
+    console.out ⇇ "§\n"(amittit(logits, ids))
+    sit _ gradientia ← amittit_backward(logits, ids, nulla, 2.0)
+    sit tf32[1, 2] gradus ← gradientia[0]
+    console.out ⇇ "§\n"(gradus)
+}
+
++++ text stdout
+2000.0
+[2.0, -2.0]

@@ -1,0 +1,27 @@
++++ toml
+origin = "issue 5613"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio duplex<decimalis D>(D x) → D {
+    redde x + x
+}
+
+incipit {
+    sit decimalis[2] pretium ← 12.50
+    sit decimalis[32, 2] taxa ← 0.75
+    sit decimalis communis ← 3.25
+    console.out ⇇ "§\n"(duplex(pretium))
+    console.out ⇇ "§\n"(duplex(taxa))
+    console.out ⇇ "§\n"(communis)
+}
+
++++ text stdout
+25
+1.5
+3.25

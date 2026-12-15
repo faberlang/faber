@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-program/src/mir/cli_plan_test.rs::package_mir_cli_double_dash_is_dropped_when_no_options_are_declared"
+locale = "en"
+
+[case]
+args = ["--", "bob"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ cli { name = "tool" }
+@ operand { type = string, binding = name }
+main args args {
+    console.out ⇇ "§\n"(args.name)
+}
+
++++ text stdout
+bob

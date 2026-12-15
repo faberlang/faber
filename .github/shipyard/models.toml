@@ -1,0 +1,6 @@
+# Inherits tiers, roles, gateways, and live overrides from the Hub control plane.
+extends = "shipyard/default:balanced"
+
+# Avoid consuming correction time on the free route's frequent usage limits.
+[slots]
+"round:2" = ["codex/gpt-6.1-terra:medium", "zai/glm-5.4:medium", "openrouter/meta/muse-ember-1.1:free:medium", "opencode-go/deepseek-v4.1-flash:medium", "openrouter/upstage/solar-mini-4-5:medium"]

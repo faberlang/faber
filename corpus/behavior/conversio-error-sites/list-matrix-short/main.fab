@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "list to matrix conversion failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<f32> input ← [1.0, 2.0, 3.0]
+    let matrix<f32, [2, 2]> result ← input ↦ matrix<f32, [2, 2]>
+    console.out ⇇ "§\n"(result)
+}

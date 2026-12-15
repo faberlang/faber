@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/literal_inference_test.rs::bare_integer_literal_defaults_to_i64"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f() → i64 {
+    redde -1
+}

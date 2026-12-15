@@ -1,0 +1,90 @@
++++ toml
+locale = "en"
+
++++ faber
+# `+++ toml` and `+++ faber` are section headers; the locale header selects
+# comment and diagnostic language. This section documents the plugin protocol.
+# Plugin protocol helpers used by main.fab: advertise what this Odin emitter
+# accepts, collect its HIR input, and report structured refusals on stderr.
+# A HIR artifact is the compiler's intermediate representation document; main
+# selects its hir section and passes the parsed artifact to the emitter.
+
+import from "norma:console"
+
+@ public
+# Describe the plugin's negotiation contract. The host can query this before
+# emitting: version and target identify the protocol and plugin, while the
+# supported input tier and schema version tell it which HIR artifact to send.
+# Unsupported package, build, and run capabilities are explicitly false.
+# Function signatures use → to mark the return type; «…» delimits a string
+# literal, including this JSON response template.
+fn capabilities_json() → string {
+    return «{
+  "protocol_version": 1,
+  "target": "odin",
+  "description": "Pure-Faber Odin emitter plugin consuming +++ sexp hir",
+  "output_extension": "odin",
+  "supports_package": false,
+  "supports_build": false,
+  "supports_run": false,
+  "input_tiers": ["hir"],
+  "schema_versions": {
+    "hir": 167
+  }
+}»
+}
+
+@ public
+# Read stdin one line at a time until the console returns none at end of input.
+# `for ∞` repeats indefinitely, ending here when the input is exhausted. The
+# loop appends a newline after every returned line, building the input document
+# for the section selector in main.fab. Declarations put the type before the name;
+# let is immutable and mut permits reassignment. The ← arrow assigns, ∪ none
+# marks an optional string, and ↤ unwraps its known-present value.
+fn read_all_stdin() → string {
+    mut list<string> lines ← []
+
+    for ∞ {
+        let string ∪ none next ← console.read_line()
+
+        if next ⊨ none then break
+
+        let string line ↤ next
+        lines.append(line + "\n")
+    }
+
+    return lines.join("")
+}
+
+@ public
+# A refusal is main.fab's machine-readable report for rejected input or I/O.
+# Keep its JSON fields stable: kind, category, issue, target, shape, and message
+# let the host identify the failure and the affected construct. § marks string
+# insertion points in the «…» template; each value is JSON-escaped below.
+# warn_line sends the completed JSON line to stderr. A console write failure is
+# deliberately ignored here; ? discards the caught error through a throwaway
+# binder, so reporting does not replace the original refusal.
+fn write_refusal(string kind, string category, string issue, string shape, string message) → void {
+    let string line ← «{"kind":§,"category":§,"issue":§,"target":"odin","shape":§,"message":§}»(
+        json_escape(kind),
+        json_escape(category),
+        json_escape(issue),
+        json_escape(shape),
+        json_escape(message)
+    )
+
+    do {
+        console.warn_line(line)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+# Escape the characters this helper actually handles for JSON strings: backslash,
+# quote, newline, carriage return, and tab. Other characters pass through
+# unchanged; enclosing the result in quotes makes one JSON string value.
+fn json_escape(string s) → string {
+    let string escaped ← s.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    return «"§"»(escaped)
+}

@@ -1,0 +1,170 @@
++++ toml
+embed = true
+term = "cape"
+kind = "concept"
+grammar = ["fab_file", "program", "fac_stmt", "cape_clause"]
+category = "binding"
+canonical = false
+summary = "An exiting handler leaves protected assignments definite."
+syntax = "do { x ← 1 } catch err { return 0 }"
+related = ["fac", "cape", "varia"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn parse(bool fail) → int ⇥ string {
+    if fail {
+        throw "bad"
+    }
+
+    return 5
+}
+
+fn choose(bool fail) → int {
+    let int x
+    mut int y
+
+    do {
+        x ← parse(fail)
+        y ← 2
+    }
+    catch err {
+        return 0
+    }
+
+    return x + y
+}
+
+fn rethrow(bool fail) → int ⇥ string {
+    let int value
+
+    do {
+        value ← parse(fail)
+    }
+    catch err {
+        throw err
+    }
+
+    return value
+}
+
+fn recover(bool fail) → int {
+    mut int value
+
+    do {
+        value ← parse(fail)
+    }
+    catch err {
+        value ← 3
+    }
+
+    return value
+}
+
+fn conditional(bool condition) → int {
+    mut int value
+
+    if condition {
+        value ← 4
+    }
+    catch err {
+        return 0
+    }
+    else {
+        value ← 6
+    }
+
+    return value
+}
+
+fn conditional_recover(bool condition, bool fail) → int {
+    mut int value
+
+    if condition {
+        value ← parse(fail)
+    }
+    catch err {
+        value ← 8
+    }
+    else {
+        value ← 6
+    }
+
+    return value
+}
+
+fn loop_exits() → int {
+    mut int total ← 0
+
+    for range 1 … 2 let count {
+        let int value
+
+        do {
+            value ← parse(count ≡ 1)
+        }
+        catch err {
+            continue
+        }
+
+        total ← total + value
+    }
+
+    for ∞ {
+        let int value
+
+        do {
+            value ← parse(true)
+        }
+        catch err {
+            break
+        }
+
+        total ← total + value
+    }
+
+    return total
+}
+
+fn exit_paths() → int ⇥ string {
+    do {
+        return 7
+    }
+    catch err {
+        throw "failed"
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(choose(false))
+    console.out ⇇ "§\n"(choose(true))
+    console.out ⇇ "§\n"(rethrow(false) ⊥ 0)
+    console.out ⇇ "§\n"(rethrow(true) ⊥ 9)
+    console.out ⇇ "§\n"(exit_paths() ⊥ 0)
+    console.out ⇇ "§\n"(recover(false))
+    console.out ⇇ "§\n"(recover(true))
+    console.out ⇇ "§\n"(conditional(true))
+    console.out ⇇ "§\n"(conditional(false))
+    console.out ⇇ "§\n"(conditional_recover(true, false))
+    console.out ⇇ "§\n"(conditional_recover(true, true))
+    console.out ⇇ "§\n"(conditional_recover(false, false))
+    console.out ⇇ "§\n"(loop_exits())
+}
+
++++ text stdout
+7
+0
+5
+9
+7
+5
+3
+4
+6
+5
+8
+6
+5

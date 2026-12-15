@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1850"]
+
++++ faber
+fn example() async {
+    consume(await {"a": 1})
+}

@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    for reverse 0 ‥ 5 step 2 with reverse 0 … 4 step 2 let i with j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    for reverse 0 … 0 with exclusive 1 let i with j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    for reverse 0 ‥ 0 with 4 ‥ 2 let i with j {
+        console.out ⇇ "unexpected § §\n"(i, j)
+    }
+}
+
++++ text stdout
+4 4
+2 2
+0 0
+0 0

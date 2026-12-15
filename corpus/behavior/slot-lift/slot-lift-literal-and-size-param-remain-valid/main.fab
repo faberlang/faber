@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/slot_lift_test.rs::slot_lift_literal_and_size_param_remain_valid"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio make<magnitudo H, magnitudo W>() → numerus {
+    redde 1
+}
+
+functio forward<magnitudo W>() → numerus {
+    redde make<magnitudo 3, magnitudo W>()
+}
+
+incipit {
+    sit numerus a ← make<magnitudo 3, magnitudo 4>()
+}

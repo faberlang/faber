@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/diverging_guard_narrowing_test.rs::non_diverging_guard_does_not_narrow_parameter"
+locale = "la"
+diagnostics = ["E0539"]
+
++++ faber
+functio f(textus ∪ nihil x) → numerus {
+    varia numerus n ← 0
+
+    si x ⊨ nihil { n ← 1 }
+
+    redde x.longitudo()
+}

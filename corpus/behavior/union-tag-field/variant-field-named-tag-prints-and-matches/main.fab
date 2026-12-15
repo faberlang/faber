@@ -1,0 +1,42 @@
++++ toml
+origin = "crates/radix-hir-ts/src/decl_test.rs::enum_discriminant_falls_back_off_tag_when_any_variant_field_collides"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A variant field spelled `tag` must not clash with the union discriminant:
+# the payload stays readable and the other variants still match.
+union U {
+    V {
+        string tag
+    },
+    W {
+        string valor
+    }
+}
+
+fn label(U u) → string {
+    match u {
+        case V let tag {
+            return "V:" + tag
+        }
+        case W let valor {
+            return "W:" + valor
+        }
+    }
+}
+
+main {
+    let U a ← variant V { tag = "x" } ∷ U
+    let U b ← variant W { valor = "y" } ∷ U
+    console.out ⇇ "§\n"(label(a))
+    console.out ⇇ "§\n"(label(b))
+}
+
++++ text stdout
+V:x
+W:y

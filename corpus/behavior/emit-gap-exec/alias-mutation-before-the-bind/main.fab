@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/alias_test.rs::a_mutation_before_the_bind_still_emits"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The append happens before the bind, so both names see the same finished list
+# and no later write can tell them apart.
+main {
+    mut list<int> a ← [1, 2]
+    a.append(3)
+    let list<int> b ← a
+    console.out ⇇ "§\n"( a.length())
+    console.out ⇇ "§\n"( b.length())
+}
+
++++ text stdout
+3
+3

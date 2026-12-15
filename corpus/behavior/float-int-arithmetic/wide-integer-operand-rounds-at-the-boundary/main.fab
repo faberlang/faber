@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-hir-ts/src/exact_emit_test.rs::float_arithmetic_normalizes_wide_integer_operands_at_the_boundary"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# 2^62 + 1 is not representable as a float. The integer operand is rounded to
+# the float 2^62 when it meets the float, so doubling it and halving the product
+# gives back exactly 2^62.
+main {
+    let int big ← 4611686018427387905
+    let float two ← 2.0
+    let float wide ← big ↦ float
+    let float product ← wide * two
+    let float half ← product / two
+    let int back ← half ↦ int via trunc
+    console.out ⇇ "§\n"(back)
+}
+
++++ text stdout
+4611686018427387904

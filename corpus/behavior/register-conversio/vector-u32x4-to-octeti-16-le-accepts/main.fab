@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/register_conversio_test.rs::vector_u32x4_to_octeti_16_le_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio out(vector<u32, [4]> v) → lista<b8, [16]> {
+    redde v ↦ lista<b8, [16]> via le
+}

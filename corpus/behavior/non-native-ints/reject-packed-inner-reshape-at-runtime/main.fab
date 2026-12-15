@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor reshape requires a layout-preserving view"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A layout-changing reshape of a packed tensor crosses row-padding
+# boundaries and fails closed at run time: the element count is
+# preserved, but the inner row width changes from 8 to 16.
+main {
+    let list<unsigned[6]> xs ← [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    let tensor<unsigned[6], [2, 8]> t ← xs ↦ tensor<unsigned[6], [2, 8]>
+    let tensor<unsigned[6], [1, 16]> inner ← t.view<tensor<unsigned[6], [1, 16]>>()
+    console.out ⇇ "§\n"(inner[[0, 15]])
+}

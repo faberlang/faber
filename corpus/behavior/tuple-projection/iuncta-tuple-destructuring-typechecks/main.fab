@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::iuncta_tuple_destructuring_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio sum_pair(iuncta<f32, f32> pair) → f32 {
+    sit [x, y] ← pair
+    redde x + y
+}

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/ternary_removed_test.rs::sic_secus_reports_migration_to_check_ballot"
+locale = "la"
+diagnostics = ["E0384"]
+
++++ faber
+sit _ v ← c sic 1 secus 2

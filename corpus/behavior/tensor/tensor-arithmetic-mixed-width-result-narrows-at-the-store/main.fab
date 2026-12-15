@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_arithmetic_mixed_width_result_narrows_at_the_store"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<i32, [2]> a ← vacua
+    sit tensor<i64, [2]> b ← vacua
+    sit tensor<i32, [2]> c ← a + b
+    console.out ⇇ "§\n"(c.longitudo())
+}

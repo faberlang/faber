@@ -1,0 +1,138 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn exact(signed[6] a, signed[6] b) → signed[6] ⇥ string {
+    return (a + b) ↦ signed[6]
+}
+
+fn narrow(i8 a) → signed[6] ⇥ string {
+    return a ↦ signed[6]
+}
+
+fn from_saturating(saturating<i16> a) → signed[6] ⇥ string {
+    return a ↦ signed[6]
+}
+
+fn ranged(i8 a) → signed[6] ⇥ string {
+    let signed[6] v ← a ↦ trapping<signed[6], -20‥20>
+    return v
+}
+
+main {
+    let signed[6] a ← -30
+    let signed[6] b ← -10
+
+    do {
+        let signed[6] value ← (a + b) ↦ signed[6]
+        console.out ⇇ "§\n"(value)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    do {
+        console.out ⇇ "§\n"(exact(30, 10))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    let i8 raw ← -40
+
+    do {
+        let signed[6] value ← raw ↦ signed[6]
+        console.out ⇇ "§\n"(value)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    do {
+        console.out ⇇ "§\n"(narrow(-40))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    let saturating<i16> wide ← 100
+
+    do {
+        let signed[6] value ← wide ↦ signed[6]
+        console.out ⇇ "§\n"(value)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    do {
+        console.out ⇇ "§\n"(from_saturating(wide))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    let i8 outside ← 25
+
+    do {
+        let signed[6] value ← outside ↦ trapping<signed[6], -20‥20>
+        console.out ⇇ "§\n"(value)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    do {
+        console.out ⇇ "§\n"(ranged(25))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    console.out ⇇ "§\n"(narrow(12) ⊥ 0)
+
+    let i16 above ← 2048
+
+    do {
+        let signed[12] value ← above ↦ signed[12]
+        console.out ⇇ "§\n"(value)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    let i16 boundary ← -2048
+    console.out ⇇ "§\n"(boundary ↦ signed[12] ⊥ 0)
+
+    # The text channel must widen into a mixed handler alongside a fault.
+    do {
+        let signed[6] value ← raw ↦ signed[6]
+        let u8 parsed ← "bad" ↦ u8
+        console.out ⇇ "§ §\n"(value, parsed)
+    }
+    catch err {
+        match err {
+            case string let message { console.out ⇇ "mixed: §\n"(message) }
+            case ConversionFault let fault { console.out ⇇ "fault: §\n"(fault) }
+        }
+    }
+}
+
++++ text stdout
+integer conversion out of range
+integer conversion out of range
+integer conversion out of range
+integer conversion out of range
+integer conversion out of range
+integer conversion out of range
+integer conversion out of range
+integer conversion out of range
+12
+integer conversion out of range
+-2048
+mixed: integer conversion out of range

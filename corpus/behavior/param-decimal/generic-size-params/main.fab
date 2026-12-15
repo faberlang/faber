@@ -1,0 +1,28 @@
++++ toml
+origin = "issue 5613"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn identity_ws<size W, size S>(decimal[W, S] x) → decimal[W, S] {
+    return x
+}
+
+fn rescale<size W, size S>(d64 x) → decimal[W, S] {
+    return x ↦ decimal[W, S]
+}
+
+main {
+    let decimal[32, 2] a ← identity_ws<size 32, size 2>(12.34)
+    let decimal[2] b ← rescale<size 64, size 2>(1.599)
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+}
+
++++ text stdout
+12.34
+1.6

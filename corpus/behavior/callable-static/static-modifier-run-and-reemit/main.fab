@@ -1,0 +1,51 @@
++++ toml
+origin = "issue-5716::postfix-static-callable-modifier"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Postfix `static` modifier on functions, class methods, interface methods,
+# closures, and function types parses, runs, widens cleanly to non-static
+# function types, and round-trips through `faber format`.
+interface Stepper {
+    fn step(int x) pure static → int
+}
+
+class Adder implements Stepper {
+    let int bias
+
+    fn step(int x) pure static → int {
+        return x + self.bias
+    }
+}
+
+fn apply_static((int) static → int f, int x) → int {
+    return f(x)
+}
+
+fn apply_plain((int) → int f, int x) → int {
+    return f(x)
+}
+
+fn triple(int x) pure static → int {
+    return x * 3
+}
+
+main {
+    let Adder adder ← Adder { bias ← 5 }
+    let (int) pure static → int inc ← fn (int x) pure static → int ∴ x + 1
+    console.out ⇇ "§\n"(adder.step(4))
+    console.out ⇇ "§\n"(apply_static(triple, 4))
+    console.out ⇇ "§\n"(apply_static(inc, 9))
+    console.out ⇇ "§\n"(apply_plain(inc, 10))
+}
+
++++ text stdout
+9
+12
+10
+11

@@ -1,0 +1,19 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit = 70
+stderr_contains = "integer division failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<i64, [2]> a ← [7, -3] ↦ tensor<i64, [2]>
+    sit i64 divisor ← 0
+    sit tensor<i32, [2]> result ← a / divisor
+    console.out ⇇ "§\n"(result.flatten())
+}

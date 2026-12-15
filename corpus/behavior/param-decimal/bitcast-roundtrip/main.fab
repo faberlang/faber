@@ -1,0 +1,40 @@
++++ toml
+origin = "issue 5613"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    # d64 ↔ b64 (1.50000000 = 150_000_000)
+    let d64 d ← 1.5
+    let b64 d_bits ← d ↦ b64
+    let d64 d_back ← d_bits ↦ d64
+    console.out ⇇ "§\n"(d_bits ↦ i64)
+    console.out ⇇ "§\n"(d_back)
+
+    # decimal[32, 2] ↔ b32 (including negative value sign extension: -1.25 = -125)
+    let decimal[32, 2] m ← -1.25
+    let b32 m_bits ← m ↦ b32
+    let decimal[32, 2] m_back ← m_bits ↦ decimal[32, 2]
+    console.out ⇇ "§\n"(m_bits ↦ i32)
+    console.out ⇇ "§\n"(m_back)
+
+    # decimal[8, 2] ↔ b8 (-1.28 = -128 = 0x80 = 128u8)
+    let decimal[8, 2] s ← -1.28
+    let b8 s_bits ← s ↦ b8
+    let decimal[8, 2] s_back ← s_bits ↦ decimal[8, 2]
+    console.out ⇇ "§\n"(s_bits ↦ u8)
+    console.out ⇇ "§\n"(s_back)
+}
+
++++ text stdout
+150000000
+1.5
+-125
+-1.25
+128
+-1.28

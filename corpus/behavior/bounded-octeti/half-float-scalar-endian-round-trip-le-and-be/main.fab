@@ -1,0 +1,42 @@
++++ toml
+locale = "en"
+summary = "Half floats round-trip through scalar endian bytes."
+
+[case.targets.interpreter]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let f16 a ← 1.5
+    let bf16 b ← 1.5
+    let list<b8, [2]> al ← a ↦ list<b8, [2]> via le
+    let list<b8> alraw ← al ↦ list<b8>
+    let list<b8, [2]> ab ← a ↦ list<b8, [2]> via be
+    let list<b8> abraw ← ab ↦ list<b8>
+    let list<b8, [2]> bl ← b ↦ list<b8, [2]> via le
+    let list<b8> blraw ← bl ↦ list<b8>
+    let list<b8, [2]> bb ← b ↦ list<b8, [2]> via be
+    let list<b8> bbraw ← bb ↦ list<b8>
+    console.out ⇇ "§\n"(alraw)
+    console.out ⇇ "§\n"((alraw ↦ f16 via le) ↦ f32)
+    console.out ⇇ "§\n"(abraw)
+    console.out ⇇ "§\n"((abraw ↦ f16 via be) ↦ f32)
+    console.out ⇇ "§\n"(blraw)
+    console.out ⇇ "§\n"((blraw ↦ bf16 via le) ↦ f32)
+    console.out ⇇ "§\n"(bbraw)
+    console.out ⇇ "§\n"((bbraw ↦ bf16 via be) ↦ f32)
+}
+
++++ text stdout
+[0x00, 0x3e]
+1.5
+[0x3e, 0x00]
+1.5
+[0xc0, 0x3f]
+1.5
+[0x3f, 0xc0]
+1.5

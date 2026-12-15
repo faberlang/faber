@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "value to ascii conversion failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let value input ← "é" ↦ value
+    let ascii result ← input ↦ ascii
+    console.out ⇇ "§\n"(result)
+}

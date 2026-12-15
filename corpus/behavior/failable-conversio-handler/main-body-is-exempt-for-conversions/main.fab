@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/failable_conversio_handler_test.rs::main_body_is_exempt_for_conversions"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit u8 n ← 30 ↦ u8
+    sit numerus m ← "12" ↦ numerus
+    console.out ⇇ "§\n"(n)
+    console.out ⇇ "§\n"(m)
+}

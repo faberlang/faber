@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_type_directed_test.rs::tensor_type_directed_symbolic_formata_proves_count_with_facts"
+locale = "la"
+diagnostics = ["E1274"]
+
++++ faber
+functio bad<magnitudo H, magnitudo DH, magnitudo QD, magnitudo E>(tf32[H, DH] data) → tf32[E] {
+    adfirma H * DH ≡ QD
+    redde data.formata<tf32[E]>()
+}

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::inferred_constructor_wrong_shape_against_optional_member_is_the_existing_shape_error"
+locale = "la"
+diagnostics = ["E1369"]
+
++++ faber
+genus P { varia numerus x = 0 } incipit { sit P ∪ nihil p ← _ { "x": 1 } }

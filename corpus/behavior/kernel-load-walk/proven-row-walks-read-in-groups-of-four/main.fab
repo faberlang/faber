@@ -1,0 +1,123 @@
++++ toml
+locale = "en"
+category = "kernel"
+summary = "A lane kernel's serial walk along a row of a literal-shaped tensor reads the row in groups of four where the walk is proven in range, with the tail of a width that is not a multiple of four, two walks in one body and an i32 row, and the sums are exactly the scalar ones."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Each kernel adds a row of `src` to its lane's seed with a serial loop over the
+# row, so the loop's loads walk the last axis one element at a time. The
+# literal shapes make every walk proven in range, which lets the lowering read
+# four elements per load (the width 8 rows in two groups, the width 11 rows in
+# two groups and a tail of three). `rowdot` walks two rows in one body.
+#
+# Expected values, by hand: row r of `src` holds 10 r + j in column j.
+#   rowsum8:   r + sum_{j<8}  (10 r + j) = 81 r + 28
+#   rowsum11:  r + sum_{j<11} (10 r + j) = 111 r + 55
+#   rowdot:    sum_{j<8} (10 r + j) * (j + 1)   = 360 r + 168
+#   rowsum_i32 as rowsum8 over i32 cells.
+@ public
+kernel rowsum8(tensor<f32, [6]> seed, tensor<f32, [6, 8]> src, mut tensor<f32, [6]> out) → void {
+    for from seed at [r] thread lane let s {
+        mut f32 acc ← s
+
+        for exclusive 8 let k {
+            acc ← acc + src[[r, k]]
+        }
+
+        out[[r]] ← acc
+    }
+}
+
+@ public
+kernel rowsum11(tensor<f32, [6]> seed, tensor<f32, [6, 11]> src, mut tensor<f32, [6]> out) → void {
+    for from seed at [r] thread lane let s {
+        mut f32 acc ← s
+
+        for exclusive 11 let k {
+            acc ← acc + src[[r, k]]
+        }
+
+        out[[r]] ← acc
+    }
+}
+
+@ public
+kernel rowdot(tensor<f32, [6]> seed, tensor<f32, [6, 8]> src, tensor<f32, [6, 8]> weight, mut tensor<f32, [6]> out) → void {
+    for from seed at [r] thread lane let s {
+        mut f32 acc ← 0.0
+
+        for exclusive 8 let k {
+            acc ← acc + src[[r, k]] * weight[[r, k]]
+        }
+
+        out[[r]] ← acc
+    }
+}
+
+@ public
+kernel rowsum_i32(tensor<i32, [6]> seed, tensor<i32, [6, 8]> src, mut tensor<i32, [6]> out) → void {
+    for from seed at [r] thread lane let s {
+        mut i32 acc ← s
+
+        for exclusive 8 let k {
+            acc ← acc + src[[r, k]]
+        }
+
+        out[[r]] ← acc
+    }
+}
+
+main {
+    mut tensor<f32, [6]> seed ← tf32[6] {}
+    mut tensor<f32, [6, 8]> src ← tf32[6, 8] {}
+    mut tensor<f32, [6, 11]> wide ← tf32[6, 11] {}
+    mut tensor<f32, [6, 8]> weight ← tf32[6, 8] {}
+    mut tensor<i32, [6]> iseed ← ti32[6] {}
+    mut tensor<i32, [6, 8]> isrc ← ti32[6, 8] {}
+
+    for exclusive 6 let i {
+        seed[[i]] ← i ↦ f32
+        iseed[[i]] ← i ↦ i32
+
+        for exclusive 8 let j {
+            src[[i, j]] ← (i * 10 + j) ↦ f32
+            isrc[[i, j]] ← (i * 10 + j) ↦ i32
+            weight[[i, j]] ← (j + 1) ↦ f32
+        }
+
+        for exclusive 11 let j {
+            wide[[i, j]] ← (i * 10 + j) ↦ f32
+        }
+    }
+
+    mut tensor<f32, [6]> a ← tf32[6] {}
+    mut tensor<f32, [6]> b ← tf32[6] {}
+    mut tensor<f32, [6]> c ← tf32[6] {}
+    mut tensor<i32, [6]> d ← ti32[6] {}
+
+    do device {
+        rowsum8(seed, src, mut a)
+        rowsum11(seed, wide, mut b)
+        rowdot(seed, src, weight, mut c)
+        rowsum_i32(iseed, isrc, mut d)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(c)
+    console.out ⇇ "§\n"(d)
+}
+
++++ text stdout
+[28.0, 109.0, 190.0, 271.0, 352.0, 433.0]
+[55.0, 166.0, 277.0, 388.0, 499.0, 610.0]
+[168.0, 528.0, 888.0, 1248.0, 1608.0, 1968.0]
+[28, 109, 190, 271, 352, 433]

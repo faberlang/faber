@@ -1,0 +1,65 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A host chain of pure tensor-returning kernels inside a device region feeds one
+# kernel's result straight into the next. The region computes the same values as
+# the hand-composed kernel: the fused and per-kernel launches agree elementwise.
+
+@ public
+kernel pure_scale(tensor<f32, [8]> x, f32 s) → tensor<f32, [8]> {
+    return x * s
+}
+
+@ public
+kernel pure_add(tensor<f32, [8]> a, f32 b) → tensor<f32, [8]> {
+    return a + b
+}
+
+@ public
+kernel composed(tensor<f32, [8]> x) → tensor<f32, [8]> {
+    let tensor<f32, [8]> mid ← pure_scale(x, 2.0)
+    return pure_add(mid, 1.0)
+}
+
+@ public
+kernel fill(tensor<f32, [8]> dom, mut tensor<f32, [8]> t) → void {
+    for from dom at [i] thread lane let v {
+        t[[i]] ← ((i * 7 + 3) % 5 ↦ f32) * 0.5 - 1.0
+    }
+}
+
+main {
+    let tensor<f32, [8]> dom ← tf32[8] {}
+    mut tensor<f32, [8]> x ← tf32[8] {}
+    mut tensor<f32, [8]> composed_out ← tf32[8] {}
+    mut tensor<f32, [8]> chain_out ← tf32[8] {}
+
+    fill(dom, mut x)
+
+    composed_out ← composed(x)
+
+    do device {
+        let tensor<f32, [8]> mid ← pure_scale(x, 2.0)
+        chain_out ← pure_add(mid, 1.0)
+    }
+
+    for exclusive 8 let i {
+        console.out ⇇ "§ §\n"(composed_out[[i]], chain_out[[i]])
+    }
+}
+
++++ text stdout
+2.0 2.0
+-1.0 -1.0
+1.0 1.0
+3.0 3.0
+0.0 0.0
+2.0 2.0
+-1.0 -1.0
+1.0 1.0

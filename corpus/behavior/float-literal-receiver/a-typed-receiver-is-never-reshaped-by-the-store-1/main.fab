@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/float_literal_receiver_test.rs::a_typed_receiver_is_never_reshaped_by_the_store"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio lit(f64 x) → f32 {
+    sit f32 y ← x.cbrt()
+    redde y
+}

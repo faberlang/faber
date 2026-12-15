@@ -1,0 +1,54 @@
++++ toml
+origin = "crates/radix-intrinsics/src/registry.rs::fma_scalar_and_lift_rows"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Fused multiply-add computes `a * b + c` with one IEEE 754 rounding across
+# f64, f32, f16, and bf16: `(1 + eps) * (1 - eps) - 1 == -eps^2`, whereas
+# unfused multiply-then-add rounds `(1 + eps) * (1 - eps)` to `1.0` and loses
+# the entire residual to cancellation.
+main {
+    console.out ⇇ "§\n"(2.0.fma(3.0, 4.5))
+
+    let f64 eps64 ← 1.0.ldexp(-52)
+    let f64 a64 ← 1.0 + eps64
+    let f64 b64 ← 1.0 - eps64
+    let f64 fused64 ← a64.fma(b64, -1.0)
+    let f64 unfused64 ← a64 * b64 + -1.0
+    console.out ⇇ "§\n"(fused64 ≡ (-1.0).ldexp(-104))
+    console.out ⇇ "§\n"(unfused64 ≡ 0.0)
+
+    let f32 one32 ← 1.0 ↦ f32
+    let f32 eps32 ← one32.ldexp(-23)
+    let f32 a32 ← one32 + eps32
+    let f32 b32 ← one32 - eps32
+    let f32 fused32 ← a32.fma(b32, -one32)
+    console.out ⇇ "§\n"(fused32 ≡ (-one32).ldexp(-46))
+
+    let f16 one16 ← 1.0 ↦ f16
+    let f16 eps16 ← one16.ldexp(-10)
+    let f16 a16 ← one16 + eps16
+    let f16 b16 ← one16 - eps16
+    let f16 fused16 ← a16.fma(b16, -one16)
+    console.out ⇇ "§\n"(fused16 ≡ (-one16).ldexp(-20))
+
+    let bf16 one_bf ← 1.0 ↦ bf16
+    let bf16 eps_bf ← one_bf.ldexp(-7)
+    let bf16 a_bf ← one_bf + eps_bf
+    let bf16 b_bf ← one_bf - eps_bf
+    let bf16 fused_bf ← a_bf.fma(b_bf, -one_bf)
+    console.out ⇇ "§\n"(fused_bf ≡ (-one_bf).ldexp(-14))
+}
+
++++ text stdout
+10.5
+true
+true
+true
+true
+true

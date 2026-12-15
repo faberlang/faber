@@ -1,0 +1,76 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Operator ruling 2026-10-08: `⊥` is legal in a kernel. It selects a value and
+# never unwinds: `get ⊥ d` is a compare plus select on the device.
+#
+#   faber run --device metal radix/corpus/acceptance/c4-get-default -- <rows> <cols>
+#
+# `shift` reads the east neighbour of every cell. The last column has no east
+# neighbour, so its read is out of range and takes the default 0.0. The kernel
+# declares no `⇥` channel: its only failable call carries a default.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-get-default -- 4 3
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+@ public
+kernel shift<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → void {
+    for from src at [i, j] thread lane let v {
+        dst[[i, j]] ← src.get([i, j + 1]) ⊥ 0.0
+    }
+}
+
+@ cli { name = "c4-get-default" }
+@ operand { type = int, binding = rows }
+@ operand { type = int, binding = cols }
+main args args {
+    let int rows ← args.rows
+    let int cols ← args.cols
+    let size R ← rows
+    let size C ← cols
+
+    # Each source element encodes its (row, column).
+    mut tensor<f32, [size R, size C]> src ← tf32[size R, size C] {}
+
+    for exclusive rows let i {
+        for exclusive cols let j {
+            src[[i, j]] ← (i * 1000 + j + 1) ↦ f32
+        }
+    }
+
+    mut tensor<f32, [size R, size C]> dst ← tf32[size R, size C] {}
+    shift(src, mut dst)
+    let f32 zero ← 0.0
+    mut f32 sum ← 0.0
+
+    for exclusive rows let i {
+        for exclusive cols let j {
+            sum ← sum + dst[[i, j]] coalesce zero
+        }
+    }
+
+    console.out ⇇ "§\n"( rows)
+    console.out ⇇ "§\n"( cols)
+    console.out ⇇ "§\n"( dst[[0, 0]])
+    console.out ⇇ "§\n"( dst[[0, cols - 1]])
+    console.out ⇇ "§\n"( dst[[rows - 1, 0]])
+    console.out ⇇ "§\n"( dst[[rows - 1, cols - 1]])
+    console.out ⇇ "§\n"( sum)
+}
+
++++ text stdout
+4
+3
+2.0
+0.0
+3002.0
+0.0
+12020.0

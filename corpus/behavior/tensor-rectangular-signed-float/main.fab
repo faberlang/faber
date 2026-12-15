@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let tensor<f32, [2, 2]> values ← [[-1.5, 2.0], [3.0, -4.5]] ↦ tensor<f32, [2, 2]>
+
+    if (values[[0, 0]] + 1.5).abs() ≺ 0.00001 and (values[[0, 1]] - 2.0).abs() ≺ 0.00001 and (values[[1, 0]] - 3.0).abs() ≺ 0.00001 and (values[[1, 1]] + 4.5).abs() ≺ 0.00001 {
+        console.out ⇇ "§\n"("ok")
+    } else {
+        console.out ⇇ "§\n"("wrong")
+    }
+}
+
++++ text stdout
+ok

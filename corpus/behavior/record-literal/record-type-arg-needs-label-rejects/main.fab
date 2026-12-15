@@ -1,0 +1,13 @@
++++ toml
+origin = "corpus/behavior/record-literal/record-type-arg-needs-label-rejects/main.fab"
+locale = "en"
+diagnostics = ["E0215"]
+
++++ faber
+import from "norma:console"
+
+# A record type argument carries a label; the bare hole names no field.
+main {
+    let record<_> r ← record<_> { g ← 1.0 }
+    console.out ⇇ "§\n"(r)
+}

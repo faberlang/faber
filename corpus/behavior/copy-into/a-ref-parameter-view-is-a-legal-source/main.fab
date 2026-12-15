@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/copy_into_test.rs::a_ref_parameter_view_is_a_legal_source"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn copy_ref(ref tf32[3, 2] input, mut tf32[2, 3] output) → void {
+    output ⇇ input.transpose()
+}
+
+main {
+}

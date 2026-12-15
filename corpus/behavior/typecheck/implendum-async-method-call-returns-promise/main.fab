@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::implendum_async_method_call_returns_promise"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+implendum Source {
+    functio read() fiet → numerus
+}
+
+functio caller(Source source) → fiet<numerus> {
+    redde source.read()
+}

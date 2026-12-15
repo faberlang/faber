@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-module/src/mir/commune_stepper_test.rs::shared_member_access_reads_shared_field_on_every_variant"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+discretio ShapeError {
+    @ commune
+    textus message
+
+    Incompatible,
+    ElementMismatch {
+        numerus expected
+        numerus actual
+    }
+}
+
+incipit {
+    sit ShapeError a ← finge Incompatible { message = "incompatible" } ∷ ShapeError
+    sit ShapeError b ← finge ElementMismatch { message = "mismatch", expected = 1, actual = 2 } ∷ ShapeError
+    console.out ⇇ "§\n"(a.message)
+    console.out ⇇ "§\n"(b.message)
+}
+
++++ text stdout
+incompatible
+mismatch

@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bf16_conversio_test.rs::bf16_does_not_silently_widen_to_f32"
+locale = "la"
+diagnostics = ["E0900"]
+
++++ faber
+incipit {
+    sit bf16 value ← 1.0
+    sit f32 widened ← value
+}

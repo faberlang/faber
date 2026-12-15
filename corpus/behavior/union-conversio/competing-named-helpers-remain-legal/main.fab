@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_conversio_test.rs::competing_named_helpers_remain_legal"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+discretio Sourceum {
+    Failed
+}
+
+discretio Destinatio {
+    Converted
+}
+
+@ conversio
+functio chosen(Sourceum err) → Destinatio {
+    redde finge Converted ∷ Destinatio
+}
+
+functio rival(Sourceum err) → Destinatio {
+    redde finge Converted ∷ Destinatio
+}

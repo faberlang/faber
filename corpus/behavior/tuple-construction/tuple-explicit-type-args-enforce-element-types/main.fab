@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::tuple_explicit_type_args_enforce_element_types"
+locale = "la"
+diagnostics = ["E0877"]
+
++++ faber
+functio bad() → ignotum {
+    redde iuncta<numerus, numerus> [1, "hello"]
+}

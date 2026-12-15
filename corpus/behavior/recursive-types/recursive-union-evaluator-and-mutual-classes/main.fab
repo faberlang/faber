@@ -1,0 +1,93 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A union whose variants contain the union itself, evaluated recursively.
+union Expr {
+    Num {
+        int value
+    },
+    Add {
+        Expr left
+        Expr right
+    },
+    Mul {
+        Expr left
+        Expr right
+    }
+}
+
+fn eval(Expr e) → int {
+    match e {
+        case Num let value {
+            return value
+        }
+        case Add let left, right {
+            return eval(left) + eval(right)
+        }
+        case Mul let left, right {
+            return eval(left) * eval(right)
+        }
+    }
+}
+
+fn bigger(int a, int b) → int {
+    return when a ≽ b then a else b
+}
+
+fn depth(Expr e) → int {
+    match e {
+        case Num let value {
+            return 1
+        }
+        case Add let left, right {
+            return 1 + bigger(depth(left), depth(right))
+        }
+        case Mul let left, right {
+            return 1 + bigger(depth(left), depth(right))
+        }
+    }
+}
+
+# Mutually recursive classes: one cycle edge in each direction, with a list
+# and a class outside the cycle.
+class Tree {
+    mut int value
+    mut Forest ∪ none forest
+}
+
+class Forest {
+    mut Tree first
+    mut list<Tree> rest
+}
+
+class Holder {
+    mut Tree tree
+}
+
+main {
+    let Expr two ← variant Num { value = 2 }
+    let Expr three ← variant Num { value = 3 }
+    let Expr sum ← variant Add { left = two, right = three }
+    let Expr product ← variant Mul { left = sum, right = variant Num { value = 4 } }
+    console.out ⇇ "§ § §\n"(eval(sum), eval(product), depth(product))
+
+    let Tree leaf ← Tree { value = 1, forest = null }
+    let Forest grove ← Forest { first = leaf, rest = [] }
+    let Tree root ← Tree { value = 10, forest = grove }
+    let Holder holder ← Holder { tree = root }
+    console.out ⇇ "§\n"(holder.tree.value)
+    console.out ⇇ "§\n"(holder.tree.forest!first.value)
+    console.out ⇇ "§\n"(leaf.forest)
+}
+
++++ text stdout
+5 20 3
+10
+1
+none

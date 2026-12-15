@@ -1,0 +1,42 @@
++++ toml
+origin = "crates/radix-mir-lower/src/lower/return_shape_test.rs::fault_carrier_message_lowers_and_runs_on_the_interpreter"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A built-in fault carrier's `.nuntius` is its bare trap sentence. A window
+# carrier has no runtime bounds, so it uses the detail-free sentence.
+functio sententia(IndexFault culpa) → textus {
+    redde culpa.nuntius
+}
+
+functio mixta(ConversioFault ∪ IndexFault culpa) → textus {
+    redde culpa.nuntius
+}
+
+functio mixtaTextus(IndexFault ∪ textus culpa) → textus {
+    redde culpa.nuntius
+}
+
+incipit {
+    varia ConversioFault conversio ← finge ConversioFault.Failed { from = "textus", to = "numerus" }
+    varia IndexFault index ← finge IndexFault.NegativeIndex
+    console.out ⇇ "§\n"(sententia(finge IndexFault.ListWindowOutOfBounds))
+    console.out ⇇ "§\n"(sententia(finge IndexFault.TextWindowOutOfBounds))
+    console.out ⇇ "§\n"(mixta(conversio))
+    console.out ⇇ "§\n"(mixta(index))
+    console.out ⇇ "§\n"(mixtaTextus("plain text"))
+    console.out ⇇ "§\n"(mixtaTextus(index))
+}
+
++++ text stdout
+list window out of bounds
+text window out of bounds
+text to integer conversion failed
+expected non-negative integer index
+plain text
+expected non-negative integer index

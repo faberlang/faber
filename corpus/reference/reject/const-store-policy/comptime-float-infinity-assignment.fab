@@ -1,0 +1,22 @@
++++ toml
+embed = true
+term = "comptime-float-infinity-assignment"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "A local comptime float constant is checked on assignment to a trapping cell."
+syntax = "trapping<f64> ← bad"
+related = ["trapping"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    const f64 bad = comptime { return ∞ }
+    mut trapping<f64> result ← 0.0
+    result ← bad
+}

@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1430"]
+
++++ faber
+fn bad(list<wrapping<u32>> xs) → list<b32> {
+    return xs ↦ list<b32>
+}

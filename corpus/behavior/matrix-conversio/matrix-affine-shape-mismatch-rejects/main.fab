@@ -1,0 +1,8 @@
++++ toml
+locale = "la"
+diagnostics = ["E1390"]
+
++++ faber
+functio convert<magnitudo R>(matrix<i32, [R, 2]> a) → matrix<f32, [R + 1, 2]> {
+    redde a ↦ matrix<f32, [R + 1, 2]>
+}

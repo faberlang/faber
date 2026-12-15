@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/discerne_test.rs::lockstep_for_runs_aligned_walks_with_shared_coordinate"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Lockstep iteration over aligned sources binds each source's element, and an
+# apud clause binds the shared coordinate index.
+incipit {
+    sit lista<numerus> ks ← [1, 2, 3]
+    sit lista<numerus> vs ← [10, 20, 30]
+    sit lista<textus> ts ← ["a", "b", "c"]
+
+    itera ex ks cum vs sit k cum v {
+        console.out ⇇ "§\n"(k + v)
+    }
+
+    itera ex ks cum vs cum ts apud [i] sit k cum v cum t {
+        console.out ⇇ "§\n"(t)
+    }
+}
+
++++ text stdout
+11
+22
+33
+a
+b
+c

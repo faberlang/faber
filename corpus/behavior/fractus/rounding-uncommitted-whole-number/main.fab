@@ -1,0 +1,82 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Uncommitted whole-number rounding (ℤ ↪ ℝ): rounding glyphs and methods adapt
+# directly to float, policy-float, narrow/policy integer, and d64 destinations
+# without an i64 detour.
+
+main {
+    # Float destination and peer arithmetic
+    let f32 d ← ⌊3.7⌋
+    console.out ⇇ "§\n"(d)
+    let f32 x ← 3.7
+    console.out ⇇ "§\n"(x - ⌊x⌋)
+    console.out ⇇ "§\n"(x - x.floor())
+
+    # Large float out of i64 range stays in float without trapping
+    let f32 huge ← 1.0e25
+    let f32 huge_rounded ← ⌊huge⌋
+    console.out ⇇ "§\n"(huge_rounded ≡ huge)
+
+    # Policy float destinations
+    let saturating<f32> sat_f ← ⌊x⌋
+    console.out ⇇ "§\n"(sat_f)
+    let trapping<f32> trap_f ← ⌈x⌉
+    console.out ⇇ "§\n"(trap_f)
+
+    # Narrow and policy integer destinations
+    let i32 narrow_i ← ⌊3.7⌋
+    console.out ⇇ "§\n"(narrow_i)
+    let saturating<u8> sat_u8 ← ⌊300.7⌋
+    console.out ⇇ "§\n"(sat_u8)
+    let wrapping<u8> wrap_u8 ← ⌊257.3⌋
+    console.out ⇇ "§\n"(wrap_u8)
+
+    # d64 decimal rounding
+    let d64 dec_in ← 3.7
+    let d64 dec_f ← ⌊dec_in⌋
+    console.out ⇇ "§\n"(dec_f)
+    let d64 dec_c ← ⌈dec_in⌉
+    console.out ⇇ "§\n"(dec_c)
+    let d64 dec_n ← 3.5
+    let d64 dec_r ← ⌊dec_n⌉
+    console.out ⇇ "§\n"(dec_r)
+    let d64 dec_neg ← -3.9
+    let d64 dec_t ← dec_neg.truncate()
+    console.out ⇇ "§\n"(dec_t)
+    let i64 dec_int ← ⌊dec_in⌋
+    console.out ⇇ "§\n"(dec_int)
+    let d64 big_d ← 92233720368.5
+    let i64 big_i ← ⌈big_d⌉
+    console.out ⇇ "§\n"(big_i)
+    let f64 big_f ← ⌈big_d⌉
+    console.out ⇇ "§\n"(big_f)
+    let d64 neg_big_d ← -92233720368.5
+    let f64 neg_big_f ← ⌊neg_big_d⌋
+    console.out ⇇ "§\n"(neg_big_f)
+}
+
++++ text stdout
+3.0
+0.70000005
+0.70000005
+true
+3.0
+4.0
+3
+255
+1
+3
+4
+4
+-3
+3
+92233720369
+92233720369.0
+-92233720369.0

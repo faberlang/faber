@@ -1,0 +1,19 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit = 70
+stderr_contains = "-1 does not fit in `u64` (declaration of `result`) (a negative value cannot be stored in an unsigned slot)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<i64, [1]> a ← [-1] ↦ tensor<i64, [1]>
+    sit tensor<i64, [1]> b ← [0] ↦ tensor<i64, [1]>
+    sit tensor<u64, [1]> result ← a + b
+    console.out ⇇ "§\n"(result.flatten())
+}

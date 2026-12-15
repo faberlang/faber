@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/air_purity_test.rs::air_accepts_integer_store_proven_by_the_range_rule"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# Ruling 25: an AIR-lane integer store must be proven to fit; there is no
+# exemption and no store node.
+
+@ radix { lane = "air" }
+functio diff(u8 a, u8 b) → i16 {
+    redde a - b
+}

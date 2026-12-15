@@ -1,0 +1,117 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn checked(f64 value) → trapping<f32, 0.0 … 1.0> ⇥ string {
+    return value ↦ trapping<f32, 0.0 … 1.0>
+}
+
+fn checked_positive(f64 value) → trapping<f32, 1.0 … 2.0> ⇥ string {
+    return value ↦ trapping<f32, 1.0 … 2.0>
+}
+
+fn checked_text(string value) → trapping<f32, 0.0 … 1.0> ⇥ ConversionFault {
+    return value ↦ trapping<f32, 0.0 … 1.0>
+}
+
+main {
+    let f64 high ← 3.0
+    let trapping<f32, 0.0 … 1.0> recovered ← high ↦ trapping<f32, 0.0 … 1.0> ⊥ 0.5
+    console.out ⇇ "§\n"(recovered)
+    let trapping<f32, 0.0 … 1.0> parsed ← "not-a-float" ↦ trapping<f32, 0.0 … 1.0> ⊥ 0.5
+    console.out ⇇ "§\n"(parsed)
+    let saturating<f64, -1.0 ‥ 0.0> upper ← high
+    console.out ⇇ "§\n"(upper ≺ 0.0)
+    let f64 huge ← 1.0e40
+    let saturating<f32, 0.0 … 1.0> clamped ← huge ↦ saturating<f32, 0.0 … 1.0>
+    console.out ⇇ "§\n"(clamped)
+
+    do {
+        console.out ⇇ "§\n"(checked(high))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    do {
+        console.out ⇇ "§\n"(checked_text("3.0"))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    # Non-integral f32 ranged failure: shared Go/clif oracle uses FormatFloat-'g'
+    # bits=32 (`1.1`), not the f64-promoted Display of the carrier.
+    do {
+        console.out ⇇ "§\n"(checked(1.1))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    # Exact f32 shortest-decimal midpoint tie: breaks to the even last digit
+    # (`1.0039062`, matching Go FormatFloat-'g' bits=32), not away from zero.
+    do {
+        console.out ⇇ "§\n"(checked(1.00390625))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    # f32 'g' threshold boundary: shortest decimal exponent -4 stays fixed (`-0.0001`, `0.0001`)
+    # even though f64(f32(0.0001)) < 1e-4, while exponent -5 uses scientific notation.
+    do {
+        console.out ⇇ "§\n"(checked(-0.0001))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    do {
+        console.out ⇇ "§\n"(checked_positive(0.0001))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    do {
+        console.out ⇇ "§\n"(checked(-1.0e-5))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    do {
+        console.out ⇇ "§\n"(checked_positive(1.0e-5))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    do {
+        console.out ⇇ "§\n"(checked_text("bad"))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+}
+
++++ text stdout
+0.5
+0.5
+true
+1.0
+3 does not fit in `trapping<f32, 0.0 … 1.0>`
+[ERR017] float conversion out of range
+1.1 does not fit in `trapping<f32, 0.0 … 1.0>`
+1.0039062 does not fit in `trapping<f32, 0.0 … 1.0>`
+-0.0001 does not fit in `trapping<f32, 0.0 … 1.0>`
+0.0001 does not fit in `trapping<f32, 1.0 … 2.0>`
+-1e-05 does not fit in `trapping<f32, 0.0 … 1.0>`
+1e-05 does not fit in `trapping<f32, 1.0 … 2.0>`
+[ERR016] text to float conversion failed

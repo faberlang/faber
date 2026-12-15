@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_expande_rejects_incompatible_non_singleton_axis"
+locale = "la"
+diagnostics = ["E0899"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit tensor<numerus, [2, 3]> grid ← vacua
+  sit tensor<numerus, [4, 3]> invalid ← grid.expande([4, 3])
+  console.out ⇇ "§\n"(invalid.longitudo())
+}

@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "E_DEVICE_KERNEL_FAULT"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn store_trapping(tensor<i32, [4]> input, mut tensor<trapping<u32, 0‥8>, [4]> res) → void {
+    for from input at [i] thread lane let v {
+        res[[i]] ← v
+    }
+}
+
+main {
+    let list<i32> src ← [0, 3, 7, 8]
+    let tensor<i32, [4]> input ← src ↦ tensor<i32, [4]>
+    mut tensor<trapping<u32, 0‥8>, [4]> res ← tensor<trapping<u32, 0‥8>, [4]> {}
+    store_trapping(input, mut res)
+    console.out ⇇ "§\n"(res[[3]])
+}
+
++++ text stdout

@@ -1,0 +1,56 @@
++++ toml
+origin = "complex list byte codecs"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<cf32> original ← [cf32 { re ← 1.0, im ← 2.0 }, cf32 { re ← -3.0, im ← 4.0 }]
+    let list<b8> raw ← original ↦ list<b8> via le
+    let list<b8> expected_le ← [0, 0, 0x80, 0x3f, 0, 0, 0, 0x40, 0, 0, 0x40, 0xc0, 0, 0, 0x80, 0x40]
+    console.out ⇇ "§\n"(raw ≡ expected_le)
+    mut list<cf32> items ← raw ↦ list<cf32> via le
+    console.out ⇇ "§\n"(items.length())
+    console.out ⇇ "§\n"(items[0])
+    console.out ⇇ "§\n"(items)
+    items[1] ← cf32 { re ← 1.0, im ← 2.0 }
+    console.out ⇇ "§\n"(items)
+    let list<b8> changed ← items ↦ list<b8> via be
+    let list<cf32> back ← changed ↦ list<cf32> via be
+    console.out ⇇ "§\n"(back[1])
+    console.out ⇇ "§\n"(changed[0])
+    console.out ⇇ "§\n"(changed[1])
+    console.out ⇇ "§\n"(changed[8])
+    let list<b8> expected ← [0x3f, 0x80, 0, 0, 0x40, 0, 0, 0, 0x3f, 0x80, 0, 0, 0x40, 0, 0, 0]
+    console.out ⇇ "§\n"(changed ≡ expected)
+    let list<b8> reencoded ← back ↦ list<b8> via be
+    console.out ⇇ "§\n"(reencoded ≡ expected)
+    let list<b8> half_bytes ← [0x3c, 0, 0xc0, 0]
+    mut list<complex<f16>> half ← half_bytes ↦ list<complex<f16>> via be
+    console.out ⇇ "§\n"(half[0])
+    console.out ⇇ "§\n"(half)
+    half[0] ← complex<f16> { re ← -2.0, im ← 1.0 }
+    let list<b8> half_changed ← half ↦ list<b8> via le
+    let list<b8> half_expected ← [0, 0xc0, 0, 0x3c]
+    console.out ⇇ "§\n"(half_changed ≡ half_expected)
+}
+
++++ text stdout
+true
+2
+1.0 + 2.0i
+[1.0 + 2.0i, -3.0 + 4.0i]
+[1.0 + 2.0i, 1.0 + 2.0i]
+1.0 + 2.0i
+0x3f
+0x80
+0x3f
+true
+true
+1.0 - 2.0i
+[1.0 - 2.0i]
+true

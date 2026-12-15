@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_initializes_top_level_const_before_skippable_branch_use"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+fixum numerus LIMIT = 4
+
+functio read_limit() → numerus {
+    varia numerus n ← 0
+
+    si n ≻ 0 {
+        console.out ⇇ "§\n"(LIMIT)
+    }
+
+    redde LIMIT
+}
+
+incipit {
+    console.out ⇇ "§\n"(read_limit())
+}
+
++++ text stdout
+4

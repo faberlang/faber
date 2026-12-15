@@ -1,0 +1,12 @@
++++ toml
+origin = "complex tensor exponential requires float elements"
+locale = "en"
+diagnostics = ["E1280"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn lifted(tensor<cf64, [2]> a) → tensor<cf64, [2]> {
+    return a.exp()
+}

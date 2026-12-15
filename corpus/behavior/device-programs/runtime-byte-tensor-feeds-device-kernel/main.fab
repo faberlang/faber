@@ -1,0 +1,41 @@
++++ toml
+origin = "crates/faber/src/package/device/runtime_extent_gaps_test.rs::runtime_byte_data_to_tensor_feeds_the_runtime_elementwise_cpu_kernel"
+locale = "en"
+
+[case]
+args = ["6"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel add<size N>(tensor<f32, [N]> a, tensor<f32, [N]> b, mut tensor<f32, [N]> o) → void {
+    o ⇇ a + b
+}
+
+@ cli { name = "octeti-device" }
+@ operand { type = int, binding = n }
+main args args {
+    let int n ← args.n
+    let size N ← n
+    let list<b8> raw ← |00 00 80 3f 00 00 00 40 00 00 40 40 00 00 80 40 00 00 a0 40 00 00 c0 40|
+    let tensor<f32, [size N]> decoded ← raw ↦ tensor<f32, [size N]> via le
+    let tensor<f32, [size N]> zeros ← tf32[size N] {}
+    mut tensor<f32, [size N]> output ← tf32[size N] {}
+    add(decoded, zeros, mut output)
+
+    for exclusive n let i {
+        console.out ⇇ "§\n"(output[[i]])
+    }
+}
+
++++ text stdout
+1.0
+2.0
+3.0
+4.0
+5.0
+6.0

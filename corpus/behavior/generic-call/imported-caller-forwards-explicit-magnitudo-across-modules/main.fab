@@ -1,0 +1,26 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+importa ex "./math" math
+
+functio forward<magnitudo T, magnitudo D>(tensor<f32, [T, D]> x) → tensor<f32, [T, D]> {
+    sit _ result ← math.sink<magnitudo T, magnitudo D>(x)
+    redde result
+}
+
+incipit {
+    sit tensor<f32, [2, 3]> a ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ tensor<f32, [2, 3]>
+    sit _ b ← forward(a)
+    console.out ⇇ "§\n"(b.shape()[0])
+    console.out ⇇ "§\n"(b.shape()[1])
+}
+
++++ text stdout
+2
+3

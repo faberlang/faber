@@ -1,0 +1,18 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum
+@ publica
+functio vector_with_error(f32 x) → f32 ⇥ textus {
+    sit vector<f32, [4]> a ← [x, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+
+    si x ≻ 0.0 {
+        iace 'positive'
+    }
+
+    redde a[0]
+}

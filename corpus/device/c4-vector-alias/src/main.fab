@@ -1,0 +1,60 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Fill both tensor rows from one vector value, then write one component of row 0.
+#
+# Oracle (acceptance): a vector is a register value, so storing one into a
+# tensor row copies it (grammar/EBNF.md: register-class vector, "not
+# buffer-backed"). Row 0 lane `pick` becomes 9.0; row 1 and the original
+# vector keep their lane. The stdout section below is derived from that rule,
+# and every target prints it within the kernel-math tolerance tiers.
+@ public
+kernel poke(mut tensor<vector<f32, [4]>, [2]> src, i32 pick) → void {
+    src[0][pick] ← 9.0
+}
+
+@ cli { name = "vector-alias-repro" }
+@ operand { type = int, binding = pick }
+@ operand { type = int, binding = mode }
+main args args {
+    let i32 pick ← args.pick ↦ i32
+    let int mode ← args.mode
+    let vector<f32, [4]> one ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    mut tensor<vector<f32, [4]>, [2]> src ← tensor<vector<f32, [4]>, [2]> {}
+
+    if mode ≡ 0 {
+        src[0] ← one
+        src[1] ← one
+    }
+    else {
+        let vector<f32, [4]> row0 ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+        let vector<f32, [4]> row1 ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+        src[0] ← row0
+        src[1] ← row1
+    }
+
+    poke(mut src, pick)
+    console.out ⇇ "§\n"( src[0][0])
+    console.out ⇇ "§\n"( src[0][1])
+    console.out ⇇ "§\n"( src[0][2])
+    console.out ⇇ "§\n"( src[0][3])
+    console.out ⇇ "§\n"( src[1][0])
+    console.out ⇇ "§\n"( src[1][1])
+    console.out ⇇ "§\n"( src[1][2])
+    console.out ⇇ "§\n"( src[1][3])
+    console.out ⇇ "§\n"( one[pick])
+}
+
++++ text stdout
+1.0
+9.0
+3.0
+4.0
+1.0
+2.0
+3.0
+4.0
+2.0

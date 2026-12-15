@@ -1,0 +1,28 @@
++++ toml
+embed = true
+locale = "la"
+term = "itera-filum-unproved-loop-form-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "apud_clause", "filum_clause", "assignment", "expression"]
+canonical = false
+summary = "A helper nests another parallel loop under each lane; flatten the work into one thread loop."
+no_expected = "rejects"
+diagnostics = ["E0884"]
+
+[case.expect]
+check_only = true
+stderr_contains = "unproved_loop_form"
+
++++ faber
+
+# This intentionally refused thread loop is not independent. A helper nests another parallel loop under each lane; flatten the work into one thread loop.
+@ nucleum
+functio sweep(varia tensor<numerus, [4]> target) → vacuum {
+    itera ex target apud [j] filum lane sit cell { target[j] ← cell }
+}
+@ nucleum
+functio kernel(varia tensor<numerus, [4]> out, de tensor<numerus, [4]> src) → vacuum {
+    itera ex src apud [i] filum lane sit value { sweep(varia out) }
+}
+incipit {}

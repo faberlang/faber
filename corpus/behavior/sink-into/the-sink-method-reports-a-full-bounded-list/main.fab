@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/sink_into_test.rs::the_sink_method_reports_a_full_bounded_list"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The method form reports the same overflow through the declared error
+# channel instead of dying.
+fn grow(mut list<int, [2]> xs) → void ⇥ string {
+    xs.sink(3)
+}
+
+main {
+    mut list<int, [2]> xs ← [1, 2]
+
+    do {
+        grow(mut xs)
+        console.out ⇇ "§\n"("no overflow")
+    }
+    catch err {
+        console.out ⇇ "§\n"("reported")
+    }
+
+    console.out ⇇ "§\n"(xs.length())
+}
+
++++ text stdout
+reported
+2

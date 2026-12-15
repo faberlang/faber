@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/lista_tensor_conversio_test.rs::lista_tensor_conversio_rejects_rank_two_target_for_bounded_source_at_check"
+locale = "la"
+diagnostics = ["E1381"]
+
++++ faber
+functio selecta(lista<f32, [8]> src) → tensor<f32, [8, 3]> {
+  redde src ↦ tensor<f32, [8, 3]>
+}

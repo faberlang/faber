@@ -1,0 +1,20 @@
++++ toml
+embed = true
+term = "trapping-f32-positive-infinity-arrow"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "Constant positive-infinity into trapping<f32> is refused at check time."
+syntax = "trapping<f32> ← ∞"
+related = ["trapping", "saturating"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let trapping<f32> bad ← ∞
+}

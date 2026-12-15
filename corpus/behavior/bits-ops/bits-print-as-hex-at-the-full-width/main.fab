@@ -1,0 +1,40 @@
++++ toml
+origin = "crates/radix-module/src/mir/bits_ops_test.rs"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A bits value prints as hex at its full width, alone and inside lists,
+# templates and class fields.
+genus Reg {
+    varia b16 value
+}
+
+incipit {
+    sit b8 a ← 127
+    console.out ⇇ "§\n"(a)
+    sit b16 b ← 127
+    console.out ⇇ "§\n"(b)
+    sit b32 c ← 127
+    console.out ⇇ "§\n"(c)
+    sit b64 d ← 127
+    console.out ⇇ "§\n"(d)
+    sit lista<b8> xs ← [127, 1]
+    console.out ⇇ "§\n"(xs)
+    console.out ⇇ "§\n"("v=§"(b))
+    sit Reg r ← Reg { value = 127 }
+    console.out ⇇ "§\n"(r)
+}
+
++++ text stdout
+0x7f
+0x007f
+0x0000007f
+0x000000000000007f
+[0x7f, 0x01]
+v=0x007f
+Reg { value = 0x007f }

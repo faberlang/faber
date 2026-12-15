@@ -1,0 +1,197 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# A returned pointwise chain in the generated backward. With cotangent 1 the mean
+# spreads G = 1/4 over the four elements, and
+# dX = G + G·Y (a single-use pointwise producer G·Y consumed by an add that is
+# returned) and dY = G·X. The oracle is dX = (1 + Y) / 4 and dY = X / 4.
+@ radix { lane = "air" }
+@ radix backward "chain_loss_backward"
+@ public
+kernel chain_loss(tensor<f32, [2, 2]> x, tensor<f32, [2, 2]> y) → f32 {
+    let _ p ← x ⊙ y
+    let _ q ← p + x
+    return q.mean()
+}
+
+# A shared gradient intermediate: q = p + p gives dP = dQ + dQ, one pointwise
+# producer read by both dX = dP·Y and dY = dP·X. A producer with two consumers
+# keeps its own stage and buffer. The oracle is dX = Y / 2 and dY = X / 2.
+@ radix { lane = "air" }
+@ radix backward "shared_chain_backward"
+@ public
+kernel shared_chain(tensor<f32, [2, 2]> x, tensor<f32, [2, 2]> y) → f32 {
+    let _ p ← x ⊙ y
+    let _ q ← p + p
+    return q.mean()
+}
+
+# A consumed-plus-returned gradient intermediate: dP = dQ * Y is both consumed
+# by dX = dR + dP and returned directly as dZ. Because dP is returned, it must
+# keep its own stage and buffer. The oracle is dX = (1 + Y) / 4,
+# dY = (X + Z) / 4, and dZ = Y / 4.
+@ radix { lane = "air" }
+@ radix backward "consumed_returned_chain_backward"
+@ public
+kernel consumed_returned_chain(tensor<f32, [2, 2]> x, tensor<f32, [2, 2]> y, tensor<f32, [2, 2]> z) → f32 {
+    let _ p ← x + z
+    let _ q ← p ⊙ y
+    let _ r ← q + x
+    return r.mean()
+}
+
+# Non-square matmul: dX = G ⋅ Wᵀ reads the parameter W through a right
+# transpose that folds into the product, while dW = Xᵀ ⋅ G is a non-square
+# left transpose that stays materialized. The oracle for mean(X ⋅ W) is row
+# sums of W / 4 for dX and column sums of X / 4 for dW.
+@ radix { lane = "air" }
+@ radix backward "loss_backward"
+@ public
+kernel loss<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w) → f32 {
+    return (x ⋅ w).mean()
+}
+
+# The right transpose has a computed source: dX = G ⋅ (W + W)ᵀ.
+@ radix { lane = "air" }
+@ radix backward "computed_loss_backward"
+@ public
+kernel computed_loss<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w) → f32 {
+    let _ doubled ← w + w
+    let _ product ← x ⋅ doubled
+    return product.mean()
+}
+
+# The transposed weight feeds two matmuls, so its adjoint accumulates both
+# paths (xᵀ ⋅ GX + yᵀ ⋅ GY, two left transposes) before the returned
+# transpose; no right transpose folds here.
+@ radix { lane = "air" }
+@ radix backward "shared_loss_backward"
+@ public
+kernel shared_loss(tensor<f32, [2, 3]> x, tensor<f32, [2, 3]> y, tensor<f32, [2, 3]> w) → f32 {
+    let _ wt ← w.transpose()
+    return ((x ⋅ wt) + (y ⋅ wt)).mean()
+}
+
+fn check(f32 actual, f32 expected) → void {
+    assert (actual - expected).abs() ≺ 0.00001 panic "fold pair oracle mismatch"
+}
+
+main {
+    let list<f32> square ← [1.0, 2.0, 3.0, 4.0]
+    let tensor<f32, [2, 2]> sx ← square ↦ tensor<f32, [2, 2]>
+    let list<f32> peer ← [5.0, 6.0, 7.0, 8.0]
+    let tensor<f32, [2, 2]> sy ← peer ↦ tensor<f32, [2, 2]>
+    check(chain_loss(sx, sy), 20.0)
+    let _ chain_gradients ← chain_loss_backward(sx, sy, null, 1.0)
+    let [chain_dx, chain_dy] ← chain_gradients
+    check(chain_dx[[0, 0]], 1.5)
+    check(chain_dx[[0, 1]], 1.75)
+    check(chain_dx[[1, 0]], 2.0)
+    check(chain_dx[[1, 1]], 2.25)
+    check(chain_dy[[0, 0]], 0.25)
+    check(chain_dy[[0, 1]], 0.5)
+    check(chain_dy[[1, 0]], 0.75)
+    check(chain_dy[[1, 1]], 1.0)
+    check(shared_chain(sx, sy), 35.0)
+    let _ shared_chain_gradients ← shared_chain_backward(sx, sy, null, 1.0)
+    let [shared_chain_dx, shared_chain_dy] ← shared_chain_gradients
+    check(shared_chain_dx[[0, 0]], 2.5)
+    check(shared_chain_dx[[0, 1]], 3.0)
+    check(shared_chain_dx[[1, 0]], 3.5)
+    check(shared_chain_dx[[1, 1]], 4.0)
+    check(shared_chain_dy[[0, 0]], 0.5)
+    check(shared_chain_dy[[0, 1]], 1.0)
+    check(shared_chain_dy[[1, 0]], 1.5)
+    check(shared_chain_dy[[1, 1]], 2.0)
+    let list<f32> offset ← [2.0, 2.0, 2.0, 2.0]
+    let tensor<f32, [2, 2]> sz ← offset ↦ tensor<f32, [2, 2]>
+    check(consumed_returned_chain(sx, sy, sz), 33.0)
+    let _ consumed_returned_gradients ← consumed_returned_chain_backward(sx, sy, sz, null, 1.0)
+    let [cr_dx, cr_dy, cr_dz] ← consumed_returned_gradients
+    check(cr_dx[[0, 0]], 1.5)
+    check(cr_dx[[0, 1]], 1.75)
+    check(cr_dx[[1, 0]], 2.0)
+    check(cr_dx[[1, 1]], 2.25)
+    check(cr_dy[[0, 0]], 0.75)
+    check(cr_dy[[0, 1]], 1.0)
+    check(cr_dy[[1, 0]], 1.25)
+    check(cr_dy[[1, 1]], 1.5)
+    check(cr_dz[[0, 0]], 1.25)
+    check(cr_dz[[0, 1]], 1.5)
+    check(cr_dz[[1, 0]], 1.75)
+    check(cr_dz[[1, 1]], 2.0)
+    let list<f32> values ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let tensor<f32, [2, 3]> x ← values ↦ tensor<f32, [2, 3]>
+    let tensor<f32, [3, 2]> w ← values ↦ tensor<f32, [3, 2]>
+    check(loss(x, w), 40.75)
+    let _ gradients ← loss_backward(x, w, null, 1.0)
+    let [dx, dw] ← gradients
+    check(dx[[0, 0]], 0.75)
+    check(dx[[0, 1]], 1.75)
+    check(dx[[0, 2]], 2.75)
+    check(dx[[1, 0]], 0.75)
+    check(dx[[1, 1]], 1.75)
+    check(dx[[1, 2]], 2.75)
+    check(dw[[0, 0]], 1.25)
+    check(dw[[0, 1]], 1.25)
+    check(dw[[1, 0]], 1.75)
+    check(dw[[1, 1]], 1.75)
+    check(dw[[2, 0]], 2.25)
+    check(dw[[2, 1]], 2.25)
+    check(computed_loss(x, w), 81.5)
+    let _ computed_gradients ← computed_loss_backward(x, w, null, 1.0)
+    let [computed_dx, computed_dw] ← computed_gradients
+    check(computed_dx[[0, 0]], 1.5)
+    check(computed_dx[[0, 1]], 3.5)
+    check(computed_dx[[0, 2]], 5.5)
+    check(computed_dx[[1, 0]], 1.5)
+    check(computed_dx[[1, 1]], 3.5)
+    check(computed_dx[[1, 2]], 5.5)
+    check(computed_dw[[0, 0]], 2.5)
+    check(computed_dw[[0, 1]], 2.5)
+    check(computed_dw[[1, 0]], 3.5)
+    check(computed_dw[[1, 1]], 3.5)
+    check(computed_dw[[2, 0]], 4.5)
+    check(computed_dw[[2, 1]], 4.5)
+    let list<f32> weight_values ← [6.0, 5.0, 4.0, 3.0, 2.0, 1.0]
+    let tensor<f32, [2, 3]> shared_w ← weight_values ↦ tensor<f32, [2, 3]>
+    let list<f32> peer_values ← [0.0, 1.0, 0.0, 2.0, 0.0, 3.0]
+    let tensor<f32, [2, 3]> y ← peer_values ↦ tensor<f32, [2, 3]>
+    check(shared_loss(x, y, shared_w), 44.75)
+    let [shared_dx, shared_dy, shared_dw] ← shared_loss_backward(x, y, shared_w, null, 1.0)
+    check(shared_dx[[0, 0]], 2.25)
+    check(shared_dx[[0, 1]], 1.75)
+    check(shared_dx[[0, 2]], 1.25)
+    check(shared_dx[[1, 0]], 2.25)
+    check(shared_dx[[1, 1]], 1.75)
+    check(shared_dx[[1, 2]], 1.25)
+    check(shared_dy[[0, 0]], 2.25)
+    check(shared_dy[[0, 1]], 1.75)
+    check(shared_dy[[0, 2]], 1.25)
+    check(shared_dy[[1, 0]], 2.25)
+    check(shared_dy[[1, 1]], 1.75)
+    check(shared_dy[[1, 2]], 1.25)
+    check(shared_dw[[0, 0]], 1.75)
+    check(shared_dw[[0, 1]], 2.0)
+    check(shared_dw[[0, 2]], 3.0)
+    check(shared_dw[[1, 0]], 1.75)
+    check(shared_dw[[1, 1]], 2.0)
+    check(shared_dw[[1, 2]], 3.0)
+    console.out ⇇ "§\n"( "PASS: returned pointwise chain VJP")
+    console.out ⇇ "§\n"( "PASS: shared pointwise producer VJP")
+    console.out ⇇ "§\n"( "PASS: consumed-plus-returned pointwise producer VJP")
+    console.out ⇇ "§\n"( "PASS: parameter right-transpose VJP")
+    console.out ⇇ "§\n"( "PASS: computed right-transpose VJP")
+    console.out ⇇ "§\n"( "PASS: shared left-transpose VJP")
+}
+
++++ text stdout
+PASS: returned pointwise chain VJP
+PASS: shared pointwise producer VJP
+PASS: consumed-plus-returned pointwise producer VJP
+PASS: parameter right-transpose VJP
+PASS: computed right-transpose VJP
+PASS: shared left-transpose VJP

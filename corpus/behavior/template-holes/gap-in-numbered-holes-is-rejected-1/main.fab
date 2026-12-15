@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/lower/template_holes_test.rs::gap_in_numbered_holes_is_rejected"
+locale = "la"
+diagnostics = ["E0757"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit textus out ← "§0 and §2"("a", "b", "c")
+    console.out ⇇ "§\n"(out)
+}

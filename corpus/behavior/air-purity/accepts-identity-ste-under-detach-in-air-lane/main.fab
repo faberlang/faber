@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/air_purity_test.rs::identity_ste_shape_is_admitted_in_the_air_lane"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ faber { lane = "air" }
+functio ste_magnitude(tf32[2, 2] w) → tf32[2, 2] {
+    sit tf32[2, 2] q ← ubi w.abs() ≻ 1.0 ergo w secus 0.0
+    redde w + (q - w).detach()
+}

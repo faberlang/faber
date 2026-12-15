@@ -1,0 +1,28 @@
++++ toml
+origin = "Fable KIR review 2026-11-21 C1"
+locale = "en"
+no_expected = "needs-device"
+
++++ faber
+import from "norma:console"
+
+# The exact intermediate 2^63 is inside ruling 17's envelope, and dividing
+# returns a value in i64. A device without a wider carrier must refuse by name.
+@ kernel
+@ public
+fn halve_after_increment(tensor<i64, [1]> a, mut tensor<i64, [1]> o) → void {
+    for from o at [i] thread lane let old {
+        o[[i]] ← (a[[i]] + 1) / 2
+    }
+}
+
+main {
+    mut tensor<i64, [1]> a ← ti64[1] {}
+    mut tensor<i64, [1]> o ← ti64[1] {}
+    a[[0]] ← 9223372036854775807
+    halve_after_increment(a, mut o)
+    console.out ⇇ "§\n"(o[[0]])
+}
+
++++ text stdout
+4611686018427387904

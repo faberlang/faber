@@ -1,0 +1,13 @@
+[package]
+name = "importa-wasm"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "."
+entry = "importa.fab"
+
+[locale]
+# The fixture uses the grammar-native Latin surface (`importa ex`); the
+# product default en reader is pack-authoritative, so declare la.
+locale = "la"

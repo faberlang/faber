@@ -1,0 +1,65 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Grouped reduction and grouped scan whose first stage would need 2^32 lanes
+# at the full 1024 source-workgroup rows: 262144 elements, 16384 buckets,
+# 256-lane workgroups. Device dispatch refuses an over-limit first stage with
+# E_DEVICE_UNSUPPORTED (shape_issue=grouped_scan_first_stage_lane_limit); the
+# planner keeps this fixture at 1023 rows, within the addressable lane count.
+# The values are filled on the device; the expected results are whole
+# numbers (bucket 0 sums to 30, bucket 16383 to 33).
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-grouped-many-buckets
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+# The 262144-element, 16384-bucket launch is heavy on the sequential
+# runner: the reference invocation costs about 131 s wall on an M-series
+# laptop, and the suite pins a raised run bound for it.
+@ public
+kernel init(tensor<f32, [262144]> seed, mut tensor<f32, [262144]> vals) → void {
+    for from seed at [i] thread lane let v {
+        vals[[i]] ← i % 5 ↦ f32
+    }
+}
+
+@ public
+kernel buckets(tensor<f32, [262144]> vals) → tensor<f32, [16384]> {
+    return reduce via sum from vals at [i] per [i % 16384] thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel grouped_prefix(tensor<f32, [262144]> xs) → tensor<f32, [262144]> {
+    return scan via sum from xs at [i] per (i % 16384) order asc thread lane let v {
+        return v
+    }
+}
+
+main {
+    let tensor<f32, [262144]> seed ← tf32[262144] {}
+    mut tensor<f32, [262144]> vals ← tf32[262144] {}
+    init(seed, mut vals)
+    let tensor<f32, [16384]> sums ← buckets(vals)
+    console.out ⇇ "§\n"( sums[[0]])
+    console.out ⇇ "§\n"( sums[[16383]])
+    let tensor<f32, [262144]> prefix ← grouped_prefix(vals)
+    console.out ⇇ "§\n"( prefix[[0]])
+    console.out ⇇ "§\n"( prefix[[16384]])
+    console.out ⇇ "§\n"( prefix[[262143]])
+}
+
++++ text stdout
+30.0
+33.0
+0.0
+4.0
+33.0

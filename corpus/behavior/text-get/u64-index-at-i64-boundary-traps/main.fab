@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let string s ← "abc"
+    let u64 i ← 9223372036854775808
+    console.out ⇇ "§\n"(s[i])
+}
+
++++ text stderr
+error[ERR021]: text index out of bounds

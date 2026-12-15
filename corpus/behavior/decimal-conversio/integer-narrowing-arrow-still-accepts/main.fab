@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_conversio_test.rs::integer_narrowing_arrow_still_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio c(i64 a) → i32 ⇥ textus {
+    redde a ↦ i32
+}

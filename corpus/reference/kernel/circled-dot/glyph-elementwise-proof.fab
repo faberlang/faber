@@ -1,0 +1,44 @@
++++ toml
+term = "⊙"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "assignment", "place", "expression", "literal"]
+category = "kernel"
+summary = "Glyph Hadamard proof kernels: rank-1 and rank-2 f32 elementwise products spelled with the ⊙ glyph, lowering through the elementwise recipe to one per-element store per output element."
+related = ["nucleum", "tensor"]
+locale = "en"
+no_expected = "needs-device"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# cuda — ⊙ glyph Hadamard proof kernel
+# =============================================================================
+#
+# What this teaches:
+#   • Glyph Hadamard — `return left ⊙ right` on identical rank-1 f32 tensors
+#     is the glyph spelling of the shipped `left.multiplica(right)` method
+#     recipe: the MIR lane dispatches the tensor ⊙ pair to the same
+#     `Collection(TensorMul)` intrinsic and the elementwise recipe (one
+#     `output[i] = left[i] * right[i]` store per output element, one
+#     invocation per element).
+#   • Rank rule — `⊙` requires identical shapes on both operands; the result
+#     keeps that shape. The rank-2 [8,2560] row is the shape class exercised by
+#     GEA2's swiglu consumer.
+#   • Honest surface — the glyph and the method twin reach the exact same
+#     device kernel; the `mut`/indexed-view and `return` spellings both
+#     classify on the device lanes.
+#
+# See also: nucleum, tensor, cuda
+# =============================================================================
+
+@ public
+kernel hadamard(tf32[256] left, tf32[256] right) → tf32[256] {
+    return left ⊙ right
+}
+
+@ public
+kernel hadamard_rank2(tf32[8, 2560] left, tf32[8, 2560] right) → tf32[8, 2560] {
+    return left ⊙ right
+}

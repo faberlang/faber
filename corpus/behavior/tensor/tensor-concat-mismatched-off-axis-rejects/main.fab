@@ -1,0 +1,14 @@
++++ toml
+locale = "la"
+diagnostics = ["E0820"]
+
+[case.expect]
+check_only = true
+
++++ faber
+importa ex "norma:tensor" sit tensor
+functio mala(tf32[2, 3] a, tf32[4, 5] b) → tf32[6, 3] {
+    redde tensor.concat(axis 0, [a, b])
+}
+
+incipit { }

@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Stage-1 gate: no new large tracked files, and no large file grows.
+
+Raw device outputs and big JSON dumps do not need to live in the tree. The
+gate reads `git ls-files` plus each file's size on disk (no file contents) and
+fails when a tracked file is at or above 256 KiB (262144 bytes) and is not
+frozen in scripta/check-tracked-file-size.allow.
+
+The allowlist freezes the large files that were already tracked when the gate
+landed. One entry per line, `<max_bytes> <path>`, paths relative to the repo
+root; `#` comments and blank lines are allowed. The gate fails on:
+
+  a  a tracked file at or above the threshold with no allowlist entry
+     (new large file);
+  b  an allowlisted file whose size exceeds its recorded ceiling
+     (grew past its ceiling) - it may shrink but never grow;
+  c  an allowlist entry whose path is no longer tracked, or whose file is now
+     under the threshold (stale entry) - remove the entry so the list stays
+     honest.
+
+Do not track raw outputs; receipts record SHA-256 instead. If a large file is
+genuinely required, add it to the allowlist in the same commit, with a reason
+comment.
+
+A tracked file that is missing from disk is skipped: it is a deletion the
+next commit records, and the gate must pass on the working tree that carries
+it. The same holds for its allowlist entry.
+
+Usage:
+  scripta/check-tracked-file-size [--root <radix-root>]
+
+`--root` points at the repository root (default: this checkout).
+Exit codes: 0 clean, 1 offenders found, 2 usage, malformed allowlist or
+unreadable tree.
+"""
+
+import subprocess
+import sys
+
+if sys.version_info < (3, 11):
+    print(
+        "check-tracked-file-size: Python 3.11 or newer is required "
+        f"(found {sys.version_info.major}.{sys.version_info.minor}).",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+
+import re
+from pathlib import Path
+
+THRESHOLD = 262144
+ALLOWLIST = "scripta/check-tracked-file-size.allow"
+# Language packs grow with every diagnostic row and are never compacted or split: one pack per
+# locale is the format (operator 2026-11-10). They are exempt from the size gate, so they need no
+# allowlist entry and never trip a ceiling.
+EXEMPT = re.compile(r"^locale/[^/]+/pack\.toml$")
+FIX = (
+    "fix: do not track raw outputs (receipts record SHA-256); if a large file "
+    f"is genuinely required, add `<max_bytes> <path>` to {ALLOWLIST} in the "
+    "same commit, with a reason comment."
+)
+
+
+def tracked_files(root: Path) -> list[str] | None:
+    """Return tracked paths, or None when git cannot read the root."""
+    result = subprocess.run(
+        ["git", "ls-files", "-z"],
+        cwd=root,
+        check=False,
+        capture_output=True,
+        text=True,
+        errors="replace",
+    )
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f"exit {result.returncode}"
+        print(f"error: git ls-files failed in {root}: {detail}", file=sys.stderr)
+        return None
+    return [rel for rel in result.stdout.split("\0") if rel]
+
+
+def load_allowlist(root: Path) -> dict[str, int] | None:
+    """Return {path: max_bytes}, or None when the allowlist is malformed."""
+    path = root / ALLOWLIST
+    if not path.is_file():
+        return {}
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as err:
+        print(f"error: cannot read {ALLOWLIST}: {err}", file=sys.stderr)
+        return None
+    entries: dict[str, int] = {}
+    for number, line in enumerate(text.splitlines(), start=1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2 or not parts[0].isascii() or not parts[0].isdigit():
+            print(
+                f"error: {ALLOWLIST}:{number}: expected `<max_bytes> <path>`, got {line!r}",
+                file=sys.stderr,
+            )
+            return None
+        if parts[1] in entries:
+            print(f"error: {ALLOWLIST}:{number}: duplicate entry {parts[1]!r}", file=sys.stderr)
+            return None
+        entries[parts[1]] = int(parts[0])
+    return entries
+
+
+def main(argv: list[str]) -> int:
+    root = Path(__file__).resolve().parent.parent
+    args = argv[1:]
+    while args:
+        if args[0] == "--root" and len(args) >= 2:
+            root = Path(args[1])
+            args = args[2:]
+        else:
+            print("usage: check-tracked-file-size [--root <dir>]", file=sys.stderr)
+            return 2
+    files = tracked_files(root)
+    if files is None:
+        return 2
+    allow = load_allowlist(root)
+    if allow is None:
+        return 2
+    tracked = set(files)
+    sizes: dict[str, int] = {}
+    for rel in files:
+        if EXEMPT.match(rel):
+            continue
+        path = root / rel
+        if path.is_file():
+            sizes[rel] = path.stat().st_size
+
+    offenders = []
+    for rel, size in sorted(sizes.items()):
+        if size < THRESHOLD:
+            continue
+        ceiling = allow.get(rel)
+        if ceiling is None:
+            offenders.append((rel, f"{size} bytes: new large file (threshold {THRESHOLD})"))
+        elif size > ceiling:
+            offenders.append((rel, f"{size} bytes: grew past its ceiling of {ceiling}"))
+    for rel in sorted(allow):
+        if rel not in tracked:
+            offenders.append((rel, "stale entry: path is not tracked; remove the entry"))
+        elif rel in sizes and sizes[rel] < THRESHOLD:
+            offenders.append(
+                (rel, f"stale entry: file is now {sizes[rel]} bytes, under the "
+                      f"threshold; remove the entry")
+            )
+
+    print(f"=== check-tracked-file-size · {len(files)} tracked files ===")
+    if not offenders:
+        print("ok: no new or grown large tracked files")
+        return 0
+    for rel, reason in offenders:
+        print(f"offender: {rel}: {reason}")
+    print(FIX)
+    print(
+        f"error: {len(offenders)} tracked-file-size offender(s)",
+        file=sys.stderr,
+    )
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

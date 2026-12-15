@@ -1,0 +1,75 @@
++++ toml
+embed = true
+term = "guillemet"
+explains = ["guillemet"]
+kind = "existing-home"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "call_expr", "call_suffix", "member_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["literal"]
+category = "literal"
+canonical = true
+summary = "Guillemet `textus` literals: quotes and apostrophes need no escape."
+syntax = "«<text>»"
+related = ["string", "block-string", "textus"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+A guillemet literal \texttt{«...»} is a \texttt{string} whose delimiter is the
+pair \texttt{«} and \texttt{»} instead of the double quote. Choosing a delimiter
+outside the text removes the need for escapes: a double quote and an apostrophe
+are ordinary scalars, so \texttt{«she said "hi" and it's fine»} is the string
+you read. The literal takes template holes like any string
+(\texttt{«hello, §»("me")}) and may span lines. Inside \texttt{«...»} a
+backslash is literal text: \texttt{\textbackslash n} and
+\texttt{\textbackslash "} are two characters, and no escape applies. Guillemets
+nest by balanced depth, so \texttt{«she said «he said»↵»} is
+\texttt{she said «he said»} plus a newline; the glyph \texttt{↵} (U+21B5)
+expands to a line feed in \texttt{"..."} and \texttt{«...»} alike. A
+\texttt{«} directly followed by a line break starts a dedented block: the
+closing line's indent is stripped from every interior line.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Reach for guillemets whenever the text contains \texttt{"} or
+        \texttt{'}; keep \texttt{"..."} for plain text.
+  \item Write program output as \texttt{console.out ⇇ "§\textbackslash n"(x)} after
+        \texttt{import from "norma:console"}. This exemplum uses the
+        \texttt{print} statement, which is compatibility syntax that warns
+        (\texttt{W0064}).
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting escapes inside the block:}
+        \texttt{\textbackslash "} inside \texttt{«...»} is a literal backslash
+        followed by a quote, not an escaped quote. In a plain \texttt{"..."}
+        literal a gratuitous \texttt{\textbackslash "} is accepted but warns
+        (\texttt{W0055}).
+  \item \textbf{Unbalanced guillemets (\texttt{E0067}):} nesting must balance;
+        an unmatched inner \texttt{«} is reported at that \texttt{«}. Write an
+        unbalanced \texttt{«} or \texttt{»} in \texttt{"..."} or through a
+        \texttt{§} hole.
+  \item \textbf{Leaving the literal open (\texttt{E0067}):} an unterminated
+        guillemet block is a lexical error.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"( «she said "hi" and it's fine»)
+    console.out ⇇ "§\n"( "hello, §"("me"))
+    console.out ⇇ "§\n"( "line one\nline two")
+    let string a ← «x "y" z»
+    console.out ⇇ "§\n"( "tab\there")
+}
+
++++ text stdout
+she said "hi" and it's fine
+hello, me
+line one
+line two
+tab	here

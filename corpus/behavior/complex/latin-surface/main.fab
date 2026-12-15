@@ -1,0 +1,27 @@
++++ toml
+origin = "issue 3910"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit complexus<f32> a ← complexus<f32> { re ← 3.0, im ← 4.0 }
+    sit cf32 b ← cf32 { re ← 1.0, im ← -2.0 }
+    sit complexus<fractus[4, 3]> p ← complexus<fractus[4, 3]> { re ← 1.5, im ← 2.0 }
+    sit lista<b8> oct ← a ↦ lista<b8> via le
+    sit cf32 redux ← oct ↦ cf32 via le
+    console.out ⇇ "§\n"(a + b)
+    console.out ⇇ "§\n"(a.conj())
+    console.out ⇇ "§\n"(p)
+    console.out ⇇ "§\n"(redux ≡ a)
+}
+
++++ text stdout
+4.0 + 2.0i
+3.0 - 4.0i
+1.5 + 2.0i
+verum

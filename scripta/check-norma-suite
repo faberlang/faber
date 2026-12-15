@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+"""Stage-1 inventory gate for the Norma suite (corpus/norma).
+
+Every case's entry carries a `+++ text stdout` golden, and every public Norma route
+is reached by a case or carries a recorded reason in corpus/norma/route-coverage.toml.
+
+usage: scripta/check-norma-suite            run the gate
+       scripta/check-norma-suite --routes   print each public route and its covering cases
+       scripta/check-norma-suite --list     print the suite's case ids
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+import tomllib
+from pathlib import Path
+
+# Free text in suite data never carries a tracker handle.
+HANDLE_RE = re.compile(
+    r"\b(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{8}\b"
+    r"|\bneeds?\s+[0-9a-f]{6,}\b"
+)
+
+
+def reject_tracker_handle(text: str, where: str) -> None:
+    """Raise when free text smuggles a tracker handle into suite data."""
+
+    if HANDLE_RE.search(text):
+        raise ValueError(f"{where}: tracker handle in suite data")
+
+
+# The Norma suite: one package case per `<leaf>/<pkg>/faber.toml` under corpus/norma, with the
+# case id the harness gives it (the package path relative to the suite).
+NORMA_SUITE = Path("corpus") / "norma"
+
+
+def norma_inventory(root: Path) -> dict[str, tuple[str, str, str, Path, Path]]:
+    rows: dict[str, tuple[str, str, str, Path, Path]] = {}
+    for package in sorted(path.parent for path in (root / NORMA_SUITE).glob("*/*/faber.toml")):
+        case_id = package.relative_to(root / NORMA_SUITE).as_posix()
+        rows[case_id] = ("norma", "proof", case_id, Path(case_id), package)
+    return rows
+
+
+STREAM_MARKER = re.compile(r"\+\+\+ (?:text|json|jsonl|base64) (stdin|stdout|stderr)(?: sha256:[0-9a-f]{64})?")
+
+
+def corpus_header_and_streams(contents: str) -> tuple[str | None, set[str]]:
+    """The TOML header and the `text` section stream names of one corpus file.
+
+    Follows the compiler's splitter (`crates/radix-module/src/driver/frontmatter.rs`) as far as
+    the generator needs: the header is the line-1 bare `+++` pair or a line-1 `+++ toml` section,
+    and each `+++ <format> <stream>` line opens a stream section. The compiler validates the rest.
+    """
+    lines = [line.rstrip("\r\n") for line in contents.splitlines()]
+    streams = {match.group(1) for line in lines if (match := STREAM_MARKER.fullmatch(line))}
+    if not lines or lines[0] not in ("+++", "+++ toml"):
+        return None, streams
+    header = []
+    for line in lines[1:]:
+        if line.startswith("+++"):
+            break
+        header.append(line)
+    return "\n".join(header) + "\n", streams
+
+
+def package_entry(package: Path) -> Path | None:
+    """The entry file of a package directory, from `[paths] source` and `[paths] entry`."""
+    manifest = package / "faber.toml"
+    if not manifest.is_file():
+        return None
+    paths = tomllib.loads(manifest.read_text(encoding="utf-8")).get("paths", {})
+    entry = package / paths.get("source", "src") / paths.get("entry", "main.fab")
+    return entry if entry.is_file() else None
+
+
+def input_streams(source: Path) -> set[str]:
+    """Stream sections a case input carries: a `.fab` file's own, or a package entry's."""
+    if source.is_dir():
+        entry = package_entry(source)
+        return input_streams(entry) if entry is not None else set()
+    if not source.is_file() or source.suffix != ".fab":
+        return set()
+    return corpus_header_and_streams(source.read_text(encoding="utf-8"))[1]
+
+
+NORMA_ROUTE_RECORD = Path("corpus") / "norma" / "route-coverage.toml"
+_IMPORT_RE = re.compile(r'^(?:import from|importa ex)\s+"(norma:[^"]+)"(.*)$', re.M)
+_QUALIFIED_CALL_RE = re.compile(r"\b(\w+)\.(\w+)\s*[(<]")
+_BARE_CALL_RE = re.compile(r"(?<![\w.])(\w+)\s*[(<]")
+
+
+def _norma_imports(text: str) -> dict[str, str]:
+    """Map imported module aliases and selected function names to Norma modules."""
+    imports: dict[str, str] = {}
+    for match in _IMPORT_RE.finditer(text):
+        module, suffix = match.groups()
+        suffix = suffix.strip()
+        if suffix.startswith("public "):
+            suffix = suffix[7:].strip()
+        if suffix.startswith("let "):
+            suffix = suffix[4:].strip()
+        if suffix.startswith("{") and suffix.endswith("}"):
+            for item in suffix[1:-1].split(","):
+                name = item.strip().split()[-1] if item.strip() else ""
+                if name.isidentifier():
+                    imports[name] = module
+        else:
+            alias = suffix or module.rsplit(":", 1)[-1].rsplit("/", 1)[-1]
+            if alias.isidentifier():
+                imports[alias] = module
+    return imports
+
+
+def _norma_module_name(src: Path, path: Path) -> str:
+    return "norma:" + path.relative_to(src).with_suffix("").as_posix()
+
+
+def _method_calls(text: str, module: str | None, imports: dict[str, str],
+                  surface: dict[str, bool], owner: str | None = None) -> set[str]:
+    """Resolve methods only when a receiver has a declared, unambiguous type."""
+    types: dict[str, set[tuple[str, str]]] = {}
+    if owner and module:
+        types["self"] = {(module, owner)}
+    # Faber declarations use `let alias.Type name` (parameters omit let).
+    declaration = r"\b(?:(?:let|mut|sit|varia)\s+)?(?:(\w+)\.)?([A-Z]\w*)(?:<[^>]*>)?\s+(\w+)"
+    for alias, cls, name in re.findall(declaration, text):
+        if name in imports:
+            continue
+        target = imports.get(alias) if alias else module
+        types.setdefault(name, set()).add((target or "", cls))
+    reached: set[str] = set()
+    for receiver, method in _QUALIFIED_CALL_RE.findall(text):
+        candidates = types.get(receiver, set())
+        if len(candidates) == 1:
+            target, cls = next(iter(candidates))
+            node = f"{target}.{cls}.{method}"
+            if node in surface:
+                reached.add(node)
+    return reached
+
+
+def norma_surface(root: Path) -> tuple[dict[str, bool], dict[str, set[str]]]:
+    """Return ``({node: is_public}, {node: nodes it reaches})`` for lib/norma/src.
+
+    Nodes are ``module.fn`` for functions and ``module.Class.method`` for methods.
+    """
+    src = root / "lib" / "norma" / "src"
+    public: dict[str, bool] = {}
+    bodies: dict[str, list[str]] = {}
+    modules: dict[str, tuple[str, dict[str, str]]] = {}
+    for path in sorted(src.rglob("*.fab")):
+        module = _norma_module_name(src, path)
+        # Both file and package import resolution reject this retired module,
+        # even if an installed source copy is present.
+        if module == "norma:math":
+            continue
+        text = path.read_text(encoding="utf-8")
+        modules[module] = (text, _norma_imports(text))
+        pending: list[str] = []
+        current: str | None = None
+        owner: str | None = None
+        owner_public = False
+        for line in text.splitlines():
+            annotation = re.match(r"^\s*@ (\w+)", line)
+            if annotation:
+                pending.append(annotation.group(1))
+                current = None
+                continue
+            func = re.match(r"^(?:async\s+)?fn\s+(\w+)", line)
+            if func:
+                node = f"{module}.{func.group(1)}"
+                public[node] = "public" in pending
+                bodies[node] = [line] if "{" in line else []
+                current, owner, pending = node, None, []
+                continue
+            declaration = re.match(r"^(?:class|union|enum|pactum)\s+(\w+)", line)
+            if declaration:
+                owner, owner_public = declaration.group(1), "public" in pending
+                current, pending = None, []
+                continue
+            method = re.match(r"^    fn\s+(\w+)", line) if owner else None
+            if method:
+                node = f"{module}.{owner}.{method.group(1)}"
+                visibility = next(
+                    (marker for marker in ("public", "internal", "private") if marker in pending),
+                    None,
+                )
+                public[node] = owner_public and visibility not in {"internal", "private"}
+                bodies[node] = [line] if "{" in line else []
+                current, pending = node, []
+                continue
+            if owner and re.match(r"^    let\s+", line):
+                pending = []
+            if line and not line[0].isspace() and line[0] not in "#}":
+                current, owner, pending = None, None, []
+            elif current is not None:
+                bodies[current].append(line)
+    # Methods with no body (interface signatures) are not callable routes.
+    for node in [n for n, body in bodies.items() if not body and public.get(n) and n.count(".") >= 2 and n.split(".")[-2][:1].isupper()]:
+        del public[node], bodies[node]
+
+    def resolve(module: str, imports: dict[str, str], text: str, owner: str | None) -> set[str]:
+        reached: set[str] = set()
+        text = re.sub(r'"(?:\\.|[^"\\])*"|#[^\n]*', "", text)
+        for alias, name in _QUALIFIED_CALL_RE.findall(text):
+            target = imports.get(alias)
+            if target is not None and f"{target}.{name}" in public:
+                reached.add(f"{target}.{name}")
+        for name in _BARE_CALL_RE.findall(text):
+            if f"{module}.{name}" in public:
+                reached.add(f"{module}.{name}")
+            imported_module = imports.get(name)
+            if imported_module is not None and f"{imported_module}.{name}" in public:
+                reached.add(f"{imported_module}.{name}")
+        reached.update(_method_calls(text, module, imports, public, owner))
+        return reached
+
+    edges = {
+        node: resolve(node.split(".")[0], modules[node.split(".")[0]][1], "\n".join(body),
+                      node.split(".")[1] if node.count(".") == 2 else None)
+        for node, body in bodies.items()
+    }
+    return public, edges
+
+
+def norma_case_calls(root: Path, surface: dict[str, bool]) -> dict[str, set[str]]:
+    """Map every suite case to the Norma nodes its own source calls directly."""
+    calls: dict[str, set[str]] = {}
+    for case_id, row in norma_inventory(root).items():
+        package = row[4]
+        reached: set[str] = set()
+        for source in sorted(package.rglob("*.fab")):
+            text = source.read_text(encoding="utf-8")
+            imports = _norma_imports(text)
+            text = re.sub(r'"(?:\\.|[^"\\])*"|#[^\n]*', "", text)
+            for alias, name in _QUALIFIED_CALL_RE.findall(text):
+                target = imports.get(alias)
+                if target is not None and f"{target}.{name}" in surface:
+                    reached.add(f"{target}.{name}")
+            reached.update(_method_calls(text, None, imports, surface))
+            for name in _BARE_CALL_RE.findall(text):
+                imported_module = imports.get(name)
+                if imported_module is not None and f"{imported_module}.{name}" in surface:
+                    reached.add(f"{imported_module}.{name}")
+        calls[case_id] = reached
+    return calls
+
+
+def norma_covering(root: Path) -> dict[str, set[str]]:
+    """Public node -> the suite cases whose own source reaches it.
+
+    Reached means called directly, or through a chain of Norma source bodies
+    (a facade reaches the leaf wrapper it delegates to).
+    """
+    surface, edges = norma_surface(root)
+    calls = norma_case_calls(root, surface)
+    covering: dict[str, set[str]] = {node: set() for node, is_public in surface.items() if is_public}
+    for case_id, direct in calls.items():
+        seen: set[str] = set()
+        stack = list(direct)
+        while stack:
+            node = stack.pop()
+            if node in seen:
+                continue
+            seen.add(node)
+            stack.extend(edges.get(node, ()))
+        for node in seen:
+            if node in covering:
+                covering[node].add(case_id)
+    return covering
+
+
+def norma_route_coverage(root: Path) -> tuple[dict[str, list[str]], list[str]]:
+    """Return ``({public node: covering cases}, problems)``."""
+    covering = norma_covering(root)
+    problems: list[str] = []
+    record_path = root / NORMA_ROUTE_RECORD
+    record: dict[str, dict] = {}
+    if record_path.is_file():
+        raw = tomllib.loads(record_path.read_text(encoding="utf-8"))
+        unknown_tables = sorted(set(raw) - {"not-applicable"})
+        if unknown_tables:
+            problems.append(f"{NORMA_ROUTE_RECORD}: unknown tables: {', '.join(unknown_tables)}")
+        record = dict(raw.get("not-applicable", {}))
+    for node, entry in sorted(record.items()):
+        reason = entry.get("reason") if isinstance(entry, dict) else None
+        path = entry.get("path") if isinstance(entry, dict) else None
+        if (
+            not isinstance(path, str)
+            or not path
+            or Path(path).is_absolute()
+            or not (root / path).resolve().is_relative_to(root.resolve())
+            or not ((root / path).is_file() or (root / path).is_dir())
+        ):
+            problems.append(f"{NORMA_ROUTE_RECORD}: `{node}` has invalid or nonexistent repository path: {path!r}")
+        if node not in covering:
+            problems.append(f"{NORMA_ROUTE_RECORD}: records `{node}`, which is not a public Norma route")
+        elif covering[node]:
+            problems.append(f"{NORMA_ROUTE_RECORD}: records `{node}`, but a case covers it; drop the record")
+        if not isinstance(reason, str) or not reason.strip():
+            problems.append(f"{NORMA_ROUTE_RECORD}: `{node}` needs a non-empty reason")
+        else:
+            try:
+                reject_tracker_handle(reason, f"{NORMA_ROUTE_RECORD} `{node}`")
+            except ValueError as error:
+                problems.append(str(error))
+    for node, cases in sorted(covering.items()):
+        if not cases and node not in record:
+            problems.append(f"public Norma route has no proof case and no recorded reason: {node}")
+    return {node: sorted(cases) for node, cases in covering.items()}, problems
+
+
+def check_norma(root: Path) -> int:
+    """The norma suite's inventory gate: every case's entry carries a stdout golden, and every
+    public Norma route is reached by a case or carries a recorded reason."""
+    rows = norma_inventory(root)
+    problems = [
+        f"{case_id}: package entry has no +++ text stdout section: {row[4]}"
+        for case_id, row in rows.items()
+        if "stdout" not in input_streams(row[4])
+    ]
+    covering, route_problems = norma_route_coverage(root)
+    problems += route_problems
+    for problem in problems[:40]:
+        print(problem, file=sys.stderr)
+    if problems:
+        print(f"norma corpus suite: {len(problems)} problems", file=sys.stderr)
+        return 1
+    covered = sum(bool(cases) for cases in covering.values())
+    print(f"norma route coverage: {covered} of {len(covering)} public routes covered, {len(covering) - covered} recorded")
+    print(f"norma corpus suite inventory is current: {len(rows)} cases")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
+    parser.add_argument("--routes", action="store_true", help="print each public Norma route with its covering cases")
+    parser.add_argument("--list", action="store_true", help="print the suite's case ids")
+    args = parser.parse_args()
+    root = args.root.resolve()
+    if args.routes:
+        for node, cases in sorted(norma_route_coverage(root)[0].items()):
+            print(f"{node}\t{','.join(cases) if cases else '-'}")
+        return 0
+    if args.list:
+        for case_id in sorted(norma_inventory(root)):
+            print(case_id)
+        return 0
+    return check_norma(root)
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError) as error:
+        print(f"check-norma-suite: {error}", file=sys.stderr)
+        raise SystemExit(1)

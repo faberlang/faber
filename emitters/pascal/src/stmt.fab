@@ -1,0 +1,5033 @@
++++ toml
+locale = "en"
+
++++ faber
+# Statement, control-flow, range-loop, lockstep, reduction, switch/match, and
+# console output lowering for `faber-emit-pascal`.
+
+import from "norma:sexp"
+
+import from "norma:text"
+
+import from "./effects"
+
+import from "./expr"
+
+import from "./helpers"
+
+import from "./hir"
+
+import from "./names"
+
+import from "./state"
+
+import from "./types"
+
+class ExactRange {
+    let string cursor
+    let string end_v
+    let string stride
+    let string up
+    let string first
+    let bool inclusive
+
+    fn emit_next(mut state.CodeWriter w) → void {
+        w.writeln("if not § then § := FaberWideAdvance(§, §);"(self.first, self.cursor, self.cursor, self.stride))
+        w.writeln("§ := False;"(self.first))
+        let string gt ← when self.inclusive then ">" else ">="
+        let string lt ← "<"
+        w.writeln("if (§ and (FaberWideCmp(§, §) § 0)) or"(self.up, self.cursor, self.end_v, gt))
+        w.writeln("   (not § and (FaberWideCmp(§, §) § 0)) then Break;"(self.up, self.cursor, self.end_v, lt))
+    }
+
+    fn emit_deliver(mut state.CodeWriter w, string binder) → void {
+        w.writeln("§ := FaberWideFit(§, Low(Int64), High(Int64));"(binder, self.cursor))
+    }
+}
+
+class RangeOperands {
+    let expr.Operand lo
+    let expr.Operand hi
+    let bool has_step
+    let expr.Operand step
+}
+
+class Shown {
+    let bool is_bool
+    let string text
+}
+
+class FieldAssign {
+    let string name
+    let int expr_node
+}
+
+class LockstepLitAxis {
+    let int base
+    let int dir
+    let int count
+    let string var_name
+}
+
+class LockstepDynAxis {
+    let string lo_t
+    let string hi_t
+    let string stride
+    let string direction
+    let string var_name
+    let bool inclusive
+    let bool implied
+    let bool descending
+}
+
+class TextArm {
+    let bool is_wildcard
+    let list<string> tests
+    let int body_node
+}
+
+# ---------------------------------------------------------------------------
+# Blocks and statements
+# ---------------------------------------------------------------------------
+
+@ public
+fn emit_block(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int block_node,
+    bool fn_tail
+) → void {
+    if em.has_err() then return
+
+    let list<int> bks ← hir.kids_or_empty(em.tree, block_node)
+
+    if bks.length() ≺ 6 or hir.head_sym(em.tree, block_node) ≢ "block" {
+        em.fail_unsupported("malformed block")
+        return
+    }
+
+    if ¬hir.is_nil(em.tree, bks[2]) {
+        em.fail_not_yet("block value expression")
+        return
+    }
+
+    if ¬hir.is_nil(em.tree, bks[5]) {
+        em.fail_not_yet("breakable fac block")
+        return
+    }
+
+    let list<int> skids ← hir.kids_or_empty(em.tree, bks[1])
+    mut list<int> stmts ← []
+    mut bool first ← true
+
+    for from skids let s {
+        if first {
+            first ← false
+            continue
+        }
+
+        stmts.append(s)
+    }
+
+    emit_statements(mut em, mut w, mut rt, stmts, fn_tail)
+}
+
+fn emit_statements(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    list<int> stmts,
+    bool fn_tail
+) → void {
+    let int n ← stmts.length()
+
+    for range 0 ‥ n let idx {
+        emit_statement(mut em, mut w, mut rt, stmts[idx], fn_tail and idx ≡ n - 1)
+
+        if em.has_err() then return
+    }
+}
+
+fn emit_indented_block(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, int block_node) → void {
+    w.indent()
+    emit_block(mut em, mut w, mut rt, block_node, false)
+    w.dedent()
+}
+
+fn emit_begin_end(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, int block_node, string tail) → void {
+    w.writeln("begin")
+    emit_indented_block(mut em, mut w, mut rt, block_node)
+
+    if em.has_err() then return
+
+    w.writeln("end§"(tail))
+}
+
+fn extract_block_stmts(mut state.Emitter em, int block_node) → list<int> {
+    let list<int> bks ← hir.kids_or_empty(em.tree, block_node)
+
+    if bks.length() ≺ 6 {
+        em.fail_unsupported("malformed block")
+        return []
+    }
+
+    if ¬hir.is_nil(em.tree, bks[2]) {
+        em.fail_not_yet("block value expression")
+        return []
+    }
+
+    if ¬hir.is_nil(em.tree, bks[5]) {
+        em.fail_not_yet("breakable fac block")
+        return []
+    }
+
+    let list<int> skids ← hir.kids_or_empty(em.tree, bks[1])
+    mut list<int> stmts ← []
+
+    for range 1 ‥ skids.length() let idx {
+        stmts.append(skids[idx])
+    }
+
+    return stmts
+}
+
+fn emit_loop_guard(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, int guard_node) → void {
+    let list<int> gks ← hir.kids_or_empty(em.tree, guard_node)
+
+    if gks.length() ≺ 3 then return
+
+    let string pol ← sexp.text(em.tree, gks[1])
+    let expr.Operand cond ← statement_condition(mut em, mut w, mut rt, gks[2])
+
+    if em.has_err() then return
+
+    w.writeln(when pol ≡ "while" then "if not (§) then"(cond.text) else "if § then"(cond.text))
+    w.writeln("begin")
+    w.indent()
+    w.writeln("Break;")
+    w.dedent()
+    w.writeln("end;")
+}
+
+fn emit_stmt_slice(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    list<int> stmts,
+    int lo,
+    int hi
+) → void {
+    for range lo ‥ hi let idx {
+        emit_statement(mut em, mut w, mut rt, stmts[idx], false)
+
+        if em.has_err() then return
+    }
+}
+
+fn emit_loop_body(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int block_node,
+    int guard_prelude_len,
+    int guard_node,
+    int filter_node
+) → void {
+    if hir.is_nil(em.tree, guard_node) and hir.is_nil(em.tree, filter_node) {
+        emit_block(mut em, mut w, mut rt, block_node, false)
+        return
+    }
+
+    let list<int> stmts ← extract_block_stmts(mut em, block_node)
+
+    if em.has_err() then return
+
+    let int pre_end ← when guard_prelude_len ≺ stmts.length() then guard_prelude_len else stmts.length()
+    emit_stmt_slice(mut em, mut w, mut rt, stmts, 0, pre_end)
+
+    if em.has_err() then return
+
+    if ¬hir.is_nil(em.tree, guard_node) {
+        emit_loop_guard(mut em, mut w, mut rt, guard_node)
+
+        if em.has_err() then return
+    }
+
+    if ¬hir.is_nil(em.tree, filter_node) {
+        let expr.Operand fcond ← statement_condition(mut em, mut w, mut rt, filter_node)
+
+        if em.has_err() then return
+
+        w.writeln("if § then"(fcond.text))
+        w.writeln("begin")
+        w.indent()
+        emit_stmt_slice(mut em, mut w, mut rt, stmts, pre_end, stmts.length())
+        w.dedent()
+
+        if ¬em.has_err() {
+            w.writeln("end;")
+        }
+    }
+    else {
+        emit_stmt_slice(mut em, mut w, mut rt, stmts, pre_end, stmts.length())
+    }
+}
+
+fn emit_inc_dec_stmt(mut state.Emitter em, mut state.CodeWriter w, state.Routine rt, list<int> ks) → void {
+    let string inc_op ← sexp.text(em.tree, ks[1])
+    let int tk ← hir.expr_kind(em.tree, ks[2])
+
+    if tk ≺ 0 or hir.head_sym(em.tree, tk) ≢ "path" {
+        em.fail_not_yet("increment of a non-variable place")
+        return
+    }
+
+    let list<int> pks ← sexp.kids_of(em.tree, tk)
+    let state.NameTy ∪ none lv ← rt.lookup_var(hir.decode_def_id(em.tree, pks[1]))
+
+    if lv ⊨ none {
+        em.fail_unsupported("reference to a name that is not a local, parameter, or called function")
+        return
+    }
+
+    let state.NameTy v ↤ lv
+
+    if v.ty.kind ≢ types.TY_INT {
+        em.fail_not_yet("increment of a variable that is not a bare int")
+        return
+    }
+
+    let string sign ← when inc_op ≡ "inc" then "+" else "-"
+    w.writeln("§ := § § 1;"(v.name, v.name, sign))
+}
+
+fn emit_guard_stmt(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, list<int> ks) → void {
+    for range 1 ‥ ks.length() let idx {
+        let list<int> cks ← hir.kids_or_empty(em.tree, ks[idx])
+
+        if cks.length() ≽ 3 {
+            emit_if_chain(mut em, mut w, mut rt, cks[1], cks[2], -1)
+
+            if em.has_err() then return
+        }
+    }
+}
+
+fn emit_statement_kind(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string tag,
+    list<int> ks,
+    bool fn_tail
+) → void {
+    switch tag {
+        case "local-statement" {
+            if ks.length() ≽ 2 {
+                emit_local(mut em, mut w, mut rt, ks[1])
+                return
+            }
+        }
+        case "expr" {
+            if ks.length() ≽ 2 {
+                emit_expr_statement(mut em, mut w, mut rt, ks[1])
+                return
+            }
+        }
+        case "return" {
+            if ks.length() ≽ 2 {
+                emit_return(mut em, mut w, mut rt, ks[1], fn_tail)
+                return
+            }
+        }
+        case "return-thread" {
+            em.fail_not_yet("return_thread_lowering_pending")
+            return
+        }
+        case "reduce-next" {
+            em.set_err("reducta_carry_target_unsupported_not_yet", "reducta_carry_target_unsupported", "carried reduction (`reduce ... carry`) is not yet supported on target HirPascal")
+            return
+        }
+        case "reduce-stop" {
+            em.set_err("reducta_carry_target_unsupported_not_yet", "reducta_carry_target_unsupported", "carried reduction (`reduce ... carry`) is not yet supported on target HirPascal")
+            return
+        }
+        case "unsupported-reduce-stop" {
+            em.set_err("reducta_carry_target_unsupported_not_yet", "reducta_carry_target_unsupported", "carried reduction (`reduce ... carry`) is not yet supported on target HirPascal")
+            return
+        }
+        case "break" {
+            w.writeln("Break;")
+            return
+        }
+        case "continue" {
+            w.writeln(when rt.continue_label.length() ≻ 0 then "goto §;"(rt.continue_label) else "Continue;")
+            return
+        }
+        case "pass" { return }
+        case "inc-dec" {
+            if ks.length() ≽ 3 {
+                emit_inc_dec_stmt(mut em, mut w, rt, ks)
+                return
+            }
+        }
+        case "guard" {
+            emit_guard_stmt(mut em, mut w, mut rt, ks)
+            return
+        }
+        default {}
+    }
+
+    em.fail_not_yet(tag)
+}
+
+fn emit_statement(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int stmt_node,
+    bool fn_tail
+) → void {
+    if em.has_err() then return
+
+    let list<int> sks ← hir.kids_or_empty(em.tree, stmt_node)
+
+    if sks.length() ≺ 4 or hir.head_sym(em.tree, stmt_node) ≢ "statement" {
+        em.fail_unsupported("malformed statement")
+        return
+    }
+
+    let int kind_node ← sks[3]
+    let string tag ← hir.head_sym(em.tree, kind_node)
+    let list<int> ks ← hir.kids_or_empty(em.tree, kind_node)
+    emit_statement_kind(mut em, mut w, mut rt, tag, ks, fn_tail)
+}
+
+# ---------------------------------------------------------------------------
+# Reduction hoisting helpers
+# ---------------------------------------------------------------------------
+
+fn statement_value(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, int expr_node) → expr.Operand {
+    let map<string, state.NameTy> saved ← rt.hoisted
+    rt.hoisted ← {}
+    hoist_value(mut em, mut w, mut rt, expr_node)
+    let expr.Operand res ← when em.has_err() then expr.op_err() else expr.emit_expr(mut em, mut rt, expr_node)
+    rt.hoisted ← saved
+    return res
+}
+
+fn statement_store_operand(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int expr_node,
+    types.Ty slot
+) → expr.Operand {
+    let map<string, state.NameTy> saved ← rt.hoisted
+    rt.hoisted ← {}
+    hoist_value(mut em, mut w, mut rt, expr_node)
+    let expr.Operand res ← when em.has_err() then expr.op_err() else expr.store_operand(mut em, mut rt, expr_node, slot)
+    rt.hoisted ← saved
+
+    if em.has_err() then return expr.op_err()
+
+    return expr.land_wide(mut em, res, slot)
+}
+
+fn statement_optional_store(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int expr_node,
+    types.Ty cls
+) → expr.Operand {
+    let map<string, state.NameTy> saved ← rt.hoisted
+    rt.hoisted ← {}
+    hoist_value(mut em, mut w, mut rt, expr_node)
+    let expr.Operand res ← when em.has_err() then expr.op_err() else expr.optional_store(mut em, mut rt, expr_node, cls)
+    rt.hoisted ← saved
+    return res
+}
+
+fn statement_condition(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, int cond_node) → expr.Operand {
+    let expr.Operand c ← statement_value(mut em, mut w, mut rt, cond_node)
+
+    if em.has_err() then return expr.op_err()
+
+    if c.ty.kind ≢ types.TY_BOOL {
+        em.fail_unsupported("non-boolean condition")
+        return expr.op_err()
+    }
+
+    return c
+}
+
+fn direct_condition(mut state.Emitter em, mut state.Routine rt, int cond_node) → expr.Operand {
+    let expr.Operand c ← expr.emit_expr(mut em, mut rt, cond_node)
+
+    if em.has_err() then return expr.op_err()
+
+    if c.ty.kind ≢ types.TY_BOOL {
+        em.fail_unsupported("non-boolean condition")
+        return expr.op_err()
+    }
+
+    return c
+}
+
+fn is_nil_expr(sexp.Tree tree, int expr_node) → bool {
+    let int k ← hir.expr_kind(tree, expr_node)
+
+    if k ≺ 0 or hir.head_sym(tree, k) ≢ "literal" then return false
+
+    let list<int> ks ← sexp.kids_of(tree, k)
+    return ks.length() ≽ 2 and hir.head_sym(tree, ks[1]) ≡ "nil"
+}
+
+fn snapshot_hoisted_expr(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int target_expr,
+    bool copy_shared
+) → void {
+    let expr.Operand av ← expr.emit_expr(mut em, mut rt, target_expr)
+
+    if em.has_err() then return
+
+    check_record_copy(mut em, av.ty, target_expr)
+
+    if em.has_err() then return
+
+    let string tmp ← rt.bind_temp("ordered_value", av.ty)
+    mut string snap ← av.text
+
+    if copy_shared and em.named.needs_copy(av.ty) {
+        snap ← em.copy_shared_ref(av.ty, av.text)
+
+        if em.has_err() then return
+    }
+
+    w.writeln("§ := §;"(tmp, snap))
+    rt.hoisted["§"(target_expr)] ← state.NameTy { name ← tmp, ty ← av.ty }
+}
+
+fn is_nil_cmp_op(string bop) → bool {
+    switch bop {
+        case "is" { return true }
+        case "is-not" { return true }
+        case "eq" { return true }
+        case "not-eq" { return true }
+        case "strict-eq" { return true }
+        case "strict-not-eq" { return true }
+        default { return false }
+    }
+}
+
+fn hoist_binary(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, list<int> ks) → void {
+    let string bop ← sexp.text(em.tree, ks[1])
+    let int left ← ks[2]
+    let int right ← ks[3]
+
+    if is_nil_cmp_op(bop) {
+        if is_nil_expr(em.tree, left) {
+            hoist_value(mut em, mut w, mut rt, right)
+            return
+        }
+
+        if is_nil_expr(em.tree, right) {
+            hoist_value(mut em, mut w, mut rt, left)
+            return
+        }
+    }
+
+    if bop ≡ "coalesce" then return
+
+    if bop ≡ "and" or bop ≡ "or" {
+        if hir.contains_reduction(em.tree, right) {
+            em.fail_not_yet("reduction nested in a larger expression")
+            return
+        }
+
+        hoist_value(mut em, mut w, mut rt, left)
+        return
+    }
+
+    hoist_value(mut em, mut w, mut rt, left)
+
+    if em.has_err() then return
+
+    if hir.contains_reduction(em.tree, right) {
+        snapshot_hoisted_expr(mut em, mut w, mut rt, left, false)
+
+        if em.has_err() then return
+    }
+
+    hoist_value(mut em, mut w, mut rt, right)
+}
+
+fn has_later_call_arg_reduction(sexp.Tree tree, list<int> akids, int start_idx, int acnt) → bool {
+    for range start_idx ‥ acnt let j {
+        let list<int> jks ← hir.kids_or_empty(tree, akids[j + 1])
+
+        if jks.length() ≽ 5 and hir.contains_reduction(tree, jks[4]) then return true
+    }
+
+    return false
+}
+
+fn callee_info_for_hoist(state.Emitter em, int callee_node) → state.FnInfo ∪ none {
+    let int ck ← hir.expr_kind(em.tree, callee_node)
+
+    if ck ≺ 0 or hir.head_sym(em.tree, ck) ≢ "path" then return null
+
+    let list<int> cks ← sexp.kids_of(em.tree, ck)
+    let string fkey ← "§"(hir.decode_def_id(em.tree, cks[1]))
+
+    if em.fns.get(fkey) ⊨ none then return null
+
+    return em.fns[fkey]
+}
+
+fn has_by_ref_param(state.FnInfo info) → bool {
+    for from info.params let p {
+        if p.by_ref then return true
+    }
+
+    return false
+}
+
+fn hoist_call_args(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, list<int> ks) → void {
+    let state.FnInfo ∪ none io ← callee_info_for_hoist(em, ks[1])
+
+    if io ⊨ none then return
+
+    let state.FnInfo info ↤ io
+
+    if has_by_ref_param(info) {
+        em.fail_not_yet(effects.ORDER_CONSTRUCT)
+        return
+    }
+
+    let list<int> akids ← hir.kids_or_empty(em.tree, ks[3])
+    let int acnt ← when akids.length() ≻ 0 then akids.length() - 1 else 0
+
+    for range 0 ‥ acnt let idx {
+        let list<int> aks ← hir.kids_or_empty(em.tree, akids[idx + 1])
+
+        if aks.length() ≺ 5 then continue
+
+        let int aexpr ← aks[4]
+        hoist_value(mut em, mut w, mut rt, aexpr)
+
+        if em.has_err() then return
+
+        if has_later_call_arg_reduction(em.tree, akids, idx + 1, acnt) {
+            let bool do_cp ← idx ≺ info.params.length() and info.params[idx].copy_flag
+            snapshot_hoisted_expr(mut em, mut w, mut rt, aexpr, do_cp)
+
+            if em.has_err() then return
+        }
+    }
+}
+
+fn hoist_format_holes(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, int holes_node) → void {
+    let list<int> hkids ← hir.kids_or_empty(em.tree, holes_node)
+    let int hcnt ← when hkids.length() ≻ 0 then hkids.length() - 1 else 0
+
+    for range 0 ‥ hcnt let idx {
+        let int hole ← hkids[idx + 1]
+        hoist_value(mut em, mut w, mut rt, hole)
+
+        if em.has_err() then return
+
+        mut bool later ← false
+
+        for range idx + 1 ‥ hcnt let j {
+            if hir.contains_reduction(em.tree, hkids[j + 1]) {
+                later ← true
+                break
+            }
+        }
+
+        if later {
+            snapshot_hoisted_expr(mut em, mut w, mut rt, hole, false)
+
+            if em.has_err() then return
+        }
+    }
+}
+
+fn hoist_reduction_node(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, int expr_node) → void {
+    let types.Ty cls ← reduction_class(mut em, expr_node)
+
+    if em.has_err() then return
+
+    let string tmp ← rt.bind_temp("reduce_value", cls)
+    let effects.Fx ? ← reduction_into(mut em, mut w, mut rt, tmp, cls, expr_node)
+
+    if ¬em.has_err() {
+        rt.hoisted["§"(expr_node)] ← state.NameTy { name ← tmp, ty ← cls }
+    }
+}
+
+fn hoist_unary_like(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, string tag, list<int> ks) → void {
+    switch tag {
+        case "unary" {
+            if ks.length() ≽ 3 {
+                hoist_value(mut em, mut w, mut rt, ks[2])
+            }
+        }
+        case "type-check" {
+            if ks.length() ≽ 4 {
+                hoist_value(mut em, mut w, mut rt, ks[2])
+            }
+        }
+        case "field" {
+            if ks.length() ≽ 3 {
+                hoist_value(mut em, mut w, mut rt, ks[1])
+            }
+        }
+        case "conversion" {
+            if ks.length() ≽ 2 {
+                hoist_value(mut em, mut w, mut rt, ks[1])
+            }
+        }
+        case "ascribe" {
+            if ks.length() ≽ 2 {
+                hoist_value(mut em, mut w, mut rt, ks[1])
+            }
+        }
+        case "method-call" {
+            if ks.length() ≽ 6 and hir.kids_or_empty(em.tree, ks[3]).length() ≼ 1 and hir.kids_or_empty(em.tree, ks[4]).length() ≼ 1 and hir.is_nil(em.tree, ks[5]) {
+                hoist_value(mut em, mut w, mut rt, ks[1])
+            }
+        }
+        default {}
+    }
+}
+
+fn hoist_value(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, int expr_node) → void {
+    if em.has_err() then return
+
+    let int k ← hir.expr_kind(em.tree, expr_node)
+
+    if k ≺ 0 then return
+
+    let string tag ← hir.head_sym(em.tree, k)
+    let list<int> ks ← sexp.kids_of(em.tree, k)
+
+    switch tag {
+        case "reduction" { hoist_reduction_node(mut em, mut w, mut rt, expr_node) }
+        case "binary" {
+            if ks.length() ≽ 4 {
+                hoist_binary(mut em, mut w, mut rt, ks)
+            }
+        }
+        case "call" {
+            if ks.length() ≽ 4 and hir.contains_reduction(em.tree, expr_node) {
+                hoist_call_args(mut em, mut w, mut rt, ks)
+            }
+        }
+        case "format-call" {
+            if ks.length() ≽ 3 and hir.contains_reduction(em.tree, expr_node) {
+                hoist_format_holes(mut em, mut w, mut rt, ks[2])
+            }
+        }
+        default { hoist_unary_like(mut em, mut w, mut rt, tag, ks) }
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Local bindings and in-place value lowering
+# ---------------------------------------------------------------------------
+
+fn emit_single_local_init(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int def_id,
+    string raw,
+    int init_node
+) → bool {
+    let string ∪ none direct ← try_direct_single_init(em, rt, init_node)
+
+    if direct ⊭ none {
+        let string src_txt ↤ direct
+        let string name ← rt.bind_local(def_id, raw, types.ty_simple(types.TY_SINGLE))
+        w.writeln("§ := §;"(name, src_txt))
+        return true
+    }
+
+    let int ik ← hir.expr_kind(em.tree, init_node)
+
+    if ik ≽ 0 and is_single_value_into_expr(em.tree, ik) {
+        let string name ← rt.bind_local(def_id, raw, types.ty_simple(types.TY_SINGLE))
+        value_into(mut em, mut w, mut rt, name, types.ty_simple(types.TY_SINGLE), init_node)
+        return true
+    }
+
+    return false
+}
+
+fn emit_copy_local_init(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int def_id,
+    string raw,
+    types.Ty cls,
+    int peeled
+) → void {
+    let string tmp ← rt.bind_temp("copy_value", cls)
+    let int pk ← hir.expr_kind(em.tree, peeled)
+    let bool snapshot_path ← pk ≽ 0 and hir.head_sym(em.tree, pk) ≡ "path" and cls.kind ≡ types.TY_RECORD and em.named.is_unshared_mutable_record(cls.index)
+
+    if snapshot_path {
+        let expr.Operand sv ← statement_value(mut em, mut w, mut rt, peeled)
+
+        if em.has_err() then return
+
+        w.writeln("§ := §;"(tmp, sv.text))
+    }
+    else {
+        value_into(mut em, mut w, mut rt, tmp, cls, peeled)
+
+        if em.has_err() then return
+    }
+
+    let string name ← rt.bind_local(def_id, raw, cls)
+    let string dup ← em.copy_shared_ref(cls, tmp)
+
+    if ¬em.has_err() {
+        w.writeln("§ := §;"(name, dup))
+    }
+}
+
+fn emit_local_init_value(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int def_id,
+    string raw,
+    types.Ty cls,
+    bool is_copy,
+    int init_node
+) → void {
+    let int peeled ← peel_store(em, init_node)
+
+    if is_copy and em.named.needs_copy(cls) {
+        emit_copy_local_init(mut em, mut w, mut rt, def_id, raw, cls, peeled)
+        return
+    }
+
+    if builds_in_place(em.tree, peeled) {
+        let string name ← rt.bind_local(def_id, raw, cls)
+        value_into(mut em, mut w, mut rt, name, cls, peeled)
+        return
+    }
+
+    if ¬is_copy {
+        check_record_copy(mut em, cls, peeled)
+
+        if em.has_err() then return
+    }
+
+    if is_reduction_expr(em.tree, peeled) and matches_reduction_slot(em, peeled, cls) {
+        if em.has_err() then return
+
+        let string name ← rt.bind_local(def_id, raw, cls)
+        let effects.Fx ? ← reduction_into(mut em, mut w, mut rt, name, cls, peeled)
+        return
+    }
+
+    if em.has_err() then return
+
+    let expr.Operand val ← when cls.kind ≡ types.TY_OPTION then statement_optional_store(mut em, mut w, mut rt, peeled, cls) else statement_store_operand(mut em, mut w, mut rt, peeled, cls)
+
+    if em.has_err() then return
+
+    let string name ← rt.bind_local(def_id, raw, cls)
+    w.writeln("§ := §;"(name, val.text))
+}
+
+fn resolve_local_ty_id(sexp.Tree tree, list<int> lks) → int {
+    if ¬hir.is_nil(tree, lks[3]) then return hir.parse_int_atom(tree, lks[3])
+
+    if ¬hir.is_nil(tree, lks[4]) then return hir.expr_ty(tree, lks[4])
+
+    return -1
+}
+
+fn emit_typed_local(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int def_id,
+    string raw,
+    int ty_id,
+    int init_node,
+    bool has_init
+) → void {
+    if has_init and types.is_single(em.tree, em.type_nodes, ty_id) and emit_single_local_init(mut em, mut w, mut rt, def_id, raw, init_node) {
+        return
+    }
+
+    let types.Ty cls ← em.class_of(ty_id)
+
+    if em.has_err() then return
+
+    if cls.kind ≡ types.TY_VOID {
+        em.fail_unsupported("local without a value type")
+        return
+    }
+
+    let bool is_copy ← types.is_copy_view(em.tree, em.type_nodes, ty_id)
+
+    if is_copy {
+        rt.mark_copy(def_id)
+    }
+
+    if ¬has_init {
+        let string ? ← rt.bind_local(def_id, raw, cls)
+        return
+    }
+
+    emit_local_init_value(mut em, mut w, mut rt, def_id, raw, cls, is_copy, init_node)
+}
+
+fn emit_local(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, int local_node) → void {
+    let list<int> lks ← hir.kids_or_empty(em.tree, local_node)
+
+    if lks.length() ≺ 9 {
+        em.fail_unsupported("malformed local")
+        return
+    }
+
+    if has_bad_local_flags(em.tree, lks) {
+        em.fail_not_yet("await or runtime-provided binding")
+        return
+    }
+
+    let int ty_id ← resolve_local_ty_id(em.tree, lks)
+
+    if ty_id ≺ 0 {
+        em.fail_unsupported("local without a resolved type")
+        return
+    }
+
+    let int def_id ← hir.decode_def_id(em.tree, lks[1])
+    let string raw ← hir.unquote_string(em.tree, lks[2])
+    let int init_node ← lks[4]
+    let bool has_init ← ¬hir.is_nil(em.tree, init_node)
+    emit_typed_local(mut em, mut w, mut rt, def_id, raw, ty_id, init_node, has_init)
+}
+
+fn lookup_single_path_name(state.Emitter em, state.Routine rt, int def_id) → string ∪ none {
+    let state.NameTy ∪ none lv ← rt.lookup_var(def_id)
+
+    if lv ⊭ none {
+        let state.NameTy v ↤ lv
+
+        if v.ty.kind ≡ types.TY_SINGLE then return v.name
+
+        return null
+    }
+
+    let string gkey ← "§"(def_id)
+
+    if em.globals.get(gkey) ⊭ none {
+        let state.NameTy g ← em.globals[gkey]
+
+        if g.ty.kind ≡ types.TY_SINGLE then return g.name
+    }
+
+    return null
+}
+
+fn direct_single_float_lit(sexp.Tree tree, int lit_node) → string ∪ none {
+    let hir.FloatLit fl ← hir.decode_float_lit(tree, lit_node)
+
+    if ¬fl.valid then return null
+
+    let f32 s ← fl.value ↦ f32
+    let f64 r ← s ↦ f64
+
+    if ¬r.finite() then return null
+
+    return hir.format_f64_pascal(r, "")
+}
+
+fn try_direct_single_neg(state.Emitter em, state.Routine rt, int inner_node) → string ∪ none {
+    let int ok ← hir.expr_kind(em.tree, inner_node)
+
+    if ok ≺ 0 then return null
+
+    let string otag ← hir.head_sym(em.tree, ok)
+    let list<int> oks ← sexp.kids_of(em.tree, ok)
+
+    if otag ≡ "path" and oks.length() ≽ 2 {
+        let string ∪ none p ← lookup_single_path_name(em, rt, hir.decode_def_id(em.tree, oks[1]))
+
+        if p ⊭ none {
+            let string pn ↤ p
+            return "-(§)"(pn)
+        }
+    }
+    elif otag ≡ "literal" and oks.length() ≽ 2 {
+        let int oty ← hir.expr_ty(em.tree, inner_node)
+
+        if oty ≽ 0 and types.is_single(em.tree, em.type_nodes, oty) {
+            let string ∪ none lit ← direct_single_float_lit(em.tree, oks[1])
+
+            if lit ⊭ none {
+                let string ls ↤ lit
+                return "-(§)"(ls)
+            }
+        }
+    }
+
+    return null
+}
+
+fn try_direct_single_init(state.Emitter em, state.Routine rt, int init_node) → string ∪ none {
+    let int k ← hir.expr_kind(em.tree, init_node)
+
+    if k ≺ 0 then return null
+
+    let string tag ← hir.head_sym(em.tree, k)
+    let list<int> ks ← sexp.kids_of(em.tree, k)
+
+    if tag ≡ "path" and ks.length() ≽ 2 then return lookup_single_path_name(em, rt, hir.decode_def_id(em.tree, ks[1]))
+
+    let int ity ← hir.expr_ty(em.tree, init_node)
+
+    if ity ≺ 0 or ¬types.is_single(em.tree, em.type_nodes, ity) then return null
+
+    if tag ≡ "literal" and ks.length() ≽ 2 then return direct_single_float_lit(em.tree, ks[1])
+
+    if tag ≡ "unary" and ks.length() ≽ 3 and sexp.text(em.tree, ks[1]) ≡ "neg" then return try_direct_single_neg(em, rt, ks[2])
+
+    return null
+}
+
+fn is_single_value_into_expr(sexp.Tree tree, int k) → bool {
+    let string tag ← hir.head_sym(tree, k)
+    let list<int> ks ← sexp.kids_of(tree, k)
+
+    if tag ≡ "binary" or tag ≡ "call" or tag ≡ "field" then return true
+
+    if tag ≡ "unary" and ks.length() ≽ 2 and sexp.text(tree, ks[1]) ≡ "neg" then return true
+
+    if tag ≡ "conversion" and ks.length() ≽ 7 {
+        return hir.is_nil(tree, ks[6]) and hir.is_nil(tree, ks[5]) and hir.is_nil(tree, ks[4])
+    }
+
+    return false
+}
+
+fn check_record_copy(mut state.Emitter em, types.Ty cls, int value_node) → void {
+    if cls.kind ≢ types.TY_RECORD then return
+
+    let types.RecordInfo ∪ none ro ← em.named.get_record(cls.index)
+
+    if ro ⊨ none then return
+
+    let types.RecordInfo rec ↤ ro
+
+    if rec.shared and ¬rec.shared_ref and ¬is_fresh(em.tree, value_node) {
+        em.fail_not_yet("genus with a var field shared by assignment, argument, or result; write `copy` on the binding or parameter if a copy is intended")
+    }
+}
+
+fn is_fresh(sexp.Tree tree, int expr_node) → bool {
+    let int k ← hir.expr_kind(tree, expr_node)
+
+    if k ≺ 0 then return false
+
+    let string tag ← hir.head_sym(tree, k)
+    let list<int> ks ← sexp.kids_of(tree, k)
+
+    if tag ≡ "call" then return true
+
+    if tag ≡ "conversion" and ks.length() ≽ 7 and ¬hir.is_nil(tree, ks[6]) {
+        return is_fresh(tree, ks[1])
+    }
+
+    return false
+}
+
+fn is_copy_binding(sexp.Tree tree, state.Routine rt, int expr_node) → bool {
+    let int k ← hir.expr_kind(tree, expr_node)
+
+    if k ≺ 0 then return false
+
+    let string tag ← hir.head_sym(tree, k)
+    let list<int> ks ← sexp.kids_of(tree, k)
+
+    if tag ≡ "path" and ks.length() ≽ 2 {
+        return rt.is_copy(hir.decode_def_id(tree, ks[1]))
+    }
+
+    if tag ≡ "conversion" and ks.length() ≽ 7 and ¬hir.is_nil(tree, ks[6]) {
+        return is_copy_binding(tree, rt, ks[1])
+    }
+
+    return false
+}
+
+fn has_block_tail(sexp.Tree tree, int block_node) → bool {
+    let list<int> tb ← hir.kids_or_empty(tree, block_node)
+    return tb.length() ≽ 3 and ¬hir.is_nil(tree, tb[2])
+}
+
+fn builds_in_place(sexp.Tree tree, int expr_node) → bool {
+    let int k ← hir.expr_kind(tree, expr_node)
+
+    if k ≺ 0 then return false
+
+    let string tag ← hir.head_sym(tree, k)
+    let list<int> ks ← sexp.kids_of(tree, k)
+
+    switch tag {
+        case "struct-literal" { return true }
+        case "binary" { return ks.length() ≽ 2 and sexp.text(tree, ks[1]) ≡ "coalesce" }
+        case "ascribe" { return ks.length() ≽ 4 and ¬hir.is_nil(tree, ks[3]) }
+        case "if" { return ks.length() ≽ 5 and ¬hir.is_nil(tree, ks[4]) and has_block_tail(tree, ks[2]) }
+        default { return false }
+    }
+}
+
+fn is_reduction_expr(sexp.Tree tree, int expr_node) → bool {
+    let int k ← hir.expr_kind(tree, expr_node)
+    return k ≽ 0 and hir.head_sym(tree, k) ≡ "reduction"
+}
+
+fn peel_store(state.Emitter em, int value_node) → int {
+    let int k ← hir.expr_kind(em.tree, value_node)
+
+    if k ≺ 0 or hir.head_sym(em.tree, k) ≢ "conversion" then return value_node
+
+    let list<int> ks ← sexp.kids_of(em.tree, k)
+
+    if ks.length() ≺ 7 or hir.is_nil(em.tree, ks[6]) or ¬hir.is_nil(em.tree, ks[5]) or ¬hir.is_nil(em.tree, ks[4]) {
+        return value_node
+    }
+
+    let int slot_ty ← hir.parse_int_atom(em.tree, ks[2])
+    let types.Ty cls ← types.classify(em.tree, em.type_nodes, em.named, slot_ty)
+
+    if ¬cls.is_err() and cls.kind ≢ types.TY_NARROW {
+        if builds_in_place(em.tree, ks[1]) or is_reduction_expr(em.tree, ks[1]) {
+            return ks[1]
+        }
+    }
+
+    return value_node
+}
+
+fn same_reduction_slot(types.Ty src, types.Ty slot) → bool {
+    if src.eq_ty(slot) then return true
+
+    return src.kind ≡ types.TY_OPTION and src.sub ≡ types.OPT_WIDE and slot.kind ≡ types.TY_OPTION and slot.sub ≡ types.OPT_INT
+}
+
+fn matches_reduction_slot(state.Emitter em, int expr_node, types.Ty slot) → bool {
+    let int ty_id ← hir.expr_ty(em.tree, expr_node)
+
+    if ty_id ≺ 0 then return false
+
+    let types.Ty src ← em.class_of(ty_id)
+
+    if em.has_err() then return false
+
+    return same_reduction_slot(src, slot)
+}
+
+fn emit_record_into_target(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string target,
+    types.Ty cls,
+    int rec_idx,
+    list<FieldAssign> fields
+) → void {
+    if cls.kind ≡ types.TY_OPTION and cls.sub ≡ types.OPT_RECORD and cls.index ≡ rec_idx {
+        struct_into(mut em, mut w, mut rt, "§.faber_val"(target), rec_idx, fields)
+
+        if ¬em.has_err() {
+            w.writeln("§.faber_some := True;"(target))
+        }
+    }
+    else {
+        struct_into(mut em, mut w, mut rt, target, rec_idx, fields)
+    }
+}
+
+fn emit_struct_literal_into(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string target,
+    types.Ty cls,
+    list<int> ks
+) → void {
+    let types.Ty ∪ none rec_opt ← em.named.record_of(hir.decode_def_id(em.tree, ks[1]))
+
+    if rec_opt ⊨ none {
+        em.fail_not_yet("genus literal of a type outside this module")
+        return
+    }
+
+    let types.Ty rec_ty ↤ rec_opt
+    let list<int> fkids ← hir.kids_or_empty(em.tree, ks[2])
+    mut list<FieldAssign> fields ← []
+
+    for range 1 ‥ fkids.length() let idx {
+        let list<int> fvks ← hir.kids_or_empty(em.tree, fkids[idx])
+
+        if fvks.length() ≽ 3 {
+            fields.append(FieldAssign { name ← hir.unquote_string(em.tree, fvks[1]), expr_node ← fvks[2] })
+        }
+    }
+
+    emit_record_into_target(mut em, mut w, mut rt, target, cls, rec_ty.index, fields)
+}
+
+fn emit_ascribe_struct_into(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string target,
+    types.Ty cls,
+    list<int> ks
+) → void {
+    let types.Ty ascr_ty ← em.class_of(hir.parse_int_atom(em.tree, ks[2]))
+
+    if em.has_err() then return
+
+    if ascr_ty.kind ≢ types.TY_RECORD {
+        em.fail_not_yet("type ascription to a type that is not a genus")
+        return
+    }
+
+    let list<int> ekids ← hir.kids_or_empty(em.tree, ks[3])
+    mut list<FieldAssign> fields ← []
+
+    for range 1 ‥ ekids.length() let idx {
+        let list<int> eks ← hir.kids_or_empty(em.tree, ekids[idx])
+
+        if eks.length() ≺ 3 then continue
+
+        let string ktag ← hir.head_sym(em.tree, eks[1])
+        let list<int> kks ← hir.kids_or_empty(em.tree, eks[1])
+
+        if ktag ≡ "spread" {
+            em.fail_not_yet("genus literal copying fields from another value")
+            return
+        }
+
+        if ktag ≢ "ident" or kks.length() ≺ 2 or hir.is_nil(em.tree, eks[2]) {
+            em.fail_not_yet("genus literal with a shorthand or computed key")
+            return
+        }
+
+        fields.append(FieldAssign { name ← hir.unquote_string(em.tree, kks[1]), expr_node ← eks[2] })
+    }
+
+    emit_record_into_target(mut em, mut w, mut rt, target, cls, ascr_ty.index, fields)
+}
+
+fn emit_single_value_into(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string target,
+    int value_node
+) → void {
+    let f64 ∪ none sl ← hir.constant_single(em.tree, value_node)
+    mut expr.Operand operand ← expr.op_err()
+
+    if sl ⊭ none {
+        let f64 sv ↤ sl
+        operand ← expr.op_atom(hir.format_f64_pascal(sv, ""), types.ty_simple(types.TY_FLOAT))
+    }
+    else {
+        let int vty ← hir.expr_ty(em.tree, value_node)
+
+        if vty ≺ 0 or ¬types.is_single_operand(em.tree, em.type_nodes, vty) {
+            em.fail_not_yet("single-precision coalesce fallback requiring conversion")
+            return
+        }
+
+        let map<string, state.NameTy> saved ← rt.hoisted
+        rt.hoisted ← {}
+        hoist_value(mut em, mut w, mut rt, value_node)
+        operand ← when em.has_err() then expr.op_err() else expr.comparison_operand(mut em, mut rt, value_node)
+        rt.hoisted ← saved
+    }
+
+    if em.has_err() then return
+
+    if operand.ty.kind ≢ types.TY_FLOAT {
+        em.fail_not_yet("single-precision coalesce fallback requiring conversion")
+        return
+    }
+
+    w.writeln("§ := §;"(target, operand.text))
+}
+
+fn value_into_scalar(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string target,
+    types.Ty cls,
+    string tag,
+    int value_node
+) → void {
+    if cls.kind ≡ types.TY_SINGLE {
+        emit_single_value_into(mut em, mut w, mut rt, target, value_node)
+        return
+    }
+
+    check_record_copy(mut em, cls, value_node)
+
+    if em.has_err() then return
+
+    if tag ≡ "reduction" and matches_reduction_slot(em, value_node, cls) {
+        if ¬em.has_err() {
+            let effects.Fx ? ← reduction_into(mut em, mut w, mut rt, target, cls, value_node)
+        }
+
+        return
+    }
+
+    if em.has_err() then return
+
+    let expr.Operand val ← when cls.kind ≡ types.TY_OPTION then statement_optional_store(mut em, mut w, mut rt, value_node, cls) else statement_store_operand(mut em, mut w, mut rt, value_node, cls)
+
+    if ¬em.has_err() {
+        w.writeln("§ := §;"(target, val.text))
+    }
+}
+
+fn emit_if_value_into(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string target,
+    types.Ty cls,
+    list<int> ks
+) → void {
+    let expr.Operand cond ← statement_condition(mut em, mut w, mut rt, ks[1])
+
+    if em.has_err() then return
+
+    w.writeln("if § then"(cond.text))
+    branch_into(mut em, mut w, mut rt, target, cls, ks[2], "")
+
+    if em.has_err() then return
+
+    w.writeln("else")
+    branch_into(mut em, mut w, mut rt, target, cls, ks[4], ";")
+}
+
+fn value_into(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string target,
+    types.Ty cls,
+    int value_node
+) → void {
+    if em.has_err() then return
+
+    let int k ← hir.expr_kind(em.tree, value_node)
+
+    if k ≺ 0 {
+        em.fail_unsupported("malformed expression")
+        return
+    }
+
+    let string tag ← hir.head_sym(em.tree, k)
+    let list<int> ks ← sexp.kids_of(em.tree, k)
+
+    switch tag {
+        case "binary" {
+            if ks.length() ≽ 4 and sexp.text(em.tree, ks[1]) ≡ "coalesce" {
+                emit_coalesce_into(mut em, mut w, mut rt, target, cls, value_node, ks[2], ks[3])
+                return
+            }
+        }
+        case "struct-literal" {
+            if ks.length() ≽ 3 {
+                emit_struct_literal_into(mut em, mut w, mut rt, target, cls, ks)
+                return
+            }
+        }
+        case "ascribe" {
+            if ks.length() ≽ 4 and ¬hir.is_nil(em.tree, ks[3]) {
+                emit_ascribe_struct_into(mut em, mut w, mut rt, target, cls, ks)
+                return
+            }
+        }
+        case "if" {
+            if ks.length() ≽ 5 and hir.is_nil(em.tree, ks[3]) and ¬hir.is_nil(em.tree, ks[4]) {
+                emit_if_value_into(mut em, mut w, mut rt, target, cls, ks)
+                return
+            }
+        }
+        default {}
+    }
+
+    value_into_scalar(mut em, mut w, mut rt, target, cls, tag, value_node)
+}
+
+fn validate_coalesce_left(mut state.Emitter em, types.Ty cls, int value_node, int left_node) → types.Ty {
+    let int res_ty ← hir.expr_ty(em.tree, value_node)
+
+    if res_ty ≺ 0 {
+        em.fail_unsupported("untyped coalesce")
+        return types.ty_simple(types.TY_ERR)
+    }
+
+    let types.Ty res_cls ← when cls.kind ≡ types.TY_SINGLE and types.is_single(em.tree, em.type_nodes, res_ty) then types.ty_simple(types.TY_SINGLE) else em.class_of(res_ty)
+
+    if em.has_err() then return types.ty_simple(types.TY_ERR)
+
+    if ¬res_cls.eq_ty(cls) {
+        em.fail_not_yet("coalesce requiring a result conversion")
+        return types.ty_simple(types.TY_ERR)
+    }
+
+    let int lty ← hir.expr_ty(em.tree, left_node)
+
+    if lty ≺ 0 {
+        em.fail_unsupported("untyped coalesce operand")
+        return types.ty_simple(types.TY_ERR)
+    }
+
+    let types.Ty left_cls ← em.class_of(lty)
+
+    if em.has_err() then return types.ty_simple(types.TY_ERR)
+
+    if left_cls.kind ≢ types.TY_OPTION {
+        em.fail_not_yet("coalesce on operands outside an optional and its payload")
+        return types.ty_simple(types.TY_ERR)
+    }
+
+    if ¬cls.eq_ty(left_cls) and ¬cls.eq_ty(left_cls.opt_payload_slot()) {
+        em.fail_not_yet("coalesce whose fallback is not the optional's payload")
+        return types.ty_simple(types.TY_ERR)
+    }
+
+    return left_cls
+}
+
+fn emit_coalesce_into(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string target,
+    types.Ty cls,
+    int value_node,
+    int left_node,
+    int right_node
+) → void {
+    let types.Ty left_cls ← validate_coalesce_left(mut em, cls, value_node, left_node)
+
+    if em.has_err() then return
+
+    let string tmp ← rt.bind_temp("coalesce_left", left_cls)
+    value_into(mut em, mut w, mut rt, tmp, left_cls, left_node)
+
+    if em.has_err() then return
+
+    w.writeln("if §.faber_some then"(tmp))
+    w.indent()
+    let string present ← when cls.eq_ty(left_cls) then tmp else "§.faber_val"(tmp)
+    w.writeln("§ := §"(target, present))
+    w.dedent()
+    w.writeln("else begin")
+    w.indent()
+    value_into(mut em, mut w, mut rt, target, cls, right_node)
+    w.dedent()
+
+    if ¬em.has_err() {
+        w.writeln("end;")
+    }
+}
+
+fn branch_into(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string target,
+    types.Ty cls,
+    int block_node,
+    string close_str
+) → void {
+    let list<int> bks ← hir.kids_or_empty(em.tree, block_node)
+
+    if bks.length() ≺ 6 or hir.is_nil(em.tree, bks[2]) {
+        em.fail_not_yet("conditional value without a tail expression")
+        return
+    }
+
+    if ¬hir.is_nil(em.tree, bks[5]) {
+        em.fail_not_yet("breakable fac block")
+        return
+    }
+
+    let list<int> skids ← hir.kids_or_empty(em.tree, bks[1])
+    mut list<int> stmts ← []
+    mut bool first ← true
+
+    for from skids let s {
+        if first {
+            first ← false
+            continue
+        }
+
+        stmts.append(s)
+    }
+
+    w.writeln("begin")
+    w.indent()
+    emit_statements(mut em, mut w, mut rt, stmts, false)
+
+    if ¬em.has_err() {
+        value_into(mut em, mut w, mut rt, target, cls, bks[2])
+    }
+
+    w.dedent()
+
+    if em.has_err() then return
+
+    w.writeln("end§"(close_str))
+}
+
+fn find_field_expr(list<FieldAssign> fields, string raw_name) → int {
+    for from fields let given {
+        if given.name ≡ raw_name then return given.expr_node
+    }
+
+    return -1
+}
+
+fn validate_struct_fields(mut state.Emitter em, types.RecordInfo rec, list<FieldAssign> fields) → bool {
+    if rec.fields.length() ≢ fields.length() {
+        em.fail_not_yet("genus literal relying on field defaults")
+        return false
+    }
+
+    for from rec.fields let decl {
+        if find_field_expr(fields, decl.raw_name) ≺ 0 {
+            em.fail_not_yet("genus literal relying on field defaults")
+            return false
+        }
+    }
+
+    return true
+}
+
+fn struct_into_with_reductions(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string target,
+    int rec_idx,
+    list<FieldAssign> fields
+) → void {
+    mut list<string> snap_fields ← []
+    mut list<string> snap_temps ← []
+
+    for from fields let f {
+        let state.NameTy ∪ none fo ← em.record_field(rec_idx, f.name)
+
+        if fo ⊨ none then return
+
+        let state.NameTy rf ↤ fo
+        check_record_copy(mut em, rf.ty, f.expr_node)
+
+        if em.has_err() then return
+
+        let string tmp ← rt.bind_temp("field_value", rf.ty)
+
+        if rf.ty.kind ≡ types.TY_SINGLE {
+            value_into(mut em, mut w, mut rt, tmp, rf.ty, f.expr_node)
+        }
+        elif rf.ty.kind ≡ types.TY_OPTION {
+            let expr.Operand ov ← statement_optional_store(mut em, mut w, mut rt, f.expr_node, rf.ty)
+
+            if ¬em.has_err() {
+                w.writeln("§ := §;"(tmp, ov.text))
+            }
+        }
+        else {
+            let expr.Operand sv ← statement_value(mut em, mut w, mut rt, f.expr_node)
+
+            if ¬em.has_err() {
+                w.writeln("§ := §;"(tmp, sv.text))
+            }
+        }
+
+        if em.has_err() then return
+
+        snap_fields.append(rf.name)
+        snap_temps.append(tmp)
+    }
+
+    for range 0 ‥ snap_fields.length() let idx {
+        w.writeln("§.§ := §;"(target, snap_fields[idx], snap_temps[idx]))
+    }
+}
+
+fn eval_struct_field_operand(mut state.Emitter em, mut state.Routine rt, types.RecordField decl, int expr_node) → expr.Operand {
+    if decl.ty.kind ≡ types.TY_OPTION then return expr.optional_store(mut em, mut rt, expr_node, decl.ty)
+
+    if decl.ty.kind ≡ types.TY_SINGLE {
+        let f64 ∪ none sl ← hir.constant_single(em.tree, expr_node)
+
+        if sl ⊭ none {
+            let f64 sv ↤ sl
+            return expr.op_atom(hir.format_f64_pascal(sv, ""), types.ty_simple(types.TY_FLOAT))
+        }
+
+        let int vty ← hir.expr_ty(em.tree, expr_node)
+
+        if vty ≽ 0 and types.is_single_operand(em.tree, em.type_nodes, vty) {
+            return expr.comparison_operand(mut em, mut rt, expr_node)
+        }
+
+        em.fail_not_yet("record field requiring conversion to single precision")
+        return expr.op_err()
+    }
+
+    return expr.emit_expr(mut em, mut rt, expr_node)
+}
+
+fn struct_into(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string target,
+    int rec_idx,
+    list<FieldAssign> fields
+) → void {
+    let types.RecordInfo ∪ none ro ← em.named.get_record(rec_idx)
+
+    if ro ⊨ none {
+        em.fail_unsupported("genus index that does not name a genus")
+        return
+    }
+
+    let types.RecordInfo rec ↤ ro
+
+    if rec.shared_ref {
+        w.writeln("§ := §.Create;"(target, rec.implementation))
+    }
+
+    if ¬validate_struct_fields(mut em, rec, fields) then return
+
+    for from fields let f {
+        if hir.contains_reduction(em.tree, f.expr_node) {
+            struct_into_with_reductions(mut em, mut w, mut rt, target, rec_idx, fields)
+            return
+        }
+    }
+
+    mut list<effects.Fx> fxs ← []
+
+    for from rec.fields let decl {
+        let int expr_node ← find_field_expr(fields, decl.raw_name)
+        let expr.Operand val ← eval_struct_field_operand(mut em, mut rt, decl, expr_node)
+
+        if em.has_err() then return
+
+        fxs.append(val.fx)
+        w.writeln("§.§ := §;"(target, decl.pascal, val.text))
+    }
+
+    if effects.any_conflict(fxs) {
+        em.fail_not_yet(effects.ORDER_CONSTRUCT)
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Return and expression statements
+# ---------------------------------------------------------------------------
+
+fn emit_return_exit_if_needed(state.Emitter em, mut state.CodeWriter w, bool fn_tail) → void {
+    if ¬em.has_err() and ¬fn_tail {
+        w.writeln("Exit;")
+    }
+}
+
+fn emit_value_return(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int value_node,
+    bool fn_tail
+) → void {
+    let types.Ty cls ← copy rt.ret_ty
+    let int peeled ← peel_store(em, value_node)
+
+    if cls.kind ≡ types.TY_SINGLE or builds_in_place(em.tree, peeled) {
+        value_into(mut em, mut w, mut rt, "Result", cls, peeled)
+        emit_return_exit_if_needed(em, mut w, fn_tail)
+        return
+    }
+
+    if ¬is_copy_binding(em.tree, rt, peeled) {
+        check_record_copy(mut em, cls, peeled)
+
+        if em.has_err() then return
+    }
+
+    if is_reduction_expr(em.tree, peeled) and matches_reduction_slot(em, peeled, cls) {
+        if ¬em.has_err() {
+            let effects.Fx ? ← reduction_into(mut em, mut w, mut rt, "Result", cls, peeled)
+            emit_return_exit_if_needed(em, mut w, fn_tail)
+        }
+
+        return
+    }
+
+    if em.has_err() then return
+
+    let expr.Operand val ← when cls.kind ≡ types.TY_OPTION then statement_optional_store(mut em, mut w, mut rt, peeled, cls) else statement_store_operand(mut em, mut w, mut rt, peeled, cls)
+
+    if ¬em.has_err() {
+        w.writeln(when fn_tail then "Result := §;"(val.text) else "Exit(§);"(val.text))
+    }
+}
+
+fn emit_return(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int value_node,
+    bool fn_tail
+) → void {
+    let bool has_val ← ¬hir.is_nil(em.tree, value_node)
+
+    if rt.kind ≡ state.RK_FUNCTION and has_val {
+        emit_value_return(mut em, mut w, mut rt, value_node, fn_tail)
+        return
+    }
+
+    if (rt.kind ≡ state.RK_ENTRY or rt.kind ≡ state.RK_PROCEDURE) and ¬has_val {
+        w.writeln("Exit;")
+        return
+    }
+
+    if rt.kind ≡ state.RK_FUNCTION {
+        em.fail_unsupported("bare return in a value-returning function")
+    }
+    else {
+        em.fail_unsupported("return with a value outside a value-returning function")
+    }
+}
+
+fn emit_expr_statement(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, int expr_node) → void {
+    let int k ← hir.expr_kind(em.tree, expr_node)
+
+    if k ≺ 0 {
+        em.fail_unsupported("malformed expression")
+        return
+    }
+
+    let string tag ← hir.head_sym(em.tree, k)
+    let bool is_loop ← tag ≡ "while" or tag ≡ "loop" or tag ≡ "for" or tag ≡ "for-range" or tag ≡ "for-lockstep"
+    let string saved ← rt.continue_label
+
+    if is_loop {
+        rt.continue_label ← ""
+    }
+
+    emit_expr_statement_inner(mut em, mut w, mut rt, expr_node, k, tag)
+
+    if is_loop {
+        rt.continue_label ← saved
+    }
+}
+
+fn emit_assign_stmt(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, int target_node, int value_node) → void {
+    let state.NameTy ∪ none po ← expr.emit_place(mut em, rt, target_node)
+
+    if po ⊨ none then return
+
+    let state.NameTy place ↤ po
+    let int peeled ← peel_store(em, value_node)
+    mut bool is_prop ← false
+    let int tk ← hir.expr_kind(em.tree, target_node)
+
+    if tk ≽ 0 and hir.head_sym(em.tree, tk) ≡ "field" {
+        let list<int> tks ← sexp.kids_of(em.tree, tk)
+        let state.NameTy ∪ none bo ← expr.emit_place(mut em, rt, tks[1])
+
+        if bo ⊨ none then return
+
+        let state.NameTy base ↤ bo
+        is_prop ← em.named.is_shared_ref_class(base.ty)
+    }
+
+    let int pk ← hir.expr_kind(em.tree, peeled)
+    let string ptag ← when pk ≽ 0 then hir.head_sym(em.tree, pk) else ""
+
+    if (is_prop and (place.ty.kind ≡ types.TY_OPTION or place.ty.kind ≡ types.TY_RECORD)) or ptag ≡ "struct-literal" or ptag ≡ "ascribe" {
+        let string scratch ← rt.bind_temp("scratch", place.ty)
+        value_into(mut em, mut w, mut rt, scratch, place.ty, peeled)
+
+        if ¬em.has_err() {
+            w.writeln("§ := §;"(place.name, scratch))
+        }
+
+        return
+    }
+
+    value_into(mut em, mut w, mut rt, place.name, place.ty, peeled)
+}
+
+fn emit_while_stmt(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, int cond_node, int body_node) → void {
+    if hir.contains_reduction(em.tree, cond_node) {
+        w.writeln("while True do")
+        w.writeln("begin")
+        w.indent()
+        let expr.Operand cond ← statement_condition(mut em, mut w, mut rt, cond_node)
+
+        if ¬em.has_err() {
+            w.writeln("if not (§) then Break;"(cond.text))
+            emit_block(mut em, mut w, mut rt, body_node, false)
+        }
+
+        w.dedent()
+
+        if ¬em.has_err() {
+            w.writeln("end;")
+        }
+
+        return
+    }
+
+    let expr.Operand cond ← direct_condition(mut em, mut rt, cond_node)
+
+    if em.has_err() then return
+
+    w.writeln("while § do"(cond.text))
+    emit_begin_end(mut em, mut w, mut rt, body_node, ";")
+}
+
+fn emit_output_stmt(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, list<int> ks) → void {
+    let string okind ← sexp.text(em.tree, ks[1])
+    let string stream ← when okind ≡ "debug" or okind ≡ "warn" then "StdErr, " else ""
+    let list<int> akids ← hir.kids_or_empty(em.tree, ks[2])
+    mut list<int> args ← []
+
+    for range 1 ‥ akids.length() let idx {
+        args.append(akids[idx])
+    }
+
+    emit_print_args(mut em, mut w, mut rt, stream, args, true)
+}
+
+fn emit_for_stmt(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, list<int> ks) → void {
+    if hir.kids_or_empty(em.tree, ks[2]).length() ≻ 1 or hir.parse_bool_atom(em.tree, ks[12]) {
+        em.fail_not_yet("range loop with coordinates or a var binder")
+        return
+    }
+
+    let int bdef ← hir.decode_def_id(em.tree, ks[4])
+    let string bname ← hir.unquote_string(em.tree, ks[5])
+    let int pre_len ← hir.parse_int_atom(em.tree, ks[8])
+    emit_range_loop(mut em, mut w, mut rt, bdef, bname, ks[7], ks[11], pre_len, ks[9], ks[10])
+}
+
+fn emit_assert_stmt(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, list<int> ks) → void {
+    let expr.Operand cond ← statement_condition(mut em, mut w, mut rt, ks[1])
+
+    if em.has_err() then return
+
+    let string msg ← stop_message(mut em, mut rt, ks[2], "assertion failed")
+
+    if ¬em.has_err() {
+        w.writeln("if not (§) then"(cond.text))
+        emit_stop(mut w, msg)
+    }
+}
+
+fn emit_for_lockstep_stmt(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, list<int> ks) → void {
+    if hir.kids_or_empty(em.tree, ks[2]).length() ≻ 2 or hir.parse_bool_atom(em.tree, ks[8]) {
+        em.fail_not_yet("lockstep walk with coordinates or a var binder")
+        return
+    }
+
+    let int pre_len ← hir.parse_int_atom(em.tree, ks[4])
+    emit_range_lockstep(mut em, mut w, mut rt, ks[1], ks[2], ks[3], ks[7], pre_len, ks[5], ks[6])
+}
+
+fn emit_expr_stmt_tail(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int expr_node,
+    string tag,
+    list<int> ks
+) → void {
+    switch tag {
+        case "for-lockstep" {
+            if ks.length() ≽ 9 {
+                emit_for_lockstep_stmt(mut em, mut w, mut rt, ks)
+                return
+            }
+        }
+        case "reduction" {
+            let types.Ty cls ← reduction_class(mut em, expr_node)
+
+            if ¬em.has_err() {
+                let string tmp ← rt.bind_temp("reduce_value", cls)
+                let effects.Fx ? ← reduction_into(mut em, mut w, mut rt, tmp, cls, expr_node)
+            }
+
+            return
+        }
+        case "match" {
+            if ks.length() ≽ 3 {
+                emit_case_statement(mut em, mut w, mut rt, ks[1], ks[2])
+                return
+            }
+        }
+        case "block-expr" {
+            if ks.length() ≽ 2 {
+                emit_begin_end(mut em, mut w, mut rt, ks[1], ";")
+                return
+            }
+        }
+        default {}
+    }
+
+    em.fail_not_yet(expr.construct_name(tag))
+}
+
+fn emit_expr_stmt_more(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int expr_node,
+    string tag,
+    list<int> ks
+) → void {
+    switch tag {
+        case "assert" {
+            if ks.length() ≽ 3 {
+                emit_assert_stmt(mut em, mut w, mut rt, ks)
+                return
+            }
+        }
+        case "panic" {
+            if ks.length() ≽ 2 {
+                let string msg ← stop_message(mut em, mut rt, ks[1], "panic")
+
+                if ¬em.has_err() {
+                    emit_stop(mut w, msg)
+                }
+
+                return
+            }
+        }
+        case "loop" {
+            if ks.length() ≽ 2 {
+                emit_loop_statement(mut em, mut w, mut rt, ks[1])
+                return
+            }
+        }
+        case "for" {
+            if ks.length() ≽ 13 {
+                emit_for_stmt(mut em, mut w, mut rt, ks)
+                return
+            }
+        }
+        case "for-range" {
+            if ks.length() ≽ 5 {
+                if hir.parse_bool_atom(em.tree, ks[4]) {
+                    em.fail_not_yet("range-product loop with a var binder")
+                    return
+                }
+
+                emit_range_product_top(mut em, mut w, mut rt, ks[1], ks[2], ks[3])
+                return
+            }
+        }
+        default {}
+    }
+
+    emit_expr_stmt_tail(mut em, mut w, mut rt, expr_node, tag, ks)
+}
+
+fn emit_expr_statement_inner(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int expr_node,
+    int k,
+    string tag
+) → void {
+    let list<int> ks ← sexp.kids_of(em.tree, k)
+
+    switch tag {
+        case "call" {
+            let expr.Operand call_op ← statement_value(mut em, mut w, mut rt, expr_node)
+
+            if ¬em.has_err() {
+                w.writeln("§;"(call_op.text))
+            }
+
+            return
+        }
+        case "output" {
+            if ks.length() ≽ 3 {
+                emit_output_stmt(mut em, mut w, mut rt, ks)
+                return
+            }
+        }
+        case "sink-into" {
+            if ks.length() ≽ 3 {
+                emit_sink_into(mut em, mut w, mut rt, ks[1], ks[2])
+                return
+            }
+        }
+        case "assign" {
+            if ks.length() ≽ 3 {
+                emit_assign_stmt(mut em, mut w, mut rt, ks[1], ks[2])
+                return
+            }
+        }
+        case "if" {
+            if ks.length() ≽ 5 {
+                if ¬hir.is_nil(em.tree, ks[3]) {
+                    em.fail_not_yet("error channel handler on a conditional")
+                    return
+                }
+
+                let int else_node ← when hir.is_nil(em.tree, ks[4]) then -1 else ks[4]
+                emit_if_chain(mut em, mut w, mut rt, ks[1], ks[2], else_node)
+                return
+            }
+        }
+        case "while" {
+            if ks.length() ≽ 3 {
+                emit_while_stmt(mut em, mut w, mut rt, ks[1], ks[2])
+                return
+            }
+        }
+        default {}
+    }
+
+    emit_expr_stmt_more(mut em, mut w, mut rt, expr_node, tag, ks)
+}
+
+fn emit_if_chain(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int cond_node,
+    int then_node,
+    int else_node
+) → void {
+    let expr.Operand cond ← statement_condition(mut em, mut w, mut rt, cond_node)
+
+    if em.has_err() then return
+
+    w.writeln("if § then"(cond.text))
+
+    if else_node ≺ 0 {
+        emit_begin_end(mut em, mut w, mut rt, then_node, ";")
+        return
+    }
+
+    emit_begin_end(mut em, mut w, mut rt, then_node, "")
+
+    if em.has_err() then return
+
+    let int inner_if ← find_lone_if(em.tree, else_node)
+
+    if inner_if ≽ 0 {
+        let list<int> iks ← sexp.kids_of(em.tree, inner_if)
+        let int icond ← iks[1]
+        let int ithen ← iks[2]
+        let int ielse ← when hir.is_nil(em.tree, iks[4]) then -1 else iks[4]
+
+        if hir.contains_reduction(em.tree, icond) {
+            w.writeln("else")
+            w.writeln("begin")
+            w.indent()
+            emit_if_chain(mut em, mut w, mut rt, icond, ithen, ielse)
+            w.dedent()
+
+            if ¬em.has_err() {
+                w.writeln("end;")
+            }
+
+            return
+        }
+
+        w.write("else ")
+        emit_if_chain(mut em, mut w, mut rt, icond, ithen, ielse)
+        return
+    }
+
+    w.writeln("else")
+    emit_begin_end(mut em, mut w, mut rt, else_node, ";")
+}
+
+fn stmt_expr_node(sexp.Tree tree, int stmt_node) → int {
+    let list<int> sks ← hir.kids_or_empty(tree, stmt_node)
+
+    if sks.length() ≺ 4 or hir.head_sym(tree, sks[3]) ≢ "expr" then return -1
+
+    let list<int> eks ← sexp.kids_of(tree, sks[3])
+    return when eks.length() ≽ 2 then eks[1] else -1
+}
+
+fn lone_block_expr(sexp.Tree tree, list<int> bks) → int {
+    let list<int> skids ← hir.kids_or_empty(tree, bks[1])
+    let int stmt_count ← when skids.length() ≻ 0 then skids.length() - 1 else 0
+
+    if stmt_count ≡ 0 and ¬hir.is_nil(tree, bks[2]) then return bks[2]
+
+    if stmt_count ≡ 1 and hir.is_nil(tree, bks[2]) then return stmt_expr_node(tree, skids[1])
+
+    return -1
+}
+
+fn find_lone_if(sexp.Tree tree, int block_node) → int {
+    let list<int> bks ← hir.kids_or_empty(tree, block_node)
+
+    if bks.length() ≺ 6 or ¬hir.is_nil(tree, bks[5]) then return -1
+
+    let int expr_node ← lone_block_expr(tree, bks)
+
+    if expr_node ≺ 0 then return -1
+
+    let int k ← hir.expr_kind(tree, expr_node)
+
+    if k ≺ 0 or hir.head_sym(tree, k) ≢ "if" then return -1
+
+    let list<int> iks ← sexp.kids_of(tree, k)
+    return when iks.length() ≽ 5 and hir.is_nil(tree, iks[3]) then k else -1
+}
+
+fn emit_loop_statement(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, int body_node) → void {
+    let list<int> stmts ← extract_block_stmts(mut em, body_node)
+
+    if em.has_err() then return
+
+    let int dum_cond ← find_fac_dum_cond(em.tree, stmts)
+
+    if dum_cond ≽ 0 {
+        mut list<int> body_stmts ← []
+
+        for range 0 ‥ stmts.length() - 1 let idx {
+            body_stmts.append(stmts[idx])
+        }
+
+        let string label ← when hir.contains_reduction(em.tree, dum_cond) then "§"(rt.bind_label()) else ""
+        w.writeln("repeat")
+        w.indent()
+        rt.continue_label ← "§"(label)
+        emit_statements(mut em, mut w, mut rt, body_stmts, false)
+        rt.continue_label ← ""
+
+        if em.has_err() {
+            w.dedent()
+            return
+        }
+
+        if label.length() ≻ 0 {
+            w.writeln("§:"(label))
+        }
+
+        let expr.Operand cond ← statement_condition(mut em, mut w, mut rt, dum_cond)
+        w.dedent()
+
+        if ¬em.has_err() {
+            w.writeln("until not (§);"(cond.text))
+        }
+
+        return
+    }
+
+    w.writeln("while True do")
+    emit_begin_end(mut em, mut w, mut rt, body_node, ";")
+}
+
+fn is_empty_else_block(sexp.Tree tree, int else_node) → bool {
+    if hir.is_nil(tree, else_node) then return true
+
+    let list<int> eb ← hir.kids_or_empty(tree, else_node)
+    return eb.length() ≺ 3 or (hir.kids_or_empty(tree, eb[1]).length() ≼ 1 and hir.is_nil(tree, eb[2]))
+}
+
+fn is_lone_break_block(sexp.Tree tree, int block_node) → bool {
+    let list<int> tb ← hir.kids_or_empty(tree, block_node)
+
+    if tb.length() ≺ 3 or ¬hir.is_nil(tree, tb[2]) then return false
+
+    let list<int> tstmts ← hir.kids_or_empty(tree, tb[1])
+
+    if tstmts.length() ≢ 2 then return false
+
+    let list<int> bsk ← hir.kids_or_empty(tree, tstmts[1])
+    return bsk.length() ≽ 4 and hir.head_sym(tree, bsk[3]) ≡ "break"
+}
+
+fn unwrap_not_expr(sexp.Tree tree, int expr_node) → int {
+    let int ck ← hir.expr_kind(tree, expr_node)
+
+    if ck ≺ 0 or hir.head_sym(tree, ck) ≢ "unary" then return -1
+
+    let list<int> uks ← sexp.kids_of(tree, ck)
+    return when uks.length() ≽ 3 and sexp.text(tree, uks[1]) ≡ "not" then uks[2] else -1
+}
+
+fn find_fac_dum_cond(sexp.Tree tree, list<int> stmts) → int {
+    if stmts.length() ≡ 0 then return -1
+
+    let int expr_node ← stmt_expr_node(tree, stmts[stmts.length() - 1])
+
+    if expr_node ≺ 0 then return -1
+
+    let int k ← hir.expr_kind(tree, expr_node)
+
+    if k ≺ 0 or hir.head_sym(tree, k) ≢ "if" then return -1
+
+    let list<int> iks ← sexp.kids_of(tree, k)
+
+    if iks.length() ≺ 5 or ¬hir.is_nil(tree, iks[3]) then return -1
+
+    if ¬is_empty_else_block(tree, iks[4]) or ¬is_lone_break_block(tree, iks[2]) then return -1
+
+    return unwrap_not_expr(tree, iks[1])
+}
+
+# ---------------------------------------------------------------------------
+# Ranges, range products, and lockstep loops
+# ---------------------------------------------------------------------------
+
+fn literal_i64(sexp.Tree tree, int expr_node, string rendered) → int ∪ none {
+    if rendered ≡ "Low(Int64)" {
+        let int k ← hir.expr_kind(tree, expr_node)
+
+        if k ≽ 0 and hir.head_sym(tree, k) ≡ "unary" {
+            let list<int> ks ← sexp.kids_of(tree, k)
+
+            if ks.length() ≽ 3 and sexp.text(tree, ks[1]) ≡ "neg" {
+                let int ik ← hir.expr_kind(tree, ks[2])
+
+                if ik ≽ 0 and hir.head_sym(tree, ik) ≡ "literal" {
+                    let list<int> lks ← sexp.kids_of(tree, ik)
+
+                    if lks.length() ≽ 2 and hir.head_sym(tree, lks[1]) ≡ "int" {
+                        let list<int> iks ← sexp.kids_of(tree, lks[1])
+
+                        if iks.length() ≽ 2 and sexp.text(tree, iks[1]) ≡ "9223372036854775808" {
+                            return (-9223372036854775807) - 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return hir.parse_i64_opt(rendered)
+}
+
+fn is_syntactic_literal_expr(sexp.Tree tree, int expr_node) → bool {
+    let int k ← hir.expr_kind(tree, expr_node)
+
+    if k ≺ 0 then return false
+
+    let string tag ← hir.head_sym(tree, k)
+    let list<int> ks ← sexp.kids_of(tree, k)
+
+    if tag ≡ "literal" then return true
+
+    if tag ≡ "unary" and ks.length() ≽ 3 {
+        let int ik ← hir.expr_kind(tree, ks[2])
+        return ik ≽ 0 and hir.head_sym(tree, ik) ≡ "literal"
+    }
+
+    return false
+}
+
+fn range_bound(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, int expr_node) → expr.Operand {
+    let expr.Operand v ← statement_value(mut em, mut w, mut rt, expr_node)
+
+    if em.has_err() then return expr.op_err()
+
+    if v.ty.kind ≢ types.TY_INT and v.ty.kind ≢ types.TY_WIDE {
+        em.fail_unsupported("range with non-integer bounds")
+        return expr.op_err()
+    }
+
+    let string tmp ← rt.bind_temp("bound_value", v.ty)
+    w.writeln("§ := §;"(tmp, v.text))
+    return expr.op_slot(tmp, v.ty)
+}
+
+fn eval_range_operands(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int start_node,
+    int end_node,
+    int step_node
+) → RangeOperands {
+    let bool has_step ← ¬hir.is_nil(em.tree, step_node)
+    let bool has_red ← hir.contains_reduction(em.tree, start_node) or hir.contains_reduction(em.tree, end_node) or (has_step and hir.contains_reduction(em.tree, step_node))
+
+    if has_red {
+        let expr.Operand lo ← range_bound(mut em, mut w, mut rt, start_node)
+        let expr.Operand hi ← when em.has_err() then expr.op_err() else range_bound(mut em, mut w, mut rt, end_node)
+        let expr.Operand st ← when has_step and ¬em.has_err() then range_bound(mut em, mut w, mut rt, step_node) else expr.op_err()
+        return RangeOperands { lo ← lo, hi ← hi, has_step ← has_step, step ← st }
+    }
+
+    let expr.Operand lo ← expr.emit_expr(mut em, mut rt, start_node)
+    let expr.Operand hi ← when em.has_err() then expr.op_err() else expr.emit_expr(mut em, mut rt, end_node)
+    let expr.Operand st ← when has_step and ¬em.has_err() then expr.emit_expr(mut em, mut rt, step_node) else expr.op_err()
+    return RangeOperands { lo ← lo, hi ← hi, has_step ← has_step, step ← st }
+}
+
+fn emit_range_stride(mut state.CodeWriter w, state.Routine rt, expr.Operand by, string hint) → string {
+    let string stride ← rt.bind_temp(hint, types.ty_simple(types.TY_INT))
+    w.writeln("§ := §;"(stride, by.text))
+    w.writeln("if § <= 0 then"(stride))
+    w.writeln("begin")
+    w.writeln("  WriteLn(StdErr, 'error: range step must be positive');")
+    w.writeln("  Halt(1);")
+    w.writeln("end;")
+    return stride
+}
+
+fn integer_range_operands(RangeOperands rop) → bool {
+    let bool lo_ok ← rop.lo.ty.kind ≡ types.TY_INT or rop.lo.ty.kind ≡ types.TY_WIDE
+    let bool hi_ok ← rop.hi.ty.kind ≡ types.TY_INT or rop.hi.ty.kind ≡ types.TY_WIDE
+    let bool st_ok ← ¬rop.has_step or rop.step.ty.kind ≡ types.TY_INT or rop.step.ty.kind ≡ types.TY_WIDE
+
+    return lo_ok and hi_ok and st_ok
+}
+
+fn prepare_exact_range(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    state.Routine rt,
+    RangeOperands rop,
+    bool inclusive,
+    bool descending
+) → ExactRange {
+    if ¬integer_range_operands(rop) {
+        em.fail_unsupported("range with non-integer bounds")
+        return ExactRange { cursor ← "", end_v ← "", stride ← "", up ← "", first ← "", inclusive ← false }
+    }
+
+    let string cursor ← rt.bind_temp("cursor", types.ty_simple(types.TY_WIDE))
+    let string end_v ← rt.bind_temp("sentinel", types.ty_simple(types.TY_WIDE))
+    let string stride ← rt.bind_temp("stride", types.ty_simple(types.TY_WIDE))
+    let string up ← rt.bind_temp("ascending", types.ty_simple(types.TY_BOOL))
+    let string first ← rt.bind_temp("first", types.ty_simple(types.TY_BOOL))
+    # Evaluate bounds in source order, including on reverse walks.
+    let string lower ← when descending then end_v else cursor
+    let string upper ← when descending then cursor else end_v
+    w.writeln("§ := §;"(lower, expr.wide_text(mut em, rop.lo)))
+    w.writeln("§ := §;"(upper, expr.wide_text(mut em, rop.hi)))
+    let string step_txt ← when rop.has_step then expr.wide_text(mut em, rop.step) else "FaberWideFromInt(1)"
+    w.writeln("§ := §;"(stride, step_txt))
+    w.writeln("if FaberWideCmp(§, FaberWideFromInt(0)) <= 0 then"(stride))
+    w.writeln("begin")
+    w.writeln("  WriteLn(StdErr, 'error: range step must be positive');")
+    w.writeln("  Halt(1);")
+    w.writeln("end;")
+
+    if descending and ¬inclusive {
+        w.writeln("§ := FaberWideSub(§, FaberWideFromInt(1));"(cursor, cursor))
+    }
+
+    let string dir_txt ← when descending then "False" else "True"
+    w.writeln("§ := §;"(up, dir_txt))
+    w.writeln("if not § then § := FaberWideOpposite(§);"(up, stride, stride))
+    w.writeln("§ := True;"(first))
+    return ExactRange { cursor ← cursor, end_v ← end_v, stride ← stride, up ← up, first ← first, inclusive ← inclusive }
+}
+
+fn emit_range_walk_header(
+    mut state.CodeWriter w,
+    string lo_t,
+    string hi_t,
+    string stride,
+    string direction,
+    string first,
+    string var_name,
+    bool inclusive,
+    bool descending
+) → void {
+    w.writeln("§ := §;"(direction, when descending then "-1" else "1"))
+
+    if descending {
+        if inclusive {
+            w.writeln("§ := §;"(var_name, hi_t))
+        }
+        else {
+            w.writeln("if § = Low(Int64) then § := § else § := § - 1;"(hi_t, var_name, hi_t, var_name, hi_t))
+        }
+    }
+    else {
+        w.writeln("§ := §;"(var_name, lo_t))
+    }
+
+    w.writeln("§ := True;"(first))
+    w.writeln("while True do")
+    w.writeln("begin")
+    w.indent()
+    w.writeln("if not § then"(first))
+    w.writeln("begin")
+    w.indent()
+    w.writeln("if § < 0 then"(direction))
+    w.writeln("begin")
+    w.indent()
+    w.writeln("if § < (Low(Int64) + 1) + (§ - 1) then Break;"(var_name, stride))
+    w.writeln("if § - § < § then Break;"(var_name, stride, lo_t))
+    w.writeln("§ := § - §;"(var_name, var_name, stride))
+    w.dedent()
+    w.writeln("end")
+    w.writeln("else")
+    w.writeln("begin")
+    w.indent()
+    w.writeln("if § > High(Int64) - § then Break;"(var_name, stride))
+        let string advance_op ← when inclusive then ">" else ">="
+        w.writeln("if § § § - § then Break;"(var_name, advance_op, hi_t, stride))
+    w.writeln("§ := § + §;"(var_name, var_name, stride))
+    w.dedent()
+    w.writeln("end;")
+    w.dedent()
+    w.writeln("end;")
+    w.writeln("§ := False;"(first))
+
+    if descending {
+        w.writeln("if § > § then Break;"(lo_t, hi_t))
+
+        if ¬inclusive {
+            w.writeln("if § = Low(Int64) then Break;"(hi_t))
+        }
+
+        w.writeln("if § < § then Break;"(var_name, lo_t))
+    }
+    else {
+        w.writeln("if § > § then Break;"(lo_t, hi_t))
+        let string limit_op ← when inclusive then ">" else ">="
+        w.writeln("if § § § then Break;"(var_name, limit_op, hi_t))
+    }
+}
+
+fn emit_pascal_for_loop(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string var_name,
+    string from_txt,
+    string word,
+    string last_txt,
+    int body_node,
+    int pre_len,
+    int guard_node,
+    int filter_node
+) → void {
+    w.writeln("for § := § § § do"(var_name, from_txt, word, last_txt))
+    w.writeln("begin")
+    w.indent()
+    emit_loop_body(mut em, mut w, mut rt, body_node, pre_len, guard_node, filter_node)
+    w.dedent()
+
+    if ¬em.has_err() {
+        w.writeln("end;")
+    }
+}
+
+fn emit_literal_ascending_range(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int bdef,
+    string bname,
+    int from_v,
+    int to_v,
+    bool inclusive,
+    int body_node,
+    int pre_len,
+    int guard_node,
+    int filter_node
+) → bool {
+    if from_v ≻ to_v or (¬inclusive and from_v ≡ to_v) then return true
+
+    let string var_name ← rt.bind_local(bdef, bname, types.ty_simple(types.TY_INT))
+    let int last ← when inclusive then to_v else to_v - 1
+    emit_pascal_for_loop(mut em, mut w, mut rt, var_name, names.pascal_i64(from_v), "to", names.pascal_i64(last), body_node, pre_len, guard_node, filter_node)
+    return true
+}
+
+fn emit_literal_descending_range(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int bdef,
+    string bname,
+    int from_v,
+    int to_v,
+    bool inclusive,
+    int body_node,
+    int pre_len,
+    int guard_node,
+    int filter_node
+) → bool {
+    let int min_i64 ← (-9223372036854775807) - 1
+
+    if from_v ≻ to_v or (¬inclusive and from_v ≡ to_v) then return true
+
+    if ¬inclusive and to_v ≡ min_i64 then return true
+
+    let int upper ← when inclusive then to_v else to_v - 1
+    let string var_name ← rt.bind_local(bdef, bname, types.ty_simple(types.TY_INT))
+    emit_pascal_for_loop(mut em, mut w, mut rt, var_name, names.pascal_i64(upper), "downto", names.pascal_i64(from_v), body_node, pre_len, guard_node, filter_node)
+    return true
+}
+
+fn try_emit_literal_range_loop(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int bdef,
+    string bname,
+    int start_node,
+    int end_node,
+    RangeOperands rop,
+    bool implied,
+    bool inclusive,
+    bool descending,
+    int body_node,
+    int pre_len,
+    int guard_node,
+    int filter_node
+) → bool {
+    if rop.has_step then return false
+
+    let int ∪ none to_o ← literal_i64(em.tree, end_node, rop.hi.text)
+
+    if to_o ⊨ none then return false
+
+    let int to_v ↤ to_o
+
+    if implied {
+        let string var_name ← rt.bind_local(bdef, bname, types.ty_simple(types.TY_INT))
+        let ProductAxisBounds pb ← compute_implied_bounds(to_v, inclusive)
+        emit_pascal_for_loop(mut em, mut w, mut rt, var_name, "0", "to", "§"(pb.last), body_node, pre_len, guard_node, filter_node)
+        return true
+    }
+
+    let int ∪ none fo ← literal_i64(em.tree, start_node, rop.lo.text)
+
+    if fo ⊨ none then return false
+
+    let int from_v ↤ fo
+
+    if descending {
+        return emit_literal_descending_range(mut em, mut w, mut rt, bdef, bname, from_v, to_v, inclusive, body_node, pre_len, guard_node, filter_node)
+    }
+
+    return emit_literal_ascending_range(mut em, mut w, mut rt, bdef, bname, from_v, to_v, inclusive, body_node, pre_len, guard_node, filter_node)
+}
+
+fn is_wide_range_operands(RangeOperands rop) → bool {
+    return rop.lo.ty.kind ≡ types.TY_WIDE or rop.hi.ty.kind ≡ types.TY_WIDE or (rop.has_step and rop.step.ty.kind ≡ types.TY_WIDE)
+}
+
+fn is_int_range_operands(RangeOperands rop) → bool {
+    return rop.lo.ty.kind ≡ types.TY_INT and rop.hi.ty.kind ≡ types.TY_INT and (¬rop.has_step or rop.step.ty.kind ≡ types.TY_INT)
+}
+
+fn emit_exact_range_loop(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int bdef,
+    string bname,
+    RangeOperands rop,
+    bool inclusive,
+    bool descending,
+    int body_node,
+    int pre_len,
+    int guard_node,
+    int filter_node
+) → void {
+    let string binder ← rt.bind_local(bdef, bname, types.ty_simple(types.TY_INT))
+    let ExactRange axis ← prepare_exact_range(mut em, mut w, rt, rop, inclusive, descending)
+
+    if em.has_err() then return
+
+    w.writeln("while True do")
+    w.writeln("begin")
+    w.indent()
+    axis.emit_next(mut w)
+    axis.emit_deliver(mut w, binder)
+    emit_loop_body(mut em, mut w, mut rt, body_node, pre_len, guard_node, filter_node)
+    w.dedent()
+
+    if ¬em.has_err() {
+        w.writeln("end;")
+    }
+}
+
+fn emit_range_loop(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int bdef,
+    string bname,
+    int iter_node,
+    int body_node,
+    int pre_len,
+    int guard_node,
+    int filter_node
+) → void {
+    let int ik ← hir.expr_kind(em.tree, iter_node)
+
+    if ik ≺ 0 or hir.head_sym(em.tree, ik) ≢ "range" {
+        em.fail_not_yet("iteration over a value that is not a range")
+        return
+    }
+
+    let list<int> rks ← sexp.kids_of(em.tree, ik)
+    let bool implied ← hir.parse_bool_atom(em.tree, rks[4])
+    let bool descending ← hir.parse_bool_atom(em.tree, rks[5])
+    let bool inclusive ← sexp.text(em.tree, rks[6]) ≡ "inclusive"
+    let RangeOperands rop ← eval_range_operands(mut em, mut w, mut rt, rks[1], rks[2], rks[3])
+
+    if em.has_err() then return
+
+    if is_wide_range_operands(rop) {
+        emit_exact_range_loop(mut em, mut w, mut rt, bdef, bname, rop, inclusive, descending, body_node, pre_len, guard_node, filter_node)
+        return
+    }
+
+    if ¬is_int_range_operands(rop) {
+        em.fail_unsupported("range with non-integer bounds")
+        return
+    }
+
+    if try_emit_literal_range_loop(mut em, mut w, mut rt, bdef, bname, rks[1], rks[2], rop, implied, inclusive, descending, body_node, pre_len, guard_node, filter_node) {
+        return
+    }
+
+    let string lo_t ← rt.bind_temp("lo", types.ty_simple(types.TY_INT))
+    let string hi_t ← rt.bind_temp("hi", types.ty_simple(types.TY_INT))
+    let string direction ← rt.bind_temp("direction", types.ty_simple(types.TY_INT))
+    let string var_name ← rt.bind_local(bdef, bname, types.ty_simple(types.TY_INT))
+    w.writeln("§ := §;"(lo_t, rop.lo.text))
+    w.writeln("§ := §;"(hi_t, rop.hi.text))
+    let string stride ← when rop.has_step then emit_range_stride(mut w, rt, rop.step, "stride") else "1"
+    let string first ← rt.bind_temp("first", types.ty_simple(types.TY_BOOL))
+    emit_range_walk_header(mut w, lo_t, hi_t, stride, direction, first, var_name, inclusive, descending)
+    emit_loop_body(mut em, mut w, mut rt, body_node, pre_len, guard_node, filter_node)
+    w.dedent()
+
+    if ¬em.has_err() {
+        w.writeln("end;")
+    }
+}
+
+fn emit_range_product_top(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int ranges_node,
+    int bindings_node,
+    int body_node
+) → void {
+    let list<int> rkids ← hir.kids_or_empty(em.tree, ranges_node)
+    let list<int> bkids ← hir.kids_or_empty(em.tree, bindings_node)
+    mut list<int> ranges ← []
+    mut list<int> bindings ← []
+    mut bool first ← true
+
+    for from rkids let r {
+        if first {
+            first ← false
+            continue
+        }
+
+        ranges.append(r)
+    }
+
+    first ← true
+
+    for from bkids let b {
+        if first {
+            first ← false
+            continue
+        }
+
+        bindings.append(b)
+    }
+
+    if ranges.length() ≺ 2 or ranges.length() ≢ bindings.length() {
+        em.fail_not_yet("range product with mismatched axes")
+        return
+    }
+
+    emit_range_product_axis(mut em, mut w, mut rt, ranges, bindings, 0, body_node)
+}
+
+class ProductAxisBounds {
+    let bool empty
+    let int start_lit
+    let string word
+    let int last
+}
+
+fn compute_implied_bounds(int to_v, bool inclusive) → ProductAxisBounds {
+    if inclusive and to_v ≽ 0 {
+        return ProductAxisBounds { empty ← false, start_lit ← 0, word ← "to", last ← to_v }
+    }
+
+    if ¬inclusive and to_v ≻ 0 {
+        return ProductAxisBounds { empty ← false, start_lit ← 0, word ← "to", last ← to_v - 1 }
+    }
+
+    return ProductAxisBounds { empty ← true, start_lit ← 0, word ← "to", last ← 0 }
+}
+
+fn compute_product_bounds(int from_v, int to_v, bool implied, bool inclusive, bool descending) → ProductAxisBounds {
+    if implied then return compute_implied_bounds(to_v, inclusive)
+
+    if from_v ≻ to_v {
+        return ProductAxisBounds { empty ← true, start_lit ← 0, word ← "to", last ← 0 }
+    }
+
+    if descending {
+        let int min_i64 ← (-9223372036854775807) - 1
+
+        if ¬inclusive and to_v ≡ min_i64 {
+            return ProductAxisBounds { empty ← true, start_lit ← 0, word ← "downto", last ← 0 }
+        }
+
+        return ProductAxisBounds {
+            empty ← false,
+            start_lit ← when inclusive then to_v else to_v - 1,
+            word ← "downto",
+            last ← from_v
+        }
+    }
+
+    if ¬inclusive and from_v ≡ to_v {
+        return ProductAxisBounds { empty ← true, start_lit ← 0, word ← "to", last ← 0 }
+    }
+
+    return ProductAxisBounds { empty ← false, start_lit ← from_v, word ← "to", last ← when inclusive then to_v else to_v - 1 }
+}
+
+fn parse_literal_range_pair(mut state.Emitter em, mut state.Routine rt, list<int> rks, string non_lit_msg) → list<int> {
+    let expr.Operand lo ← expr.emit_expr(mut em, mut rt, rks[1])
+
+    if em.has_err() then return []
+
+    let expr.Operand hi ← expr.emit_expr(mut em, mut rt, rks[2])
+
+    if em.has_err() then return []
+
+    if lo.ty.kind ≢ types.TY_INT or hi.ty.kind ≢ types.TY_INT {
+        em.fail_unsupported("range with non-integer bounds")
+        return []
+    }
+
+    let int ∪ none fo ← literal_i64(em.tree, rks[1], lo.text)
+    let int ∪ none to_o ← literal_i64(em.tree, rks[2], hi.text)
+
+    if fo ⊨ none or to_o ⊨ none {
+        em.fail_not_yet(non_lit_msg)
+        return []
+    }
+
+    let int from_v ↤ fo
+    let int to_v ↤ to_o
+    return [from_v, to_v]
+}
+
+fn emit_range_product_axis(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    list<int> ranges,
+    list<int> bindings,
+    int axis,
+    int body_node
+) → void {
+    let int rk ← hir.expr_kind(em.tree, ranges[axis])
+
+    if rk ≺ 0 or hir.head_sym(em.tree, rk) ≢ "range" {
+        em.fail_not_yet("range product with a computed or stepped extent")
+        return
+    }
+
+    let list<int> rks ← sexp.kids_of(em.tree, rk)
+
+    if ¬hir.is_nil(em.tree, rks[3]) {
+        em.fail_not_yet("range product with a computed or stepped extent")
+        return
+    }
+
+    let list<int> pair ← parse_literal_range_pair(mut em, mut rt, rks, "range product with a non-literal extent")
+
+    if em.has_err() or pair.length() ≺ 2 then return
+
+    let list<int> bks ← hir.kids_or_empty(em.tree, bindings[axis])
+    let string var_name ← rt.bind_local(hir.decode_def_id(em.tree, bks[1]), hir.unquote_string(em.tree, bks[2]), types.ty_simple(types.TY_INT))
+    let ProductAxisBounds b ← compute_product_bounds(pair[0], pair[1], hir.parse_bool_atom(em.tree, rks[4]), sexp.text(em.tree, rks[6]) ≡ "inclusive", hir.parse_bool_atom(em.tree, rks[5]))
+
+    if b.empty then return
+
+    w.writeln("for § := § § § do"(var_name, names.pascal_i64(b.start_lit), b.word, names.pascal_i64(b.last)))
+    w.writeln("begin")
+    w.indent()
+
+    if axis + 1 ≡ ranges.length() {
+        emit_block(mut em, mut w, mut rt, body_node, false)
+    }
+    else {
+        emit_range_product_axis(mut em, mut w, mut rt, ranges, bindings, axis + 1, body_node)
+    }
+
+    w.dedent()
+
+    if ¬em.has_err() {
+        w.writeln("end;")
+    }
+}
+
+fn all_literal_lockstep_sources(sexp.Tree tree, list<int> sources) → bool {
+    for from sources let src {
+        let int k ← hir.expr_kind(tree, src)
+
+        if k ≺ 0 or hir.head_sym(tree, k) ≢ "range" then return false
+
+        let list<int> rks ← sexp.kids_of(tree, k)
+
+        if ¬hir.is_nil(tree, rks[3]) or ¬is_syntactic_literal_expr(tree, rks[1]) or ¬is_syntactic_literal_expr(tree, rks[2]) {
+            return false
+        }
+    }
+
+    return true
+}
+
+fn compute_lit_lockstep_count(int from_v, int to_v, bool implied, bool inclusive) → i128 {
+    if implied {
+        if inclusive then return when to_v ≽ 0 then (to_v ↦ i128) + (1 ↦ i128) else (0 ↦ i128)
+
+        return when to_v ≻ 0 then (to_v ↦ i128) else (0 ↦ i128)
+    }
+
+    if from_v ≻ to_v {
+        return 0
+    }
+
+    let i128 diff ← (to_v ↦ i128) - (from_v ↦ i128)
+    return diff + (when inclusive then (1 ↦ i128) else (0 ↦ i128))
+}
+
+fn build_literal_lockstep_axis(
+    mut state.Emitter em,
+    mut state.Routine rt,
+    int src_node,
+    int bind_node
+) → LockstepLitAxis ∪ none {
+    let list<int> rks ← sexp.kids_of(em.tree, hir.expr_kind(em.tree, src_node))
+    let list<int> pair ← parse_literal_range_pair(mut em, mut rt, rks, "lockstep walk with a non-literal extent")
+
+    if em.has_err() or pair.length() ≺ 2 then return null
+
+    let int from_v ← pair[0]
+    let int to_v ← pair[1]
+    let bool implied ← hir.parse_bool_atom(em.tree, rks[4])
+    let bool descending ← hir.parse_bool_atom(em.tree, rks[5])
+    let bool inclusive ← sexp.text(em.tree, rks[6]) ≡ "inclusive"
+    let i128 cnt ← compute_lit_lockstep_count(from_v, to_v, implied, inclusive)
+
+    if cnt ≻ (9223372036854775807 ↦ i128) {
+        em.fail_not_yet("lockstep walk with an unrepresentable extent")
+        return null
+    }
+
+    mut int base ← from_v
+
+    if implied {
+        base ← 0
+    }
+    elif descending {
+        base ← to_v
+
+        if ¬inclusive {
+            base ← to_v - 1
+        }
+    }
+
+    let int dir ← when descending then -1 else 1
+    let list<int> bks ← hir.kids_or_empty(em.tree, bind_node)
+    let string vname ← rt.bind_local(hir.decode_def_id(em.tree, bks[1]), hir.unquote_string(em.tree, bks[2]), types.ty_simple(types.TY_INT))
+    return LockstepLitAxis { base ← base, dir ← dir, count ← cnt ↦ int ⊥ 0, var_name ← vname }
+}
+
+fn emit_literal_axis_step(mut state.CodeWriter w, LockstepLitAxis ax, string at_var) → void {
+    let string bt ← names.pascal_i64(ax.base)
+    mut string rhs ← ""
+
+    if ax.dir ≻ 0 and ax.base ≡ 0 {
+        rhs ← at_var
+    }
+    elif ax.dir ≻ 0 {
+        rhs ← "§ + §"(bt, at_var)
+    }
+    elif ax.base ≡ 0 {
+        rhs ← "-§"(at_var)
+    }
+    else {
+        rhs ← "§ - §"(bt, at_var)
+    }
+
+    w.writeln("§ := §;"(ax.var_name, rhs))
+}
+
+fn collect_literal_lockstep_axes(mut state.Emitter em, mut state.Routine rt, list<int> sources, list<int> bindings) → list<LockstepLitAxis> {
+    mut list<LockstepLitAxis> axes ← []
+
+    for range 0 ‥ sources.length() let idx {
+        let LockstepLitAxis ∪ none ax_opt ← build_literal_lockstep_axis(mut em, mut rt, sources[idx], bindings[idx])
+
+        if em.has_err() or ax_opt ⊨ none then return []
+
+        let LockstepLitAxis ax ↤ ax_opt
+        axes.append(ax)
+    }
+
+    let int total ← axes[0].count
+
+    for from axes let ax {
+        if ax.count ≢ total {
+            em.fail_not_yet("lockstep walk over unequal literal extents")
+            return []
+        }
+    }
+
+    return axes
+}
+
+fn emit_range_lockstep(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int sources_node,
+    int coords_node,
+    int bindings_node,
+    int body_node,
+    int pre_len,
+    int guard_node,
+    int filter_node
+) → void {
+    let list<int> sources ← tail_kids(em.tree, sources_node)
+    let list<int> bindings ← tail_kids(em.tree, bindings_node)
+    let list<int> ckids ← hir.kids_or_empty(em.tree, coords_node)
+
+    if sources.length() ≺ 2 or sources.length() ≢ bindings.length() {
+        em.fail_not_yet("lockstep walk with mismatched sources")
+        return
+    }
+
+    if ¬all_literal_lockstep_sources(em.tree, sources) {
+        emit_dynamic_range_lockstep(mut em, mut w, mut rt, sources, ckids, bindings, body_node, pre_len, guard_node, filter_node)
+        return
+    }
+
+    let list<LockstepLitAxis> axes ← collect_literal_lockstep_axes(mut em, mut rt, sources, bindings)
+
+    if em.has_err() or axes.length() ≡ 0 then return
+
+    let string at_var ← rt.bind_temp("at", types.ty_simple(types.TY_INT))
+    w.writeln("for § := 0 to § do"(at_var, axes[0].count - 1))
+    w.writeln("begin")
+    w.indent()
+
+    if ckids.length() ≽ 2 {
+        let list<int> cbks ← hir.kids_or_empty(em.tree, ckids[1])
+        let string coord ← rt.bind_local(hir.decode_def_id(em.tree, cbks[1]), hir.unquote_string(em.tree, cbks[2]), types.ty_simple(types.TY_INT))
+        w.writeln("§ := §;"(coord, at_var))
+    }
+
+    for from axes let ax {
+        emit_literal_axis_step(mut w, ax, at_var)
+    }
+
+    emit_loop_body(mut em, mut w, mut rt, body_node, pre_len, guard_node, filter_node)
+    w.dedent()
+
+    if ¬em.has_err() {
+        w.writeln("end;")
+    }
+}
+
+fn eval_dyn_lockstep_operands(mut state.Emitter em, mut state.Routine rt, list<int> rks) → RangeOperands {
+    let expr.Operand lo ← expr.emit_expr(mut em, mut rt, rks[1])
+
+    if em.has_err() then return RangeOperands { lo ← expr.op_err(), hi ← expr.op_err(), has_step ← false, step ← expr.op_err() }
+
+    let expr.Operand hi ← expr.emit_expr(mut em, mut rt, rks[2])
+
+    if em.has_err() then return RangeOperands { lo ← expr.op_err(), hi ← expr.op_err(), has_step ← false, step ← expr.op_err() }
+
+    let bool has_step ← ¬hir.is_nil(em.tree, rks[3])
+    let expr.Operand by ← when has_step then expr.emit_expr(mut em, mut rt, rks[3]) else expr.op_err()
+    return RangeOperands { lo ← lo, hi ← hi, has_step ← has_step, step ← by }
+}
+
+fn prepare_dyn_lockstep_axis(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int src_node,
+    int bind_node
+) → LockstepDynAxis ∪ none {
+    let int rk ← hir.expr_kind(em.tree, src_node)
+
+    if rk ≺ 0 or hir.head_sym(em.tree, rk) ≢ "range" {
+        em.fail_not_yet("lockstep walk with a computed, stepped, or non-range source")
+        return null
+    }
+
+    let list<int> rks ← sexp.kids_of(em.tree, rk)
+    let RangeOperands rop ← eval_dyn_lockstep_operands(mut em, mut rt, rks)
+
+    if em.has_err() then return null
+
+    if ¬is_int_range_operands(rop) {
+        em.fail_unsupported("range with non-integer bounds")
+        return null
+    }
+
+    let bool implied ← hir.parse_bool_atom(em.tree, rks[4])
+    let bool descending ← hir.parse_bool_atom(em.tree, rks[5])
+    let bool inclusive ← sexp.text(em.tree, rks[6]) ≡ "inclusive"
+    let string lo_t ← rt.bind_temp("lo", types.ty_simple(types.TY_INT))
+    let string hi_t ← rt.bind_temp("hi", types.ty_simple(types.TY_INT))
+    w.writeln("§ := §;"(lo_t, rop.lo.text))
+    w.writeln("§ := §;"(hi_t, rop.hi.text))
+    let string stride ← when rop.has_step then emit_range_stride(mut w, rt, rop.step, "stride") else "1"
+    let string direction ← rt.bind_temp("direction", types.ty_simple(types.TY_INT))
+    let list<int> bks ← hir.kids_or_empty(em.tree, bind_node)
+    let string vname ← rt.bind_local(hir.decode_def_id(em.tree, bks[1]), hir.unquote_string(em.tree, bks[2]), types.ty_simple(types.TY_INT))
+    w.writeln("§ := §;"(direction, when descending then "-1" else "1"))
+
+    if descending {
+        if inclusive {
+            w.writeln("§ := §;"(vname, hi_t))
+        }
+        else {
+            w.writeln("if § = Low(Int64) then § := § else § := § - 1;"(hi_t, vname, hi_t, vname, hi_t))
+        }
+    }
+    else {
+        w.writeln("§ := §;"(vname, lo_t))
+    }
+
+    return LockstepDynAxis { lo_t ← lo_t, hi_t ← hi_t, stride ← stride, direction ← direction, var_name ← vname, inclusive ← inclusive, implied ← implied, descending ← descending }
+}
+
+fn emit_dyn_extent_key(mut state.CodeWriter w, state.Routine rt, LockstepDynAxis ax, mut list<string> key_q, mut list<string> key_b) → void {
+    let string low ← rt.bind_temp("extent_low", types.ty_simple(types.TY_INT))
+    let string high ← rt.bind_temp("extent_high", types.ty_simple(types.TY_INT))
+    let string half ← rt.bind_temp("extent_half", types.ty_simple(types.TY_INT))
+    let string parity ← rt.bind_temp("extent_parity", types.ty_simple(types.TY_INT))
+    let string rem ← rt.bind_temp("extent_remainder", types.ty_simple(types.TY_INT))
+    let string quot ← rt.bind_temp("extent_q", types.ty_simple(types.TY_INT))
+    let string bit ← rt.bind_temp("extent_bit", types.ty_simple(types.TY_INT))
+    w.writeln("§ := -1; § := 0;"(quot, bit))
+    w.writeln("§ := §; § := §;"(low, ax.lo_t, high, ax.hi_t))
+    w.writeln("if § § § then"(low, when ax.inclusive then "<=" else "<", high))
+    w.writeln("begin")
+    w.indent()
+
+    if ¬ax.inclusive {
+        w.writeln("§ := § - 1;"(high, high))
+    }
+
+    w.writeln("§ := (§ - (§ and 1)) div 2 - (§ - (§ and 1)) div 2;"(half, high, high, low, low))
+    w.writeln("§ := (§ and 1) xor (§ and 1);"(parity, high, low))
+    w.writeln("if (§ and 1) < (§ and 1) then § := § - 1;"(high, low, half, half))
+    w.writeln("§ := § div §;"(quot, half, ax.stride))
+    w.writeln("§ := § mod §;"(rem, half, ax.stride))
+    w.writeln("if § + § >= § - § then § := 1;"(rem, parity, ax.stride, rem, bit))
+    w.dedent()
+    w.writeln("end;")
+    key_q.append(quot)
+    key_b.append(bit)
+}
+
+fn emit_dyn_axis_advance(mut state.CodeWriter w, LockstepDynAxis ax) → void {
+    let string asc ← when ax.inclusive then ">" else ">="
+    w.writeln("if § > 0 then"(ax.direction))
+    w.writeln("begin")
+    w.indent()
+    w.writeln("if § < (Low(Int64) + 1) + (§ - 1) then Break;"(ax.hi_t, ax.stride))
+    w.writeln("if § § § - § then Break;"(ax.var_name, asc, ax.hi_t, ax.stride))
+    w.writeln("§ := § + §;"(ax.var_name, ax.var_name, ax.stride))
+    w.dedent()
+    w.writeln("end")
+    w.writeln("else")
+    w.writeln("begin")
+    w.indent()
+    w.writeln("if § < (Low(Int64) + 1) + (§ - 1) then Break;"(ax.var_name, ax.stride))
+    w.writeln("if § - § < § then Break;"(ax.var_name, ax.stride, ax.lo_t))
+    w.writeln("§ := § - §;"(ax.var_name, ax.var_name, ax.stride))
+    w.dedent()
+    w.writeln("end;")
+}
+
+fn tail_kids(sexp.Tree tree, int node) → list<int> {
+    let list<int> ks ← hir.kids_or_empty(tree, node)
+    mut list<int> out ← []
+
+    for range 1 ‥ ks.length() let i {
+        out.append(ks[i])
+    }
+
+    return out
+}
+
+fn emit_dyn_lockstep_checks(mut state.CodeWriter w, state.Routine rt, list<LockstepDynAxis> axes) → void {
+    mut list<string> key_q ← []
+    mut list<string> key_b ← []
+
+    for from axes let ax {
+        emit_dyn_extent_key(mut w, rt, ax, mut key_q, mut key_b)
+    }
+
+    for range 1 ‥ key_q.length() let idx {
+        w.writeln("if (§ <> §) or (§ <> §) then"(key_q[idx], key_q[0], key_b[idx], key_b[0]))
+        w.writeln("begin")
+        w.writeln("  WriteLn(StdErr, 'error: iteration sources must have equal length');")
+        w.writeln("  Halt(1);")
+        w.writeln("end;")
+    }
+}
+
+fn emit_dyn_lockstep_empty_guards(mut state.CodeWriter w, list<LockstepDynAxis> axes) → void {
+    for from axes let ax {
+        if ax.descending {
+            w.writeln("if § > § then Break;"(ax.lo_t, ax.hi_t))
+
+            if ¬ax.inclusive {
+                w.writeln("if § = Low(Int64) then Break;"(ax.hi_t))
+            }
+
+            w.writeln("if § < § then Break;"(ax.var_name, ax.lo_t))
+        }
+        elif ax.implied {
+            w.writeln("if § § § then Break;"(ax.var_name, when ax.inclusive then ">" else ">=", ax.hi_t))
+        }
+        else {
+            w.writeln("if § > § then Break;"(ax.lo_t, ax.hi_t))
+            let string op ← when ax.inclusive then ">" else ">="
+            w.writeln("if § § § then Break;"(ax.var_name, op, ax.hi_t))
+        }
+    }
+}
+
+fn emit_dynamic_range_lockstep(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    list<int> sources,
+    list<int> ckids,
+    list<int> bindings,
+    int body_node,
+    int pre_len,
+    int guard_node,
+    int filter_node
+) → void {
+    mut list<LockstepDynAxis> axes ← []
+
+    for range 0 ‥ sources.length() let idx {
+        let LockstepDynAxis ∪ none ax_opt ← prepare_dyn_lockstep_axis(mut em, mut w, mut rt, sources[idx], bindings[idx])
+
+        if em.has_err() or ax_opt ⊨ none then return
+
+        let LockstepDynAxis ax ↤ ax_opt
+        axes.append(ax)
+    }
+
+    emit_dyn_lockstep_checks(mut w, rt, axes)
+    mut string coord ← ""
+
+    if ckids.length() ≽ 2 {
+        let list<int> cbks ← hir.kids_or_empty(em.tree, ckids[1])
+        coord ← rt.bind_local(hir.decode_def_id(em.tree, cbks[1]), hir.unquote_string(em.tree, cbks[2]), types.ty_simple(types.TY_INT))
+        w.writeln("§ := 0;"(coord))
+    }
+
+    let string first ← rt.bind_temp("first", types.ty_simple(types.TY_BOOL))
+    w.writeln("§ := True;"(first))
+    w.writeln("while True do")
+    w.writeln("begin")
+    w.indent()
+    w.writeln("if not § then"(first))
+    w.writeln("begin")
+    w.indent()
+
+    for from axes let ax {
+        emit_dyn_axis_advance(mut w, ax)
+    }
+
+    if coord.length() ≻ 0 {
+        w.writeln("§ := § + 1;"(coord, coord))
+    }
+
+    w.dedent()
+    w.writeln("end;")
+    w.writeln("§ := False;"(first))
+    emit_dyn_lockstep_empty_guards(mut w, axes)
+    emit_loop_body(mut em, mut w, mut rt, body_node, pre_len, guard_node, filter_node)
+    w.dedent()
+
+    if ¬em.has_err() {
+        w.writeln("end;")
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Scalar range reductions
+# ---------------------------------------------------------------------------
+
+fn reduction_class(mut state.Emitter em, int expr_node) → types.Ty {
+    let int ty_id ← hir.expr_ty(em.tree, expr_node)
+
+    if ty_id ≺ 0 {
+        em.fail_unsupported("untyped range reduction")
+        return types.ty_simple(types.TY_ERR)
+    }
+
+    let int k ← hir.expr_kind(em.tree, expr_node)
+
+    if k ≽ 0 and hir.head_sym(em.tree, k) ≡ "reduction" {
+        let list<int> ks ← sexp.kids_of(em.tree, k)
+        let string red_op ← hir.head_sym(em.tree, ks[1])
+
+        if (red_op ≡ "max" or red_op ≡ "min") and types.is_single(em.tree, em.type_nodes, ty_id) {
+            return types.ty_simple(types.TY_FLOAT)
+        }
+    }
+
+    return em.class_of(ty_id)
+}
+
+fn is_control_transfer_stmt(string stag) → bool {
+    switch stag {
+        case "return" { return true }
+        case "return-thread" { return true }
+        case "break" { return true }
+        case "continue" { return true }
+        case "reduce-next" { return true }
+        case "reduce-stop" { return true }
+        case "unsupported-reduce-stop" { return true }
+        default { return false }
+    }
+}
+
+fn has_control_transfer(sexp.Tree tree, int node_id) → bool {
+    if node_id ≺ 0 or ¬sexp.is_list(tree, node_id) then return false
+
+    if hir.head_sym(tree, node_id) ≡ "statement" {
+        let list<int> sks ← sexp.kids_of(tree, node_id)
+
+        if sks.length() ≽ 4 and is_control_transfer_stmt(hir.head_sym(tree, sks[3])) then return true
+    }
+
+    let list<int> kids ← sexp.kids_of(tree, node_id)
+
+    for range 1 ‥ kids.length() let i {
+        if has_control_transfer(tree, kids[i]) then return true
+    }
+
+    return false
+}
+
+fn emit_prelude_f32_conv(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int def_id,
+    string raw,
+    int csrc
+) → void {
+    let expr.Operand v ← statement_value(mut em, mut w, mut rt, csrc)
+
+    if em.has_err() then return
+
+    if v.ty.kind ≢ types.TY_INT {
+        em.fail_not_yet("range reduction binder conversion to f32")
+        return
+    }
+
+    let string name ← rt.bind_local(def_id, raw, types.ty_simple(types.TY_SINGLE))
+    let string mant ← rt.bind_temp("f32_mantissa", types.ty_simple(types.TY_INT))
+    let string sh ← rt.bind_temp("f32_shift", types.ty_simple(types.TY_INT))
+    let string sticky ← rt.bind_temp("f32_sticky", types.ty_simple(types.TY_BOOL))
+    let string rnd ← rt.bind_temp("f32_round", types.ty_simple(types.TY_BOOL))
+    w.writeln("§ := §;"(mant, v.text))
+    w.writeln("§ := 0;"(sh))
+    w.writeln("§ := False;"(sticky))
+    w.writeln("§ := False;"(rnd))
+    w.writeln("while (§ > 16777215) or (§ < -16777215) do begin"(mant, mant))
+    w.indent()
+    w.writeln("§ := § or §;"(sticky, sticky, rnd))
+    w.writeln("§ := (§ mod 2) <> 0;"(rnd, mant))
+    w.writeln("§ := § div 2;"(mant, mant))
+    w.writeln("§ := § + 1;"(sh, sh))
+    w.dedent()
+    w.writeln("end;")
+    w.writeln("if § and (§ or ((§ mod 2) <> 0)) then"(rnd, sticky, mant))
+    w.indent()
+    w.writeln("if § < 0 then § := § - 1 else § := § + 1;"(mant, mant, mant, mant, mant))
+    w.dedent()
+    w.writeln("§ := §;"(name, mant))
+    w.writeln("while § > 0 do begin"(sh))
+    w.indent()
+    w.writeln("§ := § * 2.0;"(name, name))
+    w.writeln("§ := § - 1;"(sh, sh))
+    w.dedent()
+    w.writeln("end;")
+}
+
+fn emit_prelude_narrow_recovery(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int def_id,
+    string raw,
+    int lty,
+    int csrc,
+    int ctgt,
+    int crec
+) → void {
+    let types.Ty tc ← em.class_of(ctgt)
+
+    if em.has_err() then return
+
+    if tc.kind ≢ types.TY_NARROW or lty ≺ 0 or ¬em.class_of(lty).eq_ty(tc) {
+        if ¬em.has_err() {
+            em.fail_not_yet("range reduction binder conversion recovery")
+        }
+
+        return
+    }
+
+    let expr.Operand sv ← statement_value(mut em, mut w, mut rt, csrc)
+
+    if em.has_err() then return
+
+    if sv.ty.kind ≢ types.TY_INT {
+        em.fail_not_yet("range reduction binder conversion recovery")
+        return
+    }
+
+    let string raw_t ← rt.bind_temp("convert_value", types.ty_simple(types.TY_INT))
+    w.writeln("§ := §;"(raw_t, sv.text))
+    let string name ← rt.bind_local(def_id, raw, tc)
+    w.writeln("if (§ >= §) and (§ <= §) then"(raw_t, types.narrow_lo(tc.sub), raw_t, types.narrow_hi(tc.sub)))
+    w.indent()
+    w.writeln("§ := §"(name, raw_t))
+    w.dedent()
+    w.writeln("else begin")
+    w.indent()
+    let expr.Operand fb ← statement_value(mut em, mut w, mut rt, crec)
+
+    if ¬em.has_err() {
+        if fb.ty.kind ≢ types.TY_INT {
+            em.fail_not_yet("range reduction binder conversion recovery")
+        }
+        else {
+            w.writeln("§ := §;"(name, fb.text))
+        }
+    }
+
+    w.dedent()
+
+    if ¬em.has_err() {
+        w.writeln("end;")
+    }
+}
+
+fn has_bad_local_flags(sexp.Tree tree, list<int> lks) → bool {
+    return hir.parse_bool_atom(tree, lks[6]) or hir.parse_bool_atom(tree, lks[7]) or ¬hir.is_nil(tree, lks[8])
+}
+
+fn is_prelude_f32_target(state.Emitter em, int lty, int ctgt, int crec) → bool {
+    if lty ≢ ctgt or ¬types.is_single(em.tree, em.type_nodes, ctgt) then return false
+
+    return hir.is_nil(em.tree, crec) or hir.constant_single(em.tree, crec) ⊭ none
+}
+
+fn try_emit_prelude_conv(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    list<int> lks,
+    int ik
+) → bool {
+    let list<int> cks ← sexp.kids_of(em.tree, ik)
+
+    if ¬hir.is_nil(em.tree, cks[5]) or ¬hir.is_nil(em.tree, cks[6]) then return false
+
+    let int def_id ← hir.decode_def_id(em.tree, lks[1])
+    let string raw ← hir.unquote_string(em.tree, lks[2])
+    let int lty ← when hir.is_nil(em.tree, lks[3]) then -1 else hir.parse_int_atom(em.tree, lks[3])
+    let bool bad_flags ← has_bad_local_flags(em.tree, lks)
+    let int ctgt ← hir.parse_int_atom(em.tree, cks[2])
+    let bool many_params ← hir.kids_or_empty(em.tree, cks[3]).length() ≻ 1
+    let int crec ← cks[4]
+
+    if ¬bad_flags and ¬many_params and is_prelude_f32_target(em, lty, ctgt, crec) {
+        emit_prelude_f32_conv(mut em, mut w, mut rt, def_id, raw, cks[1])
+        return true
+    }
+
+    if ¬hir.is_nil(em.tree, crec) {
+        if bad_flags or many_params {
+            em.fail_not_yet("range reduction binder conversion recovery")
+            return true
+        }
+
+        emit_prelude_narrow_recovery(mut em, mut w, mut rt, def_id, raw, lty, cks[1], ctgt, crec)
+        return true
+    }
+
+    return false
+}
+
+fn emit_reduction_prelude(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    list<int> prelude
+) → void {
+    for from prelude let stmt {
+        let list<int> sks ← hir.kids_or_empty(em.tree, stmt)
+
+        if sks.length() ≺ 4 or hir.head_sym(em.tree, sks[3]) ≢ "local-statement" {
+            em.fail_not_yet("range reduction with a malformed synthesized prelude")
+            return
+        }
+
+        let list<int> lks ← hir.kids_or_empty(em.tree, sexp.kids_of(em.tree, sks[3])[1])
+        let int ik ← when hir.is_nil(em.tree, lks[4]) then -1 else hir.expr_kind(em.tree, lks[4])
+
+        if ik ≽ 0 and hir.head_sym(em.tree, ik) ≡ "conversion" and try_emit_prelude_conv(mut em, mut w, mut rt, lks, ik) {
+            if em.has_err() then return
+
+            continue
+        }
+
+        emit_statement(mut em, mut w, mut rt, stmt, false)
+
+        if em.has_err() then return
+    }
+}
+
+fn check_reduction_clauses(sexp.Tree tree, list<int> ks) → string {
+    if hir.kids_or_empty(tree, ks[3]).length() ≻ 1 then return "reduction with lockstep clauses"
+
+    if hir.kids_or_empty(tree, ks[4]).length() ≻ 1 or hir.kids_or_empty(tree, ks[5]).length() ≻ 1 then return "range reduction with coordinates"
+
+    if ¬hir.is_nil(tree, ks[6]) then return "grouped reduction"
+
+    if ¬hir.is_nil(tree, ks[7]) then return "range reduction with a thread lane"
+
+    if ¬hir.is_nil(tree, ks[11]) then return "range reduction with an authored identity"
+
+    if hir.parse_bool_atom(tree, ks[12]) then return "range reduction with a var binder"
+
+    if hir.is_nil(tree, ks[8]) ≢ hir.is_nil(tree, ks[10]) then return "range reduction with incomplete body metadata"
+
+    return ""
+}
+
+fn validate_reduction_meta(mut state.Emitter em, list<int> ks, mut list<int> prelude) → bool {
+    let string clause_err ← check_reduction_clauses(em.tree, ks)
+
+    if clause_err.length() ≻ 0 {
+        em.fail_not_yet(clause_err)
+        return false
+    }
+
+    let list<int> pre_kids ← tail_kids(em.tree, ks[13])
+
+    for from pre_kids let pk {
+        prelude.append(pk)
+    }
+
+    let bool has_raw ← ¬hir.is_nil(em.tree, ks[14])
+
+    if prelude.length() ≻ 0 or has_raw {
+        if prelude.length() ≡ 0 or ¬has_raw or hir.is_nil(em.tree, ks[10]) {
+            em.fail_not_yet("range reduction with a malformed synthesized prelude")
+            return false
+        }
+
+        for from prelude let ps {
+            let list<int> psk ← hir.kids_or_empty(em.tree, ps)
+
+            if psk.length() ≺ 4 or hir.head_sym(em.tree, psk[3]) ≢ "local-statement" {
+                em.fail_not_yet("range reduction with a malformed synthesized prelude")
+                return false
+            }
+        }
+    }
+
+    return true
+}
+
+fn fold_class_extremum(mut state.Emitter em, types.Ty result_cls) → types.Ty {
+    if result_cls.kind ≡ types.TY_OPTION {
+        let types.Ty pv ← result_cls.opt_payload_value()
+
+        if pv.is_numeric() or result_cls.sub ≡ types.OPT_WIDE then return pv
+    }
+    elif result_cls.is_numeric() or result_cls.kind ≡ types.TY_WIDE {
+        return result_cls.value_ty()
+    }
+
+    em.fail_not_yet("range max/min result other than a number")
+    return types.ty_simple(types.TY_ERR)
+}
+
+fn fold_class_first(mut state.Emitter em, types.Ty result_cls) → types.Ty {
+    if result_cls.kind ≢ types.TY_OPTION {
+        em.fail_not_yet("range first reduction result")
+        return types.ty_simple(types.TY_ERR)
+    }
+
+    if result_cls.sub ≢ types.OPT_INT {
+        em.fail_not_yet("range first reduction whose selected member is not an integer")
+        return types.ty_simple(types.TY_ERR)
+    }
+
+    return types.ty_simple(types.TY_INT)
+}
+
+fn determine_fold_class(mut state.Emitter em, string red_op, types.Ty result_cls) → types.Ty {
+    switch red_op {
+        case "argmax" { em.fail_not_yet("range argmax or argmin reduction") }
+        case "argmin" { em.fail_not_yet("range argmax or argmin reduction") }
+        case "parameter" { em.fail_not_yet("parameterized reduction operator") }
+        case "sum" {
+            if result_cls.kind ≡ types.TY_INT or result_cls.kind ≡ types.TY_WIDE or result_cls.kind ≡ types.TY_FLOAT then return result_cls
+
+            em.fail_not_yet("range sum or product result other than a number")
+        }
+        case "product" {
+            if result_cls.kind ≡ types.TY_INT or result_cls.kind ≡ types.TY_WIDE or result_cls.kind ≡ types.TY_FLOAT then return result_cls
+
+            em.fail_not_yet("range sum or product result other than a number")
+        }
+        case "count" {
+            if result_cls.kind ≡ types.TY_INT then return types.ty_simple(types.TY_INT)
+
+            em.fail_not_yet("range count result other than a bare int")
+        }
+        case "all" {
+            if result_cls.kind ≡ types.TY_BOOL then return types.ty_simple(types.TY_BOOL)
+
+            em.fail_not_yet("boolean range reduction without a boolean result")
+        }
+        case "any" {
+            if result_cls.kind ≡ types.TY_BOOL then return types.ty_simple(types.TY_BOOL)
+
+            em.fail_not_yet("boolean range reduction without a boolean result")
+        }
+        case "max" { return fold_class_extremum(mut em, result_cls) }
+        case "min" { return fold_class_extremum(mut em, result_cls) }
+        case "first" { return fold_class_first(mut em, result_cls) }
+        default { em.fail_not_yet("reduction") }
+    }
+
+    return types.ty_simple(types.TY_ERR)
+}
+
+fn is_allowed_reduction_stmt(sexp.Tree tree, int stmt_node) → bool {
+    let list<int> bsk ← hir.kids_or_empty(tree, stmt_node)
+
+    if bsk.length() ≺ 4 or has_control_transfer(tree, stmt_node) then return false
+
+    switch hir.head_sym(tree, bsk[3]) {
+        case "local-statement" { return true }
+        case "expr" { return true }
+        case "guard" { return true }
+        case "inc-dec" { return true }
+        case "pass" { return true }
+        default { return false }
+    }
+}
+
+fn return_stmt_value(sexp.Tree tree, int stmt_node) → int {
+    let list<int> lsks ← hir.kids_or_empty(tree, stmt_node)
+
+    if lsks.length() ≺ 4 or hir.head_sym(tree, lsks[3]) ≢ "return" then return -1
+
+    let list<int> retks ← sexp.kids_of(tree, lsks[3])
+    return when retks.length() ≽ 2 and ¬hir.is_nil(tree, retks[1]) then retks[1] else -1
+}
+
+fn extract_reduction_body(mut state.Emitter em, int body_node, mut list<int> body_stmts) → int {
+    let list<int> bks ← hir.kids_or_empty(em.tree, body_node)
+
+    if bks.length() ≺ 6 or ¬hir.is_nil(em.tree, bks[5]) {
+        em.fail_not_yet("range reduction body other than one value")
+        return -1
+    }
+
+    let list<int> all_stmts ← tail_kids(em.tree, bks[1])
+    mut int term_node ← -1
+
+    if ¬hir.is_nil(em.tree, bks[2]) {
+        for from all_stmts let s {
+            body_stmts.append(s)
+        }
+
+        term_node ← bks[2]
+    }
+    elif all_stmts.length() ≻ 0 {
+        term_node ← return_stmt_value(em.tree, all_stmts[all_stmts.length() - 1])
+
+        if term_node ≺ 0 {
+            em.fail_not_yet("range reduction body other than one value")
+            return -1
+        }
+
+        for range 0 ‥ all_stmts.length() - 1 let idx {
+            body_stmts.append(all_stmts[idx])
+        }
+    }
+    else {
+        em.fail_not_yet("range reduction body other than one value")
+        return -1
+    }
+
+    for from body_stmts let bs {
+        if ¬is_allowed_reduction_stmt(em.tree, bs) {
+            em.fail_not_yet("range reduction body with control flow")
+            return -1
+        }
+    }
+
+    return term_node
+}
+
+fn reduction_init_text(mut state.Emitter em, string red_op, types.Ty fold_cls) → string {
+    mut string init_txt ← when fold_cls.kind ≡ types.TY_FLOAT then "0.0" else "0"
+
+    if red_op ≡ "product" {
+        init_txt ← when fold_cls.kind ≡ types.TY_FLOAT then "1.0" else "1"
+    }
+    elif red_op ≡ "all" {
+        init_txt ← "True"
+    }
+    elif red_op ≡ "any" {
+        init_txt ← "False"
+    }
+
+    if fold_cls.kind ≡ types.TY_WIDE {
+        em.need_helper(helpers.H_WIDE)
+        return "FaberWideFromInt(§)"(init_txt)
+    }
+
+    return init_txt
+}
+
+fn check_reduction_term_ty(mut state.Emitter em, string red_op, types.Ty fold_cls, types.Ty term_ty) → bool {
+    if red_op ≡ "sum" or red_op ≡ "product" {
+        if term_ty.eq_ty(fold_cls) or (fold_cls.kind ≡ types.TY_WIDE and term_ty.kind ≡ types.TY_INT) then return true
+
+        em.fail_unsupported("range sum or product term with a different numeric type")
+        return false
+    }
+
+    if red_op ≡ "max" or red_op ≡ "min" {
+        if term_ty.eq_ty(fold_cls) or (fold_cls.kind ≡ types.TY_WIDE and term_ty.kind ≡ types.TY_INT) then return true
+
+        em.fail_unsupported("range max/min term whose class differs from the result")
+        return false
+    }
+
+    if term_ty.kind ≡ types.TY_BOOL then return true
+
+    em.fail_unsupported("count or boolean range reduction body that is not boolean")
+    return false
+}
+
+fn format_reduction_term(mut state.Emitter em, string red_op, types.Ty fold_cls, expr.Operand tv) → string {
+    if fold_cls.kind ≡ types.TY_WIDE and (red_op ≡ "product" or red_op ≡ "sum" or red_op ≡ "max" or red_op ≡ "min") {
+        return expr.wide_text(mut em, tv)
+    }
+
+    if red_op ≡ "product" then return expr.fold_term(tv, true)
+
+    if red_op ≡ "sum" then return expr.fold_term(tv, false)
+
+    return tv.text
+}
+
+fn eval_reduction_term(
+    mut state.Emitter em,
+    mut state.Routine rt,
+    string red_op,
+    types.Ty fold_cls,
+    types.Ty result_cls,
+    int result_ty_id,
+    int term_node,
+    string var_name,
+    mut effects.Fx fx
+) → string {
+    if term_node ≺ 0 {
+        return when fold_cls.kind ≡ types.TY_WIDE then "FaberWideFromInt(§)"(var_name) else var_name
+    }
+
+    let bool single_ext ← (result_cls.kind ≡ types.TY_OPTION and result_cls.sub ≡ types.OPT_SINGLE) or types.is_single(em.tree, em.type_nodes, result_ty_id)
+    mut expr.Operand tv ← expr.op_err()
+
+    if single_ext {
+        let int tty ← hir.expr_ty(em.tree, term_node)
+
+        if tty ≺ 0 or ¬types.is_single(em.tree, em.type_nodes, tty) {
+            em.fail_not_yet("single-precision extremum term requiring conversion")
+            return ""
+        }
+
+        tv ← expr.comparison_operand(mut em, mut rt, term_node)
+    }
+    else {
+        tv ← expr.emit_expr(mut em, mut rt, term_node)
+    }
+
+    if em.has_err() or ¬check_reduction_term_ty(mut em, red_op, fold_cls, tv.ty) then return ""
+
+    fx ← fx.then(tv.fx)
+    return format_reduction_term(mut em, red_op, fold_cls, tv)
+}
+
+fn finish_reduction_store(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    string target,
+    types.Ty cls,
+    bool is_opt,
+    bool wide_opt_store,
+    string acc,
+    string has_var,
+    effects.Fx fx
+) → effects.Fx {
+    if wide_opt_store {
+        let types.Ty dst_slot ← when cls.sub ≡ types.OPT_NARROW then types.ty_narrow(cls.index) else types.ty_simple(types.TY_INT)
+        let expr.Operand fitted ← expr.land_wide(mut em, expr.op_atom(acc, types.ty_simple(types.TY_WIDE)), dst_slot)
+
+        if em.has_err() then return effects.fx_none()
+
+        w.writeln("§.faber_some := §;"(target, has_var))
+        w.writeln("if § then §.faber_val := §;"(has_var, target, fitted.text))
+        return fx.then(effects.fx_halts())
+    }
+
+    if is_opt {
+        w.writeln("§.faber_some := §;"(target, has_var))
+        w.writeln("§.faber_val := §;"(target, acc))
+    }
+    else {
+        w.writeln("§ := §;"(target, acc))
+    }
+
+    return fx
+}
+
+fn emit_reduction_loop_body(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string red_op,
+    types.Ty fold_cls,
+    types.Ty result_cls,
+    int result_ty_id,
+    list<int> prelude,
+    int filter_node,
+    list<int> body_stmts,
+    bool has_body,
+    int term_node,
+    string acc,
+    string has_var,
+    string var_name,
+    mut effects.Fx fx
+) → void {
+    emit_reduction_prelude(mut em, mut w, mut rt, prelude)
+
+    if em.has_err() then return
+
+    if ¬hir.is_nil(em.tree, filter_node) {
+        let expr.Operand pred ← expr.emit_expr(mut em, mut rt, filter_node)
+
+        if em.has_err() then return
+
+        if pred.ty.kind ≢ types.TY_BOOL {
+            em.fail_unsupported("range reduction filter that is not boolean")
+            return
+        }
+
+        fx ← fx.then(pred.fx)
+        w.writeln("if not (§) then Continue;"(pred.text))
+    }
+
+    emit_statements(mut em, mut w, mut rt, body_stmts, false)
+
+    if em.has_err() then return
+
+    let string term_txt ← eval_reduction_term(mut em, mut rt, red_op, fold_cls, result_cls, result_ty_id, term_node, var_name, mut fx)
+
+    if ¬em.has_err() {
+        emit_reduction_fold_step(mut em, mut w, rt, red_op, fold_cls, has_body, acc, has_var, var_name, term_txt)
+    }
+}
+
+fn is_int_or_wide(types.Ty ty) → bool {
+    return ty.kind ≡ types.TY_INT or ty.kind ≡ types.TY_WIDE
+}
+
+fn bind_reduction_var(sexp.Tree tree, state.Routine rt, int chosen_bind) → string {
+    if ¬hir.is_nil(tree, chosen_bind) {
+        let list<int> cbks ← hir.kids_or_empty(tree, chosen_bind)
+        return rt.bind_local(hir.decode_def_id(tree, cbks[1]), hir.unquote_string(tree, cbks[2]), types.ty_simple(types.TY_INT))
+    }
+
+    return rt.bind_temp("reduce_at", types.ty_simple(types.TY_INT))
+}
+
+fn emit_reduction_loop(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string red_op,
+    types.Ty fold_cls,
+    types.Ty result_cls,
+    int result_ty_id,
+    list<int> ks,
+    list<int> rks,
+    RangeOperands rop,
+    list<int> prelude,
+    list<int> body_stmts,
+    int term_node,
+    string acc,
+    string has_var,
+    mut effects.Fx fx
+) → void {
+    let bool descending ← hir.parse_bool_atom(em.tree, rks[5])
+    let bool inclusive ← sexp.text(em.tree, rks[6]) ≡ "inclusive"
+    let int chosen_bind ← when ¬hir.is_nil(em.tree, ks[14]) then ks[14] else ks[8]
+    let string var_name ← bind_reduction_var(em.tree, rt, chosen_bind)
+
+    if is_wide_range_operands(rop) {
+        let ExactRange axis ← prepare_exact_range(mut em, mut w, rt, rop, inclusive, descending)
+
+        if em.has_err() then return
+
+        w.writeln("while True do")
+        w.writeln("begin")
+        w.indent()
+        axis.emit_next(mut w)
+        axis.emit_deliver(mut w, var_name)
+    }
+    else {
+        let string lo_t ← rt.bind_temp("reduce_lo", types.ty_simple(types.TY_INT))
+        let string hi_t ← rt.bind_temp("reduce_hi", types.ty_simple(types.TY_INT))
+        let string direction ← rt.bind_temp("reduce_direction", types.ty_simple(types.TY_INT))
+        w.writeln("§ := §;"(lo_t, rop.lo.text))
+        w.writeln("§ := §;"(hi_t, rop.hi.text))
+        let string stride ← when rop.has_step then emit_range_stride(mut w, rt, rop.step, "reduce_step") else "1"
+        let string first ← rt.bind_temp("reduce_first", types.ty_simple(types.TY_BOOL))
+        emit_range_walk_header(mut w, lo_t, hi_t, stride, direction, first, var_name, inclusive, descending)
+    }
+
+    let bool has_body ← ¬hir.is_nil(em.tree, ks[10])
+    emit_reduction_loop_body(mut em, mut w, mut rt, red_op, fold_cls, result_cls, result_ty_id, prelude, ks[9], body_stmts, has_body, term_node, acc, has_var, var_name, mut fx)
+    w.dedent()
+
+    if ¬em.has_err() {
+        w.writeln("end;")
+    }
+}
+
+fn valid_int_or_wide_range(RangeOperands rop) → bool {
+    return is_int_or_wide(rop.lo.ty) and is_int_or_wide(rop.hi.ty) and (¬rop.has_step or is_int_or_wide(rop.step.ty))
+}
+
+fn initial_reduction_fx(RangeOperands rop, bool has_side_stmts) → effects.Fx {
+    mut effects.Fx fx ← rop.lo.fx.then(rop.hi.fx)
+
+    if rop.has_step {
+        fx ← fx.then(rop.step.fx)
+    }
+
+    if has_side_stmts {
+        fx ← fx.then(effects.fx_all())
+    }
+
+    return fx
+}
+
+fn is_wide_opt_reduction_store(types.Ty result_cls, types.Ty cls) → bool {
+    return result_cls.kind ≡ types.TY_OPTION and result_cls.sub ≡ types.OPT_WIDE and cls.kind ≡ types.TY_OPTION and (cls.sub ≡ types.OPT_INT or cls.sub ≡ types.OPT_NARROW)
+}
+
+fn reduction_into_run(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string target,
+    types.Ty cls,
+    string red_op,
+    types.Ty fold_cls,
+    types.Ty result_cls,
+    int result_ty_id,
+    bool wide_opt_store,
+    list<int> ks,
+    int sk,
+    list<int> prelude,
+    list<int> body_stmts,
+    int term_node
+) → effects.Fx {
+    let list<int> rks ← sexp.kids_of(em.tree, sk)
+    let RangeOperands rop ← eval_range_operands(mut em, mut w, mut rt, rks[1], rks[2], rks[3])
+
+    if em.has_err() then return effects.fx_none()
+
+    if ¬valid_int_or_wide_range(rop) {
+        em.fail_unsupported("range with non-integer bounds")
+        return effects.fx_none()
+    }
+
+    mut effects.Fx fx ← initial_reduction_fx(rop, body_stmts.length() ≻ 0 or prelude.length() ≻ 0)
+    let string acc ← rt.bind_temp("reduce_acc", fold_cls)
+    mut string has_var ← ""
+
+    if red_op ≡ "max" or red_op ≡ "min" or red_op ≡ "first" {
+        has_var ← rt.bind_temp("reduce_has", types.ty_simple(types.TY_BOOL))
+        w.writeln("§ := False;"(has_var))
+    }
+
+    w.writeln("§ := §;"(acc, reduction_init_text(mut em, red_op, fold_cls)))
+    emit_reduction_loop(mut em, mut w, mut rt, red_op, fold_cls, result_cls, result_ty_id, ks, rks, rop, prelude, body_stmts, term_node, acc, has_var, mut fx)
+
+    if em.has_err() then return effects.fx_none()
+
+    return finish_reduction_store(mut em, mut w, target, cls, result_cls.kind ≡ types.TY_OPTION, wide_opt_store, acc, has_var, fx)
+}
+
+fn reduction_into_checked(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string target,
+    types.Ty cls,
+    int expr_node,
+    list<int> ks,
+    int sk,
+    list<int> prelude
+) → effects.Fx {
+    let string red_op ← hir.head_sym(em.tree, ks[1])
+    let int result_ty_id ← hir.expr_ty(em.tree, expr_node)
+    let types.Ty result_cls ← reduction_class(mut em, expr_node)
+
+    if em.has_err() then return effects.fx_none()
+
+    let types.Ty fold_cls ← determine_fold_class(mut em, red_op, result_cls)
+
+    if em.has_err() then return effects.fx_none()
+
+    let bool wide_opt_store ← is_wide_opt_reduction_store(result_cls, cls)
+
+    if ¬cls.eq_ty(result_cls) and ¬wide_opt_store {
+        em.fail_not_yet("range reduction result of a different class than its destination")
+        return effects.fx_none()
+    }
+
+    mut list<int> body_stmts ← []
+    let int term_node ← when ¬hir.is_nil(em.tree, ks[10]) then extract_reduction_body(mut em, ks[10], mut body_stmts) else -1
+
+    if em.has_err() then return effects.fx_none()
+
+    return reduction_into_run(mut em, mut w, mut rt, target, cls, red_op, fold_cls, result_cls, result_ty_id, wide_opt_store, ks, sk, prelude, body_stmts, term_node)
+}
+
+fn reduction_into(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string target,
+    types.Ty cls,
+    int expr_node
+) → effects.Fx {
+    let int k ← hir.expr_kind(em.tree, expr_node)
+
+    if k ≺ 0 or hir.head_sym(em.tree, k) ≢ "reduction" {
+        em.fail_not_yet("reduction")
+        return effects.fx_none()
+    }
+
+    let list<int> ks ← sexp.kids_of(em.tree, k)
+    mut list<int> prelude ← []
+
+    if ¬validate_reduction_meta(mut em, ks, mut prelude) then return effects.fx_none()
+
+    let int sk ← hir.expr_kind(em.tree, ks[2])
+
+    if sk ≺ 0 or hir.head_sym(em.tree, sk) ≢ "range" {
+        em.fail_not_yet("reduction over a value that is not a range")
+        return effects.fx_none()
+    }
+
+    return reduction_into_checked(mut em, mut w, mut rt, target, cls, expr_node, ks, sk, prelude)
+}
+
+fn emit_extremum_step(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    state.Routine rt,
+    string red_op,
+    types.Ty fold_cls,
+    string acc,
+    string has_var,
+    string term_txt
+) → void {
+    let string term_t ← rt.bind_temp("reduce_term", fold_cls)
+    let string pick ← when red_op ≡ "max" then ">" else "<"
+
+    if fold_cls.kind ≡ types.TY_WIDE {
+        w.writeln("§ := §; if (not §) or (FaberWideCmp(§, §) § 0) then § := §; § := True;"(term_t, term_txt, has_var, term_t, acc, pick, acc, term_t, has_var))
+        return
+    }
+
+    mut string nan ← ""
+
+    if fold_cls.kind ≡ types.TY_FLOAT {
+        em.need_helper(helpers.H_FLOAT_MASK)
+        nan ← " or (IsNan(§) and not IsNan(§))"(acc, term_t)
+    }
+
+    w.writeln("§ := §; if (not §) or (§ § §)§ then § := §; § := True;"(term_t, term_txt, has_var, term_t, pick, acc, nan, acc, term_t, has_var))
+}
+
+fn emit_reduction_fold_step(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    state.Routine rt,
+    string red_op,
+    types.Ty fold_cls,
+    bool has_body,
+    string acc,
+    string has_var,
+    string var_name,
+    string term_txt
+) → void {
+    switch red_op {
+        case "sum" {
+            w.writeln(when fold_cls.kind ≡ types.TY_WIDE then "§ := FaberWideAdd(§, §);"(acc, acc, term_txt) else "§ := § + §;"(acc, acc, term_txt))
+        }
+        case "product" {
+            w.writeln(when fold_cls.kind ≡ types.TY_WIDE then "§ := FaberWideMul(§, §);"(acc, acc, term_txt) else "§ := § * §;"(acc, acc, term_txt))
+        }
+        case "count" {
+            w.writeln(when ¬has_body then "§ := § + 1;"(acc, acc) else "if (§) then § := § + 1;"(term_txt, acc, acc))
+        }
+        case "all" { w.writeln("if not (§) then § := False;"(term_txt, acc)) }
+        case "any" { w.writeln("if (§) then § := True;"(term_txt, acc)) }
+        case "max" { emit_extremum_step(mut em, mut w, rt, red_op, fold_cls, acc, has_var, term_txt) }
+        case "min" { emit_extremum_step(mut em, mut w, rt, red_op, fold_cls, acc, has_var, term_txt) }
+        case "first" {
+            let string pred_t ← rt.bind_temp("reduce_pred", types.ty_simple(types.TY_BOOL))
+            let string pexpr ← when term_txt ≡ var_name then "True" else term_txt
+            w.writeln("§ := (§); if (not §) and § then begin § := §; § := True; end;"(pred_t, pexpr, has_var, pred_t, acc, var_name, has_var))
+        }
+        default {}
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Switch and match (`case`)
+# ---------------------------------------------------------------------------
+
+fn record_case_labels(mut state.Emitter em, list<string> labels, mut map<string, bool> seen) → bool {
+    for from labels let lbl {
+        let string key ← when lbl ≡ "-0" then "0" else lbl
+
+        if seen.get(key) ⊭ none {
+            em.fail_not_yet("switch or match with a repeated case value")
+            return false
+        }
+
+        seen[key] ← true
+    }
+
+    return true
+}
+
+fn emit_case_arms(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    types.Ty subj_ty,
+    list<int> arms
+) → void {
+    mut int default_body ← -1
+    mut map<string, bool> seen ← {}
+
+    for from arms let arm_node {
+        let list<int> arm_ks ← hir.kids_or_empty(em.tree, arm_node)
+
+        if arm_ks.length() ≺ 3 then continue
+
+        mut list<string> labels ← []
+        let bool has_labels ← collect_arm_labels(mut em, subj_ty, arm_ks[1], mut labels)
+
+        if em.has_err() then return
+
+        if ¬has_labels {
+            default_body ← arm_ks[2]
+            continue
+        }
+
+        if ¬record_case_labels(mut em, labels, mut seen) then return
+
+        w.writeln("§:"(labels.join(", ")))
+        emit_arm_body(mut em, mut w, mut rt, arm_ks[2], ";")
+
+        if em.has_err() then return
+    }
+
+    if default_body ≽ 0 {
+        w.writeln("else")
+        emit_arm_body(mut em, mut w, mut rt, default_body, ";")
+    }
+}
+
+fn emit_case_statement(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int subjects_node,
+    int arms_node
+) → void {
+    let list<int> skids ← hir.kids_or_empty(em.tree, subjects_node)
+
+    if skids.length() ≢ 2 {
+        em.fail_not_yet("dispatch on several subjects")
+        return
+    }
+
+    let expr.Operand subject ← statement_value(mut em, mut w, mut rt, skids[1])
+
+    if em.has_err() then return
+
+    let list<int> akids ← hir.kids_or_empty(em.tree, arms_node)
+    mut list<int> arms ← []
+
+    for range 1 ‥ akids.length() let i {
+        arms.append(akids[i])
+    }
+
+    if subject.ty.kind ≡ types.TY_TEXT {
+        emit_text_switch(mut em, mut w, mut rt, subject, arms)
+        return
+    }
+
+    if subject.ty.kind ≢ types.TY_ENUM and subject.ty.kind ≢ types.TY_INT {
+        em.fail_not_yet("dispatch on a value that is not an enum or int")
+        return
+    }
+
+    w.writeln("case § of"(subject.text))
+    w.indent()
+    emit_case_arms(mut em, mut w, mut rt, subject.ty, arms)
+    w.dedent()
+
+    if ¬em.has_err() {
+        w.writeln("end;")
+    }
+}
+
+fn collect_arm_labels(mut state.Emitter em, types.Ty subj_ty, int patterns_node, mut list<string> labels) → bool {
+    let list<int> pkids ← hir.kids_or_empty(em.tree, patterns_node)
+
+    for range 1 ‥ pkids.length() let i {
+        if ¬collect_one_label(mut em, subj_ty, pkids[i], mut labels) or em.has_err() then return false
+    }
+
+    return true
+}
+
+fn int_pattern_label(sexp.Tree tree, int lit_n, bool negated) → string {
+    if hir.head_sym(tree, lit_n) ≢ "int" then return ""
+
+    let list<int> iks ← sexp.kids_of(tree, lit_n)
+
+    if iks.length() ≺ 2 then return ""
+
+    let string raw ← sexp.text(tree, iks[1])
+    return when negated then "-§"(raw) else raw
+}
+
+fn collect_variant_label(mut state.Emitter em, types.Ty subj_ty, list<int> ks, mut list<string> labels) → bool {
+    if subj_ty.kind ≢ types.TY_ENUM or ks.length() ≢ 2 {
+        em.fail_not_yet("dispatch pattern (only enum members, int literals, and the default arm)")
+        return false
+    }
+
+    let string mname ← em.named.find_enum_member_pascal(hir.decode_def_id(em.tree, ks[1]))
+
+    if mname.length() ≡ 0 {
+        em.fail_not_yet("pattern naming a variant outside this module")
+        return false
+    }
+
+    labels.append(mname)
+    return true
+}
+
+fn collect_int_label(mut state.Emitter em, types.Ty subj_ty, list<int> ks, bool negated, mut list<string> labels) → bool {
+    if subj_ty.kind ≡ types.TY_INT and ks.length() ≽ 2 {
+        let string lbl ← int_pattern_label(em.tree, ks[1], negated)
+
+        if lbl.length() ≻ 0 {
+            labels.append(lbl)
+            return true
+        }
+    }
+
+    em.fail_not_yet("dispatch pattern (only enum members, int literals, and the default arm)")
+    return false
+}
+
+fn collect_one_label(mut state.Emitter em, types.Ty subj_ty, int pat_node, mut list<string> labels) → bool {
+    let string tag ← hir.head_sym(em.tree, pat_node)
+    let list<int> ks ← hir.kids_or_empty(em.tree, pat_node)
+
+    switch tag {
+        case "wildcard" { return false }
+        case "variant" { return collect_variant_label(mut em, subj_ty, ks, mut labels) }
+        case "literal" { return collect_int_label(mut em, subj_ty, ks, false, mut labels) }
+        case "negated-literal" { return collect_int_label(mut em, subj_ty, ks, true, mut labels) }
+        case "or" {
+            for range 1 ‥ ks.length() let i {
+                if ¬collect_one_label(mut em, subj_ty, ks[i], mut labels) or em.has_err() then return false
+            }
+
+            return true
+        }
+        default {
+            em.fail_not_yet("dispatch pattern (only enum members, int literals, and the default arm)")
+            return false
+        }
+    }
+}
+
+fn emit_text_switch(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    expr.Operand subject,
+    list<int> arms
+) → void {
+    let string tmp ← rt.bind_temp("subject", types.ty_simple(types.TY_TEXT))
+    w.writeln("§ := §;"(tmp, subject.text))
+    mut map<string, bool> seen ← {}
+    mut list<TextArm> chain ← []
+
+    for from arms let arm_node {
+        let list<int> arm_ks ← hir.kids_or_empty(em.tree, arm_node)
+
+        if arm_ks.length() ≺ 3 then continue
+
+        mut list<string> tests ← []
+        let bool has_tests ← collect_text_tests(mut em, tmp, arm_ks[1], mut seen, mut tests)
+
+        if em.has_err() then return
+
+        chain.append(TextArm { is_wildcard ← ¬has_tests, tests ← tests, body_node ← arm_ks[2] })
+
+        if ¬has_tests then break
+    }
+
+    let int last ← when chain.length() ≻ 0 then chain.length() - 1 else 0
+
+    for range 0 ‥ chain.length() let idx {
+        let TextArm arm ← chain[idx]
+        let string tail ← when idx ≡ last then ";" else ""
+
+        if ¬arm.is_wildcard {
+            let string head ← when idx ≡ 0 then "if" else "else if"
+            w.writeln("§ § then"(head, arm.tests.join(" or ")))
+        }
+        elif idx ≻ 0 {
+            w.writeln("else")
+        }
+
+        emit_arm_body(mut em, mut w, mut rt, arm.body_node, tail)
+
+        if em.has_err() then return
+    }
+}
+
+fn collect_text_tests(
+    mut state.Emitter em,
+    string subj,
+    int patterns_node,
+    mut map<string, bool> seen,
+    mut list<string> tests
+) → bool {
+    let list<int> pkids ← hir.kids_or_empty(em.tree, patterns_node)
+    mut bool first ← true
+
+    for from pkids let pat {
+        if first {
+            first ← false
+            continue
+        }
+
+        if ¬collect_one_text_test(mut em, subj, pat, mut seen, mut tests) then return false
+
+        if em.has_err() then return false
+    }
+
+    return true
+}
+
+fn collect_one_text_test(
+    mut state.Emitter em,
+    string subj,
+    int pat_node,
+    mut map<string, bool> seen,
+    mut list<string> tests
+) → bool {
+    let string tag ← hir.head_sym(em.tree, pat_node)
+    let list<int> ks ← hir.kids_or_empty(em.tree, pat_node)
+
+    if tag ≡ "wildcard" then return false
+
+    if tag ≡ "literal" and ks.length() ≽ 2 and hir.head_sym(em.tree, ks[1]) ≡ "string" {
+        let list<int> sks ← sexp.kids_of(em.tree, ks[1])
+
+        if sks.length() ≽ 2 {
+            let string decoded ← hir.unescape_faber_text(hir.unquote_string(em.tree, sks[1]))
+
+            if seen.get(decoded) ⊭ none {
+                em.fail_not_yet("switch or match with a repeated case value")
+                return false
+            }
+
+            seen[decoded] ← true
+            tests.append("(§ = §)"(subj, names.pascal_string(decoded)))
+            return true
+        }
+    }
+
+    if tag ≡ "or" {
+        mut bool first ← true
+
+        for from ks let alt {
+            if first {
+                first ← false
+                continue
+            }
+
+            if ¬collect_one_text_test(mut em, subj, alt, mut seen, mut tests) then return false
+
+            if em.has_err() then return false
+        }
+
+        return true
+    }
+
+    em.fail_not_yet("dispatch pattern (only enum members, int and text literals, and the default arm)")
+    return false
+}
+
+fn emit_arm_body(mut state.Emitter em, mut state.CodeWriter w, mut state.Routine rt, int body_expr, string tail) → void {
+    let int k ← hir.expr_kind(em.tree, body_expr)
+
+    if k ≽ 0 and hir.head_sym(em.tree, k) ≡ "block-expr" {
+        let list<int> ks ← sexp.kids_of(em.tree, k)
+        emit_begin_end(mut em, mut w, mut rt, ks[1], tail)
+        return
+    }
+
+    w.writeln("begin")
+    w.indent()
+    emit_expr_statement(mut em, mut w, mut rt, body_expr)
+    w.dedent()
+
+    if ¬em.has_err() {
+        w.writeln("end§"(tail))
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Assertions, panics, and console output (`output` and `sink-into`)
+# ---------------------------------------------------------------------------
+
+fn stop_message(mut state.Emitter em, mut state.Routine rt, int msg_node, string fallback) → string {
+    if hir.is_nil(em.tree, msg_node) then return names.pascal_string(fallback)
+
+    let expr.Operand v ← expr.emit_expr(mut em, mut rt, msg_node)
+
+    if em.has_err() then return ""
+
+    if v.ty.kind ≢ types.TY_TEXT or v.fx.io or v.fx.halts or v.fx.mutates {
+        em.fail_not_yet("panic or assertion message that is not a plain text value")
+        return ""
+    }
+
+    return v.text
+}
+
+fn emit_stop(mut state.CodeWriter w, string message) → void {
+    w.writeln("begin")
+    w.writeln("  WriteLn(StdErr, 'error: ', §);"(message))
+    w.writeln("  Halt(1);")
+    w.writeln("end;")
+}
+
+fn is_spaced_placeholders_newline(string tmpl, int count) → bool {
+    if count ≺ 2 then return false
+
+    mut list<string> hs ← []
+
+    for range 0 ‥ count let ? {
+        hs.append("§")
+    }
+
+    return tmpl ≡ "§\n"(hs.join(" "))
+}
+
+fn unwrap_single_hole_format(sexp.Tree tree, int expr_node) → int {
+    let int k ← hir.expr_kind(tree, expr_node)
+
+    if k ≺ 0 or hir.head_sym(tree, k) ≢ "format-call" then return -1
+
+    let list<int> ks ← sexp.kids_of(tree, k)
+
+    if ks.length() ≺ 3 or hir.unquote_string(tree, ks[1]) ≢ "§" then return -1
+
+    let list<int> akids ← hir.kids_or_empty(tree, ks[2])
+
+    if akids.length() ≢ 2 then return -1
+
+    return akids[1]
+}
+
+fn unwrap_spaced_print_args(sexp.Tree tree, list<int> fargs) → list<int> {
+    mut list<int> unwrapped ← []
+
+    for from fargs let fa {
+        let int inner ← unwrap_single_hole_format(tree, fa)
+
+        if inner ≺ 0 then return []
+
+        unwrapped.append(inner)
+    }
+
+    return unwrapped
+}
+
+fn emit_sink_format_call(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string stream,
+    int vk
+) → void {
+    let list<int> fks ← sexp.kids_of(em.tree, vk)
+    let string tmpl ← hir.unescape_faber_text(hir.unquote_string(em.tree, fks[1]))
+    let list<int> akids ← hir.kids_or_empty(em.tree, fks[2])
+    mut list<int> fargs ← []
+
+    for range 1 ‥ akids.length() let i {
+        fargs.append(akids[i])
+    }
+
+    if tmpl ≡ "§\n" and fargs.length() ≡ 1 {
+        emit_print_args(mut em, mut w, mut rt, stream, fargs, true)
+        return
+    }
+
+    if tmpl ≡ "§" and fargs.length() ≡ 1 {
+        emit_print_args(mut em, mut w, mut rt, stream, fargs, false)
+        return
+    }
+
+    if is_spaced_placeholders_newline(tmpl, fargs.length()) {
+        let list<int> unwrapped ← unwrap_spaced_print_args(em.tree, fargs)
+
+        if unwrapped.length() ≡ fargs.length() {
+            emit_print_args(mut em, mut w, mut rt, stream, unwrapped, true)
+            return
+        }
+    }
+
+    let bool ends_nl ← tmpl.ends_with("\n")
+    let string body_tmpl ← when ends_nl then (tmpl.slice(0, tmpl.length() - 1) ⊥ "") else tmpl
+    mut list<Shown> parts ← []
+    emit_template_parts(mut em, mut w, mut rt, body_tmpl, fargs, true, false, mut parts)
+
+    if ¬em.has_err() {
+        emit_shown_parts(em, mut w, stream, parts, ends_nl)
+    }
+}
+
+fn emit_sink_into(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int target_node,
+    int val_node
+) → void {
+    let int tk ← hir.expr_kind(em.tree, target_node)
+
+    if tk ≺ 0 or hir.head_sym(em.tree, tk) ≢ "field" {
+        em.fail_not_yet("sink-into statement")
+        return
+    }
+
+    let list<int> tks ← sexp.kids_of(em.tree, tk)
+
+    if tks.length() ≺ 3 {
+        em.fail_not_yet("sink-into statement")
+        return
+    }
+
+    let string fname ← hir.unquote_string(em.tree, tks[2])
+
+    if fname ≢ "out" and fname ≢ "err" {
+        em.fail_not_yet("sink-into statement")
+        return
+    }
+
+    let string stream ← when fname ≡ "err" then "StdErr, " else ""
+    let int vk ← hir.expr_kind(em.tree, val_node)
+
+    if vk ≽ 0 and hir.head_sym(em.tree, vk) ≡ "format-call" {
+        emit_sink_format_call(mut em, mut w, mut rt, stream, vk)
+        return
+    }
+
+    emit_print_args(mut em, mut w, mut rt, stream, [val_node], false)
+}
+
+fn has_later_reduction_in(sexp.Tree tree, list<int> nodes, int start_idx) → bool {
+    for range start_idx ‥ nodes.length() let j {
+        if hir.contains_reduction(tree, nodes[j]) then return true
+    }
+
+    return false
+}
+
+fn emit_print_coalesce_arg(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string stream,
+    int arg,
+    int acnt,
+    bool newline,
+    mut list<Shown> parts
+) → bool {
+    if acnt ≢ 1 {
+        em.fail_not_yet(effects.ORDER_CONSTRUCT)
+        return true
+    }
+
+    let int aty ← hir.expr_ty(em.tree, arg)
+
+    if aty ≺ 0 {
+        em.fail_unsupported("untyped coalesce")
+        return true
+    }
+
+    let types.Ty cls ← em.class_of(aty)
+
+    if em.has_err() then return true
+
+    let string tmp ← rt.bind_temp("print_value", cls)
+    value_into(mut em, mut w, mut rt, tmp, cls, arg)
+
+    if em.has_err() then return true
+
+    if cls.kind ≡ types.TY_OPTION {
+        emit_print_optional(mut em, mut w, stream, tmp, cls, newline)
+        return true
+    }
+
+    let Shown sh ← make_printable(mut em, expr.op_atom(tmp, cls))
+
+    if ¬em.has_err() {
+        parts.append(sh)
+    }
+
+    return false
+}
+
+fn emit_print_reduction_arg(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string stream,
+    int arg,
+    int acnt,
+    bool newline,
+    mut list<Shown> parts
+) → bool {
+    let types.Ty cls ← reduction_class(mut em, arg)
+
+    if em.has_err() then return true
+
+    if cls.kind ≡ types.TY_OPTION {
+        if acnt ≻ 1 {
+            em.fail_not_yet("print of an optional beside other values")
+            return true
+        }
+
+        let string tmp ← rt.bind_temp("reduce_value", cls)
+        let effects.Fx ? ← reduction_into(mut em, mut w, mut rt, tmp, cls, arg)
+
+        if ¬em.has_err() {
+            emit_print_optional(mut em, mut w, stream, tmp, cls, newline)
+        }
+
+        return true
+    }
+
+    let int aty ← hir.expr_ty(em.tree, arg)
+
+    if acnt ≻ 1 and (aty ≺ 0 or ¬types.shares_a_line(em.tree, em.type_nodes, aty)) {
+        em.fail_not_yet("print of a sized integer beside other values (the runner prints those on separate lines)")
+        return true
+    }
+
+    let string tmp ← rt.bind_temp("reduce_value", cls)
+    let effects.Fx ? ← reduction_into(mut em, mut w, mut rt, tmp, cls, arg)
+
+    if em.has_err() then return true
+
+    let Shown sh ← make_printable(mut em, expr.op_atom(tmp, cls))
+
+    if ¬em.has_err() {
+        parts.append(sh)
+    }
+
+    return false
+}
+
+fn emit_print_value_arg(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string stream,
+    int arg,
+    int idx,
+    int acnt,
+    bool later_red,
+    bool newline,
+    mut list<Shown> parts
+) → bool {
+    let expr.Operand val ← statement_value(mut em, mut w, mut rt, arg)
+
+    if em.has_err() then return true
+
+    if val.ty.kind ≡ types.TY_OPTION {
+        if acnt ≻ 1 {
+            em.fail_not_yet("print of an optional beside other values")
+            return true
+        }
+
+        let string tmp ← rt.bind_temp("print_value", val.ty)
+        w.writeln("§ := §;"(tmp, val.text))
+        emit_print_optional(mut em, mut w, stream, tmp, val.ty, newline)
+        return true
+    }
+
+    if idx ≻ 0 and (val.fx.io or val.fx.halts) {
+        em.fail_not_yet("print with a later argument that prints or can stop (the runner evaluates every argument before writing any)")
+        return true
+    }
+
+    let int aty ← hir.expr_ty(em.tree, arg)
+
+    if acnt ≻ 1 and (aty ≺ 0 or ¬types.shares_a_line(em.tree, em.type_nodes, aty)) {
+        em.fail_not_yet("print of a sized integer beside other values (the runner prints those on separate lines)")
+        return true
+    }
+
+    mut expr.Operand printable_op ← copy val
+
+    if later_red {
+        let string tmp ← rt.bind_temp("print_value", val.ty)
+        w.writeln("§ := §;"(tmp, val.text))
+        printable_op ← expr.op_atom(tmp, val.ty)
+    }
+
+    let Shown sh ← make_printable(mut em, printable_op)
+
+    if ¬em.has_err() {
+        parts.append(sh)
+    }
+
+    return false
+}
+
+fn emit_one_print_arg(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string stream,
+    int arg,
+    int idx,
+    int acnt,
+    bool later_red,
+    bool newline,
+    mut list<Shown> parts
+) → bool {
+    let int ak ← hir.expr_kind(em.tree, arg)
+    let string atag ← when ak ≽ 0 then hir.head_sym(em.tree, ak) else ""
+
+    if atag ≡ "format-call" {
+        let list<int> fks ← sexp.kids_of(em.tree, ak)
+        let string tmpl ← hir.unquote_string(em.tree, fks[1])
+        let list<int> holes ← tail_kids(em.tree, fks[2])
+        emit_template_parts(mut em, mut w, mut rt, tmpl, holes, acnt ≡ 1, later_red, mut parts)
+        return em.has_err()
+    }
+
+    if atag ≡ "binary" and sexp.text(em.tree, sexp.kids_of(em.tree, ak)[1]) ≡ "coalesce" {
+        return emit_print_coalesce_arg(mut em, mut w, mut rt, stream, arg, acnt, newline, mut parts)
+    }
+
+    if atag ≡ "reduction" {
+        return emit_print_reduction_arg(mut em, mut w, mut rt, stream, arg, acnt, newline, mut parts)
+    }
+
+    return emit_print_value_arg(mut em, mut w, mut rt, stream, arg, idx, acnt, later_red, newline, mut parts)
+}
+
+fn emit_print_args(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string stream,
+    list<int> args,
+    bool newline
+) → void {
+    mut list<Shown> parts ← []
+    let int acnt ← args.length()
+
+    for range 0 ‥ acnt let idx {
+        if idx ≻ 0 {
+            parts.append(Shown { is_bool ← false, text ← "' '" })
+        }
+
+        let bool later_red ← has_later_reduction_in(em.tree, args, idx + 1)
+
+        if emit_one_print_arg(mut em, mut w, mut rt, stream, args[idx], idx, acnt, later_red, newline, mut parts) or em.has_err() {
+            return
+        }
+    }
+
+    emit_shown_parts(em, mut w, stream, parts, newline)
+}
+
+fn emit_shown_parts(state.Emitter em, mut state.CodeWriter w, string stream, list<Shown> parts, bool newline) → void {
+    let int n ← parts.length()
+
+    if n ≡ 0 {
+        if newline {
+            if stream.length() ≻ 0 {
+                w.writeln("WriteLn(StdErr);")
+            }
+            else {
+                w.writeln("WriteLn;")
+            }
+        }
+
+        return
+    }
+
+    for range 0 ‥ n - 1 let idx {
+        w.writeln(render_show(em, parts[idx], "Write", stream))
+    }
+
+    let string last_call ← when newline then "WriteLn" else "Write"
+    w.writeln(render_show(em, parts[n - 1], last_call, stream))
+}
+
+fn emit_print_optional(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    string stream,
+    string val_name,
+    types.Ty opt_ty,
+    bool newline
+) → void {
+    let string none_txt ← names.pascal_string(em.display.none_tok)
+    let string call_name ← when newline then "WriteLn" else "Write"
+    mut Shown sh ← Shown { is_bool ← false, text ← "" }
+
+    if opt_ty.sub ≡ types.OPT_ENUM {
+        em.fail_not_yet("printing an enum value")
+        return
+    }
+    elif opt_ty.sub ≡ types.OPT_RECORD {
+        em.fail_not_yet("printing a record value")
+        return
+    }
+    elif opt_ty.sub ≡ types.OPT_INT or opt_ty.sub ≡ types.OPT_NARROW or opt_ty.sub ≡ types.OPT_TEXT {
+        sh ← Shown { is_bool ← false, text ← "§.faber_val"(val_name) }
+    }
+    elif opt_ty.sub ≡ types.OPT_WIDE {
+        sh ← Shown { is_bool ← false, text ← "FaberWideText(§.faber_val)"(val_name) }
+    }
+    elif opt_ty.sub ≡ types.OPT_BOOL {
+        sh ← Shown { is_bool ← true, text ← "§.faber_val"(val_name) }
+    }
+    elif opt_ty.sub ≡ types.OPT_FLOAT or opt_ty.sub ≡ types.OPT_SINGLE {
+        em.need_helper(helpers.H_FLOAT_TEXT)
+        sh ← Shown { is_bool ← false, text ← "§(§.faber_val)"(names.FLOAT_TEXT, val_name) }
+    }
+
+    w.writeln("if §.faber_some then"(val_name))
+    w.writeln("begin")
+    w.writeln(render_show(em, sh, call_name, stream))
+    w.writeln("end")
+    w.writeln("else")
+    w.writeln("    §(§§);"(call_name, stream, none_txt))
+}
+
+fn make_printable(mut state.Emitter em, expr.Operand val) → Shown {
+    let int k ← val.ty.kind
+
+    if k ≡ types.TY_WIDE then return Shown { is_bool ← false, text ← "FaberWideText(§)"(val.text) }
+
+    if k ≡ types.TY_INT or k ≡ types.TY_TEXT or k ≡ types.TY_NARROW then return Shown { is_bool ← false, text ← val.text }
+
+    if k ≡ types.TY_FLOAT or k ≡ types.TY_SINGLE {
+        em.need_helper(helpers.H_FLOAT_TEXT)
+        return Shown { is_bool ← false, text ← "§(§)"(names.FLOAT_TEXT, val.text) }
+    }
+
+    if k ≡ types.TY_BOOL then return Shown { is_bool ← true, text ← val.text }
+
+    if k ≡ types.TY_ENUM {
+        em.fail_not_yet("printing an enum value")
+    }
+    elif k ≡ types.TY_RECORD {
+        em.fail_not_yet("printing a genus value")
+    }
+    elif k ≡ types.TY_OPTION {
+        em.fail_not_yet("printing an optional")
+    }
+    elif k ≡ types.TY_VOID {
+        em.fail_not_yet("printing a value-less call")
+    }
+    else {
+        em.fail_not_yet("printing value")
+    }
+
+    return Shown { is_bool ← false, text ← "" }
+}
+
+fn eval_one_shown_hole(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    int hole_node,
+    bool sole,
+    bool need_snap,
+    mut int effectful
+) → Shown {
+    let expr.Operand val ← statement_value(mut em, mut w, mut rt, hole_node)
+
+    if em.has_err() then return Shown { is_bool ← false, text ← "" }
+
+    let Shown part ← make_printable(mut em, val)
+
+    if em.has_err() then return Shown { is_bool ← false, text ← "" }
+
+    if val.fx.mutates {
+        em.fail_not_yet(effects.ORDER_CONSTRUCT)
+        return Shown { is_bool ← false, text ← "" }
+    }
+
+    let bool eff ← val.fx.io or val.fx.halts
+
+    if eff {
+        effectful ← effectful + 1
+
+        if ¬sole or effectful ≻ 1 {
+            em.fail_not_yet(effects.ORDER_CONSTRUCT)
+            return Shown { is_bool ← false, text ← "" }
+        }
+    }
+
+    if need_snap or eff {
+        let string tmp ← rt.bind_temp("shown", val.ty)
+        w.writeln("§ := §;"(tmp, val.text))
+        return make_printable(mut em, expr.op_atom(tmp, val.ty))
+    }
+
+    return part
+}
+
+fn eval_shown_holes(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    list<int> holes,
+    bool sole,
+    bool snapshot_all
+) → list<Shown> {
+    mut list<Shown> shown ← []
+    mut int effectful ← 0
+
+    for range 0 ‥ holes.length() let idx {
+        let bool need_snap ← snapshot_all or has_later_reduction_in(em.tree, holes, idx + 1)
+        let Shown part ← eval_one_shown_hole(mut em, mut w, mut rt, holes[idx], sole, need_snap, mut effectful)
+
+        if em.has_err() then return []
+
+        shown.append(part)
+    }
+
+    return shown
+}
+
+fn scan_shown_hole_digits(list<b8> bytes, int start) → list<int> {
+    let int n ← bytes.length()
+    mut int pos ← start
+    mut int acc ← 0
+    mut int has_digits ← 0
+
+    for ∞ {
+        if pos ≽ n then break
+
+        let int d ← (bytes[pos] ↦ u8) ↦ int
+
+        if d ≺ 48 or d ≻ 57 then break
+
+        has_digits ← 1
+        acc ← acc * 10 + (d - 48)
+        pos ← pos + 1
+    }
+
+    return [has_digits, acc, pos]
+}
+
+fn flush_shown_lit(mut list<b8> lit, mut list<Shown> out) → void {
+    if lit.length() ≻ 0 {
+        out.append(Shown { is_bool ← false, text ← names.pascal_string(text.decode(lit) ⊥ "") })
+        lit ← []
+    }
+}
+
+fn is_section_mark(list<b8> bytes, int i) → bool {
+    return ((bytes[i] ↦ u8) ↦ int) ≡ 0xC2 and i + 1 ≺ bytes.length() and ((bytes[i + 1] ↦ u8) ↦ int) ≡ 0xA7
+}
+
+fn emit_template_parts(
+    mut state.Emitter em,
+    mut state.CodeWriter w,
+    mut state.Routine rt,
+    string raw,
+    list<int> holes,
+    bool sole,
+    bool snapshot_all,
+    mut list<Shown> out
+) → void {
+    let string decoded ← hir.unescape_faber_text(raw)
+
+    let list<Shown> shown ← eval_shown_holes(mut em, mut w, mut rt, holes, sole, snapshot_all)
+
+    if em.has_err() then return
+
+    let int start_len ← out.length()
+    let list<b8> bytes ← text.encode(decoded)
+    mut list<b8> lit ← []
+    mut int next_idx ← 0
+    mut int i ← 0
+
+    for ∞ {
+        if i ≽ bytes.length() then break
+
+        if is_section_mark(bytes, i) {
+            flush_shown_lit(mut lit, mut out)
+            let list<int> parsed ← scan_shown_hole_digits(bytes, i + 2)
+            i ← parsed[2]
+            let int slot_idx ← when parsed[0] ≢ 0 then parsed[1] else next_idx
+
+            if parsed[0] ≡ 0 {
+                next_idx ← next_idx + 1
+            }
+
+            if slot_idx ≺ 0 or slot_idx ≽ shown.length() {
+                em.fail_unsupported("format slot without an argument")
+                return
+            }
+
+            out.append(shown[slot_idx])
+        }
+        else {
+            lit.append(bytes[i])
+            i ← i + 1
+        }
+    }
+
+    flush_shown_lit(mut lit, mut out)
+
+    if out.length() ≡ start_len {
+        out.append(Shown { is_bool ← false, text ← "''" })
+    }
+}
+
+fn render_show(state.Emitter em, Shown part, string call_name, string stream) → string {
+    if ¬part.is_bool then return "§(§§);"(call_name, stream, part.text)
+
+    return "if § then §(§§) else §(§§);"(
+        part.text,
+        call_name,
+        stream,
+        names.pascal_string(em.display.true_tok),
+        call_name,
+        stream,
+        names.pascal_string(em.display.false_tok)
+    )
+}

@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+diagnostics = ["E1533"]
+
++++ faber
+class Entry {
+    mut int n
+}
+
+fn invalid(mut list<Entry> changed, ref list<Entry> xs) → int {
+    changed.append(Entry {n ← 4})
+    return xs.reduce(fn (int acc, Entry x) ∴ acc + x.n, 0)
+}
+
+main {
+    mut list<Entry> xs ← [Entry {n ← 2}]
+    assert invalid(mut xs, xs) ≡ 6
+}

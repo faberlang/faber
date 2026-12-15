@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::conversio_assign_chain_converts_inner_to_outer_and_stores_both"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia numerus a ← 0
+    varia numerus b ← 0
+    a ↤ (b ↤ "42")
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+}
+
++++ text stdout
+42
+42

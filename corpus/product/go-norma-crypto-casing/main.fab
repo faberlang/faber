@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A package-level Go build carries norma:crypto into the generated module. The
+# private SHA helpers contain names that differ only by first-letter case.
+import from "norma:crypto"
+
+main {
+    let list<b8> data ← |61 62 63|
+
+    do {
+        let list<b8> digest ← crypto.digest<via sha256>(data)
+        console.out ⇇ "§\n"( digest.length())
+    }
+    catch err {
+        console.out ⇇ "§\n"( err)
+    }
+}
+
++++ text stdout
+32

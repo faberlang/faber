@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/entry_exit_test.rs::out_of_range_runtime_exit_values_are_runner_logic_faults"
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "main exit code outside 0..255"
+
++++ faber
+# A run-time exit value outside the POSIX 0..255 range is a runner logic
+# fault, not a wrapped or truncated process status.
+fn status() → int {
+    return 256
+}
+
+main exit status() {
+}
+
++++ text stdout

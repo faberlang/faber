@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/lista_lift_test.rs::list_sum_widens_losslessly_and_traps_only_at_the_store"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "300 does not fit in `u8`"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# The other half of the store rule: the same exact sum stored into a `u8`
+# list traps per element at the store, before anything is printed.
+incipit {
+    sit lista<u8> a ← [200, 100, 50]
+    sit lista<u8> b ← [100, 100, 100]
+    sit lista<u8> c ← a + b
+    console.out ⇇ "§\n"(c)
+}
+
++++ text stdout

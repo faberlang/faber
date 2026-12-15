@@ -1,0 +1,18 @@
++++ toml
+embed = true
+term = "scan-via-prima"
+kind = "reject"
+category = "tensor"
+grammar = ["scan_expr", "scan_op"]
+locale = "la"
+diagnostics = ["E1047"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+@ nucleum
+functio prefixes(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    redde scan via prima ex xs apud [i] filum lane sit value { redde value }
+}

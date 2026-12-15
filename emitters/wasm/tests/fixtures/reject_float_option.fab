@@ -1,0 +1,7 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    let float ∪ none x ← 1.5
+}

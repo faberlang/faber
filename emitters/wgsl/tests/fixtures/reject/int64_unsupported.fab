@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+
++++ faber
+fn add64(int a, int b) → int {
+    return a + b
+}
+
+main {
+    let int r ← add64(1, 2)
+}

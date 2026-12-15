@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-parser/src/name_hole_test.rs::destructuring_before_await_assign_still_requires_a_name"
+locale = "la"
+diagnostics = ["E0110"]
+
++++ faber
+functio f() fiet {
+    fixum [x] ↢ future
+}

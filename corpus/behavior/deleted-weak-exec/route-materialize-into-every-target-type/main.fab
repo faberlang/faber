@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-hir-rust/src/expr/stream_materialize_dispatch_test.rs::stream_materialize_paths_emit_identical_helper_text_for_every_arm"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# One route result materializes into text, a number, bytes, a dynamic value
+# and nothing; the same file reads back the same content each way.
+incipit {
+    sit textus tmp ← ad 'solum:temporarium' ↦ textus
+    sit textus p ← ad 'solum:iunge' ([tmp, "route-materialize-arms.bin"]) ↦ textus
+    sit vacuum w ← ad 'solum:conde' ([p, "xyz"]) ↦ vacuum
+    console.out ⇇ "§\n"(ad 'solum:lege' (p) ↦ textus)
+    console.out ⇇ "§\n"(ad 'solum:mensura' (p) ↦ numerus)
+    sit lista<b8> raw ← ad 'solum:hauri' (p) ↦ lista<b8>
+    console.out ⇇ "§\n"(raw[0] ↦ u8)
+    sit valor any ← ad 'solum:mensura' (p) ↦ valor
+    console.out ⇇ "§\n"(any)
+    sit vacuum d ← ad 'solum:dele' (p) ↦ vacuum
+}
+
++++ text stdout
+xyz
+3
+120
+3

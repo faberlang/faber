@@ -1,0 +1,908 @@
+//! Stateful LSP session, versioned document store, and stdio event loop.
+//!
+//! Tracks open in-memory document snapshots with monotonic generation stamps so
+//! stale diagnostic results are suppressed and closed documents always clear
+//! published diagnostics. The transport loop is generic over `BufRead` and
+//! `Write` so end-to-end protocol tests run in-process without spawning a child
+//! process.
+
+use crate::diagnostics::{
+    convert_ide_diagnostic, file_path_for_uri, inspect_document, uri_for_file_path,
+};
+use crate::index::{DocumentIndex, convert_symbol_kind};
+use crate::position::{LineIndex, apply_range_edit, range_for_text_span};
+use crate::protocol::{
+    DiagnosticOptions, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
+    DidOpenTextDocumentParams, DocumentDiagnosticParams, DocumentSymbolParams, ERR_INTERNAL,
+    ERR_INVALID_PARAMS, ERR_INVALID_REQUEST, ERR_METHOD_NOT_FOUND, ERR_PARSE,
+    ERR_SERVER_NOT_INITIALIZED, FullDocumentDiagnosticReport, Hover, IncomingMessage,
+    InitializeParams, InitializeResult, Location, LspDiagnostic, MarkupContent, OutgoingMessage,
+    OutgoingNotification, OutgoingResponse, PublishDiagnosticsParams, ReferenceParams, RequestId,
+    SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams, SemanticTokensResult,
+    ServerCapabilities, ServerInfo, SymbolInformation, TextDocumentPositionParams,
+    TextDocumentSyncOptions, TransportError, ViewIrParams, ViewIrResult, WorkspaceSymbolParams,
+    read_message, write_message,
+};
+use radix_ide::{
+    IrStage, IrViewProvider, IrViewRequest, LineIndex as IdeLineIndex, SemanticTokenModifiers,
+    SemanticTokenType, UnsupportedIrViewProvider, WorkspaceLocation, WorkspaceSession,
+    encode_lsp_semantic_tokens, semantic_tokens_for_document,
+};
+use radix_module::driver::Config;
+use radix_module::locale::LocalePack;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::io::{BufRead, Write};
+use std::sync::Arc;
+
+/// Runtime configuration injected by the CLI host into [`Server`].
+#[derive(Clone)]
+pub struct ServerConfig {
+    /// Compiler driver config (carries embedded locale loader and product defaults).
+    pub compiler_config: Config,
+    /// Diagnostic rendering locale pack (typically `en`).
+    pub diagnostics_pack: Option<LocalePack>,
+    /// Server version advertised in `initialize.serverInfo`.
+    pub server_version: String,
+    /// Whether `file://` documents resolve sibling/package/`norma:*` imports
+    /// through [`WorkspaceSession`] (default: `true`).
+    pub discover_workspace_imports: bool,
+    /// Optional read-only IR emitter powering the custom `faber/viewIr` request.
+    pub ir_provider: Arc<dyn IrViewProvider>,
+}
+
+impl fmt::Debug for ServerConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ServerConfig")
+            .field("compiler_config", &self.compiler_config)
+            .field("diagnostics_pack", &self.diagnostics_pack.is_some())
+            .field("server_version", &self.server_version)
+            .field(
+                "discover_workspace_imports",
+                &self.discover_workspace_imports,
+            )
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            compiler_config: Config::default(),
+            diagnostics_pack: None,
+            server_version: env!("CARGO_PKG_VERSION").to_owned(),
+            discover_workspace_imports: true,
+            ir_provider: Arc::new(UnsupportedIrViewProvider),
+        }
+    }
+}
+
+/// Versioned in-memory snapshot of one open document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentSnapshot {
+    /// Client-supplied document URI.
+    pub uri: String,
+    /// Latest client document version.
+    pub version: i32,
+    /// Server-assigned monotonic generation for stale-result suppression.
+    pub generation: u64,
+    /// Raw document text (including optional `+++` frontmatter).
+    pub text: String,
+    /// Latest published diagnostics for this snapshot.
+    pub diagnostics: Vec<LspDiagnostic>,
+    /// Semantic and outline index built for this snapshot, when available.
+    pub index: Option<DocumentIndex>,
+}
+
+/// Completed diagnostic analysis tagged with the snapshot identity it analyzed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnalysisResult {
+    /// Target document URI.
+    pub uri: String,
+    /// Document version that was checked.
+    pub version: i32,
+    /// Server generation that was checked.
+    pub generation: u64,
+    /// Computed LSP diagnostics.
+    pub diagnostics: Vec<LspDiagnostic>,
+    /// Computed semantic and outline index, if analysis produced one.
+    pub index: Option<DocumentIndex>,
+}
+
+/// Lifecycle state of the language server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LifecycleState {
+    /// Waiting for `initialize`.
+    Uninitialized,
+    /// Serving requests and notifications.
+    Initialized,
+    /// Received `shutdown`; waiting for `exit`.
+    Shutdown,
+    /// Received `exit` with the process exit code (`0` after `shutdown`, `1` otherwise).
+    Exited(i32),
+}
+
+/// In-memory Faber Language Server state machine.
+pub struct Server {
+    config: ServerConfig,
+    lifecycle: LifecycleState,
+    next_generation: u64,
+    documents: BTreeMap<String, DocumentSnapshot>,
+    workspace: WorkspaceSession,
+}
+
+impl Server {
+    /// Create a new uninitialized server with the given configuration.
+    #[must_use]
+    pub fn new(config: ServerConfig) -> Self {
+        let workspace = WorkspaceSession::new(
+            config.compiler_config.clone(),
+            config.diagnostics_pack.clone(),
+        );
+        Self {
+            config,
+            lifecycle: LifecycleState::Uninitialized,
+            next_generation: 0,
+            documents: BTreeMap::new(),
+            workspace,
+        }
+    }
+
+    /// Return the process exit code once `exit` has been handled, or `None` while running.
+    #[must_use]
+    pub fn exit_code(&self) -> Option<i32> {
+        match self.lifecycle {
+            LifecycleState::Exited(code) => Some(code),
+            LifecycleState::Uninitialized
+            | LifecycleState::Initialized
+            | LifecycleState::Shutdown => None,
+        }
+    }
+
+    /// Borrow the currently open document snapshot for `uri`, if present.
+    #[must_use]
+    pub fn document(&self, uri: &str) -> Option<&DocumentSnapshot> {
+        self.documents.get(uri)
+    }
+
+    /// Commit an analysis result only if it still matches the open document's
+    /// current `(version, generation)`.
+    ///
+    /// Stale or post-close results are discarded and return `None`.
+    pub fn commit_analysis(&mut self, result: AnalysisResult) -> Option<OutgoingMessage> {
+        let snapshot = self.documents.get_mut(&result.uri)?;
+        if snapshot.version != result.version || snapshot.generation != result.generation {
+            return None;
+        }
+        snapshot.diagnostics.clone_from(&result.diagnostics);
+        snapshot.index = result.index;
+        Some(publish_diagnostics_notification(
+            result.uri,
+            Some(result.version),
+            result.diagnostics,
+        ))
+    }
+
+    /// Process one raw JSON-RPC payload and return any outgoing protocol messages.
+    pub fn handle_raw_message(&mut self, raw_json: &str) -> Vec<OutgoingMessage> {
+        let message: IncomingMessage = match serde_json::from_str(raw_json) {
+            Ok(msg) => msg,
+            Err(err) => {
+                return vec![OutgoingMessage::Response(OutgoingResponse::err(
+                    None,
+                    ERR_PARSE,
+                    format!("failed to parse JSON-RPC message: {err}"),
+                ))];
+            }
+        };
+        self.handle_message(message)
+    }
+
+    /// Run the framed stdio LSP loop until `exit` or EOF on `reader`.
+    ///
+    /// Returns the LSP-mandated exit status (`0` if `shutdown` preceded `exit` or EOF,
+    /// `1` if `exit` arrived without `shutdown`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransportError`] if reading or writing a protocol frame fails.
+    pub fn run_stdio<R: BufRead, W: Write>(
+        &mut self,
+        mut reader: R,
+        mut writer: W,
+    ) -> Result<i32, TransportError> {
+        while self.exit_code().is_none() {
+            let Some(raw_json) = read_message(&mut reader)? else {
+                break;
+            };
+            let outgoing = self.handle_raw_message(&raw_json);
+            for message in outgoing {
+                let encoded = message.to_json().map_err(|err| {
+                    TransportError::InvalidHeader(format!(
+                        "failed to encode JSON-RPC response: {err}"
+                    ))
+                })?;
+                write_message(&mut writer, &encoded)?;
+            }
+        }
+        Ok(self.exit_code().unwrap_or(0))
+    }
+
+    fn bump_generation(&mut self) -> u64 {
+        self.next_generation = self.next_generation.saturating_add(1);
+        self.next_generation
+    }
+
+    fn handle_message(&mut self, message: IncomingMessage) -> Vec<OutgoingMessage> {
+        let Some(method) = message.method else {
+            // Ignore client responses or malformed envelopes without a method.
+            return Vec::new();
+        };
+
+        if let Some(id) = message.id {
+            return self.handle_request(id, &method, message.params);
+        }
+        self.handle_notification(&method, message.params)
+    }
+
+    fn handle_request(
+        &mut self,
+        id: RequestId,
+        method: &str,
+        params: Option<Value>,
+    ) -> Vec<OutgoingMessage> {
+        match self.lifecycle {
+            LifecycleState::Uninitialized => {
+                if method != "initialize" {
+                    return vec![OutgoingMessage::Response(OutgoingResponse::err(
+                        Some(id),
+                        ERR_SERVER_NOT_INITIALIZED,
+                        format!("server not initialized before request '{method}'"),
+                    ))];
+                }
+                self.lifecycle = LifecycleState::Initialized;
+                if let Some(init_params) = parse_params::<InitializeParams>(params) {
+                    if let Some(root_uri) = init_params.root_uri
+                        && let Some(root_path) = file_path_for_uri(&root_uri)
+                    {
+                        self.workspace.add_root(&root_path);
+                    }
+                    if let Some(folders) = init_params.workspace_folders {
+                        for folder in folders {
+                            if let Some(root_path) = file_path_for_uri(&folder.uri) {
+                                self.workspace.add_root(&root_path);
+                            }
+                        }
+                    }
+                }
+                let result = InitializeResult {
+                    capabilities: ServerCapabilities {
+                        text_document_sync: TextDocumentSyncOptions {
+                            open_close: true,
+                            change: 1,
+                        },
+                        diagnostic_provider: DiagnosticOptions {
+                            inter_file_dependencies: self.config.discover_workspace_imports,
+                            workspace_diagnostics: false,
+                        },
+                        hover_provider: true,
+                        definition_provider: true,
+                        references_provider: true,
+                        document_symbol_provider: true,
+                        workspace_symbol_provider: self.config.discover_workspace_imports,
+                        semantic_tokens_provider: SemanticTokensOptions {
+                            legend: SemanticTokensLegend {
+                                token_types: SemanticTokenType::LEGEND_NAMES
+                                    .iter()
+                                    .map(|name| (*name).to_owned())
+                                    .collect(),
+                                token_modifiers: SemanticTokenModifiers::LEGEND_NAMES
+                                    .iter()
+                                    .map(|name| (*name).to_owned())
+                                    .collect(),
+                            },
+                            full: true,
+                        },
+                        experimental: Some(json!({
+                            "faber": {
+                                "viewIr": {
+                                    "stages": ["hir", "mir", "kir", "lir"]
+                                }
+                            }
+                        })),
+                    },
+                    server_info: ServerInfo {
+                        name: "faber-lsp".to_owned(),
+                        version: self.config.server_version.clone(),
+                    },
+                };
+                match serde_json::to_value(result) {
+                    Ok(value) => vec![OutgoingMessage::Response(OutgoingResponse::ok(id, value))],
+                    Err(err) => vec![OutgoingMessage::Response(OutgoingResponse::err(
+                        Some(id),
+                        ERR_INVALID_REQUEST,
+                        format!("failed to serialize initialize result: {err}"),
+                    ))],
+                }
+            }
+            LifecycleState::Shutdown | LifecycleState::Exited(_) => {
+                vec![OutgoingMessage::Response(OutgoingResponse::err(
+                    Some(id),
+                    ERR_INVALID_REQUEST,
+                    format!("server is shutting down; refusing request '{method}'"),
+                ))]
+            }
+            LifecycleState::Initialized => match method {
+                "initialize" => vec![OutgoingMessage::Response(OutgoingResponse::err(
+                    Some(id),
+                    ERR_INVALID_REQUEST,
+                    "server is already initialized",
+                ))],
+                "shutdown" => {
+                    self.lifecycle = LifecycleState::Shutdown;
+                    vec![OutgoingMessage::Response(OutgoingResponse::ok(
+                        id,
+                        Value::Null,
+                    ))]
+                }
+                "textDocument/diagnostic" => self.handle_pull_diagnostic(id, params),
+                "textDocument/hover" => self.handle_hover(id, params),
+                "textDocument/definition" => self.handle_definition(id, params),
+                "textDocument/references" => self.handle_references(id, params),
+                "textDocument/documentSymbol" => self.handle_document_symbol(id, params),
+                "textDocument/semanticTokens/full" => self.handle_semantic_tokens_full(id, params),
+                "workspace/symbol" => self.handle_workspace_symbol(id, params),
+                "faber/viewIr" => self.handle_view_ir(id, params),
+                _ => vec![OutgoingMessage::Response(OutgoingResponse::err(
+                    Some(id),
+                    ERR_METHOD_NOT_FOUND,
+                    format!("unsupported LSP request method '{method}'"),
+                ))],
+            },
+        }
+    }
+
+    fn handle_notification(&mut self, method: &str, params: Option<Value>) -> Vec<OutgoingMessage> {
+        if method == "exit" {
+            let code = match self.lifecycle {
+                LifecycleState::Shutdown => 0,
+                LifecycleState::Uninitialized
+                | LifecycleState::Initialized
+                | LifecycleState::Exited(_) => 1,
+            };
+            self.lifecycle = LifecycleState::Exited(code);
+            return Vec::new();
+        }
+
+        if self.lifecycle != LifecycleState::Initialized {
+            return Vec::new();
+        }
+
+        match method {
+            "textDocument/didOpen" => self.handle_did_open(params),
+            "textDocument/didChange" => self.handle_did_change(params),
+            "textDocument/didClose" => self.handle_did_close(params),
+            // Lifecycle and editor housekeeping notifications require no reply.
+            _ => Vec::new(),
+        }
+    }
+
+    fn handle_did_open(&mut self, params: Option<Value>) -> Vec<OutgoingMessage> {
+        let Some(open) = parse_params::<DidOpenTextDocumentParams>(params) else {
+            return Vec::new();
+        };
+        let uri = open.text_document.uri;
+        let version = open.text_document.version;
+        let text = open.text_document.text;
+        let generation = self.bump_generation();
+
+        self.documents.insert(
+            uri.clone(),
+            DocumentSnapshot {
+                uri: uri.clone(),
+                version,
+                generation,
+                text: text.clone(),
+                diagnostics: Vec::new(),
+                index: None,
+            },
+        );
+        self.check_and_publish(&uri, version, generation, &text)
+    }
+
+    fn handle_did_change(&mut self, params: Option<Value>) -> Vec<OutgoingMessage> {
+        let Some(change) = parse_params::<DidChangeTextDocumentParams>(params) else {
+            return Vec::new();
+        };
+        let uri = change.text_document.uri;
+        let version = change.text_document.version;
+
+        let Some(doc) = self.documents.get(&uri) else {
+            return Vec::new();
+        };
+        let mut updated_text = doc.text.clone();
+        for event in change.content_changes {
+            if let Some(range) = event.range {
+                if let Some(next) = apply_range_edit(&updated_text, range, &event.text) {
+                    updated_text = next;
+                }
+            } else {
+                updated_text = event.text;
+            }
+        }
+
+        let generation = self.bump_generation();
+        self.documents.insert(
+            uri.clone(),
+            DocumentSnapshot {
+                uri: uri.clone(),
+                version,
+                generation,
+                text: updated_text.clone(),
+                diagnostics: Vec::new(),
+                index: None,
+            },
+        );
+        self.check_and_publish(&uri, version, generation, &updated_text)
+    }
+
+    fn handle_did_close(&mut self, params: Option<Value>) -> Vec<OutgoingMessage> {
+        let Some(close) = parse_params::<DidCloseTextDocumentParams>(params) else {
+            return Vec::new();
+        };
+        let uri = close.text_document.uri;
+        self.documents.remove(&uri);
+        if self.config.discover_workspace_imports
+            && let Some(path) = file_path_for_uri(&uri)
+        {
+            self.workspace.remove_overlay(&path);
+        }
+        vec![publish_diagnostics_notification(uri, None, Vec::new())]
+    }
+
+    fn handle_pull_diagnostic(&self, id: RequestId, params: Option<Value>) -> Vec<OutgoingMessage> {
+        let Some(req) = parse_params::<DocumentDiagnosticParams>(params) else {
+            return vec![OutgoingMessage::Response(OutgoingResponse::err(
+                Some(id),
+                ERR_INVALID_PARAMS,
+                "invalid textDocument/diagnostic parameters",
+            ))];
+        };
+        let items = self
+            .documents
+            .get(&req.text_document.uri)
+            .map(|doc| doc.diagnostics.clone())
+            .unwrap_or_default();
+        let report = FullDocumentDiagnosticReport {
+            kind: "full".to_owned(),
+            items,
+        };
+        match serde_json::to_value(report) {
+            Ok(value) => vec![OutgoingMessage::Response(OutgoingResponse::ok(id, value))],
+            Err(err) => vec![OutgoingMessage::Response(OutgoingResponse::err(
+                Some(id),
+                ERR_INVALID_REQUEST,
+                format!("failed to serialize diagnostic report: {err}"),
+            ))],
+        }
+    }
+
+    fn handle_hover(&mut self, id: RequestId, params: Option<Value>) -> Vec<OutgoingMessage> {
+        let Some(req) = parse_params::<TextDocumentPositionParams>(params) else {
+            return vec![OutgoingMessage::Response(OutgoingResponse::err(
+                Some(id),
+                ERR_INVALID_PARAMS,
+                "invalid textDocument/hover parameters",
+            ))];
+        };
+        let hover = self.resolve_hover(&req.text_document.uri, req.position);
+        let value = match hover {
+            Some(hover) => match serde_json::to_value(hover) {
+                Ok(val) => val,
+                Err(err) => {
+                    return vec![OutgoingMessage::Response(OutgoingResponse::err(
+                        Some(id),
+                        ERR_INVALID_REQUEST,
+                        format!("failed to serialize hover result: {err}"),
+                    ))];
+                }
+            },
+            None => Value::Null,
+        };
+        vec![OutgoingMessage::Response(OutgoingResponse::ok(id, value))]
+    }
+
+    fn handle_definition(&mut self, id: RequestId, params: Option<Value>) -> Vec<OutgoingMessage> {
+        let Some(req) = parse_params::<TextDocumentPositionParams>(params) else {
+            return vec![OutgoingMessage::Response(OutgoingResponse::err(
+                Some(id),
+                ERR_INVALID_PARAMS,
+                "invalid textDocument/definition parameters",
+            ))];
+        };
+        let location = self.resolve_definition(&req.text_document.uri, req.position);
+        let value = match location {
+            Some(loc) => match serde_json::to_value(loc) {
+                Ok(val) => val,
+                Err(err) => {
+                    return vec![OutgoingMessage::Response(OutgoingResponse::err(
+                        Some(id),
+                        ERR_INVALID_REQUEST,
+                        format!("failed to serialize definition result: {err}"),
+                    ))];
+                }
+            },
+            None => Value::Null,
+        };
+        vec![OutgoingMessage::Response(OutgoingResponse::ok(id, value))]
+    }
+
+    fn handle_references(&mut self, id: RequestId, params: Option<Value>) -> Vec<OutgoingMessage> {
+        let Some(req) = parse_params::<ReferenceParams>(params) else {
+            return vec![OutgoingMessage::Response(OutgoingResponse::err(
+                Some(id),
+                ERR_INVALID_PARAMS,
+                "invalid textDocument/references parameters",
+            ))];
+        };
+        let locations = self.resolve_references(
+            &req.text_document.uri,
+            req.position,
+            req.context.include_declaration,
+        );
+        match serde_json::to_value(locations) {
+            Ok(value) => vec![OutgoingMessage::Response(OutgoingResponse::ok(id, value))],
+            Err(err) => vec![OutgoingMessage::Response(OutgoingResponse::err(
+                Some(id),
+                ERR_INVALID_REQUEST,
+                format!("failed to serialize references result: {err}"),
+            ))],
+        }
+    }
+
+    fn handle_document_symbol(&self, id: RequestId, params: Option<Value>) -> Vec<OutgoingMessage> {
+        let Some(req) = parse_params::<DocumentSymbolParams>(params) else {
+            return vec![OutgoingMessage::Response(OutgoingResponse::err(
+                Some(id),
+                ERR_INVALID_PARAMS,
+                "invalid textDocument/documentSymbol parameters",
+            ))];
+        };
+        let symbols = self
+            .documents
+            .get(&req.text_document.uri)
+            .and_then(|doc| doc.index.as_ref())
+            .map(|index| index.document_symbols().to_vec())
+            .unwrap_or_default();
+        match serde_json::to_value(symbols) {
+            Ok(value) => vec![OutgoingMessage::Response(OutgoingResponse::ok(id, value))],
+            Err(err) => vec![OutgoingMessage::Response(OutgoingResponse::err(
+                Some(id),
+                ERR_INVALID_REQUEST,
+                format!("failed to serialize document symbols: {err}"),
+            ))],
+        }
+    }
+
+    fn handle_workspace_symbol(
+        &mut self,
+        id: RequestId,
+        params: Option<Value>,
+    ) -> Vec<OutgoingMessage> {
+        let query = parse_params::<WorkspaceSymbolParams>(params)
+            .map(|p| p.query)
+            .unwrap_or_default();
+        let hits = self.workspace.workspace_symbols(&query);
+        let mut items = Vec::with_capacity(hits.len());
+        for ws_hit in hits {
+            let Ok(text) = self.workspace.read_text(&ws_hit.path) else {
+                continue;
+            };
+            let line_index = LineIndex::new(&text);
+            let container_name = ws_hit.hit.qualified_name.as_deref().and_then(|q| {
+                q.rsplit_once('.')
+                    .map(|(container, _)| container.to_owned())
+            });
+            items.push(SymbolInformation {
+                name: ws_hit.hit.name,
+                kind: convert_symbol_kind(ws_hit.hit.kind),
+                location: Location {
+                    uri: uri_for_file_path(&ws_hit.path),
+                    range: range_for_text_span(&line_index, ws_hit.hit.selection_span),
+                },
+                container_name,
+            });
+        }
+        match serde_json::to_value(items) {
+            Ok(value) => vec![OutgoingMessage::Response(OutgoingResponse::ok(id, value))],
+            Err(err) => vec![OutgoingMessage::Response(OutgoingResponse::err(
+                Some(id),
+                ERR_INVALID_REQUEST,
+                format!("failed to serialize workspace symbols: {err}"),
+            ))],
+        }
+    }
+
+    fn resolve_hover(&mut self, uri: &str, position: crate::protocol::Position) -> Option<Hover> {
+        if self.config.discover_workspace_imports
+            && let Some(path) = file_path_for_uri(uri)
+            && let Some(doc_text) = self.documents.get(uri).map(|doc| doc.text.clone())
+        {
+            let line_index = LineIndex::new(&doc_text);
+            let raw_byte = line_index.byte_at_position(position)?;
+            if let Some(info) = self.workspace.hover(&path, raw_byte) {
+                return Some(Hover {
+                    contents: MarkupContent {
+                        kind: "markdown".to_owned(),
+                        value: info.markdown,
+                    },
+                    range: Some(range_for_text_span(&line_index, info.span)),
+                });
+            }
+        }
+        self.documents.get(uri).and_then(|doc| {
+            doc.index
+                .as_ref()
+                .and_then(|index| index.hover(&doc.text, position))
+        })
+    }
+
+    fn resolve_definition(
+        &mut self,
+        uri: &str,
+        position: crate::protocol::Position,
+    ) -> Option<Location> {
+        if self.config.discover_workspace_imports
+            && let Some(path) = file_path_for_uri(uri)
+            && let Some(doc_text) = self.documents.get(uri).map(|doc| doc.text.clone())
+        {
+            let line_index = LineIndex::new(&doc_text);
+            let raw_byte = line_index.byte_at_position(position)?;
+            if let Some(loc) = self.workspace.definition(&path, raw_byte) {
+                return self.workspace_location_to_lsp(&loc);
+            }
+        }
+        self.documents.get(uri).and_then(|doc| {
+            doc.index
+                .as_ref()
+                .and_then(|index| index.definition(&doc.uri, &doc.text, position))
+        })
+    }
+
+    fn resolve_references(
+        &mut self,
+        uri: &str,
+        position: crate::protocol::Position,
+        include_declaration: bool,
+    ) -> Vec<Location> {
+        if self.config.discover_workspace_imports
+            && let Some(path) = file_path_for_uri(uri)
+            && let Some(doc_text) = self.documents.get(uri).map(|doc| doc.text.clone())
+        {
+            let line_index = LineIndex::new(&doc_text);
+            if let Some(raw_byte) = line_index.byte_at_position(position) {
+                let ws_locs = self
+                    .workspace
+                    .references(&path, raw_byte, include_declaration);
+                if !ws_locs.is_empty() {
+                    return ws_locs
+                        .iter()
+                        .filter_map(|loc| self.workspace_location_to_lsp(loc))
+                        .collect();
+                }
+            }
+        }
+        self.documents
+            .get(uri)
+            .and_then(|doc| {
+                doc.index.as_ref().map(|index| {
+                    index.references(&doc.uri, &doc.text, position, include_declaration)
+                })
+            })
+            .unwrap_or_default()
+    }
+
+    fn handle_semantic_tokens_full(
+        &self,
+        id: RequestId,
+        params: Option<Value>,
+    ) -> Vec<OutgoingMessage> {
+        let Some(params) = parse_params::<SemanticTokensParams>(params) else {
+            return vec![OutgoingMessage::Response(OutgoingResponse::err(
+                Some(id),
+                ERR_INVALID_PARAMS,
+                "invalid textDocument/semanticTokens/full parameters",
+            ))];
+        };
+        let uri = params.text_document.uri;
+        let path = file_path_for_uri(&uri);
+        let (text, ide_index) = if let Some(doc) = self.documents.get(&uri) {
+            (
+                doc.text.clone(),
+                doc.index.as_ref().map(DocumentIndex::inner),
+            )
+        } else if let Some(file_path) = path.as_deref()
+            && let Ok(disk_text) = self.workspace.read_text(file_path)
+        {
+            (disk_text, None)
+        } else {
+            return vec![OutgoingMessage::Response(OutgoingResponse::ok(
+                id,
+                json!({ "data": [] }),
+            ))];
+        };
+        let name = path
+            .as_ref()
+            .map_or_else(|| uri.clone(), |p| p.display().to_string());
+        let tokens =
+            semantic_tokens_for_document(&name, &text, ide_index, &self.config.compiler_config);
+        let line_index = IdeLineIndex::new(&text);
+        let data = encode_lsp_semantic_tokens(&line_index, &tokens);
+        let payload = SemanticTokensResult { data };
+        match serde_json::to_value(payload) {
+            Ok(value) => vec![OutgoingMessage::Response(OutgoingResponse::ok(id, value))],
+            Err(err) => vec![OutgoingMessage::Response(OutgoingResponse::err(
+                Some(id),
+                ERR_INTERNAL,
+                format!("failed to serialize semantic tokens: {err}"),
+            ))],
+        }
+    }
+
+    fn handle_view_ir(&self, id: RequestId, params: Option<Value>) -> Vec<OutgoingMessage> {
+        let Some(params) = parse_params::<ViewIrParams>(params) else {
+            return vec![OutgoingMessage::Response(OutgoingResponse::err(
+                Some(id),
+                ERR_INVALID_PARAMS,
+                "invalid faber/viewIr parameters: expected { textDocument: { uri }, stage, profile? }",
+            ))];
+        };
+        let Some(stage) = IrStage::parse(&params.stage) else {
+            return vec![OutgoingMessage::Response(OutgoingResponse::err(
+                Some(id),
+                ERR_INVALID_PARAMS,
+                format!(
+                    "unsupported IR stage '{}': expected one of 'hir', 'mir', 'kir', 'lir'",
+                    params.stage
+                ),
+            ))];
+        };
+        let uri = params.text_document.uri;
+        let path = file_path_for_uri(&uri);
+        let source = if let Some(doc) = self.documents.get(&uri) {
+            doc.text.clone()
+        } else if let Some(file_path) = path.as_deref() {
+            match self.workspace.read_text(file_path) {
+                Ok(text) => text,
+                Err(err) => {
+                    return vec![OutgoingMessage::Response(OutgoingResponse::err(
+                        Some(id),
+                        ERR_INVALID_PARAMS,
+                        err,
+                    ))];
+                }
+            }
+        } else {
+            return vec![OutgoingMessage::Response(OutgoingResponse::err(
+                Some(id),
+                ERR_INVALID_PARAMS,
+                format!("document '{uri}' is not open and is not a readable file:// URI"),
+            ))];
+        };
+
+        let name = path
+            .as_ref()
+            .map_or_else(|| uri.clone(), |p| p.display().to_string());
+        let request = IrViewRequest {
+            name: &name,
+            source: &source,
+            path: path.as_deref(),
+            stage,
+            profile: params.profile.as_deref(),
+            overlays: Some(self.workspace.overlays()),
+        };
+        match self.config.ir_provider.emit_ir(&request) {
+            Ok(output) => {
+                let payload = ViewIrResult {
+                    uri,
+                    stage: output.stage.as_str().to_owned(),
+                    section_header: output.section_header,
+                    sexp: output.sexp,
+                    document: output.document,
+                };
+                match serde_json::to_value(payload) {
+                    Ok(value) => vec![OutgoingMessage::Response(OutgoingResponse::ok(id, value))],
+                    Err(err) => vec![OutgoingMessage::Response(OutgoingResponse::err(
+                        Some(id),
+                        ERR_INTERNAL,
+                        format!("failed to serialize faber/viewIr result: {err}"),
+                    ))],
+                }
+            }
+            Err(err) => vec![OutgoingMessage::Response(OutgoingResponse::err(
+                Some(id),
+                ERR_INTERNAL,
+                err,
+            ))],
+        }
+    }
+
+    fn workspace_location_to_lsp(&self, loc: &WorkspaceLocation) -> Option<Location> {
+        let text = self.workspace.read_text(&loc.path).ok()?;
+        let line_index = LineIndex::new(&text);
+        Some(Location {
+            uri: uri_for_file_path(&loc.path),
+            range: range_for_text_span(&line_index, loc.span),
+        })
+    }
+
+    fn check_and_publish(
+        &mut self,
+        uri: &str,
+        version: i32,
+        generation: u64,
+        text: &str,
+    ) -> Vec<OutgoingMessage> {
+        let (diagnostics, index) = if self.config.discover_workspace_imports
+            && let Some(path) = file_path_for_uri(uri)
+        {
+            self.workspace.set_overlay(&path, text.to_owned());
+            if let Ok((raw, analysis)) = self.workspace.analyze_file(&path) {
+                let line_index = LineIndex::new(raw);
+                let diagnostics = analysis
+                    .diagnostics
+                    .iter()
+                    .map(|diag| convert_ide_diagnostic(&line_index, diag))
+                    .collect();
+                let index = DocumentIndex::from_ide(raw, analysis.index.clone());
+                (diagnostics, index)
+            } else {
+                inspect_document(
+                    uri,
+                    text,
+                    &self.config.compiler_config,
+                    self.config.diagnostics_pack.as_ref(),
+                )
+            }
+        } else {
+            inspect_document(
+                uri,
+                text,
+                &self.config.compiler_config,
+                self.config.diagnostics_pack.as_ref(),
+            )
+        };
+        let result = AnalysisResult {
+            uri: uri.to_owned(),
+            version,
+            generation,
+            diagnostics,
+            index: Some(index),
+        };
+        self.commit_analysis(result).into_iter().collect()
+    }
+}
+
+fn parse_params<T: DeserializeOwned>(params: Option<Value>) -> Option<T> {
+    let value = params?;
+    serde_json::from_value(value).ok()
+}
+
+fn publish_diagnostics_notification(
+    uri: String,
+    version: Option<i32>,
+    diagnostics: Vec<LspDiagnostic>,
+) -> OutgoingMessage {
+    let payload = PublishDiagnosticsParams {
+        uri,
+        version,
+        diagnostics,
+    };
+    let params = serde_json::to_value(payload).unwrap_or_else(|_| json!({}));
+    OutgoingMessage::Notification(OutgoingNotification::new(
+        "textDocument/publishDiagnostics",
+        params,
+    ))
+}

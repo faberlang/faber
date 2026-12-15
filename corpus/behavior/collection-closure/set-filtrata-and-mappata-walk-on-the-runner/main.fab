@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower_test.rs::set_filter_and_map_walk_on_the_runner"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A copia receiver walks the collection transform; the set result is
+# unordered (design note), so each result is sorted before printing.
+incipit {
+    sit copia<numerus> s ← [1, 2, 3]
+    sit copia<numerus> f ← s.filtrata(functio (numerus x) ∴ x ≻ 1)
+    sit copia<numerus> m ← s.mappata(functio (numerus x) → numerus ∴ x % 2)
+    console.out ⇇ "§\n"(ordinata via ascendens ex f)
+    console.out ⇇ "§\n"(ordinata via ascendens ex m)
+}
+
++++ text stdout
+[2, 3]
+[0, 1]

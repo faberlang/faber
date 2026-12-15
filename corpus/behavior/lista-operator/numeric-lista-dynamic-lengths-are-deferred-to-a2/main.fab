@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::numeric_lista_dynamic_lengths_are_deferred_to_a2"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio dynamic(lista<numerus> a, lista<numerus> b) → lista<numerus> {
+    redde a + b
+}

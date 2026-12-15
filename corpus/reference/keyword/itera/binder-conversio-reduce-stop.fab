@@ -1,0 +1,30 @@
++++ toml
+embed = true
+term = "binder-conversio-reduce-stop"
+kind = "keyword"
+grammar = ["reducta_expr", "conversio_tail"]
+category = "loop"
+canonical = false
+summary = "A reduction binder conversion stops on an out-of-range element."
+syntax = "reducta via summa ex 300 … 300 sit j ↦ u8 ∴ j ↦ numerus"
+related = ["reducta", "conversio"]
+locale = "la"
+no_expected = "traps-by-design"
+
+[case.expect]
+exit = 65
+stderr_contains = "integer conversion out of range"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio total() → numerus {
+    redde reducta via summa ex 300 … 300 sit j ↦ u8 ∴ j ↦ numerus
+}
+
+incipit {
+    console.out ⇇ "§\n"(total())
+}

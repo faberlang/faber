@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-module/src/mir/lista_lift_test.rs::list_sum_widens_losslessly_and_traps_only_at_the_store"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# F9 19(g): the sum of two `u8` lists is exact — math happens in the ether,
+# and the wider `u16` store keeps every element.
+incipit {
+    sit lista<u8> a ← [200, 100, 50]
+    sit lista<u8> b ← [100, 100, 100]
+    sit lista<u16> c ← a + b
+    console.out ⇇ "§\n"(c)
+    sit lista<u16> d ← a ⊙ b
+    console.out ⇇ "§\n"(d)
+    sit lista<u16> e ← a + 300
+    console.out ⇇ "§\n"(e)
+}
+
++++ text stdout
+[300, 200, 150]
+[20000, 10000, 5000]
+[500, 400, 350]

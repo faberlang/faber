@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor slice view crosses packed row padding"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An inner-axis slice of a packed tensor cuts inside a row-padded word and
+# fails closed at run time: axis 0 keeps whole rows, but restricting
+# the last axis crosses the row-padding boundary.
+main {
+    let list<unsigned[6]> xs ← [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    let tensor<unsigned[6], [3, 4]> t ← xs ↦ tensor<unsigned[6], [3, 4]>
+    let tensor<unsigned[6], [3, 2]> left ← t[[0 ‥ 3, 0 ‥ 2]]
+    console.out ⇇ "§\n"(left[[0, 1]])
+}

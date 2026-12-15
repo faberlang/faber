@@ -1,0 +1,1274 @@
+//! Private representation classification, physical aggregate layouts, and neutral runtime imports.
+//!
+//! Layout metadata stays private to `radix-lir-lower`. The emitted [`radix_lir::Program`] carries
+//! only schema-1 stack-slot sizes, alignments, byte offsets, and explicit `faber-rt-v1` imports.
+
+use crate::{LowerError, ScalarInfo, ScalarPolicy, classify_scalar_type, refuse};
+use radix_abi::{
+    SYMBOL_ARRAY_GET, SYMBOL_ARRAY_LENGTH, SYMBOL_ARRAY_NEW, SYMBOL_ARRAY_PUSH, SYMBOL_ARRAY_SET,
+    SYMBOL_ASCII_EQ, SYMBOL_ASCII_NE, SYMBOL_MAP_GET, SYMBOL_MAP_NEW, SYMBOL_MAP_PUT,
+    SYMBOL_SERMO_MATERIALIZE_TEXT, SYMBOL_SERMO_MATERIALIZE_VALOR, SYMBOL_SERMO_OPEN,
+    SYMBOL_SERMO_RELEASE_STORAGE, SYMBOL_SERMO_SET_OPENER, SYMBOL_TEXT_CONCAT, SYMBOL_TEXT_EQ,
+    SYMBOL_TEXT_F64, SYMBOL_TEXT_I1, SYMBOL_TEXT_I64, SYMBOL_TEXT_NE, SYMBOL_TRAP,
+    SYMBOL_VALOR_ARRAY, SYMBOL_VALOR_ASCII, SYMBOL_VALOR_F64, SYMBOL_VALOR_GET_F64_OR,
+    SYMBOL_VALOR_GET_I1_OR, SYMBOL_VALOR_GET_I64_OR, SYMBOL_VALOR_GET_MAP_OR,
+    SYMBOL_VALOR_GET_TEXT_OR, SYMBOL_VALOR_I1, SYMBOL_VALOR_I64, SYMBOL_VALOR_IS, SYMBOL_VALOR_MAP,
+    SYMBOL_VALOR_NIHIL, SYMBOL_VALOR_OCTETI, SYMBOL_VALOR_TEXT, VALUE_KIND_F32, VALUE_KIND_F64,
+    VALUE_KIND_I1, VALUE_KIND_I8, VALUE_KIND_I16, VALUE_KIND_I32, VALUE_KIND_I64, VALUE_KIND_PTR,
+    VALUE_KIND_TEXT, VALUE_KIND_U8, VALUE_KIND_U16, VALUE_KIND_U32, VALUE_KIND_U64,
+    VALUE_KIND_VALOR,
+};
+use radix_hir::DefId;
+use radix_lexer::Symbol;
+use radix_lir::{CallConv, DataId, DataObject, Import, ImportId, Sig, Ty};
+use radix_mir::{
+    MirIntrinsic, MirProgram, MirStatementKind, MirStructLayout, MirType, MirValidationContext,
+    resolve_struct_layout,
+};
+use radix_types::{IndexExpr, Primitive, Type, TypeId};
+use std::collections::{HashMap, HashSet};
+
+/// Safety ceiling for a single inline physical stack layout (1 MiB).
+pub(crate) const MAX_PHYSICAL_LAYOUT_BYTES: u32 = 1024 * 1024;
+
+/// Maximum alias-peeling depth to guard against cyclic type aliases.
+const MAX_ALIAS_DEPTH: usize = 64;
+
+/// Static/runtime pointer-carried handle family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum HandleKind {
+    /// UTF-8 text handle pointing to `[len: i64 (LE), utf8_bytes...]`.
+    Text,
+    /// NUL-terminated ASCII payload pointer `[ascii_bytes..., 0u8]`.
+    Ascii,
+    /// Byte sequence handle pointing to `[len: i64 (LE), bytes...]`.
+    Bytes,
+    /// Opaque dynamic `value`/`json` runtime handle (`faber-rt-v1`).
+    Value,
+    /// Opaque runtime-owned `map<K, V>` handle (`faber-rt-v1`).
+    Map,
+    /// Opaque runtime-owned channel stream handle (`faber-rt-v1`).
+    Channel,
+}
+
+/// Lowering-private representation classification for a MIR type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ValueRepr {
+    /// Semantic `vacuum`: erased from signatures, slots, and SSA values.
+    Void,
+    /// Semantic `nihil` (`Primitive::None`): zero-sized statically absent value.
+    Nil,
+    /// Uninhabited `numquam`: distinct from [`Self::Void`].
+    Never,
+    /// Machine scalar carried directly in an SSA [`Ty`].
+    Scalar(ScalarInfo),
+    /// Inline physical aggregate stored in a function-local stack slot.
+    Physical(PhysicalLayout),
+    /// Opaque runtime-owned growable array carried as a `Ty::Ptr` handle over `faber-rt-v1`.
+    RuntimeArray(RuntimeArrayInfo),
+    /// Pointer-carried text, ASCII, or byte sequence handle (`Ty::Ptr`).
+    Handle(HandleKind),
+}
+
+impl ValueRepr {
+    /// Byte size when stored inside a physical stack layout.
+    pub(crate) const fn storage_size(&self) -> u32 {
+        match self {
+            Self::Void | Self::Nil | Self::Never => 0,
+            Self::Scalar(info) => info.ty.canonical_byte_size(),
+            Self::Physical(layout) => layout.size,
+            Self::RuntimeArray(_) | Self::Handle(_) => Ty::Ptr.canonical_byte_size(),
+        }
+    }
+
+    /// Required byte alignment when stored inside a physical stack layout (always power of two).
+    pub(crate) const fn storage_align(&self) -> u32 {
+        match self {
+            Self::Void | Self::Nil | Self::Never => 1,
+            Self::Scalar(info) => info.ty.canonical_byte_size(),
+            Self::Physical(layout) => layout.align,
+            Self::RuntimeArray(_) | Self::Handle(_) => Ty::Ptr.canonical_byte_size(),
+        }
+    }
+}
+
+/// Scalar element carrier metadata for a runtime-backed `Type::Array(T)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RuntimeArrayInfo {
+    pub(crate) elem: ScalarInfo,
+    pub(crate) value_kind: u32,
+}
+
+/// Resolved inline byte layout for a physical aggregate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PhysicalLayout {
+    pub(crate) size: u32,
+    pub(crate) align: u32,
+    pub(crate) kind: AggregateLayoutKind,
+}
+
+/// Named field inside a structural record or nominal struct layout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FieldLayout {
+    pub(crate) name: Symbol,
+    pub(crate) offset: u32,
+    pub(crate) repr: ValueRepr,
+}
+
+/// Positional member inside a tuple layout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TupleMemberLayout {
+    pub(crate) offset: u32,
+    pub(crate) repr: ValueRepr,
+}
+
+/// One variant of a nominal tagged `enum` / `discretio` layout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VariantLayout {
+    pub(crate) def: DefId,
+    pub(crate) tag: i32,
+    /// Variant payload fields in declaration order, with byte offsets relative to
+    /// the start of the enclosing enum storage (always `>= payload_offset`).
+    pub(crate) fields: Vec<FieldLayout>,
+}
+
+/// One member of a general tagged `union` (`A ∪ B ...`) layout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnionMemberLayout {
+    /// Semantic type of this union member, or `None` when synthesized for `Primitive::None`.
+    pub(crate) ty: Option<TypeId>,
+    pub(crate) tag: i32,
+    pub(crate) repr: ValueRepr,
+}
+
+/// Structural shape of an inline physical aggregate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AggregateLayoutKind {
+    /// Structural record with fields ordered lexically by interned label.
+    Record(Vec<FieldLayout>),
+    /// Nominal `genus` struct with fields in declaration order.
+    Struct {
+        def: DefId,
+        fields: Vec<FieldLayout>,
+    },
+    /// Positional tuple with members in type-element order.
+    Tuple(Vec<TupleMemberLayout>),
+    /// Inline fixed-capacity array storing an `i64` live length at offset `0`
+    /// followed by `capacity` contiguous elements starting at `data_offset`.
+    BoundedArray {
+        elem: Box<ValueRepr>,
+        capacity: u32,
+        elem_stride: u32,
+        data_offset: u32,
+    },
+    /// Inline nullable value (`T ∪ none`): `i8` presence tag at offset `0`
+    /// (`0` = absent / `none`, `1` = present / `some`) followed by the aligned
+    /// payload at `payload_offset`.
+    Option {
+        payload_ty: TypeId,
+        payload: Box<ValueRepr>,
+        payload_offset: u32,
+    },
+    /// Nominal tagged `enum` / `discretio`: `i32` discriminant tag at offset `0`
+    /// (`0..variants.len()` in declaration order) followed by the active variant's
+    /// payload fields starting at `payload_offset`.
+    Enum {
+        def: DefId,
+        payload_offset: u32,
+        variants: Vec<VariantLayout>,
+    },
+    /// General inline tagged union (`A ∪ B ...`): `i32` member tag at offset `0`
+    /// (`0..members.len()` in canonical order) followed by the active member's
+    /// payload at `payload_offset`.
+    Union {
+        payload_offset: u32,
+        members: Vec<UnionMemberLayout>,
+    },
+}
+
+/// Deduplicated program-level read-only data table (`Program.data`).
+#[derive(Debug, Default)]
+pub(crate) struct DataTable {
+    objects: Vec<DataObject>,
+    by_key: HashMap<(HandleKind, Vec<u8>), DataId>,
+}
+
+impl DataTable {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn into_vec(self) -> Vec<DataObject> {
+        self.objects
+    }
+
+    fn intern(&mut self, kind: HandleKind, align: u32, bytes: Vec<u8>) -> DataId {
+        let key = (kind, bytes);
+        if let Some(&id) = self.by_key.get(&key) {
+            return id;
+        }
+        let idx = u32::try_from(self.objects.len()).unwrap_or(u32::MAX);
+        let id = DataId(idx);
+        let prefix = match kind {
+            HandleKind::Text => "str",
+            HandleKind::Ascii => "ascii",
+            HandleKind::Bytes => "bytes",
+            HandleKind::Value | HandleKind::Map | HandleKind::Channel => "handle",
+        };
+        self.objects.push(DataObject {
+            id,
+            name: format!("__faber_{prefix}_{idx}"),
+            align,
+            readonly: true,
+            section: None,
+            bytes: key.1.clone(),
+        });
+        self.by_key.insert(key, id);
+        id
+    }
+
+    /// Intern a UTF-8 text literal as `[len: i64 (LE), utf8_bytes...]` (8-byte aligned).
+    pub(crate) fn intern_text(&mut self, text: &str) -> DataId {
+        self.intern_length_prefixed(HandleKind::Text, text.as_bytes())
+    }
+
+    /// Intern a byte literal as `[len: i64 (LE), raw_bytes...]` (8-byte aligned).
+    pub(crate) fn intern_bytes(&mut self, raw: &[u8]) -> DataId {
+        self.intern_length_prefixed(HandleKind::Bytes, raw)
+    }
+
+    /// Intern an ASCII literal as a NUL-terminated byte sequence `[ascii_bytes..., 0u8]`.
+    pub(crate) fn intern_ascii(&mut self, raw: &str) -> DataId {
+        let mut buf = Vec::with_capacity(raw.len() + 1);
+        buf.extend_from_slice(raw.as_bytes());
+        buf.push(0);
+        self.intern(HandleKind::Ascii, 1, buf)
+    }
+
+    fn intern_length_prefixed(&mut self, kind: HandleKind, payload: &[u8]) -> DataId {
+        let len = i64::try_from(payload.len()).unwrap_or(i64::MAX);
+        let mut buf = Vec::with_capacity(8 + payload.len());
+        buf.extend_from_slice(&len.to_le_bytes());
+        buf.extend_from_slice(payload);
+        self.intern(kind, 8, buf)
+    }
+}
+
+/// Deduplicated program-level `faber-rt-v1` import table.
+#[derive(Debug, Default)]
+pub(crate) struct ImportTable {
+    thread_arena: bool,
+    imports: Vec<Import>,
+    by_name: HashMap<String, ImportId>,
+}
+
+impl ImportTable {
+    pub(crate) fn new(thread_arena: bool) -> Self {
+        Self {
+            thread_arena,
+            imports: Vec::new(),
+            by_name: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn into_vec(self) -> Vec<Import> {
+        self.imports
+    }
+
+    fn intern(&mut self, name: &str, params: Vec<Ty>, rets: Vec<Ty>) -> ImportId {
+        if let Some(&id) = self.by_name.get(name) {
+            return id;
+        }
+        let mut full_params = Vec::with_capacity(params.len() + usize::from(self.thread_arena));
+        if self.thread_arena {
+            full_params.push(Ty::Ptr);
+        }
+        full_params.extend(params);
+        let id = ImportId(u32::try_from(self.imports.len()).unwrap_or(u32::MAX));
+        self.imports.push(Import {
+            id,
+            name: name.to_owned(),
+            sig: Sig {
+                params: full_params,
+                rets,
+                cc: CallConv::PlatformC,
+            },
+        });
+        self.by_name.insert(name.to_owned(), id);
+        id
+    }
+
+    /// `__faber_rt_v1_array_new([arena: ptr], elem_kind: i32) -> ptr`
+    pub(crate) fn array_new(&mut self) -> ImportId {
+        self.intern(SYMBOL_ARRAY_NEW, vec![Ty::I32], vec![Ty::Ptr])
+    }
+
+    /// `__faber_rt_v1_array_push([arena: ptr], handle: ptr, val: i64) -> ptr`
+    pub(crate) fn array_push(&mut self) -> ImportId {
+        self.intern(SYMBOL_ARRAY_PUSH, vec![Ty::Ptr, Ty::I64], vec![Ty::Ptr])
+    }
+
+    /// `__faber_rt_v1_array_length([arena: ptr], handle: ptr) -> i64`
+    pub(crate) fn array_length(&mut self) -> ImportId {
+        self.intern(SYMBOL_ARRAY_LENGTH, vec![Ty::Ptr], vec![Ty::I64])
+    }
+
+    /// `__faber_rt_v1_array_get([arena: ptr], handle: ptr, idx: i64) -> i64`
+    pub(crate) fn array_get(&mut self) -> ImportId {
+        self.intern(SYMBOL_ARRAY_GET, vec![Ty::Ptr, Ty::I64], vec![Ty::I64])
+    }
+
+    /// `__faber_rt_v1_array_set([arena: ptr], handle: ptr, idx: i64, val: i64)`
+    pub(crate) fn array_set(&mut self) -> ImportId {
+        self.intern(SYMBOL_ARRAY_SET, vec![Ty::Ptr, Ty::I64, Ty::I64], vec![])
+    }
+
+    /// `__faber_rt_v1_trap([arena: ptr], message: ptr, kind: i32)`
+    pub(crate) fn trap(&mut self) -> ImportId {
+        self.intern(SYMBOL_TRAP, vec![Ty::Ptr, Ty::I32], vec![])
+    }
+
+    pub(crate) fn text_eq(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_EQ, vec![Ty::Ptr, Ty::Ptr], vec![Ty::I8])
+    }
+
+    pub(crate) fn text_ne(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_NE, vec![Ty::Ptr, Ty::Ptr], vec![Ty::I8])
+    }
+
+    pub(crate) fn ascii_eq(&mut self) -> ImportId {
+        self.intern(SYMBOL_ASCII_EQ, vec![Ty::Ptr, Ty::Ptr], vec![Ty::I8])
+    }
+
+    pub(crate) fn ascii_ne(&mut self) -> ImportId {
+        self.intern(SYMBOL_ASCII_NE, vec![Ty::Ptr, Ty::Ptr], vec![Ty::I8])
+    }
+
+    pub(crate) fn text_concat(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_CONCAT, vec![Ty::Ptr, Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn text_i64(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_I64, vec![Ty::I64], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn text_f64(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_F64, vec![Ty::F64], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn text_i1(&mut self) -> ImportId {
+        self.intern(SYMBOL_TEXT_I1, vec![Ty::I8], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn value_i64(&mut self) -> ImportId {
+        self.intern(SYMBOL_VALOR_I64, vec![Ty::I64], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn value_f64(&mut self) -> ImportId {
+        self.intern(SYMBOL_VALOR_F64, vec![Ty::F64], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn value_i1(&mut self) -> ImportId {
+        self.intern(SYMBOL_VALOR_I1, vec![Ty::I8], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn value_text(&mut self) -> ImportId {
+        self.intern(SYMBOL_VALOR_TEXT, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn value_ascii(&mut self) -> ImportId {
+        self.intern(SYMBOL_VALOR_ASCII, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn value_bytes(&mut self) -> ImportId {
+        self.intern(SYMBOL_VALOR_OCTETI, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn value_array(&mut self) -> ImportId {
+        self.intern(SYMBOL_VALOR_ARRAY, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn value_map(&mut self) -> ImportId {
+        self.intern(SYMBOL_VALOR_MAP, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn value_nil(&mut self) -> ImportId {
+        self.intern(SYMBOL_VALOR_NIHIL, vec![], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn value_is(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_VALOR_IS,
+            vec![Ty::Ptr, Ty::I32, Ty::I32],
+            vec![Ty::I8],
+        )
+    }
+
+    pub(crate) fn value_get_i64_or(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_VALOR_GET_I64_OR,
+            vec![Ty::Ptr, Ty::I64],
+            vec![Ty::I64],
+        )
+    }
+
+    pub(crate) fn value_get_f64_or(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_VALOR_GET_F64_OR,
+            vec![Ty::Ptr, Ty::F64],
+            vec![Ty::F64],
+        )
+    }
+
+    pub(crate) fn value_get_i1_or(&mut self) -> ImportId {
+        self.intern(SYMBOL_VALOR_GET_I1_OR, vec![Ty::Ptr, Ty::I8], vec![Ty::I8])
+    }
+
+    pub(crate) fn value_get_text_or(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_VALOR_GET_TEXT_OR,
+            vec![Ty::Ptr, Ty::Ptr],
+            vec![Ty::Ptr],
+        )
+    }
+
+    pub(crate) fn value_get_map_or(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_VALOR_GET_MAP_OR,
+            vec![Ty::Ptr, Ty::Ptr],
+            vec![Ty::Ptr],
+        )
+    }
+
+    pub(crate) fn map_new(&mut self) -> ImportId {
+        self.intern(SYMBOL_MAP_NEW, vec![Ty::I32, Ty::I32], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn map_put(&mut self) -> ImportId {
+        self.intern(
+            SYMBOL_MAP_PUT,
+            vec![Ty::Ptr, Ty::I64, Ty::I64],
+            vec![Ty::Ptr],
+        )
+    }
+
+    pub(crate) fn map_get(&mut self) -> ImportId {
+        self.intern(SYMBOL_MAP_GET, vec![Ty::Ptr, Ty::I64], vec![Ty::I64])
+    }
+
+    pub(crate) fn channel_open(&mut self) -> ImportId {
+        self.intern(SYMBOL_SERMO_OPEN, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn channel_set_opener(&mut self) -> ImportId {
+        self.intern(SYMBOL_SERMO_SET_OPENER, vec![Ty::Ptr, Ty::Ptr], vec![])
+    }
+
+    pub(crate) fn channel_materialize_text(&mut self) -> ImportId {
+        self.intern(SYMBOL_SERMO_MATERIALIZE_TEXT, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn channel_materialize_value(&mut self) -> ImportId {
+        self.intern(SYMBOL_SERMO_MATERIALIZE_VALOR, vec![Ty::Ptr], vec![Ty::Ptr])
+    }
+
+    pub(crate) fn channel_release_storage(&mut self) -> ImportId {
+        self.intern(SYMBOL_SERMO_RELEASE_STORAGE, vec![Ty::Ptr], vec![])
+    }
+}
+
+/// Collect all peeled `TypeId`s produced by `MirIntrinsic::ChannelOpen` in `program`.
+pub(crate) fn collect_channel_handle_types(
+    program: &MirProgram,
+    ctx: &MirValidationContext<'_>,
+) -> HashSet<TypeId> {
+    let mut handles = HashSet::new();
+    for func in &program.functions {
+        for block in &func.blocks {
+            for stmt in &block.statements {
+                if let MirStatementKind::RuntimeCall { call, .. } = &stmt.kind
+                    && matches!(call.intrinsic, MirIntrinsic::ChannelOpen)
+                    && let Some(peeled) = peel_aliases(ctx, call.return_ty.semantic_id())
+                {
+                    handles.insert(peeled);
+                }
+            }
+        }
+    }
+    handles
+}
+
+/// Map a MIR type into a `VALUE_KIND_*` code for runtime map/array creation.
+pub(crate) fn repr_abi_value_kind(repr: &ValueRepr) -> u32 {
+    match repr {
+        ValueRepr::Scalar(info) => scalar_abi_value_kind(*info).unwrap_or(VALUE_KIND_PTR),
+        ValueRepr::Handle(HandleKind::Text) => VALUE_KIND_TEXT,
+        ValueRepr::Handle(HandleKind::Value) => VALUE_KIND_VALOR,
+        ValueRepr::Handle(_) | ValueRepr::RuntimeArray(_) => VALUE_KIND_PTR,
+        _ => VALUE_KIND_PTR,
+    }
+}
+
+/// Classify a MIR type into its lowering-private [`ValueRepr`].
+pub(crate) fn classify_repr(
+    ctx: &MirValidationContext<'_>,
+    mir_ty: MirType,
+    context: &str,
+) -> Result<ValueRepr, LowerError> {
+    let empty = HashSet::new();
+    classify_repr_with_channels(ctx, mir_ty, context, &empty)
+}
+
+/// Classify a MIR type into its lowering-private [`ValueRepr`], recognizing `channel_handles`.
+pub(crate) fn classify_repr_with_channels(
+    ctx: &MirValidationContext<'_>,
+    mir_ty: MirType,
+    context: &str,
+    channel_handles: &HashSet<TypeId>,
+) -> Result<ValueRepr, LowerError> {
+    let mut visiting = Vec::new();
+    classify_type_id(
+        ctx,
+        mir_ty.semantic_id(),
+        context,
+        &mut visiting,
+        channel_handles,
+    )
+}
+
+/// Align `offset` up to `align` (power of two), returning `None` on overflow.
+pub(crate) fn align_up(offset: u32, align: u32) -> Option<u32> {
+    if align == 0 || !align.is_power_of_two() {
+        return None;
+    }
+    let mask = align - 1;
+    offset.checked_add(mask).map(|v| v & !mask)
+}
+
+pub(crate) fn peel_aliases(ctx: &MirValidationContext<'_>, mut ty: TypeId) -> Option<TypeId> {
+    let types = ctx.types.as_table();
+    for _ in 0..MAX_ALIAS_DEPTH {
+        match types.get(ty) {
+            Type::Alias(_, inner) => ty = *inner,
+            _ => return Some(ty),
+        }
+    }
+    None
+}
+
+fn classify_type_id(
+    ctx: &MirValidationContext<'_>,
+    raw_ty: TypeId,
+    context: &str,
+    visiting: &mut Vec<DefId>,
+    channel_handles: &HashSet<TypeId>,
+) -> Result<ValueRepr, LowerError> {
+    let Some(ty_id) = peel_aliases(ctx, raw_ty) else {
+        return Err(refuse("recursive-type-alias", context));
+    };
+    if channel_handles.contains(&ty_id) {
+        return Ok(ValueRepr::Handle(HandleKind::Channel));
+    }
+    let types = ctx.types.as_table();
+    match types.get(ty_id) {
+        Type::Primitive(Primitive::Void) => Ok(ValueRepr::Void),
+        Type::Primitive(Primitive::None) => Ok(ValueRepr::Nil),
+        Type::Primitive(Primitive::Never) => Ok(ValueRepr::Never),
+        Type::Primitive(Primitive::String) => Ok(ValueRepr::Handle(HandleKind::Text)),
+        Type::Primitive(Primitive::Ascii) => Ok(ValueRepr::Handle(HandleKind::Ascii)),
+        Type::Primitive(Primitive::Bytes) => Ok(ValueRepr::Handle(HandleKind::Bytes)),
+        Type::Primitive(Primitive::Value | Primitive::Json) => {
+            Ok(ValueRepr::Handle(HandleKind::Value))
+        }
+        Type::Primitive(Primitive::Int | Primitive::Float | Primitive::Bool)
+        | Type::SizedNumeric(_, _)
+        | Type::ModularWord(_)
+        | Type::SaturatingWord(_)
+        | Type::Bits(_) => {
+            let info = classify_scalar_type(types, ty_id, context)?;
+            Ok(ValueRepr::Scalar(info))
+        }
+        Type::Record(fields) => {
+            classify_record(ctx, ty_id, fields, context, visiting, channel_handles)
+        }
+        Type::Struct(def) => classify_struct(ctx, ty_id, *def, context, visiting, channel_handles),
+        Type::Tuple(elems) => classify_tuple(ctx, elems, context, visiting, channel_handles),
+        Type::BoundedArray { element, capacity } => {
+            classify_bounded_array(ctx, *element, *capacity, context, visiting, channel_handles)
+        }
+        Type::Array(elem) => classify_runtime_array(ctx, *elem, context),
+        Type::Option(inner) => classify_option(ctx, *inner, context, visiting, channel_handles),
+        Type::Union(members) => classify_union(ctx, members, context, visiting, channel_handles),
+        Type::Enum(def) => classify_enum(ctx, *def, context, visiting, channel_handles),
+        Type::Map(_, _) => Ok(ValueRepr::Handle(HandleKind::Map)),
+        Type::RangedArray { .. } => Err(refuse("ranged-array-type", context)),
+        Type::Ledger(_, _) => Err(refuse("map-type", context)),
+        Type::Set(_) => Err(refuse("set-type", context)),
+        Type::BoundedString { .. } | Type::BoundedAscii { .. } => Err(refuse("text-type", context)),
+        Type::Applied(_, _) => Err(refuse("applied-type", context)),
+        _ => Err(refuse("non-scalar-type", context)),
+    }
+}
+
+fn classify_record<S>(
+    ctx: &MirValidationContext<'_>,
+    ty_id: TypeId,
+    fields: &HashMap<Symbol, TypeId, S>,
+    context: &str,
+    visiting: &mut Vec<DefId>,
+    channel_handles: &HashSet<TypeId>,
+) -> Result<ValueRepr, LowerError> {
+    let Some(interner) = ctx.interner.as_interner() else {
+        return Err(refuse("record-needs-interner", context));
+    };
+    // Lexical label order is the shared record ABI order (never HashMap iteration order).
+    let mut ordered: Vec<(Symbol, &str, TypeId)> = fields
+        .iter()
+        .map(|(&sym, &field_ty)| (sym, interner.resolve(sym), field_ty))
+        .collect();
+    ordered.sort_by(|a, b| a.1.cmp(b.1).then_with(|| a.0.0.cmp(&b.0.0)));
+
+    let shared = resolve_struct_layout(MirType::semantic(ty_id), ctx).ok();
+    let mut resolved_fields = Vec::with_capacity(ordered.len());
+    for (sym, _, field_ty) in ordered {
+        let repr = classify_type_id(ctx, field_ty, context, visiting, channel_handles)?;
+        if matches!(repr, ValueRepr::Never) {
+            return Err(refuse("never-field", context));
+        }
+        resolved_fields.push((sym, repr));
+    }
+    let use_shared = shared
+        .as_ref()
+        .filter(|sl| shared_layout_compatible(sl, &resolved_fields));
+
+    let mut field_layouts = Vec::with_capacity(resolved_fields.len());
+    let mut cursor: u32 = 0;
+    let mut max_align: u32 = 1;
+
+    for (sym, repr) in resolved_fields {
+        let f_align = repr.storage_align();
+        let f_size = repr.storage_size();
+        let offset = use_shared
+            .and_then(|sl| find_shared_offset(sl, sym))
+            .unwrap_or_else(|| align_up(cursor, f_align).unwrap_or(u32::MAX));
+        if offset == u32::MAX {
+            return Err(refuse("aggregate-layout-overflow", context));
+        }
+        let end = offset
+            .checked_add(f_size)
+            .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+        if end > MAX_PHYSICAL_LAYOUT_BYTES {
+            return Err(refuse("aggregate-layout-overflow", context));
+        }
+        cursor = cursor.max(end);
+        max_align = max_align.max(f_align);
+        field_layouts.push(FieldLayout {
+            name: sym,
+            offset,
+            repr,
+        });
+    }
+
+    let (size, align) = if let Some(sl) = use_shared {
+        (sl.size, sl.align.max(1))
+    } else {
+        let padded = align_up(cursor, max_align)
+            .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+        if padded > MAX_PHYSICAL_LAYOUT_BYTES {
+            return Err(refuse("aggregate-layout-overflow", context));
+        }
+        (padded, max_align)
+    };
+
+    Ok(ValueRepr::Physical(PhysicalLayout {
+        size,
+        align,
+        kind: AggregateLayoutKind::Record(field_layouts),
+    }))
+}
+
+fn classify_struct(
+    ctx: &MirValidationContext<'_>,
+    ty_id: TypeId,
+    def: DefId,
+    context: &str,
+    visiting: &mut Vec<DefId>,
+    channel_handles: &HashSet<TypeId>,
+) -> Result<ValueRepr, LowerError> {
+    if ctx.opaque_structs.contains(&def) {
+        return Err(refuse("opaque-struct", context));
+    }
+    if visiting.contains(&def) {
+        return Err(refuse("recursive-struct", context));
+    }
+    let Some(order) = ctx.struct_field_order.get(&def) else {
+        return Err(refuse("unknown-struct-fields", context));
+    };
+    let Some(field_map) = ctx.struct_fields.get(&def) else {
+        return Err(refuse("unknown-struct-fields", context));
+    };
+
+    let shared = resolve_struct_layout(MirType::semantic(ty_id), ctx).ok();
+    visiting.push(def);
+
+    let mut resolved_fields = Vec::with_capacity(order.len());
+    for &sym in order {
+        let Some(&field_ty) = field_map.get(&sym) else {
+            visiting.pop();
+            return Err(refuse("unknown-struct-fields", context));
+        };
+        let repr = match classify_type_id(
+            ctx,
+            field_ty.semantic_id(),
+            context,
+            visiting,
+            channel_handles,
+        ) {
+            Ok(r) => r,
+            Err(err) => {
+                visiting.pop();
+                return Err(err);
+            }
+        };
+        if matches!(repr, ValueRepr::Never) {
+            visiting.pop();
+            return Err(refuse("never-field", context));
+        }
+        resolved_fields.push((sym, repr));
+    }
+
+    visiting.pop();
+
+    let use_shared = shared
+        .as_ref()
+        .filter(|sl| shared_layout_compatible(sl, &resolved_fields));
+
+    let mut field_layouts = Vec::with_capacity(resolved_fields.len());
+    let mut cursor: u32 = 0;
+    let mut max_align: u32 = 1;
+
+    for (sym, repr) in resolved_fields {
+        let f_align = repr.storage_align();
+        let f_size = repr.storage_size();
+        let offset = use_shared
+            .and_then(|sl| find_shared_offset(sl, sym))
+            .unwrap_or_else(|| align_up(cursor, f_align).unwrap_or(u32::MAX));
+        if offset == u32::MAX {
+            return Err(refuse("aggregate-layout-overflow", context));
+        }
+        let end = offset
+            .checked_add(f_size)
+            .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+        if end > MAX_PHYSICAL_LAYOUT_BYTES {
+            return Err(refuse("aggregate-layout-overflow", context));
+        }
+        cursor = cursor.max(end);
+        max_align = max_align.max(f_align);
+        field_layouts.push(FieldLayout {
+            name: sym,
+            offset,
+            repr,
+        });
+    }
+
+    let (size, align) = if let Some(sl) = use_shared {
+        (sl.size, sl.align.max(1))
+    } else {
+        let padded = align_up(cursor, max_align)
+            .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+        if padded > MAX_PHYSICAL_LAYOUT_BYTES {
+            return Err(refuse("aggregate-layout-overflow", context));
+        }
+        (padded, max_align)
+    };
+
+    Ok(ValueRepr::Physical(PhysicalLayout {
+        size,
+        align,
+        kind: AggregateLayoutKind::Struct {
+            def,
+            fields: field_layouts,
+        },
+    }))
+}
+
+fn shared_layout_compatible(shared: &MirStructLayout, fields: &[(Symbol, ValueRepr)]) -> bool {
+    shared.fields.len() == fields.len()
+        && shared.fields.iter().zip(fields).all(|(sf, (sym, repr))| {
+            sf.name == *sym && sf.size == repr.storage_size() && sf.align == repr.storage_align()
+        })
+}
+
+fn find_shared_offset(layout: &MirStructLayout, sym: Symbol) -> Option<u32> {
+    layout
+        .fields
+        .iter()
+        .find(|f| f.name == sym)
+        .map(|f| f.offset)
+}
+
+fn classify_tuple(
+    ctx: &MirValidationContext<'_>,
+    elems: &[TypeId],
+    context: &str,
+    visiting: &mut Vec<DefId>,
+    channel_handles: &HashSet<TypeId>,
+) -> Result<ValueRepr, LowerError> {
+    let mut members = Vec::with_capacity(elems.len());
+    let mut cursor: u32 = 0;
+    let mut max_align: u32 = 1;
+
+    for &elem_ty in elems {
+        let repr = classify_type_id(ctx, elem_ty, context, visiting, channel_handles)?;
+        if matches!(repr, ValueRepr::Never) {
+            return Err(refuse("never-field", context));
+        }
+        let align = repr.storage_align();
+        let size = repr.storage_size();
+        let offset =
+            align_up(cursor, align).ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+        let end = offset
+            .checked_add(size)
+            .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+        if end > MAX_PHYSICAL_LAYOUT_BYTES {
+            return Err(refuse("aggregate-layout-overflow", context));
+        }
+        cursor = end;
+        max_align = max_align.max(align);
+        members.push(TupleMemberLayout { offset, repr });
+    }
+
+    let size =
+        align_up(cursor, max_align).ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+    if size > MAX_PHYSICAL_LAYOUT_BYTES {
+        return Err(refuse("aggregate-layout-overflow", context));
+    }
+
+    Ok(ValueRepr::Physical(PhysicalLayout {
+        size,
+        align: max_align,
+        kind: AggregateLayoutKind::Tuple(members),
+    }))
+}
+
+fn classify_bounded_array(
+    ctx: &MirValidationContext<'_>,
+    element: TypeId,
+    capacity: radix_types::IndexId,
+    context: &str,
+    visiting: &mut Vec<DefId>,
+    channel_handles: &HashSet<TypeId>,
+) -> Result<ValueRepr, LowerError> {
+    let IndexExpr::Literal(raw_cap) = ctx.types.as_table().get_index(capacity) else {
+        return Err(refuse("bounded-array-non-literal-capacity", context));
+    };
+    let cap =
+        u32::try_from(*raw_cap).map_err(|_| refuse("bounded-array-capacity-overflow", context))?;
+
+    let elem_repr = classify_type_id(ctx, element, context, visiting, channel_handles)?;
+    if matches!(elem_repr, ValueRepr::Never) {
+        return Err(refuse("never-element", context));
+    }
+    let elem_align = elem_repr.storage_align();
+    let elem_size = elem_repr.storage_size();
+    let elem_stride = align_up(elem_size, elem_align)
+        .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+
+    // Header: 8-byte `i64` live length at offset 0 so capacity and live length stay distinct.
+    let len_size: u32 = 8;
+    let len_align: u32 = 8;
+    let data_offset = align_up(len_size, elem_align)
+        .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+    let elem_bytes = cap
+        .checked_mul(elem_stride)
+        .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+    let raw_size = data_offset
+        .checked_add(elem_bytes)
+        .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+    let align = len_align.max(elem_align);
+    let size =
+        align_up(raw_size, align).ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+    if size > MAX_PHYSICAL_LAYOUT_BYTES {
+        return Err(refuse("aggregate-layout-overflow", context));
+    }
+
+    Ok(ValueRepr::Physical(PhysicalLayout {
+        size,
+        align,
+        kind: AggregateLayoutKind::BoundedArray {
+            elem: Box::new(elem_repr),
+            capacity: cap,
+            elem_stride,
+            data_offset,
+        },
+    }))
+}
+
+fn classify_option(
+    ctx: &MirValidationContext<'_>,
+    inner_raw: TypeId,
+    context: &str,
+    visiting: &mut Vec<DefId>,
+    channel_handles: &HashSet<TypeId>,
+) -> Result<ValueRepr, LowerError> {
+    let Some(payload_ty) = peel_aliases(ctx, inner_raw) else {
+        return Err(refuse("recursive-type-alias", context));
+    };
+    let payload = classify_type_id(ctx, payload_ty, context, visiting, channel_handles)?;
+    match &payload {
+        ValueRepr::Never => return Err(refuse("never-option", context)),
+        ValueRepr::Nil => return Err(refuse("nil-option", context)),
+        ValueRepr::Physical(PhysicalLayout {
+            kind: AggregateLayoutKind::Option { .. },
+            ..
+        }) => return Err(refuse("nested-option-type", context)),
+        _ => {}
+    }
+    let payload_align = payload.storage_align();
+    let payload_size = payload.storage_size();
+    let payload_offset =
+        align_up(1, payload_align).ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+    let raw_size = payload_offset
+        .checked_add(payload_size)
+        .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+    let align = payload_align.max(1);
+    let size =
+        align_up(raw_size, align).ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+    if size > MAX_PHYSICAL_LAYOUT_BYTES {
+        return Err(refuse("aggregate-layout-overflow", context));
+    }
+    Ok(ValueRepr::Physical(PhysicalLayout {
+        size,
+        align,
+        kind: AggregateLayoutKind::Option {
+            payload_ty,
+            payload: Box::new(payload),
+            payload_offset,
+        },
+    }))
+}
+
+fn classify_enum(
+    ctx: &MirValidationContext<'_>,
+    def: DefId,
+    context: &str,
+    visiting: &mut Vec<DefId>,
+    channel_handles: &HashSet<TypeId>,
+) -> Result<ValueRepr, LowerError> {
+    if visiting.contains(&def) {
+        return Err(refuse("recursive-enum", context));
+    }
+    let Some(variant_defs) = ctx.enum_variants.get(&def) else {
+        return Err(refuse("unknown-enum-variants", context));
+    };
+    if variant_defs.is_empty() {
+        return Err(refuse("empty-enum", context));
+    }
+    if i32::try_from(variant_defs.len()).is_err() {
+        return Err(refuse("aggregate-layout-overflow", context));
+    }
+
+    visiting.push(def);
+    let mut raw_variants: Vec<(DefId, Vec<(Symbol, ValueRepr)>)> =
+        Vec::with_capacity(variant_defs.len());
+    let mut max_payload_align: u32 = 1;
+
+    for &variant_def in variant_defs {
+        let Some(order) = ctx.variant_field_order.get(&variant_def) else {
+            visiting.pop();
+            return Err(refuse("unknown-variant-fields", context));
+        };
+        let Some(field_map) = ctx.variant_fields.get(&variant_def) else {
+            visiting.pop();
+            return Err(refuse("unknown-variant-fields", context));
+        };
+        let mut fields = Vec::with_capacity(order.len());
+        for &sym in order {
+            let Some(&field_ty) = field_map.get(&sym) else {
+                visiting.pop();
+                return Err(refuse("unknown-variant-fields", context));
+            };
+            let repr = match classify_type_id(
+                ctx,
+                field_ty.semantic_id(),
+                context,
+                visiting,
+                channel_handles,
+            ) {
+                Ok(r) => r,
+                Err(err) => {
+                    visiting.pop();
+                    return Err(err);
+                }
+            };
+            if matches!(repr, ValueRepr::Never) {
+                visiting.pop();
+                return Err(refuse("never-field", context));
+            }
+            max_payload_align = max_payload_align.max(repr.storage_align());
+            fields.push((sym, repr));
+        }
+        raw_variants.push((variant_def, fields));
+    }
+    visiting.pop();
+
+    let payload_offset = align_up(4, max_payload_align)
+        .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+    let mut max_end = payload_offset;
+    let mut variants = Vec::with_capacity(raw_variants.len());
+
+    for (idx, (variant_def, raw_fields)) in raw_variants.into_iter().enumerate() {
+        let tag = i32::try_from(idx).map_err(|_| refuse("aggregate-layout-overflow", context))?;
+        let mut cursor = payload_offset;
+        let mut fields = Vec::with_capacity(raw_fields.len());
+        for (sym, repr) in raw_fields {
+            let f_align = repr.storage_align();
+            let f_size = repr.storage_size();
+            let offset = align_up(cursor, f_align)
+                .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+            let end = offset
+                .checked_add(f_size)
+                .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+            if end > MAX_PHYSICAL_LAYOUT_BYTES {
+                return Err(refuse("aggregate-layout-overflow", context));
+            }
+            cursor = end;
+            fields.push(FieldLayout {
+                name: sym,
+                offset,
+                repr,
+            });
+        }
+        max_end = max_end.max(cursor);
+        variants.push(VariantLayout {
+            def: variant_def,
+            tag,
+            fields,
+        });
+    }
+
+    let align = max_payload_align.max(4);
+    let size =
+        align_up(max_end, align).ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+    if size > MAX_PHYSICAL_LAYOUT_BYTES {
+        return Err(refuse("aggregate-layout-overflow", context));
+    }
+    Ok(ValueRepr::Physical(PhysicalLayout {
+        size,
+        align,
+        kind: AggregateLayoutKind::Enum {
+            def,
+            payload_offset,
+            variants,
+        },
+    }))
+}
+
+fn flatten_union_members(
+    ctx: &MirValidationContext<'_>,
+    members: &[TypeId],
+    out: &mut Vec<Option<TypeId>>,
+    context: &str,
+) -> Result<(), LowerError> {
+    let types = ctx.types.as_table();
+    for &member in members {
+        let Some(peeled) = peel_aliases(ctx, member) else {
+            return Err(refuse("recursive-type-alias", context));
+        };
+        match types.get(peeled) {
+            Type::Union(nested) => flatten_union_members(ctx, nested, out, context)?,
+            Type::Option(inner) => {
+                flatten_union_members(ctx, &[*inner], out, context)?;
+                if !out.iter().any(|entry| match entry {
+                    None => true,
+                    Some(id) => matches!(types.get(*id), Type::Primitive(Primitive::None)),
+                }) {
+                    out.push(None);
+                }
+            }
+            Type::Primitive(Primitive::None) => {
+                if !out.iter().any(|entry| match entry {
+                    None => true,
+                    Some(id) => matches!(types.get(*id), Type::Primitive(Primitive::None)),
+                }) {
+                    out.push(Some(peeled));
+                }
+            }
+            _ => {
+                if !out.contains(&Some(peeled)) {
+                    out.push(Some(peeled));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn classify_union(
+    ctx: &MirValidationContext<'_>,
+    members: &[TypeId],
+    context: &str,
+    visiting: &mut Vec<DefId>,
+    channel_handles: &HashSet<TypeId>,
+) -> Result<ValueRepr, LowerError> {
+    let types = ctx.types.as_table();
+    let mut flat = Vec::new();
+    flatten_union_members(ctx, members, &mut flat, context)?;
+
+    let mut has_none = false;
+    let mut non_none: Vec<TypeId> = Vec::new();
+    for &entry in &flat {
+        match entry {
+            None => has_none = true,
+            Some(ty_id) if matches!(types.get(ty_id), Type::Primitive(Primitive::None)) => {
+                has_none = true;
+            }
+            Some(ty_id) => non_none.push(ty_id),
+        }
+    }
+    if has_none && non_none.len() == 1 {
+        return classify_option(ctx, non_none[0], context, visiting, channel_handles);
+    }
+    if flat.is_empty() {
+        return Err(refuse("empty-union", context));
+    }
+    if flat.len() == 1 {
+        return match flat[0] {
+            None => Ok(ValueRepr::Nil),
+            Some(ty_id) => classify_type_id(ctx, ty_id, context, visiting, channel_handles),
+        };
+    }
+    if i32::try_from(flat.len()).is_err() {
+        return Err(refuse("aggregate-layout-overflow", context));
+    }
+
+    let mut resolved = Vec::with_capacity(flat.len());
+    let mut max_payload_align: u32 = 1;
+    let mut max_payload_size: u32 = 0;
+
+    for (idx, entry) in flat.into_iter().enumerate() {
+        let repr = match entry {
+            None => ValueRepr::Nil,
+            Some(ty_id) => classify_type_id(ctx, ty_id, context, visiting, channel_handles)?,
+        };
+        if matches!(repr, ValueRepr::Never) {
+            return Err(refuse("never-union-member", context));
+        }
+        let tag = i32::try_from(idx).map_err(|_| refuse("aggregate-layout-overflow", context))?;
+        max_payload_align = max_payload_align.max(repr.storage_align());
+        max_payload_size = max_payload_size.max(repr.storage_size());
+        resolved.push(UnionMemberLayout {
+            ty: entry,
+            tag,
+            repr,
+        });
+    }
+
+    let payload_offset = align_up(4, max_payload_align)
+        .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+    let raw_size = payload_offset
+        .checked_add(max_payload_size)
+        .ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+    let align = max_payload_align.max(4);
+    let size =
+        align_up(raw_size, align).ok_or_else(|| refuse("aggregate-layout-overflow", context))?;
+    if size > MAX_PHYSICAL_LAYOUT_BYTES {
+        return Err(refuse("aggregate-layout-overflow", context));
+    }
+
+    Ok(ValueRepr::Physical(PhysicalLayout {
+        size,
+        align,
+        kind: AggregateLayoutKind::Union {
+            payload_offset,
+            members: resolved,
+        },
+    }))
+}
+
+fn classify_runtime_array(
+    ctx: &MirValidationContext<'_>,
+    elem_raw: TypeId,
+    context: &str,
+) -> Result<ValueRepr, LowerError> {
+    let Some(elem_id) = peel_aliases(ctx, elem_raw) else {
+        return Err(refuse("recursive-type-alias", context));
+    };
+    let elem = classify_scalar_type(ctx.types.as_table(), elem_id, context)
+        .map_err(|_| refuse("runtime-array-non-scalar-element", context))?;
+    let value_kind = scalar_abi_value_kind(elem)
+        .ok_or_else(|| refuse("runtime-array-unsupported-element", context))?;
+    Ok(ValueRepr::RuntimeArray(RuntimeArrayInfo {
+        elem,
+        value_kind,
+    }))
+}
+
+fn scalar_abi_value_kind(info: ScalarInfo) -> Option<u32> {
+    match (info.policy, info.ty, info.bit_width) {
+        (ScalarPolicy::Bool, Ty::I8, _) => Some(VALUE_KIND_I1),
+        (ScalarPolicy::Float, Ty::F32, _) => Some(VALUE_KIND_F32),
+        (ScalarPolicy::Float, Ty::F64, _) => Some(VALUE_KIND_F64),
+        (
+            ScalarPolicy::TrappingSigned
+            | ScalarPolicy::WrappingSigned
+            | ScalarPolicy::SaturatingSigned,
+            Ty::I8,
+            8,
+        ) => Some(VALUE_KIND_I8),
+        (
+            ScalarPolicy::TrappingSigned
+            | ScalarPolicy::WrappingSigned
+            | ScalarPolicy::SaturatingSigned,
+            Ty::I16,
+            16,
+        ) => Some(VALUE_KIND_I16),
+        (
+            ScalarPolicy::TrappingSigned
+            | ScalarPolicy::WrappingSigned
+            | ScalarPolicy::SaturatingSigned,
+            Ty::I32,
+            32,
+        ) => Some(VALUE_KIND_I32),
+        (
+            ScalarPolicy::TrappingSigned
+            | ScalarPolicy::WrappingSigned
+            | ScalarPolicy::SaturatingSigned,
+            Ty::I64,
+            64,
+        ) => Some(VALUE_KIND_I64),
+        (
+            ScalarPolicy::TrappingUnsigned
+            | ScalarPolicy::WrappingUnsigned
+            | ScalarPolicy::SaturatingUnsigned
+            | ScalarPolicy::Bits,
+            Ty::I8,
+            8,
+        ) => Some(VALUE_KIND_U8),
+        (
+            ScalarPolicy::TrappingUnsigned
+            | ScalarPolicy::WrappingUnsigned
+            | ScalarPolicy::SaturatingUnsigned
+            | ScalarPolicy::Bits,
+            Ty::I16,
+            16,
+        ) => Some(VALUE_KIND_U16),
+        (
+            ScalarPolicy::TrappingUnsigned
+            | ScalarPolicy::WrappingUnsigned
+            | ScalarPolicy::SaturatingUnsigned
+            | ScalarPolicy::Bits,
+            Ty::I32,
+            32,
+        ) => Some(VALUE_KIND_U32),
+        (
+            ScalarPolicy::TrappingUnsigned
+            | ScalarPolicy::WrappingUnsigned
+            | ScalarPolicy::SaturatingUnsigned
+            | ScalarPolicy::Bits,
+            Ty::I64,
+            64,
+        ) => Some(VALUE_KIND_U64),
+        _ => None,
+    }
+}

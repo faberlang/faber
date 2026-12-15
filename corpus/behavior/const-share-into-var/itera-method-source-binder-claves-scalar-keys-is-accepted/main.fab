@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/const_share_into_var_test.rs::itera_method_source_binder_claves_scalar_keys_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(tabula<textus, lista<numerus>> p) → numerus {
+    itera ex p.claves() sit k {
+        varia textus t ← k
+        console.out ⇇ "§\n"(t)
+    }
+
+    redde 0
+}
+
+incipit {
+}

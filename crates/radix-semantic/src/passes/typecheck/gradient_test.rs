@@ -1,0 +1,23 @@
+//! TENSOR-GLYPHS-2A fail-closed coverage for the postfix gradient-selection
+//! node. Phase 2A ships the dedicated syntax/HIR node only: the operand
+//! eligibility rule and selector resolution land with 2B. Until then every
+//! `call(...) ∇ [places]` expression must fail closed with a structured
+//! `gradient_expression_unsupported` fact — never a silent pass.
+
+const SELECTED_GRADIENT: &str = r"functio loss(f32 x, f32 y) → f32 {
+    redde x * y
+}
+incipit {
+    sit f32 a ← 1.0
+    sit f32 b ← 2.0
+    sit _ g ← loss(a, b) ∇ [a, b]
+}
+";
+
+#[test]
+fn gradient_fails_closed_before_target_emission() {
+    // The fail-closed diagnostic must surface during analysis, so a gradient
+    // program never reaches a backend as an untyped silent pass.
+    let result = crate::test_support::analyze_source_la(SELECTED_GRADIENT);
+    assert!(result.is_err(), "gradient must not compile in Phase 2A");
+}

@@ -1,0 +1,108 @@
++++ toml
+locale = "en"
+
+[case]
+category = "kernel"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:process"
+
+@ public
+fn rank1_neighbor<size N>(tensor<i32, [N]> source, mut tensor<i32, [N]> destination) → void {
+    for from source at [i] thread lane let current {
+        if i ≡ 0 {
+            destination[[i]] ← current
+        }
+        else {
+            destination[[i]] ← source[[i - 1]] + current
+        }
+    }
+}
+
+@ public
+fn rank2_map(tensor<i64, [2, 3]> source, mut tensor<i64, [2, 3]> destination) → void {
+    for from source at [row, column] thread lane let current {
+        destination[[row, column]] ← current + 10 * row + column
+    }
+}
+
+@ public
+fn wrapping_map<size N>(tensor<wrapping<u8>, [N]> source, mut tensor<wrapping<u8>, [N]> destination) → void {
+    for from source at [i] thread lane let current {
+        destination[[i]] ← (current + 100) / 2
+    }
+}
+
+@ public
+fn f64_map(tensor<f64, [2]> source, mut tensor<f64, [2]> destination) → void {
+    for from source at [i] thread lane let current {
+        destination[[i]] ← current * 2.0 + 1.0
+    }
+}
+
+@ public
+fn overflow_map(tensor<i32, [2]> source, mut tensor<i32, [2]> destination) → void {
+    for from source at [i] thread lane let current {
+        destination[[i]] ← current + 1
+    }
+}
+
+@ public
+fn bad_index(tensor<i32, [1]> source, mut tensor<i32, [1]> destination, i32 delta) → void {
+    for from source at [i] thread lane let current {
+        destination[[i]] ← current
+        destination[[i]] ← source[[i + delta]]
+    }
+}
+
+main {
+    let list<string> argv ← process.argv()
+    let string mode ← argv.get(0) coalesce "run"
+
+    if mode ≡ "overflow" {
+        let tensor<i32, [2]> source ← [7, 2147483647] ↦ tensor<i32, [2]>
+        mut tensor<i32, [2]> destination ← [0, 0] ↦ tensor<i32, [2]>
+        overflow_map(source, mut destination)
+        console.out ⇇ "§\n"(destination.flatten())
+    }
+    elif mode ≡ "bad-index" {
+        let tensor<i32, [1]> source ← [42] ↦ tensor<i32, [1]>
+        mut tensor<i32, [1]> destination ← [0] ↦ tensor<i32, [1]>
+        bad_index(source, mut destination, -1)
+        console.out ⇇ "§\n"(destination.flatten())
+    }
+    else {
+        let tensor<i32, [4]> source ← [3, 5, 8, 13] ↦ tensor<i32, [4]>
+        mut tensor<i32, [4]> destination ← [0, 0, 0, 0] ↦ tensor<i32, [4]>
+        rank1_neighbor(source, mut destination)
+        console.out ⇇ "§\n"(destination.flatten())
+
+        let tensor<i64, [2, 3]> matrix ← [[1, 2, 3], [4, 5, 6]] ↦ tensor<i64, [2, 3]>
+        mut tensor<i64, [2, 3]> mapped ← [[0, 0, 0], [0, 0, 0]] ↦ tensor<i64, [2, 3]>
+        rank2_map(matrix, mut mapped)
+        console.out ⇇ "§\n"(mapped.flatten())
+
+        let list<wrapping<u8>> wrapping_values ← [200]
+        let tensor<wrapping<u8>, [1]> wrapping_source ← wrapping_values ↦ tensor<wrapping<u8>, [1]>
+        let list<wrapping<u8>> wrapping_zeroes ← [0]
+        mut tensor<wrapping<u8>, [1]> wrapping_destination ← wrapping_zeroes ↦ tensor<wrapping<u8>, [1]>
+        wrapping_map(wrapping_source, mut wrapping_destination)
+        console.out ⇇ "§\n"(wrapping_destination.flatten())
+
+        let tensor<f64, [2]> floating_source ← [1.5, -2.0] ↦ tensor<f64, [2]>
+        mut tensor<f64, [2]> floating_destination ← [0.0, 0.0] ↦ tensor<f64, [2]>
+        f64_map(floating_source, mut floating_destination)
+        console.out ⇇ "§\n"(floating_destination.flatten())
+    }
+}
+
++++ text stdout
+[3, 8, 13, 21]
+[1, 3, 5, 14, 16, 18]
+[150]
+[4.0, -3.0]

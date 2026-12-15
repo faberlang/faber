@@ -1,0 +1,56 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Point {
+    let int x
+    let int y
+}
+
+class Named {
+    let string name
+    let Point at
+}
+
+main {
+    let Point a ← Point { x = 1, y = 2 }
+    let Point b ← Point { x = 1, y = 2 }
+    let Point c ← Point { x = 2, y = 1 }
+    console.out ⇇ "§ § §\n"(a ≡ b, a ≡ c, a ≢ c)
+    let Named n1 ← Named { name = "n", at = a }
+    let Named n2 ← Named { name = "n", at = Point { x = 1, y = 2 } }
+    let Named n3 ← Named { name = "n", at = c }
+    console.out ⇇ "§ §\n"(n1 ≡ n2, n1 ≡ n3)
+    let list<Point> l1 ← [a, c]
+    let list<Point> l2 ← [Point { x = 1, y = 2 }, Point { x = 2, y = 1 }]
+    let list<Point> l3 ← [c, a]
+    console.out ⇇ "§ §\n"(l1 ≡ l2, l1 ≡ l3)
+    let list<Point> ∪ none o1 ← [Point { x = 1, y = 2 }, Point { x = 2, y = 1 }]
+    let list<Point> ∪ none o2 ← [Point { x = 1, y = 2 }, Point { x = 2, y = 1 }]
+    let list<Point> ∪ none o3 ← null
+    console.out ⇇ "§ §\n"(o1 ≡ o2, o1 ≡ o3)
+    mut map<string, Point> m1 ← empty
+    m1.put("p", a)
+    mut map<string, Point> m2 ← empty
+    m2.put("p", Point { x = 1, y = 2 })
+    mut map<string, Point> m3 ← empty
+    m3.put("p", c)
+    console.out ⇇ "§ § §\n"(m1 ≡ m2, m1 ≡ m3, m1 ≢ m3)
+    let tuple<Point, int> t1 ← tuple<Point, int> [a, 5]
+    let tuple<Point, int> t2 ← tuple<Point, int> [Point { x = 1, y = 2 }, 5]
+    let tuple<Point, int> t3 ← tuple<Point, int> [c, 5]
+    console.out ⇇ "§ § §\n"(t1 ≡ t2, t1 ≡ t3, t1 ≢ t3)
+}
+
++++ text stdout
+true false true
+true false
+true false
+true false
+true false true
+true false true

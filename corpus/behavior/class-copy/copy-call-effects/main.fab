@@ -1,0 +1,93 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Item { mut int value }
+class Box<T> { mut T value }
+class Nested {
+    mut Item child
+    mut list<Item> children
+    mut int value
+}
+
+fn change(mut Nested item) → int {
+    item.value ← 9
+    item.child.value ← 8
+    return 0
+}
+
+fn read_nested(copy Nested item, int ignored) → int {
+    return item.value + item.child.value + item.children[0].value
+}
+
+fn replace(mut Box<Item> item) → int {
+    item.value ← Item { value = 20 }
+    return 0
+}
+
+fn read_generic(copy Box<Item> item, int ignored) → int {
+    return item.value.value
+}
+
+fn bump(mut Box<int> item) → int {
+    item.value ← 9
+    return 0
+}
+
+fn read_box(copy Box<int> item, int ignored) → int {
+    return item.value
+}
+
+fn make(bool fail) → Item ⇥ string {
+    if fail {
+        throw "failed"
+    }
+
+    return Item { value = 7 }
+}
+
+fn read(copy Item item) → int {
+    return item.value
+}
+
+main {
+    mut Item child ← Item { value = 3 }
+    mut Nested nested ← Nested { child = child, children = [child], value = 1 }
+    console.out ⇇ "§\n"(read_nested(copy nested, change(mut nested)))
+    console.out ⇇ "§\n"(nested.value)
+    mut Box<Item> generic ← Box { value = child }
+    console.out ⇇ "§\n"(read_generic(copy generic, replace(mut generic)))
+    console.out ⇇ "§\n"(generic.value.value)
+    mut Box<int> original ← Box { value = 3 }
+    console.out ⇇ "§\n"(read_box(copy original, bump(mut original)))
+    console.out ⇇ "§\n"(original.value)
+
+    do {
+        console.out ⇇ "§\n"(read(copy make(false)))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    do {
+        console.out ⇇ "§\n"(read(copy make(true)))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+}
+
++++ text stdout
+7
+9
+8
+20
+3
+9
+7
+failed

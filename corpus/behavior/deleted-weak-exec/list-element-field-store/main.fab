@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-hir-rust/src/expr/index_place_emit_test.rs::list_element_field_store_projects_through_get_mut"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A field store through a list index writes the stored element, not a copy.
+class P {
+    mut f64 x = 0.0
+}
+
+main {
+    mut list<P> ps ← [P { x = 1.0 }, P { x = 2.0 }]
+    ps[0].x ← 10.0
+    console.out ⇇ "§\n"(ps[0].x)
+    console.out ⇇ "§\n"(ps[1].x)
+}
+
++++ text stdout
+10.0
+2.0

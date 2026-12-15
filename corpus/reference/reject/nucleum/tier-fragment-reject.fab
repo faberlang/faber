@@ -1,0 +1,37 @@
++++ toml
+embed = true
+term = "nucleum"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "nucleum_annotation", "nucleum_sugar", "nucleum_modifier", "nucleum_tier", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "nota_stmt", "expression", "literal"]
+category = "kernel"
+summary = "The former @ kernel fragment mode is retired; tiers belong to kernel entries only."
+syntax = "@ kernel fragment relaxed"
+related = ["nucleum"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0350"
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# nucleum — The kernel fragment annotation is retired, including when followed by a tier.
+# =============================================================================
+#
+# What this teaches:
+#   • The kernel fragment annotation is retired, including when followed by a tier.
+#
+# See also: nucleum
+# =============================================================================
+
+@ kernel fragment relaxed
+fn k(f32 x) → f32 {
+    return x
+}
+
+main {
+    console.out ⇇ "§\n"( 1)
+}

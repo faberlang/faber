@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/lista_lift_test.rs::list_comparison_pairs_the_live_length_and_fails_on_a_mismatch"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "list lt length mismatch"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A lifted comparison pairs live lengths like the arithmetic forms: lists of
+# different lengths do not compare, and the program stops.
+incipit {
+    sit lista<numerus> xs ← [1, 2, 3]
+    sit lista<numerus> ys ← [1, 2]
+    console.out ⇇ "§\n"(xs ≺ ys)
+}
+
++++ text stdout

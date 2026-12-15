@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/fieldless_type_access_test.rs::other_field_on_textus_is_unknown_field"
+locale = "la"
+diagnostics = ["E0543"]
+
++++ faber
+functio f(textus s) → numerus { redde s.size }

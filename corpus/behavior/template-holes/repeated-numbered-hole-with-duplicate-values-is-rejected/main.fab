@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/lower/template_holes_test.rs::repeated_numbered_hole_with_duplicate_values_is_rejected"
+locale = "la"
+diagnostics = ["E0756"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit textus out ← "§0, §0, §0, and §1"("her", "her", "her", "me")
+    console.out ⇇ "§\n"(out)
+}

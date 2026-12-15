@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::nested_lista_variable_to_tensor_conversio_rejects"
+locale = "la"
+diagnostics = ["E1383"]
+
++++ faber
+incipit { sit lista<lista<f32>> rows ← [[1.0, 2.0], [3.0, 4.0]]
+  sit _ t ← rows ↦ tf32[2, 2] }

@@ -1,0 +1,50 @@
++++ toml
+locale = "en"
+
++++ faber
+class Counter {
+    mut int count
+    mut bool armed
+    let u8 limit
+}
+
+# The parameter is a duplicate: the callee's own copy of it is a third value.
+fn peek(copy Counter c) → int {
+    mut Counter d ← copy c
+    d.count ← d.count + 100
+    return c.count + d.count
+}
+
+main {
+    mut Counter a ← Counter { count = 1, armed = true, limit = 200 }
+    mut Counter b ← copy a
+    # Writes on both sides stay on their own side.
+    b.count ← 99
+    a.armed ← false
+    print a.count
+    print b.count
+    print a.armed
+    print b.armed
+    print b.limit
+    # A copy of a copy is independent of both.
+    mut Counter c ← copy b
+    c.count ← c.count + 1
+    print b.count
+    print c.count
+    # The copy parameter leaves the argument untouched.
+    a.count ← 7
+    print peek(copy a)
+    print a.count
+    print peek(copy c)
+    print c.count
+
+    # A copy taken inside a loop is retaken on every pass.
+    for exclusive 3 let i {
+        mut Counter t ← copy a
+        t.count ← t.count + i
+        a.count ← a.count + 1
+        print t.count
+    }
+
+    print a.count
+}

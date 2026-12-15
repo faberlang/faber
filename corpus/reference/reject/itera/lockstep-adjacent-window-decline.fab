@@ -1,0 +1,37 @@
++++ toml
+embed = true
+term = "itera"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "itera_stmt", "itera_clause", "itera_binding", "apud_clause", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "Adjacent window lengths are proved only over one immutable list and equal range shapes."
+syntax = "for from <xs>[0 ‥ n - 1] with <xs>[1 ‥ n] let <left> with <right>"
+related = ["ex", "itera", "apud"]
+locale = "en"
+diagnostics = ["E0925"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+fn different_bindings(list<int> xs, list<int> ys) → void {
+    let int n ← xs.length()
+
+    for from xs[0 ‥ n - 1] with ys[1 ‥ n] let left with right { console.out ⇇ "§ §\n"( left, right) }
+}
+
+fn mutable_binding() → void {
+    mut list<int> xs ← [1, 2, 3]
+    let int n ← xs.length()
+
+    for from xs[0 ‥ n - 1] with xs[1 ‥ n] let left with right { console.out ⇇ "§ §\n"( left, right) }
+}
+
+fn unequal_ranges(list<int> xs) → void {
+    let int n ← xs.length()
+
+    for from xs[0 ‥ n - 1] with xs[2 ‥ n] let left with right { console.out ⇇ "§ §\n"( left, right) }
+}

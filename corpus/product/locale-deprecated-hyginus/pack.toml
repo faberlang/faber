@@ -1,0 +1,60 @@
+[pack]
+id = "en-dep"
+schema_version = 2
+fallback = ["la"]
+
+[keywords]
+functio = "fn"
+incipit = "main"
+sit = "let"
+varia = "mut"
+redde = "return"
+si = "if"
+sin = "elif"
+secus = "else"
+itera = "for"
+donec = "until"
+dum = "while"
+fac = "do"
+apud = "at"
+perge = "continue"
+rumpe = "break"
+ex = "from"
+verum = "true"
+falsum = "false"
+nulla = "null"
+vel = "coalesce"
+nota = "print"
+publica = "public"
+
+[types]
+textus = "string"
+bivalens = "bool"
+numerus = "int"
+nihil = "none"
+lista = "list"
+
+[intrinsics]
+continet = "contains"
+
+[deprecated.hyginus.keywords]
+"旧词" = "itera"
+yes_old = "verum"
+or_else = "vel"
+
+[deprecated.keywords]
+each_kw = "itera"
+
+[deprecated.hyginus.types]
+str_old = "textus"
+
+[deprecated.hyginus.intrinsics]
+has_old = "continet"
+
+[diagnostics.I0008]
+message = "deprecated {kind} spelling '{alias}'; use '{replacement}'{?retired| (retired in edition |)}"
+help = "replace '{alias}' with '{replacement}'"
+
+[llm]
+system_prompt_snippet = "emit English reader-locale Faber with schema v2 deprecated aliases"
+exemplars = ["src/main.fab"]

@@ -1,0 +1,8 @@
++++ toml
+locale = "la"
+grammar = ["param_int_type"]
+[case.expect]
+check_only = true
+
++++ faber
+genus Box<T = signatus[8]> { varia T value }

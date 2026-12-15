@@ -1,0 +1,23 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A reducta binder conversion on a tensor source: the converted binder (the
+# widened integer) feeds both the `si` filter and the term, so the filter
+# compares against the conversion target, not the raw i8 element.
+functio wide(tensor<i8, [4]> a) → numerus {
+    redde reducta via summa ex a sit j ↦ numerus si j ≻ 2 ∴ j * 2
+}
+
+incipit {
+    sit tensor<i8, [4]> a ← [1, 2, 3, 4] ↦ tensor<i8, [4]>
+    console.out ⇇ "§\n"(wide(a))
+}
+
++++ text stdout
+14

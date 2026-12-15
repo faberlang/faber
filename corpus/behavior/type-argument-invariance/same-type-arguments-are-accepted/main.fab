@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/type_argument_invariance_test.rs::same_type_arguments_are_accepted"
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn same(list<u8> xs) → list<u8> {
+    return xs
+}
+
+main {
+    let list<u8> a ← [1, 2]
+    let list<u8> b ← same(a)
+    console.out ⇇ "§\n"(b)
+}

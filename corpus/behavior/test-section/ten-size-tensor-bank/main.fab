@@ -1,0 +1,110 @@
++++ toml
+locale = "en"
+summary = "Eight test cases project list-of-tensor fields from an imported ten-size bank."
+
+[case.targets.clif-jit]
+
++++ faber
+@ public
+class Bank<size A, size B, size C, size D, size E, size F, size G, size H, size I, size J> {
+    mut list<tensor<f32, [A, B]>> weights
+    mut list<tensor<f32, [I, J]>> scales
+}
+
+@ public
+fn identity<size N>(tensor<f32, [N]> x) → tensor<f32, [N]> {
+    return x
+}
+
+main {}
+
++++ faber test
+test "bank 0" {
+    let Bank<size 2, size 3, size 4, size 5, size 6, size 7, size 8, size 9, size 10, size 11> b ← Bank<size 2, size 3, size 4, size 5, size 6, size 7, size 8, size 9, size 10, size 11> {
+        weights = empty, scales = empty
+    }
+    let list<tensor<f32, [2, 3]>> w ← b.weights
+    let list<tensor<f32, [10, 11]>> s ← b.scales
+    let tensor<f32, [2]> x ← tf32[2] {}
+    let tensor<f32, [2]> y ← identity<size 2>(x)
+    assert w.length() ≡ 0 and s.length() ≡ 0 and y.get([0]) ≡ 0.0 ∷ f32
+}
+
+test "bank 1" {
+    let Bank<size 2, size 3, size 4, size 5, size 6, size 7, size 8, size 9, size 10, size 11> b ← Bank<size 2, size 3, size 4, size 5, size 6, size 7, size 8, size 9, size 10, size 11> {
+        weights = empty, scales = empty
+    }
+    let list<tensor<f32, [2, 3]>> w ← b.weights
+    let list<tensor<f32, [10, 11]>> s ← b.scales
+    let tensor<f32, [3]> x ← tf32[3] {}
+    let tensor<f32, [3]> y ← identity<size 3>(x)
+    assert w.length() ≡ 0 and s.length() ≡ 0 and y.get([0]) ≡ 0.0 ∷ f32
+}
+
+test "bank 2" {
+    let Bank<size 2, size 3, size 4, size 5, size 6, size 7, size 8, size 9, size 10, size 11> b ← Bank<size 2, size 3, size 4, size 5, size 6, size 7, size 8, size 9, size 10, size 11> {
+        weights = empty, scales = empty
+    }
+    let list<tensor<f32, [2, 3]>> w ← b.weights
+    let list<tensor<f32, [10, 11]>> s ← b.scales
+    let tensor<f32, [4]> x ← tf32[4] {}
+    let tensor<f32, [4]> y ← identity<size 4>(x)
+    assert w.length() ≡ 0 and s.length() ≡ 0 and y.get([0]) ≡ 0.0 ∷ f32
+}
+
+test "bank 3" {
+    let Bank<size 2, size 3, size 4, size 5, size 6, size 7, size 8, size 9, size 10, size 11> b ← Bank<size 2, size 3, size 4, size 5, size 6, size 7, size 8, size 9, size 10, size 11> {
+        weights = empty, scales = empty
+    }
+    let list<tensor<f32, [2, 3]>> w ← b.weights
+    let list<tensor<f32, [10, 11]>> s ← b.scales
+    let tensor<f32, [5]> x ← tf32[5] {}
+    let tensor<f32, [5]> y ← identity<size 5>(x)
+    assert w.length() ≡ 0 and s.length() ≡ 0 and y.get([0]) ≡ 0.0 ∷ f32
+}
+
+test "bank 4" {
+    let Bank<size 2, size 3, size 4, size 5, size 6, size 7, size 8, size 9, size 10, size 11> b ← Bank<size 2, size 3, size 4, size 5, size 6, size 7, size 8, size 9, size 10, size 11> {
+        weights = empty, scales = empty
+    }
+    let list<tensor<f32, [2, 3]>> w ← b.weights
+    let list<tensor<f32, [10, 11]>> s ← b.scales
+    let tensor<f32, [6]> x ← tf32[6] {}
+    let tensor<f32, [6]> y ← identity<size 6>(x)
+    assert w.length() ≡ 0 and s.length() ≡ 0 and y.get([0]) ≡ 0.0 ∷ f32
+}
+
+test "bank 5" {
+    let Bank<size 2, size 3, size 4, size 5, size 6, size 7, size 8, size 9, size 10, size 11> b ← Bank<size 2, size 3, size 4, size 5, size 6, size 7, size 8, size 9, size 10, size 11> {
+        weights = empty, scales = empty
+    }
+    let list<tensor<f32, [2, 3]>> w ← b.weights
+    let list<tensor<f32, [10, 11]>> s ← b.scales
+    let tensor<f32, [7]> x ← tf32[7] {}
+    let tensor<f32, [7]> y ← identity<size 7>(x)
+    assert w.length() ≡ 0 and s.length() ≡ 0 and y.get([0]) ≡ 0.0 ∷ f32
+}
+
+test "bank 6" {
+    let Bank<size 2, size 3, size 4, size 5, size 6, size 7, size 8, size 9, size 10, size 11> b ← Bank<size 2, size 3, size 4, size 5, size 6, size 7, size 8, size 9, size 10, size 11> {
+        weights = empty, scales = empty
+    }
+    let list<tensor<f32, [2, 3]>> w ← b.weights
+    let list<tensor<f32, [10, 11]>> s ← b.scales
+    let tensor<f32, [8]> x ← tf32[8] {}
+    let tensor<f32, [8]> y ← identity<size 8>(x)
+    assert w.length() ≡ 0 and s.length() ≡ 0 and y.get([0]) ≡ 0.0 ∷ f32
+}
+
+test "bank 7" {
+    let Bank<size 2, size 3, size 4, size 5, size 6, size 7, size 8, size 9, size 10, size 11> b ← Bank<size 2, size 3, size 4, size 5, size 6, size 7, size 8, size 9, size 10, size 11> {
+        weights = empty, scales = empty
+    }
+    let list<tensor<f32, [2, 3]>> w ← b.weights
+    let list<tensor<f32, [10, 11]>> s ← b.scales
+    let tensor<f32, [9]> x ← tf32[9] {}
+    let tensor<f32, [9]> y ← identity<size 9>(x)
+    assert w.length() ≡ 0 and s.length() ≡ 0 and y.get([0]) ≡ 0.0 ∷ f32
+}
+
++++ text stdout

@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::mir_modular_word_division_keeps_an_intermediate_wider_than_the_slot"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit modulus<u8> a ← 200
+    sit modulus<u8> b ← 100
+    sit modulus<u8> quotient ← a * b / 100
+    console.out ⇇ "§\n"(quotient)
+}
+
++++ text stdout
+200

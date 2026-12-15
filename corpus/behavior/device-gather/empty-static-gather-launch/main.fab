@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+summary = "Statically shaped gathers with empty outputs launch no work."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn rows(tensor<f32, [4, 3]> table, tensor<u32, [0]> ids, mut tensor<f32, [0, 3]> out) → void {
+    out ⇇ table.gather(ids)
+}
+
+@ kernel
+@ public
+fn empty_width(tensor<f32, [4, 0]> table, tensor<u32, [2]> ids, mut tensor<f32, [2, 0]> out) → void {
+    out ⇇ table.gather(ids)
+}
+
+@ kernel
+@ public
+fn empty_table(tensor<f32, [0, 3]> table, tensor<u32, [0]> ids, mut tensor<f32, [0, 3]> out) → void {
+    out ⇇ table.gather(ids)
+}
+
+main {
+    let tensor<f32, [4, 3]> table ← tf32[4, 3] {}
+    let tensor<u32, [0]> ids ← tensor<u32, [0]> {}
+    mut tensor<f32, [0, 3]> out ← tf32[0, 3] {}
+    rows(table, ids, mut out)
+    console.out ⇇ "§\n"(out.shape())
+    let tensor<f32, [4, 0]> narrow ← tf32[4, 0] {}
+    let tensor<u32, [2]> two_ids ← tensor<u32, [2]> {}
+    mut tensor<f32, [2, 0]> narrow_out ← tf32[2, 0] {}
+    empty_width(narrow, two_ids, mut narrow_out)
+    console.out ⇇ "§\n"(narrow_out.shape())
+    let tensor<f32, [0, 3]> empty_src ← tf32[0, 3] {}
+    empty_table(empty_src, ids, mut out)
+    console.out ⇇ "§\n"(out.shape())
+}
+
++++ text stdout
+[0, 3]
+[2, 0]
+[0, 3]

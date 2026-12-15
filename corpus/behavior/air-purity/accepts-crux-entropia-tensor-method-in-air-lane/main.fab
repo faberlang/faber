@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/air_purity_test.rs::accepts_crux_entropia_tensor_method_in_air_lane"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ radix { lane = "air" }
+functio ce_loss(tf32[2, 2] logits, tf32[2, 2] targets) → fractus {
+    redde logits.cross_entropy(targets)
+}

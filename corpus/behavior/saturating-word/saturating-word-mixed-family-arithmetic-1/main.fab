@@ -1,0 +1,20 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio mix(saturatus<u8> x, u8 y) → saturatus<u8> {
+    redde x + y
+}
+incipit {
+    varia saturatus<u8> x ← 200
+    varia u8 y ← 100
+    console.out ⇇ "§\n"(mix(x, y))
+}
+
++++ text stdout
+255

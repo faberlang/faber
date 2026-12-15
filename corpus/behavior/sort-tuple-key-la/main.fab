@@ -1,0 +1,32 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Persona {
+    varia textus nomen
+    varia numerus aetas
+    varia numerus gradus
+}
+
+functio nomina(lista<Persona> ps) → lista<textus> {
+    redde ps.mappata(functio (Persona p) ∴ p.nomen)
+}
+
+incipit {
+    sit lista<Persona> ps ← [Persona { nomen = "a", aetas = 1, gradus = 2 }, Persona { nomen = "b", aetas = 1, gradus = 1 }, Persona { nomen = "c", aetas = 1, gradus = 1 }, Persona { nomen = "d", aetas = 2, gradus = 0 }]
+    sit lista<Persona> minores ← ordinata via ascendens ex ps sit p { redde [p.aetas, [p.gradus]] }
+    sit lista<Persona> maiores ← ordinata via descendens ex ps sit p { redde [p.aetas, [p.gradus]] }
+    console.out ⇇ "§\n"(nomina(minores))
+    console.out ⇇ "§\n"(nomina(maiores))
+    console.out ⇇ "§\n"(nomina(ps))
+}
+
++++ text stdout
+["b", "c", "a", "d"]
+["d", "a", "b", "c"]
+["a", "b", "c", "d"]

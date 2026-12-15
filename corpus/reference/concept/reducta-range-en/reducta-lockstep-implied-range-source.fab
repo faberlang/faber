@@ -1,0 +1,33 @@
++++ toml
+embed = true
+term = "reducta"
+kind = "concept"
+grammar = ["reducta_expr", "reducta_op", "reducta_source", "implied_range_tight", "reducta_body"]
+category = "reduction"
+summary = "Implied range lockstep reductions pair ascending members and preserve empty identities."
+syntax = "reduce via sum exclusive 3 with exclusive 3 let i with j { return i + j }"
+related = ["reducta", "cum", "itera"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"( reduce via sum exclusive 3 with exclusive 3 let i with j { return i + j })
+    console.out ⇇ "§\n"( reduce via sum exclusive -3 with inclusive -1 let i with j { return i + j })
+    console.out ⇇ "§\n"( reduce via product exclusive -3 with inclusive -1 let i with j { return i + j })
+    console.out ⇇ "§\n"( reduce via max exclusive -3 with inclusive -1 let i with j { return i + j })
+    console.out ⇇ "§\n"( reduce via sum exclusive 6 step 2 with exclusive 6 step 2 let i with j { return i + j })
+    console.out ⇇ "§\n"( reduce via sum reverse 1 … 3 with 0 ‥ 3 let i with j { return i * j })
+}
+
++++ text stdout
+6
+0
+1
+none
+12
+4

@@ -1,0 +1,68 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn product_mod(int a, int b, int c, int divisor) → int {
+    return (a * b * c) % divisor
+}
+
+fn product_div(int a, int b, int c, int divisor) → int {
+    return ((a * b * c) / divisor) % 97
+}
+
+fn product_bits(int a, int b, int c) → int {
+    return ((∼(a * b * c)) ⊻ -123) % 97
+}
+
+fn product_and_or(int a, int b, int c) → int {
+    return (((a * b * c) ∧ -321) ∨ 77) % 97
+}
+
+fn chosen(bool pick, int a, int b, int c, int divisor) → int {
+    return (when pick then a * b * c else a * b * c / divisor) % 97
+}
+
+fn traced(int value) → int {
+    console.out ⇇ "§\n"(value)
+    return value
+}
+
+fn call_divisor(int a, int b, int c, int divisor) → int {
+    return (a * b * c) % traced(divisor)
+}
+
+fn product_sum(int a, int b, int c, int d) → int {
+    return (a * b * c + d - b) % 97
+}
+
+main {
+    console.out ⇇ "§\n"(product_mod(9223372036854775807, 9223372036854775807, 9223372036854775807, 97))
+    console.out ⇇ "§\n"(product_mod(-9223372036854775808, 9223372036854775807, 9223372036854775807, -97))
+    console.out ⇇ "§\n"(product_div(9223372036854775807, 9223372036854775807, 9223372036854775807, -7))
+    console.out ⇇ "§\n"(product_bits(9223372036854775807, 9223372036854775807, 9223372036854775807))
+    console.out ⇇ "§\n"(product_and_or(9223372036854775807, 9223372036854775807, 9223372036854775807))
+    console.out ⇇ "§\n"(chosen(true, 9223372036854775807, 9223372036854775807, 9223372036854775807, 0))
+    console.out ⇇ "§\n"(chosen(false, 9223372036854775807, 9223372036854775807, 9223372036854775807, -7))
+    console.out ⇇ "§\n"(call_divisor(9223372036854775807, 9223372036854775807, 9223372036854775807, 97))
+    console.out ⇇ "§\n"(product_sum(9223372036854775807, 9223372036854775807, 9223372036854775807, 9))
+}
+
++++ text stdout
+28
+-1
+93
+3
+63
+28
+93
+97
+28
+56

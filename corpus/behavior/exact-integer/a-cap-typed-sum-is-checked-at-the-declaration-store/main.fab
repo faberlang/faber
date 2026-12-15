@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::cap_typed_sum_is_checked_at_argument_and_return_stores"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "18446744073709551614 does not fit in `i64` (declaration of `c`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia numerus a ← 9223372036854775807
+    varia numerus b ← 9223372036854775807
+    console.out ⇇ "§\n"("a")
+    sit numerus c ← a + b
+    console.out ⇇ "§\n"(c)
+}
+
++++ text stdout
+a

@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/littera_test.rs::textus_cursor_is_not_cursor_of_ascii_one"
+locale = "la"
+diagnostics = ["E0900"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(textus s) → vacuum {
+    sit fiunt<ascii[1]> k ← s.cursor()
+    console.out ⇇ "§\n"( k)
+}

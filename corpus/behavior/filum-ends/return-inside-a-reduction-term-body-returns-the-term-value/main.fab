@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/filum_ends_test.rs::return_inside_a_reduction_term_body_returns_the_term_value"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum
+functio k(tensor<f32, [32]> xs) → f32 {
+    redde reducta via summa ex xs apud [i] filum lane sit s {
+        redde s
+    }
+}

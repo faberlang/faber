@@ -1,0 +1,13 @@
++++ toml
+origin = "issue 6782 / 6908"
+locale = "en"
+diagnostics = ["E1916"]
+
++++ faber
+kernel bad_symbolic_signed<size W>(signed[W] x) → signed[W] {
+    return x
+}
+
+kernel bad_symbolic_unsigned<size W>(unsigned[W] x) → unsigned[W] {
+    return x
+}

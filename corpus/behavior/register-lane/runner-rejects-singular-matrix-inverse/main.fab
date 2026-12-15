@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_rejects_singular_matrix_inverse"
+locale = "la"
+
++++ faber
+incipit {
+    sit matrix<f32, [2, 2]> singular ← [[1.0, 2.0], [2.0, 4.0]] ↦ matrix<f32, [2, 2]>
+    adfirma singular.inversa() ⊨ nihil mori "singular inverse rejects"
+}
+
++++ text stderr

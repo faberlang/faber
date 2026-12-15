@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    # Equal-length sources keep their own inclusive/exclusive ends: the three
+    # aligned pairs (0, 0), (1, 1) and (2, 2) sum to 6.
+    console.out ⇇ "§\n"(reduce via sum exclusive 3 with inclusive 2 let i with j {
+        return i + j
+    })
+
+    # Both implied heads are empty on a zero or negative bound, so the walk
+    # yields none and coalesce supplies the observable fallback.
+    console.out ⇇ "§\n"(reduce via max exclusive 0 with inclusive -1 let i with j {
+        return i + j
+    } coalesce 99)
+}
+
++++ text stdout
+6
+99

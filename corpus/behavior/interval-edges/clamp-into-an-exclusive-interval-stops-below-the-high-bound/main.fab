@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/lib_test.rs::f088_interval_clamp_exclusive_interval_clamps_into_range"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Clamping into `[5, 10)` lifts low values to 5, keeps interior values, and
+# pulls high values down to 9, the last member below the exclusive bound.
+fn bounds() → range<int> {
+    return 5 ‥ 10
+}
+
+main {
+    let range<int> window ← bounds()
+    console.out ⇇ "§\n"(window.clamp(10))
+    console.out ⇇ "§\n"(window.clamp(3))
+    console.out ⇇ "§\n"(window.clamp(7))
+    console.out ⇇ "§\n"(window.clamp(9))
+    console.out ⇇ "§\n"(window.clamp(5))
+}
+
++++ text stdout
+9
+5
+7
+9
+5

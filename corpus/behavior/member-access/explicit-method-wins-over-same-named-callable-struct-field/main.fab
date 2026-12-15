@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::explicit_method_wins_over_same_named_callable_struct_field"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Eventum {
+    varia textus nomen
+}
+
+genus Ligatio {
+    varia (Eventum) → textus nuntius
+
+    functio nuntius() → textus {
+        redde "method"
+    }
+}
+
+functio usus(Ligatio ligatio) → textus {
+    redde ligatio.nuntius()
+}

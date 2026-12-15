@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/praefixum_test.rs::result_must_type_check_as_the_declared_type"
+locale = "la"
+diagnostics = ["E1040"]
+
++++ faber
+fixum numerus N = praefixum {
+    redde "non numerus"
+}

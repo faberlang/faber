@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-hir-c/src/generator_test.rs::direct_text_generator_call_prints_and_converts_quoted_elements"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn words() generator → string {
+    yield "alpha"
+    yield "beta"
+}
+
+main {
+    console.out ⇇ "§\n"(words())
+    let list<string> all ← words() ↦ list<string>
+    console.out ⇇ "§\n"(all)
+}
+
++++ text stdout
+["alpha", "beta"]
+["alpha", "beta"]

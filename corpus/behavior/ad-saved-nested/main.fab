@@ -1,0 +1,59 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ radix { lane = "air", backward = "inner_backward", forward_saved = "inner_forward_saved", saves_type = "InnerSaves" }
+fn inner(tensor<f32, [2]> x, tensor<f32, [2]> w) → tensor<f32, [2]> {
+    let tensor<f32, [2]> h ← (x ⊙ w).exp()
+    return h
+}
+
+@ radix { lane = "air", backward = "outer_backward", forward_saved = "outer_forward_saved", saves_type = "OuterSaves" }
+fn outer(tensor<f32, [2]> x0, tensor<f32, [2]> x1, tensor<f32, [2]> w) → f32 {
+    let tensor<f32, [2]> h0 ← inner(x0, w)
+    let tensor<f32, [2]> h1 ← inner(x1, w)
+    return h0.sum() + h1.sum()
+}
+
+main {
+    let tensor<f32, [2]> w ← [0.5, 0.25] ↦ tensor<f32, [2]>
+    let tensor<f32, [2]> x0 ← [1.0, 2.0] ↦ tensor<f32, [2]>
+    let tensor<f32, [2]> x1 ← [0.5, 1.5] ↦ tensor<f32, [2]>
+
+    let [y, s] ← outer_forward_saved(x0, x1, w)
+    let _ g ← outer_backward(x0, x1, w, s, 1.0)
+    let tensor<f32, [2]> dx0 ← g[0]
+    let tensor<f32, [2]> dx1 ← g[1]
+    let tensor<f32, [2]> dw ← g[2]
+
+    let f32 r0 ← x0[[0]] * w[[0]]
+    let f32 r1 ← x0[[1]] * w[[1]]
+    let f32 q0 ← x1[[0]] * w[[0]]
+    let f32 q1 ← x1[[1]] * w[[1]]
+    let f32 ref_y ← r0.exp() + r1.exp() + q0.exp() + q1.exp()
+    let f32 ref_dx0_0 ← w[[0]] * r0.exp()
+    let f32 ref_dx0_1 ← w[[1]] * r1.exp()
+    let f32 ref_dx1_0 ← w[[0]] * q0.exp()
+    let f32 ref_dx1_1 ← w[[1]] * q1.exp()
+    let f32 ref_dw0 ← x0[[0]] * r0.exp() + x1[[0]] * q0.exp()
+    let f32 ref_dw1 ← x0[[1]] * r1.exp() + x1[[1]] * q1.exp()
+
+    let bool y_ok ← (y - ref_y).abs() ≺ 1.0e-4
+    let bool dx0_ok ← (dx0[[0]] - ref_dx0_0).abs() ≺ 1.0e-4 and (dx0[[1]] - ref_dx0_1).abs() ≺ 1.0e-4
+    let bool dx1_ok ← (dx1[[0]] - ref_dx1_0).abs() ≺ 1.0e-4 and (dx1[[1]] - ref_dx1_1).abs() ≺ 1.0e-4
+    let bool dw_ok ← (dw[[0]] - ref_dw0).abs() ≺ 1.0e-4 and (dw[[1]] - ref_dw1).abs() ≺ 1.0e-4
+
+    if y_ok and dx0_ok and dx1_ok and dw_ok {
+        console.out ⇇ "§\n"("ok")
+    } else {
+        console.out ⇇ "§\n"("wrong")
+    }
+}
+
++++ text stdout
+ok

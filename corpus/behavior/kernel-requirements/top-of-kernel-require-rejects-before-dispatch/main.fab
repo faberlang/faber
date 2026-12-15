@@ -1,0 +1,60 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Top-of-kernel `require ... throw` evaluates once on host before device launch,
+# returning the error through `do ... catch` on failure and running clean when satisfied.
+@ kernel
+@ public
+fn k_req<size H, size QD>(
+    tensor<f32, [H]> scale,
+    tensor<f32, [QD]> q,
+    trapping<i32, 1 … 960> dh,
+    mut tensor<f32, [H]> out
+) → void ⇥ string {
+    require H ∈ 1 … 4096 throw "h-out-of-range"
+    require H * dh ≡ QD throw "qd-mismatch"
+
+    for from scale at [h] thread lane let s {
+        let i32 idx ← h * dh
+
+        if idx ≽ 0 and idx ≺ QD {
+            out[[h]] ← s + (q[[idx]] * 0.0)
+        }
+    }
+}
+
+main {
+    let size H ← 2
+    let size BAD_QD ← 5
+    let size GOOD_QD ← 8
+    let trapping<i32, 1 … 960> dh ← 4
+    mut tensor<f32, [size H]> scale ← tf32[size H] {}
+    scale[[0]] ← 1.5
+    scale[[1]] ← 2.5
+    mut tensor<f32, [size BAD_QD]> q_bad ← tf32[size BAD_QD] {}
+    mut tensor<f32, [size H]> out ← tf32[size H] {}
+
+    do {
+        k_req(scale, q_bad, dh, mut out)
+        console.out ⇇ "§\n"("unexpected")
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    mut tensor<f32, [size GOOD_QD]> q_good ← tf32[size GOOD_QD] {}
+    k_req(scale, q_good, dh, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+    console.out ⇇ "§\n"(out[[1]])
+}
+
++++ text stdout
+qd-mismatch
+1.5
+2.5

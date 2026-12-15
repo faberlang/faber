@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_matrix4_transform_chain_matches_cpu"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit matrix<f32, [4, 4]> scale ← [[2.0, 0.0, 0.0, 0.0], [0.0, 3.0, 0.0, 0.0], [0.0, 0.0, 4.0, 0.0], [0.0, 0.0, 0.0, 1.0]] ↦ matrix<f32, [4, 4]>
+    sit matrix<f32, [4, 4]> translation ← [[1.0, 0.0, 0.0, 5.0], [0.0, 1.0, 0.0, 0.0 - 2.0], [0.0, 0.0, 1.0, 3.0], [0.0, 0.0, 0.0, 1.0]] ↦ matrix<f32, [4, 4]>
+    sit matrix<f32, [4, 4]> world ← translation.matmul(scale)
+    sit vector<f32, [4]> local ← [1.0, 2.0, 0.0 - 1.0, 1.0] ↦ vector<f32, [4]>
+    sit vector<f32, [4]> transformed ← world.applica(local)
+    console.out ⇇ "§\n"(transformed)
+}
+
++++ text stdout
+[7.0, 4.0, -1.0, 1.0]
+
++++ text stderr

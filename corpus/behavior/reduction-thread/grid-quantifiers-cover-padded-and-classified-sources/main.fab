@@ -1,0 +1,138 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Whole-grid boolean quantifiers over a padded, multi-workgroup source and over
+# an empty one. The 2112-cell source is nine 256-lane workgroups, so the last
+# workgroup's fold has padded positions; each contributes `all`'s true and
+# `any`'s false identity, never a value that could flip the answer.
+#
+# The predicate terms are the float value-class methods: `.finite()`,
+# `not .finite()`, `.nan()`, and `.infinite()`. `∀` returns true over no cells
+# and `∃` false, without a launch.
+@ kernel
+@ public
+fn all_true(tensor<bool, [2112]> flags) → bool {
+    return reduce via all from flags at [i] thread lane let v {
+        return v
+    }
+}
+
+@ kernel
+@ public
+fn any_true(tensor<bool, [2112]> flags) → bool {
+    return reduce via any from flags at [i] thread lane let v {
+        return v
+    }
+}
+
+@ kernel
+@ public
+fn all_finite(tensor<f32, [2112]> src) → bool {
+    return reduce via all from src at [i] thread lane let v {
+        return v.finite()
+    }
+}
+
+@ kernel
+@ public
+fn any_not_finite(tensor<f32, [2112]> src) → bool {
+    return reduce via any from src at [i] thread lane let v {
+        return ¬ v.finite()
+    }
+}
+
+@ kernel
+@ public
+fn any_nan(tensor<f32, [2112]> src) → bool {
+    return reduce via any from src at [i] thread lane let v {
+        return v.nan()
+    }
+}
+
+@ kernel
+@ public
+fn all_infinite(tensor<f32, [2112]> src) → bool {
+    return reduce via all from src at [i] thread lane let v {
+        return v.infinite()
+    }
+}
+
+@ kernel
+@ public
+fn any_infinite(tensor<f32, [2112]> src) → bool {
+    return reduce via any from src at [i] thread lane let v {
+        return v.infinite()
+    }
+}
+
+@ kernel
+@ public
+fn all_finite_empty(tf32[0] src) → bool {
+    return reduce via all from src at [i] thread lane let v {
+        return v.finite()
+    }
+}
+
+@ kernel
+@ public
+fn any_nan_empty(tf32[0] src) → bool {
+    return reduce via any from src at [i] thread lane let v {
+        return v.nan()
+    }
+}
+
+main {
+    mut tensor<f32, [2112]> wavy ← tf32[2112] {}
+
+    for exclusive 2112 let i {
+        wavy[i] ← (i % 13) ↦ f32
+    }
+
+    let tensor<bool, [2112]> all_flags ← wavy ≻ -1.0
+    let tensor<bool, [2112]> no_flags ← wavy ≺ -1.0
+
+    let f32 zero ← 0.0
+    let f32 one ← 1.0
+    wavy[5] ← NaN
+    wavy[8] ← one / zero
+
+    let tensor<bool, [2112]> flags ← wavy ≻ 0.0
+    let tensor<bool, [2112]> above ← wavy ≻ 99.0
+
+    console.out ⇇ "§\n"(all_true(all_flags))
+    console.out ⇇ "§\n"(any_true(no_flags))
+    console.out ⇇ "§\n"(all_true(flags))
+    console.out ⇇ "§\n"(any_true(flags))
+    console.out ⇇ "§\n"(all_finite(wavy))
+    console.out ⇇ "§\n"(any_not_finite(wavy))
+    console.out ⇇ "§\n"(any_nan(wavy))
+    console.out ⇇ "§\n"(all_infinite(wavy))
+    console.out ⇇ "§\n"(any_infinite(wavy))
+    console.out ⇇ "§\n"(all_true(above))
+    console.out ⇇ "§\n"(any_true(above))
+
+    let tf32[0] empty_source ← empty
+    console.out ⇇ "§\n"(all_finite_empty(empty_source))
+    console.out ⇇ "§\n"(any_nan_empty(empty_source))
+}
+
++++ text stdout
+true
+false
+false
+true
+false
+true
+true
+false
+true
+false
+true
+true
+false

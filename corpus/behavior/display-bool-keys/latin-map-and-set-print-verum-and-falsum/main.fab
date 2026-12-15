@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/display_tokens_test.rs::latin_tokens_print_bool_map_key_as_verum_falsum"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia tabula<bivalens, numerus> m ← vacua
+    m.pone(verum, 1)
+    console.out ⇇ "§\n"(m)
+    varia copia<bivalens> s ← vacua
+    s.adde(falsum)
+    console.out ⇇ "§\n"(s)
+}
+
++++ text stdout
+{verum: 1}
+[falsum]

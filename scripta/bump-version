@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Bulk version bump across the radix release-aligned workspace crates.
+
+Bumps the `[package] version` of every radix workspace member except the
+intentional exclusion `crates/radix-hygiene` (which stays at 0.1.0 and is
+NOT release-aligned — see packaging/release/release-manifest-schema.md §5 and
+faber/docs/release/process-versioning-and-deps.md §1.5/§2.2).
+
+Only the `[package]` section's version is rewritten: dependency declarations
+and workspace-version references are never touched. The script never runs
+cargo; the documented single-commit release flow is:
+
+    ./scripta/bump-version 0.80.0      # bump all release-aligned crates
+    ./scripta/regen-lock               # regenerate + verify Cargo.lock
+    # locked build + ladder at tag, then a single bump+lock commit
+    # (radix/AGENTS.md release protocol)
+
+`--check` verifies alignment WITHOUT writing. With a version argument it
+verifies every release-aligned crate matches exactly that version; without one
+it verifies internal consistency (all release-aligned crates share one
+version and the exclusion is not aligned).
+
+Stdlib-only python3 (radix scripta convention). Exit codes: 0 = ok /
+aligned, 1 = misaligned or bump failure, 2 = usage error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import re
+import sys
+import tomllib
+from pathlib import Path
+
+# Path suffix of the intentional exclusion (release-manifest-schema.md §5).
+EXCLUDED = "crates/radix-hygiene"
+
+VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$")
+
+
+def repo_root() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
+def workspace_member_manifests(root: Path) -> list[Path]:
+    """Return the Cargo.toml paths of workspace member packages."""
+    root_manifest = root / "Cargo.toml"
+    manifests: list[Path] = []
+    if not root_manifest.exists():
+        return manifests
+    data = tomllib.loads(root_manifest.read_text(encoding="utf-8"))
+    ws = data.get("workspace") or {}
+    if "package" in data:
+        manifests.append(root_manifest)
+    for entry in ws.get("members", []):
+        if entry == ".":
+            manifests.append(root_manifest)
+        elif "*" in entry:
+            for match in sorted(glob.glob(str((root / entry) / "Cargo.toml"))):
+                manifests.append(Path(match))
+        else:
+            member_toml = root / entry / "Cargo.toml"
+            if member_toml.exists():
+                manifests.append(member_toml)
+    return sorted({m.resolve() for m in manifests})
+
+
+def read_package(manifest: Path) -> tuple[str, str]:
+    """Return (name, version) from a Cargo.toml [package] section."""
+    data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+    pkg = data.get("package")
+    if not pkg or "name" not in pkg or "version" not in pkg:
+        raise ValueError(f"{manifest}: no [package] name/version")
+    return pkg["name"], pkg["version"]
+
+
+def is_excluded(manifest: Path) -> bool:
+    return manifest.parent.as_posix().endswith(EXCLUDED)
+
+
+def release_aligned_manifests(root: Path) -> tuple[list[Path], list[Path]]:
+    """Return (aligned manifests, excluded manifests) for the workspace."""
+    aligned: list[Path] = []
+    excluded: list[Path] = []
+    for manifest in workspace_member_manifests(root):
+        (excluded if is_excluded(manifest) else aligned).append(manifest)
+    return aligned, excluded
+
+
+def check_alignment(root: Path, target: str | None) -> tuple[bool, list[str]]:
+    """Verify release-aligned crates share one version (optionally == target).
+
+    Returns (ok, reasons). Never writes.
+    """
+    aligned, excluded = release_aligned_manifests(root)
+    reasons: list[str] = []
+    if not aligned:
+        return False, ["no release-aligned crates found under the workspace"]
+    versions: dict[str, list[str]] = {}
+    for manifest in aligned:
+        name, version = read_package(manifest)
+        versions.setdefault(version, []).append(f"{name} ({manifest})")
+    if len(versions) != 1:
+        for version, crates in sorted(versions.items()):
+            reasons.append(
+                f"release-aligned crates at {version}: {', '.join(crates)}"
+            )
+    if len(versions) == 1 and target is not None:
+        (version, _), = versions.items()
+        if version != target:
+            reasons.append(f"release-aligned crates are at {version}, expected {target}")
+    for manifest in excluded:
+        name, version = read_package(manifest)
+        if len(versions) == 1 and version in versions:
+            reasons.append(
+                f"excluded crate {name} ({manifest}) is aligned at {version}; "
+                "it must stay at its own version (release-manifest-schema.md §5)"
+            )
+    return not reasons, reasons
+
+
+def bump_version(root: Path, new_version: str) -> tuple[bool, list[str]]:
+    """Bump the [package] version of every release-aligned crate in place."""
+    aligned, _ = release_aligned_manifests(root)
+    reasons: list[str] = []
+    if not aligned:
+        return False, ["no release-aligned crates found under the workspace"]
+    for manifest in aligned:
+        lines = manifest.read_text(encoding="utf-8").splitlines(keepends=True)
+        in_package = False
+        rewritten = False
+        for i, line in enumerate(lines):
+            stripped = line.strip()
+            if stripped.startswith("["):
+                in_package = stripped == "[package]"
+                continue
+            if in_package and re.match(r'^\s*version\s*=\s*"', line):
+                indent = line[: len(line) - len(line.lstrip())]
+                lines[i] = f'{indent}version = "{new_version}"\n'
+                rewritten = True
+                break
+        if not rewritten:
+            reasons.append(f"{manifest}: no [package] version line to bump")
+            continue
+        manifest.write_text("".join(lines), encoding="utf-8")
+    return not reasons, reasons
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="bump-version",
+        description="Bulk version bump for radix release-aligned crates.",
+    )
+    parser.add_argument(
+        "version",
+        nargs="?",
+        help="new version for the release-aligned crates (e.g. 0.80.0)",
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="verify alignment without writing (target optional)",
+    )
+    parser.add_argument(
+        "--root",
+        default=str(repo_root()),
+        help="radix repo root (default: scripta parent)",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv or sys.argv[1:])
+    root = Path(args.root).resolve()
+    if not (root / "Cargo.toml").exists():
+        print(f"error: {root} is not a Cargo workspace root", file=sys.stderr)
+        return 2
+    if args.check:
+        ok, reasons = check_alignment(root, args.version)
+        for reason in reasons:
+            print(f"  misaligned: {reason}", file=sys.stderr)
+        if ok:
+            target = args.version or "one shared version"
+            print(f"ok: release-aligned radix crates are aligned at {target}")
+            return 0
+        print("FAIL: release-aligned radix crates are not aligned", file=sys.stderr)
+        return 1
+    if not args.version:
+        print("error: a version argument is required unless --check is given", file=sys.stderr)
+        return 2
+    if not VERSION_RE.fullmatch(args.version):
+        print(f"error: {args.version!r} is not a semver-shaped version", file=sys.stderr)
+        return 2
+    ok, reasons = bump_version(root, args.version)
+    for reason in reasons:
+        print(f"  {reason}", file=sys.stderr)
+    if not ok:
+        print(f"FAIL: bump to {args.version} incomplete", file=sys.stderr)
+        return 1
+    check_ok, _ = check_alignment(root, args.version)
+    if not check_ok:
+        print(f"FAIL: post-bump alignment check failed for {args.version}", file=sys.stderr)
+        return 1
+    print(f"bumped {args.version}: release-aligned radix crates updated; "
+          "crates/radix-hygiene untouched (run ./scripta/regen-lock next)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

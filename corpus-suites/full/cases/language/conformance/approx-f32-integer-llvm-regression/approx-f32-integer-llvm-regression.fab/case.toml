@@ -1,0 +1,11 @@
+version = 1
+id = "corpus/conformance/approx-f32-integer-llvm-regression/approx-f32-integer-llvm-regression.fab"
+group = "language"
+input_root = "corpus"
+input = "conformance/approx-f32-integer-llvm-regression/approx-f32-integer-llvm-regression.fab"
+category = "comparison"
+domain = "numerics"
+
+
+[expect]
+check_only = false

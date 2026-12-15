@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::numeric_narrowing_conversio_with_recovery_accepts_non_textus_exit"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio narrow(numerus n) → u8 ⇥ numerus {
+    redde n ↦ u8 ⊥ 0
+}

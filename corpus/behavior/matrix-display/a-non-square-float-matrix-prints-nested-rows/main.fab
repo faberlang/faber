@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/lib_test.rs::matrix_display_emits_nested_rows"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let matrix<f32, [3, 2]> m ← [[16.0, 25.0], [64.0, 100.0], [144.0, 225.0]] ↦ matrix<f32, [3, 2]>
+    console.out ⇇ "§\n"(m)
+}
+
++++ text stdout
+[[16.0, 25.0], [64.0, 100.0], [144.0, 225.0]]

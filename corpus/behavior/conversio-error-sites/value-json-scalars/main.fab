@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:json"
+fn parse(string wire) → json {
+    do { return json.parse(wire) }
+    catch err { panic err }
+}
+main {
+    let json doc ← parse(«{"number":1.5,"flag":true,"text":"1.5"}»)
+    let map<string, value> items ↤ doc ↦ value
+    let float number ← items["number"] ↦ float
+    let bool flag ← items["flag"] ↦ bool
+    let float fallback ← items["text"] ↦ float ⊥ 7.0
+    console.out ⇇ "§\n"(number)
+    console.out ⇇ "§\n"(flag)
+    console.out ⇇ "§\n"(fallback)
+}
+
++++ text stdout
+1.5
+true
+7.0

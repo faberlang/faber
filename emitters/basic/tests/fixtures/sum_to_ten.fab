@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# diffcheck: run
+fn sum_to(int n) → int {
+    mut int total ← 0
+    mut int i ← 1
+
+    for ∞ while i ≼ n {
+        total ← total + i
+        i ← i + 1
+    }
+
+    return total
+}
+
+main {
+    console.print("§"(sum_to(10)))
+}

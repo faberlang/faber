@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bits_same_width_conversio_test.rs::text_to_bits_list_is_an_infallible_encode"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(textus a) → lista<b32> {
+    redde a ↦ lista<b32>
+}

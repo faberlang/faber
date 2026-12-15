@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+class Handle {
+    mut int id
+}
+
+class ScalarNode {
+    mut bool visible
+    mut int value optional
+}
+
+class Node {
+    mut bool visible
+    mut Handle h optional
+}
+
+main {
+    let _ absent ← Node {visible ← true}
+    let _ hidden ← Node {visible ← false} from absent
+    assert ¬hidden.visible
+    assert absent.visible
+    assert hidden.h ⊨ none
+    assert absent.h ⊨ none
+
+    let _ present ← Node {visible ← true, h ← Handle {id ← 42}}
+    let _ updated ← Node {visible ← false} from present
+    assert ¬updated.visible
+    assert present.visible
+    let Handle updated_handle ← updated.h coalesce Handle {id ← -1}
+    assert updated_handle.id ≡ 42
+    let Handle original_handle ← present.h coalesce Handle {id ← -1}
+    assert original_handle.id ≡ 42
+
+    let _ scalar ← ScalarNode {visible ← true}
+    let _ scalar_hidden ← ScalarNode {visible ← false} from scalar
+    assert ¬scalar_hidden.visible
+    assert scalar.visible
+    assert scalar_hidden.value ⊨ none
+
+    let _ explicit ← Node {visible ← false, h ← present.h} from present
+    let Handle explicit_handle ← explicit.h coalesce Handle {id ← -1}
+    assert explicit_handle.id ≡ 42
+}

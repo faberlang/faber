@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bits_conversio_test.rs::bit_width_must_match_the_float"
+locale = "la"
+diagnostics = ["E1347"]
+
++++ faber
+functio bits(u16 n) → f32 { redde n ↦ b16 ↦ f32 }

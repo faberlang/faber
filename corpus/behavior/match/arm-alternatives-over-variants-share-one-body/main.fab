@@ -1,0 +1,45 @@
++++ toml
+origin = "crates/radix-module/src/mir/control_coverage_test.rs::match_arm_alternatives_over_variants_share_one_body"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+union T {
+    A,
+    B,
+    C {
+        int n
+    },
+    D
+}
+
+fn f(T t) → string {
+    match t {
+        case A or B {
+            return "ab"
+        }
+        case C let n {
+            return "c§"(n)
+        }
+        case D {
+            return "d"
+        }
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(f(variant A))
+    console.out ⇇ "§\n"(f(variant B))
+    console.out ⇇ "§\n"(f(variant C { n = 3 }))
+    console.out ⇇ "§\n"(f(variant D))
+}
+
++++ text stdout
+ab
+ab
+c3
+d

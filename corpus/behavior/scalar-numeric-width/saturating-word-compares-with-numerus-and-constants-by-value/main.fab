@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/scalar_numeric_width_test.rs::saturating_word_compares_with_numerus_and_constants_by_value"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio compare(saturatus<u8> s, numerus n) → bivalens {
+    redde s ≺ 251 et s ≅ n et s ≺ n et n ≽ s
+}

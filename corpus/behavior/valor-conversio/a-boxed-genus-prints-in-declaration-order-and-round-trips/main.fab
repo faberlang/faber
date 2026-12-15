@@ -1,0 +1,44 @@
++++ toml
+origin = "crates/mir-emit-harness/src/sexp_valor_test.rs::a_boxed_genus_prints_in_declaration_order_and_round_trips"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A genus boxed into a value prints as an object in declaration order,
+# extracts back to its own genus, tests its own type positively and every
+# other negatively, and a failed extraction takes the recovery.
+class Punctum {
+    mut int x
+    mut int y
+}
+
+class Other {
+    mut int id
+}
+
+main {
+    let Punctum punctum ← Punctum { x = 3, y = 4 }
+    let value g ← punctum ↦ value
+    console.out ⇇ "§\n"(g)
+    let Punctum back ← g ↦ Punctum
+    console.out ⇇ "§\n"(back)
+    console.out ⇇ "§\n"(back.x)
+    console.out ⇇ "§\n"(g ⊨ Punctum)
+    console.out ⇇ "§\n"(g ⊨ Other)
+    console.out ⇇ "§\n"(g ⊨ int)
+    let Other recovered ← g ↦ Other ⊥ Other { id = 99 }
+    console.out ⇇ "§\n"(recovered)
+}
+
++++ text stdout
+{"x": 3, "y": 4}
+Punctum { x = 3, y = 4 }
+3
+true
+false
+false
+Other { id = 99 }

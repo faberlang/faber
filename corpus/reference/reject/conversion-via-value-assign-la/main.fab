@@ -1,0 +1,18 @@
++++ toml
+embed = true
+term = "conversion-via-value-assign-la"
+kind = "reject"
+category = "conversion"
+grammar = ["via_clause"]
+locale = "la"
+diagnostics = ["E1362"]
+
+[case.expect]
+check_only = true
+
++++ faber
+functio test(i32 value) {
+    varia i32 result ← 0
+    result ↤ value via value
+}
+incipit { }

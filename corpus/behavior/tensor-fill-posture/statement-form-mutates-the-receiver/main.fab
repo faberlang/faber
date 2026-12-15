@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/tensor_fill_test.rs::statement_form_fill_mutates_receiver"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A discarded `t.fill(v)` is the in-place mutation: the receiver itself
+# changes. A fill statement on a `mut` parameter reaches the caller's tensor.
+fn clear(mut tf32[2, 2] dst) → void {
+    dst.fill(0.0)
+}
+
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    mut tf32[2, 2] t ← flat ↦ tensor<f32, [2, 2]>
+    t.fill(7.0)
+    console.out ⇇ "§\n"(t.flatten())
+    clear(mut t)
+    console.out ⇇ "§\n"(t.flatten())
+}
+
++++ text stdout
+[7.0, 7.0, 7.0, 7.0]
+[0.0, 0.0, 0.0, 0.0]

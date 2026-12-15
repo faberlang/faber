@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer division failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn product_mod(int a, int b, int c, int divisor) → int {
+    return (a * b * c) % divisor
+}
+
+main {
+    console.out ⇇ "§\n"(product_mod(9223372036854775807, 9223372036854775807, 9223372036854775807, 0))
+}
+
++++ text stdout
+
++++ text stderr
+error: integer division failed

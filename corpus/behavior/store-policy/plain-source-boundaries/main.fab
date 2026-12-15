@@ -1,0 +1,39 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia u16 at_limit ← 255
+    varia u16 over_limit ← 256
+    sit modulus<u8> wrap_at ← at_limit
+    sit modulus<u8> wrap_at_sum ← at_limit + 0
+    sit modulus<u8> wrap_over ← over_limit
+    sit modulus<u8> wrap_over_sum ← over_limit + 0
+    sit saturatus<u8> clamp_at ← at_limit
+    sit saturatus<u8> clamp_at_sum ← at_limit + 0
+    sit saturatus<u8> clamp_over ← over_limit
+    sit saturatus<u8> clamp_over_sum ← over_limit + 0
+    console.out ⇇ "§\n"(wrap_at)
+    console.out ⇇ "§\n"(wrap_at_sum)
+    console.out ⇇ "§\n"(wrap_over)
+    console.out ⇇ "§\n"(wrap_over_sum)
+    console.out ⇇ "§\n"(clamp_at)
+    console.out ⇇ "§\n"(clamp_at_sum)
+    console.out ⇇ "§\n"(clamp_over)
+    console.out ⇇ "§\n"(clamp_over_sum)
+}
+
++++ text stdout
+255
+255
+0
+0
+255
+255
+255
+255

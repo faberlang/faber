@@ -1,0 +1,37 @@
+name: Pass
+run-name: "Pass #${{ github.event_name == 'issues' && github.event.issue.number || inputs.issue }}"
+
+on:
+  issues:
+    types: [labeled, closed]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Parent issue number
+        required: true
+      label:
+        description: Pass label (e.g. faber:explain or faber:optimize)
+        required: true
+
+permissions:
+  checks: read
+  contents: read
+  issues: write
+  pull-requests: read
+
+jobs:
+  pass:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issues' &&
+       github.event.issue.pull_request == null &&
+       (github.event.action == 'closed' ||
+        (github.event.action == 'labeled' &&
+         startsWith(github.event.label.name, 'faber:') &&
+         github.event.label.name != 'faber:explain-only')))
+    uses: faberlang/.github/.github/workflows/org-pass.yml@main
+    secrets: inherit
+    with:
+      issue: ${{ github.event_name == 'issues' && format('{0}', github.event.issue.number) || inputs.issue }}
+      label: ${{ github.event_name == 'issues' && github.event.action == 'labeled' && github.event.label.name || (github.event_name == 'workflow_dispatch' && inputs.label || '') }}
+      event_action: ${{ github.event_name == 'issues' && github.event.action || 'dispatch' }}

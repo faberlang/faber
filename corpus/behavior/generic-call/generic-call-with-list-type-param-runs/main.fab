@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/generic_call_run_test.rs::generic_call_with_list_type_param_runs"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn first_or<T>(list<T> xs, T fallback) → T {
+    return xs.first() coalesce fallback
+}
+
+main {
+    let list<int> xs ← [1, 2, 3]
+    console.out ⇇ "§\n"(first_or(xs, 9))
+    let list<string> ys ← empty
+    console.out ⇇ "§\n"(first_or(ys, "vacua"))
+}
+
++++ text stdout
+1
+vacua

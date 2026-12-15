@@ -1,0 +1,41 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn recover() → ascii {
+    console.out ⇇ "§\n"("recover")
+    return 'fallback'
+}
+
+main {
+    let value invalid ← "é" ↦ value
+    let value valid ← "abc" ↦ value
+    let ascii first ← invalid ↦ ascii ⊥ 'fallback'
+    let ascii second ← valid ↦ ascii ⊥ 'fallback'
+    let value wrong ← 42 ↦ value
+    let value empty ← "" ↦ value
+    let ascii third ← wrong ↦ ascii ⊥ 'fallback'
+    let ascii fourth ← empty ↦ ascii ⊥ 'fallback'
+    let ascii fifth ← invalid ↦ ascii ⊥ recover()
+    let ascii sixth ← valid ↦ ascii ⊥ recover()
+    console.out ⇇ "§\n"(fifth)
+    console.out ⇇ "§\n"(sixth)
+    console.out ⇇ "§\n"(third)
+    console.out ⇇ "§\n"(fourth)
+    console.out ⇇ "§\n"(first)
+    console.out ⇇ "§\n"(second)
+}
+
++++ text stdout
+recover
+fallback
+abc
+fallback
+
+fallback
+abc

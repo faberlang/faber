@@ -1,0 +1,8 @@
++++ toml
+locale = "la"
+diagnostics = ["E0861"]
+
++++ faber
+functio bad(vector<f32, [4]> src) → vector<i32, [4]> {
+    redde src ↠ i32 via trunc ⊥ "bad"
+}

@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::literal_lista_to_symbolic_tensor_target_rejects"
+locale = "la"
+diagnostics = ["E1410"]
+
++++ faber
+functio college<magnitudo T, magnitudo D>() → tensor<f32, [T, D]> {
+    redde [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [T, D]>
+}

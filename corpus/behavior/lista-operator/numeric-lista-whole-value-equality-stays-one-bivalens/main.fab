@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::numeric_lista_whole_value_equality_stays_one_bivalens"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio same(lista<numerus> a, lista<numerus> b) → bivalens {
+    redde a ≡ b
+}
+
+functio text_equal(lista<textus> a, lista<textus> b) → bivalens {
+    redde a ≅ b
+}

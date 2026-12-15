@@ -1,0 +1,80 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Whole-grid boolean quantifiers: `∀` (`reduce via all`) and `∃` (`reduce via
+# any`) lower to parallel device grid reductions returning a scalar bool. A
+# boolean source folds its own cells; a float source folds its boolean term
+# (`.finite()`), composing float classification methods with the quantifier. The
+# 2048-cell sources span eight workgroups of 256 lanes, so the boolean
+# partials combine across workgroups (∧ for `all`, ∨ for `any`).
+@ kernel
+@ public
+fn all_true(tensor<bool, [2048]> flags) → bool {
+    return reduce via all from flags at [i] thread lane let v {
+        return v
+    }
+}
+
+@ kernel
+@ public
+fn any_true(tensor<bool, [2048]> flags) → bool {
+    return reduce via any from flags at [i] thread lane let v {
+        return v
+    }
+}
+
+@ kernel
+@ public
+fn all_finite(tensor<f32, [2048]> src) → bool {
+    return reduce via all from src at [i] thread lane let v {
+        return v.finite()
+    }
+}
+
+@ kernel
+@ public
+fn any_not_finite(tensor<f32, [2048]> src) → bool {
+    return reduce via any from src at [i] thread lane let v {
+        return ¬ v.finite()
+    }
+}
+
+main {
+    mut tf32[2048] clean ← tf32[2048] {}
+    clean[0] ← 1.5
+    clean[1024] ← -2.5
+    clean[2047] ← 3.5
+    let tensor<bool, [2048]> positives ← clean ≻ 0.0
+
+    console.out ⇇ "§\n"(all_true(positives))
+    console.out ⇇ "§\n"(any_true(positives))
+
+    clean[11] ← -1.0
+    let tensor<bool, [2048]> still_positive ← clean ≻ 0.0
+    console.out ⇇ "§\n"(all_true(still_positive))
+    console.out ⇇ "§\n"(any_true(still_positive))
+
+    console.out ⇇ "§\n"(all_finite(clean))
+    console.out ⇇ "§\n"(any_not_finite(clean))
+
+    let f32 zero ← 0.0
+    clean[11] ← zero / zero
+    console.out ⇇ "§\n"(all_finite(clean))
+    console.out ⇇ "§\n"(any_not_finite(clean))
+}
+
++++ text stdout
+false
+true
+false
+true
+true
+false
+false
+true

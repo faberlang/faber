@@ -1,0 +1,51 @@
++++ toml
+embed = true
+locale = "en"
+term = "mut-tensor-kernel-output"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "kernel_decl", "generic_params", "size_param_list", "size_param", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "varia_decl", "fixum_decl", "itera_stmt", "itera_clause", "itera_binding", "apud_clause", "filum_clause", "expression", "assignment", "place", "range_expr", "range_tail", "call_expr", "call_suffix", "argument_list", "argument", "call_marker", "member_suffix", "array_literal", "typed_constructor", "reducta_expr", "reducta_op", "reducta_body", "additive_expr", "multiplicative_expr", "literal", "redde_stmt", "nota_stmt", "incipit_stmt"]
+category = "kernel"
+canonical = false
+summary = "TypeScript host kernels can write caller-visible results through mut tensor output parameters."
+
+# C target limitation; see radix-hir-c README.
+[case.targets.c.expect]
+exit_nonzero = true
+stderr_contains = ["E1765", "import (library modules)"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn step<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst) → void {
+    for from src at [i] thread lane let v {
+        dst[[i]] ← v * 0.5 + 1.0
+    }
+}
+
+@ kernel
+@ public
+fn total<size N>(tensor<f32, [N]> src, mut tensor<f32, [1]> out) → void {
+    out[0] ← reduce via sum from src at [i] thread lane let v {
+        return v
+    }
+}
+
+main {
+    const size N = 1024
+    mut tensor<f32, [size N]> a ← tf32[size N] {}
+    mut tensor<f32, [size N]> b ← tf32[size N] {}
+
+    for exclusive 20 let t {
+        step(a, mut b)
+        step(b, mut a)
+    }
+
+    mut tensor<f32, [1]> out ← tf32[1] {}
+    total(a, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+}
+
++++ text stdout
+2048.0

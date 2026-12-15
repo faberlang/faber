@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/radix-module/src/mir/copy_duplicate_test.rs::copy_bind_duplicates_deeply"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A `copy` bind duplicates deeply: writes into the copy leave every field of
+# the source untouched.
+class V3 {
+    mut f64 x = 0.0
+    mut list<int> ys = []
+}
+
+main {
+    mut V3 a ← V3 { x = 1.0 }
+    mut V3 b ← copy a
+    b.x ← 5.0
+    b.ys.append(1)
+    console.out ⇇ "§\n"(a.x)
+    console.out ⇇ "§\n"(a.ys.length())
+    console.out ⇇ "§\n"(b.x)
+    console.out ⇇ "§\n"(b.ys.length())
+}
+
++++ text stdout
+1.0
+0
+5.0
+1

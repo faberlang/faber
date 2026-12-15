@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/ad_serve_test.rs::unrouted_conversation_fails_closed"
+locale = "la"
+
+diagnostics = ["E1934"]
+
+[routes]
+nusquam = "@demo/nusquam"
+
++++ faber
+importa ex "norma:console"
+
+# Opening a conversation on an unknown literal route fails during resolution.
+incipit {
+    console.out ⇇ "§\n"(ad 'nusquam:via' ("x") ↦ textus)
+}

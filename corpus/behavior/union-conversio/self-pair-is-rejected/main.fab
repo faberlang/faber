@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_conversio_test.rs::self_pair_is_rejected"
+locale = "la"
+diagnostics = ["E0608"]
+
++++ faber
+discretio Sourceum { Failed }
+@ conversio
+functio f(Sourceum err) → Sourceum { redde err }

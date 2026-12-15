@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::matrix_conversio_materialization_rejects_nested_lista_element_mismatch"
+locale = "la"
+diagnostics = ["E1382"]
+
++++ faber
+functio cast(lista<lista<f32>> cells) → matrix<f32, [2, 2]> {
+    redde cells ↦ matrix<f32, [2, 2]>
+}

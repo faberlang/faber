@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+class Label {
+    let string text
+}
+
+fn select(ref Label left, ref Label right, bool choose) → ref list<b8> {
+    let ref list<b8> view ← choose ✓ left.text.bytes() ✗ right.text.bytes()
+    return view
+}
+
+fn forward(ref Label left, ref Label right) → ref list<b8> {
+    return select(ref left, ref right, false)
+}
+
+main {
+    let Label left ← Label { text ← "α" }
+    let Label right ← Label { text ← "é" }
+    let ref list<b8> view ← forward(ref left, ref right)
+    console.out ⇇ "§\n"(view[1] ↦ u8)
+    console.out ⇇ "§\n"(right.text.length())
+}
+
++++ text stdout
+169
+1

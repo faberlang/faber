@@ -1,0 +1,55 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# fs leaf async tree routes: the async twin of every fs-tree route.
+import from "norma:fs"
+
+import from "norma:process"
+
+main async {
+    let string root ← fs.join([fs.temp_dir(), "fs-tree-async-§"(process.pid())])
+    let void created ↢ fs.create_dir_async(root)
+    let bool rootExists ↢ fs.exists_async(root)
+    assert rootExists ≡ true
+    let fs.FileStatus rootStatus ↢ fs.stat_async(root)
+    assert rootStatus.is_directory ≡ true
+    assert rootStatus.is_symlink ≡ false
+    let string alpha ← fs.join([root, "alpha.txt"])
+    let void touched ↢ fs.touch_async(alpha)
+    let bool alphaExists ↢ fs.exists_async(alpha)
+    assert alphaExists ≡ true
+    let string beta ← fs.join([root, "beta.txt"])
+    let void copied ↢ fs.copy_async(alpha, beta)
+    let bool betaExists ↢ fs.exists_async(beta)
+    assert betaExists ≡ true
+    let string gamma ← fs.join([root, "gamma.txt"])
+    let void renamed ↢ fs.rename_async(beta, gamma)
+    let bool betaGone ↢ fs.exists_async(beta)
+    let bool gammaHere ↢ fs.exists_async(gamma)
+    assert betaGone ≢ true
+    assert gammaHere ≡ true
+    let list<string> entries ↢ fs.list_dir_async(root)
+    let list<string> names ← entries.sorted()
+    assert names.length() ≡ 2
+    assert names.contains("alpha.txt")
+    assert names.contains("gamma.txt")
+    let fs.FileStatus gammaStatus ↢ fs.stat_async(gamma)
+    assert gammaStatus.byte_length ≡ 0
+    assert gammaStatus.is_directory ≡ false
+    let void deleted ↢ fs.delete_async(gamma)
+    let bool gammaGone ↢ fs.exists_async(gamma)
+    assert gammaGone ≢ true
+    let void removed ↢ fs.remove_tree_async(root)
+    let bool rootGone ↢ fs.exists_async(root)
+    assert rootGone ≢ true
+    console.out ⇇ "§\n"( "fs-tree-async-ok")
+}
+
++++ text stdout
+fs-tree-async-ok

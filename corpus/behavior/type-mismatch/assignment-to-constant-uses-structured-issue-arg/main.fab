@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::assignment_to_constant_uses_structured_issue_arg"
+locale = "la"
+diagnostics = ["E1499"]
+
++++ faber
+sit numerus NAME ← 1
+incipit { NAME ← 2 }

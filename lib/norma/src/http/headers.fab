@@ -1,0 +1,127 @@
++++ toml
+locale = "en"
+
++++ faber
+# http/headers.fab — HTTP header map
+#
+# Public import: import from "norma:http/headers" let headers
+# Grade D loanword (HTTP vocabulary is the standard name).
+#
+# Case-insensitive lookup over a multi-value list. The provider carrier is
+# `[{name,value}]`; this genus is the fold of that list. Token/value checks
+# follow RFC 9110 tchar / field-value byte rules.
+
+# One stored header line. The original name casing is kept for emission;
+# lookup folds ASCII A–Z.
+@ public
+class Header {
+    mut string name = ""
+    mut string value = ""
+}
+
+@ public
+class Headers {
+    mut list<Header> entries = []
+
+    fn length() → int {
+        return self.entries.length()
+    }
+
+    # Returns false and leaves the map unchanged when name or value is illegal.
+    fn append(string name, string value) → bool {
+        if ¬ is_token(name) then return false
+
+        if ¬ is_field_value(value) then return false
+
+        self.entries.append(Header { name ← name, value ← value })
+        return true
+    }
+
+    # First value whose name matches under ASCII case-fold; nihil if absent.
+    fn get(string name) → string ∪ none {
+        let string folded ← ascii_lower(name)
+
+        for from self.entries let entry {
+            if ascii_lower(entry.name) ≡ folded then return entry.value
+        }
+
+        return null
+    }
+
+    # Every value whose name matches under ASCII case-fold, in append order.
+    fn values(string name) → list<string> {
+        let string folded ← ascii_lower(name)
+        mut list<string> out ← []
+
+        for from self.entries let entry {
+            if ascii_lower(entry.name) ≡ folded {
+                out.append(entry.value)
+            }
+        }
+
+        return out
+    }
+}
+
+@ public
+fn empty() → Headers {
+    return Headers {}
+}
+
+fn ascii_lower(string s) → string {
+    let list<b8> bytes ← s ↦ list<b8>
+    mut list<b8> out ← []
+
+    for from bytes let raw {
+        let int b ← (raw ↦ u8) ↦ int
+
+        if b ≽ 65 and b ≼ 90 {
+            out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)
+        }
+        else {
+            out.append(raw)
+        }
+    }
+
+    return out ↦ string ⊥ ""
+}
+
+fn is_token(string name) → bool {
+    return is_token_bytes(name ↦ list<b8>)
+}
+
+@ public
+fn is_token_bytes(list<b8> bytes) → bool {
+    if bytes.length() ≡ 0 then return false
+
+    for from bytes let raw {
+        if ¬ is_tchar_byte((raw ↦ u8) ↦ int) then return false
+    }
+
+    return true
+}
+
+fn is_tchar_byte(int b) → bool {
+    if b ≽ 48 and b ≼ 57 then return true
+
+    if b ≽ 65 and b ≼ 90 then return true
+
+    if b ≽ 97 and b ≼ 122 then return true
+
+    return b ≡ 33 or b ≡ 35 or b ≡ 36 or b ≡ 37 or b ≡ 38 or b ≡ 39 or b ≡ 42 or b ≡ 43 or b ≡ 45 or b ≡ 46 or b ≡ 94 or b ≡ 95 or b ≡ 96 or b ≡ 124 or b ≡ 126
+}
+
+fn is_field_value(string value) → bool {
+    return is_field_value_bytes(value ↦ list<b8>)
+}
+
+@ public
+fn is_field_value_bytes(list<b8> bytes) → bool {
+    for from bytes let raw {
+        let int b ← (raw ↦ u8) ↦ int
+
+        if (b ≺ 32 and b ≢ 9) or b ≡ 127 then return false
+    }
+
+    return true
+}

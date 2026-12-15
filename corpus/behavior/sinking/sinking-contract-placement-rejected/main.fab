@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/sinking_test.rs::sinking_contract_placement_rejected"
+locale = "la"
+diagnostics = ["E1487"]
+
++++ faber
+@ radix contract "sinking"
+genus Lapis {
+    varia numerus massa
+}

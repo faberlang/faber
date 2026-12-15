@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/float_family_crossing_test.rs::explicit_conversio_of_typed_integer_to_float_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit i64 n ← 1
+    sit f64 g ← n ↦ f64
+}

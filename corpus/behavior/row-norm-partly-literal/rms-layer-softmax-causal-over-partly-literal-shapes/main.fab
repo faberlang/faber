@@ -1,0 +1,397 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Row operations over shapes with both literal and run-time axes. `rms_norm(axis 1)`
+# and `layer_norm(axis 1)` over `[R, 64]` (a run-time row count, a literal width),
+# `softmax()` over `[4, T, 64]` and `[R, 64]`, and `softmax<via causal>()` over `[4, T, 64]`,
+# `[T, 64]` and `[4, T, T]`, each into a `mut` output and returned. The same compiled
+# kernels run at two run-time sizes (one below and one above the literal width, so the
+# causal diagonal falls on either side of the last column), and every element is
+# checked against an f64 recompute on the host within abs <= 1e-5 + 1e-4 * abs(want).
+# Prints the count of elements outside that tolerance. Run on `--device cpu` and
+# `--device metal`.
+@ kernel
+@ public
+fn fill_gamma(mut tensor<f32, [64]> g) → void {
+    for from g at [c] thread lane let old {
+        g[[c]] ← (c % 7 ↦ f32) * 0.25 + 0.5
+    }
+}
+
+@ kernel
+@ public
+fn rms_into<size R>(tensor<f32, [R, 64]> x, tensor<f32, [64]> g, f32 eps, mut tensor<f32, [R, 64]> o) → void {
+    o ⇇ x.rms_norm(axis 1, eps, g)
+}
+
+@ kernel
+@ public
+fn rms_literal_eps<size R>(tensor<f32, [R, 64]> x, tensor<f32, [64]> g, mut tensor<f32, [R, 64]> o) → void {
+    o ⇇ x.rms_norm(axis 1, 0.00001, g)
+}
+
+@ kernel
+@ public
+fn layer_into<size R>(tensor<f32, [R, 64]> x, tensor<f32, [64]> g, f32 eps, mut tensor<f32, [R, 64]> o) → void {
+    o ⇇ x.layer_norm(axis 1, eps, g)
+}
+
+@ kernel
+@ public
+fn layer_literal_eps<size R>(tensor<f32, [R, 64]> x, tensor<f32, [64]> g, mut tensor<f32, [R, 64]> o) → void {
+    o ⇇ x.layer_norm(axis 1, 0.00001, g)
+}
+
+@ kernel
+@ public
+fn soft_rows<size R>(tensor<f32, [R, 64]> x, mut tensor<f32, [R, 64]> o) → void {
+    o ⇇ x.softmax()
+}
+
+@ kernel
+@ public
+fn soft_heads<size T>(tensor<f32, [4, T, 64]> x, mut tensor<f32, [4, T, 64]> o) → void {
+    o ⇇ x.softmax()
+}
+
+@ kernel
+@ public
+fn causal_heads<size T>(tensor<f32, [4, T, 64]> x, mut tensor<f32, [4, T, 64]> o) → void {
+    o ⇇ x.softmax<via causal>()
+}
+
+@ kernel
+@ public
+fn causal_heads_returned<size T>(tensor<f32, [4, T, 64]> x) → tensor<f32, [4, T, 64]> {
+    return x.softmax<via causal>()
+}
+
+@ kernel
+@ public
+fn causal_rows<size T>(tensor<f32, [T, 64]> x, mut tensor<f32, [T, 64]> o) → void {
+    o ⇇ x.softmax<via causal>()
+}
+
+@ kernel
+@ public
+fn causal_square<size T>(tensor<f32, [4, T, T]> x, mut tensor<f32, [4, T, T]> o) → void {
+    o ⇇ x.softmax<via causal>()
+}
+
+fn cell(int i, int j, int k) → f32 {
+    return ((i * 5 + j * 7 + k * 3) % 11 ↦ f32) * 0.25 - 1.0
+}
+
+fn want_of(f64 v, f64 gc, f64 mean, f64 rms, f64 inv, f64 top, f64 total, int form) → f64 {
+    if form ≡ 0 then return v * rms * gc
+
+    if form ≡ 1 then return (v - mean) * inv * gc
+
+    return (v - top).exp() / total
+}
+
+fn check_rows<size R>(tensor<f32, [R, 64]> x, tensor<f32, [64]> g, tensor<f32, [R, 64]> o, int form) → int {
+    mut int bad ← 0
+
+    for exclusive R let r {
+        mut f64 sum ← 0.0
+        mut f64 sumsq ← 0.0
+        mut f64 top ← -1.0e30
+
+        for exclusive 64 let c {
+            let f64 v ← x[[r, c]] ↦ f64
+            sum ← sum + v
+            sumsq ← sumsq + v * v
+
+            if v ≻ top {
+                top ← v
+            }
+        }
+
+        let f64 mean ← sum / 64.0
+        mut f64 centered ← 0.0
+        mut f64 total ← 0.0
+
+        for exclusive 64 let c {
+            let f64 v ← x[[r, c]] ↦ f64
+            centered ← centered + (v - mean) * (v - mean)
+            total ← total + (v - top).exp()
+        }
+
+        let f64 rms ← 1.0 / (sumsq / 64.0 + 0.00001).sqrt()
+        let f64 inv ← 1.0 / (centered / 64.0 + 0.00001).sqrt()
+
+        for exclusive 64 let c {
+            let f64 want ← want_of(x[[r, c]] ↦ f64, g[[c]] ↦ f64, mean, rms, inv, top, total, form)
+
+            if ((o[[r, c]] ↦ f64) - want).abs() ≻ 0.00001 + 0.0001 * want.abs() {
+                bad ← bad + 1
+            }
+        }
+    }
+
+    return bad
+}
+
+# A causal row: column `c` of row `r` is admitted when `c ≼ r`.
+fn causal_bad(f32 raw, f32 got, int c, int r, f64 top, f64 total) → int {
+    mut f64 want ← 0.0
+
+    if c ≼ r {
+        want ← ((raw ↦ f64) - top).exp() / total
+    }
+
+    if ((got ↦ f64) - want).abs() ≻ 0.00001 + 0.0001 * want.abs() then return 1
+
+    return 0
+}
+
+fn check_causal_heads<size T>(tensor<f32, [4, T, 64]> x, tensor<f32, [4, T, 64]> o) → int {
+    mut int bad ← 0
+
+    for exclusive 4 let b {
+        for exclusive T let r {
+            mut f64 top ← -1.0e30
+
+            for exclusive 64 let c {
+                let f64 v ← x[[b, r, c]] ↦ f64
+
+                if c ≼ r and v ≻ top {
+                    top ← v
+                }
+            }
+
+            mut f64 total ← 0.0
+
+            for exclusive 64 let c {
+                if c ≼ r {
+                    total ← total + ((x[[b, r, c]] ↦ f64) - top).exp()
+                }
+            }
+
+            for exclusive 64 let c {
+                bad ← bad + causal_bad(x[[b, r, c]], o[[b, r, c]], c, r, top, total)
+            }
+        }
+    }
+
+    return bad
+}
+
+fn check_soft_heads<size T>(tensor<f32, [4, T, 64]> x, tensor<f32, [4, T, 64]> o) → int {
+    mut int bad ← 0
+
+    for exclusive 4 let b {
+        for exclusive T let r {
+            mut f64 top ← -1.0e30
+
+            for exclusive 64 let c {
+                let f64 v ← x[[b, r, c]] ↦ f64
+
+                if v ≻ top {
+                    top ← v
+                }
+            }
+
+            mut f64 total ← 0.0
+
+            for exclusive 64 let c {
+                total ← total + ((x[[b, r, c]] ↦ f64) - top).exp()
+            }
+
+            for exclusive 64 let c {
+                let f64 want ← ((x[[b, r, c]] ↦ f64) - top).exp() / total
+
+                if ((o[[b, r, c]] ↦ f64) - want).abs() ≻ 0.00001 + 0.0001 * want.abs() {
+                    bad ← bad + 1
+                }
+            }
+        }
+    }
+
+    return bad
+}
+
+fn check_causal_rows<size T>(tensor<f32, [T, 64]> x, tensor<f32, [T, 64]> o) → int {
+    mut int bad ← 0
+
+    for exclusive T let r {
+        mut f64 top ← -1.0e30
+
+        for exclusive 64 let c {
+            let f64 v ← x[[r, c]] ↦ f64
+
+            if c ≼ r and v ≻ top {
+                top ← v
+            }
+        }
+
+        mut f64 total ← 0.0
+
+        for exclusive 64 let c {
+            if c ≼ r {
+                total ← total + ((x[[r, c]] ↦ f64) - top).exp()
+            }
+        }
+
+        for exclusive 64 let c {
+            bad ← bad + causal_bad(x[[r, c]], o[[r, c]], c, r, top, total)
+        }
+    }
+
+    return bad
+}
+
+fn check_causal_square<size T>(tensor<f32, [4, T, T]> x, tensor<f32, [4, T, T]> o) → int {
+    mut int bad ← 0
+
+    for exclusive 4 let b {
+        for exclusive T let r {
+            mut f64 top ← -1.0e30
+
+            for exclusive T let c {
+                let f64 v ← x[[b, r, c]] ↦ f64
+
+                if c ≼ r and v ≻ top {
+                    top ← v
+                }
+            }
+
+            mut f64 total ← 0.0
+
+            for exclusive T let c {
+                if c ≼ r {
+                    total ← total + ((x[[b, r, c]] ↦ f64) - top).exp()
+                }
+            }
+
+            for exclusive T let c {
+                bad ← bad + causal_bad(x[[b, r, c]], o[[b, r, c]], c, r, top, total)
+            }
+        }
+    }
+
+    return bad
+}
+
+fn run_rows(int r) → void {
+    let size SR ← r
+    mut tensor<f32, [size SR, 64]> x ← tf32[size SR, 64] {}
+
+    for exclusive r let i {
+        for exclusive 64 let j {
+            x[[i, j]] ← cell(i, 0, j)
+        }
+    }
+
+    mut tensor<f32, [64]> g ← tf32[64] {}
+    fill_gamma(mut g)
+    mut tensor<f32, [size SR, 64]> a ← tf32[size SR, 64] {}
+    rms_into(x, g, 0.00001, mut a)
+    console.out ⇇ "§\n"(check_rows(x, g, a, 0))
+    mut tensor<f32, [size SR, 64]> b ← tf32[size SR, 64] {}
+    rms_literal_eps(x, g, mut b)
+    console.out ⇇ "§\n"(check_rows(x, g, b, 0))
+    mut tensor<f32, [size SR, 64]> d ← tf32[size SR, 64] {}
+    layer_into(x, g, 0.00001, mut d)
+    console.out ⇇ "§\n"(check_rows(x, g, d, 1))
+    mut tensor<f32, [size SR, 64]> e ← tf32[size SR, 64] {}
+    layer_literal_eps(x, g, mut e)
+    console.out ⇇ "§\n"(check_rows(x, g, e, 1))
+    mut tensor<f32, [size SR, 64]> s ← tf32[size SR, 64] {}
+    soft_rows(x, mut s)
+    console.out ⇇ "§\n"(check_rows(x, g, s, 2))
+}
+
+fn run_heads(int t) → void {
+    let size ST ← t
+    mut tensor<f32, [4, size ST, 64]> x ← tf32[4, size ST, 64] {}
+
+    for exclusive 4 let i {
+        for exclusive t let j {
+            for exclusive 64 let k {
+                x[[i, j, k]] ← cell(i, j, k)
+            }
+        }
+    }
+
+    mut tensor<f32, [4, size ST, 64]> s ← tf32[4, size ST, 64] {}
+    soft_heads(x, mut s)
+    console.out ⇇ "§\n"(check_soft_heads(x, s))
+    mut tensor<f32, [4, size ST, 64]> c ← tf32[4, size ST, 64] {}
+    causal_heads(x, mut c)
+    console.out ⇇ "§\n"(check_causal_heads(x, c))
+    let tensor<f32, [4, size ST, 64]> d ← causal_heads_returned(x)
+    console.out ⇇ "§\n"(check_causal_heads(x, d))
+}
+
+fn run_matrix(int t) → void {
+    let size ST ← t
+    mut tensor<f32, [size ST, 64]> x ← tf32[size ST, 64] {}
+
+    for exclusive t let i {
+        for exclusive 64 let j {
+            x[[i, j]] ← cell(i, 0, j)
+        }
+    }
+
+    mut tensor<f32, [size ST, 64]> c ← tf32[size ST, 64] {}
+    causal_rows(x, mut c)
+    console.out ⇇ "§\n"(check_causal_rows(x, c))
+}
+
+fn run_square(int t) → void {
+    let size ST ← t
+    mut tensor<f32, [4, size ST, size ST]> x ← tf32[4, size ST, size ST] {}
+
+    for exclusive 4 let i {
+        for exclusive t let j {
+            for exclusive t let k {
+                x[[i, j, k]] ← cell(i, j, k)
+            }
+        }
+    }
+
+    mut tensor<f32, [4, size ST, size ST]> c ← tf32[4, size ST, size ST] {}
+    causal_square(x, mut c)
+    console.out ⇇ "§\n"(check_causal_square(x, c))
+}
+
+main {
+    run_rows(3)
+    run_rows(70)
+    run_heads(8)
+    run_heads(70)
+    run_matrix(8)
+    run_matrix(70)
+    run_square(8)
+    run_square(70)
+}
+
++++ text stdout
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0

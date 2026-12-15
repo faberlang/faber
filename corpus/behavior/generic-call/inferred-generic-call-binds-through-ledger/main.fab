@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::inferred_generic_call_binds_through_ledger"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio peek_ledger<T>(tabulae<textus, T> m) → numerus {
+    redde 0
+}
+
+functio caller(tabulae<textus, numerus> m) → numerus {
+    redde peek_ledger(m)
+}

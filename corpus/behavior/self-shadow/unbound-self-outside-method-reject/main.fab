@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+diagnostics = ["E0615"]
+
++++ faber
+fn probe() → int {
+    if true {
+        let int self ← 1
+        let int y ← self + 1
+        let int ? ← y
+    }
+
+    return self
+}

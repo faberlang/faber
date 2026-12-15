@@ -1,0 +1,55 @@
++++ toml
+locale = "en"
+
+[case.expect]
+stderr_contains = "W0064"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+main {
+    do {
+        throw variant ConversionFault.Failed { from = "textus", to = "numerus" }
+    } catch err {
+        print err
+    }
+
+    do {
+        throw variant ConversionFault.OutOfRange { from = "textus", to = "numerus" }
+    } catch err {
+        print err
+    }
+
+    do {
+        throw variant IndexFault.NegativeIndex
+    } catch err {
+        print err
+    }
+
+    do {
+        throw variant MapFault.MissingKey
+    } catch err {
+        print err
+    }
+
+    do {
+        throw variant RangeFault.RangeStep
+    } catch err {
+        print err
+    }
+
+    do {
+        throw variant ArithmeticFault.DivideByZero
+    } catch err {
+        print err
+    }
+}
+
++++ text stdout
+[ERR016] text to integer conversion failed
+[ERR017] text to integer conversion out of range
+[ERR018] expected non-negative integer index
+[ERR025] map missing key
+[ERR028] range step must be positive
+[ERR032] integer division failed

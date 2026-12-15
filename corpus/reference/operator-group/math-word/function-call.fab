@@ -1,0 +1,30 @@
++++ toml
+embed = true
+locale = "en"
+term = "math-word-shadow-function-method"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "call_expr", "expression", "literal", "redde_stmt"]
+category = "arithmetic"
+summary = "A built-in math method remains available when a function shadows its name."
+syntax = "fn abs(…) / value.abs() — accepted"
+related = ["math-word"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn abs(f64 value) → f64 {
+    return value * 2.0
+}
+
+main {
+    let f64 value ← -2.0
+    console.out ⇇ "§\n"(value.abs())
+    let int integer ← -3
+    console.out ⇇ "§\n"(integer.abs())
+}
+
++++ text stdout
+2.0
+3

@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+@ faber { lane = "air" }
+fn project(tf32[3, 4] data, tf32[4, 2] weights) → tf32[3, 2] {
+    return data ⋅ weights
+}
+
+@ public
+@ faber { lane = "air" }
+fn normalize(tf32[3, 4] data, tf32[4] scale) → tf32[3, 4] {
+    return data.rms_norm(axis 1, 1e-5, scale)
+}
+
+@ public
+@ faber { lane = "air" }
+fn scores(tf32[3, 4] data) → tf32[3, 4] {
+    return data.softmax()
+}
+
+@ public
+@ faber { lane = "air" }
+fn objective(tf32[3, 4] data, tf32[3, 4] labels) → f32 {
+    return data.cross_entropy(labels)
+}
+
+@ public
+@ faber { lane = "air" }
+fn rows(tf32[3, 4] data, tensor<i32, [2]> indices) → tf32[2, 4] {
+    return data.gather(axis 0, indices)
+}
+
+@ public
+@ faber { lane = "air" }
+fn columns(tf32[3, 4] data, tensor<i32, [2]> indices) → tf32[3, 2] {
+    return data.gather(axis 1, indices)
+}

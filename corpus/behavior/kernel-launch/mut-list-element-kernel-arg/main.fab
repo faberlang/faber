@@ -1,0 +1,101 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Passing an indexed `list<tensor<...>>` element directly to a `kernel` `mut`
+# tensor parameter writes through to the list element across direct list
+# indexing, side-effect-once index evaluation, nested `obj.field[idx]`, and
+# `obj.slots[idx].value`.
+class Inner<size C, size K> {
+    mut list<tensor<f32, [C, K]>> keys
+}
+
+class Session<size C, size K> {
+    mut Inner<size C, size K> full_kv
+}
+
+class Slot<size N> {
+    mut tensor<f32, [N]> value
+}
+
+class Store<size N> {
+    mut list<Slot<size N>> slots
+}
+
+class Counter {
+    mut int n = 0
+
+    fn next() → int {
+        let int cur ← self.n
+        self.n ← cur + 1
+        return cur
+    }
+}
+
+@ public
+kernel scale_vec<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst) → void {
+    for from src at [i] thread lane let v {
+        dst[[i]] ← v * 2.0
+    }
+}
+
+@ public
+kernel kv_write_row<size C, size K>(tensor<f32, [K]> row, mut tensor<f32, [C, K]> cache, i32 pos) → void {
+    for from row at [j] thread lane let v {
+        if pos ≽ 0 and pos ≺ C {
+            cache[[pos, j]] ← v
+        }
+    }
+}
+
+fn write_kv<size C, size K>(mut Session<size C, size K> sess, int idx, tensor<f32, [K]> k, i32 pos) → void {
+    kv_write_row(k, mut sess.full_kv.keys[idx], pos)
+}
+
+fn write_slot<size N>(tensor<f32, [N]> src, mut Store<size N> store, int idx) → void {
+    scale_vec(src, mut store.slots[idx].value)
+}
+
+main {
+    mut tensor<f32, [3]> src ← tf32[3] {}
+
+    for exclusive 3 let i {
+        src[[i]] ← (i + 1) ↦ f32
+    }
+
+    let tf32[3] a0 ← tf32[3] {}
+    let tf32[3] a1 ← tf32[3] {}
+    mut list<tf32[3]> ks ← [a0, a1]
+    mut Counter c ← Counter {}
+    scale_vec(src, mut ks[c.next()])
+    console.out ⇇ "§\n"("ks: § § § §"(c.n, ks[0][[0]], ks[0][[1]], ks[0][[2]]))
+    console.out ⇇ "§\n"("ks1: § § §"(ks[1][[0]], ks[1][[1]], ks[1][[2]]))
+
+    let tf32[2, 3] k0 ← tf32[2, 3] {}
+    let tf32[2, 3] k1 ← tf32[2, 3] {}
+    mut Session<size 2, size 3> sess ← Session<size 2, size 3> {
+        full_kv = Inner<size 2, size 3> { keys = [k0, k1] }
+    }
+    write_kv<size 2, size 3>(mut sess, 1, src, 1 ↦ i32)
+    console.out ⇇ "§\n"("kv0: § § §"(sess.full_kv.keys[1][[0, 0]], sess.full_kv.keys[1][[0, 1]], sess.full_kv.keys[1][[0, 2]]))
+    console.out ⇇ "§\n"("kv1: § § §"(sess.full_kv.keys[1][[1, 0]], sess.full_kv.keys[1][[1, 1]], sess.full_kv.keys[1][[1, 2]]))
+
+    let tf32[3] s0 ← tf32[3] {}
+    mut Store<size 3> store ← Store<size 3> {
+        slots = [Slot<size 3> { value = s0 }]
+    }
+    write_slot<size 3>(src, mut store, 0)
+    console.out ⇇ "§\n"("slot: § § §"(store.slots[0].value[[0]], store.slots[0].value[[1]], store.slots[0].value[[2]]))
+}
+
++++ text stdout
+ks: 1 2.0 4.0 6.0
+ks1: 0.0 0.0 0.0
+kv0: 0.0 0.0 0.0
+kv1: 1.0 2.0 3.0
+slot: 2.0 4.0 6.0

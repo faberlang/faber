@@ -1,0 +1,22 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<textus> vacuae ← vacua
+    console.out ⇇ "§\n"("[§]"(vacuae.conglutina(", ")))
+    sit lista<textus> partes ← ["α", "β"]
+    console.out ⇇ "§\n"("[§]"(partes.conglutina("")))
+    sit lista<textus> una ← ["sola"]
+    console.out ⇇ "§\n"("[§]"(una.conglutina(", ")))
+}
+
++++ text stdout
+[]
+[αβ]
+[sola]

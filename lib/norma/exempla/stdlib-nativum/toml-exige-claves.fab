@@ -1,0 +1,49 @@
++++ toml
+term = "toml"
+kind = "existing-home"
+category = "stdlib"
+canonical = false
+summary = "Required-key validation via valor.require_strings(valor, list<string>)."
+syntax = "valor.require_strings(doc, [\"id\", \"name\"])"
+related = ["valor", "toml", "stdlib-nativum"]
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# stdlib-nativum/toml-exige-claves — multi-key exige_claves
+#
+# EXPECTED OUTPUT:
+#   faber sample
+
+import from "norma:toml" let toml
+import from "norma:value" let value
+
+fn sampleToml() → string {
+    return «name = "faber"
+id = "sample"»
+}
+
+main {
+    let value doc ← toml.parse(sampleToml())
+
+    do {
+        value.require_strings(doc, ["id", "name"])
+        let value name_val ← value.get(doc, "name")
+        let value id_val ← value.get(doc, "id")
+        let string name ↤ name_val ⊥ "missing"
+        let string id ↤ id_val ⊥ "missing"
+        console.out ⇇ "§ §\n"(name, id)
+    }
+    catch err {
+        assert false
+    }
+
+    do {
+        value.require_strings(doc, ["absent"])
+        assert false
+    }
+    catch err {
+        assert err.contains("missing key")
+    }
+}

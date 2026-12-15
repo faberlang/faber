@@ -1,0 +1,238 @@
++++ toml
+locale = "en"
+
++++ faber
+# Bound recursive JSON parsing before the parser is entered. Quotes and escapes
+# are tracked in bytes, so brackets inside strings never affect the budget.
+import from "norma:json" let json_codec
+
+@ public
+union TargetError {
+    Malformed { string reason },
+    UnsupportedSchema { string reason },
+    LimitExceeded { string reason },
+    InvalidReference { string reason },
+    UnsupportedConstruct { string reason }
+}
+
+@ public
+fn scan(string text, int max_bytes, int max_depth) → void ⇥ TargetError {
+    let list<b8> bytes ← text ↦ list<b8>
+
+    if max_bytes ≺ 0 or bytes.length() ≻ max_bytes {
+        throw variant LimitExceeded { reason = "target byte limit exceeded" }
+    }
+
+    if max_depth ≺ 0 or max_depth ≻ 128 {
+        throw variant LimitExceeded { reason = "target depth limit exceeded" }
+    }
+
+    mut int depth ← 0
+    mut bool quoted ← false
+    mut bool escaped ← false
+
+    for from bytes let raw {
+        let int b ← (raw ↦ u8) ↦ int
+
+        if quoted {
+            if escaped { escaped ← false }
+            elif b ≡ 92 { escaped ← true }
+            elif b ≡ 34 { quoted ← false }
+        }
+        elif b ≡ 34 { quoted ← true }
+        elif b ≡ 123 or b ≡ 91 {
+            depth ← depth + 1
+
+            if depth ≻ max_depth { throw variant LimitExceeded { reason = "target depth limit exceeded" } }
+        }
+        elif b ≡ 125 or b ≡ 93 {
+            depth ← depth - 1
+
+            if depth ≺ 0 { throw variant Malformed { reason = "unbalanced target JSON" } }
+        }
+    }
+
+    if quoted or depth ≢ 0 { throw variant Malformed { reason = "unterminated target JSON" } }
+}
+
+@ public
+fn parse_bounded(string text, int max_bytes, int max_depth) → json ⇥ TargetError {
+    scan(text, max_bytes, max_depth)
+
+    do { return json_codec.parse(text) }
+    catch err { throw variant Malformed { reason = "malformed target JSON" } }
+}
+
+# Objects are closed records: required keys must be present, including nullable
+# keys, and additional keys are never silently ignored.
+fn object(value v, list<string> keys) → map<string, value> ⇥ TargetError {
+    if v ⊭ map<string, value> { throw variant Malformed { reason = "expected target object" } }
+
+    let map<string, value> fields ↤ v ⊥ empty
+
+    if fields.keys().length() ≢ keys.length() { throw variant Malformed { reason = "wrong target fields" } }
+
+    for from keys let key {
+        if ¬ fields.has(key) { throw variant Malformed { reason = "missing target field" } }
+    }
+
+    return fields
+}
+
+fn text(value v) → string ⇥ TargetError {
+    if v ⊭ string { throw variant Malformed { reason = "expected target string" } }
+
+    return v ↦ string ⊥ ""
+}
+
+fn integer(value v, inf max) → inf ⇥ TargetError {
+    if v ⊭ inf { throw variant Malformed { reason = "expected target integer" } }
+
+    let inf n ← v ↦ inf ⊥ 0
+
+    if n ≺ 0 or n ≻ max { throw variant Malformed { reason = "target integer out of range" } }
+
+    return n
+}
+
+# Construct the u64 bound as an arbitrary precision value rather than an
+# overflowing machine integer literal.
+fn u64_max() → inf {
+    let inf half ← 4294967295
+    return half * 4294967296 + half
+}
+
+fn tag(value v, list<string> allowed) → string ⇥ TargetError {
+    let string s ← text(v)
+
+    for from allowed let candidate { if s ≡ candidate { return s } }
+
+    throw variant UnsupportedConstruct { reason = "unknown target tag" }
+}
+
+fn array(value v) → list<value> ⇥ TargetError {
+    if v ⊭ list<value> { throw variant Malformed { reason = "expected target array" } }
+
+    return v ↦ list<value> ⊥ empty
+}
+
+fn scalar(value v) → string ⇥ TargetError {
+    return tag(v, ["f32", "f64", "f16", "bf16", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "bool", "b8", "b16", "b32", "b64"])
+}
+
+# The original parsed value is retained: arrays preserve wire table order and
+# integer values remain exact (including u64 values above signed int range).
+@ public
+fn decode(string text_wire, int max_bytes, int max_depth) → json ⇥ TargetError {
+    let json doc ← parse_bounded(text_wire, max_bytes, max_depth)
+    let value root ← doc ↦ value
+
+    if root ⊭ map<string, value> { throw variant Malformed { reason = "expected target object" } }
+
+    let map<string, value> top ↤ root ⊥ empty
+
+    if ¬ top.has("schema") { throw variant Malformed { reason = "missing target schema" } }
+
+    let inf schema ← integer(top.get("schema"), u64_max())
+
+    if schema ≢ 1 { throw variant UnsupportedSchema { reason = "unsupported target schema" } }
+
+    let map<string, value> f ← object(root, ["schema", "id", "kind", "subgroup_width", "max_workgroup", "max_grid", "shared_bytes", "shared_banks", "shared_pad", "vector_width_bytes", "vector_align", "uniform_control_required", "fragments", "routines", "math_library", "fill", "max_private_bytes", "features"])
+
+    if text(f.get("id")) ≡ "" { throw variant Malformed { reason = "empty target id" } }
+
+    tag(f.get("kind"), ["metal", "nvptx", "amdgcn-gfx942", "wgsl", "cranelift"])
+    let inf subgroup ← integer(f.get("subgroup_width"), 4294967295)
+    let inf workgroup ← integer(f.get("max_workgroup"), 4294967295)
+
+    if subgroup ≡ 0 or subgroup ≻ workgroup { throw variant Malformed { reason = "invalid launch limits" } }
+
+    let list<value> grid ← array(f.get("max_grid"))
+
+    if grid.length() ≢ 3 { throw variant Malformed { reason = "invalid grid" } }
+
+    for from grid let n { if integer(n, u64_max()) ≡ 0 { throw variant Malformed { reason = "invalid grid" } } }
+
+    integer(f.get("shared_bytes"), u64_max())
+    let value banks ← f.get("shared_banks")
+
+    if banks ⊭ none {
+        let map<string, value> b ← object(banks, ["count", "width_bytes"])
+
+        if integer(b.get("count"), 4294967295) ≡ 0 or integer(b.get("width_bytes"), 4294967295) ≡ 0 { throw variant Malformed { reason = "invalid shared banks" } }
+    }
+
+    integer(f.get("shared_pad"), 4294967295)
+    let inf width ← integer(f.get("vector_width_bytes"), 4294967295)
+
+    if width ≡ 0 { throw variant Malformed { reason = "invalid vector width" } }
+
+    mut inf power ← 1
+
+    for ∞ while power ≺ width { power ← power * 2 }
+
+    if power ≢ width { throw variant Malformed { reason = "invalid vector width" } }
+
+    tag(f.get("vector_align"), ["element", "natural"])
+
+    if f.get("uniform_control_required") ⊭ bool { throw variant Malformed { reason = "expected boolean" } }
+
+    let list<value> fragments ← array(f.get("fragments"))
+
+    for from fragments let fragment {
+        let map<string, value> row ← object(fragment, ["elem", "bits", "acc", "tier", "shape", "precision"])
+        let string elem ← text(row.get("elem"))
+
+        if elem ≢ "i4" and elem ≢ "u4" { scalar(row.get("elem")) }
+
+        let inf bits ← integer(row.get("bits"), 255)
+        let string acc ← scalar(row.get("acc"))
+        let string tier ← tag(row.get("tier"), ["default", "relaxed", "unsafe"])
+        let string precision ← tag(row.get("precision"), ["exact", "xf32", "tf32", "nvidia_tf32"])
+        let map<string, value> shape ← object(row.get("shape"), ["m", "n", "k"])
+
+        for from ["m", "n", "k"] let key { if integer(shape.get(key), 255) ≡ 0 { throw variant Malformed { reason = "invalid fragment shape" } } }
+
+        if elem ≡ "i8" or elem ≡ "u8" or elem ≡ "i4" or elem ≡ "u4" {
+            if (bits ≢ 4 and bits ≢ 8) or ((elem ≡ "i4" or elem ≡ "u4") and bits ≢ 4) or acc ≢ "i32" or precision ≢ "exact" { throw variant Malformed { reason = "invalid fragment" } }
+        }
+        else {
+            if elem ≢ "f32" and elem ≢ "f64" and elem ≢ "f16" and elem ≢ "bf16" { throw variant Malformed { reason = "invalid fragment" } }
+
+            if (elem ≡ "f32" and bits ≢ 32) or (elem ≡ "f64" and bits ≢ 64) or ((elem ≡ "f16" or elem ≡ "bf16") and bits ≢ 16) or acc ≢ "f32" or (precision ≢ "exact" and (elem ≢ "f32" or tier ≡ "default")) { throw variant Malformed { reason = "invalid fragment" } }
+        }
+    }
+
+    let list<value> routines ← array(f.get("routines"))
+
+    for from routines let routine {
+        let map<string, value> row ← object(routine, ["op", "elem", "provider", "min_work"])
+        tag(row.get("op"), ["gemm"])
+        scalar(row.get("elem"))
+        tag(row.get("provider"), ["accelerate"])
+        integer(row.get("min_work"), u64_max())
+    }
+
+    tag(f.get("math_library"), ["metal-precise-fast", "libdevice", "ocml", "wgsl-builtins", "host-exact"])
+    let map<string, value> fill ← object(f.get("fill"), ["grid_partial_cap", "gemv_rows_per_workgroup"])
+
+    for from ["grid_partial_cap", "gemv_rows_per_workgroup"] let key { if integer(fill.get(key), 4294967295) ≡ 0 { throw variant Malformed { reason = "invalid fill" } } }
+
+    let value private_bytes ← f.get("max_private_bytes")
+
+    if private_bytes ⊭ none { integer(private_bytes, u64_max()) }
+
+    mut map<string, bool> seen ← empty
+
+    let list<value> features ← array(f.get("features"))
+
+    for from features let feature {
+        let string name ← tag(feature, ["shared-memory", "workgroup-barrier", "subgroup-fold", "subgroup-broadcast", "subgroup-shuffle", "atomic-workgroup", "atomic-device", "tile-mma", "matmul2d", "dot", "int-dot", "float-from-bits", "float-to-bits", "mul-hi", "decimal128", "packed", "float64", "int64", "wide-integer-carrier", "wide-unsigned-carrier", "scan"])
+
+        if seen.has(name) { throw variant Malformed { reason = "duplicate feature" } }
+
+        seen.put(name, true)
+    }
+
+    return doc
+}

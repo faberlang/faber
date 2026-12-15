@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "./helpers" let { Box }
+
+fn take(Box b) → int {
+    return b.v
+}
+
+fn guarded(Box ∪ none b) → int {
+    if b ⊨ none then return 0
+
+    return take(b)
+}
+
+fn branch(Box ∪ none b) → int {
+    if b ⊭ none { return take(b) }
+
+    return 0
+}

@@ -1,0 +1,4 @@
+{
+  "tier": "preview",
+  "fixture": "tests/fixtures/run/math_kernel.fab"
+}

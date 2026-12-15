@@ -1,0 +1,24 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio reshape_one<magnitudo D>(tf32[D] data) → tf32[1, D] {
+    redde data.formata<tensor<f32, [1, D]>>()
+}
+
+incipit {
+    sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    sit tf32[4] data ← flat ↦ tf32[4]
+    sit tf32[1, 4] view ← reshape_one(data)
+    console.out ⇇ "§ §\n"(view.shape()[0], view.shape()[1])
+    console.out ⇇ "§\n"(view.accipe([0, 3]))
+}
+
++++ text stdout
+1 4
+4.0

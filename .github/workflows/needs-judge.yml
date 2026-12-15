@@ -1,0 +1,26 @@
+name: Needs Judge
+run-name: "Needs Judge #${{ github.event_name == 'issues' && github.event.issue.number || github.event_name == 'pull_request' && github.event.pull_request.number || inputs.issue }}"
+
+on:
+  issues:
+    types: [labeled]
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue or pull request number
+        required: true
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  judge:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.label.name == 'needs:judge' && github.event.issue.pull_request == null && github.event.issue.state == 'open') || (github.event_name == 'pull_request' && github.event.label.name == 'needs:judge' && github.event.pull_request.state == 'open')
+    uses: faberlang/.github/.github/workflows/org-needs-judge.yml@main
+    secrets: inherit
+    with:
+      issue: ${{ github.event_name == 'issues' && format('{0}', github.event.issue.number) || github.event_name == 'pull_request' && format('{0}', github.event.pull_request.number) || inputs.issue }}

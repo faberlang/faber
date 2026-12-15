@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bits_same_width_conversio_test.rs::b64_has_no_text_conversion"
+locale = "la"
+diagnostics = ["E1347"]
+
++++ faber
+functio f(lista<b64> a) → textus { redde a ↦ textus ⊥ "?" }

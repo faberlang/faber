@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::ascii_to_regex_conversion_typechecks_via_text_widening"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# The single-quoted ASCII literal widens to text at the `↦ regex` conversion
+# (RX-2a: failable outside the entry, so the helper declares `⇥ textus`). The
+# pattern body is runtime data the checker never compiles; this engine
+# rejects `(?g)` only at run time, so the case proves check and lowering
+# acceptance without executing the conversion.
+functio probe() → regex ⇥ textus {
+    sit _ r ← '(?g)\\d+' ↦ regex
+    redde r
+}

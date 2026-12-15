@@ -1,0 +1,37 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console" let terminal
+
+main {
+    let string ∪ none line ← terminal.read_line()
+    assert (line coalesce "") ≡ "input"
+    let list<b8> ∪ none read ← terminal.read_bytes(3)
+    let list<b8> fallback ← [0, 0, 0]
+    let list<b8> got ← read coalesce fallback
+    assert got[0] ≡ 97
+    assert got[1] ≡ 98
+    assert got[2] ≡ 99
+    assert terminal.stdin_is_tty() ≡ false
+    let list<b8> bytes ← [104, 105, 10]
+    terminal.write_bytes(bytes)
+    terminal.debug_line("debug")
+    terminal.out.sink("sink\n")
+    terminal.err.sink("error\n")
+}
+
++++ text stdin
+input
+abc
+
++++ text stdout
+hi
+sink
+
++++ text stderr
+debug
+error

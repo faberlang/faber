@@ -1,0 +1,20 @@
++++ toml
+embed = true
+term = "incipit"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "incipit_stmt", "block_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal"]
+category = "identifier"
+summary = "An executable statement beside the entry block is refused."
+syntax = "print(1) beside main — rejected"
+related = ["main"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0764"
+
+[case.expect]
+check_only = true
+
++++ faber
+# A top-level executable statement is ignored beside main; put it in main.
+1
+main {}

@@ -1,0 +1,353 @@
++++ toml
+term = "transpose"
+kind = "kernel"
+locale = "en"
+category = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "kernel_decl", "param_list", "parameter", "generic_params", "size_param_list", "size_param", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "itera_stmt", "itera_clause", "apud_clause", "filum_clause", "itera_binding", "expression", "assignment", "place", "additive_expr", "multiplicative_expr", "conversio_expr", "array_literal", "array_element_list", "array_element", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "literal", "nota_stmt", "incipit_stmt"]
+summary = "Transpose tile boundaries and elementwise tails preserve individual values."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel fill<size R, size C>(mut tensor<f32, [R, C]> a) → void {
+    for from a at [r, c] thread lane let old {
+        a[[r, c]] ← (r * 100 + c ↦ f32)
+    }
+}
+
+@ public
+kernel transpose<size R, size C>(tensor<f32, [R, C]> a, mut tensor<f32, [C, R]> b) → void {
+    b ⇇ a ⊺
+}
+
+@ public
+kernel add_one<size R, size C>(tensor<f32, [R, C]> a, mut tensor<f32, [R, C]> b) → void {
+    b ⇇ a + 1.0
+}
+
+@ public
+kernel add_two<size R, size C>(tensor<f32, [R, C]> a, tensor<f32, [R, C]> c, mut tensor<f32, [R, C]> b) → void {
+    b ⇇ a + c
+}
+
+@ public
+kernel copy_tensor<size R, size C>(tensor<f32, [R, C]> a, mut tensor<f32, [R, C]> b) → void {
+    b ⇇ a
+}
+
+@ public
+kernel transpose_add<size R, size C>(tensor<f32, [R, C]> a, mut tensor<f32, [C, R]> b) → void {
+    b ⇇ (a ⊺) + 1.0
+}
+
+main {
+    mut tensor<f32, [33, 35]> a ← empty
+    mut tensor<f32, [35, 33]> b ← empty
+    fill(mut a)
+    transpose(a, mut b)
+    mut i32 errors ← 0
+
+    for exclusive 33 let r {
+        for exclusive 35 let c {
+            if b[[c, r]] ≢ (r * 100 + c ↦ f32) {
+                errors ← errors + 1
+            }
+        }
+    }
+
+    console.out ⇇ "§\n"(errors)
+
+    transpose_add(a, mut b)
+    errors ← 0
+
+    for exclusive 33 let r {
+        for exclusive 35 let c {
+            if b[[c, r]] ≢ (r * 100 + c ↦ f32) + 1.0 {
+                errors ← errors + 1
+            }
+        }
+    }
+
+    console.out ⇇ "§\n"(errors)
+
+    mut tensor<f32, [32, 32]> square ← empty
+    mut tensor<f32, [32, 32]> square_t ← empty
+    fill(mut square)
+    transpose(square, mut square_t)
+    errors ← 0
+
+    for exclusive 32 let r {
+        for exclusive 32 let c {
+            if square_t[[c, r]] ≢ (r * 100 + c ↦ f32) {
+                errors ← errors + 1
+            }
+        }
+    }
+
+    console.out ⇇ "§\n"(errors)
+
+    mut tensor<f32, [35, 33]> wide ← empty
+    mut tensor<f32, [33, 35]> wide_t ← empty
+    fill(mut wide)
+    transpose(wide, mut wide_t)
+    errors ← 0
+
+    for exclusive 35 let r {
+        for exclusive 33 let c {
+            if wide_t[[c, r]] ≢ (r * 100 + c ↦ f32) {
+                errors ← errors + 1
+            }
+        }
+    }
+
+    console.out ⇇ "§\n"(errors)
+
+    mut tensor<f32, [1, 33]> skinny ← empty
+    mut tensor<f32, [33, 1]> skinny_t ← empty
+    fill(mut skinny)
+    transpose(skinny, mut skinny_t)
+    errors ← 0
+
+    for exclusive 33 let c {
+        if skinny_t[[c, 0]] ≢ (c ↦ f32) {
+            errors ← errors + 1
+        }
+    }
+
+    console.out ⇇ "§\n"(errors)
+
+    mut tensor<f32, [1, 4]> x4 ← empty
+    mut tensor<f32, [1, 4]> y4 ← empty
+    mut tensor<f32, [1, 5]> x5 ← empty
+    mut tensor<f32, [1, 5]> y5 ← empty
+    mut tensor<f32, [1, 6]> x6 ← empty
+    mut tensor<f32, [1, 6]> y6 ← empty
+    mut tensor<f32, [1, 7]> x7 ← empty
+    mut tensor<f32, [1, 7]> y7 ← empty
+    fill(mut x4)
+    fill(mut x5)
+    fill(mut x6)
+    fill(mut x7)
+    add_one(x4, mut y4)
+    add_one(x5, mut y5)
+    add_one(x6, mut y6)
+    add_one(x7, mut y7)
+
+    for exclusive 4 let c {
+        console.out ⇇ "§\n"(y4[[0, c]])
+    }
+
+    for exclusive 5 let c {
+        console.out ⇇ "§\n"(y5[[0, c]])
+    }
+
+    for exclusive 6 let c {
+        console.out ⇇ "§\n"(y6[[0, c]])
+    }
+
+    for exclusive 7 let c {
+        console.out ⇇ "§\n"(y7[[0, c]])
+    }
+
+    mut tensor<f32, [1, 128]> x128 ← empty
+    mut tensor<f32, [1, 128]> y128 ← empty
+    mut tensor<f32, [1, 129]> x129 ← empty
+    mut tensor<f32, [1, 129]> y129 ← empty
+    mut tensor<f32, [1, 130]> x130 ← empty
+    mut tensor<f32, [1, 130]> y130 ← empty
+    mut tensor<f32, [1, 131]> x131 ← empty
+    mut tensor<f32, [1, 131]> y131 ← empty
+    fill(mut x128)
+    fill(mut x129)
+    fill(mut x130)
+    fill(mut x131)
+    add_one(x128, mut y128)
+    add_one(x129, mut y129)
+    add_one(x130, mut y130)
+    add_one(x131, mut y131)
+    errors ← 0
+
+    for exclusive 128 let c {
+        if y128[[0, c]] ≢ (c ↦ f32) + 1.0 {
+            errors ← errors + 1
+        }
+    }
+
+    for exclusive 129 let c {
+        if y129[[0, c]] ≢ (c ↦ f32) + 1.0 {
+            errors ← errors + 1
+        }
+    }
+
+    for exclusive 130 let c {
+        if y130[[0, c]] ≢ (c ↦ f32) + 1.0 {
+            errors ← errors + 1
+        }
+    }
+
+    for exclusive 131 let c {
+        if y131[[0, c]] ≢ (c ↦ f32) + 1.0 {
+            errors ← errors + 1
+        }
+    }
+
+    console.out ⇇ "§\n"(errors)
+
+    add_two(x128, x128, mut y128)
+    add_two(x129, x129, mut y129)
+    add_two(x130, x130, mut y130)
+    add_two(x131, x131, mut y131)
+    errors ← 0
+
+    for exclusive 128 let c {
+        if y128[[0, c]] ≢ (c ↦ f32) + (c ↦ f32) {
+            errors ← errors + 1
+        }
+    }
+
+    for exclusive 129 let c {
+        if y129[[0, c]] ≢ (c ↦ f32) + (c ↦ f32) {
+            errors ← errors + 1
+        }
+    }
+
+    for exclusive 130 let c {
+        if y130[[0, c]] ≢ (c ↦ f32) + (c ↦ f32) {
+            errors ← errors + 1
+        }
+    }
+
+    for exclusive 131 let c {
+        if y131[[0, c]] ≢ (c ↦ f32) + (c ↦ f32) {
+            errors ← errors + 1
+        }
+    }
+
+    copy_tensor(x128, mut y128)
+
+    for exclusive 128 let c {
+        if y128[[0, c]] ≢ (c ↦ f32) {
+            errors ← errors + 1
+        }
+    }
+
+    console.out ⇇ "§\n"(errors)
+
+    # Groups around a W4 workgroup boundary, including all four tail lengths.
+    mut tensor<f32, [1, 255]> x255 ← empty
+    mut tensor<f32, [1, 255]> y255 ← empty
+    mut tensor<f32, [1, 256]> x256 ← empty
+    mut tensor<f32, [1, 256]> y256 ← empty
+    mut tensor<f32, [1, 257]> x257 ← empty
+    mut tensor<f32, [1, 257]> y257 ← empty
+    mut tensor<f32, [1, 258]> x258 ← empty
+    mut tensor<f32, [1, 258]> y258 ← empty
+    fill(mut x255)
+    fill(mut x256)
+    fill(mut x257)
+    fill(mut x258)
+    add_one(x255, mut y255)
+    add_one(x256, mut y256)
+    add_one(x257, mut y257)
+    add_one(x258, mut y258)
+    errors ← 0
+
+    for exclusive 255 let c {
+        if y255[[0, c]] ≢ (c ↦ f32) + 1.0 {
+            errors ← errors + 1
+        }
+    }
+
+    for exclusive 256 let c {
+        if y256[[0, c]] ≢ (c ↦ f32) + 1.0 {
+            errors ← errors + 1
+        }
+    }
+
+    for exclusive 257 let c {
+        if y257[[0, c]] ≢ (c ↦ f32) + 1.0 {
+            errors ← errors + 1
+        }
+    }
+
+    for exclusive 258 let c {
+        if y258[[0, c]] ≢ (c ↦ f32) + 1.0 {
+            errors ← errors + 1
+        }
+    }
+
+    console.out ⇇ "§\n"(errors)
+
+    # A fused tail over more than one tile in each direction: 3×2 tiles, every
+    # tile edge guarded.
+    mut tensor<f32, [65, 33]> tall ← empty
+    mut tensor<f32, [33, 65]> tall_t ← empty
+    fill(mut tall)
+    transpose_add(tall, mut tall_t)
+    errors ← 0
+
+    for exclusive 65 let r {
+        for exclusive 33 let c {
+            if tall_t[[c, r]] ≢ (r * 100 + c ↦ f32) + 1.0 {
+                errors ← errors + 1
+            }
+        }
+    }
+
+    console.out ⇇ "§\n"(errors)
+
+    # A fused tail on an exact tile boundary: no edge guard is taken.
+    mut tensor<f32, [32, 32]> tail_square ← empty
+    mut tensor<f32, [32, 32]> tail_square_t ← empty
+    fill(mut tail_square)
+    transpose_add(tail_square, mut tail_square_t)
+    errors ← 0
+
+    for exclusive 32 let r {
+        for exclusive 32 let c {
+            if tail_square_t[[c, r]] ≢ (r * 100 + c ↦ f32) + 1.0 {
+                errors ← errors + 1
+            }
+        }
+    }
+
+    console.out ⇇ "§\n"(errors)
+}
+
++++ text stdout
+0
+0
+0
+0
+0
+1.0
+2.0
+3.0
+4.0
+1.0
+2.0
+3.0
+4.0
+5.0
+1.0
+2.0
+3.0
+4.0
+5.0
+6.0
+1.0
+2.0
+3.0
+4.0
+5.0
+6.0
+7.0
+0
+0
+0
+0
+0

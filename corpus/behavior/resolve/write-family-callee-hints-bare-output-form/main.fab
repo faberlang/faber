@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::write_family_callee_hints_bare_output_form"
+locale = "la"
+diagnostics = ["E0508"]
+
++++ faber
+incipit { sit _ x ← nota(1) }

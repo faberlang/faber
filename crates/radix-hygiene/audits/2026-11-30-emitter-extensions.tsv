@@ -1,0 +1,80 @@
+path	line	ordinal	literal	classification	evidence
+crates/faber/src/package/clif_device_lift.rs	595	1	numerus	diagnostic-projection-input	conversion_out_of_range type_word projection
+crates/faber/src/package/clif_device_lift.rs	596	1	numerus	diagnostic-projection-input	conversion_out_of_range type_word projection
+crates/faber/src/package/clif_device_lift.rs	601	1	fractus	diagnostic-projection-input	conversion_out_of_range type_word projection
+crates/faber/src/package/clif_device_lift.rs	601	1	numerus	diagnostic-projection-input	conversion_out_of_range type_word projection
+crates/faber/src/package/clif_device_lift.rs	608	1	fractus	diagnostic-projection-input	conversion_out_of_range type_word projection
+crates/faber/src/package/clif_device_lift.rs	608	1	numerus	diagnostic-projection-input	conversion_out_of_range type_word projection
+crates/faber/src/package/clif_device_lift.rs	615	1	fractus	diagnostic-projection-input	conversion_out_of_range type_word projection
+crates/faber/src/package/clif_device_lift.rs	615	1	numerus	diagnostic-projection-input	conversion_out_of_range type_word projection
+crates/faber/src/package/clif_device_lift.rs	620	1	fractus	diagnostic-projection-input	conversion_out_of_range type_word projection
+crates/faber/src/package/clif_device_lift.rs	627	1	numerus	diagnostic-projection-input	conversion_out_of_range type_word projection
+crates/radix-hir-c/src/list.rs	938	1	apud	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-c/src/list.rs	941	1	sectio	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-c/src/list.rs	951	1	omissa	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-c/src/list.rs	951	1	prima	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-c/src/list.rs	951	1	ultima	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-c/src/list.rs	954	1	prima	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-c/src/list.rs	956	1	ultima	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-c/src/list.rs	964	1	ordina	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-c/src/list.rs	1053	1	ordina	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-python/src/regex.rs	67	1	conversio	diagnostic-output-leak	unsupported construct in Python CodegenError
+crates/radix-hir-python/src/regex.rs	134	1	consentit	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-python/src/regex.rs	135	1	inventa	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-python/src/regex.rs	136	1	collecta	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-python/src/regex.rs	138	1	muta	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-python/src/regex.rs	139	1	munita	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-python/src/regex.rs	140	1	inventum	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-python/src/regex.rs	141	1	principium	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-python/src/regex.rs	142	1	terminus	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-python/src/regex.rs	143	1	coetus	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-python/src/regex.rs	144	1	nominatus	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-rust/src/expr/register_lift.rs	150	1	et	diagnostic-output-leak	operator label in register lift refusal
+crates/radix-hir-rust/src/expr/register_lift.rs	151	1	aut	diagnostic-output-leak	operator label in register lift refusal
+crates/radix-hir-rust/src/expr/register_lift.rs	156	1	vel	diagnostic-output-leak	operator label in register lift refusal
+crates/radix-hir-rust/src/expr/register_lift.rs	159	1	non	diagnostic-output-leak	operator label in register lift refusal
+crates/radix-hir-rust/src/expr/register_lift.rs	242	1	disloco	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-rust/src/expr/register_lift.rs	338	1	maximus	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-rust/src/expr/register_lift.rs	338	1	minimus	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-rust/src/expr/register_lift.rs	340	1	maximus	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-rust/src/expr/register_lift.rs	720	1	vel	diagnostic-output-leak	operator label in register lift refusal
+crates/radix-hir-rust/src/heritage.rs	506	1	littera	generated-output-locale-leak	canonical primitive names in generated Rust union variants
+crates/radix-hir-rust/src/heritage.rs	507	1	textus	generated-output-locale-leak	canonical primitive names in generated Rust union variants
+crates/radix-hir-rust/src/heritage.rs	508	1	numerus	generated-output-locale-leak	canonical primitive names in generated Rust union variants
+crates/radix-hir-rust/src/heritage.rs	509	1	fractus	generated-output-locale-leak	canonical primitive names in generated Rust union variants
+crates/radix-hir-rust/src/heritage.rs	510	1	bivalens	generated-output-locale-leak	canonical primitive names in generated Rust union variants
+crates/radix-hir-rust/src/heritage.rs	511	1	nihil	generated-output-locale-leak	canonical primitive names in generated Rust union variants
+crates/radix-hir-rust/src/heritage.rs	512	1	vacuum	generated-output-locale-leak	canonical primitive names in generated Rust union variants
+crates/radix-hir-rust/src/heritage.rs	513	1	numquam	generated-output-locale-leak	canonical primitive names in generated Rust union variants
+crates/radix-hir-rust/src/heritage.rs	515	1	ignotum	generated-output-locale-leak	canonical primitive names in generated Rust union variants
+crates/radix-hir-rust/src/heritage.rs	516	1	valor	generated-output-locale-leak	canonical primitive names in generated Rust union variants
+crates/radix-hir-rust/src/heritage.rs	520	1	instans	generated-output-locale-leak	canonical primitive names in generated Rust union variants
+crates/radix-hir-swift/src/expr/vector.rs	62	1	longitudo	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-swift/src/expr/vector.rs	103	1	addita	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-swift/src/expr/vector.rs	106	1	subtracta	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-swift/src/expr/vector.rs	106	1	subtrahe	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-swift/src/expr/vector.rs	109	1	multiplica	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-swift/src/expr/vector.rs	109	1	multiplicata	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-swift/src/expr/vector.rs	112	1	divida	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-swift/src/expr/vector.rs	112	1	divisa	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-swift/src/expr/vector.rs	115	1	maximus	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-swift/src/expr/vector.rs	118	1	minimus	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-swift/src/expr/vector.rs	149	1	crea	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-ts/src/expr/collection.rs	694	1	applica	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-ts/src/expr/collection.rs	711	1	inversa	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-ts/src/expr/collection.rs	769	1	continet	runtime-projection	runtime/typescript/intervallum.ts continet method
+crates/radix-hir-ts/src/expr/collection.rs	783	1	continet	runtime-projection	runtime/typescript/intervallum.ts continet method
+crates/radix-hir-ts/src/expr/collection.rs	1453	1	accipe	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-ts/src/expr/collection.rs	1469	1	accipe	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-ts/src/expr/collection.rs	1484	1	decapita	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-ts/src/expr/collection.rs	1484	1	detrahe	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-ts/src/expr/collection.rs	1487	1	decapita	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-ts/src/expr/register_lift.rs	83	1	et	diagnostic-output-leak	operator label in register lift refusal
+crates/radix-hir-ts/src/expr/register_lift.rs	84	1	aut	diagnostic-output-leak	operator label in register lift refusal
+crates/radix-hir-ts/src/expr/register_lift.rs	580	1	addita	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-ts/src/expr/register_lift.rs	581	1	subtracta	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-ts/src/expr/register_lift.rs	582	1	multiplicata	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-ts/src/expr/register_lift.rs	583	1	divisa	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-ts/src/expr/register_lift.rs	614	1	non	diagnostic-output-leak	operator label in register lift refusal
+crates/radix-hir-ts/src/expr/register_lift.rs	713	1	maximus	identity-dispatch-leak	raw method-name matching in emitter
+crates/radix-hir-ts/src/expr/register_lift.rs	714	1	minimus	identity-dispatch-leak	raw method-name matching in emitter

@@ -1,0 +1,21 @@
++++ toml
+embed = true
+term = "named-integer-expression"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "A named integer constant outside a ranged trapping float cell is refused."
+syntax = "trapping<f64, 0.0 … 1.0> ← N"
+related = ["trapping"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+const i64 N = 2
+main {
+    let trapping<f64, 0.0 … 1.0> x ← N
+}

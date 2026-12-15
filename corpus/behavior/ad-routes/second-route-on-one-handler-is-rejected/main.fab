@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/ad_routes_test.rs::second_route_on_one_handler_is_rejected"
+locale = "la"
+diagnostics = ["E1459"]
+
+[routes]
+x = "@demo/x"
+
++++ faber
+@ ad 'x:y'
+@ ad 'x:z'
+functio f() { }

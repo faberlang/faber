@@ -1,0 +1,11 @@
++++ toml
+origin = "symbolic integer incomparable widths"
+locale = "en"
+diagnostics = ["E0899", "E1040"]
+
++++ faber
+fn unrelated<size W, size V>(unsigned[W] x) → unsigned[V + 1] {
+    return x
+}
+
+main {}

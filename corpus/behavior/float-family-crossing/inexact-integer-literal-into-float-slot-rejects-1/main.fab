@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/float_family_crossing_test.rs::inexact_integer_literal_into_float_slot_rejects"
+locale = "la"
+diagnostics = ["E0885"]
+
++++ faber
+incipit { sit f64 f ← 9007199254740993 }

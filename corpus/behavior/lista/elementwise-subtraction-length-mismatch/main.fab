@@ -1,0 +1,21 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "list sub length mismatch"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> a ← [1, 2]
+    sit lista<numerus> b ← [3]
+    sit lista<numerus> c ← a - b
+    console.out ⇇ "§\n"(c)
+}
+
++++ text stdout

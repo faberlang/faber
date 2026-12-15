@@ -1,0 +1,25 @@
++++ toml
+embed = true
+term = "range-inclusion-bound-mismatch"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "comparison", "expression"]
+category = "comparison"
+canonical = false
+summary = "Range inclusion glyphs reject ranges with mismatched bound types."
+syntax = "range<i32> ⊆ range<i64> — rejected"
+related = ["⊆", "intervallum"]
+locale = "en"
+diagnostic = "E1774"
+diagnostics = ["E1774"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+main {
+    let range<i32> narrow ← 0 ‥ 5
+    let range<i64> wide ← 0 ‥ 10
+    console.out ⇇ "§\n"(narrow ⊆ wide)
+}

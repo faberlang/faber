@@ -1,0 +1,14 @@
++++ toml
+origin = "issue 5613"
+locale = "en"
+diagnostics = ["E1916"]
+
++++ faber
+kernel bad_sig(decimal x) → d64 {
+    return x
+}
+
+kernel bad_body(d64 x) → d64 {
+    let decimal y ← x
+    return y
+}

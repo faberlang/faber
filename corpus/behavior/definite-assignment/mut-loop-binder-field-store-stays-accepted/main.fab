@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/definite_assignment_test.rs::mut_loop_binder_field_store_stays_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus P {
+    varia numerus x = 0
+}
+
+functio f(lista<P> ps) → vacuum {
+    itera ex ps varia q {
+        q.x ← 7
+    }
+}

@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/mir-emit-harness/src/sexp_decimal_test.rs::decimal_traps_carry_the_runner_text"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "decimal to integer conversion out of range"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A d64 past the u8 range traps on the narrowing conversion.
+main {
+    let d64 hi ← 300.7
+    console.out ⇇ "§\n"(hi ↦ u8 via half_even)
+}

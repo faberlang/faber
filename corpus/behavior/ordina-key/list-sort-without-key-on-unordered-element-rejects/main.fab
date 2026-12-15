@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ordina_key_test.rs::nested_list_sort_and_sorted_without_key_are_refused_by_name"
+locale = "la"
+diagnostics = ["E1064"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+# Persona has no natural order, so the keyless in-place `ordina` refuses with
+# sort_source_unordered.
+genus Persona {
+    varia textus nomen
+    varia numerus aetas
+}
+
+incipit {
+    varia lista<Persona> ps ← [Persona { nomen = "Livia", aetas = 30 }]
+    ps.ordina()
+}

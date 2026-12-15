@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::shape_changing_call_site_binds_witnesses"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio sdpa<magnitudo B, magnitudo D>(tensor<f32, [B, D]> qb, tensor<f32, [B, D]> kb, tensor<f32, [B, D]> vb) → tensor<f32, [B, D]> {
+    sit tensor<f32, [D, B]> kt ← kb.transpose()
+    sit tensor<f32, [B, B]> scores ← qb.matmul(kt)
+    sit tensor<f32, [B, D]> context ← scores.matmul(vb)
+    redde context
+}
+
+incipit {
+    sit tensor<f32, [2, 8]> qb ← vacua
+    sit tensor<f32, [2, 8]> kb ← vacua
+    sit tensor<f32, [2, 8]> vb ← vacua
+    sit tensor<f32, [2, 8]> ctx ← sdpa(qb, kb, vb)
+    console.out ⇇ "§\n"("call ok")
+}

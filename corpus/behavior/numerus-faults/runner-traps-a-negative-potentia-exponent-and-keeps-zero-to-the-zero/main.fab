@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_traps_a_negative_potentia_exponent_and_keeps_zero_to_the_zero"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer power failed: negative exponent"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit numerus zero ← 0
+    console.out ⇇ "§\n"(zero.power(zero))
+    console.out ⇇ "§\n"(2.power(10))
+    sit numerus minus ← -1
+    console.out ⇇ "§\n"(2.power(minus))
+    console.out ⇇ "§\n"(99)
+}
+
++++ text stdout
+
+1
+1024

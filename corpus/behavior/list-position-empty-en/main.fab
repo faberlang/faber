@@ -1,0 +1,49 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn matches(int v) → bool {
+    console.out ⇇ "§\n"(v)
+    return v ≡ 2
+}
+
+fn source() → list<int> {
+    console.out ⇇ "§\n"("source")
+    return [1, 2, 2, 3]
+}
+
+fn predicate() → (int) → bool {
+    console.out ⇇ "§\n"("predicate")
+    return fn (int v) → bool ∴ matches(v)
+}
+
+main {
+    let list<int> xs ← []
+    console.out ⇇ "§\n"(xs.position(predicate()))
+    console.out ⇇ "§\n"(source().position(fn (int v) ∴ matches(v)))
+    let list<int> ys ← [1, 2, 2, 3]
+    console.out ⇇ "§\n"(ys.position(predicate()))
+    console.out ⇇ "§\n"(source().position(predicate()))
+}
+
++++ text stdout
+predicate
+none
+source
+1
+2
+1
+predicate
+1
+2
+1
+source
+predicate
+1
+2
+1

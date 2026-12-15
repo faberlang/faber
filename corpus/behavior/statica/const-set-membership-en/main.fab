@@ -1,0 +1,51 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+const set<string> EXPLICIT = ["a", "b", "a"] ↦ set<string>
+const set<string> DIRECT = ["x", "y"]
+const set<int> EMPTY = []
+
+fn has_key(string k) → bool {
+    return k ∈ EXPLICIT
+}
+
+fn count_via_ref(ref set<string> s) → int {
+    return s.length()
+}
+
+main {
+    console.out ⇇ "§\n"(has_key("a"))
+    console.out ⇇ "§\n"(has_key("z"))
+    console.out ⇇ "§\n"("x" ∈ DIRECT)
+    console.out ⇇ "§\n"("z" ∉ DIRECT)
+    console.out ⇇ "§\n"(EXPLICIT.has("b"))
+    console.out ⇇ "§\n"(EXPLICIT.length())
+    console.out ⇇ "§\n"(EMPTY.length())
+    console.out ⇇ "§\n"(EMPTY.is_empty())
+    console.out ⇇ "§\n"(count_via_ref(EXPLICIT))
+    mut int total_len ← 0
+
+    for from EXPLICIT let item {
+        total_len ← total_len + item.length()
+    }
+
+    console.out ⇇ "§\n"(total_len)
+}
+
++++ text stdout
+true
+false
+true
+true
+true
+2
+0
+true
+2
+2

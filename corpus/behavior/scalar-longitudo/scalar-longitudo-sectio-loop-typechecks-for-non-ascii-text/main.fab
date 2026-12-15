@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/scalar_longitudo_test.rs::scalar_longitudo_sectio_loop_typechecks_for_non_ascii_text"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit textus s ← "café"
+    varia textus out ← ""
+
+    itera ante s.longitudo() sit i {
+        out ← out + s.sectio(i, i + 1)
+    }
+
+    console.out ⇇ "§\n"(out)
+}

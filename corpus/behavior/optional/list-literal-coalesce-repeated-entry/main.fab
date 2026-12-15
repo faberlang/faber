@@ -1,0 +1,61 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn mark(int value) → int {
+    console.out ⇇ "§\n"(value)
+    return value
+}
+
+fn choose(list<int> ∪ none value) → list<int> {
+    return value coalesce ([mark(7), mark(8)] ↦ list<int>)
+}
+
+fn selected(bool present) → list<int> ∪ none {
+    console.out ⇇ "§\n"(4)
+
+    if present {
+        return [1]
+    }
+
+    return null
+}
+
+main {
+    for exclusive 2 {
+        mut list<int> ∪ none value ← [1]
+        console.out ⇇ "§\n"(choose(value).length())
+        value ← null
+        console.out ⇇ "§\n"(choose(value).length())
+        let list<int> values ← value coalesce ([mark(10)] ↦ list<int>)
+        console.out ⇇ "§\n"(values.length())
+    }
+
+    console.out ⇇ "§\n"(choose(selected(true)).length())
+    console.out ⇇ "§\n"(choose(selected(false)).length())
+}
+
++++ text stdout
+1
+7
+8
+2
+10
+1
+1
+7
+8
+2
+10
+1
+4
+1
+4
+7
+8
+2

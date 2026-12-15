@@ -1,0 +1,122 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range", "range_expr"]
+canonical = false
+summary = "Optional folds evaluate local body values in each visited iteration."
+syntax = "reduce via first exclusive <end> let <binder> { let int x ← <value> return <predicate> }"
+related = ["reduce", "first", "max", "min"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+const bool ∪ none FLAG = false
+
+fn flag() → bool ∪ none {
+    return false
+}
+
+main {
+    let int negative ← -2
+    console.out ⇇ "§\n"(reduce via max exclusive negative let k {
+        let int x ← 1 / (k - k)
+        return x
+    })
+    console.out ⇇ "§\n"(reduce via max inclusive 3 let k if k ≻ 5 {
+        let int x ← 1 / (k - k)
+        return x
+    })
+    console.out ⇇ "§\n"(reduce via min reverse 0 … 3 step 2 let k {
+        mut int x ← k
+        x ← x * 2
+
+        if k ≻ 2 {
+            x ← -5
+        }
+
+        return x
+    })
+    console.out ⇇ "§\n"(reduce via max reverse 0 … 3 step 2 let k {
+        mut int x ← k
+        x ← x * 2
+
+        if k ≻ 2 {
+            x ← -5
+        }
+
+        return x
+    })
+    console.out ⇇ "§\n"(reduce via max from 0 … 3 step 2 let k {
+        return k
+    })
+    console.out ⇇ "§\n"(reduce via min reverse 1 … 3 step 2 let k {
+        return k
+    })
+    console.out ⇇ "§\n"(reduce via max from 2 ‥ 2 step 2 let k {
+        return k
+    })
+    console.out ⇇ "§\n"(reduce via max from 2 … 2 step 2 let k {
+        return k
+    })
+    console.out ⇇ "§\n"(reduce via max from -2 … 2 step 9223372036854775807 let k {
+        return k
+    })
+    console.out ⇇ "§\n"(reduce via min reverse -2 … 2 step 9223372036854775807 let k {
+        return k
+    })
+    console.out ⇇ "§\n"(reduce via first inclusive 3 let k {
+        let int x ← k + 1
+        return x ≻ 2
+    })
+
+    if (reduce via max exclusive negative) ⊨ none {
+        console.out ⇇ "§\n"(10)
+    }
+
+    console.out ⇇ "§\n"(FLAG)
+    let bool ∪ none present ← flag()
+    let bool ∪ none absent ← null
+    let string ∪ none text ← "hello"
+    let string ∪ none missing ← null
+    console.out ⇇ "§\n"(present)
+    console.out ⇇ "§\n"(absent)
+    console.out ⇇ "§\n"(present coalesce true)
+    console.out ⇇ "§\n"(text)
+    console.out ⇇ "§\n"(missing coalesce "fallback")
+
+    if present ⊭ none {
+        console.out ⇇ "§\n"(11)
+    }
+
+    if absent ⊨ none {
+        console.out ⇇ "§\n"(12)
+    }
+}
+
++++ text stdout
+none
+none
+-5
+2
+2
+1
+none
+2
+-2
+2
+2
+10
+false
+false
+none
+false
+hello
+fallback
+11
+12

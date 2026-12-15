@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn mark(int n) → int {
+    console.out ⇇ "§\n"(n)
+    return n
+}
+
+main {
+    mut list<int> xs ← [1]
+    mut list<int> ∪ none view ← xs
+    let list<int> ∪ none peer ← view
+    view!append(mark(2))
+
+    for exclusive 2 let i {
+        view!append(i)
+    }
+
+    console.out ⇇ "§\n"(peer!length())
+    console.out ⇇ "§\n"(xs.length())
+    view ← null
+    console.out ⇇ "§\n"(view ≡ null)
+}
+
++++ text stdout
+2
+4
+4
+true

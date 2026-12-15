@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/map_size_guard_test.rs::update_only_bracket_store_loop_runs_to_completion"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut map<string, int> m ← { "a": 1, "b": 2 }
+
+    for from m at [k] let v {
+        m[k] ← v * 10
+    }
+
+    console.out ⇇ "§\n"(m["a"])
+    console.out ⇇ "§\n"(m["b"])
+}
+
++++ text stdout
+10
+20

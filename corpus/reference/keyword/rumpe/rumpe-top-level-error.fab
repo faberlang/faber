@@ -1,0 +1,38 @@
++++ toml
+embed = true
+term = "rumpe"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "rumpe_stmt"]
+category = "jump"
+canonical = false
+summary = "compile error when rumpe has no enclosing breakable block"
+related = ["fac", "itera"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1509"
+
+[case.expect]
+check_only = true
+
++++ faber
+
+# =============================================================================
+# rumpe — compile error when rumpe has no enclosing breakable block
+# =============================================================================
+#
+# What this teaches:
+#   • Compile-time error — `rumpe` is only valid inside a breakable block
+#     (`itera`, `fac`); this file intentionally fails semantic analysis
+#   • Serves as a negative test case for the compiler error path
+#
+# Common mistakes:
+#   • TODO: placing `rumpe` outside any loop or breakable context
+#
+# See also: fac, itera
+# =============================================================================
+
+# expected: rumpe outside breakable block
+
+main {
+    break
+}

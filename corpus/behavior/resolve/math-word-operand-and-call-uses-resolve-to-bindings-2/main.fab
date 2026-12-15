@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::math_word_operand_and_call_uses_resolve_to_bindings"
+locale = "la"
+diagnostics = ["E0504"]
+
+[case.expect]
+check_only = true
+
++++ faber
+importa ex "norma:console"
+
+functio abs(fractus value) → f64 {
+    redde value * 2.0
+}
+
+incipit {
+    console.out ⇇ "§\n"(abs(1.0))
+}

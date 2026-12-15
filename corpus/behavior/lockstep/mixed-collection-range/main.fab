@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+fn bound(int n) → int { return n }
+
+main {
+    for from [1, 2, 3] with exclusive bound(3) let x with i {
+        console.out ⇇ "§ §\n"(x, i)
+    }
+
+    for inclusive bound(2) with [1, 2, 3] with reverse 1 … 3 let i with x with j {
+        console.out ⇇ "§ § §\n"(i, x, j)
+    }
+
+    for from [1, 2] with exclusive bound(3) step 2 let x with i {
+        console.out ⇇ "§ §\n"(x, i)
+    }
+
+    let list<int> empty ← []
+
+    for from empty with exclusive bound(-1) let x with i {
+        console.out ⇇ "§ §\n"(x, i)
+    }
+}
+
++++ text stdout
+1 0
+2 1
+3 2
+0 1 3
+1 2 2
+2 3 1
+1 0
+2 2

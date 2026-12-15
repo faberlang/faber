@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/display_tokens_run_test.rs::latin_module_prints_verum_falsum_nihil_through_the_runner"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit bivalens ita ← verum
+    console.out ⇇ "§\n"(ita)
+    sit bivalens non_ita ← falsum
+    console.out ⇇ "§\n"(non_ita)
+    sit numerus ∪ nihil absens ← nulla
+    console.out ⇇ "§\n"(absens)
+}
+
++++ text stdout
+verum
+falsum
+nihil

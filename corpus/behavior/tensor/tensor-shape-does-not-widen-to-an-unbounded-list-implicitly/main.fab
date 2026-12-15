@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_shape_does_not_widen_to_an_unbounded_list_implicitly"
+locale = "la"
+diagnostics = ["E0900"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit tf32[2, 3] grid ← vacua
+  sit lista<numerus> dims ← grid.shape()
+  console.out ⇇ "§\n"( dims.longitudo())
+}

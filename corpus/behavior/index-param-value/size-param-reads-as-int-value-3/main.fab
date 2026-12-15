@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/index_param_value_test.rs::size_param_reads_as_int_value"
+locale = "la"
+diagnostics = ["E0505"]
+
++++ faber
+functio bad<T>(tensor<T, [2]> x) → numerus {
+    redde T
+}

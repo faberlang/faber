@@ -1,0 +1,30 @@
+# Frozen unlisted toolchain tests for scripta/check-toolchain-test-list.
+#
+# Format: `<path><TAB><inline module path and test name>` per line; paths are
+# relative to the repo root; `#` comments and blank lines are allowed.
+#
+# Policy: an `#[ignore = "toolchain test: ..."]` test whose package, target
+# and full test path do not match a list line fails validation step 1. The
+# entries here freeze the tests that already had no list line when the gate
+# landed (2026-11-30, issue 5786) so the drift cannot grow; most of them sit
+# behind a non-default feature (AMD/KIR probes, Metal or LLVM printers) that
+# the list has no column for, so listing them would make the runner STALE.
+#
+# The baseline may only shrink. A baselined test that gains a list line, or
+# that is renamed or removed, fails the gate until its line is deleted here.
+# A new ignored toolchain test is never added: list it instead, or drop the
+# `toolchain test:` reason if scripta/toolchain-tests cannot run it.
+crates/faber/src/commands/corpus/external_test.rs	ordinary_oracles_control_child_and_product_recipe_phases
+crates/faber/src/commands/format_test.rs	convert_keeps_the_transpose_glyph_across_locales
+crates/faber/src/commands/format_test.rs	format_cli_keeps_the_explicit_transpose_method
+crates/faber/src/commands/run_test.rs	clif_jit_stats_file_refuses_no_package_inputs_without_artifact
+crates/faber/src/commands/run_test.rs	clif_jit_stats_file_writes_all_cold_start_phases_for_a_bare_fab
+crates/radix-mir-clif/tests/link_and_run.rs	ascii_pack_failures_keep_their_own_identities
+crates/radix-mir-clif/tests/link_and_run.rs	boxed_collection_record_round_trips_as_the_same_record
+crates/radix-mir-clif/tests/link_and_run.rs	boxed_type_check_keeps_tagged_members_alongside_untagged_tensor_family
+crates/radix-mir-clif/tests/link_and_run.rs	instant_type_check_answers_for_boxed_members
+crates/radix-mir-clif/tests/link_and_run.rs	integer_power_over_a_negative_base_keeps_the_sign_and_the_exact_result
+crates/radix-mir-clif/tests/link_and_run.rs	json_integer_payload_rounds_to_f32_struct_field
+crates/radix-mir-clif/tests/link_and_run.rs	modular_division_keeps_exact_integer_result_until_store
+crates/radix-mir-clif/tests/link_and_run.rs	rectangular_matrix_cells_display_and_value_copies_link_and_run
+crates/radix-mir-clif/tests/link_and_run.rs	stepped_walk_interleaves_with_a_resumable_producer

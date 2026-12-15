@@ -1,0 +1,20 @@
++++ toml
+embed = true
+term = "reducta-carry-requires-with-en"
+kind = "reject"
+category = "reduction"
+grammar = ["carried_reducta_expr", "itera_clause"]
+canonical = false
+summary = "A carried reduction head requires its with initializer clause."
+syntax = "reduce from source"
+no_expected = "rejects"
+diagnostic = "E0232"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    reduce from [1, 2]
+}

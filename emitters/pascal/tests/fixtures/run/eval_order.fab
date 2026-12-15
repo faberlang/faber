@@ -1,0 +1,62 @@
++++ toml
+locale = "en"
+
++++ faber
+fn loud(int n) → int {
+    print "loud"
+    return n
+}
+
+fn quiet(int n) → int {
+    return n * 2
+}
+
+fn fib(int n) → int {
+    if n ≺ 2 then return n
+
+    return fib(n - 1) + fib(n - 2)
+}
+
+fn two(int x, int y) → int {
+    return x * 10 + y
+}
+
+fn bump(mut int n) → void {
+    n ← n + 1
+}
+
+fn yes(int n) → bool {
+    print "yes"
+    return n ≻ 0
+}
+
+fn no(int n) → bool {
+    print "no"
+    return n ≺ 0
+}
+
+main {
+    print two(loud(1), 2)
+    print two(2, loud(3))
+    print two(quiet(1), quiet(2))
+    print loud(7) / 2
+    print 9 % loud(4)
+    print loud(1) + 2 * 3 + 4
+    print fib(10) - fib(7)
+    print two(fib(4), fib(5)) % quiet(3)
+    mut int x ← 1
+    bump(mut x)
+    print x + quiet(x)
+    let int first ← loud(5)
+    let int second ← loud(6)
+    print first, second
+    print loud(8), 1
+
+    if yes(1) and no(1) and yes(2) {
+        print "all"
+    }
+
+    if no(1) or yes(2) or no(2) {
+        print "any"
+    }
+}

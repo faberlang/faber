@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-module/src/mir/unsigned_integer_test.rs"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+# Sorting orders unsigned carriers by unsigned magnitude, not by the signed
+# bit pattern.
+probandum "sort orders by unsigned magnitude" {
+    proba "lista<u64> with an upper-half member" {
+        varia lista<u64> xs ← [15165310421466868936, 3, 10, 2]
+        xs.ordina()
+        sit lista<u64> expectata ← [2, 3, 10, 15165310421466868936]
+        adfirma xs ≡ expectata
+    }
+    proba "lista<modulus<u64>> with the max member" {
+        varia lista<modulus<u64>> us ← [18446744073709551615, 3, 10, 2]
+        us.ordina()
+        sit lista<modulus<u64>> expectata ← [2, 3, 10, 18446744073709551615]
+        adfirma us ≡ expectata
+    }
+    proba "an all-small modular lista" {
+        varia lista<modulus<u64>> small ← [3, 10, 2]
+        small.ordina()
+        sit lista<modulus<u64>> expectata ← [2, 3, 10]
+        adfirma small ≡ expectata
+    }
+}

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Run the same all-workspace formatting gate used by validation step 1.
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+exec "$repo_root/scripta/check-format"

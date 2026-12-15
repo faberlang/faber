@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/tensor_lift_test.rs::an_empty_tensor_lifts_to_an_empty_tensor"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<f32> none ← []
+    sit tensor<f32, [0]> a ← none ↦ tensor<f32, [0]>
+    sit tensor<f32, [0]> r ← a + 1.0
+    sit tensor<bivalens, [0]> m ← a ≻ 0.0
+    console.out ⇇ "§\n"(r.flatten())
+    console.out ⇇ "§\n"(m.flatten())
+}
+
++++ text stdout
+[]
+[]

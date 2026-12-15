@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::probes_trap_at_the_store_with_the_store_identity"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "1000 does not fit in `u8` (declaration of `y`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia u8 x ← 250
+    console.out ⇇ "§\n"("a")
+    sit u8 y ← x ⇐ 2
+    console.out ⇇ "§\n"(y)
+}
+
++++ text stdout
+a

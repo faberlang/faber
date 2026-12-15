@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "bad-h-bound"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A zero-lane launch gives the lane body no thread to run an assert in, so
+# rejecting `H = 0` here proves the top-of-kernel check ran once on the host
+# before dispatch instead of inside a lane.
+@ kernel
+@ public
+fn k_assert<size H>(tensor<f32, [H]> src, mut tensor<f32, [H]> out) → void {
+    assert H ∈ 1 … 4096 panic "bad-h-bound"
+
+    for from src at [h] thread lane let v {
+        out[[h]] ← v + 1.0
+    }
+}
+
+main {
+    let size N ← 0
+    mut tensor<f32, [size N]> src ← tf32[size N] {}
+    mut tensor<f32, [size N]> out ← tf32[size N] {}
+    k_assert(src, mut out)
+    console.out ⇇ "§\n"("unexpected")
+}

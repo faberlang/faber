@@ -1,0 +1,17 @@
++++ toml
+locale = "hi"
+
++++ faber
+आरंभ {
+    बैठा i32 value ← 9
+    दिखाओ value ⊔ 2 ⊓ 5
+    दिखाओ value ⊓ 2 ⊔ 4
+    दिखाओ value ⊔ 2
+    दिखाओ value ⊓ 2
+}
+
++++ text stdout
+5
+4
+9
+2

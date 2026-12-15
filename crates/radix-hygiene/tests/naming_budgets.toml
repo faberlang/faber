@@ -1,0 +1,116 @@
+mixed_pair_identifiers = 104
+# The export omits private backend and generator trees, so these identifiers are
+# intentionally absent there while the private-workspace ceiling remains intact.
+mixed_pair_identifiers_public_floor = 83
+# The LLVM runtime carries the byte-identical Magnus twin, including its pre-existing `signum`
+# declaration; that adds one rowless-Latin identifier to the repository-wide Rust scan.
+rowless_latin_identifiers = 155
+rowless_latin_identifiers_public_floor = 118
+# Reviewed short-stem `ad` debt: locale/en/pack.toml lines 2172, 2173,
+# 3883, 3891, 6892, 6940. Line 6892 is the English acronym AD, a counted
+# false positive. Remediation tracked by Seam 2 epic prior work.
+en_message_strings = 6
+# Rust-built lexer/parser message text (catalog_syntax.rs, NAMING R3.4) is held
+# to the same rule. Reviewed `ad` debt: lines 872, 982, 1041, 1357,
+# 1428; remediation tracked by Seam 2 epic prior work.
+rust_catalog_syntax_strings = 5
+# The en explain text (corpus/reference exempla summary/syntax/prose and legacy
+# redirect messages) is scanned after the reader projection, so bare Latin that
+# `faber explain` would render is what counts.
+en_explain_strings = 0
+# Seam 2 (skills/faberlang/references/naming.md): raw canonical Latin keyword,
+# type, or intrinsic string literals (ordinary and raw strings) across English
+# Zone crates (`crates/*` excluding `radix-lexer`), except the separately
+# counted zone_latin_boundary_literals files.
+# Lowered by 3 when directional-view method dispatch keyed catalog-backed
+# methods on `IntrinsicId` instead of raw Latin spellings.
+# Lowered when `radix-mir-wasm` moved out to external `faber-emit-wasm`.
+# Raised by 2 (1 public) for the `pagina` library provider name in
+# `crates/faber/src/library.rs` and `crates/faber/src/package/product/controllers.rs`
+# (shares spelling with the Latin `page` keyword).
+# Lowered when `radix-hir-c` moved out to external `faber-emit-c`.
+# Lowered when `radix-hir-ts` moved out to external `faber-emit-ts`.
+# Lowered when `radix-hir-go` moved out to external `faber-emit-go`.
+# Lowered when `radix-hir-swift` moved out to external `faber-emit-swift`.
+# Lowered when `radix-hir-python` moved out to external `faber-emit-python`.
+# Lowered by 2 when extrema glyph precedence in `radix-hir-faber/src/ops.rs` delegated to `calls.rs`.
+# Carrier registry re-key removes promissum from the Latin-only vocabulary.
+# Lowered when `crates/radix-mir-interpreter` was deleted.
+# Lowered by 1 when test source extension matching was centralized in `package::has_test_source_extension`.
+zone_latin_string_literals = 583
+# Exact count on the exported tree, measured with the same test.
+zone_latin_string_literals_public = 578
+# Seam 2: Latin words embedded inside otherwise-English string literals in
+# English Zone production Rust. Stems are canonical Latin spellings that are a
+# single word of at least five characters, excluding the product name `proba`.
+# Ordinary-English collisions (`genus`, `valor`) are counted, not exempted.
+# `"ranged lista"` in the runtime trap contract and MIR conversion sites is a
+# counted compatibility-boundary occurrence, not a scanner exemption.
+# Measured 2026-12-02; remediation tracked by Seam 2 epic prior work.
+# Increased from 2900 to include 326 previously uncounted boundary-file
+# fragments; `proba` composites remain excluded, including "proba dispatch".
+# Lowered by 3 with the recursive-genus decoder: its new messages are English.
+# Seven stable Go CLI diagnostic type spellings preserve pre-rename output.
+# Go codegen is excluded from the public export.
+# Raised by 2 for the pinned runner issue identities that name the canonical
+# tensor index keywords (`accipe`, `ponde`); the trap prose stays English.
+# Lowered by 2 with the dead native lane chunk builder: the genus field
+# refusals it carried left with it.
+# Two explicit legacy serde tags, `Solum` and `Sermo`, preserve wire compatibility.
+# Lowered when private Wave-1 emitter crates moved out to `faber-emit`.
+# Lowered when `radix-hir-rust` extracted to external `faber-emit-rust` and compiled-in `hir-rust` was severed.
+# Lowered when `radix-mir-wasm` moved out to external `faber-emit-wasm`.
+# Lowered by 1 when `lower_loop_expr` and its `"loop expression with non-vacuum result"` message were removed.
+# Raised by 4 (0 public) for the `pagina` library provider name in
+# `crates/faber/src/package/product/controllers.rs` diagnostics and
+# `crates/radix-program/src/browser_compute.rs` closed browser seam host.
+# Lowered when `radix-hir-c` moved out to external `faber-emit-c`.
+# Lowered when `radix-hir-ts` moved out to external `faber-emit-ts`.
+# Lowered when `radix-hir-go` moved out to external `faber-emit-go`.
+# Lowered when `radix-hir-swift` moved out to external `faber-emit-swift`.
+# Lowered when `radix-hir-python` moved out to external `faber-emit-python`.
+# Carrier registry re-key changes the derived Latin-only vocabulary.
+# Lowered by 16 when the MIR interpreter runner adapter and package-MIR runner routes were removed.
+# Lowered by 198 when `crates/radix-mir-interpreter` was deleted.
+# Lowered by 83 when `corpus-matrix`, `mir-emit-harness`, `radix-mir-parity`, and `radix-cli` moved to `private/`.
+# Lowered by 7 when `faber-prefill-oracle` moved to `private/`.
+# Lowered by 1 when `radix-mir-coverage` moved to `private/`.
+# Lowered by 1 when device/cluster runtime modules moved to `device/faber-device-runtime`.
+zone_latin_literal_fragments = 1543
+# Exact count on the exported tree, measured with the same test.
+zone_latin_literal_fragments_public = 1453
+# Seam 2: production `pub enum` definitions across English Zone crates
+# (`crates/*` excluding `radix-lexer`) whose variants mix Latin and English
+# construct spellings.
+mixed_language_enums = 12
+mixed_language_enums_public = 12
+# Seam 2: non-`pub` production enums whose variants mix Latin and English
+# construct spellings. Augments `mixed_language_enums`, whose scanner keeps the
+# public/private split. Measured 2026-12-02; remediation tracked by Seam 2 epic
+# prior work.
+# Carrier registry re-key changes the derived Latin-only vocabulary.
+mixed_language_enums_private = 8
+# Exact count on the exported tree, measured with the same test.
+mixed_language_enums_private_public = 8
+# Seam 2: production enums whose variants are entirely canonical Latin, apart
+# from the explicit `FrameTypeKind` locale-projection boundary in
+# `crates/radix-semantic/src/locale.rs`. Wire-sensitive enums (for example
+# `radix-hir-fhir/src/artifact.rs`) remain counted as remediation debt for epic
+# prior work rather than silently exempted. Measured 2026-12-05 after the retired
+# FMIR image schema removed `FmirTextCliValueType`.
+latin_only_enums = 3
+# Exact count on the exported tree, measured with the same test.
+latin_only_enums_public = 3
+# Previously uncounted boundary files, measured separately (2026-12-03):
+# locale.rs: locale-projection; registry.rs: intrinsic-catalog-boundary;
+# types.rs: locale-projection; faults.rs: stable-fault-identity;
+# catalog_syntax.rs and catalog_semantic.rs: stable-diagnostic-identity and
+# diagnostic-argument-key. Historical diagnostic-fallback-leak and
+# diagnostic-output-leak candidates remain debt tracked by epic prior work.
+# See crates/radix-hygiene/audits/2026-11-30-allowlisted-files.tsv; locate by
+# file and literal, since snapshot line numbers have changed.
+zone_latin_boundary_literals = 468
+# 2026-12-05: +4 measured for the `insere`/`commuta` catalog stems and
+# IntrinsicId keys (list insert/swap registration), not new debt.
+# Exact count on the exported tree; every boundary file is exported.
+zone_latin_boundary_literals_public = 468

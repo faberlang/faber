@@ -1,0 +1,800 @@
+#!/usr/bin/env python3
+"""Validate a release-manifest.yaml instance against the machine schema.
+
+The machine schema is `packaging/release/release-manifest.schema.json`
+(JSON Schema draft 2020-12), derived section-by-section from
+`packaging/release/release-manifest-schema.md` §2–§7. Any mismatch is a
+hard stop: exit 1 with named reasons.
+
+Implemented JSON-Schema subset — the enforced contract:
+
+    type  const  enum  pattern
+    properties  additionalProperties  required
+    minItems  items
+
+Non-semantic keywords tolerated as annotations (no validation weight):
+`$schema`, `$id`, `$comment`, `title`, `description`, `default`,
+`examples`, `deprecated`, `readOnly`, `writeOnly`.
+
+Everything else is UNSUPPORTED and a hard error naming the offending
+keyword and its path: `$ref`, `oneOf`/`anyOf`/`allOf`, `if`/`then`/`else`,
+`minimum`/`maximum`, `minLength`/`maxLength`, `format`, `uniqueItems`,
+`patternProperties`, `$defs`, ... (any keyword outside the two lists
+above). The subset is intentional (stdlib-only scripta convention), and
+silent ignore is never acceptable for the machine schema: a future schema
+edit using an unimplemented keyword must fail loudly, not validate by
+accident. `check_schema_keywords` enforces this gate before instance
+validation.
+
+The instance is a committed freeze artifact (`radix/release-manifest.yaml`,
+release-manifest-schema.md §7) produced by the release prepare step
+(`generate-release-manifest`). It must also accept the faber-onboarding
+Stage-2 instance shape (the `pinnedInputs.packs` rows per schema §6).
+
+YAML parsing: stdlib-only (radix scripta convention), so this script parses
+the documented manifest YAML subset — the exact structure the schema defines
+(top-level map; one nested map level such as pinnedInputs; lists of scalar
+maps for source rows, pack rows, versionSources and exclusions; scalar
+values incl. quoted strings, booleans, integers, and `sha256:...` digests).
+Constructs outside that subset are rejected as malformed input. JSON is
+accepted too (YAML is a superset of JSON; json.loads is tried first).
+
+Two release-identity cross-checks are optional and off by default:
+
+`--expected-version X.Y.Z` requires `releaseIntent.version`,
+`versionSources.faber.version` and `publication.releaseTag`
+(`faber-vX.Y.Z`) to agree with the version being released. It also reads
+the component manifest named by each `versionSources` row and every `faber`
+pack row's `version`, so a
+manifest that bumps its declared version while leaving the pack or the
+component row at an older release fails.
+
+`--source-identity SHA` identifies the most recent first-parent manifest
+commit, checks both pins against its first parent, and permits only release
+metadata changes relative to that base. Squash and non-diverged merge commits
+are supported. A retry must have an identical tree. `--prepared-base SHA`
+performs the same pin and file checks on the prepared branch before publish.
+`--expected-commit SHA` checks pin equality alone. `--releasing-commit SHA`
+retains the older manifest-carriage check; it does not prove source identity.
+`--launcher-archive` checks the declared launcher digest against at least one
+of the supplied built archives, refuses the zero placeholder (a prepared
+manifest may carry it until the release lane re-pins the digest from built
+launcher bytes), and rejects missing or non-regular launchers.
+
+Exit codes: 0 = valid, 1 = invalid (named reasons), 2 = error (schema or
+instance unreadable, or a git cross-check that cannot run).
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import tarfile
+import tomllib
+from pathlib import Path
+
+SCHEMA = Path(__file__).resolve().parents[1] / "packaging/release/release-manifest.schema.json"
+
+
+class ManifestParseError(ValueError):
+    """Raised when the instance is not parseable by the YAML subset parser."""
+
+
+class GitCheckError(RuntimeError):
+    """Raised when a release-identity git cross-check cannot run."""
+
+
+# ---------------------------------------------------------------------------
+# Scoped YAML subset parser (stdlib-only; see module docstring)
+# ---------------------------------------------------------------------------
+
+def _strip_comment(line: str) -> str:
+    """Strip a '#' comment outside quotes (YAML-comment-like behaviour)."""
+    in_dq = False
+    in_sq = False
+    for i, ch in enumerate(line):
+        if ch == '"' and not in_sq:
+            in_dq = not in_dq
+        elif ch == "'" and not in_dq:
+            in_sq = not in_sq
+        elif ch == "#" and not in_dq and not in_sq:
+            if i == 0 or line[i - 1].isspace():
+                return line[:i].rstrip()
+    return line.rstrip()
+
+
+def _parse_scalar(raw: str):
+    s = raw.strip()
+    if s == "" or s in ("null", "Null", "NULL", "~"):
+        return None
+    if s in ("true", "True", "TRUE"):
+        return True
+    if s in ("false", "False", "FALSE"):
+        return False
+    if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+        return s[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+    if len(s) >= 2 and s[0] == "'" and s[-1] == "'":
+        return s[1:-1].replace("''", "'")
+    if re.fullmatch(r"[-+]?[0-9]+", s):
+        return int(s)
+    if re.fullmatch(r"[-+]?([0-9]+\.[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?", s):
+        return float(s)
+    return s
+
+
+def _parse_block(lines: list[tuple[int, str]], idx: int, indent: int):
+    """Parse the block starting at lines[idx]. Returns (value, next_idx)."""
+    _, cur = lines[idx]
+    if cur.startswith("- "):
+        return _parse_list(lines, idx, indent)
+    return _parse_map(lines, idx, indent)
+
+
+def _parse_map(lines: list[tuple[int, str]], idx: int, indent: int):
+    result: dict = {}
+    while idx < len(lines):
+        cur_indent, cur = lines[idx]
+        if cur_indent < indent:
+            break
+        if cur_indent != indent:
+            raise ManifestParseError(f"bad indentation (line {idx + 1})")
+        if cur.startswith("- "):
+            raise ManifestParseError(f"unexpected list item (line {idx + 1})")
+        key, sep, rest = cur.partition(":")
+        key = key.strip()
+        if not sep or not key:
+            raise ManifestParseError(f"expected 'key: value' (line {idx + 1})")
+        idx += 1
+        if rest.strip():
+            result[key] = _parse_scalar(rest.strip())
+            continue
+        if idx < len(lines) and lines[idx][0] > indent:
+            value, idx = _parse_block(lines, idx, lines[idx][0])
+        else:
+            value = None
+        result[key] = value
+    return result, idx
+
+
+def _parse_list(lines: list[tuple[int, str]], idx: int, indent: int):
+    result: list = []
+    while idx < len(lines):
+        cur_indent, cur = lines[idx]
+        if cur_indent < indent:
+            break
+        if cur_indent != indent:
+            raise ManifestParseError(f"bad list indentation (line {idx + 1})")
+        if not cur.startswith("- "):
+            raise ManifestParseError(f"expected list item (line {idx + 1})")
+        content = cur[2:].strip()
+        idx += 1
+        if not content:
+            if idx < len(lines) and lines[idx][0] > indent:
+                value, idx = _parse_block(lines, idx, lines[idx][0])
+            else:
+                value = None
+            result.append(value)
+            continue
+        if ":" not in content:
+            result.append(_parse_scalar(content))
+            continue
+        item: dict = {}
+        while True:
+            key, sep, rest = content.partition(":")
+            key = key.strip()
+            if not sep or not key:
+                raise ManifestParseError("expected 'key: value' in list item")
+            if rest.strip():
+                item[key] = _parse_scalar(rest.strip())
+            else:
+                if idx < len(lines) and lines[idx][0] > indent:
+                    value, idx = _parse_block(lines, idx, lines[idx][0])
+                else:
+                    value = None
+                item[key] = value
+            if idx < len(lines) and lines[idx][0] > indent and not lines[idx][1].startswith("- "):
+                content = lines[idx][1].strip()
+                idx += 1
+                continue
+            break
+        result.append(item)
+    return result, idx
+
+
+def parse_manifest(text: str):
+    """Parse the manifest YAML subset (or JSON) into Python objects."""
+    stripped = text.lstrip()
+    if stripped.startswith("{"):
+        return json.loads(text)
+    lines: list[tuple[int, str]] = []
+    for lineno, raw in enumerate(text.splitlines(), start=1):
+        if "\t" in raw:
+            raise ManifestParseError(f"tabs are not supported (line {lineno})")
+        cleaned = _strip_comment(raw)
+        if not cleaned.strip():
+            continue
+        if cleaned.strip() in ("---", "..."):
+            continue
+        content = cleaned.lstrip(" ")
+        lines.append((len(cleaned) - len(content), content))
+    if not lines:
+        return None
+    value, idx = _parse_block(lines, 0, lines[0][0])
+    if idx != len(lines):
+        raise ManifestParseError(f"unexpected trailing content (line {idx + 1})")
+    return value
+
+
+# ---------------------------------------------------------------------------
+# JSON Schema subset engine (draft 2020-12 keywords used by the schema)
+# ---------------------------------------------------------------------------
+
+# Validation keywords this engine implements (see module docstring). Any
+# other keyword in the schema is a hard error — silent ignore is not allowed
+# for the machine schema.
+_SUPPORTED_KEYWORDS = frozenset({
+    "type", "const", "enum", "pattern",
+    "properties", "additionalProperties", "required",
+    "minItems", "items",
+})
+
+# Non-semantic keywords tolerated as annotations: they carry no validation
+# weight and never change the outcome. Everything else must be explicit or
+# validation fails with a named error.
+_TOLERATED_KEYWORDS = frozenset({
+    "$schema", "$id", "$comment",
+    "title", "description", "default", "examples",
+    "deprecated", "readOnly", "writeOnly",
+})
+
+
+def check_schema_keywords(schema: dict, path: str = "$",
+                          errors: list[str] | None = None) -> list[str]:
+    """Reject any schema keyword outside the implemented subset.
+
+    Walks the whole schema (properties and items nodes) independent of the
+    instance, so an unsupported keyword anywhere is a named hard error even
+    when the instance would otherwise validate. The walk does not descend
+    into other applicator containers: their keywords are themselves
+    unsupported, so the node where they appear already fails.
+    """
+    if errors is None:
+        errors = []
+    if not isinstance(schema, dict):
+        return errors
+    for key in schema:
+        if key in _SUPPORTED_KEYWORDS or key in _TOLERATED_KEYWORDS:
+            continue
+        errors.append(
+            f"{path}: unsupported schema keyword {key!r} "
+            f"(supported: {', '.join(sorted(_SUPPORTED_KEYWORDS))}; "
+            f"tolerated annotations: {', '.join(sorted(_TOLERATED_KEYWORDS))})"
+        )
+    props = schema.get("properties")
+    if isinstance(props, dict):
+        for name, subschema in props.items():
+            check_schema_keywords(subschema, f"{path}.properties.{name}", errors)
+    items_schema = schema.get("items")
+    if isinstance(items_schema, dict):
+        check_schema_keywords(items_schema, f"{path}.items", errors)
+    return errors
+
+
+def _type_name(value: object) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, list):
+        return "array"
+    if isinstance(value, dict):
+        return "object"
+    return type(value).__name__
+
+
+def _matches_type(value: object, t: str) -> bool:
+    if t == "object":
+        return isinstance(value, dict)
+    if t == "array":
+        return isinstance(value, list)
+    if t == "string":
+        return isinstance(value, str)
+    if t == "boolean":
+        return isinstance(value, bool)
+    if t == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if t == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if t == "null":
+        return value is None
+    return True
+
+
+def validate_schema(instance: object, schema: dict, path: str = "$",
+                    errors: list[str] | None = None) -> list[str]:
+    """Validate instance against the JSON-Schema subset. Returns errors."""
+    if errors is None:
+        errors = []
+    if not isinstance(schema, dict):
+        errors.append(f"{path}: schema node is not an object")
+        return errors
+    t = schema.get("type")
+    if t is not None:
+        if not _matches_type(instance, t):
+            errors.append(f"{path}: expected {t}, got {_type_name(instance)}")
+            return errors
+    if "const" in schema and instance != schema["const"]:
+        errors.append(f"{path}: expected const {schema['const']!r}, got {instance!r}")
+    if "enum" in schema and instance not in schema["enum"]:
+        errors.append(f"{path}: expected one of {schema['enum']!r}, got {instance!r}")
+    if "pattern" in schema and isinstance(instance, str):
+        if re.search(schema["pattern"], instance) is None:
+            errors.append(
+                f"{path}: {instance!r} does not match pattern {schema['pattern']!r}"
+            )
+    if isinstance(instance, dict):
+        for key, value in instance.items():
+            key_schema = schema.get("properties", {}).get(key)
+            if key_schema is not None:
+                validate_schema(value, key_schema, f"{path}.{key}", errors)
+            elif schema.get("additionalProperties") is False:
+                errors.append(f"{path}: additional property {key!r} is not allowed")
+        for key in schema.get("required", []):
+            if key not in instance:
+                errors.append(f"{path}: missing required property {key!r}")
+    if isinstance(instance, list):
+        if "minItems" in schema and len(instance) < schema["minItems"]:
+            errors.append(
+                f"{path}: expected at least {schema['minItems']} items, "
+                f"got {len(instance)}"
+            )
+        items_schema = schema.get("items")
+        if items_schema is not None:
+            for i, item in enumerate(instance):
+                validate_schema(item, items_schema, f"{path}[{i}]", errors)
+    return errors
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+def load_schema(path: Path = SCHEMA) -> dict:
+    if not path.exists():
+        raise FileNotFoundError(f"schema not found: {path}")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def git_read(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run a read-only git query, turning an unrunnable git into exit 2."""
+    try:
+        return subprocess.run(["git", "-C", str(cwd), *args], check=False,
+                              capture_output=True, text=True)
+    except OSError as exc:
+        raise GitCheckError(f"cannot run git: {exc}") from exc
+
+
+def read_package_version(path: Path) -> str | None:
+    """Return a component manifest's [package] version, or None if unreadable."""
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError):
+        return None
+    package = data.get("package")
+    if not isinstance(package, dict):
+        return None
+    version = package.get("version")
+    return version if isinstance(version, str) else None
+
+
+def check_root_commit(root: Path, commit: str, releasing_commit: str,
+                      carried: str) -> list[str]:
+    """Handle a releasing commit whose parent does not resolve.
+
+    A shallow checkout truncates history, so an unresolvable parent is only a
+    genuine root when the commit object itself records no parent. Missing
+    history is not a root commit and must fail closed; a real root carries the
+    manifest only if its tree contains it.
+    """
+    raw = git_read(root, "cat-file", "-p", commit)
+    if raw.returncode != 0:
+        raise GitCheckError(
+            f"cannot read releasing commit {releasing_commit} in {root}: "
+            f"{(raw.stderr or raw.stdout).strip()}")
+    header = raw.stdout.split("\n\n", 1)[0].splitlines()
+    if any(line.startswith("parent ") for line in header):
+        raise GitCheckError(
+            f"the parent of releasing commit {releasing_commit} is missing from "
+            f"{root}; a shallow checkout must fetch it (fetch-depth: 0)")
+    present = git_read(root, "ls-tree", "--name-only", commit, "--", carried)
+    if present.returncode != 0:
+        raise GitCheckError(
+            f"cannot read releasing commit {releasing_commit} in {root}: "
+            f"{(present.stderr or present.stdout).strip()}")
+    if carried not in present.stdout.split():
+        return [f"release commit {releasing_commit[:12]} does not carry {carried}"]
+    return []
+
+
+def check_releasing_commit(instance_path: Path, releasing_commit: str,
+                           instance: dict) -> list[str]:
+    """Require the releasing commit's own diff to carry this manifest.
+
+    A bare post-release fix commit does not, so it cannot stand in for the
+    release commit. A genuine root commit has no diff to inspect, so its tree
+    must contain the manifest instead.
+    """
+    top = git_read(instance_path.parent, "rev-parse", "--show-toplevel")
+    if top.returncode != 0 or not top.stdout.strip():
+        raise GitCheckError(
+            f"the releasing commit check needs a git repository: "
+            f"{instance_path.parent} is not inside one")
+    root = Path(top.stdout.strip()).resolve()
+    resolved = git_read(root, "rev-parse", "--verify", "--quiet",
+                        f"{releasing_commit}^{{commit}}")
+    if resolved.returncode != 0 or not resolved.stdout.strip():
+        raise GitCheckError(
+            f"cannot resolve releasing commit {releasing_commit} in {root}; "
+            f"a shallow checkout must fetch it (fetch-depth: 0)")
+    commit = resolved.stdout.strip()
+    try:
+        carried = str(instance_path.resolve().relative_to(root))
+    except ValueError:
+        carried = instance_path.name
+    parent = git_read(root, "rev-parse", "--verify", "--quiet", f"{commit}^")
+    if parent.returncode != 0 or not parent.stdout.strip():
+        return check_root_commit(root, commit, releasing_commit, carried)
+    diff = git_read(root, "diff", "--name-only", parent.stdout.strip(), commit)
+    if diff.returncode != 0:
+        raise GitCheckError(
+            f"cannot diff releasing commit {releasing_commit}: "
+            f"{(diff.stderr or diff.stdout).strip()}")
+    if carried not in diff.stdout.split():
+        return [f"release commit {releasing_commit[:12]} does not carry {carried}"]
+    # Compare with the first parent, which also works for squash merges. A
+    # re-cut of the same version may legitimately retain its candidate pins.
+    previous = git_read(root, "show", f"{parent.stdout.strip()}:{carried}")
+    if previous.returncode != 0:
+        existing = git_read(root, "ls-tree", "--name-only", parent.stdout.strip(),
+                            "--", carried)
+        if existing.returncode != 0 or existing.stdout.strip():
+            raise GitCheckError(f"cannot read previous manifest {carried}")
+        return []
+    try:
+        old = parse_manifest(previous.stdout)
+        old_version = old["releaseIntent"]["version"]
+        old_rows = old["pinnedInputs"]["source"]
+        old_pins = {row["name"]: row["commit"] for row in old_rows}
+    except (json.JSONDecodeError, ManifestParseError, KeyError, TypeError) as exc:
+        raise GitCheckError(f"cannot read previous manifest pins: {exc}") from exc
+    if old_version == instance["releaseIntent"]["version"]:
+        return []
+    errors = []
+    for row in instance["pinnedInputs"]["source"]:
+        name = row["name"]
+        if name in ("faber", "radix") and old_pins.get(name) == row["commit"]:
+            errors.append(f"pinnedInputs.source.{name}.commit unchanged from previous version")
+    return errors
+
+
+def check_launcher_archives(instance: dict, archives: list[str]) -> list[str]:
+    """Check the declared launcher digest against a built archive payload."""
+    launchers = [row for row in instance["pinnedInputs"]["packs"]
+                 if row["name"] == "launcher" and row["component"] == "faber"
+                 and row["destination"] == "bin/faber"]
+    if len(launchers) != 1:
+        return ["pinnedInputs.packs must contain exactly one faber launcher at bin/faber"]
+    expected = launchers[0]["digest"]
+    if expected == "sha256:" + "0" * 64:
+        return ["pinnedInputs.packs.launcher.digest is a zero placeholder; "
+                "publication needs a digest pinned from built launcher bytes"]
+    found = []
+    for path in archives:
+        try:
+            with tarfile.open(path, "r:gz") as archive:
+                members = [member for member in archive.getmembers()
+                           if member.name == "bin/faber"]
+                if len(members) != 1 or not members[0].isfile():
+                    return [f"{path}: expected exactly one regular bin/faber"]
+                binary = archive.extractfile(members[0])
+                if binary is None:
+                    return [f"{path}: cannot read bin/faber"]
+                digest = hashlib.sha256()
+                for block in iter(lambda: binary.read(1024 * 1024), b""):
+                    digest.update(block)
+                found.append("sha256:" + digest.hexdigest())
+        except (OSError, tarfile.TarError, EOFError) as exc:
+            raise GitCheckError(f"cannot read launcher archive {path}: {exc}") from exc
+    if expected not in found:
+        return ["pinnedInputs.packs.launcher.digest does not match any built launcher"]
+    return []
+
+
+def check_source_diff(root: Path, base: str, release: str, path: str,
+                      instance: dict) -> list[str]:
+    changed = git_read(root, "diff", "--no-renames", "--name-only", "-z", base, release)
+    if changed.returncode != 0:
+        raise GitCheckError("cannot compare release with its source base")
+    version = instance["releaseIntent"]["version"]
+    allowed = {path, "Cargo.lock", "crates/faber/Cargo.toml",
+               "packaging/public/README.md", "packaging/public/install.sh",
+               f"packaging/release/notes/v{version}.md"}
+    unexpected = sorted(set(changed.stdout.split("\0")) - allowed - {""})
+    if unexpected:
+        return [f"release changes files outside the pinned source base: {', '.join(unexpected)}"]
+    return []
+
+
+def check_prepared_base(instance_path: Path, base: str, instance: dict) -> list[str]:
+    top = git_read(instance_path.parent, "rev-parse", "--show-toplevel")
+    if top.returncode != 0 or not top.stdout.strip():
+        raise GitCheckError("prepared base check needs a git repository")
+    root = Path(top.stdout.strip()).resolve()
+    try:
+        path = str(instance_path.resolve().relative_to(root))
+    except ValueError as exc:
+        raise GitCheckError("manifest is outside the git repository") from exc
+    resolved = git_read(root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
+    if resolved.returncode != 0 or not resolved.stdout.strip():
+        raise GitCheckError(f"cannot resolve prepared source base {base}")
+    base = resolved.stdout.strip()
+    ancestor = git_read(root, "merge-base", "--is-ancestor", base, "HEAD")
+    if ancestor.returncode == 1:
+        return ["prepared source base is not an ancestor of HEAD"]
+    if ancestor.returncode != 0:
+        raise GitCheckError("cannot establish prepared source base ancestry")
+    committed = git_read(root, "show", f"HEAD:{path}")
+    if committed.returncode != 0 or committed.stdout != instance_path.read_text(encoding="utf-8"):
+        return ["manifest does not match the prepared commit"]
+    errors = check_source_diff(root, base, "HEAD", path, instance)
+    for name in ("faber", "radix"):
+        rows = [row for row in instance["pinnedInputs"]["source"] if row["name"] == name]
+        if len(rows) != 1:
+            errors.append(f"pinnedInputs.source.{name} must occur exactly once")
+            continue
+        pin = git_read(root, "rev-parse", "--verify", "--quiet", f"{rows[0]['commit']}^{{commit}}")
+        if pin.returncode != 0 or pin.stdout.strip() != base:
+            errors.append(f"pinnedInputs.source.{name}.commit does not match prepared base {base}")
+    return errors
+
+
+def _retried_release_base(root: Path, parent: str, path: str,
+                          version: str) -> str | None:
+    """Return the merged main base when `parent` refreshes an existing release branch.
+
+    On a retried `release/vX.Y.Z` branch, `needs-release.yml` merges `main` into
+    the existing candidate branch (creating a two-parent merge commit whose first
+    parent already carries the same version's manifest and whose second parent is
+    the new `main` base) and commits the refreshed manifest on top.
+    """
+    parent_info = git_read(root, "rev-list", "--parents", "-n", "1", parent)
+    if parent_info.returncode != 0:
+        return None
+    parent_ids = parent_info.stdout.split()
+    if len(parent_ids) != 3:
+        return None
+    prior_manifest = git_read(root, "show", f"{parent_ids[1]}:{path}")
+    if prior_manifest.returncode != 0:
+        return None
+    try:
+        prior = parse_manifest(prior_manifest.stdout)
+        prior_version = prior["releaseIntent"]["version"]
+    except (json.JSONDecodeError, ManifestParseError, KeyError, TypeError):
+        return None
+    if prior_version != version:
+        return None
+    return parent_ids[2]
+
+
+def check_source_identity(instance_path: Path, releasing_commit: str,
+                          instance: dict) -> list[str]:
+    """Compare pins with the source base of the latest manifest commit.
+
+    A squash commit and a merge commit both retain the target branch as first
+    parent. A retried release branch whose parent merged `main` into an earlier
+    candidate of the same version uses that merge's second parent as its base.
+    A retry is safe only when its tree is identical to that release.
+    """
+    top = git_read(instance_path.parent, "rev-parse", "--show-toplevel")
+    if top.returncode != 0 or not top.stdout.strip():
+        raise GitCheckError("source identity check needs a git repository")
+    root = Path(top.stdout.strip()).resolve()
+    try:
+        path = str(instance_path.resolve().relative_to(root))
+    except ValueError as exc:
+        raise GitCheckError("manifest is outside the git repository") from exc
+    resolved = git_read(root, "rev-parse", "--verify", "--quiet",
+                        f"{releasing_commit}^{{commit}}")
+    if resolved.returncode != 0 or not resolved.stdout.strip():
+        raise GitCheckError(f"cannot resolve releasing commit {releasing_commit}; fetch full history")
+    commit = resolved.stdout.strip()
+    if git_read(root, "rev-parse", "--is-shallow-repository").stdout.strip() != "false":
+        raise GitCheckError("source identity requires a complete checkout (fetch-depth: 0)")
+    latest = git_read(root, "log", "--first-parent", "-1", "--format=%H", commit, "--", path)
+    if latest.returncode != 0 or not latest.stdout.strip():
+        raise GitCheckError(f"cannot find release manifest history for {commit}")
+    release = latest.stdout.strip()
+    committed = git_read(root, "show", f"{release}:{path}")
+    if committed.returncode != 0 or committed.stdout != instance_path.read_text(encoding="utf-8"):
+        return ["manifest does not match the release commit"]
+    drift = git_read(root, "diff", "--quiet", release, commit, "--", ".")
+    if drift.returncode == 1:
+        return ["release tree changed after manifest pin; re-cut with fresh pins"]
+    if drift.returncode != 0:
+        raise GitCheckError("cannot compare release and retry trees")
+    parents = git_read(root, "rev-list", "--parents", "-n", "1", release)
+    if parents.returncode != 0:
+        raise GitCheckError("cannot read release commit parents")
+    ids = parents.stdout.split()
+    if len(ids) not in (2, 3):
+        raise GitCheckError("release commit must have one or two parents")
+    base = ids[1]
+    if len(ids) == 3:
+        merge_base = git_read(root, "merge-base", ids[1], ids[2])
+        if merge_base.returncode != 0 or merge_base.stdout.strip() != base:
+            return ["release branch is not based on the release first parent; re-cut"]
+    elif len(ids) == 2:
+        refreshed = _retried_release_base(
+            root, ids[1], path, instance["releaseIntent"]["version"]
+        )
+        if refreshed is not None:
+            base = refreshed
+    problems = check_source_diff(root, base, release, path, instance)
+    if problems:
+        return problems
+    errors = []
+    for name in ("faber", "radix"):
+        rows = [row for row in instance["pinnedInputs"]["source"] if row["name"] == name]
+        if len(rows) != 1:
+            errors.append(f"pinnedInputs.source.{name} must occur exactly once")
+            continue
+        pin = git_read(root, "rev-parse", "--verify", "--quiet", f"{rows[0]['commit']}^{{commit}}")
+        if pin.returncode != 0 or pin.stdout.strip() != base:
+            errors.append(f"pinnedInputs.source.{name}.commit does not match release base {base}")
+    return errors
+
+
+def validate_instance_file(instance_path: Path, schema_path: Path = SCHEMA,
+                           expected_version: str | None = None,
+                           expected_commit: str | None = None,
+                           releasing_commit: str | None = None,
+                           source_identity: str | None = None,
+                           prepared_base: str | None = None,
+                           launcher_archives: list[str] | None = None) -> list[str]:
+    """Validate an instance file. Returns a list of errors (empty = valid).
+
+    The schema well-formedness gate (unsupported-keyword check) runs before
+    instance validation: a schema edit using an unimplemented JSON-Schema
+    keyword fails loudly with a named error, never silently.
+    """
+    text = instance_path.read_text(encoding="utf-8")
+    try:
+        instance = parse_manifest(text)
+    except (json.JSONDecodeError, ManifestParseError) as exc:
+        return [f"{instance_path}: malformed manifest: {exc}"]
+    schema = load_schema(schema_path)
+    errors = check_schema_keywords(schema)
+    if errors:
+        return errors
+    errors = validate_schema(instance, schema)
+    if errors:
+        return errors
+    if expected_version is not None:
+        if instance["releaseIntent"]["version"] != expected_version:
+            errors.append("releaseIntent.version does not match expected version")
+        faber = [row for row in instance["versionSources"] if row["component"] == "faber"]
+        if len(faber) != 1 or faber[0]["version"] != expected_version:
+            errors.append("versionSources.faber.version does not match expected version")
+        tag = instance["publication"]["releaseTag"]
+        if tag != f"faber-v{expected_version}":
+            errors.append("publication.releaseTag does not match expected version")
+        for i, pack in enumerate(instance["pinnedInputs"]["packs"]):
+            if pack["component"] == "faber" and pack["version"] != expected_version:
+                errors.append(
+                    f"pinnedInputs.packs[{i}].version does not match expected version")
+        launchers = [row for row in instance["pinnedInputs"]["packs"]
+                     if row["name"] == "launcher" and row["component"] == "faber"
+                     and row["destination"] == "bin/faber"]
+        if len(launchers) != 1:
+            errors.append("pinnedInputs.packs must contain exactly one faber launcher at bin/faber")
+        for row in instance["versionSources"]:
+            manifest = instance_path.parent / row["manifest"]
+            actual = read_package_version(manifest)
+            if actual is None:
+                errors.append(
+                    f"versionSources.{row['component']}.manifest: cannot read "
+                    f"[package] version from {row['manifest']}")
+            elif actual != row["version"]:
+                errors.append(
+                    f"versionSources.{row['component']}.version does not match "
+                    f"{row['manifest']}")
+    if releasing_commit is not None:
+        for name in ("faber", "radix"):
+            rows = [row for row in instance["pinnedInputs"]["source"]
+                    if row["name"] == name]
+            if len(rows) != 1:
+                errors.append(f"pinnedInputs.source.{name} must occur exactly once")
+        errors.extend(check_releasing_commit(instance_path, releasing_commit, instance))
+    if launcher_archives:
+        errors.extend(check_launcher_archives(instance, launcher_archives))
+    if prepared_base is not None:
+        errors.extend(check_prepared_base(instance_path, prepared_base, instance))
+    if source_identity is not None:
+        errors.extend(check_source_identity(instance_path, source_identity, instance))
+    if expected_commit is not None:
+        sources = instance["pinnedInputs"]["source"]
+        for name in ("faber", "radix"):
+            rows = [row for row in sources if row["name"] == name]
+            if len(rows) != 1 or rows[0]["commit"] != expected_commit:
+                errors.append(f"pinnedInputs.source.{name}.commit does not match expected commit")
+    return errors
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="validate-release-manifest",
+        description="Validate a release-manifest.yaml against the machine schema.",
+    )
+    parser.add_argument("instance", help="path to the release-manifest.yaml instance")
+    parser.add_argument(
+        "--schema",
+        default=str(SCHEMA),
+        help="path to release-manifest.schema.json (default: packaging/release)",
+    )
+    parser.add_argument("--expected-version",
+                        help="require releaseIntent.version, versionSources.faber.version, "
+                             "publication.releaseTag, read component manifests and "
+                             "faber pack versions to match this version")
+    parser.add_argument("--expected-commit",
+                        help="require source pins to equal this commit (prepare-time "
+                             "identity; a release push cannot satisfy it)")
+    parser.add_argument("--releasing-commit",
+                        help="require this commit's own diff to carry the manifest "
+                             "(legacy carriage check, not source identity)")
+    parser.add_argument("--source-identity", metavar="SHA",
+                        help="verify source pins against the release base for SHA")
+    parser.add_argument("--prepared-base", metavar="SHA",
+                        help="verify prepared HEAD pins and changes against this source base")
+    parser.add_argument("--launcher-archive", action="append", default=[], metavar="TAR_GZ",
+                        help="check the launcher digest against these built archives")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv or sys.argv[1:])
+    instance_path = Path(args.instance).resolve()
+    if not instance_path.exists():
+        print(f"error: instance not found: {instance_path}", file=sys.stderr)
+        return 2
+    try:
+        errors = validate_instance_file(instance_path, Path(args.schema).resolve(),
+                                        args.expected_version, args.expected_commit,
+                                        args.releasing_commit, args.source_identity, args.prepared_base,
+                                        args.launcher_archive)
+    except (FileNotFoundError, GitCheckError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except json.JSONDecodeError as exc:
+        print(f"error: schema is not valid JSON: {exc}", file=sys.stderr)
+        return 2
+    if errors:
+        for error in errors:
+            print(f"  invalid: {error}", file=sys.stderr)
+        print("FAIL: release-manifest instance does not validate", file=sys.stderr)
+        return 1
+    print(f"ok: {instance_path} validates against release-manifest.schema.json")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

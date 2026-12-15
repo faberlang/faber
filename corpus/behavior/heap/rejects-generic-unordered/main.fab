@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+diagnostics = ["E1877"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn buildqueue<T>(T value) → void {
+    mut heap<T> h ← empty
+    h.push(value)
+}
+
+main {
+    buildqueue([1, 2])
+}

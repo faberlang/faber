@@ -1,0 +1,21 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Only the taken arm is evaluated: the untaken call never prints.
+functio boom() → numerus {
+    console.out ⇇ "§"("boom")
+    redde 0
+}
+
+incipit {
+    console.out ⇇ "§"(ubi verum ergo 1 secus boom())
+}
+
++++ text stdout
+1

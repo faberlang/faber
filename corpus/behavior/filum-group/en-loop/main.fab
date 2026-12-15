@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel work(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
+    for from src at [i] thread group let v { dst[[i]] ← v }
+}
+
+main {
+    let tensor<f32, [4]> src ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    mut tensor<f32, [4]> dst ← tf32[4] {}
+    work(src, mut dst)
+
+    for exclusive 4 let i { console.out ⇇ "§\n"( dst[[i]]) }
+}
+
++++ text stdout
+1.0
+2.0
+3.0
+4.0

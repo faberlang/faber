@@ -1,0 +1,29 @@
++++ toml
+embed = true
+term = "⇇"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "assignment", "transfer", "expression", "ternary", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "incipit_stmt", "literal"]
+category = "tensor"
+canonical = false
+summary = "Copy-into rejects a target that is not writable storage."
+syntax = "call result target"
+related = ["tensor", "⇇"]
+locale = "en"
+diagnostics = ["E1553"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+# R2: the target must be writable tensor storage (a `mut` parameter, a `mut` local, or a writable field). A call result is a value, not a place, so `make()` cannot be a `⇇` target.
+
+fn make() → tf32[2, 2] {
+    return empty
+}
+
+fn fill(tf32[2, 2] source) → void {
+    make() ⇇ source
+}
+
+main {}

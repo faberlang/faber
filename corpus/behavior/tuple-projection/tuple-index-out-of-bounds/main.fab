@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::tuple_index_out_of_bounds"
+locale = "la"
+diagnostics = ["E1082"]
+
++++ faber
+functio bad(f32 a, f32 b) → f32 {
+    sit iuncta<f32, f32> pair ← iuncta<f32, f32> [a, b]
+    redde pair[5]
+}

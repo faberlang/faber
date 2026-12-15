@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/praefixum_test.rs::self_reference_is_a_cycle"
+locale = "la"
+diagnostics = ["E0580"]
+
++++ faber
+fixum numerus A = praefixum {
+    redde A + 1
+}

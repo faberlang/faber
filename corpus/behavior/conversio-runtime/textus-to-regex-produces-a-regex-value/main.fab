@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::textus_to_regex_is_distinct_from_numerus"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# `textus ↦ regex` routes to the pattern compiler and yields a regex value,
+# not a number parse.
+incipit {
+    sit regex v ← "\\d+" ↦ regex
+    console.out ⇇ "§\n"(v)
+}
+
++++ text stdout
+\d+

@@ -1,0 +1,62 @@
++++ toml
+origin = "issue 5600"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let i64 neg_large ← -100000
+    let saturating<float[4, 3]> neg_result ← neg_large ↦ saturating<float[4, 3]>
+    console.out ⇇ "§\n"(neg_result)
+
+    let i64 rounds ← 17
+    let saturating<float[4, 3]> rounded ← rounds ↦ saturating<float[4, 3]>
+    console.out ⇇ "§\n"(rounded)
+
+    let u64 boundary ← 9223372036854775809
+    let saturating<float[0, 7, 0]> top ← boundary ↦ saturating<float[0, 7, 0]>
+    console.out ⇇ "§\n"(top ≅ 9223372036854775808.0)
+
+    let i64 big_signed ← 9223372036854775807
+    let saturating<float[0, 7, 0]> top_signed ← big_signed ↦ saturating<float[0, 7, 0]>
+    console.out ⇇ "§\n"(top_signed ≅ 9223372036854775808.0)
+
+    let u64 u_max ← 18446744073709551615
+    let saturating<f16> half_top ← u_max ↦ saturating<f16>
+    console.out ⇇ "§\n"(half_top)
+
+    let d64 one ← 1.0
+    let saturating<f64> from_decimal ← one ↦ saturating<f64>
+    console.out ⇇ "§\n"(from_decimal)
+
+    let d64 neg ← -2.5
+    let saturating<float[0, 4, 3]> from_neg_decimal ← neg ↦ saturating<float[0, 4, 3]>
+    console.out ⇇ "§\n"(from_neg_decimal)
+
+    let i64 neg_exp_only ← -1000
+    let saturating<float[1, 4, 0]> exp_neg ← neg_exp_only ↦ saturating<float[1, 4, 0]>
+    console.out ⇇ "§\n"(exp_neg)
+
+    let u64 tie_above ← 9223372586610589697
+    let saturating<float[0, 8, 23]> no_double_round ← tie_above ↦ saturating<float[0, 8, 23]>
+    console.out ⇇ "§\n"(no_double_round ≅ 9223373136366403584.0)
+
+    let saturating<float[0, 8, 51]> mant51_carry ← u_max ↦ saturating<float[0, 8, 51]>
+    console.out ⇇ "§\n"(mant51_carry ≅ 18446744073709551616.0)
+}
+
++++ text stdout
+-240.0
+16.0
+true
+true
+65504.0
+1.0
+0.0
+-128.0
+true
+true

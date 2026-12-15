@@ -1,0 +1,28 @@
++++ toml
+term = "imported-saturating-clamp"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "Imported finite constants still clamp in saturating float cells."
+syntax = "saturating<f32, 0.0 … 1.0> ← values.TWO"
+related = ["saturating"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "./import-values" let values
+import from "norma:console"
+
+main {
+    let saturating<f32, 0.0 … 1.0> x ← values.TWO
+    let saturating<f64, 0.0 … 1.0> y ← values.TWO
+    console.out ⇇ "§\n"(x)
+    console.out ⇇ "§\n"(y)
+}
+
++++ text stdout
+1.0
+1.0

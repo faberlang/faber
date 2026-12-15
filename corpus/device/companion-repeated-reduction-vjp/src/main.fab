@@ -1,0 +1,62 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Repeated scalar reductions over inputs of different extents, so the companion
+# lowers two tree reductions (lengths 4 and 2) whose gradient results keep
+# their own shapes: dA is [4] and dB is [2].
+
+# mean(A ⊙ A) + mean(B ⊙ B) with A = [1, 2, 3, 4] and B = [5, 6]: the loss is
+# 7.5 + 30.5. For cotangent 1 the oracle is dA = 2A / 4 = [0.5, 1, 1.5, 2]
+# and dB = 2B / 2 = [5, 6].
+@ radix { lane = "air" }
+@ radix backward "pair_loss_backward"
+@ public
+kernel pair_loss(tensor<f32, [4]> a, tensor<f32, [2]> b) → f32 {
+    return (a ⊙ a).mean() + (b ⊙ b).mean()
+}
+
+# Three reductions over one shared input and a smaller peer: each read of A
+# accumulates its own path, so dA = (2A + 1) / 4 and dB = 2B / 2. With the
+# values above the loss is 7.5 + 2.5 + 30.5.
+@ radix { lane = "air" }
+@ radix backward "shared_loss_backward"
+@ public
+kernel shared_loss(tensor<f32, [4]> a, tensor<f32, [2]> b) → f32 {
+    return (a ⊙ a).mean() + a.mean() + (b ⊙ b).mean()
+}
+
+fn check(f32 actual, f32 expected) → void {
+    assert (actual - expected).abs() ≺ 0.00001 panic "repeated-reduction VJP oracle mismatch"
+}
+
+main {
+    let list<f32> a_values ← [1.0, 2.0, 3.0, 4.0]
+    let list<f32> b_values ← [5.0, 6.0]
+    let tensor<f32, [4]> a ← a_values ↦ tensor<f32, [4]>
+    let tensor<f32, [2]> b ← b_values ↦ tensor<f32, [2]>
+    check(pair_loss(a, b), 38.0)
+    let [pair_da, pair_db] ← pair_loss_backward(a, b, null, 1.0)
+    check(pair_da[[0]], 0.5)
+    check(pair_da[[1]], 1.0)
+    check(pair_da[[2]], 1.5)
+    check(pair_da[[3]], 2.0)
+    check(pair_db[[0]], 5.0)
+    check(pair_db[[1]], 6.0)
+    check(shared_loss(a, b), 40.5)
+    let [shared_da, shared_db] ← shared_loss_backward(a, b, null, 1.0)
+    check(shared_da[[0]], 0.75)
+    check(shared_da[[1]], 1.25)
+    check(shared_da[[2]], 1.75)
+    check(shared_da[[3]], 2.25)
+    check(shared_db[[0]], 5.0)
+    check(shared_db[[1]], 6.0)
+    console.out ⇇ "§\n"( "PASS: repeated unequal-extent reduction VJP")
+    console.out ⇇ "§\n"( "PASS: shared-input repeated reduction VJP")
+}
+
++++ text stdout
+PASS: repeated unequal-extent reduction VJP
+PASS: shared-input repeated reduction VJP

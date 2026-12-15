@@ -1,0 +1,103 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio mod_i8(i8 a, i8 b) → i8 ⇥ textus {
+    redde a.modulata(b)
+}
+
+functio mod_i16(i16 a, i16 b) → i16 ⇥ textus {
+    redde a.modulata(b)
+}
+
+functio mod_i32(i32 a, i32 b) → i32 ⇥ textus {
+    redde a.modulata(b)
+}
+
+functio div_wrap_i8(modulus<i8> a, modulus<i8> b) → modulus<i8> ⇥ textus {
+    redde a.divisa(b)
+}
+
+functio mod_wrap_i8(modulus<i8> a, modulus<i8> b) → modulus<i8> ⇥ textus {
+    redde a.modulata(b)
+}
+
+functio div_wrap_i16(modulus<i16> a, modulus<i16> b) → modulus<i16> ⇥ textus {
+    redde a.divisa(b)
+}
+
+functio div_wrap_i32(modulus<i32> a, modulus<i32> b) → modulus<i32> ⇥ textus {
+    redde a.divisa(b)
+}
+
+functio div_wrap_i64(modulus<i64> a, modulus<i64> b) → modulus<i64> ⇥ textus {
+    redde a.divisa(b)
+}
+
+functio mod_wrap_i64(modulus<i64> a, modulus<i64> b) → modulus<i64> ⇥ textus {
+    redde a.modulata(b)
+}
+
+incipit {
+    # Narrow signed modulata lowers valid MIR and evaluates INT_MIN % -1 = 0.
+    console.out ⇇ "§\n"(mod_i8(-128, -1) ⊥ -99)
+    console.out ⇇ "§\n"(mod_i16(-32768, -1) ⊥ -99)
+    console.out ⇇ "§\n"(mod_i32(-2147483648, -1) ⊥ -99)
+
+    # Modular-word signed min / -1 wraps on its ring and min % -1 is 0 (ruling 51 A2).
+    sit modulus<i8> m8 ← -128
+    sit modulus<i16> m16 ← -32768
+    sit modulus<i32> m32 ← -2147483648
+    sit modulus<i64> m64 ← -9223372036854775807 - 1
+    console.out ⇇ "§\n"(div_wrap_i8(m8, -1) ⊥ 0)
+    console.out ⇇ "§\n"(mod_wrap_i8(m8, -1) ⊥ -99)
+    console.out ⇇ "§\n"(div_wrap_i16(m16, -1) ⊥ 0)
+    console.out ⇇ "§\n"(div_wrap_i32(m32, -1) ⊥ 0)
+    console.out ⇇ "§\n"(div_wrap_i64(m64, -1) ⊥ 0)
+    console.out ⇇ "§\n"(mod_wrap_i64(m64, -1) ⊥ -99)
+
+    # Division by zero still routes to the error channel.
+    console.out ⇇ "§\n"(div_wrap_i8(m8, 0) ⊥ 77)
+    console.out ⇇ "§\n"(mod_wrap_i8(m8, 0) ⊥ 77)
+
+    # In-place modular-word divida/modula also wrap at the store.
+    varia modulus<i8> ip_d ← -128
+
+    fac {
+        ip_d.divida(-1)
+    } cape err {
+        ip_d ← 0
+    }
+
+    console.out ⇇ "§\n"(ip_d)
+
+    varia modulus<i8> ip_m ← -128
+
+    fac {
+        ip_m.modula(-1)
+    } cape err {
+        ip_m ← -99
+    }
+
+    console.out ⇇ "§\n"(ip_m)
+}
+
++++ text stdout
+0
+0
+0
+-128
+0
+-32768
+-2147483648
+-9223372036854775808
+0
+77
+77
+-128
+0

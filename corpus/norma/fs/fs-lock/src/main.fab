@@ -1,0 +1,151 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# fs-lock: advisory flock over a sidecar file.
+#
+# Routes: seratura:acquire (lock.acquire), seratura:release (lock.release), and
+# lock.with_lock. An exclusive holder makes a second exclusive acquisition time
+# out; two shared holders coexist and still refuse an exclusive one. with_lock
+# releases on a normal return and on a propagated fault, proved by reacquiring
+# the same path with a zero timeout immediately afterward.
+
+import from "norma:fs"
+
+import from "norma:fs/lock"
+
+import from "norma:fault"
+
+import from "norma:process"
+
+main {
+    let string dir ← fs.temp_dir()
+    let string run ← fs.join([dir, "norma-fs-lock-§"(process.pid())])
+    fs.create_dir(run)
+    let string lock_path ← fs.join([run, "writer.lock"])
+    let string data_path ← fs.join([run, "with-lock.txt"])
+    let int guard ← lock.acquire(lock_path, false, 0)
+    mut bool timed_out ← false
+
+    # A second exclusive holder cannot take the lock while the first holds it.
+    do {
+        let int second ← lock.acquire(lock_path, false, 20)
+        lock.release(second)
+        assert false panic "second exclusive lock succeeded"
+    }
+    catch err {
+        match err {
+            case fault.TimedOut let path {
+                assert path ≡ lock_path
+                timed_out ← true
+            }
+            default {
+                assert false panic "contention fault was not TimedOut"
+            }
+        }
+    }
+
+    assert timed_out
+    lock.release(guard)
+
+    # The released lock is immediately available again.
+    let int again ← lock.acquire(lock_path, false, 0)
+    lock.release(again)
+
+    # A released guard cannot be released twice, and leaves its sidecar free.
+    let string double_path ← fs.join([run, "double-release.lock"])
+    let int double_guard ← lock.acquire(double_path, false, 0)
+    lock.release(double_guard)
+    mut bool closed ← false
+
+    do {
+        lock.release(double_guard)
+        assert false panic "second release succeeded"
+    }
+    catch err {
+        match err {
+            case fault.Closed let path {
+                closed ← true
+            }
+            default {
+                assert false panic "second release fault was not Closed"
+            }
+        }
+    }
+
+    assert closed
+    let int reacquired ← lock.acquire(double_path, false, 0)
+    lock.release(reacquired)
+    fs.delete(double_path)
+
+    # with_lock releases on a normal return: the next acquisition is immediate.
+    lock.with_lock(lock_path, false, 0, fn () → void ⇥ fault.IoFault {
+        let string root ← fs.join([fs.temp_dir(), "norma-fs-lock-§"(process.pid())])
+        fs.write_file(fs.join([root, "with-lock.txt"]), "with-lock")
+    })
+    assert fs.read_file<string>(data_path) ≡ "with-lock"
+    let int after ← lock.acquire(lock_path, false, 0)
+    lock.release(after)
+
+    # with_lock releases on a propagated fault: the action reads a missing file.
+    mut bool failed ← false
+
+    do {
+        lock.with_lock(lock_path, false, 0, fn () → void ⇥ fault.IoFault {
+            let string root ← fs.join([fs.temp_dir(), "norma-fs-lock-§"(process.pid())])
+            assert fs.read_file<string>(fs.join([root, "missing.txt"])) ≡ ""
+        })
+        assert false panic "a faulting with_lock action returned normally"
+    }
+    catch err {
+        match err {
+            case fault.NotFound let path {
+                failed ← true
+            }
+            default {
+                assert false panic "with_lock action fault was not NotFound"
+            }
+        }
+    }
+
+    assert failed
+    let int released ← lock.acquire(lock_path, false, 0)
+    lock.release(released)
+
+    # Two shared holders coexist; an exclusive acquisition still times out.
+    let int shared_a ← lock.acquire(lock_path, true, 0)
+    let int shared_b ← lock.acquire(lock_path, true, 0)
+    mut bool shared_refused ← false
+
+    do {
+        let int exclusive ← lock.acquire(lock_path, false, 20)
+        lock.release(exclusive)
+        assert false panic "exclusive lock acquired under shared holders"
+    }
+    catch err {
+        match err {
+            case fault.TimedOut let path {
+                shared_refused ← true
+            }
+            default {
+                assert false panic "shared-holder fault was not TimedOut"
+            }
+        }
+    }
+
+    assert shared_refused
+    lock.release(shared_a)
+    lock.release(shared_b)
+    fs.delete(lock_path)
+    fs.delete(data_path)
+    fs.remove_tree(run)
+    console.out ⇇ "§\n"("fs-lock-ok")
+}
+
++++ text stdout
+fs-lock-ok

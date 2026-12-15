@@ -1,0 +1,21 @@
++++ toml
+origin = "Fable KIR review 2026-11-21 C1"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# (i64::MAX + 1) / 2 is 2^62. The sum 2^63 is exact in the 64-bit envelope,
+# and only the i64 store's width applies to the result. A carrier that cannot
+# hold the intermediate must refuse it by name rather than wrap or trap.
+main {
+    let i64 a ← 9223372036854775807
+    let i64 half ← (a + 1) / 2
+    console.out ⇇ "§\n"(half)
+}
+
++++ text stdout
+4611686018427387904

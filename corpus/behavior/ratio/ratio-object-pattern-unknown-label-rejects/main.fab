@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ratio_test.rs::ratio_object_pattern_unknown_label_rejects"
+locale = "la"
+diagnostics = ["E0511"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit ratio<g: f32> r ← ratio<g: f32> { g = 1.0 }
+    sit { nope } ← r
+    console.out ⇇ "§\n"(nope)
+}

@@ -1,0 +1,82 @@
++++ toml
+embed = true
+term = "selective_import"
+explains = ["selective_import"]
+kind = "keyword"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "selective_import", "object_pattern", "pattern_property", "import_value_binding", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["selective_import", "pattern_property"]
+category = "package"
+summary = "Selective imports bind exported members by name with a braced object pattern."
+syntax = "import from <source> [public] let { <member> [as <alias>], … }"
+aliases = ["selective imports", "import let", "importa sit"]
+related = ["importa", "ex"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+A module is a table of exported names, and \texttt{let \{ a as b \}} is a
+projection: it picks the named members out of that table and binds each one to
+a local name. The name before \texttt{as} is the name exported by the imported
+module; the name after \texttt{as} is the local binding. Without \texttt{as}
+the name stays the same. Public functions and constants are bound as values;
+an exported type is bound as a type, and in type positions it is used the same
+way as the qualified path \texttt{module.Type}. The bindings are ordinary
+locals: duplicates, shadowing and warnings behave as usual, and they are never
+re-exported unless \texttt{public} is written before \texttt{let}. (Latin
+\texttt{importa ex "…" sit \{ … \}}.)
+
+The example imports \texttt{write\_partial as output} and
+\texttt{write\_bytes as output\_bytes} from \texttt{"norma:console"}; an
+imported function is bound as a callable value that another function can take
+as a parameter, just as \texttt{emit} here takes a function \texttt{sink}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Import a few members by name,
+        \texttt{import from "./lib" let \{ greet as hello, SIDES \}}, where an
+        exported name has to give way to another name.
+  \item Pass a bound function around as a value, or call it like any other
+        function.
+  \item Write \texttt{public} before \texttt{let} only when the bindings are
+        meant to be re-exported.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{A member that is not exported (\texttt{E0578}):}
+        \texttt{let \{ missing \}} names something the module does not export;
+        the same holds for a private member.
+  \item \textbf{An empty list or a trailing comma (\texttt{E1686},
+        \texttt{E1688}):} the pattern must be non-empty and have no trailing
+        comma.
+  \item \textbf{Reusing an alias (\texttt{E0563}):}
+        \texttt{let \{ a as x, b as x \}} binds two members to the same name.
+  \item \textbf{Mixing in the Latin spelling (\texttt{W0001},
+        \texttt{E0411}):} one file uses one locale; the Latin words of this
+        form in an English file are refused, so write \texttt{import from} and
+        \texttt{let}.
+  \item \textbf{Taking a type for a value:} an imported type is bound as a
+        type; where \texttt{⊨} is used, the type is the right operand, not a
+        value.
+\end{itemize}
+
++++ faber
+import from "norma:console" let { write_partial as output, write_bytes as output_bytes }
+
+import from "norma:fault"
+
+fn emit((string) → void ⇥ fault.IoFault sink, string name) → void ⇥ fault.IoFault {
+    sink(name)
+}
+
+main {
+    let list<b8> newline ← [10]
+    emit(output, "salve")
+    output_bytes(newline)
+}
+
++++ text stdout
+salve

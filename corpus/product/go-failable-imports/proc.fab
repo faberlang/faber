@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
++++ faber
+# A failable module: `⇥ flt.IoFault` is carried across the import, and the
+# leaf crossing record converts through the declared `@ conversion` row.
+
+import from "./flt"
+
+@ conversion
+fn io_fault(value raw) → flt.IoFault {
+    return flt.io_fault_from(raw)
+}
+
+@ public
+fn exec_async(string command) → string ⇥ flt.IoFault {
+    return call 'processus:exsequetur' (command) ↦ string
+}
+
+@ public
+fn exec(string command) → string ⇥ flt.IoFault {
+    return call 'processus:exsequi' (command) ↦ string
+}

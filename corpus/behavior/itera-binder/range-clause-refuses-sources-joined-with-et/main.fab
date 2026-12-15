@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/itera_binder_test.rs::range_clause_refuses_sources_joined_with_et"
+locale = "la"
+diagnostics = ["E0933"]
+
++++ faber
+importa ex "norma:console"
+
+functio mixed(numerus m, numerus n) → vacuum {
+    itera ante m cum n sit i cum j {
+        console.out ⇇ "§\n"( i)
+    }
+}

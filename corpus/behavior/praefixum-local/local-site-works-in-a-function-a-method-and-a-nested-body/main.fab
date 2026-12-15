@@ -1,0 +1,37 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/praefixum_local_test.rs::local_site_works_in_a_function_a_method_and_a_nested_body"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio f() → numerus {
+    fixum numerus a = praefixum {
+        fixum numerus b = praefixum {
+            redde 2
+        }
+        redde b + 1
+    }
+    redde a
+}
+
+genus Cista {
+    varia numerus n
+
+    functio ter() → numerus {
+        fixum numerus t = praefixum {
+            redde 3
+        }
+        redde ego.n * t
+    }
+}
+
+incipit {
+    console.out ⇇ "§\n"( f())
+}

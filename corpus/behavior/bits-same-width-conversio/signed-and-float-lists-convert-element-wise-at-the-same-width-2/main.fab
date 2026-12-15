@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bits_same_width_conversio_test.rs::signed_and_float_lists_convert_element_wise_at_the_same_width"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(lista<i16> a) → lista<b16> {
+    redde a ↦ lista<b16>
+}

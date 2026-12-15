@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/loop_shape_test.rs::tabula_dele_in_loop_over_same_map_is_rejected"
+locale = "la"
+diagnostics = ["E1192"]
+
++++ faber
+incipit {
+    varia tabula<textus, numerus> m ← vacua
+
+    itera de m sit k {
+        m.dele(k)
+    }
+}

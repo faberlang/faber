@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::analyzed_conversion_surfaces_width_failure_as_conversion_error"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A width overflow on the fallible string parse surfaces as a conversion
+# error a `cape` handler catches; the overflowed value never leaks to the
+# success path.
+incipit {
+    fac {
+        sit u8 v ← "300" ↦ u8
+        console.out ⇇ "§\n"(v)
+    }
+    cape err {
+        console.out ⇇ "§\n"(err)
+    }
+}
+
++++ text stdout
+[ERR017] text to integer conversion out of range

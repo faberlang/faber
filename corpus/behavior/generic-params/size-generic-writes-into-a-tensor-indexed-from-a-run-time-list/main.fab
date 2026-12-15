@@ -1,0 +1,41 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A size-generic function writes into a tensor it indexes out of a list; the caller reads it back.
+fn rt(int v) → int {
+    return v
+}
+
+fn fill<size C, size K>(mut tensor<f32, [C, K]> fo) → void {
+    for from fo at [c, j] let e {
+        fo[[c, j]] ← 2.0
+    }
+}
+
+fn touch<size C>(mut list<tensor<f32, [C, 4]>> ka) → void {
+    mut tensor<f32, [C, 4]> k1 ← ka[1]
+    fill(mut k1)
+}
+
+main {
+    let int c ← rt(2)
+    let size C ← c
+    mut list<tensor<f32, [size C, 4]>> ka ← empty
+    let tensor<f32, [size C, 4]> x0 ← tf32[size C, 4] {}.fill(1.0)
+    let tensor<f32, [size C, 4]> x1 ← tf32[size C, 4] {}.fill(1.0)
+    ka.append(x0)
+    ka.append(x1)
+    touch(mut ka)
+    console.out ⇇ "§\n"(ka[0][[1, 3]])
+    console.out ⇇ "§\n"(ka[1][[1, 3]])
+}
+
++++ text stdout
+1.0
+2.0

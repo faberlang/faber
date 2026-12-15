@@ -1,0 +1,13 @@
++++ toml
+origin = "issue 3910"
+locale = "en"
+diagnostics = ["E1121"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let cf64 a ← cf64 { re ← 1.0, im ← 2.0 }
+    let cf64 b ← cf64 { re ← 3.0, im ← 4.0 }
+    console.out ⇇ "§\n"(a ≺ b)
+}

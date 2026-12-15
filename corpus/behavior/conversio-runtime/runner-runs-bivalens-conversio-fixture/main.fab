@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_bivalens_conversio_fixture"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit _ b1 ← 0 ↦ bivalens
+    sit _ b2 ← 42 ↦ bivalens
+    console.out ⇇ "§\n"(b1)
+    console.out ⇇ "§\n"(b2)
+
+    sit _ b3 ← "falsum" ↦ bivalens
+    sit _ b4 ← "verum" ↦ bivalens
+    console.out ⇇ "§\n"(b3)
+    console.out ⇇ "§\n"(b4)
+
+    sit _ habet ← ("123" ↦ numerus ⊥ 0) ↦ bivalens
+    console.out ⇇ "§\n"(habet)
+}
+
++++ text stdout
+falsum
+verum
+falsum
+verum
+verum

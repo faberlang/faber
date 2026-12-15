@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/narrowing_conversio_test.rs::int_above_u8_range_fails_closed"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer conversion out of range"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Explicit integer ↦ narrowing is magnitude-checked: a value past the u8
+# width fails closed with no value printed.
+incipit {
+    sit numerus n ← 300
+    sit u8 b ← n ↦ u8
+    console.out ⇇ "§\n"(b)
+}
+
++++ text stdout

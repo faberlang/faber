@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# Collect or replay LLVM line coverage from instrumented cargo test runs.
+#
+# Requires cargo-llvm-cov (cargo install cargo-llvm-cov). Uses Homebrew LLVM
+# tools when rustup llvm-tools-preview is unavailable.
+#
+# Usage:
+#   ./scripta/audit-test-coverage run [cargo llvm-cov test args...]
+#   ./scripta/audit-test-coverage report
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+# Default covers all workspace crates. Exempla are #[ignore] in normal
+# test runs and live in the sibling faber workspace, so they are not
+# included.
+# Sibling public crates (not in this workspace): faber (runtime package), cista.
+# Run their coverage from each sibling repo when needed.
+
+
+usage() {
+  cat <<'EOF'
+usage: ./scripta/audit-test-coverage run [cargo llvm-cov test args...]
+       ./scripta/audit-test-coverage report
+
+  run     instrumented cargo test + condensed line-coverage summary
+         (scope: workspace --all, exempla excluded)
+  report  replay summary from the latest instrumented run (no re-test)
+EOF
+}
+
+setup_llvm_cov_env() {
+  if [[ -n "${LLVM_COV:-}" && -n "${LLVM_PROFDATA:-}" ]]; then
+    return 0
+  fi
+
+  local host sysroot rustc_bin
+  host="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p' || true)"
+  sysroot="$(rustc --print sysroot 2>/dev/null || true)"
+  if [[ -n "$host" && -n "$sysroot" ]]; then
+    rustc_bin="$sysroot/lib/rustlib/$host/bin"
+    if [[ -x "$rustc_bin/llvm-cov" && -x "$rustc_bin/llvm-profdata" ]]; then
+      export LLVM_COV="$rustc_bin/llvm-cov"
+      export LLVM_PROFDATA="$rustc_bin/llvm-profdata"
+      return 0
+    fi
+  fi
+
+  if [[ -x /opt/homebrew/opt/llvm/bin/llvm-cov && -x /opt/homebrew/opt/llvm/bin/llvm-profdata ]]; then
+    export LLVM_COV=/opt/homebrew/opt/llvm/bin/llvm-cov
+    export LLVM_PROFDATA=/opt/homebrew/opt/llvm/bin/llvm-profdata
+    return 0
+  fi
+
+  return 1
+}
+
+print_condensed_summary() {
+  awk '
+    BEGIN { printed = 0 }
+    /^\+ cargo llvm-cov/ { print; next }
+    /^info: cargo-llvm-cov/ { next }
+    /^TOTAL/ {
+      print
+      printed = 1
+      exit
+    }
+    END {
+      if (!printed) {
+        print "  (no TOTAL line — instrumented coverage data may be missing)"
+      }
+    }
+  '
+}
+
+require_llvm_cov() {
+  if ! command -v cargo-llvm-cov >/dev/null 2>&1; then
+    echo "=== Test coverage audit ==="
+    echo "cargo-llvm-cov is not installed."
+    echo "install: cargo install cargo-llvm-cov"
+    return 1
+  fi
+  if ! setup_llvm_cov_env; then
+    echo "=== Test coverage audit ==="
+    echo "LLVM coverage tools not found."
+    echo "install rustup component llvm-tools-preview, or Homebrew llvm with llvm-cov/llvm-profdata."
+    return 1
+  fi
+  return 0
+}
+
+run_coverage() {
+  local extra_args=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -h|--help)
+        usage
+        return 0
+        ;;
+      *)
+        extra_args+=("$1")
+        shift
+        ;;
+    esac
+  done
+
+  if ! require_llvm_cov; then
+    return 1
+  fi
+
+  local -a package_args=()
+  if ((${#extra_args[@]} > 0)); then
+    package_args=("${extra_args[@]}")
+  else
+    package_args=(--all)
+  fi
+
+  echo "=== Test coverage audit (instrumented test run) ==="
+  if ((${#extra_args[@]} > 0)); then
+    echo "scope: custom cargo llvm-cov args"
+  else
+    echo "scope: workspace --all"
+  fi
+  printf '+ cargo llvm-cov test'
+  for arg in "${package_args[@]}"; do
+    printf ' %q' "$arg"
+  done
+  printf ' --summary-only\n'
+
+  set +e
+  cargo llvm-cov test --lib --tests "${package_args[@]}" --summary-only 2>&1 | print_condensed_summary
+  local status=${PIPESTATUS[0]}
+  set -e
+  return "$status"
+}
+
+report_coverage() {
+  if ! require_llvm_cov; then
+    return 1
+  fi
+
+  echo "=== Test coverage audit (latest instrumented run) ==="
+  set +e
+  local output
+  output="$(cargo llvm-cov report --summary-only 2>&1)"
+  local status=$?
+  set -e
+
+  if [[ "$status" -ne 0 ]]; then
+    echo "no replayable coverage data found."
+    echo "hint: run ./scripta/test --coverage during housekeeping Phase 5 tests."
+    return 1
+  fi
+
+  printf '%s\n' "$output" | print_condensed_summary
+  return 0
+}
+
+main() {
+  local mode="${1:-report}"
+  shift || true
+
+  case "$mode" in
+    run)
+      run_coverage "$@"
+      ;;
+    report)
+      report_coverage
+      ;;
+    -h|--help)
+      usage
+      ;;
+    *)
+      echo "error: unknown mode: $mode" >&2
+      usage >&2
+      return 1
+      ;;
+  esac
+}
+
+main "$@"

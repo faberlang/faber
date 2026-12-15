@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+diagnostics = ["E1208"]
+
++++ faber
+fn bad_cmp() → bool ⇥ string {
+    mut saturating<u8> a ← 10
+    return a.shift_left(1) ≺ a
+}

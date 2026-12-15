@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_index_test.rs::octeti_range_index_accepts_as_octeti"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio win(lista<b8> b) → lista<b8> {
+    redde b[0 ‥ 4]
+}

@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/bounded_octeti_run_test.rs::bounded_bytes_store_over_the_bound_traps_with_the_rust_text"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "list<b8> to bounded list<b8> conversion failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Converting an unbounded byte list into list<b8, [N]> over the capacity is
+# a run-time error carrying the carrier's failure text; nothing is printed.
+main {
+    let list<b8> raw ← |61 62 63|
+    let list<b8, [2]> a ← raw ↦ list<b8, [2]>
+    console.out ⇇ "§\n"(a.length())
+}
+
++++ text stdout

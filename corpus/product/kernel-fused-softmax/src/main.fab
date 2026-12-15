@@ -1,0 +1,49 @@
++++ toml
+locale = "en"
+
+[case]
+category = "kernel"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Regression: w is a same-kernel expression, never a caller-owned read buffer.
+# The row reduction must read s * 0.125 + m and write the caller's p in one launch.
+# The two sampled probabilities and the full sum also reject an unwritten output.
+@ public
+kernel fill<size R, size C>(mut tensor<f32, [R, C]> a, i32 seed) → void {
+    for from a at [r, c] thread lane let old {
+        a[[r, c]] ← ((r * 7 + c * 3 + seed) % 17 ↦ f32) * 0.25 - 2.0
+    }
+}
+
+@ public
+kernel fused<size R, size C>(tensor<f32, [R, C]> s, tensor<f32, [R, C]> m, mut tensor<f32, [R, C]> p) → void {
+    let _ w ← s * 0.125 + m
+    p ⇇ w.softmax()
+}
+
+main {
+    mut tensor<f32, [768, 256]> s ← empty
+    mut tensor<f32, [768, 256]> m ← empty
+    mut tensor<f32, [768, 256]> p ← empty
+    fill(mut s, 1)
+    fill(mut m, 5)
+    fused(s, m, mut p)
+    # The row fold and reciprocal run in f32, and exp can round differently
+    # across targets. Check the reference probabilities within about four f32 ulps.
+    let f32 tolerance ← 0.00000000025
+    let _ first_ok ← (p[[0, 0]] - 0.00073752046).abs() ≺ tolerance
+    let _ last_ok ← (p[[767, 255]] - 0.00053968834).abs() ≺ tolerance
+    console.out ⇇ "§\n"(first_ok)
+    console.out ⇇ "§\n"(last_ok)
+    console.out ⇇ "§\n"(p.sum())
+}
+
++++ text stdout
+true
+true
+768.0

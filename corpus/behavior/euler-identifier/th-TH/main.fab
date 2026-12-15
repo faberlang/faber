@@ -1,0 +1,16 @@
++++ toml
+locale = "th-TH"
+
+[case.expect]
+check_only = true
+
++++ faber
+เริ่ม {
+    กำหนด f64 ℯ ← 1.0
+    กำหนด f64 result ← e + ⅇ + 𝑒
+    กำหนด f64 ℯvalue ← result
+    กำหนด f64 next ← evalue + ⅇvalue + 𝑒value
+    กำหนด f64 a ← exp 1.0
+    กำหนด f64 b ← exp e
+    กำหนด f64 c ← e.exp()
+}

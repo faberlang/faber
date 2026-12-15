@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+diagnostics = ["E1542"]
+
++++ faber
+main {
+    let string text ← "abc"
+    ref list<b8> view ← text.bytes()
+    view[0] ← 1 ↦ b8
+}

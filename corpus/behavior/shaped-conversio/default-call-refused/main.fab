@@ -1,0 +1,14 @@
++++ toml
+locale = "la"
+diagnostics = ["E1419"]
+
++++ faber
+# A default that calls cannot run once per element yet, so it stays refused by
+# name while an eager default executes.
+functio needs(vector<i32, [4]> src) → i32 {
+    redde 0
+}
+
+functio bad(vector<i32, [4]> src) → vector<i8, [4]> {
+    redde src ↠ i8 ⊥ needs(src)
+}

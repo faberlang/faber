@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/queue_stack_test.rs::queue_and_stack_empty_pop_recover_with_coalesce_without_a_handler"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio queue_recover(varia queue<numerus, [2]> q) → numerus {
+    redde q.decapita() vel 0
+}
+
+functio stack_recover(varia stack<textus, [2]> s) → textus {
+    redde s.detrahe() vel "empty"
+}

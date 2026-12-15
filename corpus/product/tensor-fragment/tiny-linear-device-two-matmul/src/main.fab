@@ -1,0 +1,85 @@
++++ toml
+term = "tensor fragment"
+kind = "concept"
+category = "fragment"
+canonical = false
+summary = "Two-matmul linear fragment on a device: y = (x⋅W)⋅V + b with the output written through the explicit output parameter. A body with two matmul recipes decomposes into subchain kernels; the last subchain must still store into y."
+syntax = "faber run --device metal corpus/product/tensor-fragment/tiny-linear-device-two-matmul/"
+related = ["tensor", "matmul", "inference", "fragment", "device", "decomposition"]
+
+[case]
+category = "tensor"
+
++++ faber
+importa ex "norma:console"
+
+# =============================================================================
+# tensor fragment — two-matmul linear on a device: y = (x⋅W)⋅V + b
+# =============================================================================
+#
+# What this teaches:
+#   • Multi-recipe kernels — two matmuls in one @ nucleum body cannot be one
+#     recipe kernel, so the device program decomposes it into one kernel per
+#     matmul with the first product carried to the second as a data-flow buffer
+#   • The explicit output parameter — the final store `y ⇇ d` is the kernel's
+#     output; the last subchain writes the caller's `y`, never a dead local
+#   • Not-identity proof — V swaps the two columns, so the order of the two
+#     matmuls and the bias add are all visible in the printed values
+#
+# Common mistakes:
+#   • Reading the output from the first matmul's buffer: Metal printed zeros
+#     when the decomposed kernel could not name the output parameter
+#
+# See also: tensor, matmul, inference, fragment, device
+# =============================================================================
+
+# tensor fragment — two-matmul linear on a device (y = (x⋅W)⋅V + b)
+#
+# Shape: input [4×3] ⋅ weight [3×2] ⋅ swap [2×2] + bias [4×2] = output [4×2]
+#
+# x⋅W      = [[9, 12], [18, 24], [27, 36], [36, 48]]
+# (x⋅W)⋅V  = [[12, 9], [24, 18], [36, 27], [48, 36]]   (V swaps the columns)
+# + b      = [[12.1, 9.2], [24.1, 18.2], [36.1, 27.2], [48.1, 36.2]]
+#
+# The kernel takes the inputs (x, w, v, b), the output view (y), and the
+# invocation index (id), and returns vacuum — the output is written through
+# the explicit y parameter.
+
+@ publica
+nucleum linear_two(tf32[4, 3] x, tf32[3, 2] w, tf32[2, 2] v, tf32[4, 2] b, varia tf32[4, 2] y, u32 id) → vacuum {
+    sit tf32[4, 2] c ← x.matmul(w)
+    sit tf32[4, 2] e ← c.matmul(v)
+    sit tf32[4, 2] d ← e + b
+    y ⇇ d
+}
+
+incipit {
+    sit lista<f32> flat_w ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    sit lista<f32> flat_x ← [1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 3.0, 3.0, 3.0, 4.0, 4.0, 4.0]
+    sit lista<f32> flat_v ← [0.0, 1.0, 1.0, 0.0]
+    sit lista<f32> flat_b ← [0.1, 0.2, 0.1, 0.2, 0.1, 0.2, 0.1, 0.2]
+    sit tf32[3, 2] W ← flat_w ↦ tensor<f32, [3, 2]>
+    sit tf32[4, 3] x ← flat_x ↦ tensor<f32, [4, 3]>
+    sit tf32[2, 2] v ← flat_v ↦ tensor<f32, [2, 2]>
+    sit tf32[4, 2] b ← flat_b ↦ tensor<f32, [4, 2]>
+    varia tf32[4, 2] y ← vacua
+    sit _ r ← linear_two(x, W, v, b, varia y, 0 ↦ u32)
+    console.out ⇇ "§\n"(y.accipe([0, 0]))
+    console.out ⇇ "§\n"(y.accipe([0, 1]))
+    console.out ⇇ "§\n"(y.accipe([1, 0]))
+    console.out ⇇ "§\n"(y.accipe([1, 1]))
+    console.out ⇇ "§\n"(y.accipe([2, 0]))
+    console.out ⇇ "§\n"(y.accipe([2, 1]))
+    console.out ⇇ "§\n"(y.accipe([3, 0]))
+    console.out ⇇ "§\n"(y.accipe([3, 1]))
+}
+
++++ text stdout
+12.1
+9.2
+24.1
+18.2
+36.1
+27.2
+48.1
+36.2

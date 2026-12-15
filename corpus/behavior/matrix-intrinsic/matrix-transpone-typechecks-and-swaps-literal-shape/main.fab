@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/matrix_intrinsic_test.rs::matrix_transpone_typechecks_and_swaps_literal_shape"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio transpose(matrix<f32, [2, 3]> m) → matrix<f32, [3, 2]> {
+    redde m.transpose()
+}

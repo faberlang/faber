@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-module/src/driver/closure_shared_capture_test.rs::nested_closures_share_one_binding"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut int n ← 0
+    let () capture → void outer ← fn () capture → void {
+        let () capture → void inner ← fn () capture → void {
+            n ← n + 10
+        }
+        inner()
+        n ← n + 1
+    }
+    outer()
+    outer()
+    console.out ⇇ "§\n"(n)
+}
+
++++ text stdout
+22

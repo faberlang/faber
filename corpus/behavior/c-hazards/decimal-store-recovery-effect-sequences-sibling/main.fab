@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/radix-hir-c/src/conversio_test.rs::decimal_store_recovery_effect_is_sequenced_with_its_sibling"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn backup() → d64 {
+    console.out ⇇ "§\n"("recovery")
+    return -1.0
+}
+
+fn sibling() → d64 {
+    console.out ⇇ "§\n"("sibling")
+    return 2.0
+}
+
+fn combine(d64 left, d64 right) → d64 {
+    return left + right
+}
+
+main {
+    let d64 top ← 1.0
+    console.out ⇇ "§\n"(combine((top + 1.0) ↦ d64 ⊥ backup(), sibling()))
+    console.out ⇇ "§\n"(combine("x" ↦ d64 ⊥ backup(), sibling()))
+}
+
++++ text stdout
+sibling
+4
+recovery
+sibling
+1

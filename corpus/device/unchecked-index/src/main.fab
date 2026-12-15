@@ -1,0 +1,37 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# This package deliberately violates the `unsafe` kernel's in-range index
+# assertion when shift is one. Device results are unspecified; the test only
+# asserts that the GPU does not report a fatal index fault. The same source
+# still faults on CPU/reference and when --safe lowers the tier to default.
+@ public
+kernel shifted<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst, i32 shift) unsafe → void {
+    for from src at [i] thread lane let v {
+        dst[[i]] ← src[[i + shift]]
+    }
+}
+
+@ cli { name = "unchecked-index" }
+@ operand { type = int, binding = n }
+@ operand { type = int, binding = shift }
+main args args {
+    let int n ← args.n
+    let int shift ← args.shift
+    let size N ← n
+    mut tensor<f32, [size N]> src ← tf32[size N] {}
+
+    for exclusive n let i {
+        src[[i]] ← (i + 1) ↦ f32
+    }
+
+    mut tensor<f32, [size N]> dst ← tf32[size N] {}
+    shifted(src, mut dst, shift ↦ i32)
+    console.out ⇇ "§\n"( dst[[0]])
+}
+
++++ text stdout
+1.0

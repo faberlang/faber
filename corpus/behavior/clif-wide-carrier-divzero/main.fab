@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer division failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn quotient(int x, int divisor) → int {
+    let int result ← (x * 3 + 1) / divisor
+    return result
+}
+
+main {
+    console.out ⇇ "§\n"(quotient(5, 0))
+}

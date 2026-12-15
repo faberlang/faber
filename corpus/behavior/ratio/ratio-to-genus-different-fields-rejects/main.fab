@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ratio_test.rs::ratio_to_genus_different_fields_rejects"
+locale = "la"
+diagnostics = ["E1404"]
+
++++ faber
+importa ex "norma:console"
+
+genus Q {
+    varia f64 g
+    varia numerus w
+    varia numerus extra
+}
+
+incipit {
+    sit ratio<g: f64, w: numerus> r ← ratio<g: f64, w: numerus> { g = 1.0, w = 2 }
+    sit Q q ← r ↦ Q
+    console.out ⇇ "§\n"( q.g)
+}

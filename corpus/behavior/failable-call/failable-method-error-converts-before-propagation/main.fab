@@ -1,0 +1,80 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A failable method and a failable function whose error types differ: the
+# declared conversion row maps the callee's error before it propagates.
+union ShapeError {
+    Empty,
+    Wide {
+        int width
+    }
+}
+
+union BoundaryError {
+    Rejected {
+        string reason
+    }
+}
+
+@ conversion
+fn from_shape(ShapeError error) → BoundaryError {
+    match error {
+        case Empty {
+            return variant Rejected { reason = "empty" }
+        }
+        case Wide let width {
+            return variant Rejected { reason = "wide §"(width) }
+        }
+    }
+}
+
+class Frame {
+    let int width
+
+    fn check() → int ⇥ ShapeError {
+        if self.width ≡ 0 {
+            throw variant Empty
+        }
+
+        if self.width ≻ 10 {
+            throw variant Wide { width = self.width }
+        }
+
+        return self.width
+    }
+}
+
+fn inspect(Frame frame) → int ⇥ BoundaryError {
+    let int width ← frame.check()
+    return width + 1
+}
+
+fn report(Frame frame) → string {
+    do {
+        return "ok §"(inspect(frame))
+    }
+    catch err {
+        match err {
+            case Rejected let reason {
+                return reason
+            }
+        }
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(report(Frame { width = 4 }))
+    console.out ⇇ "§\n"(report(Frame { width = 0 }))
+    console.out ⇇ "§\n"(report(Frame { width = 12 }))
+}
+
++++ text stdout
+ok 5
+empty
+wide 12

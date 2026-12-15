@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::inferred_slot_trap_names_the_source_expression"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "from `a + 1`"
+
++++ faber
+main {
+    mut u8 a ← 200
+    mut _ total ← a + 1
+    total ← total + 100000
+}
+
++++ text stdout

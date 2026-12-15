@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/discerne_closed_set_test.rs::literal_arm_over_numeric_subject_is_rejected"
+locale = "la"
+diagnostics = ["E0869"]
+
++++ faber
+functio probe(numerus n) → vacuum {
+    discerne n {
+        casu 1 { tacet }
+        casu _ { tacet }
+    }
+}

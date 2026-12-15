@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/rounding_conversio_test.rs::rounding_hint_is_accepted_on_inf"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio r(d64 x) → inf ⇥ textus {
+    redde x ↦ inf via ceil
+}

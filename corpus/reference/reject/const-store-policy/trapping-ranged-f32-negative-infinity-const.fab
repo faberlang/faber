@@ -1,0 +1,18 @@
++++ toml
+embed = true
+term = "trapping-ranged-f32-negative-infinity-const"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "Constant negative-infinity into trapping<f32, 0.0 … 1.0> is refused at check time."
+syntax = "trapping<f32, 0.0 … 1.0> ← -∞"
+related = ["trapping", "saturating"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+const trapping<f32, 0.0 … 1.0> BAD = -∞

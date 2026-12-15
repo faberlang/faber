@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/inc_dec_decimal_test.rs::d64_decrement_is_rejected"
+locale = "la"
+diagnostics = ["E1232"]
+
++++ faber
+functio g() → vacuum {
+    varia d64 d ← 1.5
+    d ↓
+}

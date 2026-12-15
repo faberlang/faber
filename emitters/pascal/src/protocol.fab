@@ -1,0 +1,71 @@
++++ toml
+locale = "en"
+
++++ faber
+# External emitter plugin protocol helpers for `faber-emit-pascal`.
+
+import from "norma:console"
+
+@ public
+const string TARGET = "pascal"
+
+@ public
+const string OUTPUT_EXT = "pas"
+
+@ public
+const int HIR_SCHEMA = 167
+
+@ public
+const string ISSUE_UNSUPPORTED = "pascal_target_unsupported"
+
+@ public
+const string ISSUE_NOT_YET = "pascal_target_unsupported_not_yet"
+
+@ public
+const string ISSUE_WIDE_INT = "wide_int_width_target_unsupported_not_yet"
+
+@ public
+const string ISSUE_NON_NATIVE = "non_native_int_width_target_unsupported_not_yet"
+
+@ public
+const string ISSUE_WIDE_OP = "wide_int_operation_target_unsupported_not_yet"
+
+@ public
+fn capabilities_json() → string {
+    return «{
+  "protocol_version": 1,
+  "target": "pascal",
+  "description": "Pure-Faber Free Pascal source emitter plugin consuming +++ sexp hir",
+  "output_extension": "pas",
+  "supports_package": false,
+  "supports_build": false,
+  "supports_run": false,
+  "input_tiers": ["hir"],
+  "schema_versions": {
+    "hir": 167
+  }
+}»
+}
+
+@ public
+fn write_refusal(string kind, string category, string issue, string shape, string message) → void {
+    let string line ← «{"kind":§,"category":§,"issue":§,"target":"pascal","shape":§,"message":§}»(
+        json_escape(kind),
+        json_escape(category),
+        json_escape(issue),
+        json_escape(shape),
+        json_escape(message)
+    )
+
+    do {
+        console.warn_line(line)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn json_escape(string s) → string {
+    let string escaped ← s.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    return «"§"»(escaped)
+}

@@ -1,0 +1,21 @@
++++ toml
+embed = true
+term = "itera"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "itera_stmt", "itera_clause", "apud_clause", "filum_clause"]
+category = "loop"
+canonical = false
+summary = "The word after `thread` is a directive, not a binding; any word other than `lane` is refused by name."
+syntax = "for from <xs> thread <word> { … }"
+related = ["ex", "itera", "filum", "lane"]
+locale = "en"
+diagnostics = ["E0253"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+fn unknown_word(list<int> xs) → void {
+    for from xs thread f { }
+}

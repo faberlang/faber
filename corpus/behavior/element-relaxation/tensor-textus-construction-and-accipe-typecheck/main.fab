@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/element_relaxation_test.rs::tensor_textus_construction_and_accipe_typecheck"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<textus> flat ← ["a", "b", "c"]
+    sit tensor<textus, [3]> grid ← flat ↦ tensor<textus, [3]>
+    sit textus cell ← grid.accipe([0])
+    console.out ⇇ "§\n"(cell)
+}

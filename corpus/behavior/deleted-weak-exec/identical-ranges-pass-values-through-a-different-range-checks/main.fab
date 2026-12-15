@@ -1,0 +1,38 @@
++++ toml
+origin = "crates/radix-hir-rust/src/expr/size_witness_range_emit_test.rs::size_witness_range_different_snapshots_keep_the_destination_check"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "does not fit"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Moving a value between cells of the identical range needs no check, so every
+# member of the range flows through; moving it into a narrower range checks the
+# destination and aborts on a value outside it.
+fn same(trapping<i32, 1 ‥ 7> a) → int {
+    let trapping<i32, 1 ‥ 7> b ← a
+    return b
+}
+
+fn narrower(trapping<i32, 1 ‥ 9> a) → int {
+    let trapping<i32, 1 ‥ 7> b ← a
+    return b
+}
+
+main {
+    console.out ⇇ "§\n"(same(1))
+    console.out ⇇ "§\n"(same(6))
+    console.out ⇇ "§\n"(narrower(6))
+    console.out ⇇ "§\n"(narrower(7))
+}
+
++++ text stdout
+1
+6
+6

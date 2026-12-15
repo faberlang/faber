@@ -1,0 +1,15 @@
++++ toml
+locale = "la"
+diagnostics = ["E1051", "E1820"]
+
+[case.expect]
+check_only = true
+
++++ faber
+functio fetch() fiet → numerus ⇥ textus { iace "bad" }
+functio key(fiet<numerus ⇥ textus> p) → numerus { redde key(p) }
+functio test(tensor<i32, [4]> a) {
+    sit fiet<numerus ⇥ textus> pending ← fetch()
+    sit tensor<i32, [4]> result ← scan via summa ex a apud [i] pro (key(pending) % 2) filum lane sit x { redde x }
+}
+incipit {}

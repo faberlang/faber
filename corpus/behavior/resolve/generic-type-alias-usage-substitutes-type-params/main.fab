@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::generic_type_alias_usage_substitutes_type_params"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# The alias body `T` binds at declaration, and `X<numerus>` substitutes to `numerus`.
+typus X<T> = T
+
+functio f(numerus x) → X<numerus> {
+    redde x
+}

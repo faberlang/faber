@@ -1,0 +1,32 @@
++++ toml
+locale = "de"
+
+[case]
+category = "locale"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importiere aus "norma:console"
+
+funktion grüßen(text gast) → text {
+    sei text nachricht ← "Hallo, §!"(gast)
+    rückgabe nachricht
+}
+
+start {
+    sei text gruß ← grüßen("freund")
+    console.out ⇇ "§\n"( gruß)
+}
+
++++ faber test
+
+beschreibe "zweite prüfung (de)" {
+    test "nur ci" ausschließlich "ci" {
+        prüfe wahr
+    }
+}
+
++++ text stdout
+Hallo, freund!

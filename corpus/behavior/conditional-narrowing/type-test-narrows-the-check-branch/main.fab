@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/conditional_narrowing_test.rs::type_test_narrows_the_check_branch"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(textus ∪ numerus r) → numerus {
+    redde ubi r ⊨ numerus ergo r secus 0
+}

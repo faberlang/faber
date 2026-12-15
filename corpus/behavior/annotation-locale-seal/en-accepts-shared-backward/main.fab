@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ faber lane "air"
+@ faber backward "sum_gradient"
+fn total(tensor<f32, [2]> x) → f32 {
+    return x.sum()
+}
+
+@ radix lane "air"
+@ radix backward "neg_gradient"
+fn negated(tensor<f32, [2]> x) → f32 {
+    return (-x).sum()
+}
+
+fn gradients(tensor<f32, [2]> x) {
+    let _ sum_grad ← sum_gradient(x, null, 1.0)
+    let _ neg_grad ← neg_gradient(x, null, 1.0)
+}

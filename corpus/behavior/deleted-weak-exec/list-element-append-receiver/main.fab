@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-hir-rust/src/expr/index_place_emit_test.rs::list_element_append_receiver_projects_through_get_mut"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A mutating method on a list element changes the stored list.
+main {
+    mut list<list<int>> m ← [[1, 2], [3, 4]]
+    m[0].append(5)
+    console.out ⇇ "§\n"(m)
+}
+
++++ text stdout
+[[1, 2, 5], [3, 4]]

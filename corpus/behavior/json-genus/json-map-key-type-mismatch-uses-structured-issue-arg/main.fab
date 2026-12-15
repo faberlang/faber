@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::json_map_key_type_mismatch_uses_structured_issue_arg"
+locale = "la"
+diagnostics = ["E0934"]
+
++++ faber
+incipit { sit tabula<numerus, numerus> m ← { "key": 1 } }

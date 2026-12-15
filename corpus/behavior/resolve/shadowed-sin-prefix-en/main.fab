@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+diagnostics = ["E0504"]
+
++++ faber
+main {
+    let int sin ← 1
+    let _ x ← sin(1.0)
+}

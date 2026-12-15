@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/mir/tensor_lift_test.rs::true_division_takes_ruling_23_widths_and_traps_an_integer_zero_divisor"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer division failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# True division by an integer zero divisor traps the run.
+incipit {
+    sit tensor<i32, [2]> a ← [1, 2] ↦ tensor<i32, [2]>
+    sit tensor<i32, [2]> z ← [1, 0] ↦ tensor<i32, [2]>
+    sit tensor<f64, [2]> r ← a ÷ z
+    console.out ⇇ "§\n"(r.flatten())
+}

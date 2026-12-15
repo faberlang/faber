@@ -1,0 +1,186 @@
++++ toml
+locale = "en"
+category = "device-program"
+summary = "A lane-written accumulator product with non-tile-aligned dimensions."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn fill<size M, size N>(mut tensor<f32, [M, N]> x) → void {
+    for from x at [r, c] thread lane let old {
+        x[[r, c]] ← (r + c + 1) ↦ f32
+    }
+}
+
+@ kernel
+@ public
+fn fill_cancellation_input(mut tensor<f32, [3, 7]> x) → void {
+    for from x at [r, c] thread lane let old {
+        if c ≡ 0 {
+            x[[r, c]] ← 16777216.0
+        } elif c ≡ 1 {
+            x[[r, c]] ← 1.0
+        } elif c ≡ 2 {
+            x[[r, c]] ← -16777216.0
+        } elif c ≡ 3 {
+            x[[r, c]] ← 3.0
+        } else {
+            x[[r, c]] ← 0.0
+        }
+    }
+}
+
+@ kernel
+@ public
+fn fill_init_sensitive_input(mut tensor<f32, [3, 7]> x) → void {
+    for from x at [r, c] thread lane let old {
+        if c ≡ 0 {
+            x[[r, c]] ← 1.0
+        } elif c ≡ 1 {
+            x[[r, c]] ← -16777216.0
+        } elif c ≡ 2 {
+            x[[r, c]] ← 16777216.0
+        } elif c ≡ 3 {
+            x[[r, c]] ← 3.0
+        } else {
+            x[[r, c]] ← 0.0
+        }
+    }
+}
+
+@ kernel
+@ public
+fn fill_ones(mut tensor<f32, [7, 5]> w) → void {
+    for from w at [r, c] thread lane let old {
+        w[[r, c]] ← 1.0
+    }
+}
+
+@ kernel
+@ public
+fn product(tensor<f32, [3, 7]> x, tensor<f32, [7, 5]> w, mut tensor<f32, [3, 5]> y) → void {
+    for from y at [r, c] thread lane let old {
+        mut f32 acc ← 0.0
+
+        for exclusive 7 let k {
+            acc ← acc + x[[r, k]] * w[[k, c]]
+        }
+
+        y[[r, c]] ← acc
+    }
+}
+
+@ kernel
+@ public
+fn product_with_side_effect(tensor<f32, [3, 7]> x, tensor<f32, [7, 5]> w, mut tensor<f32, [3, 5]> y, mut tensor<f32, [3, 5]> z) → void {
+    for from y at [r, c] thread lane let old {
+        mut f32 acc ← 0.0
+
+        for exclusive 7 let k {
+            acc ← acc + x[[r, k]] * w[[k, c]]
+        }
+
+        z[[r, c]] ← acc + 2.0
+        y[[r, c]] ← acc
+    }
+}
+
+@ kernel
+@ public
+fn product_nonzero_init(tensor<f32, [3, 7]> x, tensor<f32, [7, 5]> w, mut tensor<f32, [3, 5]> y) → void {
+    for from y at [r, c] thread lane let old {
+        mut f32 acc ← 1.0
+
+        for exclusive 7 let k {
+            acc ← acc + x[[r, k]] * w[[k, c]]
+        }
+
+        y[[r, c]] ← acc
+    }
+}
+
+@ kernel
+@ public
+fn product_short_fold(tensor<f32, [3, 7]> x, tensor<f32, [7, 5]> w, mut tensor<f32, [3, 5]> y) → void {
+    for from y at [r, c] thread lane let old {
+        mut f32 acc ← 0.0
+
+        for exclusive 6 let k {
+            acc ← acc + x[[r, k]] * w[[k, c]]
+        }
+
+        y[[r, c]] ← acc
+    }
+}
+
+main {
+    mut tensor<f32, [3, 7]> x ← tf32[3, 7] {}
+    mut tensor<f32, [7, 5]> w ← tf32[7, 5] {}
+    mut tensor<f32, [3, 5]> y ← tf32[3, 5] {}
+    fill(mut x)
+    fill(mut w)
+    product(x, w, mut y)
+    console.out ⇇ "§\n"(y[[0, 0]])
+    console.out ⇇ "§\n"(y[[2, 4]])
+    mut tensor<f32, [3, 5]> z ← tf32[3, 5] {}
+    fill(mut y)
+    console.out ⇇ "§\n"(y[[0, 0]])
+    console.out ⇇ "§\n"(y[[2, 4]])
+    product_with_side_effect(x, w, mut y, mut z)
+    console.out ⇇ "§\n"(y[[0, 0]])
+    console.out ⇇ "§\n"(y[[2, 4]])
+    console.out ⇇ "§\n"(z[[0, 0]])
+    console.out ⇇ "§\n"(z[[2, 4]])
+    product_nonzero_init(x, w, mut y)
+    console.out ⇇ "§\n"(y[[0, 0]])
+    console.out ⇇ "§\n"(y[[2, 4]])
+    product_short_fold(x, w, mut y)
+    console.out ⇇ "§\n"(y[[0, 0]])
+    console.out ⇇ "§\n"(y[[2, 4]])
+    # In f32, (((1 + 16777216) + 1) - 16777216) + 3 is 3, not 5.
+    fill_cancellation_input(mut x)
+    fill_ones(mut w)
+    product_nonzero_init(x, w, mut y)
+    console.out ⇇ "§\n"(y[[0, 0]])
+    console.out ⇇ "§\n"(y[[2, 4]])
+    # The extra store also declines tiling; its fold retains the serial order.
+    # Refill y so the post-call check cannot read the previous kernel's value.
+    fill(mut y)
+    console.out ⇇ "§\n"(y[[0, 0]])
+    product_with_side_effect(x, w, mut y, mut z)
+    console.out ⇇ "§\n"(y[[0, 0]])
+    console.out ⇇ "§\n"(z[[0, 0]])
+    # Serial f32 gives 5; replacing the initial 1 with zero gives 4.
+    fill_init_sensitive_input(mut x)
+    product_nonzero_init(x, w, mut y)
+    console.out ⇇ "§\n"(y[[0, 0]])
+    console.out ⇇ "§\n"(y[[2, 4]])
+}
+
++++ text stdout
+140.0
+364.0
+1.0
+7.0
+140.0
+364.0
+142.0
+366.0
+141.0
+365.0
+91.0
+265.0
+3.0
+3.0
+1.0
+3.0
+5.0
+5.0
+5.0
+
++++ text stderr

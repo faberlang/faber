@@ -1,0 +1,13 @@
++++ toml
+origin = "corpus/behavior/record-literal/star-record-field-hole-rejects-la/main.fab"
+locale = "la"
+diagnostics = ["E0212"]
+
++++ faber
+importa ex "norma:console"
+
+# Stella foramen totum camporum indicem significat, numquam unus inter campos.
+incipit {
+    sit ratio<g: f32, *> r ← ratio<g: f32, *> { g ← 1.0 }
+    console.out ⇇ "§\n"(r.g)
+}

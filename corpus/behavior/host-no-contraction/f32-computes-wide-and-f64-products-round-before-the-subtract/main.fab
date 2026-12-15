@@ -1,0 +1,47 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Host float arithmetic never fuses a multiply into an add, and the width of
+# the expression decides what that means. An `f32` expression computes in
+# `f64` and rounds once, where it is stored: the exact product of two `f32`
+# values fits an `f64`, so a * a - c is the exact difference rounded once.
+# With a = 1 + 2^-13 the exact product a * a is 1 + 2^-12 + 2^-26, and with
+# c = 1 + 2^-12 the result is 2^-26 (0.000000014901161). An `f64` expression
+# rounds after each operation, the ceiling: a product that feeds a subtraction
+# is rounded to `f64` first, so the result is never a fused multiply-add. With
+# a = 1 + 2^-27 and c = 1 + 2^-26 the rounded product a * a is exactly c, and
+# the `f64` results are 0.
+fn diff32(f32 a, f32 c) → f32 {
+    return a * a - c
+}
+
+fn sum32(f32 a, f32 c) → f32 {
+    return c + a * a
+}
+
+fn diff64(f64 a, f64 c) → f64 {
+    return a * a - c
+}
+
+fn reversed64(f64 a, f64 c) → f64 {
+    return c - a * a
+}
+
+main {
+    console.out ⇇ "§\n"(diff32(1.0001220703125, 1.000244140625))
+    console.out ⇇ "§\n"(sum32(1.0001220703125, -1.000244140625))
+    console.out ⇇ "§\n"(diff64(1.0000000074505806, 1.00000001490116119384765625))
+    console.out ⇇ "§\n"(reversed64(1.0000000074505806, 1.00000001490116119384765625))
+}
+
++++ text stdout
+0.000000014901161
+0.000000014901161
+0.0
+0.0

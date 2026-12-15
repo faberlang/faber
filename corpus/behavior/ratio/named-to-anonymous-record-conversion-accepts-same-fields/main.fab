@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ratio_test.rs::named_to_anonymous_record_conversion_accepts_same_fields"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus P {
+    varia f64 g
+    varia numerus w
+}
+
+incipit {
+    sit P p ← P { g = 1.0, w = 2 }
+    sit ratio<w: numerus, g: f64> r ← p ↦ ratio<g: f64, w: numerus>
+    console.out ⇇ "§\n"(r.w)
+}

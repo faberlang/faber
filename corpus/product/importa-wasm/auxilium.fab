@@ -1,0 +1,18 @@
++++ toml
+locale = "la"
+
++++ faber
+# importa-wasm auxilium — sibling helper module for the package-aware Wasm
+# proof (U6-D).
+#
+# Exported `saluta(numerus) → numerus` consumed via
+# `import from "./auxilium" auxilium`; the entry calls it with a
+# plain i64 carrier so the cross-module symbol resolution + invocation runs
+# through the product host (separate module instances, shared host arena).
+# `@ publica` marks the export surface: unmarked declarations are
+# module-private.
+
+@ publica
+functio saluta(numerus n) → numerus {
+    redde n + 1
+}

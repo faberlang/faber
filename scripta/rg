@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Ripgrep wrapper for Faber tooling and agent sessions.
+#
+# WHY: ripgrep uses -r/--replace for substitution. The common grep habit
+#      `rg -rn PATTERN` is parsed as --replace=n with PATTERN, which rewrites
+#      matched text in output (e.g. unwrap_or -> n_or, WasmHost -> n).
+
+set -euo pipefail
+
+RG_BIN="${RG_BIN:-rg}"
+if ! command -v "$RG_BIN" >/dev/null 2>&1; then
+  echo "scripta/rg: ripgrep not found (set RG_BIN)" >&2
+  exit 127
+fi
+
+rewrite=0
+rewritten=()
+
+for arg in "$@"; do
+  case "$arg" in
+    --replace|--replace=*)
+      rewritten+=("$arg")
+      ;;
+    -r)
+      rewritten+=("$arg")
+      ;;
+    -r*)
+      # -rn / -rni / -rnu … — strip the replacement flag, keep the rest.
+      if [[ "$arg" =~ ^-[^=]*r[^=]*$ ]] && [[ "$arg" != -r ]]; then
+        fixed="-${arg#-}"
+        fixed="${fixed//r/}"
+        if [[ -n "$fixed" ]]; then
+          rewritten+=("-$fixed")
+        fi
+        rewrite=1
+      else
+        rewritten+=("$arg")
+      fi
+      ;;
+    *)
+      rewritten+=("$arg")
+      ;;
+  esac
+done
+
+if ((rewrite)); then
+  echo "scripta/rg: rewrote grep-style -r… flags (ripgrep -r is --replace, not recursive); use -n for line numbers" >&2
+fi
+
+exec "$RG_BIN" ${rewritten[@]+"${rewritten[@]}"}

@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/kernel_legality_test.rs::host_int_remains_legal"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio h(numerus x) → numerus {
+    sit numerus y ← x + 1
+    redde y
+}

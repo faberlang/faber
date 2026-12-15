@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::numeric_lista_width_mismatch_points_to_conversion"
+locale = "la"
+diagnostics = ["E1206"]
+
++++ faber
+functio mismatch(lista<i32> a, lista<i64> b) → lista<i32> {
+    redde a + b
+}

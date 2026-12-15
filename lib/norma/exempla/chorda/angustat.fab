@@ -1,0 +1,34 @@
++++ toml
+term = "chorda"
+kind = "concept"
+category = "stdlib"
+canonical = false
+summary = "Trust-boundary narrowing and whitespace cleanup on cords."
+syntax = "try_to_ascii(<cord>) | collapse_spaces(<cord>) | to_ascii(<cord>)"
+related = ["stdlib-nativum", "textus", "ascii"]
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+
+
+# chorda/angustata — trust-boundary narrowing and whitespace cleanup
+#
+# `angustata` (failable `ascii ⇥ textus`) is covered in `crates/norma/chorda_test.rs`.
+# This exemplum exercises `temptat` and `comprimata` on the package path.
+
+import from "norma:text" let chorda
+
+main {
+    let ascii ∪ none present ← chorda.try_to_ascii("Authorization")
+    assert present ≢ null
+
+    let ascii ∪ none absent ← chorda.try_to_ascii("π")
+    assert absent ≡ null
+
+    let string neat ← chorda.collapse_spaces("  foo   bar  ").trim()
+    assert neat ≡ "foo bar"
+
+    console.out ⇇ "§\n"(neat)
+}

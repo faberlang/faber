@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/bounded_ops_test.rs::bounded_ops_append_requires_alternate_exit"
+locale = "la"
+diagnostics = ["E1137"]
+
++++ faber
+functio grow() → vacuum {
+    varia lista<numerus, [8]> xs ← vacua
+    xs.appende(1)
+}

@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/mir-emit-harness/src/coverage_test.rs::coverage_atomic_kernel_is_rejected_before_any_target_is_asked"
+locale = "en"
+diagnostics = ["E0697"]
+
++++ faber
+import from "norma:console"
+
+# User-visible atomics are compiler-internal workgroup state: a kernel that
+# names an atomic is refused at check time, before any target is asked.
+@ public
+kernel atomic_ops(mut atomic<i32> cell, i32 value) → bool {
+    let i32 loaded ← cell.load()
+    cell.store(value)
+    let i32 old ← cell.exchange(loaded)
+    return cell.compare_exchange(old, value)
+}
+
+main {
+    console.out ⇇ "§\n"(1)
+}

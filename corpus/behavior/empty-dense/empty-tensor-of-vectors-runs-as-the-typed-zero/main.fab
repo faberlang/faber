@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/empty_dense_test.rs::empty_tensor_of_vectors_runs_as_the_typed_zero"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `empty` builds the shaped zero for a tensor whose elements are vectors:
+# both spellings keep the outer extent.
+main {
+    mut tensor<vf32[2], [3]> e ← empty
+    mut tensor<vf32[2], [3]> t ← tensor<vf32[2], [3]> {}
+    console.out ⇇ "§\n"(e.shape()[0])
+    console.out ⇇ "§\n"(t.shape()[0])
+}
+
++++ text stdout
+3
+3

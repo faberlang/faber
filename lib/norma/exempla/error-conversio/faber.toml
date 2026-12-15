@@ -1,0 +1,15 @@
+[package]
+name = "error-conversio"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[build]
+target = "clif"
+kind = "bin"
+
+[locale]
+locale = "en"

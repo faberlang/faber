@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/bounded_octeti_run_test.rs::bounded_bytes_endian_read_u16_be_round_trips"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# list<b8, [N]> ↦ W via le|be reads directly from the bounded
+# carrier, with no widening to unbounded list<b8> first.
+main {
+    let u16 n ← 258
+    let list<b8, [2]> o ← n ↦ list<b8, [2]> via be
+    let u16 back ← o ↦ u16 via be
+    console.out ⇇ "§\n"(back)
+}
+
++++ text stdout
+258

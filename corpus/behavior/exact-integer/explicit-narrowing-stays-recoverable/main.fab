@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::explicit_narrowing_stays_recoverable"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia numerus n ← 300
+    sit u8 y ← n ↦ u8 ⊥ 7
+    console.out ⇇ "§\n"(y)
+}
+
++++ text stdout
+7

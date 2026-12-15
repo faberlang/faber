@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/potentia_exponent_test.rs::non_negative_and_non_constant_exponents_are_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit numerus two ← 2
+    sit numerus k ← 2
+    console.out ⇇ "§\n"(two.power(0))
+    console.out ⇇ "§\n"(two.power(3))
+    console.out ⇇ "§\n"(two.power(k))
+}

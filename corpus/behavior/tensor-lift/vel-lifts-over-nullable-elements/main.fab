@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_lift_test.rs::vel_lifts_over_nullable_elements"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio g(tensor<numerus ∪ nihil, [2]> a) → tensor<numerus, [2]> {
+    redde a vel singula 0
+}

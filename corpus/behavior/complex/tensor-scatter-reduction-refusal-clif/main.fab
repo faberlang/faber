@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+summary = "Complex scatter reduction remains declined rather than using a numeric-only bridge."
+
+[case.targets.clif-jit.expect]
+exit_nonzero = true
+stderr_contains = ["E0002", "complex tensor row operation"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ radix { lane = "air" }
+fn reduce(tensor<cf64, [2]> x, tensor<i32, [1]> ids, tensor<cf64, [1]> update) → tensor<cf64, [2]> {
+    return x.scatter<via sum>(axis 0, ids, update)
+}
+
+main {
+    let list<cf64> values ← [1.0 + 2.0 ⅈ, 3.0 + 4.0 ⅈ]
+    let list<cf64> updates ← [5.0 + 6.0 ⅈ]
+    let tensor<cf64, [2]> x ← values ↦ tensor<cf64, [2]>
+    let tensor<cf64, [1]> update ← updates ↦ tensor<cf64, [1]>
+    let tensor<i32, [1]> ids ← [0] ↦ tensor<i32, [1]>
+    let tensor<cf64, [2]> result ← reduce(x, ids, update)
+    console.out ⇇ "§\n"( result[[0]])
+}

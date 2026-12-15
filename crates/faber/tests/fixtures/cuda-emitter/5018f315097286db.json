@@ -1,0 +1,111 @@
+[
+  {
+    "name": "emit",
+    "target_id": "nvptx-sm80",
+    "ptx": "// Generated from KIR by the PTX printer. Do not edit.\n.version 7.8\n.target sm_80\n.address_size 64\n\n.visible .entry kir_emit(\n    .param .u64 kir_emit_p0,\n    .param .align 8 .b8 kir_emit_p1_constants[8],\n    .param .u64 kir_emit_p2\n)\n.maxntid 1, 1, 1\n{\n    .reg .b32 %r<4>;\n    .reg .f32 %f<4>;\n    .reg .b64 %rd<7>;\n    ld.param.u64 %rd1, [kir_emit_p0];\n    cvta.to.global.u64 %rd2, %rd1;\n    ld.param.s16 %r1, [kir_emit_p1_constants+0];\n    ld.param.u64 %rd3, [kir_emit_p2];\n    cvta.to.global.u64 %rd4, %rd3;\n    mov.u32 %r2, 0;\n    mad.wide.u32 %rd5, %r2, 4, %rd4;\n    mov.u32 %r3, 0;\n    mad.wide.u32 %rd6, %r3, 4, %rd2;\n    ld.global.f32 %f1, [%rd6];\n    cvt.rn.f32.s32 %f2, %r1;\n    add.f32 %f3, %f1, %f2;\n    st.global.f32 [%rd5], %f3;\n    ret;\n}\n",
+    "dispatch": {
+      "program": "emit",
+      "target": "nvptx-sm80",
+      "selection": "Always",
+      "stages": [
+        {
+          "entry": "kir_emit",
+          "launch": {
+            "workgroup": [
+              {
+                "Literal": 1
+              },
+              {
+                "Literal": 1
+              },
+              {
+                "Literal": 1
+              }
+            ],
+            "grid": [
+              {
+                "Literal": 1
+              },
+              {
+                "Literal": 1
+              },
+              {
+                "Literal": 1
+              }
+            ]
+          },
+          "bindings": [
+            {
+              "slot": 0,
+              "source": {
+                "Param": {
+                  "Buffer": {
+                    "name": "b0",
+                    "elem": {
+                      "Value": {
+                        "Scalar": "F32"
+                      }
+                    },
+                    "access": "Read",
+                    "align": "Element"
+                  }
+                }
+              }
+            },
+            {
+              "slot": 1,
+              "source": {
+                "Constants": {
+                  "name": "stage",
+                  "entries": [
+                    {
+                      "offset": 0,
+                      "value": {
+                        "Scalar": {
+                          "name": "b1",
+                          "ty": "I16"
+                        }
+                      }
+                    }
+                  ],
+                  "size": 8
+                }
+              }
+            },
+            {
+              "slot": 2,
+              "source": {
+                "Param": {
+                  "Buffer": {
+                    "name": "b2",
+                    "elem": {
+                      "Value": {
+                        "Scalar": "F32"
+                      }
+                    },
+                    "access": "Write",
+                    "align": "Element"
+                  }
+                }
+              }
+            }
+          ],
+          "span": {
+            "First": {
+              "reason": "Unstated"
+            }
+          },
+          "wide_buffers": [],
+          "no_buffer_reads": false
+        }
+      ],
+      "extent_map": {
+        "entries": []
+      },
+      "scratch": []
+    },
+    "entries": [
+      "kir_emit"
+    ]
+  }
+]

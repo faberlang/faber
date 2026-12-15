@@ -1,0 +1,36 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel fused(tensor<u32, [4]> aa, tensor<u32, [4]> bb, tensor<u32, [4]> cc, mut tensor<u32, [4]> out) → void {
+    for from aa at [i] thread lane let x {
+        let f16 a ← ((x ↦ u16 ⊥ 0) ↦ b16) ↦ f16
+        let f16 b ← ((bb[[i]] ↦ u16 ⊥ 0) ↦ b16) ↦ f16
+        let f16 c ← ((cc[[i]] ↦ u16 ⊥ 0) ↦ b16) ↦ f16
+        out[[i]] ← ((a.fma(b, c) ↦ b16) ↦ u16) ↦ u32
+    }
+}
+
+main {
+    let tensor<u32, [4]> a ← [0x62c4 ∷ u32, 0x3c01 ∷ u32, 0x7c00 ∷ u32, 0x8000 ∷ u32] ↦ tensor<u32, [4]>
+    let tensor<u32, [4]> b ← [0xc0e6 ∷ u32, 0x3c01 ∷ u32, 0x3c00 ∷ u32, 0x3c00 ∷ u32] ↦ tensor<u32, [4]>
+    let tensor<u32, [4]> c ← [0x25ff ∷ u32, 0xbc02 ∷ u32, 0x3c00 ∷ u32, 0x8000 ∷ u32] ↦ tensor<u32, [4]>
+    mut tensor<u32, [4]> out ← tensor<u32, [4]> {}
+    fused(a, b, c, mut out)
+
+    for exclusive 4 let i {
+        console.out ⇇ "§\n"("§"(out[[i]]))
+    }
+}
+
++++ text stdout
+59429
+16
+31744
+32768

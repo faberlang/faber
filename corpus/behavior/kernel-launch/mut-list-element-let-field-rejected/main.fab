@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+diagnostics = ["E1500"]
+
++++ faber
+# Deep read-only: indexing into a `let` list field of a `mut` object cannot be
+# passed as `mut` to a kernel `mut` tensor parameter.
+class Holder {
+    let list<tf32[3]> keys
+}
+
+@ public
+kernel write_one(tensor<f32, [3]> src, mut tf32[3] dst) → void {
+    for from src at [i] thread lane let v {
+        dst[[i]] ← v
+    }
+}
+
+main {
+    let tf32[3] src ← tf32[3] {}
+    let tf32[3] k0 ← tf32[3] {}
+    mut Holder h ← Holder { keys = [k0] }
+    write_one(src, mut h.keys[0])
+}

@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/nary_range_test.rs::n3_range_clauses_are_named_until_nested_lowering"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio cube(numerus m, numerus n, numerus k) → vacuum {
+    itera ante m sit i {
+        itera ante n sit j {
+            itera ante k sit p {
+                console.out ⇇ "§\n"(p)
+            }
+        }
+    }
+}

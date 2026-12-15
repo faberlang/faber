@@ -1,0 +1,68 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Size-name reads and vector-element shift views inside device kernels.
+#
+#   faber run --device metal radix/corpus/acceptance/c4-size-value -- <rows> <cols>
+#
+# Every route (`metal`, `cpu`, `reference`) prints the same lines.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-size-value -- 4 6
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+import from "./kernels"
+
+fn show<size H, size W>(tensor<f32, [H, W]> t) → void {
+    console.out ⇇ "§\n"( t.flatten())
+}
+
+@ cli { name = "c4-size-value" }
+@ operand { type = int, binding = rows }
+@ operand { type = int, binding = cols }
+main args args {
+    let int rows ← args.rows
+    let int cols ← args.cols
+    let size H ← rows
+    let size W ← cols
+    mut tensor<f32, [size H, size W]> src ← tf32[size H, size W] {}
+
+    for exclusive rows let i {
+        for exclusive cols let j {
+            src[[i, j]] ← (i * cols + j) ↦ f32
+        }
+    }
+
+    mut tensor<f32, [size H, size W]> dst ← tf32[size H, size W] {}
+    kernels.extents(src, mut dst)
+    show(dst)
+    kernels.edges(src, mut dst)
+    show(dst)
+    kernels.clamp_to_extent(src, mut dst)
+    show(dst)
+    mut tensor<vector<f32, [4]>, [size H, size W]> cells ← tensor<vector<f32, [4]>, [size H, size W]> {}
+    mut tensor<vector<f32, [4]>, [size H, size W]> mixed ← tensor<vector<f32, [4]>, [size H, size W]> {}
+    kernels.seed_cells(src, mut cells)
+    kernels.stencil(cells, mut mixed)
+
+    for exclusive 4 let k {
+        kernels.plane(mixed, mut dst, k)
+        show(dst)
+    }
+}
+
++++ text stdout
+[604.0, 605.0, 606.0, 607.0, 608.0, 609.0, 610.0, 611.0, 612.0, 613.0, 614.0, 615.0, 616.0, 617.0, 618.0, 619.0, 620.0, 621.0, 622.0, 623.0, 624.0, 625.0, 626.0, 627.0]
+[101.0, 103.0, 105.0, 107.0, 1109.0, 1110.0, 113.0, 115.0, 117.0, 119.0, 1121.0, 1122.0, 25.0, 27.0, 29.0, 31.0, 1033.0, 1034.0, 47.0, 49.0, 51.0, 53.0, 1055.0, 1056.0]
+[0.0, 3.0, 4.0, 4.0, 4.0, 4.0, 0.0, 3.0, 4.0, 4.0, 4.0, 4.0, 0.0, 3.0, 4.0, 4.0, 4.0, 4.0, 0.0, 3.0, 4.0, 4.0, 4.0, 4.0]
+[54.0, 62.0, 70.0, 79.0, 85.0, 91.0, 96.0, 104.0, 112.0, 121.0, 127.0, 133.0, 126.0, 134.0, 142.0, 151.0, 157.0, 163.0, 156.0, 164.0, 172.0, 181.0, 187.0, 193.0]
+[58.5, 66.5, 74.5, 83.5, 89.5, 95.5, 100.5, 108.5, 116.5, 125.5, 131.5, 137.5, 130.5, 138.5, 146.5, 155.5, 161.5, 167.5, 160.5, 168.5, 176.5, 185.5, 191.5, 197.5]
+[108.0, 124.0, 140.0, 158.0, 170.0, 182.0, 192.0, 208.0, 224.0, 242.0, 254.0, 266.0, 252.0, 268.0, 284.0, 302.0, 314.0, 326.0, 312.0, 328.0, 344.0, 362.0, 374.0, 386.0]
+[-54.0, -62.0, -70.0, -79.0, -85.0, -91.0, -96.0, -104.0, -112.0, -121.0, -127.0, -133.0, -126.0, -134.0, -142.0, -151.0, -157.0, -163.0, -156.0, -164.0, -172.0, -181.0, -187.0, -193.0]

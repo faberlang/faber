@@ -1,0 +1,40 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-grouped-reduce
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+@ public
+kernel bucket_sum<size N>(tensor<f32, [N]> values, tensor<i32, [N]> keys) → tensor<f32, [4]> {
+    return reduce via sum from values at [i] per keys[i] thread lane let value {
+        return value
+    }
+}
+
+@ public
+kernel bucket_count<size N>(tensor<f32, [N]> values, tensor<i32, [N]> keys) → tensor<i32, [4]> {
+    return reduce via count from values at [i] per keys[i] thread lane let value {
+        return value ≻ 2.5
+    }
+}
+
+@ cli { name = "grouped-reduce" }
+main args args {
+    let tensor<f32, [5]> values ← [2.0, 3.0, 4.0, 5.0, 6.0] ↦ tensor<f32, [5]>
+    let tensor<i32, [5]> keys ← [1, 0, 1, 2, 1] ↦ tensor<i32, [5]>
+    console.out ⇇ "§\n"( bucket_sum(values, keys))
+    console.out ⇇ "§\n"( bucket_count(values, keys))
+}
+
++++ text stdout
+[3.0, 12.0, 5.0, 0.0]
+[1, 2, 1, 0]

@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::true_division_word_operand_with_a_literal_converts_from_the_constant_type"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# w1: the literal beside a word operand carries the word's HIR type, but its
+# MIR constant is a plain integer; the conversion source is the constant's.
+incipit {
+    varia modulus<u16> w ← 60000
+    console.out ⇇ "§\n"(w ÷ 4)
+    varia modulus<u64> v ← 90
+    console.out ⇇ "§\n"(v ÷ 3)
+    varia saturatus<u8> s ← 250
+    console.out ⇇ "§\n"(s ÷ 4)
+    sit fractus q ← (s + 10) ÷ 2
+    console.out ⇇ "§\n"(q)
+}
+
++++ text stdout
+15000.0
+30.0
+62.5
+130.0

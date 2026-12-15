@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+union DType {
+    F32,
+    I32
+}
+
+@ public
+fn f32() → DType {
+    return variant F32
+}

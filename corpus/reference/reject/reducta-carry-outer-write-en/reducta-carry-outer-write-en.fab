@@ -1,0 +1,24 @@
++++ toml
+embed = true
+term = "reducta-carry-outer-write-en"
+kind = "reject"
+category = "reduction"
+grammar = ["carried_reducta_expr"]
+canonical = false
+summary = "A carried reduction body forbids writes to bindings outside its own locals."
+syntax = "reduce from xs carry 0 as acc let x { outer ← x; return acc + x }"
+no_expected = "rejects"
+diagnostics = ["E0992"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn fold(list<int> xs) → int {
+    mut int outer ← 0
+    return reduce from xs carry 0 as acc let x {
+        outer ← x
+        return acc + x
+    }
+}

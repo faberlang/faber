@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E0547"]
+
++++ faber
+fn bad(vf32[4] v) → vf32[4] {
+    return v.swizzle("wzyx")
+}

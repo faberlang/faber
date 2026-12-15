@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/faber/tests/clif_jit_test.rs::a_byte_list_read_as_u64_matches_runner_above_signed_range"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"("before")
+    let list<b8> raw ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>
+    let u64 n ← raw ↦ u64 via le
+    console.out ⇇ "§\n"(n)
+}
+
++++ text stdout
+before
+18446744073709551615

@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-module/src/mir/bounded_cord_methods_test.rs::bounded_cord_ascii_starts_with_widens_to_textus"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit ascii[8] a ← 'abc'
+    console.out ⇇ "§\n"(a.initium("ab"))
+}
+
++++ text stdout
+verum

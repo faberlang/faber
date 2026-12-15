@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::reports_undefined_variable_in_expression"
+locale = "la"
+diagnostics = ["E0510"]
+
++++ faber
+incipit { sit _ x ← missing }

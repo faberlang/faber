@@ -1,0 +1,31 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# diffcheck: run
+
+# Two fixed-shape tensors, elementwise operators in a called function (a scalar
+# broadcast, a tensor sum and a negation), and elements printed by index. Every
+# value is exact in a 32-bit-mantissa BASIC float.
+
+fn blend(tf32[8] a, tf32[8] b) → tf32[8] {
+    let tf32[8] half ← a * 0.5
+    let tf32[8] sum ← half + b
+    return -sum
+}
+
+main {
+    let list<f32> flat_a ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    let list<f32> flat_b ← [4.0, 0.25, 0.25, 0.25, 0.25, 0.25, 0.25, 0.25]
+    let tf32[8] a ← flat_a ↦ tensor<f32, [8]>
+    let tf32[8] b ← flat_b ↦ tensor<f32, [8]>
+
+    let tf32[8] c ← blend(a, b)
+    let f32 first ← c[0]
+    let f32 second ← c[1]
+    let f32 last ← c[7]
+    console.print("§"(first))
+    console.print("§"(second))
+    console.print("§"(last))
+}

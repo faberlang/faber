@@ -1,0 +1,78 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+fn scalar_widths_and_widening(unsigned[1] a1, signed[2] b2, unsigned[4] a4, signed[5] b5, unsigned[6] a6, signed[24] s24, unsigned[48] a48, signed[63] s63, unsigned[63] a63) → inf {
+    let unsigned[1] z1 ← 1
+    let unsigned[4] z4 ← a1
+    let signed[2] neg2 ← -2
+    let signed[5] wide5 ← a4
+    let u8 native_u8 ← a6
+    let i8 native_i8 ← b2
+    let i32 native_i32 ← s24
+    let u64 native_u64 ← a48
+    let i64 native_i64 ← s63
+    let u64 from_u63 ← a63
+    let inf unb ← z4
+    return unb + (b5 ↦ inf) + (wide5 ↦ inf) + (neg2 ↦ inf) + (z1 ↦ inf) + (native_u8 ↦ inf) + (native_i8 ↦ inf) + (native_i32 ↦ inf) + (native_u64 ↦ inf) + (native_i64 ↦ inf) + (from_u63 ↦ inf)
+}
+
+@ public
+fn narrowing_and_float_conversions(i32 x, f32 f) → unsigned[6] ⇥ string {
+    let unsigned[6] a ← x ↦ unsigned[6]
+    let signed[6] b ← a ↦ signed[6] ⊥ 0
+    let unsigned[6] c ← f ↦ unsigned[6] via trunc
+    let f32 back ← c ↦ f32
+    return (b ↦ unsigned[6] ⊥ 0) + c - (back ↦ unsigned[6] via trunc ⊥ 0) * 0
+}
+
+fn generic_signed_sum<signed I>(I a, I b) → i64 {
+    return (a ↦ i64) + (b ↦ i64)
+}
+
+fn generic_unsigned_sum<unsigned U>(U a, U b) → u64 {
+    return (a ↦ u64) + (b ↦ u64)
+}
+
+@ public
+kernel read_packed_generic<unsigned U>(tensor<U, [2, 8]> weights, mut tensor<f32, [2]> out) → void {
+    for from out at [row] thread lane let lane_val {
+        mut f32 acc ← lane_val
+
+        for exclusive 8 let c {
+            let U w ← weights[[row, c]]
+            acc ← acc + (w ↦ f32)
+        }
+
+        out[[row]] ← acc
+    }
+}
+
+@ public
+fn host_packed_tensor_ops(list<b32> words, list<b8> bytes) → list<b32> ⇥ string {
+    let tensor<unsigned[6], [2, 8]> t_words ← words ↦ tensor<unsigned[6], [2, 8]>
+    let tensor<unsigned[6], [2, 8]> t_bytes ← bytes ↦ tensor<unsigned[6], [2, 8]> via le
+    let list<b32> back_words ← t_bytes ↦ list<b32>
+    let list<b8> back_bytes ← t_words ↦ list<b8> via be
+    let unsigned[6] elem ← t_words[[0, 3]]
+    let signed[4] s1 ← 3
+    let signed[4] s2 ← -2
+    let unsigned[6] one ← 1
+    let i64 g_s ← generic_signed_sum(s1, s2)
+    let u64 g_u ← generic_unsigned_sum(elem, one)
+    let u32 z ← 0
+    let list<b32> one_word ← [z ↦ b32]
+    mut tensor<unsigned[6], [4]> host_mut ← one_word ↦ tensor<unsigned[6], [4]>
+    host_mut[[1]] ← 42
+    mut tensor<f32, [2]> out_f32 ← tf32[2] {}
+    read_packed_generic(t_words, mut out_f32)
+    let tensor<unsigned[6], [2, 8]> round_bytes ← back_bytes ↦ tensor<unsigned[6], [2, 8]> via be
+
+    if (g_s ↦ int) + (g_u ↦ int) + (host_mut[[1]] ↦ int) ≻ 0 then return round_bytes ↦ list<b32>
+
+    return back_words
+}

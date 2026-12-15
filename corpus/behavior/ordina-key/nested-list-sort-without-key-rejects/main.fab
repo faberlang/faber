@@ -1,0 +1,12 @@
++++ toml
+locale = "la"
+diagnostics = ["E1064"]
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    varia lista<lista<numerus>> xss ← [[2, 1], [1]]
+    xss.ordina()
+}

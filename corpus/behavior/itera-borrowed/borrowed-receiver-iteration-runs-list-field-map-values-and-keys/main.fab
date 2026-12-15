@@ -1,0 +1,73 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/discerne_test.rs::borrowed_receiver_for_runs_runtime_correct_results"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Iterating a borrowed (de) receiver classifies by its pointee: a list
+# parameter, a struct field, a map's values and a map's keys all walk.
+genus Crater {
+    varia lista<numerus> mensurae
+}
+
+functio summa(de lista<numerus> xs) → numerus {
+    varia numerus total ← 0
+
+    itera ex xs sit n {
+        total ← total + n
+    }
+
+    redde total
+}
+
+functio summaCrateris(de Crater c) → numerus {
+    varia numerus total ← 0
+
+    itera ex c.mensurae sit n {
+        total ← total + n
+    }
+
+    redde total
+}
+
+functio summaPondereum(de tabula<textus, numerus> pondera) → numerus {
+    varia numerus total ← 0
+
+    itera ex pondera sit v {
+        total ← total + v
+    }
+
+    redde total
+}
+
+functio numerateClaves(de tabula<textus, numerus> pondera) → numerus {
+    varia numerus total ← 0
+
+    itera de pondera sit k {
+        total ← total + pondera[k]
+    }
+
+    redde total
+}
+
+incipit {
+    varia lista<numerus> numeri ← [1, 2, 3]
+    console.out ⇇ "§\n"(summa(numeri))
+    sit Crater crater ← Crater { mensurae = [4, 5] }
+    console.out ⇇ "§\n"(summaCrateris(crater))
+    varia tabula<textus, numerus> pondera ← vacua
+    pondera.pone("a", 10)
+    pondera.pone("b", 32)
+    console.out ⇇ "§\n"(summaPondereum(pondera))
+    console.out ⇇ "§\n"(numerateClaves(pondera))
+}
+
++++ text stdout
+6
+9
+42
+42

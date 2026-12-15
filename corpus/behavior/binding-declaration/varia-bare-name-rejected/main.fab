@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::varia_bare_name_rejected"
+locale = "la"
+diagnostics = ["E0288"]
+
++++ faber
+varia count ← 1

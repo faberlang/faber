@@ -1,0 +1,43 @@
++++ toml
+origin = "crates/radix-hir-rust/src/expr/type_check_emit_test.rs::static_nominal_est_decides_by_declared_type"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A class-typed operand tests by its declared type: the same class is true, a
+# different class is false, and the operand is evaluated once.
+class A {
+    mut int n = 0
+}
+
+class B {
+    mut int n = 0
+}
+
+fn make(mut int calls) → A {
+    calls ← calls + 1
+    return A {}
+}
+
+main {
+    let A a ← A {}
+    console.out ⇇ "§\n"(a ⊨ A)
+    console.out ⇇ "§\n"(a ⊨ B)
+    console.out ⇇ "§\n"(a ⊭ A)
+    console.out ⇇ "§\n"(a ⊭ B)
+    mut int calls ← 0
+    console.out ⇇ "§\n"(make(mut calls) ⊨ A)
+    console.out ⇇ "§\n"(calls)
+}
+
++++ text stdout
+true
+false
+false
+true
+true
+1

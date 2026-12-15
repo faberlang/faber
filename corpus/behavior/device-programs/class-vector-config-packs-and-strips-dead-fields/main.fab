@@ -1,0 +1,47 @@
++++ toml
+origin = "crates/faber/tests/run_default_engine_test.rs::strict_jit_flattens_vector_bearing_config_class_and_strips_dead_fields"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class LayerCfg {
+    let vector<f32, [4]> gain
+    let f32 eps
+    let bool unused_flag
+    let tensor<f32, [2, 2]> unused_buf
+}
+
+@ public
+kernel apply_cfg(LayerCfg cfg, tensor<f32, [4]> x, mut tensor<f32, [4]> dst) → void {
+    for from x at [i] thread lane let v {
+        let f32 scale ← cfg.gain.dot([1.0, 1.0, 1.0, 1.0] ↦ vector<f32, [4]>)
+        dst[[i]] ← v * scale + cfg.eps
+    }
+}
+
+main {
+    let tensor<f32, [2, 2]> unused_buf ← tf32[2, 2] {}
+    let LayerCfg cfg ← LayerCfg {
+        gain = [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>,
+        eps = 0.25,
+        unused_flag = true,
+        unused_buf = unused_buf
+    }
+    let tensor<f32, [4]> x ← [2.0, 4.0, 6.0, 8.0] ↦ tensor<f32, [4]>
+    mut tensor<f32, [4]> dst ← tf32[4] {}
+    apply_cfg(cfg, x, mut dst)
+    console.out ⇇ "§\n"(dst[[0]])
+    console.out ⇇ "§\n"(dst[[1]])
+    console.out ⇇ "§\n"(dst[[2]])
+    console.out ⇇ "§\n"(dst[[3]])
+}
+
++++ text stdout
+20.25
+40.25
+60.25
+80.25

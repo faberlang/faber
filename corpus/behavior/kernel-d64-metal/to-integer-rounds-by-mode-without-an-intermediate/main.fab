@@ -1,0 +1,85 @@
++++ toml
+origin = "radix cpu-device bug sweep"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# d64 to i64 by rounding mode, straight from the stored value (no wide intermediate):
+# floor, half_even (ties to even) and ceil, each with a recovery value. The cpu device
+# once read the raw mantissa here.
+@ public
+kernel k_floor(tensor<d64, [6]> a, mut tensor<i64, [6]> out) → void {
+    for from a at [i] thread lane let x {
+        out[i] ← x ↦ i64 via floor ⊥ 7
+    }
+}
+
+@ public
+kernel k_he(tensor<d64, [6]> a, mut tensor<i64, [6]> out) → void {
+    for from a at [i] thread lane let x {
+        out[i] ← x ↦ i64 via half_even ⊥ 7
+    }
+}
+
+@ public
+kernel k_ceil(tensor<d64, [6]> a, mut tensor<i64, [6]> out) → void {
+    for from a at [i] thread lane let x {
+        out[i] ← x ↦ i64 via ceil ⊥ 7
+    }
+}
+
+main {
+    mut tensor<d64, [6]> a ← tensor<d64, [6]> {}
+    a[0] ← 1.5
+    a[1] ← 2.5
+    a[2] ← -1.5
+    a[3] ← 0.12345678
+    a[4] ← -2.5
+    a[5] ← 300.7
+    mut tensor<i64, [6]> o ← tensor<i64, [6]> {}
+    k_floor(a, mut o)
+    console.out ⇇ "§\n"(o[0])
+    console.out ⇇ "§\n"(o[1])
+    console.out ⇇ "§\n"(o[2])
+    console.out ⇇ "§\n"(o[3])
+    console.out ⇇ "§\n"(o[4])
+    console.out ⇇ "§\n"(o[5])
+    k_he(a, mut o)
+    console.out ⇇ "§\n"(o[0])
+    console.out ⇇ "§\n"(o[1])
+    console.out ⇇ "§\n"(o[2])
+    console.out ⇇ "§\n"(o[3])
+    console.out ⇇ "§\n"(o[4])
+    console.out ⇇ "§\n"(o[5])
+    k_ceil(a, mut o)
+    console.out ⇇ "§\n"(o[0])
+    console.out ⇇ "§\n"(o[1])
+    console.out ⇇ "§\n"(o[2])
+    console.out ⇇ "§\n"(o[3])
+    console.out ⇇ "§\n"(o[4])
+    console.out ⇇ "§\n"(o[5])
+}
+
++++ text stdout
+1
+2
+-2
+0
+-3
+300
+2
+2
+-2
+0
+-2
+301
+2
+3
+-1
+1
+-2
+301

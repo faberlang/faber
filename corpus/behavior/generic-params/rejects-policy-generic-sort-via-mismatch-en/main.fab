@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+diagnostics = ["E1066"]
+
++++ faber
+import from "norma:console"
+
+class Item {
+    let int score
+}
+
+fn sort_by_score<via Dir>(list<Item> items) → list<Item> {
+    return sort via Dir from items let x {
+        return x.score
+    }
+}
+
+main {
+    let list<Item> items ← [Item { score ← 2 }, Item { score ← 1 }]
+    console.out ⇇ "§\n"(sort_by_score<via sum>(items))
+}

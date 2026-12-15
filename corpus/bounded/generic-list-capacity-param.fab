@@ -1,0 +1,36 @@
++++ toml
+term = "generic-list-capacity-param"
+kind = "accept"
+grammar = ["functio_decl", "generic_params", "generic_param", "size_param", "param_list", "parameter", "return_clause", "redde_stmt", "type_annotation", "type_arguments", "type_argument", "call_expr", "call_suffix", "call_type_args", "call_type_arg", "call_size_arg", "argument_list", "argument", "incipit_stmt", "fixum_decl", "nota_stmt", "array_literal", "expression", "literal", "conversio_expr", "equality", "equality_tail"]
+category = "generic"
+locale = "en"
+summary = "Explicit type and size arguments reach a Rust const-generic call."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn first<T, size N>(list<T, [N]> xs) → T {
+    return xs[0]
+}
+
+fn first_pair<T, size N>(list<T, [N]> left, list<T, [N]> right) → T {
+    return right[0]
+}
+
+main {
+    let list<int, [3]> numbers ← [4, 5, 6]
+    console.out ⇇ "§\n"( first<int, size 3>(numbers))
+    console.out ⇇ "§\n"( first_pair<int, size 3>(numbers, numbers))
+
+    let list<b8> raw ← |de ad be|
+    let list<b8, [3]> bytes ← raw ↦ list<b8, [3]>
+    console.out ⇇ "§\n"( first<b8, size 3>(bytes) ≡ 222)
+}
+
++++ text stdout
+4
+4
+true

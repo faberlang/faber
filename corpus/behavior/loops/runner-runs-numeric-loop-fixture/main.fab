@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_numeric_loop_fixture"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia numerus summa ← 0
+
+    itera ab 1 … 3 sit n {
+        summa ← summa + n
+    }
+
+    console.out ⇇ "§\n"(summa)
+}
+
++++ text stdout
+6

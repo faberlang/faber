@@ -1,0 +1,55 @@
++++ toml
+origin = "complex tensor byte encoding"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<cf32> cells ← [cf32 { re ← 1.0, im ← -2.0 }]
+    let tensor<cf32, [1]> t ← cells ↦ tensor<cf32, [1]>
+    let list<b8> le ← t ↦ list<b8> via le
+    let list<b8> be ← t ↦ list<b8> via be
+    console.out ⇇ "§\n"(le[2])
+    console.out ⇇ "§\n"(le[3])
+    console.out ⇇ "§\n"(le[7])
+    console.out ⇇ "§\n"(be[0])
+    console.out ⇇ "§\n"(be[1])
+    console.out ⇇ "§\n"(be[4])
+    let list<cf64> wide_cells ← [cf64 { re ← 1.0, im ← -2.0 }]
+    let tensor<cf64, [1]> wide ← wide_cells ↦ tensor<cf64, [1]>
+    let list<b8> wide_be ← wide ↦ list<b8> via be
+    console.out ⇇ "§\n"(wide_be[0])
+    console.out ⇇ "§\n"(wide_be[1])
+    console.out ⇇ "§\n"(wide_be[8])
+    let list<b8> known ← [63, 240, 0, 0, 0, 0, 0, 0, 192, 0, 0, 0, 0, 0, 0, 0]
+    let tensor<cf64, [1]> decoded ← known ↦ tensor<cf64, [1]> via be
+    console.out ⇇ "§\n"(decoded[[0]])
+    let list<b8> wrong_count ← []
+    let tensor<cf64, [1]> recovered ← wrong_count ↦ tensor<cf64, [1]> via be ⊥ wide
+    console.out ⇇ "§\n"(recovered[[0]])
+    let list<b8, [4]> fallback ← |AA| ↦ list<b8, [4]>
+    let list<b8, [4]> short ← t ↦ list<b8, [4]> via le ⊥ fallback
+    console.out ⇇ "§\n"(short[0])
+    let list<b8, [8]> backup ← |FF| ↦ list<b8, [8]>
+    let list<b8, [8]> exact ← t ↦ list<b8, [8]> via be ⊥ backup
+    console.out ⇇ "§\n"(exact[0])
+}
+
++++ text stdout
+0x80
+0x3f
+0xc0
+0x3f
+0x80
+0xc0
+0x3f
+0xf0
+0xc0
+1.0 - 2.0i
+1.0 - 2.0i
+0xaa
+0x3f

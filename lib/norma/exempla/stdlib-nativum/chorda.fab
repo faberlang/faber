@@ -1,0 +1,40 @@
++++ toml
+term = "chorda"
+kind = "concept"
+category = "stdlib"
+canonical = false
+summary = "Native stdlib chorda v1 subset: cord and UTF-8 mechanical trio."
+syntax = "norma:chorda — encode | decode | try_decode"
+related = ["chorda", "stdlib-nativum", "textus"]
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+
+
+# stdlib-nativum/chorda — chorda v1 subset (cord + UTF-8 mechanical trio)
+#
+# EXPECTED OUTPUT:
+#   amor
+#   alpha_beta_gamma
+#   2
+#   verum
+#   Salve
+#   Salve
+
+import from "norma:text" let chorda
+
+main {
+    console.out ⇇ "§\n"(chorda.reverse("roma"))
+    console.out ⇇ "§\n"(chorda.join(["alpha", "beta", "gamma"], "_"))
+    console.out ⇇ "§\n"(chorda.count("banana", "an"))
+    console.out ⇇ "§\n"(chorda.is_palindrome("anna"))
+    let list<b8> raw ← chorda.encode("Salve")
+    console.out ⇇ "§\n"(chorda.decode(raw))
+    let list<b8> probe ← chorda.encode("Salve")
+    console.out ⇇ "§\n"(chorda.try_decode(probe))
+    console.out ⇇ "§\n"(chorda.keep_between("hello7!", "a", "z"))
+    console.out ⇇ "§\n"(chorda.collapse_spaces("  foo   bar  "))
+    console.out ⇇ "§\n"(chorda.split_n("a=b=c", "=", 2).first())
+}

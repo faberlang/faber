@@ -1,0 +1,43 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "A later dynamic step is checked even when an earlier implied range is empty."
+syntax = "for exclusive <end> with inclusive <end> step <step> let <i> with <j> { … }"
+related = ["for", "exclusive", "inclusive"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn bound(int n) → int {
+    console.out ⇇ "§ §\n"("bound", n)
+    return n
+}
+
+fn stride(int n) → int {
+    console.out ⇇ "§ §\n"("step", n)
+    return n
+}
+
+main {
+    for exclusive bound(-1) step stride(2) with inclusive bound(0) step stride(0) let i with j {
+        console.out ⇇ "§ § §\n"("unreachable", i, j)
+    }
+}
+
++++ text stdout
+bound -1
+step 2
+bound 0
+step 0

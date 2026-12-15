@@ -1,0 +1,56 @@
++++ toml
+origin = "crates/radix-module/src/mir/queue_stack_test.rs::queue_stack_elementwise_uses_live_window_kind_and_both_broadcast_directions"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Queue/stack arithmetic preserves the live window, the collection kind and
+# the operand order, and broadcasts in both directions.
+incipit {
+    varia queue<numerus> q ← vacua
+    q.appende(1)
+    q.appende(2)
+    varia queue<numerus> r ← vacua
+    r.appende(10)
+    r.appende(20)
+    sit queue<numerus> sum ← q + r
+    sit queue<numerus> scaled ← q * 3
+
+    itera ex sum sit item {
+        console.out ⇇ "§\n"(item)
+    }
+
+    itera ex 3 - q sit item {
+        console.out ⇇ "§\n"(item)
+    }
+
+    itera ex scaled sit item {
+        console.out ⇇ "§\n"(item)
+    }
+
+    varia stack<numerus> a ← vacua
+    a.appende(2)
+    a.appende(4)
+    varia stack<numerus> b ← vacua
+    b.appende(1)
+    b.appende(3)
+    sit stack<numerus> products ← a ⊙ b
+
+    itera ex products sit item {
+        console.out ⇇ "§\n"(item)
+    }
+}
+
++++ text stdout
+11
+22
+2
+1
+3
+6
+12
+2

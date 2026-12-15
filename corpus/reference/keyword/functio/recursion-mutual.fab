@@ -1,0 +1,73 @@
++++ toml
+embed = true
+term = "functio"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "si_stmt", "arm", "comparison", "equality", "equality_tail", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "argument", "incipit_stmt", "expression", "literal", "nota_stmt", "ternary"]
+category = "function"
+canonical = false
+summary = "Mutual recursion, deep binary recursion, and tail-shaped recursion through the value conditional."
+syntax = "fn f() → T { … f(…) … }"
+related = ["redde", "ternarius"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# functio — mutual, binary, and tail-shaped recursion
+#
+# This exemplar exercises calls between functions, branching recursion, and
+# recursive calls selected by the value conditional.
+# =============================================================================
+
+fn isEven(int n) → bool {
+    if n ≡ 0 then return true
+
+    return isOdd(n - 1)
+}
+
+fn isOdd(int n) → bool {
+    if n ≡ 0 then return false
+
+    return isEven(n - 1)
+}
+
+fn fib(int n) → int {
+    return when n ≼ 1 then n else fib(n - 1) + fib(n - 2)
+}
+
+fn ack(int m, int n) → int {
+    if m ≡ 0 then return n + 1
+
+    if n ≡ 0 then return ack(m - 1, 1)
+
+    return ack(m - 1, ack(m, n - 1))
+}
+
+fn gcd(int a, int b) → int {
+    return when b ≡ 0 then a else gcd(b, a % b)
+}
+
+fn pow(int b, int e) → int {
+    return when e ≡ 0 then 1 else b * pow(b, e - 1)
+}
+
+main {
+    console.out ⇇ "§\n"(isEven(10))
+    console.out ⇇ "§\n"(isOdd(7))
+    console.out ⇇ "§\n"(fib(15))
+    console.out ⇇ "§\n"(ack(2, 3))
+    console.out ⇇ "§\n"(gcd(48, 18))
+    console.out ⇇ "§\n"(pow(2, 62))
+}
+
++++ text stdout
+true
+true
+610
+9
+6
+4611686018427387904

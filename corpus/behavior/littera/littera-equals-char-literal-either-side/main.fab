@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/littera_test.rs::littera_equals_char_literal_either_side"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(textus s) → numerus {
+    varia numerus n ← 0
+
+    itera ex s sit c {
+        si c ≡ 'o' {
+            n ← n + 1
+        }
+
+        si 'a' ≡ c {
+            n ← n + 1
+        }
+
+        si c ≢ 'z' {
+            n ← n + 1
+        }
+    }
+
+    redde n
+}

@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/ad_routes_test.rs::malformed_route_is_rejected"
+locale = "la"
+diagnostics = ["E1462"]
+
++++ faber
+@ ad 'plain'
+functio f() { }

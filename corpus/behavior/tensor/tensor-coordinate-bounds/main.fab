@@ -1,0 +1,19 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor get invalid index"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<numerus, [2, 2]> grid ← vacua
+    varia numerus index ← 0
+    index ← index + 2
+    console.out ⇇ "§\n"(grid[[index, 0]])
+}

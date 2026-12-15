@@ -1,0 +1,45 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr"]
+canonical = false
+summary = "Optional records compare their presence and fields."
+syntax = "<optional> ≡ <optional>"
+related = ["reduce", "max"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Pair {
+    let int x
+    let int ∪ none y
+}
+
+main {
+    let Pair ∪ none absent ← null
+    let Pair ∪ none other ← null
+    let Pair ∪ none a ← Pair { x = 1, y = null }
+    let Pair ∪ none b ← Pair { x = 1, y = null }
+    let Pair ∪ none c ← Pair { x = 1, y = 0 }
+    let Pair ∪ none d ← Pair { x = 2, y = null }
+    console.out ⇇ "§\n"(absent ≡ other)
+    console.out ⇇ "§\n"(absent ≡ a)
+    console.out ⇇ "§\n"(a ≡ b)
+    console.out ⇇ "§\n"(a ≡ c)
+    console.out ⇇ "§\n"(a ≡ d)
+    console.out ⇇ "§\n"(c ≢ d)
+}
+
++++ text stdout
+true
+false
+true
+false
+false
+true

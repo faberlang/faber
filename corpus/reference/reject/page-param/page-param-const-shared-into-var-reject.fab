@@ -1,0 +1,20 @@
++++ toml
+embed = true
+term = "pages"
+kind = "reject"
+grammar = ["fab_file", "generic_params", "generic_param", "page_param"]
+category = "page-param"
+canonical = false
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1662"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad<page P>(P a) → words[32] {
+    let P c ← a
+    mut P b ← c
+    return b[0]
+}

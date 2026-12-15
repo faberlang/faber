@@ -1,0 +1,27 @@
++++ toml
+locale = "la"
+
+[build]
+target = "clif"
+
++++ faber
+importa ex "norma:console"
+
+@ publica
+nucleum opus(tensor<f32, [4]> src, varia tensor<f32, [4]> dst) → vacuum {
+    itera ex src apud [i] filum group sit v { dst[[i]] ← v }
+}
+
+incipit {
+    sit tensor<f32, [4]> src ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    varia tensor<f32, [4]> dst ← tf32[4] {}
+    opus(src, varia dst)
+
+    itera ante 4 sit i { console.out ⇇ "§\n"( dst[[i]]) }
+}
+
++++ text stdout
+1.0
+2.0
+3.0
+4.0

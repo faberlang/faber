@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::unmarked_capturing_closure_behavior_is_unchanged"
+locale = "la"
+diagnostics = ["E0887"]
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit numerus seed ← 2
+    sit _ closure ← functio (numerus value) ∴ value + seed
+}

@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-hir-rust/src/expr/index_place_emit_test.rs::nested_list_element_store_projects_through_get_mut"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A store through two indices writes the inner element.
+main {
+    mut list<list<int>> grid ← [[1, 2], [3, 4]]
+    grid[1][0] ← 30
+    console.out ⇇ "§\n"(grid[1][0])
+    console.out ⇇ "§\n"(grid[0][0])
+    console.out ⇇ "§\n"(grid)
+}
+
++++ text stdout
+30
+1
+[[1, 2], [30, 4]]

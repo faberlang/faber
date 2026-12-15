@@ -1,0 +1,10 @@
++++ toml
+locale = "la"
+diagnostics = ["E0489"]
+
++++ faber
+@ contract { target = "evm" }
+genus Arithmetic {
+    @ publica
+    functio add(numerus a, numerus b) → numerus { redde a + b }
+}

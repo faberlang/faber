@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+diagnostics = ["E1836"]
+
++++ faber
+type Bytes<size N> = vector<i8, [N]>
+fn wrong_alias(vector<i8, [4]> a, Bytes<3> b) → i32 {
+    return a.dot4(b)
+}
+fn wrong_width(vector<i8, [3]> a, vector<i8, [3]> b) → i32 {
+    return a.dot4(b)
+}
+fn wrong_integer(vector<i16, [4]> a, vector<i16, [4]> b) → i32 {
+    return a.dot4(b)
+}
+fn wrong_float(vector<f32, [4]> a, vector<f32, [4]> b) → i32 {
+    return a.dot4(b)
+}
+main {}

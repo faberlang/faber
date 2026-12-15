@@ -1,0 +1,34 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "range_expr"]
+canonical = false
+summary = "A single-precision range conversion does not use its literal recovery."
+syntax = "reduce via first from <start> … <end> let <binder> ↦ f32 ⊥ <fallback> { return <predicate> }"
+related = ["reduce", "first"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+# Rust emitter limitation: faber-emit-rust lacks reduction binder conversion lowering.
+[case.targets.rust]
+diagnostics = ["E0025"]
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"( reduce via first from 0 … 2 let x ↦ f32 ⊥ 9.0 { return x ≻ 0.0 })
+    console.out ⇇ "§\n"( reduce via first from 16777217 … 16777218 let x ↦ f32 ⊥ 9.0 { return x ≻ 16777216.0 })
+    console.out ⇇ "§\n"( reduce via first reverse -2 … 0 let x ↦ f32 ⊥ 9.0 { return x ≺ 0.0 })
+    console.out ⇇ "§\n"( reduce via first exclusive -1 let x ↦ f32 ⊥ 9.0 { return x ≻ 0.0 })
+}
+
++++ text stdout
+1
+16777218
+-1
+none

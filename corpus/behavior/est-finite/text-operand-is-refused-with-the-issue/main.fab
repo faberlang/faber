@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/est_finite_test.rs::float_classification_methods_reject_integer_and_string_receivers"
+locale = "la"
+diagnostics = ["E0547"]
+
++++ faber
+functio malus(textus valor) → bivalens {
+    redde valor.finite()
+}
+
+incipit {
+    tacet
+}

@@ -1,0 +1,40 @@
++++ toml
+locale = "en"
+summary = "Kernel-side permute: a @ kernel returns a permute view directly and a second kernel negates a two-axis transpose view."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn permute_view(tf32[2, 3] x) → tf32[3, 2] {
+    return x.permute<tf32[3, 2]>()
+}
+
+@ kernel
+@ public
+fn negated_swap(tf32[2, 3] x) → tf32[3, 2] {
+    let tf32[3, 2] y ← x.transpose(axis 0, axis 1)
+    return -y
+}
+
+main {
+    mut tf32[2, 3] x ← tf32[2, 3] {}
+    x[[0, 0]] ← 1.0
+    x[[0, 1]] ← 2.0
+    x[[0, 2]] ← 3.0
+    x[[1, 0]] ← 4.0
+    x[[1, 1]] ← 5.0
+    x[[1, 2]] ← 6.0
+    let tf32[3, 2] a ← permute_view(x)
+    let tf32[3, 2] b ← negated_swap(x)
+    console.out ⇇ "§ § § § § §\n"(a[[0, 0]], a[[0, 1]], a[[1, 0]], a[[1, 1]], a[[2, 0]], a[[2, 1]])
+    console.out ⇇ "§ § § § § §\n"(b[[0, 0]], b[[0, 1]], b[[1, 0]], b[[1, 1]], b[[2, 0]], b[[2, 1]])
+}
+
++++ text stdout
+1.0 4.0 2.0 5.0 3.0 6.0
+-1.0 -4.0 -2.0 -5.0 -3.0 -6.0

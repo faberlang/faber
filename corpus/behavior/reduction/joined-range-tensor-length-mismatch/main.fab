@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+diagnostics = ["E0924"]
+
+[build]
+target = "clif"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn fold(tensor<int, [4]> a) → int {
+    return reduce via sum exclusive 3 with a let i with x { return i + x }
+}
+main { }

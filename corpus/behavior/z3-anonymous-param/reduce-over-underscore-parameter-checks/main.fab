@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/z3_anonymous_param_test.rs::reduce_over_underscore_parameter_checks"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ kernel
+@ public
+fn fold(tensor<f32, [_, _]> a, mut tensor<f32, [1]> out) → void {
+    out[[0]] ← reduce via max from a at [i, j] thread lane let c {
+        return c
+    } coalesce 0.0
+}
+
+main {
+}

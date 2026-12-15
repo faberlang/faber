@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/route_serve_test.rs::unknown_route_stays_unrouted"
+locale = "la"
+
+diagnostics = ["E1934"]
+
+[routes]
+nusquam = "@demo/nusquam"
+
++++ faber
+importa ex "norma:console"
+
+# Literal unknown routes fail closed during package route resolution.
+incipit {
+    console.out ⇇ "§\n"(ad 'nusquam:via' ("x") ↦ textus)
+}

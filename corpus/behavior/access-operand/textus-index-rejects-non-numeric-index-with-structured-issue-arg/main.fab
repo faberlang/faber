@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/access_operand_test.rs::textus_index_rejects_non_numeric_index_with_structured_issue_arg"
+locale = "la"
+diagnostics = ["E1293"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit textus value ← "abc"
+  console.out ⇇ "§\n"(value["x"])
+}

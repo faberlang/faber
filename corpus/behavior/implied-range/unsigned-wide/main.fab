@@ -1,0 +1,51 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn collect(u64 n) → list<u64> {
+    mut list<u64> values ← []
+
+    for exclusive n let i {
+        values.append(i)
+    }
+
+    return values
+}
+
+fn fill(u64 n) → list<int> {
+    mut list<int> values ← []
+
+    for exclusive n let i {
+        values.append(7)
+    }
+
+    return values
+}
+
+fn first(u64 n) → u64 {
+    for inclusive n let i {
+        return i
+    }
+
+    return 99
+}
+
+main {
+    console.out ⇇ "§\n"(collect(0))
+    console.out ⇇ "§\n"(collect(3))
+    console.out ⇇ "§\n"(fill(3))
+    console.out ⇇ "§\n"(first(0))
+    console.out ⇇ "§\n"(first(18446744073709551615))
+}
+
++++ text stdout
+[]
+[0, 1, 2]
+[7, 7, 7]
+0
+0

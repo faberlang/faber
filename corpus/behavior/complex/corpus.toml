@@ -1,0 +1,3 @@
+# Exercise the complex behavior cases as a standalone corpus suite.
+version = 1
+cases_dir = "."

@@ -1,0 +1,37 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# N4b: stat, spawn, interval, and plaintext TCP listen on both runtimes.
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:time"
+
+import from "norma:net"
+
+import from "norma:net/listener"
+
+main {
+    let string dir ← fs.temp_dir()
+    let string path ← fs.join([dir, "n4b-stat.txt"])
+    fs.write_file(path, "stat")
+    let fs.FileStatus info ← fs.stat(path)
+    assert info.byte_length ≡ 4
+    assert info.is_directory ≡ false
+    fs.delete(path)
+    let process.Subprocess child ← process.spawn(["true"])
+    assert child.pid ≻ 0
+    let time.Ticker ticks ← time.interval(0)
+    let instant<ns> first ← ticks.next()
+    assert (first ↦ string).length() ≻ 0
+    let listener.Listener server ← net.listen(0)
+    let int port ← server.port()
+    assert port ≻ 0
+    server.close()
+    console.out ⇇ "§\n"( "n4b-ok")
+}

@@ -1,0 +1,5 @@
+{
+  "tier": "preview",
+  "fixture": "tests/numerics.fab",
+  "contains": "stablehlo."
+}

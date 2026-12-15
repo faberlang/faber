@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/contract_bound_test.rs::interface_assoc_size_ordinary_const_is_not_supply"
+locale = "la"
+diagnostics = ["E0894"]
+
++++ faber
+# An ordinary const field of the same name is not a checked supply:
+# the row stays unsatisfied and conformance reports it.
+implendum Mensuratum {
+    fixum magnitudo N
+    functio lege() → numerus
+}
+
+genus Tabula implet Mensuratum {
+    fixum numerus N = 3
+
+    functio lege() → numerus { redde 1 }
+}
+
+incipit { }

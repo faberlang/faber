@@ -1,0 +1,173 @@
++++ toml
+locale = "en"
+
++++ faber
+# HIR S-expression navigation, DefId decoding, and type-table helpers for `faber-emit-fortran`.
+
+import from "norma:sexp"
+
+const int DEF_BASE_BUILTIN = 0
+const int DEF_BASE_USER = 4096
+const int DEF_BASE_HIR_SYNTH = 1000000
+const int DEF_BASE_CLOSURE = 1073741824
+const int DEF_BASE_PKG_MIR = 2000000000
+const int DEF_BASE_PROVIDER = 2147479552
+const int DEF_BASE_COMPANION = 2147483648
+
+@ public
+fn head_sym(sexp.Tree tree, int node_id) → string {
+    if node_id ≺ 0 or ¬sexp.is_list(tree, node_id) then return ""
+
+    let list<int> ks ← sexp.kids_of(tree, node_id)
+
+    if ks.length() ≡ 0 then return ""
+
+    return sexp.text(tree, ks[0])
+}
+
+@ public
+fn is_nil(sexp.Tree tree, int node_id) → bool {
+    if node_id ≺ 0 then return true
+
+    if sexp.is_list(tree, node_id) then return false
+
+    let string raw ← sexp.text(tree, node_id)
+    return raw ≡ "#nil" or raw ≡ "nil"
+}
+
+@ public
+fn kids_or_empty(sexp.Tree tree, int node_id) → list<int> {
+    if node_id ≽ 0 and sexp.is_list(tree, node_id) then return sexp.kids_of(tree, node_id)
+
+    return []
+}
+
+@ public
+fn find_child_by_tag(sexp.Tree tree, int list_id, string tag) → int {
+    if list_id ≺ 0 or ¬sexp.is_list(tree, list_id) then return -1
+
+    mut bool first ← true
+
+    for from sexp.kids_of(tree, list_id) let kid {
+        if first {
+            first ← false
+            continue
+        }
+
+        if head_sym(tree, kid) ≡ tag then return kid
+    }
+
+    return -1
+}
+
+@ public
+fn parse_int_atom(sexp.Tree tree, int node_id) → int {
+    if node_id ≺ 0 or sexp.is_list(tree, node_id) then return -1
+
+    let string raw ← sexp.text(tree, node_id)
+    return raw ↦ int ⊥ (-1)
+}
+
+@ public
+fn parse_bool_atom(sexp.Tree tree, int node_id) → bool {
+    if node_id ≺ 0 or sexp.is_list(tree, node_id) then return false
+
+    let string raw ← sexp.text(tree, node_id)
+    return raw ≡ "#t" or raw ≡ "#true" or raw ≡ "true"
+}
+
+@ public
+fn atom_text(sexp.Tree tree, int node_id) → string {
+    if node_id ≺ 0 or sexp.is_list(tree, node_id) then return ""
+
+    return sexp.text(tree, node_id)
+}
+
+fn def_band_base(string band) → int {
+    switch band {
+        case "builtin" { return DEF_BASE_BUILTIN }
+        case "user" { return DEF_BASE_USER }
+        case "hir-synthetic" { return DEF_BASE_HIR_SYNTH }
+        case "closure-lift" { return DEF_BASE_CLOSURE }
+        case "package-mir-synthetic" { return DEF_BASE_PKG_MIR }
+        case "provider" { return DEF_BASE_PROVIDER }
+        case "companion" { return DEF_BASE_COMPANION }
+        default { return -1 }
+    }
+}
+
+@ public
+fn decode_def_id(sexp.Tree tree, int node_id) → int {
+    if node_id ≺ 0 or ¬sexp.is_list(tree, node_id) then return -1
+
+    let list<int> ks ← sexp.kids_of(tree, node_id)
+
+    if ks.length() ≺ 3 or head_sym(tree, node_id) ≢ "def" then return -1
+
+    let int base ← def_band_base(sexp.text(tree, ks[1]))
+
+    if base ≺ 0 then return -1
+
+    let int idx ← parse_int_atom(tree, ks[2])
+
+    if idx ≺ 0 then return -1
+
+    return base + idx
+}
+
+@ public
+fn extract_type_nodes(sexp.Tree tree, int root) → list<int> {
+    let int tt ← find_child_by_tag(tree, root, "type-table")
+
+    if tt ≺ 0 then return []
+
+    let int types_sec ← find_child_by_tag(tree, tt, "types")
+
+    if types_sec ≺ 0 then return []
+
+    let list<int> ks ← kids_or_empty(tree, types_sec)
+    mut list<int> out ← []
+
+    for range 1 ‥ ks.length() let idx {
+        out.append(ks[idx])
+    }
+
+    return out
+}
+
+@ public
+fn type_node(list<int> type_nodes, int ty_id) → int {
+    if ty_id ≺ 0 or ty_id ≽ type_nodes.length() then return -1
+
+    return type_nodes[ty_id]
+}
+
+@ public
+fn resolve_alias_node(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
+    let int nid ← type_node(type_nodes, ty_id)
+
+    if nid ≺ 0 then return -1
+
+    if head_sym(tree, nid) ≡ "alias" {
+        let list<int> ks ← kids_or_empty(tree, nid)
+
+        if ks.length() ≽ 3 then return resolve_alias_node(tree, type_nodes, parse_int_atom(tree, ks[2]))
+    }
+
+    return nid
+}
+
+@ public
+fn tree_contains_tag(sexp.Tree tree, int node_id, string target_tag) → bool {
+    if node_id ≺ 0 or ¬sexp.is_list(tree, node_id) then return false
+
+    let list<int> ks ← sexp.kids_of(tree, node_id)
+
+    if ks.length() ≻ 0 and sexp.text(tree, ks[0]) ≡ target_tag then return true
+
+    for from ks let child {
+        if tree_contains_tag(tree, child, target_tag) then return true
+    }
+
+    return false
+}

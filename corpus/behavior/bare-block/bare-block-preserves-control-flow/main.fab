@@ -1,0 +1,78 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn sign(f64 x) → string {
+    {
+        if x ≺ 0.0 {
+            return "negative"
+        }
+    }
+
+    return "non-negative"
+}
+
+fn skip_two(f64 n) → f64 {
+    mut f64 total ← 0.0
+    mut f64 i ← 0.0
+
+    for ∞ while i ≺ n {
+        {
+            if i ≡ 2.0 {
+                i ← i + 1.0
+                continue
+            }
+        }
+
+        total ← total + i
+        i ← i + 1.0
+    }
+
+    return total
+}
+
+fn stop_at(f64 limit) → f64 {
+    mut f64 total ← 0.0
+    mut f64 i ← 0.0
+
+    for ∞ while i ≺ 10.0 {
+        {
+            if total ≻ limit {
+                break
+            }
+        }
+
+        total ← total + i
+        i ← i + 1.0
+    }
+
+    return total
+}
+
+main {
+    console.out ⇇ "§\n"(sign(-1.0))
+    console.out ⇇ "§\n"(skip_two(5.0))
+    console.out ⇇ "§\n"(stop_at(4.0))
+
+    mut int total ← 11
+    {
+        let int inner ← 5
+        console.out ⇇ "§\n"(inner)
+    }
+    console.out ⇇ "§\n"(total)
+    let int inner ← 13
+    console.out ⇇ "§\n"(inner)
+}
+
++++ text stdout
+negative
+8.0
+6.0
+5
+11
+13

@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "list to words conversion failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A list<b32> whose length misses the target word count traps at run time; the
+# carrier text names both sides in English (words, not the canonical label).
+main {
+    let list<b32> short ← [0x00000001_b32]
+    let words[2] bad ← short ↦ words[2]
+    console.out ⇇ "§\n"(bad[0])
+}

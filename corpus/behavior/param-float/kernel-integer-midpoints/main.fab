@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel encode(tensor<u32, [4]> input, mut tensor<u32, [4]> output) → void {
+    for from input at [i] thread lane let value {
+        let float[0, 8, 0] encoded ← value ↦ float[0, 8, 0]
+        output[[i]] ← (encoded ↦ b8) ↦ u8 ↦ u32
+    }
+}
+
+main {
+    let tensor<u32, [4]> input ← [25165823, 25165824, 25165825, 4294967295] ↦ tensor<u32, [4]>
+    mut tensor<u32, [4]> output ← tensor<u32, [4]> {}
+    encode(input, mut output)
+    console.out ⇇ "§\n"(output[0])
+    console.out ⇇ "§\n"(output[1])
+    console.out ⇇ "§\n"(output[2])
+    console.out ⇇ "§\n"(output[3])
+}
+
++++ text stdout
+151
+152
+152
+159

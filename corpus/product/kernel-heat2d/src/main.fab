@@ -1,0 +1,374 @@
++++ toml
+locale = "en"
+
+[case]
+category = "kernel"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:process"
+
+import from "norma:time"
+
+# Five-point integer heat stencil on a rank-two grid: ping-pong buffers,
+# interior = (up + down + left + right + 4⋅center) / 8, edges zero. The
+# division by eight keeps every store provably in range (five full i32
+# loads divided by eight still land inside i32), so the cells stay
+# trapping i32. The same kernels and host loop run under every placement.
+@ public
+kernel initialize<size R, size C>(mut tensor<i32, [R, C]> m) → void {
+    for from m at [r, c] thread lane let old {
+        if r ≡ 0 or c ≡ 0 or r ≅ R - 1 or c ≅ C - 1 {
+            m[[r, c]] ← 0
+        }
+        else {
+            m[[r, c]] ← (7 * r + 11 * c + 3) % 256 ↦ i32 ⊥ 0
+        }
+    }
+}
+
+@ public
+kernel step_kernel<size R, size C>(tensor<i32, [R, C]> source, mut tensor<i32, [R, C]> destination) → void {
+    for from source at [r, c] thread lane let center {
+        if r ≡ 0 or c ≡ 0 or r ≅ R - 1 or c ≅ C - 1 {
+            destination[[r, c]] ← 0
+        }
+        else {
+            destination[[r, c]] ← (source[[r - 1, c]] + source[[r + 1, c]] + source[[r, c - 1]] + source[[r, c + 1]] + 4 * center) / 8
+        }
+    }
+}
+
+@ public
+kernel total<size R, size C>(tensor<i32, [R, C]> source, mut tensor<i32, [1]> result) → void {
+    result[[0]] ← reduce via sum from source at [r, c] thread lane let value {
+        return value
+    }
+}
+
+fn solve<size R, size C>(mut tensor<i32, [R, C]> a, mut tensor<i32, [R, C]> b, mut tensor<i32, [1]> result, mut list<i32> output, int steps) → void {
+    # Every solve starts from the pinned initial grid. The output list is
+    # reused by the caller and contains K sums followed by all R⋅C final
+    # cells in row-major order.
+    initialize(mut a)
+
+    for exclusive steps let step {
+        if step % 2 ≡ 0 {
+            step_kernel(a, mut b)
+            total(b, mut result)
+        }
+        else {
+            step_kernel(b, mut a)
+            total(a, mut result)
+        }
+
+        output.append(result[[0]])
+    }
+
+    if steps % 2 ≡ 0 {
+        for from a at [r, c] let value {
+            output.append(value)
+        }
+    }
+    else {
+        for from b at [r, c] let value {
+            output.append(value)
+        }
+    }
+}
+
+main {
+    let list<string> argv ← process.argv()
+    let int rows ← argv.get(0) coalesce "12" ↦ int ⊥ 12
+    let int cols ← argv.get(1) coalesce "8" ↦ int ⊥ 8
+    let int steps ← argv.get(2) coalesce "2" ↦ int ⊥ 2
+    let int duration_ms ← argv.get(3) coalesce "0" ↦ int ⊥ 0
+
+    if rows ≺ 3 or cols ≺ 3 or steps ≺ 1 or duration_ms ≺ 0 {
+        panic "heat2d needs at least a 3x3 grid, one step, and a non-negative duration"
+    }
+
+    let int cells ← rows * cols
+
+    if duration_ms ≡ 0 {
+        let size R ← rows
+        let size C ← cols
+        mut tensor<i32, [size R, size C]> a ← ti32[size R, size C] {}
+        mut tensor<i32, [size R, size C]> b ← ti32[size R, size C] {}
+        mut tensor<i32, [1]> result ← ti32[1] {}
+        mut list<i32> output ← []
+        solve(mut a, mut b, mut result, mut output, steps)
+        console.out ⇇ "§\n"("sums")
+
+        for exclusive steps let i {
+            console.out ⇇ "§\n"(output[i])
+        }
+
+        console.out ⇇ "§\n"("field")
+
+        for exclusive cells let i {
+            console.out ⇇ "§\n"(output[steps + i])
+        }
+    }
+    else {
+        let int session_started_ns ← time.monotonic()
+        let size R ← rows
+        let size C ← cols
+        mut tensor<i32, [size R, size C]> a ← ti32[size R, size C] {}
+        mut tensor<i32, [size R, size C]> b ← ti32[size R, size C] {}
+        mut tensor<i32, [1]> result ← ti32[1] {}
+        mut list<i32> output ← []
+        let int warmup_started_ns ← time.monotonic()
+        solve(mut a, mut b, mut result, mut output, steps)
+        mut int warmup_token ← 0
+
+        for from output let value {
+            warmup_token ← warmup_token + value
+        }
+
+        let int warmup_solve_ns ← time.monotonic() - warmup_started_ns
+        let int window_started_ns ← time.monotonic()
+        let int window_ns ← duration_ms * 1000000
+        let int deadline_ns ← window_started_ns + window_ns
+
+        mut int completed_solves ← 0
+        mut int attempted_solves ← 0
+        mut int first_completion_ns ← -1
+        mut int unfinished_at_deadline ← 0
+        mut int unfinished_latency_ns ← -1
+        mut int unfinished_token ← -1
+        mut int drain_ns ← 0
+        mut int latency_probe_ns ← -1
+        mut int latency_probe_token ← -1
+        mut list<int> latency_ns ← []
+        mut list<int> completion_tokens ← []
+        mut bool keep_running ← true
+
+        for ∞ while keep_running {
+            let int solve_started_ns ← time.monotonic()
+
+            if solve_started_ns ≺ deadline_ns {
+                attempted_solves ← attempted_solves + 1
+
+                for ∞ while output.length() ≻ 0 {
+                    output.remove_last()
+                }
+
+                solve(mut a, mut b, mut result, mut output, steps)
+                mut int result_token ← 0
+
+                for from output let value {
+                    result_token ← result_token + value
+                }
+
+                let int solve_completed_ns ← time.monotonic()
+
+                if solve_completed_ns ≺ deadline_ns {
+                    completed_solves ← completed_solves + 1
+                    latency_ns.append(solve_completed_ns - solve_started_ns)
+                    completion_tokens.append(result_token)
+
+                    if first_completion_ns ≺ 0 {
+                        first_completion_ns ← solve_completed_ns - window_started_ns
+                    }
+                }
+                else {
+                    unfinished_at_deadline ← 1
+                    unfinished_latency_ns ← solve_completed_ns - solve_started_ns
+                    unfinished_token ← result_token
+                    drain_ns ← solve_completed_ns - deadline_ns
+                    keep_running ← false
+                }
+            }
+            else {
+                keep_running ← false
+            }
+        }
+
+        if completed_solves ≡ 0 {
+            let int probe_started_ns ← time.monotonic()
+
+            for ∞ while output.length() ≻ 0 {
+                output.remove_last()
+            }
+
+            solve(mut a, mut b, mut result, mut output, steps)
+            mut int probe_token ← 0
+
+            for from output let value {
+                probe_token ← probe_token + value
+            }
+
+            latency_probe_ns ← time.monotonic() - probe_started_ns
+            latency_probe_token ← probe_token
+        }
+
+        let int session_finished_ns ← time.monotonic()
+        console.out ⇇ "§\n"("KCBENCH_RAW_V1")
+        console.out ⇇ "§\n"("window_ns")
+        console.out ⇇ "§\n"(window_ns)
+        console.out ⇇ "§\n"("completed_solves")
+        console.out ⇇ "§\n"(completed_solves)
+        console.out ⇇ "§\n"("attempted_solves")
+        console.out ⇇ "§\n"(attempted_solves)
+        console.out ⇇ "§\n"("time_to_first_completion_ns")
+        console.out ⇇ "§\n"(first_completion_ns)
+        console.out ⇇ "§\n"("latencies_ns")
+        console.out ⇇ "§\n"(latency_ns.length())
+
+        for from latency_ns let value {
+            console.out ⇇ "§\n"(value)
+        }
+
+        console.out ⇇ "§\n"("completion_tokens")
+        console.out ⇇ "§\n"(completion_tokens.length())
+
+        for from completion_tokens let value {
+            console.out ⇇ "§\n"(value)
+        }
+
+        console.out ⇇ "§\n"("unfinished_at_deadline")
+        console.out ⇇ "§\n"(unfinished_at_deadline)
+        console.out ⇇ "§\n"("unfinished_latency_ns")
+        console.out ⇇ "§\n"(unfinished_latency_ns)
+        console.out ⇇ "§\n"("unfinished_token")
+        console.out ⇇ "§\n"(unfinished_token)
+        console.out ⇇ "§\n"("drain_ns")
+        console.out ⇇ "§\n"(drain_ns)
+        console.out ⇇ "§\n"("latency_probe_ns")
+        console.out ⇇ "§\n"(latency_probe_ns)
+        console.out ⇇ "§\n"("latency_probe_token")
+        console.out ⇇ "§\n"(latency_probe_token)
+        console.out ⇇ "§\n"("warmup_solves")
+        console.out ⇇ "§\n"(1)
+        console.out ⇇ "§\n"("warmup_solve_ns")
+        console.out ⇇ "§\n"(warmup_solve_ns)
+        console.out ⇇ "§\n"("warmup_token")
+        console.out ⇇ "§\n"(warmup_token)
+        console.out ⇇ "§\n"("preparation_ns")
+        console.out ⇇ "§\n"(window_started_ns - session_started_ns)
+        console.out ⇇ "§\n"("program_session_ns")
+        console.out ⇇ "§\n"(session_finished_ns - session_started_ns)
+        console.out ⇇ "§\n"("result_sums")
+        console.out ⇇ "§\n"(steps)
+
+        for exclusive steps let i {
+            console.out ⇇ "§\n"(output[i])
+        }
+
+        console.out ⇇ "§\n"("result_field")
+        console.out ⇇ "§\n"(cells)
+
+        for exclusive cells let i {
+            console.out ⇇ "§\n"(output[steps + i])
+        }
+
+        console.out ⇇ "§\n"("KCBENCH_RAW_END")
+    }
+}
+
++++ text stdout
+sums
+4468
+4181
+field
+0
+0
+0
+0
+0
+0
+0
+0
+0
+15
+25
+34
+43
+50
+44
+0
+0
+23
+38
+49
+60
+69
+61
+0
+0
+29
+45
+57
+68
+77
+67
+0
+0
+35
+52
+64
+75
+84
+73
+0
+0
+40
+59
+71
+82
+91
+78
+0
+0
+45
+66
+78
+89
+98
+83
+0
+0
+51
+73
+85
+96
+104
+89
+0
+0
+56
+80
+92
+103
+111
+95
+0
+0
+60
+85
+97
+108
+116
+98
+0
+0
+50
+71
+80
+89
+96
+79
+0
+0
+0
+0
+0
+0
+0
+0
+0

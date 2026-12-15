@@ -1,0 +1,2049 @@
+//! The statements a grid reduction body may bind, and the extents its call reads.
+
+use super::{alias_chain, binding_slot, conversion_output_cell, extents_are_the_sources};
+use crate::CollectionKernelPlan;
+use crate::KernelEmission;
+use crate::grid_reduce::GridCombine;
+use crate::product_recipe::Slot;
+use crate::scan::{KEY_VAR_BASE, KeyAxis, ScanGroup};
+use radix_kir::{Determinism, FoldOp, KernelTier, ScalarType, Target, VarId};
+use radix_kir_oracle::{Buffer, Memory, run};
+use radix_mir::{
+    MirBlock, MirBlockId, MirConstant, MirConversion, MirConversionFlavor, MirFilumCoordinate,
+    MirFilumForm, MirFilumGroupOp, MirFilumReduceOp, MirFunction, MirFunctionId, MirIntrinsic,
+    MirKernelDispatchSize, MirKernelResourceAccess, MirKernelResourceKind, MirKernelResourceRole,
+    MirKernelSignature, MirLocal, MirLocalId, MirOperand, MirParam, MirParamMode, MirPlace,
+    MirPlaceBase, MirProjection, MirReduceOp, MirRuntimeCall, MirStatement, MirStatementKind,
+    MirTemp, MirTempId, MirTerminator, MirTerminatorKind, MirType, MirValidationContext, MirValue,
+    MirValueId, MirValueKind, MirWorkgroupSize,
+};
+use radix_types::{IndexExpr, NumericWidth, Primitive, TypeTable};
+use std::collections::BTreeMap;
+
+fn temp(id: u32) -> MirPlace {
+    MirPlace {
+        base: MirPlaceBase::Temp(MirTempId(id)),
+        projections: Vec::new(),
+    }
+}
+
+fn local(id: u32) -> MirPlace {
+    MirPlace {
+        base: MirPlaceBase::Local(MirLocalId(id)),
+        projections: Vec::new(),
+    }
+}
+
+fn reduction_conversion_emission(
+    op: MirReduceOp,
+    store: bool,
+    integer_source: bool,
+) -> (KernelEmission, CollectionKernelPlan, TypeTable, MirFunction) {
+    let mut types = TypeTable::new();
+    let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let i32_id = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let i64_id = types.primitive(Primitive::Int);
+    let vacuum_id = types.primitive(Primitive::Void);
+    let source_id = if integer_source { i32_id } else { f32_id };
+    let source = MirType::semantic(source_id);
+    let i32 = MirType::semantic(i32_id);
+    let i64 = MirType::semantic(i64_id);
+    let vacuum = MirType::semantic(vacuum_id);
+    let input_shape = types.intern_index(IndexExpr::Literal(5));
+    let output_shape = types.intern_index(IndexExpr::Literal(1));
+    let input_tensor = MirType::semantic(types.tensor_with_shape(source_id, input_shape));
+    let output_tensor = MirType::semantic(types.tensor_with_shape(i32_id, output_shape));
+    let span = radix_lexer::Span::default();
+    let param = |local, ty, mode| MirParam {
+        local: MirLocalId(local),
+        name: None,
+        ty,
+        mode,
+        span,
+    };
+    let input = param(0, input_tensor, MirParamMode::Owned);
+    let mut params = vec![input.clone()];
+    let mut locals = vec![MirLocal {
+        id: input.local,
+        name: None,
+        ty: input.ty,
+        mutable: false,
+        span,
+    }];
+    if store {
+        let output = param(1, output_tensor, MirParamMode::MutRef);
+        params.push(output.clone());
+        locals.push(MirLocal {
+            id: output.local,
+            name: None,
+            ty: output.ty,
+            mutable: true,
+            span,
+        });
+    }
+    let reduce = MirFilumReduceOp {
+        ordered: false,
+        op,
+        form: MirFilumForm::Grid,
+        filum_binder: None,
+        term_binder: MirLocalId(2),
+        term_binder_name: None,
+        coordinates: vec![MirFilumCoordinate {
+            local: MirLocalId(1),
+            name: None,
+        }],
+        lane_width: 256,
+        term_body: Vec::new(),
+        term_captures: Some(0),
+        term_result: MirLocalId(2),
+        term_ty: source,
+        group: None,
+    };
+    let mut statements = vec![MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(0))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::ThreadReduce(reduce),
+                args: vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Constant(MirConstant::Int(5)),
+                    MirOperand::Constant(MirConstant::Function(MirFunctionId(1))),
+                ],
+                return_ty: i64,
+            },
+        },
+        span,
+    }];
+    let (conversion_destination, return_ty, temps, terminator) = if store {
+        (
+            MirPlace {
+                base: MirPlaceBase::Local(MirLocalId(1)),
+                projections: vec![MirProjection::ProvenIndex(MirOperand::Constant(
+                    MirConstant::Int(0),
+                ))],
+            },
+            vacuum,
+            Vec::new(),
+            MirTerminatorKind::Return(None),
+        )
+    } else {
+        (
+            MirPlace::temp(MirTempId(1)),
+            i32,
+            vec![MirTemp {
+                id: MirTempId(1),
+                ty: i32,
+                span,
+            }],
+            MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(1)))),
+        )
+    };
+    statements.push(MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(conversion_destination),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Cast,
+                    source_ty: i64,
+                    target_ty: i32,
+                    params: Vec::new(),
+                    recovery: None,
+                    recovery_block: None,
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![MirOperand::Temp(MirTempId(0))],
+                return_ty: i32,
+            },
+        },
+        span,
+    });
+    let kernel = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params,
+        locals,
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: i64,
+            span,
+        }]
+        .into_iter()
+        .chain(temps)
+        .collect(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements,
+            terminator: MirTerminator {
+                kind: terminator,
+                span,
+            },
+            span,
+        }],
+        return_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+    let helper = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![
+            param(1, i64, MirParamMode::Owned),
+            param(2, source, MirParamMode::Owned),
+        ],
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: i64,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: source,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(2),
+                )))),
+                span,
+            },
+            span,
+        }],
+        return_ty: source,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+    let resource = |binding, role, access, element_ty, element_count, source_local| {
+        radix_mir::MirKernelResource {
+            group: 0,
+            binding,
+            kind: MirKernelResourceKind::StorageBuffer,
+            role,
+            access,
+            element_ty,
+            element_count,
+            source_local,
+            source_name: Some(format!("b{binding}")),
+            reduced_projection: None,
+            class_origin: None,
+        }
+    };
+    let signature = MirKernelSignature {
+        function: MirFunctionId(0),
+        input: resource(
+            0,
+            MirKernelResourceRole::Input,
+            MirKernelResourceAccess::Read,
+            source,
+            5,
+            Some(MirLocalId(0)),
+        ),
+        output: resource(
+            1,
+            MirKernelResourceRole::Output,
+            MirKernelResourceAccess::Write,
+            i32,
+            1,
+            store.then_some(MirLocalId(1)),
+        ),
+        extra_inputs: Vec::new(),
+        extra_outputs: Vec::new(),
+        accumulation_buffers: Vec::new(),
+        builtin_inputs: Vec::new(),
+        called_builtins: Vec::new(),
+        workgroup: MirWorkgroupSize { x: 256, y: 1, z: 1 },
+        dispatch_size: MirKernelDispatchSize { x: 1, y: 1, z: 1 },
+    };
+    (
+        KernelEmission {
+            function: kernel,
+            signature,
+            types: None,
+        },
+        CollectionKernelPlan::GridReduce {
+            source_resource: 0,
+            rank: 1,
+            group_shape: None,
+            workgroup: 256,
+            partials_cap: 1024,
+            partial_layout: crate::kernel_plan::GridReducePartialLayout::for_op(op, 4, 1),
+        },
+        types,
+        helper,
+    )
+}
+
+#[test]
+fn grid_operands_follow_i32_arg_conversions_for_returns_and_output_cells() {
+    for op in [MirReduceOp::ArgMax, MirReduceOp::ArgMin] {
+        for store in [false, true] {
+            let (emission, plan, types, helper) = reduction_conversion_emission(op, store, false);
+            let context = MirValidationContext::new(&types);
+            let functions = [emission.function.clone(), helper];
+            let operands = super::grid_operands(&emission, &plan, &functions, &context)
+                .unwrap_or_else(|error| panic!("{op:?}, store={store}: {error}"));
+            assert_eq!(operands.op, op);
+            assert_eq!(operands.out_index, super::OutOperand::Const(0));
+            let elems = BTreeMap::from([(0, ScalarType::F32), (1, ScalarType::I32)]);
+            let spec = super::grid_spec(
+                "arg",
+                &operands,
+                &elems,
+                Determinism::Bounded,
+                &Target::metal(),
+            )
+            .unwrap_or_else(|error| panic!("{op:?}, store={store}: {error}"));
+            assert_eq!(spec.output_elem, ScalarType::I32);
+            for (target, run_determinism) in [
+                (Target::metal(), Determinism::Deterministic),
+                (Target::cranelift(), Determinism::Bounded),
+            ] {
+                let programs = super::lower_grid_kernel(
+                    "arg",
+                    &operands,
+                    &elems,
+                    &target,
+                    KernelTier::Default,
+                    run_determinism,
+                )
+                .unwrap_or_else(|error| panic!("{op:?}, store={store}, {target:?}: {error}"));
+                assert_eq!(programs.len(), 1);
+                let values = if op == MirReduceOp::ArgMax {
+                    [3.0, 1.0, 3.0, 2.0, 3.0]
+                } else {
+                    [4.0, 2.0, 5.0, 2.0, 9.0]
+                };
+                let mut memory = Memory::new()
+                    .with_buffer("b0", Buffer::from_f32(&values))
+                    .with_buffer("b1", Buffer::zeroed(ScalarType::I32, 1))
+                    .with_extent("b0", 0, values.len() as u64);
+                run(&programs[0], &mut memory)
+                    .unwrap_or_else(|error| panic!("{op:?}, store={store}, {target:?}: {error}"));
+                let expected = if op == MirReduceOp::ArgMax { 0 } else { 1 };
+                assert_eq!(
+                    memory.buffer("b1").unwrap().i32s()[0],
+                    expected,
+                    "{op:?}, store={store}, {target:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_integer_source_arg_reduction_lowers_and_runs() {
+    for op in [MirReduceOp::ArgMax, MirReduceOp::ArgMin] {
+        let (emission, plan, types, helper) = reduction_conversion_emission(op, true, true);
+        let context = MirValidationContext::new(&types);
+        let functions = [emission.function.clone(), helper];
+        let operands = super::grid_operands(&emission, &plan, &functions, &context)
+            .unwrap_or_else(|error| panic!("{op:?}: {error}"));
+        let elems = BTreeMap::from([(0, ScalarType::I32), (1, ScalarType::I32)]);
+        let spec = super::grid_spec(
+            "arg",
+            &operands,
+            &elems,
+            Determinism::Bounded,
+            &Target::metal(),
+        )
+        .unwrap_or_else(|error| panic!("{op:?}: {error}"));
+        assert_eq!(spec.elem, ScalarType::I32);
+        assert_eq!(spec.output_elem, ScalarType::I32);
+        for (target, run_determinism) in [
+            (Target::metal(), Determinism::Deterministic),
+            (Target::cranelift(), Determinism::Bounded),
+        ] {
+            let programs = super::lower_grid_kernel(
+                "arg",
+                &operands,
+                &elems,
+                &target,
+                KernelTier::Default,
+                run_determinism,
+            )
+            .unwrap_or_else(|error| panic!("{op:?}, {target:?}: {error}"));
+            assert_eq!(programs.len(), 1);
+            let values = [3, 1, 3, 2, 3];
+            let mut memory = Memory::new()
+                .with_buffer("b0", Buffer::from_i32(&values))
+                .with_buffer("b1", Buffer::zeroed(ScalarType::I32, 1))
+                .with_extent("b0", 0, values.len() as u64);
+            run(&programs[0], &mut memory)
+                .unwrap_or_else(|error| panic!("{op:?}, {target:?}: {error}"));
+            // The first extremum: 3 at index 0 for the maximum, 1 at index 1
+            // for the minimum.
+            let expected = if op == MirReduceOp::ArgMax { 0 } else { 1 };
+            assert_eq!(
+                memory.buffer("b1").unwrap().i32s()[0],
+                expected,
+                "{op:?}, {target:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_plain_binding_alias_can_be_followed_to_the_reduction_result() {
+    let result = temp(3);
+    let aliases = BTreeMap::from([
+        (Slot::Temp(MirTempId(4)), MirOperand::Temp(MirTempId(5))),
+        (Slot::Temp(MirTempId(5)), MirOperand::Temp(MirTempId(3))),
+    ]);
+    let chain = alias_chain(&MirOperand::Temp(MirTempId(4)), &result, &aliases)
+        .expect("the return conversion may pass through plain temp bindings");
+    assert_eq!(
+        chain,
+        [Slot::Temp(MirTempId(4)), Slot::Temp(MirTempId(5))].into()
+    );
+    assert!(alias_chain(&MirOperand::Temp(MirTempId(8)), &result, &aliases).is_none());
+    let cycle = BTreeMap::from([
+        (Slot::Temp(MirTempId(4)), MirOperand::Temp(MirTempId(5))),
+        (Slot::Temp(MirTempId(5)), MirOperand::Temp(MirTempId(4))),
+    ]);
+    assert!(alias_chain(&MirOperand::Temp(MirTempId(4)), &result, &cycle).is_none());
+}
+
+#[test]
+fn a_converted_arg_result_may_write_one_output_cell_directly() {
+    let output = Some(MirLocalId(9));
+    let cell = |base| MirPlace {
+        base: MirPlaceBase::Local(MirLocalId(base)),
+        projections: vec![MirProjection::Index(MirOperand::Constant(
+            MirConstant::Int(0),
+        ))],
+    };
+    assert!(conversion_output_cell(&cell(9), output));
+    assert!(!conversion_output_cell(&temp(3), output));
+    assert!(!conversion_output_cell(&cell(8), output));
+    assert!(!conversion_output_cell(&local(9), output));
+    let nested = MirPlace {
+        projections: vec![
+            MirProjection::Index(MirOperand::Constant(MirConstant::Int(0))),
+            MirProjection::Index(MirOperand::Constant(MirConstant::Int(0))),
+        ],
+        ..cell(9)
+    };
+    assert!(!conversion_output_cell(&nested, output));
+    assert!(!conversion_output_cell(&cell(9), None));
+}
+
+#[test]
+fn a_constant_bound_to_a_temp_or_a_plain_local_is_a_binding() {
+    let output = Some(MirLocalId(9));
+    assert_eq!(
+        binding_slot(&temp(3), output),
+        Some(Slot::Temp(MirTempId(3)))
+    );
+    assert_eq!(
+        binding_slot(&local(2), output),
+        Some(Slot::Local(MirLocalId(2)))
+    );
+}
+
+#[test]
+fn a_constant_written_into_the_output_is_not_a_binding() {
+    let output = Some(MirLocalId(9));
+    // The whole output.
+    assert_eq!(binding_slot(&local(9), output), None);
+    // One element of the output (or of any tensor): real work, never dropped.
+    let element = |base: u32| MirPlace {
+        projections: vec![MirProjection::ProvenIndex(MirOperand::Constant(
+            MirConstant::Int(1),
+        ))],
+        ..local(base)
+    };
+    assert_eq!(binding_slot(&element(9), output), None);
+    assert_eq!(binding_slot(&element(2), output), None);
+}
+
+#[test]
+fn a_call_extent_must_be_the_sources_own_axis() {
+    let mut extents = BTreeMap::new();
+    // t0 = extent(source = l1, axis 0); t1 = extent(l1, 1); t2 = extent(l5, 0).
+    extents.insert(Slot::Temp(MirTempId(0)), (MirLocalId(1), 0));
+    extents.insert(Slot::Temp(MirTempId(1)), (MirLocalId(1), 1));
+    extents.insert(Slot::Temp(MirTempId(2)), (MirLocalId(5), 0));
+    let read = |id: u32| MirOperand::Temp(MirTempId(id));
+    let source = MirLocalId(1);
+    let runtime = radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
+    let check = |operands: &[MirOperand]| {
+        extents_are_the_sources(operands, &extents, source, 0, operands.len(), runtime)
+    };
+    assert!(check(&[read(0), read(1)]));
+    // The axes swapped.
+    assert!(!check(&[read(1), read(0)]));
+    // Another tensor's extent.
+    assert!(!check(&[read(2), read(1)]));
+    // A temp nothing bound.
+    assert!(!check(&[read(0), read(7)]));
+    // A constant of a run-time shape.
+    assert!(!check(&[
+        read(0),
+        MirOperand::Constant(MirConstant::Int(4))
+    ]));
+}
+
+#[test]
+fn a_literal_shape_passes_its_extents_as_constants_that_give_its_cell_count() {
+    let extents = BTreeMap::new();
+    let source = MirLocalId(1);
+    let constant = |value: i64| MirOperand::Constant(MirConstant::Int(value.into()));
+    let check = |operands: &[MirOperand], count: u64| {
+        extents_are_the_sources(operands, &extents, source, 0, operands.len(), count)
+    };
+    assert!(check(&[constant(4), constant(8)], 32));
+    assert!(!check(&[constant(4), constant(7)], 32));
+    assert!(check(&[constant(0), constant(8)], 0));
+    assert!(!check(
+        &[constant(4), constant(8)],
+        radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT
+    ));
+}
+
+#[path = "reduce_tail_test.rs"]
+mod reduce_tail_tests;
+
+#[test]
+fn only_arg_extrema_accept_a_plain_i32_coordinate_conversion() {
+    let mut types = TypeTable::new();
+    let int32 = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I32));
+    let int64 = MirType::semantic(types.primitive(Primitive::Int));
+    let context = radix_mir::MirValidationContext::new(&types);
+    let conversion = |target_ty| MirRuntimeCall {
+        intrinsic: MirIntrinsic::Convert(MirConversion {
+            store: None,
+            flavor: MirConversionFlavor::Runtime,
+            source_ty: int64,
+            target_ty,
+            params: Vec::new(),
+            recovery: None,
+            recovery_block: None,
+            struct_defaults: Vec::new(),
+        }),
+        args: vec![MirOperand::Temp(MirTempId(0))],
+        return_ty: target_ty,
+    };
+    let i32_conversion = conversion(int32);
+    assert!(super::is_i32_arg_conversion(
+        radix_mir::MirReduceOp::ArgMax,
+        false,
+        int64,
+        &i32_conversion,
+        &context,
+    ));
+    assert!(super::is_i32_arg_conversion(
+        radix_mir::MirReduceOp::ArgMin,
+        false,
+        int64,
+        &i32_conversion,
+        &context,
+    ));
+    assert!(!super::is_i32_arg_conversion(
+        radix_mir::MirReduceOp::Max,
+        false,
+        int64,
+        &i32_conversion,
+        &context,
+    ));
+    assert!(!super::is_i32_arg_conversion(
+        radix_mir::MirReduceOp::ArgMax,
+        false,
+        int64,
+        &conversion(int64),
+        &context,
+    ));
+}
+
+/// A whole-body `d64` reduction that returns its result: the source is a
+/// tensor of `d64` cells, the term is the element itself (`term_ty` is `d64`),
+/// and the fold and the output hold the `i64` mantissa.
+fn d64_reduction_emission(
+    op: MirReduceOp,
+) -> (KernelEmission, CollectionKernelPlan, TypeTable, MirFunction) {
+    let mut types = TypeTable::new();
+    let d64_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+    let i64_id = types.primitive(Primitive::Int);
+    let d64 = MirType::semantic(d64_id);
+    let i64 = MirType::semantic(i64_id);
+    let input_shape = types.intern_index(IndexExpr::Literal(5));
+    let input_tensor = MirType::semantic(types.tensor_with_shape(d64_id, input_shape));
+    let span = radix_lexer::Span::default();
+    let param = |local, ty, mode| MirParam {
+        local: MirLocalId(local),
+        name: None,
+        ty,
+        mode,
+        span,
+    };
+    let input = param(0, input_tensor, MirParamMode::Owned);
+    let kernel = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![input],
+        locals: vec![MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: input_tensor,
+            mutable: false,
+            span,
+        }],
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: i64,
+            span,
+        }],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(temp(0)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+                            ordered: false,
+                            op,
+                            form: MirFilumForm::Grid,
+                            filum_binder: None,
+                            term_binder: MirLocalId(2),
+                            term_binder_name: None,
+                            coordinates: vec![MirFilumCoordinate {
+                                local: MirLocalId(1),
+                                name: None,
+                            }],
+                            lane_width: 256,
+                            term_body: Vec::new(),
+                            term_captures: Some(0),
+                            term_result: MirLocalId(2),
+                            term_ty: d64,
+                            group: None,
+                        }),
+                        args: vec![
+                            MirOperand::Place(local(0)),
+                            MirOperand::Constant(MirConstant::Int(5)),
+                            MirOperand::Constant(MirConstant::Function(MirFunctionId(1))),
+                        ],
+                        return_ty: i64,
+                    },
+                },
+                span,
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+                span,
+            },
+            span,
+        }],
+        return_ty: i64,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+    // The identity term: one block returning its element parameter.
+    let helper = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![
+            param(1, i64, MirParamMode::Owned),
+            param(2, d64, MirParamMode::Owned),
+        ],
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: i64,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: d64,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(local(2)))),
+                span,
+            },
+            span,
+        }],
+        return_ty: d64,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+    let resource = |binding, role, access, element_ty, element_count, source_local| {
+        radix_mir::MirKernelResource {
+            group: 0,
+            binding,
+            kind: MirKernelResourceKind::StorageBuffer,
+            role,
+            access,
+            element_ty,
+            element_count,
+            source_local,
+            source_name: Some(format!("b{binding}")),
+            reduced_projection: None,
+            class_origin: None,
+        }
+    };
+    let signature = MirKernelSignature {
+        function: MirFunctionId(0),
+        input: resource(
+            0,
+            MirKernelResourceRole::Input,
+            MirKernelResourceAccess::Read,
+            d64,
+            5,
+            Some(MirLocalId(0)),
+        ),
+        output: resource(
+            1,
+            MirKernelResourceRole::Output,
+            MirKernelResourceAccess::Write,
+            i64,
+            1,
+            None,
+        ),
+        extra_inputs: Vec::new(),
+        extra_outputs: Vec::new(),
+        accumulation_buffers: Vec::new(),
+        builtin_inputs: Vec::new(),
+        called_builtins: Vec::new(),
+        workgroup: MirWorkgroupSize { x: 256, y: 1, z: 1 },
+        dispatch_size: MirKernelDispatchSize { x: 1, y: 1, z: 1 },
+    };
+    (
+        KernelEmission {
+            function: kernel,
+            signature,
+            types: None,
+        },
+        CollectionKernelPlan::GridReduce {
+            source_resource: 0,
+            rank: 1,
+            group_shape: None,
+            workgroup: 256,
+            partials_cap: 1024,
+            partial_layout: crate::kernel_plan::GridReducePartialLayout::for_op(op, 4, 1),
+        },
+        types,
+        helper,
+    )
+}
+
+/// The operands and spec of a `d64` reduction, with both buffers typed as the
+/// `i64` mantissa cells they are stored as.
+fn d64_operands(op: MirReduceOp) -> (super::GridOperands, BTreeMap<u32, ScalarType>) {
+    let (emission, plan, types, helper) = d64_reduction_emission(op);
+    let context = MirValidationContext::new(&types);
+    let functions = [emission.function.clone(), helper];
+    let operands = super::grid_operands(&emission, &plan, &functions, &context)
+        .unwrap_or_else(|error| panic!("{op:?}: {error}"));
+    assert_eq!(operands.value, crate::lane::ReduceValue::D64);
+    (
+        operands,
+        BTreeMap::from([(0, ScalarType::I64), (1, ScalarType::I64)]),
+    )
+}
+
+#[test]
+fn a_d64_grid_product_is_refused_by_name() {
+    let (operands, elems) = d64_operands(MirReduceOp::Product);
+    let error = super::grid_spec(
+        "d64",
+        &operands,
+        &elems,
+        Determinism::Bounded,
+        &Target::metal(),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            crate::LowerError::NotYet {
+                recipe: "a grid product over d64 elements"
+            }
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_d64_grid_sum_keeps_the_mantissa_split() {
+    let (operands, elems) = d64_operands(MirReduceOp::Sum);
+    let spec = super::grid_spec(
+        "d64",
+        &operands,
+        &elems,
+        Determinism::Bounded,
+        &Target::metal(),
+    )
+    .unwrap_or_else(|error| panic!("a d64 sum: {error}"));
+    assert_eq!(spec.op, FoldOp::Sum);
+    assert_eq!(spec.elem, ScalarType::I64);
+    assert_eq!(spec.output_elem, ScalarType::I64);
+    assert_eq!(spec.value, crate::lane::ReduceValue::D64);
+    assert_eq!(spec.combine, GridCombine::TwoStage);
+    assert_eq!(spec.group, None);
+}
+
+#[test]
+fn d64_grid_sum_uses_two_word_partials_and_a_faulting_final_epilogue() {
+    let (operands, elems) = d64_operands(MirReduceOp::Sum);
+    let programs = super::lower_grid_kernel(
+        "d64",
+        &operands,
+        &elems,
+        &Target::metal(),
+        KernelTier::Default,
+        Determinism::Bounded,
+    )
+    .unwrap_or_else(|error| panic!("lower a d64 sum on Metal: {error}"));
+    let [program] = programs.as_slice() else {
+        panic!("a d64 sum has one staged program");
+    };
+    assert_eq!(program.stages.len(), 2);
+    for (name, elem) in [
+        ("partials", radix_kir::Type::Scalar(ScalarType::I64)),
+        ("partials_lo", radix_kir::Type::Scalar(ScalarType::U64)),
+    ] {
+        let partial = program
+            .scratch
+            .iter()
+            .find(|scratch| scratch.name == name)
+            .unwrap_or_else(|| panic!("missing {name} scratch"));
+        assert_eq!(partial.elem, elem, "{name}");
+    }
+    let radix_kir::StageWork::Kernel(combine) = &program.stages[1].work else {
+        panic!("the d64 sum's second stage is a combine kernel");
+    };
+    assert!(combine.faults_with_scratch(&program.scratch));
+}
+
+#[test]
+fn a_d64_grid_arg_extremum_is_refused_by_name() {
+    for op in [MirReduceOp::ArgMax, MirReduceOp::ArgMin] {
+        let (operands, elems) = d64_operands(op);
+        let error = super::grid_spec(
+            "d64",
+            &operands,
+            &elems,
+            Determinism::Bounded,
+            &Target::metal(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                crate::LowerError::NotYet {
+                    recipe: "an arg reduction over d64 elements"
+                }
+            ),
+            "{op:?}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn d64_grid_extrema_keep_the_mantissa_fold() {
+    for (op, fold) in [
+        (MirReduceOp::Max, FoldOp::Max),
+        (MirReduceOp::Min, FoldOp::Min),
+    ] {
+        let (operands, elems) = d64_operands(op);
+        let spec = super::grid_spec(
+            "d64",
+            &operands,
+            &elems,
+            Determinism::Bounded,
+            &Target::metal(),
+        )
+        .unwrap_or_else(|error| panic!("{op:?}: {error}"));
+        assert_eq!(spec.op, fold);
+        assert_eq!(spec.elem, ScalarType::I64);
+        assert_eq!(spec.output_elem, ScalarType::I64);
+        assert_eq!(spec.value, crate::lane::ReduceValue::D64);
+    }
+}
+
+#[test]
+fn a_grouped_d64_grid_reduction_is_refused_by_name() {
+    let group = || {
+        Some(ScanGroup {
+            axes: vec![KeyAxis {
+                min: 0,
+                extent: 3,
+                coords: vec![VarId(KEY_VAR_BASE)],
+                block: Vec::new(),
+                value: radix_kir::build::expr::lit_int(ScalarType::I64, 0),
+            }],
+        })
+    };
+    let (operands, elems) = d64_operands(MirReduceOp::Sum);
+    let mut grouped = operands.clone();
+    grouped.group = group();
+    let error = super::grid_spec(
+        "d64",
+        &grouped,
+        &elems,
+        Determinism::Bounded,
+        &Target::metal(),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            crate::LowerError::NotYet {
+                recipe: "a grouped grid reduction over d64 elements"
+            }
+        ),
+        "{error:?}"
+    );
+    // The same grouped shape over plain numbers still lowers.
+    grouped.group = group();
+    grouped.value = crate::lane::ReduceValue::Number;
+    super::grid_spec(
+        "grouped",
+        &grouped,
+        &elems,
+        Determinism::Bounded,
+        &Target::metal(),
+    )
+    .unwrap_or_else(|error| panic!("a grouped sum of numbers: {error}"));
+}
+
+#[test]
+fn grid_spec_selects_last_workgroup_only_for_bounded_ungrouped_gpu() {
+    let (emission, plan, types, helper) =
+        reduction_conversion_emission(MirReduceOp::ArgMax, true, false);
+    let context = MirValidationContext::new(&types);
+    let functions = [emission.function.clone(), helper];
+    let mut operands = super::grid_operands(&emission, &plan, &functions, &context)
+        .unwrap_or_else(|error| panic!("operands: {error}"));
+    operands.term = None;
+    let elems = BTreeMap::from([(0, ScalarType::F32), (1, ScalarType::I32)]);
+
+    let metal_bounded = super::grid_spec(
+        "bounded_metal",
+        &operands,
+        &elems,
+        Determinism::Bounded,
+        &Target::metal(),
+    )
+    .expect("bounded metal spec");
+    assert_eq!(metal_bounded.combine, GridCombine::LastWorkgroup);
+    // A future per-site contract chooses the defined two-stage combine without
+    // changing the run-wide determinism used by the rest of the program.
+    operands.ordered = true;
+    let ordered = super::grid_spec(
+        "ordered_metal",
+        &operands,
+        &elems,
+        Determinism::Bounded,
+        &Target::metal(),
+    )
+    .expect("ordered bounded metal spec");
+    assert_eq!(ordered.combine, GridCombine::TwoStage);
+    for tier in [KernelTier::Default, KernelTier::Relaxed, KernelTier::Unsafe] {
+        let [program] = super::lower_grid_kernel(
+            "ordered_metal",
+            &operands,
+            &elems,
+            &Target::metal(),
+            tier,
+            Determinism::Bounded,
+        )
+        .expect("lower ordered bounded metal")
+        .try_into()
+        .expect("one program");
+        assert_eq!(program.stages.len(), 2);
+        assert_eq!(program.stages[0].name(), "ordered_metal.partials");
+        assert_eq!(program.stages[1].name(), "ordered_metal.combine");
+    }
+    operands.ordered = false;
+    let [program] = super::lower_grid_kernel(
+        "bounded_metal",
+        &operands,
+        &elems,
+        &Target::metal(),
+        KernelTier::Default,
+        Determinism::Bounded,
+    )
+    .expect("lower bounded metal")
+    .try_into()
+    .expect("one program");
+    assert_eq!(program.stages.len(), 1);
+    assert_eq!(program.stages[0].name(), "bounded_metal.reduce");
+
+    let metal_det = super::grid_spec(
+        "det_metal",
+        &operands,
+        &elems,
+        Determinism::Deterministic,
+        &Target::metal(),
+    )
+    .expect("deterministic metal spec");
+    assert_eq!(metal_det.combine, GridCombine::TwoStage);
+    let [program] = super::lower_grid_kernel(
+        "det_metal",
+        &operands,
+        &elems,
+        &Target::metal(),
+        KernelTier::Default,
+        Determinism::Deterministic,
+    )
+    .expect("lower deterministic metal")
+    .try_into()
+    .expect("one program");
+    assert_eq!(program.stages.len(), 2);
+    assert_eq!(program.stages[0].name(), "det_metal.partials");
+    assert_eq!(program.stages[1].name(), "det_metal.combine");
+
+    let cpu_bounded = super::grid_spec(
+        "bounded_cpu",
+        &operands,
+        &elems,
+        Determinism::Bounded,
+        &Target::cranelift(),
+    )
+    .expect("bounded cpu spec");
+    assert_eq!(cpu_bounded.combine, GridCombine::TwoStage);
+    let [program] = super::lower_grid_kernel(
+        "bounded_cpu",
+        &operands,
+        &elems,
+        &Target::cranelift(),
+        KernelTier::Default,
+        Determinism::Bounded,
+    )
+    .expect("lower bounded cpu")
+    .try_into()
+    .expect("one program");
+    assert_eq!(program.stages.len(), 2);
+    assert_eq!(program.stages[0].name(), "bounded_cpu.partials");
+    assert_eq!(program.stages[1].name(), "bounded_cpu.combine");
+
+    let (d64_ops, d64_elems) = d64_operands(MirReduceOp::Sum);
+    let mut grouped = d64_ops;
+    grouped.term = None;
+    grouped.value = crate::lane::ReduceValue::Number;
+    grouped.group = Some(ScanGroup {
+        axes: vec![KeyAxis {
+            min: 0,
+            extent: 3,
+            coords: vec![VarId(KEY_VAR_BASE)],
+            block: Vec::new(),
+            value: radix_kir::build::expr::lit_int(ScalarType::I64, 0),
+        }],
+    });
+    let grouped_metal = super::grid_spec(
+        "grouped_metal",
+        &grouped,
+        &d64_elems,
+        Determinism::Bounded,
+        &Target::metal(),
+    )
+    .expect("grouped metal spec");
+    assert_eq!(grouped_metal.combine, GridCombine::TwoStage);
+    let [program] = super::lower_grid_kernel(
+        "grouped_metal",
+        &grouped,
+        &d64_elems,
+        &Target::metal(),
+        KernelTier::Default,
+        Determinism::Bounded,
+    )
+    .expect("lower grouped metal")
+    .try_into()
+    .expect("one program");
+    assert_eq!(program.stages.len(), 3);
+    assert_eq!(program.stages[0].name(), "grouped_metal.init");
+    assert_eq!(program.stages[1].name(), "grouped_metal.chunks");
+    assert_eq!(program.stages[2].name(), "grouped_metal.combine");
+}
+
+/// A returned arg-extremum kernel over a literal 5-per-axis f32 source: the reduce's result is
+/// the whole kernel result (`return`), with no store parameter, and the output carries
+/// `output_cells` i32 cells. `function_return` selects the kernel's return type and
+/// `reduce_payload` the ThreadReduce call's own payload type, both built in the fixture's own
+/// type table.
+#[derive(Clone, Copy)]
+enum ResultPayload {
+    /// The rank-matched coordinate tuple, plain or optional.
+    CoordinateTuple { optional: bool },
+    /// A one-element integer tuple, plain or optional: a coordinate arity mismatch.
+    WrongArityTuple { optional: bool },
+    /// A plain or optional integer scalar.
+    Scalar { optional: bool },
+}
+
+fn returned_arg_extremum_emission(
+    op: MirReduceOp,
+    rank: u8,
+    output_cells: u64,
+    function_return: ResultPayload,
+    reduce_payload: ResultPayload,
+) -> (KernelEmission, CollectionKernelPlan, TypeTable, MirFunction) {
+    let mut types = TypeTable::new();
+    let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let i32_id = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let i64_id = types.primitive(Primitive::Int);
+    let none = types.primitive(Primitive::None);
+    let payload = |types: &mut TypeTable, returned: ResultPayload| match returned {
+        ResultPayload::CoordinateTuple { .. } => {
+            types.intern(radix_types::Type::Tuple(vec![i32_id, i32_id]))
+        }
+        ResultPayload::WrongArityTuple { .. } => {
+            types.intern(radix_types::Type::Tuple(vec![i32_id]))
+        }
+        ResultPayload::Scalar { .. } => i32_id,
+    };
+    let ty = |types: &mut TypeTable, returned: ResultPayload| {
+        let payload = payload(types, returned);
+        match returned {
+            ResultPayload::CoordinateTuple { optional: false }
+            | ResultPayload::WrongArityTuple { optional: false }
+            | ResultPayload::Scalar { optional: false } => MirType::semantic(payload),
+            _ => MirType::semantic(types.intern(radix_types::Type::Union(vec![payload, none]))),
+        }
+    };
+    let function_return = ty(&mut types, function_return);
+    let reduce_return = ty(&mut types, reduce_payload);
+    let source = MirType::semantic(f32_id);
+    let i64 = MirType::semantic(i64_id);
+    let span = radix_lexer::Span::default();
+    let extent = types.intern_index(IndexExpr::Literal(5));
+    let axes: Vec<_> = std::iter::repeat(extent).take(usize::from(rank)).collect();
+    let axis = types.intern_index(IndexExpr::Tuple(axes));
+    let input_tensor = MirType::semantic(types.tensor_with_shape(f32_id, axis));
+    let count = 5_u64.pow(u32::from(rank));
+    let param = |local, ty, mode| MirParam {
+        local: MirLocalId(local),
+        name: None,
+        ty,
+        mode,
+        span,
+    };
+    let input = param(0, input_tensor, MirParamMode::Owned);
+    let reduce = MirFilumReduceOp {
+        ordered: false,
+        op,
+        form: MirFilumForm::Grid,
+        filum_binder: None,
+        term_binder: MirLocalId(2),
+        term_binder_name: None,
+        coordinates: (0..usize::from(rank))
+            .map(|axis| MirFilumCoordinate {
+                local: MirLocalId(1 + axis as u32),
+                name: None,
+            })
+            .collect(),
+        lane_width: 256,
+        term_body: Vec::new(),
+        term_captures: Some(0),
+        term_result: MirLocalId(2),
+        term_ty: source,
+        group: None,
+    };
+    let mut call_args = vec![
+        MirOperand::Place(local(0)),
+        MirOperand::Constant(MirConstant::Int(5)),
+    ];
+    if rank > 1 {
+        call_args.push(MirOperand::Constant(MirConstant::Int(5)));
+    }
+    call_args.push(MirOperand::Constant(MirConstant::Function(MirFunctionId(
+        1,
+    ))));
+    let kernel = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![input.clone()],
+        locals: vec![MirLocal {
+            id: input.local,
+            name: None,
+            ty: input.ty,
+            mutable: false,
+            span,
+        }],
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: reduce_return,
+            span,
+        }],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(temp(0)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::ThreadReduce(reduce),
+                        args: call_args,
+                        return_ty: reduce_return,
+                    },
+                },
+                span,
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+                span,
+            },
+            span,
+        }],
+        return_ty: function_return,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+    // The term returns its element: one coordinate parameter per axis, then the element.
+    let helper_params: Vec<_> = (0..usize::from(rank))
+        .map(|axis| param(1 + axis as u32, i64, MirParamMode::Owned))
+        .chain(std::iter::once(param(
+            1 + u32::from(rank),
+            source,
+            MirParamMode::Owned,
+        )))
+        .collect();
+    let helper = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: helper_params,
+        locals: Vec::new(),
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(local(
+                    1 + u32::from(rank),
+                )))),
+                span,
+            },
+            span,
+        }],
+        return_ty: source,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+    let resource = |binding, role, access, element_ty, element_count, source_local| {
+        radix_mir::MirKernelResource {
+            group: 0,
+            binding,
+            kind: MirKernelResourceKind::StorageBuffer,
+            role,
+            access,
+            element_ty,
+            element_count,
+            source_local,
+            source_name: Some(format!("b{binding}")),
+            reduced_projection: None,
+            class_origin: None,
+        }
+    };
+    let signature = MirKernelSignature {
+        function: MirFunctionId(0),
+        input: resource(
+            0,
+            MirKernelResourceRole::Input,
+            MirKernelResourceAccess::Read,
+            source,
+            count,
+            Some(MirLocalId(0)),
+        ),
+        output: resource(
+            1,
+            MirKernelResourceRole::Output,
+            MirKernelResourceAccess::Write,
+            MirType::semantic(i32_id),
+            output_cells,
+            None,
+        ),
+        extra_inputs: Vec::new(),
+        extra_outputs: Vec::new(),
+        accumulation_buffers: Vec::new(),
+        builtin_inputs: Vec::new(),
+        called_builtins: Vec::new(),
+        workgroup: MirWorkgroupSize { x: 256, y: 1, z: 1 },
+        dispatch_size: MirKernelDispatchSize { x: 1, y: 1, z: 1 },
+    };
+    (
+        KernelEmission {
+            function: kernel,
+            signature,
+            types: None,
+        },
+        CollectionKernelPlan::GridReduce {
+            source_resource: 0,
+            rank,
+            group_shape: None,
+            workgroup: 256,
+            partials_cap: 1024,
+            partial_layout: crate::kernel_plan::GridReducePartialLayout::for_op(op, 4, 1),
+        },
+        types,
+        helper,
+    )
+}
+
+#[test]
+fn a_rank2_arg_extremum_stores_row_major_coordinates_and_runs() {
+    for op in [MirReduceOp::ArgMax, MirReduceOp::ArgMin] {
+        // The plain tuple a FilumReduce call itself produces, and the optional coordinate tuple
+        // a public rank-2 arg kernel declares: both spellings take the row-major form.
+        for function_return in [
+            ResultPayload::CoordinateTuple { optional: false },
+            ResultPayload::CoordinateTuple { optional: true },
+        ] {
+            let reduce_payload = ResultPayload::CoordinateTuple { optional: false };
+            let (emission, plan, types, helper) =
+                returned_arg_extremum_emission(op, 2, 2, function_return, reduce_payload);
+            let context = MirValidationContext::new(&types);
+            let functions = [emission.function.clone(), helper];
+            let operands = super::grid_operands(&emission, &plan, &functions, &context)
+                .unwrap_or_else(|error| panic!("{op:?}: {error}"));
+            assert_eq!(
+                operands.arg_coords,
+                crate::grid_reduce::ArgCoords::RowMajor { rank: 2 }
+            );
+            assert_eq!(operands.out_index, super::OutOperand::Const(0));
+            let elems = BTreeMap::from([(0, ScalarType::F32), (1, ScalarType::I32)]);
+            let spec = super::grid_spec(
+                "arg2",
+                &operands,
+                &elems,
+                Determinism::Bounded,
+                &Target::metal(),
+            )
+            .unwrap_or_else(|error| panic!("{op:?}: {error}"));
+            assert_eq!(spec.output_elem, ScalarType::I32);
+            // Metal, CUDA (NVPTX), AMD (AMDGCN) and the host all take the same
+            // row-major coordinate-store form; only the printer differs.
+            for (target, run_determinism) in [
+                (Target::metal(), Determinism::Deterministic),
+                (Target::nvptx_sm80(), Determinism::Deterministic),
+                (Target::amdgcn_gfx942(), Determinism::Deterministic),
+                (Target::cranelift(), Determinism::Bounded),
+            ] {
+                let programs = super::lower_grid_kernel(
+                    "arg2",
+                    &operands,
+                    &elems,
+                    &target,
+                    KernelTier::Default,
+                    run_determinism,
+                )
+                .unwrap_or_else(|error| panic!("{op:?}, {target:?}: {error}"));
+                assert_eq!(programs.len(), 1);
+                // The 5.0 tie sits at flat indices 1 and 5, that is (0, 1) and (1, 0); the lowest
+                // flat winner gives the lowest row-major coordinate. The lone 0.0 minimum is (1, 1).
+                let mut values = vec![1.0_f32; 25];
+                values[1] = 5.0;
+                values[5] = 5.0;
+                values[6] = 0.0;
+                let mut memory = Memory::new()
+                    .with_buffer("b0", Buffer::from_f32(&values))
+                    .with_buffer("b1", Buffer::zeroed(ScalarType::I32, 2))
+                    .with_extent("b0", 0, 5)
+                    .with_extent("b0", 1, 5);
+                run(&programs[0], &mut memory)
+                    .unwrap_or_else(|error| panic!("{op:?}, {target:?}: {error}"));
+                let expected = if op == MirReduceOp::ArgMax {
+                    [0, 1]
+                } else {
+                    [1, 1]
+                };
+                assert_eq!(
+                    memory.buffer("b1").unwrap().i32s(),
+                    &expected[..],
+                    "{op:?}, {target:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_rank2_arg_extremum_refuses_results_its_layout_does_not_carry() {
+    // A plain tuple of the wrong arity carries no rank-2 coordinate: refused by name.
+    let (emission, plan, types, helper) = returned_arg_extremum_emission(
+        MirReduceOp::ArgMax,
+        2,
+        1,
+        ResultPayload::WrongArityTuple { optional: false },
+        ResultPayload::WrongArityTuple { optional: false },
+    );
+    let context = MirValidationContext::new(&types);
+    let error = super::grid_operands(
+        &emission,
+        &plan,
+        &[emission.function.clone(), helper],
+        &context,
+    )
+    .expect_err("a wrong-arity tuple result must be refused");
+    assert!(
+        matches!(&error, crate::LowerError::NotYet { .. }),
+        "unexpected refusal: {error}"
+    );
+    // An optional result whose payload is not a scalar or coordinate tuple is refused under the
+    // result layout's own issue.
+    let (emission, plan, types, helper) = returned_arg_extremum_emission(
+        MirReduceOp::ArgMax,
+        2,
+        1,
+        ResultPayload::WrongArityTuple { optional: true },
+        ResultPayload::WrongArityTuple { optional: false },
+    );
+    let context = MirValidationContext::new(&types);
+    let error = super::grid_operands(
+        &emission,
+        &plan,
+        &[emission.function.clone(), helper],
+        &context,
+    )
+    .expect_err("an optional non-coordinate tuple result must be refused");
+    assert!(
+        error.to_string().contains("mir_optional_result_not_scalar"),
+        "unexpected refusal: {error}"
+    );
+    // A rank-2 arg extremum cannot carry a scalar (optional or not): its winner is a pair.
+    let (emission, plan, types, helper) = returned_arg_extremum_emission(
+        MirReduceOp::ArgMax,
+        2,
+        1,
+        ResultPayload::Scalar { optional: true },
+        ResultPayload::Scalar { optional: false },
+    );
+    let context = MirValidationContext::new(&types);
+    let error = super::grid_operands(
+        &emission,
+        &plan,
+        &[emission.function.clone(), helper],
+        &context,
+    )
+    .expect_err("a rank-2 arg extremum with a scalar result must be refused");
+    assert!(
+        matches!(&error, crate::LowerError::NotYet { .. }),
+        "unexpected refusal: {error}"
+    );
+}
+
+/// The term shape of a boolean quantifier emission: the identity helper (the
+/// fold runs over the source's own boolean cells), a boolean predicate helper
+/// over an `f32` source (the `is finite` shape), or a helper returning an
+/// `f32` constant (a non-boolean term).
+#[derive(Clone, Copy)]
+enum BoolTerm {
+    Identity,
+    Predicate,
+    Float,
+}
+
+/// The emission of a whole-grid boolean quantifier over a `tensor<bool, [5]>`
+/// source (or a `tensor<f32, [5]>` one for the predicate term) whose kernel
+/// returns the scalar result, with the named term helper.
+fn boolean_quantifier_emission(
+    op: MirReduceOp,
+    term: BoolTerm,
+) -> (KernelEmission, CollectionKernelPlan, TypeTable, MirFunction) {
+    let mut types = TypeTable::new();
+    let bool_id = types.primitive(Primitive::Bool);
+    let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let i64_id = types.primitive(Primitive::Int);
+    let b = MirType::semantic(bool_id);
+    let i64 = MirType::semantic(i64_id);
+    let input_shape = types.intern_index(IndexExpr::Literal(5));
+    let input_id = match term {
+        BoolTerm::Predicate => f32_id,
+        BoolTerm::Identity | BoolTerm::Float => bool_id,
+    };
+    let input_tensor = MirType::semantic(types.tensor_with_shape(input_id, input_shape));
+    let span = radix_lexer::Span::default();
+    let param = |local, ty, mode| MirParam {
+        local: MirLocalId(local),
+        name: None,
+        ty,
+        mode,
+        span,
+    };
+    let input = param(0, input_tensor, MirParamMode::Owned);
+    let kernel = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![input],
+        locals: vec![MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: input_tensor,
+            mutable: false,
+            span,
+        }],
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: b,
+            span,
+        }],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(temp(0)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+                            ordered: false,
+                            op,
+                            form: MirFilumForm::Grid,
+                            filum_binder: None,
+                            term_binder: MirLocalId(2),
+                            term_binder_name: None,
+                            coordinates: vec![MirFilumCoordinate {
+                                local: MirLocalId(1),
+                                name: None,
+                            }],
+                            lane_width: 256,
+                            term_body: Vec::new(),
+                            term_captures: Some(0),
+                            term_result: MirLocalId(2),
+                            term_ty: match term {
+                                BoolTerm::Identity | BoolTerm::Predicate => b,
+                                BoolTerm::Float => MirType::semantic(f32_id),
+                            },
+                            group: None,
+                        }),
+                        args: vec![
+                            MirOperand::Place(local(0)),
+                            MirOperand::Constant(MirConstant::Int(5)),
+                            MirOperand::Constant(MirConstant::Function(MirFunctionId(1))),
+                        ],
+                        return_ty: b,
+                    },
+                },
+                span,
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+                span,
+            },
+            span,
+        }],
+        return_ty: b,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+    // The term helper: one coordinate, then the element. The identity returns
+    // its element; the predicate binds a boolean constant and returns it; the
+    // float term binds a float constant.
+    let (helper_temps, helper_statements, helper_return_ty, helper_result) = match term {
+        BoolTerm::Identity => (Vec::new(), Vec::new(), b, MirOperand::Place(local(2))),
+        BoolTerm::Predicate => (
+            vec![MirTemp {
+                id: MirTempId(0),
+                ty: b,
+                span,
+            }],
+            vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: temp(0),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Bool(true))),
+                        ty: b,
+                        span,
+                    },
+                },
+                span,
+            }],
+            b,
+            MirOperand::Temp(MirTempId(0)),
+        ),
+        BoolTerm::Float => (
+            vec![MirTemp {
+                id: MirTempId(0),
+                ty: MirType::semantic(f32_id),
+                span,
+            }],
+            vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: temp(0),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(1.5))),
+                        ty: MirType::semantic(f32_id),
+                        span,
+                    },
+                },
+                span,
+            }],
+            MirType::semantic(f32_id),
+            MirOperand::Temp(MirTempId(0)),
+        ),
+    };
+    let element_ty = match term {
+        BoolTerm::Predicate => MirType::semantic(f32_id),
+        BoolTerm::Identity | BoolTerm::Float => b,
+    };
+    let helper = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![
+            param(1, i64, MirParamMode::Owned),
+            param(2, element_ty, MirParamMode::Owned),
+        ],
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: i64,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: element_ty,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: helper_temps,
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: helper_statements,
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(helper_result)),
+                span,
+            },
+            span,
+        }],
+        return_ty: helper_return_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+    let resource = |binding, role, access, element_ty, element_count, source_local| {
+        radix_mir::MirKernelResource {
+            group: 0,
+            binding,
+            kind: MirKernelResourceKind::StorageBuffer,
+            role,
+            access,
+            element_ty,
+            element_count,
+            source_local,
+            source_name: Some(format!("b{binding}")),
+            reduced_projection: None,
+            class_origin: None,
+        }
+    };
+    let signature = MirKernelSignature {
+        function: MirFunctionId(0),
+        input: resource(
+            0,
+            MirKernelResourceRole::Input,
+            MirKernelResourceAccess::Read,
+            MirType::semantic(input_id),
+            5,
+            Some(MirLocalId(0)),
+        ),
+        output: resource(
+            1,
+            MirKernelResourceRole::Output,
+            MirKernelResourceAccess::Write,
+            b,
+            1,
+            None,
+        ),
+        extra_inputs: Vec::new(),
+        extra_outputs: Vec::new(),
+        accumulation_buffers: Vec::new(),
+        builtin_inputs: Vec::new(),
+        called_builtins: Vec::new(),
+        workgroup: MirWorkgroupSize { x: 256, y: 1, z: 1 },
+        dispatch_size: MirKernelDispatchSize { x: 1, y: 1, z: 1 },
+    };
+    (
+        KernelEmission {
+            function: kernel,
+            signature,
+            types: None,
+        },
+        CollectionKernelPlan::GridReduce {
+            source_resource: 0,
+            rank: 1,
+            group_shape: None,
+            workgroup: 256,
+            partials_cap: 1024,
+            partial_layout: crate::kernel_plan::GridReducePartialLayout::for_op(op, 1, 1),
+        },
+        types,
+        helper,
+    )
+}
+
+/// The operands of a boolean quantifier emission over boolean cells.
+fn boolean_quantifier_operands(
+    op: MirReduceOp,
+    term: BoolTerm,
+) -> (Result<super::GridOperands, crate::LowerError>, TypeTable) {
+    let (emission, plan, types, helper) = boolean_quantifier_emission(op, term);
+    let context = MirValidationContext::new(&types);
+    let operands = super::grid_operands(
+        &emission,
+        &plan,
+        &[emission.function.clone(), helper],
+        &context,
+    );
+    (operands, types)
+}
+
+#[test]
+fn a_grid_all_or_any_lowers_to_the_boolean_fold() {
+    for (op, fold) in [
+        (MirReduceOp::All, FoldOp::All),
+        (MirReduceOp::Any, FoldOp::Any),
+    ] {
+        let (operands, _) = boolean_quantifier_operands(op, BoolTerm::Identity);
+        let operands = operands.unwrap_or_else(|error| panic!("{op:?}: {error}"));
+        assert!(operands.term.is_none(), "{op:?}: the identity folds itself");
+        let elems = BTreeMap::from([(0, ScalarType::Bool), (1, ScalarType::Bool)]);
+        let spec = super::grid_spec(
+            "allany",
+            &operands,
+            &elems,
+            Determinism::Bounded,
+            &Target::cranelift(),
+        )
+        .unwrap_or_else(|error| panic!("{op:?}: {error}"));
+        assert_eq!(spec.op, fold);
+        assert_eq!(spec.elem, ScalarType::Bool);
+        assert_eq!(spec.output_elem, ScalarType::Bool);
+        assert!(spec.term.is_none());
+        // The quantifier keeps the two-stage combine on a bounded GPU: the
+        // single pass's boolean scratch and atomics are not implemented.
+        assert_eq!(spec.combine, GridCombine::TwoStage);
+    }
+}
+
+#[test]
+fn a_grid_all_or_any_over_a_numeric_source_folds_its_boolean_term() {
+    for (op, fold) in [
+        (MirReduceOp::All, FoldOp::All),
+        (MirReduceOp::Any, FoldOp::Any),
+    ] {
+        let (operands, _) = boolean_quantifier_operands(op, BoolTerm::Predicate);
+        let operands = operands.unwrap_or_else(|error| panic!("{op:?}: {error}"));
+        assert!(operands.term.is_some(), "{op:?}: the predicate computes");
+        let elems = BTreeMap::from([(0, ScalarType::F32), (1, ScalarType::Bool)]);
+        let spec = super::grid_spec(
+            "allany",
+            &operands,
+            &elems,
+            Determinism::Bounded,
+            &Target::cranelift(),
+        )
+        .unwrap_or_else(|error| panic!("{op:?}: {error}"));
+        assert_eq!(spec.op, fold);
+        assert_eq!(spec.elem, ScalarType::F32);
+        assert_eq!(spec.output_elem, ScalarType::Bool);
+        assert!(spec.term.is_some());
+        assert_eq!(spec.combine, GridCombine::TwoStage);
+    }
+}
+
+#[test]
+fn a_grouped_grid_all_or_any_is_refused_by_name() {
+    for op in [MirReduceOp::All, MirReduceOp::Any] {
+        let (mut emission, mut plan, types, helper) =
+            boolean_quantifier_emission(op, BoolTerm::Identity);
+        let b = MirType::semantic(types.primitive(Primitive::Bool));
+        let CollectionKernelPlan::GridReduce { group_shape, .. } = &mut plan else {
+            unreachable!("the fixture's plan is a grid reduction")
+        };
+        *group_shape = Some(vec![3]);
+        let MirStatementKind::RuntimeCall { call, .. } =
+            &mut emission.function.blocks[0].statements[0].kind
+        else {
+            unreachable!("the fixture's one statement is the reduction call")
+        };
+        let MirIntrinsic::ThreadReduce(filum) = &mut call.intrinsic else {
+            unreachable!("the fixture's call is a reduction")
+        };
+        filum.group = Some(MirFilumGroupOp {
+            dimensions: vec![3],
+            result_element_ty: b,
+            keys: Vec::new(),
+        });
+        let context = MirValidationContext::new(&types);
+        let error = super::grid_operands(
+            &emission,
+            &plan,
+            &[emission.function.clone(), helper],
+            &context,
+        )
+        .expect_err("a grouped grid all or any must be refused");
+        assert!(
+            matches!(
+                error,
+                crate::LowerError::NotYet {
+                    recipe: "a grouped grid all or any",
+                }
+            ),
+            "{op:?}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_grid_all_or_any_with_a_non_boolean_term_is_refused_by_name() {
+    for op in [MirReduceOp::All, MirReduceOp::Any] {
+        let (operands, _) = boolean_quantifier_operands(op, BoolTerm::Float);
+        let error = operands.expect_err("a non-boolean term must be refused");
+        assert!(
+            matches!(
+                error,
+                crate::LowerError::NotYet {
+                    recipe: "a grid all or any whose term is not boolean",
+                }
+            ),
+            "{op:?}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_grid_all_or_any_over_non_boolean_elements_is_refused_by_name() {
+    let (operands, _) = boolean_quantifier_operands(MirReduceOp::All, BoolTerm::Identity);
+    let operands = operands.expect("the identity quantifier lowers");
+    let elems = BTreeMap::from([(0, ScalarType::F32), (1, ScalarType::Bool)]);
+    let error = super::grid_spec(
+        "allany",
+        &operands,
+        &elems,
+        Determinism::Bounded,
+        &Target::cranelift(),
+    )
+    .expect_err("a quantifier over non-boolean elements must be refused");
+    assert!(
+        matches!(
+            error,
+            crate::LowerError::NotYet {
+                recipe: "a grid all or any over non-boolean elements",
+            }
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_boolean_grid_reduction_stored_to_a_non_boolean_cell_is_refused_by_name() {
+    let (operands, _) = boolean_quantifier_operands(MirReduceOp::All, BoolTerm::Identity);
+    let operands = operands.expect("the identity quantifier lowers");
+    let elems = BTreeMap::from([(0, ScalarType::Bool), (1, ScalarType::I64)]);
+    let error = super::grid_spec(
+        "allany",
+        &operands,
+        &elems,
+        Determinism::Bounded,
+        &Target::cranelift(),
+    )
+    .expect_err("a boolean fold into a non-boolean cell must be refused");
+    assert!(
+        matches!(
+            error,
+            crate::LowerError::NotYet {
+                recipe: "a boolean grid reduction stored to a non-boolean cell",
+            }
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_boolean_grid_reduction_lowers_and_prints_on_metal() {
+    let (operands, _) = boolean_quantifier_operands(MirReduceOp::All, BoolTerm::Identity);
+    let operands = operands.expect("the identity quantifier lowers");
+    let elems = BTreeMap::from([(0, ScalarType::Bool), (1, ScalarType::Bool)]);
+    let spec = super::grid_spec(
+        "allany",
+        &operands,
+        &elems,
+        Determinism::Bounded,
+        &Target::metal(),
+    )
+    .unwrap_or_else(|error| panic!("a boolean grid fold lowers on Metal: {error}"));
+    assert_eq!(spec.op, FoldOp::All);
+    assert_eq!(spec.elem, ScalarType::Bool);
+    assert_eq!(spec.output_elem, ScalarType::Bool);
+    // The quantifier keeps the two-stage combine: its boolean partials fold
+    // with the quantifier's own law.
+    assert_eq!(spec.combine, GridCombine::TwoStage);
+    let [program] = super::lower_grid_kernel(
+        "allany",
+        &operands,
+        &elems,
+        &Target::metal(),
+        KernelTier::Default,
+        Determinism::Bounded,
+    )
+    .unwrap_or_else(|error| panic!("lower a boolean grid fold on Metal: {error}"))
+    .try_into()
+    .expect("one staged program");
+    assert_eq!(program.stages.len(), 2);
+    assert_eq!(program.stages[0].name(), "allany.partials");
+    assert_eq!(program.stages[1].name(), "allany.combine");
+    let partials = program
+        .scratch
+        .iter()
+        .find(|scratch| scratch.name == "partials")
+        .unwrap_or_else(|| panic!("missing partials scratch"));
+    assert_eq!(partials.elem, radix_kir::Type::Scalar(ScalarType::Bool));
+}
+
+#[test]
+fn source_extent_selection_checks_offset_count_and_identity() {
+    let mut extents = BTreeMap::new();
+    extents.insert(Slot::Temp(MirTempId(0)), (MirLocalId(1), 0));
+    extents.insert(Slot::Temp(MirTempId(1)), (MirLocalId(1), 1));
+    extents.insert(Slot::Temp(MirTempId(2)), (MirLocalId(1), 2));
+    extents.insert(Slot::Temp(MirTempId(3)), (MirLocalId(2), 1));
+    let read = |id| MirOperand::Temp(MirTempId(id));
+    let check = |operands: &[MirOperand], base, n| {
+        extents_are_the_sources(
+            operands,
+            &extents,
+            MirLocalId(1),
+            base,
+            n,
+            radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT,
+        )
+    };
+    assert!(check(&[read(1), read(2)], 1, 2));
+    assert!(!check(&[read(0), read(1)], 1, 2));
+    assert!(!check(&[read(3), read(2)], 1, 2));
+    assert!(!check(&[read(1)], 1, 2));
+    assert!(!check(&[read(1), read(2)], u32::MAX, 2));
+}
+
+#[test]
+fn a_literal_product_cannot_rescue_an_overflowing_axis_range() {
+    let extents = BTreeMap::new();
+    let source = MirLocalId(1);
+    let constant = |value: i64| MirOperand::Constant(MirConstant::Int(value));
+    let check = |operands: &[MirOperand], base: u32, count: u64| {
+        extents_are_the_sources(operands, &extents, source, base, operands.len(), count)
+    };
+    // The constants multiply to `count`, but the second axis overflows `u32`.
+    assert!(!check(&[constant(4), constant(8)], u32::MAX, 32));
+    // The same operands at a representable base still describe the source.
+    assert!(check(&[constant(4), constant(8)], 1, 32));
+}
+
+#[test]
+fn an_unrepresentable_literal_extent_is_not_the_source_shape() {
+    let extents = BTreeMap::new();
+    let source = MirLocalId(1);
+    let constant = |value: i64| MirOperand::Constant(MirConstant::Int(value));
+    let check = |operands: &[MirOperand], count: u64| {
+        extents_are_the_sources(operands, &extents, source, 0, operands.len(), count)
+    };
+    // A negative extent is not a cell count.
+    assert!(!check(&[constant(-4), constant(8)], 32));
+    // The product overflows `u64`, so no count can match it.
+    assert!(!check(&[constant(i64::MAX), constant(i64::MAX)], 1));
+}
+
+#[test]
+fn metal_float_grid_sum_lowers_through_canonical_two_stage_pipeline() {
+    let (mut emission, plan, types, helper) =
+        reduction_conversion_emission(MirReduceOp::Sum, true, false);
+    let f32_ty = helper.return_ty;
+    emission.function.temps[0].ty = f32_ty;
+    let block = &mut emission.function.blocks[0];
+    let MirStatementKind::RuntimeCall { call, .. } = &mut block.statements[0].kind else {
+        panic!("reduction")
+    };
+    call.return_ty = f32_ty;
+    block.statements[1].kind = MirStatementKind::Assign {
+        place: MirPlace {
+            base: MirPlaceBase::Local(MirLocalId(1)),
+            projections: vec![MirProjection::ProvenIndex(MirOperand::Constant(
+                MirConstant::Int(0),
+            ))],
+        },
+        value: MirValue {
+            id: MirValueId(1),
+            kind: MirValueKind::Operand(MirOperand::Temp(MirTempId(0))),
+            ty: f32_ty,
+            span: radix_lexer::Span::default(),
+        },
+    };
+    let context = MirValidationContext::new(&types);
+    let functions = [emission.function.clone(), helper];
+    let operands = super::grid_operands(&emission, &plan, &functions, &context).unwrap();
+    let elems = BTreeMap::from([(0, ScalarType::F32), (1, ScalarType::F32)]);
+    let target = Target::metal();
+    let [program] = super::lower_grid_kernel(
+        "sum",
+        &operands,
+        &elems,
+        &target,
+        KernelTier::Default,
+        Determinism::Bounded,
+    )
+    .unwrap()
+    .try_into()
+    .unwrap();
+    radix_kir::validate(&program, &target).unwrap();
+    assert_eq!(program.stages.len(), 2);
+    let mut values = vec![1.0; 2048];
+    values[0] = 1.0e8;
+    values[2047] = -1.0e8;
+    let mut memory = Memory::new()
+        .with_buffer("b0", Buffer::from_f32(&values))
+        .with_buffer("b1", Buffer::zeroed(ScalarType::F32, 1))
+        .with_extent("b0", 0, 2048);
+    run(&program, &mut memory).unwrap();
+    assert_eq!(memory.buffer("b1").unwrap().f32s(), [1024.0]);
+}

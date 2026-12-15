@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Check the public plugin workspace, independently of the compiler's Cargo graph."""
+import argparse
+import json
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import sys
+import tomllib
+
+ROOT = Path(__file__).resolve().parent.parent
+NAME = re.compile(r"[a-z][a-z0-9-]*")
+ROOT_FILES = {"README.md", "LICENSE-MIT", "LICENSE-APACHE", "faber.toml", ".gitignore"}
+IMPORT = re.compile(r'^\s*(?:import\s+from|importa\s+ex)\s+"([^"]+)"', re.M)
+
+
+def members(root, files):
+    """Only declared Faber packages may contribute source to the public snapshot."""
+    ws = root / "emitters"
+    names = tomllib.loads((ws / "faber.toml").read_text())["workspace"]["members"]
+    if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names) or len(set(names)) != len(names):
+        raise ValueError("expected a nonempty list of unique emitter names")
+    for name in names:
+        if not isinstance(name, str) or not NAME.fullmatch(name) or name.startswith(("faber-emit-", "radix-")):
+            raise ValueError(f"invalid emitter member {name!r}")
+        base = ws / name
+        for rel in ("src/main.fab", "edge-probe.json", "faber.toml"):
+            if f"emitters/{name}/{rel}" not in files:
+                raise ValueError(f"missing tracked member file {name}/{rel}")
+        doc = tomllib.loads((base / "faber.toml").read_text())
+        if (doc["package"]["name"] != "faber-emit-" + name
+                or doc["paths"]["source"] != "src" or doc["paths"]["entry"] != "main.fab"
+                or doc["build"]["kind"] != "bin" or doc.get("dependencies")):
+            raise ValueError(f"{name}: expected a self-contained emitter binary with entry src/main.fab")
+        probe = json.loads((base / "edge-probe.json").read_text())
+        if "fixture" in probe:
+            path = (base / probe["fixture"]).resolve()
+            if not path.is_relative_to(base.resolve()) or path.relative_to(root).as_posix() not in files:
+                raise ValueError(f"{name}: probe fixture must be tracked inside this package")
+        elif not probe.get("source", "").strip():
+            raise ValueError(f"{name}: missing probe source")
+    for rel in sorted(files):
+        path = root / rel
+        parts = Path(rel).relative_to("emitters").parts
+        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(ws.resolve()):
+            raise ValueError(f"{rel}: expected a regular local file")
+        if len(parts) == 1 and parts[0] in ROOT_FILES:
+            continue
+        if (len(parts) < 2 or parts[0] not in names
+                or parts[1] not in {"src", "tests", "runtime", "edge-probe.json", "faber.toml", "README.md"}
+                or path.name in ("Cargo.toml", "Cargo.lock") or path.suffix == ".rs"):
+            raise ValueError(f"{rel}: undeclared or non-Faber emitter")
+        if parts[1] == "src" and path.suffix == ".fab":
+            for module in IMPORT.findall(path.read_text()):
+                if module.startswith("norma:"):
+                    continue
+                if not module.startswith(".") or not (path.parent / module).resolve().is_relative_to(ws / parts[0] / "src"):
+                    raise ValueError(f"{rel}: import outside package: {module}")
+    return names
+
+
+def check(root, faber):
+    files = set(subprocess.check_output(
+        ["git", "ls-files", "-z", "--", "emitters"], cwd=root, text=True
+    ).strip("\0").split("\0"))
+    names = members(root, files)
+    print(f"Public emitter workspace: {len(names)} packages, {len(files)} files", flush=True)
+    if faber:
+        faber = faber.resolve()
+        # Exercise the actual compiler-to-plugin protocol, with a private HOME
+        # and an isolated dispatch name. No registry or network access needed.
+        workspace = root / "emitters"
+        tools = root / ".github/faber-build"
+        planner = runpy.run_path(str(tools / "plan-emitters.py"))
+        probe = runpy.run_path(str(tools / "check-emitters.py"))["probe"]
+        inventory = planner["plan"](workspace, "local", {}, [], lambda _: None)
+        for name in names:
+            subprocess.run([faber, "check", "--lower", workspace / name], check=True, cwd=root)
+            item = inventory[planner["ALIASES"].get(name, name)]
+            if item["kind"] != "workspace" or "error" in item:
+                raise ValueError(f"{name}: invalid public probe: {item.get('error')}")
+            print(f"Checking {name} dispatch", flush=True)
+            probe(faber, "local", item, workspace)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--faber", type=Path, help="also lower and smoke-test each plugin with a LIR-enabled compiler")
+    try:
+        check(ROOT, parser.parse_args().faber)
+    except (KeyError, OSError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(f"public emitter check failed: {error}")

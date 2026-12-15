@@ -1,0 +1,81 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel countdown(ti32[2] a, ti32[2] b, mut ti32[3, 2] out) → void {
+    for reverse 0 ‥ 3, from a with b at [i, j] thread lane let r, x with y {
+        out[[i, j]] ← (r ↦ i32) * 10 + x + y
+    }
+}
+
+@ public
+kernel inclusive_countdown(ti32[2] a, ti32[2] b, mut ti32[4, 2] out) → void {
+    for reverse 0 … 3, from a with b at [i, j] thread lane let r, x with y {
+        out[[i, j]] ← (r ↦ i32) * 10 + x + y
+    }
+}
+
+@ public
+kernel empty(ti32[2] a, ti32[2] b, mut ti32[1, 2] out) → void {
+    for range 0 ‥ -1, from a with b at [i, j] thread lane let r, x with y {
+        out[[i, j]] ← 99
+    }
+}
+
+@ public
+kernel zero(ti32[2] a, ti32[2] b, mut ti32[1, 2] out) → void {
+    for reverse 0 … 0, from a with b at [i, j] thread lane let r, x with y {
+        out[[i, j]] ← (r ↦ i32) + x + y
+    }
+}
+
+@ public
+kernel empty_countdown(ti32[2] a, ti32[2] b, mut ti32[1, 2] out) → void {
+    for reverse 0 ‥ 0, from a with b at [i, j] thread lane let r, x with y {
+        out[[i, j]] ← 99
+    }
+}
+
+@ public
+kernel negative_countdown(ti32[2] a, ti32[2] b, mut ti32[1, 2] out) → void {
+    for reverse 0 … -1, from a with b at [i, j] thread lane let r, x with y {
+        out[[i, j]] ← 99
+    }
+}
+
+main {
+    let ti32[2] a ← [1, 2] ↦ tensor<i32, [2]>
+    let ti32[2] b ← [3, 4] ↦ tensor<i32, [2]>
+    mut ti32[3, 2] out ← ti32[3, 2] {}
+    mut ti32[4, 2] inclusive_out ← ti32[4, 2] {}
+    mut ti32[1, 2] empty_out ← ti32[1, 2] {}
+    mut ti32[1, 2] zero_out ← ti32[1, 2] {}
+    mut ti32[1, 2] empty_countdown_out ← ti32[1, 2] {}
+    mut ti32[1, 2] negative_countdown_out ← ti32[1, 2] {}
+    countdown(a, b, mut out)
+    inclusive_countdown(a, b, mut inclusive_out)
+    empty(a, b, mut empty_out)
+    zero(a, b, mut zero_out)
+    empty_countdown(a, b, mut empty_countdown_out)
+    negative_countdown(a, b, mut negative_countdown_out)
+    console.out ⇇ "§\n"(out)
+    console.out ⇇ "§\n"(inclusive_out)
+    console.out ⇇ "§\n"(empty_out)
+    console.out ⇇ "§\n"(zero_out)
+    console.out ⇇ "§\n"(empty_countdown_out)
+    console.out ⇇ "§\n"(negative_countdown_out)
+}
+
++++ text stdout
+[24, 26, 14, 16, 4, 6]
+[34, 36, 24, 26, 14, 16, 4, 6]
+[0, 0]
+[4, 6]
+[0, 0]
+[0, 0]

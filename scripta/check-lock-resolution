@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Stage-1 gate: every tracked Cargo.lock resolves under --locked.
+
+The failure this guards against (1.18 cycle): `runtime/llvm/Cargo.lock` went
+stale when `faber-leaf` gained `rusqlite` — every workspace-member version
+still matched its manifest, so the version comparison in
+`faber-regen-lock --check` passed, and the first failure was an LLVM host
+test refusing `--locked`. A lockfile is fresh only when Cargo itself can
+resolve it: for every tracked `Cargo.lock`, this gate runs
+
+    cargo metadata --locked --format-version 1
+
+against the owning manifest. A stale lock (missing dependency edge, missing
+package, version drift) fails here in seconds, before any build or test.
+
+The gate enumerates tracked lockfiles with `git ls-files`, so a new nested
+workspace root is covered the moment its lock is committed; a lockfile whose
+directory has no Cargo.toml fails by name (an orphaned lock is its own
+staleness). Nothing is written: `cargo metadata --locked` resolves without
+touching the lockfile.
+
+Stdlib-only python3. Usage:
+  scripta/check-lock-resolution [--root <radix-root>] [--cargo <cargo>]
+
+`--root` points at the repository root (default: this checkout).
+Exit codes: 0 all tracked locks resolve, 1 stale lock(s) named, 2 tool or
+tree error.
+"""
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+
+def tracked_lock_roots(root: Path) -> list[str] | None:
+    """Return tracked Cargo.lock paths (repo-relative), or None on git error."""
+    result = subprocess.run(
+        ["git", "ls-files", "-z", "--", "Cargo.lock", "*/Cargo.lock"],
+        cwd=root,
+        check=False,
+        capture_output=True,
+        text=True,
+        errors="replace",
+    )
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f"exit {result.returncode}"
+        print(f"error: git ls-files failed in {root}: {detail}", file=sys.stderr)
+        return None
+    return [rel for rel in result.stdout.split("\0") if rel]
+
+
+def resolve_locked(root: Path, lock_rel: str, cargo: str) -> tuple[bool, str]:
+    """Resolve one tracked lock root under --locked. Returns (ok, detail)."""
+    manifest = root / Path(lock_rel).parent / "Cargo.toml"
+    if not manifest.is_file():
+        return False, f"{lock_rel}: no Cargo.toml beside the tracked lock"
+    result = subprocess.run(
+        [
+            cargo, "metadata", "--locked", "--format-version", "1",
+            "--manifest-path", str(manifest),
+        ],
+        cwd=root,
+        check=False,
+        capture_output=True,
+        text=True,
+        errors="replace",
+    )
+    if result.returncode == 0:
+        return True, ""
+    # Keep the cargo refusal (first meaningful lines) — it names the package
+    # that broke resolution.
+    detail = (result.stderr or result.stdout or "").strip()
+    first = detail.splitlines()[:4]
+    return False, f"{lock_rel}: " + (" | ".join(first) if first else f"exit {result.returncode}")
+
+
+def main(argv: list[str]) -> int:
+    root = Path(__file__).resolve().parent.parent
+    cargo = "cargo"
+    args = argv[1:]
+    while args:
+        if args[0] == "--root" and len(args) >= 2:
+            # Resolve before use: a relative --root must not be interpreted
+            # twice (once against the caller's cwd here, once against the
+            # child's cwd below), or cargo resolves the manifest path
+            # against the root itself and misses it.
+            root = Path(args[1]).resolve()
+            args = args[2:]
+        elif args[0] == "--cargo" and len(args) >= 2:
+            cargo = args[1]
+            args = args[2:]
+        else:
+            print("usage: check-lock-resolution [--root <dir>] [--cargo <cargo>]",
+                  file=sys.stderr)
+            return 2
+    if not (root / "Cargo.toml").is_file():
+        print(f"error: {root} is not a Cargo workspace root", file=sys.stderr)
+        return 2
+    if shutil.which(cargo) is None:
+        print("error: cargo not found on PATH for lock resolution", file=sys.stderr)
+        return 2
+
+    locks = tracked_lock_roots(root)
+    if locks is None:
+        return 2
+    if not locks:
+        print("error: no tracked Cargo.lock found; a workspace root must carry one",
+              file=sys.stderr)
+        return 2
+
+    stale: list[str] = []
+    for lock_rel in locks:
+        ok, detail = resolve_locked(root, lock_rel, cargo)
+        if not ok:
+            stale.append(detail)
+            print(f"  stale: {detail}", file=sys.stderr)
+
+    if stale:
+        print(
+            f"FAIL: {len(stale)} tracked Cargo.lock root(s) do not resolve under "
+            "--locked — update the owning lockfile in the same change "
+            "(cargo update --manifest-path <root>/Cargo.toml)",
+            file=sys.stderr,
+        )
+        return 1
+
+    print(f"ok: {len(locks)} tracked Cargo.lock root(s) resolve under --locked")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

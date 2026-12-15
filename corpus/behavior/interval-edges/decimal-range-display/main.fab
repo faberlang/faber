@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let d64 lo ← -1.25
+    let d64 hi ← 2.5
+    let range<d64> bounds ← lo ‥ hi
+    let range<d64> reversed ← hi … lo
+    console.out ⇇ "§\n"(bounds)
+    console.out ⇇ "§\n"(reversed)
+    let list<range<d64>> values ← [bounds, reversed]
+    console.out ⇇ "§\n"(values)
+}
+
++++ text stdout
+-1.25‥2.5
+2.5…-1.25
+[-1.25‥2.5, 2.5…-1.25]

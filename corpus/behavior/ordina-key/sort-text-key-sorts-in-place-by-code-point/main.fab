@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-module/src/mir/ordina_key_test.rs::sort_text_key_sorts_in_place_by_code_point"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Persona {
+    varia textus nomen
+    varia numerus aetas
+}
+
+functio nomina(lista<Persona> ps) → lista<textus> {
+    redde ps.mappata(functio (Persona p) ∴ p.nomen)
+}
+
+incipit {
+    varia lista<Persona> ps ← [Persona { nomen = "é", aetas = 1 }, Persona { nomen = "z", aetas = 2 }, Persona { nomen = "B", aetas = 3 }]
+    ps.ordina(functio (Persona p) ∴ p.nomen)
+    console.out ⇇ "§\n"(nomina(ps))
+}
+
++++ text stdout
+["B", "z", "é"]

@@ -1,0 +1,16 @@
++++ toml
+locale = "la"
+
++++ faber
+functio f(quidlibet e) → textus {
+    redde e.nuntius
+}
+
+functio text_message(textus e) → textus {
+    redde e.nuntius
+}
+
+incipit {
+    adfirma f("bad") ≡ "bad"
+    adfirma text_message("other") ≡ "other"
+}

@@ -1,0 +1,50 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A declared-thread sum, `reduce via sum from xs at [i] thread lane let s { ... }`,
+# folds the transformed terms of a rank-1 tensor: every element contributes once
+# whether the length is below, at, or past a whole group of lanes (5, 32, 37, 70
+# and 1000 elements). xs[i] = i + 1 and the term is 2 * xs[i], so every partial
+# sum is an exact small integer in f32 and the totals are 2 * n * (n + 1) / 2
+# = n * (n + 1): 30, 1056, 1406, 4970 and 1001000. Run on `--device cpu` and
+# `--device metal`.
+@ public
+kernel doubled<size N>(tensor<f32, [N]> xs, mut tensor<f32, [1]> out) → void {
+    out[0] ← reduce via sum from xs at [i] thread lane let s {
+        return s * 2.0
+    }
+}
+
+fn total_of(int n) → f32 {
+    let size N ← n
+    mut tensor<f32, [size N]> xs ← tf32[size N] {}
+
+    for exclusive n let i {
+        xs[[i]] ← (i + 1) ↦ f32
+    }
+
+    mut tensor<f32, [1]> out ← tf32[1] {}
+    doubled(xs, mut out)
+    return out[0]
+}
+
+main {
+    console.out ⇇ "§\n"(total_of(5))
+    console.out ⇇ "§\n"(total_of(32))
+    console.out ⇇ "§\n"(total_of(37))
+    console.out ⇇ "§\n"(total_of(70))
+    console.out ⇇ "§\n"(total_of(1000))
+}
+
++++ text stdout
+30.0
+1056.0
+1406.0
+4970.0
+1001000.0

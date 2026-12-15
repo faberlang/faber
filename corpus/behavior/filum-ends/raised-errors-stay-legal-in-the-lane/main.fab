@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/filum_ends_test.rs::raised_errors_stay_legal_in_the_lane"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum
+@ publica
+functio k(varia tensor<f32, [4]> out, de tensor<f32, [4]> src) → vacuum ⇥ textus {
+    itera ex src apud [i] filum lane sit value {
+        si value ≻ 1.0 {
+            iace "boom"
+        }
+
+        out[i] ← value
+    }
+}

@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/closing_test.rs::closing_mark_requires_the_close_shape"
+locale = "la"
+diagnostics = ["E1484"]
+
++++ faber
+@ radix contract "closing"
+implendum Closable {
+    functio close() → vacuum
+}

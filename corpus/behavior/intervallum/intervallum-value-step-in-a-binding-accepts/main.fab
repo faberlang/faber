@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/intervallum_test.rs::intervallum_value_step_in_a_binding_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit intervallum<numerus, 2> fines ← 0 ‥ 10 per 2
+}

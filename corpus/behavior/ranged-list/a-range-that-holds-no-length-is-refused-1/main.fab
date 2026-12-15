@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/ranged_list_test.rs::a_range_that_holds_no_length_is_refused"
+locale = "en"
+diagnostics = ["E0721"]
+
++++ faber
+import from "norma:console"
+
+main { let list<int, [4 ‥ 4]> a ← [1]
+ console.out ⇇ "§\n"( a) }

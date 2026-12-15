@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/builtins/trapped_test.rs::trapped_variant_names_stay_contextual"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f() → numerus {
+    sit numerus returned ← 1
+    redde returned
+}

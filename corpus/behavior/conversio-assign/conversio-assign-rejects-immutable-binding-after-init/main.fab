@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::conversio_assign_rejects_immutable_binding_after_init"
+locale = "la"
+diagnostics = ["E1502"]
+
++++ faber
+incipit {
+  sit numerus count ← 0
+  count ↤ "42"
+}

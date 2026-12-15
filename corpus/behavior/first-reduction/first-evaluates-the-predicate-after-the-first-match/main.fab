@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/first_reduction_test.rs::first_evaluates_the_predicate_after_the_first_match"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer division failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Total evaluation: element 0 matches, then element 1 (0) divides by zero.
+# The failure is observable — there is no early exit after the first match.
+functio elige(tensor<numerus, [2]> x) → numerus ∪ nihil {
+    redde reducta via prima ex x sit v {
+        redde 10 / v ≻ 1
+    }
+}
+
+incipit {
+    sit lista<numerus> flat ← [5, 0]
+    sit tensor<numerus, [2]> a ← flat ↦ tensor<numerus, [2]>
+    sit numerus out ← elige(a) vel (-1)
+    console.out ⇇ "§\n"(out)
+}

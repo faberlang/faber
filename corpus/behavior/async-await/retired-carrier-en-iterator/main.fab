@@ -1,0 +1,6 @@
++++ toml
+locale = "en"
+diagnostics = ["E1955"]
+
++++ faber
+fn take(iterator<int> value) { }

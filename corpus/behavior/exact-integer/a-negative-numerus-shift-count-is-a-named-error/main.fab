@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::shifts_are_unmasked"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "negative shift count"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia numerus a ← 5
+    varia numerus n ← -1
+    console.out ⇇ "§\n"("a")
+    console.out ⇇ "§\n"(a ⇒ n)
+}
+
++++ text stdout
+a

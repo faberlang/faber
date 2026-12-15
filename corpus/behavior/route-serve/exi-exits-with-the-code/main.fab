@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/route_serve_test.rs::exi_exits_with_the_code"
+locale = "la"
+
+[case.expect]
+exit = 7
+
++++ faber
+# `processus:exi` ends the run with the given exit code.
+incipit {
+    sit vacuum a ← ad 'processus:exi' (7) ↦ vacuum
+}

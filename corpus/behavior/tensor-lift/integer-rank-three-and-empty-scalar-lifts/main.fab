@@ -1,0 +1,23 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<i16> data ← [1, 2, 3, 4, 5, 6, 7, 8]
+    sit tensor<i16, [2, 2, 2]> a ← data ↦ tensor<i16, [2, 2, 2]>
+    sit tensor<i32, [2, 2, 2]> r ← 10 - a
+    console.out ⇇ "§\n"(r.flatten())
+    sit lista<i16> none ← []
+    sit tensor<i16, [0]> empty ← none ↦ tensor<i16, [0]>
+    sit tensor<i32, [0]> lifted ← empty + 1
+    console.out ⇇ "§\n"(lifted.flatten())
+}
+
++++ text stdout
+[9, 8, 7, 6, 5, 4, 3, 2]
+[]

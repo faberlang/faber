@@ -1,0 +1,18 @@
+# `faber check --target T` vs `faber emit -t T` disagreement ratchet.
+# One line per swept target: target<TAB>check-passes-emit-refuses<TAB>check-refuses-emit-passes.
+# The gate (scripta/check-target-sweep) fails on any count above its line
+# (a new disagreement) and on any count below it (delete or lower the line:
+# every refusal the compiler fixes must lower the baseline in the same change).
+#
+# Measured 2026-10-31 on the full sweep (1226 inputs, 916 accepted after the
+# plain-check probe, 8 targets): zero disagreements in both directions —
+# check --target T runs the same compilation emit -t T runs, so agreement is
+# by construction and this baseline pins it there. Re-measure with:
+#   scripta/check-target-sweep --faber target/debug/faber
+rust	0	0
+ts	0	0
+go	0	0
+clif	0	0
+python	0	0
+wasm-text	0	0
+c	0	0

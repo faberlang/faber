@@ -1,0 +1,31 @@
++++ toml
+embed = true
+category = "console"
+term = "sections"
+kind = "case"
+locale = "en"
+grammar = ["fab_file", "sexp_ir_section"]
+
+# C target limitation; see radix-hir-c README.
+[case.targets.c.expect]
+exit_nonzero = true
+stderr_contains = ["E1765", "import (library modules)"]
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"("source")
+}
+
++++ text stdout
+source
+
++++ sexp hir
+(hir)
+
++++ sexp mir
+(mir)
+
++++ sexp kir
+(kir)

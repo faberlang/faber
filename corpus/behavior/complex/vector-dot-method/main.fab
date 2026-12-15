@@ -1,0 +1,22 @@
++++ toml
+origin = "complex and real vector dot methods"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let vector<cf64, [2]> a ← [1.0 + 2.0 ⅈ, 3.0 - 1.0 ⅈ] ↦ vector<cf64, [2]>
+    let vector<cf64, [2]> b ← [2.0 - 1.0 ⅈ, 1.0 + 1.0 ⅈ] ↦ vector<cf64, [2]>
+    console.out ⇇ "§\n"(a.dot(b))
+    let vector<f32, [2]> x ← [1.0, 2.0] ↦ vector<f32, [2]>
+    let vector<f32, [2]> y ← [3.0, 4.0] ↦ vector<f32, [2]>
+    console.out ⇇ "§\n"(x.dot(y))
+}
+
++++ text stdout
+8.0 + 5.0i
+11.0

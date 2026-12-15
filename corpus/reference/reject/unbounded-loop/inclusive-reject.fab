@@ -1,0 +1,23 @@
++++ toml
+embed = true
+locale = "en"
+term = "unbounded-range-inclusive-reject"
+kind = "reject"
+category = "range"
+grammar = ["itera_stmt", "range_expr", "range_tail"]
+canonical = false
+summary = "Unbounded ranges cannot use inclusive `…` with `∞`."
+no_expected = "rejects"
+diagnostics = ["E1083"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    for range 0 … ∞ let i {
+        if i ≡ 2 {
+            break
+        }
+    }
+}

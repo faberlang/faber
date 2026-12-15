@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "./cache" let c
+
+@ public
+kernel write_pair(mut tensor<f32, [2]> a, mut tensor<f32, [2]> b) → void {
+    for from a at [i] thread lane {
+        a[[i]] ← 1.0
+        b[[i]] ← 2.0
+    }
+}
+
+main {
+    mut tensor<f32, [2]> keys ← tf32[2] {}
+    mut tensor<f32, [2]> values ← tf32[2] {}
+    mut c.Cache p ← c.Cache { keys = [keys], values = [values] }
+    write_pair(mut p.keys[0], mut p.values[0])
+}

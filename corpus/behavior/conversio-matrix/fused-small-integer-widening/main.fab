@@ -1,0 +1,47 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn signed(i8 input) → i8 {
+    let i8 result ← ((input ↦ i16) + 1).maximum(-128)
+    return result
+}
+
+fn unsigned(u8 input) → i16 {
+    let i16 result ← ((input ↦ i16) + 1) / 2
+    return result
+}
+
+fn guarded(i16 input) → i16 {
+    let i16 result ← ((input ↦ i8 ⊥ -9) ↦ i16) + 1
+    return result
+}
+
+fn guarded_unsigned(i8 input) → i32 {
+    let i32 result ← ((input ↦ u16 ⊥ 123) ↦ i32) + 1
+    return result
+}
+
+main {
+    console.out ⇇ "§\n"(signed(-128))
+    console.out ⇇ "§\n"(signed(126))
+    console.out ⇇ "§\n"(unsigned(255))
+    console.out ⇇ "§\n"(guarded(127))
+    console.out ⇇ "§\n"(guarded(128))
+    console.out ⇇ "§\n"(guarded_unsigned(12))
+    console.out ⇇ "§\n"(guarded_unsigned(-1))
+}
+
++++ text stdout
+-127
+127
+128
+128
+-8
+13
+124

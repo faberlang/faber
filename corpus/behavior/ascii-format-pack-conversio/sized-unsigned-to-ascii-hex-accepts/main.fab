@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ascii_format_pack_conversio_test.rs::sized_unsigned_to_ascii_hex_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit u8 n ← 255
+    sit ascii[2] hex ← n ↦ ascii[2] via hex
+}

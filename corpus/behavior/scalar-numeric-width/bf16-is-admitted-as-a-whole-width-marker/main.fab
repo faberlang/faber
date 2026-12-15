@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/scalar_numeric_width_test.rs::bf16_is_admitted_as_a_whole_width_marker"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio keep(bf16 x) → bf16 {
+    redde x
+}

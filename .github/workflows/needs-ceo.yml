@@ -1,0 +1,26 @@
+name: Needs CEO
+run-name: "Needs CEO #${{ github.event_name == 'issues' && github.event.issue.number || inputs.issue }}"
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number
+        required: true
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+  actions: read
+  checks: read
+
+jobs:
+  ceo:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.label.name == 'needs:ceo' && github.event.issue.pull_request == null && github.event.issue.state == 'open')
+    uses: faberlang/.github/.github/workflows/org-needs-ceo.yml@main
+    secrets: inherit
+    with:
+      issue: ${{ github.event_name == 'issues' && format('{0}', github.event.issue.number) || inputs.issue }}

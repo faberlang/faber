@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/definite_assignment_test.rs::nested_range_clause_is_named_until_nested_lowering_is_added"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio f() → vacuum {
+    itera ante 3 sit i {
+        itera ante 3 sit j {
+            console.out ⇇ "§ §\n"(i, j)
+        }
+    }
+}

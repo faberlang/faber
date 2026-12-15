@@ -1,0 +1,39 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio non(numerus x) → numerus {
+    redde x + 10
+}
+
+functio lege_non() → numerus {
+    sit numerus non ← 1
+    sit numerus y ← non + 1
+    redde y + non
+}
+
+functio redde_non(numerus non) → numerus {
+    redde non
+}
+
+incipit {
+    console.out ⇇ "§\n"(lege_non())
+    console.out ⇇ "§\n"(redde_non(7))
+    console.out ⇇ "§\n"(non(1))
+
+    sit numerus ∪ textus non ← 42
+    console.out ⇇ "§\n"(non ⊭ textus)
+    console.out ⇇ "§\n"(¬ (non ⊭ numerus))
+}
+
++++ text stdout
+3
+7
+11
+verum
+verum

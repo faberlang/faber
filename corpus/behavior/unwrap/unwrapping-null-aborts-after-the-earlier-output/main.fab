@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/faber/tests/clif_jit_parity_regression_test.rs::small_unwrap_and_open_integer_programs_preserve_output_and_abort"
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "error: unwrap of"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Persona {
+    mut string nomen
+}
+
+fn find() → Persona ∪ none {
+    return null
+}
+
+main {
+    let Persona ∪ none gone ← find()
+    console.out ⇇ "§\n"("before")
+    console.out ⇇ "§\n"(gone!nomen)
+}
+
++++ text stdout
+before

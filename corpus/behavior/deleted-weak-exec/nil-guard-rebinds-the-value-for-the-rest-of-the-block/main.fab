@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-hir-rust/src/narrow_shadow_emit_test.rs::nil_guard_rebinds_the_value_for_the_rest_of_the_block"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A diverging none-guard narrows the parameter for the rest of the block.
+fn greet(string name, string ∪ none title coalesce null) → string {
+    if title ⊨ none then return "Hello, §!"(name)
+
+    return "Hello, § §!"(title, name)
+}
+
+main {
+    console.out ⇇ "§\n"(greet("Ada"))
+    console.out ⇇ "§\n"(greet("Ada", "Dr"))
+}
+
++++ text stdout
+Hello, Ada!
+Hello, Dr Ada!

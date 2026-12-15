@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/mutability_mut_test.rs::mut_local_then_write_source_is_sem052"
+locale = "la"
+diagnostics = ["E1535"]
+
++++ faber
+
+importa ex "norma:console"
+
+incipit {
+    varia lista<numerus> a ← [1, 2, 3]
+    varia in lista<numerus> b ← a
+    a.appende(4)
+    console.out ⇇ "§\n"(b.longitudo())
+}

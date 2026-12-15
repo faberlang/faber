@@ -1,0 +1,19 @@
++++ toml
+embed = true
+term = "nucleum"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "annotation", "nucleum_annotation", "nucleum_sugar", "functio_decl"]
+category = "kernel"
+summary = "The retired @ nucleum fragment annotation sugar names the kernel and fn alternatives."
+syntax = "@ nucleum fragment"
+related = ["nucleum"]
+locale = "la"
+no_expected = "rejects"
+diagnostic = "E0350"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum fragment
+functio helper() { }

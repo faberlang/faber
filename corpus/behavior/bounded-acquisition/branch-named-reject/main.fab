@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+diagnostics = ["E1666"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int, [4]> a ← [1]
+    let list<int, [4]> b ← when true then [2] else a
+    console.out ⇇ "§\n"(b[0])
+}

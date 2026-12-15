@@ -1,0 +1,11 @@
++++ toml
+locale = "la"
+diagnostics = ["E1090"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<f32, [2]> a ← [1.0, 2.0] ↦ tensor<f32, [2]>
+    console.out ⇇ "§\n"(a ≢ 2.0)
+}

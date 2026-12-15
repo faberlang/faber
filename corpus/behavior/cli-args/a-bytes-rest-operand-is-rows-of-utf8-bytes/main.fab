@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-program/src/mir/cli_plan_test.rs::package_mir_cli_bytes_rest_operand_value_is_rows_of_utf8_bytes"
+locale = "en"
+
+[case]
+args = ["Az", "Q"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ cli { name = "tool" }
+@ operand { rest = true, type = list<b8>, binding = data }
+main args args {
+    console.out ⇇ "§\n"(args.data.length())
+    console.out ⇇ "§\n"(args.data[0].length())
+    console.out ⇇ "§\n"(args.data[1].length())
+}
+
++++ text stdout
+2
+2
+1

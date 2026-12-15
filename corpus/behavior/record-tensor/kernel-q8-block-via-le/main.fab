@@ -1,0 +1,45 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A read-only packable record-element tensor (`tensor<Block, [2]>`) reinterpreted
+# from raw little-endian bytes (`via le`) decodes `f16` scales and `list<i8, [4]>`
+# quants inside a lane kernel.
+
+@ public
+class Block {
+    let f16 scale
+    let list<i8, [4]> quants
+}
+
+@ public
+kernel q8_sum(tensor<Block, [2]> blocks, mut tensor<f32, [2]> out) → void {
+    for from blocks at [i] thread lane let b {
+        mut f32 acc ← 0.0 ↦ f32
+        let f32 scale ← b.scale ↦ f32
+
+        for exclusive 4 let k {
+            acc ← acc + scale * (b.quants[k] ↦ f32)
+        }
+
+        out[[i]] ← acc
+    }
+}
+
+main {
+    let list<b8> raw ← |00 3e 02 ff 03 04 00 b8 fe 04 06 fd|
+    let tensor<Block, [2]> blocks ← raw ↦ tensor<Block, [2]> via le
+    mut tensor<f32, [2]> out ← tf32[2] {}
+    q8_sum(blocks, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+    console.out ⇇ "§\n"(out[[1]])
+}
+
++++ text stdout
+12.0
+-2.5

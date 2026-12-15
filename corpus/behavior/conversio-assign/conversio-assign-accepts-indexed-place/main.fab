@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::conversio_assign_accepts_indexed_place"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio muta() → numerus ⇥ textus {
+    varia lista<numerus> xs ← [1, 2]
+    xs[0] ↤ "5"
+    redde xs[0]
+}

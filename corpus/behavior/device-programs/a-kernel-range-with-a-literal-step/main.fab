@@ -1,0 +1,62 @@
++++ toml
+origin = "crates/faber/tests/run_default_engine_test.rs::a_kernel_range_with_a_literal_step_runs_on_metal"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn fill<size N>(mut tensor<f32, [N]> fx, f32 fxv) → void {
+    for from fx at [j] thread lane let old {
+        fx[[j]] ← fxv
+    }
+}
+
+@ kernel
+@ public
+fn from_lane(tensor<f32, [96]> x, mut tensor<f32, [8]> o) → void {
+    for from o at [p] thread lane let e {
+        mut f32 acc ← 0.0
+
+        for range p ‥ 96 step 8 let k {
+            acc ← acc + x[[k]] * (k ↦ f32)
+        }
+
+        o[[p]] ← acc
+    }
+}
+
+@ kernel
+@ public
+fn from_zero(tensor<f32, [96]> x, mut tensor<f32, [8]> o) → void {
+    for from o at [p] thread lane let e {
+        mut f32 acc ← 0.0
+
+        for exclusive 96 step 8 let k {
+            acc ← acc + x[[k]] * (k ↦ f32)
+        }
+
+        o[[p]] ← acc
+    }
+}
+
+main {
+    mut tensor<f32, [96]> x ← tf32[96] {}
+    mut tensor<f32, [8]> a ← tf32[8] {}
+    mut tensor<f32, [8]> b ← tf32[8] {}
+    fill(mut x, 0.5)
+    from_lane(x, mut a)
+    from_zero(x, mut b)
+    console.out ⇇ "§\n"(a[[0]])
+    console.out ⇇ "§\n"(a[[7]])
+    console.out ⇇ "§\n"(b[[3]])
+}
+
++++ text stdout
+264.0
+306.0
+264.0

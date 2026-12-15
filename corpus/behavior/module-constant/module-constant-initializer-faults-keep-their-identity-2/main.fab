@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/module_constant_test.rs::module_constant_initializer_faults_keep_their_identity"
+locale = "la"
+diagnostics = ["E1631"]
+
++++ faber
+fixum numerus D = 1 / 0

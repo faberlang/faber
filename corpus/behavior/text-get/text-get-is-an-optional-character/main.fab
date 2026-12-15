@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::text_get_is_an_optional_character"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit textus s ← "hé"
+    varia numerus i ← 2
+    i ← i + 7
+    varia numerus neg ← 0
+    neg ← neg - 1
+    sit littera ∪ nihil a ← s.accipe(1)
+    sit littera ∪ nihil b ← s.accipe(i)
+    sit littera ∪ nihil c ← s.accipe(neg)
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(c)
+    console.out ⇇ "§\n"(s.accipe(1) vel '?')
+    console.out ⇇ "§\n"(s.accipe(i) vel '?')
+}
+
++++ text stdout
+é
+nihil
+nihil
+é
+?

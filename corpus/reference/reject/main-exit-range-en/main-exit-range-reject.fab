@@ -1,0 +1,19 @@
++++ toml
+embed = true
+term = "main exit"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "entry_header", "expression", "literal"]
+category = "package"
+canonical = false
+summary = "A compile-time-known main exit value above 255 is rejected."
+syntax = "main exit 256 { } — rejected"
+related = ["main", "exit"]
+locale = "en"
+no_expected = "rejects"
+diagnostics = ["E0948"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main exit 256 { }

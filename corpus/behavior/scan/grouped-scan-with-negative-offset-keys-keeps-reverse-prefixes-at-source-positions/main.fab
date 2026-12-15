@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-module/src/mir/scan_reference_test.rs::grouped_scan_with_negative_offset_keys_keeps_reverse_prefixes_at_source_positions"
+locale = "la"
+
+[case.targets.python]
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Group keys with a negative offset keep the reverse prefixes at the source
+# positions.
+@ nucleum
+@ publica
+functio per_paritatem(tensor<f32, [6]> xs) → tensor<f32, [6]> {
+    redde scan via summa ex xs apud [i] pro (i % 2 - 3) order descendens filum lane sit value {
+        redde value
+    }
+}
+
+incipit {
+    sit tensor<f32, [6]> xs ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] ↦ tensor<f32, [6]>
+    console.out ⇇ "§\n"(per_paritatem(xs))
+}
+
++++ text stdout
+[9.0, 12.0, 8.0, 10.0, 5.0, 6.0]

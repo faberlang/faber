@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_lift_test.rs::tensor_lift_range_rule_intermediate_add_widens_to_u16"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(tensor<u8, [2]> a, tensor<u8, [2]> b) → tensor<u16, [2]> {
+    redde a + b
+}

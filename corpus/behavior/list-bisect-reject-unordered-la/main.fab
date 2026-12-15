@@ -1,0 +1,14 @@
++++ toml
+locale = "la"
+diagnostics = ["E1064"]
+
+[case.expect]
+check_only = true
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<lista<numerus>> xs ← [[1], [2]]
+    console.out ⇇ "§\n"(xs.biseca([1]))
+}

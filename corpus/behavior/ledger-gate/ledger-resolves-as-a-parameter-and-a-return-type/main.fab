@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/ledger_gate_test.rs::ledger_resolves_as_a_parameter_and_a_return_type"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(tabulae<textus, numerus> l) → tabulae<textus, numerus> {
+    redde l
+}

@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_pattern_test.rs::same_module_union_match_binds_named_arms_and_payload"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+discretio Eventum {
+    Ictus {
+        numerus vis
+    },
+    Sonitus
+}
+
+functio describe(Eventum e) → textus {
+    discerne e {
+        casu Ictus sit vis {
+            redde vis ↦ textus
+        }
+        casu Eventum.Sonitus {
+            redde "sonitus"
+        }
+    }
+}
+
+incipit {
+    sit Eventum a ← finge Ictus { vis = 3 } ∷ Eventum
+    sit Eventum b ← Eventum.Sonitus
+    console.out ⇇ "§\n"(describe(a) + describe(b))
+}

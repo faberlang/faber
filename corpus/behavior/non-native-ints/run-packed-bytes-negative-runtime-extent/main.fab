@@ -1,0 +1,41 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
++++ faber
+import from "norma:console"
+
+fn recover_negative_extent(int rows, list<b8> raw, tensor<unsigned[6], [_, 4]> fallback) → tensor<unsigned[6], [_, 4]> {
+    let size A ← rows
+    let size B ← 4
+    return raw ↦ tensor<unsigned[6], [size A, size B]> via le ⊥ fallback
+}
+
+fn fail_negative_extent(int rows, list<b8> raw) {
+    let size A ← rows
+    let size B ← 4
+
+    do {
+        let tensor<unsigned[6], [size A, size B]> failed ← raw ↦ tensor<unsigned[6], [size A, size B]> via le
+        console.out ⇇ "§\n"(failed)
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught-negative-shape")
+    }
+}
+
+main {
+    let list<unsigned[6]> values ← [9, 8, 7, 6]
+    let tensor<unsigned[6], [1, 4]> fallback ← values ↦ tensor<unsigned[6], [1, 4]>
+    let list<b8> raw ← |00 00 00 00|
+    let tensor<unsigned[6], [_, 4]> recovered ← recover_negative_extent(-1, raw, fallback)
+    console.out ⇇ "§\n"(recovered)
+
+    fail_negative_extent(-1, raw)
+}
+
++++ text stdout
+[9, 8, 7, 6]
+caught-negative-shape

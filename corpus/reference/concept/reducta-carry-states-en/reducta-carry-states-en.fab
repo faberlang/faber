@@ -1,0 +1,73 @@
++++ toml
+embed = true
+locale = "en"
+term = "reducta-carry-states-en"
+kind = "concept"
+category = "reduction"
+grammar = ["carried_reducta_expr"]
+canonical = false
+summary = "Carried-state reduction folds successive states, preserves unchanged state, stops with the last accepted value, discards unreturned replacements, yields the initializer on empty sources, and accepts scalar accumulators."
+syntax = "reduce from <source> carry <init> as <carry> let <item> { return <next> }"
+related = ["reduce", "for"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int> nums ← [1, 2, 3, 4]
+
+    # Successive accepted states with `with 0 as total`
+    let int summed ← reduce from nums carry 0 as total let x {
+        return total + x
+    }
+    console.out ⇇ "§\n"(summed)
+
+    # Unchanged state (`return acc`) skips odd elements
+    let int even_sum ← reduce from nums carry 0 as acc let x {
+        if x % 2 ≢ 0 {
+            return acc
+        }
+
+        return acc + x
+    }
+    console.out ⇇ "§\n"(even_sum)
+
+    # Stop after accepted steps preserves the last accepted state
+    let int stopped ← reduce from [10, 20, -1, 40] carry 0 as acc let x {
+        if x ≺ 0 {
+            stop
+        }
+
+        return acc + x
+    }
+    console.out ⇇ "§\n"(stopped)
+
+    # Stop after computing a replacement that was never returned discards the replacement
+    let int unreturned ← reduce from [5, 6, 7] carry 1 as acc let x {
+        let int candidate ← acc + x * 10
+
+        if x ≡ 6 {
+            stop
+        }
+
+        return candidate
+    }
+    console.out ⇇ "§\n"(unreturned)
+
+    # Empty source yields the initializer without running the body
+    let list<int> empty ← []
+    let int untouched ← reduce from empty carry 42 as acc let x {
+        return acc + x
+    }
+    console.out ⇇ "§\n"(untouched)
+}
+
++++ text stdout
+10
+6
+30
+51
+42

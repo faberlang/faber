@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+diagnostics = ["E1502"]
+
++++ faber
+# Deep read-only: indexing into a `mut` field of an unmarked (read-only)
+# parameter cannot be passed as `mut` to a kernel `mut` tensor parameter.
+class Holder {
+    mut list<tf32[3]> keys
+}
+
+@ public
+kernel write_one(tensor<f32, [3]> src, mut tf32[3] dst) → void {
+    for from src at [i] thread lane let v {
+        dst[[i]] ← v
+    }
+}
+
+fn forward(tensor<f32, [3]> src, Holder h) → void {
+    write_one(src, mut h.keys[0])
+}
+
+main {
+    let tf32[3] src ← tf32[3] {}
+    let tf32[3] k0 ← tf32[3] {}
+    let Holder h ← Holder { keys = [k0] }
+    forward(src, h)
+}

@@ -1,0 +1,26 @@
++++ toml
+embed = true
+term = "typed handled parse refusal"
+kind = "reject"
+grammar = ["fab_file", "incipit_stmt", "nota_stmt", "conversio_expr", "literal"]
+category = "conversion"
+canonical = false
+summary = "Rust refuses a failable parse in a typed handled channel."
+syntax = "trap { throw variant ConversionFault.Failed { from = \"text\", to = \"int\" }; \"xx\" ↦ int }"
+related = ["↦", "trap"]
+locale = "en"
+diagnostics = ["E1761"]
+
+[build]
+target = "rust"
+
++++ faber
+main {
+    let _ result ← trap {
+        if false {
+            throw variant ConversionFault.Failed { from = "text", to = "int" }
+        }
+
+        "xx" ↦ int
+    }
+}

@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/matrix_intrinsic_test.rs::matrix_elementwise_methods_reject_shape_mismatch"
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+functio matrix_ops(matrix<f32, [2, 2]> a, matrix<f32, [2, 3]> b) → matrix<f32, [2, 2]> {
+    redde a.addita(b)
+}

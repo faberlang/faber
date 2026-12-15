@@ -1,0 +1,24 @@
++++ toml
+locale = "vi"
+
+[case]
+category = "locale"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+nhập từ "norma:console"
+
+hàm chào(văn_bản khách) → văn_bản {
+    đặt văn_bản thông_điệp ← "Xin chào, §!"(khách)
+    trả thông_điệp
+}
+
+bắt_đầu {
+    đặt văn_bản lời_chào ← chào("bạn")
+    console.out ⇇ "§\n"( lời_chào)
+}
+
++++ text stdout
+Xin chào, bạn!

@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+diagnostics = ["E0547"]
+
++++ faber
+# The receive-view cursor method is `iterator()`; `cursor()` is retired.
+main {
+    let channel s ← call 'runtime:echo' ("salve")
+    let receive<string> inbound ← s.receive<string>()
+    let _ frames ← inbound.cursor()
+}

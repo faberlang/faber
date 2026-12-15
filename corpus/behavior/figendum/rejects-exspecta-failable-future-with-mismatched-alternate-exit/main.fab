@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::rejects_tacebit_failable_future_with_mismatched_alternate_exit"
+locale = "la"
+diagnostics = ["E0835"]
+
++++ faber
+functio effect() fiet → vacuum ⇥ textus {
+  iace "bad"
+}
+
+functio caller() fiet → vacuum ⇥ numerus {
+  exspecta effect()
+}

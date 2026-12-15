@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/fieldless_type_access_test.rs::length_field_on_lista_points_to_the_method"
+locale = "la"
+diagnostics = ["E0535"]
+
++++ faber
+functio f(lista<numerus> xs) → numerus { redde xs.length }

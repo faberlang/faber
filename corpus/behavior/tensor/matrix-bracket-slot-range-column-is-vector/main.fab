@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_bracket_test.rs::matrix_bracket_slot_range_column_is_vector"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio column(matrix<f32, [2, 3]> m) → vector<f32, [2]> {
+    redde m[[0 ‥ 2, 1]]
+}

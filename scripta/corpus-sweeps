@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Corpus-wide sweeps (opt-in; not part of `cargo test` or the ./scripta/test
+# ladder).
+#
+# Each sweep walks corpus/ (or a subtree of it) and checks every file it finds.
+# Nothing here reads outside corpus/: sweeps over lib/norma are
+# scripta/norma-sweeps.
+#
+# Usage:
+#   scripta/corpus-sweeps            run every sweep
+#   scripta/corpus-sweeps NAME...    run the named sweeps
+#   scripta/corpus-sweeps --list     list the sweeps
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+source "$ROOT/scripta/sweeps-lib.sh"
+
+SWEEPS_TITLE="corpus sweeps"
+SWEEPS=(
+  regex-literal-census
+  range-word-heads
+  faber-reemit
+  borrow-region-coverage
+  borrow-region-parity
+  explain-examples
+  reject-oracle-headers
+  kernel-heads
+  norma-integration
+  fhir-load
+  fhir-neutral
+  fhir-seam
+)
+
+describe() {
+  case "$1" in
+    regex-literal-census) echo "no corpus .fab file lexes an inline regex literal" ;;
+    range-word-heads) echo "no non-reference corpus file keeps a zero-start range head" ;;
+    faber-reemit) echo "re-emitting every exemplum through HIR keeps meaning and authored text" ;;
+    borrow-region-coverage) echo "borrow-region facts cover every corpus and corpus/product unit" ;;
+    borrow-region-parity) echo "borrow-region analysis keeps parity over the exempla" ;;
+    explain-examples) echo "every faber explain example checks (or fails with its declared code)" ;;
+    reject-oracle-headers) echo "format keeps every reject exemplum's diagnostics header byte-identical" ;;
+    kernel-heads) echo "corpus kernels agree between the two kernel heads" ;;
+    norma-integration) echo "every corpus/norma-integration package passes faber check" ;;
+    fhir-load) echo "every corpus file's FHIR artifact loads, or is a known failure" ;;
+    fhir-neutral) echo "target-neutral FHIR round-trip gate over the corpus (fails on per-backend differences)" ;;
+    fhir-seam) echo "FHIR round-trip gate over corpus and corpus/product (scripta/fhir-seam-gate)" ;;
+    *) return 1 ;;
+  esac
+}
+
+run_sweep() {
+  case "$1" in
+    regex-literal-census) ignored -p radix-lexer --lib regex_literal_census_tests::no_corpus_fab_file_lexes_an_inline_regex_literal ;;
+    range-word-heads) ignored -p radix-lexer --lib range_word_census_tests::no_corpus_fab_file_has_a_zero_start_range_head ;;
+    faber-reemit) ignored -p radix-module --lib codegen::faber::corpus_reemit_gate_test::corpus_reemit_keeps_meaning_and_authored_witnesses ;;
+    borrow-region-coverage) ignored -p radix-semantic --lib passes::borrow_region_coverage_test::region_facts_cover_corpus_and_product ;;
+    borrow-region-parity) ignored -p radix-semantic --lib passes::borrow_region_parity_test::examples_corpus_preserves_parity ;;
+    explain-examples) ignored -p faber --lib explain_example_test::every_explain_example_checks ;;
+    reject-oracle-headers) ignored -p faber --bin faber commands::format_test::formatted_source_for_write_keeps_reject_oracle_headers_byte_identical ;;
+    kernel-heads) ignored -p faber --test integration kernel_head_equivalence_test::corpus_and_acceptance_kernel_cases_agree_between_both_heads ;;
+    norma-integration) ignored -p faber --test integration norma_integration_check_test::norma_integration_packages_pass_faber_check ;;
+    fhir-load) ignored -p radix-cli --test fhir_corpus_load fhir_corpus_artifacts_load_or_are_known ;;
+    fhir-neutral) ignored -p radix-cli --test fhir_neutral_roundtrip fhir_neutral_round_trip_gate ;;
+    fhir-seam) "$ROOT/scripta/fhir-seam-gate" ;;
+  esac
+}
+
+sweeps_main "$@"

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::genus_colon_ctor_rejected"
+locale = "la"
+diagnostics = ["E0397"]
+
++++ faber
+sit _ point ← Point { x: 10 }

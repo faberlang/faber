@@ -1,0 +1,90 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn read_block_lane<size N>(ref pages[N] buf, int blk, int lane) → b32 {
+    return buf[blk][lane]
+}
+
+fn sum_pages_id<size A, size B>(ref pages[A + B] buf) → ref pages[A + B] {
+    return buf
+}
+
+fn page_xor<page P>(ref P a, ref P b) → P {
+    return a ⊻ b
+}
+
+main {
+    # pages[64] lifts the old 1..=32 cap: 64 pages = 2048 words[32] blocks = 65536 b32 lanes
+    mut list<words[32]> blocks ← []
+    mut list<b32> zero_w32_lanes ← []
+    mut list<b32> first_w32_lanes ← []
+    mut list<b32> last_w32_lanes ← []
+
+    for exclusive 32 let j {
+        zero_w32_lanes.append(0)
+
+        if j ≡ 0 {
+            first_w32_lanes.append(287454020)
+        }
+        else {
+            first_w32_lanes.append(0)
+        }
+
+        if j ≡ 31 {
+            last_w32_lanes.append(1432778632)
+        }
+        else {
+            last_w32_lanes.append(0)
+        }
+    }
+
+    let words[32] zero_blk ← zero_w32_lanes ↦ bits[1024]
+    let words[32] first_blk ← first_w32_lanes ↦ bits[1024]
+    let words[32] last_blk ← last_w32_lanes ↦ bits[1024]
+
+    for exclusive 2048 let i {
+        if i ≡ 0 {
+            blocks.append(first_blk)
+        }
+        elif i ≡ 2047 {
+            blocks.append(last_blk)
+        }
+        else {
+            blocks.append(zero_blk)
+        }
+    }
+
+    let pages[64] p64 ← blocks ↦ pages[64]
+    let ref pages[64] alias ← sum_pages_id<size 40, size 24>(p64)
+    console.out ⇇ "§\n"(read_block_lane<size 64>(p64, 0, 0) ≡ 287454020)
+    console.out ⇇ "§\n"(read_block_lane<size 64>(alias, 2047, 31) ≡ 1432778632)
+    console.out ⇇ "§\n"(p64 ≡ alias)
+
+    # <page P> works for pages[64] beyond old 32-page cap
+    let pages[64] zeroed ← page_xor(p64, p64)
+    console.out ⇇ "§\n"(zeroed[0][0] ≡ 0)
+    console.out ⇇ "§\n"(zeroed[2047][31] ≡ 0)
+    console.out ⇇ "§\n"(zeroed ≢ p64)
+
+    # Roundtrip pages[64] <-> list<words[32]>
+    let list<words[32]> back ← p64 ↦ list<bits[1024]>
+    console.out ⇇ "§\n"(back.length() ≡ 2048)
+    let pages[64] p64_back ← back ↦ pages[64]
+    console.out ⇇ "§\n"(p64_back ≡ p64)
+}
+
++++ text stdout
+true
+true
+true
+true
+true
+true
+true
+true

@@ -1,0 +1,8 @@
++++ toml
+locale = "fr"
+
++++ faber
+
+principal {
+  afficher "Bonjour, le monde !"
+}

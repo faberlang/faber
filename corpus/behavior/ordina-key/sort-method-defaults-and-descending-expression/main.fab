@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Default methods remain ascending; the descending expression is a stable copy.
+class Item {
+    mut string name
+    mut int key
+}
+
+fn names(list<Item> items) → list<string> {
+    return items.map(fn (Item item) ∴ item.name)
+}
+
+main {
+    mut list<Item> items ← [Item { name = "a", key = 2 }, Item { name = "b", key = 1 }, Item { name = "c", key = 2 }, Item { name = "d", key = 1 }]
+    let list<Item> descending ← sort via desc from items let item {
+        return item.key
+    }
+    console.out ⇇ "§\n"(names(descending))
+    console.out ⇇ "§\n"(names(items))
+    items.sort(fn (Item item) ∴ item.key)
+    console.out ⇇ "§\n"(names(items))
+
+    mut list<int> numbers ← [3, 1, 2]
+    let list<int> sorted ← numbers.sorted()
+    console.out ⇇ "§\n"(sorted)
+    console.out ⇇ "§\n"(numbers)
+    numbers.sort()
+    console.out ⇇ "§\n"(numbers)
+    mut list<int> empty ← []
+    empty.sort()
+    console.out ⇇ "§\n"(empty.sorted())
+}
+
++++ text stdout
+["a", "c", "b", "d"]
+["a", "b", "c", "d"]
+["b", "d", "a", "c"]
+[1, 2, 3]
+[3, 1, 2]
+[1, 2, 3]
+[]

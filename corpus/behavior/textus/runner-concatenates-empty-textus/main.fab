@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_concatenates_empty_textus"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit textus empty_text ← ""
+    sit textus greeting ← empty_text + " munde"
+    console.out ⇇ "§\n"(greeting)
+}
+
++++ text stdout
+ munde

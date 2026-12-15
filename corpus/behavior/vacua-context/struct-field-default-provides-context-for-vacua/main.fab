@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::struct_field_default_provides_context_for_vacua"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus S {
+    varia lista<numerus> f = vacua
+}

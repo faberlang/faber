@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Environment, current directory, pid, argv and chdir routes are all opened
+# through the Go/runner leaf bridge. Detailed record and path assertions live
+# in the runtime leaf tests.
+
+main {
+    let int pid ← call 'processus:identitas' ↦ int
+    let void ? ← call 'processus:argumenta' ↦ void
+    let void ? ← call 'processus:lege' ("PATH") ↦ void
+    let void ? ← call 'processus:sedes' ↦ void
+    let void ? ← call 'processus:muta' (".") ↦ void
+    assert pid ≻ 0
+    console.out ⇇ "§\n"( "process-env-ok")
+}
+
++++ text stdout
+process-env-ok

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_lista_conversio_test.rs::lista_u8_to_octeti_still_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio from_list(lista<u8> b) → lista<b8> {
+    redde b ↦ lista<b8>
+}

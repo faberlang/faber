@@ -1,0 +1,18 @@
+[package]
+name = "shapes"
+version = "0.1.0"
+edition = "balbus"
+
+[library]
+provider = "shapes"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+target = "clif"
+targets = ["clif"]
+
+[locale]
+locale = "en"

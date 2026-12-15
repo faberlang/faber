@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-hir-c/src/emit_test.rs::percent_in_text_is_an_argument_not_a_format"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"("100%s %d %n")
+    console.out ⇇ "§\n"("what??!")
+    console.out ⇇ "§\n"("??/ ??( ??)")
+    console.out ⇇ "§\n"("héab")
+    console.out ⇇ "§\n"("ça\u{41}")
+}
+
++++ text stdout
+100%s %d %n
+what??!
+??/ ??( ??)
+héab
+çaA

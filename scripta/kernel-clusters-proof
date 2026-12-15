@@ -1,0 +1,8 @@
+#!/usr/bin/env python3
+"""Bounded black-box proof for a simulation over private worker processes."""
+
+from kernel_clusters_proof.cli import main
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

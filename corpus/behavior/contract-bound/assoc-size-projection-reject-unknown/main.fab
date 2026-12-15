@@ -1,0 +1,7 @@
++++ toml
+locale = "en"
+diagnostics = ["E1932"]
+
++++ faber
+interface A {}
+fn f<M implements A>(tensor<f32, [M.D]> x) {}

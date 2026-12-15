@@ -1,0 +1,19 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer overflow"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<i8> la ← [100, 1]
+    sit tensor<i8, [2]> a ← la ↦ tensor<i8, [2]>
+    sit tensor<i8, [2]> s ← a + a
+    console.out ⇇ "§\n"(s[0])
+}

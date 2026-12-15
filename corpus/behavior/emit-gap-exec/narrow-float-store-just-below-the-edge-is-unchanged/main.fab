@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/policy_float_test.rs::policy_float_narrow_formats_trap_on_rounding_to_infinity"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The f32 maximum stores unchanged into a trapping cell; a value past the
+# rounding edge in saturating form clamps to the largest finite f32 instead
+# of trapping (issue 5600).
+main {
+    let trapping<f32> top ← 3.4028235e38
+    let trapping<f32> same ← top + 0.0
+    console.out ⇇ "§\n"( same ↦ f64)
+    let saturating<f32> s ← top ↦ saturating<f32>
+    let saturating<f32> over ← s * 2.0
+    console.out ⇇ "§\n"( over)
+}
+
++++ text stdout
+340282346638528859811704183484516925440.0
+340282350000000000000000000000000000000.0

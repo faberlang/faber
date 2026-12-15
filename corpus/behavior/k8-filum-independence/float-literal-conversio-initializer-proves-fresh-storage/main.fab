@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/k8_filum_independence_test.rs::float_literal_conversio_initializer_proves_fresh_storage"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit tf32[2] lanes ← [1.0, 2.0] ↦ tensor<f32, [2]>
+    varia tf32[2] grid ← tf32[2] {}
+
+    itera ex lanes apud [i] filum lane sit value {
+        grid[i] ← value
+    }
+}

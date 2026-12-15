@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_index_test.rs::lista_window_write_rejects"
+locale = "la"
+diagnostics = ["E1095"]
+
++++ faber
+functio win(lista<numerus> xs) { xs[0 ‥ 2] ← [1, 2] }

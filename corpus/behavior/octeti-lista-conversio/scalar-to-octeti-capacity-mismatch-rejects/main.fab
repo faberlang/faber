@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_lista_conversio_test.rs::scalar_to_octeti_capacity_mismatch_rejects"
+locale = "la"
+diagnostics = ["E1394"]
+
++++ faber
+functio w(u16 n) → lista<b8, [4]> { redde n ↦ lista<b8, [4]> via le }

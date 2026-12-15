@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::reports_type_alias_cycle"
+locale = "la"
+diagnostics = ["E0581"]
+
++++ faber
+typus A = B
+ typus B = A

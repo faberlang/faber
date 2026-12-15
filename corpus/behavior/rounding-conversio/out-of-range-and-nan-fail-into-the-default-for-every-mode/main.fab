@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/rounding_conversio_run_test.rs::out_of_range_and_nan_fail_into_the_default_for_every_mode"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn probe(f64 x) → string {
+    let i32 fl ← x ↦ i32 via floor ⊥ 99
+    let i32 ce ← x ↦ i32 via ceil ⊥ 99
+    let i32 he ← x ↦ i32 via half_even ⊥ 99
+    let i32 tr ← x ↦ i32 via trunc ⊥ 99
+    return "§ § § §"(fl, ce, he, tr)
+}
+
+main {
+    let f64 zero ← 0.0
+    let f64 notnum ← zero / zero
+    let f64 plus ← 1.0 / zero
+    let f64 minus ← -1.0 / zero
+    console.out ⇇ "§\n"(probe(notnum))
+    console.out ⇇ "§\n"(probe(plus))
+    console.out ⇇ "§\n"(probe(minus))
+    console.out ⇇ "§\n"(probe(3000000000.0))
+    console.out ⇇ "§\n"(probe(-3000000000.5))
+}
+
++++ text stdout
+99 99 99 99
+99 99 99 99
+99 99 99 99
+99 99 99 99
+99 99 99 99

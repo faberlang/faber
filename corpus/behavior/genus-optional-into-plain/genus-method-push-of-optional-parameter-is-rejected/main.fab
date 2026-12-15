@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/genus_optional_into_plain_test.rs::genus_method_push_of_optional_parameter_is_rejected"
+locale = "la"
+diagnostics = ["E0974"]
+
++++ faber
+genus Box<T> {
+    varia lista<T> head = vacua
+
+    functio adde(T ∪ nihil x) {
+        ego.head.appende(x)
+    }
+}

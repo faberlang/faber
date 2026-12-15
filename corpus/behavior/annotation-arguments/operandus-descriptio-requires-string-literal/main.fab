@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::operandus_descriptio_requires_string_literal"
+locale = "la"
+diagnostics = ["E0149"]
+
++++ faber
+@ operandus textus input descriptio
+incipit argumenta args {}

@@ -1,0 +1,41 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# A `reducta via omnia` / `via quilibet` term is a boolean: a boolean source
+# folds its own cells, and a float source folds a float classification
+# predicate (`.finite()`, `non .finite()`, `.nan()`, `.infinite()`), which
+# lowers to a lane-local comparison. Only the fold value's type matters, not
+# the source's element type.
+@ nucleum
+functio omnia_vera(tensor<bivalens, [4]> signa) → bivalens {
+    redde reducta via omnia ex signa apud [i] filum lane sit v { redde v }
+}
+
+@ nucleum
+functio ulla_vera(tensor<bivalens, [4]> signa) → bivalens {
+    redde reducta via quilibet ex signa apud [i] filum lane sit v { redde v }
+}
+
+@ nucleum
+functio omnia_finita(tensor<f32, [4]> fontes) → bivalens {
+    redde reducta via omnia ex fontes apud [i] filum lane sit v { redde v.finite() }
+}
+
+@ nucleum
+functio ulla_non_finita(tensor<f32, [4]> fontes) → bivalens {
+    redde reducta via quilibet ex fontes apud [i] filum lane sit v { redde ¬ v.finite() }
+}
+
+@ nucleum
+functio ulla_nan(tensor<f32, [4]> fontes) → bivalens {
+    redde reducta via quilibet ex fontes apud [i] filum lane sit v { redde v.nan() }
+}
+
+@ nucleum
+functio omnia_infinita(tensor<f32, [4]> fontes) → bivalens {
+    redde reducta via omnia ex fontes apud [i] filum lane sit v { redde v.infinite() }
+}

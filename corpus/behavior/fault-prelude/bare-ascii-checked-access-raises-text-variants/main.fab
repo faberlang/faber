@@ -1,0 +1,90 @@
++++ toml
+origin = "corpus/behavior/fault-prelude: a bare `ascii` checked access under its fault-family channel raises the exact Text variants, matching bounded `ascii` (issue 12952)"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Bare `ascii` is text (an ASCII-only string with `littera` elements), so a
+# checked access under the `IndexFault` family raises the exact payload-free
+# Text variants — the same identity bounded `ascii[16]` already raises after
+# its widening to `textus`.
+functio ex_ascii(ascii s, numerus i) → littera ⇥ IndexFault {
+    redde s.apud(i)
+}
+
+functio fenestra_ascii(ascii s, numerus initium, numerus finis) → textus ⇥ IndexFault {
+    redde s.sectio(initium, finis)
+}
+
+functio fenestra_ascii16() → textus ⇥ IndexFault {
+    sit ascii[16] ligatum ← ' Hello '
+    redde ligatum.sectio(0, 9)
+}
+
+functio indicem(ascii s, numerus i) → textus {
+    fac {
+        redde "§"(ex_ascii(s, i))
+    } cape culpa {
+        discerne culpa {
+            casu IndexFault.TextIndexOutOfBounds {
+                redde "extra"
+            }
+            casu IndexFault.NegativeIndex {
+                redde "negativum"
+            }
+            ceterum {
+                redde "alia"
+            }
+        }
+    }
+}
+
+functio fenestra(ascii s, numerus initium, numerus finis) → textus {
+    fac {
+        redde fenestra_ascii(s, initium, finis)
+    } cape culpa {
+        discerne culpa {
+            casu IndexFault.TextWindowOutOfBounds {
+                redde "extra"
+            }
+            ceterum {
+                redde "alia"
+            }
+        }
+    }
+}
+
+functio fenestra16() → textus {
+    fac {
+        redde fenestra_ascii16()
+    } cape culpa {
+        discerne culpa {
+            casu IndexFault.TextWindowOutOfBounds {
+                redde "extra"
+            }
+            ceterum {
+                redde "alia"
+            }
+        }
+    }
+}
+
+incipit {
+    sit ascii s ← 'abc'
+    console.out ⇇ "§\n"(ex_ascii(s, 0))
+    console.out ⇇ "§\n"(indicem(s, 9))
+    console.out ⇇ "§\n"(indicem(s, -2))
+    console.out ⇇ "§\n"(fenestra(s, 1, 9))
+    console.out ⇇ "§\n"(fenestra16())
+}
+
++++ text stdout
+a
+extra
+negativum
+extra
+extra

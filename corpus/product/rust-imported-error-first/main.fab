@@ -1,0 +1,67 @@
++++ toml
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A `do`/`catch` in `main` whose first failable call is an imported function
+# whose `⇥` type, `flt.IoFault`, belongs to a third module. The handled block's
+# error type follows that callee, not an entry-local type that shares its
+# definition id. Three plain local modules, no Norma.
+import from "./flt"
+
+import from "./proc"
+
+union BoundaryError {
+    Wire {
+        string detail
+    }
+}
+
+fn inspect(string command) → string ⇥ BoundaryError {
+    if command ≡ "" {
+        throw variant Wire { detail = "empty" }
+    }
+
+    return command
+}
+
+fn boundary(BoundaryError fault) → string {
+    match fault {
+        case Wire let detail {
+            return "wire §"(detail)
+        }
+    }
+}
+
+main {
+    do {
+        console.out ⇇ "§\n"(proc.exec("printf proof-ok"))
+        console.out ⇇ "§\n"(proc.exec_async("exit 3"))
+        console.out ⇇ "§\n"("unreachable")
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught: §"(flt.describe(err)))
+    }
+
+    do {
+        console.out ⇇ "§\n"(inspect("first"))
+        console.out ⇇ "§\n"(inspect(""))
+        console.out ⇇ "§\n"("unreachable")
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught local: §"(boundary(err)))
+    }
+}
+
++++ text stdout
+proof-ok
+caught: io exit 3
+first
+caught local: wire empty

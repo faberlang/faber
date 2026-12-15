@@ -1,0 +1,96 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/bounded_octeti_run_test.rs::bounded_bytes_window_all_widths_round_trip"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An octeti window o[0‥N] feeds the same ↦ W via le|be conversion
+# as an unbounded carrier.
+main {
+    let i16 n0 ← -2
+    let list<b8, [2]> o0 ← n0 ↦ list<b8, [2]> via le
+    let i16 back0 ← o0[0 ‥ 2] ↦ i16 via le
+    console.out ⇇ "§\n"(back0)
+    let i16 n1 ← -2
+    let list<b8, [2]> o1 ← n1 ↦ list<b8, [2]> via be
+    let i16 back1 ← o1[0 ‥ 2] ↦ i16 via be
+    console.out ⇇ "§\n"(back1)
+    let u16 n2 ← 65535
+    let list<b8, [2]> o2 ← n2 ↦ list<b8, [2]> via le
+    let u16 back2 ← o2[0 ‥ 2] ↦ u16 via le
+    console.out ⇇ "§\n"(back2)
+    let u16 n3 ← 65535
+    let list<b8, [2]> o3 ← n3 ↦ list<b8, [2]> via be
+    let u16 back3 ← o3[0 ‥ 2] ↦ u16 via be
+    console.out ⇇ "§\n"(back3)
+    let i32 n4 ← -123456
+    let list<b8, [4]> o4 ← n4 ↦ list<b8, [4]> via le
+    let i32 back4 ← o4[0 ‥ 4] ↦ i32 via le
+    console.out ⇇ "§\n"(back4)
+    let i32 n5 ← -123456
+    let list<b8, [4]> o5 ← n5 ↦ list<b8, [4]> via be
+    let i32 back5 ← o5[0 ‥ 4] ↦ i32 via be
+    console.out ⇇ "§\n"(back5)
+    let u32 n6 ← 4000000000
+    let list<b8, [4]> o6 ← n6 ↦ list<b8, [4]> via le
+    let u32 back6 ← o6[0 ‥ 4] ↦ u32 via le
+    console.out ⇇ "§\n"(back6)
+    let u32 n7 ← 4000000000
+    let list<b8, [4]> o7 ← n7 ↦ list<b8, [4]> via be
+    let u32 back7 ← o7[0 ‥ 4] ↦ u32 via be
+    console.out ⇇ "§\n"(back7)
+    let i64 n8 ← -9000000000000000000
+    let list<b8, [8]> o8 ← n8 ↦ list<b8, [8]> via le
+    let i64 back8 ← o8[0 ‥ 8] ↦ i64 via le
+    console.out ⇇ "§\n"(back8)
+    let i64 n9 ← -9000000000000000000
+    let list<b8, [8]> o9 ← n9 ↦ list<b8, [8]> via be
+    let i64 back9 ← o9[0 ‥ 8] ↦ i64 via be
+    console.out ⇇ "§\n"(back9)
+    let u64 n10 ← 18000000000000000000
+    let list<b8, [8]> o10 ← n10 ↦ list<b8, [8]> via le
+    let u64 back10 ← o10[0 ‥ 8] ↦ u64 via le
+    console.out ⇇ "§\n"(back10)
+    let u64 n11 ← 18000000000000000000
+    let list<b8, [8]> o11 ← n11 ↦ list<b8, [8]> via be
+    let u64 back11 ← o11[0 ‥ 8] ↦ u64 via be
+    console.out ⇇ "§\n"(back11)
+    let f32 n12 ← 1.5
+    let list<b8, [4]> o12 ← n12 ↦ list<b8, [4]> via le
+    let f32 back12 ← o12[0 ‥ 4] ↦ f32 via le
+    console.out ⇇ "§\n"(back12)
+    let f32 n13 ← 1.5
+    let list<b8, [4]> o13 ← n13 ↦ list<b8, [4]> via be
+    let f32 back13 ← o13[0 ‥ 4] ↦ f32 via be
+    console.out ⇇ "§\n"(back13)
+    let f64 n14 ← -0.25
+    let list<b8, [8]> o14 ← n14 ↦ list<b8, [8]> via le
+    let f64 back14 ← o14[0 ‥ 8] ↦ f64 via le
+    console.out ⇇ "§\n"(back14)
+    let f64 n15 ← -0.25
+    let list<b8, [8]> o15 ← n15 ↦ list<b8, [8]> via be
+    let f64 back15 ← o15[0 ‥ 8] ↦ f64 via be
+    console.out ⇇ "§\n"(back15)
+}
+
++++ text stdout
+-2
+-2
+65535
+65535
+-123456
+-123456
+4000000000
+4000000000
+-9000000000000000000
+-9000000000000000000
+18000000000000000000
+18000000000000000000
+1.5
+1.5
+-0.25
+-0.25

@@ -1,0 +1,479 @@
+# Build faber: hourly synchronous macOS + Linux edge build for one pinned commit on `main`.
+#
+# Dispatched hourly (:00) by hub's `build-radix` script with `commit=<sha>` (or manually via
+# workflow_dispatch). Both platforms build that exact commit in parallel on dedicated `faber-build`
+# lanes (`build runner` / `build runner` for macOS, `build runner` for Linux).
+#
+# Only when BOTH macOS and Linux succeed does `publish-edge` upload both platforms together to the
+# `faber-edge` prerelease in `faberlang/releases`, open `Corpus Lean @ <sha10>`, and dispatch
+# `needs-corpus-lean.yml` pinned to that exact edge commit. When Cranelift lean corpus and both platforms’ emitter checks pass with
+# zero regressions, `needs-corpus-lean.yml` updates `edge-green.json` on `faber-edge`, making that
+# commit eligible as the nightly minor release cut point.
+#
+# Two builds per platform, separate warm target dirs:
+#   full  the release build (scripta/locked-release-build: release features, path remaps,
+#         leakage scan, packaging, archive smoke test), uploaded to faber-edge
+#   lean  `cargo build --release -p faber`, the default (Cranelift) feature set for studio tools
+name: Build faber
+run-name: "Build faber edge (${{ inputs.commit && format('{0}', inputs.commit) || github.sha }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: 40-char commit SHA on main to build synchronously on macOS and Linux (default HEAD of main)
+        required: false
+        type: string
+        default: ""
+
+concurrency:
+  group: build-faber-edge
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Pin commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.pin.outputs.sha }}
+      sha10: ${{ steps.pin.outputs.sha10 }}
+      commit_epoch: ${{ steps.pin.outputs.commit_epoch }}
+    steps:
+      - name: Check out target commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Validate commit on main
+        id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          if [ -n "$REQUESTED" ] && ! [[ "$REQUESTED" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::inputs.commit must be a 40-character hex SHA (got '$REQUESTED')"
+            exit 1
+          fi
+          sha=$(git rev-parse HEAD)
+          epoch=$(git show -s --format=%ct HEAD)
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/${sha}...main" -q .status)
+          if [ "$status" != "identical" ] && [ "$status" != "ahead" ]; then
+            echo "::error::commit ${sha} is not an ancestor of main (compare status=${status})"
+            exit 1
+          fi
+          echo "Pinned synchronous edge build commit ${sha} (epoch=${epoch}, main compare=${status})" | tee -a "$GITHUB_STEP_SUMMARY"
+          {
+            echo "sha=$sha"
+            echo "sha10=${sha:0:10}"
+            echo "commit_epoch=$epoch"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Read official emitter contracts
+        id: catalog
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.FABER_APP_ID }}
+          private-key: ${{ secrets.FABER_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: read
+
+      - name: Freeze emitter inputs for both platforms
+        env:
+          GH_TOKEN: ${{ steps.catalog.outputs.token }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/emitter-plan"
+          mkdir -p "$root/workspace"
+          git archive HEAD:emitters | tar -x -C "$root/workspace"
+          python3 .github/faber-build/plan-emitters.py "$root"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: emitter-plan
+          path: ${{ runner.temp }}/emitter-plan/
+          retention-days: 1
+          overwrite: true
+
+  build:
+    name: Build ${{ matrix.platform }}
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos
+            runner: [self-hosted, faber-build, macOS]
+            cache: ${{ vars.MACOS_CACHE_ROOT || '/tmp/faber-cache' }}/faber-builds
+            triple: aarch64-apple-darwin
+          - platform: linux
+            runner: [self-hosted, faber-build, Linux]
+            cache: ${{ vars.LINUX_CACHE_ROOT || '/tmp/faber-cache' }}/faber-builds
+            triple: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      CACHE: ${{ matrix.cache }}
+      TRIPLE: ${{ matrix.triple }}
+      CARGO_INCREMENTAL: "0"
+      FABER_BUILD_CHANNEL: edge
+    steps:
+      - name: Prepare lane
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.prepare.outputs.sha }}
+        run: |
+          set -euo pipefail
+          : "${LANE_REPO:?this runner is not a lane}"
+          if [ -d "$LANE_REPO/.git" ]; then
+            find "$LANE_REPO/.git" -name '*.lock' -delete 2>/dev/null || true
+            git -C "$LANE_REPO" config core.hooksPath /dev/null
+          fi
+          git -C "$LANE_REPO" fetch -q origin "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null || true
+          git -C "$LANE_REPO" show "origin/main:.github/lane/prepare" > "$RUNNER_TEMP/prepare" 2>/dev/null \
+            || cp "$(command -v lane-prepare)" "$RUNNER_TEMP/prepare"
+          repo=$(bash "$RUNNER_TEMP/prepare" "$COMMIT")
+          echo "REPO_DIR=$repo" >> "$GITHUB_ENV"
+
+      - name: Skip a commit already built
+        id: seen
+        working-directory: ${{ env.REPO_DIR }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          if [ -f "$CACHE/full/$sha/ok" ] && [ -f "$CACHE/lean/$sha/ok" ]; then
+            echo "${sha:0:10} already built on ${{ matrix.platform }}; reusing cached artifacts" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build the release binary (full)
+        if: steps.seen.outputs.skip != '1'
+        working-directory: ${{ env.REPO_DIR }}
+        run: |
+          start=$(date +%s)
+          export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}/full"
+          rm -rf dist
+          scripta/locked-release-build "$TRIPLE"
+          echo "full built in $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Install the release binary
+        if: steps.seen.outputs.skip != '1'
+        working-directory: ${{ env.REPO_DIR }}
+        run: |
+          export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}/full"
+          .github/faber-build/install "$CACHE" full "$(git rev-parse HEAD)" "$(git show -s --format=%ct HEAD)" \
+            "$CARGO_TARGET_DIR/$TRIPLE/release/faber" dist/faber-v*-"$TRIPLE".tar.gz dist/faber-v*-"$TRIPLE".tar.gz.sha256 \
+            dist/faber-v*-"$TRIPLE".identity.json
+
+      # Separate target subdirectory from `full` so differing RUSTFLAGS (`-D warnings` + RUSTC_WRAPPER)
+      # never invalidate each other's Cargo fingerprints across warm runs.
+      - name: Build the lean binary
+        if: steps.seen.outputs.skip != '1'
+        working-directory: ${{ env.REPO_DIR }}
+        run: |
+          start=$(date +%s)
+          export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}/lean"
+          mkdir -p "$CARGO_TARGET_DIR"
+          CARGO_TARGET_DIR="$(cd "$CARGO_TARGET_DIR" && pwd -P)"
+          export CARGO_TARGET_DIR
+          unset CARGO_ENCODED_RUSTFLAGS
+          export RUSTFLAGS="--remap-path-prefix=$PWD=/faberlang --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry=/cargo/registry --remap-path-prefix=$CARGO_TARGET_DIR=/target"
+          # Linux links the way the full build does (cargo-zigbuild to the glibc floor).
+          if [[ "$TRIPLE" == *-linux-gnu ]]; then
+            cargo zigbuild --locked --release -p faber --bin faber --target "$TRIPLE.${FABER_GLIBC_FLOOR:-2.28}"
+          else
+            cargo build --locked --release -p faber --bin faber --target "$TRIPLE"
+          fi
+          echo "lean built in $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          .github/faber-build/install "$CACHE" lean "$(git rev-parse HEAD)" "$(git show -s --format=%ct HEAD)" \
+            "$CARGO_TARGET_DIR/$TRIPLE/release/faber"
+
+      - name: Stage edge archive for synchronous publish
+        working-directory: ${{ env.REPO_DIR }}
+        run: |
+          set -euo pipefail
+          sha="${{ needs.prepare.outputs.sha }}"
+          src="$CACHE/full/$sha"
+          out="$RUNNER_TEMP/edge-dist"
+          rm -rf "$out" && mkdir -p "$out"
+          cp "$src"/faber-v*-"$TRIPLE".tar.gz \
+             "$src"/faber-v*-"$TRIPLE".tar.gz.sha256 \
+             "$src"/faber-v*-"$TRIPLE".identity.json \
+             "$out/"
+          python3 - "$out" "$TRIPLE" "$sha" <<'PY'
+          import glob, json, sys
+          out_dir, triple, want_sha = sys.argv[1:4]
+          ids = glob.glob(f"{out_dir}/faber-v*-{triple}.identity.json")
+          if len(ids) != 1:
+              raise SystemExit(f"expected 1 identity.json for {triple}, found {len(ids)}")
+          got = json.load(open(ids[0])).get("sourceCommit")
+          if got != want_sha:
+              raise SystemExit(f"{ids[0]} sourceCommit={got!r} != {want_sha!r}")
+          PY
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: emitter-plan
+          path: ${{ runner.temp }}/emitter-plan
+
+      - name: Check native and external emitters against this full edge binary
+        working-directory: ${{ env.REPO_DIR }}
+        env:
+          SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          set -euo pipefail
+          python3 .github/faber-build/check-emitters.py "$CACHE/full/$SHA/faber" "$SHA" "$TRIPLE" \
+            "$RUNNER_TEMP/edge-dist/emitters-$TRIPLE.json" "$RUNNER_TEMP/emitter-plan" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload platform edge artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: faber-edge-${{ matrix.triple }}
+          path: ${{ runner.temp }}/edge-dist/*
+          retention-days: 1
+          if-no-files-found: error
+
+  publish-edge:
+    name: Publish faber-edge & trigger lean corpus
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SHA: ${{ needs.prepare.outputs.sha }}
+      SHA10: ${{ needs.prepare.outputs.sha10 }}
+      COMMIT_EPOCH: ${{ needs.prepare.outputs.commit_epoch }}
+      RELEASE_REPO: faberlang/releases
+      TAG: faber-edge
+    steps:
+      - name: Download macOS and Linux edge artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: faber-edge-*
+          path: ${{ runner.temp }}/edge-dist
+          merge-multiple: true
+
+      - name: Publish both platforms synchronously to faber-edge
+        id: publish
+        env:
+          GH_TOKEN: ${{ secrets.FABER_PUBLISH_TOKEN }}
+        run: |
+          set -euo pipefail
+          dist="$RUNNER_TEMP/edge-dist"
+          python3 - "$dist" "$SHA" <<'PY'
+          import glob, json, sys
+          dist, want_sha = sys.argv[1:3]
+          for triple in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu"):
+              for ext in ("tar.gz", "tar.gz.sha256", "identity.json"):
+                  matches = glob.glob(f"{dist}/faber-v*-{triple}.{ext}")
+                  if len(matches) != 1:
+                      raise SystemExit(f"expected 1 {triple}.{ext}, found {matches}")
+              id_path = glob.glob(f"{dist}/faber-v*-{triple}.identity.json")[0]
+              got = json.load(open(id_path)).get("sourceCommit")
+              if got != want_sha:
+                  raise SystemExit(f"{id_path} sourceCommit={got!r} != {want_sha!r}")
+          PY
+
+          if ! gh release view "$TAG" --repo "$RELEASE_REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$RELEASE_REPO" --prerelease --latest=false \
+              --title "Faber edge (hourly synchronous build of main)" \
+              --notes "Rolling hourly build of faber's main branch, published synchronously for both macOS and Linux at the same commit. edge.json records the latest published edge commit, and edge-green.json records the latest commit that also passed Cranelift lean corpus and native emitter verification (used as the nightly release cut point)."
+          fi
+
+          # Query asset inventory loudly so transient API errors never masquerade as missing assets (prev=0).
+          assets_list=$(gh api "repos/$RELEASE_REPO/releases/tags/$TAG" -q '.assets[].name')
+          prev=0
+          mkdir -p "$RUNNER_TEMP/edge-prev"
+          if grep -qxF "edge.json" <<<"$assets_list"; then
+            gh release download "$TAG" --repo "$RELEASE_REPO" --pattern "edge.json" --dir "$RUNNER_TEMP/edge-prev" --clobber
+            prev=$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1])).get("commit_epoch", 0)))' "$RUNNER_TEMP/edge-prev/edge.json")
+          else
+            for triple in aarch64-apple-darwin x86_64-unknown-linux-gnu; do
+              if grep -qxF "edge-${triple}.json" <<<"$assets_list"; then
+                gh release download "$TAG" --repo "$RELEASE_REPO" --pattern "edge-${triple}.json" --dir "$RUNNER_TEMP/edge-prev" --clobber
+                t_prev=$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1])).get("commit_epoch", 0)))' "$RUNNER_TEMP/edge-prev/edge-${triple}.json")
+                if [ "$t_prev" -gt "$prev" ]; then prev="$t_prev"; fi
+              fi
+            done
+          fi
+
+          if [ "$COMMIT_EPOCH" -lt "$prev" ]; then
+            echo "faber-edge already holds a newer commit (epoch ${prev} > ${COMMIT_EPOCH}); leaving untouched" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # 1. Upload versioned archives, checksums, and identity files first.
+          archive_files=(
+            "$dist"/faber-v*-aarch64-apple-darwin.tar.gz
+            "$dist"/faber-v*-aarch64-apple-darwin.tar.gz.sha256
+            "$dist"/faber-v*-aarch64-apple-darwin.identity.json
+            "$dist"/faber-v*-x86_64-unknown-linux-gnu.tar.gz
+            "$dist"/faber-v*-x86_64-unknown-linux-gnu.tar.gz.sha256
+            "$dist"/faber-v*-x86_64-unknown-linux-gnu.identity.json
+          )
+          gh release upload "$TAG" --repo "$RELEASE_REPO" --clobber "${archive_files[@]}"
+
+          # 2. Write metadata naming exact asset filenames (no reader-side wildcard globs).
+          python3 - "$dist" "$SHA" "$COMMIT_EPOCH" <<'PY'
+          import datetime, glob, json, os, sys
+          dist, sha, epoch = sys.argv[1], sys.argv[2], int(sys.argv[3])
+          now_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          platforms = {}
+          for triple in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu"):
+              archive = os.path.basename(glob.glob(f"{dist}/faber-v*-{triple}.tar.gz")[0])
+              checksum = os.path.basename(glob.glob(f"{dist}/faber-v*-{triple}.tar.gz.sha256")[0])
+              identity = os.path.basename(glob.glob(f"{dist}/faber-v*-{triple}.identity.json")[0])
+              with open(f"{dist}/emitters-{triple}.json", encoding="utf-8") as receipt:
+                  emitters = json.load(receipt)
+              entry = {
+                  "emitters": emitters,
+                  "sha": sha,
+                  "commit_epoch": epoch,
+                  "triple": triple,
+                  "built_at": now_utc,
+                  "archive": archive,
+                  "checksum": checksum,
+                  "identity": identity,
+              }
+              platforms[triple] = entry
+              with open(f"{dist}/edge-{triple}.json", "w", encoding="utf-8") as f:
+                  json.dump(entry, f, indent=2, sort_keys=True)
+                  f.write("\n")
+          with open(f"{dist}/edge.json", "w", encoding="utf-8") as f:
+              json.dump(
+                  {
+                      "sha": sha,
+                      "commit_epoch": epoch,
+                      "published_at": now_utc,
+                      "platforms": platforms,
+                  },
+                  f,
+                  indent=2,
+                  sort_keys=True,
+              )
+              f.write("\n")
+          PY
+
+          meta_files=(
+            "$dist/edge-aarch64-apple-darwin.json"
+            "$dist/edge-x86_64-unknown-linux-gnu.json"
+            "$dist/edge.json"
+          )
+
+          # 3. Prune stale versioned assets for either triple (preserving edge-green.json and metadata).
+          keep=$(for f in "${archive_files[@]}" "${meta_files[@]}"; do basename "$f"; done)
+          for triple in aarch64-apple-darwin x86_64-unknown-linux-gnu; do
+            gh api "repos/$RELEASE_REPO/releases/tags/$TAG" \
+              -q ".assets[] | select(.name | contains(\"$triple\")) | \"\(.id) \(.name)\"" \
+              | while read -r id name; do
+                  [ -n "$id" ] || continue
+                  grep -qxF "$name" <<<"$keep" || gh api -X DELETE "repos/$RELEASE_REPO/releases/assets/$id"
+                done
+          done
+
+          # Keep a commit-specific copy for queued Lean jobs and retries. The
+          # rolling edge.json can change while another verification is running.
+          pinned="$dist/edge-emitters-$SHA.json"
+          cp "$dist/edge.json" "$pinned"
+          gh release upload "$TAG" --repo "$RELEASE_REPO" --clobber "$pinned"
+
+          # 4. Upload metadata JSONs LAST so readers only observe the new SHA once exact assets are live.
+          gh release upload "$TAG" --repo "$RELEASE_REPO" --clobber "${meta_files[@]}"
+
+          echo "faber-edge: macOS + Linux published synchronously at ${SHA10}" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+      - name: Mint repo-scoped App token for corpus trigger
+        id: app-token
+        if: steps.publish.outputs.published == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.FABER_APP_ID }}
+          private-key: ${{ secrets.FABER_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: write
+          permission-contents: read
+          permission-issues: write
+          permission-metadata: read
+
+      - name: Open Corpus Lean verification issue and dispatch workflow
+        if: steps.publish.outputs.published == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # Only dedupe against an open corpus-report issue for THIS exact SHA;
+          # concurrency on needs-corpus-lean.yml queues behind any finishing prior run.
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&labels=corpus-report&per_page=20" \
+            --jq "[.[] | select(.pull_request == null and ((.title | contains(\"${SHA10}\")) or ((.body // \"\") | contains(\"${SHA}\"))))][0].number // empty")
+          if [ -n "$existing" ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/needs-corpus-lean.yml/dispatches" \
+              -f ref=main \
+              -f "inputs[issue]=${existing}" >/dev/null
+            echo "Existing Corpus Lean issue #${existing} tracks ${SHA10}; re-dispatched needs-corpus-lean.yml" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          gh label create "corpus-report" -R "$GITHUB_REPOSITORY" --color "bfd4f2" \
+            --description "Automated Corpus Lean/Full tracking report issue" --force >/dev/null 2>&1 || true
+
+          meta=$(python3 -c '
+          import json, os
+          print(json.dumps({
+              "kind": "lean",
+              "sha": os.environ["SHA"],
+              "commit_epoch": int(os.environ["COMMIT_EPOCH"]),
+              "edge": True,
+              "targets": ["clif-jit"],
+              "suites": ["reference", "product", "behavior"],
+          }, sort_keys=True, separators=(",", ":")))
+          ')
+          now_utc=$(date -u "+%Y-%m-%d %H:%M UTC")
+          title="Corpus Lean @ ${SHA10}"
+          body=$(cat <<EOF
+          <!-- corpus-meta ${meta} -->
+
+          Automated **Corpus Lean** edge gate verification at \`${SHA10}\` (${now_utc}).
+
+          - **Edge Build:** Synchronous macOS + Linux \`faber-edge\` ([run](${RUN_URL}))
+          - **Targets:** \`clif-jit\`
+          - **Suites:** \`reference\`, \`product\`, \`behavior\`
+          - **Stable emission:** Rust, Python, TypeScript, Go, Metal and CUDA on macOS and Linux
+          - **Device:** \`cpu\`
+
+          > Triggered by \`build-faber.yml\` after both macOS and Linux published to \`faber-edge\`. If both native emitter checks and Cranelift pass with zero suite errors and zero regressions (including against the last green edge baseline), \`needs-corpus-lean.yml\` updates \`edge-green.json\` on \`faber-edge\`, making \`${SHA10}\` eligible for the nightly minor release.
+          EOF
+          )
+
+          # Open with `corpus-report` only and trigger `needs-corpus-lean.yml` via `workflow_dispatch`:
+          # GitHub Actions denies cache writes on `issues`-triggered runs (`Cache mode: read`), which
+          # prevents persisting `first-regressed.json`, handoff JSONLs, and `edge-green-baseline`.
+          num=$(gh api "repos/$GITHUB_REPOSITORY/issues" \
+            -f title="$title" \
+            -f body="$body" \
+            -f 'labels[]=corpus-report' \
+            -q .number)
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/needs-corpus-lean.yml/dispatches" \
+            -f ref=main \
+            -f "inputs[issue]=${num}" >/dev/null
+          echo "Opened #${num} '${title}' and dispatched needs-corpus-lean.yml" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain the latest 48 pinned emitter reports
+        if: steps.publish.outputs.published == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.FABER_PUBLISH_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$RELEASE_REPO/releases/tags/$TAG" \
+            --jq '[.assets[] | select(.name | test("^edge-emitters-[0-9a-f]{40}[.]json$"))] | sort_by(.created_at, .id) | reverse | .[48:][] | .id' \
+            | while read -r id; do
+                gh api -X DELETE "repos/$RELEASE_REPO/releases/assets/$id"
+              done

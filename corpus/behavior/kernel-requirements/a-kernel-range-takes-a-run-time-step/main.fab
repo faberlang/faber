@@ -1,0 +1,46 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A kernel range may step by a run-time value: the loop variable keeps the
+# bounds of the unit-step range, because a positive step only skips values.
+@ kernel
+@ public
+fn fill(mut tensor<f32, [8]> f) → void {
+    for from f at [i] thread lane let old {
+        f[[i]] ← i ↦ f32
+    }
+}
+
+@ kernel
+@ public
+fn strided(tensor<f32, [8]> x, mut tensor<f32, [8]> o, i32 s) → void {
+    for from x at [i] thread lane let v {
+        mut f32 acc ← 0.0
+
+        for exclusive 8 step s let j {
+            acc ← acc + x[[j]]
+        }
+
+        o[[i]] ← acc + v
+    }
+}
+
+main {
+    mut tensor<f32, [8]> x ← tf32[8] {}
+    mut tensor<f32, [8]> o ← tf32[8] {}
+    fill(mut x)
+    strided(x, mut o, 2)
+    console.out ⇇ "§\n"(o[[1]])
+    strided(x, mut o, 3)
+    console.out ⇇ "§\n"(o[[0]])
+}
+
++++ text stdout
+13.0
+9.0

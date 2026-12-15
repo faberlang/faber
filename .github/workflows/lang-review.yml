@@ -1,0 +1,58 @@
+# Language review (T0 advisor): on-demand workflow_dispatch researches `language` issues (without
+# `language:ruled` or an existing `<!-- lang-review -->` comment) and posts a single structured
+# scoping memo (effort, affected compiler phases, design options, risks, and recommendation).
+# Strictly read-only on source (`faber-lang-review` lanes, `target = false`, zero Cargo builds)
+# and NEVER modifies labels, assignees, or moves issues to `status:ready` / `status:plan`.
+name: Language review
+run-name: "${{ format('Language review ({0})', inputs.issue || format('up to {0} issues', inputs.max_issues || '3')) }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Single issue number to review (leave empty to backfill unreviewed open language issues)
+        required: false
+        default: ""
+      max_issues:
+        description: Maximum unreviewed language issues to process in backfill mode
+        required: false
+        default: "3"
+
+concurrency:
+  group: lang-review-${{ inputs.issue || 'batch' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  lang-review:
+    runs-on: [self-hosted, faber-lang-review]
+    timeout-minutes: 90
+    steps:
+      - name: Prepare lane
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          : "${LANE_REPO:?this runner is not a lane}"
+          if [ -d "$LANE_REPO/.git" ]; then
+            find "$LANE_REPO/.git" -name '*.lock' -delete 2>/dev/null || true
+            git -C "$LANE_REPO" config core.hooksPath /dev/null
+          fi
+          git -C "$LANE_REPO" fetch -q origin "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null || true
+          git -C "$LANE_REPO" show "origin/main:.github/lane/prepare" > "$RUNNER_TEMP/prepare" 2>/dev/null \
+            || cp "$(command -v lane-prepare)" "$RUNNER_TEMP/prepare"
+          repo=$(bash "$RUNNER_TEMP/prepare" "$COMMIT")
+          echo "REPO_DIR=$repo" >> "$GITHUB_ENV"
+      - name: Run T0 language advisor
+        working-directory: ${{ env.REPO_DIR }}
+        env:
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUM: ${{ inputs.issue }}
+          MAX_ISSUES: ${{ inputs.max_issues || '3' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 .github/lang-review/run-lang-review

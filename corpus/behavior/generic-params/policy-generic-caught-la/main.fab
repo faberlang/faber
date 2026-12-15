@@ -1,0 +1,27 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio cast<via R>(f64 x) → i64 {
+    fac {
+        redde x ↦ i64 via R
+    } cape err {
+        redde 0
+    }
+}
+
+incipit {
+    console.out ⇇ "§\n"(cast<via floor>(3.75))
+    console.out ⇇ "§\n"(cast<via ceil>(3.75))
+    console.out ⇇ "§\n"(cast<via floor>(1.0e30))
+}
+
++++ text stdout
+3
+4
+0

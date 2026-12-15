@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::math_word_unbound_or_method_or_qualified_stays_legal"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit fractus x ← 0.5
+    console.out ⇇ "§\n"(sin x ≡ x.sin())
+
+    si verum {
+        sit fractus sin ← 3.0
+        console.out ⇇ "§\n"(1.0 ≡ 1.0)
+    }
+}

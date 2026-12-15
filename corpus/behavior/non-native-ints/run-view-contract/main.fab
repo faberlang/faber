@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
++++ faber
+import from "norma:console"
+
+main {
+    mut tensor<unsigned[6], [2, 2, 8]> src ← tensor<unsigned[6], [2, 2, 8]> {}
+    src[[1, 0, 3]] ← 42
+    src[[0, 1, 5]] ← 9
+    let tensor<unsigned[6], [1, 4, 8]> view ← src.reshape([1, 4, 8])
+    console.out ⇇ "§\n"(view[[0, 2, 3]])
+    console.out ⇇ "§\n"(view[[0, 1, 5]])
+    let tensor<unsigned[6], [1, 4, 8]> sliced ← view.slice(0, 1)
+    console.out ⇇ "§\n"(sliced[[0, 2, 3]])
+    let tensor<unsigned[63], [2, 2, 3]> wide ← tensor<unsigned[63], [2, 2, 3]> {}
+    let tensor<unsigned[63], [1, 4, 3]> wide_view ← wide.reshape([1, 4, 3])
+    console.out ⇇ "§\n"(wide_view[[0, 3, 2]])
+}
+
++++ text stdout
+42
+9
+42
+0

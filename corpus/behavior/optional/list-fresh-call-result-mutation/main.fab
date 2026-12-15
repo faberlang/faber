@@ -1,0 +1,44 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn make(int n) → list<int> {
+    return [n]
+}
+
+fn mark(int n) → int {
+    console.out ⇇ "§\n"(n)
+    return n
+}
+
+fn forward(int n) → list<int> {
+    return make(n)
+}
+
+main {
+    let list<int> ∪ none unrelated ← [8]
+
+    for exclusive 2 let i {
+        mut list<int> values ← forward(mark(i))
+        values[0] ← 9
+        values.append(3)
+        console.out ⇇ "§\n"(values.length())
+        console.out ⇇ "§\n"(values.get(0) coalesce -1)
+    }
+
+    console.out ⇇ "§\n"(unrelated!get(0) coalesce -1)
+}
+
++++ text stdout
+0
+2
+9
+1
+2
+9
+8

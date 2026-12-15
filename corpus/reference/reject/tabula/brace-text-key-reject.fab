@@ -1,0 +1,28 @@
++++ toml
+embed = true
+term = "tabula"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "expression", "literal", "json_literal", "json_member", "json_value", "json_object", "json_number", "json_string", "nota_stmt"]
+category = "map"
+canonical = false
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0934"
+summary = "A brace literal's text keys cannot key a tabula whose key type is not text."
+syntax = "map<int, int> bad ← { \"a\": 1 } — rejected"
+related = ["tabula", "json"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+# Brace literal text-key rejection
+# A brace literal uses text keys, so it cannot initialize a map<int, int>.
+# This exemplum is refused during semantic checking.
+#
+main {
+    let map<int, int> bad ← { "a": 1 }
+    console.out ⇇ "§\n"( bad)
+}

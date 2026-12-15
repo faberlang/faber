@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/atomic_intrinsic_test.rs::atomic_methods_reject_argument_mismatch"
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+functio atomic_ops(varia atomic<u32> cell) → vacuum {
+    cell.store("bad")
+}

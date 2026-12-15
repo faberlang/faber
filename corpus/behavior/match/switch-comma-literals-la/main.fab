@@ -1,0 +1,43 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio subiectum(numerus n) → numerus {
+    console.out ⇇ "§\n"("subiectum")
+    redde n
+}
+
+functio aestima(numerus n) → numerus {
+    elige subiectum(n) {
+        casu 1, 2, 3 {
+            console.out ⇇ "§\n"("casus")
+            redde 10
+        }
+        casu 4, 5 { redde 20 }
+        ceterum { redde 30 }
+    }
+}
+
+incipit {
+    console.out ⇇ "§\n"(aestima(1))
+    console.out ⇇ "§\n"(aestima(3))
+    console.out ⇇ "§\n"(aestima(5))
+    console.out ⇇ "§\n"(aestima(9))
+}
+
++++ text stdout
+subiectum
+casus
+10
+subiectum
+casus
+10
+subiectum
+20
+subiectum
+30

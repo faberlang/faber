@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/relations_test.rs::invariant_generics_reject_lista_concrete_into_lista_contract"
+locale = "en"
+diagnostics = ["E0825"]
+
++++ faber
+import from "norma:console"
+
+interface Greets {
+    fn greet() → string
+}
+
+class Hello implements Greets {
+    fn greet() → string { return "hello" }
+}
+
+fn probe(list<Greets> xs) → void {
+    console.out ⇇ "§\n"( "probe")
+}
+
+main {
+    let Hello h ← Hello {}
+    let list<Hello> hs ← [h]
+    probe(hs)
+}

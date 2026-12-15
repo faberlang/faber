@@ -1,0 +1,22 @@
++++ toml
+embed = true
+term = "float-unknown-runtime"
+kind = "operator"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "An unevaluable float store remains a runtime store."
+syntax = "trapping<f64> ← input * ∞"
+related = ["trapping", "const"]
+locale = "en"
+no_expected = "traps-by-design"
+
+[case.expect]
+exit = 70
+stderr_contains = "inf does not fit in `f64` (declaration of `x`)"
+
++++ faber
+main {
+    let trapping<f64> input ← 1.0
+    let trapping<f64> x ← input * ∞
+}

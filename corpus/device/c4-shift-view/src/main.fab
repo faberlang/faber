@@ -1,0 +1,81 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Shift views read inside device kernels.
+#
+#   faber run --device metal radix/corpus/acceptance/c4-shift-view -- <rows> <cols> <length>
+#
+# Each kernel in `views` reads `src.shift(s).edge<via P>()` at the lane's own
+# coordinate: the base element at the shifted coordinate, with `clamp` or
+# `wrap` deciding past the edge. The shapes come from the program arguments,
+# so the extents are run-time values on the device. Every route (`metal`,
+# `cpu`, `reference`) prints the same lines.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-shift-view -- 4 6 2
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+import from "./views"
+
+fn show<size H, size W>(tensor<f32, [H, W]> t) → void {
+    console.out ⇇ "§\n"( t.flatten())
+}
+
+@ cli { name = "c4-shift-view" }
+@ operand { type = int, binding = rows }
+@ operand { type = int, binding = cols }
+@ operand { type = int, binding = length }
+main args args {
+    let int rows ← args.rows
+    let int cols ← args.cols
+    let int length ← args.length
+    let size H ← rows
+    let size W ← cols
+    let size N ← length
+    mut tensor<f32, [size H, size W]> src ← tf32[size H, size W] {}
+
+    for exclusive rows let i {
+        for exclusive cols let j {
+            src[[i, j]] ← (i * cols + j + 1) ↦ f32
+        }
+    }
+
+    mut tensor<f32, [size H, size W]> dst ← tf32[size H, size W] {}
+    views.clamp_both(src, mut dst)
+    show(dst)
+    views.wrap_both(src, mut dst)
+    show(dst)
+    views.wrap_past_extent(src, mut dst)
+    show(dst)
+    views.clamp_past_extent(src, mut dst)
+    show(dst)
+    views.iterate_view(src, mut dst)
+    show(dst)
+    views.neighbours(src, mut dst)
+    show(dst)
+    mut tensor<f32, [size N]> line ← tf32[size N] {}
+
+    for exclusive length let k {
+        line[k] ← (k + 1) ↦ f32
+    }
+
+    mut tensor<f32, [size N]> out ← tf32[size N] {}
+    views.rank_one(line, mut out)
+    console.out ⇇ "§\n"( out.flatten())
+}
+
++++ text stdout
+[3.0, 4.0, 5.0, 6.0, 6.0, 6.0, 3.0, 4.0, 5.0, 6.0, 6.0, 6.0, 9.0, 10.0, 11.0, 12.0, 12.0, 12.0, 15.0, 16.0, 17.0, 18.0, 18.0, 18.0]
+[10.0, 11.0, 12.0, 7.0, 8.0, 9.0, 16.0, 17.0, 18.0, 13.0, 14.0, 15.0, 22.0, 23.0, 24.0, 19.0, 20.0, 21.0, 4.0, 5.0, 6.0, 1.0, 2.0, 3.0]
+[20.0, 21.0, 22.0, 23.0, 24.0, 19.0, 2.0, 3.0, 4.0, 5.0, 6.0, 1.0, 8.0, 9.0, 10.0, 11.0, 12.0, 7.0, 14.0, 15.0, 16.0, 17.0, 18.0, 13.0]
+[6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0]
+[61.0, 12.0, 23.0, 34.0, 45.0, 56.0, 127.0, 78.0, 89.0, 100.0, 111.0, 122.0, 193.0, 144.0, 155.0, 166.0, 177.0, 188.0, 259.0, 210.0, 221.0, 232.0, 243.0, 254.0]
+[7.0, 6.0, 6.0, 6.0, 6.0, 5.0, 1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 1.0, 0.0, 0.0, 0.0, 0.0, -1.0, -5.0, -6.0, -6.0, -6.0, -6.0, -7.0]
+[102.0, 101.0]

@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    let string echoed ← call 'faber:echo' ("hello-faber") ↦ string
+    console.out ⇇ "§\n"(echoed)
+}
+
++++ text stdout
+hello-faber

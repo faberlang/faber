@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ascii_index_test.rs::scalar_index_eq_ascii_literals_compile"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit textus s ← "hello\nworld"
+
+    si s[0] ≡ 'a' {
+        console.out ⇇ "§\n"("first")
+    }
+
+    si s[5] ≡ '\n' {
+        console.out ⇇ "§\n"("newline")
+    }
+
+    console.out ⇇ "§\n"(s)
+}

@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::verte_ascription_accepts_float_literal_rounding_to_target_width"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit f32 rounded ← 0.1 ∷ f32
+    sit f32 precise ← 0.7978845608028654 ∷ f32
+}

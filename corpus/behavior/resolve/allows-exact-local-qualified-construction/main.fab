@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::allows_exact_local_qualified_construction"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# `finge A.X` resolves through the local union's parent.
+discretio A {
+    X
+}
+
+incipit {
+    sit _ v ← finge A.X ∷ A
+}

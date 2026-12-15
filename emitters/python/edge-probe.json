@@ -1,0 +1,5 @@
+{
+  "tier": "preview",
+  "source": "main { }\n",
+  "contains": "#!/usr/bin/env python3"
+}

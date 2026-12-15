@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/type_hole_union_infer_test.rs::source_union_hole_accepts_heterogeneous_direct_flows"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia ∪ x ← 1
+    x ← 2
+    x ← "two"
+    console.out ⇇ "§\n"(x)
+}

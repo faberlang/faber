@@ -1,0 +1,31 @@
+[package]
+name = "radix-air-oracle"
+version = "0.84.0"
+edition = "2024"
+description = "Test-side device-path oracle and actual-program equivalence gate — structurally barred from the production AIR→MIR path (defect audit P0-1 / S04-4)"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# The oracle and the gate must never re-enter the production AIR→MIR path,
+# and here that is a compile error, not a text scan (defect-audit P0-1,
+# design note carry): this dependency set is {radix-air-nodes, radix-hir,
+# radix-mir, radix-types}. There is no edge to `radix-air`, so the bridge
+# entries (`to_mir_program` / `to_mir_bridge`) are unnameable from this
+# crate. `radix-hir` is required by `origin_preservation`'s `DefId`.
+[dependencies]
+radix-kir-lower = { path = "../radix-kir-lower" }
+radix-air-nodes = { path = "../radix-air-nodes" }
+radix-hir = { path = "../radix-hir" }
+radix-mir = { path = "../radix-mir" }
+radix-types = { path = "../radix-types" }
+
+[lints.clippy]
+# Group first at lower priority so per-lint allows below win package-wide.
+pedantic = { level = "deny", priority = -1 }
+# Operator ruling 2026-10-30: implicit_hasher and must_use_candidate are off workspace-wide.
+must_use_candidate = "allow"
+# Structural / intentional (aligned with radix-parser residual policy)
+# Operator ruling 2026-11-02: too_many_lines is off workspace-wide, like the two above; its findings are not debt.
+too_many_lines = "allow"
+# Operator ruling 2026-10-30: implicit_hasher remains allowed at this scope.
+implicit_hasher = "allow"

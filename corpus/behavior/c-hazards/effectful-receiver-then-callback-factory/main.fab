@@ -1,0 +1,29 @@
++++ toml
+origin = "crates/radix-hir-c/src/list_test.rs::effectful_receiver_runs_before_the_callback_factory_for_map_and_keyed_sort"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn source() → list<int> {
+    console.out ⇇ "§\n"("receiver")
+    return [1, 2]
+}
+
+fn make_mapper() → (int) → int {
+    console.out ⇇ "§\n"("callback")
+    return fn (int x) → int ∴ x * 2
+}
+
+main {
+    let list<int> mapped ← source().map(make_mapper())
+    console.out ⇇ "§\n"(mapped)
+}
+
++++ text stdout
+receiver
+callback
+[2, 4]

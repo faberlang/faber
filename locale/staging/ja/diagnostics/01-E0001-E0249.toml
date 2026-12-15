@@ -1,0 +1,998 @@
+# Diagnostic shard `01-E0001-E0249` for locale `ja` (Japanese).
+# Covers E0001–E0249 from `locale/en/pack.toml`.
+
+[diagnostics.E0001]
+message = "カーネル注釈がカーネル宣言に付与されていません"
+help = "カーネル注釈はカーネル宣言の直上に配置してください"
+
+[diagnostics.E0002]
+message = "ソースの再出力に失敗しました"
+help = "フォーマットや変換を実行する前にソース再出力の問題を修正してください"
+
+[diagnostics.E0003]
+message = "C の定数初期化に循環があります：{cycle}"
+help = "各定数が参照する定数より後に初期化されるよう循環を断ち切ってください"
+
+[diagnostics.E0004]
+message = "畳み込みバインダ変換プレリュードは C ターゲットではまだサポートされていません"
+help = "このターゲットでは畳み込みバインダ変換の出力がまだ実装されていません"
+
+[diagnostics.E0005]
+message = "複素数型 `{type}` は {target} ターゲットでのローワリングにまだ対応していません"
+help = "CLIF（`faber run` / `--target clif`）または MIR インタプリタで実行するか、このターゲットでは `複素数<T>` を避けてください"
+
+[diagnostics.E0006]
+message = "Go ターゲットではこの空テンソルまたは疎形状を出力できません"
+help = "Go ターゲットでサポートされている形状を使用してください"
+
+[diagnostics.E0007]
+message = "Go ターゲットでは非リテラル幅のベクトルゼロを出力できません"
+help = "Go ターゲットではリテラルのベクトル幅を指定してください"
+
+[diagnostics.E0008]
+message = "出力された WebAssembly モジュールテキストをバイナリモジュールにエンコードできませんでした"
+help = "この内部コンパイラエラーを報告してください。検証済みパッケージモジュールはエンコード可能である必要があります"
+
+[diagnostics.E0009]
+message = "カーネル本体は WebAssembly のホスト関数として出力できません"
+help = "カーネルはデバイスターゲットで実行してください。WebAssembly はホストプログラムのみを出力します"
+
+[diagnostics.E0010]
+message = "WebAssembly ターゲットには標準入力をすべて読み込むホスト定義がありません"
+help = "1 行ずつ読み込むか、標準入力の一括読み込みに対応するターゲットでプログラムを実行してください"
+
+[diagnostics.E0011]
+message = "WebAssembly ターゲットには標準入力を 1 行読み込むホスト定義がありません"
+help = "標準入力の 1 行読み込みに対応するターゲットでプログラムを実行してください"
+
+[diagnostics.E0012]
+message = "テンソルリフトの被演算子数が演算子と一致しません"
+help = "この不正な MIR 呼び出しを報告してください。検証済み呼び出しは演算子のアリティと一致する必要があります"
+
+[diagnostics.E0013]
+message = "出力先のないテンソルリフトは出力できません"
+help = "テンソルリフトの結果を書き込み可能な場所へ格納してください"
+
+[diagnostics.E0014]
+message = "このテンソルリフト演算子は WebAssembly ターゲットで未実装です"
+help = "`+`・`-`・`*` または単項 `-` を使うか、このリフトの出力に対応するターゲットを選択してください"
+
+[diagnostics.E0015]
+message = "この演算ではテンソルリフトの要素キャリア型を統合できません"
+help = "互換性のある要素キャリア型を持つ数値被演算子を使用してください"
+
+[diagnostics.E0016]
+message = "テンソルリフトの結果型がテンソルではありません"
+help = "この不正な MIR 呼び出しを報告してください。検証済みテンソルリフトはテンソルを返す必要があります"
+
+[diagnostics.E0017]
+message = "テンソル被演算子を含まないテンソルリフトは出力できません"
+help = "少なくとも 1 つのテンソル被演算子を指定してください"
+
+[diagnostics.E0018]
+message = "リフト以外のランタイム呼び出しがテンソルリフトのローワリングに到達しました"
+help = "この内部コンパイラのルーティングエラーを報告してください"
+
+[diagnostics.E0019]
+message = "持越し付き `{reducta}` は {target} ターゲットでサポートされていません"
+help = "このターゲットには持越し付き畳み込みの出力器がまだありません"
+
+[diagnostics.E0020]
+message = "Rust ターゲットでは元データへのアクセス中にコントラクト別名 `{local}` を生存させられません"
+help = "その別名の最終使用まで元のルートへアクセスせずに使用してください"
+
+[diagnostics.E0021]
+message = "Rust ターゲットでは元データへのアクセス中に射影別名 `{local}` を生存させられません"
+help = "その別名の最終使用まで元のルートへアクセスせずに使用してください"
+
+[diagnostics.E0022]
+message = "無名関数がそのクラスをキャプチャしているため、Rust ターゲットでは再束縛別名 `{local}` の参照先を変更できません"
+help = "無名関数にキャプチャされるクラスの別名は再束縛しないでください"
+
+[diagnostics.E0023]
+message = "クラスが引数に根ざしているため、Rust ターゲットでは再束縛別名 `{local}` の参照先を変更できません"
+help = "ローカルのルートからクラスを束縛するか、別名の再束縛を避けてください"
+
+[diagnostics.E0024]
+message = "同じ文の中で `{other}` も参照されているため、Rust ターゲットでは再束縛別名 `{local}` の参照先を変更できません"
+help = "同じクラスのメンバーが別々に現れるよう文を分割してください"
+
+[diagnostics.E0025]
+message = "畳み込みバインダ変換プレリュードは Rust ターゲットではまだサポートされていません"
+help = "このターゲットでは畳み込みバインダ変換の出力がまだ実装されていません"
+
+[diagnostics.E0026]
+message = "非有界範囲ループは {target} ターゲットでサポートされていません"
+help = "このターゲットには非有界範囲ループの出力器がまだありません"
+
+[diagnostics.E0027]
+message = "畳み込みバインダ変換プレリュードは MIR ローワリングではまだサポートされていません"
+help = "このターゲットでは畳み込みバインダ変換のローワリングがまだ実装されていません"
+
+[diagnostics.E0028]
+message = "CLI コード生成は Rust ターゲットでのみサポートされています"
+help = "CLI プログラムは Rust ターゲットでコンパイルしてください"
+
+[diagnostics.E0029]
+message = "Go ターゲットの CLI 終了束縛はサポートされていません"
+help = "CLI 終了束縛を書き換えるか、サポートされているターゲットを選択してください"
+
+[diagnostics.E0030]
+message = "Go ターゲットの CLI 終了式はサポートされていません"
+help = "CLI 終了式を簡潔にするか、サポートされているターゲットを使用してください"
+
+[diagnostics.E0031]
+message = "Go ターゲットの CLI 終了フィールドはサポートされていません"
+help = "サポートされている CLI 終了フィールド形式またはターゲットを使用してください"
+
+[diagnostics.E0032]
+message = "Go ターゲットの CLI 被演算子デフォルト値はサポートされていません"
+help = "未対応の被演算子デフォルト値を削除するか、サポートされているターゲットを使用してください"
+
+[diagnostics.E0033]
+message = "Go ターゲットの CLI 被演算子型はサポートされていません"
+help = "Go ターゲットでサポートされている CLI 被演算子型を使用してください"
+
+[diagnostics.E0034]
+message = "Go ターゲットの CLI オプションはサポートされていません"
+help = "CLI オプションを書き換えるか、サポートされているターゲットを選択してください"
+
+[diagnostics.E0035]
+message = "Go ターゲットはこの CLI 構文をサポートしていません"
+help = "サポートされている CLI 構文またはターゲットを使用してください"
+
+[diagnostics.E0036]
+message = "指定されたコンパイルターゲットは利用できません"
+help = "このコンパイラビルドで有効なターゲットを選択してください"
+
+[diagnostics.E0037]
+message = "CLI ローワリングにはプログラム宣言が必要です"
+help = "CLI コードを出力する前に CLI プログラムを宣言してください"
+
+[diagnostics.E0038]
+message = "Go の CLI ローワリングにはプログラム宣言が必要です"
+help = "Go の CLI コードを出力する前に CLI プログラムを宣言してください"
+
+[diagnostics.E0039]
+message = "この CLI 終了式はサポートされていません"
+help = "サポートされている CLI 終了式を使用してください"
+
+[diagnostics.E0040]
+message = "Python ターゲットの CLI 終了構文はサポートされていません"
+help = "CLI 終了構文を書き換えるか、サポートされているターゲットを使用してください"
+
+[diagnostics.E0041]
+message = "この CLI 被演算子型はサポートされていません"
+help = "サポートされている CLI 被演算子型を使用してください"
+
+[diagnostics.E0042]
+message = "この CLI オプション型はサポートされていません"
+help = "サポートされている CLI オプション型を使用してください"
+
+[diagnostics.E0043]
+message = "ソース再出力中に AST 構文要素が欠落しました"
+help = "この内部フォーマッタの不変条件違反を報告してください"
+
+[diagnostics.E0044]
+message = "ソース再出力後に記述された型形式の個数が一致しなくなりました"
+help = "この内部フォーマッタの不変条件違反を報告してください"
+
+[diagnostics.E0045]
+message = "ソース再出力後に記述された型形式マップが一致しなくなりました"
+help = "この内部フォーマッタの不変条件違反を報告してください"
+
+[diagnostics.E0046]
+message = "ソース再出力後に HIR の意味が変化しました"
+help = "この内部フォーマッタの不変条件違反を報告してください"
+
+[diagnostics.E0047]
+message = "ソース再出力後の構造検証に失敗しました"
+help = "この内部フォーマッタの不変条件違反を報告してください"
+
+[diagnostics.E0048]
+message = "ソース再出力後にバリアントパス綴りの多重集合が一致しなくなりました"
+help = "この内部フォーマッタの不変条件違反を報告してください"
+
+[diagnostics.E0049]
+message = "バリアントパス綴りの検証中の再解析に失敗しました"
+help = "この内部フォーマッタの不変条件違反を報告してください"
+
+[diagnostics.E0050]
+message = "コード出力時に定義テーブルが存在しません"
+help = "コード出力を実行する前に意味解析が完了していることを確認してください"
+
+[diagnostics.E0051]
+message = "このプログラムを実行できません：{detail}"
+help = "このビルドにインタプリタが含まれている場合は `--device interpreter` を指定して実行し、そうでない場合は `interpreter` 機能を有効にして再ビルドしてください"
+
+[diagnostics.E0052]
+message = "インタプリタレーンエンジン上でのカーネル `{kernel}` の実行を拒否しました：{detail}"
+help = "`--device interpreter` を指定するか、コンパイル済みカーネルデバイスを選択してください"
+
+[diagnostics.E0053]
+message = "ジェネリック AIR インスタンスの解析済みプロバイダが見つかりません"
+help = "パッケージのリンク完了まで兄弟モジュールまたはリンク済みライブラリの解析結果を保持してください"
+
+[diagnostics.E0054]
+message = "ジェネリック AIR インスタンスのリンク済みライブラリ取り込みが見つかりません"
+help = "ジェネリック AIR インスタンスを計画する前にライブラリ取り込みの束縛を復元してください"
+
+[diagnostics.E0055]
+message = "取り込まれたライブラリモジュールの構文解析に失敗しました"
+help = "取り込まれたライブラリモジュールの構文エラーを修正してください"
+
+[diagnostics.E0056]
+message = "構文解析結果にプログラム木が含まれていません"
+help = "コンパイルを続行する前に先行する構文解析エラーを解消してください"
+
+[diagnostics.E0057]
+message = "意味解析結果にアクセス情報が含まれていません"
+help = "ローワリングの前に先行する意味解析エラーを解消してください"
+
+[diagnostics.E0058]
+message = "意味解析結果に HIR 出力が含まれていません"
+help = "コード生成の前に先行する意味解析エラーを解消してください"
+
+[diagnostics.E0059]
+message = "ソースファイルの読み込みに失敗しました"
+help = "ファイルパスが存在し、有効な UTF-8 として読み取り可能であることを確認してください"
+
+[diagnostics.E0060]
+message = "ソース読み込みステージに失敗しました"
+help = "上記で報告されたソースファイルまたはセクションのエラーを修正してください"
+
+[diagnostics.E0061]
+message = "標準入力からのソース読み込みに失敗しました"
+help = "標準入力から有効な UTF-8 ソーステキストが供給されているか確認してください"
+
+[diagnostics.E0062]
+message = "空の正規表現リテラルです"
+help = "スラッシュの間にパターンを記述してください"
+
+[diagnostics.E0063]
+message = "ASCII リテラルが閉じられていません（リテラル内に改行があります）"
+help = "ASCII リテラルは単一行のみです。改行には `\\n` を使うか、改行前にリテラルを閉じてください"
+
+[diagnostics.E0064]
+message = "文字列リテラルが閉じられていません（文字列内に改行があります）"
+help = "二重引用符の文字列は単一行のみです。改行には `\\n` を使うか、複数行テキストには `«...»` を使用してください"
+
+[diagnostics.E0065]
+message = "ASCII リテラルが閉じられていません"
+help = "ファイル末尾までに `'` で ASCII リテラルを閉じてください"
+
+[diagnostics.E0066]
+message = "バッククォートのテンプレートリテラルが閉じられていません"
+help = "終了バッククォート（U+0060）でテンプレートを閉じてください。複数行にまたがっても構いません"
+
+[diagnostics.E0067]
+message = "ギユメのブロック文字列リテラルが閉じられていません"
+help = "`»` でブロック文字列を閉じてください。複数行にまたがることができます"
+
+[diagnostics.E0068]
+message = "{lista}<b8> リテラルが閉じられていません"
+help = "`|` でバイトリテラルを閉じ、内容は 2 桁ずつの 16 進数で記述してください"
+
+[diagnostics.E0069]
+message = "正規表現リテラルが閉じられていません"
+help = "行末までに `/` でパターンを閉じてください。内部のスラッシュは `\\/` でエスケープします"
+
+[diagnostics.E0070]
+message = "文字列リテラルが閉じられていません"
+help = "行末までに `\"` で文字列を閉じるか、複数行テキストには `«...»` を使用してください"
+
+[diagnostics.E0071]
+message = "浮動小数リテラルが大きすぎます（無限大にオーバーフローします）"
+help = "浮動小数点の範囲内の有限値を選び、絶対値を小さくするか正の指数を下げてください"
+
+[diagnostics.E0072]
+message = "浮動小数リテラルが小さすぎます（ゼロにアンダーフローします）"
+help = "浮動小数点の範囲内に収まるよう非ゼロ値を大きくするか、負の指数を小さくしてください"
+
+[diagnostics.E0073]
+message = "不正な 2 進数です"
+help = "`0b` の後には 2 進数字 0 と 1 のみを使用してください"
+
+[diagnostics.E0074]
+message = "不正な浮動小数点数です"
+help = "`1.5` や `1.5e-3` のような 10 進数で記述してください。指数には数字が必要です"
+
+[diagnostics.E0075]
+message = "不正な 16 進数です"
+help = "`0x` の後には 16 進数字（0–9、大文字・小文字の A–F）を使用してください"
+
+[diagnostics.E0076]
+message = "不正な整数です"
+help = "10 進数字（必要に応じて `_` 区切り）を使うか、基数リテラルには `0x`・`0b`・`0o` の接頭辞を付けてください"
+
+[diagnostics.E0077]
+message = "不正な 8 進数です"
+help = "`0o` の後には 8 進数字 0 から 7 のみを使用してください"
+
+[diagnostics.E0078]
+message = "未知のエスケープ `\\{escape}` です。リテラルがエスケープできるのは自身の区切り文字・バックスラッシュ・n・t・r・u{{...} のみです"
+help = "バックスラッシュを削除するか、バックスラッシュ自体を表す場合は `\\\\` と書いてください"
+
+[diagnostics.E0079]
+message = "予期しない文字 `{char}` です。`{suggestion}` の意図でしょうか？"
+help = "`{char}` を正規の綴り `{suggestion}` に置き換えてください"
+
+[diagnostics.E0080]
+message = "予期しない文字です：{char}"
+help = "{?keyword|ASCII 演算子には `|` と書いてください；}テキストであれば文字列リテラルの中に入れ、そうでなければ削除するか意図した Faber の綴りを使用してください"
+
+[diagnostics.E0081]
+message = "C 形式の `/* */` ブロックコメントは Faber では無効です"
+help = "Faber にはブロックコメントがありません。各コメント行の先頭に `#` を付けてください"
+
+[diagnostics.E0082]
+message = "C 形式の `//` コメントは Faber では無効です"
+help = "各コメント行の先頭に `#` を使用してください"
+
+[diagnostics.E0083]
+message = "閉じられていない C 形式のブロックコメントです。Faber の行コメントは # を使用します"
+help = "Faber にはブロックコメントがありません。`#` で始まる行コメントとして書き直してください"
+
+[diagnostics.E0084]
+message = "# コメントを行末に置けるのは完結した文またはブロック開始の直後のみです"
+help = "# は完結した文や開き波括弧の後に置き、未完の式の途中には書かないでください"
+
+[diagnostics.E0085]
+message = "# コメントは文を終える行またはブロックを開く行の末尾にのみ置けます"
+help = "コメントは完結した文や開き波括弧の後に配置し、未完の式の途中には置かないでください"
+
+[diagnostics.E0086]
+message = "ライブラリロケールパックの読み込みに失敗しました"
+help = "ライブラリロケールパックのファイルが存在し、有効な TOML であることを確認してください"
+
+[diagnostics.E0087]
+message = "フロントマターのロケール `{locale_id}` は有効なロケール識別子ではありません。ロケール ID は単純なディレクトリ名である必要があります"
+help = "設定されたリーダーパックルート配下ではパスではなく単一のディレクトリ名を指定してください"
+
+[diagnostics.E0088]
+message = "フロントマターに未知のリーダーロケール `{locale_id}` が指定されています：{detail}"
+help = "ロケールディレクトリ内に読み取り可能で有効な `pack.toml` があるか確認してください"
+
+[diagnostics.E0089]
+message = "フロントマターがロケール `{locale_id}` を宣言していますが、言語パックルートが設定されていません"
+help = "リーダーパックルートを設定したうえで、その配下のロケールディレクトリを選択してください"
+
+[diagnostics.E0090]
+message = "フロントマターの `locale` キーは文字列である必要があります"
+help = "`locale` は `locale = \"ja\"` のように引用符付きの文字列で記述してください"
+
+[diagnostics.E0091]
+message = "フロントマターのロケール `{locale_id}` が言語パックルートの外部へ解決されました"
+help = "ロケールディレクトリとシンボリックリンクを確認し、設定されたリーダーパックルート内に解決されるようにしてください"
+
+[diagnostics.E0092]
+message = "このソースのリーダーロケールを解決できませんでした"
+help = "ロケール ID が標準ライブラリのリーダーパス配下にある有効なリーダーロケールディレクトリ名か確認してください"
+
+[diagnostics.E0093]
+message = "構文解析中に字句解析エラーが発生しました"
+help = "先に字句解析エラーを修正してください。構文解析は正常なトークンから続行されます"
+
+[diagnostics.E0094]
+message = "`{ad}` の後に ASCII リテラルのルートが必要です"
+help = "`{ad} 'module:route'` のように、`{ad}` の後に ASCII 文字列としてルートを記述してください"
+
+[diagnostics.E0095]
+message = "`{ad}` オープナーの後に `)` が必要です"
+help = "省略可能なオープナー式の値の後に `)` で閉じてください"
+
+[diagnostics.E0096]
+message = "`{secus}` は {adfirma} の助詞ではありません"
+help = "`{adfirma} 条件 {mori} メッセージ` のように記述し、`{secus}` 句は付けないでください"
+
+[diagnostics.E0097]
+message = "{adfirma} のメッセージの前に `{mori}` が必要です"
+help = "`{adfirma} 条件 {mori} メッセージ` の形式で記述してください"
+
+[diagnostics.E0098]
+message = "注釈フィールドは識別子である必要があります"
+help = "注釈の波括弧内には単純なフィールド名を記述してください"
+
+[diagnostics.E0099]
+message = "注釈フィールド名の後に `=` が必要です"
+help = "`@{cli} {{ name = \"runner\" }` のように、注釈フィールドと値を `=` で区切ってください"
+
+[diagnostics.E0100]
+message = "注釈フィールドの後に閉じ波括弧が必要です"
+help = "`@{cli} {{ name = \"runner\" }` のように、フィールドの後に波括弧付きの注釈を閉じてください"
+
+[diagnostics.E0101]
+message = "注釈フィールドの開始に開き波括弧が必要です"
+help = "`@{cli} {{ name = \"runner\" }` のように、フィールドを持つ注釈には波括弧を使用してください"
+
+[diagnostics.E0102]
+message = "注釈名が必要です"
+help = "@ の後に注釈名を追加してください"
+
+[diagnostics.E0103]
+message = "`{apud}` の座標の後に `]` が必要です"
+help = "座標名の並びの後に `]` で座標リストを閉じてください"
+
+[diagnostics.E0104]
+message = "`{apud}` の後に `[` が必要です"
+help = "`{itera} {ex} values {apud} [i] {sit} value` のように、`{apud}` の後の角括弧内に反復座標を記述してください"
+
+[diagnostics.E0105]
+message = "引数ラベルの後に `:` が必要です"
+help = "テンプレート呼び出しでは引数ラベルと値の間に `:` を置いてください"
+
+[diagnostics.E0106]
+message = "配列束縛パターンを閉じる `]` が必要です"
+help = "`{sit} [first, second] ← values` のように、配列束縛を `]` で閉じてください"
+
+[diagnostics.E0107]
+message = "配列束縛パターンを開始する `[` が必要です"
+help = "`{sit} [first, second] ← values` のように、配列束縛は `[` で開始してください"
+
+[diagnostics.E0108]
+message = "配列要素の後に `]` が必要です"
+help = "要素の後に `]` でリストリテラルを閉じてください"
+
+[diagnostics.E0109]
+message = "原子型は要素型をちょうど 1 つだけ受け取ります"
+help = "余分な型パラメータを削除し、`原子<T>` の形式にしてください"
+
+[diagnostics.E0110]
+message = "`↢` の前に名前付き束縛が必要です"
+help = "`↢` は単一の名前に束縛してください。分解代入には `←` を使用します"
+
+[diagnostics.E0111]
+message = "待機束縛の後に `←` が必要です"
+help = "待機束縛には `{sit}` または `{in}` 宣言で `↢` を使用してください"
+
+[diagnostics.E0112]
+message = "ブロックを閉じる閉じ波括弧が必要です"
+help = "ブロック内の文の後に `}` で閉じてください"
+
+[diagnostics.E0113]
+message = "ブロックを開始する開き波括弧が必要です"
+help = "`{si} ready {{ {tacet} }` のように、ヘッダの後にブロックを開始してください"
+
+[diagnostics.E0114]
+message = "呼び出し引数の後に `)` が必要です"
+help = "呼び出しの引数リストを `)` で閉じてください"
+
+[diagnostics.E0115]
+message = "`<` が必要です"
+help = "呼び出し側の型引数は `<` で開始してください"
+
+[diagnostics.E0116]
+message = "呼び出しの型引数の後に `>` が必要です"
+help = "呼び出しの `(` の前に型引数リストを `>` で閉じてください"
+
+[diagnostics.E0117]
+message = "クラス本体の後に閉じ波括弧が必要です"
+help = "`{genus} Name {{ {sit} 整数 value }` のように、メンバーの後にクラスを閉じてください"
+
+[diagnostics.E0118]
+message = "無名関数のシグネチャの後に `∴` が必要です"
+help = "無名関数のシグネチャの後に `∴` を書き、続けて式または `{fac}` ブロックを記述してください"
+
+[diagnostics.E0119]
+message = "無名関数の引数の後に `:` またはブロック本体が必要です"
+help = "式本体の場合は `:` を、ブロック本体の場合はブロックを追加してください"
+
+[diagnostics.E0120]
+message = "無名関数の引数の後に `)` が必要です"
+help = "省略可能なシグネチャと `∴` の前に引数リストを `)` で閉じてください"
+
+[diagnostics.E0121]
+message = "計算オブジェクトキーの後に `]` が必要です"
+help = "`= value` を書く前に計算フィールドキーを `]` で閉じてください"
+
+[diagnostics.E0122]
+message = "条件式の値の後に `✗` が必要です"
+help = "真側の値と偽側の値の間に `✗` を置いてください"
+
+[diagnostics.E0123]
+message = "コンストラクタの型引数の後に `>` が必要です"
+help = "コンストラクタの型引数リストを `>` で閉じてください"
+
+[diagnostics.E0124]
+message = "コンストラクタの型引数の前に `<` が必要です"
+help = "コンストラクタの型引数の前に `<` を追加してください"
+
+[diagnostics.E0125]
+message = "コントラクトの型引数の後に `>` が必要です"
+help = "`Contract<Type>` のように、コントラクトの型引数を `>` で閉じてください"
+
+[diagnostics.E0126]
+message = "コピーイン演算子 `{operator}` の後に値が必要です"
+help = "`{operator}` の後にソース式を記述してください"
+
+[diagnostics.E0127]
+message = "{custodi} 句の後に閉じ波括弧が必要です"
+help = "`{si}` 句の後に `{custodi}` 本体を閉じてください"
+
+[diagnostics.E0128]
+message = "{custodi} 本体の開始に開き波括弧が必要です"
+help = "`{custodi} {{` で本体を開始し、1 つ以上の `{si}` 句を追加してください"
+
+[diagnostics.E0129]
+message = "{discerne} の分岐の後に閉じ波括弧が必要です"
+help = "`{casu}` 分岐および省略可能な `{ceterum}` 分岐の後に `{discerne}` 本体を閉じてください"
+
+[diagnostics.E0130]
+message = "{discerne} 本体の開始に開き波括弧が必要です"
+help = "`{discerne} value {{ ... }` と書き、内部に `{casu}` パターン分岐を記述してください"
+
+[diagnostics.E0131]
+message = "残余パターンが既に指定されています"
+help = "`{keyword}` 残余束縛は 1 つだけにしてください"
+
+[diagnostics.E0132]
+message = "タプル要素ラベル `{label}` が複数回使用されています"
+help = "各要素に異なるラベルを付けるか、ラベルを省略してください"
+
+[diagnostics.E0133]
+message = "{elige} の分岐の後に閉じ波括弧が必要です"
+help = "`{casu}` 分岐および省略可能な `{ceterum}` 分岐の後に `{elige}` 本体を閉じてください"
+
+[diagnostics.E0134]
+message = "{elige} 本体の開始に開き波括弧が必要です"
+help = "`{elige} value {{ ... }` と書き、内部に `{casu}` 分岐を記述してください"
+
+[diagnostics.E0135]
+message = "列挙型本体の後に閉じ波括弧が必要です"
+help = "`{ordo} Name {{ First, Second }` のように、メンバーの後に列挙型を閉じてください"
+
+[diagnostics.E0136]
+message = "列挙型本体の開始に開き波括弧が必要です"
+help = "`{ordo} Name {{ First, Second }` のように、列挙型本体は `{{` で開始してください"
+
+[diagnostics.E0137]
+message = "列挙型メンバーの値が必要です"
+help = "`=` の後に整数または文字列を記述してください"
+
+[diagnostics.E0138]
+message = "`=` の後に数値が必要です"
+help = "`=` の後に整数を書くか、`=` を削除してください"
+
+[diagnostics.E0139]
+message = "等価式では `{non}` の後に `{est}` が必要です"
+help = "同一性の否定は `否定 が` の順序で記述してください"
+
+[diagnostics.E0140]
+message = "`{est} {non}` は同一性否定の綴りではありません"
+help = "同一性の否定には `{non} {est}` を使用してください"
+
+[diagnostics.E0141]
+message = "識別子が必要です"
+help = "ここに識別子名を記述してください"
+
+[diagnostics.E0142]
+message = "`{incipit}` が必要です"
+help = "エントリポイントは `{incipit}` で開始してください。非同期エントリには `{incipit} {fiet}` を使用します"
+
+[diagnostics.E0143]
+message = "キーワード `{keyword}` が必要です"
+help = "ここに `{keyword}` を追加してください"
+
+[diagnostics.E0144]
+message = "文字列リテラルまたは識別子が必要です"
+help = "レーン値は引用符付き文字列または裸の名前として記述してください"
+
+[diagnostics.E0145]
+message = "メソッド宣言が必要です"
+help = "メソッドは `{functio}` 宣言として記述してください"
+
+[diagnostics.E0146]
+message = "`{fixum}` または `{varia}` が必要です"
+help = "コンパイル時定数には `{fixum}` を、可変束縛には `{varia}` を使用してください"
+
+[diagnostics.E0147]
+message = "`{praepara}` フックが必要です"
+help = "`{praepara}`・`{praeparabit}`・`{postpara}`・`{postparabit}` のいずれかを記述してください"
+
+[diagnostics.E0148]
+message = "`{scribe}` 系キーワードが必要です"
+help = "`{scribe}`・`{vide}`・`{mone}`・`{nota}` のいずれかを記述してください"
+
+[diagnostics.E0149]
+message = "文字列リテラルが必要です"
+help = "ここに引用符付きの文字列リテラルを記述してください"
+
+[diagnostics.E0150]
+message = "`←`・`↤`・`=` のいずれかが必要です"
+help = "フィールド名と値の間には `←`（または `↤` / `=`）を使用してください"
+
+[diagnostics.E0151]
+message = "{finge} フィールドの後に閉じ波括弧が必要です"
+help = "最後のフィールドの後に `}` でバリアントのフィールドを閉じてください"
+
+[diagnostics.E0152]
+message = "関数宣言の引数の後に `)` が必要です"
+help = "`{functio} greet(文字列 name)` のように、最後の引数の後に引数リストを閉じてください"
+
+[diagnostics.E0153]
+message = "関数宣言の引数の前に `(` が必要です"
+help = "`{functio} greet(文字列 name)` のように、関数名の後に丸括弧で引数を記述してください"
+
+[diagnostics.E0154]
+message = "関数型の引数の後に `)` が必要です"
+help = "戻り値矢印 `→` の前に引数リストを `)` で閉じてください"
+
+[diagnostics.E0155]
+message = "関数の戻り値型の前に `→` が必要です"
+help = "引数リストと戻り値型の間に `→` を記述してください"
+
+[diagnostics.E0156]
+message = "関数型の引数の前に `(` が必要です"
+help = "関数型は引数型の前に `(` で開始してください"
+
+[diagnostics.E0157]
+message = "ジェネリック引数の後に `>` が必要です"
+help = "`{functio} identity<T>(T value)` のように、ジェネリック引数リストを `>` で閉じてください"
+
+[diagnostics.E0158]
+message = "∇ の後の勾配セレクタリストには少なくとも 1 つのプライマル呼び出し引数を指定する必要があります"
+help = "`loss(x, y) ∇ [x]` のように、随伴を求めたいプライマル呼び出し引数を指定してください"
+
+[diagnostics.E0159]
+message = "勾配セレクタの後に `]` が必要です"
+help = "要素の後に `]` で角括弧のセレクタリストを閉じてください"
+
+[diagnostics.E0160]
+message = "実装スロットにはコントラクト名を指定する必要があります。`_` は適合宣言になりません"
+help = "実装句にコントラクト名を記述してください"
+
+[diagnostics.E0161]
+message = "`{scan_exclusive}` と `{scan_inclusive}` は境界として `∞` を取れません"
+help = "0 開始の非有界ループには `繰返 ∞` を、明示的な開始値には `繰返 範囲 start ‥ ∞` を使用してください"
+
+[diagnostics.E0162]
+message = "取り込みフィールドは識別子である必要があります"
+help = "サポートされているフィールド名（{ex}・{visibilitas}・{nomen}・{ut}・{omnia}）を使用してください"
+
+[diagnostics.E0163]
+message = "取り込みフィールド名の後に `=` が必要です"
+help = "`{ex} = \"norma:console\"` のように、取り込みフィールドと値を `=` で区切ってください"
+
+[diagnostics.E0164]
+message = "取り込みレコードのフィールドの後に閉じ波括弧が必要です"
+help = "`{importa} {{ {ex} = \"norma:console\" }` のように、フィールドの後に取り込みレコードを閉じてください"
+
+[diagnostics.E0165]
+message = "取り込みレコードの開始に開き波括弧が必要です"
+help = "`{importa} {{ {ex} = \"norma:console\" }` のように、取り込みレコードは `{{` で開始してください"
+
+[diagnostics.E0166]
+message = "添字の角括弧は式を 1 つだけ受け取ります。個別の座標を軸ごとのスロットとして並べることはできません"
+help = "`m[[r, c]]` のように、座標は角括弧のリストとして記述してください"
+
+[diagnostics.E0167]
+message = "添字式の後に `]` が必要です"
+help = "添字式を `]` で閉じてください"
+
+[diagnostics.E0168]
+message = "推論コンストラクタの要素の後に `]` が必要です"
+help = "推論コンストラクタの要素リストを `]` で閉じてください"
+
+[diagnostics.E0169]
+message = "推論コンストラクタのフィールドの後に閉じ波括弧が必要です"
+help = "推論コンストラクタを `}` で閉じてください"
+
+[diagnostics.E0170]
+message = "インタフェース本体の後に閉じ波括弧が必要です"
+help = "`{implendum} Name {{ {functio} method() }` のように、メソッドシグネチャの後にインタフェースを閉じてください"
+
+[diagnostics.E0171]
+message = "インタフェース本体の開始に開き波括弧が必要です"
+help = "`{implendum} Name {{ {functio} method() }` のように、インタフェース本体は `{{` で開始してください"
+
+[diagnostics.E0172]
+message = "インタフェースメソッドの引数の後に `)` が必要です"
+help = "`{functio} method(文字列 name)` のように、最後の引数の後にメソッド引数リストを閉じてください"
+
+[diagnostics.E0173]
+message = "インタフェースメソッドの引数の前に `(` が必要です"
+help = "`{functio} method(文字列 name)` のように、インタフェースメソッドの引数は丸括弧内に記述してください"
+
+[diagnostics.E0174]
+message = "リスト内の項目には区切りが必要です。この項目の前に区切りがありません"
+help = "項目の間にカンマを追加してください（パターン間では `{cum}` を使用します）"
+
+[diagnostics.E0175]
+message = "リストの閉じ区切り文字の直前に末尾カンマは置けません"
+help = "閉じ区切り文字の直前のカンマを削除してください"
+
+[diagnostics.E0176]
+message = "`{itera}` ヘッダ内のカンマの後には新しい {ex} または {ab} 句が必要です"
+help = "ロックステップソース間には `{cum}` を使うか、カンマの後に `{ex}` / `{ab}` を繰り返してください"
+
+[diagnostics.E0177]
+message = "ループヘッダの変換末尾には名前付きバインダが必要です"
+help = "`繰返 排他的 16 変数 j ↦ f32` のように単純な名前バインダの後に `↦` 末尾を記述してください。配列・オブジェクト・`?` バインダには末尾を付けられません"
+
+[diagnostics.E0178]
+message = "`{itera}` または持越し付き `{reducta}` のバインダは `{sit}` または `{varia}` で始まる必要があります"
+help = "`{sit} name` または `{varia} name` と書くか、値を破棄する場合はバインダ自体を省略してください"
+
+[diagnostics.E0179]
+message = "`{de}` 反復は単一ソースのヘッダであり、カンマ句を取れません"
+help = "`{de}` ソースは 1 つだけ指定してください。`{de}` は入れ子句と併用できません"
+
+[diagnostics.E0180]
+message = "`{itera}` `{de}` の束縛は常に固定です（`{expected}` が必要です）"
+help = "`{de}` は可変要素ではなく添字やキーを束縛します。`{sit}` を使用してください"
+
+[diagnostics.E0181]
+message = "`{ex}`・`{de}`・`{ab}` のいずれかが必要です"
+help = "反復可能な式の前に `{ex}`・`{de}`・`{ab}` のいずれかを選択してください"
+
+[diagnostics.E0182]
+message = "{iuncta} の要素の後に `]` が必要です"
+help = "要素の後に `]` でタプル値リストを閉じてください"
+
+[diagnostics.E0183]
+message = "{iuncta} の型引数の後に `[` が必要です"
+help = "型引数の後に、角括弧で囲んだタプル値のリストを記述してください"
+
+[diagnostics.E0184]
+message = "`{iuncta}` の後に `<` が必要です"
+help = "`{iuncta}<T, U>` のように、`{iuncta}` の後にタプル型引数を記述してください"
+
+[diagnostics.E0185]
+message = "JSON 配列の後に `]` が必要です"
+help = "値の後に `]` で JSON 配列を閉じてください"
+
+[diagnostics.E0186]
+message = "JSON キーの後に `:` が必要です"
+help = "引用符付きの JSON キーと値の間に `:` を置いてください"
+
+[diagnostics.E0187]
+message = "JSON オブジェクトの後に閉じ波括弧が必要です"
+help = "メンバーの後に `}` で JSON オブジェクトを閉じてください"
+
+[diagnostics.E0188]
+message = "JSON キーは引用符付きの文字列である必要があります"
+help = "`\"name\": value` のように JSON オブジェクトのキーを引用符で囲んでください"
+
+[diagnostics.E0189]
+message = "JSON の文字列キーが必要です"
+help = "JSON キーは文字列リテラルで開始してください"
+
+[diagnostics.E0190]
+message = "ラベル構文では束縛演算子 `{binding_operator}` ではなく `{label_operator}` を使用します"
+help = "ラベル付き引数には `{label}{label_operator} value` と書くか、位置引数として渡してください"
+
+[diagnostics.E0191]
+message = "この呼び出しはラベル付き引数を受け付けません。ラベルはテンプレート呼び出し専用です"
+help = "ラベル `{label}` を外して位置引数として渡すか、テンプレートリテラルを呼び出してください"
+
+[diagnostics.E0192]
+message = "展開引数にラベルは付けられません"
+help = "展開引数からラベルを削除してください"
+
+[diagnostics.E0193]
+message = "`{lege}` または `{lineam}` が必要です"
+help = "入力全体を読む場合は `{lege}` を、1 行読む場合は `{lineam}` を使用してください"
+
+[diagnostics.E0194]
+message = "ロックステップのソースおよびバインダでは `{old}` は廃止されました"
+help = "1.26 以降ではロックステップのソースとバインダを `{replacement}` で結合してください"
+
+[diagnostics.E0195]
+message = "`行列` には要素型の後に 2 次元形状が必要です"
+help = "`行列<T, [4, 4]>` のようにカンマと形状を追加してください"
+
+[diagnostics.E0196]
+message = "`{keyword}` は廃止された帰属演算子です。帰属の綴りは `{glyph}` です"
+help = "要素とコレクションまたは範囲の間に `{glyph}`（否定には `∉`）を記述してください"
+
+[diagnostics.E0197]
+message = "{expected} が必要です"
+help = "束縛名の前に `変数` または `可変` を追加してください"
+
+[diagnostics.E0198]
+message = "非空呼び出し引数の後に `)` が必要です"
+help = "非空呼び出しは `value!(arguments)` の形式で終えてください"
+
+[diagnostics.E0199]
+message = "非空添字式の後に `]` が必要です"
+help = "非空添字は `value![index]` の形式で終えてください"
+
+[diagnostics.E0200]
+message = "{nucleum} 注釈フィールド名の後に `=` が必要です"
+help = "`@{nucleum} {{ {fragment} = {verum} }` のように、カーネルオプションと値を `=` で区切ってください"
+
+[diagnostics.E0201]
+message = "{nucleum} 注釈フィールドの後に閉じ波括弧が必要です"
+help = "`@{nucleum} {{ {fragment} = {verum} }` のように、フィールドの後に波括弧付きのカーネルオプションを閉じてください"
+
+[diagnostics.E0202]
+message = "{nucleum} 注釈フィールドの開始に開き波括弧が必要です"
+help = "`@{nucleum} {{ {fragment} = {verum} }` のように、波括弧付きのカーネルオプションを使用してください"
+
+[diagnostics.E0203]
+message = "数値ラッパー名の後に `<` が必要です"
+help = "`i32` や `f32` のような幅付き基本型を使用してください。数値型は `<...>` を取らなくなりました"
+
+[diagnostics.E0204]
+message = "オブジェクト束縛パターンの閉じ波括弧が必要です"
+help = "`{sit} {{ name } ← value` のように、オブジェクト束縛を `}` で閉じてください"
+
+[diagnostics.E0205]
+message = "オブジェクト束縛パターンの開き波括弧が必要です"
+help = "`{sit} {{ name } ← value` のように、オブジェクト束縛は `{{` で開始してください"
+
+[diagnostics.E0206]
+message = "省略可能呼び出し引数の後に `)` が必要です"
+help = "省略可能呼び出しは `value?(arguments)` の形式で終えてください"
+
+[diagnostics.E0207]
+message = "省略可能添字式の後に `]` が必要です"
+help = "省略可能添字は `value?[index]` の形式で終えてください"
+
+[diagnostics.E0208]
+message = "括弧付き式の後に `)` が必要です"
+help = "括弧付き式を `)` で閉じてください"
+
+[diagnostics.E0209]
+message = "{probandum} 本体の後に閉じ波括弧が必要です"
+help = "試験と準備フックの後に `}` で試験群を閉じてください"
+
+[diagnostics.E0210]
+message = "{probandum} 本体の開始に開き波括弧が必要です"
+help = "`{probandum} \"suite\" {{` のように、試験群本体は `{{` で開始してください"
+
+[diagnostics.E0211]
+message = "`{keyword}` をループヘッダ外で使う場合は明示的な開始値が必要です"
+help = "`0 … bound` のような完全な範囲を書くか、この語を `{itera}` の後ろで使用してください"
+
+[diagnostics.E0212]
+message = "`{ratio}` のフィールドリストでは `…` ホールを唯一の要素にする必要があります"
+help = "フィールドリスト全体を推論するには `{ratio}<*>` を使用し、`*` と名前付きフィールドを混在させないでください"
+
+[diagnostics.E0213]
+message = "{ratio} フィールドの後に閉じ波括弧が必要です"
+help = "最後のフィールドの後に `}` で記録のフィールドを閉じてください"
+
+[diagnostics.E0214]
+message = "{ratio} の型引数の後に開き波括弧が必要です"
+help = "記録の型引数の後に `{{` でフィールドを開始してください"
+
+[diagnostics.E0215]
+message = "`{ratio}` の型引数にはラベルが必要です"
+help = "`name: 整数` のように、各 `{ratio}` 型引数を `フィールド: 型` の形式で記述してください"
+
+[diagnostics.E0216]
+message = "{ratio} の型引数の後に `>` が必要です"
+help = "フィールドの前に記録の型引数を `>` で閉じてください"
+
+[diagnostics.E0217]
+message = "`{ratio}` の後に `<` が必要です"
+help = "`記録<label: Type>` のように、`記録` の後にラベル付き型引数を記述してください"
+
+[diagnostics.E0218]
+message = "{ratio} の要素ラベルの後に `:` が必要です"
+help = "`記録<name: 文字列>` のように、記録フィールドのラベルと型を `:` で区切ってください"
+
+[diagnostics.E0219]
+message = "持越し付き畳み込みのバインダはソース構成と一致させる必要があります"
+help = "ヘッダの `{cum}` とカンマによるグループを保ったまま、各句のソースごとに 1 つずつバインダを記述してください"
+
+[diagnostics.E0220]
+message = "持越し付き畳み込みではバインダ変換末尾を受け付けません"
+help = "持越し付き畳み込みのバインダから `↦` 末尾を削除するか、畳み込み本体の中で変換してください"
+
+[diagnostics.E0221]
+message = "持越し付き畳み込みの末尾には括弧なしの代替演算を付けられません"
+help = "`{vel}` を適用する前に持越し付き畳み込みを丸括弧で囲むか、代替演算を削除してください"
+
+[diagnostics.E0222]
+message = "持越し付き畳み込みでは `{filum}` 句を受け付けません"
+help = "持越し付き畳み込みのヘッダから `{filum}` を削除してください"
+
+[diagnostics.E0223]
+message = "持越し付き畳み込みでは `毎` グループ化句を受け付けません"
+help = "持越し付き畳み込みのヘッダから `{pro}` を削除してください"
+
+[diagnostics.E0224]
+message = "持越し付き畳み込みには `別名` とアキュムレータ名が必要です"
+help = "`{fer} initializer` の後、バインダと本体の前に `{ut} carry` を記述してください"
+
+[diagnostics.E0225]
+message = "`{via}` による畳み込みでは持越し状態の `{fer}` 句を併用できません"
+help = "演算子付きの `{via}` か初期値付きの `{fer}` のどちらか一方を選択してください"
+
+[diagnostics.E0226]
+message = "畳み込みヘッダにはカンマ句を書けません"
+help = "カンマ句は `{itera}` ヘッダ専用です。畳み込みのソースは代わりに `{cum}` で結合してください"
+
+[diagnostics.E0227]
+message = "畳み込み本体にはソースごとに 1 つのバインダが必要です"
+help = "ソースに対して {expected} 個のバインダが必要ですが {actual} 個見つかりました。各ソースにつき 1 つの `{sit}` 名を `{cum}` でつないで記述してください"
+
+[diagnostics.E0228]
+message = "ロックステップ畳み込みにはスレッド句を書けません"
+help = "`{cum}` でソースを結合する畳み込みから `{filum}` を削除してください"
+
+[diagnostics.E0229]
+message = "ロックステップ畳み込みにはグループ化句を書けません"
+help = "`{cum}` でソースを結合する畳み込みから `{pro}` を削除してください"
+
+[diagnostics.E0230]
+message = "ロックステップ畳み込みのソースに範囲式は指定できません"
+help = "範囲ではなく 2 つの値を結合してください。`{itera}` ヘッダと同様、畳み込みヘッダでも範囲の結合は拒否されます"
+
+[diagnostics.E0231]
+message = "ロックステップ畳み込みには本体が必要です"
+help = "`{reducta} {via} {summa} {ex} a {cum} b {sit} x {cum} y` に続けてブロックを書くように、結合したソースの後に各ソース用のバインダとブロックを追加してください"
+
+[diagnostics.E0232]
+message = "畳み込みには `{via}` または持越し状態の `{fer}` 句が必要です"
+help = "`{reducta} {via} 演算子 ...` を使うか、持越し付き畳み込みヘッダの後に `{fer} initializer {ut} carry` を追加してください"
+
+[diagnostics.E0233]
+message = "畳み込み演算子の後に畳み込みソースが必要です"
+help = "畳み込み演算子の後に `{ex} source` を記述してください"
+
+[diagnostics.E0234]
+message = "`{secus}` は {reice} の助詞ではありません"
+help = "`{secus}` の代わりに `{reice} 条件 {iace} エラー` の形式で記述してください"
+
+[diagnostics.E0235]
+message = "{reice} の条件の後に `{iace}` が必要です"
+help = "`{reice} 条件 {iace} エラー` の形式で記述してください"
+
+[diagnostics.E0236]
+message = "`{secus}` は {requirit} の助詞ではありません"
+help = "`{secus}` の代わりに `{requirit} 条件 {iace} エラー` の形式で記述してください"
+
+[diagnostics.E0237]
+message = "{requirit} の条件の後に `{iace}` が必要です"
+help = "`{requirit} 条件 {iace} エラー` の形式で記述してください"
+
+[diagnostics.E0238]
+message = "{predicate} は前置述語構文としては廃止されました"
+help = "`{verum}` や `{falsum}` との比較には `≡` を、空の判定には `⊨ 空` を使用してください"
+
+[diagnostics.E0239]
+message = "スキーマ本体の後に閉じ波括弧が必要です"
+help = "`{schema} Name {{ {columna} 整数 id }` のように、列の後にスキーマを閉じてください"
+
+[diagnostics.E0240]
+message = "スキーマ本体の開始に開き波括弧が必要です"
+help = "`{schema} Name {{ {columna} 整数 id }` のように、スキーマ本体は `{{` で開始してください"
+
+[diagnostics.E0241]
+message = "{scriptum} の引数の後に `)` が必要です"
+help = "引数の後に `)` で `{scriptum}` 呼び出しを閉じてください"
+
+[diagnostics.E0242]
+message = "`{scriptum}` の後に `(` が必要です"
+help = "`{scriptum}` 呼び出しは `(` で開始してください"
+
+[diagnostics.E0243]
+message = "else-if には `{sin}` を使用してください"
+help = "`{secus}` と `{si}` を組み合わせず、`{sin}` の直後に条件を記述してください"
+
+[diagnostics.E0244]
+message = "形状次元の後に `]` が必要です"
+help = "`tf32[2, 3]` のように、形状次元を `]` で閉じてください"
+
+[diagnostics.E0245]
+message = "括弧付き形状の後に `)` が必要です"
+help = "`{magnitudo} (n + 1)` のように、括弧付きサイズ式を `)` で閉じてください"
+
+[diagnostics.E0246]
+message = "`{glyph}` は廃止された演算子です。代入先演算子は `{replacement}` に統一されています"
+help = "`{glyph}` の代わりに `{replacement}` を使用してください。`⇇` は値と代入先の組に応じてテンソル領域へのコピーまたはシンクへの 1 要素追加を行います"
+
+[diagnostics.E0247]
+message = "`{size_param}` 名の後に値付きの `←` または自然数リテラル付きの `=` が必要です"
+help = "実行時リフトには `← <値>` を、静的サイズには `= <自然数リテラル>` を記述してください"
+
+[diagnostics.E0248]
+message = "`{sparsa}` には要素型の後に形状が必要です"
+help = "`疎<T, [2, 3]>` のようにカンマと形状を追加してください"
+
+[diagnostics.E0249]
+message = "`テンソル` には要素型の後に形状が必要です"
+help = "`テンソル<T, [4]>` のようにカンマと形状を追加してください"

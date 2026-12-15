@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/air_purity_test.rs::accepts_pure_scalar_air_function"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ radix { lane = "air" }
+functio loss(i32 x, i32 y) → numerus {
+    sit numerus sum ← x + y
+
+    si sum ≻ 0 ergo redde sum
+    secus ergo redde 0
+}

@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_handles_direct_conversio_inside_fac_cape"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio tutumDirect(valor v, instans epoch) → instans {
+    fac {
+        redde v ↦ instans
+    }
+    cape err {
+        console.err ⇇ "§\n"(err)
+        redde epoch
+    }
+}
+
+incipit {
+    sit instans epoch ← "1970-01-01T00:00:00Z" ↦ instans
+    sit valor good ← "1979-05-27T07:32:00Z"
+    sit valor bad ← "not-a-datetime"
+
+    adfirma tutumDirect(good, epoch) ≡ (good ↦ instans)
+    adfirma tutumDirect(bad, epoch) ≡ epoch
+
+    console.out ⇇ "§\n"(tutumDirect(good, epoch) ↦ textus)
+}
+
++++ text stdout
+1979-05-27T07:32:00Z
+
++++ text stderr
+[ERR016] value to instant conversion failed

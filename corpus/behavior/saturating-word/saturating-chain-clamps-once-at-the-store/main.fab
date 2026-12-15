@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-module/src/mir/saturating_word_test.rs::saturating_chain_clamps_once_at_the_store"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit saturatus<u8> x ← 250
+    sit saturatus<u8> small ← 10
+    sit saturatus<u8> wide ← 200
+    sit saturatus<u8> up ← x + 200 - 100
+    sit saturatus<u8> down ← small - 300 + 100
+    sit saturatus<u8> quotient ← wide * 2 / 4
+    sit saturatus<u8> fits ← x + x - x
+    sit saturatus<u8> long ← small - wide - wide + wide + wide
+    console.out ⇇ "§\n"(up)
+    console.out ⇇ "§\n"(down)
+    console.out ⇇ "§\n"(quotient)
+    console.out ⇇ "§\n"(fits)
+    console.out ⇇ "§\n"(long)
+}
+
++++ text stdout
+255
+0
+100
+250
+10

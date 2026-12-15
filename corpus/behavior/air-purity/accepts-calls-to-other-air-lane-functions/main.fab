@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/air_purity_test.rs::accepts_calls_to_other_air_lane_functions"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ radix { lane = "air" }
+functio square(i32 x) → numerus {
+    redde x * x
+}
+
+@ radix { lane = "air" }
+functio loss(i32 x) → numerus {
+    redde square(x)
+}

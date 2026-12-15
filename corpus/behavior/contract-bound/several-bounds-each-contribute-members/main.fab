@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/contract_bound_test.rs::several_bounds_each_contribute_members"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+implendum Comparabile<T> {
+    functio confer(T alius) → numerus
+}
+
+implendum Nominatum {
+    functio nomen() → textus
+}
+
+functio f<T implet Comparabile<T> ∩ Nominatum>(T a, T b) → textus {
+    si a.confer(b) ≻ 0 ergo redde a.nomen()
+
+    redde b.nomen()
+}

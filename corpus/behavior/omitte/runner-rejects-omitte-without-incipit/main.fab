@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_rejects_omitte_without_incipit"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "no entry function in MIR program"
+
++++ faber
+test "database connection" skip "blocked" {
+    assert false
+}
+
++++ text stdout
+
+

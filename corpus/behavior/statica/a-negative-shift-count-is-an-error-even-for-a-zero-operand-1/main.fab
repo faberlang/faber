@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/statica_test.rs::a_negative_shift_count_is_an_error_even_for_a_zero_operand"
+locale = "la"
+diagnostics = ["E1628"]
+
++++ faber
+fixum numerus N = 0 - 1
+fixum numerus S = 0 ⇐ N

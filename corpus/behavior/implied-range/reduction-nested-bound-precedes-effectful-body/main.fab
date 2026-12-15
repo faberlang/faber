@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+no_expected = "rejects"
+diagnostics = ["E0992"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+# Effectful bounds are admitted, but an effectful reduction body is refused.
+fn left() → int {
+    console.out ⇇ "§\n"("left")
+    return 2
+}
+
+fn right() → int {
+    console.out ⇇ "§\n"("right")
+    return 2
+}
+
+main {
+    console.out ⇇ "§\n"(reduce via sum exclusive (left() + right()) let i {
+        console.out ⇇ "§\n"(i)
+        return i
+    })
+}

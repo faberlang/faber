@@ -1,0 +1,50 @@
++++ toml
+locale = "en"
+
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel softmax(tensor<f32, [2, 4]> src, mut tensor<f32, [2, 4]> dst, mut tensor<f32, [2]> maxima, mut tensor<f32, [2]> totals) → void {
+    for from src at [i] thread group let row {
+        let f32 m ← reduce via max from src at [j] thread lane let v { return v }
+        let f32 t ← reduce via sum from src at [j] thread lane let v { return v }
+        maxima[[i]] ← m
+        totals[[i]] ← t
+
+        for from src at [j] thread lane let v { dst[[i, j]] ← v / t }
+    }
+}
+
+main {
+    let tensor<f32, [2, 4]> src ← [[1.0, 2.0, 3.0, 4.0], [1.0, 3.0, 5.0, 7.0]] ↦ tensor<f32, [2, 4]>
+    mut tensor<f32, [2, 4]> dst ← tf32[2, 4] {}
+    mut tensor<f32, [2]> maxima ← tf32[2] {}
+    mut tensor<f32, [2]> totals ← tf32[2] {}
+    softmax(src, mut dst, mut maxima, mut totals)
+
+    for exclusive 2 let i { console.out ⇇ "§\n"( maxima[[i]]) }
+
+    for exclusive 2 let i { console.out ⇇ "§\n"( totals[[i]]) }
+
+    for exclusive 2 let i {
+        for exclusive 4 let j { console.out ⇇ "§\n"( dst[[i, j]]) }
+    }
+}
+
++++ text stdout
+4.0
+7.0
+10.0
+16.0
+0.1
+0.2
+0.3
+0.4
+0.0625
+0.1875
+0.3125
+0.4375

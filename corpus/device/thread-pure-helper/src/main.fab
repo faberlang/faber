@@ -1,0 +1,31 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# A pure scalar helper is inlined by the thread-independence proof. Each lane
+# writes its own output coordinate, and the printed result is the executable
+# witness that this admitted helper shape runs correctly.
+@ kernel
+fn affine(f32 x) → f32 {
+    return x * 2.0 + 1.0
+}
+
+@ kernel
+@ public
+fn apply(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
+    for from src at [i] thread lane let value {
+        dst[[i]] ← affine(value)
+    }
+}
+
+main {
+    let tensor<f32, [4]> src ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    mut tensor<f32, [4]> dst ← tf32[4] {}
+    apply(src, mut dst)
+    console.out ⇇ "§\n"( dst)
+}
+
++++ text stdout
+[3.0, 5.0, 7.0, 9.0]

@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
++++ faber
+fn a() → int {
+    print "a"
+    return 7
+}
+
+fn b() → int {
+    print "b"
+    return 2
+}
+
+main {
+    print a() / b()
+}

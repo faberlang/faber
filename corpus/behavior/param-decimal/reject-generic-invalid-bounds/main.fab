@@ -1,0 +1,17 @@
++++ toml
+origin = "issue 5613"
+locale = "en"
+diagnostics = ["E1804"]
+
++++ faber
+import from "norma:console"
+
+fn make<size W, size S>() → decimal[W, S] {
+    let decimal[W, S] x ← 0.0
+    return x
+}
+
+main {
+    let _ bad ← make<size 8, size 3>()
+    console.out ⇇ "§\n"( bad)
+}

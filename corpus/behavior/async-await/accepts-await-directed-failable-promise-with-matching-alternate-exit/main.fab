@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::accepts_await_directed_failable_promise_with_matching_alternate_exit"
+locale = "la"
+
++++ faber
+functio fetch() fiet → numerus ⇥ textus {
+    iace "bad"
+}
+
+functio caller() fiet → numerus ⇥ textus {
+    sit _ pending ← fetch()
+    sit _ value ↢ pending
+    redde value
+}
+
+incipit fiet {}

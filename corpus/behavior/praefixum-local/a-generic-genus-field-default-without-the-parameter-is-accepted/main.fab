@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/praefixum_local_test.rs::a_generic_genus_field_default_without_the_parameter_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Cista<T> {
+    sit numerus cap = praefixum {
+        redde 4
+    }
+    sit T item
+}

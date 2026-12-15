@@ -1,0 +1,75 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Item {
+    mut string name
+    mut int key
+}
+
+fn names(list<Item> items) → list<string> {
+    return items.map(fn (Item item) ∴ item.name)
+}
+
+fn order_in_place<via Dir ∈ [asc, desc]>(mut list<int> xs) {
+    xs.sort<via Dir>()
+}
+
+fn order_copy<via Dir ∈ [asc, desc]>(list<int> xs) → list<int> {
+    return xs.sorted<via Dir>()
+}
+
+fn order_default<via Dir ∈ [asc, desc] = desc>(list<int> xs) → list<int> {
+    return xs.sorted<via Dir>()
+}
+
+fn order_by_key<via Dir ∈ [asc, desc]>(mut list<Item> items) {
+    items.sort<via Dir>(fn (Item item) ∴ item.key)
+}
+
+main {
+    mut list<int> a ← [3, 1, 2]
+    mut list<int> b ← [3, 1, 2]
+    order_in_place<via asc>(mut a)
+    order_in_place<via desc>(mut b)
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+
+    let list<int> src ← [3, 1, 2]
+    console.out ⇇ "§\n"(order_copy<via asc>(src))
+    console.out ⇇ "§\n"(order_copy<via desc>(src))
+    console.out ⇇ "§\n"(order_default(src))
+    console.out ⇇ "§\n"(src)
+
+    mut list<Item> items_desc ← [
+        Item { name = "a", key = 2 },
+        Item { name = "b", key = 1 },
+        Item { name = "c", key = 2 },
+        Item { name = "d", key = 1 }
+    ]
+    mut list<Item> items_asc ← [
+        Item { name = "a", key = 2 },
+        Item { name = "b", key = 1 },
+        Item { name = "c", key = 2 },
+        Item { name = "d", key = 1 }
+    ]
+    order_by_key<via desc>(mut items_desc)
+    order_by_key<via asc>(mut items_asc)
+    console.out ⇇ "§\n"(names(items_desc))
+    console.out ⇇ "§\n"(names(items_asc))
+}
+
++++ text stdout
+[1, 2, 3]
+[3, 2, 1]
+[1, 2, 3]
+[3, 2, 1]
+[3, 2, 1]
+[3, 1, 2]
+["a", "c", "b", "d"]
+["b", "d", "a", "c"]

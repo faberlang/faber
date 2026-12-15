@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/faber/tests/run_integration_test.rs::run_index_trap_exits_seventy_with_one_error_line"
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "text index out of bounds"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let string s ← "ab"
+    let int i ← 5
+    console.out ⇇ "§\n"(s[i])
+}
+
++++ text stdout

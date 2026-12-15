@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::explicit_generic_call_binds_type_param"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio id<T>(T x) → T {
+    redde x
+}
+
+incipit {
+    sit textus x ← id<textus>("salve")
+    console.out ⇇ "§\n"(x)
+}

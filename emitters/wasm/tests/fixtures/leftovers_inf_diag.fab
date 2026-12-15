@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    let inf a ← 42
+    let inf b ← -7
+    console.write_line(«a=§»(a))
+    console.write_line(«cmp=§»(a ≻ b))
+    console.write_line(«neg=§»(-a))
+    console.write_line(«flag=§»(true))
+    console.write_line(«n=§»(9))
+}

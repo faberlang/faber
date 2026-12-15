@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/air_purity_test.rs::copy_marked_tensor_receiver_keeps_tensor_method_admission"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# `copy x` puts the copy access marker on the local's declared tensor
+# type; receiver admission must see through it. The loop is the AIR
+# accumulator form (a bare `varia` outside an unrolled loop is rejected
+# independently by `mutable_varia`).
+
+@ radix { lane = "air" }
+functio f(tensor<f32, [4]> x) → f32 {
+    varia tensor<f32, [4]> acc ← exemplum x
+
+    itera ante 4 sit i {
+        acc ← acc + x
+    }
+
+    redde acc.mean()
+}

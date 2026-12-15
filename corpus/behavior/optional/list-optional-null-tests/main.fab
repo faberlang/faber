@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn absent() → list<int> ∪ none {
+    console.out ⇇ "§\n"(9)
+    return null
+}
+
+main {
+    let list<int> ∪ none present ← [1]
+    console.out ⇇ "§\n"(absent() ≡ null)
+    console.out ⇇ "§\n"(null ≢ present)
+    console.out ⇇ "§\n"(present ≡ null)
+    console.out ⇇ "§\n"(present ≢ null)
+    console.out ⇇ "§\n"(present ⊨ none)
+    console.out ⇇ "§\n"(present ⊭ none)
+}
+
++++ text stdout
+9
+true
+true
+false
+true
+false
+true

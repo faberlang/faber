@@ -1,0 +1,78 @@
+.version 8.0
+.target sm_80
+.address_size 64
+// fake-cuda: halo-copy-v1
+.visible .entry produce_halo(.param .u64 p0, .param .u64 p1, .param .align 8 .b8 p2[16]) {
+    .reg .pred %p<2>;
+    .reg .b32 %r<11>;
+    .reg .b64 %rd<7>;
+    ld.param.u64 %rd0, [p0];
+    ld.param.u32 %r0, [p1];
+    ld.param.u32 %r1, [p1+4];
+    ld.param.u64 %rd1, [p2];
+    mul.lo.u64 %rd1, %rd1, 4;
+    sub.u32 %r2, %r1, %r0;
+    mul.lo.u32 %r2, %r2, 16;
+    mul.lo.u32 %r3, %r0, 16;
+    cvt.u64.u32 %rd2, %r3;
+    sub.u64 %rd2, %rd2, %rd1;
+    add.u64 %rd2, %rd0, %rd2;
+    mov.u32 %r5, %ctaid.x;
+    mov.u32 %r6, %ntid.x;
+    mov.u32 %r7, %tid.x;
+    mad.lo.u32 %r8, %r5, %r6, %r7;
+    mov.u32 %r9, %nctaid.x;
+    mul.lo.u32 %r9, %r9, %r6;
+PRODUCE_LOOP:
+    setp.ge.u32 %p1, %r8, %r2;
+    @%p1 bra PRODUCE_DONE;
+    cvt.u64.u32 %rd4, %r8;
+    add.u64 %rd5, %rd2, %rd4;
+    ld.global.u8 %r10, [%rd5];
+    xor.b32 %r10, %r10, 60;
+    st.global.u8 [%rd5], %r10;
+    add.u32 %r8, %r8, %r9;
+    bra PRODUCE_LOOP;
+PRODUCE_DONE:
+    ret;
+}
+.visible .entry consume_halo(.param .u64 p0, .param .u64 p1, .param .align 8 .b8 p2[16]) {
+    .reg .pred %p<3>;
+    .reg .b32 %r<12>;
+    .reg .b64 %rd<12>;
+    ld.param.u64 %rd0, [p0];
+    ld.param.u32 %r0, [p1];
+    ld.param.u32 %r1, [p1+4];
+    ld.param.u64 %rd1, [p2];
+    mul.lo.u64 %rd1, %rd1, 4;
+    sub.u32 %r2, %r1, %r0;
+    mul.lo.u32 %r2, %r2, 16;
+    mul.lo.u32 %r3, %r0, 16;
+    setp.eq.u32 %p0, %r0, 0;
+    selp.u32 %r4, %r2, 0, %p0;
+    cvt.u64.u32 %rd2, %r3;
+    cvt.u64.u32 %rd3, %r4;
+    sub.u64 %rd2, %rd2, %rd1;
+    sub.u64 %rd3, %rd3, %rd1;
+    add.u64 %rd2, %rd0, %rd2;
+    add.u64 %rd3, %rd0, %rd3;
+    mov.u32 %r5, %ctaid.x;
+    mov.u32 %r6, %ntid.x;
+    mov.u32 %r7, %tid.x;
+    mad.lo.u32 %r8, %r5, %r6, %r7;
+    mov.u32 %r9, %nctaid.x;
+    mul.lo.u32 %r9, %r9, %r6;
+LOOP:
+    setp.ge.u32 %p1, %r8, %r2;
+    @%p1 bra DONE;
+    cvt.u64.u32 %rd4, %r8;
+    add.u64 %rd5, %rd3, %rd4;
+    add.u64 %rd6, %rd2, %rd4;
+    ld.global.u8 %r10, [%rd5];
+    xor.b32 %r10, %r10, 165;
+    st.global.u8 [%rd6], %r10;
+    add.u32 %r8, %r8, %r9;
+    bra LOOP;
+DONE:
+    ret;
+}

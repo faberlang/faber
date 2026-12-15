@@ -1,0 +1,34 @@
++++ toml
+locale = "en"
+
++++ faber
+class Plane<size N> {
+    mut tf32[N] x
+}
+@ public
+kernel write_plane<size N>(tf32[N] a, mut Plane<size N> dst) → void {
+    for from a at [i] thread lane let value {
+        dst.x[[i]] ← value
+    }
+}
+@ public
+kernel read_plane<size N>(Plane<size N> src, mut tf32[N] out) → void {
+    for from out at [i] thread lane {
+        out[[i]] ← src.x[[i]]
+    }
+}
+main {
+    let tf32[3] a ↤ [1.0, 2.0, 3.0]
+    let tf32[3] x ← tf32[3] {}
+    mut tf32[3] out ← tf32[3] {}
+    mut _ p ← Plane<size 3> {x ← x}
+
+    do device {
+        write_plane(a, mut p)
+        read_plane(p, mut out)
+    } catch err {
+        panic err
+    }
+
+    assert out[[2]] ≡ (3.0 ∷ f32)
+}

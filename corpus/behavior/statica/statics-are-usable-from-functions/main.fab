@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/statica_test.rs::statics_are_usable_from_functions"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+fixum numerus LIMES = 4 * 1024
+
+functio f() → numerus {
+    redde LIMES + 1
+}

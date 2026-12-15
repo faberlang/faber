@@ -1,0 +1,23 @@
++++ toml
+embed = true
+category = "console"
+term = "sections"
+kind = "case"
+locale = "en"
+grammar = ["fab_file"]
+
+# C target limitation; see radix-hir-c README.
+[case.targets.c.expect]
+exit_nonzero = true
+stderr_contains = ["E1765", "import (library modules)"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let wrapping<u32> max ← 4294967295
+    console.out ⇇ "§\n"(max + 1)
+}
+
++++ text stdout
+4294967296

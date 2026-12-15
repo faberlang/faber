@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/index_param_value_test.rs::size_param_at_non_index_intrinsic_slot_still_rejects"
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+functio bad<T, magnitudo d>(tensor<T, [8, d]> input) → tensor<T, [8, d]> {
+    redde input.divisa(d)
+}

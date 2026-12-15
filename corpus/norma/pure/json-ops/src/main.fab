@@ -1,0 +1,115 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Pure-module proof for norma:json and its lexer, parser and serializer leaves.
+# Every public route is called by this case: the facade (parse, try_parse,
+# stringify), the solve and serialize modules it delegates to, and each lexer
+# classifier. Output must match under `faber run` and a `faber build` Rust binary.
+
+import from "norma:json" let json_codec
+
+import from "norma:json/lexer"
+
+import from "norma:json/serialize" let encoder
+
+import from "norma:json/solve" let parser
+
+import from "norma:value"
+
+main {
+    # Lexer byte classifiers and escape tables.
+    console.out ⇇ "§\n"(lexer.is_whitespace(32))
+    console.out ⇇ "§\n"(lexer.is_whitespace(120))
+    console.out ⇇ "§\n"(lexer.is_digit(55))
+    console.out ⇇ "§\n"(lexer.is_digit(97))
+    console.out ⇇ "§\n"(lexer.is_terminator(44))
+    console.out ⇇ "§\n"(lexer.is_terminator(125))
+    console.out ⇇ "§\n"(lexer.is_terminator(120))
+    console.out ⇇ "§\n"(lexer.is_control(10))
+    console.out ⇇ "§\n"(lexer.is_control(97))
+    console.out ⇇ "§\n"(lexer.escape_letter(10) coalesce (-1))
+    console.out ⇇ "§\n"(lexer.escape_letter(97) ⊨ none)
+    console.out ⇇ "§\n"(lexer.hex_letter(15))
+    console.out ⇇ "§\n"(lexer.hex_letter(0))
+    console.out ⇇ "§\n"(lexer.unescape_byte(110) coalesce (-1))
+    console.out ⇇ "§\n"(lexer.unescape_byte(122) ⊨ none)
+    console.out ⇇ "§\n"(lexer.hex_value(102) coalesce (-1))
+    console.out ⇇ "§\n"(lexer.hex_value(65) coalesce (-1))
+    console.out ⇇ "§\n"(lexer.hex_value(103) ⊨ none)
+
+    # Parsing through the facade and through the solve module. Each parse
+    # result is used once: a `json` converted to `value` is consumed.
+    let string wire ← «{"name":"faber","n":42,"xs":[1,2,3],"ok":true,"none":null}»
+    let value tree ← json_codec.parse(wire) ↦ value
+    console.out ⇇ "§\n"(value.is_map(tree))
+    console.out ⇇ "§\n"(value.get(tree, "name") ↦ string ⊥ "?")
+    console.out ⇇ "§\n"(value.get(tree, "n") ↦ int ⊥ (-1))
+    console.out ⇇ "§\n"(value.get_index(value.get(tree, "xs"), 2) ↦ int ⊥ (-1))
+    console.out ⇇ "§\n"(json_codec.try_parse(«{"a":1») ⊨ none)
+    console.out ⇇ "§\n"(json_codec.try_parse(«{"a":[1,2]}») ⊨ none)
+    console.out ⇇ "§\n"(parser.try_parse("{") ⊨ none)
+    console.out ⇇ "§\n"(value.is_map(parser.parse(«{"a":[true,false]}») ↦ value))
+
+    # Serialization through the facade and through the serialize module.
+    console.out ⇇ "§\n"(json_codec.stringify(json_codec.parse(wire)))
+    console.out ⇇ "§\n"(encoder.stringify(parser.parse(«{"a":[true,false]}»)))
+    console.out ⇇ "§\n"(json_codec.stringify(json_codec.parse(«{"s":"a\nb\u0001"}»)))
+
+    # Pretty serialization: sorted keys, indent spaces per level, empty
+    # containers inline, and a non-positive indent identical to compact.
+    console.out ⇇ "§\n"(json_codec.stringify_pretty(json_codec.parse(wire), 2))
+    console.out ⇇ "§\n"(encoder.stringify_pretty(parser.parse(«{"a":[true,false],"b":{}}»), 0))
+    console.out ⇇ "§\n"(json_codec.stringify_pretty(json_codec.parse(«{"s":"a\nb"}»), 4))
+}
+
++++ text stdout
+true
+false
+true
+false
+true
+true
+false
+true
+false
+110
+true
+102
+48
+10
+true
+15
+10
+true
+true
+faber
+42
+3
+true
+false
+true
+true
+{"n":42,"name":"faber","none":null,"ok":true,"xs":[1,2,3]}
+{"a":[true,false]}
+{"s":"a\nb\u0001"}
+{
+  "n": 42,
+  "name": "faber",
+  "none": null,
+  "ok": true,
+  "xs": [
+    1,
+    2,
+    3
+  ]
+}
+{"a":[true,false],"b":{}}
+{
+    "s": "a\nb"
+}

@@ -1,0 +1,34 @@
++++ toml
+origin = "crates/radix-intrinsics/src/registry.rs::lerp_scalar_and_tensor_rows"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<f64> la ← [0.0, 10.0, 4.0]
+    let list<f64> lb ← [4.0, 20.0, 12.0]
+    let list<f64> lt ← [0.25, 0.5, 0.75]
+    let tensor<f64, [3]> a ← la ↦ tensor<f64, [3]>
+    let tensor<f64, [3]> b ← lb ↦ tensor<f64, [3]>
+    let tensor<f64, [3]> t ← lt ↦ tensor<f64, [3]>
+    console.out ⇇ "§\n"(a.lerp(b, t).sum())
+
+    let vector<f64, [3]> va ← [0.0, 10.0, 4.0] ↦ vector<f64, [3]>
+    let vector<f64, [3]> vb ← [4.0, 20.0, 12.0] ↦ vector<f64, [3]>
+    let vector<f64, [3]> vt ← [0.25, 0.5, 0.75] ↦ vector<f64, [3]>
+    console.out ⇇ "§\n"(va.lerp(vb, vt))
+
+    let matrix<f64, [2, 2]> ma ← [[0.0, 10.0], [4.0, -2.0]] ↦ matrix<f64, [2, 2]>
+    let matrix<f64, [2, 2]> mb ← [[4.0, 20.0], [12.0, 6.0]] ↦ matrix<f64, [2, 2]>
+    let matrix<f64, [2, 2]> mt ← [[0.25, 0.5], [0.75, 0.0]] ↦ matrix<f64, [2, 2]>
+    console.out ⇇ "§\n"(ma.lerp(mb, mt))
+}
+
++++ text stdout
+26.0
+[1.0, 15.0, 10.0]
+[[1.0, 15.0], [10.0, -2.0]]

@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/potentia_test.rs::integer_power_runner_handles_negative_base_and_zero_exponent"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "integer power handles a negative base and a zero exponent" {
+    proba "odd exponent keeps the sign" {
+        sit numerus base ← -2
+        adfirma (base.power(3) ⊥ 0) ≡ -8
+    }
+    proba "even exponent is positive" {
+        sit numerus base ← -2
+        adfirma (base.power(4) ⊥ 0) ≡ 16
+    }
+    proba "zero exponent is the identity" {
+        sit numerus base ← -2
+        adfirma (base.power(0) ⊥ 0) ≡ 1
+    }
+}

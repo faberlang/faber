@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+diagnostics = ["E1379"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad() → tensor<unsigned[6], [4]> ⇥ string {
+    return |00 01 02 03| ↦ tensor<unsigned[6], [4]>
+}

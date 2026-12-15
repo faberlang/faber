@@ -1,0 +1,227 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+import from "norma:kernel"
+
+# KFOR: a counted `for range` loop inside a lane body (gpu-reset unit KFOR).
+# The independence pass proves it like the `while` loops of gradus
+# `decode_step`: the bound is read once per lane from lane-invariant data, the
+# binder is iteration-local, and the body writes only the lane's own cell. Metal
+# must equal the sequential oracle (`faber run --device cpu`)
+# (crates/faber/src/package/device/k_for_range_hw_test.rs).
+#
+#   faber run --device metal radix/corpus/acceptance/k-for-range -- <mode>
+#   faber run --device cpu   radix/corpus/acceptance/k-for-range -- <mode>
+#
+# One process runs one static shape (a generic kernel at two shapes in one
+# package duplicates the Metal entry name):
+#   0  small shape  [N = 5, K = 6]    1  real shape  [N = 960, K = 960]
+#   2  lane-owned scratch rows, small shape  [N = 5, K = 6]
+#   3  lane-owned scratch rows, real shape   [N = 960, K = 960]
+#   4  the small shape of mode 0, self-checking: prints a verdict, not values
+#      (this is the mode the acceptance oracle pins; modes 0-3 keep printing
+#      the raw kernel values for the device-workflow tests)
+
+# Deterministic fill value in [-1.5, 1.5).
+#
+# Oracle (acceptance, self-checking), mode 4: the program recomputes every
+# kernel row on the host in f64, from the f32 values stored in the input
+# tensors, and counts the rows whose kernel value lies outside
+# `abs(got - want) <= kernel.ATOL + kernel.RTOL * abs(want)`, the kernel tolerance (`norma:kernel`). A
+# kernel rounds f32 after every operation, may fuse a multiply into an add and
+# may reorder a reduction, while host float code computes in f64 and rounds
+# once at the store, so a kernel's last bits differ from the host's. Why the
+# former byte-for-byte golden failed on clif-jit: it pinned values from older
+# host f32 stepwise arithmetic (row 0 printed 0.25174809; host f64 arithmetic
+# over the same stored inputs gives 0.2517483), and a kernel result is never
+# compared against a host-semantics value. The stdout section at the end of the
+# file is the expected verdict, the same on every device. Modes 1-3 (the real
+# 960-wide shape and the lane-owned scratch rows) stay device-workflow in
+# crates/faber/src/package/device/k_for_range_hw_test.rs.
+fn pat(int a, int b, int m) → f32 {
+    return ((a * 7 + b * 3) % m ↦ f32) * (3.0 / (m ↦ f32)) - 1.5
+}
+
+# Row dot with one counted loop: kfo[i] = sum_j kfw[i, j] * kfx[j].
+@ public
+kernel dot_rows<size N, size K>(tensor<f32, [N]> kfdom, tensor<f32, [N, K]> kfw, tensor<f32, [K]> kfx, mut tensor<f32, [N]> kfo, i32 kfk) → void {
+    for from kfdom at [i] thread lane let e {
+        mut f32 acc ← 0.0
+
+        for exclusive kfk let j {
+            acc ← acc + kfw[[i, j]] * kfx[[j]]
+        }
+
+        kfo[[i]] ← acc
+    }
+}
+
+# The same dot in blocks: a range inside a range, with a lane-invariant block
+# count and size (nb * bs = K).
+@ public
+kernel dot_blocks<size N, size K>(tensor<f32, [N]> kbdom, tensor<f32, [N, K]> kbw, tensor<f32, [K]> kbx, mut tensor<f32, [N]> kbo, i32 kbnb, i32 kbbs) → void {
+    for from kbdom at [i] thread lane let e {
+        mut f32 acc ← 0.0
+        let i32 bs ← kbbs
+
+        # Both admitted shapes have at most 30 blocks of at most 32 elements.
+        if kbnb ≽ 0 and kbnb ≼ 30 and bs ≽ 1 and bs ≼ 32 {
+            for exclusive kbnb let b {
+                for exclusive bs let t {
+                    acc ← acc + kbw[[i, b * bs + t]] * kbx[[b * bs + t]]
+                }
+            }
+        }
+
+        kbo[[i]] ← acc
+    }
+}
+
+# Lane-owned scratch rows (lane per pair): lane i owns row i of the scratch
+# tensor, fills it cell by cell in a range loop (each cell reads its own prior
+# value, never a neighbour's), and writes its own out cell with the row
+# maximum. The leading storage coordinate of every scratch write is the lane's
+# own coordinate, unchanged and appearing once; the inner coordinate is the
+# range binder, which the independence check admits because it only picks a
+# cell inside the lane's disjoint row.
+@ public
+kernel scratch_rows<size N, size K>(tensor<f32, [N]> srdom, tensor<f32, [N, K]> srw, mut tensor<f32, [N, K]> srscratch, mut tensor<f32, [N]> srout, i32 srk) → void {
+    for from srdom at [i] thread lane let e {
+        mut f32 best ← 0.0
+
+        for exclusive srk let j {
+            mut f32 up ← srscratch[[i, j]]
+            mut f32 s ← (up + srw[[i, j]]) * 0.5 + e
+
+            if s ≺ 0.0 {
+                s ← 0.0
+            }
+
+            srscratch[[i, j]] ← s
+
+            if s ≻ best {
+                best ← s
+            }
+        }
+
+        srout[[i]] ← best
+    }
+}
+
+fn outside(f64 got, f64 want) → int {
+    if (got - want).abs() ≻ kernel.ATOL + kernel.RTOL * want.abs() then return 1
+
+    return 0
+}
+
+# `check` 1 prints the host-recompute verdict instead of the kernel values.
+fn run_shape(int n, int k, i32 k32, i32 nb, i32 bs, int step, int check) → void {
+    let size N ← n
+    let size K ← k
+    mut tensor<f32, [size N]> dom ← tf32[size N] {}
+    mut tensor<f32, [size N, size K]> w ← tf32[size N, size K] {}
+    mut tensor<f32, [size K]> x ← tf32[size K] {}
+    mut tensor<f32, [size N]> o1 ← tf32[size N] {}
+    mut tensor<f32, [size N]> o2 ← tf32[size N] {}
+
+    for exclusive n let r {
+        for exclusive k let j {
+            w[[r, j]] ← pat(r, j, 13)
+        }
+    }
+
+    for exclusive k let j {
+        x[[j]] ← pat(j, 3, 11)
+    }
+
+    dot_rows(dom, w, x, mut o1, k32)
+    dot_blocks(dom, w, x, mut o2, nb, bs)
+
+    if check ≡ 1 {
+        mut int bad_rows ← 0
+        mut int bad_blocks ← 0
+
+        for exclusive n let i {
+            mut f64 dot ← 0.0
+
+            for exclusive k let j {
+                dot ← dot + (w[[i, j]] ↦ f64) * (x[[j]] ↦ f64)
+            }
+
+            bad_rows ← bad_rows + outside(o1[[i]] ↦ f64, dot)
+            bad_blocks ← bad_blocks + outside(o2[[i]] ↦ f64, dot)
+        }
+
+        console.out ⇇ "§\n"( "dot_rows_outside_tolerance §"(bad_rows))
+        console.out ⇇ "§\n"( "dot_blocks_outside_tolerance §"(bad_blocks))
+    }
+    else {
+        for exclusive n let i {
+            if i % step ≡ 0 {
+                console.out ⇇ "§\n"( o1[[i]])
+                console.out ⇇ "§\n"( o2[[i]])
+            }
+        }
+    }
+}
+
+# The lane-owned scratch row kernel at one shape: the dom elements, weights
+# and the scratch tensor's prior contents are all deterministic fills.
+fn run_scratch(int n, int k, i32 k32, int step) → void {
+    let size N ← n
+    let size K ← k
+    mut tensor<f32, [size N]> dom ← tf32[size N] {}
+    mut tensor<f32, [size N, size K]> w ← tf32[size N, size K] {}
+    mut tensor<f32, [size N, size K]> sc ← tf32[size N, size K] {}
+    mut tensor<f32, [size N]> o ← tf32[size N] {}
+
+    for exclusive n let r {
+        dom[[r]] ← pat(r, 1, 7)
+
+        for exclusive k let j {
+            w[[r, j]] ← pat(r, j, 13)
+            sc[[r, j]] ← pat(r, j + 5, 17)
+        }
+    }
+
+    scratch_rows(dom, w, mut sc, mut o, k32)
+
+    for exclusive n let i {
+        if i % step ≡ 0 {
+            console.out ⇇ "§\n"( o[[i]])
+        }
+    }
+}
+
+@ cli { name = "k-for-range" }
+@ operand { type = int, binding = mode }
+main args args {
+    let int mode ← args.mode
+
+    if mode ≡ 0 {
+        run_shape(5, 6, 6, 2, 3, 1, 0)
+    }
+
+    if mode ≡ 1 {
+        run_shape(960, 960, 960, 30, 32, 37, 0)
+    }
+
+    if mode ≡ 4 {
+        run_shape(5, 6, 6, 2, 3, 1, 1)
+    }
+
+    if mode ≡ 2 {
+        run_scratch(5, 6, 6, 1)
+    }
+
+    if mode ≡ 3 {
+        run_scratch(960, 960, 960, 37)
+    }
+}
+
++++ text stdout
+dot_rows_outside_tolerance 0
+dot_blocks_outside_tolerance 0

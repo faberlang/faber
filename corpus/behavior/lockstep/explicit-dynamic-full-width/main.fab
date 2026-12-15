@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+fn value(int n) → int { return n }
+main {
+    for range value(-9223372036854775807 - 1) … value(9223372036854775807) with value(-9223372036854775807 - 1) … value(9223372036854775807) let i with j {
+        console.out ⇇ "§ §\n"("§"(i), "§"(j))
+        break
+    }
+}
+
++++ text stdout
+-9223372036854775808 -9223372036854775808

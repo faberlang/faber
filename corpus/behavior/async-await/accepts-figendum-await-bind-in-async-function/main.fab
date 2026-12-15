@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::accepts_figendum_await_bind_in_async_function"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio fetch() fiet → textus {
+    redde "data"
+}
+
+functio caller() fiet → textus {
+    sit _ value ↢ fetch()
+    redde value
+}

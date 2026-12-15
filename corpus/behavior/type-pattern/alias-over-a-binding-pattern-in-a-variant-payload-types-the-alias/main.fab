@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/type_pattern_test.rs::alias_over_a_binding_pattern_in_a_variant_payload_types_the_alias"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+discretio Mandatum {
+    Moveo {
+        numerus passus
+    }
+}
+
+functio probe(Mandatum m) → numerus {
+    discerne m {
+        casu Moveo sit passus ut n {
+            redde n + n
+        }
+    }
+}

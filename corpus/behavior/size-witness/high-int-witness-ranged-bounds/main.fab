@@ -1,0 +1,63 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn check_witness(int n) → void {
+    let size N ← n
+
+    let saturating<u32, 0 ‥ N> sat_u32_ex ← 10
+    let saturating<u32, 0 … N> sat_u32_in ← 10
+    let trapping<i64, 0 ‥ N> trap_i64_ex ← n - 1
+    let trapping<i64, 0 … N> trap_i64_in ← n
+    let saturating<i64, 0 ‥ N> sat_i64_ex ← n
+    let saturating<i64, 0 … N> sat_i64_in ← n + 1
+    let wrapping<u32, 0 ‥ N> wrap_u32_ex ← 10
+    let wrapping<i64, 0 ‥ N> wrap_i64_ex ← -1
+    let wrapping<i64, 0 … N> wrap_i64_in ← -1
+    let wrapping<i64, -5 … N> wrap_neg_in ← -6
+    let trapping<i64, N … ∞> trap_lo ← n
+    let saturating<i64, N … ∞> sat_lo_in ← 0
+    let saturating<i64, N ‥ ∞> sat_lo_ex ← 0
+    let wrapping<i64, N … ∞> wrap_lo ← n - 1
+    let saturating<u64, N … ∞> sat_u64_lo ← 10
+
+    console.out ⇇ "§ § § § § § § § § § § § § § §\n"(
+        sat_u32_ex ↦ u32,
+        sat_u32_in ↦ u32,
+        trap_i64_ex ↦ i64,
+        trap_i64_in ↦ i64,
+        sat_i64_ex ↦ i64,
+        sat_i64_in ↦ i64,
+        wrap_u32_ex ↦ u32,
+        wrap_i64_ex ↦ i64,
+        wrap_i64_in ↦ i64,
+        wrap_neg_in ↦ i64,
+        trap_lo ↦ i64,
+        sat_lo_in ↦ i64,
+        sat_lo_ex ↦ i64,
+        wrap_lo ↦ i64,
+        sat_u64_lo ↦ u64
+    )
+}
+
+main {
+    # 2^53 + 1: above f64 exact-integer precision (would round to 2^53 via f64).
+    check_witness(9007199254740993)
+    # 2^63 - 513: largest int whose f64 round-trip stayed below 2^63.
+    check_witness(9223372036854775295)
+    # 2^63 - 512: first int that rounded to 2^63 in f64 and crashed with ERR017.
+    check_witness(9223372036854775296)
+    # 2^63 - 1 (i64.MAX): top int value.
+    check_witness(9223372036854775807)
+}
+
++++ text stdout
+10 10 9007199254740992 9007199254740993 9007199254740992 9007199254740993 10 9007199254740992 9007199254740993 9007199254740993 9007199254740993 9007199254740993 9007199254740993 9223372036854775807 9007199254740993
+10 10 9223372036854775294 9223372036854775295 9223372036854775294 9223372036854775295 10 9223372036854775294 9223372036854775295 9223372036854775295 9223372036854775295 9223372036854775295 9223372036854775295 9223372036854775807 9223372036854775295
+10 10 9223372036854775295 9223372036854775296 9223372036854775295 9223372036854775296 10 9223372036854775295 9223372036854775296 9223372036854775296 9223372036854775296 9223372036854775296 9223372036854775296 9223372036854775807 9223372036854775296
+10 10 9223372036854775806 9223372036854775807 9223372036854775806 9223372036854775807 10 9223372036854775806 9223372036854775807 9223372036854775807 9223372036854775807 9223372036854775807 9223372036854775807 9223372036854775807 9223372036854775807

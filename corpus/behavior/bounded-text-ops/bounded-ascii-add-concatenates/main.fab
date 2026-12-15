@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-module/src/mir/bounded_text_ops_test.rs::bounded_ascii_add_concatenates"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit ascii[8] a ← 'ab'
+    sit ascii[8] b ← 'cd'
+    console.out ⇇ "§\n"(a + b)
+}
+
++++ text stdout
+abcd

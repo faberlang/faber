@@ -1,0 +1,10 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio promote(tensor<i32, [2, 3]> src) → tensor<f32, [2, 3]> {
+    redde src ↠ f32
+}

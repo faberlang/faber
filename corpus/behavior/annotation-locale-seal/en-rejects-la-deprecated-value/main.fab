@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-parser/src/annotation_locale_test.rs"
+locale = "en"
+diagnostics = ["E0411"]
+
++++ faber
+@ faber deprecated { note = verum }
+fn probe() { }

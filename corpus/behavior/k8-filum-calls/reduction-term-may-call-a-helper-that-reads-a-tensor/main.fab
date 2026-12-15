@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/k8_filum_calls_test.rs::reduction_term_may_call_a_helper_that_reads_a_tensor"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum
+functio at(de tensor<f32, [4]> t, i32 j) → f32 {
+    redde t[j]
+}
+
+@ nucleum
+functio k(tensor<f32, [4]> xs, tensor<f32, [4]> ys) → f32 {
+    redde reducta via summa ex xs apud [i] sit s {
+        redde s + at(ys, i + 1)
+    }
+}

@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_keeps_in_range_register_lanes_exact_in_every_form"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit vector<u8, [2]> v ← [100, 50] ↦ vector<u8, [2]>
+    sit vector<u8, [2]> w ← [155, 50] ↦ vector<u8, [2]>
+    console.out ⇇ "§\n"(v + w)
+    console.out ⇇ "§\n"(w - v)
+    sit vector<u8, [2]> x ← [2, 5] ↦ vector<u8, [2]>
+    console.out ⇇ "§\n"(v ⊙ x)
+    sit matrix<u8, [2, 2]> m ← [[100, 50], [1, 2]] ↦ matrix<u8, [2, 2]>
+    sit matrix<u8, [2, 2]> n ← [[155, 50], [1, 2]] ↦ matrix<u8, [2, 2]>
+    console.out ⇇ "§\n"(m + n)
+    console.out ⇇ "§\n"(n - m)
+    sit matrix<u8, [2, 2]> k ← [[10, 5], [1, 2]] ↦ matrix<u8, [2, 2]>
+    console.out ⇇ "§\n"(k ⊙ k)
+}
+
++++ text stdout
+[255, 100]
+[55, 0]
+[200, 250]
+[[255, 100], [2, 4]]
+[[55, 0], [0, 0]]
+[[100, 25], [1, 4]]

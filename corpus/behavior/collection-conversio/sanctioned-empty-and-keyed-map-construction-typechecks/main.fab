@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::sanctioned_empty_and_keyed_map_construction_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit tabula<textus, numerus> a ← vacua
+    sit tabula<textus, numerus> b ← { "alpha": 1 }
+    sit tabula<textus, numerus> c ← {}
+}

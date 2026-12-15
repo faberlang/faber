@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/flow_range_access_test.rs::the_empty_window_at_the_end_is_proven"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(textus s) → textus {
+    redde s.sectio(s.longitudo(), s.longitudo())
+}

@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/itera_inf_test.rs::an_inf_binder_narrows_with_the_checked_conversion"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let inf n ← 3
+
+    for exclusive n let i {
+        let int x ← i ↦ int
+        console.out ⇇ "§\n"(x)
+    }
+}
+
++++ text stdout
+0
+1
+2

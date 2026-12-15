@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/lower/signed_pattern_test.rs::negated_pattern_against_textus_is_a_type_mismatch"
+locale = "la"
+diagnostics = ["E0977"]
+
++++ faber
+incipit {
+    sit textus s ← "a"
+
+    elige s {
+        casu -1 { tacet }
+        ceterum { tacet }
+    }
+}

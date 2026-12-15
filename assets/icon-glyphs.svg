@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="One glyph, one meaning">
+  <rect width="32" height="32" rx="8" fill="#d4a054" fill-opacity="0.16" stroke="#e5b869" stroke-opacity="0.5" />
+  <path d="M22 12 H11 M14.5 8.5 L10.5 12 L14.5 15.5" fill="none" stroke="#c48a3a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M10 20 H21 M17.5 16.5 L21.5 20 L17.5 23.5" fill="none" stroke="#c48a3a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

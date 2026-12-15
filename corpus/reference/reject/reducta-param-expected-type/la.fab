@@ -1,0 +1,20 @@
++++ toml
+embed = true
+locale = "la"
+term = "reducta-param-expected-type-la"
+kind = "reject"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_op", "generic_params", "policy_param"]
+summary = "A reduction with a via policy parameter requires a written expected result type."
+syntax = "sit _ out ← reducta via V ex xs"
+related = ["reducta", "policy-param"]
+diagnostics = ["E1791"]
+
+[case.expect]
+check_only = true
+
++++ faber
+@ publica
+functio fold_missing_expected<via Op>(tensor<f32, [4]> xs) {
+    sit _ out ← reducta via Op ex xs
+}

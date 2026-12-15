@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-module/src/mir/bits_ops_test.rs"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "negative shift count"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A negative shift count known only at run time is a named run-time error;
+# output before it is kept.
+incipit {
+    sit b8 a ← 15
+    sit numerus n ← 0 - 1
+    console.out ⇇ "§\n"("a")
+    console.out ⇇ "§\n"(a ⇒ n)
+}
+
++++ text stdout
+a

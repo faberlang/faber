@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/mir-emit-harness/src/sexp_decimal_test.rs::tuple_display_prints_iuncta_with_typed_elements"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A tuple prints as `tuple [a, b]` with each element through the typed display:
+# a decimal as its digits, text quoted, a nested tuple the same way.
+main {
+    let d64 a ← 1.25
+    let tuple<d64, int> t ← tuple<d64, int> [a, 3]
+    console.out ⇇ "§\n"(t)
+    let tuple<int, int> u ← tuple<int, int> [4, 3]
+    console.out ⇇ "§\n"(u)
+    let tuple<string, tuple<float, bool>> n ← tuple<string, tuple<float, bool>> ["a", tuple<float, bool> [0.5, true]]
+    console.out ⇇ "§\n"(n)
+}
+
++++ text stdout
+tuple [1.25, 3]
+tuple [4, 3]
+tuple ["a", tuple [0.5, true]]

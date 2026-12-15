@@ -1,0 +1,39 @@
++++ toml
+origin = "crates/radix-intrinsics/src/registry.rs::fma_scalar_and_lift_rows"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<f64> la ← [2.0, -3.0, 0.5]
+    let list<f64> lb ← [4.0, 2.0, 8.0]
+    let list<f64> lc ← [1.5, 10.0, -3.0]
+    let tensor<f64, [3]> a ← la ↦ tensor<f64, [3]>
+    let tensor<f64, [3]> b ← lb ↦ tensor<f64, [3]>
+    let tensor<f64, [3]> c ← lc ↦ tensor<f64, [3]>
+    console.out ⇇ "§\n"(a.fma(b, c).sum())
+
+    let f32 one32 ← 1.0 ↦ f32
+    let f32 eps32 ← one32.ldexp(-23)
+    let f32 a32 ← one32 + eps32
+    let f32 b32 ← one32 - eps32
+    let f32 neg1 ← -one32
+    let list<f32> va ← [a32, 2.0 ↦ f32]
+    let list<f32> vb ← [b32, 3.0 ↦ f32]
+    let list<f32> vc ← [neg1, 4.0 ↦ f32]
+    let tensor<f32, [2]> ta ← va ↦ tensor<f32, [2]>
+    let tensor<f32, [2]> tb ← vb ↦ tensor<f32, [2]>
+    let tensor<f32, [2]> tc ← vc ↦ tensor<f32, [2]>
+    let tensor<f32, [2]> fused ← ta.fma(tb, tc)
+    console.out ⇇ "§\n"(fused[0] ≡ neg1.ldexp(-46))
+    console.out ⇇ "§\n"(fused[1] ≡ (10.0 ↦ f32))
+}
+
++++ text stdout
+14.5
+true
+true

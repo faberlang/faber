@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+fn evm_entry(int value) → int {
+    if value ≼ 0 then return 0
+
+    return evm_entry(value - 1)
+}

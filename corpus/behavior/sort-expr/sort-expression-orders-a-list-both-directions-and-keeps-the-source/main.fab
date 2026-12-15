@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/mir/sort_expr_test.rs::sort_expression_orders_a_list_both_directions_and_keeps_the_source"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> xs ← [3, 1, 2, 1]
+    console.out ⇇ "§\n"(ordinata via ascendens ex xs)
+    console.out ⇇ "§\n"(ordinata via descendens ex xs)
+    console.out ⇇ "§\n"(xs)
+}
+
++++ text stdout
+[1, 1, 2, 3]
+[3, 2, 1, 1]
+[3, 1, 2, 1]

@@ -1,0 +1,184 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn safe_take(list<int> xs, int k) → list<int> {
+    if 0 ≼ k and k ≼ xs.length() {
+        return xs.take(k)
+    }
+
+    return [-1]
+}
+
+fn safe_take_last(list<int> xs, int k) → list<int> {
+    if 0 ≼ k and k ≼ xs.length() {
+        return xs.take_last(k)
+    }
+
+    return [-1]
+}
+
+fn safe_drop(list<int> xs, int k) → list<int> {
+    if 0 ≼ k and k ≼ xs.length() {
+        return xs.drop(k)
+    }
+
+    return [-1]
+}
+
+fn zero_take(list<int> xs) → list<int> {
+    return xs.take(0)
+}
+
+fn zero_take_last(list<int> xs) → list<int> {
+    return xs.take_last(0)
+}
+
+fn zero_drop(list<int> xs) → list<int> {
+    return xs.drop(0)
+}
+
+fn const_two_take(list<int> xs) → list<int> {
+    if xs.length() ≽ 2 {
+        return xs.take(2)
+    }
+
+    return []
+}
+
+fn const_two_take_last(list<int> xs) → list<int> {
+    if xs.length() ≽ 2 {
+        return xs.take_last(2)
+    }
+
+    return []
+}
+
+fn const_two_drop(list<int> xs) → list<int> {
+    if xs.length() ≽ 2 {
+        return xs.drop(2)
+    }
+
+    return []
+}
+
+fn witness_take(list<int> xs, int n) → list<int> {
+    let size k ← n
+
+    if k ≼ xs.length() {
+        return xs.take(k)
+    }
+
+    return []
+}
+
+fn sized_drop<size K>(list<int> xs) → list<int> {
+    if K ≼ xs.length() {
+        return xs.drop(K)
+    }
+
+    return []
+}
+
+main {
+    let list<int> xs ← [10, 20, 30, 40]
+
+    console.out ⇇ "§\n"(safe_take(xs, 0))
+    console.out ⇇ "§\n"(safe_take(xs, 2))
+    console.out ⇇ "§\n"(safe_take(xs, 4))
+    console.out ⇇ "§\n"(safe_take(xs, -1))
+    console.out ⇇ "§\n"(safe_take(xs, 5))
+
+    console.out ⇇ "§\n"(safe_take_last(xs, 0))
+    console.out ⇇ "§\n"(safe_take_last(xs, 2))
+    console.out ⇇ "§\n"(safe_take_last(xs, 4))
+
+    console.out ⇇ "§\n"(safe_drop(xs, 0))
+    console.out ⇇ "§\n"(safe_drop(xs, 2))
+    console.out ⇇ "§\n"(safe_drop(xs, 4))
+
+    console.out ⇇ "§\n"(zero_take(xs))
+    console.out ⇇ "§\n"(zero_take_last(xs))
+    console.out ⇇ "§\n"(zero_drop(xs))
+
+    console.out ⇇ "§\n"(const_two_take(xs))
+    console.out ⇇ "§\n"(const_two_take_last(xs))
+    console.out ⇇ "§\n"(const_two_drop(xs))
+
+    console.out ⇇ "§\n"(witness_take(xs, 3))
+    console.out ⇇ "§\n"(sized_drop<size 2>(xs))
+
+    do {
+        console.out ⇇ "§\n"(xs.take(-1))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    do {
+        console.out ⇇ "§\n"(xs.take(5))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    do {
+        console.out ⇇ "§\n"(xs.take_last(-1))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    do {
+        console.out ⇇ "§\n"(xs.take_last(5))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    do {
+        console.out ⇇ "§\n"(xs.drop(-1))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    do {
+        console.out ⇇ "§\n"(xs.drop(5))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+}
+
++++ text stdout
+[]
+[10, 20]
+[10, 20, 30, 40]
+[-1]
+[-1]
+[]
+[30, 40]
+[10, 20, 30, 40]
+[10, 20, 30, 40]
+[30, 40]
+[]
+[]
+[]
+[10, 20, 30, 40]
+[10, 20]
+[30, 40]
+[30, 40]
+[10, 20, 30]
+[30, 40]
+take_out_of_range -1 4
+take_out_of_range 5 4
+take_last_out_of_range -1 4
+take_last_out_of_range 5 4
+drop_out_of_range -1 4
+drop_out_of_range 5 4

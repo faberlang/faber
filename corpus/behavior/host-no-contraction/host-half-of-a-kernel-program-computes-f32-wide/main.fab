@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A program that launches a kernel keeps ordinary host arithmetic on its host
+# half: the default kernel tier may contract a product into an add and round
+# every operation at its declared width, while the host function beside it
+# computes its `f32` expression in `f64` and rounds once at the store. For
+# a * a - c the exact product 1 + 2^-12 + 2^-26 survives into the subtract, so
+# the host result is 2^-26 (see host-no-contraction/f32-computes-wide-and-f64-
+# products-round-before-the-subtract). Run on `--device cpu` and `--device metal`.
+@ kernel
+@ public
+fn double_all<size N>(tensor<f32, [N]> x, mut tensor<f32, [N]> o) → void {
+    for from x at [i] thread lane let v {
+        o[[i]] ← v * 2.0
+    }
+}
+
+fn diff32(f32 a, f32 c) → f32 {
+    return a * a - c
+}
+
+main {
+    let tensor<f32, [4]> x ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    mut tensor<f32, [4]> o ← tf32[4] {}
+    double_all(x, mut o)
+    console.out ⇇ "§\n"(o[[3]])
+    console.out ⇇ "§\n"(diff32(1.0001220703125, 1.000244140625))
+}
+
++++ text stdout
+8.0
+0.000000014901161

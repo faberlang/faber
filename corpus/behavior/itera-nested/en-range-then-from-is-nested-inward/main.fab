@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/itera_binder_test.rs::multi_clause_heads_are_accepted_by_the_checker"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int> xs ← [2, 4]
+
+    for exclusive 2 let i {
+        for from xs let x {
+            console.out ⇇ "§ §\n"("§"(i), "§"(x))
+        }
+    }
+}
+
++++ text stdout
+0 2
+0 4
+1 2
+1 4

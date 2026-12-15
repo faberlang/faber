@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/air_purity_test.rs::air_lane_admits_non_literal_inline_recovery_expression"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# The inline recovery grammar is `'⊥' unary_expr` (EBNF rule 153): a control
+# expression carrying `iace` cannot appear in the recovery operand, so
+# the rethrow-in-recovery case is unrepresentable at the v1 surface.
+# The gate still checks the recovery arm as a Catch region (defensive
+# against a future grammar widening); a path operand admits like a
+# literal fallback.
+
+@ radix { lane = "air" }
+functio parse_or_zero(textus s, numerus fallback) → numerus {
+    sit numerus v ← s ↦ numerus ⊥ fallback
+    redde v
+}

@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_member_refinement_test.rs::if_is_on_primitive_union_narrows"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(textus ∪ numerus u) → numerus {
+    si u ⊨ numerus ergo redde u + 1
+
+    redde 0
+}

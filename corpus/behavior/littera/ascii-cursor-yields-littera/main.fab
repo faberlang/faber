@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/littera_test.rs::ascii_cursor_yields_littera"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(ascii s) → fiunt<littera> {
+    redde s.cursor()
+}

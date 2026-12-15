@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A parameter named `t_flat` beside a tensor parameter `t` read through
+# element indexing: the two names stay distinct.
+fn lege(tensor<i32, [2, 3]> t, i32 t_flat) → i32 {
+    return t[[0, t_flat]]
+}
+
+fn summa(tensor<i32, [2, 3]> t, i32 j) → i32 {
+    return lege(t, j) + t[[1, j]]
+}
+
+main {
+    let tensor<i32, [2, 3]> a ← [[1, 2, 3], [4, 5, 6]] ↦ tensor<i32, [2, 3]>
+    console.out ⇇ "§\n"(summa(a, 1))
+}
+
++++ text stdout
+7

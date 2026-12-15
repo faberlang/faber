@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::generic_sibling_method_cannot_see_method_type_param"
+locale = "la"
+diagnostics = ["E0528"]
+
++++ faber
+genus Something<A> {
+    varia A field
+
+    functio run<C>(A b, C c) → A {
+        redde b
+    }
+
+    functio sibling(C x) → C {
+        redde x
+    }
+}

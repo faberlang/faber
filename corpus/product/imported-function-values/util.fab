@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+@ public
+fn report(string line) → void {
+    console.out ⇇ "§\n"(line)
+}
+
+@ public
+fn announce() → void {
+    console.out ⇇ "§\n"("announced")
+}

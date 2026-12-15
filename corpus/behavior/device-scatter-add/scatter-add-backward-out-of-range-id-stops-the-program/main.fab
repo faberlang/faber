@@ -1,0 +1,43 @@
++++ toml
+locale = "en"
+summary = "The device scatter-add recipe stops the program on an out-of-range run-time id with the host's named gather error, after the in-range call printed."
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor gather id 9 is out of range for table rows 4"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The scatter-add bounds rule the language ruling pins for the device lane: its
+# ID-bounds validation stage runs over the ids alone and stops the program with
+# the host's named gather error when an id is at or past the result's row count,
+# never clamping and never wrapping. The table has 4 rows; the first backward
+# call accumulates ids 2, 0, 2 in range and prints its gradient, and the second
+# call's id 9 stops the program before it can print.
+@ radix { lane = "air" }
+@ radix backward "lege_backward"
+kernel lege(tensor<f32, [4, 2]> table, tensor<u32, [3]> ids) → f32 {
+    return table.gather(ids).sum()
+}
+
+main {
+    let tensor<f32, [4, 2]> table ← [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0], [7.0, 8.0]] ↦ tensor<f32, [4, 2]>
+
+    let _ first ← lege_backward(table, [2, 0, 2] ↦ tensor<u32, [3]>, null, 1.0)
+    let tensor<f32, [4, 2]> g ← first[0]
+    console.out ⇇ "§\n"( g[[0, 0]])
+    console.out ⇇ "§\n"( g[[2, 0]])
+
+    # id 9 is at or past the 4-row result: the scatter-add validation stops the program.
+    let _ second ← lege_backward(table, [2, 9, 0] ↦ tensor<u32, [3]>, null, 1.0)
+    let tensor<f32, [4, 2]> h ← second[0]
+    console.out ⇇ "§\n"( h[[0, 0]])
+}
+
++++ text stdout
+1.0
+2.0

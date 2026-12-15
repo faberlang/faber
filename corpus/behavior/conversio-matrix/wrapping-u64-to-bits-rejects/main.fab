@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1430"]
+
++++ faber
+fn bad(wrapping<u64> x) → b64 {
+    return x ↦ b64
+}

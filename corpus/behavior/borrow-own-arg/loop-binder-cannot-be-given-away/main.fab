@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_own_arg_test.rs::loop_binder_cannot_be_given_away"
+locale = "en"
+diagnostics = ["E1562"]
+
++++ faber
+import from "norma:console"
+
+class Box {
+    mut list<int> xs
+}
+fn eat(own list<int> xs) → void { console.out ⇇ "§\n"( xs.length()) }
+fn dup(copy list<int> xs) → void { console.out ⇇ "§\n"( xs.length()) }
+fn peek(list<int> xs) → void { console.out ⇇ "§\n"( xs.length()) }
+fn make() → list<int> { return [7, 8, 9] }
+class Sink {
+    fn take(own list<int> xs) → void { console.out ⇇ "§\n"( xs.length()) }
+}
+const list<int> K = [1, 2]
+main {
+    let list<list<int>> ll ← [[1], [2]]
+
+    for from ll let x {
+        eat(own x)
+    }
+}

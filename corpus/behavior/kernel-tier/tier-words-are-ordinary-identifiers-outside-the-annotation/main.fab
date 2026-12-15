@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/kernel_tier_test.rs::tier_words_are_ordinary_identifiers_outside_the_annotation"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn f(int relaxed, int unsafe) → int {
+    return relaxed + unsafe
+}

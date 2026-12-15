@@ -1,0 +1,114 @@
++++ toml
+origin = "crates/faber/tests/run_default_engine_test.rs::a_kernel_with_several_glyph_outputs_runs_on_metal"
+locale = "en"
+
+[case.targets.interpreter]
+engine = "cpu"
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.python]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.go]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.swift]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# One launch writes two independent mutable outputs at the lane's own
+# coordinate. Chunk publication must carry both outputs, at every worker count.
+@ public
+kernel split(tensor<f32, [64]> src, mut tensor<f32, [64]> doubled, mut tensor<f32, [64]> tripled) → void {
+    for from src at [i] thread lane let v {
+        doubled[[i]] ← v * 2.0
+        tripled[[i]] ← v * 3.0 + 1.0
+    }
+}
+
+main {
+    mut tensor<f32, [64]> src ← tf32[64] {}
+    mut tensor<f32, [64]> doubled ← tf32[64] {}
+    mut tensor<f32, [64]> tripled ← tf32[64] {}
+
+    for exclusive 64 let i {
+        src[[i]] ← (i + 1) ↦ f32
+    }
+
+    split(src, mut doubled, mut tripled)
+
+    for exclusive 64 let i {
+        console.out ⇇ "§\n"("§ § §"(i, doubled[[i]], tripled[[i]]))
+    }
+}
+
++++ text stdout
+0 2.0 4.0
+1 4.0 7.0
+2 6.0 10.0
+3 8.0 13.0
+4 10.0 16.0
+5 12.0 19.0
+6 14.0 22.0
+7 16.0 25.0
+8 18.0 28.0
+9 20.0 31.0
+10 22.0 34.0
+11 24.0 37.0
+12 26.0 40.0
+13 28.0 43.0
+14 30.0 46.0
+15 32.0 49.0
+16 34.0 52.0
+17 36.0 55.0
+18 38.0 58.0
+19 40.0 61.0
+20 42.0 64.0
+21 44.0 67.0
+22 46.0 70.0
+23 48.0 73.0
+24 50.0 76.0
+25 52.0 79.0
+26 54.0 82.0
+27 56.0 85.0
+28 58.0 88.0
+29 60.0 91.0
+30 62.0 94.0
+31 64.0 97.0
+32 66.0 100.0
+33 68.0 103.0
+34 70.0 106.0
+35 72.0 109.0
+36 74.0 112.0
+37 76.0 115.0
+38 78.0 118.0
+39 80.0 121.0
+40 82.0 124.0
+41 84.0 127.0
+42 86.0 130.0
+43 88.0 133.0
+44 90.0 136.0
+45 92.0 139.0
+46 94.0 142.0
+47 96.0 145.0
+48 98.0 148.0
+49 100.0 151.0
+50 102.0 154.0
+51 104.0 157.0
+52 106.0 160.0
+53 108.0 163.0
+54 110.0 166.0
+55 112.0 169.0
+56 114.0 172.0
+57 116.0 175.0
+58 118.0 178.0
+59 120.0 181.0
+60 122.0 184.0
+61 124.0 187.0
+62 126.0 190.0
+63 128.0 193.0

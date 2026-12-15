@@ -1,0 +1,1 @@
+{"cases":[{"name":"softmax","inputs":[{"dtype":"f32","shape":[4],"data":[1,2,3,4]}]}]}

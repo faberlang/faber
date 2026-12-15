@@ -1,0 +1,52 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn source(tf32[4] x) → tf32[4] {
+    return -x
+}
+
+@ kernel
+@ public
+fn explicit_view(tf32[4] x) → tf32[2, 2] {
+    let tf32[2, 2] y ← x.view<tf32[2, 2]>()
+    return -y
+}
+
+@ kernel
+@ public
+fn inferred_view(tf32[4] x) → tf32[2, 2] {
+    let tf32[2, 2] y ← x.view<_>()
+    return -y
+}
+
+@ kernel
+@ public
+fn add_view(tf32[4] x, tf32[2, 2] bias) → tf32[2, 2] {
+    let tf32[2, 2] y ← x.view<tf32[2, 2]>()
+    return y + bias
+}
+
+main {
+    let tf32[4] x ← [1.0, -2.0, 3.0, -4.0] ↦ tensor<f32, [4]>
+    let tf32[4] resident ← source(x)
+    let tf32[2, 2] a ← explicit_view(resident)
+    let tf32[2, 2] b ← inferred_view(resident)
+    let tf32[2, 2] bias ← [10.0, 20.0, 30.0, 40.0] ↦ tensor<f32, [2, 2]>
+    let tf32[2, 2] c ← add_view(resident, bias)
+    console.out ⇇ "§ § § §\n"(a[[0, 0]], a[[0, 1]], a[[1, 0]], a[[1, 1]])
+    console.out ⇇ "§ § § §\n"(b[[0, 0]], b[[0, 1]], b[[1, 0]], b[[1, 1]])
+    console.out ⇇ "§ § § §\n"(c[[0, 0]], c[[0, 1]], c[[1, 0]], c[[1, 1]])
+}
+
++++ text stdout
+1.0 -2.0 3.0 -4.0
+1.0 -2.0 3.0 -4.0
+9.0 22.0 27.0 44.0

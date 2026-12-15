@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::sermo_tuus_typed_view_typechecks_in_iteration"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit sermo s ← ad 'runtime:echo' ("salve")
+    sit tuus<textus> t ← s.tuus<textus>()
+
+    itera ex t.cursor() sit frame {
+        adfirma frame.data ≡ "salve"
+    }
+}

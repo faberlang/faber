@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/register_conversio_test.rs::vector_bridge_width_mismatch_rejects"
+locale = "la"
+diagnostics = ["E1414"]
+
++++ faber
+functio br(vector<u32, [4]> v) → vector<u32, [2]> {
+    redde v ↦ vector<u32, [2]>
+}

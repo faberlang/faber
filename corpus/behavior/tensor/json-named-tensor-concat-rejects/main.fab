@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+diagnostics = ["E0538"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:json" let tensor
+
+main {
+    let tf32[2] a ↤ [1.0, 2.0]
+    let tf32[2] b ↤ [0.1, 0.2]
+    let tf32[4] d ← tensor.concat(axis 0, [a, b])
+}

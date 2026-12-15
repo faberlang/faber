@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1069"]
+
++++ faber
+const wrapping<u32, 0 ‥ 8> K = 8
+
+main {}

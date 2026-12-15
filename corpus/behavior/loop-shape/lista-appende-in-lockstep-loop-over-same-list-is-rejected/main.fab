@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/loop_shape_test.rs::lista_appende_in_lockstep_loop_over_same_list_is_rejected"
+locale = "la"
+diagnostics = ["E1192"]
+
++++ faber
+incipit {
+    varia lista<numerus> xs ← [1, 2]
+    varia lista<numerus> ys ← [3, 4]
+
+    itera ex xs cum ys sit x cum y {
+        xs.appende(x)
+    }
+}

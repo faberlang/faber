@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::scalar_to_tensor_conversio_rejects"
+locale = "la"
+diagnostics = ["E1417"]
+
++++ faber
+incipit {
+  sit _ t ← 42 ↦ tensor<numerus, []>
+}

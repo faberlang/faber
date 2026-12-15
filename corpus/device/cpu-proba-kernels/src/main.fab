@@ -1,0 +1,58 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# The CPU device under `faber test` (gpu-reset rule 16.9).
+#
+#   faber test --device cpu radix/corpus/acceptance/cpu-proba-kernels
+#
+# `twice` is a `thread lane` kernel; the proba cases in `main.proba` call it
+# through `doubled_sum`. On `cpu` the kernel runs on the device session's
+# workers (`[device] threads`); the verdicts and the printed lines are the same
+# on every device.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/cpu-proba-kernels
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+@ public
+kernel twice<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst) → void {
+    for from src at [i] thread lane let v {
+        dst[[i]] ← v * 2.0
+    }
+}
+
+# Double 1‥n through the kernel and sum the result.
+@ public
+fn doubled_sum(int n) → f32 {
+    let size N ← n
+    mut tensor<f32, [size N]> src ← tf32[size N] {}
+
+    for exclusive n let i {
+        src[[i]] ← (i + 1) ↦ f32
+    }
+
+    mut tensor<f32, [size N]> dst ← tf32[size N] {}
+    twice(src, mut dst)
+    let f32 zero ← 0.0
+    mut f32 sum ← 0.0
+
+    for exclusive n let i {
+        sum ← sum + dst[[i]] coalesce zero
+    }
+
+    return sum
+}
+
+main {
+    console.out ⇇ "§\n"( doubled_sum(1000))
+}
+
++++ text stdout
+1001000.0

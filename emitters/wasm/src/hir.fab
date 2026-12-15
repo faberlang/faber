@@ -1,0 +1,322 @@
++++ toml
+locale = "en"
+
++++ faber
+# HIR S-expression navigation, DefId decoding, and type-table helpers for `faber-emit-wasm`.
+
+import from "norma:sexp"
+
+const int DEF_BASE_BUILTIN = 0
+const int DEF_BASE_USER = 4096
+const int DEF_BASE_HIR_SYNTH = 1000000
+const int DEF_BASE_CLOSURE = 1073741824
+const int DEF_BASE_PKG_MIR = 2000000000
+const int DEF_BASE_PROVIDER = 2147479552
+const int DEF_BASE_COMPANION = 2147483648
+
+@ public
+fn head_sym(sexp.Tree htree, int node_id) → string {
+    if node_id ≺ 0 or ¬sexp.is_list(htree, node_id) then return ""
+
+    let list<int> ks ← sexp.kids_of(htree, node_id)
+
+    if ks.length() ≡ 0 then return ""
+
+    return sexp.text(htree, ks[0])
+}
+
+@ public
+fn is_nil(sexp.Tree htree, int node_id) → bool {
+    if node_id ≺ 0 then return true
+
+    if sexp.is_list(htree, node_id) then return false
+
+    let string raw ← sexp.text(htree, node_id)
+    return raw ≡ "#nil" or raw ≡ "nil"
+}
+
+@ public
+fn kids_or_empty(sexp.Tree htree, int node_id) → list<int> {
+    if node_id ≽ 0 and sexp.is_list(htree, node_id) then return sexp.kids_of(htree, node_id)
+
+    return []
+}
+
+@ public
+fn find_child_by_tag(sexp.Tree htree, int list_id, string tag) → int {
+    if list_id ≺ 0 or ¬sexp.is_list(htree, list_id) then return -1
+
+    mut bool first ← true
+
+    for from sexp.kids_of(htree, list_id) let kid {
+        if first {
+            first ← false
+            continue
+        }
+
+        if head_sym(htree, kid) ≡ tag then return kid
+    }
+
+    return -1
+}
+
+@ public
+fn parse_int_atom(sexp.Tree htree, int node_id) → int {
+    if node_id ≺ 0 or sexp.is_list(htree, node_id) then return -1
+
+    let string raw ← sexp.text(htree, node_id)
+    return raw ↦ int ⊥ (-1)
+}
+
+@ public
+fn parse_bool_atom(sexp.Tree htree, int node_id) → bool {
+    if node_id ≺ 0 or sexp.is_list(htree, node_id) then return false
+
+    let string raw ← sexp.text(htree, node_id)
+    return raw ≡ "#t" or raw ≡ "#true" or raw ≡ "true"
+}
+
+@ public
+fn atom_text(sexp.Tree htree, int node_id) → string {
+    if node_id ≺ 0 or sexp.is_list(htree, node_id) then return ""
+
+    return sexp.text(htree, node_id)
+}
+
+fn decode_escape_byte(int b) → int {
+    switch b {
+        case 110 { return 10 }
+        case 114 { return 13 }
+        case 116 { return 9 }
+        case 92 { return 92 }
+        case 34 { return 34 }
+        case 39 { return 39 }
+        case 48 { return 0 }
+        default { return -1 }
+    }
+}
+
+@ public
+fn unescape_hir_string(string raw) → string {
+    let list<b8> bs ← raw ↦ list<b8>
+    let int n ← bs.length()
+    mut list<b8> out ← []
+    mut int i ← 0
+
+    for ∞ while i ≺ n {
+        let int b ← (bs[i] ↦ u8) ↦ int
+
+        if b ≡ 92 and i + 1 ≺ n {
+            let int next_b ← (bs[i + 1] ↦ u8) ↦ int
+            let int dec ← decode_escape_byte(next_b)
+
+            if dec ≽ 0 {
+                let u8 ch ← dec ↦ u8 ⊥ 0
+                out.append(ch ↦ b8)
+                i ← i + 2
+                continue
+            }
+        }
+
+        out.append(bs[i])
+        i ← i + 1
+    }
+
+    return out ↦ string ⊥ raw
+}
+
+@ public
+fn string_atom_text(sexp.Tree htree, int node_id) → string {
+    return unescape_hir_string(atom_text(htree, node_id))
+}
+
+fn def_band_base(string band) → int {
+    switch band {
+        case "builtin" { return DEF_BASE_BUILTIN }
+        case "user" { return DEF_BASE_USER }
+        case "hir-synthetic" { return DEF_BASE_HIR_SYNTH }
+        case "closure-lift" { return DEF_BASE_CLOSURE }
+        case "package-mir-synthetic" { return DEF_BASE_PKG_MIR }
+        case "provider" { return DEF_BASE_PROVIDER }
+        case "companion" { return DEF_BASE_COMPANION }
+        default { return -1 }
+    }
+}
+
+@ public
+fn decode_def_id(sexp.Tree htree, int node_id) → int {
+    if node_id ≺ 0 or ¬sexp.is_list(htree, node_id) then return -1
+
+    let list<int> ks ← sexp.kids_of(htree, node_id)
+
+    if ks.length() ≺ 3 or head_sym(htree, node_id) ≢ "def" then return -1
+
+    let int base ← def_band_base(sexp.text(htree, ks[1]))
+
+    if base ≺ 0 then return -1
+
+    let int idx ← parse_int_atom(htree, ks[2])
+
+    if idx ≺ 0 then return -1
+
+    return base + idx
+}
+
+@ public
+fn is_builtin_def(sexp.Tree htree, int node_id) → bool {
+    let int id ← decode_def_id(htree, node_id)
+    return id ≽ DEF_BASE_BUILTIN and id ≺ DEF_BASE_USER
+}
+
+@ public
+fn extract_type_nodes(sexp.Tree htree, int root) → list<int> {
+    let int tt ← find_child_by_tag(htree, root, "type-table")
+
+    if tt ≺ 0 then return []
+
+    let int types_sec ← find_child_by_tag(htree, tt, "types")
+
+    if types_sec ≺ 0 then return []
+
+    let list<int> ks ← kids_or_empty(htree, types_sec)
+    mut list<int> out ← []
+
+    for range 1 ‥ ks.length() let idx {
+        out.append(ks[idx])
+    }
+
+    return out
+}
+
+@ public
+fn type_node(list<int> type_nodes, int ty_id) → int {
+    if ty_id ≺ 0 or ty_id ≽ type_nodes.length() then return -1
+
+    return type_nodes[ty_id]
+}
+
+@ public
+fn resolve_alias_node(sexp.Tree htree, list<int> type_nodes, int ty_id) → int {
+    let int nid ← type_node(type_nodes, ty_id)
+
+    if nid ≺ 0 then return -1
+
+    if head_sym(htree, nid) ≡ "alias" {
+        let list<int> ks ← kids_or_empty(htree, nid)
+
+        if ks.length() ≽ 3 then return resolve_alias_node(htree, type_nodes, parse_int_atom(htree, ks[2]))
+    }
+
+    return nid
+}
+
+fn strip_fab_suffix(string p) → string {
+    if p.ends_with(".fab") and p.length() ≻ 4 {
+        return p[0 ‥ p.length() - 4]
+    }
+
+    return p
+}
+
+fn parent_dir_of(string key) → string {
+    let list<string> parts ← key.split("/")
+
+    if parts.length() ≼ 1 then return ""
+
+    mut list<string> prefix ← []
+
+    for range 0 ‥ parts.length() - 1 let i {
+        prefix.append(parts[i])
+    }
+
+    return prefix.join("/")
+}
+
+fn collapse_path_segments(string raw) → string {
+    let list<string> parts ← raw.split("/")
+    mut list<string> stack ← []
+
+    for from parts let seg {
+        if seg.length() ≡ 0 or seg ≡ "." then continue
+
+        if seg ≡ ".." {
+            if stack.length() ≻ 0 {
+                mut list<string> next ← []
+
+                for range 0 ‥ stack.length() - 1 let i {
+                    next.append(stack[i])
+                }
+
+                stack ← next
+            }
+
+            continue
+        }
+
+        stack.append(seg)
+    }
+
+    return stack.join("/")
+}
+
+@ public
+fn normalize_unit_key(string parent_key, string raw_path) → string {
+    if raw_path.contains(":") then return raw_path
+
+    let string clean ← strip_fab_suffix(raw_path)
+
+    if clean.starts_with("./") or clean.starts_with("../") {
+        let string dir ← parent_dir_of(parent_key)
+
+        if dir.length() ≻ 0 {
+            return collapse_path_segments("§/§"(dir, clean))
+        }
+    }
+
+    return collapse_path_segments(clean)
+}
+
+@ public
+fn library_identity_key(sexp.Tree htree, int ident_node) → string {
+    let list<int> ks ← kids_or_empty(htree, ident_node)
+
+    if ks.length() ≺ 3 or head_sym(htree, ident_node) ≢ "identity" then return ""
+
+    let list<int> pks ← kids_or_empty(htree, ks[1])
+
+    if pks.length() ≺ 2 then return ""
+
+    let string pkg ← string_atom_text(htree, pks[1])
+    let list<int> seg_nodes ← kids_or_empty(htree, ks[2])
+    mut list<string> segs ← []
+
+    for range 1 ‥ seg_nodes.length() let i {
+        segs.append(string_atom_text(htree, seg_nodes[i]))
+    }
+
+    if segs.length() ≡ 0 then return pkg
+
+    return "§:§"(pkg, segs.join("/"))
+}
+
+@ public
+fn interface_identity_key(sexp.Tree htree, int ident_node) → string {
+    let list<int> ks ← kids_or_empty(htree, ident_node)
+
+    if ks.length() ≺ 4 or head_sym(htree, ident_node) ≢ "identity" then return ""
+
+    let string provider ← string_atom_text(htree, ks[1])
+
+    if provider.length() ≡ 0 or provider ≡ "package" then return ""
+
+    let list<int> mks ← kids_or_empty(htree, ks[3])
+    mut list<string> segs ← []
+
+    for range 1 ‥ mks.length() let i {
+        segs.append(string_atom_text(htree, mks[i]))
+    }
+
+    if segs.length() ≡ 0 then return provider
+
+    return "§:§"(provider, segs.join("/"))
+}

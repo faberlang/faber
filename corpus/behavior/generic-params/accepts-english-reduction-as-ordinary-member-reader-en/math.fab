@@ -1,0 +1,12 @@
++++ toml
+locale = "ar"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ عام
+دالة tag<عبر V ∈ [sum]>(i32 x) → i32 {
+    أعد x
+}

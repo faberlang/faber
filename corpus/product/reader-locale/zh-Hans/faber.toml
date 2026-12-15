@@ -1,0 +1,11 @@
+[package]
+name = "reader-locale-zh-hans-sample"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[locale]
+locale = "zh-Hans"

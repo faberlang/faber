@@ -1,0 +1,38 @@
++++ toml
+embed = true
+term = "vector"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "nucleum_annotation", "nucleum_sugar", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "fixum_decl", "array_literal", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "redde_stmt", "expression", "literal"]
+category = "vector"
+summary = "vector constructor and dot product lower for GPU text emit"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# vector — vector constructor and dot product lower for GPU text emit.
+# =============================================================================
+#
+# What this teaches:
+#   • Dot product — `productum()` computes the inner product of two vectors
+#   • Vector construction — using `↦` to convert list literals to vector values
+#
+# Common mistakes:
+#   • providing vectors of different lengths to productum (dot product) — both vectors must have the same width
+#
+# See also: vector, gpu, nucleum
+# =============================================================================
+
+
+
+@ public
+kernel productum(f32 x) → f32 {
+    let vf32[4] a ← [x, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    let vf32[4] b ← [1.0, 1.0, 1.0, 1.0] ↦ vector<f32, [4]>
+    let f32 d ← a.dot(b)
+    return d
+}
+
++++ text stdout

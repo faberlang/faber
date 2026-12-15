@@ -1,0 +1,88 @@
++++ toml
+locale = "en"
+summary = "The generated cross-entropy backward companion emits the ruled (softmax - targets) / batch gradient on clif-jit: exact on unit rows, uniform on masked and non-unit rows."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The forward loss is L = -Σ t·log_softmax(logits)/B over the last (class)
+# axis, with B the row count, and the ruled logits gradient is
+#   up·(softmax(logits) - targets)/B
+# on every row alike. Rows 1 and 3 have unit targets, so their gradients are
+# the exact forward derivative and match central finite differences of an
+# independent f64 log-softmax loss; the masked row 0 and the non-unit row 2
+# pin the ruled uniform closed form instead. The corpus run judges this case
+# on `--target clif-jit --device cpu`.
+# Device row lowering has landed, and the generated companion's split stages
+# (row softmax, then the elementwise tail) execute on a
+# physical Metal device across row and width shapes against their closed form
+# in the ignored crate test
+# `split_cross_entropy_companion_executes_on_metal`; the paired primal and
+# companion package also executes through production dispatch on CPU and
+# physical Metal in
+# `cross_entropy_primal_and_companion_match_reference_on_production_routes`.
+# The separate Metal corpus run remains unverified.
+@ radix { lane = "air" }
+@ radix backward "entropy_backward"
+fn entropy(tensor<f32, [4, 2]> logits, tensor<f32, [4, 2]> targets) → f32 {
+    return logits.cross_entropy(targets)
+}
+
+fn row_loss(f64 a, f64 b, f64 ta, f64 tb) → f64 {
+    let f64 total ← a.exp() + b.exp()
+    return -(ta * (a - total.ln()) + tb * (b - total.ln())) / 4.0
+}
+
+fn row_prob(f64 a, f64 b) → f64 {
+    return a.exp() / (a.exp() + b.exp())
+}
+
+fn outside(f32 got, f64 want) → int {
+    let _ bits ← (got ↦ b32) ↦ u32
+    let _ exponent ← bits ⇒ 23 ∧ 255 ∷ u32
+
+    if exponent ≡ 255 ∷ u32 then return 1
+
+    if ((got ↦ f64) - want).abs() ≻ 0.00001 then return 1
+
+    return 0
+}
+
+main {
+    let list<f32> logits_values ← [0.7, 0.0, 0.0, 0.0, 1.25, 0.0, 0.0, -16.0]
+    let list<f32> target_values ← [0.0, 0.0, 1.0, 0.0, 2.0, 0.5, 0.0, 1.0]
+    let tensor<f32, [4, 2]> logits ← logits_values ↦ tensor<f32, [4, 2]>
+    let tensor<f32, [4, 2]> targets ← target_values ↦ tensor<f32, [4, 2]>
+    let _ grads ← entropy_backward(logits, targets, null, 2.5)
+    let tensor<f32, [4, 2]> dx ← grads[0]
+    mut int bad ← 0
+
+    let f64 p0 ← row_prob(0.7, 0.0)
+    bad ← bad + outside(dx[[0, 0]], 2.5 * p0 / 4.0)
+    bad ← bad + outside(dx[[0, 1]], 2.5 * (1.0 - p0) / 4.0)
+
+    let f64 h ← 0.001
+    let f64 da ← 2.5 * (row_loss(h, 0.0, 1.0, 0.0) - row_loss(-h, 0.0, 1.0, 0.0)) / (2.0 * h)
+    let f64 db ← 2.5 * (row_loss(0.0, h, 1.0, 0.0) - row_loss(0.0, -h, 1.0, 0.0)) / (2.0 * h)
+    bad ← bad + outside(dx[[1, 0]], da)
+    bad ← bad + outside(dx[[1, 1]], db)
+
+    let f64 pc ← row_prob(1.25, 0.0)
+    bad ← bad + outside(dx[[2, 0]], 2.5 * (pc - 2.0) / 4.0)
+    bad ← bad + outside(dx[[2, 1]], 2.5 * (0.5 - pc) / 4.0)
+
+    # The rare class probability is tiny, and the log-softmax reference and
+    # the ruled gradient stay finite and agree with finite differences.
+    let f64 de ← 2.5 * (row_loss(h, -16.0, 0.0, 1.0) - row_loss(-h, -16.0, 0.0, 1.0)) / (2.0 * h)
+    let f64 df ← 2.5 * (row_loss(0.0, -16.0 + h, 0.0, 1.0) - row_loss(0.0, -16.0 - h, 0.0, 1.0)) / (2.0 * h)
+    bad ← bad + outside(dx[[3, 0]], de)
+    bad ← bad + outside(dx[[3, 1]], df)
+
+    console.out ⇇ "§\n"("cross_entropy_backward_bad §"(bad))
+}
+
++++ text stdout
+cross_entropy_backward_bad 0

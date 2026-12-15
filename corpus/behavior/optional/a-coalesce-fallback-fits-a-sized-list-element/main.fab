@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-module/src/mir/kernel_host_lowering_test.rs::host_kernel_coalesce_fallback_literal_fits_a_sized_list_element"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A `get` coalesce fallback literal carries no ascription and takes the
+# element's width, so the read selects a sized `u8` cell.
+main {
+    let list<u8> digits ← [7, 9, 2]
+    let u8 first ← digits.get(1) coalesce 0
+    console.out ⇇ "§\n"(first)
+}
+
++++ text stdout
+9

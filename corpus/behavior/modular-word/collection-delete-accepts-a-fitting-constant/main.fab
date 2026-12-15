@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-module/src/mir/unsigned_integer_test.rs::unsigned_integer_runner_modular_collection_delete_accepts_fitting_constant"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+# `dele` accepts the same modular literal keys and members that `pone` and
+# `adde` accept.
+probandum "dele accepts a fitting constant" {
+    proba "tabula delete by modular literal" {
+        varia tabula<modulus<u32>, textus> t ← vacua
+        t.pone(4294967295, "max")
+        adfirma t.dele(4294967295)
+        adfirma ¬ (t.habet(4294967295))
+        adfirma t.longitudo() ≡ 0
+    }
+    proba "copia delete by modular literal" {
+        varia copia<modulus<u64>> c ← vacua
+        c.adde(18446744073709551615)
+        adfirma c.dele(18446744073709551615)
+        adfirma ¬ (c.habet(18446744073709551615))
+    }
+}

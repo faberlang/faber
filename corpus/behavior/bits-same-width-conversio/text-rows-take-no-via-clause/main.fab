@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bits_same_width_conversio_test.rs::text_rows_take_no_via_clause"
+locale = "la"
+diagnostics = ["E1348"]
+
++++ faber
+functio f(textus a) → lista<b16> { redde a ↦ lista<b16> via le }

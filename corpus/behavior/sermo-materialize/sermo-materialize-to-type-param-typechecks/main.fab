@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::sermo_materialize_to_type_param_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio collige<T>(textus via) → T {
+    redde ad 'runtime:echo' (via) ↦ T
+}
+
+incipit {
+    sit textus corpus ← collige<textus>("README.md")
+    console.out ⇇ "§\n"(corpus)
+}

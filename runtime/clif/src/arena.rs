@@ -1,0 +1,742 @@
+//! The root arena: one bump allocator owned by the program entry.
+//!
+//! `main` owns the root arena for the whole program (operator ruling, the
+//! hir-c C5 shape): the entry creates it before the incipit runs and releases
+//! it after, and every runtime symbol receives it as the hidden first
+//! argument, and the entry shim passes it down from the root owner through
+//! `faber_clif_incipit`; the arena is reached through what `main` passes,
+//! never through a global that functions switch. There is no configuration and no allocator selector. When the
+//! later `arena` function regions arrive, a function passes a child arena
+//! pointer down instead of the root and nothing else changes.
+//!
+//! The physical design is the C route's `faber_arena` (`runtime/c/faber.h`):
+//! chunks from the system allocator, bump allocation aligned to the chunk
+//! alignment, nothing freed while the program runs. Text handles, lists,
+//! maps, records, option boxes and every other runtime object live here, so
+//! their addresses are stable for the program's life and the release is one
+//! sweep at exit.
+
+use radix_runtime_contract::display_tokens::DisplayTokens;
+use radix_runtime_contract::trap::TrapKind;
+use radix_runtime_contract::trap::text as trap_text;
+use std::alloc::{Layout, alloc, dealloc};
+use std::cell::{Cell, RefCell, UnsafeCell};
+use std::collections::HashMap;
+
+/// One arena chunk: a fixed header followed by `capacity` bump bytes.
+struct Chunk {
+    previous: *mut Chunk,
+    capacity: usize,
+    used: usize,
+}
+
+/// Arena-resident destructor record for an object with heap-owning fields.
+struct DropNode {
+    previous: *mut DropNode,
+    value: *mut u8,
+    drop_value: unsafe fn(*mut u8),
+}
+
+/// Header size rounded to the chunk alignment, so the bump base keeps the
+/// allocation alignment of the chunk itself.
+pub(crate) const HEADER: usize = size_of::<Chunk>().next_multiple_of(CHUNK_ALIGN);
+pub(crate) const CHUNK_ALIGN: usize = 16;
+/// Fresh-chunk capacity (data bytes), the C route's 64 KiB.
+pub(crate) const CHUNK_DATA: usize = 1 << 16;
+/// Ceiling for geometric chunk growth on allocation-heavy workloads (4 MiB).
+pub(crate) const CHUNK_DATA_MAX: usize = 4 << 20;
+
+/// End the run when an allocation cannot be satisfied: the C route's trap
+/// text and the program-logic exit class.
+#[cold]
+pub(crate) fn out_of_memory() -> ! {
+    crate::exit_trap(trap_text::OUT_OF_MEMORY, TrapKind::ProgramLogic)
+}
+
+/// The layout of one chunk holding `capacity` data bytes: `None` when the
+/// header addition overflows, so an impossible arena request lands in the
+/// honest out-of-memory trap instead of a wrapped, undersized allocation.
+pub(crate) fn chunk_layout(capacity: usize) -> Option<Layout> {
+    Layout::from_size_align(HEADER.checked_add(capacity)?, CHUNK_ALIGN).ok()
+}
+
+/// One program-lifetime bump arena. `UnsafeCell` keeps the bump cursor behind
+/// a shared reference; Faber programs on this target are single-threaded
+/// (device steps are declined), so no locking is needed.
+#[repr(C)]
+pub struct Arena {
+    pub(crate) call_depth: Cell<usize>,
+    current: UnsafeCell<*mut Chunk>,
+    drops: UnsafeCell<*mut DropNode>,
+    /// Recyclable bump blocks for the collectible tensor host.
+    pub(crate) tensor_region: crate::arena_region::Region,
+    /// Lazily created in bump storage, with arena-registered drop glue.
+    pub(crate) tensors: UnsafeCell<*mut crate::tensor::TensorHost>,
+    /// Immutable text-to-character-list snapshots used by text cursor lowering.
+    pub(crate) text_char_lists: RefCell<HashMap<usize, *mut crate::List>>,
+    /// Recycled `inf` slots: a released handle keeps its arena slot and drop
+    /// node, holding `Magnus` zero, and the next pooled `inf` reuses both. The
+    /// list grows with the largest simultaneously live pooled set, never with
+    /// the number of released handles.
+    pub(crate) inf_free: RefCell<Vec<*mut crate::magnus::Magnus>>,
+    /// Live reference counts of pooled `inf` handles: one per handle the
+    /// lowering retains (a copy into a tracked local) on top of the count the
+    /// producing call holds. A root handle has no entry, so retaining or
+    /// releasing it is a no-op. Entries leave when the count reaches zero.
+    pub(crate) inf_refs: RefCell<HashMap<usize, u32>>,
+    pub(crate) rational_free: RefCell<Vec<*mut Option<crate::rational_core::Rational>>>,
+    pub(crate) rational_refs: RefCell<HashMap<usize, u32>>,
+    /// Active display tokens (true, false, none, tuple) installed for this arena's run.
+    pub(crate) display_tokens: RefCell<Option<DisplayTokens>>,
+    /// Test-only count of `alloc_raw` calls, so tests can bound how many
+    /// fresh runs a sequence of operations allocates.
+    #[cfg(test)]
+    allocations: Cell<usize>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_ARENA: Arena = Arena::new();
+}
+
+#[cfg(test)]
+pub(crate) fn test_arena_ptr() -> *const Arena {
+    TEST_ARENA.with(std::ptr::from_ref)
+}
+
+impl Arena {
+    pub(crate) fn new() -> Self {
+        Self {
+            call_depth: Cell::new(0),
+            current: UnsafeCell::new(std::ptr::null_mut()),
+            drops: UnsafeCell::new(std::ptr::null_mut()),
+            tensor_region: crate::arena_region::Region::new(),
+            tensors: UnsafeCell::new(std::ptr::null_mut()),
+            text_char_lists: RefCell::new(HashMap::new()),
+            inf_free: RefCell::new(Vec::new()),
+            inf_refs: RefCell::new(HashMap::new()),
+            rational_free: RefCell::new(Vec::new()),
+            rational_refs: RefCell::new(HashMap::new()),
+            display_tokens: RefCell::new(None),
+            #[cfg(test)]
+            allocations: Cell::new(0),
+        }
+    }
+
+    /// Test-only: how many `alloc_raw` calls this arena has served. A buffer
+    /// growth run is exactly one call, so the count bounds reallocations.
+    #[cfg(test)]
+    pub(crate) fn allocations(&self) -> usize {
+        self.allocations.get()
+    }
+
+    /// Test-only: how many chunks the arena has allocated.
+    #[cfg(test)]
+    pub(crate) fn chunk_count(&self) -> usize {
+        let mut count = 0;
+        // SAFETY: single-threaded test; walk the live chunk chain.
+        let mut chunk = unsafe { *self.current.get() };
+        while let Some(found) = unsafe { chunk.as_ref() } {
+            count += 1;
+            chunk = found.previous;
+        }
+        count
+    }
+
+    /// Test-only: total bump bytes currently committed across all chunks.
+    #[cfg(test)]
+    pub(crate) fn used_bytes(&self) -> usize {
+        let mut total = 0;
+        // SAFETY: single-threaded test; walk the live chunk chain.
+        let mut chunk = unsafe { *self.current.get() };
+        while let Some(found) = unsafe { chunk.as_ref() } {
+            total += found.used;
+            chunk = found.previous;
+        }
+        total
+    }
+
+    /// Bump-allocate `size` bytes at `align`; a new chunk when the current one
+    /// cannot serve the request.
+    pub(crate) fn alloc_raw(&self, size: usize, align: usize) -> *mut u8 {
+        #[cfg(test)]
+        {
+            self.allocations.set(self.allocations.get() + 1);
+        }
+        debug_assert!(
+            align.is_power_of_two(),
+            "arena alignment must be a power of two"
+        );
+        // SAFETY: single-threaded runtime; the cursor is only touched here.
+        let current = unsafe { *self.current.get() };
+        if let Some(found) = unsafe { bump(current, size, align) } {
+            return found;
+        }
+        let wanted = size.checked_add(align).unwrap_or_else(|| out_of_memory());
+        let base_capacity = unsafe { current.as_ref() }.map_or(CHUNK_DATA, |chunk| {
+            chunk
+                .capacity
+                .saturating_mul(2)
+                .clamp(CHUNK_DATA, CHUNK_DATA_MAX)
+        });
+        let capacity = base_capacity.max(wanted);
+        let layout = chunk_layout(capacity).unwrap_or_else(|| out_of_memory());
+        // SAFETY: `layout` has non-zero size. The cast is aligned: the
+        // allocation is `CHUNK_ALIGN`, above `align_of::<Chunk>()`.
+        #[allow(clippy::cast_ptr_alignment)]
+        let chunk = unsafe { alloc(layout) }.cast::<Chunk>();
+        if chunk.is_null() {
+            out_of_memory();
+        }
+        // SAFETY: `chunk` addresses one fresh `HEADER + capacity` layout.
+        unsafe {
+            (*chunk).previous = current;
+            (*chunk).capacity = capacity;
+            (*chunk).used = 0;
+            *self.current.get() = chunk;
+        }
+        // The fresh chunk always serves the request: its base is chunk
+        // aligned and its data capacity covers `size + align` of padding.
+        unsafe { bump(chunk, size, align) }.unwrap_or_else(|| out_of_memory())
+    }
+
+    /// Store one value and return its stable address. Values with drop glue
+    /// are destroyed exactly once, newest first, while the arena chunks remain
+    /// live.
+    pub(crate) fn put<T>(&self, value: T) -> *mut T {
+        let slot = self.alloc_raw(size_of::<T>(), align_of::<T>()).cast::<T>();
+        // SAFETY: `slot` is freshly allocated for one `T`.
+        unsafe { slot.write(value) };
+        if std::mem::needs_drop::<T>() {
+            #[allow(clippy::cast_ptr_alignment)] // alloc_raw honors the requested alignment
+            let node = self
+                .alloc_raw(size_of::<DropNode>(), align_of::<DropNode>())
+                .cast::<DropNode>();
+            // SAFETY: `node` is fresh and the recorded payload remains live
+            // until the arena is dropped. The linked list is arena-resident.
+            unsafe {
+                node.write(DropNode {
+                    previous: *self.drops.get(),
+                    value: slot.cast(),
+                    drop_value: drop_arena_value::<T>,
+                });
+                *self.drops.get() = node;
+            }
+        }
+        slot
+    }
+
+    /// Store a heap-owning value and run its destructor when the arena drops.
+    /// This explicit spelling is useful at call sites where ownership matters;
+    /// `put` also records the obligation automatically.
+    pub(crate) fn put_drop<T>(&self, value: T) -> *mut T {
+        self.put(value)
+    }
+
+    /// Store one pooled `inf`: a released slot when one is idle, else a fresh
+    /// root-arena slot with its drop obligation. Only the lowering releases
+    /// handles whose copies and last uses it has accounted for.
+    pub(crate) fn put_inf(&self, value: crate::magnus::Magnus) -> *mut crate::magnus::Magnus {
+        match self.inf_free.borrow_mut().pop() {
+            Some(slot) => {
+                // SAFETY: `slot` is a live arena slot holding a `Magnus` zero
+                // left by `release_inf`; the old value is overwritten here.
+                unsafe { slot.write(value) };
+                slot
+            }
+            None => self.put(value),
+        }
+    }
+
+    /// Release a pooled `inf` handle: destroy its limbs now and keep the slot
+    /// and drop node for reuse. The caller guarantees the handle is pooled and
+    /// that no copy of it is read afterwards.
+    ///
+    /// # Safety
+    ///
+    /// `handle` came from `put_inf` and is not read again after this call.
+    pub(crate) unsafe fn release_inf(&self, handle: *mut crate::magnus::Magnus) {
+        // SAFETY: `handle` addresses a live `Magnus` written by `put_inf`.
+        unsafe { handle.drop_in_place() };
+        // The linked drop node still points here, so the slot must hold a
+        // valid value until the arena drops.
+        // SAFETY: as above.
+        unsafe { handle.write(crate::magnus::Magnus::zero()) };
+        self.inf_free.borrow_mut().push(handle);
+    }
+
+    /// Test-only: how many released `inf` slots are idle for reuse.
+    #[cfg(test)]
+    pub(crate) fn idle_inf_slots(&self) -> usize {
+        self.inf_free.borrow().len()
+    }
+
+    /// Store a UTF-8 text handle as `[native i64 length][bytes]` in the arena.
+    pub(crate) fn put_text(&self, bytes: &[u8]) -> *mut u8 {
+        let length = i64::try_from(bytes.len()).unwrap_or_else(|_| out_of_memory());
+        let size = size_of::<i64>()
+            .checked_add(bytes.len())
+            .unwrap_or_else(|| out_of_memory());
+        let slot = self.alloc_raw(size, align_of::<i64>());
+        // SAFETY: `slot` is aligned for the length header and spans the
+        // checked header-plus-bytes extent.
+        unsafe {
+            #[allow(clippy::cast_ptr_alignment)] // alloc_raw honors i64 alignment
+            slot.cast::<i64>().write(length);
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), slot.add(size_of::<i64>()), bytes.len());
+        }
+        slot
+    }
+
+    /// Store a text handle assembled from `parts` as one arena allocation:
+    /// `[native i64 total length][parts...]`, the layout [`Arena::put_text`]
+    /// writes.
+    ///
+    /// WHY: a caller that already holds its pieces writes them straight into
+    /// their final arena slot, so the joined bytes are copied once instead of
+    /// being staged through a heap buffer first.
+    pub(crate) fn put_text_parts(&self, parts: &[&[u8]]) -> *mut u8 {
+        let mut total = 0_usize;
+        for part in parts {
+            total = total
+                .checked_add(part.len())
+                .unwrap_or_else(|| out_of_memory());
+        }
+        let length = i64::try_from(total).unwrap_or_else(|_| out_of_memory());
+        let size = size_of::<i64>()
+            .checked_add(total)
+            .unwrap_or_else(|| out_of_memory());
+        let slot = self.alloc_raw(size, align_of::<i64>());
+        // SAFETY: `slot` is aligned for the length header and spans the checked
+        // header-plus-parts extent; each part is a distinct live slice.
+        unsafe {
+            #[allow(clippy::cast_ptr_alignment)] // alloc_raw honors i64 alignment
+            slot.cast::<i64>().write(length);
+            let mut cursor = slot.add(size_of::<i64>());
+            for part in parts {
+                std::ptr::copy_nonoverlapping(part.as_ptr(), cursor, part.len());
+                cursor = cursor.add(part.len());
+            }
+        }
+        slot
+    }
+
+    /// Store one `Copy` slice and return its stable address as a fat pointer.
+    /// WHY: the text renderers write their buffers straight into arena slots
+    /// now, so non-test code no longer stages through `put_slice`; the
+    /// chunk-fill tests reach it through `ArenaPointer`.
+    #[allow(dead_code)]
+    pub(crate) fn put_slice<T: Copy>(&self, items: &[T]) -> *mut [T] {
+        if items.is_empty() {
+            return std::ptr::slice_from_raw_parts_mut(
+                std::ptr::NonNull::<T>::dangling().as_ptr(),
+                0,
+            );
+        }
+        let bytes = size_of::<T>()
+            .checked_mul(items.len())
+            .unwrap_or_else(|| out_of_memory());
+        let slot = self.alloc_raw(bytes, align_of::<T>()).cast::<T>();
+        // SAFETY: `slot` covers `items.len()` elements and does not alias.
+        unsafe { std::ptr::copy_nonoverlapping(items.as_ptr(), slot, items.len()) };
+        std::ptr::slice_from_raw_parts_mut(slot, items.len())
+    }
+}
+
+impl Drop for Arena {
+    fn drop(&mut self) {
+        // SAFETY: single-threaded runtime; destroy heap-owning payloads while
+        // their arena storage is live, then release the chunk chain.
+        let mut node = unsafe { *self.drops.get() };
+        while let Some(found) = unsafe { node.as_mut() } {
+            let previous = found.previous;
+            unsafe { (found.drop_value)(found.value) };
+            node = previous;
+        }
+        let mut chunk = unsafe { *self.current.get() };
+        while let Some(found) = unsafe { chunk.as_mut() } {
+            let previous = found.previous;
+            let capacity = found.capacity;
+            unsafe {
+                dealloc(
+                    chunk.cast(),
+                    Layout::from_size_align_unchecked(HEADER + capacity, CHUNK_ALIGN),
+                );
+            };
+            chunk = previous;
+        }
+    }
+}
+
+/// Destroy one arena-resident payload of the concrete type recorded by `put`.
+unsafe fn drop_arena_value<T>(value: *mut u8) {
+    // SAFETY: `put::<T>` recorded this exact pointer and type.
+    unsafe { value.cast::<T>().drop_in_place() };
+}
+
+/// Serve one request from `chunk` when its free tail fits, advancing the
+/// bump cursor. `None` sends the caller hunting for a new chunk.
+///
+/// # Safety
+///
+/// `chunk` must be null or a live chunk of this arena.
+unsafe fn bump(chunk: *mut Chunk, size: usize, align: usize) -> Option<*mut u8> {
+    let found = (unsafe { chunk.as_mut() })?;
+    let base = chunk as usize + HEADER;
+    let aligned = base
+        .checked_add(found.used)
+        .and_then(|cursor| cursor.checked_next_multiple_of(align))?;
+    let end = aligned.checked_add(size)?;
+    if end > base + found.capacity {
+        return None;
+    }
+    found.used = end - base;
+    Some(aligned as *mut u8)
+}
+
+/// A growable element buffer backed by the arena: the list, map and record
+/// storage. Growth allocates a fresh run of the next capacity and copies, and
+/// the abandoned run stays in the arena until release — the C route's list
+/// growth (`runtime/c/faber.h`) with the same never-free law.
+///
+/// The element type is `Copy` because the runtime's buffers hold only scalar
+/// and pointer cells; nothing here runs destructors.
+#[repr(C)]
+pub(crate) struct ArenaBuf<T: Copy> {
+    pub(crate) items: *mut T,
+    pub(crate) length: usize,
+    pub(crate) capacity: usize,
+}
+
+impl<T: Copy> ArenaBuf<T> {
+    /// The empty buffer; the first push allocates.
+    pub(crate) fn new() -> Self {
+        Self {
+            items: std::ptr::NonNull::<T>::dangling().as_ptr(),
+            length: 0,
+            capacity: 0,
+        }
+    }
+
+    /// A buffer of `count` copies of `value`.
+    pub(crate) fn filled(arena: *const Arena, count: usize, value: T) -> Self {
+        let mut buffer = Self::with_capacity(arena, count);
+        // SAFETY: `buffer.items` covers `count` initialized elements after the
+        // fill.
+        unsafe {
+            for slot in 0..count {
+                buffer.items.add(slot).write(value);
+            }
+        }
+        buffer.length = count;
+        buffer
+    }
+
+    /// A buffer holding a copy of `items`, sized exactly.
+    pub(crate) fn from_slice(arena: *const Arena, items: &[T]) -> Self {
+        let mut buffer = Self::with_capacity(arena, items.len());
+        // SAFETY: `buffer.items` covers `items.len()` elements.
+        unsafe {
+            std::ptr::copy_nonoverlapping(items.as_ptr(), buffer.items, items.len());
+        }
+        buffer.length = items.len();
+        buffer
+    }
+
+    /// An uninitialized-capacity buffer; `length` is zero.
+    pub(crate) fn with_capacity(arena: *const Arena, capacity: usize) -> Self {
+        if capacity == 0 {
+            return Self::new();
+        }
+        let bytes = size_of::<T>()
+            .checked_mul(capacity)
+            .unwrap_or_else(|| out_of_memory());
+        let items = arena_ref(arena)
+            .alloc_raw(bytes, align_of::<T>())
+            .cast::<T>();
+        Self {
+            items,
+            length: 0,
+            capacity,
+        }
+    }
+
+    /// The live elements.
+    pub(crate) fn as_slice(&self) -> &[T] {
+        // SAFETY: `items` covers `length` initialized elements.
+        unsafe { std::slice::from_raw_parts(self.items, self.length) }
+    }
+
+    /// The live elements, mutably.
+    pub(crate) fn as_mut_slice(&mut self) -> &mut [T] {
+        // SAFETY: `items` covers `length` initialized elements and no other
+        // reference is live.
+        unsafe { std::slice::from_raw_parts_mut(self.items, self.length) }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.length
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.length == 0
+    }
+
+    /// The element capacity of the current run.
+    #[cfg(test)]
+    pub(crate) fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.length = 0;
+    }
+
+    /// Element at `index`.
+    pub(crate) fn get(&self, index: usize) -> Option<T> {
+        self.as_slice().get(index).copied()
+    }
+
+    /// Overwrite the element at `index`.
+    pub(crate) fn set(&mut self, index: usize, value: T) {
+        self.as_mut_slice()[index] = value;
+    }
+
+    /// Append one element, growing by the C route's doubling (4 first).
+    pub(crate) fn push(&mut self, arena: *const Arena, value: T) {
+        if self.length == self.capacity {
+            self.grow(arena);
+        }
+        // SAFETY: `items` covers `length + 1` elements after the growth.
+        unsafe { self.items.add(self.length).write(value) };
+        self.length += 1;
+    }
+
+    /// Remove and return the last element.
+    pub(crate) fn pop(&mut self) -> Option<T> {
+        if self.length == 0 {
+            return None;
+        }
+        self.length -= 1;
+        // SAFETY: `length` was a live element and stays within the buffer.
+        Some(unsafe { self.items.add(self.length).read() })
+    }
+
+    /// Remove and return the element at `index`, shifting the tail left.
+    pub(crate) fn remove(&mut self, index: usize) -> T {
+        let slice = self.as_mut_slice();
+        let value = slice[index];
+        slice.copy_within(index + 1.., index);
+        self.length -= 1;
+        value
+    }
+
+    /// Resize: shorter truncates, longer fills with `value`.
+    pub(crate) fn resize(&mut self, arena: *const Arena, length: usize, value: T) {
+        if length <= self.length {
+            self.length = length;
+            return;
+        }
+        if length > self.capacity {
+            self.reserve(arena, length);
+        }
+        // SAFETY: `items` covers `length` elements; the tail is filled here.
+        unsafe {
+            for slot in self.length..length {
+                self.items.add(slot).write(value);
+            }
+        }
+        self.length = length;
+    }
+
+    /// Append every element of `items`.
+    pub(crate) fn extend_from_slice(&mut self, arena: *const Arena, items: &[T]) {
+        if items.is_empty() {
+            return;
+        }
+        let wanted = self
+            .length
+            .checked_add(items.len())
+            .unwrap_or_else(|| out_of_memory());
+        if wanted > self.capacity {
+            self.reserve(arena, wanted);
+        }
+        // SAFETY: the buffer covers `wanted` elements after the reserve.
+        unsafe {
+            std::ptr::copy_nonoverlapping(items.as_ptr(), self.items.add(self.length), items.len());
+        }
+        self.length = wanted;
+    }
+
+    /// Reverse the elements in place.
+    pub(crate) fn reverse(&mut self) {
+        self.as_mut_slice().reverse();
+    }
+
+    /// The next capacity: the C route's `faber_collection_next_capacity`.
+    fn grow(&mut self, arena: *const Arena) {
+        let next = match self.capacity {
+            0 => 4,
+            capacity if capacity > usize::MAX / 2 => out_of_memory(),
+            capacity => capacity * 2,
+        };
+        self.reserve_exact(arena, next);
+    }
+
+    /// Ensure room for `wanted` elements: a fresh run of at least `wanted`,
+    /// and of twice the current capacity when that is larger, so repeated
+    /// small grows need only logarithmically many runs and copy each live
+    /// element a bounded number of times. Overflowed doubling falls back to
+    /// the exact demand; the run itself is still checked when allocated.
+    fn reserve(&mut self, arena: *const Arena, wanted: usize) {
+        let doubled = match self.capacity.checked_mul(2) {
+            Some(doubled) if doubled > wanted => doubled,
+            _ => wanted,
+        };
+        self.reserve_exact(arena, doubled);
+    }
+
+    /// Move the elements into a fresh run of at least `capacity`.
+    fn reserve_exact(&mut self, arena: *const Arena, capacity: usize) {
+        let mut fresh = Self::with_capacity(arena, capacity);
+        // SAFETY: both runs cover `length` live elements and do not alias.
+        unsafe {
+            std::ptr::copy_nonoverlapping(self.items, fresh.items, self.length);
+        }
+        fresh.length = self.length;
+        *self = fresh;
+    }
+}
+
+pub(crate) fn arena_ref(arena: *const Arena) -> &'static Arena {
+    // SAFETY: all arena pointers are supplied by the owning program entry and
+    // remain live until that entry returns.
+    unsafe { arena.as_ref() }.expect("clif runtime: null arena pointer")
+}
+
+/// Pointer-shaped counterpart of the arena's safe Rust methods for ABI
+/// entrypoints, whose hidden context travels as an opaque C pointer.
+pub(crate) trait ArenaPointer {
+    fn put<T>(self, value: T) -> *mut T;
+    fn put_drop<T>(self, value: T) -> *mut T;
+    #[allow(dead_code)] // reached by the chunk-fill tests through the trait
+    fn put_slice<T: Copy>(self, value: &[T]) -> *mut [T];
+    fn put_text(self, value: &[u8]) -> *mut u8;
+}
+
+impl ArenaPointer for *const Arena {
+    fn put<T>(self, value: T) -> *mut T {
+        arena_ref(self).put(value)
+    }
+
+    fn put_drop<T>(self, value: T) -> *mut T {
+        arena_ref(self).put_drop(value)
+    }
+
+    fn put_slice<T: Copy>(self, value: &[T]) -> *mut [T] {
+        arena_ref(self).put_slice(value)
+    }
+
+    fn put_text(self, value: &[u8]) -> *mut u8 {
+        arena_ref(self).put_text(value)
+    }
+}
+
+impl<T: Copy + PartialEq> PartialEq for ArenaBuf<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl<T: Copy + PartialEq> PartialEq<Vec<T>> for ArenaBuf<T> {
+    fn eq(&self, other: &Vec<T>) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl<T: Copy + std::fmt::Debug> std::fmt::Debug for ArenaBuf<T> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.as_slice().fmt(formatter)
+    }
+}
+
+impl<T: Copy> std::ops::Deref for ArenaBuf<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        self.as_slice()
+    }
+}
+
+impl<T: Copy> std::ops::DerefMut for ArenaBuf<T> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        self.as_mut_slice()
+    }
+}
+
+impl<'a, T: Copy> IntoIterator for &'a ArenaBuf<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_slice().iter()
+    }
+}
+
+impl<'a, T: Copy> IntoIterator for &'a mut ArenaBuf<T> {
+    type Item = &'a mut T;
+    type IntoIter = std::slice::IterMut<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_mut_slice().iter_mut()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Arena;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static DROPS: AtomicUsize = AtomicUsize::new(0);
+
+    struct Counted;
+
+    impl Drop for Counted {
+        fn drop(&mut self) {
+            DROPS.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn arena_drops_owned_values_once() {
+        DROPS.store(0, Ordering::SeqCst);
+        let arena = Arena::new();
+        arena.put(Counted);
+        drop(arena);
+        assert_eq!(DROPS.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn arena_copy_values_add_no_drop_obligation() {
+        let arena = Arena::new();
+        arena.put(42_u64);
+        // SAFETY: test uses the arena exclusively and observes its drop list.
+        assert!(unsafe { *arena.drops.get() }.is_null());
+    }
+
+    #[test]
+    fn arena_drops_inf_bignum_payload() {
+        let arena = Arena::new();
+        let handle = crate::inf::__faber_clif_v1_inf_wide(&raw const arena, 0, 1);
+        // This value requires Magnus' owned digit storage, released by the
+        // arena's registered drop obligation.
+        assert_eq!(unsafe { crate::inf::text(handle) }, "18446744073709551616");
+        drop(arena);
+    }
+}
+
+// Generated AOT code accesses this prefix directly; fail compilation if it moves.
+const _: () = assert!(
+    std::mem::offset_of!(Arena, call_depth)
+        == radix_runtime_contract::clif_shapes::ARENA_CALL_DEPTH_OFFSET as usize
+);

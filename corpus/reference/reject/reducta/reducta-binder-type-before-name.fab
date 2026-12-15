@@ -1,0 +1,20 @@
++++ toml
+embed = true
+term = "reducta"
+kind = "reject"
+grammar = ["reducta_expr", "reducta_body"]
+category = "reduction"
+summary = "A reduction binder's conversion follows its name."
+syntax = "reducta via summa ante 16 sit j ↦ f32 ∴ j"
+related = ["reducta", "conversio"]
+locale = "la"
+diagnostics = ["E0368"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+functio total() → numerus {
+    redde reducta via summa ante 16 sit f32 j ∴ j
+}

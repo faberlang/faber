@@ -1,0 +1,20 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio total(tensor<numerus, [4]> a) → numerus {
+    redde reducta via summa ex a sit j ↦ u8 ⊥ 7 si j ≻ 6 ∴ j ↦ numerus
+}
+
+incipit {
+    sit tensor<numerus, [4]> a ← [1, 254, 256, 300] ↦ tensor<numerus, [4]>
+    console.out ⇇ "§\n"(total(a))
+}
+
++++ text stdout
+268

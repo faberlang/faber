@@ -1,0 +1,80 @@
++++ toml
+embed = true
+term = "requirit"
+explains = ["requirit"]
+kind = "keyword"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "discretio_decl", "variant", "variant_fields", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "requirit_stmt", "iace_expr", "finge_expr", "qualified_ident", "field_list", "field_init", "field_key", "redde_stmt", "incipit_stmt", "fixum_decl", "fac_stmt", "cape_clause", "adfirma_stmt", "proba_stmt", "type_annotation", "owned_type", "base_type", "qualified_type", "comparison", "equality", "equality_tail", "expression", "literal"]
+productions = ["requirit_stmt"]
+category = "error"
+canonical = true
+summary = "Require a condition or throw a recoverable error."
+syntax = "requirit <expression> iace <expression>"
+aliases = ["require"]
+related = ["adfirma", "iace", "cape", "⇥"]
+locale = "en"
+
++++ latex explain
+\subsection*{Model}
+\texttt{require c throw e} states a precondition as a recoverable check: if
+the condition $c$ holds the function continues, and if it fails the function
+leaves by its checked error exit with $e \in T$. It is the recoverable twin of
+\texttt{assert}: a failed \texttt{assert} is fatal, a failed \texttt{require}
+is an error value a caller can handle. It needs the error channel
+\texttt{⇥ E}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Open a failable function with its \texttt{require} lines, then do the
+        work under those conditions.
+  \item Throw a typed variant, \texttt{throw variant Invalid \{ causa ← ... \}},
+        over a \texttt{union} error type so callers can match it.
+  \item Use \texttt{reject} when the failing case is easier to say than its
+        negation.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using it without \texttt{⇥} (\texttt{E0889}):} like
+        \texttt{throw}, it needs an enclosing function with an error channel.
+  \item \textbf{Omitting \texttt{throw} (\texttt{E0237}):}
+        \texttt{require c} alone is not a statement; the thrown value follows
+        \texttt{throw}.
+  \item \textbf{A non-Boolean condition (\texttt{E1112}):}
+        \texttt{require x throw ...} over an \texttt{int} needs a comparison.
+  \item \textbf{Using it where a fatal check is meant:} use \texttt{assert}
+        for conditions that no caller should handle.
+\end{itemize}
+
++++ faber
+union GuardError {
+    Invalid {
+        string causa
+    }
+}
+
+fn guarded(int value) → int ⇥ GuardError {
+    require value ≻ 0 throw variant Invalid { causa ← "value must be positive" }
+
+    return value
+}
+
+test "false path is recoverable" {
+    do {
+        let int dropped ← guarded(0)
+        assert false panic "false path must throw"
+    }
+    catch err {
+    }
+}
+
+main {
+    do {
+        let int ok ← guarded(1)
+        assert ok ≡ 1
+    }
+    catch err {
+        assert false panic "success path must not throw"
+    }
+}
+
++++ text stdout

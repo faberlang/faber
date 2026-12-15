@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/first_reduction_test.rs::first_zero_extent_tensor_yields_none"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A zero-extent source yields `nihil` even though the predicate accepts
+# everything.
+functio elige_vacuum(tf32[0] x) → fractus ∪ nihil {
+    redde reducta via prima ex x sit v {
+        redde v ≻ 0.0
+    }
+}
+
+incipit {
+    sit tf32[0] a ← vacua
+    sit fractus out ← elige_vacuum(a) vel (-9.0)
+    console.out ⇇ "§\n"(out)
+}
+
++++ text stdout
+-9.0

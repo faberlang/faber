@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-module/src/mir/unsigned_integer_test.rs::unsigned_integer_runner_upper_half_sha512_k_and_shift_pattern"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+# SHA-512-style: an upper-half round constant combined with ∧ and ⇐ as in a
+# compression round.
+probandum "upper-half mask and rotate pattern" {
+    proba "masked lane sums and rotate left by one" {
+        sit modulus<u64> k ← 15165310421466868936
+        sit modulus<u64> w ← 7017280452245743616
+        sit modulus<u64> masked ← (k ∧ 255) + (w ∧ 255)
+        adfirma masked ≡ 200
+        sit modulus<u64> rotated ← k ⇐ 1 ∨ k ⇒ 63
+        adfirma rotated ≡ 11883876769224186257
+    }
+}

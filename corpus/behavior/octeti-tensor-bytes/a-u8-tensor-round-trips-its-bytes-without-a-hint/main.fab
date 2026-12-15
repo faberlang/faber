@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/octeti_tensor_test.rs::tensor_u8_bytes_without_hint"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# One-byte elements need no byte order: the bytes become the elements and
+# convert back unchanged.
+main {
+    let list<b8> raw ← [0, 127, 255]
+    let tensor<u8, [3]> t ← raw ↦ tensor<u8, [3]>
+    console.out ⇇ "§ § §\n"(t[[0]], t[[1]], t[[2]])
+    let list<b8> back ← t ↦ list<b8>
+    console.out ⇇ "§\n"(back ≡ raw)
+}
+
++++ text stdout
+0 127 255
+true

@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/return_path_test.rs::accepts_exhaustive_enum_discerne_without_catchall"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+discretio Lumen {
+    Lucet,
+    Tenebrae
+}
+
+functio narra(Lumen l) → numerus {
+    discerne l {
+        casu Lucet {
+            redde 1
+        }
+        casu Tenebrae {
+            redde 0
+        }
+    }
+}

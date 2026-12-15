@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "geolib:attribute" attribute
+
+@ public
+class Geometry {
+    mut list<attribute.Attribute> attributes
+
+    fn attribute_scalar_count(string name) → int ∪ none {
+        let attribute.Attribute ∪ none found ← self.attributes.find(
+            fn (attribute.Attribute attr) capture → bool ∴ attr.name ≡ name
+        )
+        return found?scalar_count()
+    }
+}
+
+@ public
+fn sample() → Geometry {
+    return Geometry {
+        attributes = [
+            attribute.Attribute { name = "width", count = 3 },
+            attribute.Attribute { name = "height", count = 7 }
+        ]
+    }
+}

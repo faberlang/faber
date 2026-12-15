@@ -1,0 +1,42 @@
++++ toml
+origin = "crates/radix-hir-rust/src/expr/bytes_list_regroup_emit_test.rs::primitive_bytes_regrouping_executes_each_width_and_recovers_ragged_lengths"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Byte lists regroup into 16 and 32 bit numbers in either byte order, and
+# back; a ragged length takes the recovery value instead of a partial cell.
+main {
+    let list<b8> raw ← |01 02 03 04 05 06 07 08|
+    console.out ⇇ "§\n"(raw ↦ list<u16> via le)
+    console.out ⇇ "§\n"(raw ↦ list<u16> via be)
+    console.out ⇇ "§\n"(raw ↦ list<i16> via be)
+    console.out ⇇ "§\n"(raw ↦ list<u32> via le)
+    console.out ⇇ "§\n"(raw ↦ list<u32> via be)
+    console.out ⇇ "§\n"(|ff ff ff fe 00 00 00 05| ↦ list<i32> via be)
+    console.out ⇇ "§\n"(raw ↦ list<b16> via be)
+    console.out ⇇ "§\n"(raw ↦ list<b32> via le)
+    let list<u16> halves ← raw ↦ list<u16> via le
+    console.out ⇇ "§\n"(halves ↦ list<b8> via be)
+    console.out ⇇ "§\n"(|01 02 03| ↦ list<u16> via le ⊥ [])
+    console.out ⇇ "§\n"(|01 02 03 04 05| ↦ list<u32> via be ⊥ [7])
+    console.out ⇇ "§\n"(|| ↦ list<u16> via le ⊥ [7])
+}
+
++++ text stdout
+[513, 1027, 1541, 2055]
+[258, 772, 1286, 1800]
+[258, 772, 1286, 1800]
+[67305985, 134678021]
+[16909060, 84281096]
+[-2, 5]
+[0x0102, 0x0304, 0x0506, 0x0708]
+[0x04030201, 0x08070605]
+[0x02, 0x01, 0x04, 0x03, 0x06, 0x05, 0x08, 0x07]
+[]
+[7]
+[]

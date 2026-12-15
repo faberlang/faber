@@ -1,0 +1,236 @@
+# Rows carried by en/la while translated packs currently render the source message.
+# Budgets count absent message/help rows; reductions below reflect retired catalogue rows.
+# 2026-11-10: -24 each for ar, hi, th-TH, vi, zh-Hans and zh-Hant after
+# the merged diagnostic catalogue dropped retired rows.
+# 2026-11-10: +5 each (all six packs) for the GAS001 base row and its two
+# generic AIR provider/import issue rows. The en and la packs own these rows;
+# translated packs retain the producer message until they translate them.
+# 2026-11-10: +10 each for the five SEM010.reducta_range_source_* rows
+# (message + help each); en/la carry them, translated packs defer translation.
+# 2026-11-11: +2 each for PKG001.package_target_unsupported message/help;
+# en/la carry the issue row, translated packs budget the absent translation.
+# 2026-11-12: diagnostic rows for LOCALE003, SEM060-SEM064 and WARN018-WARN033
+# were translated in the remaining packs; budgets now reflect the smaller debt.
+# 2026-11-22: +2 each for the PKG001.invalid_mir_runtime_generic_shape_has_no_
+# stable_formal_carrier_witness row (MIR-lowering refusal, message + help);
+# en/la carry it, translated packs keep the compact identity until translated.
+# 2026-11-22: +6 each for the PARSE010 callable-posture order and hook-generator rows
+# and the PARSE020 entry-generator row (message + help each); en/la carry them,
+# translated packs defer the translation.
+# 2026-11-22: +2 each for the PARSE010 underscore_name_slot_retired and
+# name_hole_writable_refused rows (message + help); en/la carry them, translated packs budget the absent translation.
+# 2026-11-22: +16 each after the async-surface retirement added seven PARSE010
+# issue message/help pairs and filled the English expected-entry diagnostic wording.
+# 2026-11-22: -2 each after the translated packs gained the rows main translated since the merge base.
+# 2026-11-23: +2 each for SEM011.issues.kernel_slice_unproven (message + help);
+# en/la carry it, translated packs budget the absent translation.
+# 2026-11-23: +2 each for CODEGEN001.issues.mir_wasm_read_all_unsupported_not_yet
+# (message + help); en/la carry it, translated packs budget the absent translation.
+# 2026-11-23: +2 each for CODEGEN001.issues.mir_wasm_read_line_unsupported_not_yet
+# (message + help); en/la carry it, translated packs budget the absent translation.
+# 2026-11-24: +4 each for the `before`/`until` retired range-word keyword rows and
+# the PARSE001.range_keyword_retired message/help pair; en owns the words, la owns
+# the diagnostic rows, and translated packs budget the absent translation.
+# 2026-11-24: +4 each for the two Rust projected/contract alias conflict rows
+# (message + help each); en/la carry them, translated packs budget the absent translation.
+# 2026-11-24: +28 each for the three rebound-alias refusal rows (message + help
+# each) and the en rows added after the last budget update (WARN021 and the
+# WebAssembly tensor-lift rows); en/la carry the refusals, translated packs
+# budget the absent translation.
+# 2026-11-25: +14 each for the seven lockstep reduction rows (six PARSE001
+# refusals and the SEM008 lowering refusal, message + help each); en/la carry
+# them, translated packs budget the absent translation.
+# 2026-11-25: +2 each for PARSE022.issues.itera_binder_type_before_name
+# (message + help); en/la carry it, translated packs budget the absent translation.
+# 2026-11-28: +2 each for PARSE022.issues.scan_binder_type_before_name
+# (message + help); en/la carry it, translated packs budget the absent translation.
+# 2026-11-25: +8 each for the four SEM010 field-walk refusal rows (message + help
+# each); en/la carry them, translated packs budget the absent translation.
+# 2026-11-25: -2 each after the translated packs gained SEM008.capacity_hole_requires_size
+# (message + help); en/la carried the row.
+# 2026-11-25: +2 each for SEM011.issues.numeric_param_cross_module_unspecialized
+# (message + help); en/la carry it, translated packs budget the absent translation.
+# 2026-11-25: +26 each, measured on main after recent en/la row additions
+# (reconciles the absent-rows ledger with the live packs).
+# 2026-11-25: +2 each for SEM011.issues.index_range_not_contained (message + help);
+# en/la carry it, translated packs budget the absent translation.
+# 2026-11-26: +6 each for SEM011.issues.int_bit_width_out_of_range,
+# SEM016.issues.list_b32_to_tensor_length_mismatch, and
+# SEM008.issues.nucleum_packed_tensor_write_unsupported (message + help each);
+# en/la carry them, translated packs budget the absent translation.
+# 2026-11-27: +8 each, measured on main (reconciles the ledger with the live
+# packs after the en `answer_*` rename rows and the page-param SEM011 rows
+# landed; en/la carry them, translated packs budget the absent translation).
+# 2026-11-27: +4 each for the PARSE001.issues.thread_mode_unknown and
+# thread_mode_missing rows (message + help each); en/la carry them, translated
+# packs budget the absent translation.
+# 2026-11-27: +6 each for the itera head-tail rows (PARSE001.issues.
+# itera_binder_conversio_requires_name, PARSE001.issues.reducta_carry_binder_
+# conversio_refused and SEM008.issues.itera_binder_conversio_series_pending,
+# message + help each); en/la carry them, translated packs budget the absent
+# translation.
+# 2026-11-28: +18 each for the carried-reduce Part 2 semantic and target-refusal
+# rows (7 SEM010 issues, SEM033.reducta_carry_fallthrough, and CODEGEN001.
+# reducta_carry_target_unsupported_not_yet, message + help each); en/la carry
+# them, translated packs budget the absent translation.
+# 2026-11-28: -2 each after retiring SEM010.issues.ranged_policy_float_store_not_built
+# (message + help) when ranged float store lowering landed (prior work, prior work).
+# 2026-11-29: +2 each for SEM067.issues.explicit_value_needs_marker (message + help);
+# en/la carry it, translated packs budget the absent translation.
+# 2026-11-29: +16 each for CODEGEN001.issues.mir_wasm_kernel_body_unsupported,
+# mir_wasm_tensor_lift_arity_unsupported, tensor_lift_destination_unsupported,
+# tensor_lift_op_unsupported_not_yet, tensor_lift_operand_width_unsupported_not_yet,
+# tensor_lift_result_unsupported, tensor_lift_source_unsupported and
+# tensor_lift_unsupported (message + help each); en/la carry them, translated packs
+# budget the absent translation.
+# SEM010.reducta_lockstep_shape_unproven: message and help in en/la.
+# 2026-11-28: +8 each for parameterized-float and `.ldexp(k)` rows
+# (PARSE040.issues.param_float_arity, SEM008.issues.param_float_extent_not_static,
+# SEM008.issues.param_float_invalid_format, SEM011.issues.ldexp_exponent_must_be_integer;
+# message + help each); en/la carry them, translated packs budget the absent translation.
+# 2026-11-29: -2 each for the removed SEM008 itera series conversion refusal.
+# 2026-11-29: +2 each for PKG001.issues.invalid_mir_applied_class_field_materialization_
+# limit_exceeded (message + help); en/la carry it, translated packs budget the absent
+# translation.
+# 2026-11-29: +16 each for `<via V>` policy-generic rows (PARSE016.generic_param_after_via,
+# PARSE016.generic_policy_default_unsupported, PARSE030.call_trailing_via_policy,
+# SEM008.generic_policy_argument_in_type_position, SEM011.generic_policy_arg_required,
+# SEM011.generic_policy_arg_invalid, SEM057.via_marker_required, SEM057.via_marker_unexpected,
+# message + help each); en/la carry them, translated packs budget the absent translation.
+# 2026-11-29: +34 each for first-class complex<T> / cf32 / cf64 diagnostic rows
+# (PARSE040.complex_sugar_bracket_form, 5 SEM008 component rows, 5 SEM011 op/field/arity rows,
+# 2 SEM004 field rows, 3 SEM016 via/endian rows, CODEGEN001.complex_type_target_unsupported_not_yet;
+# message + help each); en/la carry them, translated packs budget them.
+# 2026-11-29: +4 each for reduction binder PARSE022 and SEM010 rows.
+# 2026-11-29: +2 each for CODEGEN001.issues.mir_wasm_binary_encode_failed (message +
+# help); en/la carry it, translated packs budget the absent translation.
+# 2026-11-29: +4 each for SEM016.issues.matrix_conversion_shape_mismatch and
+# SEM016.issues.matrix_conversion_requires_shaped_arrow (message + help each); en/la
+# gained them with the linked-Wasm artifact plans without a budget bump, so the +4
+# reduction binder entry above landed on numbers already 4 short of this debt.
+# 2026-11-29: +14 each for later en/la rows:
+# CODEGEN001.issues.unsupported_mir_lowering_reduction_binder_conversion_prelude_not_yet,
+# CODEGEN001.issues.rust_reduction_prelude_unsupported_not_yet,
+# SEM010.issues.pure_capture_mutation_forbidden,
+# SEM011.issues.slice_view_size_required, SEM011.issues.slice_view_size_not_static,
+# SEM011.issues.slice_view_requires_byte_list, SEM011.issues.slice_view_target_unsupported
+# (message + help each); en/la carry them, translated packs budget the absent translation.
+# 2026-11-29: +4 each for readonly SEM010 parameter and mutation diagnostics
+# (message + help each); en/la carry them, translated packs budget them.
+# 2026-11-29: +12 each for unbounded host loop diagnostics (PARSE001.implied_range_infinity_refused,
+# SEM008.nucleum_unbounded_loop, SEM010.unbounded_range_{outside_loop,inclusive_refused,thread_refused},
+# CODEGEN001.unbounded_range_loop_target_unsupported_not_yet; message + help each); en/la carry them.
+# 2026-11-30: +6 each for three SEM008 policy hole rows (message + help);
+# en/la carry them, translated packs budget the absent translation.
+# 2026-11-30: +14 each to reconcile existing absent rows with the live packs;
+# +10 each for five SEM010 reduction prelude issue message/help pairs.
+# 2026-12-01: -2 each to the measured live-pack counts; the 2026-11-30
+# reconciliation set every budget two above the packs it measured (verified
+# by recounting the absent rows per pack; no pack rows changed).
+# 2026-11-30: +2 each for SEM054 bounded ref view closure capture;
+# +4 each reconciles pre-existing absent rows in the live packs.
+# +2 for the browser glue unresolved-import message and help.
+# 2026-11-30: +2 each for the bounded ref view return diagnostic.
+# 2026-12-01: +6 each for SEM010.issues.reducta_unknown_operator,
+# SEM010.issues.scan_unknown_operator, and SEM010.issues.sort_unknown_direction
+# (message + help each); en/la carry them, translated packs budget the absent translation.
+# 2026-12-01: +6 each to reconcile remaining absent rows measured in the live packs.
+# 2026-12-01: +2 each for SEM014 cannot_infer_size_param message and help.
+# +2 each for SEM008.issues.filum_group_reduction_mode (message and help).
+# 2026-12-01: +2 each for SEM010 equality_field_not_comparable message and help.
+# +2 each for SEM010.issues.filum_group_nested (message and help).
+# 2026-12-01: -2 each after dropping PARSE001.issues.range_keyword_retired (message + help)
+# along with the `before`/`until` retired range-word keyword rows when infix word ranges were removed.
+# 2026-12-01: +2 each for PKG001.issues.package_edition_unsupported (message + help);
+# en/la carry it, translated packs budget the absent translation.
+# 2026-12-01: reconcile pre-existing absent rows on main plus +2 each for
+# SEM008.issues.policy_hole_conflict (message + help); en/la carry it.
+# 2026-12-01: +4 each for SEM010.issues.inclusion_requires_set and
+# SEM010.issues.inclusion_operand_type_mismatch (message + help each); en/la carry them.
+# 2026-12-01: +10 each for five SEM011.issues.shaped_compare_* rows
+# (requires_shaped, family_mismatch, numeric_element_required, shape_mismatch,
+# element_type_mismatch; message + help each); en/la carry them.
+# 2026-12-01: +2 each for LOCALE005 (deprecated locale spelling, message + help);
+# en/la carry it, translated packs budget the absent translation.
+# 2026-12-01: +12 each for `for ... until` (`donec`) stop-guard diagnostics
+# (PARSE001.issues.{itera_donec_after_si,itera_duplicate_donec,itera_duplicate_si,reducta_donec_refused},
+# SEM008.issues.{itera_donec_multi_head_refused,itera_donec_filum_refused}; message + help each);
+# en/la carry them, translated packs budget the absent translations.
+# 2026-12-01: +2 for es, pt-BR, de, fr, ru for E1772 (VerteSourceNotConstructor,
+# SEM011.issues.verte_source_not_constructor, message + help); en/la and the
+# other translated packs carry it.
+# 2026-12-01: +2 each for E1788 (ConversionViaPolicyParamInferredSink,
+# SEM016.issues.conversio_via_policy_param_inferred_sink, message + help);
+# en/la carry it, translated packs budget the absent translation.
+# 2026-12-01: +2 each for E1791 (ReductionParamRequiresExpectedType,
+# SEM008.issues.reducta_param_requires_expected_type, message + help);
+# en/la carry it, translated packs budget the absent translation.
+# 2026-12-01: +8 each for I0009 (deprecated API use), I0010 (deprecated @ radix),
+# E1792 (faber_directive_invalid), and E1793 (faber_policy_target_invalid) (message + help each);
+# en/la carry them, translated packs budget the absent translation.
+# 2026-12-01: +4 each for E1794 (ModifierLiberRetired, PARSE001.issues.modifier_liber_retired)
+# and E1795 (CaptureOnFunctionDecl, PARSE001.issues.capture_on_function_decl), message + help
+# each; en/la carry them, translated packs budget the absent translation.
+# 2026-12-01: +4 each for missing help rows added to en/la (E0051, E0052, E0470, I0001).
+# 2026-12-01: +10 each for es, pt-BR, de, fr, ru for E1796..E1800 (parameterized
+# bits[W] diagnostics, message + help each); en, la, ar, hi, th-TH, vi, zh-Hans,
+# and zh-Hant carry them.
+# 2026-12-01: +2 each for E1801 (KernelAnnotationHeadRetired, PARSE018.issues.kernel_annotation_head_retired),
+# message + help; en/la carry it, translated packs budget the absent translation.
+# 2026-12-02: -2 each after retiring E0990 (ReductionBinderConversionUnsupported,
+# SEM010.issues.reducta_binder_conversio_unsupported, message + help); lockstep
+# reducta binder conversions are ruled language.
+# 2026-12-02: +3 each: +2 for the new E1821 row
+# (ReductionBinderConversionTargetUnsupportedNotYet message + help), and +1 to
+# reconcile a pre-existing E1818.help absent from translated packs.
+# 2026-12-01: +10 each for E1802..E1806 (parameterized decimal arity/bounds and <decimal D>
+# generic parameter diagnostics, message + help each); en/la carry them, translated packs
+# budget the absent translations.
+# 2026-12-02: +4 each for E1807 (InferredMutPolicyValue, SEM011.inferred_mut_policy_value)
+# and E1808 (UnionMembersDifferOnlyInPolicy, SEM008.union_members_differ_only_in_policy),
+# message + help each; en/la carry them, translated packs budget the absent translation.
+# 2026-12-02: retired E1158 (GlyphRoundingTensorUnsupported, message + help);
+# dropped from all 13 packs (no absent-rows budget changes needed).
+# 2026-12-02: +18 each for E1720..E1724, E1741, E1765, E1789, E1790 (message +
+# help each) added to en in prior work; translated packs budget the absent translations.
+# 2026-12-02: +298 each for the 149 remaining registered diagnostic codes added
+# to en and la for exact 1-to-1 DIAGNOSTIC_CODES parity; translated
+# packs budget the absent translations.
+# 2026-12-02: +8 each for E1809..E1812 (StaticAllocationForbidden, StaticCallForbidden,
+# StaticCaptureForbidden, StaticAsyncForbidden; message + help each); en/la carry them,
+# translated packs budget the absent translations.
+# 2026-12-02: retired E1296 (U64SignedArithmeticRequiresConversion, message + help);
+# dropped from all 13 packs (no absent-rows budget changes needed).
+# 2026-12-02: retired E1309, E1311, E1312, E1313 (words_arithmetic_refused,
+# words_operand_mismatch, words_ordering_refused, words_shift_refused) dropped
+# from all 13 packs; +10 each for E1813..E1817 (ParamWordsArity, ParamPagesArity,
+# WordsPagesAngleSyntaxRetired, ParamWordsExtentNotStatic, ParamPagesExtentNotStatic;
+# message + help each) carried by en/la while translated packs budget absent rows.
+# E1820: failable promise discard message and help.
+# 2026-12-02: +2 each for E1822 (GlyphImaginaryOperandsUnsupported,
+# SEM011.glyph_imaginary_operands_unsupported, message + help); en/la carry it,
+# translated packs budget the absent translation.
+# 2026-12-02: +12 each for E1823..E1828 (ForLoopWhileAfterFilter,
+# ForLoopDuplicateWhile, ForLoopMixedTerminationGuards, ReduceWhileRefused,
+# ForLoopWhileMultiHeadRefused, ForLoopWhileThreadRefused; message + help each)
+# carried by en/la while translated packs budget the absent translations.
+# E1829: deferred-error promise carrier refusal message and help.
+# E1830: retired complex call constructor message and help.
+# E1831: ambiguous tight-minus after prefix math word message and help.
+# W0066: discarded pure expression statement warning message and help.
+# 2026-12-03: retired all remaining absent-row debt across all 11 translated packs.
+# 2026-12-03: E1834 (WrongLocaleAnnotationField) landed translated in all 13
+# packs, so the zero budgets are unchanged.
+[budget]
+ar = 0
+he = 0
+hi = 0
+"th-TH" = 0
+vi = 0
+"zh-Hans" = 0
+"zh-Hant" = 0
+es = 0
+"pt-BR" = 0
+de = 0
+fr = 0
+ru = 0

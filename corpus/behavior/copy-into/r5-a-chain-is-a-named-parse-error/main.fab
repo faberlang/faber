@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/copy_into_test.rs::r5_a_chain_is_a_named_parse_error"
+locale = "en"
+diagnostics = ["E0393"]
+
++++ faber
+fn t(tf32[3, 3] a, mut tf32[3, 3] b, mut tf32[3, 3] c) → void {
+    b ⇇ c ⇇ a
+}
+main {}

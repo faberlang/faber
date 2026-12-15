@@ -1,0 +1,11 @@
++++ toml
+locale = "la"
+diagnostics = ["E1090"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<f32> xs ← [1.0, 2.0]
+    console.out ⇇ "§\n"(xs ≢ 2.0)
+}

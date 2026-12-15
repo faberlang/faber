@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"("before")
+
+    if true {
+        for exclusive 0 step 0 with inclusive -1 let i with j {
+            console.out ⇇ "§ §\n"(i, j)
+        }
+
+        console.out ⇇ "§\n"("unreachable after loop")
+    }
+
+    console.out ⇇ "§\n"("unreachable after branch")
+}
+
++++ text stdout
+before

@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/mutating_intrinsic_test.rs::fixum_field_list_contents_stay_mutable"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Punctum {
+    sit lista<numerus> xs
+}
+
+incipit {
+    varia Punctum p ← Punctum { xs = [] }
+    p.xs.appende(3)
+    console.out ⇇ "§\n"(p.xs)
+}

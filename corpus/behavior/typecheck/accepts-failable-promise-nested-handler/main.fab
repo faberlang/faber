@@ -1,0 +1,28 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio fetch() fiet → numerus ⇥ textus { iace "bad" }
+functio fail() → numerus ⇥ textus { iace "bad" }
+functio consume(fiet<numerus ⇥ textus> p) → bivalens { redde consume(p) }
+functio test() {
+    sit fiet<numerus ⇥ textus> pending ← fetch()
+
+    fac {
+        fac { sit numerus n ← fail() }
+        cape inner { console.out ⇇ "§\n"( inner) }
+
+        consume(pending)
+        sit numerus n ← fail()
+    }
+    cape outer { console.out ⇇ "§\n"( outer) }
+}
+incipit {}

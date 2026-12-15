@@ -1,0 +1,22 @@
++++ toml
+origin = "issue 8062"
+locale = "en"
+diagnostics = ["E0866"]
+
++++ faber
+import from "norma:console"
+
+fn out_of_range<decimal D>() → D {
+    return 999.0
+}
+
+fn out_of_range_int<decimal D>() → D {
+    return 999
+}
+
+main {
+    let decimal[8, 2] a ← out_of_range<decimal[8, 2]>()
+    let decimal[8, 2] b ← out_of_range_int<decimal[8, 2]>()
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+}

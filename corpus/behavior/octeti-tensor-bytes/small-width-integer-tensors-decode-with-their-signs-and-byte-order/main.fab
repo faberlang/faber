@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/octeti_tensor_test.rs::bytes_tensor_boxed_small_widths"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An i8 element is a signed byte, an i16 element reads little-endian with its
+# sign, and a u16 element reads big-endian when asked.
+main {
+    let list<b8> a ← [1, 255, 128]
+    let tensor<i8, [3]> signed ← a ↦ tensor<i8, [3]>
+    console.out ⇇ "§ § §\n"(signed[[0]], signed[[1]], signed[[2]])
+    let list<b8> b ← [255, 255, 0, 128]
+    let tensor<i16, [2]> wide ← b ↦ tensor<i16, [2]> via le
+    console.out ⇇ "§ §\n"(wide[[0]], wide[[1]])
+    let list<b8> c ← [18, 52, 255, 254]
+    let tensor<u16, [2]> big ← c ↦ tensor<u16, [2]> via be
+    console.out ⇇ "§ §\n"(big[[0]], big[[1]])
+}
+
++++ text stdout
+1 -1 -128
+-1 -32768
+4660 65534

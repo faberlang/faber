@@ -1,0 +1,45 @@
++++ toml
+embed = true
+category = "console"
+term = "line"
+kind = "case"
+locale = "en"
+grammar = ["fab_file", "toml_section", "faber_section", "file_section", "stream_section"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut int total ← 0
+
+    for ∞ {
+        let string ∪ none next ← console.read_line()
+
+        if next ≡ null {
+            break
+        }
+
+        do {
+            total ← total + (next coalesce "" ↦ int)
+        }
+        catch err {
+            console.err ⇇ "skipped: «§»\n"(next coalesce "")
+        }
+    }
+
+    console.out ⇇ "total §\n"(total)
+}
+
++++ text stdin
+10
+forty
+32
+
++++ text stdout
+total 42
+
++++ text stderr
+skipped: «forty»

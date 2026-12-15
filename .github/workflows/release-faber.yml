@@ -1,0 +1,358 @@
+# Manual / Nightly Release Faber — manual `workflow_dispatch` runner (including `nightly: true`).
+#
+# Regular minor releases are driven by `.github/workflows/needs-release.yml` (triggered by the
+# `needs:release` label on a `Release Faber vX.Y.Z` tracking issue, building & publishing from
+# `release/vX.Y.Z` before merging back into `main`). This workflow stays available for manual
+# dispatches and nightly prerelease builds (`nightly: true`).
+#
+#   plan     read crates/faber/Cargo.toml; check release state in faberlang/releases
+#   build    locked release build per target, leakage scan, dev-kit verify,
+#            package, smoke
+#   publish  upload as a draft, download it back and check it, make it public,
+#            tag faber/vX.Y.Z (unless nightly)
+#   tap      Formula/faber.rb in faberlang/homebrew-tap (unless nightly)
+#
+# FABER_PUBLISH_TOKEN must belong to a radix admin (the `tags: admins only`
+# ruleset blocks every other actor from creating faber/vX.Y.Z) and needs
+# contents read/write on faberlang/faber, faberlang/releases, and faberlang/homebrew-tap.
+name: Release Faber
+
+on:
+  workflow_dispatch:
+    inputs:
+      nightly:
+        description: Publish a nightly prerelease of main (no version bump, notes or tap)
+        type: boolean
+        default: false
+
+concurrency:
+  group: faber-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_REPO: faberlang/releases
+  TAP_REPO: faberlang/homebrew-tap
+  GIT_AUTHOR_NAME: Ian Zepp
+  GIT_AUTHOR_EMAIL: 757705+ianzepp@users.noreply.github.com
+  GIT_COMMITTER_NAME: Ian Zepp
+  GIT_COMMITTER_EMAIL: 757705+ianzepp@users.noreply.github.com
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      release: ${{ steps.plan.outputs.release }}
+      published: ${{ steps.plan.outputs.published }}
+      tag: ${{ steps.plan.outputs.tag }}
+      nightly: ${{ steps.plan.outputs.nightly }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read version and release state
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.FABER_PUBLISH_TOKEN }}
+          NIGHTLY: ${{ github.event_name == 'workflow_dispatch' && inputs.nightly && 'true' || 'false' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${GH_TOKEN}" ]]; then
+            echo "::error::FABER_PUBLISH_TOKEN is not set; see the header of this workflow" >&2
+            exit 1
+          fi
+          version="$(
+            awk '
+              /^\[package\]/ { in_package=1; next }
+              /^\[/ && in_package { exit }
+              in_package && /^version[[:space:]]*=/ { gsub(/"/, "", $3); print $3; exit }
+            ' crates/faber/Cargo.toml
+          )"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::crates/faber/Cargo.toml version must look like 1.20.0; got '${version}'" >&2
+            exit 1
+          fi
+          tag="faber-v${version}"
+          if [[ "$NIGHTLY" == "true" ]]; then
+            tag="faber-v${version}-nightly.$(date -u +%Y%m%d)"  # one nightly a day
+          fi
+          if out="$(gh release view "$tag" --repo "$RELEASE_REPO" --json isDraft -q .isDraft 2>&1)"; then
+            if [[ "$out" == "false" ]]; then state=published; else state=draft; fi
+          elif [[ "$out" == *"release not found"* ]]; then
+            state=none
+          else
+            echo "::error::cannot read ${RELEASE_REPO} ${tag}: ${out}" >&2
+            exit 1
+          fi
+          published=false
+          [[ "$state" == "published" ]] && published=true
+          release=true
+          echo "faber ${version}: ${RELEASE_REPO} ${tag} is ${state}; release=${release}"
+          {
+            echo "version=${version}"
+            echo "published=${published}"
+            echo "release=${release}"
+            echo "tag=${tag}"
+            echo "nightly=${NIGHTLY}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Validate release intent
+        if: steps.plan.outputs.release == 'true' && steps.plan.outputs.published == 'false' && steps.plan.outputs.nightly != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripta/validate-release-manifest release-manifest.yaml \
+            --expected-version "${{ steps.plan.outputs.version }}" \
+            --source-identity "${{ github.sha }}"
+          notes="packaging/release/notes/v${{ steps.plan.outputs.version }}.md"
+          if [[ ! -f "$notes" ]]; then
+            echo "::error::missing release notes: ${notes}" >&2
+            exit 1
+          fi
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: plan
+    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.published == 'false'
+    # Local runners (operator 2026-11-23: hosted macOS minutes cost ~$35 a month for nightlies), for
+    # nightlies and version-bump releases alike: macOS on a studio's dedicated `faber-build` lane
+    # (persistent warm target dir shared with Build faber), Linux on hub's dedicated `faber-build`
+    # lane (`build runner`). Both carry the pinned Rust 1.99.1 already, so the toolchain
+    # action runs only on a hosted runner. The runner's target dir lies outside the checkout, so
+    # locked-release-build remaps it and the leakage scan checks it.
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: [self-hosted, faber-build, Linux]
+            target: x86_64-unknown-linux-gnu
+          - runner: [self-hosted, faber-build, macOS]
+            target: aarch64-apple-darwin
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - name: Prepare lane
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -n "${LANE_REPO:-}" ]; then
+            if [ -d "$LANE_REPO/.git" ]; then
+              find "$LANE_REPO/.git" -name '*.lock' -delete 2>/dev/null || true
+              git -C "$LANE_REPO" config core.hooksPath /dev/null
+            fi
+            git -C "$LANE_REPO" fetch -q origin "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null || true
+            git -C "$LANE_REPO" show "origin/main:.github/lane/prepare" > "$RUNNER_TEMP/prepare" 2>/dev/null \
+              || cp "$(command -v lane-prepare)" "$RUNNER_TEMP/prepare"
+            repo=$(bash "$RUNNER_TEMP/prepare" "$COMMIT")
+            echo "REPO_DIR=$repo" >> "$GITHUB_ENV"
+            echo "USE_CHECKOUT=0" >> "$GITHUB_ENV"
+          else
+            echo "REPO_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+            echo "USE_CHECKOUT=1" >> "$GITHUB_ENV"
+          fi
+      - name: Check out source
+        if: env.USE_CHECKOUT == '1'
+        uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain and target
+        if: runner.environment == 'github-hosted'
+        uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build, verify, and package Faber
+        shell: bash
+        working-directory: ${{ env.REPO_DIR }}
+        run: |
+          rm -rf dist "$RUNNER_TEMP/release-dist"
+          scripta/locked-release-build "${{ matrix.target }}"
+          mkdir -p "$RUNNER_TEMP/release-dist"
+          cp dist/faber-v${{ env.VERSION }}-${{ matrix.target }}.tar.gz \
+             dist/faber-v${{ env.VERSION }}-${{ matrix.target }}.tar.gz.sha256 \
+             dist/faber-v${{ env.VERSION }}-${{ matrix.target }}.identity.json \
+             "$RUNNER_TEMP/release-dist/"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: faber-${{ env.VERSION }}-${{ matrix.target }}
+          path: |
+            ${{ runner.temp }}/release-dist/faber-v${{ env.VERSION }}-${{ matrix.target }}.tar.gz
+            ${{ runner.temp }}/release-dist/faber-v${{ env.VERSION }}-${{ matrix.target }}.tar.gz.sha256
+            ${{ runner.temp }}/release-dist/faber-v${{ env.VERSION }}-${{ matrix.target }}.identity.json
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: [plan, build]
+    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.published == 'false'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      NIGHTLY: ${{ needs.plan.outputs.nightly }}
+      GH_TOKEN: ${{ secrets.FABER_PUBLISH_TOKEN }}
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Check out release notes
+        uses: actions/checkout@v4
+        with:
+          path: radix
+          sparse-checkout: |
+            packaging/release
+            scripta
+
+      - name: Publish release
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$TAG"
+          notes="radix/packaging/release/notes/v${VERSION}.md"
+          title="Faber ${VERSION}"
+          if [[ "$NIGHTLY" == "true" ]]; then
+            notes="$(mktemp)"
+            title="Faber ${VERSION} nightly $(date -u +%Y-%m-%d)"
+            printf 'Nightly build of main at %s (%s UTC).\n\nBuilt and verified like a release (locked build, leakage scan, dev-kit verify, archive smoke test); no target-language test gates it. Not a release: prefer the latest non-prerelease Faber.\n' \
+              "$GITHUB_SHA" "$(date -u '+%Y-%m-%d %H:%M')" > "$notes"
+          fi
+          state="$(gh release view "$tag" --repo "$RELEASE_REPO" --json isDraft -q .isDraft 2>/dev/null || echo none)"
+          if [[ "$state" == "false" ]]; then
+            echo "${tag} is already public"
+            exit 0
+          fi
+          if [[ "$state" == "true" ]]; then
+            echo "removing the draft a failed run left behind"
+            gh release delete "$tag" --repo "$RELEASE_REPO" --yes
+          fi
+          gh release create "$tag" dist/* \
+            --repo "$RELEASE_REPO" \
+            --title "$title" \
+            --notes-file "$notes" \
+            --draft
+          # Check what was uploaded, not what was built, before anyone can see it.
+          check="$(mktemp -d)"
+          gh release download "$tag" --repo "$RELEASE_REPO" --dir "$check"
+          (cd "$check" && sha256sum -c ./*.sha256)
+          python3 - "$check" "$VERSION" "$GITHUB_SHA" <<'PY'
+          import hashlib
+          import json
+          import sys
+          from pathlib import Path
+
+          root = Path(sys.argv[1])
+          version, commit = sys.argv[2:]
+          expected_targets = {"x86_64-unknown-linux-gnu", "aarch64-apple-darwin"}
+          identities = sorted(root.glob("*.identity.json"))
+          if len(identities) != len(expected_targets):
+              raise SystemExit(f"expected two archive identity receipts, found {len(identities)}")
+          seen = set()
+          for identity_path in identities:
+              identity = json.loads(identity_path.read_text(encoding="utf-8"))
+              target = identity["target"]
+              archive = root / identity["archive"]
+              checksum = root / identity["checksumFile"]
+              if target in seen or target not in expected_targets:
+                  raise SystemExit(f"unexpected or duplicate native target: {target}")
+              seen.add(target)
+              digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+              recorded, basename = checksum.read_text(encoding="utf-8").split()
+              if (identity["version"] != version or identity["sourceCommit"] != commit or
+                      identity["archiveSha256"] != digest or recorded != digest or
+                      basename != archive.name or
+                      identity["verification"] != "dev-kit verification and release archive smoke test passed" or
+                      not identity["toolchain"]["rustc"].startswith("rustc 1.99.1 ")):
+                  raise SystemExit(f"release identity verification failed: {identity_path.name}")
+              print(f"verified release identity: {archive.name} sha256:{digest}")
+          if seen != expected_targets:
+              raise SystemExit(f"missing native target identities: {expected_targets - seen}")
+          PY
+          if [[ "$NIGHTLY" != "true" ]]; then
+            python3 radix/scripta/validate-release-manifest radix/release-manifest.yaml \
+              --launcher-archive "$check/faber-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+              --launcher-archive "$check/faber-v${VERSION}-aarch64-apple-darwin.tar.gz"
+          fi
+          if [[ "$NIGHTLY" == "true" ]]; then
+            gh release edit "$tag" --repo "$RELEASE_REPO" --draft=false --prerelease --latest=false
+          else
+            gh release edit "$tag" --repo "$RELEASE_REPO" --draft=false --latest
+          fi
+
+      - name: Tag the release commit
+        if: needs.plan.outputs.nightly != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="faber/v${VERSION}"
+          if existing="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" -q .object.sha 2>/dev/null)"; then
+            if [[ "$existing" != "$GITHUB_SHA" ]]; then
+              echo "::error::${tag} already points at ${existing}, not ${GITHUB_SHA}" >&2
+              exit 1
+            fi
+            echo "${tag} already tags ${GITHUB_SHA}"
+            exit 0
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${tag}" -f sha="${GITHUB_SHA}" >/dev/null
+          echo "tagged ${GITHUB_SHA} ${tag}"
+
+      - name: Prune old nightlies
+        if: needs.plan.outputs.nightly == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Keep the newest 14 nightlies; real releases are never touched.
+          gh api --paginate "repos/${RELEASE_REPO}/releases" -q '.[] | select(.tag_name | test("^faber-v.*-nightly\\.[0-9]{8}$")) | .tag_name' \
+            | sort -t. -k4 -r | tail -n +15 | while read -r old; do
+              echo "pruning ${old}"
+              gh release delete "$old" --repo "$RELEASE_REPO" --yes --cleanup-tag
+            done
+
+  tap:
+    name: Update Homebrew tap
+    needs: [plan, publish]
+    if: >-
+      always() && needs.plan.outputs.release == 'true' && needs.plan.outputs.nightly != 'true' &&
+      (needs.publish.result == 'success' || needs.plan.outputs.published == 'true')
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      GH_TOKEN: ${{ secrets.FABER_PUBLISH_TOKEN }}
+    steps:
+      - name: Check out the formula writer
+        uses: actions/checkout@v4
+        with:
+          path: radix
+          sparse-checkout: scripta
+
+      - name: Write and push the formula
+        shell: bash
+        run: |
+          set -euo pipefail
+          current="$(gh api "repos/${TAP_REPO}/contents/Formula/faber.rb" -q .content 2>/dev/null | base64 -d || true)"
+          if grep -Fq "version \"${VERSION}\"" <<<"$current"; then
+            echo "${TAP_REPO} already carries faber ${VERSION}"
+            exit 0
+          fi
+          sums="$(mktemp -d)"
+          gh release download "faber-v${VERSION}" --repo "$RELEASE_REPO" --pattern '*.sha256' --dir "$sums"
+          git clone -q "https://x-access-token:${GH_TOKEN}@github.com/${TAP_REPO}.git" tap
+          mkdir -p tap/Formula
+          python3 radix/scripta/homebrew-formula --version "$VERSION" --checksums "$sums" --out tap/Formula/faber.rb
+          cd tap
+          git add Formula/faber.rb
+          git commit -q -m "faber ${VERSION}"
+          git push -q origin HEAD:main

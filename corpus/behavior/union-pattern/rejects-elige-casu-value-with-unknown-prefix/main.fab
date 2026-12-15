@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_pattern_test.rs::rejects_elige_casu_value_with_unknown_prefix"
+locale = "la"
+diagnostics = ["E0512"]
+
++++ faber
+importa ex "norma:console"
+
+discretio A { X }
+
+functio f(A a) → textus {
+    elige a {
+        casu missing.A.X { redde "x" }
+        ceterum { redde "?" }
+    }
+}
+
+incipit {
+    sit A a ← A.X
+    console.out ⇇ "§\n"( f(a))
+}

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::bare_optio_annotation_requires_identifier"
+locale = "la"
+diagnostics = ["E0141"]
+
++++ faber
+@ optio

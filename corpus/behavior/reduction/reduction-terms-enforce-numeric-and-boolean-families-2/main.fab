@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::reduction_terms_enforce_numeric_and_boolean_families"
+locale = "la"
+diagnostics = ["E1032"]
+
++++ faber
+functio all(tensor<numerus, [4]> xs) → bivalens {
+    redde reducta via omnia ex xs
+}

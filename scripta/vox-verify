@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""Compare explicit Vox adapter receipts; see vox-verify.md."""
+import argparse
+from decimal import Decimal, DecimalException, localcontext, MAX_EMAX, MIN_EMIN
+from fractions import Fraction
+import hashlib
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+
+# Receipts may contain integers larger than Python's default conversion limit.
+if hasattr(sys, "set_int_max_str_digits"):
+    sys.set_int_max_str_digits(0)
+
+ALL_LEGS = ('rust', 'wasm', 'ts', 'worklet')
+CANDIDATE_LEGS = ('wasm', 'ts', 'worklet')
+ALLOWED_WASM_SURFACES = ('page', 'worklet', 'node')
+REQUIRED_FIELDS = ('case_count', 'passed', 'checksum', 'elapsed_seconds', 'audio_seconds')
+HEX_SHA_RE = re.compile(r'\A[0-9a-fA-F]{7,40}\Z')
+
+
+def parse_decimal_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, Decimal)):
+        raise ValueError('expected a number')
+    dec = Decimal(value)
+    if not dec.is_finite():
+        raise ValueError('expected a finite number')
+    return dec, Fraction(dec)
+
+
+def validate_sha(name, value):
+    if value is None:
+        return None
+    if not HEX_SHA_RE.match(value):
+        raise ValueError(f'invalid {name} SHA (expected 7-40 hex characters): {value!r}')
+    return value.lower()
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as handle:
+        for chunk in iter(lambda: handle.read(65536), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def receipt(command, corpus, wasm):
+    try:
+        proc = subprocess.run(command + [corpus, wasm], capture_output=True, check=False)
+        try:
+            out = proc.stdout.decode('utf-8')
+        except UnicodeError as exc:
+            raise ValueError(f'non-UTF-8 stdout: {exc}') from exc
+        try:
+            err = proc.stderr.decode('utf-8')
+        except UnicodeError as exc:
+            raise ValueError(f'non-UTF-8 stderr: {exc}') from exc
+        if proc.returncode:
+            detail = err.strip() or out.strip() or '(no output)'
+            raise ValueError(f'exit {proc.returncode}: {detail}')
+        data = json.loads(out, parse_float=Decimal, parse_constant=Decimal)
+        if not isinstance(data, dict):
+            raise ValueError('expected an object')
+        for field in REQUIRED_FIELDS:
+            if field not in data:
+                raise ValueError(f"missing required field '{field}'")
+        count, passed = data['case_count'], data['passed']
+        if type(count) is not int or count <= 0 or type(passed) is not int or not 0 <= passed <= count:
+            raise ValueError('invalid case_count or passed')
+        checksum_dec, checksum_frac = parse_decimal_number(data['checksum'])
+        elapsed_dec, elapsed_frac = parse_decimal_number(data['elapsed_seconds'])
+        audio_dec, audio_frac = parse_decimal_number(data['audio_seconds'])
+        if elapsed_frac < 0 or audio_frac <= 0:
+            raise ValueError('invalid duration')
+        return {
+            'count': count,
+            'passed': passed,
+            'checksum': checksum_frac,
+            'checksum_exact': str(checksum_dec),
+            'elapsed': elapsed_frac,
+            'elapsed_exact': str(elapsed_dec),
+            'audio': audio_frac,
+            'audio_exact': str(audio_dec),
+        }
+    except (OSError, ValueError, OverflowError, DecimalException) as exc:
+        raise ValueError(str(exc)) from exc
+
+
+def display(value):
+    with localcontext() as ctx:
+        ctx.prec = 6
+        ctx.Emax = MAX_EMAX
+        ctx.Emin = MIN_EMIN
+        return str(Decimal(value.numerator) / Decimal(value.denominator))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--corpus', required=True)
+    parser.add_argument('--wasm', required=True)
+    parser.add_argument('--rust-adapter', required=True)
+    for leg in CANDIDATE_LEGS:
+        parser.add_argument(f'--{leg}-adapter')
+    parser.add_argument('--atol', default='1e-6')
+    parser.add_argument('--rtol', default='1e-6')
+    parser.add_argument('--faber-sha')
+    parser.add_argument('--plugin-sha')
+    parser.add_argument('--host-sha')
+    parser.add_argument('--wasm-surface')
+    parser.add_argument('--receipt-out')
+    args = parser.parse_args()
+    try:
+        if not (os.path.isfile(args.corpus) or os.path.isdir(args.corpus)):
+            raise ValueError(f'not a corpus file or directory: {args.corpus}')
+        if not os.path.isfile(args.wasm):
+            raise ValueError(f'not a Wasm file: {args.wasm}')
+        atol_dec, atol_frac = parse_decimal_number(Decimal(args.atol))
+        rtol_dec, rtol_frac = parse_decimal_number(Decimal(args.rtol))
+        if atol_frac < 0 or rtol_frac < 0:
+            raise ValueError('tolerances must be nonnegative')
+        commands = {}
+        for leg in ALL_LEGS:
+            command = getattr(args, leg + '_adapter')
+            if command is not None:
+                commands[leg] = shlex.split(command)
+                if not commands[leg]:
+                    raise ValueError(f'empty {leg} command')
+        if not any(leg in commands for leg in CANDIDATE_LEGS):
+            raise ValueError('at least one candidate adapter (--wasm-adapter, --ts-adapter, or --worklet-adapter) is required')
+        if args.wasm_surface is not None:
+            if args.wasm_surface not in ALLOWED_WASM_SURFACES:
+                raise ValueError(f"invalid --wasm-surface {args.wasm_surface!r} (expected one of {', '.join(ALLOWED_WASM_SURFACES)})")
+            if 'wasm' not in commands:
+                raise ValueError('--wasm-surface requires --wasm-adapter')
+        provenance = {
+            'faber_sha': validate_sha('faber', args.faber_sha),
+            'plugin_sha': validate_sha('plugin', args.plugin_sha),
+            'host_sha': validate_sha('host', args.host_sha),
+        }
+        receipt_out = args.receipt_out
+        if receipt_out is not None:
+            if not receipt_out.strip():
+                raise ValueError('empty --receipt-out path')
+            if receipt_out.endswith((os.sep, '/')) or os.path.isdir(receipt_out):
+                raise ValueError(f'--receipt-out is a directory: {receipt_out}')
+            parent = os.path.dirname(os.path.abspath(receipt_out))
+            if not os.path.isdir(parent):
+                raise ValueError(f'--receipt-out parent directory does not exist: {parent}')
+            if os.path.exists(receipt_out):
+                for name, input_path in (('corpus', args.corpus), ('wasm', args.wasm)):
+                    if os.path.samefile(receipt_out, input_path):
+                        raise ValueError(f'--receipt-out aliases --{name}: {receipt_out}')
+    except (ValueError, DecimalException, OverflowError, OSError) as exc:
+        print(f'invalid input: {exc}', file=sys.stderr)
+        return 2
+
+    leg_surfaces = {
+        'rust': None,
+        'wasm': args.wasm_surface if 'wasm' in commands else None,
+        'ts': None,
+        'worklet': 'worklet' if 'worklet' in commands else None,
+    }
+    execution_surfaces = []
+    for leg in ('wasm', 'worklet'):
+        surface = leg_surfaces[leg]
+        if surface is not None and surface not in execution_surfaces:
+            execution_surfaces.append(surface)
+
+    if any(provenance.values()):
+        print(
+            'provenance: '
+            f"faber={provenance['faber_sha'] or 'unset'} "
+            f"plugin={provenance['plugin_sha'] or 'unset'} "
+            f"host={provenance['host_sha'] or 'unset'}"
+        )
+    if execution_surfaces:
+        print(f"surfaces: {', '.join(execution_surfaces)}")
+
+    if receipt_out is not None:
+        try:
+            provenance['wasm_sha256'] = sha256_file(args.wasm)
+        except OSError as exc:
+            print(f'provenance: cannot hash Wasm input: {exc}', file=sys.stderr)
+            return 1
+
+    results = {}
+    leg_records = {}
+    failures = []
+    failed = False
+    for leg in ALL_LEGS:
+        if leg not in commands:
+            print(f'{leg}: not measured')
+            leg_records[leg] = {'status': 'not_measured', 'surface': None}
+            continue
+        command = commands[leg]
+        try:
+            res = receipt(command, args.corpus, args.wasm)
+            results[leg] = res
+            ratio = display(res['elapsed'] / res['audio'])
+            pct = display(Fraction(res['passed'], res['count']) * 100)
+            print(f"{leg}: passed {res['passed']}/{res['count']} ({pct}%); elapsed/audio {ratio}")
+            leg_status = 'pass' if res['passed'] == res['count'] else 'partial'
+            leg_records[leg] = {
+                'status': leg_status,
+                'surface': leg_surfaces[leg],
+                'case_count': res['count'],
+                'passed': res['passed'],
+                'checksum': res['checksum_exact'],
+                'elapsed_seconds': res['elapsed_exact'],
+                'audio_seconds': res['audio_exact'],
+                'elapsed_over_audio': ratio,
+            }
+            if res['passed'] != res['count']:
+                msg = f"{leg}: partial pass ({res['passed']}/{res['count']})"
+                print(msg, file=sys.stderr)
+                failures.append(msg)
+                failed = True
+        except (ValueError, OverflowError, DecimalException) as exc:
+            msg = f'{leg}: adapter failure: {exc}'
+            print(msg, file=sys.stderr)
+            failures.append(msg)
+            leg_records[leg] = {
+                'status': 'error',
+                'surface': leg_surfaces[leg],
+                'error': str(exc),
+            }
+            failed = True
+
+        if receipt_out is not None:
+            try:
+                changed = sha256_file(args.wasm) != provenance['wasm_sha256']
+            except OSError as exc:
+                msg = f'provenance: cannot hash Wasm input after {leg} adapter: {exc}'
+            else:
+                msg = f'provenance: Wasm input changed after {leg} adapter' if changed else None
+            if msg:
+                print(msg, file=sys.stderr)
+                failures.append(msg)
+                failed = True
+
+    comparisons = {}
+    if 'rust' in results:
+        reference = results['rust']
+        for leg in CANDIDATE_LEGS:
+            if leg not in commands:
+                continue
+            if leg not in results:
+                comparisons[leg] = {'status': 'skipped', 'reason': f'{leg} adapter failed'}
+                continue
+            result = results[leg]
+            count_match = result['count'] == reference['count']
+            delta = abs(result['checksum'] - reference['checksum'])
+            bound = max(atol_frac, rtol_frac * max(abs(result['checksum']), abs(reference['checksum'])))
+            checksum_match = delta <= bound
+            match = count_match and checksum_match
+            print(
+                f"{leg} vs rust: case count and checksum {'match' if match else 'mismatch'} "
+                f"(checksums {display(result['checksum'])} vs {display(reference['checksum'])})"
+            )
+            reason = None
+            if not match:
+                reasons = []
+                if not count_match:
+                    reasons.append(f"case_count {result['count']} != rust {reference['count']}")
+                if not checksum_match:
+                    reasons.append(
+                        f"checksum delta {display(delta)} > tolerance {display(bound)} "
+                        f"(candidate {display(result['checksum'])} vs rust {display(reference['checksum'])})"
+                    )
+                reason = '; '.join(reasons)
+                msg = f'{leg} vs rust: mismatch: {reason}'
+                print(msg, file=sys.stderr)
+                failures.append(msg)
+                failed = True
+            comparisons[leg] = {
+                'status': 'match' if match else 'mismatch',
+                'count_match': count_match,
+                'checksum_match': checksum_match,
+                'candidate_count': result['count'],
+                'rust_count': reference['count'],
+                'candidate_checksum': result['checksum_exact'],
+                'rust_checksum': reference['checksum_exact'],
+                'delta': display(delta),
+                'tolerance_bound': display(bound),
+                'reason': reason,
+            }
+    else:
+        msg = 'comparison skipped: rust reference adapter failed'
+        print(msg, file=sys.stderr)
+        failures.append(msg)
+        for leg in CANDIDATE_LEGS:
+            if leg in commands:
+                comparisons[leg] = {'status': 'skipped', 'reason': msg}
+
+    if receipt_out is not None:
+        try:
+            receipt_doc = {
+                'schema': 'vox-verify-receipt-v1',
+                'status': 'fail' if failed else 'pass',
+                'tolerances': {'atol': str(atol_dec), 'rtol': str(rtol_dec)},
+                'provenance': provenance,
+                'execution_surfaces': execution_surfaces,
+                'legs': leg_records,
+                'comparisons': comparisons,
+                'failures': failures,
+            }
+            with open(receipt_out, 'w', encoding='utf-8') as handle:
+                json.dump(receipt_doc, handle, indent=2)
+                handle.write('\n')
+        except OSError as exc:
+            print(f'receipt write failed: {exc}', file=sys.stderr)
+            failed = True
+
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

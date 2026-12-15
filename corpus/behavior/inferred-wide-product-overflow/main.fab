@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "does not fit"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn product_div(int a, int b, int c, int divisor) → int {
+    return (a * b * c) / divisor
+}
+
+main {
+    console.out ⇇ "§\n"(product_div(9223372036854775807, 9223372036854775807, 9223372036854775807, 1))
+}
+
++++ text stdout

@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_type_checks_valor_variant_tags"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit valor name ← "faber" ↦ valor
+    sit valor count ← 42 ↦ valor
+    sit valor tags ← ["a", "b"] ↦ valor
+    sit valor active ← verum ↦ valor
+    sit valor ratio ← 1.5 ↦ valor
+
+    adfirma name ⊨ textus
+    adfirma count ⊨ numerus
+    adfirma tags ⊨ lista<valor>
+    adfirma active ⊨ bivalens
+    adfirma ratio ⊨ fractus
+
+    adfirma count ⊭ textus
+    adfirma name ⊭ numerus
+    adfirma count ⊭ fractus
+    adfirma ratio ⊭ bivalens
+
+    console.out ⇇ "§\n"("est variant tags verified")
+}
+
++++ text stdout
+est variant tags verified

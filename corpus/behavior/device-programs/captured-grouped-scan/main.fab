@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel shifted_suffixes(tf32[6] xs, f32 offset) → tf32[6] {
+    return scan via product from xs at [i] per (i % 2) order desc thread lane let value {
+        return value + offset
+    }
+}
+
+main {
+    let tf32[6] xs ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] ↦ tensor<f32, [6]>
+    console.out ⇇ "§\n"(shifted_suffixes(xs, -2.0))
+    console.out ⇇ "§\n"(shifted_suffixes(xs, 1.0))
+}
+
++++ text stdout
+[-3.0, 0.0, 3.0, 8.0, 3.0, 4.0]
+[48.0, 105.0, 24.0, 35.0, 6.0, 7.0]

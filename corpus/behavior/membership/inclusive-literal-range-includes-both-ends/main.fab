@@ -1,0 +1,57 @@
++++ toml
+origin = "crates/radix-module/src/mir/membership_test.rs::inclusive_literal_range_includes_both_ends"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit numerus lo ← 0
+    sit numerus hi ← 4
+    sit numerus over ← 5
+
+    si lo ∈ 0 … 4 {
+        console.out ⇇ "§\n"("yes")
+    }
+    secus {
+        console.out ⇇ "§\n"("no")
+    }
+
+    si hi ∈ 0 … 4 {
+        console.out ⇇ "§\n"("yes")
+    }
+    secus {
+        console.out ⇇ "§\n"("no")
+    }
+
+    si over ∈ 0 … 4 {
+        console.out ⇇ "§\n"("yes")
+    }
+    secus {
+        console.out ⇇ "§\n"("no")
+    }
+
+    si hi ∉ 0 … 4 {
+        console.out ⇇ "§\n"("yes")
+    }
+    secus {
+        console.out ⇇ "§\n"("no")
+    }
+
+    si over ∉ 0 … 4 {
+        console.out ⇇ "§\n"("yes")
+    }
+    secus {
+        console.out ⇇ "§\n"("no")
+    }
+}
+
++++ text stdout
+yes
+yes
+no
+no
+yes

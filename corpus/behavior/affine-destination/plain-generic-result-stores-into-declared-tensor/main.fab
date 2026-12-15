@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/affine_destination_test.rs::plain_generic_result_stores_into_declared_tensor"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn ident<size N>(tensor<f32, [N]> value) → tensor<f32, [N]> {
+    return value
+}
+
+main {
+    let list<f32> values ← [1.0, 2.0, 3.0, 4.0]
+    let tensor<f32, [4]> four ← values ↦ tensor<f32, [4]>
+    let tensor<f32, [4]> same ← ident(four)
+    console.out ⇇ "§\n"(same.shape()[0])
+}
+
++++ text stdout
+4

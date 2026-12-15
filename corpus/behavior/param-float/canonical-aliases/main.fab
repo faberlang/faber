@@ -1,0 +1,43 @@
++++ toml
+origin = "issue 3904 / 4016"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn take_f32(f32 x) → float[8, 23] {
+    return x
+}
+
+fn take_f64(float[1, 11, 52] x) → f64 {
+    return x
+}
+
+fn take_f16(float[5, 10] x) → f16 {
+    return x
+}
+
+fn take_bf16(bf16 x) → float[1, 8, 7] {
+    return x
+}
+
+main {
+    let float[8, 23] a ← 1.5
+    let f32 b ← take_f32(a)
+    let f64 c ← take_f64(2.25)
+    let f16 d ← take_f16(3.5)
+    let bf16 e ← take_bf16(4.0)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(c)
+    console.out ⇇ "§\n"(d)
+    console.out ⇇ "§\n"(e)
+}
+
++++ text stdout
+1.5
+2.25
+3.5
+4.0

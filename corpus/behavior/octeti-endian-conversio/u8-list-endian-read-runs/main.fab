@@ -1,0 +1,44 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<u8> b2 ← [0x34, 0x12]
+    console.out ⇇ "§\n"(b2 ↦ u16 via le)
+    console.out ⇇ "§\n"(b2 ↦ u16 via be)
+    console.out ⇇ "§\n"(b2 ↦ i16 via le)
+    console.out ⇇ "§\n"(b2 ↦ i16 via be)
+
+    let list<u8> b4 ← [0xef, 0xbe, 0xad, 0xde]
+    console.out ⇇ "§\n"(b4 ↦ u32 via le)
+    console.out ⇇ "§\n"(b4 ↦ u32 via be)
+    console.out ⇇ "§\n"(b4 ↦ i32 via le)
+
+    let list<u8> f4 ← [0x00, 0x00, 0x80, 0x3f]
+    console.out ⇇ "§\n"(f4 ↦ f32 via le)
+
+    let list<u8> b8 ← [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+    console.out ⇇ "§\n"(b8 ↦ i64 via le)
+    console.out ⇇ "§\n"(b8 ↦ u64 via le)
+
+    let list<u8> s ← [0x01]
+    console.out ⇇ "§\n"(s ↦ u16 via le ⊥ 7)
+}
+
++++ text stdout
+4660
+13330
+4660
+13330
+3735928559
+4022250974
+-559038737
+1.0
+1
+1
+7

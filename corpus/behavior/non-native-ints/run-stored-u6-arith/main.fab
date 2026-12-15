@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
++++ faber
+import from "norma:console"
+
+fn calc(signed[6] aa, signed[6] bb, unsigned[6] xx, unsigned[6] yy) {
+    let signed[6] a ← aa
+    let signed[6] b ← bb
+    let unsigned[6] x ← xx
+    let unsigned[6] y ← yy
+    let signed[6] sum ← a + b
+    let signed[6] product ← a * b
+    console.out ⇇ "§\n"(sum)
+    console.out ⇇ "§\n"(product)
+    let signed[6] quotient ← a / b
+    let signed[6] remainder ← a % b
+    let unsigned[6] unsigned_quotient ← x / y
+    let unsigned[6] unsigned_remainder ← x % y
+    console.out ⇇ "§\n"(quotient)
+    console.out ⇇ "§\n"(remainder)
+    console.out ⇇ "§\n"(unsigned_quotient)
+    console.out ⇇ "§\n"(unsigned_remainder)
+}
+
+main {
+    calc(-9, 3, 50, 7)
+}
+
++++ text stdout
+-6
+-27
+-3
+0
+7
+1

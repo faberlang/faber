@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/optional_into_plain_test.rs::optional_field_initializer_into_plain_field_is_rejected"
+locale = "la"
+diagnostics = ["E0974"]
+
++++ faber
+genus Arca {
+    sit numerus a
+}
+functio f(numerus ∪ nihil x) → Arca {
+    redde Arca { a = x }
+}

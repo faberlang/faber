@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/inf_typing_test.rs::a_store_into_an_inf_slot_is_total"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(i64 a) → inf {
+    varia inf d ← 0
+    d ← a * a
+    redde d
+}

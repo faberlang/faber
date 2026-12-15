@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bounded_lista_test.rs::unbounded_lista_sink_stays_infallible"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    varia lista<numerus> xs ← vacua
+    xs.immerge(1)
+}

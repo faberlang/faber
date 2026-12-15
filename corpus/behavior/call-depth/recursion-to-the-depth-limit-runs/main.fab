@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/call_depth_test.rs::recursion_to_the_depth_limit_runs_on_a_small_thread_stack"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Recursion to two below the runner's call depth limit runs and returns the
+# counted depth: the runner grows native stack on demand for admitted calls.
+fn down(int n) → int {
+    if n ≼ 0 then return 0
+
+    return 1 + down(n - 1)
+}
+
+main {
+    console.out ⇇ "§\n"(down(9998))
+}
+
++++ text stdout
+9998

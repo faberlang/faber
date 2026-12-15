@@ -1,0 +1,45 @@
++++ toml
+origin = "crates/radix-module/src/mir/lista_lift_test.rs::bounded_list_length_mismatch_is_fatal_even_under_a_handler"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "list add length mismatch"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Two bounded lists of one type with different live lengths stop the program:
+# the operator dies and `cape` cannot take it (prior work E3, ruling of
+# 2026-10-08). The same-length pairing above it prints first.
+functio pair(lista<f32, [4]> x, lista<f32, [4]> y) → numerus ⇥ textus {
+    sit lista<f32, [4]> total ← x + y
+    redde total.longitudo()
+}
+
+incipit {
+    varia lista<f32, [4]> a ← vacua
+    a.appende(1.0)
+    a.appende(2.0)
+    varia lista<f32, [4]> c ← vacua
+    c.appende(1.0)
+    c.appende(2.0)
+    c.appende(3.0)
+
+    fac {
+        console.out ⇇ "§\n"(pair(a, a))
+        console.out ⇇ "§\n"(pair(a, c))
+        console.out ⇇ "§\n"("not reached")
+    }
+    cape err {
+        console.out ⇇ "§\n"("caught")
+    }
+
+    console.out ⇇ "§\n"("after")
+}
+
++++ text stdout
+2

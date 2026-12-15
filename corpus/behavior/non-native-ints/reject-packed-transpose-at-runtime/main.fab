@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor transpose view is invalid"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A transpose of a packed tensor crosses every row-padding boundary and
+# fails closed at run time: the element count and extents are
+# unaffected, but the inner row width moves to the outer axis.
+main {
+    let list<unsigned[6]> xs ← [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    let tensor<unsigned[6], [3, 4]> t ← xs ↦ tensor<unsigned[6], [3, 4]>
+    let tensor<unsigned[6], [4, 3]> tr ← t.transpose()
+    console.out ⇇ "§\n"(tr[[0, 0]])
+}

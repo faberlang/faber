@@ -1,0 +1,11 @@
+# Identical-to-en exemptions for the `he` reader pack — shrink-only list.
+# Every entry in this file must have pack = "he".
+#
+# Reason:
+# - "language-neutral": the text has no translatable word — only glyphs,
+#   tokens, placeholders, or code names.
+
+entry = [
+    { pack = "he", code = "E0475", field = "message", reason = "language-neutral" },
+    { pack = "he", code = "E0576", field = "message", reason = "language-neutral" },
+]

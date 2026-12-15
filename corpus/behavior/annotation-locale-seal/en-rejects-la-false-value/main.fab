@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-parser/src/annotation_locale_test.rs"
+locale = "en"
+diagnostics = ["E0411"]
+
++++ faber
+@ cli { name = "tool" }
+@ option { binding = flag, long = "flag", type = bool, global = falsum }
+main args args { }

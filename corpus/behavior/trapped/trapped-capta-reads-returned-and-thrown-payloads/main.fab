@@ -1,0 +1,53 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_captures_trapped_error_into_carrier_both_arms"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# `capta` wraps success and failure into the tagged trap carrier; variant
+# matching recovers each payload, and the trapped error never escapes.
+functio fons(bivalens cadi) → numerus ⇥ textus {
+    si cadi {
+        iace "boom"
+    }
+
+    redde 42
+}
+
+incipit {
+    sit _ bonum ← capta {
+        fons(falsum)
+    }
+
+    discerne bonum {
+        casu returned sit value {
+            console.out ⇇ "§\n"(value)
+        }
+        casu thrown sit error {
+            console.out ⇇ "§\n"(error)
+        }
+    }
+
+    sit _ malum ← capta {
+        fons(verum)
+    }
+
+    discerne malum {
+        casu returned sit value {
+            console.out ⇇ "§\n"(value)
+        }
+        casu thrown sit error {
+            console.out ⇇ "§\n"(error)
+        }
+    }
+}
+
++++ text stdout
+42
+boom
+
++++ text stderr

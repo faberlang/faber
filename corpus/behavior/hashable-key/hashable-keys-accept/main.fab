@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/hashable_key_test.rs::hashable_keys_accept"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Locus {
+    sit textus regio
+    sit numerus annus
+}
+
+discretio Clavis {
+    Nomen {
+        textus nomen
+    },
+    Numerus {
+        numerus n
+    }
+}
+
+functio probe(tabula<textus, numerus> a, tabula<iuncta<textus, numerus>, numerus> b, tabula<Locus, numerus> c, copia<Clavis> d, copia<u8> e) → numerus {
+    redde a.longitudo() + b.longitudo() + c.longitudo() + d.longitudo() + e.longitudo()
+}

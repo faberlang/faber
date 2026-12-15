@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ratio_test.rs::args_to_record_conversion_accepts_same_fields"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus P {
+    varia bivalens verbose
+}
+
+@ cli { nomen = "tool" }
+@ optio { binding = verbose, brevis = "v", longum = "verbose", typus = bivalens }
+incipit argumenta args {
+    sit P p ← args ↦ P
+    console.out ⇇ "§\n"(p.verbose)
+}

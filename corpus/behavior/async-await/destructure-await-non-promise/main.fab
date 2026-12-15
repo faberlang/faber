@@ -1,0 +1,6 @@
++++ toml
+locale = "la"
+diagnostics = ["E0834"]
+
++++ faber
+incipit fiet { sit [?, ?] ← exspecta 1 }

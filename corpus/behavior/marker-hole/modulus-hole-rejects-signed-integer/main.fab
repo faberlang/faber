@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/marker_hole_test.rs::modulus_hole_rejects_signed_integer"
+locale = "la"
+diagnostics = ["E0877"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit modulus<_> m ← 1 ∷ i32
+    console.out ⇇ "§\n"( m)
+}

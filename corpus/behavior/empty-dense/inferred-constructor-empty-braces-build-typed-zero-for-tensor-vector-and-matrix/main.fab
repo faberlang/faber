@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/empty_dense_test.rs::inferred_constructor_empty_braces_build_typed_zero_for_tensor_vector_and_matrix"
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn z() → tf32[3] { return _ {} }
+fn take(tensor<f32, [2, 2]> t) → int { return 0 }
+main {
+    mut tensor<f32, [8]> b ← _ {}
+    let vf32[4] v ← _ {}
+    let mf32[2, 2] m ← _ {}
+    console.out ⇇ "§\n"(take(_ {}))
+    console.out ⇇ "§\n"(z().shape())
+}

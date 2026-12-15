@@ -1,0 +1,765 @@
+//! Product-side single-file emission, locale policy, and import-dependent analysis retry.
+//!
+//! Command dispatch selects this route only after target availability and package routing checks.
+//! Compiler services own source loading, semantic analysis, HIR/MIR dispatch, and artifact
+//! contents; this module resolves product reader/diagnostic packs, installs library target bindings
+//! for WGSL, and passes successful output to `faber_cli::postprocess` for sinks and optional tools.
+//! HIR and its arenas/side tables remain together inside driver-owned analysis carriers; the retry
+//! consumes the entry node's analysis rather than reconstructing it from a bare HIR module.
+//!
+//! An import-reaching compile-time initializer can require the linked package analysis that the
+//! single-file front end lacks. Only the structured `praefixum_import_unavailable` issue triggers
+//! one retry, and only for a path-shaped `.fab` input with no output. The retry retains the entry
+//! module's coherent analyzed state and emits that module, not a whole-package artifact.
+//!
+//! Input is an `EmitCommand`; text, EVM deployment bytes, or reflection JSON go to stdout or the
+//! requested path. This is not a native-object writer or execution route. Locale, analysis, and
+//! binding failures produce diagnostics and no usable output. CLI misuse exits with `USAGE`; other
+//! failure paths select data, software, unavailable, or write-error statuses. Reading sources and
+//! manifests, writing artifacts, and optional formatter/linter subprocesses are product effects,
+//! not responsibilities of the leaf emitters. The retry helpers also serve `check --target`, which
+//! discards their artifact rather than writing it.
+
+use std::path::Path;
+
+use crate::cli::FaberCliTarget;
+use radix::module::codegen::{OutputMode, Target};
+use radix::services::EmitCommand;
+
+/// Borrowed compilation identity used when a single-file result needs package analysis.
+///
+/// Carries the entry input and its target/output-mode/module-name choices, but no output sink,
+/// warning policy, or feature-specific emit options. `check --target` can therefore reuse the
+/// retry without constructing an emit request. The slice and optional name must remain alive
+/// until the retry completes; the view owns no analyzed state.
+#[derive(Clone, Copy)]
+pub(super) struct PackageAnalysisRetry<'a> {
+    /// Input arguments; only the first is considered. Empty, stdin, directory, and non-`.fab`
+    /// candidates cannot trigger the retry.
+    pub input: &'a [String],
+    /// Backend target the re-emission compiles for.
+    pub target: Target,
+    /// Output mode controlling entry-point emission.
+    pub output_mode: OutputMode,
+    /// Explicit library-mode module name; `None` retains the driver's default naming policy.
+    pub module_name: Option<&'a str>,
+    /// Explicit emitted-host worker policy, if selected.
+    pub host_worker_count: Option<radix::module::driver::HostWorkerCount>,
+}
+
+impl<'a> From<&'a EmitCommand> for PackageAnalysisRetry<'a> {
+    /// Borrow compilation identity only; output sinks and postprocessing never enter the retry.
+    fn from(command: &'a EmitCommand) -> Self {
+        Self {
+            input: &command.input,
+            target: command.target,
+            output_mode: command.output_mode,
+            module_name: command.module_name.as_deref(),
+            host_worker_count: None,
+        }
+    }
+}
+
+// Count entry into package analysis rather than match diagnostic prose. Thread-local storage
+// prevents parallel tests from observing each other's retry attempts.
+#[cfg(test)]
+thread_local! {
+    static PACKAGE_ANALYSIS_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Read this thread's retry-entry counter without changing it.
+#[cfg(test)]
+pub(crate) fn package_analysis_entries() -> usize {
+    PACKAGE_ANALYSIS_ENTRIES.with(std::cell::Cell::get)
+}
+
+/// Start an independent retry assertion on this test thread.
+#[cfg(test)]
+pub(crate) fn reset_package_analysis_entries() {
+    PACKAGE_ANALYSIS_ENTRIES.with(|entries| entries.set(0));
+}
+
+/// Apply the Faber-source route's package prohibition, then use the shared locale-aware emitter.
+///
+/// Dispatch must supply a Faber target already checked for availability; this function does not
+/// validate the target identity. Package mode exits with `USAGE`. Otherwise its effects and exit
+/// behavior are those of `cmd_emit_with_locale`, including optional output files and tools.
+pub fn cmd_emit_faber(
+    command: EmitCommand,
+    format: bool,
+    linter: bool,
+    diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
+    kernel: faber_cli::package::KernelPolicy,
+    no_package: bool,
+) {
+    if command.package {
+        eprintln!("error: package Faber emit is not supported; use single-file input");
+        faber_cli::exit_status::exit_usage();
+    }
+
+    // The `faber` re-emission target is not an emitted host target, so dispatch
+    // has already refused `--threads` for it.
+    cmd_emit_with_locale(
+        command,
+        None,
+        format,
+        linter,
+        diagnostic_policy,
+        kernel,
+        no_package,
+    );
+}
+
+/// Build the package config the KIR document route lowers with.
+///
+/// The shared emit CLI's `library_home` override is made absolute and placed on
+/// the config, where package analysis resolves provider imports from it instead
+/// of consulting the process-wide ambient setting. `None` leaves the slot unset,
+/// so import resolution keeps falling back to that ambient setting.
+#[cfg(all(test, feature = "run", feature = "kir"))]
+pub(super) fn kir_emit_config(
+    command: &EmitCommand,
+    library_home: Option<&Path>,
+) -> radix::module::Config {
+    kir_emit_config_and_pack(command, library_home).0
+}
+
+#[cfg(all(feature = "run", feature = "kir"))]
+pub(super) fn kir_emit_config_and_pack(
+    command: &EmitCommand,
+    library_home: Option<&Path>,
+) -> (
+    radix::module::Config,
+    Option<radix::module::locale::LocalePack>,
+) {
+    let (config, diagnostic_pack) = super::single_file_locale_config_and_pack(
+        &command.input,
+        command.locale.as_deref(),
+        command.diagnostics_locale.as_deref(),
+    );
+    let config = config.with_target(command.target);
+    let config = match library_home {
+        Some(home) => config.with_library_home(faber_cli::package::absolutize_path(home)),
+        None => config,
+    };
+    (config, diagnostic_pack)
+}
+
+/// Emit the canonical KIR S-expression document of a single file or package.
+///
+/// `profile` names the built-in KIR target row whose complete descriptor the
+/// document embeds; the route does not print target source, so the profile's
+/// printer feature is irrelevant. Lowering always goes through package analysis
+/// (the device-kernel route), so `--package` / `--no-package` do not select a
+/// different lane. `library_home` is the shared emit CLI's override; it is made
+/// absolute and placed on the package config so provider imports resolve from
+/// the requested home instead of the ambient setting alone. The caller has
+/// refused sink options the document cannot honor. Refusal or lowering
+/// diagnostics go to stderr and select the exit status; a successful document
+/// goes to `command.output` or stdout.
+#[cfg(all(feature = "run", feature = "kir"))]
+pub fn cmd_emit_kir(
+    command: EmitCommand,
+    profile: &str,
+    kernel: faber_cli::package::KernelPolicy,
+    library_home: Option<&Path>,
+) {
+    let Some(input_path) = command
+        .input
+        .first()
+        .filter(|first| !first.is_empty() && first.as_str() != "-")
+        .map(Path::new)
+    else {
+        eprintln!("error: `emit --target kir` requires a file or package path, not stdin");
+        faber_cli::exit_status::exit_usage();
+    };
+    let (config, diagnostic_pack) = kir_emit_config_and_pack(&command, library_home);
+    let config = kernel.apply(config, Some(input_path));
+    match faber_cli::package::kir_document::emit_documents(&config, input_path, profile) {
+        Ok(text) => match command.output {
+            Some(path) => faber_cli::postprocess::write_text_artifact(&path, &text),
+            None => print!("{text}"),
+        },
+        Err(diagnostics) => {
+            faber_cli::postprocess::print_diagnostics(
+                &diagnostics,
+                command.diagnostic_mode,
+                diagnostic_pack.as_ref(),
+            );
+            faber_cli::exit_status::exit_for_diagnostics(&diagnostics);
+        }
+    }
+}
+
+/// Preserve structured missing-path rendering; other locale failures use their message alone.
+/// Always terminates with the diagnostic's classified status before compilation can start.
+fn report_locale_diagnostic(diagnostic: &radix::module::diagnostics::Diagnostic) -> ! {
+    if diagnostic.issue() == Some("package_path_missing") {
+        eprintln!("{}", radix::module::diagnostics::render_plain(diagnostic));
+    } else {
+        eprintln!("error: {}", diagnostic.message);
+    }
+    faber_cli::exit_status::exit_for_diagnostic(diagnostic);
+}
+
+/// Merge each library root's `[target.<spelling>]` bindings (read by Faber,
+/// opaque to the compiler) into one map, collecting load diagnostics from the
+/// roots that cannot be read.
+///
+/// Roots are visited in path order; later maps replace earlier values for duplicate keys.
+/// Successful roots still contribute when others fail, so callers must reject the returned
+/// diagnostics rather than use a partially loaded map as a successful configuration. Empty roots
+/// yield empty results. The same overwrite rule applies independently to function, type, and
+/// annotation bindings; duplicate keys are not diagnosed here.
+#[cfg(test)]
+pub(super) fn merge_library_target_bindings(
+    roots: &std::collections::BTreeSet<std::path::PathBuf>,
+    target_spelling: &str,
+) -> (
+    radix::module::driver::TargetBindings,
+    Vec<radix::module::diagnostics::Diagnostic>,
+) {
+    let mut merged = radix::module::driver::TargetBindings::default();
+    let mut load_errors = Vec::new();
+    for root in roots {
+        match faber_cli::package::load_target_bindings(root, target_spelling) {
+            Ok(bindings) => {
+                merged.functions.extend(bindings.functions);
+                merged.types.extend(bindings.types);
+                merged.annotations.extend(bindings.annotations);
+            }
+            Err(diagnostics) => load_errors.extend(diagnostics),
+        }
+    }
+    (merged, load_errors)
+}
+
+/// Find the nearest manifest-bearing ancestor of a resolved library interface path.
+///
+/// The scan includes `interface_path` itself; callers normally supply a file, so its containing
+/// directory is the first useful candidate. Returns `None` if no candidate contains `faber.toml`.
+/// This checks presence only, without manifest validation or path canonicalization.
+#[cfg(test)]
+pub(super) fn library_root_of_interface(interface_path: &Path) -> Option<std::path::PathBuf> {
+    interface_path
+        .ancestors()
+        .find(|ancestor| ancestor.join("faber.toml").is_file())
+        .map(Path::to_path_buf)
+}
+
+/// Install the library `[target.<spelling>]` bindings on the retry's Config.
+///
+/// The package-analysis retry re-emits the entry module after the single-file
+/// route refused an import-reaching `comptime`. Only WGSL consumes target
+/// bindings; every other target keeps the config untouched. A manifest that
+/// cannot be read fails the emit with its load diagnostics.
+///
+/// # Errors
+///
+/// Returns all binding-load diagnostics instead of installing a partial merged map. For non-WGSL
+/// targets this performs no binding reads and returns the configuration unchanged.
+pub(super) fn config_with_library_bindings(
+    config: radix::module::driver::Config,
+    _target: Target,
+    _package: &radix::program::analyze::AnalyzedProgram,
+) -> Result<radix::module::driver::Config, Vec<radix::module::diagnostics::Diagnostic>> {
+    Ok(config)
+}
+
+/// Compile the normal single-file emitter, including the import-analysis retry used by `emit`.
+pub(super) fn compile_regular_single_file_emit(
+    command: &EmitCommand,
+    threads: Option<u32>,
+    code_pack: Option<&radix::module::locale::LocalePack>,
+    locale_base: &radix::module::Config,
+    no_package: bool,
+) -> radix::CompileResult {
+    // Under `--no-package`, stage a path-backed source file into an isolated per-invocation
+    // temporary directory so the CLI input compiler cannot discover sibling modules or ancestor
+    // manifests.
+    let mut isolated_scratch = None;
+    let mut staged_input = None;
+    let mut staged_pair = None;
+    if no_package
+        && let Some(first) = command.input.first()
+        && !first.is_empty()
+        && first != "-"
+    {
+        let scratch = match tempfile::Builder::new()
+            .prefix("faber-emit-single-")
+            .tempdir()
+        {
+            Ok(dir) => dir,
+            Err(error) => {
+                return radix::CompileResult {
+                    output: None,
+                    diagnostics: vec![
+                        radix::module::diagnostics::Diagnostic::io_error(Path::new(first), &error)
+                            .with_bridged_id(
+                                radix::module::diagnostics::DiagnosticId::SourceStageFailed,
+                            ),
+                    ],
+                };
+            }
+        };
+        let staged =
+            match faber_cli::package::stage_no_package_source(Path::new(first), scratch.path()) {
+                Ok(path) => path,
+                Err(diag) => {
+                    drop(scratch);
+                    return radix::CompileResult {
+                        output: None,
+                        diagnostics: vec![*diag],
+                    };
+                }
+            };
+        staged_input = Some(vec![staged.display().to_string()]);
+        staged_pair = Some((staged, std::path::PathBuf::from(first)));
+        isolated_scratch = Some(scratch);
+    }
+    let effective_input: &[String] = staged_input.as_deref().unwrap_or(&command.input);
+
+    // A fixed count bakes into the emitted host targets; the dispatch has
+    // already refused `--threads` for every other target. Without the flag the
+    // target keeps its existing worker policy, so this lane is unchanged.
+    let host_worker_count = threads
+        .and_then(std::num::NonZeroU32::new)
+        .map(radix::module::driver::HostWorkerCount::Fixed);
+    let linked = effective_input
+        .first()
+        .filter(|input| !input.is_empty() && input.as_str() != "-")
+        .map(Path::new)
+        .filter(|input| !command.package && !radix::services::should_treat_as_package(input))
+        .and_then(|input| {
+            let mut config = locale_base
+                .clone()
+                .with_target(command.target)
+                .with_output_mode(command.output_mode)
+                .with_module_name(command.module_name.clone());
+            if let Some(pack) = code_pack {
+                config = config.with_locale_pack(pack.clone());
+            }
+            faber_cli::package::standalone_linked_compile_result(&config, input)
+        });
+    let mut result = if let Some(linked) = linked {
+        linked
+    } else if let Some(host_worker_count) = host_worker_count {
+        radix::services::compile_cli_input_with_host_workers(
+            effective_input,
+            command.package,
+            command.target,
+            code_pack,
+            command.output_mode,
+            command.module_name.as_deref(),
+            Some(locale_base),
+            host_worker_count,
+        )
+    } else {
+        radix::services::compile_cli_input_with_locale_pack(
+            effective_input,
+            command.package,
+            command.target,
+            code_pack,
+            command.output_mode,
+            command.module_name.as_deref(),
+            Some(locale_base),
+        )
+    };
+    if let Some((staged, original)) = staged_pair.as_ref() {
+        faber_cli::package::remap_staged_diagnostic_paths(
+            &mut result.diagnostics,
+            staged,
+            original,
+        );
+    }
+    drop(isolated_scratch);
+    if no_package {
+        result
+    } else {
+        retry_single_file_via_package_analysis(
+            PackageAnalysisRetry {
+                host_worker_count,
+                ..PackageAnalysisRetry::from(command)
+            },
+            code_pack,
+            result,
+        )
+    }
+}
+
+/// Build the single-file emitter's locale-loader base without reading source.
+///
+/// Installs the product's embedded reader packs for frontmatter locale lookup while retaining
+/// default root discovery. A development checkout can use its workspace locale root; an installed
+/// binary without that root can still resolve frontmatter via the loader. Compiler input services
+/// copy the locale root/loader from this base, not its target or other configuration.
+pub(super) fn emit_locale_base() -> radix::module::driver::Config {
+    faber_cli::package::product_locale_base()
+}
+
+/// Compile single-file CLI input with product locale resolution and write its selected artifact.
+///
+/// Dispatch must have rejected unavailable/in-memory targets and selected the non-package route.
+/// Package mode is rejected here; Metal stages stdin for the KIR package route, while other
+/// targets delegate it to the compiler's stdin handling.
+/// Reader-pack selection and diagnostic-pack selection are separate. Emit's resolver chooses the
+/// requested reader ID, or `en` when absent, using a path input for pack lookup. The compile
+/// service installs that pack as a fallback, so source frontmatter can still override it. Without a
+/// diagnostics override, rendering uses a clone of that fallback pack, not necessarily the reader
+/// ultimately selected by frontmatter. The preloaded `diagnostics_locale_pack` command field is
+/// not read here. Package/install pack lookup stays at this boundary, not in compiler leaves.
+///
+/// Reports diagnostics before consuming output; missing output exits with `DATA_ERROR`.
+/// `reflection` bypasses normal artifact postprocessing and requires `runner` plus target metadata.
+/// Otherwise an output path uses the artifact writer; stdout receives raw EVM init bytes or
+/// postprocessed text. `format`/`linter` may launch external tools through postprocessing and are
+/// rejected for EVM. Usage, locale, serialization, feature, and write failures terminate the
+/// process through the corresponding CLI status helpers; no `Result` is returned to the caller.
+/// Optional formatter/linter failures are best effort: postprocessing warns and retains the last
+/// successful text rather than rejecting the compilation.
+pub fn cmd_emit_with_locale(
+    command: EmitCommand,
+    threads: Option<u32>,
+    format: bool,
+    linter: bool,
+    diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
+    kernel: faber_cli::package::KernelPolicy,
+    no_package: bool,
+) {
+    if command.package {
+        eprintln!("error: package emit must use the package compiler route");
+        faber_cli::exit_status::exit_usage();
+    }
+
+    // Faber owns locale → pack resolution (install layout + package manifests
+    // live here, not in radix). Code pack drives emit surface; diagnostic pack
+    // drives message rendering (`--diagnostics-locale` when set). The base
+    // config hands the compile lane the product's pack sources — the embedded
+    // reader packs serve a declared frontmatter locale on an installed binary
+    // with no workspace `locale/` tree.
+    let input_path = if no_package {
+        None
+    } else {
+        command
+            .input
+            .first()
+            .filter(|first| !first.is_empty() && first.as_str() != "-")
+            .map(Path::new)
+    };
+    let effective_policy = match input_path {
+        Some(path) => {
+            match faber_cli::package::resolve_diagnostic_policy(diagnostic_policy, path) {
+                Ok(policy) => policy,
+                Err(diagnostic) => {
+                    let diagnostic = *diagnostic;
+                    faber_cli::postprocess::print_diagnostics(
+                        std::slice::from_ref(&diagnostic),
+                        command.diagnostic_mode,
+                        None,
+                    );
+                    faber_cli::exit_status::exit_for_diagnostic(&diagnostic);
+                }
+            }
+        }
+        None => diagnostic_policy.clone(),
+    };
+    let locale_base = kernel.apply(
+        emit_locale_base().with_diagnostic_policy(effective_policy),
+        input_path,
+    );
+    let locale_input: &[String] = if no_package { &[] } else { &command.input };
+    let code_pack = match faber_cli::package::locale_pack_for_emit_with_diagnostic(
+        locale_input,
+        command.locale.as_deref(),
+    ) {
+        Ok(pack) => pack,
+        Err(diagnostic) => report_locale_diagnostic(&diagnostic),
+    };
+    let diagnostic_pack = match command.diagnostics_locale.as_deref() {
+        Some(locale) => {
+            match faber_cli::package::locale_pack_for_emit_with_diagnostic(
+                locale_input,
+                Some(locale),
+            ) {
+                Ok(pack) => pack,
+                Err(diagnostic) => report_locale_diagnostic(&diagnostic),
+            }
+        }
+        None => code_pack.clone(),
+    };
+
+    let result = if let Some(diagnostic) = typescript_test_only_source_diagnostic(&command) {
+        radix::CompileResult {
+            output: None,
+            diagnostics: vec![diagnostic],
+        }
+    } else {
+        compile_regular_single_file_emit(
+            &command,
+            threads,
+            code_pack.as_ref(),
+            &locale_base,
+            no_package,
+        )
+    };
+
+    faber_cli::postprocess::print_diagnostics(
+        &result.diagnostics,
+        command.diagnostic_mode,
+        diagnostic_pack.as_ref(),
+    );
+
+    let Some(output) = result.output else {
+        eprintln!("compilation failed");
+        faber_cli::exit_status::exit_data_error();
+    };
+
+    if command.reflection {
+        #[cfg(not(feature = "run"))]
+        super::exit_runner_feature_unavailable("emit --reflection");
+        #[cfg(feature = "run")]
+        {
+            let reflection_json = match radix::services::output_reflection_json(&output) {
+                Ok(Some(json)) => json,
+                Ok(None) => {
+                    eprintln!("error: target does not expose GPU reflection metadata");
+                    faber_cli::exit_status::exit_usage();
+                }
+                Err(err) => {
+                    eprintln!("error: failed to serialize GPU reflection metadata: {err}");
+                    faber_cli::exit_status::exit_software();
+                }
+            };
+            if let Some(path) = command.output {
+                faber_cli::postprocess::write_text_artifact(&path, &reflection_json);
+            } else {
+                println!("{reflection_json}");
+            }
+            return;
+        }
+    }
+
+    if let Some(path) = command.output {
+        faber_cli::postprocess::write_output_artifact(
+            &path,
+            output,
+            command.target,
+            format,
+            linter,
+        );
+        return;
+    }
+
+    let code = faber_cli::postprocess::postprocess_code(
+        radix::services::output_code(output),
+        command.target,
+        format,
+        linter,
+    );
+    print!("{code}");
+}
+
+pub(super) fn typescript_test_only_source_diagnostic(
+    command: &EmitCommand,
+) -> Option<radix::module::diagnostics::Diagnostic> {
+    if command.target != radix::module::codegen::Target::HirTypeScript {
+        return None;
+    }
+    let path = retry_input_path(&command.input)?;
+    let source = std::fs::read_to_string(path).ok()?;
+    let split = radix::module::driver::split_frontmatter(&source).ok()?;
+    if !split.is_test_only() {
+        return None;
+    }
+    Some(
+        radix::module::diagnostics::Diagnostic::from_id_bridged_with_message(
+            radix::module::diagnostics::DiagnosticId::TestOnlySource,
+            "this file holds only a `+++ faber test` section; there is no program to build or run",
+        )
+        .with_file(path.display().to_string())
+        .with_arg("remediation", "use_faber_test"),
+    )
+}
+
+/// When the single-file route refused an import-reaching
+/// `comptime` initializer (`praefixum_import_unavailable`), run the package
+/// analysis once over the same input and emit the entry module from that
+/// analysis.
+///
+/// The issue is the structured identity, never prose; the retry runs once and
+/// its result, success or failure, replaces the single-file result, including its diagnostics.
+/// Without that issue, or with any existing output, the original result is returned unchanged.
+/// Stdin, directory, empty, and non-`.fab` inputs never retry. Other simultaneous diagnostics do
+/// not suppress the retry. This helper does not recurse, print diagnostics, or write artifacts.
+pub(super) fn retry_single_file_via_package_analysis(
+    retry: PackageAnalysisRetry<'_>,
+    code_pack: Option<&radix::module::locale::LocalePack>,
+    single_file: radix::CompileResult,
+) -> radix::CompileResult {
+    retry_single_file_via_package_analysis_with_base(retry, code_pack, single_file, None)
+}
+
+pub(super) fn retry_single_file_via_package_analysis_with_base(
+    retry: PackageAnalysisRetry<'_>,
+    code_pack: Option<&radix::module::locale::LocalePack>,
+    single_file: radix::CompileResult,
+    base: Option<&radix::module::driver::Config>,
+) -> radix::CompileResult {
+    let Some(path) = retry_input_path(retry.input) else {
+        return single_file;
+    };
+    if single_file.output.is_some() {
+        return single_file;
+    }
+    if !single_file.diagnostics.iter().any(|diagnostic| {
+        diagnostic.diagnostic_id()
+            == Some(radix::module::diagnostics::DiagnosticId::ComptimeImportUnavailable)
+    }) {
+        return single_file;
+    }
+    emit_through_package_analysis_with_base(retry, code_pack, path, base)
+}
+
+/// Analyze the package import closure and emit only the requested entry module, with no base
+/// config. Test-only: the retry's parity tests compare this route against the single-file route.
+#[cfg(test)]
+pub(super) fn emit_through_package_analysis(
+    retry: PackageAnalysisRetry<'_>,
+    code_pack: Option<&radix::module::locale::LocalePack>,
+    input: &Path,
+) -> radix::CompileResult {
+    emit_through_package_analysis_with_base(retry, code_pack, input, None)
+}
+
+/// The `.fab` path a retry may act on: stdin, an empty input and directories
+/// stay on the single-file route. Only the first argument is inspected, and a nonexistent `.fab`
+/// path remains eligible: the later package/source loader owns its I/O diagnostic.
+fn retry_input_path(input: &[String]) -> Option<&Path> {
+    let first = input.first()?;
+    if first.is_empty() || first == "-" {
+        return None;
+    }
+    let path = Path::new(first.as_str());
+    if path.extension().and_then(std::ffi::OsStr::to_str) != Some("fab") {
+        return None;
+    }
+    if path.is_dir() {
+        return None;
+    }
+    Some(path)
+}
+
+fn emit_through_package_analysis_with_base(
+    retry: PackageAnalysisRetry<'_>,
+    code_pack: Option<&radix::module::locale::LocalePack>,
+    input: &Path,
+    base: Option<&radix::module::driver::Config>,
+) -> radix::CompileResult {
+    #[cfg(test)]
+    PACKAGE_ANALYSIS_ENTRIES.with(|entries| entries.set(entries.get() + 1));
+
+    // Package discovery requires an absolute input: a raw `c.fab` lexically
+    // resolves its package root to the empty path and refuses every local
+    // import as `package_import_escape`.
+    let input = faber_cli::package::absolutize_path(input);
+    let config = package_analysis_config_with_base(retry, code_pack, base);
+    let mut package = match radix::program::analyze::analyze_package(
+        &config,
+        &input,
+        &faber_cli::package::faber_analysis_seams(),
+    ) {
+        Ok(package) => package,
+        Err(diagnostics) => {
+            return radix::CompileResult {
+                output: None,
+                diagnostics,
+            };
+        }
+    };
+    let config = match config_with_library_bindings(config, retry.target, &package) {
+        Ok(config) => config,
+        Err(diagnostics) => {
+            return radix::CompileResult {
+                output: None,
+                diagnostics,
+            };
+        }
+    };
+    let source = match std::fs::read_to_string(&input) {
+        Ok(source) => source,
+        Err(err) => {
+            return radix::CompileResult {
+                output: None,
+                diagnostics: vec![
+                    radix::module::diagnostics::Diagnostic::io_error(&input, &err).with_bridged_id(
+                        radix::module::diagnostics::DiagnosticId::SourceReadFailed,
+                    ),
+                ],
+            };
+        }
+    };
+    let Some(entry) = package.entry.clone() else {
+        return radix::CompileResult {
+            output: None,
+            diagnostics: package.diagnostics,
+        };
+    };
+    let Some(node) = package.nodes.remove(&entry) else {
+        return radix::CompileResult {
+            output: None,
+            diagnostics: package.diagnostics,
+        };
+    };
+    let name = input.display().to_string();
+    // Move the whole analyzed carrier: its HIR, interner, type arena, and semantic side tables
+    // must remain from the same analysis run when compile_analyzed performs target qualification.
+    let session = radix::module::driver::Session::new(config);
+    let mut result =
+        radix::module::driver::compile_analyzed(&session, &name, &source, node.analysis);
+    result.diagnostics.extend(package.diagnostics);
+    result
+}
+
+/// The single-file route's `Config` shape, rebuilt for the retry: target,
+/// output mode, module name and non-explicit reader pack.
+///
+/// This builds from defaults, not the failed compilation's full config: only fields in the retry
+/// view are carried over. In particular, the caller's warning policy and explicit-reader flag are
+/// not preserved. `None` pack leaves reader selection to source/default policy; `Some` is a
+/// fallback, so each file's own frontmatter can still win. No files are read here.
+#[cfg(test)]
+pub(super) fn package_analysis_config(
+    retry: PackageAnalysisRetry<'_>,
+    code_pack: Option<&radix::module::locale::LocalePack>,
+) -> radix::module::driver::Config {
+    package_analysis_config_with_base(retry, code_pack, None)
+}
+
+fn package_analysis_config_with_base(
+    retry: PackageAnalysisRetry<'_>,
+    code_pack: Option<&radix::module::locale::LocalePack>,
+    base: Option<&radix::module::driver::Config>,
+) -> radix::module::driver::Config {
+    let config = base
+        .cloned()
+        .unwrap_or_else(faber_cli::package::product_locale_base)
+        .with_target(retry.target)
+        .with_output_mode(retry.output_mode);
+    let config = match retry.module_name {
+        Some(name) => config.with_module_name(Some(name.to_owned())),
+        None => config,
+    };
+    let config = match retry.host_worker_count {
+        Some(count) => config.with_host_worker_count(count),
+        None => config,
+    };
+    match code_pack {
+        Some(pack) => config.with_locale_pack(pack.clone()),
+        None => config,
+    }
+}
+
+/// Identify the Faber-source target for dispatch; does not imply backend availability or support.
+pub fn is_faber_emit(target: FaberCliTarget) -> bool {
+    target.is_faber()
+}

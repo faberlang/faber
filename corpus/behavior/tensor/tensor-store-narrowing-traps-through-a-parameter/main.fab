@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::tensor_store_narrowing_traps_at_the_store"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "does not fit in `i8`"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio duplica(tensor<i8, [2]> a) → i8 {
+    sit tensor<i8, [2]> s ← a + a
+    redde s[0]
+}
+
+incipit {
+    sit lista<i8> la ← [100, 1]
+    sit tensor<i8, [2]> a ← la ↦ tensor<i8, [2]>
+    console.out ⇇ "§\n"(duplica(a))
+}
+
++++ text stdout

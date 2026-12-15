@@ -1,0 +1,115 @@
+#!/bin/bash
+# .github/lane/prepare <commit-or-branch-or-pr-ref>: put this job's lane clone ($LANE_REPO) at the
+# requested commit, branch, or pull-request ref (e.g. refs/pull/123/merge), clean, and print the path.
+# The clone persists between jobs, so locks, unfinished rebase/merge/cherry-pick, dirty files, and
+# agent-mutated git config are undone here before switching. Ignored files stay (no `git clean -x`).
+# For private repos or refs not on the LAN mirror (such as refs/pull/* or commits newer than hub's
+# 2-min sync), falls back to GitHub HTTPS using GH_TOKEN in memory (never written to .git/config).
+set -euo pipefail
+export GIT_TERMINAL_PROMPT=0
+want=${1:?commit, branch, or refs/pull/...}
+: "${LANE_DIR:?not a lane runner (no LANE_DIR in the runner .env)}"
+if [ "${LANE_ORG_POOL:-0}" = "1" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
+  org_pool=1
+  repo="$LANE_DIR/repos/${GITHUB_REPOSITORY}"
+  clone_url="${SHIPYARD_MIRROR_BASE:-https://github.com/}${GITHUB_REPOSITORY}.git"
+  mkdir -p "$(dirname "$repo")"
+else
+  org_pool=0
+  repo=${LANE_REPO:?no LANE_REPO in the runner .env}
+  clone_url=${LANE_CLONE_URL:-}
+fi
+say() { echo "lane-prepare: $*" >&2; }
+
+reset_config() {
+  git -C "$1" config core.hooksPath /dev/null
+  git -C "$1" config --unset-all core.fsmonitor 2>/dev/null || true
+  git -C "$1" config --unset-all core.sshCommand 2>/dev/null || true
+  git -C "$1" config --unset-all credential.helper 2>/dev/null || true
+  if [ -n "$clone_url" ]; then
+    git -C "$1" remote set-url origin "$clone_url" 2>/dev/null || true
+  fi
+}
+
+reclone() {
+  say "re-cloning ($1)"
+  url=${clone_url:-$(git -C "$repo" remote get-url origin 2>/dev/null || true)}
+  [ -n "$url" ] || { say "no origin or LANE_CLONE_URL to re-clone from"; exit 1; }
+  cd "$LANE_DIR"          # never delete the directory this runs in
+  rm -rf "$repo.new"
+  if [ "$org_pool" = "1" ]; then
+    if ! git clone -q "$url" "$repo.new" 2>/dev/null; then
+      # Fallback to GitHub HTTPS if the repo is not mirrored locally yet.
+      gh_url="https://github.com/${GITHUB_REPOSITORY}.git"
+      if [ -n "${GH_TOKEN:-}" ]; then
+        auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+        git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" clone -q "$gh_url" "$repo.new" \
+          || { say "re-clone failed from $gh_url"; exit 1; }
+      else
+        git clone -q "$gh_url" "$repo.new" \
+          || { say "re-clone failed from $gh_url"; exit 1; }
+      fi
+    fi
+  else
+    git clone -q "$url" "$repo.new" || { say "re-clone failed from $url"; exit 1; }
+  fi
+  rm -rf "$repo" && mv "$repo.new" "$repo"
+  reset_config "$repo"
+  cd "$repo"
+}
+
+gh_fetch() {
+  local refspec=$1
+  [ -n "${GITHUB_REPOSITORY:-}" ] || return 1
+  local url="https://github.com/${GITHUB_REPOSITORY}.git"
+  if [ -n "${GH_TOKEN:-}" ]; then
+    local auth
+    auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+    git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" fetch -q "$url" "$refspec"
+  else
+    git fetch -q "$url" "$refspec"
+  fi
+}
+
+if [ ! -d "$repo/.git" ]; then
+  reclone "missing .git"
+else
+  cd "$repo"
+  find .git -name '*.lock' -delete 2>/dev/null || true
+  git rebase --abort >/dev/null 2>&1 || true
+  git merge --abort >/dev/null 2>&1 || true
+  git cherry-pick --abort >/dev/null 2>&1 || true
+  rm -rf .git/rebase-merge .git/rebase-apply
+  reset_config "$repo"
+  git reset -q --hard 2>/dev/null || reclone "reset failed"
+  git clean -q -ffd
+fi
+
+fetch_and_checkout() {
+  if [[ $want == refs/pull/* ]]; then
+    gh_fetch "$want" || git fetch -q origin "$want" || return 1
+    git checkout -q --detach FETCH_HEAD
+    # Refresh origin/main in the prepared repo too: on LANE_ORG_POOL=1 runners $repo is distinct
+    # from $LANE_REPO, so workflows reading origin/main:* or diffing origin/main...HEAD would
+    # otherwise see a stale remote-tracking ref.
+    gh_fetch "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null \
+      || git fetch -q origin "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null || true
+  elif [[ $want =~ ^[0-9a-f]{40}$ ]]; then
+    git fetch -q origin "$want" 2>/dev/null || git fetch -q origin 2>/dev/null || true
+    git cat-file -e "$want^{commit}" 2>/dev/null || gh_fetch "$want" || return 1
+    git checkout -q --detach "$want"
+  else
+    git check-ref-format --branch "$want" >/dev/null || { say "not a branch name: $want"; exit 1; }
+    git fetch -q origin "+refs/heads/$want:refs/remotes/origin/$want" 2>/dev/null \
+      || gh_fetch "+refs/heads/$want:refs/remotes/origin/$want" \
+      || { say "no branch $want on origin or GitHub"; exit 1; }
+    git checkout -q -B "$want" "refs/remotes/origin/$want"
+  fi
+}
+
+if ! fetch_and_checkout; then
+  git fsck --connectivity-only --no-progress >/dev/null 2>&1 || reclone "fetch/fsck failed"
+  fetch_and_checkout
+fi
+say "$(git log -1 --format='%h %s' | cut -c1-80)"
+echo "$repo"

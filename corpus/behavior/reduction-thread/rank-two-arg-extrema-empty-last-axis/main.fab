@@ -1,0 +1,34 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn t_hi<size H, size W>(tf32[H, W] m) → tuple<i32, i32> ∪ none {
+    return reduce via argmax from m at [i, j] thread lane let s {
+        return s
+    }
+}
+
+@ kernel
+@ public
+fn t_lo<size H, size W>(tf32[H, W] m) → tuple<i32, i32> ∪ none {
+    return reduce via argmin from m at [i, j] thread lane let s {
+        return s
+    }
+}
+
+main {
+    let tf32[3, 0] m ← empty
+    console.out ⇇ "§\n"(t_hi(m))
+    console.out ⇇ "§\n"(t_lo(m))
+}
+
++++ text stdout
+none
+none

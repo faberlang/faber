@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-module/src/mir/copy_into_run_test.rs::a_writable_field_target_is_written_in_place"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Holder {
+    varia tensor<f32, [2, 2]> buf
+}
+
+functio fill(varia Holder holder, tensor<f32, [2, 2]> source) → vacuum {
+    holder.buf ⇇ source
+}
+
+incipit {
+    sit tensor<f32, [2, 2]> a ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>
+    varia Holder h ← Holder { buf = [[0.0, 0.0], [0.0, 0.0]] ↦ tensor<f32, [2, 2]> }
+    fill(varia h, a)
+    console.out ⇇ "§\n"(h.buf.flatten())
+}
+
++++ text stdout
+[1.0, 2.0, 3.0, 4.0]

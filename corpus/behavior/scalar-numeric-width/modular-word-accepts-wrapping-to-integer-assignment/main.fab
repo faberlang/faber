@@ -1,0 +1,17 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit modulus<u32> word ← 1
+    sit u32 checked ← word
+    console.out ⇇ "§\n"(checked)
+}
+
++++ text stdout
+1

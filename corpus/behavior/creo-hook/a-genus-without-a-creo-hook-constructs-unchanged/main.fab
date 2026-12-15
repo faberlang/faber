@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/creo_hook_test.rs::a_genus_without_a_creo_hook_constructs_unchanged"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Plain {
+    mut int valor = 0
+}
+
+main {
+    let Plain p ← Plain { valor = 200 }
+    console.out ⇇ "§\n"(p.valor)
+}
+
++++ text stdout
+200

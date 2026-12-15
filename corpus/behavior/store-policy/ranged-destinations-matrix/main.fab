@@ -1,0 +1,119 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut u16 plain ← 305
+    let wrapping<u16, 0 ‥ 100> p_w ← plain
+    let wrapping<u16, 0 ‥ 100> p_w_sum ← plain + 0
+    let saturating<u16, 0 ‥ 100> p_s ← plain
+    let saturating<u16, 0 ‥ 100> p_s_sum ← plain + 0
+    let trapping<u16, 0 ‥ 400> p_t ← plain
+    let trapping<u16, 0 ‥ 400> p_t_sum ← plain + 0
+    console.out ⇇ "§\n"(p_w)
+    console.out ⇇ "§\n"(p_w_sum)
+    console.out ⇇ "§\n"(p_s)
+    console.out ⇇ "§\n"(p_s_sum)
+    console.out ⇇ "§\n"(p_t)
+    console.out ⇇ "§\n"(p_t_sum)
+
+    mut wrapping<u16> wrap ← 305
+    let wrapping<u16, 0 ‥ 100> w_w ← wrap
+    let wrapping<u16, 0 ‥ 100> w_w_sum ← wrap + 0
+    let saturating<u16, 0 ‥ 100> w_s ← wrap
+    let saturating<u16, 0 ‥ 100> w_s_sum ← wrap + 0
+    let trapping<u16, 0 ‥ 400> w_t ← wrap
+    let trapping<u16, 0 ‥ 400> w_t_sum ← wrap + 0
+    console.out ⇇ "§\n"(w_w)
+    console.out ⇇ "§\n"(w_w_sum)
+    console.out ⇇ "§\n"(w_s)
+    console.out ⇇ "§\n"(w_s_sum)
+    console.out ⇇ "§\n"(w_t)
+    console.out ⇇ "§\n"(w_t_sum)
+
+    mut saturating<u16> sat ← 305
+    let wrapping<u16, 0 ‥ 100> s_w ← sat
+    let wrapping<u16, 0 ‥ 100> s_w_sum ← sat + 0
+    let saturating<u16, 0 ‥ 100> s_s ← sat
+    let saturating<u16, 0 ‥ 100> s_s_sum ← sat + 0
+    let trapping<u16, 0 ‥ 400> s_t ← sat
+    let trapping<u16, 0 ‥ 400> s_t_sum ← sat + 0
+    console.out ⇇ "§\n"(s_w)
+    console.out ⇇ "§\n"(s_w_sum)
+    console.out ⇇ "§\n"(s_s)
+    console.out ⇇ "§\n"(s_s_sum)
+    console.out ⇇ "§\n"(s_t)
+    console.out ⇇ "§\n"(s_t_sum)
+
+    mut saturating<u16, 0 ‥ 500> ranged ← 305
+    let wrapping<u16, 0 ‥ 100> r_w ← ranged
+    let wrapping<u16, 0 ‥ 100> r_w_sum ← ranged + 0
+    let saturating<u16, 0 ‥ 100> r_s ← ranged
+    let saturating<u16, 0 ‥ 100> r_s_sum ← ranged + 0
+    let trapping<u16, 0 ‥ 400> r_t ← ranged
+    let trapping<u16, 0 ‥ 400> r_t_sum ← ranged + 0
+    console.out ⇇ "§\n"(r_w)
+    console.out ⇇ "§\n"(r_w_sum)
+    console.out ⇇ "§\n"(r_s)
+    console.out ⇇ "§\n"(r_s_sum)
+    console.out ⇇ "§\n"(r_t)
+    console.out ⇇ "§\n"(r_t_sum)
+
+    mut inf big ← 305
+    let wrapping<u16, 0 ‥ 100> i_w ← big
+    let wrapping<u16, 0 ‥ 100> i_w_sum ← big + 0
+    let saturating<u16, 0 ‥ 100> i_s ← big
+    let saturating<u16, 0 ‥ 100> i_s_sum ← big + 0
+    let u16 i_t ← big
+    let u16 i_t_sum ← big + 0
+    console.out ⇇ "§\n"(i_w)
+    console.out ⇇ "§\n"(i_w_sum)
+    console.out ⇇ "§\n"(i_s)
+    console.out ⇇ "§\n"(i_s_sum)
+    console.out ⇇ "§\n"(i_t)
+    console.out ⇇ "§\n"(i_t_sum)
+
+    mut saturating<u8> small_s ← 10
+    mut wrapping<u8> small_w ← 20
+    console.out ⇇ "§\n"(small_s ≺ small_w)
+    console.out ⇇ "§\n"(small_s ≅ small_w)
+}
+
++++ text stdout
+5
+5
+99
+99
+305
+305
+5
+5
+99
+99
+305
+305
+5
+5
+99
+99
+305
+305
+5
+5
+99
+99
+305
+305
+5
+5
+99
+99
+305
+305
+true
+false

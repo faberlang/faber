@@ -1,0 +1,13 @@
++++ toml
+locale = "llm"
+
++++ faber
+
+fn greet(string msg) → string {
+  return msg
+}
+
+main {
+  let _ greeting ← greet("Hello, World!")
+  print greeting
+}

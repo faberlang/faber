@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/ref_local_test.rs::a_scalar_ref_local_is_refused"
+locale = "en"
+diagnostics = ["E0739"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let int n ← 3
+    ref int m ← n
+    console.out ⇇ "§\n"(m)
+}

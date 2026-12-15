@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn at<unsigned U>(list<int> xs, U i) → int {
+    return xs[i]
+}
+
+main {
+    let list<int> xs ← [4, 5, 6]
+    let u64 i ← 2
+    console.out ⇇ "§\n"(at(xs, i))
+}
+
++++ text stdout
+6

@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+fn first() → list<int> {
+    console.out ⇇ "first\n"
+    return [1, 2]
+}
+fn second() → int {
+    console.out ⇇ "second\n"
+    return 2
+}
+fn third() → list<int> {
+    console.out ⇇ "third\n"
+    return [3, 4]
+}
+main {
+    for from first() with exclusive second() with third() let x with i with y {
+        console.out ⇇ "§ § §\n"(x, i, y)
+    }
+}
+
++++ text stdout
+first
+second
+third
+1 0 3
+2 1 4

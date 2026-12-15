@@ -1,0 +1,57 @@
++++ toml
+origin = "crates/radix-module/src/mir/membership_test.rs::sized_integer_operands_use_the_same_bounds"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit i32 a ← 1
+    sit i32 b ← 3
+    sit u8 c ← 4
+
+    si a ∈ 1 ‥ 3 {
+        console.out ⇇ "§\n"("yes")
+    }
+    secus {
+        console.out ⇇ "§\n"("no")
+    }
+
+    si b ∈ 1 ‥ 3 {
+        console.out ⇇ "§\n"("yes")
+    }
+    secus {
+        console.out ⇇ "§\n"("no")
+    }
+
+    si b ∈ 1 … 3 {
+        console.out ⇇ "§\n"("yes")
+    }
+    secus {
+        console.out ⇇ "§\n"("no")
+    }
+
+    si c ∈ 1 … 3 {
+        console.out ⇇ "§\n"("yes")
+    }
+    secus {
+        console.out ⇇ "§\n"("no")
+    }
+
+    si c ∉ 1 … 3 {
+        console.out ⇇ "§\n"("yes")
+    }
+    secus {
+        console.out ⇇ "§\n"("no")
+    }
+}
+
++++ text stdout
+yes
+no
+yes
+no
+yes

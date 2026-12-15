@@ -1,0 +1,27 @@
++++ toml
+embed = true
+locale = "la"
+term = "sort-float"
+kind = "concept"
+category = "sort"
+grammar = ["sort_expr", "sort_direction", "sort_body"]
+canonical = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Floats use IEEE total order: -0.0 sorts before +0.0, varia ascending order.
+incipit {
+    sit lista<f64> xs ← [2.5, 0.0, -1.5, -0.0, 1.0, 0.0, -0.0]
+    console.out ⇇ "§\n"(ordinata via ascendens ex xs)
+    console.out ⇇ "§\n"(ordinata via descendens ex xs)
+    console.out ⇇ "§\n"(xs)
+}
+
++++ text stdout
+[-1.5, -0.0, -0.0, 0.0, 0.0, 1.0, 2.5]
+[2.5, 1.0, 0.0, 0.0, -0.0, -0.0, -1.5]
+[2.5, 0.0, -1.5, -0.0, 1.0, 0.0, -0.0]

@@ -1,0 +1,38 @@
++++ toml
+origin = "crates/radix-program/src/mir/lane_test.rs::package_mir_shadowed_alias_rewrite_skips_plain_local_method_calls"
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `h1b.gelu()` is the class method (42) while `nn.gelu()` is the imported function (7).
+import from "./nn"
+
+class H1B {
+    mut int x
+
+    fn gelu() → int {
+        return self.x * 2
+    }
+}
+
+fn structa(int x) → H1B {
+    return H1B { x = x }
+}
+
+main {
+    let int nn_value ← nn.gelu()
+    let H1B h1b ← structa(21)
+    console.out ⇇ "§\n"(h1b.gelu())
+    console.out ⇇ "§\n"(nn_value)
+}
+
++++ text stdout
+42
+7

@@ -1,0 +1,5 @@
+# The pages case cluster as its own suite root, so
+# `faber corpus corpus/behavior/pages --target clif-jit` runs the cluster
+# instead of refusing the directory as one bare package.
+version = 1
+cases_dir = "."

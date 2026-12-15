@@ -1,0 +1,88 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "range_expr"]
+canonical = false
+summary = "Tagged optional single-precision values keep their rounded payload."
+syntax = "<f32> ∪ none"
+related = ["reduce", "first"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+# Rust emitter limitation: faber-emit-rust lacks reduction binder conversion lowering.
+[case.targets.rust]
+diagnostics = ["E0025"]
+
++++ faber
+import from "norma:console"
+
+type Metric = f32
+
+class Holder { mut f32 ∪ none value }
+
+const f32 ∪ none THRESHOLD = 16777217.0
+
+fn present() → f32 ∪ none {
+    return 16777217.0
+}
+
+fn identity(f32 ∪ none value) → f32 ∪ none {
+    return value
+}
+
+main {
+    let f32 n ← 16777217.0
+    let f32 ∪ none value ← n
+    let f32 ∪ none returned ← identity(value)
+    console.out ⇇ "§\n"(returned)
+    console.out ⇇ "§\n"(present())
+    mut Holder holder ← Holder { value = n }
+    console.out ⇇ "§\n"(holder.value)
+    holder.value ← null
+    console.out ⇇ "§\n"(holder.value ⊨ none)
+    holder.value ← n
+    console.out ⇇ "§\n"(holder.value)
+    console.out ⇇ "§\n"(THRESHOLD)
+    let f32 ∪ none literal ← -16777217.0
+    console.out ⇇ "§\n"(literal)
+    let Metric ∪ none alias ← n
+    console.out ⇇ "§\n"(alias ≡ returned)
+    console.out ⇇ "§\n"(returned ≡ value)
+    console.out ⇇ "§\n"(returned ⊨ none)
+    let f32 fallback ← 9.0
+    let f32 unwrapped ← returned coalesce fallback
+    console.out ⇇ "§\n"(unwrapped ↦ f64)
+    let i16 zero ← 0
+    let f32 safe ← returned coalesce (zero ÷ zero)
+    console.out ⇇ "§\n"(safe ↦ f64)
+    console.out ⇇ "§\n"(reduce via first from 16777217 … 16777218 let x ↦ f32 {
+        let f32 ∪ none candidate ← x
+        let f32 ∪ none same ← x
+        return candidate ≡ same and x ≻ 16777216.0
+    })
+    let f32 ∪ none absent ← null
+    let f32 recovered ← absent coalesce fallback
+    console.out ⇇ "§\n"(recovered ↦ f64)
+    console.out ⇇ "§\n"(identity(absent) ⊨ none)
+}
+
++++ text stdout
+16777216.0
+16777216.0
+16777216.0
+true
+16777216.0
+16777216.0
+-16777216.0
+true
+true
+false
+16777216.0
+16777216.0
+16777218
+9.0
+true

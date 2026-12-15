@@ -1,0 +1,253 @@
+# Shared secondary CPU corpus workflow. Shipyard tracks each schedule by its run name.
+#
+# Resolves the newest cached `Build faber` `full` binary on the studio (zero cargo builds
+# of faber), runs the requested corpus suites for the target, matches open `regression`
+# issues against the fresh JSONL, runs a read-only T3 `corpus` LLM adjudication pass,
+# applies guardrail-checked issue actions via a repo-scoped App token, and writes the
+# summary table to `$GITHUB_STEP_SUMMARY`.
+name: Corpus Target Cadence Runner
+run-name: ${{ inputs.shipyard_job || format('manual-{0}', inputs.target) }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      shipyard_job:
+        description: Shipyard schedule name (leave empty for a manual run)
+        type: string
+        required: false
+      target:
+        description: "Secondary CPU emitter target (rust, go, ts, c, python, swift)"
+        required: true
+        type: choice
+        options: [rust, go, ts, c, python, swift]
+      suites:
+        description: "Space-separated corpus suites (subset of: reference, product, behavior)"
+        required: false
+        type: string
+        default: "reference"
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  corpus:
+    name: Corpus ${{ inputs.target }} (${{ inputs.suites || 'reference' }})
+    runs-on: [self-hosted, faber-corpus]
+    timeout-minutes: 55
+    concurrency:
+      # Shares `corpus-rust-target` with manual `needs-corpus-full.yml` runs to serialize
+      # `${{ vars.MACOS_CACHE_ROOT || '/tmp/faber-cache' }}/corpus-rust-target`.
+      group: ${{ inputs.target == 'rust' && 'corpus-rust-target' || format('corpus-cadence-{0}', inputs.target) }}
+      cancel-in-progress: false
+    env:
+      SUITE_BUDGET_S: "1860"
+      LLM_MAX_SECONDS: "600"
+      KIND: full
+      CADENCE_MODE: "1"
+      CORPUS_TARGETS: ${{ inputs.target }}
+      CORPUS_SUITES: ${{ inputs.suites || 'reference' }}
+      RESULTS: ${{ vars.MACOS_CACHE_ROOT || '/tmp/faber-cache' }}/corpus-full-results
+    steps:
+      - name: Check the current target switch after queueing
+        id: schedule
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_NAME: ${{ inputs.shipyard_job }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/.github/shipyard/config.toml?ref=main" \
+            -H 'Accept: application/vnd.github.raw+json' > "$RUNNER_TEMP/corpus-config.toml"
+          python3 - "$RUNNER_TEMP/corpus-config.toml" <<'PY'
+          import os, sys, tomllib
+          with open(sys.argv[1], "rb") as f:
+              schedules = tomllib.load(f)["workflows"]
+          target = os.environ["CORPUS_TARGETS"]
+          name = os.environ["JOB_NAME"] or "corpus-" + target
+          job = schedules.get(name, {})
+          enabled = (
+              job.get("workflow") == "corpus.yml"
+              and job.get("enabled", True) is True
+              and str(job.get("every", "off")).strip().lower() != "off"
+              and job.get("inputs", {}).get("target") == target
+          )
+          if not enabled:
+              print("Skipping disabled, removed or mismatched corpus schedule")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"enabled={str(enabled).lower()}", file=output)
+          PY
+
+      - name: Mint repo-scoped App token
+        if: steps.schedule.outputs.enabled == 'true'
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.APP_ID || secrets.FABER_APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY || secrets.FABER_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
+          permission-issues: write
+          permission-pull-requests: read
+          permission-metadata: read
+
+      - name: Resolve latest full faber binary
+        if: steps.schedule.outputs.enabled == 'true'
+        id: faber
+        run: |
+          set -euo pipefail
+          builds=${{ vars.MACOS_CACHE_ROOT || '/tmp/faber-cache' }}/faber-builds/full
+          dir=$(cd "$builds/current" && pwd -P)
+          [ -f "$dir/ok" ] || { echo "::error::$dir is not a complete build"; exit 1; }
+          commit=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha"])' "$dir/meta.json")
+          [ "$commit" = "$(basename "$dir")" ] || { echo "::error::$dir/meta.json names $commit"; exit 1; }
+          echo "Resolved full build ${commit:0:10} ($dir)"
+          {
+            echo "commit=$commit"
+            echo "faber=$dir/faber"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Prepare lane and extract corpus tools from origin/main
+        if: steps.schedule.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.faber.outputs.commit }}
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/corpus-tools"
+          rm -rf "$tools" && mkdir -p "$tools"
+          # Pin Shipyard so corpus verdicts do not float on mutable main.
+          SHIPYARD_REF=d84bda0d1bee37e472187942dc9ac3725f055f11
+          shipyard_tools="$RUNNER_TEMP/shipyard-tools"
+          rm -rf "$shipyard_tools" && mkdir -p "$shipyard_tools"
+          GIT_TERMINAL_PROMPT=0 git -C "$shipyard_tools" init -q
+          git -C "$shipyard_tools" config core.hooksPath /dev/null
+          GIT_TERMINAL_PROMPT=0 git -C "$shipyard_tools" fetch -q --depth 1 \
+            https://github.com/ianzepp/shipyard.git "$SHIPYARD_REF" \
+            || { echo "::error::failed to fetch pinned Shipyard ref $SHIPYARD_REF"; exit 1; }
+          git -C "$shipyard_tools" checkout -q FETCH_HEAD
+          pi_json="$shipyard_tools/orchestration/scripts/agent/pi-json"
+          [ -f "$pi_json" ] || {
+            echo "::error::pinned Shipyard checkout missing orchestration/scripts/agent/pi-json (ref $SHIPYARD_REF)"
+            exit 1
+          }
+          echo "PI_JSON=$pi_json" >> "$GITHUB_ENV"
+          if [ -n "${LANE_REPO:-}" ]; then
+            if [ -d "$LANE_REPO/.git" ]; then
+              find "$LANE_REPO/.git" -name '*.lock' -delete 2>/dev/null || true
+              git -C "$LANE_REPO" config core.hooksPath /dev/null
+            fi
+            git -C "$LANE_REPO" fetch -q origin "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null || true
+            git -C "$LANE_REPO" show "origin/main:.github/corpus/run-needs-corpus" > "$tools/run-needs-corpus"
+            git -C "$LANE_REPO" show "origin/main:.github/corpus/needs-corpus-schema.json" > "$tools/needs-corpus-schema.json"
+            chmod +x "$tools/run-needs-corpus"
+            git -C "$LANE_REPO" show "origin/main:.github/lane/prepare" > "$RUNNER_TEMP/prepare" 2>/dev/null \
+              || cp "$(command -v lane-prepare)" "$RUNNER_TEMP/prepare"
+            repo=$(bash "$RUNNER_TEMP/prepare" "$COMMIT")
+            echo "REPO_DIR=$repo" >> "$GITHUB_ENV"
+            echo "CORPUS_TOOLS=$tools" >> "$GITHUB_ENV"
+            echo "USE_CHECKOUT=0" >> "$GITHUB_ENV"
+          else
+            echo "REPO_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+            echo "CORPUS_TOOLS=$GITHUB_WORKSPACE/.github/corpus" >> "$GITHUB_ENV"
+            echo "USE_CHECKOUT=1" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.schedule.outputs.enabled == 'true' && env.USE_CHECKOUT == '1'
+        with:
+          ref: ${{ steps.faber.outputs.commit }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Clean cache staging directory
+        if: steps.schedule.outputs.enabled == 'true'
+        run: rm -rf "$GITHUB_WORKSPACE/.corpus-handoff"
+
+      - name: Restore previous run handoff results
+        if: steps.schedule.outputs.enabled == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .corpus-handoff
+          key: corpus-cadence-${{ inputs.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: corpus-cadence-${{ inputs.target }}-
+
+      - name: Merge previous results into studio history
+        if: steps.schedule.outputs.enabled == 'true'
+        id: merge
+        run: |
+          mkdir -p "$RESULTS" "$RUNNER_TEMP/corpus-evidence"
+          rm -rf "$RUNNER_TEMP/corpus-previous" "$RUNNER_TEMP/corpus-handoff"
+          if [ -d "$GITHUB_WORKSPACE/.corpus-handoff" ]; then
+            mv "$GITHUB_WORKSPACE/.corpus-handoff" "$RUNNER_TEMP/corpus-previous"
+            for f in "$RUNNER_TEMP"/corpus-previous/*.jsonl; do
+              [ -f "$f" ] || continue
+              [ -e "$RESULTS/$(basename "$f")" ] || cp "$f" "$RESULTS/"
+            done
+          fi
+          mkdir -p "$RUNNER_TEMP/corpus-handoff"
+          if [ -f "$RUNNER_TEMP/corpus-previous/adjudication-cursor.txt" ]; then
+            cp "$RUNNER_TEMP/corpus-previous/adjudication-cursor.txt" "$RUNNER_TEMP/corpus-handoff/"
+          fi
+
+      - name: Ensure external faber-emit-rust plugin is installed
+        if: steps.schedule.outputs.enabled == 'true' && inputs.target == 'rust'
+        run: |
+          set -euo pipefail
+          "${{ steps.faber.outputs.faber }}" library install --force @faberlang/faber-emit-rust
+
+      - name: Run Corpus ${{ inputs.target }} + LLM adjudication
+        if: steps.schedule.outputs.enabled == 'true'
+        working-directory: ${{ env.REPO_DIR }}
+        env:
+          REPO: ${{ github.repository }}
+          ISSUE: "0"
+          KIND: full
+          CADENCE_MODE: "1"
+          CORPUS_TARGETS: ${{ inputs.target }}
+          CORPUS_SUITES: ${{ inputs.suites || 'reference' }}
+          COMMIT: ${{ steps.faber.outputs.commit }}
+          FABER: ${{ steps.faber.outputs.faber }}
+          RESULTS: ${{ env.RESULTS }}
+          HANDOFF_DIR: ${{ runner.temp }}/corpus-handoff
+          EVIDENCE_DIR: ${{ runner.temp }}/corpus-evidence
+          CORPUS_SCHEMA: ${{ env.CORPUS_TOOLS }}/needs-corpus-schema.json
+          PI_JSON: ${{ env.PI_JSON }}
+          EVENT_NAME: workflow_dispatch
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_READ_TOKEN: ${{ github.token }}
+        run: python3 "$CORPUS_TOOLS/run-needs-corpus"
+
+      - name: Check whether handoff has completed JSONL or cursor
+        id: handoff
+        if: always() && steps.merge.outcome == 'success'
+        run: |
+          has=0
+          for f in "$RUNNER_TEMP"/corpus-handoff/*.jsonl; do
+            [ -f "$f" ] && { has=1; break; }
+          done
+          [ ! -f "$RUNNER_TEMP/corpus-handoff/adjudication-cursor.txt" ] || has=1
+          rm -rf "$GITHUB_WORKSPACE/.corpus-handoff"
+          if [ "$has" = "1" ]; then
+            cp -pR "$RUNNER_TEMP/corpus-handoff" "$GITHUB_WORKSPACE/.corpus-handoff"
+          fi
+          echo "has_files=$has" >> "$GITHUB_OUTPUT"
+
+      - name: Save handoff results for next run
+        if: always() && steps.handoff.outputs.has_files == '1'
+        uses: actions/cache/save@v4
+        with:
+          path: .corpus-handoff
+          key: corpus-cadence-${{ inputs.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload corpus evidence
+        if: always() && steps.schedule.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: corpus-cadence-${{ inputs.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/corpus-evidence
+          if-no-files-found: ignore
+          retention-days: 7

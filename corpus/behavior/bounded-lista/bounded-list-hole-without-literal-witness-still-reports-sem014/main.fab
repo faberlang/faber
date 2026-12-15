@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bounded_lista_test.rs::bounded_list_hole_without_literal_witness_still_reports_sem014"
+locale = "la"
+diagnostics = ["E1325"]
+
++++ faber
+functio missing() → lista<numerus, [_]> { tacet }

@@ -1,0 +1,19 @@
++++ toml
+embed = true
+term = "tensor forma mensurae intervalli"
+kind = "reference"
+grammar = ["fab_file", "functio_decl", "param_list", "parameter", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "shape_suffix", "figura_list", "range_argument"]
+category = "tensor"
+canonical = false
+summary = "A tensor shape slot may constrain its length with a bare range."
+syntax = "tensor<f32, [_, 1 … ∞]>"
+related = ["tensor", "range"]
+locale = "la"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio terminatus(tensor<f32, [_, 1 … ∞]> valor) → vacuum {
+}

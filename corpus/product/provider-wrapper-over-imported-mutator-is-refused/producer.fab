@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+class Cell {
+    mut int value
+
+    fn grow() pure → void { self.value ↑ }
+}

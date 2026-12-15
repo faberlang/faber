@@ -1,0 +1,26 @@
++++ toml
+embed = true
+term = "reducta-carry-continue-refused-en"
+kind = "reject"
+category = "reduction"
+grammar = ["carried_reducta_expr"]
+canonical = false
+summary = "A continue statement cannot target a carried reduction."
+syntax = "reduce from xs carry 0 as acc let x { continue }"
+no_expected = "rejects"
+diagnostics = ["E1000"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn fold(list<int> xs) → int {
+    return reduce from xs carry 0 as acc let x {
+        if x ≡ 0 {
+            continue
+        }
+
+        return acc + x
+    }
+}

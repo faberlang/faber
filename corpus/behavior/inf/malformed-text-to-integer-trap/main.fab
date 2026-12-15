@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "text to integer conversion failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let string source ← "12x"
+    console.out ⇇ "§\n"(source ↦ inf)
+}
+
++++ text stdout
+
++++ text stderr
+error[ERR016]: text to integer conversion failed

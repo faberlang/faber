@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/littera_conversio_test.rs::code_hint_on_text_source_rejects"
+locale = "la"
+diagnostics = ["E1351"]
+
++++ faber
+functio f(textus s) → u32 { redde s ↦ u32 via code ⊥ 0 }

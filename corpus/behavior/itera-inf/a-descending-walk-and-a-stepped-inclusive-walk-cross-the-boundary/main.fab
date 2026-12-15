@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/itera_inf_test.rs::a_descending_walk_and_a_stepped_inclusive_walk_cross_the_boundary"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A descending walk crosses the u64 boundary downward and a stepped
+# inclusive walk strides across it, both exact.
+main {
+    let inf lo ← 18446744073709551614
+    let inf hi ← 18446744073709551618
+
+    for range hi ‥ lo let d {
+        console.out ⇇ "§\n"(d)
+    }
+
+    for range lo … hi step 3 let s {
+        console.out ⇇ "§\n"(s)
+    }
+}
+
++++ text stdout
+18446744073709551618
+18446744073709551617
+18446744073709551616
+18446744073709551615
+18446744073709551614
+18446744073709551617

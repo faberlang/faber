@@ -1,0 +1,33 @@
++++ toml
+term = "silu"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal"]
+category = "kernel"
+summary = "GI3-1 SiLU device proof kernel: silu(x) = x/(1+exp(-x)) with device composition and a fused host carrier method."
+related = ["nucleum", "tensor", "silu"]
+locale = "en"
+no_expected = "needs-device"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# silu — device proof kernel and fused host carrier
+# =============================================================================
+#
+# What this teaches:
+#   • Named activation method — `input.silu()` is the device tensor surface.
+#   • Composed lowering — the compiler expands SiLU as
+#     `input/(1+exp(-input))` using existing Neg, Exp, Add, and Div operations;
+#     no TensorSilu MIR operation is introduced; host Rust uses fused SiLU.
+#   • Device proof — the method is admitted on the real kernel lane, not only
+#     in a host helper or a semantic allowlist.
+#
+# See also: nucleum, tensor, silu
+# =============================================================================
+
+@ public
+kernel silu(tf32[256] input) → tf32[256] {
+    return input.silu()
+}

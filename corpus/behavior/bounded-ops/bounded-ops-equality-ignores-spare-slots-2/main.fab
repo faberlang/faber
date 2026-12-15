@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/bounded_ops_test.rs::bounded_ops_equality_ignores_spare_slots"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit textus raw ← "ab"
+    sit textus[8] a ← raw ↦ textus[8]
+    sit textus[8] b ← raw ↦ textus[8]
+
+    si a ≡ b {
+        console.out ⇇ "§\n"(1)
+    }
+}

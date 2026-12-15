@@ -1,0 +1,39 @@
++++ toml
+embed = true
+term = "↦"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "conversio_expr", "expression", "literal", "nota_stmt"]
+category = "conversion"
+canonical = false
+summary = "Rejected route: a bare float or decimal to integer conversion has no rounding choice."
+syntax = "<float|d64> ↦ <integer> — rejected without via floor|ceil|half_even|trunc"
+related = ["↦", "via"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1367"
+ruling = "ea7cfde1"
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# float to integer — rejected without a rounding choice
+# =============================================================================
+#
+# What this teaches:
+#   • A bare `float ↦ int` is a compile error: the checker refuses it with one
+#     named diagnostic (SEM016 float_to_integer_requires_rounding, prior work).
+#   • Say the rounding: `via floor`, `via ceil`, `via half_even` or `via trunc`.
+#
+# Common mistakes:
+#   • expecting `↦` to truncate — there is no default rounding.
+# =============================================================================
+
+main {
+    let float a ← 2.5
+    let int n ← a ↦ int
+    console.out ⇇ "§\n"(n)
+}

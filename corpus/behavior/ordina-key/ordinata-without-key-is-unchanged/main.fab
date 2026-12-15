@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ordina_key_test.rs::ordinata_without_key_is_unchanged"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> o ← [3, 1, 2].ordinata()
+    console.out ⇇ "§\n"(o)
+}

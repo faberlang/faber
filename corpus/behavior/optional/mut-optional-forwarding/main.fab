@@ -1,0 +1,73 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Cache { let int n }
+
+fn put(mut Cache ∪ none value) → void { value ← Cache { n = 7 } }
+fn forward(mut Cache ∪ none value) → void { put(mut value) }
+fn forward_twice(mut Cache ∪ none value) → void { forward(mut value) }
+fn clear(mut Cache ∪ none value) → void { value ← null }
+fn put_failable(mut Cache ∪ none value, bool fail) → void ⇥ string {
+    if fail {
+        value ← Cache { n = 11 }
+        throw "error"
+    }
+
+    value ← Cache { n = 9 }
+}
+fn put_list(mut list<int> ∪ none value) → void { value ← [7] }
+fn clear_list(mut list<int> ∪ none value) → void { value ← null }
+fn put_list_failable(mut list<int> ∪ none value) → void ⇥ string { value ← [9] }
+
+main {
+    mut Cache ∪ none value ← null
+    forward_twice(mut value)
+
+    if value ⊨ Cache { console.out ⇇ "§\n"(value.n) }
+
+    clear(mut value)
+    console.out ⇇ "§\n"(value ≡ null)
+
+    for exclusive 3 let i {
+        put(mut value)
+
+        if value ⊨ Cache { console.out ⇇ "§\n"(value.n) }
+    }
+
+    do { put_failable(mut value, false) } catch error { console.out ⇇ "§\n"(error) }
+
+    if value ⊨ Cache { console.out ⇇ "§\n"(value.n) }
+
+    do { put_failable(mut value, true) } catch error { console.out ⇇ "§\n"(error) }
+
+    if value ⊨ Cache { console.out ⇇ "§\n"(value.n) }
+
+    mut list<int> ∪ none values ← null
+    put_list(mut values)
+    console.out ⇇ "§\n"(values!get(0) coalesce -1)
+
+    do { put_list_failable(mut values) } catch error { console.out ⇇ "§\n"(error) }
+
+    console.out ⇇ "§\n"(values!get(0) coalesce -1)
+    clear_list(mut values)
+    console.out ⇇ "§\n"(values ≡ null)
+}
+
++++ text stdout
+7
+true
+7
+7
+7
+9
+error
+11
+7
+9
+true

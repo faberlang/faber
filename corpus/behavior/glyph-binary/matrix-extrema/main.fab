@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let matrix<f32, [2, 2]> a ← [[1.0, 2.0], [4.0, 8.0]] ↦ matrix<f32, [2, 2]>
+    let matrix<f32, [2, 2]> b ← [[4.0, 2.0], [1.0, 16.0]] ↦ matrix<f32, [2, 2]>
+    console.out ⇇ "§\n"(a ⊔ b)
+    console.out ⇇ "§\n"(a ⊓ b)
+    console.out ⇇ "§\n"(a ⊔ 3.0 ⊓ 6.0)
+}
+
++++ text stdout
+[[4.0, 2.0], [4.0, 16.0]]
+[[1.0, 2.0], [1.0, 8.0]]
+[[3.0, 3.0], [4.0, 6.0]]

@@ -1,0 +1,39 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::lista_take_count_over_length_reports"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int> xs ← [10, 20, 30]
+
+    do {
+        console.out ⇇ "§\n"(xs.take(9))
+    }
+    catch err {
+        console.out ⇇ "§\n"("take caught")
+    }
+
+    console.out ⇇ "§\n"(xs.take(2) ⊥ [0])
+
+    let list<b8> bs ← [1, 2, 3]
+
+    console.out ⇇ "§\n"(bs.take(0))
+    console.out ⇇ "§\n"(bs.take(2))
+    console.out ⇇ "§\n"(bs.take(3))
+    console.out ⇇ "§\n"(bs.take(-1) ⊥ [0])
+    console.out ⇇ "§\n"(bs.take(4) ⊥ [0])
+}
+
++++ text stdout
+take caught
+[10, 20]
+[]
+[0x01, 0x02]
+[0x01, 0x02, 0x03]
+[0x00]
+[0x00]

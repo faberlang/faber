@@ -1,0 +1,40 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::cede_cursor_tests::failable_generator_throw_reaches_the_consumers_cape"
+term = "probe"
+kind = "test"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio g() fiunt → numerus ⇥ textus {
+    console.out ⇇ "§\n"("produco 0")
+    cede 0
+    console.out ⇇ "§\n"("produco 1")
+    cede 1
+    iace "nulla"
+}
+
+incipit {
+    console.out ⇇ "§\n"("ante")
+
+    fac {
+        itera ex g() sit n {
+            console.out ⇇ "§\n"("consumo §"(n))
+        }
+    }
+    cape err {
+        console.out ⇇ "§\n"("cepi §"(err))
+    }
+}
+
++++ text stdout
+ante
+produco 0
+consumo 0
+produco 1
+consumo 1
+cepi nulla

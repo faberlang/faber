@@ -1,0 +1,37 @@
++++ toml
+origin = "crates/mir-emit-harness/src/metal_wide_integer_test.rs::wrapping_i64_ring_arithmetic_runs_on_the_unsigned_carrier"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# z * z + z * 3 over wrapping<i64> is ring arithmetic: the result is the
+# two's-complement reading of the value modulo 2^64.
+@ public
+kernel k_ring(tensor<wrapping<i64>, [5]> a, mut tensor<wrapping<i64>, [5]> out) → void {
+    for from a at [i] thread lane let z {
+        out[i] ← z * z + z * 3
+    }
+}
+
+main {
+    let list<wrapping<i64>> al ← [0, -1, 3037000500, -3037000500, 4611686018427387904]
+    let tensor<wrapping<i64>, [5]> a ← al ↦ tensor<wrapping<i64>, [5]>
+    mut tensor<wrapping<i64>, [5]> out ← tensor<wrapping<i64>, [5]> {}
+    k_ring(a, mut out)
+    console.out ⇇ "§\n"(out[0])
+    console.out ⇇ "§\n"(out[1])
+    console.out ⇇ "§\n"(out[2])
+    console.out ⇇ "§\n"(out[3])
+    console.out ⇇ "§\n"(out[4])
+}
+
++++ text stdout
+0
+-2
+-9223372027598300116
+9223372027889248500
+-4611686018427387904

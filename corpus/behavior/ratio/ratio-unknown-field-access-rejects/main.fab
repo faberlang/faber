@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ratio_test.rs::ratio_unknown_field_access_rejects"
+locale = "la"
+diagnostics = ["E0511"]
+
++++ faber
+functio bad() → f32 {
+    sit ratio<g: f32> r ← ratio<g: f32> { g = 1.0 }
+    redde r.nope
+}

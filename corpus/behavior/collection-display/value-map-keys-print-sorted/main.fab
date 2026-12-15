@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A map held as `value` prints its keys in sorted order, whatever the
+# insertion order.
+main {
+    mut map<string, value> doc ← {}
+    doc.put("z", 1 ↦ value)
+    doc.put("a", 2 ↦ value)
+    doc.put("m", 3 ↦ value)
+    console.out ⇇ "§\n"(doc ↦ value)
+    mut map<string, value> inner ← {}
+    inner.put("z", 1 ↦ value)
+    inner.put("a", 2 ↦ value)
+    let list<value> outer ← [inner ↦ value]
+    console.out ⇇ "§\n"(outer)
+}
+
++++ text stdout
+{"a": 2, "m": 3, "z": 1}
+[{"a": 2, "z": 1}]

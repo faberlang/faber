@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bare(heap<int> a, heap<int, via asc> b, heap<int, via desc> c, heap<int, size 8, via desc> d) → void {
+}

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::regex_conversio_dynamic_source_with_text_channel_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(textus pat) → regex ⇥ textus {
+    redde pat ↦ regex
+}

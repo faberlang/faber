@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_width_literal_test.rs::d64_literal_accepts_eight_fraction_digits_and_the_range_edge"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit d64 a ← 0.12345678
+}

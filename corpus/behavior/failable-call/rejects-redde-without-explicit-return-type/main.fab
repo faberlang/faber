@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::rejects_redde_without_explicit_return_type"
+locale = "la"
+diagnostics = ["E1513"]
+
++++ faber
+functio f() { redde 42 }

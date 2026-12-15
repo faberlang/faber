@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::conversions_with_d64_go_through_the_d64_rules"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# `d64 → inf` is the integer reduction and names its rounding
+# (`via half_even`); `inf → d64` is range-checked.
+
++++ faber test
+probandum "conversions with d64 go through the d64 rules" {
+    proba "reduction and range check" {
+        sit d64 d ← 12.75
+        sit inf mid ← 200
+        sit inf big ← 18446744073709551616
+        adfirma (d ↦ inf via half_even ⊥ 0) ≡ 13
+        adfirma (mid ↦ d64 ⊥ 0.0) ≅ 200
+        adfirma (big ↦ d64 ⊥ 1.5) ≅ 1.5
+    }
+}

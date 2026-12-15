@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ordo_conversio_test.rs::discretio_has_no_ordo_rows"
+locale = "la"
+diagnostics = ["E1430"]
+
++++ faber
+discretio Figura { Circulus { fractus r } }
+functio f(Figura x) → numerus { redde x ↦ numerus }

@@ -1,0 +1,79 @@
++++ toml
+embed = true
+term = "integratio"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "cede_stmt", "si_stmt", "arm", "multiplicative_expr", "equality", "equality_tail", "itera_stmt", "range_expr", "range_tail", "incipit_stmt", "sit_decl", "hole_type", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+category = "integration"
+canonical = false
+summary = "Async await-bind and stream yield in one program."
+syntax = "integratio — multi-feature happy path"
+related = ["fiet", "fiunt", "cede", "incipit"]
+locale = "en"
+
+# C target limitation; see radix-hir-c README.
+[case.targets.c.expect]
+exit_nonzero = true
+stderr_contains = ["E1765", "import (library modules)"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# integratio — Async await-bind and stream yield in one program
+# =============================================================================
+#
+# What this teaches:
+#   • Async `fiet` await-bind and `fiunt` stream yield in one program.
+#   • Related keywords: fiet, fiunt, cede, incipit
+#
+# Common mistakes:
+#   • Using `cede` outside a generator body; use `sit`/`varia … ↢` for
+#     await-bind in async contexts.
+#
+# See also: fiet, fiunt, cede, incipit
+# =============================================================================
+
+# integratio — async finite and stream yield in one program
+#
+# functio f() fiet → T { … }
+# functio g(n) fiunt → T { itera … { cede expr } }
+# incipit fiet { sit _ x ↢ f(); … }
+#
+# GRAMMAR:
+#   postureFunc   :← funcDecl ('fiet' 'fiunt'? | 'fiunt')?
+#   awaitBind     :← ('sit' | 'varia') type binding '↢' callExpr
+#   asyncEntry    :← 'incipit' 'fiet' block
+#
+# EXPECTED OUTPUT:
+#   none — smoke asserts exit 0 when runtime is linked.
+#
+# BACKEND:
+#   Rust/Go e2e whitelist — async/tokio runtime not linked in harness.
+
+fn accipe() async → string {
+    return "Livia"
+}
+
+fn paria(int finis) generator → int {
+    for exclusive finis let i {
+        if i % 2 ≡ 0 {
+            yield i
+        }
+    }
+}
+
+main async {
+    let _ nomen ↢ accipe()
+    console.out ⇇ "§\n"("salve §"(nomen))
+
+    for from paria(8) let n {
+        console.out ⇇ "§\n"(n)
+    }
+}
+
++++ text stdout
+salve Livia
+0
+2
+4
+6

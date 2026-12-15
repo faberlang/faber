@@ -1,0 +1,52 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn fill(mut tensor<f32, [32]> w) → void {
+    for from w at [i] thread lane let old {
+        w[[i]] ← i ↦ f32
+    }
+}
+
+@ kernel
+@ public
+fn totals(tensor<f32, [32]> w) → tensor<f32, [16]> {
+    return reduce via sum from w at [i] per [i % 16] thread lane let value {
+        return value
+    }
+}
+
+main {
+    mut tensor<f32, [32]> w ← tf32[32] {}
+    fill(mut w)
+    let tensor<f32, [16]> sums ← totals(w)
+
+    for exclusive 16 let i {
+        console.out ⇇ "§\n"("§"(sums[[i]]))
+    }
+}
+
++++ text stdout
+16.0
+18.0
+20.0
+22.0
+24.0
+26.0
+28.0
+30.0
+32.0
+34.0
+36.0
+38.0
+40.0
+42.0
+44.0
+46.0

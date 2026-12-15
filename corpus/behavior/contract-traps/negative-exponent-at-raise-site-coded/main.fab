@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = ["ERR037"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A computed negative exponent at the power site delivers
+# `ArithmeticaFault.NegativeExponent`.
+fn power(int base, int exponent) → int ⇥ string {
+    return base.power(exponent)
+}
+
+main {
+    console.out ⇇ "§\n"(power(2, -3))
+}
+
++++ text stderr
+error[ERR037]: integer power failed: negative exponent

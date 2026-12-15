@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/faber/tests/run_default_engine_test.rs::strict_jit_writes_back_a_mutable_class_field_argument"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+
+class Scratch {
+    mut tensor<f32, [4]> a
+}
+
+fn read<size N>(Scratch s, tensor<f32, [N]> dom) → f32 {
+    return s.a[[0]]
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> own ← tf32[4] {}
+    mut Scratch s ← Scratch { a = own }
+    fill(dom, mut s.a)
+    console.out ⇇ "§\n"(read(s, dom))
+}
+
++++ text stdout
+1.0

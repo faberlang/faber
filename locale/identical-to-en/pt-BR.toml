@@ -1,0 +1,10 @@
+# Identical-to-en exemptions for the `pt-BR` reader pack — shrink-only list.
+# Every entry in this file must have pack = "pt-BR".
+#
+# Reason:
+# - "language-neutral": the text has no translatable word — only glyphs,
+#   tokens, placeholders, or code names.
+
+entry = [
+    { pack = "pt-BR", code = "E0576", field = "message", reason = "language-neutral" },
+]

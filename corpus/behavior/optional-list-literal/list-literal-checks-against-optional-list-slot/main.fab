@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/optional_list_literal_test.rs::list_literal_checks_against_optional_list_slot"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> ∪ nihil a ← [1, 2]
+    varia lista<numerus> ∪ nihil b ← nulla
+    b ← [3]
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+}

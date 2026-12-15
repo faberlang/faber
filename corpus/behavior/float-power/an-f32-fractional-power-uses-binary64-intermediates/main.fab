@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/faber/tests/run_integration_test.rs::f32_fractional_power_uses_binary64_intermediates_on_reference_route"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let f32 exponent ← 2.5
+    let f32 a ← 0.375
+    let f32 b ← 1.5
+    let f32 c ← 4.875
+    let f32 d ← 8.25
+    console.out ⇇ "§\n"(a.power(exponent))
+    console.out ⇇ "§\n"(b.power(exponent))
+    console.out ⇇ "§\n"(c.power(exponent))
+    console.out ⇇ "§\n"(d.power(exponent))
+}
+
++++ text stdout
+0.086114876
+2.755676
+52.47308
+195.49464

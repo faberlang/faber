@@ -1,0 +1,78 @@
++++ toml
+origin = "radix cpu-device bug sweep"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A product times another stored value stays exact (x * y * y has sixteen then twenty-four
+# fractional digits), differences of such products and their comparisons see every digit,
+# and only the store rounds half-even to eight. The cpu and Metal devices print the same.
+@ public
+kernel k_a(tensor<d64, [8]> a, tensor<d64, [8]> b, mut tensor<d64, [8]> out) → void {
+    for from a at [i] thread lane let x {
+        let d64 y ← b[i]
+        out[i] ← x * y * y - x * x * y + x * y
+    }
+}
+
+@ public
+kernel k_b(tensor<d64, [8]> a, tensor<d64, [8]> b, mut tensor<i32, [8]> out) → void {
+    for from a at [i] thread lane let x {
+        let d64 y ← b[i]
+        let i32 g ← when x * y * y ≻ 0.0 then 1 else 0
+        let i32 h ← when x * y * y ≅ x * y then 2 else 0
+        out[i] ← g + h
+    }
+}
+
+main {
+    mut tensor<d64, [8]> a ← tensor<d64, [8]> {}
+    mut tensor<d64, [8]> b ← tensor<d64, [8]> {}
+    a[0] ← 1.0
+    a[1] ← -1.5
+    a[2] ← 0.00000003
+    a[3] ← 123.45678901
+    a[4] ← -7.25
+    a[5] ← 0.5
+    a[6] ← 9.99999999
+    a[7] ← 2.5
+    b[0] ← 3.0
+    b[1] ← 0.5
+    b[2] ← 0.5
+    b[3] ← -4.0
+    b[4] ← 0.33333333
+    b[5] ← 1.0
+    b[6] ← 1.00000001
+    b[7] ← -1.0
+    mut tensor<d64, [8]> o1 ← tensor<d64, [8]> {}
+    mut tensor<i32, [8]> o2 ← tensor<i32, [8]> {}
+    k_a(a, b, mut o1)
+    k_b(a, b, mut o2)
+
+    for exclusive 8 let i {
+        console.out ⇇ "§\n"(o1[[i]])
+        console.out ⇇ "§\n"(o2[[i]])
+    }
+}
+
++++ text stdout
+9
+1
+-2.25
+0
+0.00000002
+1
+62447.79647876
+1
+-20.74305534
+0
+0.75
+3
+-80.00000052
+1
+6.25
+1

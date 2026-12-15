@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::parametric_vector_intrinsic_method_keeps_rigid_width"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio normata<magnitudo N>(vector<f32, [N]> v) → vector<f32, [N]> {
+    redde v.normalize()
+}

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/list_extend_test.rs::extende_refuses_a_bounded_receiver_by_name"
+locale = "la"
+diagnostics = ["E1135"]
+
++++ faber
+functio bad(lista<numerus, [4]> xs, lista<numerus> ys) → lista<numerus, [4]> {
+    xs.extende(ys)
+    sit lista<numerus, [4]> result ← exemplum xs
+    redde result
+}

@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "findings"],
+  "properties": {
+    "summary": {"type": "string", "description": "One or two lines: what the change does and whether it does what its issue asks. Terse (air traffic control, not prose)."},
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "path", "title", "detail"],
+        "properties": {
+          "severity": {"type": "string", "enum": ["blocking", "follow-up"]},
+          "path": {"type": "string", "description": "Repository-relative file path, or empty for the change as a whole."},
+          "line": {"type": "integer", "description": "A line in the new version of the file that the change touches, if the finding has one."},
+          "title": {"type": "string", "description": "One line."},
+          "detail": {"type": "string", "description": "One or two lines: what is wrong and the fix."}
+        }
+      }
+    }
+  }
+}

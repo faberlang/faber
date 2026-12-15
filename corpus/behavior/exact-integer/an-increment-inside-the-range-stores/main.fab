@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::increment_of_a_narrow_slot_is_a_store"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "an increment inside the range stores" {
+    proba "254 increments to 255" {
+        varia u8 x ← 254
+        x ↑
+        adfirma x ≡ 255
+    }
+}

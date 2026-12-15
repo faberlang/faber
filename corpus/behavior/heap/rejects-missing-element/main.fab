@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+diagnostics = ["E1874"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad(heap<size 4> h) → void {
+}

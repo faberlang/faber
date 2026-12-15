@@ -1,0 +1,39 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/method_receiver_test.rs::a_copy_or_own_genus_parameter_write_is_private_to_the_callee"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A copy or own class parameter is the callee's own value: writing it is seen
+# by the callee and never by the caller's original.
+class C {
+    mut int n = 1
+}
+
+fn by_copy(copy C c) → void {
+    c.n ← 9
+    console.out ⇇ "§\n"(c.n)
+}
+
+fn by_own(own C c) → void {
+    c.n ← 8
+    console.out ⇇ "§\n"(c.n)
+}
+
+main {
+    let C a ← C {}
+    by_copy(copy a)
+    console.out ⇇ "§\n"(a.n)
+    by_own(own C {})
+    console.out ⇇ "§\n"(a.n)
+}
+
++++ text stdout
+9
+1
+8
+1

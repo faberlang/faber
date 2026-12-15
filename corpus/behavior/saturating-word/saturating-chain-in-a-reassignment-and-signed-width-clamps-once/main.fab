@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-module/src/mir/saturating_word_test.rs::saturating_chain_in_a_reassignment_and_signed_width_clamps_once"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia saturatus<u8> level ← 200
+    level ← level + 100 - 50
+    console.out ⇇ "§\n"(level)
+    sit saturatus<i8> low ← -100
+    sit saturatus<i8> same ← low - 100 + 100
+    sit saturatus<i8> top ← -low * 3 / 2
+    console.out ⇇ "§\n"(same)
+    console.out ⇇ "§\n"(top)
+}
+
++++ text stdout
+250
+-100
+127

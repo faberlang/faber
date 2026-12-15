@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/definite_assignment_test.rs::let_loop_binder_rebind_is_rejected"
+locale = "la"
+diagnostics = ["E1502"]
+
++++ faber
+functio f(lista<numerus> xs) {
+    itera ex xs sit x { x ← x + 1 }
+}

@@ -1,0 +1,14 @@
++++ toml
+locale = "la"
+diagnostics = ["E0836"]
+
++++ faber
+functio pete() fiet → numerus ⇥ textus {
+    iace "malum"
+}
+
+functio flumen() flumen → numerus {
+    cede exspecta pete()
+}
+
+incipit fiet {}

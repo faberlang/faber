@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-module/src/mir/numeric_unary_test.rs::negated_returns_negation_on_integer_and_float"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# negativa returns the negation and leaves the receiver unchanged, on an
+# integer and on a float.
+incipit {
+    sit numerus x ← 3
+    sit numerus y ← x.negativa()
+    console.out ⇇ "§\n"(y)
+    console.out ⇇ "§\n"(x)
+    sit fractus f ← 1.5
+    sit fractus g ← f.negativa()
+    console.out ⇇ "§\n"(g)
+}
+
++++ text stdout
+-3
+3
+-1.5

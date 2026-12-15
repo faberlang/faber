@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1348"]
+
++++ faber
+fn bad(list<b16> xs) → list<u16> {
+    return xs ↦ list<u16> via le
+}

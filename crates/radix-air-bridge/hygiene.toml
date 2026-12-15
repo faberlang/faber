@@ -1,0 +1,26 @@
+subtract_self_expect = false
+companion_convention = false
+        # WHY: the same-shape proof modules and both fixture kits compile only
+        # under #[cfg(test)]; they are test support, not production surface.
+exclude_path_suffixes = [
+    "same_shape_derivative_oracle.rs",
+    "same_shape_transform_proof.rs",
+    "test_support.rs",
+    "reverse_ad_test_support.rs",
+]
+
+[budgets]
+    # WHY: minted from the moved production files; ratchet down only.
+unwrap = 0
+    # WHY: minted from the moved production files; ratchet down only.
+expect = 5
+    # WHY: minted from the moved production files; ratchet down only.
+panic = 0
+    # WHY: minted from the moved production files; ratchet down only.
+unreachable = 0
+todo = 0
+unimplemented = 0
+    # WHY: minted from the moved production files; ratchet down only.
+let_underscore = 0
+inline_test_modules = 0
+test_attr_in_production = 0

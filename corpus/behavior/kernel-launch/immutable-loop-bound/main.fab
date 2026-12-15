@@ -1,0 +1,49 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel walk(tensor<i32, [8]> src, mut tensor<i32, [8]> dst) → void {
+    for from src at [i] thread lane let v {
+        let i32 n_steps ← (i / 3) ↦ i32
+        mut i32 count ← v
+
+        for exclusive n_steps let step {
+            count ← count + 1
+        }
+
+        dst[[i]] ← count
+    }
+}
+
+@ public
+kernel split(tensor<i32, [8]> src, mut tensor<i32, [8]> dst, trapping<i32, 1 ‥ 4> parts) → void {
+    for from src at [i] thread lane let v {
+        let i32 n_steps ← (7 - (i ↦ i32)) / parts + 1
+        mut i32 count ← v
+
+        for exclusive n_steps let step {
+            count ← count + 1
+        }
+
+        dst[[i]] ← count
+    }
+}
+
+main {
+    let tensor<i32, [8]> src ← ti32[8] {}
+    mut tensor<i32, [8]> dst ← ti32[8] {}
+    walk(src, mut dst)
+    console.out ⇇ "§\n"(dst.flatten())
+    split(src, mut dst, 3 ↦ trapping<i32, 1 ‥ 4>)
+    console.out ⇇ "§\n"(dst.flatten())
+}
+
++++ text stdout
+[0, 0, 0, 1, 1, 1, 2, 2]
+[3, 3, 2, 2, 2, 1, 1, 1]

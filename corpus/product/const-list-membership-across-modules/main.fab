@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-program/src/mir/const_member_lane_test.rs::package_test_sibling_fn_reads_module_list_const"
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Membership in a module list const answers inside its own module and from a sibling module that reads it by name.
+import from "./keys"
+
+import from "./reader"
+
+main {
+    console.out ⇇ "§\n"(keys.admits("a"))
+    console.out ⇇ "§\n"(keys.admits("z"))
+    console.out ⇇ "§\n"(reader.admits_via_module("b"))
+    console.out ⇇ "§\n"(reader.admits_via_module("z"))
+}
+
++++ text stdout
+true
+false
+true
+false

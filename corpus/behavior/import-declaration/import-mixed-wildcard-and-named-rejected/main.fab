@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::import_mixed_wildcard_and_named_rejected"
+locale = "la"
+diagnostics = ["E0448"]
+
++++ faber
+importa { ex = "norma:chorda", nomen = chorda, omnia = all }

@@ -1,0 +1,18 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit littera c ← '7'
+    console.out ⇇ "§\n"(c.digit())
+    console.out ⇇ "§\n"(c.ascii())
+}
+
++++ text stdout
+verum
+verum

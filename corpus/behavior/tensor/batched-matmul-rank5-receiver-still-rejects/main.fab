@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::batched_matmul_rank5_receiver_still_rejects"
+locale = "la"
+diagnostics = ["E0957"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit tensor<f32, [2, 2, 2, 2, 2]> a ← vacua
+  sit tensor<f32, [2, 2, 2]> b ← vacua
+  sit tensor<f32, [2, 2, 2, 2, 2]> c ← a ⋅ b
+  console.out ⇇ "§\n"( c.longitudo())
+}

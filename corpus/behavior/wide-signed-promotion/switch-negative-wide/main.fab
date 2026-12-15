@@ -1,0 +1,43 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn check(u128 value) {
+    switch value {
+        case -18446744073709551615 { console.out ⇇ "§\n"( 1) }
+        default { console.out ⇇ "§\n"( 2) }
+    }
+
+    switch value {
+        case -340282366920938463463374607431768211456 { console.out ⇇ "§\n"( 3) }
+        default { console.out ⇇ "§\n"( 4) }
+    }
+
+    switch value {
+        case 340282366920938463463374607431768211455 { console.out ⇇ "§\n"( 6) }
+        default { console.out ⇇ "§\n"( 7) }
+    }
+}
+
+fn check_signed(i128 value) {
+    switch value {
+        case -18446744073709551615 { console.out ⇇ "§\n"( 8) }
+        default { console.out ⇇ "§\n"( 9) }
+    }
+}
+
+main {
+    check(340282366920938463463374607431768211455)
+    check_signed(-18446744073709551615)
+}
+
++++ text stdout
+2
+4
+6
+8

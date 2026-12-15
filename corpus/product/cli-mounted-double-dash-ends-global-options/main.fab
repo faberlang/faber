@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-program/src/mir/cli_plan_test.rs::package_mir_cli_double_dash_ends_global_options_before_a_command"
+locale = "en"
+
+[case]
+category = "cli"
+args = ["--verbose", "--", "jobs", "run", "Ian"]
+
++++ faber
+import from "./jobs"
+
+@ cli { name = "tool" }
+@ option { binding = verbose, long = "verbose", type = bool, global = true }
+@ commands "jobs" ex jobs
+main args args {
+}
+
++++ text stdout
+Ian

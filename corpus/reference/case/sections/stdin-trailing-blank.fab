@@ -1,0 +1,36 @@
++++ toml
+embed = true
+category = "console"
+term = "sections"
+kind = "case"
+locale = "en"
+grammar = ["fab_file"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut int count ← 0
+
+    for ∞ {
+        let string ∪ none next ← console.read_line()
+
+        if next ≡ null {
+            break
+        }
+
+        count ← count + 1
+    }
+
+    console.out ⇇ "§\n"("lines §"(count))
+}
+
++++ text stdin
+first
+second
+
++++ text stdout
+lines 2

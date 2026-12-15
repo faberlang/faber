@@ -1,0 +1,9 @@
++++ toml
+locale = "he"
+
++++ faber
+# Fault: non-ASCII digit in a number literal.
+ראשי {
+  יהי שלם ערך ← ١٢٣
+  הדפס ערך
+}

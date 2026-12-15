@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/g1_repair_test.rs::unsigned_widths_below_u64_still_join_with_signed_types"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit u32 a ← 5
+    sit i8 b ← -1
+    sit bivalens c ← verum
+    console.out ⇇ "§\n"(ubi c ergo a secus b)
+    console.out ⇇ "§\n"(a ∨ b)
+    sit _ xs ← [a, b]
+    console.out ⇇ "§\n"(xs)
+}

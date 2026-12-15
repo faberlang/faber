@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_shape_literal_index_past_the_rank_rejects"
+locale = "la"
+diagnostics = ["E1167"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit tf32[2, 3] grid ← vacua
+  sit _ bad ← grid.shape()[5]
+  console.out ⇇ "§\n"(bad)
+}

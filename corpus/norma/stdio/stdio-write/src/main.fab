@@ -1,0 +1,38 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+# stdio-write — every write route on norma:console, in call order.
+#
+# Routes:
+#   consolum:dic    — console.write_line    (one raw stdout write of msg + "\n")
+#   consolum:dic    — console.write_partial (stdout, no newline)
+#   consolum:funde  — console.write_bytes   (raw bytes to stdout)
+#   consolum:mone   — console.warn_line     (one raw stderr write of msg + "\n")
+#   consolum:mone   — console.debug_line    (one raw stderr write of msg + "\n")
+
+import from "norma:console"
+
+main {
+    console.write_line("line-one")
+    console.write_partial("partial-")
+    console.write_line("then-line")
+    let list<b8> bytes ← [104, 105, 10]
+    console.write_bytes(bytes)
+    console.warn_line("warn-one")
+    console.debug_line("debug-one")
+    console.write_line("stdio-write-ok")
+}
+
++++ text stdout
+line-one
+partial-then-line
+hi
+stdio-write-ok
+
++++ text stderr
+warn-one
+debug-one

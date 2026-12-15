@@ -1,0 +1,39 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::k11_method_form_out_of_range_reaches_cape_and_leaves_tensor_unmodified"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia tf32[2] t ← tf32[2] {}
+    t[0] ← 3.0
+    sit numerus past ← 7
+    sit numerus below ← 0 - 1
+
+    fac {
+        t.ponde([past], 9.0)
+    }
+    cape err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    fac {
+        t.ponde([below], 9.0)
+    }
+    cape err {
+        console.out ⇇ "§\n"("below")
+    }
+
+    console.out ⇇ "§\n"(t[0])
+    console.out ⇇ "§\n"(t[1])
+}
+
++++ text stdout
+tensor set invalid index
+below
+3.0
+0.0

@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::gpu_builtin_call_rejects_non_device_function"
+locale = "la"
+diagnostics = ["E1165"]
+
++++ faber
+functio host() → u32 {
+    redde global_invocation_x()
+}

@@ -1,0 +1,13 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+importa ex "norma:text" sit { retorta }
+incipit { console.out ⇇ "§\n"(retorta("24")) }
+
++++ text stdout
+42

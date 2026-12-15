@@ -1,0 +1,40 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[routes]
+collections = "@demo/collections"
+
++++ faber
+@ answer 'collections:int-key-lookup'
+fn lookup(map<int, string> m) → string {
+    return m.get(9) coalesce "missing"
+}
+
+@ answer 'collections:stream-ints'
+fn stream_ints(list<int> xs) generator → int {
+    for from xs let x {
+        yield x
+    }
+}
+
+main {
+    mut map<int, string> m ← empty
+    m[9] ← "nine"
+    m[5] ← "five"
+    let string result ← call 'collections:int-key-lookup' (m) ↦ string
+    assert result ≡ "nine"
+
+    let list<int> xs ← [10, 20, 12]
+    let channel s ← call 'collections:stream-ints' (xs)
+    let receive<int> incoming ← s.receive<int>()
+    mut int total ← 0
+
+    for from incoming.iterator() let frame {
+        total ← total + frame.data
+    }
+
+    assert total ≡ 42
+}

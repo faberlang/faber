@@ -1,0 +1,20 @@
++++ toml
+embed = true
+term = "lockstep-and-retired-loop-la"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt"]
+locale = "la"
+diagnostics = ["E0194"]
+
+[case.expect]
+check_only = true
+
++++ faber
+importa ex "norma:console"
+
+functio f(lista<numerus> a, lista<numerus> b) → vacuum {
+    itera ex a et b sit x et y {
+        console.out ⇇ "§"(x)
+    }
+}

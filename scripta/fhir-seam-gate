@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Corpus-wide FHIR round-trip gate (opt-in; not part of `cargo test` or the
+# ./scripta/test ladder).
+# Also runs as `scripta/corpus-sweeps fhir-seam`, beside the other corpus-wide
+# sweeps.
+#
+# Builds the `radix` binary and the `fhir_seam_gate` example in one profile,
+# then runs the gate. It probes every corpus file and corpus/product package
+# across the HIR and MIR targets, and exits non-zero when the observed
+# differences are not exactly crates/radix-cli/examples/fhir_seam_gate/known_differences.txt.
+#
+# Environment the gate reads: FHIR_CORPUS_ROOT, FHIR_CORPUS_REPORT,
+# FHIR_PROBE_THREADS, FHIR_PROBE_COST=1 (see the example's module docs).
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+cargo build --locked -p radix-cli --bin radix --example fhir_seam_gate
+exec "${CARGO_TARGET_DIR:-$ROOT/target}/debug/examples/fhir_seam_gate" "$@"

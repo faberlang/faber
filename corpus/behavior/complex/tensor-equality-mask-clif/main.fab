@@ -1,0 +1,65 @@
++++ toml
+origin = "complex tensor equality masks"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<cf32> xs ← [cf32 { re ← 1.0, im ← 2.0 }, cf32 { re ← 1.0, im ← 3.0 }]
+    let tensor<cf32, [2]> a ← xs ↦ tensor<cf32, [2]>
+    let cf32 x ← cf32 { re ← 1.0, im ← 2.0 }
+    let tensor<bool, [2]> eq ← a.eq(x)
+    let tensor<bool, [2]> ne ← a.neq(x)
+    console.out ⇇ "§\n"(eq[[0]])
+    console.out ⇇ "§\n"(eq[[1]])
+    console.out ⇇ "§\n"(ne[[0]])
+    console.out ⇇ "§\n"(ne[[1]])
+    let list<cf64> ys ← [cf64 { re ← 1.0, im ← 2.0 }, cf64 { re ← 1.0, im ← 3.0 }]
+    let list<cf64> zs ← [cf64 { re ← 1.0, im ← 2.0 }, cf64 { re ← 2.0, im ← 3.0 }]
+    let tensor<cf64, [2]> b ← ys ↦ tensor<cf64, [2]>
+    let tensor<cf64, [2]> c ← zs ↦ tensor<cf64, [2]>
+    let tensor<bool, [2]> be ← b.eq(c)
+    let tensor<bool, [2]> bn ← b.neq(c)
+    console.out ⇇ "§\n"(be[[0]])
+    console.out ⇇ "§\n"(be[[1]])
+    console.out ⇇ "§\n"(bn[[0]])
+    console.out ⇇ "§\n"(bn[[1]])
+    let list<complex<f16>> hs ← [complex<f16> { re ← 1.0, im ← 2.0 }, complex<f16> { re ← 1.0, im ← 3.0 }]
+    let tensor<complex<f16>, [2]> h ← hs ↦ tensor<complex<f16>, [2]>
+    let complex<f16> hv ← complex<f16> { re ← 1.0, im ← 2.0 }
+    let tensor<bool, [2]> he ← h.eq(hv)
+    console.out ⇇ "§\n"(he[[0]])
+    console.out ⇇ "§\n"(he[[1]])
+    let list<complex<bf16>> bs ← [complex<bf16> { re ← 1.0, im ← 2.0 }, complex<bf16> { re ← 1.0, im ← 3.0 }]
+    let tensor<complex<bf16>, [2]> d ← bs ↦ tensor<complex<bf16>, [2]>
+    let complex<bf16> dv ← complex<bf16> { re ← 1.0, im ← 2.0 }
+    let tensor<bool, [2]> de ← d.neq(dv)
+    console.out ⇇ "§\n"(de[[0]])
+    console.out ⇇ "§\n"(de[[1]])
+    let list<complex<float[4, 3]>> ps ← [complex<float[4, 3]> { re ← 1.0, im ← 2.0 }, complex<float[4, 3]> { re ← 1.0, im ← 3.0 }]
+    let tensor<complex<float[4, 3]>, [2]> p ← ps ↦ tensor<complex<float[4, 3]>, [2]>
+    let complex<float[4, 3]> pv ← complex<float[4, 3]> { re ← 1.0, im ← 2.0 }
+    let tensor<bool, [2]> pe ← p.eq(pv)
+    console.out ⇇ "§\n"(pe[[0]])
+    console.out ⇇ "§\n"(pe[[1]])
+}
+
++++ text stdout
+true
+false
+false
+true
+true
+false
+false
+true
+true
+false
+false
+true
+true
+false

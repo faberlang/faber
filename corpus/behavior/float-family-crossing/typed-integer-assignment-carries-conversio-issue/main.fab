@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/float_family_crossing_test.rs::typed_integer_assignment_carries_conversio_issue"
+locale = "la"
+diagnostics = ["E0905"]
+
++++ faber
+incipit { sit i32 n ← 1 
+ varia f64 g ← 1.0 
+ g ← n }

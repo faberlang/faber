@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/alias_test.rs::a_helper_that_stores_one_argument_into_another_links_them_at_the_call"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `link` stores `a` into `all` inside the callee, so the caller's `a` and the
+# row inside `all` are one list: the append through `a` shows through `all`.
+fn link(mut list<list<int>> all, list<int> a) → void {
+    all.append(a)
+}
+
+main {
+    mut list<list<int>> all ← []
+    mut list<int> a ← [1]
+    link(mut all, a)
+    a.append(2)
+    console.out ⇇ "§\n"( all[0].length())
+}
+
++++ text stdout
+2

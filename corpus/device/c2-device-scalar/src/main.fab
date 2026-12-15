@@ -1,0 +1,41 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Kernels with a scalar parameter: the scalar is a count-one resource slot that
+# the dispatcher binds as inline bytes at its own position. The bodies do not
+# read the scalar yet (the Metal emitter lacks tensor-scalar lifts); this pins
+# the launch arity and slot order.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c2-device-scalar
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+@ public
+kernel quadratum(tf32[4] x, f32 s) → tf32[4] {
+    return x ⊙ x
+}
+
+@ public
+kernel quadratumInt(ti32[4] x, i32 k) → ti32[4] {
+    return x ⊙ x
+}
+
+main {
+    let list<f32> data ← [1.0, 2.0, 3.0, 4.0]
+    let tensor<f32, [4]> t0 ← data ↦ tensor<f32, [4]>
+    console.out ⇇ "§\n"( quadratum(t0, 2.5))
+    let list<i32> idata ← [1, 2, 3, 4]
+    let tensor<i32, [4]> i0 ← idata ↦ tensor<i32, [4]>
+    console.out ⇇ "§\n"( quadratumInt(i0, 3))
+}
+
++++ text stdout
+[1.0, 4.0, 9.0, 16.0]
+[1, 4, 9, 16]

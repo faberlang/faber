@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/type_argument_invariance_test.rs::spread_copies_elements_as_stores"
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<u8> small ← [1, 2]
+    let list<int> big ← [0, spread small]
+    console.out ⇇ "§\n"(big)
+}

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_minus_test.rs::tensor_minus_same_shape_integer_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio diff(tensor<i32, [2, 2]> a, tensor<i32, [2, 2]> b) → tensor<i64, [2, 2]> {
+    redde a - b
+}

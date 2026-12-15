@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/option_chain_call_test.rs::optional_chain_method_call_runs_and_short_circuits"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Nomen {
+    mut string n
+
+    fn up() → string {
+        return self.n.uppercase()
+    }
+}
+
+main {
+    let Nomen ∪ none a ← Nomen { n = "ab" }
+    let Nomen ∪ none b ← null
+    console.out ⇇ "§\n"(a?up())
+    console.out ⇇ "§\n"(b?up())
+}
+
++++ text stdout
+AB
+none

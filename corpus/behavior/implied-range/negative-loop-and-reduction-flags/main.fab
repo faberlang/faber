@@ -1,0 +1,37 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Negative implied bounds skip both loop bodies; range reductions still use
+# their normal identities for both bodyless and bodyful reductions.
+main {
+    let int below ← -3
+
+    for exclusive below let i {
+        console.out ⇇ "§\n"("unreached")
+    }
+
+    for inclusive below let j {
+        console.out ⇇ "§\n"("unreached")
+    }
+
+    console.out ⇇ "§\n"(reduce via sum exclusive below)
+    console.out ⇇ "§\n"(reduce via sum inclusive below)
+    console.out ⇇ "§\n"(reduce via sum exclusive below let k {
+        return k
+    })
+    console.out ⇇ "§\n"(reduce via sum inclusive below let k {
+        return k
+    })
+}
+
++++ text stdout
+0
+0
+0
+0

@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
+[build]
+target = "clif"
+
+[case.expect]
+stderr_contains = "W0064"
+
++++ faber
+# A record is outside the ordinary grouping set. The leading literal can still group it.
+main {
+    let record<steps: int> result ← record<steps: int> { steps ← 4 }
+    print "literal §", result
+    print "literal §", result, 42
+    print 42, result
+    print "literal §", result, 42, 73
+}
+
++++ text stdout
+literal § { steps = 4 }
+literal § { steps = 4 } 42
+42
+{ steps = 4 }
+literal §
+{ steps = 4 }
+42
+73

@@ -1,0 +1,79 @@
++++ toml
+embed = true
+term = "apud"
+explains = ["apud"]
+kind = "keyword"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "array_literal", "itera_stmt", "itera_binding", "apud_clause", "expression", "literal", "nota_stmt"]
+productions = ["apud_clause"]
+category = "loop"
+canonical = true
+summary = "One shared at [i] coordinate on a lockstep list walk."
+syntax = "for from <a> with <b> at [i] let <x> with <y> { }"
+related = ["apud", "itera", "ex"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+A lockstep head \texttt{for from a with b let x with y} walks the sources
+together: it is the zip $\{(a_i, b_i)\}_{0 \le i < n}$ over one index set
+$\{0, \dots, n-1\}$ shared by every source. The optional \texttt{at [i]} clause
+names that index. Adding a third source adds a binder, not a coordinate: the
+number of coordinates follows the shape of the index set, not the number of
+sources.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use \texttt{for from xs at [i] let x} when the position matters as
+        well as the value, and bind several sources with \texttt{with} instead
+        of indexing a second list by hand.
+  \item Make the sources visibly the same length (build them together, or
+        compare \texttt{length()} before the loop) so the lockstep head can be
+        accepted.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{One coordinate per source (\texttt{E0923}):} writing
+        \texttt{at [i, j]} over two lists is rejected; a lockstep list walk
+        has exactly one shared coordinate.
+  \item \textbf{Unequal lengths (\texttt{E0924} / \texttt{E0925}):} sources of
+        different known lengths are rejected, and lengths the compiler cannot
+        prove equal are rejected too; nothing is silently truncated.
+  \item \textbf{Binder count not matching the sources (\texttt{E0927}):}
+        every source needs its own name, joined by \texttt{with}.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<string> labels ← ["a", "b", "c"]
+    let list<int> values ← [1, 2, 3]
+
+    for from labels with values at [i] let label with value {
+        console.out ⇇ "§\n"(i)
+        console.out ⇇ "§\n"(label)
+    }
+
+    let list<i16> bases ← [100, 200]
+    let list<i8> keys ← [1, 2]
+    let list<i8> payloads ← [10, 20]
+
+    for from bases with keys with payloads at [slot] let base with key with payload {
+        let int total ← (slot ↦ i8) + base + (key + payload)
+        console.out ⇇ "§\n"(total)
+    }
+}
+
++++ text stdout
+0
+a
+1
+b
+2
+c
+111
+223

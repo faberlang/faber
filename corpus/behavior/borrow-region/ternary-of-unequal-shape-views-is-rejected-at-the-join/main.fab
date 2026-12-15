@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_region_test.rs::ternary_of_unequal_shape_views_is_rejected_at_the_join"
+locale = "en"
+diagnostics = ["E0899"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut tf32[2, 3] base ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ tf32[2, 3]
+    let tf32[3, 2] owned ← (when true then base else base.transpose()).materialize()
+    console.out ⇇ "§\n"( owned.length())
+}

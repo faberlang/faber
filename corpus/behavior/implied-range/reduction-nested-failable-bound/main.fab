@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn inner() → int ⇥ string {
+    console.out ⇇ "§\n"(10)
+    return 3
+}
+
+fn outer(int value) → int ⇥ string {
+    console.out ⇇ "§\n"(20)
+    return value
+}
+
+fn total() → int ⇥ string {
+    return reduce via sum exclusive outer(inner()) let i {
+        return i
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(total())
+}
+
++++ text stdout
+10
+20
+3

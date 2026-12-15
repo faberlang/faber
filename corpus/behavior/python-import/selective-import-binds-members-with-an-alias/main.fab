@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-hir-python/src/emit_test.rs::target_import_selection_emits_from_import_with_verbatim_names"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A selective target-native import binds the named members directly, one under
+# an alias, and the names are copied verbatim into the Python `from` import.
+import python "math" let { sqrt, pi as tau_half }
+
+main {
+    let f64 root ← sqrt(16.0)
+    let f64 half ← tau_half
+    console.out ⇇ "§\n"( root)
+    console.out ⇇ "§\n"( half)
+}
+
++++ text stdout
+4.0
+3.141592653589793

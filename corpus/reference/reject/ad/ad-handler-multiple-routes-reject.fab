@@ -1,0 +1,37 @@
++++ toml
+embed = true
+term = "ad"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "annotation", "ad_handler_decl", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "block_stmt", "redde_stmt", "expression", "incipit_stmt", "literal"]
+category = "endpoint"
+summary = "One handler serves exactly one route; a second @ answer annotation on the same function is refused."
+syntax = "@ answer 'prefix:name' … @ answer 'prefix:name' fn f(O o) → R { … }"
+related = ["ad", "call"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1459"
+
+[case.expect]
+check_only = true
+
+[routes]
+m = "@demo/m"
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# ad — a handler serves one route, not two
+# =============================================================================
+# A function annotated with `@ answer` is the handler for exactly one route. A
+# second `@ answer` on the same function has no single route to answer.
+
+@ answer 'm:a'
+@ answer 'm:b'
+fn g(int n) → int {
+    return n
+}
+
+main {
+    console.out ⇇ "§\n"(1)
+}

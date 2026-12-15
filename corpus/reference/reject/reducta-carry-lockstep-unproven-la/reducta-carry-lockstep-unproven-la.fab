@@ -1,0 +1,23 @@
++++ toml
+embed = true
+term = "reducta-carry-lockstep-unproven-la"
+kind = "reject"
+category = "reduction"
+grammar = ["carried_reducta_expr"]
+canonical = false
+summary = "Fontes dynamici reductionis cum statu aequalitatem longitudinum probare debent; probatio deest recusatur."
+syntax = "reducta ex <lista> cum <lista> fer <init> ut <status> sit <x> cum <y> { redde <terminus> }"
+related = ["reducta", "et", "itera"]
+locale = "la"
+diagnostics = ["E0925"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+functio plica(lista<numerus> xs, lista<numerus> ys) → numerus {
+    redde reducta ex xs cum ys fer 0 ut acc sit x cum y {
+        redde acc + x * y
+    }
+}

@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::floor_division_and_remainder"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer division failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia numerus z ← 0
+    console.out ⇇ "§\n"("a")
+    console.out ⇇ "§\n"(1 / z)
+}
+
++++ text stdout
+a

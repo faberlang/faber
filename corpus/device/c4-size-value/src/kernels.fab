@@ -1,0 +1,79 @@
++++ toml
+locale = "en"
+
++++ faber
+# A size name read in a kernel body, and shift views over a vector-element
+# tensor. In a kernel a size name reads in the `i32` carrier the lane
+# coordinates use, so it composes with them: the launch requirements prove the
+# extent fits that carrier.
+
+# The extents themselves, as floats.
+@ public
+kernel extents<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → void {
+    for from src at [i, j] thread lane let c {
+        dst[[i, j]] ← (W ↦ f32) * 100.0 + (H ↦ f32) + c
+    }
+}
+
+# Edge guards written against the extent, and an edge-clamped view beside them.
+@ public
+kernel edges<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → void {
+    for from src at [i, j] thread lane let c {
+        let tensor<f32, [H, W]> east ← src.shift([0, 1]).edge<via clamp>()
+        mut f32 r ← c
+
+        if j ≽ W - 2 {
+            r ← r + 1000.0
+        }
+
+        if i ≺ 2 {
+            r ← r + 100.0
+        }
+
+        if i ≡ H - 1 {
+            r ← r + 10.0
+        }
+
+        dst[[i, j]] ← r + east[[i, j]]
+    }
+}
+
+# A size name inside a clamp, stored into an `i32`.
+@ public
+kernel clamp_to_extent<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → void {
+    for from src at [i, j] thread lane let c {
+        let i32 q ← (j * 3).minimum(W - 2)
+        dst[[i, j]] ← q ↦ f32
+    }
+}
+
+@ public
+kernel seed_cells<size H, size W>(tensor<f32, [H, W]> seed, mut tensor<vector<f32, [4]>, [H, W]> cells) → void {
+    for from seed at [i, j] thread lane let a {
+        cells[[i, j]] ← [a, a + 0.5, a * 2.0, -a] ↦ vector<f32, [4]>
+    }
+}
+
+# Views over a vector-element tensor, built in a helper on its tensor
+# parameter and read at the lane's coordinate.
+kernel around<size H, size W>(tensor<vector<f32, [4]>, [H, W]> cells, i32 i, i32 j) → vector<f32, [4]> {
+    let tensor<vector<f32, [4]>, [H, W]> west ← cells.shift([0, -2]).edge<via clamp>()
+    let tensor<vector<f32, [4]>, [H, W]> north ← cells.shift([-1, 0]).edge<via clamp>()
+    let tensor<vector<f32, [4]>, [H, W]> east ← cells.shift([0, 2]).edge<via clamp>()
+    let tensor<vector<f32, [4]>, [H, W]> south ← cells.shift([2, 0]).edge<via clamp>()
+    return west[[i, j]] + north[[i, j]] * 2.0 + east[[i, j]] * 3.0 + south[[i, j]] * 4.0
+}
+
+@ public
+kernel stencil<size H, size W>(tensor<vector<f32, [4]>, [H, W]> cells, mut tensor<vector<f32, [4]>, [H, W]> dst) → void {
+    for from cells at [i, j] thread lane let c {
+        dst[[i, j]] ← around(cells, i, j) - c
+    }
+}
+
+@ public
+kernel plane<size H, size W>(tensor<vector<f32, [4]>, [H, W]> cells, mut tensor<f32, [H, W]> out, i32 k) → void {
+    for from cells at [i, j] thread lane let c {
+        out[[i, j]] ← c[k]
+    }
+}

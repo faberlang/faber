@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-hir-swift/src/expr/inf_test.rs::inf_set_methods_execute"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A `copia<inf>` adds both `inf` and bounded `numerus` members (the bounded
+# value widens on insertion) and answers membership by value.
+
+incipit {
+    sit inf big ← 18446744073709551616
+    sit numerus small ← 5
+    varia copia<inf> seen ← vacua
+    seen.adde(big)
+    seen.adde(small)
+    console.out ⇇ "§\n"(seen.habet(big))
+    console.out ⇇ "§\n"(seen.habet(small))
+    console.out ⇇ "§\n"(seen.habet(6))
+}
+
++++ text stdout
+verum
+verum
+falsum

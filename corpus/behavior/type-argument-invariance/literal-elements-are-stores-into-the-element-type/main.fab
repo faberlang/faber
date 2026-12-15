@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/type_argument_invariance_test.rs::literal_elements_are_stores_into_the_element_type"
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int> xs ← [1, 2]
+    let list<u8> ys ← [1, 2]
+    let u8 one ← 1
+    let list<int> zs ← [one, 2]
+    console.out ⇇ "§\n"(xs)
+    console.out ⇇ "§\n"(ys)
+    console.out ⇇ "§\n"(zs)
+}

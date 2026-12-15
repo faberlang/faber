@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ascription_optional_slot_test.rs::declaration_form_list_of_json_maps_checks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<tabula<textus, numerus>> l ← [{ "a": 1 }]
+    console.out ⇇ "§\n"(l)
+}

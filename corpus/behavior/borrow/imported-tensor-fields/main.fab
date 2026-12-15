@@ -1,0 +1,45 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+import from "./cache" let c
+
+class LocalCache<size N> {
+    mut tensor<f32, [N]> keys
+    mut tensor<f32, [N]> values
+}
+
+@ public
+kernel write_pair(mut tensor<f32, [2]> a, mut tensor<f32, [2]> b) → void {
+    for from a at [i] thread lane {
+        a[[i]] ← 1.0
+        b[[i]] ← 2.0
+    }
+}
+
+fn store_pair(mut c.Cache<size 2> cache) → void {
+    write_pair(mut cache.keys, mut cache.values)
+}
+
+fn store_local(mut LocalCache<size 2> cache) → void {
+    write_pair(mut cache.keys, mut cache.values)
+}
+
+main {
+    mut tensor<f32, [2]> keys ← tf32[2] {}
+    mut tensor<f32, [2]> values ← tf32[2] {}
+    mut c.Cache<size 2> cache ← c.Cache<size 2> { keys = keys, values = values }
+    store_pair(mut cache)
+    mut tensor<f32, [2]> local_keys ← tf32[2] {}
+    mut tensor<f32, [2]> local_values ← tf32[2] {}
+    mut LocalCache<size 2> local ← LocalCache<size 2> { keys = local_keys, values = local_values }
+    store_local(mut local)
+    console.out ⇇ "§ § § §\n"(cache.keys[[0]], cache.values[[1]], local.keys[[0]], local.values[[1]])
+}
+
++++ text stdout
+1.0 2.0 1.0 2.0

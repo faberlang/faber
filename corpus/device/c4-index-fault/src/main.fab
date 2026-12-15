@@ -1,0 +1,117 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# The Metal fatal index fault.
+#
+#   faber run --device metal radix/corpus/acceptance/c4-index-fault -- <rows> <cols> <shift>
+#
+# `shifted` reads `other` at `j + shift`, an index the compiler cannot prove in
+# range, so the kernel carries a bounds compare and a fault site. With shift 0
+# every read is in range and the program prints the same lines on every device.
+# With shift 1 at shape [7, 5] the last lane reads one element past the end of
+# `other`: the device writes the lane into the fault record and the run ends
+# with E_DEVICE_KERNEL_FAULT naming `shifted`. `--device cpu` stops at the
+# runner's own index error, and so does the device: both check each axis, so a
+# read past the end of a row faults even when the flat index is still inside
+# the tensor, and a negative coordinate (shift -1 at column 0) faults too.
+#
+# `--device metal radix/corpus/acceptance/c4-index-fault -- <rows> <cols> <shift> 1`
+# runs `gather` instead: it reads a vector-element tensor at indexes taken
+# from data (`pick[i] = shift + i`, five table rows), an unproven index the
+# device guards like a scalar tensor's.
+# Both kernels carry only i32 integer carriers, the portable device envelope: an int-typed value inside an @ kernel is a 64-bit lane that no device emitter computes yet (ruling 2026-10-28 makes it a legal kernel value, refused by name per target).
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-index-fault -- 4 6 0 0
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+# Reference rows=4 cols=6 shift=0 mode=0 (the scalar shift-view read;
+# mode 1, the two-step vector gather twin, carries the cpu comparison
+# named by c4-vector-gather-fault). Faulting shifts stay device-workflow
+# in crates/faber/src/package/device/ fault hw tests.
+@ public
+kernel shifted<size H, size W>(tensor<f32, [H, W]> src, tensor<f32, [H, W]> other, mut tensor<f32, [H, W]> dst, i32 shift) → void {
+    for from src at [i, j] thread lane let v {
+        let i32 column ← j
+        dst[[i, j]] ← v + other[[i, column + shift]]
+    }
+}
+
+@ public
+kernel gather<size N, size M>(tensor<i32, [N]> pick, tensor<vector<f32, [4]>, [M]> table, mut tensor<f32, [N]> out) → void {
+    for from pick at [i] thread lane let k {
+        let i32 row ← k
+        let vector<f32, [4]> v ← table[[row]]
+        out[[i]] ← v[0]
+    }
+}
+
+@ cli { name = "c4-index-fault" }
+@ operand { type = int, binding = rows }
+@ operand { type = int, binding = cols }
+@ operand { type = int, binding = shift }
+@ operand { type = int, binding = mode }
+main args args {
+    let int rows ← args.rows
+    let int cols ← args.cols
+    let int shift ← args.shift
+    let int mode ← args.mode
+    let size R ← rows
+    let size C ← cols
+    mut tensor<f32, [size R, size C]> src ← tf32[size R, size C] {}
+    mut tensor<f32, [size R, size C]> other ← tf32[size R, size C] {}
+
+    for exclusive rows let i {
+        for exclusive cols let j {
+            src[[i, j]] ← (i * 1000 + j) ↦ f32
+            other[[i, j]] ← (i * 10 + j) ↦ f32
+        }
+    }
+
+    mut tensor<f32, [size R, size C]> dst ← tf32[size R, size C] {}
+
+    if mode ≡ 1 {
+        mut tensor<i32, [3]> pick ← tensor<i32, [3]> {}
+        mut tensor<vector<f32, [4]>, [5]> table ← tensor<vector<f32, [4]>, [5]> {}
+        mut tensor<f32, [3]> out ← tf32[3] {}
+
+        for exclusive 3 let k {
+            pick[[k]] ← (shift + k) ↦ i32
+        }
+
+        gather(pick, table, mut out)
+        console.out ⇇ "§\n"( out[[0]])
+        console.out ⇇ "§\n"( out[[2]])
+    }
+    else {
+        shifted(src, other, mut dst, shift ↦ i32)
+        let f32 zero ← 0.0
+        mut f32 sum ← 0.0
+
+        for exclusive rows let i {
+            for exclusive cols let j {
+                sum ← sum + dst[[i, j]] coalesce zero
+            }
+        }
+
+        console.out ⇇ "§\n"( rows)
+        console.out ⇇ "§\n"( cols)
+        console.out ⇇ "§\n"( dst[[0, 0]])
+        console.out ⇇ "§\n"( dst[[rows - 1, cols - 1]])
+        console.out ⇇ "§\n"( sum)
+    }
+}
+
++++ text stdout
+4
+6
+0.0
+3040.0
+36480.0

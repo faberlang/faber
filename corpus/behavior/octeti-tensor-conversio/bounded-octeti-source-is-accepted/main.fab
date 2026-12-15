@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_tensor_conversio_test.rs::bounded_octeti_source_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio w(lista<b8, [8]> b) → tensor<f32, [2]> ⇥ textus {
+    redde b ↦ tensor<f32, [2]> via le
+}

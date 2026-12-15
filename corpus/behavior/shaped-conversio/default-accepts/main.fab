@@ -1,0 +1,36 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# An eager `⊥` default fills each element whose conversion fails, for every
+# family and in both forms; the other elements keep their converted values.
+incipit {
+    sit lista<numerus> xs ← [300, -1, 7]
+    sit tensor<numerus, [3]> ints ← xs ↦ tensor<numerus, [3]>
+    sit tensor<i8, [3]> cells ← ints ↠ i8 ⊥ 0
+    console.out ⇇ "§\n"(cells[0] + cells[1] + cells[2])
+    sit vector<numerus, [3]> lanes ← [300, -1, 7] ↦ vector<numerus, [3]>
+    sit vector<i8, [3]> narrow ← lanes ↠ i8 ⊥ 1
+    console.out ⇇ "§\n"(narrow[0] + narrow[1] + narrow[2])
+    sit matrix<numerus, [1, 3]> grid ← [[300, -1, 7]] ↦ matrix<numerus, [1, 3]>
+    sit matrix<i8, [1, 3]> small ← grid ↠ i8 ⊥ 2
+    console.out ⇇ "§\n"(small[[0, 0]] + small[[0, 1]] + small[[0, 2]])
+    sit i8 filler ← 5
+    sit vector<i8, [3]> from_place ← lanes ↠ i8 ⊥ filler
+    console.out ⇇ "§\n"(from_place[0] + from_place[1] + from_place[2])
+    varia tensor<i8, [3]> place ← ints ↠ i8 ⊥ 0
+    place ↞ ints ⊥ 3
+    console.out ⇇ "§\n"(place[0] + place[1] + place[2])
+}
+
++++ text stdout
+6
+7
+8
+11
+9

@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+diagnostics = ["E1666"]
+
++++ faber
+import from "norma:console"
+
+class Holder {
+    mut list<list<int, [4]>> values
+}
+main {
+    let Holder holder ← Holder { values = [[2]] }
+    let _ result ← [spread holder.values]
+    console.out ⇇ "§\n"(result[0][0])
+}

@@ -1,0 +1,40 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_construction_test.rs::positional_variant_calls_are_rejected"
+locale = "la"
+diagnostics = ["E1881"]
+
++++ faber
+discretio Forma {
+    Plena {
+        numerus res
+    },
+    Vacua
+}
+
+functio bare_payload() → Forma {
+    redde Plena(1)
+}
+
+functio qualified_payload() → Forma {
+    redde Forma.Plena(1)
+}
+
+functio bare_empty() → Forma {
+    redde Vacua()
+}
+
+functio qualified_empty() → Forma {
+    redde Forma.Vacua()
+}
+
+functio pass(Forma v) → Forma {
+    redde v
+}
+
+functio bare_argument() → Forma {
+    redde pass(Plena(1))
+}
+
+functio qualified_argument() → Forma {
+    redde pass(Forma.Vacua())
+}

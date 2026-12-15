@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    console.write_line(«§»(7 / 2))
+    console.write_line(«§»(-7 / 2))
+    console.write_line(«§»(7 / -2))
+    console.write_line(«§»(-7 / -2))
+    console.write_line(«§»(-6 / 2))
+    console.write_line(«§»(7 % 2))
+    console.write_line(«§»(-7 % 2))
+    console.write_line(«§»(7 % -2))
+    console.write_line(«§»(-7 % -2))
+    console.write_line(«§»(-6 % 2))
+}

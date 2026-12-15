@@ -1,0 +1,38 @@
++++ toml
+locale = "en"
+category = "kernel"
+summary = "A b32 lane shift preserves unsigned bit patterns when converted back to u32."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel shift_bits(tensor<u32, [6]> a, mut tensor<u32, [6]> out) → void {
+    for from a at [i] thread lane let v {
+        let b32 bits ← v ↦ b32
+        let b32 shifted ← bits ⇒ 16
+        out[[i]] ← shifted ↦ u32
+    }
+}
+
+main {
+    let list<u32> values ← [0, 1, 65535, 65536, 2147483648, 4294967295]
+    let tensor<u32, [6]> a ← values ↦ tensor<u32, [6]>
+    mut tensor<u32, [6]> out ← tensor<u32, [6]> {}
+    shift_bits(a, mut out)
+
+    for exclusive 6 let i {
+        console.out ⇇ "§\n"(out[[i]])
+    }
+}
+
++++ text stdout
+0
+0
+0
+1
+32768
+65535

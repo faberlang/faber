@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/mutability_copy_test.rs::nested_access_marker_rejects_with_structured_issue"
+locale = "la"
+diagnostics = ["E1697"]
+
++++ faber
+incipit { sit lista<copy numerus> xs }

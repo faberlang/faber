@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ratio_test.rs::ratio_init_type_mismatch_rejects"
+locale = "la"
+diagnostics = ["E0881"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit ratio<g: f32> r ← ratio<g: f32> { g = "x" }
+    console.out ⇇ "§\n"( r.g)
+}

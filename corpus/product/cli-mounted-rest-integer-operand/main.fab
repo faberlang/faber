@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/faber/src/package_test.rs::package_mir_cli_mounted_rest_integer_operand_executes_without_rust_emit"
+locale = "en"
+
+[case]
+category = "cli"
+args = ["jobs", "sum", "3", "5", "8"]
+
++++ faber
+import from "./jobs"
+
+@ cli { name = "tool" }
+@ commands "jobs" ex jobs
+main args args {
+}
+
++++ text stdout
+3

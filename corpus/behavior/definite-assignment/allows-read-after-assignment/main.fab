@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/definite_assignment_test.rs::allows_read_after_assignment"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia numerus value
+    value ← 1
+    console.out ⇇ "§\n"(value)
+}

@@ -1,0 +1,40 @@
++++ toml
+locale = "en"
+
++++ faber
+fn lift(saturating<u8> x) → saturating<u8> {
+    return x + 100
+}
+
+main {
+    let saturating<u8> high ← 250
+    let saturating<u8> low ← 5
+    print high + 10
+    print low - 10
+    mut saturating<u8> level ← 200
+    level ← level + 100
+    print level
+    level ← level - 255
+    print level
+    level ↑
+    print level
+    let saturating<u8> chain ← high + 200 - 100
+    print chain
+    let saturating<u8> over ← 300
+    print over
+    mut saturating<i8> sv ← -100
+    sv ← sv - 100
+    print sv
+    sv ↓
+    print sv
+    let int n ← -5
+    let saturating<u8> floor ← n ↦ saturating<u8>
+    print floor
+    let int back ← high ↦ int
+    print back
+    print lift(250)
+    let saturating<i64> edge ← 9223372036854775807
+    mut saturating<i64> grow ← edge
+    grow ↑
+    print grow
+}

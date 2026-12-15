@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-hir-rust/src/tensor_bare_shape_apud_emit_test.rs::bare_shape_tensor_apud_binds_the_coordinate"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Walking a rank-1 tensor with `at [i]` binds the coordinate to each cell.
+fn walk(tensor<f32, 3> t) → void {
+    for from t at [i] let cell {
+        console.out ⇇ "§ §\n"(i, cell)
+    }
+}
+
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0]
+    let tensor<f32, 3> t ← flat ↦ tensor<f32, 3>
+    walk(t)
+}
+
++++ text stdout
+0 1.0
+1 2.0
+2 3.0

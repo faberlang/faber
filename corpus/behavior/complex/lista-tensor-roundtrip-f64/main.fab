@@ -1,0 +1,46 @@
++++ toml
+origin = "complex f64 list and tensor roundtrip"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<cf64> xs ← [1.0 + 2.0 ⅈ, -3.0 + 4.0 ⅈ, 0.5 - 1.5 ⅈ, 2.0 + 0.0 ⅈ]
+    let tensor<cf64, [2, 2]> t ← xs ↦ tensor<complex<f64>, [2, 2]>
+    console.out ⇇ "§\n"(t[[0, 0]])
+    console.out ⇇ "§\n"(t[[0, 1]])
+    console.out ⇇ "§\n"(t[[1, 0]])
+    console.out ⇇ "§\n"(t[[1, 1]])
+
+    let list<b8> list_le ← xs ↦ list<b8> via le
+    let list<cf64> flat ← t ↦ list<complex<f64>>
+    let list<b8> tensor_le ← flat ↦ list<b8> via le
+    console.out ⇇ "§\n"(list_le ≡ tensor_le)
+
+    let list<cf64> back ← t ↦ list<complex<f64>>
+    console.out ⇇ "§\n"(back ≡ xs)
+    let list<b8> back_be ← back ↦ list<b8> via be
+    let list<b8> list_be ← xs ↦ list<b8> via be
+    console.out ⇇ "§\n"(back_be ≡ list_be)
+
+    let list<cf64> fallback_src ← [9.0 + 1.0 ⅈ, 8.0 + 2.0 ⅈ, 7.0 + 3.0 ⅈ]
+    let tensor<cf64, [3]> fallback ← fallback_src ↦ tensor<complex<f64>, [3]>
+    let tensor<cf64, [3]> recovered ← xs ↦ tensor<complex<f64>, [3]> ⊥ fallback
+    console.out ⇇ "§\n"(recovered[[0]])
+    console.out ⇇ "§\n"(recovered[[2]])
+}
+
++++ text stdout
+1.0 + 2.0i
+-3.0 + 4.0i
+0.5 - 1.5i
+2.0 + 0.0i
+true
+true
+true
+9.0 + 1.0i
+7.0 + 3.0i

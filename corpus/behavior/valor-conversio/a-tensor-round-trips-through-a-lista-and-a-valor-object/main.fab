@@ -1,0 +1,37 @@
++++ toml
+origin = "crates/mir-emit-harness/src/sexp_valor_test.rs::the_tensor_round_trip_through_lista_and_a_valor_object_match_the_runner"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# tensor ↦ list is the flat data; a map literal boxes into a value and back;
+# null boxes nihil, which matches none and takes a recovery from int.
+main {
+    let value arr ← [1, 2, 3, 4]
+    let list<int> xs ← arr ↦ list<int>
+    let tensor<int, [4]> grid ← xs ↦ tensor<int, [4]>
+    let list<int> flat ← grid ↦ list<int>
+    console.out ⇇ "§\n"(flat.length())
+    let value roundtrip ← flat ↦ value
+    console.out ⇇ "§\n"(roundtrip)
+    let value obj ← { "alpha": 10, "beta": 20 } ↦ value
+    let map<string, int> scores ← obj ↦ map<string, int>
+    console.out ⇇ "§\n"(scores.get("alpha") coalesce 0)
+    let value nothing ← null ↦ value
+    console.out ⇇ "§\n"(nothing)
+    console.out ⇇ "§\n"(nothing ⊨ none)
+    let int fallback ← nothing ↦ int ⊥ (-1)
+    console.out ⇇ "§\n"(fallback)
+}
+
++++ text stdout
+4
+[1, 2, 3, 4]
+10
+none
+true
+-1

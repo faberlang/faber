@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-hir-ts/src/expr_test.rs::ascii_scalar_index_traps_on_out_of_bounds"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An ascii scalar index returns the one-character value; an index past the end
+# aborts the run.
+main {
+    let ascii a ← 'abc'
+    mut int i ← 1
+    console.out ⇇ "§\n"(a[i])
+    i ← i + 6
+    console.out ⇇ "§\n"(a[i])
+}
+
++++ text stdout
+b

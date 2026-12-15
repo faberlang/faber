@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_fractus_f32_remainder"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit f32 value ← 5.5 % 2.0
+    console.out ⇇ "§\n"(value)
+}
+
++++ text stdout
+1.5

@@ -1,0 +1,40 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_propagates_failable_runtime_conversio_through_try_call"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio parseInstans(valor v) → instans ⇥ ConversioFault {
+    redde v ↦ instans
+}
+
+functio tutum(valor v, instans epoch) → instans {
+    fac {
+        redde parseInstans(v)
+    }
+    cape err {
+        console.err ⇇ "§\n"(err)
+        redde epoch
+    }
+}
+
+incipit {
+    sit instans epoch ← "1970-01-01T00:00:00Z" ↦ instans
+    sit valor good ← "1979-05-27T07:32:00Z"
+    sit valor bad ← "not-a-datetime"
+
+    adfirma tutum(good, epoch) ≡ (good ↦ instans)
+    adfirma tutum(bad, epoch) ≡ epoch
+
+    console.out ⇇ "§\n"(tutum(good, epoch) ↦ textus)
+}
+
++++ text stdout
+1979-05-27T07:32:00Z
+
++++ text stderr
+[ERR016] value to instant conversion failed

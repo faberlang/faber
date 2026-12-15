@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/display_tokens_run_test.rs::latin_multi_argument_print_prints_nihil"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit numerus ∪ nihil absens ← nulla
+    console.out ⇇ "§ § §\n"(1, absens, verum)
+}
+
++++ text stdout
+1 nihil verum

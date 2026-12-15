@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ratio_hole_test.rs::anonymous_record_element_hole_solves_from_callee_return_witness"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio make_ratio() → ratio<g: f32> {
+    redde ratio<g: f32> { g = 1.0 }
+}
+
+incipit {
+    sit ratio<g: _> r ← make_ratio()
+    console.out ⇇ "§\n"(r.g + 0.0)
+}

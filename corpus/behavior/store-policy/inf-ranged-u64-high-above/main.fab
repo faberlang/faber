@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+target = "clif"
+
+[case.expect]
+exit = 70
+stderr_contains = "does not fit"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn check(inf source) {
+    let trapping<u64, 9223372036854775808 … 18446744073709551615> value ← source
+    console.out ⇇ "§\n"(value)
+}
+
+main {
+    let inf input18446744073709551616 ← 18446744073709551616
+    check(input18446744073709551616)
+}

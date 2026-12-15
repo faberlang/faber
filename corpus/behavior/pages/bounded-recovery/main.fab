@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut list<b32> init ← []
+
+    for exclusive 1024 let i {
+        init.append(0x11223344)
+    }
+
+    let pages[1] fallback ← init ↦ pages[1]
+    let list<b32, [1024]> short_b32 ← [0xdeadbeef]
+    let list<words[32], [32]> short_w32 ← []
+    let list<b8, [4096]> short_b8 ← |01| ↦ list<b8, [4096]>
+    let pages[1] recovered_b8 ← short_b8 ↦ pages[1] via be ⊥ fallback
+    let pages[1] recovered_b32 ← short_b32 ↦ pages[1] ⊥ fallback
+    let pages[1] recovered_w32 ← short_w32 ↦ pages[1] ⊥ fallback
+    console.out ⇇ "§\n"(recovered_b8 ≡ fallback)
+    console.out ⇇ "§\n"(recovered_b32 ≡ fallback)
+    console.out ⇇ "§\n"(recovered_w32 ≡ fallback)
+}
+
++++ text stdout
+true
+true
+true

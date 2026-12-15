@@ -1,0 +1,53 @@
++++ toml
+locale = "en"
+category = "device-program"
+summary = "Cached attention with a runtime-empty query skips the launch."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel attend<size Rows>(tensor<f32, [1, 1, Rows, 2]> q, mut tensor<f32, [1, 4, 2]> k, mut tensor<f32, [1, 4, 2]> v, f32 scale, i32 valid, i32 pos) → tensor<f32, [Rows, 2]> {
+    return q.attention<via causal>(k, v, scale, valid, pos)
+}
+
+fn runtime(int n) → int {
+    return n
+}
+
+main {
+    let size Rows ← runtime(0)
+    let tensor<f32, [1, 1, Rows, 2]> q ← tf32[1, 1, Rows, 2] {}
+    mut tensor<f32, [1, 4, 2]> k ← tf32[1, 4, 2] {}
+    mut tensor<f32, [1, 4, 2]> v ← tf32[1, 4, 2] {}
+
+    for exclusive 4 let t {
+        for exclusive 2 let d {
+            k[[0, t, d]] ← (t * 2 + d + 1) ↦ f32
+            v[[0, t, d]] ← (t * 2 + d + 11) ↦ f32
+        }
+    }
+
+    let tensor<f32, [Rows, 2]> out ← attend<size Rows>(q, mut k, mut v, 0.5, 4, 0)
+    console.out ⇇ "§\n"(out.shape())
+
+    for exclusive 4 let t {
+        for exclusive 2 let d {
+            console.out ⇇ "§ §\n"(k[[0, t, d]], v[[0, t, d]])
+        }
+    }
+}
+
++++ text stdout
+[0, 2]
+1.0 11.0
+2.0 12.0
+3.0 13.0
+4.0 14.0
+5.0 15.0
+6.0 16.0
+7.0 17.0
+8.0 18.0

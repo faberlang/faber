@@ -1,0 +1,19 @@
++++ toml
+embed = true
+term = "post-eval-infinity-trapping"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "An invalid store dependent on an evaluated float is rejected."
+syntax = "const f64 BAD = comptime { let f64 x ← 2.0 return x }"
+related = ["trapping", "saturating", "const"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+const f64 BAD = comptime { let f64 x ← ∞ return x }
+main { let trapping<f64> bad ← BAD }

@@ -1,0 +1,71 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+type Scalar = int ∪ string
+
+fn describe_inline(int ∪ string ∪ bool x) → string {
+    if x ⊨ int ∪ string {
+        if x ⊨ int {
+            return "int:§"(x + 1)
+        }
+
+        return "str:§"(x)
+    }
+
+    if x {
+        return "bool:true"
+    }
+
+    return "bool:false"
+}
+
+fn describe_negated(int ∪ string ∪ bool x) → string {
+    if x ⊭ Scalar {
+        if x {
+            return "neg-bool:true"
+        }
+
+        return "neg-bool:false"
+    }
+
+    if x ⊨ int {
+        return "neg-int:§"(x)
+    }
+
+    return "neg-str:§"(x)
+}
+
+fn describe_opt(int ∪ none x) → string {
+    if x ⊭ none {
+        return "some:§"(x + 10)
+    }
+
+    return "none"
+}
+
+main {
+    console.out ⇇ "§\n"(describe_inline(41))
+    console.out ⇇ "§\n"(describe_inline("hi"))
+    console.out ⇇ "§\n"(describe_inline(true))
+    console.out ⇇ "§\n"(describe_negated(7))
+    console.out ⇇ "§\n"(describe_negated("ok"))
+    console.out ⇇ "§\n"(describe_negated(false))
+    console.out ⇇ "§\n"(describe_opt(5))
+    console.out ⇇ "§\n"(describe_opt(null))
+}
+
++++ text stdout
+int:42
+str:hi
+bool:true
+neg-int:7
+neg-str:ok
+neg-bool:false
+some:15
+none

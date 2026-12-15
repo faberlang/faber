@@ -1,0 +1,41 @@
++++ toml
+origin = "crates/radix-module/src/mir/ordering_test.rs::class_glyphs_call_compare"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+@ radix contract "ordering"
+implendum Orderable<T> {
+    functio compare(T other) → numerus
+}
+
+genus Persona implet Orderable<Persona> {
+    varia numerus anni
+
+    functio compare(Persona other) → numerus {
+        redde ego.anni - other.anni
+    }
+}
+
+functio maior<T implet Orderable<T>>(T a, T b) → T {
+    si a.compare(b) ≻ 0 ergo redde a
+
+    redde b
+}
+
+incipit {
+    sit Persona a ← Persona { anni = 3 }
+    sit Persona b ← Persona { anni = 5 }
+    console.out ⇇ "§\n"(a.compare(b) ≺ 0)
+    console.out ⇇ "§\n"(a.compare(b) ≽ 0)
+    console.out ⇇ "§\n"(maior(a, b).anni)
+}
+
++++ text stdout
+verum
+falsum
+5

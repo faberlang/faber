@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_math_test.rs::a_scalar_call_on_a_scalar_is_untouched"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio duplum(f32 x) → f32 {
+    redde x * 2.0
+}
+
+functio scalar(f32 y) → f32 {
+    redde duplum(y)
+}

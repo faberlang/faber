@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_bracket_test.rs::tensor_bracket_accepts_bound_u32_index_list"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio pick(tf32[4, 4] grid, u32 r, u32 c) → f32 {
+    sit lista<u32> origin ← [r, c]
+    redde grid[origin]
+}

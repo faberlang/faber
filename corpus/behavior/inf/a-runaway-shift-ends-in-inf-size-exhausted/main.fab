@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::a_runaway_shift_ends_in_runner_inf_size_exhausted"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "inf size exhausted in shift"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A runaway shift is a resource fault with its own identity, not a memory
+# abort.
+incipit {
+    sit inf one ← 1
+    varia numerus n ← 4000000000
+    console.out ⇇ "§\n"(one ⇐ n)
+}

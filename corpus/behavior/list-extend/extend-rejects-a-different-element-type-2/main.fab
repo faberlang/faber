@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/list_extend_test.rs::extend_rejects_a_different_element_type"
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+functio bad(lista<b8, [4]> part) → lista<u8> {
+    varia lista<u8> out ← vacua
+    out.extende(part)
+    redde out
+}

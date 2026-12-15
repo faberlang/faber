@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
++++ faber
+class Point { let int x }
+fn work() {
+    let _ action ← fn (Point p) → Point {
+        let Point q ← p
+        return q
+    }
+    let _ computed ← comptime {
+        let Point p ← Point { x ← 1 }
+        return p
+    }
+}
+describe "outer" {
+    setup { let Point p ← Point { x ← 1 } }
+    describe "inner" {
+        test "case" { assert true }
+    }
+}

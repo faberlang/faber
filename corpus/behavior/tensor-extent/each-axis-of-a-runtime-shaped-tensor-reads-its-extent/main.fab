@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/tensor_extent_test.rs::tensor_extent_reads_each_axis_of_a_runtime_shaped_tensor"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The extent of each axis comes from the tensor's own shape at run time,
+# whether the shape was fixed in the type or bound from a run-time size.
+fn runtime_extent(int value) → int {
+    return value
+}
+
+main {
+    let int r ← runtime_extent(3)
+    let int c ← runtime_extent(5)
+    let tf32[size r, size c] t ← tf32[size r, size c] {}
+    console.out ⇇ "§ §\n"(t.shape()[0], t.shape()[1])
+    let tf32[7] v ← tf32[7] {}
+    console.out ⇇ "§\n"(v.shape()[0])
+    console.out ⇇ "§\n"(t.shape().length())
+}
+
++++ text stdout
+3 5
+7
+2

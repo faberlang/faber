@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/radix-module/src/mir/saturating_word_test.rs::saturating_64_bit_widths_clamp_exactly"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit saturatus<u64> zero ← 0
+    sit saturatus<i64> high ← 9223372036854775807
+    sit saturatus<i64> low ← -9223372036854775807
+    console.out ⇇ "§\n"(high + 1)
+    console.out ⇇ "§\n"(low - 1)
+    sit saturatus<i64> up ← high + 1
+    sit saturatus<i64> down ← low - 1
+    sit saturatus<u64> floor ← zero - 5
+    sit saturatus<u64> lifted ← zero + 18446744073709551615
+    console.out ⇇ "§\n"(up)
+    console.out ⇇ "§\n"(down)
+    console.out ⇇ "§\n"(floor)
+    console.out ⇇ "§\n"(lifted)
+}
+
++++ text stdout
+9223372036854775808
+-9223372036854775808
+9223372036854775807
+-9223372036854775808
+0
+18446744073709551615

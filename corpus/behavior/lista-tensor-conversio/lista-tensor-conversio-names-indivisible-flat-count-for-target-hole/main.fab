@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/lista_tensor_conversio_test.rs::lista_tensor_conversio_names_indivisible_flat_count_for_target_hole"
+locale = "la"
+diagnostics = ["E0899"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+  sit tensor<f32, _> shaped ← flat ↦ tensor<f32, [3, _]>
+  console.out ⇇ "§\n"( shaped.longitudo())
+}

@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+const unsigned BASE = 4
+const size FIRST = BASE
+const int SIGNED = 4
+const size CONVERTED = SIGNED ↦ unsigned
+const size WIDTH = u32(4)
+
+fn identity(tensor<f32, [FIRST]> value) → tensor<f32, [FIRST]> {
+    return value
+}
+
+main {
+    const size LOCAL = FIRST
+    const u64 WIDE = 4
+    const size OTHER = WIDE
+    const size CONVERTED_SIZE = SIGNED ↦ size
+}

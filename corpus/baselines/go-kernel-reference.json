@@ -1,0 +1,565 @@
+{
+  "schema": 1,
+  "revision": "4c2105ab666c98e63dbf2ba3954a5fd2a1ce4d80",
+  "working_tree_dirty": false,
+  "captured_at": "2026-11-29T15:24:41.800895+00:00",
+  "capture_status": "recorded",
+  "provenance": {
+    "host": "pepper.local",
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "faber_version": "faber 1.26.0",
+    "faber_features": "hir-go",
+    "faber_sha256": "10a0cd1f63d84f9ec4abaa86ca0e51768dc087abaef4d97b2ae00084e76b6c6d",
+    "go_version": "go version go1.27.3 darwin/arm64"
+  },
+  "corpus_args_json_option": false,
+  "verified_output_format": "faber corpus emits JSON Lines case rows and a summary on stdout (retained verbatim in the companion .jsonl.gz files); the human-readable summary is on stderr.",
+  "runs": [
+    {
+      "command": "faber corpus corpus/product --target go --filter kernel-",
+      "status": "completed",
+      "exit_status": 0,
+      "wall_seconds": 2.104,
+      "stdout_jsonl_gz": "corpus/baselines/go-kernel-reference-product.jsonl.gz",
+      "stdout_sha256": "99890d260cb047cba6202d87a30388848b1fbddcaa0201ae1e5c37489d3d2d06",
+      "stdout_bytes": 17852,
+      "stderr": "corpus go summary: 12 case(s): 3 passed, 7 refused (0 designed, 4 not-yet, 3 never), 0 not-applicable, failed: 2 [fail]\n",
+      "summary": {
+        "cases": 12,
+        "failed": 2,
+        "not_applicable": 0,
+        "passed": 3,
+        "prepare_command": null,
+        "refused": 7,
+        "refused_designed": 0,
+        "refused_never": 3,
+        "refused_not_yet": 4,
+        "schema": 1,
+        "status": "fail",
+        "target": "go",
+        "timing_ms": {
+          "build": 0.0,
+          "discover": 62.044,
+          "prepare": 0.0,
+          "total": 2084.781
+        },
+        "type": "summary",
+        "workers": 4
+      },
+      "case_count": 12,
+      "failures": [
+        {
+          "case": "kernel-imported-generic",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "64b77fd5250be8be0b2dc6708f4bfbd047af6e99ea62e716e3f23bb32080cbd6",
+          "reason": "build failed: error[PKG001:package_go_build_failed]: \n"
+        },
+        {
+          "case": "transitive-generic-kernel-reach",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "244e624a226265e850a90951404ab8ce1c9dda1c941cbeb5d37ae0fde89129ea",
+          "reason": "build failed: warning[WARN033:unproven_kernel_index] analysis ./corpus/product/transitive-generic-kernel-reach/kernels.fab\nphase: analysis\nfile: ./corpus/product/transitive-generic-kernel-reach/kernels.fab\nspan: 359..365\nsource: \u2068            gout[[j]] \u2190 gtable[[r, j]]\u2069\nmessage: an index inside a kernel could not be proven in range; it stays checked (one compare per lane, fatal on a miss)\nhelp: bound the index with a ranged type (such as `saturating<int, 0 \u2025 N>`) or a bounds guard, or read with `get`\n\nwarning[WARN033:unproven_kernel_index] analysis ./corpus/product/transitive-generic-kernel-reach/kernels.fab\nphase: analysis\nfile: ./corpus/product/transitive-generic-kernel-reach/kernels.fab\nspan: 425..431\nsource: \u2068            gout[[j]] \u2190 gtable[[0, j]]\u2069\nmessage: an index inside a kernel could not be proven in range; it stays checked (one compare per lane, fatal on a miss)\nhelp: bound the index with a ranged type (such as `saturating<int, 0 \u2025 N>`) or a bounds guard, or read with `get`\n\nwarning[WARN001:unused_variable] analysis ./corpus/product/transitive-generic-kernel-reach/kernels.fab\nphase: analysis\nfile: ./corpus/product/transitive-generic-kernel-reach/kernels.fab\nspan: 26..45\nsource: \u2068fn width<size D>(tensor<f32, [D]> wx) \u2192 i32 {\u2069\nmessage: unused variable\nhelp: remove the binding if it is unnecessary; otherwise use its value\n\nwarning[WARN013:unnecessary_varia] analysis ./corpus/product/transitive-generic-kernel-reach/host.fab\nphase: analysis\nfile: ./corpus/product/transitive-generic-kernel-reach/host.fab\nspan: 243..282\nsource: \u2068    mut tensor<f32, [D]> dom \u2190 tf32[D] {}\u2069\nmessage: unnecessary mut: binding is never reassigned\nhelp: use `let` when the binding is never reassigned\n\nwarning[WARN013:unnecessary_varia] analysis ./corpus/product/transitive-generic-kernel-reach/main.fab\nphase: analysis\nfile: ./corpus/product/transitive-generic-kernel-reach/main.fab\nspan: 151..188\nsource: \u2068    mut tensor<f32, [2]> x \u2190 tf32[2] {}\u2069\nmessage: unnecessary mut: binding is never reassigned\nhelp: use `let` when the binding is never reassigned\nerror[PKG001:package_go_build_failed]: \n"
+        }
+      ]
+    },
+    {
+      "command": "faber corpus corpus/reference --target go",
+      "status": "completed",
+      "exit_status": 0,
+      "wall_seconds": 135.067,
+      "stdout_jsonl_gz": "corpus/baselines/go-kernel-reference-reference.jsonl.gz",
+      "stdout_sha256": "db08fad14b347762332a65cdb459bb823f665ec0b6544c027fbef0adadf01fec",
+      "stdout_bytes": 1574286,
+      "stderr": "corpus go summary: 1718 case(s): 966 passed, 677 refused (542 designed, 131 not-yet, 4 never), 9 not-applicable, failed: 66 [fail]\n",
+      "summary": {
+        "cases": 1718,
+        "failed": 66,
+        "not_applicable": 9,
+        "passed": 966,
+        "prepare_command": null,
+        "refused": 677,
+        "refused_designed": 542,
+        "refused_never": 4,
+        "refused_not_yet": 131,
+        "schema": 1,
+        "status": "fail",
+        "target": "go",
+        "timing_ms": {
+          "build": 346254.149,
+          "discover": 571.587,
+          "prepare": 0.0,
+          "total": 135041.499
+        },
+        "type": "summary",
+        "workers": 4
+      },
+      "case_count": 1718,
+      "failures": [
+        {
+          "case": "concept/alias-rebind/alias-rebind.fab",
+          "phase": "run",
+          "exit": 0,
+          "fingerprint": "7c101ac2d8ea51064c70964f79f39cd1fd4a4ad2854e5154a333efb8299ad7df",
+          "reason": "stdout mismatch"
+        },
+        {
+          "case": "concept/async-fs-leget/async-solum-leget.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "dd8418262a061257df602b2030a8018bb8d2649e7c5660c73bdc950137488af7",
+          "reason": "build failed: # fabercorpus\n./main.go:15:65: undefined: charta\n./main.go:15:84: undefined: process\n./main.go:16:21: undefined: charta\n./main.go:17:15: undefined: charta\n"
+        },
+        {
+          "case": "concept/async-tempus-dormiet/async-tempus-dormiet.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "301790a82373a9fb8f46b04531cf325659c224839d7e62c1a91896d858e42a88",
+          "reason": "build failed: # fabercorpus\n./main.go:11:5: undefined: tempus\n./main.go:12:5: undefined: tempus\n"
+        },
+        {
+          "case": "concept/fs-lege-carpe-hauri/solum-lege-generic.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "d988f2a92fadece579f9e524af07ae3a2fddea0f4643e3f5a8b9862ceda92667",
+          "reason": "build failed: # fabercorpus\n./main.go:21:66: undefined: charta\n./main.go:21:85: undefined: process\n./main.go:22:21: undefined: charta\n./main.go:23:41: undefined: charta\n"
+        },
+        {
+          "case": "concept/generic-call-size-arguments/call-size-args.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "ba1daef354257023da8a62c1b13641e0a210d669f1f6df9b84455258418b15fc",
+          "reason": "build failed: # fabercorpus\n./main.go:19:19: cannot index take (value of type func(p_value rt.TensorTensor[float32]) rt.TensorTensor[float32])\n./main.go:19:20: undefined: magnitudo_u0020_2\n"
+        },
+        {
+          "case": "concept/norma-python-import/python-norma-import.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "763118f023547bd191600b60b84f7d584197e0113acc592165eb99a76ab368cc",
+          "reason": "build failed: # fabercorpus\n./main.go:13: undefined: math_\n"
+        },
+        {
+          "case": "concept/queue-stack/queue-stack-run.fab",
+          "phase": "run",
+          "exit": 70,
+          "fingerprint": "a4570a58d0b56fa884dedf1bed9096bfa1d273f85035c43817798338d35b1a97",
+          "reason": "stderr diagnostic mismatch"
+        },
+        {
+          "case": "concept/range-head-sugar-en/effectful-reduction-bounds.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "a5e5466ee26366d750c9b1a16ea94a56a7e0016c8a3a5c0966aaca06b720284d",
+          "reason": "SEM010:reducta_body_effect: SEM010.reducta_body_effect"
+        },
+        {
+          "case": "concept/range-head-sugar-en/exact-range-reductions.fab",
+          "phase": "run",
+          "exit": 70,
+          "fingerprint": "20799c559f1128470c14298faa03713ed7d142b360082746de6d79414862673f",
+          "reason": "exit mismatch: expected exit code 0, got exit code 70: error: 9223372036854775808 does not fit in `i64` (expression result)\n0\n0\n1\n0\n6\n6\n"
+        },
+        {
+          "case": "concept/range-head-sugar-en/invalid-exact-product-overflow.fab",
+          "phase": "run",
+          "exit": 70,
+          "fingerprint": "ad9c295d0ab00bd8bb0f55461d2ce3dd7aa3561b46df2bb6b268b583887f699c",
+          "reason": "stderr diagnostic mismatch"
+        },
+        {
+          "case": "concept/range-head-sugar-en/invalid-product-step.fab",
+          "phase": "run",
+          "exit": 0,
+          "fingerprint": "c1f5f9defb23039aedd20895c87375ec5d936b70e67feee0781059870f373b20",
+          "reason": "exit mismatch: expected exit code 70, got exit code 0: "
+        },
+        {
+          "case": "concept/range-head-sugar-la/range-head-sugar-la.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "1f398923add35ed1de3bc2318c3b8ee7dcf6bb560f67f3d95206d55311f87765",
+          "reason": "PARSE022:block_absent: PARSE022.block_absent | PARSE001:item_list_missing_separator: PARSE001.item_list_missing_separator | PARSE022:itera_binder_type_before_name: PARSE022.itera_binder_type_before_name | PARSE001:item_list_missing_separator: PARSE001.item_list_missing_separator | PARSE030:expected_expression: PARSE030.expected_expression | SEM001:unknown_identifier: SEM001.unknown_identifier | SEM008:undefined_name: SEM008.undefined_name"
+        },
+        {
+          "case": "concept/reducta-carry-roundtrip-la/reducta-carry-roundtrip-la.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "0519b74a1d633198bf31fb54456b43b80e8d8093ef51124159d8e27d0c14111d",
+          "reason": "PARSE001:itera_binder_introducer_required: PARSE001.itera_binder_introducer_required"
+        },
+        {
+          "case": "concept/reducta-filter-en/reducta-filter-en.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "f0f356fe07ea27b99daf691426f41e5b033b111502d3359e0b6804073e9269ce",
+          "reason": "CODEGEN001:go_reduction_expression_reached_codegen: code generation failed: reduction expressions are not lowered for the go target"
+        },
+        {
+          "case": "concept/reducta-filter-la/reducta-filter-la.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "3b70d3010775a929ff8ee8cf192e50a21ebb99832f604f69801aacaf88f0a7db",
+          "reason": "CODEGEN001:go_reduction_expression_reached_codegen: code generation failed: reduction expressions are not lowered for the go target"
+        },
+        {
+          "case": "concept/reducta-range-sugar-en/first-filter.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "4f6fa6c46af08a47488ebb1e4e91b8269fe5c5cb5720bb341dbf08b479a5a489",
+          "reason": "PARSE030:comparison_ascii_retired: PARSE030.comparison_ascii_retired | PARSE030:comparison_ascii_retired: PARSE030.comparison_ascii_retired | PARSE030:comparison_ascii_retired: PARSE030.comparison_ascii_retired | PARSE030:comparison_ascii_retired: PARSE030.comparison_ascii_retired | PARSE030:comparison_ascii_retired: PARSE030.comparison_ascii_retired"
+        },
+        {
+          "case": "concept/reducta-range-sugar-en/reducta-range-sugar-en.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "135500f8ba06dc297dc801928435d8768a083af2e6cd876f885e82b56835ab9c",
+          "reason": "PARSE030:comparison_ascii_retired: PARSE030.comparison_ascii_retired | PARSE030:comparison_ascii_retired: PARSE030.comparison_ascii_retired | PARSE030:comparison_ascii_retired: PARSE030.comparison_ascii_retired | PARSE030:comparison_ascii_retired: PARSE030.comparison_ascii_retired | PARSE030:comparison_ascii_retired: PARSE030.comparison_ascii_retired | PARSE030:comparison_ascii_retired: PARSE030.comparison_ascii_retired | PARSE030:comparison_ascii_retired: PARSE030.comparison_ascii_retired | PARSE030:comparison_ascii_retired: PARSE030.comparison_ascii_retired | PARSE030:comparison_ascii_retired: PARSE030.comparison_ascii_retired | PARSE030:comparison_ascii_retired: PARSE030.comparison_ascii_retired | PARSE030:comparison_ascii_retired: PARSE030.comparison_ascii_retired | WARN003:unused_function: WARN003.unused_function | WARN003:unused_function: WARN003.unused_function"
+        },
+        {
+          "case": "concept/reducta-range-sugar-la/reducta-range-sugar-la.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "9790f64e94a4f3203a2b52da4b867433e5dfcc6d6602edcb274cec46759168f5",
+          "reason": "build failed: # fabercorpus\n./main.go:41: non-boolean condition in if statement\n"
+        },
+        {
+          "case": "concept/size-law/size-law.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "9b9cfdea100e2b2eeaa3d47be10428ae47cb399bcaa415eb87acecb05a626898",
+          "reason": "CODEGEN001:go_size_value_unbound: code generation failed: size parameter `H` is read as a value but no tensor parameter axis names it, so Go codegen cannot bind it"
+        },
+        {
+          "case": "conversio/bits/endian-recovery.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "a765bea3fd2ac4630145979d41a2820e794516382f8b09397893e9619c58bcae",
+          "reason": "build failed: # fabercorpus\n./main.go:11:51: undefined: strconv\n"
+        },
+        {
+          "case": "conversio/d64/conversio_uncaught.fab",
+          "phase": "run",
+          "exit": 2,
+          "fingerprint": "bf22538dfa36db4c32067e3a4d99668602437202c799d50eb5ee0af8615483e1",
+          "reason": "exit mismatch: expected exit code 65, got exit code 2: panic: decimal conversion out of range [recovered, repanicked]\n\ngoroutine 1 [running]:\nfaber/rt.TrapHandle()\n\t./runtime/go/trap.go:140 +0xd0\npanic({0x1051dfbd0?, 0x1051980f8?})\n\t/opt/homebrew/Cellar/go/1.27.3/libexec/src/runtime/panic.go:859 +0x120\nmain.main.func1(...)\n\t./target/corpus/corpus/reference/go/case_0322/main.go:14\nmain.main()\n\t./target/corpus/corpus/reference/go/case_0322/main.go:14 +0x94\nbefore\n"
+        },
+        {
+          "case": "conversio/d64-short-circuit-conversion/short-circuit-conversio.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "d128fa72af6e38daf5801f0e21e1d9bc932e49e90f2f6517a39c2e6c59ff3939",
+          "reason": "CODEGEN001:go_bare_conversio_in_failable_context: code generation failed: bare Go scalar conversio in failable expression context requires statement-position propagation"
+        },
+        {
+          "case": "conversio/json/genus-decode-wrong-kind.fab",
+          "phase": "run",
+          "exit": 2,
+          "fingerprint": "2b2040bfafbf191933a59d9b37840cd1a706c86c607ea0b31946ddc9446df71e",
+          "reason": "exit mismatch: expected exit code 0, got exit code 2: panic: interface conversion: interface {} is bool, not *main.Child [recovered, repanicked]\n\ngoroutine 1 [running]:\nfaber/rt.TrapHandle()\n\t./runtime/go/trap.go:140 +0xd0\npanic({0x100f5e7e0?, 0x6ca2fad34a80?})\n\t/opt/homebrew/Cellar/go/1.27.3/libexec/src/runtime/panic.go:859 +0x120\nmain.main.func3.func1(...)\n\t./target/corpus/corpus/reference/go/case_0329/main.go:112\nfaber/rt.ValorStruct[...](...)\n\t./runtime/go/valor.go:14\nmain.main.func3(...)\n\t./target/corpus/corpus/reference/go/case_0329/main.go:112\nmain.main()\n\t./target/corpus/corpus/reference/go/case_0329/main.go:112 +0x28c\n7\n"
+        },
+        {
+          "case": "conversio/json/genus-decode.fab",
+          "phase": "run",
+          "exit": 2,
+          "fingerprint": "c936235d90f67e1f9a47e8b1004765d393912a77a1850fbaef3dbdcf71d86e5a",
+          "reason": "exit mismatch: expected exit code 0, got exit code 2: panic: interface conversion: interface {} is map[string]interface {}, not *main.Leaf [recovered, repanicked]\n\ngoroutine 1 [running]:\nfaber/rt.TrapHandle()\n\t./runtime/go/trap.go:140 +0xd0\npanic({0x10276e820?, 0x5b8a495e54a0?})\n\t/opt/homebrew/Cellar/go/1.27.3/libexec/src/runtime/panic.go:859 +0x120\nmain.attempt.func1.1.1(...)\n\t./target/corpus/corpus/reference/go/case_0330/main.go:116\nfaber/rt.ValorStruct[...](...)\n\t./runtime/go/valor.go:14\nmain.attempt.func1.1(...)\n\t./target/corpus/corpus/reference/go/case_0330/main.go:116\nmain.attempt.func1({0x1025066cf?, 0x10227646c?}, {0x1024ed16f, 0x5})\n\t./target/corpus/corpus/reference/go/case_0330/main.go:116 +0x9c8\nmain.attempt({0x1024ed16f, 0x5}, {0x1025066cf?, 0x0?})\n\t./target/corpus/corpus/reference/go/case_0330/main.go:123 +0x40\nmain.main()\n\t./target/corpus/corpus/reference/go/case_0330/main.go:131 +0x64\n"
+        },
+        {
+          "case": "kernel/silu/silu-proof.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "fb869ed4e144c1f669b7b0ee78db29226ac2718b165e88b5c67ffbb3ade046c7",
+          "reason": "build failed: # fabercorpus\n./main.go:8:20: p_input.Silu undefined (type rt.TensorTensor[float32] has no field or method Silu)\n"
+        },
+        {
+          "case": "keyword/clausura/capture-mut-binder.fab",
+          "phase": "run",
+          "exit": 0,
+          "fingerprint": "9f9de8b39205c0cbd18185428482be866e336760d7fb80f260654cf6f5418dba",
+          "reason": "stdout mismatch"
+        },
+        {
+          "case": "keyword/discerne/family-ratio.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "bdbc6251d3eaa1870606bd64659b36d4f4f3d123eb2518845e781e974da3ef8e",
+          "reason": "CODEGEN001: code generation failed: Go emitter does not support family patterns"
+        },
+        {
+          "case": "keyword/discerne/family-record-struct.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "8eecb44fd28408c44f2d45b86c5bf4f3a7a00b3714f898809b8e61a60dee820a",
+          "reason": "CODEGEN001: code generation failed: Go emitter does not support family patterns"
+        },
+        {
+          "case": "keyword/discerne/family-tensor.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "3f66c6bba1d71a807b3ef46aa1ba07a9ef552d86663b3e35dba2fda5dead2513",
+          "reason": "CODEGEN001: code generation failed: Go emitter does not support family patterns"
+        },
+        {
+          "case": "keyword/ex/lista.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "2cef23ac2fc7df2965327017c13b4c0f771993f44123797cea9c421dbcfd6923",
+          "reason": "SEM067:explicit_value_needs_marker: SEM067.explicit_value_needs_marker | SEM067:explicit_value_needs_marker: SEM067.explicit_value_needs_marker"
+        },
+        {
+          "case": "keyword/ex/objectum.fab",
+          "phase": "run",
+          "exit": 0,
+          "fingerprint": "e5fc1684002a855692a41981dfd7a8668b3feefef4d2392b9d1335812c01a1f6",
+          "reason": "stdout mismatch"
+        },
+        {
+          "case": "keyword/fient/fient.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "637a8cb1e070176191cc642ef8388ef4a1f2342089c7eb806208824dda3566b1",
+          "reason": "PARSE012: PARSE012 | SEM001:unknown_identifier: SEM001.unknown_identifier | SEM001:name_not_value: SEM001.name_not_value | SEM001:unknown_identifier: SEM001.unknown_identifier | SEM001:unknown_identifier: SEM001.unknown_identifier | SEM001:unknown_identifier: SEM001.unknown_identifier | SEM001:unknown_identifier: SEM001.unknown_identifier | SEM001:unknown_identifier: SEM001.unknown_identifier | SEM008:undefined_name: SEM008.undefined_name | SEM008:undefined_name: SEM008.undefined_name | SEM008:undefined_name: SEM008.undefined_name | SEM008:undefined_name: SEM008.undefined_name | SEM008:undefined_name: SEM008.undefined_name | SEM008:undefined_name: SEM008.undefined_name | LOCALE002: LOCALE002 | LOCALE002: LOCALE002 | LOCALE002: LOCALE002 | LOCALE002: LOCALE002 | LOCALE002: LOCALE002"
+        },
+        {
+          "case": "keyword/figendum/figendum.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "5f6f1eacf28883f90723eb4da45518fe10af179469debfc48a1eaa4ff1d6b693",
+          "reason": "SEM001:unknown_identifier: SEM001.unknown_identifier | SEM001:unknown_identifier: SEM001.unknown_identifier | SEM001:name_not_value: SEM001.name_not_value | SEM001:unknown_identifier: SEM001.unknown_identifier | SEM001:unknown_identifier: SEM001.unknown_identifier | SEM008:undefined_name: SEM008.undefined_name | SEM008:undefined_name: SEM008.undefined_name | SEM008:undefined_name: SEM008.undefined_name | SEM008:undefined_name: SEM008.undefined_name | LOCALE002: LOCALE002"
+        },
+        {
+          "case": "keyword/functio/failable-call-main-panic.fab",
+          "phase": "run",
+          "exit": 70,
+          "fingerprint": "8f80d3c346383f6fe69740c576b5ba642639f185673037d335226b0cd4e339ed",
+          "reason": "stderr diagnostic mismatch"
+        },
+        {
+          "case": "keyword/implendum/implendum-access-param.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "61dc80ee86f5137e5d452453ec02a435d9d9bc120136024d54751bb5e4b732ea",
+          "reason": "build failed: # fabercorpus\n./main.go:60:10: cannot use &l_c (value of type **Circ) as *Grower value in argument to bump: **Circ does not implement *Grower (type *Grower is pointer to interface, not interface)\n./main.go:63:10: cannot use &l_s (value of type **Sq) as *Grower value in argument to bump: **Sq does not implement *Grower (type *Grower is pointer to interface, not interface)\n"
+        },
+        {
+          "case": "keyword/importa/alias.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "5ae323e841099dd0c8fecd89843f5cc09d8f8c919f5e7e8aaa30682b7f91c87a",
+          "reason": "build failed: # fabercorpus\n./main.go:9:17: undefined: mylib\n"
+        },
+        {
+          "case": "keyword/importa/default-minimal.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "ffa78d79befa3af3831af1a55ebb45a6f88e46a7893e7d5cc6536d3c25d959da",
+          "reason": "build failed: # fabercorpus\n./main.go:9:17: undefined: text\n"
+        },
+        {
+          "case": "keyword/importa/importa.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "82de441430c7074bce4954dd6837654ac1c1cd6ebb22d989897170c2173fa35c",
+          "reason": "build failed: # fabercorpus\n./main.go:9:17: undefined: auxilium\n"
+        },
+        {
+          "case": "keyword/importa/imported-constant-projection.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "c9a8821d4c2c2a8e1f7fd1f37644783e9dd811475907a480b17cb0e4eca277e0",
+          "reason": "build failed: # fabercorpus\n./main.go:14:15: undefined: matrix\n"
+        },
+        {
+          "case": "keyword/importa/imported-failable-record-call.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "e76ada22b753a9d0a3e6600d5af15ae5840e2080c985914ff1dd86ea40035d66",
+          "reason": "build failed: # fabercorpus\n./main.go:10:21: undefined: failable_lib\n./main.go:20:21: undefined: failable_lib\n"
+        },
+        {
+          "case": "keyword/importa/imported-record-return.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "8a672ccb5161ce4c45273fb8b1fb5a4ceca5a858c04587f527313fc1b0f549e5",
+          "reason": "build failed: # fabercorpus\n./main.go:13:13: undefined: record_lib\n"
+        },
+        {
+          "case": "keyword/importa/wildcard.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "6e9cf325b239ada09f45dad03655e386d48ed48ce9c530e538a72ab916beeede",
+          "reason": "build failed: # fabercorpus\n./main.go:9:17: undefined: L\n"
+        },
+        {
+          "case": "keyword/instans/instans.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "18bf09968828c7789f45b3f21516bc3f4735458785334212b73da97365c8f15a",
+          "reason": "build failed: # fabercorpus\n./main.go:19:16: undefined: tempus\n"
+        },
+        {
+          "case": "keyword/lista/range-index-oob.fab",
+          "phase": "run",
+          "exit": 70,
+          "fingerprint": "f3ac409555278cd758984c09ac557dfb92fb92003fd059dc175b8f7c9241428d",
+          "reason": "stderr diagnostic mismatch"
+        },
+        {
+          "case": "keyword/praefixum/cross-module.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "241ae766f271aab91a8ee297c11a23e1b88598b03b99a6a8866c8a4c54c03e74",
+          "reason": "SEM064:praefixum_import_unavailable: SEM064.praefixum_import_unavailable | SEM064:praefixum_import_unavailable: SEM064.praefixum_import_unavailable"
+        },
+        {
+          "case": "keyword/reddet/reddet.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "860462280a15927cc728a78d821c0eb775d458754a045c551da569c6d75ddd42",
+          "reason": "SEM001:unknown_identifier: SEM001.unknown_identifier | SEM001:unknown_identifier: SEM001.unknown_identifier | SEM001:unknown_identifier: SEM001.unknown_identifier | SEM001:name_not_value: SEM001.name_not_value | SEM001:unknown_identifier: SEM001.unknown_identifier | SEM001:unknown_identifier: SEM001.unknown_identifier | SEM008:undefined_name: SEM008.undefined_name | SEM008:undefined_name: SEM008.undefined_name | SEM008:undefined_name: SEM008.undefined_name | SEM008:undefined_name: SEM008.undefined_name | SEM008:undefined_name: SEM008.undefined_name | LOCALE002: LOCALE002 | LOCALE002: LOCALE002"
+        },
+        {
+          "case": "keyword/variandum/variandum.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "0f4f04c2721aedbc8f36e0b6a98be197cc30eb501ab5e16a427f4e657e57a431",
+          "reason": "SEM001:unknown_identifier: SEM001.unknown_identifier | SEM001:unknown_identifier: SEM001.unknown_identifier | SEM001:name_not_value: SEM001.name_not_value | SEM001:unknown_identifier: SEM001.unknown_identifier | SEM001:unknown_identifier: SEM001.unknown_identifier | SEM001:unknown_identifier: SEM001.unknown_identifier | SEM001:unknown_identifier: SEM001.unknown_identifier | SEM008:undefined_name: SEM008.undefined_name | SEM008:undefined_name: SEM008.undefined_name | SEM008:undefined_name: SEM008.undefined_name | SEM008:undefined_name: SEM008.undefined_name | SEM008:undefined_name: SEM008.undefined_name | SEM008:undefined_name: SEM008.undefined_name | LOCALE002: LOCALE002"
+        },
+        {
+          "case": "method/tensor/activations.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "c473886be875d96b7b152a9d1fa89861bc809626e4865c543fe9438c8d0e323a",
+          "reason": "build failed: # fabercorpus\n./main.go:17:36: l_a.Relu undefined (type rt.TensorTensor[float32] has no field or method Relu)\n./main.go:18:36: l_a.Gelu undefined (type rt.TensorTensor[float32] has no field or method Gelu)\n./main.go:19:36: l_a.Silu undefined (type rt.TensorTensor[float32] has no field or method Silu)\n./main.go:21:36: l_a.Softmax_causal undefined (type rt.TensorTensor[float32] has no field or method Softmax_causal)\n./main.go:26:36: l_n.Rms_norm undefined (type rt.TensorTensor[float32] has no field or method Rms_norm)\n./main.go:27:36: l_n.Layer_norm undefined (type rt.TensorTensor[float32] has no field or method Layer_norm)\n./main.go:32: l_p.Cross_entropy undefined (type rt.TensorTensor[float32] has no field or method Cross_entropy)\n"
+        },
+        {
+          "case": "method/tensor/hypot-elementwise.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "1562b0e532c88385339f287c6babee2306f096225793f8beab78cf99c7d07a7a",
+          "reason": "build failed: # fabercorpus\n./main.go:28:23: l_legs.Hypot undefined (type rt.TensorTensor[float64] has no field or method Hypot)\n./main.go:32:24: l_legs.Atan2 undefined (type rt.TensorTensor[float64] has no field or method Atan2)\n./main.go:38:75: l_vast.Hypot undefined (type rt.TensorTensor[float64] has no field or method Hypot)\n./main.go:39:75: l_vast.Hypot undefined (type rt.TensorTensor[float64] has no field or method Hypot)\n./main.go:48:40: l_edges.Hypot undefined (type rt.TensorTensor[float64] has no field or method Hypot)\n./main.go:49:40: l_edges.Atan2 undefined (type rt.TensorTensor[float64] has no field or method Atan2)\n"
+        },
+        {
+          "case": "method/tensor/normalization-and-rope.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "a2da04f75ecf2f1bdc28eb11b19de87fd07c5be34a95617532b4eaf473634538",
+          "reason": "build failed: # fabercorpus\n./main.go:21:36: l_n.Layer_norm undefined (type rt.TensorTensor[float32] has no field or method Layer_norm)\n./main.go:22:36: l_n.Rms_norm undefined (type rt.TensorTensor[float32] has no field or method Rms_norm)\n./main.go:27:36: l_x.Rope undefined (type rt.TensorTensor[float32] has no field or method Rope)\n"
+        },
+        {
+          "case": "operator-group/conversion/conversio-lista-to-octeti.fab",
+          "phase": "run",
+          "exit": 0,
+          "fingerprint": "76224c7ecf05eb4c49f8b46c3c020ea8eb8b3322375a0f4ac534a6cf9a0f75fd",
+          "reason": "stdout mismatch"
+        },
+        {
+          "case": "operator-group/conversion/numerus-to-u8-out-of-range.fab",
+          "phase": "run",
+          "exit": 2,
+          "fingerprint": "10bed4c76000eb26575b749e4f3d1ed6615b372edd38ff6fa22968ae75eda21c",
+          "reason": "exit mismatch: expected exit code 65, got exit code 2: panic: integer conversion value is outside u8 range\n\ngoroutine 1 [running]:\nmain.main.func1(...)\n\t./target/corpus/corpus/reference/go/case_0915/main.go:10\nmain.main()\n\t./target/corpus/corpus/reference/go/case_0915/main.go:10 +0x64\nbefore\n"
+        },
+        {
+          "case": "operator-group/cup/mut-param.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "042b9e6f992aa1585c53ce1465e4d1a1cefdda58cda7d46e5349566b393faeb3",
+          "reason": "build failed: # fabercorpus\n./main.go:57:10: cannot use &l_c (value of type **Circ) as *any value in argument to bump: **Circ does not implement *any (type *any is pointer to interface, not interface)\n./main.go:60:10: cannot use &l_s (value of type **Sq) as *any value in argument to bump: **Sq does not implement *any (type *any is pointer to interface, not interface)\n"
+        },
+        {
+          "case": "operator-group/math-atom/math-atom.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "b6d37f24cc1183606eb4984e89f2d7ba29d901c8258790255ecf58a45e143690",
+          "reason": "PARSE030:comparison_ascii_retired: PARSE030.comparison_ascii_retired | PARSE030:comparison_ascii_retired: PARSE030.comparison_ascii_retired | PARSE030:comparison_ascii_retired: PARSE030.comparison_ascii_retired"
+        },
+        {
+          "case": "operator-group/math-word/math-word-qualified.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "27d5d3f514e86cd781d52a7af633e36b53fa1b25b7ddfb83dbd39760c5775a9d",
+          "reason": "build failed: # fabercorpus\n./main.go:17: undefined: math_\n"
+        },
+        {
+          "case": "operator-group/math-word/sigmoid.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "033283bb2d74021f77bf96707935251434e23a3240e9e89d6636187c13670b70",
+          "reason": "build failed: # fabercorpus\n./main.go:33:53: l_half.Sigmoid undefined (type float64 has no field or method Sigmoid)\n./main.go:34:56: l_narrow.Sigmoid undefined (type float32 has no field or method Sigmoid)\n./main.go:35:47: l_zero.Sigmoid undefined (type float64 has no field or method Sigmoid)\n./main.go:36:49: 1.5.Sigmoid undefined (type untyped float has no field or method Sigmoid)\n./main.go:37:30: 1000.0.Sigmoid undefined (type untyped float has no field or method Sigmoid)\n./main.go:38:30: 1000.0.Sigmoid undefined (type untyped float has no field or method Sigmoid)\n./main.go:41:32: 1000.0.Sigmoid undefined (type untyped float has no field or method Sigmoid)\n./main.go:42:32: 1000.0.Sigmoid undefined (type untyped float has no field or method Sigmoid)\n./main.go:46:19: l_xs.Sigmoid undefined (type rt.TensorTensor[float32] has no field or method Sigmoid)\n"
+        },
+        {
+          "case": "operator-group/middle-dot/glyph-matmul.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "dcaa76bdd4dfa7ced9750ae7a1093a3879b53d6a46cb5df99bcd00cd96221680",
+          "reason": "SEM010:incompatible_tensor_index: SEM010.incompatible_tensor_index | SEM010:argument_type_mismatch: SEM010.argument_type_mismatch | SEM010:incompatible_tensor_index: SEM010.incompatible_tensor_index | SEM010:initializer_annotation_mismatch: SEM010.initializer_annotation_mismatch"
+        },
+        {
+          "case": "operator-group/size/lista-tensor-explicit-shape.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "54dec9af17d55469e7c503bc37cf5a80cada5883c90ecbc8a82a287527a8984c",
+          "reason": "CODEGEN001:go_bare_conversio_in_failable_context: code generation failed: bare Go scalar conversio in failable expression context requires statement-position propagation"
+        },
+        {
+          "case": "operator-group/tensor/tensor-construct-length.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "2f0bb477d91a4b3242598dd1ab9bee3ee3084bb6d0e46f1117556d36193061ab",
+          "reason": "build failed: # fabercorpus\n./main.go:13:21: undefined: tensor\n./main.go:27:21: undefined: tensor\n./main.go:41:52: undefined: tensor\n"
+        },
+        {
+          "case": "reject/itera/lockstep-mode-decline.fab",
+          "phase": "emit",
+          "exit": null,
+          "fingerprint": "c87cab40275ad952bdaba90aa328abf3d90d40d51a7b0e9d1bbba904be18014b",
+          "reason": "reject diagnostic token(s) missing: SEM010:itera_lockstep_length_unproven"
+        },
+        {
+          "case": "type/range/print.fab",
+          "phase": "run",
+          "exit": 0,
+          "fingerprint": "4a1061f12db4be06b93090e91e9c2c84f1542d64c339f15a68a2b1f00a5552ce",
+          "reason": "stdout mismatch"
+        },
+        {
+          "case": "type/sparsa/sparsa-edge.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "31b720eb0c3477ace000d038fee10d65f5cc37b0a451a7ac5d562ce8b3273970",
+          "reason": "build failed: # fabercorpus\n./main.go:28:26: cannot use math.Copysign(0, -1) (value of type float64) as float32 value in argument to l_g3.Ponde\n"
+        },
+        {
+          "case": "type/tensor-runtime-shape/runtime-shape-boundary.fab",
+          "phase": "run",
+          "exit": 0,
+          "fingerprint": "0448a2b1ecf35429a53279acada918e30011f35fa6e6d93760d6d25f58132107",
+          "reason": "stdout mismatch"
+        },
+        {
+          "case": "type/textus/index-death-negative.fab",
+          "phase": "run",
+          "exit": 70,
+          "fingerprint": "5e5776846f7968358ebad64d152f19e0bd297e8e3ed434bd7de16c92b2841955",
+          "reason": "stderr diagnostic mismatch"
+        },
+        {
+          "case": "type/textus/index-death-oob.fab",
+          "phase": "run",
+          "exit": 70,
+          "fingerprint": "b1113ad4391cc6507ed3604eebefc4e4f3eb745c537009c9e4fc901909feac63",
+          "reason": "stderr diagnostic mismatch"
+        },
+        {
+          "case": "type/trapping/store-sites-trap.fab",
+          "phase": "build",
+          "exit": 1,
+          "fingerprint": "7d3c861fd4ec773314968f22699daaa5ae7dfaa52dd5e723f01f90bdbef9f1d7",
+          "reason": "build failed: # fabercorpus\n./main.go:11:12: cannot use p_given (variable of type uint8) as int value in return statement\n"
+        }
+      ]
+    }
+  ]
+}

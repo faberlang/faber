@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/glyph_binary_test.rs::glyph_transpose_scalar_is_not_a_tensor_operation"
+locale = "la"
+diagnostics = ["E1161"]
+
++++ faber
+functio transpose(f32 value) → f32 {
+    redde value ⊺
+}

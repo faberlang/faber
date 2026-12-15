@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_construction_test.rs::generic_constructor_type_args_standalone_constructs"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Something<A> {
+}
+
+incipit {
+    Something<numerus> {}
+}

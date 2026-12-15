@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "expected non-negative integer index"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let string s ← "abc"
+    mut int end ← 0
+    end ← end - 1
+
+    do {
+        console.out ⇇ "§\n"(s[0 … end])
+        console.out ⇇ "§\n"("unreachable")
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught")
+    }
+}
+
++++ text stdout

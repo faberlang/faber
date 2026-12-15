@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/regex_literal_check_test.rs::dynamic_conversion_stays_failable_not_check_time"
+locale = "la"
+
+[case.expect]
+check_only = true
+exit_nonzero = true
+stderr_contains = "syntax: unclosed group"
+
++++ faber
+incipit {
+    sit regex r ← "(" ↦ regex
+}

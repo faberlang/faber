@@ -1,0 +1,40 @@
++++ toml
+embed = true
+term = "annotation-contract"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "genus_decl", "genus_member", "field_decl", "type_annotation", "base_type", "annotation", "annotation_name", "braced_annotation", "annotation_field_list", "annotation_field", "block_stmt", "incipit_stmt"]
+category = "annotation"
+canonical = false
+summary = "An annotation contract with target = fn cannot attach to a class field."
+syntax = "@ annotation { target = fn } class Tag { }"
+related = ["annotatio", "annotation-sugar"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1443"
+diagnostics = ["E1443"]
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# annotation-contract — a target = fn contract is refused on a class field
+# =============================================================================
+#
+# What this teaches:
+#   • An `@ annotation` contract defaults to `target = fn` and may opt in to
+#     `target = field` for class fields.
+#   • Applying a `target = fn` contract to a class field is refused with
+#     `SEM018:annotatio_invalid_attachment`.
+
+@ annotation { target = fn }
+class StageOnly {
+}
+
+class VertexOut {
+    @ StageOnly
+    let int clip
+}
+
+main {
+}

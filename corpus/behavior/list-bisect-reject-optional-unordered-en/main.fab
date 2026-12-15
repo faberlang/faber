@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+diagnostics = ["E1064"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+fn search(list<list<int> ∪ none> xs) → void {
+    console.out ⇇ "§\n"(xs.bisect<via upper>([1]))
+}
+
+main {}

@@ -1,0 +1,19 @@
++++ toml
+embed = true
+term = "post-eval-element"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "A computed constant cannot initialize an out-of-range list element."
+syntax = "const f64 BAD = comptime { let f64 x ← 2.0 return x }"
+related = ["trapping", "const"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+const f64 BAD = comptime { let f64 x ← 2.0 return x }
+main { let list<trapping<f64, 0.0 … 1.0>> values ← [BAD] }

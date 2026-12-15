@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/bounded_octeti_run_test.rs::scalar_to_bounded_octeti_byte_order_follows_the_hint"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let u16 n ← 258
+    let list<b8, [2]> be ← n ↦ list<b8, [2]> via be
+    let u8 be_first ← (be ↦ list<b8>)[0] ↦ u8
+    let list<b8, [2]> le ← n ↦ list<b8, [2]> via le
+    let u8 le_first ← (le ↦ list<b8>)[0] ↦ u8
+    console.out ⇇ "§\n"(be_first)
+    console.out ⇇ "§\n"(le_first)
+}
+
++++ text stdout
+1
+2

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::fractus_key_array_ascription_to_map_rejects"
+locale = "la"
+diagnostics = ["E1342"]
+
++++ faber
+incipit { sit tabula<fractus, numerus> m ← [] ∷ tabula<fractus, numerus> }

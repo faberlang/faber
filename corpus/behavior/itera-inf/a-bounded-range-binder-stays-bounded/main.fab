@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/itera_inf_test.rs::a_bounded_range_binder_stays_bounded"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Bounded bounds keep their shape: the binder is a plain bounded integer
+# and stores into an `int` slot without a narrowing conversion.
+main {
+    let int n ← 3
+
+    for exclusive n let i {
+        let int x ← i
+        console.out ⇇ "§\n"(x)
+    }
+}
+
++++ text stdout
+0
+1
+2

@@ -1,0 +1,35 @@
++++ toml
+origin = "crates/radix-hir-ts/src/exact_emit_test.rs::float_left_wide_comparison_evaluates_calls_in_source_order"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A float on the left against a wide integer on the right: both operands are
+# calls with side effects, and the left call runs first.
+fn left() → float {
+    console.out ⇇ "§\n"("left")
+    return 1.5
+}
+
+fn right() → int {
+    console.out ⇇ "§\n"("right")
+    return 2
+}
+
+main {
+    if left() ≺ right() {
+        console.out ⇇ "§\n"("less")
+    }
+    else {
+        console.out ⇇ "§\n"("not less")
+    }
+}
+
++++ text stdout
+left
+right
+less

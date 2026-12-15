@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/format_test.rs::bivalens_is_not_a_format_subject"
+locale = "la"
+diagnostics = ["E1145"]
+
++++ faber
+functio f(bivalens b) → textus { redde b ¶ "5" }

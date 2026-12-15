@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/discerne_closed_set_test.rs::bounded_list_pattern_over_unbounded_list_is_rejected"
+locale = "la"
+diagnostics = ["E0870"]
+
++++ faber
+functio probe(lista<numerus> values) → vacuum {
+    discerne values {
+        casu lista<numerus, [4]> { tacet }
+        casu lista<numerus> { tacet }
+    }
+}

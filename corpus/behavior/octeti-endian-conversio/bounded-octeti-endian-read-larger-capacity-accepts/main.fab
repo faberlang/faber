@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_endian_conversio_test.rs::bounded_octeti_endian_read_larger_capacity_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio r(lista<b8, [8]> b) → u16 {
+    redde b ↦ u16 via le
+}

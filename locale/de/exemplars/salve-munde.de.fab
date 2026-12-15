@@ -1,0 +1,8 @@
++++ toml
+locale = "de"
+
++++ faber
+
+start {
+  drucke "Hallo, Welt!"
+}

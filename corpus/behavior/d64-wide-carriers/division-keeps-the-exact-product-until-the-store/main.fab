@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A product of d64 operands keeps its exact scale (8 fraction digits per
+# factor) until a slot stores it, and division reads that exact product: the
+# quotient rounds once, half-even at scale 8, at the store. With big =
+# 123.78901234, big * big is exactly 15323.7195761126722756 (scale 16), so
+# big * big / 0.5 is 30647.4391522253445512 and stores as 30647.43915223 (an
+# earlier rounding of the product to scale 8 would have given ...22). A scale-24
+# operand (three factors) divides the same way: big * big * 0.00000003 / 0.5
+# is 0.000919423174566760336536 and stores as 0.00091942.
+fn quotient16(d64 big, d64 half) → d64 {
+    return big * big / half
+}
+
+fn quotient24(d64 big, d64 small, d64 half) → d64 {
+    return big * big * small / half
+}
+
+main {
+    console.out ⇇ "§\n"(quotient16(123.78901234, 0.5))
+    console.out ⇇ "§\n"(quotient24(123.78901234, 0.00000003, 0.5))
+    console.out ⇇ "§\n"(0.00000003 * 0.00000003 * 0.00000003)
+}
+
++++ text stdout
+30647.43915223
+0.00091942
+0.000000000000000000000027

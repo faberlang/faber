@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A generic field's bounded carrier must copy its instantiated elements.
+class Box<T> {
+    mut list<T, [2]> values
+}
+
+main {
+    mut Box<int> source ← Box { values = [1, 2] }
+    mut Box<int> copied ← copy source
+    copied.values[0] ← 9
+    source.values[1] ← 8
+    console.out ⇇ "§\n"(source.values[0])
+    console.out ⇇ "§\n"(source.values[1])
+    console.out ⇇ "§\n"(copied.values[0])
+    console.out ⇇ "§\n"(copied.values[1])
+}
+
++++ text stdout
+1
+8
+9
+2

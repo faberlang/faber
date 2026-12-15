@@ -1,0 +1,44 @@
++++ toml
+embed = true
+locale = "la"
+term = "itera-filum-inline-depth-exceeded-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "apud_clause", "filum_clause", "assignment", "expression"]
+canonical = false
+summary = "The helper chain exceeds the proof inlining bound; shorten or split the helper chain."
+no_expected = "rejects"
+diagnostics = ["E0884"]
+
+[case.expect]
+check_only = true
+stderr_contains = "inline_depth_exceeded"
+
++++ faber
+
+# This intentionally refused thread loop is not independent. The helper chain exceeds the proof inlining bound; shorten or split the helper chain.
+@ nucleum
+functio h0(numerus x) → numerus { redde x }
+@ nucleum
+functio h1(numerus x) → numerus { redde h0(x) }
+@ nucleum
+functio h2(numerus x) → numerus { redde h1(x) }
+@ nucleum
+functio h3(numerus x) → numerus { redde h2(x) }
+@ nucleum
+functio h4(numerus x) → numerus { redde h3(x) }
+@ nucleum
+functio h5(numerus x) → numerus { redde h4(x) }
+@ nucleum
+functio h6(numerus x) → numerus { redde h5(x) }
+@ nucleum
+functio h7(numerus x) → numerus { redde h6(x) }
+@ nucleum
+functio h8(numerus x) → numerus { redde h7(x) }
+@ nucleum
+functio h9(numerus x) → numerus { redde h8(x) }
+@ nucleum
+functio kernel(varia tensor<numerus, [4]> output, de tensor<numerus, [4]> src) → vacuum {
+    itera ex src apud [i] filum lane sit value { output[i] ← h9(value) }
+}
+incipit {}

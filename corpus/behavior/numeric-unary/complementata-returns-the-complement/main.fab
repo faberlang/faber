@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-module/src/mir/numeric_unary_test.rs::complemented_returns_complement_on_integer"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit numerus x ← 5
+    sit numerus y ← x.complementata()
+    console.out ⇇ "§\n"(y)
+    console.out ⇇ "§\n"(x)
+}
+
++++ text stdout
+-6
+5

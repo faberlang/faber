@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::inferred_constructor_against_union_of_several_types_is_named_error"
+locale = "la"
+diagnostics = ["E1368"]
+
++++ faber
+genus P { varia numerus x = 0 } incipit { sit P ∪ textus p ← _ { x = 1 } }

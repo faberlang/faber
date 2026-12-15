@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::valor_to_sized_fractus_direct_extraction_rejects_until_width_policy_exists"
+locale = "la"
+diagnostics = ["E1434"]
+
++++ faber
+functio parse(valor v) → f32 {
+    redde v ↦ f32
+}

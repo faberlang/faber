@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::numeric_list_constant_joins_by_value_like_a_tensor"
+locale = "la"
+diagnostics = ["E1040"]
+
++++ faber
+functio narrow(lista<u8> xs) → lista<u8> {
+    redde xs + 300
+}

@@ -1,0 +1,60 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A tensor of vectors: a `mut` parameter writes a lane through to the caller's
+# tensor, while every whole-row store (from a vector, from a row read back, or
+# a tensor copy-into) copies, so no two rows or variables share lanes.
+fn poke(mut tensor<vector<f32, [4]>, [2]> src, i32 pick) → void {
+    src[0][pick] ← 9.0
+}
+
+main {
+    let i32 pick ← 1 ↦ i32
+    let vector<f32, [4]> one ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    mut tensor<vector<f32, [4]>, [2]> src ← tensor<vector<f32, [4]>, [2]> {}
+    src[0] ← one
+    src[1] ← one
+    poke(mut src, pick)
+    console.out ⇇ "§\n"(src[0][0])
+    console.out ⇇ "§\n"(src[0][1])
+    console.out ⇇ "§\n"(src[0][2])
+    console.out ⇇ "§\n"(src[0][3])
+    console.out ⇇ "§\n"(src[1][0])
+    console.out ⇇ "§\n"(src[1][1])
+    console.out ⇇ "§\n"(src[1][2])
+    console.out ⇇ "§\n"(src[1][3])
+    console.out ⇇ "§\n"(one[pick])
+    mut vector<f32, [4]> row ← src[1]
+    row[0] ← 5.0
+    console.out ⇇ "§\n"(row[0])
+    console.out ⇇ "§\n"(src[1][0])
+    src[1] ← row
+    row[0] ← 6.0
+    console.out ⇇ "§\n"(src[1][0])
+    console.out ⇇ "§\n"(row[0])
+    mut tensor<vector<f32, [4]>, [2]> other ← tensor<vector<f32, [4]>, [2]> {}
+    other ← src
+    console.out ⇇ "§\n"(other[1][0])
+}
+
++++ text stdout
+1.0
+9.0
+3.0
+4.0
+1.0
+2.0
+3.0
+4.0
+2.0
+5.0
+1.0
+5.0
+6.0
+5.0

@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_region_test.rs::tensor_view_base_write_is_allowed_after_last_view_use"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut tf32[2, 3] base ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ tensor<f32, [2, 3]>
+    let tf32[3] row ← base[[0, 0 ‥ 3]]
+    base.set([0, 0], 9.0)
+    console.out ⇇ "§\n"(row[0])
+}
+
++++ text stdout
+9.0

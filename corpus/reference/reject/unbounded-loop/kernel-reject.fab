@@ -1,0 +1,26 @@
++++ toml
+embed = true
+locale = "en"
+term = "unbounded-loop-kernel-reject"
+kind = "reject"
+category = "loop"
+grammar = ["nucleum_annotation", "functio_decl", "itera_stmt", "itera_clause", "unbounded_range"]
+canonical = false
+summary = "Unbounded `for ∞` loops are host-only and refused inside kernels."
+no_expected = "rejects"
+diagnostics = ["E0695"]
+
+[case.expect]
+check_only = true
+
++++ faber
+@ kernel
+fn bad(mut tensor<f32, [4]> out) → void {
+    for ∞ let i {
+        if i ≽ 4 {
+            break
+        }
+    }
+}
+
+main {}

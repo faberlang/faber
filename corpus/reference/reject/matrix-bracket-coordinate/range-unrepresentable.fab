@@ -1,0 +1,20 @@
++++ toml
+embed = true
+term = "matrix-bracket-coordinate"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "expression"]
+category = "tensor"
+canonical = false
+summary = "A matrix coordinate must fit its projection carrier."
+syntax = "m[[0, 0 ‥ 300]]"
+locale = "la"
+diagnostic = "E1927"
+diagnostics = ["E1927"]
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f<magnitudo R, magnitudo C>(matrix<f32, [R, C]> m) {
+    sit _ x ← m[[0, 0 ‥ 300]]
+}

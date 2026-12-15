@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-module/src/mir/bounded_cord_methods_test.rs::bounded_ascii_argument_over_one_is_refused_at_check"
+locale = "en"
+diagnostics = ["E0846"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let ascii[16] a ← ' Hello '
+    let ascii[4] p ← 'll'
+    console.out ⇇ "§\n"( a.starts_with(p))
+}

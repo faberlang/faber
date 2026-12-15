@@ -1,0 +1,30 @@
++++ toml
+embed = true
+term = "itera"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "array_literal", "itera_stmt", "itera_clause", "implied_range", "range_expr", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "A mixed list and implied-range lockstep head with unequal lengths is refused at check in either order."
+syntax = "for from <xs> with exclusive <n> let <x> with <i>"
+related = ["ex", "itera", "apud"]
+locale = "en"
+diagnostics = ["E0924"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+fn list_first() → void {
+    for from [1, 2, 3] with exclusive 0 let x with i {
+        console.out ⇇ "§ §\n"(x, i)
+    }
+}
+
+fn range_first() → void {
+    for inclusive 0 with [4, 5, 6] let i with x {
+        console.out ⇇ "§ §\n"(i, x)
+    }
+}

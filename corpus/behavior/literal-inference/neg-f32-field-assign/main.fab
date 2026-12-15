@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/literal_inference_test.rs::neg_f32_field_assign"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Vec {
+    varia f32 x
+}
+
+functio f() → Vec {
+    redde Vec { x = -1.0 }
+}

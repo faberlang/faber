@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""Check the Norma HIR reader's transitive Norma import closure."""
+from pathlib import Path
+import re
+import sys
+
+root = Path(__file__).resolve().parent.parent / "lib/norma/src"
+forbidden = {"mir", "kir", "air", "lir", "emitter", "console", "process"}
+imports = re.compile(r'^\s*import\s+from\s+"([^"]+)"', re.MULTILINE)
+pending = [root / "hir.fab", *sorted((root / "hir").glob("*.fab"))]
+seen = set()
+while pending:
+    path = pending.pop()
+    if path in seen:
+        continue
+    seen.add(path)
+    if not path.is_file():
+        sys.exit(f"missing imported Norma module: {path}")
+    for name in imports.findall(path.read_text()):
+        if name.startswith("norma:"):
+            module = name.removeprefix("norma:")
+            if module.split("/")[0] in forbidden:
+                sys.exit(f"forbidden import {name} in {path}")
+            pending.append(root / (module + ".fab"))
+        elif name.startswith("./") or name.startswith("../"):
+            pending.append((path.parent / (name + ".fab")).resolve())
+print(f"Norma HIR import closure: {len(seen)} modules, no forbidden imports")

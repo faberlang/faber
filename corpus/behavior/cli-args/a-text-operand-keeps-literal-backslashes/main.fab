@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/faber/src/package_test.rs::package_mir_cli_root_text_operand_preserves_literal_backslashes"
+locale = "en"
+
+[case]
+args = ["line\\nraw"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ cli { name = "tool" }
+@ operand { type = string, binding = name }
+main args args {
+    console.out ⇇ "§\n"(args.name)
+}
+
++++ text stdout
+line\nraw

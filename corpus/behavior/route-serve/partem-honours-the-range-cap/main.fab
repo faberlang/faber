@@ -1,0 +1,29 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/route_serve_test.rs::partem_honours_the_range_cap"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "InvalidArgument"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A `solum:partem` length over the 512 MiB range cap is refused before
+# anything of the read happens. The fixture is removed before the failing
+# call — the cap fires before the file is opened, so the refusal is
+# unchanged and no fixture outlives the aborted run.
+incipit {
+    sit textus tmp ← ad 'solum:temporarium' ↦ textus
+    sit textus p ← ad 'solum:iunge' ([tmp, "route-serve-partem-cap.bin"]) ↦ textus
+    sit vacuum w ← ad 'solum:conde' ([p, "abcdefgh"]) ↦ vacuum
+    sit vacuum d ← ad 'solum:dele' (p) ↦ vacuum
+    sit lista<valor> args ← [p, 0, 536870913]
+    console.out ⇇ "§\n"(ad 'solum:partem' (args) ↦ lista<b8>)
+}
+
++++ text stdout
+

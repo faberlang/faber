@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-hir-rust/src/expr/index_place_emit_test.rs::tabula_entry_append_receiver_projects_through_get_mut"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A mutating method on a map entry changes the stored list.
+main {
+    mut map<int, list<int>> m ← empty
+    m[1] ← [1]
+    m[1].append(2)
+    console.out ⇇ "§\n"(m[1])
+}
+
++++ text stdout
+[1, 2]

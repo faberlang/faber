@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ radix { lane = "air" }
+@ radix backward "loss_backward"
+@ public
+kernel loss(tensor<f32, [2, 2]> logits, tensor<f32, [2, 2]> targets) → f32 {
+    return logits.cross_entropy(targets)
+}
+
+main {
+    let tensor<f32, [2, 2]> logits ← [[1000.0, -1000.0], [-1000.0, 1000.0]] ↦ tensor<f32, [2, 2]>
+    let tensor<f32, [2, 2]> targets ← [[0.0, 1.0], [0.0, 1.0]] ↦ tensor<f32, [2, 2]>
+    let f32 result ← loss(logits, targets)
+    let f32 host ← logits.cross_entropy(targets)
+    let _ gradients ← loss_backward(logits, targets, null, 1.0)
+    let tensor<f32, [2, 2]> dx ← gradients[0]
+
+    if (result - 1000.0).abs() ≺ 0.001 and (host - 1000.0).abs() ≺ 0.001 and (dx[[0, 0]] - 0.5).abs() ≺ 0.00001 and (dx[[0, 1]] + 0.5).abs() ≺ 0.00001 and dx[[1, 0]].abs() ≺ 0.00001 and dx[[1, 1]].abs() ≺ 0.00001 {
+        console.out ⇇ "§\n"("ok")
+    } else {
+        console.out ⇇ "§\n"("wrong")
+    }
+}
+
++++ text stdout
+ok

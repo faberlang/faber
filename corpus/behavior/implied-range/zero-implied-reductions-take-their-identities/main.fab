@@ -1,0 +1,52 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    # an empty exclusive reduction is the operator's identity
+    console.out ⇇ "§\n"(reduce via sum exclusive 0)
+    console.out ⇇ "§\n"(reduce via product exclusive 0)
+    console.out ⇇ "§\n"(reduce via count exclusive 0)
+    console.out ⇇ "§\n"(reduce via all exclusive 0 let k {
+        return k ≻ 0
+    })
+    console.out ⇇ "§\n"(reduce via any exclusive 0 let k {
+        return k ≻ 0
+    })
+    console.out ⇇ "§\n"(reduce via max exclusive 0)
+    console.out ⇇ "§\n"(reduce via min exclusive 0)
+    console.out ⇇ "§\n"(reduce via first exclusive 0 let k {
+        return true
+    })
+
+    # a zero inclusive reduction walks its single zero element
+    console.out ⇇ "§\n"(reduce via sum inclusive 0)
+    console.out ⇇ "§\n"(reduce via product inclusive 0 let k {
+        return k + 1
+    })
+    console.out ⇇ "§\n"(reduce via count inclusive 0)
+    console.out ⇇ "§\n"(reduce via max inclusive 0)
+    console.out ⇇ "§\n"(reduce via first inclusive 0 let k {
+        return k ≡ 0
+    })
+}
+
++++ text stdout
+0
+1
+0
+true
+false
+none
+none
+none
+0
+1
+1
+0
+0

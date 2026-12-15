@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut list<b8, [4]> source ← || ↦ list<b8, [4]>
+    source.append(1)
+    source.append(2)
+    mut list<b8, [4]> copied ← copy source
+    copied[0] ← 9
+    source[1] ← 8
+    console.out ⇇ "§\n"(source[0] ↦ u8)
+    console.out ⇇ "§\n"(source[1] ↦ u8)
+    console.out ⇇ "§\n"(copied[0] ↦ u8)
+    console.out ⇇ "§\n"(copied[1] ↦ u8)
+    source.append(3)
+    copied.append(4)
+    console.out ⇇ "§\n"(source[2] ↦ u8)
+    console.out ⇇ "§\n"(copied[2] ↦ u8)
+}
+
++++ text stdout
+1
+8
+9
+2
+3
+4

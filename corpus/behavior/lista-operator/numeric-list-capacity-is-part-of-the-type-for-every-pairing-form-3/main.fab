@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::numeric_list_capacity_is_part_of_the_type_for_every_pairing_form"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio same(lista<numerus, [4]> a, lista<numerus, [4]> b) → lista<numerus, [4]> {
+    redde a ⊙ b
+}
+
+functio scalar(lista<numerus, [4]> a) → lista<numerus, [4]> {
+    redde a % 3
+}

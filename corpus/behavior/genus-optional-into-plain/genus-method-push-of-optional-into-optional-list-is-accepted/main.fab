@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/genus_optional_into_plain_test.rs::genus_method_push_of_optional_into_optional_list_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Box<T> {
+    varia lista<T ∪ nihil> head = vacua
+
+    functio adde(T ∪ nihil x) → vacuum {
+        ego.head.appende(x)
+    }
+}

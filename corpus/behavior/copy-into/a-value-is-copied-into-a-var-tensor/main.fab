@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-module/src/mir/copy_into_run_test.rs::a_value_is_copied_into_a_var_tensor"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<f32, [2, 2]> a ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>
+    varia tensor<f32, [2, 2]> b ← [[0.0, 0.0], [0.0, 0.0]] ↦ tensor<f32, [2, 2]>
+    b ⇇ a + a
+    console.out ⇇ "§\n"(b.flatten())
+}
+
++++ text stdout
+[2.0, 4.0, 6.0, 8.0]

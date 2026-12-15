@@ -1,0 +1,93 @@
++++ toml
+locale = "en"
+
+[case]
+args = ["1"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Routed-gather admission: an expert id loaded at runtime from an index
+# table converts through a bounded saturating ranged integer and gathers
+# expert rows directly. The routing ids sweep t - 2 across nine rows, so
+# they cover every saturation boundary of 0 ‥ 4: negative (-2, -1), zero,
+# interior (1, 2), last-valid (3) and upper-outside (4, 5, 6) ids, and the
+# saturating conversion clamps each one into a valid expert row. The ranged
+# index is proven in range (no unproven-index warning) and the kernel is
+# admitted on every device target instead of refusing on Metal, so no
+# bounded expert scan is needed. The host clamps every routed id with its
+# own bounds logic and recomputes every gathered row, checking the exact
+# f32 values.
+@ kernel
+@ public
+fn fill_w(mut tensor<f32, [4, 8]> w) → void {
+    for from w at [e, c] thread lane let old {
+        let i32 ei ← e ↦ i32
+        let i32 ci ← c ↦ i32
+        w[[e, c]] ← ((ei * 10 + ci) ↦ f32) * 0.5
+    }
+}
+
+@ kernel
+@ public
+fn fill_idx(mut tensor<i32, [9]> idx) → void {
+    for from idx at [t] thread lane let old {
+        let i32 ti ← t ↦ i32
+        idx[[t]] ← ti - 2
+    }
+}
+
+@ kernel
+@ public
+fn gather(tensor<i32, [9]> idx, tensor<f32, [4, 8]> w, mut tensor<f32, [9, 8]> out) → void {
+    for from out at [t, c] thread lane let old {
+        let trapping<i32, 0 ‥ 4> e ← idx[[t]] ↦ saturating<i32, 0 ‥ 4>
+        out[[t, c]] ← w[[e, c]]
+    }
+}
+
+@ cli { name = "dynamic-ranged-tensor-gather" }
+@ operand { type = int, binding = n }
+main args args {
+    let int n ← args.n
+    mut tensor<f32, [4, 8]> w ← empty
+    mut tensor<i32, [9]> idx ← empty
+    mut tensor<f32, [9, 8]> out ← empty
+    fill_w(mut w)
+    fill_idx(mut idx)
+
+    for exclusive n let step {
+        gather(idx, w, mut out)
+    }
+
+    mut int bad ← 0
+
+    for exclusive 9 let t {
+        # Independent host clamp of the routed id into the expert rows.
+        mut i32 e ← idx[[t]]
+
+        if e ≺ 0 {
+            e ← 0
+        }
+
+        if e ≻ 3 {
+            e ← 3
+        }
+
+        for exclusive 8 let c {
+            let f32 want ← ((e * 10 + c) ↦ f32) * 0.5
+
+            if out[[t, c]] ≢ want {
+                bad ← bad + 1
+            }
+        }
+    }
+
+    console.out ⇇ "§\n"("bad §"(bad))
+}
+
++++ text stdout
+bad 0

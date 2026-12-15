@@ -1,0 +1,25 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<cf32> xs ← [cf32 { re ← 1.5, im ← -2.0 }, cf32 { re ← -3.0, im ← 4.0 }]
+    sit tensor<cf32, [2]> t ← xs ↦ tensor<cf32, [2]>
+    sit tensor<cf64, [2]> wide ← t ↠ cf64
+    sit tensor<cf32, [2]> back ↞ wide
+    console.out ⇇ "§\n"(wide[[0]])
+    console.out ⇇ "§\n"(wide[[1]])
+    console.out ⇇ "§\n"(back[[0]])
+    console.out ⇇ "§\n"(back[[1]])
+}
+
++++ text stdout
+1.5 - 2.0i
+-3.0 + 4.0i
+1.5 - 2.0i
+-3.0 + 4.0i

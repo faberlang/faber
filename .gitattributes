@@ -1,0 +1,5 @@
+# Exported public installer: keep the shell script LF in every checkout.
+install.sh text eol=lf
+
+# Signing vectors are literal bytes, including mixed line endings.
+signing/vectors/*.fab.bin -text

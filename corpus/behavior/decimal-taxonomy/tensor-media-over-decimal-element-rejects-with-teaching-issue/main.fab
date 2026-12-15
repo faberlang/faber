@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_taxonomy_test.rs::tensor_media_over_decimal_element_rejects_with_teaching_issue"
+locale = "la"
+diagnostics = ["E1281"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit tensor<d64, [3]> grid ← vacua
+  sit f64 mean ← grid.mean()
+  console.out ⇇ "§\n"( mean)
+}

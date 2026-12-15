@@ -1,0 +1,14 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio make<magnitudo N>() → tensor<f32, N> {
+    redde vacua
+}
+
+incipit {
+    make<magnitudo 8>()
+}

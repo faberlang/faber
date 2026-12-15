@@ -1,0 +1,56 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn bound(mut int calls, int value) → int {
+    calls ← calls + 1
+    return value
+}
+
+fn stride(mut int calls) → int {
+    calls ← calls + 1
+    return 2
+}
+
+main {
+    mut int calls ← 0
+
+    for exclusive bound(mut calls, -3) step stride(mut calls) let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"(calls)
+
+    for inclusive bound(mut calls, 0) step stride(mut calls) let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"(calls)
+
+    for reverse 0 … 3 step 2 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"(reduce via sum exclusive bound(mut calls, -3) step stride(mut calls))
+    console.out ⇇ "§\n"(calls)
+    console.out ⇇ "§\n"(reduce via sum inclusive bound(mut calls, 0) step stride(mut calls) let i {
+        return i + 1
+    })
+    console.out ⇇ "§\n"(calls)
+}
+
++++ text stdout
+2
+0
+4
+3
+1
+0
+6
+1
+8

@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A list literal written into a `value` slot is one boxed list of values, the
+# shape a leaf opener such as `[port ↦ value]` crosses as.
+main {
+    let value v ← [1 ↦ value, "a" ↦ value]
+    console.out ⇇ "§\n"(v ⊨ list<value>)
+    let list<value> items ↤ v
+    console.out ⇇ "§\n"(items.length())
+    console.out ⇇ "§\n"(items[0] ↦ int)
+    console.out ⇇ "§\n"(items[1] ↦ string)
+}
+
++++ text stdout
+true
+2
+1
+a

@@ -1,0 +1,96 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Sequential carried-state reductions in device kernel bodies. Each kernel is a
+# single-lane device body (no `thread lane` loop): the fold runs serially over
+# the source and stores its final state. `unchanged_fold` returns the carry
+# unchanged on every step, `stop_fold` exits the fold early, and `lockstep_fold`
+# walks two equal rank-two tensors whose extents are runtime values, counting
+# cells from the extent product and reading them through one linear index.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu corpus/device/carried-reduce-device
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it.
+@ kernel
+@ public
+fn update_fold(tensor<f32, [4]> xs, mut tensor<f32, [1]> out) → void {
+    let f32 total ← reduce from xs carry 0.0 as acc let x {
+        return acc + x
+    }
+    out[0] ← total
+}
+
+@ kernel
+@ public
+fn unchanged_fold(tensor<f32, [4]> xs, mut tensor<f32, [1]> out) → void {
+    let f32 total ← reduce from xs carry 5.0 as acc let x {
+        return acc
+    }
+    out[0] ← total
+}
+
+@ kernel
+@ public
+fn stop_fold(tensor<f32, [4]> xs, mut tensor<f32, [1]> out) → void {
+    let f32 total ← reduce from xs carry 0.0 as acc let x {
+        if x ≻ 2.5 {
+            stop
+        }
+
+        return acc + x
+    }
+    out[0] ← total
+}
+
+@ kernel
+@ public
+fn lockstep_fold<size R, size C>(tensor<f32, [R, C]> xs, tensor<f32, [R, C]> ys, mut tensor<f32, [1]> out) → void {
+    let f32 total ← reduce from xs with ys carry 0.0 as acc let x with y {
+        return acc + x * y
+    }
+    out[0] ← total
+}
+
+main {
+    let tensor<f32, [4]> xs ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+
+    mut tensor<f32, [1]> out ← tf32[1] {}
+
+    update_fold(xs, mut out)
+    console.out ⇇ "§\n"( out[0])
+
+    unchanged_fold(xs, mut out)
+    console.out ⇇ "§\n"( out[0])
+
+    stop_fold(xs, mut out)
+    console.out ⇇ "§\n"( out[0])
+
+    let int rows ← 2
+    let int cols ← 2
+    let size R ← rows
+    let size C ← cols
+    mut tensor<f32, [size R, size C]> xs2 ← tf32[size R, size C] {}
+    mut tensor<f32, [size R, size C]> ys2 ← tf32[size R, size C] {}
+
+    for exclusive rows let i {
+        for exclusive cols let j {
+            xs2[[i, j]] ← (i * cols + j + 1) ↦ f32
+            ys2[[i, j]] ← 10.0
+        }
+    }
+
+    lockstep_fold(xs2, ys2, mut out)
+    console.out ⇇ "§\n"( out[0])
+}
+
++++ text stdout
+10.0
+5.0
+3.0
+100.0

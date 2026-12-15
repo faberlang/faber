@@ -1,0 +1,22 @@
++++ toml
+term = "captura"
+kind = "reject"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "The capture modifier is rejected on function declarations."
+syntax = "fn add(int x) capture → int — rejected"
+related = ["captura"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1795"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn add(int x) capture → int {
+    return x + 1
+}
+
+main {}

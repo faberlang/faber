@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/membership_glyph_test.rs::collection_shapes_accept"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> xs ← [1, 2]
+    console.out ⇇ "§\n"(1 ∈ xs)
+    console.out ⇇ "§\n"(3 ∉ xs)
+}

@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# A string with a character outside printable ASCII is rejected by name.
+
+main {
+    let string word ← "café"
+    console.print("§"(word))
+}

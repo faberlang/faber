@@ -1,0 +1,24 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio interior() fiet → numerus {
+    redde 9
+}
+
+functio exterior() fiet → numerus {
+    redde exspecta interior()
+}
+
+incipit fiet {
+    sit numerus v ↢ exterior()
+    console.out ⇇ "§\n"(v)
+}
+
++++ text stdout
+9

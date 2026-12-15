@@ -1,0 +1,369 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:ir/package" let package
+import from "norma:ir/document" let document
+import from "norma:ir/package_fs" let package_fs
+
+fn check(string wire, package.Limits limits) → bool {
+    do {
+        let package.Package ? ← package.decode(wire, limits)
+        return true
+    }
+    catch err {
+        return false
+    }
+}
+
+fn error_kind(string wire, package.Limits limits) → string {
+    do {
+        let package.Package ? ← package.decode(wire, limits)
+        return "accepted"
+    }
+    catch err {
+        match err {
+            case Invalid let ? { return "invalid" }
+            case Version { return "version" }
+            case Duplicate let kind { return kind }
+            case MissingTarget let kind { return kind }
+            case Path { return "path" }
+            case Limit let resource { return resource }
+        }
+    }
+}
+
+main {
+    let package.Limits limits ← package.Limits { bytes = 10000, modules = 10, imports = 10, providers = 10 }
+    let string a ← "{\"source\":\"a.fab\",\"segments\":[\"a\"],\"document\":\"a.ir\",\"imports\":[],\"providers\":[]}"
+    let string b ← "{\"source\":\"b.fab\",\"segments\":[\"b\"],\"document\":\"b.ir\",\"imports\":[{\"binding\":\"a\",\"source\":\"a.fab\"}],\"providers\":[{\"binding\":\"x\",\"selective\":false,\"provider\":\"p\",\"module\":[\"m\"],\"visibility\":\"public\"}]}"
+    let string prefix ← "{\"version\":1,\"manifest\":null,\"entry\":\"a.fab\",\"device\":null,\"modules\":["
+    let string suffix ← "]}"
+    assert check(prefix + a + suffix, limits)
+
+    do {
+        let package.Package parsed ← package.decode(prefix + a + suffix, limits)
+        let list<package.ModuleHandle> handles ← package.modules(parsed)
+        mut bool no_providers ← false
+
+        do {
+            let package.DocumentHandle ? ← package.provider_document(parsed, "p", ["m"])
+        }
+        catch err { no_providers ← true }
+
+        assert no_providers
+        assert handles.length() ≡ 1
+        assert package.manifest(parsed) ⊨ none
+        assert package.entry(parsed) ⊨ string
+        assert package.device(parsed).length() ≡ 0
+        assert package.module_segments(handles[0]).length() ≡ 1
+        assert package.module_imports(handles[0]).length() ≡ 0
+        assert package.module_providers(handles[0]).length() ≡ 0
+        assert package.module_source(handles[0]) ≡ "a.fab"
+        let package.DocumentHandle doc ← package.module_document(handles[0])
+        assert package.document_path(doc) ≡ "a.ir"
+        let document.Selection selected ← package.select_document(doc, "(hir)" ↦ list<b8>, "hir", 10, 1)
+        assert selected.end ≡ 5
+    }
+    catch err { panic "package access failed" }
+
+    assert check(prefix + a + "," + b + suffix, limits)
+
+    do {
+        let package.Package graph ← package.decode(prefix + a + "," + b + suffix, limits)
+        let list<package.ModuleHandle> nodes ← package.modules(graph)
+        assert package.module_imports(nodes[1]).length() ≡ 1
+        assert package.module_providers(nodes[1]).length() ≡ 1
+        let package.Package hybrid ← package.decode("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":\"device.fab\",\"modules\":[]}", limits)
+        let list<package.DocumentHandle> devices ← package.device(hybrid)
+        assert devices.length() ≡ 1
+        assert package.document_path(devices[0]) ≡ "device.fab"
+    }
+    catch err { panic "graph access failed" }
+
+    assert check("{\"version\":1,\"manifest\":\"x\",\"entry\":null,\"device\":\"device.fab\",\"modules\":[" + a + suffix, limits)
+    assert error_kind("{\"version\":2}", limits) ≡ "version"
+    assert error_kind("{\"version\":1,\"version\":1}", limits) ≡ "invalid"
+    assert error_kind(prefix + a + "," + a + suffix, limits) ≡ "source"
+    assert error_kind(prefix + b + suffix, limits) ≡ "entry"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + b + suffix, limits) ≡ "import"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":\"../x\",\"modules\":[]}", limits) ≡ "path"
+    let package.Limits small ← package.Limits { bytes = 10000, modules = 0, imports = 0, providers = 0 }
+    assert error_kind(prefix + a + suffix, small) ≡ "modules"
+    let package.Limits byte_limit ← package.Limits { bytes = 1, modules = 10, imports = 10, providers = 10 }
+    let package.Limits edge_limit ← package.Limits { bytes = 10000, modules = 10, imports = 0, providers = 10 }
+    let package.Limits provider_limit ← package.Limits { bytes = 10000, modules = 10, imports = 10, providers = 0 }
+    assert error_kind(prefix + a + suffix, byte_limit) ≡ "bytes"
+    let package.Limits unicode_limit ← package.Limits { bytes = 3, modules = 10, imports = 10, providers = 10 }
+    assert error_kind("éé", unicode_limit) ≡ "bytes"
+    mut string deep ← ""
+
+    for exclusive 129 let ? {
+        deep ← deep + "["
+    }
+
+    assert error_kind(deep, limits) ≡ "depth"
+    assert check("{\"version\":1,\"manifest\":\"[[[[\",\"entry\":null,\"device\":null,\"modules\":[]}", limits)
+    let string duplicate_import ← "{\"source\":\"b.fab\",\"segments\":[\"b\"],\"document\":\"b.ir\",\"imports\":[{\"binding\":\"a\",\"source\":\"a.fab\"},{\"binding\":\"a\",\"source\":\"a.fab\"}],\"providers\":[]}"
+    let string invalid_provider ← "{\"source\":\"b.fab\",\"segments\":[\"b\"],\"document\":\"b.ir\",\"imports\":[],\"providers\":[{\"binding\":\"p\",\"selective\":false,\"provider\":\"p\",\"module\":[\"m\"],\"visibility\":\"unknown\"}]}"
+    let string repeated_provider_binding ← "{\"source\":\"b.fab\",\"segments\":[\"b\"],\"document\":\"b.ir\",\"imports\":[],\"providers\":[{\"binding\":\"p\",\"selective\":false,\"provider\":\"p\",\"module\":[\"m\"],\"visibility\":\"public\"},{\"binding\":\"p\",\"selective\":true,\"provider\":\"p\",\"module\":[\"n\"],\"visibility\":\"private\"}]}"
+    assert error_kind(prefix + a + "," + duplicate_import + suffix, limits) ≡ "invalid"
+    assert error_kind(prefix + a + "," + invalid_provider + suffix, limits) ≡ "invalid"
+    assert check(prefix + a + "," + repeated_provider_binding + suffix, limits)
+    assert error_kind(prefix + a + "," + b + suffix, edge_limit) ≡ "imports"
+    assert error_kind(prefix + a + "," + b + suffix, provider_limit) ≡ "providers"
+    let string dupe_doc ← "{\"source\":\"c.fab\",\"segments\":[\"c\"],\"document\":\"a.ir\",\"imports\":[],\"providers\":[]}"
+    let string dupe_id ← "{\"source\":\"c.fab\",\"segments\":[\"a\"],\"document\":\"c.ir\",\"imports\":[],\"providers\":[]}"
+    assert error_kind(prefix + a + "," + dupe_doc + suffix, limits) ≡ "document"
+    assert error_kind(prefix + a + "," + dupe_id + suffix, limits) ≡ "identity"
+    let string paired1 ← "{\"source\":\"x.fab\",\"segments\":[\"ab\",\"c\"],\"document\":\"x.ir\",\"imports\":[],\"providers\":[]}"
+    let string paired2 ← "{\"source\":\"y.fab\",\"segments\":[\"a\",\"bc\"],\"document\":\"y.ir\",\"imports\":[],\"providers\":[]}"
+    assert check("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + paired1 + "," + paired2 + suffix, limits)
+    let string collision1 ← "{\"source\":\"x.fab\",\"segments\":[\"1x\",\"aaaaaaaaaaaaaaaa\"],\"document\":\"x.ir\",\"imports\":[],\"providers\":[]}"
+    let string collision2 ← "{\"source\":\"y.fab\",\"segments\":[\"x§:16aaaaaaaaaaaaaaaa\"],\"document\":\"y.ir\",\"imports\":[],\"providers\":[]}"
+    assert check("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + collision1 + "," + collision2 + suffix, limits)
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":\"/absolute\",\"modules\":[]}", limits) ≡ "path"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":\"a\\\\b\",\"modules\":[]}", limits) ≡ "path"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":\"a\\u0000b\",\"modules\":[]}", limits) ≡ "path"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":\"a/./b\",\"modules\":[]}", limits) ≡ "path"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":\"a.ir\",\"modules\":[" + a + suffix, limits) ≡ "document"
+    assert error_kind("{\"version\":1,\"entry\":null,\"device\":null,\"modules\":[]}", limits) ≡ "invalid"
+    let string provider ← "{\"provider\":\"p\",\"module\":[\"m\"],\"document\":\"p.ir\"}"
+    let string provider_prefix ← "{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[],\"mir_providers\":["
+    assert check(provider_prefix + provider + "]}", limits)
+    let string collision_provider1 ← "{\"provider\":\"1x\",\"module\":[\"aaaaaaaaaaaaaaaa\"],\"document\":\"x.ir\"}"
+    let string collision_provider2 ← "{\"provider\":\"x§:16aaaaaaaaaaaaaaaa\",\"module\":[],\"document\":\"y.ir\"}"
+    assert check(provider_prefix + collision_provider1 + "," + collision_provider2 + "]}", limits)
+
+    do {
+        let package.Package providers ← package.decode(provider_prefix + collision_provider1 + "," + collision_provider2 + "]}", limits)
+        let package.DocumentHandle first ← package.provider_document(providers, "1x", ["aaaaaaaaaaaaaaaa"])
+        let package.DocumentHandle second ← package.provider_document(providers, "x§:16aaaaaaaaaaaaaaaa", [])
+        assert package.document_path(first) ≡ "x.ir"
+        assert package.document_path(second) ≡ "y.ir"
+        mut bool absent ← false
+
+        do {
+            let package.DocumentHandle ? ← package.provider_document(providers, "x.ir", [])
+        }
+        catch err { absent ← true }
+
+        assert absent
+    }
+    catch err { panic "provider lookup failed" }
+
+    let string provider2 ← "{\"provider\":\"p\",\"module\":[\"m\"],\"document\":\"other.ir\"}"
+    assert error_kind(provider_prefix + provider + "," + provider2 + "]}", limits) ≡ "provider"
+    assert error_kind(provider_prefix + provider + "," + provider + "]}", limits) ≡ "document"
+    assert error_kind(provider_prefix + provider + "]}", provider_limit) ≡ "providers"
+    # A single owner can link back to itself at both ends of the u32 range.
+    let string single ← "{\"source\":\"single.fab\",\"segments\":[\"single\"],\"document\":\"single.ir\",\"imports\":[],\"providers\":[],\"mir_links\":{\"0\":{\"document\":\"single.ir\",\"definition\":4294967295,\"function\":0}},\"mir_nominals\":{\"4294967295\":{\"document\":\"single.ir\",\"definition\":0}}}"
+
+    do {
+        let package.Package one ← package.decode("{\"version\":1,\"manifest\":null,\"entry\":\"single.fab\",\"device\":null,\"modules\":[" + single + "]}", limits)
+        let package.MirHandle low ← package.mir_handle(one, "single.ir", 0)
+        let package.MirHandle high ← package.mir_handle(one, "single.ir", 4294967295)
+        let package.MirTarget self_link ← package.resolve_link(one, "single.ir", low)
+        let package.NominalTarget self_nominal ← package.resolve_nominal(one, "single.ir", high)
+        assert self_link.document ≡ "single.ir" and self_link.definition ≡ 4294967295
+        assert self_nominal.document ≡ "single.ir" and self_nominal.definition ≡ 0
+        mut bool no_link_fallback ← false
+
+        do {
+            let package.MirTarget ? ← package.resolve_link(one, "single.ir", high)
+        }
+        catch err { no_link_fallback ← true }
+
+        assert no_link_fallback
+        mut bool no_nominal_fallback ← false
+
+        do {
+            let package.NominalTarget ? ← package.resolve_nominal(one, "single.ir", low)
+        }
+        catch err { no_nominal_fallback ← true }
+
+        assert no_nominal_fallback
+        mut bool invalid_owner ← false
+
+        do {
+            let package.MirHandle ? ← package.mir_handle(one, "missing.ir", 0)
+        }
+        catch err { invalid_owner ← true }
+
+        assert invalid_owner
+        mut bool invalid_id ← false
+
+        do {
+            let package.MirHandle ? ← package.mir_handle(one, "single.ir", 4294967296)
+        }
+        catch err { invalid_id ← true }
+
+        assert invalid_id
+    }
+    catch err { panic "single-owner MIR access failed" }
+
+    # Provider-owned nominal IDs are resolved in the provider's own table.
+    let string nominal_provider ← "{\"provider\":\"p\",\"module\":[\"m\"],\"document\":\"provider.ir\",\"mir_nominals\":{\"7\":{\"document\":\"a.ir\",\"definition\":4}}}"
+    let string nominal_local ← "{\"source\":\"a.fab\",\"segments\":[\"a\"],\"document\":\"a.ir\",\"imports\":[],\"providers\":[],\"mir_nominals\":{\"7\":{\"document\":\"provider.ir\",\"definition\":8}}}"
+
+    do {
+        let package.Package provider_graph ← package.decode("{\"version\":1,\"manifest\":null,\"entry\":\"a.fab\",\"device\":null,\"modules\":[" + nominal_local + "],\"mir_providers\":[" + nominal_provider + "]}", limits)
+        let package.MirHandle provider_handle ← package.mir_handle(provider_graph, "provider.ir", 7)
+        let package.NominalTarget provider_target ← package.resolve_nominal(provider_graph, "provider.ir", provider_handle)
+        assert provider_target.document ≡ "a.ir" and provider_target.definition ≡ 4
+        let package.MirHandle local_handle ← package.mir_handle(provider_graph, "a.ir", 7)
+        let package.NominalTarget local_target ← package.resolve_nominal(provider_graph, "a.ir", local_handle)
+        assert local_target.document ≡ "provider.ir" and local_target.definition ≡ 8
+        mut bool foreign_owner ← false
+
+        do {
+            let package.NominalTarget ? ← package.resolve_nominal(provider_graph, "a.ir", provider_handle)
+        }
+        catch err { foreign_owner ← true }
+
+        assert foreign_owner
+    }
+    catch err { panic "provider nominal access failed" }
+
+    # Two documents deliberately reuse caller ID 7; ownership selects the edge.
+    let string left ← "{\"source\":\"left.fab\",\"segments\":[\"left\"],\"document\":\"left.ir\",\"imports\":[],\"providers\":[],\"mir_links\":{\"7\":{\"document\":\"right.ir\",\"definition\":2,\"function\":3},\"0\":{\"document\":\"left.ir\",\"definition\":0,\"function\":0}},\"mir_nominals\":{\"7\":{\"document\":\"provider.ir\",\"definition\":4},\"4294967295\":{\"document\":\"left.ir\",\"definition\":4294967295}}}"
+    let string right ← "{\"source\":\"right.fab\",\"segments\":[\"right\"],\"document\":\"right.ir\",\"imports\":[{\"binding\":\"left\",\"source\":\"left.fab\"}],\"providers\":[],\"mir_links\":{\"7\":{\"document\":\"left.ir\",\"definition\":8,\"function\":9}}}"
+    let string provider_mir ← "{\"provider\":\"p\",\"module\":[\"m\"],\"document\":\"provider.ir\",\"mir_links\":{\"7\":{\"document\":\"right.ir\",\"definition\":10,\"function\":11}}}"
+    # Shared with the Rust loader parity test: selection checks section structure,
+    # while decoding and validating the HIR body belongs to the tier consumer.
+    let string tier_missing ← "+++ sexp mir\n(mir)\n"
+    let string tier_duplicate ← "+++ sexp hir\n(hir)\n+++ sexp hir\n(hir)\n"
+    let string tier_invalid ← "+++ sexp hir\n(not-an-artifact)\n"
+    let string graph_wire ← "{\"version\":1,\"manifest\":null,\"entry\":\"left.fab\",\"device\":null,\"modules\":[" + left + "," + right + "],\"mir_providers\":[" + provider_mir + "]}"
+
+    do {
+        let package.Package graph ← package.decode(graph_wire, limits)
+        let package.MirHandle lh ← package.mir_handle(graph, "left.ir", 7)
+        let package.MirHandle rh ← package.mir_handle(graph, "right.ir", 7)
+        let package.DocumentHandle provider_doc ← package.provider_document(graph, "p", ["m"])
+        assert package.document_path(provider_doc) ≡ "provider.ir"
+        mut bool wrong_provider ← false
+
+        do {
+            let package.DocumentHandle ? ← package.provider_document(graph, "other", ["m"])
+        }
+        catch err { wrong_provider ← true }
+
+        assert wrong_provider
+        mut bool wrong_module ← false
+
+        do {
+            let package.DocumentHandle ? ← package.provider_document(graph, "p", ["other", "m"])
+        }
+        catch err { wrong_module ← true }
+
+        assert wrong_module
+        let package.MirHandle ph ← package.mir_handle(graph, package.document_path(provider_doc), 7)
+        let package.MirTarget l ← package.resolve_link(graph, "left.ir", lh)
+        let package.MirTarget r ← package.resolve_link(graph, "right.ir", rh)
+        let package.MirTarget p ← package.resolve_link(graph, "provider.ir", ph)
+        let package.NominalTarget n ← package.resolve_nominal(graph, "left.ir", lh)
+        assert l.document ≡ "right.ir" and l.function ≡ 3
+        assert r.document ≡ "left.ir" and r.function ≡ 9
+        assert p.definition ≡ 10
+        assert n.document ≡ "provider.ir" and n.definition ≡ 4
+        let package.MirHandle zero ← package.mir_handle(graph, "left.ir", 0)
+        let package.MirTarget zero_link ← package.resolve_link(graph, "left.ir", zero)
+        assert zero_link.document ≡ "left.ir" and zero_link.function ≡ 0
+        let package.MirHandle max_id ← package.mir_handle(graph, "left.ir", 4294967295)
+        let package.NominalTarget max_nominal ← package.resolve_nominal(graph, "left.ir", max_id)
+        assert max_nominal.document ≡ "left.ir" and max_nominal.definition ≡ 4294967295
+        mut map<string, list<b8>> supplied ← empty
+        supplied.put("left.ir", "(hir)" ↦ list<b8>)
+        supplied.put("provider.ir", "+++ sexp mir\n(mir)" ↦ list<b8>)
+        let list<b8> provider_bytes ← package.supplied_document(graph, package.document_path(provider_doc), supplied)
+        let document.Selection provider_section ← package.select_document(provider_doc, provider_bytes, "mir", 100, 2)
+        assert provider_section.tier ≡ "mir"
+        let list<b8> source ← package.supplied_document(graph, "left.ir", supplied)
+        assert source.length() ≡ 5
+        let package.DocumentHandle selected_handle ← package.document_handle(graph, "left.ir")
+        let document.Selection hir ← package.select_document(selected_handle, source, "hir", 10, 1)
+        assert hir.start ≡ 0 and hir.end ≡ 5
+        supplied.put("left.ir", tier_invalid ↦ list<b8>)
+        let list<b8> invalid_bytes ← package.supplied_document(graph, "left.ir", supplied)
+        let document.Selection invalid_body ← package.select_document(selected_handle, invalid_bytes, "hir", 100, 3)
+        assert invalid_body.tier ≡ "hir"
+        mut bool missing_hir ← false
+        supplied.put("left.ir", tier_missing ↦ list<b8>)
+        let list<b8> missing_bytes ← package.supplied_document(graph, "left.ir", supplied)
+
+        do {
+            let document.Selection ? ← package.select_document(selected_handle, missing_bytes, "hir", 100, 3)
+        }
+        catch err { missing_hir ← true }
+
+        assert missing_hir
+        mut bool duplicate_hir ← false
+        supplied.put("left.ir", tier_duplicate ↦ list<b8>)
+        let list<b8> duplicate_bytes ← package.supplied_document(graph, "left.ir", supplied)
+
+        do {
+            let document.Selection ? ← package.select_document(selected_handle, duplicate_bytes, "hir", 100, 3)
+        }
+        catch err { duplicate_hir ← true }
+
+        assert duplicate_hir
+        let package.DocumentHandle file ← package.document_handle(graph, "left.ir")
+        mut bool file_missing ← false
+
+        do {
+            let list<b8> ? ← package_fs.read("/no/such/package/root", file, 10)
+        }
+        catch err { file_missing ← true }
+
+        assert file_missing
+
+        mut bool missing ← false
+
+        do {
+            let list<b8> ? ← package.supplied_document(graph, "right.ir", supplied)
+        }
+        catch err { missing ← true }
+
+        assert missing
+        mut bool foreign ← false
+
+        do {
+            let package.MirTarget ? ← package.resolve_link(graph, "foreign.ir", lh)
+        }
+        catch err { foreign ← true }
+
+        assert foreign
+        mut bool crossed ← false
+
+        do {
+            let package.NominalTarget ? ← package.resolve_nominal(graph, "right.ir", lh)
+        }
+        catch err { crossed ← true }
+
+        assert crossed
+        let package.Package other ← package.decode(graph_wire + " ", limits)
+        mut bool foreign_graph ← false
+
+        do {
+            let package.MirTarget ? ← package.resolve_link(other, "left.ir", lh)
+        }
+        catch err { foreign_graph ← true }
+
+        assert foreign_graph
+    }
+    catch err { panic "MIR graph access failed" }
+
+    let string bad_link ← "{\"source\":\"x.fab\",\"segments\":[],\"document\":\"x.ir\",\"imports\":[],\"providers\":[],\"mir_links\":{\"7\":{\"document\":\"missing.ir\",\"definition\":0,\"function\":0}}}"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + bad_link + suffix, limits) ≡ "MIR document"
+    let string bad_id ← "{\"source\":\"x.fab\",\"segments\":[],\"document\":\"x.ir\",\"imports\":[],\"providers\":[],\"mir_nominals\":{\"-1\":{\"document\":\"x.ir\",\"definition\":0}}}"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + bad_id + suffix, limits) ≡ "invalid"
+    let string oversized ← "{\"source\":\"x.fab\",\"segments\":[],\"document\":\"x.ir\",\"imports\":[],\"providers\":[],\"mir_links\":{\"4294967296\":{\"document\":\"x.ir\",\"definition\":0,\"function\":0}}}"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + oversized + suffix, limits) ≡ "invalid"
+    let string bad_body ← "{\"source\":\"x.fab\",\"segments\":[],\"document\":\"x.ir\",\"imports\":[],\"providers\":[],\"mir_links\":{\"1\":{\"document\":\"x.ir\",\"definition\":0}}}"
+    assert error_kind("{\"version\":1,\"manifest\":null,\"entry\":null,\"device\":null,\"modules\":[" + bad_body + suffix, limits) ≡ "invalid"
+    let string missing_identity ← "{\"source\":\"x.fab\",\"document\":\"x.ir\",\"imports\":[],\"providers\":[]}"
+    assert error_kind(prefix + missing_identity + suffix, limits) ≡ "invalid"
+}
+
++++ text stdout

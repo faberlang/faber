@@ -1,0 +1,27 @@
++++ toml
+locale = "la"
+
+[build]
+target = "rust"
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<insignatus[6]> values ← [1, 2, 3, 4, 5, 6]
+    sit tensor<insignatus[6], [2, 3]> small ← values ↦ tensor<insignatus[6], [2, 3]>
+    sit tensor<insignatus[12], [2, 3]> wide ← small ↠ insignatus[12]
+    sit tensor<u8, [2, 3]> dense ← small ↠ u8
+    console.out ⇇ "§\n"(small[[1, 2]])
+    console.out ⇇ "§\n"(wide[[1, 2]])
+    console.out ⇇ "§\n"(dense[[0, 1]])
+    console.out ⇇ "§\n"(wide.summa())
+    console.out ⇇ "§\n"(dense.summa())
+}
+
++++ text stdout
+6
+6
+2
+21
+21

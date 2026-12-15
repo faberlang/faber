@@ -1,0 +1,77 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Vox-class pure f64 / small-array workload: 3-formant cascade synthesis over
+# the five cardinal vowels (a, e, i, o, u) at 24 kHz / 120 Hz fundamental for
+# one 128-sample AudioWorklet quantum per vowel. Prints each vowel's render
+# checksum scaled by 1e6 and the aggregate five-vowel checksum so every target
+# (clif-jit, rust, ts, wasm) checks parity within 5e-7 without float-formatting drift.
+fn render_vowel(list<f64> freqs, list<f64> bws) → f64 {
+    let f64 pi ← 3.14159265358979323846
+    let f64 sample_rate ← 24000.0
+    let f64 fundamental ← 120.0
+    let int n ← 128
+    mut list<f64> a ← [0.0, 0.0, 0.0]
+    mut list<f64> b ← [0.0, 0.0, 0.0]
+    mut list<f64> c ← [0.0, 0.0, 0.0]
+    mut list<f64> y1 ← [0.0, 0.0, 0.0]
+    mut list<f64> y2 ← [0.0, 0.0, 0.0]
+
+    for exclusive 3 let k {
+        let f64 r ← (0.0 - pi * bws[k] / sample_rate).exp()
+        c[k] ← 0.0 - r * r
+        b[k] ← 2.0 * r * (2.0 * pi * freqs[k] / sample_rate).cos()
+        a[k] ← 1.0 - b[k] - c[k]
+    }
+
+    mut list<f64> samples ← empty
+    mut f64 weighted ← 0.0
+
+    for exclusive n let i {
+        let f64 fi ← i ↦ f64
+        mut f64 x ← (2.0 * pi * fundamental * fi / sample_rate).sin()
+
+        for exclusive 3 let k {
+            let f64 prev1 ← y1[k]
+            let f64 prev2 ← y2[k]
+            let f64 y ← a[k] * x + b[k] * prev1 + c[k] * prev2
+            y2[k] ← prev1
+            y1[k] ← y
+            x ← y
+        }
+
+        samples.append(x)
+        weighted ← weighted + x * x + x * (1.0 + fi / (n ↦ f64))
+    }
+
+    return weighted + 0.01 * samples.sum()
+}
+
+main {
+    let f64 ca ← render_vowel([730.0, 1090.0, 2440.0], [60.0, 90.0, 120.0])
+    let f64 ce ← render_vowel([530.0, 1840.0, 2480.0], [60.0, 90.0, 120.0])
+    let f64 ci ← render_vowel([270.0, 2290.0, 3010.0], [50.0, 90.0, 120.0])
+    let f64 co ← render_vowel([570.0, 840.0, 2410.0], [60.0, 80.0, 120.0])
+    let f64 cu ← render_vowel([300.0, 870.0, 2240.0], [50.0, 80.0, 120.0])
+    let f64 total ← ca + ce + ci + co + cu
+    console.out ⇇ "a=§\n"((ca * 1000000.0).round())
+    console.out ⇇ "e=§\n"((ce * 1000000.0).round())
+    console.out ⇇ "i=§\n"((ci * 1000000.0).round())
+    console.out ⇇ "o=§\n"((co * 1000000.0).round())
+    console.out ⇇ "u=§\n"((cu * 1000000.0).round())
+    console.out ⇇ "total=§\n"((total * 1000000.0).round())
+}
+
++++ text stdout
+a=130383964
+e=131814930
+i=172368427
+o=137359355
+u=164362220
+total=736288896

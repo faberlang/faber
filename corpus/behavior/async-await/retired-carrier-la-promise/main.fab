@@ -1,0 +1,6 @@
++++ toml
+locale = "la"
+diagnostics = ["E1955"]
+
++++ faber
+functio take(promise<numerus> value) { }

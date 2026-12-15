@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/mir-emit-harness/src/sexp_list_sort_test.rs::sorted_integer_list_prints_like_the_runner"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# .sort() orders an integer list by value in place, and the sorted list
+# prints as [a, b, c].
+main {
+    mut list<int> xs ← [10, 3, -7, 2] ∷ list<int>
+    xs.sort()
+    console.out ⇇ "§\n"(xs)
+}
+
++++ text stdout
+[-7, 2, 3, 10]

@@ -1,0 +1,83 @@
++++ toml
+embed = true
+term = "↦"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal"]
+category = "conversion"
+canonical = false
+summary = "Checked numeric list element conversions and bounded recovery."
+syntax = "list<int> ↦ list<i8>"
+related = ["↦", "lista", "bounded"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int> values ← [1, 127, 128]
+    let list<i8> narrow ← values ↦ list<i8> ⊥ [0]
+    console.out ⇇ "§\n"(narrow)
+    let list<int> long ← [1, 2, 3]
+    let list<i8, [2]> small ← long ↦ list<i8, [2]> ⊥ [0, 0]
+    console.out ⇇ "§\n"(small)
+    let list<int> fits ← [1, 2]
+    let list<i8, [2]> bounded ← fits ↦ list<i8, [2]>
+    console.out ⇇ "§\n"(bounded)
+    let list<f64> floats ← fits ↦ list<f64>
+    console.out ⇇ "§\n"(floats)
+    let list<f32> singles ← floats ↦ list<f32>
+    console.out ⇇ "§\n"(singles)
+    let list<i8> from_float ← floats ↦ list<i8>
+    console.out ⇇ "§\n"(from_float)
+    let list<int> literal ← [13, 17, 11, 12, 16, 14, 10, 15] ↦ list<int>
+    console.out ⇇ "§\n"(literal)
+    let list<i8, [3]> source ← [1, -2, 127]
+    let list<int> widened ← source ↦ list<int>
+    console.out ⇇ "§\n"(widened)
+    let list<int, [3]> bounded_widened ← source ↦ list<int, [3]>
+    console.out ⇇ "§\n"(bounded_widened)
+    let list<int, [2]> too_small ← source ↦ list<int, [2]> ⊥ [9]
+    console.out ⇇ "§\n"(too_small)
+    let list<f64> wide ← [9007199254740992.0]
+    let list<i64> signed_wide ← wide ↦ list<i64>
+    console.out ⇇ "§\n"(signed_wide)
+    let list<u64> unsigned_wide ← wide ↦ list<u64>
+    console.out ⇇ "§\n"(unsigned_wide)
+    let list<f64> upper ← [9223372036854775808.0]
+    let list<u64, [1]> unsigned_upper ← upper ↦ list<u64, [1]>
+    console.out ⇇ "§\n"(unsigned_upper)
+    let list<f64> overflow ← [18446744073709551616.0]
+    let list<u64> unsigned_fallback ← overflow ↦ list<u64> ⊥ [7]
+    console.out ⇇ "§\n"(unsigned_fallback)
+    let list<f64> negative ← [-1.0]
+    let list<u64> negative_fallback ← negative ↦ list<u64> ⊥ [8]
+    console.out ⇇ "§\n"(negative_fallback)
+    let list<i64> signed_values ← [0, 42]
+    let list<u64> unsigned_values ← signed_values ↦ list<u64>
+    console.out ⇇ "§\n"(unsigned_values)
+    let list<i64> signed_negative ← [1, -1]
+    let list<u64> signed_fallback ← signed_negative ↦ list<u64> ⊥ [9]
+    console.out ⇇ "§\n"(signed_fallback)
+}
+
++++ text stdout
+[0]
+[0, 0]
+[1, 2]
+[1.0, 2.0]
+[1.0, 2.0]
+[1, 2]
+[13, 17, 11, 12, 16, 14, 10, 15]
+[1, -2, 127]
+[1, -2, 127]
+[9]
+[9007199254740992]
+[9007199254740992]
+[9223372036854775808]
+[7]
+[8]
+[0, 42]
+[9]

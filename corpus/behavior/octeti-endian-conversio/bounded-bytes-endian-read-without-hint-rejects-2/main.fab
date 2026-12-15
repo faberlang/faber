@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_endian_conversio_test.rs::bounded_bytes_endian_read_without_hint_rejects"
+locale = "la"
+diagnostics = ["E1396"]
+
++++ faber
+functio r(lista<b8, [4]> b) → f32 { redde b ↦ f32 }

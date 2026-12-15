@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::bool_list_logic_result_is_not_a_scalar_bool"
+locale = "la"
+diagnostics = ["E1040"]
+
++++ faber
+functio both(lista<bivalens> a, lista<bivalens> b) → bivalens {
+    redde a et b
+}

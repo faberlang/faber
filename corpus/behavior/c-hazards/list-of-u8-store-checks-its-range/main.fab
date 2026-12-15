@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-hir-c/src/sized_test.rs::an_indexed_write_into_a_sized_list_checks_the_range"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stdout_contains = "[110, 2]"
+stderr_contains = "does not fit in"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn add(u8 a) → int {
+    return a + 100
+}
+
+main {
+    mut list<u8> xs ← [1, 2]
+    xs[0] ← add(10)
+    console.out ⇇ "§\n"(xs)
+    xs[1] ← add(200)
+    console.out ⇇ "§\n"("unreachable")
+}

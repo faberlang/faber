@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::k11_ponde_out_of_range_is_caught_in_incipit_and_the_program_continues"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia tf32[2] t ← tf32[2] {}
+    varia numerus i ← 1
+    i ← i + 1
+
+    fac {
+        t.ponde([i], 1.0)
+    }
+    cape err {
+        console.out ⇇ "§\n"("caught")
+    }
+
+    console.out ⇇ "§\n"("after")
+}
+
++++ text stdout
+caught
+after

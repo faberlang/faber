@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+diagnostics = ["E1375"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad() → tensor<unsigned[6], [2, 8]> ⇥ string {
+    let u32 z ← 0
+    return [z ↦ b32, z ↦ b32] ↦ tensor<unsigned[6], [2, 8]>
+}

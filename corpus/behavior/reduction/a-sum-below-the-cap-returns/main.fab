@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::sum_at_the_cap_is_a_checked_store"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A reducta sum below the cap returns through the `int` store (f1s, ruling 21).
+functio total(tensor<i64, [3]> a) → numerus {
+    redde reducta via summa ex a sit s {
+        redde s
+    }
+}
+
+incipit {
+    sit lista<i64> v ← [1, 2, 0]
+    console.out ⇇ "§\n"("a")
+    console.out ⇇ "§\n"(total(v ↦ tensor<i64, [3]>))
+}
+
++++ text stdout
+a
+3

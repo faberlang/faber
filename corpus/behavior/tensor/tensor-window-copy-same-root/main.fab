@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+diagnostics = ["E1552"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn overwrite(mut tf32[4, 2] dst) → void {
+    let tf32[2] row ← dst[1]
+    dst[0] ⇇ row
+}

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/expected_issue_test.rs::non_identifier_binding_name_reports_expected_identifier"
+locale = "la"
+diagnostics = ["E0141"]
+
++++ faber
+fixum magnitudo 5 = 1

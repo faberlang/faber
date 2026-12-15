@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/ledger_gate_test.rs::ledger_resolves_as_a_field_type"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Libri {
+    varia tabulae<textus, numerus> entries
+}
+
+functio f(Libri b) → vacuum {
+}

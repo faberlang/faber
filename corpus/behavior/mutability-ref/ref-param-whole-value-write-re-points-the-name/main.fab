@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/mutability_ref_test.rs::ref_param_whole_value_write_re_points_the_name"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(de lista<numerus> n) → vacuum {
+    n ← [1]
+}
+
+incipit {
+}

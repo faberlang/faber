@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/faber/tests/run_integration_test.rs::run_cli_mounted_global_optional_option_executes_without_cargo_or_rust_emit"
+locale = "en"
+
+[case]
+category = "cli"
+args = ["--name=Ian", "jobs", "run"]
+
++++ faber
+import from "./jobs"
+
+@ cli { name = "tool" }
+@ option { binding = name, long = "name", type = string, global = true }
+@ commands "jobs" ex jobs
+main args args {
+}
+
++++ text stdout
+Ian

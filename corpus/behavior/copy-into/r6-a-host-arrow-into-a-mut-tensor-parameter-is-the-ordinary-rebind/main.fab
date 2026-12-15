@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/copy_into_test.rs::r6_a_host_arrow_into_a_mut_tensor_parameter_is_the_ordinary_rebind"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn t(tf32[3, 3] a, mut tf32[3, 3] b) → void {
+    b ← a + a
+}
+
+main {
+}

@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-module/src/mir/copy_duplicate_test.rs::copy_applies_at_the_initializer_only_and_later_assignment_aliases"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `copy` marks how a binding is initialized, never the binding afterwards: a
+# later `b ← c` of a class value aliases even though `b` was declared `copy`.
+class Point {
+    mut int x
+}
+
+main {
+    let Point a ← Point { x = 1 }
+    let Point c ← Point { x = 2 }
+    mut Point b ← copy a
+    b ← c
+    b.x ← 5
+    console.out ⇇ "§\n"(a.x)
+    console.out ⇇ "§\n"(b.x)
+    console.out ⇇ "§\n"(c.x)
+}
+
++++ text stdout
+1
+5
+5

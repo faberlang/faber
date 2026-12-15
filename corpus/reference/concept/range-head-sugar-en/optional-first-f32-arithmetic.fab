@@ -1,0 +1,41 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "range_expr"]
+canonical = false
+summary = "Single-precision true division rounds before a first predicate."
+syntax = "reduce via first from <start> … <end> let <binder> ↦ i16 { return <predicate> }"
+related = ["reduce", "first"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+# Rust emitter limitation: faber-emit-rust lacks reduction binder conversion lowering.
+[case.targets.rust]
+diagnostics = ["E0025"]
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"(reduce via first from 1 … 2 let x ↦ i16 {
+        let i16 divisor ← 3
+        return x ÷ divisor ≻ 0.33333334
+    })
+    console.out ⇇ "§\n"(reduce via first reverse -2 … 0 let x ↦ i16 {
+        let i16 divisor ← 3
+        return x ÷ divisor ≺ -0.33333334
+    })
+    console.out ⇇ "§\n"(reduce via first exclusive -1 let x ↦ i16 {
+        let i16 divisor ← 3
+        return x ÷ divisor ≻ 0.0
+    })
+}
+
++++ text stdout
+1
+-1
+none

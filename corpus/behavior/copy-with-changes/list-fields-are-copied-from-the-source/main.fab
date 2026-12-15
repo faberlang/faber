@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/faber/src/construction_source_run_test.rs::list_fields_are_copied_from_the_source"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Punctum {
+    let int x
+    mut int y
+    let list<int> gradus
+}
+
+class Mutabile {
+    mut int n
+    mut list<int> gradus
+}
+
+main {
+    mut Mutabile p ← Mutabile { n = 1, gradus = [4] }
+    mut Mutabile q ← Mutabile { n = 9 } from p
+    q.gradus.append(5)
+    console.out ⇇ "§\n"(p.gradus.length())
+    console.out ⇇ "§\n"(q.gradus.length())
+}
+
++++ text stdout
+1
+2

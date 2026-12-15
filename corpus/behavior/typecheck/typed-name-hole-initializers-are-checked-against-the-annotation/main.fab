@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::typed_name_hole_initializers_are_checked_against_the_annotation"
+locale = "la"
+diagnostics = ["E0900"]
+
++++ faber
+incipit {
+    sit numerus ? ← verum
+}

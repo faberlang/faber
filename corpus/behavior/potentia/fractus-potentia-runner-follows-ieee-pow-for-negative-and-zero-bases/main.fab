@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/radix-module/src/mir/potentia_test.rs::fractus_potentia_runner_follows_ieee_pow_for_negative_and_zero_bases"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit fractus neg ← -2.0
+    sit fractus zero ← 0.0
+    sit fractus negzero ← -0.0
+    console.out ⇇ "§\n"(neg.power(2.0))
+    console.out ⇇ "§\n"(neg.power(3.0))
+    console.out ⇇ "§\n"(neg.power(0.5))
+    console.out ⇇ "§\n"(neg.power(-1.0))
+    console.out ⇇ "§\n"(zero.power(-1.0))
+    console.out ⇇ "§\n"(zero.power(2.0))
+    console.out ⇇ "§\n"(negzero.power(-3.0))
+    console.out ⇇ "§\n"(negzero.power(3.0))
+}
+
++++ text stdout
+4.0
+-8.0
+NaN
+-0.5
+inf
+0.0
+-inf
+-0.0

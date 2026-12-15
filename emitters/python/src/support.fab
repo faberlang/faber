@@ -1,0 +1,328 @@
++++ toml
+locale = "en"
+
++++ faber
+# Standard-library helpers shared by emitted modules.
+@ public
+fn prelude() → string {
+    return «
+        import sys
+
+        # A script called decimal.py must not import itself as the standard library.
+        _script_dir = (__name__ == '__main__' and sys.path
+                       and not getattr(sys.flags, 'safe_path', False)
+                       and not sys.flags.isolated)
+        if _script_dir:
+            _first = sys.path.pop(0)
+        try:
+            import asyncio
+            import math
+            import operator
+            import itertools
+            import struct
+            from decimal import Decimal, ROUND_HALF_EVEN
+        finally:
+            if _script_dir:
+                sys.path.insert(0, _first)
+
+        class _Object(dict):
+            def __init__(self, kind, fields, name, variant=False):
+                super().__init__(fields)
+                self.kind = kind
+                self.name = name
+                self.variant = variant
+
+        def _is_kind(value, kind):
+            return isinstance(value, _Object) and value.kind == kind
+
+        class _Failure(Exception):
+            pass
+
+        def _recover(call, fallback):
+            try:
+                return call()
+            except _Failure:
+                return fallback()
+
+        def _trap(reason):
+            print('error: ' + reason, file=sys.stderr)
+            raise SystemExit(70)
+
+        def _abort(reason='assertion failed'):
+            print('abort: ' + reason, file=sys.stderr)
+            raise SystemExit(70)
+
+        def _parse_decimal_int(text):
+            negative = text.startswith('-')
+            digits = text[1:] if text.startswith(('+', '-')) else text
+            if not digits.isascii() or not digits.isdecimal():
+                raise _Failure('text to integer conversion failed')
+            # Bound input to int() independently of the interpreter digit limit.
+            magnitude = digits.lstrip('0') or '0'
+            if len(magnitude) <= 19:
+                value = int(magnitude)
+                result = -value if negative else value
+                if -(1 << 63) <= result < (1 << 63):
+                    return result
+            raise _Failure('text to integer conversion out of range')
+
+        def _lookup(items, i):
+            return items[i] if 0 <= i < len(items) else None
+
+        def _at(items, i):
+            if not 0 <= i < len(items):
+                raise _Failure('at: index out of range or key missing')
+            return items[i]
+
+        def _window(items, lo, hi, stride, inclusive):
+            text = isinstance(items, str)
+            if stride <= 0:
+                _trap('interval step must be positive' if text else 'range step must be positive')
+            if min(lo, hi) < 0:
+                _trap('expected non-negative integer index')
+            stop = hi + int(inclusive)
+            if not lo <= stop <= len(items):
+                kind = 'text' if text else 'list'
+                _trap(f'{kind} range {lo}‥{stop} outside 0‥{len(items)}')
+            return items[lo:stop:stride]
+
+        def _slice(text, lo, hi):
+            if not 0 <= lo <= hi <= len(text):
+                raise _Failure(f'slice_out_of_range {lo} {hi} {len(text)}')
+            return text[lo:hi]
+
+        def _faber_char(s, i):
+            if i < 0:
+                _trap('expected non-negative integer index')
+            if 0 <= i < len(s):
+                return s[i]
+            _trap('text index out of bounds')
+
+        def _faber_read():
+            line = sys.stdin.readline()
+            return line.removesuffix('\n') if line else None
+
+        def _store(value, width, policy, context):
+            size = 1 << int(width[1:])
+            lower = -(size // 2) if width[0] == 'i' else 0
+            upper = lower + size - 1
+            if lower <= value <= upper:
+                return value
+            if policy == 'modular-word':
+                return (value - lower) % size + lower
+            if policy == 'saturating-word':
+                return min(upper, max(lower, value))
+            _trap(f'{value} does not fit in `{width}`{context}')
+
+        def _walk(begin, end, step, inclusive, implied, descending):
+            if step <= 0:
+                _trap('range step must be positive')
+            if end is None:
+                if descending:
+                    _trap('descending range requires a finite upper bound')
+                return itertools.count(begin, step)
+            if descending:
+                # The HIR keeps the interval's lower endpoint in `begin` and
+                # its upper endpoint in `end`; reverse starts at the upper
+                # endpoint (or one below it for an exclusive end) and keeps
+                # the lower endpoint.
+                first = end if inclusive else end - 1
+                return range(first, begin - 1, -step)
+            # Explicit ascending ranges, including implied zero-start ranges,
+            # are empty when their bounds are inverted.
+            if begin > end or (begin == end and not inclusive):
+                return range(0)
+            return range(begin, end + int(inclusive), step)
+
+        def _lockstep(*sources):
+            if len({len(source) for source in sources}) != 1:
+                _trap('iteration sources must have equal length')
+            return zip(*sources)
+
+        def _divide(left, right, operation):
+            if not right:
+                _trap('integer division failed')
+            return operation(left, right)
+
+        def _shift(value, count, left):
+            if count < 0:
+                _trap('negative shift count')
+            if left and value and count > 64:
+                _trap('integer overflow')
+            return value << count if left else value >> count
+
+        def _index(items, i):
+            if not 0 <= i < len(items):
+                _trap('array index out of bounds')
+            return items[i]
+
+        def _set_index(items, i, value):
+            _index(items, i)
+            items[i] = value
+
+        def _sum(items):
+            result = 0
+            for item in items:
+                result += item
+                if not -(1 << 63) <= result < 1 << 64:
+                    _trap('integer overflow')
+            return result
+
+        def _float_text(value, narrow):
+            if not math.isfinite(value):
+                return 'NaN' if math.isnan(value) else str(value)
+            text = repr(value)
+            if narrow:
+                for digits in range(1, 10):
+                    text = format(value, f'.{digits}g')
+                    if _f32(float(text)) == value:
+                        break
+            text = format(Decimal(text), 'f')
+            return text if '.' in text else text + '.0'
+
+        def _decimal_store(value):
+            value = value.quantize(Decimal('0.00000001'), rounding=ROUND_HALF_EVEN)
+            if not -(1 << 63) <= value * 100000000 < (1 << 63):
+                raise _Failure('text to integer conversion out of range')
+            return value
+
+        # Keep the wire precision on stored values, including elements nested
+        # inside records, variants and flattened tensors.
+        class _F32(float):
+            def __neg__(self):
+                return _F32(-float(self))
+
+        def _f32(value):
+            try:
+                return _F32(struct.unpack('!f', struct.pack('!f', value))[0])
+            except OverflowError:
+                return _F32(math.copysign(math.inf, value))
+
+        def _rank(values, shape):
+            return len(shape)
+
+        def _matrix(rows, shape):
+            if len(rows) != shape[0] or any(len(row) != shape[1] for row in rows):
+                _trap('tensor conversion shape mismatch')
+            return [item for row in rows for item in row]
+
+        # The emitter checks identical static shapes before using flat offsets.
+        def _compress(values):
+            return {i: x for i, x in enumerate(values) if x != 0}
+
+        def _expand(cells, shape, element):
+            zero = {'bool': False, 'f32': _f32(0), 'f64': 0.0}.get(element, 0)
+            return [cells.get(i, zero) for i in range(math.prod(shape))]
+
+        def _tensor(values, shape):
+            count = math.prod(shape)
+            if len(values) != count:
+                print(f'error: tensor conversion expected {count} elements, got {len(values)}', file=sys.stderr)
+                raise SystemExit(65)
+            return list(values)
+
+        def _mean(items):
+            return _f32(sum(items) / len(items)) if items else math.nan
+
+        def _cell(value, element):
+            if element == 'f32':
+                return _f32(value)
+            if element == 'i32':
+                return _store(value, 'i32', 'checked', '')
+            return value
+
+        def _filled(value, supplied, shape, element):
+            if supplied != shape:
+                _trap('tensor create invalid shape')
+            return [_cell(value, element)] * math.prod(shape)
+
+        def _offset(shape, coords):
+            if len(shape) != len(coords):
+                _trap('tensor get invalid index')
+            position = 0
+            for extent, i in zip(shape, coords):
+                if not 0 <= i < extent:
+                    _trap('tensor get invalid index')
+                position = position * extent + i
+            return position
+
+        def _get(values, shape, coords):
+            return values[_offset(shape, coords)]
+
+        def _put(values, shape, coords, value, element):
+            values[_offset(shape, coords)] = _cell(value, element)
+
+        def _matmul(a, left_shape, b, right_shape):
+            rows, k = left_shape
+            inner, columns = right_shape
+            if k != inner:
+                _trap('tensor matmul inner dimension mismatch')
+            result = []
+            for i in range(rows):
+                for j in range(columns):
+                    total = 0.0
+                    for t in range(k):
+                        total += a[i * k + t] * b[t * columns + j]
+                    result.append(_f32(total))
+            return result
+
+        def _elementwise(left, right, op):
+            if len(left) != len(right):
+                _trap('tensor broadcast shape mismatch')
+            return [_f32(op(x, y)) for x, y in zip(left, right)]
+
+        def _order(x):
+            if isinstance(x, float):
+                if math.isnan(x):
+                    return (1, 0, 0)
+                return (0, x, math.copysign(1, x))
+            return x
+
+        class _Byte(int):
+            def __str__(self):
+                return f'0x{self:02x}'
+
+        def _between(text, lower, upper, keep):
+            def inside(ch):
+                return (lower is None or lower <= ch) and (upper is None or ch <= upper)
+            return ''.join(ch for ch in text if inside(ch) == keep)
+
+        def _float_power(base, exponent):
+            try:
+                return math.pow(base, exponent)
+            except OverflowError:
+                return -math.inf if base < 0 and exponent % 2 == 1 else math.inf
+            except ValueError:
+                if base != 0:
+                    return math.nan
+                return math.copysign(math.inf, base) if exponent % 2 == 1 else math.inf
+
+        def _fuzzy(a, b, narrow):
+            epsilon = 1e-9
+            if narrow:
+                a, b, epsilon = _f32(a), _f32(b), _f32(epsilon)
+            return abs(a - b) <= epsilon * max(abs(a), abs(b))
+
+        def _show(value, words, nested=False):
+            if isinstance(value, bool):
+                return words[0] if value else words[1]
+            if value is None:
+                return words[2]
+            if isinstance(value, float):
+                return _float_text(value, isinstance(value, _F32))
+            if isinstance(value, _Object):
+                fields = ', '.join(key + ' = ' + _show(item, words, True) for key, item in value.items())
+                if value.kind == 'record':
+                    return '{ ' + fields + ' }' if fields else '{}'
+                if not fields:
+                    return value.name if value.variant else value.name + ' {}'
+                return value.name + ' { ' + fields + ' }'
+            if isinstance(value, tuple):
+                return words[3] + ' ' + _show(list(value), words)
+            if isinstance(value, list):
+                return '[' + ', '.join(_show(v, words, True) for v in value) + ']'
+            if isinstance(value, str) and nested:
+                return '"' + value + '"'
+            return str(value)
+        »
+}

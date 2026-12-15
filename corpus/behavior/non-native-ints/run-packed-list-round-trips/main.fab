@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
++++ faber
+import from "norma:console"
+
+main {
+    mut tensor<unsigned[6], [2, 8]> t ← tensor<unsigned[6], [2, 8]> {}
+    t[[0, 1]] ← 42
+    t[[1, 7]] ← 63
+    let list<unsigned[6]> xs ← t ↦ list<unsigned[6]>
+    console.out ⇇ "§\n"(xs)
+    let list<b32> words ← t ↦ list<b32>
+    console.out ⇇ "§\n"(words)
+    let tensor<unsigned[6], [2, 8]> back ← words ↦ tensor<unsigned[6], [2, 8]>
+    console.out ⇇ "§\n"(back[[0, 1]])
+    console.out ⇇ "§\n"(back[[1, 7]])
+    let list<b8> bytes_le ← t ↦ list<b8> via le
+    let tensor<unsigned[6], [2, 8]> from_le ← bytes_le ↦ tensor<unsigned[6], [2, 8]> via le
+    console.out ⇇ "§\n"(from_le[[0, 1]])
+    console.out ⇇ "§\n"(from_le[[1, 7]])
+    let list<b8> bytes_be ← t ↦ list<b8> via be
+    let tensor<unsigned[6], [2, 8]> from_be ← bytes_be ↦ tensor<unsigned[6], [2, 8]> via be
+    console.out ⇇ "§\n"(from_be[[0, 1]])
+    console.out ⇇ "§\n"(from_be[[1, 7]])
+}
+
++++ text stdout
+[0, 42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 63]
+[0x00000a80, 0x00000000, 0x00000000, 0x0000fc00]
+42
+63
+42
+63
+42
+63

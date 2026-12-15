@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bounded_string_conversio_test.rs::ascii_literal_over_capacity_rejects"
+locale = "la"
+diagnostics = ["E1100"]
+
++++ faber
+incipit {
+    sit _ s ← 'alpha' ↦ ascii[4]
+}

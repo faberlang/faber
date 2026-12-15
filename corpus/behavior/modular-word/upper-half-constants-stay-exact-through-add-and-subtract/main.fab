@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-module/src/mir/unsigned_integer_test.rs::mir_modular_word_runner_u64_upper_half_sha_constants_stay_exact"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+# SHA-512 K constants live in the upper half of the unsigned 64-bit range;
+# modular add and subtract keep them exact.
+probandum "upper-half constants stay exact through modular add and sub" {
+    proba "sum wraps exactly and subtracts back" {
+        sit modulus<u64> k ← 15165310421466868936
+        sit modulus<u64> w ← 18268729513060379306
+        sit modulus<u64> sum ← k + w
+        adfirma sum ≡ 14987295860817696626
+        sit modulus<u64> back ← sum - w
+        adfirma back ≡ 15165310421466868936
+    }
+}

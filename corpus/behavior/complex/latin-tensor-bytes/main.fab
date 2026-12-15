@@ -1,0 +1,19 @@
++++ toml
+origin = "complex tensor byte codecs"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<b8> oct ← [0, 0, 128, 63, 0, 0, 0, 64]
+    sit tensor<complexus<f32>, [1]> t ← oct ↦ tensor<complexus<f32>, [1]> via le
+    sit lista<b8> redux ← t ↦ lista<b8> via be
+    console.out ⇇ "§"(redux[0])
+}
+
++++ text stdout
+0x3f

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/register_conversio_test.rs::octeti_window_16_to_vu16x8_le_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio win(lista<b8> corpus) → vector<u16, [8]> {
+    redde corpus[0 ‥ 16] ↦ vector<u16, [8]> via le
+}

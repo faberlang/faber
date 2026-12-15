@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/store_position_test.rs::bitnot_of_u64_is_accepted_into_an_int_slot"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    varia u64 u ← 5
+    sit numerus y ← ∼ u
+}

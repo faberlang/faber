@@ -1,0 +1,31 @@
++++ toml
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# importa-python-bindings main — the consumer of the bindings module.
+#
+# The entry reaches the foreign Python module only through the typed
+# wrappers of `./bindings`, over an ordinary Faber import: no `unknown`
+# value, no target word, crosses into this file. A wrong call shape here
+# (wrong arity, wrong argument type) is a checker error against the
+# wrapper's declared Faber signature, not a run-time surprise.
+#
+# EXPECTED OUTPUT (pinned for package execution on the python target):
+#   1.4142135623730951
+#   3
+import from "./bindings"
+
+main {
+    console.out ⇇ "§\n"(bindings.root(2.0))
+    console.out ⇇ "§\n"(bindings.ceiling(2.5))
+}
+
++++ text stdout
+1.4142135623730951
+3

@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/mir-emit-harness/src/sexp_valor_test.rs::a_boxed_tabula_prints_and_round_trips_like_the_runner"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A map boxed into a value prints with quoted keys and extracts back to its
+# own map type or a widening one.
+main {
+    let map<string, int> scores ← { "alpha": 10 }
+    let value m ← scores ↦ value
+    console.out ⇇ "§\n"(m)
+    let map<string, int> back ← m ↦ map<string, int>
+    console.out ⇇ "§\n"(back.get("alpha") coalesce 0)
+    let map<string, float> widened ← m ↦ map<string, float>
+    console.out ⇇ "§\n"(widened.get("alpha") coalesce 0.0)
+}
+
++++ text stdout
+{"alpha": 10}
+10
+10.0

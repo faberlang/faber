@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_width_test.rs::accipe_accepts_inline_u32_index_literal"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio check(tf32[16] input, u32 id) → f32 {
+    redde input.accipe([id]) ⊥ 0.0
+}

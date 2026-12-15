@@ -1,0 +1,18 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit = 70
+stderr_contains = "-27670116110564327424 does not fit in `i64`"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<i64, [1]> a ← [-9223372036854775808] ↦ tensor<i64, [1]>
+    sit tensor<i64, [1]> result ← a * 3
+    console.out ⇇ "§\n"(result.flatten())
+}

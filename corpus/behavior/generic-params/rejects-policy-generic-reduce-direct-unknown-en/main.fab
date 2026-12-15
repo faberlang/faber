@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+diagnostics = ["E1033"]
+
++++ faber
+import from "norma:console"
+
+fn fold<via Op>(tensor<f32, [4]> xs) → f32 {
+    return reduce via Op from xs
+}
+
+fn forward<via P>(tensor<f32, [4]> xs) → f32 {
+    return fold<via P>(xs)
+}
+
+main {
+    let tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    console.out ⇇ "§\n"(fold<via asc>(xs))
+}

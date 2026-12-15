@@ -1,0 +1,84 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# C4-3: the first lane-loop kernel on the real route.
+#
+#   faber run --device metal radix/corpus/acceptance/c4-lane-copy -- <rows> <cols>
+#
+# `copy` is a `thread lane` loop over a runtime-shaped rank-2 tensor. The
+# shape comes from the program arguments, so it cannot fold. On the device the
+# dispatcher supplies the lane-grid geometry and the extent scalars. The
+# program prints the shape, the corner elements and a checksum of the copy;
+# `--device cpu` (the runner, host form) prints the same lines.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-lane-copy -- 4 6
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+@ public
+kernel copy<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → void {
+    for from src at [i, j] thread lane let v {
+        dst[[i, j]] ← v
+    }
+}
+
+@ cli { name = "c4-lane-copy" }
+@ operand { type = int, binding = rows }
+@ operand { type = int, binding = cols }
+main args args {
+    let int rows ← args.rows
+    let int cols ← args.cols
+    let size R ← rows
+    let size C ← cols
+
+    # Each source element encodes its (row, column): a transposed copy cannot match.
+    mut tensor<f32, [size R, size C]> src ← tf32[size R, size C] {}
+
+    for exclusive rows let i {
+        for exclusive cols let j {
+            src[[i, j]] ← (i * 1000 + j) ↦ f32
+        }
+    }
+
+    mut tensor<f32, [size R, size C]> dst ← tf32[size R, size C] {}
+    copy(src, mut dst)
+    let f32 zero ← 0.0
+    mut f32 sum ← 0.0
+    mut int bad ← 0
+
+    for exclusive rows let i {
+        for exclusive cols let j {
+            let f32 got ← dst[[i, j]] coalesce zero
+            let f32 want ← src[[i, j]] coalesce zero
+            sum ← sum + got
+
+            if got ≢ want {
+                bad ← bad + 1
+            }
+        }
+    }
+
+    let int last_row ← rows - 1
+    let int last_col ← cols - 1
+    console.out ⇇ "§\n"( rows)
+    console.out ⇇ "§\n"( cols)
+    console.out ⇇ "§\n"( dst[[0, 0]])
+    console.out ⇇ "§\n"( dst[[last_row, last_col]])
+    console.out ⇇ "§\n"( sum)
+    console.out ⇇ "§\n"( bad)
+}
+
++++ text stdout
+4
+6
+0.0
+3005.0
+36060.0
+0

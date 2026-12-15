@@ -1,0 +1,95 @@
++++ toml
+embed = true
+term = "functio"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "si_stmt", "arm", "comparison", "equality", "equality_tail", "incipit_stmt", "call_expr", "call_suffix", "member_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+category = "function"
+canonical = true
+summary = "Declares a named function or method."
+syntax = "functio <name>(<params>) [modifiers] [→ <type>] [⇥ <error-type>] <block>"
+aliases = ["function"]
+related = ["→", "⇥", "redde", "sponte", "ceteri", "prae", "futura", "cursor"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# functio — Declares a named function or method
+# =============================================================================
+#
+# What this teaches:
+#   • Declares a named function or method.
+#   • Related keywords: →, ⇥, redde, sponte, ceteri, prae, futura, cursor
+#
+# Common mistakes:
+#   • Forgetting that a nullable `T ∪ none` parameter may be `none` — reading it without checking `is none` first may fail.
+#
+# See also: →, ⇥, redde, sponte, ceteri, prae, futura, cursor
+# =============================================================================
+
+# Parameters with vel
+#
+# An omittable parameter is declared `T ∪ none x coalesce null`
+# vel provides a default when the argument is omitted
+#
+# GRAMMAR:
+#   parameter :← (preposition)? type nomen ('ut' alias)? ('vel' defectum)?
+#
+# EXPECTED OUTPUT:
+#   Salve, Marcus!, Salve, Dominus Marcus!, pagina lines with defaults/overrides,
+#   codex length and metire results, civis summary strings
+
+fn saluta(string nomen, string ∪ none titulus coalesce null) → string {
+    if titulus ⊨ none then return "Salve, §!"(nomen)
+
+    return "Salve, § §!"(titulus, nomen)
+}
+
+fn pagina(int pagina coalesce 1, int quantitas coalesce 10) → string {
+    return "pagina § cum § rebus"(pagina, quantitas)
+}
+
+fn metire(string fons, int ∪ none altitudo coalesce null) → int {
+    if altitudo ⊨ none {
+        return fons.length()
+    }
+
+    return altitudo
+}
+
+fn civis(string nomen, int aetas coalesce 0, bool activus coalesce true) → string {
+    return "civis: §, aetas: §, activus: §"(nomen, aetas, activus)
+}
+
+main {
+    console.out ⇇ "§\n"(saluta("Marcus"))
+    console.out ⇇ "§\n"(saluta("Marcus", "Dominus"))
+
+    # both params use vel defaults
+    console.out ⇇ "§\n"(pagina())
+    console.out ⇇ "§\n"(pagina(2, 25))
+
+    # quantitas defaults to 10
+    console.out ⇇ "§\n"(pagina(5))
+    console.out ⇇ "§\n"(metire("codex"))
+    console.out ⇇ "§\n"(metire("codex", 5))
+    console.out ⇇ "§\n"(civis("Julia"))
+    console.out ⇇ "§\n"(civis("Julia", 25))
+    console.out ⇇ "§\n"(civis("Julia", 25, false))
+}
+
++++ text stdout
+Salve, Marcus!
+Salve, Dominus Marcus!
+pagina 1 cum 10 rebus
+pagina 2 cum 25 rebus
+pagina 5 cum 10 rebus
+5
+5
+civis: Julia, aetas: 0, activus: true
+civis: Julia, aetas: 25, activus: true
+civis: Julia, aetas: 25, activus: false

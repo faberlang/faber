@@ -1,0 +1,21 @@
++++ toml
+embed = true
+term = "trapping-ranged-f64-out-of-range-assignment"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "Constant out-of-range into trapping<f64, 0.0 … 1.0> is refused at check time."
+syntax = "trapping<f64, 0.0 … 1.0> ← -1.0"
+related = ["trapping", "saturating"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    mut trapping<f64, 0.0 … 1.0> bad ← 0.5
+    bad ← -1.0
+}

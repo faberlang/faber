@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::inferred_bracket_literal_without_expected_type_is_named_error"
+locale = "la"
+diagnostics = ["E1371"]
+
++++ faber
+importa ex "norma:console"
+
+incipit { console.out ⇇ "§\n"( _ [1, 2]) }

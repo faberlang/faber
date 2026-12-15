@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::axis_reduction_result_shape_must_match_the_kept_axis"
+locale = "la"
+diagnostics = ["E1040"]
+
++++ faber
+
+functio rows(tensor<f32, [2, 3]> g) → tensor<f32, [3]> { redde g.summa(axis 1) }

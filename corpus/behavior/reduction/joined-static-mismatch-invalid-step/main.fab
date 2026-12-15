@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+[case.expect]
+exit_nonzero = true
+stderr_contains = "range step must be positive"
+
++++ faber
+main {
+    let int result ← reduce via sum exclusive 2 with exclusive 3 with exclusive 0 step 0 let a with b with c { return a }
+}

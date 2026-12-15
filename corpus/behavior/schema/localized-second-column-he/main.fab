@@ -1,0 +1,6 @@
++++ toml
+locale = "he"
+diagnostics = ["E1671"]
+
++++ faber
+סכמה S { עמודה שלם id עמודה שלם other }

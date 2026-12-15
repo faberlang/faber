@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/mir/axis_residual_run_test.rs::parenthesized_and_negative_axes_are_handled_at_the_call_site"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let tf32[2, 3] grid ← flat ↦ tensor<f32, [2, 3]>
+    let tf32[2] rows ← grid.sum(axis 1)
+    console.out ⇇ "§\n"(rows[0])
+    console.out ⇇ "§\n"(rows[1])
+}
+
++++ text stdout
+6.0
+15.0

@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/text_get_test.rs::text_get_composes_with_vel"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit textus s ← "hé"
+    sit littera picked ← s.accipe(9) vel '?'
+    console.out ⇇ "§\n"(picked)
+}

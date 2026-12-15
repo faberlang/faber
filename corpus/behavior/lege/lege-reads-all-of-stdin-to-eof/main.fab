@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/lege_read_test.rs::read_read_all_stdin_to_eof"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit textus ∪ nihil x ← lege
+    console.out ⇇ "§\n"(x)
+}
+
++++ text stdin
+one
+two
+
++++ text stdout
+one
+two

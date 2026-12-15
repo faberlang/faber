@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+diagnostics = ["E1347"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad(b8 x) → unsigned[6] {
+    return x ↦ unsigned[6]
+}

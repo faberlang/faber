@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-hir-rust/src/param_borrow_emit_test.rs::plain_function_tensor_params_stay_by_value"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A plain function reads its tensor parameter; the caller's tensor is still
+# whole afterwards.
+fn inspect(tensor<i32, [4]> t) → i32 {
+    return t[[0]]
+}
+
+main {
+    mut tensor<i32, [4]> t ← ti32[4] {}
+    t[[0]] ← 6
+    console.out ⇇ "§\n"(inspect(t))
+    console.out ⇇ "§\n"(inspect(t))
+}
+
++++ text stdout
+6
+6

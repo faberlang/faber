@@ -1,0 +1,18 @@
++++ toml
+embed = true
+term = "trapping-f64-nan-const"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "Constant nan into trapping<f64> is refused at check time."
+syntax = "trapping<f64> ← NaN"
+related = ["trapping", "saturating"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+const trapping<f64> BAD = NaN

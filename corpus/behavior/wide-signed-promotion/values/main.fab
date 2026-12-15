@@ -1,0 +1,64 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn check(i64 x, u128 zero, u128 max, inf huge) {
+    let saturating<u128> sat ← x
+    let u128 recovered ← x ↦ u128 ⊥ 42
+    console.out ⇇ "§\n"(sat)
+    console.out ⇇ "§\n"(recovered)
+    console.out ⇇ "§\n"(zero ≺ x)
+    console.out ⇇ "§\n"(max ≅ x)
+    console.out ⇇ "§\n"(zero ≅ huge)
+    console.out ⇇ "§\n"(huge ≻ max)
+    console.out ⇇ "§\n"(x ≺ zero)
+    console.out ⇇ "§\n"(x ≅ max)
+    console.out ⇇ "§\n"(huge ≅ zero)
+    console.out ⇇ "§\n"(max ≺ huge)
+
+    switch max {
+        case -1 { console.out ⇇ "§\n"(1) }
+        default { console.out ⇇ "§\n"(2) }
+    }
+
+    switch zero {
+        case 340282366920938463463374607431768211456 { console.out ⇇ "§\n"(3) }
+        default { console.out ⇇ "§\n"(4) }
+    }
+
+    switch zero {
+        case -340282366920938463463374607431768211456 { console.out ⇇ "§\n"(5) }
+        case 0 { console.out ⇇ "§\n"(6) }
+        default { console.out ⇇ "§\n"(7) }
+    }
+
+    switch max {
+        case 340282366920938463463374607431768211455 { console.out ⇇ "§\n"(8) }
+        default { console.out ⇇ "§\n"(9) }
+    }
+}
+
+main {
+    check(-1, 0, 340282366920938463463374607431768211455, 340282366920938463463374607431768211456)
+}
+
++++ text stdout
+0
+42
+false
+false
+false
+true
+true
+false
+false
+true
+2
+4
+6
+8

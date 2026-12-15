@@ -1,0 +1,6 @@
++++ toml
+locale = "he"
+
++++ faber
+# Fault: misspelled keyword (LOCALE002 suggestion).
+פפונקציה ברך() { }

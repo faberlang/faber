@@ -1,0 +1,49 @@
++++ toml
+locale = "en"
+edition = "hyginus"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    for reverse 0…10 step 4 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    for range 1…2, range 1…3 let row, col {
+        console.out ⇇ "§\n"(row * col)
+    }
+
+    let list<int> price ← [4, 9, 2]
+    let list<int> count ← [3, 1, 5]
+    mut int bill ← 0
+
+    for from price with count let p with n {
+        bill ← bill + p * n
+    }
+
+    console.out ⇇ "§\n"(bill)
+
+    let tf32[5] x ← [3.0, 1.0, 4.0, 1.0, 5.0] ↦ tf32[5]
+    console.out ⇇ "§\n"(reduce via max from x)
+    console.out ⇇ "§\n"(reduce via argmax from x at [i] let s { return s })
+    console.out ⇇ "§\n"(reduce via count from x at [i] let s { return s ≻ 2.0 })
+}
+
++++ text stdout
+10
+6
+2
+1
+2
+3
+2
+4
+6
+31
+5.0
+4
+3

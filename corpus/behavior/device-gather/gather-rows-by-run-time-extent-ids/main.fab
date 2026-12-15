@@ -1,0 +1,70 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `table.gather(ids)` copies row `ids[k]` of the table into row k of the result,
+# for a table and an id list whose extents are run-time sizes. Row r of the table
+# holds r * 100 + column + 1, so each gathered element names its source row and
+# column; ids repeat and arrive out of order. The kernel runs at two shapes.
+# Run on `--device cpu` and `--device metal`.
+@ kernel
+@ public
+fn rows<size V, size D, size T>(tensor<f32, [V, D]> table, tensor<u32, [T]> ids, mut tensor<f32, [T, D]> out) → void {
+    out ⇇ table.gather(ids)
+}
+
+fn run(int vocab, int width, int tokens) → void {
+    let size V ← vocab
+    let size D ← width
+    let size T ← tokens
+    mut tensor<f32, [size V, size D]> table ← tf32[size V, size D] {}
+
+    for exclusive vocab let r {
+        for exclusive width let c {
+            table[[r, c]] ← (r * 100 + c + 1) ↦ f32
+        }
+    }
+
+    mut tensor<u32, [size T]> ids ← tensor<u32, [size T]> {}
+
+    for exclusive tokens let k {
+        ids[[k]] ← (k * 5 + 3) % vocab ↦ u32 ⊥ 0
+    }
+
+    mut tensor<f32, [size T, size D]> out ← tf32[size T, size D] {}
+    out.fill(-1.0)
+    rows(table, ids, mut out)
+
+    for exclusive tokens let k {
+        console.out ⇇ "§\n"(out[[k, 0]])
+        console.out ⇇ "§\n"(out[[k, width - 1]])
+    }
+}
+
+main {
+    run(6, 4, 5)
+    run(50, 33, 3)
+}
+
++++ text stdout
+301.0
+304.0
+201.0
+204.0
+101.0
+104.0
+1.0
+4.0
+501.0
+504.0
+301.0
+333.0
+801.0
+833.0
+1301.0
+1333.0

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bits_operator_test.rs::oversized_literal_beside_a_bits_operand_is_refused"
+locale = "la"
+diagnostics = ["E0843"]
+
++++ faber
+functio f(b8 a) → bivalens { redde a ≡ 0x1ff }

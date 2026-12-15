@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/integer_range_test.rs::inexact_integer_constant_beside_float_rejects"
+locale = "la"
+diagnostics = ["E0885"]
+
++++ faber
+functio f(f64 x) → f64 {
+    redde x + 9007199254740993
+}

@@ -1,0 +1,21 @@
++++ toml
+term = "conversion-policy-param-en"
+kind = "reject"
+category = "conversion"
+grammar = ["conversio_tail", "via_clause", "generic_params", "policy_param"]
+locale = "en"
+diagnostics = ["E1360"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+fn cast_value<via V>(f64 x) → i32 {
+    return x ↦ i32 via V ⊥ 0
+}
+
+main {
+    console.out ⇇ "§\n"(cast_value<via sum>(3.75))
+}

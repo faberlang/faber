@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ faber
+fn visit(int n) {
+    for range n ‥ n + 2 let i {
+        print i
+    }
+}
+
+main {
+    visit(9223372036854775807)
+}
+
++++ text stdout
+9223372036854775807

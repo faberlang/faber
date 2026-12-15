@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Inputs<size R, size C> {
+    let tensor<f32, [R, C]> a
+    let f32 scale
+}
+
+@ public
+kernel product_sum<size R, size C>(Inputs<R, C> inputs, tensor<f32, [R, C]> b, mut tensor<f32, [1]> out) → void {
+    out[0] ← reduce via sum from b with inputs.a at [i, j] thread lane let x with y {
+        return x - y * inputs.scale
+    }
+}
+
+main {
+    mut tensor<f32, [2, 3]> a ← tf32[2, 3] {}
+    mut tensor<f32, [2, 3]> b ← tf32[2, 3] {}
+    mut tensor<f32, [1]> out ← tf32[1] {}
+
+    for exclusive 2 let i {
+        for exclusive 3 let j {
+            a[[i, j]] ← (i * 3 + j + 1) ↦ f32
+            b[[i, j]] ← (j + 1) ↦ f32
+        }
+    }
+
+    let Inputs<2, 3> inputs ← Inputs { a = a, scale = 2.0 }
+    product_sum(inputs, b, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+    mut tensor<f32, [1, 1]> one_a ← tf32[1, 1] {}
+    mut tensor<f32, [1, 1]> one_b ← tf32[1, 1] {}
+    one_a[[0, 0]] ← 4.0
+    one_b[[0, 0]] ← 3.0
+    let Inputs<1, 1> one ← Inputs { a = one_a, scale = 2.0 }
+    product_sum(one, one_b, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+}
+
++++ text stdout
+-30.0
+-5.0

@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::conversio_assign_rejects_inference_hole_destination"
+locale = "la"
+diagnostics = ["E0859"]
+
++++ faber
+incipit {
+  sit _ xs ← []
+  xs ↤ "2"
+}

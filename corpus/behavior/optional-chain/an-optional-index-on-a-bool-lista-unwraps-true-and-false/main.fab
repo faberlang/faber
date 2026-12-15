@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-mir-llvm/src/emit/aggregate_test.rs::llvm_text_target_emits_optional_bool_array_index_through_the_i8_cell"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<bool> ∪ none flags ← [true, false]
+    console.out ⇇ "§\n"(flags?[0])
+    console.out ⇇ "§\n"(flags?[1])
+    let list<bool> ∪ none gone ← null
+    console.out ⇇ "§\n"(gone?[0])
+}
+
++++ text stdout
+true
+false
+none

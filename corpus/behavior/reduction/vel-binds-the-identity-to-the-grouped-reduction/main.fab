@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/reducta_group_identity_test.rs::latin_vel_binds_the_identity_to_the_reduction"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio biggest(tensor<fractus, [4]> w, tensor<numerus, [4]> k) → tensor<fractus, [3]> {
+    redde reducta via maxima ex w apud [i] pro [k[i]] vel singula 0.5
+}
+
+incipit {
+    sit tensor<fractus, [4]> w ← [1.0, 3.0, 2.0, 0.25] ↦ tensor<fractus, [4]>
+    sit tensor<numerus, [4]> k ← [0, 0, 2, 2] ↦ tensor<numerus, [4]>
+    console.out ⇇ "§\n"(biggest(w, k))
+}
+
++++ text stdout
+[3.0, 0.5, 2.0]

@@ -1,0 +1,20 @@
++++ toml
+embed = true
+term = "kernel-narrowing-checkfree"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "expression"]
+category = "kernel"
+summary = "A proven fitting interval is clean for WARN039."
+syntax = "@ kernel fn narrow(i32 value) { let u8 small ← value ∧ 255 }"
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+# WARN039 — this value fits u8, so the implicit store is check-free.
+@ kernel
+fn narrow(i32 value) → void {
+    let u8 small ← value ∧ 255
+}

@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/octeti_endian_test.rs::scalar_bytes_roundtrip_f64_bit_patterns"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<b8> w ← |01 00 00 00 00 00 f0 7f|
+    let f64 snan ← w ↦ f64 via le
+    let list<b8, [8]> back ← snan ↦ list<b8, [8]> via le
+    console.out ⇇ "§ § § §\n"(back[0], back[1], back[6], back[7])
+    let list<b8> inf_bytes ← |00 00 00 00 00 00 f0 ff|
+    let f64 neg_inf ← inf_bytes ↦ f64 via le
+    let list<b8, [8]> inf_back ← neg_inf ↦ list<b8, [8]> via le
+    console.out ⇇ "§ §\n"(inf_back[6], inf_back[7])
+    console.out ⇇ "§\n"(neg_inf ≺ 0.0)
+}
+
++++ text stdout
+0x01 0x00 0xf0 0x7f
+0xf0 0xff
+true

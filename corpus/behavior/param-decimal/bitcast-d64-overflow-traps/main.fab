@@ -1,0 +1,20 @@
++++ toml
+origin = "issue 8060"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let d64 a ← 50000000000.0
+    let d64 b ← 50000000000.0
+    # Exact intermediate is 100000000000.0 (> d64 max 92233720368.54775807).
+    let b64 raw ← (a + b) ↦ b64
+    console.out ⇇ "§\n"(raw)
+}

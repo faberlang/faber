@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/mir-emit-harness/src/sexp_decimal_test.rs::display_of_a_composite_holding_d64_matches_the_runner"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A composite holding a d64 prints through the decimal display of its field,
+# never the exact rational underneath.
+class Pt {
+    mut d64 x
+}
+
+main {
+    let Pt p ← Pt { x = 2.5 }
+    console.out ⇇ "§\n"(p)
+}
+
++++ text stdout
+Pt { x = 2.5 }

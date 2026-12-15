@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/praefixum_test.rs::loop_body_with_callee_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio quadratum(numerus n) → numerus {
+    redde n * n
+}
+
+fixum numerus SUMMA = praefixum {
+    varia numerus s ← 0
+
+    itera ab 1 ‥ 4 sit i {
+        s ← s + quadratum(i)
+    }
+
+    redde s
+}

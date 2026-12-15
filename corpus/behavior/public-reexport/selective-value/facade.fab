@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "./producer" public let { Box, make }

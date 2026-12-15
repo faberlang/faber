@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::numeric_list_constant_joins_by_value_like_a_tensor"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio wide(lista<u8> xs) → lista<u16> {
+    redde xs + 300
+}

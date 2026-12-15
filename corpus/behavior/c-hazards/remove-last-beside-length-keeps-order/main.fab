@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-hir-c/src/list_test.rs::removing_an_end_is_an_effect_so_siblings_keep_their_order"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut list<int> v ← [1] ∷ list<int>
+    console.out ⇇ "§ §\n"(v.remove_last(), v.length())
+}
+
++++ text stdout
+1 0

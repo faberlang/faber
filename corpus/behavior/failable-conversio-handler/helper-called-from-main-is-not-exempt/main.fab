@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/failable_conversio_handler_test.rs::helper_called_from_main_is_not_exempt"
+locale = "la"
+diagnostics = ["E1138"]
+
++++ faber
+importa ex "norma:console"
+
+functio helper(numerus x) → u8 {
+    redde x ↦ u8
+}
+
+incipit {
+    console.out ⇇ "§\n"(helper(300))
+}

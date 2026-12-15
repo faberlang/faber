@@ -1,0 +1,17 @@
++++ toml
+embed = true
+term = "reduce-via-glyph-en"
+kind = "reject"
+category = "reduction"
+grammar = ["reducta_expr"]
+locale = "en"
+diagnostics = ["E1675"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+fn total<via V>(tf32[4] xs) → f32 {
+    return reduce via ∑ from xs
+}

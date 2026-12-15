@@ -1,0 +1,43 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn convert(inf value, bool other) → d64 {
+    do {
+        if other { throw 123 }
+
+        return value ↦ d64
+    }
+    catch err {
+        match err {
+            case string let message { console.out ⇇ "error: §\n"(message) }
+            case int let number { console.out ⇇ "other: §\n"(number) }
+        }
+
+        return 0.0
+    }
+}
+
+main {
+    let inf large ← 18446744073709551616
+    let inf negative ← -18446744073709551616
+    let inf small ← 7
+    console.out ⇇ "§\n"(convert(large, false))
+    console.out ⇇ "§\n"(convert(negative, false))
+    console.out ⇇ "§\n"(convert(small, false))
+    console.out ⇇ "§\n"(convert(small, true))
+}
+
++++ text stdout
+error: text to integer conversion out of range
+0
+error: text to integer conversion out of range
+0
+7
+other: 123
+0

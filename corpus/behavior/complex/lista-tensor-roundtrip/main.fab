@@ -1,0 +1,45 @@
++++ toml
+origin = "complex list and tensor roundtrip"
+locale = "en"
+
+[case.expect]
+stdout_contains = "1.0 + 2.0i\n-3.0 + 4.0i\n0.5 - 1.5i\n2.0 + 0.0i\ntrue\ntrue\ntrue\n9.0 + 1.0i\n7.0 + 3.0i\ntrue\ntrue"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<cf32> xs ← [cf32 { re ← 1.0, im ← 2.0 }, cf32 { re ← -3.0, im ← 4.0 }, cf32 { re ← 0.5, im ← -1.5 }, cf32 { re ← 2.0, im ← 0.0 }]
+    let tensor<cf32, [2, 2]> t ← xs ↦ tensor<complex<f32>, [2, 2]>
+    console.out ⇇ "§\n"(t[[0, 0]])
+    console.out ⇇ "§\n"(t[[0, 1]])
+    console.out ⇇ "§\n"(t[[1, 0]])
+    console.out ⇇ "§\n"(t[[1, 1]])
+
+    let list<b8> list_le ← xs ↦ list<b8> via le
+    let list<b8> tensor_le ← t ↦ list<b8> via le
+    console.out ⇇ "§\n"(list_le ≡ tensor_le)
+
+    let list<cf32> back ← t ↦ list<complex<f32>>
+    console.out ⇇ "§\n"(back ≡ xs)
+    let list<b8> back_be ← back ↦ list<b8> via be
+    let list<b8> list_be ← xs ↦ list<b8> via be
+    console.out ⇇ "§\n"(back_be ≡ list_be)
+
+    let list<cf32> fallback_src ← [cf32 { re ← 9.0, im ← 1.0 }, cf32 { re ← 8.0, im ← 2.0 }, cf32 { re ← 7.0, im ← 3.0 }]
+    let tensor<cf32, [3]> fallback ← fallback_src ↦ tensor<complex<f32>, [3]>
+    let tensor<cf32, [3]> recovered ← xs ↦ tensor<complex<f32>, [3]> ⊥ fallback
+    console.out ⇇ "§\n"(recovered[[0]])
+    console.out ⇇ "§\n"(recovered[[2]])
+
+    let list<complex<f16>> half_list ← [complex<f16> { re ← 1.0, im ← -2.0 }, complex<f16> { re ← -0.5, im ← 4.0 }]
+    let tensor<complex<f16>, [2]> half_tensor ← half_list ↦ tensor<complex<f16>, [2]>
+    let list<complex<f16>> half_back ← half_tensor ↦ list<complex<f16>>
+    console.out ⇇ "§\n"(half_back ≡ half_list)
+    let list<b8> half_list_le ← half_list ↦ list<b8> via le
+    let list<b8> half_tensor_le ← half_tensor ↦ list<b8> via le
+    console.out ⇇ "§\n"(half_list_le ≡ half_tensor_le)
+}

@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/display_tokens_test.rs::english_tokens_print_map_with_unit_key"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A `none` key prints as the none word.
+main {
+    mut map<int ∪ none, bool> m ← empty
+    m.put(null, false)
+    console.out ⇇ "§\n"(m)
+}
+
++++ text stdout
+{none: false}

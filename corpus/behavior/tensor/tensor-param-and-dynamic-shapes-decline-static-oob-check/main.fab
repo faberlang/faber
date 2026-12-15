@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_param_and_dynamic_shapes_decline_static_oob_check"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio read<magnitudo N>(tensor<f32, [N]> param, tf32[] dynamic) → vacuum {
+    sit _ a ← param.accipe([9]) ⊥ 0.0
+    sit _ b ← dynamic.accipe([9]) ⊥ 0.0
+}

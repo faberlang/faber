@@ -1,0 +1,23 @@
++++ toml
+embed = true
+term = "functio"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "fixum_decl", "additive_expr", "expression", "literal"]
+category = "function"
+canonical = false
+summary = "A # comment after an operator inside an unfinished expression is refused."
+syntax = "sit numerus value ← 1 + # unfinished — rejected"
+related = ["functio", "fixum", "+"]
+locale = "en"
+no_expected = "rejects"
+diagnostics = ["E0085"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn value() → int {
+    let int answer ← 1 + # unfinished expression
+        2
+    return answer
+}

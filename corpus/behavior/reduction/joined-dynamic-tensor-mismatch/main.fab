@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+[case.expect]
+exit_nonzero = true
+stderr_contains = "iteration sources must have equal length"
+
++++ faber
+fn fold(tensor<int, [2]> a, int n) → int {
+    return reduce via sum from a with exclusive n let x with i { return 1 / (i - i) }
+}
+main {
+    let tensor<int, [2]> a ← [1, 2] ↦ tensor<int, [2]>
+    let int result ← fold(a, 1)
+}
+
++++ text stdout

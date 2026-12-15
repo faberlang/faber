@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/builtins/trapped_test.rs::trapped_match_is_coverage_checked"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(trapped<numerus, textus> t) → numerus {
+    discerne t {
+        casu returned sit value {
+            redde 0
+        }
+        casu thrown sit error {
+            redde 0
+        }
+    }
+}

@@ -1,0 +1,291 @@
++++ toml
+locale = "en"
+
++++ faber
+# process.fab - Process Device
+#
+# Etymology: process — forward movement / execution; Latin locale spelling `processus`.
+# A going forward, a process in motion.
+#
+# Every verb blocks on its `ad` frame response. Async is host-side plumbing:
+# the gateway decides how long to hold a request; Faber's posture is uniform.
+# There is no `async` posture word — sync/async is a route-naming
+# distinction, not a Faber-side marker. Sync and async verbs name distinct
+# `processus:*` routes.
+# `spawn` returns a `Subprocess` built in Norma from the child pid.
+# Drifted annotation state is not preserved: the live surface is @ public.
+#
+# Design principles:
+# - Different verbs for different spawn semantics:
+# - spawn: spawn attached, caller manages lifecycle
+# - detach: spawn detached, dismiss to run independently
+# - Shell execution uses sync/async route names:
+# - Imperative (exec): sync route (`processus:exsequi`), blocks until complete
+# - Async-route variant (exec_async): calls `processus:exsequetur`, returns stdout synchronously
+# - Environment uses read_env (read) - simple and consistent
+
+import from "norma:fault"
+
+# Boundary row: the leaf's `{kind, path}` crossing record becomes the
+# declared IoFault; the reporting bodies stay canonical `call` one-liners.
+@ conversion
+fn io_fault(value raw) → fault.IoFault {
+    return fault.io_fault_from(raw)
+}
+
+# =============================================================================
+# TYPES
+# =============================================================================
+
+# Spawned subprocess handle for attached processes
+# Holds the child pid; pass it to `wait` (block for exit code) or `kill`
+# (terminate the child). Both call the same `processus:*` routes by pid.
+@ public
+class Subprocess {
+    mut int pid
+}
+
+# Options for `capture_with`. Every field defaults, so a caller sets only what
+# it needs (`CaptureOptions { timeout_ms ← 5000 }`); the rest keep the plain
+# `capture` behaviour. Empty `stdin` closes the child's input and empty `cwd`
+# inherits the caller's directory; `timeout_ms` of -1 means no deadline; `raw`
+# false decodes both streams as UTF-8 text, true returns each as bytes.
+@ public
+class CaptureOptions {
+    mut string stdin = ""
+    mut string cwd = ""
+    mut map<string, string> env = empty
+    mut int timeout_ms = -1
+    mut bool raw = false
+}
+
+# Options for `spawn_with`. Empty `cwd` inherits the caller's directory; `env`
+# is applied over the inherited environment; `new_process_group` places the
+# child in a new process group on Unix so a later group signal reaches it and
+# not the caller's group (a request the host refuses elsewhere).
+@ public
+class SpawnOptions {
+    mut string cwd = ""
+    mut map<string, string> env = empty
+    mut bool new_process_group = false
+}
+
+# =========================================================================
+# SPAWN - Attached
+# =========================================================================
+# Verb: spawn from "generare" (to generate, beget, bring forth)
+# Why: Caller maintains control — can wait for exit, capture output via handle.
+# Maps to: Bun.spawn() with handle returned
+
+# Spawn attached process. The leaf returns the pid; Norma wraps `Subprocess`.
+# Param named `args` because `argumenta` is TokenKind::Argumenta.
+@ public
+fn spawn(list<string> args) → Subprocess ⇥ fault.IoFault {
+    let int child ← call 'processus:genera' (args) ↦ int
+    return Subprocess { pid ← child }
+}
+
+# Spawn attached with options: run the child in `cwd`, apply `env` over the
+# inherited environment, and on Unix let it lead a new process group. The
+# returned `Subprocess` is waited and killed exactly like `spawn`'s.
+@ public
+fn spawn_with(list<string> args, SpawnOptions options) → Subprocess ⇥ fault.IoFault {
+    let list<value> opts ← [
+        options.cwd ↦ value,
+        options.env ↦ value,
+        options.new_process_group ↦ value
+    ]
+    let list<value> opener ← [args ↦ value, opts ↦ value]
+    let int child ← call 'processus:genera' (opener) ↦ int
+    return Subprocess { pid ← child }
+}
+
+# =========================================================================
+# LIFECYCLE - Wait / Kill
+# =========================================================================
+# Verb: wait from "exspectare" (to wait for, expect)
+# Why: Attached spawn owns the child lifecycle; wait reaps it and yields the
+# exit code (-1 when the child was killed by a signal).
+# Maps to: proc.waited / waitpid
+
+# Block until the child exits; returns its exit code (-1 if signal-killed)
+@ public
+fn wait(Subprocess child) → int ⇥ fault.IoFault {
+    return call 'processus:exspecta' (child.pid) ↦ int
+}
+
+# =========================================================================
+# Verb: kill from "necare" (to kill)
+# Why: Terminates an attached child; killing an already-exited child is not
+# an error. Reap afterwards with `wait`.
+# Maps to: proc.kill()
+
+# Kill the child process
+@ public
+fn kill(Subprocess child) → void ⇥ fault.IoFault {
+    return call 'processus:neca' (child.pid) ↦ void
+}
+
+# =========================================================================
+# SPAWN - Detached
+# =========================================================================
+# Verb: detach from "dimittere" (to send away, dismiss, release)
+# Why: Distinct from spawn: fire-and-forget; process survives parent exit.
+# Maps to: Bun.spawn() with proc.unref(), stdio ignored
+
+# Dismiss process to run independently - returns PID.
+# Param named `args` because `argumenta` is TokenKind::Argumenta (CLI
+# argument binding). Optional cwd/env are not on this opener: a mixed
+# lista<string | nihil | tabula> is untyped, so they stay off the
+# surface until a later typed record (R1: one meaning).
+@ public
+fn detach(list<string> args) → int ⇥ fault.IoFault {
+    return call 'processus:dimitte' (args) ↦ int
+}
+
+# Execute an argv vector directly and capture status, stdout, and stderr.
+#
+# No shell is involved: `args[0]` is the executable and the remaining
+# elements are passed as literal argv entries. Stdin is closed.
+#
+# Returns the `processus:captura` record with three fields:
+# - `status` (int): the child's exit code, or -1 when it had no numeric code
+# - `stdout` (string): the child's standard output
+# - `stderr` (string): the child's standard error
+#
+# Read a field with `value.get`: `value.get(result, "status") ↦ int`. A
+# non-zero `status` is data, not a fault; only a failure to run the child
+# raises `fault.IoFault`. Both streams are buffered without a size bound and
+# decoded as UTF-8 with each invalid sequence replaced by U+FFFD, so binary
+# output must be encoded in the child (for example as base64) to survive.
+@ public
+fn capture(list<string> args) → value ⇥ fault.IoFault {
+    return call 'processus:captura' (args) ↦ value
+}
+
+# Capture with options: pipe `stdin` to the child, run it in `cwd`, apply
+# `env` over the inherited environment, kill it once `timeout_ms` elapses (-1
+# for no deadline), and with `raw` return each stream as bytes instead of text.
+# The result record matches `capture`: `status`, `stdout`, `stderr`.
+@ public
+fn capture_with(list<string> args, CaptureOptions options) → value ⇥ fault.IoFault {
+    let list<value> opts ← [
+        options.stdin ↦ value,
+        options.cwd ↦ value,
+        options.env ↦ value,
+        options.timeout_ms ↦ value,
+        options.raw ↦ value
+    ]
+    let list<value> opener ← [args ↦ value, opts ↦ value]
+    return call 'processus:captura' (opener) ↦ value
+}
+
+# =========================================================================
+# SHELL EXECUTION
+# =========================================================================
+# Verb: exec/exec_async from "exsequi" (to follow out, execute, accomplish)
+# Why: Shell features available (pipes, redirects, &&, ||, etc). Returns stdout.
+# Maps to: sh -c "cmd" via Bun.spawnSync / Bun.spawn
+
+# Execute shell command, block until complete, return stdout (sync)
+@ public
+fn exec(string command) → string ⇥ fault.IoFault {
+    return call 'processus:exsequi' (command) ↦ string
+}
+
+# Execute shell command, return stdout when complete (async route; Faber blocks)
+@ public
+fn exec_async(string command) → string ⇥ fault.IoFault {
+    return call 'processus:exsequetur' (command) ↦ string
+}
+
+# =========================================================================
+# ENVIRONMENT - Read
+# =========================================================================
+# Verb: read_env from "legere" (to read, gather)
+# Why: Same verb as file reading - context (processus vs solum) disambiguates.
+# Maps to: Bun.env[name] / process.env[name]
+
+# Read environment variable: unset is `none`, set-to-empty is the present empty string
+@ public
+fn read_env(string name) → string ∪ none {
+    let value raw ← call 'processus:lege' (name) ↦ value
+
+    do {
+        let map<string, value> fields ↤ raw
+        let bool present ← fields["present"] ↦ bool ⊥ false
+
+        if present then return fields["value"] ↦ string
+
+        return null
+    }
+    catch err {
+        panic "norma:process.read_env: malformed carrier: §"(err)
+    }
+}
+
+# =========================================================================
+# PROCESS INFO - Working Directory
+# =========================================================================
+# Noun: sedes (seat, dwelling place, residence)
+# Why: Avoids collision with solum.directorium which extracts directory from
+# path strings.
+# Maps to: process.cwd()
+
+# Get current working directory (where the process dwells)
+@ public
+fn cwd() → string {
+    return call 'processus:sedes' ↦ string
+}
+
+# =========================================================================
+# PROCESS INFO - Change Directory
+# =========================================================================
+# Verb: chdir from "mutare" (to change, alter)
+# Maps to: process.chdir(path)
+
+# Change current working directory
+@ public
+fn chdir(string path) → void ⇥ fault.IoFault {
+    return call 'processus:muta' (path) ↦ void
+}
+
+# =========================================================================
+# PROCESS INFO - Identity
+# =========================================================================
+# Noun: identitas (identity)
+# Why: Accessor for process identity (PID). Not a verb - it's a property.
+# Maps to: process.pid
+
+# Get process ID
+@ public
+fn pid() → int {
+    return call 'processus:identitas' ↦ int
+}
+
+# =========================================================================
+# PROCESS INFO - Arguments
+# =========================================================================
+# Noun: argumenta (arguments)
+# Why: Accessor for command line arguments. Not a verb - it's a property.
+# Maps to: Bun.argv.slice(2) / process.argv.slice(2)
+
+# Get command line arguments (excludes runtime and script path)
+@ public
+fn argv() → list<string> {
+    return call 'processus:argumenta' ↦ list<string>
+}
+
+# =========================================================================
+# EXIT
+# =========================================================================
+# Verb: exit_process from "exire" (to go out, exit, depart)
+# Why: Returns never — this call does not return.
+# Maps to: process.exit(code)
+
+# Exit process with code (never returns)
+@ public
+fn exit_process(int code) → never {
+    let void ? ← call 'processus:exi' (code) ↦ void
+    panic "process exit returned unexpectedly"
+}

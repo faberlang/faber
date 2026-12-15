@@ -1,0 +1,179 @@
++++ toml
+locale = "en"
+summary = "A single fused masked CE + KL distillation loss is differentiated through @ radix backward and checked against an independent f64 VJP oracle, with a fully masked row exactly zero."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# One function body carries the whole distillation loss, written as the
+# elementwise expression summed over the whole tensor:
+#
+#   L = Σ_{r,c} keep·(w_ent − w_ce·ln ps − w_kl·ln qs)
+#   ps = softmax over the class axis of the student logits
+#   qs = softmax over the class axis of the teacher logits
+#   w_ent = 1.5, w_ce = 2.0, w_kl = 0.5
+#
+# No cross-entropy intrinsic is called: the CE and KL legs are softmax, ln, and
+# arithmetic in one straight-line body, so the clif-jit Float-to-Tensor
+# `cross_entropy` decline is not on this path. Both logarithms use epsilon
+# 1e-7; the independent f64 oracle includes the same epsilon in the forward
+# and in the softmax VJP. This is the single-sum sibling
+# of the per-row CE workaround. The named training workaround is absent in
+# this tree and is not modified.
+#
+# For p = softmax(x), u_i = keep_i/(p_i + eps), and weight w,
+# the epsilon-exact VJP is w*p_j*(sum_i(u_i*p_i) - u_j).
+# The teacher leg uses the same formula with q and its own weight.
+#
+# The third row is masked off (keep = 0 in both cells). Every u_i is zero,
+# so every student and teacher gradient element of that row is exactly zero,
+# not merely small; the case asserts the exact zero separately
+# from the tolerance comparison. Rows 0 and 1 have nonzero oracle gradients, so
+# a companion that zeros everything fails the comparison. `keep` is an ordinary
+# tensor argument, so the companion returns its adjoint as the third tuple
+# slot; the oracle covers the student and teacher slots only.
+#
+# Row 1 has a tiny student probability, making the epsilon term observable in
+# the gradient rather than hidden below the comparison tolerance.
+#
+# Verification route: the corpus run judges this case on the default clif-jit
+# target with the cpu device, where the AIR lane lowers this function to host
+# MIR and the pointwise ops (including `ln`) map per element through the
+# device TENSOR_MAP. Post-merge verification, never agent-job proof:
+# `faber check` on this file, a targeted single-case run of this directory,
+# then full-loss runs with `--device cpu` and `--device metal` (the Metal run
+# needs a Metal host). The case asserts tolerances of 1e-4 on the loss
+# and 1e-5 on every gradient element, with the masked row exactly zero.
+# Compilation and runtime refusals on this new path are not yet known; any
+# refusal a run reports is recorded here, not hidden.
+@ radix { lane = "air" }
+@ radix backward "distill_backward"
+fn distill(tensor<f32, [3, 2]> student, tensor<f32, [3, 2]> teacher, tensor<f32, [3, 2]> keep) → f32 {
+    let _ ps ← student.softmax()
+    let _ qs ← teacher.softmax()
+    let _ terms ← (((ps + 0.0000001).ln() * -2.0) + ((qs + 0.0000001).ln() * -0.5)) + 1.5
+    let _ masked ← keep ⊙ terms
+    return masked.sum()
+}
+
+# Softmax over two class logits; k selects the class.
+fn prob(f64 a, f64 b, int k) → f64 {
+    let f64 ea ← a.exp()
+    let f64 eb ← b.exp()
+    let f64 total ← ea + eb
+
+    if k ≡ 0 then return ea / total
+
+    return eb / total
+}
+
+fn row_loss(f64 sa, f64 sb, f64 ta, f64 tb, f64 k0, f64 k1) → f64 {
+    let f64 p0 ← prob(sa, sb, 0)
+    let f64 p1 ← prob(sa, sb, 1)
+    let f64 q0 ← prob(ta, tb, 0)
+    let f64 q1 ← prob(ta, tb, 1)
+    return k0 * (1.5 - 2.0 * (p0 + 0.0000001).ln() - 0.5 * (q0 + 0.0000001).ln()) + k1 * (1.5 - 2.0 * (p1 + 0.0000001).ln() - 0.5 * (q1 + 0.0000001).ln())
+}
+
+@ public
+fn weighted_grad(f64 a, f64 b, f64 k0, f64 k1, int j, f64 weight) → f64 {
+    let f64 p0 ← prob(a, b, 0)
+    let f64 p1 ← prob(a, b, 1)
+    let f64 u0 ← k0 / (p0 + 0.0000001)
+    let f64 u1 ← k1 / (p1 + 0.0000001)
+    let f64 dot ← u0 * p0 + u1 * p1
+
+    if j ≡ 0 then return weight * p0 * (dot - u0)
+
+    return weight * p1 * (dot - u1)
+}
+
+fn student_grad(f64 a, f64 b, f64 k0, f64 k1, int j) → f64 {
+    return weighted_grad(a, b, k0, k1, j, 2.0)
+}
+
+fn teacher_grad(f64 a, f64 b, f64 k0, f64 k1, int j) → f64 {
+    return weighted_grad(a, b, k0, k1, j, 0.5)
+}
+
+fn outside_tolerance(f32 got, f64 want, f64 tolerance) → int {
+    let _ bits ← (got ↦ b32) ↦ u32
+    let _ exponent ← bits ⇒ 23 ∧ 255 ∷ u32
+
+    if exponent ≡ 255 ∷ u32 then return 1
+
+    if ((got ↦ f64) - want).abs() ≻ tolerance then return 1
+
+    return 0
+}
+
+fn outside(f32 got, f64 want) → int {
+    return outside_tolerance(got, want, 0.00001)
+}
+
+fn nonzero(f32 got) → int {
+    if got ≇ 0.0 then return 1
+
+    return 0
+}
+
+main {
+    let tensor<f32, [3, 2]> student ← [[0.4, -0.3], [0.5, -16.0], [1.25, -0.5]] ↦ tensor<f32, [3, 2]>
+    let tensor<f32, [3, 2]> teacher ← [[0.1, 0.2], [-0.4, 0.35], [0.3, 0.6]] ↦ tensor<f32, [3, 2]>
+    let tensor<f32, [3, 2]> keep ← [[1.0, 1.0], [1.0, 1.0], [0.0, 0.0]] ↦ tensor<f32, [3, 2]>
+    let f32 loss ← distill(student, teacher, keep)
+    let _ grads ← distill_backward(student, teacher, keep, null, 1.0)
+    let tensor<f32, [3, 2]> dstudent ← grads[0]
+    let tensor<f32, [3, 2]> dteacher ← grads[1]
+    let f64 want0 ← row_loss(0.4, -0.3, 0.1, 0.2, 1.0, 1.0)
+    let f64 want1 ← row_loss(0.5, -16.0, -0.4, 0.35, 1.0, 1.0)
+    let f64 want2 ← row_loss(1.25, -0.5, 0.3, 0.6, 0.0, 0.0)
+    let f64 want ← want0 + want1 + want2
+    mut int bad ← 0
+
+    bad ← bad + outside_tolerance(loss, want, 0.0001)
+
+    # Exercise the loss comparison itself on NaN, both infinities and finite values.
+    let f32 zero ← 0.0
+    let f32 one ← 1.0
+
+    if outside_tolerance(zero / zero, want, 0.0001) ≇ 1 then bad ← bad + 1
+
+    if outside_tolerance(one / zero, want, 0.0001) ≇ 1 then bad ← bad + 1
+
+    if outside_tolerance(-one / zero, want, 0.0001) ≇ 1 then bad ← bad + 1
+
+    if outside_tolerance(1.0, 1.0, 0.0001) ≇ 0 then bad ← bad + 1
+
+    if outside_tolerance(1.001, 1.0, 0.0001) ≇ 1 then bad ← bad + 1
+
+    bad ← bad + outside(dstudent[[0, 0]], student_grad(0.4, -0.3, 1.0, 1.0, 0))
+    bad ← bad + outside(dstudent[[0, 1]], student_grad(0.4, -0.3, 1.0, 1.0, 1))
+    bad ← bad + outside(dstudent[[1, 0]], student_grad(0.5, -16.0, 1.0, 1.0, 0))
+    bad ← bad + outside(dstudent[[1, 1]], student_grad(0.5, -16.0, 1.0, 1.0, 1))
+    bad ← bad + outside(dteacher[[0, 0]], teacher_grad(0.1, 0.2, 1.0, 1.0, 0))
+    bad ← bad + outside(dteacher[[0, 1]], teacher_grad(0.1, 0.2, 1.0, 1.0, 1))
+    bad ← bad + outside(dteacher[[1, 0]], teacher_grad(-0.4, 0.35, 1.0, 1.0, 0))
+    bad ← bad + outside(dteacher[[1, 1]], teacher_grad(-0.4, 0.35, 1.0, 1.0, 1))
+    bad ← bad + nonzero(dstudent[[2, 0]])
+    bad ← bad + nonzero(dstudent[[2, 1]])
+    bad ← bad + nonzero(dteacher[[2, 0]])
+    bad ← bad + nonzero(dteacher[[2, 1]])
+    console.out ⇇ "§\n"( "distillation_loss_backward_bad §"(bad))
+}
+
++++ faber test
+import from "./main" let { weighted_grad }
+
+test "epsilon changes the small-probability VJP and masked rows vanish" {
+    let f64 tiny ← weighted_grad(0.5, -16.0, 1.0, 1.0, 1, 2.0)
+    assert (tiny - -0.8113351221276341).abs() ≺ 0.00000001
+    assert weighted_grad(0.5, -16.0, 0.0, 0.0, 0, 2.0) ≡ 0.0
+    assert weighted_grad(0.5, -16.0, 0.0, 0.0, 1, 2.0) ≡ 0.0
+}
+
++++ text stdout
+distillation_loss_backward_bad 0

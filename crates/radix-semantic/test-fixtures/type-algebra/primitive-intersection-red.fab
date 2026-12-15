@@ -1,0 +1,5 @@
++++ toml
+locale = "en"
+
++++ faber
+type Bad = int ∩ float

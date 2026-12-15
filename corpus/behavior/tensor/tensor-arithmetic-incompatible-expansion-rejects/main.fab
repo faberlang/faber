@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_arithmetic_incompatible_expansion_rejects"
+locale = "la"
+diagnostics = ["E0899"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit tf32[3] a ← vacua
+  sit tf32[2] b ← vacua
+  sit tf32[3] c ← a + b.expande([3])
+  console.out ⇇ "§\n"(c.longitudo())
+}

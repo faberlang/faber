@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/mir/saturating_word_test.rs::saturating_division_by_zero_is_an_integer_division_failure"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer division failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Remainder by zero over saturating operands is the same ordinary integer
+# division failure.
+incipit {
+    sit saturatus<u8> level ← 9
+    sit saturatus<u8> zero ← 0
+    console.out ⇇ "§\n"(level % zero)
+}

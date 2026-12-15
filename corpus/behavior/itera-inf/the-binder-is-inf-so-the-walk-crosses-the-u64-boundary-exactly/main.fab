@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/itera_inf_test.rs::the_binder_is_inf_so_the_walk_crosses_the_u64_boundary_exactly"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An inf endpoint makes the binder inf, so the exclusive walk runs exact
+# past the 64-bit range instead of wrapping.
+main {
+    let inf lo ← 18446744073709551614
+    let inf hi ← 18446744073709551618
+
+    for range lo ‥ hi let m {
+        console.out ⇇ "§\n"(m + m)
+    }
+}
+
++++ text stdout
+36893488147419103228
+36893488147419103230
+36893488147419103232
+36893488147419103234

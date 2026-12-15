@@ -1,0 +1,74 @@
++++ toml
+origin = "crates/radix-device-cpu/src/native_test.rs::a_recovered_launch_commits_the_chunks_before_the_throw_at_any_worker_count"
+locale = "en"
+
+[case.targets.interpreter]
+engine = "cpu"
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.python]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.swift]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.go]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Three throw sites sit at lanes 51, 37 and 52 in program order. The lowest
+# throwing lane wins: lane 37's text is delivered, lanes 0..37 keep the writes
+# they made before the throw, and every later lane keeps the launch snapshot.
+@ public
+kernel thrower(tensor<i32, [64]> src, mut tensor<i32, [64]> out) → void ⇥ string {
+    for from src at [i] thread lane let v {
+        out[[i]] ← v
+
+        if i ≡ 51 {
+            throw "site at lane 51"
+        }
+
+        if i ≡ 37 {
+            throw "site at lane 37"
+        }
+
+        if i ≡ 52 {
+            throw "site at lane 52"
+        }
+    }
+}
+
+main {
+    mut tensor<i32, [64]> src ← ti32[64] {}
+    mut tensor<i32, [64]> out ← ti32[64] {}
+
+    for exclusive 64 let i {
+        src[[i]] ← (i + 1) * 10
+    }
+
+    do all {
+        thrower(src, mut out)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    console.out ⇇ "§\n"(out[[0]])
+    console.out ⇇ "§\n"(out[[36]])
+    console.out ⇇ "§\n"(out[[37]])
+    console.out ⇇ "§\n"(out[[38]])
+    console.out ⇇ "§\n"(out[[63]])
+}
+
++++ text stdout
+site at lane 37
+10
+370
+380
+0
+0

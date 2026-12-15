@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-parser/src/itera_source_sort_test.rs::bare_sort_loop_source_is_refused_with_a_named_issue"
+locale = "la"
+diagnostics = ["E0403"]
+
++++ faber
+importa ex "norma:console"
+
+functio t(lista<numerus> xs) { itera ex ordinata via ascendens ex xs sit x { console.out ⇇ "§\n"( x) } }

@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/list_extend_test.rs::extende_accepts_a_bounded_byte_buffer_into_a_byte_list"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio join(lista<b8, [4]> part) → lista<b8> {
+    varia lista<b8> out ← vacua
+    out.extende(part)
+    redde out
+}

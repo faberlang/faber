@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/faber/src/package_test.rs::package_mir_cli_root_bytes_operand_executes_without_rust_emit"
+locale = "en"
+
+[case]
+args = ["Az"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ cli { name = "tool" }
+@ operand { type = list<b8>, binding = raw }
+main args args {
+    let list<b8> raw ← args.raw
+    console.out ⇇ "§\n"(raw.length())
+}
+
++++ text stdout
+2

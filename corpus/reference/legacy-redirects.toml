@@ -1,0 +1,118 @@
+# Legacy spellings without runnable exempla. Embedded in the `faber` binary
+# for `faber explain`.
+
+[[redirects]]
+term = "ab pipeline"
+canonical = "lista"
+message = "Retired collection pipeline syntax; use ordinary collection methods and closures."
+
+[[redirects]]
+term = "=="
+canonical = "≡"
+message = "Legacy equality spelling; use ≡ in Faber source."
+
+[[redirects]]
+term = "!="
+canonical = "≢"
+message = "Legacy inequality spelling; use ≢ in Faber source."
+
+[[redirects]]
+term = "≠"
+canonical = "≢"
+message = "Unicode inequality lookalike; use ≢ in Faber source."
+
+[[redirects]]
+term = "⇔"
+canonical = "≡"
+message = "Not a Faber operator; use ≡ for equality or ≢ for inequality in Faber source."
+
+[[redirects]]
+term = "<="
+canonical = "≼"
+message = "Legacy less-than-or-equal spelling; use ≼ in Faber source."
+
+[[redirects]]
+term = ">="
+canonical = "≽"
+message = "Legacy greater-than-or-equal spelling; use ≽ in Faber source."
+
+[[redirects]]
+term = "≤"
+canonical = "≼"
+message = "Retired inclusive ordering glyph; use ≼ in Faber source."
+
+[[redirects]]
+term = "≥"
+canonical = "≽"
+message = "Retired inclusive ordering glyph; use ≽ in Faber source."
+
+[[redirects]]
+term = "->"
+canonical = "→"
+message = "Legacy return-arrow spelling; use → in Faber source."
+
+[[redirects]]
+term = "==="
+canonical = "≡"
+message = "Legacy equality spelling; use ≡ in Faber source."
+
+[[redirects]]
+term = "!=="
+canonical = "≢"
+message = "Legacy inequality spelling; use ≢ in Faber source."
+
+[[redirects]]
+term = "negativum"
+canonical = "≡"
+message = "Retired prefix predicate; use value < 0."
+
+[[redirects]]
+term = "positivum"
+canonical = "≡"
+message = "Retired prefix predicate; use value > 0."
+
+[[redirects]]
+term = "nonnihil"
+canonical = "≢"
+message = "Retired prefix predicate; use value ≢ `nulla` (D23.4)."
+
+[[redirects]]
+term = "nonnulla"
+canonical = "≢"
+message = "Retired prefix predicate; use value ≢ `nulla` (D23.4)."
+
+# The `generis` redirect is retired now that postfix `generis` (en `static`)
+# is an active callable modifier owned by `corpus/reference/modifier/generis/generis.fab`.
+# Prefix declaration/member uses remain refused by PARSE010 (`static_decl_retired`
+# / `static_member_retired`).
+
+# Retired posture annotations resolve to the active callable posture words.
+[[redirects]]
+term = "futura"
+canonical = "fiet"
+message = "Retired async posture annotation; write `async` after the function parameters (PARSE010 future_annotation_retired)."
+
+# The `nulla` redirect is retired with design note (2026-09-27): `nulla` is the null
+# value literal again, so a bare `nulla` is an expression, not a predicate.
+# The prefix-predicate form `nulla value` still has no exemplum; its message is
+# owned by the retired-predicate diagnostics, not by this reference list.
+
+[[redirects]]
+term = "ᵀ"
+canonical = "⊺"
+message = "Retired postfix transpose glyph; write ⊺."
+
+[[redirects]]
+term = "⤒"
+canonical = "⊔"
+message = "Retired maximum glyph; write ⊔."
+
+[[redirects]]
+term = "⤓"
+canonical = "⊓"
+message = "Retired minimum glyph; write ⊓."
+
+[[redirects]]
+term = "·"
+canonical = "⋅"
+message = "Retired inner-product glyph U+00B7 MIDDLE DOT; use ⋅ (U+22C5 DOT OPERATOR) in Faber source."

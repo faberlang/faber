@@ -1,0 +1,14 @@
++++ toml
+locale = "la"
+diagnostics = ["E0504"]
+
++++ faber
+importa ex "norma:console"
+
+functio abs(fractus value) → f64 {
+    redde value * 2.0
+}
+
+incipit {
+    console.out ⇇ "§\n"(abs(1.0))
+}

@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/glyph_binary_test.rs::glyph_dot_tensor_inner_dim_mismatch_rejects"
+locale = "la"
+diagnostics = ["E0899"]
+
++++ faber
+functio product(tensor<f32, [2, 3]> a, tensor<f32, [4, 2]> b) → tensor<f32, [2, 2]> {
+    redde a ⋅ b
+}

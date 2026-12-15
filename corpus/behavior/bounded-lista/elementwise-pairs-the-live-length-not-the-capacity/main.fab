@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/radix-module/src/mir/lista_lift_test.rs::bounded_list_pairs_the_live_length_not_the_capacity"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Both bounded lists are shorter than their capacity of 4: the elementwise
+# result has the live length of 2 (the capacity used to be iterated, reading
+# out of bounds).
+incipit {
+    varia lista<f32, [4]> a ← vacua
+    a.appende(1.0)
+    a.appende(2.0)
+    varia lista<f32, [4]> b ← vacua
+    b.appende(4.0)
+    b.appende(5.0)
+    sit lista<f32, [4]> sum ← a + b
+    console.out ⇇ "§\n"(sum)
+    console.out ⇇ "§\n"(sum.longitudo())
+    sit lista<f32, [4]> scaled ← 10.0 - a
+    console.out ⇇ "§\n"(scaled)
+    console.out ⇇ "§\n"(scaled.longitudo())
+}
+
++++ text stdout
+[5.0, 7.0]
+2
+[9.0, 8.0]
+2

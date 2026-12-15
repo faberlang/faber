@@ -1,0 +1,35 @@
++++ toml
+embed = true
+term = "signed-param-witness-families-not-signed"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "signed_param", "param_list", "parameter", "return_clause", "type_annotation", "incipit_stmt", "call_expr", "call_type_args", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = false
+summary = "Decline: a signed generic parameter refuses float, decimal, unbounded, raw-bits, ranged and unconstrained witnesses with SEM011:signed_param_type_arg_not_signed."
+syntax = "id<f32>(x) ⋅ id<d64>(x) ⋅ id<inf>(x) ⋅ id<b32>(x) ⋅ id<trapping<i32, 0 ‥ 9>>(x) ⋅ id<T>(x)"
+related = ["signed-param"]
+locale = "en"
+diagnostics = ["E1252"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+fn id<signed I>(I value) → I {
+    return value
+}
+
+fn pass<T>(T value) → T {
+    return id<T>(value)
+}
+
+main {
+    console.out ⇇ "§\n"( id<f32>(1.5))
+    console.out ⇇ "§\n"( id<d64>(1))
+    console.out ⇇ "§\n"( id<inf>(1))
+    console.out ⇇ "§\n"( id<b32>((1 ↦ u32) ↦ b32))
+    console.out ⇇ "§\n"( id<trapping<i32, 0 ‥ 9>>(3))
+    console.out ⇇ "§\n"( pass(1 ↦ i32))
+}

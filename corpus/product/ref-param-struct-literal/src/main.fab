@@ -1,0 +1,45 @@
++++ toml
+[case]
+category = "testing"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "pl:store"
+import from "pl:math"
+
+main {
+    let store.Store s ← store.Store {items = [7]}
+    console.out ⇇ "§\n"(s.first())
+    let _ c ← math.Color {r = 0.0, g = 0.0, b = 0.0}.lerp(math.Color {r = 1.0, g = 0.5, b = 0.25}, 0.5)
+    console.out ⇇ "§\n"(c.r)
+    console.out ⇇ "§\n"(c.g)
+    console.out ⇇ "§\n"(c.b)
+}
+
++++ faber test
+import from "pl:store"
+import from "pl:math"
+
+describe "ref param struct literals" {
+    test "library method passes struct literal to ref parameter" {
+        let store.Store s ← store.Store {items = [7]}
+        assert s.first() ≡ 7
+    }
+
+    test "imported method accepts struct literal for ref parameter" {
+        let _ c ← math.Color {r = 0.0, g = 0.0, b = 0.0}.lerp(math.Color {r = 1.0, g = 0.5, b = 0.25}, 0.5)
+        assert c.r ≡ 0.5
+        assert c.g ≡ 0.25
+        assert c.b ≡ 0.125
+    }
+}
+
++++ text stdout
+7
+0.5
+0.25
+0.125

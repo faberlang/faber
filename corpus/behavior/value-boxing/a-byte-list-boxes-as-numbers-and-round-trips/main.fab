@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/faber/tests/clif_jit_test.rs::clif_jit_boxes_byte_lists_as_numbers_and_round_trips_them"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<b8> bytes ← |de ad|
+    sit valor boxed ← bytes ↦ valor
+    console.out ⇇ "§\n"(boxed)
+    sit lista<b8> empty ← vacua
+    sit valor empty_boxed ← empty ↦ valor
+    console.out ⇇ "§\n"(empty_boxed)
+    sit lista<b8> returned ← boxed ↦ lista<b8>
+    console.out ⇇ "§\n"(returned)
+    sit b8 direct ← 222
+    console.out ⇇ "§\n"(direct)
+}
+
++++ text stdout
+[222, 173]
+[]
+[0xde, 0xad]
+0xde

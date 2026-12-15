@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor slice window out of bounds"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn fill_row(mut tf32[4, 2] dst, tf32[2] src, int i) → void {
+    dst[i] ⇇ src
+}
+
+main {
+    let list<f32> zeros ← [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    mut tf32[4, 2] dst ← zeros ↦ tensor<f32, [4, 2]>
+    let tf32[2] row ← [1.0, 2.0] ↦ tensor<f32, [2]>
+    console.out ⇇ "before\n"
+    fill_row(mut dst, row, 2 + 2)
+    console.out ⇇ "after\n"
+}

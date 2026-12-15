@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    let d64 big ← 92233720368.5
+    print big + big
+    print big + big + big + big + big + big + big + big + big + big + big + big
+    print 0 - (big + big + big + big + big + big + big + big + big + big + big + big + big)
+    let d64 small ← 0.25
+    print big + small
+    print small - big - big
+}

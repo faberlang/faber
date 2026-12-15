@@ -1,0 +1,5 @@
+@ radix lane "air"
+@ radix backward "loss_backward"
+functio loss(tf32[5] x, tf32[5] y) → f32 {
+    redde (x ⊙ y).mean()
+}

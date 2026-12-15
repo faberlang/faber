@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+fn evm_entry(wrapping<u8> a, wrapping<u8> b) → wrapping<u8> {
+    let wrapping<u8> average ← (a + b) / 2
+    return average
+}

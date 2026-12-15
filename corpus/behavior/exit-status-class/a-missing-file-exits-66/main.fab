@@ -1,0 +1,29 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/exit_status_test.rs::a_leaf_failure_takes_the_class_of_its_io_fault_variant"
+locale = "en"
+
+[case.expect]
+exit = 66
+stderr_contains = "NotFound"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An unhandled leaf failure takes the class of its fault variant: a file that
+# is not there is NotFound, status 66.
+import from "norma:fs"
+
+import from "norma:process"
+
+main {
+    let string missing ← fs.join([fs.temp_dir(), "exit-class-missing-§"(process.pid()), "none.txt"])
+    console.out ⇇ "§\n"("before")
+    console.out ⇇ "§\n"(fs.read_file<string>(missing))
+    console.out ⇇ "§\n"("after")
+}
+
++++ text stdout
+before

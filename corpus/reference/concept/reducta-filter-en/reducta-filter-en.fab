@@ -1,0 +1,80 @@
++++ toml
+embed = true
+locale = "en"
+term = "reducta-filter-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_op", "reducta_body"]
+canonical = false
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+# Rust emitter limitation: faber-emit-rust lacks reduction-expression lowering.
+[case.targets.rust.expect]
+exit_nonzero = true
+stderr_contains = ["rust_reduction_expression_reached_codegen_not_yet"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int> flat ← [-3, 2, -1, 4, 6]
+    let tensor<int, [5]> t ← flat ↦ tensor<int, [5]>
+
+    let int s ← reduce via sum from t let x if x ≻ 0 {
+        return 2 * x
+    }
+    console.out ⇇ "§\n"(s)
+
+    let int p ← reduce via product from t let x if x ≻ 0 if x ≺ 5 {
+        return x
+    }
+    console.out ⇇ "§\n"(p)
+
+    let bool all_big ← reduce via all from t let x if x ≻ 0 {
+        return x ≻ 1
+    }
+    console.out ⇇ "§\n"(all_big)
+
+    let bool any_gt10 ← reduce via any from t let x if x ≻ 0 {
+        return x ≻ 10
+    }
+    console.out ⇇ "§\n"(any_gt10)
+
+    let int cnt ← reduce via count from t let x if x ≻ 0 {
+        return x ≺ 5
+    }
+    console.out ⇇ "§\n"(cnt)
+
+    let int m_hit ← (reduce via max from t let x if x ≻ 0 {
+        return x
+    }) coalesce -1
+    console.out ⇇ "§\n"(m_hit)
+
+    let int m_empty ← (reduce via min from t let x if x ≻ 100 {
+        return x
+    }) coalesce -99
+    console.out ⇇ "§\n"(m_empty)
+
+    let int r_sum ← reduce via sum from 1 … 6 let k if k % 2 ≡ 0 {
+        return k
+    }
+    console.out ⇇ "§\n"(r_sum)
+
+    let int bare ← reduce via sum from t let x if x ≻ 0 {
+        return x
+    }
+    console.out ⇇ "§\n"(bare)
+}
+
++++ text stdout
+24
+8
+true
+false
+2
+6
+-99
+12
+12

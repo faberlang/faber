@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::power_is_exact_and_range_typed"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "power is exact and range-typed" {
+    proba "100000² is the exact wide value" {
+        sit i32 p ← 100000
+        adfirma (p.power(2) ⊥ 0) ≡ 10000000000
+    }
+    proba "3³ stored into u8" {
+        sit u8 u ← 3
+        fac {
+            sit u8 q ← u.power(3)
+            adfirma q ≡ 27
+        } cape err {
+            adfirma falsum
+        }
+    }
+}

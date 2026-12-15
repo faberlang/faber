@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::axis_reduction_rank_three_out_of_range_axis_is_named"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio last(tensor<f32, [2, 3, 4]> g) → tensor<f32, [2, 3]> {
+    redde g.summa(axis 2)
+}

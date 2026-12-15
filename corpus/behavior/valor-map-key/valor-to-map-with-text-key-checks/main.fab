@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/valor_map_key_test.rs::valor_to_map_with_text_key_checks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit valor v ← { "a": 1 } ↦ valor
+    sit tabula<textus, numerus> m ← v ↦ tabula<textus, numerus>
+}

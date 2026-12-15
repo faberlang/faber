@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/ledger_gate_test.rs::ledger_ops_methods_type_like_the_map_twin"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(tabulae<textus, numerus> l) → bivalens {
+    varia tabulae<textus, numerus> x ← vacua
+    x.pone("c", 1)
+    sit numerus ∪ nihil g ← x.accipe("a")
+    sit bivalens h ← x.habet("a")
+    sit bivalens d ← x.dele("a")
+    sit numerus n ← x.longitudo()
+    sit bivalens e ← x.vacua()
+    sit lista<textus> ks ← x.claves()
+    sit lista<numerus> vs ← x.valores()
+    redde h aut d aut e
+}

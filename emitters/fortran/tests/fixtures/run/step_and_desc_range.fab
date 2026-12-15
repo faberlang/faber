@@ -1,0 +1,45 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    mut int s1 ← 0
+
+    for range 0 ‥ 10 step 2 let i {
+        s1 ← s1 * 100 + i
+    }
+
+    print s1
+
+    mut int s2 ← 0
+
+    for range 5 ‥ 0 let j {
+        s2 ← s2 * 10 + j
+    }
+
+    print s2
+
+    mut int s3 ← 0
+
+    for range 5 … 0 let k {
+        s3 ← s3 * 10 + k
+    }
+
+    print s3
+
+    mut int s4 ← 0
+
+    for range 10 ‥ 0 step 2 let m {
+        s4 ← s4 * 100 + m
+    }
+
+    print s4
+
+    mut int s5 ← 0
+
+    for exclusive -2 let n {
+        s5 ← s5 + n + 1
+    }
+
+    print s5
+}

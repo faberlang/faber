@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_taxonomy_test.rs::decimal_to_fractus_cross_family_rejects_at_assignment"
+locale = "la"
+diagnostics = ["E1040"]
+
++++ faber
+functio c(d64 a) → f64 { redde a }

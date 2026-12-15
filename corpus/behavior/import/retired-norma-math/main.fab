@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+no_expected = "rejects"
+diagnostics = ["E1873"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:math" let math
+
+main {}

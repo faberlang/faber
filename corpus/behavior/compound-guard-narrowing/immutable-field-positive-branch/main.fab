@@ -1,0 +1,18 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus G {
+    sit textus ∪ nihil nomen
+}
+
+functio f(G g) → numerus {
+    si g.nomen ⊭ nihil {
+        redde g.nomen.longitudo()
+    }
+
+    redde 0
+}

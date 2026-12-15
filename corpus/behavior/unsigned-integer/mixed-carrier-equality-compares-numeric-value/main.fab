@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/radix-module/src/mir/unsigned_integer_test.rs"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+# Equality and collection keys are value-correct across the Int and UInt
+# carriers: non-negative carriers of equal magnitude are equal and collide.
+probandum "mixed Int and UInt carriers compare by numeric value" {
+    proba "modular one and a converted one" {
+        sit modulus<u64> one ← 1
+        sit modulus<u64> uno ← 1 ↦ modulus<u64>
+        adfirma one ≡ uno
+        adfirma one ≡ one + 0
+    }
+    proba "u64 one and a converted one" {
+        sit u64 wrapped ← 1
+        adfirma wrapped ≡ (1 ↦ u64)
+        adfirma wrapped ≡ wrapped + 0
+    }
+    proba "same-value keys collide in tabula and copia" {
+        sit u64 five ← 5
+        sit u64 big ← 9223372036854775808
+        sit u64 computed ← big - 9223372036854775808 + 5
+        varia tabula<u64, textus> t ← vacua
+        t.pone(five, "quinque")
+        adfirma (t.accipe(computed) vel "absens") ≡ "quinque"
+        adfirma (t.accipe(five) vel "absens") ≡ "quinque"
+        varia copia<u64> s ← vacua
+        s.adde(five)
+        adfirma s.habet(computed)
+        adfirma ¬ (s.habet(big))
+    }
+}

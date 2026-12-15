@@ -1,0 +1,51 @@
++++ toml
+embed = true
+term = "generic genus instances"
+kind = "concept"
+grammar = ["genus_decl", "typed_constructor"]
+category = "generic"
+canonical = false
+summary = "Generic constructor fields evaluate in written order."
+syntax = "Pair { b = value, a = value }"
+related = ["generic", "genus"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Pair<A, B> {
+    mut A a
+    mut B b
+}
+
+fn number() → int {
+    console.out ⇇ "§\n"("number")
+    return 7
+}
+
+fn word() → string {
+    console.out ⇇ "§\n"("word")
+    return "hello"
+}
+
+main {
+    let Pair<int, string> p ← Pair { b = word(), a = number() }
+    console.out ⇇ "§\n"(p.a)
+    console.out ⇇ "§\n"(p.b)
+    let Pair<int, string> q ← Pair<int, string> { b = word(), a = number() }
+    console.out ⇇ "§\n"(q.a)
+    console.out ⇇ "§\n"(q.b)
+}
+
++++ text stdout
+word
+number
+7
+hello
+word
+number
+7
+hello

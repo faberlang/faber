@@ -1,0 +1,43 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn snapshot(list<int> ∪ none value) → list<int> ∪ none {
+    let list<int> ∪ none result ← copy value
+    return result
+}
+
+fn forward(list<int> ∪ none value) → list<int> ∪ none {
+    return snapshot(value)
+}
+
+main {
+    mut list<int> xs ← [1]
+    mut list<int> ∪ none value ← xs
+    let list<int> ∪ none independent ← forward(value)
+    let list<int> ∪ none direct ← snapshot(xs)
+
+    if true {
+        value ← snapshot(value)
+    }
+
+    xs.append(2)
+    console.out ⇇ "§\n"(value!length())
+    console.out ⇇ "§\n"(independent!length())
+    console.out ⇇ "§\n"(direct!length())
+    console.out ⇇ "§\n"(xs.length())
+    let list<int> ∪ none absent ← snapshot(null)
+    console.out ⇇ "§\n"(absent ≡ null)
+}
+
++++ text stdout
+1
+1
+1
+2
+true

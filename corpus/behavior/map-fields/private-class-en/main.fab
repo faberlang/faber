@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+diagnostics = ["E1865"]
+
++++ faber
+import from "./shapes" shapes
+
+fn f(shapes.Box b) → shapes.Box {
+    return map from b let x { return x }
+}

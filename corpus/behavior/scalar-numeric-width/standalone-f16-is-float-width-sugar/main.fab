@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/scalar_numeric_width_test.rs::standalone_f16_is_float_width_sugar"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio keep(f16 x) → f16 {
+    redde x
+}

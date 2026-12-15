@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/collection_closure_test.rs::set_map_inline_mapper_closure_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio doubled(copia<numerus> s) → copia<numerus> {
+    redde s.mappata(functio (numerus n) ∴ n * 2)
+}

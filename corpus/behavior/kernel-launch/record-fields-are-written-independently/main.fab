@@ -1,0 +1,48 @@
++++ toml
+origin = "corpus/reference/keyword/nucleum/record-field-exclusivity.fab"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# One launch writes two sibling record fields of one `Pair`; both fields are
+# read after the call. Field disjointness must carry the writes through to
+# the record's storage.
+class Pair {
+    mut tf32[3] a
+    mut tf32[3] b
+}
+
+@ public
+kernel split(tensor<f32, [3]> src, mut tf32[3] doubled, mut tf32[3] tripled) → void {
+    for from src at [i] thread lane let v {
+        doubled[[i]] ← v * 2.0
+        tripled[[i]] ← v * 3.0 + 1.0
+    }
+}
+
+main {
+    mut tensor<f32, [3]> src ← tf32[3] {}
+
+    for exclusive 3 let i {
+        src[[i]] ← (i + 1) ↦ f32
+    }
+
+    let tf32[3] slot_a ← tf32[3] {}
+    let tf32[3] slot_b ← tf32[3] {}
+    mut Pair p ← Pair { a = slot_a, b = slot_b }
+
+    split(src, mut p.a, mut p.b)
+
+    for exclusive 3 let i {
+        console.out ⇇ "§\n"("§ § §"(i, p.a[[i]], p.b[[i]]))
+    }
+}
+
++++ text stdout
+0 2.0 4.0
+1 4.0 7.0
+2 6.0 10.0

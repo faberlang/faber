@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/schema_test.rs::rejects_method_like_member_in_schema"
+locale = "la"
+diagnostics = ["E0312"]
+
++++ faber
+schema S { columna numerus id functio currere() {} }

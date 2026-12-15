@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+diagnostics = ["E1360"]
+
++++ faber
+import from "norma:console"
+
+fn read_u32<via Endian>(list<b8, [4]> raw) → u32 {
+    return raw ↦ u32 via Endian
+}
+
+fn forward_endian<via Endian>(list<b8, [4]> raw) → u32 {
+    return read_u32<via Endian>(raw)
+}
+
+main {
+    let u32 seed ← 258
+    let list<b8, [4]> raw ← seed ↦ list<b8, [4]> via be
+    console.out ⇇ "§\n"(forward_endian<via hex>(raw))
+}

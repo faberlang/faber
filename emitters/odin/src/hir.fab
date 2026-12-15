@@ -1,0 +1,424 @@
++++ toml
+locale = "en"
+
++++ faber
+# HIR is the S-expression artifact consumed by main.fab and emitter.fab. Nodes
+# represent declarations, types, and their child data; these helpers provide
+# shared node access, type-table interpretation, and refusal wording. The emitter
+# accepts only a deliberately small scalar subset.
+#
+# This file begins with `+++ toml`, the frontmatter delimiter, and sets
+# `locale = "en"`; `+++ faber` ends frontmatter and begins Faber source. First
+# syntax encountered here: `const` binds compile-time values with `=`. Runtime
+# bindings use type-first `let` and `←`; results use `→`; comparisons include
+# `≡`, `≺`, and `≽`. `↤ ... ⊥ fallback` supplies a fallback, `§` joins text,
+# `for range a ‥ b` walks a half-open range, and `for from` walks a collection.
+
+import from "norma:sexp"
+
+@ public
+const int TY_INT = 1
+@ public
+const int TY_TEXT = 2
+
+# A type ID indexes the type table assembled by main.fab; its entries are
+# S-expression node IDs. An out-of-range ID yields -1. Alias resolution follows
+# targets recursively when an alias has a target child; an alias with too few
+# children is returned as its own node. Invalid parsed targets yield -1.
+@ public
+fn type_node(list<int> type_nodes, int ty_id) → int {
+    if ty_id ≺ 0 or ty_id ≽ type_nodes.length() then return -1
+
+    return type_nodes[ty_id]
+}
+
+fn resolve_alias_node(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
+    let int nid ← type_node(type_nodes, ty_id)
+
+    if nid ≺ 0 then return -1
+
+    if head_sym(tree, nid) ≡ "alias" {
+        let list<int> ks ← sexp.kids_of(tree, nid)
+
+        if ks.length() ≽ 3 then return resolve_alias_node(tree, type_nodes, parse_int_atom(tree, ks[2]))
+    }
+
+    return nid
+}
+
+# Classification and reduction eligibility are distinct predicates. Strings
+# classify as scalar text but cannot be reduction accumulators; signed-bits and
+# unsigned-bits integer widths qualify for reduction but do not classify here.
+# i64 integers classify and are also reduction-eligible.
+fn is_i64_or_wide_int_width(sexp.Tree tree, int w) → bool {
+    if sexp.is_symbol(tree, w) and sexp.text(tree, w) ≡ "i64" then return true
+
+    let string wtag ← head_sym(tree, w)
+    return wtag ≡ "signed-bits" or wtag ≡ "unsigned-bits"
+}
+
+@ public
+fn is_reduction_int_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
+    let int nid ← resolve_alias_node(tree, type_nodes, ty_id)
+
+    if nid ≺ 0 then return false
+
+    let list<int> ks ← sexp.kids_of(tree, nid)
+    let string tag ← kids_head_sym(tree, ks)
+
+    if tag ≡ "primitive" and ks.length() ≽ 2 then return sexp.text(tree, ks[1]) ≡ "int"
+
+    if tag ≡ "sized-numeric" and ks.length() ≽ 3 and sexp.text(tree, ks[1]) ≡ "int" {
+        return is_i64_or_wide_int_width(tree, ks[2])
+    }
+
+    return false
+}
+
+# Returns `TY_INT`, `TY_TEXT`, or `0` when unsupported; the constants are
+# declared in this file. The scalar code lets emitter.fab select supported
+# operand handling. See `is_i64_or_wide_int_width` for how width forms qualify
+# for reductions; this classifier accepts only primitive int/string and sized
+# i64 integer types.
+@ public
+fn classify_type_code(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
+    let int nid ← resolve_alias_node(tree, type_nodes, ty_id)
+
+    if nid ≺ 0 then return 0
+
+    let list<int> ks ← sexp.kids_of(tree, nid)
+    let string tag ← kids_head_sym(tree, ks)
+
+    if tag ≡ "primitive" and ks.length() ≽ 2 {
+        let string p ← sexp.text(tree, ks[1])
+
+        if p ≡ "int" then return TY_INT
+
+        if p ≡ "string" then return TY_TEXT
+
+        return 0
+    }
+
+    if tag ≡ "sized-numeric" and ks.length() ≽ 3 and sexp.text(tree, ks[1]) ≡ "int" {
+        if sexp.is_symbol(tree, ks[2]) and sexp.text(tree, ks[2]) ≡ "i64" then return TY_INT
+    }
+
+    return 0
+}
+
+# Human-readable refusal reason for an unsupported type. Keep these descriptions
+# about the source construct, not internal S-expression tags: emitter.fab uses
+# them in structured refusals when scalar classification fails.
+@ public
+fn classify_type_refusal(sexp.Tree tree, list<int> type_nodes, int ty_id) → string {
+    let int nid ← resolve_alias_node(tree, type_nodes, ty_id)
+
+    if nid ≺ 0 then return "type outside the scalar subset"
+
+    let list<int> ks ← sexp.kids_of(tree, nid)
+    let string tag ← kids_head_sym(tree, ks)
+
+    if tag ≡ "ref" and ks.length() ≽ 2 and sexp.text(tree, ks[1]) ≡ "copy" {
+        return "copy marker"
+    }
+
+    return describe_type_parts(tree, tag, ks)
+}
+
+# Convert HIR declaration tags into readable names for emitter refusals; unknown
+# tags pass through so diagnostics retain information rather than hiding it.
+@ public
+fn item_construct_name(string ktag) → string {
+    switch ktag {
+        case "function" { return "function declaration" }
+        case "constant" { return "module constant" }
+        case "struct" { return "genus declaration" }
+        case "enum" { return "enum declaration" }
+        case "interface" { return "interface declaration" }
+        case "type-alias" { return "type alias" }
+        case "schema" { return "schema declaration" }
+        case "import" { return "import (library modules)" }
+    }
+
+    return ktag
+}
+
+# Child IDs exclude the parent list head. Search only list children and return
+# the matching child's node ID, or -1 when absent.
+@ public
+fn find_child_by_tag(sexp.Tree tree, int parent_id, string tag) → int {
+    let list<int> ks ← sexp.kids_of(tree, parent_id)
+
+    for range 1 ‥ ks.length() let i {
+        let int cid ← ks[i]
+
+        if sexp.is_list(tree, cid) {
+            let list<int> cks ← sexp.kids_of(tree, cid)
+
+            if cks.length() ≻ 0 and sexp.is_symbol(tree, cks[0]) and sexp.text(tree, cks[0]) ≡ tag {
+                return cid
+            }
+        }
+    }
+
+    return -1
+}
+
+# Return the head symbol of a materialized child list, or empty text when its
+# head is absent or not a symbol; callers can reuse kids_of's result.
+fn kids_head_sym(sexp.Tree tree, list<int> ks) → string {
+    if ks.length() ≡ 0 then return ""
+
+    if ¬sexp.is_symbol(tree, ks[0]) then return ""
+
+    return sexp.text(tree, ks[0])
+}
+
+@ public
+fn head_sym(sexp.Tree tree, int id) → string {
+    if ¬sexp.is_list(tree, id) then return ""
+
+    let list<int> kids ← sexp.kids_of(tree, id)
+
+    if kids.length() ≡ 0 then return ""
+
+    if ¬sexp.is_symbol(tree, kids[0]) then return ""
+
+    return sexp.text(tree, kids[0])
+}
+
+@ public
+fn is_nil(sexp.Tree tree, int id) → bool {
+    return sexp.is_symbol(tree, id) and sexp.text(tree, id) ≡ "#nil"
+}
+
+@ public
+fn is_true(sexp.Tree tree, int id) → bool {
+    if ¬sexp.is_symbol(tree, id) then return false
+
+    let string t ← sexp.text(tree, id)
+    return t ≡ "#true" or t ≡ "#t"
+}
+
+@ public
+fn def_key(sexp.Tree tree, int id) → string {
+    let list<int> ks ← sexp.kids_of(tree, id)
+
+    if ks.length() ≢ 3 then return ""
+
+    return "§:§"(sexp.text(tree, ks[1]), sexp.text(tree, ks[2]))
+}
+
+# HIR atoms are text in the S-expression tree. Invalid integer text uses the
+# explicit fallback (-1 here, zero for i128 below), avoiding unchecked parsing.
+@ public
+fn parse_int_atom(sexp.Tree tree, int id) → int {
+    let string raw ← sexp.text(tree, id)
+    let int v ↤ raw ⊥ -1
+    return v
+}
+
+@ public
+fn parse_i128_atom(sexp.Tree tree, int id) → i128 {
+    let string raw ← sexp.text(tree, id)
+    let i128 v ↤ raw ⊥ 0
+    return v
+}
+
+# Recursively inspect the module subtree for a `(family ...)` pattern before
+# emission; a non-list node cannot contain a matching pattern.
+@ public
+fn scan_family_pattern(sexp.Tree tree, int id) → bool {
+    if ¬sexp.is_list(tree, id) then return false
+
+    let list<int> ks ← sexp.kids_of(tree, id)
+
+    if ks.length() ≻ 0 and sexp.is_symbol(tree, ks[0]) and sexp.text(tree, ks[0]) ≡ "family" {
+        return true
+    }
+
+    for from ks let child {
+        if scan_family_pattern(tree, child) then return true
+    }
+
+    return false
+}
+
+# These labels are user-facing explanations for refusals, not type-system
+# decisions. Keep them aligned with the shapes recognized by the type table.
+fn describe_primitive(string name) → string {
+    switch name {
+        case "float" { return "float type" }
+        case "bool" { return "boolean type" }
+        case "void" { return "value-less type" }
+    }
+
+    return "type outside the scalar subset"
+}
+
+@ public
+fn describe_type_node(sexp.Tree tree, int nid) → string {
+    if nid ≺ 0 then return "type outside the scalar subset"
+
+    let list<int> ks ← sexp.kids_of(tree, nid)
+    let string tag ← kids_head_sym(tree, ks)
+
+    return describe_type_parts(tree, tag, ks)
+}
+
+fn describe_type_parts(sexp.Tree tree, string tag, list<int> ks) → string {
+    switch tag {
+        case "primitive" {
+            if ks.length() ≽ 2 then return describe_primitive(sexp.text(tree, ks[1]))
+        }
+        case "sized-numeric" {
+            if ks.length() ≽ 2 and sexp.text(tree, ks[1]) ≡ "float" then return "float type"
+
+            return "sized integer type"
+        }
+        case "modular-word" { return "wrapping, saturating, or policy numeric type" }
+        case "saturating-word" { return "wrapping, saturating, or policy numeric type" }
+        case "policy-float" { return "wrapping, saturating, or policy numeric type" }
+        case "array" { return "list type" }
+        case "bounded-array" { return "list type" }
+        case "ranged-array" { return "list type" }
+        case "map" { return "map type" }
+        case "ledger" { return "map type" }
+        case "set" { return "set type" }
+        case "queue" { return "queue or stack type" }
+        case "bounded-queue" { return "queue or stack type" }
+        case "stack" { return "queue or stack type" }
+        case "bounded-stack" { return "queue or stack type" }
+        case "struct" { return "genus type" }
+        case "enum" { return "enum type" }
+        case "interface" { return "interface type" }
+        case "option" { return "optional (nullable) type" }
+        case "union" { return "union type" }
+        case "tuple" { return "tuple type" }
+        case "func" { return "function value type" }
+        case "param" { return "generic type" }
+        case "applied" { return "generic type" }
+    }
+
+    return "type outside the scalar subset"
+}
+
+# Binary operator labels likewise turn HIR tags into readable refusal text.
+@ public
+fn binary_name(string op) → string {
+    switch op {
+        case "add" { return "addition" }
+        case "sub" { return "subtraction" }
+        case "mul" { return "multiplication" }
+        case "div" { return "division" }
+        case "mod" { return "remainder" }
+        case "true-div" { return "true division" }
+        case "dot" { return "tensor product operator" }
+        case "cross" { return "tensor product operator" }
+        case "tensor-product" { return "tensor product operator" }
+        case "hadamard" { return "tensor product operator" }
+        case "hadamard-div" { return "tensor product operator" }
+        case "eq" { return "equality" }
+        case "not-eq" { return "equality" }
+        case "strict-eq" { return "equality" }
+        case "strict-not-eq" { return "equality" }
+        case "approx-eq" { return "approximate equality" }
+        case "approx-not-eq" { return "approximate equality" }
+        case "fuzzy-eq" { return "approximate equality" }
+        case "fuzzy-not-eq" { return "approximate equality" }
+        case "lt" { return "comparison" }
+        case "gt" { return "comparison" }
+        case "lt-eq" { return "comparison" }
+        case "gt-eq" { return "comparison" }
+        case "and" { return "logical operator" }
+        case "or" { return "logical operator" }
+        case "coalesce" { return "null coalescing" }
+        case "bit-and" { return "bitwise operator" }
+        case "bit-or" { return "bitwise operator" }
+        case "bit-xor" { return "bitwise operator" }
+        case "shl" { return "shift operator" }
+        case "shr" { return "shift operator" }
+        case "is" { return "type test" }
+        case "is-not" { return "type test" }
+        case "in-range" { return "range membership" }
+        case "not-in-range" { return "range membership" }
+        case "between" { return "range membership" }
+        case "not-between" { return "range membership" }
+    }
+
+    return "binary expression"
+}
+
+# Map expression tags to names used when emitter.fab refuses an unsupported
+# construct. Preserve explicit names for special unsupported forms; unknown tags
+# remain visible through the fallback below.
+@ public
+fn construct_name(string tag) → string {
+    switch tag {
+        case "path" { return "path" }
+        case "literal" { return "literal" }
+        case "empty" { return "empty collection (vacua)" }
+        case "binary" { return "binary expression" }
+        case "unary" { return "unary expression" }
+        case "call" { return "call" }
+        case "method-call" { return "method call" }
+        case "field" { return "field access" }
+        case "index" { return "index access" }
+        case "block-expr" { return "block expression" }
+        case "if" { return "conditional" }
+        case "match" { return "discerne or switch" }
+        case "policy-dispatch" { return "compile-time policy dispatch" }
+        case "policy-test" { return "compile-time policy predicate" }
+        case "loop" { return "loop" }
+        case "while" { return "while loop" }
+        case "for" { return "iteration loop" }
+        case "for-lockstep" { return "lockstep iteration loop" }
+        case "for-fields" { return "concrete field walk iteration loop" }
+        case "map-fields" { return "concrete field map expression" }
+        case "for-range" { return "range-product iteration loop" }
+        case "reduction" { return "reduction" }
+        case "carried-reduction" { return "reducta_carry_target_unsupported" }
+        case "carried-reduce" { return "carried_reduce" }
+        case "scan" { return "scan" }
+        case "sort" { return "sort expression" }
+        case "shaped-conversion" { return "shaped_conversion_target_unsupported" }
+        case "shaped-conversion-assign" { return "shaped_conversion_target_unsupported" }
+        case "shaped-compare" { return "shaped_compare_target_unsupported" }
+        case "range" { return "range value" }
+        case "assign" { return "assignment" }
+        case "conversion-assign" { return "conversion assignment" }
+        case "array" { return "list literal" }
+        case "struct-literal" { return "genus literal" }
+        case "tuple" { return "tuple" }
+        case "output" { return "print as a value" }
+        case "format-call" { return "formatted text" }
+        case "read-line" { return "input read" }
+        case "compile-time" { return "compile-time evaluation" }
+        case "embed" { return "file embed" }
+        case "assert" { return "assertion" }
+        case "panic" { return "panic" }
+        case "throw" { return "error channel throw" }
+        case "handled" { return "error channel handler" }
+        case "trap" { return "error channel capture" }
+        case "call-default" { return "error channel call default" }
+        case "closure" { return "closure" }
+        case "legacy-suspend" { return "await" }
+        case "return-await" { return "await" }
+        case "await" { return "await" }
+        case "yield" { return "yield" }
+        case "ascribe" { return "type ascription" }
+        case "conversion" { return "value conversion" }
+        case "widen" { return "integer widening" }
+        case "route" { return "stream route" }
+        case "ref" { return "reference" }
+        case "deref" { return "reference" }
+        case "type-check" { return "type test" }
+        case "copy-into" { return "copy-into statement" }
+        case "sink-into" { return "sink-into statement" }
+        case "format" { return "format operator" }
+        case "marked" { return "value-side copy or own marker" }
+        case "error" { return "error placeholder" }
+    }
+
+    return tag
+}

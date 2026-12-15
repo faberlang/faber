@@ -1,0 +1,38 @@
++++ toml
+embed = true
+term = "itera"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "ratio_type", "labeled_type_argument", "typed_constructor", "field_list", "field_init", "field_key", "itera_stmt", "itera_binding", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "A record's integer fields are walked by name and value."
+syntax = "for from <record> at [name] let value { }"
+related = ["apud", "itera", "ratio"]
+locale = "en"
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let record<apples: int, pears: int, plums: int> harvest ← record<apples: int, pears: int, plums: int> { apples = 12, pears = 19, plums = 29 }
+    mut int total ← 0
+    mut int count ← 0
+
+    for from harvest at [name] let value {
+        total ← total + value
+        count ← count + 1
+    }
+
+    console.out ⇇ "§\n"(count)
+    console.out ⇇ "§\n"(total)
+}
+
++++ text stdout
+3
+60

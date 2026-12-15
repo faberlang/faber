@@ -1,0 +1,402 @@
+#!/usr/bin/env python3
+"""Stage-1 ratchet: the exported file set never grows private planning citations.
+
+Public code must not cite private planning codes or paths. The public export
+(scripta/public-paths.txt) already scrubs tracker handles and host names
+from blobs, but the citations themselves live in comments and help text of the
+public files, and code families such as the DECISIONS codes pass through the
+export verbatim -- a public CLI help line that says "(D16.1 migration)" cites a
+document the public repository does not contain. The citations should drain
+from the tree; until they do, they must never grow.
+
+This gate scans every tracked file of the exported file set (the same kept-rule
+predicate scripta/export-public/export_rules.py builds from paths.txt) as a
+plain regex over raw file text, comments included, and compares each class
+count with a committed budget. The ratchet only goes down: a new citation fails
+the gate, and `--lower` rewrites cells that drifted below their budget. Files
+with a NUL byte in the first 8 KiB are binary and skipped (same rule as
+export_rules.transform); untracked files are not part of the export and not
+scanned.
+
+Budget file (default `<root>/scripta/planning-hygiene-budget.toml`, read with
+`tomllib`):
+
+    [public_set]
+    source = "scripta/public-paths.txt (the exported file set)"
+
+    [budget]
+    docs_factory = 75
+    ...
+
+A missing cell counts as 0. Classes (each names the family it counts):
+
+  docs_factory   `docs/factory` path citations
+  need_handle    tracker handles: needs/wants/tasks/handles/memos + 7-8 hex
+                 (the same shape scripta/export-public/replace-text.txt scrubs)
+  decision_code  DECISIONS codes, `D3.4` shape
+  unit_code      unit codes, `U9-6b` shape
+  arch_code      architecture codes, `ARCH-U3` shape
+  pgc_code       kernel-contract codes, PGC prefix followed by a task code
+  stage_ref      validation-ladder stages, `Stage 4` / `stage 4b` shape
+  sprint_code    sprint codes, `S01-9` shape
+
+Usage:
+  scripta/check-planning-hygiene [--root <dir>] [--budget-file <file>]
+                                 [--paths-file <file>]
+  scripta/check-planning-hygiene --init [--force] [...]
+  scripta/check-planning-hygiene --lower [...]
+
+The default action is CHECK. `--init` scans the exported set and writes the
+budget; it refuses to overwrite an existing file unless `--force` is given.
+`--lower` rewrites every cell whose budget is above the current count down to
+the current count, prints each change, and never raises a cell. No action runs
+cargo. The default paths policy is `<root>/scripta/public-paths.txt`;
+`--paths-file` overrides it (used by the fixture test).
+
+Exit codes: 0 at or below budget (a lowerable cell prints a notice), 1 a cell
+exceeded budget, 2 usage, missing/malformed budget or paths file, or a broken
+git tree.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+
+if sys.version_info < (3, 11):
+    print(
+        "check-planning-hygiene: Python 3.11 or newer is required",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+
+import tomllib
+from pathlib import Path
+
+DEFAULT_ROOT = Path(__file__).resolve().parent.parent
+BUDGET_BASENAME = "planning-hygiene-budget.toml"
+PATHS_REL = "scripta/public-paths.txt"
+BINARY_SNIFF = 8192
+
+# Each class is a private-planning citation family over raw file text. A hit is
+# a comment or help-text reference to planning the public repository does not
+# contain; the plain-text scan is deliberate (see check-open-core-boundary).
+DOCS_FACTORY_RE = re.compile(r"docs/factory\b")  # a pattern this gate scans for, never opened
+NEED_HANDLE_RE = re.compile(
+    r"(?i)\b(?:needs?|wants?|tasks?|handles?|memos?)[ \t]+`?[0-9a-f]{7,8}`?\b"
+)
+DECISION_CODE_RE = re.compile(r"\bD\d+\.\d+\b")
+UNIT_CODE_RE = re.compile(r"\bU\d+-[0-9a-z]+\b")
+ARCH_CODE_RE = re.compile(r"\bARCH-[A-Za-z0-9]+\b")
+PGC_CODE_RE = re.compile(r"\bPGC-[A-Za-z0-9]+\b")
+STAGE_REF_RE = re.compile(r"\b[Ss]tage[ \t]+[0-9][0-9a-z]*\b")
+SPRINT_CODE_RE = re.compile(r"\bS\d{2}-\d+\b")
+
+# (class name, compiled pattern) in budget-table order.
+CLASSES = (
+    ("docs_factory", DOCS_FACTORY_RE),
+    ("need_handle", NEED_HANDLE_RE),
+    ("decision_code", DECISION_CODE_RE),
+    ("unit_code", UNIT_CODE_RE),
+    ("arch_code", ARCH_CODE_RE),
+    ("pgc_code", PGC_CODE_RE),
+    ("stage_ref", STAGE_REF_RE),
+    ("sprint_code", SPRINT_CODE_RE),
+)
+CLASS_NAMES = tuple(name for name, _pattern in CLASSES)
+
+
+class HygieneError(Exception):
+    """A fail-closed condition reported on stderr with exit 2."""
+
+
+# ── exported-file-set selection ────────────────────────────────────────────
+
+
+def load_kept(paths_file: Path):
+    """Build the kept-path predicate from a paths policy file.
+
+    Same semantics as export_rules._load_kept over
+    scripta/public-paths.txt: a path is kept when it matches any rule;
+    `regex:` lines are regexes, every other line is an escaped prefix. The
+    fixture test pins this predicate against export_rules.KEPT.
+    """
+    try:
+        text = paths_file.read_text(encoding="utf-8")
+    except OSError as err:
+        raise HygieneError(f"cannot read paths policy {paths_file}: {err}") from err
+    rules = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        rules.append(
+            re.compile(
+                line[len("regex:"):] if line.startswith("regex:") else "^" + re.escape(line)
+            )
+        )
+    return lambda path: any(rule.match(path) for rule in rules)
+
+
+def tracked_files(root: Path) -> list[str]:
+    """List the files git tracks under root (the export draws from commits)."""
+    result = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=root, capture_output=True
+    )
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise HygieneError(f"git ls-files failed under {root}: {detail}")
+    return [os.fsdecode(path) for path in result.stdout.split(b"\0") if path]
+
+
+# ── scanning ───────────────────────────────────────────────────────────────
+
+
+def scan(root: Path, kept) -> tuple[dict, dict]:
+    """Count every class over the kept tracked files.
+
+    Returns (observed, per_file): `observed[class]` is the total count and
+    `per_file[class]` maps a root-relative path to its count.
+    """
+    observed = {name: 0 for name in CLASS_NAMES}
+    per_file: dict[str, dict[str, int]] = {}
+    for rel in tracked_files(root):
+        if not kept(rel):
+            continue
+        path = root / rel
+        try:
+            raw = path.read_bytes()
+        except OSError as err:
+            raise HygieneError(f"cannot read {rel}: {err}") from err
+        if b"\0" in raw[:BINARY_SNIFF]:
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        for name, pattern in CLASSES:
+            count = len(pattern.findall(text))
+            if count:
+                observed[name] += count
+                per_file.setdefault(name, {})[rel] = count
+    return observed, per_file
+
+
+# ── budget file ────────────────────────────────────────────────────────────
+
+
+def render_budget(source: str, budget: dict) -> str:
+    """Serialize the budget with classes in table order."""
+    lines = [
+        "# generated by check-planning-hygiene --init; cells only go down, use --lower",
+        "",
+        "[public_set]",
+        f'source = "{source}"',
+        "",
+        "[budget]",
+    ]
+    for name in CLASS_NAMES:
+        lines.append(f"{name} = {int(budget.get(name, 0))}")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def load_budget(path: Path) -> tuple[str, dict]:
+    """Read and validate the budget file, or raise a HygieneError."""
+    if not path.is_file():
+        raise HygieneError(f"budget file not found: {path}")
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as err:
+        raise HygieneError(f"budget file is malformed: {path}: {err}") from err
+    public_set = data.get("public_set")
+    if not isinstance(public_set, dict):
+        raise HygieneError(f"budget file is malformed: {path}: missing [public_set]")
+    source = public_set.get("source", PATHS_REL)
+    if not isinstance(source, str):
+        raise HygieneError(
+            f"budget file is malformed: {path}: public_set.source must be a string"
+        )
+    raw_budget = data.get("budget", {})
+    if not isinstance(raw_budget, dict):
+        raise HygieneError(f"budget file is malformed: {path}: [budget] must be a table")
+    budget: dict[str, int] = {}
+    for name, value in raw_budget.items():
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise HygieneError(
+                f"budget file is malformed: {path}: budget.{name} must be an integer"
+            )
+        budget[name] = value
+    return source, budget
+
+
+def write_budget(path: Path, text: str) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    except OSError as err:
+        raise HygieneError(f"cannot write budget file {path}: {err}") from err
+
+
+# ── commands ───────────────────────────────────────────────────────────────
+
+
+def run_init(root: Path, budget_file: Path, paths_file: Path, force: bool) -> int:
+    if budget_file.exists() and not force:
+        raise HygieneError(
+            f"budget file already exists: {budget_file} (use --force to overwrite)"
+        )
+    kept = load_kept(paths_file)
+    observed, _per_file = scan(root, kept)
+    source = paths_file.resolve().relative_to(root.resolve()).as_posix()
+    write_budget(budget_file, render_budget(source, observed))
+    total = sum(observed.values())
+    print(f"init: wrote {budget_file} ({total} citations)")
+    return 0
+
+
+def run_lower(root: Path, budget_file: Path, paths_file: Path) -> int:
+    source, budget = load_budget(budget_file)
+    kept = load_kept(paths_file)
+    observed, _per_file = scan(root, kept)
+    lowered: dict[str, int] = {}
+    changes: list[tuple[str, int, int]] = []
+    for name in CLASS_NAMES:
+        old = budget.get(name, 0)
+        new = min(old, observed[name])  # never raise a cell
+        lowered[name] = new
+        if new != old:
+            changes.append((name, old, new))
+    write_budget(budget_file, render_budget(source, lowered))
+    for name, old, new in changes:
+        print(f"lower {name}: {old} -> {new}")
+    if not changes:
+        print("lower: no budget cell is above the current count")
+    return 0
+
+
+def run_check(root: Path, budget_file: Path, paths_file: Path) -> int:
+    _source, budget = load_budget(budget_file)
+    kept = load_kept(paths_file)
+    observed, per_file = scan(root, kept)
+    rows: list[tuple[str, int, int]] = []
+    failures: list[tuple[str, int, int]] = []
+    lowerable = False
+    total = 0
+    for name in CLASS_NAMES:
+        budgeted = budget.get(name, 0)
+        count = observed[name]
+        total += count
+        if count or budgeted:
+            rows.append((name, budgeted, count))
+        if count > budgeted:
+            failures.append((name, budgeted, count))
+        elif count < budgeted:
+            lowerable = True
+
+    if rows:
+        class_width = max(len("class"), max(len(row[0]) for row in rows))
+        print(f"{'class':<{class_width}} {'budget':>6} {'observed':>8}")
+        for name, budgeted, count in rows:
+            print(f"{name:<{class_width}} {budgeted:>6} {count:>8}")
+
+    if failures:
+        for name, budgeted, count in failures:
+            print(f"FAIL {name}: observed {count} > budget {budgeted}")
+            contributing = sorted(
+                per_file.get(name, {}).items(),
+                key=lambda item: (-item[1], item[0]),
+            )
+            for rel, file_count in contributing[:10]:
+                print(f"  {rel}: {file_count}")
+        print("error: remove the new private planning citation (do not raise the budget)")
+        return 1
+
+    if lowerable:
+        print("notice: budget can be lowered: run scripta/check-planning-hygiene --lower")
+    print(f"ok: planning hygiene at or below budget ({total} citations)")
+    return 0
+
+
+# ── entry point ────────────────────────────────────────────────────────────
+
+
+def usage(stream=sys.stderr) -> None:
+    print(
+        "usage: check-planning-hygiene [--root <dir>] [--budget-file <file>] "
+        "[--paths-file <file>] [--init [--force] | --lower]",
+        file=stream,
+    )
+
+
+def parse_args(argv: list[str]):
+    """Return (action, root, budget_file, paths_file, force), or None on a usage error."""
+    root = DEFAULT_ROOT
+    budget_file: Path | None = None
+    paths_file: Path | None = None
+    action = "check"
+    force = False
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg == "--root" and index + 1 < len(argv):
+            index += 1
+            root = Path(argv[index])
+        elif arg == "--budget-file" and index + 1 < len(argv):
+            index += 1
+            budget_file = Path(argv[index])
+        elif arg == "--paths-file" and index + 1 < len(argv):
+            index += 1
+            paths_file = Path(argv[index])
+        elif arg == "--init":
+            if action == "lower":
+                return None
+            action = "init"
+        elif arg == "--lower":
+            if action == "init":
+                return None
+            action = "lower"
+        elif arg == "--force":
+            force = True
+        elif arg in ("-h", "--help"):
+            return "help", root, budget_file, paths_file, False
+        else:
+            return None
+        index += 1
+    if force and action != "init":
+        return None
+    if budget_file is None:
+        budget_file = root / "scripta" / BUDGET_BASENAME
+    if paths_file is None:
+        paths_file = root / PATHS_REL
+    return action, root, budget_file, paths_file, force
+
+
+def main(argv: list[str] | None = None) -> int:
+    parsed = parse_args(sys.argv[1:] if argv is None else argv)
+    if parsed is None:
+        usage()
+        return 2
+    action, root, budget_file, paths_file, force = parsed
+    if action == "help":
+        usage(sys.stdout)
+        return 0
+    if not paths_file.resolve().is_relative_to(root.resolve()):
+        print(
+            f"error: --paths-file must be within --root: {paths_file}",
+            file=sys.stderr,
+        )
+        usage()
+        return 2
+    try:
+        if action == "init":
+            return run_init(root, budget_file, paths_file, force)
+        if action == "lower":
+            return run_lower(root, budget_file, paths_file)
+        return run_check(root, budget_file, paths_file)
+    except HygieneError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

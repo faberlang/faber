@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The route set exercised here spans process, clock and entropy on runner and
+# Go; Go leaf tests pin OS bytes, UUID shape, process faults and exit status.
+
+main {
+    let void ? ← call 'tempus:dormiet' (0) ↦ void
+    let int before ← call 'tempus:monotonicum' ↦ int
+    let int after ← call 'tempus:monotonicum' ↦ int
+    assert after ≽ before
+    let void ? ← call 'aleator:semina' (7) ↦ void
+    let int first ← call 'aleator:sortire' ([1, 9]) ↦ int
+    let void ? ← call 'aleator:semina' (7) ↦ void
+    let int second ← call 'aleator:sortire' ([1, 9]) ↦ int
+    assert first ≡ second
+    let string id ← call 'aleator:uuid' ↦ string
+    assert id.length() ≡ 36
+    let int pid ← call 'processus:identitas' ↦ int
+    assert pid ≻ 0
+    let string cwd ← call 'processus:sedes' ↦ string
+    assert cwd.length() ≻ 0
+    let string output ← call 'processus:exsequi' ("printf leaves-ok") ↦ string
+    assert output ≡ "leaves-ok"
+    console.out ⇇ "§\n"( "leaves-ok")
+}
+
++++ text stdout
+leaves-ok

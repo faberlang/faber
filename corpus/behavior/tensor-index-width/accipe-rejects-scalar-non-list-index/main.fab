@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_width_test.rs::accipe_rejects_scalar_non_list_index"
+locale = "la"
+diagnostics = ["E1276"]
+
++++ faber
+functio bad(tf32[16] input, textus idx) → f32 {
+    redde input.accipe(idx) ⊥ 0.0
+}

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/empty_dense_test.rs::inferred_constructor_typed_zero_without_expected_type_is_named_error"
+locale = "en"
+diagnostics = ["E1371"]
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"( _ {})
+}

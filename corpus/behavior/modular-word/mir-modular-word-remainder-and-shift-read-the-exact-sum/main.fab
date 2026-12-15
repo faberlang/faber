@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::mir_modular_word_remainder_and_shift_read_the_exact_sum"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit modulus<u8> a ← 200
+    sit modulus<u8> b ← 100
+    sit modulus<u8> rest ← (a + b) % 7
+    sit modulus<u8> shifted ← a + b ⇒ 1
+    console.out ⇇ "§\n"(rest)
+    console.out ⇇ "§\n"(shifted)
+}
+
++++ text stdout
+6
+150

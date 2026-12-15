@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::resolves_method_call_type"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus S {
+    functio m() → numerus {
+        redde 42
+    }
+}
+
+functio test() → numerus {
+    sit S s ← S {}
+    redde s.m()
+}

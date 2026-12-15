@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-hir-rust/src/expr/type_check_emit_test.rs::optional_type_test_checks_presence_before_the_payload_tag"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An optional int tests present-then-int; absence is not an int.
+fn probe(int ∪ none x) → bool {
+    return x ⊨ int
+}
+
+fn probe_not(int ∪ none x) → bool {
+    return x ⊭ int
+}
+
+main {
+    console.out ⇇ "§\n"(probe(3))
+    console.out ⇇ "§\n"(probe(null))
+    console.out ⇇ "§\n"(probe_not(3))
+    console.out ⇇ "§\n"(probe_not(null))
+}
+
++++ text stdout
+true
+false
+false
+true

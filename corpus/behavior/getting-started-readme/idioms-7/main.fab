@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+edition = "hyginus"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let vf32[3] a ↤ [1.0, 2.0, 3.0]
+    let vf32[3] b ↤ [4.0, 5.0, 6.0]
+    let _ dot ← a ⋅ b
+    let _ outer ← a ⊗ b
+    let _ had ← a ⊙ b
+    let _ quot ← a ⊘ b
+    let _ cross ← a × b
+    let _ gram ← outer ⋅ outer ⊺
+    console.out ⇇ "§ § § § §\n"(dot, had, quot, cross, gram)
+}

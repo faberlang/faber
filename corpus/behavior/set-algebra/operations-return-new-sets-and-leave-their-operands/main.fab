@@ -1,0 +1,53 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/runtime_test.rs::set_algebra_returns_the_expected_sets_without_mutating_its_operands"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Union, intersection, difference and symmetric difference build new sets;
+# both operands keep their members.
+main {
+    mut set<int> left ← empty
+    left.add(1)
+    left.add(2)
+    left.add(3)
+    mut set<int> right ← empty
+    right.add(3)
+    right.add(4)
+    let set<int> joined ← left.union(right)
+    let set<int> shared ← left.intersection(right)
+    let set<int> only_left ← left.difference(right)
+    let set<int> apart ← left.difference_symmetric(right)
+    mut list<int> a ← joined ↦ list<int>
+    a.sort()
+    mut list<int> b ← shared ↦ list<int>
+    b.sort()
+    mut list<int> c ← only_left ↦ list<int>
+    c.sort()
+    mut list<int> d ← apart ↦ list<int>
+    d.sort()
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(c)
+    console.out ⇇ "§\n"(d)
+    mut list<int> l ← left ↦ list<int>
+    l.sort()
+    mut list<int> r ← right ↦ list<int>
+    r.sort()
+    console.out ⇇ "§\n"(l)
+    console.out ⇇ "§\n"(r)
+    console.out ⇇ "§ §\n"(left.length(), right.length())
+}
+
++++ text stdout
+[1, 2, 3, 4]
+[3]
+[1, 2]
+[1, 2, 4]
+[1, 2, 3]
+[3, 4]
+3 2

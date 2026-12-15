@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/mir-emit-harness/src/bool_list_lift_test.rs::bool_list_lift_result_is_a_list_of_bool"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The lifted `and` result is itself a `list<bool>` and feeds `not` again.
+main {
+    let list<bool> a ← [true, false]
+    let list<bool> b ← [true, true]
+    let list<bool> both ← a and b
+    let list<bool> flipped ← ¬ both
+    console.out ⇇ "§\n"(flipped)
+}
+
++++ text stdout
+[false, true]

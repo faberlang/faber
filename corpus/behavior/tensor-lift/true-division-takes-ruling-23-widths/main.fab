@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/tensor_lift_test.rs::true_division_takes_ruling_23_widths_and_traps_an_integer_zero_divisor"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# True division takes ruling-23 widths: u8 lanes divide into f32 exactly.
+incipit {
+    sit tensor<u8, [3]> a ← [1, 2, 3] ↦ tensor<u8, [3]>
+    sit tensor<u8, [3]> b ← [2, 4, 4] ↦ tensor<u8, [3]>
+    sit tensor<f32, [3]> r ← a ÷ 2
+    sit tensor<f32, [3]> s ← a ÷ b
+    console.out ⇇ "§\n"(r.flatten())
+    console.out ⇇ "§\n"(s.flatten())
+}
+
++++ text stdout
+[0.5, 1.0, 1.5]
+[0.5, 0.5, 0.75]

@@ -1,0 +1,26 @@
++++ toml
+embed = true
+term = "variant-parent-ambiguous"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "expression"]
+category = "variant"
+canonical = false
+summary = "A variant must have a unique parent application in a type-test match."
+syntax = "casu a"
+locale = "la"
+diagnostic = "E1929"
+diagnostics = ["E1929"]
+
+[case.expect]
+check_only = true
+
++++ faber
+discretio V<T> { a }
+genus P { sit numerus x }
+functio f(V<numerus> ∪ V<textus> ∪ P u) {
+    discerne u {
+        casu a { tacet }
+        casu P sit p { tacet }
+        ceterum { tacet }
+    }
+}

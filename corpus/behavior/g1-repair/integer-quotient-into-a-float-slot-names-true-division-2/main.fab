@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/g1_repair_test.rs::integer_quotient_into_a_float_slot_names_true_division"
+locale = "la"
+diagnostics = ["E0905"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+sit numerus a ← 7
+sit fractus f ← a
+console.out ⇇ "§\n"( f)
+}

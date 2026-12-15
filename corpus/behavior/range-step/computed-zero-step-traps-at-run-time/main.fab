@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/range_step_test.rs::computed_zero_step_traps_at_run_time"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "range step must be positive"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A step that is positive at first and becomes zero only at run time traps
+# when the second walk starts; the first walk's output is kept.
+main {
+    mut int s ← 1
+
+    for exclusive 2 step s let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    s ← 0
+
+    for exclusive 2 step s let j {
+        console.out ⇇ "§\n"(j)
+    }
+}
+
++++ text stdout
+0
+1

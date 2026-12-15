@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+summary = "A u32 kernel entry result reaches the caller without a tensor wrapper."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel identity(u32 value) → u32 {
+    return value
+}
+
+main {
+    let u32 value ← 4000000000
+    console.out ⇇ "§\n"(identity(value))
+}
+
++++ text stdout
+4000000000

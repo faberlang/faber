@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# Cargo-backed measurement / completeness gates.
+#
+# Law: these compile and run tests. They belong on validation step 4a of ./scripta/test,
+# never on validation step 1. validation step 1 is cheap-only (rg/python/fmt). See scripta/test
+# header "cheap-first law".
+#
+# Invoked by ./scripta/test --stage 4a (and by --stage 4 / 1-4 / --full).
+
+set -uo pipefail
+
+cd "$(dirname "$0")/.."
+
+GATES=(reader-pack compat features mir-coverage hir-coverage target-fab)
+GATE_SPECS=()
+SELECTED=()
+LIST=0
+
+usage() {
+  cat <<'EOF'
+usage: ./scripta/check-measurement-gates [--gate NAME ...] [--list]
+
+Gates:
+  reader-pack   reader-pack completeness
+  compat        compatibility measurements and freshness
+  features      minimal-feature cargo checks
+  mir-coverage  MIR target coverage
+  hir-coverage  HIR target coverage
+  target-fab    checked-in target policy Rust freshness (requires faber and Rust emitter)
+
+Without --gate, every gate runs. Failures do not prevent later gates from
+running; the final table reports each gate and the command exits nonzero if
+any selected gate failed.
+EOF
+}
+
+while (($#)); do
+  case "$1" in
+    --gate)
+      if (($# < 2)) || [[ -z "$2" ]]; then
+        echo "error: --gate requires a name" >&2
+        exit 2
+      fi
+      GATE_SPECS+=("$2")
+      shift 2
+      ;;
+    --list)
+      LIST=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "error: unknown option: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+if ((${#GATE_SPECS[@]} > 0)); then
+  for spec in "${GATE_SPECS[@]}"; do
+    found=0
+    for gate in "${GATES[@]}"; do
+      if [[ "$spec" == "$gate" ]]; then found=1; break; fi
+    done
+    if [[ "$found" == 0 ]]; then
+      echo "error: --gate matched no gate: $spec" >&2
+      echo "available gates: ${GATES[*]}" >&2
+      exit 2
+    fi
+    duplicate=0
+    for gate in "${SELECTED[@]}"; do
+      [[ "$gate" == "$spec" ]] && duplicate=1
+    done
+    [[ "$duplicate" == 1 ]] || SELECTED+=("$spec")
+  done
+fi
+
+if [[ "$LIST" == 1 ]]; then
+  for gate in "${GATES[@]}"; do printf '%s\n' "$gate"; done
+  exit 0
+fi
+
+if ((${#GATE_SPECS[@]} == 0)); then
+  SELECTED=("${GATES[@]}")
+fi
+
+run_step() {
+  local label="$1"
+  shift
+  printf '  · %s\n' "$label"
+  "$@"
+  local rc=$?
+  if ((rc != 0)); then
+    printf '  ! %s failed (exit %s)\n' "$label" "$rc" >&2
+    return 1
+  fi
+}
+
+run_gate() {
+  local gate="$1" status=0 started=$SECONDS elapsed
+  echo "=== measurement gate · $gate ==="
+  case "$gate" in
+    target-fab)
+      run_step 'check-target-fab-generated-test.py' python3 scripta/check-target-fab-generated-test.py || status=1
+      run_step './scripta/check-target-fab-generated' ./scripta/check-target-fab-generated || status=1
+      ;;
+    reader-pack)
+      run_step './scripta/check-reader-pack-completeness' ./scripta/check-reader-pack-completeness || status=1
+      ;;
+    compat)
+      run_step 'compare-compat-json-test.py' python3 scripta/compare-compat-json-test.py || status=1
+      run_step 'compat-measure-test.py' python3 scripta/compat-measure-test.py || status=1
+      run_step './scripta/check-compat-json-freshness' ./scripta/check-compat-json-freshness || status=1
+      ;;
+    features)
+      run_step 'cargo check -p radix-module --no-default-features' cargo check -p radix-module --no-default-features || status=1
+      run_step 'cargo check -p radix-program --no-default-features' cargo check -p radix-program --no-default-features || status=1
+      run_step 'cargo check -p faber --no-default-features --features run' cargo check -p faber --no-default-features --features run || status=1
+      ;;
+    mir-coverage)
+      run_step './scripta/mir-target-coverage' ./scripta/mir-target-coverage || status=1
+      ;;
+    hir-coverage)
+      run_step './scripta/hir-target-coverage' ./scripta/hir-target-coverage || status=1
+      ;;
+  esac
+  elapsed=$((SECONDS - started))
+  GATE_SECONDS="$elapsed"
+  if ((status == 0)); then
+    GATE_RESULT=pass
+    return 0
+  fi
+  GATE_RESULT=fail
+  return 1
+}
+
+VERDICTS=()
+DURATIONS=()
+failures=0
+for gate in "${SELECTED[@]}"; do
+  if run_gate "$gate"; then
+    VERDICTS+=("$GATE_RESULT")
+  else
+    VERDICTS+=("$GATE_RESULT")
+    failures=$((failures + 1))
+  fi
+  DURATIONS+=("$GATE_SECONDS")
+done
+printf '\n%-16s %-6s %6s\n' gate verdict seconds
+for index in "${!SELECTED[@]}"; do
+  printf '%-16s %-6s %6ss\n' \
+    "${SELECTED[$index]}" "${VERDICTS[$index]}" "${DURATIONS[$index]}"
+done
+printf '=== measurement gates · %s passed, %s failed ===\n' \
+  "$(( ${#SELECTED[@]} - failures ))" "$failures"
+((failures == 0))

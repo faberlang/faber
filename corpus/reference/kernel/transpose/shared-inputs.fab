@@ -1,0 +1,48 @@
++++ toml
+term = "transpose"
+kind = "kernel"
+locale = "en"
+category = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "kernel_decl", "param_list", "parameter", "generic_params", "size_param_list", "size_param", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "itera_stmt", "itera_clause", "apud_clause", "filum_clause", "itera_binding", "expression", "assignment", "place", "additive_expr", "multiplicative_expr", "conversio_expr", "array_literal", "array_element_list", "array_element", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "literal", "nota_stmt", "incipit_stmt"]
+summary = "Repeated inputs retain each distinct producer dependency."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel fill_pair<size R, size C>(mut tensor<f32, [R, C]> a, mut tensor<f32, [R, C]> b) → void {
+    for from a at [r, c] thread lane let old {
+        a[[r, c]] ← (r * 10 + c ↦ f32)
+        b[[r, c]] ← (r * 10 + c + 3 ↦ f32)
+    }
+}
+
+@ public
+kernel combine(tensor<f32, [2, 3]> a, tensor<f32, [2, 3]> b, tensor<f32, [2, 3]> c, mut tensor<f32, [2, 3]> out) → void {
+    out ⇇ a + b + c
+}
+
+main {
+    mut tensor<f32, [2, 3]> a ← empty
+    mut tensor<f32, [2, 3]> b ← empty
+    mut tensor<f32, [2, 3]> out ← empty
+    fill_pair(mut a, mut b)
+    combine(a, a, b, mut out)
+    mut i32 errors ← 0
+
+    for exclusive 2 let r {
+        for exclusive 3 let c {
+            if out[[r, c]] ≢ ((r * 10 + c) * 3 + 3 ↦ f32) {
+                errors ← errors + 1
+            }
+        }
+    }
+
+    console.out ⇇ "§\n"(errors)
+}
+
++++ text stdout
+0

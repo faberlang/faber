@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_constant_join_test.rs::integer_and_float_slots_are_unchanged"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(numerus n) → numerus {
+    redde n + 1
+}

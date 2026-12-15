@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut u32 a ← 300
+    mut u32 b ← 400
+    let wrapping<u8> w ← a * b
+    console.out ⇇ "§\n"(w)
+
+    mut u32 c ← 100003
+    mut u32 d ← 100005
+    let wrapping<u8> wide ← c * d
+    console.out ⇇ "§\n"(wide)
+
+    mut u32 e ← 4000000001
+    mut u32 f ← 4000000003
+    let wrapping<u8> huge ← e * f
+    console.out ⇇ "§\n"(huge)
+
+    mut saturating<u8> s ← 200
+    mut u8 p ← 100
+    let wrapping<u8> ring_sum ← s + p
+    let wrapping<u8> ring_fit ← s + 255
+    let wrapping<u8> ring_wide ← s + 256
+    console.out ⇇ "§\n"(ring_sum)
+    console.out ⇇ "§\n"(ring_fit)
+    console.out ⇇ "§\n"(ring_wide)
+
+    mut u64 x ← 10000000003
+    mut saturating<u64> y ← 10000000005
+    let wrapping<u64> w64 ← x * y
+    console.out ⇇ "§\n"(w64)
+}
+
++++ text stdout
+192
+15
+3
+44
+199
+200
+7766279711452241935

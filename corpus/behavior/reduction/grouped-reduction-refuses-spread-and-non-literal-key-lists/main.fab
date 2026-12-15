@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::grouped_reduction_refuses_spread_and_non_literal_key_lists"
+locale = "la"
+diagnostics = ["E1009"]
+
++++ faber
+
+functio spread(tensor<numerus, [3]> xs, lista<numerus> ks) → tensor<numerus, [2, 4]> {
+    redde reducta via summa ex xs apud [i] pro [sparge ks]
+}

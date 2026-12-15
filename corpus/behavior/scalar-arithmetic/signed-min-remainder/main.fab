@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let int minimum ← -9223372036854775807 - 1
+    let int minus_one ← -1
+    let int zero ← 0
+    console.out ⇇ "§\n"(minimum.modulo(minus_one) ⊥ 77)
+    console.out ⇇ "§\n"(minimum.modulo(zero) ⊥ 77)
+    console.out ⇇ "§\n"(minimum.divided(minus_one) ⊥ 88)
+    console.out ⇇ "§\n"(minimum.modulo(3) ⊥ 77)
+    mut int value ← minimum
+
+    do { value.modulo_assign(minus_one) } catch e { console.out ⇇ "§\n"("unexpected") }
+
+    console.out ⇇ "§\n"(value)
+}
+
++++ text stdout
+0
+77
+88
+1
+0

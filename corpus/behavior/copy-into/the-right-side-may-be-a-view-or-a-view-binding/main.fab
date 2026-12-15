@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/copy_into_test.rs::the_right_side_may_be_a_view_or_a_view_binding"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn copy_view(tf32[3, 2] input, mut tf32[2, 3] first, mut tf32[2, 3] second) → void {
+    let tf32[2, 3] view ← input.transpose()
+    first ⇇ view
+    second ⇇ input.transpose()
+}
+
+main {
+}

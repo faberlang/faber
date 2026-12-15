@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1348"]
+
++++ faber
+fn bad(pages[1] x) → list<words[32]> {
+    return x ↦ list<words[32]> via le
+}

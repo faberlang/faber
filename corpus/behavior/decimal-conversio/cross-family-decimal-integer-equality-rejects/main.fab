@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_conversio_test.rs::cross_family_decimal_integer_equality_rejects"
+locale = "la"
+diagnostics = ["E0872"]
+
++++ faber
+functio same(d64 a, numerus n) → bivalens { redde a ≡ n }

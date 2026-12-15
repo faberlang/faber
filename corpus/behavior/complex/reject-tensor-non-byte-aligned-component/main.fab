@@ -1,0 +1,13 @@
++++ toml
+origin = "complex tensor byte codecs"
+locale = "en"
+diagnostics = ["E1353"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<b8> raw ← [0]
+    let tensor<complex<float[3, 2]>, [1]> t ← raw ↦ tensor<complex<float[3, 2]>, [1]> via le
+    console.out ⇇ "§\n"( t)
+}

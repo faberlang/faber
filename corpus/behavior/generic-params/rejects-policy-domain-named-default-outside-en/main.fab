@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+diagnostics = ["E1228"]
+
++++ faber
+import from "norma:console"
+
+enum Strategy {
+    first,
+    second
+}
+
+fn tag<via V ∈ Strategy = other>(int x) → int {
+    return x
+}
+
+main {
+    console.out ⇇ "§\n"(tag(1))
+}

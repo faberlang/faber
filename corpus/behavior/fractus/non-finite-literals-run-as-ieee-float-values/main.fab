@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-module/src/mir/infinity_literal_test.rs::non_finite_literals_run_as_ieee_float_values"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# The non-finite literals `∞`, `nonnumerus` and `-∞` run as IEEE float
+# values.
+incipit {
+    sit f32 positive ← ∞
+    sit f32 quiet ← NaN
+    sit f32 negative ← -∞
+    console.out ⇇ "§\n"(positive)
+    console.out ⇇ "§\n"(quiet)
+    console.out ⇇ "§\n"(negative)
+}
+
++++ text stdout
+inf
+NaN
+-inf

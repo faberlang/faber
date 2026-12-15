@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<b8> raw ← |ee ff ff 00 80 12 34 ff fe dd|
+    let tensor<i16, [2]> signed ← raw.slice<size 4>(1) ↦ tensor<i16, [2]> via le
+    let tensor<u16, [2]> unsigned ← raw.slice<size 4>(5) ↦ tensor<u16, [2]> via be
+    console.out ⇇ "§ §\n"(signed[0], signed[1])
+    console.out ⇇ "§ §\n"(unsigned[0], unsigned[1])
+    let tensor<i16, [2]> short ← raw.slice<size 3>(1) ↦ tensor<i16, [2]> via le ⊥ signed
+    let tensor<i16, [2]> long ← raw.slice<size 5>(1) ↦ tensor<i16, [2]> via le ⊥ signed
+    console.out ⇇ "§ §\n"(short[1], long[1])
+}
+
++++ text stdout
+-1 -32768
+4660 65534
+-32768 -32768

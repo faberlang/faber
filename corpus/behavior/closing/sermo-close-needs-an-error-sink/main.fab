@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/closing_test.rs::sermo_close_needs_an_error_sink"
+locale = "la"
+diagnostics = ["E1137"]
+
++++ faber
+functio g() → vacuum {
+sit sermo s ← ad 'runtime:echo' ("x")
+sit bivalens clausa ← s.close()
+}

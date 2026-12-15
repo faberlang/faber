@@ -1,0 +1,290 @@
++++ toml
+locale = "en"
+
++++ faber
+# Conservative evaluation-order effect analysis for Free Pascal.
+#
+# Faber evaluates operands and call arguments left to right, whereas Free Pascal
+# leaves operand and call-argument evaluation order unspecified. Any expression
+# with two operands whose order would be observable (printing, halting, or
+# writing what another reads) is refused by name.
+
+import from "norma:sexp"
+
+import from "./hir"
+
+import from "./types"
+
+@ public
+const string ORDER_CONSTRUCT = "expression whose operand order is observable (operands that print or stop, or one that writes what another reads); Free Pascal does not evaluate operands left to right"
+
+@ public
+class Fx {
+    let bool io
+    let bool halts
+    let bool mutates
+    let bool reads
+
+    fn then(Fx other) → Fx {
+        return Fx {
+            io ← self.io or other.io,
+            halts ← self.halts or other.halts,
+            mutates ← self.mutates or other.mutates,
+            reads ← self.reads or other.reads
+        }
+    }
+
+    fn conflicts(Fx other) → bool {
+        let bool output ← (self.io and (other.io or other.halts)) or (self.halts and (other.io or other.halts))
+        let bool writes ← (self.mutates and (other.reads or other.mutates)) or (other.mutates and self.reads)
+        return output or writes
+    }
+}
+
+@ public
+fn fx_none() → Fx {
+    return Fx { io ← false, halts ← false, mutates ← false, reads ← false }
+}
+
+@ public
+fn fx_reads() → Fx {
+    return Fx { io ← false, halts ← false, mutates ← false, reads ← true }
+}
+
+@ public
+fn fx_halts() → Fx {
+    return Fx { io ← false, halts ← true, mutates ← false, reads ← false }
+}
+
+@ public
+fn fx_all() → Fx {
+    return Fx { io ← true, halts ← true, mutates ← true, reads ← true }
+}
+
+@ public
+fn any_conflict(list<Fx> operands) → bool {
+    let int n ← operands.length()
+
+    for range 0 ‥ n let i {
+        for range i + 1 ‥ n let j {
+            if operands[i].conflicts(operands[j]) then return true
+        }
+    }
+
+    return false
+}
+
+@ public
+class FnEffects {
+    mut bool io
+    mut bool halts
+    mut bool shared
+}
+
+@ public
+class FnEntry {
+    let int def_id
+    let int fn_node
+}
+
+class ScanState {
+    let sexp.Tree tree
+    let list<int> type_nodes
+    let types.NamedTypes named
+    let bool has_shared_refs
+    mut bool io
+    mut bool halts
+    mut bool shared
+    mut list<int> callees
+
+    fn scan_node(int node_id) → void {
+        if node_id ≺ 0 or ¬sexp.is_list(self.tree, node_id) then return
+
+        let string tag ← hir.head_sym(self.tree, node_id)
+
+        if tag ≡ "expression" {
+            self.visit_expr(node_id)
+        }
+
+        mut bool first ← true
+
+        for from sexp.kids_of(self.tree, node_id) let kid {
+            if first {
+                first ← false
+                continue
+            }
+
+            self.scan_node(kid)
+        }
+    }
+
+    fn visit_true_div(int ty_id, int left_node, int right_node) → void {
+        if ty_id ≺ 0 or ¬types.is_single(self.tree, self.type_nodes, ty_id) then return
+
+        let int lty ← hir.expr_ty(self.tree, left_node)
+        let int rty ← hir.expr_ty(self.tree, right_node)
+
+        if lty ≺ 0 or rty ≺ 0 then return
+
+        let types.Ty lc ← types.classify(self.tree, self.type_nodes, self.named, lty)
+        let types.Ty rc ← types.classify(self.tree, self.type_nodes, self.named, rty)
+
+        if lc.kind ≡ types.TY_NARROW and rc.kind ≡ types.TY_NARROW {
+            self.halts ← true
+        }
+    }
+
+    fn visit_call_callee(int callee_node) → void {
+        let int callee_k ← hir.expr_kind(self.tree, callee_node)
+
+        if callee_k ≽ 0 and hir.head_sym(self.tree, callee_k) ≡ "path" {
+            let list<int> pks ← sexp.kids_of(self.tree, callee_k)
+
+            if pks.length() ≽ 2 {
+                self.callees.append(hir.decode_def_id(self.tree, pks[1]))
+            }
+        }
+        elif self.has_shared_refs {
+            self.shared ← true
+        }
+    }
+
+    fn visit_implicit_conv(int target_node) → void {
+        let int slot_id ← hir.parse_int_atom(self.tree, target_node)
+
+        if slot_id ≺ 0 then return
+
+        let types.Ty sc ← types.classify(self.tree, self.type_nodes, self.named, slot_id)
+
+        if sc.kind ≡ types.TY_NARROW {
+            self.halts ← true
+        }
+    }
+
+    fn note_shared_ty(int ty_id) → void {
+        if ¬self.has_shared_refs or ty_id ≺ 0 then return
+
+        let types.Ty cls ← types.classify(self.tree, self.type_nodes, self.named, ty_id)
+
+        if cls.is_err() or self.named.needs_copy(cls) {
+            self.shared ← true
+        }
+    }
+
+    fn visit_expr(int expr_node) → void {
+        let int ty_id ← hir.expr_ty(self.tree, expr_node)
+        self.note_shared_ty(ty_id)
+        let int k ← hir.expr_kind(self.tree, expr_node)
+
+        if k ≺ 0 then return
+
+        let string ktag ← hir.head_sym(self.tree, k)
+        let list<int> ks ← sexp.kids_of(self.tree, k)
+
+        switch ktag {
+            case "output" { self.io ← true }
+            case "sink-into" { self.io ← true }
+            case "panic" { self.halts ← true }
+            case "assert" { self.halts ← true }
+            case "binary" {
+                if ks.length() ≽ 4 and sexp.text(self.tree, ks[1]) ≡ "true-div" {
+                    self.visit_true_div(ty_id, ks[2], ks[3])
+                }
+            }
+            case "call" {
+                if ks.length() ≽ 2 {
+                    self.visit_call_callee(ks[1])
+                }
+            }
+            case "field" {
+                if ks.length() ≽ 2 and hir.expr_ty(self.tree, ks[1]) ≺ 0 and self.has_shared_refs {
+                    self.shared ← true
+                }
+            }
+            case "conversion" {
+                if ks.length() ≽ 7 and ¬hir.is_nil(self.tree, ks[6]) {
+                    self.visit_implicit_conv(ks[2])
+                }
+            }
+            default {}
+        }
+    }
+}
+
+fn propagate_entry_fx(
+    string key,
+    list<int> callees,
+    bool has_shared,
+    mut map<string, FnEffects> fx_map
+) → bool {
+    let FnEffects cur ← fx_map[key]
+    mut bool io ← cur.io
+    mut bool halts ← cur.halts
+    mut bool shared ← cur.shared
+
+    for from callees let callee_id {
+        let string ckey ← "§"(callee_id)
+
+        if fx_map.get(ckey) ⊭ none {
+            let FnEffects cfx ← fx_map[ckey]
+            io ← io or cfx.io
+            halts ← halts or cfx.halts
+            shared ← shared or cfx.shared
+        }
+        elif has_shared {
+            shared ← true
+        }
+    }
+
+    if io ≡ cur.io and halts ≡ cur.halts and shared ≡ cur.shared then return false
+
+    fx_map[key] ← FnEffects { io ← io, halts ← halts, shared ← shared }
+    return true
+}
+
+# Compute transitive call-graph effects (`io`, `halts`, `shared`) for all
+# module-level functions.
+@ public
+fn analyze(
+    sexp.Tree tree,
+    list<int> type_nodes,
+    types.NamedTypes named,
+    list<FnEntry> functions
+) → map<string, FnEffects> {
+    let bool has_shared ← named.has_shared_refs()
+    mut map<string, FnEffects> fx_map ← {}
+    mut map<string, list<int>> call_map ← {}
+
+    for from functions let entry {
+        let ScanState st ← ScanState {
+            tree ← tree,
+            type_nodes ← type_nodes,
+            named ← named,
+            has_shared_refs ← has_shared,
+            io ← false,
+            halts ← false,
+            shared ← false,
+            callees ← []
+        }
+        st.scan_node(entry.fn_node)
+        let string key ← "§"(entry.def_id)
+        fx_map[key] ← FnEffects { io ← st.io, halts ← st.halts, shared ← st.shared }
+        call_map[key] ← st.callees
+    }
+
+    for ∞ {
+        mut bool changed ← false
+
+        for from functions let entry {
+            let string key ← "§"(entry.def_id)
+
+            if propagate_entry_fx(key, call_map[key], has_shared, mut fx_map) {
+                changed ← true
+            }
+        }
+
+        if ¬changed then break
+    }
+
+    return fx_map
+}

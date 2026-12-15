@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-program/src/mir/praefixum_clone_link_test.rs::cloned_closure_links_and_runs_imported_call"
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "./consts"
+
+fn pre() → void {
+    console.out ⇇ "§\n"(consts.seven() + consts.BASE)
+}
+
+main {
+    pre()
+}
+
++++ text stdout
+12

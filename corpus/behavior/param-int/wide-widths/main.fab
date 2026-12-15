@@ -1,0 +1,40 @@
++++ toml
+origin = "issue 6782 / 6908"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn take_i128(signed[128] x) → i128 {
+    return x
+}
+
+fn take_u128(unsigned[128] x) → u128 {
+    return x
+}
+
+main {
+    let unsigned[65] u65 ← 18446744073709551616
+    let signed[128] s128 ← -170141183460469231731687303715884105728
+    let unsigned[128] u128_val ← 340282366920938463463374607431768211455
+    let signed[200] s200 ← -42
+    let signed[65535] s_max_w ← -7
+    let unsigned[65535] u_max_w ← 9
+    console.out ⇇ "§\n"(u65)
+    console.out ⇇ "§\n"(take_i128(s128))
+    console.out ⇇ "§\n"(take_u128(u128_val))
+    console.out ⇇ "§\n"(s200)
+    console.out ⇇ "§\n"(s_max_w)
+    console.out ⇇ "§\n"(u_max_w)
+}
+
++++ text stdout
+18446744073709551616
+-170141183460469231731687303715884105728
+340282366920938463463374607431768211455
+-42
+-7
+9

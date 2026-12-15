@@ -1,0 +1,49 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/function_name_test.rs::a_function_named_like_a_primitive_is_emitted_prefixed"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Names a program chooses never shadow runtime primitives: functions, parameters
+# and locals named like Racket primitives call and run as written, including a
+# function that calls another primitive-named function.
+fn truncate(int length) → int {
+    mut int max ← length
+    return max
+}
+
+fn car(int cdr) → int {
+    let int list ← cdr + 1
+    return list
+}
+
+fn vector(int display) → int {
+    return car(display) + truncate(display)
+}
+
+fn append(int apply, int map) → int {
+    mut int filter ← apply
+    filter ← filter + map
+    return filter
+}
+
+main {
+    console.out ⇇ "§\n"(truncate(7))
+    console.out ⇇ "§\n"(car(1))
+    console.out ⇇ "§\n"(vector(10))
+    console.out ⇇ "§\n"(append(3, 4))
+    let int length ← 5
+    let int max ← length + 1
+    console.out ⇇ "§\n"(max)
+}
+
++++ text stdout
+7
+2
+21
+7
+6

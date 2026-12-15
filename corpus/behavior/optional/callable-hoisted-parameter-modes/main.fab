@@ -1,0 +1,41 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Cache { let int n }
+
+fn apply((mut Cache ∪ none) → void action, mut Cache ∪ none value) → void {
+    action(mut value)
+}
+
+main {
+    let (mut Cache ∪ none) → void put ← fn (mut Cache ∪ none value) → void {
+        value ← Cache { n = 7 }
+    }
+    mut Cache ∪ none value ← null
+    apply(put, mut value)
+
+    if value ⊨ Cache {
+        console.out ⇇ "§\n"(value.n)
+    } else {
+        console.out ⇇ "§\n"("missing")
+    }
+
+    let (ref Cache ∪ none) → int read ← fn (ref Cache ∪ none value) → int {
+        if value ⊨ Cache {
+            return value.n
+        } else {
+            return -1
+        }
+    }
+    console.out ⇇ "§\n"(read(ref value))
+}
+
++++ text stdout
+7
+7

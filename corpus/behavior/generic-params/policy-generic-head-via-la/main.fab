@@ -1,0 +1,71 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Item {
+    sit textus nomen
+    sit numerus score
+}
+
+functio sort_by_score<via Dir>(lista<Item> items) → lista<Item> {
+    redde ordinata via Dir ex items sit x {
+        redde x.score
+    }
+}
+
+functio forward_sort<via D>(lista<Item> items) → lista<Item> {
+    redde sort_by_score<via D>(items)
+}
+
+functio reduce_rows<magnitudo R, magnitudo C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    redde reducta via Op ex x apud [r, c] pro r sit v {
+        redde v
+    }
+}
+
+functio forward_rows<magnitudo R, magnitudo C, via P>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    redde reduce_rows<via P>(x)
+}
+
+functio reduce_rows_fill<magnitudo R, magnitudo C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    redde reducta via Op ex x apud [r, c] pro r sit v {
+        redde v
+    } vel singula 0.0
+}
+
+incipit {
+    sit lista<Item> items ← [
+        Item { nomen ← "b", score ← 20 },
+        Item { nomen ← "a", score ← 10 },
+        Item { nomen ← "c", score ← 30 }
+    ]
+    sit lista<Item> up ← forward_sort<via ascendens>(items)
+    sit lista<Item> down ← forward_sort<via descendens>(items)
+
+    itera ex up sit item {
+        console.out ⇇ "§\n"("up:§=§"(item.nomen, item.score))
+    }
+
+    itera ex down sit item {
+        console.out ⇇ "§\n"("down:§=§"(item.nomen, item.score))
+    }
+
+    sit tensor<f32, [2, 3]> m ↤ [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+    console.out ⇇ "§\n"(forward_rows<via summa>(m))
+    console.out ⇇ "§\n"(reduce_rows_fill<via maxima>(m))
+}
+
++++ text stdout
+up:a=10
+up:b=20
+up:c=30
+down:c=30
+down:b=20
+down:a=10
+[6.0, 15.0]
+[3.0, 6.0]

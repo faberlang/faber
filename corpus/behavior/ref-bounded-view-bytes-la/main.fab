@@ -1,0 +1,25 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio lege(de lista<b8, [4]> octeti) → de lista<b8, [4]> {
+    redde octeti
+}
+
+incipit {
+    varia lista<b8, [4]> fons ← |01 02| ↦ lista<b8, [4]>
+    de lista<b8, [4]> visus ← fons
+    de lista<b8, [4]> traditus ← lege(visus)
+    console.out ⇇ "§\n"(traditus.longitudo())
+    fons.appende(3 ↦ u8)
+    console.out ⇇ "§\n"(fons.longitudo())
+}
+
++++ text stdout
+2
+3

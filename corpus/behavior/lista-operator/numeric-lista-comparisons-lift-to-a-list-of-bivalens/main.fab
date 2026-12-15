@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::numeric_lista_comparisons_lift_to_a_list_of_bivalens"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio ordered(lista<numerus> a, lista<numerus> b) → lista<bivalens> {
+    redde a ≺ b
+}
+
+functio above(lista<f64> a) → lista<bivalens> {
+    redde a ≻ 2.0
+}
+
+functio scalar_left(lista<numerus> a) → lista<bivalens> {
+    redde 3 ≼ a
+}
+
+functio equal(lista<numerus> a, lista<numerus> b) → bivalens {
+    redde a ≅ b
+}
+
+functio apart(lista<numerus> a, lista<numerus> b) → bivalens {
+    redde a ≇ b
+}
+
+functio bounded(lista<numerus, [4]> a, lista<numerus, [4]> b) → lista<bivalens, [4]> {
+    redde a ≽ b
+}

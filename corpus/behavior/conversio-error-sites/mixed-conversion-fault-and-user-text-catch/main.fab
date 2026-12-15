@@ -1,0 +1,52 @@
++++ toml
+locale = "en"
+
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+fn legacy(string input) → u8 ⇥ string {
+    return input ↦ u8
+}
+
+fn report(string input, bool user) {
+    do {
+        if user {
+            throw "user text"
+        }
+
+        let u8 result ← input ↦ u8
+        console.out ⇇ "§\n"(result)
+    }
+    catch err {
+        match err {
+            case ConversionFault let fault {
+                console.out ⇇ "fault: §\n"(fault)
+            }
+            case string let message {
+                console.out ⇇ "text: §\n"(message)
+            }
+        }
+    }
+}
+
+main {
+    report("bad", false)
+    report("300", false)
+    report("1", true)
+
+    do {
+        console.out ⇇ "§\n"(legacy("bad"))
+    }
+    catch err {
+        console.out ⇇ "legacy: §\n"(err)
+    }
+}
+
++++ text stdout
+fault: [ERR016] text to integer conversion failed
+fault: [ERR017] text to integer conversion out of range
+text: user text
+legacy: text to integer conversion failed

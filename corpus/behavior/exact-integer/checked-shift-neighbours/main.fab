@@ -1,0 +1,33 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit u64 one ← 1
+    sit u64 zero ← 0
+    console.out ⇇ "§\n"(one.sinistrata(63))
+    console.out ⇇ "§\n"(one.sinistrata(1))
+    console.out ⇇ "§\n"(zero.sinistrata(64) ⊥ 72)
+    console.out ⇇ "§\n"(one.sinistrata(64) ⊥ 73)
+    sit i64 signed ← 4611686018427387904
+    console.out ⇇ "§\n"(signed.sinistrata(1) ⊥ 74)
+    sit i64 minus ← -8
+    console.out ⇇ "§\n"(minus.dextrata(-1) ⊥ 71)
+    console.out ⇇ "§\n"(minus.dextrata(2) ⊥ 75)
+    console.out ⇇ "§\n"(minus.dextrata(64) ⊥ 76)
+}
+
++++ text stdout
+9223372036854775808
+2
+0
+73
+74
+71
+-2
+-1

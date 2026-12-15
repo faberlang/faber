@@ -1,0 +1,52 @@
+//! Nested-range package paths exercise lowering, linking, and execution across imports.
+
+use super::*;
+use crate::mir::with_interpreted_lowered_package_mir;
+use radix_module::driver::Config;
+use std::fs;
+
+const RANGE_UTIL: &str = "@ public\nfn row_max() → int {\n    return 2\n}\n\n@ public\nfn col_max() → int {\n    return 3\n}\n\n@ public\nfn emit_cell(int v) → int {\n    return v\n}\n";
+
+const RANGE_MAIN: &str = "import from \"./util\" * as utilModule\n\nmain {\n    for range 0‥utilModule.row_max(), range 0‥utilModule.col_max() let i, j {\n        print utilModule.emit_cell(i * 10 + j)\n    }\n}\n";
+
+fn write_range_product_package(dir: &Path, label: &str) -> PathBuf {
+    let src = dir.join("src");
+    fs::create_dir_all(&src).expect("create package src");
+    fs::write(
+        dir.join("faber.toml"),
+        format!(
+            r#"
+[package]
+name = "{label}"
+version = "1.0.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[build]
+kind = "bin"
+"#
+        ),
+    )
+    .expect("write faber.toml");
+    fs::write(src.join("util.fab"), RANGE_UTIL).expect("write util.fab");
+    fs::write(src.join("main.fab"), RANGE_MAIN).expect("write main.fab");
+    src.join("main.fab")
+}
+
+#[test]
+fn package_link_lowers_nested_range_clauses() {
+    let dir = crate::test_support::test_temp_dir("nary-range-link");
+    let entry = write_range_product_package(dir.as_ref(), "nary-range-link");
+    let config = Config::default();
+
+    with_interpreted_lowered_package_mir(
+        &config,
+        &entry,
+        &crate::test_support::test_mir_seams(),
+        |_| (),
+    )
+    .unwrap_or_else(|diagnostics| panic!("nested range clauses must link: {diagnostics:?}"));
+}

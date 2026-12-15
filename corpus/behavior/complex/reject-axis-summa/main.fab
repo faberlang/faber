@@ -1,0 +1,10 @@
++++ toml
+origin = "complex axis summa requires a numeric scalar reduction term"
+locale = "la"
+diagnostics = ["E1031"]
+
++++ faber
+functio columnae(tensor<cf32, [2, 3]> g) → tensor<cf32, [3]> {
+    redde g.summa(axis 0)
+}
+incipit { }

@@ -1,0 +1,47 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+kernel widen(i64 value) → i64 {
+    return value
+}
+
+kernel forwarded(i32 value) → i64 {
+    return widen(value)
+}
+
+kernel unchanged(i64 value) → i64 {
+    return value
+}
+
+@ public
+kernel compute<size N>(tensor<i32, [N]> input, mut tensor<i64, [N]> output) → void {
+    for from input at [i] thread lane let value {
+        let i32 x ← value
+        let i64 y ← widen(x)
+        let i64 z ← forwarded(x)
+
+        if i ≡ 0 {
+            output[[i]] ← unchanged(y)
+        } else {
+            output[[i]] ← unchanged(z)
+        }
+    }
+}
+
+main {
+    mut ti32[2] input ← ti32[2] {}
+    input[[0]] ← 2147483647
+    input[[1]] ← 0 - 2147483648
+    mut ti64[2] output ← ti64[2] {}
+    compute(input, mut output)
+    console.out ⇇ "§ §\n"(output[[0]], output[[1]])
+}
+
++++ text stdout
+2147483647 -2147483648

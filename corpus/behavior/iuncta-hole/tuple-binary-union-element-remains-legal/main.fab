@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/iuncta_hole_test.rs::tuple_binary_union_element_remains_legal"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit iuncta<f32, textus ∪ nihil> pair ← iuncta<f32, textus ∪ nihil> [1.0, "x"]
+    console.out ⇇ "§\n"(pair[1])
+}

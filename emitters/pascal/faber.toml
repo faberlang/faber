@@ -1,0 +1,20 @@
+[package]
+name = "faber-emit-pascal"
+version = "0.1.0"
+edition = "balbus"
+
+# Emitter role metadata (enabled alongside `faber library install`):
+# [emitter]
+# target = "pascal"
+# entry = "src/main.fab"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[build]
+kind = "bin"
+target = "clif"
+
+[locale]
+locale = "en"

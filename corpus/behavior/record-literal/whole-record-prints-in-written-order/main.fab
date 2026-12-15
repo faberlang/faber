@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/record_literal_test.rs"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A whole record prints its fields in the order they were written, whatever
+# the declaration order.
+main {
+    let record<loss: f32, steps: int> r ← record<loss: f32, steps: int> { loss ← 3.0, steps ← 4 }
+    console.out ⇇ "§\n"(r)
+    let record<loss: f32, steps: int> s ← record<loss: f32, steps: int> { steps ← 4, loss ← 3.0 }
+    console.out ⇇ "§\n"(s)
+}
+
++++ text stdout
+{ loss = 3.0, steps = 4 }
+{ steps = 4, loss = 3.0 }

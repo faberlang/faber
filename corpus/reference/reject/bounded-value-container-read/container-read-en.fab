@@ -1,0 +1,25 @@
++++ toml
+embed = true
+term = "bounded-value-container-read"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "binding_decl", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "array_literal", "expression"]
+category = "binding"
+canonical = false
+summary = "An unmarked container read into a bounded buffer binding is refused."
+syntax = "let list<int, [4]> b ← values[0] — rejected"
+related = ["copy", "own", "ref"]
+locale = "en"
+diagnostic = "E1666"
+diagnostics = ["E1666"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<list<int, [4]>> values ← [[1]]
+    let list<int, [4]> b ← values[0]
+    console.out ⇇ "§\n"(b[0])
+}

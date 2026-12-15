@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/optional_into_plain_test.rs::optional_parameter_into_plain_declaration_is_rejected"
+locale = "la"
+diagnostics = ["E0974"]
+
++++ faber
+functio f(textus ∪ nihil x) → textus {
+    sit textus y ← x
+    redde y
+}

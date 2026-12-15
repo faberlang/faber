@@ -1,0 +1,51 @@
++++ toml
+origin = "crates/faber/tests/run_default_engine_test.rs::kernel_host_tensor_extents_and_argv_run_on_the_jit"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn scale_into(tensor<f32, [4]> input, f32 factor, mut tensor<f32, [4]> output) → void {
+    for from input at [i] thread lane let e {
+        output[[i]] ← input[[i]] * factor
+    }
+}
+
+fn rows<size R, size C>(tensor<f32, [R, C]> grid) → int {
+    return grid.shape()[0]
+}
+
+fn cells<size R, size C>(tensor<f32, [R, C]> grid) → int {
+    return R * C
+}
+
+fn width<size R, size C>(tensor<f32, [R, C]> grid) → int {
+    return C
+}
+
+main {
+    mut tf32[4] input ← tf32[4] {}
+
+    for exclusive 4 let i {
+        input[[i]] ← (i + 1) * (i + 1) ↦ f32
+    }
+
+    mut tf32[4] output ← tf32[4] {}
+    scale_into(input, 2.0, mut output)
+    console.out ⇇ "§\n"(output[[3]])
+    let tensor<f32, [2, 3]> grid ← tf32[2, 3] {}
+    console.out ⇇ "§\n"(rows(grid))
+    console.out ⇇ "§\n"(cells(grid))
+    console.out ⇇ "§\n"(width(grid))
+}
+
++++ text stdout
+32.0
+2
+6
+3

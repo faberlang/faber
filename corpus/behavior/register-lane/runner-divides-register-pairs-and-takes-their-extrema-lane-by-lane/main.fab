@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_divides_register_pairs_and_takes_their_extrema_lane_by_lane"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit vector<i32, [3]> a ← [7, 8, 9] ↦ vector<i32, [3]>
+    sit vector<i32, [3]> b ← [2, 16, 3] ↦ vector<i32, [3]>
+    console.out ⇇ "§\n"(a ÷ b)
+    console.out ⇇ "§\n"(a.maximus(b))
+    console.out ⇇ "§\n"(a.minimus(b))
+    console.out ⇇ "§\n"(a ⊘ b)
+    sit matrix<i32, [2, 2]> m ← [[7, 8], [9, 10]] ↦ matrix<i32, [2, 2]>
+    sit matrix<i32, [2, 2]> n ← [[2, 16], [3, 5]] ↦ matrix<i32, [2, 2]>
+    console.out ⇇ "§\n"(m ÷ n)
+    console.out ⇇ "§\n"(m.maximus(n))
+    console.out ⇇ "§\n"(m.minimus(n))
+    console.out ⇇ "§\n"(m ⊘ n)
+}
+
++++ text stdout
+[3.5, 0.5, 3.0]
+[7, 16, 9]
+[2, 8, 3]
+[3, 0, 3]
+[[3.5, 0.5], [3.0, 2.0]]
+[[7, 16], [9, 10]]
+[[2, 8], [3, 5]]
+[[3, 0], [3, 2]]
+
++++ text stderr

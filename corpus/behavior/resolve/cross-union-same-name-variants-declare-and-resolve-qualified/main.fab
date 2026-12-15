@@ -1,0 +1,38 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::cross_union_same_name_variants_declare_and_resolve_qualified"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Two unions may share a variant name; qualified values and `elige` patterns retain their union identity.
+discretio A {
+    X
+}
+
+discretio B {
+    X
+}
+
+incipit {
+    sit _ ax ← A.X
+    sit _ bx ← B.X
+
+    elige ax {
+        casu A.X {
+            console.out ⇇ "§\n"("a")
+        }
+    }
+
+    elige bx {
+        casu B.X {
+            console.out ⇇ "§\n"("b")
+        }
+    }
+}

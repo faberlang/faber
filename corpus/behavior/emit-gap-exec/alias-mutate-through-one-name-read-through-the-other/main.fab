@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/alias_test.rs::a_mutation_through_one_name_read_through_the_other_is_refused"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An unmarked list bind shares storage: the append through `b` is seen through
+# `a`. A target whose containers are immutable values cannot print this, so it
+# must refuse the program rather than print the wrong length.
+main {
+    mut list<int> a ← [1, 2]
+    mut list<int> b ← a
+    b.append(3)
+    console.out ⇇ "§\n"( a.length())
+    console.out ⇇ "§\n"( b.length())
+}
+
++++ text stdout
+3
+3

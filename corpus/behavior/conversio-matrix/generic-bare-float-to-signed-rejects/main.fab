@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1367"]
+
++++ faber
+fn bad<float F, signed I>(F x) → I {
+    return x ↦ I
+}

@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn inspect(words[4] value, ref pages[2] buffer, words[64] wide, ref pages[64] big) {}

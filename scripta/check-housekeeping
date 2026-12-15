@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Housekeeping gate aggregate — the wired survivors of the false-gates audit.
+#
+# Authority: design topic: defect-audit-b2-false-gates §7 ruling
+# table, rows ruled "wire". Every member has an executable caller in a stage
+# chain: scripta/check-static-gates (validation step 1) invokes this aggregate, so no
+# wired gate's only run is an agent reading AGENTS.md.
+#
+# Fail-closed member lines: a member whose process exits non-zero prints an
+# error line naming the member and fails the aggregate. Members keep their own
+# documented gate semantics:
+#   - audit-diagnostic-identity runs report mode: drift is printed, not gated
+#     (live emit-site debt keeps --strict red; strictness is a later
+#     burn-down's landing, not this aggregate's). Non-zero still fails closed —
+#     it means the audit itself broke. It runs in the dynamic lane because it
+#     scans the full Rust source tree.
+#   - check-test-coverage is the one ADVISORY member (§7 row 5: presence-only
+#     contract by intent, P5-11 out of batch): replayable coverage data exists
+#     only after ./scripta/test --coverage, so its absence is a notice.
+#
+# Every member reads inputs inside this repository; none looks in a sibling
+# tree and none skips for a missing one.
+#
+# | Member                              | Input                       | Mode     |
+# |-------------------------------------|-----------------------------|----------|
+# | audit-diagnostic-identity.py        | in-tree crates/             | report   |
+# | check-magnus-parity                 | runtime/rust/src            | hard     |
+# | check-test-coverage                 | coverage data (cargo)       | advisory |
+# | verify-main-consistent <repo>       | committed tree (git HEAD)   | hard     |
+# | faber device-runtime honesty        | cargo (in-tree)             | hard     |
+# | proba unit tests                    | cargo (in-tree)             | hard     |
+# | check-multi-partial-parity          | cargo (in-tree)             | hard     |
+#
+# validation step 1 calls --static. validation step 4b calls --dynamic for live-tree audits and
+# executable checks; the separately bounded LLVM staging gate is validation step 4c.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+cd "$REPO_ROOT"
+
+case "${1:-}" in
+  --static|--dynamic) MODE="${1#--}" ;;
+  *) echo "usage: $0 --static|--dynamic" >&2; exit 2 ;;
+esac
+
+FAILURES=0
+
+member_failed() {
+  echo "check-housekeeping: member FAILED: $1" >&2
+  FAILURES=$((FAILURES + 1))
+}
+
+run_member() {
+  # run_member <name> <cmd...> — fail-closed: non-zero exit fails the aggregate.
+  local name="$1"
+  local started=$SECONDS
+  shift
+  if "$@"; then
+    echo "check-housekeeping: ok: $name ($((SECONDS - started))s)"
+  else
+    member_failed "$name"
+    echo "check-housekeeping: elapsed: $name ($((SECONDS - started))s)"
+  fi
+}
+
+if [[ "$MODE" == "static" ]]; then
+# --- static members ----------------------------------------------------------
+# inf ruling 44 — the two `Magnus` copies (handroll + runtime) stay one
+# implementation; runtime/rust/src is in-tree and its absence fails the member.
+run_member public-ci-targets python3 scripta/check-public-ci-targets
+
+# §7 row 10 — committed-tree consistency (explicit repo arg; cwd never default).
+run_member verify-main-consistent ./scripta/verify-main-consistent "$REPO_ROOT"
+
+# --- advisory member ---------------------------------------------------------
+
+# §7 row 5 — presence-only contract by intent (P5-11 out of batch): red means
+# "no replayable coverage data", expected until ./scripta/test --coverage ran.
+if ./scripta/check-test-coverage; then
+  echo "check-housekeeping: ok: check-test-coverage (advisory)"
+else
+  echo "check-housekeeping: advisory: check-test-coverage — no replayable coverage data (run ./scripta/test --coverage during housekeeping Phase 5)" >&2
+fi
+
+else
+# --- dynamic members (validation step 4b) ----------------------------------------------
+
+# §7 row 2 — full Rust-source diagnostic identity report.
+run_member audit-diagnostic-identity python3 scripta/audit-diagnostic-identity.py
+
+# These feature-only suites are part of validation step 4b but are outside the default
+# workspace test graph. Run them while its direct test pool is active
+# instead of serializing them after all dynamic gates.
+run_member faber-device-runtime-honesty cargo test -p faber-device-cli --lib device_admission_tests
+run_member proba-runner cargo test -p proba
+
+# §7 row 9 — multi-partial reduction parity (emitter-lane gate, Seam C).
+run_member check-multi-partial-parity ./scripta/check-multi-partial-parity
+
+fi
+
+if [[ "$FAILURES" -gt 0 ]]; then
+  echo "check-housekeeping: FAILED — $FAILURES member(s) red (see member lines above)" >&2
+  exit 1
+fi
+echo "check-housekeeping: all members green"

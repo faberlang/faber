@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-module/src/mir/tensor_lift_test.rs::whole_equality_differs_across_run_time_shapes_without_an_error"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio extent(numerus n) → numerus {
+    redde n
+}
+
+incipit {
+    sit numerus n ← extent(2)
+    sit numerus m ← extent(3)
+    sit lista<f32> short_data ← [1.0, 2.0]
+    sit lista<f32> long_data ← [1.0, 2.0, 3.0]
+    sit tensor<f32, [magnitudo n]> short ← short_data ↦ tensor<f32, [magnitudo n]>
+    sit tensor<f32, [magnitudo m]> long ← long_data ↦ tensor<f32, [magnitudo m]>
+    console.out ⇇ "§\n"(short ≡ long)
+    console.out ⇇ "§\n"(short ≢ long)
+    console.out ⇇ "§\n"(short ≡ short)
+}
+
++++ text stdout
+falsum
+verum
+verum

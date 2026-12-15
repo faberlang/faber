@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/mir/textus_unicode_escape_test.rs::malformed_unicode_escape_keeps_the_text_as_written"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# As-written text with a backslash is spelled with the supported `\\`
+# escape, so an unterminated `\u{` sequence and a bare `\q` stay the two
+# characters backslash plus q (ruling 2026-10-13).
+incipit {
+    console.out ⇇ "§\n"("\\u{41")
+    console.out ⇇ "§\n"("\\q")
+}
+
++++ text stdout
+\u{41
+\q

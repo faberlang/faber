@@ -1,0 +1,37 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/inf_test.rs::sized_integers_pack_ascii_digits"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "ascii packing cannot use a negative source"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A sized unsigned integer packs the same zero-padded digits as a literal; a
+# negative source fails before any width check.
+fn pack(int n) → ascii[4] {
+    return n ↦ ascii[4] via hex
+}
+
+main {
+    let u8 n ← 255
+    let ascii[2] hex ← n ↦ ascii[2] via hex
+    let ascii[8] bin ← n ↦ ascii[8] via bin
+    let ascii[3] oct ← n ↦ ascii[3] via oct
+    console.out ⇇ "§\n"(hex)
+    console.out ⇇ "§\n"(bin)
+    console.out ⇇ "§\n"(oct)
+    console.out ⇇ "§\n"(pack(37))
+    console.out ⇇ "§\n"(pack(-5))
+}
+
++++ text stdout
+ff
+11111111
+377
+0025

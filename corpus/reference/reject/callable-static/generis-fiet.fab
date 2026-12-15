@@ -1,0 +1,22 @@
++++ toml
+locale = "la"
+term = "generis"
+kind = "reject"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "Functio generis formam fiet habere non potest."
+syntax = "functio pete() generis fiet → numerus"
+related = ["generis", "fiet"]
+no_expected = "rejects"
+diagnostics = ["E1812"]
+
+[case.expect]
+check_only = true
+
++++ faber
+functio pete() generis fiet → numerus {
+    redde 1
+}
+
+incipit {}

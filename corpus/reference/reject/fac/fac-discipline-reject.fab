@@ -1,0 +1,21 @@
++++ toml
+embed = true
+term = "fac"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fac_stmt", "fac_modifier", "incipit_stmt"]
+category = "error"
+canonical = false
+summary = "A discipline cannot be repeated."
+syntax = "do pure pure <block>"
+related = ["fac"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0363"
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    do pure pure { pass }
+}

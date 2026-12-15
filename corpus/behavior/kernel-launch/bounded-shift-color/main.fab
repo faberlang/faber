@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel color<size N>(tensor<i32, [N]> input, mut tensor<i32, [N]> output) → void {
+    for from input at [i] thread lane let value {
+        let i32 sample ← value.maximum(0).minimum(255)
+        let i32 adjusted ← sample + (91881 * (sample - 128) + 32768 ⇒ 16)
+        output[[i]] ← adjusted
+    }
+}
+
+main {
+    mut ti32[3] input ← ti32[3] {}
+    input[[0]] ← 0 - 1
+    input[[1]] ← 128
+    input[[2]] ← 256
+    mut ti32[3] output ← ti32[3] {}
+    color(input, mut output)
+    console.out ⇇ "§ § §\n"(output[[0]], output[[1]], output[[2]])
+}
+
++++ text stdout
+-179 128 433

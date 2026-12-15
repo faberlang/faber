@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+fn row_max<size R, size C>(tensor<f32, [R, C]> w, mut tensor<f32, [R]> a) → void {
+    a ⇇ w.abs().max(axis 1)
+}
+
+main {
+    let list<f32> values ← [-3.0, 2.0, -0.0, 0.0, -1.0, 5.0, -7.0, 4.0]
+    let tensor<f32, [2, 4]> w ← values ↦ tensor<f32, [2, 4]>
+
+    mut tensor<f32, [2]> a ← tf32[2] {}
+    row_max(w, mut a)
+
+    for exclusive 2 let r {
+        mut f32 expected ← 0.0
+
+        for exclusive 4 let c {
+            let f32 x ← w[[r, c]].abs()
+
+            if x ≻ expected { expected ← x }
+        }
+
+        assert a[[r]] ≡ expected
+    }
+}

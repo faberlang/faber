@@ -1,0 +1,42 @@
++++ toml
+locale = "en"
+
+[case]
+args = ["-h"]
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Generated help lists the usage line, the description, each option with its
+# value kind, the operands and the built-in help entry, on every
+# target that builds the program.
+@ cli { name = "greet" }
+@ description "Greet people by name"
+@ option { binding = shout, short = "s", long = "shout", type = bool, description = "Print in capitals" }
+@ option { binding = times, short = "n", long = "times", type = int, description = "How many times" }
+@ option { binding = greeting, long = "greeting", type = string, description = "Greeting word" }
+@ operand { rest = true, type = list<string>, binding = names, description = "Who to greet" }
+main args argv {
+    console.out ⇇ "§ § §\n"(argv.times, argv.shout, argv.names)
+}
+
++++ text stdout
+Usage: greet [OPTIONS] [names...]
+
+Greet people by name
+
+Options:
+  -s, --shout             Print in capitals
+  -n, --times <NUMERUS>   How many times
+  --greeting <TEXTUS>     Greeting word
+
+Operands:
+  names...                Who to greet
+
+  -h, --help              Print help

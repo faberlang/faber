@@ -1,0 +1,10 @@
++++ toml
+locale = "la"
+diagnostics = ["E1850"]
+
++++ faber
+importa ex "norma:console"
+
+functio exemplum() fiet {
+  console.out ⇇ "§\n"(exspecta [1, 2])
+}

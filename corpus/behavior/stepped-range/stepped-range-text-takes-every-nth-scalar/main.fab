@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::stepped_range::stepped_range_text_takes_every_nth_scalar"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let string s ← "abcdef"
+    console.out ⇇ "§\n"(s[0 ‥ 6 step 2])
+    console.out ⇇ "§\n"(s[1 … 5 step 3])
+    console.out ⇇ "§\n"(s[0 ‥ 6 step 9])
+}
+
++++ text stdout
+ace
+be
+a

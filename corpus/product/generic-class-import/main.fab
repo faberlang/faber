@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "./par"
+
+# Instantiate a public generic genus declared in a sibling module. The MIR
+# runner and the native targets must agree on the concrete aggregate representation.
+main {
+    let par.Par<int> pair ← par.Par<int> { value = 42 }
+    console.out ⇇ "§\n"(pair.value)
+}
+
++++ text stdout
+42

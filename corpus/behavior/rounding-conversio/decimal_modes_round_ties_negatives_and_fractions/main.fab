@@ -1,0 +1,50 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/rounding_conversio_run_test.rs::decimal_modes_round_ties_negatives_and_fractions"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The four rounding modes of the `via` hint (floor, ceil, half_even,
+# trunc) on ties, negatives, fractions and whole values, printed as one
+# line per value in that order.
+
+fn float_modes(f64 x) → string {
+    let i32 fl ← x ↦ i32 via floor ⊥ 99
+    let i32 ce ← x ↦ i32 via ceil ⊥ 99
+    let i32 he ← x ↦ i32 via half_even ⊥ 99
+    let i32 tr ← x ↦ i32 via trunc ⊥ 99
+    return "§ § § §"(fl, ce, he, tr)
+}
+
+fn decimal_modes(d64 x) → string {
+    let i32 fl ← x ↦ i32 via floor ⊥ 99
+    let i32 ce ← x ↦ i32 via ceil ⊥ 99
+    let i32 he ← x ↦ i32 via half_even ⊥ 99
+    let i32 tr ← x ↦ i32 via trunc ⊥ 99
+    return "§ § § §"(fl, ce, he, tr)
+}
+
+main {
+    console.out ⇇ "§\n"(decimal_modes(2.5))
+    console.out ⇇ "§\n"(decimal_modes(3.5))
+    console.out ⇇ "§\n"(decimal_modes(-2.5))
+    console.out ⇇ "§\n"(decimal_modes(-0.5))
+    console.out ⇇ "§\n"(decimal_modes(0.5))
+    console.out ⇇ "§\n"(decimal_modes(3.7))
+    console.out ⇇ "§\n"(decimal_modes(-3.7))
+    console.out ⇇ "§\n"(decimal_modes(4.0))
+}
+
++++ text stdout
+2 3 2 2
+3 4 4 3
+-3 -2 -2 -2
+-1 0 0 0
+0 1 0 0
+3 4 4 3
+-4 -3 -4 -3
+4 4 4 4

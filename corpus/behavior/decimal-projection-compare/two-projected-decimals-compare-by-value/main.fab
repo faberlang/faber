@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-module/src/mir/decimal_projection_compare_test.rs::two_projected_decimals_compare_by_value"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Pt {
+    varia d64 x
+}
+
+incipit {
+    varia lista<d64> xs ← [0.5]
+    varia lista<d64> ys ← [1.5]
+    console.out ⇇ "§\n"(xs[0] ≺ ys[0])
+    console.out ⇇ "§\n"(ys[0] ≻ xs[0])
+    console.out ⇇ "§\n"(xs[0] ≅ ys[0])
+    console.out ⇇ "§\n"(xs[0] ≅ xs[0])
+}
+
++++ text stdout
+verum
+verum
+falsum
+verum

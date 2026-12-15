@@ -1,0 +1,77 @@
++++ toml
+embed = true
+term = "adfirma"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "adfirma_stmt", "redde_stmt", "si_stmt", "arm", "fixum_decl", "expr_stmt", "assignment", "unary_expr", "additive_expr", "multiplicative_expr", "comparison", "equality_tail", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal"]
+category = "testing"
+canonical = false
+summary = "Asserts conditions inside function bodies."
+syntax = "adfirma <expression> [mori <expression>]"
+related = ["adfirma", "functio"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# adfirma — Asserts conditions inside function bodies.
+# =============================================================================
+#
+# What this teaches:
+#   • Precondition validation — using `adfirma` at the top of a function to
+#     enforce input constraints (e.g., divisor ≠ 0)
+#   • Postcondition validation — asserting results before returning to
+#     guarantee invariants
+#   • Function body assertions — adfirma works anywhere a statement appears,
+#     including inside function definitions
+#
+# Common mistakes:
+#   • using `adfirma` outside `proba` or `probandum` (WARN006), or relying on assertions for control flow rather than validation
+#
+# See also: adfirma, functio
+# =============================================================================
+
+# adfirma — assertions in functions
+#
+# adfirma <condition>
+# adfirma <condition> mori "nuntius"
+#
+# GRAMMAR:
+#   adfirmaStmt :← 'adfirma' expr ('mori' expr)?
+#
+# EXPECTED OUTPUT:
+#   none — preconditions and postconditions only; no nota output
+
+# Validate input at function start
+fn divide(int a, int b) → int {
+    assert b ≢ 0 panic "divisor non sit nihil"
+    return a / b
+}
+
+# Multiple assertions
+fn aetas(int natus, int nunc) → int {
+    assert natus ≻ 0 panic "annus natus positivus sit"
+    assert nunc ≽ natus panic "annus nunc post natum sit"
+    return nunc - natus
+}
+
+# Validate result before returning
+fn absolutum(int n) → int {
+    mut int value ← n
+
+    if n ≺ 0 {
+        value ← -n
+    }
+
+    assert value ≽ 0 panic "valor non negativus sit"
+    return value
+}
+
+main {
+    let int quotiens ← divide(20, 4)
+    assert quotiens ≡ 5
+    let int annorum ← aetas(1990, 2024)
+    assert annorum ≡ 34
+    let int absolutus ← absolutum(-42)
+    assert absolutus ≡ 42
+}
+
++++ text stdout

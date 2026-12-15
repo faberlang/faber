@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/inf_type_test.rs::numerus_inf_is_the_same_type_as_bare_inf"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio tere(inf a) → inf {
+    redde a
+}

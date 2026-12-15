@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bounded_capacity_slot_test.rs::unsolved_ascii_hole_errors"
+locale = "la"
+diagnostics = ["E1325"]
+
++++ faber
+functio k() → ascii[_] {
+    tacet
+}

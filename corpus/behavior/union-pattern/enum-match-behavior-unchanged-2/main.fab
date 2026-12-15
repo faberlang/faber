@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_pattern_test.rs::enum_match_behavior_unchanged"
+locale = "la"
+diagnostics = ["E0512"]
+
++++ faber
+ordo Colores { Rubrum, Viride }
+
+functio describe(Colores c) → textus {
+    discerne c {
+        casu Colores.Aureus { redde "aureus" }
+        casu Colores.Rubrum { redde "rubrum" }
+    }
+}

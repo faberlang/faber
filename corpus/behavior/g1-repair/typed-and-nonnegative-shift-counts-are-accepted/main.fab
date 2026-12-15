@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/g1_repair_test.rs::typed_and_nonnegative_shift_counts_are_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit u8 a ← 1
+    sit numerus k ← 1
+    console.out ⇇ "§\n"(a ⇐ k)
+    console.out ⇇ "§\n"(a ⇐ 3)
+}

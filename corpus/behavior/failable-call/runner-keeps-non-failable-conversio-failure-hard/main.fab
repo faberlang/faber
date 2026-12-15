@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_keeps_non_failable_conversio_failure_hard"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "value to instant conversion failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit valor bad ← "not-a-datetime"
+    sit instans when ← bad ↦ instans
+    console.out ⇇ "§\n"(when ↦ textus)
+}

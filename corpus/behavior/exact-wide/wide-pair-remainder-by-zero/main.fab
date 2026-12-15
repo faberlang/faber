@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer division failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn calculate(i128 a, i128 b, i128 c, i128 d) → i128 {
+    return (a * b) % (c * d)
+}
+main {
+    console.out ⇇ "§\n"(calculate(3, 4, 0, 1))
+}
+
++++ text stdout

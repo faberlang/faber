@@ -1,0 +1,51 @@
++++ toml
+locale = "en"
+category = "device-program"
+summary = "A runtime-empty batched contraction clears every caller-supplied output."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel batched<size B, size M, size K, size N>(tensor<f32, [B, M, K]> a, tensor<f32, [B, K, N]> b, mut tensor<f32, [B, M, N]> out) → void {
+    out ⇇ a ⋅ b
+}
+
+fn runtime(int n) → int {
+    return n
+}
+
+main {
+    let size B ← runtime(2)
+    let size M ← runtime(2)
+    let size K ← runtime(0)
+    let size N ← runtime(4)
+    let tensor<f32, [B, M, K]> a ← tf32[B, M, K] {}
+    let tensor<f32, [B, K, N]> b ← tf32[B, K, N] {}
+    mut tensor<f32, [B, M, N]> out ← tf32[B, M, N] {}
+
+    for exclusive 2 let batch {
+        for exclusive 2 let row {
+            for exclusive 4 let col { out[[batch, row, col]] ← 7.0 }
+        }
+    }
+
+    batched<size B, size M, size K, size N>(a, b, mut out)
+    mut int errors ← 0
+
+    for exclusive 2 let batch {
+        for exclusive 2 let row {
+            for exclusive 4 let col {
+                if out[[batch, row, col]] ≢ 0.0 { errors ← errors + 1 }
+            }
+        }
+    }
+
+    console.out ⇇ "§\n"(errors)
+}
+
++++ text stdout
+0

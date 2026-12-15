@@ -1,0 +1,18 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "array index out of bounds"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit vector<f32, [3]> v ← [1.0, 2.0, 3.0] ↦ vector<f32, [3]>
+    sit numerus k ← 3
+    console.out ⇇ "§\n"(v[k])
+}

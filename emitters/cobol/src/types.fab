@@ -1,0 +1,666 @@
++++ toml
+locale = "en"
+
++++ faber
+# Faber type to COBOL storage-cell mapping and integer width admission gates.
+
+import from "norma:sexp"
+
+import from "./hir"
+
+import from "./protocol"
+
+@ public
+const int POL_TRAP = 0
+
+@ public
+const int POL_WRAP = 1
+
+@ public
+const int POL_SAT = 2
+
+@ public
+const int CELL_INT = 1
+
+@ public
+const int CELL_BOOL = 2
+
+@ public
+const int CELL_DEC = 3
+
+@ public
+const int CELL_ENUM = 4
+
+@ public
+const int CELL_TEXT = 5
+
+@ public
+const int CELL_VOID = 6
+
+@ public
+const int CELL_ERR = 0
+
+# Numeric width codes:
+#   1..=8  : native fixed widths (I8, U8, I16, U16, I32, U32, I64, U64)
+#   9      : D64
+#   10     : INF
+#   11     : FLOAT (f16/bf16/f32/f64/float-bits)
+#   65..=128 : inferred signed wide integer bits (SignedBits(65..=128))
+#   1000+  : unsupported/non-native width
+@ public
+const int W_I8 = 1
+
+@ public
+const int W_U8 = 2
+
+@ public
+const int W_I16 = 3
+
+@ public
+const int W_U16 = 4
+
+@ public
+const int W_I32 = 5
+
+@ public
+const int W_U32 = 6
+
+@ public
+const int W_I64 = 7
+
+@ public
+const int W_U64 = 8
+
+@ public
+const int W_D64 = 9
+
+@ public
+const int W_INF = 10
+
+@ public
+const int W_FLOAT = 11
+
+@ public
+const int W_OTHER = 1000
+
+@ public
+class WidthInfo {
+    let int code
+    let string marker
+    let bool is_signed
+    let int bits
+}
+
+@ public
+class Cell {
+    let int kind
+    let int width
+    let int policy
+    let int enum_def
+    let string err_issue
+    let string err_shape
+
+    fn is_err() → bool {
+        return self.kind ≡ CELL_ERR
+    }
+
+    fn is_int() → bool {
+        return self.kind ≡ CELL_INT
+    }
+
+    fn is_wide() → bool {
+        return self.kind ≡ CELL_INT and self.policy ≡ POL_TRAP and self.width ≽ 65
+    }
+
+    fn eq_cell(Cell other) → bool {
+        return self.kind ≡ other.kind and self.width ≡ other.width and self.policy ≡ other.policy and self.enum_def ≡ other.enum_def
+    }
+
+    fn usage() → string {
+        if self.kind ≡ CELL_INT {
+            let list<string> table ← [
+                "",
+                "BINARY-CHAR SIGNED",
+                "BINARY-CHAR UNSIGNED",
+                "BINARY-SHORT SIGNED",
+                "BINARY-SHORT UNSIGNED",
+                "BINARY-LONG SIGNED",
+                "BINARY-LONG UNSIGNED",
+                "BINARY-DOUBLE SIGNED",
+                "BINARY-DOUBLE UNSIGNED"
+            ]
+
+            if self.width ≽ 1 and self.width ≼ 8 then return table[self.width]
+
+            return ""
+        }
+
+        let list<string> kind_table ← ["", "", "BINARY-CHAR UNSIGNED", "PIC S9(11)V9(8)", "BINARY-LONG SIGNED"]
+
+        if self.kind ≽ 2 and self.kind ≼ 4 then return kind_table[self.kind]
+
+        return ""
+    }
+
+    fn tag() → string {
+        if self.kind ≡ CELL_INT {
+            let list<string> table ← ["X", "I8", "U8", "I16", "U16", "I32", "U32", "I64", "U64"]
+
+            if self.width ≽ 1 and self.width ≼ 8 then return table[self.width]
+
+            return "X"
+        }
+
+        let list<string> kind_table ← ["X", "X", "BOOL", "D64", "ENUM"]
+
+        if self.kind ≽ 2 and self.kind ≼ 4 then return kind_table[self.kind]
+
+        return "X"
+    }
+
+    fn has_range() → bool {
+        return self.kind ≡ CELL_INT and self.width ≽ W_I8 and self.width ≼ W_U64
+    }
+}
+
+@ public
+class RecordSlot {
+    let bool present
+    let int def_id
+    let bool is_copy
+}
+
+@ public
+class GateResult {
+    let bool ok
+    let string issue
+    let string shape
+    let string message
+}
+
+@ public
+fn cell_int(int width, int policy) → Cell {
+    return Cell { kind ← CELL_INT, width ← width, policy ← policy, enum_def ← -1, err_issue ← "", err_shape ← "" }
+}
+
+@ public
+fn cell_simple(int kind) → Cell {
+    return Cell { kind ← kind, width ← 0, policy ← POL_TRAP, enum_def ← -1, err_issue ← "", err_shape ← "" }
+}
+
+@ public
+fn cell_enum(int def_id) → Cell {
+    return Cell { kind ← CELL_ENUM, width ← 0, policy ← POL_TRAP, enum_def ← def_id, err_issue ← "", err_shape ← "" }
+}
+
+@ public
+fn cell_err(string issue, string shape) → Cell {
+    return Cell { kind ← CELL_ERR, width ← 0, policy ← POL_TRAP, enum_def ← -1, err_issue ← issue, err_shape ← shape }
+}
+
+@ public
+fn range_low(int width) → i128 {
+    if width ≡ W_I8 then return -128
+
+    if width ≡ W_I16 then return -32768
+
+    if width ≡ W_I32 then return -2147483648
+
+    if width ≡ W_I64 then return (0 ↦ i128) - (9223372036854775807 ↦ i128) - (1 ↦ i128)
+
+    return 0
+}
+
+@ public
+fn range_high(int width) → i128 {
+    if width ≡ W_I8 then return 127
+
+    if width ≡ W_U8 then return 255
+
+    if width ≡ W_I16 then return 32767
+
+    if width ≡ W_U16 then return 65535
+
+    if width ≡ W_I32 then return 2147483647
+
+    if width ≡ W_U32 then return 4294967295
+
+    if width ≡ W_I64 then return 9223372036854775807
+
+    if width ≡ W_U64 then return 18446744073709551615
+
+    return 0
+}
+
+@ public
+fn decode_width(sexp.Tree tree, int wnode) → WidthInfo {
+    if wnode ≺ 0 then return WidthInfo { code ← W_OTHER, marker ← "unknown", is_signed ← true, bits ← 0 }
+
+    if ¬sexp.is_list(tree, wnode) {
+        let string sym ← sexp.text(tree, wnode)
+        return decode_named_width(sym)
+    }
+
+    let string tag ← hir.head_sym(tree, wnode)
+    let list<int> ks ← sexp.kids_of(tree, wnode)
+
+    if tag ≡ "signed-bits" and ks.length() ≽ 2 {
+        let int b ← hir.parse_int_atom(tree, ks[1])
+        let int code ← when b ≽ 65 then b else W_OTHER
+        return WidthInfo { code ← code, marker ← "i§"(b), is_signed ← true, bits ← b }
+    }
+
+    if tag ≡ "unsigned-bits" and ks.length() ≽ 2 {
+        let int b ← hir.parse_int_atom(tree, ks[1])
+        return WidthInfo { code ← W_OTHER, marker ← "u§"(b), is_signed ← false, bits ← b }
+    }
+
+    if tag ≡ "float-bits" then return WidthInfo { code ← W_FLOAT, marker ← "float", is_signed ← true, bits ← 0 }
+
+    if tag ≡ "decimal-bits" then return WidthInfo { code ← W_OTHER, marker ← "decimal", is_signed ← true, bits ← 0 }
+
+    return WidthInfo { code ← W_OTHER, marker ← tag, is_signed ← true, bits ← 0 }
+}
+
+fn decode_int_named_width(string sym) → WidthInfo ∪ none {
+    switch sym {
+        case "i8" { return WidthInfo { code ← W_I8, marker ← "i8", is_signed ← true, bits ← 8 } }
+        case "u8" { return WidthInfo { code ← W_U8, marker ← "u8", is_signed ← false, bits ← 8 } }
+        case "i16" { return WidthInfo { code ← W_I16, marker ← "i16", is_signed ← true, bits ← 16 } }
+        case "u16" { return WidthInfo { code ← W_U16, marker ← "u16", is_signed ← false, bits ← 16 } }
+        case "i32" { return WidthInfo { code ← W_I32, marker ← "i32", is_signed ← true, bits ← 32 } }
+        case "u32" { return WidthInfo { code ← W_U32, marker ← "u32", is_signed ← false, bits ← 32 } }
+        case "i64" { return WidthInfo { code ← W_I64, marker ← "i64", is_signed ← true, bits ← 64 } }
+        case "u64" { return WidthInfo { code ← W_U64, marker ← "u64", is_signed ← false, bits ← 64 } }
+        default { return null }
+    }
+}
+
+fn decode_named_width(string sym) → WidthInfo {
+    let WidthInfo ∪ none int_w ← decode_int_named_width(sym)
+
+    if int_w ⊭ none {
+        let WidthInfo w ↤ int_w
+        return w
+    }
+
+    switch sym {
+        case "d64" { return WidthInfo { code ← W_D64, marker ← "d64", is_signed ← true, bits ← 64 } }
+        case "inf" { return WidthInfo { code ← W_INF, marker ← "inf", is_signed ← true, bits ← 0 } }
+        case "f16" { return WidthInfo { code ← W_FLOAT, marker ← sym, is_signed ← true, bits ← 0 } }
+        case "bf16" { return WidthInfo { code ← W_FLOAT, marker ← sym, is_signed ← true, bits ← 0 } }
+        case "f32" { return WidthInfo { code ← W_FLOAT, marker ← sym, is_signed ← true, bits ← 0 } }
+        case "f64" { return WidthInfo { code ← W_FLOAT, marker ← sym, is_signed ← true, bits ← 0 } }
+        default { return WidthInfo { code ← W_OTHER, marker ← sym, is_signed ← true, bits ← 0 } }
+    }
+}
+
+fn gate_fail(string issue, string marker, string msg) → GateResult {
+    return GateResult { ok ← false, issue ← issue, shape ← marker, message ← msg }
+}
+
+# Enforce the COBOL `NativeAndExactInferred128` integer width gate across the
+# type table: refuse authored non-native bit-packed widths, authored wide ints,
+# over-128 widths, and unsupported exact wide widths (such as unsigned >64).
+@ public
+fn check_int_width_gate(sexp.Tree tree, int artifact_id, list<int> type_nodes) → GateResult {
+    let int aw_node ← hir.type_table_provenance_node(tree, artifact_id, "authored-wide-int")
+
+    if aw_node ≽ 0 {
+        let WidthInfo w ← decode_width(tree, aw_node)
+        return gate_fail(protocol.ISSUE_WIDE_INT, w.marker, "the wide integer width `§` has no carrier on the HirCobol target"(w.marker))
+    }
+
+    let int ao_node ← hir.type_table_provenance_node(tree, artifact_id, "authored-over-128-int")
+
+    if ao_node ≽ 0 {
+        let WidthInfo w ← decode_width(tree, ao_node)
+        return gate_fail(protocol.ISSUE_WIDE_INT, w.marker, "the wide integer width `§` has no carrier on the HirCobol target"(w.marker))
+    }
+
+    for from type_nodes let tnode {
+        let string tag ← hir.head_sym(tree, tnode)
+
+        if tag ≡ "sized-numeric" or tag ≡ "modular-word" or tag ≡ "saturating-word" {
+            let list<int> ks ← sexp.kids_of(tree, tnode)
+            let int widx ← when tag ≡ "sized-numeric" then 2 else 1
+
+            if ks.length() ≻ widx {
+                let WidthInfo w ← decode_width(tree, ks[widx])
+                let GateResult r ← check_single_width(tag, w)
+
+                if ¬r.ok then return r
+            }
+        }
+    }
+
+    return GateResult { ok ← true, issue ← "", shape ← "", message ← "" }
+}
+
+fn check_single_width(string tag, WidthInfo w) → GateResult {
+    if w.bits ≻ 0 and w.bits ≺ 64 and w.code ≡ W_OTHER {
+        return gate_fail(protocol.ISSUE_NON_NATIVE, w.marker, "the non-native integer width `§` has no carrier on the HirCobol target"(w.marker))
+    }
+
+    if w.bits ≻ 64 and (¬w.is_signed or tag ≢ "sized-numeric") {
+        return gate_fail(protocol.ISSUE_WIDE_INT, w.marker, "the wide integer width `§` has no carrier on the HirCobol target"(w.marker))
+    }
+
+    return GateResult { ok ← true, issue ← "", shape ← "", message ← "" }
+}
+
+# Peel `(alias <def> <target>)` wrappers only.
+@ public
+fn peel_alias(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
+    mut int cur ← ty_id
+    mut int depth ← 0
+
+    for ∞ {
+        if depth ≽ 32 or cur ≺ 0 or cur ≽ type_nodes.length() then return -1
+
+        depth ← depth + 1
+        let int nid ← type_nodes[cur]
+
+        if hir.head_sym(tree, nid) ≢ "alias" then return cur
+
+        let list<int> ks ← sexp.kids_of(tree, nid)
+
+        if ks.length() ≺ 3 then return -1
+
+        cur ← hir.parse_int_atom(tree, ks[2])
+    }
+}
+
+# Return the record DefId and whether it is marked `copy`.
+@ public
+fn record_slot(sexp.Tree tree, list<int> type_nodes, int ty_id) → RecordSlot {
+    let int cur ← peel_alias(tree, type_nodes, ty_id)
+
+    if cur ≺ 0 or cur ≽ type_nodes.length() then return RecordSlot { present ← false, def_id ← -1, is_copy ← false }
+
+    let int nid ← type_nodes[cur]
+    let string tag ← hir.head_sym(tree, nid)
+    let list<int> ks ← sexp.kids_of(tree, nid)
+
+    if tag ≡ "struct" and ks.length() ≽ 2 {
+        return RecordSlot { present ← true, def_id ← hir.decode_def_id(tree, ks[1]), is_copy ← false }
+    }
+
+    if tag ≡ "ref" and ks.length() ≽ 3 {
+        let string mode ← sexp.text(tree, ks[1])
+
+        if mode ≡ "copy" {
+            let RecordSlot inner ← record_slot(tree, type_nodes, hir.parse_int_atom(tree, ks[2]))
+
+            if inner.present then return RecordSlot { present ← true, def_id ← inner.def_id, is_copy ← true }
+        }
+    }
+
+    return RecordSlot { present ← false, def_id ← -1, is_copy ← false }
+}
+
+fn sized_numerus_width(sexp.Tree tree, list<int> ks) → int {
+    if ks.length() ≺ 3 or sexp.text(tree, ks[1]) ≢ "int" then return 0
+
+    let WidthInfo w ← decode_width(tree, ks[2])
+
+    if (w.code ≽ W_I8 and w.code ≼ W_U64) or w.code ≽ 65 then return w.code
+
+    return 0
+}
+
+# Return the integer width code for a `numerus` / sized integer type (peeling
+# aliases and non-mutable refs), or `0` if not an integer type.
+@ public
+fn numerus_integer_width(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
+    let int cur ← peel_alias(tree, type_nodes, ty_id)
+
+    if cur ≺ 0 or cur ≽ type_nodes.length() then return 0
+
+    let int nid ← type_nodes[cur]
+    let string tag ← hir.head_sym(tree, nid)
+    let list<int> ks ← sexp.kids_of(tree, nid)
+
+    if tag ≡ "primitive" and ks.length() ≽ 2 then return when sexp.text(tree, ks[1]) ≡ "int" then W_I64 else 0
+
+    if tag ≡ "sized-numeric" then return sized_numerus_width(tree, ks)
+
+    if tag ≡ "ref" and ks.length() ≽ 3 then return numerus_integer_width(tree, type_nodes, hir.parse_int_atom(tree, ks[2]))
+
+    return 0
+}
+
+fn integer_width_cell(WidthInfo w, int policy) → Cell {
+    if w.code ≡ W_D64 then return cell_err(protocol.ISSUE_UNSUPPORTED, "decimal in an integer position")
+
+    if w.code ≡ W_INF then return cell_err(protocol.ISSUE_NOT_YET, "unbounded integer")
+
+    if w.bits ≻ 64 then return cell_err(protocol.ISSUE_NOT_YET, "wide integer")
+
+    if w.code ≽ W_I8 and w.code ≼ W_U64 {
+        if policy ≡ POL_WRAP and (w.code ≡ W_I64 or w.code ≡ W_U64) {
+            return cell_err(protocol.ISSUE_NOT_YET, "64-bit wrapping integer")
+        }
+
+        return cell_int(w.code, policy)
+    }
+
+    return cell_err(protocol.ISSUE_NOT_YET, "float")
+}
+
+fn sized_numeric_cell(sexp.Tree tree, list<int> ks, bool has_authored_wide) → Cell {
+    if ks.length() ≺ 3 then return cell_err(protocol.ISSUE_UNSUPPORTED, "unknown type")
+
+    if sexp.text(tree, ks[1]) ≢ "int" then return cell_err(protocol.ISSUE_NOT_YET, "float")
+
+    let WidthInfo w ← decode_width(tree, ks[2])
+
+    if w.code ≡ W_D64 then return cell_simple(CELL_DEC)
+
+    if w.code ≽ 65 and ¬has_authored_wide then return cell_int(w.code, POL_TRAP)
+
+    return integer_width_cell(w, POL_TRAP)
+}
+
+fn ref_cell(sexp.Tree tree, list<int> type_nodes, list<int> ks, bool has_authored_wide) → Cell {
+    if ks.length() ≽ 3 {
+        let string mode ← sexp.text(tree, ks[1])
+
+        if mode ≡ "immutable" or mode ≡ "own" or mode ≡ "copy" {
+            return cell_of(tree, type_nodes, hir.parse_int_atom(tree, ks[2]), has_authored_wide)
+        }
+    }
+
+    return cell_err(protocol.ISSUE_NOT_YET, "type ref")
+}
+
+# Map a HIR TypeId to its COBOL storage cell, or a fail-closed refusal cell.
+@ public
+fn cell_of(sexp.Tree tree, list<int> type_nodes, int ty_id, bool has_authored_wide) → Cell {
+    if ty_id ≺ 0 or ty_id ≽ type_nodes.length() then return cell_err(protocol.ISSUE_UNSUPPORTED, "unknown type")
+
+    let int nid ← type_nodes[ty_id]
+    let string tag ← hir.head_sym(tree, nid)
+    let list<int> ks ← sexp.kids_of(tree, nid)
+
+    switch tag {
+        case "primitive" { return primitive_cell(when ks.length() ≽ 2 then sexp.text(tree, ks[1]) else "") }
+        case "sized-numeric" { return sized_numeric_cell(tree, ks, has_authored_wide) }
+        case "policy-float" { return cell_err(protocol.ISSUE_NOT_YET, "float") }
+        case "modular-word" { return integer_width_cell(decode_width(tree, ks[1]), POL_WRAP) }
+        case "saturating-word" { return integer_width_cell(decode_width(tree, ks[1]), POL_SAT) }
+        case "alias" { return cell_of(tree, type_nodes, hir.parse_int_atom(tree, ks[2]), has_authored_wide) }
+        case "ref" { return ref_cell(tree, type_nodes, ks, has_authored_wide) }
+        default { return composite_cell(tree, tag, ks) }
+    }
+}
+
+fn primitive_cell(string p) → Cell {
+    if p ≡ "int" then return cell_int(W_I64, POL_TRAP)
+
+    if p ≡ "bool" then return cell_simple(CELL_BOOL)
+
+    if p ≡ "string" then return cell_simple(CELL_TEXT)
+
+    if p ≡ "void" then return cell_simple(CELL_VOID)
+
+    if p ≡ "float" then return cell_err(protocol.ISSUE_NOT_YET, "float")
+
+    return cell_err(protocol.ISSUE_NOT_YET, p)
+}
+
+fn composite_cell(sexp.Tree tree, string tag, list<int> ks) → Cell {
+    if tag ≡ "enum" and ks.length() ≽ 2 then return cell_enum(hir.decode_def_id(tree, ks[1]))
+
+    if tag ≡ "array" or tag ≡ "bounded-array" then return cell_err(protocol.ISSUE_NOT_YET, "list")
+
+    if tag ≡ "map" then return cell_err(protocol.ISSUE_NOT_YET, "map")
+
+    if tag ≡ "set" then return cell_err(protocol.ISSUE_NOT_YET, "set")
+
+    if tag ≡ "tuple" then return cell_err(protocol.ISSUE_NOT_YET, "tuple")
+
+    if tag ≡ "option" then return cell_err(protocol.ISSUE_NOT_YET, "optional value")
+
+    if tag ≡ "struct" then return cell_err(protocol.ISSUE_NOT_YET, "struct")
+
+    if tag ≡ "func" then return cell_err(protocol.ISSUE_NOT_YET, "function value")
+
+    return cell_err(protocol.ISSUE_NOT_YET, "type §"(tag))
+}
+
+# Return the payload `Cell` if `ty_id` is a supported nullable trapping native
+# integer (`T ∪ none`), `null` if not an `option` type, or an error `Cell` if
+# `ty_id` is an unsupported `option` payload.
+@ public
+fn optional_integer_cell(sexp.Tree tree, list<int> type_nodes, int ty_id, bool has_authored_wide) → Cell ∪ none {
+    let int cur ← peel_alias(tree, type_nodes, ty_id)
+
+    if cur ≺ 0 or cur ≽ type_nodes.length() then return null
+
+    let int nid ← type_nodes[cur]
+
+    if hir.head_sym(tree, nid) ≢ "option" then return null
+
+    let list<int> ks ← sexp.kids_of(tree, nid)
+
+    if ks.length() ≺ 2 then return cell_err(protocol.ISSUE_NOT_YET, "optional value")
+
+    let Cell payload ← cell_of(tree, type_nodes, hir.parse_int_atom(tree, ks[1]), has_authored_wide)
+
+    if payload.is_err() then return payload
+
+    if payload.kind ≡ CELL_INT and payload.policy ≡ POL_TRAP and ¬payload.is_wide() then return payload
+
+    return cell_err(protocol.ISSUE_NOT_YET, "optional value")
+}
+
+# Whether `ty_id` shares a single stdout line in multi-argument `print`.
+@ public
+fn shares_a_line(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
+    let int cur ← peel_alias(tree, type_nodes, ty_id)
+
+    if cur ≺ 0 or cur ≽ type_nodes.length() then return false
+
+    let int nid ← type_nodes[cur]
+    let string tag ← hir.head_sym(tree, nid)
+    let list<int> ks ← sexp.kids_of(tree, nid)
+
+    if tag ≡ "primitive" and ks.length() ≽ 2 {
+        let string p ← sexp.text(tree, ks[1])
+        return p ≡ "bool" or p ≡ "int" or p ≡ "float" or p ≡ "string"
+    }
+
+    if tag ≡ "sized-numeric" and ks.length() ≽ 3 {
+        let string p ← sexp.text(tree, ks[1])
+        let string w ← sexp.text(tree, ks[2])
+        return p ≡ "float" and w ≡ "f32"
+    }
+
+    return false
+}
+
+# Return the bound `TypeId` of a `(range <bound> <step>)` type, or `-1`.
+@ public
+fn range_bound_ty(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
+    let int cur ← peel_alias(tree, type_nodes, ty_id)
+
+    if cur ≺ 0 or cur ≽ type_nodes.length() then return -1
+
+    let int nid ← type_nodes[cur]
+
+    if hir.head_sym(tree, nid) ≢ "range" then return -1
+
+    let list<int> ks ← sexp.kids_of(tree, nid)
+
+    if ks.length() ≺ 2 then return -1
+
+    return hir.parse_int_atom(tree, ks[1])
+}
+
+# Return `true` if `ty_id` is `(primitive none)`.
+@ public
+fn is_primitive_none(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
+    if ty_id ≺ 0 or ty_id ≽ type_nodes.length() then return false
+
+    let int nid ← type_nodes[ty_id]
+
+    if hir.head_sym(tree, nid) ≢ "primitive" then return false
+
+    let list<int> ks ← sexp.kids_of(tree, nid)
+
+    return ks.length() ≽ 2 and (sexp.text(tree, ks[1])) ≡ "none"
+}
+
+# Return `true` if `ty_id` is exact `(primitive int)` (no alias/ref peeling),
+# matching `entry_exit_expr`.
+@ public
+fn is_exact_primitive_int(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
+    if ty_id ≺ 0 or ty_id ≽ type_nodes.length() then return false
+
+    let int nid ← type_nodes[ty_id]
+
+    if hir.head_sym(tree, nid) ≢ "primitive" then return false
+
+    let list<int> ks ← sexp.kids_of(tree, nid)
+
+    return ks.length() ≽ 2 and (sexp.text(tree, ks[1])) ≡ "int"
+}
+
+# Mirror `can_fuse_trapping_int_store`: a single add/sub/mul/div/neg over
+# signed/narrow native integers (excluding `u64` and wide ints) can fuse with
+# its trapping native destination without widening through `FABER-WIDE`.
+@ public
+fn can_fuse_trapping_int_store(sexp.Tree tree, list<int> type_nodes, int expr_node) → bool {
+    let int k ← hir.expr_kind(tree, expr_node)
+
+    if k ≺ 0 then return false
+
+    let string tag ← hir.head_sym(tree, k)
+    let list<int> ks ← sexp.kids_of(tree, k)
+
+    if tag ≡ "binary" and ks.length() ≽ 4 {
+        let string op ← sexp.text(tree, ks[1])
+
+        if op ≡ "add" or op ≡ "sub" or op ≡ "mul" or op ≡ "div" {
+            return is_fusable_native_int(tree, type_nodes, ks[2]) and is_fusable_native_int(tree, type_nodes, ks[3])
+        }
+    }
+
+    if tag ≡ "unary" and ks.length() ≽ 3 {
+        if (sexp.text(tree, ks[1])) ≡ "neg" {
+            return is_fusable_native_int(tree, type_nodes, ks[2])
+        }
+    }
+
+    return false
+}
+
+fn is_fusable_native_int(sexp.Tree tree, list<int> type_nodes, int expr_node) → bool {
+    let int ty ← hir.expr_ty(tree, expr_node)
+
+    if ty ≺ 0 then return false
+
+    let int w ← numerus_integer_width(tree, type_nodes, ty)
+    return w ≽ W_I8 and w ≼ W_I64
+}

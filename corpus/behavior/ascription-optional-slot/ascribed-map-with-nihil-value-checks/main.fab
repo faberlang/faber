@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ascription_optional_slot_test.rs::ascribed_map_with_nihil_value_checks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tabula<textus, numerus ∪ nihil> m ← { "a": null } ∷ tabula<textus, numerus ∪ nihil>
+    console.out ⇇ "§\n"(m)
+}

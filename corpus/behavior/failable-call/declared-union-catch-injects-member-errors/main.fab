@@ -1,0 +1,47 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn union_error(bool fail) → int ⇥ string ∪ int {
+    if fail {
+        let string ∪ int error ← 17
+        throw error
+    }
+
+    return 0
+}
+
+fn text_error() → int ⇥ string {
+    throw "member"
+}
+
+fn report(bool first) → void {
+    do {
+        union_error(first)
+        text_error()
+    }
+    catch err {
+        match err {
+            case string let text {
+                console.out ⇇ "§\n"(text)
+            }
+            case int let number {
+                console.out ⇇ "§\n"(number)
+            }
+        }
+    }
+}
+
+main {
+    report(true)
+    report(false)
+}
+
++++ text stdout
+17
+member

@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
+[build]
+target = "ts"
+
+[case.expect]
+exit = 65
+stderr_contains = "float to integer conversion out of range"
+
+[routes]
+numbers = "@demo/numbers"
+
++++ faber
+import from "norma:console"
+
+@ answer 'numbers:optional-float'
+fn reply(int value) → float ∪ none {
+    return value ↦ float
+}
+
+fn narrow(channel source) → i8 {
+    return source ↦ i8
+}
+
+main {
+    console.out ⇇ "§\n"(narrow(call 'numbers:optional-float' (128)))
+}
+
++++ text stdout

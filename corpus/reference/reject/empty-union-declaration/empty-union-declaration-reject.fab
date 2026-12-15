@@ -1,0 +1,43 @@
++++ toml
+embed = true
+term = "empty union declaration"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "discretio_decl", "variant", "incipit_stmt"]
+category = "type"
+canonical = false
+summary = "A union declaration must name at least one variant; `numquam` is the uninhabited type."
+syntax = "union Vana {}"
+related = ["discretio", "numquam"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1880"
+diagnostics = ["E1880"]
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# empty union declaration — a union must name at least one variant
+# =============================================================================
+#
+# What this teaches:
+#   • The grammar requires a variant in every `union` / `discretio`
+#     declaration. An empty body has no representation and cannot be
+#     zero-initialized, so it is refused as
+#     E1880:union_requires_variant rather than accepted as a second,
+#     accidental uninhabited type.
+#   • `numquam` (`never`) is the canonical uninhabited type.
+#
+# Common mistake:
+#   • writing `union Vana {}` to mean "no value".
+#
+# Control (checks clean): union Vana { Unum }
+# See also: discretio, numquam
+# =============================================================================
+
+union Vana {}
+
+main {
+    let _ n ← 1
+}

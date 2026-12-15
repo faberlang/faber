@@ -1,0 +1,9 @@
++++ toml
+locale = "ar"
+
++++ faber
+# Fault: Arabic-Indic digit in a numeric literal (LEX004 unexpected_character).
+بداية {
+  ليكن عدد عداد ← ٧
+  اعرض عداد
+}

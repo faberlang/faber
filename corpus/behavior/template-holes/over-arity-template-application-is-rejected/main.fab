@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/lower/template_holes_test.rs::over_arity_template_application_is_rejected"
+locale = "la"
+diagnostics = ["E0756"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit textus out ← "§"("x", "y")
+    console.out ⇇ "§\n"(out)
+}

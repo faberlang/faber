@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+import from "norma:encoding"
+import from "norma:crypto"
+
+main {
+    let list<b8> msg ↤ "abc"
+    let list<b8> key ↤ "key"
+    console.write_line("§"(encoding.hex(crypto.digest<via sha256>(msg))))
+    console.write_line("§"(encoding.hex(crypto.hmac<via sha256>(key, msg))))
+    console.write_line("§"(encoding.hex(crypto.digest<via sha384>(msg))))
+    console.write_line("§"(encoding.hex(crypto.hmac<via sha384>(key, msg))))
+    console.write_line("§"(encoding.hex(crypto.digest<via sha512>(msg))))
+    console.write_line("§"(encoding.hex(crypto.hmac<via sha512>(key, msg))))
+    # RFC 4231 case 6 exercises key hashing and multi-block padding.
+    mut list<u8> large ← []
+
+    for exclusive 131 let ? {
+        large.append(170)
+    }
+
+    let list<b8> long_key ↤ large
+    let list<b8> payload ↤ "Test Using Larger Than Block-Size Key - Hash Key First"
+    console.write_line(encoding.hex(crypto.hmac<via sha512>(long_key, payload)))
+}

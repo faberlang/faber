@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::tuple_construction_rejects_wrong_arity"
+locale = "la"
+diagnostics = ["E1319"]
+
++++ faber
+functio make_pair(f32 a, f32 b) → iuncta<f32, f32> {
+    redde iuncta<f32, f32> [a, b, a]
+}

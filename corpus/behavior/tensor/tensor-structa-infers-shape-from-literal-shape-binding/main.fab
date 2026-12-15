@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_structa_infers_shape_from_literal_shape_binding"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<f32> flat ← [1.0, 2.0]
+    sit lista<numerus> shape ← [2, 1]
+    sit tensor<f32, [2, 1]> grid ← flat ↦ tensor<f32, [2, 1]>
+    console.out ⇇ "§\n"(grid.longitudo())
+}

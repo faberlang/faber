@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/faber/tests/clif_jit_test.rs::clif_jit_scalar_to_map_mismatch_uses_recovery_before_unboxing"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let value scalar ← 7 ↦ value
+    mut map<string, int> fallback ← empty
+    fallback.put("fallback", 11)
+    let map<string, int> recovered ← scalar ↦ map<string, int> ⊥ fallback
+    console.out ⇇ "§\n"(recovered.get("fallback") coalesce 0)
+}
+
++++ text stdout
+11

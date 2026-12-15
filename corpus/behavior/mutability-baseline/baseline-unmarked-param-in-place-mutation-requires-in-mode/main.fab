@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/mutability_baseline_test.rs::baseline_unmarked_param_in_place_mutation_requires_in_mode"
+locale = "la"
+diagnostics = ["E1503"]
+
++++ faber
+
+functio poke(lista<numerus> xs) → vacuum {
+    xs.appende(4)
+}

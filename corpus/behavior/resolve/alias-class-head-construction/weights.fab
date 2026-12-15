@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+class SlotView<size D, size E> {
+    let tensor<f32, [D, E]> kin
+    let tensor<f32, [D, E]> vin
+    let i32 pos
+}

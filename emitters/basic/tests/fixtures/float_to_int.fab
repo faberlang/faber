@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# float to int is failable: 1e20 does not fit, the runner traps, BASIC would
+# print 1E+20 and carry on. Rejected by name.
+
+main {
+    mut float big ← 1e20
+    console.print("§"("start"))
+    let int n ← big ↦ int via trunc
+    console.print("§"(n))
+}

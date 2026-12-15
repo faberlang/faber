@@ -1,0 +1,43 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `copy` of an optional class value duplicates it, as `copy` of a plain class
+# value does.
+class Counter {
+    mut int count
+
+    fn advance(int by) → int {
+        self.count ← self.count + by
+        return self.count
+    }
+}
+
+fn via_plain(Counter c) → int {
+    mut Counter h ← copy c
+    return h.advance(5)
+}
+
+fn via_optional(Counter ∪ none c) → int {
+    mut Counter ∪ none h ← copy c
+
+    if h ≢ null then return h.advance(5)
+
+    return -1
+}
+
+main {
+    let Counter a ← Counter { count = 1 }
+    console.out ⇇ "§ §\n"(via_plain(a), a.count)
+    let Counter ∪ none b ← Counter { count = 1 }
+    console.out ⇇ "§ §\n"(via_optional(b), b?count)
+}
+
++++ text stdout
+6 1
+6 1

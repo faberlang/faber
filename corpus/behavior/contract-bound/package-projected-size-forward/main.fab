@@ -1,0 +1,40 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "./leaf" leaf
+
+interface Measured { const size N }
+class Fixed implements Measured { const size N = 3 }
+class Other implements Measured { const size N = 5 }
+class Box<size D> implements Measured { const size N = D }
+
+fn forward<M implements Measured>(int x) → int {
+    return leaf.consume<size M.N>(x)
+}
+
+fn first(int n) → int {
+    let size A ← n
+    return forward<Box<size A>>(n)
+}
+
+fn second(int n) → int {
+    let size B ← n
+    return forward<Box<size B>>(n)
+}
+
+main {
+    print forward<Fixed>(0)
+    print forward<Other>(0)
+    print first(4)
+    print second(7)
+}
+
++++ text stdout
+3
+5
+4
+7

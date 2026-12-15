@@ -1,0 +1,18 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "channel flush after closed send half"
+
++++ faber
+# Flushing a send view after `fini` closed it is the shared closed-half
+# failure: the flush names the closed send half instead of succeeding.
+incipit {
+    sit sermo s ← ad 'runtime:echo' ("salve")
+    sit meus<textus> m ← s.meus<textus>()
+    sit status clausum ← m.fini()
+    m.flush()
+}
+
++++ text stdout

@@ -1,0 +1,49 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Exercise both operators with NaN on either side, plus equal and unequal
+# non-NaN neighbours. Arguments keep comparisons in the ordinary scalar path.
+fn compare64(f64 a, f64 b) → void { console.out ⇇ "§ §\n"(a ≡ b, a ≢ b) }
+fn compare32(f32 a, f32 b) → void { console.out ⇇ "§ §\n"(a ≡ b, a ≢ b) }
+
+main {
+    let f64 zero ← 0.0
+    let f64 nan64 ← zero / zero
+    let f32 nan32 ← nan64 ↦ f32
+    console.out ⇇ "§\n"("f64")
+    compare64(nan64, nan64)
+    compare64(nan64, zero)
+    compare64(zero, nan64)
+    compare64(zero, -0.0)
+    compare64(∞, ∞)
+    compare64(∞, -∞)
+    console.out ⇇ "§\n"("f32")
+    compare32(nan32, nan32)
+    compare32(nan32, 0.0)
+    compare32(0.0, nan32)
+    compare32(0.0, -0.0)
+    compare32(∞, ∞)
+    compare32(∞, -∞)
+}
+
++++ text stdout
+f64
+false true
+false true
+false true
+true false
+true false
+false true
+f32
+false true
+false true
+false true
+true false
+true false
+false true

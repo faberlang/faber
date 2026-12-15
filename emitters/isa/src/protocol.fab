@@ -1,0 +1,85 @@
++++ toml
+locale = "en"
+
++++ faber
+# Plugin protocol helpers for pure-Faber `faber-emit-isa`:
+# capabilities descriptor, stdin reading, `+++ sexp lir` extraction, and JSON refusals.
+
+import from "norma:console"
+
+@ public
+fn capabilities_json() → string ∴ «{↵  "protocol_version": 1,↵  "target": "isa",↵  "description": "Pure-Faber direct-ISA native emitter plugin over +++ sexp lir (AArch64 Mach-O & x86-64 ELF64)",↵  "output_extension": "o",↵  "supports_package": false,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": ["lir"],↵  "schema_versions": {↵    "lir": 1↵  }↵}»
+
+@ public
+fn read_all_stdin() → string {
+    mut list<string> lines ← []
+
+    for ∞ {
+        let string ∪ none next ← console.read_line()
+
+        if next ⊨ none then break
+
+        let string line ↤ next
+        lines.append(line + "\n")
+    }
+
+    return lines.join("")
+}
+
+@ public
+fn extract_lir_section(string document) → string ⇥ string {
+    let string trimmed ← document.trim()
+
+    if trimmed.starts_with("(") ∴ trimmed
+
+    let list<string> lines ← document.split("\n")
+    mut bool in_lir ← false
+    mut bool found ← false
+    mut list<string> out ← []
+
+    for from lines let raw_line {
+        let string line ← raw_line.replace("\r", "")
+
+        if line.starts_with("+++ ") {
+            let string header ← line.slice(4, line.length()).trim()
+
+            if header ≡ "sexp lir" or header.starts_with("sexp lir ") {
+                if found then throw "duplicate `+++ sexp lir` sections"
+
+                in_lir ← true
+                found ← true
+                continue
+            }
+
+            in_lir ← false
+            continue
+        }
+
+        if in_lir then out.append(line)
+    }
+
+    if ¬ found then throw "document contains no `+++ sexp lir` section"
+
+    let string payload ← out.join("\n").trim()
+
+    if payload.length() ≡ 0 then throw "empty `+++ sexp lir` section"
+
+    return payload
+}
+
+@ public
+fn write_refusal(string kind, string category, string issue, string shape, string message) → void {
+    let string line ← «{"kind":§,"category":§,"issue":§,"target":"isa","shape":§,"message":§}»(json_escape(kind), json_escape(category), json_escape(issue), json_escape(shape), json_escape(message))
+
+    do {
+        console.warn_line(line)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn json_escape(string s) → string {
+    let string escaped ← s.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    return «"§"»(escaped)
+}

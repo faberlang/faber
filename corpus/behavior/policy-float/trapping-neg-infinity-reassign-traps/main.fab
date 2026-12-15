@@ -1,0 +1,21 @@
++++ toml
+origin = "issue 12499"
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "-inf does not fit in `f64` (assignment to `x`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Runtime reassignment of mut trapping<f64> from a dynamic -∞ must trap.
+main {
+    let trapping<f64> input ← 1.0
+    mut trapping<f64> x ← 1.0
+    x ← input * -∞
+    console.out ⇇ "§\n"(x)
+}

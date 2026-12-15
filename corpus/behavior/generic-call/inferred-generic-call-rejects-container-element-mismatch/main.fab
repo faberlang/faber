@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::inferred_generic_call_rejects_container_element_mismatch"
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+functio wants(queue<numerus> q) → numerus {
+    redde 0
+}
+
+functio caller(queue<textus> q) → numerus {
+    redde wants(q)
+}

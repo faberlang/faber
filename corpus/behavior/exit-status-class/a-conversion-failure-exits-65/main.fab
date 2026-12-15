@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/exit_status_test.rs::a_conversion_failure_exits_65"
+locale = "en"
+
+[case.expect]
+exit = 65
+stderr_contains = "conversion failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A text that does not parse as the target type is a data failure, status 65.
+main {
+    let string text ← "abc"
+    console.out ⇇ "§\n"("before")
+    let int n ← text ↦ int
+    console.out ⇇ "§\n"(n)
+}
+
++++ text stdout
+before

@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::known_method_on_concrete_receiver_still_resolves"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Seed {
+    functio status() → numerus {
+        redde 1
+    }
+}
+
+functio probe() → numerus {
+    sit Seed s ← Seed {}
+    redde s.status()
+}

@@ -1,0 +1,19 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+importa ex "norma:sexp"
+
+incipit {
+    console.out ⇇ "§\n"( sexp.tempta("(α (β γ))") ⊭ nihil)
+    console.out ⇇ "§\n"( sexp.tempta("(α") ⊨ nihil)
+}
+
++++ text stdout
+verum
+verum

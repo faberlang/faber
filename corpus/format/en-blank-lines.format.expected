@@ -1,0 +1,40 @@
++++ toml
+locale = "en"
+
++++ faber
+fn add(int a, int b) → int {
+    let int s ← a + b
+
+    return s
+}
+
+fn run(int n) → int {
+    mut int total ← 0
+
+    if n ≻ 0 {
+        total ← total + 1
+
+        total ← total + 2
+    }
+    else {
+        total ← 9
+    }
+
+    for ∞ while total ≺ 10 {
+        total ← total + 1
+
+        print total
+    }
+
+    return total
+}
+
+main {
+    let int x ← 1
+
+    # step two
+    let int y ← 2
+
+    print add(x, y)
+    print run(y)
+}

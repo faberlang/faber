@@ -1,0 +1,107 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The `json <-> value` document contract admits every RFC 8259 root: a parsed
+# top-level array extracts and re-encodes, scalar values convert to
+# json and stringify as JSON scalars, and a narrowed `json ∪ none`
+# (from `json.try_parse`) unwraps to its document instead of `none`.
+# Assertions fail the case outright, so the stdout oracle is only reached when
+# every check holds.
+import from "norma:json"
+import from "norma:value"
+
+main {
+    # 13108: parse -> extract -> re-encode a top-level array document.
+    let json j ← json.parse(«[{"id":"run_1"},{"id":"run_2"}]»)
+    let value v ← j ↦ value
+    assert value.is_list(v)
+    let list<value> items ↤ v
+    assert items.length() ≡ 2
+    let json back ← v ↦ json
+    assert json.stringify(back) ≡ «[{"id":"run_1"},{"id":"run_2"}]»
+    let value rebuilt ← json.parse(«[{"id":"run_1"},{"id":"run_2"}]») ↦ value
+    assert value.is_list(rebuilt)
+
+    # 12781: scalar values are JSON documents.
+    let string s ← "hello"
+    let value sv ← s ↦ value
+    let json sdoc ← sv ↦ json
+    assert json.stringify(sdoc) ≡ «"hello"»
+    let value iv ← 42 ↦ value
+    assert json.stringify(iv ↦ json) ≡ "42"
+    let value bv ← true ↦ value
+    assert json.stringify(bv ↦ json) ≡ "true"
+    let value nv ← null
+    assert value.is_null(nv)
+    assert json.stringify(nv ↦ json) ≡ "null"
+
+    # 12780: a narrowed json ∪ none converts to its document, not none.
+    let string raw ← «{"verdict":"NOT_CLEARED","findings":[]}»
+    let json ∪ none d ← json.try_parse(raw)
+
+    if d ≢ null {
+        let json unwrapped ← d
+        let value tree ← unwrapped ↦ value
+        assert value.is_map(tree)
+        assert value.get(tree, "verdict") ↦ string ≡ "NOT_CLEARED"
+        let list<value> findings ↤ value.get(tree, "findings")
+        assert findings.length() ≡ 0
+    }
+    else {
+        panic "try_parse lost the document"
+    }
+
+    let value direct ← d ↦ value
+    assert value.is_map(direct)
+
+    # A null document is present, unlike an unsuccessful parse.
+    let json ∪ none null_doc ← json.try_parse("null")
+
+    if null_doc ≢ null {
+        let json narrowed ← null_doc
+        assert json.stringify(narrowed) ≡ "null"
+    }
+    else {
+        panic "try_parse lost null"
+    }
+
+    let value null_value ← null_doc ↦ value
+    assert value.is_null(null_value)
+
+    let json false_fallback ← json.parse("false")
+    let json chosen ← null_doc ⁇ false_fallback
+    assert json.stringify(chosen) ≡ "null"
+
+    let json ∪ none padded_doc ← json.try_parse(" \n null \t ")
+
+    if padded_doc ≢ null {
+        let json narrowed ← padded_doc
+        assert json.stringify(narrowed) ≡ "null"
+    }
+    else {
+        panic "try_parse lost padded null"
+    }
+
+    let json ∪ none bad_doc ← json.try_parse("nul")
+    assert bad_doc ≡ null
+    let json ∪ none false_doc ← json.try_parse("false")
+
+    if false_doc ≢ null {
+        let json narrowed ← false_doc
+        assert json.stringify(narrowed) ≡ "false"
+    }
+    else {
+        panic "try_parse lost false"
+    }
+
+    console.out ⇇ "§\n"("json-document-roots ok")
+}
+
++++ text stdout
+json-document-roots ok

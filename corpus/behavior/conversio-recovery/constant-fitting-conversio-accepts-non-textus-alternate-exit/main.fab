@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::constant_fitting_conversio_accepts_non_textus_alternate_exit"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio konst() → u8 ⇥ numerus {
+    redde 200 ↦ u8
+}

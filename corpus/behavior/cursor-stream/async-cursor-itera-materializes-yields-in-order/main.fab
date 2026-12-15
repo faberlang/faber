@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::cede_cursor_tests::async_cursor_itera_materializes_yields_in_order"
+term = "probe"
+kind = "test"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn grena_futurum(int n) stream → int {
+    for exclusive n let i {
+        yield i
+    }
+}
+
+main async {
+    for from grena_futurum(3) let num {
+        console.out ⇇ "§\n"("async numerus: §"(num))
+    }
+}
+
++++ text stdout
+async numerus: 0
+async numerus: 1
+async numerus: 2

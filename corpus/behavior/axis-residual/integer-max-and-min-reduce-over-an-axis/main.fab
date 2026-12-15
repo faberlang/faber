@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-module/src/mir/axis_residual_run_test.rs::integer_extrema_methods_use_width_specific_axis_identities"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<i32> flat ← [1, 2, 3, 4, 5, 6]
+    let ti32[2, 3] grid ← flat ↦ tensor<i32, [2, 3]>
+    let ti32[2] highs ← grid.max(axis 1)
+    let ti32[2] lows ← grid.min(axis 1)
+    console.out ⇇ "§\n"(highs[0])
+    console.out ⇇ "§\n"(highs[1])
+    console.out ⇇ "§\n"(lows[0])
+    console.out ⇇ "§\n"(lows[1])
+}
+
++++ text stdout
+3
+6
+1
+4

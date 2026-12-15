@@ -1,0 +1,15 @@
+# The product suite: every package here (a directory holding faber.toml) is one case.
+# Run it as `faber corpus corpus/product --target <t>`; each entry header declares its category.
+version = 1
+cases_dir = "."
+group = "product"
+
+[domains]
+tensors = ["tensor", "vector"]
+gpu = ["kernel", "device"]
+program = ["package", "cli", "annotation", "testing", "comptime", "integration", "identifier"]
+locales = ["locale"]
+
+[expectations.product.roundtrip]
+outcome = "not-applicable"
+reason = "product package directories are not standalone Faber source files"

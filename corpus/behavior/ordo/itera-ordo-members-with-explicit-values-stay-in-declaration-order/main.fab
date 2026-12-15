@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::itera_ordo_members_with_explicit_values_stay_in_declaration_order"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+enum Status {
+    pending = 10,
+    active,
+    done = -3,
+    archived
+}
+
+main {
+    for from Status let s {
+        console.out ⇇ "§\n"(s)
+    }
+}
+
++++ text stdout
+Status.pending
+Status.active
+Status.done
+Status.archived

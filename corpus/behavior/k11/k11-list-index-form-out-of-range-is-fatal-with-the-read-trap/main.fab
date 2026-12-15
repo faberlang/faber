@@ -1,0 +1,27 @@
++++ toml
+origin = "corpus/behavior/k11/k11-list-index-form-out-of-range-is-fatal-with-the-read-trap"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "array index out of bounds"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio store(numerus i) → vacuum ⇥ textus {
+    varia lista<numerus> items ← [1, 2]
+    items[i] ← 3
+}
+
+incipit {
+    fac {
+        store(5)
+    }
+    cape err {
+        console.out ⇇ "§\n"("caught")
+    }
+}

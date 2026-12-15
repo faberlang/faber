@@ -1,0 +1,352 @@
+//! Encode normalized CLI metadata as a versioned, target-neutral `FCLI` descriptor.
+//!
+//! The input is an admitted `CliProgram`, not syntax or HIR. The encoder owns byte
+//! layout; the consuming host runtime owns argv parsing and decoding.
+//! It does not perform semantic analysis, evaluate defaults, or parse argv.
+//
+// Narrow wire prefixes are part of the existing layout, not checked conversions.
+// Callers must bound values before encoding; CLI extraction does not enforce these
+// wire-size limits. Every record and string payload is still appended in full.
+#![allow(clippy::cast_possible_truncation)]
+//!
+//! Output is an owned byte vector, with deterministic field order and no padding.
+//! Input vectors retain their order; global and local surfaces remain separate in
+//! the descriptor. Symbols, spans, module paths, and root argument-binding names
+//! are not serialized. The optional LLVM plan separately retains binding/function
+//! symbols, which must belong to the same interner as the MIR adapter's metadata.
+//!
+//! No diagnostics, files, processes, or input mutation occur here. There is no
+//! fallible encoding result: strings and vector counts must fit their wire widths.
+//! Oversized lengths narrow modulo the prefix width while their payloads remain
+//! complete, so this API can produce an undecodable stream if callers omit bounds.
+//! Encoder-side golden tests pin selected layouts, not decoder compatibility or
+//! runtime behavior; parity with the host decoder is not verified by this encoder.
+//! The driver owns admission and target emission; source-leaf conversion instead
+//! lives in `crate::codegen::cli_ir`.
+//!
+//! Byte format (v1):
+//! ```text
+//! magic            4 bytes  "FCLI"
+//! version          1 byte   CLI_DESCRIPTOR_VERSION
+//! mode             1 byte   0 = SingleCommand (also NotCli), 1 = Subcommand
+//! has_version      1 byte
+//! has_description  1 byte
+//! name             str
+//! [version]        str       if has_version
+//! [description]    str       if has_description
+//! exit_tag         1 byte   0 none, 1 fixed, 2 binding, 3 field, 4 unsupported
+//!   [i64]                    fixed
+//!   [str]                    binding
+//!   [str, str]               field (object, member)
+//! global_options   u16 count + option records
+//! global_operands  u16 count + operand records
+//! options          u16 count + option records
+//! operands         u16 count + operand records
+//! commands         u16 count + command records
+//! ```
+//!
+//! `str` is a u16 little-endian length followed by UTF-8 bytes. Integer
+//! payloads are i64 little-endian; floats are f64 little-endian. Boolean values
+//! and presence markers use one byte, `0` or `1`. Every string's UTF-8 byte length
+//! and every u16 record count must be at most 65,535; path-segment and alias counts
+//! must be at most 255. `None` writes a zero presence/tag byte; `Some("")` instead
+//! writes presence followed by a zero-length string. Empty vectors write zero counts.
+
+use crate::cli::{CliCommand, CliDefault, CliExit, CliMode, CliOperand, CliOption, CliProgram, CliType};
+
+/// Current static CLI descriptor version.
+///
+/// Written into every descriptor header. Any layout change that the host
+/// decoder cannot read requires a coordinated version change. This encoder only
+/// writes the version; checking or refusing it belongs to the decoder. Golden
+/// fixtures pin the current header and selected record layouts.
+pub const CLI_DESCRIPTOR_VERSION: u8 = 1;
+
+// Magic bytes opening every descriptor; the host refuses anything else.
+const CLI_DESCRIPTOR_MAGIC: &[u8; 4] = b"FCLI";
+
+/// CLI value type tags shared by the encoder and the host decoder.
+///
+/// One byte per option/operand type; the numeric values are part of the
+/// wire contract and must not be renumbered.
+pub mod tags {
+    /// `textus` (UTF-8 text).
+    pub const TEXTUS: u8 = 0;
+    /// `numerus` (integer).
+    pub const NUMERUS: u8 = 1;
+    /// `fractus` (floating point).
+    pub const FRACTUS: u8 = 2;
+    /// `bivalens` (boolean).
+    pub const BIVALENS: u8 = 3;
+    /// Byte-list CLI category (`lista<b8>`), retaining the historical `octeti` tag.
+    pub const OCTETI: u8 = 4;
+    /// `ignotum` CLI category; parsing support is the consumer's responsibility.
+    pub const IGNOTUM: u8 = 5;
+    /// `lista textus` (list of text).
+    pub const LISTA_TEXTUS: u8 = 6;
+    /// `lista numerus` (list of integers).
+    pub const LISTA_NUMERUS: u8 = 7;
+}
+
+/// Default value payload tags.
+///
+/// One byte selecting the payload shape that follows; values are part of
+/// the wire contract.
+pub mod default_tags {
+    /// Text default (`str` payload).
+    pub const TEXT: u8 = 0;
+    /// Integer default (`i64` payload).
+    pub const INTEGER: u8 = 1;
+    /// Float default (`f64` payload).
+    pub const FLOAT: u8 = 2;
+    /// Boolean default (one byte payload).
+    pub const BOOL: u8 = 3;
+    /// `nil` default (no payload).
+    pub const NIL: u8 = 4;
+    /// Non-literal default captured as expression debug text (`str` payload).
+    /// This is not portable source code; encoding it does not evaluate the default.
+    pub const EXPR: u8 = 5;
+}
+
+/// Exit policy tags.
+///
+/// One byte selecting the process-exit policy shape; values are part of
+/// the wire contract.
+pub mod exit_tags {
+    /// No exit policy declared.
+    pub const NONE: u8 = 0;
+    /// Fixed exit code (`i64` payload).
+    pub const FIXED: u8 = 1;
+    /// Exit code read from a binding (`str` payload).
+    pub const BINDING: u8 = 2;
+    /// Exit code read from an object field (two `str` payloads).
+    pub const FIELD: u8 = 3;
+    /// An exit expression exists but extraction could not reduce it (no payload).
+    /// This sentinel records extraction limits, not a target-availability decision.
+    pub const UNSUPPORTED: u8 = 4;
+}
+
+/// Serialize an analyzed [`CliProgram`] into the versioned static descriptor.
+///
+/// Preserves vector order and writes the same bytes for the same input, including
+/// floating-point payload bits. `NotCli` uses the same mode byte as `SingleCommand`;
+/// the descriptor therefore cannot recover that distinction. Absent metadata and
+/// explicit empty strings/default-nil values retain distinct encodings.
+///
+/// Callers must establish CLI admission and bound every string byte length and
+/// record count to u16, and every command path/alias count to u8. This function
+/// checks neither condition and returns no encoding error. Oversized prefixes wrap
+/// while all payload bytes/records are appended, potentially corrupting the stream.
+/// CLI extraction does not establish those size bounds. No interner is needed for
+/// serialization because the wire stores spellings rather than symbol IDs.
+#[must_use]
+pub fn serialize_cli_descriptor(program: &CliProgram) -> Vec<u8> {
+    let mut writer = DescrWriter::default();
+    writer.bytes(CLI_DESCRIPTOR_MAGIC);
+    writer.u8(CLI_DESCRIPTOR_VERSION);
+    writer.u8(match program.mode {
+        CliMode::SingleCommand | CliMode::NotCli => 0,
+        CliMode::Subcommand => 1,
+    });
+    writer.u8(u8::from(program.version.is_some()));
+    writer.u8(u8::from(program.description.is_some()));
+    writer.string(&program.name);
+    if let Some(version) = &program.version {
+        writer.string(version);
+    }
+    if let Some(description) = &program.description {
+        writer.string(description);
+    }
+    write_exit(&mut writer, program.exit.as_ref());
+    write_options(&mut writer, &program.global_options);
+    write_operands(&mut writer, &program.global_operands);
+    write_options(&mut writer, &program.options);
+    write_operands(&mut writer, &program.operands);
+    let commands = program.commands.len();
+    writer.u16(commands as u16);
+    for command in &program.commands {
+        write_command(&mut writer, command);
+    }
+    writer.finish()
+}
+
+/// Encode an absent exit separately from the explicit unreduced-expression sentinel.
+/// Binding/field payloads are names, not resolved values or executable expressions.
+fn write_exit(writer: &mut DescrWriter, exit: Option<&CliExit>) {
+    match exit {
+        None => writer.u8(exit_tags::NONE),
+        Some(CliExit::Fixed(code)) => {
+            writer.u8(exit_tags::FIXED);
+            writer.i64(*code);
+        }
+        Some(CliExit::Binding(binding)) => {
+            writer.u8(exit_tags::BINDING);
+            writer.string(binding);
+        }
+        Some(CliExit::Field { object, field }) => {
+            writer.u8(exit_tags::FIELD);
+            writer.string(object);
+            writer.string(field);
+        }
+        Some(CliExit::Unsupported) => writer.u8(exit_tags::UNSUPPORTED),
+    }
+}
+
+/// Encode options in producer order: type, flag posture, optional spellings/help,
+/// optional default, then binding. Global posture is carried by the containing list,
+/// not a record bit; symbol identity and source span are deliberately not on the wire.
+fn write_options(writer: &mut DescrWriter, options: &[CliOption]) {
+    writer.u16(options.len() as u16);
+    for option in options {
+        writer.u8(cli_type_tag(&option.ty));
+        writer.u8(u8::from(option.flag));
+        writer.opt_string(option.short.as_ref());
+        writer.opt_string(option.long.as_ref());
+        writer.opt_string(option.description.as_ref());
+        writer.opt_default(option.default.as_ref());
+        writer.string(&option.binding);
+    }
+}
+
+/// Encode ordered positional declarations: type, rest posture, optional help/default,
+/// then binding. Do not reorder these records: the runtime consumes positional values
+/// according to this sequence. Their spans and symbols are not serialized.
+fn write_operands(writer: &mut DescrWriter, operands: &[CliOperand]) {
+    writer.u16(operands.len() as u16);
+    for operand in operands {
+        writer.u8(cli_type_tag(&operand.ty));
+        writer.u8(u8::from(operand.rest));
+        writer.opt_string(operand.description.as_ref());
+        writer.opt_default(operand.default.as_ref());
+        writer.string(&operand.binding);
+    }
+}
+
+/// Encode a command's route/aliases before its dispatch name and local surface.
+/// Paths and aliases use u8 counts, while their individual strings use u16 byte lengths.
+/// A missing argument binding is a zero presence byte, not an empty record declaration;
+/// module provenance and function symbols stay outside this portable descriptor.
+fn write_command(writer: &mut DescrWriter, command: &CliCommand) {
+    writer.u8(command.path.len() as u8);
+    for segment in &command.path {
+        writer.string(segment);
+    }
+    writer.u8(command.aliases.len() as u8);
+    for alias in &command.aliases {
+        writer.string(alias);
+    }
+    writer.opt_string(command.description.as_ref());
+    writer.string(&command.function);
+    writer.opt_string(command.args_binding.as_ref());
+    write_options(writer, &command.options);
+    write_operands(writer, &command.operands);
+}
+
+/// Project CLI types onto stable wire tags, not semantic type-arena IDs.
+/// Exhaustive matching requires new source variants to choose an encoding explicitly.
+fn cli_type_tag(ty: &CliType) -> u8 {
+    match ty {
+        CliType::Text => tags::TEXTUS,
+        CliType::Int => tags::NUMERUS,
+        CliType::Float => tags::FRACTUS,
+        CliType::Bool => tags::BIVALENS,
+        CliType::Bytes => tags::OCTETI,
+        CliType::Unknown => tags::IGNOTUM,
+        CliType::TextList => tags::LISTA_TEXTUS,
+        CliType::IntList => tags::LISTA_NUMERUS,
+    }
+}
+
+/// Byte-append encoder for the descriptor; every method writes exactly one
+/// wire field, at the widths the module header documents. It performs no bounds
+/// checks or padding; callers must obey wire limits before appending payloads.
+#[derive(Default)]
+struct DescrWriter {
+    /// Append-only wire bytes; finalization moves them without adding a trailer.
+    bytes: Vec<u8>,
+}
+
+impl DescrWriter {
+    fn u8(&mut self, value: u8) {
+        self.bytes.push(value);
+    }
+
+    fn bytes(&mut self, value: &[u8]) {
+        self.bytes.extend_from_slice(value);
+    }
+
+    fn u16(&mut self, value: u16) {
+        self.bytes.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn i64(&mut self, value: i64) {
+        self.bytes.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn f64(&mut self, value: f64) {
+        self.bytes.extend_from_slice(&value.to_le_bytes());
+    }
+
+    /// Prefix UTF-8 bytes with a narrowed u16 byte count, not a character count.
+    /// The full payload is appended even if the count overflows; callers must bound it.
+    fn string(&mut self, value: &str) {
+        self.u16(value.len() as u16);
+        self.bytes.extend_from_slice(value.as_bytes());
+    }
+
+    /// Preserve absence versus an explicitly empty string using a presence byte.
+    fn opt_string(&mut self, value: Option<&String>) {
+        match value {
+            Some(value) => {
+                self.u8(1);
+                self.string(value);
+            }
+            None => self.u8(0),
+        }
+    }
+
+    /// Preserve no-default versus explicit nil with a presence byte before the tag.
+    /// Expression defaults remain descriptive bytes, never executable host code.
+    fn opt_default(&mut self, value: Option<&CliDefault>) {
+        match value {
+            None => self.u8(0),
+            Some(default) => {
+                self.u8(1);
+                match default {
+                    CliDefault::Text(value) => {
+                        self.u8(default_tags::TEXT);
+                        self.string(value);
+                    }
+                    CliDefault::Integer(value) => {
+                        self.u8(default_tags::INTEGER);
+                        self.i64(*value);
+                    }
+                    CliDefault::Float(value) => {
+                        self.u8(default_tags::FLOAT);
+                        self.f64(*value);
+                    }
+                    CliDefault::Bool(value) => {
+                        self.u8(default_tags::BOOL);
+                        self.u8(u8::from(*value));
+                    }
+                    CliDefault::Nil => {
+                        self.u8(default_tags::NIL);
+                    }
+                    CliDefault::Expr(value) => {
+                        self.u8(default_tags::EXPR);
+                        self.string(value);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Transfer the completed buffer without validation or a trailing checksum.
+    fn finish(self) -> Vec<u8> {
+        self.bytes
+    }
+}
+
+#[cfg(test)]
+#[path = "cli_descriptor_test.rs"]
+mod tests;

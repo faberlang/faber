@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-module/src/mir/tensor_lift_test.rs::coalesce_fills_the_none_elements"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# `vel singula` fills each none element with one value of the element's type.
+incipit {
+    sit lista<numerus ∪ nihil> t_data ← [1, nulla, 3, nulla]
+    sit tensor<numerus ∪ nihil, [2, 2]> t ← t_data ↦ tensor<numerus ∪ nihil, [2, 2]>
+    sit tensor<numerus, [2, 2]> r1 ← t vel singula 0
+    console.out ⇇ "§\n"(r1.flatten())
+}
+
++++ text stdout
+[1, 0, 3, 0]

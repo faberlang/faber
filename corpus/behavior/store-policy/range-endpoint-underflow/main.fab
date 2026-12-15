@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer overflow"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn make(int lo, int hi) → range<int> {
+    return lo … hi - 1
+}
+
+main {
+    let int min ← -9223372036854775808
+    let range<int> result ← make(0, min)
+    console.out ⇇ "§\n"(result)
+}

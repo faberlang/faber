@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# Before/after device measurement for the OV-1 `__restrict` kernel parameters
+#: time one emitted Metal kernel as today's emitter produces
+# it (buffers carry `__restrict`) against the same source with the qualifier
+# stripped, on the real Metal device.
+#
+# The fixture is the aliasing-sensitive shape and order: one read-only
+# input (constant address space), one read-written buffer and one written
+# buffer, both in the device address space, with the store to the output
+# emitted BEFORE the load of the read-written buffer. Without a no-alias
+# fact the Metal compiler must keep that load after the foreign store (the
+# two device pointers may alias); with `__restrict` (OV-1: the launch
+# refuses overlapping written bindings) it may hoist and forward it.
+#
+# Hand-run like the other Metal spikes (ruling P7). Writes nothing; prints the
+# per-iteration means. Ratios are observations, never gates (L6).
+#
+# Usage: scripta/metal-restrict-measure
+# Needs a Mac with a Metal device and swiftc; builds the product CLI.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SCRATCH="${METAL_RESTRICT_MEASURE_SCRATCH:-/tmp/faber-metal-restrict-measure}"
+mkdir -p "$SCRATCH"
+
+ELEMENTS="${METAL_RESTRICT_MEASURE_ELEMENTS:-33554432}"   # 32 Mi f32 per buffer
+WARMUP="${METAL_RESTRICT_MEASURE_WARMUP:-20}"
+ITERATIONS="${METAL_RESTRICT_MEASURE_ITERATIONS:-200}"
+
+[ "$(uname -s)" = Darwin ] || { echo "metal-restrict-measure: not macOS; no Metal device here" >&2; exit 1; }
+xcrun --find swiftc >/dev/null 2>&1 || { echo "metal-restrict-measure: no swiftc" >&2; exit 1; }
+(cd "$ROOT" && cargo build --quiet --offline -p faber) || { echo "metal-restrict-measure: building the faber product CLI failed" >&2; exit 1; }
+
+FIXTURE="$SCRATCH/step.fab"
+cat >"$FIXTURE" <<FAB
+@ kernel
+@ public
+fn step(tensor<f32, [$ELEMENTS]> g, mut tensor<f32, [$ELEMENTS]> w, mut tensor<f32, [$ELEMENTS]> out) → void {
+    for from g at [i] thread lane let x {
+        out[[i]] ← x
+        w[[i]] ← w[[i]] + x
+    }
+}
+main {}
+FAB
+
+AFTER="$SCRATCH/step-after.metal"    # today's emitter: __restrict on buffers
+BEFORE="$SCRATCH/step-before.metal"  # the same source, qualifier stripped
+"$ROOT/target/debug/faber" emit -t metal-text "$FIXTURE" >"$AFTER"
+sed 's/ __restrict //g' "$AFTER" >"$BEFORE"
+if grep -q '__restrict' "$BEFORE"; then
+  echo "metal-restrict-measure: stripping __restrict left occurrences behind" >&2
+  exit 1
+fi
+
+SWIFT_SRC="$SCRATCH/MetalRestrictMeasure.swift"
+SWIFT_BIN="$SCRATCH/metal-restrict-measure"
+cat >"$SWIFT_SRC" <<SWIFT
+import Foundation
+import Metal
+
+// One variant of the emitted kernel: compile, verify once against the CPU
+// oracle, then time warmup + measured iterations of a full launch.
+guard CommandLine.arguments.count == 5,
+      let elements = Int(CommandLine.arguments[2]),
+      let warmup = Int(CommandLine.arguments[3]),
+      let iterations = Int(CommandLine.arguments[4]) else {
+    fputs("usage: MetalRestrictMeasure <emitted.metal> <elements> <warmup> <iterations>\n", stderr)
+    exit(2)
+}
+let source = try! String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8)
+
+guard let device = MTLCreateSystemDefaultDevice() else {
+    fputs("error: Metal device unavailable\n", stderr); exit(1)
+}
+// F9 ruling 26(e): the shipped kernels compile with fast math off.
+let options = MTLCompileOptions()
+options.fastMathEnabled = false
+let library: MTLLibrary
+do { library = try device.makeLibrary(source: source, options: options) }
+catch { fputs("error: Metal compilation failed: \(error)\n\(source)\n", stderr); exit(1) }
+
+guard let function = library.makeFunction(name: library.functionNames[0]),
+      let pipeline = try? device.makeComputePipelineState(function: function) else {
+    fputs("error: pipeline creation failed for \(library.functionNames)\n", stderr); exit(1)
+}
+
+var g = [Float](repeating: 0, count: elements)
+var w = [Float](repeating: 0, count: elements)
+var out = [Float](repeating: 0, count: elements)
+for i in 0..<elements {
+    g[i] = Float(i & 0xff) * 0.5
+    w[i] = Float((i >> 8) & 0xff) * 0.25
+    out[i] = -1
+}
+let bytes = elements * MemoryLayout<Float>.stride
+guard let gBuf = device.makeBuffer(bytes: g, length: bytes, options: .storageModeShared),
+      let wBuf = device.makeBuffer(bytes: w, length: bytes, options: .storageModeShared),
+      let outBuf = device.makeBuffer(bytes: out, length: bytes, options: .storageModeShared),
+      let queue = device.makeCommandQueue() else {
+    fputs("error: buffer allocation failed\n", stderr); exit(1)
+}
+
+func launch(_ count: Int) {
+    guard let cb = queue.makeCommandBuffer(),
+          let enc = cb.makeComputeCommandEncoder() else { fatalError("encoder") }
+    enc.setComputePipelineState(pipeline)
+    enc.setBuffer(gBuf, offset: 0, index: 0)
+    enc.setBuffer(wBuf, offset: 0, index: 1)
+    enc.setBuffer(outBuf, offset: 0, index: 2)
+    let group = MTLSize(width: 256, height: 1, depth: 1)
+    let grid = MTLSize(width: (count + 255) / 256, height: 1, depth: 1)
+    enc.dispatchThreadgroups(grid, threadsPerThreadgroup: group)
+    enc.endEncoding()
+    cb.commit()
+    cb.waitUntilCompleted()
+}
+
+launch(elements)
+let gResult = gBuf.contents().bindMemory(to: Float.self, capacity: elements)
+let wResult = wBuf.contents().bindMemory(to: Float.self, capacity: elements)
+let outResult = outBuf.contents().bindMemory(to: Float.self, capacity: elements)
+for i in 0..<elements {
+    let expectW = w[i] + g[i]
+    if wResult[i] != expectW || outResult[i] != g[i] {
+        fputs("error: result mismatch at \(i): w \(wResult[i]) vs \(expectW), out \(outResult[i]) vs \(g[i])\n", stderr)
+        exit(1)
+    }
+}
+
+for _ in 0..<warmup { launch(elements) }
+let start = DispatchTime.now()
+for _ in 0..<iterations { launch(elements) }
+let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e9
+let perIterationMs = elapsed / Double(iterations) * 1e3
+let bytesMoved = Double(3 * bytes)
+print(String(format: "per-iteration %.3f ms | %.1f GB/s | %d elements", perIterationMs, bytesMoved / (elapsed / Double(iterations)) / 1e9, elements))
+SWIFT
+
+xcrun swiftc -O "$SWIFT_SRC" -o "$SWIFT_BIN"
+
+echo "metal-restrict-measure: $(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVersion), $(xcrun metal --version | head -1)"
+echo "metal-restrict-measure: $ELEMENTS elements/buffer, $WARMUP warmup + $ITERATIONS measured launches, fast math off"
+echo -n "before (no __restrict): "; "$SWIFT_BIN" "$BEFORE" "$ELEMENTS" "$WARMUP" "$ITERATIONS"
+echo -n "after  (__restrict):    "; "$SWIFT_BIN" "$AFTER" "$ELEMENTS" "$WARMUP" "$ITERATIONS"
+echo -n "before (no __restrict): "; "$SWIFT_BIN" "$BEFORE" "$ELEMENTS" "$WARMUP" "$ITERATIONS"
+echo -n "after  (__restrict):    "; "$SWIFT_BIN" "$AFTER" "$ELEMENTS" "$WARMUP" "$ITERATIONS"

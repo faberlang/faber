@@ -1,0 +1,12 @@
++++ toml
+locale = "la"
+diagnostics = ["E0989"]
+
++++ faber
+functio fetch() fiet → textus {
+    redde "data"
+}
+
+incipit fiet {
+    redde exspecta fetch()
+}

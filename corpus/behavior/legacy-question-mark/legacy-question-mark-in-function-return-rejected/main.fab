@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::legacy_question_mark_in_function_return_rejected"
+locale = "la"
+diagnostics = ["E0428"]
+
+[case.expect]
+exit_nonzero = true
+
++++ faber
+functio find() → textus? { redde nulla }

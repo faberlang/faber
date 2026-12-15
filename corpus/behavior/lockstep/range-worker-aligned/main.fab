@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut int total ← 0
+
+    for exclusive 3 with reverse 1 … 3 let i with j {
+        total ← total + i + j
+        console.out ⇇ "§ §\n"("§"(i), "§"(j))
+        continue
+    }
+
+    console.out ⇇ "§\n"(total)
+
+    for inclusive 0 with 7 … 7 let i with j {
+        total ← total + i + j
+        break
+    }
+
+    console.out ⇇ "§\n"(total)
+
+    for exclusive -3 step 2 with inclusive -1 step 3 let i with j {
+        total ← total + i + j + 100
+    }
+
+    console.out ⇇ "§\n"(total)
+
+    for exclusive 5 step 2 with reverse 0 … 10 step 5 let i with j {
+        total ← total + i + j
+    }
+
+    console.out ⇇ "§\n"(total)
+}
+
++++ text stdout
+0 3
+1 2
+2 1
+9
+16
+16
+37

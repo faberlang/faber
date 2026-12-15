@@ -1,0 +1,26 @@
++++ toml
+origin = "conversion-recovery-region/nested-call"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn fb() → int {
+    console.out ⇇ "§\n"("fb")
+    return 7
+}
+
+fn id(int value) → int {
+    return value
+}
+
+main {
+    let int value ← "42" ↦ int ⊥ id(fb())
+    console.out ⇇ "§\n"(value)
+}
+
++++ text stdout
+42

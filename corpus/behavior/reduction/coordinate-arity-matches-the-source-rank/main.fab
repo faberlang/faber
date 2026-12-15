@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::coordinate_arity_matches_the_source_rank"
+locale = "la"
+diagnostics = ["E0910"]
+
++++ faber
+
+functio sum(matrix<numerus, [2, 3]> xs) → numerus {
+    redde reducta via summa ex xs apud [i]
+}

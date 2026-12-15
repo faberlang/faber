@@ -1,0 +1,14 @@
++++ toml
+embed = true
+term = "output-word-variable-prefix-la"
+kind = "reject"
+category = "identifier"
+grammar = ["nota_stmt"]
+locale = "la"
+diagnostics = ["E0507"]
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit { sit textus nota ← "a" nota nota }

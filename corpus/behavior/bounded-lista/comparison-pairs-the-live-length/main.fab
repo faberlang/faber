@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/lista_lift_test.rs::list_comparison_pairs_the_live_length_and_fails_on_a_mismatch"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A lifted comparison over a bounded list produces a mask of the live length,
+# not the capacity.
+incipit {
+    varia lista<numerus, [4]> a ← vacua
+    a.appende(1)
+    a.appende(7)
+    sit lista<bivalens, [4]> mask ← a ≽ 2
+    console.out ⇇ "§\n"(mask)
+    console.out ⇇ "§\n"(mask.longitudo())
+}
+
++++ text stdout
+[falsum, verum]
+2

@@ -1,0 +1,49 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Built-in trigonometric methods across reduced and extreme angles.
+
+main {
+    console.out ⇇ "§\n"( sin(100.0))
+    console.out ⇇ "§\n"( sin(-3.0))
+    console.out ⇇ "§\n"( cos(-3.0))
+    console.out ⇇ "§\n"( tan(0.7))
+    console.out ⇇ "§\n"( cos(1.0e6))
+    console.out ⇇ "§\n"( sin(1.0e22))
+    console.out ⇇ "§\n"( sin(1.0e300))
+    console.out ⇇ "§\n"( cos(1.0e300))
+    console.out ⇇ "§\n"( tan(1.0e10))
+    console.out ⇇ "§\n"( cos(5.319372648326541e255))
+    console.out ⇇ "§\n"( sin(1.0e-300))
+    console.out ⇇ "§\n"( cos(0.0))
+    console.out ⇇ "§\n"( tan(0.0))
+    console.out ⇇ "§\n"( tan(π / 2.0))
+    console.out ⇇ "§\n"( sin(∞) ≢ sin(∞))
+    console.out ⇇ "§\n"( cos(-∞) ≢ cos(-∞))
+    console.out ⇇ "§\n"( tan(NaN) ≢ tan(NaN))
+}
+
++++ text stdout
+-0.5063656411097588
+-0.1411200080598672
+-0.9899924966004454
+0.8422883804630793
+0.9367521275331447
+-0.8522008497671888
+-0.8178819121159085
+-0.5753861119575491
+-0.5583496378112419
+-0.0000000000000000004687165924254628
+0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001
+1.0
+0.0
+16331239353195370.0
+true
+true
+true

@@ -1,0 +1,4 @@
+@ radix lane "air"
+functio prob(tf32[2, 3] x) → tf32[2, 3] {
+    redde x.softmax(axis 1)
+}

@@ -1,0 +1,31 @@
++++ toml
+embed = true
+category = "console"
+term = "sections"
+kind = "case"
+locale = "en"
+grammar = ["fab_file", "regio_decl"]
+no_expected = "prints-nothing"
+
+[case.expect]
+check_only = true
+
++++ faber
+module module_with_tests
+
+@ public
+fn clamp(int x, int lo, int hi) → int {
+    if x ≺ lo then return lo
+
+    if x ≻ hi then return hi
+
+    return x
+}
+
++++ faber test
+test "inside the range is unchanged" {
+    assert clamp(5, 0, 10) ≡ 5
+}
+test "below the range takes the floor" {
+    assert clamp(-3, 0, 10) ≡ 0
+}

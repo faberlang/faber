@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/compound_guard_narrowing_test.rs::nested_and_narrows_at_any_depth"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(textus ∪ nihil x, bivalens a, bivalens b) → numerus {
+    si a et (b et x ⊭ nihil) ergo redde x.longitudo()
+
+    redde 0
+}

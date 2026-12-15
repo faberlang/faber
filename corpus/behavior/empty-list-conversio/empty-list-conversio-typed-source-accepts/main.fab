@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::empty_list_conversio_typed_source_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<valor> headers ← vacua
+    sit valor packed ← headers ↦ valor
+    console.out ⇇ "§\n"(packed)
+}

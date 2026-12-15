@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/aggregate_compare_test.rs::a_shape_known_only_at_run_time_is_a_value_question"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio lifted<magnitudo N>(tensor<f32, [N]> a, tensor<f32, [3]> b) → bivalens {
+    redde a ≢ b
+}

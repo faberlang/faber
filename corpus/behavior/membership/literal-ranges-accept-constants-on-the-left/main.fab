@@ -1,0 +1,45 @@
++++ toml
+origin = "crates/radix-module/src/mir/membership_test.rs::literal_ranges_accept_constants_on_the_left"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    si 3 ∈ 0 ‥ 4 {
+        console.out ⇇ "§\n"("yes")
+    }
+    secus {
+        console.out ⇇ "§\n"("no")
+    }
+
+    si 4 ∈ 0 ‥ 4 {
+        console.out ⇇ "§\n"("yes")
+    }
+    secus {
+        console.out ⇇ "§\n"("no")
+    }
+
+    si 4 ∈ 0 … 4 {
+        console.out ⇇ "§\n"("yes")
+    }
+    secus {
+        console.out ⇇ "§\n"("no")
+    }
+
+    si 5 ∉ 0 … 4 {
+        console.out ⇇ "§\n"("yes")
+    }
+    secus {
+        console.out ⇇ "§\n"("no")
+    }
+}
+
++++ text stdout
+yes
+no
+yes
+yes

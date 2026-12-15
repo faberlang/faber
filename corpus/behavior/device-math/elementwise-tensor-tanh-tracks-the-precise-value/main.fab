@@ -1,0 +1,46 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The elementwise tensor form `o ⇇ x.tanh()` on the device agrees with the
+# precise f64 `tanh` to a few ulp across the whole input range: 1025 inputs from -8.0 to 8.0 in steps of 1/64, each result within
+# abs <= 1e-7 + 5e-7 * abs(want) of the f64 value. Prints the count of results
+# outside that bound. Run on `--device cpu` and `--device metal`.
+@ public
+kernel tensor_form<size N>(tensor<f32, [N]> x, mut tensor<f32, [N]> o) → void {
+    o ⇇ x.tanh()
+}
+
+fn outside<size N>(tensor<f32, [N]> x, tensor<f32, [N]> o) → int {
+    mut int bad ← 0
+
+    for exclusive N let i {
+        let f64 want ← (x[[i]] ↦ f64).tanh()
+
+        if ((o[[i]] ↦ f64) - want).abs() ≻ 0.0000001 + 0.0000005 * want.abs() {
+            bad ← bad + 1
+        }
+    }
+
+    return bad
+}
+
+main {
+    mut tensor<f32, [1025]> x ← tf32[1025] {}
+
+    for exclusive 1025 let i {
+        x[[i]] ← ((i - 512) ↦ f32) / 64.0
+    }
+
+    mut tensor<f32, [1025]> a ← tf32[1025] {}
+    tensor_form(x, mut a)
+    console.out ⇇ "§\n"(outside(x, a))
+}
+
++++ text stdout
+0

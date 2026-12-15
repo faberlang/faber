@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-hir-python/src/map_set_test.rs::json_map_string_value_decodes_escapes_once"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A map literal's string values carry escape sequences. They decode once: the
+# tab is one tab character, not a backslash and a letter.
+main {
+    let map<string, string> m ← { "k": "x\ty", "q": "say \"hi\" \\ done" }
+    console.out ⇇ "§\n"(m["k"])
+    console.out ⇇ "§\n"(m["q"])
+    console.out ⇇ "§\n"(m["k"].length())
+}
+
++++ text stdout
+x	y
+say "hi" \ done
+3

@@ -1,0 +1,26 @@
++++ toml
+embed = true
+term = "signed-param-true-division-refused"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "signed_param", "param_list", "parameter", "return_clause", "type_annotation", "incipit_stmt", "call_expr", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = false
+summary = "Decline: a generic integer body refuses ÷ on an integer parameter value with SEM011:integer_param_true_division_refused."
+syntax = "a ÷ b"
+related = ["signed-param", "integer-param-body"]
+locale = "en"
+diagnostics = ["E1175"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+fn ratio<signed I>(I a, I b) → f64 {
+    return a ÷ b
+}
+
+main {
+    console.out ⇇ "§\n"( ratio(7 ↦ i32, 2 ↦ i32))
+}

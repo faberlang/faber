@@ -1,0 +1,45 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Person {
+    mut string name
+    mut int age
+    mut int rank
+}
+
+fn names(list<Person> ps) → string {
+    mut string out ← ""
+
+    for from ps let p {
+        if out ≡ "" { out ← p.name }
+        else { out ← out + " " + p.name }
+    }
+
+    return out
+}
+
+main {
+    let list<Person> ps ← [Person { name = "a", age = 1, rank = 2 }, Person { name = "b", age = 1, rank = 1 }, Person { name = "c", age = 1, rank = 1 }, Person { name = "d", age = 2, rank = 0 }]
+    let list<Person> ascending ← sort via asc from ps let p { return [p.age, [p.rank]] }
+    let list<Person> descending ← sort via desc from ps let p { return [p.age, [p.rank]] }
+    let list<Person> branched ← sort via asc from ps let p {
+        if p.age ≡ 1 { return [p.age, [p.rank]] }
+        else { return [p.age, [p.rank + 0]] }
+    }
+    console.out ⇇ "§\n"(names(branched))
+    console.out ⇇ "§\n"(names(ascending))
+    console.out ⇇ "§\n"(names(descending))
+    console.out ⇇ "§\n"(names(ps))
+}
+
++++ text stdout
+b c a d
+b c a d
+d a b c
+a b c d

@@ -1,0 +1,3 @@
+# Inputs that pass `faber check` but do not pass `faber check --lower`.
+# Each line is a compiler defect awaiting a fix (semantic analysis must refuse the construct with a named diagnostic, or lowering must accept it); the gate fails when a listed input starts to lower, so delete the line with the fix.
+# Format: path<TAB>reason (free text).

@@ -1,0 +1,34 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/set_none_key_test.rs::none_is_a_set_element"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `none` is a hashable element: it is stored once, found, and removed like
+# any other member.
+main {
+    mut set<int ∪ none> s ← empty
+    s.add(5)
+    s.add(null)
+    s.add(5)
+    s.add(null)
+    console.out ⇇ "§\n"(s.length())
+    console.out ⇇ "§\n"(s.has(null))
+    console.out ⇇ "§\n"(s.has(5))
+    s.delete(null)
+    console.out ⇇ "§\n"(s.length())
+    console.out ⇇ "§\n"(s.has(null))
+    console.out ⇇ "§\n"(s.has(5))
+}
+
++++ text stdout
+2
+true
+true
+1
+false
+true

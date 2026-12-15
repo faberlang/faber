@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/bits_list_test.rs::bytes_list_round_trip_keeps_float_nan_payloads_and_signed_zero"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A signaling NaN (quiet bit clear, payload 1) is not quieted by the round
+# trip: widening to f64 on the way would set the quiet bit and change the
+# bytes.
+main {
+    let list<b8> w ← |01 00 80 7f|
+    let f32 snan ← w ↦ f32 via le
+    let list<b8, [4]> back ← snan ↦ list<b8, [4]> via le
+    console.out ⇇ "§ § § §\n"(back[0], back[1], back[2], back[3])
+}
+
++++ text stdout
+0x01 0x00 0x80 0x7f

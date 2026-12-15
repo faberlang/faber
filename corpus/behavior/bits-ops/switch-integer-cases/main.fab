@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn classify_b8(b8 n) → int {
+    switch n {
+        case 0xFF { return 1 }
+        default { return 0 }
+    }
+}
+
+fn classify_b64(b64 n) → int {
+    switch n {
+        case 0xFF { return 1 }
+        case 0xFFFFFFFFFFFFFFFF { return 2 }
+        default { return 0 }
+    }
+}
+
+main {
+    let b8 b8_hit ← 255
+    let b8 b8_miss ← 254
+    let b64 b64_hit ← 255
+    let b64 b64_miss ← 254
+    let b64 b64_high ← 0xFFFFFFFFFFFFFFFF
+
+    assert classify_b8(b8_hit) ≡ 1
+    assert classify_b8(b8_miss) ≡ 0
+    assert classify_b64(b64_hit) ≡ 1
+    assert classify_b64(b64_miss) ≡ 0
+    assert classify_b64(b64_high) ≡ 2
+
+    console.out ⇇ "§ § § § §\n"(
+        classify_b8(b8_hit),
+        classify_b8(b8_miss),
+        classify_b64(b64_hit),
+        classify_b64(b64_miss),
+        classify_b64(b64_high)
+    )
+}
+
++++ text stdout
+1 0 1 0 2

@@ -1,0 +1,20 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    console.out ⇇ "§\n"("legacy text")
+    console.err ⇇ "§\n"("legacy warning")
+    console.err ⇇ "§\n"("legacy debug")
+    console.out ⇇ "§\n"("legacy compatibility")
+    sit _ input ← lege
+    console.out ⇇ "§\n"(input)
+}

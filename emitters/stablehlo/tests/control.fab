@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
++++ faber
+@ faber { lane = "air" }
+fn twice(f32 x) → f32 {
+    return x + x
+}
+
+@ public
+@ faber { lane = "air" }
+fn bounded(f32 x, f32 y) → f32 {
+    return when x ≺ y then twice(x) else y
+}
+
+@ public
+@ faber { lane = "air" }
+fn scale(tf32[3, 4] values, f32 factor) → tf32[3, 4] {
+    return values * factor
+}
+
+@ public
+@ faber { lane = "air" }
+fn carré(f32 x) → f32 {
+    return x * x
+}

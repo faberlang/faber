@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_sectio_on_inferred_reduction_output_slices_the_kept_axis"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<f32, [3, 2]> grid ← vacua
+    sit _ reduced ← grid.summa(axis 1)
+    sit tensor<f32, [2]> sliced ← reduced.sectio(0, 2)
+    console.out ⇇ "§\n"(sliced)
+}

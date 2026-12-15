@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[routes]
+numbers = "@demo/numbers"
+
++++ faber
+import from "norma:console"
+
+@ answer 'numbers:stream'
+fn numbers() generator → int {
+    console.out ⇇ "started\n"
+    yield 1
+    console.out ⇇ "resumed\n"
+    yield 2
+}
+
+main {
+    let channel s ← call 'numbers:stream'
+    let receive<int> incoming ← s.receive<int>()
+    let send<int> outgoing ← s.send<int>()
+    let status finished ← incoming.finish()
+    assert finished ≡ status.cancel
+    assert incoming.finish() ≡ status.cancel
+    assert incoming.get() ≡ null
+    outgoing.flush()
+    assert outgoing.finish() ≡ status.done
+    console.out ⇇ "finished\n"
+}
+
++++ text stdout
+finished

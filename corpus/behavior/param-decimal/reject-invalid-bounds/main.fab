@@ -1,0 +1,20 @@
++++ toml
+origin = "issue 5613"
+locale = "en"
+diagnostics = ["E1804"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let decimal[1, 0] bad_w_low ← 0.0
+    let decimal[65, 2] bad_w_high ← 0.0
+    let decimal[8, 3] bad_scale_w8 ← 0.0
+    let decimal[64, 19] bad_scale_w64 ← 0.0
+    let decimal[2, 1] bad_scale_w2 ← 0.0
+    console.out ⇇ "§\n"(bad_w_low)
+    console.out ⇇ "§\n"(bad_w_high)
+    console.out ⇇ "§\n"(bad_scale_w8)
+    console.out ⇇ "§\n"(bad_scale_w64)
+    console.out ⇇ "§\n"(bad_scale_w2)
+}

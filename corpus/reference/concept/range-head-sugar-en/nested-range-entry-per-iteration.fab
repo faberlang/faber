@@ -1,0 +1,41 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "An inner range evaluates its bound and step at each outer iteration."
+syntax = "for exclusive <end>, inclusive <end> step <step> let <i>, <j> { ... }"
+related = ["for", "exclusive", "inclusive"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn bound() → int {
+    console.out ⇇ "§\n"("bound")
+    return 0
+}
+
+fn stride() → int {
+    console.out ⇇ "§\n"("step")
+    return 1
+}
+
+main {
+    for exclusive 2, inclusive bound() step stride() let i, j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+}
+
++++ text stdout
+bound
+step
+0 0
+bound
+step
+1 0

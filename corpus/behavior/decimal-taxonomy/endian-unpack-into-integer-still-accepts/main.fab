@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_taxonomy_test.rs::endian_unpack_into_integer_still_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio win(lista<b8> corpus) → u32 {
+    redde corpus[0 ‥ 4] ↦ u32 via be
+}

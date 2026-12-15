@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-module/src/mir/narrowing_conversio_test.rs::literal_recovery_shapes_to_the_target_width"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A ⊥ recovery literal shapes to the target width (a runtime numerus
+# source, and a literal source that already fits).
+incipit {
+    sit numerus n ← 300
+    sit u8 b ← n ↦ u8 ⊥ 7
+    console.out ⇇ "§\n"(b)
+    sit i8 c ← n ↦ i8 ⊥ (-7)
+    console.out ⇇ "§\n"(c)
+    sit u8 d ← 200 ↦ u8 ⊥ 7
+    console.out ⇇ "§\n"(d)
+}
+
++++ text stdout
+7
+-7
+200

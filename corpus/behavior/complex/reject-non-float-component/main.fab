@@ -1,0 +1,14 @@
++++ toml
+origin = "issue 3910"
+locale = "en"
+diagnostics = ["E0598"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let complex<i32> a ← complex<i32> { re ← 1, im ← 2 }
+    let complex<d64> b ← complex<d64> { re ← 1.0, im ← 2.0 }
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+}

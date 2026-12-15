@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+diagnostics = ["E1106"]
+
++++ faber
+import from "norma:console"
+
+fn attend(tensor<f32, [2, 4, 3, 8]> q, tensor<f32, [2, 5, 9]> k, tensor<f32, [2, 5, 9]> v, f32 scale) {
+    console.out ⇇ "§\n"(q.attention<via causal>(k, v, scale))
+}

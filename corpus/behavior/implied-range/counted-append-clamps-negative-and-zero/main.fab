@@ -1,0 +1,81 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn bound(mut int calls, int value) → int {
+    calls ← calls + 1
+    return value
+}
+
+main {
+    mut int calls ← 0
+    mut list<int> negative ← []
+
+    for exclusive bound(mut calls, -3) let i {
+        negative.append(i)
+    }
+
+    console.out ⇇ "§\n"(negative)
+    console.out ⇇ "§\n"(calls)
+
+    let int empty_bound ← 0
+    mut list<int> zero ← []
+
+    for exclusive empty_bound let i {
+        zero.append(7)
+    }
+
+    console.out ⇇ "§\n"(zero)
+    console.out ⇇ "§\n"(calls)
+
+    let int negative_bound ← -3
+    mut list<int> fill_negative ← []
+
+    for exclusive negative_bound let i {
+        fill_negative.append(7)
+    }
+
+    console.out ⇇ "§\n"(fill_negative)
+
+    let int fill_bound ← 2
+    mut list<int> fill_positive ← []
+
+    for exclusive fill_bound let i {
+        fill_positive.append(7)
+    }
+
+    console.out ⇇ "§\n"(fill_positive)
+
+    mut list<int> positive ← []
+
+    for exclusive bound(mut calls, 3) let i {
+        positive.append(i)
+    }
+
+    console.out ⇇ "§\n"(positive)
+    console.out ⇇ "§\n"(calls)
+
+    mut list<int> descending ← []
+
+    for reverse -2 … 0 let i {
+        descending.append(i)
+    }
+
+    console.out ⇇ "§\n"(descending)
+}
+
++++ text stdout
+[]
+1
+[]
+1
+[]
+[7, 7]
+[0, 1, 2]
+2
+[0, -1, -2]

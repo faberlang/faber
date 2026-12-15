@@ -1,0 +1,35 @@
++++ toml
+origin = "crates/faber/src/construction_source_run_test.rs::braced_fields_override_and_the_rest_copy_through"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Punctum {
+    let int x
+    mut int y
+    let list<int> gradus
+}
+
+class Mutabile {
+    mut int n
+    mut list<int> gradus
+}
+
+main {
+    let Punctum p ← Punctum { x = 1, y = 2, gradus = [4] }
+    let Punctum q ← Punctum { y = 9 } from p
+    console.out ⇇ "§\n"(q.x)
+    console.out ⇇ "§\n"(q.y)
+    console.out ⇇ "§\n"(q.gradus.length())
+    console.out ⇇ "§\n"(p.y)
+}
+
++++ text stdout
+1
+9
+1
+2

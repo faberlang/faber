@@ -1,0 +1,4 @@
+#!/bin/bash
+# Shipyard runs this trusted hook before the agent issues any direct Cargo commands.
+set -eu
+echo 'FABER_VERIFY_ONLY=1' >> "$GITHUB_ENV"

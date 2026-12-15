@@ -1,0 +1,11 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ radix { lane = "air" }
+functio ste_scale(tf32[2, 2] x) → tf32[2, 2] {
+    redde x + (x.abs() - x.abs().detach())
+}

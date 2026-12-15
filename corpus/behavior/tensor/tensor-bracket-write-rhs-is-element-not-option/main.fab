@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_bracket_test.rs::tensor_bracket_write_rhs_is_element_not_option"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio put(varia tf32[16] output, numerus id) → vacuum {
+    output[id] ← 1.0
+}

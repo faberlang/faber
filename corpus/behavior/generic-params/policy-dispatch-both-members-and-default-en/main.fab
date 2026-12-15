@@ -1,0 +1,50 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+enum Layout {
+    interleaved,
+    half
+}
+
+fn offset<via L ∈ Layout = interleaved>(int x) → int {
+    match L {
+        case interleaved {
+            return x * 2
+        }
+        case half {
+            return x + 10
+        }
+    }
+}
+
+fn fallback_tag<via L ∈ Layout = interleaved>(int x) → int {
+    match L {
+        case half {
+            return x + 100
+        }
+        default {
+            return x + 1
+        }
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(offset(5))
+    console.out ⇇ "§\n"(offset<via interleaved>(5))
+    console.out ⇇ "§\n"(offset<via half>(5))
+    console.out ⇇ "§\n"(fallback_tag(7))
+    console.out ⇇ "§\n"(fallback_tag<via half>(7))
+}
+
++++ text stdout
+10
+10
+15
+8
+107

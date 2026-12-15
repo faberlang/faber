@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::axis_reduction_named_module_float_is_not_a_constant_axis"
+locale = "la"
+diagnostics = ["E0839"]
+
++++ faber
+
+fixum fractus K = 1
+functio bad(tensor<f32, [2, 3]> g) → tensor<f32, [2]> { redde g.summa(axis K) }

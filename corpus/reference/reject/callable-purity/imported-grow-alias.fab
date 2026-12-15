@@ -1,0 +1,27 @@
++++ toml
+embed = true
+term = "purus"
+kind = "reject"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "A pure closure cannot call an imported method with an unknown receiver-write summary on captured storage."
+syntax = "outer.grow_alias()"
+related = ["purus"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0980"
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "./util" let util
+
+main {
+    mut util.Widget outer ← util.Widget { value = 10 }
+    let () capture pure → int f ← fn () capture pure → int {
+        outer.grow_alias()
+        return outer.value
+    }
+}

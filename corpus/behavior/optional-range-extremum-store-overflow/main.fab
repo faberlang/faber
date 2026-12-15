@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer overflow"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn greatest(int start, int value) → int ∪ none {
+    return reduce via max from start ‥ 2 let k {
+        return value + k
+    }
+}
+
+main {
+    let int maximum ← 9223372036854775807
+    console.out ⇇ "§\n"(greatest(0, maximum))
+}

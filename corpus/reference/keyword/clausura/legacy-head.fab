@@ -1,0 +1,50 @@
++++ toml
+embed = true
+term = "clausura"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "clausura_expr", "clausura_param", "clausura_params", "return_clause", "expression", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "argument", "literal", "nota_stmt"]
+category = "function"
+canonical = false
+summary = "Migrate legacy closure heads to anonymous fn expressions."
+syntax = "fn (<type> <name>[, <type> <name>…]) ∴ <expression>"
+aliases = ["legacy clausura head"]
+related = ["clausura", "∴"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# clausura — legacy lambda head
+# =============================================================================
+#
+# What this teaches:
+#   • Migrate `lambda int x: x * 2` or `int x ∴ x * 2` to
+#     `fn (int x) ∴ x * 2` (la `functio (numerus x) ∴ x * 2`).
+#   • Parentheses are required for every anonymous function parameter list.
+#   • The old heads are retired, not alternate accepted syntax.
+#
+# See also: clausura, ∴
+# =============================================================================
+
+# clausura — legacy lambda head, single and multi-param
+#
+# GRAMMAR:
+#   closureExpr :← 'fn' '(' params ')' '∴' expr
+#
+# EXPECTED OUTPUT:
+#   legacy-head.expected — the doubled and summed values.
+
+main {
+    let _ a ← fn (int x) ∴ x * 2
+    console.out ⇇ "§\n"(a(5))
+    let _ b ← fn (int x, int y) ∴ x + y
+    console.out ⇇ "§\n"(b(2, 3))
+}
+
++++ text stdout
+10
+5

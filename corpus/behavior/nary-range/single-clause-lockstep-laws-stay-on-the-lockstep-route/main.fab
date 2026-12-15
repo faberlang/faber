@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/nary_range_test.rs::single_clause_lockstep_laws_stay_on_the_lockstep_route"
+locale = "la"
+diagnostics = ["E0927"]
+
++++ faber
+importa ex "norma:console"
+
+functio zip(lista<numerus> xs, lista<numerus> ys) → vacuum {
+    itera ex xs cum ys sit x {
+        console.out ⇇ "§\n"( x)
+    }
+}

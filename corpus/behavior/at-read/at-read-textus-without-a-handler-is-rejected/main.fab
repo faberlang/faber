@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/at_read_test.rs::at_read_textus_without_a_handler_is_rejected"
+locale = "la"
+diagnostics = ["E1137"]
+
++++ faber
+functio f(textus s) → textus {
+    redde s.apud(0)
+}

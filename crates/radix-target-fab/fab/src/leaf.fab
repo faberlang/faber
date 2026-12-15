@@ -1,0 +1,104 @@
+@ public
+enum Leaf {
+    Fs,
+    Stdio,
+    Process,
+    Clock,
+    Entropy,
+    Tcp,
+    Http,
+    Websocket,
+    Machine
+}
+
+@ public
+fn leaf_all() → list<Leaf> {
+    return [Fs, Stdio, Process, Clock, Entropy, Tcp, Http, Websocket, Machine]
+}
+
+@ public
+fn leaf_as_str(Leaf leaf) → string {
+    match leaf {
+        case Fs {
+            return "fs"
+        }
+        case Stdio {
+            return "stdio"
+        }
+        case Process {
+            return "process"
+        }
+        case Clock {
+            return "clock"
+        }
+        case Entropy {
+            return "entropy"
+        }
+        case Tcp {
+            return "tcp"
+        }
+        case Http {
+            return "http"
+        }
+        case Websocket {
+            return "websocket"
+        }
+        case Machine {
+            return "machine"
+        }
+    }
+}
+
+fn route_prefix_before_sep(string route) → string {
+    let list<string> by_colon ← route.split(":")
+    let list<string> by_slash ← by_colon[0].split("/")
+    return by_slash[0]
+}
+
+@ public
+fn leaf_from_route(string route) → Leaf ∪ none {
+    if route ≡ "processus:exi" or route.starts_with("runtime:") {
+        return null
+    }
+
+    let string prefix ← route_prefix_before_sep(route)
+
+    switch prefix {
+        case "solum" {
+            return Fs
+        }
+        case "seratura" {
+            return Fs
+        }
+        case "package_fs" {
+            return Fs
+        }
+        case "consolum" {
+            return Stdio
+        }
+        case "processus" {
+            return Process
+        }
+        case "tempus" {
+            return Clock
+        }
+        case "aleator" {
+            return Entropy
+        }
+        case "caelum" {
+            return Tcp
+        }
+        case "http" {
+            return Http
+        }
+        case "websocket" {
+            return Websocket
+        }
+        case "machina" {
+            return Machine
+        }
+        default {
+            return null
+        }
+    }
+}

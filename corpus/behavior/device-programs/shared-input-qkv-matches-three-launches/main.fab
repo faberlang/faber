@@ -1,0 +1,98 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A size-generic three-contraction `qkv_proj` kernel sharing one input vector
+# `x` fuses into one launch across unequal row tiles and a `K % 4` tail, and
+# agrees elementwise with three separate projection launches.
+
+@ public
+kernel fill_weights<size N, size K>(mut tensor<f32, [N, K]> w, f32 bias) → void {
+    for from w at [r, c] thread lane let old {
+        w[[r, c]] ← (((r * 7 + c * 3) % 11) ↦ f32) * 0.25 - bias
+    }
+}
+
+@ public
+kernel fill_vec<size K>(mut tensor<f32, [K]> x) → void {
+    for from x at [c] thread lane let old {
+        x[[c]] ← (((c * 5 + 1) % 13) ↦ f32) * 0.125 - 0.75
+    }
+}
+
+@ public
+kernel project<size N, size K>(tensor<f32, [N, K]> w, tensor<f32, [K]> x, mut tensor<f32, [N]> y) → void {
+    y ⇇ w ⋅ x
+}
+
+@ public
+kernel qkv_proj<size NQ, size NK, size K>(tensor<f32, [NQ, K]> wq, tensor<f32, [NK, K]> wk, tensor<f32, [NK, K]> wv, tensor<f32, [K]> x, mut tensor<f32, [NQ]> q, mut tensor<f32, [NK]> k, mut tensor<f32, [NK]> v) → void {
+    q ⇇ wq ⋅ x
+    k ⇇ wk ⋅ x
+    v ⇇ wv ⋅ x
+}
+
+main {
+    mut tensor<f32, [10, 7]> wq ← tf32[10, 7] {}
+    mut tensor<f32, [5, 7]> wk ← tf32[5, 7] {}
+    mut tensor<f32, [5, 7]> wv ← tf32[5, 7] {}
+    mut tensor<f32, [7]> x ← tf32[7] {}
+    mut tensor<f32, [10]> q ← tf32[10] {}
+    mut tensor<f32, [5]> k ← tf32[5] {}
+    mut tensor<f32, [5]> v ← tf32[5] {}
+    mut tensor<f32, [10]> ref_q ← tf32[10] {}
+    mut tensor<f32, [5]> ref_k ← tf32[5] {}
+    mut tensor<f32, [5]> ref_v ← tf32[5] {}
+
+    fill_weights(mut wq, 1.25)
+    fill_weights(mut wk, 0.75)
+    fill_weights(mut wv, 1.75)
+    fill_vec(mut x)
+
+    qkv_proj(wq, wk, wv, x, mut q, mut k, mut v)
+    project(wq, x, mut ref_q)
+    project(wk, x, mut ref_k)
+    project(wv, x, mut ref_v)
+
+    mut int misses ← 0
+
+    for from q at [i] let value {
+        let f32 reference ← ref_q[[i]]
+        let f32 difference ← value - reference
+        let f32 tolerance ← 0.00001 + 0.0001 * reference.abs()
+
+        if ¬ (difference ≽ -tolerance and difference ≼ tolerance) {
+            misses ← misses + 1
+        }
+    }
+
+    for from k at [i] let value {
+        let f32 reference ← ref_k[[i]]
+        let f32 difference ← value - reference
+        let f32 tolerance ← 0.00001 + 0.0001 * reference.abs()
+
+        if ¬ (difference ≽ -tolerance and difference ≼ tolerance) {
+            misses ← misses + 1
+        }
+    }
+
+    for from v at [i] let value {
+        let f32 reference ← ref_v[[i]]
+        let f32 difference ← value - reference
+        let f32 tolerance ← 0.00001 + 0.0001 * reference.abs()
+
+        if ¬ (difference ≽ -tolerance and difference ≼ tolerance) {
+            misses ← misses + 1
+        }
+    }
+
+    console.out ⇇ "§\n"(misses)
+}
+
++++ text stdout
+0

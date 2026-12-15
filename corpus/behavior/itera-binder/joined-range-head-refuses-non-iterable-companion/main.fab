@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/itera_binder_test.rs::joined_range_head_refuses_non_iterable_companion_source"
+locale = "la"
+diagnostics = ["E0933"]
+
++++ faber
+importa ex "norma:console"
+
+functio mixed(numerus m, numerus n) → vacuum {
+    itera ante m cum n sit i cum j {
+        console.out ⇇ "§\n"(i)
+    }
+}

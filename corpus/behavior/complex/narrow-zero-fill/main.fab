@@ -1,0 +1,79 @@
++++ toml
+origin = "complex narrow zero creation and tensor fallback"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<complex<f16>> hs ← [complex<f16> { re ← 1.0, im ← -2.0 }, complex<f16> { re ← 3.0, im ← 4.0 }]
+    let vector<complex<f16>, [2]> hv ← [hs[0], hs[1]] ↦ vector<complex<f16>, [2]>
+    let vector<complex<f16>, [2]> hz ← hv.create()
+    console.out ⇇ "§\n"(hz[0])
+    console.out ⇇ "§\n"(hz[1])
+    let list<b8> hzero_bytes ← hz[0] ↦ list<b8> via le
+    console.out ⇇ "§\n"(hzero_bytes.length())
+    console.print("§"((hz[0] + complex<f16> { re ← 2048.0, im ← 0.0 }) + complex<f16> { re ← 1.0, im ← 0.0 }))
+    let list<complex<f16>> hf ← [complex<f16> { re ← 0.0, im ← 0.0 }, hs[0], complex<f16> { re ← 0.0, im ← 0.0 }]
+    let tensor<complex<f16>, [3]> hfall ← hf ↦ tensor<complex<f16>, [3]>
+    let tensor<complex<f16>, [3]> ht ← hs ↦ tensor<complex<f16>, [3]> ⊥ hfall
+    console.out ⇇ "§\n"(ht[[0]])
+    console.out ⇇ "§\n"(ht[[1]])
+    console.out ⇇ "§\n"(ht[[2]])
+
+    let list<complex<bf16>> bs ← [complex<bf16> { re ← 1.0, im ← -2.0 }, complex<bf16> { re ← 3.0, im ← 4.0 }]
+    let vector<complex<bf16>, [2]> bv ← [bs[0], bs[1]] ↦ vector<complex<bf16>, [2]>
+    let vector<complex<bf16>, [2]> bz ← bv.create()
+    console.out ⇇ "§\n"(bz[0])
+    console.out ⇇ "§\n"(bz[1])
+    let list<b8> bzero_bytes ← bz[0] ↦ list<b8> via le
+    console.out ⇇ "§\n"(bzero_bytes.length())
+    console.print("§"((bz[0] + complex<bf16> { re ← 256.0, im ← 0.0 }) + complex<bf16> { re ← 1.0, im ← 0.0 }))
+    let list<complex<bf16>> bf ← [complex<bf16> { re ← 0.0, im ← 0.0 }, bs[0], complex<bf16> { re ← 0.0, im ← 0.0 }]
+    let tensor<complex<bf16>, [3]> bfall ← bf ↦ tensor<complex<bf16>, [3]>
+    let tensor<complex<bf16>, [3]> bt ← bs ↦ tensor<complex<bf16>, [3]> ⊥ bfall
+    console.out ⇇ "§\n"(bt[[0]])
+    console.out ⇇ "§\n"(bt[[1]])
+    console.out ⇇ "§\n"(bt[[2]])
+
+    let list<complex<float[4, 3]>> ps ← [complex<float[4, 3]> { re ← 1.0, im ← -2.0 }, complex<float[4, 3]> { re ← 3.0, im ← 4.0 }]
+    let vector<complex<float[4, 3]>, [2]> pv ← [ps[0], ps[1]] ↦ vector<complex<float[4, 3]>, [2]>
+    let vector<complex<float[4, 3]>, [2]> pz ← pv.create()
+    console.out ⇇ "§\n"(pz[0])
+    console.out ⇇ "§\n"(pz[1])
+    let list<b8> pzero_bytes ← pz[0] ↦ list<b8> via le
+    console.out ⇇ "§\n"(pzero_bytes.length())
+    console.print("§"((pz[0] + complex<float[4, 3]> { re ← 16.0, im ← 0.0 }) + complex<float[4, 3]> { re ← 1.0, im ← 0.0 }))
+    let list<complex<float[4, 3]>> pf ← [complex<float[4, 3]> { re ← 0.0, im ← 0.0 }, ps[0], complex<float[4, 3]> { re ← 0.0, im ← 0.0 }]
+    let tensor<complex<float[4, 3]>, [3]> pfall ← pf ↦ tensor<complex<float[4, 3]>, [3]>
+    let tensor<complex<float[4, 3]>, [3]> pt ← ps ↦ tensor<complex<float[4, 3]>, [3]> ⊥ pfall
+    console.out ⇇ "§\n"(pt[[0]])
+    console.out ⇇ "§\n"(pt[[1]])
+    console.out ⇇ "§\n"(pt[[2]])
+}
+
++++ text stdout
+0.0 + 0.0i
+0.0 + 0.0i
+4
+2048.0 + 0.0i
+0.0 + 0.0i
+1.0 - 2.0i
+0.0 + 0.0i
+0.0 + 0.0i
+0.0 + 0.0i
+4
+256.0 + 0.0i
+0.0 + 0.0i
+1.0 - 2.0i
+0.0 + 0.0i
+0.0 + 0.0i
+0.0 + 0.0i
+2
+16.0 + 0.0i
+0.0 + 0.0i
+1.0 - 2.0i
+0.0 + 0.0i

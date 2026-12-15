@@ -1,0 +1,37 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+@ publica
+functio vincula_reductae(lista<numerus> xs) → numerus {
+    sit numerus a ← reducta ex xs fer 0 ut summa sit ? {
+        redde summa + 1
+    }
+    sit numerus b ← reducta ex xs fer a ut summa {
+        redde summa + 1
+    }
+    sit numerus c ← reducta ex xs fer b ut summa sit x {
+        redde summa + x
+    }
+    sit numerus d ← reducta ex xs fer c ut summa varia x {
+        x ← x + 1
+        redde summa + x
+    }
+    redde reducta ex xs fer d ut summa sit x si x ≻ 0 {
+        redde summa + x
+    }
+}
+
+incipit {
+    console.out ⇇ "§\n"(vincula_reductae([1, 2, 3]))
+    console.out ⇇ "§\n"(vincula_reductae([]))
+}
+
++++ text stdout
+27
+0

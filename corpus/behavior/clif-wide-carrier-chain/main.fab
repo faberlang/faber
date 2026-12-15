@@ -1,0 +1,122 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn chain(int x) → int {
+    let int result ← x * 3 + 1
+    return result
+}
+
+fn recover(int x) → int {
+    let int result ← (x + 1) - 1
+    return result
+}
+
+fn wide(int x) → int {
+    let signed[128] value ← 9223372036854775807
+    let int result ← (value + x) - value
+    return result
+}
+
+fn modulo(int x) → int {
+    let int result ← (x * 3 + 1) % 100003
+    return result
+}
+
+fn quotient(int x) → int {
+    let int result ← (x * 3 + 1) / 7
+    return result
+}
+
+fn negative_quotient(int x) → int {
+    let int result ← (x * 3 + 1) / -7
+    return result
+}
+
+fn negative_modulo(int x) → int {
+    let int result ← (x * 3 + 1) % -7
+    return result
+}
+
+fn recover_modulo(int x) → int {
+    let int result ← (x + 1) % 7
+    return result
+}
+
+fn dynamic_quotient(int x, int divisor) → int {
+    let int result ← (x * 3 + 1) / divisor
+    return result
+}
+
+fn dynamic_modulo(int x, int divisor) → int {
+    let int result ← (x * 3 + 1) % divisor
+    return result
+}
+
+fn minus_one_quotient(int x, int divisor) → int {
+    let int result ← ((x + 0) / divisor) - 1
+    return result
+}
+
+fn minus_one_modulo(int x, int divisor) → int {
+    let int result ← (x + 0) % divisor
+    return result
+}
+
+fn constant_minus_one(int x) → int {
+    let int result ← ((x + 0) / -1) - 1
+    return result
+}
+
+fn constant_minus_one_mod(int x) → int {
+    let int result ← (x + 0) % -1
+    return result
+}
+
+fn walk(int limit) → int {
+    mut int out ← 0
+
+    for exclusive limit - 1 {
+        out ← out + 1
+    }
+
+    return out
+}
+
+main {
+    console.out ⇇ "§ §\n"(chain(27), chain(-5))
+    console.out ⇇ "§ §\n"(recover(9223372036854775807), recover(-8))
+    console.out ⇇ "§ §\n"(wide(42), walk(3))
+    console.out ⇇ "§ § § §\n"(modulo(27), modulo(-5), quotient(27), quotient(-5))
+    console.out ⇇ "§\n"(recover_modulo(9223372036854775807))
+    console.out ⇇ "§ § § §\n"(negative_quotient(5), negative_modulo(5), negative_quotient(-5), negative_modulo(-5))
+    console.out ⇇ "§ §\n"(dynamic_quotient(-5, 7), dynamic_modulo(-5, 7))
+    console.out ⇇ "§ §\n"(dynamic_quotient(5, -7), dynamic_modulo(5, -7))
+    console.out ⇇ "§\n"(dynamic_modulo(9223372036854775807, 7))
+    console.out ⇇ "§\n"(dynamic_modulo(-3074457345618258603, -1))
+    console.out ⇇ "§ §\n"(minus_one_quotient(15, -1), minus_one_modulo(15, -1))
+    console.out ⇇ "§\n"(minus_one_quotient(-9223372036854775807 - 1, -1))
+    console.out ⇇ "§\n"(minus_one_modulo(-9223372036854775807 - 1, -1))
+    console.out ⇇ "§ §\n"(constant_minus_one(-9223372036854775807 - 1), constant_minus_one_mod(-9223372036854775807 - 1))
+}
+
++++ text stdout
+82 -14
+9223372036854775807 -8
+42 2
+82 99989 11 -2
+1
+-3 -5 2 0
+-2 0
+-3 -5
+1
+0
+-16 0
+9223372036854775807
+0
+9223372036854775807 0

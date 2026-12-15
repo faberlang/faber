@@ -1,0 +1,58 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+enum Choice { first, second }
+
+class Index {
+    let list<int> values
+
+    fn pick(Choice choice, list<int> other) → list<int> {
+        match choice {
+            case Choice.first { return self.values }
+            case Choice.second { return other }
+        }
+    }
+}
+
+fn choose(Choice choice, list<int> a, list<int> b) → list<int> {
+    match choice {
+        case Choice.first { return a }
+        case Choice.second { return b }
+    }
+}
+
+fn mixed(bool flag, Choice choice, list<int> a, list<int> b) → list<int> {
+    if flag { return a }
+
+    match choice {
+        case Choice.first { return a }
+        case Choice.second { return b }
+    }
+}
+
+fn direct(list<int> a) → list<int> { return a }
+
+main {
+    let list<int> a ← [1]
+    let list<int> b ← [2]
+    let Index first ← Index { values = choose(Choice.first, a, b) }
+    let Index second ← Index { values = mixed(false, Choice.second, a, b) }
+    let Index third ← Index { values = direct(a) }
+    let Index fourth ← Index { values = first.pick(Choice.second, b) }
+    console.out ⇇ "§\n"(first.values[0])
+    console.out ⇇ "§\n"(second.values[0])
+    console.out ⇇ "§\n"(third.values[0])
+    console.out ⇇ "§\n"(fourth.values[0])
+}
+
++++ text stdout
+1
+2
+1
+2

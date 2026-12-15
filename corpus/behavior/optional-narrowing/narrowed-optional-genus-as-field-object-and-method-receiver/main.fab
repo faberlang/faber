@@ -1,0 +1,63 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A null-checked optional genus value used as a field object and as a method
+# receiver after the check narrows it.
+class Counter {
+    mut int count
+    let string label
+
+    fn advance(int by) → int {
+        self.count ← self.count + by
+        return self.count
+    }
+
+    fn doubled() → int {
+        return self.count * 2
+    }
+}
+
+fn describe(Counter ∪ none c) → string {
+    if c ≢ null then return "§:§:§"(c.label, c.count, c.doubled())
+
+    return "empty"
+}
+
+fn advance_held(bool make) → int {
+    mut Counter ∪ none held ← null
+
+    if make {
+        held ← Counter { count = 1, label = "h" }
+    }
+
+    if held ≢ null then return held.advance(5)
+
+    return -1
+}
+
+fn count_or_zero(Counter ∪ none c) → int {
+    return when c ≡ null then 0 else c.count
+}
+
+main {
+    let Counter ∪ none present ← Counter { count = 1, label = "a" }
+    let Counter ∪ none absent ← null
+    console.out ⇇ "§\n"(describe(present))
+    console.out ⇇ "§\n"(describe(absent))
+    console.out ⇇ "§ §\n"(count_or_zero(present), count_or_zero(absent))
+    console.out ⇇ "§ §\n"(advance_held(true), advance_held(false))
+    console.out ⇇ "§\n"(describe(present))
+}
+
++++ text stdout
+a:1:2
+empty
+1 0
+6 -1
+a:1:2

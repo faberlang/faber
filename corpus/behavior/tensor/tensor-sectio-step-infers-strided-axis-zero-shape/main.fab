@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_sectio_step_infers_strided_axis_zero_shape"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<numerus, [8, 2]> grid ← vacua
+    sit tensor<numerus, [4, 2]> every_other ← grid.sectio(0, 8, 2)
+    console.out ⇇ "§\n"(every_other.longitudo())
+}

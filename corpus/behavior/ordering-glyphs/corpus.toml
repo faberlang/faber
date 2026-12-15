@@ -1,0 +1,5 @@
+# Run this behavior case cluster as its own suite, so
+# `faber corpus corpus/behavior/<cluster> --filter <case>` runs the cluster
+# instead of refusing the directory as one bare package.
+version = 1
+cases_dir = "."

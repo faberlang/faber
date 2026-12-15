@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower_test.rs::decimal_comparison_of_intermediates_is_exact"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# Unstored decimal intermediates keep their exact scale, so ordering and
+# equality between two such products compare by exact value.
+
++++ faber test
+probandum "intermediate products compare exactly" {
+    proba "a scale-10 product is below the scale-6 one" {
+        sit d64 p ← 19.99
+        sit d64 r ← 0.0725
+        adfirma (p * r * r) ≺ (p * r)
+        adfirma ¬ ((p * r * r) ≻ (p * r))
+    }
+    proba "an intermediate equals itself" {
+        sit d64 p ← 19.99
+        sit d64 r ← 0.0725
+        adfirma (p * r * r) ≅ (p * r * r)
+    }
+}

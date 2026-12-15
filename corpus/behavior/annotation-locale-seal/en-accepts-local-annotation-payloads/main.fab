@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-module/src/locale_test.rs::annotation_target_and_deprecation_sugar_seals_use_installed_packs"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ unstable rs "later"
+fn availability_pos() {}
+@ unstable { target = rs }
+fn availability_record() {}
+@ rename rs "name"
+fn translate_pos() {}
+@ rename { target = rs, methodus = "name" }
+fn translate_record() {}
+@ faber deprecated "note"
+fn deprecated_pos() {}

@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+category = "device-program"
+summary = "Shared-input GEMV skips a literal empty output domain."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel shared(mut tf32[0] y, tf32[0, 7] a, tf32[7] x, mut tf32[0] z, tf32[0, 7] b) → void {
+    y ⇇ a ⋅ x
+    z ⇇ b ⋅ x
+}
+
+main {
+    let tf32[0, 7] a ← tf32[0, 7] {}
+    let tf32[0, 7] b ← tf32[0, 7] {}
+    let tf32[7] x ← [0.1, -0.2, 0.3, -0.4, 0.5, -0.6, 0.7] ↦ tensor<f32, [7]>
+    mut tf32[0] y ← tf32[0] {}
+    mut tf32[0] z ← tf32[0] {}
+    shared(mut y, a, x, mut z, b)
+    console.out ⇇ "§ §\n"(y.shape(), z.shape())
+}
+
++++ text stdout
+[0] [0]

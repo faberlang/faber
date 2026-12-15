@@ -1,0 +1,81 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[routes]
+numeri = "@demo/numeri"
+
++++ faber
+importa ex "norma:console"
+
+@ nucleum
+@ publica
+functio verifica(i32 n) → i32 ⇥ textus {
+    requirit n ≻ 0 iace "praerequitur"
+
+    redde n
+}
+
+@ ad 'numeri:verifica'
+functio tracta(i32 n) → i32 ⇥ textus {
+    redde verifica(n)
+}
+
+# helper-begin
+functio probatio_bene() → i32 {
+    redde ad 'numeri:verifica' (2) ↦ i32
+}
+
+functio probatio_recupera() → i32 {
+    redde ad 'numeri:verifica' (0) ↦ i32 ⊥ (-1)
+}
+
+functio probatio_i8_min() → i8 {
+    sit numerus n ← -128
+    redde ad 'runtime:echo' (n) ↦ i8 ⊥ (-7)
+}
+
+functio probatio_i8_max() → i8 {
+    sit numerus n ← 127
+    redde ad 'runtime:echo' (n) ↦ i8 ⊥ (-7)
+}
+
+functio probatio_i8_large() → i8 {
+    sit numerus n ← 128
+    redde ad 'runtime:echo' (n) ↦ i8 ⊥ (-7)
+}
+
+functio probatio_i8_small() → i8 {
+    sit numerus n ← -129
+    redde ad 'runtime:echo' (n) ↦ i8 ⊥ (-7)
+}
+
+functio probatio_error() → textus {
+    fac {
+        sit i32 n ← ad 'numeri:verifica' (0) ↦ i32
+        redde "unexpected"
+    }
+    cape err { redde err }
+}
+# helper-end
+
+incipit {
+    console.out ⇇ "§\n"(probatio_bene())
+    console.out ⇇ "§\n"(probatio_recupera())
+    console.out ⇇ "§\n"(probatio_error())
+    console.out ⇇ "§\n"(probatio_i8_min())
+    console.out ⇇ "§\n"(probatio_i8_max())
+    console.out ⇇ "§\n"(probatio_i8_large())
+    console.out ⇇ "§\n"(probatio_i8_small())
+}
+
++++ text stdout
+2
+-1
+praerequitur
+-128
+127
+-7
+-7

@@ -1,0 +1,39 @@
++++ toml
+origin = "crates/faber/tests/run_default_engine_test.rs::kernel_run_time_check_failures_trap_on_metal"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "E_DEVICE_KERNEL_FAULT"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn fill(mut tensor<i32, [8]> f, i32 base) → void {
+    for from f at [i] thread lane let old {
+        f[[i]] ← base
+    }
+}
+
+@ kernel
+@ public
+fn narrow(tensor<i32, [8]> xi, mut tensor<u32, [8]> ou) → void {
+    for from xi at [i] thread lane let v {
+        ou[[i]] ← v
+    }
+}
+
+main {
+    mut tensor<i32, [8]> xi ← ti32[8] {}
+    mut tensor<u32, [8]> ou ← tensor<u32, [8]> {}
+    fill(mut xi, -3)
+    narrow(xi, mut ou)
+    console.out ⇇ "§\n"(ou[[0]])
+}
+
++++ text stdout

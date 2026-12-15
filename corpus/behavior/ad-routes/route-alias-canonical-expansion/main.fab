@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[routes]
+ui = "@org/app/ui"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+@ answer 'ui:greet'
+fn greet(string who) → string {
+    return "hi " + who
+}
+
+@ answer '@org/app/ui:ping'
+fn ping() → string {
+    return "pong"
+}
+
+main {
+    let string a ← call '@org/app/ui:greet' ("faber") ↦ string
+    let string b ← call 'ui:ping' ↦ string
+    assert a ≡ "hi faber"
+    assert b ≡ "pong"
+}

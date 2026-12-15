@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+
++++ faber test
+import from "norma:net"
+import from "norma:net/connection"
+import from "norma:net/endpoint"
+import from "norma:net/listener"
+
+# caelum/auscultator_test.fab — loopback tests for norma:net/listener.Listener.
+
+describe "listener_port_and_close" {
+    test "ephemeral listen binds a positive port and closes cleanly" {
+        do {
+            let listener.Listener server ← net.listen(0)
+            assert server.id ≻ 0
+            let int port ← server.port()
+            assert port ≻ 0
+            server.close()
+        }
+        catch err {
+            assert false panic "unexpected I/O fault"
+        }
+    }
+}
+
+describe "listener_accept_returns_socket" {
+    test "accept yields a live peer socket connected to the bound port" {
+        do {
+            let listener.Listener server ← net.listen(0)
+            let int port ← server.port()
+            assert port ≻ 0
+            let connection.Socket client ← net.connect("127.0.0.1", port, false)
+            let connection.Socket peer ← server.accept()
+            assert peer.id ≻ 0
+            let endpoint.Endpoint peer_local ← peer.local()
+            let endpoint.Endpoint client_remote ← client.remote()
+            assert peer_local.port ≡ port
+            assert client_remote.port ≡ port
+            client.close()
+            peer.close()
+            server.close()
+        }
+        catch err {
+            assert false panic "unexpected I/O fault"
+        }
+    }
+}

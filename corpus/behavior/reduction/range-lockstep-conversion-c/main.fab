@@ -1,0 +1,49 @@
++++ toml
+locale = "en"
+
+[build]
+target = "c"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn first_backup() → u8 {
+    console.out ⇇ "§\n"( "first fallback")
+    return 7
+}
+fn second_backup() → u8 {
+    console.out ⇇ "§\n"( "second fallback")
+    return 7
+}
+main {
+    let tensor<int, [4]> xs ← [10, 11, 12, 13] ↦ tensor<int, [4]>
+    console.out ⇇ "§\n"( reduce via sum from xs with exclusive 4 let i ↦ f32 with j ↦ f32 { return i + j })
+    console.out ⇇ "§\n"( reduce via sum exclusive 0 with exclusive 0 let i ↦ f32 with j ↦ f32 { return i + j })
+    console.out ⇇ "§\n"( reduce via sum exclusive 4 with exclusive 4 let i ↦ f32 with j ↦ f32 if i ≻ 1.0 { return i + j })
+    console.out ⇇ "§\n"( reduce via sum from 254 … 257 with 254 … 257 let i with j ↦ u8 ⊥ 7 { return j ↦ int })
+    console.out ⇇ "§\n"( reduce via sum exclusive 4 with exclusive 4 let i with j ↦ f32 { return j })
+    console.out ⇇ "§\n"( reduce via count from 16777215 … 16777218 with 0 … 3 let i ↦ f32 with j if i ≡ (16777216.0 ∷ f32) { return true })
+    console.out ⇇ "§\n"( reduce via sum exclusive 8 step 2 with exclusive 8 step 2 let i ↦ f32 with j ↦ f32 { return i + j })
+    console.out ⇇ "§\n"( reduce via product exclusive 4 with exclusive 4 let i ↦ f64 with j { return i + 1.0 })
+    console.out ⇇ "§\n"( reduce via count exclusive 4 with exclusive 4 let i ↦ string with j { return i ≡ "2" })
+    console.out ⇇ "§\n"( reduce via count exclusive 4 with exclusive 4 let i ↦ f32 with j if i ≻ 1.0 { return j ≻ 2 })
+    console.out ⇇ "§\n"( reduce via count from 255 … 256 with 255 … 256 let i ↦ u8 ⊥ first_backup() with j ↦ u8 ⊥ second_backup() if i ≺ 0 { return true })
+}
+
++++ text stdout
+52.0
+0.0
+10.0
+523
+6.0
+2
+24.0
+24.0
+1
+1
+first fallback
+second fallback
+0

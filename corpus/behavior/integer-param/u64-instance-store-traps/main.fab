@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+check_only = false
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn bump<unsigned U>(U a) → U {
+    let U y ← a + 100
+    return y
+}
+
+main {
+    let u64 max ← 18446744073709551615
+    console.out ⇇ "§\n"(bump(max))
+}
+
++++ text stderr
+error: 18446744073709551715 does not fit in `u64` (declaration of `y`)

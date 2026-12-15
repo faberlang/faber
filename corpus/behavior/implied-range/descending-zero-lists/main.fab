@@ -1,0 +1,49 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let int below ← -3
+    let int zero ← 0
+    console.out ⇇ "§\n"("implied")
+
+    for exclusive below let i { console.out ⇇ "§\n"(i) }
+
+    for inclusive below let i { console.out ⇇ "§\n"(i) }
+
+    for exclusive zero let i { console.out ⇇ "§\n"(i) }
+
+    for inclusive zero let i { console.out ⇇ "§\n"(i) }
+
+    console.out ⇇ "§\n"("descending")
+
+    for reverse -2 … 0 let i { console.out ⇇ "§\n"(i) }
+
+    for reverse 0 … 10 step 5 let i { console.out ⇇ "§\n"(i) }
+
+    console.out ⇇ "§\n"("lists")
+    let list<int> left ← [0, 2, 4]
+    let list<int> right ← [10, 5, 0]
+
+    for from left with right at [index] let i with j { console.out ⇇ "§ § §\n"("§"(index), "§"(i), "§"(j)) }
+}
+
++++ text stdout
+implied
+0
+descending
+0
+-1
+-2
+10
+5
+0
+lists
+0 0 10
+1 2 5
+2 4 0

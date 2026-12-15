@@ -1,0 +1,81 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `out ⇇ x.softmax()` in a kernel writes the row softmax into the `mut`
+# output's storage, at a literal width and at run-time widths, including one
+# wide enough for the per-row thread mapping; the host checks every
+# probability against an f64 softmax within the kernel tolerance.
+@ kernel
+@ public
+fn fill<size R, size C>(mut tensor<f32, [R, C]> f) → void {
+    for from f at [r, c] thread lane let old {
+        f[[r, c]] ← ((r * 7 + c * 3) % 11 ↦ f32) * 0.25 - 1.0
+    }
+}
+
+@ kernel
+@ public
+fn soft<size R, size C>(tensor<f32, [R, C]> s, mut tensor<f32, [R, C]> p) → void {
+    p ⇇ s.softmax()
+}
+
+fn check<size R, size C>(tensor<f32, [R, C]> s, tensor<f32, [R, C]> p) → int {
+    mut int bad ← 0
+
+    for exclusive R let r {
+        mut f64 m ← -1.0e30
+
+        for exclusive C let c {
+            let f64 v ← s[[r, c]] ↦ f64
+
+            if v ≻ m {
+                m ← v
+            }
+        }
+
+        mut f64 total ← 0.0
+
+        for exclusive C let c {
+            total ← total + ((s[[r, c]] ↦ f64) - m).exp()
+        }
+
+        for exclusive C let c {
+            let f64 want ← ((s[[r, c]] ↦ f64) - m).exp() / total
+
+            if ((p[[r, c]] ↦ f64) - want).abs() ≻ 0.000001 {
+                bad ← bad + 1
+            }
+        }
+    }
+
+    return bad
+}
+
+main {
+    mut tensor<f32, [4, 40]> s1 ← tf32[4, 40] {}
+    mut tensor<f32, [4, 40]> p1 ← tf32[4, 40] {}
+    fill(mut s1)
+    soft(s1, mut p1)
+    console.out ⇇ "§\n"(check(s1, p1))
+
+    for exclusive 2 let k {
+        let int width ← 64 + k * 1984
+        let size C ← width
+        mut tensor<f32, [3, size C]> s2 ← tf32[3, size C] {}
+        mut tensor<f32, [3, size C]> p2 ← tf32[3, size C] {}
+        fill(mut s2)
+        soft(s2, mut p2)
+        console.out ⇇ "§\n"(check(s2, p2))
+    }
+}
+
++++ text stdout
+0
+0
+0

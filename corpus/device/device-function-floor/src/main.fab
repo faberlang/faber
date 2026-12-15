@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# The rounding is in a device function body, not a thread-lane loop.
+@ public
+kernel split(tensor<f32, [6]> input, mut tensor<f32, [6]> out) → void {
+    let f32 positive ← input[0]
+    let f32 negative ← input[1]
+    let f32 integral ← input[2]
+    let f32 zero ← input[3]
+    out[0] ← ⌊positive⌋ ↦ f32
+    out[1] ← ⌊negative⌋ ↦ f32
+    out[2] ← integral.floor() ↦ f32
+    out[3] ← zero.floor() ↦ f32
+    out[4] ← positive.floor() ↦ f32
+    out[5] ← negative.floor() ↦ f32
+}
+
+main {
+    let list<f32, [6]> values ← [2.5, -2.5, 7.0, 0.0, 0.0, 0.0]
+    let tensor<f32, [6]> input ← values ↦ tensor<f32, [6]>
+    mut tensor<f32, [6]> out ← tf32[6] {}
+    split(input, mut out)
+
+    for exclusive 6 let i {
+        console.out ⇇ "§\n"( out[i])
+    }
+}
+
++++ text stdout
+2.0
+-3.0
+7.0
+0.0
+2.0
+-3.0

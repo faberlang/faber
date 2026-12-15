@@ -1,0 +1,51 @@
++++ toml
+origin = "crates/radix-module/src/mir/implicit_store_test.rs"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# An implicit store: math happens in the ether, and only at the store does
+# the slot's policy apply. A constant stored with `←` into a `wrapping` or
+# `saturating` slot follows the slot's policy; a trapping slot traps only
+# when the stored value does not fit.
+
++++ faber test
+probandum "a saturating constant clamps at the store" {
+    proba "u8 above the maximum" {
+        sit saturatus<u8> w ← 300
+        adfirma w ≡ 255
+    }
+    proba "i8 below the minimum" {
+        sit saturatus<i8> v ← -300
+        adfirma v ≡ -128
+    }
+}
+
+probandum "a wrapping constant reduces at the store" {
+    proba "u8 above the maximum" {
+        sit modulus<u8> w ← 300
+        adfirma w ≡ 44
+    }
+    proba "u8 negative" {
+        sit modulus<u8> v ← -1
+        adfirma v ≡ 255
+    }
+}
+
+probandum "a computed value that fits is stored" {
+    proba "the multiply does not trap, the store fits" {
+        sit u8 x ← 100
+        sit u8 y ← x * 3 / 2
+        adfirma y ≡ 150
+    }
+}
+
+probandum "an explicit conversion stays recoverable" {
+    proba "the fallback runs" {
+        sit numerus n ← 300
+        sit u8 z ← n ↦ u8 ⊥ 7
+        adfirma z ≡ 7
+    }
+}

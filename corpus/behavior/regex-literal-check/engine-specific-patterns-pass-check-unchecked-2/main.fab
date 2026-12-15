@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/regex_literal_check_test.rs::engine_specific_patterns_pass_check_unchecked"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# Inline regex literal contents are not validated at check time (operator
+# ruling d381ae56, amended 2026-10-14): only the delimiters are the lexer's
+# concern. A backreference is legal in some target engines and rejected by
+# this one at run time, so the case proves check and lowering acceptance
+# without executing the pattern.
+functio probe() → regex {
+    sit regex b ← regex /(a)\1/
+    redde b
+}

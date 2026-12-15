@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_conversio_test.rs::text_to_decimal_bare_arrow_requires_text_channel"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio c(textus s) → d64 ⇥ textus {
+    redde s ↦ d64
+}

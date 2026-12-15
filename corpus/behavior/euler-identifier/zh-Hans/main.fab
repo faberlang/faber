@@ -1,0 +1,16 @@
++++ toml
+locale = "zh-Hans"
+
+[case.expect]
+check_only = true
+
++++ faber
+入口 {
+    设 f64 ℯ ← 1.0
+    设 f64 result ← e + ⅇ + 𝑒
+    设 f64 ℯvalue ← result
+    设 f64 next ← evalue + ⅇvalue + 𝑒value
+    设 f64 a ← exp 1.0
+    设 f64 b ← exp e
+    设 f64 c ← e.exp()
+}

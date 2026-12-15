@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_traps_an_integer_zero_divisor_in_a_register_true_division"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer division failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit vector<i32, [2]> v ← [1, 2] ↦ vector<i32, [2]>
+    console.out ⇇ "§\n"(v ÷ 0)
+}

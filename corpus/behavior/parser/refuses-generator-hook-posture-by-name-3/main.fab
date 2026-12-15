@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::refuses_generator_hook_posture_by_name"
+locale = "la"
+diagnostics = ["E0298"]
+
++++ faber
+probandum "suite" {
+    praepara fiet fiunt {
+    }
+}

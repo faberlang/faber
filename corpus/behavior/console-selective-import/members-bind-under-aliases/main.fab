@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-hir-ts/src/module_test.rs::selective_console_imports_bind_to_native_runtime_shims"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Selective imports of console members under aliases: the partial write adds
+# no newline of its own and the byte write sends raw bytes ("hi\n").
+import from "norma:console" let { write_partial as output, write_bytes as output_bytes }
+
+main {
+    do {
+        output("partial ")
+        output("line\n")
+        output_bytes(|68 69 0a|)
+    }
+    catch e {
+        console.out ⇇ "§\n"( "io failed")
+    }
+}
+
++++ text stdout
+partial line
+hi

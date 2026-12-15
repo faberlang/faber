@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::rejects_generic_default_missing_value"
+locale = "la"
+diagnostics = ["E0331"]
+
++++ faber
+functio f<magnitudo D = >(numerus x) → vacuum {}

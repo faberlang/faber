@@ -1,0 +1,35 @@
++++ toml
+origin = "crates/radix-module/src/mir/record_literal_test.rs"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A labelled record literal reads its fields, and the whole record passes to
+# and returns from functions like any other value.
+fn bump(record<loss: f32, steps: int> r) → record<loss: f32, steps: int> {
+    return record<loss: f32, steps: int> { loss ← r.loss, steps ← r.steps + 1 }
+}
+
+fn steps_of(record<loss: f32, steps: int> r) → int {
+    return r.steps
+}
+
+main {
+    let record<loss: f32, steps: int> r ← record<loss: f32, steps: int> { loss ← 3.0, steps ← 4 }
+    console.out ⇇ "§\n"(r.steps)
+    console.out ⇇ "§\n"(r.loss)
+    let record<loss: f32, steps: int> m ← record<loss: f32, steps: int> { loss ← 1.5, steps ← 4 }
+    let record<loss: f32, steps: int> s ← bump(m)
+    console.out ⇇ "§\n"(steps_of(s))
+    console.out ⇇ "§\n"(s.loss)
+}
+
++++ text stdout
+4
+3.0
+5
+1.5

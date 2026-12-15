@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/return_path_test.rs::accepts_genus_method_returning_on_every_path"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Counter {
+    functio abs(numerus x) → numerus {
+        si x ≻ 0 ergo redde x
+        secus ergo redde 0 - x
+    }
+}

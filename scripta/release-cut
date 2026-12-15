@@ -1,0 +1,594 @@
+#!/usr/bin/env python3
+"""release-cut — deterministic preparation of a Faber release candidate.
+
+    ./scripta/release-cut X.Y.Z [--from COMMIT] [--force] [--dry-run]
+
+The cut is a fixed sequence of steps with a stable log, so a release is one
+run and not a session of judgement calls:
+
+  01 preflight   git-filter-repo, quiet studio, explain registry, no tag
+  02 candidate   resolve --from (default HEAD) and create release/X.Y.Z
+  03 version     bump-version, regen-lock, packaging/public surfaces
+  04 notes       require packaging/release/notes/vX.Y.Z.md (stub if absent)
+  05 gates       release-gate --locked-release-build AND corpus-release,
+                 run together so one failure never hides the other; every
+                 finding from the run is reported in one block
+  06 commit      stage and commit the version and notes edits (and any
+                 --force known issues) so the rerun, manifest and release PR
+                 share one exact commit
+  07 rerun       one full run of the gates on the exact candidate commit
+  08 record      commit any --force rerun findings into the notes, so the
+                 findings are part of the final release tree
+  09 manifest    pin the cut base and launcher pack digest
+  10 finalize    commit the manifest
+  11 publish     push release/X.Y.Z and open the release PR against main
+
+There is no corpus-reconcile step: the corpus carries no outcome pins (the
+runner rejects them), so a corpus failure is a real failure, never a pin to
+rewrite.
+
+It never tags, never pushes main and never publishes: the operator merges the
+PR and the release workflow does the rest (packaging/release/release-runbook.md).
+
+`--dry-run` prints every step and the exact command it would run, writes
+nothing, runs no gate and touches no network. `--force` records a failing
+gate run (steps 05 and 07) as a known issue in the release notes and
+continues. Every other failure (preflight, branch creation, version bump,
+commit, manifest, push, PR) always stops the cut, as does any failure without
+`--force`; it names the failing step.
+
+Stdlib-only python3 (scripta convention). Exit codes: 0 = candidate prepared
+(or dry run complete), 1 = failure, 2 = usage error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$")
+CREDENTIAL_NAMES = ("FABERLANG_RELEASES_TOKEN", "GH_TOKEN", "GITHUB_TOKEN",
+                    "GH_ENTERPRISE_TOKEN", "GITLAB_TOKEN")
+RELEASE_SUITES = ("corpus/reference", "corpus/product")
+# --force records a failing step as a known issue only for these. Every other
+# step leaves the tree, the branch or the remote in a state the next step
+# depends on, so a failure there always aborts the cut.
+FORCEABLE_STEPS = frozenset({"gates", "rerun"})
+STEP_NAMES = ("preflight", "candidate", "version", "notes", "gates",
+              "commit", "rerun", "record", "manifest", "finalize", "publish")
+
+
+class Cut:
+    """Run state: findings, step log and the call surface under test."""
+
+    def __init__(self, root: Path, version: str, args: argparse.Namespace) -> None:
+        self.root = root
+        self.version = version
+        self.args = args
+        self.branch = f"release/{version}"
+        self.findings: list[tuple[str, str]] = []
+        self.recorded = 0
+        self.candidate: str | None = None
+        self.base: str | None = None
+        self.steps: list[tuple[str, str, str]] = []
+        self.notes_path = root / "packaging/release/notes" / f"v{version}.md"
+        self.out_dir = root / "target/release-cut" / version
+        self.scripts = Path(__file__).resolve().parent
+
+    # -- logging ---------------------------------------------------------
+    def step(self, name: str, status: str, detail: str = "") -> None:
+        self.steps.append((name, status, detail))
+        print(f"[{STEP_NAMES.index(name) + 1:02d}/{len(STEP_NAMES)}] "
+              f"{name:<10} {status:<6} {detail}".rstrip())
+
+    def finding(self, step: str, detail: str) -> None:
+        self.findings.append((step, detail))
+        print(f"  finding [{step}]: {detail}", file=sys.stderr)
+
+    # -- subprocess surface ---------------------------------------------
+    def run(self, cmd: list[str], cwd: Path | None = None,
+            env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        if self.args.dry_run:
+            print(f"  would run: {' '.join(cmd)}")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.run(cmd, cwd=str(cwd or self.root), env=env,
+                              check=False, capture_output=True, text=True)
+
+    def read(self, cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        """Run a read-only command even in a dry run (git rev-parse, status)."""
+        return subprocess.run(cmd, cwd=str(self.root), check=False,
+                              capture_output=True, text=True)
+
+    def script(self, name: str, *args: str) -> subprocess.CompletedProcess[str]:
+        # scripta tools carry their own shebang (python3 or bash).
+        return self.run([str(self.scripts / name), *args])
+
+    def git(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return self.run(["git", "-C", str(self.root), *args])
+
+    def git_read(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return self.read(["git", "-C", str(self.root), *args])
+
+
+# ---------------------------------------------------------------------------
+# 01 preflight
+# ---------------------------------------------------------------------------
+
+def check_filter_repo() -> str | None:
+    """The public export replays history with git-filter-repo."""
+    if shutil.which("git-filter-repo"):
+        return None
+    return "git-filter-repo is not on PATH (required by the public export)"
+
+
+def check_quiet_studio() -> str | None:
+    """No ambient release credential may leak into the release run."""
+    found = sorted(k for k in os.environ
+                   if k in CREDENTIAL_NAMES or k.endswith("_RELEASES_TOKEN"))
+    if found:
+        return f"quiet studio: ambient release credentials in env: {', '.join(found)}"
+    return None
+
+
+def check_explain_registry(root: Path) -> str | None:
+    """`faber explain` must report a non-empty registry, and say how many."""
+    binary = root / "target/debug/faber"
+    if not binary.is_file():
+        print("  explain registry: skipped (target/debug/faber is absent)")
+        return None
+    res = subprocess.run([str(binary), "explain", "--list", "--json"],
+                         check=False, capture_output=True, text=True)
+    if res.returncode != 0:
+        return f"explain registry: --list --json failed (exit {res.returncode})"
+    try:
+        entries = json.loads(res.stdout or "[]")
+    except ValueError:
+        return "explain registry: --list --json is not JSON"
+    rows = entries.get("entries", entries) if isinstance(entries, dict) else entries
+    if not isinstance(rows, list) or not rows:
+        return "explain registry: no entries listed"
+    print(f"  explain registry: {len(rows)} entries")
+    return None
+
+
+def preflight(cut: Cut) -> list[str]:
+    problems: list[str] = []
+    for problem in (check_filter_repo(), check_quiet_studio(),
+                    check_explain_registry(cut.root)):
+        if problem:
+            problems.append(problem)
+    res = cut.git_read("status", "--porcelain")
+    if res.returncode != 0:
+        problems.append(f"not a git work tree: {cut.root}")
+    else:
+        dirty = [line for line in res.stdout.splitlines() if line.strip()]
+        if dirty:
+            problems.append(f"dirty tree: {'; '.join(dirty[:5])}")
+    tag = cut.git_read("tag", "-l", f"faber/v{cut.version}")
+    if tag.returncode == 0 and tag.stdout.strip():
+        problems.append(f"tag faber/v{cut.version} already exists")
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# 02–04 candidate, version, notes
+# ---------------------------------------------------------------------------
+
+def resolve_candidate(cut: Cut) -> str | None:
+    ref = cut.args.from_ref or "HEAD"
+    res = cut.git_read("rev-parse", ref)
+    if res.returncode != 0 or not res.stdout.strip():
+        return f"cannot resolve candidate commit {ref!r}"
+    commit = res.stdout.strip()
+    cut.base = commit
+    if cut.args.dry_run:
+        print(f"  would create branch {cut.branch} at {commit[:12]}")
+        return None
+    res = cut.git("switch", "-c", cut.branch, commit)
+    if res.returncode != 0:
+        return f"cannot create {cut.branch} at {commit[:12]}: {res.stderr.strip()}"
+    print(f"  {cut.branch} at {commit[:12]}")
+    return None
+
+
+def bump_public_surfaces(cut: Cut) -> list[str]:
+    """Keep the public README and install.sh example on the candidate version."""
+    problems: list[str] = []
+    readme = cut.root / "packaging/public/README.md"
+    install = cut.root / "packaging/public/install.sh"
+    planned = [
+        (readme, r"faber-v[0-9]+\.[0-9]+\.[0-9]+([-0-9A-Za-z.]*)?",
+         f"faber-v{cut.version}"),
+        # The install example only; `faber update --version X` is deliberate.
+        (readme, r"sh -s -- --version [0-9]+\.[0-9]+\.[0-9]+([-0-9A-Za-z.]*)?",
+         f"sh -s -- --version {cut.version}"),
+        (install, r"--version [0-9]+\.[0-9]+\.[0-9]+([-0-9A-Za-z.]*)?",
+         f"--version {cut.version}"),
+    ]
+    for path, pattern, replacement in planned:
+        if not path.is_file():
+            problems.append(f"missing public surface: {path.relative_to(cut.root)}")
+            continue
+        text = path.read_text(encoding="utf-8")
+        if not re.search(pattern, text):
+            problems.append(
+                f"{path.relative_to(cut.root)} has no version anchor "
+                f"({pattern}); bump it by hand")
+            continue
+        updated = re.sub(pattern, replacement, text)
+        if updated != text:
+            if not cut.args.dry_run:
+                path.write_text(updated, encoding="utf-8")
+            print(f"  {path.relative_to(cut.root)} -> {cut.version}")
+    return problems
+
+
+def bump_version(cut: Cut) -> list[str]:
+    problems: list[str] = []
+    res = cut.script("bump-version", cut.version)
+    if res.returncode != 0:
+        problems.append(f"bump-version: {(res.stderr or res.stdout).strip()}")
+    res = cut.script("regen-lock")
+    if res.returncode != 0:
+        problems.append(f"regen-lock: {(res.stderr or res.stdout).strip()}")
+    problems.extend(bump_public_surfaces(cut))
+    return problems
+
+
+NOTES_STUB = """# Faber v{version}
+
+> **Status**: draft — generated by scripta/release-cut
+
+## Highlights
+
+- (draft: list the release's headline changes)
+
+## Known issues
+
+None recorded at cut time.
+"""
+
+
+def ensure_notes(cut: Cut) -> list[str]:
+    if cut.notes_path.is_file():
+        print(f"  notes present: {cut.notes_path.relative_to(cut.root)}")
+        return []
+    if cut.args.dry_run:
+        print(f"  would write notes stub {cut.notes_path.relative_to(cut.root)}")
+        return []
+    cut.notes_path.parent.mkdir(parents=True, exist_ok=True)
+    cut.notes_path.write_text(NOTES_STUB.format(version=cut.version),
+                              encoding="utf-8")
+    print(f"  notes stub: {cut.notes_path.relative_to(cut.root)}")
+    return []
+
+
+# ---------------------------------------------------------------------------
+# 05 gates — both halves always run, every finding reported together
+# ---------------------------------------------------------------------------
+
+def tail(text: str, limit: int = 4000) -> str:
+    text = text.strip()
+    return text if len(text) <= limit else "…" + text[-limit:]
+
+
+def run_gates(cut: Cut) -> list[str]:
+    """Run the release gate and the corpus verifier as one step.
+
+    Both are launched even when the first fails; their findings are collected
+    and reported together, so one failure never hides another.
+    """
+    if cut.args.dry_run:
+        print("  would run: scripta/release-gate --no-fail-fast "
+              "--locked-release-build")
+        print("  would run: scripta/corpus-release --out <log dir>")
+        return []
+    problems: list[str] = []
+    gate = cut.script("release-gate", "--no-fail-fast", "--locked-release-build")
+    corpus = cut.script("corpus-release", "--out", str(cut.out_dir / "gates"))
+    if gate.returncode != 0:
+        problems.append(f"release-gate (exit {gate.returncode}): "
+                        f"{tail(gate.stderr or gate.stdout)}")
+    if corpus.returncode != 0:
+        problems.append(f"corpus-release (exit {corpus.returncode}): "
+                        f"{tail(corpus.stderr or corpus.stdout)}")
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# 06 commit — one exact commit for the edits before the final run
+# ---------------------------------------------------------------------------
+
+def commit_candidate(cut: Cut, message: str) -> list[str]:
+    """Commit every edit made so far (including --force known issues)."""
+    record_known_issues(cut)
+    if cut.args.dry_run:
+        print("  would run: git add -A")
+        print(f"  would run: git commit -m {message!r}")
+        return []
+    status = cut.git_read("status", "--porcelain")
+    if status.returncode != 0:
+        return [f"commit: git status failed: {(status.stderr or status.stdout).strip()}"]
+    if not status.stdout.strip():
+        print("  nothing to commit")
+        return []
+    add = cut.git("add", "-A")
+    if add.returncode != 0:
+        return [f"commit: git add failed: {(add.stderr or add.stdout).strip()}"]
+    commit = cut.git("commit", "-m", message)
+    if commit.returncode != 0:
+        return [f"commit: {(commit.stderr or commit.stdout).strip()}"]
+    head = cut.git_read("rev-parse", "HEAD").stdout.strip()
+    if cut.candidate is None:
+        cut.candidate = head
+    print(f"  committed {head[:12]}: {message}")
+    return []
+
+
+# ---------------------------------------------------------------------------
+# 07 rerun — one full run on the exact candidate commit
+# ---------------------------------------------------------------------------
+
+def rerun(cut: Cut) -> list[str]:
+    if cut.args.dry_run:
+        print(f"  would run the full gates on the {cut.branch} commit")
+        return []
+    problems: list[str] = []
+    head = cut.git_read("rev-parse", "HEAD").stdout.strip()
+    print(f"  full run on candidate commit {head[:12]}")
+    problems.extend(run_gates(cut))
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# 08 record — commit the rerun findings before the manifest is pinned
+# ---------------------------------------------------------------------------
+
+def record_findings(cut: Cut) -> list[str]:
+    """Commit any --force rerun findings into the notes.
+
+    The manifest pin is then the only edit left, so the pinned candidate and
+    the release commit differ by exactly the manifest.
+    """
+    if not cut.findings[cut.recorded:]:
+        print("  no findings to record")
+        return []
+    return commit_candidate(cut, f"Record faber v{cut.version} known issues")
+
+
+# ---------------------------------------------------------------------------
+# 09 manifest — pin the source commits and the launcher pack digest
+# ---------------------------------------------------------------------------
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def launcher_pack(cut: Cut) -> list[dict] | None:
+    binary = cut.root / "target" / "release" / "faber"
+    if not binary.is_file():
+        return []
+    return [{
+        "name": "launcher",
+        "component": "faber",
+        "version": cut.version,
+        "digest": f"sha256:{sha256_file(binary)}",
+        "compatibility": f"{cut.version.split('.')[0]}.x",
+        "license": "MIT",
+        "destination": "bin/faber",
+    }]
+
+
+def pin_manifest(cut: Cut) -> list[str]:
+    if not cut.base:
+        return ["manifest: cannot resolve the cut base commit"]
+    commit = cut.base
+    if cut.args.dry_run:
+        print(f"  would pin manifest at {commit[:12]}")
+        return []
+    if cut.args.packs_receipt:
+        packs = ["--packs-receipt", cut.args.packs_receipt]
+    else:
+        rows = launcher_pack(cut)
+        if not rows:
+            return ["manifest: no target/release/faber launcher to digest; "
+                    "pass --packs-receipt"]
+        packs = ["--packs", json.dumps(rows)]
+    res = cut.script("generate-release-manifest", "--version", cut.version,
+                     "--faber-sha", commit, "--radix-sha", commit,
+                     "--force", *packs)
+    if res.returncode != 0:
+        return [f"manifest: {(res.stderr or res.stdout).strip()}"]
+    print(f"  release-manifest.yaml pinned at {commit[:12]}")
+    return []
+
+
+# ---------------------------------------------------------------------------
+# 11 publish — branch and release PR only
+# ---------------------------------------------------------------------------
+
+def publish(cut: Cut) -> list[str]:
+    if not cut.args.dry_run:
+        if not cut.base:
+            return ["publish: cannot resolve the cut base commit"]
+        checked = cut.script("validate-release-manifest", "release-manifest.yaml",
+                             "--expected-version", cut.version,
+                             "--prepared-base", cut.base)
+        if checked.returncode != 0:
+            return [f"publish: release intent: {(checked.stderr or checked.stdout).strip()}"]
+    if cut.args.no_push:
+        print("  --no-push: branch left local, no PR opened")
+        return []
+    if cut.args.dry_run:
+        print(f"  would push: git push origin {cut.branch}:{cut.branch}")
+        print(f"  would open: gh pr create --base main --head {cut.branch}")
+        return []
+    # Never tag, never push main, never publish. The refspec names the release
+    # branch on both sides, so a misconfigured upstream cannot reach main.
+    push = cut.git("push", "origin", f"refs/heads/{cut.branch}:refs/heads/{cut.branch}")
+    if push.returncode != 0:
+        return [f"push {cut.branch}: {(push.stderr or push.stdout).strip()}"]
+    head = cut.git_read("rev-parse", "HEAD").stdout.strip()
+    verified = cut.candidate or head
+    if cut.findings:
+        issues = "\n".join(f"- `{step}`: {detail.splitlines()[0]}"
+                           for step, detail in cut.findings)
+        body = (f"Release faber v{cut.version}.\n\n"
+                f"Prepared by scripta/release-cut --force on "
+                f"{verified[:12]}. The gates did not pass; these are recorded "
+                f"as known issues in the release notes:\n\n{issues}\n")
+    else:
+        body = (f"Release faber v{cut.version}.\n\n"
+                f"Prepared by scripta/release-cut; gates and corpus verified "
+                f"on {verified[:12]}.\n")
+    gh = cut.run(["gh", "pr", "create", "--base", "main", "--head", cut.branch,
+                  "--title", f"faber v{cut.version}", "--body", body])
+    if gh.returncode != 0:
+        return [f"release PR: {(gh.stderr or gh.stdout).strip()}"]
+    print(f"  release PR opened against main for {cut.branch}")
+    return []
+
+
+# ---------------------------------------------------------------------------
+# --force: record findings in the notes as known issues
+# ---------------------------------------------------------------------------
+
+def record_known_issues(cut: Cut) -> None:
+    pending = cut.findings[cut.recorded:]
+    if not pending:
+        return
+    if cut.args.dry_run:
+        for step, detail in pending:
+            print(f"  would record known issue [{step}]: {detail}")
+        cut.recorded = len(cut.findings)
+        return
+    text = (cut.notes_path.read_text(encoding="utf-8")
+            if cut.notes_path.is_file() else NOTES_STUB.format(version=cut.version))
+    rows = "\n".join(f"- `{step}`: {detail.splitlines()[0]}" for step, detail in pending)
+    marker = "## Known issues"
+    if marker in text:
+        head, _, rest = text.partition(marker)
+        body, _, tail_text = rest.partition("\n## ")
+        body = body.rstrip()
+        if body.endswith("None recorded at cut time."):
+            body = body.removesuffix("None recorded at cut time.").rstrip()
+        rest = (body + "\n\n" + rows + "\n" +
+                ("\n## " + tail_text if tail_text else ""))
+        text = head + marker + rest
+    else:
+        text = text.rstrip() + f"\n\n{marker}\n\n{rows}\n"
+    cut.notes_path.write_text(text, encoding="utf-8")
+    cut.recorded = len(cut.findings)
+    print(f"  recorded {len(pending)} known issue(s) in "
+          f"{cut.notes_path.relative_to(cut.root)}")
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="release-cut",
+        description="Deterministically prepare a Faber release candidate.",
+    )
+    parser.add_argument("version", help="candidate version, e.g. 1.20.0")
+    parser.add_argument("--from", dest="from_ref", default=None,
+                        help="candidate commit (default: HEAD)")
+    parser.add_argument("--force", action="store_true",
+                        help="record a failing gate run as a known issue in the "
+                             "notes and continue; every other failure still "
+                             "stops the cut")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="print the plan and the exact commands; write and "
+                             "run nothing")
+    parser.add_argument("--no-push", action="store_true",
+                        help="stop before pushing the branch; never open the PR")
+    parser.add_argument("--packs-receipt", default=None,
+                        help="assemble-dev-kit payload receipt for the manifest pin")
+    parser.add_argument("--root", default=str(Path(__file__).resolve().parents[1]),
+                        help="radix checkout (default: scripta parent)")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv or sys.argv[1:])
+    if not VERSION_RE.fullmatch(args.version):
+        print(f"error: {args.version!r} is not a semver-shaped version",
+              file=sys.stderr)
+        return 2
+    root = Path(args.root).resolve()
+    if not (root / "crates/faber/Cargo.toml").is_file():
+        print(f"error: {root} is not a radix checkout", file=sys.stderr)
+        return 2
+    cut = Cut(root, args.version, args)
+    mode = " (dry-run)" if args.dry_run else ""
+    print(f"== release-cut {args.version}{mode} — branch {cut.branch}")
+
+    steps = (
+        ("preflight", lambda: preflight(cut)),
+        ("candidate", lambda: [p] if (p := resolve_candidate(cut)) else []),
+        ("version", lambda: bump_version(cut)),
+        ("notes", lambda: ensure_notes(cut)),
+        ("gates", lambda: run_gates(cut)),
+        ("commit", lambda: commit_candidate(
+            cut, f"Prepare faber v{cut.version}")),
+        ("rerun", lambda: rerun(cut)),
+        ("record", lambda: record_findings(cut)),
+        ("manifest", lambda: pin_manifest(cut)),
+        ("finalize", lambda: commit_candidate(
+            cut, f"Record faber v{cut.version} manifest")),
+        ("publish", lambda: publish(cut)),
+    )
+    stopped = False
+    for name, step in steps:
+        problems = step()
+        for problem in problems:
+            cut.finding(name, problem)
+        if (problems and not args.dry_run
+                and not (args.force and name in FORCEABLE_STEPS)):
+            cut.step(name, "fail", problems[0].splitlines()[0])
+            if args.force:
+                print(f"   --force does not apply to step {name!r}: it only "
+                      f"continues past {', '.join(sorted(FORCEABLE_STEPS))}",
+                      file=sys.stderr)
+            stopped = True
+            break
+        if problems:
+            cut.step(name, "warn", f"{len(problems)} finding(s) recorded")
+        else:
+            cut.step(name, "ok")
+
+    if args.dry_run:
+        print(f"== plan complete: {len(cut.steps)} step(s), "
+              f"{len(cut.findings)} finding(s); nothing was written")
+        return 0
+    print(f"== summary: {len(cut.steps)} step(s), {len(cut.findings)} finding(s)")
+    if cut.findings and args.force and not stopped:
+        print("   --force: continued; findings recorded as known issues")
+        return 0
+    if cut.findings or stopped:
+        print("   stopped: no tag, no main push, nothing published",
+              file=sys.stderr)
+        return 1
+    print("   prepared: no tag, no main push, nothing published; "
+          "the operator merges the PR")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

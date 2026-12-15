@@ -1,0 +1,42 @@
++++ toml
+origin = "crates/radix-module/src/mir/ordering_test.rs::tuples_order_lexicographically"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+@ radix contract "ordering"
+implendum Orderable<T> {
+    functio compare(T other) → numerus
+}
+
+genus Persona implet Orderable<Persona> {
+    varia numerus anni
+
+    functio compare(Persona other) → numerus {
+        redde ego.anni - other.anni
+    }
+}
+
+functio maior<T implet Orderable<T>>(T a, T b) → T {
+    si a.compare(b) ≻ 0 ergo redde a
+
+    redde b
+}
+
+incipit {
+    sit iuncta<numerus, textus> x ← iuncta<numerus, textus> [2, "b"]
+    sit iuncta<numerus, textus> y ← iuncta<numerus, textus> [2, "c"]
+    sit iuncta<numerus, textus> z ← iuncta<numerus, textus> [10, "a"]
+    console.out ⇇ "§\n"(x ≺ y)
+    console.out ⇇ "§\n"(z ≼ x)
+    console.out ⇇ "§\n"(maior(x, y)[1])
+}
+
++++ text stdout
+verum
+falsum
+c

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/expr_test.rs::exit_arrow_value_after_conversion_is_a_migration_diagnostic"
+locale = "la"
+diagnostics = ["E0408"]
+
++++ faber
+sit _ n ← "bad" ↦ numerus ⇥ 0

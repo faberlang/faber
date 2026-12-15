@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_shape_with_nested_infer_hole_rejects"
+locale = "la"
+diagnostics = ["E1333"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit tensor<textus, [_, 3]> grid ← vacua
+  console.out ⇇ "§\n"( grid.longitudo())
+}

@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+interface Empty {}
+interface Measured { const size N }
+interface AlsoMeasured { const size N }
+class Fixed implements Empty, Measured, AlsoMeasured { const size N = 3 }
+class Slot<size D> { let int id }
+
+fn consume<size D>(Slot<size D> slot, tensor<f32, [D]> shape) → int { return D }
+fn later<M implements Empty ∩ Measured>(Slot<size M.N> slot, tensor<f32, [M.N]> shape) → int {
+    return consume<size M.N>(slot, shape) + size M.N
+}
+fn duplicate<M implements Measured ∩ AlsoMeasured>(Slot<size M.N> slot, tensor<f32, [M.N]> shape) → int {
+    return consume<size M.N>(slot, shape) + size M.N
+}
+
+main {
+    let Slot<size 3> slot ← Slot<size 3> { id ← 0 }
+    let tensor<f32, [3]> shape ← tf32[3] {}
+    console.out ⇇ "§\n"(later<Fixed>(slot, shape))
+    console.out ⇇ "§\n"(duplicate<Fixed>(slot, shape))
+}
+
++++ text stdout
+6
+6

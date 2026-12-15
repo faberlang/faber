@@ -1,0 +1,62 @@
++++ toml
+embed = true
+term = "vector"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "nucleum_annotation", "nucleum_sugar", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "fixum_decl", "array_literal", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "redde_stmt", "expression", "literal"]
+category = "vector"
+summary = "vector elementwise arithmetic lowers for GPU text emit"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# vector — vector elementwise arithmetic lowers for GPU text emit.
+# =============================================================================
+#
+# What this teaches:
+#   • Elementwise operations — `addita`, `subtrahe`, `multiplica`, `divida` per-element
+#   • GPU kernel composition — chaining elementwise ops in `@ nucleum` functions
+#
+# Common mistakes:
+#   • mixing vector and tensor arithmetic methods in the same expression — vector arithmetic uses GPU register intrinsics
+#
+# See also: vector, gpu, nucleum
+# =============================================================================
+
+
+
+@ public
+kernel addita(f32 x) → f32 {
+    let vf32[4] a ← [x, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    let vf32[4] b ← [1.0, 1.0, 1.0, 1.0] ↦ vector<f32, [4]>
+    let vf32[4] c ← a.added(b)
+    return c.dot(b)
+}
+
+@ public
+kernel subtrahe(f32 x) → f32 {
+    let vf32[4] a ← [x, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    let vf32[4] b ← [1.0, 1.0, 1.0, 1.0] ↦ vector<f32, [4]>
+    let vf32[4] c ← a.subtracted(b)
+    return c.dot(b)
+}
+
+@ public
+kernel multiplica(f32 x) → f32 {
+    let vf32[4] a ← [x, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    let vf32[4] b ← [1.0, 1.0, 1.0, 1.0] ↦ vector<f32, [4]>
+    let vf32[4] c ← a.multiplied(b)
+    return c.dot(b)
+}
+
+@ public
+kernel divida(f32 x) → f32 {
+    let vf32[4] a ← [x, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    let vf32[4] b ← [1.0, 1.0, 1.0, 1.0] ↦ vector<f32, [4]>
+    let vf32[4] c ← a.divided(b)
+    return c.dot(b)
+}
+
++++ text stdout

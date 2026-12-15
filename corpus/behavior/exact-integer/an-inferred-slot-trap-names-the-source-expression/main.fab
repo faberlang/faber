@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::inferred_slot_trap_names_the_source_expression"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "inferred as `u16` from `a + 1`"
+
++++ faber
+# Ruling 19(i): the message points at the inferring expression.
+incipit {
+    varia u8 a ← 200
+    varia _ total ← a + 1
+    total ← total + 100000
+}

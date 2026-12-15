@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_taxonomy_test.rs::radix_text_parse_into_integer_still_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio p(textus s) → u32 ⇥ textus {
+    redde s ↦ u32 via hex
+}

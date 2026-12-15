@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+fn wrapper<via V ∈ [sum, max]>(int x) → int {
+    return x
+}

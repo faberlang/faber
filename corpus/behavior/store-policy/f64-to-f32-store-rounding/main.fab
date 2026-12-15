@@ -1,0 +1,23 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio narrow(fractus source) → f32 {
+    redde source
+}
+
+incipit {
+    sit fractus y ← 16777217.0
+    sit f32 x ← y
+    console.out ⇇ "§\n"(x)
+    console.out ⇇ "§\n"(narrow(y))
+}
+
++++ text stdout
+16777216.0
+16777216.0

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_type_directed_test.rs::rejects_formata_element_type_mismatch_with_structured_issue_arg"
+locale = "la"
+diagnostics = ["E1078"]
+
++++ faber
+incipit {
+  sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+  sit tf32[2, 2] data ← flat ↦ tf32[2, 2]
+  sit _ view ← data.formata<tensor<numerus, [4]>>()
+}

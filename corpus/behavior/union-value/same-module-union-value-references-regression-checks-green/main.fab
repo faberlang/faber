@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_value_test.rs::same_module_union_value_references_regression_checks_green"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+discretio Eventum {
+    Ictus {
+        numerus vis
+    },
+    Sonitus
+}
+
+incipit {
+    sit Eventum b ← Eventum.Sonitus
+    sit Eventum a ← finge Ictus { vis = 3 } ∷ Eventum
+    console.out ⇇ "§\n"(b)
+}

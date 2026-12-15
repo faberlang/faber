@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/queue_stack_test.rs::queue_stack_arithmetic_accepts_all_ops_and_broadcasts_both_sides"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio queue_add(queue<numerus> a, queue<numerus> b) → queue<numerus> {
+    redde a + b
+}
+
+functio queue_sub(queue<numerus> a, numerus scalar) → queue<numerus> {
+    redde a - scalar
+}
+
+functio queue_scale(queue<numerus> a, numerus scalar) → queue<numerus> {
+    redde a * scalar
+}
+
+functio stack_div(numerus scalar, stack<numerus> b) → stack<numerus> {
+    redde scalar / b
+}
+
+functio stack_hadamard(stack<numerus> a, stack<numerus> b) → stack<numerus> {
+    redde a ⊙ b
+}
+
+functio queue_hadamard_div(queue<numerus> a, queue<numerus> b) → queue<numerus> {
+    redde a ⊘ b
+}

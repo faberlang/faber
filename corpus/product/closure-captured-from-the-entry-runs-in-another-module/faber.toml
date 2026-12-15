@@ -1,0 +1,8 @@
+[package]
+name = "closure-captured-from-the-entry-runs-in-another-module"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "."
+entry = "main.fab"

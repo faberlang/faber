@@ -1,0 +1,35 @@
++++ toml
+locale = "la"
+summary = "Composed tensor views: a permute view feeds materialize plus a two-axis transpose, its inverse permute and an axis concat."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+importa ex "norma:tensor" sit tensor
+
+incipit {
+    varia tf32[2, 3, 4] input ← tf32[2, 3, 4] {}
+    input[[1, 2, 3]] ← 9.0
+    input[[0, 1, 2]] ← 5.0
+    # visa[a, b, c] = input[b, c, a]; composita[a, b, c] = input[c, b, a]
+    sit tf32[4, 2, 3] visa ← input.permuta<tf32[4, 2, 3]>()
+    sit tf32[4, 2, 3] solida ← visa.materialize()
+    sit tf32[4, 3, 2] composita ← solida.transpose(axis 1, axis 2)
+    sit tf32[2, 3, 4] restitutum ← visa.permuta<tf32[2, 3, 4]>()
+    # iunctum[r, c, k] = input[r, c, k] and iunctum[r, c, 4 + k] = restitutum[r, c, k]
+    sit tf32[2, 3, 8] iunctum ← tensor.concat(axis 2, [input, restitutum])
+    console.out ⇇ "§\n"(composita[[3, 2, 1]])
+    console.out ⇇ "§\n"(composita[[2, 1, 0]])
+    console.out ⇇ "§\n"(iunctum[[1, 2, 3]])
+    console.out ⇇ "§\n"(iunctum[[1, 2, 7]])
+    console.out ⇇ "§\n"(iunctum[[0, 1, 6]])
+}
+
++++ text stdout
+9.0
+5.0
+9.0
+9.0
+5.0

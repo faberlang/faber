@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_construction_test.rs::applied_generic_class_construction_rejects_wrong_width_initializer"
+locale = "la"
+diagnostics = ["E0881"]
+
++++ faber
+genus Gen<magnitudo N> {
+    varia vector<f32, [N]> lanes
+}
+
+functio facere(vector<f32, [4]> wide) → Gen<3> {
+    redde Gen<3> { lanes = wide }
+}

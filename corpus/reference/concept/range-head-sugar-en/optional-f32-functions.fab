@@ -1,0 +1,102 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "range_expr"]
+canonical = false
+summary = "Single precision parameters and returns preserve rounded optional values."
+syntax = "<float> ↦ f32"
+related = ["reduce", "first"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+# Rust emitter limitation: faber-emit-rust lacks reduction binder conversion lowering.
+[case.targets.rust]
+diagnostics = ["E0025"]
+
++++ faber
+import from "norma:console"
+
+const f32 LIMIT = 16777217.0
+
+fn constant_value() → f32 ∪ none {
+    return LIMIT
+}
+
+fn identity(f32 value) → f32 {
+    return value
+}
+
+fn zero() → f32 {
+    return 0.0
+}
+
+fn choose(f32 value, bool early) → f32 {
+    if early { return value }
+
+    return zero()
+}
+
+fn bump(mut f32 value) → f32 {
+    let f32 one ← 1.0
+    value ← value + one
+    let f32 ∪ none held ← value
+    console.out ⇇ "§\n"(held ⊨ none)
+    return value ↦ f32
+}
+
+fn peak() → f32 {
+    return reduce via max from 16777217 … 16777218 let x ↦ f32 { return x }
+}
+
+fn find(f32 threshold) → int ∪ none {
+    return reduce via first from 16777217 … 16777219 let x ↦ f32 {
+        return x ≻ threshold
+    }
+}
+
+fn present(f32 value) → f32 ∪ none {
+    return identity(value)
+}
+
+main {
+    console.out ⇇ "§\n"(identity(LIMIT) ↦ f64 ≡ 16777216.0)
+    let f32 value ← LIMIT
+    let f32 ∪ none constant ← constant_value()
+    let f32 ∪ none other ← value
+    console.out ⇇ "§\n"(constant ≡ other)
+    let f32 literal ← identity(16777217.0)
+    console.out ⇇ "§\n"(literal ↦ f64 ≡ 16777216.0)
+    let f32 ∪ none held ← present(choose(identity(value), true))
+    mut f32 changed ← 2.0
+    let f32 bumped ← bump(mut changed)
+    console.out ⇇ "§\n"(bumped ↦ f64 ≡ 3.0)
+    console.out ⇇ "§\n"(changed ↦ f64 ≡ 3.0)
+    console.out ⇇ "§\n"(choose(value, false) ↦ f64 ≡ 0.0)
+    let f32 fallback ← 0.0
+    let f32 result ← held coalesce fallback
+    console.out ⇇ "§\n"(result ↦ f64 ≡ 16777216.0)
+    let f32 ∪ none highest ← peak()
+    let f32 maximum ← highest coalesce fallback
+    console.out ⇇ "§\n"(maximum ↦ f64 ≡ 16777218.0)
+    console.out ⇇ "§\n"(find(value))
+    console.out ⇇ "§\n"(reduce via first from 16777216 … 16777218 let x ↦ f32 {
+        return x ↦ f64 ≻ 16777216.0
+    })
+}
+
++++ text stdout
+true
+true
+true
+false
+true
+true
+true
+true
+true
+16777218
+16777218

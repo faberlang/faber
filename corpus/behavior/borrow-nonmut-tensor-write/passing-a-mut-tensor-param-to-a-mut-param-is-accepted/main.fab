@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_nonmut_tensor_write_test.rs::passing_a_mut_tensor_param_to_a_mut_param_is_accepted"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn inner(mut tf32[2, 3] dst) → void {
+    dst[[0, 0]] ← 1.0
+}
+
+fn outer(mut tf32[2, 3] dst) → void {
+    inner(mut dst)
+}
+
+main {
+}

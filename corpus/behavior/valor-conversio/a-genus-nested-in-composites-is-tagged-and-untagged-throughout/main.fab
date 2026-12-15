@@ -1,0 +1,52 @@
++++ toml
+origin = "crates/mir-emit-harness/src/sexp_valor_test.rs::a_genus_nested_in_composites_is_tagged_and_untagged_throughout"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A genus nested in fields, lists and options is tagged when boxed and
+# untagged on extraction, at every depth.
+class Inner {
+    mut string name
+    mut float weight
+}
+
+class Outer {
+    mut int id
+    mut list<int> counts
+    mut Inner inner
+    mut list<Inner> parts
+    mut string note optional
+    mut bool flag
+}
+
+main {
+    let Inner a ← Inner { name = "a", weight = 1.5 }
+    let Inner b ← Inner { name = "b", weight = 2.0 }
+    let Outer o ← Outer { id = 7, counts = [1, 2], inner = a, parts = [a, b], flag = true }
+    let value ov ← o ↦ value
+    console.out ⇇ "§\n"(ov)
+    let Outer back ← ov ↦ Outer
+    console.out ⇇ "§\n"(back.inner)
+    console.out ⇇ "§\n"(back.parts)
+    console.out ⇇ "§\n"(back.parts.length())
+    let list<Inner> inners ← [a, b]
+    let value iv ← inners ↦ value
+    console.out ⇇ "§\n"(iv)
+    let list<Inner> ib ← iv ↦ list<Inner>
+    console.out ⇇ "§\n"(ib)
+    console.out ⇇ "§\n"(iv ⊨ list<int>)
+}
+
++++ text stdout
+{"id": 7, "counts": [1, 2], "inner": {"name": a, "weight": 1.5}, "parts": [{"name": a, "weight": 1.5}, {"name": b, "weight": 2.0}], "note": none, "flag": true}
+Inner { name = "a", weight = 1.5 }
+[Inner { name = "a", weight = 1.5 }, Inner { name = "b", weight = 2.0 }]
+2
+[{"name": a, "weight": 1.5}, {"name": b, "weight": 2.0}]
+[Inner { name = "a", weight = 1.5 }, Inner { name = "b", weight = 2.0 }]
+true

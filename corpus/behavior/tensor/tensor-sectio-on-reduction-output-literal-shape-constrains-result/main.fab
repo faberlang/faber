@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_sectio_on_reduction_output_literal_shape_constrains_result"
+locale = "la"
+diagnostics = ["E0899"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit tensor<f32, [3, 2]> grid ← vacua
+  sit tensor<f32, [3]> reduced ← grid.summa(axis 1)
+  sit tensor<f32, [3]> sliced ← reduced.sectio(0, 2)
+  console.out ⇇ "§\n"( sliced)
+}

@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An integer-source `↠` converts every cell through the scalar row instead of
+# sharing the source storage: the widened floats read back as the same numbers,
+# the narrowed word keeps each exact integer, and the cast back agrees.
+main {
+    let list<int> xs ← [1, -2, 3]
+    let tensor<int, [3]> ints ← xs ↦ tensor<int, [3]>
+    let tensor<float, [3]> wide ← ints ↠ float
+    let int widened ← (wide[0] + wide[1] + wide[2]) ↦ int via trunc
+    console.out ⇇ "§\n"(widened)
+    let tensor<i8, [3]> narrow ← ints ↠ i8
+    console.out ⇇ "§\n"(narrow[0] + narrow[1] + narrow[2])
+    let tensor<int, [3]> back ← wide ↠ int via trunc
+    console.out ⇇ "§\n"(back[0] + back[1] + back[2])
+}
+
++++ text stdout
+2
+2
+2

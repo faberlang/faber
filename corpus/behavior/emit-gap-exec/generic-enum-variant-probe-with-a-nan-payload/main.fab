@@ -1,0 +1,38 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/enum_type_check_test.rs::generic_enum_variant_probe_does_not_compare_a_nan_payload"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A variant probe tests the variant tag, never the payload: a NaN payload does
+# not make the value unequal to itself, and the payload still reads back NaN.
+union Wrap<T> {
+    Some {
+        T payload
+    },
+    Nada
+}
+
+main {
+    let Wrap<float> w ← variant Some { payload = NaN } ∷ Wrap<float>
+    console.out ⇇ "§\n"(w ⊨ Some)
+    console.out ⇇ "§\n"(w ⊨ Nada)
+
+    match w {
+        case Some let p {
+            console.out ⇇ "§\n"(p)
+        }
+        case Nada {
+            console.out ⇇ "§\n"("empty")
+        }
+    }
+}
+
++++ text stdout
+true
+false
+NaN

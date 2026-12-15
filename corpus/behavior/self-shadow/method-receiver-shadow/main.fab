@@ -1,0 +1,43 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Boxed {
+    let int value
+
+    fn unshadowed() → int {
+        return self.value
+    }
+
+    fn scoped_shadow() → int {
+        mut int acc ← self.value
+
+        if true {
+            let int self ← 10
+            acc ← acc + self
+        }
+
+        return acc + self.value
+    }
+
+    fn param_shadow(int self) → int {
+        return self + 1
+    }
+}
+
+main {
+    let Boxed b ← Boxed { value ← 4 }
+    console.out ⇇ "§\n"(b.unshadowed())
+    console.out ⇇ "§\n"(b.scoped_shadow())
+    console.out ⇇ "§\n"(b.param_shadow(20))
+}
+
++++ text stdout
+4
+18
+21

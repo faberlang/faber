@@ -1,0 +1,432 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:fs" let fs
+import from "norma:kir" let kir
+import from "norma:kir/program" let program
+import from "norma:kir/body" let kir_body
+import from "norma:sexp" let sexp
+import from "norma:ir/wire" let wire
+
+fn parse(string source) → sexp.Tree {
+    let sexp.Limits limits ← sexp.Limits { bytes = 8192, nodes = 1024, children = 1024, atom_bytes = 1024, depth = 128 }
+
+    do { return wire.parse_kir(source ↦ list<b8>, limits) }
+    catch err { panic "wire parse failed" }
+}
+
+fn valid(string source) → bool {
+    let sexp.Tree tree ← parse(source)
+
+    do { kir.decode_launch(tree, tree.root)
+        return true }
+    catch err { return false }
+}
+
+fn descriptor() → string {
+    return "{\"schema\":1,\"id\":\"metal\",\"kind\":\"metal\",\"subgroup_width\":32,\"max_workgroup\":1024,\"max_grid\":[1,2,3],\"shared_bytes\":32768,\"shared_banks\":null,\"shared_pad\":0,\"vector_width_bytes\":16,\"vector_align\":\"element\",\"uniform_control_required\":false,\"fragments\":[],\"routines\":[],\"math_library\":\"metal-precise-fast\",\"fill\":{\"grid_partial_cap\":1024,\"gemv_rows_per_workgroup\":8},\"max_private_bytes\":null,\"features\":[]}"
+}
+
+fn envelope(string body) → string {
+    let string desc ← descriptor().replace("\\", "\\\\").replace("\"", "\\\"")
+    return "(kir (object (\"schema\" (number 1)) (\"program\" " + body + ") (\"target\" (string \"" + desc + "\"))))"
+}
+
+fn headers_ok(string source) → bool {
+    let sexp.Limits wire_limits ← sexp.Limits { bytes = 16384, nodes = 4096, children = 4096, atom_bytes = 4096, depth = 128 }
+    let kir.KirLimits limits ← kir.KirLimits { wire = wire_limits, sections = 4, target_bytes = 4096, target_depth = 16 }
+
+    do { kir.decode_programs(source ↦ list<b8>, limits)
+        return true }
+    catch err { return false }
+}
+
+fn structural_outcome(string source, kir.KirLimits limits) → string {
+    do {
+        let list<kir.DecodedProgram> decoded ← kir.decode_structural(source ↦ list<b8>, limits)
+        kir.check(decoded, kir_body.Limits { nodes = 100, depth = 32 })
+        return "ok"
+    }
+    catch err {
+        match err {
+            case Malformed let reason { return "malformed" }
+            case UnsupportedSchema let reason { return "schema" }
+            case LimitExceeded let reason { return "limit" }
+            case InvalidReference let reason { return "reference" }
+            case UnsupportedConstruct let reason { return "unsupported" }
+        }
+    }
+}
+
+fn structurally_ok(string source, kir.KirLimits limits) → bool {
+    return structural_outcome(source, limits) ≡ "ok"
+}
+
+# Compiler-emitted KIR fixture from the wire reader corpus.
+fn kir_fixture() → string {
+    return "(kir (object (\"program\" (object (\"determinism\" (string \"Bounded\")) (\"extent_map\" (object (\"entries\" (array)))) (\"name\" (string \"t\")) (\"scratch\" (array)) (\"selection\" (null)) (\"stages\" (array (object (\"launch\" (object (\"grid\" (array (object (\"Literal\" (number 1))) (object (\"Literal\" (number 1))) (object (\"Literal\" (number 1))))) (\"workgroup\" (array (object (\"Literal\" (number 1))) (object (\"Literal\" (number 1))) (object (\"Literal\" (number 1))))))) (\"span\" (object (\"First\" (object (\"reason\" (string \"Unstated\")))))) (\"work\" (object (\"Kernel\" (object (\"assumptions\" (array)) (\"body\" (array (object (\"Var\" (object (\"ty\" (object (\"Scalar\" (string \"U32\")))) (\"var\" (number 0))))) (object (\"Assign\" (object (\"value\" (object (\"Const\" (object (\"Int\" (object (\"ty\" (string \"U32\")) (\"value\" (string \"1\")))))))) (\"var\" (number 0))))) (object (\"Loop\" (object (\"body\" (array (object (\"Assign\" (object (\"value\" (object (\"Arith\" (array (string \"Mul\") (object (\"Var\" (number 0))) (object (\"Const\" (object (\"Int\" (object (\"ty\" (string \"U32\")) (\"value\" (string \"2\"))))))))))) (\"var\" (number 0))))) (object (\"If\" (object (\"cond\" (object (\"Compare\" (array (string \"Ge\") (object (\"Var\" (number 0))) (object (\"Const\" (object (\"Int\" (object (\"ty\" (string \"U32\")) (\"value\" (string \"100\"))))))))))) (\"else_block\" (array)) (\"then_block\" (array (string \"Break\"))))))))))) (object (\"Store\" (object (\"policy\" (string \"Plain\")) (\"target\" (object (\"Buffer\" (object (\"index\" (object (\"Const\" (object (\"Int\" (object (\"ty\" (string \"U32\")) (\"value\" (string \"0\")))))))) (\"param\" (string \"out\")))))) (\"value\" (object (\"Var\" (number 0)))) (\"width\" (string \"W1\"))))))) (\"domain\" (string \"Cooperative\")) (\"name\" (string \"k\")) (\"params\" (array (object (\"Buffer\" (object (\"access\" (string \"Write\")) (\"align\" (string \"Element\")) (\"elem\" (object (\"Value\" (object (\"Scalar\" (string \"U32\")))))) (\"name\" (string \"out\"))))))) (\"private\" (array)) (\"shared\" (array)) (\"signature\" (array (object (\"Buffer\" (object (\"access\" (string \"Write\")) (\"align\" (string \"Element\")) (\"elem\" (object (\"Value\" (object (\"Scalar\" (string \"U32\")))))) (\"name\" (string \"out\")))))))))))))) (\"target\" (string \"metal\")) (\"tier\" (string \"Default\")))) (\"schema\" (number 1)) (\"target\" (string \"{\\\"schema\\\":1,\\\"id\\\":\\\"metal\\\",\\\"kind\\\":\\\"metal\\\",\\\"subgroup_width\\\":32,\\\"max_workgroup\\\":1024,\\\"max_grid\\\":[4294967295,4294967295,4294967295],\\\"shared_bytes\\\":32768,\\\"shared_banks\\\":null,\\\"shared_pad\\\":0,\\\"vector_width_bytes\\\":16,\\\"vector_align\\\":\\\"element\\\",\\\"uniform_control_required\\\":false,\\\"fragments\\\":[{\\\"elem\\\":\\\"f32\\\",\\\"bits\\\":32,\\\"acc\\\":\\\"f32\\\",\\\"tier\\\":\\\"default\\\",\\\"shape\\\":{\\\"m\\\":8,\\\"n\\\":8,\\\"k\\\":8},\\\"precision\\\":\\\"exact\\\"},{\\\"elem\\\":\\\"f32\\\",\\\"bits\\\":32,\\\"acc\\\":\\\"f32\\\",\\\"tier\\\":\\\"relaxed\\\",\\\"shape\\\":{\\\"m\\\":8,\\\"n\\\":8,\\\"k\\\":8},\\\"precision\\\":\\\"exact\\\"}],\\\"routines\\\":[],\\\"math_library\\\":\\\"metal-precise-fast\\\",\\\"fill\\\":{\\\"grid_partial_cap\\\":1024,\\\"gemv_rows_per_workgroup\\\":8},\\\"max_private_bytes\\\":null,\\\"features\\\":[\\\"shared-memory\\\",\\\"workgroup-barrier\\\",\\\"subgroup-fold\\\",\\\"subgroup-broadcast\\\",\\\"subgroup-shuffle\\\",\\\"atomic-workgroup\\\",\\\"atomic-device\\\",\\\"tile-mma\\\",\\\"dot\\\",\\\"int-dot\\\",\\\"float-from-bits\\\",\\\"float-to-bits\\\",\\\"mul-hi\\\",\\\"decimal128\\\",\\\"packed\\\",\\\"wide-unsigned-carrier\\\",\\\"scan\\\"]}\"))))"
+}
+
+# The fixtures are emitted by radix-kir-lower's compiler_documents_match_fixtures
+# test and shared with Rust program_codec, not reconstructed wire documents.
+fn compiler_fixture(string path, list<string> buffers, list<string> accesses, list<string> extent_buffers, list<int> axes, bool rank_two) → void {
+    let string source ← fs.read_file("../fixtures/" + path) ⊥ (fs.read_file("corpus/norma/kir/fixtures/" + path) ⊥ "")
+    assert source ≢ ""
+    let sexp.Limits wire_limits ← sexp.Limits { bytes = 32768, nodes = 8192, children = 8192, atom_bytes = 4096, depth = 128 }
+    let kir.KirLimits limits ← kir.KirLimits { wire = wire_limits, sections = 4, target_bytes = 4096, target_depth = 16 }
+
+    do {
+        let list<program.Program> decoded ← kir.decode_programs(source ↦ list<b8>, limits)
+        assert decoded.length() ≡ 1
+        let program.Program item ← decoded[0]
+        assert item.name ≡ "k2"
+        assert item.target ≡ "metal"
+        assert item.tier ≡ "Default"
+        assert item.determinism ≡ "Bounded"
+        assert item.stages.length() ≡ 1
+        let program.Stage stage ← item.stages[0]
+        assert stage.work.name ≡ "k2"
+        assert stage.work.params.length() ≡ buffers.length() + axes.length()
+        assert stage.work.signature.length() ≡ stage.work.params.length()
+
+        for range 0 ‥ buffers.length() let i {
+            assert stage.work.params[i].kind ≡ "Buffer"
+            assert stage.work.params[i].name ≡ buffers[i]
+            assert stage.work.params[i].access ≡ accesses[i]
+            assert stage.work.signature[i].name ≡ buffers[i]
+            assert stage.work.signature[i].access ≡ accesses[i]
+        }
+
+        assert item.extents.length() ≡ axes.length()
+
+        for range 0 ‥ axes.length() let i {
+            let program.Param param ← stage.work.params[buffers.length() + i]
+            assert param.kind ≡ "Extent"
+            assert param.buffer ≡ extent_buffers[i]
+            assert param.axis ≡ axes[i]
+            assert item.extents[i].logical_buffer ≡ extent_buffers[i]
+            assert item.extents[i].physical_buffer ≡ extent_buffers[i]
+            assert item.extents[i].logical_axis ≡ axes[i]
+            assert item.extents[i].physical_axis ≡ axes[i]
+        }
+
+        assert stage.launch.workgroup[0].kind ≡ "Literal"
+        assert stage.launch.workgroup[0].literal ≡ 128
+        assert stage.launch.grid[0].kind ≡ "DivCeil"
+        let program.SizeExpr count ← kir.decode_size(item.tree, stage.launch.grid[0].left)
+        let program.SizeExpr divisor ← kir.decode_size(item.tree, stage.launch.grid[0].right)
+        assert divisor.kind ≡ "Literal"
+        assert divisor.literal ≡ 128
+
+        if rank_two {
+            assert count.kind ≡ "Mul"
+            let program.SizeExpr first ← kir.decode_size(item.tree, count.left)
+            let program.SizeExpr second ← kir.decode_size(item.tree, count.right)
+            assert first.kind ≡ "Extent" and first.buffer ≡ "b0" and first.axis ≡ 0
+            assert second.kind ≡ "Extent" and second.buffer ≡ "b0" and second.axis ≡ 1
+        }
+        else { assert count.kind ≡ "Extent" and count.buffer ≡ "b0" and count.axis ≡ 0 }
+
+        for range 1 ‥ 3 let i {
+            assert stage.launch.grid[i].kind ≡ "Literal" and stage.launch.grid[i].literal ≡ 1
+            assert stage.launch.workgroup[i].kind ≡ "Literal" and stage.launch.workgroup[i].literal ≡ 1
+        }
+
+        let list<kir.DecodedProgram> structural ← kir.decode_structural(source ↦ list<b8>, limits)
+        assert structural.length() ≡ 1
+    }
+    catch err { panic "compiler fixture metadata rejected" }
+
+    # Lowered lane bodies contain Return, deliberately outside the body reader's
+    # current supported subset. Structural checking must refuse, not authorize.
+    do {
+        let list<kir.DecodedProgram> decoded ← kir.decode_structural(source ↦ list<b8>, limits)
+        kir.check(decoded, kir_body.Limits { nodes = 4096, depth = 128 })
+        panic "unsupported lane body accepted"
+    }
+    catch err {
+        match err {
+            case UnsupportedConstruct let reason { assert reason ≡ "unsupported construct" }
+            case _ { panic "unexpected structural refusal" }
+        }
+    }
+}
+
+main {
+    compiler_fixture("lane-copy.kir", ["b0", "b1"], ["Read", "ReadWrite"], ["b0", "b0", "b1", "b1"], [0, 1, 1, 0], true)
+    compiler_fixture("fill.kir", ["b0"], ["ReadWrite"], ["b0"], [0], false)
+    compiler_fixture("two-output.kir", ["b0", "b1", "b2"], ["Read", "ReadWrite", "ReadWrite"], ["b0", "b1", "b2"], [0, 0, 0], false)
+    let string lit ← "(object (\"Literal\" (number 1)))"
+    let string ext ← "(object (\"Extent\" (object (\"buffer\" (string \"input\")) (\"axis\" (number 2)))))"
+    let string div ← "(object (\"DivCeil\" (array " + ext + " " + lit + ")))"
+    let string input ← "(object (\"grid\" (array " + div + " " + lit + " " + lit + ")) (\"workgroup\" (array " + lit + " " + lit + " " + lit + ")))"
+    let sexp.Tree tree ← parse(input)
+
+    do {
+        let program.Launch launch ← kir.decode_launch(tree, tree.root)
+        assert launch.grid.length() ≡ 3
+        assert launch.grid[0].kind ≡ "DivCeil"
+        let program.SizeExpr lhs ← kir.decode_size(tree, launch.grid[0].left)
+        assert lhs.kind ≡ "Extent"
+        assert lhs.buffer ≡ "input"
+        assert lhs.axis ≡ 2
+        let program.SizeExpr rhs ← kir.decode_size(tree, launch.grid[0].right)
+        assert rhs.kind ≡ "Literal"
+        assert rhs.literal ≡ 1
+    }
+    catch err { panic "valid launch rejected" }
+
+    assert valid(input.replace("(number 1)", "(number 4294967295)"))
+    assert ¬ valid(input.replace("(number 1)", "(number 4294967296)"))
+    assert ¬ valid(input.replace("(number 2)", "(number 256)"))
+    assert ¬ valid(input.replace("(number 2)", "(number -1)"))
+    assert ¬ valid(input.replace("(number 1)", "(number 1.0)"))
+    assert ¬ valid(input.replace("\"workgroup\"", "\"grid\""))
+    assert ¬ valid(input.replace("\"workgroup\"", "\"unknown\""))
+    let string product ← "(object (\"Mul\" (array " + ext + " " + lit + ")))"
+    assert valid(input.replace(ext, product))
+    assert ¬ valid(input.replace(ext, product.replace("\"Extent\"", "\"Unknown\"")))
+    assert ¬ valid(input.replace("\"DivCeil\"", "\"Unknown\""))
+    assert ¬ valid(input.replace("(array " + ext + " " + lit + ")", "(array " + ext + ")"))
+
+    let string entry ← "(object (\"logical\" (array (string \"input\") (number 2))) (\"physical\" (array (string \"input\") (number 1))))"
+    let string extent_map ← "(object (\"entries\" (array " + entry + ")))"
+    let sexp.Tree extents ← parse(extent_map)
+
+    do {
+        let list<program.ExtentBinding> decoded ← kir.decode_extents(extents, extents.root)
+        assert decoded.length() ≡ 1
+        assert decoded[0].logical_buffer ≡ "input"
+        assert decoded[0].logical_axis ≡ 2
+        assert decoded[0].physical_axis ≡ 1
+    }
+    catch err { panic "valid extent map rejected" }
+
+    let sexp.Tree duplicate ← parse(extent_map.replace(entry, entry + " " + entry))
+    mut bool rejected ← false
+
+    do { kir.decode_extents(duplicate, duplicate.root) }
+    catch err { rejected ← true }
+
+    assert rejected
+    let string parameter ← "(object (\"Buffer\" (object (\"access\" (string \"Write\")) (\"align\" (string \"Element\")) (\"elem\" (object (\"Value\" (object (\"Scalar\" (string \"U32\")))))) (\"name\" (string \"out\")))))"
+    let sexp.Tree parameters ← parse("(array " + parameter + ")")
+
+    do {
+        let list<program.Param> decoded ← kir.decode_params(parameters, parameters.root)
+        assert decoded.length() ≡ 1
+        assert decoded[0].kind ≡ "Buffer"
+        assert decoded[0].name ≡ "out"
+        assert decoded[0].access ≡ "Write"
+    }
+    catch err { panic "valid parameters rejected" }
+
+    let string extent_param ← "(object (\"Extent\" (object (\"buffer\" (string \"out\")) (\"axis\" (number 2)))))"
+    let string scalar_param ← "(object (\"Scalar\" (object (\"name\" (string \"factor\")) (\"ty\" (object (\"Scalar\" (string \"F32\")))))))"
+    let string range_param ← "(object (\"Range\" (object (\"name\" (string \"window\")))))"
+    let string slab_param ← "(object (\"SlabOrigin\" (object (\"buffer\" (string \"out\")))))"
+    let string constants_param ← "(object (\"Constants\" (object (\"name\" (string \"constants\")) (\"slots\" (array (object (\"Window\" (string \"window\"))) (object (\"SlabOrigin\" (object (\"buffer\" (string \"out\"))))))))))"
+    let sexp.Tree all_params ← parse("(array " + parameter + " " + extent_param + " " + scalar_param + " " + range_param + " " + slab_param + " " + constants_param + ")")
+
+    do {
+        let list<program.Param> decoded ← kir.decode_params(all_params, all_params.root)
+        assert decoded.length() ≡ 6
+        assert decoded[1].buffer ≡ "out"
+        assert decoded[1].axis ≡ 2
+        assert decoded[2].name ≡ "factor"
+        assert decoded[3].name ≡ "window"
+        assert decoded[4].buffer ≡ "out"
+        assert decoded[5].slots.length() ≡ 2
+        assert decoded[5].slots[0].kind ≡ "Window"
+        assert decoded[5].slots[1].name ≡ "out"
+    }
+    catch err { panic "parameter variants rejected" }
+
+    let string stage ← "(object (\"launch\" " + input + ") (\"span\" (string \"Replicate\")) (\"work\" (object (\"Kernel\" (object (\"name\" (string \"k\")) (\"domain\" (string \"Lane\")) (\"params\" (array " + parameter + ")) (\"signature\" (array " + parameter + ")) (\"assumptions\" (array)) (\"private\" (array)) (\"shared\" (array)) (\"body\" (array)))))))"
+    let string body ← "(object (\"name\" (string \"sample\")) (\"target\" (string \"metal\")) (\"tier\" (string \"Default\")) (\"determinism\" (string \"Bounded\")) (\"extent_map\" " + extent_map + ") (\"scratch\" (array)) (\"selection\" (null)) (\"stages\" (array " + stage + ")))"
+    let string single ← envelope(body)
+    assert headers_ok(kir_fixture())
+    assert headers_ok(kir_fixture().replace("4294967295", "18446744073709551615"))
+    assert ¬ headers_ok(kir_fixture().replace("4294967295", "18446744073709551616"))
+    assert headers_ok(single)
+    let sexp.Limits wire_limits ← sexp.Limits { bytes = 16384, nodes = 4096, children = 4096, atom_bytes = 4096, depth = 128 }
+    let kir.KirLimits limits ← kir.KirLimits { wire = wire_limits, sections = 4, target_bytes = 4096, target_depth = 16 }
+
+    do {
+        let list<program.Program> result ← kir.decode_programs(single ↦ list<b8>, limits)
+        assert result.length() ≡ 1
+        let list<program.Program> native ← kir.decode_programs(kir_fixture() ↦ list<b8>, limits)
+        assert native[0].name ≡ "t"
+        assert native[0].target ≡ "metal"
+        assert native[0].stages[0].work.name ≡ "k"
+        assert native[0].stages[0].work.params[0].access ≡ "Write"
+        assert result[0].name ≡ "sample"
+        assert result[0].stages.length() ≡ 1
+        assert result[0].stages[0].work.name ≡ "k"
+        assert result[0].stages[0].work.params[0].access ≡ "Write"
+        assert result[0].stages[0].work.signature[0].name ≡ "out"
+        let program.ElementType elem ← kir.decode_element(result[0].tree, result[0].stages[0].work.params[0].type_node)
+        let program.TypeInfo ty ← kir.decode_type(result[0].tree, elem.type_node)
+        assert ty.scalar ≡ "U32"
+    }
+    catch err { panic "header metadata rejected" }
+
+    do {
+        let list<kir.DecodedProgram> decoded ← kir.decode_structural(single ↦ list<b8>, limits)
+        let list<kir.CheckedProgram> checked ← kir.check(decoded, kir_body.Limits { nodes = 100, depth = 32 })
+        assert checked.length() ≡ 1
+    }
+    catch err { panic "structural check rejected valid program" }
+
+    assert ¬ structurally_ok("(kir-programs " + single + " " + single + ")", limits)
+    let string use_var ← «(object ("Let" (object ("var" (number 1)) ("value" (object ("Var" (number 0)))))))»
+    assert ¬ structurally_ok(envelope(body.replace("(\"body\" (array))", "(\"body\" (array " + use_var + "))")), limits)
+    let string use_buffer ← «(object ("Let" (object ("var" (number 1)) ("value" (object ("ExtentOf" (object ("buffer" (string "missing")) ("axis" (number 0)))))))))»
+    assert ¬ structurally_ok(envelope(body.replace("(\"body\" (array))", "(\"body\" (array " + use_buffer + "))")), limits)
+    assert ¬ structurally_ok(envelope(body.replace("(\"signature\" (array " + parameter + "))", "(\"signature\" (array))")), limits)
+    assert structural_outcome(envelope(body.replace("(\"body\" (array))", "(\"body\" (array " + use_var + "))")), limits) ≡ "reference"
+    assert structural_outcome(envelope(body.replace("(\"body\" (array))", "(\"body\" (array " + use_buffer + "))")), limits) ≡ "reference"
+    assert structural_outcome(envelope(body.replace("(\"signature\" (array " + parameter + "))", "(\"signature\" (array))")), limits) ≡ "reference"
+    assert structural_outcome(envelope(body.replace("(string \"metal\")", "(string \"other\")")), limits) ≡ "reference"
+    assert structural_outcome("(kir-programs " + single + " " + single + ")", limits) ≡ "reference"
+    assert structural_outcome(single + " trailing", limits) ≡ "malformed"
+    assert structural_outcome(single.replace("(\"schema\" (number 1))", "(\"schema\" (number 2))"), limits) ≡ "schema"
+    let string bad_target_version ← single.replace("\\\"schema\\\":1", "\\\"schema\\\":2")
+    assert structural_outcome(bad_target_version, limits) ≡ "schema"
+    let string bad_target_json ← single.replace("\\\"schema\\\":1", "\\\"schema\\\":")
+    assert structural_outcome(bad_target_json, limits) ≡ "malformed"
+    let kir.KirLimits small_target ← kir.KirLimits { wire = wire_limits, sections = 4, target_bytes = 16, target_depth = 16 }
+    let kir.KirLimits shallow_target ← kir.KirLimits { wire = wire_limits, sections = 4, target_bytes = 4096, target_depth = 1 }
+    assert structural_outcome(single, small_target) ≡ "limit"
+    assert structural_outcome(single, shallow_target) ≡ "limit"
+    let sexp.Limits small_wire ← sexp.Limits { bytes = 32, nodes = 4096, children = 4096, atom_bytes = 4096, depth = 128 }
+    let sexp.Limits shallow_wire ← sexp.Limits { bytes = 16384, nodes = 4096, children = 4096, atom_bytes = 4096, depth = 2 }
+    assert structural_outcome(single, kir.KirLimits { wire = small_wire, sections = 4, target_bytes = 4096, target_depth = 16 }) ≡ "limit"
+    assert structural_outcome(single, kir.KirLimits { wire = shallow_wire, sections = 4, target_bytes = 4096, target_depth = 16 }) ≡ "limit"
+    assert structural_outcome(single.replace("(\"schema\" (number 1))", "(\"schema\" (number 1)) (\"schema\" (number 1))"), limits) ≡ "malformed"
+    # The entire collection is decoded before checking references: a malformed
+    # second member wins over a dangling reference in the first member.
+    let string dangling ← envelope(body.replace("(\"body\" (array))", "(\"body\" (array " + use_var + "))"))
+    assert structural_outcome("(kir-programs " + dangling + " " + bad_target_json + ")", limits) ≡ "malformed"
+    let string malformed_nested ← body.replace("(\"body\" (array))", "(\"body\" (array " + use_var + "))").replace("(\"var\" (number 1))", "(\"var\" (number 1)) (\"var\" (number 2))")
+    assert structural_outcome(envelope(malformed_nested), limits) ≡ "malformed"
+    assert structural_outcome("(kir-programs " + single + " " + envelope(malformed_nested) + ")", limits) ≡ "malformed"
+    let string reordered ← "(object (\"Buffer\" (object (\"name\" (string \"out\")) (\"elem\" (object (\"Value\" (object (\"Scalar\" (string \"U32\")))))) (\"align\" (string \"Element\")) (\"access\" (string \"Write\")))))"
+    assert structurally_ok(envelope(body.replace("(\"signature\" (array " + parameter + "))", "(\"signature\" (array " + reordered + "))")), limits)
+    let string unsupported_body ← «(object ("Loop" (object ("body" (array)))))»
+    assert structural_outcome(envelope(body.replace("(\"body\" (array))", "(\"body\" (array " + unsupported_body + "))")), limits) ≡ "unsupported"
+    assert structural_outcome(envelope(body.replace("(\"Kernel\"", "(\"Routine\"")), limits) ≡ "unsupported"
+    let string declared ← «(object ("Var" (object ("var" (number 0)) ("ty" (object ("Scalar" (string "U32")))))))»
+    let string assign ← «(object ("Assign" (object ("var" (number 0)) ("value" (object ("Var" (number 0)))))))»
+    let string valid_body ← body.replace("(\"body\" (array))", "(\"body\" (array " + declared + " " + assign + "))")
+    assert structurally_ok(envelope(valid_body), limits)
+    assert ¬ structurally_ok(envelope(valid_body.replace(declared, declared + " " + declared)), limits)
+    let string nested ← «(object ("If" (object ("cond" (object ("Const" (object ("Bool" (bool true)))))) ("then_block" (array » + declared + «)) ("else_block" (array)))))»
+    assert ¬ structurally_ok(envelope(body.replace("(\"body\" (array))", "(\"body\" (array " + nested + " " + assign + "))")), limits)
+    let string let_zero ← use_var.replace("(number 1)", "(number 0)").replace(«(object ("Var" (number 0)))», «(object ("ThreadId" (string "X")))»)
+    assert ¬ structurally_ok(envelope(body.replace("(\"body\" (array))", "(\"body\" (array " + let_zero + " " + assign + "))")), limits)
+    let string shared_scope ← «(object ("If" (object ("cond" (object ("Const" (object ("Bool" (bool true)))))) ("then_block" (array » + declared + «)) ("else_block" (array » + assign + «)))))»
+    assert ¬ structurally_ok(envelope(body.replace("(\"body\" (array))", "(\"body\" (array " + shared_scope + "))")), limits)
+    let string changed_type ← parameter.replace("U32", "I32")
+    assert ¬ structurally_ok(envelope(body.replace("(\"signature\" (array " + parameter + "))", "(\"signature\" (array " + changed_type + "))")), limits)
+    let string missing_place ← «(object ("Store" (object ("target" (object ("Buffer" (object ("param" (string "missing")) ("index" (object ("ThreadId" (string "X")))))))) ("value" (object ("ThreadId" (string "X")))) ("width" (string "W1")) ("policy" (string "Plain")))))»
+    assert ¬ structurally_ok(envelope(body.replace("(\"body\" (array))", "(\"body\" (array " + missing_place + "))")), limits)
+
+    assert ¬ headers_ok(envelope(body.replace("\"tier\"", "\"unknown\"")))
+    assert ¬ headers_ok(envelope(body.replace("\"tier\"", "\"name\"")))
+    assert ¬ headers_ok(envelope(body.replace("\"Write\"", "\"Unknown\"")))
+    assert ¬ headers_ok(envelope(body.replace("\"domain\"", "\"name\"")))
+    assert ¬ headers_ok(envelope(body.replace("\"domain\"", "\"unknown\"")))
+    assert ¬ headers_ok(envelope(body.replace("\"workgroup\"", "\"grid\"")))
+    assert ¬ headers_ok("(kir-programs " + single + " " + envelope(body.replace("\"Write\"", "\"Unknown\"")) + ")")
+    let string scratch ← "(object (\"name\" (string \"temp\")) (\"elem\" (object (\"Scalar\" (string \"U32\")))) (\"len\" (object (\"Literal\" (number 18446744073709551615)))) (\"init\" (string \"Zero\")))"
+    let string selection ← "(object (\"Compare\" (object (\"lhs\" " + ext + ") (\"op\" (string \"Ge\")) (\"rhs\" " + lit + "))))"
+    let string metadata ← body.replace("(\"scratch\" (array))", "(\"scratch\" (array " + scratch + "))").replace("(\"selection\" (null))", "(\"selection\" " + selection + ")")
+
+    do {
+        let list<program.Program> result ← kir.decode_programs(envelope(metadata) ↦ list<b8>, limits)
+        assert result[0].scratch[0].init ≡ "Zero"
+        let program.MetadataSize len ← kir.decode_metadata_size(result[0].tree, result[0].scratch[0].length_node)
+        assert len.literal ≡ "18446744073709551615"
+        let program.Predicate predicate ← result[0].selection
+        let sexp.Tree predicate_tree ← parse(selection)
+        let program.Predicate direct_predicate ← kir.decode_predicate(predicate_tree, predicate_tree.root)
+        assert direct_predicate.kind ≡ "Compare"
+        assert direct_predicate.op ≡ "Ge"
+        assert predicate.kind ≡ "Compare"
+        assert predicate.op ≡ "Ge"
+    }
+    catch err { panic "program metadata rejected" }
+
+    assert ¬ headers_ok(envelope(metadata.replace("\"Zero\"", "\"Unknown\"")))
+    assert ¬ headers_ok("(kir-programs " + single + " " + envelope(metadata.replace("\"Zero\"", "\"Unknown\"")) + ")")
+    let string split ← "(object (\"SplitLanes\" (object (\"range\" (string \"window\")) (\"lanes\" " + ext + ") (\"owned\" (array)) (\"reads\" (array)))))"
+    let string split_body ← body.replace("(\"span\" (string \"Replicate\"))", "(\"span\" " + split + ")")
+
+    do {
+        let list<program.Program> result ← kir.decode_programs(envelope(split_body) ↦ list<b8>, limits)
+        assert result[0].stages[0].span.kind ≡ "SplitLanes"
+        assert result[0].stages[0].span.range_name ≡ "window"
+        let program.MetadataSize lanes ← kir.decode_metadata_size(result[0].tree, result[0].stages[0].span.lanes)
+        assert lanes.buffer ≡ "input"
+    }
+    catch err { panic "span metadata rejected" }
+
+    let string op ← "(object (\"Gemm\" (object (\"left\" (string \"a\")) (\"right\" (string \"b\")) (\"out\" (string \"c\")) (\"m\" " + lit + ") (\"k\" " + lit + ") (\"n\" " + lit + "))))"
+    let string routine ← "(object (\"Routine\" (object (\"name\" (string \"r\")) (\"params\" (array)) (\"op\" " + op + "))))"
+    let string routine_stage ← "(object (\"launch\" " + input + ") (\"span\" (string \"Replicate\")) (\"work\" " + routine + "))"
+    mut bool unsupported ← false
+
+    do { kir.decode_programs(envelope(body.replace(stage, routine_stage)) ↦ list<b8>, limits) }
+    catch err {
+        match err {
+            case UnsupportedConstruct let reason { unsupported ← true }
+            case _ { }
+        }
+    }
+
+    assert unsupported
+    let string private_array ← "(object (\"name\" (string \"local\")) (\"elem\" (object (\"Scalar\" (string \"I32\")))) (\"len\" " + lit + ") (\"max_len\" (null)) (\"init\" (array (object (\"Int\" (object (\"ty\" (string \"I32\")) (\"value\" (string \"-1\"))))))))"
+    let string shared_array ← "(object (\"name\" (string \"shared\")) (\"elem\" (object (\"Scalar\" (string \"U32\")))) (\"len\" " + lit + ") (\"stride\" (number 4)) (\"max_len\" (number 8)))"
+    let string storage ← body.replace("(\"private\" (array))", "(\"private\" (array " + private_array + "))").replace("(\"shared\" (array))", "(\"shared\" (array " + shared_array + "))")
+
+    do {
+        let list<program.Program> result ← kir.decode_programs(envelope(storage) ↦ list<b8>, limits)
+        assert result[0].stages[0].work.private_arrays[0].init[0].value ≡ "-1"
+        assert result[0].stages[0].work.shared_arrays[0].stride ≡ "4"
+        assert result[0].stages[0].work.shared_arrays[0].max_len ≡ "8"
+    }
+    catch err { panic "storage metadata rejected" }
+
+    let string wide_stage ← stage.replace("(\"span\" (string \"Replicate\"))", "(\"wide_buffers\" (array (string \"out\") (string \"input\"))) (\"span\" (string \"Replicate\"))")
+
+    do {
+        let list<program.Program> result ← kir.decode_programs(envelope(body.replace(stage, wide_stage)) ↦ list<b8>, limits)
+        assert result[0].stages[0].wide_buffers.length() ≡ 2
+        assert result[0].stages[0].wide_buffers[0] ≡ "out"
+        assert result[0].stages[0].wide_buffers[1] ≡ "input"
+    }
+    catch err { panic "wide buffer metadata rejected" }
+
+    let string second_stage ← stage.replace("(\"name\" (string \"k\"))", "(\"name\" (string \"k2\"))")
+    let string two_stages ← body.replace("(array " + stage + ")", "(array " + stage + " " + second_stage + ")")
+
+    do {
+        let list<program.Program> result ← kir.decode_programs(envelope(two_stages) ↦ list<b8>, limits)
+        assert result[0].stages.length() ≡ 2
+        assert result[0].stages[0].work.name ≡ "k"
+        assert result[0].stages[1].work.name ≡ "k2"
+    }
+    catch err { panic "stage order rejected" }
+
+    assert ¬ headers_ok(envelope(body.replace("(array " + stage + ")", "(array)")))
+    assert ¬ headers_ok(envelope(body.replace("(string \"metal\")", "(string \"other\")")))
+    assert ¬ headers_ok(envelope(body.replace(extent_map, extent_map.replace(entry, entry + " " + entry))))
+    assert ¬ headers_ok("(kir-programs " + single + " " + envelope(body.replace("(array " + stage + ")", "(array)")) + ")")
+}
+
++++ text stdout

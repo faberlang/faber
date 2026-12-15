@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/alias_test.rs::rebinding_the_source_ends_the_sharing"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `a` is written whole again after the bind, so it no longer holds the list
+# `b` shares; the later append through `b` is invisible through `a`.
+main {
+    mut list<int> a ← [1, 2]
+    mut list<int> b ← a
+    a ← [7]
+    b.append(3)
+    console.out ⇇ "§\n"( a.length())
+    console.out ⇇ "§\n"( b.length())
+}
+
++++ text stdout
+1
+3

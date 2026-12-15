@@ -1,0 +1,4 @@
+@ radix lane "air"
+functio norm(tf32[2, 3] x, tf32[3] gamma) → tf32[2, 3] {
+    redde x.rms_norm(axis 1, 1e-5, gamma)
+}

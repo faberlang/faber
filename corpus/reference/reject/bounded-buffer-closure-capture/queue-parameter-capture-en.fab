@@ -1,0 +1,26 @@
++++ toml
+embed = true
+term = "bounded-buffer"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "clausura_expr", "expression", "array_literal", "nota_stmt"]
+category = "binding"
+canonical = false
+summary = "A closure cannot capture a bounded queue parameter; pass it as a closure parameter instead."
+syntax = "let () capture → void read ← fn () capture → void { print values } — rejected"
+related = ["clausura", "copy", "own", "ref"]
+locale = "en"
+diagnostic = "E1664"
+diagnostics = ["E1664"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+fn inspect(queue<int, [4]> values) {
+    let () capture → void read ← fn () capture → void { console.out ⇇ "§\n"( values) }
+    read()
+}
+
+main {}

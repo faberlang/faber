@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1204"]
+
++++ faber
+fn high(int n, f64 x) → f64 {
+    return n ⊔ x
+}

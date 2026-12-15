@@ -1,0 +1,16 @@
++++ toml
+locale = "ar"
+
+[case.expect]
+check_only = true
+
++++ faber
+بداية {
+    ليكن f64 ℯ ← 1.0
+    ليكن f64 result ← e + ⅇ + 𝑒
+    ليكن f64 ℯvalue ← result
+    ليكن f64 next ← evalue + ⅇvalue + 𝑒value
+    ليكن f64 a ← exp 1.0
+    ليكن f64 b ← exp e
+    ليكن f64 c ← e.exp()
+}

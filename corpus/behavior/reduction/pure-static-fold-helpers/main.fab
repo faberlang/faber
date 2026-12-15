@@ -1,0 +1,45 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Adder {
+    let f32 bias
+
+    fn step(f32 x) → f32 { return x + self.bias }
+}
+
+fn explicit(f32 x) pure static → f32 { return x + 1.0 }
+fn inferred(f32 x) → f32 { return explicit(x) }
+
+main {
+    let tensor<f32, [3]> xs ← [1.0, 2.0, 3.0] ↦ tensor<f32, [3]>
+    let Adder adder ← Adder { bias ← 1.0 }
+    let f32 via_method ← reduce via sum from xs at [i] let x { return adder.step(x) }
+    let tensor<f32, [3]> prefix_method ← scan via sum from xs at [i] order asc thread ordered let x { return adder.step(x) }
+    let f32 via ← reduce via sum from xs at [i] let x { return explicit(x) }
+    let f32 via_inferred ← reduce via sum from xs at [i] let x { return inferred(x) }
+    let tensor<f32, [3]> prefix ← scan via sum from xs at [i] order asc thread ordered let x { return explicit(x) }
+    let tensor<f32, [3]> prefix_inferred ← scan via sum from xs at [i] order asc thread ordered let x { return inferred(x) }
+    let f32 carry ← reduce from xs carry 0.0 as acc let x { return acc + inferred(x) }
+    console.out ⇇ "§\n"(via_method)
+    console.out ⇇ "§\n"(prefix_method[[2]])
+    console.out ⇇ "§\n"(via)
+    console.out ⇇ "§\n"(via_inferred)
+    console.out ⇇ "§\n"(prefix[[2]])
+    console.out ⇇ "§\n"(prefix_inferred[[2]])
+    console.out ⇇ "§\n"(carry)
+}
+
++++ text stdout
+9.0
+9.0
+9.0
+9.0
+9.0
+9.0
+9.0

@@ -1,0 +1,117 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Item {
+    let string name
+    let int score
+}
+
+fn sort_by_score<via Dir>(list<Item> items) → list<Item> {
+    return sort via Dir from items let x {
+        return x.score
+    }
+}
+
+fn forward_sort<via D>(list<Item> items) → list<Item> {
+    return sort_by_score<via D>(items)
+}
+
+fn reduce_rows<size R, size C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    return reduce via Op from x at [r, c] per r let v {
+        return v
+    }
+}
+
+fn forward_rows<size R, size C, via P>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    return reduce_rows<via P>(x)
+}
+
+fn reduce_rows_fill<size R, size C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    return reduce via Op from x at [r, c] per r let v {
+        return v
+    } coalesce each 0.0
+}
+
+fn fold_vec<via Op>(tensor<f32, [4]> xs) → f32 {
+    return reduce via Op from xs
+}
+
+fn fold_opt<via Op>(tensor<f32, [4]> xs) → f32 ∪ none {
+    return reduce via Op from xs
+}
+
+fn fold_pred<via Op>(tensor<f32, [4]> xs) → bool {
+    return reduce via Op from xs let v {
+        return v ≻ 2.0
+    }
+}
+
+fn fold_count<via Op>(tensor<f32, [4]> xs) → int {
+    return reduce via Op from xs let v {
+        return v ≻ 2.0
+    }
+}
+
+fn fold_range<via Op>(int n) → int {
+    return reduce via Op from 1 … n let k {
+        return k
+    }
+}
+
+main {
+    let list<Item> items ← [
+        Item { name ← "b", score ← 20 },
+        Item { name ← "a", score ← 10 },
+        Item { name ← "c", score ← 30 }
+    ]
+    let list<Item> up ← forward_sort<via asc>(items)
+    let list<Item> down ← forward_sort<via desc>(items)
+
+    for from up let item {
+        console.out ⇇ "§\n"("up:§=§"(item.name, item.score))
+    }
+
+    for from down let item {
+        console.out ⇇ "§\n"("down:§=§"(item.name, item.score))
+    }
+
+    let tensor<f32, [2, 3]> m ↤ [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+    console.out ⇇ "§\n"(forward_rows<via sum>(m))
+    console.out ⇇ "§\n"(reduce_rows_fill<via max>(m))
+    console.out ⇇ "§\n"(reduce_rows_fill<via min>(m))
+
+    let tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    console.out ⇇ "§\n"(fold_vec<via sum>(xs))
+    console.out ⇇ "§\n"(fold_vec<via product>(xs))
+    console.out ⇇ "§\n"(fold_vec<via max>(xs))
+    console.out ⇇ "§\n"(fold_opt<via sum>(xs) coalesce 0.0)
+    console.out ⇇ "§\n"(fold_pred<via all>(xs))
+    console.out ⇇ "§\n"(fold_pred<via any>(xs))
+    console.out ⇇ "§\n"(fold_count<via count>(xs))
+    console.out ⇇ "§\n"(fold_range<via sum>(5))
+}
+
++++ text stdout
+up:a=10
+up:b=20
+up:c=30
+down:c=30
+down:b=20
+down:a=10
+[6.0, 15.0]
+[3.0, 6.0]
+[1.0, 4.0]
+10.0
+24.0
+4.0
+10.0
+false
+true
+2
+15

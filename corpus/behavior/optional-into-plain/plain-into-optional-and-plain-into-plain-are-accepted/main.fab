@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/optional_into_plain_test.rs::plain_into_optional_and_plain_into_plain_are_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(textus x) → textus {
+    sit textus ∪ nihil y ← x
+    sit textus z ← x
+    redde z
+}

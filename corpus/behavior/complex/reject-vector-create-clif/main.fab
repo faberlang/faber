@@ -1,0 +1,25 @@
++++ toml
+origin = "complex vector zero creation"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let vector<cf64, [2]> v ← [1.0 + 1.0 ⅈ, 2.0 + 0.0 ⅈ] ↦ vector<cf64, [2]>
+    let vector<cf64, [2]> zero ← v.create()
+    console.out ⇇ "§\n"(zero ⋅ v)
+    let vector<cf32, [2]> w ← [(1.0 + 1.0 ⅈ) ↦ cf32, (2.0 + 0.0 ⅈ) ↦ cf32] ↦ vector<cf32, [2]>
+    let vector<cf32, [2]> zero32 ← w.create()
+    console.out ⇇ "§\n"(zero32 ⋅ w)
+    let vector<f32, [2]> real ← [1.0, 2.0] ↦ vector<f32, [2]>
+    console.out ⇇ "§\n"(real.create() ⋅ real)
+}
+
++++ text stdout
+0.0 + 0.0i
+0.0 + 0.0i
+0.0

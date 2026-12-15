@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+
++++ faber
+main {
+    panic ArithmeticaFault.Overflow
+}
+
++++ text stderr
+error[ERR033]: integer overflow

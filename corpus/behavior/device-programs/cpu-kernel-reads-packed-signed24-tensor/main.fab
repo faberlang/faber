@@ -1,0 +1,56 @@
++++ toml
+origin = "compiler regression"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel k_ro(tensor<signed[24], [2]> a, mut tensor<i32, [2]> o) → void {
+    for from a at [i] thread lane let x {
+        o[[i]] ← x ↦ i32
+    }
+}
+
+@ public
+kernel k_ro_dyn<size N>(tensor<signed[24], [N]> a, mut tensor<i32, [N]> o) → void {
+    for from a at [i] thread lane let x {
+        o[[i]] ← x ↦ i32
+    }
+}
+
+main {
+    mut tensor<signed[24], [2]> a ← tensor<signed[24], [2]> {}
+    a[[0]] ← -8388608
+    a[[1]] ← 8388607
+    mut tensor<i32, [2]> o ← ti32[2] {}
+    k_ro(a, mut o)
+    console.out ⇇ "§\n"(o[[0]])
+    console.out ⇇ "§\n"(o[[1]])
+
+    let size n ← 5
+    mut tensor<signed[24], [n]> b ← tensor<signed[24], [n]> {}
+    b[[0]] ← -8388608
+    b[[1]] ← -1
+    b[[2]] ← 0
+    b[[3]] ← 1
+    b[[4]] ← 8388607
+    mut tensor<i32, [n]> out ← ti32[n] {}
+    k_ro_dyn(b, mut out)
+
+    for exclusive 5 let i {
+        console.out ⇇ "§\n"(out[[i]])
+    }
+}
+
++++ text stdout
+-8388608
+8388607
+-8388608
+-1
+0
+1
+8388607

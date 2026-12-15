@@ -1,0 +1,44 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+const set<string> KEYS = ["a", "b"] ↦ set<string>
+
+fn count_via_ref(ref set<string> s) → int {
+    return s.length()
+}
+
+fn contains_via_ref(ref set<string> s, string k) → bool {
+    return k ∈ s
+}
+
+main {
+    mut map<string, int> m ← empty
+    m["k"] ← 1
+    mut map<string, int> alias ← m
+    console.out ⇇ "§\n"(alias["k"])
+    console.out ⇇ "§\n"("a" ∈ KEYS)
+    console.out ⇇ "§\n"(count_via_ref(KEYS))
+    console.out ⇇ "§\n"(contains_via_ref(KEYS, "b"))
+    mut set<string> local ← copy KEYS
+    local.add("c")
+    console.out ⇇ "§\n"(local.length())
+    console.out ⇇ "§\n"(KEYS.length())
+    console.out ⇇ "§\n"("c" ∈ KEYS)
+    console.out ⇇ "§\n"(contains_via_ref(KEYS, "c"))
+}
+
++++ text stdout
+1
+true
+2
+true
+3
+2
+false
+false

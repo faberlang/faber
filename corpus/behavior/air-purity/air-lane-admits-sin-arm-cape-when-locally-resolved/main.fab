@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/air_purity_test.rs::air_lane_admits_sin_arm_cape_when_locally_resolved"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ radix { lane = "air" }
+functio sin_arm(bivalens bad) → numerus {
+    si bad ergo redde 1
+    sin bad {
+        iace "x"
+    }
+    cape err {
+        redde 0
+    }
+
+    redde 3
+}

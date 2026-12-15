@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Bundle {
+    let list<int> values
+    let map<string, int> counts
+}
+
+main {
+    mut map<string, int> first ← empty
+    first.put("x", 1)
+    mut map<string, int> second ← empty
+    second.put("x", 1)
+    mut map<string, int> different ← empty
+    different.put("x", 2)
+    let Bundle a ← Bundle { values = [1, 2], counts = first }
+    let Bundle b ← Bundle { values = [1, 2], counts = second }
+    let Bundle c ← Bundle { values = [2, 1], counts = second }
+    let Bundle d ← Bundle { values = [1, 2], counts = different }
+    console.out ⇇ "§ § §\n"(a ≡ b, a ≢ c, a ≢ d)
+}
+
++++ text stdout
+true true true

@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-module/src/mir/decimal_constant_join_test.rs::negated_integer_constant_joins"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia d64 d ← 4.2
+    console.out ⇇ "§\n"(d + -1)
+}
+
++++ text stdout
+3.2

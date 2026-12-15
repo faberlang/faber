@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::invalid_conversion_uses_structured_issue_arg"
+locale = "la"
+diagnostics = ["E1393"]
+
++++ faber
+importa ex "norma:console"
+
+incipit { console.out ⇇ "§\n"( 1 ↦ lista<b8>) }

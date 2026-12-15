@@ -1,0 +1,353 @@
++++ toml
+locale = "en"
+
++++ faber
+# Shared Pascal emission state: `CodeWriter`, routine scopes, function and
+# constant registries, helper tracking, and fail-closed error reporting.
+
+import from "norma:sexp"
+
+import from "./effects"
+
+import from "./hir"
+
+import from "./names"
+
+import from "./protocol"
+
+import from "./types"
+
+@ public
+const int RK_ENTRY = 0
+
+@ public
+const int RK_PROCEDURE = 1
+
+@ public
+const int RK_FUNCTION = 2
+
+@ public
+class CodeWriter {
+    mut list<string> parts
+    mut int depth
+    mut bool at_line_start
+
+    fn indent() → void {
+        self.depth ← self.depth + 1
+    }
+
+    fn dedent() → void {
+        if self.depth ≻ 0 {
+            self.depth ← self.depth - 1
+        }
+    }
+
+    fn write_indent() → void {
+        if self.at_line_start {
+            for range 0 ‥ self.depth let ? {
+                self.parts.append("    ")
+            }
+
+            self.at_line_start ← false
+        }
+    }
+
+    fn write(string s) → void {
+        if s.length() ≡ 0 then return
+
+        self.write_indent()
+        self.parts.append(s)
+    }
+
+    fn writeln(string line) → void {
+        if line.length() ≡ 0 {
+            self.parts.append("\n")
+            self.at_line_start ← true
+            return
+        }
+
+        self.write_indent()
+        self.parts.append(line)
+        self.parts.append("\n")
+        self.at_line_start ← true
+    }
+
+    fn finish() → string {
+        return self.parts.join("")
+    }
+}
+
+@ public
+fn new_writer() → CodeWriter {
+    return CodeWriter { parts ← [], depth ← 0, at_line_start ← true }
+}
+
+@ public
+class NameTy {
+    let string name
+    let types.Ty ty
+}
+
+@ public
+class ParamInfo {
+    let types.Ty ty
+    let bool by_ref
+    let bool copy_flag
+}
+
+@ public
+class FnInfo {
+    let string name
+    let types.Ty ret
+    let list<ParamInfo> params
+    let effects.FnEffects fx
+}
+
+@ public
+class Routine {
+    let int kind
+    let types.Ty ret_ty
+    mut map<string, NameTy> hoisted
+    mut string continue_label
+    mut list<string> labels
+    mut names.Namer namer
+    mut map<string, NameTy> vars
+    mut map<string, bool> copies
+    mut list<NameTy> locals
+    mut list<int> callees
+
+    fn bind_param(int def_id, string raw, types.Ty ty) → string {
+        let string name ← self.namer.claim(names.prefixed_binding_name(true, raw))
+        self.vars["§"(def_id)] ← NameTy { name ← name, ty ← ty }
+        return name
+    }
+
+    fn bind_local(int def_id, string raw, types.Ty ty) → string {
+        let string name ← self.namer.claim(names.prefixed_binding_name(false, raw))
+        self.vars["§"(def_id)] ← NameTy { name ← name, ty ← ty }
+        self.locals.append(NameTy { name ← name, ty ← ty })
+        return name
+    }
+
+    fn bind_temp(string hint, types.Ty ty) → string {
+        let string name ← self.namer.claim(hint)
+        self.locals.append(NameTy { name ← name, ty ← ty })
+        return name
+    }
+
+    fn bind_label() → string {
+        let string name ← self.namer.claim("loop_test")
+        self.labels.append(name)
+        return name
+    }
+
+    fn mark_copy(int def_id) → void {
+        self.copies["§"(def_id)] ← true
+    }
+
+    fn is_copy(int def_id) → bool {
+        return self.copies.get("§"(def_id)) ⊭ none
+    }
+
+    fn lookup_var(int def_id) → NameTy ∪ none {
+        let string key ← "§"(def_id)
+
+        return self.vars.get(key)
+    }
+}
+
+@ public
+fn new_routine(int kind, types.Ty ret_ty, names.Namer scope) → Routine {
+    return Routine {
+        kind ← kind,
+        ret_ty ← ret_ty,
+        hoisted ← {},
+        continue_label ← "",
+        labels ← [],
+        namer ← scope.clone_namer(),
+        vars ← {},
+        copies ← {},
+        locals ← [],
+        callees ← []
+    }
+}
+
+@ public
+class Emitter {
+    let sexp.Tree tree
+    let list<int> type_nodes
+    let hir.DisplayTokens display
+    let names.Namer scope
+    mut types.NamedTypes named
+    mut map<string, FnInfo> fns
+    mut map<string, NameTy> globals
+    mut map<string, bool> used_helpers
+    mut string err_issue
+    mut string err_shape
+    mut string err_msg
+
+    fn has_err() → bool {
+        return self.err_issue.length() ≻ 0
+    }
+
+    fn set_err(string issue, string shape, string msg) → void {
+        if self.err_issue.length() ≡ 0 {
+            self.err_issue ← issue
+            self.err_shape ← shape
+            self.err_msg ← msg
+        }
+    }
+
+    fn fail_unsupported(string construct) → void {
+        self.set_err(protocol.ISSUE_UNSUPPORTED, construct, "unsupported on target pascal: §"(construct))
+    }
+
+    fn fail_not_yet(string construct) → void {
+        self.set_err(protocol.ISSUE_NOT_YET, construct, "unsupported on target pascal: §"(construct))
+    }
+
+    fn fail_impossible(string construct) → void {
+        self.set_err(protocol.ISSUE_UNSUPPORTED, construct, "unsupported on target pascal: §"(construct))
+    }
+
+    fn fail_ty(types.Ty t) → void {
+        self.set_err(t.err_issue, t.err_shape, "unsupported on target pascal: §"(t.err_shape))
+    }
+
+    fn fail_wide_op(list<int> expr_nodes, string oper) → void {
+        mut int bits ← 0
+
+        for from expr_nodes let enode {
+            if enode ≺ 0 then continue
+
+            let int ty_id ← hir.expr_ty(self.tree, enode)
+
+            if ty_id ≽ 0 {
+                let int b ← types.wide_int_bits(self.tree, self.type_nodes, ty_id)
+
+                if b ≻ 0 {
+                    bits ← b
+                    break
+                }
+            }
+        }
+
+        if bits ≡ 0 {
+            bits ← 128
+        }
+
+        let string marker ← "i§"(bits)
+        self.set_err(
+            protocol.ISSUE_WIDE_OP,
+            "§ (§)"(marker, oper),
+            "the wide integer width `§` does not support `§` on the HirPascal target"(marker, oper)
+        )
+    }
+
+    fn need_helper(int h) → void {
+        self.used_helpers["§"(h)] ← true
+    }
+
+    fn has_helper(int h) → bool {
+        return self.used_helpers.get("§"(h)) ⊭ none
+    }
+
+    fn helper_count() → int {
+        return self.used_helpers.length()
+    }
+
+    fn class_of(int ty_id) → types.Ty {
+        let types.Ty t ← types.classify(self.tree, self.type_nodes, self.named, ty_id)
+
+        if t.is_err() {
+            self.fail_ty(t)
+        }
+
+        return t
+    }
+
+    fn record_field(int rec_idx, string field_name) → NameTy ∪ none {
+        let types.RecordInfo ∪ none ro ← self.named.get_record(rec_idx)
+
+        if ro ⊨ none {
+            self.fail_unsupported("genus index that does not name a genus")
+            return null
+        }
+
+        let types.RecordInfo rec ↤ ro
+
+        for from rec.fields let f {
+            if f.raw_name ≡ field_name {
+                return NameTy { name ← f.pascal, ty ← f.ty }
+            }
+        }
+
+        self.fail_unsupported("genus field the declaration does not list")
+        return null
+    }
+
+    fn copy_shared_ref(types.Ty cls, string val_text) → string {
+        if cls.kind ≡ types.TY_RECORD {
+            let types.RecordInfo ∪ none ro ← self.named.get_record(cls.index)
+
+            if ro ⊭ none {
+                let types.RecordInfo rec ↤ ro
+                return "§(§)"(rec.copy_fn, val_text)
+            }
+        }
+        elif cls.kind ≡ types.TY_OPTION and cls.sub ≡ types.OPT_RECORD {
+            let types.RecordInfo ∪ none ro ← self.named.get_record(cls.index)
+
+            if ro ⊭ none {
+                let types.RecordInfo rec ↤ ro
+                return "§(§)"(rec.copy_optional, val_text)
+            }
+        }
+
+        self.fail_unsupported("copy of a non-record reference")
+        return ""
+    }
+
+    fn opt_none_text(types.Ty opt_ty) → string {
+        if opt_ty.kind ≢ types.TY_OPTION {
+            self.fail_unsupported("invalid optional payload")
+            return ""
+        }
+
+        if opt_ty.sub ≡ types.OPT_ENUM {
+            let types.EnumInfo ∪ none eo ← self.named.get_enum(opt_ty.index)
+
+            if eo ⊨ none {
+                self.fail_unsupported("invalid enum index")
+                return ""
+            }
+
+            let types.EnumInfo info ↤ eo
+            return info.opt_none
+        }
+
+        if opt_ty.sub ≡ types.OPT_RECORD {
+            let types.RecordInfo ∪ none ro ← self.named.get_record(opt_ty.index)
+
+            if ro ⊨ none {
+                self.fail_unsupported("genus index that does not name a genus")
+                return ""
+            }
+
+            let types.RecordInfo info ↤ ro
+            return "§()"(info.opt_none)
+        }
+
+        if opt_ty.sub ≡ types.OPT_WIDE {
+            self.fail_wide_op([], "optional absence constructor")
+            return ""
+        }
+
+        let list<string> table ← ["", "faber_opt_int_none", "", "faber_opt_int_none", "", "", "faber_opt_f64_none", "faber_opt_f64_none", "faber_opt_bool_none", "faber_opt_text_none"]
+
+        if opt_ty.sub ≽ 1 and opt_ty.sub ≼ 9 and table[opt_ty.sub].length() ≻ 0 then return table[opt_ty.sub]
+
+        self.fail_unsupported("invalid optional payload")
+        return ""
+    }
+}

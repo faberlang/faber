@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Replay condensed LLVM line coverage from the latest instrumented test run.
+#
+# Exits non-zero when coverage data is missing. Run ./scripta/test --coverage
+# in Phase 5 first. Invoked at end of housekeeping (see AGENTS.md).
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+./scripta/audit-test-coverage report

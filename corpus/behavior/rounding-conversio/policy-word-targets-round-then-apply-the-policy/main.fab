@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/rounding_conversio_run_test.rs::policy_word_targets_round_then_apply_the_policy"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let f64 f ← 300.5
+    let d64 d ← 300.5
+    console.out ⇇ "§\n"(f ↦ wrapping<u8> via floor)
+    console.out ⇇ "§\n"(f ↦ saturating<u8> via floor)
+    console.out ⇇ "§\n"(d ↦ wrapping<u8> via ceil)
+    console.out ⇇ "§\n"(d ↦ saturating<u8> via trunc)
+}
+
++++ text stdout
+44
+255
+45
+255

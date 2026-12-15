@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::sermo_meus_bare_view_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit sermo s ← ad 'runtime:echo' ("salve")
+    sit _ sink ← s.meus()
+}

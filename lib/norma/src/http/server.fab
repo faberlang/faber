@@ -1,0 +1,474 @@
++++ toml
+locale = "en"
+
++++ faber
+# http/server.fab — HTTP/1.1 listener over provider http:* routes
+#
+# Public import: import from "norma:http/server" server
+# Depends on: norma:http/headers, request, response, chunked, sse
+#
+# Listener genus over:
+#   http:listen          [port] | [port, host] | [port, max_body_bytes]
+#                        | [port, max_body_bytes, host] → handle
+#   http:accept          (handle) → {id, method, path, headers, body, connection}
+#   http:respond         [request_id, status, headers, body]
+#   http:respond_open    [request_id, status, headers] → writer
+#   http:respond_chunk   [writer, bytes]   (provider frames; blocks on stall)
+#   http:respond_finish  [writer, keep_alive]
+#   http:stop            (handle)
+#
+# The provider owns the socket and decides whether it can be reused. Policy
+# helpers describe HTTP version defaults; streaming also requires the finish flag.
+#
+# SSE serving composes sse.stringify (event payload) with chunked.encode
+# (pure complete body) or respond_chunk (provider applies the same framing
+# incrementally so in-language memory stays one frame).
+
+import from "norma:http/headers"
+# Alias cannot be `request`: a field type `request.Request` makes that
+# prefix a non-namespace (SEM005/SEM002). Same alias must be used in the
+# facade so PKG001 does not fire.
+import from "norma:http/request" let httpreq
+
+import from "norma:http/response"
+
+import from "norma:http/chunked"
+
+import from "norma:http/sse"
+
+import from "norma:fault"
+
+# A bare leaf `call ↦ T` failure crosses as the record (`valor`); this
+# same-file row converts it through the boundary row in `norma:fault`, so
+# every leaf call below reports on the declared `⇥ fault.IoFault` channel.
+@ conversion
+fn fault_from_value(value raw) → fault.IoFault {
+    return fault.io_fault_from(raw)
+}
+
+# Opaque listener handle from http:listen.
+@ public
+class Listener {
+    mut int handle = 0
+
+    fn accept() → Incoming ⇥ fault.IoFault {
+        return accept_incoming(self.handle)
+    }
+
+    fn stop() → void ⇥ fault.IoFault {
+        return call 'http:stop' (self.handle) ↦ void
+    }
+
+    fn port() → int {
+        return listener_port(self.handle)
+    }
+}
+
+# One accepted request plus the provider ids needed to respond.
+@ public
+class Incoming {
+    mut string id = ""
+    mut int connection = 0
+    mut httpreq.Request req = httpreq.Request {}
+}
+
+# Open chunked writer from http:respond_open.
+@ public
+class Stream {
+    mut int writer = 0
+
+    fn write(list<b8> data) → void ⇥ fault.IoFault {
+        return write_chunk(self, data)
+    }
+
+    fn write_event(sse.Event event) → void ⇥ fault.IoFault {
+        return send_event(self, event)
+    }
+
+    fn finish(bool keep_alive) → void ⇥ fault.IoFault {
+        return finish_stream(self, keep_alive)
+    }
+}
+
+# Bind a listener. The returned number is an opaque handle.
+@ public
+fn listen(list<value> args) → int ⇥ fault.IoFault {
+    return call 'http:listen' (args) ↦ int
+}
+
+# Accept one request record from a listener. The returned valor contains the
+# provider request id plus method, path, headers, body, and connection fields.
+@ public
+fn accept(int handle) → value ⇥ fault.IoFault {
+    return call 'http:accept' (handle) ↦ value
+}
+
+# Send one response using the request id and target-neutral status, headers,
+# and body values carried in `args`.
+@ public
+fn respond(list<value> args) → void ⇥ fault.IoFault {
+    return call 'http:respond' (args) ↦ void
+}
+
+# Begin a chunked response. `args` is [request_id, status, headers].
+@ public
+fn respond_open(list<value> args) → int ⇥ fault.IoFault {
+    return call 'http:respond_open' (args) ↦ int
+}
+
+# Write one payload. The provider wraps it as a chunk and blocks if the
+# peer is not reading (backpressure).
+@ public
+fn respond_chunk(list<value> args) → void ⇥ fault.IoFault {
+    return call 'http:respond_chunk' (args) ↦ void
+}
+
+# Finish a chunked response. `args` is [writer, keep_alive].
+@ public
+fn respond_finish(list<value> args) → void ⇥ fault.IoFault {
+    return call 'http:respond_finish' (args) ↦ void
+}
+
+# Stop a listener and release its pending request state.
+@ public
+fn stop(int handle) → void ⇥ fault.IoFault {
+    return call 'http:stop' (handle) ↦ void
+}
+
+@ public
+fn bind(int port) → Listener ⇥ fault.IoFault {
+    let int handle ← listen([port ↦ value])
+    return Listener { handle ← handle }
+}
+
+# Two-argument listen: text second item is bind_host (provider default body cap).
+@ public
+fn bind_at(int port, string host) → Listener ⇥ fault.IoFault {
+    let int handle ← listen([port ↦ value, host ↦ value])
+    return Listener { handle ← handle }
+}
+
+@ public
+fn bind_limited(int port, int max_body_bytes) → Listener ⇥ fault.IoFault {
+    let int handle ← listen([port ↦ value, max_body_bytes ↦ value])
+    return Listener { handle ← handle }
+}
+
+@ public
+fn bind_full(int port, int max_body_bytes, string host) → Listener ⇥ fault.IoFault {
+    let int handle ← listen([port ↦ value, max_body_bytes ↦ value, host ↦ value])
+    return Listener { handle ← handle }
+}
+
+@ public
+fn bind_tls(int port, string cert, string key) → Listener ⇥ fault.IoFault {
+    let int handle ← call 'http:listen_tls' ([port ↦ value, cert ↦ value, key ↦ value]) ↦ int
+    return Listener { handle ← handle }
+}
+
+@ public
+fn listener_port(int handle) → int {
+    return call 'http:port' (handle) ↦ int
+}
+
+@ public
+fn incoming_of(value raw) → Incoming {
+    # Why: a carrier that is not {id, connection, method, path, headers, body}
+    # is a broken host contract, not caller input, so it panics instead of
+    # defaulting an id or connection.
+    do {
+        let map<string, value> fields ↤ raw
+        return Incoming { id ← fields["id"] ↦ string, connection ← fields["connection"] ↦ int, req ← httpreq.from_target(fields["method"] ↦ string, fields["path"] ↦ string, headers_from_carrier(fields["headers"]), body_text(fields["body"])) }
+    }
+    catch err {
+        panic "norma:http/server.incoming_of: malformed accept response: §"(err)
+    }
+}
+
+@ public
+fn accept_incoming(int handle) → Incoming ⇥ fault.IoFault {
+    return incoming_of(accept(handle))
+}
+
+# HTTP/1.1 default-on. Honor Connection: close. HTTP/1.0 is default-off
+# (keep-alive only when the request names it).
+@ public
+fn keep_alive(headers.Headers headers) → bool {
+    return keep_alive_version("HTTP/1.1", headers)
+}
+
+@ public
+fn keep_alive_version(string version, headers.Headers headers) → bool {
+    if has_connection_token(headers, "close") then return false
+
+    if is_http10(version) then return has_connection_token(headers, "keep-alive")
+
+    return true
+}
+
+# One-shot reply. The provider writes content-length and reuses eligible connections.
+@ public
+fn reply(Incoming incoming, int status, headers.Headers headers, string body) → void ⇥ fault.IoFault {
+    let list<value> args ← [incoming.id ↦ value, status ↦ value, headers_carrier(headers) ↦ value, body ↦ value]
+    return respond(args)
+}
+
+@ public
+fn reply_with(Incoming incoming, response.Response response) → void ⇥ fault.IoFault {
+    return reply(incoming, response.status, response.headers, response.body)
+}
+
+# Begin a chunked response. Caller writes frames then finish.
+@ public
+fn open(Incoming incoming, int status, headers.Headers headers) → Stream ⇥ fault.IoFault {
+    let list<value> args ← [incoming.id ↦ value, status ↦ value, headers_carrier(headers) ↦ value]
+    return Stream { writer ← respond_open(args) }
+}
+
+# SSE helper: content-type text/event-stream, then chunked frames.
+@ public
+fn open_sse(Incoming incoming) → Stream ⇥ fault.IoFault {
+    mut headers.Headers head ← headers.empty()
+
+    if head.append("Content-Type", "text/event-stream") {
+    }
+
+    if head.append("Cache-Control", "no-cache") {
+    }
+
+    return open(incoming, 200, head)
+}
+
+# One SSE event as payload bytes. O(1) in the current event; nothing retained.
+@ public
+fn event_bytes(sse.Event event) → list<b8> {
+    return sse.stringify(event) ↦ list<b8>
+}
+
+# Pure composition: one event as a complete chunked body (last-chunk included).
+# Streaming I/O uses event_bytes + respond_chunk instead so the provider can
+# frame incrementally and apply backpressure per write.
+@ public
+fn event_chunk(sse.Event event) → list<b8> {
+    return chunked.encode(event_bytes(event))
+}
+
+@ public
+fn write_chunk(Stream stream, list<b8> data) → void ⇥ fault.IoFault {
+    let list<value> args ← [stream.writer ↦ value, data ↦ value]
+    return respond_chunk(args)
+}
+
+@ public
+fn send_event(Stream stream, sse.Event event) → void ⇥ fault.IoFault {
+    return write_chunk(stream, event_bytes(event))
+}
+
+@ public
+fn finish_stream(Stream stream, bool keep_alive) → void ⇥ fault.IoFault {
+    let list<value> args ← [stream.writer ↦ value, keep_alive ↦ value]
+    return respond_finish(args)
+}
+
+fn is_http10(string version) → bool {
+    return version ≡ "HTTP/1.0" or version ≡ "1.0"
+}
+
+fn has_connection_token(headers.Headers headers, string want) → bool {
+    let string folded ← ascii_lower(want)
+
+    for from headers.entries let entry {
+        if ascii_lower(entry.name) ≡ "connection" {
+            if line_has_token(entry.value, folded) then return true
+        }
+    }
+
+    return false
+}
+
+fn byte_at(list<b8> data, int i) → int {
+    return (data[i] ↦ u8) ↦ int
+}
+
+fn line_has_token(string line, string folded_want) → bool {
+    let list<b8> bytes ← line ↦ list<b8>
+    let int n ← bytes.length()
+    mut int i ← 0
+
+    for ∞ while i ≺ n {
+        for ∞ while i ≺ n {
+            let int b ← byte_at(bytes, i)
+
+            if b ≢ 32 and b ≢ 9 and b ≢ 44 {
+                break
+            }
+
+            i ← i + 1
+        }
+
+        if i ≽ n then return false
+
+        mut int j ← i
+
+        for ∞ while j ≺ n {
+            let int b ← byte_at(bytes, j)
+
+            if b ≡ 32 or b ≡ 9 or b ≡ 44 {
+                break
+            }
+
+            j ← j + 1
+        }
+
+        if ascii_lower_range(bytes, i, j) ≡ folded_want then return true
+
+        i ← j
+    }
+
+    return false
+}
+
+fn headers_carrier(headers.Headers headers) → list<value> {
+    mut list<value> out ← []
+
+    for from headers.entries let entry {
+        mut map<string, value> row ← empty
+        row.put("name", entry.name ↦ value)
+        row.put("value", entry.value ↦ value)
+        out.append(row ↦ value)
+    }
+
+    return out
+}
+
+fn headers_from_carrier(value raw) → headers.Headers {
+    mut headers.Headers out ← headers.empty()
+
+    if raw ⊭ list<value> then return out
+
+    do {
+        let list<value> items ↤ raw
+
+        for from items let item {
+            if item ⊨ map<string, value> {
+                let map<string, value> row ↤ item
+                let string name ↤ row["name"]
+                let string header_value ↤ row["value"]
+
+                if out.append(name, header_value) {
+                }
+            }
+        }
+
+        return out
+    }
+    catch err {
+        panic "norma:http/server: malformed headers carrier: §"(err)
+    }
+}
+
+# Accept bodies arrive as list<b8>. `value ↦ list<b8>` is a recorded radix
+# codegen gap (H6 gate); text bodies still decode. list<b8> stays empty.
+fn body_text(value raw) → string {
+    if raw ⊨ none then return ""
+
+    # Guarded by the `is` test, so the default never applies.
+    if raw ⊨ string then return raw ↦ string ⊥ ""
+
+    return ""
+}
+
+fn ascii_lower(string s) → string {
+    let list<b8> bytes ← s ↦ list<b8>
+    return ascii_lower_range(bytes, 0, bytes.length())
+}
+
+fn ascii_lower_range(list<b8> bytes, int start, int end) → string {
+    mut list<b8> out ← []
+    mut int i ← start
+
+    for ∞ while i ≺ end {
+        let int b ← byte_at(bytes, i)
+
+        if b ≽ 65 and b ≼ 90 {
+            out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)
+        }
+        else {
+            out.append(bytes[i])
+        }
+
+        i ← i + 1
+    }
+
+    return out ↦ string ⊥ ""
+}
+
+describe "server" {
+    test "http11 default keep-alive" {
+        let headers.Headers blank ← headers.Headers { entries ← [] }
+        assert keep_alive(blank)
+        assert keep_alive_version("HTTP/1.1", blank)
+        assert keep_alive_version("1.1", blank)
+    }
+
+    test "http11 honors connection close" {
+        let headers.Headers closed ← headers.Headers { entries ← [headers.Header { name ← "Connection", value ← "close" }] }
+        assert ¬ keep_alive(closed)
+    }
+
+    test "http11 close is case-insensitive and list-aware" {
+        let headers.Headers mixed ← headers.Headers { entries ← [headers.Header { name ← "Connection", value ← "Keep-Alive, Close" }] }
+        assert ¬ keep_alive(mixed)
+        let headers.Headers titled ← headers.Headers { entries ← [headers.Header { name ← "CONNECTION", value ← "Close" }] }
+        assert ¬ keep_alive(titled)
+    }
+
+    test "http10 default off unless keep-alive named" {
+        let headers.Headers blank ← headers.Headers { entries ← [] }
+        assert ¬ keep_alive_version("HTTP/1.0", blank)
+        assert ¬ keep_alive_version("1.0", blank)
+        let headers.Headers named ← headers.Headers { entries ← [headers.Header { name ← "Connection", value ← "Keep-Alive" }] }
+        assert keep_alive_version("HTTP/1.0", named)
+        assert ¬ keep_alive_version("HTTP/1.0", headers.Headers { entries ← [headers.Header { name ← "Connection", value ← "close" }] })
+    }
+
+    test "incoming and stream genera construct" {
+        let Listener listener ← Listener { handle ← 7 }
+        let Incoming incoming ← Incoming { id ← "http-1", connection ← 3, req ← httpreq.Request { method ← "GET", path ← "/x", query ← "", body ← "" } }
+        let Stream stream ← Stream { writer ← 9 }
+        assert listener.handle ≡ 7
+        assert incoming.id ≡ "http-1"
+        assert incoming.connection ≡ 3
+        assert incoming.req.method ≡ "GET"
+        assert incoming.req.path ≡ "/x"
+        assert stream.writer ≡ 9
+    }
+}
+
++++ faber test
+import from "norma:console"
+
+# Colocated construct fixture for norma:http/server.
+#
+# The MIR runner treats imported module functions as provider routes
+# (same residual as src/http/client.proba). This file proves the genera
+# construct. Keep-alive decision cases live in server.fab. Live listen /
+# stream I/O runs in exempla/http/server-io.
+
+import from "./server"
+
+describe "server_construct" {
+    test "Listener Incoming and Stream construct" {
+        let server.Listener listener ← server.Listener { handle ← 2 }
+        let server.Incoming incoming ← server.Incoming {
+            id ← "http-1",
+            connection ← 4
+        }
+        let server.Stream stream ← server.Stream { writer ← 8 }
+        assert listener.handle ≡ 2
+        assert incoming.id ≡ "http-1"
+        assert incoming.connection ≡ 4
+        assert stream.writer ≡ 8
+        console.out ⇇ "§\n"("server constructed")
+    }
+}

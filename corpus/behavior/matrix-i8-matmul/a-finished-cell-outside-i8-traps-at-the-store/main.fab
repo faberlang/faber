@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/matrix_store_test.rs::matrix_i8_matmul_traps_when_a_finished_cell_leaves_i8"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "200 does not fit in `i8`"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let matrix<i8, [1, 2]> a ← [[100, 100]] ↦ matrix<i8, [1, 2]>
+    let matrix<i8, [2, 1]> c ← [[1], [1]] ↦ matrix<i8, [2, 1]>
+    let matrix<i8, [1, 1]> d ← a ⋅ c
+    console.out ⇇ "§\n"(d)
+}
+
++++ text stdout

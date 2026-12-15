@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel order<size M, size N, size P>(tensor<f32, [M, N, P]> x) → tensor<u32, [M, N, P]> {
+    return x.argsort<via desc>(axis 1)
+}
+
+fn invoke(int m, int n, int p) → void {
+    let size M ← m
+    let size N ← n
+    let size P ← p
+    mut tensor<f32, [size M, size N, size P]> x ← tf32[size M, size N, size P] {}
+    x[[0, 0, 0]] ← 3.0
+    x[[0, 1, 0]] ← 1.0
+    x[[0, 2, 0]] ← 3.0
+    let tensor<u32, [size M, size N, size P]> result ← order<size M, size N, size P>(x)
+    console.out ⇇ "§\n"(result.flatten())
+}
+
+main {
+    invoke(2, 3, 2)
+}
+
++++ text stdout
+[0, 0, 2, 1, 1, 2, 0, 0, 1, 1, 2, 2]

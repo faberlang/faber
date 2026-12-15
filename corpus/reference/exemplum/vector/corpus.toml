@@ -1,0 +1,6 @@
+# The exemplar directory as its own suite root, so
+# `faber corpus corpus/reference/exemplum/vector`
+# runs the three vector exempla instead of treating the directory as one bare
+# input whose package entry is a missing `main.fab`.
+version = 1
+cases_dir = "."

@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+diagnostics = ["E0840"]
+
+[case.targets.clif-jit]
+
++++ faber
+fn reduced(tf32[2, 3, 4] x, int k) → tf32[2, 4] {
+    return x.logsumexp(axis 3)
+}
+
+main {}

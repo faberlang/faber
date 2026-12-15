@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::generic_union_pattern_binds_applied_witness"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+discretio Cista<T> {
+    Plena {
+        T res
+    }
+}
+
+functio legere(Cista<numerus> c) → numerus {
+    discerne c {
+        casu Plena sit res {
+            redde res + 1
+        }
+    }
+}

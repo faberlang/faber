@@ -1,0 +1,166 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+import from "norma:kernel"
+
+# Nested cooperative lane reductions over row-length carrier tensors at n = 1,
+# 300, and 960: rmsnorm (sum of squares), softmax stats (max, then sum of exp),
+# dot product, and an i64 sum.
+#
+#   faber run --device cpu   corpus/device/l-nested-reduce
+#   faber run --device metal corpus/device/l-nested-reduce
+#
+# Oracle (self-checking): every kernel output is recomputed serially on the host
+# in f64 from the stored f32 inputs (or exactly in i64 for the integer sum),
+# counting outputs outside `abs(got - want) <= kernel.ATOL + kernel.RTOL * abs(want)`
+# for floats and exact inequality for integers. The final verdict line prints
+# the total count outside tolerance, identical on CPU and Metal.
+@ public
+kernel rms_norm<size R, size N>(tensor<f32, [N]> row, tensor<f32, [R]> scale, mut tensor<f32, [R]> out, f32 count) → void {
+    for from scale at [i] thread lane let s {
+        let f32 ss ← ∑ from row at [k] thread lane let x ∴ x * x
+        out[[i]] ← s / √ (ss / count + 0.00001)
+    }
+}
+
+kernel exp_shifted(f32 x, f32 bias, f32 m) → f32 {
+    return exp(x + bias - m)
+}
+
+@ public
+kernel softmax_stats<size R, size N>(tensor<f32, [N]> row, tensor<f32, [R]> shift, mut tensor<f32, [R]> maxes, mut tensor<f32, [R]> sums) → void {
+    for from shift at [i] thread lane let bias {
+        let f32 m ← (reduce via max from row at [k] thread lane let x ∴ x + bias) coalesce 0.0
+        let f32 s ← ∑ from row at [k] thread lane let x ∴ exp_shifted(x, bias, m)
+        maxes[[i]] ← m
+        sums[[i]] ← s
+    }
+}
+
+@ public
+kernel dot_rows<size R, size N>(tensor<f32, [N]> a, tensor<f32, [N]> b, tensor<f32, [R]> bias, mut tensor<f32, [R]> out) → void {
+    for from bias at [i] thread lane let c {
+        let f32 d ← ∑ from a at [k] thread lane let x ∴ x * b[[k]]
+        out[[i]] ← d + c
+    }
+}
+
+@ public
+kernel sum_i64<size R, size N>(tensor<i64, [N]> src, tensor<f32, [R]> dom, mut tensor<i64, [R]> out) → void {
+    for from dom at [i] thread lane {
+        out[[i]] ← ∑ from src at [k] thread lane let x ∴ x
+    }
+}
+
+fn outside(f64 got, f64 want) → int {
+    if (got - want).abs() ≼ kernel.ATOL + kernel.RTOL * want.abs() then return 0
+
+    return 1
+}
+
+fn pat(int a, int b, int m) → f32 {
+    return ((a * 7 + b * 3) % m ↦ f32) * (3.0 / (m ↦ f32)) - 1.5
+}
+
+fn check_size(int n) → int {
+    let int rows ← 4
+    let size R ← rows
+    let size N ← n
+    mut tensor<f32, [size N]> rms_row ← tf32[size N] {}
+    mut tensor<f32, [size N]> sm_row ← tf32[size N] {}
+    mut tensor<f32, [size N]> dot_a ← tf32[size N] {}
+    mut tensor<f32, [size N]> dot_b ← tf32[size N] {}
+    mut tensor<i64, [size N]> int_src ← ti64[size N] {}
+
+    for exclusive n let k {
+        rms_row[[k]] ← pat(k + 5, 1, 13)
+        sm_row[[k]] ← pat(k, 2, 17) * 2.0 - 2.5
+        dot_a[[k]] ← pat(k + 3, 4, 19)
+        dot_b[[k]] ← pat(k, 7, 11)
+        int_src[[k]] ← (k % 5 - 2) * 1000000000 + (k * 17 - 11)
+    }
+
+    mut tensor<f32, [size R]> scale ← tf32[size R] {}
+    mut tensor<f32, [size R]> shift ← tf32[size R] {}
+    mut tensor<f32, [size R]> bias ← tf32[size R] {}
+
+    for exclusive rows let i {
+        scale[[i]] ← 0.75 + (i ↦ f32) * 0.25
+        shift[[i]] ← ((i % 3 - 1) ↦ f32) * 0.5
+        bias[[i]] ← pat(i, 5, 7)
+    }
+
+    mut tensor<f32, [size R]> rms_out ← tf32[size R] {}
+    mut tensor<f32, [size R]> sm_max ← tf32[size R] {}
+    mut tensor<f32, [size R]> sm_sum ← tf32[size R] {}
+    mut tensor<f32, [size R]> dot_out ← tf32[size R] {}
+    mut tensor<i64, [size R]> i64_out ← ti64[size R] {}
+    rms_norm(rms_row, scale, mut rms_out, n ↦ f32)
+    softmax_stats(sm_row, shift, mut sm_max, mut sm_sum)
+    dot_rows(dot_a, dot_b, bias, mut dot_out)
+    sum_i64(int_src, scale, mut i64_out)
+    mut int bad_rms ← 0
+    mut int bad_sm_max ← 0
+    mut int bad_sm_sum ← 0
+    mut int bad_dot ← 0
+    mut int bad_i64 ← 0
+    mut f64 ref_ss ← 0.0
+    mut f64 ref_dot ← 0.0
+    mut i64 ref_i64 ← 0
+
+    for exclusive n let k {
+        let f64 rx ← rms_row[[k]] ↦ f64
+        ref_ss ← ref_ss + rx * rx
+        ref_dot ← ref_dot + (dot_a[[k]] ↦ f64) * (dot_b[[k]] ↦ f64)
+        ref_i64 ← ref_i64 + int_src[[k]]
+    }
+
+    for exclusive rows let i {
+        let f64 want_rms ← (scale[[i]] ↦ f64) / (ref_ss / (n ↦ f64) + 0.00001).sqrt()
+        bad_rms ← bad_rms + outside(rms_out[[i]] ↦ f64, want_rms)
+        let f64 b ← shift[[i]] ↦ f64
+        mut f64 top ← (sm_row[[0]] ↦ f64) + b
+
+        for exclusive n let k {
+            let f64 shifted ← (sm_row[[k]] ↦ f64) + b
+
+            if shifted ≻ top {
+                top ← shifted
+            }
+        }
+
+        mut f64 exp_sum ← 0.0
+
+        for exclusive n let k {
+            exp_sum ← exp_sum + ((sm_row[[k]] ↦ f64) + b - top).exp()
+        }
+
+        bad_sm_max ← bad_sm_max + outside(sm_max[[i]] ↦ f64, top)
+        bad_sm_sum ← bad_sm_sum + outside(sm_sum[[i]] ↦ f64, exp_sum)
+        bad_dot ← bad_dot + outside(dot_out[[i]] ↦ f64, ref_dot + (bias[[i]] ↦ f64))
+
+        if i64_out[[i]] ≢ ref_i64 {
+            bad_i64 ← bad_i64 + 1
+        }
+    }
+
+    console.out ⇇ "§\n"( "n=§ rms=§ softmax_max=§ softmax_sum=§ dot=§ i64=§"(n, bad_rms, bad_sm_max, bad_sm_sum, bad_dot, bad_i64))
+    return bad_rms + bad_sm_max + bad_sm_sum + bad_dot + bad_i64
+}
+
+main {
+    mut int outside_total ← 0
+    outside_total ← outside_total + check_size(1)
+    outside_total ← outside_total + check_size(300)
+    outside_total ← outside_total + check_size(960)
+    console.out ⇇ "§\n"( "outside_tolerance §"(outside_total))
+}
+
++++ text stdout
+n=1 rms=0 softmax_max=0 softmax_sum=0 dot=0 i64=0
+n=300 rms=0 softmax_max=0 softmax_sum=0 dot=0 i64=0
+n=960 rms=0 softmax_max=0 softmax_sum=0 dot=0 i64=0
+outside_tolerance 0

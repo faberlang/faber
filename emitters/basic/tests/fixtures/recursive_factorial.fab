@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+fn factorial(int n) → int {
+    if n ≼ 1 then return 1
+
+    return n * factorial(n - 1)
+}
+
+main {
+    console.print("§"(factorial(5)))
+}

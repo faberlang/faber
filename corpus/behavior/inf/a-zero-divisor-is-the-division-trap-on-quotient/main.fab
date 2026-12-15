@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::a_zero_divisor_is_the_division_trap"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer division failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit inf a ← 5
+    sit inf z ← 0
+    console.out ⇇ "§\n"(a / z)
+}

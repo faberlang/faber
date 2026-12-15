@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/type_argument_invariance_test.rs::lifted_operator_result_stores_elementwise_into_the_declared_list"
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<u8> a ← [200, 100]
+    let list<u8> b ← [100, 100]
+    let list<u16> wide ← a + b
+    console.out ⇇ "§\n"(wide)
+}

@@ -1,0 +1,42 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A comparison reads the exact product even when aligning scales would leave the
+# 128-bit carrier: with big = 123.78901234, big * big * big * big has scale 32
+# and magnitude near 2.3e8, so it is beyond the carrier at scale 8 alignment, yet
+# it is plainly greater than 0.5 (and its negation less). A product of nine
+# 0.00000003 factors (scale 72) is positive and below 0.5 whatever the alignment.
+fn above(d64 big, d64 half) → bool {
+    return big * big * big * big ≻ half
+}
+
+fn below_negated(d64 big, d64 half) → bool {
+    return -(big * big * big * big) ≺ half
+}
+
+fn tiny_below(d64 a, d64 half) → bool {
+    return a * a * a * a * a * a * a * a * a ≺ half
+}
+
+fn tiny_positive(d64 a) → bool {
+    return a * a * a * a * a * a * a * a * a ≻ 0.0
+}
+
+main {
+    console.out ⇇ "§\n"(above(123.78901234, 0.5))
+    console.out ⇇ "§\n"(below_negated(123.78901234, 0.5))
+    console.out ⇇ "§\n"(tiny_below(0.00000003, 0.5))
+    console.out ⇇ "§\n"(tiny_positive(0.00000003))
+}
+
++++ text stdout
+true
+true
+true
+true

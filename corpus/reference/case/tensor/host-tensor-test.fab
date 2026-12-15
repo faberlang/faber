@@ -1,0 +1,18 @@
++++ toml
+embed = true
+category = "tensor"
+term = "host tensor test"
+kind = "case"
+locale = "la"
+grammar = ["fab_file", "toml_section", "faber_test_section", "probandum_decl", "probandum_body", "proba_stmt", "sit_decl", "type_annotation", "owned_type", "base_type", "shape_suffix", "adfirma_stmt", "expression", "multiplicative_expr", "unary_expr", "conversio_expr", "call_expr", "member_suffix", "literal", "array_literal"]
+no_expected = "declaration-only"
+
++++ faber test
+probandum "host tensor case" {
+    proba "elementwise product" {
+        sit tensor<i8, [3]> a ← [100, 100, -100] ↦ tensor<i8, [3]>
+        sit tensor<i8, [3]> b ← [1, 1, 1] ↦ tensor<i8, [3]>
+        sit tensor<i8, [3]> s ← a ⊙ b
+        adfirma s.summa() ≡ 100
+    }
+}

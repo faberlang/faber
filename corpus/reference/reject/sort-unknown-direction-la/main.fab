@@ -1,0 +1,16 @@
++++ toml
+embed = true
+term = "sort-unknown-direction-la"
+kind = "reject"
+category = "sort"
+grammar = ["sort_expr", "sort_direction"]
+locale = "la"
+diagnostics = ["E1066"]
+
+[case.expect]
+check_only = true
+
++++ faber
+functio ordered(lista<numerus> xs) → lista<numerus> {
+    redde ordinata via incognitum ex xs
+}

@@ -1,0 +1,27 @@
++++ toml
+origin = "corpus/behavior/k11/k11-index-form-negative-index-is-fatal-with-the-read-trap"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor set invalid index"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio store(numerus i) → vacuum ⇥ textus {
+    varia tf32[2] t ← tf32[2] {}
+    t[i] ← 1.0
+}
+
+incipit {
+    fac {
+        store(0 - 1)
+    }
+    cape err {
+        console.out ⇇ "§\n"("caught")
+    }
+}

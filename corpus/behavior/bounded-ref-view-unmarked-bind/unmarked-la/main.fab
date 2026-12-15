@@ -1,0 +1,21 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia lista<numerus, [4]> a ← [1, 2]
+    de lista<numerus, [4]> b ← a
+    sit _ c ← b
+    console.out ⇇ "§\n"(c[0])
+    a[0] ← 9
+    console.out ⇇ "§\n"(a[0])
+}
+
++++ text stdout
+1
+9

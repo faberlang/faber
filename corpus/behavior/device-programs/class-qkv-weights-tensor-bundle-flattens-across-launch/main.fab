@@ -1,0 +1,41 @@
++++ toml
+origin = "crates/faber/tests/run_default_engine_test.rs::strict_jit_flattens_qkv_weights_read_only_class_bundle"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class QkvWeights {
+    let tensor<f32, [4]> q
+    let tensor<f32, [4]> k
+    let tensor<f32, [4]> v
+}
+
+@ public
+kernel combine_qkv(QkvWeights weights, mut tensor<f32, [4]> dst) → void {
+    for from weights.q at [i] thread lane let qv {
+        dst[[i]] ← qv * 100.0 + weights.k[[i]] * 10.0 + weights.v[[i]]
+    }
+}
+
+main {
+    let tensor<f32, [4]> q ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    let tensor<f32, [4]> k ← [5.0, 6.0, 7.0, 8.0] ↦ tensor<f32, [4]>
+    let tensor<f32, [4]> v ← [9.0, 1.0, 2.0, 3.0] ↦ tensor<f32, [4]>
+    let QkvWeights weights ← QkvWeights { q = q, k = k, v = v }
+    mut tensor<f32, [4]> dst ← tf32[4] {}
+    combine_qkv(weights, mut dst)
+    console.out ⇇ "§\n"(dst[[0]])
+    console.out ⇇ "§\n"(dst[[1]])
+    console.out ⇇ "§\n"(dst[[2]])
+    console.out ⇇ "§\n"(dst[[3]])
+}
+
++++ text stdout
+159.0
+261.0
+372.0
+483.0

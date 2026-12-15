@@ -1,0 +1,21 @@
++++ toml
+embed = true
+term = "post-eval-import-dependent"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "A dependent expression of a deferred imported computation is checked."
+syntax = "const f64 BAD = comptime { return values.computed_float() }"
+related = ["trapping", "const"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "./import-values" let values
+const f64 BAD = comptime { return values.computed_float() }
+const f64 ALIAS = BAD + 1.0
+main { let trapping<f64, 0.0 … 1.0> value ← ALIAS }

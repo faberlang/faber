@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/lower/template_holes_test.rs::mixed_labeled_and_positional_actuals_are_rejected"
+locale = "la"
+diagnostics = ["E0665"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit textus out ← "§{a} §"("x", a: "y")
+    console.out ⇇ "§\n"(out)
+}

@@ -1,0 +1,38 @@
++++ toml
+origin = "crates/radix-module/src/mir/saturating_word_test.rs::saturating_signed_arithmetic_is_exact_and_the_store_clamps_at_both_ends"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit saturatus<i16> big ← 30000
+    sit saturatus<i16> small ← -30000
+    console.out ⇇ "§\n"(big + 10000)
+    console.out ⇇ "§\n"(small - 10000)
+    console.out ⇇ "§\n"(big * 2)
+    console.out ⇇ "§\n"(big * -2)
+    console.out ⇇ "§\n"(small + 10000)
+    sit saturatus<i16> up ← big + 10000
+    sit saturatus<i16> down ← small - 10000
+    sit saturatus<i16> twice ← big * 2
+    sit saturatus<i16> negTwice ← big * -2
+    console.out ⇇ "§\n"(up)
+    console.out ⇇ "§\n"(down)
+    console.out ⇇ "§\n"(twice)
+    console.out ⇇ "§\n"(negTwice)
+}
+
++++ text stdout
+40000
+-40000
+60000
+-60000
+-20000
+32767
+-32768
+32767
+-32768

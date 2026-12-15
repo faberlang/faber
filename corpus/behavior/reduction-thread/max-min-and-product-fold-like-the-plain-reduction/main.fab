@@ -1,0 +1,69 @@
++++ toml
+origin = "crates/radix-module/src/mir/reducta_filum_test.rs::thread_max_min_and_product_fold_like_the_plain_reduction"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn t_max<size N>(tf32[N] a, f32 floor) → f32 {
+    return reduce via max from a at [i] thread lane let s {
+        return s
+    } coalesce floor
+}
+
+@ kernel
+@ public
+fn t_min<size N>(tf32[N] a, f32 floor) → f32 {
+    return reduce via min from a at [i] thread lane let s {
+        return s
+    } coalesce floor
+}
+
+@ kernel
+@ public
+fn t_prod<size N>(tf32[N] a) → f32 {
+    return reduce via product from a at [i] thread lane let s {
+        return s
+    }
+}
+
+fn p_max<size N>(tf32[N] a, f32 floor) → f32 {
+    return reduce via max from a at [i] let s {
+        return s
+    } coalesce floor
+}
+
+fn p_min<size N>(tf32[N] a, f32 floor) → f32 {
+    return reduce via min from a at [i] let s {
+        return s
+    } coalesce floor
+}
+
+fn p_prod<size N>(tf32[N] a) → f32 {
+    return reduce via product from a at [i] let s {
+        return s
+    }
+}
+
+main {
+    let tf32[4] a ← [3.0, 1.0, 4.0, 2.0] ↦ tensor<f32, [4]>
+    console.out ⇇ "§\n"(t_max(a, 0.0))
+    console.out ⇇ "§\n"(t_min(a, 9.0))
+    console.out ⇇ "§\n"(t_prod(a))
+    console.out ⇇ "§\n"(p_max(a, 0.0))
+    console.out ⇇ "§\n"(p_min(a, 9.0))
+    console.out ⇇ "§\n"(p_prod(a))
+}
+
++++ text stdout
+4.0
+1.0
+24.0
+4.0
+1.0
+24.0

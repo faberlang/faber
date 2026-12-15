@@ -1,0 +1,59 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A narrowed optional field is a projection base even outside JSON decoding.
+class Leaf {
+    mut int value
+}
+
+type LeafAlias = Leaf
+type MaybeLeaf = LeafAlias ∪ none
+
+class Holder {
+    mut LeafAlias ∪ none child
+    mut LeafAlias spare optional
+    mut MaybeLeaf aliased
+}
+
+fn show(Holder holder) → void {
+    if holder.child ⊨ none {
+        console.out ⇇ "§\n"("child,none")
+    } else {
+        console.out ⇇ "§\n"("child,§"(holder.child.value))
+    }
+
+    if holder.spare ⊨ none {
+        console.out ⇇ "§\n"("spare,none")
+    } else {
+        console.out ⇇ "§\n"("spare,§"(holder.spare.value))
+    }
+
+    if holder.aliased ⊨ none {
+        console.out ⇇ "§\n"("aliased,none")
+    } else {
+        console.out ⇇ "§\n"("aliased,§"(holder.aliased.value))
+    }
+}
+
+main {
+    let Leaf leaf ← Leaf { value = 7 }
+    let Leaf other ← Leaf { value = 8 }
+    let Holder present ← Holder { child = leaf, spare = other, aliased = leaf }
+    let Holder absent ← Holder { child = null, aliased = null }
+    show(present)
+    show(absent)
+}
+
++++ text stdout
+child,7
+spare,8
+aliased,7
+child,none
+spare,none
+aliased,none

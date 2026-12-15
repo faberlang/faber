@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::conversio_assign_accepts_right_associated_chain"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    varia numerus a ← 0
+    varia numerus b ← 0
+    a ↤ (b ↤ "42")
+}

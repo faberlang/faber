@@ -1,0 +1,1389 @@
+# 2026-12-11: generated EBNF renders include SEXP_LIR_MARKER in sexp_ir_section (+270 bytes each).
+# 2026-12-11: generated EBNF renders carry backslash-raw nested guillemets, the newline glyph and dedent prose; exact render sizes.
+# Generated EBNF renders grew for the admitted parameterized integer prose.
+# Grammar renders: lockstep range admission prose is generated from the normative source.
+# 2026-11-30: generated EBNF renders carry the MIR/CLIF byte-view path in the sized-byte-view prose (+80 bytes each).
+# Tracked-file size allowlist for scripta/check-tracked-file-size.
+#
+# Format: one entry per line, `<max_bytes> <path>`; paths are relative to the
+# repo root; `#` comments and blank lines are allowed.
+#
+# Policy: a tracked file at or above 262144 bytes (256 KiB) fails validation step 1
+# unless listed here. These entries freeze the large files that were already
+# tracked when the gate landed, each with its size at that time as the
+# ceiling: a listed file may shrink but may not grow. An entry whose path is
+# no longer tracked, or whose file is now under the threshold, fails as stale;
+# delete it in the same commit.
+#
+# 2026-11-27: the seven EBNF renders raised to their exact new sizes; the
+# itera_binding rhs gained the per-binder conversion tail
+# (`name_slot conversio_expr?`, 2026-11-26 ruling on head conversions).
+#
+# Do not track raw outputs (device dumps, big JSON); receipts record SHA-256.
+# If a large file is genuinely required, add it here in the same commit with a
+# reason comment above the entry.
+
+# Haskell lowering tests include executable range, nested-worker, failable-reduction, value-effect,
+# direct-call error-channel refusal, and nested IO arithmetic regression coverage.
+# Raised for counted-worker direct-IO entry, exit, and validation regression tests.
+# Includes local, nested-call, and error-channel value-effect behavioral coverage.
+# Failable reduction print regressions cover argument ordering and failure propagation.
+# First-argument failure print regressions skip later effects and continuation.
+# Short-circuit value-effect regressions exercise selected branches and failure propagation.
+# IO/Either reduction body regressions cover sequencing and short-circuiting.
+# Lockstep preflight regressions cover refusal before lowering range bounds.
+# Reduction fixtures carry the raw-binding and prelude HIR fields.
+# Embedded effectful range reduction regression covers once-only bound sequencing.
+# A2 basin bit plane (the donor's basins.u8): the on-device series sums basin water from it.
+# Raised 2026-10-27 by +216 bytes: exact exit-status pins (trap exit contract)
+# and the radical-store wasm pin.
+# Raised 2026-10-27 by +771 bytes for the product/imported-class-defaults pins
+#, and by +354 bytes for the radical-store-abs llvm pin (f32 abs,
+# prior work).
+# Raised 2026-10-27 by +1681 bytes: the console-print exemplar's target pins.
+# Raised 2026-10-27 by +352 bytes: the sexp pin on itera/filum-control-flow.
+# Raised 2026-10-27 by +771 bytes: the product/imported-class-defaults pins
+#.
+# Raised 2026-10-27 by +6042 bytes: the pins for the lista-to-tensor length
+# failure exemplars.
+# Raised 2026-10-27 by +658 bytes: the tiny-linear-device-two-matmul target pins
+#.
+# Raised 2026-10-27 by +1339 bytes: the two braced-record import exemplars
+# (braced-fields, braced-fields-la) pin the same ts/swift/python import
+# known-fails as default-braced.
+# Raised 2026-10-27 by +554 bytes: the go/llvm/clif pins for the
+# lista-tensor-explicit-shape exemplar.
+# Raised 2026-10-27 by +5637 bytes: the ranged-store-policy exemplars'
+# known-fail pins on the targets that decline a range by name.
+# Raised 2026-10-27 to 836106 (merged with peer/main: both sides pins): this change adds +4325 bytes of target pins (the
+# rank-norm and slice-window exemplars and the LLVM tensor-length rows, need
+# a3089004); the tip it was cut from already stood at 824251, over the 822358
+# ceiling.
+# Raised 2026-10-28 by +3264 bytes: the bounded ascii and string method
+# exemplars carry their per-target known-fail pins.
+# Raised 2026-10-28 to 837111 by +1005 bytes: the product/go-failable-imports
+# target pins and the Go row of conversio/tensor-construct-length, which now
+# fails at build instead of emit.
+# Raised 2026-10-28 to 843254 by +2879 bytes: the list length range exemplars carry
+# their per-target known-fail pins and the sink-trap runner and Rust exits.
+# Raised 2026-10-28 from 840375 to 842109: the product/rust-imported-error-first
+# target pins, and the stdout cases implendum-access-param,
+# unio/mut-param and implendum-mutating with their go, wasm, clif, sexp, swift and
+# rust/canonical gap pins, less four removed llvm pins.
+# Raised 2026-10-28 to 845901 (merge with the list length range exemplars, prior work).
+# Raised 2026-10-28 from 842109 to 842412: the alias-length-index-trap runner pin
+#; then to 843261 on the integration merge: the swift known-fail
+# pin of bounded/generic-list-capacity-param (prior work, +250 bytes) and the
+# Go built-program re-pins; then to 846255 on 2026-10-28: the
+# alias-length-index-trap pins on rust, canonical, go, sexp and swift (known-fail,
+# the alias class of mutabilitas/alias-on-bind) and on ts, python, clif and llvm
+# (pass with a trap expectation), after the case came in with a runner pin only.
+# Raised 2026-10-28 from 846255 to 847143 on the integration merge of development branch:
+# the reducta-first cases (reducta-first, -en, -decline, -air, -kernel-en) replace the
+# retired primus-quem cases.
+# Raised for the target pins of the three device packages kernel-copy-into-elementwise,
+# kernel-generic-backward and kernel-mixed-output-backward.
+# Raised 2026-10-28 from 842109 to 892261: the 31 corpus cases of the E/F coverage leftovers
+# (trap exemplars, store-site and width exemplars, closure, optional-chain, map-key and the five
+# repaired goldens) carry their per-target pins: exit/stderr traps and known-fail rows for every
+# target that does not yet agree with the runner.
+# Merge of peer/main into development branch: ceiling set to the merged tree's actual size,
+# which carries the list length range exemplar pins beside main's.
+# Raised 2026-10-28 to 903795 on the integration tip: the LLVM trap pins (7b75c6c9), xs.find
+# (beef1810) and the list size-range cases (96f358c4) merged together.
+# Raised 2026-10-28 from 902441 to 910597: the `llvm` lane now builds through the product path
+# (`faber build -t llvm-host`), so its 188 known-fail and rejects rows are re-pinned with the
+# product build's diagnostics and a free-text reason each.
+# Raised 2026-10-28 from 914217 to 916710: the optional-call cases (34305c83) split chain-call
+# into three exemplars.
+# Raised 2026-10-28 from 916696 to 917045: the product/imported-sized-list pins.
+# Raised 2026-10-28 to 921194: the list join (extend) and whole-tensor byte encode exemplars' target pins.
+# Raised 2026-10-28 to the merged size: the sized and ranged list-field literal exemplars (acc28f69)
+# pin their per-target outcomes.
+# Merge of development branch: the `do device` corpus exemplars add their pins, and the two fac machina llvm pins follow the current emitter diagnostic; ceiling set to the merged size.
+# Raised 2026-10-28 to 928479: the `do device` exemplars (cape/fac-machina, kernel/region) pin their clif, python, wasm and sexp known-fails (kernel launch from host is not lowered on those targets).
+# Raised 2026-10-28: the two list-index trap exemplars pin their per-target outcomes.
+# Merge of development branch-2: ceiling set to the merged size.
+# Raised 2026-10-28: the two do-device exemplars (cape/fac-machina, kernel/region) pin their swift known-fail (Tensor is not supported in the Swift backend).
+# Raised 2026-10-28 to 933580: the optional-call exemplars pin their wasm, llvm, swift, roundtrip, sexp and python known-fails.
+# Raised for prior work: pins for the bounded-append trap, optional find, generic ranged list and optional ranged list exemplars.
+# Merge of the group-B mini branches (small-g09, g10, g13 and others): their pins join the outcome table; ceiling set to the merged size.
+# Raised 2026-10-28: the three bounded-append trap exemplars pin their per-target outcomes.
+# Raised 2026-10-28: the crypto-digest-catch product package pins five target outcomes.
+# Raised 2026-10-28 to 933604: the llvm-host exit-class exemplars (conversio/numerus-to-u8-out-of-range, mori/err001-not-found, mori/err002-permission) pin an exit status or a non-zero exit on every run target.
+# Raised 2026-10-28 to 937002: the dynamic panic message exemplar (mori/panic-dynamic-message) pins its per-target outcomes, and the llvm pin of iace/failable-call-main-panic moves from a known-fail to a pass.
+# Kernel tier exemplars (corpus/kernel/tier.fab, tier-la.fab): two python known-fail rows (operator ruling 2026-10-28).
+# Raised 2026-10-29: the mutable list-element alias and nested list-index store exemplars pin their sexp and wasm known-fails.
+# Raised 2026-10-29 (batch 7 merge): the tensor copy-is-independent exemplar pins six known-fails (llvm, wasm, go, clif, python, swift); the mut list<f32> index-read exemplar pins its swift known-fail.
+# Raised 2026-10-30 (the c target joins the corpus): the `c` leg's 761 pins
+# join the outcome table — the backend's named subset refusals, the declared rejects
+# on the newly passing target, and the trap-exit, library-entry and
+# wrapping-arithmetic known-fails.
+# Raised 2026-10-30 (batch 8 merge of prior work onto peer/main): the kernel
+# argument-exclusivity exempla's per-target rows (ruling 7b25889f R6 K1) plus the
+# bounded-append trap rows moving to pass; 2 KiB headroom.
+# wrapping-arithmetic known-fails. Vector and matrix copy-on-assign exemplars
+# add target outcome rows; ceiling includes those merged cases.
+# Raised 2026-10-30 (cross-module generic genus): the three ad/sermo llvm rows
+# move from the unresolved aggregate-helper diagnostic to the emitter's
+# nullable-carrier decline, each with its declared capability.
+# 2026-10-30 batch 8: the merged needs together grew the outcome table past the ceiling either branch raised alone (+2 KiB headroom).
+# Raised 2026-10-31: the python target-native import exempla (condition,
+# nullable, impossible coercion) and the product/importa-python-bindings
+# package pin their per-target outcomes; exact size.
+# Raised 2026-10-31 (python package assembly): the thirteen truthful python
+# known-fail pins (norma runtime imports, kernel/device functions, error
+# conversion, valor map reads, array-to-tensor conversions, lifted tensor
+# operators) join the outcome table as the product expectation moves to pass.
+# Raised 2026-11-01: five product kernel cases add target-specific package and
+# process-leaf refusals with citations to the device-limits ruling.
+# Raised 2026-11-04 (json genus decoding exemplar): corpus/json/genus-decode.fab
+# pins eight per-target known-fail rows beside its runner/rust golden.
+# Raised 2026-10-24 by +33 bytes: the artifact-version pins moved 7 to 8 and
+# two test names carry the new version.
+# Raised 2026-10-27 by +24 bytes: retiring the `bytes` type word spells the
+# test packages' byte operands `list<b8>`.
+# Raised 2026-10-27: the Latin-source default-locale migration
+# tags the Latin package fixtures with `+++ locale = "la" +++` frontmatter.
+# Raised 2026-10-29 (clif file-mode import linking): the lone-file routing test
+# (predicate pins, the single-file decline, and the package-lane object) joins
+# the clif package tests beside it.
+# 2026-10-29 (prior work h1): the clif file-mode test asserts the decline by
+# diagnostic code/issue/args instead of message text (radix-hygiene rule), +136 bytes.
+# Raised 2026-10-31: the check/target agreement work adds the `--target` override and
+# refusal-step hook parameters to the command probe helpers, and the mixed-primal link
+# test follows the forwarded-params companion ABI; the file is one suite and stays whole.
+# Raised 2026-10-31 by +11 bytes: the check/target agreement work adds the
+# `--target` override and refusal-step hook parameters to the command probe
+# helpers (`None, None` in manifest_target_command_probe).
+# Raised 2026-10-31: the C target package build work on top; exact size.
+# Raised 2026-10-31: the C package-build routing tests joined the suite; exact size.
+# 2026-10-30 kernel-eligibility spike merge: the product device-mode policy rows
+# joined the package tests (exact size).
+# 2026-10-30 db-hardening merge onto peer/main: the release-storage marker
+# handling beside the leaf's channel lease tests; exact size.
+# Raised 2026-11-02: the bounded byte-buffer display-typing pin (list<b8, N>
+# prints as bit tokens) beside the matrix display tests; exact size.
+# Circular sin/cos accuracy vectors generated by crates/radix-kir-math/tools/circular_vectors.py;
+# checked-in reference input consumed by accuracy_circular.rs, not a raw output.
+341785 crates/radix-kir-math/tests/data/circular_f64.txt
+# Raised 2026-10-28 by 106 bytes: the vector size marker in test sources.
+# Raised by 94 bytes: the optional-chain test comment and failure message for the captured receiver (development branch, prior work).
+# Raised 2026-10-28 to 266690: the optional-chain MIR test (development branch, prior work) landed on peer/main over the old ceiling.
+# Raised 2026-10-29 to 267354 (+664): the `return thread` refusal-at-lowering test (return-thread unit 1).
+# Raised 2026-10-30 to 267893: the MIR lowering assertions for tagged
+# `trapped<R, T>` keep the trap result, payload binding, and control-flow
+# behavior covered in one focused lowering test module.
+# 2026-10-30 kernel-eligibility spike merge: the eligibility permission markers
+# joined the runner's dispatch (exact size).
+# Retired 2026-10-30 (kernel-eligibility integration): the file's section E
+# (discerne / enum-variant tests, 52 tests) moved to
+# mir/lower/discerne_test.rs and the remainder is under the threshold.
+# Raised 2026-10-24 by 1701 bytes: ten en rows for the scan diagnostics
+# (nine SEM010 issue slugs and SEM059 unapproved_effect).
+# Raised by 412 / 737 / 580 bytes: the WARN035 row (base and issue rows) for
+# mixed plain and numbered template holes.
+# Raised 2026-10-27 by +155 / +225 / +234 bytes: the SEM001 scribe_callee help
+# now names the console import and the `let` binding.
+# Raised by 194 / 287 / 324 bytes: the SEM008.generic_call_size_shape_unsupported
+# row (message and help) in each pack's own language.
+# Raised 2026-10-27 by +1034 / +1561 / +1937 bytes: the size-marker rows
+# (SEM057 size_marker_required and size_marker_unexpected, SEM008
+# size_shape_dimension_unsupported and size_shape_outside_call_args) in each
+# pack's own language.
+# Raised 2026-10-27 by +148 bytes each (en, hi, th-TH): the `rank` and `norm` method
+# rows.
+# Raised 2026-10-27 by 238 / 338 / 363 bytes: the `visibilitas` keyword row and
+# the PARSE050 wrong_locale_import_field row in each pack's own language
+#.
+# Raised 2026-10-27 by 2099 / 3808 / 3878 bytes: the ten ranged-store-policy
+# diagnostic rows in en, hi and th-TH; the other packs stay
+# under their ceilings.
+# Raised 2026-10-27 by 4 bytes each: the PARSE050 import_privata_removed row
+# now spells the marker words through the pack keyword placeholders
+# ({privata}/{publica}) instead of hard-coded Latin.
+# Raised 2026-11-05 (clif-kernel-lanes K5 gate repair):
+# - lower.rs +18866 and radix-mir-interpreter runtime.rs +972: the K4 device-route
+#   lowering and the widened oracle helpers (lane work, commit f0385aa68c).
+# - en/hi/la packs and EBNF.hi/th-TH (+315/+584/+330, +10222/+10396) plus the
+#   th-TH pack (+591) below: already at these sizes at the lane branch point
+#   413550fd44; the bumps record upstream growth, not lane changes.
+# - the AMD behavior-runner receipt JSON below: committed upstream at the lane
+#   branch point (413550fd44, the AMD verification receipts); kept as a raw
+#   receipt the goal doc cites. Inherited, not lane work.
+# Raised 2026-10-28 by 1343 / 2501 / 2442 bytes (en, hi, th-TH): the six list
+# length range diagnostic rows.
+# Raised 2026-10-28 to 275778 / 281423 / 307744: the `size` marker in the list
+# diagnostic rows and the new list_count_needs_size, nucleum_unbounded_list_size
+# and air_unbounded_list_size rows.
+# Raised 2026-10-28 by 13 bytes: the en intrinsic row `limes`
+# is now spelled `edge`, and the policy-method diagnostics name it through the
+# `{limes}` pack placeholder instead of the hard-coded word.
+# Raised 2026-10-28 to 273672 (+159): the INFO001 avoidable_sync issue row,
+# the planner audit `faber check --device cuda --partitions N` prints
+# (prior work, U3).
+# Raised 2026-10-28 to 277817 (hi, +383) and 304262 (th-TH, +386): the INFO001 base row and the
+# avoidable_sync issue row in those two packs; the other
+# four packs it was added to stay under their ceilings.
+# Merge of peer/span-integrate onto peer/main: ceilings set to the merged tree's actual sizes.
+# Merge of prior work (xs.find rows) over prior work: ceilings set to the merged sizes.
+# prior work: one issue row (list_b8_to_tensor_record_big_endian) in the en pack and the
+# translated packs; the en, hi and th-TH ceilings are set to the new sizes.
+# List join `extende` (en `extend`) added one [intrinsics] row and one diagnostics issue to each pack;
+# the en, hi and th-TH ceilings move to the packs' merged sizes.
+# Raised 2026-10-28 to 276086 / 282552 / 308994 (en, hi, th-TH): the capacity_needs_size row
+# and the `size` marker in the queue/stack/string/ascii help rows.
+# Raised 2026-10-28 to 275303 / 281663 / 307965: the vector_width_needs_size row and the vector size marker in the vector diagnostics.
+# prior work (`do device` / `fac machina`): the keyword row and six diagnostic rows added to every pack; ceilings set to the new sizes.
+# Merge of development branch onto peer/main: the three pack ceilings are set to the merged sizes.
+# Raised 2026-10-30 (kernel argument exclusivity, ruling 7b25889f R6 K1): the
+# SEM057 kernel_argument_overlap and tensor_view_read_only issue rows joined
+# each pack in its own language.
+# The la pack passed 256 KiB when the diagnostics help review (2026-10-29) added 95 translated help rows.
+# Raised 2026-10-30 (kernel argument exclusivity, ruling 7b25889f R6 K1): the
+# SEM057 kernel_argument_overlap and tensor_view_read_only issue rows joined
+# each pack in its own language.
+# The SEM008 region_facts_not_built row (borrow-region totality, need
+# fdde84fd) was added to every pack; en, hi, la and th-TH passed their
+# ceilings, the other four packs stay under their thresholds.
+# 2026-10-30 batch 8: the merged needs together grew locale/en/pack.toml past the ceiling either branch raised alone (+2 KiB headroom).
+# 2026-10-30 EVM integration: SEM018 contract_annotation_invalid / evm_contract_unsupported rows in en and la; exact size.
+# 2026-10-30 EVM integration: the same rows translated into hi and th-TH; exact size.
+# 2026-10-30 EVM integration: SEM018 contract_annotation_invalid / evm_contract_unsupported rows in en and la; exact size.
+# 2026-10-30 EVM integration: the same rows translated into hi and th-TH; exact size.
+# 2026-10-30 kernel-eligibility spike merge: the contextual `idonea`/`eligible`
+# fac-modifier keyword row joined each pack; en, hi, la and th-TH pass their
+# old ceilings, exact sizes.
+# Raised 2026-10-30 to 300644 (hi) and 329166 (th-TH): the localized
+# SEM066.copy_nonduplicable_member message/help rows are present in both packs.
+# 2026-10-30 kernel-eligibility spike merge: the fac-modifier keyword row and the
+# INFO001 device_eligibility advice rows (exact size).
+# 2026-10-30 batch 8: the merged needs together grew locale/la/pack.toml past the ceiling either branch raised alone (+2 KiB headroom).
+# 2026-10-30 kernel-eligibility spike merge: the fac-modifier keyword row (exact size).
+# 2026-10-30 kernel-eligibility spike merge: the fac-modifier keyword row and the
+# INFO001 device_eligibility advice rows (exact size).
+# Raised 2026-10-30: the ranged-policy and list-length-range
+# help examples show the space-padded glyph form, a few bytes per row.
+# Raised again 2026-10-30: spaced range glyphs in the help
+# examples, as in the other packs.
+# Raised 2026-10-30: spaced range glyphs in the help examples.
+# Raised 2026-10-30: spaced range glyphs in the help examples.
+# Raised 2026-10-30 for the locale range-spacing examples; exact post-format sizes.
+# Merge onto peer/main of the branch that added the WARN036
+# trap_error_channel_empty rows (the tagged trapped<R, T> result of trap) to
+# all eight packs: both sides raised these four ceilings from the same base,
+# and the merged trees carry the rows beside peer/main's EVM and copy rows;
+# ceilings set to the merged trees' actual sizes.
+# Retired 2026-10-30 with the tagged trapped<R, T> result: the dead
+# trap_union_collapsed SEM010 rows left the en and la packs; exact size.
+# 2026-10-30 merge: set ceilings to the merged sizes after the tagged
+# `trapped<R, T>` diagnostic rows landed alongside peer/main's locale rows.
+# Raised 2026-10-30 (db-hardening merge onto peer/main): the norma db module's
+# library_members rows joined the pack; exact size.
+# Raised 2026-10-30 (db-hardening merge onto peer/main): the translated
+# SEM011 sermo_resource_target_unsupported rows joined the pack; exact size.
+# 2026-10-31: the new SEM012 namespace_not_callable row grew four locale packs
+# 2026-10-31: the db resource rows and the new SEM012 row together
+# 2026-10-31: the db resource rows and the new SEM012 row together
+# 2026-10-31: the db resource rows and the new SEM012 row together
+# 2026-10-31: the db resource rows and the new SEM012 row together
+# Raised 2026-10-31: the C target package build work on top; exact size.
+# Raised 2026-10-31: the C target package build work on top; exact size.
+# Raised 2026-10-31: the C target package build work on top; exact size.
+# Raised 2026-10-31: the C target package build work on top; exact size.
+# 2026-10-31: the translated SEM057 kernel_argument_overlap row joined the
+# hi and th-TH packs; exact size.
+# Raised 2026-10-31: the evening batch merged into this file; exact size.
+# Raised 2026-10-31: the evening batch merged into this file; exact size.
+# Raised 2026-10-31: the six device diagnostic rows beside the integration branch rows; exact size.
+# Raised 2026-10-31: the six device diagnostic rows beside the integration branch rows; exact size.
+# Raised 2026-10-31: the six device diagnostic rows beside the integration branch rows; exact size.
+# Raised 2026-10-31: the six device diagnostic rows beside the integration branch rows; exact size.
+# (db resource rows landed with it); exact size.
+# 2026-10-31: the localized device failure rows (device_dependency_cycle &
+# family) joined every pack; exact post-row sizes for the four packs that
+# crossed their ceilings.
+# Raised 2026-10-31: merged with the integration branch; exact size.
+# Raised 2026-10-31: merged with the integration branch; exact size.
+# Raised 2026-11-01: add the device-loop-control diagnostic message and help.
+# Raised 2026-11-02 by 195 bytes for the fixed-call runtime-extent diagnostic and help.
+# Raised 2026-11-05 by 959 bytes for the CPU lane kernel and --strict-engine diagnostics; exact size.
+# Raised 2026-11-06 for nested-clause and conversion-declaration diagnostics plus WARN003 guidance; exact size.
+# Raised 2026-11-06 by 173 bytes for the main-exit integer-type diagnostic and help; exact size.
+# Raised 2026-11-06 for the PARSE010 size-witness initializer/static/ref rows;
+# exact updated pack size.
+# Rebased on the merged pack size plus 1 KiB margin after preserving both locale rows.
+332884 locale/en/pack.toml
+# Raised 2026-10-31: device diagnostics and the Cranelift Norma host services merged; exact size.
+# Raised 2026-10-31: merged with the integration branch; exact size.
+# Raised 2026-11-01: add the device-loop-control diagnostic message and help.
+# Raised for translated device and cluster PKG001 issue rows.
+# Translated rows for the 13 PKG001 issues restore the shrink-only absent-rows budget (exact size).
+# Raised for localized tensor lockstep equal-shape diagnostics; exact size.
+# Raised after merging both diagnostic rows; ceilings are merged file sizes + 1 KiB.
+# Raised 2026-11-02 by 427 bytes for the fixed-call runtime-extent diagnostic and help.
+# Raised 2026-11-06 by 252 bytes for the localized nested-clause refusal; exact size.
+# Raised 2026-11-06 by 329 bytes for the translated main-exit integer-type diagnostic and help; exact size.
+# Raised 2026-11-06 for the PARSE010 size-witness initializer/static/ref rows;
+# exact updated pack size.
+# Rebased on the merged pack size plus 1 KiB margin after preserving both locale rows.
+335264 locale/hi/pack.toml
+# Raised 2026-10-31: merged with the integration branch; exact size.
+# Raised 2026-10-31: merged with the integration branch; exact size.
+# Raised 2026-11-01: locale content grew; ceilings match the committed packs.
+# Raised 2026-10-31: device diagnostics and the Cranelift Norma host services merged; exact size.
+# Raised to include the translated C constant initialization cycle diagnostic.
+# Raised 2026-11-01: add the device-loop-control diagnostic message and help.
+# Raised for localized tensor lockstep equal-shape diagnostics; exact size.
+# Raised 2026-11-10 for Latin range-reduction refusal rows; merged size + 1 KiB.
+# Raised 2026-11-02 by 288 bytes for the fixed-call runtime-extent diagnostic and help.
+# Raised 2026-11-05 by 535 bytes for the CPU lane kernel and --strict-engine diagnostics; exact size.
+# Raised 2026-11-06 by 160 bytes for the Latin nested-clause refusal; exact size.
+# Raised 2026-11-06 by 173 bytes for the main-exit integer-type diagnostic and help; exact size.
+# Raised 2026-11-06 for the PARSE010 size-witness initializer/static/ref rows;
+# exact updated pack size.
+# Rebased on the merged pack size plus 1 KiB margin after preserving both locale rows.
+300591 locale/la/pack.toml
+# Raised 2026-10-31: device diagnostics and the Cranelift Norma host services merged; exact size.
+# Raised 2026-10-31: merged with the integration branch; exact size.
+# Raised 2026-11-01: add the device-loop-control diagnostic message and help.
+# Raised for translated device and cluster PKG001 issue rows.
+# Translated rows for the 13 PKG001 issues restore the shrink-only absent-rows budget (exact size).
+# Raised for localized tensor lockstep equal-shape diagnostics; exact size.
+# Raised 2026-11-02 by 509 bytes for the fixed-call runtime-extent diagnostic and help.
+# Raised 2026-11-06 by 303 bytes for the Thai nested-clause refusal; exact size.
+# Raised 2026-11-06 by 309 bytes for the translated main-exit integer-type diagnostic and help; exact size.
+# Raised 2026-11-06 for the PARSE010 size-witness initializer/static/ref rows;
+# exact updated pack size.
+# Rebased on the merged pack size plus 1 KiB margin after preserving both locale rows.
+365262 locale/th-TH/pack.toml
+# Rebased on the merged pack size plus 1 KiB margin after preserving both locale rows.
+265729 locale/vi/pack.toml
+# Raised 2026-10-31: kernel eligibility merged with the integration branch; exact size.
+# Raised 2026-10-31: the evening batch merged into this file; exact size.
+# Raised 2026-10-31: kernel eligibility merged with the integration branch; exact size.
+# Raised 2026-10-31: kernel eligibility merged with the integration branch; exact size.
+# Raised 2026-10-31: the evening batch merged into this file; exact size.
+# Raised 2026-10-31: kernel eligibility merged with the integration branch; exact size.
+# Raised 2026-10-31: kernel eligibility merged with the integration branch; exact size.
+# Raised 2026-10-31: kernel eligibility merged with the integration branch; exact size.
+# Raised 2026-10-31: kernel eligibility merged with the integration branch; exact size.
+# Raised 2026-10-31: kernel eligibility merged with the integration branch; exact size.
+# 2026-10-30 kernel-eligibility merge onto peer/main: the `idonea`/`eligible`
+# fac-modifier keyword row and the INFO001 device_eligibility advice rows are
+# this spike's approved rows. In hi and th-TH they alone grew the packs past
+# the old ceilings (+663 and +813 bytes, the rows' exact size); in en and la
+# they consumed the batch-8 headroom and left +90 of their 390 and +80 of
+# their 384 bytes past the ceiling. Ceilings set to the merged packs' exact
+# sizes.
+# 2026-10-31: the new SEM012 namespace_not_callable row grew four locale packs
+# Raised 2026-10-29 (batch 7 merge, spike acceptance branches peer/bio-align and peer/numpy-bench): the benchmark result records are the committed deliverables of their spikes.
+
+# Raised 2026-10-30 (clif f32 cell tags, prior work): the f32 rounding helpers and cell-tag plumbing grew the clif lowering past the threshold; the file is one lowering pass and stays cohesive.
+# batch 9 (2026-10-30): the clif-jit default engine (e8186824) and the arena ABI propagation grew lower.rs; exact size, no headroom.
+# Raised 2026-10-31 (sermo leaf lowering, merged with the db-hardening storage marker): the conversation open/opener/materialize lowering for the native leaves grew lower.rs again; exact size, no headroom.
+# Raised 2026-10-31 (audit fixes): every materialization target now lowers its conversation's bottom recovery, so the sermo materialize arms and the shared fallback helper grew lower.rs; the file is one lowering pass and stays cohesive.
+# Raised 2026-11-01 (eligibility scope marker on clif): the `do eligible` runner marker is accepted and erased in the clif capability pass and lowering; the file is one lowering pass and stays cohesive.
+# Raised 2026-11-01: bounded conversation-list materialization adds capacity checks and shared recovery routing.
+# Raised 2026-11-01: deferred region-form sermo recovery reads and failure routing belong in the shared conversion lowerer.
+# Raised 2026-10-31: merged with the integration branch; exact size.
+# Raised 2026-10-31 to 279500: deferred conversation recoveries now branch into
+# their detached regions after materialization; keep the lowering pass cohesive.
+# Raised 2026-11-01 (batch 20 merge): the clif recovery fix (3dc6f205-1) grew the
+# lowering again; exact merged size, no headroom.
+# 2026-10-31: the SPARC equilibrium fixture is source data the simulation reads, not a raw output.
+# 2026-10-31: the Thai grammar reference crossed the threshold with the kernel eligibility rows
+# Raised 2026-11-01: the device-region prose names target-specific loop-control refusal.
+# Raised for the explicit iteration-clause production and shifted grammar references.
+# Raised to include the generated English tensor edge-policy explanation.
+# Raised for the generated raw-bits list shorthand reference.
+# 2026-11-06: the combined size-witness prose and canonical section-order rendering; plus 1 KiB margin.
+# Raised 2026-11-09 for the standard math notation productions (trig prefix words, π and ℯ); plus 1 KiB margin.
+# Raised 2026-11-02 to 282540: the name-hole ruling prose and productions in the generated grammar; plus 1 KiB margin.
+# Generated grammar render: the prior ceiling was 104 bytes below its current canonical size.
+# Raised 2026-11-22 to 287371: the genus-rest carrier prose in the generated grammar; plus 1 KiB margin.
+# Raised 2026-11-24 to 288442: the math-word shadowing rule prose in the generated grammar; plus 1 KiB margin.
+# Raised 2026-11-25 to 289494: the lockstep reduction head prose in the generated grammar.
+# Raised 2026-11-24 to 288490: the AIR-lane run-time-id gather prose in the
+# generated grammar; exact size.
+# Raised 2026-11-25 for the grouped arg-extrema ruling and lockstep reduction head prose in the generated grammar; +1 KiB.
+# Raised 2026-11-27 for carried-reduction grammar prose in the generated grammar; +1 KiB.
+# Raised 2026-11-25 for the lower-case conversion policy words in the generated grammar; +1 KiB.
+# Raised 2026-11-25 for the host thread-lane effect and escaping-error rule prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2216: `int`/`numerus` ranged policy width and host `apud` binder prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #436: `responsum` keyword and `@ answer` / `receive` / `iterator` prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2547: `signatus` / `insignatus` generic parameter rows and prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2549: optional byte-order clause on 8-bit byte-list rows prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2550: `bits` generic parameter rows and prose in the generated grammar; exact size.
+# Raised 2026-11-26 for #2561: non-native fixed-width integers (`u1`..`u63`, `i2`..`i63`) and packed tensor rows in the generated grammar; exact size.
+# Raised 2026-11-26 for #2591: `liber`/`purus` postfix modifier rows in the generated grammar; exact size.
+# Raised 2026-11-27 for annotation contract target/manifest prose: opt-in field
+# attachments and target-specific emission, rendered in all locale EBNF files.
+# Raised 2026-11-27 for #2514: `filum lane` directive prose and productions in the generated grammar; exact size.
+# Updated 2026-11-27 after the locale-invariant tensor copy-into diagnostic shrink; current merged size includes annotation-contract prose.
+# Updated 2026-11-27 for #2064: rounding delimiter sugar and standard scalar numeric names in generated grammar; exact size.
+# Raised to the generated grammar size for implied ascending range semantics.
+# Generated bounded-value acquisition and capture guidance.
+# Generated pending policy-generic syntax guidance.
+# Raised for the canonical transpose glyph in the generated EBNF renders (+53 bytes each).
+# Exact generated size after shaped-arrow grammar additions.
+# Raised 2026-11-28 to exact size: added contextual `fer` row and `cum` pairing updates (#4410) plus `param_float_type` (#3904).
+# Exact generated size after `<via V>` policy-generic grammar productions (#3927).
+# 2026-11-29: raised for COMPLEX_WIDTH_SUGAR (`cf32`, `cf64`) in width_type_sugar (#3910).
+# 2026-11-29: localized generated EBNF renders carry the new character classification definitions.
+# Raised 2026-11-29 to exact size: the retired keyed copy-sort method prose (its sort-expression replacement).
+# Generated reducta binder conversion grammar adds 32 bytes.
+# Raised 2026-11-29 for the ruled indexed-operation and policy-generic prose (#4781); exact size.
+# Generated grammar: per-pack responsum annotation dispatch clarification.
+# Generated byte-view language guidance.
+# Raised 2026-11-29 for the scoped `∈` policy-domain and `via P = member` default productions and prose.
+# Raised 2026-11-29 for the complex tensor byte codec prose in the generated grammar; exact size.
+# Raised 2026-11-29 for the `unbounded_range` production (#4940).
+# 2026-11-30: all seven generated EBNF renders raised to exact size for the
+# `<via>` policy-word tensor method rows and their retired-name diagnostics.
+# Scoped policy-domain lowering prose in the generated grammar; exact size.
+# Generated bounded parameter-return guidance; exact size.
+# Generated membership and subset checking prose.
+# Generated scan operator alternatives in the normative grammar.
+# Generated C lockstep reduction prose; exact size.
+# Generated integer format-specification prose; exact size.
+# Generated parameterized integer grammar and bounds prose; exact size.
+# Generated readonly modifier documentation; exact size.
+# Generated readonly closure and function-type qualifier.
+# Generated bounded-buffer sharing prose; exact size.
+# Generated output-word shadowing rule; exact size.
+# Raised for math-word spacing-insensitive `(` prose (#5707).
+# Raised for unranged saturating<F> grammar prose (#5600).
+# Exact generated size after deprecated I/O and console guidance.
+# Generated comma-arm grammar render; exact size.
+# Generated structural equality prose.
+# Generated finite value-class clarification and filum group directive; exact size.
+# Raised 2026-12-01 to exact size: the retired `et` lockstep-join prose in the generated grammar.
+# Localized finite value-class spelling; exact generated size.
+# Raised 2026-12-01 for the symbolic tensor formata count-proof prose; exact generated size.
+# Generated reshape-hole inference prose and written-range contract; exact render size.
+# Generated math-word shadowing clarification; exact render size.
+# Generated contiguous tensor window prose and list constructor documentation; exact render size.
+# Generated interface associated size declaration.
+# Raised for reciprocal-root intrinsic and generated grammar.
+# Generated tensor rope/softmax policy-domain forwarding prose (#5527); exact render size.
+# Generated dynamic range admission clarification; exact render size.
+# Generated policy inference hole (`via _`) grammar and prose (#5374); exact render size.
+# Generated via-slot policy parameter productions (`| IDENTIFIER` on reducta_op, scan_op, sort_direction, #6671); exact render size.
+# Generated list sort direction policy prose (#4935); exact render size.
+# Generated compile-time policy dispatch prose (#5276); exact render size.
+# Generated policy inference (`via _`) prose update (#5375); exact render size.
+# Generated C lockstep carrier documentation; exact render size.
+# Generated set inclusion glyphs (`⊂`, `⊆`, `⊃`, `⊇`) prose and grammar update (#4537); exact render size.
+# 2026-12-01: square lattice comparison glyphs (⊏/⊑/⊐/⊒) and prose added in #4544.
+# Generated `for ... until` (`donec`) stop-guard grammar production (#4939); exact render size.
+# Generated range inclusion (`⊂`, `⊆`, `⊃`, `⊇`) prose update (#4538); exact render size.
+# 2026-12-01: bounded capacity `[...]` grammar production and prose updates (#5671).
+# Generated runtime construction arrow (`←`/`↤`) grammar production (#5632); exact render size.
+# 2026-12-01: EBNF renders grew for @ faber directive productions.
+# Raised for postfix generis/static callable modifier grammar and prose (#5716).
+# Raised for parameterized decimal[W, S] / <decimal D> (#5613).
+# Raised for scalar gelu/silu prose update (#3987).
+# Generated grammar render includes copy-marked array element prose.
+# Raised for #5622 wide static widths (i128..b512 shorthands and CLIF wide-int conversion).
+# Generated numeric width constants prose in the normative grammar.
+# Raised 2026-12-02 for math-word tight-minus, universal square-comparison, and sink trapping prose; exact render size.
+# Raised 2026-12-03 for the qualified mixed implied-zero/explicit lockstep range head prose; exact render size.
+# Raised 2026-12-03 for bounded reference view escape rules prose; exact render size.
+# Generated lockstep range rule correction; exact render size.
+# Generated S-expression IR section grammar; exact render size.
+# Generated fac discipline grammar and prose; exact render size.
+# Generated bounded-view prose and locale renders; exact render size.
+# Generated empty-implied-range qualification; exact render size.
+# Generated range-head prose qualification (+226 bytes).
+# Generated bounded-view escaping-store qualification; exact render size.
+# Generated nested range entry clarification (+181 bytes).
+# Generated grammar includes the tuple sort-key documentation.
+# Generated symbolic integer widening prose; exact render size.
+# Generated conversion-hint policy-word prose (+56 bytes); exact render size.
+# Generated grammar render includes the attention policy note.
+# Generated E1835 carried-field restriction prose; exact render size.
+# Generated field-map production and locale render; exact render size.
+# Regenerated indexed gather and scatter CPU semantics.
+# Exact size after list bisect/position emission and generated grammar updates.
+# Generated latex_explain_section production and file-section prose; exact render size.
+# 2026-12-10: generated EBNF renders carry the license_section production and file-section prose; exact render size.
+# 2026-12-13: tensor topk contract added to grammar prose (#14385); exact render size.
+# Raised 2026-11-06 for the combined size-witness prose and canonical section-order rendering; plus 1 KiB margin.
+# Raised 2026-11-09 for the standard math notation productions (trig prefix words, π and ℯ); plus 1 KiB margin.
+# Raised 2026-11-02 to 281157: the name-hole ruling prose and productions in the generated grammar; plus 1 KiB margin.
+# Generated grammar render: the prior ceiling was 104 bytes below its current canonical size.
+# Raised 2026-11-22 to 285778: the genus-rest carrier prose in the generated grammar; plus 1 KiB margin.
+# Raised 2026-11-24 to 286849: the math-word shadowing rule prose in the generated grammar; plus 1 KiB margin.
+# Raised 2026-11-25 to 287895: the lockstep reduction head prose in the generated grammar.
+# Raised 2026-11-24 to 286900: the AIR-lane run-time-id gather prose in the
+# generated grammar; exact size.
+# Raised 2026-11-25 for the grouped arg-extrema ruling and lockstep reduction head prose in the generated grammar; +1 KiB.
+# Raised 2026-11-27 for carried-reduction grammar prose in the generated grammar; +1 KiB.
+# Raised 2026-11-25 for the lower-case conversion policy words in the generated grammar; +1 KiB.
+# Raised 2026-11-25 for the host thread-lane effect and escaping-error rule prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2216: `int`/`numerus` ranged policy width and host `apud` binder prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #436: `responsum` keyword and `@ answer` / `receive` / `iterator` prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2547: `signatus` / `insignatus` generic parameter rows and prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2549: optional byte-order clause on 8-bit byte-list rows prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2550: `bits` generic parameter rows and prose in the generated grammar; exact size.
+# Raised 2026-11-26 for #2561: non-native fixed-width integers (`u1`..`u63`, `i2`..`i63`) and packed tensor rows in the generated grammar; exact size.
+# Raised 2026-11-26 for #2591: `liber`/`purus` postfix modifier rows in the generated grammar; exact size.
+# Raised 2026-11-27 for #2514: `filum lane` directive prose and productions in the generated grammar; exact size.
+# Updated 2026-11-27 after the locale-invariant tensor copy-into diagnostic shrink; current merged size includes annotation-contract prose.
+# Updated 2026-11-27 for #2064: rounding delimiter sugar and standard scalar numeric names in generated grammar; exact size.
+# Raised to the generated grammar size for implied ascending range semantics.
+# Generated bounded-value acquisition and capture guidance.
+# Generated pending policy-generic syntax guidance.
+# Raised for the canonical transpose glyph in the generated EBNF renders (+53 bytes each).
+# Exact generated size after shaped-arrow grammar additions.
+# Raised 2026-11-28 to exact size: added contextual `fer` row and `cum` pairing updates (#4410) plus `param_float_type` (#3904).
+# Exact generated size after `<via V>` policy-generic grammar productions (#3927).
+# 2026-11-29: raised for COMPLEX_WIDTH_SUGAR (`cf32`, `cf64`) in width_type_sugar (#3910).
+# 2026-11-29: localized generated EBNF renders carry the new character classification definitions.
+# Raised 2026-11-29 to exact size: the retired keyed copy-sort method prose (its sort-expression replacement).
+# Generated reducta binder conversion grammar adds 32 bytes.
+# Raised 2026-11-29 for the ruled indexed-operation and policy-generic prose (#4781); exact size.
+# Generated grammar: per-pack responsum annotation dispatch clarification.
+# Generated byte-view language guidance.
+# Raised 2026-11-29 for the scoped `∈` policy-domain and `via P = member` default productions and prose.
+# Raised 2026-11-29 for the complex tensor byte codec prose in the generated grammar; exact size.
+# Raised 2026-11-29 for the `unbounded_range` production (#4940).
+# Scoped policy-domain lowering prose in the generated grammar; exact size.
+# Generated bounded parameter-return guidance; exact size.
+# Generated membership and subset checking prose.
+# Generated scan operator alternatives in the normative grammar.
+# Generated C lockstep reduction prose; exact size.
+# Generated integer format-specification prose; exact size.
+# Generated parameterized integer grammar and bounds prose; exact size.
+# Generated readonly modifier documentation; exact size.
+# Generated readonly closure and function-type qualifier.
+# Generated bounded-buffer sharing prose; exact size.
+# Generated output-word shadowing rule; exact size.
+# Raised for math-word spacing-insensitive `(` prose (#5707).
+# Raised for unranged saturating<F> grammar prose (#5600).
+# Exact generated size after deprecated I/O and console guidance.
+# Generated comma-arm grammar render; exact size.
+# Generated structural equality prose.
+# Generated finite value-class clarification and filum group directive; exact size.
+# Raised 2026-12-01 to exact size: the retired `et` lockstep-join prose in the generated grammar.
+# Localized finite value-class spelling; exact generated size.
+# Raised 2026-12-01 for the symbolic tensor formata count-proof prose; exact generated size.
+# Generated reshape-hole inference prose and written-range contract; exact render size.
+# Generated math-word shadowing clarification; exact render size.
+# Generated contiguous tensor window prose and list constructor documentation; exact render size.
+# Generated interface associated size declaration.
+# Raised for reciprocal-root intrinsic and generated grammar.
+# Generated tensor rope/softmax policy-domain forwarding prose (#5527); exact render size.
+# Generated dynamic range admission clarification; exact render size.
+# Generated policy inference hole (`via _`) grammar and prose (#5374); exact render size.
+# Generated via-slot policy parameter productions (#6671); exact render size.
+# Generated list sort direction policy prose (#4935); exact render size.
+# Generated compile-time policy dispatch prose (#5276); exact render size.
+# Generated policy inference (`via _`) prose update (#5375); exact render size.
+# Generated C lockstep carrier documentation; exact render size.
+# Generated set inclusion glyphs (`⊂`, `⊆`, `⊃`, `⊇`) prose and grammar update (#4537); exact render size.
+# 2026-12-01: square lattice comparison glyphs (⊏/⊑/⊐/⊒) and prose added in #4544.
+# Generated `for ... until` (`donec`) stop-guard grammar production (#4939); exact render size.
+# Generated range inclusion (`⊂`, `⊆`, `⊃`, `⊇`) prose update (#4538); exact render size.
+# 2026-12-01: bounded capacity `[...]` grammar production and prose updates (#5671).
+# Generated runtime construction arrow (`←`/`↤`) grammar production (#5632); exact render size.
+# 2026-12-01: EBNF renders grew for @ faber directive productions.
+# Raised for parameterized decimal[W, S] / <decimal D> (#5613).
+# Raised for scalar gelu/silu prose update (#3987).
+# Generated grammar render includes copy-marked array element prose.
+# Raised for #5622 wide static widths (i128..b512 shorthands and CLIF wide-int conversion).
+# Generated numeric width constants prose in the normative grammar.
+# Raised 2026-12-02 for math-word tight-minus, universal square-comparison, and sink trapping prose; exact render size.
+# Raised 2026-12-03 for the qualified mixed implied-zero/explicit lockstep range head prose; exact render size.
+# Raised 2026-12-03 for bounded reference view escape rules prose; exact render size.
+# Generated lockstep range rule correction; exact render size.
+# Generated S-expression IR section grammar; exact render size.
+# Generated fac discipline grammar and prose; exact render size.
+# Generated bounded-view prose and locale renders; exact render size.
+# Generated empty-implied-range qualification; exact render size.
+# Generated range-head prose qualification (+226 bytes).
+# Generated bounded-view escaping-store qualification; exact render size.
+# Generated nested range entry clarification (+181 bytes).
+# Generated grammar includes the tuple sort-key documentation.
+# Generated symbolic integer widening prose; exact render size.
+# Generated conversion-hint policy-word prose (+56 bytes); exact render size.
+# Generated grammar render includes the attention policy note.
+# Generated E1835 carried-field restriction prose; exact render size.
+# Generated field-map production and locale render; exact render size.
+# Regenerated indexed gather and scatter CPU semantics.
+# Exact size after list bisect/position emission and generated grammar updates.
+# Generated latex_explain_section production and file-section prose; exact render size.
+# 2026-12-10: generated EBNF renders carry the license_section production and file-section prose; exact render size.
+# 2026-12-13: tensor topk contract added to grammar prose (#14385); exact render size.
+# The generated Hindi grammar reference crosses the threshold with the raw-bits list shorthand.
+# Raised 2026-11-06 for the combined size-witness prose and canonical section-order rendering; plus 1 KiB margin.
+# Raised 2026-11-09 for the standard math notation productions (trig prefix words, π and ℯ); plus 1 KiB margin.
+# Raised 2026-11-02 to 269244: the name-hole ruling prose and productions in the generated grammar; plus 1 KiB margin.
+# Generated grammar render: the prior ceiling was 104 bytes below its current canonical size.
+# Raised 2026-11-22 to 273768: the genus-rest carrier prose in the generated grammar; plus 1 KiB margin.
+# Raised 2026-11-24 to 274839: the math-word shadowing rule prose in the generated grammar; plus 1 KiB margin.
+# Raised 2026-11-25 to 275783: the lockstep reduction head prose in the generated grammar.
+# Raised 2026-11-24 to 274840: the AIR-lane run-time-id gather prose in the
+# generated grammar; exact size.
+# Raised 2026-11-25 for the grouped arg-extrema ruling and lockstep reduction head prose in the generated grammar; +1 KiB.
+# Raised 2026-11-27 for carried-reduction grammar prose in the generated grammar; +1 KiB.
+# Raised 2026-11-27 for the bounded-buffer ref freeze prose in the generated grammar; exact size.
+# Raised for #500: `magnitudo _` replaced `size _` in `la` rows of the generated grammar; exact size.
+# Raised 2026-11-25 for console.out/console.err sink prose in the generated grammar; exact size.
+# Raised 2026-11-25 for the host thread-lane effect and escaping-error rule prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2216: `int`/`numerus` ranged policy width and host `apud` binder prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #436: `responsum` keyword and `@ answer` / `receive` / `iterator` prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2547: `signatus` / `insignatus` generic parameter rows and prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2549: optional byte-order clause on 8-bit byte-list rows prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2550: `bits` generic parameter rows and prose in the generated grammar; exact size.
+# Raised 2026-11-26 for #2561: non-native fixed-width integers (`u1`..`u63`, `i2`..`i63`) and packed tensor rows in the generated grammar; exact size.
+# Raised 2026-11-27 for #2514: `filum lane` directive prose and productions in the generated grammar; exact size.
+# Updated 2026-11-27 after the locale-invariant tensor copy-into diagnostic shrink; current merged size includes annotation-contract prose.
+# Updated 2026-11-27 for #2064: rounding delimiter sugar and standard scalar numeric names in generated grammar; exact size.
+# Raised to the generated grammar size for implied ascending range semantics.
+# Generated bounded-value acquisition and capture guidance.
+# Generated pending policy-generic syntax guidance.
+# Raised for the canonical transpose glyph in the generated EBNF renders (+53 bytes each).
+# Exact generated size after shaped-arrow grammar additions.
+# Raised 2026-11-28 to exact size: added contextual `fer` row and `cum` pairing updates (#4410) plus `param_float_type` (#3904).
+# Exact generated size after `<via V>` policy-generic grammar productions (#3927).
+# 2026-11-29: raised for COMPLEX_WIDTH_SUGAR (`cf32`, `cf64`) in width_type_sugar (#3910).
+# 2026-11-29: localized generated EBNF renders carry the new character classification definitions.
+# Raised 2026-11-29 to exact size: the retired keyed copy-sort method prose (its sort-expression replacement).
+# Generated reducta binder conversion grammar adds 32 bytes.
+# Raised 2026-11-29 for the ruled indexed-operation and policy-generic prose (#4781); exact size.
+# Generated grammar: per-pack responsum annotation dispatch clarification.
+# Generated byte-view language guidance.
+# Raised 2026-11-29 for the scoped `∈` policy-domain and `via P = member` default productions and prose.
+# Raised 2026-11-29 for the complex tensor byte codec prose in the generated grammar; exact size.
+# Raised 2026-11-29 for the `unbounded_range` production (#4940).
+# Scoped policy-domain lowering prose in the generated grammar; exact size.
+# Generated bounded parameter-return guidance; exact size.
+# Generated membership and subset checking prose.
+# Generated scan operator alternatives in the normative grammar.
+# Generated C lockstep reduction prose; exact size.
+# Generated integer format-specification prose; exact size.
+# Generated parameterized integer grammar and bounds prose; exact size.
+# Generated readonly modifier documentation; exact size.
+# Generated readonly closure and function-type qualifier.
+# Generated bounded-buffer sharing prose; exact size.
+# Generated output-word shadowing rule; exact size.
+# Raised for math-word spacing-insensitive `(` prose (#5707).
+# Raised for unranged saturating<F> grammar prose (#5600).
+# Exact generated size after deprecated I/O and console guidance.
+# Generated comma-arm grammar render; exact size.
+# Generated structural equality prose.
+# Generated finite value-class clarification and filum group directive; exact size.
+# Raised 2026-12-01 to exact size: the retired `et` lockstep-join prose in the generated grammar.
+# Localized finite value-class spelling; exact generated size.
+# Raised 2026-12-01 for the symbolic tensor formata count-proof prose; exact generated size.
+# Generated reshape-hole inference prose and written-range contract; exact render size.
+# Generated math-word shadowing clarification; exact render size.
+# Generated contiguous tensor window prose and list constructor documentation; exact render size.
+# Generated interface associated size declaration.
+# Raised for reciprocal-root intrinsic and generated grammar.
+# Generated tensor rope/softmax policy-domain forwarding prose (#5527); exact render size.
+# Generated dynamic range admission clarification; exact render size.
+# Generated policy inference hole (`via _`) grammar and prose (#5374); exact render size.
+# Generated via-slot policy parameter productions (#6671); exact render size.
+# Generated compile-time policy dispatch prose (#5276); exact render size.
+# Generated policy inference (`via _`) prose update (#5375); exact render size.
+# Generated C lockstep carrier documentation; exact render size.
+# Generated set inclusion glyphs (`⊂`, `⊆`, `⊃`, `⊇`) prose and grammar update (#4537); exact render size.
+# 2026-12-01: square lattice comparison glyphs (⊏/⊑/⊐/⊒) and prose added in #4544.
+# Generated `for ... until` (`donec`) stop-guard grammar production (#4939); exact render size.
+# Generated range inclusion (`⊂`, `⊆`, `⊃`, `⊇`) prose update (#4538); exact render size.
+# 2026-12-01: bounded capacity `[...]` grammar production and prose updates (#5671).
+# Generated runtime construction arrow (`←`/`↤`) grammar production (#5632); exact render size.
+# 2026-12-01: EBNF renders grew for @ faber directive productions.
+# Raised for parameterized decimal[W, S] / <decimal D> (#5613).
+# Raised for scalar gelu/silu prose update (#3987).
+# Generated grammar render includes copy-marked array element prose.
+# Raised for #5622 wide static widths (i128..b512 shorthands and CLIF wide-int conversion).
+# Generated numeric width constants prose in the normative grammar.
+# Raised 2026-12-02 for math-word tight-minus, universal square-comparison, and sink trapping prose; exact render size.
+# Raised 2026-12-03 for the qualified mixed implied-zero/explicit lockstep range head prose; exact render size.
+# Raised 2026-12-03 for bounded reference view escape rules prose; exact render size.
+# Generated lockstep range rule correction; exact render size.
+# Generated S-expression IR section grammar; exact render size.
+# Generated fac discipline grammar and prose; exact render size.
+# Generated bounded-view prose and locale renders; exact render size.
+# Generated empty-implied-range qualification; exact render size.
+# Generated range-head prose qualification (+226 bytes).
+# Generated bounded-view escaping-store qualification; exact render size.
+# Generated nested range entry clarification (+181 bytes).
+# Generated grammar includes the tuple sort-key documentation.
+# Generated symbolic integer widening prose; exact render size.
+# Generated conversion-hint policy-word prose (+56 bytes); exact render size.
+# Generated grammar render includes the attention policy note.
+# Generated E1835 carried-field restriction prose; exact render size.
+# Generated field-map production and locale render; exact render size.
+# Regenerated indexed gather and scatter CPU semantics.
+# Exact size after list bisect/position emission and generated grammar updates.
+# Generated latex_explain_section production and file-section prose; exact render size.
+# 2026-12-09: generated EBNF renders carry the coalescing glyph alternative in vel_expr (+71 bytes each).
+# 2026-12-10: generated EBNF renders carry the license_section production and file-section prose; exact render size.
+# 2026-12-13: tensor topk contract added to grammar prose (#14385); exact render size.
+# 2026-12-11: sealed Hebrew reader locale pack; generated EBNF.he.md render; exact size.
+# 2026-12-13: tensor topk contract added to grammar prose (#14385); exact render size.
+# Raised 2026-11-06 for the combined size-witness prose and canonical section-order rendering; plus 1 KiB margin.
+# Raised 2026-11-09 for the standard math notation productions (trig prefix words, π and ℯ); plus 1 KiB margin.
+# Raised 2026-11-02 to 269641: the name-hole ruling prose and productions in the generated grammar; plus 1 KiB margin.
+# Generated grammar render: the prior ceiling was 104 bytes below its current canonical size.
+# Raised 2026-11-22 to 273992: the genus-rest carrier prose in the generated grammar; plus 1 KiB margin.
+# Raised 2026-11-24 to 275063: the math-word shadowing rule prose in the generated grammar; plus 1 KiB margin.
+# Raised 2026-11-25 to 276017: the lockstep reduction head prose in the generated grammar.
+# Raised 2026-11-24 to 275064: the AIR-lane run-time-id gather prose in the
+# generated grammar; exact size.
+# Raised 2026-11-25 for the grouped arg-extrema ruling and lockstep reduction head prose in the generated grammar; +1 KiB.
+# Raised 2026-11-27 for carried-reduction grammar prose in the generated grammar; +1 KiB.
+# Raised 2026-11-25 for the lower-case conversion policy words in the generated grammar; +1 KiB.
+# Raised 2026-11-25 for the host thread-lane effect and escaping-error rule prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2216: `int`/`numerus` ranged policy width and host `apud` binder prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #436: `responsum` keyword and `@ answer` / `receive` / `iterator` prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2547: `signatus` / `insignatus` generic parameter rows and prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2549: optional byte-order clause on 8-bit byte-list rows prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2550: `bits` generic parameter rows and prose in the generated grammar; exact size.
+# Raised 2026-11-26 for #2561: non-native fixed-width integers (`u1`..`u63`, `i2`..`i63`) and packed tensor rows in the generated grammar; exact size.
+# Raised 2026-11-27 for #2514: `filum lane` directive prose and productions in the generated grammar; exact size.
+# Updated 2026-11-27 after the locale-invariant tensor copy-into diagnostic shrink; current merged size includes annotation-contract prose.
+# Updated 2026-11-27 for #2064: rounding delimiter sugar and standard scalar numeric names in generated grammar; exact size.
+# Raised to the generated grammar size for implied ascending range semantics.
+# Generated bounded-value acquisition and capture guidance.
+# Generated pending policy-generic syntax guidance.
+# Raised for the canonical transpose glyph in the generated EBNF renders (+53 bytes each).
+# Exact generated size after shaped-arrow grammar additions.
+# Raised 2026-11-28 to exact size: added contextual `fer` row and `cum` pairing updates (#4410) plus `param_float_type` (#3904).
+# Exact generated size after `<via V>` policy-generic grammar productions (#3927).
+# 2026-11-29: raised for COMPLEX_WIDTH_SUGAR (`cf32`, `cf64`) in width_type_sugar (#3910).
+# 2026-11-29: localized generated EBNF renders carry the new character classification definitions.
+# Raised 2026-11-29 to exact size: the retired keyed copy-sort method prose (its sort-expression replacement).
+# Generated reducta binder conversion grammar adds 32 bytes.
+# Raised 2026-11-29 for the ruled indexed-operation and policy-generic prose (#4781); exact size.
+# Generated grammar: per-pack responsum annotation dispatch clarification.
+# Generated byte-view language guidance.
+# Raised 2026-11-29 for the scoped `∈` policy-domain and `via P = member` default productions and prose.
+# Raised 2026-11-29 for the complex tensor byte codec prose in the generated grammar; exact size.
+# Raised 2026-11-29 for the `unbounded_range` production (#4940).
+# Scoped policy-domain lowering prose in the generated grammar; exact size.
+# Generated bounded parameter-return guidance; exact size.
+# Generated membership and subset checking prose.
+# Generated scan operator alternatives in the normative grammar.
+# Generated C lockstep reduction prose; exact size.
+# Generated integer format-specification prose; exact size.
+# Generated parameterized integer grammar and bounds prose; exact size.
+# Generated readonly modifier documentation; exact size.
+# Generated readonly closure and function-type qualifier.
+# Generated bounded-buffer sharing prose; exact size.
+# Generated output-word shadowing rule; exact size.
+# Raised for math-word spacing-insensitive `(` prose (#5707).
+# Raised for unranged saturating<F> grammar prose (#5600).
+# Exact generated size after deprecated I/O and console guidance.
+# Generated comma-arm grammar render; exact size.
+# Generated structural equality prose.
+# Generated finite value-class clarification and filum group directive; exact size.
+# Raised 2026-12-01 to exact size: the retired `et` lockstep-join prose in the generated grammar.
+# Localized finite value-class spelling; exact generated size.
+# Raised 2026-12-01 for the symbolic tensor formata count-proof prose; exact generated size.
+# Generated reshape-hole inference prose and written-range contract; exact render size.
+# Generated math-word shadowing clarification; exact render size.
+# Generated contiguous tensor window prose and list constructor documentation; exact render size.
+# Generated interface associated size declaration.
+# Raised for reciprocal-root intrinsic and generated grammar.
+# Generated tensor rope/softmax policy-domain forwarding prose (#5527); exact render size.
+# Generated dynamic range admission clarification; exact render size.
+# Generated policy inference hole (`via _`) grammar and prose (#5374); exact render size.
+# Generated via-slot policy parameter productions (#6671); exact render size.
+# Generated compile-time policy dispatch prose (#5276); exact render size.
+# Generated policy inference (`via _`) prose update (#5375); exact render size.
+# Generated C lockstep carrier documentation; exact render size.
+# Generated set inclusion glyphs (`⊂`, `⊆`, `⊃`, `⊇`) prose and grammar update (#4537); exact render size.
+# 2026-12-01: square lattice comparison glyphs (⊏/⊑/⊐/⊒) and prose added in #4544.
+# Generated `for ... until` (`donec`) stop-guard grammar production (#4939); exact render size.
+# Generated range inclusion (`⊂`, `⊆`, `⊃`, `⊇`) prose update (#4538); exact render size.
+# 2026-12-01: bounded capacity `[...]` grammar production and prose updates (#5671).
+# Generated runtime construction arrow (`←`/`↤`) grammar production (#5632); exact render size.
+# 2026-12-01: EBNF renders grew for @ faber directive productions.
+# Raised for parameterized decimal[W, S] / <decimal D> (#5613).
+# Raised for scalar gelu/silu prose update (#3987).
+# Generated grammar render includes copy-marked array element prose.
+# Raised for #5622 wide static widths (i128..b512 shorthands and CLIF wide-int conversion).
+# Generated numeric width constants prose in the normative grammar.
+# Raised 2026-12-02 for math-word tight-minus, universal square-comparison, and sink trapping prose; exact render size.
+# Raised 2026-12-03 for the qualified mixed implied-zero/explicit lockstep range head prose; exact render size.
+# Raised 2026-12-03 for bounded reference view escape rules prose; exact render size.
+# Generated lockstep range rule correction; exact render size.
+# Generated S-expression IR section grammar; exact render size.
+# Generated fac discipline grammar and prose; exact render size.
+# Generated bounded-view prose and locale renders; exact render size.
+# Generated empty-implied-range qualification; exact render size.
+# Generated range-head prose qualification (+226 bytes).
+# Generated bounded-view escaping-store qualification; exact render size.
+# Generated nested range entry clarification (+181 bytes).
+# Generated grammar includes the tuple sort-key documentation.
+# Generated symbolic integer widening prose; exact render size.
+# Generated conversion-hint policy-word prose (+56 bytes); exact render size.
+# Generated grammar render includes the attention policy note.
+# Generated E1835 carried-field restriction prose; exact render size.
+# Generated field-map production and locale render; exact render size.
+# Regenerated indexed gather and scatter CPU semantics.
+# Exact size after list bisect/position emission and generated grammar updates.
+# Generated latex_explain_section production and file-section prose; exact render size.
+# 2026-12-10: generated EBNF renders carry the license_section production and file-section prose; exact render size.
+# 2026-12-13: tensor topk contract added to grammar prose (#14385); exact render size.
+# 2026-11-01: the issue-only locale diagnostic groups fix grew locale/la/pack.toml by 222 bytes (missing-parent rows admitted).
+# 2026-11-04: `+++ faber test` sections added the
+# SEM001 test_section_module_private row; en/la carry it in English, hi and
+# th-TH translate it. The EBNF.hi.md and EBNF.th-TH.md renders also grew
+# (FABER_TEST_MARKER production), but they were already over their ceilings
+# at base - documented base red, growth reported, ceilings untouched.
+# 2026-11-04: oracle-in-file arc (operator ruling): qr-static carries its full
+# 28710-line reference-lane stdout oracle in-file (deterministic frame stream).
+# The generated grammar reference crosses the threshold with the standard math notation productions (2026-11-09); plus 1 KiB margin.
+# Raised 2026-11-02 to 265728: the name-hole ruling prose and productions in the generated grammar; plus 1 KiB margin.
+# Generated grammar render: the prior ceiling was 104 bytes below its current canonical size.
+# Raised 2026-11-22 to 270016: the genus-rest carrier prose in the generated grammar; plus 1 KiB margin.
+# Raised 2026-11-24 to 271087: the math-word shadowing rule prose in the generated grammar; plus 1 KiB margin.
+# Raised 2026-11-25 for the grouped arg-extrema ruling and lockstep reduction head prose in the generated grammar; +1 KiB.
+# Raised 2026-11-27 for carried-reduction grammar prose in the generated grammar; +1 KiB.
+# Raised 2026-11-27 for the bounded-buffer ref freeze prose in the generated grammar; exact size.
+# Raised for #500: `magnitudo _` replaced `size _` in `la` rows of the generated grammar; exact size.
+# Raised 2026-11-25 for console.out/console.err sink prose in the generated grammar; exact size.
+# Raised 2026-11-25 for the host thread-lane effect and escaping-error rule prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2216: `int`/`numerus` ranged policy width and host `apud` binder prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #436: `responsum` keyword and `@ answer` / `receive` / `iterator` prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2547: `signatus` / `insignatus` generic parameter rows and prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2549: optional byte-order clause on 8-bit byte-list rows prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2550: `bits` generic parameter rows and prose in the generated grammar; exact size.
+# Raised 2026-11-26 for #2561: non-native fixed-width integers (`u1`..`u63`, `i2`..`i63`) and packed tensor rows in the generated grammar; exact size.
+# Raised 2026-11-27 for #2514: `filum lane` directive prose and productions in the generated grammar; exact size.
+# Updated 2026-11-27 after the locale-invariant tensor copy-into diagnostic shrink; current merged size includes annotation-contract prose.
+# Updated 2026-11-27 for #2064: rounding delimiter sugar and standard scalar numeric names in generated grammar; exact size.
+# Raised to the generated grammar size for implied ascending range semantics.
+# Generated bounded-value acquisition and capture guidance.
+# Generated pending policy-generic syntax guidance.
+# Raised for the canonical transpose glyph in the generated EBNF renders (+53 bytes each).
+# Exact generated size after shaped-arrow grammar additions.
+# Raised 2026-11-28 to exact size: added contextual `fer` row and `cum` pairing updates (#4410) plus `param_float_type` (#3904).
+# Exact generated size after `<via V>` policy-generic grammar productions (#3927).
+# 2026-11-29: raised for COMPLEX_WIDTH_SUGAR (`cf32`, `cf64`) in width_type_sugar (#3910).
+# 2026-11-29: localized generated EBNF renders carry the new character classification definitions.
+# Generated reduction binder conversion grammar.
+# Raised 2026-11-29 to exact size: the retired keyed copy-sort method prose (its sort-expression replacement).
+# Raised 2026-11-29 for the ruled indexed-operation and policy-generic prose (#4781); exact size.
+# Generated grammar: per-pack responsum annotation dispatch clarification.
+# Generated byte-view language guidance.
+# Raised 2026-11-29 for the scoped `∈` policy-domain and `via P = member` default productions and prose.
+# Raised 2026-11-29 for the complex tensor byte codec prose in the generated grammar; exact size.
+# Raised 2026-11-29 for the `unbounded_range` production (#4940).
+# Scoped policy-domain lowering prose in the generated grammar; exact size.
+# Generated bounded parameter-return guidance; exact size.
+# Generated membership and subset checking prose.
+# Generated scan operator alternatives in the normative grammar.
+# Generated C lockstep reduction prose; exact size.
+# Generated integer format-specification prose; exact size.
+# Generated parameterized integer grammar and bounds prose; exact size.
+# Generated readonly modifier documentation; exact size.
+# Generated readonly closure and function-type qualifier.
+# Generated bounded-buffer sharing prose; exact size.
+# Generated output-word shadowing rule; exact size.
+# Raised for math-word spacing-insensitive `(` prose (#5707).
+# Raised for unranged saturating<F> grammar prose (#5600).
+# Exact generated size after deprecated I/O and console guidance.
+# Generated comma-arm grammar render; exact size.
+# Generated structural equality prose.
+# Generated finite value-class clarification and filum group directive; exact size.
+# Raised 2026-12-01 to exact size: the retired `et` lockstep-join prose in the generated grammar.
+# Localized finite value-class spelling; exact generated size.
+# Raised 2026-12-01 for the symbolic tensor formata count-proof prose; exact generated size.
+# Generated reshape-hole inference prose and written-range contract; exact render size.
+# Generated math-word shadowing clarification; exact render size.
+# Generated contiguous tensor window prose and list constructor documentation; exact render size.
+# Generated interface associated size declaration.
+# Raised for reciprocal-root intrinsic and generated grammar.
+# Generated tensor rope/softmax policy-domain forwarding prose (#5527); exact render size.
+# Generated dynamic range admission clarification; exact render size.
+# Generated policy inference hole (`via _`) grammar and prose (#5374); exact render size.
+# Generated via-slot policy parameter productions (#6671); exact render size.
+# Generated compile-time policy dispatch prose (#5276); exact render size.
+# Generated policy inference (`via _`) prose update (#5375); exact render size.
+# Generated C lockstep carrier documentation; exact render size.
+# Generated set inclusion glyphs (`⊂`, `⊆`, `⊃`, `⊇`) prose and grammar update (#4537); exact render size.
+# 2026-12-01: square lattice comparison glyphs (⊏/⊑/⊐/⊒) and prose added in #4544.
+# Generated `for ... until` (`donec`) stop-guard grammar production (#4939); exact render size.
+# Generated range inclusion (`⊂`, `⊆`, `⊃`, `⊇`) prose update (#4538); exact render size.
+# 2026-12-01: bounded capacity `[...]` grammar production and prose updates (#5671).
+# Generated runtime construction arrow (`←`/`↤`) grammar production (#5632); exact render size.
+# 2026-12-01: EBNF renders grew for @ faber directive productions.
+# Raised for parameterized decimal[W, S] / <decimal D> (#5613).
+# Raised for scalar gelu/silu prose update (#3987).
+# Generated grammar render includes copy-marked array element prose.
+# Raised for #5622 wide static widths (i128..b512 shorthands and CLIF wide-int conversion).
+# Generated numeric width constants prose in the normative grammar.
+# Raised 2026-12-02 for math-word tight-minus, universal square-comparison, and sink trapping prose; exact render size.
+# Raised 2026-12-03 for the qualified mixed implied-zero/explicit lockstep range head prose; exact render size.
+# Raised 2026-12-03 for bounded reference view escape rules prose; exact render size.
+# Generated lockstep range rule correction; exact render size.
+# Generated S-expression IR section grammar; exact render size.
+# Generated fac discipline grammar and prose; exact render size.
+# Generated bounded-view prose and locale renders; exact render size.
+# Generated empty-implied-range qualification; exact render size.
+# Generated range-head prose qualification (+226 bytes).
+# Generated bounded-view escaping-store qualification; exact render size.
+# Generated nested range entry clarification (+181 bytes).
+# Generated grammar includes the tuple sort-key documentation.
+# Generated symbolic integer widening prose; exact render size.
+# Generated conversion-hint policy-word prose (+56 bytes); exact render size.
+# Generated grammar render includes the attention policy note.
+# Generated E1835 carried-field restriction prose; exact render size.
+# Generated field-map production and locale render; exact render size.
+# Regenerated indexed gather and scatter CPU semantics.
+# Exact size after list bisect/position emission and generated grammar updates.
+# Generated latex_explain_section production and file-section prose; exact render size.
+# 2026-12-10: generated EBNF renders carry the license_section production and file-section prose; exact render size.
+# 2026-12-13: tensor topk contract added to grammar prose (#14385); exact render size.
+# The generated grammar reference crosses the threshold with the standard math notation productions (2026-11-09); plus 1 KiB margin.
+# Raised 2026-11-02 to 266187: the name-hole ruling prose and productions in the generated grammar; plus 1 KiB margin.
+# Generated grammar render: the prior ceiling was 104 bytes below its current canonical size.
+# Raised 2026-11-22 to 270493: the genus-rest carrier prose in the generated grammar; plus 1 KiB margin.
+# Raised 2026-11-24 to 271564: the math-word shadowing rule prose in the generated grammar; plus 1 KiB margin.
+# Raised 2026-11-25 for the grouped arg-extrema ruling and lockstep reduction head prose in the generated grammar; +1 KiB.
+# Raised 2026-11-27 for carried-reduction grammar prose in the generated grammar; +1 KiB.
+# Raised 2026-11-27 for the bounded-buffer ref freeze prose in the generated grammar; exact size.
+# Raised for #500: `magnitudo _` replaced `size _` in `la` rows of the generated grammar; exact size.
+# Raised 2026-11-25 for console.out/console.err sink prose in the generated grammar; exact size.
+# Raised 2026-11-25 for the host thread-lane effect and escaping-error rule prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2216: `int`/`numerus` ranged policy width and host `apud` binder prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #436: `responsum` keyword and `@ answer` / `receive` / `iterator` prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2547: `signatus` / `insignatus` generic parameter rows and prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2549: optional byte-order clause on 8-bit byte-list rows prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2550: `bits` generic parameter rows and prose in the generated grammar; exact size.
+# Raised 2026-11-26 for #2561: non-native fixed-width integers (`u1`..`u63`, `i2`..`i63`) and packed tensor rows in the generated grammar; exact size.
+# Raised 2026-11-27 for #2514: `filum lane` directive prose and productions in the generated grammar; exact size.
+# Updated 2026-11-27 after the locale-invariant tensor copy-into diagnostic shrink; current merged size includes annotation-contract prose.
+# Updated 2026-11-27 for #2064: rounding delimiter sugar and standard scalar numeric names in generated grammar; exact size.
+# Raised to the generated grammar size for implied ascending range semantics.
+# Generated bounded-value acquisition and capture guidance.
+# Generated pending policy-generic syntax guidance.
+# Raised for the canonical transpose glyph in the generated EBNF renders (+53 bytes each).
+# Exact generated size after shaped-arrow grammar additions.
+# Raised 2026-11-28 to exact size: added contextual `fer` row and `cum` pairing updates (#4410) plus `param_float_type` (#3904).
+# Exact generated size after `<via V>` policy-generic grammar productions (#3927).
+# 2026-11-29: raised for COMPLEX_WIDTH_SUGAR (`cf32`, `cf64`) in width_type_sugar (#3910).
+# 2026-11-29: localized generated EBNF renders carry the new character classification definitions.
+# Generated reduction binder conversion grammar.
+# Raised 2026-11-29 to exact size: the retired keyed copy-sort method prose (its sort-expression replacement).
+# Raised 2026-11-29 for the ruled indexed-operation and policy-generic prose (#4781); exact size.
+# Generated grammar: per-pack responsum annotation dispatch clarification.
+# Generated byte-view language guidance.
+# Raised 2026-11-29 for the scoped `∈` policy-domain and `via P = member` default productions and prose.
+# Raised 2026-11-29 for the complex tensor byte codec prose in the generated grammar; exact size.
+# Raised 2026-11-29 for the `unbounded_range` production (#4940).
+# Scoped policy-domain lowering prose in the generated grammar; exact size.
+# Generated bounded parameter-return guidance; exact size.
+# Generated membership and subset checking prose.
+# Generated scan operator alternatives in the normative grammar.
+# Generated C lockstep reduction prose; exact size.
+# Generated integer format-specification prose; exact size.
+# Generated parameterized integer grammar and bounds prose; exact size.
+# Generated readonly modifier documentation; exact size.
+# Generated readonly closure and function-type qualifier.
+# Generated bounded-buffer sharing prose; exact size.
+# Generated output-word shadowing rule; exact size.
+# Raised for math-word spacing-insensitive `(` prose (#5707).
+# Raised for unranged saturating<F> grammar prose (#5600).
+# Exact generated size after deprecated I/O and console guidance.
+# Generated comma-arm grammar render; exact size.
+# Generated structural equality prose.
+# Generated finite value-class clarification and filum group directive; exact size.
+# Raised 2026-12-01 to exact size: the retired `et` lockstep-join prose in the generated grammar.
+# Localized finite value-class spelling; exact generated size.
+# Raised 2026-12-01 for the symbolic tensor formata count-proof prose; exact generated size.
+# Generated reshape-hole inference prose and written-range contract; exact render size.
+# Generated math-word shadowing clarification; exact render size.
+# Generated contiguous tensor window prose and list constructor documentation; exact render size.
+# Generated interface associated size declaration.
+# Raised for reciprocal-root intrinsic and generated grammar.
+# Generated tensor rope/softmax policy-domain forwarding prose (#5527); exact render size.
+# Generated dynamic range admission clarification; exact render size.
+# Generated policy inference hole (`via _`) grammar and prose (#5374); exact render size.
+# Generated via-slot policy parameter productions (#6671); exact render size.
+# Generated compile-time policy dispatch prose (#5276); exact render size.
+# Generated policy inference (`via _`) prose update (#5375); exact render size.
+# Generated C lockstep carrier documentation; exact render size.
+# Generated set inclusion glyphs (`⊂`, `⊆`, `⊃`, `⊇`) prose and grammar update (#4537); exact render size.
+# 2026-12-01: square lattice comparison glyphs (⊏/⊑/⊐/⊒) and prose added in #4544.
+# Generated `for ... until` (`donec`) stop-guard grammar production (#4939); exact render size.
+# Generated range inclusion (`⊂`, `⊆`, `⊃`, `⊇`) prose update (#4538); exact render size.
+# 2026-12-01: bounded capacity `[...]` grammar production and prose updates (#5671).
+# Generated runtime construction arrow (`←`/`↤`) grammar production (#5632); exact render size.
+# 2026-12-01: EBNF renders grew for @ faber directive productions.
+# Raised for parameterized decimal[W, S] / <decimal D> (#5613).
+# Raised for scalar gelu/silu prose update (#3987).
+# Generated grammar render includes copy-marked array element prose.
+# Raised for #5622 wide static widths (i128..b512 shorthands and CLIF wide-int conversion).
+# Generated numeric width constants prose in the normative grammar.
+# Raised 2026-12-02 for math-word tight-minus, universal square-comparison, and sink trapping prose; exact render size.
+# Raised 2026-12-03 for the qualified mixed implied-zero/explicit lockstep range head prose; exact render size.
+# Raised 2026-12-03 for bounded reference view escape rules prose; exact render size.
+# Generated lockstep range rule correction; exact render size.
+# Generated S-expression IR section grammar; exact render size.
+# Generated fac discipline grammar and prose; exact render size.
+# Generated bounded-view prose and locale renders; exact render size.
+# Generated empty-implied-range qualification; exact render size.
+# Generated range-head prose qualification (+226 bytes).
+# Generated bounded-view escaping-store qualification; exact render size.
+# Generated nested range entry clarification (+181 bytes).
+# Generated grammar includes the tuple sort-key documentation.
+# Generated symbolic integer widening prose; exact render size.
+# Generated conversion-hint policy-word prose (+56 bytes); exact render size.
+# Generated grammar render includes the attention policy note.
+# Generated E1835 carried-field restriction prose; exact render size.
+# Generated field-map production and locale render; exact render size.
+# Regenerated indexed gather and scatter CPU semantics.
+# Exact size after list bisect/position emission and generated grammar updates.
+# Generated latex_explain_section production and file-section prose; exact render size.
+# 2026-12-10: generated EBNF renders carry the license_section production and file-section prose; exact render size.
+# 2026-12-13: tensor topk contract added to grammar prose (#14385); exact render size.
+# The generated grammar reference crosses the threshold with the wrapping-store rule of the numeric model (2026-11-09); plus 1 KiB margin.
+# Raised 2026-11-02 to 264501: the name-hole ruling prose and productions in the generated grammar; plus 1 KiB margin.
+# Generated grammar render: the prior ceiling was 104 bytes below its current canonical size.
+# Raised 2026-11-22 to 268752: the genus-rest carrier prose in the generated grammar; plus 1 KiB margin.
+# Raised 2026-11-24 to 269823: the math-word shadowing rule prose in the generated grammar; plus 1 KiB margin.
+# Raised 2026-11-25 for the grouped arg-extrema ruling and lockstep reduction head prose in the generated grammar; +1 KiB.
+# Raised 2026-11-27 for carried-reduction grammar prose in the generated grammar; +1 KiB.
+# Raised 2026-11-27 for the bounded-buffer ref freeze prose in the generated grammar; exact size.
+# Raised for #500: `magnitudo _` replaced `size _` in `la` rows of the generated grammar; exact size.
+# Raised 2026-11-25 for console.out/console.err sink prose in the generated grammar; exact size.
+# Raised 2026-11-25 for the host thread-lane effect and escaping-error rule prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2216: `int`/`numerus` ranged policy width and host `apud` binder prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #436: `responsum` keyword and `@ answer` / `receive` / `iterator` prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2547: `signatus` / `insignatus` generic parameter rows and prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2549: optional byte-order clause on 8-bit byte-list rows prose in the generated grammar; exact size.
+# Raised 2026-11-25 for #2550: `bits` generic parameter rows and prose in the generated grammar; exact size.
+# Raised 2026-11-26 for #2561: non-native fixed-width integers (`u1`..`u63`, `i2`..`i63`) and packed tensor rows in the generated grammar; exact size.
+# Raised 2026-11-27 for #2514: `filum lane` directive prose and productions in the generated grammar; exact size.
+# Updated 2026-11-27 for #2064: rounding delimiter sugar and standard scalar numeric names in generated grammar; exact size.
+# Raised to the generated grammar size for implied ascending range semantics.
+# Generated bounded-value acquisition and capture guidance.
+# Generated pending policy-generic syntax guidance.
+# Raised for the canonical transpose glyph in the generated EBNF renders (+53 bytes each).
+# Exact generated size after shaped-arrow grammar additions.
+# Raised 2026-11-28 to exact size: added contextual `fer` row and `cum` pairing updates (#4410) plus `param_float_type` (#3904).
+# Exact generated size after `<via V>` policy-generic grammar productions (#3927).
+# 2026-11-29: raised for COMPLEX_WIDTH_SUGAR (`cf32`, `cf64`) in width_type_sugar (#3910).
+# Raised 2026-11-29: the normative char classification section adds Unicode property definitions and Nd examples required by the language ruling.
+# Generated reduction binder conversion grammar.
+# Raised 2026-11-29 to exact size: the retired keyed copy-sort method prose (its sort-expression replacement).
+# Raised 2026-11-29 for the ruled indexed-operation and policy-generic prose (#4781); exact size.
+# Generated grammar: per-pack responsum annotation dispatch clarification.
+# Generated byte-view language guidance.
+# Raised 2026-11-29 for the scoped `∈` policy-domain and `via P = member` default productions and prose.
+# Raised 2026-11-29 for the complex tensor byte codec prose in the generated grammar; exact size.
+# Raised 2026-11-29 for the `unbounded_range` production (#4940).
+# Scoped policy-domain lowering prose in the generated grammar; exact size.
+# Generated bounded parameter-return guidance; exact size.
+# Generated membership and subset checking prose.
+# Generated scan operator alternatives in the normative grammar.
+# Generated C lockstep reduction prose; exact size.
+# Generated integer format-specification prose; exact size.
+# Generated parameterized integer grammar and bounds prose; exact size.
+# Generated readonly modifier documentation; exact size.
+# Generated readonly closure and function-type qualifier.
+# Generated bounded-buffer sharing prose; exact size.
+# Generated output-word shadowing rule; exact size.
+# Raised for math-word spacing-insensitive `(` prose (#5707).
+# Raised for unranged saturating<F> grammar prose (#5600).
+# Exact generated size after deprecated I/O and console guidance.
+# Generated comma-arm grammar render; exact size.
+# Generated structural equality prose.
+# Generated finite value-class clarification and filum group directive; exact size.
+# Raised 2026-12-01 to exact size: the retired `et` lockstep-join prose in the generated grammar.
+# Raised 2026-12-01 for the symbolic tensor formata count-proof prose; exact generated size.
+# Generated reshape-hole inference prose and written-range contract; exact render size.
+# Raised 2026-12-01 for the dominating count-assertion formata prose in all renders; exact size.
+# Generated math-word shadowing clarification; exact render size.
+# Generated contiguous tensor window prose and list constructor documentation; exact render size.
+# Generated grammar renders include interface associated size declarations.
+# Raised for reciprocal-root intrinsic and generated grammar.
+# Generated tensor rope/softmax policy-domain forwarding prose (#5527); exact render size.
+# Generated dynamic range admission clarification; exact render size.
+# Generated policy inference hole (`via _`) grammar and prose (#5374); exact render size.
+# Generated via-slot policy parameter productions (#6671); exact render size.
+# Generated compile-time policy dispatch prose (#5276); exact render size.
+# Generated policy inference (`via _`) prose update (#5375); exact render size.
+# Generated C lockstep carrier documentation; exact render size.
+# Generated set inclusion glyphs (`⊂`, `⊆`, `⊃`, `⊇`) prose and grammar update (#4537); exact render size.
+# 2026-12-01: square lattice comparison glyphs (⊏/⊑/⊐/⊒) and prose added in #4544.
+# Generated `for ... until` (`donec`) stop-guard grammar production (#4939); exact render size.
+# Generated range inclusion (`⊂`, `⊆`, `⊃`, `⊇`) prose update (#4538); exact render size.
+# 2026-12-01: bounded capacity `[...]` grammar production and prose updates (#5671).
+# Generated runtime construction arrow (`←`/`↤`) grammar production (#5632); exact render size.
+# 2026-12-01: EBNF renders grew for @ faber directive productions.
+# Raised for parameterized decimal[W, S] / <decimal D> (#5613).
+# Raised for scalar gelu/silu prose update (#3987).
+# Generated grammar render includes copy-marked array element prose.
+# Raised for #5622 wide static widths (i128..b512 shorthands and CLIF wide-int conversion).
+# Generated numeric width constants prose in the normative grammar.
+# Raised 2026-12-02 for math-word tight-minus, universal square-comparison, and sink trapping prose; exact render size.
+# Raised 2026-12-03 for the qualified mixed implied-zero/explicit lockstep range head prose; exact render size.
+# Raised 2026-12-03 for bounded reference view escape rules prose; exact render size.
+# Generated lockstep range rule correction; exact render size.
+# Generated S-expression IR section grammar; exact render size.
+# Generated fac discipline modifier grammar and prose; exact render size.
+# Generated bounded-view prose and locale renders; exact render size.
+# Generated empty-implied-range qualification; exact render size.
+# Generated range-head prose qualification (+226 bytes).
+# Generated bounded-view escaping-store qualification; exact render size.
+# Generated clarification of nested range clause entry (+181 bytes).
+# Generated grammar includes the tuple sort-key documentation.
+# Generated symbolic integer widening prose; exact render size.
+# Generated conversion-hint policy-word prose (+56 bytes); exact render size.
+# Generated grammar render includes the attention policy note.
+# Generated E1835 carried-field restriction prose; exact render size.
+# Generated field-map production and locale render; exact render size.
+# Generated indexed gather and scatter CPU semantics.
+# Exact size after list bisect/position emission and generated grammar updates.
+# Generated latex_explain_section production and file-section prose; exact render size.
+# 2026-12-10: generated EBNF renders carry the license_section production and file-section prose; exact render size.
+
+# 2026-11-28: CLIF conversion lowering crossed 256 KiB after adding parameterized binary float bitcast and rounding routes (#3904).
+# 2026-11-29: same-width list pattern conversion and bounded-target safety guard.
+# CI's merged conversion lowering reaches 265177 bytes with the bounded-target guard.
+# Raised 2026-11-29 to the exact new size: uncaught conversion failures carry their
+# `ConversioFault` variant and compile-time site labels so the CLIF trap prints the registered
+# coded line instead of a plain text (267099 on the branch base; the merged `FunctionLower`
+# state-machine refactor shrank it to 266858).
+# Raised for bounded-target checks in same-width list reinterpretation.
+# Raised 8 bytes for bounded float/bit reinterpretation patterns.
+# Raised for conversion fault identities resolved through the runtime contract.
+# Raised for canonical primitive site labels in conversion failures.
+# Raised for checked numeric list element conversion planning and lowering.
+# Raised for numeric list conversions to unbounded integer elements.
+# Raised for saturating<F> pre-rounding conversion clamp (#5600).
+# Raised for checked rounded float stores into integer width slots.
+# Raised for bounded-source list pattern reinterpretation.
+# Raised for parameterized decimal[W, S] / <decimal D> (#5613).
+# Raised for checked byte-view conversion lowering: the view-source read/copy/tensor plans and
+# their `BYTE_VIEW_*` emission share this file with the owned byte-list plans.
+# Raised for #5622 wide static widths (i128..b512 shorthands and CLIF wide-int conversion).
+# Raised for exact wrapping of large rounded float stores.
+# Raised for packed tensor byte image conversion plans and lowering.
+293101 crates/radix-mir-clif/src/lower/convert.rs
+
+# CLIF lowering regressions include packed image conversion and byte-order refusal.
+# Registers indexed tensor row bridge regression tests.
+# Direct fault message projection regression exercises renderer imports.
+# Carrier union fault message projection regression exercises tag dispatch.
+269550 crates/radix-mir-clif/src/lower_test.rs
+
+# Rust intrinsic emitter includes the checked byte-view lowering and dispatches
+# saturating-word numeric methods to expr/call/saturating_word.rs.
+# Raised 2026-11-29 (+100 bytes) for explicit `HirLiteral::Infinity | HirLiteral::NaN` arms (#5470).
+# Raised for reciprocal-root intrinsic and generated grammar.
+# Raised for exact decimal intermediate sign emission.
+# Raised 2026-12-03 for the rounding-method receiver parens (`(expr as f64).floor()`).
+# Raised for threading the call HirId through intrinsic policy resolution.
+# Exact size after list bisect/position emission and generated grammar updates.
+
+# Generated locale grammar render for es.
+# Generated via-slot policy parameter productions (#6671); exact render size.
+# Generated compile-time policy dispatch prose (#5276); exact render size.
+# Generated policy inference (`via _`) prose update (#5375); exact render size.
+# Generated C lockstep carrier documentation; exact render size.
+# Generated set inclusion glyphs (`⊂`, `⊆`, `⊃`, `⊇`) prose and grammar update (#4537); exact render size.
+# 2026-12-01: square lattice comparison glyphs (⊏/⊑/⊐/⊒) and prose added in #4544.
+# Generated `for ... until` (`donec`) stop-guard grammar production (#4939); exact render size.
+# Generated range inclusion (`⊂`, `⊆`, `⊃`, `⊇`) prose update (#4538); exact render size.
+# 2026-12-01: bounded capacity `[...]` grammar production and prose updates (#5671).
+# Generated runtime construction arrow (`←`/`↤`) grammar production (#5632); exact render size.
+# 2026-12-01: EBNF renders grew for @ faber directive productions.
+# Raised for parameterized decimal[W, S] / <decimal D> (#5613).
+# Raised for scalar gelu/silu prose update (#3987).
+# Generated grammar render includes copy-marked array element prose.
+# Raised for #5622 wide static widths (i128..b512 shorthands and CLIF wide-int conversion).
+# Generated numeric width constants prose in the normative grammar.
+# Raised 2026-12-02 for math-word tight-minus, universal square-comparison, and sink trapping prose; exact render size.
+# Raised 2026-12-03 for the qualified mixed implied-zero/explicit lockstep range head prose; exact render size.
+# Raised 2026-12-03 for bounded reference view escape rules prose; exact render size.
+# Generated lockstep range rule correction; exact render size.
+# Generated S-expression IR section grammar; exact render size.
+# Generated fac discipline grammar and prose; exact render size.
+# Generated bounded-view prose and locale renders; exact render size.
+# Generated empty-implied-range qualification; exact render size.
+# Generated range-head prose qualification (+226 bytes).
+# Generated bounded-view escaping-store qualification; exact render size.
+# Generated nested range entry clarification (+181 bytes).
+# Generated grammar includes the tuple sort-key documentation.
+# Generated symbolic integer widening prose; exact render size.
+# Generated conversion-hint policy-word prose (+56 bytes); exact render size.
+# Generated grammar render includes the attention policy note.
+# Generated E1835 carried-field restriction prose; exact render size.
+# Generated field-map production and locale render; exact render size.
+# Regenerated indexed gather and scatter CPU semantics.
+# Exact size after list bisect/position emission and generated grammar updates.
+# Generated latex_explain_section production and file-section prose; exact render size.
+# 2026-12-10: generated EBNF renders carry the license_section production and file-section prose; exact render size.
+# 2026-12-13: tensor topk contract added to grammar prose (#14385); exact render size.
+
+# Generated locale grammar render for pt-BR.
+# Generated compile-time policy dispatch prose (#5276); exact render size.
+# Generated policy inference (`via _`) prose update (#5375); exact render size.
+# Generated C lockstep carrier documentation; exact render size.
+# Generated set inclusion glyphs (`⊂`, `⊆`, `⊃`, `⊇`) prose and grammar update (#4537); exact render size.
+# 2026-12-01: square lattice comparison glyphs (⊏/⊑/⊐/⊒) and prose added in #4544.
+# Generated `for ... until` (`donec`) stop-guard grammar production (#4939); exact render size.
+# Generated range inclusion (`⊂`, `⊆`, `⊃`, `⊇`) prose update (#4538); exact render size.
+# 2026-12-01: bounded capacity `[...]` grammar production and prose updates (#5671).
+# Generated runtime construction arrow (`←`/`↤`) grammar production (#5632); exact render size.
+# 2026-12-01: EBNF renders grew for @ faber directive productions.
+# Raised for parameterized decimal[W, S] / <decimal D> (#5613).
+# Raised for scalar gelu/silu prose update (#3987).
+# Generated grammar render includes copy-marked array element prose.
+# Raised for #5622 wide static widths (i128..b512 shorthands and CLIF wide-int conversion).
+# Generated numeric width constants prose in the normative grammar.
+# Raised 2026-12-02 for math-word tight-minus, universal square-comparison, and sink trapping prose; exact render size.
+# Raised 2026-12-03 for the qualified mixed implied-zero/explicit lockstep range head prose; exact render size.
+# Raised 2026-12-03 for bounded reference view escape rules prose; exact render size.
+# Generated lockstep range rule correction; exact render size.
+# Generated S-expression IR section grammar; exact render size.
+# Generated fac discipline grammar and prose; exact render size.
+# Generated bounded-view prose and locale renders; exact render size.
+# Generated empty-implied-range qualification; exact render size.
+# Generated range-head prose qualification (+226 bytes).
+# Generated bounded-view escaping-store qualification; exact render size.
+# Generated nested range entry clarification (+181 bytes).
+# Generated grammar includes the tuple sort-key documentation.
+# Generated symbolic integer widening prose; exact render size.
+# Generated conversion-hint policy-word prose (+56 bytes); exact render size.
+# Generated grammar render includes the attention policy note.
+# Generated E1835 carried-field restriction prose; exact render size.
+# Generated field-map production and locale render; exact render size.
+# Regenerated indexed gather and scatter CPU semantics.
+# Exact size after list bisect/position emission and generated grammar updates.
+# Generated latex_explain_section production and file-section prose; exact render size.
+# 2026-12-10: generated EBNF renders carry the license_section production and file-section prose; exact render size.
+# 2026-12-13: tensor topk contract added to grammar prose (#14385); exact render size.
+
+# Generated locale grammar render for de.
+# Generated compile-time policy dispatch prose (#5276); exact render size.
+# Generated policy inference (`via _`) prose update (#5375); exact render size.
+# Generated C lockstep carrier documentation; exact render size.
+# Generated set inclusion glyphs (`⊂`, `⊆`, `⊃`, `⊇`) prose and grammar update (#4537); exact render size.
+# 2026-12-01: square lattice comparison glyphs (⊏/⊑/⊐/⊒) and prose added in #4544.
+# Generated `for ... until` (`donec`) stop-guard grammar production (#4939); exact render size.
+# Generated range inclusion (`⊂`, `⊆`, `⊃`, `⊇`) prose update (#4538); exact render size.
+# 2026-12-01: bounded capacity `[...]` grammar production and prose updates (#5671).
+# Generated runtime construction arrow (`←`/`↤`) grammar production (#5632); exact render size.
+# 2026-12-01: EBNF renders grew for @ faber directive productions.
+# Raised for parameterized decimal[W, S] / <decimal D> (#5613).
+# Raised for scalar gelu/silu prose update (#3987).
+# Generated grammar render includes copy-marked array element prose.
+# Raised for #5622 wide static widths (i128..b512 shorthands and CLIF wide-int conversion).
+# Generated numeric width constants prose in the normative grammar.
+# Raised 2026-12-02 for math-word tight-minus, universal square-comparison, and sink trapping prose; exact render size.
+# Raised 2026-12-03 for the qualified mixed implied-zero/explicit lockstep range head prose; exact render size.
+# Raised 2026-12-03 for bounded reference view escape rules prose; exact render size.
+# Generated lockstep range rule correction; exact render size.
+# Raised 2026-12-03 for second-pass German surface review (nur_in -> ausschließlich); exact render size.
+# Generated S-expression IR section grammar; exact render size.
+# Generated fac discipline grammar and prose; exact render size.
+# Generated bounded-view prose and locale renders; exact render size.
+# Generated empty-implied-range qualification; exact render size.
+# Generated range-head prose qualification (+226 bytes).
+# Generated bounded-view escaping-store qualification; exact render size.
+# Generated nested range entry clarification (+181 bytes).
+# Generated grammar includes the tuple sort-key documentation.
+# Generated symbolic integer widening prose; exact render size.
+# Generated conversion-hint policy-word prose (+56 bytes); exact render size.
+# Generated grammar render includes the attention policy note.
+# Generated E1835 carried-field restriction prose; exact render size.
+# Generated field-map production and locale render; exact render size.
+# Regenerated indexed gather and scatter CPU semantics.
+# Exact size after list bisect/position emission and generated grammar updates.
+# Generated latex_explain_section production and file-section prose; exact render size.
+# 2026-12-10: generated EBNF renders carry the license_section production and file-section prose; exact render size.
+# 2026-12-13: tensor topk contract added to grammar prose (#14385); exact render size.
+
+# Generated locale grammar render for fr.
+# Generated compile-time policy dispatch prose (#5276); exact render size.
+# Generated policy inference (`via _`) prose update (#5375); exact render size.
+# Generated C lockstep carrier documentation; exact render size.
+# Generated set inclusion glyphs (`⊂`, `⊆`, `⊃`, `⊇`) prose and grammar update (#4537); exact render size.
+# 2026-12-01: square lattice comparison glyphs (⊏/⊑/⊐/⊒) and prose added in #4544.
+# Generated `for ... until` (`donec`) stop-guard grammar production (#4939); exact render size.
+# Generated range inclusion (`⊂`, `⊆`, `⊃`, `⊇`) prose update (#4538); exact render size.
+# 2026-12-01: bounded capacity `[...]` grammar production and prose updates (#5671).
+# Generated runtime construction arrow (`←`/`↤`) grammar production (#5632); exact render size.
+# 2026-12-01: EBNF renders grew for @ faber directive productions.
+# Raised for parameterized decimal[W, S] / <decimal D> (#5613).
+# Raised for scalar gelu/silu prose update (#3987).
+# Generated grammar render includes copy-marked array element prose.
+# Raised for #5622 wide static widths (i128..b512 shorthands and CLIF wide-int conversion).
+# Generated numeric width constants prose in the normative grammar.
+# Raised 2026-12-02 for math-word tight-minus, universal square-comparison, and sink trapping prose; exact render size.
+# Raised 2026-12-03 for the qualified mixed implied-zero/explicit lockstep range head prose; exact render size.
+# Raised 2026-12-03 for bounded reference view escape rules prose; exact render size.
+# Generated lockstep range rule correction; exact render size.
+# Generated S-expression IR section grammar; exact render size.
+# Generated fac discipline grammar and prose; exact render size.
+# Generated bounded-view prose and locale renders; exact render size.
+# Generated empty-implied-range qualification; exact render size.
+# Generated range-head prose qualification (+226 bytes).
+# Generated bounded-view escaping-store qualification; exact render size.
+# Generated nested range entry clarification (+181 bytes).
+# Generated grammar includes the tuple sort-key documentation.
+# Generated symbolic integer widening prose; exact render size.
+# Generated conversion-hint policy-word prose (+56 bytes); exact render size.
+# Generated grammar render includes the attention policy note.
+# Generated E1835 carried-field restriction prose; exact render size.
+# Generated field-map production and locale render; exact render size.
+# Regenerated indexed gather and scatter CPU semantics.
+# Exact size after list bisect/position emission and generated grammar updates.
+# Generated latex_explain_section production and file-section prose; exact render size.
+# 2026-12-10: generated EBNF renders carry the license_section production and file-section prose; exact render size.
+# 2026-12-13: tensor topk contract added to grammar prose (#14385); exact render size.
+
+# Generated locale grammar render for ru.
+# Generated policy inference (`via _`) prose update (#5375); exact render size.
+# Generated C lockstep carrier documentation; exact render size.
+# Generated set inclusion glyphs (`⊂`, `⊆`, `⊃`, `⊇`) prose and grammar update (#4537); exact render size.
+# 2026-12-01: square lattice comparison glyphs (⊏/⊑/⊐/⊒) and prose added in #4544.
+# Generated `for ... until` (`donec`) stop-guard grammar production (#4939); exact render size.
+# Generated range inclusion (`⊂`, `⊆`, `⊃`, `⊇`) prose update (#4538); exact render size.
+# 2026-12-01: bounded capacity `[...]` grammar production and prose updates (#5671).
+# Generated runtime construction arrow (`←`/`↤`) grammar production (#5632); exact render size.
+# 2026-12-01: EBNF renders grew for @ faber directive productions.
+# Raised for parameterized decimal[W, S] / <decimal D> (#5613).
+# Raised for scalar gelu/silu prose update (#3987).
+# Generated grammar render includes copy-marked array element prose.
+# Raised for #5622 wide static widths (i128..b512 shorthands and CLIF wide-int conversion).
+# Generated numeric width constants prose in the normative grammar.
+# Raised 2026-12-02 for math-word tight-minus, universal square-comparison, and sink trapping prose; exact render size.
+# Raised 2026-12-03 for the qualified mixed implied-zero/explicit lockstep range head prose; exact render size.
+# Raised 2026-12-03 for bounded reference view escape rules prose; exact render size.
+# Generated lockstep range rule correction; exact render size.
+# Generated S-expression IR section grammar; exact render size.
+# Generated fac discipline grammar and prose; exact render size.
+# Generated bounded-view prose and locale renders; exact render size.
+# Generated empty-implied-range qualification; exact render size.
+# Generated range-head prose qualification (+226 bytes).
+# 2026-12-03: generated EBNF renders carry the genus associated size supply production (exact new sizes).
+# Generated bounded-view escaping-store qualification; exact render size.
+# Generated nested range entry clarification (+181 bytes).
+# Generated grammar includes the tuple sort-key documentation.
+# Generated symbolic integer widening prose; exact render size.
+# Generated conversion-hint policy-word prose (+56 bytes); exact render size.
+# Generated grammar render includes the attention policy note.
+# Generated E1835 carried-field restriction prose; exact render size.
+# Generated field-map production and locale render; exact render size.
+# Regenerated indexed gather and scatter CPU semantics.
+# Exact size after list bisect/position emission and generated grammar updates.
+# Generated latex_explain_section production and file-section prose; exact render size.
+# 2026-12-10: generated EBNF renders carry the license_section production and file-section prose; exact render size.
+# 2026-12-13: tensor topk contract added to grammar prose (#14385); exact render size.
+
+# Generated English (en) locale grammar render: the default locale reads its own keyword terminals.
+# Exact render size.
+# 2026-12-13: tensor topk contract added to grammar prose (#14385); exact render size.

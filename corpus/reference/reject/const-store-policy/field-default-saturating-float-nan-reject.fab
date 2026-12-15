@@ -1,0 +1,20 @@
++++ toml
+embed = true
+term = "field-default-saturating-float-nan-reject"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "genus_decl", "genus_field_decl", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "Decline: `NaN` in a compile-time `saturating<f32>` class field default fails with E1069."
+syntax = "mut saturating<f32> bad = NaN"
+related = ["saturating", "genus"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+class Box {
+    mut saturating<f32> bad = NaN
+}

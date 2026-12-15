@@ -1,0 +1,65 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn id<word W = words[8]>(W x) → W {
+    return x
+}
+
+fn nested<word W>(W x) → W {
+    return id(x)
+}
+
+fn ops<word W>(W a, W b) → bool {
+    let bool eq ← a ≡ b
+    let bool neq ← a ≢ b
+    let W band ← a ∧ b
+    let W bor ← a ∨ b
+    let W bxor ← a ⊻ b
+    let W bnot ← ∼a
+    let b32 lane0 ← band[0]
+    let b32 lane1 ← (bor ⊻ bxor ⊻ bnot)[0]
+    return eq and neq and (lane0 ≡ lane1)
+}
+
+fn conv<word W>(W w, list<W> ws, list<b32> b32s, list<b8> b8s, string s) → W {
+    let list<b32> as_b32s ← w ↦ list<b32>
+    let list<b8> as_b8s ← w ↦ list<b8> via le
+    let list<b32> list_b32s ← ws ↦ list<b32>
+    let list<b8> list_b8s ← ws ↦ list<b8> via be
+    let W from_b32s ← b32s ↦ W ⊥ w
+    let W from_b8s ← b8s ↦ W via le ⊥ w
+    let W from_hex ← s ↦ W via hex ⊥ w
+    let W same ← from_b32s ↦ W
+    let bool ok ← (as_b32s.length() ≡ list_b32s.length()) and (as_b8s.length() ≡ list_b8s.length())
+
+    if ok {
+        return same ⊻ from_b8s ⊻ from_hex
+    }
+
+    return w
+}
+
+fn lone_word<word>(word x) → word {
+    let i32 word ← 1
+
+    if word ≡ 1 {
+        return x
+    }
+
+    return x
+}
+
+@ public
+fn test_concrete(words[1] a1, words[2] a2, words[4] a4, words[8] a8, words[32] a32, list<words[4]> ws4, list<b32> b32s, list<b8> b8s) → bool {
+    let words[1] r1 ← id(a1)
+    let words[2] r2 ← nested(a2)
+    let words[8] r8 ← id(a8)
+    let words[32] r32 ← id(a32)
+    let bool b4 ← ops(a4, a4)
+    let words[4] c4 ← conv(a4, ws4, b32s, b8s, "deadbeef")
+    return (r1 ≡ a1) and (r2 ≡ a2) and (r8 ≡ a8) and (r32 ≡ a32) and b4 and (c4 ≡ a4) and (lone_word(42) ≡ 42)
+}

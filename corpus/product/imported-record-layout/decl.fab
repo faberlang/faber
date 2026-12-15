@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
++++ faber
+# The declaring module owns the record's physical field order. `zeta` is
+# declared first and `nomen` last, an order that is neither alphabetical nor
+# the consumer's mention order, so a consumer that laid the genus out by its
+# own interning order would read garbage fields.
+
+@ public
+class Mensura {
+    mut int zeta
+    mut int alpha
+    mut string nomen
+}
+
+@ public
+fn mk(int z, int a, string n) → Mensura {
+    return Mensura { zeta = z, alpha = a, nomen = n }
+}
+
+@ public
+fn ordo(int z, int a, string n) → list<Mensura> {
+    return [Mensura { zeta = z, alpha = a, nomen = n }, Mensura { zeta = z + 1, alpha = a + 1, nomen = n }]
+}

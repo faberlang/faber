@@ -1,0 +1,190 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# The four lanes are [-2, -1, 1, 2], with mask [false, false, true, true].
+# All expected values below are independent hand-derived scalar oracles.
+@ radix { lane = "air" }
+@ radix backward "peer_backward"
+@ public
+kernel peer<size N>(tensor<f32, [N]> x, tensor<f32, [N]> y) → f32 {
+    return (when x ≻ 0.0 then x else y).mean()
+}
+
+@ radix { lane = "air" }
+@ radix backward "all_true_backward"
+@ public
+kernel all_true<size N>(tensor<f32, [N]> x, tensor<f32, [N]> y) → f32 {
+    return (when y ≻ 0.0 then x else y).mean()
+}
+
+@ radix { lane = "air" }
+@ radix backward "all_false_backward"
+@ public
+kernel all_false<size N>(tensor<f32, [N]> x, tensor<f32, [N]> y) → f32 {
+    return (when y ≺ 0.0 then x else y).mean()
+}
+
+@ radix { lane = "air" }
+@ radix backward "alias_backward"
+@ public
+kernel alias<size N>(tensor<f32, [N]> x) → f32 {
+    return (when x ≻ 0.0 then x else x).mean()
+}
+
+@ radix { lane = "air" }
+@ radix backward "scalar_backward"
+@ public
+kernel scalar<size N>(tensor<f32, [N]> x) → f32 {
+    let f32 c ← 2.0
+    return (when x ≻ 0.0 then x else c).mean()
+}
+
+@ radix { lane = "air" }
+@ radix backward "scalar_then_backward"
+@ public
+kernel scalar_then<size N>(tensor<f32, [N]> x) → f32 {
+    let f32 c ← 2.0
+    return (when x ≻ 0.0 then c else x).mean()
+}
+
+@ public
+kernel seed(mut tensor<f32, [4]> x, mut tensor<f32, [4]> y) → void {
+    for from x at [i] thread lane let prior {
+        if i ≺ 2 {
+            x[[i]] ← (i ↦ f32) - 2.0
+        }
+        else {
+            x[[i]] ← (i ↦ f32) - 1.0
+        }
+
+        y[[i]] ← 4.0
+    }
+}
+
+# The companion ABI returns tensor-parameter gradients, not scalar-parameter
+# gradients; primitive scalar cotangents are covered by AIR bridge tests.
+
+fn check(f32 actual, f32 expected) → void {
+    assert (actual - expected).abs() ≺ 0.00001 panic "select VJP oracle mismatch"
+}
+
+main {
+    mut tensor<f32, [4]> x ← tf32[4] {}
+    mut tensor<f32, [4]> y ← tf32[4] {}
+    seed(mut x, mut y)
+    check(peer(x, y), 2.75)
+    check(all_true(x, y), 0.0)
+    check(all_false(x, y), 4.0)
+    let [tx, ty] ← all_true_backward(x, y, null, 1.0)
+    let [fx, fy] ← all_false_backward(x, y, null, 1.0)
+    check(tx[[0]], 0.25)
+    check(tx[[1]], 0.25)
+    check(tx[[2]], 0.25)
+    check(tx[[3]], 0.25)
+    check(ty[[0]], 0.0)
+    check(ty[[1]], 0.0)
+    check(ty[[2]], 0.0)
+    check(ty[[3]], 0.0)
+    check(fx[[0]], 0.0)
+    check(fx[[1]], 0.0)
+    check(fx[[2]], 0.0)
+    check(fx[[3]], 0.0)
+    check(fy[[0]], 0.25)
+    check(fy[[1]], 0.25)
+    check(fy[[2]], 0.25)
+    check(fy[[3]], 0.25)
+    check(alias(x), 0.0)
+    check(scalar(x), 1.75)
+    check(scalar_then(x), 0.25)
+    let [gx, gy] ← peer_backward(x, y, null, 1.0)
+    check(gx[[0]], 0.0)
+    check(gx[[1]], 0.0)
+    check(gx[[2]], 0.25)
+    check(gx[[3]], 0.25)
+    check(gy[[0]], 0.25)
+    check(gy[[1]], 0.25)
+    check(gy[[2]], 0.0)
+    check(gy[[3]], 0.0)
+    let [ga] ← alias_backward(x, null, 1.0)
+    check(ga[[0]], 0.25)
+    check(ga[[1]], 0.25)
+    check(ga[[2]], 0.25)
+    check(ga[[3]], 0.25)
+    let [gs] ← scalar_backward(x, null, 1.0)
+    check(gs[[0]], 0.0)
+    check(gs[[1]], 0.0)
+    check(gs[[2]], 0.25)
+    check(gs[[3]], 0.25)
+    let [gt] ← scalar_then_backward(x, null, 1.0)
+    check(gt[[0]], 0.25)
+    check(gt[[1]], 0.25)
+    check(gt[[2]], 0.0)
+    check(gt[[3]], 0.0)
+    # Aliased branches must accumulate exactly one contribution per lane,
+    # including when the upstream cotangent is non-finite.
+    let [an] ← alias_backward(x, null, NaN)
+    assert an[[0]] ≢ an[[0]] and an[[1]] ≢ an[[1]] panic "aliased NaN missing"
+    assert an[[2]] ≢ an[[2]] and an[[3]] ≢ an[[3]] panic "aliased NaN missing"
+    let [ap] ← alias_backward(x, null, ∞)
+    assert ap[[0]] ≡ (∞ ↦ f32) and ap[[1]] ≡ (∞ ↦ f32) panic "aliased infinity missing"
+    assert ap[[2]] ≡ (∞ ↦ f32) and ap[[3]] ≡ (∞ ↦ f32) panic "aliased infinity missing"
+    let [am] ← alias_backward(x, null, -∞)
+    assert am[[0]] ≡ (-∞ ↦ f32) and am[[1]] ≡ (-∞ ↦ f32) panic "aliased negative infinity missing"
+    assert am[[2]] ≡ (-∞ ↦ f32) and am[[3]] ≡ (-∞ ↦ f32) panic "aliased negative infinity missing"
+    # Scalar broadcasts must also isolate non-finite cotangents on both sides.
+    let [sn] ← scalar_backward(x, null, NaN)
+    check(sn[[0]], 0.0)
+    check(sn[[1]], 0.0)
+    assert sn[[2]] ≢ sn[[2]] and sn[[3]] ≢ sn[[3]] panic "selected scalar-else NaN missing"
+    let [tn] ← scalar_then_backward(x, null, NaN)
+    assert tn[[0]] ≢ tn[[0]] and tn[[1]] ≢ tn[[1]] panic "selected scalar-then NaN missing"
+    check(tn[[2]], 0.0)
+    check(tn[[3]], 0.0)
+    let [sp] ← scalar_backward(x, null, ∞)
+    check(sp[[0]], 0.0)
+    check(sp[[1]], 0.0)
+    assert sp[[2]] ≡ (∞ ↦ f32) and sp[[3]] ≡ (∞ ↦ f32) panic "selected scalar-else infinity missing"
+    let [sm] ← scalar_backward(x, null, -∞)
+    check(sm[[0]], 0.0)
+    check(sm[[1]], 0.0)
+    assert sm[[2]] ≡ (-∞ ↦ f32) and sm[[3]] ≡ (-∞ ↦ f32) panic "selected scalar-else negative infinity missing"
+    let [tp] ← scalar_then_backward(x, null, ∞)
+    assert tp[[0]] ≡ (∞ ↦ f32) and tp[[1]] ≡ (∞ ↦ f32) panic "selected scalar-then infinity missing"
+    check(tp[[2]], 0.0)
+    check(tp[[3]], 0.0)
+    let [tm] ← scalar_then_backward(x, null, -∞)
+    assert tm[[0]] ≡ (-∞ ↦ f32) and tm[[1]] ≡ (-∞ ↦ f32) panic "selected scalar-then negative infinity missing"
+    check(tm[[2]], 0.0)
+    check(tm[[3]], 0.0)
+    # A non-finite upstream must never leak into an unselected lane.
+    let [nx, ny] ← peer_backward(x, y, null, NaN)
+    check(nx[[0]], 0.0)
+    check(nx[[1]], 0.0)
+    check(ny[[2]], 0.0)
+    check(ny[[3]], 0.0)
+    assert nx[[2]] ≢ nx[[2]] panic "selected NaN missing"
+    assert nx[[3]] ≢ nx[[3]] panic "selected NaN missing"
+    assert ny[[0]] ≢ ny[[0]] panic "selected NaN missing"
+    assert ny[[1]] ≢ ny[[1]] panic "selected NaN missing"
+    let [px, py] ← peer_backward(x, y, null, ∞)
+    check(px[[0]], 0.0)
+    check(px[[1]], 0.0)
+    check(py[[2]], 0.0)
+    check(py[[3]], 0.0)
+    assert px[[2]] ≡ (∞ ↦ f32) and px[[3]] ≡ (∞ ↦ f32) panic "selected infinity missing"
+    assert py[[0]] ≡ (∞ ↦ f32) and py[[1]] ≡ (∞ ↦ f32) panic "selected infinity missing"
+    let [mx, my] ← peer_backward(x, y, null, -∞)
+    check(mx[[0]], 0.0)
+    check(mx[[1]], 0.0)
+    check(my[[2]], 0.0)
+    check(my[[3]], 0.0)
+    assert mx[[2]] ≡ (-∞ ↦ f32) and mx[[3]] ≡ (-∞ ↦ f32) panic "selected negative infinity missing"
+    assert my[[0]] ≡ (-∞ ↦ f32) and my[[1]] ≡ (-∞ ↦ f32) panic "selected negative infinity missing"
+    console.out ⇇ "PASS: select forward and VJP oracles\n"
+}
+
++++ text stdout
+PASS: select forward and VJP oracles

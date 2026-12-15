@@ -1,0 +1,20 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio copia(ratio<a: numerus, b: numerus> r) → ratio<a: numerus, b: numerus> {
+    redde mapa ex r sit x { redde x }
+}
+
+incipit {
+    sit ratio<a: numerus, b: numerus> r ← ratio<a: numerus, b: numerus> { a = 1, b = 2 }
+    console.out ⇇ "§\n"(copia(r))
+}
+
++++ text stdout
+{ a = 1, b = 2 }

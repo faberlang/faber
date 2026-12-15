@@ -1,0 +1,75 @@
++++ toml
+locale = "en"
+
++++ faber
+enum Color {
+    red,
+    green,
+    blue
+}
+
+fn code(Color c) → int {
+    match c {
+        case red {
+            return 1
+        }
+        case green {
+            return 2
+        }
+        case _ {
+            return 3
+        }
+    }
+}
+
+fn warm(Color c) → bool {
+    return c ≡ red
+}
+
+fn digit_name(int n) → void {
+    switch n {
+        case 0 {
+            print "zero"
+        }
+        case 1 {
+            print "one"
+        }
+        case 2 {
+            print "two"
+        }
+        default {
+            print "many"
+        }
+    }
+}
+
+main {
+    let Color c ← green
+    print code(c)
+    print code(red)
+    print code(Color.blue)
+
+    if warm(red) {
+        print "warm"
+    }
+
+    mut Color pick ← Color.blue
+    pick ← red
+
+    if pick ≢ c {
+        print "differs"
+    }
+
+    for exclusive 4 let i {
+        digit_name(i)
+    }
+
+    switch c {
+        case green {
+            print "go"
+        }
+        default {
+            print "stop"
+        }
+    }
+}

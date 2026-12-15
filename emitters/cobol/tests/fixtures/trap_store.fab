@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+
++++ faber
+fn grow(u8 x) → u8 {
+    return x * 2
+}
+
+main {
+    print grow(100)
+    print grow(200)
+    print "unreached"
+}

@@ -1,0 +1,31 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio converte(lista<f32> flat) → tensor<f32, [4]> ⇥ textus {
+    redde flat ↦ tensor<f32, [4]>
+}
+
+incipit {
+    fac {
+        sit tensor<f32, [4]> ok ← converte([1.0, 2.0, 3.0, 4.0])
+        console.out ⇇ "§\n"(ok.longitudo())
+        sit tensor<f32, [4]> bad ← converte([1.0, 2.0, 3.0, 4.0, 5.0])
+        console.out ⇇ "§\n"(bad.longitudo())
+    }
+    cape err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    console.out ⇇ "§\n"("post")
+}
+
++++ text stdout
+4
+tensor conversion expected 4 elements, got 5
+post

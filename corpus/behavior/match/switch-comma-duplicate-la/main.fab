@@ -1,0 +1,15 @@
++++ toml
+locale = "la"
+diagnostics = ["E1519"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(numerus n) → numerus {
+    elige n {
+        casu 1, 2 { redde 10 }
+        casu 3, 2 { redde 20 }
+        ceterum { redde 0 }
+    }
+}
+incipit { console.out ⇇ "§\n"( f(2)) }

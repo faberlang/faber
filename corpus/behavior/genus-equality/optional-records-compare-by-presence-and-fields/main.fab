@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/radix-hir-python/src/structural_eq_test.rs::optional_record_equality_uses_the_helper"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Optional records: two absent values are equal, an absent and a present value
+# are not, and two present values compare by their fields.
+class Point {
+    mut int x
+    mut int y
+}
+
+main {
+    let Point ∪ none missing ← null
+    let Point ∪ none other ← null
+    let Point ∪ none a ← Point { x = 1, y = 2 }
+    let Point ∪ none b ← Point { x = 1, y = 2 }
+    let Point ∪ none c ← Point { x = 2, y = 2 }
+    console.out ⇇ "§\n"(missing ≡ other)
+    console.out ⇇ "§\n"(missing ≡ a)
+    console.out ⇇ "§\n"(a ≡ missing)
+    console.out ⇇ "§\n"(a ≡ b)
+    console.out ⇇ "§\n"(a ≡ c)
+}
+
++++ text stdout
+true
+false
+false
+true
+false

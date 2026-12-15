@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/target_import_test.rs::member_access_stays_rejected_without_a_target_import"
+locale = "la"
+diagnostics = ["E0543"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit ignotum x ← 1
+    console.out ⇇ "§"(x.field)
+}

@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Key membership on a tabula reached through a `ref` view.
+fn has_ref(ref map<string, int> m, string key) → bool {
+    return m.has(key)
+}
+
+main {
+    mut map<string, int> m ← empty
+    m.put("b", 2)
+    console.out ⇇ "§ §\n"(has_ref(m, "b"), has_ref(m, "z"))
+}
+
++++ text stdout
+true false

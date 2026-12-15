@@ -1,0 +1,45 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Settled-static functions (authored `static` and unlabeled same-module inferred
+# `static`) run beside an allocating function and also pass as first-class values
+# through the uniform function-value ABI.
+
+fn scale(i32 x) static → i32 {
+    return x * 3
+}
+
+fn nudge(i32 x) → i32 {
+    return scale(x) + 1
+}
+
+fn format_result((i32) → i32 cb, i32 x) → string {
+    return "result=§"(cb(x))
+}
+
+fn apply_static((i32) static → i32 cb, i32 x) static → i32 {
+    return cb(x)
+}
+
+main {
+    let i32 direct ← scale(4)
+    let i32 inferred ← nudge(4)
+    console.out ⇇ "§\n"(direct)
+    console.out ⇇ "§\n"(inferred)
+    console.out ⇇ "§\n"(format_result(scale, 5))
+    console.out ⇇ "§\n"(format_result(nudge, 5))
+    console.out ⇇ "§\n"(apply_static(scale, 6))
+}
+
++++ text stdout
+12
+13
+result=15
+result=16
+18

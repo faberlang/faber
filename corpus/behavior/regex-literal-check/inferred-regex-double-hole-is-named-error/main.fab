@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/regex_literal_check_test.rs::inferred_regex_double_hole_is_named_error"
+locale = "la"
+diagnostics = ["E1371"]
+
++++ faber
+incipit { sit _ r ← _ /a/ }

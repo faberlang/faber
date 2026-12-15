@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# diffcheck: run
+
+# A temporary holding a comparison of `x` must not be folded into the block's
+# branch terminator when an intervening statement mutates `x`.
+
+fn check_branch(int start) → int {
+    mut int x ← start
+    let bool was_small ← x ≺ 5
+    x ← 100
+
+    if was_small {
+        return x + 1
+    }
+
+    return x - 1
+}
+
+main {
+    console.print("§"(check_branch(2)))
+    console.print("§"(check_branch(10)))
+}

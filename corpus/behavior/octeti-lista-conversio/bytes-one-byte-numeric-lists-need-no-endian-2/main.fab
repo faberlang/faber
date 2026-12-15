@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_lista_conversio_test.rs::bytes_one_byte_numeric_lists_need_no_endian"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio encode(lista<u8> n) → lista<b8> {
+    redde n ↦ lista<b8>
+}

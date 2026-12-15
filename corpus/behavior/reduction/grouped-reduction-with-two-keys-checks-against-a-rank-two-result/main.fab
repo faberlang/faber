@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::grouped_reduction_with_two_keys_checks_against_a_rank_two_result"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio buckets(tensor<numerus, [3]> xs, tensor<numerus, [3]> rows, tensor<numerus, [3]> cols) → tensor<numerus, [2, 4]> {
+    redde reducta via summa ex xs apud [i] pro [rows[i], cols[i]]
+}

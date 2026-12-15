@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_lift_test.rs::integer_elements_take_the_scalar_range_rule_per_operator"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(tensor<u8, [2]> a, tensor<u16, [2]> b) → tensor<u32, [2]> {
+    redde a + b
+}
+
+functio g(tensor<u8, [2]> a, u16 s) → tensor<u32, [2]> {
+    redde a + s
+}
+
+functio h(tensor<i8, [2]> a, tensor<u8, [2]> b) → tensor<i16, [2]> {
+    redde a - b
+}

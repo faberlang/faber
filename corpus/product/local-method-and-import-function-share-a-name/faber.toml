@@ -1,0 +1,8 @@
+[package]
+name = "local-method-and-import-function-share-a-name"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "."
+entry = "main.fab"

@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/intervallum_test.rs::intervallum_step_type_alias_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+typus Stepped = intervallum<numerus, 2>
+
+functio probe(Stepped fines) → vacuum {
+}

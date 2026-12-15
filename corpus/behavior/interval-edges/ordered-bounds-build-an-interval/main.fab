@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/lib_test.rs::f082_valid_interval_bounds_accepted"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Run-time bounds in order build an interval, inclusive or exclusive.
+fn low() → int {
+    return 1
+}
+
+fn high() → int {
+    return 5
+}
+
+main {
+    let range<int> inclusive ← low() … high()
+    let range<int> exclusive ← low() ‥ high()
+    console.out ⇇ "§\n"(inclusive)
+    console.out ⇇ "§\n"(exclusive)
+    console.out ⇇ "§\n"(inclusive.length())
+    console.out ⇇ "§\n"(exclusive.length())
+}
+
++++ text stdout
+1…5
+1‥5
+5
+4

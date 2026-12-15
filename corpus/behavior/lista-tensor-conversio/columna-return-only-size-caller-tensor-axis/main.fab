@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-hir-swift/src/return_only_size_test.rs::a_runtime_tensor_binding_axis_witness_reads_the_caller_binding"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# `columna`'s size `N` appears only in its return shape, so the call takes it
+# from the caller's tensor parameter extent at axis 0 rather than from a
+# compile-time literal.
+functio columna<magnitudo N>(lista<f32> plana) → tensor<f32, [N]> ⇥ textus {
+    redde plana ↦ tensor<f32, [N]>
+}
+
+functio latior<magnitudo D>(tensor<f32, [D]> mensa, lista<f32> plana) → textus {
+    fac {
+        sit tensor<f32, [D]> v ← columna<magnitudo D>(plana)
+        redde "ok"
+    }
+    cape err {
+        redde "captum"
+    }
+}

@@ -1,0 +1,76 @@
++++ toml
+embed = true
+term = "block-string"
+explains = ["block-string"]
+kind = "existing-home"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "call_expr", "call_suffix", "member_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["literal"]
+category = "literal"
+canonical = true
+summary = "Block `textus` literals with embedded quotes and newlines."
+syntax = "«<text>»"
+aliases = ["«...»"]
+related = ["string", "textus"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+A string literal denotes a finite sequence of Unicode scalars, an element of
+$\Sigma^{*}$, and its delimiters are only quoting. The quoting problem is that
+the delimiter cannot occur unescaped inside the text. The block form
+\texttt{«...»} moves the delimiter to a pair that almost never appears in
+prose, so a double quote or an apostrophe is ordinary text and a literal may
+span several lines. It is the same \texttt{string} type as \texttt{"..."}:
+newlines in the source are newlines in the value. Inside \texttt{«...»} a
+backslash is literal text and no escape applies, so embedded code keeps its
+\texttt{\textbackslash n} and \texttt{\textbackslash t} spellings; the glyph
+\texttt{↵} (U+21B5) writes a real line feed. Guillemets nest by balanced
+depth: the literal closes where the depth returns to zero. A \texttt{«}
+directly followed by a line break starts a dedented block whose interior
+lines lose the closing line's indent.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write quoted prose and embedded code as
+        \texttt{«he said "salve"»} instead of escaping.
+  \item Use a multi-line block for text that is naturally several lines, and
+        remember the continuation lines keep their own indentation, unless the \texttt{«} is directly followed by a line break, which starts a dedented block instead.
+  \item Apply a template to the block like any string:
+        \texttt{«hello, §»("me")}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using triple quotes:} \texttt{"""..."""} is three plain
+        literals in a row, an empty string, the text and an empty string. The
+        binding gets the empty string and the other two are discarded
+        expressions (\texttt{W0066}).
+  \item \textbf{Using other quote glyphs (\texttt{E0080}):} \texttt{❝...❞} is
+        not a delimiter, so the lexer reports an unexpected character.
+  \item \textbf{Unbalanced guillemets (\texttt{E0067}):} nesting must balance;
+        an unmatched inner \texttt{«} is reported at that \texttt{«}, and an
+        unclosed block is \texttt{E0067}. Write an unbalanced \texttt{«} or
+        \texttt{»} in \texttt{"..."} or through a \texttt{§} hole.
+  \item \textbf{Expecting escapes inside the block:}
+        \texttt{\textbackslash "} inside \texttt{«...»} is a literal backslash
+        followed by a quote; neither quote needs escaping there, and a
+        backslash never starts an escape.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+main {
+    let string quote ← «he said "salve"»
+    console.out ⇇ "§\n"(quote)
+    let string multiline ← «line one
+still line one»
+    console.out ⇇ "§\n"(multiline.slice(0, 8))
+}
+
++++ text stdout
+he said "salve"
+line one

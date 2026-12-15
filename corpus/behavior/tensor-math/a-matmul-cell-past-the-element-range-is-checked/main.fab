@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::tensor_matmul_dot_products_are_exact_and_store_per_element"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "300 does not fit in `i8`"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<i8> l_data ← [100, 100, 100]
+    sit tensor<i8, [1, 3]> l ← l_data ↦ tensor<i8, [1, 3]>
+    sit lista<i8> r_data ← [1, 1, 1]
+    sit tensor<i8, [3, 1]> r ← r_data ↦ tensor<i8, [3, 1]>
+    sit tensor<i8, [1, 1]> p ← l.matmul(r)
+    console.out ⇇ "§\n"(p.summa())
+}

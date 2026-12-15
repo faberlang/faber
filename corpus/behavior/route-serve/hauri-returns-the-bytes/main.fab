@@ -1,0 +1,29 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/route_serve_test.rs::hauri_returns_the_bytes_and_honours_the_ceiling"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# `solum:hauri` returns the whole file, and a ceiling that fits still
+# returns the bytes.
+incipit {
+    sit textus tmp ← ad 'solum:temporarium' ↦ textus
+    sit textus p ← ad 'solum:iunge' ([tmp, "route-serve-hauri.bin"]) ↦ textus
+    sit vacuum w ← ad 'solum:conde' ([p, "xyz"]) ↦ vacuum
+    sit lista<b8> all ← ad 'solum:hauri' (p) ↦ lista<b8>
+    console.out ⇇ "§\n"(all[0] ↦ u8)
+    console.out ⇇ "§\n"(all[2] ↦ u8)
+    sit lista<valor> args ← [p, 3]
+    sit lista<b8> capped ← ad 'solum:hauri' (args) ↦ lista<b8>
+    console.out ⇇ "§\n"(capped[1] ↦ u8)
+    sit vacuum d ← ad 'solum:dele' (p) ↦ vacuum
+}
+
++++ text stdout
+120
+122
+121

@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+import from "norma:encoding"
+
+main {
+    let string data ← "a /+é🐝"
+    let list<b8> bytes ↤ data
+    console.write_line("§"(encoding.hex(bytes)))
+    console.write_line("§"(encoding.base64(encoding.decode_hex("0080FF"))))
+    console.write_line("§"(encoding.hex(encoding.decode_base64(encoding.base64(bytes)))))
+    console.write_line("§"(encoding.url(data)))
+    console.write_line("§"(encoding.encode_url_component(data)))
+    console.write_line("§"(encoding.decode_url_component(encoding.encode_url_component(data))))
+    let b8 raw ← 243
+    let list<b8> shifted ← [∼ raw, raw ⇐ 4, raw ⇒ 4, raw ⇐ 8, raw ⇒ 64]
+    console.write_line(encoding.hex(shifted))
+    console.write_line(encoding.decode_url(encoding.url(data)))
+    console.write_line(encoding.decode_hex("ff") ↦ string ⊥ "invalid")
+}

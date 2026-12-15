@@ -1,0 +1,159 @@
++++ toml
+locale = "en"
+
++++ faber
+# Line-numbered Commodore 64 BASIC V2 listing assembly.
+#
+# Emission records symbolic items: labels (function, block, and helper entry
+# points) and lines with either plain text or a prefix plus symbolic jump
+# target. Numbering binds every label to the next numbered line (10, 20, ...)
+# and renders the listing while enforcing the BASIC V2 limits (line number
+# <= 63999 and logical line length <= 80 characters).
+
+@ public
+const int FIRST_LINE = 10
+
+@ public
+const int LINE_STEP = 10
+
+@ public
+const int MAX_LINE = 63999
+
+@ public
+const int MAX_LINE_TEXT = 80
+
+const int ITEM_LABEL = 1
+const int ITEM_TEXT = 2
+const int ITEM_JUMP = 3
+
+@ public
+class Item {
+    let int kind
+    let string text
+    let string target
+}
+
+@ public
+fn fn_label(int fid) → string {
+    return "F:§"(fid)
+}
+
+@ public
+fn block_label(int fid, int bid) → string {
+    return "B:§:§"(fid, bid)
+}
+
+@ public
+fn helper_label(string name) → string {
+    return "H:§"(name)
+}
+
+@ public
+fn new_listing() → Listing {
+    return Listing { items = [], err_category = "", err_shape = "" }
+}
+
+@ public
+class Listing {
+    mut list<Item> items = []
+    mut string err_category = ""
+    mut string err_shape = ""
+
+    fn has_err() → bool {
+        return self.err_shape ≢ ""
+    }
+
+    fn label(string lbl) → void {
+        self.items.append(Item { kind = ITEM_LABEL, text = lbl, target = "" })
+    }
+
+    fn text(string line) → void {
+        self.items.append(Item { kind = ITEM_TEXT, text = line, target = "" })
+    }
+
+    fn jump(string prefix, string target) → void {
+        self.items.append(Item { kind = ITEM_JUMP, text = prefix, target = target })
+    }
+
+    # Insert plain lines right after the leading header line (index 1).
+    fn insert_after_header(list<string> lines) → void {
+        if lines.length() ≡ 0 {
+            return
+        }
+
+        mut list<Item> rebuilt ← []
+        let int at ← when self.items.length() ≺ 1 then self.items.length() else 1
+
+        for range 0 ‥ at let i {
+            rebuilt.append(self.items[i])
+        }
+
+        for from lines let line {
+            rebuilt.append(Item { kind = ITEM_TEXT, text = line, target = "" })
+        }
+
+        for range at ‥ self.items.length() let i {
+            rebuilt.append(self.items[i])
+        }
+
+        self.items ← rebuilt
+    }
+
+    fn render() → string {
+        mut map<string, int> numbers ← {}
+        mut list<string> pending ← []
+        mut int number ← FIRST_LINE
+
+        for from self.items let item {
+            if item.kind ≡ ITEM_LABEL {
+                pending.append(item.text)
+            }
+            else {
+                if number ≻ MAX_LINE {
+                    self.err_category ← "unsupported"
+                    self.err_shape ← "program longer than the BASIC line number limit (63999)"
+                    return ""
+                }
+
+                for from pending let lbl {
+                    numbers[lbl] ← number
+                }
+
+                pending ← []
+                number ← number + LINE_STEP
+            }
+        }
+
+        mut list<string> out ← []
+        mut int line_num ← FIRST_LINE
+
+        for from self.items let item {
+            if item.kind ≡ ITEM_LABEL {
+                continue
+            }
+
+            mut string line_text ← item.text
+
+            if item.kind ≡ ITEM_JUMP {
+                if ¬(item.target ∈ numbers) {
+                    self.err_category ← "unsupported"
+                    self.err_shape ← "jump to a block with no code"
+                    return ""
+                }
+
+                line_text ← "§§"(item.text, numbers[item.target])
+            }
+
+            if line_text.length() ≻ MAX_LINE_TEXT {
+                self.err_category ← "unsupported"
+                self.err_shape ← "BASIC line longer than § characters"(MAX_LINE_TEXT)
+                return ""
+            }
+
+            out.append("§ §\n"(line_num, line_text))
+            line_num ← line_num + LINE_STEP
+        }
+
+        return out.join("")
+    }
+}

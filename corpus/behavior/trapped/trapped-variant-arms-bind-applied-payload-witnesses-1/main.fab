@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/builtins/trapped_test.rs::trapped_variant_arms_bind_applied_payload_witnesses"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(trapped<numerus, textus> t) → numerus {
+    discerne t {
+        casu returned sit value {
+            redde value + 1
+        }
+        casu thrown sit error {
+            redde error.longitudo()
+        }
+    }
+}

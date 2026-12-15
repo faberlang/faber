@@ -1,0 +1,51 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/k8_thread_nested_test.rs::serial_same_row_shift_accepted"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Every lane owns one scratch row: the writes prove the same lane-to-row
+# mapping, so a serial loop may shift cells across the row and read the cell
+# beside the one it writes. Row i holds v, 2v, 3v, 4v afterwards.
+
+@ public
+kernel shift_rows(tensor<f32, [3]> rows, mut tensor<f32, [3, 4]> scratch) → void {
+    for from rows at [i] thread lane let v {
+        scratch[[i, 0]] ← v
+
+        for exclusive 3 let j {
+            scratch[[i, j + 1]] ← scratch[[i, j]] + v
+        }
+    }
+}
+
+main {
+    let tensor<f32, [3]> rows ← [1.0, 2.0, 3.0] ↦ tensor<f32, [3]>
+    mut tensor<f32, [3, 4]> scratch ← tf32[3, 4] {}
+
+    shift_rows(rows, mut scratch)
+
+    for exclusive 3 let i {
+        for exclusive 4 let j {
+            console.out ⇇ "§\n"(scratch[[i, j]])
+        }
+    }
+}
+
++++ text stdout
+1.0
+2.0
+3.0
+4.0
+2.0
+4.0
+6.0
+8.0
+3.0
+6.0
+9.0
+12.0

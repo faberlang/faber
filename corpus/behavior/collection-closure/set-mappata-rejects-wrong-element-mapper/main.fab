@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/collection_closure_test.rs::set_mappata_rejects_wrong_element_mapper"
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+functio label(textus t) → textus {
+    redde t
+}
+
+functio bad(copia<numerus> s) → copia<textus> {
+    redde s.mappata(label)
+}

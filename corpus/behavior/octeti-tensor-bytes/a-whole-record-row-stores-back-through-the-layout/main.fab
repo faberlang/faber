@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/octeti_tensor_test.rs::record_rows_store_back_through_the_layout"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Cell {
+    mut i16 n
+    let list<i8, [4]> values
+}
+
+# Storing a row into another slot rewrites that slot's bytes; the other row
+# is untouched.
+main {
+    let list<b8> raw ← [1, 0, 1, 2, 3, 4, 5, 0, 5, 6, 7, 8]
+    mut tensor<Cell, [2]> cells ← raw ↦ tensor<Cell, [2]> via le
+    cells[[0]] ← cells[[1]]
+    console.out ⇇ "§\n"(cells[[0]].n)
+    console.out ⇇ "§\n"(cells[[0]].values[0])
+    console.out ⇇ "§\n"(cells[[1]].n)
+}
+
++++ text stdout
+5
+5
+5

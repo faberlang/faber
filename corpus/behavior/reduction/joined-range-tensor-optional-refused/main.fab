@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+diagnostics = ["E0734"]
+
+[build]
+target = "clif"
+
++++ faber
+fn fold(tensor<int ∪ none, [2]> a) → int {
+    return reduce via sum exclusive 2 with a let i with x { return i + (x coalesce 0) }
+}
+main { }

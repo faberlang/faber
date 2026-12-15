@@ -1,0 +1,41 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+class Color { let int value }
+
+# These nominals are intended to create a source/destination nominal-ID collision for issue 15404.
+class Padding0 { let int value }
+class Padding1 { let int value }
+class Padding2 { let int value }
+class Padding3 { let int value }
+class Padding4 { let int value }
+class Padding5 { let int value }
+class Padding6 { let int value }
+class Padding7 { let int value }
+class Padding8 { let int value }
+class Padding9 { let int value }
+class Padding10 { let int value }
+class Padding11 { let int value }
+class Padding12 { let int value }
+class Padding13 { let int value }
+class Padding14 { let int value }
+class Padding15 { let int value }
+class Padding16 { let int value }
+class Padding17 { let int value }
+class Padding18 { let int value }
+class Padding19 { let int value }
+class Padding20 { let int value }
+class Padding21 { let int value }
+class Padding22 { let int value }
+class Padding23 { let int value }
+class Padding24 { let int value }
+
+@ public
+class Box<size N> { let tensor<f32, [N]> values }
+
+@ public
+fn measure(Box<size 3> box) → int {
+    return box.values.length()
+}

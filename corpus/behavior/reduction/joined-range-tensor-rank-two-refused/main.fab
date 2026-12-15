@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+fn fold(tensor<int, [2, 2]> a) → int {
+    return reduce via sum exclusive 4 with a let i with x { return i + x }
+}
+main {
+    let tensor<int, [2, 2]> a ← [[1, 2], [3, 4]] ↦ tensor<int, [2, 2]>
+    console.out ⇇ "§\n"(fold(a))
+}
+
++++ text stdout
+16

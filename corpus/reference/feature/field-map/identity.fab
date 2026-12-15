@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+term = "field map"
+kind = "feature"
+category = "map"
+grammar = ["mapa_expr"]
+
+# Rust target limitation: the external `faber-emit-rust` emitter has no field-map arm.
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn copy(record<a: int, b: int> r) → record<a: int, b: int> {
+    return map from r let x { return x }
+}
+
+main {
+    let record<a: int, b: int> r ← record<a: int, b: int> { a = 1, b = 2 }
+    console.out ⇇ "§\n"(copy(r))
+}
+
++++ text stdout
+{ a = 1, b = 2 }

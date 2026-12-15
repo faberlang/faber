@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_bracket_test.rs::tensor_bracket_slot_range_step_kept_extent"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio strides(tf32[4, 6] g) → tf32[2, 3] {
+    redde g[[0 ‥ 4 per 2, 0 ‥ 6 per 2]]
+}

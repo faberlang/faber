@@ -1,0 +1,235 @@
+{
+  "schema": "bench-noise-table-v1",
+  "written_utc": "2026-09-20T22:10:46Z",
+  "owner": "radix compiler benchmarks \u2014 owner of scripta/check-benchmark-regression.py and the bench_compile instrument the captures measure (crates/radix-module/examples/bench_compile.rs)",
+  "purpose": "Same-commit repeatability of the bench_compile instrument. Each pair is two captures of the identical tree; the per-label deltas sample the null distribution of the quantity check-benchmark-regression.py computes, so the gate's per-label threshold is max(global_floor_pct, 3 * sigma_pct). A 10% flat threshold sits inside this noise (16 of 19 labels exceed it on the opt-vs-prp063before pair under the audit's min-denominated read; 6 of 19 on bo-s1-closure).",
+  "pairs": [
+    {
+      "name": "bo-s1-closure",
+      "before": "bo-s1-closure-2026-08-01.json",
+      "after": "bo-s1-closure-after.json",
+      "commit_hash": "7c20a62b06e5877b5169a94bfe81d6a855a8885e",
+      "captured_before_utc": "2026-08-01T12:12:51Z",
+      "captured_after_utc": "2026-08-01T12:13:18Z"
+    },
+    {
+      "name": "opt-vs-prp063before",
+      "before": "prp063-before-2026-07-27.json",
+      "after": "opt-type-table-2026-07-27.json",
+      "commit_hash": "219a4c623c58f606855b4eac6ba3c1ce8c800f00",
+      "captured_before_utc": "2026-07-27T06:29:32Z",
+      "captured_after_utc": "2026-07-27T06:31:53Z"
+    }
+  ],
+  "method": {
+    "delta": "signed pct = (after.median_ms - before.median_ms) / before.median_ms * 100, per label; last result row wins for duplicate labels (matches build_result_map in scripta/check-benchmark-regression.py)",
+    "p50_abs_pct": "median of the |delta| samples (n=2 per label: their mean)",
+    "p95_abs_pct": "max of the |delta| samples (with n<20 the max is the honest upper sample, not an interpolated quantile)",
+    "sigma_pct": "p50_abs_pct * sqrt(pi/2) \u2014 half-normal mean relation; each pair delta is one draw of the gate's null delta, and E|d| = sigma*sqrt(2/pi)",
+    "threshold_pct": "max(global_floor_pct, 3 * sigma_pct)",
+    "global_floor_pct": 10.0,
+    "rederive": "recompute per-label deltas from the two pairs named above with the delta rule in this block; rounded to 2 dp at every stored step so the stored outputs follow from the stored samples",
+    "caveat": "n=2 same-commit pairs per label: the estimates are coarse. Commit further same-commit capture pairs and re-derive (update this file) to tighten.",
+    "cross_check": "the bo-s1-closure pair under this exact convention reproduces the 2026-09-20 audit P5-4 numbers: max |delta| 22.08% (scena funcs=250@1stmt), median 4.89%, 6 of 19 labels over 10%, 9 of 19 over 5%."
+  },
+  "refresh": {
+    "trigger": "re-derive when the newest same-commit capture pair is older than max_age_days, or when fewer than pairs_min pairs back the estimates",
+    "pairs_min": 2,
+    "max_age_days": 120,
+    "check": "scripta/check-benchmark-regression.py evaluates this block on every run and prints a 'noise table' warning on stderr when a trigger holds (see docs/benchmarks/README.md#instrument-noise)",
+    "re_derive": "capture a new same-commit pair (two bench_compile runs of the identical tree), then recompute pairs/method/labels per the method block"
+  },
+  "global_floor_pct": 10.0,
+  "labels": {
+    "func funcs=1000@1stmt": {
+      "samples_signed_pct": [
+        18.7,
+        -18.7
+      ],
+      "p50_abs_pct": 18.7,
+      "p95_abs_pct": 18.7,
+      "sigma_pct": 23.44,
+      "threshold_pct": 70.32
+    },
+    "func funcs=100@100stmt": {
+      "samples_signed_pct": [
+        -0.0,
+        -10.88
+      ],
+      "p50_abs_pct": 5.44,
+      "p95_abs_pct": 10.88,
+      "sigma_pct": 6.82,
+      "threshold_pct": 20.46
+    },
+    "func funcs=100@10stmt": {
+      "samples_signed_pct": [
+        -1.24,
+        -14.8
+      ],
+      "p50_abs_pct": 8.02,
+      "p95_abs_pct": 14.8,
+      "sigma_pct": 10.05,
+      "threshold_pct": 30.15
+    },
+    "func funcs=100@1stmt": {
+      "samples_signed_pct": [
+        -0.91,
+        -20.99
+      ],
+      "p50_abs_pct": 10.95,
+      "p95_abs_pct": 20.99,
+      "sigma_pct": 13.72,
+      "threshold_pct": 41.16
+    },
+    "func funcs=100@250stmt": {
+      "samples_signed_pct": [
+        5.34,
+        -11.38
+      ],
+      "p50_abs_pct": 8.36,
+      "p95_abs_pct": 11.38,
+      "sigma_pct": 10.48,
+      "threshold_pct": 31.44
+    },
+    "func funcs=100@50stmt": {
+      "samples_signed_pct": [
+        -7.73,
+        -12.61
+      ],
+      "p50_abs_pct": 10.17,
+      "p95_abs_pct": 12.61,
+      "sigma_pct": 12.75,
+      "threshold_pct": 38.25
+    },
+    "func funcs=10@1stmt": {
+      "samples_signed_pct": [
+        7.4,
+        3.06
+      ],
+      "p50_abs_pct": 5.23,
+      "p95_abs_pct": 7.4,
+      "sigma_pct": 6.55,
+      "threshold_pct": 19.65
+    },
+    "func funcs=1@1stmt": {
+      "samples_signed_pct": [
+        4.89,
+        1.66
+      ],
+      "p50_abs_pct": 3.27,
+      "p95_abs_pct": 4.89,
+      "sigma_pct": 4.1,
+      "threshold_pct": 12.3
+    },
+    "func funcs=2000@1stmt": {
+      "samples_signed_pct": [
+        2.02,
+        -18.26
+      ],
+      "p50_abs_pct": 10.14,
+      "p95_abs_pct": 18.26,
+      "sigma_pct": 12.71,
+      "threshold_pct": 38.13
+    },
+    "func funcs=250@1stmt": {
+      "samples_signed_pct": [
+        15.01,
+        -15.26
+      ],
+      "p50_abs_pct": 15.13,
+      "p95_abs_pct": 15.26,
+      "sigma_pct": 18.96,
+      "threshold_pct": 56.88
+    },
+    "func funcs=5000@1stmt": {
+      "samples_signed_pct": [
+        1.0,
+        -18.88
+      ],
+      "p50_abs_pct": 9.94,
+      "p95_abs_pct": 18.88,
+      "sigma_pct": 12.46,
+      "threshold_pct": 37.38
+    },
+    "func funcs=500@1stmt": {
+      "samples_signed_pct": [
+        20.46,
+        -20.67
+      ],
+      "p50_abs_pct": 20.57,
+      "p95_abs_pct": 20.67,
+      "sigma_pct": 25.78,
+      "threshold_pct": 77.34
+    },
+    "func funcs=50@1stmt": {
+      "samples_signed_pct": [
+        11.94,
+        -13.97
+      ],
+      "p50_abs_pct": 12.96,
+      "p95_abs_pct": 13.97,
+      "sigma_pct": 16.24,
+      "threshold_pct": 48.72
+    },
+    "scena funcs=100@1stmt": {
+      "samples_signed_pct": [
+        3.94,
+        -20.3
+      ],
+      "p50_abs_pct": 12.12,
+      "p95_abs_pct": 20.3,
+      "sigma_pct": 15.19,
+      "threshold_pct": 45.57
+    },
+    "scena funcs=10@1stmt": {
+      "samples_signed_pct": [
+        1.43,
+        -9.68
+      ],
+      "p50_abs_pct": 5.55,
+      "p95_abs_pct": 9.68,
+      "sigma_pct": 6.96,
+      "threshold_pct": 20.88
+    },
+    "scena funcs=1@1stmt": {
+      "samples_signed_pct": [
+        -4.71,
+        5.06
+      ],
+      "p50_abs_pct": 4.88,
+      "p95_abs_pct": 5.06,
+      "sigma_pct": 6.12,
+      "threshold_pct": 18.36
+    },
+    "scena funcs=250@1stmt": {
+      "samples_signed_pct": [
+        22.08,
+        -16.56
+      ],
+      "p50_abs_pct": 19.32,
+      "p95_abs_pct": 22.08,
+      "sigma_pct": 24.21,
+      "threshold_pct": 72.63
+    },
+    "scena funcs=500@1stmt": {
+      "samples_signed_pct": [
+        12.84,
+        -19.27
+      ],
+      "p50_abs_pct": 16.05,
+      "p95_abs_pct": 19.27,
+      "sigma_pct": 20.12,
+      "threshold_pct": 60.36
+    },
+    "scena funcs=50@1stmt": {
+      "samples_signed_pct": [
+        3.79,
+        -19.97
+      ],
+      "p50_abs_pct": 11.88,
+      "p95_abs_pct": 19.97,
+      "sigma_pct": 14.89,
+      "threshold_pct": 44.67
+    }
+  }
+}

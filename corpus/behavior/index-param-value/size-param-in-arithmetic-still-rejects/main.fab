@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/index_param_value_test.rs::size_param_in_arithmetic_still_rejects"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio bad<magnitudo d>(tensor<f32, [8, d]> input) → numerus {
+    redde d + 1
+}

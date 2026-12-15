@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/definite_assignment_test.rs::nested_range_binder_assignment_is_checked"
+locale = "la"
+diagnostics = ["E1502"]
+
++++ faber
+functio f() {
+    itera ante 3, ante 3 sit i, j {
+        i ← 1
+    }
+}

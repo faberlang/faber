@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::shaped_lista_to_tensor_conversio_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    sit tf32[2, 2] t ← flat ↦ tensor<f32, [2, 2]>
+}

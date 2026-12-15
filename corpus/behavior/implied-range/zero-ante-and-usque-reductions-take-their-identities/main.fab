@@ -1,0 +1,56 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    console.out ⇇ "§\n"(reducta via summa ante 0)
+    console.out ⇇ "§\n"(reducta via factum ante 0)
+    console.out ⇇ "§\n"(reducta via numeratio ante 0)
+    console.out ⇇ "§\n"(reducta via maxima ante 0)
+    console.out ⇇ "§\n"(reducta via minima ante 0)
+    console.out ⇇ "§\n"(reducta via prima ante 0 sit k { redde verum })
+    console.out ⇇ "§\n"(reducta via omnia ante 0 sit k {
+        redde k ≻ 0
+    })
+    console.out ⇇ "§\n"(reducta via quilibet ante 0 sit k {
+        redde k ≻ 0
+    })
+
+    console.out ⇇ "§\n"(reducta via summa usque 0)
+    console.out ⇇ "§\n"(reducta via factum usque 0 sit k {
+        redde k + 1
+    })
+    console.out ⇇ "§\n"(reducta via numeratio usque 0)
+    console.out ⇇ "§\n"(reducta via maxima usque 0)
+    console.out ⇇ "§\n"(reducta via prima usque 0 sit k {
+        redde k ≡ 0
+    })
+    console.out ⇇ "§\n"(reducta via summa ante 0 sit k {
+        redde k + 1
+    })
+    console.out ⇇ "§\n"(reducta via minima usque 0 sit k {
+        redde k + 2
+    })
+}
+
++++ text stdout
+0
+1
+0
+nihil
+nihil
+nihil
+verum
+falsum
+0
+1
+1
+0
+0
+0
+2

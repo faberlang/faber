@@ -1,0 +1,21 @@
++++ toml
+embed = true
+term = "post-eval-local"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "A computed local constant cannot feed an out-of-range trapping store."
+syntax = "const f64 BAD = comptime { let f64 x ← 2.0 return x }"
+related = ["trapping", "const"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    const f64 BAD = comptime { let f64 x ← 2.0 return x }
+    let trapping<f64, 0.0 … 1.0> value ← BAD
+}

@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/littera_test.rs::textus_does_not_narrow_to_littera"
+locale = "la"
+diagnostics = ["E0900"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(textus t) → vacuum {
+    sit littera c ← t
+    console.out ⇇ "§\n"( c)
+}

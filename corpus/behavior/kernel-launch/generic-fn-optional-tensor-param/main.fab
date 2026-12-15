@@ -1,0 +1,70 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A size-generic function with an optional (`T ∪ none … coalesce null` or
+# `T ∪ none`) tensor parameter compiles, lowers, and runs kernel launches
+# whether the optional tensor argument is omitted, passed as null, or provided
+# as a concrete tensor.
+@ public
+kernel fill<size N>(tensor<f32, [N]> fdom, mut tensor<f32, [N]> fout, f32 fval) → void {
+    for from fdom at [i] thread lane let ? {
+        fout[[i]] ← fval
+    }
+}
+
+fn u4<size N>(tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout, tensor<f32, [N]> ∪ none gx coalesce null) → void {
+    if gx ⊭ none {
+        fill(gx, mut gout, 20.0)
+    } else {
+        fill(gdom, mut gout, 10.0)
+    }
+}
+
+fn u4_union<size N>(tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout, tensor<f32, [N]> ∪ none gx) → void {
+    if gx ⊭ none {
+        fill(gx, mut gout, 40.0)
+    } else {
+        fill(gdom, mut gout, 30.0)
+    }
+}
+
+fn wrap<size N>(tensor<f32, [N]> wdom, mut tensor<f32, [N]> wout) → void {
+    u4(wdom, mut wout)
+    console.out ⇇ "§\n"(wout[[0]])
+    u4(wdom, mut wout, wdom)
+    console.out ⇇ "§\n"(wout[[0]])
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    u4(dom, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+    u4(dom, mut out, dom)
+    console.out ⇇ "§\n"(out[[0]])
+
+    let tensor<f32, [4]> ∪ none opt ← dom
+    u4_union(dom, mut out, null)
+    console.out ⇇ "§\n"(out[[0]])
+    u4_union(dom, mut out, opt)
+    console.out ⇇ "§\n"(out[[0]])
+    u4_union(dom, mut out, dom)
+    console.out ⇇ "§\n"(out[[0]])
+
+    wrap(dom, mut out)
+}
+
++++ text stdout
+10.0
+20.0
+30.0
+40.0
+40.0
+10.0
+20.0

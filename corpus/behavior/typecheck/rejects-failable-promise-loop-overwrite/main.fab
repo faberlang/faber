@@ -1,0 +1,19 @@
++++ toml
+locale = "la"
+diagnostics = ["E1820"]
+
+[case.expect]
+check_only = true
+
++++ faber
+functio fetch() fiet → numerus ⇥ textus { iace "bad" }
+functio consume(fiet<numerus ⇥ textus> p) → bivalens { redde consume(p) }
+functio test(bivalens flag) {
+    varia fiet<numerus ⇥ textus> pending ← fetch()
+    consume(pending)
+
+    itera ∞ dum flag { consume(pending ← fetch()) }
+
+    consume(pending)
+}
+incipit {}

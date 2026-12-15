@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::set_typed_marker_binding_is_a_list_argument_type_error"
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+functio probe(lista<numerus> xs) { }
+incipit {
+  sit copia<numerus> vacua ← [1, 2] ↦ copia<numerus>
+  probe(vacua)
+}

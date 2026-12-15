@@ -1,0 +1,49 @@
++++ toml
+origin = "crates/faber/tests/run_default_engine_test.rs::grouped_reductions_run_natively_on_the_strict_cpu_device"
+locale = "en"
+
+[case.targets.interpreter]
+engine = "cpu"
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.python]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.go]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.swift]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A rank-two integer grid reduced lane-wise. The cells sum to an exact integer
+# that must not depend on how many chunks the launch splits into.
+@ public
+kernel grid_sum(tensor<i32, [32, 40]> grid, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via sum from grid at [i, j] thread lane let v {
+        return v
+    }
+}
+
+main {
+    mut tensor<i32, [32, 40]> grid ← ti32[32, 40] {}
+    mut tensor<i32, [1]> out ← ti32[1] {}
+
+    for exclusive 32 let i {
+        for exclusive 40 let j {
+            grid[[i, j]] ← (i * 40 + j + 3) % 17 - 8
+        }
+    }
+
+    grid_sum(grid, mut out)
+
+    console.out ⇇ "§\n"(out[[0]])
+}
+
++++ text stdout
+-15

@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::approx_over_map_and_set_is_a_named_check_error"
+locale = "la"
+diagnostics = ["E1093"]
+
++++ faber
+functio near(tabula<textus, numerus> a, tabula<textus, numerus> b) → bivalens {
+    redde a ≈ b
+}

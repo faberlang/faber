@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn outer() → int {
+    let int offset ← 4
+    let (int) capture → int add ← fn (int x) capture → int ∴ x + offset
+    let (int) → int twice ← fn (int x) → int { return x * 2 }
+    let (int) → int next ← fn (int x) → int then return x + 1
+    console.out ⇇ "§ § §\n"(add(3), twice(3), next(3))
+    return 9
+}
+
+main {
+    let () → void effect ← fn () then return
+    effect()
+    console.out ⇇ "§\n"(outer())
+}
+
++++ text stdout
+7 6 4
+9

@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    let int zero ← 0
+    let bool a ← false and ((1 / zero) ≡ 0)
+    let bool b ← true or ((1 / zero) ≡ 0)
+    console.write_line(«sc=§,§»(a, b))
+
+    console.write_line(«cmp=§,§,§,§»("apple" ≺ "banana", "banana" ≺ "apple", "a" ≼ "a", "z" ≻ "a"))
+
+    mut list<string> words ← ["old", "keep"]
+    words[0] ← "hi"
+    console.write_line(«words=§,§»(words[0], words[1]))
+}

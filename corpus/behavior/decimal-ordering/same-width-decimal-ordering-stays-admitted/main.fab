@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_ordering_test.rs::same_width_decimal_ordering_stays_admitted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio maior(d64 a, d64 b) → bivalens {
+    redde a ≻ b
+}

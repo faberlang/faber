@@ -1,0 +1,14 @@
++++ toml
+locale = "la"
+diagnostics = ["E0988"]
+
++++ faber
+incipit {
+    varia numerus x ← 1
+
+    fac immutata {
+        fac immutata { tacet }
+
+        x ↑
+    }
+}

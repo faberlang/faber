@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_type_directed_test.rs::preserves_lista_to_tensor_conversion"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> xs ← [1, 2, 3, 4]
+    sit tensor<numerus, [4]> grid ← xs ↦ tensor<numerus, [4]>
+    console.out ⇇ "§\n"(grid.longitudo())
+}

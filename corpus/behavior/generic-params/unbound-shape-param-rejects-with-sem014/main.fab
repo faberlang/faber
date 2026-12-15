@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::unbound_shape_param_rejects_with_sem014"
+locale = "la"
+diagnostics = ["E1332"]
+
++++ faber
+functio make<T, magnitudo Figura>(T x) → tensor<T, Figura> {
+    redde vacua
+}
+
+incipit {
+    make(5)
+}

@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Stage-1 gate: every corpus `.fab` has a golden or a declared reason.
+
+A corpus file must carry a `+++ text stdout` (or `json`, `jsonl`, `base64`) section, OR a valid
+`no_expected = "<reason>"` declaration in its TOML header, OR the reject-oracle
+`diagnostics = ["E0001", ...]` key in its header (the grammar reject harness reads the
+same key). A `kind = "reject"` file with neither a `no_expected` declaration nor that key is an
+offender: the retired sibling `.expected` sidecar is no longer an oracle. Every declared
+diagnostic identity must be a canonical flat `[EWI]nnnn` code registered in the central
+diagnostic registry (`crates/radix-diagnostics/src/registry.rs`); legacy `CODE:issue` /
+`CODE.issue` tokens and unregistered codes are rejected. A stdout golden never silences the
+declaration checks: a malformed or unregistered declared code is an offender even beside a
+runnable oracle. The walk mirrors `collect_exempla_files` in
+crates/corpus-matrix/src/exempla_e2e/common.rs: `corpus/reference/**/*.fab`.
+
+Usage:
+  scripta/check-corpus-expected [--root <radix-root>]
+
+`--root` points at a directory containing `corpus/reference/` (default: this checkout).
+Exit codes: 0 clean, 1 offenders found, 2 usage or unreadable corpus.
+"""
+
+import sys
+
+if sys.version_info < (3, 11):
+    print(
+        "check-corpus-expected: Python 3.11 or newer is required",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+
+import re
+import tomllib
+from pathlib import Path
+
+# The script directory is sys.path[0] when this file runs as a script.
+from fab_sections import (
+    DIAGNOSTICS_KEY,
+    SplitError,
+    header_table,
+    split_source,
+)
+
+# The closed set of `no_expected` reasons. Keep in sync with the resolver in
+# crates/corpus-matrix/src/exempla_e2e/common.rs (`resolve_expected`); the values
+# here and there are the same strings.
+NO_EXPECTED_REASONS = (
+    "prints-nothing",
+    "reads-stdin",
+    "nondeterministic-by-design",
+    "declaration-only",
+    "needs-device",
+    "traps-by-design",
+    "awaiting-ruling",  # also requires a non-empty string `ruling`
+    "rejects",  # also requires a non-empty string `diagnostic`
+)
+# Reasons that carry a required companion key, a non-empty string.
+COMPANION_KEY = {"awaiting-ruling": "ruling", "rejects": "diagnostic"}
+
+# Canonical flat compiler diagnostic code: `[EWI]0001`..`[EWI]9999`.
+FLAT_DIAGNOSTIC_CODE_RE = re.compile(
+    r"^[EWI](?:000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})$"
+)
+
+
+def is_flat_diagnostic_code(token: object) -> bool:
+    return isinstance(token, str) and FLAT_DIAGNOSTIC_CODE_RE.fullmatch(token) is not None
+
+
+def header_diagnostics(table: dict) -> tuple[list[str] | None, str | None]:
+    """The header's oracle tokens, or `None` with an offender reason naming the problem.
+
+    The return is `(None, reason)` on a malformed key, `(tokens, None)` on a valid
+    one, and `(None, None)` when the header carries no key at all.
+    """
+    if DIAGNOSTICS_KEY not in table:
+        return None, None
+    raw = table[DIAGNOSTICS_KEY]
+    if not isinstance(raw, list) or not raw:
+        return None, f'{DIAGNOSTICS_KEY} must be a non-empty list of flat "[EWI]nnnn" strings'
+    tokens: list[str] = []
+    for entry in raw:
+        if not is_flat_diagnostic_code(entry):
+            return (
+                None,
+                f'{DIAGNOSTICS_KEY} entries must be canonical flat "[EWI]nnnn" strings, got {entry!r}',
+            )
+        tokens.append(entry)
+    return tokens, None
+
+
+def classify(path: Path) -> tuple[str | None, list[str]]:
+    """Return the offender reason and the file's declared diagnostic tokens."""
+    try:
+        text = path.read_text(encoding="utf-8")
+        parts = split_source(text)
+        table = header_table(parts)
+    except (OSError, UnicodeDecodeError) as err:
+        return f"unreadable source: {err}", []
+    except SplitError as err:
+        return f"sections do not split: {err}", []
+    except tomllib.TOMLDecodeError as err:
+        return f"front matter is not valid TOML: {err}", []
+    # Declaration validity is checked regardless of the stdout oracle: a golden
+    # never silences a malformed or unregistered declaration.
+    tokens, reason = header_diagnostics(table)
+    if reason is not None:
+        return reason, []
+    if tokens is not None:
+        # A header `diagnostics` oracle: the reject harness reads the same key.
+        return None, tokens
+    if "no_expected" in table:
+        reason_value = table["no_expected"]
+        if not isinstance(reason_value, str):
+            return "no_expected is not a string", []
+        if reason_value not in NO_EXPECTED_REASONS:
+            return (
+                f"unknown no_expected reason {reason_value!r} "
+                f"(closed set: {', '.join(NO_EXPECTED_REASONS)})"
+            ), []
+        key = COMPANION_KEY.get(reason_value)
+        if key is not None:
+            value = table.get(key)
+            if not isinstance(value, str) or not value.strip():
+                return f"no_expected = {reason_value!r} requires a non-empty string `{key}`", []
+            if key == "diagnostic":
+                if not is_flat_diagnostic_code(value):
+                    return (
+                        f'no_expected = "rejects" `diagnostic` must be a canonical flat "[EWI]nnnn" code, got {value!r}',
+                        [],
+                    )
+                return None, [value]
+        return None, []
+    if table.get("kind") == "reject" or "diagnostic" in table:
+        return (
+            'a kind = "reject" exemplum (or one declaring a `diagnostic`) '
+            f'must carry a `{DIAGNOSTICS_KEY} = ["E0001", ...]` oracle in its header'
+        ), []
+    if any(section.stream == "stdout" for section in parts.sections):
+        return None, []
+    return "no stdout section and no no_expected declaration", []
+
+
+def classify_non_reference(path: Path) -> tuple[str | None, list[str]]:
+    """Validate diagnostic header declarations on non-reference corpus files (e.g. corpus/behavior/).
+
+    Non-reference corpus files are not required to carry a stdout/no_expected
+    oracle (many are library modules or device fixtures), but any `diagnostics`
+    or `diagnostic` header key they declare must use canonical flat `[EWI]nnnn`
+    codes.
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+        parts = split_source(text)
+        table = header_table(parts)
+    except (OSError, UnicodeDecodeError, SplitError, tomllib.TOMLDecodeError):
+        return None, []
+    tokens, reason = header_diagnostics(table)
+    if reason is not None:
+        return reason, []
+    declared: list[str] = list(tokens) if tokens is not None else []
+    if "diagnostic" in table:
+        value = table["diagnostic"]
+        if not is_flat_diagnostic_code(value):
+            return (
+                f'`diagnostic` must be a canonical flat "[EWI]nnnn" code, got {value!r}',
+                [],
+            )
+        declared.append(value)
+    return None, declared
+
+
+def canonical_codes(root: Path) -> set[str]:
+    """Flat `[EWI]nnnn` codes registered by the central registry (or canonical locale fallback)."""
+    codes: set[str] = set()
+    registry = root / "crates" / "radix-diagnostics" / "src" / "registry.rs"
+    if registry.is_file():
+        text = registry.read_text(encoding="utf-8")
+        invocations = list(re.finditer(r"(?<!macro_rules!\s)define_diagnostic_registry!\s*\{", text))
+        if invocations:
+            start = invocations[-1].end()
+            end = text.find("}", start)
+            if end != -1:
+                codes.update(re.findall(r'"([EWI][0-9]{4})"', text[start:end]))
+    if not codes:
+        pack = root / "locale" / "la" / "pack.toml"
+        if pack.is_file():
+            with pack.open("rb") as source:
+                for key in tomllib.load(source).get("diagnostics", {}):
+                    if is_flat_diagnostic_code(key):
+                        codes.add(key)
+    return codes
+
+
+def main(argv: list[str]) -> int:
+    root = Path(__file__).resolve().parent.parent
+    args = argv[1:]
+    while args:
+        if args[0] == "--root" and len(args) >= 2:
+            root = Path(args[1])
+            args = args[2:]
+        else:
+            print("usage: check-corpus-expected [--root <dir>]", file=sys.stderr)
+            return 2
+    corpus_root = root / "corpus"
+    reference_dir = corpus_root / "reference"
+    if not reference_dir.is_dir():
+        print(f"error: no reference corpus directory at {reference_dir}", file=sys.stderr)
+        return 2
+    reference_files = sorted(reference_dir.rglob("*.fab"))
+    reference_set = set(reference_files)
+    other_files = [
+        path for path in sorted(corpus_root.rglob("*.fab")) if path not in reference_set
+    ]
+    codes = canonical_codes(root)
+    offenders = []
+    for path in reference_files:
+        reason, tokens = classify(path)
+        if reason is None and codes:
+            missing = [token for token in tokens if token not in codes]
+            if missing:
+                reason = (
+                    "declared diagnostic code is not registered in DIAGNOSTIC_CODES: "
+                    + ", ".join(missing)
+                )
+        if reason is not None:
+            offenders.append((path.relative_to(root).as_posix(), reason))
+    for path in other_files:
+        reason, tokens = classify_non_reference(path)
+        if reason is None and codes and tokens:
+            missing = [token for token in tokens if token not in codes]
+            if missing:
+                reason = (
+                    "declared diagnostic code is not registered in DIAGNOSTIC_CODES: "
+                    + ", ".join(missing)
+                )
+        if reason is not None:
+            offenders.append((path.relative_to(root).as_posix(), reason))
+    total_files = len(reference_files) + len(other_files)
+    print(
+        f"=== check-corpus-expected · {len(reference_files)} reference + "
+        f"{len(other_files)} other corpus files ({total_files} total) ==="
+    )
+    if not offenders:
+        print(
+            "ok: every corpus file has a runnable oracle and every declared "
+            "diagnostic code is registered"
+        )
+        return 0
+    for rel, reason in offenders:
+        print(f"offender: {rel}: {reason}")
+    print(
+        f"error: {len(offenders)} corpus file(s) lack a runnable oracle or declare "
+        "an invalid/unregistered diagnostic code",
+        file=sys.stderr,
+    )
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

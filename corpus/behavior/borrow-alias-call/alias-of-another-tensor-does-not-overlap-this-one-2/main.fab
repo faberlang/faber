@@ -1,0 +1,45 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_alias_call_test.rs::alias_of_another_tensor_does_not_overlap_this_one"
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn mut_read(mut tf32[2, 2] a, tf32[2, 2] b) → void {
+    a ⇇ b
+}
+
+fn mut_ref(mut tf32[2, 2] a, ref tf32[2, 2] b) → void {
+    a ⇇ b
+}
+
+fn mut_mut(mut tf32[2, 2] a, mut tf32[2, 2] b) → void {
+    a ⇇ b
+}
+
+fn read_read(tf32[2, 2] a, tf32[2, 2] b) → void {
+    console.out ⇇ "§\n"(a.flatten())
+    console.out ⇇ "§\n"(b.flatten())
+}
+
+fn id(tf32[2, 2] a) → tf32[2, 2] {
+    return a
+}
+
+fn id_copy(copy tf32[2, 2] a) → tf32[2, 2] {
+    return a
+}
+
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    mut tf32[2, 2] g ← flat ↦ tensor<f32, [2, 2]>
+    mut tf32[2, 2] fresh ← flat ↦ tensor<f32, [2, 2]>
+    mut tf32[2, 2] alias ← fresh
+    mut_mut(mut alias, mut g)
+}

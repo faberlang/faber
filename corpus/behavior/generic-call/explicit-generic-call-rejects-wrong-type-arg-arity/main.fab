@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::explicit_generic_call_rejects_wrong_type_arg_arity"
+locale = "la"
+diagnostics = ["E1324"]
+
++++ faber
+functio both<A, B>(A a, B b) → A {
+    redde a
+}
+
+incipit {
+    sit _ x ← both<textus>(1, 2)
+}

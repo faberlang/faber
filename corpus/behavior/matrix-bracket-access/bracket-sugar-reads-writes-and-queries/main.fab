@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-module/src/mir/matrix_bracket_access_test.rs::matrix_bracket_access_reads_writes_get_and_at"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Matrix bracket sugar `m[[r, c]]` reads and writes; accipe returns an
+# optional cell and apud traps on a miss.
+incipit {
+    varia matrix<f32, [2, 2]> grid ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>
+    sit f32 a ← grid[[1, 0]]
+    grid[[0, 1]] ← 9.0
+    sit numerus r ← 1
+    grid[[r, r]] ← grid[[r, r]] + 0.5
+    sit f32 ∪ nihil g ← grid.accipe([0, 1])
+    sit f32 t ← grid.apud([1, 1])
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(grid)
+    console.out ⇇ "§\n"(g)
+    console.out ⇇ "§\n"(t)
+}
+
++++ text stdout
+3.0
+[[1.0, 9.0], [3.0, 4.5]]
+9.0
+4.5

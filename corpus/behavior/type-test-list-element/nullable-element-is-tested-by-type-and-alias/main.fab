@@ -1,0 +1,57 @@
++++ toml
+origin = "crates/radix-hir-faber/src/type_check_emit_test.rs::type_test_on_nullable_list_element_emits_valid_target_and_uses_its_own_site"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A type test on an indexed element of a nullable list, against a plain type
+# and against an alias of it. Only the present elements pass.
+type Count = int
+
+fn scan(list<int ∪ none> xs) → int {
+    mut int hits ← 0
+
+    for exclusive xs.length() let i {
+        if xs[i] ⊨ int {
+            hits ← hits + 1
+        }
+
+        if xs[i] ⊨ Count {
+            hits ← hits + 10
+        }
+    }
+
+    return hits
+}
+
+fn first_two(list<int ∪ none> xs) → int {
+    mut int hits ← 0
+
+    if xs[0] ⊨ int {
+        hits ← hits + 1
+    }
+
+    if xs[0] ⊨ Count {
+        hits ← hits + 10
+    }
+
+    if xs[1] ⊨ int {
+        hits ← hits + 100
+    }
+
+    return hits
+}
+
+main {
+    let list<int ∪ none> xs ← [1, null, 3]
+    console.out ⇇ "§\n"(scan(xs))
+    console.out ⇇ "§\n"(first_two(xs))
+}
+
++++ text stdout
+22
+11

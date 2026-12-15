@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Width and precision count Unicode scalars, not bytes; a NaN pads like text.
+main {
+    let string word ← "héllo"
+    console.out ⇇ "§\n"(word ¶ "*^9.3")
+    console.out ⇇ "§\n"("añb" ¶ ">6")
+    console.out ⇇ "§ §\n"("añb" ¶ "<6", "|")
+    console.out ⇇ "§\n"("日本語" ¶ "-^7")
+    let float nan_value ← 0.0 ÷ 0.0
+    console.out ⇇ "§ §\n"(nan_value ¶ "<6", "|")
+    console.out ⇇ "§\n"(nan_value ¶ "*^7")
+    console.out ⇇ "§\n"(nan_value ¶ ">5")
+    console.out ⇇ "§\n"(3.14159 ¶ ">8.2")
+}
+
++++ text stdout
+***hél***
+   añb
+añb    |
+--日本語--
+NaN    |
+**NaN**
+  NaN
+    3.14

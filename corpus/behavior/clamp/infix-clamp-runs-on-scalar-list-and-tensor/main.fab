@@ -1,0 +1,37 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower_test.rs::minmax_infix_clamp_runner_matches_method_twins"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# The infix clamp operators ⊔ / ⊓ run on a scalar, a list and a tensor
+# with the same values the method twins produce.
+incipit {
+    sit numerus input ← 2
+    sit numerus scalar ← input ⊔ 5
+    console.out ⇇ "§\n"(scalar)
+    console.out ⇇ "§\n"(input.maximus(5))
+
+    sit lista<numerus> values ← [1, 5, 9]
+    sit lista<numerus> clamped ← values ⊔ 4 ⊓ 8
+    console.out ⇇ "§\n"(clamped.summa())
+    console.out ⇇ "§\n"(values.maximus(4).minimus(8).summa())
+
+    sit lista<f32> flat ← [-1.0, 0.5, 2.0]
+    sit tf32[3] values_tensor ← flat ↦ tensor<f32, [3]>
+    sit tf32[3] clamped_tensor ← values_tensor ⊔ 0.0 ⊓ 1.0
+    console.out ⇇ "§\n"(clamped_tensor.summa())
+    console.out ⇇ "§\n"(values_tensor.maximus(0.0).minimus(1.0).summa())
+}
+
++++ text stdout
+5
+5
+17
+17
+1.5
+1.5

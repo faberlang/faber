@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+diagnostics = ["E0528"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad(tu4 value) → void {}

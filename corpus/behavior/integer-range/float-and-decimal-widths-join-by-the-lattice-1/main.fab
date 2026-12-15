@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/integer_range_test.rs::float_and_decimal_widths_join_by_the_lattice"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(f32 x, f64 y) → f64 {
+    redde x + y
+}

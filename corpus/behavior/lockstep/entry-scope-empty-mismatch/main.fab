@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+[case.expect]
+exit_nonzero = true
+stderr_contains = "iteration sources must have equal length"
+
++++ faber
+import from "norma:console"
+
+fn bound(int n) → int {
+    console.out ⇇ "§ §\n"("bound", n)
+    return n
+}
+
+fn stride(int n) → int {
+    console.out ⇇ "§ §\n"("step", n)
+    return n
+}
+
+main {
+    for exclusive bound(-1) step stride(2) with inclusive bound(0) step stride(1) let a with b {
+        console.out ⇇ "§ §\n"("§"(a), "§"(b))
+    }
+}
+
++++ text stdout
+bound -1
+step 2
+bound 0
+step 1

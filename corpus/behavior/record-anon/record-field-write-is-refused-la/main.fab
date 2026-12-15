@@ -1,0 +1,13 @@
++++ toml
+origin = "corpus/behavior/record-anon/record-field-write-is-refused-la/main.fab"
+locale = "la"
+diagnostics = ["E1500"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit _ p ← { g = 1.0, w = 2 }
+    p.g ← 3.0
+    console.out ⇇ "§\n"( p.w)
+}

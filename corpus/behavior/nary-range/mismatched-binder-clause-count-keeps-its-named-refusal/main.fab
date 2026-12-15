@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/nary_range_test.rs::mismatched_binder_clause_count_keeps_its_named_refusal"
+locale = "la"
+diagnostics = ["E0645"]
+
++++ faber
+importa ex "norma:console"
+
+functio short(numerus m, numerus n) → vacuum {
+    itera ante m, ante n sit i {
+        console.out ⇇ "§\n"(i)
+    }
+}

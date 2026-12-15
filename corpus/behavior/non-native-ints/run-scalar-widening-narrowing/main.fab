@@ -1,0 +1,63 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
++++ faber
+import from "norma:console"
+
+fn pick_u8(u8 v) → u8 {
+    return v
+}
+
+main {
+    let inf w1 ← (1 ↦ unsigned[1]) ↦ inf
+    let inf w2 ← ((-2) ↦ signed[2]) ↦ inf
+    let inf w3 ← (15 ↦ unsigned[4]) ↦ inf
+    let inf w4 ← ((-16) ↦ signed[5]) ↦ inf
+    let inf w5 ← (63 ↦ unsigned[6]) ↦ inf
+    let inf w6 ← ((-2048) ↦ signed[12]) ↦ inf
+    let inf w7 ← (8388607 ↦ unsigned[24]) ↦ inf
+    let inf w8 ← ((-140737488355328) ↦ signed[48]) ↦ inf
+    let inf w9 ← (9223372036854775807 ↦ unsigned[63]) ↦ inf
+    let inf w10 ← ((-4611686018427387904) ↦ signed[63]) ↦ inf
+    console.out ⇇ "§\n"(w1)
+    console.out ⇇ "§\n"(w2)
+    console.out ⇇ "§\n"(w3)
+    console.out ⇇ "§\n"(w4)
+    console.out ⇇ "§\n"(w5)
+    console.out ⇇ "§\n"(w6)
+    console.out ⇇ "§\n"(w7)
+    console.out ⇇ "§\n"(w8)
+    console.out ⇇ "§\n"(w9)
+    console.out ⇇ "§\n"(w10)
+    let i32 runtime ← pick_u8(200) ↦ i32
+    let unsigned[6] r1 ← runtime ↦ unsigned[6] ⊥ 0
+    let unsigned[6] r2 ← pick_u8(5) ↦ unsigned[6] ⊥ 0
+    console.out ⇇ "§\n"(r1)
+    console.out ⇇ "§\n"(r2)
+    let unsigned[6] f1 ← 63.9 ↦ unsigned[6] via trunc
+    let signed[4] f2 ← (-3.9) ↦ signed[4] via trunc
+    console.out ⇇ "§\n"(f1)
+    console.out ⇇ "§\n"(f2)
+    let i32 back ← r1 ↦ i32
+    console.out ⇇ "§\n"(back)
+}
+
++++ text stdout
+1
+-2
+15
+-16
+63
+-2048
+8388607
+-140737488355328
+9223372036854775807
+-4611686018427387904
+0
+5
+63
+-3
+0

@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-module/src/mir/unsigned_integer_test.rs::unsigned_integer_runner_upper_half_bitwise_accepts_small_literals"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+# Bitwise operations on an upper-half u64 with small literal operands run at
+# the u64 width.
+probandum "upper-half bitwise accepts small literals" {
+    proba "and or xor and right shift" {
+        sit u64 big ← 15165310421466868936
+        adfirma (big ∧ 255) ≡ 200
+        adfirma (big ∨ 255) ≡ 15165310421466868991
+        adfirma (big ⊻ 255) ≡ 15165310421466868791
+        adfirma (big ⇒ 1) ≡ 7582655210733434468
+    }
+}

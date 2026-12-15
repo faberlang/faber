@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+diagnostics = ["E1788"]
+
++++ faber
+fn identity(i64 n) → i64 ⇥ string {
+    return n
+}
+
+fn cast<via R>(f64 x) → i64 {
+    return identity(x ↦ i64 via R) ⊥ 0
+}
+
+main {
+    let i64 result ← cast<via floor>(3.75)
+}

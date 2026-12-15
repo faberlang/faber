@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# diffcheck: run
+
+# A tensor read through a loop variable, and an in-place element update.
+
+main {
+    mut tf32[4] a ← tf32[4] {}
+
+    for exclusive 4 let i {
+        let f32 x ← a[i]
+        a[i] ← x + 1.0
+    }
+
+    let f32 last ← a[3]
+    console.print("§"(last))
+}

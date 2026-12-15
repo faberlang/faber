@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/littera_test.rs::itera_ex_textus_element_is_not_ascii_one"
+locale = "la"
+diagnostics = ["E0900"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(textus s) → vacuum {
+    itera ex s sit c {
+        sit ascii[1] x ← c
+        console.out ⇇ "§\n"( x)
+    }
+}

@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+diagnostics = ["E1230"]
+
++++ faber
+fn rotate<via P>(tensor<f32, [4]> x, tensor<f32, [1, 4, 3]> table) → tensor<f32, [4]> {
+    return x.rope<size 4, via P>(0, table)
+}
+
+main {}

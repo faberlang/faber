@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::bounded_lista_to_bounded_textus_conversio_rejects"
+locale = "la"
+diagnostics = ["E1385"]
+
++++ faber
+incipit {
+  sit lista<numerus> base ← [1, 2]
+  sit lista<numerus, [8]> raw ← base ↦ lista<numerus, [8]>
+  sit textus[8] out ← raw ↦ textus[8]
+}

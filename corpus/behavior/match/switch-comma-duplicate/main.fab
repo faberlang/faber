@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+diagnostics = ["E1519"]
+
++++ faber
+import from "norma:console"
+
+fn f(int x) → int {
+    switch x {
+        case 1, 1 { return 10 }
+        default { return 0 }
+    }
+}
+main { console.out ⇇ "§\n"( f(1)) }

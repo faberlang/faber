@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[case]
+args = ["--help"]
+
+[case.expect]
+exit = 0
+stdout_contains = 'braces { } {{ {:?} {0} quote "'
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Help text is data: braces and quotes in a program or option
+# description print back verbatim and never act as a format string.
+@ cli { name = "tool" }
+@ description «braces { } {{ {:?} {0} quote "»
+@ option { binding = verbose, short = "v", long = "verbose", type = bool, description = «flag with {braces} and "quotes"» }
+main args argv {
+    console.out ⇇ "§\n"(argv.verbose)
+}

@@ -1,0 +1,39 @@
++++ toml
+embed = true
+term = "varia"
+kind = "reject"
+grammar = ["fab_file", "program", "si_stmt", "cape_clause"]
+category = "binding"
+canonical = false
+summary = "A falling-through conditional handler leaves the binding possibly uninitialized."
+syntax = "if condition { x ← 1 } catch err { } else { x ← 2 } / print x — rejected"
+related = ["si", "cape", "varia"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1578"
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+fn choose(bool condition) → int {
+    mut int value
+
+    if condition {
+        value ← 1
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+    else {
+        value ← 2
+    }
+
+    return value
+}
+
+main {
+    console.out ⇇ "§\n"(choose(true))
+}

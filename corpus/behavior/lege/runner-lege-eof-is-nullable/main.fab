@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_lege_eof_is_nullable"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit textus ∪ nihil line ← lege
+    console.out ⇇ "§\n"(line vel "eof")
+}
+
++++ text stdout
+eof

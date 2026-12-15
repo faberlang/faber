@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+
++++ faber
+fn double(d64 x) → d64 {
+    return x * 2
+}
+
+main {
+    print double(40000000000.5)
+    print double(50000000000.0)
+    print "unreached"
+}

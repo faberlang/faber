@@ -1,0 +1,161 @@
++++ toml
+origin = "crates/radix-module/src/mir/bits_ops_test.rs"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# Raw bits `b8 b16 b32 b64` are exactly N bits, not numbers: every operation
+# acts at the type's width (operator rulings A3 / B3 / B12).
+@ publica
+functio masca(b8 x, b8 m) → b8 {
+    redde x ∧ m
+}
+
+@ publica
+functio verto(b16 x) → b16 {
+    redde x ⇐ 8 ∨ x ⇒ 8
+}
+
++++ faber test
+probandum "∼ flips exactly the width" {
+    proba "b8" {
+        sit b8 a ← 0x0f
+        adfirma (∼ a) ≡ 0xf0
+    }
+    proba "b16" {
+        sit b16 a ← 0x00ff
+        adfirma (∼ a) ≡ 0xff00
+    }
+    proba "b32" {
+        sit b32 a ← 0x0000ffff
+        adfirma (∼ a) ≡ 0xffff0000
+    }
+    proba "b64" {
+        sit b64 a ← 0xffffffffffffffff
+        adfirma (∼ a) ≡ 0x0000000000000000
+    }
+}
+
+probandum "a left shift drops bits off the top" {
+    proba "b8" {
+        sit b8 a ← 0x81
+        adfirma (a ⇐ 1) ≡ 0x02
+    }
+    proba "b16" {
+        sit b16 a ← 0x8001
+        adfirma (a ⇐ 4) ≡ 0x0010
+    }
+    proba "b64" {
+        sit b64 a ← 0xffffffffffffffff
+        adfirma (a ⇐ 4) ≡ 0xfffffffffffffff0
+    }
+}
+
+probandum "a right shift fills with zeros" {
+    proba "b8 by one" {
+        sit b8 a ← 0x80
+        adfirma (a ⇒ 1) ≡ 0x40
+    }
+    proba "b8 by four" {
+        sit b8 a ← 0xf0
+        adfirma (a ⇒ 4) ≡ 0x0f
+    }
+    proba "b64" {
+        sit b64 a ← 0xffffffffffffffff
+        adfirma (a ⇒ 4) ≡ 0x0fffffffffffffff
+    }
+}
+
+probandum "a shift by the width or more gives zero without wrapping the count" {
+    proba "b8 left by 8" {
+        sit b8 a ← 0x81
+        adfirma (a ⇐ 8) ≡ 0x00
+    }
+    proba "b8 right by 8" {
+        sit b8 a ← 0x81
+        adfirma (a ⇒ 8) ≡ 0x00
+    }
+    proba "b8 right by 9" {
+        sit b8 a ← 0x81
+        adfirma (a ⇒ 9) ≡ 0x00
+    }
+    proba "b8 left by 100" {
+        sit b8 a ← 0x81
+        adfirma (a ⇐ 100) ≡ 0x00
+    }
+    proba "b64 left by 64" {
+        sit b64 a ← 0xffffffffffffffff
+        adfirma (a ⇐ 64) ≡ 0x0000000000000000
+    }
+    proba "b64 right by 63" {
+        sit b64 a ← 0xffffffffffffffff
+        adfirma (a ⇒ 63) ≡ 0x0000000000000001
+    }
+}
+
+probandum "and, or and xor act per bit" {
+    proba "b8" {
+        sit b8 a ← 0xf0
+        sit b8 b ← 0x3c
+        adfirma (a ∧ b) ≡ 0x30
+        adfirma (a ∨ b) ≡ 0xfc
+        adfirma (a ⊻ b) ≡ 0xcc
+    }
+    proba "b64 xor" {
+        sit b64 a ← 0xff00ff00ff00ff00
+        sit b64 b ← 0x0ff00ff00ff00ff0
+        adfirma (a ⊻ b) ≡ 0xf0f0f0f0f0f0f0f0
+    }
+}
+
+probandum "bits order by unsigned pattern and compare by value" {
+    proba "b8" {
+        sit b8 a ← 0x80
+        sit b8 b ← 0x7f
+        adfirma a ≻ b
+        adfirma ¬ (a ≺ b)
+        adfirma a ≽ 0x80
+        adfirma a ≡ 0x80
+        adfirma ¬ (a ≢ 0x80)
+    }
+    proba "b64" {
+        sit b64 a ← 0x8000000000000000
+        sit b64 b ← 0x7fffffffffffffff
+        adfirma a ≻ b
+    }
+}
+
+probandum "decimal and binary literals become the stored pattern" {
+    proba "decimal" {
+        sit b8 a ← 127
+        adfirma a ≡ 0x7f
+    }
+    proba "binary" {
+        sit b8 a ← 0b1000_0001
+        adfirma a ≡ 0x81
+    }
+}
+
+probandum "literal arguments run at the parameter width" {
+    proba "b8 mask" {
+        adfirma masca(0xff, 0x0f) ≡ 0x0f
+    }
+    proba "b16 byte swap" {
+        adfirma verto(0x1234) ≡ 0x3412
+    }
+}
+
+probandum "an option fallback literal takes the option's width" {
+    proba "absent" {
+        sit lista<b8> buf ← [0xde, 0xad]
+        sit b8 absent ← buf.accipe(2) vel 0x00
+        adfirma absent ≡ 0x00
+    }
+    proba "present" {
+        sit lista<b8> buf ← [0xde, 0xad]
+        sit b8 present ← buf.accipe(0) vel 0x00
+        adfirma present ≡ 0xde
+    }
+}

@@ -1,0 +1,49 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Schedule {
+    let i32 step
+    let f32 scale
+}
+
+class Config {
+    let f32 bias
+    let Schedule schedule
+}
+
+class State {
+    let f32 base
+    let Config cfg
+    mut tensor<f32, [4]> output
+}
+
+@ public
+kernel update(mut State st) → void {
+    for from st.output at [i] thread lane {
+        st.output[[i]] ← st.base + st.cfg.bias + st.cfg.schedule.scale * ((i ↦ f32) + (st.cfg.schedule.step ↦ f32))
+    }
+}
+
+main {
+    mut tensor<f32, [4]> output ← tf32[4] {}
+    let Schedule schedule ← Schedule { step = 3, scale = 2.0 }
+    let Config cfg ← Config { bias = 5.0, schedule = schedule }
+    mut State st ← State { base = 1.0, cfg = cfg, output = output }
+    update(mut st)
+
+    for exclusive 4 let i {
+        console.out ⇇ "§\n"(st.output[[i]])
+    }
+}
+
++++ text stdout
+12.0
+14.0
+16.0
+18.0

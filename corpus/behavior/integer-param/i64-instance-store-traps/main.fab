@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+check_only = false
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn bump<signed I>(I a) → I {
+    let I y ← a + 1
+    return y
+}
+
+main {
+    console.out ⇇ "§\n"(bump(9223372036854775807 ↦ i64))
+}
+
++++ text stderr
+error: 9223372036854775808 does not fit in `i64` (declaration of `y`)

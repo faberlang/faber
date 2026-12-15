@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-intrinsics/src/registry.rs::fma_scalar_and_lift_rows"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let matrix<f64, [2, 2]> a ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f64, [2, 2]>
+    let matrix<f64, [2, 2]> b ← [[2.0, 3.0], [4.0, 5.0]] ↦ matrix<f64, [2, 2]>
+    let matrix<f64, [2, 2]> c ← [[0.5, -1.0], [2.0, 0.25]] ↦ matrix<f64, [2, 2]>
+    console.out ⇇ "§\n"(a.fma(b, c))
+}
+
++++ text stdout
+[[2.5, 5.0], [14.0, 20.25]]

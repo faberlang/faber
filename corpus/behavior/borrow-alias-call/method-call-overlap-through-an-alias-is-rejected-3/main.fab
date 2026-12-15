@@ -1,0 +1,35 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_alias_call_test.rs::method_call_overlap_through_an_alias_is_rejected"
+locale = "en"
+diagnostics = ["E1532"]
+
++++ faber
+import from "norma:console"
+
+class Kern {
+    fn mut_read(mut tf32[2, 2] a, tf32[2, 2] b) → void {
+        a ⇇ b
+    }
+
+    fn mut_ref(mut tf32[2, 2] a, ref tf32[2, 2] b) → void {
+        a ⇇ b
+    }
+
+    fn mut_mut(mut tf32[2, 2] a, mut tf32[2, 2] b) → void {
+        a ⇇ b
+    }
+
+    fn read_read(tf32[2, 2] a, tf32[2, 2] b) → void {
+        console.out ⇇ "§\n"(a.flatten())
+        console.out ⇇ "§\n"(b.flatten())
+    }
+}
+
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    mut tf32[2, 2] g ← flat ↦ tf32[2, 2]
+    mut tf32[2, 2] fresh ← flat ↦ tf32[2, 2]
+    let Kern k ← Kern {}
+    mut tf32[2, 2] alias ← g
+    k.mut_mut(mut g, mut alias)
+}

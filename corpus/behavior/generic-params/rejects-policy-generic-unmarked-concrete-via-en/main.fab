@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+diagnostics = ["E1575"]
+
++++ faber
+enum Mode {
+    Fast,
+    Safe
+}
+
+fn tag<via P ∈ Mode>(int x) → int {
+    return x
+}
+
+main {
+    let int y ← tag<Fast>(7)
+}

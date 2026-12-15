@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bits_same_width_conversio_test.rs::via_clause_on_a_same_width_conversion_is_a_named_refusal"
+locale = "la"
+diagnostics = ["E1348"]
+
++++ faber
+functio f(u16 a) → b16 { redde a ↦ b16 via be }

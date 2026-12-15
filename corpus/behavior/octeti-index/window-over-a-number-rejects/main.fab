@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_index_test.rs::window_over_a_number_rejects"
+locale = "la"
+diagnostics = ["E1306"]
+
++++ faber
+functio win(numerus n) → numerus { redde n[0 ‥ 2] }

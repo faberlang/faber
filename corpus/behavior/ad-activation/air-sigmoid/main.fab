@@ -1,0 +1,52 @@
++++ toml
+locale = "en"
+summary = "Tensor sigmoid() in the AIR lane lowers through 0.5 * (1 + tanh(0.5 * x)): forward values and the generated backward companion agree with that identity in f32, within one ulp of the analytic oracle, including saturated large-magnitude logits."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Device coverage, recorded separately: the corpus run judges this case on
+# `--target clif-jit --device cpu`; GPU execution of the companions was not run.
+@ radix { lane = "air" }
+fn sigmoid_forward(tensor<f32, [4]> x) → tensor<f32, [4]> {
+    return x.sigmoid()
+}
+
+@ radix { lane = "air" }
+@ radix backward "sigmoid_sum_backward"
+fn sigmoid_sum(tensor<f32, [4]> x) → f32 {
+    return x.sigmoid().sum()
+}
+
+main {
+    let tensor<f32, [4]> x ← [1.0, -2.0, 40.0, -40.0] ↦ tensor<f32, [4]>
+    # Forward sigmoid through 0.5 * (1 + tanh(0.5 * x)): at -2 the single rounding of
+    # tanh(-1.0) leaves the result one ulp under the analytic 0.11920292, and ±40
+    # saturate at exactly 1 and 0.
+    let tensor<f32, [4]> s ← sigmoid_forward(x)
+    console.out ⇇ "§\n"(s[[0]])
+    console.out ⇇ "§\n"(s[[1]])
+    console.out ⇇ "§\n"(s[[2]])
+    console.out ⇇ "§\n"(s[[3]])
+    # d sigmoid(x) / dx = 0.25 * (1 - tanh(0.5 * x)^2), the analytic sigmoid(x) * (1 - sigmoid(x))
+    # to the last digit: 0.19661193 / 0.10499358 / 0 / 0
+    let _ g ← sigmoid_sum_backward(x, null, 1.0)
+    let tensor<f32, [4]> dx ← g[0]
+    console.out ⇇ "§\n"(dx[[0]])
+    console.out ⇇ "§\n"(dx[[1]])
+    console.out ⇇ "§\n"(dx[[2]])
+    console.out ⇇ "§\n"(dx[[3]])
+}
+
++++ text stdout
+0.7310586
+0.11920291
+1.0
+0.0
+0.19661193
+0.10499358
+0.0
+0.0

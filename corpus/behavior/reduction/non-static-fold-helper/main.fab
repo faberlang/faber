@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+diagnostics = ["E0991"]
+
++++ faber
+fn allocate(f32 x) → f32 {
+    let list<f32> values ← [x]
+    return values[0] ⁇ 0.0
+}
+
+main {
+    let tensor<f32, [2]> xs ← [1.0, 2.0] ↦ tensor<f32, [2]>
+    let f32 total ← reduce via sum from xs at [i] let x { return allocate(x) }
+    let tensor<f32, [2]> prefix ← scan via sum from xs at [i] order asc thread ordered let x { return allocate(x) }
+}

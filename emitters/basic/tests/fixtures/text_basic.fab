@@ -1,0 +1,62 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# diffcheck: run
+
+# Strings: variables, concatenation, length, comparison, parameters, results,
+# and a switch on text. Printable ASCII only on this target.
+
+fn greet(string who) → string {
+    return "Hi, " + who
+}
+
+fn rank(string key) → int {
+    switch key {
+        case "a" {
+            return 1
+        }
+        case "b" {
+            return 2
+        }
+        default {
+            return 0
+        }
+    }
+}
+
+main {
+    mut string line ← "ab"
+    line ← line + "cd"
+    console.print("§"(line))
+    console.print("§"(line.length()))
+    console.print("§"(greet("Ann")))
+    console.print("§"(rank("b")))
+    console.print("§"(rank("zz")))
+    let string upper ← "Zed"
+    let string lower ← "abe"
+
+    if upper ≺ lower {
+        console.print("§"("upper first"))
+    }
+
+    if "10" ≺ "9" {
+        console.print("§"("digits sort as text"))
+    }
+
+    if "ab" ≺ "abc" {
+        console.print("§"("prefix first"))
+    }
+
+    let string spaced ← "  padded  "
+    console.print("§"(spaced))
+
+    if line ≡ "abcd" {
+        console.print("§"("joined"))
+    }
+
+    if line ≢ lower {
+        console.print("§"("differ"))
+    }
+}

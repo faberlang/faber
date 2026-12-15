@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/type_pattern_test.rs::type_pattern_catchall_closes_union_coverage"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Formal {
+    varia textus greeting
+}
+
+genus Casual {
+    varia textus greeting
+}
+
+functio probe(Formal ∪ Casual u) → textus {
+    discerne u {
+        casu Formal sit f {
+            redde f.greeting
+        }
+        casu _ {
+            redde "other"
+        }
+    }
+}

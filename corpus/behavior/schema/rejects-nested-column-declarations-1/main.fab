@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/schema_test.rs::rejects_nested_column_declarations"
+locale = "la"
+diagnostics = ["E1671"]
+
++++ faber
+schema S { columna columna numerus id }

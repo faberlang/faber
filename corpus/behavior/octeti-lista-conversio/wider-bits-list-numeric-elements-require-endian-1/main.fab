@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_lista_conversio_test.rs::wider_bits_list_numeric_elements_require_endian"
+locale = "la"
+diagnostics = ["E1349"]
+
++++ faber
+functio decode(lista<b8> o) → lista<f32> { redde o ↦ lista<f32> }

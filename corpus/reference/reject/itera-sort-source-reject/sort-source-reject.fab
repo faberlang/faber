@@ -1,0 +1,28 @@
++++ toml
+embed = true
+locale = "la"
+term = "itera-sort-source-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "sort_expr"]
+canonical = false
+summary = "A bare sort expression is refused as a loop source; bind it to a name first."
+no_expected = "rejects"
+diagnostic = "E0403"
+
+[case.expect]
+check_only = true
+
++++ faber
+
+importa ex "norma:console"
+
+# This exemplum intentionally fails to compile: a sort expression is never
+# written in a loop header. Bind the sorted value to a name, then loop over it.
+incipit {
+    sit lista<numerus> xs ← [3, 1, 2]
+
+    itera ex ordinata via ascendens ex xs sit x {
+        console.out ⇇ "§\n"(x)
+    }
+}

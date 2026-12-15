@@ -1,0 +1,65 @@
++++ toml
+locale = "en"
+summary = "The generated rank-one cross-entropy companion pins the ruled gradient for non-unit targets and matches finite differences for unit targets on clif-jit."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ radix { lane = "air" }
+@ radix backward "entropy_one_backward"
+fn entropy_one(tensor<f32, [2]> logits, tensor<f32, [2]> targets) → f32 {
+    return logits.cross_entropy(targets)
+}
+
+# The ruled gradient of a rank-one row is upstream · (softmax - targets) with
+# no batch divisor, and it is uniform: a non-unit target row is pinned by that
+# closed form, not by the forward derivative.
+fn row_prob(f64 a, f64 b) → f64 {
+    return a.exp() / (a.exp() + b.exp())
+}
+
+# Independent log-softmax forward loss for the unit-target row: the target
+# class keeps the reference finite at a rare probability.
+fn saturated_loss(f64 a, f64 b) → f64 {
+    let f64 total ← a.exp() + b.exp()
+    return -(b - total.ln())
+}
+
+fn outside(f32 got, f64 want) → int {
+    let _ bits ← (got ↦ b32) ↦ u32
+    let _ exponent ← bits ⇒ 23 ∧ 255 ∷ u32
+
+    if exponent ≡ 255 ∷ u32 then return 1
+
+    if ((got ↦ f64) - want).abs() ≻ 0.00001 then return 1
+
+    return 0
+}
+
+main {
+    let tensor<f32, [2]> logits ← [0.5, -0.75] ↦ tensor<f32, [2]>
+    let tensor<f32, [2]> targets ← [2.0, 0.5] ↦ tensor<f32, [2]>
+    let _ grads ← entropy_one_backward(logits, targets, null, 2.5)
+    let tensor<f32, [2]> dx ← grads[0]
+    let f64 p ← row_prob(0.5, -0.75)
+    mut int bad ← outside(dx[[0]], 2.5 * (p - 2.0)) + outside(dx[[1]], 2.5 * (0.5 - p))
+
+    # The rare class probability is tiny, so the log-softmax reference and the
+    # ruled gradient stay finite and agree with finite differences.
+    let tensor<f32, [2]> saturated ← [0.0, -16.0] ↦ tensor<f32, [2]>
+    let tensor<f32, [2]> rare_target ← [0.0, 1.0] ↦ tensor<f32, [2]>
+    let _ rare_grads ← entropy_one_backward(saturated, rare_target, null, 2.5)
+    let tensor<f32, [2]> rare_dx ← rare_grads[0]
+    let f64 h ← 0.001
+    let f64 dc ← 2.5 * (saturated_loss(h, -16.0) - saturated_loss(-h, -16.0)) / (2.0 * h)
+    let f64 dd ← 2.5 * (saturated_loss(0.0, -16.0 + h) - saturated_loss(0.0, -16.0 - h)) / (2.0 * h)
+    bad ← bad + outside(rare_dx[[0]], dc)
+    bad ← bad + outside(rare_dx[[1]], dd)
+    console.out ⇇ "§\n"("cross_entropy_rank_one_bad §"(bad))
+}
+
++++ text stdout
+cross_entropy_rank_one_bad 0

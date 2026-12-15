@@ -1,0 +1,6 @@
++++ toml
+locale = "la"
+diagnostics = ["E0739"]
+
++++ faber
+functio eq(copy numerus a, numerus b) → bivalens { redde a ≡ b }

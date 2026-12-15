@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bounded_string_conversio_test.rs::textus_literal_over_capacity_rejects"
+locale = "la"
+diagnostics = ["E1294"]
+
++++ faber
+incipit {
+    sit _ t ← "abcdef" ↦ textus[4]
+}

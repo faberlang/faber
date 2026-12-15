@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+diagnostics = ["E1228"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int> xs ← [1, 2]
+    console.out ⇇ "§\n"(xs.bisect<via asc>(1))
+}

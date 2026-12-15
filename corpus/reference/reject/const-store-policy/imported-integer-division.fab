@@ -1,0 +1,25 @@
++++ toml
+term = "imported-integer-division"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "Integer division of imported constants uses integer semantics before a float store."
+syntax = "trapping<f64, 0.0 … 1.0> ← ((values.THREE / 2) ↦ f64) ÷ 1.0"
+related = ["trapping"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "./import-values" let values
+import from "norma:console"
+
+main {
+    let trapping<f64, 0.0 … 1.0> x ← ((values.THREE / 2) ↦ f64) ÷ 1.0
+    console.out ⇇ "§\n"(x)
+}
+
++++ text stdout
+1.0

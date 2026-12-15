@@ -1,0 +1,20 @@
++++ toml
+term = "post-eval-values"
+kind = "concept"
+grammar = ["fab_file", "program"]
+category = "arithmetic"
+canonical = false
+summary = "Export functions for deferred float store checks."
+syntax = "fn computed_half() → f64"
+related = ["trapping"]
+locale = "en"
+no_expected = "prints-nothing"
+
++++ faber
+@ public
+fn computed_half() → f64 { return 0.5 }
+
+@ public
+fn computed_float() → f64 { return 2.0 }
+
+main {}

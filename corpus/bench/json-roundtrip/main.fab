@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+import from "norma:json"
+
+fn parse_valid(string wire) → json {
+    do {
+        return json.parse(wire)
+    }
+    catch err {
+        panic err
+    }
+}
+
+main {
+    let string wire ← «{"service":"lambda","counts":[1,2,3],"ratio":0.125,"live":true,"owner":{"name":"ada","city":"roma"},"note":null}»
+    let string expected ← «{"counts":[1,2,3],"live":true,"note":null,"owner":{"city":"roma","name":"ada"},"ratio":0.125,"service":"lambda"}»
+    mut int checksum ← 0
+
+    for exclusive 1000 let i {
+        let json document ← parse_valid(wire)
+        let value tree ← document ↦ value
+        let json rebuilt ← tree ↦ json
+        assert json.stringify(rebuilt) ≡ expected
+        let map<string, value> root ↤ tree
+        let list<value> counts ↤ root["counts"]
+        checksum ← checksum + counts.length() + i
+    }
+
+    console.out ⇇ "§\n"(checksum)
+}
+
++++ text stdout
+502500

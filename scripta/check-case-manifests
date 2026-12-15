@@ -1,0 +1,401 @@
+#!/usr/bin/env python3
+"""Check corpus case manifests and [domains]-suite case categories against corpus.rs."""
+
+import argparse
+import re
+import sys
+import tomllib
+from pathlib import Path
+
+from fab_sections import SplitError, header_table, split_source
+
+# Keep in sync with CaseManifest in crates/faber/src/commands/corpus.rs.
+KEYS = frozenset(
+    {"version", "id", "group", "category", "domain", "input_root", "input", "args", "expect", "targets", "perf"}
+)
+
+
+def validate(manifest: dict) -> list[str]:
+    # Mirror CaseManifest, RawExpected, FileOracle, TargetOptions and DeviceMode.
+    # TOML has no null, so optional fields need validation only when present.
+    errors = [f"unknown field {key!r}" for key in sorted(manifest.keys() - KEYS)]
+
+    def field(table, key, predicate, description, prefix=""):
+        if key in table and not predicate(table[key]):
+            errors.append(f"{prefix}{key} must be {description}")
+
+    def string(value):
+        return isinstance(value, str)
+
+    def integer(lo, hi):
+        return lambda value: type(value) is int and lo <= value <= hi
+
+    def array_of(predicate):
+        return lambda value: isinstance(value, list) and all(predicate(item) for item in value)
+
+    def table(value, prefix, keys):
+        if not isinstance(value, dict):
+            errors.append(f"{prefix} must be a table")
+            return False
+        errors.extend(f"unknown field {prefix}.{key}" for key in sorted(value.keys() - keys))
+        return True
+
+    if type(manifest.get("version")) is not int or manifest["version"] != 1:
+        errors.append("version must be the integer 1")
+    if not isinstance(manifest.get("input"), str):
+        errors.append("input must be a string")
+    for key in ("id", "group", "category", "domain", "input_root"):
+        field(manifest, key, string, "a string")
+    field(manifest, "args", array_of(string), "an array of strings")
+
+    if "expect" in manifest:
+        expect = manifest["expect"]
+        keys = {"exit", "exit_nonzero", "stdout_contains", "stderr_contains", "files", "check_only"}
+        if table(expect, "expect", keys):
+            field(expect, "exit", integer(-(2**31), 2**31 - 1), "an i32", "expect.")
+            for key in ("exit_nonzero", "check_only"):
+                field(expect, key, lambda v: type(v) is bool, "a boolean", "expect.")
+            field(expect, "stdout_contains", string, "a string", "expect.")
+            field(expect, "stderr_contains", lambda v: string(v) or (array_of(string)(v) and bool(v)),
+                  "a string or nonempty array of strings", "expect.")
+            if "files" in expect:
+                files = expect["files"]
+                if not isinstance(files, list):
+                    errors.append("expect.files must be an array")
+                else:
+                    for i, item in enumerate(files):
+                        prefix = f"expect.files[{i}]"
+                        if table(item, prefix, {"path", "sha256"}):
+                            for key in ("path", "sha256"):
+                                if key not in item or not string(item[key]):
+                                    errors.append(f"{prefix}.{key} must be a string")
+
+    if "targets" in manifest:
+        targets = manifest["targets"]
+        if not isinstance(targets, dict):
+            errors.append("targets must be a table")
+        else:
+            for name, options in targets.items():
+                prefix = f"targets.{name}"
+                if table(options, prefix, {"args", "device_mode", "engine", "threads", "timeout_secs", "diagnostics"}):
+                    field(options, "diagnostics", lambda v: bool(v) and array_of(
+                        lambda token: string(token) and re.fullmatch(
+                            r"(?:[EWI][0-9]{4}|[A-Z][A-Z0-9]*:[A-Za-z0-9_.]+)", token
+                        ) is not None
+                    )(v), "a nonempty array of diagnostic tokens", prefix + ".")
+                    field(options, "args", array_of(string), "an array of strings", prefix + ".")
+                    field(options, "device_mode", lambda v: v in ("explicit", "eligible"),
+                          "explicit or eligible", prefix + ".")
+                    field(options, "engine", string, "a string", prefix + ".")
+                    field(options, "threads", array_of(integer(0, 2**32 - 1)),
+                          "an array of u32", prefix + ".")
+                    field(options, "timeout_secs", integer(0, 2**64 - 1), "a u64", prefix + ".")
+    # perf is toml::Value and accepts any TOML value.
+    return errors
+
+
+def load_toml(path: Path) -> tuple[dict | None, str | None]:
+    try:
+        with path.open("rb") as source:
+            return tomllib.load(source), None
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        return None, str(error)
+
+
+def check(path: Path) -> list[str]:
+    manifest, error = load_toml(path)
+    if error is not None or manifest is None:
+        return [error or "unreadable manifest"]
+    return validate(manifest)
+
+
+def parse_domains_table(raw_domains: object) -> tuple[dict[str, str] | None, list[str]]:
+    """Mirror DomainTable::from_manifest in crates/faber/src/commands/corpus/selection.rs."""
+    if not isinstance(raw_domains, dict):
+        return None, ["domains must be a table"]
+    if not raw_domains:
+        return None, []
+    errors: list[str] = []
+    category_domain: dict[str, str] = {}
+    for domain, categories in raw_domains.items():
+        if not isinstance(categories, list) or not categories or not all(isinstance(c, str) for c in categories):
+            errors.append(f"domain {domain!r} must be a non-empty list of strings")
+            continue
+        for category in categories:
+            previous = category_domain.get(category)
+            if previous is not None:
+                errors.append(f"category {category!r} is in more than one domain: {previous!r} and {domain!r}")
+            else:
+                category_domain[category] = domain
+    return (None if errors else category_domain), errors
+
+
+def validate_domain_tags(
+    category: object,
+    domain: object,
+    category_domain: dict[str, str],
+    suite_label: str,
+    *,
+    check_types: bool = True,
+) -> list[str]:
+    """Mirror DomainTable::tag_cases for a suite that declares [domains]."""
+    errors: list[str] = []
+    if category is None:
+        errors.append(f"missing category (required by {suite_label} [domains])")
+        return errors
+    if not isinstance(category, str):
+        if check_types:
+            errors.append("category must be a string")
+        return errors
+    expected_domain = category_domain.get(category)
+    if expected_domain is None:
+        errors.append(f"unknown category {category!r} (not in {suite_label} [domains])")
+        return errors
+    if domain is not None:
+        if not isinstance(domain, str):
+            if check_types:
+                errors.append("domain must be a string")
+        elif domain != expected_domain:
+            errors.append(
+                f"domain {domain!r} disagrees with category {category!r}, which is in {expected_domain!r}"
+            )
+    return errors
+
+
+def find_suite_cases(directory: Path) -> list[tuple[str, Path]]:
+    """Mirror find_cases in crates/faber/src/commands/corpus.rs."""
+    manifest = directory / "case.toml"
+    if manifest.is_file():
+        return [("manifest", manifest)]
+    if (directory / "faber.toml").is_file():
+        return [("package", directory)]
+    found: list[tuple[str, Path]] = []
+    for entry in sorted(directory.iterdir()):
+        if entry.is_symlink():
+            continue
+        if entry.is_dir():
+            found.extend(find_suite_cases(entry))
+        elif entry.is_file() and entry.suffix == ".fab":
+            found.append(("source", entry))
+    return found
+
+
+def resolve_listed_case(cases_root: Path, raw_case: object) -> tuple[tuple[str, Path] | None, str | None]:
+    if not isinstance(raw_case, str):
+        return None, f"listed case must be a string, got {raw_case!r}"
+    rel = Path(raw_case)
+    if rel.is_absolute():
+        return None, f"listed case must stay relative: {raw_case}"
+    candidate = cases_root / rel
+    if (candidate / "case.toml").is_file():
+        return ("manifest", candidate / "case.toml"), None
+    if (candidate / "faber.toml").is_file():
+        return ("package", candidate), None
+    if candidate.is_file() and candidate.suffix == ".fab":
+        return ("source", candidate), None
+    return None, f"listed case is not a case: {raw_case}"
+
+
+def resolve_package_entry(package_dir: Path) -> tuple[Path | None, list[str]]:
+    manifest, error = load_toml(package_dir / "faber.toml")
+    if error is not None or manifest is None:
+        return None, [f"invalid faber.toml: {error}"]
+    paths = manifest.get("paths")
+    if paths is None:
+        paths = {}
+    if not isinstance(paths, dict):
+        return None, ["faber.toml [paths] must be a table"]
+    source = paths.get("source", "src")
+    entry = paths.get("entry")
+    if not isinstance(source, str) or not isinstance(entry, str) or not entry:
+        return None, ["package case has no [paths].entry"]
+    if Path(source).is_absolute() or Path(entry).is_absolute():
+        return None, ["package [paths].source and [paths].entry must stay relative"]
+    package_root = package_dir.resolve()
+    entry_path = (package_dir / source / entry).resolve()
+    try:
+        entry_path.relative_to(package_root)
+    except ValueError:
+        return None, ["package [paths].entry escapes package root"]
+    if not entry_path.is_file():
+        return None, [f"package entry does not exist: {entry}"]
+    return entry_path, []
+
+
+def check_fab_case_category(path: Path, category_domain: dict[str, str], suite_label: str) -> list[str]:
+    try:
+        text = path.read_text(encoding="utf-8")
+        parts = split_source(text)
+        table = header_table(parts)
+    except (OSError, UnicodeDecodeError, SplitError, tomllib.TOMLDecodeError) as error:
+        return [f"invalid header: {error}"]
+
+    errors: list[str] = []
+    case_category: object = None
+    case_domain: object = None
+    case_table = table.get("case")
+    if case_table is not None:
+        if not isinstance(case_table, dict):
+            return ["[case] must be a table"]
+        if "category" in case_table:
+            case_category = case_table["category"]
+            if not isinstance(case_category, str):
+                errors.append("[case].category must be a string")
+        if "domain" in case_table:
+            case_domain = case_table["domain"]
+            if not isinstance(case_domain, str):
+                errors.append("[case].domain must be a string")
+
+    frontmatter_category: object = table.get("category")
+    if frontmatter_category is not None and not isinstance(frontmatter_category, str):
+        errors.append("category must be a string")
+
+    if errors:
+        return errors
+
+    effective_category = case_category if case_category is not None else frontmatter_category
+    return validate_domain_tags(effective_category, case_domain, category_domain, suite_label)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
+    root = parser.parse_args().root.resolve()
+    corpus = root / "corpus"
+    if not corpus.is_dir():
+        print(f"missing corpus directory: {corpus}", file=sys.stderr)
+        return 2
+
+    suite_errors: list[tuple[Path, list[str]]] = []
+    manifest_domain_checks: dict[Path, list[tuple[dict[str, str], str]]] = {}
+    non_manifest_domain_cases: list[tuple[str, Path, dict[str, str], str]] = []
+    domain_suite_count = 0
+
+    for corpus_toml in sorted(corpus.rglob("corpus.toml")):
+        suite_manifest, error = load_toml(corpus_toml)
+        if error is not None or suite_manifest is None:
+            suite_errors.append((corpus_toml, [error or "unreadable corpus.toml"]))
+            continue
+        if "domains" not in suite_manifest:
+            continue
+        category_domain, domain_errors = parse_domains_table(suite_manifest["domains"])
+        if domain_errors:
+            suite_errors.append((corpus_toml, domain_errors))
+            continue
+        if category_domain is None:
+            continue
+
+        domain_suite_count += 1
+        suite_label = corpus_toml.relative_to(root).as_posix()
+        suite_problems: list[str] = []
+
+        product_categories = suite_manifest.get("product_categories")
+        if product_categories is not None:
+            if not isinstance(product_categories, dict):
+                suite_problems.append("product_categories must be a table")
+            else:
+                for case_id, cat in product_categories.items():
+                    if not isinstance(cat, str) or cat not in category_domain:
+                        suite_problems.append(
+                            f"product_categories {case_id}: category {cat!r} is in no domain"
+                        )
+
+        cases_dir_raw = suite_manifest.get("cases_dir", ".")
+        if not isinstance(cases_dir_raw, str) or Path(cases_dir_raw).is_absolute():
+            suite_problems.append(f"cases_dir must be a relative string: {cases_dir_raw!r}")
+            suite_errors.append((corpus_toml, suite_problems))
+            continue
+        cases_root = corpus_toml.parent / cases_dir_raw
+        if not cases_root.is_dir():
+            suite_problems.append(f"cases directory is missing: {cases_dir_raw}")
+            suite_errors.append((corpus_toml, suite_problems))
+            continue
+
+        raw_cases = suite_manifest.get("cases")
+        discovered: list[tuple[str, Path]] = []
+        if raw_cases:
+            if not isinstance(raw_cases, list):
+                suite_problems.append("cases must be a list")
+            else:
+                for raw_case in raw_cases:
+                    resolved, err = resolve_listed_case(cases_root, raw_case)
+                    if err is not None:
+                        suite_problems.append(err)
+                    elif resolved is not None:
+                        discovered.append(resolved)
+        else:
+            discovered = find_suite_cases(cases_root)
+
+        if suite_problems:
+            suite_errors.append((corpus_toml, suite_problems))
+
+        for kind, case_path in discovered:
+            if kind == "manifest":
+                manifest_domain_checks.setdefault(case_path.resolve(), []).append(
+                    (category_domain, suite_label)
+                )
+            else:
+                non_manifest_domain_cases.append((kind, case_path, category_domain, suite_label))
+
+    files = sorted(corpus.rglob("case.toml"))
+    failures = 0
+    domain_cases = 0
+    domain_failures = 0
+
+    for path in files:
+        manifest, load_error = load_toml(path)
+        if load_error is not None or manifest is None:
+            errors = [load_error or "unreadable manifest"]
+        else:
+            errors = validate(manifest)
+        checks = manifest_domain_checks.get(path.resolve(), [])
+        for category_domain, suite_label in checks:
+            domain_cases += 1
+            if manifest is not None:
+                tag_errors = validate_domain_tags(
+                    manifest.get("category"),
+                    manifest.get("domain"),
+                    category_domain,
+                    suite_label,
+                    check_types=False,
+                )
+                if tag_errors:
+                    domain_failures += 1
+                    errors.extend(tag_errors)
+            else:
+                domain_failures += 1
+        if errors:
+            failures += 1
+            print(f"{path.relative_to(root)}: {'; '.join(errors)}")
+
+    for corpus_toml, errors in suite_errors:
+        print(f"{corpus_toml.relative_to(root)}: {'; '.join(errors)}")
+
+    for kind, case_path, category_domain, suite_label in non_manifest_domain_cases:
+        domain_cases += 1
+        if kind == "package":
+            entry_path, pkg_errors = resolve_package_entry(case_path)
+            if pkg_errors or entry_path is None:
+                domain_failures += 1
+                print(f"{(case_path / 'faber.toml').relative_to(root)}: {'; '.join(pkg_errors)}")
+                continue
+            target_path = entry_path
+        else:
+            target_path = case_path
+        errors = check_fab_case_category(target_path, category_domain, suite_label)
+        if errors:
+            domain_failures += 1
+            print(f"{target_path.relative_to(root)}: {'; '.join(errors)}")
+
+    if domain_suite_count or suite_errors:
+        print(
+            f"check-case-manifests: {len(files)} manifests, {failures} invalid; "
+            f"{domain_cases} [domains] cases, {domain_failures} invalid"
+        )
+    else:
+        print(f"check-case-manifests: {len(files)} manifests, {failures} invalid")
+    return int(failures != 0 or domain_failures != 0 or bool(suite_errors))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

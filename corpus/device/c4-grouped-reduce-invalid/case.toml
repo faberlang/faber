@@ -1,0 +1,9 @@
+version = 1
+input = "."
+
+[expect]
+exit_nonzero = true
+stderr_contains = "tensor set invalid index"
+
+[targets.c]
+diagnostics = ["E1765"]

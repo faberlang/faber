@@ -1,0 +1,6 @@
++++ toml
+locale = "en"
+diagnostics = ["E1310"]
+
++++ faber
+type Bad = words[2048]

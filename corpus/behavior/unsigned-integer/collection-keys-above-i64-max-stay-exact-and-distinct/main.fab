@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-module/src/mir/unsigned_integer_test.rs"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+# Unsigned collection keys and members above i64::MAX stay exact and distinct.
+probandum "collection keys above i64 max" {
+    proba "tabula keys stay exact and distinct" {
+        varia tabula<u64, textus> index ← vacua
+        index.pone(18446744073709551615, "sha")
+        index.pone(9223372036854775808, "round")
+        adfirma (index.accipe(18446744073709551615) vel "absens") ≡ "sha"
+        adfirma (index.accipe(9223372036854775808) vel "absens") ≡ "round"
+        adfirma index.longitudo() ≡ 2
+    }
+    proba "copia members stay exact" {
+        varia copia<u64> words ← vacua
+        words.adde(18446744073709551615)
+        adfirma words.habet(18446744073709551615)
+        adfirma ¬ (words.habet(9223372036854775807))
+    }
+}

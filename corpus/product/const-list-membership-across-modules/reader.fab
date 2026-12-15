@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./keys"
+
+@ public
+fn admits_via_module(string k) → bool {
+    return k ∈ keys.KEYS
+}

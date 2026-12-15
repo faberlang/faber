@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+class Point {
+    let int x
+    let int y
+}
+
+main {
+    let Point a ← Point { x ← 1, y ← 2 }
+    let Point b ← Point { x ← 1, y ← 2 }
+    console.write_line(«eq=§»(a ≡ b))
+}

@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_bracket_test.rs::tensor_bracket_slot_count_mismatch_rejects"
+locale = "la"
+diagnostics = ["E0899"]
+
++++ faber
+functio bad(tf32[2, 2, 2] g) → tf32[2] {
+    redde g[[1, 0 ‥ 3]]
+}

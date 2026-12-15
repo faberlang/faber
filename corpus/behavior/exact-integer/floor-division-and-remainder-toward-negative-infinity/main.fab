@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::floor_division_and_remainder"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "floor division and remainder round toward negative infinity (ruling 14)" {
+    proba "-7 by 2" {
+        varia numerus a ← -7
+        varia numerus b ← 2
+        adfirma a / b ≡ -4
+        adfirma a % b ≡ 1
+    }
+    proba "7 by -2" {
+        adfirma 7 / -2 ≡ -4
+        adfirma 7 % -2 ≡ -1
+    }
+}

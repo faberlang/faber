@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""Corpus sweep: `faber check --target T` must agree with `faber emit -t T`.
+
+`faber check --target T` runs the same compilation a build or emit for T runs
+and refuses exactly what they refuse. A disagreement is a compiler defect in
+one direction or the other:
+
+  - check passes but emit refuses: check reported `ok` for a program a build
+    for the same target would refuse. This is the direction the check/target
+    rule forbids (a passing check must never be refused later by build).
+  - check refuses but emit passes: check over-refuses, rejecting a program
+    the target actually compiles.
+
+This gate sweeps both directions over every input and compares the per-target
+disagreement counts against `scripta/check-target-sweep.baseline`:
+
+  - every single-file exemplar under `corpus/reference/**/*.fab`
+  - every package under `corpus/product/` (a directory with `faber.toml`) and
+    every loose `.fab` file in a `corpus/product/` directory without one
+
+An input that fails plain semantic analysis (a negative exemplar) refuses for
+every target on both sides; it is counted as skipped and not swept. The emit
+lane is the refusal oracle because it runs the identical compile build runs
+without writing artifacts or invoking toolchains.
+
+`scripta/check-target-sweep.baseline` holds one `target<TAB>count<TAB>count`
+line per swept target (`#` comments allowed): check-passes-emit-refuses, then
+check-refuses-emit-passes. The gate fails on any count above its baseline and
+on any count below it (delete or lower the line: every refusal the compiler
+fixes must lower the baseline in the same change).
+
+Cost: one `faber check` plus one check/emit pair per swept target per accepted
+input, run in parallel; it is a corpus-lane gate, not part of stage 1 or 2.
+
+Usage:
+  scripta/check-target-sweep [--faber PATH] [--jobs N] [--timeout SECONDS]
+                             [--root DIR] [--targets LIST] [--list] [paths...]
+
+With explicit `paths` (files or package directories) only those are swept and
+the baseline is not consulted (ad-hoc probes print counts only).
+`--root` is the radix checkout holding `corpus/` (default: this checkout).
+`--targets` is a comma list of `faber -t` spellings (default: the eight
+targets the check/target need names).
+Exit codes: 0 clean, 1 a disagreement count rose (or the baseline is stale),
+2 usage/setup error.
+"""
+
+import argparse
+import concurrent.futures
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+# The targets the check/target agreement work names, in sweep order.
+DEFAULT_TARGETS = ["rust", "ts", "go", "clif", "python", "wasm-text", "c"]
+
+BASELINE_NAME = "check-target-sweep.baseline"
+
+
+def inputs(root: Path) -> list[Path]:
+    found: list[Path] = sorted((root / "corpus" / "reference").rglob("*.fab"))
+    product = root / "corpus/product"
+    packages = sorted(p.parent for p in product.rglob("faber.toml"))
+    found.extend(packages)
+    for fab in sorted(product.rglob("*.fab")):
+        if not any(pkg in fab.parents for pkg in packages):
+            found.append(fab)
+    return found
+
+
+def load_baseline(path: Path) -> dict[str, tuple[int, int]]:
+    baseline: dict[str, tuple[int, int]] = {}
+    if not path.is_file():
+        return baseline
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        parts = stripped.split("\t")
+        if len(parts) != 3:
+            raise SystemExit(f"{path}:{number}: expected `target<TAB>count<TAB>count`")
+        try:
+            baseline[parts[0].strip()] = (int(parts[1]), int(parts[2]))
+        except ValueError:
+            raise SystemExit(f"{path}:{number}: counts must be integers") from None
+    return baseline
+
+
+def plain_check_ok(faber: Path, path: Path, timeout: int) -> tuple[bool, str]:
+    """Whether the input passes plain semantic analysis.
+
+    An input that fails plain check refuses for every target on both sides;
+    the sweep skips it after this one probe.
+    """
+    try:
+        plain = subprocess.run(
+            [str(faber), "check", str(path)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return False, f"plain check: no result after {timeout}s"
+    return plain.returncode == 0, plain.stderr
+
+
+def sweep_one(
+    faber: Path, path: Path, target: str, timeout: int
+) -> tuple[str, str, str]:
+    """Sweep one accepted input for one target.
+
+    Returns (verdict, detail, target): verdict is
+    ok | violation | overrefusal | timeout; `detail` carries the
+    diagnostics of the refusing side (empty when both agree).
+    """
+    def run(args: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [str(faber), *args],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+
+    try:
+        checked = run(["check", "--target", target, str(path)])
+        emitted = run(["emit", "-t", target, str(path)])
+    except subprocess.TimeoutExpired:
+        return "timeout", f"no result after {timeout}s", target
+    if checked.returncode == 0 and emitted.returncode != 0:
+        return "violation", emitted.stderr, target
+    if checked.returncode != 0 and emitted.returncode == 0:
+        return "overrefusal", checked.stderr, target
+    return "ok", "", target
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--faber", type=Path)
+    parser.add_argument("--jobs", type=int, default=8)
+    parser.add_argument("--timeout", type=int, default=120)
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
+    parser.add_argument("--targets", default=",".join(DEFAULT_TARGETS))
+    parser.add_argument("--list", action="store_true", help="print the swept inputs and exit")
+    parser.add_argument("paths", nargs="*", type=Path)
+    args = parser.parse_args()
+
+    root = args.root.resolve()
+    faber = (args.faber or root / "target" / "debug" / "faber").resolve()
+    targets = [name.strip() for name in args.targets.split(",") if name.strip()]
+    if not targets:
+        print("check-target-sweep: --targets named no target", file=sys.stderr)
+        return 2
+    swept = [p.resolve() for p in args.paths] if args.paths else inputs(root)
+    if not swept:
+        print("check-target-sweep: no inputs found", file=sys.stderr)
+        return 2
+    if args.list:
+        for path in swept:
+            print(path.relative_to(root) if root in path.parents else path)
+        return 0
+    if not faber.is_file():
+        features = "full-targets"
+        print(
+            f"check-target-sweep: {faber} not found "
+            f"(build it: cargo build -p faber --features {features})",
+            file=sys.stderr,
+        )
+        return 2
+
+    baseline = {} if args.paths else load_baseline(root / "scripta" / BASELINE_NAME)
+
+    def shown(path: Path) -> str:
+        return str(path.relative_to(root)) if root in path.parents else str(path)
+
+    started = time.monotonic()
+    counts = {target: [0, 0, 0, 0] for target in targets}  # ok, skip, violation, overrefusal
+    timeouts = 0
+    samples: list[tuple[str, str, str]] = []
+    # One plain-check probe per input; an input that fails it refuses for
+    # every target on both sides and is not swept.
+    accepted: list[Path] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        probes = [pool.submit(plain_check_ok, faber, path, args.timeout) for path in swept]
+        for path, probe in zip(swept, probes):
+            ok, detail = probe.result()
+            if ok:
+                accepted.append(path)
+            else:
+                for target in targets:
+                    counts[target][1] += 1
+                if "no result after" in detail:
+                    samples.append(("-", "timeout", f"{shown(path)}: {detail}"))
+    work = [(path, target) for target in targets for path in accepted]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        futures = [pool.submit(sweep_one, faber, path, target, args.timeout) for path, target in work]
+        done = 0
+        for future in concurrent.futures.as_completed(futures):
+            verdict, detail, target = future.result()
+            done += 1
+            if done % 500 == 0:
+                print(f"check-target-sweep: {done}/{len(work)} probes", flush=True)
+            if verdict == "ok":
+                counts[target][0] += 1
+            elif verdict == "timeout":
+                timeouts += 1
+                samples.append((target, "timeout", detail))
+            else:
+                column = 0 if verdict == "violation" else 1
+                counts[target][2 + column] += 1
+                samples.append((target, verdict, detail))
+    elapsed = time.monotonic() - started
+
+    if args.paths:
+        for target in targets:
+            print(
+                f"{target}: {counts[target][0]} agree, {counts[target][1]} skipped, "
+                f"{counts[target][2]} check-passes-emit-refuses, "
+                f"{counts[target][3]} check-refuses-emit-passes"
+            )
+    problems = 0
+    for target in targets:
+        violations, overrefusals = counts[target][2], counts[target][3]
+        base = baseline.get(target)
+        if base is None:
+            if not args.paths:
+                problems += 1
+                print(f"--- unbaselined target: {target}; add a line to {BASELINE_NAME}")
+            continue
+        if violations > base[0]:
+            problems += 1
+            print(
+                f"--- {target}: check-passes-emit-refuses rose to {violations} (baseline {base[0]})"
+            )
+        elif violations < base[0]:
+            problems += 1
+            print(
+                f"--- {target}: check-passes-emit-refuses fell to {violations}; "
+                f"lower its line in {BASELINE_NAME}"
+            )
+        if overrefusals > base[1]:
+            problems += 1
+            print(
+                f"--- {target}: check-refuses-emit-passes rose to {overrefusals} (baseline {base[1]})"
+            )
+        elif overrefusals < base[1]:
+            problems += 1
+            print(
+                f"--- {target}: check-refuses-emit-passes fell to {overrefusals}; "
+                f"lower its line in {BASELINE_NAME}"
+            )
+    for target, verdict, detail in samples:
+        print(f"--- {verdict}: [{target}]")
+        print(detail.rstrip())
+    swept_inputs = len(swept)
+    skipped = counts[targets[0]][1] if targets else 0
+    print(
+        f"check-target-sweep: {swept_inputs} inputs, {skipped} skipped (fail plain check), "
+        f"{len(accepted) * len(targets)} accepted probes, "
+        f"{sum(c[2] + c[3] for c in counts.values())} disagreements, "
+        f"{timeouts} timeouts, {elapsed:.0f}s"
+    )
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

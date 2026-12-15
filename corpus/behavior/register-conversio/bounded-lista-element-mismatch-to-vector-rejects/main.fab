@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/register_conversio_test.rs::bounded_lista_element_mismatch_to_vector_rejects"
+locale = "la"
+diagnostics = ["E1386"]
+
++++ faber
+functio mat(lista<u16, [4]> xs) → vector<u32, [4]> {
+    redde xs ↦ vector<u32, [4]>
+}

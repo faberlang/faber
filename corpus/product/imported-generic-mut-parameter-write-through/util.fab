@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./base" let baseModule
+
+@ public
+fn copy_into<size T, size D>(tensor<f32, [T, D]> input, mut tensor<f32, [T, D]> output) → void {
+    output ⇇ input
+}

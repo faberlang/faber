@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+diagnostics = ["E0739"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let list<char> letters ← ['a']
+    let char first ← copy letters[0]
+}

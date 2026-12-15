@@ -1,0 +1,36 @@
+[package]
+name = "radix-air-bridge"
+version = "0.84.0"
+edition = "2024"
+description = "AIR→MIR re-lowering and the proofs that check its output"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+handroll = { path = "../handroll" }
+radix-air = { path = "../radix-air" }
+radix-codegen-shared = { path = "../radix-codegen-shared" }
+radix-hir = { path = "../radix-hir" }
+radix-lexer = { path = "../radix-lexer" }
+radix-mir = { path = "../radix-mir" }
+radix-types = { path = "../radix-types" }
+
+[dev-dependencies]
+radix-semantic = { path = "../radix-semantic" }
+radix-kir = { path = "../radix-kir" }
+radix-kir-lower = { path = "../radix-kir-lower" }
+radix-kir-oracle = { path = "../radix-kir-oracle" }
+radix-air-oracle = { path = "../radix-air-oracle" }
+# Test-only execution of lowered companion MIR on CLIF JIT.
+radix-mir-clif = { path = "../radix-mir-clif" }
+
+[lints.clippy]
+# Group first at lower priority so per-lint allows below win package-wide.
+pedantic = { level = "deny", priority = -1 }
+# Operator ruling 2026-10-30: implicit_hasher and must_use_candidate are off workspace-wide.
+must_use_candidate = "allow"
+# Structural / intentional (aligned with radix-parser residual policy)
+# Operator ruling 2026-11-02: too_many_lines is off workspace-wide, like the two above; its findings are not debt.
+too_many_lines = "allow"
+# Operator ruling 2026-10-30: implicit_hasher remains allowed at this scope.
+implicit_hasher = "allow"

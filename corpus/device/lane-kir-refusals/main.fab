@@ -1,0 +1,34 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel narrow(tensor<bf16, [64]> a, mut tensor<bf16, [64]> out) → void {
+    for from a at [i] thread lane let h {
+        out[[i]] ← h.fma(h, h)
+    }
+}
+
+@ public
+kernel expm1_lane(tensor<f32, [64]> a, mut tensor<f32, [64]> out) → void {
+    for from a at [i] thread lane let x {
+        out[[i]] ← x.expm1()
+    }
+}
+
+@ public
+kernel supported(tensor<f32, [64]> a, mut tensor<f32, [64]> out) → void {
+    for from a at [i] thread lane let x {
+        out[[i]] ← x + 1.0
+    }
+}
+
+main {
+    let tensor<bf16, [64]> a ← tbf16[64] {}
+    mut tensor<bf16, [64]> b ← tbf16[64] {}
+    let tensor<f32, [64]> x ← tf32[64] {}
+    mut tensor<f32, [64]> y ← tf32[64] {}
+    narrow(a, mut b)
+    expm1_lane(x, mut y)
+    supported(x, mut y)
+}

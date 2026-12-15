@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/scan_test.rs::exclusive_extrema_and_unbounded_group_keys_are_named_refusals"
+locale = "la"
+diagnostics = ["E1044"]
+
++++ faber
+functio label() → inf { redde 18446744073709551616 }
+@ nucleum
+functio unbounded(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    redde scan via summa ex xs apud [i] pro label() filum lane sit value { redde value }
+}

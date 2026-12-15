@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_endian_conversio_test.rs::bounded_octeti_to_bivalens_stays_rejected"
+locale = "la"
+diagnostics = ["E1430"]
+
++++ faber
+functio r(lista<b8, [2]> b) → bivalens { redde b ↦ bivalens }

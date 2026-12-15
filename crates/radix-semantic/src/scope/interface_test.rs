@@ -1,0 +1,862 @@
+//! Companion unit tests for [`super::Resolver`] portable file-interface installation and spellings.
+
+use super::*;
+use crate::file_interface::{
+    FileExport, FileExportKind, FileInterface, InterfaceAliasExport, InterfaceCallable,
+    InterfaceCallableParam, InterfaceConstValue, InterfaceEnumVariant, InterfaceGenericParam,
+    InterfaceLibraryIdentity, InterfaceMethodExport, InterfaceNominalExport, InterfaceNominalKind,
+    InterfaceNominalType, InterfaceParam, InterfaceStructExport, InterfaceStructField,
+    InterfaceTensorEdgePolicyRequirement, InterfaceTypeParamConstraint, InterfaceTypeSnapshot,
+    RouteExport, RouteHandlerKind,
+};
+use crate::types::SemanticParamMode;
+use radix_syntax::{GenericParamKind, MemberVisibility};
+use radix_types::Primitive;
+
+fn plain_callable(ret: InterfaceTypeSnapshot) -> InterfaceCallable {
+    InterfaceCallable {
+        mutates_receiver: Some(false),
+        type_params: Vec::new(),
+        tensor_edge_policy_requirements: Vec::new(),
+        params: Vec::new(),
+        ret: Box::new(ret),
+        err: None,
+        is_async: false,
+        is_generator: false,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: false,
+        eligibility: None,
+        device: None,
+    }
+}
+
+fn plain_field(name: &str, ty: InterfaceTypeSnapshot) -> InterfaceStructField {
+    InterfaceStructField {
+        name: name.to_owned(),
+        ty,
+        optional: false,
+        required: true,
+        default: None,
+        modifier: None,
+        visibility: MemberVisibility::Public,
+    }
+}
+
+fn nominal_snapshot(
+    kind: InterfaceNominalKind,
+    name: &str,
+    identity: Option<InterfaceLibraryIdentity>,
+) -> InterfaceTypeSnapshot {
+    InterfaceTypeSnapshot::Nominal(InterfaceNominalType {
+        kind,
+        kind_guessed: false,
+        name: name.to_owned(),
+        identity,
+    })
+}
+
+fn module_identity(module: &str) -> InterfaceLibraryIdentity {
+    InterfaceLibraryIdentity {
+        provider: "test".to_owned(),
+        package: Some("pkg".to_owned()),
+        module_path: vec![module.to_owned()],
+    }
+}
+
+#[test]
+fn phase1_global_shells_allow_forward_cross_namespace_struct_and_function_references() {
+    let mut resolver = Resolver::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+
+    let zeta_id = module_identity("zeta");
+    let mut alpha = FileInterface::new();
+    alpha.identity = Some(module_identity("alpha"));
+    alpha.insert(FileExport {
+        name: "Scene".to_owned(),
+        kind: FileExportKind::Struct(InterfaceStructExport {
+            is_json: false,
+            implements: Vec::new(),
+            name: "Scene".to_owned(),
+            params: Vec::new(),
+            fields: vec![plain_field(
+                "target",
+                nominal_snapshot(InterfaceNominalKind::Struct, "Vec3", Some(zeta_id.clone())),
+            )],
+            methods: Vec::new(),
+            annotation_contract: None,
+        }),
+    });
+    alpha.insert(FileExport {
+        name: "make_vec".to_owned(),
+        kind: FileExportKind::Function(plain_callable(nominal_snapshot(
+            InterfaceNominalKind::Struct,
+            "Vec3",
+            Some(zeta_id.clone()),
+        ))),
+    });
+
+    let mut zeta = FileInterface::new();
+    zeta.identity = Some(zeta_id.clone());
+    zeta.insert(FileExport {
+        name: "Vec3".to_owned(),
+        kind: FileExportKind::Struct(InterfaceStructExport {
+            is_json: false,
+            implements: Vec::new(),
+            name: "Vec3".to_owned(),
+            params: Vec::new(),
+            fields: vec![plain_field(
+                "x",
+                InterfaceTypeSnapshot::Primitive(Primitive::Int),
+            )],
+            methods: Vec::new(),
+            annotation_contract: None,
+        }),
+    });
+
+    // `alpha` sorts before `zeta` in the BTreeMap, so phase 1 must install `zeta.Vec3` before
+    // phase 2/3 remaps `alpha.Scene.target` and `alpha.make_vec`.
+    let skipped = resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([("alpha".to_owned(), alpha), ("zeta".to_owned(), zeta)]),
+            &mut interner,
+            &mut types,
+        )
+        .expect("interfaces install cleanly");
+    assert!(
+        skipped.is_empty(),
+        "expected no skipped exports: {skipped:?}"
+    );
+
+    let alpha_ns = interner.intern("alpha");
+    let vec3_ty = resolver
+        .imported_nominal_type_by_identity(
+            InterfaceNominalKind::Struct,
+            Some(&zeta_id),
+            interner.intern("Vec3"),
+        )
+        .expect("Vec3 nominal installed");
+    let fn_sig = resolver
+        .namespace_file_function(alpha_ns, interner.intern("make_vec"))
+        .expect("make_vec installed");
+    assert_eq!(fn_sig.ret, vec3_ty);
+
+    let alpha_structs = resolver.imported_file_structs_for_namespace(alpha_ns);
+    assert_eq!(alpha_structs.len(), 1);
+    assert_eq!(alpha_structs[0].1.len(), 1);
+    assert_eq!(alpha_structs[0].1[0].ty, vec3_ty);
+}
+
+#[test]
+fn partial_import_skips_poison_members_without_blocking_valid_siblings() {
+    let mut resolver = Resolver::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+
+    let missing_ty = nominal_snapshot(
+        InterfaceNominalKind::Struct,
+        "Missing",
+        Some(module_identity("absent")),
+    );
+
+    let mut iface = FileInterface::new();
+    iface.insert(FileExport {
+        name: "BadAlias".to_owned(),
+        kind: FileExportKind::TypeAlias(InterfaceAliasExport {
+            name: "BadAlias".to_owned(),
+            params: Vec::new(),
+            body: missing_ty.clone(),
+        }),
+    });
+    iface.insert(FileExport {
+        name: "GoodConst".to_owned(),
+        kind: FileExportKind::Const(
+            InterfaceTypeSnapshot::Primitive(Primitive::Int),
+            Some(InterfaceConstValue::Int(42)),
+        ),
+    });
+    iface.insert(FileExport {
+        name: "Boxed".to_owned(),
+        kind: FileExportKind::Struct(InterfaceStructExport {
+            is_json: false,
+            implements: Vec::new(),
+            name: "Boxed".to_owned(),
+            params: Vec::new(),
+            fields: vec![
+                plain_field("broken", missing_ty.clone()),
+                plain_field("ok", InterfaceTypeSnapshot::Primitive(Primitive::Int)),
+            ],
+            methods: vec![
+                InterfaceMethodExport {
+                    name: "bad_method".to_owned(),
+                    callable: plain_callable(missing_ty.clone()),
+                    visibility: MemberVisibility::Public,
+                    unavailable: Vec::new(),
+                },
+                InterfaceMethodExport {
+                    name: "good_method".to_owned(),
+                    callable: plain_callable(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
+                    visibility: MemberVisibility::Public,
+                    unavailable: Vec::new(),
+                },
+            ],
+            annotation_contract: None,
+        }),
+    });
+    iface.insert(FileExport {
+        name: "bad_fn".to_owned(),
+        kind: FileExportKind::Function(plain_callable(missing_ty)),
+    });
+    iface.insert(FileExport {
+        name: "good_fn".to_owned(),
+        kind: FileExportKind::Function(plain_callable(InterfaceTypeSnapshot::Primitive(
+            Primitive::Bool,
+        ))),
+    });
+
+    let skipped = resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([("lib".to_owned(), iface)]),
+            &mut interner,
+            &mut types,
+        )
+        .expect("partial install succeeds");
+
+    let skipped_names: Vec<&str> = skipped.iter().map(|s| s.canonical_name.as_str()).collect();
+    assert!(
+        skipped_names.contains(&"BadAlias"),
+        "skipped: {skipped_names:?}"
+    );
+    assert!(
+        skipped_names.contains(&"broken"),
+        "skipped: {skipped_names:?}"
+    );
+    assert!(
+        skipped_names.contains(&"bad_method"),
+        "skipped: {skipped_names:?}"
+    );
+    assert!(
+        skipped_names.contains(&"bad_fn"),
+        "skipped: {skipped_names:?}"
+    );
+    assert_eq!(skipped.len(), 4);
+
+    let ns = interner.intern("lib");
+    assert!(
+        resolver
+            .namespace_file_const(ns, interner.intern("GoodConst"))
+            .is_some()
+    );
+    assert_eq!(
+        resolver.namespace_file_const_value_canonical(ns, interner.intern("GoodConst")),
+        Some(&InterfaceConstValue::Int(42))
+    );
+    assert!(
+        resolver
+            .namespace_file_function(ns, interner.intern("good_fn"))
+            .is_some()
+    );
+    assert!(
+        resolver
+            .namespace_file_function(ns, interner.intern("bad_fn"))
+            .is_none()
+    );
+
+    let structs = resolver.imported_file_structs_for_namespace(ns);
+    assert_eq!(structs.len(), 1);
+    assert_eq!(structs[0].1.len(), 1);
+    assert_eq!(interner.resolve(structs[0].1[0].name), "ok");
+    assert_eq!(structs[0].2.len(), 1);
+    assert_eq!(interner.resolve(structs[0].2[0].name), "good_method");
+}
+
+#[test]
+fn identity_bearing_alias_unifies_while_distinct_identities_mark_legacy_short_name_ambiguous() {
+    let mut resolver = Resolver::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+
+    let make_struct_iface = |identity: InterfaceLibraryIdentity| {
+        let mut iface = FileInterface::new();
+        iface.identity = Some(identity);
+        iface.insert(FileExport {
+            name: "Item".to_owned(),
+            kind: FileExportKind::Struct(InterfaceStructExport {
+                is_json: false,
+                implements: Vec::new(),
+                name: "Item".to_owned(),
+                params: Vec::new(),
+                fields: Vec::new(),
+                methods: Vec::new(),
+                annotation_contract: None,
+            }),
+        });
+        iface
+    };
+
+    let id_a = module_identity("a");
+    let id_b = module_identity("b");
+    let skipped = resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([
+                ("a1".to_owned(), make_struct_iface(id_a.clone())),
+                ("a2".to_owned(), make_struct_iface(id_a.clone())),
+                ("b1".to_owned(), make_struct_iface(id_b.clone())),
+            ]),
+            &mut interner,
+            &mut types,
+        )
+        .expect("interfaces install");
+    assert!(skipped.is_empty());
+
+    let item_sym = interner.intern("Item");
+    let a1_def = resolver
+        .namespace_file_struct_def(interner.intern("a1"), item_sym)
+        .expect("a1.Item installed");
+    let a2_def = resolver
+        .namespace_file_struct_def(interner.intern("a2"), item_sym)
+        .expect("a2.Item installed");
+    let b1_def = resolver
+        .namespace_file_struct_def(interner.intern("b1"), item_sym)
+        .expect("b1.Item installed");
+
+    assert_eq!(a1_def, a2_def, "aliases of the same identity must unify");
+    assert_ne!(
+        a1_def, b1_def,
+        "distinct module identities must stay separate"
+    );
+    assert!(resolver.imported_nominal_type_is_ambiguous(InterfaceNominalKind::Struct, item_sym));
+    assert_eq!(
+        resolver.imported_nominal_type(InterfaceNominalKind::Struct, item_sym),
+        None
+    );
+    assert_eq!(
+        resolver.imported_nominal_def_id(InterfaceNominalKind::Struct, Some(&id_a), item_sym),
+        Some(a1_def)
+    );
+    assert_eq!(
+        resolver.imported_nominal_def_id(InterfaceNominalKind::Struct, Some(&id_b), item_sym),
+        Some(b1_def)
+    );
+}
+
+#[test]
+fn interface_contract_metadata_function_metadata_and_ad_routes_install() {
+    let mut resolver = Resolver::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+
+    let mut iface = FileInterface::new();
+    iface.insert(FileExport {
+        name: "Ring".to_owned(),
+        kind: FileExportKind::Interface(InterfaceNominalExport {
+            name: "Ring".to_owned(),
+            params: vec![InterfaceGenericParam::new("T", GenericParamKind::Type)],
+            variants: Vec::new(),
+            shared_fields: Vec::new(),
+            methods: vec![InterfaceMethodExport {
+                name: "zero".to_owned(),
+                callable: plain_callable(InterfaceTypeSnapshot::Param("T".to_owned())),
+                visibility: MemberVisibility::Public,
+                unavailable: Vec::new(),
+            }],
+            radix_contract: Some("ring".to_owned()),
+        }),
+    });
+    iface
+        .comparable_type_params
+        .insert("Ring".to_owned(), vec![true]);
+
+    let mut policy_callable = plain_callable(InterfaceTypeSnapshot::Primitive(Primitive::Int));
+    policy_callable.type_params.push(InterfaceCallableParam {
+        domain: None,
+        domain_named: false,
+        name: "V".to_owned(),
+        kind: GenericParamKind::Policy,
+        constraint: InterfaceTypeParamConstraint::Any,
+        default: None,
+    });
+    policy_callable
+        .tensor_edge_policy_requirements
+        .push(InterfaceTensorEdgePolicyRequirement {
+            policy_param: "V".to_owned(),
+            element_type: InterfaceTypeSnapshot::Primitive(Primitive::Float),
+            rank: 2,
+        });
+    policy_callable.params.push(InterfaceParam {
+        ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
+        mode: SemanticParamMode::Owned,
+        optional: false,
+        sponte: false,
+        axis: true,
+    });
+    iface.insert(FileExport {
+        name: "convolve".to_owned(),
+        kind: FileExportKind::Function(policy_callable),
+    });
+    iface.air_callables.insert("convolve".to_owned());
+    iface
+        .comparable_type_params
+        .insert("convolve".to_owned(), vec![false]);
+    iface
+        .function_param_names
+        .insert("convolve".to_owned(), vec!["axis_idx".to_owned()]);
+    iface
+        .unbound_size_params
+        .insert("convolve".to_owned(), vec![(0, "N".to_owned(), false)]);
+    iface.word_policy_params.insert(
+        "convolve".to_owned(),
+        vec![
+            (
+                1,
+                "Layout".to_owned(),
+                radix_hir::WordPolicySlot::RopeLayout,
+            ),
+            (2, "Mask".to_owned(), radix_hir::WordPolicySlot::SoftmaxMask),
+        ],
+    );
+    iface.routes.insert(
+        "/ping".to_owned(),
+        RouteExport {
+            route: "/ping".to_owned(),
+            handler: "on_ping".to_owned(),
+            opener: None,
+            reply: None,
+            error: None,
+            kind: RouteHandlerKind::Sync,
+            failable: false,
+            external: false,
+            span: Span::default(),
+        },
+    );
+
+    let skipped = resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([("ops".to_owned(), iface)]),
+            &mut interner,
+            &mut types,
+        )
+        .expect("install succeeds");
+    assert!(
+        skipped.is_empty(),
+        "unexpected skipped exports: {skipped:?}"
+    );
+
+    let ns = interner.intern("ops");
+    let ring_def = resolver
+        .namespace_file_type_def(ns, interner.intern("Ring"))
+        .expect("Ring installed");
+    assert_eq!(resolver.imported_contract_role(ring_def), Some("ring"));
+    assert_eq!(
+        resolver.imported_contract_type_params(ring_def),
+        Some(&[interner.intern("T")][..])
+    );
+    assert_eq!(
+        resolver.imported_comparable_nominals().get(&ring_def),
+        Some(&vec![true])
+    );
+
+    let conv = interner.intern("convolve");
+    assert!(resolver.namespace_file_is_air(ns, conv));
+    assert_eq!(
+        resolver.namespace_file_axis_params_canonical(ns, conv),
+        Some(&[true][..])
+    );
+    assert_eq!(
+        resolver.namespace_file_function_comparable_canonical(ns, conv),
+        Some(&[false][..])
+    );
+    assert_eq!(
+        resolver.namespace_file_function_param_names_canonical(ns, conv),
+        Some(&[interner.intern("axis_idx")][..])
+    );
+    assert_eq!(
+        resolver.namespace_file_function_unbound_size_params(ns, conv),
+        Some(&[(0, interner.intern("N"), false)][..])
+    );
+    assert_eq!(
+        resolver.namespace_file_function_word_policy_params(ns, conv),
+        Some(
+            &[
+                (
+                    1,
+                    interner.intern("Layout"),
+                    radix_hir::WordPolicySlot::RopeLayout
+                ),
+                (
+                    2,
+                    interner.intern("Mask"),
+                    radix_hir::WordPolicySlot::SoftmaxMask
+                )
+            ][..]
+        )
+    );
+    assert_eq!(
+        resolver.namespace_file_function_word_policy_params(ns, interner.intern("missing")),
+        None
+    );
+    let (_policy_def, reqs) = resolver
+        .namespace_file_tensor_edge_policy_requirements_canonical(ns, conv)
+        .expect("policy requirements recorded");
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0].rank, 2);
+
+    assert_eq!(resolver.imported_ad_routes().len(), 1);
+    let route = &resolver.imported_ad_routes()[0];
+    assert_eq!(interner.resolve(route.route), "/ping");
+    assert_eq!(route.opener, types.primitive(Primitive::None));
+    assert_eq!(route.reply, types.primitive(Primitive::Void));
+}
+
+#[test]
+fn imported_spellings_records_structs_enums_and_two_and_three_part_variants() {
+    let mut resolver = Resolver::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+
+    let mut iface = FileInterface::new();
+    iface.insert(FileExport {
+        name: "Point".to_owned(),
+        kind: FileExportKind::Struct(InterfaceStructExport {
+            is_json: false,
+            implements: Vec::new(),
+            name: "Point".to_owned(),
+            params: Vec::new(),
+            fields: Vec::new(),
+            methods: Vec::new(),
+            annotation_contract: None,
+        }),
+    });
+    iface.insert(FileExport {
+        name: "Color".to_owned(),
+        kind: FileExportKind::Enum(InterfaceNominalExport {
+            name: "Color".to_owned(),
+            params: Vec::new(),
+            methods: Vec::new(),
+            shared_fields: Vec::new(),
+            radix_contract: None,
+            variants: vec![InterfaceEnumVariant {
+                name: "Red".to_owned(),
+                fields: Vec::new(),
+            }],
+        }),
+    });
+
+    resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([("geo".to_owned(), iface)]),
+            &mut interner,
+            &mut types,
+        )
+        .expect("install succeeds");
+
+    let ns = interner.intern("geo");
+    let point_def = resolver
+        .namespace_file_struct_def(ns, interner.intern("Point"))
+        .expect("Point installed");
+    let color_def = resolver
+        .namespace_file_type_def(ns, interner.intern("Color"))
+        .expect("Color installed");
+    let red_def = resolver
+        .variant_child(color_def, interner.intern("Red"))
+        .expect("Red variant installed");
+
+    let spellings = resolver.imported_spellings(&interner);
+    assert_eq!(
+        spellings.by_def.get(&point_def).map(String::as_str),
+        Some("geo.Point")
+    );
+    assert_eq!(
+        spellings.by_def.get(&color_def).map(String::as_str),
+        Some("geo.Color")
+    );
+    assert_eq!(
+        spellings.by_def.get(&red_def).map(String::as_str),
+        Some("geo.Red")
+    );
+    assert_eq!(
+        spellings.by_def_pattern.get(&red_def).map(String::as_str),
+        Some("geo.Color.Red")
+    );
+}
+
+#[test]
+fn receiver_write_summary_preserves_unknown_and_proven_states() {
+    let mut interface = FileInterface::new();
+    let methods = [
+        ("write", Some(true)),
+        ("read", Some(false)),
+        ("unknown", None),
+    ]
+    .into_iter()
+    .map(|(name, effect)| {
+        let mut callable = plain_callable(InterfaceTypeSnapshot::Primitive(Primitive::Void));
+        callable.mutates_receiver = effect;
+        InterfaceMethodExport {
+            name: name.to_owned(),
+            callable,
+            visibility: MemberVisibility::Public,
+            unavailable: Vec::new(),
+        }
+    })
+    .collect();
+    interface.insert(FileExport {
+        name: "Box".to_owned(),
+        kind: FileExportKind::Struct(InterfaceStructExport {
+            is_json: false,
+            implements: Vec::new(),
+            name: "Box".to_owned(),
+            params: Vec::new(),
+            fields: Vec::new(),
+            methods,
+            annotation_contract: None,
+        }),
+    });
+    let mut resolver = Resolver::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([("model".to_owned(), interface)]),
+            &mut interner,
+            &mut types,
+        )
+        .expect("install interface");
+    let structs = resolver.imported_file_structs();
+    let methods = &structs[0].2;
+    for (name, expected) in [
+        ("write", Some(true)),
+        ("read", Some(false)),
+        ("unknown", None),
+    ] {
+        let symbol = interner.intern(name);
+        assert_eq!(
+            methods
+                .iter()
+                .find(|method| method.name == symbol)
+                .unwrap()
+                .mutates_receiver,
+            expected
+        );
+    }
+}
+
+#[test]
+fn imported_file_interfaces_preserve_empty_surfaces_and_exclude_other_exports() {
+    let mut resolver = Resolver::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let mut iface = FileInterface::new();
+    for (name, methods) in [
+        ("Empty", Vec::new()),
+        (
+            "Named",
+            vec![InterfaceMethodExport {
+                name: "name".to_owned(),
+                callable: plain_callable(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
+                visibility: MemberVisibility::Public,
+                unavailable: Vec::new(),
+            }],
+        ),
+    ] {
+        iface.insert(FileExport {
+            name: name.to_owned(),
+            kind: FileExportKind::Interface(InterfaceNominalExport {
+                name: name.to_owned(),
+                params: Vec::new(),
+                variants: Vec::new(),
+                shared_fields: Vec::new(),
+                methods,
+                radix_contract: None,
+            }),
+        });
+    }
+    iface.insert(FileExport {
+        name: "Item".to_owned(),
+        kind: FileExportKind::Struct(InterfaceStructExport {
+            is_json: false,
+            implements: Vec::new(),
+            name: "Item".to_owned(),
+            params: Vec::new(),
+            fields: Vec::new(),
+            methods: vec![InterfaceMethodExport {
+                name: "other".to_owned(),
+                callable: plain_callable(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
+                visibility: MemberVisibility::Public,
+                unavailable: Vec::new(),
+            }],
+            annotation_contract: None,
+        }),
+    });
+    iface.insert(FileExport {
+        name: "func".to_owned(),
+        kind: FileExportKind::Function(plain_callable(InterfaceTypeSnapshot::Primitive(
+            Primitive::Int,
+        ))),
+    });
+    resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([("api".to_owned(), iface)]),
+            &mut interner,
+            &mut types,
+        )
+        .unwrap();
+    let ns = interner.intern("api");
+    let empty_name = interner.intern("Empty");
+    let named_name = interner.intern("Named");
+    let empty = resolver.namespace_file_type_def(ns, empty_name).unwrap();
+    let named = resolver.namespace_file_type_def(ns, named_name).unwrap();
+    let surfaces = resolver.imported_file_interface_surfaces();
+    let nonempty = resolver.imported_file_interfaces();
+    assert_eq!(nonempty.len(), 1);
+    assert_eq!(nonempty[0].0, named);
+    assert_eq!(surfaces.len(), 2);
+    assert!(
+        surfaces
+            .iter()
+            .any(|(id, methods)| *id == empty && methods.is_empty())
+    );
+    assert!(surfaces.iter().any(|(id, methods)| *id == named
+        && methods.len() == 1
+        && interner.resolve(methods[0].surface_name) == "name"));
+}
+
+#[test]
+fn imported_callable_discipline_uses_signature_flags() {
+    let mut resolver = Resolver::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let mut iface = FileInterface::new();
+    for (name, capturing, pure, static_) in [
+        ("plain", false, false, false),
+        ("pure_only", false, true, false),
+        ("static_only", false, false, true),
+        ("capturing", true, false, false),
+    ] {
+        let mut callable = plain_callable(InterfaceTypeSnapshot::Primitive(Primitive::Int));
+        callable.is_capturing = capturing;
+        callable.is_pure = pure;
+        callable.is_static = static_;
+        iface.insert(FileExport {
+            name: name.to_owned(),
+            kind: FileExportKind::Function(callable),
+        });
+    }
+    iface.insert(FileExport {
+        name: "Value".to_owned(),
+        kind: FileExportKind::TypeAlias(InterfaceAliasExport {
+            name: "Value".to_owned(),
+            params: Vec::new(),
+            body: InterfaceTypeSnapshot::Primitive(Primitive::Int),
+        }),
+    });
+    let skipped = resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([("lib".to_owned(), iface)]),
+            &mut interner,
+            &mut types,
+        )
+        .expect("install succeeds");
+    assert!(skipped.is_empty());
+    let ns = interner.intern("lib");
+    for (name, expected) in [
+        ("plain", (false, false, false)),
+        ("pure_only", (false, true, false)),
+        ("static_only", (false, false, true)),
+        ("capturing", (true, false, false)),
+    ] {
+        let member = interner.intern(name);
+        assert_eq!(
+            resolver.namespace_export_callable_discipline(ns, member),
+            Some(expected)
+        );
+        assert_eq!(
+            resolver.namespace_export_is_pure(ns, member),
+            Some(expected.1)
+        );
+    }
+    let value = interner.intern("Value");
+    let missing = interner.intern("missing");
+    assert_eq!(
+        resolver.namespace_export_callable_discipline(ns, value),
+        None
+    );
+    assert_eq!(
+        resolver.namespace_export_callable_discipline(ns, missing),
+        None
+    );
+    assert_eq!(
+        resolver.namespace_export_callable_discipline(missing, value),
+        None
+    );
+}
+
+#[test]
+fn assoc_size_import_availability_and_conflicts() {
+    use crate::file_interface::{
+        InterfaceAssocSizeSupply as Supply, InterfaceAssocSizeSupplyRow as Row,
+    };
+    let make = |rows: Option<Vec<Row>>| {
+        let mut iface = FileInterface::new();
+        iface.identity = Some(module_identity("same"));
+        iface.insert(FileExport {
+            name: "Item".into(),
+            kind: FileExportKind::Struct(InterfaceStructExport {
+                is_json: false,
+                implements: vec![],
+                name: "Item".into(),
+                params: vec![],
+                fields: vec![],
+                methods: vec![],
+                annotation_contract: None,
+            }),
+        });
+        if let Some(rows) = rows {
+            iface.assoc_size_supplies.insert("Item".into(), rows);
+        }
+        iface
+    };
+    let literal = vec![Row {
+        name: "N".into(),
+        supply: Supply::Literal(4),
+    }];
+    for (a, b, expected) in [
+        (Some(vec![]), Some(vec![]), Some(vec![])),
+        (None, None, None),
+        (Some(literal.clone()), None, None),
+        (Some(literal.clone()), Some(vec![]), None),
+        (
+            Some(literal.clone()),
+            Some(literal.clone()),
+            Some(literal.clone()),
+        ),
+    ] {
+        let mut resolver = Resolver::new();
+        let mut interner = Interner::new();
+        interner.intern("consumer-only");
+        let mut types = TypeTable::new();
+        resolver
+            .set_file_interfaces_from_snapshots(
+                &BTreeMap::from([("a".into(), make(a)), ("b".into(), make(b))]),
+                &mut interner,
+                &mut types,
+            )
+            .unwrap();
+        let a = interner.intern("a");
+        let b = interner.intern("b");
+        let member = interner.intern("Item");
+        let id = resolver.namespace_file_struct_def(a, member).unwrap();
+        assert_eq!(resolver.namespace_file_struct_def(b, member), Some(id));
+        assert_eq!(
+            resolver.snapshot_assoc_size_supplies(id, &interner),
+            expected
+        );
+        #[cfg(feature = "hir-fhir")]
+        {
+            let restored = Resolver::from_snapshot(resolver.to_snapshot());
+            assert_eq!(restored.snapshot_assoc_size_supplies(id, &interner), None);
+        }
+    }
+}

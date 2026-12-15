@@ -1,0 +1,5 @@
+{
+  "tier": "preview",
+  "source": "main {\n    let int n ← 4217\n}\n",
+  "contains": "text"
+}

@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn value() async → int { return 1 }
+
+describe "async contexts" {
+    async_setup { let int a ↢ value() }
+    setup async { await value() }
+    async_teardown { await value() }
+    teardown async { await value() }
+    test "async" async { let int b ↢ value() }
+    test "sync" { assert true }
+}

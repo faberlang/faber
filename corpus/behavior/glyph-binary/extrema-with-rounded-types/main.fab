@@ -1,0 +1,20 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+implendum Comparabile<T> {
+    functio confer(T alius) → numerus
+}
+
+implendum Nominatum {
+    functio nomen() → textus
+}
+
+functio f<T implet Comparabile<T> ∩ Nominatum>(T a, T b, numerus x) → numerus ∪ nihil {
+    si a.confer(b) ≻ 0 ergo redde x ⊔ 2 ⊓ 5
+
+    redde nulla
+}

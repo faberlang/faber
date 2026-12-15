@@ -1,0 +1,57 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 0
+check_only = false
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn add_u64(tensor<f32, [4]> t, u64 h) → u64 {
+    mut u64 acc ← 0
+
+    for from t at [j] {
+        let u64 v ← j + h
+        acc ← acc + v
+    }
+
+    return acc
+}
+
+fn add_i32<size N>(tensor<f32, [N]> t, i32 h) → i32 {
+    mut i32 acc ← N + h
+
+    for from t at [j] {
+        let i32 v ← (j + 1) + h
+        acc ← acc + v
+    }
+
+    return acc
+}
+
+fn sub_then_offset_u8(tensor<f32, [4]> t, u8 h) → u8 {
+    mut u8 acc ← 0
+
+    for from t at [j] {
+        let u8 v ← (j - h) + 10
+        acc ← acc + v
+    }
+
+    return acc
+}
+
+main {
+    let tensor<f32, [4]> t ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    console.out ⇇ "§\n"(add_u64(t, 10 ↦ u64))
+    console.out ⇇ "§\n"(add_i32(t, 2 ↦ i32))
+    console.out ⇇ "§\n"(sub_then_offset_u8(t, 5 ↦ u8))
+}
+
++++ text stdout
+46
+24
+26

@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_region_test.rs::kernel_return_materializes_a_local_tensor_view"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ kernel
+@ public
+fn advance(tensor<f32, [2, 2]> x, tensor<f32, [2, 2]> w) → tensor<f32, [2, 2]> {
+    mut tensor<f32, [2, 2]> acc ← x ⋅ w
+    return acc.transpose()
+}
+
+main {
+}

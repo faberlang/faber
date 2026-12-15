@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::an_inf_value_stores_into_a_bounded_slot_only_when_it_fits"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "300 does not fit in `u8` (assignment to `b`)"
+
++++ faber
+# An `inf` value narrows into a bounded slot as an implicit checked store
+# with the store identity.
+incipit {
+    sit inf t ← 300
+    varia u8 b ← 1
+    b ← t
+}

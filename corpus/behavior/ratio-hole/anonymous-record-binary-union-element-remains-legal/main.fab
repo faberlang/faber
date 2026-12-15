@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ratio_hole_test.rs::anonymous_record_binary_union_element_remains_legal"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit ratio<g: textus ∪ nihil> r ← ratio<g: textus ∪ nihil> { g = "x" }
+    console.out ⇇ "§\n"(r.g)
+}

@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+
++++ faber
+# The provider wraps an imported mutator on a receiver field, then calls its own
+# wrapper: both methods mutate the receiver and must say so when exported.
+import from "./producer" let producer
+
+@ public
+class Box {
+    mut producer.Cell cell
+
+    fn poke() pure → void { self.cell.grow() }
+
+    fn poke_twice() pure → void { self.poke() }
+
+    fn noop() pure → void { }
+}

@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Tabula parameters marked `copy` and `own` read through brackets like unmarked ones.
+fn lookup(copy map<string, int> m, string key) → int {
+    return m[key]
+}
+
+fn lookup_own(own map<string, int> m, string key) → int {
+    return m[key]
+}
+
+main {
+    mut map<string, int> m ← empty
+    m.put("a", 1)
+    m.put("b", 2)
+    mut map<string, int> spare ← empty
+    spare.put("a", 7)
+    console.out ⇇ "§ §\n"(lookup(copy m, "b"), lookup_own(own spare, "a"))
+}
+
++++ text stdout
+2 7

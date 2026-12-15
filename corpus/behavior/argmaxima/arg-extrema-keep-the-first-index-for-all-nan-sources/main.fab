@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower_test.rs::reduce_arg_extrema_keep_first_index_for_all_nan_sources"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio maximum(tensor<f64, [3]> values) → numerus {
+    redde reducta via argmaxima ex values
+}
+
+functio minimum(tensor<f64, [3]> values) → numerus {
+    redde reducta via argminima ex values
+}
+
+incipit {
+    sit lista<f64> flat ← [NaN, NaN, NaN]
+    sit tf64[3] values ← flat ↦ tensor<f64, [3]>
+    console.out ⇇ "§\n"(maximum(values))
+    console.out ⇇ "§\n"(minimum(values))
+}
+
++++ text stdout
+0
+0

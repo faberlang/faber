@@ -1,0 +1,83 @@
++++ toml
+origin = "corpus/behavior/kernel-launch/inlined-data-dependent-throw"
+locale = "en"
+
+[case.targets.interpreter]
+engine = "cpu"
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.python]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.swift]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.go]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The inlined condition reads lane data, not a range-proven lane index.
+# Exercise both the throw and the non-throw path.
+@ public
+kernel guard(f32 v) → f32 ⇥ string {
+    if v ≻ 40.0 {
+        throw "large lane"
+    }
+
+    return v * 2.0
+}
+
+@ public
+kernel scale(tensor<f32, [32]> src, mut tensor<f32, [32]> dst) → void ⇥ string {
+    for from src at [k] thread lane let v {
+        dst[[k]] ← guard(v)
+    }
+}
+
+main {
+    mut tensor<f32, [32]> both ← tf32[32] {}
+    mut tensor<f32, [32]> late ← tf32[32] {}
+
+    for exclusive 32 let k {
+        both[[k]] ← (k + 1) ↦ f32
+        late[[k]] ← (k + 1) ↦ f32
+    }
+
+    both[[5]] ← 42.0
+    late[[5]] ← 1.0
+
+    mut tensor<f32, [32]> both_out ← tf32[32] {}
+    mut tensor<f32, [32]> late_out ← tf32[32] {}
+
+    do all {
+        scale(both, mut both_out)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    console.out ⇇ "§\n"(both_out[[4]])
+    console.out ⇇ "§\n"(both_out[[5]])
+
+    do all {
+        scale(late, mut late_out)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    console.out ⇇ "§\n"(late_out[[4]])
+    console.out ⇇ "§\n"(late_out[[5]])
+}
+
++++ text stdout
+large lane
+10.0
+0.0
+10.0
+2.0

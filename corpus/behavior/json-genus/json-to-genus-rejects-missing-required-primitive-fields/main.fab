@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::json_to_genus_rejects_missing_required_primitive_fields"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "value to record conversion failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+@ json
+genus Payload {
+    varia textus id
+    varia numerus count
+    varia bivalens ok
+}
+
+incipit {
+    sit json doc ← { "id": "p1" }
+    sit Payload decoded ← doc ↦ Payload
+    console.out ⇇ "§\n"(decoded.id)
+}

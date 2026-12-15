@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/loop_shape_test.rs::bounded_lista_sink_in_loop_over_same_list_is_rejected"
+locale = "la"
+diagnostics = ["E1192"]
+
++++ faber
+functio grow() → vacuum ⇥ textus {
+    varia lista<numerus, [8]> xs ← vacua
+
+    itera ex xs sit x {
+        xs.immerge(x)
+    }
+}

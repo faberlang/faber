@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/list_extend_test.rs::extende_accepts_a_plain_list_of_the_same_element_type"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    varia lista<numerus> xs ← vacua
+    sit lista<numerus> ys ← vacua
+    xs.extende(ys)
+    xs.extende([1, 2])
+    xs.extende(xs)
+}

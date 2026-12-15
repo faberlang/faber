@@ -1,0 +1,56 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn fail() → int ⇥ string {
+    throw "call failed"
+}
+
+fn report(list<int> values, bool should_call) → int {
+    do {
+        if should_call {
+            fail()
+        }
+
+        let tensor<int, [4]> result ← values ↦ tensor<int, [4]>
+        return result.sum()
+    } catch err {
+        match err {
+            case ConversionFault let fault { return -1 }
+            case string let message { return -2 }
+        }
+    }
+}
+
+fn captured(list<int> values) → int {
+    let _ result ← trap {
+        values ↦ tensor<int, [4]>
+    }
+
+    match result {
+        case returned let value { return value.sum() }
+        case thrown let error { return -3 }
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(report([1, 2, 3, 4], false))
+    console.out ⇇ "§\n"(report([1], false))
+    console.out ⇇ "§\n"(report([1, 2, 3, 4, 5], false))
+    console.out ⇇ "§\n"(report([1], true))
+    console.out ⇇ "§\n"(captured([1, 2, 3, 4]))
+    console.out ⇇ "§\n"(captured([1]))
+}
+
++++ text stdout
+10
+-1
+-1
+-2
+10
+-3

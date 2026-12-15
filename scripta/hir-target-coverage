@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Fast HIR application-lane target coverage matrix (G5 H1 honesty).
+#
+# One analyze pass per exemplum; in-process classification for rust/go/ts/faber.
+# Does not run toolchains or product fixtures (H2/H3).
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+source "$ROOT/scripta/test-ran-guard.sh"
+
+run_tests_nonempty cargo test -p corpus-matrix --lib hir_target_coverage_matrix -- --ignored --nocapture

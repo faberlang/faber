@@ -1,0 +1,160 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The template lives in a sibling unit, lowered through package instantiation.
+import from "./z_shapes" z
+
+main {
+    mut f32 total ← 0.0
+    let tensor<f32, [3]> t3 ← tf32[3] {}
+    total ← total + z.value<size 3>(t3, 3.0)
+    let tensor<f32, [4]> t4 ← tf32[4] {}
+    total ← total + z.value<size 4>(t4, 4.0)
+    let tensor<f32, [5]> t5 ← tf32[5] {}
+    total ← total + z.value<size 5>(t5, 5.0)
+    let tensor<f32, [6]> t6 ← tf32[6] {}
+    total ← total + z.value<size 6>(t6, 6.0)
+    let tensor<f32, [7]> t7 ← tf32[7] {}
+    total ← total + z.value<size 7>(t7, 7.0)
+    let tensor<f32, [8]> t8 ← tf32[8] {}
+    total ← total + z.value<size 8>(t8, 8.0)
+    let tensor<f32, [9]> t9 ← tf32[9] {}
+    total ← total + z.value<size 9>(t9, 9.0)
+    let tensor<f32, [10]> t10 ← tf32[10] {}
+    total ← total + z.value<size 10>(t10, 10.0)
+    let tensor<f32, [11]> t11 ← tf32[11] {}
+    total ← total + z.value<size 11>(t11, 11.0)
+    let tensor<f32, [12]> t12 ← tf32[12] {}
+    total ← total + z.value<size 12>(t12, 12.0)
+    let tensor<f32, [13]> t13 ← tf32[13] {}
+    total ← total + z.value<size 13>(t13, 13.0)
+    let tensor<f32, [14]> t14 ← tf32[14] {}
+    total ← total + z.value<size 14>(t14, 14.0)
+    let tensor<f32, [15]> t15 ← tf32[15] {}
+    total ← total + z.value<size 15>(t15, 15.0)
+    let tensor<f32, [16]> t16 ← tf32[16] {}
+    total ← total + z.value<size 16>(t16, 16.0)
+    let tensor<f32, [17]> t17 ← tf32[17] {}
+    total ← total + z.value<size 17>(t17, 17.0)
+    let tensor<f32, [18]> t18 ← tf32[18] {}
+    total ← total + z.value<size 18>(t18, 18.0)
+    let tensor<f32, [19]> t19 ← tf32[19] {}
+    total ← total + z.value<size 19>(t19, 19.0)
+    let tensor<f32, [20]> t20 ← tf32[20] {}
+    total ← total + z.value<size 20>(t20, 20.0)
+    let tensor<f32, [21]> t21 ← tf32[21] {}
+    total ← total + z.value<size 21>(t21, 21.0)
+    let tensor<f32, [22]> t22 ← tf32[22] {}
+    total ← total + z.value<size 22>(t22, 22.0)
+    let tensor<f32, [23]> t23 ← tf32[23] {}
+    total ← total + z.value<size 23>(t23, 23.0)
+    let tensor<f32, [24]> t24 ← tf32[24] {}
+    total ← total + z.value<size 24>(t24, 24.0)
+    let tensor<f32, [25]> t25 ← tf32[25] {}
+    total ← total + z.value<size 25>(t25, 25.0)
+    let tensor<f32, [26]> t26 ← tf32[26] {}
+    total ← total + z.value<size 26>(t26, 26.0)
+    let tensor<f32, [27]> t27 ← tf32[27] {}
+    total ← total + z.value<size 27>(t27, 27.0)
+    let tensor<f32, [28]> t28 ← tf32[28] {}
+    total ← total + z.value<size 28>(t28, 28.0)
+    let tensor<f32, [29]> t29 ← tf32[29] {}
+    total ← total + z.value<size 29>(t29, 29.0)
+    let tensor<f32, [30]> t30 ← tf32[30] {}
+    total ← total + z.value<size 30>(t30, 30.0)
+    let tensor<f32, [31]> t31 ← tf32[31] {}
+    total ← total + z.value<size 31>(t31, 31.0)
+    let tensor<f32, [32]> t32 ← tf32[32] {}
+    total ← total + z.value<size 32>(t32, 32.0)
+    let tensor<f32, [33]> t33 ← tf32[33] {}
+    total ← total + z.value<size 33>(t33, 33.0)
+    let tensor<f32, [34]> t34 ← tf32[34] {}
+    total ← total + z.value<size 34>(t34, 34.0)
+    let tensor<f32, [35]> t35 ← tf32[35] {}
+    total ← total + z.value<size 35>(t35, 35.0)
+    let tensor<f32, [36]> t36 ← tf32[36] {}
+    total ← total + z.value<size 36>(t36, 36.0)
+    let tensor<f32, [37]> t37 ← tf32[37] {}
+    total ← total + z.value<size 37>(t37, 37.0)
+    let tensor<f32, [38]> t38 ← tf32[38] {}
+    total ← total + z.value<size 38>(t38, 38.0)
+    let tensor<f32, [39]> t39 ← tf32[39] {}
+    total ← total + z.value<size 39>(t39, 39.0)
+    let tensor<f32, [40]> t40 ← tf32[40] {}
+    total ← total + z.value<size 40>(t40, 40.0)
+    let tensor<f32, [41]> t41 ← tf32[41] {}
+    total ← total + z.value<size 41>(t41, 41.0)
+    let tensor<f32, [42]> t42 ← tf32[42] {}
+    total ← total + z.value<size 42>(t42, 42.0)
+    let tensor<f32, [43]> t43 ← tf32[43] {}
+    total ← total + z.value<size 43>(t43, 43.0)
+    let tensor<f32, [44]> t44 ← tf32[44] {}
+    total ← total + z.value<size 44>(t44, 44.0)
+    let tensor<f32, [45]> t45 ← tf32[45] {}
+    total ← total + z.value<size 45>(t45, 45.0)
+    let tensor<f32, [46]> t46 ← tf32[46] {}
+    total ← total + z.value<size 46>(t46, 46.0)
+    let tensor<f32, [47]> t47 ← tf32[47] {}
+    total ← total + z.value<size 47>(t47, 47.0)
+    let tensor<f32, [48]> t48 ← tf32[48] {}
+    total ← total + z.value<size 48>(t48, 48.0)
+    let tensor<f32, [49]> t49 ← tf32[49] {}
+    total ← total + z.value<size 49>(t49, 49.0)
+    let tensor<f32, [50]> t50 ← tf32[50] {}
+    total ← total + z.value<size 50>(t50, 50.0)
+    let tensor<f32, [51]> t51 ← tf32[51] {}
+    total ← total + z.value<size 51>(t51, 51.0)
+    let tensor<f32, [52]> t52 ← tf32[52] {}
+    total ← total + z.value<size 52>(t52, 52.0)
+    let tensor<f32, [53]> t53 ← tf32[53] {}
+    total ← total + z.value<size 53>(t53, 53.0)
+    let tensor<f32, [54]> t54 ← tf32[54] {}
+    total ← total + z.value<size 54>(t54, 54.0)
+    let tensor<f32, [55]> t55 ← tf32[55] {}
+    total ← total + z.value<size 55>(t55, 55.0)
+    let tensor<f32, [56]> t56 ← tf32[56] {}
+    total ← total + z.value<size 56>(t56, 56.0)
+    let tensor<f32, [57]> t57 ← tf32[57] {}
+    total ← total + z.value<size 57>(t57, 57.0)
+    let tensor<f32, [58]> t58 ← tf32[58] {}
+    total ← total + z.value<size 58>(t58, 58.0)
+    let tensor<f32, [59]> t59 ← tf32[59] {}
+    total ← total + z.value<size 59>(t59, 59.0)
+    let tensor<f32, [60]> t60 ← tf32[60] {}
+    total ← total + z.value<size 60>(t60, 60.0)
+    let tensor<f32, [61]> t61 ← tf32[61] {}
+    total ← total + z.value<size 61>(t61, 61.0)
+    let tensor<f32, [62]> t62 ← tf32[62] {}
+    total ← total + z.value<size 62>(t62, 62.0)
+    let tensor<f32, [63]> t63 ← tf32[63] {}
+    total ← total + z.value<size 63>(t63, 63.0)
+    let tensor<f32, [64]> t64 ← tf32[64] {}
+    total ← total + z.value<size 64>(t64, 64.0)
+    let tensor<f32, [65]> t65 ← tf32[65] {}
+    total ← total + z.value<size 65>(t65, 65.0)
+    let tensor<f32, [66]> t66 ← tf32[66] {}
+    total ← total + z.value<size 66>(t66, 66.0)
+    let tensor<f32, [67]> t67 ← tf32[67] {}
+    total ← total + z.value<size 67>(t67, 67.0)
+    let tensor<f32, [68]> t68 ← tf32[68] {}
+    total ← total + z.value<size 68>(t68, 68.0)
+    let tensor<f32, [69]> t69 ← tf32[69] {}
+    total ← total + z.value<size 69>(t69, 69.0)
+    let tensor<f32, [70]> t70 ← tf32[70] {}
+    total ← total + z.value<size 70>(t70, 70.0)
+    let tensor<f32, [71]> t71 ← tf32[71] {}
+    total ← total + z.value<size 71>(t71, 71.0)
+    let tensor<f32, [72]> t72 ← tf32[72] {}
+    total ← total + z.value<size 72>(t72, 72.0)
+    total ← total + z.value<size 3>(t3, 1.0)
+    console.out ⇇ "§\n"(total)
+}
+
++++ text stdout
+2626.0

@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::awaited_name_hole_checks_the_payload_against_its_annotation"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio fetch() fiet → textus {
+    redde "data"
+}
+
+functio caller() fiet → vacuum {
+    sit textus ? ↢ fetch()
+}

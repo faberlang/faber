@@ -1,0 +1,14 @@
++++ toml
+locale = "la"
+diagnostics = ["E1061"]
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Persona {
+    varia numerus aetas
+}
+functio invalida(lista<Persona> ps) {
+    sit lista<Persona> exitus ← ordinata via ascendens ex ps sit p { redde [p.aetas, [p]] }
+}

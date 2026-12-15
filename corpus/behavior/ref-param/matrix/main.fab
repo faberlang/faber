@@ -1,0 +1,7 @@
++++ toml
+locale = "en"
+diagnostics = ["E0739"]
+
++++ faber
+fn peek(ref mf32[2, 2] x) → void {}
+main {}

@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_region_test.rs::tensor_view_ternary_can_be_consumed_by_materialize"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut tf32[2, 2] base ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>
+    let tf32[2, 2] owned ← (when true then base.transpose() else base.transpose()).materialize()
+    base.set([0, 0], 9.0)
+    console.out ⇇ "§\n"(owned.length())
+}
+
++++ text stdout
+4

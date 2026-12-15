@@ -1,0 +1,34 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    do {
+        mut record<q: queue<int, [1]>> r ← { q = empty }
+        r.q.append(1)
+        r.q.append(2)
+        console.out ⇇ "§\n"("queue overflow missed")
+    }
+    catch err {
+        console.out ⇇ "§\n"("queue full")
+    }
+
+    do {
+        mut record<s: stack<int, [1]>> r ← { s = empty }
+        r.s.append(1)
+        r.s.append(2)
+        console.out ⇇ "§\n"("stack overflow missed")
+    }
+    catch err {
+        console.out ⇇ "§\n"("stack full")
+    }
+}
+
++++ text stdout
+queue full
+stack full

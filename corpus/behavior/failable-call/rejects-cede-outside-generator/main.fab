@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::rejects_cede_outside_generator"
+locale = "la"
+diagnostics = ["E0850"]
+
++++ faber
+incipit { cede "not a promise" }

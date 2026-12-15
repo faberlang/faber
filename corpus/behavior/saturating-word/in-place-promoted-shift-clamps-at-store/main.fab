@@ -1,0 +1,34 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit numerus count ← 54
+    varia saturatus<i8> big_positive ← 1
+    big_positive.sinistra(count)
+    console.out ⇇ "§\n"(big_positive)
+    varia saturatus<i8> big_negative ← -1
+    big_negative.sinistra(54)
+    console.out ⇇ "§\n"(big_negative)
+    varia saturatus<u8> big_unsigned ← 1
+    big_unsigned.sinistra(54)
+    console.out ⇇ "§\n"(big_unsigned)
+    varia saturatus<i8> small ← 64
+    small.sinistra(1)
+    console.out ⇇ "§\n"(small)
+    varia saturatus<i8> right ← -100
+    right.dextra(2)
+    console.out ⇇ "§\n"(right)
+}
+
++++ text stdout
+127
+-128
+255
+127
+-25

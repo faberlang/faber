@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::expression_shape_hole_is_rejected_outside_shape_argument_slots"
+locale = "la"
+diagnostics = ["E1286"]
+
++++ faber
+incipit {
+  sit tensor<f32, [2]> grid ← vacua
+  sit _ value ← grid.accipe([_])
+}

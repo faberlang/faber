@@ -1,0 +1,133 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# RMSNorm → projection, separate-kernel control.
+#
+# The normalization and the product run as two kernels over fixed [4, 48] and
+# [48, 32] shapes: nonuniform rows, a nonuniform gamma, a nonzero epsilon and
+# an asymmetric weight stored [input, output]. Every output element is checked
+# against an independent f64 reference that contracts with that same weight.
+# A result that is not finite fails before the tolerance comparison; NaN, +inf
+# and -inf independently exercise that rejection.
+@ kernel
+@ public
+fn fill_rows<size R, size C>(mut tensor<f32, [R, C]> f) → void {
+    for from f at [r, c] thread lane let old {
+        f[[r, c]] ← (((r * 5 + c * 3 + 1) % 13 ↦ f32) - 6.0) * 0.125
+    }
+}
+
+@ kernel
+@ public
+fn fill_gamma<size C>(mut tensor<f32, [C]> g) → void {
+    for from g at [c] thread lane let old {
+        g[[c]] ← (c % 7 ↦ f32) * 0.25 + 0.5
+    }
+}
+
+@ kernel
+@ public
+fn fill_weight<size C, size N>(mut tensor<f32, [C, N]> f) → void {
+    for from f at [c, n] thread lane let old {
+        f[[c, n]] ← (((c * 7 + n * 3 + 4) % 11 ↦ f32) - 5.0) * 0.02
+    }
+}
+
+@ kernel
+@ public
+fn norm_rows<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, mut tensor<f32, [R, C]> o) → void {
+    o ⇇ x.rms_norm(axis 1, 0.00001, g)
+}
+
+@ kernel
+@ public
+fn product<size R, size C, size N>(tensor<f32, [R, C]> n, tensor<f32, [C, N]> w, mut tensor<f32, [R, N]> o) → void {
+    o ⇇ n ⋅ w
+}
+
+# Elements outside abs <= 1e-5 + 1e-4 * abs(want), plus every element that is
+# not finite. The reference normalizes each row in f64 from the tensor's own
+# values and contracts with weight[input, output].
+fn check(tensor<f32, [4, 48]> x, tensor<f32, [48]> g, tensor<f32, [48, 32]> w, tensor<f32, [4, 32]> o) → int {
+    mut int bad ← 0
+
+    for exclusive 4 let r {
+        let f64 ss ← reduce via sum exclusive 48 let c {
+            let f64 v ← x[[r, c]] ↦ f64
+            return v * v
+        }
+
+        let f64 inv ← 1.0 / (ss / 48.0 + 0.00001).sqrt()
+
+        for exclusive 32 let j {
+            let f64 want ← reduce via sum exclusive 48 let c {
+                let f64 normed ← (x[[r, c]] ↦ f64) * inv * (g[[c]] ↦ f64)
+                return normed * (w[[c, j]] ↦ f64)
+            }
+
+            if ¬ o[[r, j]].finite() {
+                bad ← bad + 1
+            }
+            elif ((o[[r, j]] ↦ f64) - want).abs() ≻ 0.00001 + 0.0001 * want.abs() {
+                bad ← bad + 1
+            }
+        }
+    }
+
+    return bad
+}
+
+main {
+    mut tensor<f32, [4, 48]> x ← tf32[4, 48] {}
+    mut tensor<f32, [48]> g ← tf32[48] {}
+    mut tensor<f32, [48, 32]> w ← tf32[48, 32] {}
+    fill_rows(mut x)
+    fill_gamma(mut g)
+    fill_weight(mut w)
+
+    mut tensor<f32, [4, 48]> mid ← tf32[4, 48] {}
+    mut tensor<f32, [4, 32]> out ← tf32[4, 32] {}
+    norm_rows(x, g, mut mid)
+    product(mid, w, mut out)
+
+    console.out ⇇ "§\n"(check(x, g, w, out))
+
+    # Each non-finite value is the only invalid element in the output.
+    let f32 original ← out[[0, 0]]
+    out[[0, 0]] ← (0.0 / 0.0) ↦ f32
+    console.out ⇇ "§\n"(check(x, g, w, out))
+    out[[0, 0]] ← ∞
+    console.out ⇇ "§\n"(check(x, g, w, out))
+    out[[0, 0]] ← -∞
+    console.out ⇇ "§\n"(check(x, g, w, out))
+    out[[0, 0]] ← original
+    console.out ⇇ "§\n"(check(x, g, w, out))
+
+    # Exercise the last element independently as well as the first.
+    let f32 last ← out[[3, 31]]
+    out[[3, 31]] ← (0.0 / 0.0) ↦ f32
+    console.out ⇇ "§\n"(check(x, g, w, out))
+    out[[3, 31]] ← ∞
+    console.out ⇇ "§\n"(check(x, g, w, out))
+    out[[3, 31]] ← -∞
+    console.out ⇇ "§\n"(check(x, g, w, out))
+    out[[3, 31]] ← last
+    console.out ⇇ "§\n"(check(x, g, w, out))
+}
+
++++ text stdout
+0
+1
+1
+1
+0
+1
+1
+1
+0

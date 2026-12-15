@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/type_hole_union_join_test.rs::source_array_accumulates_into_union_hole_with_spread"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> ys ← [1, 2]
+    sit lista<∪> xs ← [1, sparge ys]
+    console.out ⇇ "§\n"(xs)
+}

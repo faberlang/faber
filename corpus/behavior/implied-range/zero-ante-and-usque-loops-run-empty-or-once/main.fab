@@ -1,0 +1,64 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit numerus finis ← 0
+
+    itera ante finis sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera ante 0 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera usque finis sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    itera usque 0 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    varia numerus vasa ← 0
+
+    itera ante 2 sit r {
+        itera ante 0 sit c {
+            vasa ← vasa + 1
+        }
+
+        console.out ⇇ "§\n"("ordo")
+    }
+
+    console.out ⇇ "§\n"(vasa)
+
+    itera retro -2 … 0 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("-")
+
+    itera retro 0 … 10 per 5 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+}
+
++++ text stdout
+0
+0
+ordo
+ordo
+0
+0
+-1
+-2
+-
+10
+5
+0

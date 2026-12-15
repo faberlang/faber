@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_endian_conversio_test.rs::four_byte_window_mismatches_f64"
+locale = "la"
+diagnostics = ["E1394"]
+
++++ faber
+incipit { sit _ n ← |de ad be ef|[0 ‥ 4] ↦ f64 via le }

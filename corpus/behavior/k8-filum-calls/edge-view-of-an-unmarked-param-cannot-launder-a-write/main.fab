@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/k8_filum_calls_test.rs::edge_view_of_an_unmarked_param_cannot_launder_a_write"
+locale = "la"
+diagnostics = ["E1544"]
+
++++ faber
+
+functio k(tensor<f32, [4]> out, tensor<f32, [4]> src) → vacuum {
+    itera ex src apud [i] filum lane sit value {
+        out[i] ← value
+    }
+}
+incipit {
+}

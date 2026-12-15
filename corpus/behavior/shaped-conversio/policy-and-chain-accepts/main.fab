@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-semantic/src/shaped_conversion_test.rs::shaped_conversion_accepted_corpus_cases_have_no_errors"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# `↠` / `↞` are admitted without the execution refusal and lower through the
+# whole-shape conversion fallback: family and shape are kept, the destination
+# form binds its own result, and chained casts stay lazy nodes.
+functio widen(vector<i32, [2]> src) → vector<f32, [2]> {
+    redde src ↠ f32
+}
+
+functio into(tensor<i32, [2, 3]> src) → tensor<f32, [2, 3]> {
+    sit tensor<f32, [2, 3]> dest ↞ src
+    redde dest
+}
+
+functio chain(matrix<i32, [2, 2]> src) → matrix<f32, [2, 2]> {
+    sit matrix<f32, [2, 2]> wide ← src ↠ f32
+    redde wide ↠ f32
+}

@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let u64 z ← 0
+    let words[2] x ← "0000000100000002" ↦ words[2] via hex ⊥ (z ↦ words[2])
+    mut int idx ← 2
+    console.out ⇇ "§\n"(x[idx])
+}

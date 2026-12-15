@@ -1,0 +1,45 @@
++++ toml
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The consumer mentions the fields in a different order than the declaring
+# module wrote them (`nomen` first, `alpha` before `zeta`), reads record fields
+# directly and through list elements, and reads the elements again after calls
+# that consumed the list: the physical layout must agree across the module
+# boundary on every read.
+import from "./decl"
+
+fn nomen_of(decl.Mensura m) → string {
+    return m.nomen
+}
+
+main {
+    let decl.Mensura m ← decl.mk(3, 4, "tres")
+    console.out ⇇ "§\n"(nomen_of(m))
+    console.out ⇇ "§\n"(m.alpha)
+    console.out ⇇ "§\n"(m.zeta)
+    let list<decl.Mensura> ordo ← decl.ordo(5, 6, "quinque")
+    console.out ⇇ "§\n"(nomen_of(ordo[1]))
+    console.out ⇇ "§\n"(ordo[0].alpha)
+    console.out ⇇ "§\n"(ordo[1].zeta)
+    console.out ⇇ "§\n"(nomen_of(ordo[0]))
+    console.out ⇇ "§\n"(ordo[0].alpha)
+}
+
++++ text stdout
+tres
+4
+3
+quinque
+6
+6
+quinque
+6

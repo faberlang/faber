@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/closing_test.rs::retained_channel_resource_identity_requires_a_text_kind_and_error_sink"
+locale = "la"
+diagnostics = ["E1248"]
+
+[case.targets.roundtrip]
+diagnostics = ["E1137"]
+
++++ faber
+functio f(sermo s) → numerus {
+    redde s.resource_id("Connection")
+}

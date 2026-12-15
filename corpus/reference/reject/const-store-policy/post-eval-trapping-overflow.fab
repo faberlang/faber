@@ -1,0 +1,19 @@
++++ toml
+embed = true
+term = "post-eval-trapping-overflow"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "An evaluated finite float overflowing a trapping f32 store is rejected."
+syntax = "trapping<f32> ← HUGE"
+related = ["trapping", "const"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+const f64 HUGE = comptime { let f64 x ← 1.0e39 return x }
+main { let trapping<f32> value ← HUGE }

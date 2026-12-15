@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::thread_placement_is_checked"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum
+functio k(tensor<f32, [32]> xs) → f32 {
+    redde reducta via summa ex xs apud [i] filum lane sit s {
+        redde s
+    }
+}

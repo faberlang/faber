@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/valor_map_key_test.rs::map_with_int_key_to_value_is_rejected"
+locale = "la"
+diagnostics = ["E1358"]
+
++++ faber
+incipit {
+  sit tabula<numerus, textus> m ← vacua
+  sit valor v ← m ↦ valor
+}

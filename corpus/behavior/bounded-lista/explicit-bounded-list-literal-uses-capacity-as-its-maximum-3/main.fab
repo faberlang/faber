@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bounded_lista_test.rs::explicit_bounded_list_literal_uses_capacity_as_its_maximum"
+locale = "la"
+diagnostics = ["E0899"]
+
++++ faber
+incipit { sit lista<numerus, [3]> xs ← [1, 2, 3, 4] }

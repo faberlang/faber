@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::min_over_minus_one_is_exact_and_only_the_i64_store_traps"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "2^63 is a valid intermediate and a valid u64 (rulings 14 / 17)" {
+    proba "INT64_MIN / -1 stored into u64" {
+        varia numerus m ← -9223372036854775807 - 1
+        varia numerus d ← -1
+        sit u64 q ← m / d
+        adfirma q ≡ 9223372036854775808
+    }
+}

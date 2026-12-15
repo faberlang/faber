@@ -1,0 +1,78 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./dtype"
+
+import from "./shape"
+
+@ public
+union TensorError {
+    OutOfBounds {
+        string message
+    },
+    InvalidShape {
+        string message
+    }
+}
+
+@ public
+class Tensor {
+    mut dtype.DType dtype
+    mut list<f32> data
+    mut list<int> shape
+
+    fn shape() → list<int> {
+        return self.shape
+    }
+
+    fn get(list<int> indices) → f32 ⇥ TensorError {
+        require indices.length() ≽ 1 throw variant OutOfBounds { message = "empty" }
+
+        let int i ← indices.get(0) coalesce 0
+        return self.data.get(i) coalesce 0.0
+    }
+}
+
+@ private
+fn _numel_shape(list<int> shape) → int ⇥ TensorError {
+    do {
+        return shape.numel(shape)
+    }
+    catch err {
+        let string c ← shape.message(err)
+        throw variant InvalidShape { message = c }
+    }
+}
+
+@ public
+fn construct(list<f32> data, list<int> shape) → Tensor ⇥ TensorError {
+    let int product ← _numel_shape(shape)
+
+    require data.length() ≡ product throw variant OutOfBounds { message = "mismatch" }
+
+    return Tensor { dtype = dtype.f32(), data = data, shape = shape }
+}
+
+@ public
+class Cache {
+    mut Tensor key
+
+    fn key() → Tensor {
+        return self.key
+    }
+}
+
+@ public
+fn sample() → Cache {
+    mut Tensor t ← Tensor { dtype = dtype.f32(), data = [], shape = [] }
+
+    do {
+        t ← construct([1.0, 2.0, 3.0, 4.0], [1, 4])
+    }
+    catch err {
+        return Cache { key = t }
+    }
+
+    return Cache { key = t }
+}

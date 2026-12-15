@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "array index out of bounds"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:json"
+
+main {
+    let value parsed ← json.parse("[42]") ↦ value
+    let list<value> items ↤ parsed
+    let int index ← 1
+    let value missing ← items[index]
+    assert missing ≡ null
+}

@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+class Box {
+    let int value
+}
+
+@ public
+fn make() → Box {
+    return Box { value = 7 }
+}
+
+fn hidden() → int {
+    return 1
+}

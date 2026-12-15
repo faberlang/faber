@@ -1,0 +1,103 @@
++++ toml
+locale = "en"
+origin = "crates/radix-air-bridge/src/reverse_ad_detach_test.rs::identity_ste_of_a_forward_only_quantizer_keeps_quantized_forward_and_identity_gradient"
+summary = "Identity and clipped straight-through estimators written as w + (q(w) - w).detach() in the AIR lane: the forward keeps the quantized values and the generated backward companions pass the identity gradient (identity STE) or the comparison-built clip mask (clipped STE)."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Straight-through estimators through `.detach()`. The quantizer
+# q(w) = when |w| ≻ 1 then w else 0 lives only behind the `.detach()`, so its
+# forward-only `abs` needs no reverse rule; the live path is `w` alone.
+#   identity STE:  y = w + detach(q(w) - w)      forward q(w), dy/dw = 1
+#   clipped STE:   m = (w >= -1) * (w <= 1)
+#                  y = (w * m) + detach(q(w) - w * m)
+#                                                forward q(w), dy/dw = m
+# With w = [-2, -0.25, 0.25, 3]: q(w) = [-2, 0, 0, 3] and m = [0, 1, 1, 0].
+#
+# Device coverage, recorded separately: the corpus run judges this case on
+# `--target clif-jit --device cpu`; GPU execution of the companions was not run.
+@ faber { lane = "air" }
+fn ste_identity_forward(tensor<f32, [4]> w) → tensor<f32, [4]> {
+    let tensor<f32, [4]> q ← when w.abs() ≻ 1.0 then w else 0.0
+    return w + (q - w).detach()
+}
+
+@ faber { lane = "air" }
+@ faber backward "ste_identity_backward"
+fn ste_identity(tensor<f32, [4]> w) → f32 {
+    let tensor<f32, [4]> q ← when w.abs() ≻ 1.0 then w else 0.0
+    return (w + (q - w).detach()).sum()
+}
+
+@ faber { lane = "air" }
+fn ste_clipped_forward(tensor<f32, [4]> w) → tensor<f32, [4]> {
+    let tensor<f32, [4]> q ← when w.abs() ≻ 1.0 then w else 0.0
+    let tensor<f32, [4]> lo ← when w ≽ -1.0 then 1.0 else 0.0
+    let tensor<f32, [4]> hi ← when w ≼ 1.0 then 1.0 else 0.0
+    let tensor<f32, [4]> m ← lo ⊙ hi
+    return (w ⊙ m) + (q - (w ⊙ m)).detach()
+}
+
+@ faber { lane = "air" }
+@ faber backward "ste_clipped_backward"
+fn ste_clipped(tensor<f32, [4]> w) → f32 {
+    let tensor<f32, [4]> q ← when w.abs() ≻ 1.0 then w else 0.0
+    let tensor<f32, [4]> lo ← when w ≽ -1.0 then 1.0 else 0.0
+    let tensor<f32, [4]> hi ← when w ≼ 1.0 then 1.0 else 0.0
+    let tensor<f32, [4]> m ← lo ⊙ hi
+    return ((w ⊙ m) + (q - (w ⊙ m)).detach()).sum()
+}
+
+main {
+    let tensor<f32, [4]> w ← [-2.0, -0.25, 0.25, 3.0] ↦ tensor<f32, [4]>
+
+    # Identity STE forward: q(w) = -2 / 0 / 0 / 3
+    let tensor<f32, [4]> yi ← ste_identity_forward(w)
+    console.out ⇇ "§\n"(yi[[0]])
+    console.out ⇇ "§\n"(yi[[1]])
+    console.out ⇇ "§\n"(yi[[2]])
+    console.out ⇇ "§\n"(yi[[3]])
+    # Identity STE gradient: 1 on every lane
+    let _ gi ← ste_identity_backward(w, null, 1.0)
+    let tensor<f32, [4]> dwi ← gi[0]
+    console.out ⇇ "§\n"(dwi[[0]])
+    console.out ⇇ "§\n"(dwi[[1]])
+    console.out ⇇ "§\n"(dwi[[2]])
+    console.out ⇇ "§\n"(dwi[[3]])
+
+    # Clipped STE forward: q(w) = -2 / 0 / 0 / 3
+    let tensor<f32, [4]> yc ← ste_clipped_forward(w)
+    console.out ⇇ "§\n"(yc[[0]])
+    console.out ⇇ "§\n"(yc[[1]])
+    console.out ⇇ "§\n"(yc[[2]])
+    console.out ⇇ "§\n"(yc[[3]])
+    # Clipped STE gradient: the clip mask m = 0 / 1 / 1 / 0
+    let _ gc ← ste_clipped_backward(w, null, 1.0)
+    let tensor<f32, [4]> dwc ← gc[0]
+    console.out ⇇ "§\n"(dwc[[0]])
+    console.out ⇇ "§\n"(dwc[[1]])
+    console.out ⇇ "§\n"(dwc[[2]])
+    console.out ⇇ "§\n"(dwc[[3]])
+}
+
++++ text stdout
+-2.0
+0.0
+0.0
+3.0
+1.0
+1.0
+1.0
+1.0
+-2.0
+0.0
+0.0
+3.0
+0.0
+1.0
+1.0
+0.0

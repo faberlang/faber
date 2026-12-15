@@ -1,0 +1,67 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn fallback() → tensor<f32, [2]> {
+    console.out ⇇ "§\n"("fallback")
+    return [7.0, 8.0] ↦ tensor<f32, [2]>
+}
+
+fn choose(tensor<f32, [2]> ∪ none t) → tensor<f32, [2]> {
+    return t coalesce fallback()
+}
+
+fn makeTensor(bool present) → tensor<f32, [2]> ∪ none {
+    if present {
+        return [11.0, 12.0] ↦ tensor<f32, [2]>
+    }
+
+    return null
+}
+
+main {
+    let tensor<f32, [2]> value ← [2.0, 3.0] ↦ tensor<f32, [2]>
+    let tensor<f32, [2]> ∪ none present ← value
+    let tensor<f32, [2]> ∪ none absent ← null
+    let tensor<f32, [2]> a ← choose(present)
+    console.out ⇇ "§\n"(a[[0]])
+    console.out ⇇ "§\n"(a[[1]])
+    let tensor<f32, [2]> b ← choose(absent)
+    console.out ⇇ "§\n"(b[[0]])
+    console.out ⇇ "§\n"(b[[1]])
+    mut tensor<f32, [2]> ∪ none changing ← copy present
+    changing ← null
+    let tensor<f32, [2]> c ← choose(changing)
+    console.out ⇇ "§\n"(c[[0]])
+    changing ← copy value
+    let tensor<f32, [2]> d ← choose(changing)
+    console.out ⇇ "§\n"(d[[0]])
+    console.out ⇇ "§\n"(d[[1]])
+    let tensor<f32, [2]> e ← choose(makeTensor(true))
+    console.out ⇇ "§\n"(e[[0]])
+    console.out ⇇ "§\n"(e[[1]])
+    let tensor<f32, [2]> f ← choose(makeTensor(false))
+    console.out ⇇ "§\n"(f[[0]])
+    console.out ⇇ "§\n"(f[[1]])
+}
+
++++ text stdout
+2.0
+3.0
+fallback
+7.0
+8.0
+fallback
+7.0
+2.0
+3.0
+11.0
+12.0
+fallback
+7.0
+8.0

@@ -1,0 +1,52 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr"]
+canonical = false
+summary = "Optional outer records retain the identity of a shared record field."
+syntax = "<class> ∪ none"
+related = ["reduce", "first"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Inner { mut int value }
+type InnerAlias = Inner
+class Outer { let InnerAlias item }
+class Wrapper { let Outer item }
+class MutableOuter { mut Inner item }
+
+fn wrap(Inner value) → Outer ∪ none {
+    return Outer { item = value }
+}
+
+main {
+    mut Inner original ← Inner { value = 2 }
+    let Outer ∪ none held ← wrap(original)
+    let Outer fallback ← Outer { item = original }
+    let Outer outer ← held coalesce fallback
+    let Outer duplicate ← copy outer
+    let Wrapper wrapper ← Wrapper { item = outer }
+    let Wrapper nested_copy ← copy wrapper
+    mut MutableOuter mutable_outer ← MutableOuter { item = original }
+    let MutableOuter mutable_copy ← copy mutable_outer
+    original.value ← 8
+    console.out ⇇ "§\n"(outer.item.value)
+    console.out ⇇ "§\n"(duplicate.item.value)
+    console.out ⇇ "§\n"(nested_copy.item.item.value)
+    console.out ⇇ "§\n"(mutable_copy.item.value)
+    console.out ⇇ "§\n"(held ⊨ none)
+}
+
++++ text stdout
+8
+2
+2
+2
+false

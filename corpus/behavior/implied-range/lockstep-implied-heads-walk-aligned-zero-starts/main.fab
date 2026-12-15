@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    # lockstep implied heads walk one aligned zero-start pair per pass
+    for exclusive 2 with exclusive 2 let i with j {
+        console.out ⇇ "§\n"(i * 10 + j)
+    }
+
+    console.out ⇇ "§\n"("-")
+
+    mut int seen ← 0
+
+    # a zero bound on the shared walk runs nothing
+    for exclusive 0 with exclusive 0 let i with j {
+        seen ← seen + 1
+    }
+
+    console.out ⇇ "§\n"(seen)
+}
+
++++ text stdout
+0
+11
+-
+0

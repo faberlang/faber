@@ -1,0 +1,75 @@
++++ toml
+origin = "issue 8696"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class OpBox {
+    let (int) pure static → int op
+}
+
+fn leaf(int x) → int {
+    return x + 1
+}
+
+fn inc(int x) → int {
+    return leaf(x)
+}
+
+fn noisy(int x) → int {
+    console.out ⇇ "§\n"(x)
+    return x * 10
+}
+
+fn apply((int) pure static → int f, int x) pure static → int {
+    return f(x)
+}
+
+fn pick(bool use_fn) → (int) pure static → int {
+    if use_fn {
+        return inc
+    }
+
+    return fn (int x) → int ∴ x + 2
+}
+
+main {
+    let (int) pure static → int from_fn ← inc
+    let (int) pure static → int from_closure ← fn (int x) → int ∴ x + 3
+    let OpBox b1 ← OpBox { op ← inc }
+    let OpBox b2 ← OpBox { op ← fn (int x) → int ∴ x + 4 }
+    let (int) pure static → int picked_fn ← pick(true)
+    let (int) pure static → int picked_closure ← pick(false)
+    console.out ⇇ "§\n"(apply(inc, 10))
+    console.out ⇇ "§\n"(apply(fn (int x) → int ∴ x + 5, 10))
+    console.out ⇇ "§\n"(from_fn(10))
+    console.out ⇇ "§\n"(from_closure(10))
+    console.out ⇇ "§\n"(b1.op(10))
+    console.out ⇇ "§\n"(b2.op(10))
+    console.out ⇇ "§\n"(picked_fn(10))
+    console.out ⇇ "§\n"(picked_closure(10))
+
+    # Unannotated mut keeps the plain (int) -> int function type so reassignment
+    # to an impure callable stays valid.
+    mut _ plain ← fn (int x) → int ∴ x + 1
+    console.out ⇇ "§\n"(plain(10))
+    plain ← noisy
+    console.out ⇇ "§\n"(plain(2))
+}
+
++++ text stdout
+11
+15
+11
+13
+11
+14
+11
+12
+11
+2
+20

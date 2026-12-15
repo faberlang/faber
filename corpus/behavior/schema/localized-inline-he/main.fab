@@ -1,0 +1,6 @@
++++ toml
+locale = "he"
+
++++ faber
+סכמה S { עמודה שלם id }
+קבוע שלם LIMES = 4096

@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+@ faber { lane = "air" }
+@ faber backward "weighted_backward"
+fn weighted(tf32[7] samples, tf32[7] weights) → f32 {
+    return (samples ⊙ weights).mean()
+}

@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/lista_tensor_conversio_test.rs::lista_tensor_conversio_accepts_literal_list_for_long_form_tensor"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<f32, [2]> pair ← [1.0, 2.0] ↦ tensor<f32, [2]>
+    console.out ⇇ "§\n"(pair.longitudo())
+}

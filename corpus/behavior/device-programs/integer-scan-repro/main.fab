@@ -1,0 +1,37 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel ranks<size R>(ti32[R] active) → ti32[R] {
+    return scan via sum from active at [i] order asc thread lane let v {
+        return v
+    }
+}
+
+main {
+    let ti32[5] a ↤ [1, 1, 1, 1, 1]
+    mut ti32[5] p ← ti32[5] {}
+
+    do device {
+        p ← ranks(a)
+    } catch err {
+        panic err
+    }
+
+    for from p at [i] let x {
+        console.out ⇇ "§\n"(x)
+    }
+}
+
++++ text stdout
+1
+2
+3
+4
+5

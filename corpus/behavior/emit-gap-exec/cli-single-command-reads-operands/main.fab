@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/mir-emit-harness/src/llvm_text_test.rs::cli_adapter_embeds_versioned_descriptor_and_runtime_parse"
+locale = "en"
+
+[case]
+args = ["input.txt", "a.txt", "b.txt"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A single-command program binds its first operand and gathers the rest.
+@ cli { name = "operandus-smoke" }
+@ operand { type = string, binding = input, description = "Input path" }
+@ operand { rest = true, type = string, binding = files, description = "Extra files" }
+main args args {
+    console.out ⇇ "§\n"(args.input)
+    console.out ⇇ "§\n"(args.files.length())
+    console.out ⇇ "§\n"(args.files[1])
+}
+
++++ text stdout
+input.txt
+2
+b.txt

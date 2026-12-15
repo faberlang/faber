@@ -1,0 +1,12 @@
++++ toml
+locale = "la"
+diagnostics = ["E1772"]
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit lista<numerus> xs ← [1]
+    sit _ ys ← xs ∷ tabulae<textus, numerus>
+}

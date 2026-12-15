@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+diagnostics = ["E1230"]
+
++++ faber
+fn order<via Dir ∈ [asc, full]>(mut list<int> xs) {
+    xs.sort<via Dir>()
+}
+
+main {}

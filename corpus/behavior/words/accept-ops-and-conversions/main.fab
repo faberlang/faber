@@ -1,0 +1,104 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn id_generic<size N>(words[N] x) → words[N] {
+    return x
+}
+
+fn test_all(words[1] x1, words[2] x2, words[4] x4, words[4] y4, words[32] x32) → bool {
+    # Value identifiers w1 / w2 remain unreserved
+    let i32 w1 ← 10
+    let i32 w2 ← w1 + 20
+    let bool eq_id ← (w1 + w2) ≡ 30
+
+    # Same-width equality, ordering, bitwise, and masked shifts (unified with bits[32 * N])
+    let bool eq ← x4 ≡ y4
+    let bool neq ← x4 ≢ y4
+    let bool lt ← x4 ≺ y4
+    let words[4] band ← x4 ∧ y4
+    let words[4] bor ← x4 ∨ y4
+    let words[4] bxor ← x4 ⊻ y4
+    let words[4] bnot ← ∼x4
+    let words[4] shl ← x4 ⇐ 7
+    let words[4] shr ← x4 ⇒ 7
+
+    # Word-lane indexing -> b32
+    let b32 lane0 ← x4[0]
+    let b32 lane3 ← x4[3]
+
+    for exclusive 4 let i {
+        let b32 lane_i ← x4[i]
+        let bool ok_lane ← lane_i ≡ lane0
+    }
+
+    # Same-width identity & bits unification
+    let words[4] c4 ← x4 ↦ words[4]
+    let b128 as_b128 ← x4
+    let bits[1024] as_b1024 ← x32
+
+    # words[1] <-> 32-bit scalars (no via)
+    let i32 s_i32 ← x1 ↦ i32
+    let u32 s_u32 ← x1 ↦ u32
+    let f32 s_f32 ← x1 ↦ f32
+    let b32 s_b32 ← x1 ↦ b32
+    let words[1] back_i32 ← s_i32 ↦ words[1]
+    let words[1] back_b32 ← s_b32 ↦ words[1]
+
+    # words[2] <-> 64-bit scalars (no via, unified with b64)
+    let i64 s_i64 ← x2 ↦ i64
+    let u64 s_u64 ← x2 ↦ u64
+    let f64 s_f64 ← x2 ↦ f64
+    let b64 s_b64 ← x2 ↦ b64
+    let words[2] back_i64 ← s_i64 ↦ words[2]
+    let words[2] back_b64 ← s_b64 ↦ words[2]
+
+    # words[4] <-> 128-bit scalars (no via, unified with b128)
+    let u128 s_u128 ← x4 ↦ u128
+    let words[4] back_u128 ← s_u128 ↦ words[4]
+
+    # words[N] <-> list<b32, [N]> and checked list<b32> (no via)
+    let list<b32, [4]> bl4 ← x4 ↦ list<b32, [4]>
+    let words[4] from_bl4 ← bl4 ↦ words[4]
+    let list<b32> ul32 ← x4 ↦ list<b32>
+    let words[4] from_ul32 ← ul32 ↦ words[4] ⊥ x4
+
+    # words[N] <-> list<b8, [4 * N]> and checked list<b8> (via le|be)
+    let list<b8, [16]> bl16 ← x4 ↦ list<b8, [16]> via le
+    let words[4] from_bl16 ← bl16 ↦ words[4] via le
+    let list<b8> ul8 ← x4 ↦ list<b8> via be
+    let words[4] from_ul8 ← ul8 ↦ words[4] via be ⊥ x4
+
+    # list<words[N]> <-> list<b32> and list<b8>
+    let list<words[4]> lw ← [x4, y4]
+    let list<b32> lb32 ← lw ↦ list<b32>
+    let list<words[4]> lw_back32 ← lb32 ↦ list<words[4]> ⊥ []
+    let list<b8> lb8 ← lw ↦ list<b8> via le
+    let list<words[4]> lw_back8 ← lb8 ↦ list<words[4]> via be ⊥ []
+
+    # Hex text
+    let words[2] parsed ← "0000000100000002" ↦ words[2] via hex ⊥ x2
+    let ascii[16] hex_out ← x2 ↦ ascii[16] via hex
+
+    # Generic size N and beyond-32 words[64]
+    let words[4] g4 ← id_generic<size 4>(x4)
+    let words[32] g32 ← x32 ↦ words[32]
+    let words[64] big ← 0
+    let bits[2048] big_bits ← big
+
+    return eq_id and eq and neq and lt
+}
+
+main {
+    let i32 w1 ← 1
+    let i32 w2 ← 2
+    console.out ⇇ "§\n"(w1 + w2)
+}
+
++++ text stdout
+3

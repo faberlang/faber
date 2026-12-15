@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/literal_inference_test.rs::float_to_i32_family_mismatch_rejects"
+locale = "la"
+diagnostics = ["E1040"]
+
++++ faber
+functio f() → i32 {
+    redde 1.0
+}

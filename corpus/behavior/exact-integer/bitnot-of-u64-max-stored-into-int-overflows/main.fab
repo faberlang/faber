@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::bitnot_of_u64_stores_into_int_as_a_checked_narrowing"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "does not fit in `i64`"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia u64 u ← 18446744073709551615
+    console.out ⇇ "§\n"("a")
+    sit numerus y ← ∼ u
+    console.out ⇇ "§\n"(y)
+}
+
++++ text stdout
+a

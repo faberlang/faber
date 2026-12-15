@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_longitudo_of_empty_lista_is_zero"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+incipit {
+    sit lista<numerus> xs ← vacua
+    console.out ⇇ "§\n"(xs.longitudo())
+}
+
++++ text stdout
+0
+
++++ text stderr

@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+class Handle {
+    mut int index
+}
+
+@ public
+class Store {
+    mut list<int> items
+
+    fn at(ref Handle handle, int fallback) → int {
+        if handle.index ≽ self.items.length() then return fallback
+
+        return self.items[handle.index]
+    }
+
+    fn first() → int {
+        return self.at(Handle {index = 0}, -1)
+    }
+}
+
++++ faber test
+import from "pl:store"
+
+describe "store" {
+    test "first passes struct literal to ref parameter" {
+        let store.Store s ← store.Store {items = [7]}
+        assert s.first() ≡ 7
+    }
+}

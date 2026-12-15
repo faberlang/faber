@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/builtins/trapped_test.rs::trapped_variant_arms_bind_applied_payload_witnesses"
+locale = "la"
+diagnostics = ["E0547"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(trapped<numerus, textus> t) → vacuum {
+    discerne t {
+        casu returned sit value { console.out ⇇ "§\n"( value.longitudo()) }
+        casu thrown sit error { console.out ⇇ "§\n"( error) }
+    }
+}

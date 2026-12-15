@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/copy_into_test.rs::a_field_root_is_writable_and_sibling_fields_do_not_alias"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+class Holder {
+    mut tf32[3, 3] buf
+    mut tf32[3, 3] other
+}
+
+fn fill(mut Holder holder, tf32[3, 3] source) → void {
+    holder.buf ⇇ source
+    holder.buf ⇇ holder.other
+    holder.buf ⇇ holder.other.transpose()
+}
+
+main {
+}

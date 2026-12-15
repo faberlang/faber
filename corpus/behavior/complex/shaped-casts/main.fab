@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<cf64> values ← [cf64 { re ← 1.5, im ← -2.25 }, cf64 { re ← -3.0, im ← 4.5 }, cf64 { re ← 0.25, im ← 8.0 }, cf64 { re ← 1.00000001, im ← 2.00000001 }]
+    let tensor<cf64, [2, 2]> source ← values ↦ tensor<cf64, [2, 2]>
+    let tensor<cf32, [2, 2]> narrow ← source ↠ cf32
+    let tensor<cf64, [2, 2]> wide ↞ narrow
+    let tensor<complex<float[4, 3]>, [2, 2]> small ← narrow ↠ complex<float[4, 3]>
+    let tensor<cf64, [2, 2]> small_wide ↞ small
+    console.out ⇇ "§\n"(wide[[0, 0]])
+    console.out ⇇ "§\n"(wide[[0, 1]])
+    console.out ⇇ "§\n"(wide[[1, 0]])
+    console.out ⇇ "§\n"(wide[[1, 1]])
+    console.out ⇇ "§\n"(wide[[1, 1]] ≡ cf64 { re ← 1.0, im ← 2.0 })
+    console.out ⇇ "§\n"(wide[[1, 1]] ≢ source[[1, 1]])
+    console.out ⇇ "§\n"(small_wide[[0, 0]])
+    console.out ⇇ "§\n"(small_wide[[0, 1]])
+}
+
++++ text stdout
+1.5 - 2.25i
+-3.0 + 4.5i
+0.25 + 8.0i
+1.0 + 2.0i
+true
+true
+1.5 - 2.25i
+-3.0 + 4.5i

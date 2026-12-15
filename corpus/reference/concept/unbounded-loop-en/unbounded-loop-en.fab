@@ -1,0 +1,87 @@
++++ toml
+embed = true
+locale = "en"
+term = "unbounded-loop-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "unbounded_range", "range_expr", "range_tail"]
+canonical = true
+summary = "Host unbounded loops use `for ∞` or `for range start ‥ ∞` with optional step and counter binder; a `-∞` end is retired."
+syntax = "for ∞ [step k] [let i] { … } | for range start ‥ ∞ [step k] [let i] { … }"
+related = ["itera", "range", "∞"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn find_first_multiple(int base) → int {
+    for ∞ let i {
+        if i ≻ 0 and i % base ≡ 0 {
+            return i
+        }
+    }
+}
+
+main {
+    # Binderless unbounded loop
+    mut int count ← 0
+
+    for ∞ {
+        count ← count + 1
+
+        if count ≡ 3 {
+            break
+        }
+    }
+
+    console.out ⇇ "§\n"(count)
+
+    # Zero-start unbounded loop with counter and continue
+    for ∞ let i {
+        if i ≡ 1 {
+            continue
+        }
+
+        console.out ⇇ "§\n"(i)
+
+        if i ≡ 3 {
+            break
+        }
+    }
+
+    # Stepped zero-start unbounded loop
+    for ∞ step 2 let i {
+        console.out ⇇ "§\n"(i)
+
+        if i ≽ 4 {
+            break
+        }
+    }
+
+    # Explicit-start ascending unbounded loop
+    for range 5 ‥ ∞ let i {
+        console.out ⇇ "§\n"(i)
+
+        if i ≡ 7 {
+            break
+        }
+    }
+
+    # Return-path proof: unbounded loop with no break does not fall through
+    console.out ⇇ "§\n"(find_first_multiple(7))
+}
+
++++ text stdout
+3
+0
+2
+3
+0
+2
+4
+5
+6
+7
+7

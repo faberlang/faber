@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/rounding_conversio_run_test.rs::inf_target_rounds_floats_and_decimals_by_the_clause"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let f64 f ← -2.5
+    let d64 d ← -2.5
+    console.out ⇇ "§\n"(f ↦ inf via floor ⊥ 99)
+    console.out ⇇ "§\n"(f ↦ inf via ceil ⊥ 99)
+    console.out ⇇ "§\n"(f ↦ inf via half_even ⊥ 99)
+    console.out ⇇ "§\n"(f ↦ inf via trunc ⊥ 99)
+    console.out ⇇ "§\n"(d ↦ inf via floor ⊥ 99)
+    console.out ⇇ "§\n"(d ↦ inf via ceil ⊥ 99)
+    console.out ⇇ "§\n"(d ↦ inf via half_even ⊥ 99)
+    console.out ⇇ "§\n"(d ↦ inf via trunc ⊥ 99)
+}
+
++++ text stdout
+-3
+-2
+-2
+-2
+-3
+-2
+-2
+-2

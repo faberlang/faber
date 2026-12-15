@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::rejects_tacebit_non_promissum_operand"
+locale = "la"
+diagnostics = ["E0851"]
+
++++ faber
+incipit fiet {
+  exspecta 1
+}

@@ -1,0 +1,32 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia inf a ← 1
+    varia inf b ← 1
+    varia inf next ← 0
+    varia numerus i ← 0
+
+    varia bivalens first ← verum
+
+    itera ∞ dum first aut i ≺ 30 {
+        first ← falsum
+        next ← a + b
+        a ← b
+        b ← next
+        i ← i + 1
+    }
+
+    console.out ⇇ "§\n"(next)
+    console.out ⇇ "§\n"(a + b)
+}
+
++++ text stdout
+2178309
+3524578

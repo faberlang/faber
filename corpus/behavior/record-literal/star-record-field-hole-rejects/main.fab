@@ -1,0 +1,13 @@
++++ toml
+origin = "corpus/behavior/record-literal/star-record-field-hole-rejects/main.fab"
+locale = "en"
+diagnostics = ["E0212"]
+
++++ faber
+import from "norma:console"
+
+# The star hole is the whole field list, never one field among labels.
+main {
+    let record<g: f32, *> r ← record<g: f32, *> { g ← 1.0 }
+    console.out ⇇ "§\n"(r.g)
+}

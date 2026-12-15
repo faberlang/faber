@@ -1,0 +1,16 @@
++++ toml
+origin = "issue 8308"
+locale = "en"
+diagnostics = ["E0547"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let i32 n ← 4
+    let decimal[32, 2] price ← 4.00
+    let d64 x ← 2
+    console.out ⇇ "§\n"(n.sqrt())
+    console.out ⇇ "§\n"(price.sqrt())
+    console.out ⇇ "§\n"(x.exp())
+}

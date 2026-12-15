@@ -1,0 +1,175 @@
++++ toml
+embed = true
+term = "inf-conversio"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "redde_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "inline_default", "itera_stmt", "range_expr", "range_tail", "additive_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "conversion"
+canonical = false
+summary = "`inf` crosses the byte and dynamic-value boundaries exactly: `list<b8> via be|le` is minimal two's complement both ways, and `valor` carries an integer of any size."
+syntax = "<inf> ↦ list<b8> via be|le | list<b8> ↦ inf via be|le | <inf> ↦ valor | <valor> ↦ inf [⊥ <default>]"
+related = ["inf", "list<b8>", "valor", "↦", "⊥"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# inf-conversio — `inf` across bytes and `valor`
+# =============================================================================
+#
+# What this teaches:
+#   • `inf ↦ list<b8> via be` (or `le`) is the minimal two's-complement byte
+#     string, most (or least) significant byte first: 0 is one byte, 128 needs
+#     a leading zero byte, -1 is `ff`, -129 is `ff 7f`. `list<b8> ↦ inf via be`
+#     reads the same bytes back, so the round trip is exact at any size.
+#   • `inf ↦ valor` keeps every digit, and `valor ↦ inf` takes any integer
+#     back out of a `valor`. A value that is not an integer (a float, text)
+#     fails; `⊥` supplies the fallback.
+#
+# Common mistakes:
+#   • Reading bytes without `via be` or `via le` — the byte order is part of
+#     the conversion, there is no default.
+#   • Expecting a fixed width — the byte string is as long as the value
+#     needs, so `0` and `-1` are one byte each.
+#
+# See also: inf, list<b8>, valor, ↦, ⊥
+# =============================================================================
+
+# operatores/inf-conversio — U8a/U8b conversion rows on every carrier
+#
+# WHY: pins ruling 40's byte and valor rows beyond what operatores/inf prints,
+# with the two's-complement edge rows (0, ±1, 127/128, 255/256, -129, 2^64,
+# big negatives). The JSON rows live in operatores/inf-json.
+#
+# EXPECTED OUTPUT:
+#   inf-conversio.expected — one result per print.
+
+# One line of hex per byte string, so the byte order is visible.
+fn dump(list<b8> buf) → string {
+    mut string line ← ""
+
+    for exclusive buf.length() let i {
+        let u8 piece ← buf.get(i) coalesce 0 ∷ b8 ↦ u8
+        line ← "§§ "(line, piece ¶ "02x")
+    }
+
+    return line
+}
+
+fn encode_be(inf value) → string {
+    return dump(value ↦ list<b8> via be)
+}
+
+fn encode_le(inf value) → string {
+    return dump(value ↦ list<b8> via le)
+}
+
+fn round_be(inf value) → inf {
+    return (value ↦ list<b8> via be) ↦ inf via be
+}
+
+fn round_le(inf value) → inf {
+    return (value ↦ list<b8> via le) ↦ inf via le
+}
+
+main {
+    # 1. Minimal two's complement, most significant byte first.
+    let inf zero ← 0
+    let inf minus_one ← -1
+    let inf top_positive ← 127
+    let inf first_two_bytes ← 128
+    let inf minus_128 ← -128
+    let inf minus_129 ← -129
+    let inf byte_max ← 255
+    let inf over_byte ← 256
+    let inf big ← 18446744073709551616
+    let inf big_negative ← -18446744073709551617
+    console.out ⇇ "§\n"(encode_be(zero))
+    console.out ⇇ "§\n"(encode_be(minus_one))
+    console.out ⇇ "§\n"(encode_be(top_positive))
+    console.out ⇇ "§\n"(encode_be(first_two_bytes))
+    console.out ⇇ "§\n"(encode_be(minus_128))
+    console.out ⇇ "§\n"(encode_be(minus_129))
+    console.out ⇇ "§\n"(encode_be(byte_max))
+    console.out ⇇ "§\n"(encode_be(over_byte))
+    console.out ⇇ "§\n"(encode_be(big))
+    console.out ⇇ "§\n"(encode_be(big_negative))
+
+    # 2. The same values, least significant byte first.
+    console.out ⇇ "§\n"(encode_le(first_two_bytes))
+    console.out ⇇ "§\n"(encode_le(minus_129))
+    console.out ⇇ "§\n"(encode_le(over_byte))
+    console.out ⇇ "§\n"(encode_le(big))
+    console.out ⇇ "§\n"(encode_le(big_negative))
+
+    # 3. Reading the bytes back is exact in both orders.
+    console.out ⇇ "§\n"(round_be(zero))
+    console.out ⇇ "§\n"(round_be(minus_one))
+    console.out ⇇ "§\n"(round_be(minus_129))
+    console.out ⇇ "§\n"(round_be(byte_max))
+    console.out ⇇ "§\n"(round_be(big))
+    console.out ⇇ "§\n"(round_be(big_negative))
+    console.out ⇇ "§\n"(round_le(minus_129))
+    console.out ⇇ "§\n"(round_le(over_byte))
+    console.out ⇇ "§\n"(round_le(big))
+    console.out ⇇ "§\n"(round_le(big_negative))
+
+    # 4. Decoding fixed bytes: `ff 7f` is -129, `00 80` is 128.
+    let list<b8> pattern ← |ff 7f|
+    let list<b8> padded ← |00 80|
+    console.out ⇇ "§\n"(pattern ↦ inf via be)
+    console.out ⇇ "§\n"(padded ↦ inf via be)
+    console.out ⇇ "§\n"(pattern ↦ inf via le)
+
+    # 5. A valor carries an inf of any size and gives it back exactly.
+    let value boxed ← big ↦ value
+    console.out ⇇ "§\n"(boxed ↦ inf)
+    let value small_boxed ← minus_129 ↦ value
+    console.out ⇇ "§\n"(small_boxed ↦ inf)
+    let value from_numerus ← 7 ↦ value
+    console.out ⇇ "§\n"(from_numerus ↦ inf)
+
+    # 6. A valor that is not an integer fails; `⊥` recovers.
+    let value fractional ← 1.5 ↦ value
+    let value word ← "7" ↦ value
+    console.out ⇇ "§\n"(fractional ↦ inf ⊥ 9)
+    console.out ⇇ "§\n"(word ↦ inf ⊥ 8)
+}
+
++++ text stdout
+00 
+ff 
+7f 
+00 80 
+80 
+ff 7f 
+00 ff 
+01 00 
+01 00 00 00 00 00 00 00 00 
+fe ff ff ff ff ff ff ff ff 
+80 00 
+7f ff 
+00 01 
+00 00 00 00 00 00 00 00 01 
+ff ff ff ff ff ff ff ff fe 
+0
+-1
+-129
+255
+18446744073709551616
+-18446744073709551617
+-129
+256
+18446744073709551616
+-18446744073709551617
+-129
+128
+32767
+18446744073709551616
+-129
+7
+9
+8

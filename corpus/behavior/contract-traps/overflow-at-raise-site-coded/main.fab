@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = ["does not fit in `i64`", "integer overflow"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An exact sum that leaves the range traps at the return store.
+fn add(int a, int b) → int {
+    return a + b
+}
+
+main {
+    console.out ⇇ "§\n"(add(9223372036854775807, 1))
+}
+
++++ text stderr
+error: 9223372036854775808 does not fit in `i64` (return) (integer overflow)

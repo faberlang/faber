@@ -1,0 +1,32 @@
++++ toml
+embed = true
+term = "varia"
+kind = "reject"
+grammar = ["fab_file", "program", "fac_stmt", "cape_clause"]
+category = "binding"
+canonical = false
+summary = "An assignment only in a handler does not initialize the normal path."
+syntax = "do { } catch err { x ← 1 } / print x — rejected"
+related = ["fac", "cape", "varia"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1578"
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+main {
+    mut int x
+
+    do {
+        console.out ⇇ "§\n"(1)
+    }
+    catch err {
+        x ← 1
+    }
+
+    console.out ⇇ "§\n"(x)
+}

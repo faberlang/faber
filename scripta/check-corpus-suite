@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""Stage-1 gate: the corpus suites' static invariants.
+
+- The Norma suite inventory and route coverage (scripta/check-norma-suite).
+
+Suite membership needs no gate: each suite discovers its cases from the tree.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+
+def check_norma_suite(root: Path) -> int:
+    """The Norma suite's stdout goldens and route coverage."""
+    return subprocess.run(
+        [sys.executable, "scripta/check-norma-suite"],
+        cwd=root,
+        check=False,
+    ).returncode
+
+
+def main() -> int:
+    root = Path(__file__).resolve().parent.parent
+    return check_norma_suite(root)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

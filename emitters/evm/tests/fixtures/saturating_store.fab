@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+fn evm_entry(saturating<u8> a, saturating<u8> b) → saturating<u8> {
+    let saturating<u8> sum ← a + b
+    return sum
+}

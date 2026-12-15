@@ -1,0 +1,44 @@
++++ toml
+origin = "crates/radix-hir-python/src/optional_method_test.rs::optional_method_mut_writeback_stays_inside_receiver_guard"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An optional call `recv?method(mut xs)` writes the mut argument back only
+# when the receiver is present. An absent receiver skips the call and leaves
+# the argument alone; a present one lets the callee replace it.
+class Replacer {
+    fn replace(mut list<int> xs) → int {
+        xs ← [7]
+        return xs.length()
+    }
+}
+
+main {
+    let Replacer ∪ none present ← Replacer {}
+    let Replacer ∪ none absent ← null
+    mut list<int> xs ← []
+    let int ∪ none skipped ← absent?replace(mut xs)
+    console.out ⇇ "§\n"(skipped)
+    console.out ⇇ "§\n"(xs.length())
+    let int ∪ none changed ← present?replace(mut xs)
+    console.out ⇇ "§\n"(changed)
+    console.out ⇇ "§\n"(xs)
+    xs ← []
+    absent?replace(mut xs)
+    console.out ⇇ "§\n"(xs.length())
+    present?replace(mut xs)
+    console.out ⇇ "§\n"(xs)
+}
+
++++ text stdout
+none
+0
+1
+[7]
+0
+[7]

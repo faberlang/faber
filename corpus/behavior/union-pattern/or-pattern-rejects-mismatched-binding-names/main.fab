@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_pattern_test.rs::or_pattern_rejects_mismatched_binding_names"
+locale = "la"
+diagnostics = ["E0975"]
+
++++ faber
+discretio Eventum { Ictus { numerus vis }, Tactus { numerus vis } }
+
+functio describe(Eventum e) → textus {
+    discerne e {
+        casu Eventum.Ictus sit left aut Eventum.Tactus sit right { redde "x" }
+    }
+}

@@ -1,0 +1,52 @@
++++ toml
+origin = "crates/mir-emit-harness/src/float_slot_constant_test.rs::an_integer_constant_expression_into_a_float_cell_prints_as_a_float"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Box {
+    mut f64 w
+}
+
+fn show(f64 x) → void {
+    console.out ⇇ "§\n"(x)
+}
+
+main {
+    let f64 c ← 200 + 100
+    console.out ⇇ "§\n"(c)
+    let f64 d ← 5.0
+    console.out ⇇ "§\n"(d)
+    let f64 e ← -5.0
+    console.out ⇇ "§\n"(e)
+    mut f64 m ← 1.5
+    m ← 200 + 100
+    console.out ⇇ "§\n"(m)
+    show(200 + 100)
+    mut Box b ← Box { w = 200 + 100 }
+    console.out ⇇ "§\n"(b.w)
+    b.w ← 400 + 100
+    console.out ⇇ "§\n"(b.w)
+    let f32 g ← 2 * 3
+    console.out ⇇ "§\n"(g)
+    let f64 h ← 7 / 2
+    console.out ⇇ "§\n"(h)
+    let f64 x ← 1.5
+    console.out ⇇ "§\n"(x + (200 + 100))
+}
+
++++ text stdout
+300.0
+5.0
+-5.0
+300.0
+300.0
+300.0
+500.0
+6.0
+3.0
+301.5

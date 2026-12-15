@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+diagnostics = ["E0883"]
+
++++ faber
+kernel work(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
+    for from src at [i] thread lane let v {
+        for from src at [j] thread group let w { dst[[j]] ← w }
+    }
+}

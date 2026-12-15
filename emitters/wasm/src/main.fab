@@ -1,0 +1,119 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# =============================================================================
+# faber-emit-wasm — pure-Faber external emit plugin targeting WebAssembly 1.0
+# binary (.wasm) modules paired with the unified JS host (`runtime/core.mjs`).
+#
+# `faber` resolves `--target wasm` to `faber-emit-wasm`, negotiates the
+# `["hir"]` input tier via `capabilities`, and streams either a single
+# `+++ sexp hir` document (`emit [path|-]`) or a version 1 package transport
+# directory (`emit <dir>`).
+# =============================================================================
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "./binary"
+
+import from "./emit"
+
+import from "./package" let pkg
+
+import from "./protocol"
+
+fn load_input(list<string> args) → pkg.LoadedPackage {
+    if args.length() ≽ 2 and args[1] ≢ "-" {
+        let string path ← args[1]
+
+        if fs.is_directory(path) {
+            do {
+                return pkg.load_package_dir(path)
+            }
+            catch err {
+                protocol.write_refusal("refusal", "package", "wasm_package_error", "package", err)
+                process.exit_process(65)
+            }
+        }
+
+        mut string document ← ""
+
+        do {
+            document ← fs.read_file<string>(path)
+        }
+        catch err {
+            let _ ? ← err
+            protocol.write_refusal("refusal", "io", "wasm_io_error", "io", "failed to read §"(path))
+            process.exit_process(66)
+        }
+
+        do {
+            return pkg.load_single_document(document)
+        }
+        catch err {
+            protocol.write_refusal("refusal", "schema", "wasm_schema_error", "hir", err)
+            process.exit_process(65)
+        }
+    }
+
+    let string document ← protocol.read_all_stdin()
+
+    do {
+        return pkg.load_single_document(document)
+    }
+    catch err {
+        protocol.write_refusal("refusal", "schema", "wasm_schema_error", "hir", err)
+        process.exit_process(65)
+    }
+}
+
+main {
+    let list<string> args ← process.argv()
+
+    if args.length() ≺ 1 {
+        console.warn_line("usage: faber-emit-wasm <capabilities | emit [path|-]>")
+        process.exit_process(64)
+    }
+
+    let string cmd ← args[0]
+
+    if cmd ≡ "capabilities" or cmd ≡ "--capabilities" {
+        do {
+            console.write_line(protocol.capabilities_json())
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(1)
+        }
+
+        process.exit_process(0)
+    }
+
+    if cmd ≢ "emit" {
+        console.warn_line("usage: faber-emit-wasm <capabilities | emit [path|-]>")
+        process.exit_process(64)
+    }
+
+    let pkg.LoadedPackage loaded ← load_input(args)
+    let emit.WasmEmitter em ← emit.new_package_emitter(loaded)
+    let list<int> wasm_bytes ← em.emit_package()
+
+    if em.has_err() {
+        let string cat ← when em.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"
+        protocol.write_refusal("refusal", cat, em.err_issue, em.err_shape, em.err_msg)
+        process.exit_process(2)
+    }
+
+    do {
+        console.write_bytes(binary.to_b8_list(wasm_bytes))
+    }
+    catch err {
+        let _ ? ← err
+        process.exit_process(1)
+    }
+}

@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/collection_closure_test.rs::set_filtrata_rejects_wrong_element_predicate"
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+functio keep(textus t) → bivalens {
+    redde t.longitudo() ≻ 0
+}
+
+functio bad(copia<numerus> s) → copia<numerus> {
+    redde s.filtrata(keep)
+}

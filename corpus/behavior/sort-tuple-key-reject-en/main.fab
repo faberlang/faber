@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+diagnostics = ["E1061"]
+
+[case.expect]
+check_only = true
+
++++ faber
+class Person {
+    mut int age
+}
+fn invalid(list<Person> ps) {
+    let list<Person> result ← sort via asc from ps let p { return [p.age, [p]] }
+}

@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::axis_reduction_named_integer_local_is_a_constant_axis"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio rows(tensor<f32, [2, 3]> g) → tensor<f32, [2]> {
+    sit numerus k ← 1
+    redde g.summa(axis 1)
+}

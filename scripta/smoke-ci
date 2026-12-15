@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Opt-in backend smoke lane. NOT an ordinary correctness gate.
+#
+# This script installs host tools (brew), runs host-mutating compilers,
+# and requires toolchains that may not be present on CI runners.
+# Use ./scripta/test (stages 1–4) for ordinary validation.
+# This script is an opt-in host-smoke lane (--smoke), not a progressive stage.
+#
+# Ensures go, tsc (or deno), wasm-tools, and llvm-as are on PATH, then runs the
+# same `cargo test -p radix-module --lib --tests` suite as the default lane. Smoke helpers skip when a
+# toolchain is still missing and hard-fail when present and emit is invalid.
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+ensure_tool() {
+    local cmd=$1
+    local brew_pkg=${2:-$1}
+    echo "smoke-ci: checking ${cmd}" >&2
+    if command -v "$cmd" >/dev/null 2>&1; then
+        echo "smoke-ci: ${cmd} already on PATH" >&2
+        return 0
+    fi
+    if command -v brew >/dev/null 2>&1; then
+        echo "smoke-ci: installing ${brew_pkg} for ${cmd}" >&2
+        brew install "$brew_pkg"
+    fi
+    if command -v "$cmd" >/dev/null 2>&1; then
+        echo "smoke-ci: ${cmd} available after install attempt" >&2
+        return 0
+    fi
+    echo "smoke-ci: required tool '${cmd}' not on PATH after install attempt" >&2
+    exit 1
+}
+
+ensure_tool go go
+# TypeScript checker: `deno` installs cleanly via brew and is the reliably-
+# available checker. `tsc` would need `npm i -g typescript` (not just the node
+# formula), so it is used opportunistically when already on PATH rather than
+# installed here; the smoke helper accepts either.
+ensure_tool deno deno
+ensure_tool wasm-tools wasm-tools
+ensure_tool llvm-as llvm
+
+cargo test -p radix-module --lib --tests

@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/type_hole_union_infer_test.rs::source_param_hole_match_patterns_accumulate_union"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio probe(_ u) → vacuum {
+    discerne u {
+        casu numerus sit i {
+            console.out ⇇ "§\n"(i)
+        }
+        casu textus sit s {
+            console.out ⇇ "§\n"(s)
+        }
+    }
+}

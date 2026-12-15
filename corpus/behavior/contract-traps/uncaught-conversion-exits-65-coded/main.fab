@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 65
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An uncaught built-in conversion failure carries its registered code and keeps
+# the data failure's exit class (65).
+main {
+    let string text ← "abc"
+    console.out ⇇ "§\n"("before")
+    let int n ← text ↦ int
+    console.out ⇇ "§\n"(n)
+}
+
++++ text stdout
+before
+
++++ text stderr
+error[ERR016]: text to integer conversion failed

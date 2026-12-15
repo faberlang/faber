@@ -1,0 +1,10 @@
++++ toml
+locale = "la"
+diagnostics = ["E1332"]
+
++++ faber
+implendum Forma { fixum magnitudo D }
+genus A implet Forma { fixum magnitudo D = 3 }
+genus B implet Forma { fixum magnitudo D = 3 }
+functio f<M implet Forma>(tensor<f32, [M.D]> x) {}
+functio call(tensor<f32, [3]> x) { f(x) }

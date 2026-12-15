@@ -1,0 +1,188 @@
++++ toml
+locale = "en"
+
++++ faber
+# Global Commodore 64 BASIC V2 variable names.
+#
+# Commodore BASIC V2 keeps only the first two characters of a variable name.
+# Naming every variable one uppercase ASCII letter plus one digit (A0..Z9)
+# gives 260 distinct names that never collide with BASIC V2 reserved words.
+# Scalars and arrays live in separate BASIC namespaces.
+
+const string LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+@ public
+class DimEntry {
+    let string name
+    let string bounds
+}
+
+@ public
+class NamePool {
+    mut map<string, string> assigned = {}
+    mut map<string, bool> taken = {}
+
+    fn fresh(string hint_upper) → string {
+        mut list<string> letters ← []
+
+        if hint_upper.length() ≡ 1 and LETTERS.contains(hint_upper) {
+            letters.append(hint_upper)
+        }
+
+        for from LETTERS let ch {
+            letters.append(ch ↦ string)
+        }
+
+        for from letters let letter {
+            for range 0 ‥ 10 let digit {
+                let string candidate ← "§§"(letter, digit)
+
+                if ¬(candidate ∈ self.taken) {
+                    self.taken[candidate] ← true
+                    return candidate
+                }
+            }
+        }
+
+        return ""
+    }
+
+    fn name(string key, string hint_upper) → string {
+        if key ∈ self.assigned then return self.assigned[key]
+
+        let string picked ← self.fresh(hint_upper)
+
+        if picked ≡ "" then return ""
+
+        self.assigned[key] ← picked
+        return picked
+    }
+}
+
+@ public
+fn local_slot(int lid) → string {
+    return "L:§"(lid)
+}
+
+@ public
+fn temp_slot(int tid) → string {
+    return "T:§"(tid)
+}
+
+@ public
+fn result_slot() → string {
+    return "R"
+}
+
+@ public
+fn loop_slot() → string {
+    return "K"
+}
+
+@ public
+fn inner_loop_slot() → string {
+    return "KI"
+}
+
+@ public
+fn captured_slot(int seq, int idx) → string {
+    return "C:§:§"(seq, idx)
+}
+
+@ public
+fn fn_slot_key(int fid, string slot) → string {
+    return "§/§"(fid, slot)
+}
+
+@ public
+fn new_namer() → Namer {
+    return Namer { scalars = NamePool { assigned = {}, taken = {} }, arrays = NamePool { assigned = {}, taken = {} }, dims = [], err_shape = "" }
+}
+
+@ public
+class Namer {
+    mut NamePool scalars
+    mut NamePool arrays
+    mut list<DimEntry> dims = []
+    mut string err_shape = ""
+
+    fn has_err() → bool {
+        return self.err_shape ≢ ""
+    }
+
+    fn fail_limit() → string {
+        if self.err_shape ≡ "" {
+            self.err_shape ← "more than 260 variables (BASIC variable names are one letter and one digit)"
+        }
+
+        return ""
+    }
+
+    fn scalar(int fid, string slot, string hint_upper) → string {
+        let string key ← fn_slot_key(fid, slot)
+        let string picked ← self.scalars.name(key, hint_upper)
+
+        if picked ≡ "" then return self.fail_limit()
+
+        return picked
+    }
+
+    fn reserve_scalar(string tag, string hint_upper) → string {
+        let string picked ← self.scalars.name("SYS:§"(tag), hint_upper)
+
+        if picked ≡ "" then return self.fail_limit()
+
+        return picked
+    }
+
+    fn array(int fid, string slot, string hint_upper, string bounds) → string {
+        let string key ← fn_slot_key(fid, slot)
+        let bool known ← key ∈ self.arrays.assigned
+        let string picked ← self.arrays.name(key, hint_upper)
+
+        if picked ≡ "" then return self.fail_limit()
+
+        if ¬known {
+            self.dims.append(DimEntry { name = picked, bounds = bounds })
+        }
+
+        return picked
+    }
+
+    fn reserve_array_name(string tag, string hint_upper) → string {
+        let string key ← "SYS:§"(tag)
+        let string picked ← self.arrays.name(key, hint_upper)
+
+        if picked ≡ "" then return self.fail_limit()
+
+        return picked
+    }
+
+    fn add_dim(string name, string bounds) → void {
+        self.dims.append(DimEntry { name = name, bounds = bounds })
+    }
+
+    fn reserve_array(string tag, string hint_upper, string bounds) → string {
+        let string key ← "SYS:§"(tag)
+        let bool known ← key ∈ self.arrays.assigned
+        let string picked ← self.arrays.name(key, hint_upper)
+
+        if picked ≡ "" then return self.fail_limit()
+
+        if ¬known {
+            self.dims.append(DimEntry { name = picked, bounds = bounds })
+        }
+
+        return picked
+    }
+
+    fn dim_lines() → list<string> {
+        mut list<string> out ← []
+
+        for from self.dims let entry {
+            out.append("DIM §(§)"(entry.name, entry.bounds))
+        }
+
+        return out
+    }
+}

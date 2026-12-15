@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::numeric_list_true_division_takes_its_width_from_ruling_23"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio ints(lista<numerus> a, lista<numerus> b) → lista<fractus> {
+    redde a ÷ b
+}
+
+functio scalar(lista<numerus> a) → lista<fractus> {
+    redde a ÷ 2
+}
+
+functio left(lista<numerus> a) → lista<fractus> {
+    redde 7 ÷ a
+}
+
+functio narrow(lista<i16> a) → lista<f32> {
+    redde a ÷ a
+}
+
+functio floats(lista<f32> a) → lista<f32> {
+    redde a ÷ 2.0
+}

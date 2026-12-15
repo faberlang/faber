@@ -1,0 +1,36 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn input() → tensor<f32, [0]> {
+    console.out ⇇ "input\n"
+    return tf32[0] {}
+}
+
+fn increment() → f32 {
+    console.out ⇇ "increment\n"
+    return 1.0
+}
+
+@ public
+kernel touch(tensor<f32, [0]> src, f32 step, mut tensor<f32, [1]> dst) → void {
+    for from src at [i] thread lane let value {
+        dst[[i]] ← value + step
+    }
+}
+
+main {
+    mut tensor<f32, [1]> output ← [42.0] ↦ tensor<f32, [1]>
+    touch(input(), increment(), mut output)
+    console.out ⇇ "§\n"(output.flatten())
+}
+
++++ text stdout
+input
+increment
+[42.0]

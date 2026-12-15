@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/praefixum_local_test.rs::a_method_body_that_ignores_the_receiver_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Cista {
+    varia numerus n
+
+    functio ter() → numerus {
+        fixum numerus c = praefixum {
+            redde 3
+        }
+        redde ego.n * c
+    }
+}

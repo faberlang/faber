@@ -1,0 +1,36 @@
++++ toml
+locale = "en"
+
++++ faber
+const int LIMIT = 10
+
+const float SCALE = 2.5
+
+const string GREETING = "hello"
+
+const bool DEBUG = false
+
+fn scaled(int n) → float {
+    return (n ↦ float) * SCALE
+}
+
+main {
+    mut int total ← 0
+
+    for exclusive LIMIT let i {
+        total ← total + i
+    }
+
+    print total
+    print scaled(4)
+    print GREETING
+
+    if DEBUG {
+        print "debug"
+    }
+    else {
+        print "release"
+    }
+
+    print LIMIT * 2 + total
+}

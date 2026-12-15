@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# S3-B2 multi-partial reduction parity entry check (Seam C) — the KIR device
+# path gate.
+#
+# Runs the multi-partial grid-reduction parity tests on the 66304 bug-class
+# shape (>= 2 partials, wide length) through KIR, whose LLVM printer is the CUDA
+# (NVPTX) device route. The printed reduction must agree with the independent
+# CPU reference — compared exactly-or-at-policy (numeric-policy reduction row:
+# atol = rtol = 1e-6), NOT under gradient tolerance, where the bug class is
+# silent. The retired CUDA/NVVM emitter half was deleted with that emitter; the
+# KIR grid-reduce tests that carry the property are:
+#
+#   radix-kir-lower: the_oracle_computes_the_whole_grid_reference_order_bit_for_bit
+#   radix-kir-lower: a_capped_slot_count_folds_several_blocks_per_slot
+#   shared engine:   crates/radix-mir-parity (test-only dev-dependency)
+#
+# Each test is also a normal #[test] in its crate's suite, so the lane's
+# validation commands fail closed if the check regresses.
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+source scripta/test-ran-guard.sh
+
+# Every command must run at least one test, so a renamed or filtered-out test
+# cannot pass vacuously.
+run_tests_nonempty cargo test -p radix-mir-parity -- --nocapture
+run_tests_nonempty cargo test -p radix-kir-lower --test grid_reduce \
+  the_oracle_computes_the_whole_grid_reference_order_bit_for_bit -- --nocapture
+run_tests_nonempty cargo test -p radix-kir-lower --test grid_reduce \
+  a_capped_slot_count_folds_several_blocks_per_slot -- --nocapture
+
+echo "multi-partial reduction parity: PASS (KIR grid-reduce agrees with the CPU reference)"

@@ -1,0 +1,53 @@
++++ toml
+embed = true
+term = "bf16"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "redde_stmt", "expression"]
+category = "device"
+summary = "the bare `bf16` type-position width marker."
+syntax = "bf16"
+related = ["fractus", "matrix"]
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# bf16 — the bare `bf16` type-position width marker
+# =============================================================================
+#
+# What this teaches:
+#   • the bare `bf16` type-position width marker.
+#   • Related keywords: fractus, matrix
+#
+# Common mistakes:
+#   • Using `bf16` / `f16` / `f32` / `f64` with `numerus` — float widths belong to `fractus`; write the bare marker, never the wrapped `numerus<...>` form.
+#
+# See also: fractus, matrix
+# =============================================================================
+
+# bf16 — half-width float marker
+#
+# bf16 x
+#
+# GRAMMAR:
+#   type :← 'bf16'
+#
+# EXPECTED OUTPUT:
+#   none; this is a semantic/MIR systems-lane typecheck example.
+#
+# BACKEND:
+#   Rust carries this declaration-only bf16 marker as an exact f32 value, and
+#   TypeScript uses its reference number carrier. Remaining targets still refuse
+#   it until they provide a supported bfloat carrier. Sexp can carry this
+#   identity-style example but is not a half runtime authority.
+
+fn keep_bf16(bf16 x) → bf16 {
+    return x
+}
+
+fn keep_bf16_long(bf16 x) → bf16 {
+    return x
+}

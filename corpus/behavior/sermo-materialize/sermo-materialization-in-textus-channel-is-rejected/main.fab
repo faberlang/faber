@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::sermo_materialization_in_textus_channel_is_rejected"
+locale = "la"
+diagnostics = ["E1357"]
+
++++ faber
+functio materialize() → textus ⇥ textus {
+    redde ad 'runtime:echo' ("salve") ↦ textus
+}

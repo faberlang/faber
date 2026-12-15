@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bits_operator_test.rs::negative_literal_shift_count_is_refused_by_name"
+locale = "la"
+diagnostics = ["E1057"]
+
++++ faber
+functio f(b8 a) → b8 { redde a ⇐ -1 }

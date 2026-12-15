@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut list<int> xs ← [10, 20, 30]
+    let u64 i ← 0
+    let u64 j ← 2
+    console.out ⇇ "§\n"(xs[i])
+    console.out ⇇ "§\n"(xs[j])
+    xs[1 ↦ u64] ← 99
+    console.out ⇇ "§\n"(xs[1 ↦ u64])
+    let int missing ← xs.get(5 ↦ u64) coalesce 77
+    console.out ⇇ "§\n"(missing)
+}
+
++++ text stdout
+10
+30
+99
+77

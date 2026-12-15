@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/loop_shape_test.rs::tabula_pone_in_ex_loop_over_same_map_is_rejected"
+locale = "la"
+diagnostics = ["E1192"]
+
++++ faber
+incipit {
+    varia tabula<textus, numerus> m ← vacua
+
+    itera ex m sit v {
+        m.pone("a", v)
+    }
+}

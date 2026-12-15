@@ -1,0 +1,37 @@
++++ toml
+origin = "symbolic integer widening"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn widen_unsigned<size W>(unsigned[W] x) → unsigned[W + 1] {
+    return x
+}
+
+fn widen_signed<size W>(signed[W] x) → signed[W + 1] {
+    return x
+}
+
+fn widen_family<size W>(unsigned[W] x) → signed[W + 1] {
+    return x
+}
+
+main {
+    let unsigned[8] u ← 200
+    let signed[16] s ← -300
+    let unsigned[9] widened_u ← widen_unsigned<size 8>(u)
+    let signed[17] widened_s ← widen_signed<size 16>(s)
+    let signed[9] widened_family ← widen_family<size 8>(u)
+    console.print("§"(widened_u))
+    console.print("§"(widened_s))
+    console.print("§"(widened_family))
+}
+
++++ text stdout
+200
+-300
+200

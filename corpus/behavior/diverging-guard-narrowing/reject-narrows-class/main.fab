@@ -1,0 +1,15 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus G {
+    varia textus nomen
+}
+
+functio f(G ∪ nihil g) → textus ⇥ textus {
+    reice g ⊨ nihil iace "nihil"
+    redde g.nomen
+}

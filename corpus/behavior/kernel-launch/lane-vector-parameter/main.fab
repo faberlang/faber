@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+category = "kernel"
+summary = "A lane kernel reads a nonzero component of a by-value vector."
+
++++ faber
+@ public
+kernel tint(mut tf32[4] pixels, vf32[3] rgb) → void {
+    for from pixels at [i] thread lane {
+        pixels[[i]] ← rgb[1]
+    }
+}
+main {
+    mut tf32[4] image ← tf32[4] {}
+    let vf32[3] rgb ↤ [0.0, 0.5, 1.0]
+
+    do {
+        tint(mut image, rgb)
+    } catch err {
+        panic err
+    }
+
+    assert image[[0]] ≡ (0.5 ∷ f32)
+    assert image[[1]] ≡ (0.5 ∷ f32)
+    assert image[[2]] ≡ (0.5 ∷ f32)
+    assert image[[3]] ≡ (0.5 ∷ f32)
+}

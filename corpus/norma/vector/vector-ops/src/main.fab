@@ -1,0 +1,38 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:vector"
+
+main {
+    let vector<f32, [3]> a ← [1.0, 2.0, 3.0] ↦ vector<f32, [3]>
+    let vector<f32, [3]> b ← [4.0, 5.0, 6.0] ↦ vector<f32, [3]>
+    console.out ⇇ "§\n"( vector.add(a, b))
+    console.out ⇇ "§\n"( vector.subtract(b, a))
+    console.out ⇇ "§\n"( vector.multiply(a, b))
+    console.out ⇇ "§\n"( vector.divide(b, a))
+    console.out ⇇ "§\n"( vector.dot(a, b))
+    console.out ⇇ "§\n"( vector.cross(a, b))
+    let vector<f32, [3]> x ← [1.0, 0.0, 0.0] ↦ vector<f32, [3]>
+    let vector<f32, [3]> y ← [0.0, 1.0, 0.0] ↦ vector<f32, [3]>
+    console.out ⇇ "§\n"( vector.cross(y, x))
+    assert vector.dot(x, x) ≡ 1.0
+    let vector<int, [2]> p ← [3, 4] ↦ vector<int, [2]>
+    let vector<int, [2]> q ← [1, 2] ↦ vector<int, [2]>
+    console.out ⇇ "§\n"( vector.dot(p, q))
+}
+
++++ text stdout
+[5.0, 7.0, 9.0]
+[3.0, 3.0, 3.0]
+[4.0, 10.0, 18.0]
+[4.0, 2.5, 2.0]
+32.0
+[-3.0, 6.0, -3.0]
+[0.0, 0.0, -1.0]
+11

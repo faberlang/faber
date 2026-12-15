@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+[case.expect]
+exit_nonzero = true
+stderr_contains = "range step must be positive"
+
++++ faber
+import from "norma:console"
+
+fn bound(int n) → int { console.out ⇇ "§\n"(n)
+    return n }
+fn stride() → int { console.out ⇇ "§\n"("last step")
+    return 0 }
+main {
+    for exclusive bound(-1) with inclusive bound(0) with exclusive bound(2) step stride() let i with j with k {
+        console.out ⇇ "§\n"("body")
+        break
+    }
+}
+
++++ text stdout
+-1
+0
+2
+last step

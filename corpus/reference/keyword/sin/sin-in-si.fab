@@ -1,0 +1,71 @@
++++ toml
+embed = true
+term = "sin"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "si_stmt", "arm", "secus_clause", "else_arm", "comparison", "expression", "literal", "nota_stmt"]
+category = "branch"
+canonical = true
+summary = "Adds an else-if branch after a previous si branch."
+syntax = "sin <condition> <block>"
+aliases = ["else if"]
+related = ["si", "secus"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# sin — Adds an else-if branch after a previous si branch.
+# =============================================================================
+#
+# What this teaches:
+#   • Else-if chains — `sin <condition> { body }` adds intermediate conditional
+#     branches between `si` and `secus`
+#   • First match wins: evaluation stops at the first `si` or `sin` whose
+#     condition is `verum`
+#
+# Common mistakes:
+#   • TODO: forgetting that `sin` blocks are skipped once a preceding branch
+#     matches
+#
+# See also: si, secus
+# =============================================================================
+
+# si-sin-secus (poetic if-else-if chain)
+#
+# si <cond> { }
+# sin <cond> { }
+# secus { }
+#
+# GRAMMAR:
+#   ifStmt :← 'si' expr block ('sin' expr block)* ('secus' block)?
+#
+# EXPECTED OUTPUT:
+#   Afternoon (hour=14 matches first sin branch).
+
+main {
+    let int hour ← 14
+
+    if hour ≺ 6 {
+        console.out ⇇ "§\n"("Late night")
+    }
+    elif hour ≺ 12 {
+        console.out ⇇ "§\n"("Morning")
+    }
+    elif hour ≺ 18 {
+        # 14 ≽ 12 and 14 < 18
+        console.out ⇇ "§\n"("Afternoon")
+    }
+    elif hour ≺ 22 {
+        console.out ⇇ "§\n"("Evening")
+    }
+    else {
+        console.out ⇇ "§\n"("Night")
+    }
+}
+
++++ text stdout
+Afternoon

@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-parser/src/itera_source_sort_test.rs::bare_sort_with_a_key_body_shape_is_refused_the_same_way"
+locale = "la"
+diagnostics = ["E0403"]
+
++++ faber
+importa ex "norma:console"
+
+functio t(tabula<textus, numerus> m) { itera ex ordinata via ascendens de m sit k { console.out ⇇ "§\n"( k) } }

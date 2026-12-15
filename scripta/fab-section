@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Print or check one stream section of a `.fab` file.
+
+  scripta/fab-section STREAM FILE                 print the section as the program prints it
+  scripta/fab-section STREAM FILE --compare OUT   exit 0 when OUT equals the section
+
+STREAM is stdin, stdout or stderr. The text is the section normalized with the section whitespace
+rule (CRLF as LF, no trailing spaces, no edge blank lines) and ended by one newline; `--compare`
+applies the same rule to the OUT file, so it is the comparison the corpus runner makes.
+Exit codes: 0 printed or equal, 1 differs, 3 the file has no such section, 2 usage.
+"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fab_sections import STREAMS, normalize_section_text, stream_text  # noqa: E402
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) not in (2, 4) or argv[0] not in STREAMS or (len(argv) == 4 and argv[2] != "--compare"):
+        print(__doc__, file=sys.stderr)
+        return 2
+    text = stream_text(Path(argv[1]).read_text(encoding="utf-8"), argv[0])
+    if text is None:
+        return 3
+    if len(argv) == 2:
+        sys.stdout.write(text)
+        return 0
+    actual = Path(argv[3]).read_bytes().decode("utf-8", errors="replace")
+    return 0 if normalize_section_text(actual) == normalize_section_text(text) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

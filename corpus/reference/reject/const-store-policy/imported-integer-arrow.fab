@@ -1,0 +1,21 @@
++++ toml
+embed = true
+term = "imported-integer-arrow"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "An imported constant that violates a trapping float cell is refused."
+syntax = "trapping<f32, 0.0 … 1.0> ← values.TWO_INT"
+related = ["trapping"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "./import-values" let values
+main {
+    let trapping<f32, 0.0 … 1.0> x ← values.TWO_INT
+}

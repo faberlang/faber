@@ -1,0 +1,50 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Pure-module proof for norma:time civil conversions (corpus coverage E20).
+# Output must match under `faber run` and a `faber build` Rust binary.
+
+import from "norma:time"
+
+main {
+    mut bool invalid_date ← false
+
+    do {
+        let instant invalid ← time.construct(2023, 2, 29)
+    }
+    catch err {
+        invalid_date ← true
+    }
+
+    assert invalid_date
+    assert time.render(time.construct(2024, 2, 29)) ≡ "2024-02-29T00:00:00Z"
+    let instant t ← time.parse("2024-02-29T13:45:09Z")
+    console.out ⇇ "§\n"( time.render(t))
+    console.out ⇇ "§\n"( time.year(t))
+    console.out ⇇ "§\n"( time.month(t))
+    console.out ⇇ "§\n"( time.day(t))
+    console.out ⇇ "§\n"( time.hour(t))
+    console.out ⇇ "§\n"( time.minute(t))
+    console.out ⇇ "§\n"( time.second(t))
+    let instant d ← time.construct(1999, 12, 31)
+    console.out ⇇ "§\n"( time.render(d))
+    let instant m ← time.construct_moment(2000, 1, 1, 23, 59, 58)
+    console.out ⇇ "§\n"( time.render(m))
+}
+
++++ text stdout
+2024-02-29T13:45:09Z
+2024
+2
+29
+13
+45
+9
+1999-12-31T00:00:00Z
+2000-01-01T23:59:58Z

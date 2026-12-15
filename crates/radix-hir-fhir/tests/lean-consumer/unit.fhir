@@ -1,0 +1,193 @@
++++ sexp hir
+(
+  artifact
+  (header 165 1635885849521996299)
+  (source "abc123" "test.faber")
+  (interner "Salve, Munde!" "norma:console" "console" "out")
+  (
+    type-table
+    (next-index-var 0)
+    (unspecified-shape #nil)
+    (authored-bits 0)
+    (authored-page-width #f)
+    (indices)
+    (
+      types
+      (primitive string)
+      (primitive int)
+      (primitive float)
+      (primitive bool)
+      (primitive none)
+      (primitive void)
+      (primitive never)
+      (primitive unknown)
+      (primitive bytes)
+      (primitive regex)
+      (primitive match)
+      (primitive json)
+      (primitive value)
+      (primitive ascii)
+      (primitive char)
+      (primitive instant)
+      (primitive signed)
+      (primitive unsigned)
+      (primitive decimal)
+    )
+  )
+  (resolved-generic-calls)
+  (
+    tensor-edge-policies
+    (calls)
+    (shifted-expressions)
+    (shifted-view-expressions)
+    (shifted-bindings)
+    (shifted-view-bindings)
+    (checked-call-contexts)
+    (function-requirements)
+    (provider-impls)
+    (ordering-comparisons)
+    (word-routes)
+  )
+  (
+    shape-obligations
+    (calls)
+    (call-size-bindings)
+    (functions)
+    (stores)
+    (function-size-bindings)
+    (proven-indexes)
+  )
+  (provenance)
+  (kernel-requirements)
+  (discard-exprs)
+  (
+    module
+    (
+      items
+      (
+        item
+        0
+        (def user 1)
+        (annotations)
+        (
+          import
+          "norma:console"
+          (private)
+          (items (import-item (def user 2) "console" #nil))
+          #false
+          #nil
+        )
+        (span 0 0)
+      )
+    )
+    (
+      block
+      (
+        statements
+        (
+          statement
+          5
+          (span 0 0)
+          (
+            expr
+            (
+              expression
+              4
+              (span 0 0)
+              5
+              (
+                sink-into
+                (
+                  expression
+                  2
+                  (span 0 0)
+                  #nil
+                  (
+                    field
+                    (expression 1 (span 0 0) #nil (path (def user 2)))
+                    "out"
+                  )
+                )
+                (
+                  expression
+                  3
+                  (span 0 0)
+                  0
+                  (literal (string "Salve, Munde!"))
+                )
+              )
+            )
+          )
+        )
+      )
+      #nil
+      (span 0 0)
+      (discipline #false #false #false)
+      #nil
+      #nil
+    )
+    (annotations)
+    #nil
+    #false
+  )
+  (
+    presentation
+    (
+      trivia
+      (owners)
+      (attachments)
+      (block-ends)
+      (program-end 0 (span 0 0))
+      implicit
+      #nil
+    )
+    (exprs (marks) (payloads))
+    (
+      loops
+      (conv-binders)
+      (axis-sugar)
+      (scan-conversions)
+      (range-coords)
+    )
+    (bindings (discards) (destructures) (modifiers))
+    (decls (dmarks) (ordered-enums) (variant-paths))
+    (authored-types)
+    (reduction-preludes)
+    (test-hooks)
+  )
+  #nil
+  (
+    resolver
+    (namespace-exports)
+    (file-interfaces)
+    (symbols)
+    (imported-nominal-types)
+    (ambiguous-nominal-types)
+    (conversions)
+    (module-bindings)
+    (shader-roles)
+  )
+  (libraries (bindings) (items) (exports) (reexports))
+  (function-facts (entries) #nil)
+  (resolved-uses)
+  (lanes)
+  (gpu-builtins)
+  (providers)
+  (
+    contract-roles
+    (ordering #nil)
+    (ordering-bindings)
+    (closing #nil)
+    (sinking #nil)
+    (sinking-bindings)
+  )
+  (kernel-eligibility)
+  (display-tokens "true" "false" "none" "tuple")
+  #nil
+  (deprecations (module #nil) (policies) (definitions) (members))
+  (stamp 42)
+  (portable-policy "")
+  (callable-discipline)
+  (conversion-policy-verdicts)
+  (local-constant-facts)
+)

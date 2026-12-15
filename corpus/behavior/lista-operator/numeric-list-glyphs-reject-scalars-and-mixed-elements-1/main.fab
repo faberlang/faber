@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::numeric_list_glyphs_reject_scalars_and_mixed_elements"
+locale = "la"
+diagnostics = ["E1159"]
+
++++ faber
+functio scalar(lista<numerus> xs) → lista<numerus> {
+    redde xs ⊙ 2
+}

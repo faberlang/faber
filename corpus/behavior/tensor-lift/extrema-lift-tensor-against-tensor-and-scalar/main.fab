@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-module/src/mir/tensor_lift_test.rs::extrema_lift_tensor_against_tensor_and_scalar"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Extrema lift tensor against tensor and against a scalar.
+incipit {
+    sit tensor<f32, [2, 2]> a ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>
+    sit tensor<f32, [2, 2]> b ← [[4.0, 3.0], [2.0, 1.0]] ↦ tensor<f32, [2, 2]>
+    sit tensor<f32, [2, 2]> r1 ← a.maximus(b)
+    console.out ⇇ "§\n"(r1.flatten())
+    sit tensor<f32, [2, 2]> r2 ← a.minimus(b)
+    console.out ⇇ "§\n"(r2.flatten())
+    sit tensor<f32, [2, 2]> r3 ← a.maximus(2.5)
+    console.out ⇇ "§\n"(r3.flatten())
+}
+
++++ text stdout
+[4.0, 3.0, 3.0, 4.0]
+[1.0, 2.0, 2.0, 1.0]
+[2.5, 2.5, 3.0, 4.0]

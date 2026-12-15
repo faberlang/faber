@@ -1,0 +1,58 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn source(tf32[4] x) → tf32[4] {
+    return -x
+}
+
+@ kernel
+@ public
+fn repeated_view(tf32[4] x, tf32[2, 2] bias) → tf32[2, 2] {
+    let tf32[2, 2] y ← x.view<tf32[2, 2]>()
+    let tf32[2, 2] a ← -y
+    let tf32[2, 2] b ← y + y
+    return a - b + bias
+}
+
+@ kernel
+@ public
+fn inferred_repeated_view(tf32[4] x, tf32[2, 2] bias) → tf32[2, 2] {
+    let tf32[2, 2] y ← x.view<_>()
+    let tf32[2, 2] a ← -y
+    let tf32[2, 2] b ← y + y
+    return a - b + bias
+}
+
+@ kernel
+@ public
+fn baseline(tf32[2, 2] x, tf32[2, 2] bias) → tf32[2, 2] {
+    let tf32[2, 2] a ← -x
+    let tf32[2, 2] b ← x + x
+    return a - b + bias
+}
+
+main {
+    let tf32[4] x ← [1.0, -2.0, 3.0, -4.0] ↦ tensor<f32, [4]>
+    let tf32[4] resident ← source(x)
+    let tf32[2, 2] bias ← [10.0, 20.0, 30.0, 40.0] ↦ tensor<f32, [2, 2]>
+    let tf32[2, 2] result ← repeated_view(resident, bias)
+    let tf32[2, 2] inferred ← inferred_repeated_view(resident, bias)
+    let tf32[2, 2] shaped ← [-1.0, 2.0, -3.0, 4.0] ↦ tensor<f32, [2, 2]>
+    let tf32[2, 2] expected ← baseline(shaped, bias)
+    console.out ⇇ "§ § § §\n"(result[[0, 0]], result[[0, 1]], result[[1, 0]], result[[1, 1]])
+    console.out ⇇ "§ § § §\n"(inferred[[0, 0]], inferred[[0, 1]], inferred[[1, 0]], inferred[[1, 1]])
+    console.out ⇇ "§ § § §\n"(expected[[0, 0]], expected[[0, 1]], expected[[1, 0]], expected[[1, 1]])
+}
+
++++ text stdout
+13.0 14.0 39.0 28.0
+13.0 14.0 39.0 28.0
+13.0 14.0 39.0 28.0

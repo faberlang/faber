@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_matrix_applica_known_product"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit matrix<f32, [2, 2]> m ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>
+    sit vector<f32, [2]> v ← [1.0, 1.0] ↦ vector<f32, [2]>
+    sit vector<f32, [2]> r ← m.applica(v)
+    console.out ⇇ "§\n"(r)
+}
+
++++ text stdout
+[3.0, 7.0]
+
++++ text stderr

@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::numeric_list_unary_minus_keeps_the_list"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio negated(lista<numerus> xs) → lista<numerus> {
+    redde -xs
+}
+
+functio bounded(lista<f32, [4]> xs) → lista<f32, [4]> {
+    redde -xs
+}

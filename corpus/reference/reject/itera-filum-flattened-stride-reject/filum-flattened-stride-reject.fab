@@ -1,0 +1,36 @@
++++ toml
+embed = true
+term = "itera-filum-flattened-stride-reject"
+kind = "reject"
+diagnostics = ["E0884"]
+category = "loop"
+grammar = ["itera_stmt", "apud_clause", "filum_clause", "range_expr", "assignment", "place"]
+canonical = false
+summary = "A flattened lane address is refused when its stride is smaller than the serial offset range."
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0884"
+
+[case.expect]
+check_only = true
+stderr_contains = "independence: write_not_own_coordinate"
+
++++ faber
+
+# Every address is in bounds, but adjacent lanes' four-element ranges overlap:
+# a stride of two does not establish lane ownership. Use a pitch of four (or
+# another non-overlapping layout), with one disjoint range per lane.
+main {
+    mut tensor<i32, [3]> lanes ← empty
+    mut tensor<i32, [12]> scratch ← empty
+
+    for from lanes at [k] thread lane let value {
+        let i32 pitch ← 2
+        let i32 base ← k * pitch
+        let i32 hi ← 4
+
+        for exclusive hi let j {
+            scratch[[base + j]] ← value
+        }
+    }
+}

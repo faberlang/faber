@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/flow_range_produce_test.rs::a_nested_range_clause_is_named_until_nested_range_facts_are_lowered"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(numerus x) → numerus {
+    varia numerus n ← 0
+
+    itera ante 3 sit i {
+        itera ab 1 … 5 sit j {
+            n ← i
+            n ← j
+        }
+    }
+
+    redde n
+}

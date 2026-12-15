@@ -1,0 +1,116 @@
++++ toml
+locale = "en"
+
++++ faber
+# json/lexer.fab — shared lexical floor for the JSON wire library
+#
+# Implementation submodule for norma:json. Imported by solve.fab and
+# serialize.fab, but not re-exported by the public facade.
+# No Rust backing: pure Faber byte classification and escape tables.
+#
+# The JSON structural alphabet is ASCII, and ASCII bytes are unambiguous in
+# UTF-8, so both the parser and the serializer walk one `list<b8>` conversion
+# of the input instead of slicing a fresh one-character textus per byte.
+
+@ public
+fn is_whitespace(int c) → bool {
+    return c ≡ 32 or c ≡ 9 or c ≡ 10 or c ≡ 13
+}
+
+# =========================================================================
+# DIGITS / NUMBER TERMINATORS
+# =========================================================================
+
+@ public
+fn is_digit(int c) → bool {
+    return c ≽ 48 and c ≼ 57
+}
+
+# A value terminator: the bytes that legally end a scanned token.
+@ public
+fn is_terminator(int c) → bool {
+    return c ≡ 44 or c ≡ 125 or c ≡ 93 or is_whitespace(c)
+}
+
+# JSON strings may not contain an unescaped U+0000..U+001F codepoint.
+@ public
+fn is_control(int c) → bool {
+    return c ≺ 32
+}
+
+# =========================================================================
+# SERIALIZER ESCAPE TABLES
+# =========================================================================
+# Escape bytes are ASCII: the two-byte short escapes, plus \u00HH for an
+# unnamed control code. `quote` appends these codes directly.
+
+@ public
+fn escape_letter(int c) → int ∪ none {
+    if c ≡ 34 then return 34
+
+    if c ≡ 92 then return 92
+
+    if c ≡ 10 then return 110
+
+    if c ≡ 13 then return 114
+
+    if c ≡ 9 then return 116
+
+    if c ≡ 8 then return 98
+
+    if c ≡ 12 then return 102
+
+    return null
+}
+
+# Lowercase hex digit code for \u00HH.
+@ public
+fn hex_letter(int digit) → int {
+    if digit ≺ 10 then return 48 + digit
+
+    return 87 + digit
+}
+
+# =========================================================================
+# PARSER ESCAPE TABLE
+# =========================================================================
+# unescape_byte maps an escape letter (the byte following \) back to the
+# literal byte it represents. Returns null for unknown letters (caller signals
+# a syntax error); "u" is handled separately by the caller.
+
+@ public
+fn unescape_byte(int c) → int ∪ none {
+    if c ≡ 34 then return 34
+
+    if c ≡ 92 then return 92
+
+    if c ≡ 47 then return 47
+
+    if c ≡ 110 then return 10
+
+    if c ≡ 114 then return 13
+
+    if c ≡ 116 then return 9
+
+    if c ≡ 98 then return 8
+
+    if c ≡ 102 then return 12
+
+    return null
+}
+
+# =========================================================================
+# HEX DIGIT VALUE (for \uXXXX escapes)
+# =========================================================================
+
+# Single-hex-byte → numeric value. Returns null for non-hex bytes.
+@ public
+fn hex_value(int c) → int ∪ none {
+    if c ≽ 48 and c ≼ 57 then return c - 48
+
+    if c ≽ 97 and c ≼ 102 then return c - 87
+
+    if c ≽ 65 and c ≼ 70 then return c - 55
+
+    return null
+}

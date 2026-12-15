@@ -1,0 +1,25 @@
++++ toml
+locale = "la"
+
+[build]
+target = "clif"
+
++++ faber
+importa ex "norma:console"
+
+functio show(textus ∪ ConversioFault value) {
+    console.out ⇇ "§\n"(value)
+    console.out ⇇ "§\n"("value: §"(value))
+}
+
+incipit {
+    varia ConversioFault failed ← finge ConversioFault.Failed { from = "textus", to = "numerus" }
+    show("plain")
+    show(failed)
+}
+
++++ text stdout
+plain
+value: plain
+[ERR016] text to integer conversion failed
+value: [ERR016] text to integer conversion failed

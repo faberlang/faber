@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-module/src/mir/runtime_extent_itera_test.rs::mut_tensor_parameter_loop_walks_and_writes_in_place"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A loop over a mut tensor parameter walks the carrier and writes in place.
+fn bump(mut tf32[2, 3] dst) → void {
+    for from dst at [i, j] thread lane let c {
+        dst[[i, j]] ← c + 1.0
+    }
+}
+
+main {
+    mut tf32[2, 3] b ← tf32[2, 3] {}
+    bump(mut b)
+    console.out ⇇ "§\n"(b.flatten())
+}
+
++++ text stdout
+[1.0, 1.0, 1.0, 1.0, 1.0, 1.0]

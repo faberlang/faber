@@ -1,0 +1,20 @@
+[package]
+name = "radix-kir-math"
+version = "0.84.0"
+edition = "2024"
+description = "Faber KIR math: transcendentals as sequences of exact operations, with a bit-exact reference evaluator"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# No dependencies: the expansions are plain data (a straight-line program of
+# exactly rounded operations), so every printer and the reference evaluator
+# read the same text of the algorithm.
+[dependencies]
+
+# The f64 accuracy tests check against a 256-bit fixed-point reference.
+[dev-dependencies]
+num-bigint = "0.4"
+num-traits = "0.2"
+
+[lints]
+workspace = true

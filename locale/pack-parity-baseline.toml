@@ -1,0 +1,14 @@
+# Reader-pack keyword rows that installed packs intentionally omit: settled
+# per-locale exceptions, not gaps to fill. `scripta/check-locale-pack-parity`
+# tolerates exactly these, and the radix-module completeness tests apply the
+# same list (read from this file), so the gate and the test cannot drift.
+#
+# `conversion` is a registry identity alias of `conversio`: an own row in
+# en or la would collide with the sealed `conversio` row they already own.
+#
+# A new gap fails. A line whose pack gains the row also fails (remove it). Never
+# add a line for a new keyword: it goes into every pack, or its omission is ruled.
+
+[intended_omissions]
+"en" = { keywords = ["conversion"] }
+"la" = { keywords = ["conversion"] }

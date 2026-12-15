@@ -1,0 +1,17 @@
++++ toml
+embed = true
+term = "conversion-via-type-value-en"
+kind = "reject"
+category = "conversion"
+grammar = ["via_clause"]
+locale = "en"
+diagnostics = ["E1362"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn test<T>(i32 value) {
+    let _ result ← value ↦ i32 via T
+}
+main { }

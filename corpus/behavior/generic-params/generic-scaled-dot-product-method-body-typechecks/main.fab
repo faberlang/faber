@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::generic_scaled_dot_product_method_body_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio sdpa_full<magnitudo B, magnitudo D>(tensor<f32, [B, D]> qb, tensor<f32, [B, D]> kb, tensor<f32, [B, D]> vb, tensor<f32, [B, B]> scale) → tensor<f32, [B, D]> {
+    sit tensor<f32, [D, B]> kt ← kb.transpose()
+    sit tensor<f32, [B, B]> scores ← qb.matmul(kt)
+    sit tensor<f32, [B, B]> scaled ← scores ⊙ scale
+    sit tensor<f32, [B, B]> attn ← scaled.softmax()
+    sit tensor<f32, [B, D]> context ← attn.matmul(vb)
+    redde context
+}

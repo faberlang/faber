@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_lista_conversio_test.rs::bytes_bits_same_width_accepts_without_hint_and_rejects_hint"
+locale = "la"
+diagnostics = ["E1348"]
+
++++ faber
+functio decode(lista<b16> o) → lista<b16> { redde o ↦ lista<b16> via le }

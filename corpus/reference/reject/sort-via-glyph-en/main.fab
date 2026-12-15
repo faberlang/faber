@@ -1,0 +1,17 @@
++++ toml
+embed = true
+term = "sort-via-glyph-en"
+kind = "reject"
+category = "sort"
+grammar = ["sort_expr"]
+locale = "en"
+diagnostics = ["E1680"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+fn sorted<via V>(list<i32> xs) → list<i32> {
+    return sort via ∑ from xs
+}

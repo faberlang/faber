@@ -1,0 +1,92 @@
++++ toml
+term = "host lane launch"
+kind = "concept"
+grammar = ["itera_stmt"]
+locale = "en"
+category = "loop"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int> input ← [2, 4, 6]
+    mut list<int> output ← [0, 0, 0]
+    let int offset ← 3
+
+    for from input at [i] thread lane let value {
+        output[i] ← value
+    }
+
+    console.out ⇇ "§\n"(output[0])
+    console.out ⇇ "§\n"(output[1])
+    console.out ⇇ "§\n"(output[2])
+
+    let list<int> empty ← []
+    mut list<int> untouched ← [9]
+
+    for from empty at [i] thread lane let value {
+        untouched[i] ← offset
+    }
+
+    console.out ⇇ "§\n"(untouched[0])
+
+    mut list<int> captured ← [0, 0]
+    let list<int> supplied ← [8, 9]
+
+    for from supplied at [i] thread lane let value {
+        for exclusive offset let j {
+            captured[i] ← value
+        }
+    }
+
+    console.out ⇇ "§\n"(captured[0])
+    console.out ⇇ "§\n"(captured[1])
+
+    mut list<int> same ← [1, 2]
+
+    for from same at [i] thread lane let value {
+        same[i] ← value
+    }
+
+    console.out ⇇ "§\n"(same[0])
+    console.out ⇇ "§\n"(same[1])
+
+    mut list<int> sequential ← [0, 0, 0]
+
+    for from input at [i] thread lane let value {
+        sequential[i] ← value + offset
+    }
+
+    console.out ⇇ "§\n"(sequential[0])
+    console.out ⇇ "§\n"(sequential[1])
+    console.out ⇇ "§\n"(sequential[2])
+
+    mut list<int> indexed ← [0, 0, 0]
+
+    for from input at [i] thread lane let value {
+        indexed[i] ← input[i]
+    }
+
+    console.out ⇇ "§\n"(indexed[0])
+    console.out ⇇ "§\n"(indexed[1])
+    console.out ⇇ "§\n"(indexed[2])
+}
+
++++ text stdout
+2
+4
+6
+9
+8
+9
+1
+2
+5
+7
+9
+2
+4
+6

@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"(reduce via sum reverse 1 … 5 step 2 with reverse -2 … 2 step 2 let i with j { return i + j })
+}
+
++++ text stdout
+9

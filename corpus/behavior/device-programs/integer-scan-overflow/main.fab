@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "E_DEVICE_KERNEL_FAULT"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+@ public
+kernel prefixes(ti32[2] xs) → ti32[2] {
+    return scan via sum from xs at [i] order asc thread lane let value {
+        return value
+    }
+}
+
+main {
+    let ti32[2] xs ← [2147483647, 1] ↦ ti32[2]
+    let ti32[2] result ← prefixes(xs)
+    print result
+}
+
++++ text stdout

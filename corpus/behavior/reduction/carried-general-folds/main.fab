@@ -1,0 +1,109 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn total(list<int> xs) → int {
+    return reduce from xs carry 0 as acc let x {
+        return acc + x
+    }
+}
+
+main {
+    let list<int> nums ← [1, 2, 3, 4]
+    let list<int> empty ← []
+
+    # List source: zero init, nonzero init, and empty input
+    console.out ⇇ "§\n"(total(nums))
+    console.out ⇇ "§\n"(reduce from nums carry 10 as acc let x { return acc + x })
+    console.out ⇇ "§\n"(reduce from empty carry 42 as acc let x { return acc + x })
+
+    # Single-range sources: exclusive, inclusive, explicit range, and empty range
+    console.out ⇇ "§\n"(reduce exclusive 5 carry 0 as acc let i { return acc + i })
+    console.out ⇇ "§\n"(reduce inclusive 4 carry 5 as acc let i { return acc + i })
+    console.out ⇇ "§\n"(reduce range 2 ‥ 5 carry 1 as acc let i { return acc * i })
+    console.out ⇇ "§\n"(reduce exclusive 0 carry 99 as acc let i { return acc + i })
+
+    # Head `if` filter and body skip (`return acc`)
+    let int filtered ← reduce from nums carry 100 as acc let x if x % 2 ≡ 0 {
+        return acc + x
+    }
+    console.out ⇇ "§\n"(filtered)
+
+    let int body_skipped ← reduce from nums carry 0 as acc let x {
+        if x % 2 ≢ 0 {
+            return acc
+        }
+
+        return acc + x
+    }
+    console.out ⇇ "§\n"(body_skipped)
+
+    # Early `stop`: preserves last accepted state and discards unreturned candidate
+    let int stopped ← reduce from [10, 20, -1, 40] carry 5 as acc let x {
+        let int next ← acc + x
+
+        if x ≺ 0 {
+            stop
+        }
+
+        return next
+    }
+    console.out ⇇ "§\n"(stopped)
+
+    # `stop` inside an inner ordinary `for` exits the reduction
+    let int stop_in_for ← reduce from [1, 2, 3] carry 0 as acc let x {
+        for from [1, 2, 3] let k {
+            if x + k ≡ 5 {
+                stop
+            }
+        }
+
+        return acc + x
+    }
+    console.out ⇇ "§\n"(stop_in_for)
+
+    # Nested carried reduction: inner `stop` exits only the inner fold
+    let list<list<int>> rows ← [[2, 3, -1, 9], [4, -1, 8], [-1, 7], [100]]
+    let int nested ← reduce from rows carry 0 as grand let row {
+        let int sub ← reduce from row carry 0 as acc let x {
+            if x ≺ 0 {
+                stop
+            }
+
+            return acc + x
+        }
+
+        if sub ≡ 0 {
+            stop
+        }
+
+        return grand + sub
+    }
+    console.out ⇇ "§\n"(nested)
+
+    # Lockstep-range carry regression
+    let int lockstep ← reduce exclusive 4 with inclusive 3 carry 1 as acc let i with j {
+        return acc + i * j
+    }
+    console.out ⇇ "§\n"(lockstep)
+}
+
++++ text stdout
+10
+20
+42
+10
+15
+24
+99
+106
+6
+35
+1
+9
+15

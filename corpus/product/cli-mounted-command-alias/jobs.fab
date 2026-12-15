@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# The mounted command module: `jobs` is mounted by `main.fab` through `@ commands`.
+@ command "run"
+@ alias "start"
+@ operand string name
+fn run() args args {
+  console.out ⇇ "§\n"(args.name)
+}

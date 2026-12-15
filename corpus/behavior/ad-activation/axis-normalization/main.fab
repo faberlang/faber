@@ -1,0 +1,31 @@
++++ toml
+locale = "en"
+summary = "AIR row normalization consumes a singleton view and reduces the weighted cotangent along the stretched axis."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ radix { lane = "air" }
+@ radix backward "normalize_backward"
+fn normalize(tensor<f32, [2, 3]> x) → tensor<f32, [2, 3]> {
+    let _ sums ← x.sum(axis 1)
+    let _ column ← sums.reshape([2, 1])
+    let _ denominator ← column.expanded([2, 3])
+    return x ⊘ denominator
+}
+
+main {
+    let tensor<f32, [2, 3]> x ← [1.0, 1.0, 2.0, 2.0, 4.0, 2.0] ↦ tensor<f32, [2, 3]>
+    let tensor<f32, [2, 3]> weights ← [1.0, 2.0, 4.0, 3.0, 1.0, 2.0] ↦ tensor<f32, [2, 3]>
+    console.out ⇇ "§\n"(normalize(x).flatten())
+    let _ gradients ← normalize_backward(x, null, weights)
+    let tensor<f32, [2, 3]> dx ← gradients[0]
+    console.out ⇇ "§\n"(dx.flatten())
+}
+
++++ text stdout
+[0.25, 0.25, 0.5, 0.25, 0.5, 0.25]
+[-0.4375, -0.1875, 0.3125, 0.15625, -0.09375, 0.03125]

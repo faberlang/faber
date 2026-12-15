@@ -1,0 +1,123 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Vector expressions in lane-form and straight-line kernel bodies.
+#
+# Four lane-form kernels walk one `tensor<vector<f32, [4]>, [3]>` a row per
+# lane and reduce each row's vector to one scalar through a different vector
+# expression: contraction (`⋅`), Hadamard then contraction (`⊙`), literal lane
+# reads, and the scalar register lift folded back in with lane-wise addition.
+# Distinct row values make lane order and lane width observable in every
+# output row. The straight-line kernel combines two by-value `vf32[4]`
+# parameters elementwise before contracting, so the count-one resource values
+# feed per-lane arithmetic and not only a direct dot.
+#
+#   faber run --device cpu      radix/corpus/acceptance/c4-vector-expr
+#   faber run --device metal    radix/corpus/acceptance/c4-vector-expr
+#   scripta/kernel-trace-compare --device cpu radix/corpus/acceptance/c4-vector-expr
+#
+# Rows: [1.0, 2.0, 3.0, 4.0], [2.0, 0.0, -1.0, 3.0], [0.5, 0.5, 0.5, 0.5].
+# Every route prints 30.0 14.0 1.0 / 100.0 34.0 0.5 / 3.0 1.0 0.0 /
+# 90.0 42.0 3.0 / 340.0.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-vector-expr
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+
+@ public
+kernel lane_dot(tensor<vector<f32, [4]>, [3]> src, mut tensor<f32, [3]> dst) → void {
+    for from src at [i] thread lane let v {
+        dst[[i]] ← v ⋅ v
+    }
+}
+
+@ public
+kernel lane_hadamard(tensor<vector<f32, [4]>, [3]> src, mut tensor<f32, [3]> dst) → void {
+    for from src at [i] thread lane let v {
+        dst[[i]] ← v ⊙ v ⋅ v
+    }
+}
+
+@ public
+kernel lane_reads(tensor<vector<f32, [4]>, [3]> src, mut tensor<f32, [3]> dst) → void {
+    for from src at [i] thread lane let v {
+        dst[[i]] ← v[3] - v[0]
+    }
+}
+
+@ public
+kernel lane_lift(tensor<vector<f32, [4]>, [3]> src, mut tensor<f32, [3]> dst) → void {
+    for from src at [i] thread lane let v {
+        let vf32[4] doubled ← v * 2.0
+        let vf32[4] tripled ← doubled + v
+        dst[[i]] ← tripled ⋅ v
+    }
+}
+
+@ public
+kernel param_elementwise(vf32[4] a, vf32[4] b) → f32 {
+    let vf32[4] squares ← a ⊙ b
+    let vf32[4] lifted ← squares * 2.0
+    return lifted ⋅ b
+}
+
+main {
+    let vector<f32, [4]> row0 ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    let vector<f32, [4]> row1 ← [2.0, 0.0, -1.0, 3.0] ↦ vector<f32, [4]>
+    let vector<f32, [4]> row2 ← [0.5, 0.5, 0.5, 0.5] ↦ vector<f32, [4]>
+    mut tensor<vector<f32, [4]>, [3]> src ← tensor<vector<f32, [4]>, [3]> {}
+    src[0] ← row0
+    src[1] ← row1
+    src[2] ← row2
+
+    mut tensor<f32, [3]> dots ← tf32[3] {}
+    lane_dot(src, mut dots)
+    console.out ⇇ "§\n"( dots[[0]])
+    console.out ⇇ "§\n"( dots[[1]])
+    console.out ⇇ "§\n"( dots[[2]])
+
+    mut tensor<f32, [3]> cubes ← tf32[3] {}
+    lane_hadamard(src, mut cubes)
+    console.out ⇇ "§\n"( cubes[[0]])
+    console.out ⇇ "§\n"( cubes[[1]])
+    console.out ⇇ "§\n"( cubes[[2]])
+
+    mut tensor<f32, [3]> spans ← tf32[3] {}
+    lane_reads(src, mut spans)
+    console.out ⇇ "§\n"( spans[[0]])
+    console.out ⇇ "§\n"( spans[[1]])
+    console.out ⇇ "§\n"( spans[[2]])
+
+    mut tensor<f32, [3]> triples ← tf32[3] {}
+    lane_lift(src, mut triples)
+    console.out ⇇ "§\n"( triples[[0]])
+    console.out ⇇ "§\n"( triples[[1]])
+    console.out ⇇ "§\n"( triples[[2]])
+
+    let vf32[4] a ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    let vf32[4] b ← [2.0, 3.0, 4.0, 5.0] ↦ vector<f32, [4]>
+    console.out ⇇ "§\n"( param_elementwise(a, b))
+}
+
++++ text stdout
+30.0
+14.0
+1.0
+100.0
+34.0
+0.5
+3.0
+1.0
+0.0
+90.0
+42.0
+3.0
+340.0

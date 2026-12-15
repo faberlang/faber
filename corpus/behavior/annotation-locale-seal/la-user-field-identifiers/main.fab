@@ -1,0 +1,17 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ annotatio
+genus Meta {
+    sit numerus binding
+    sit numerus target
+    sit numerus short
+    sit numerus brevis
+}
+
+@ Meta { binding = 4, target = 5, short = 1, brevis = 2 }
+functio probe() { }

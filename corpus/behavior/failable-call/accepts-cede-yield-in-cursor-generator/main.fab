@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::accepts_cede_yield_in_cursor_generator"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio stream() fiunt → numerus {
+    cede 1
+}

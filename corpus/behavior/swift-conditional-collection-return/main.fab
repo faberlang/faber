@@ -1,0 +1,47 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Index {
+    let list<int> values
+
+    fn pick(bool flag, list<int> other) → list<int> {
+        return when flag then self.values else other
+    }
+}
+
+fn choose(bool flag, list<int> a, list<int> b) → list<int> {
+    return when flag then a else b
+}
+
+fn mixed(bool flag, list<int> a, list<int> b) → list<int> {
+    if flag { return a }
+
+    return when flag then a else b
+}
+
+fn direct(list<int> a) → list<int> { return a }
+
+main {
+    let list<int> a ← [1]
+    let list<int> b ← [2]
+    let Index first ← Index { values = choose(true, a, b) }
+    let Index second ← Index { values = mixed(false, a, b) }
+    let Index third ← Index { values = direct(a) }
+    let Index fourth ← Index { values = first.pick(false, b) }
+    console.out ⇇ "§\n"(first.values[0])
+    console.out ⇇ "§\n"(second.values[0])
+    console.out ⇇ "§\n"(third.values[0])
+    console.out ⇇ "§\n"(fourth.values[0])
+}
+
++++ text stdout
+1
+2
+1
+2

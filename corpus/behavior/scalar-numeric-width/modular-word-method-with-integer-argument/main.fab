@@ -1,0 +1,18 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia modulus<u32> word ← 20
+    varia u32 checked ← 7
+    sit saturatus<u8> resultatum ← word.addita(checked)
+    console.out ⇇ "§\n"(resultatum)
+}
+
++++ text stdout
+27

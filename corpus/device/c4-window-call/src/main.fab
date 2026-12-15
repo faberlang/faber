@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel row_write<size W>(tensor<f32, [W]> src, mut tensor<f32, [W]> dst) → void {
+    for from src at [i] thread lane let v {
+        dst[[i]] ← v
+    }
+}
+
+main {
+    mut tensor<f32, [4, 8]> bank ← tf32[4, 8] {}
+    mut tensor<f32, [4, 8]> source ← tf32[4, 8] {}
+    source[[2, 0]] ← 1.5
+    source[[2, 7]] ← 7.5
+    row_write(source[2], mut bank[3])
+    console.out ⇇ "§\n"(bank[[3, 0]])
+    console.out ⇇ "§\n"(bank[[3, 7]])
+}
+
++++ text stdout
+1.5
+7.5

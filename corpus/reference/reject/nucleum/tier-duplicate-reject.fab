@@ -1,0 +1,37 @@
++++ toml
+embed = true
+term = "nucleum"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "nucleum_annotation", "nucleum_sugar", "nucleum_modifier", "nucleum_tier", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "nota_stmt", "expression", "literal"]
+category = "kernel"
+summary = "A kernel names one tier: a second tier word is refused by name."
+syntax = "@ kernel relaxed unsafe"
+related = ["nucleum"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0345"
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# nucleum — A kernel names one tier: a second tier word is refused by name.
+# =============================================================================
+#
+# What this teaches:
+#   • A kernel names one tier: a second tier word is refused by name.
+#
+# See also: nucleum
+# =============================================================================
+
+@ kernel relaxed unsafe
+fn k(f32 x) → f32 {
+    return x
+}
+
+main {
+    console.out ⇇ "§\n"( 1)
+}

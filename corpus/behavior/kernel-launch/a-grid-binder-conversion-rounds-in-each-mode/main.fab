@@ -1,0 +1,54 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn round_floor(tensor<f32, [4]> a) → i32 {
+    return reduce via sum from a at [i] thread lane let x ↦ i32 via floor {
+        return x
+    }
+}
+
+@ kernel
+@ public
+fn round_ceil(tensor<f32, [4]> a) → i32 {
+    return reduce via sum from a at [i] thread lane let x ↦ i32 via ceil {
+        return x
+    }
+}
+
+@ kernel
+@ public
+fn round_half_even(tensor<f32, [4]> a) → i32 {
+    return reduce via sum from a at [i] thread lane let x ↦ i32 via half_even {
+        return x
+    }
+}
+
+@ kernel
+@ public
+fn round_trunc(tensor<f32, [4]> a) → i32 {
+    return reduce via sum from a at [i] thread lane let x ↦ i32 via trunc {
+        return x
+    }
+}
+
+main {
+    let tensor<f32, [4]> a ← [1.5, 3.5, -1.5, -0.5] ↦ tensor<f32, [4]>
+    console.out ⇇ "§\n"(round_floor(a))
+    console.out ⇇ "§\n"(round_ceil(a))
+    console.out ⇇ "§\n"(round_half_even(a))
+    console.out ⇇ "§\n"(round_trunc(a))
+}
+
++++ text stdout
+1
+5
+4
+3

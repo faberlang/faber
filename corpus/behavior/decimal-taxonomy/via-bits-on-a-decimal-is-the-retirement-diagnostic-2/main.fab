@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_taxonomy_test.rs::via_bits_on_a_decimal_is_the_retirement_diagnostic"
+locale = "la"
+diagnostics = ["E1359"]
+
++++ faber
+functio bits(f32 x) → d64 { redde x ↦ d64 via Bits }

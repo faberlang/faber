@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn next(mut int count) → int {
+    count ← count + 1
+    return count
+}
+
+main {
+    mut int count ← 0
+    let [?, middle, ?] ← [next(mut count), next(mut count), next(mut count)]
+    console.out ⇇ "§ §\n"(middle, count)
+}
+
++++ text stdout
+2 3

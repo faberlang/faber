@@ -1,0 +1,48 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/trapping_word_test.rs::policy_float_math_methods_compute_as_on_the_bare_float"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A trapping or saturating float cell reads as an ordinary float of its
+# width: the extremum twins and the float math methods compute as on the
+# bare carrier, and the cell policy applies only where a value is stored.
+main {
+    let trapping<f32> y ← 1.5
+    let trapping<f32> z ← 2.5
+    console.out ⇇ "§\n"(y.maximum(z))
+    console.out ⇇ "§\n"(y.minimum(z))
+    console.out ⇇ "§\n"(y ⊔ z)
+    console.out ⇇ "§\n"(y ⊓ z)
+    console.out ⇇ "§\n"(y.sqrt())
+    console.out ⇇ "§\n"(y.abs())
+    let saturating<f32> a ← 1.5
+    let saturating<f32> b ← 2.5
+    console.out ⇇ "§\n"(a.maximum(b))
+    console.out ⇇ "§\n"(a.minimum(b))
+    console.out ⇇ "§\n"(a ⊔ b)
+    console.out ⇇ "§\n"(a ⊓ b)
+    console.out ⇇ "§\n"(a.sqrt())
+    let trapping<f64> w ← 2.25
+    console.out ⇇ "§\n"(w.maximum(3.5))
+    console.out ⇇ "§\n"(w.minimum(3.5))
+}
+
++++ text stdout
+2.5
+1.5
+2.5
+1.5
+1.2247449
+1.5
+2.5
+1.5
+2.5
+1.5
+1.2247449
+3.5
+2.25

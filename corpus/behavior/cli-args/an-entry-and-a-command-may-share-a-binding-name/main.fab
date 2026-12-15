@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-program/src/mir/cli_plan_test.rs::package_mir_cli_entry_and_command_may_share_a_binding_name"
+locale = "en"
+
+[case]
+args = ["greet", "Ian"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ command { name = "greet" }
+@ operand { type = string, binding = name }
+fn greet() args args → void {
+    console.out ⇇ "§\n"(args.name)
+}
+
+@ cli { name = "tool" }
+@ option { binding = verbose, long = "verbose", type = bool, global = true }
+main args args {
+}
+
++++ text stdout
+Ian

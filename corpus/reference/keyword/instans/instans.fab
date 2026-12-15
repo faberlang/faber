@@ -1,0 +1,117 @@
++++ toml
+embed = true
+term = "instans"
+explains = ["instans"]
+kind = "keyword"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "named_import", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "redde_stmt", "conversio_expr", "incipit_stmt", "fixum_decl", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "adfirma_stmt", "equality", "equality_tail", "comparison", "expression", "literal", "nota_stmt"]
+productions = ["base_type", "type_arguments"]
+category = "type"
+canonical = true
+summary = "Absolute point-in-time primitive with precision contract."
+syntax = "instans | instans<ms> | instans<us> | instans<ns>"
+related = ["↦", "⊥", "textus"]
+locale = "en"
+no_expected = "nondeterministic-by-design"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+An instant is a point on the UTC time line, recorded as a count of ticks of a
+fixed resolution since the epoch. The precision marker picks the tick:
+\texttt{instant<ms>}, \texttt{instant<us>} and \texttt{instant<ns>} count
+milliseconds, microseconds and nanoseconds, and a bare \texttt{instant} counts
+seconds. Changing precision rescales the tick count, so narrowing drops the
+finer part and widening is exact:
+\[
+  \texttt{ns} \to \texttt{ms}:\; t \mapsto t / 10^{6}\ \text{(remainder dropped)},
+  \qquad
+  \texttt{ms} \to \texttt{ns}:\; t \mapsto t \cdot 10^{6}.
+\]
+Widening is therefore implicit, and narrowing needs \texttt{↦}. Text with a
+numeric offset normalizes to the same UTC instant, and the wire form printed by
+\texttt{↦ string} carries exactly the fractional digits of the precision
+(none, three, six or nine). Two instants compare at the coarser operand's
+precision. The clock, \texttt{tempus.now()} from \texttt{norma:time}, reads at
+nanosecond precision.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Read the clock once at full precision, then narrow at the point of use:
+        \texttt{nanos ↦ instant<ms>}.
+  \item Parse wire text at the precision you intend to keep:
+        \texttt{carrier ↦ instant<us>}.
+  \item Compare at the declared precision when sub-tick differences must not
+        matter.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Narrowing without \texttt{↦} (\texttt{E0900}):}
+        \texttt{let instant<ms> m ← n} from an \texttt{instant<ns>} is
+        refused; write \texttt{n ↦ instant<ms>}.
+  \item \textbf{Inventing a precision (\texttt{E0516}):} only \texttt{ms},
+        \texttt{us} and \texttt{ns} are markers; seconds is the bare
+        \texttt{instant}.
+  \item \textbf{Using \texttt{∷} instead of \texttt{↦} (\texttt{E1435}):} a
+        dynamic value cannot be asserted into an \texttt{instant} at compile
+        time; extract it with a conversion.
+  \item \textbf{Leaving a parse unhandled (\texttt{E1138}):}
+        \texttt{s ↦ instant} can fail, so outside \texttt{main} it needs a
+        \texttt{⊥} default or a \texttt{⇥} channel.
+  \item \textbf{Doing arithmetic on instants (\texttt{E1208}):}
+        \texttt{m + 1} is refused; an instant is a point, not a number.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+import from "norma:time" let tempus
+
+fn epoch_wire(instant t) → string {
+    return t ↦ string
+}
+
+main {
+    let instant<ns> nanos ← tempus.now()
+    let instant secunda ← nanos ↦ instant
+    let instant<ms> millis ← nanos ↦ instant<ms>
+    let instant<us> micros ← nanos ↦ instant<us>
+
+    let value utc ← "1979-05-27T07:32:00Z"
+    let value offset ← "1979-05-27T03:32:00-04:00"
+    let instant parsed ← utc ↦ instant
+    let instant normalized ← offset ↦ instant
+    assert parsed ≡ normalized panic "offset ingest normalizes to UTC instant"
+
+    let value carrier ← "1979-05-27T07:32:00.123456Z"
+    let instant<us> fromToml ← carrier ↦ instant<us>
+    assert fromToml ↦ string ≡ "1979-05-27T07:32:00.123456Z" panic "emit honors micros contract"
+
+    let value leftWire ← "1979-05-27T07:32:00.123456Z"
+    let value rightWire ← "1979-05-27T07:32:00.123999Z"
+    let instant<ns> left ← leftWire ↦ instant<ns>
+    let instant<ns> right ← rightWire ↦ instant<ns>
+    assert left ≢ right panic "sub-millisecond bits differ at nanosecond precision"
+    let instant<ms> leftMs ← left ↦ instant<ms>
+    let instant<ms> rightMs ← right ↦ instant<ms>
+    assert leftMs ≡ rightMs panic "same millisecond at declared ms precision"
+
+    let instant<ns> fine ← parsed ↦ instant<ns>
+    let instant<ms> coarse ← fine ↦ instant<ms>
+    let instant seconds ← fine ↦ instant
+    assert seconds ↦ string ≡ "1979-05-27T07:32:00Z" panic "narrow to seconds strips sub-second wire"
+    let instant<ms> wider ← secunda ↦ instant<ms>
+    assert wider ≼ millis panic "cross-precision comparison at coarser operand"
+
+    let string wire ← epoch_wire(parsed)
+    let value replayCarrier ← "1979-05-27T07:32:00Z"
+    let instant roundtrip ← replayCarrier ↦ instant
+    assert roundtrip ≡ parsed panic "wire parse-back matches UTC valor extract"
+    assert wire ≡ "1979-05-27T07:32:00Z" panic "seconds-precision wire emit"
+    console.out ⇇ "§ § § § § § §\n"(wire, secunda, millis, micros, nanos, fromToml, coarse)
+}

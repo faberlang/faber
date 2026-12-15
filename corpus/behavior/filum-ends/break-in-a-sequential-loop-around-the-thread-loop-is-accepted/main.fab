@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/filum_ends_test.rs::break_in_a_sequential_loop_around_the_thread_loop_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum
+@ publica
+functio k(varia tensor<f32, [4]> out, de tensor<f32, [4]> src) → vacuum {
+    itera ab 1 … 3 sit round {
+        itera ex src apud [i] filum lane sit value {
+            out[i] ← value
+        }
+
+        si round ≡ 2 {
+            rumpe
+        }
+    }
+}

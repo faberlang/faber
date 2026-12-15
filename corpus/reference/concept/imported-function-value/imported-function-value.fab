@@ -1,0 +1,29 @@
++++ toml
+embed = true
+term = "imported_function_value"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "selective_import", "import_value_binding", "named_import", "functio_decl", "param_list", "parameter", "function_type", "type_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "fixum_decl", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "function"
+canonical = false
+summary = "An imported function may be passed as a function value through either a selective import or a module namespace."
+syntax = "run(report) | run(io.report)"
+related = ["function", "import", "function type"]
+locale = "en"
+
++++ faber
+import from "./io" let { report }
+
+import from "./io"
+
+fn run((string) → void sink) → void {
+    sink("hello")
+}
+
+main {
+    run(report)
+    run(io.report)
+}
+
++++ text stdout
+hello
+hello

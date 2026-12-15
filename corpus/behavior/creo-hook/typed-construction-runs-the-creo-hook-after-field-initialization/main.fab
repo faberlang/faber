@@ -1,0 +1,42 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/creo_hook_test.rs::typed_construction_runs_the_creo_hook_after_field_initialization"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Terminus {
+    mut int valor = 0
+
+    fn creo() → void {
+        if self.valor ≻ 100 {
+            self.valor ← 100
+        }
+    }
+}
+
+class Circulus {
+    mut int radius = 1
+    mut int diameter = 0
+
+    fn creo() → void {
+        self.diameter ← self.radius * 2
+    }
+}
+
+main {
+    let Terminus inside ← Terminus { valor = 50 }
+    console.out ⇇ "§\n"(inside.valor)
+    let Terminus clamped ← Terminus { valor = 200 }
+    console.out ⇇ "§\n"(clamped.valor)
+    let Circulus c ← Circulus { radius = 5 }
+    console.out ⇇ "§\n"(c.diameter)
+}
+
++++ text stdout
+50
+100
+10

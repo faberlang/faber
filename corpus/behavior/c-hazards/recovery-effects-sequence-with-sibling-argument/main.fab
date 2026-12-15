@@ -1,0 +1,35 @@
++++ toml
+origin = "crates/radix-hir-c/src/conversio_test.rs::conversion_recovery_effect_is_sequenced_with_its_sibling"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn recover() → int {
+    console.out ⇇ "§\n"("recovery")
+    return 7
+}
+
+fn sibling() → int {
+    console.out ⇇ "§\n"("sibling")
+    return 8
+}
+
+fn combine(int left, int right) → int {
+    return left * 10 + right
+}
+
+main {
+    console.out ⇇ "§\n"(combine("x" ↦ int ⊥ recover(), sibling()))
+    console.out ⇇ "§\n"(combine("4" ↦ int ⊥ recover(), sibling()))
+}
+
++++ text stdout
+recovery
+sibling
+78
+sibling
+48

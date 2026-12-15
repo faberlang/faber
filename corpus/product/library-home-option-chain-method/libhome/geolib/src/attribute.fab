@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+class Attribute {
+    mut string name
+    mut int count
+
+    fn scalar_count() → int {
+        return self.count
+    }
+}

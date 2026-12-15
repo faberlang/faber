@@ -1,0 +1,14 @@
++++ toml
+origin = "narrow complex tensor flatten clif decline"
+locale = "en"
+
+[case.targets.clif-jit.expect]
+exit_nonzero = true
+stderr_contains = ["E0002", "complex tensor flatten"]
+
++++ faber
+main {
+    let list<cf32> cells ← [cf32 { re ← 1.0, im ← 2.0 }]
+    let tensor<cf32, [1]> t ← cells ↦ tensor<cf32, [1]>
+    print t.flatten()
+}

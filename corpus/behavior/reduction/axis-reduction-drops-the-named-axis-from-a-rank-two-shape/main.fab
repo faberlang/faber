@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::axis_reduction_drops_the_named_axis_from_a_rank_two_shape"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio rows(tensor<f32, [2, 3]> g) → tensor<f32, [2]> {
+    redde g.summa(axis 1)
+}
+
+functio columns(tensor<f32, [2, 3]> g) → tensor<f32, [3]> {
+    redde g.summa(axis 0)
+}
+
+functio means(tensor<f32, [2, 3]> g) → tensor<f32, [2]> {
+    redde g.mean(axis 1)
+}

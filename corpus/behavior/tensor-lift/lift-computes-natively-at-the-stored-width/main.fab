@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/radix-mir-clif/src/kernel/collective_test.rs::tensor_lift_arithmetic_computes_natively_in_binary32"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A binary32 lift computes at the stored width: a subnormal half underflows to
+# zero, near-overflow multiply reaches infinity, inexact divide takes the
+# binary32 result, and a binary64 tensor keeps binary64 precision.
+incipit {
+    sit tensor<f32, [1]> tiny ← [1.4e-45] ↦ tensor<f32, [1]>
+    sit tensor<f32, [1]> underflow ← tiny * 0.5
+    console.out ⇇ "§\n"(underflow.flatten())
+    sit tensor<f32, [1]> large ← [3.4028235e38] ↦ tensor<f32, [1]>
+    sit tensor<f32, [1]> overflow ← large * 1.9999999
+    console.out ⇇ "§\n"(overflow.flatten())
+    sit tensor<f32, [1]> one ← [1.0] ↦ tensor<f32, [1]>
+    sit tensor<f32, [1]> third ← one / 3.0
+    console.out ⇇ "§\n"(third.flatten())
+    sit tensor<f64, [2]> full ← [1.0, 3.0] ↦ tensor<f64, [2]>
+    sit tensor<f64, [2]> full_third ← full / 3.0
+    console.out ⇇ "§\n"(full_third.flatten())
+}
+
++++ text stdout
+[0.0]
+[inf]
+[0.33333334]
+[0.3333333333333333, 1.0]

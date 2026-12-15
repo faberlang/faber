@@ -1,0 +1,117 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# A lane body with a serial inner loop over a small constant range.
+#
+#   faber run --device cpu      radix/corpus/acceptance/c4-lane-inner-loop
+#   faber run --device metal    radix/corpus/acceptance/c4-lane-inner-loop
+#
+# `sum_after` stores after the inner loop, so the inner loop is not the last
+# statement of the lane body. `sum_inside` stores inside the inner loop, so
+# the inner range loop is the last statement of the lane body. Both compute
+# v * (1 + 2 + 3 + 4) = 10 * v per lane; row_looped writes each source value
+# across its row, scaled by [1, 2, 3, 4]. row_repeated reads and rewrites each
+# cell of the lane's own row four times in a serial inner loop. components
+# writes all six columns of the lane's own row in straight-line code, with no
+# inner loop. Every route prints the same five lines. The inner loops lower as
+# ordinary loops, never as another lane region, whatever span the HIR lowerer
+# happens to give them.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-lane-inner-loop
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+@ public
+kernel sum_after(tensor<f32, [6]> src, mut tensor<f32, [6]> out) → void {
+    for from src at [s] thread lane let v {
+        mut f32 acc ← 0.0
+
+        for exclusive 4 let k {
+            acc ← acc + v * ((k + 1) ↦ f32)
+        }
+
+        out[[s]] ← acc
+    }
+}
+
+@ public
+kernel sum_inside(tensor<f32, [6]> src, mut tensor<f32, [6]> out) → void {
+    for from src at [s] thread lane let v {
+        mut f32 acc ← 0.0
+
+        for exclusive 4 let k {
+            acc ← acc + v * ((k + 1) ↦ f32)
+            out[[s]] ← acc
+        }
+    }
+}
+
+@ public
+kernel row_looped(tensor<f32, [6]> src, mut tensor<f32, [6, 4]> out) → void {
+    for from src at [s] thread lane let v {
+        for exclusive 4 let c {
+            out[[s, c]] ← v * ((c + 1) ↦ f32)
+        }
+    }
+}
+
+@ public
+kernel row_repeated(tensor<f32, [6]> src, mut tensor<f32, [6, 4]> out) → void {
+    for from src at [s] thread lane let v {
+        for exclusive 4 let c {
+            out[[s, c]] ← out[[s, c]] + v
+        }
+    }
+}
+
+@ public
+kernel components(tensor<f32, [6]> src, mut tensor<f32, [6, 6]> out) → void {
+    for from src at [s] thread lane let v {
+        out[[s, 0]] ← v
+        out[[s, 1]] ← v * 2.0
+        out[[s, 2]] ← v * 3.0
+        out[[s, 3]] ← v * 4.0
+        out[[s, 4]] ← v * 5.0
+        out[[s, 5]] ← v * 6.0
+    }
+}
+
+main {
+    let tensor<f32, [6]> src ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] ↦ tensor<f32, [6]>
+    mut tensor<f32, [6]> a ← tf32[6] {}
+    mut tensor<f32, [6]> b ← tf32[6] {}
+    mut tensor<f32, [6, 4]> rows ← tf32[6, 4] {}
+    mut tensor<f32, [6, 4]> repeated ← tf32[6, 4] {}
+    mut tensor<f32, [6, 6]> parts ← tf32[6, 6] {}
+
+    do device {
+        sum_after(src, mut a)
+        sum_inside(src, mut b)
+        row_looped(src, mut rows)
+        row_repeated(src, mut repeated)
+        components(src, mut parts)
+    }
+    catch err {
+        console.out ⇇ "§\n"( err)
+    }
+
+    console.out ⇇ "§\n"( a)
+    console.out ⇇ "§\n"( b)
+    console.out ⇇ "§\n"( rows)
+    console.out ⇇ "§\n"( repeated)
+    console.out ⇇ "§\n"( parts)
+}
+
++++ text stdout
+[10.0, 20.0, 30.0, 40.0, 50.0, 60.0]
+[10.0, 20.0, 30.0, 40.0, 50.0, 60.0]
+[1.0, 2.0, 3.0, 4.0, 2.0, 4.0, 6.0, 8.0, 3.0, 6.0, 9.0, 12.0, 4.0, 8.0, 12.0, 16.0, 5.0, 10.0, 15.0, 20.0, 6.0, 12.0, 18.0, 24.0]
+[1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0, 3.0, 3.0, 3.0, 3.0, 4.0, 4.0, 4.0, 4.0, 5.0, 5.0, 5.0, 5.0, 6.0, 6.0, 6.0, 6.0]
+[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 3.0, 6.0, 9.0, 12.0, 15.0, 18.0, 4.0, 8.0, 12.0, 16.0, 20.0, 24.0, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 6.0, 12.0, 18.0, 24.0, 30.0, 36.0]

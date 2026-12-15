@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/itera_binder_test.rs::nested_multi_binder_range_still_refuses_filum"
+locale = "la"
+diagnostics = ["E0648"]
+
++++ faber
+functio bad() → vacuum {
+    itera ante 4, ante 4 filum lane sit i, j cum k {
+    }
+}

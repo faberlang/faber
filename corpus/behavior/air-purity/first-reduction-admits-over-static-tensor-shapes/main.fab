@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/air_purity_test.rs::first_reduction_admits_over_static_tensor_shapes"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# `reducta via prima`: the first reduction admits on the AIR lane over a
+# statically bounded source; every other reduction stays outside the subset.
+
+@ radix { lane = "air" }
+functio elige(tf32[4] x) → fractus ∪ nihil {
+    redde reducta via prima ex x sit v {
+        redde v ≻ 0.0
+    }
+}
+
+@ radix { lane = "air" }
+functio elige_vacuum(tf32[0] x) → fractus ∪ nihil {
+    redde reducta via prima ex x sit v {
+        redde v ≻ 0.0
+    }
+}
+
+@ radix { lane = "air" }
+functio elige_matrix(tf32[2, 2] x) → fractus ∪ nihil {
+    redde reducta via prima ex x apud [i, j] sit v {
+        redde v ≻ 0.0
+    }
+}

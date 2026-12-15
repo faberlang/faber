@@ -1,0 +1,46 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_nota_multi_arg_collections_fixture"
+term = "nota"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "call_expr", "call_suffix", "argument_list", "argument", "nota_stmt", "expression", "literal"]
+category = "console"
+canonical = false
+summary = "A console format joins arguments, inline list literals included, on one line."
+syntax = "console.out ⇇ \"§ §\\n\"(1, [2])"
+related = ["nota", "scribe"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# console.out — Multi-argument output with inline collection literals.
+# =============================================================================
+#
+# What this teaches:
+#   • Space joining — format placeholders separated by spaces produce ONE line.
+#   • Collection literals — an inline list literal renders in list shape, like any other argument.
+#
+# Common mistakes:
+#   • Forgetting the spaces between placeholders when joining multiple values.
+#
+# See also: nota, scribe
+# =============================================================================
+
+main {
+    console.out ⇇ "§ §\n"(1, [2])
+    console.out ⇇ "§ §\n"([1], [2])
+    console.out ⇇ "§ §\n"(2, [1])
+    console.out ⇇ "§ § §\n"(1, [2], 3.5)
+}
+
++++ text stdout
+1 [2]
+[1] [2]
+2 [1]
+1 [2] 3.5
+
++++ text stderr

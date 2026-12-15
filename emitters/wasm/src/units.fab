@@ -1,0 +1,523 @@
++++ toml
+locale = "en"
+
++++ faber
+# Multi-unit HIR graph indexing: discovers package.json local modules,
+# carried (providers ...) units, (libraries ...) provenance entries,
+# and cross-module struct aliases from (resolver (file-interfaces ...)).
+
+import from "norma:sexp"
+
+import from "./hir"
+
+import from "./package" let pkg
+
+@ public
+class UnitImportNs {
+    let int local_def_id
+    let string binding_name
+    let string raw_path
+    mut int target_unit
+}
+
+@ public
+class UnitImportSel {
+    let int local_def_id
+    let string exported_name
+    let string raw_path
+    mut int target_unit
+}
+
+@ public
+class UnitItemRef {
+    let int def_id
+    let string name
+    let int annots_node
+    let int payload_node
+}
+
+@ public
+class UnitStructAlias {
+    let int local_def_id
+    let int target_unit
+    let string struct_name
+    let int fields_node
+    mut int canonical_sidx
+}
+
+@ public
+class UnitEnumAlias {
+    let int local_def_id
+    let int target_unit
+    let string enum_name
+    let int variants_node
+}
+
+@ public
+class UnitInfo {
+    let int unit_id
+    let int tree_idx
+    let string canonical_key
+    let bool is_entry
+    let bool is_local_module
+    let int root_node
+    let int mod_node
+    let int items_node
+    let int entry_node
+    let int resolver_node
+    let int libraries_node
+    let list<int> type_nodes
+    let list<pkg.PackageEdge> local_edges
+    mut list<int> console_defs
+    mut list<UnitImportNs> ns_imports
+    mut list<UnitImportSel> sel_imports
+    mut list<UnitItemRef> fn_items
+    mut list<UnitItemRef> const_items
+    mut list<UnitItemRef> struct_items
+    mut list<UnitItemRef> enum_items
+    mut list<UnitStructAlias> struct_aliases
+    mut list<UnitEnumAlias> enum_aliases
+}
+
+@ public
+class UnitGraph {
+    let list<sexp.Tree> trees
+    let list<UnitInfo> units
+}
+
+fn make_unit_info(int unit_id, int tree_idx, string canonical_key, bool is_entry, bool is_local_module, sexp.Tree htree, int root_node, list<pkg.PackageEdge> local_edges) → UnitInfo {
+    let int mod_node ← hir.find_child_by_tag(htree, root_node, "module")
+    let list<int> mod_kids ← hir.kids_or_empty(htree, mod_node)
+    let int items_node ← when mod_kids.length() ≽ 2 then mod_kids[1] else -1
+    let int entry_node ← when mod_kids.length() ≽ 3 then mod_kids[2] else -1
+    let int resolver_node ← hir.find_child_by_tag(htree, root_node, "resolver")
+    let int libraries_node ← hir.find_child_by_tag(htree, root_node, "libraries")
+    let list<int> type_nodes ← hir.extract_type_nodes(htree, root_node)
+    return UnitInfo { unit_id ← unit_id, tree_idx ← tree_idx, canonical_key ← canonical_key, is_entry ← is_entry, is_local_module ← is_local_module, root_node ← root_node, mod_node ← mod_node, items_node ← items_node, entry_node ← entry_node, resolver_node ← resolver_node, libraries_node ← libraries_node, type_nodes ← type_nodes, local_edges ← local_edges, console_defs ← [], ns_imports ← [], sel_imports ← [], fn_items ← [], const_items ← [], struct_items ← [], enum_items ← [], struct_aliases ← [], enum_aliases ← [] }
+}
+
+fn find_unit_by_key(list<UnitInfo> units, string key) → int {
+    if key.length() ≡ 0 then return -1
+
+    for range 0 ‥ units.length() let i {
+        if units[i].canonical_key ≡ key then return i
+    }
+
+    return -1
+}
+
+fn has_int(list<int> xs, int target) → bool {
+    for from xs let x {
+        if x ≡ target then return true
+    }
+
+    return false
+}
+
+fn has_ns_def(list<UnitImportNs> xs, int def_id) → bool {
+    for from xs let x {
+        if x.local_def_id ≡ def_id then return true
+    }
+
+    return false
+}
+
+fn has_sel_def(list<UnitImportSel> xs, int def_id) → bool {
+    for from xs let x {
+        if x.local_def_id ≡ def_id then return true
+    }
+
+    return false
+}
+
+fn has_alias_def(list<UnitStructAlias> xs, int def_id) → bool {
+    for from xs let x {
+        if x.local_def_id ≡ def_id then return true
+    }
+
+    return false
+}
+
+fn index_import_payload(sexp.Tree htree, mut UnitInfo u, int payload) → void {
+    let list<int> ks ← hir.kids_or_empty(htree, payload)
+
+    if ks.length() ≺ 5 then return
+
+    let string path ← hir.string_atom_text(htree, ks[1])
+    let list<int> iks ← hir.kids_or_empty(htree, ks[3])
+    let bool is_selective ← hir.parse_bool_atom(htree, ks[4])
+
+    for range 1 ‥ iks.length() let i {
+        let list<int> entry ← hir.kids_or_empty(htree, iks[i])
+
+        if entry.length() ≺ 3 then continue
+
+        let int def_id ← hir.decode_def_id(htree, entry[1])
+        let string name ← hir.string_atom_text(htree, entry[2])
+
+        if path ≡ "norma:console" {
+            if ¬ has_int(u.console_defs, def_id) {
+                u.console_defs.append(def_id)
+            }
+        }
+        elif is_selective {
+            u.sel_imports.append(UnitImportSel { local_def_id ← def_id, exported_name ← name, raw_path ← path, target_unit ← -1 })
+        }
+        else {
+            u.ns_imports.append(UnitImportNs { local_def_id ← def_id, binding_name ← name, raw_path ← path, target_unit ← -1 })
+        }
+    }
+}
+
+fn index_unit_decl(sexp.Tree htree, mut UnitInfo u, int def_id, int def_node, int annots, int payload) → void {
+    let string kind ← hir.head_sym(htree, payload)
+    let list<int> pks ← hir.kids_or_empty(htree, payload)
+
+    if kind ≡ "import" {
+        index_import_payload(htree, mut u, payload)
+        return
+    }
+
+    if pks.length() ≺ 2 then return
+
+    let UnitItemRef item ← UnitItemRef { def_id ← def_id, name ← hir.string_atom_text(htree, pks[1]), annots_node ← annots, payload_node ← payload }
+
+    switch kind {
+        case "function" { u.fn_items.append(item) }
+        case "constant" { u.const_items.append(item) }
+        case "struct" {
+            if ¬hir.is_builtin_def(htree, def_node) {
+                u.struct_items.append(item)
+            }
+        }
+        case "enum" {
+            if ¬hir.is_builtin_def(htree, def_node) {
+                u.enum_items.append(item)
+            }
+        }
+        default {}
+    }
+}
+
+fn index_unit_items(sexp.Tree htree, mut UnitInfo u) → void {
+    let list<int> iks ← hir.kids_or_empty(htree, u.items_node)
+
+    for range 1 ‥ iks.length() let i {
+        let list<int> ks ← hir.kids_or_empty(htree, iks[i])
+
+        if ks.length() ≺ 5 then continue
+
+        let int def_id ← hir.decode_def_id(htree, ks[2])
+        index_unit_decl(htree, mut u, def_id, ks[2], ks[3], ks[4])
+    }
+}
+
+fn index_library_bindings(sexp.Tree htree, mut UnitInfo u, int bindings_node) → void {
+    let list<int> bks ← hir.kids_or_empty(htree, bindings_node)
+
+    for range 1 ‥ bks.length() let i {
+        let list<int> row ← hir.kids_or_empty(htree, bks[i])
+
+        if row.length() ≺ 4 then continue
+
+        let int local_def ← hir.decode_def_id(htree, row[2])
+        let string pkey ← hir.library_identity_key(htree, row[3])
+
+        if pkey ≡ "norma:console" {
+            if ¬ has_int(u.console_defs, local_def) {
+                u.console_defs.append(local_def)
+            }
+        }
+        elif pkey.length() ≻ 0 and ¬ has_ns_def(u.ns_imports, local_def) {
+            u.ns_imports.append(UnitImportNs { local_def_id ← local_def, binding_name ← "", raw_path ← pkey, target_unit ← -1 })
+        }
+    }
+}
+
+fn index_library_items(sexp.Tree htree, mut UnitInfo u, int items_node) → void {
+    let list<int> iks ← hir.kids_or_empty(htree, items_node)
+
+    for range 1 ‥ iks.length() let i {
+        let list<int> row ← hir.kids_or_empty(htree, iks[i])
+
+        if row.length() ≺ 5 then continue
+
+        let int item_def ← hir.decode_def_id(htree, row[2])
+        let string pkey ← hir.library_identity_key(htree, row[3])
+        let string ename ← hir.string_atom_text(htree, row[4])
+
+        if pkey.length() ≻ 0 and pkey ≢ "norma:console" and ¬ has_sel_def(u.sel_imports, item_def) {
+            u.sel_imports.append(UnitImportSel { local_def_id ← item_def, exported_name ← ename, raw_path ← pkey, target_unit ← -1 })
+        }
+    }
+}
+
+fn index_unit_libraries(sexp.Tree htree, mut UnitInfo u) → void {
+    if u.libraries_node ≺ 0 then return
+
+    let int bindings_node ← hir.find_child_by_tag(htree, u.libraries_node, "bindings")
+
+    if bindings_node ≽ 0 {
+        index_library_bindings(htree, mut u, bindings_node)
+    }
+
+    let int items_node ← hir.find_child_by_tag(htree, u.libraries_node, "items")
+
+    if items_node ≽ 0 {
+        index_library_items(htree, mut u, items_node)
+    }
+}
+
+fn discover_unit_providers(sexp.Tree htree, UnitInfo parent, mut list<UnitInfo> units) → void {
+    let int provs_node ← hir.find_child_by_tag(htree, parent.root_node, "providers")
+
+    if provs_node ≺ 0 then return
+
+    let list<int> pks ← hir.kids_or_empty(htree, provs_node)
+
+    for range 1 ‥ pks.length() let i {
+        let list<int> row ← hir.kids_or_empty(htree, pks[i])
+
+        if row.length() ≺ 3 then continue
+
+        let string raw_key ← hir.string_atom_text(htree, row[1])
+        let int carriage ← row[2]
+
+        if raw_key ≡ "norma:console" or hir.head_sym(htree, carriage) ≢ "unit" then continue
+
+        let string canon ← hir.normalize_unit_key(parent.canonical_key, raw_key)
+
+        if find_unit_by_key(units, canon) ≽ 0 then continue
+
+        let bool is_local ← ¬ raw_key.contains(":")
+        let int uid ← units.length()
+        units.append(make_unit_info(uid, parent.tree_idx, canon, false, is_local, htree, carriage, []))
+    }
+}
+
+fn resolve_import_target(list<UnitInfo> units, UnitInfo u, string raw_path, string binding_name) → int {
+    if binding_name.length() ≻ 0 {
+        for from u.local_edges let edge {
+            if edge.binding ≡ binding_name {
+                let string edge_key ← hir.normalize_unit_key("", edge.target_source)
+                let int hit ← find_unit_by_key(units, edge_key)
+
+                if hit ≽ 0 then return hit
+            }
+        }
+    }
+
+    let string canon ← hir.normalize_unit_key(u.canonical_key, raw_path)
+    return find_unit_by_key(units, canon)
+}
+
+fn resolve_unit_imports(list<UnitInfo> units, mut UnitInfo u) → void {
+    for range 0 ‥ u.ns_imports.length() let i {
+        let UnitImportNs ns ← u.ns_imports[i]
+        u.ns_imports[i].target_unit ← resolve_import_target(units, u, ns.raw_path, ns.binding_name)
+    }
+
+    for range 0 ‥ u.sel_imports.length() let i {
+        let UnitImportSel sel ← u.sel_imports[i]
+        u.sel_imports[i].target_unit ← resolve_import_target(units, u, sel.raw_path, "")
+    }
+}
+
+fn match_package_module_path(sexp.Tree htree, list<UnitInfo> units, int ident_node) → int {
+    let list<int> ks ← hir.kids_or_empty(htree, ident_node)
+
+    if ks.length() ≺ 4 or hir.string_atom_text(htree, ks[1]) ≢ "package" then return -1
+
+    let list<int> mks ← hir.kids_or_empty(htree, ks[3])
+    mut list<string> segs ← []
+
+    for range 1 ‥ mks.length() let i {
+        segs.append(hir.string_atom_text(htree, mks[i]))
+    }
+
+    if segs.length() ≡ 0 then return -1
+
+    let string suffix ← segs.join("/")
+
+    for range 0 ‥ units.length() let i {
+        let string ck ← units[i].canonical_key
+
+        if ck ≡ suffix or ck.ends_with("/" + suffix) then return i
+    }
+
+    return -1
+}
+
+fn resolve_interface_target(sexp.Tree htree, list<UnitInfo> units, UnitInfo u, string iface_key, int iface_node) → int {
+    for from u.ns_imports let ns {
+        if ns.target_unit ≽ 0 and (ns.binding_name ≡ iface_key or ns.raw_path ≡ iface_key) {
+            return ns.target_unit
+        }
+    }
+
+    for from u.sel_imports let sel {
+        if sel.target_unit ≽ 0 and sel.raw_path ≡ iface_key then return sel.target_unit
+    }
+
+    let int ident_node ← hir.find_child_by_tag(htree, iface_node, "identity")
+
+    if ident_node ≽ 0 {
+        let string id_key ← hir.interface_identity_key(htree, ident_node)
+        let int hit ← find_unit_by_key(units, id_key)
+
+        if hit ≽ 0 then return hit
+
+        let int pkg_hit ← match_package_module_path(htree, units, ident_node)
+
+        if pkg_hit ≽ 0 then return pkg_hit
+    }
+
+    return find_unit_by_key(units, iface_key)
+}
+
+fn has_enum_alias_def(list<UnitEnumAlias> xs, int def_id) → bool {
+    for from xs let x {
+        if x.local_def_id ≡ def_id then return true
+    }
+
+    return false
+}
+
+fn index_interface_enum(sexp.Tree htree, mut UnitInfo u, int target_unit, string ename, int payload) → void {
+    let list<int> eks ← hir.kids_or_empty(htree, payload)
+
+    if eks.length() ≺ 3 then return
+
+    let int local_def ← hir.decode_def_id(htree, eks[1])
+    let int variants_node ← hir.find_child_by_tag(htree, payload, "variants")
+
+    if local_def ≽ 0 and ¬has_enum_alias_def(u.enum_aliases, local_def) {
+        u.enum_aliases.append(UnitEnumAlias { local_def_id ← local_def, target_unit ← target_unit, enum_name ← ename, variants_node ← variants_node })
+    }
+
+    if variants_node ≺ 0 then return
+
+    let list<int> vks ← hir.kids_or_empty(htree, variants_node)
+
+    for range 1 ‥ vks.length() let vi {
+        let list<int> vk ← hir.kids_or_empty(htree, vks[vi])
+
+        if vk.length() ≺ 4 then continue
+
+        let int vdef ← hir.decode_def_id(htree, vk[1])
+        let string vname ← hir.string_atom_text(htree, vk[2])
+        let string full_name ← «§::§»(ename, vname)
+
+        if vdef ≽ 0 and ¬has_alias_def(u.struct_aliases, vdef) {
+            u.struct_aliases.append(UnitStructAlias { local_def_id ← vdef, target_unit ← target_unit, struct_name ← full_name, fields_node ← vk[3], canonical_sidx ← -1 })
+        }
+    }
+}
+
+fn index_interface_row(sexp.Tree htree, mut UnitInfo u, int target_unit, int row_node) → void {
+    let list<int> row ← hir.kids_or_empty(htree, row_node)
+
+    if row.length() ≺ 3 then return
+
+    let string sname ← hir.string_atom_text(htree, row[1])
+    let int payload ← row[2]
+    let string pkind ← hir.head_sym(htree, payload)
+
+    if pkind ≡ "enum" {
+        index_interface_enum(htree, mut u, target_unit, sname, payload)
+        return
+    }
+
+    if pkind ≢ "struct" then return
+
+    let list<int> sks ← hir.kids_or_empty(htree, payload)
+
+    if sks.length() ≺ 3 then return
+
+    let int local_def ← hir.decode_def_id(htree, sks[1])
+    let int fields_node ← hir.find_child_by_tag(htree, payload, "fields")
+
+    if local_def ≽ 0 and ¬has_alias_def(u.struct_aliases, local_def) {
+        u.struct_aliases.append(UnitStructAlias { local_def_id ← local_def, target_unit ← target_unit, struct_name ← sname, fields_node ← fields_node, canonical_sidx ← -1 })
+    }
+}
+
+fn index_interface_structs(sexp.Tree htree, list<UnitInfo> units, mut UnitInfo u, string iface_key, int iface_node) → void {
+    let int exports_node ← hir.find_child_by_tag(htree, iface_node, "exports")
+
+    if exports_node ≺ 0 then return
+
+    let int target_unit ← resolve_interface_target(htree, units, u, iface_key, iface_node)
+    let list<int> eks ← hir.kids_or_empty(htree, exports_node)
+
+    for range 1 ‥ eks.length() let i {
+        index_interface_row(htree, mut u, target_unit, eks[i])
+    }
+}
+
+fn index_unit_struct_aliases(sexp.Tree htree, list<UnitInfo> units, mut UnitInfo u) → void {
+    if u.resolver_node ≺ 0 then return
+
+    let int fis_node ← hir.find_child_by_tag(htree, u.resolver_node, "file-interfaces")
+
+    if fis_node ≺ 0 then return
+
+    let list<int> rows ← hir.kids_or_empty(htree, fis_node)
+
+    for range 1 ‥ rows.length() let i {
+        let list<int> row ← hir.kids_or_empty(htree, rows[i])
+
+        if row.length() ≺ 3 then continue
+
+        let string iface_key ← hir.string_atom_text(htree, row[1])
+        index_interface_structs(htree, units, mut u, iface_key, row[2])
+    }
+}
+
+@ public
+fn build_unit_graph(pkg.LoadedPackage loaded) → UnitGraph {
+    mut list<sexp.Tree> trees ← []
+    mut list<UnitInfo> units ← []
+
+    for from loaded.units let pu {
+        trees.append(pu.tree)
+    }
+
+    # Unit 0 is always the entry module.
+    let pkg.PackageUnit entry_pu ← loaded.units[loaded.entry_idx]
+    let string entry_key ← hir.normalize_unit_key("", entry_pu.source)
+    units.append(make_unit_info(0, loaded.entry_idx, entry_key, true, true, trees[loaded.entry_idx], trees[loaded.entry_idx].root, entry_pu.local_edges))
+
+    for range 0 ‥ loaded.units.length() let i {
+        if i ≡ loaded.entry_idx then continue
+
+        let pkg.PackageUnit pu ← loaded.units[i]
+        let string ukey ← hir.normalize_unit_key("", pu.source)
+        let int uid ← units.length()
+        units.append(make_unit_info(uid, i, ukey, false, true, trees[i], trees[i].root, pu.local_edges))
+    }
+
+    # BFS: index each unit's items/imports/libraries and discover nested (providers ...) units.
+    mut int ui ← 0
+
+    for ∞ while ui ≺ units.length() {
+        let int tidx ← units[ui].tree_idx
+        let sexp.Tree htree ← trees[tidx]
+        index_unit_items(htree, mut units[ui])
+        index_unit_libraries(htree, mut units[ui])
+        discover_unit_providers(htree, units[ui], mut units)
+        ui ← ui + 1
+    }
+
+    # Resolve cross-unit import edges and struct aliases once all units are registered.
+    for range 0 ‥ units.length() let i {
+        resolve_unit_imports(units, mut units[i])
+    }
+
+    for range 0 ‥ units.length() let i {
+        let sexp.Tree htree ← trees[units[i].tree_idx]
+        index_unit_struct_aliases(htree, units, mut units[i])
+    }
+
+    return UnitGraph { trees ← trees, units ← units }
+}

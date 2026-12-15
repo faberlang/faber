@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/radix-hir-swift/src/expr/inf_test.rs::inf_extrema_execute"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Extrema, abs and sign over mixed bounded and `inf` carriers: a bounded
+# `numerus` argument widens into an `inf` receiver method exactly.
+
+incipit {
+    sit inf big ← 18446744073709551616
+    sit inf small ← 5
+    sit inf neg ← -big
+    sit numerus bounded ← 6
+    console.out ⇇ "§\n"(big.maximus(bounded))
+    console.out ⇇ "§\n"(big.maximus(small))
+    console.out ⇇ "§\n"(big.minimus(small))
+    console.out ⇇ "§\n"(neg.abs())
+    console.out ⇇ "§\n"(neg.sign())
+    console.out ⇇ "§\n"(big.sign())
+}
+
++++ text stdout
+18446744073709551616
+18446744073709551616
+5
+18446744073709551616
+-1
+1

@@ -1,0 +1,59 @@
++++ toml
+locale = "en"
+summary = "Reverse-AD activation companions propagate a non-unit upstream gradient."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ radix { lane = "air" }
+@ radix backward "sqrt_sum_backward"
+fn sqrt_sum(tensor<f32, [3]> x) → f32 {
+    return x.sqrt().sum()
+}
+
+@ radix { lane = "air" }
+@ radix backward "relu_sum_backward"
+fn relu_sum(tensor<f32, [4]> x) → f32 {
+    return x.relu().sum()
+}
+
+@ radix { lane = "air" }
+@ radix backward "gelu_sum_backward"
+fn gelu_sum(tensor<f32, [1]> x) → f32 {
+    return x.gelu().sum()
+}
+
+main {
+    let tensor<f32, [3]> x ← [1.0, 4.0, 16.0] ↦ tensor<f32, [3]>
+    let _ gs ← sqrt_sum_backward(x, null, 2.0)
+    let tensor<f32, [3]> ds ← gs[0]
+    console.out ⇇ "§\n"(ds[[0]])
+    console.out ⇇ "§\n"(ds[[1]])
+    console.out ⇇ "§\n"(ds[[2]])
+
+    let tensor<f32, [4]> y ← [0.5, 0.0, 1.0, -1.0] ↦ tensor<f32, [4]>
+    let _ gr ← relu_sum_backward(y, null, 2.0)
+    let tensor<f32, [4]> dr ← gr[0]
+    console.out ⇇ "§\n"(dr[[0]])
+    console.out ⇇ "§\n"(dr[[1]])
+    console.out ⇇ "§\n"(dr[[2]])
+    console.out ⇇ "§\n"(dr[[3]] ≡ 0.0)
+
+    let tensor<f32, [1]> z ← [0.0] ↦ tensor<f32, [1]>
+    let _ gg ← gelu_sum_backward(z, null, 2.0)
+    let tensor<f32, [1]> dg ← gg[0]
+    console.out ⇇ "§\n"(dg[[0]])
+}
+
++++ text stdout
+1.0
+0.5
+0.25
+2.0
+0.0
+2.0
+true
+1.0

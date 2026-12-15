@@ -1,0 +1,12 @@
+functio helper(f32 x) → f32 {
+    redde x + 1.0
+}
+
+functio host(f32 x) → f32 {
+    redde helper(x)
+}
+
+@ nucleum
+functio k(f32 x) → f32 {
+    redde helper(x)
+}

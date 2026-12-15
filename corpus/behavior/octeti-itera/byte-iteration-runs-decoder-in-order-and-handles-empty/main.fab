@@ -1,0 +1,45 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/octeti_itera_test.rs::byte_iteration_runs_decoder_in_order_and_handles_empty"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Value iteration over `octeti` (`lista<b8>`) binds a `b8`; the number
+# comes from an explicit `↦ u8`. Bytes arrive in order and an empty list
+# iterates zero times.
+functio byte_list(lista<b8> input) → lista<u8> {
+    varia lista<u8> out ← vacua
+
+    itera ex input sit byte {
+        out.appende(byte ↦ u8)
+    }
+
+    redde out
+}
+
+incipit {
+    sit lista<b8> input ← |00 7f 80 ff 00|
+    sit lista<u8> copied ← byte_list(input)
+    console.out ⇇ "§\n"(copied.longitudo())
+
+    itera ex copied sit byte {
+        console.out ⇇ "§\n"(byte)
+    }
+
+    console.out ⇇ "§\n"(input[3] ↦ u8)
+    console.out ⇇ "§\n"(byte_list(||).longitudo())
+}
+
++++ text stdout
+5
+0
+127
+128
+255
+0
+255
+0

@@ -1,0 +1,16 @@
++++ toml
+locale = "la"
+diagnostics = ["E1631"]
+
++++ faber
+functio malum<signatus I>(I x) → I {
+    fixum I zero = I.MAX - I.MAX
+    fixum I quotiens = I.MAX / zero
+    redde quotiens
+}
+
+functio valor() → i32 {
+    redde malum<i32>(0)
+}
+
+incipit {}

@@ -1,0 +1,36 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Each kernel reads f32 cells, widens them per lane, combines in f64 and
+# narrows on the way back to the f32 output buffer. No widened input or
+# intermediate buffer exists: the casts ride the lane program of the consumer.
+@ kernel
+@ public
+fn combine(tensor<f32, [2]> src, tensor<f32, [2]> bias) → tensor<f32, [2]> {
+    return ((src ↠ f64) + (bias ↠ f64)) ↠ f32
+}
+
+@ kernel
+@ public
+fn widen(tensor<f32, [2]> src) → tensor<f32, [2]> {
+    return (src ↠ f64) ↠ f32
+}
+
+main {
+    let tensor<f32, [2]> src ← [1.5, -2.0] ↦ tensor<f32, [2]>
+    let tensor<f32, [2]> bias ← [1.0, 4.0] ↦ tensor<f32, [2]>
+    let _ fused ← combine(src, bias)
+    let _ standalone ← widen(src)
+    console.out ⇇ "§ §\n"(fused[0], fused[1])
+    console.out ⇇ "§ §\n"(standalone[0], standalone[1])
+}
+
++++ text stdout
+2.5 2.0
+1.5 -2.0

@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-parser/src/nucleum_annotation_test.rs::rejects_removed_lane_even_when_the_value_is_not_a_string"
+locale = "la"
+diagnostics = ["E0351"]
+
++++ faber
+@ nucleum lane 1
+functio k() → vacuum { }

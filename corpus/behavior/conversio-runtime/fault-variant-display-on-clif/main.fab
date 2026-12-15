@@ -1,0 +1,27 @@
++++ toml
+locale = "la"
+
+[build]
+target = "clif"
+
++++ faber
+importa ex "norma:console"
+
+ordo A {
+    One
+}
+
+incipit {
+    varia ConversioFault failed ← finge ConversioFault.Failed { from = "textus", to = "numerus" }
+    varia ConversioFault range ← finge ConversioFault.OutOfRange { from = "fractus", to = "numerus" }
+    console.out ⇇ "§\n"(failed)
+    console.out ⇇ "§\n"(range)
+    console.out ⇇ "§\n"(A.One)
+    console.out ⇇ "§\n"("plain text")
+}
+
++++ text stdout
+[ERR016] text to integer conversion failed
+[ERR017] float to integer conversion out of range
+A.One
+plain text

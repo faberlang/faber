@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/equality_exact_types_test.rs::ref_view_field_read_exact_equality_uses_carrier_type"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Euler {
+    varia textus order
+}
+
+functio same(de Euler value) → bivalens {
+    redde value.order ≢ "XYZ"
+}

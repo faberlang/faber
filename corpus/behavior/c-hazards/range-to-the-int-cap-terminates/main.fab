@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-hir-c/src/range_test.rs::an_inclusive_walk_to_the_cap_uses_the_checked_native_counter"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut int visits ← 0
+
+    for range 9223372036854775805 … 9223372036854775807 let i {
+        visits ← visits + 1
+    }
+
+    console.out ⇇ "§\n"(visits)
+
+    for inclusive 9223372036854775807 let i {
+        if i ≡ 3 {
+            break
+        }
+    }
+
+    console.out ⇇ "§\n"("done")
+}
+
++++ text stdout
+3
+done

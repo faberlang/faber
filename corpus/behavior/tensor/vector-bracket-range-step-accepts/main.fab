@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_bracket_test.rs::vector_bracket_range_step_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio passus(vector<f32, [4]> v) → vector<f32, [2]> {
+    sit vector<f32, [2]> w ← v[0 ‥ 4 per 2]
+    redde w
+}

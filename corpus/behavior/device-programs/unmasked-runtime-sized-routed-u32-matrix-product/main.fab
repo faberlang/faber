@@ -1,0 +1,74 @@
++++ toml
+origin = "radix-kir-lower: unmasked runtime-sized routed integer matrix product"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The lane fills narrow a run-time index arithmetic result to `u32`; the lane
+# index is not proven to fit (and `1 - r` may be negative), so each conversion
+# carries an inline default.
+@ kernel
+@ public
+fn fill_weights<size E, size R, size K>(mut tensor<u32, [E, R, K]> w) → void {
+    for from w at [e, r, j] thread lane let old {
+        w[[e, r, j]] ← (e * R * K + r * K + j + 1) ↦ u32 ⊥ 0
+    }
+}
+
+@ kernel
+@ public
+fn fill_inputs<size R, size K>(mut tensor<u32, [R, K]> x) → void {
+    for from x at [r, j] thread lane let old {
+        x[[r, j]] ← (r * K + j + 1) ↦ u32 ⊥ 0
+    }
+}
+
+@ kernel
+@ public
+fn fill_routes<size R>(mut tensor<u32, [R]> route) → void {
+    for from route at [r] thread lane let old {
+        route[[r]] ← (1 - r) ↦ u32 ⊥ 0
+    }
+}
+
+@ kernel
+@ public
+fn routed_matmul<size E, size R, size K>(tensor<u32, [E, R, K]> w, tensor<u32, [R, K]> x, tensor<u32, [R]> route, mut tensor<u32, [R]> y) → void {
+    for from y at [r] thread lane let old {
+        let i32 e ← route[[r]] ↦ i32 ⊥ 0
+        mut u32 total ← 0
+
+        for exclusive K let j {
+            total ← total + w[[e, r, j]] * x[[r, j]]
+        }
+
+        y[[r]] ← total
+    }
+}
+
+main {
+    let int expert_count ← 2
+    let int row_count ← 2
+    let int inner_count ← 2
+    let size E ← expert_count
+    let size R ← row_count
+    let size K ← inner_count
+    mut tensor<u32, [E, R, K]> w ← tensor<u32, [E, R, K]> {}
+    mut tensor<u32, [R, K]> x ← tensor<u32, [R, K]> {}
+    mut tensor<u32, [R]> route ← tensor<u32, [R]> {}
+    mut tensor<u32, [R]> y ← tensor<u32, [R]> {}
+    fill_weights(mut w)
+    fill_inputs(mut x)
+    fill_routes(mut route)
+    routed_matmul(w, x, route, mut y)
+    console.out ⇇ "§\n"(y[[0]])
+    console.out ⇇ "§\n"(y[[1]])
+}
+
++++ text stdout
+17
+25

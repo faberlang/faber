@@ -1,0 +1,25 @@
++++ toml
+embed = true
+term = "⇇"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "assignment", "transfer", "expression", "ternary", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "incipit_stmt", "literal"]
+category = "tensor"
+canonical = false
+summary = "Copy-into rejects a strided tensor view as the target."
+syntax = "strided view target"
+related = ["tensor", "⇇"]
+locale = "en"
+diagnostics = ["E1554"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+# A stepped slice is strided and must not be a copy-into target.
+
+fn fill(mut tf32[4, 2] base, tf32[2, 2] source) → void {
+    base.slice(0, 4, 2) ⇇ source
+}
+
+main {}

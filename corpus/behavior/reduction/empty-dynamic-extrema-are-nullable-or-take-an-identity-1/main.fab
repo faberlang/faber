@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::empty_dynamic_extrema_are_nullable_or_take_an_identity"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio maximum<magnitudo N>(tensor<f32, [N]> xs) → f32 ∪ nihil {
+    redde reducta via maxima ex xs apud [i]
+}
+
+functio minimum<magnitudo N>(tensor<f32, [N]> xs, f32 identity) → f32 {
+    redde reducta via minima ex xs vel identity
+}

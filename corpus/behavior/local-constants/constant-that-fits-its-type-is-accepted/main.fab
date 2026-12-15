@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/local_constants_test.rs::constant_that_fits_its_type_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f() → numerus {
+    fixum u8 d = 200
+    redde 0
+}

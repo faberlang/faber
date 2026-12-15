@@ -1,0 +1,11 @@
++++ toml
+locale = "pt-BR"
+
++++ faber
+importe de "norma:console"
+
+# Fault: fullwidth digit in a numeric literal (LEX004 unexpected_character).
+principal {
+  seja inteiro quantidade ← ７
+  console.out ⇇ "§\n"( quantidade)
+}

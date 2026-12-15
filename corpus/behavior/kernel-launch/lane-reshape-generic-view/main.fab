@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel generic_view<size Rows>(tensor<f32, [8]> src, mut tensor<f32, [Rows, 4]> out) → void {
+    assert (Rows ↦ int) * 4 ≡ 8
+    let tensor<f32, [Rows, 4]> view ← src.reshape([Rows, 4])
+
+    for from out at [row, col] thread lane {
+        out[[row, col]] ← view[[row, col]]
+    }
+}
+
+main {
+    let tensor<f32, [8]> src ← [10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0] ↦ tensor<f32, [8]>
+    mut tensor<f32, [2, 4]> out ← tf32[2, 4] {}
+    generic_view(src, mut out)
+    console.out ⇇ "§\n"(out[[0, 3]])
+    console.out ⇇ "§\n"(out[[1, 0]])
+    console.out ⇇ "§\n"(out[[1, 3]])
+}
+
++++ text stdout
+13.0
+14.0
+17.0

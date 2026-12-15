@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    let i128 x ← 18446744073709551617
+    let i256 y ← (x * x)
+    let i512 z ← y * y
+    console.write_line("§"(x))
+    console.write_line("§"(y))
+    console.write_line("§"(z))
+    console.write_line("§"(z ⇒ 128))
+    console.write_line("§"(x ⊻ (x ⇒ 64)))
+    console.write_line("§"(x ↦ int ⊥ 7))
+}

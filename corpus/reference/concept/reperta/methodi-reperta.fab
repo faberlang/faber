@@ -1,0 +1,94 @@
++++ toml
+embed = true
+term = "reperta"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "argument_list", "argument", "clausura_expr", "clausura_params", "clausura_param", "comparison", "equality", "equality_tail", "call_expr", "call_suffix", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "list"
+summary = "List predicate search: find returns the first element whose predicate holds, or none; it visits elements in order and stops at the first match, like any."
+syntax = "<lista>.find(<predicate>)"
+related = ["quilibet", "omnia", "filtrata", "primus", "inventa"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# reperta — list predicate search (en `find`).
+# =============================================================================
+#
+# What this teaches:
+#   • `xs.find(fn (int x) ∴ x ≻ 10)` returns `int ∪ none`: the first element, in
+#     list order, for which the closure is true; `none` when nothing matches
+#     or the list is empty.
+#   • The predicate runs once per element, left to right, and stops at the
+#     first match, exactly as `xs.any(…)` does: no element after the match is
+#     visited.
+#   • `find` on a list and `find` on a regex (see regex/find.fab) are
+#     different methods; the receiver type picks between them.
+#
+# Common mistakes:
+#   • Expecting `find` to return the index; it returns the element.
+#   • Reading the result without handling `none`: even a list that is never
+#     empty may have no match.
+#   • Reaching for `reduce via first`: that form is for tensors and matrices
+#     and runs the predicate on every element.
+#
+# See also: any, all, filter, first
+# =============================================================================
+
+fn watch(int x) → bool {
+    console.out ⇇ "§\n"("visit §"(x))
+    return x ≻ 10
+}
+
+main {
+    let list<int> xs ← [3, 12, 7, 15]
+
+    # First match in list order, not the largest or the last.
+    let int ∪ none hit ← xs.find(fn (int x) ∴ x ≻ 10)
+    console.out ⇇ "§\n"(hit)
+    console.out ⇇ "§\n"(hit ≡ null)
+    console.out ⇇ "§\n"(hit ≢ null)
+
+    # No match: none.
+    let int ∪ none miss ← xs.find(fn (int x) ∴ x ≻ 100)
+    console.out ⇇ "§\n"(miss)
+    console.out ⇇ "§\n"(miss ≡ null)
+    console.out ⇇ "§\n"(miss ≢ null)
+
+    # An empty list never matches; its first element is also none.
+    let list<int> empty_values ← empty
+    console.out ⇇ "§\n"(empty_values.find(fn (int x) ∴ x ≻ 0))
+    let int ∪ none first_empty ← empty_values.first()
+    console.out ⇇ "§\n"(first_empty ≡ null)
+    console.out ⇇ "§\n"(first_empty ≢ null)
+
+    # The result is an ordinary option: a default through `coalesce`.
+    console.out ⇇ "§\n"(xs.find(fn (int x) ∴ x ≻ 100) coalesce (-1))
+
+    # Evaluation order is any's: visit 3, visit 12, then stop.
+    console.out ⇇ "§\n"(xs.any(fn (int x) ∴ watch(x)))
+    let int ∪ none seen ← xs.find(fn (int x) ∴ watch(x))
+    console.out ⇇ "§\n"(seen)
+}
+
++++ text stdout
+12
+false
+true
+none
+true
+false
+none
+true
+false
+-1
+visit 3
+visit 12
+true
+visit 3
+visit 12
+12

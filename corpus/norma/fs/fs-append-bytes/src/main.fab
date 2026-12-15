@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+main {
+    let string path ← fs.join([fs.temp_dir(), "norma-fs-append-bytes-§.bin"(process.pid())])
+    fs.write_bytes(path, |de ad be ef|)
+    fs.append_bytes(path, |00 ff c0|)
+    fs.append_bytes(path, ||)
+    fs.append_bytes(path, |80 01|)
+    assert fs.read_bytes(path) ≡ |de ad be ef 00 ff c0 80 01|
+    assert fs.byte_length(path) ≡ 9
+    fs.delete(path)
+    console.out ⇇ "append bytes ok\n"
+}
+
++++ text stdout
+append bytes ok

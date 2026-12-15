@@ -1,0 +1,6 @@
++++ toml
+locale = "la"
+diagnostics = ["E1859"]
+
++++ faber
+incipit { itera ex [1, 2] filum ordered sit x { } }

@@ -1,0 +1,52 @@
++++ toml
+locale = "en"
+
++++ faber
+fn pack<size B>(ref list<f32> values) → tf32[B,2] ⇥ string {
+    if values.length() ≢ B then throw "bad length"
+
+    mut tf32[B,2] out ← tf32[B,2] {}
+
+    for from values at [i] let value {
+        out[[i,0]] ← value
+    }
+
+    return out
+}
+
+main {
+    let list<f32> values ← [1.0,2.0]
+    let size B ← values.length()
+
+    do {
+        let _ packed ← pack<size B>(values)
+        assert packed[[0,0]] ≡ (1.0 ∷ f32)
+        assert packed[[1,0]] ≡ (2.0 ∷ f32)
+    } catch err {
+        panic err
+    }
+
+    let list<f32> values3 ← [3.0,4.0,5.0]
+    let size C ← values3.length()
+
+    do {
+        let _ packed ← pack<size C>(values3)
+        assert packed[[2,0]] ≡ (5.0 ∷ f32)
+    } catch err {
+        panic err
+    }
+
+    do {
+        let _ packed ← pack<size B>(values3)
+        panic "expected length error"
+    } catch err {
+        assert err ≡ "bad length"
+    }
+
+    do {
+        let _ packed ← pack<size 2>(values)
+        assert packed[[1,0]] ≡ (2.0 ∷ f32)
+    } catch err {
+        panic err
+    }
+}

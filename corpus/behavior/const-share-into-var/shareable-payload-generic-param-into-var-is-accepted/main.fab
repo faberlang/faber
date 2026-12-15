@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/const_share_into_var_test.rs::shareable_payload_generic_param_into_var_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio prend<T>(T p) → numerus {
+    varia T q ← p
+    redde 0
+}
+
+incipit {
+}

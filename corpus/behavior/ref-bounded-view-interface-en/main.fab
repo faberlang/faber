@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+interface Selector {
+    fn choose(ref list<int, [4]> a, ref list<int, [4]> b, bool flag) → ref list<int, [4]>
+}
+class Pick implements Selector {
+    fn choose(ref list<int, [4]> a, ref list<int, [4]> b, bool flag) → ref list<int, [4]> {
+        return when flag then a else b
+    }
+}
+main {
+    let Selector selector ← Pick {}
+    mut list<int, [4]> a ← [1]
+    mut list<int, [4]> b ← [2]
+    ref list<int, [4]> view ← selector.choose(a, b, false)
+    console.out ⇇ "§\n"(view[0])
+    a[0] ← 3
+    b[0] ← 4
+    console.out ⇇ "§\n"(a[0])
+    console.out ⇇ "§\n"(b[0])
+}
+
++++ text stdout
+2
+3
+4

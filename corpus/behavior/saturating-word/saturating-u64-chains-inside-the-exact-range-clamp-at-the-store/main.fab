@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::saturating_u64_intermediates_must_lie_in_the_exact_range"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "saturating u64 chains inside the exact range clamp at the store" {
+    proba "top - 5 + 3" {
+        varia saturatus<u64> top ← 18446744073709551615
+        sit saturatus<u64> r ← top - 5 + 3
+        adfirma r ≡ 18446744073709551613
+    }
+    proba "0 - 5 + 3 clamps to 0" {
+        varia saturatus<u64> z ← 0
+        sit saturatus<u64> r ← z - 5 + 3
+        adfirma r ≡ 0
+    }
+}

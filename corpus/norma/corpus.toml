@@ -1,0 +1,52 @@
+version = 1
+cases_dir = "."
+embedded_only = true
+
+[targets.rust]
+
+[targets.clif]
+emit = "clif"
+extension = "o"
+runtime = "../../runtime/clif"
+prepare = ["cargo", "build", "--release", "--locked", "--manifest-path", "{runtime}/Cargo.toml", "--target-dir", "{workspace}/clif-target"]
+build = ["{suite}/../../scripta/clif-link", "{source}", "{workspace}/clif-target/release/libfaber_rt_clif.a", "{artifact}"]
+run = ["{artifact}"]
+
+[targets.c]
+mode = "emit"
+emit = "c"
+emit_threads = true
+
+[targets.python]
+mode = "emit"
+emit = "python"
+extension = "py"
+emit_threads = true
+
+[targets.go]
+emit = "go"
+extension = "go"
+emit_threads = true
+runtime = "../../runtime/go"
+build = ["go", "build", "-buildvcs=false", "-o", "{artifact}", "."]
+run = ["{artifact}"]
+
+[targets.go.files]
+"go.mod" = """
+module normago
+
+go 1.22
+
+require faber/rt v0.0.0
+replace faber/rt => {runtime}
+"""
+
+[targets.ts]
+# Every case is a package: build it with `faber build -t ts` and run the
+# printed bin/<name>.js through package_run.
+product = true
+emit = "ts"
+extension = "ts"
+emit_threads = true
+run = ["node", "{case_dir}/main.js"]
+package_run = ["node", "{artifact}"]

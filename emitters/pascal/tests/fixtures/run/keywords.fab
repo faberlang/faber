@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
++++ faber
+fn system(int otherwise) → int {
+    let int bitpacked ← otherwise + 1
+    return bitpacked
+}
+
+fn math(int specialize) → int {
+    let int dispinterface ← specialize * 2
+    let int cppclass ← dispinterface + 1
+    let int generic ← cppclass + 1
+    return generic
+}
+
+main {
+    let int constref ← 4
+    let int public ← 2
+    let int external ← 3
+    let int export ← 4
+    let int cvar ← 5
+    print system(constref)
+    print math(constref)
+    print constref + public + external + export + cvar
+}

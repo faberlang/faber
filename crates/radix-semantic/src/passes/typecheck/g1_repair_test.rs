@@ -1,0 +1,252 @@
+//! d11-6 G1 repair: defects the G1 audit found in the typecheck half of
+//! rulings 8, 10, 12, 16, 17, 20, 21 and 22. Each test failed before its fix.
+
+use super::test_support::{self, analyze_ok_la, assert_accepts_la, assert_rejects_with_id_la};
+use crate::types::Type;
+use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
+use radix_hir::{
+    HirConversionTarget, HirExpression, HirExpressionKind, HirLiteral, HirStoreKind, HirStoreSite,
+};
+use radix_types::{NumericWidth, Primitive};
+
+/// Implicit store nodes and integer literal types found in analyzed HIR.
+#[derive(Default)]
+struct Probe {
+    stores: Vec<HirStoreSite>,
+    literals: Vec<(u64, radix_types::TypeId)>,
+}
+
+impl HirVisitor for Probe {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if let HirExpressionKind::Conversion {
+            target: HirConversionTarget::Type(_),
+            implicit: Some(site),
+            ..
+        } = &expr.kind
+        {
+            self.stores.push(site.clone());
+        }
+        if let (HirExpressionKind::Literal(HirLiteral::Int(v)), Some(ty)) = (&expr.kind, expr.ty) {
+            self.literals.push((*v, ty));
+        }
+        walk_expr(self, expr);
+    }
+}
+
+fn probe(source: &str) -> (Probe, test_support::AnalyzedFixture) {
+    let result = analyze_ok_la(source);
+    let mut probe = Probe::default();
+    walk_program(&mut probe, result.hir.as_ref().expect("hir"));
+    (probe, result)
+}
+
+fn kinds(source: &str) -> Vec<HirStoreKind> {
+    probe(source).0.stores.iter().map(|s| s.kind).collect()
+}
+
+// ---------------------------------------------------------------------------
+// 1. Float constants outside the finite range (ruling 20(2))
+// ---------------------------------------------------------------------------
+
+#[test]
+fn float_literal_beside_a_float_outside_the_finite_range_is_rejected() {
+    for (ty, literal) in [("f32", "1e40"), ("f16", "70000.0"), ("bf16", "1e39")] {
+        let source = format!("incipit {{\nsit {ty} x ← 1.5\nnota x + {literal}\n}}\n");
+        assert_rejects_with_id_la(
+            &source,
+            radix_diagnostics::DiagnosticId::FloatConstantOutOfRange,
+        );
+        let slot = format!("incipit {{\nsit {ty} y ← {literal}\nnota y\n}}\n");
+        assert_rejects_with_id_la(
+            &slot,
+            radix_diagnostics::DiagnosticId::FloatConstantOutOfRange,
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Exactness is representability, not a magnitude limit (ruling 20(1))
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// 2. Calls and conditionals into a narrower slot get the store node
+// ---------------------------------------------------------------------------
+
+const BIG: &str = "functio big() → numerus { redde 300 }\n";
+
+#[test]
+fn call_result_into_a_narrower_slot_is_a_checked_store() {
+    let decl = format!("{BIG}incipit {{\nsit u8 x ← big()\nnota x\n}}\n");
+    assert_eq!(kinds(&decl), vec![HirStoreKind::Declaration]);
+    let assign = format!("{BIG}incipit {{\nvaria u8 x ← 1\nx ← big()\nnota x\n}}\n");
+    assert_eq!(kinds(&assign), vec![HirStoreKind::Assignment]);
+    let arg = format!(
+        "{BIG}functio take(u8 v) → vacuum {{\n    nota v\n}}\nincipit {{\ntake(big())\n}}\n"
+    );
+    assert_eq!(kinds(&arg), vec![HirStoreKind::Argument]);
+}
+
+#[test]
+fn method_result_into_a_narrower_slot_is_a_checked_store() {
+    let source = "genus Q {\n    functio m() → numerus {\n        redde 300\n    }\n}\n\
+                  functio take(u8 v) → vacuum {\n    nota v\n}\n\
+                  functio go(Q q) → vacuum {\n    sit u8 x ← q.m()\n    take(q.m())\n    nota x\n}\n";
+    assert_eq!(
+        kinds(source),
+        vec![HirStoreKind::Declaration, HirStoreKind::Argument]
+    );
+}
+
+#[test]
+fn call_as_a_parameter_default_is_a_checked_store() {
+    let source = format!("{BIG}functio f(u8 v vel big()) → u8 {{\n    redde v\n}}\n");
+    assert_eq!(kinds(&source), vec![HirStoreKind::ParameterDefault]);
+}
+
+#[test]
+fn conditional_into_a_narrower_slot_is_a_checked_store() {
+    let mixed = "incipit {\nsit numerus n ← 300\nsit bivalens c ← verum\n\
+                 sit u8 x ← c ✓ n ✗ 1\nnota x\n}\n";
+    assert_eq!(kinds(mixed), vec![HirStoreKind::Declaration]);
+    let branches = "incipit {\nsit u8 a ← 200\nsit u16 b ← 300\n\
+                    sit bivalens c ← falsum\nsit u8 x ← c ✓ a ✗ b\nnota x\n}\n";
+    assert_eq!(kinds(branches), vec![HirStoreKind::Declaration]);
+}
+
+#[test]
+fn conditional_that_fits_the_slot_needs_no_node() {
+    let source = "incipit {\nsit u8 a ← 200\nsit u8 b ← 3\n\
+                  sit bivalens c ← falsum\nsit u8 x ← c ✓ a ✗ b\nnota x\n}\n";
+    assert_eq!(kinds(source), [] as [radix_hir::HirStoreKind; 0]);
+}
+
+// ---------------------------------------------------------------------------
+// 3. Constant-only expressions are computed exactly, then shaped to the slot
+// ---------------------------------------------------------------------------
+
+#[test]
+fn constant_expressions_take_a_word_slot_after_exact_evaluation() {
+    for source in [
+        "incipit {\nsit saturatus<u8> z ← 0 - 1 + 2\nnota z\n}\n",
+        "incipit {\nsit saturatus<u8> z ← 300 - 100\nnota z\n}\n",
+        "incipit {\nsit saturatus<u8> z ← 250 * 2 / 2\nnota z\n}\n",
+        "incipit {\nsit modulus<u8> u ← 300 - 50\nnota u\n}\n",
+        "incipit {\nsit saturatus<i8> s ← 3 - 10\nnota s\n}\n",
+    ] {
+        assert_accepts_la(source);
+    }
+}
+
+#[test]
+fn folded_word_constant_carries_the_exact_value_and_the_slot_type() {
+    let (probe, result) = probe("incipit {\nsit saturatus<u8> z ← 300 - 100\nnota z\n}\n");
+    assert_eq!(probe.stores, [] as [radix_hir::HirStoreSite; 0]);
+    let (value, ty) = probe.literals[0];
+    assert_eq!(value, 200);
+    assert!(matches!(
+        result.types.get(ty),
+        Type::SaturatingWord(NumericWidth::U8)
+    ));
+}
+
+#[test]
+fn constant_expression_that_overflows_a_word_slot_follows_its_policy() {
+    // 300 does not fit `saturatus<u8>`: the exact value clamps at the store.
+    assert_eq!(
+        kinds("incipit {\nsit saturatus<u8> z ← 100 + 200\nnota z\n}\n"),
+        vec![HirStoreKind::Declaration]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 4. A constant negative shift count
+// ---------------------------------------------------------------------------
+
+#[test]
+fn constant_negative_shift_count_is_a_compile_error() {
+    for source in [
+        "incipit {\nsit u8 a ← 1\nnota a ⇐ -1\n}\n",
+        "incipit {\nsit u8 a ← 1\nnota a ⇒ -3\n}\n",
+        "incipit {\nnota 1 ⇐ -1\n}\n",
+    ] {
+        assert_rejects_with_id_la(source, radix_diagnostics::DiagnosticId::ShiftCountNegative);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6. A constant that cannot fit compares exactly
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// 7. Ruling 16: an integer quotient into a float slot points at `÷`
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// 8. Constant arguments carry the parameter type; i64::MIN is a literal
+// ---------------------------------------------------------------------------
+
+#[test]
+fn constant_argument_carries_the_parameter_type() {
+    let source = "functio f(u8 v) → u8 { redde v }\nincipit {\nnota f(200)\n}\n";
+    let (probe, result) = probe(source);
+    assert_eq!(probe.stores, [] as [radix_hir::HirStoreSite; 0]);
+    let (value, ty) = probe
+        .literals
+        .iter()
+        .copied()
+        .find(|(v, _)| *v == 200)
+        .unwrap();
+    assert_eq!(value, 200);
+    assert!(matches!(
+        result.types.get(ty),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U8)
+    ));
+}
+
+// ---------------------------------------------------------------------------
+// 9. prior work: typed u64 and typed signed values join losslessly at i128
+// ---------------------------------------------------------------------------
+
+const U64_AND_I8: &str = "sit u64 a ← 18446744073709551615\n\
+                          sit i8 b ← -1\nsit bivalens c ← verum\n";
+
+fn with_mix(body: &str) -> String {
+    format!("incipit {{\n{U64_AND_I8}{body}\n}}\n")
+}
+
+#[test]
+fn u64_with_a_signed_type_joins_in_a_conditional() {
+    assert_accepts_la(&with_mix("sit _ x ← c ✓ a ✗ b\nnota x"));
+}
+
+#[test]
+fn u64_with_a_signed_type_joins_in_bitwise_operators() {
+    for op in ["∧", "∨", "⊻"] {
+        assert_accepts_la(&with_mix(&format!("sit _ x ← a {op} b\nnota x")));
+    }
+    assert_accepts_la(&with_mix("sit i64 x ← a ∨ b\nnota x"));
+}
+
+#[test]
+fn u64_with_a_signed_type_joins_in_a_collection_literal() {
+    assert_accepts_la(&with_mix("sit _ xs ← [a, b]\nnota xs"));
+    assert_accepts_la(&with_mix("sit _ xs ← [b, a]\nnota xs"));
+}
+
+#[test]
+fn u64_with_an_untyped_constant_still_joins() {
+    let head = "sit u64 x ← 5\nsit bivalens c ← verum\n";
+    for body in [
+        "nota x - 1",
+        "nota c ✓ x ✗ 0",
+        "nota x ∨ 1",
+        "nota x ⊻ 3",
+        "nota x ∧ -1",
+        "sit _ xs ← [x, 0]\nnota xs",
+        "sit _ xs ← [0, 1, x]\nnota xs",
+        "sit _ y ← c ✓ 0 ✗ x\nnota y",
+        "sit _ xs ← [x, -1]\nnota xs",
+    ] {
+        assert_accepts_la(&format!("incipit {{\n{head}{body}\n}}\n"));
+    }
+}

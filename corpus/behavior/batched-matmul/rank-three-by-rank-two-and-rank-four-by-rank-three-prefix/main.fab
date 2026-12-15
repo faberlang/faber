@@ -1,0 +1,34 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/lib_test.rs::tensor_batched_matmul_rank3_and_rank4_prefix_rhs"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A rank-3 receiver times a plain matrix multiplies each batch entry; a
+# rank-4 receiver times a rank-3 right side repeats each right matrix across
+# the last batch axis.
+main {
+    let list<f32> l3 ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    let tf32[2, 2, 2] a ← l3 ↦ tensor<f32, [2, 2, 2]>
+    let list<f32> r2 ← [1.0, 1.0]
+    let tf32[2, 1] b ← r2 ↦ tensor<f32, [2, 1]>
+    let tf32[2, 2, 1] c ← a.matmul(b)
+    console.out ⇇ "§\n"(c.flatten())
+    console.out ⇇ "§\n"(c.shape())
+    let tf32[2, 2, 1, 2] d ← l3 ↦ tensor<f32, [2, 2, 1, 2]>
+    let list<f32> r3 ← [1.0, 1.0, 1.0, 1.0]
+    let tf32[2, 2, 1] e ← r3 ↦ tensor<f32, [2, 2, 1]>
+    let tf32[2, 2, 1, 1] f ← d.matmul(e)
+    console.out ⇇ "§\n"(f.flatten())
+    console.out ⇇ "§\n"(f.shape())
+}
+
++++ text stdout
+[3.0, 7.0, 11.0, 15.0]
+[2, 2, 1]
+[3.0, 7.0, 11.0, 15.0]
+[2, 2, 1, 1]

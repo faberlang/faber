@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:json"
+
+main {
+    do {
+        let json doc ← json.parse("{\"bmp\":\"\\u03BB\",\"pair\":\"\\uD834\\uDD1E\"}")
+        let map<string, value> root ← (doc ↦ value) ↦ map<string, value>
+        console.out ⇇ "§\n"(root.get("bmp") ↦ string)
+        console.out ⇇ "§\n"(root.get("pair") ↦ string)
+    }
+    catch err {
+        console.out ⇇ "§\n"("parse failed")
+    }
+}
+
++++ text stdout
+λ
+𝄞

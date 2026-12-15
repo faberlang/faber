@@ -1,0 +1,52 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio put(numerus i) → vacuum ⇥ textus {
+    varia matrix<f32, [2, 2]> m ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>
+    m.ponde([0, i], 8.0)
+    console.out ⇇ "§\n"(m)
+}
+
+incipit {
+    varia matrix<f32, [2, 2]> m ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>
+    sit numerus far ← 5
+    sit numerus below ← 0 - 1
+
+    fac {
+        m.ponde([far, 0], 9.0)
+    }
+    cape err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    fac {
+        m.ponde([0, below], 9.0)
+    }
+    cape err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    console.out ⇇ "§\n"(m)
+
+    fac {
+        put(1)
+        put(far)
+        console.out ⇇ "§\n"("unreachable")
+    }
+    cape err {
+        console.out ⇇ "§\n"(err)
+    }
+}
+
++++ text stdout
+tensor set invalid index
+tensor set invalid index
+[[1.0, 2.0], [3.0, 4.0]]
+[[1.0, 8.0], [3.0, 4.0]]
+tensor set invalid index

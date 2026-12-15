@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/index_param_value_test.rs::rope_norm_rejects_literal_dimension_in_runtime_value_slot"
+locale = "la"
+diagnostics = ["E1239"]
+
++++ faber
+functio rotate(tf32[2, 8] x) → tf32[2, 8] {
+    redde x.rope(5, 8)
+}

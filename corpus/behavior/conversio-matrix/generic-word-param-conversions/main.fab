@@ -1,0 +1,65 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn word_id<word W>(W x) → W {
+    return x ↦ W
+}
+
+fn word_to_bits<word W, bits B>(W x) → B {
+    return x ↦ B
+}
+
+fn bits_to_word<bits B, word W>(B x) → W {
+    return x ↦ W
+}
+
+fn word_to_unsigned<word W, unsigned U>(W x) → U {
+    return x ↦ U
+}
+
+fn word_buffer_roundtrip<word W>(W w, string hex_in) → bool {
+    let list<b32> b32s ← w ↦ list<b32>
+    let W from_b32s ← b32s ↦ W ⊥ w
+    let list<b8> b8s ← w ↦ list<b8> via be
+    let W from_b8s ← b8s ↦ W via be ⊥ w
+    let W from_hex ← hex_in ↦ W via hex ⊥ w
+    return (from_b32s ≡ w) and (from_b8s ≡ w) and (from_hex ≡ w)
+}
+
+main {
+    let words[1] a1 ← (0xdeadbeef ↦ u32) ↦ words[1]
+    let words[1] r1 ← word_id(a1)
+    let b32 b1 ← word_to_bits<words[1], b32>(a1)
+    let words[1] w1_from_b ← bits_to_word<b32, words[1]>(b1)
+    let u32 u1 ← word_to_unsigned<words[1], u32>(a1)
+    console.out ⇇ "§\n"(r1 ≡ a1)
+    console.out ⇇ "§\n"(w1_from_b ≡ a1)
+    console.out ⇇ "§\n"(u1 ≡ 0xdeadbeef)
+    console.out ⇇ "§\n"(word_buffer_roundtrip(a1, "deadbeef"))
+
+    let words[2] a2 ← (0x0123456789abcdef ↦ u64) ↦ words[2]
+    let words[2] r2 ← word_id(a2)
+    let b64 b2 ← word_to_bits<words[2], b64>(a2)
+    let words[2] w2_from_b ← bits_to_word<b64, words[2]>(b2)
+    let u64 u2 ← word_to_unsigned<words[2], u64>(a2)
+    console.out ⇇ "§\n"(r2 ≡ a2)
+    console.out ⇇ "§\n"(w2_from_b ≡ a2)
+    console.out ⇇ "§\n"(u2 ≡ 0x0123456789abcdef)
+    console.out ⇇ "§\n"(word_buffer_roundtrip(a2, "0123456789abcdef"))
+}
+
++++ text stdout
+true
+true
+true
+true
+true
+true
+true
+true

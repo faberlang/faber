@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::inferred_generic_call_rejects_bounded_capacity_mismatch"
+locale = "la"
+diagnostics = ["E0899"]
+
++++ faber
+functio wants(queue<numerus, [4]> q) → numerus {
+    redde 0
+}
+
+functio caller(queue<numerus, [8]> q) → numerus {
+    redde wants(q)
+}

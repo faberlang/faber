@@ -1,0 +1,34 @@
++++ toml
+embed = true
+locale = "la"
+term = "ref-bounded-view-escape-return"
+kind = "reject"
+category = "binding"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "return_clause", "incipit_stmt", "binding_decl", "varia_decl", "ref_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "spelled_lift", "array_literal", "redde_stmt", "expression", "literal"]
+summary = "Returning a ref view from the function that owns its source is refused once: ref_view_escape_return."
+syntax = "de lista<numerus, [4]> b ← a intra functionem; redde b"
+related = ["de", "redde", "functio", "lista<T, magnitudo N>", "ref"]
+no_expected = "rejects"
+diagnostic = "E1539"
+
+[case.expect]
+check_only = true
+
++++ faber
+
+# =============================================================================
+# mutabilitas — a bounded `ref` view cannot escape by return
+# =============================================================================
+# The view `b` is rooted in a local the caller never sees, so returning it
+# from the function that owns `a` is refused. The single diagnostic is
+# `ref_view_escape_return`: a return is legal only when every root of the
+# view is a parameter and the return type is marked `ref` (ref-bounded-view).
+
+functio facit() → de lista<numerus, [4]> {
+    varia lista<numerus, [4]> a ← [1, 2, 3, 4]
+
+    de lista<numerus, [4]> b ← a
+    redde b
+}
+
+incipit {}

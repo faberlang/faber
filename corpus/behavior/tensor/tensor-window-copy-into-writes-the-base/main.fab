@@ -1,0 +1,45 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn fill_row(mut tf32[4, 2] dst, tf32[2] src, int i) → void {
+    dst[i] ⇇ src
+}
+
+fn fill_view(mut tf32[4] out, tf32[2, 2] src) → void {
+    out.view<tf32[2, 2]>() ⇇ src
+}
+
+fn fill_slice(mut tf32[4] out, tf32[2] src, int i) → void {
+    out.slice<size 2>(i) ⇇ src
+}
+
+main {
+    let list<f32> zeros ← [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    mut tf32[4, 2] dst ← zeros ↦ tensor<f32, [4, 2]>
+    let tf32[2] row ← [1.5, -2.5] ↦ tensor<f32, [2]>
+    fill_row(mut dst, row, 1)
+    fill_row(mut dst, row, 3)
+    console.out ⇇ "§\n"(dst.flatten())
+    let tf32[2, 2] block ← [10.5, -20.5, 30.5, -40.5] ↦ tensor<f32, [2, 2]>
+    mut tf32[4] out ← [0.0, 0.0, 0.0, 0.0] ↦ tensor<f32, [4]>
+    fill_view(mut out, block)
+    console.out ⇇ "§\n"(out.flatten())
+    let tf32[2] pair ← [5.5, -6.5] ↦ tensor<f32, [2]>
+    mut tf32[4] sliced ← [0.0, 0.0, 0.0, 0.0] ↦ tensor<f32, [4]>
+    sliced.slice<size 2>(1) ⇇ pair
+    console.out ⇇ "§\n"(sliced.flatten())
+    fill_slice(mut sliced, row, 2)
+    console.out ⇇ "§\n"(sliced.flatten())
+}
+
++++ text stdout
+[0.0, 0.0, 1.5, -2.5, 0.0, 0.0, 1.5, -2.5]
+[10.5, -20.5, 30.5, -40.5]
+[0.0, 5.5, -6.5, 0.0]
+[0.0, 5.5, 1.5, -2.5]

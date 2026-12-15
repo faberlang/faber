@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+[case.expect]
+exit_nonzero = true
+stderr_contains = "iteration sources must have equal length"
+
++++ faber
+import from "norma:console"
+fn low() → int { return -9223372036854775807 - 1 }
+fn high() → int { return 9223372036854775807 }
+main {
+    let list<int> values ← []
+
+    for range low() … high() with values let i with x {
+        console.out ⇇ "body § §\n"(i, x)
+    }
+}
+
++++ text stdout

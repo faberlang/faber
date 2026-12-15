@@ -1,0 +1,43 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn read_overflow_caught() → int {
+    do {
+        let instant t ← "1970-01-01T00:02:08Z" ↦ instant
+        let i8 n ← t ↦ i8
+        return n ↦ int
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+        return -1
+    }
+}
+
+main {
+    let instant over ← "1970-01-01T00:02:08Z" ↦ instant
+    let i8 fallback_i8 ← over ↦ i8 ⊥ 42
+    console.out ⇇ "§\n"(fallback_i8)
+    let instant neg ← "1969-12-31T23:59:59Z" ↦ instant
+    let u8 fallback_u8 ← neg ↦ u8 ⊥ 42
+    console.out ⇇ "§\n"(fallback_u8)
+    let instant edge ← "1970-01-01T00:02:07Z" ↦ instant
+    let i8 fits_i8 ← edge ↦ i8 ⊥ 42
+    console.out ⇇ "§\n"(fits_i8)
+    let i8 fits_plain ← edge ↦ i8
+    console.out ⇇ "§\n"(fits_plain)
+    console.out ⇇ "§\n"(read_overflow_caught())
+}
+
++++ text stdout
+42
+42
+127
+127
+instant to integer conversion out of range
+-1

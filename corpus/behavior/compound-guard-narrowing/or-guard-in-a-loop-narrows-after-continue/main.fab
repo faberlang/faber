@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/compound_guard_narrowing_test.rs::or_guard_in_a_loop_narrows_after_continue"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(lista<textus ∪ nihil> xs, bivalens a) → numerus {
+    varia numerus total ← 0
+
+    itera ex xs sit x {
+        si a aut x ⊨ nihil {
+            perge
+        }
+
+        total ← total + x.longitudo()
+    }
+
+    redde total
+}

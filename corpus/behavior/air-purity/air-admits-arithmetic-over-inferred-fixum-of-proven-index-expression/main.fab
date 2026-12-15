@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/air_purity_test.rs::air_admits_arithmetic_over_inferred_fixum_of_proven_index_expression"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# air2: range facts that hold on every path prove bounded index arithmetic.
+# `fixum _` keeps the range type of its proven initializer; a fact that
+# holds on every path (immutable binding of a proven expression).
+
+@ radix { lane = "air" }
+functio pick(tensor<f32, [2, 2]> x) → tensor<f32, [2, 2]> {
+    varia tensor<f32, [2, 2]> acc ← exemplum x
+
+    itera ante 16 sit i {
+        sit _ k ← i * 2 + 1
+        sit _ m ← k * 2 + i
+        acc ← acc + x
+    }
+
+    redde acc
+}

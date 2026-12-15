@@ -1,0 +1,61 @@
++++ toml
+origin = "issue 8496"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn make_complex() → cf64 {
+    console.out ⇇ "§\n"("once")
+    return cf64 { re ← 1.0, im ← 2.0 }
+}
+
+main {
+    let cf64 lit ← 2.0 ⅈ
+    console.out ⇇ "§\n"(lit)
+    let f32 bf32 ← 3.0
+    let f64 bf64 ← 4.5
+    let cf32 from_f32 ← bf32 ⅈ
+    let cf64 from_f64 ← bf64 ⅈ
+    console.out ⇇ "§\n"(from_f32)
+    console.out ⇇ "§\n"(from_f64)
+    let cf32 tight ← bf32ⅈ
+    console.out ⇇ "§\n"(tight)
+    let f64 a ← 1.5
+    let cf64 compound ← (a + bf64) ⅈ
+    console.out ⇇ "§\n"(compound)
+    let cf32 w ← 2.0 ⅈ
+    let cf32 w_check ← w + cf32 { re ← 1.0, im ← 0.0 }
+    console.out ⇇ "§\n"(w)
+    console.out ⇇ "§\n"(w_check)
+    let cf32 z32 ← cf32 { re ← 3.0, im ← 4.0 }
+    let cf64 z64 ← cf64 { re ← 1.5, im ← -2.5 }
+    console.out ⇇ "§\n"(z32 ⅈ)
+    console.out ⇇ "§\n"(z64 ⅈ)
+    let bool rot32 ← (z32 ⅈ) ⅈ ≡ -z32
+    let bool rot64 ← (z64 ⅈ) ⅈ ≡ -z64
+    let bool neg_prec ← -2.0 ⅈ ≡ -(2.0 ⅈ)
+    console.out ⇇ "§\n"(rot32)
+    console.out ⇇ "§\n"(rot64)
+    console.out ⇇ "§\n"(neg_prec)
+    console.out ⇇ "§\n"(make_complex() ⅈ)
+}
+
++++ text stdout
+0.0 + 2.0i
+0.0 + 3.0i
+0.0 + 4.5i
+0.0 + 3.0i
+0.0 + 6.0i
+0.0 + 2.0i
+1.0 + 2.0i
+-4.0 + 3.0i
+2.5 + 1.5i
+true
+true
+true
+once
+-2.0 + 1.0i

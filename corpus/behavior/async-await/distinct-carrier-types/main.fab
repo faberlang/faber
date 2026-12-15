@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+diagnostics = ["E0877"]
+
++++ faber
+fn wrong(async<generator<int>> value) → generator<async<int>> {
+    return value
+}
+
+main {}

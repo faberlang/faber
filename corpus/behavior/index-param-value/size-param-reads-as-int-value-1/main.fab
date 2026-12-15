@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/index_param_value_test.rs::size_param_reads_as_int_value"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio width<magnitudo H, magnitudo W>(tensor<tf32, [H, W]> t) → numerus {
+    redde W
+}

@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/kernel_legality_test.rs::a_tensor_u32_ids_parameter_feeding_gather_is_a_legal_buffer"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum
+@ publica
+functio pick(tf32[8, 4] table, tensor<u32, [1]> ids) → tf32[1, 4] {
+    redde table.gather(ids)
+}

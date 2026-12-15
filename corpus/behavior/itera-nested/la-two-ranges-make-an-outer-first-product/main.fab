@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/itera_binder_test.rs::multi_clause_heads_are_accepted_by_the_checker"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    itera ante 2 sit i {
+        itera ab 1 ‥ 3 sit j {
+            console.out ⇇ "§ §\n"("§"(i), "§"(j))
+        }
+    }
+}
+
++++ text stdout
+0 1
+0 2
+1 1
+1 2

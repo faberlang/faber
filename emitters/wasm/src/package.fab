@@ -1,0 +1,196 @@
++++ toml
+locale = "en"
+
++++ faber
+# Package transport (`package.json` + per-module HIR documents) and
+# single-document HIR loading for `faber-emit-wasm`.
+
+import from "norma:emitter"
+
+import from "norma:fs"
+
+import from "norma:json"
+
+import from "norma:sexp"
+
+import from "norma:value"
+
+import from "./hir"
+
+@ public
+class PackageEdge {
+    let string binding
+    let string target_source
+}
+
+@ public
+class PackageUnit {
+    let string source
+    let sexp.Tree tree
+    let bool is_entry
+    let list<PackageEdge> local_edges
+}
+
+@ public
+class LoadedPackage {
+    let list<PackageUnit> units
+    let int entry_idx
+}
+
+fn is_safe_document_name(string doc) → bool {
+    if doc.length() ≡ 0 then return false
+
+    if doc.contains("/") or doc.contains("\\") or doc.contains("..") then return false
+
+    return true
+}
+
+@ public
+fn parse_hir_document(string document) → sexp.Tree ⇥ string {
+    let string hir_section ← emitter.select_section(document, "hir")
+    mut sexp.Tree htree ← sexp.Tree { nodes ← [], kids ← [], root ← 0 }
+
+    do {
+        htree ← sexp.parse(hir_section)
+    }
+    catch err {
+        throw sexp.describe(err)
+    }
+
+    let list<int> kids ← sexp.kids_of(htree, htree.root)
+
+    if kids.length() ≡ 0 or hir.head_sym(htree, htree.root) ≢ "artifact" {
+        throw "expected top-level (artifact ...) form"
+    }
+
+    if kids.length() ≺ 2 {
+        throw "missing HIR artifact header"
+    }
+
+    let int header ← kids[1]
+    let list<int> hks ← hir.kids_or_empty(htree, header)
+
+    if hir.head_sym(htree, header) ≢ "header" or hks.length() ≺ 2 {
+        throw "missing HIR artifact header"
+    }
+
+    let int schema ← hir.parse_int_atom(htree, hks[1])
+
+    if schema ≢ 167 {
+        throw "unsupported HIR schema version: §"(schema)
+    }
+
+    return htree
+}
+
+@ public
+fn load_single_document(string document) → LoadedPackage ⇥ string {
+    let sexp.Tree htree ← parse_hir_document(document)
+    let PackageUnit unit ← PackageUnit { source ← "", tree ← htree, is_entry ← true, local_edges ← [] }
+    return LoadedPackage { units ← [unit], entry_idx ← 0 }
+}
+
+fn read_text_file(string path) → string ⇥ string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        throw "failed to read §"(path)
+    }
+}
+
+fn parse_local_edges(value raw) → list<PackageEdge> {
+    mut list<PackageEdge> edges ← []
+
+    if ¬ value.is_list(raw) then return edges
+
+    let list<value> rows ↤ raw ⊥ empty
+
+    for from rows let row {
+        let value bval ← value.get(row, "binding")
+        let value sval ← value.get(row, "source")
+
+        if value.is_string(bval) and value.is_string(sval) {
+            let string binding ↤ bval ⊥ ""
+            let string target ↤ sval ⊥ ""
+            edges.append(PackageEdge { binding ← binding, target_source ← target })
+        }
+    }
+
+    return edges
+}
+
+fn load_module_row(string dir, value row, string entry) → PackageUnit ⇥ string {
+    let value src_val ← value.get(row, "source")
+    let value doc_val ← value.get(row, "document")
+
+    if ¬ value.is_string(src_val) or ¬ value.is_string(doc_val) {
+        throw "malformed module record in package.json"
+    }
+
+    let string source ↤ src_val ⊥ ""
+    let string doc_name ↤ doc_val ⊥ ""
+
+    if ¬ is_safe_document_name(doc_name) {
+        throw "invalid transport document path: §"(doc_name)
+    }
+
+    let string doc_path ← fs.join([dir, doc_name])
+    let string raw_doc ← read_text_file(doc_path)
+    let sexp.Tree htree ← parse_hir_document(raw_doc)
+    let list<PackageEdge> edges ← parse_local_edges(value.get(row, "imports"))
+    return PackageUnit { source ← source, tree ← htree, is_entry ← source ≡ entry, local_edges ← edges }
+}
+
+fn validate_package_header(value data) → string ⇥ string {
+    let value ver_val ← value.get(data, "version")
+
+    if ¬ value.is_int(ver_val) then throw "missing or invalid package.json version"
+
+    let int version ↤ ver_val ⊥ 0
+
+    if version ≢ 1 then throw "unsupported package.json version: §"(version)
+
+    let value entry_val ← value.get(data, "entry")
+
+    if ¬ value.is_string(entry_val) then throw "package has no entry module"
+
+    let string entry ↤ entry_val ⊥ ""
+
+    if entry.length() ≡ 0 then throw "package has no entry module"
+
+    return entry
+}
+
+@ public
+fn load_package_dir(string dir) → LoadedPackage ⇥ string {
+    let string meta_path ← fs.join([dir, "package.json"])
+    let string wire ← read_text_file(meta_path)
+    let json doc ← json.parse(wire)
+    let value data ↤ doc
+    let string entry ← validate_package_header(data)
+    let value mods_val ← value.get(data, "modules")
+
+    if ¬ value.is_list(mods_val) then throw "missing modules list in package.json"
+
+    let list<value> rows ↤ mods_val ⊥ empty
+    mut list<PackageUnit> units ← []
+    mut int entry_idx ← -1
+
+    for from rows let row {
+        let PackageUnit unit ← load_module_row(dir, row, entry)
+
+        if unit.is_entry {
+            if entry_idx ≽ 0 then throw "duplicate entry module in package.json"
+
+            entry_idx ← units.length()
+        }
+
+        units.append(unit)
+    }
+
+    if entry_idx ≺ 0 then throw "entry module not found in package.json modules"
+
+    return LoadedPackage { units ← units, entry_idx ← entry_idx }
+}

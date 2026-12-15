@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# `x ↓` on a signed sized integer is the same store check, at the low bound.
+
+main {
+    mut i8 y ← -128
+    console.print("§"("start"))
+    y ↓
+    console.print("§"(y))
+}

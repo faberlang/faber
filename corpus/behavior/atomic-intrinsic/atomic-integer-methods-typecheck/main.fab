@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/atomic_intrinsic_test.rs::atomic_integer_methods_typecheck"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio atomic_ops(varia atomic<i32> cell, i32 value) → bivalens {
+    sit i32 loaded ← cell.load()
+    cell.store(value)
+    sit i32 old ← cell.exchange(loaded)
+    redde cell.compare_exchange(old, value)
+}

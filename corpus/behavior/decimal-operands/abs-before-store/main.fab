@@ -1,0 +1,42 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A store rounds the half-ulp, but abs on the unstored product does not.
+main {
+    let d64 tiny ← 0.00000001
+    let d64 half ← 0.5
+    let d64 stored ← tiny * half
+    let d64 negative_stored ← -tiny * half
+    let d64 negative ← (-tiny * half).abs() * 3.0
+    let d64 positive ← (tiny * half).abs() * 3.0
+    let d64 after_store ← stored.abs() * 3.0
+    let d64 rounded_abs ← (-tiny * half).abs()
+    let d64 abs_sign ← (-tiny * half).abs().sign()
+    let d64 sign ← (tiny * half).sign()
+    console.out ⇇ "§\n"(stored)
+    console.out ⇇ "§\n"(negative_stored)
+    console.out ⇇ "§\n"(negative_stored.sign())
+    console.out ⇇ "§\n"(sign)
+    console.out ⇇ "§\n"(negative)
+    console.out ⇇ "§\n"(positive)
+    console.out ⇇ "§\n"(after_store)
+    console.out ⇇ "§\n"(rounded_abs)
+    console.out ⇇ "§\n"(abs_sign)
+}
+
++++ text stdout
+0
+0
+0
+1
+0.00000002
+0.00000002
+0
+0
+1

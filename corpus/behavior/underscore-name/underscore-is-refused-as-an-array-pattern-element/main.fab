@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/underscore_name_test.rs::underscore_is_refused_as_an_array_pattern_element"
+locale = "la"
+diagnostics = ["E0323"]
+
++++ faber
+sit [a, _] ← [1, 2]

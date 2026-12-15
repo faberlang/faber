@@ -1,0 +1,56 @@
++++ toml
+embed = true
+term = "words"
+explains = ["verbum"]
+kind = "keyword"
+grammar = ["fab_file", "latex_explain_section", "generic_params", "generic_param", "word_param"]
+productions = ["word_param"]
+category = "word-param"
+canonical = true
+summary = "`word` marks a word-aligned generic type parameter; it cannot be combined with a `@ radix type` bound."
+syntax = "fn f<word W>(W x) → W"
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0715"
+
+[case.expect]
+check_only = true
+
++++ latex explain
+\subsection*{Model}
+\texttt{word W} (Latin \texttt{verbum}) constrains a generic type parameter to
+word-aligned widths, the multiples of 32 bits: \texttt{b32}, \texttt{b64},
+\texttt{words[N]} or \texttt{bits[32 * N]}; an optional default
+follows the name. A generic parameter carries one constraint. It is either
+unconstrained, or narrowed by a closed list of types, \texttt{@ faber type W in
+...}, or narrowed by a family or bound such as \texttt{implements},
+\texttt{signed}, \texttt{bits}, \texttt{word} or \texttt{page}. A closed
+list $W \in \{t_1, \dots, t_k\}$ is not combined with the family constraint
+``a multiple of 32 bits''; the compiler refuses the pair rather than let one
+overwrite the other. The annotation is written \texttt{@ radix} here; that
+spelling is deprecated for \texttt{@ faber}, and the refusal is the same under
+both.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Constrain with the family alone:
+        \texttt{fn f<word W = words[4]>(W a) → W}.
+  \item Use a closed list only on a plain parameter, \texttt{<T>}.
+  \item Pass a word width as the witness: \texttt{b32}, \texttt{b64},
+        \texttt{words[4]}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Adding a closed list to a \texttt{word} parameter
+        (\texttt{E0715}):} keep either the family or the list, not both.
+  \item \textbf{Passing a witness that is not a word width
+        (\texttt{E1308}):} a \texttt{u8} for a \texttt{word} parameter; a
+        default that is not a word width is \texttt{E1307}.
+\end{itemize}
+
++++ faber
+@ radix type W in words[4] words[8]
+fn bad<word W>(W a) → W {
+    return a
+}

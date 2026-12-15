@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/ranged_list_test.rs::a_sugar_form_and_its_range_are_one_type"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int, [3]> sized ← [1, 2, 3]
+    let list<int, [0 … 3]> same ← copy sized
+    let list<int> plain ← [7]
+    let list<int, [0 … ∞]> open ← plain
+    console.out ⇇ "§\n"(same)
+    console.out ⇇ "§\n"(open)
+}
+
++++ text stdout
+[1, 2, 3]
+[7]

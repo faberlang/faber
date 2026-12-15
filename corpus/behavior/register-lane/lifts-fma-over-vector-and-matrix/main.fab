@@ -1,0 +1,37 @@
++++ toml
+origin = "crates/radix-intrinsics/src/registry.rs::fma_scalar_and_lift_rows"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let vector<f64, [3]> a ← [2.0, -3.0, 0.5] ↦ vector<f64, [3]>
+    let vector<f64, [3]> b ← [4.0, 2.0, 8.0] ↦ vector<f64, [3]>
+    let vector<f64, [3]> c ← [1.5, 10.0, -3.0] ↦ vector<f64, [3]>
+    console.out ⇇ "§\n"(a.fma(b, c))
+
+    let f32 one32 ← 1.0 ↦ f32
+    let f32 eps32 ← one32.ldexp(-23)
+    let f32 neg1 ← -one32
+    let vector<f32, [2]> va ← [one32 + eps32, 2.0 ↦ f32] ↦ vector<f32, [2]>
+    let vector<f32, [2]> vb ← [one32 - eps32, 3.0 ↦ f32] ↦ vector<f32, [2]>
+    let vector<f32, [2]> vc ← [neg1, 4.0 ↦ f32] ↦ vector<f32, [2]>
+    let vector<f32, [2]> vf ← va.fma(vb, vc)
+    console.out ⇇ "§\n"(vf[0] ≡ neg1.ldexp(-46))
+    console.out ⇇ "§\n"(vf[1] ≡ (10.0 ↦ f32))
+
+    let matrix<f64, [2, 2]> m1 ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f64, [2, 2]>
+    let matrix<f64, [2, 2]> m2 ← [[2.0, 3.0], [4.0, 5.0]] ↦ matrix<f64, [2, 2]>
+    let matrix<f64, [2, 2]> m3 ← [[0.5, -1.0], [2.0, 0.25]] ↦ matrix<f64, [2, 2]>
+    console.out ⇇ "§\n"(m1.fma(m2, m3))
+}
+
++++ text stdout
+[9.5, 4.0, 1.0]
+true
+true
+[[2.5, 5.0], [14.0, 20.25]]

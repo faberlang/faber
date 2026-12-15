@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::conversio_rejects_struct_to_numerus"
+locale = "la"
+diagnostics = ["E1430"]
+
++++ faber
+genus Foo { varia numerus n }
+
+functio bad(Foo f) → numerus {
+    redde f ↦ numerus
+}

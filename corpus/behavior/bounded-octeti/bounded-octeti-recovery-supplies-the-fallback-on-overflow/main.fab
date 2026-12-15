@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/bounded_octeti_run_test.rs::bounded_octeti_recovery_supplies_the_fallback_on_overflow"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<b8> raw ← |61 62 63|
+    let list<b8, [2]> a ← raw ↦ list<b8, [2]> ⊥ (|7a| ↦ list<b8, [2]>)
+    console.out ⇇ "§\n"(a.length())
+}
+
++++ text stdout
+1

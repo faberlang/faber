@@ -1,0 +1,9 @@
++++ toml
+locale = "la"
+diagnostics = ["E1548"]
+
++++ faber
+functio invalid(tf32[2, 3] x, tensor<i32, [4]> ids) → tf32[2, 4] {
+    redde x.gather(axis 1, axis ids)
+}
+incipit {}

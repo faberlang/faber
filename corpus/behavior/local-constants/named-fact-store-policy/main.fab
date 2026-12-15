@@ -1,0 +1,31 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    fixum numerus k = 300
+    fixum numerus a = 10000000000000
+    sit modulus<u8> wrapped ← k
+    sit saturatus<u8> clamped ← k + 1
+    sit modulus<u8> big_wrapped ← a * a * a
+    sit saturatus<u8> big_clamped ← a * a * a
+    sit numerus dynamic ← 300
+    sit modulus<u8> runtime ← dynamic
+    console.out ⇇ "§\n"(wrapped)
+    console.out ⇇ "§\n"(clamped)
+    console.out ⇇ "§\n"(big_wrapped)
+    console.out ⇇ "§\n"(big_clamped)
+    console.out ⇇ "§\n"(runtime)
+}
+
++++ text stdout
+44
+255
+0
+255
+44

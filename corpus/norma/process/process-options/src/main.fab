@@ -1,0 +1,58 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+# norma:process optioned routes. capture_with pipes stdin, applies env,
+# honours a deadline, and returns raw bytes; spawn_with applies env and a new
+# process group. Child processes are `sh`/`cat`/`sleep`, which every supported
+# host provides.
+import from "norma:console"
+import from "norma:process"
+import from "norma:value"
+
+main {
+    # capture_with: stdin is piped to the child and echoed back on stdout.
+    let process.CaptureOptions piped ← process.CaptureOptions { stdin ← "piped-input" }
+    let value echoed ← process.capture_with(["cat"], piped)
+    assert (value.get(echoed, "status") ↦ int) ≡ 0
+    assert (value.get(echoed, "stdout") ↦ string) ≡ "piped-input"
+
+    # capture_with: env overrides reach the child.
+    let process.CaptureOptions envd ← process.CaptureOptions {
+        env ← {"FABER_CASE_VAR": "case-value"}
+    }
+    let value shown ← process.capture_with(["sh", "-c", "printf %s $FABER_CASE_VAR"], envd)
+    assert (value.get(shown, "stdout") ↦ string) ≡ "case-value"
+
+    # capture_with: a deadline kills a slow child, which reports no exit code.
+    let process.CaptureOptions timed ← process.CaptureOptions { timeout_ms ← 100 }
+    let value killed ← process.capture_with(["sh", "-c", "exec sleep 30"], timed)
+    assert (value.get(killed, "status") ↦ int) ≢ 0
+
+    # capture_with: raw returns each stream as bytes, not text.
+    let process.CaptureOptions raw ← process.CaptureOptions { raw ← true }
+    let value bytes ← process.capture_with(["sh", "-c", "printf abc"], raw)
+    let list<b8> raw_out ← value.get(bytes, "stdout") ↦ list<b8>
+    assert raw_out.length() ≡ 3
+
+    # spawn_with: options are accepted and the child is waited and reaped.
+    let process.SpawnOptions spawn_env ← process.SpawnOptions {
+        env ← {"FABER_CASE_VAR": "spawn-value"}
+    }
+    let process.Subprocess child ← process.spawn_with(["sh", "-c", "exit 4"], spawn_env)
+    assert child.pid ≻ 0
+    assert process.wait(child) ≡ 4
+
+    # spawn_with: a new process group still spawns and is reapable.
+    let process.SpawnOptions grouped ← process.SpawnOptions { new_process_group ← true }
+    let process.Subprocess leader ← process.spawn_with(["sh", "-c", "exit 0"], grouped)
+    assert process.wait(leader) ≡ 0
+
+    console.out ⇇ "§\n"( "process-options-ok")
+}
+
++++ text stdout
+process-options-ok

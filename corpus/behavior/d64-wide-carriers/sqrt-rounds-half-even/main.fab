@@ -1,0 +1,49 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `d64` and bare `decimal` compute `.sqrt()` / `√ x` rounded half-even at the
+# operand's own scale, preserving high-scale exact intermediates (including
+# wide roots exceeding i128 such as `(2e-8)^11`) until the store.
+main {
+    let d64 zero ← 0
+    let d64 two ← 2
+    let d64 four ← 4
+    let d64 large ← 400000000
+    let decimal bare ← 2
+    let d64 tiny ← 0.00000003
+    let d64 sq_root ← (tiny * tiny).sqrt()
+    let bool sixth_matches ← (tiny * tiny * tiny * tiny * tiny * tiny).sqrt() ≡ tiny * tiny * tiny
+    let d64 two_e8 ← 0.00000002
+    let d64 wide_stored ← (two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8).sqrt()
+    let bool wide_positive ← (two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8).sqrt() ≻ zero
+    console.out ⇇ "§\n"(zero.sqrt())
+    console.out ⇇ "§\n"(four.sqrt())
+    console.out ⇇ "§\n"(two.sqrt())
+    console.out ⇇ "§\n"(√ two)
+    console.out ⇇ "§\n"(large.sqrt())
+    console.out ⇇ "§\n"(bare.sqrt())
+    console.out ⇇ "§\n"(sq_root)
+    console.out ⇇ "§\n"(sixth_matches)
+    console.out ⇇ "§\n"(√ (two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8))
+    console.out ⇇ "§\n"(wide_stored)
+    console.out ⇇ "§\n"(wide_positive)
+}
+
++++ text stdout
+0
+2
+1.41421356
+1.41421356
+20000
+1.41421356
+0.00000003
+true
+0.0000000000000000000000000000000000000000004525483399593904156165403917471033851422950001
+0
+true

@@ -1,0 +1,79 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_matches_union_typed_slots"
+term = "type-hole-union"
+kind = "type"
+category = "types"
+canonical = true
+summary = "union slots"
+syntax = "a"
+aliases = []
+related = ["unio", "nihil"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn member_count(list<string ∪ int> xs) → int {
+    match xs {
+        case _ {
+            return 1
+        }
+    }
+}
+
+fn consume(string ∪ int value) → int {
+    switch value {
+        case 7 {
+            return 1
+        }
+        case "x" {
+            return 2
+        }
+        default {
+            return 0
+        }
+    }
+}
+
+fn maybe_len(string ∪ none value) → int {
+    match value {
+        case none {
+            return 0
+        }
+        case _ {
+            return 1
+        }
+    }
+}
+
+main {
+    let list<∪> nodes ← [1, "two", 3]
+    mut ∪ mixed ← 1
+    mixed ← "salve"
+    let string ∪ none opt ← "text"
+    let _ maybe ← opt
+
+    let _ m ← member_count(nodes)
+    let _ n ← consume(mixed)
+    let _ o ← maybe_len(maybe)
+    let _ p ← maybe_len(null)
+
+    assert m ≡ 1
+    assert n ≡ 0
+    assert o ≡ 1
+    assert p ≡ 0
+
+    console.out ⇇ "§\n"(m)
+    console.out ⇇ "§\n"(n)
+    console.out ⇇ "§\n"(o)
+    console.out ⇇ "§\n"(p)
+}
+
++++ text stdout
+1
+0
+1
+0

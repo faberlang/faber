@@ -1,0 +1,83 @@
++++ toml
+embed = true
+term = "fractus-hypot"
+kind = "method"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "width_type_sugar", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "adfirma_stmt", "equality", "equality_tail"]
+category = "arithmetic"
+canonical = false
+summary = "The two-operand hypotenuse as a method on a scalar float: y.hypot(x), with no intermediate overflow."
+syntax = "y.hypot(x)"
+related = ["fractus-math", "fractus-elementary", "fractus-atan2", "fractus"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# fractus-hypot — The two-operand hypotenuse of a right triangle
+# =============================================================================
+#
+# What this teaches:
+#   • `y.hypot(x)` is sqrt(y² + x²) computed so no intermediate square
+#     overflows or underflows: 1.0e300 on each leg stays finite and
+#     1.0e-300 on each leg stays non-zero
+#   • IEEE edges: an infinite leg wins over a NaN other leg — the hypotenuse
+#     is ∞ — and a NaN leg gives NaN
+#   • Width at the result — the math runs in binary64 and an `f32` pair is
+#     rounded once, where the result lands
+#
+# Common mistakes:
+#   • hand-writing `(y*y + x*x).sqrt()` — the squares overflow where `hypot`
+#     does not, and the composition rounds twice
+#   • writing `x.hypot(y)` — the receiver is the y leg, as in `y.atan2(x)`
+#
+# See also: fractus-math, fractus-elementary, fractus-atan2, fractus
+# =============================================================================
+
+# WHY: each target computes `hypot` with its host math library in binary64
+# and rounds an `f32` result once, so these assertions hold exactly on all
+# of them; nothing is printed.
+
+main {
+    let f64 three ← 3.0
+    let f64 four ← 4.0
+    assert three.hypot(four) ≡ 5.0
+
+    let f64 zero ← 0.0
+    assert zero.hypot(zero) ≡ 0.0
+    let f64 negzero ← -0.0
+    assert 1.0 ÷ zero.hypot(zero) ≡ ∞
+    assert 1.0 ÷ negzero.hypot(zero) ≡ ∞
+    assert 1.0 ÷ zero.hypot(negzero) ≡ ∞
+    assert 1.0 ÷ negzero.hypot(negzero) ≡ ∞
+
+    let f64 positive_infinity ← ∞
+    let f64 quiet ← NaN
+    assert positive_infinity.hypot(quiet) ≡ ∞
+    assert quiet.hypot(positive_infinity) ≡ ∞
+    assert (-∞).hypot(quiet) ≡ ∞
+
+    let f64 one ← 1.0
+    assert quiet.hypot(one) ≢ quiet.hypot(one)
+
+    let f64 huge ← 1.0e300
+    let f64 span ← huge.hypot(huge)
+    assert span ≢ ∞
+    assert span ≻ huge
+
+    let f64 tiny ← 1.0e-300
+    assert tiny.hypot(tiny) ≻ 0.0
+
+    # subnormal legs stay non-zero: no underflow of the intermediate squares
+    let f64 least ← 5.0e-324
+    assert least.hypot(least) ≻ 0.0
+
+    let f32 rise ← 3.0
+    let f32 run ← 4.0
+    assert rise.hypot(run) ≅ 5.0
+
+    let f32 unit ← 1.0
+    let f32 root_two ← 1.4142135
+    let f32 unit_hypot ← unit.hypot(unit)
+    assert unit_hypot ≡ root_two
+}
+
++++ text stdout

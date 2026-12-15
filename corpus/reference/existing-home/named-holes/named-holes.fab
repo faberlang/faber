@@ -1,0 +1,81 @@
++++ toml
+embed = true
+term = "named-holes"
+explains = ["named-holes"]
+kind = "existing-home"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "call_expr", "call_suffix", "member_suffix", "argument_list", "argument", "template_argument", "expression", "literal", "nota_stmt"]
+productions = ["template_argument"]
+category = "literal"
+canonical = true
+summary = "Named template holes, positional rendering, and forma capture."
+syntax = "\"§{label} …\"(label: value)"
+related = ["forma", "scriptum", "string", "textus", "§"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+A template with holes $h_1, \dots, h_n$ is a function from an argument tuple to a
+string. A plain \texttt{§} takes the next argument, an indexed hole
+\texttt{§k} selects argument $k$ and may repeat, and a named hole
+\texttt{§\{label\}} is filled by a labeled actual, \texttt{(label: value)}.
+Names are erased before rendering, so a named hole renders exactly like a plain
+one: \texttt{"§\{greet\} world"("Salve")} and the labeled form give the same
+text. Named and anonymous holes share one positional sequence. When the
+template is captured by a backtick \texttt{forma}, the stored text has each
+named hole erased to \texttt{§}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Label the actual when the template reads better with names:
+        \texttt{"§\{greet\} world"(greet: "Salve")}.
+  \item Use an indexed hole to repeat one value or to reorder:
+        \texttt{"§0, §0 and §1"("her", "me")}.
+  \item Number every hole in a template that uses indices.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Labeling an ordinary call (\texttt{E0191}):}
+        \texttt{f(greet: "x")} is refused; labels belong to template calls.
+        Writing the label with \texttt{=} is \texttt{E0190}.
+  \item \textbf{Using an unknown label (\texttt{E0776}):}
+        \texttt{"§\{greet\} world"(other: "x")}, which also leaves the named
+        hole unfilled (\texttt{E0769}).
+  \item \textbf{Miscounting arguments (\texttt{E0756}):} a template of two
+        holes applied to one argument, or a template of one hole applied to
+        two.
+  \item \textbf{Mixing plain and numbered holes (\texttt{W0056}):} the plain
+        holes count from zero on their own, which collides with \texttt{§0}.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+main {
+    let _ named ← "§{greet} world"(greet: "Salve")
+    console.out ⇇ "§\n"(named)
+
+    let _ mixed ← "§{greet} §"("Salve", "Mundus")
+    console.out ⇇ "§\n"(mixed)
+
+    let _ erased ← "§{greet} world"("Salve")
+    console.out ⇇ "§\n"(erased)
+
+    let _ captured ← `where id = §{id}`(id: "42")
+    console.out ⇇ "§\n"(captured.template)
+
+    console.out ⇇ "§\n"("§0, §0, §0, and §1"("her", "me"))
+
+    console.out ⇇ "§\n"("§1 then §0"("a", "b"))
+}
+
++++ text stdout
+Salve world
+Salve Mundus
+Salve world
+where id = §
+her, her, her, and me
+b then a

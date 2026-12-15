@@ -1,0 +1,19 @@
++++ toml
+embed = true
+term = "post-eval-remainder-saturating"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "An evaluated float remainder producing NaN fails a saturating store."
+syntax = "saturating<f64> ← A % 0.0"
+related = ["saturating"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+const f64 A = comptime { let f64 x ← 2.0 return x }
+main { let saturating<f64> result ← A % 0.0 }

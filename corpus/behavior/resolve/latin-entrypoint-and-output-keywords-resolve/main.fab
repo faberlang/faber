@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::latin_entrypoint_and_output_keywords_resolve"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    console.out ⇇ "§\n"(42)
+}

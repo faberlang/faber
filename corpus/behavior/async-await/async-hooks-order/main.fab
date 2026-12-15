@@ -1,0 +1,73 @@
++++ toml
+locale = "en"
+
++++ faber test
+import from "norma:fs"
+import from "norma:process"
+
+fn value() async → int { return 1 }
+fn path() → string { return fs.join([fs.temp_dir(), "async-hook-order-§"(process.pid())]) }
+
+describe "ordering" {
+    async_setup all {
+        await value()
+        do {
+            fs.write_file(path(), "setup")
+        } catch err {
+            assert false
+        }
+    }
+    setup all async {
+        await value()
+        do {
+            assert fs.read_file<string>(path()) ≡ "setup"
+            fs.write_file(path(), "setup2")
+        } catch err {
+            assert false
+        }
+    }
+    describe "nested" {
+        test "case" {
+            do {
+                assert fs.read_file<string>(path()) ≡ "setup2"
+                fs.write_file(path(), "test")
+            } catch err {
+                assert false
+            }
+        }
+        test "async case" async {
+            await value()
+            do {
+                assert fs.read_file<string>(path()) ≡ "setup2"
+                fs.write_file(path(), "test")
+            } catch err {
+                assert false
+            }
+        }
+    }
+    teardown all async {
+        await value()
+        do {
+            assert fs.read_file<string>(path()) ≡ "test"
+            fs.write_file(path(), "teardown")
+        } catch err {
+            assert false
+        }
+    }
+    async_teardown all {
+        await value()
+        do {
+            assert fs.read_file<string>(path()) ≡ "teardown"
+            fs.delete(path())
+        } catch err {
+            assert false
+        }
+    }
+}
+
+describe "async case without hooks" {
+    test "case" async {
+        let int result ↢ value()
+        assert result ≡ 1
+    }
+}

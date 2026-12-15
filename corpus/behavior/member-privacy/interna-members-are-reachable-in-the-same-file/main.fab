@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/member_privacy_test.rs::interna_members_are_reachable_in_the_same_file"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Arca {
+    @ interna
+    varia numerus n
+}
+
+incipit {
+    varia Arca a ← Arca { n = 1 }
+    a.n ← 2
+    console.out ⇇ "§\n"(a.n)
+}

@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::list_sum_is_typed_at_the_cap_and_exact"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "300 does not fit in `u8` (declaration of `s`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<u8> c ← [200, 100]
+    varia u8 s ← c.summa()
+    console.out ⇇ "§\n"(s)
+}

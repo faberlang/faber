@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-module/src/mir/copy_conversio_test.rs::copy_list_converts_to_wider_list"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<i32> t ← [1, 2, 3]
+    mut list<i32> b ← copy t
+    let list<i64> o ← b ↦ list<i64>
+    console.out ⇇ "§\n"(o)
+}
+
++++ text stdout
+[1, 2, 3]

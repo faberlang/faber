@@ -1,0 +1,26 @@
++++ toml
+embed = true
+term = "captura"
+kind = "reject"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "A default capture-free closure cannot capture self."
+syntax = "fn () → int ∴ self.value"
+related = ["captura"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0887"
+
+[case.expect]
+check_only = true
+
++++ faber
+class Holder {
+    let int value
+
+    fn make() → () → int {
+        return fn () → int ∴ self.value
+    }
+}
+main {}

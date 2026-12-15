@@ -1,0 +1,6 @@
++++ toml
+locale = "la"
+diagnostics = ["E0628"]
+
++++ faber
+incipit { redde reducta via summa ex [1, 2] apud [i] filum group sit s { redde s } }

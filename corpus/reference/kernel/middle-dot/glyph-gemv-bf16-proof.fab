@@ -1,0 +1,63 @@
++++ toml
+term = "⋅"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "assignment", "place", "expression", "literal"]
+category = "kernel"
+summary = "Glyph GEMV proof: rank-2 BF16 weights ⋅ rank-1 F32 input → rank-1 F32 output through the tiled matmul recipe."
+related = ["nucleum", "tensor"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Native Metal execution (no interpreter fallback): faber run --device metal <this-file>
+# The native host JIT carries BF16 tensor cells through the shared device bridge;
+# the product kernels execute on the Metal GPU with two-byte BF16 weights.
+# =============================================================================
+# ⋅ glyph GEMV execution proof (mixed BF16/F32)
+# =============================================================================
+#
+# What this teaches:
+#   • GEMV — `weights ⋅ input` promotes the rank-1 input to the N=1 tiled
+#     matmul case and demotes the result back to a rank-1 output.
+#   • Mixed dense operands — BF16 weights widen at the tile load while F32
+#     input, accumulation, and output stay F32.
+#   • The source remains a direct glyph binop; no coordinate walk or generic
+#     combine body hides the matmul structure from the compiler.
+#
+# The host checks every nonzero output, not just successful shader compilation.
+# See also: nucleum, tensor
+# =============================================================================
+
+@ public
+kernel gemv(tbf16[16, 8] weights, tf32[8] input, mut tf32[16] output) → void {
+    output ⇇ weights ⋅ input
+}
+
+main {
+    mut tbf16[16, 8] w ← tensor<bf16, [16, 8]> {}
+    let tf32[8] zero ← tensor<f32, [8]> {}
+    mut tf32[16] y ← tensor<f32, [16]> {}
+    gemv(w, zero, mut y)
+    console.out ⇇ "§\n"(y.sum())
+
+    # All inputs and products are exact binary fractions, including BF16 stores.
+    for exclusive 16 let row {
+        for exclusive 8 let col {
+            w[[row, col]] ← (((row - 8) ↦ f32) * 0.5 + (col ↦ f32) * 0.25) ↦ bf16
+        }
+    }
+
+    let list<f32> values ← [1.0, -2.0, 3.0, -4.0, 5.0, -6.0, 7.0, -8.0]
+    let tf32[8] x ← values ↦ tensor<f32, [8]>
+    y.fill(-99.0)
+    gemv(w, x, mut y)
+    console.out ⇇ "§\n"(y.flatten())
+}
+
++++ text stdout
+0.0
+[8.0, 6.0, 4.0, 2.0, 0.0, -2.0, -4.0, -6.0, -8.0, -10.0, -12.0, -14.0, -16.0, -18.0, -20.0, -22.0]

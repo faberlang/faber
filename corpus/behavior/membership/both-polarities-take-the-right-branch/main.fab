@@ -1,0 +1,35 @@
++++ toml
+origin = "crates/radix-module/src/mir/membership_test.rs::runner_takes_the_right_branch_for_both_polarities"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A present member hits under ∈ and misses under ∉; an absent member is
+# the mirror: exactly the two hits print.
+incipit {
+    sit lista<numerus> xs ← [1, 2]
+
+    si 1 ∈ xs {
+        console.out ⇇ "§\n"("hit")
+    }
+
+    si 3 ∈ xs {
+        console.out ⇇ "§\n"("hit")
+    }
+
+    si 3 ∉ xs {
+        console.out ⇇ "§\n"("hit")
+    }
+
+    si 1 ∉ xs {
+        console.out ⇇ "§\n"("hit")
+    }
+}
+
++++ text stdout
+hit
+hit

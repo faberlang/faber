@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/loop_shape_test.rs::lista_inverte_in_loop_over_same_list_is_rejected"
+locale = "la"
+diagnostics = ["E1192"]
+
++++ faber
+incipit {
+    varia lista<numerus> xs ← [1, 2, 3]
+
+    itera ex xs sit x {
+        xs.inverte()
+    }
+}

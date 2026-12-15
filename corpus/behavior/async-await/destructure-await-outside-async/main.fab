@@ -1,0 +1,7 @@
++++ toml
+locale = "la"
+diagnostics = ["E0833"]
+
++++ faber
+functio par() fiet → lista<numerus> { redde [1, 2] }
+incipit { sit [?, ?] ← exspecta par() }

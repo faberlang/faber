@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/ref_local_test.rs::ref_over_an_optional_scalar_is_refused"
+locale = "en"
+diagnostics = ["E0739"]
+
++++ faber
+fn f(int ∪ none maybe) → int {
+    ref int ∪ none cur ← maybe
+    return 5
+}
+main {}

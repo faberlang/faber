@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::bitnot_is_minus_x_minus_one"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia u64 a ← 9223372036854775808
+    console.out ⇇ "§\n"(∼ a)
+}
+
++++ text stdout
+-9223372036854775809

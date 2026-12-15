@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bits_same_width_conversio_test.rs::signed_and_float_conversions_refuse_a_via_clause"
+locale = "la"
+diagnostics = ["E1348"]
+
++++ faber
+functio f(b32 a) → f32 { redde a ↦ f32 via be }

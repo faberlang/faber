@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-hir-ts/src/genus_equality_emit_test.rs::collections_and_optionals_of_genus_are_structural"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Lists of records compare element by element, by field, and a length
+# difference makes them unequal.
+class Point {
+    mut int x
+    mut int y
+}
+
+main {
+    let list<Point> a ← [Point { x = 1, y = 2 }, Point { x = 3, y = 4 }]
+    let list<Point> b ← [Point { x = 1, y = 2 }, Point { x = 3, y = 4 }]
+    let list<Point> c ← [Point { x = 1, y = 2 }, Point { x = 3, y = 5 }]
+    let list<Point> d ← [Point { x = 1, y = 2 }]
+    console.out ⇇ "§\n"(a ≡ b)
+    console.out ⇇ "§\n"(a ≡ c)
+    console.out ⇇ "§\n"(a ≡ d)
+}
+
++++ text stdout
+true
+false
+false

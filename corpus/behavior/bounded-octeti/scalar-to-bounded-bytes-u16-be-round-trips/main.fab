@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/bounded_octeti_run_test.rs::scalar_to_bounded_bytes_u16_be_round_trips"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# W ↦ list<b8, [N]> via le|be writes the scalar's own bytes and
+# list<b8> ↦ W via le|be reads them back through the unbounded
+# carrier: a pure bit round trip when the width equals the capacity.
+main {
+    let u16 n ← 258
+    let list<b8, [2]> o ← n ↦ list<b8, [2]> via be
+    let list<b8> raw ← o ↦ list<b8>
+    let u16 back ← raw ↦ u16 via be
+    console.out ⇇ "§\n"(back)
+}
+
++++ text stdout
+258

@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::axis_reduction_mean_needs_a_float_element"
+locale = "la"
+diagnostics = ["E0838"]
+
++++ faber
+
+functio bad(tensor<textus, [2, 3]> g) → tensor<f32, [2]> { redde g.mean(axis 1) }

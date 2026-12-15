@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/air_purity_test.rs::air_admits_range_loop_index_arithmetic_proven_by_constant_bounds"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# air2: range facts that hold on every path prove bounded index arithmetic.
+
+@ radix { lane = "air" }
+functio pick(tensor<f32, [2, 2]> x) → tensor<f32, [2, 2]> {
+    varia tensor<f32, [2, 2]> acc ← exemplum x
+
+    itera ante 16 sit i {
+        sit numerus k ← i * 2 + 1
+        acc ← acc + x
+    }
+
+    redde acc
+}

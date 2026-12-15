@@ -1,0 +1,103 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let int negative ← -3
+
+    console.out ⇇ "§\n"("exclusive literal zero")
+
+    for exclusive 0 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("exclusive dynamic negative")
+
+    for exclusive negative step 2 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("inclusive zero")
+
+    for inclusive 0 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("inclusive negative")
+
+    for inclusive -1 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("nested implied ranges")
+
+    for exclusive 2, inclusive 1 let i, j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    console.out ⇇ "§\n"("nested negative outer")
+
+    for exclusive negative step 2, inclusive 1 let i, j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    console.out ⇇ "§\n"("nested negative inner")
+
+    for inclusive 1, inclusive negative let i, j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    console.out ⇇ "§\n"("lockstep implied ranges")
+
+    for exclusive 2 with inclusive 1 let i with j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    console.out ⇇ "§\n"("empty sum and product")
+    console.out ⇇ "§\n"(reduce via sum exclusive negative)
+    console.out ⇇ "§\n"(reduce via product exclusive negative)
+    console.out ⇇ "§\n"(reduce via sum inclusive -1)
+    console.out ⇇ "§\n"(reduce via product inclusive -1)
+
+    console.out ⇇ "§\n"("empty maximum")
+    console.out ⇇ "§\n"(reduce via max exclusive negative)
+
+    console.out ⇇ "§\n"("explicit descending control")
+
+    for reverse -2 … 0 let i {
+        console.out ⇇ "§\n"(i)
+    }
+}
+
++++ text stdout
+exclusive literal zero
+exclusive dynamic negative
+inclusive zero
+0
+inclusive negative
+nested implied ranges
+0 0
+0 1
+1 0
+1 1
+nested negative outer
+nested negative inner
+lockstep implied ranges
+0 0
+1 1
+empty sum and product
+0
+1
+0
+1
+empty maximum
+none
+explicit descending control
+0
+-1
+-2

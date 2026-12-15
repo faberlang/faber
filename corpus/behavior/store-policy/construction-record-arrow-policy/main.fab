@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let record<level: saturating<u8>, tag: wrapping<u8>> gauge ← { level ← 250 + 10, tag ← 250 + 10 }
+    console.out ⇇ "§\n"(gauge.level)
+    console.out ⇇ "§\n"(gauge.tag)
+}
+
++++ text stdout
+255
+4

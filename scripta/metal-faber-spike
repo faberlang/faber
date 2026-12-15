@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# Run the validation step 2 Faber -> metal-text -> Swift/Metal launch proof.
+#
+# With no argument, this script creates a tiny @ nucleum Faber fixture in
+# scratch space. With one argument, it uses that .fab fixture instead. The
+# fixture must emit exactly one Metal kernel with the validation step 1 scalar ABI.
+#
+# Emission uses the product CLI's package lane (the merged consumer that joins
+# imported device registrations); the radix driver no longer emits Metal text.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SCRATCH="${METAL_FABER_SPIKE_SCRATCH:-/tmp/faber-metal-faber-spike}"
+mkdir -p "$SCRATCH"
+
+if [[ $# -gt 1 ]]; then
+  echo "usage: $0 [fixture.fab]" >&2
+  exit 2
+fi
+
+if [[ $# -eq 1 ]]; then
+  FABER_SRC="$1"
+else
+  FABER_SRC="$SCRATCH/add-one.fab"
+  cat >"$FABER_SRC" <<'FAB'
++++
+locale = "la"
++++
+@ nucleum
+@ publica
+functio add_one(f32 x) → f32 {
+    redde x + 1.0
+}
+FAB
+fi
+
+METAL_SRC="$SCRATCH/add-one.metal"
+RADIX_DIAG="$SCRATCH/radix.err"
+SWIFT_SRC="$SCRATCH/MetalFaberSpike.swift"
+SWIFT_BIN="$SCRATCH/metal-faber-spike"
+
+if ! xcrun --find swiftc >/dev/null 2>&1; then
+  echo "error: swiftc unavailable through xcrun" >&2
+  exit 1
+fi
+
+if ! (cd "$ROOT" && cargo build --quiet --offline -p faber); then
+  echo "error: building the faber product CLI failed" >&2
+  exit 1
+fi
+if ! "$ROOT/target/debug/faber" emit -t metal-text "$FABER_SRC" >"$METAL_SRC" 2>"$RADIX_DIAG"; then
+  echo "error: metal-text emission failed" >&2
+  cat "$RADIX_DIAG" >&2
+  exit 1
+fi
+
+if [[ "${METAL_FABER_SPIKE_VERBOSE:-}" == "1" && -s "$RADIX_DIAG" ]]; then
+  cat "$RADIX_DIAG" >&2
+fi
+
+cat >"$SWIFT_SRC" <<'SWIFT'
+import Foundation
+import Metal
+
+let count = 16
+let input = (0..<count).map { Float($0) }
+let expected = input.map { $0 + 1.0 }
+
+guard CommandLine.arguments.count == 2 else {
+    fputs("usage: MetalFaberSpike <emitted.metal>\n", stderr)
+    exit(2)
+}
+
+let sourceURL = URL(fileURLWithPath: CommandLine.arguments[1])
+let source: String
+do {
+    source = try String(contentsOf: sourceURL, encoding: .utf8)
+} catch {
+    fputs("error: failed to read emitted Metal source: \(error)\n", stderr)
+    exit(1)
+}
+
+guard let device = MTLCreateSystemDefaultDevice() else {
+    fputs("error: Metal device unavailable\n", stderr)
+    exit(1)
+}
+
+let library: MTLLibrary
+do {
+    library = try device.makeLibrary(source: source, options: nil)
+} catch {
+    fputs("error: Metal source compilation failed: \(error)\n", stderr)
+    exit(1)
+}
+
+// Generated device source names kernels neutrally (`k0`, …), so the spike takes
+// the fixture's one kernel by count rather than by its source name.
+guard library.functionNames.count == 1,
+      let kernelName = library.functionNames.first,
+      let function = library.makeFunction(name: kernelName) else {
+    fputs("error: compiled Metal library must hold exactly one kernel, found \(library.functionNames)\n", stderr)
+    exit(1)
+}
+
+let pipeline: MTLComputePipelineState
+do {
+    pipeline = try device.makeComputePipelineState(function: function)
+} catch {
+    fputs("error: Metal compute pipeline creation failed: \(error)\n", stderr)
+    exit(1)
+}
+
+let byteCount = count * MemoryLayout<Float>.stride
+guard
+    let inputBuffer = device.makeBuffer(bytes: input, length: byteCount, options: [.storageModeShared]),
+    let outputBuffer = device.makeBuffer(length: byteCount, options: [.storageModeShared]),
+    // U2 runtime-extent channel: the emitted scalar kernel guards against the
+    // host-supplied element count (binding 2 for the add_one fixture: input=0,
+    // output=1, extent=next-free=2) instead of the static shape.
+    let extentBuffer = device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: [.storageModeShared]),
+    let queue = device.makeCommandQueue(),
+    let commandBuffer = queue.makeCommandBuffer(),
+    let encoder = commandBuffer.makeComputeCommandEncoder()
+else {
+    fputs("error: failed to allocate Metal buffers or command encoder\n", stderr)
+    exit(1)
+}
+
+extentBuffer.contents().storeBytes(of: UInt32(count), as: UInt32.self)
+
+encoder.setComputePipelineState(pipeline)
+encoder.setBuffer(inputBuffer, offset: 0, index: 0)
+encoder.setBuffer(outputBuffer, offset: 0, index: 1)
+encoder.setBuffer(extentBuffer, offset: 0, index: 2)
+encoder.dispatchThreads(
+    MTLSize(width: count, height: 1, depth: 1),
+    threadsPerThreadgroup: MTLSize(width: min(count, pipeline.maxTotalThreadsPerThreadgroup), height: 1, depth: 1)
+)
+encoder.endEncoding()
+
+commandBuffer.commit()
+commandBuffer.waitUntilCompleted()
+
+if let error = commandBuffer.error {
+    fputs("error: Metal command buffer failed: \(error)\n", stderr)
+    exit(1)
+}
+
+let output = Array(UnsafeBufferPointer(
+    start: outputBuffer.contents().bindMemory(to: Float.self, capacity: count),
+    count: count
+))
+
+guard output == expected else {
+    fputs("error: Metal output mismatch\nexpected: \(expected)\nactual:   \(output)\n", stderr)
+    exit(1)
+}
+
+print("metal faber spike OK: \(device.name) add_one \(input) -> \(output)")
+SWIFT
+
+(cd "$ROOT" && xcrun swiftc "$SWIFT_SRC" -framework Metal -o "$SWIFT_BIN")
+"$SWIFT_BIN" "$METAL_SRC"

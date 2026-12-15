@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/const_share_into_var_test.rs::reassign_from_parameter_copy_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(lista<numerus> xs) → numerus {
+    varia lista<numerus> ys ← []
+    ys ← exemplum xs
+    ys.appende(1)
+    redde ys.longitudo()
+}
+
+incipit {
+}

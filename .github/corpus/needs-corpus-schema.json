@@ -1,0 +1,76 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "summary",
+    "create_issues",
+    "update_issues",
+    "close_issues"
+  ],
+  "properties": {
+    "summary": {
+      "type": "string",
+      "description": "Concise 1-4 sentence summary for the tracking issue closeout comment. When everything is green or unchanged, keep it to one short sentence."
+    },
+    "create_issues": {
+      "type": "array",
+      "description": "New regression or suite-infra issues to file for genuinely untracked failures. Group related failures sharing a root cause (max 5 per run). Leave empty when all failures are already tracked or everything passed.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "target", "cases", "kind", "body"],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Concise issue title, e.g. 'Regression: <root cause> (<N> <target> cases, since <sha10>)' or 'Corpus suite error: <file> missing category header'."
+          },
+          "target": {
+            "type": "string",
+            "description": "Target name (clif-jit, ts, go, rust, python, swift, c)."
+          },
+          "cases": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "List of exact suite-prefixed case IDs (e.g. 'reference/foo.fab', 'behavior/bar/main.fab', 'product/baz'). Empty list allowed only for kind='infra' suite-discovery errors."
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["regression", "infra"],
+            "description": "Use 'regression' for corpus case failures/refusals, or 'infra' for suite-blocking header/discovery/harness errors (e.g. rc=78 missing category)."
+          },
+          "body": {
+            "type": "string",
+            "description": "Clear Markdown description of what failed, observed errors/reasons, and done-when criteria."
+          }
+        }
+      }
+    },
+    "update_issues": {
+      "type": "array",
+      "description": "Existing open regression issues (not protected) whose failing-case count dropped or whose error signature meaningfully changed. Skip unchanged issues.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "comment", "reason"],
+        "properties": {
+          "issue": {"type": "integer"},
+          "comment": {"type": "string"},
+          "reason": {"type": "string"}
+        }
+      }
+    },
+    "close_issues": {
+      "type": "array",
+      "description": "Existing open regression issues where 100% of cited cases were deterministically observed passing in this run (only pick from eligible_close_issues).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["issue", "comment"],
+        "properties": {
+          "issue": {"type": "integer"},
+          "comment": {"type": "string"}
+        }
+      }
+    }
+  }
+}

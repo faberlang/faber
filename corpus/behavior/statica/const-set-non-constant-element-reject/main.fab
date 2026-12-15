@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+diagnostics = ["E1632"]
+
++++ faber
+fn dynamic_key() → string {
+    return "a"
+}
+
+const set<string> BAD = [dynamic_key()] ↦ set<string>

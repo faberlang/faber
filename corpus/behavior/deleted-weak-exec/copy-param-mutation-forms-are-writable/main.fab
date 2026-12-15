@@ -1,0 +1,66 @@
++++ toml
+origin = "crates/radix-hir-rust/src/own_param_writable_emit_test.rs::copy_param_mutation_forms_bind_mut"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Every mutation form on a copy parameter writes the callee's own value:
+# a method call, a class method call, a field write, a whole reassignment and
+# an element write.
+class Cell {
+    mut int n = 0
+
+    fn bump() → void {
+        self.n ← 3
+    }
+}
+
+fn method(copy list<int> xs) → int {
+    xs.append(9)
+    return xs.length()
+}
+
+fn class_method(copy Cell c) → int {
+    c.bump()
+    return c.n
+}
+
+fn field(copy Cell c) → int {
+    c.n ← 5
+    return c.n
+}
+
+fn reassign(copy list<int> xs) → int {
+    xs ← [1, 2]
+    return xs.length()
+}
+
+fn element(copy list<int> xs) → int {
+    xs[0] ← 7
+    return xs[0]
+}
+
+fn reads(copy list<int> xs) → int {
+    return xs.length()
+}
+
+main {
+    console.out ⇇ "§\n"(method(copy [1, 2, 3]))
+    console.out ⇇ "§\n"(class_method(copy Cell {}))
+    console.out ⇇ "§\n"(field(copy Cell {}))
+    console.out ⇇ "§\n"(reassign(copy [4]))
+    console.out ⇇ "§\n"(element(copy [0, 0]))
+    console.out ⇇ "§\n"(reads(copy [1, 2]))
+}
+
++++ text stdout
+4
+3
+5
+2
+7
+2

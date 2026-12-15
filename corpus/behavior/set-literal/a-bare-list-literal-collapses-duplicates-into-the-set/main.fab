@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-module/src/driver/inferred_set_cell_test.rs::inferred_set_cell_bare_literal_runs_on_the_mir_runner"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let set<int> s ← [1, 2, 2]
+    console.out ⇇ "§\n"(s.length())
+}
+
++++ text stdout
+2

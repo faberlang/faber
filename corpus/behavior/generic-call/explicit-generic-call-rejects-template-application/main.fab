@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::explicit_generic_call_rejects_template_application"
+locale = "la"
+diagnostics = ["E0758"]
+
++++ faber
+incipit {
+    sit _ s ← "§"<textus>("x")
+}

@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+diagnostics = ["E1047"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel scan_vals<via Op>(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    return scan via Op from xs at [i] order asc thread lane let v {
+        return v
+    }
+}
+
+main {
+    let tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    console.out ⇇ "§\n"(scan_vals<via first>(xs))
+}

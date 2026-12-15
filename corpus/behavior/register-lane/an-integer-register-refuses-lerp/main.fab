@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_math_test.rs::lerp_rejects_integer_vectors_and_matrices"
+locale = "en"
+diagnostics = ["E1280"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let vector<i32, [2]> v ← [1, 2] ↦ vector<i32, [2]>
+    console.out ⇇ "§\n"(v.lerp(v, 0.5))
+    let matrix<i32, [2, 2]> m ← [[1, 2], [3, 4]] ↦ matrix<i32, [2, 2]>
+    console.out ⇇ "§\n"(m.lerp(m, 0.5))
+}

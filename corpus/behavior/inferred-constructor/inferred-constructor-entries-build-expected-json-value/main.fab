@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::inferred_constructor_entries_build_expected_json_value"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio f() → json {
+    redde _ { "a": 1, "b": [1, 2] }
+}
+
+functio g(json v) → numerus {
+    redde 0
+}
+
+incipit {
+    sit json j ← _ { "a": 1 }
+    console.out ⇇ "§\n"(g(_ { "k": "v" }))
+    console.out ⇇ "§\n"(g(f()))
+}

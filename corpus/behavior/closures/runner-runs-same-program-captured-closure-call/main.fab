@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_same_program_captured_closure_call"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit _ base ← 10
+    sit _ adde ← functio (numerus x) captura ∴ x + base
+    console.out ⇇ "§\n"(adde(5))
+}
+
++++ text stdout
+15

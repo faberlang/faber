@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/exit_status_test.rs::a_program_logic_failure_exits_70"
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "text index out of bounds"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A failure of the program's own logic (an index outside a text) is the
+# program-logic class, status 70; the text before it is kept.
+main {
+    let string text ← "abc"
+    let int i ← "abcdef".length()
+    console.out ⇇ "§\n"("before")
+    console.out ⇇ "§\n"(text[i])
+    console.out ⇇ "§\n"("after")
+}
+
++++ text stdout
+before

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::regex_conversio_rejects_recovery_slot"
+locale = "la"
+diagnostics = ["E1412"]
+
++++ faber
+incipit { sit _ r ← "\\d[" ↦ regex ⊥ "\\d+" }

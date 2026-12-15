@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bits_operator_test.rs::bits_unary_minus_is_refused"
+locale = "la"
+diagnostics = ["E1107"]
+
++++ faber
+functio f(b8 a) → b8 { redde -a }

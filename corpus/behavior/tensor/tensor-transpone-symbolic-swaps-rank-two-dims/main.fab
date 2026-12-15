@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_transpone_symbolic_swaps_rank_two_dims"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio transpose_sym<magnitudo R, magnitudo C>(tensor<f32, [R, C]> grid) → tensor<f32, [C, R]> {
+    redde grid.transpose().materialize()
+}
+
+console.out ⇇ "§\n"("symbolic transpose body ok")

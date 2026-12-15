@@ -1,0 +1,8 @@
++++ toml
+locale = "la"
+diagnostics = ["E1861"]
+
++++ faber
+incipit {
+    sit _ f ← functio () ∴ fac purus { redde 1 }
+}

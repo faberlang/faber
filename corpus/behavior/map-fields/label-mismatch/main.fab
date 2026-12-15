@@ -1,0 +1,8 @@
++++ toml
+locale = "la"
+diagnostics = ["E1863"]
+
++++ faber
+functio f(ratio<a: numerus> a, ratio<b: numerus> b) → ratio<a: numerus> {
+    redde mapa ex a et b sit x et y { redde x }
+}

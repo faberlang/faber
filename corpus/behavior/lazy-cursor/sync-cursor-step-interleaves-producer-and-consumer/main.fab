@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/lazy_cursor_test.rs::sync_cursor_step_interleaves_producer_and_consumer"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn three() generator → int {
+    for exclusive 3 let i {
+        console.out ⇇ "§\n"("produce §"(i))
+        yield i
+    }
+}
+
+main {
+    for from three() let n {
+        console.out ⇇ "§\n"("consume §"(n))
+    }
+}
+
++++ text stdout
+produce 0
+consume 0
+produce 1
+consume 1
+produce 2
+consume 2

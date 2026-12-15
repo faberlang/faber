@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+fn apply((int) capture → int f, int x) → int {
+    return f(x)
+}

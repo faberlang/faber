@@ -1,0 +1,38 @@
++++ toml
+origin = "crates/radix-hir-c/src/list_test.rs::payload_enum_membership_uses_structural_enum_equality"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+union Shape {
+    Circle {
+        int radius
+    },
+    Nothing
+}
+
+main {
+    let Shape value ← variant Circle { radius = 3 }
+    let list<Shape> shapes ← [variant Circle { radius = 3 }]
+
+    if value ∈ shapes {
+        console.out ⇇ "§\n"("in")
+    }
+
+    let Shape other ← variant Circle { radius = 4 }
+
+    if other ∈ shapes {
+        console.out ⇇ "§\n"("wrongly in")
+    }
+    else {
+        console.out ⇇ "§\n"("out")
+    }
+}
+
++++ text stdout
+in
+out

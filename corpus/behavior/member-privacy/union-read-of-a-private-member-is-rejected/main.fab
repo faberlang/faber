@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/member_privacy_test.rs::union_read_of_a_private_member_is_rejected"
+locale = "la"
+diagnostics = ["E1649"]
+
++++ faber
+importa ex "./shapes" sit shapes
+
+functio f(shapes.Circulus ∪ shapes.Quadratum x) → textus {
+    redde x.nomen
+}

@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/littera_test.rs::ascii_scalar_index_is_not_ascii_one"
+locale = "la"
+diagnostics = ["E0900"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(ascii s) → vacuum {
+    sit ascii[1] c ← s[0]
+    console.out ⇇ "§\n"( c)
+}

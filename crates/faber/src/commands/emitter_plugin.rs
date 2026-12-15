@@ -1,0 +1,1737 @@
+//! External `faber-emit-<name>` plugin discovery, capabilities negotiation, and dispatch.
+//!
+//! A non-builtin `--target <name>` resolves to an executable named `faber-emit-<name>` found in
+//! `~/.faber/emitters` and `PATH`. The executable answers
+//! `capabilities` with a versioned JSON descriptor; the descriptor's `input_tiers` decide which
+//! `+++ sexp hir|air|mir|lir|kir` sections this route prepares and bundles into one `.fab` document.
+//!
+//! Unsupported protocol majors, empty or unknown tier lists, missing or mismatched per-tier
+//! schema versions, unsupported lowering profiles, absent binaries, and non-zero plugin exits
+//! fail closed. Plugin stderr JSON refusal records are rendered through the ordinary
+//! `error: ...` diagnostic stream before the exit status; a plugin failure never silently falls
+//! back to a builtin target.
+
+include!("emitter_protocol.inc.rs");
+
+pub(super) fn rational_failure(error: radix_codegen_shared::CodegenError) -> Failure {
+    let diagnostic =
+        radix::module::diagnostics::Diagnostic::codegen_error(&error.message).with_args(error.args);
+    Failure::new(
+        faber_cli::exit_status::DATA_ERROR,
+        radix::module::diagnostics::render_plain(&diagnostic),
+    )
+}
+
+fn reject_snapshot(snapshot: radix_types::TypeTableSnapshot, target: &str) -> Result<(), Failure> {
+    let types = radix_types::TypeTable::from_snapshot(snapshot).map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::DATA_ERROR,
+            format!("invalid type arena: {error:?}"),
+        )
+    })?;
+    radix_codegen_shared::reject_rational_route(&types, target, false).map_err(rational_failure)
+}
+
+fn reject_provider_rational(
+    providers: &std::collections::BTreeMap<
+        String,
+        radix_hir_fhir::artifact::ProviderCarriageEntryWire,
+    >,
+    target: &str,
+) -> Result<(), Failure> {
+    for entry in providers.values() {
+        if let radix_hir_fhir::artifact::ProviderCarriageEntryWire::Unit(unit) = entry {
+            reject_snapshot(unit.types.clone(), target)?;
+            reject_provider_rational(&unit.nested, target)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn reject_document_rational(
+    tier: Tier,
+    text: &str,
+    target: &str,
+) -> Result<(), Failure> {
+    use radix_mir::visit::MirVisitor;
+    let split = radix::module::driver::split_frontmatter(text).map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::DATA_ERROR,
+            format!("invalid prepared document: {error:?}"),
+        )
+    })?;
+    match tier {
+        Tier::Hir => {
+            let section = split.hir_section().ok_or_else(|| {
+                Failure::new(faber_cli::exit_status::DATA_ERROR, "missing HIR section")
+            })?;
+            let artifact = radix_hir_fhir::decode_sexp(section.content).map_err(|error| {
+                Failure::new(
+                    faber_cli::exit_status::DATA_ERROR,
+                    format!("invalid HIR document: {error:?}"),
+                )
+            })?;
+            reject_snapshot(artifact.types, target)?;
+            reject_provider_rational(&artifact.provider_units, target)?;
+        }
+        Tier::Mir => {
+            let section = split.mir_section().ok_or_else(|| {
+                Failure::new(faber_cli::exit_status::DATA_ERROR, "missing MIR section")
+            })?;
+            struct RationalVisitor(bool);
+            impl MirVisitor for RationalVisitor {
+                fn visit_operand(&mut self, operand: &radix_mir::MirOperand) {
+                    if matches!(
+                        operand,
+                        radix_mir::MirOperand::Constant(radix_mir::MirConstant::Rational { .. })
+                    ) {
+                        self.0 = true;
+                    }
+                    radix_mir::visit::walk_operand(self, operand);
+                }
+                fn visit_terminator(&mut self, term: &radix_mir::MirTerminator) {
+                    if let radix_mir::MirTerminatorKind::Switch { cases, .. } = &term.kind {
+                        self.0 |= cases.iter().any(|case| {
+                            matches!(case.value, radix_mir::MirConstant::Rational { .. })
+                        });
+                    }
+                    radix_mir::visit::walk_terminator(self, term);
+                }
+            }
+            let mut visitor = RationalVisitor(false);
+            if let Ok(validated) =
+                radix_mir::sexp::serde_codec::decode_self_contained(section.content)
+            {
+                radix_codegen_shared::reject_rational_route(
+                    &validated.validation().types,
+                    target,
+                    false,
+                )
+                .map_err(rational_failure)?;
+                let layouts = &validated.validation().layouts;
+                let mut index = 0;
+                while let Some(layout) = layouts.layout(radix_mir::MirLayoutId(index)) {
+                    use radix_mir::layout::{
+                        MirDeviceViewElement, MirLayoutKind as K, MirScalarLayout as S,
+                    };
+                    visitor.0 |= match layout.kind {
+                        K::Scalar(s) => s == S::Rational,
+                        K::Aggregate(a) => a.element == Some(S::Rational),
+                        K::DeviceVector(v) => v.element == S::Rational,
+                        K::DeviceMatrix(m) => m.element == S::Rational,
+                        K::Atomic(a) => a.element == S::Rational,
+                        K::DeviceView(v) => match v.element {
+                            MirDeviceViewElement::Scalar(s) => s == S::Rational,
+                            MirDeviceViewElement::Vector(v) => v.element == S::Rational,
+                            _ => false,
+                        },
+                        _ => false,
+                    };
+                    index += 1;
+                }
+                visitor.visit_program(validated.program());
+            } else {
+                // Schema 2 carries only the program; its decoder rejects unknown fields,
+                // so malformed arena-bearing documents cannot bypass the arena checks.
+                let program = radix_mir::sexp::serde_codec::decode_document(section.content)
+                    .map_err(|error| {
+                        Failure::new(
+                            faber_cli::exit_status::DATA_ERROR,
+                            format!("invalid MIR document: {error:?}"),
+                        )
+                    })?;
+                visitor.visit_program(&program);
+            }
+            if visitor.0 {
+                return Err(rational_failure(
+                    radix_codegen_shared::rational_target_unsupported(target),
+                ));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// first location that carries a name wins, matching lookup precedence.
+pub(crate) fn discover_all() -> Vec<Discovered> {
+    discover_all_in(&search_dirs())
+}
+
+fn discover_all_in(dirs: &[PathBuf]) -> Vec<Discovered> {
+    let mut found = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !is_executable(&path) {
+                continue;
+            }
+            let Some(file) = path.file_name().and_then(OsStr::to_str) else {
+                continue;
+            };
+            let Some(name) = file.strip_prefix("faber-emit-") else {
+                continue;
+            };
+            #[cfg(windows)]
+            let name = name
+                .get(..name.len().saturating_sub(4))
+                .filter(|_| {
+                    name.get(name.len().saturating_sub(4)..)
+                        .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".exe"))
+                })
+                .unwrap_or(name);
+            if !valid_name(name) || is_builtin_target(name) || seen.contains(name) {
+                continue;
+            }
+            // Use precisely the executable that dispatch would select, including Windows suffix
+            // and directory precedence, regardless of directory enumeration order.
+            let Ok(selected) = discover_in(name, dirs) else {
+                continue;
+            };
+            seen.insert(name.to_owned());
+            found.push(Discovered {
+                name: name.to_owned(),
+                path: selected,
+            });
+        }
+    }
+    found
+}
+
+/// One tier-preparation request handed to a [`PrepareTier`] hook.
+#[derive(Clone, Copy)]
+pub(crate) struct TierInput<'a> {
+    /// File or package path, or `-` for the stdin document captured by the caller.
+    pub input: &'a str,
+    /// Source bytes captured from stdin when `input` is `-`.
+    pub stdin: Option<&'a [u8]>,
+    /// KIR target profile spelling; only ever set for the KIR tier.
+    pub kir_profile: Option<&'a str>,
+    /// Require a closed AIR module and lexical record tuples.
+    pub standalone_air: bool,
+    pub emit_library: bool,
+    /// Whether host float arithmetic should be widened for HIR.
+    pub host_float_widen: bool,
+    /// Whether MIR's i64 edge guard is explicitly disabled by the plugin.
+    pub omit_mir_edge_guard: bool,
+    pub mir_arena: bool,
+}
+
+/// Hook that produces one tier's `+++ sexp <tier>` document.
+///
+/// Production uses this binary's builtin emit route; tests inject canned documents.
+pub(crate) type PrepareTier<'a> = dyn Fn(Tier, &TierInput<'_>) -> Result<String, Failure> + 'a;
+
+/// Prepare one tier through this binary's builtin emit route.
+fn spawn_prepare(
+    tier: Tier,
+    request: &TierInput<'_>,
+    library_home: Option<&Path>,
+    evaluate_initializers: bool,
+) -> Result<String, Failure> {
+    if request.emit_library && (tier != Tier::Air || !request.standalone_air) {
+        return Err(Failure::new(
+            faber_cli::exit_status::USAGE,
+            "--library requires a standalone AIR tier",
+        ));
+    }
+    let exe = std::env::current_exe()
+        .map_err(|error| format!("cannot locate the faber executable: {error}"))?;
+    let mut command = Command::new(exe);
+    command.args(["emit", "--target", tier.document_target()]);
+    if tier == Tier::Air && request.standalone_air {
+        command.arg("--internal-standalone-air");
+        if request.emit_library {
+            command.arg("--library");
+        }
+    }
+    if tier == Tier::Hir && request.host_float_widen {
+        command.arg("--internal-hir-host-float-widen");
+    }
+    if tier == Tier::Hir && evaluate_initializers {
+        command.arg("--internal-hir-evaluate-initializers");
+    }
+    if tier == Tier::Mir && request.mir_arena {
+        command.arg("--internal-mir-arena");
+    }
+    if tier == Tier::Mir && request.omit_mir_edge_guard {
+        command.arg("--internal-mir-omit-i64-edge-guard");
+    }
+    if tier == Tier::Kir {
+        let Some(profile) = request.kir_profile else {
+            return Err(format!(
+                "the {} tier requires a `--kir-target` profile",
+                tier.spelling()
+            )
+            .into());
+        };
+        command.args(["--kir-target", profile]);
+    }
+    if let Some(home) = library_home {
+        command.arg("--library-home").arg(home);
+    }
+    command.arg(request.input);
+    let output = match request.stdin {
+        Some(bytes) => {
+            command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let mut child = command
+                .spawn()
+                .map_err(|error| format!("cannot prepare {} tier: {error}", tier.spelling()))?;
+            let mut pipe = child
+                .stdin
+                .take()
+                .ok_or_else(|| "tier stdin unavailable".to_owned())?;
+            let bytes = bytes.to_vec();
+            let writer = std::thread::spawn(move || pipe.write_all(&bytes));
+            let output = child
+                .wait_with_output()
+                .map_err(|error| format!("cannot prepare {} tier: {error}", tier.spelling()))?;
+            let written = writer
+                .join()
+                .map_err(|_| "tier stdin writer failed".to_owned())?;
+            if output.status.success() {
+                written.map_err(|error| {
+                    format!("cannot feed the {} tier: {error}", tier.spelling())
+                })?;
+            }
+            output
+        }
+        None => command
+            .output()
+            .map_err(|error| format!("cannot prepare {} tier: {error}", tier.spelling()))?,
+    };
+    // Preserve warnings and diagnostics even when preparation succeeds.
+    std::io::stderr()
+        .write_all(&output.stderr)
+        .map_err(|error| format!("cannot write preparation diagnostics: {error}"))?;
+    if !output.status.success() {
+        let status = child_failure_status(output.status);
+        return Err(Failure::new(
+            status,
+            format!(
+                "preparing the {} tier failed ({})",
+                tier.spelling(),
+                output.status
+            ),
+        ));
+    }
+    String::from_utf8(output.stdout)
+        .map_err(|_| Failure::from(format!("prepared {} tier is not UTF-8", tier.spelling())))
+}
+
+/// Prepare every requested tier, bundle them, invoke the plugin, and reproduce its refusal.
+///
+/// Plugin stderr is rendered even on success; a structured refusal or non-zero exit fails before
+/// publishing stdout. Successful stdout is returned to the caller's sink.
+pub(crate) fn emit(
+    target: &str,
+    input: &str,
+    stdin: Option<&[u8]>,
+    output: Option<&Path>,
+    library_home: Option<&Path>,
+    package: bool,
+    emit_library: bool,
+) -> Result<(), Failure> {
+    if emit_library && (canonical_external_target(target) != "stablehlo" || package) {
+        return Err(Failure::new(
+            faber_cli::exit_status::USAGE,
+            "--library is not supported for this target",
+        ));
+    }
+    let rational = preflight_external_input(
+        canonical_external_target(target),
+        input,
+        stdin,
+        library_home,
+        emit_library,
+    )?;
+    emit_with_mode_checked(
+        target,
+        input,
+        stdin,
+        output,
+        None,
+        package,
+        library_home,
+        rational,
+        Tier::preparation_available,
+        &|tier, request| {
+            let selected = TierInput {
+                emit_library,
+                ..*request
+            };
+            spawn_prepare(tier, &selected, library_home, target == "rust")
+        },
+    )
+}
+
+/// [`emit`] with injected tier preparation, so tests can drive the full discovery, handshake,
+/// bundling, and invocation path independently of which builtin preparations are compiled.
+#[cfg(test)]
+pub(crate) fn emit_with(
+    target: &str,
+    input: &str,
+    stdin: Option<&[u8]>,
+    output: Option<&Path>,
+    prepare: &PrepareTier<'_>,
+) -> Result<(), Failure> {
+    emit_with_mode_checked(
+        target,
+        input,
+        stdin,
+        output,
+        None,
+        false,
+        None,
+        None,
+        |_| true,
+        prepare,
+    )
+}
+
+/// Refresh an external plugin's declared in-file `.fab` cache section in place.
+pub(crate) fn emit_cache(
+    target: &str,
+    input: &str,
+    library_home: Option<&Path>,
+) -> Result<(), Failure> {
+    let rational = preflight_external_input(
+        canonical_external_target(target),
+        input,
+        None,
+        library_home,
+        false,
+    )?;
+    emit_with_options(
+        EmitRequest {
+            target,
+            input,
+            stdin: None,
+            output: None,
+            build_dir: None,
+            cache: true,
+            package: false,
+            library_home,
+            rational,
+        },
+        Tier::preparation_available,
+        &|tier, request| spawn_prepare(tier, request, library_home, target == "rust"),
+    )
+}
+
+/// [`emit_cache`] with injected tier preparation for tests.
+#[cfg(test)]
+pub(crate) fn emit_cache_with(
+    target: &str,
+    input: &str,
+    prepare: &PrepareTier<'_>,
+) -> Result<(), Failure> {
+    emit_with_options(
+        EmitRequest {
+            target,
+            input,
+            stdin: None,
+            output: None,
+            build_dir: None,
+            cache: true,
+            package: false,
+            library_home: None,
+            rational: None,
+        },
+        |_| true,
+        prepare,
+    )
+}
+
+struct EmitRequest<'a> {
+    target: &'a str,
+    input: &'a str,
+    stdin: Option<&'a [u8]>,
+    output: Option<&'a Path>,
+    build_dir: Option<&'a Path>,
+    cache: bool,
+    package: bool,
+    library_home: Option<&'a Path>,
+    rational: Option<radix_codegen_shared::CodegenError>,
+}
+
+struct PreparedCacheTarget {
+    path: PathBuf,
+    source: String,
+    stamp: String,
+    section: CacheSection,
+}
+
+fn prepare_cache_target(
+    target: &str,
+    input: &str,
+    cache_section: Option<CacheSection>,
+    library_home: Option<&Path>,
+) -> Result<PreparedCacheTarget, Failure> {
+    let Some(section) = cache_section else {
+        return Err(Failure::new(
+            faber_cli::exit_status::UNAVAILABLE,
+            format!("plugin `{target}` does not support `--cache`"),
+        ));
+    };
+    let path = PathBuf::from(input);
+    let source = std::fs::read_to_string(&path).map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::NO_INPUT,
+            format!("cannot read `{}`: {error}", path.display()),
+        )
+    })?;
+    let split = radix::module::driver::split_frontmatter(&source).map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::DATA_ERROR,
+            format!("{}: {error}", path.display()),
+        )
+    })?;
+    if !split.has_program {
+        return Err(Failure::new(
+            faber_cli::exit_status::DATA_ERROR,
+            "`emit --cache` requires a `.fab` file with an authored program section",
+        ));
+    }
+    let stamp = match section {
+        CacheSection::LeanModel => {
+            // Mirror portable HIR freshness: toml header + body + imported-interface digests.
+            // Locale (and other emit-facing metadata) live in the toml header; import-interface
+            // changes must invalidate the stamp even when the authored body is unchanged.
+            let toml_header = split.frontmatter_text.unwrap_or("");
+            let body = radix::module::driver::body_after_lean_model_splice(&source, &split);
+            let digests = lean_model_import_digests(&path, library_home)?;
+            radix::module::driver::portable_lean_freshness_stamp(toml_header, &body, &digests)
+        }
+    };
+    Ok(PreparedCacheTarget {
+        path,
+        source,
+        stamp,
+        section,
+    })
+}
+
+/// Resolve the direct imported-interface digests the Lean-model freshness stamp needs.
+///
+/// Uses the same package analysis path that produces `portable_hir_import_digests` for HIR
+/// cache writing, under the portable `HirFhir` posture (backend qualification can otherwise
+/// specialize or prune HIR before digests are taken). An incomplete digest list cannot prove
+/// freshness, so `--cache` fails closed when analysis cannot establish digests for a unit that
+/// depends on imports. Builds without `hir-fhir` refuse `--cache` rather than writing
+/// header+body-only stamps.
+fn lean_model_import_digests(
+    path: &Path,
+    library_home: Option<&Path>,
+) -> Result<Vec<String>, Failure> {
+    #[cfg(feature = "hir-fhir")]
+    {
+        // Match emitter_package::prepare: analyze in the portable, target-neutral posture.
+        let mut config = faber_cli::package::product_locale_base()
+            .with_target(radix::module::codegen::Target::HirFhir);
+        if let Some(home) = library_home {
+            config = config.with_library_home(faber_cli::package::absolutize_path(home));
+        }
+        // Forced source analysis installs the freshness contract so
+        // `portable_hir_import_digests` is populated (automatic selection leaves it `None`).
+        let package = radix::program::analyze::analyze_package_forced_source(
+            &config,
+            path,
+            &faber_cli::package::faber_analysis_seams(),
+        )
+        .map_err(|diagnostics| {
+            let rendered = diagnostics
+                .iter()
+                .map(radix::module::diagnostics::render_plain)
+                .collect::<Vec<_>>()
+                .join("\n");
+            Failure::new(
+                faber_cli::exit_status::DATA_ERROR,
+                format!(
+                    "cannot resolve imported interfaces for Lean freshness stamp on `{}`: {rendered}",
+                    path.display()
+                ),
+            )
+        })?;
+        let entry = package.entry.as_ref().ok_or_else(|| {
+            Failure::new(
+                faber_cli::exit_status::DATA_ERROR,
+                format!(
+                    "cannot resolve imported interfaces for Lean freshness stamp on `{}`: missing entry unit",
+                    path.display()
+                ),
+            )
+        })?;
+        let node = package.nodes.get(entry).ok_or_else(|| {
+            Failure::new(
+                faber_cli::exit_status::DATA_ERROR,
+                format!(
+                    "cannot resolve imported interfaces for Lean freshness stamp on `{}`: missing entry analysis",
+                    path.display()
+                ),
+            )
+        })?;
+        match &node.portable_hir_import_digests {
+            Some(digests) => Ok(digests.clone()),
+            None => {
+                // Import-free units leave digests as Some([]); None means the freshness
+                // contract could not be established (unproven imports).
+                Err(Failure::new(
+                    faber_cli::exit_status::DATA_ERROR,
+                    format!(
+                        "cannot prove Lean freshness for `{}`: imported-interface digests are incomplete",
+                        path.display()
+                    ),
+                ))
+            }
+        }
+    }
+    #[cfg(not(feature = "hir-fhir"))]
+    {
+        Err(Failure::new(
+            faber_cli::exit_status::UNAVAILABLE,
+            format!(
+                "cannot resolve imported interfaces for Lean freshness stamp on `{}`: hir-fhir support is required",
+                path.display()
+            ),
+        ))
+    }
+}
+
+fn write_cache_target(target: &PreparedCacheTarget, stdout: &[u8]) -> Result<(), Failure> {
+    let payload = std::str::from_utf8(stdout).map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::DATA_ERROR,
+            format!("plugin `--cache` output is not valid UTF-8: {error}"),
+        )
+    })?;
+    let spliced = match target.section {
+        CacheSection::LeanModel => radix::module::driver::splice_lean_model_section(
+            &target.source,
+            Some(&target.stamp),
+            payload,
+        ),
+    }
+    .map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::DATA_ERROR,
+            format!(
+                "cannot splice cached section into `{}`: {error}",
+                target.path.display()
+            ),
+        )
+    })?;
+    std::fs::write(&target.path, spliced.as_bytes()).map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::CANT_CREATE,
+            format!("cannot write `{}`: {error}", target.path.display()),
+        )
+    })
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn emit_with_mode(
+    target: &str,
+    input: &str,
+    stdin: Option<&[u8]>,
+    output: Option<&Path>,
+    build_dir: Option<&Path>,
+    package: bool,
+    library_home: Option<&Path>,
+    tier_available: fn(Tier) -> bool,
+    prepare: &PrepareTier<'_>,
+) -> Result<(), Failure> {
+    emit_with_mode_checked(
+        target,
+        input,
+        stdin,
+        output,
+        build_dir,
+        package,
+        library_home,
+        None,
+        tier_available,
+        prepare,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_with_mode_checked(
+    target: &str,
+    input: &str,
+    stdin: Option<&[u8]>,
+    output: Option<&Path>,
+    build_dir: Option<&Path>,
+    package: bool,
+    library_home: Option<&Path>,
+    rational: Option<radix_codegen_shared::CodegenError>,
+    tier_available: fn(Tier) -> bool,
+    prepare: &PrepareTier<'_>,
+) -> Result<(), Failure> {
+    emit_with_options(
+        EmitRequest {
+            target,
+            input,
+            stdin,
+            output,
+            build_dir,
+            cache: false,
+            package,
+            library_home,
+            rational,
+        },
+        tier_available,
+        prepare,
+    )
+}
+
+fn preflight_external_input(
+    target: &str,
+    input: &str,
+    stdin: Option<&[u8]>,
+    library_home: Option<&Path>,
+    air_library: bool,
+) -> Result<Option<radix_codegen_shared::CodegenError>, Failure> {
+    let mut config = faber_cli::package::product_locale_base()
+        .with_target(radix::module::codegen::Target::HirFhir);
+    if let Some(home) = library_home {
+        config = config.with_library_home(faber_cli::package::absolutize_path(home));
+    }
+    let staged = if let Some(bytes) = stdin {
+        use std::io::Write as _;
+        let mut file = tempfile::Builder::new()
+            .suffix(".fab")
+            .tempfile()
+            .map_err(|e| Failure::new(faber_cli::exit_status::DATA_ERROR, e.to_string()))?;
+        file.write_all(bytes)
+            .map_err(|e| Failure::new(faber_cli::exit_status::DATA_ERROR, e.to_string()))?;
+        let cwd = std::env::current_dir()
+            .map_err(|e| Failure::new(faber_cli::exit_status::DATA_ERROR, e.to_string()))?;
+        config.import_base_override = Some((file.path().to_path_buf(), cwd));
+        Some(file)
+    } else {
+        None
+    };
+    let path = staged.as_ref().map_or_else(
+        || faber_cli::package::absolutize_path(Path::new(input)),
+        |file| file.path().to_path_buf(),
+    );
+    // Without a typed arena admission cannot be established; never invoke a plugin.
+    let package = radix::program::analyze::analyze_package(
+        &config,
+        &path,
+        &faber_cli::package::faber_analysis_seams(),
+    )
+    .map_err(|diagnostics| {
+        Failure::new(
+            faber_cli::exit_status::DATA_ERROR,
+            diagnostics
+                .iter()
+                .map(radix::module::diagnostics::render_plain)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    })?;
+    // The standalone AIR library projection checks its dense exported type table.
+    // Whole-package arena gates would also reject types used only by omitted host code.
+    if air_library {
+        return Ok(None);
+    }
+    let plugin = format!("faber-emit-{target}");
+    let canonical = radix::module::codegen::Target::ALL
+        .iter()
+        .find(|candidate| candidate.external_emitter_plugin() == Some(plugin.as_str()))
+        .map_or(target, |candidate| candidate.as_str());
+    radix::program::analyze::preflight_external_emitter(&package, canonical, &plugin).map_err(
+        |error| {
+            Failure::new(
+                faber_cli::exit_status::DATA_ERROR,
+                radix::module::diagnostics::render_plain(&error),
+            )
+        },
+    )?;
+    use radix::module::codegen::input::CodegenAnalysis;
+    Ok(package
+        .nodes
+        .values()
+        .find_map(|node| node.analysis.reject_rational_route(target, false).err()))
+}
+
+fn emit_with_options(
+    request: EmitRequest<'_>,
+    tier_available: fn(Tier) -> bool,
+    prepare: &PrepareTier<'_>,
+) -> Result<(), Failure> {
+    let artifact = emit_with_artifact(request, tier_available, prepare, false)?;
+    if let Some(path) = artifact {
+        writeln!(std::io::stdout(), "{}", path.display()).map_err(|error| {
+            Failure::new(
+                faber_cli::exit_status::CANT_CREATE,
+                format!("cannot write build output: {error}"),
+            )
+        })?;
+    }
+    Ok(())
+}
+
+fn emit_with_artifact(
+    request: EmitRequest<'_>,
+    tier_available: fn(Tier) -> bool,
+    prepare: &PrepareTier<'_>,
+    runnable: bool,
+) -> Result<Option<PathBuf>, Failure> {
+    let EmitRequest {
+        target,
+        input,
+        stdin,
+        output,
+        build_dir,
+        cache,
+        package,
+        library_home,
+        rational,
+    } = request;
+    let target = canonical_external_target(target);
+    let path = discover(target)
+        .map_err(|message| Failure::new(faber_cli::exit_status::UNAVAILABLE, message))?;
+    let caps = capabilities(&path, target)?;
+    let extension = caps.check_dispatch(package, build_dir.is_some(), tier_available)?;
+    if runnable {
+        caps.check_host_run(package, tier_available)?;
+    }
+    if !caps.supports_rational {
+        if let Some(error) = rational {
+            return Err(rational_failure(error));
+        }
+    }
+    let cache_target = if cache {
+        Some(prepare_cache_target(
+            target,
+            input,
+            caps.cache_section,
+            library_home,
+        )?)
+    } else {
+        None
+    };
+    let build_output = if let Some((dir, extension)) = build_dir.zip(extension) {
+        let input_path = Path::new(input);
+        let package_spec = if package {
+            Some(
+                faber_cli::package::discover_package(input_path).map_err(|diagnostic| {
+                    let status = if diagnostic.issue() == Some("package_path_missing") {
+                        faber_cli::exit_status::NO_INPUT
+                    } else {
+                        faber_cli::exit_status::DATA_ERROR
+                    };
+                    Failure::new(
+                        status,
+                        radix::module::diagnostics::render_plain(&diagnostic),
+                    )
+                })?,
+            )
+        } else {
+            None
+        };
+        let entryless_library = if let Some(spec) = &package_spec {
+            if spec.manifest_backed && !spec.explicit_file_input {
+                let manifest =
+                    faber_cli::package::read_manifest(&spec.package_root.join("faber.toml"))
+                        .map_err(|diagnostic| {
+                            Failure::new(
+                                faber_cli::exit_status::DATA_ERROR,
+                                radix::module::diagnostics::render_plain(&diagnostic),
+                            )
+                        })?;
+                manifest.build.kind == "lib" && manifest.paths.entry.is_none()
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if runnable && entryless_library {
+            return Err(Failure::new(
+                faber_cli::exit_status::USAGE,
+                "entryless libraries cannot be run",
+            ));
+        }
+        let extension = if entryless_library {
+            caps.library_output_extension
+                .as_deref()
+                .and_then(safe_extension)
+                .filter(|extension| !extension.is_empty())
+                .ok_or_else(|| {
+                    Failure::new(
+                        faber_cli::exit_status::UNAVAILABLE,
+                        "plugin does not support entryless library builds",
+                    )
+                })?
+        } else {
+            extension
+        };
+        let stem = match &package_spec {
+            Some(spec) => spec.package_root.file_name(),
+            None => input_path.file_stem(),
+        }
+        .filter(|stem| !stem.is_empty())
+        .ok_or_else(|| {
+            Failure::new(
+                faber_cli::exit_status::USAGE,
+                "build requires a named input file",
+            )
+        })?;
+        let mut output_name = stem.to_os_string();
+        if !extension.is_empty() {
+            output_name.push(".");
+            output_name.push(extension);
+        }
+        let path = dir.join(output_name);
+        check_build_collision(&path, input_path)?;
+        if let Some(spec) = package_spec {
+            check_build_collision(&path, &spec.entry)?;
+            if spec.manifest_backed {
+                check_build_collision(&path, &spec.package_root.join("faber.toml"))?;
+            }
+        }
+        Some(path)
+    } else {
+        None
+    };
+    let output = build_output.as_deref().or(output);
+    // Racket path inputs can import Norma providers even without a manifest.
+    // Preserve the source stem for builds while transporting the resolved graph.
+    let per_module_package = (package || (target == "sexp" && input != "-"))
+        && caps.input_tiers.iter().any(|r| r.tier != Tier::Kir);
+    #[cfg(any(feature = "hir-fhir", feature = "run"))]
+    let package_transport = if per_module_package {
+        let browser_output = if target == "wasm" && build_output.is_some() {
+            let spec = faber_cli::package::discover_package(Path::new(input))
+                .map_err(|diag| Failure::unsupported(&diag))?;
+            if spec.manifest_backed {
+                let manifest =
+                    faber_cli::package::read_manifest(&spec.package_root.join("faber.toml"))
+                        .map_err(|diag| Failure::unsupported(&diag))?;
+                build_dir
+                    .filter(|_| wasm_browser_enabled(&manifest))
+                    .map(|dir| dir.join("browser.mjs"))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let requests = |tier| caps.input_tiers.iter().any(|request| request.tier == tier);
+        let kir = if requests(Tier::Kir) {
+            Some(prepare(
+                Tier::Kir,
+                &TierInput {
+                    input,
+                    stdin: None,
+                    host_float_widen: false,
+                    standalone_air: false,
+                    emit_library: false,
+                    omit_mir_edge_guard: false,
+                    mir_arena: false,
+                    kir_profile: caps.kir_profile(),
+                },
+            )?)
+        } else {
+            None
+        };
+        Some(super::emitter_package::prepare(
+            input,
+            library_home,
+            requests(Tier::Hir),
+            caps.host_float_widen,
+            requests(Tier::Mir).then(|| caps.omit_mir_edge_guard()),
+            kir,
+            build_output.as_deref(),
+            browser_output.as_deref(),
+            caps.library_output_extension.is_some(),
+            target,
+            caps.supports_rational,
+        )?)
+    } else {
+        None
+    };
+    #[cfg(not(any(feature = "hir-fhir", feature = "run")))]
+    let package_transport: Option<tempfile::TempDir> = {
+        if per_module_package {
+            return Err(Failure::new(
+                faber_cli::exit_status::UNAVAILABLE,
+                "package preparation is unavailable",
+            ));
+        }
+        None
+    };
+    let document = if package_transport.is_none() {
+        let kir_profile = caps.kir_profile();
+        let mut documents = Vec::with_capacity(caps.input_tiers.len());
+        for request in &caps.input_tiers {
+            let tier_input = TierInput {
+                input,
+                stdin,
+                standalone_air: request.tier == Tier::Air && caps.standalone_air,
+                emit_library: false,
+                host_float_widen: request.tier == Tier::Hir && caps.host_float_widen,
+                omit_mir_edge_guard: request.tier == Tier::Mir && caps.omit_mir_edge_guard(),
+                mir_arena: request.tier == Tier::Mir
+                    && request.schema_version == PACKAGE_MIR_SCHEMA,
+                kir_profile: if request.tier == Tier::Kir {
+                    kir_profile
+                } else {
+                    None
+                },
+            };
+            let text = prepare(request.tier, &tier_input)?;
+            if !caps.supports_rational {
+                reject_document_rational(request.tier, &text, target)?;
+                // Schema 2 omits type and layout arenas, so its type IDs cannot
+                // establish absence of rational. Inspect a companion arena document
+                // made from the same input before handing the legacy payload off.
+                if request.tier == Tier::Mir && request.schema_version == MIR_SCHEMA {
+                    let arena_input = TierInput {
+                        mir_arena: true,
+                        ..tier_input
+                    };
+                    let arena_text = prepare(Tier::Mir, &arena_input)?;
+                    let split =
+                        radix::module::driver::split_frontmatter(&arena_text).map_err(|error| {
+                            Failure::new(
+                                faber_cli::exit_status::DATA_ERROR,
+                                format!("invalid prepared MIR document: {error:?}"),
+                            )
+                        })?;
+                    let section = split.mir_section().ok_or_else(|| {
+                        Failure::new(faber_cli::exit_status::DATA_ERROR, "missing MIR section")
+                    })?;
+                    let arena =
+                        radix_mir::sexp::serde_codec::decode_self_contained(section.content)
+                            .map_err(|error| {
+                                Failure::new(
+                                    faber_cli::exit_status::DATA_ERROR,
+                                    format!("invalid MIR arena document: {error:?}"),
+                                )
+                            })?;
+                    reject_document_rational(Tier::Mir, &arena_text, target)?;
+                    let legacy =
+                        radix::module::driver::split_frontmatter(&text).map_err(|error| {
+                            Failure::new(
+                                faber_cli::exit_status::DATA_ERROR,
+                                format!("invalid MIR document: {error:?}"),
+                            )
+                        })?;
+                    let legacy = legacy.mir_section().ok_or_else(|| {
+                        Failure::new(faber_cli::exit_status::DATA_ERROR, "missing MIR section")
+                    })?;
+                    let program = radix_mir::sexp::serde_codec::decode_document(legacy.content)
+                        .map_err(|error| {
+                            Failure::new(
+                                faber_cli::exit_status::DATA_ERROR,
+                                format!("invalid MIR document: {error:?}"),
+                            )
+                        })?;
+                    if &program != arena.program() {
+                        return Err(Failure::new(
+                            faber_cli::exit_status::DATA_ERROR,
+                            "MIR arena does not match legacy program",
+                        ));
+                    }
+                }
+            }
+            documents.push((request.tier, text));
+        }
+        bundle(&documents)?
+    } else {
+        String::new()
+    };
+
+    let mut command = Command::new(&path);
+    let verb = radix_codegen_shared::emitter_operation::verb(
+        build_dir.is_some(),
+        caps.distinct_build_verb,
+    );
+    let files = package && build_dir.is_some() && caps.package_files_v1;
+    let verb = if files { "build-files" } else { verb };
+    command.arg(verb);
+    if let Some(transport) = &package_transport {
+        command.arg(transport.path());
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| {
+            Failure::new(
+                faber_cli::exit_status::UNAVAILABLE,
+                format!("cannot run `{} {verb}`: {error}", path.display()),
+            )
+        })?;
+    let plugin_stdout = child.stdout.take();
+    let plugin_stderr = child.stderr.take();
+    // Drain both output pipes while writing, including when the plugin refuses early.
+    let stdout_thread = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+        let mut buffer = Vec::new();
+        if let Some(mut pipe) = plugin_stdout {
+            pipe.read_to_end(&mut buffer)?;
+        }
+        Ok(buffer)
+    });
+    let stderr_thread = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+        let mut buffer = Vec::new();
+        if let Some(mut pipe) = plugin_stderr {
+            pipe.read_to_end(&mut buffer)?;
+        }
+        Ok(buffer)
+    });
+    let write_result = match child.stdin.take() {
+        Some(mut pipe) => pipe.write_all(document.as_bytes()),
+        None => Err(std::io::Error::other("plugin stdin unavailable")),
+    };
+    let result = child
+        .wait()
+        .map_err(|error| format!("cannot wait for `{}` {verb}: {error}", path.display()))?;
+    let stdout = stdout_thread
+        .join()
+        .map_err(|_| "plugin stdout reader panicked".to_owned())?
+        .map_err(|error| format!("cannot read plugin stdout: {error}"))?;
+    let stderr = stderr_thread
+        .join()
+        .map_err(|_| "plugin stderr reader panicked".to_owned())?
+        .map_err(|error| format!("cannot read plugin stderr: {error}"))?;
+    if let Some(diagnostic) = unsupported_emission(target, result.code(), &stdout, &stderr) {
+        return Err(Failure::unsupported(&diagnostic));
+    }
+    let refused = render_plugin_stderr(&stderr)
+        .map_err(|error| format!("cannot write plugin diagnostics: {error}"))?;
+    if !result.success() || refused {
+        return Err(Failure::new(
+            child_failure_status(result),
+            format!(
+                "`{} {verb}` failed with {result}{}",
+                path.display(),
+                if refused { " (plugin refusal)" } else { "" }
+            ),
+        ));
+    }
+    write_result.map_err(|error| format!("cannot write the plugin document: {error}"))?;
+    if let Some(dir) = build_dir.filter(|_| files) {
+        return super::emitter_files::publish(dir, target, extension.unwrap_or_default(), &stdout)
+            .map(Some)
+            .map_err(|error| {
+                Failure::new(
+                    faber_cli::exit_status::CANT_CREATE,
+                    format!("cannot publish package: {error}"),
+                )
+            });
+    }
+    if let Some(cache_target) = &cache_target {
+        return write_cache_target(cache_target, &stdout).map(|_| None);
+    }
+    if let Some(output) = output {
+        if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent).map_err(|error| {
+                Failure::new(
+                    faber_cli::exit_status::CANT_CREATE,
+                    format!("cannot create `{}`: {error}", parent.display()),
+                )
+            })?;
+        }
+        if build_output.is_some() {
+            // Replace the destination instead of following a symlink or truncating a hard link.
+            let parent = output
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            let mut artifact = tempfile::NamedTempFile::new_in(parent).map_err(|error| {
+                Failure::new(
+                    faber_cli::exit_status::CANT_CREATE,
+                    format!(
+                        "cannot create build artifact in `{}`: {error}",
+                        parent.display()
+                    ),
+                )
+            })?;
+            artifact.write_all(&stdout).map_err(|error| {
+                Failure::new(
+                    faber_cli::exit_status::CANT_CREATE,
+                    format!("cannot write `{}`: {error}", output.display()),
+                )
+            })?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                artifact
+                    .as_file()
+                    .set_permissions(std::fs::Permissions::from_mode(0o700))
+                    .map_err(|error| {
+                        Failure::new(
+                            faber_cli::exit_status::CANT_CREATE,
+                            format!("cannot set permissions on `{}`: {error}", output.display()),
+                        )
+                    })?;
+            }
+            artifact.persist(output).map_err(|error| {
+                Failure::new(
+                    faber_cli::exit_status::CANT_CREATE,
+                    format!("cannot publish `{}`: {error}", output.display()),
+                )
+            })?;
+        } else {
+            std::fs::write(output, &stdout).map_err(|error| {
+                Failure::new(
+                    faber_cli::exit_status::CANT_CREATE,
+                    format!("cannot write `{}`: {error}", output.display()),
+                )
+            })?;
+        }
+    } else {
+        std::io::stdout().write_all(&stdout).map_err(|error| {
+            Failure::new(
+                faber_cli::exit_status::CANT_CREATE,
+                format!("cannot write plugin output: {error}"),
+            )
+        })?;
+    }
+    Ok(build_output)
+}
+
+/// Reject a destination that refers to a source file. Hard links can safely be replaced
+/// (the original source inode is not truncated), but an exact path or symlink alias cannot.
+pub(super) fn check_build_collision(output: &Path, source: &Path) -> Result<(), Failure> {
+    if output == source
+        || std::fs::canonicalize(output).ok().is_some_and(|output| {
+            std::fs::canonicalize(source).is_ok_and(|source| output == source)
+        })
+    {
+        return Err(Failure::new(
+            faber_cli::exit_status::CANT_CREATE,
+            "plugin output would overwrite the input",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "emitter_plugin_library_test.rs"]
+mod library_tests;
+
+#[cfg(test)]
+#[path = "emitter_plugin_test.rs"]
+mod tests;
+
+/// Whether a spelling names a builtin `--target` (canonical name or clap alias).
+pub(crate) fn is_builtin_target(name: &str) -> bool {
+    use clap::ValueEnum;
+    crate::cli::FaberCliTarget::from_str(name, true).is_ok()
+}
+
+/// Exit status for an external-emit failure of the given kind.
+fn refuse(message: &str) -> ! {
+    eprintln!("error: {message}");
+    faber_cli::exit_status::exit_usage()
+}
+
+/// Handle `faber emit --target <external>` after ordinary clap parsing.
+///
+/// `EmitArgs.target` is a free spelling: when it names no builtin target this route owns the
+/// request, including its failure exit. Options the external route cannot honor are refused
+/// explicitly rather than silently dropped, so a plugin request never loses policy the user
+/// asked for.
+pub(crate) fn dispatch_emit(args: &crate::cli::EmitArgs) -> ! {
+    let target = &args.target;
+    if args.internal_standalone_air
+        || args.internal_mir_omit_i64_edge_guard
+        || args.internal_mir_arena
+        || args.internal_hir_host_float_widen
+        || args.internal_hir_evaluate_initializers
+    {
+        refuse("HIR, MIR and AIR lowering options are negotiated by the plugin descriptor");
+    }
+    if args.kir_target.is_some() {
+        refuse(
+            "`--kir-target` is negotiated by the plugin descriptor, not selectable for an \
+             external target",
+        );
+    }
+    if args.format || args.linter || args.reflection || args.threads.is_some() {
+        refuse(
+            "external emit targets accept no `--format`, `--linter`, `--reflection` or \
+             `--threads`; the plugin defines its own output",
+        );
+    }
+    if args.routing.no_package {
+        refuse("`--no-package` is not supported for an external emit target");
+    }
+    if args.source.locale.is_some() {
+        refuse("`--locale` is not supported for an external emit target");
+    }
+    let diagnostics = &args.diagnostics;
+    if diagnostics.no_diagnostics
+        || diagnostics.diagnostics_locale.is_some()
+        || diagnostics.deny_warnings
+        || diagnostics.deny_deprecated
+        || !diagnostics.allow.is_empty()
+        || !diagnostics.warn.is_empty()
+        || !diagnostics.deny.is_empty()
+    {
+        refuse("diagnostic presentation policy is not supported for an external emit target");
+    }
+    let kernel = &args.kernel;
+    if kernel.safe
+        || kernel.deterministic
+        || kernel.providers.is_some()
+        || kernel.device_mode != crate::cli::DeviceMode::Explicit
+    {
+        refuse(
+            "kernel lowering policy (`--safe`, `--deterministic`, `--providers`, \
+             `--device-mode`) is not supported for an external emit target",
+        );
+    }
+    if args.input.len() > 1 {
+        refuse("an external emit target accepts at most one input");
+    }
+    let input = args.input.first().map(String::as_str).unwrap_or("-");
+    let package = args.routing.package
+        || Path::new(input).is_dir()
+        || Path::new(input)
+            .file_name()
+            .is_some_and(|name| name == "faber.toml");
+    if package && input == "-" {
+        refuse("external package emit requires a path, not stdin");
+    }
+    if args.emit_library && args.cache {
+        refuse("`--library` cannot be combined with `--cache`");
+    }
+    if args.cache {
+        if args.output.is_some() {
+            refuse(
+                "`emit --cache` rewrites the input file in place and cannot be combined with `-o` / `--output`",
+            );
+        }
+        if input == "-" {
+            refuse("`emit --cache` requires an authored file path, not stdin");
+        }
+        if package {
+            refuse(
+                "`emit --cache` requires a single `.fab` source file, not a directory or manifest",
+            );
+        }
+        if let Err(failure) = emit_cache(target, input, args.library.library_home.as_deref()) {
+            failure.report();
+            std::process::exit(failure.status);
+        }
+        std::process::exit(0);
+    }
+    // A `-` input is captured once so every tier preparation sees the same document.
+    let stdin_bytes = if input == "-" {
+        let mut bytes = Vec::new();
+        std::io::stdin()
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("cannot read stdin: {error}"))
+            .unwrap_or_else(|message| {
+                eprintln!("error: {message}");
+                faber_cli::exit_status::exit_no_input()
+            });
+        Some(bytes)
+    } else {
+        None
+    };
+    if let Err(failure) = emit(
+        target,
+        input,
+        stdin_bytes.as_deref(),
+        args.output.as_deref(),
+        args.library.library_home.as_deref(),
+        package,
+        args.emit_library,
+    ) {
+        failure.report();
+        std::process::exit(failure.status);
+    }
+    // stdout is buffered; an explicit exit must not drop the plugin document tail.
+    let flush = std::io::stdout().flush();
+    if let Err(error) = flush {
+        eprintln!("error: cannot write plugin output: {error}");
+        faber_cli::exit_status::exit_cant_create();
+    }
+    std::process::exit(0);
+}
+
+/// Build a source file or package with an external emitter that advertises support.
+pub(crate) fn dispatch_build(args: &crate::cli::BuildArgs) -> ! {
+    if args
+        .target
+        .as_deref()
+        .is_some_and(|name| canonical_external_target(name) == "stablehlo")
+    {
+        refuse("stablehlo is an emit-only target; use faber emit --target stablehlo");
+    }
+    if args.routing.no_package {
+        refuse("`--no-package` is not supported for an external build target");
+    }
+    let package = args.routing.package
+        || Path::new(&args.input).is_dir()
+        || Path::new(&args.input)
+            .file_name()
+            .is_some_and(|name| name == "faber.toml");
+    if args.release
+        || args.threads.is_some()
+        || args.format
+        || args.linter
+        || args.source.locale.is_some()
+    {
+        refuse(
+            "external build cannot honor release, threads, formatting, linting or locale options",
+        );
+    }
+    let diagnostics = &args.diagnostics;
+    if diagnostics.no_diagnostics
+        || diagnostics.diagnostics_locale.is_some()
+        || diagnostics.deny_warnings
+        || diagnostics.deny_deprecated
+        || !diagnostics.allow.is_empty()
+        || !diagnostics.warn.is_empty()
+        || !diagnostics.deny.is_empty()
+    {
+        refuse("diagnostic presentation policy is not supported for an external build target");
+    }
+    let kernel = &args.kernel;
+    if kernel.safe
+        || kernel.deterministic
+        || kernel.providers.is_some()
+        || kernel.device_mode != crate::cli::DeviceMode::Explicit
+    {
+        refuse("kernel lowering policy is not supported for an external build target");
+    }
+    if args.input == "-" {
+        refuse("external build requires a named input file");
+    }
+    let dir = args.out_dir.as_deref().unwrap_or_else(|| Path::new("."));
+    let Some(target) = args.target.as_deref() else {
+        refuse("external build requires a target");
+    };
+    let default_dir;
+    let dir = if target == "python" && args.out_dir.is_none() && package {
+        default_dir = faber_cli::package::discover_package(Path::new(&args.input))
+            .unwrap_or_else(|diag| {
+                eprintln!("{}", radix::module::diagnostics::render_plain(&diag));
+                std::process::exit(faber_cli::exit_status::DATA_ERROR)
+            })
+            .package_root
+            .join("target/faber/python");
+        &default_dir
+    } else {
+        dir
+    };
+    let result = external_build(
+        target,
+        &args.input,
+        dir,
+        package,
+        args.library.library_home.as_deref(),
+        false,
+    );
+    match result {
+        Ok(path) => {
+            if let Err(error) = writeln!(std::io::stdout(), "{}", path.display()) {
+                eprintln!("error: cannot write build output: {error}");
+                faber_cli::exit_status::exit_cant_create();
+            }
+        }
+        Err(failure) => {
+            failure.report();
+            std::process::exit(failure.status);
+        }
+    }
+    if let Err(error) = std::io::stdout().flush() {
+        eprintln!("error: cannot write build output: {error}");
+        faber_cli::exit_status::exit_cant_create();
+    }
+    std::process::exit(0);
+}
+
+fn wasm_browser_enabled(manifest: &faber_cli::package::FaberManifest) -> bool {
+    manifest
+        .target
+        .get("wasm-text")
+        .and_then(|target| target.browser)
+        .or_else(|| {
+            manifest
+                .target
+                .get("wasm")
+                .and_then(|target| target.browser)
+        })
+        .unwrap_or(false)
+}
+
+fn external_build(
+    target: &str,
+    input: &str,
+    dir: &Path,
+    package: bool,
+    library_home: Option<&Path>,
+    runnable: bool,
+) -> Result<PathBuf, Failure> {
+    let rational = preflight_external_input(
+        canonical_external_target(target),
+        input,
+        None,
+        library_home,
+        false,
+    )?;
+    let mut browser_source = None;
+    let browser = if package && canonical_external_target(target) == "wasm" {
+        let spec = faber_cli::package::discover_package(Path::new(input))
+            .map_err(|diag| Failure::unsupported(&diag))?;
+        if spec.manifest_backed {
+            browser_source = Some((spec.entry.clone(), spec.package_root.join("faber.toml")));
+            let manifest = faber_cli::package::read_manifest(&spec.package_root.join("faber.toml"))
+                .map_err(|diag| Failure::unsupported(&diag))?;
+            wasm_browser_enabled(&manifest)
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if browser {
+        let path = dir.join("browser.mjs");
+        check_build_collision(&path, Path::new(input))?;
+        if let Some((entry, manifest)) = &browser_source {
+            check_build_collision(&path, entry)?;
+            check_build_collision(&path, manifest)?;
+        }
+    }
+    let artifact = emit_with_artifact(
+        EmitRequest {
+            target,
+            input,
+            stdin: None,
+            output: None,
+            build_dir: Some(dir),
+            cache: false,
+            package,
+            library_home,
+            rational,
+        },
+        Tier::preparation_available,
+        &|tier, request| spawn_prepare(tier, request, library_home, target == "rust"),
+        runnable,
+    )?
+    .ok_or_else(|| {
+        Failure::new(
+            faber_cli::exit_status::UNAVAILABLE,
+            "external build did not publish an artifact",
+        )
+    })?;
+    if !browser {
+        return Ok(artifact);
+    }
+    let bytes = std::fs::read(&artifact).map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::NO_INPUT,
+            format!("cannot read {}: {error}", artifact.display()),
+        )
+    })?;
+    let name = artifact
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| {
+            Failure::new(
+                faber_cli::exit_status::DATA_ERROR,
+                "wasm artifact needs a UTF-8 basename",
+            )
+        })?;
+    let glue = radix::program::wasm_glue::generate_browser_glue(&bytes, name)
+        .map_err(|diag| Failure::unsupported(&diag))?;
+    let path = artifact.with_file_name("browser.mjs");
+    if path == artifact {
+        return Err(Failure::new(
+            faber_cli::exit_status::CANT_CREATE,
+            "browser glue would overwrite wasm artifact",
+        ));
+    }
+    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::CANT_CREATE,
+            format!("cannot create browser glue: {error}"),
+        )
+    })?;
+    file.write_all(glue.as_bytes()).map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::CANT_CREATE,
+            format!("cannot write {}: {error}", path.display()),
+        )
+    })?;
+    file.persist(&path).map_err(|error| {
+        Failure::new(
+            faber_cli::exit_status::CANT_CREATE,
+            format!("cannot publish {}: {error}", path.display()),
+        )
+    })?;
+    Ok(path)
+}
+
+fn python_interpreter() -> PathBuf {
+    let requirement = faber_cli::package::target_recipe::interpreter_requirement("python")
+        .unwrap_or_else(|| refuse("missing Python interpreter contract"));
+    faber_cli::package::python_version::check_interpreter_requirement(&requirement).unwrap_or_else(
+        |diag| {
+            eprintln!("{}", radix::module::diagnostics::render_plain(&diag));
+            std::process::exit(faber_cli::exit_status::DATA_ERROR)
+        },
+    )
+}
+
+pub(crate) fn dispatch_external_run(target: &str, args: &crate::cli::RunArgs, input: &Path) -> ! {
+    let label = match target {
+        "go" => "Go",
+        "python" => "Python",
+        _ => "Swift",
+    };
+    let diagnostics = &args.diagnostics;
+    let kernel = &args.kernel;
+    if args.routing.no_package
+        || args.source.locale.is_some()
+        || args.threads.is_some()
+        || args.device.is_some()
+        || args.partitions.is_some()
+        || args.stream_chunk_bytes.is_some()
+        || args.requests_run_stats()
+        || args.shuffle_seed.is_some()
+        || args.debug
+        || args.cluster.is_some()
+        || args.token_file.is_some()
+        || args.local_partitions.is_some()
+        || args.join_timeout_ms.is_some()
+        || args.partition_budget_bytes.is_some()
+        || args.worker_port.is_some()
+        || args.advertise_addr.is_some()
+        || args.cluster_device.is_some()
+        || diagnostics.no_diagnostics
+        || diagnostics.diagnostics_locale.is_some()
+        || diagnostics.deny_warnings
+        || diagnostics.deny_deprecated
+        || !diagnostics.allow.is_empty()
+        || !diagnostics.warn.is_empty()
+        || !diagnostics.deny.is_empty()
+        || kernel.safe
+        || kernel.deterministic
+        || kernel.providers.is_some()
+        || kernel.device_mode != crate::cli::DeviceMode::Explicit
+    {
+        refuse(&format!(
+            "external {label} run cannot honor the requested routing, worker, locale, diagnostic or kernel options"
+        ));
+    }
+    let manifest_policy = faber_cli::package::resolve_diagnostic_policy(
+        &radix::module::driver::DiagnosticPolicy::default(),
+        input,
+    )
+    .unwrap_or_else(|diagnostic| {
+        eprintln!(
+            "error: {}",
+            radix::module::diagnostics::render_plain(&diagnostic)
+        );
+        std::process::exit(faber_cli::exit_status::DATA_ERROR)
+    });
+    let manifest_threads = faber_cli::package::resolve_emitted_host_threads(None, input)
+        .unwrap_or_else(|diagnostic| {
+            eprintln!(
+                "error: {}",
+                radix::module::diagnostics::render_plain(&diagnostic)
+            );
+            std::process::exit(faber_cli::exit_status::DATA_ERROR)
+        });
+    if manifest_policy.deny_warnings
+        || manifest_policy.deny_deprecated
+        || !manifest_policy.rules.is_empty()
+        || manifest_policy.cap.is_some()
+        || manifest_threads.is_some()
+        || faber_cli::package::resolve_safe_kernels(false, input)
+        || faber_cli::package::resolve_deterministic_kernels(false, input)
+        || faber_cli::package::resolve_providers(None, input)
+            != faber_cli::package::ProvidersChoice::Auto
+    {
+        refuse(&format!(
+            "external {label} run cannot honor the requested manifest worker, diagnostic or kernel policy"
+        ));
+    }
+    #[cfg(feature = "run")]
+    if faber_cli::package::resolve_device_selection(None, input).unwrap_or_else(|diagnostic| {
+        eprintln!(
+            "error: {}",
+            radix::module::diagnostics::render_plain(&diagnostic)
+        );
+        std::process::exit(faber_cli::exit_status::DATA_ERROR)
+    }) != radix::program::mir::DeviceSelection::Auto
+    {
+        refuse(&format!(
+            "external {label} run cannot honor manifest device selection"
+        ));
+    }
+    #[cfg(feature = "run")]
+    if faber_cli::package::resolve_stream_chunk_bytes(None, input)
+        .unwrap_or_else(|diagnostic| {
+            eprintln!(
+                "error: {}",
+                radix::module::diagnostics::render_plain(&diagnostic)
+            );
+            std::process::exit(faber_cli::exit_status::DATA_ERROR)
+        })
+        .is_some()
+    {
+        refuse(&format!(
+            "external {label} run cannot honor manifest stream chunk policy"
+        ));
+    }
+    let Some(input_str) = input.to_str() else {
+        refuse(&format!("external {label} run requires a UTF-8 input path"));
+    };
+    let package = args.routing.package
+        || faber_cli::package::is_manifest_backed_or_directory_package_input(input);
+    let scratch = tempfile::tempdir().unwrap_or_else(|error| {
+        eprintln!("error: cannot create run directory: {error}");
+        std::process::exit(faber_cli::exit_status::CANT_CREATE)
+    });
+    let interpreter = (target == "python").then(python_interpreter);
+    let artifact = external_build(
+        target,
+        input_str,
+        scratch.path(),
+        package,
+        args.library.library_home.as_deref(),
+        true,
+    );
+    let artifact = match artifact {
+        Ok(artifact) => artifact,
+        Err(failure) => {
+            failure.report();
+            drop(scratch);
+            std::process::exit(failure.status)
+        }
+    };
+    let status = match interpreter {
+        Some(path) => Command::new(path).arg(artifact).args(&args.args).status(),
+        None => Command::new(artifact).args(&args.args).status(),
+    };
+    drop(scratch);
+    match status {
+        Ok(status) => std::process::exit(faber_cli::package::exit_code_of(status)),
+        Err(error) => {
+            eprintln!("error: cannot launch {label} artifact: {error}");
+            std::process::exit(faber_cli::exit_status::UNAVAILABLE)
+        }
+    }
+}

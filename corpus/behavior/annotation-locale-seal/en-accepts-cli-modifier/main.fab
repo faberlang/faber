@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ cli { name = "demo" }
+@ option verbose short "v"
+main args args {}

@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/discerne_test.rs::text_iteration_runs_character_inspection_through_runner"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# `itera ex` over a textus yields one character per iteration; the lane
+# binding converts to textus and inspects it.
+functio numerumSeptem(textus s) → numerus {
+    varia numerus count ← 0
+
+    itera ex s sit c {
+        sit textus t ← c ↦ textus
+
+        si t ≡ "7" {
+            count ← count + 1
+        }
+    }
+
+    redde count
+}
+
+incipit {
+    console.out ⇇ "§\n"(numerumSeptem("707"))
+    console.out ⇇ "§\n"(numerumSeptem("000"))
+    console.out ⇇ "§\n"(numerumSeptem(""))
+}
+
++++ text stdout
+2
+0
+0

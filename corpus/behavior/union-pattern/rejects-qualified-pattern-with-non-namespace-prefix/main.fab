@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_pattern_test.rs::rejects_qualified_pattern_with_non_namespace_prefix"
+locale = "la"
+diagnostics = ["E0512"]
+
++++ faber
+discretio A { X }
+
+functio f(A a) → textus {
+    sit numerus missing ← 1
+
+    discerne a {
+        casu missing.A.X { redde "x" }
+    }
+
+    redde missing ↦ textus
+}

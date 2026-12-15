@@ -1,0 +1,8 @@
++++ toml
+locale = "pt-BR"
+
++++ faber
+
+principal {
+  imprima "Olá, Mundo!"
+}

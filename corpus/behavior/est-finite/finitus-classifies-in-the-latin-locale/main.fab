@@ -1,0 +1,39 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/est_finite_test.rs::float_classification_methods_typecheck_across_float_widths_and_policies"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Float classification methods in the Latin locale use the canonical names
+# `.finite()`, `.infinite()`, and `.nan()`.
+functio finita64(f64 valor) → bivalens { redde valor.finite() }
+functio infinita64(f64 valor) → bivalens { redde valor.infinite() }
+functio nan64(f64 valor) → bivalens { redde valor.nan() }
+functio finita32(f32 valor) → bivalens { redde valor.finite() }
+functio infinita32(f32 valor) → bivalens { redde valor.infinite() }
+functio nan32(f32 valor) → bivalens { redde valor.nan() }
+
+incipit {
+    sit f64 quiet64 ← NaN
+    sit f32 quiet32 ← NaN
+    console.out ⇇ "§ § §\n"(finita64(quiet64), infinita64(quiet64), nan64(quiet64))
+    console.out ⇇ "§ § §\n"(finita64(∞), infinita64(∞), nan64(∞))
+    console.out ⇇ "§ § §\n"(finita64(-∞), infinita64(-∞), nan64(-∞))
+    console.out ⇇ "§ § §\n"(finita64(0.0), infinita64(0.0), nan64(0.0))
+    console.out ⇇ "§ § §\n"(finita32(quiet32), infinita32(quiet32), nan32(quiet32))
+    console.out ⇇ "§ § §\n"(finita32(-∞), infinita32(-∞), nan32(-∞))
+    console.out ⇇ "§ § §\n"(finita32(0.0), infinita32(0.0), nan32(0.0))
+}
+
++++ text stdout
+falsum falsum verum
+falsum verum falsum
+falsum verum falsum
+verum falsum falsum
+falsum falsum verum
+falsum verum falsum
+verum falsum falsum

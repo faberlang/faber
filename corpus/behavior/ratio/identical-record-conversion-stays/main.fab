@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ratio_test.rs::identical_record_conversion_stays"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+typus R = ratio<g: f32>
+
+incipit {
+    sit ratio<g: f32> a ← ratio<g: f32> { g = 1.0 }
+    sit ratio<g: f32> b ← a ↦ R
+    console.out ⇇ "§\n"(b.g)
+}

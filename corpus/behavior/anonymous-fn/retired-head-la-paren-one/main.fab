@@ -1,0 +1,8 @@
++++ toml
+locale = "la"
+diagnostics = ["E1961"]
+
++++ faber
+incipit {
+    sit _ f ← (x) ∴ x
+}

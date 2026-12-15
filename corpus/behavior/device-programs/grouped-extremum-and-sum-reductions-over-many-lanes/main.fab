@@ -1,0 +1,84 @@
++++ toml
+origin = "crates/faber/tests/run_default_engine_test.rs::grouped_extremum_and_bodiless_reductions_run_on_metal"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn fillw(mut tensor<f32, [5000]> w) → void {
+    for from w at [i] thread lane let old {
+        w[[i]] ← ((i * 37 + 11) % 101 ↦ f32) * 0.25 - 12.5
+    }
+}
+
+@ kernel
+@ public
+fn fillv(mut tensor<i32, [5000]> v) → void {
+    for from v at [i] thread lane let old {
+        v[[i]] ← (i * 53 + 7) % 997 - 500
+    }
+}
+
+@ kernel
+@ public
+fn fillk(mut tensor<i32, [5000]> k) → void {
+    for from k at [i] thread lane let old {
+        k[[i]] ← i * 13 % 7
+    }
+}
+
+@ kernel
+@ public
+fn top(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
+    return reduce via max from w at [i] per [kk[i]] coalesce each -99.0
+}
+
+@ kernel
+@ public
+fn bottom(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
+    return reduce via min from w at [i] per [kk[i]] coalesce each 99.0
+}
+
+@ kernel
+@ public
+fn itop(tensor<i32, [5000]> v, tensor<i32, [5000]> kk) → tensor<i32, [8]> {
+    return reduce via max from v at [i] per [kk[i]] coalesce each 0
+}
+
+@ kernel
+@ public
+fn total(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
+    return reduce via sum from w at [i] per [kk[i]]
+}
+
+main {
+    mut tensor<f32, [5000]> w ← tf32[5000] {}
+    mut tensor<i32, [5000]> v ← ti32[5000] {}
+    mut tensor<i32, [5000]> kk ← ti32[5000] {}
+    fillw(mut w)
+    fillv(mut v)
+    fillk(mut kk)
+    let tensor<f32, [8]> a ← top(w, kk)
+    let tensor<f32, [8]> b ← bottom(w, kk)
+    let tensor<i32, [8]> c ← itop(v, kk)
+    let tensor<f32, [8]> d ← total(w, kk)
+
+    for exclusive 8 let g {
+        console.out ⇇ "§\n"("§ § § § §"(g, a[[g]], b[[g]], c[[g]], d[[g]]))
+    }
+}
+
++++ text stdout
+0 12.5 -12.5 496 -7.25
+1 12.5 -12.5 490 -11.75
+2 12.5 -12.5 496 -0.75
+3 12.5 -12.5 496 10.25
+4 12.5 -12.5 494 -4.0
+5 12.5 -12.5 496 7.0
+6 12.5 -12.5 496 -9.0
+7 -99.0 99.0 0 0.0

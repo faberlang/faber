@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/k8_thread_nested_test.rs::cross_row_serial_read_rejected"
+locale = "la"
+diagnostics = ["E0884"]
+
++++ faber
+# The row certificate maps each lane to its own row: a serial shift whose
+# read sits one row down is a neighbor read and stays refused.
+
+incipit {
+    varia tensor<numerus, [3]> rows ← vacua
+    varia tensor<numerus, [3, 4]> scratch ← vacua
+
+    itera ex rows apud [i] filum lane sit row {
+        itera ante 3 sit j {
+            scratch[[i, j + 1]] ← scratch[[i + 1, j]]
+        }
+    }
+}

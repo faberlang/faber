@@ -1,0 +1,29 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# In-range results of the value-form twins store through their checked
+# narrowing without trapping.
+incipit {
+    sit i8 min8 ← -128
+    sit i8 q ← min8.divisa(2)
+    console.out ⇇ "§\n"(q)
+
+    sit u8 u ← 100
+    sit u8 u_shl ← u.sinistrata(1)
+    console.out ⇇ "§\n"(u_shl)
+
+    sit i32 s32 ← 100000
+    sit i32 s32_shl ← s32.sinistrata(3)
+    console.out ⇇ "§\n"(s32_shl)
+}
+
++++ text stdout
+-64
+200
+800000

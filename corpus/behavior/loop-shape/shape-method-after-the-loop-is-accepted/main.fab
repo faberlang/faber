@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/loop_shape_test.rs::shape_method_after_the_loop_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia lista<numerus> xs ← [1, 2, 3]
+
+    itera ex xs sit x {
+        console.out ⇇ "§\n"(x)
+    }
+
+    xs.appende(4)
+}

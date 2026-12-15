@@ -1,0 +1,21 @@
++++ toml
+embed = true
+term = "futura"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "annotation", "braced_annotation", "annotation_name"]
+category = "async"
+canonical = false
+summary = "The braced legacy async posture annotation is retired too."
+syntax = "@ future { }"
+diagnostics = ["E0297"]
+related = ["futura", "annotation-sugar"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ future { }
+fn f() async → void {
+    return
+}

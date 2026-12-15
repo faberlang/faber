@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/predicate_twins_test.rs::predicate_twins_accept_empty_list_contract_without_special_type_path"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio check() → bivalens {
+    sit lista<numerus> xs ← vacua
+    redde xs.omnia(functio (numerus d) ∴ d ≽ 0) et ¬ xs.quilibet(functio (numerus d) ∴ d ≺ 0)
+}

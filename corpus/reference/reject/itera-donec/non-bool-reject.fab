@@ -1,0 +1,26 @@
++++ toml
+embed = true
+locale = "en"
+term = "itera-donec-non-bool-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt"]
+canonical = false
+summary = "The `until` guard condition must be a boolean expression."
+no_expected = "rejects"
+diagnostic = "E0877"
+diagnostics = ["E0877"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int> xs ← [1, 2, 3]
+
+    for from xs let x until x {
+        console.out ⇇ "§\n"(x)
+    }
+}

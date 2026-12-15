@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+diagnostics = ["E1765"]
+
+[build]
+target = "rust"
+
++++ faber
+fn block(ref pages[1] p, bits[1024] x, bits[1024] y) → bits[1024] {
+    let b32 lane ← p[0][0]
+    return x ∧ y
+}
+
+main {}

@@ -1,0 +1,43 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::all_nine_ops_admit_their_term_kinds_and_result_shapes"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio summa(tensor<f32, [4]> xs) → f32 {
+    redde reducta via summa ex xs
+}
+
+functio productum(tensor<f32, [4]> xs) → f32 {
+    redde reducta via factum ex xs
+}
+
+functio maxima(tensor<f32, [4]> xs) → f32 {
+    redde reducta via maxima ex xs
+}
+
+functio minima(tensor<f32, [4]> xs) → f32 {
+    redde reducta via minima ex xs
+}
+
+functio index_max(matrix<f32, [2, 4]> xs) → iuncta<numerus, numerus> {
+    redde reducta via argmaxima ex xs apud [i, j]
+}
+
+functio index_min(tensor<f32, [4]> xs) → numerus {
+    redde reducta via argminima ex xs apud [i]
+}
+
+functio omnia(tensor<bivalens, [4]> xs) → bivalens {
+    redde reducta via omnia ex xs
+}
+
+functio aliqua(tensor<bivalens, [4]> xs) → bivalens {
+    redde reducta via quilibet ex xs
+}
+
+functio numerus(tensor<bivalens, [4]> xs) → numerus {
+    redde reducta via numeratio ex xs
+}

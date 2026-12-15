@@ -1,0 +1,18 @@
++++ toml
+embed = true
+term = "pages"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "base_type"]
+category = "pages"
+canonical = false
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1227"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad(pages[4] a) → pages[4] {
+    return a ⇐ 1
+}

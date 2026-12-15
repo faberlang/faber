@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
++++ faber
+fn deep(list<list<list<u32>>> cube, tuple<list<u32>, lu32> pair) → int {
+    let wrapping<u32> m ← 7
+    let wrapping<u32> n ← m
+    let list<list<list<u32>>> copy ← cube
+    print n
+    print copy.length()
+    return pair[0].length()
+}
+
+fn pick(bool c) → int {
+    let int x ← c ✓ 1 ✗ 2
+    let int y ← c ✓ 3 ✗ 4
+    return x + y
+}
+
+fn receivers(float x) → float {
+    let float a ← (-x).abs()
+    let float b ← (x + 1.0).abs()
+    return a + b
+}
+
+main {
+    let list<list<list<u32>>> cube ← []
+    let lu32 row ← [1, 2]
+    let list<u32> same ← [3]
+    print deep(cube, tuple<list<u32>, lu32> [same, row])
+    print pick(true)
+    print receivers(1.0)
+}

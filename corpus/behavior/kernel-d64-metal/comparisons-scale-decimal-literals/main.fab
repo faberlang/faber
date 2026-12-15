@@ -1,0 +1,48 @@
++++ toml
+origin = "crates/mir-emit-harness/src/metal_d64_test.rs::d64_comparisons_scale_decimal_literals_on_either_side"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Comparing a d64 with a decimal literal, on either side, and with another
+# element. Bits: 1 less than 10.0, 2 is 10.0 at most x, 4 equals 10.0, 8 above the
+# element. The literal scales to the cell's scale-eight mantissa on every device.
+@ public
+kernel k_cmp(tensor<d64, [4]> a, tensor<d64, [4]> b, mut tensor<i32, [4]> out) → void {
+    for from a at [i] thread lane let x {
+        let i32 lt ← when x ≺ 10.0 then 1 else 0
+        let i32 ge ← when 10.0 ≼ x then 2 else 0
+        let i32 eq ← when x ≅ 10.0 then 4 else 0
+        let i32 elem ← when x ≻ b[i] then 8 else 0
+        out[i] ← lt + ge + eq + elem
+    }
+}
+
+main {
+    mut tensor<d64, [4]> a ← tensor<d64, [4]> {}
+    a[0] ← 5.0
+    a[1] ← 10.0
+    a[2] ← 15.0
+    a[3] ← 9.99999999
+    mut tensor<d64, [4]> b ← tensor<d64, [4]> {}
+    b[0] ← 10.0
+    b[1] ← 10.0
+    b[2] ← 10.0
+    b[3] ← 9.99999998
+    mut tensor<i32, [4]> out ← tensor<i32, [4]> {}
+    k_cmp(a, b, mut out)
+    console.out ⇇ "§\n"(out[0])
+    console.out ⇇ "§\n"(out[1])
+    console.out ⇇ "§\n"(out[2])
+    console.out ⇇ "§\n"(out[3])
+}
+
++++ text stdout
+1
+6
+10
+9

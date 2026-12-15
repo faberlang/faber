@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::verte_ascription_accepts_declared_interface_conformance"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+implendum Nominatum {
+    functio plenum() → textus
+}
+
+genus Civis implet Nominatum {
+    varia textus nomen
+
+    functio plenum() → textus {
+        redde "§"(ego.nomen)
+    }
+}
+
+incipit {
+    sit Civis civis ← Civis { nomen = "Aurelia" }
+    sit Nominatum boxed ← civis ∷ Nominatum
+    sit Nominatum built ← Civis { nomen = "Iulia" } ∷ Nominatum
+    console.out ⇇ "§\n"(boxed.plenum())
+    console.out ⇇ "§\n"(built.plenum())
+}

@@ -1,0 +1,19 @@
++++ toml
+embed = true
+term = "return"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "redde_stmt"]
+category = "function"
+summary = "Return is refused outside a function body."
+syntax = "return 1 — rejected"
+related = ["functio"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1511"
+
+[case.expect]
+check_only = true
+
++++ faber
+# A return value needs a function body to receive it; this file has none.
+return

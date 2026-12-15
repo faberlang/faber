@@ -1,0 +1,38 @@
++++ toml
+locale = "en"
+
++++ faber
+fn clamp(int x, int lo, int hi) → int {
+    mut int out ← x
+
+    if x ≺ lo {
+        out ← lo
+    }
+    elif x ≻ hi {
+        out ← hi
+    }
+
+    return out
+}
+
+fn larger(int a, int b) → int {
+    return a ≻ b ✓ a ✗ b
+}
+
+fn sign_word(int x) → string {
+    let string word ← x ≺ 0 ✓ "negative" ✗ "non-negative"
+    return word
+}
+
+main {
+    print clamp(5, 0, 10)
+    print clamp(-5, 0, 10)
+    print clamp(50, 0, 10)
+    print sign_word(-3)
+    print sign_word(0)
+    print larger(3, 8)
+    print larger(9, 8)
+    mut int n ← 3
+    n ← n % 2 ≡ 1 ✓ n * 3 + 1 ✗ n / 2
+    print n
+}

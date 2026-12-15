@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ascii_index_test.rs::ascii_unicode_escape_above_7f_is_invalid_escape"
+locale = "la"
+diagnostics = ["E1097"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit ascii a ← '\u{E9}'
+    console.out ⇇ "§\n"( a)
+}

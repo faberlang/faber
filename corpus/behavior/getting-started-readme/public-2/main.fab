@@ -1,0 +1,49 @@
++++ toml
+locale = "en"
+edition = "hyginus"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+union DivError {
+    ByZero { int numerator },
+    Negative { int divisor }
+}
+
+fn divide(int a, int b) → int ⇥ DivError {
+    if b ≡ 0 then throw variant ByZero { numerator = a }
+
+    if b ≺ 0 then throw variant Negative { divisor = b }
+
+    return a / b
+}
+
+fn report(int a, int b) → string {
+    do {
+        return "§ / § = §"(a, b, divide(a, b))
+    }
+    catch err {
+        match err {
+            case ByZero let n { return "cannot divide § by zero"(n) }
+            case Negative let d { return "negative divisor §"(d) }
+        }
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(divide(84, 2) ⊥ -1)
+    console.out ⇇ "§\n"(divide(84, 0) ⊥ -1)
+    console.out ⇇ "§\n"(report(84, 2))
+    console.out ⇇ "§\n"(report(7, 0))
+    console.out ⇇ "§\n"(report(7, -3))
+}
+
++++ text stdout
+42
+-1
+84 / 2 = 42
+cannot divide 7 by zero
+negative divisor -3

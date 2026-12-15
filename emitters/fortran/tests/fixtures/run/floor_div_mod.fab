@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    print 7 / 2
+    print -7 / 2
+    print 7 / -2
+    print -7 / -2
+    print -6 / 2
+    print 7 % 2
+    print -7 % 2
+    print 7 % -2
+    print -7 % -2
+    print -6 % 2
+
+    let i32 a32 ← -7
+    let i32 b32 ← 2
+    let i32 q32 ← a32 / b32
+    let i32 r32 ← a32 % b32
+    print q32
+    print r32
+}

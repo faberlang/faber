@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-program/src/mir/cli_plan_test.rs::package_mir_cli_accepts_inline_long_short_and_flag_option_forms"
+locale = "en"
+
+[case]
+args = ["--name", "Ian"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ cli { name = "tool" }
+@ option { binding = verbose, short = "v", long = "verbose", type = bool }
+@ option { binding = name, short = "n", long = "name", type = string }
+main args args {
+    console.out ⇇ "§\n"(args.verbose)
+    console.out ⇇ "§\n"(args.name coalesce "none")
+}
+
++++ text stdout
+false
+Ian

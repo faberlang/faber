@@ -1,0 +1,492 @@
+//! Portable schema-1 AIR document emission and `--cache` refresh.
+//!
+//! Reuses the compiler-owned post-transform AIR graph (primals + stamped
+//! companions) and encodes it through `radix-air-nodes` document APIs.
+
+#[path = "standalone_air.rs"]
+mod standalone_air;
+
+use std::path::Path;
+
+use handroll::FxHashMap;
+use handroll::FxHashSet;
+use radix_types::TypeId;
+use radix_types::scaled_contraction::ScaledContraction;
+
+use crate::air::sexp::{
+    AirType, SCHEMA_VERSION, document_from_program, encode_document, project_types, validate_document,
+};
+use crate::air::{AirBinding, AirBlock, AirExpr, AirFunction, AirMatchArm, AirProgram, AirUnOp, AirValueId};
+use crate::driver::{
+    Config, Session, body_after_air_splice, portable_hir_imported_interface_digests, prepare_air_for_analysis,
+    source_load_diagnostic, splice_air_section, split_frontmatter,
+};
+use crate::semantic::Type;
+use crate::services::inspect::{format_mir_frontend_diagnostics, format_optional_location, source_file};
+
+/// Canonical AIR document text plus retained analysis diagnostics.
+#[derive(Debug, Clone)]
+pub struct PortableAirOutput {
+    /// Full dual document after splice, or a standalone `+++ sexp air` document.
+    pub text: String,
+    /// Soft diagnostics retained from analysis.
+    pub diagnostics: Vec<crate::diagnostics::Diagnostic>,
+}
+
+/// Encoded AIR payload plus the freshness facts retained from analysis.
+struct EncodedAirPayload {
+    /// Canonical schema-1 document text.
+    payload: String,
+    /// Digests of every direct imported interface resolved in the analysis
+    /// contract; `None` when an import lies outside the portable contract and
+    /// no complete digest list can be proven.
+    imported_interface_digests: Option<Vec<String>>,
+    /// Soft diagnostics retained from analysis.
+    diagnostics: Vec<crate::diagnostics::Diagnostic>,
+}
+
+/// Freshness stamp for `+++ sexp air sha256:<hex>`: schema version + authored body
+/// (+ optional imported-interface digests).
+#[must_use]
+pub fn portable_air_freshness_stamp(body: &str, imported_interface_digests: &[String]) -> String {
+    let mut digests = imported_interface_digests.to_vec();
+    digests.sort_unstable();
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&SCHEMA_VERSION.to_be_bytes());
+    bytes.extend_from_slice(&(body.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(body.as_bytes());
+    for digest in digests {
+        bytes.extend_from_slice(&(digest.len() as u64).to_be_bytes());
+        bytes.extend_from_slice(digest.as_bytes());
+    }
+    handroll::sha256_hex(&bytes)
+}
+
+/// Analyze source and emit a standalone `+++ sexp air` document.
+///
+/// # Errors
+///
+/// Returns human-readable lines for preparation, lowering, companion, type
+/// projection, validation, or encode failures.
+pub fn emit_portable_air_document(
+    name: &str,
+    raw_source: &str,
+    config: Config,
+) -> Result<PortableAirOutput, Vec<String>> {
+    emit_document(name, raw_source, config, false, false)
+}
+
+/// Emit a closed AIR module for plugins requiring all functions and no host entry.
+/// Structural records use tuples in ascending UTF-8 field-name order.
+///
+/// # Errors
+/// Rejects host code, empty programs and values without a schema-1 representation.
+pub fn emit_standalone_air_document(
+    name: &str,
+    raw_source: &str,
+    config: Config,
+) -> Result<PortableAirOutput, Vec<String>> {
+    emit_document(name, raw_source, config, true, false)
+}
+
+/// Emit only AIR-lane functions as a standalone library.
+///
+/// # Errors
+/// Returns diagnostics if analysis or AIR projection fails, or no concrete AIR function exists.
+pub fn emit_standalone_air_library_document(
+    name: &str,
+    raw_source: &str,
+    config: Config,
+) -> Result<PortableAirOutput, Vec<String>> {
+    emit_document(name, raw_source, config, true, true)
+}
+
+fn emit_document(
+    name: &str,
+    raw_source: &str,
+    config: Config,
+    standalone: bool,
+    library: bool,
+) -> Result<PortableAirOutput, Vec<String>> {
+    let encoded = encode_air_payload(name, raw_source, config, standalone, library)?;
+    let mut text = String::with_capacity(encoded.payload.len() + 32);
+    text.push_str("+++ sexp air\n");
+    text.push_str(&encoded.payload);
+    if !encoded.payload.ends_with('\n') {
+        text.push('\n');
+    }
+    Ok(PortableAirOutput { text, diagnostics: encoded.diagnostics })
+}
+
+/// Force fresh analysis and splice or append a stamped `+++ sexp air` section.
+///
+/// # Errors
+///
+/// Returns human-readable lines when the file lacks authored source, analysis
+/// fails, encoding fails, an import lies outside the portable contract, or
+/// frontmatter splicing fails.
+pub fn refresh_portable_air_cache(
+    config: &Config,
+    path: &Path,
+    source: &str,
+) -> Result<PortableAirOutput, Vec<String>> {
+    let name = path.display().to_string();
+    let split = split_frontmatter(source).map_err(|error| {
+        let diagnostic =
+            source_load_diagnostic(&name, &crate::driver::SourceLoadError::Frontmatter(name.clone(), error));
+        vec![diagnostic.message]
+    })?;
+    if !split.has_program || split.body.trim().is_empty() {
+        return Err(vec![format!(
+            "error: `{name}` has no authored Faber source to refresh an AIR cache from"
+        )]);
+    }
+    let effective_body = body_after_air_splice(source, &split);
+    let encoded = encode_air_payload(&name, source, config.clone(), false, false)?;
+    let stamp = required_air_freshness_stamp(&name, &effective_body, encoded.imported_interface_digests)?;
+    let text = splice_air_section(source, Some(&stamp), &encoded.payload).map_err(|error| {
+        let diagnostic =
+            source_load_diagnostic(&name, &crate::driver::SourceLoadError::Frontmatter(name.clone(), error));
+        vec![diagnostic.message]
+    })?;
+    Ok(PortableAirOutput { text, diagnostics: encoded.diagnostics })
+}
+
+/// Compute the dual-document freshness stamp over the authored body and the
+/// imported-interface digests proved by analysis. An incomplete digest list
+/// cannot prove freshness, so refuse rather than stamp imports away: a stamp
+/// that ignores them would keep passing after an imported interface or the
+/// library home changes.
+fn required_air_freshness_stamp(
+    name: &str,
+    body: &str,
+    imported_interface_digests: Option<Vec<String>>,
+) -> Result<String, Vec<String>> {
+    let Some(digests) = imported_interface_digests else {
+        return Err(vec![format!(
+            "error: `{name}` cannot compute a portable AIR freshness stamp for imports outside the portable contract"
+        )]);
+    };
+    Ok(portable_air_freshness_stamp(body, &digests))
+}
+
+fn encode_air_payload(
+    name: &str,
+    raw_source: &str,
+    config: Config,
+    standalone: bool,
+    library: bool,
+) -> Result<EncodedAirPayload, Vec<String>> {
+    let source_file = source_file(name.to_owned(), raw_source.to_owned()).map_err(|error| vec![error])?;
+    // Inspection keeps authored exact expressions. Standalone emission uses the
+    // same materialized numeric types as executable lowering.
+    // This session is local to portable emission and does not alter live MIR.
+    let mut config = config.with_target(crate::codegen::Target::MirStepper);
+    config.keep_authored_constants = !standalone;
+    let session = Session::new(config);
+    let prepared = match crate::program::prepare_program_module_for_name(&source_file.name, raw_source, &session) {
+        Ok(prepared) => prepared,
+        Err(diagnostic) => {
+            return Err(format_mir_frontend_diagnostics(&source_file, vec![*diagnostic]));
+        }
+    };
+
+    let contract = prepared.contract.clone();
+    let mut analysis = match crate::driver::analyze_source(
+        &prepared.session,
+        &source_file.name,
+        raw_source,
+        crate::driver::AnalyzeRequest { cli_program: None, contract },
+    ) {
+        Ok(analysis) => analysis,
+        Err(diagnostics) => return Err(format_mir_frontend_diagnostics(&source_file, diagnostics)),
+    };
+
+    if standalone && !library {
+        standalone_air::check_source(&analysis)
+            .map_err(|diagnostics| format_mir_frontend_diagnostics(&source_file, diagnostics))?;
+    }
+    // Read freshness digests from the analyzed import graph before the AIR
+    // transforms below mutate the analysis.
+    let imported_interface_digests =
+        portable_hir_imported_interface_digests(&analysis.hir, &analysis.interner, &prepared.contract);
+
+    let prepared_air = prepare_air_for_analysis(&mut analysis).map_err(|error| {
+        vec![format!(
+            "error: {}: {}",
+            format_optional_location(&source_file, error.span),
+            error.message
+        )]
+    })?;
+
+    let mut program = prepared_air.merged_program();
+    let companions = prepared_air.companion_links;
+    if standalone {
+        standalone_air::project(&mut program, &mut analysis.types, &analysis.interner)
+            .map_err(|message| vec![format!("error: {message}")])?;
+    }
+    let dense_ids = collect_dense_type_ids(&program, &analysis.types);
+    remap_program_types(&mut program, &dense_ids)
+        .map_err(|error| vec![format!("error: AIR type remap failed: {error}")])?;
+    let mut air_types = project_types(&analysis.types, &dense_ids).map_err(|error| {
+        let message = format!("AIR type projection failed: {error}");
+        if standalone {
+            let issue = crate::codegen::not_yet(message, "air_unsupported_type");
+            let diagnostic = crate::diagnostics::Diagnostic::codegen_error(&issue.message).with_args(issue.args);
+            format_mir_frontend_diagnostics(&source_file, vec![diagnostic])
+        } else {
+            vec![format!("error: {message}")]
+        }
+    })?;
+    if !standalone {
+        let exact_ty =
+            TypeId(u32::try_from(air_types.len()).map_err(|_| vec!["error: AIR type table exceeds u32".to_string()])?);
+        air_types.push(AirType::Exact);
+        for function in &mut program.functions {
+            project_exact_block(&mut function.body, &mut FxHashSet::default(), exact_ty);
+        }
+    }
+    let doc = document_from_program(program, air_types, companions)
+        .map_err(|error| vec![format!("error: AIR document assembly failed: {error}")])?;
+    validate_document(&doc).map_err(|error| vec![format!("error: AIR document validation failed: {error}")])?;
+    let encoded = encode_document(&doc, &analysis.interner)
+        .map_err(|error| vec![format!("error: AIR document encode failed: {error}")])?;
+    Ok(EncodedAirPayload {
+        payload: encoded.to_string_pretty(),
+        imported_interface_digests,
+        diagnostics: analysis.diagnostics,
+    })
+}
+
+// Exactness belongs to values, not live TypeIds, which also represent machine floats.
+fn project_exact_block(block: &mut AirBlock, visible: &mut FxHashSet<AirValueId>, exact_ty: TypeId) {
+    for binding in &mut block.bindings {
+        match &mut binding.expr {
+            AirExpr::Block(inner) => project_exact_block(inner, &mut visible.clone(), exact_ty),
+            AirExpr::If { then_block, else_block, .. } => {
+                project_exact_block(then_block, &mut visible.clone(), exact_ty);
+                if let Some(other) = else_block {
+                    project_exact_block(other, &mut visible.clone(), exact_ty);
+                }
+            }
+            AirExpr::Match { arms, .. } => {
+                for arm in arms {
+                    project_exact_block(&mut arm.body, &mut visible.clone(), exact_ty);
+                }
+            }
+            _ => {}
+        }
+        let exact = match &binding.expr {
+            AirExpr::Literal(literal) => literal.is_exact(),
+            AirExpr::Unary { op: AirUnOp::Neg, operand } | AirExpr::Copy(operand) => visible.contains(operand),
+            AirExpr::Binary { lhs, rhs, .. } => visible.contains(lhs) && visible.contains(rhs),
+            _ => false,
+        };
+        if exact {
+            binding.ty = exact_ty;
+            visible.insert(binding.value);
+        }
+    }
+}
+
+fn collect_dense_type_ids(program: &AirProgram, types: &crate::semantic::TypeTable) -> Vec<TypeId> {
+    let mut needed = FxHashSet::default();
+    for function in &program.functions {
+        collect_function_type_ids(function, &mut needed);
+    }
+    let mut stack: Vec<TypeId> = needed.iter().copied().collect();
+    while let Some(id) = stack.pop() {
+        match types.get(id) {
+            Type::Tensor(element, _)
+            | Type::Vector(element, _)
+            | Type::Matrix(element, _)
+            | Type::Sparse(element, _) => {
+                if needed.insert(*element) {
+                    stack.push(*element);
+                }
+            }
+            Type::Tuple(members) => {
+                for member in members {
+                    if needed.insert(*member) {
+                        stack.push(*member);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut ordered = Vec::new();
+    let mut placed = FxHashSet::default();
+    while placed.len() < needed.len() {
+        let mut progress = false;
+        let mut candidates: Vec<TypeId> = needed
+            .iter()
+            .copied()
+            .filter(|id| !placed.contains(id))
+            .collect();
+        candidates.sort_by_key(|id| id.0);
+        for id in candidates {
+            let ready = match types.get(id) {
+                Type::Tensor(element, _)
+                | Type::Vector(element, _)
+                | Type::Matrix(element, _)
+                | Type::Sparse(element, _)
+                    if needed.contains(element) =>
+                {
+                    placed.contains(element)
+                }
+                Type::Tuple(members) => members
+                    .iter()
+                    .filter(|member| needed.contains(member))
+                    .all(|member| placed.contains(member)),
+                _ => true,
+            };
+            if ready {
+                ordered.push(id);
+                placed.insert(id);
+                progress = true;
+            }
+        }
+        if !progress {
+            let mut rest: Vec<_> = needed
+                .iter()
+                .copied()
+                .filter(|id| !placed.contains(id))
+                .collect();
+            rest.sort_by_key(|id| id.0);
+            ordered.extend(rest);
+            break;
+        }
+    }
+    ordered
+}
+
+fn collect_function_type_ids(function: &AirFunction, needed: &mut FxHashSet<TypeId>) {
+    needed.insert(function.return_ty);
+    for param in &function.params {
+        needed.insert(param.ty);
+    }
+    collect_block_type_ids(&function.body, needed);
+}
+
+fn collect_block_type_ids(block: &AirBlock, needed: &mut FxHashSet<TypeId>) {
+    for binding in &block.bindings {
+        collect_binding_type_ids(binding, needed);
+    }
+}
+
+fn collect_binding_type_ids(binding: &AirBinding, needed: &mut FxHashSet<TypeId>) {
+    needed.insert(binding.ty);
+    collect_expr_type_ids(&binding.expr, needed);
+}
+
+fn collect_expr_type_ids(expr: &AirExpr, needed: &mut FxHashSet<TypeId>) {
+    match expr {
+        AirExpr::Block(inner) => collect_block_type_ids(inner, needed),
+        AirExpr::If { then_block, else_block, .. } => {
+            collect_block_type_ids(then_block, needed);
+            if let Some(else_block) = else_block.as_deref() {
+                collect_block_type_ids(else_block, needed);
+            }
+        }
+        AirExpr::Match { arms, .. } => {
+            for arm in arms {
+                collect_arm_type_ids(arm, needed);
+            }
+        }
+        AirExpr::RoutedContraction { contract, .. } => {
+            needed.extend(contract.argument_types().chain([contract.result]));
+        }
+        AirExpr::ScaledContraction { contract, .. } => {
+            collect_scaled_type_ids(contract, needed);
+        }
+        _ => {}
+    }
+}
+
+fn collect_arm_type_ids(arm: &AirMatchArm, needed: &mut FxHashSet<TypeId>) {
+    collect_block_type_ids(&arm.body, needed);
+}
+
+fn collect_scaled_type_ids(contract: &ScaledContraction, needed: &mut FxHashSet<TypeId>) {
+    needed.insert(contract.peer);
+    needed.insert(contract.element);
+    needed.insert(contract.operand.weights);
+    needed.insert(contract.operand.scales);
+    if let Some(biases) = contract.operand.biases {
+        needed.insert(biases);
+    }
+}
+
+fn remap_program_types(program: &mut AirProgram, dense: &[TypeId]) -> Result<(), String> {
+    let mut map = FxHashMap::default();
+    for (index, &id) in dense.iter().enumerate() {
+        let dense_id = u32::try_from(index).map_err(|_| "dense AIR type table exceeds u32 index space".to_string())?;
+        map.insert(id, TypeId(dense_id));
+    }
+    for function in &mut program.functions {
+        remap_function_types(function, &map);
+    }
+    Ok(())
+}
+
+fn remap_function_types(function: &mut AirFunction, map: &FxHashMap<TypeId, TypeId>) {
+    function.return_ty = rewrite_ty(function.return_ty, map);
+    for param in &mut function.params {
+        param.ty = rewrite_ty(param.ty, map);
+    }
+    remap_block_types(&mut function.body, map);
+}
+
+fn remap_block_types(block: &mut AirBlock, map: &FxHashMap<TypeId, TypeId>) {
+    for binding in &mut block.bindings {
+        binding.ty = rewrite_ty(binding.ty, map);
+        remap_expr_types(&mut binding.expr, map);
+    }
+}
+
+fn remap_expr_types(expr: &mut AirExpr, map: &FxHashMap<TypeId, TypeId>) {
+    match expr {
+        AirExpr::Block(inner) => remap_block_types(inner, map),
+        AirExpr::If { then_block, else_block, .. } => {
+            remap_block_types(then_block, map);
+            if let Some(else_block) = else_block.as_mut() {
+                remap_block_types(else_block, map);
+            }
+        }
+        AirExpr::Match { arms, .. } => {
+            for arm in arms {
+                remap_block_types(&mut arm.body, map);
+            }
+        }
+        AirExpr::RoutedContraction { contract, .. } => {
+            for ty in [
+                &mut contract.bank,
+                &mut contract.ids,
+                &mut contract.gates,
+                &mut contract.x,
+                &mut contract.result,
+            ] {
+                *ty = rewrite_ty(*ty, map);
+            }
+        }
+        AirExpr::ScaledContraction { contract, .. } => {
+            contract.peer = rewrite_ty(contract.peer, map);
+            contract.element = rewrite_ty(contract.element, map);
+            contract.operand.weights = rewrite_ty(contract.operand.weights, map);
+            contract.operand.scales = rewrite_ty(contract.operand.scales, map);
+            if let Some(biases) = contract.operand.biases.as_mut() {
+                *biases = rewrite_ty(*biases, map);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn rewrite_ty(id: TypeId, map: &FxHashMap<TypeId, TypeId>) -> TypeId {
+    map.get(&id).copied().unwrap_or(id)
+}
+
+#[cfg(test)]
+#[path = "portable_air_test.rs"]
+mod tests;

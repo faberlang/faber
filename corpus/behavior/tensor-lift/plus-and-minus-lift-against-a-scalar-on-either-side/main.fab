@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_lift_test.rs::plus_and_minus_lift_against_a_scalar_on_either_side"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {
+    redde a + 1.0
+}
+
+functio g(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {
+    redde 1.0 + a
+}
+
+functio h(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {
+    redde a - 1.0
+}
+
+functio i(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {
+    redde 1.0 - a
+}

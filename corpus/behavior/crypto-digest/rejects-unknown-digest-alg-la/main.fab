@@ -1,0 +1,11 @@
++++ toml
+locale = "la"
+diagnostics = ["E1228"]
+
++++ faber
+importa ex "norma:crypto" sit crypto
+
+incipit {
+    sit lista<b8> data ← |61 62 63|
+    sit lista<b8> ? ← crypto.digest<via md5>(data)
+}

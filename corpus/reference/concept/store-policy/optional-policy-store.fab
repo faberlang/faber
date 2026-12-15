@@ -1,0 +1,85 @@
++++ toml
+locale = "en"
+term = "store-policy"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "parameter", "sit_decl", "type_annotation", "owned_type", "concrete_type", "base_type", "qualified_type", "type_arguments", "type_argument", "call_expr", "expression", "literal", "nota_stmt"]
+category = "binding"
+canonical = false
+summary = "An optional policy integer (saturating<u8> ∪ none) stores into a same-width optional integer (u8 ∪ none)."
+syntax = "let u8 ∪ none y ← x"
+related = ["saturatus", "store-policy"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn forward_opt(u8 ∪ none v) → u8 ∪ none {
+    return v
+}
+
+fn return_plain_opt(saturating<u8> ∪ none v) → u8 ∪ none {
+    return v
+}
+
+fn get_opt() → saturating<u8> ∪ none {
+    return 200
+}
+
+fn id<T>(T x) → T {
+    return x
+}
+
+class Source {
+    fn get() → saturating<u8> ∪ none {
+        return 201
+    }
+}
+
+fn fetch() async → saturating<u8> ∪ none {
+    return 202
+}
+
+fn fetch_none() async → saturating<u8> ∪ none {
+    return null
+}
+
+main async {
+    let saturating<u8> ∪ none present ← 200
+    let saturating<u8> ∪ none absent ← null
+    let u8 ∪ none a ← present
+    let u8 ∪ none b ← absent
+    let list<saturating<u8>> xs ← [250]
+    let u8 ∪ none c ← xs.first()
+    let u8 ∪ none d ← forward_opt(present)
+    let u8 ∪ none e ← return_plain_opt(absent)
+    let Source source ← Source {}
+    let u8 ∪ none f ← get_opt()
+    let u8 ∪ none g ← id(present)
+    let u8 ∪ none h ← source.get()
+    let u8 ∪ none i ↢ fetch()
+    let u8 ∪ none j ↢ fetch_none()
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(c)
+    console.out ⇇ "§\n"(d)
+    console.out ⇇ "§\n"(e)
+    console.out ⇇ "§\n"(f)
+    console.out ⇇ "§\n"(g)
+    console.out ⇇ "§\n"(h)
+    console.out ⇇ "§\n"(i)
+    console.out ⇇ "§\n"(j)
+}
+
++++ text stdout
+200
+none
+250
+200
+none
+200
+200
+201
+202
+none

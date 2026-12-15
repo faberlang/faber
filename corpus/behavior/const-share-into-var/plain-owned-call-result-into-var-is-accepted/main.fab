@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/const_share_into_var_test.rs::plain_owned_call_result_into_var_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio pick(lista<numerus> xs) → lista<numerus> {
+    redde xs
+}
+
+incipit {
+    sit lista<numerus> xs ← [1, 2]
+    varia lista<numerus> ys ← pick(xs)
+    ys.appende(3)
+    console.out ⇇ "§\n"(ys)
+}

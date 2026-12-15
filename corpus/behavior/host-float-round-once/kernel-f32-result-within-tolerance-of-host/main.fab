@@ -1,0 +1,71 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:kernel"
+
+# A kernel rounds f32 after every operation (and may fuse a multiply into an
+# add), where the host computes the same f32 expression in f64 and rounds once.
+# The two answers can differ in the last bits, so the kernel's result is judged
+# within tolerance against the host value, never compared byte for byte; the
+# case prints its verdict, the same on every device.
+#
+# `host_stores_differing` counts the host f32 values that are not exactly the
+# f64 result rounded once to f32: the host rule says there are none.
+# `kernel_outside_tolerance` counts the kernel values farther from the f64
+# result than abs(got - want) <= kernel.ATOL + kernel.RTOL * abs(want).
+@ public
+kernel poly<size N>(tensor<f32, [N]> x, mut tensor<f32, [N]> o) → void {
+    for from x at [i] thread lane let v {
+        o[[i]] ← v * v * v * v + v * 0.5 - v * v * 0.375
+    }
+}
+
+fn exact(f64 v) → f64 {
+    return v * v * v * v + v * 0.5 - v * v * 0.375
+}
+
+fn outside(f64 got, f64 want) → int {
+    if (got - want).abs() ≻ kernel.ATOL + kernel.RTOL * want.abs() then return 1
+
+    return 0
+}
+
+main {
+    mut tensor<f32, [64]> x ← tf32[64] {}
+
+    for exclusive 64 let i {
+        x[[i]] ← ((i * 37 % 64 ↦ f64) - 32.0) * 0.0731 ↦ f32
+    }
+
+    mut tensor<f32, [64]> o ← tf32[64] {}
+    poly(x, mut o)
+
+    mut int differing ← 0
+    mut int bad ← 0
+
+    for exclusive 64 let i {
+        let f32 v ← x[[i]]
+        let f32 host ← v * v * v * v + v * 0.5 - v * v * 0.375
+        let f64 want ← exact(v ↦ f64)
+        let f32 rounded ← want ↦ f32
+
+        if host ≢ rounded {
+            differing ← differing + 1
+        }
+
+        bad ← bad + outside(o[[i]] ↦ f64, want)
+    }
+
+    console.out ⇇ "§\n"("host_stores_differing §"(differing))
+    console.out ⇇ "§\n"("kernel_outside_tolerance §"(bad))
+}
+
++++ text stdout
+host_stores_differing 0
+kernel_outside_tolerance 0

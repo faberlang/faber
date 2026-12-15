@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+union ShapeError {
+    Negative {
+        string message
+    }
+}
+
+@ public
+fn numel(list<int> shape) → int ⇥ ShapeError {
+    mut int product ← 1
+
+    for from shape let dim {
+        require dim ≽ 0 throw variant Negative { message = "neg" }
+
+        product ← product * dim
+    }
+
+    return product
+}
+
+@ public
+fn message(ShapeError err) → string {
+    match err {
+        case Negative let message {
+            return message
+        }
+    }
+}

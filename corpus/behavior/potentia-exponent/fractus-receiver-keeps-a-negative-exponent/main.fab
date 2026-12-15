@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/potentia_exponent_test.rs::fractus_receiver_keeps_a_negative_exponent"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit fractus half ← 2.0
+    console.out ⇇ "§\n"(half.power(-1.0))
+    console.out ⇇ "§\n"(half.power(-1.0))
+}

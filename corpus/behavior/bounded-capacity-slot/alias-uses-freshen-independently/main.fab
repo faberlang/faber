@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bounded_capacity_slot_test.rs::alias_uses_freshen_independently"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+typus X = ascii[_]
+
+incipit {
+    sit X a ← 'x'
+    sit X b ← 'y'
+    sit ascii[1] c ← exemplum a
+    sit ascii[1] d ← exemplum b
+    console.out ⇇ "§\n"(c)
+    console.out ⇇ "§\n"(d)
+}

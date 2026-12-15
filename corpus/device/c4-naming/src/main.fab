@@ -1,0 +1,153 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# C4 device naming: three defects the A1 row-op rungs found.
+#
+#   faber run --device metal radix/corpus/acceptance/c4-naming
+#   faber run --device cpu   radix/corpus/acceptance/c4-naming
+#
+# 1. One generic lane kernel called at two static shapes in one program: each
+#    specialization needs its own entry name.
+# 2. Two kernels whose parameters carry the same names and whose tensors have
+#    equal element counts but different shapes (3x8 and 4x6): the buffers are
+#    different resources and must not be joined.
+# 2b. Two kernels whose parameters carry the same names AND the same shape,
+#    called on different host tensors: a SingleRun program joins nothing by
+#    name across kernels, so each call owns its buffers.
+# 3. Parameters named like MSL keywords (`half`, `float`, `kernel`, `device`).
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-naming
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+@ public
+kernel bump<size R, size C>(tensor<f32, [R, C]> dom, mut tensor<f32, [R, C]> out) → void {
+    for from dom at [i, j] thread lane let v {
+        out[[i, j]] ← v + 1.0
+    }
+}
+
+@ public
+kernel twice(tensor<f32, [3, 8]> src, mut tensor<f32, [3, 8]> dst) → void {
+    for from src at [i, j] thread lane let v {
+        dst[[i, j]] ← v * 2.0
+    }
+}
+
+@ public
+kernel twice_again(tensor<f32, [3, 8]> src, mut tensor<f32, [3, 8]> dst) → void {
+    for from src at [i, j] thread lane let v {
+        dst[[i, j]] ← v * 5.0
+    }
+}
+
+@ public
+kernel thrice(tensor<f32, [4, 6]> src, mut tensor<f32, [4, 6]> dst) → void {
+    for from src at [i, j] thread lane let v {
+        dst[[i, j]] ← v * 3.0
+    }
+}
+
+@ public
+kernel keywords(tensor<f32, [4]> half, tensor<f32, [4]> float, tensor<f32, [4]> kernel, mut tensor<f32, [4]> device) → void {
+    for from half at [i] thread lane let v {
+        device[[i]] ← v + float[[i]] * kernel[[i]]
+    }
+}
+
+@ cli { name = "c4-naming" }
+main args args {
+    # 1. one generic kernel, two static shapes
+    mut tensor<f32, [3, 8]> a ← tf32[3, 8] {}
+    mut tensor<f32, [3, 8]> ao ← tf32[3, 8] {}
+    mut tensor<f32, [5, 7]> b ← tf32[5, 7] {}
+    mut tensor<f32, [5, 7]> bo ← tf32[5, 7] {}
+
+    for exclusive 3 let i {
+        for exclusive 8 let j {
+            a[[i, j]] ← (i * 8 + j) ↦ f32
+        }
+    }
+
+    for exclusive 5 let i {
+        for exclusive 7 let j {
+            b[[i, j]] ← (i * 7 + j) ↦ f32
+        }
+    }
+
+    bump(a, mut ao)
+    bump(b, mut bo)
+    console.out ⇇ "§\n"( ao[[2, 7]])
+    console.out ⇇ "§\n"( bo[[4, 6]])
+    console.out ⇇ "§\n"( ao[[1, 3]])
+    console.out ⇇ "§\n"( bo[[2, 5]])
+
+    # 2. same parameter names, equal element counts, different shapes
+    mut tensor<f32, [3, 8]> co ← tf32[3, 8] {}
+    mut tensor<f32, [4, 6]> d ← tf32[4, 6] {}
+    mut tensor<f32, [4, 6]> dd ← tf32[4, 6] {}
+
+    for exclusive 4 let i {
+        for exclusive 6 let j {
+            d[[i, j]] ← (i * 6 + j + 1) ↦ f32
+        }
+    }
+
+    twice(a, mut co)
+    thrice(d, mut dd)
+    console.out ⇇ "§\n"( co[[2, 7]])
+    console.out ⇇ "§\n"( co[[1, 3]])
+    console.out ⇇ "§\n"( dd[[3, 5]])
+    console.out ⇇ "§\n"( dd[[2, 1]])
+
+    # 2b. same names and same shape, different host tensors
+    mut tensor<f32, [3, 8]> e ← tf32[3, 8] {}
+    mut tensor<f32, [3, 8]> eo ← tf32[3, 8] {}
+
+    for exclusive 3 let i {
+        for exclusive 8 let j {
+            e[[i, j]] ← (i * 8 + j + 100) ↦ f32
+        }
+    }
+
+    twice_again(e, mut eo)
+    console.out ⇇ "§\n"( eo[[2, 7]])
+    console.out ⇇ "§\n"( eo[[1, 3]])
+
+    # 3. keyword parameter names
+    mut tensor<f32, [4]> k1 ← tf32[4] {}
+    mut tensor<f32, [4]> k2 ← tf32[4] {}
+    mut tensor<f32, [4]> k3 ← tf32[4] {}
+    mut tensor<f32, [4]> k4 ← tf32[4] {}
+
+    for exclusive 4 let i {
+        k1[[i]] ← (i + 1) ↦ f32
+        k2[[i]] ← (i + 2) ↦ f32
+        k3[[i]] ← (i + 3) ↦ f32
+    }
+
+    keywords(k1, k2, k3, mut k4)
+    console.out ⇇ "§\n"( k4[[0]])
+    console.out ⇇ "§\n"( k4[[3]])
+}
+
++++ text stdout
+24.0
+35.0
+12.0
+20.0
+46.0
+22.0
+72.0
+42.0
+615.0
+555.0
+7.0
+34.0

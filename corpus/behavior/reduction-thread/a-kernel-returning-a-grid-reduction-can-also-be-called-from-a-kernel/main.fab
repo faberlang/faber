@@ -1,0 +1,41 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A public kernel that returns a whole-grid `thread` reduction is launched from
+# `main` and also called inside another kernel. The call gets the reduction's
+# value from a sequential body instead of composing the launch grid into the
+# caller's lane. Nonempty static extent means no coalesce default.
+@ kernel
+@ public
+fn peak(tf32[4] a) → f32 {
+    return reduce via max from a at [i] thread lane let s {
+        return s
+    }
+}
+
+@ kernel
+@ public
+fn relay(tf32[4] a, mut tf32[4] out) → void {
+    out[[0]] ← peak(a)
+    out[[1]] ← peak(a) + 1.0
+}
+
+main {
+    let tf32[4] a ← [3.0, 1.0, 4.0, 2.0] ↦ tensor<f32, [4]>
+    console.out ⇇ "§\n"( peak(a))
+    mut tf32[4] out ← tf32[4] {}
+    relay(a, mut out)
+    console.out ⇇ "§\n"( out[[0]])
+    console.out ⇇ "§\n"( out[[1]])
+}
+
++++ text stdout
+4.0
+4.0
+5.0

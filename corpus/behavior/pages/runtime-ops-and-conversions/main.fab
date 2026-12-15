@@ -1,0 +1,114 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn borrow_read(ref pages[1] x, int blk, int lane) → b32 {
+    return x[blk][lane]
+}
+
+fn id_generic<size N>(ref pages[N] x) → ref pages[N] {
+    return x
+}
+
+main {
+    mut list<b32> words_a ← []
+    mut list<b32> words_b ← []
+
+    for exclusive 1024 let i {
+        if i ≡ 0 {
+            words_a.append(0x11223344)
+            words_b.append(0xff00ff00)
+        } elif i ≡ 1023 {
+            words_a.append(0xdeadbeef)
+            words_b.append(0x00ff00ff)
+        } else {
+            words_a.append(0x00000000)
+            words_b.append(0x00000000)
+        }
+    }
+
+    let pages[1] a ← words_a ↦ pages[1]
+    let pages[1] b ← words_b ↦ pages[1]
+
+    # Sub-unit indexing x[i][j] and ref borrow
+    let words[32] blk0 ← a[0]
+    let b32 w0 ← blk0[0]
+    let b32 w_last ← a[31][31]
+    let b32 w_borrow ← borrow_read(a, 0, 0)
+    console.out ⇇ "§\n"(w0 ≡ 0x11223344)
+    console.out ⇇ "§\n"(w_last ≡ 0xdeadbeef)
+    console.out ⇇ "§\n"(w_borrow ≡ 0x11223344)
+
+    # Equality and bitwise ops
+    let pages[1] a_copy ← a ↦ pages[1]
+    let ref pages[1] g ← id_generic<size 1>(a)
+    console.out ⇇ "§\n"(a ≡ a_copy)
+    console.out ⇇ "§\n"(a ≡ g)
+    console.out ⇇ "§\n"(a ≢ b)
+
+    let pages[1] band ← a ∧ b
+    let pages[1] bor ← a ∨ b
+    let pages[1] bxor ← a ⊻ b
+    let pages[1] bnot ← ∼a
+    console.out ⇇ "§\n"(band[0][0] ≡ 0x11003300)
+    console.out ⇇ "§\n"(bor[0][0] ≡ 0xff22ff44)
+    console.out ⇇ "§\n"(bxor[0][0] ≡ 0xee22cc44)
+    console.out ⇇ "§\n"(bnot[0][0] ≡ 0xeeddccbb)
+
+    # pages[1] <-> list<words[32]> and list<words[32], [32]>
+    let list<words[32], [32]> bw32 ← a ↦ list<words[32], [32]>
+    let pages[1] from_bw32 ← bw32 ↦ pages[1]
+    let list<words[32]> uw32 ← a ↦ list<words[32]>
+    let pages[1] from_uw32 ← uw32 ↦ pages[1]
+    console.out ⇇ "§\n"(from_bw32 ≡ a)
+    console.out ⇇ "§\n"(from_uw32 ≡ a)
+
+    # pages[1] <-> list<b32> and list<b32, [1024]>
+    let list<b32, [1024]> bb32 ← a ↦ list<b32, [1024]>
+    let pages[1] from_bb32 ← bb32 ↦ pages[1]
+    let list<b32> ub32 ← a ↦ list<b32>
+    let pages[1] from_ub32 ← ub32 ↦ pages[1]
+    console.out ⇇ "§\n"(from_bb32 ≡ a)
+    console.out ⇇ "§\n"(from_ub32 ≡ a)
+
+    # pages[1] <-> list<b8> via le | be
+    let list<b8> le_bytes ← a ↦ list<b8> via le
+    let list<b8> be_bytes ← a ↦ list<b8> via be
+    console.out ⇇ "§\n"(le_bytes[0] ≡ 0x44)
+    console.out ⇇ "§\n"(be_bytes[0] ≡ 0x11)
+    let pages[1] from_le ← le_bytes ↦ pages[1] via le
+    let pages[1] from_be ← be_bytes ↦ pages[1] via be
+    console.out ⇇ "§\n"(from_le ≡ a)
+    console.out ⇇ "§\n"(from_be ≡ a)
+
+    # Recovery on length mismatch
+    let list<b32> short_b32 ← [0x00000001]
+    let pages[1] recovered ← short_b32 ↦ pages[1] ⊥ a
+    console.out ⇇ "§\n"(recovered ≡ a)
+}
+
++++ text stdout
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true

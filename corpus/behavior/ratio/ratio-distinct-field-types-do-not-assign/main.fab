@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ratio_test.rs::ratio_distinct_field_types_do_not_assign"
+locale = "la"
+diagnostics = ["E0900"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit ratio<g: f32> a ← ratio<g: f32> { g = 1.0 }
+    sit ratio<g: numerus> b ← a
+    console.out ⇇ "§\n"( b.g)
+}

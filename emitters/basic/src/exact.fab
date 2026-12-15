@@ -1,0 +1,618 @@
++++ toml
+locale = "en"
+
++++ faber
+# Exact 256-bit signed integer runtime emitted in Commodore 64 BASIC V2.
+#
+# Numbers are stored in sign-and-magnitude form with 32 base-256 limbs
+# (0..255, little-endian). Every intermediate digit sum or product stays
+# well inside the 32-bit exact integer mantissa of Commodore BASIC V2 floats,
+# and carries are normalized after every limb step.
+#
+# Subroutines are emitted only when the program actually uses widened exact
+# integer intermediates, so ordinary native listings stay small and fast.
+
+import from "./listing"
+import from "./names"
+
+@ public
+const int DEFAULT_LIMBS = 16
+@ public
+const int MAX_EXACT_BITS = 1024
+
+@ public
+fn new_exact_runtime() → ExactRuntime {
+    return ExactRuntime {
+        used = false,
+        num_limbs = DEFAULT_LIMBS,
+        slot_count = 0,
+        slot_map = {},
+        arr_sign = "",
+        arr_limb = "",
+        var_a = "",
+        var_b = "",
+        var_c = "",
+        var_d = "",
+        var_v = "",
+        var_m = "",
+        var_i = "",
+        var_j = "",
+        var_k = "",
+        var_p = "",
+        var_q = "",
+        var_r = "",
+        var_u = "",
+        var_w = "",
+        var_h = "",
+        var_t = ""
+    }
+}
+
+@ public
+class ExactRuntime {
+    mut bool used = false
+    mut int num_limbs = DEFAULT_LIMBS
+    mut int slot_count = 0
+    mut map<string, int> slot_map = {}
+
+    # Allocated BASIC variable names (populated when `ensure_vars` runs).
+    mut string arr_sign = ""
+    mut string arr_limb = ""
+    mut string var_a = ""
+    mut string var_b = ""
+    mut string var_c = ""
+    mut string var_d = ""
+    mut string var_v = ""
+    mut string var_m = ""
+    mut string var_i = ""
+    mut string var_j = ""
+    mut string var_k = ""
+    mut string var_p = ""
+    mut string var_q = ""
+    mut string var_r = ""
+    mut string var_u = ""
+    mut string var_w = ""
+    mut string var_h = ""
+    mut string var_t = ""
+
+    fn note_bits(int bits) → void {
+        mut int need ← (bits + 7) / 8
+
+        if need ≺ DEFAULT_LIMBS {
+            need ← DEFAULT_LIMBS
+        }
+
+        if need ≻ self.num_limbs {
+            self.num_limbs ← need
+        }
+    }
+
+    fn ensure_vars(names.Namer namer) → void {
+        if self.used then return
+
+        self.used ← true
+        # Reserve fixed scratch slots 0..3 so helper subroutines never shift.
+        self.slot_count ← 4
+        self.arr_sign ← namer.reserve_array_name("EX_S", "E")
+        self.arr_limb ← namer.reserve_array_name("EX_L", "E")
+        self.var_a ← namer.reserve_scalar("EX_A", "E")
+        self.var_b ← namer.reserve_scalar("EX_B", "E")
+        self.var_c ← namer.reserve_scalar("EX_C", "E")
+        self.var_d ← namer.reserve_scalar("EX_D", "E")
+        self.var_v ← namer.reserve_scalar("EX_V", "E")
+        self.var_m ← namer.reserve_scalar("EX_M", "E")
+        self.var_i ← namer.reserve_scalar("EX_I", "E")
+        self.var_j ← namer.reserve_scalar("EX_J", "E")
+        self.var_k ← namer.reserve_scalar("EX_K", "E")
+        self.var_p ← namer.reserve_scalar("EX_P", "E")
+        self.var_q ← namer.reserve_scalar("EX_Q", "E")
+        self.var_r ← namer.reserve_scalar("EX_R", "E")
+        self.var_u ← namer.reserve_scalar("EX_U", "E")
+        self.var_w ← namer.reserve_scalar("EX_W", "E")
+        self.var_h ← namer.reserve_scalar("EX_H", "E")
+        self.var_t ← namer.reserve_scalar("EX_T", "E")
+    }
+
+    fn alloc_slot(names.Namer namer, string key) → int {
+        self.ensure_vars(namer)
+
+        if key ∈ self.slot_map then return self.slot_map[key]
+
+        let int id ← self.slot_count
+        self.slot_count ← self.slot_count + 1
+        self.slot_map[key] ← id
+        return id
+    }
+
+    fn fresh_temp_slot(names.Namer namer, string tag) → int {
+        return self.alloc_slot(namer, "TMP:§:§"(tag, self.slot_count))
+    }
+
+    # Emit array DIMs once all exact slots and limb width are known.
+    fn finalize_dims(names.Namer namer) → void {
+        if ¬self.used then return
+
+        let int max_slot ← self.slot_count ≻ 4 ✓ self.slot_count - 1 ✗ 3
+        let int last_limb ← self.num_limbs - 1
+        namer.add_dim(self.arr_sign, "§"(max_slot))
+        namer.add_dim(self.arr_limb, "§,§"(max_slot, last_limb))
+    }
+
+    # Emit exact-constant load into `slot` (any signed decimal constant up to
+    # 256 bits decomposed into base-256 limbs at emit time — no float limit!).
+    fn emit_load_decimal(listing.Listing lst, int slot, string raw) → void {
+        let string ea ← self.var_a
+        let string es ← self.arr_sign
+        let string el ← self.arr_limb
+        lst.text("§=§"(ea, slot))
+        lst.jump("GOSUB ", listing.helper_label("EX_ZERO"))
+
+        mut bool neg ← false
+        mut string mag ← raw
+
+        if mag.starts_with("-") {
+            neg ← true
+            mag ← mag.slice(1, mag.length()) ⊥ ""
+        }
+        elif mag.starts_with("+") {
+            mag ← mag.slice(1, mag.length()) ⊥ ""
+        }
+
+        mut list<int> digits ← []
+
+        for from mag let ch {
+            if ch ≽ '0' and ch ≼ '9' {
+                let int d ↤ (ch ↦ string) ⊥ 0
+
+                if digits.length() ≻ 0 or d ≢ 0 {
+                    digits.append(d)
+                }
+            }
+        }
+
+        if digits.length() ≡ 0 then return
+
+        let int sign ← neg ✓ -1 ✗ 1
+        lst.text("§(§)=§"(es, slot, sign))
+        mut int idx ← 0
+
+        for ∞ while digits.length() ≻ 0 and idx ≺ self.num_limbs {
+            mut list<int> quot ← []
+            mut int rem ← 0
+
+            for from digits let d {
+                let int cur ← rem * 10 + d
+                let int q ← cur / 256
+                rem ← cur % 256
+
+                if quot.length() ≻ 0 or q ≢ 0 {
+                    quot.append(q)
+                }
+            }
+
+            if rem ≢ 0 {
+                lst.text("§(§,§)=§"(el, slot, idx, rem))
+            }
+
+            digits ← quot
+            idx ← idx + 1
+        }
+    }
+
+    fn emit_from_float(listing.Listing lst, int slot, string float_expr) → void {
+        lst.text("§=§"(self.var_a, slot))
+        lst.text("§=§"(self.var_v, float_expr))
+        lst.jump("GOSUB ", listing.helper_label("EX_FROM_F"))
+    }
+
+    fn emit_to_float(listing.Listing lst, int slot, string target_var) → void {
+        lst.text("§=§"(self.var_a, slot))
+        lst.jump("GOSUB ", listing.helper_label("EX_TO_F"))
+        lst.text("§=§"(target_var, self.var_v))
+    }
+
+    fn emit_copy(listing.Listing lst, int from_slot, int to_slot) → void {
+        lst.text("§=§"(self.var_a, from_slot))
+        lst.text("§=§"(self.var_c, to_slot))
+        lst.jump("GOSUB ", listing.helper_label("EX_COPY"))
+    }
+
+    fn emit_neg(listing.Listing lst, int from_slot, int to_slot) → void {
+        self.emit_copy(lst, from_slot, to_slot)
+        lst.text("§(§)=-§(§)"(self.arr_sign, to_slot, self.arr_sign, to_slot))
+    }
+
+    fn emit_add(listing.Listing lst, int lhs_slot, int rhs_slot, int dst_slot) → void {
+        lst.text("§=§"(self.var_a, lhs_slot))
+        lst.text("§=§"(self.var_b, rhs_slot))
+        lst.text("§=§"(self.var_c, dst_slot))
+        lst.jump("GOSUB ", listing.helper_label("EX_ADD"))
+    }
+
+    fn emit_sub(listing.Listing lst, int lhs_slot, int rhs_slot, int dst_slot) → void {
+        lst.text("§=§"(self.var_a, lhs_slot))
+        lst.text("§=§"(self.var_b, rhs_slot))
+        lst.text("§=§"(self.var_c, dst_slot))
+        lst.jump("GOSUB ", listing.helper_label("EX_SUB"))
+    }
+
+    fn emit_mul(listing.Listing lst, int lhs_slot, int rhs_slot, int dst_slot) → void {
+        lst.text("§=§"(self.var_a, lhs_slot))
+        lst.text("§=§"(self.var_b, rhs_slot))
+        lst.text("§=§"(self.var_c, dst_slot))
+        lst.jump("GOSUB ", listing.helper_label("EX_MUL"))
+    }
+
+    fn emit_div(listing.Listing lst, int lhs_slot, int rhs_slot, int dst_slot) → void {
+        lst.text("§=§"(self.var_a, lhs_slot))
+        lst.text("§=§"(self.var_b, rhs_slot))
+        lst.text("§=§"(self.var_c, dst_slot))
+        lst.text("§=3"(self.var_d))
+        lst.jump("GOSUB ", listing.helper_label("EX_DIVMOD"))
+    }
+
+    fn emit_mod(listing.Listing lst, int lhs_slot, int rhs_slot, int dst_slot) → void {
+        lst.text("§=§"(self.var_a, lhs_slot))
+        lst.text("§=§"(self.var_b, rhs_slot))
+        lst.text("§=3"(self.var_c))
+        lst.text("§=§"(self.var_d, dst_slot))
+        lst.jump("GOSUB ", listing.helper_label("EX_DIVMOD"))
+    }
+
+    fn emit_cmp(listing.Listing lst, int lhs_slot, int rhs_slot) → void {
+        lst.text("§=§"(self.var_a, lhs_slot))
+        lst.text("§=§"(self.var_b, rhs_slot))
+        lst.jump("GOSUB ", listing.helper_label("EX_CMP"))
+    }
+
+    fn emit_print(listing.Listing lst, int slot) → void {
+        lst.text("§=§"(self.var_a, slot))
+        lst.jump("GOSUB ", listing.helper_label("EX_PRINT"))
+    }
+
+    fn emit_subroutines(listing.Listing lst) → void {
+        if ¬self.used then return
+
+        let string s ← self.arr_sign
+        let string l ← self.arr_limb
+        let string a ← self.var_a
+        let string b ← self.var_b
+        let string c ← self.var_c
+        let string d ← self.var_d
+        let string v ← self.var_v
+        let string m ← self.var_m
+        let string i ← self.var_i
+        let string j ← self.var_j
+        let string k ← self.var_k
+        let string p ← self.var_p
+        let string q ← self.var_q
+        let string r ← self.var_r
+        let string u ← self.var_u
+        let string w ← self.var_w
+        let string h ← self.var_h
+        let string ts ← "§$"(self.var_t)
+        let int s0 ← 0
+        let int s1 ← 1
+        let int s2 ← 2
+        let int last_limb ← self.num_limbs - 1
+
+        # EX_ZERO: zero slot `a`
+        lst.label(listing.helper_label("EX_ZERO"))
+        lst.text("REM EXACT INT HELPERS")
+        lst.text("§(§)=0"(s, a))
+        lst.text("FOR §=0 TO §"(i, last_limb))
+        lst.text("§(§,§)=0"(l, a, i))
+        lst.text("NEXT §"(i))
+        lst.text("RETURN")
+
+        # EX_COPY: copy slot `a` -> `c`
+        lst.label(listing.helper_label("EX_COPY"))
+        lst.text("§(§)=§(§)"(s, c, s, a))
+        lst.text("FOR §=0 TO §"(i, last_limb))
+        lst.text("§(§,§)=§(§,§)"(l, c, i, l, a, i))
+        lst.text("NEXT §"(i))
+        lst.text("RETURN")
+
+        # EX_FROM_F: load native float `v` into slot `a`
+        lst.label(listing.helper_label("EX_FROM_F"))
+        lst.text("§(§)=SGN(§)"(s, a, v))
+        lst.text("§=ABS(§)"(u, v))
+        lst.text("FOR §=0 TO §"(i, last_limb))
+        lst.text("§=INT(§/256)"(w, u))
+        lst.text("§(§,§)=§-§*256"(l, a, i, u, w))
+        lst.text("§=§"(u, w))
+        lst.text("NEXT §"(i))
+        lst.text("RETURN")
+
+        # EX_TO_F: convert slot `a` to native float `v` (traps if |a| >= 2^32)
+        lst.label(listing.helper_label("EX_TO_F"))
+        lst.text("FOR §=4 TO §"(i, last_limb))
+        lst.text("IF §(§,§)<>0 THEN X=1/0"(l, a, i))
+        lst.text("NEXT §"(i))
+        lst.text("§=§(§,3)*256+§(§,2)"(v, l, a, l, a))
+        lst.text("§=(§*256+§(§,1))*256+§(§,0)"(v, v, l, a, l, a))
+        lst.text("§=§*§(§)"(v, v, s, a))
+        lst.text("RETURN")
+
+        # EX_CMP_MAG: compare |a| vs |b| -> `m` in {-1, 0, 1}
+        lst.label(listing.helper_label("EX_CMP_MAG"))
+        lst.text("§=0"(m))
+        lst.text("FOR §=§ TO 0 STEP -1"(i, last_limb))
+        lst.text("IF §(§,§)>§(§,§) THEN §=1"(l, a, i, l, b, i, m))
+        lst.text("IF §(§,§)<§(§,§) THEN §=-1"(l, a, i, l, b, i, m))
+        lst.text("IF §<>0 THEN §=0"(m, i))
+        lst.text("NEXT §"(i))
+        lst.text("RETURN")
+
+        # EX_CMP: signed compare `a` vs `b` -> `m` in {-1, 0, 1}
+        lst.label(listing.helper_label("EX_CMP"))
+        lst.text("IF §(§)>§(§) THEN §=1"(s, a, s, b, m))
+        lst.text("IF §(§)>§(§) THEN RETURN"(s, a, s, b))
+        lst.text("IF §(§)<§(§) THEN §=-1"(s, a, s, b, m))
+        lst.text("IF §(§)<§(§) THEN RETURN"(s, a, s, b))
+        lst.text("IF §(§)=0 THEN §=0"(s, a, m))
+        lst.text("IF §(§)=0 THEN RETURN"(s, a))
+        lst.jump("GOSUB ", listing.helper_label("EX_CMP_MAG"))
+        lst.text("§=§*§(§)"(m, m, s, a))
+        lst.text("RETURN")
+
+        # EX_ADD_MAG: |c| = |a| + |b|
+        lst.label(listing.helper_label("EX_ADD_MAG"))
+        lst.text("§=0"(u))
+        lst.text("FOR §=0 TO §"(i, last_limb))
+        lst.text("§=§(§,§)+§(§,§)+§"(w, l, a, i, l, b, i, u))
+        lst.text("IF §>=256 THEN §=1"(w, u))
+        lst.text("IF §<256 THEN §=0"(w, u))
+        lst.text("§(§,§)=§-§*256"(l, c, i, w, u))
+        lst.text("NEXT §"(i))
+        lst.text("IF §<>0 THEN X=1/0"(u))
+        lst.text("RETURN")
+
+        # EX_SUB_MAG: |c| = |a| - |b| (requires |a| >= |b|)
+        lst.label(listing.helper_label("EX_SUB_MAG"))
+        lst.text("§=0"(u))
+        lst.text("FOR §=0 TO §"(i, last_limb))
+        lst.text("§=§(§,§)-§(§,§)-§"(w, l, a, i, l, b, i, u))
+        lst.text("IF §<0 THEN §=1"(w, u))
+        lst.text("IF §>=0 THEN §=0"(w, u))
+        lst.text("§(§,§)=§+§*256"(l, c, i, w, u))
+        lst.text("NEXT §"(i))
+        lst.text("RETURN")
+
+        # EX_ADD: c = a + b
+        lst.label(listing.helper_label("EX_ADD"))
+        lst.text("§=§(§)"(p, s, a))
+        lst.text("§=§(§)"(q, s, b))
+        lst.jump("IF §=0 THEN "(p), listing.helper_label("EX_ADD_PB"))
+        lst.jump("IF §=0 THEN "(q), listing.helper_label("EX_COPY"))
+        lst.jump("IF §=§ THEN "(p, q), listing.helper_label("EX_ADD_SAME"))
+        lst.jump("GOSUB ", listing.helper_label("EX_CMP_MAG"))
+        lst.jump("IF §=0 THEN "(m), listing.helper_label("EX_ADD_ZERO"))
+        lst.jump("IF §<0 THEN "(m), listing.helper_label("EX_ADD_SWAP"))
+        lst.jump("GOSUB ", listing.helper_label("EX_SUB_MAG"))
+        lst.text("§(§)=§"(s, c, p))
+        lst.text("RETURN")
+        lst.label(listing.helper_label("EX_ADD_PB"))
+        lst.text("§=§"(r, a))
+        lst.text("§=§"(a, b))
+        lst.jump("GOSUB ", listing.helper_label("EX_COPY"))
+        lst.text("§=§"(a, r))
+        lst.text("RETURN")
+        lst.label(listing.helper_label("EX_ADD_SAME"))
+        lst.jump("GOSUB ", listing.helper_label("EX_ADD_MAG"))
+        lst.text("§(§)=§"(s, c, p))
+        lst.text("RETURN")
+        lst.label(listing.helper_label("EX_ADD_ZERO"))
+        lst.text("§=§"(r, a))
+        lst.text("§=§"(a, c))
+        lst.jump("GOSUB ", listing.helper_label("EX_ZERO"))
+        lst.text("§=§"(a, r))
+        lst.text("RETURN")
+        lst.label(listing.helper_label("EX_ADD_SWAP"))
+        lst.text("§=§"(r, a))
+        lst.text("§=§"(a, b))
+        lst.text("§=§"(b, r))
+        lst.jump("GOSUB ", listing.helper_label("EX_SUB_MAG"))
+        lst.text("§=§"(r, a))
+        lst.text("§=§"(a, b))
+        lst.text("§=§"(b, r))
+        lst.text("§(§)=§"(s, c, q))
+        lst.text("RETURN")
+
+        # EX_SUB: c = a - b (copies b into scratch s0 and flips sign)
+        lst.label(listing.helper_label("EX_SUB"))
+        lst.text("§=§"(h, a))
+        lst.text("§=§"(k, c))
+        lst.text("§=§"(a, b))
+        lst.text("§=§"(c, s0))
+        lst.jump("GOSUB ", listing.helper_label("EX_COPY"))
+        lst.text("§(§)=-§(§)"(s, s0, s, s0))
+        lst.text("§=§"(a, h))
+        lst.text("§=§"(c, k))
+        lst.text("§=§"(h, b))
+        lst.text("§=§"(b, s0))
+        lst.jump("GOSUB ", listing.helper_label("EX_ADD"))
+        lst.text("§=§"(b, h))
+        lst.text("RETURN")
+
+        # EX_MUL: c = a * b (accumulates into scratch s0)
+        lst.label(listing.helper_label("EX_MUL"))
+        lst.text("§=§(§)*§(§)"(p, s, a, s, b))
+        lst.text("§=§"(h, a))
+        lst.text("§=§"(a, s0))
+        lst.jump("GOSUB ", listing.helper_label("EX_ZERO"))
+        lst.text("§=§"(a, h))
+        lst.jump("IF §=0 THEN "(p), listing.helper_label("EX_MUL_DONE"))
+        lst.text("FOR §=0 TO §"(i, last_limb))
+        lst.jump("IF §(§,§)=0 THEN "(l, a, i), listing.helper_label("EX_MUL_NI"))
+        lst.text("FOR §=0 TO §"(j, last_limb))
+        lst.text("§=§(§,§)*§(§,§)"(r, l, a, i, l, b, j))
+        lst.jump("IF §=0 THEN "(r), listing.helper_label("EX_MUL_NJ"))
+        lst.text("§=§+§"(k, i, j))
+        lst.label(listing.helper_label("EX_MUL_CARRY"))
+        lst.text("IF §>§ THEN X=1/0"(k, last_limb))
+        lst.text("§=§(§,§)+§"(w, l, s0, k, r))
+        lst.text("§=INT(§/256)"(q, w))
+        lst.text("§(§,§)=§-§*256"(l, s0, k, w, q))
+        lst.text("§=§"(r, q))
+        lst.text("§=§+1"(k, k))
+        lst.jump("IF §>0 THEN "(r), listing.helper_label("EX_MUL_CARRY"))
+        lst.label(listing.helper_label("EX_MUL_NJ"))
+        lst.text("NEXT §"(j))
+        lst.label(listing.helper_label("EX_MUL_NI"))
+        lst.text("NEXT §"(i))
+        lst.text("§(§)=§"(s, s0, p))
+        lst.label(listing.helper_label("EX_MUL_DONE"))
+        lst.text("§=§"(h, a))
+        lst.text("§=§"(a, s0))
+        lst.jump("GOSUB ", listing.helper_label("EX_COPY"))
+        lst.text("§=§"(a, h))
+        lst.text("RETURN")
+
+        # EX_DIVMOD: floor quotient c = floor(a / b), divisor-sign rem d = a % b
+        # Scratch slots: s0 = Q, s1 = R, s2 = |b|; preserves inputs even if c/d alias a/b.
+        lst.label(listing.helper_label("EX_DIVMOD"))
+        lst.text("IF §(§)=0 THEN X=1/0"(s, b))
+        lst.text("§=§(§)"(p, s, a))
+        lst.text("§=§(§)"(q, s, b))
+        # Save a, b, c, d on the stack? No stack — copy |a| to d? Better: save |b| in s2,
+        # and run division directly reading |a| into s0/s1 BEFORE writing c or d!
+        # Since we only write c and d at the very end, `a` and `b` stay untouched until then!
+        lst.text("§=§"(h, a))
+        lst.text("§=§"(k, c))
+        lst.text("§=§"(a, s0))
+        lst.jump("GOSUB ", listing.helper_label("EX_ZERO"))
+        lst.text("§=§"(a, s1))
+        lst.jump("GOSUB ", listing.helper_label("EX_ZERO"))
+        lst.text("§=§"(a, b))
+        lst.text("§=§"(c, s2))
+        lst.jump("GOSUB ", listing.helper_label("EX_COPY"))
+        lst.text("§(§)=1"(s, s2))
+        lst.text("§=§"(a, h))
+        lst.text("§=§"(c, k))
+        # Find highest non-zero limb of `a` into `h`.
+        lst.text("§=-1"(h))
+        lst.text("FOR §=§ TO 0 STEP -1"(i, last_limb))
+        lst.text("IF §(§,§)<>0 THEN §=§"(l, a, i, h, i))
+        lst.text("IF §>=0 THEN §=0"(h, i))
+        lst.text("NEXT §"(i))
+        lst.jump("IF §<0 THEN "(h), listing.helper_label("EX_DIV_OUT"))
+        # Binary long division over bytes h..0 and bits 7..0.
+        # Save original `a` in `v` and `b` in `m`? Wait: `EX_CMP_MAG` and `EX_SUB_MAG`
+        # clobber `m` and use `a, b, c`. So keep original `a` in `v` (not touched by CMP/SUB),
+        # and original `c` in `r`? Wait: `EX_DIVMOD` can avoid calling `EX_CMP_MAG`/`EX_SUB_MAG`
+        # by inlining the 6-line compare/subtract on `s1` vs `s2`! That keeps `a, b, c, d, p, q`
+        # 100% untouched!
+        lst.text("FOR §=§ TO 0 STEP -1"(i, h))
+        lst.text("§=128"(r))
+        lst.text("FOR §=7 TO 0 STEP -1"(j))
+        lst.text("§=INT(§(§,§)/§)"(w, l, a, i, r))
+        lst.text("§=§-INT(§/2)*2"(u, w, w))
+        # Shift R (s1) left 1 bit with carry-in `u`.
+        lst.text("FOR §=0 TO §"(k, last_limb))
+        lst.text("§=§(§,§)*2+§"(w, l, s1, k, u))
+        lst.text("IF §>=256 THEN §=1"(w, u))
+        lst.text("IF §<256 THEN §=0"(w, u))
+        lst.text("§(§,§)=§-§*256"(l, s1, k, w, u))
+        lst.text("NEXT §"(k))
+        # Compare R (s1) vs |b| (s2) -> m
+        lst.text("§=0"(m))
+        lst.text("FOR §=§ TO 0 STEP -1"(k, last_limb))
+        lst.text("IF §(§,§)>§(§,§) THEN §=1"(l, s1, k, l, s2, k, m))
+        lst.text("IF §(§,§)<§(§,§) THEN §=-1"(l, s1, k, l, s2, k, m))
+        lst.text("IF §<>0 THEN §=0"(m, k))
+        lst.text("NEXT §"(k))
+        lst.jump("IF §<0 THEN "(m), listing.helper_label("EX_DIV_NB"))
+        # R = R - |b|, Q_bit = 1
+        lst.text("§=0"(u))
+        lst.text("FOR §=0 TO §"(k, last_limb))
+        lst.text("§=§(§,§)-§(§,§)-§"(w, l, s1, k, l, s2, k, u))
+        lst.text("IF §<0 THEN §=1"(w, u))
+        lst.text("IF §>=0 THEN §=0"(w, u))
+        lst.text("§(§,§)=§+§*256"(l, s1, k, w, u))
+        lst.text("NEXT §"(k))
+        lst.text("§(§,§)=§(§,§)+§"(l, s0, i, l, s0, i, r))
+        lst.label(listing.helper_label("EX_DIV_NB"))
+        lst.text("§=§/2"(r, r))
+        lst.text("NEXT §"(j))
+        lst.text("NEXT §"(i))
+        # Check if remainder s1 is non-zero -> m
+        lst.text("§=0"(m))
+        lst.text("FOR §=0 TO §"(k, last_limb))
+        lst.text("IF §(§,§)<>0 THEN §=1"(l, s1, k, m))
+        lst.text("NEXT §"(k))
+        # Floor & divisor-sign correction when p*q < 0 and remainder != 0.
+        lst.jump("IF §*§>=0 THEN "(p, q), listing.helper_label("EX_DIV_SGN"))
+        lst.jump("IF §=0 THEN "(m), listing.helper_label("EX_DIV_SGN"))
+        # Increment Q (s0) by 1
+        lst.text("§=1"(u))
+        lst.text("FOR §=0 TO §"(k, last_limb))
+        lst.text("§=§(§,§)+§"(w, l, s0, k, u))
+        lst.text("IF §>=256 THEN §=1"(w, u))
+        lst.text("IF §<256 THEN §=0"(w, u))
+        lst.text("§(§,§)=§-§*256"(l, s0, k, w, u))
+        lst.text("NEXT §"(k))
+        # R = |b| - R
+        lst.text("§=0"(u))
+        lst.text("FOR §=0 TO §"(k, last_limb))
+        lst.text("§=§(§,§)-§(§,§)-§"(w, l, s2, k, l, s1, k, u))
+        lst.text("IF §<0 THEN §=1"(w, u))
+        lst.text("IF §>=0 THEN §=0"(w, u))
+        lst.text("§(§,§)=§+§*256"(l, s1, k, w, u))
+        lst.text("NEXT §"(k))
+        lst.label(listing.helper_label("EX_DIV_SGN"))
+        # Normalize signs of Q (s0) and R (s1)
+        lst.text("§=0"(u))
+        lst.text("FOR §=0 TO §"(k, last_limb))
+        lst.text("IF §(§,§)<>0 THEN §=1"(l, s0, k, u))
+        lst.text("NEXT §"(k))
+        lst.text("§(§)=§*§*§"(s, s0, p, q, u))
+        lst.text("§=0"(u))
+        lst.text("FOR §=0 TO §"(k, last_limb))
+        lst.text("IF §(§,§)<>0 THEN §=1"(l, s1, k, u))
+        lst.text("NEXT §"(k))
+        lst.text("§(§)=§*§"(s, s1, q, u))
+        # Copy s0 -> c, s1 -> d
+        lst.label(listing.helper_label("EX_DIV_OUT"))
+        lst.text("§=§"(h, a))
+        lst.text("§=§"(a, s0))
+        lst.jump("GOSUB ", listing.helper_label("EX_COPY"))
+        lst.text("§=§"(k, c))
+        lst.text("§=§"(a, s1))
+        lst.text("§=§"(c, d))
+        lst.jump("GOSUB ", listing.helper_label("EX_COPY"))
+        lst.text("§=§"(a, h))
+        lst.text("§=§"(c, k))
+        lst.text("RETURN")
+
+        # EX_PRINT: exact decimal output of slot `a`
+        lst.label(listing.helper_label("EX_PRINT"))
+        lst.jump("IF §(§)<>0 THEN "(s, a), listing.helper_label("EX_PR_NZ"))
+        lst.text(«PRINT "0"»)
+        lst.text("RETURN")
+        lst.label(listing.helper_label("EX_PR_NZ"))
+        lst.text("§=§(§)"(p, s, a))
+        lst.text("§=§"(h, a))
+        lst.text("§=§"(k, c))
+        lst.text("§=§"(c, s0))
+        lst.jump("GOSUB ", listing.helper_label("EX_COPY"))
+        lst.text("§=§"(a, h))
+        lst.text("§=§"(c, k))
+        lst.text("§=\"\""(ts))
+        lst.label(listing.helper_label("EX_PR_LP"))
+        lst.text("§=0"(u))
+        lst.text("§=0"(r))
+        lst.text("FOR §=§ TO 0 STEP -1"(i, last_limb))
+        lst.text("§=§*256+§(§,§)"(w, u, l, s0, i))
+        lst.text("§=INT(§/10)"(q, w))
+        lst.text("§(§,§)=§"(l, s0, i, q))
+        lst.text("§=§-§*10"(u, w, q))
+        lst.text("IF §<>0 THEN §=1"(q, r))
+        lst.text("NEXT §"(i))
+        lst.text("§=CHR$(48+§)+§"(ts, u, ts))
+        lst.jump("IF §<>0 THEN "(r), listing.helper_label("EX_PR_LP"))
+        lst.text("IF §<0 THEN §=\"-\"+§"(p, ts, ts))
+        lst.text("PRINT §"(ts))
+        lst.text("RETURN")
+    }
+}

@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-module/src/mir/ranged_list_test.rs::a_range_without_a_maximum_grows_freely"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut list<int, [1 … ∞]> xs ← [1]
+    xs.append(2)
+    xs.append(3)
+    console.out ⇇ "§\n"(xs)
+}
+
++++ text stdout
+[1, 2, 3]

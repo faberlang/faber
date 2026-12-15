@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/lib_test.rs::f082_reversed_interval_bounds_rejected"
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "monotonic"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An interval whose low bound is above its high bound is refused when it is
+# built; bounds that are only known at run time are checked there.
+fn low() → int {
+    return 5
+}
+
+fn high() → int {
+    return 1
+}
+
+main {
+    console.out ⇇ "§\n"("before")
+    let range<int> backwards ← low() ‥ high()
+    console.out ⇇ "§\n"(backwards)
+}
+
++++ text stdout
+before

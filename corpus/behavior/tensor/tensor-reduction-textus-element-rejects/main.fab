@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_reduction_textus_element_rejects"
+locale = "la"
+diagnostics = ["E1264"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit tensor<textus, [2]> grid ← vacua
+  sit textus total ← grid.summa()
+  console.out ⇇ "§\n"( total)
+}

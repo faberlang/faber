@@ -1,0 +1,27 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio winners(tensor<numerus, [3]> values, tensor<numerus, [3]> keys) → tensor<numerus ∪ nihil, [3]> {
+    redde reducta via argmaxima ex values apud [i] pro [keys[i]]
+}
+
+functio filled(tensor<numerus, [3]> values, tensor<numerus, [3]> keys) → tensor<numerus, [3]> {
+    redde reducta via argminima ex values apud [i] pro [keys[i]] vel singula -1
+}
+
+incipit {
+    sit tensor<numerus, [3]> values ← [5, 5, 1] ↦ tensor<numerus, [3]>
+    sit tensor<numerus, [3]> keys ← [0, 0, 2] ↦ tensor<numerus, [3]>
+    console.out ⇇ "§\n"(winners(values, keys))
+    console.out ⇇ "§\n"(filled(values, keys))
+}
+
++++ text stdout
+[0, nihil, 2]
+[0, -1, 2]

@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn probe(string s) → int ⇥ string {
+    console.out ⇇ "§\n"(s ↦ int)
+    return 7
+}
+
+main {
+    do {
+        console.out ⇇ "§\n"(probe("bad"))
+    } catch err {
+        console.out ⇇ "§\n"("caught")
+    }
+}
+
++++ text stdout
+caught

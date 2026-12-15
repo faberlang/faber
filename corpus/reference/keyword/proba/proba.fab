@@ -1,0 +1,58 @@
++++ toml
+embed = true
+term = "proba"
+explains = ["proba", "erratur"]
+kind = "keyword"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "proba_stmt", "proba_modifier", "adfirma_stmt", "expression", "literal", "additive_expr", "equality", "equality_tail"]
+productions = ["proba_stmt", "proba_modifier"]
+category = "testing"
+canonical = true
+summary = "Defines a single test case and its modifiers."
+syntax = "proba <name> [modifiers] [fiet] <block>"
+aliases = ["test", "it"]
+related = ["probandum", "adfirma", "omitte", "futurum"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ latex explain
+\subsection*{Model}
+A test case is a named proposition about the program:
+$\mathrm{pass}(c) \iff$ the body completes without a failed assertion. Each
+case runs in its own process, so one case cannot disturb another.
+\texttt{test "name" modifiers \{ ... \}} declares it at the top level of a
+file or inside a \texttt{describe}. Modifiers shape how the runner treats the
+case without changing its body: \texttt{tag}, \texttt{skip}, \texttt{todo},
+\texttt{only}, \texttt{only\_in}, \texttt{timeout} and \texttt{repeat}. With
+\texttt{expect\_failure} the verdict is inverted: the case passes when the body
+fails, and a body that completes cleanly is reported as a failure. An optional
+\texttt{async} after the modifiers makes the test body an async context; plain
+tests remain synchronous even when their suite contains async hooks.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Test one behaviour per case and say it in the name:
+        \texttt{test "arithmetic passes" tag "math" \{ assert 1 + 1 ≡ 2 \}}.
+  \item A case needs no suite; reach for \texttt{describe} only to share hooks
+        or a modifier.
+  \item Select cases with \texttt{faber test file filter}, or by tag with
+        \texttt{faber test file --tag math}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing the name as an identifier (\texttt{E0149}):}
+        \texttt{test a \{ ... \}} is refused; the name is a string literal.
+  \item \textbf{Giving \texttt{tag} something other than a string
+        (\texttt{E0149}):} \texttt{tag 5} is refused.
+  \item \textbf{Putting \texttt{expect\_failure} on a case that passes:} it
+        fails with \emph{expected the test body to fail}.
+\end{itemize}
+
++++ faber
+test "arithmetic passes" tag "math" {
+    assert 1 + 1 ≡ 2
+}
+
++++ text stdout

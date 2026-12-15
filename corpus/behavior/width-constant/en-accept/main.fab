@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+const signed[7] narrow_min = i7.MIN
+const unsigned[5] narrow_max = u5.MAX
+
+fn minimum<signed I>(I value) → I {
+    return I.MIN
+}
+
+fn largest<unsigned U>(U value) → U {
+    const U limit = U.MAX
+    return limit
+}
+
+fn infinite<float F>(F value) → F {
+    const F limit = F.INFINITY
+    return limit
+}

@@ -1,0 +1,23 @@
+[package]
+name = "radix-lir-lower"
+version = "0.84.0"
+edition = "2024"
+description = "MIR-to-LIR lowering for Faber CPU and WASM targets"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+radix-abi = { path = "../radix-abi" }
+radix-hir = { path = "../radix-hir" }
+radix-lexer = { path = "../radix-lexer" }
+radix-lir = { path = "../radix-lir" }
+radix-mir = { path = "../radix-mir" }
+radix-types = { path = "../radix-types" }
+
+[dev-dependencies]
+radix-lir-oracle = { path = "../radix-lir-oracle" }
+radix-mir-clif = { path = "../radix-mir-clif" }
+radix-runtime-contract = { path = "../radix-runtime-contract" }
+
+[lints]
+workspace = true

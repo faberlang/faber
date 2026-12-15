@@ -1,0 +1,31 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn word_to_unsigned<word W, unsigned U>(W x) → U {
+    return x ↦ U
+}
+
+fn forward(words[2] value) → u64 {
+    return word_to_unsigned<words[2], u64>(value)
+}
+
+main {
+    let words[2] value ← (0x0123456789abcdef ↦ u64) ↦ words[2]
+    let u64 result ← word_to_unsigned<words[2], u64>(value)
+
+    if result ≡ 0x0123456789abcdef { console.out ⇇ "§\n"( 1) } else { console.out ⇇ "§\n"( 0) }
+
+    let u64 forwarded ← forward(value)
+
+    if forwarded ≡ 0x0123456789abcdef { console.out ⇇ "§\n"( 1) } else { console.out ⇇ "§\n"( 0) }
+}
+
++++ text stdout
+1
+1

@@ -1,0 +1,19 @@
++++ toml
+embed = true
+term = "conversion-via-scope-assign-en"
+kind = "reject"
+category = "conversion"
+grammar = ["via_clause"]
+locale = "en"
+diagnostics = ["E1362"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn other<via V>() { }
+fn test(i32 value) {
+    mut i32 result ← 0
+    result ↤ value via V
+}
+main { }

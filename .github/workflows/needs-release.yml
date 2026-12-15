@@ -1,0 +1,1166 @@
+# Event-driven branch-first Faber release workflow (`needs:release`).
+#
+# Triggered when `needs:release` is applied to an open tracking issue (e.g.
+# `Release Faber vX.Y.Z` opened nightly by hub's `hub-release-cut.timer` or manually)
+# or via `workflow_dispatch` with an issue number.
+#
+#   prepare   validate issue + author; cut/update `release/vX.Y.Z` off `main`,
+#             bump version files + notes + manifest, push branch, open PR -> `main`
+#   build     locked release build per target (Linux + macOS), leakage scan,
+#             dev-kit verify, package, archive smoke test
+#   publish   pin the launcher digest from the built launcher bytes onto
+#             `release/vX.Y.Z` (a tracking issue without a digest prepares the
+#             zero placeholder, which publication refuses), upload draft to
+#             faberlang/releases, download & verify sha256 + identity receipts,
+#             publish public release, tag `faber/vX.Y.Z`
+#   tap       update Formula/faber.rb in faberlang/homebrew-tap
+#   finalize  on success: wait for PR checks, merge `release/vX.Y.Z` -> `main`
+#             via regular merge commit (`--merge`), 
+#             and close the tracking issue.
+#             on failure: comment log excerpt on tracking issue, remove
+#             `needs:release`, and file a P0 regression fix issue on `main`
+#             (leaving `main` clean of any unpublished version bump).
+name: Needs Release
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Release tracking issue number on faberlang/faber
+        required: true
+        type: number
+
+concurrency:
+  group: faber-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_REPO: faberlang/releases
+  TAP_REPO: faberlang/homebrew-tap
+  GIT_AUTHOR_NAME: Ian Zepp
+  GIT_AUTHOR_EMAIL: 757705+ianzepp@users.noreply.github.com
+  GIT_COMMITTER_NAME: Ian Zepp
+  GIT_COMMITTER_EMAIL: 757705+ianzepp@users.noreply.github.com
+
+jobs:
+  prepare:
+    name: Prepare release branch
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.label.name == 'needs:release' &&
+       github.event.issue.state == 'open' &&
+       !github.event.issue.pull_request)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      run_release: ${{ steps.prep.outputs.run_release }}
+      issue_number: ${{ steps.prep.outputs.issue_number }}
+      version: ${{ steps.prep.outputs.version }}
+      tag: ${{ steps.prep.outputs.tag }}
+      published: ${{ steps.prep.outputs.published }}
+      branch: ${{ steps.prep.outputs.branch }}
+      sha: ${{ steps.prep.outputs.sha }}
+      pr_number: ${{ steps.prep.outputs.pr_number }}
+    steps:
+      - name: Mint repo-scoped App token
+        id: app_token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.FABER_APP_ID }}
+          private-key: ${{ secrets.FABER_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+          permission-checks: read
+          permission-actions: write
+
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Validate issue, prepare release branch, and open PR
+        id: prep
+        env:
+          APP_TOKEN: ${{ steps.app_token.outputs.token }}
+          PUBLISH_TOKEN: ${{ secrets.FABER_PUBLISH_TOKEN }}
+          ISSUE_NUM: ${{ github.event_name == 'workflow_dispatch' && inputs.issue || github.event.issue.number }}
+          EVENT_NAME: ${{ github.event_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          out() { echo "$1=$2" >> "${GITHUB_OUTPUT}"; }
+          out issue_number "${ISSUE_NUM}"
+          out run_release "false"
+
+          if [[ -z "${PUBLISH_TOKEN}" ]]; then
+            echo "::error::FABER_PUBLISH_TOKEN is not set" >&2
+            exit 1
+          fi
+
+          # 1. Fetch and validate the tracking issue.
+          GH_TOKEN="${APP_TOKEN}" gh api "repos/${GITHUB_REPOSITORY}/issues/${ISSUE_NUM}" > "$RUNNER_TEMP/issue.json"
+          rc=0
+          python3 - "$RUNNER_TEMP/issue.json" "$EVENT_NAME" <<'PY' || rc=$?
+          import json, os, subprocess, sys
+          iss = json.load(open(sys.argv[1]))
+          event_name = sys.argv[2]
+          if iss.get("pull_request"):
+              print("skip: target is a pull request")
+              sys.exit(10)
+          if iss.get("state") != "open":
+              print("skip: issue is not open")
+              sys.exit(10)
+          labels = {l["name"] for l in (iss.get("labels") or [])}
+          if event_name == "issues" and "needs:release" not in labels:
+              print("skip: needs:release label no longer present")
+              sys.exit(10)
+          if event_name == "workflow_dispatch" and not (labels & {"needs:release", "release"}):
+              print("error: workflow_dispatch target lacks `needs:release` or `release` label", file=sys.stderr)
+              sys.exit(1)
+          assoc = iss.get("author_association") or ""
+          author = (iss.get("user") or {}).get("login") or ""
+          trusted = assoc in ("OWNER", "MEMBER", "COLLABORATOR") or author in (
+              "faber-agents[bot]", "faber-romanus-agents[bot]", "shipyard-agents[bot]", "github-actions[bot]",
+          )
+          if not trusted and author:
+              r = subprocess.run(
+                  ["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/collaborators/{author}/permission",
+                   "-q", ".permission"],
+                  env=dict(os.environ, GH_TOKEN=os.environ["APP_TOKEN"]),
+                  capture_output=True, text=True,
+              )
+              if r.returncode == 0 and r.stdout.strip() in ("admin", "maintain", "write"):
+                  trusted = True
+          if not trusted:
+              print(f"skip: untrusted author {author!r} ({assoc!r})")
+              sys.exit(10)
+          PY
+          if [[ "$rc" -eq 10 ]]; then
+            exit 0
+          elif [[ "$rc" -ne 0 ]]; then
+            exit "$rc"
+          fi
+
+          # 2. Extract target version, launcher digest, and release notes from the issue.
+          title="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("title") or "")' "$RUNNER_TEMP/issue.json")"
+          python3 -c 'import json,sys; open(sys.argv[2],"w").write(json.load(open(sys.argv[1])).get("body") or "")' \
+            "$RUNNER_TEMP/issue.json" "$RUNNER_TEMP/issue-body.md"
+          parsed="$(python3 scripta/prepare-release-branch --parse-issue \
+            --title "$title" --body-file "$RUNNER_TEMP/issue-body.md" --notes-out "$RUNNER_TEMP/notes.md")"
+          version="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["version"])' "$parsed")"
+          digest="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["launcher_digest"])' "$parsed")"
+          base_sha="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("base_sha") or "")' "$parsed")"
+          has_notes="$(python3 -c 'import json,sys; print("true" if json.loads(sys.argv[1])["has_notes"] else "false")' "$parsed")"
+          tag="faber-v${version}"
+          branch="release/v${version}"
+
+          out version "$version"
+          out tag "$tag"
+          out branch "$branch"
+
+          # 3. Check if faber-vX.Y.Z is already public in faberlang/releases.
+          if pub_out="$(GH_TOKEN="${PUBLISH_TOKEN}" gh release view "$tag" --repo "$RELEASE_REPO" --json isDraft -q .isDraft 2>&1)"; then
+            if [[ "$pub_out" == "false" ]]; then state=published; else state=draft; fi
+          elif [[ "$pub_out" == *"release not found"* ]]; then
+            state=none
+          else
+            echo "::error::cannot read ${RELEASE_REPO} ${tag}: ${pub_out}" >&2
+            exit 1
+          fi
+          published=false
+          [[ "$state" == "published" ]] && published=true
+          out published "$published"
+          echo "Faber ${version}: ${RELEASE_REPO} ${tag} is ${state}"
+
+          # 4. Prepare askpass helper for git fetch/push using PUBLISH_TOKEN (carries workflow scope so
+          #    merging main -> release/vX.Y.Z on retry succeeds even when .github/workflows/* changed).
+          askpass="$RUNNER_TEMP/git-askpass.sh"
+          cat > "$askpass" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            *Username*|*username*) printf "%s\n" "x-access-token" ;;
+            *) printf "%s\n" "$FABER_GIT_TOKEN" ;;
+          esac
+          EOF
+          chmod 700 "$askpass"
+          export GIT_ASKPASS="$askpass"
+          export GIT_TERMINAL_PROMPT=0
+          export FABER_GIT_TOKEN="${PUBLISH_TOKEN}"
+          origin_url="https://github.com/${GITHUB_REPOSITORY}.git"
+
+          main_sha="$(git rev-parse HEAD)"
+
+          if [[ "$published" == "true" ]]; then
+            # Release already live; resolve its tag, or verify the pinned branch
+            # against the published receipts and archives before repairing it.
+            tag_sha="$(git ls-remote --tags "$origin_url" "refs/tags/faber/v${version}^{}" | awk '{print $1}')"
+            if [[ -z "$tag_sha" ]]; then
+              tag_sha="$(git ls-remote --tags "$origin_url" "refs/tags/faber/v${version}" | awk '{print $1}')"
+            fi
+            if [[ -z "$tag_sha" ]]; then
+              echo "faber-v${version} is published but its tag is missing; verifying the pinned release branch"
+              id_dir="$(mktemp -d)"
+              GH_TOKEN="${PUBLISH_TOKEN}" gh release download "$tag" --repo "$RELEASE_REPO" --pattern '*.identity.json' --pattern '*.tar.gz' --dir "$id_dir"
+              git fetch -q --depth=2 "$origin_url" "+refs/heads/${branch}:refs/remotes/origin/${branch}"
+              tag_sha="$(python3 scripta/recover-release-commit . "refs/remotes/origin/${branch}" "$id_dir" "$version")"
+              GH_TOKEN="${PUBLISH_TOKEN}" gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
+                -f ref="refs/tags/faber/v${version}" -f sha="${tag_sha}" >/dev/null
+              echo "Recovered missing tag faber/v${version} -> ${tag_sha}"
+            fi
+            pr_num="$(GH_TOKEN="${APP_TOKEN}" gh pr list --repo "${GITHUB_REPOSITORY}" --head "${branch}" --base main --state open --json number -q '.[0].number' 2>/dev/null || true)"
+            out sha "${tag_sha}"
+            out pr_number "${pr_num}"
+            out run_release "true"
+            exit 0
+          fi
+
+          # 5. Cut or update `release/vX.Y.Z`.
+          remote_head="$(git ls-remote --heads "$origin_url" "refs/heads/${branch}" | awk '{print $1}')"
+          if [[ -n "$remote_head" ]]; then
+            if [[ -f "$(git rev-parse --git-dir)/shallow" ]]; then
+              git fetch -q --unshallow "$origin_url" "+refs/heads/main:refs/remotes/origin/main"
+            else
+              git fetch -q "$origin_url" "+refs/heads/main:refs/remotes/origin/main"
+            fi
+            git fetch -q "$origin_url" "+refs/heads/${branch}:refs/remotes/origin/${branch}"
+            git checkout -q -B "${branch}" "refs/remotes/origin/${branch}"
+            if [[ -n "$base_sha" ]]; then
+              cmp_status="$(GH_TOKEN="${APP_TOKEN}" gh api "repos/${GITHUB_REPOSITORY}/compare/${base_sha}...main" -q .status)"
+              if [[ "$cmp_status" != "identical" && "$cmp_status" != "ahead" ]]; then
+                echo "::error::requested base_sha ${base_sha} is not an ancestor of main (status=${cmp_status})" >&2
+                exit 1
+              fi
+              git fetch -q "$origin_url" "$base_sha"
+              main_sha="$(git rev-parse "${base_sha}^{commit}")"
+              if git merge-base --is-ancestor "${main_sha}" HEAD; then
+                echo "Existing release branch ${branch} (${remote_head:0:10}) already contains verified base_sha (${main_sha:0:10}); keeping branch pinned"
+              else
+                echo "Updating existing release branch ${branch} (${remote_head:0:10}) to verified base_sha (${main_sha:0:10})"
+                if ! git merge --no-edit "${main_sha}"; then
+                  git merge --abort || true
+                  echo "::error::merge conflict merging verified base_sha (${main_sha:0:10}) into ${branch}; resolve conflict before retrying needs:release" >&2
+                  exit 1
+                fi
+              fi
+            else
+              echo "Updating existing release branch ${branch} (${remote_head:0:10}) with latest main"
+              main_sha="$(git rev-parse refs/remotes/origin/main)"
+              if ! git merge --no-edit "refs/remotes/origin/main"; then
+                git merge --abort || true
+                echo "::error::merge conflict merging main (${main_sha:0:10}) into ${branch}; resolve conflict before retrying needs:release" >&2
+                exit 1
+              fi
+            fi
+          else
+            if [[ -n "$base_sha" ]]; then
+              cmp_status="$(GH_TOKEN="${APP_TOKEN}" gh api "repos/${GITHUB_REPOSITORY}/compare/${base_sha}...main" -q .status)"
+              if [[ "$cmp_status" != "identical" && "$cmp_status" != "ahead" ]]; then
+                echo "::error::requested base_sha ${base_sha} is not an ancestor of main (status=${cmp_status})" >&2
+                exit 1
+              fi
+              git fetch -q --depth=1 "$origin_url" "$base_sha"
+              main_sha="$(git rev-parse "${base_sha}^{commit}")"
+              echo "Cutting new release branch ${branch} from verified-green base_sha (${main_sha:0:10})"
+            else
+              echo "Cutting new release branch ${branch} from main (${main_sha:0:10})"
+            fi
+            git checkout -q -b "${branch}" "${main_sha}"
+          fi
+
+          prep_args=(--repo . --version "$version" --base-sha "$main_sha" --launcher-digest "$digest")
+          if [[ "$has_notes" == "true" && -f "$RUNNER_TEMP/notes.md" ]]; then
+            prep_args+=(--notes-file "$RUNNER_TEMP/notes.md")
+          fi
+          python3 scripta/prepare-release-branch "${prep_args[@]}"
+
+          if [[ -n "$(git status --porcelain)" ]]; then
+            git add -A
+            if [[ -n "$remote_head" ]]; then
+              git commit -q -m "Refresh release manifest for Faber v${version}"
+            else
+              git commit -q \
+                -m "Release Faber v${version}" \
+                -m "- Bump Faber version to v${version} and update public install docs." \
+                -m "- Add finalized release notes and candidate release manifest."
+            fi
+          fi
+
+          python3 scripta/validate-release-manifest release-manifest.yaml \
+            --expected-version "$version" --prepared-base "$main_sha"
+
+          rel_sha="$(git rev-parse HEAD)"
+          if [[ "$rel_sha" != "$remote_head" ]]; then
+            git push -q "$origin_url" "HEAD:refs/heads/${branch}"
+            echo "Pushed ${branch} at ${rel_sha}"
+          else
+            echo "${branch} already up to date at ${rel_sha}"
+          fi
+          out sha "$rel_sha"
+
+          # 6. Open (or reuse) the release PR back into main.
+          pr_num="$(GH_TOKEN="${APP_TOKEN}" gh pr list --repo "${GITHUB_REPOSITORY}" --head "${branch}" --base main --state open --json number -q '.[0].number' 2>/dev/null || true)"
+          if [[ -z "$pr_num" ]]; then
+            pr_body="$(cat <<EOF
+          Automated branch-first release PR for Faber **\`v${version}\`** (tracking issue: #${ISSUE_NUM}, branched from \`${main_sha:0:10}\`).
+
+          ### Lifecycle
+          1. \`needs-release.yml\` builds, verifies, publishes \`faber-v${version}\` to \`faberlang/releases\`, tags \`faber/v${version}\`, and updates \`faberlang/homebrew-tap\` directly from \`${branch}\`.
+          2. Once published and checks are green, \`needs-release.yml\` merges \`${branch}\` back into \`main\` via a **regular merge commit** (\`--merge\`) so \`faber/v${version}\` stays in \`main\`'s ancestor chain.
+          EOF
+          )"
+            pr_url="$(GH_TOKEN="${APP_TOKEN}" gh pr create \
+              --repo "${GITHUB_REPOSITORY}" \
+              --base main \
+              --head "${branch}" \
+              --title "Release Faber v${version}" \
+              --label release \
+              --body "$pr_body")"
+            pr_num="${pr_url##*/}"
+            echo "Opened release PR #${pr_num}: ${pr_url}"
+          else
+            echo "Reusing open release PR #${pr_num}"
+          fi
+          out pr_number "$pr_num"
+          out run_release "true"
+
+          GH_TOKEN="${APP_TOKEN}" gh issue comment "${ISSUE_NUM}" --repo "${GITHUB_REPOSITORY}" \
+            --body "Prepared \`${branch}\` at \`${rel_sha:0:10}\` (PR #${pr_num}). Starting Linux & macOS release builds in [run ${GITHUB_RUN_ID}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})."
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: prepare
+    if: needs.prepare.outputs.run_release == 'true' && needs.prepare.outputs.published == 'false'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: [self-hosted, faber-build, Linux]
+            target: x86_64-unknown-linux-gnu
+          - runner: [self-hosted, faber-build, macOS]
+            target: aarch64-apple-darwin
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Prepare lane
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.prepare.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if [ -n "${LANE_REPO:-}" ]; then
+            if [ -d "$LANE_REPO/.git" ]; then
+              find "$LANE_REPO/.git" -name '*.lock' -delete 2>/dev/null || true
+              git -C "$LANE_REPO" config core.hooksPath /dev/null
+            fi
+            git -C "$LANE_REPO" fetch -q origin "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null || true
+            git -C "$LANE_REPO" show "origin/main:.github/lane/prepare" > "$RUNNER_TEMP/prepare" 2>/dev/null \
+              || cp "$(command -v lane-prepare)" "$RUNNER_TEMP/prepare"
+            repo=$(bash "$RUNNER_TEMP/prepare" "$COMMIT")
+            echo "REPO_DIR=$repo" >> "$GITHUB_ENV"
+            echo "USE_CHECKOUT=0" >> "$GITHUB_ENV"
+          else
+            echo "REPO_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+            echo "USE_CHECKOUT=1" >> "$GITHUB_ENV"
+          fi
+
+      - name: Check out source
+        if: env.USE_CHECKOUT == '1'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - name: Install pinned Rust toolchain and target
+        if: runner.environment == 'github-hosted'
+        uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build, verify, and package Faber
+        shell: bash
+        working-directory: ${{ env.REPO_DIR }}
+        run: |
+          rm -rf dist "$RUNNER_TEMP/release-dist"
+          scripta/locked-release-build "${{ matrix.target }}"
+          mkdir -p "$RUNNER_TEMP/release-dist"
+          cp dist/faber-v${{ env.VERSION }}-${{ matrix.target }}.tar.gz \
+             dist/faber-v${{ env.VERSION }}-${{ matrix.target }}.tar.gz.sha256 \
+             dist/faber-v${{ env.VERSION }}-${{ matrix.target }}.identity.json \
+             "$RUNNER_TEMP/release-dist/"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: faber-${{ env.VERSION }}-${{ matrix.target }}
+          path: |
+            ${{ runner.temp }}/release-dist/faber-v${{ env.VERSION }}-${{ matrix.target }}.tar.gz
+            ${{ runner.temp }}/release-dist/faber-v${{ env.VERSION }}-${{ matrix.target }}.tar.gz.sha256
+            ${{ runner.temp }}/release-dist/faber-v${{ env.VERSION }}-${{ matrix.target }}.identity.json
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: [prepare, build]
+    if: needs.prepare.outputs.run_release == 'true' && needs.prepare.outputs.published == 'false'
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.pin.outputs.sha }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      REL_SHA: ${{ needs.prepare.outputs.sha }}
+      GH_TOKEN: ${{ secrets.FABER_PUBLISH_TOKEN }}
+    steps:
+      - name: Check out the release branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Pin the launcher digest from built launchers
+        id: pin
+        env:
+          PUBLISH_TOKEN: ${{ secrets.FABER_PUBLISH_TOKEN }}
+          BUILD_SHA: ${{ needs.prepare.outputs.sha }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
+          GIT_AUTHOR_NAME: Ian Zepp
+          GIT_AUTHOR_EMAIL: 757705+ianzepp@users.noreply.github.com
+          GIT_COMMITTER_NAME: Ian Zepp
+          GIT_COMMITTER_EMAIL: 757705+ianzepp@users.noreply.github.com
+        run: |
+          set -euo pipefail
+          # A tracking issue without a launcher digest prepares the manifest with
+          # the zero placeholder, and publication refuses that placeholder. The
+          # genuine evidence is generated here, from the built launcher bytes:
+          # scripta/launcher-digest verifies every identity receipt against its
+          # archive and recomputes the bin/faber digest, the manifest is re-pinned
+          # on the release branch, and the commit is pushed so the tagged release
+          # carries an agreeing manifest.
+          # The publish path re-validates the built release commit before
+          # anything is pinned or public: the manifest it carries must declare
+          # this release's version with source pins matching its first-parent
+          # manifest base, so stale pins or a drifted tree stop here.
+          python3 scripta/validate-release-manifest release-manifest.yaml \
+            --expected-version "$VERSION" --source-identity "$BUILD_SHA"
+          askpass="$RUNNER_TEMP/git-askpass.sh"
+          cat > "$askpass" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            *Username*|*username*) printf "%s\n" "x-access-token" ;;
+            *) printf "%s\n" "$FABER_GIT_TOKEN" ;;
+          esac
+          EOF
+          chmod 700 "$askpass"
+          export GIT_ASKPASS="$askpass"
+          export GIT_TERMINAL_PROMPT=0
+          export FABER_GIT_TOKEN="${PUBLISH_TOKEN}"
+          origin_url="https://github.com/${GITHUB_REPOSITORY}.git"
+
+          digest="$(python3 scripta/launcher-digest dist "$VERSION" "$BUILD_SHA")"
+
+          python3 scripta/prepare-release-branch --repo . --version "$VERSION" \
+            --base-sha "$(python3 -c 'import re; m = re.search(r"commit: ([0-9a-f]{40})", open("release-manifest.yaml").read()); print(m.group(1))')" \
+            --launcher-digest "$digest"
+          if [[ -n "$(git status --porcelain release-manifest.yaml)" ]]; then
+            git add release-manifest.yaml
+            git commit -q -m "Pin the Faber v${VERSION} launcher digest"
+            git push -q "$origin_url" "HEAD:refs/heads/${BRANCH}"
+            echo "Pinned launcher digest on ${BRANCH} at $(git rev-parse --short HEAD)"
+          else
+            echo "Launcher digest already pinned at ${BUILD_SHA:0:10}"
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Check out release notes
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pin.outputs.sha }}
+          path: radix
+          sparse-checkout: |
+            packaging/release
+            scripta
+            crates/faber/Cargo.toml
+            crates/radix/Cargo.toml
+
+      - name: Publish release
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$TAG"
+          notes="radix/packaging/release/notes/v${VERSION}.md"
+          title="Faber ${VERSION}"
+          state="$(gh release view "$tag" --repo "$RELEASE_REPO" --json isDraft -q .isDraft 2>/dev/null || echo none)"
+          if [[ "$state" == "false" ]]; then
+            echo "${tag} is already public"
+            exit 0
+          fi
+          if [[ "$state" == "true" ]]; then
+            echo "removing the draft a failed run left behind"
+            gh release delete "$tag" --repo "$RELEASE_REPO" --yes
+          fi
+          gh release create "$tag" dist/* \
+            --repo "$RELEASE_REPO" \
+            --title "$title" \
+            --notes-file "$notes" \
+            --draft
+          check="$(mktemp -d)"
+          gh release download "$tag" --repo "$RELEASE_REPO" --dir "$check"
+          (cd "$check" && sha256sum -c ./*.sha256)
+          python3 - "$check" "$VERSION" "$REL_SHA" <<'PY'
+          import hashlib
+          import json
+          import sys
+          from pathlib import Path
+
+          root = Path(sys.argv[1])
+          version, commit = sys.argv[2:]
+          expected_targets = {"x86_64-unknown-linux-gnu", "aarch64-apple-darwin"}
+          identities = sorted(root.glob("*.identity.json"))
+          if len(identities) != len(expected_targets):
+              raise SystemExit(f"expected two archive identity receipts, found {len(identities)}")
+          seen = set()
+          for identity_path in identities:
+              identity = json.loads(identity_path.read_text(encoding="utf-8"))
+              target = identity["target"]
+              archive = root / identity["archive"]
+              checksum = root / identity["checksumFile"]
+              if target in seen or target not in expected_targets:
+                  raise SystemExit(f"unexpected or duplicate native target: {target}")
+              seen.add(target)
+              digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+              recorded, basename = checksum.read_text(encoding="utf-8").split()
+              if (identity["version"] != version or identity["sourceCommit"] != commit or
+                      identity["archiveSha256"] != digest or recorded != digest or
+                      basename != archive.name or
+                      identity["verification"] != "dev-kit verification and release archive smoke test passed" or
+                      not identity["toolchain"]["rustc"].startswith("rustc 1.99.1 ")):
+                  raise SystemExit(f"release identity verification failed: {identity_path.name}")
+              print(f"verified release identity: {archive.name} sha256:{digest}")
+          if seen != expected_targets:
+              raise SystemExit(f"missing native target identities: {expected_targets - seen}")
+          PY
+          python3 radix/scripta/validate-release-manifest radix/release-manifest.yaml \
+            --expected-version "$VERSION" \
+            --launcher-archive "$check/faber-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+            --launcher-archive "$check/faber-v${VERSION}-aarch64-apple-darwin.tar.gz"
+          gh release edit "$tag" --repo "$RELEASE_REPO" --draft=false --latest
+
+      - name: Tag the release commit
+        env:
+          PIN_SHA: ${{ steps.pin.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="faber/v${VERSION}"
+          if existing="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" -q .object.sha 2>/dev/null)"; then
+            if [[ "$existing" != "$PIN_SHA" ]]; then
+              echo "::error::${tag} already points at ${existing}, not ${PIN_SHA}" >&2
+              exit 1
+            fi
+            echo "${tag} already tags ${PIN_SHA}"
+            exit 0
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${tag}" -f sha="${PIN_SHA}" >/dev/null
+          echo "tagged ${PIN_SHA} ${tag}"
+
+  tap:
+    name: Update Homebrew tap
+    needs: [prepare, publish]
+    if: >-
+      always() && needs.prepare.outputs.run_release == 'true' &&
+      (needs.publish.result == 'success' || needs.prepare.outputs.published == 'true')
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      GH_TOKEN: ${{ secrets.FABER_PUBLISH_TOKEN }}
+    steps:
+      - name: Check out the formula writer
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.publish.outputs.sha || needs.prepare.outputs.sha }}
+          path: radix
+          sparse-checkout: scripta
+
+      - name: Write and push the formula
+        shell: bash
+        run: |
+          set -euo pipefail
+          current="$(gh api "repos/${TAP_REPO}/contents/Formula/faber.rb" -q .content 2>/dev/null | base64 -d || true)"
+          if grep -Fq "version \"${VERSION}\"" <<<"$current"; then
+            echo "${TAP_REPO} already carries faber ${VERSION}"
+            exit 0
+          fi
+          sums="$(mktemp -d)"
+          gh release download "faber-v${VERSION}" --repo "$RELEASE_REPO" --pattern '*.sha256' --dir "$sums"
+          git clone -q "https://x-access-token:${GH_TOKEN}@github.com/${TAP_REPO}.git" tap
+          mkdir -p tap/Formula
+          python3 radix/scripta/homebrew-formula --version "$VERSION" --checksums "$sums" --out tap/Formula/faber.rb
+          cd tap
+          git add Formula/faber.rb
+          git commit -q -m "faber ${VERSION}"
+          git push -q origin HEAD:main
+
+  finalize:
+    name: Finalize release issue
+    needs: [prepare, build, publish, tap]
+    if: always() && needs.prepare.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Mint repo-scoped App token
+        id: app_token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.FABER_APP_ID }}
+          private-key: ${{ secrets.FABER_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+          permission-checks: read
+          permission-actions: write
+
+      - name: Merge PR on success or file P0 fix issue on failure
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          PUBLISH_TOKEN: ${{ secrets.FABER_PUBLISH_TOKEN }}
+          PREP_RESULT: ${{ needs.prepare.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+          TAP_RESULT: ${{ needs.tap.result }}
+          RUN_RELEASE: ${{ needs.prepare.outputs.run_release }}
+          PUBLISHED_PRE: ${{ needs.prepare.outputs.published }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
+          REL_SHA: ${{ needs.publish.outputs.sha || needs.prepare.outputs.sha }}
+          PR_NUM: ${{ needs.prepare.outputs.pr_number }}
+          ISSUE_NUM: ${{ needs.prepare.outputs.issue_number || (github.event_name == 'workflow_dispatch' && inputs.issue || github.event.issue.number) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess, sys, time, urllib.error, urllib.request
+
+          REPO = os.environ["GITHUB_REPOSITORY"]
+          ISSUE_NUM = os.environ.get("ISSUE_NUM", "").strip()
+          RUN_RELEASE = os.environ.get("RUN_RELEASE", "")
+          PREP_RESULT = os.environ.get("PREP_RESULT", "")
+          BUILD_RESULT = os.environ.get("BUILD_RESULT", "")
+          PUBLISH_RESULT = os.environ.get("PUBLISH_RESULT", "")
+          TAP_RESULT = os.environ.get("TAP_RESULT", "")
+          PUBLISHED_PRE = os.environ.get("PUBLISHED_PRE", "") == "true"
+          VERSION = os.environ.get("VERSION", "").strip()
+          BRANCH = os.environ.get("BRANCH", "").strip()
+          REL_SHA = os.environ.get("REL_SHA", "").strip()
+          PR_NUM = os.environ.get("PR_NUM", "").strip()
+          RUN_ID = os.environ["GITHUB_RUN_ID"]
+          RUN_URL = os.environ["RUN_URL"]
+          RELEASE_REPO = os.environ["RELEASE_REPO"]
+
+          REQUIRED_CHECKS = (
+              "build", "fmt", "hygiene",
+              "commit-messages", "static-gates", "pr-review / pr-review / pr-review",
+          )
+
+          ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+          TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z\s?")
+          RUNNER_SUMMARY_RE = re.compile(
+              r"(?:##\[error\]|Error:\s*)(?:Process completed with exit code \d+|The operation was canceled|The self-hosted runner)",
+              re.IGNORECASE,
+          )
+          ERR_LINE_RE = re.compile(
+              r"(?:^|\b)(?:error\[|error:|FAIL|FAILED|::error::|panicked at|CONFLICT \(|merge conflict|fatal:|Traceback \(most recent call last\)|AssertionError)",
+              re.IGNORECASE,
+          )
+
+          def is_substantive_error(line):
+              return bool(ERR_LINE_RE.search(line)) and not bool(RUNNER_SUMMARY_RE.search(line))
+
+          def gh(*args, check=True):
+              r = subprocess.run(["gh", *args], capture_output=True, text=True)
+              if check and r.returncode != 0:
+                  raise RuntimeError(f"gh {' '.join(args[:4])} failed: {(r.stderr or r.stdout).strip()[:300]}")
+              return r
+
+          def drop_label(issue_num, label):
+              gh("api", "-X", "DELETE", f"repos/{REPO}/issues/{issue_num}/labels/{label}", check=False)
+
+          def add_label(issue_num, label):
+              gh("api", "-X", "POST", f"repos/{REPO}/issues/{issue_num}/labels", "-f", f"labels[]={label}", check=False)
+
+          def comment(issue_num, body):
+              gh("issue", "comment", str(issue_num), "--repo", REPO, "--body", body)
+
+          def event_marker(**fields):
+              payload = {k: v for k, v in fields.items() if v is not None}
+              return f"<!-- release-event {json.dumps(payload, separators=(',', ':'), sort_keys=True)} -->\n"
+
+          def clean_log_lines(raw_text):
+              out = []
+              for ln in (raw_text or "").replace("\r\n", "\n").replace("\r", "\n").splitlines():
+                  ln = ANSI_RE.sub("", ln)
+                  ln = TS_RE.sub("", ln)
+                  out.append(ln.rstrip())
+              return out
+
+          def fetch_job_logs(job_id):
+              # `gh api` rejects ANSI terminal escapes unless `--allow-escape-sequences` is passed.
+              lr = gh("api", "--allow-escape-sequences", f"repos/{REPO}/actions/jobs/{job_id}/logs", check=False)
+              if lr.returncode == 0 and lr.stdout:
+                  return lr.stdout
+              token = os.environ.get("GH_TOKEN") or ""
+              if token:
+                  req = urllib.request.Request(
+                      f"https://api.github.com/repos/{REPO}/actions/jobs/{job_id}/logs",
+                      headers={
+                          "Authorization": f"Bearer {token}",
+                          "Accept": "application/vnd.github+json",
+                          "X-GitHub-Api-Version": "2022-11-28",
+                          "User-Agent": "faberlang-needs-release",
+                      },
+                  )
+                  try:
+                      with urllib.request.urlopen(req, timeout=30) as resp:
+                          return resp.read().decode("utf-8", errors="replace")
+                  except (urllib.error.URLError, OSError):
+                      pass
+              return lr.stdout or ""
+
+          def clip_line(line, limit=240):
+              if len(line) <= limit:
+                  return line
+              return line[:limit - 14].rstrip() + " ... (clipped)"
+
+          def select_error_window(lines, max_lines=50, max_chars=2400):
+              subst_idxs = [idx for idx, ln in enumerate(lines) if is_substantive_error(ln)]
+              if not subst_idxs:
+                  any_idxs = [idx for idx, ln in enumerate(lines) if ERR_LINE_RE.search(ln)]
+                  if not any_idxs:
+                      chosen = [clip_line(ln) for ln in lines[-max_lines:]]
+                  else:
+                      anchor = any_idxs[-1]
+                      start = max(0, anchor - (max_lines - 10))
+                      chosen = [clip_line(ln) for ln in lines[start:min(len(lines), start + max_lines)]]
+                  out = []
+                  used = 0
+                  for ln in reversed(chosen):
+                      cost = len(ln) + 1
+                      if out and used + cost > max_chars:
+                          break
+                      out.append(ln)
+                      used += cost
+                  out.reverse()
+                  return out
+
+              first_idx = subst_idxs[0]
+              last_idx = subst_idxs[-1]
+              # Build forward from the first substantive error so the error line is ALWAYS preserved.
+              core = []
+              used = 0
+              core_cap = max(400, max_chars - 240)
+              tail_reserve = 360 if last_idx > first_idx + 20 else 0
+              head_cap = max(300, core_cap - tail_reserve)
+              end_idx = min(len(lines), first_idx + max_lines)
+              for idx in range(first_idx, end_idx):
+                  ln = clip_line(lines[idx])
+                  cost = len(ln) + 1
+                  if core and (len(core) >= max_lines - 6 or used + cost > head_cap):
+                      break
+                  core.append(ln)
+                  used += cost
+
+              # Add up to 3 short preceding context lines only if budget allows.
+              prefix = []
+              prefix_budget = min(220, max(0, max_chars - used - tail_reserve))
+              prefix_used = 0
+              for idx in range(first_idx - 1, max(-1, first_idx - 4), -1):
+                  ln = clip_line(lines[idx], limit=140)
+                  cost = len(ln) + 1
+                  if prefix_used + cost > prefix_budget:
+                      break
+                  prefix.append(ln)
+                  prefix_used += cost
+              prefix.reverse()
+              used += prefix_used
+
+              # If there is a later distinct substantive error, append it with remaining budget.
+              tail = []
+              covered_end = first_idx + len(core)
+              if last_idx >= covered_end:
+                  tail_start = max(covered_end, last_idx - 2)
+                  tail_budget = max(0, max_chars - used - 5)
+                  tail_used = 0
+                  for idx in range(tail_start, min(len(lines), last_idx + 8)):
+                      ln = clip_line(lines[idx])
+                      cost = len(ln) + 1
+                      if tail and (tail_used + cost > tail_budget or len(prefix) + len(core) + len(tail) + 1 >= max_lines):
+                          break
+                      if not tail and cost > tail_budget:
+                          tail.append(ln[:max(60, tail_budget)])
+                          break
+                      tail.append(ln)
+                      tail_used += cost
+
+              if tail:
+                  return prefix + core + ["..."] + tail
+              return prefix + core
+
+          def compute_failure_sig(failed_jobs, excerpts_by_job):
+              sig_parts = [f"{name}:{concl}" for name, concl in sorted(failed_jobs)]
+              for _, lines in sorted(excerpts_by_job):
+                  err_lines = [ln for ln in lines if is_substantive_error(ln)][:8]
+                  if not err_lines:
+                      err_lines = [ln for ln in lines if ERR_LINE_RE.search(ln)][-5:]
+                  for ln in (err_lines or lines[-5:]):
+                      norm = re.sub(r"\b[0-9a-f]{7,40}\b", "<sha>", ln.lower())
+                      norm = re.sub(r"/tmp/[^\s]+|/var/[^\s]+", "<tmp>", norm)
+                      norm = re.sub(r"\d+", "<n>", norm)
+                      sig_parts.append(norm[:160])
+              raw = "\n".join(sig_parts).encode("utf-8")
+              return hashlib.sha256(raw).hexdigest()[:12]
+
+          def failed_log_excerpt():
+              r = gh("api", f"repos/{REPO}/actions/runs/{RUN_ID}/jobs", check=False)
+              if r.returncode != 0:
+                  return "(unable to query job list)", "query-failed", []
+              jobs = (json.loads(r.stdout or "{}").get("jobs") or [])
+              target_jobs = [
+                  j for j in jobs
+                  if j.get("name") != "Finalize release issue"
+                  and j.get("conclusion") in ("failure", "cancelled", "timed_out")
+              ]
+              chunks = []
+              failed_jobs = []
+              excerpts_by_job = []
+              per_job_chars = max(600, (2900 - 80 * len(target_jobs)) // max(1, len(target_jobs)))
+              for j in target_jobs:
+                  concl = j.get("conclusion")
+                  failed_jobs.append((j.get("name") or "unknown", concl))
+                  cleaned = clean_log_lines(fetch_job_logs(j["id"]))
+                  lines = select_error_window(cleaned, max_lines=50, max_chars=per_job_chars)
+                  excerpts_by_job.append((j.get("name") or "unknown", lines))
+                  header = f"=== {j['name']} ({concl}) ==="
+                  chunks.append(f"{header}\n" + "\n".join(lines))
+              text = "\n\n".join(chunks).strip() or "(no failed job log available)"
+              sig = compute_failure_sig(failed_jobs, excerpts_by_job)
+              return text[:3000], sig, failed_jobs
+
+          def is_rel_sha_ancestor(rel_sha, pr_sha):
+              if not rel_sha or pr_sha == rel_sha:
+                  return True
+              cr = gh("api", f"repos/{REPO}/compare/{rel_sha}...{pr_sha}", "-q", ".status", check=False)
+              return cr.returncode == 0 and cr.stdout.strip() in ("identical", "ahead")
+
+          if not ISSUE_NUM:
+              sys.exit(0)
+          if PREP_RESULT == "success" and RUN_RELEASE != "true":
+              # Deliberate no-op skip (closed/untrusted/label already cleared).
+              sys.exit(0)
+
+          is_published = PUBLISHED_PRE or (PUBLISH_RESULT == "success")
+          if not is_published and VERSION and os.environ.get("PUBLISH_TOKEN"):
+              # Guard against split-brain if `publish` made faber-vX.Y.Z public before failing on tag creation.
+              pr_chk = subprocess.run(
+                  ["gh", "release", "view", f"faber-v{VERSION}", "--repo", RELEASE_REPO, "--json", "isDraft", "-q", ".isDraft"],
+                  env=dict(os.environ, GH_TOKEN=os.environ["PUBLISH_TOKEN"]),
+                  capture_output=True, text=True,
+              )
+              if pr_chk.returncode == 0 and pr_chk.stdout.strip() == "false":
+                  is_published = True
+
+          all_ok = (PUBLISHED_PRE or PUBLISH_RESULT == "success") and (TAP_RESULT == "success")
+
+          if all_ok:
+              merge_note = "No open release PR found (release commit already on main)."
+              merge_ok = True
+              merge_reason = "ok"
+              merge_recoverable = True
+              if not PR_NUM:
+                  if REL_SHA and not is_rel_sha_ancestor(REL_SHA, "main"):
+                      merge_ok = False
+                      merge_reason = "pr_missing"
+                      merge_recoverable = False
+                      merge_note = (
+                          f"No open release PR found for `{BRANCH}`, and published commit `{REL_SHA[:10]}` "
+                          f"is not in `main` yet; refusing to close."
+                      )
+              else:
+                  pr = json.loads(gh("api", f"repos/{REPO}/pulls/{PR_NUM}").stdout)
+                  if pr.get("merged"):
+                      merge_note = f"PR #{PR_NUM} already merged."
+                  elif pr.get("state") == "open":
+                      pr_sha = pr["head"]["sha"]
+                      deadline = time.time() + 480
+                      checks_ok = False
+                      last_state = ""
+                      failed_checks = []
+                      while time.time() < deadline:
+                          pr = json.loads(gh("api", f"repos/{REPO}/pulls/{PR_NUM}").stdout)
+                          if pr.get("merged"):
+                              checks_ok = True
+                              break
+                          if pr.get("state") != "open":
+                              break
+                          pr_sha = pr["head"]["sha"]
+                          runs = (json.loads(
+                              gh("api", f"repos/{REPO}/commits/{pr_sha}/check-runs?per_page=100").stdout
+                          ).get("check_runs") or [])
+                          by_name = {}
+                          for cr in runs:
+                              nm = cr.get("name") or ""
+                              if nm not in by_name or (cr.get("id", 0) > by_name[nm].get("id", 0)):
+                                  by_name[nm] = cr
+                          failed_checks = [n for n in REQUIRED_CHECKS if n in by_name and by_name[n].get("status") == "completed" and by_name[n].get("conclusion") != "success"]
+                          pending = [n for n in REQUIRED_CHECKS if n not in by_name or by_name[n].get("status") != "completed"]
+                          if failed_checks:
+                              last_state = f"required check(s) failed: {', '.join(failed_checks)}"
+                              break
+                          if not pending:
+                              checks_ok = True
+                              break
+                          last_state = f"waiting on check(s): {', '.join(pending)}"
+                          time.sleep(20)
+
+                      if pr.get("merged"):
+                          merge_note = f"PR #{PR_NUM} already merged."
+                      elif pr.get("state") != "open":
+                          merge_ok = False
+                          merge_reason = "pr_not_open"
+                          merge_recoverable = False
+                          merge_note = f"PR #{PR_NUM} became {pr.get('state')} (not merged)."
+                      elif REL_SHA and not is_rel_sha_ancestor(REL_SHA, pr_sha):
+                          merge_ok = False
+                          merge_reason = "sha_diverged"
+                          merge_recoverable = False
+                          merge_note = (
+                              f"PR #{PR_NUM} head (`{pr_sha[:10]}`) does not contain published release commit "
+                              f"(`{REL_SHA[:10]}`); refusing automatic merge."
+                          )
+                      elif checks_ok:
+                          mr = gh(
+                              "api", "-X", "PUT", f"repos/{REPO}/pulls/{PR_NUM}/merge",
+                              "-f", "merge_method=merge",
+                              "-f", f"sha={pr_sha}",
+                              "-f", f"commit_title=Merge {BRANCH} (#{PR_NUM})",
+                              check=False,
+                          )
+                          if mr.returncode == 0:
+                              merge_note = f"Merged PR #{PR_NUM} (`{BRANCH}` -> `main` via `--merge`)."
+                          else:
+                              merge_ok = False
+                              err_txt = (mr.stderr or mr.stdout).strip()[:300]
+                              merge_reason = "merge_conflict" if ("not mergeable" in err_txt.lower() or "conflict" in err_txt.lower()) else "merge_refused"
+                              merge_note = f"Merge of PR #{PR_NUM} refused: {err_txt}"
+                      else:
+                          merge_ok = False
+                          merge_reason = "checks_failed" if failed_checks else "checks_pending"
+                          merge_note = f"PR #{PR_NUM} not ready to merge ({last_state})."
+                  else:
+                      merge_ok = False
+                      merge_reason = "pr_not_open"
+                      merge_recoverable = False
+                      merge_note = f"PR #{PR_NUM} is {pr.get('state')} (not merged)."
+
+              pub_url = f"https://github.com/{RELEASE_REPO}/releases/tag/faber-v{VERSION}"
+              drop_label(ISSUE_NUM, "needs:release")
+              if merge_ok:
+                  comment(
+                      ISSUE_NUM,
+                      f"Published **`faber-v{VERSION}`** ({pub_url}), tagged `faber/v{VERSION}` at `{REL_SHA[:10]}`, "
+                      f"and updated Homebrew tap.\n\n- {merge_note}\n- Downstream package managers distribute automatically from `faberlang/releases`.\n- [Run {RUN_ID}]({RUN_URL})\n\nClosing.",
+                  )
+                  gh("issue", "close", str(ISSUE_NUM), "--repo", REPO, "--reason", "completed")
+              else:
+                  if not merge_recoverable:
+                      add_label(ISSUE_NUM, "needs:human")
+                  ev = event_marker(
+                      phase="merge-back",
+                      reason=merge_reason,
+                      recoverable=merge_recoverable,
+                      published=True,
+                      run_id=int(RUN_ID) if RUN_ID.isdigit() else RUN_ID,
+                      pr=int(PR_NUM) if PR_NUM.isdigit() else None,
+                      sig=hashlib.sha256(f"merge-back:{merge_reason}:{merge_note}".encode("utf-8")).hexdigest()[:12],
+                  )
+                  next_hint = (
+                      f"`hub-release-conductor` will retry/repair PR #{PR_NUM} automatically (escalating to `needs:human` if recovery fails)."
+                      if merge_recoverable
+                      else f"Merge PR #{PR_NUM} with a regular merge commit (`--merge`) once resolved, then close this issue."
+                  )
+                  comment(
+                      ISSUE_NUM,
+                      f"{ev}**Published, but merge-back incomplete ({merge_reason}):** **`faber-v{VERSION}`** IS live ({pub_url}) and Homebrew tap is updated — do **NOT** re-cut this version.\n\n"
+                      f"- {merge_note}\n- {next_hint}\n- [Run {RUN_ID}]({RUN_URL})",
+                  )
+              sys.exit(0)
+
+          # Failure path
+          excerpt, sig, failed_jobs = failed_log_excerpt()
+          drop_label(ISSUE_NUM, "needs:release")
+          branch_label = f"`{BRANCH}`" if BRANCH else "the release branch"
+
+          if is_published:
+              # Post-publish failure (e.g. tag step after publish, or Homebrew tap) — never re-cut an already-published version.
+              phase = "tap" if (TAP_RESULT != "success" and PUBLISH_RESULT in ("success", "skipped")) else "publish"
+              ev = event_marker(
+                  phase=phase,
+                  reason=f"{phase}_failed",
+                  recoverable=True,
+                  published=True,
+                  run_id=int(RUN_ID) if RUN_ID.isdigit() else RUN_ID,
+                  pr=int(PR_NUM) if PR_NUM.isdigit() else None,
+                  sig=sig,
+              )
+              comment(
+                  ISSUE_NUM,
+                  f"{ev}**Post-publish failure:** `faber-v{VERSION}` IS live in `{RELEASE_REPO}`, but a post-publish step failed "
+                  f"(`publish={PUBLISH_RESULT}`, `tap={TAP_RESULT}`) in [run {RUN_ID}]({RUN_URL}).\n\n"
+                  f"Do **NOT** re-cut this version; `hub-release-conductor` will retry recovery automatically (or escalate to `needs:human` if it persists).\n\n```\n{excerpt}\n```",
+              )
+              sys.exit(0)
+
+          if PREP_RESULT != "success":
+              low = excerpt.lower()
+              prep_concls = [c for _, c in failed_jobs]
+              if "merge conflict merging" in low:
+                  prep_reason, prep_recoverable = "merge_conflict", True
+              elif (
+                  any(tok in low for tok in ("http 502", "http 503", "http 504", "timed out", "connection reset", "shutdown signal"))
+                  or (prep_concls and all(c in ("timed_out", "cancelled") for c in prep_concls))
+              ):
+                  prep_reason, prep_recoverable = "transient_prepare", True
+              else:
+                  prep_reason, prep_recoverable = "prepare_failed", False
+              if not prep_recoverable:
+                  add_label(ISSUE_NUM, "needs:human")
+              ev = event_marker(
+                  phase="prepare",
+                  reason=prep_reason,
+                  recoverable=prep_recoverable,
+                  published=False,
+                  run_id=int(RUN_ID) if RUN_ID.isdigit() else RUN_ID,
+                  pr=int(PR_NUM) if PR_NUM.isdigit() else None,
+                  sig=sig,
+              )
+              next_hint = (
+                  f"`hub-release-conductor` will attempt bounded automated recovery on {branch_label} (escalating to `needs:human` if it cannot resolve cleanly)."
+                  if prep_recoverable
+                  else "Resolve the preparation issue (e.g., missing notes, bad metadata, or token) and re-apply `needs:release`."
+              )
+              comment(
+                  ISSUE_NUM,
+                  f"{ev}**Release prepare failed** (`prepare={PREP_RESULT}`, `reason={prep_reason}`) in [run {RUN_ID}]({RUN_URL}).\n"
+                  f"`main` remains untouched. {next_hint}\n\n```\n{excerpt}\n```",
+              )
+              sys.exit(0)
+
+          # Pre-publish build/publish failure — `main` is untouched.
+          job_concls = [c for _, c in failed_jobs]
+          if job_concls and all(c in ("timed_out", "cancelled") for c in job_concls):
+              transient_reason = "build_timed_out" if "timed_out" in job_concls else "build_cancelled"
+              ev = event_marker(
+                  phase="build",
+                  reason=transient_reason,
+                  recoverable=True,
+                  published=False,
+                  run_id=int(RUN_ID) if RUN_ID.isdigit() else RUN_ID,
+                  pr=int(PR_NUM) if PR_NUM.isdigit() else None,
+                  sig=sig,
+              )
+              comment(
+                  ISSUE_NUM,
+                  f"{ev}**Release run interrupted** (`prepare={PREP_RESULT}`, `build={BUILD_RESULT}`, `reason={transient_reason}`) in [run {RUN_ID}]({RUN_URL}).\n"
+                  f"`main` remains untouched. `hub-release-conductor` will retry automatically within its retry budget.\n\n```\n{excerpt}\n```",
+              )
+              sys.exit(0)
+
+          fix_title = f"Fix release build failure for Faber v{VERSION}" if VERSION else f"Fix release failure for issue #{ISSUE_NUM}"
+          open_regressions = json.loads(
+              gh("issue", "list", "--repo", REPO, "--state", "open", "--label", "regression",
+                 "--limit", "200", "--json", "number,title,url", check=False).stdout or "[]"
+          )
+          open_blockers = json.loads(
+              gh("issue", "list", "--repo", REPO, "--state", "open", "--label", "release-blocker",
+                 "--limit", "200", "--json", "number,title,url", check=False).stdout or "[]"
+          )
+          seen_nums = set()
+          existing_fixes = []
+          for i in (open_blockers + open_regressions):
+              if i.get("title") == fix_title and i["number"] not in seen_nums:
+                  seen_nums.add(i["number"])
+                  existing_fixes.append(i)
+          fix_link = ""
+          fix_marker = ""
+          fix_num_val = None
+          if existing_fixes:
+              fix_num_val = existing_fixes[0]["number"]
+              fix_link = f"Existing fix issue: {existing_fixes[0]['url']}"
+              fix_marker = f"<!-- release-fix-issue:{fix_num_val} -->\n"
+              add_label(fix_num_val, "release-blocker")
+          else:
+              fix_body = (
+                  f"<!-- release-tracker issue:{ISSUE_NUM} version:{VERSION} run:{RUN_ID} sig:{sig} -->\n"
+                  f"Automated release build for **`v{VERSION}`** ({branch_label} / PR #{PR_NUM or '?'}) failed in [run {RUN_ID}]({RUN_URL}).\n"
+                  f"`main` is untouched (no unpublished version bump was merged).\n\n"
+                  f"## Done when\n"
+                  f"1. Fix the release build/packaging failure below cleanly on `main` (do NOT weaken tests or warnings).\n"
+                  f"2. Verify with the relevant lane-safe local tests / release-parity checks.\n\n"
+                  f"After this fix merges to `main`, `hub-release-conductor` will advance `base_sha` and re-arm `needs:release` on #{ISSUE_NUM} automatically.\n\n"
+                  f"```\n{excerpt}\n```"
+              )
+              fr = gh(
+                  "issue", "create", "--repo", REPO,
+                  "--title", fix_title,
+                  "--label", "release-blocker",
+                  "--label", "regression",
+                  "--label", "priority:p0",
+                  "--label", "status:pick",
+                  "--body", fix_body,
+                  check=False,
+              )
+              if fr.returncode == 0 and fr.stdout.strip():
+                  url = fr.stdout.strip()
+                  fix_link = f"Filed P0 release-blocker fix issue: {url}"
+                  fix_num = url.rstrip("/").rsplit("/", 1)[-1]
+                  if fix_num.isdigit():
+                      fix_num_val = int(fix_num)
+                      fix_marker = f"<!-- release-fix-issue:{fix_num} -->\n"
+              else:
+                  fix_link = f"(failed to auto-file regression issue: {(fr.stderr or fr.stdout).strip()[:200]})"
+
+          ev = event_marker(
+              phase="build" if BUILD_RESULT != "success" else "publish",
+              reason="build_failed" if BUILD_RESULT != "success" else "publish_failed",
+              recoverable=True,
+              published=False,
+              run_id=int(RUN_ID) if RUN_ID.isdigit() else RUN_ID,
+              pr=int(PR_NUM) if PR_NUM.isdigit() else None,
+              fix_issue=fix_num_val,
+              sig=sig,
+          )
+          comment(
+              ISSUE_NUM,
+              f"{ev}{fix_marker}**Release run failed** (`prepare={PREP_RESULT}`, `build={BUILD_RESULT}`, `publish={PUBLISH_RESULT}`) in [run {RUN_ID}]({RUN_URL}).\n"
+              f"`main` remains untouched. {fix_link}\n\n"
+              f"Once fixed on `main`, `hub-release-conductor` will advance `base_sha` and re-arm `needs:release` automatically to retry on {branch_label}.\n\n```\n{excerpt}\n```",
+          )
+          PY

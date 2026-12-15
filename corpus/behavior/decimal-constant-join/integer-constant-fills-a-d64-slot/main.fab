@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/decimal_constant_join_test.rs::integer_constant_fills_a_d64_slot"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit d64 e ← 5
+    sit d64 n ← -5
+    sit d64 s ← 1 + 2
+    console.out ⇇ "§\n"(e)
+    console.out ⇇ "§\n"(n)
+    console.out ⇇ "§\n"(s)
+}
+
++++ text stdout
+5
+-5
+3

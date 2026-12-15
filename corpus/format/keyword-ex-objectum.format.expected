@@ -1,0 +1,179 @@
++++ toml
+term = "ex"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "genus_decl", "genus_member", "field_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "typed_constructor", "field_list", "field_init", "field_key", "expression", "literal", "ex_stmt", "extract_fields", "extract_field", "ceteri_field", "object_pattern", "assignment", "expr_stmt", "member_suffix", "call_expr", "nota_stmt"]
+category = "binding"
+canonical = true
+summary = "Extracts fields from a value into local bindings."
+syntax = "ex <expression> <sit|varia> <field> [, ...] [ceteri <ident>]"
+related = ["de", "ut", "ceteri"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# ex — Extracts fields from a value into local bindings.
+# =============================================================================
+#
+# What this teaches:
+#   • Field destructuring — `ex <expr> sit <field>, ...` extracts named fields from genus records into local bindings.
+#   • Aliasing — `ex <expr> sit <field> ut <alias>` renames extracted fields.
+#   • Mutable extraction — `ex <expr> varia <field>, ...` for mutable field bindings.
+#   • Rest pattern — `ex <expr> sit <field>, ceteri <rest>` binds `<rest>` to the fields not bound by name, as an anonymous record printed without a genus name (the object pattern `let { <field>, rest <rest> } ← <value>` binds the same remainder).
+#   • Nested paths — `ex <expr>.<field> sit ...` destructures through nested paths.
+#
+# Common mistakes:
+#   • Destructuring a field that does not exist on the target type — the field must be present in the genus definition or the type must support open shapes.
+#
+# See also: de, ut, ceteri
+# =============================================================================
+
+# destructura — field destructuring with `ex`
+#
+# ex <expr> sit <field>, ...
+# ex <expr> varia <field>, ...
+# ex <expr> sit <field> ut <alias>
+# ex <expr> sit <field>, ceteri <rest>
+#
+# Field destructuring works on genus records (fixed fields) and tabula/valor
+# (open shapes). This tour uses genus types so that field names are statically
+# known and codegen-complete.
+#
+# GRAMMAR:
+#   destructStmt :← 'ex' expr ('sit' | 'varia') patternList
+#
+# EXPECTED OUTPUT:
+#   objectum.expected — extracted field values, aliased names, mutated varia
+#   bindings, and the rest binding printing the remaining fields as an
+#   anonymous record.
+
+class Persona {
+    mut string nomen
+    mut int aetas
+    mut string urbs
+}
+
+class Civis {
+    mut string nomen
+    mut string epistula
+}
+
+class Datum {
+    mut int numerus
+    mut bool activus
+}
+
+class Forma {
+    mut string hospes
+    mut int portus
+    mut bool tutus
+}
+
+class Plenus {
+    mut int signum
+    mut string nomen
+    mut string epistula
+    mut string munus
+}
+
+class Sodalis {
+    mut string nomen
+    mut bool probatus
+}
+
+class Relatus {
+    mut Sodalis civis
+}
+
+class Responsum {
+    mut Relatus datum
+}
+
+class Vestis {
+    mut string modus
+    mut string lingua
+}
+
+main {
+    # --- Basic field extraction ---
+
+    let _ persona ← Persona { nomen ← "Marcus", aetas ← 30, urbs ← "Roma" }
+    let string nomen ← persona.nomen
+    let int aetas ← persona.aetas
+    print nomen
+    print aetas
+
+    # --- Extract with alias using 'ut' ---
+
+    let _ civis ← Civis { nomen ← "Julia", epistula ← "julia@roma.com" }
+    let string cognomen ← civis.nomen
+    let string epistula2 ← civis.epistula
+    print cognomen
+    print epistula2
+
+    # --- Mutable destructuring with varia ---
+
+    let _ datum ← Datum { numerus ← 100, activus ← true }
+    mut int numerus ← datum.numerus
+    mut bool activus ← datum.activus
+    print numerus
+    print activus
+    numerus ← 200
+    activus ← false
+    print numerus
+    print activus
+
+    # --- Mixed alias and regular fields ---
+
+    let _ forma ← Forma { hospes ← "localis", portus ← 8080, tutus ← true }
+    let string hospes ← forma.hospes
+    let int porta ← forma.portus
+    let bool tutus ← forma.tutus
+    print hospes
+    print porta
+    print tutus
+
+    # --- Rest pattern with ceteri ---
+
+    let Plenus plenus ← Plenus { signum ← 1, nomen ← "Gaius", epistula ← "g@roma.com", munus ← "admin" }
+    let {signum, rest reliqua} ← plenus
+    print signum
+    print reliqua
+    let string officium ← plenus.munus
+    let record<epistula: string, nomen: string, signum: int> excerpta ← record<epistula: string, nomen: string, signum: int> { nomen ← plenus.nomen, epistula ← plenus.epistula, signum ← plenus.signum }
+    print officium
+    print excerpta
+
+    # --- Destructura ex nested path ---
+
+    let _ responsum ← Responsum { datum ← Relatus { civis ← Sodalis { nomen ← "Claudia", probatus ← true } } }
+    let string internum ← responsum.datum.civis.nomen
+    let bool probatus ← responsum.datum.civis.probatus
+    print internum
+    print probatus
+
+    # --- Single field extraction ---
+
+    let _ vestis ← Vestis { modus ← "nigrum", lingua ← "la" }
+    let string modus ← vestis.modus
+    print modus
+}
+
++++ text stdout
+Marcus
+30
+Julia
+julia@roma.com
+100
+true
+200
+false
+localis
+8080
+true
+1
+{ nomen = "Gaius", epistula = "g@roma.com", munus = "admin" }
+admin
+{ nomen = "Gaius", epistula = "g@roma.com", signum = 1 }
+Claudia
+true
+nigrum

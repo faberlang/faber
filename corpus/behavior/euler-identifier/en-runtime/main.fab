@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let f64 e ← 1.0
+    console.out ⇇ "§\n"(ℯ + ⅇ + 𝑒)
+    let f64 expected ← 2.718281828459045
+    let f64 literal_exp ← exp 1.0
+    let f64 prefix_exp ← exp e
+    let f64 method_exp ← e.exp()
+    let f64 literal_error ← literal_exp - expected
+    console.out ⇇ "§\n"(literal_error.abs() ≺ 0.000000000001)
+    let f64 prefix_error ← prefix_exp - expected
+    console.out ⇇ "§\n"(prefix_error.abs() ≺ 0.000000000001)
+    let f64 method_error ← method_exp - expected
+    console.out ⇇ "§\n"(method_error.abs() ≺ 0.000000000001)
+}
+
++++ text stdout
+3.0
+true
+true
+true

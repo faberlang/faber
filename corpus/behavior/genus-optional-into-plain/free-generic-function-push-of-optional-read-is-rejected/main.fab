@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/genus_optional_into_plain_test.rs::free_generic_function_push_of_optional_read_is_rejected"
+locale = "la"
+diagnostics = ["E0974"]
+
++++ faber
+functio f<T>(lista<T> xs) → lista<T> {
+    varia lista<T> out ← vacua
+    out.appende(xs.accipe(0))
+    redde out
+}

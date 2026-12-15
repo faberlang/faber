@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+diagnostics = ["E1850"]
+
++++ faber
+import from "norma:console"
+
+fn example() async {
+  console.out ⇇ "§\n"(await [1, 2])
+}

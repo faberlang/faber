@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_width_literal_test.rs::explicit_integer_to_decimal_conversion_still_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit d64 e ← 5 ↦ d64
+}

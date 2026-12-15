@@ -1,0 +1,3412 @@
++++ toml
+locale = "en"
+
++++ faber
+# Full MIR-to-Commodore-64-BASIC-V2 emitter.
+#
+# Translates a validated MIR program (paired with the HIR type table, interner,
+# and display tokens) into a line-numbered Commodore 64 BASIC V2 listing.
+# Ordinary scalar, string, boolean, list-literal, and rank-1/rank-2 tensor
+# programs emit compact native listings with single-use temporary folding and
+# constant inlining. Inferred wide integer intermediates (> 32 bits) execute
+# through exact base-256 sign-and-magnitude limb subroutines (`exact.fab`) with
+# exact floor division and divisor-sign remainder.
+
+import from "norma:sexp"
+
+import from "./analysis"
+
+import from "./exact"
+
+import from "./listing"
+
+import from "./mir"
+
+import from "./names"
+
+const int FOLD_LIMIT = 44
+const int MAX_TEXT = 255
+const int INLINE_TEXT = 24
+const int MAX_LIST_ARRAY = 64
+
+@ public
+class Folded {
+    let string text
+    let int scalar
+    let string negated
+}
+
+@ public
+class AtomRes {
+    let string text
+    let int scalar
+    let bool ok
+}
+
+@ public
+class ListArray {
+    let string name
+    let int len
+    let int elem
+}
+
+@ public
+class TensorInfo {
+    let string name
+    let int elem
+    let bool sized
+    let int rows
+    let int cols
+    let bool ok
+}
+
+@ public
+class Lane {
+    let bool is_array
+    let string text
+    let int scalar
+}
+
+fn typed_name(string base, int sc) → string {
+    if sc ≡ mir.SCALAR_TEXT then return "§$"(base)
+
+    return base
+}
+
+fn tensor_dim_bounds(int rows, int cols) → string {
+    if cols ≡ 0 then return "§"(rows - 1)
+
+    return "§,§"(rows - 1, cols - 1)
+}
+
+fn tensor_rank(int cols) → int {
+    return when cols ≡ 0 then 1 else 2
+}
+
+fn tensor_len(int rows, int cols) → int {
+    return when cols ≡ 0 then rows else rows * cols
+}
+
+fn tensor_shape_atoms(int rows, int cols) → list<string> {
+    if cols ≡ 0 then return ["§"(rows)]
+
+    return ["§"(rows), "§"(cols)]
+}
+
+fn is_atom_text(string text) → bool {
+    mut int depth ← 0
+    mut bool quoted ← false
+    mut int idx ← 0
+
+    for from text let ch {
+        if ch ≡ '"' {
+            quoted ← ¬quoted
+        }
+
+        if ¬quoted {
+            if ch ≡ '(' {
+                depth ← depth + 1
+            }
+            elif ch ≡ ')' {
+                if depth ≻ 0 {
+                    depth ← depth - 1
+                }
+            }
+            elif depth ≡ 0 and (ch ≡ '+' or ch ≡ '-' or ch ≡ '*' or ch ≡ '/' or ch ≡ '<' or ch ≡ '>' or ch ≡ '=' or ch ≡ ' ') {
+                # Allow signed exponent `1E-5` inside a numeric literal.
+                mut bool is_exp ← false
+
+                if (ch ≡ '+' or ch ≡ '-') and idx ≻ 1 {
+                    let string prefix ← text.slice(0, idx) ⊥ ""
+
+                    if prefix.ends_with("E") {
+                        is_exp ← true
+                        let string mant ← text.slice(0, idx - 1) ⊥ ""
+
+                        for from mant let mc {
+                            if ¬(mc ≽ '0' and mc ≼ '9' or mc ≡ '.') {
+                                is_exp ← false
+                                break
+                            }
+                        }
+                    }
+                }
+
+                if ¬is_exp then return false
+            }
+        }
+
+        idx ← idx + 1
+    }
+
+    return true
+}
+
+fn wrap_atom(string text) → string {
+    if is_atom_text(text) then return text
+
+    return "(§)"(text)
+}
+
+fn flipped_comparison(string op) → string {
+    switch op {
+        case "Eq" {
+            return "<>"
+        }
+        case "NotEq" {
+            return "="
+        }
+        case "Lt" {
+            return ">="
+        }
+        case "Gt" {
+            return "<="
+        }
+        case "LtEq" {
+            return ">"
+        }
+        case "GtEq" {
+            return "<"
+        }
+    }
+
+    return ""
+}
+
+fn comparison_symbol(string op) → string {
+    switch op {
+        case "Eq" {
+            return "="
+        }
+        case "NotEq" {
+            return "<>"
+        }
+        case "Lt" {
+            return "<"
+        }
+        case "Gt" {
+            return ">"
+        }
+        case "LtEq" {
+            return "<="
+        }
+        case "GtEq" {
+            return ">="
+        }
+    }
+
+    return ""
+}
+
+fn arithmetic_symbol(string op) → string {
+    switch op {
+        case "Add" {
+            return "+"
+        }
+        case "Sub" {
+            return "-"
+        }
+    }
+
+    return "*"
+}
+
+fn is_comparison_op(string op) → bool {
+    return comparison_symbol(op) ≢ ""
+}
+
+fn first_ascii_letter_upper(string s) → string {
+    for from s let ch {
+        if ch ≽ 'A' and ch ≼ 'Z' then return ch ↦ string
+
+        if ch ≽ 'a' and ch ≼ 'z' then return (ch ↦ string).uppercase()
+
+        return ""
+    }
+
+    return ""
+}
+
+fn is_printable_basic_ascii(string text) → bool {
+    for from text let ch {
+        if ¬ch.ascii() or ch.control() or ch ≡ '"' then return false
+    }
+
+    return true
+}
+
+fn inlinable_atom(string text, int sc) → bool {
+    return sc ≢ mir.SCALAR_TEXT or text.length() ≼ INLINE_TEXT + 2
+}
+
+@ public
+fn new_emitter(sexp.Tree htree, list<int> type_nodes, list<int> index_nodes, list<string> interner, string true_word, string false_word, sexp.Tree mtree) → BasicEmitter {
+    return BasicEmitter { htree = htree, type_nodes = type_nodes, index_nodes = index_nodes, interner = interner, true_word = true_word, false_word = false_word, mtree = mtree, functions = [], fn_by_id = {}, fn_by_def = {}, entry_id = -1, synth_list_tys = {}, namer = names.new_namer(), lst = listing.new_listing(), ex = exact.new_exact_runtime(), cur_fn_node = -1, cur_fid = -1, slot_types = {}, lists = {}, seed_temps = {}, captures = 0, list_uses = {}, list_arrays = {}, const_temps = {}, const_locals = {}, folded = {}, expressions = {}, exact_format_sources = {}, err_category = "", err_shape = "", err_msg = "" }
+}
+
+@ public
+class BasicEmitter {
+    let sexp.Tree htree
+    let list<int> type_nodes
+    let list<int> index_nodes
+    let list<string> interner
+    let string true_word
+    let string false_word
+    let sexp.Tree mtree
+
+    mut list<int> functions = []
+    mut map<string, int> fn_by_id = {}
+    mut map<string, int> fn_by_def = {}
+    mut int entry_id = -1
+    mut map<string, bool> synth_list_tys = {}
+
+    mut names.Namer namer
+    mut listing.Listing lst
+    mut exact.ExactRuntime ex
+
+    # Per-function state (reset in `emit_function`).
+    mut int cur_fn_node = -1
+    mut int cur_fid = -1
+    mut map<string, int> slot_types = {}
+    mut map<string, list<string>> lists = {}
+    mut map<string, bool> seed_temps = {}
+    mut int captures = 0
+    mut map<string, bool> list_uses = {}
+    mut map<string, ListArray> list_arrays = {}
+    mut map<string, int> const_temps = {}
+    mut map<string, int> const_locals = {}
+    mut map<string, bool> folded = {}
+    mut map<string, Folded> expressions = {}
+    # A canonical `console.print("§"(wide-int))` first lowers through a
+    # FormatString temporary. Keep the exact source attached to that temp so
+    # the following Provider call can use EX_PRINT without a lossy float cast.
+    mut map<string, int> exact_format_sources = {}
+
+    mut string err_category = ""
+    mut string err_shape = ""
+    mut string err_msg = ""
+
+    fn has_err() → bool {
+        return self.err_msg ≢ ""
+    }
+
+    fn fail_unsupported(string shape) → void {
+        if self.err_msg ≡ "" {
+            self.err_category ← "unsupported"
+            self.err_shape ← shape
+            self.err_msg ← "unsupported on target basic: §"(shape)
+        }
+    }
+
+    fn fail_not_yet(string shape) → void {
+        if self.err_msg ≡ "" {
+            self.err_category ← "not_yet"
+            self.err_shape ← shape
+            self.err_msg ← "unsupported on target basic: §"(shape)
+        }
+    }
+
+    fn fail_from_type(mir.TypeClass tc) → void {
+        if tc.err_category ≡ "unsupported" {
+            self.fail_unsupported(tc.err_shape)
+        }
+        else {
+            self.fail_not_yet(tc.err_shape)
+        }
+    }
+
+    fn sync_namer_err() → void {
+        if self.namer.has_err() {
+            self.fail_unsupported(self.namer.err_shape)
+        }
+    }
+
+    fn sym_str(int sym_id) → string {
+        if sym_id ≺ 0 or sym_id ≽ self.interner.length() then return ""
+
+        return self.interner[sym_id]
+    }
+
+    fn fn_display_name(int fn_node) → string {
+        let int fid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, fn_node, "id"))
+
+        if fid ≡ self.entry_id then return "MAIN"
+
+        let int name_id ← mir.field_val(self.mtree, fn_node, "name")
+
+        if ¬mir.is_nil(self.mtree, name_id) {
+            let string raw ← self.sym_str(mir.parse_int_atom(self.mtree, name_id))
+
+            if raw ≢ "" then return raw.uppercase()
+        }
+
+        return "F§"(fid)
+    }
+
+    fn resolve_callee(int callee_id) → int {
+        let string tag ← mir.variant_tag(self.mtree, callee_id)
+        mut int target_node ← -1
+
+        if tag ≡ "Function" {
+            let int fid ← mir.parse_int_atom(self.mtree, mir.variant_newtype(self.mtree, callee_id))
+
+            let string fkey ← "§"(fid)
+
+            if fkey ∈ self.fn_by_id {
+                target_node ← self.fn_by_id[fkey]
+            }
+        }
+        elif tag ≡ "Definition" {
+            let int body ← mir.variant_struct(self.mtree, callee_id)
+            let int targs ← mir.field_val(self.mtree, body, "type_args")
+
+            if targs ≽ 0 and sexp.is_list(self.mtree, targs) and sexp.kids_of(self.mtree, targs).length() ≻ 0 {
+                self.fail_not_yet("generic call")
+                return -1
+            }
+
+            let int src ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, body, "source"))
+
+            let string skey ← "§"(src)
+
+            if skey ∈ self.fn_by_def {
+                target_node ← self.fn_by_def[skey]
+            }
+        }
+        elif tag ≡ "Closure" or tag ≡ "Value" {
+            self.fail_not_yet("closure or function-value call")
+            return -1
+        }
+
+        if target_node ≺ 0 {
+            self.fail_not_yet("call to a function outside this program")
+            return -1
+        }
+
+        let int tfid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, target_node, "id"))
+
+        if tfid ≡ self.entry_id {
+            self.fail_not_yet("call to the entry function")
+            return -1
+        }
+
+        return target_node
+    }
+
+    fn emit_program(int program_node) → string {
+        let int fns_id ← mir.field_val(self.mtree, program_node, "functions")
+
+        if fns_id ≺ 0 or ¬sexp.is_list(self.mtree, fns_id) {
+            self.fail_unsupported("program with no entry function")
+            return ""
+        }
+
+        self.functions ← sexp.kids_of(self.mtree, fns_id)
+        mut int entry_node ← -1
+
+        for from self.functions let fn_node {
+            let int fid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, fn_node, "id"))
+            self.fn_by_id["§"(fid)] ← fn_node
+            let int src_id ← mir.field_val(self.mtree, fn_node, "source")
+
+            if ¬mir.is_nil(self.mtree, src_id) {
+                self.fn_by_def["§"(mir.parse_int_atom(self.mtree, src_id))] ← fn_node
+            }
+
+            let int name_id ← mir.field_val(self.mtree, fn_node, "name")
+
+            if mir.is_nil(self.mtree, name_id) and mir.is_nil(self.mtree, src_id) and entry_node ≺ 0 {
+                entry_node ← fn_node
+                self.entry_id ← fid
+            }
+        }
+
+        if entry_node ≺ 0 {
+            self.fail_unsupported("program with no entry function")
+            return ""
+        }
+
+        self.collect_synth_list_tys()
+        self.admit_functions()
+
+        if self.has_err() then return ""
+
+        self.reject_recursion()
+
+        if self.has_err() then return ""
+
+        self.reject_shared_element_writes()
+
+        if self.has_err() then return ""
+
+        self.lst.text("REM FABER BASIC")
+        self.emit_function(entry_node)
+
+        if self.has_err() then return ""
+
+        for from self.functions let fn_node {
+            let int fid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, fn_node, "id"))
+
+            if fid ≢ self.entry_id {
+                self.emit_function(fn_node)
+
+                if self.has_err() then return ""
+            }
+        }
+
+        if self.ex.used {
+            self.ex.finalize_dims(self.namer)
+            self.sync_namer_err()
+
+            if self.has_err() then return ""
+
+            self.ex.emit_subroutines(self.lst)
+        }
+
+        self.lst.insert_after_header(self.namer.dim_lines())
+        let string rendered ← self.lst.render()
+
+        if self.lst.has_err() {
+            self.fail_unsupported(self.lst.err_shape)
+            return ""
+        }
+
+        return rendered
+    }
+
+    fn collect_synth_list_tys() → void {
+        for from self.functions let fn_node {
+            for from sexp.kids_of(self.mtree, mir.field_val(self.mtree, fn_node, "blocks")) let blk_id {
+                for from sexp.kids_of(self.mtree, mir.field_val(self.mtree, blk_id, "statements")) let stmt_id {
+                    let int kind_id ← mir.field_val(self.mtree, stmt_id, "kind")
+
+                    if mir.variant_tag(self.mtree, kind_id) ≡ "Construct" {
+                        let int agg ← mir.field_val(self.mtree, mir.variant_struct(self.mtree, kind_id), "aggregate")
+                        let string akind ← mir.variant_tag(self.mtree, mir.field_val(self.mtree, agg, "kind"))
+
+                        if akind ≡ "Array" {
+                            let int sem ← mir.mir_ty_semantic(self.mtree, mir.field_val(self.mtree, agg, "ty"))
+
+                            if sem ≽ self.type_nodes.length() {
+                                self.synth_list_tys["§"(sem)] ← true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn classify_kind_for(int ty_id, bool is_temp) → mir.TypeClass {
+        if "§"(ty_id) ∈ self.synth_list_tys then return mir.TypeClass { kind = mir.KIND_LIST, scalar = mir.SCALAR_INT, sized = false, exact_bits = 0, rows = 0, cols = 0, err_category = "", err_shape = "" }
+
+        let mir.TypeClass tc ← mir.classify_kind(self.htree, self.type_nodes, self.index_nodes, ty_id)
+
+        if tc.kind ≡ mir.KIND_ERR and is_temp {
+            let mir.TypeClass tsc ← mir.classify_scalar_temp(self.htree, self.type_nodes, ty_id)
+
+            if tsc.kind ≡ mir.KIND_SCALAR {
+                if tsc.scalar ≡ mir.SCALAR_EXACT_INT {
+                    self.ex.note_bits(tsc.exact_bits)
+                }
+
+                return tsc
+            }
+        }
+
+        if tc.kind ≡ mir.KIND_SCALAR and tc.scalar ≡ mir.SCALAR_EXACT_INT {
+            self.ex.note_bits(tc.exact_bits)
+        }
+
+        return tc
+    }
+
+    fn classify_scalar_for(int ty_id, bool is_temp) → mir.TypeClass {
+        let mir.TypeClass tc ← when is_temp then mir.classify_scalar_temp(self.htree, self.type_nodes, ty_id) else mir.classify_scalar(self.htree, self.type_nodes, ty_id)
+
+        if tc.kind ≡ mir.KIND_SCALAR and tc.scalar ≡ mir.SCALAR_EXACT_INT {
+            self.ex.note_bits(tc.exact_bits)
+        }
+
+        return tc
+    }
+
+    fn admit_boundary_type(int ty_id) → void {
+        let mir.TypeClass tc ← self.classify_kind_for(ty_id, false)
+
+        if tc.kind ≡ mir.KIND_ERR {
+            self.fail_from_type(tc)
+            return
+        }
+
+        if tc.kind ≡ mir.KIND_LIST or tc.kind ≡ mir.KIND_SEED {
+            let mir.TypeClass sc ← mir.classify_scalar(self.htree, self.type_nodes, ty_id)
+
+            if sc.kind ≡ mir.KIND_ERR {
+                self.fail_from_type(sc)
+            }
+        }
+    }
+
+    fn admit_functions() → void {
+        for from self.functions let fn_node {
+            let string fname ← self.fn_display_name(fn_node)
+
+            if mir.is_true(self.mtree, mir.field_val(self.mtree, fn_node, "is_async")) or mir.is_true(self.mtree, mir.field_val(self.mtree, fn_node, "is_generator")) {
+                self.fail_not_yet("async or generator function in §"(fname))
+                return
+            }
+
+            if ¬mir.is_nil(self.mtree, mir.field_val(self.mtree, fn_node, "error_ty")) {
+                self.fail_not_yet("error channel in §"(fname))
+                return
+            }
+
+            let int stage_id ← mir.field_val(self.mtree, fn_node, "shader_stage")
+
+            if ¬mir.is_nil(self.mtree, stage_id) {
+                let string stag ← mir.variant_tag(self.mtree, stage_id)
+
+                if stag ≢ "Compute" {
+                    self.fail_not_yet("§ shader function in §"(stag.lowercase(), fname))
+                    return
+                }
+            }
+
+            let int ret_ty ← mir.mir_ty_semantic(self.mtree, mir.field_val(self.mtree, fn_node, "return_ty"))
+            self.admit_boundary_type(ret_ty)
+
+            if self.has_err() {
+                return
+            }
+
+            for from sexp.kids_of(self.mtree, mir.field_val(self.mtree, fn_node, "params")) let p_id {
+                let string mode ← mir.variant_tag(self.mtree, mir.field_val(self.mtree, p_id, "mode"))
+
+                if mode ≢ "Owned" {
+                    self.fail_not_yet("by-reference parameter in §"(fname))
+                    return
+                }
+
+                self.admit_boundary_type(mir.mir_ty_semantic(self.mtree, mir.field_val(self.mtree, p_id, "ty")))
+
+                if self.has_err() {
+                    return
+                }
+            }
+
+            for from sexp.kids_of(self.mtree, mir.field_val(self.mtree, fn_node, "locals")) let l_id {
+                let mir.TypeClass tc ← self.classify_kind_for(mir.mir_ty_semantic(self.mtree, mir.field_val(self.mtree, l_id, "ty")), false)
+
+                if tc.kind ≡ mir.KIND_ERR {
+                    self.fail_from_type(tc)
+                    return
+                }
+            }
+
+            for from sexp.kids_of(self.mtree, mir.field_val(self.mtree, fn_node, "temps")) let t_id {
+                let mir.TypeClass tc ← self.classify_kind_for(mir.mir_ty_semantic(self.mtree, mir.field_val(self.mtree, t_id, "ty")), true)
+
+                if tc.kind ≡ mir.KIND_ERR {
+                    self.fail_from_type(tc)
+                    return
+                }
+            }
+        }
+    }
+
+    fn reject_recursion() → void {
+        mut map<string, list<int>> edges ← {}
+
+        for from self.functions let fn_node {
+            let int fid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, fn_node, "id"))
+            mut list<int> callees ← []
+
+            for from sexp.kids_of(self.mtree, mir.field_val(self.mtree, fn_node, "blocks")) let blk_id {
+                for from sexp.kids_of(self.mtree, mir.field_val(self.mtree, blk_id, "statements")) let stmt_id {
+                    let int kind_id ← mir.field_val(self.mtree, stmt_id, "kind")
+
+                    if mir.variant_tag(self.mtree, kind_id) ≡ "Call" {
+                        let int body ← mir.variant_struct(self.mtree, kind_id)
+                        let int cnode ← self.resolve_callee(mir.field_val(self.mtree, body, "callee"))
+
+                        if self.has_err() {
+                            return
+                        }
+
+                        callees.append(mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, cnode, "id")))
+                    }
+                }
+
+                let int tkind ← mir.field_val(self.mtree, mir.field_val(self.mtree, blk_id, "terminator"), "kind")
+
+                if mir.variant_tag(self.mtree, tkind) ≡ "TryCall" {
+                    let int body ← mir.variant_struct(self.mtree, tkind)
+                    let int cnode ← self.resolve_callee(mir.field_val(self.mtree, body, "callee"))
+
+                    if self.has_err() {
+                        return
+                    }
+
+                    callees.append(mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, cnode, "id")))
+                }
+            }
+
+            edges["§"(fid)] ← callees
+        }
+
+        mut map<string, bool> done ← {}
+
+        for from self.functions let fn_node {
+            let int fid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, fn_node, "id"))
+            mut list<int> path ← []
+            self.visit_calls(fid, edges, mut path, mut done)
+
+            if self.has_err() {
+                return
+            }
+        }
+    }
+
+    fn visit_calls(int fid, map<string, list<int>> edges, mut list<int> path, mut map<string, bool> done) → void {
+        let string fkey ← "§"(fid)
+
+        for range 0 ‥ path.length() let idx {
+            if path[idx] ≡ fid {
+                mut list<string> cycle ← []
+
+                for range idx ‥ path.length() let j {
+                    cycle.append(self.fn_display_name(self.fn_by_id["§"(path[j])]))
+                }
+
+                cycle.append(self.fn_display_name(self.fn_by_id[fkey]))
+                self.fail_unsupported("recursion (§)"(cycle.join(" -> ")))
+                return
+            }
+        }
+
+        if fkey ∈ done {
+            return
+        }
+
+        done[fkey] ← true
+        path.append(fid)
+
+        if fkey ∈ edges {
+            for from edges[fkey] let callee_id {
+                self.visit_calls(callee_id, edges, mut path, mut done)
+
+                if self.has_err() {
+                    return
+                }
+            }
+        }
+
+        let _ ? ← path.remove_last()
+    }
+
+    fn uf_find(map<string, string> parent, string node) → string {
+        mut string cur ← node
+
+        for range 0 ‥ 256 {
+            if ¬(cur ∈ parent) then return cur
+
+            let string next ← parent[cur]
+
+            if next ≡ cur then return cur
+
+            cur ← next
+        }
+
+        return cur
+    }
+
+    fn uf_join(mut map<string, string> parent, string a, string b) → void {
+        if ¬(a ∈ parent) {
+            parent[a] ← a
+        }
+
+        if ¬(b ∈ parent) {
+            parent[b] ← b
+        }
+
+        let string ra ← self.uf_find(parent, a)
+        let string rb ← self.uf_find(parent, b)
+
+        if ra ≢ rb {
+            parent[ra] ← rb
+        }
+    }
+
+    fn is_tensor_slot_in(map<string, int> stypes, string slot) → bool {
+        if ¬(slot ∈ stypes) then return false
+
+        let mir.TypeClass tc ← mir.classify_kind(self.htree, self.type_nodes, self.index_nodes, stypes[slot])
+        return tc.kind ≡ mir.KIND_TENSOR
+    }
+
+    fn reject_shared_element_writes() → void {
+        mut map<string, string> parent ← {}
+        mut list<string> written_nodes ← []
+        mut list<int> written_fids ← []
+
+        for from self.functions let fn_node {
+            let int fid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, fn_node, "id"))
+            let map<string, int> stypes ← analysis.function_slot_types(self.mtree, fn_node)
+            let int ret_ty ← mir.mir_ty_semantic(self.mtree, mir.field_val(self.mtree, fn_node, "return_ty"))
+            let bool tensor_ret ← mir.classify_kind(self.htree, self.type_nodes, self.index_nodes, ret_ty).kind ≡ mir.KIND_TENSOR
+
+            for from sexp.kids_of(self.mtree, mir.field_val(self.mtree, fn_node, "blocks")) let blk_id {
+                for from sexp.kids_of(self.mtree, mir.field_val(self.mtree, blk_id, "statements")) let stmt_id {
+                    let int kind_id ← mir.field_val(self.mtree, stmt_id, "kind")
+                    let string ktag ← mir.variant_tag(self.mtree, kind_id)
+                    let int body ← mir.variant_struct(self.mtree, kind_id)
+
+                    if ktag ≡ "Assign" {
+                        let string to ← analysis.place_slot(self.mtree, mir.field_val(self.mtree, body, "place"))
+                        let int val_id ← mir.field_val(self.mtree, body, "value")
+                        let int vkind ← mir.field_val(self.mtree, val_id, "kind")
+
+                        if to ≢ "" and mir.variant_tag(self.mtree, vkind) ≡ "Operand" {
+                            let string from_s ← analysis.operand_slot(self.mtree, mir.variant_newtype(self.mtree, vkind))
+
+                            if from_s ≢ "" and self.is_tensor_slot_in(stypes, to) {
+                                self.uf_join(mut parent, names.fn_slot_key(fid, to), names.fn_slot_key(fid, from_s))
+                            }
+                        }
+                    }
+                    elif ktag ≡ "Call" {
+                        let int cnode ← self.resolve_callee(mir.field_val(self.mtree, body, "callee"))
+
+                        if self.has_err() {
+                            return
+                        }
+
+                        let int cfid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, cnode, "id"))
+                        let list<int> params ← sexp.kids_of(self.mtree, mir.field_val(self.mtree, cnode, "params"))
+                        let list<int> args ← sexp.kids_of(self.mtree, mir.field_val(self.mtree, body, "args"))
+                        let int n ← when params.length() ≺ args.length() then params.length() else args.length()
+
+                        for range 0 ‥ n let pi {
+                            let string from_s ← analysis.operand_slot(self.mtree, args[pi])
+                            let int plocal ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, params[pi], "local"))
+
+                            if from_s ≢ "" and self.is_tensor_slot_in(stypes, from_s) and ¬analysis.is_copy_param(self.mtree, cnode, plocal) {
+                                self.uf_join(mut parent, names.fn_slot_key(fid, from_s), names.fn_slot_key(cfid, names.local_slot(plocal)))
+                            }
+                        }
+
+                        let int dest ← mir.field_val(self.mtree, body, "destination")
+
+                        if ¬mir.is_nil(self.mtree, dest) {
+                            let string to ← analysis.place_slot(self.mtree, dest)
+
+                            if to ≢ "" and self.is_tensor_slot_in(stypes, to) {
+                                self.uf_join(mut parent, names.fn_slot_key(fid, to), names.fn_slot_key(cfid, names.result_slot()))
+                            }
+                        }
+                    }
+                    elif ktag ≡ "RuntimeCall" {
+                        let int call_id ← mir.field_val(self.mtree, body, "call")
+                        let int intr ← mir.field_val(self.mtree, call_id, "intrinsic")
+
+                        if mir.variant_tag(self.mtree, intr) ≡ "Collection" {
+                            if mir.variant_tag(self.mtree, mir.variant_newtype(self.mtree, intr)) ≡ "TensorSet" {
+                                let list<int> args ← sexp.kids_of(self.mtree, mir.field_val(self.mtree, call_id, "args"))
+
+                                if args.length() ≻ 0 {
+                                    let string tgt ← analysis.operand_slot(self.mtree, args[0])
+
+                                    if tgt ≢ "" {
+                                        written_nodes.append(names.fn_slot_key(fid, tgt))
+                                        written_fids.append(fid)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                let int tkind ← mir.field_val(self.mtree, mir.field_val(self.mtree, blk_id, "terminator"), "kind")
+
+                if tensor_ret and mir.variant_tag(self.mtree, tkind) ≡ "Return" {
+                    let int rval ← mir.variant_newtype(self.mtree, tkind)
+
+                    if ¬mir.is_nil(self.mtree, rval) {
+                        let string from_s ← analysis.operand_slot(self.mtree, rval)
+
+                        if from_s ≢ "" {
+                            self.uf_join(mut parent, names.fn_slot_key(fid, from_s), names.fn_slot_key(fid, names.result_slot()))
+                        }
+                    }
+                }
+            }
+        }
+
+        let list<string> all_nodes ← parent.keys()
+
+        for range 0 ‥ written_nodes.length() let wi {
+            let string wnode ← written_nodes[wi]
+            let string root ← self.uf_find(parent, wnode)
+            mut int named ← 0
+
+            for from all_nodes let candidate {
+                if ¬candidate.contains("/T:") and self.uf_find(parent, candidate) ≡ root {
+                    named ← named + 1
+                }
+            }
+
+            if named ≻ 1 {
+                self.fail_not_yet("element write to a tensor that is shared by assignment, argument or result; write `copy` on the binding or parameter if a copy is intended (in §)"(self.fn_display_name(self.fn_by_id["§"(written_fids[wi])])))
+                return
+            }
+        }
+    }
+
+    # --- Constant atoms ---
+    fn int_atom(string raw) → AtomRes {
+        mut bool neg ← false
+        mut string mag ← raw
+
+        if mag.starts_with("-") {
+            neg ← true
+            mag ← mag.slice(1, mag.length()) ⊥ ""
+        }
+        elif mag.starts_with("+") {
+            mag ← mag.slice(1, mag.length()) ⊥ ""
+        }
+
+        mut int first_nz ← -1
+        mut int idx ← 0
+
+        for from mag let ch {
+            if ch ≢ '0' and first_nz ≺ 0 {
+                first_nz ← idx
+            }
+
+            idx ← idx + 1
+        }
+
+        if first_nz ≺ 0 then return AtomRes { text = "0", scalar = mir.SCALAR_INT, ok = true }
+
+        let string clean ← mag.slice(first_nz, mag.length()) ⊥ mag
+
+        if clean.length() ≻ 10 or clean.length() ≡ 10 and clean ≻ "4294967295" {
+            let string disp ← when neg then "-§"(clean) else clean
+            self.fail_unsupported("integer constant § exceeds the 32-bit BASIC float mantissa"(disp))
+            return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+        }
+
+        let string txt ← when neg then "(-§)"(clean) else clean
+        return AtomRes { text = txt, scalar = mir.SCALAR_INT, ok = true }
+    }
+
+    fn float_atom_from_bits(string raw_bits) → AtomRes {
+        let u64 bits ↤ raw_bits ⊥ 0
+        let u64 exp_bits ← bits / 4503599627370496 % 2048
+
+        if exp_bits ≡ 2047 {
+            self.fail_unsupported("non-finite float constant")
+            return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+        }
+
+        let f64 val ← (bits ↦ b64) ↦ f64
+        let f64 mag ← when val ≺ 0.0 then -val else val
+
+        if mag ≢ 0.0 and (mag ≺ 2.93873588e-39 or mag ≻ 1.70141183e38) {
+            self.fail_unsupported("float constant outside the BASIC float range (about 2.9e-39 to 1.7e38)")
+            return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+        }
+
+        mut string raw ← ""
+
+        if val ≡ 0.0 {
+            raw ← "0"
+        }
+        else {
+            let int iv ← val ↦ int via trunc ⊥ 0
+            let f64 as_f ← iv ↦ f64
+
+            if mag ≼ 4294967295.0 and as_f ≡ val {
+                raw ← "§"(iv)
+            }
+            else {
+                raw ← "§"(val).replace("e", "E")
+            }
+        }
+
+        let string txt ← when val ≺ 0.0 then "(§)"(raw) else raw
+        return AtomRes { text = txt, scalar = mir.SCALAR_FLOAT, ok = true }
+    }
+
+    fn text_atom(string raw) → AtomRes {
+        if ¬is_printable_basic_ascii(raw) {
+            self.fail_unsupported("text literal outside printable ASCII without quotes")
+            return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+        }
+
+        if raw.length() ≻ MAX_TEXT {
+            self.fail_unsupported("text literal longer than 255 characters")
+            return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+        }
+
+        return AtomRes { text = "§"(«"§"»(raw)), scalar = mir.SCALAR_TEXT, ok = true }
+    }
+
+    fn constant_atom(int const_id) → AtomRes {
+        let string tag ← mir.variant_tag(self.mtree, const_id)
+        let int inner ← mir.variant_newtype(self.mtree, const_id)
+
+        if tag ≡ "Int" then return self.int_atom(mir.parse_decimal_atom(self.mtree, inner))
+
+        if tag ≡ "UInt" then return self.int_atom(mir.parse_decimal_atom(self.mtree, inner))
+
+        if tag ≡ "Float" {
+            if mir.head_sym(self.mtree, inner) ≡ "f64-bits" {
+                let list<int> ks ← sexp.kids_of(self.mtree, inner)
+
+                if ks.length() ≽ 2 then return self.float_atom_from_bits(mir.parse_decimal_atom(self.mtree, ks[1]))
+            }
+
+            self.fail_unsupported("float constant")
+            return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+        }
+
+        if tag ≡ "Bool" {
+            let string btxt ← when mir.is_true(self.mtree, inner) then "-1" else "0"
+            return AtomRes { text = btxt, scalar = mir.SCALAR_BOOL, ok = true }
+        }
+
+        if tag ≡ "String" or tag ≡ "Ascii" then return self.text_atom(self.sym_str(mir.parse_int_atom(self.mtree, inner)))
+
+        if tag ≡ "Magnus" {
+            self.fail_unsupported("unbounded integer constant exceeds the 32-bit BASIC float mantissa")
+            return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+        }
+
+        mut string cname ← "of this kind"
+
+        switch tag {
+            case "Nil" {
+                cname ← "null"
+            }
+            case "Unit" {
+                cname ← "unit"
+            }
+            case "Bytes" {
+                cname ← "bytes"
+            }
+            case "Regex" {
+                cname ← "regex"
+            }
+            case "Function" {
+                cname ← "function reference"
+            }
+            case "ShapeSize" {
+                cname ← "tensor shape size"
+            }
+        }
+
+        self.fail_not_yet("constant §"(cname))
+        return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+    }
+
+    # Silent check used during constant-temp / constant-local pre-scan.
+    fn try_inlinable_constant(int const_id) → bool {
+        let string saved_cat ← self.err_category
+        let string saved_shape ← self.err_shape
+        let string saved_msg ← self.err_msg
+        let AtomRes res ← self.constant_atom(const_id)
+        self.err_category ← saved_cat
+        self.err_shape ← saved_shape
+        self.err_msg ← saved_msg
+        return res.ok and inlinable_atom(res.text, res.scalar)
+    }
+
+    fn try_constant_scalar(int const_id) → int {
+        let string saved_cat ← self.err_category
+        let string saved_shape ← self.err_shape
+        let string saved_msg ← self.err_msg
+        let AtomRes res ← self.constant_atom(const_id)
+        self.err_category ← saved_cat
+        self.err_shape ← saved_shape
+        self.err_msg ← saved_msg
+        return when res.ok and inlinable_atom(res.text, res.scalar) then res.scalar else mir.SCALAR_NONE
+    }
+
+    fn compute_const_temps(int fn_node) → map<string, int> {
+        mut map<string, int> writers ← {}
+        mut map<string, int> consts ← {}
+
+        for from sexp.kids_of(self.mtree, mir.field_val(self.mtree, fn_node, "blocks")) let blk_id {
+            for from sexp.kids_of(self.mtree, mir.field_val(self.mtree, blk_id, "statements")) let stmt_id {
+                let int dest ← analysis.stmt_written_place(self.mtree, stmt_id)
+                let int tid ← when dest ≽ 0 then analysis.plain_temp_id(self.mtree, dest) else -1
+
+                if tid ≽ 0 {
+                    let string tkey ← names.temp_slot(tid)
+                    let int prev ← when tkey ∈ writers then writers[tkey] else 0
+                    writers[tkey] ← prev + 1
+                    let int kind_id ← mir.field_val(self.mtree, stmt_id, "kind")
+
+                    if mir.variant_tag(self.mtree, kind_id) ≡ "Assign" {
+                        let int body ← mir.variant_struct(self.mtree, kind_id)
+                        let int vkind ← mir.field_val(self.mtree, mir.field_val(self.mtree, body, "value"), "kind")
+
+                        if mir.variant_tag(self.mtree, vkind) ≡ "Operand" {
+                            let int op_id ← mir.variant_newtype(self.mtree, vkind)
+
+                            if mir.variant_tag(self.mtree, op_id) ≡ "Constant" {
+                                let int cid ← mir.variant_newtype(self.mtree, op_id)
+                                let bool is_exact ← tkey ∈ self.slot_types and self.classify_scalar_for(self.slot_types[tkey], true).scalar ≡ mir.SCALAR_EXACT_INT
+
+                                if ¬is_exact and self.try_inlinable_constant(cid) {
+                                    consts[tkey] ← cid
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        mut map<string, int> out ← {}
+
+        for from consts.keys() let tkey {
+            if tkey ∈ writers and writers[tkey] ≡ 1 {
+                out[tkey] ← consts[tkey]
+            }
+        }
+
+        return out
+    }
+
+    fn compute_const_locals(int fn_node, map<string, int> ctemps) → map<string, int> {
+        mut map<string, int> writers ← {}
+        mut map<string, int> sources ← {}
+        mut map<string, bool> params ← {}
+
+        for from sexp.kids_of(self.mtree, mir.field_val(self.mtree, fn_node, "params")) let p_id {
+            params[names.local_slot(mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, p_id, "local")))] ← true
+        }
+
+        for from sexp.kids_of(self.mtree, mir.field_val(self.mtree, fn_node, "blocks")) let blk_id {
+            for from sexp.kids_of(self.mtree, mir.field_val(self.mtree, blk_id, "statements")) let stmt_id {
+                let int dest ← analysis.stmt_written_place(self.mtree, stmt_id)
+
+                if dest ≺ 0 {
+                    continue
+                }
+
+                let string bslot ← analysis.place_base_slot(self.mtree, dest)
+
+                if ¬bslot.starts_with("L:") {
+                    continue
+                }
+
+                let int prev ← when bslot ∈ writers then writers[bslot] else 0
+                writers[bslot] ← prev + 1
+                let int kind_id ← mir.field_val(self.mtree, stmt_id, "kind")
+
+                if mir.variant_tag(self.mtree, kind_id) ≡ "Assign" and analysis.place_slot(self.mtree, dest) ≢ "" {
+                    let int body ← mir.variant_struct(self.mtree, kind_id)
+                    let int vkind ← mir.field_val(self.mtree, mir.field_val(self.mtree, body, "value"), "kind")
+
+                    if mir.variant_tag(self.mtree, vkind) ≡ "Operand" {
+                        sources[bslot] ← mir.variant_newtype(self.mtree, vkind)
+                    }
+                }
+            }
+        }
+
+        mut map<string, int> out ← {}
+
+        for from sources.keys() let start_lkey {
+            mut string cur ← start_lkey
+            mut int found_cid ← -1
+
+            for range 0 ‥ 8 {
+                let int wc ← when cur ∈ writers then writers[cur] else 0
+
+                if wc ≢ 1 or cur ∈ params or ¬(cur ∈ sources) {
+                    break
+                }
+
+                let int op_id ← sources[cur]
+                let string otag ← mir.variant_tag(self.mtree, op_id)
+                let int inner ← mir.variant_newtype(self.mtree, op_id)
+
+                if otag ≡ "Constant" {
+                    found_cid ← inner
+                    break
+                }
+
+                if otag ≡ "Temp" {
+                    let string tkey ← names.temp_slot(mir.parse_int_atom(self.mtree, inner))
+
+                    if tkey ∈ ctemps {
+                        found_cid ← ctemps[tkey]
+                    }
+
+                    break
+                }
+
+                if otag ≡ "Place" and analysis.place_slot(self.mtree, inner) ≢ "" {
+                    let string pslot ← analysis.place_slot(self.mtree, inner)
+
+                    if pslot.starts_with("T:") {
+                        if pslot ∈ ctemps {
+                            found_cid ← ctemps[pslot]
+                        }
+
+                        break
+                    }
+
+                    if pslot.starts_with("L:") {
+                        cur ← pslot
+                        continue
+                    }
+                }
+
+                break
+            }
+
+            if found_cid ≽ 0 and start_lkey ∈ self.slot_types {
+                let mir.TypeClass tc ← mir.classify_scalar(self.htree, self.type_nodes, self.slot_types[start_lkey])
+                let int csc ← self.try_constant_scalar(found_cid)
+
+                if tc.kind ≡ mir.KIND_SCALAR and tc.scalar ≡ csc and tc.scalar ≢ mir.SCALAR_EXACT_INT {
+                    out[start_lkey] ← found_cid
+                }
+            }
+        }
+
+        return out
+    }
+
+    fn inlined_constant_of_place(int place_id) → int {
+        let string slot ← analysis.place_slot(self.mtree, place_id)
+
+        if slot.starts_with("T:") {
+            if slot ∈ self.const_temps then return self.const_temps[slot]
+        }
+        elif slot.starts_with("L:") {
+            if slot ∈ self.const_locals then return self.const_locals[slot]
+        }
+
+        return -1
+    }
+
+    # --- Per-function emission ---
+    fn emit_function(int fn_node) → void {
+        self.cur_fn_node ← fn_node
+        self.cur_fid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, fn_node, "id"))
+        self.slot_types ← analysis.function_slot_types(self.mtree, fn_node)
+        self.lists ← {}
+        self.seed_temps ← {}
+        self.captures ← 0
+        self.list_uses ← analysis.compute_list_uses(self.htree, self.type_nodes, self.index_nodes, self.mtree, fn_node, self.slot_types)
+        self.list_arrays ← {}
+        self.const_temps ← self.compute_const_temps(fn_node)
+        self.const_locals ← self.compute_const_locals(fn_node, self.const_temps)
+        self.folded ← analysis.compute_foldable_temps(self.htree, self.type_nodes, self.index_nodes, self.mtree, fn_node, self.slot_types, self.const_temps)
+        self.expressions ← {}
+        self.exact_format_sources ← {}
+
+        self.lst.label(listing.fn_label(self.cur_fid))
+        self.lst.text("REM FUNCTION §"(self.fn_display_name(fn_node)))
+
+        if ¬mir.is_nil(self.mtree, mir.field_val(self.mtree, fn_node, "shader_stage")) {
+            self.lst.text("REM KERNEL: RUNS SEQUENTIALLY ON THE CPU")
+        }
+
+        let list<int> blocks ← sexp.kids_of(self.mtree, mir.field_val(self.mtree, fn_node, "blocks"))
+
+        for range 0 ‥ blocks.length() let bi {
+            let int next_bid ← when bi + 1 ≺ blocks.length() then mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, blocks[bi + 1], "id")) else -1
+            self.emit_block(blocks[bi], next_bid)
+
+            if self.has_err() {
+                return
+            }
+        }
+    }
+
+    fn emit_block(int blk_id, int next_bid) → void {
+        let int bid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, blk_id, "id"))
+        self.lst.label(listing.block_label(self.cur_fid, bid))
+
+        for from sexp.kids_of(self.mtree, mir.field_val(self.mtree, blk_id, "statements")) let stmt_id {
+            let int kind_id ← mir.field_val(self.mtree, stmt_id, "kind")
+            let string ktag ← mir.variant_tag(self.mtree, kind_id)
+            let int body ← mir.variant_struct(self.mtree, kind_id)
+
+            if ktag ≡ "Assign" {
+                let int place_id ← mir.field_val(self.mtree, body, "place")
+                let int val_id ← mir.field_val(self.mtree, body, "value")
+
+                if self.inlined_constant_of_place(place_id) ≽ 0 {
+                    continue
+                }
+
+                if ¬self.try_fold_assign(place_id, val_id) {
+                    if self.has_err() {
+                        return
+                    }
+
+                    self.emit_assign(place_id, val_id)
+                }
+            }
+            elif ktag ≡ "Call" {
+                self.emit_call(body)
+            }
+            elif ktag ≡ "RuntimeCall" {
+                self.emit_runtime_call(body)
+            }
+            elif ktag ≡ "Construct" {
+                self.emit_construct(mir.field_val(self.mtree, body, "destination"), mir.field_val(self.mtree, body, "aggregate"))
+            }
+
+            if self.has_err() {
+                return
+            }
+        }
+
+        self.emit_terminator(mir.field_val(self.mtree, mir.field_val(self.mtree, blk_id, "terminator"), "kind"), next_bid)
+    }
+
+    # --- Slot, naming, and exact-slot helpers ---
+    fn hint_for_slot(int owner_node, string slot) → string {
+        if slot ≡ names.result_slot() then return "R"
+
+        if slot ≡ names.loop_slot() or slot ≡ names.inner_loop_slot() then return "K"
+
+        if slot.starts_with("T:") or slot.starts_with("C:") then return "Z"
+
+        if slot.starts_with("L:") {
+            let int lid ↤ slot.slice(2, slot.length()) ⊥ "" ⊥ (-1)
+
+            for from sexp.kids_of(self.mtree, mir.field_val(self.mtree, owner_node, "locals")) let l_id {
+                if mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, l_id, "id")) ≡ lid {
+                    let int nid ← mir.field_val(self.mtree, l_id, "name")
+
+                    if ¬mir.is_nil(self.mtree, nid) {
+                        let string up ← first_ascii_letter_upper(self.sym_str(mir.parse_int_atom(self.mtree, nid)))
+
+                        if up ≢ "" then return up
+                    }
+                }
+            }
+
+            for from sexp.kids_of(self.mtree, mir.field_val(self.mtree, owner_node, "params")) let p_id {
+                if mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, p_id, "local")) ≡ lid {
+                    let int nid ← mir.field_val(self.mtree, p_id, "name")
+
+                    if ¬mir.is_nil(self.mtree, nid) {
+                        let string up ← first_ascii_letter_upper(self.sym_str(mir.parse_int_atom(self.mtree, nid)))
+
+                        if up ≢ "" then return up
+                    }
+                }
+            }
+        }
+
+        return "V"
+    }
+
+    fn slot_scalar_name_in(int owner_node, string slot) → string {
+        let int ofid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, owner_node, "id"))
+        let string n ← self.namer.scalar(ofid, slot, self.hint_for_slot(owner_node, slot))
+        self.sync_namer_err()
+        return n
+    }
+
+    fn exact_slot_for(int fid, string slot) → int {
+        let int s ← self.ex.alloc_slot(self.namer, names.fn_slot_key(fid, slot))
+        self.sync_namer_err()
+        return s
+    }
+
+    fn place_type_id(int place_id) → int {
+        let string slot ← analysis.place_slot(self.mtree, place_id)
+
+        if slot ≡ "" {
+            self.fail_not_yet("field, index, or cell projection")
+            return -1
+        }
+
+        if ¬(slot ∈ self.slot_types) {
+            self.fail_unsupported("place with no declared type")
+            return -1
+        }
+
+        return self.slot_types[slot]
+    }
+
+    fn place_class(int place_id) → mir.TypeClass {
+        let int tid ← self.place_type_id(place_id)
+
+        if tid ≺ 0 then return mir.TypeClass { kind = mir.KIND_ERR, scalar = mir.SCALAR_NONE, sized = false, exact_bits = 0, rows = 0, cols = 0, err_category = self.err_category, err_shape = self.err_shape }
+
+        let bool is_temp ← analysis.plain_temp_id(self.mtree, place_id) ≽ 0
+        let mir.TypeClass tc ← self.classify_kind_for(tid, is_temp)
+
+        if tc.kind ≡ mir.KIND_ERR {
+            self.fail_from_type(tc)
+        }
+
+        return tc
+    }
+
+    fn place_scalar_kind(int place_id) → int {
+        let int tid ← self.place_type_id(place_id)
+
+        if tid ≺ 0 then return mir.SCALAR_NONE
+
+        let bool is_temp ← analysis.plain_temp_id(self.mtree, place_id) ≽ 0
+        let mir.TypeClass tc ← self.classify_scalar_for(tid, is_temp)
+
+        if tc.kind ≡ mir.KIND_ERR {
+            self.fail_from_type(tc)
+            return mir.SCALAR_NONE
+        }
+
+        return tc.scalar
+    }
+
+    fn place_var_name(int place_id) → string {
+        let int sc ← self.place_scalar_kind(place_id)
+
+        if self.has_err() then return ""
+
+        let int pt ← analysis.plain_temp_id(self.mtree, place_id)
+
+        if pt ≽ 0 and names.temp_slot(pt) ∈ self.folded {
+            self.fail_unsupported("folded temporary used as a variable")
+            return ""
+        }
+
+        let string slot ← analysis.place_slot(self.mtree, place_id)
+        let string base ← self.slot_scalar_name_in(self.cur_fn_node, slot)
+        return typed_name(base, sc)
+    }
+
+    fn operand_kind_silent(int op_id) → mir.TypeClass {
+        let string slot ← analysis.operand_slot(self.mtree, op_id)
+
+        if slot ≢ "" and slot ∈ self.slot_types then return self.classify_kind_for(self.slot_types[slot], slot.starts_with("T:"))
+
+        return mir.TypeClass { kind = mir.KIND_ERR, scalar = mir.SCALAR_NONE, sized = false, exact_bits = 0, rows = 0, cols = 0, err_category = "", err_shape = "" }
+    }
+
+    fn operand_is_exact(int op_id) → bool {
+        let mir.TypeClass tc ← self.operand_kind_silent(op_id)
+        return tc.kind ≡ mir.KIND_SCALAR and tc.scalar ≡ mir.SCALAR_EXACT_INT
+    }
+
+    # Materialize any integer operand (exact slot, native int, or constant) into
+    # an exact limb slot; uses `fallback_tag` (`"OP_L"` / `"OP_R"`) when promoting.
+    fn materialize_exact_operand(int op_id, string fallback_tag) → int {
+        let string otag ← mir.variant_tag(self.mtree, op_id)
+        let int inner ← mir.variant_newtype(self.mtree, op_id)
+
+        if otag ≡ "Constant" {
+            let string ctag ← mir.variant_tag(self.mtree, inner)
+            let int cval ← mir.variant_newtype(self.mtree, inner)
+
+            if ctag ≡ "Int" or ctag ≡ "UInt" {
+                let int slot ← self.ex.alloc_slot(self.namer, fallback_tag)
+                self.sync_namer_err()
+                self.ex.emit_load_decimal(self.lst, slot, mir.parse_decimal_atom(self.mtree, cval))
+                return slot
+            }
+
+            self.fail_not_yet("non-integer constant in exact integer expression")
+            return -1
+        }
+
+        let string slot_key ← analysis.operand_slot(self.mtree, op_id)
+
+        if slot_key ≢ "" and self.operand_is_exact(op_id) then return self.exact_slot_for(self.cur_fid, slot_key)
+
+        let AtomRes native ← self.expr_operand(op_id)
+
+        if ¬native.ok then return -1
+
+        if native.scalar ≢ mir.SCALAR_INT {
+            self.fail_not_yet("non-integer operand in exact integer expression")
+            return -1
+        }
+
+        let int slot ← self.ex.alloc_slot(self.namer, fallback_tag)
+        self.sync_namer_err()
+        self.ex.emit_from_float(self.lst, slot, native.text)
+        return slot
+    }
+
+    # --- Operands & folding ---
+    fn expr_operand(int op_id) → AtomRes {
+        let int tid ← analysis.operand_temp_id(self.mtree, op_id)
+
+        if tid ≽ 0 {
+            let string tkey ← names.temp_slot(tid)
+
+            if tkey ∈ self.expressions {
+                let Folded f ← self.expressions[tkey]
+                return AtomRes { text = f.text, scalar = f.scalar, ok = true }
+            }
+        }
+
+        return self.atom_operand(op_id)
+    }
+
+    fn atom_operand(int op_id) → AtomRes {
+        let string tag ← mir.variant_tag(self.mtree, op_id)
+        let int inner ← mir.variant_newtype(self.mtree, op_id)
+
+        if tag ≡ "Constant" then return self.constant_atom(inner)
+
+        if tag ≡ "Temp" {
+            let int tid ← mir.parse_int_atom(self.mtree, inner)
+            let string tkey ← names.temp_slot(tid)
+
+            if tkey ∈ self.const_temps then return self.constant_atom(self.const_temps[tkey])
+
+            if tkey ∈ self.expressions {
+                let Folded f ← self.expressions[tkey]
+                return AtomRes { text = wrap_atom(f.text), scalar = f.scalar, ok = true }
+            }
+
+            if ¬(tkey ∈ self.slot_types) {
+                self.fail_unsupported("place with no declared type")
+                return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+            }
+
+            let mir.TypeClass tc ← self.classify_scalar_for(self.slot_types[tkey], true)
+
+            if tc.kind ≡ mir.KIND_ERR {
+                self.fail_from_type(tc)
+                return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+            }
+
+            if tc.scalar ≡ mir.SCALAR_UNIT {
+                self.fail_unsupported("use of a vacuum value")
+                return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+            }
+
+            let string vname ← typed_name(self.slot_scalar_name_in(self.cur_fn_node, tkey), tc.scalar)
+            return AtomRes { text = vname, scalar = tc.scalar, ok = true }
+        }
+
+        if tag ≡ "Place" {
+            let AtomRes elem ← self.try_indexed_element(inner)
+
+            if self.has_err() then return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+
+            if elem.ok then return elem
+
+            let int cid ← self.inlined_constant_of_place(inner)
+
+            if cid ≽ 0 then return self.constant_atom(cid)
+
+            let int pt ← analysis.plain_temp_id(self.mtree, inner)
+
+            if pt ≽ 0 {
+                let string ptk ← names.temp_slot(pt)
+
+                if ptk ∈ self.expressions {
+                    let Folded f ← self.expressions[ptk]
+                    return AtomRes { text = wrap_atom(f.text), scalar = f.scalar, ok = true }
+                }
+            }
+
+            let int sc ← self.place_scalar_kind(inner)
+
+            if self.has_err() then return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+
+            if sc ≡ mir.SCALAR_UNIT {
+                self.fail_unsupported("use of a vacuum value")
+                return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+            }
+
+            let string vname ← self.place_var_name(inner)
+            return AtomRes { text = vname, scalar = sc, ok = true }
+        }
+
+        self.fail_not_yet("value-id operand")
+        return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+    }
+
+    fn fold_expression(int place_id, string text, int sc, string negated) → bool {
+        let int pt ← analysis.plain_temp_id(self.mtree, place_id)
+
+        if pt ≺ 0 then return false
+
+        let string tkey ← names.temp_slot(pt)
+
+        if ¬(tkey ∈ self.folded) then return false
+
+        if text.length() ≻ FOLD_LIMIT {
+            self.folded.delete(tkey)
+            return false
+        }
+
+        self.expressions[tkey] ← Folded { text = text, scalar = sc, negated = negated }
+        return true
+    }
+
+    fn try_fold_assign(int place_id, int val_id) → bool {
+        let int pt ← analysis.plain_temp_id(self.mtree, place_id)
+
+        if pt ≺ 0 or ¬(names.temp_slot(pt) ∈ self.folded) then return false
+
+        let int sc ← self.place_scalar_kind(place_id)
+
+        if self.has_err() then return false
+
+        let string expr ← self.value_expression(val_id)
+
+        if self.has_err() then return false
+
+        let string neg ← self.negated_comparison(val_id)
+
+        if self.has_err() then return false
+
+        return self.fold_expression(place_id, expr, sc, neg)
+    }
+
+    fn negated_comparison(int val_id) → string {
+        let int vkind ← mir.field_val(self.mtree, val_id, "kind")
+
+        if mir.variant_tag(self.mtree, vkind) ≢ "Binary" then return ""
+
+        let int body ← mir.variant_struct(self.mtree, vkind)
+        let string flipped ← flipped_comparison(mir.variant_tag(self.mtree, mir.field_val(self.mtree, body, "op")))
+
+        if flipped ≡ "" then return ""
+
+        let AtomRes l ← self.atom_operand(mir.field_val(self.mtree, body, "lhs"))
+        let AtomRes r ← self.atom_operand(mir.field_val(self.mtree, body, "rhs"))
+
+        if ¬l.ok or ¬r.ok then return ""
+
+        return "§§§"(l.text, flipped, r.text)
+    }
+
+    fn negated_condition(int cond_op, string text) → string {
+        let int tid ← analysis.operand_temp_id(self.mtree, cond_op)
+
+        if tid ≽ 0 {
+            let string tkey ← names.temp_slot(tid)
+
+            if tkey ∈ self.expressions {
+                let Folded f ← self.expressions[tkey]
+
+                if f.negated ≢ "" then return f.negated
+            }
+        }
+
+        if is_atom_text(text) then return "NOT §"(text)
+
+        return "NOT (§)"(text)
+    }
+
+    # --- Expressions & Assignments ---
+    fn binary_text(string op, string l, int left, string r, int right, int result) → string {
+        if left ≢ right {
+            self.fail_not_yet("binary operator § on mixed § and §"(op, mir.scalar_debug_name(left), mir.scalar_debug_name(right)))
+            return ""
+        }
+
+        let bool numeric ← left ≡ mir.SCALAR_INT or left ≡ mir.SCALAR_FLOAT
+
+        if op ≡ "Add" and left ≡ mir.SCALAR_TEXT then return "§+§"(l, r)
+
+        if (op ≡ "Add" or op ≡ "Sub" or op ≡ "Mul") and numeric then return "§§§"(l, arithmetic_symbol(op), r)
+
+        if op ≡ "Div" and left ≡ mir.SCALAR_INT and result ≡ mir.SCALAR_INT then return "INT(§/§)"(l, r)
+
+        if op ≡ "Div" and left ≡ mir.SCALAR_FLOAT then return "§/§"(l, r)
+
+        if op ≡ "Mod" and left ≡ mir.SCALAR_INT then return "§-INT(§/§)*§"(l, l, r, r)
+
+        if op ≡ "Eq" or op ≡ "NotEq" {
+            if left ≡ mir.SCALAR_UNIT {
+                self.fail_not_yet("binary operator § on §"(op, mir.scalar_debug_name(left)))
+                return ""
+            }
+
+            return "§§§"(l, comparison_symbol(op), r)
+        }
+
+        if (op ≡ "Lt" or op ≡ "Gt" or op ≡ "LtEq" or op ≡ "GtEq") and (numeric or left ≡ mir.SCALAR_TEXT) then return "§§§"(l, comparison_symbol(op), r)
+
+        if op ≡ "And" and left ≡ mir.SCALAR_BOOL then return "§ AND §"(l, r)
+
+        if op ≡ "Or" and left ≡ mir.SCALAR_BOOL then return "§ OR §"(l, r)
+
+        self.fail_not_yet("binary operator § on §"(op, mir.scalar_debug_name(left)))
+        return ""
+    }
+
+    fn value_expression(int val_id) → string {
+        let int vkind ← mir.field_val(self.mtree, val_id, "kind")
+        let string vtag ← mir.variant_tag(self.mtree, vkind)
+
+        if vtag ≡ "Operand" {
+            let AtomRes res ← self.expr_operand(mir.variant_newtype(self.mtree, vkind))
+            return res.text
+        }
+
+        if vtag ≡ "Unary" {
+            let int body ← mir.variant_struct(self.mtree, vkind)
+            let string op ← mir.variant_tag(self.mtree, mir.field_val(self.mtree, body, "op"))
+            let AtomRes a ← self.atom_operand(mir.field_val(self.mtree, body, "operand"))
+
+            if ¬a.ok then return ""
+
+            if op ≡ "Neg" and (a.scalar ≡ mir.SCALAR_INT or a.scalar ≡ mir.SCALAR_FLOAT) then return "-§"(a.text)
+
+            if op ≡ "Not" and a.scalar ≡ mir.SCALAR_BOOL then return "NOT §"(a.text)
+
+            self.fail_not_yet("unary operator § on §"(op, mir.scalar_debug_name(a.scalar)))
+            return ""
+        }
+
+        if vtag ≡ "Binary" {
+            let int body ← mir.variant_struct(self.mtree, vkind)
+            let string op ← mir.variant_tag(self.mtree, mir.field_val(self.mtree, body, "op"))
+            let int res_ty ← mir.mir_ty_semantic(self.mtree, mir.field_val(self.mtree, val_id, "ty"))
+            let mir.TypeClass rtc ← self.classify_scalar_for(res_ty, true)
+
+            if rtc.kind ≡ mir.KIND_ERR {
+                self.fail_from_type(rtc)
+                return ""
+            }
+
+            let AtomRes l ← self.atom_operand(mir.field_val(self.mtree, body, "lhs"))
+            let AtomRes r ← self.atom_operand(mir.field_val(self.mtree, body, "rhs"))
+
+            if ¬l.ok or ¬r.ok then return ""
+
+            return self.binary_text(op, l.text, l.scalar, r.text, r.scalar, rtc.scalar)
+        }
+
+        if vtag ≡ "Option" {
+            let int opt_id ← mir.variant_newtype(self.mtree, vkind)
+            let string otag ← mir.variant_tag(self.mtree, opt_id)
+
+            if otag ≡ "Some" {
+                let AtomRes a ← self.atom_operand(mir.variant_newtype(self.mtree, opt_id))
+
+                if ¬a.ok then return ""
+
+                if mir.is_numeric_scalar(a.scalar) then return a.text
+
+                self.fail_not_yet("optional value of a non-number")
+                return ""
+            }
+
+            if otag ≡ "Coalesce" {
+                let int obody ← mir.variant_struct(self.mtree, opt_id)
+                let AtomRes fb ← self.atom_operand(mir.field_val(self.mtree, obody, "fallback"))
+                let AtomRes val ← self.atom_operand(mir.field_val(self.mtree, obody, "value"))
+
+                if ¬fb.ok or ¬val.ok then return ""
+
+                if mir.is_numeric_scalar(fb.scalar) and mir.is_numeric_scalar(val.scalar) then return val.text
+
+                self.fail_not_yet("optional value of a non-number")
+                return ""
+            }
+
+            self.fail_not_yet("optional value (only some and coalesce)")
+            return ""
+        }
+
+        if vtag ≡ "Closure" {
+            self.fail_not_yet("closure")
+            return ""
+        }
+
+        if vtag ≡ "TensorExtent" {
+            self.fail_not_yet("tensor extent")
+            return ""
+        }
+
+        self.fail_not_yet("value §"(vtag))
+        return ""
+    }
+
+    fn emit_exact_value_into(int dst_slot, int val_id) → void {
+        let int vkind ← mir.field_val(self.mtree, val_id, "kind")
+        let string vtag ← mir.variant_tag(self.mtree, vkind)
+
+        if vtag ≡ "Operand" {
+            let int src_slot ← self.materialize_exact_operand(mir.variant_newtype(self.mtree, vkind), "OP_L")
+
+            if self.has_err() {
+                return
+            }
+
+            self.ex.emit_copy(self.lst, src_slot, dst_slot)
+            return
+        }
+
+        if vtag ≡ "Unary" {
+            let int body ← mir.variant_struct(self.mtree, vkind)
+            let string op ← mir.variant_tag(self.mtree, mir.field_val(self.mtree, body, "op"))
+
+            if op ≢ "Neg" {
+                self.fail_not_yet("unary operator § on Int"(op))
+                return
+            }
+
+            let int src_slot ← self.materialize_exact_operand(mir.field_val(self.mtree, body, "operand"), "OP_L")
+
+            if self.has_err() {
+                return
+            }
+
+            self.ex.emit_neg(self.lst, src_slot, dst_slot)
+            return
+        }
+
+        if vtag ≡ "Binary" {
+            let int body ← mir.variant_struct(self.mtree, vkind)
+            let string op ← mir.variant_tag(self.mtree, mir.field_val(self.mtree, body, "op"))
+            let int lslot ← self.materialize_exact_operand(mir.field_val(self.mtree, body, "lhs"), "OP_L")
+            let int rslot ← self.materialize_exact_operand(mir.field_val(self.mtree, body, "rhs"), "OP_R")
+
+            if self.has_err() {
+                return
+            }
+
+            if op ≡ "Add" {
+                self.ex.emit_add(self.lst, lslot, rslot, dst_slot)
+                return
+            }
+
+            if op ≡ "Sub" {
+                self.ex.emit_sub(self.lst, lslot, rslot, dst_slot)
+                return
+            }
+
+            if op ≡ "Mul" {
+                self.ex.emit_mul(self.lst, lslot, rslot, dst_slot)
+                return
+            }
+
+            if op ≡ "Div" {
+                self.ex.emit_div(self.lst, lslot, rslot, dst_slot)
+                return
+            }
+
+            if op ≡ "Mod" {
+                self.ex.emit_mod(self.lst, lslot, rslot, dst_slot)
+                return
+            }
+
+            self.fail_not_yet("binary operator § on Int"(op))
+            return
+        }
+
+        self.fail_not_yet("exact integer value §"(vtag))
+    }
+
+    fn value_touches_exact(int val_id) → bool {
+        let int vkind ← mir.field_val(self.mtree, val_id, "kind")
+        let string vtag ← mir.variant_tag(self.mtree, vkind)
+
+        if vtag ≡ "Operand" then return self.operand_is_exact(mir.variant_newtype(self.mtree, vkind))
+
+        if vtag ≡ "Unary" {
+            let int body ← mir.variant_struct(self.mtree, vkind)
+            return self.operand_is_exact(mir.field_val(self.mtree, body, "operand"))
+        }
+
+        if vtag ≡ "Binary" {
+            let int body ← mir.variant_struct(self.mtree, vkind)
+            return self.operand_is_exact(mir.field_val(self.mtree, body, "lhs")) or self.operand_is_exact(mir.field_val(self.mtree, body, "rhs"))
+        }
+
+        return false
+    }
+
+    fn emit_exact_assign(int place_id, int val_id) → void {
+        let string dst_key ← analysis.place_slot(self.mtree, place_id)
+        let int dst_slot ← self.exact_slot_for(self.cur_fid, dst_key)
+
+        if self.has_err() {
+            return
+        }
+
+        self.emit_exact_value_into(dst_slot, val_id)
+    }
+
+    fn emit_assign(int place_id, int val_id) → void {
+        let mir.TypeClass tc ← self.place_class(place_id)
+
+        if self.has_err() {
+            return
+        }
+
+        if tc.kind ≢ mir.KIND_SCALAR {
+            self.emit_assign_aggregate(place_id, val_id, tc)
+            return
+        }
+
+        if tc.scalar ≡ mir.SCALAR_EXACT_INT {
+            self.emit_exact_assign(place_id, val_id)
+            return
+        }
+
+        # Check for exact-integer comparison producing a native bool.
+        let int vkind ← mir.field_val(self.mtree, val_id, "kind")
+
+        if tc.scalar ≡ mir.SCALAR_BOOL and mir.variant_tag(self.mtree, vkind) ≡ "Binary" {
+            let int body ← mir.variant_struct(self.mtree, vkind)
+            let string op ← mir.variant_tag(self.mtree, mir.field_val(self.mtree, body, "op"))
+            let int lhs ← mir.field_val(self.mtree, body, "lhs")
+            let int rhs ← mir.field_val(self.mtree, body, "rhs")
+
+            if is_comparison_op(op) and (self.operand_is_exact(lhs) or self.operand_is_exact(rhs)) {
+                let int lslot ← self.materialize_exact_operand(lhs, "OP_L")
+                let int rslot ← self.materialize_exact_operand(rhs, "OP_R")
+
+                if self.has_err() {
+                    return
+                }
+
+                self.ex.emit_cmp(self.lst, lslot, rslot)
+                let string target ← self.place_var_name(place_id)
+                self.lst.text("§=§ § 0"(target, self.ex.var_m, comparison_symbol(op)))
+                return
+            }
+        }
+
+        # Exact-integer operation whose result narrows into a native `int` slot
+        # (for example `(a + 10) % d` where the remainder fits in `int`).
+        if tc.scalar ≡ mir.SCALAR_INT and self.value_touches_exact(val_id) {
+            let int tmp_slot ← self.exact_slot_for(self.cur_fid, "NARROW")
+
+            if self.has_err() {
+                return
+            }
+
+            self.emit_exact_value_into(tmp_slot, val_id)
+
+            if self.has_err() {
+                return
+            }
+
+            let string target ← self.place_var_name(place_id)
+
+            if self.has_err() {
+                return
+            }
+
+            self.ex.emit_to_float(self.lst, tmp_slot, target)
+            return
+        }
+
+        let string target ← self.place_var_name(place_id)
+        let string expr ← self.value_expression(val_id)
+
+        if self.has_err() {
+            return
+        }
+
+        self.lst.text("§=§"(target, expr))
+    }
+
+    # --- Terminators ---
+    fn emit_terminator(int tkind, int next_bid) → void {
+        let string tag ← mir.variant_tag(self.mtree, tkind)
+
+        if tag ≡ "Goto" {
+            let int target ← mir.parse_int_atom(self.mtree, mir.variant_newtype(self.mtree, tkind))
+
+            if target ≢ next_bid {
+                self.lst.jump("GOTO ", listing.block_label(self.cur_fid, target))
+            }
+
+            return
+        }
+
+        if tag ≡ "Branch" {
+            let int body ← mir.variant_struct(self.mtree, tkind)
+            let int cond ← mir.field_val(self.mtree, body, "condition")
+            let int then_b ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, body, "then_block"))
+            let int else_b ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, body, "else_block"))
+
+            if then_b ≡ else_b {
+                if then_b ≢ next_bid {
+                    self.lst.jump("GOTO ", listing.block_label(self.cur_fid, then_b))
+                }
+
+                return
+            }
+
+            let AtomRes c ← self.expr_operand(cond)
+
+            if ¬c.ok {
+                return
+            }
+
+            if c.scalar ≢ mir.SCALAR_BOOL {
+                self.fail_unsupported("branch on a non-boolean value")
+                return
+            }
+
+            if c.text ≡ "-1" or c.text ≡ "0" {
+                let int target ← when c.text ≡ "0" then else_b else then_b
+
+                if target ≢ next_bid {
+                    self.lst.jump("GOTO ", listing.block_label(self.cur_fid, target))
+                }
+
+                return
+            }
+
+            if else_b ≡ next_bid {
+                self.lst.jump("IF § THEN "(c.text), listing.block_label(self.cur_fid, then_b))
+            }
+            elif then_b ≡ next_bid {
+                let string neg ← self.negated_condition(cond, c.text)
+                self.lst.jump("IF § THEN "(neg), listing.block_label(self.cur_fid, else_b))
+            }
+            else {
+                self.lst.jump("IF § THEN "(c.text), listing.block_label(self.cur_fid, then_b))
+                self.lst.jump("GOTO ", listing.block_label(self.cur_fid, else_b))
+            }
+
+            return
+        }
+
+        if tag ≡ "Return" {
+            let int val ← mir.variant_newtype(self.mtree, tkind)
+            let int ret_ty ← mir.mir_ty_semantic(self.mtree, mir.field_val(self.mtree, self.cur_fn_node, "return_ty"))
+            let mir.TypeClass rtc ← mir.classify_kind(self.htree, self.type_nodes, self.index_nodes, ret_ty)
+
+            if ¬mir.is_nil(self.mtree, val) {
+                if rtc.kind ≡ mir.KIND_TENSOR {
+                    self.copy_tensor_to_slot(val, self.cur_fn_node, names.result_slot(), rtc)
+
+                    if self.has_err() {
+                        return
+                    }
+                }
+                elif rtc.kind ≡ mir.KIND_SCALAR and rtc.scalar ≡ mir.SCALAR_EXACT_INT {
+                    let int src ← self.materialize_exact_operand(val, "OP_L")
+                    let int dst ← self.exact_slot_for(self.cur_fid, names.result_slot())
+
+                    if self.has_err() {
+                        return
+                    }
+
+                    self.ex.emit_copy(self.lst, src, dst)
+                }
+                else {
+                    let AtomRes rv ← self.expr_operand(val)
+
+                    if ¬rv.ok {
+                        return
+                    }
+
+                    if rv.scalar ≢ rtc.scalar {
+                        self.fail_unsupported("return of a mismatched value")
+                        return
+                    }
+
+                    let string rname ← typed_name(self.slot_scalar_name_in(self.cur_fn_node, names.result_slot()), rtc.scalar)
+                    self.lst.text("§=§"(rname, rv.text))
+                }
+            }
+
+            self.lst.text(when self.cur_fid ≡ self.entry_id then "END" else "RETURN")
+            return
+        }
+
+        if tag ≡ "Unreachable" {
+            self.lst.text("STOP")
+            return
+        }
+
+        if tag ≡ "Switch" {
+            let int body ← mir.variant_struct(self.mtree, tkind)
+            let AtomRes sv ← self.atom_operand(mir.field_val(self.mtree, body, "value"))
+
+            if ¬sv.ok {
+                return
+            }
+
+            if sv.scalar ≢ mir.SCALAR_INT and sv.scalar ≢ mir.SCALAR_TEXT {
+                self.fail_not_yet("switch on other than an integer or text value")
+                return
+            }
+
+            for from sexp.kids_of(self.mtree, mir.field_val(self.mtree, body, "cases")) let case_id {
+                let AtomRes ca ← self.constant_atom(mir.field_val(self.mtree, case_id, "value"))
+
+                if ¬ca.ok {
+                    return
+                }
+
+                if ca.scalar ≢ sv.scalar {
+                    self.fail_unsupported("switch case of a different kind than its value")
+                    return
+                }
+
+                let int tgt ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, case_id, "target"))
+                self.lst.jump("IF §=§ THEN "(sv.text, ca.text), listing.block_label(self.cur_fid, tgt))
+            }
+
+            let int def_b ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, body, "default"))
+
+            if def_b ≢ next_bid {
+                self.lst.jump("GOTO ", listing.block_label(self.cur_fid, def_b))
+            }
+
+            return
+        }
+
+        if tag ≡ "ReturnThread" {
+            self.fail_not_yet("return_thread_lowering_pending")
+            return
+        }
+
+        if tag ≡ "ReturnError" or tag ≡ "TryCall" {
+            self.fail_not_yet("error channel (§)"(tag))
+            return
+        }
+
+        self.fail_not_yet("terminator §"(tag))
+    }
+
+    # --- Function calls ---
+    fn emit_call(int body) → void {
+        let int cnode ← self.resolve_callee(mir.field_val(self.mtree, body, "callee"))
+
+        if self.has_err() {
+            return
+        }
+
+        let int cfid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, cnode, "id"))
+        let list<int> params ← sexp.kids_of(self.mtree, mir.field_val(self.mtree, cnode, "params"))
+        let list<int> args ← sexp.kids_of(self.mtree, mir.field_val(self.mtree, body, "args"))
+
+        if params.length() ≢ args.length() {
+            self.fail_unsupported("call with a mismatched argument count")
+            return
+        }
+
+        for range 0 ‥ params.length() let pi {
+            let int p_ty ← mir.mir_ty_semantic(self.mtree, mir.field_val(self.mtree, params[pi], "ty"))
+            let int plocal ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, params[pi], "local"))
+            let mir.TypeClass ptc ← mir.classify_kind(self.htree, self.type_nodes, self.index_nodes, p_ty)
+
+            if ptc.kind ≡ mir.KIND_TENSOR {
+                self.copy_tensor_to_slot(args[pi], cnode, names.local_slot(plocal), ptc)
+
+                if self.has_err() {
+                    return
+                }
+
+                continue
+            }
+
+            if ptc.kind ≡ mir.KIND_SCALAR and ptc.scalar ≡ mir.SCALAR_EXACT_INT {
+                let int src ← self.materialize_exact_operand(args[pi], "OP_L")
+                let int dst ← self.exact_slot_for(cfid, names.local_slot(plocal))
+
+                if self.has_err() {
+                    return
+                }
+
+                self.ex.emit_copy(self.lst, src, dst)
+                continue
+            }
+
+            let AtomRes av ← self.expr_operand(args[pi])
+
+            if ¬av.ok {
+                return
+            }
+
+            if av.scalar ≢ ptc.scalar {
+                self.fail_unsupported("call with a mismatched argument kind")
+                return
+            }
+
+            let string pname ← typed_name(self.slot_scalar_name_in(cnode, names.local_slot(plocal)), av.scalar)
+            self.lst.text("§=§"(pname, av.text))
+        }
+
+        self.lst.jump("GOSUB ", listing.fn_label(cfid))
+        let int dest ← mir.field_val(self.mtree, body, "destination")
+
+        if ¬mir.is_nil(self.mtree, dest) {
+            let int rty ← mir.mir_ty_semantic(self.mtree, mir.field_val(self.mtree, cnode, "return_ty"))
+            let mir.TypeClass rtc ← mir.classify_kind(self.htree, self.type_nodes, self.index_nodes, rty)
+
+            if rtc.kind ≡ mir.KIND_TENSOR {
+                let TensorInfo to ← self.tensor_destination(dest)
+
+                if ¬to.ok {
+                    return
+                }
+
+                if ¬self.check_same_tensor_layout(rtc.scalar, rtc.sized, rtc.rows, rtc.cols, to) {
+                    return
+                }
+
+                let string from_arr ← self.array_name_for(cnode, names.result_slot(), rtc.rows, rtc.cols)
+                self.copy_array(from_arr, to.name, rtc.rows, rtc.cols)
+                return
+            }
+
+            if rtc.scalar ≡ mir.SCALAR_UNIT {
+                self.fail_unsupported("use of a call that returns nothing")
+                return
+            }
+
+            if rtc.scalar ≡ mir.SCALAR_EXACT_INT {
+                let int src ← self.exact_slot_for(cfid, names.result_slot())
+                let int dst ← self.exact_slot_for(self.cur_fid, analysis.place_slot(self.mtree, dest))
+                self.ex.emit_copy(self.lst, src, dst)
+                return
+            }
+
+            let int dsc ← self.place_scalar_kind(dest)
+
+            if self.has_err() {
+                return
+            }
+
+            let string rvar ← typed_name(self.slot_scalar_name_in(cnode, names.result_slot()), dsc)
+
+            if self.fold_expression(dest, rvar, dsc, "") {
+                return
+            }
+
+            let string target ← self.place_var_name(dest)
+            self.lst.text("§=§"(target, rvar))
+        }
+    }
+
+    # --- Runtime calls ---
+    fn emit_runtime_call(int body) → void {
+        let int dest_raw ← mir.field_val(self.mtree, body, "destination")
+        let int dest ← when mir.is_nil(self.mtree, dest_raw) then -1 else dest_raw
+        let int call_id ← mir.field_val(self.mtree, body, "call")
+        let int intr ← mir.field_val(self.mtree, call_id, "intrinsic")
+        let list<int> args ← sexp.kids_of(self.mtree, mir.field_val(self.mtree, call_id, "args"))
+        let string itag ← mir.variant_tag(self.mtree, intr)
+
+        if itag ≡ "Provider" {
+            let int provider ← mir.variant_newtype(self.mtree, intr)
+            let int module_id ← mir.field_val(self.mtree, provider, "module")
+
+            if module_id ≺ 0 or ¬sexp.is_list(self.mtree, module_id) {
+                self.fail_unsupported("malformed console provider")
+                return
+            }
+
+            let list<int> module_parts ← sexp.kids_of(self.mtree, module_id)
+            let int name_id ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, provider, "name"))
+            let string provider_name ← self.sym_str(name_id)
+
+            # HIR 167 removed the legacy Output expression.  Canonical console
+            # calls arrive as Provider(Package { module: ["norma:console",
+            # "console"], name: "print" }).  Match the complete provider
+            # identity so an unrelated provider is never silently emitted as
+            # BASIC output.
+            if module_parts.length() ≡ 2 and self.sym_str(mir.parse_int_atom(self.mtree, module_parts[0])) ≡ "norma:console" and self.sym_str(mir.parse_int_atom(self.mtree, module_parts[1])) ≡ "console" and provider_name ≡ "print" {
+                if args.length() ≡ 1 {
+                    let string source_slot ← analysis.operand_slot(self.mtree, args[0])
+
+                    if source_slot ∈ self.exact_format_sources {
+                        self.emit_print([self.exact_format_sources[source_slot]])
+                        return
+                    }
+                }
+
+                self.emit_print(args)
+                return
+            }
+
+            self.fail_unsupported("console provider §"(provider_name))
+            return
+        }
+
+        if itag ≡ "Diagnostic" {
+            let string dtag ← mir.variant_tag(self.mtree, mir.variant_newtype(self.mtree, intr))
+
+            if dtag ≡ "Print" {
+                self.emit_print(args)
+                return
+            }
+
+            self.fail_not_yet("diagnostic channel § (only print is mapped)"(dtag))
+            return
+        }
+
+        if itag ≡ "Assert" {
+            if args.length() ≡ 0 {
+                self.fail_unsupported("assert without a condition")
+                return
+            }
+
+            let AtomRes c ← self.expr_operand(args[0])
+
+            if ¬c.ok {
+                return
+            }
+
+            if c.scalar ≢ mir.SCALAR_BOOL {
+                self.fail_unsupported("assert on a non-boolean value")
+                return
+            }
+
+            self.lst.text("IF NOT (§) THEN X=1/0"(c.text))
+            return
+        }
+
+        if itag ≡ "Panic" or itag ≡ "Abort" {
+            if args.length() ≡ 0 {
+                self.fail_unsupported("panic without a message")
+                return
+            }
+
+            self.lst.text("X=1/0")
+            return
+        }
+
+        if itag ≡ "FormatString" {
+            let int fbody ← mir.variant_struct(self.mtree, intr)
+            let int tmpl_sym ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, fbody, "template"))
+            self.emit_format_string(dest, tmpl_sym, args)
+            return
+        }
+
+        if itag ≡ "Convert" {
+            self.emit_convert(dest, mir.variant_newtype(self.mtree, intr), args)
+            return
+        }
+
+        if itag ≡ "Duplicate" {
+            self.emit_duplicate(dest, args)
+            return
+        }
+
+        if itag ≡ "Collection" {
+            let string ctag ← mir.variant_tag(self.mtree, mir.variant_newtype(self.mtree, intr))
+
+            if ctag ≡ "Length" {
+                self.emit_length(dest, args)
+                return
+            }
+
+            self.emit_tensor_collection(dest, call_id, ctag, args)
+            return
+        }
+
+        if itag ≡ "TensorLift" {
+            let string ltag ← mir.variant_tag(self.mtree, mir.variant_newtype(self.mtree, intr))
+            self.emit_tensor_lift(dest, ltag, args)
+            return
+        }
+
+        if itag ≡ "GpuBuiltin" {
+            let string btag ← mir.variant_tag(self.mtree, mir.variant_newtype(self.mtree, intr))
+            self.fail_not_yet("kernel builtin §"(btag.lowercase()))
+            return
+        }
+
+        mut string iname ← "of this kind"
+
+        switch itag {
+            case "FormatValue" {
+                iname ← "text formatting"
+            }
+            case "Provider" {
+                iname ← "library call"
+            }
+            case "ReadLine" {
+                iname ← "line input"
+            }
+            case "ThreadReduce" {
+                iname ← "distributed sum-reduce"
+            }
+            case "Scan" {
+                iname ← "ordered scan"
+            }
+        }
+
+        self.fail_not_yet("runtime operation §"(iname))
+    }
+
+    fn emit_print(list<int> args) → void {
+        if args.length() ≢ 1 {
+            self.fail_not_yet("print with other than one argument")
+            return
+        }
+
+        if self.operand_kind_silent(args[0]).kind ≡ mir.KIND_TENSOR {
+            self.fail_not_yet("print of a whole tensor value (print its elements by index)")
+            return
+        }
+
+        if self.operand_is_exact(args[0]) {
+            let int slot ← self.materialize_exact_operand(args[0], "OP_L")
+
+            if ¬self.has_err() {
+                self.ex.emit_print(self.lst, slot)
+            }
+
+            return
+        }
+
+        let AtomRes a ← self.expr_operand(args[0])
+
+        if ¬a.ok {
+            return
+        }
+
+        if a.scalar ≡ mir.SCALAR_BOOL {
+            let AtomRes yes ← self.text_atom(self.true_word)
+            let AtomRes no ← self.text_atom(self.false_word)
+
+            if ¬yes.ok or ¬no.ok {
+                return
+            }
+
+            let int ylen ← self.true_word.length()
+            let int nlen ← self.false_word.length()
+            self.lst.text("PRINT MID$(§+§,1-(§)*§,§*((§)+1)-§*(§))"(no.text, yes.text, a.text, nlen, nlen, a.text, ylen, a.text))
+            return
+        }
+
+        if a.scalar ≢ mir.SCALAR_INT and a.scalar ≢ mir.SCALAR_FLOAT and a.scalar ≢ mir.SCALAR_TEXT {
+            self.fail_not_yet("print of a § value (only numbers and text)"(mir.scalar_debug_name(a.scalar)))
+            return
+        }
+
+        self.lst.text("PRINT §"(a.text))
+    }
+
+    fn emit_format_string(int dest, int tmpl_sym, list<int> args) → void {
+        if dest ≺ 0 {
+            self.fail_unsupported("text formatting without a destination")
+            return
+        }
+
+        let string tmpl ← self.sym_str(tmpl_sym)
+
+        # A single-hole exact integer cannot be converted through BASIC's
+        # float carrier without losing low bits. Defer it to the following
+        # console Provider call, which prints the original exact operand.
+        if tmpl ≡ "§" and args.length() ≡ 1 and self.operand_is_exact(args[0]) {
+            let string dest_slot ← analysis.place_slot(self.mtree, dest)
+
+            if dest_slot ≡ "" {
+                self.fail_unsupported("exact format without a temporary destination")
+                return
+            }
+
+            self.exact_format_sources[dest_slot] ← args[0]
+            return
+        }
+
+        mut list<char> chars ← []
+
+        for from tmpl let ch {
+            chars.append(ch)
+        }
+
+        mut list<string> parts ← []
+        mut list<string> lit_buf ← []
+        mut int i ← 0
+        mut int next_arg ← 0
+
+        for ∞ while i ≺ chars.length() {
+            if chars[i] ↦ string ≢ "§" {
+                lit_buf.append(chars[i] ↦ string)
+                i ← i + 1
+                continue
+            }
+
+            i ← i + 1
+            mut list<string> digits ← []
+
+            for ∞ while i ≺ chars.length() and chars[i] ≽ '0' and chars[i] ≼ '9' {
+                digits.append(chars[i] ↦ string)
+                i ← i + 1
+            }
+
+            if lit_buf.length() ≻ 0 {
+                let AtomRes la ← self.text_atom(lit_buf.join(""))
+
+                if ¬la.ok {
+                    return
+                }
+
+                parts.append(la.text)
+                lit_buf ← []
+            }
+
+            let string idx_str ← digits.join("")
+            mut int arg_idx ← -1
+
+            if idx_str ≡ "" {
+                arg_idx ← next_arg
+                next_arg ← next_arg + 1
+            }
+            else {
+                arg_idx ↤ idx_str ⊥ (-1)
+            }
+
+            if arg_idx ≽ 0 and arg_idx ≺ args.length() {
+                let AtomRes h ← self.expr_operand(args[arg_idx])
+
+                if ¬h.ok {
+                    return
+                }
+
+                if h.scalar ≡ mir.SCALAR_TEXT {
+                    parts.append(h.text)
+                }
+                elif h.scalar ≡ mir.SCALAR_INT {
+                    parts.append("MID$(STR$(§),1-(§>=0))"(h.text, h.text))
+                }
+                elif h.scalar ≡ mir.SCALAR_FLOAT {
+                    parts.append("MID$(STR$(§),1-(§>=0))"(h.text, h.text))
+                }
+                elif h.scalar ≡ mir.SCALAR_BOOL {
+                    let AtomRes yes ← self.text_atom(self.true_word)
+                    let AtomRes no ← self.text_atom(self.false_word)
+
+                    if ¬yes.ok or ¬no.ok {
+                        return
+                    }
+
+                    let int ylen ← self.true_word.length()
+                    let int nlen ← self.false_word.length()
+                    parts.append("MID$(§+§,1-(§)*§,§*((§)+1)-§*(§))"(no.text, yes.text, h.text, nlen, nlen, h.text, ylen, h.text))
+                }
+                else {
+                    self.fail_not_yet("format template hole of a type BASIC cannot render exactly (only int and text)")
+                    return
+                }
+            }
+            else {
+                let AtomRes fa ← self.text_atom("§"("§" + idx_str))
+
+                if ¬fa.ok {
+                    return
+                }
+
+                parts.append(fa.text)
+            }
+        }
+
+        if lit_buf.length() ≻ 0 {
+            let AtomRes la ← self.text_atom(lit_buf.join(""))
+
+            if ¬la.ok {
+                return
+            }
+
+            parts.append(la.text)
+        }
+
+        let string target ← self.place_var_name(dest)
+
+        if self.has_err() {
+            return
+        }
+
+        if parts.length() ≡ 0 {
+            self.lst.text("§=\"\""(target))
+            return
+        }
+
+        for range 0 ‥ parts.length() let pi {
+            if pi ≡ 0 {
+                self.lst.text("§=§"(target, parts[pi]))
+            }
+            else {
+                self.lst.text("§=§+§"(target, target, parts[pi]))
+            }
+        }
+    }
+
+    fn emit_length(int dest, list<int> args) → void {
+        if dest ≺ 0 or args.length() ≢ 1 {
+            self.fail_not_yet("collection operation Length")
+            return
+        }
+
+        let mir.TypeClass okind ← self.operand_kind_silent(args[0])
+
+        if okind.kind ≡ mir.KIND_LIST {
+            let list<string> atoms ← self.get_list_atoms(args[0])
+
+            if self.has_err() {
+                return
+            }
+
+            let string len_str ← "§"(atoms.length())
+
+            if self.fold_expression(dest, len_str, mir.SCALAR_INT, "") {
+                return
+            }
+
+            let string target ← self.place_var_name(dest)
+            self.lst.text("§=§"(target, len_str))
+            return
+        }
+
+        if okind.kind ≢ mir.KIND_ERR and okind.kind ≢ mir.KIND_SCALAR {
+            self.fail_not_yet("collection operation Length")
+            return
+        }
+
+        let AtomRes a ← self.expr_operand(args[0])
+
+        if ¬a.ok {
+            return
+        }
+
+        if a.scalar ≢ mir.SCALAR_TEXT {
+            self.fail_not_yet("collection operation Length")
+            return
+        }
+
+        let string expr ← "LEN(§)"(a.text)
+
+        if self.fold_expression(dest, expr, mir.SCALAR_INT, "") {
+            return
+        }
+
+        let string target ← self.place_var_name(dest)
+        self.lst.text("§=§"(target, expr))
+    }
+
+    fn emit_convert(int dest, int conv_id, list<int> args) → void {
+        let int rec ← mir.field_val(self.mtree, conv_id, "recovery")
+
+        if dest ≺ 0 or args.length() ≢ 1 or ¬mir.is_nil(self.mtree, rec) {
+            self.fail_not_yet("type conversion")
+            return
+        }
+
+        let int src_ty ← mir.mir_ty_semantic(self.mtree, mir.field_val(self.mtree, conv_id, "source_ty"))
+        let int tgt_ty ← mir.mir_ty_semantic(self.mtree, mir.field_val(self.mtree, conv_id, "target_ty"))
+        let mir.TypeClass stc ← self.classify_scalar_for(src_ty, true)
+        let mir.TypeClass ttc ← self.classify_scalar_for(tgt_ty, true)
+
+        if stc.kind ≡ mir.KIND_ERR {
+            self.fail_from_type(stc)
+            return
+        }
+
+        if ttc.kind ≡ mir.KIND_ERR {
+            self.fail_from_type(ttc)
+            return
+        }
+
+        let bool to_plain_int ← mir.is_plain_int(self.htree, self.type_nodes, tgt_ty)
+
+        # Exact-int conversions (exact <-> exact, native int -> exact, exact -> plain int / float / bool).
+        if stc.scalar ≡ mir.SCALAR_EXACT_INT or ttc.scalar ≡ mir.SCALAR_EXACT_INT {
+            if ttc.scalar ≡ mir.SCALAR_EXACT_INT and mir.is_int_scalar(stc.scalar) {
+                let int src_slot ← self.materialize_exact_operand(args[0], "OP_L")
+                let int dst_slot ← self.exact_slot_for(self.cur_fid, analysis.place_slot(self.mtree, dest))
+
+                if ¬self.has_err() {
+                    self.ex.emit_copy(self.lst, src_slot, dst_slot)
+                }
+
+                return
+            }
+
+            if stc.scalar ≡ mir.SCALAR_EXACT_INT and ttc.scalar ≡ mir.SCALAR_INT {
+                if ¬to_plain_int {
+                    self.fail_not_yet("store check of a sized integer (`x ↑`, `x ↓`, narrow arithmetic)")
+                    return
+                }
+
+                let int src_slot ← self.materialize_exact_operand(args[0], "OP_L")
+                let string target ← self.place_var_name(dest)
+
+                if ¬self.has_err() {
+                    self.ex.emit_to_float(self.lst, src_slot, target)
+                }
+
+                return
+            }
+
+            if stc.scalar ≡ mir.SCALAR_EXACT_INT and ttc.scalar ≡ mir.SCALAR_FLOAT {
+                let int src_slot ← self.materialize_exact_operand(args[0], "OP_L")
+                let string target ← self.place_var_name(dest)
+
+                if ¬self.has_err() {
+                    self.ex.emit_to_float(self.lst, src_slot, target)
+                }
+
+                return
+            }
+
+            if stc.scalar ≡ mir.SCALAR_EXACT_INT and ttc.scalar ≡ mir.SCALAR_BOOL {
+                let int src_slot ← self.materialize_exact_operand(args[0], "OP_L")
+                let string target ← self.place_var_name(dest)
+
+                if ¬self.has_err() {
+                    self.lst.text("§=(§(§)<>0)"(target, self.ex.arr_sign, src_slot))
+                }
+
+                return
+            }
+
+            self.fail_not_yet("type conversion")
+            return
+        }
+
+        let AtomRes a ← self.expr_operand(args[0])
+
+        if ¬a.ok {
+            return
+        }
+
+        let bool same_type ← src_ty ≡ tgt_ty
+        let bool sized_int ← a.scalar ≡ mir.SCALAR_INT and ¬to_plain_int
+        mut string out_expr ← ""
+
+        if a.scalar ≡ mir.SCALAR_INT and same_type and sized_int {
+            self.fail_not_yet("store check of a sized integer (`x ↑`, `x ↓`, narrow arithmetic)")
+            return
+        }
+        elif a.scalar ≡ mir.SCALAR_FLOAT and ttc.scalar ≡ mir.SCALAR_INT {
+            self.fail_not_yet("failable conversion of a float to int (out-of-range cannot trap)")
+            return
+        }
+        elif same_type and (a.scalar ≡ mir.SCALAR_INT or a.scalar ≡ mir.SCALAR_FLOAT or a.scalar ≡ mir.SCALAR_TEXT or a.scalar ≡ mir.SCALAR_BOOL) {
+            out_expr ← a.text
+        }
+        elif (a.scalar ≡ mir.SCALAR_INT or a.scalar ≡ mir.SCALAR_FLOAT) and ttc.scalar ≡ mir.SCALAR_BOOL {
+            out_expr ← "(§<>0)"(a.text)
+        }
+        elif a.scalar ≡ mir.SCALAR_TEXT and ttc.scalar ≡ mir.SCALAR_BOOL {
+            out_expr ← "(LEN(§)>0)"(a.text)
+        }
+        elif a.scalar ≡ mir.SCALAR_BOOL and (ttc.scalar ≡ mir.SCALAR_INT or ttc.scalar ≡ mir.SCALAR_FLOAT) {
+            out_expr ← "(-§)"(a.text)
+        }
+        elif a.scalar ≡ mir.SCALAR_INT and ttc.scalar ≡ mir.SCALAR_INT and to_plain_int {
+            out_expr ← a.text
+        }
+        elif (a.scalar ≡ mir.SCALAR_FLOAT or a.scalar ≡ mir.SCALAR_INT) and ttc.scalar ≡ mir.SCALAR_FLOAT {
+            out_expr ← a.text
+        }
+        else {
+            self.fail_not_yet("type conversion")
+            return
+        }
+
+        if self.fold_expression(dest, out_expr, ttc.scalar, "") {
+            return
+        }
+
+        let string target ← self.place_var_name(dest)
+        self.lst.text("§=§"(target, out_expr))
+    }
+
+    # --- Tensors & Lists ---
+    fn array_name_for(int owner_node, string slot, int rows, int cols) → string {
+        let int ofid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, owner_node, "id"))
+        let string n ← self.namer.array(ofid, slot, self.hint_for_slot(owner_node, slot), tensor_dim_bounds(rows, cols))
+        self.sync_namer_err()
+        return n
+    }
+
+    fn tensor_operand(int op_id) → TensorInfo {
+        let string slot ← analysis.operand_slot(self.mtree, op_id)
+
+        if slot ≡ "" {
+            self.fail_not_yet("tensor operand that is not a variable")
+            return TensorInfo { name = "", elem = 0, sized = false, rows = 0, cols = 0, ok = false }
+        }
+
+        let mir.TypeClass tc ← self.operand_kind_silent(op_id)
+
+        if tc.kind ≢ mir.KIND_TENSOR {
+            self.fail_unsupported("tensor operation on a non-tensor")
+            return TensorInfo { name = "", elem = 0, sized = false, rows = 0, cols = 0, ok = false }
+        }
+
+        let string aname ← self.array_name_for(self.cur_fn_node, slot, tc.rows, tc.cols)
+        return TensorInfo { name = aname, elem = tc.scalar, sized = tc.sized, rows = tc.rows, cols = tc.cols, ok = ¬self.has_err() }
+    }
+
+    fn tensor_destination(int dest) → TensorInfo {
+        if dest ≺ 0 {
+            self.fail_unsupported("tensor operation with no destination")
+            return TensorInfo { name = "", elem = 0, sized = false, rows = 0, cols = 0, ok = false }
+        }
+
+        let mir.TypeClass tc ← self.place_class(dest)
+
+        if self.has_err() then return TensorInfo { name = "", elem = 0, sized = false, rows = 0, cols = 0, ok = false }
+
+        if tc.kind ≢ mir.KIND_TENSOR {
+            self.fail_unsupported("tensor result stored into a non-tensor")
+            return TensorInfo { name = "", elem = 0, sized = false, rows = 0, cols = 0, ok = false }
+        }
+
+        let string aname ← self.array_name_for(self.cur_fn_node, analysis.place_slot(self.mtree, dest), tc.rows, tc.cols)
+        return TensorInfo { name = aname, elem = tc.scalar, sized = tc.sized, rows = tc.rows, cols = tc.cols, ok = ¬self.has_err() }
+    }
+
+    fn check_same_tensor_layout(int f_elem, bool f_sized, int f_rows, int f_cols, TensorInfo to) → bool {
+        if f_elem ≡ to.elem and f_sized ≡ to.sized and f_rows ≡ to.rows and f_cols ≡ to.cols then return true
+
+        self.fail_unsupported("tensor of shape [§] § elements used as one of shape [§] §"(tensor_shape_atoms(f_rows, f_cols).join(", "), mir.scalar_debug_name(f_elem), tensor_shape_atoms(to.rows, to.cols).join(", "), mir.scalar_debug_name(to.elem)))
+        return false
+    }
+
+    fn emit_tensor_loop(int rows, int cols, string body_template) → void {
+        let string outer ← self.slot_scalar_name_in(self.cur_fn_node, names.loop_slot())
+        mut string sub ← outer
+        mut string inner ← ""
+
+        if cols ≢ 0 {
+            inner ← self.slot_scalar_name_in(self.cur_fn_node, names.inner_loop_slot())
+            sub ← "§,§"(outer, inner)
+        }
+
+        if self.has_err() {
+            return
+        }
+
+        self.lst.text("FOR §=0 TO §"(outer, rows - 1))
+
+        if cols ≢ 0 {
+            self.lst.text("FOR §=0 TO §"(inner, cols - 1))
+        }
+
+        self.lst.text(body_template.replace("@IDX@", sub))
+
+        if cols ≢ 0 {
+            self.lst.text("NEXT §"(inner))
+        }
+
+        self.lst.text("NEXT §"(outer))
+    }
+
+    fn copy_array(string from_arr, string to_arr, int rows, int cols) → void {
+        self.emit_tensor_loop(rows, cols, "§(@IDX@)=§(@IDX@)"(to_arr, from_arr))
+    }
+
+    fn copy_tensor_to_slot(int from_op, int owner_node, string slot, mir.TypeClass tc) → void {
+        let TensorInfo from_t ← self.tensor_operand(from_op)
+
+        if ¬from_t.ok {
+            return
+        }
+
+        let TensorInfo expected ← TensorInfo { name = "", elem = tc.scalar, sized = tc.sized, rows = tc.rows, cols = tc.cols, ok = true }
+
+        if ¬self.check_same_tensor_layout(from_t.elem, from_t.sized, from_t.rows, from_t.cols, expected) {
+            return
+        }
+
+        let string to_arr ← self.array_name_for(owner_node, slot, tc.rows, tc.cols)
+        self.copy_array(from_t.name, to_arr, tc.rows, tc.cols)
+    }
+
+    fn emit_construct(int dest, int agg_id) → void {
+        let string akind ← mir.variant_tag(self.mtree, mir.field_val(self.mtree, agg_id, "kind"))
+        let int fields ← mir.field_val(self.mtree, agg_id, "fields")
+
+        if mir.variant_tag(self.mtree, fields) ≢ "Ordered" {
+            self.fail_not_yet("aggregate construction (§)"(akind))
+            return
+        }
+
+        let list<int> items ← sexp.kids_of(self.mtree, mir.variant_newtype(self.mtree, fields))
+        let mir.TypeClass tc ← self.place_class(dest)
+
+        if self.has_err() {
+            return
+        }
+
+        if akind ≡ "Tensor" and tc.kind ≡ mir.KIND_SEED and items.length() ≡ 0 {
+            return
+        }
+
+        if akind ≡ "Tensor" and tc.kind ≡ mir.KIND_TENSOR and items.length() ≡ 0 {
+            let int pt ← analysis.plain_temp_id(self.mtree, dest)
+
+            if pt ≽ 0 {
+                self.seed_temps[names.temp_slot(pt)] ← true
+                return
+            }
+
+            self.fail_not_yet("tensor seed construct into a named slot")
+            return
+        }
+
+        if akind ≡ "Array" and tc.kind ≡ mir.KIND_LIST {
+            let int seq ← self.captures
+            self.captures ← self.captures + 1
+            mut list<string> atoms ← []
+
+            for range 0 ‥ items.length() let idx {
+                let int item ← items[idx]
+
+                if mir.variant_tag(self.mtree, item) ≢ "Operand" {
+                    self.fail_not_yet("list spread")
+                    return
+                }
+
+                let int op_id ← mir.variant_newtype(self.mtree, item)
+                let AtomRes a ← self.atom_operand(op_id)
+
+                if ¬a.ok {
+                    return
+                }
+
+                if a.scalar ≢ mir.SCALAR_INT and a.scalar ≢ mir.SCALAR_FLOAT {
+                    self.fail_not_yet("list of non-numeric elements")
+                    return
+                }
+
+                let bool is_local ← mir.variant_tag(self.mtree, op_id) ≡ "Place" and analysis.place_base_slot(self.mtree, mir.variant_newtype(self.mtree, op_id)).starts_with("L:")
+
+                if ¬is_local {
+                    atoms.append(a.text)
+                }
+                else {
+                    let string cname ← self.slot_scalar_name_in(self.cur_fn_node, names.captured_slot(seq, idx))
+
+                    if self.has_err() {
+                        return
+                    }
+
+                    self.lst.text("§=§"(cname, a.text))
+                    atoms.append(cname)
+                }
+            }
+
+            self.define_list(analysis.place_slot(self.mtree, dest), atoms)
+            return
+        }
+
+        self.fail_not_yet("aggregate construction (§)"(akind))
+    }
+
+    fn record_list(string slot, list<string> atoms) → bool {
+        if slot ∈ self.lists {
+            self.fail_not_yet("list assigned more than once (lists are compile-time values here)")
+            return false
+        }
+
+        self.lists[slot] ← atoms
+        return true
+    }
+
+    fn define_list(string slot, list<string> atoms) → void {
+        if ¬self.record_list(slot, atoms) {
+            return
+        }
+
+        if slot ∈ self.list_uses {
+            self.materialize_list(slot, atoms)
+        }
+    }
+
+    fn materialize_list(string slot, list<string> atoms) → void {
+        if atoms.length() ≡ 0 or ¬(slot ∈ self.slot_types) {
+            self.fail_not_yet("empty list or list of non-numeric elements")
+            return
+        }
+
+        let mir.TypeClass ltc ← self.classify_kind_for(self.slot_types[slot], slot.starts_with("T:"))
+
+        if ltc.kind ≢ mir.KIND_LIST {
+            self.fail_not_yet("empty list or list of non-numeric elements")
+            return
+        }
+
+        if atoms.length() ≻ MAX_LIST_ARRAY {
+            self.fail_not_yet("list literal of more than 64 elements read by index")
+            return
+        }
+
+        let string aname ← self.array_name_for(self.cur_fn_node, slot, atoms.length(), 0)
+
+        if self.has_err() {
+            return
+        }
+
+        for range 0 ‥ atoms.length() let idx {
+            self.lst.text("§(§)=§"(aname, idx, atoms[idx]))
+        }
+
+        self.list_arrays[slot] ← ListArray { name = aname, len = atoms.length(), elem = ltc.scalar }
+    }
+
+    fn get_list_atoms(int op_id) → list<string> {
+        let string slot ← analysis.operand_slot(self.mtree, op_id)
+
+        if slot ≢ "" and slot ∈ self.lists then return self.lists[slot]
+
+        self.fail_not_yet("list value not known at compile time")
+        return []
+    }
+
+    fn emit_assign_aggregate(int place_id, int val_id, mir.TypeClass tc) → void {
+        let int vkind ← mir.field_val(self.mtree, val_id, "kind")
+
+        if mir.variant_tag(self.mtree, vkind) ≢ "Operand" {
+            self.fail_not_yet("computed tensor or list value (only a plain copy is mapped)")
+            return
+        }
+
+        let int op_id ← mir.variant_newtype(self.mtree, vkind)
+
+        if tc.kind ≡ mir.KIND_SEED and self.operand_kind_silent(op_id).kind ≡ mir.KIND_SEED {
+            return
+        }
+
+        if tc.kind ≡ mir.KIND_LIST {
+            let list<string> atoms ← self.get_list_atoms(op_id)
+
+            if self.has_err() {
+                return
+            }
+
+            let string dst ← analysis.place_slot(self.mtree, place_id)
+            let string src ← analysis.operand_slot(self.mtree, op_id)
+
+            if src ≢ "" and analysis.is_bounded_list_pair(self.htree, self.type_nodes, self.index_nodes, self.slot_types, dst, src) {
+                if ¬self.record_list(dst, atoms) {
+                    return
+                }
+
+                if src ∈ self.list_arrays {
+                    self.list_arrays[dst] ← self.list_arrays[src]
+                }
+
+                return
+            }
+
+            self.define_list(dst, atoms)
+            return
+        }
+
+        if tc.kind ≡ mir.KIND_TENSOR {
+            self.copy_tensor_to_slot(op_id, self.cur_fn_node, analysis.place_slot(self.mtree, place_id), tc)
+            return
+        }
+
+        self.fail_not_yet("assignment of this value kind")
+    }
+
+    fn emit_duplicate(int dest, list<int> args) → void {
+        if args.length() ≢ 1 {
+            self.fail_unsupported("copy with other than one value")
+            return
+        }
+
+        if dest ≺ 0 or self.operand_kind_silent(args[0]).kind ≢ mir.KIND_TENSOR {
+            self.fail_unsupported("copy of a value other than a tensor")
+            return
+        }
+
+        let mir.TypeClass tc ← self.place_class(dest)
+
+        if self.has_err() {
+            return
+        }
+
+        if tc.kind ≢ mir.KIND_TENSOR {
+            self.fail_unsupported("copy of a tensor into a non-tensor")
+            return
+        }
+
+        self.copy_tensor_to_slot(args[0], self.cur_fn_node, analysis.place_slot(self.mtree, dest), tc)
+    }
+
+    fn check_seed(int op_id) → bool {
+        if self.operand_kind_silent(op_id).kind ≡ mir.KIND_SEED then return true
+
+        let int tid ← analysis.operand_temp_id(self.mtree, op_id)
+
+        if tid ≽ 0 and names.temp_slot(tid) ∈ self.seed_temps then return true
+
+        self.fail_not_yet("tensor built from a non-seed")
+        return false
+    }
+
+    fn check_shape(int shape_op, int rows, int cols) → bool {
+        let list<string> got ← self.get_list_atoms(shape_op)
+
+        if self.has_err() then return false
+
+        let list<string> want ← tensor_shape_atoms(rows, cols)
+
+        if got.length() ≡ want.length() {
+            mut bool eq ← true
+
+            for range 0 ‥ got.length() let i {
+                if got[i] ≢ want[i] {
+                    eq ← false
+                }
+            }
+
+            if eq then return true
+        }
+
+        self.fail_not_yet("tensor shape that is not the literal extents")
+        return false
+    }
+
+    fn subscript_for(int idx_op, int cols) → string {
+        let list<string> atoms ← self.get_list_atoms(idx_op)
+
+        if self.has_err() then return ""
+
+        if atoms.length() ≢ tensor_rank(cols) {
+            self.fail_unsupported("tensor element index with a coordinate count that is not the rank")
+            return ""
+        }
+
+        return atoms.join(",")
+    }
+
+    fn emit_tensor_collection(int dest, int call_id, string ctag, list<int> args) → void {
+        if ctag ≡ "TensorCreate" {
+            if args.length() ≢ 3 {
+                self.fail_unsupported("tensor create arity")
+                return
+            }
+
+            let TensorInfo to ← self.tensor_destination(dest)
+
+            if ¬to.ok {
+                return
+            }
+
+            if ¬self.check_seed(args[0]) or ¬self.check_shape(args[2], to.rows, to.cols) {
+                return
+            }
+
+            let AtomRes fill ← self.atom_operand(args[1])
+
+            if ¬fill.ok {
+                return
+            }
+
+            if fill.scalar ≢ to.elem {
+                self.fail_unsupported("tensor fill of a different number kind")
+                return
+            }
+
+            self.emit_tensor_loop(to.rows, to.cols, "§(@IDX@)=§"(to.name, fill.text))
+            return
+        }
+
+        if ctag ≡ "TensorFromFlat" {
+            if args.length() ≢ 3 {
+                self.fail_not_yet("tensor from a list with a padding fill")
+                return
+            }
+
+            let TensorInfo to ← self.tensor_destination(dest)
+
+            if ¬to.ok {
+                return
+            }
+
+            if ¬self.check_seed(args[0]) or ¬self.check_shape(args[2], to.rows, to.cols) {
+                return
+            }
+
+            let list<string> atoms ← self.get_list_atoms(args[1])
+
+            if self.has_err() {
+                return
+            }
+
+            if atoms.length() ≢ tensor_len(to.rows, to.cols) {
+                self.fail_unsupported("tensor built from a list of a different length")
+                return
+            }
+
+            for range 0 ‥ atoms.length() let idx {
+                let string sub ← when to.cols ≡ 0 then "§"(idx) else "§,§"(idx / to.cols, idx % to.cols)
+                self.lst.text("§(§)=§"(to.name, sub, atoms[idx]))
+            }
+
+            return
+        }
+
+        if ctag ≡ "TensorGet" {
+            if args.length() ≢ 2 {
+                self.fail_unsupported("tensor get arity")
+                return
+            }
+
+            let int ret_ty ← mir.mir_ty_semantic(self.mtree, mir.field_val(self.mtree, call_id, "return_ty"))
+
+            if mir.is_option_type(self.htree, self.type_nodes, ret_ty) {
+                self.fail_not_yet("tensor read that returns null out of range")
+                return
+            }
+
+            if dest ≺ 0 {
+                self.fail_unsupported("tensor read with no destination")
+                return
+            }
+
+            let TensorInfo from_t ← self.tensor_operand(args[0])
+
+            if ¬from_t.ok {
+                return
+            }
+
+            let string sub ← self.subscript_for(args[1], from_t.cols)
+
+            if self.has_err() {
+                return
+            }
+
+            let mir.TypeClass dtc ← self.place_class(dest)
+
+            if self.has_err() {
+                return
+            }
+
+            if dtc.kind ≢ mir.KIND_SCALAR or dtc.scalar ≢ from_t.elem {
+                self.fail_unsupported("tensor element read into a different number kind")
+                return
+            }
+
+            let string target ← self.place_var_name(dest)
+            self.lst.text("§=§(§)"(target, from_t.name, sub))
+            return
+        }
+
+        if ctag ≡ "TensorSet" {
+            if args.length() ≢ 3 {
+                self.fail_unsupported("tensor set arity")
+                return
+            }
+
+            let TensorInfo to ← self.tensor_operand(args[0])
+
+            if ¬to.ok {
+                return
+            }
+
+            let string sub ← self.subscript_for(args[1], to.cols)
+
+            if self.has_err() {
+                return
+            }
+
+            let AtomRes val ← self.expr_operand(args[2])
+
+            if ¬val.ok {
+                return
+            }
+
+            if val.scalar ≢ to.elem {
+                self.fail_unsupported("tensor element write of a different number kind")
+                return
+            }
+
+            self.lst.text("§(§)=§"(to.name, sub, val.text))
+            return
+        }
+
+        if ctag ≡ "TensorAdd" {
+            self.emit_elementwise(dest, "Add", args)
+            return
+        }
+
+        if ctag ≡ "TensorSub" {
+            self.emit_elementwise(dest, "Sub", args)
+            return
+        }
+
+        if ctag ≡ "TensorMul" {
+            self.emit_elementwise(dest, "Mul", args)
+            return
+        }
+
+        if ctag ≡ "TensorDiv" {
+            self.emit_elementwise(dest, "Div", args)
+            return
+        }
+
+        if ctag ≡ "TensorNeg" {
+            self.emit_elementwise(dest, "Neg", args)
+            return
+        }
+
+        self.fail_not_yet("collection operation §"(ctag))
+    }
+
+    fn emit_tensor_lift(int dest, string ltag, list<int> args) → void {
+        if ltag ≡ "Add" or ltag ≡ "Sub" or ltag ≡ "Mul" or ltag ≡ "Div" or ltag ≡ "Mod" or ltag ≡ "TrueDiv" or ltag ≡ "Neg" {
+            self.emit_elementwise(dest, ltag, args)
+            return
+        }
+
+        self.fail_not_yet("tensor lift §"(ltag.lowercase()))
+    }
+
+    fn emit_elementwise(int dest, string op, list<int> args) → void {
+        let TensorInfo to ← self.tensor_destination(dest)
+
+        if ¬to.ok {
+            return
+        }
+
+        if to.sized {
+            self.fail_not_yet("elementwise arithmetic on a tensor of sized integers (the runner checks each result against the element range)")
+            return
+        }
+
+        let int arity ← when op ≡ "Neg" then 1 else 2
+
+        if args.length() ≢ arity {
+            self.fail_unsupported("elementwise operation arity")
+            return
+        }
+
+        mut list<Lane> lanes ← []
+        mut bool any_tensor ← false
+
+        for from args let arg {
+            let mir.TypeClass ak ← self.operand_kind_silent(arg)
+
+            if ak.kind ≡ mir.KIND_TENSOR {
+                if ak.rows ≢ to.rows or ak.cols ≢ to.cols {
+                    self.fail_unsupported("elementwise operation on tensors of different shapes")
+                    return
+                }
+
+                let TensorInfo ti ← self.tensor_operand(arg)
+
+                if ¬ti.ok {
+                    return
+                }
+
+                lanes.append(Lane { is_array = true, text = ti.name, scalar = ti.elem })
+                any_tensor ← true
+            }
+            else {
+                let AtomRes a ← self.atom_operand(arg)
+
+                if ¬a.ok {
+                    return
+                }
+
+                lanes.append(Lane { is_array = false, text = a.text, scalar = a.scalar })
+            }
+        }
+
+        if ¬any_tensor {
+            self.fail_unsupported("elementwise operation with no tensor operand")
+            return
+        }
+
+        let string first ← when lanes[0].is_array then "§(@IDX@)"(lanes[0].text) else lanes[0].text
+        mut string elem_expr ← ""
+
+        if op ≡ "Neg" {
+            elem_expr ← "-§"(first)
+        }
+        elif op ≡ "TrueDiv" {
+            let string second ← when lanes[1].is_array then "§(@IDX@)"(lanes[1].text) else lanes[1].text
+
+            if ¬mir.is_numeric_scalar(lanes[0].scalar) or ¬mir.is_numeric_scalar(lanes[1].scalar) or to.elem ≢ mir.SCALAR_FLOAT {
+                self.fail_not_yet("true division into a non-float tensor")
+                return
+            }
+
+            elem_expr ← "§/§"(first, second)
+        }
+        else {
+            let string second ← when lanes[1].is_array then "§(@IDX@)"(lanes[1].text) else lanes[1].text
+            elem_expr ← self.binary_text(op, first, lanes[0].scalar, second, lanes[1].scalar, to.elem)
+
+            if self.has_err() {
+                return
+            }
+        }
+
+        self.emit_tensor_loop(to.rows, to.cols, "§(@IDX@)=§"(to.name, elem_expr))
+    }
+
+    fn try_indexed_element(int place_id) → AtomRes {
+        let int projs ← mir.field_val(self.mtree, place_id, "projections")
+
+        if projs ≺ 0 or ¬sexp.is_list(self.mtree, projs) then return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+
+        let list<int> pks ← sexp.kids_of(self.mtree, projs)
+
+        if pks.length() ≢ 1 then return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+
+        let string ptag ← mir.variant_tag(self.mtree, pks[0])
+
+        if ptag ≢ "Index" and ptag ≢ "ProvenIndex" then return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+
+        let int idx_op ← mir.variant_newtype(self.mtree, pks[0])
+        let string base_slot ← analysis.place_base_slot(self.mtree, place_id)
+
+        if base_slot ∈ self.list_arrays {
+            let ListArray la ← self.list_arrays[base_slot]
+            let AtomRes sub ← self.atom_operand(idx_op)
+
+            if ¬sub.ok then return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+
+            if sub.scalar ≢ mir.SCALAR_INT {
+                self.fail_unsupported("list index that is not an integer")
+                return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+            }
+
+            return AtomRes { text = "§(§)"(la.name, sub.text), scalar = la.elem, ok = true }
+        }
+
+        if base_slot ∈ self.slot_types {
+            let mir.TypeClass tc ← mir.classify_kind(self.htree, self.type_nodes, self.index_nodes, self.slot_types[base_slot])
+
+            if tc.kind ≡ mir.KIND_TENSOR {
+                if tensor_rank(tc.cols) ≢ 1 {
+                    self.fail_not_yet("element read of a rank-2 copy tensor")
+                    return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+                }
+
+                let AtomRes sub ← self.atom_operand(idx_op)
+
+                if ¬sub.ok then return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+
+                if sub.scalar ≢ mir.SCALAR_INT {
+                    self.fail_unsupported("tensor element index that is not an integer")
+                    return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+                }
+
+                let string aname ← self.array_name_for(self.cur_fn_node, base_slot, tc.rows, tc.cols)
+                return AtomRes { text = "§(§)"(aname, sub.text), scalar = tc.scalar, ok = true }
+            }
+        }
+
+        return AtomRes { text = "", scalar = mir.SCALAR_NONE, ok = false }
+    }
+}

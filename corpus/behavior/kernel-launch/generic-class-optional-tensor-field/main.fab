@@ -1,0 +1,92 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A size-generic class carrying an optional (`optional` or `T ∪ none`) tensor
+# field passes device shape checks and launches kernels whether the optional
+# field is omitted/null or present, whether read or unread, and regardless of
+# parameter position.
+class OptTensor<size N> {
+    let tensor<f32, [N]> buf
+    let tensor<f32, [N]> extra optional
+}
+
+class OptUnionTensor<size N> {
+    let tensor<f32, [N]> buf
+    let tensor<f32, [N]> ∪ none extra
+}
+
+class OnlyOptTensor<size N> {
+    let tensor<f32, [N]> extra optional
+}
+
+@ public
+kernel fill<size N>(tensor<f32, [N]> fdom, mut tensor<f32, [N]> fout, f32 fval) → void {
+    for from fdom at [i] thread lane let ? {
+        fout[[i]] ← fval
+    }
+}
+
+fn go_unread<size N>(tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout, OptTensor<N> ge) → void {
+    fill(gdom, mut gout, 5.0)
+}
+
+fn go_read<size N>(tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout, OptTensor<N> ge) → void {
+    if ge.extra ⊭ none {
+        fill(ge.extra, mut gout, 7.0)
+    } else {
+        fill(ge.buf, mut gout, 6.0)
+    }
+}
+
+fn go_union<size N>(tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout, OptUnionTensor<N> ge) → void {
+    if ge.extra ⊭ none {
+        fill(ge.extra, mut gout, 9.0)
+    } else {
+        fill(ge.buf, mut gout, 8.0)
+    }
+}
+
+fn go_opt_first<size N>(OnlyOptTensor<N> ge, tensor<f32, [N]> gdom, mut tensor<f32, [N]> gout) → void {
+    fill(gdom, mut gout, 11.0)
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    let OptTensor<4> omitted ← OptTensor<4> { buf = dom }
+    let OptTensor<4> present ← OptTensor<4> { buf = dom, extra = dom }
+    go_unread(dom, mut out, omitted)
+    console.out ⇇ "§\n"(out[[0]])
+    go_unread(dom, mut out, present)
+    console.out ⇇ "§\n"(out[[0]])
+    go_read(dom, mut out, omitted)
+    console.out ⇇ "§\n"(out[[0]])
+    go_read(dom, mut out, present)
+    console.out ⇇ "§\n"(out[[0]])
+
+    let OptUnionTensor<4> union_null ← OptUnionTensor<4> { buf = dom, extra = null }
+    let OptUnionTensor<4> union_set ← OptUnionTensor<4> { buf = dom, extra = dom }
+    go_union(dom, mut out, union_null)
+    console.out ⇇ "§\n"(out[[0]])
+    go_union(dom, mut out, union_set)
+    console.out ⇇ "§\n"(out[[0]])
+
+    let OnlyOptTensor<4> only_omitted ← OnlyOptTensor<4> {}
+    go_opt_first(only_omitted, dom, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+}
+
++++ text stdout
+5.0
+5.0
+6.0
+7.0
+8.0
+9.0
+11.0

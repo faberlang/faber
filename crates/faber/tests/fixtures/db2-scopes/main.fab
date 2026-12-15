@@ -1,0 +1,200 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:db"
+
+import from "norma:process"
+
+import from "norma:value"
+
+fn early_return(db.Connection connection) → void ⇥ db.DbFault {
+    let db.Transaction transaction ← connection.begin("Immediate")
+    let db.PreparedWrite writer ← transaction.prepare("INSERT INTO sample(value) VALUES (?1)")
+    writer.execute([90 ↦ value])
+    return
+}
+
+fn fail_transaction(db.Connection connection) → void ⇥ db.DbFault {
+    let db.Transaction transaction ← connection.begin("Immediate")
+    let db.PreparedWrite writer ← transaction.prepare("INSERT INTO sample(value) VALUES (?1)")
+    writer.execute([91 ↦ value])
+    throw db.DbFault { kind = "Admission", operation = "injected" }
+}
+
+fn detached_writer(string path) → db.PreparedWrite ⇥ db.DbFault {
+    let db.Connection connection ← db.open(path)
+    return connection.prepare("INSERT INTO sample(value) VALUES (?1)")
+}
+
+fn raw_next(int connection) → value ⇥ value {
+    return call 'db:next' (connection) ↦ value
+}
+
+fn is_closed(int connection) → bool {
+    do {
+        let value ignored ← raw_next(connection)
+        return false
+    }
+    catch fault {
+        let string kind ← value.get(fault, "kind") ↦ string ⊥ "invalid"
+        return kind ≡ "Closed"
+    }
+}
+
+class ResourceBox {
+    let channel lease
+}
+
+fn raw_scope(string path) → bool ⇥ value {
+    let int released
+
+    {
+        let channel lease ← call 'db:open' (path)
+        let int id ← lease ↦ int
+        released ← id
+        let ResourceBox holder ← ResourceBox { lease = lease }
+    }
+
+    return is_closed(released)
+}
+
+fn raw_scope_closed(string path) → bool {
+    do {
+        return raw_scope(path)
+    }
+    catch failure {
+        return false
+    }
+}
+
+@ cli { name = "db2-scopes" }
+@ operand { type = string, binding = database }
+main args args {
+    do {
+        let db.Connection connection ← db.open(args.database)
+        connection.execute("CREATE TABLE sample (id INTEGER PRIMARY KEY, value INTEGER UNIQUE)", [])
+
+        {
+            let db.Transaction transaction ← connection.begin("Immediate")
+            let db.PreparedWrite first ← transaction.prepare("INSERT INTO sample(value) VALUES (?1)")
+            let db.PreparedWrite second ← transaction.prepare("UPDATE sample SET value = value + ?1 WHERE value = ?2")
+            print first.execute([10 ↦ value])
+            print first.execute([20 ↦ value])
+            print second.execute([1 ↦ value, 10 ↦ value])
+            transaction.commit()
+        }
+
+        {
+            let db.Transaction transaction ← connection.begin("Immediate")
+            let db.PreparedWrite writer ← transaction.prepare("INSERT INTO sample(value) VALUES (?1)")
+            writer.execute([30 ↦ value])
+        }
+
+        {
+            let db.Transaction transaction ← connection.begin("Immediate")
+            let db.PreparedWrite writer ← transaction.prepare("INSERT INTO sample(value) VALUES (?1)")
+            writer.execute([31 ↦ value])
+            print transaction.close() ⊥ false
+
+            do {
+                writer.execute([32 ↦ value])
+                print "missing invalidated child error"
+            }
+            catch closed {
+                print closed.kind
+            }
+        }
+        print connection.execute("INSERT INTO sample(value) VALUES (31)", [])
+
+        {
+            let db.Transaction transaction ← connection.begin("Immediate")
+            transaction.rollback()
+        }
+
+        early_return(connection)
+
+        do {
+            fail_transaction(connection)
+        }
+        catch fault {
+            print fault.kind
+        }
+
+        do {
+            let db.Transaction transaction ← connection.begin("Immediate")
+            let db.PreparedWrite writer ← transaction.prepare("INSERT INTO sample(value) VALUES (?1)")
+            writer.execute([92 ↦ value])
+            throw db.DbFault { kind = "Admission", operation = "local-injected" }
+        }
+        catch local_failure {
+            print local_failure.kind
+        }
+
+        do {
+            let db.Transaction transaction ← connection.begin("Immediate")
+            let db.PreparedWrite writer ← transaction.prepare("INSERT INTO sample(value) VALUES (?1)")
+            writer.execute([11 ↦ value])
+            print "missing constraint"
+        }
+        catch constraint {
+            print constraint.kind
+            print constraint.primary_code coalesce (-999)
+        }
+
+        for exclusive 2 let i {
+            let db.Transaction transaction ← connection.begin("Immediate")
+            let db.PreparedWrite writer ← transaction.prepare("INSERT INTO sample(value) VALUES (?1)")
+            writer.execute([(40 + i) ↦ value])
+            break
+        }
+
+        for exclusive 2 let i {
+            let db.Transaction transaction ← connection.begin("Immediate")
+            let db.PreparedWrite writer ← transaction.prepare("INSERT INTO sample(value) VALUES (?1)")
+            writer.execute([(50 + i) ↦ value])
+            continue
+        }
+
+        {
+            let db.Transaction transaction ← connection.begin("Immediate")
+            let db.PreparedWrite writer ← transaction.prepare("INSERT INTO sample(id,value) VALUES (?1,?2) RETURNING id")
+            let db.InsertResult inserted ← writer.execute_returning_id([0 ↦ value, 70 ↦ value])
+            print inserted.rows_changed
+            print inserted.returned_id coalesce (-999)
+            transaction.commit()
+        }
+
+        print connection.execute("INSERT INTO sample(id,value) VALUES (100,80)", [])
+
+        {
+            let db.PreparedWrite detached ← detached_writer(args.database)
+            print detached.execute([81 ↦ value])
+            detached.close() ⊥ false
+        }
+
+        print raw_scope_closed(args.database)
+        print connection.execute("INSERT INTO sample(id,value) VALUES (200,82)", [])
+
+        {
+            let db.Connection separate ← db.open(args.database)
+            let db.Connection alias ← separate
+            print separate.close() ⊥ false
+
+            do {
+                alias.execute("INSERT INTO sample(value) VALUES (99)", [])
+                print "missing closed error"
+            }
+            catch closed {
+                print closed.kind
+            }
+        }
+
+        print connection.close() ⊥ false
+        print connection.close() ⊥ false
+    }
+    catch failure {
+        print "unexpected database failure"
+        process.exit_process(1)
+    }
+}

@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-hir-ts/src/expr_test.rs::reference_against_reference_needs_no_cast"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Two number bindings compared inside a branch that already compared one of
+# them to a literal.
+main {
+    let int counter ← 1
+    let int other ← 1
+
+    if counter ≡ 1 {
+        if counter ≡ other {
+            console.out ⇇ "§\n"("same")
+        }
+    }
+
+    if other ≡ 1 and counter ≡ other {
+        console.out ⇇ "§\n"("still same")
+    }
+}
+
++++ text stdout
+same
+still same

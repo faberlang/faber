@@ -1,0 +1,31 @@
++++ toml
+locale = "en"
+
++++ faber
+# CPU-only reader for physical-v1 KIR; it does not execute device kernels.
+# Structural checking is not compiler legality validation or device admission.
+# Printer-owned binding offsets and Metal eligibility stay outside Norma.
+import from "norma:kir" let kir
+import from "norma:kir/body" let body
+import from "norma:sexp" let sexp
+
+main {
+    let string descriptor ← "{\"schema\":1,\"id\":\"metal\",\"kind\":\"metal\",\"subgroup_width\":32,\"max_workgroup\":1024,\"max_grid\":[1,2,3],\"shared_bytes\":32768,\"shared_banks\":null,\"shared_pad\":0,\"vector_width_bytes\":16,\"vector_align\":\"element\",\"uniform_control_required\":false,\"fragments\":[],\"routines\":[],\"math_library\":\"metal-precise-fast\",\"fill\":{\"grid_partial_cap\":1024,\"gemv_rows_per_workgroup\":8},\"max_private_bytes\":null,\"features\":[]}"
+    let string quoted ← descriptor.replace("\\", "\\\\").replace("\"", "\\\"")
+    let string literal ← «(object ("Literal" (number 1)))»
+    let string sizes ← "(array " + literal + " " + literal + " " + literal + ")"
+    let string launch ← «(object ("grid" » + sizes + «) ("workgroup" » + sizes + "))"
+    let string kernel ← «(object ("Kernel" (object ("name" (string "entry")) ("domain" (string "Lane")) ("params" (array)) ("signature" (array)) ("assumptions" (array)) ("private" (array)) ("shared" (array)) ("body" (array)))))»
+    let string stage ← «(object ("launch" » + launch + «) ("span" (string "Replicate")) ("work" » + kernel + "))"
+    let string program ← «(object ("name" (string "example")) ("target" (string "metal")) ("tier" (string "Default")) ("determinism" (string "Bounded")) ("extent_map" (object ("entries" (array)))) ("scratch" (array)) ("selection" (null)) ("stages" (array » + stage + ")))"
+    let string source ← «(kir (object ("schema" (number 1)) ("program" » + program + «) ("target" (string "» + quoted + «"))))»
+    let sexp.Limits wire ← sexp.Limits { bytes = 16384, nodes = 4096, children = 4096, atom_bytes = 4096, depth = 128 }
+    let kir.KirLimits limits ← kir.KirLimits { wire = wire, sections = 4, target_bytes = 4096, target_depth = 16 }
+
+    do {
+        let list<kir.DecodedProgram> decoded ← kir.decode_structural(source ↦ list<b8>, limits)
+        let list<kir.CheckedProgram> checked ← kir.check(decoded, body.Limits { nodes = 100, depth = 32 })
+        assert checked[0].value.stages[0].work.name ≡ "entry"
+    }
+    catch err { panic "KIR reader failed" }
+}

@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/praefixum_local_test.rs::module_constants_and_own_bindings_are_not_captures"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+fixum numerus BASIS = 5
+
+functio f() → numerus {
+    fixum numerus s = praefixum {
+        fixum numerus propria = 2
+        redde propria * BASIS
+    }
+    redde s
+}
+
+incipit {
+    console.out ⇇ "§\n"( f())
+}

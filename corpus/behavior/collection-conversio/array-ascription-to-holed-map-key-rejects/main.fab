@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::array_ascription_to_holed_map_key_rejects"
+locale = "la"
+diagnostics = ["E1342"]
+
++++ faber
+incipit { sit tabula<_, numerus> m ← [] ∷ tabula<_, numerus> }

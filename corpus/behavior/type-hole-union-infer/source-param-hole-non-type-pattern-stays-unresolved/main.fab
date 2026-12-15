@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/type_hole_union_infer_test.rs::source_param_hole_non_type_pattern_stays_unresolved"
+locale = "la"
+diagnostics = ["E1329"]
+
++++ faber
+importa ex "norma:console"
+
+functio probe(_ u) → vacuum {
+    discerne u {
+        casu _ { console.out ⇇ "§\n"( "any") }
+    }
+}

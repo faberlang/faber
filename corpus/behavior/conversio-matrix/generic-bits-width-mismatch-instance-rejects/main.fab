@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+diagnostics = ["E1347"]
+
++++ faber
+import from "norma:console"
+
+fn bad<bits B>(B x) → u16 {
+    return x ↦ u16
+}
+
+main {
+    let u32 raw ← 1 ↦ u32
+    let b32 b ← raw ↦ b32
+    console.out ⇇ "§\n"(bad<b32>(b))
+}

@@ -1,0 +1,79 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn narrow(i8 input) → i8 {
+    let i8 result ← ((input ↦ i128) + 1).maximum(-128)
+    return result
+}
+
+fn narrow_to_int(i8 input) → i8 {
+    let i8 result ← ((input ↦ int) + 1).maximum(-128)
+    return result
+}
+
+fn unsigned_peer(u32 input) → int {
+    let int result ← ((input ↦ i128) + 1) / 2
+    return result
+}
+
+fn unsigned_high(u64 input) → u64 {
+    let u64 result ← ((input ↦ i128) - 1).maximum(0)
+    return result
+}
+
+fn unsigned_recover(u64 input) → u64 {
+    let u64 result ← ((input ↦ i128) + 1) - 1
+    return result
+}
+
+fn unsigned_divide(u64 input, int divisor) → u64 {
+    let u64 result ← (input ↦ i128) / divisor
+    return result
+}
+
+fn recovered_narrow(u64 input) → int {
+    let int result ← (input ↦ int ⊥ -17) + 0
+    return result
+}
+
+main {
+    console.out ⇇ "§\n"(narrow(-128))
+    console.out ⇇ "§\n"(narrow(126))
+    console.out ⇇ "§\n"(narrow_to_int(-128))
+    console.out ⇇ "§\n"(unsigned_peer(4294967295))
+
+    if unsigned_high(5) ≡ 4 { console.out ⇇ "§\n"(1) } else { console.out ⇇ "§\n"(0) }
+
+    let u64 high ← 18446744073709551615
+    let u64 expected ← 18446744073709551614
+
+    if unsigned_high(high) ≡ expected { console.out ⇇ "§\n"(1) } else { console.out ⇇ "§\n"(0) }
+
+    if unsigned_recover(high) ≡ high { console.out ⇇ "§\n"(1) } else { console.out ⇇ "§\n"(0) }
+
+    if unsigned_divide(high, 2) ≡ 9223372036854775807 { console.out ⇇ "§\n"(1) } else { console.out ⇇ "§\n"(0) }
+
+    if unsigned_divide(20, 3) ≡ 6 { console.out ⇇ "§\n"(1) } else { console.out ⇇ "§\n"(0) }
+
+    console.out ⇇ "§\n"(recovered_narrow(7))
+    console.out ⇇ "§\n"(recovered_narrow(high))
+}
+
++++ text stdout
+-127
+127
+-127
+2147483648
+1
+1
+1
+1
+1
+7
+-17

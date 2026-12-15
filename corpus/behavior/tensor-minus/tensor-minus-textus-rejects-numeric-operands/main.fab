@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_minus_test.rs::tensor_minus_textus_rejects_numeric_operands"
+locale = "la"
+diagnostics = ["E1208"]
+
++++ faber
+functio diff(tensor<f32, [2]> a, textus s) → textus {
+    redde a - s
+}

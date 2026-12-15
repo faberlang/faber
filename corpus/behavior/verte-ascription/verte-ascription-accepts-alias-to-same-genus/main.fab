@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::verte_ascription_accepts_alias_to_same_genus"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Civis { varia textus nomen }
+
+typus Cives = Civis
+
+functio probe(Civis civis) → Cives {
+    redde civis ∷ Cives
+}

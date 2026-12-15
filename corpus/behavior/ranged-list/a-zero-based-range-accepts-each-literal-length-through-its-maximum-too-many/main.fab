@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/ranged_list_test.rs::a_zero_based_range_accepts_each_literal_length_through_its_maximum"
+locale = "en"
+diagnostics = ["E0899"]
+
++++ faber
+import from "norma:console"
+
+main { let list<int, [0 … 3]> too_many ← [1, 2, 3, 4]
+ console.out ⇇ "§\n"( too_many) }

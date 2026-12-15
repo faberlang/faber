@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-hir-rust/src/narrow_shadow_emit_test.rs::null_check_ternary_binds_the_present_value_by_pattern"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The present arm of a none-test ternary reads the value narrowed; the absent
+# arm takes the default.
+fn show(string ∪ none maybe) → string {
+    return when maybe ⊭ none then maybe else "default"
+}
+
+main {
+    console.out ⇇ "§\n"(show(null))
+    console.out ⇇ "§\n"(show("kept"))
+}
+
++++ text stdout
+default
+kept

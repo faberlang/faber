@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-module/src/mir/tensor_lift_test.rs::plus_minus_and_negation_lift_against_a_scalar"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Plus, minus and negation lift against a scalar on either side.
+incipit {
+    sit tensor<f32, [2, 2]> a ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>
+    sit tensor<f32, [2, 2]> r1 ← a + 1.0
+    console.out ⇇ "§\n"(r1.flatten())
+    sit tensor<f32, [2, 2]> r2 ← 1.0 + a
+    console.out ⇇ "§\n"(r2.flatten())
+    sit tensor<f32, [2, 2]> r3 ← a - 1.0
+    console.out ⇇ "§\n"(r3.flatten())
+    sit tensor<f32, [2, 2]> r4 ← 1.0 - a
+    console.out ⇇ "§\n"(r4.flatten())
+    sit tensor<f32, [2, 2]> r5 ← -a
+    console.out ⇇ "§\n"(r5.flatten())
+}
+
++++ text stdout
+[2.0, 3.0, 4.0, 5.0]
+[2.0, 3.0, 4.0, 5.0]
+[0.0, 1.0, 2.0, 3.0]
+[0.0, -1.0, -2.0, -3.0]
+[-1.0, -2.0, -3.0, -4.0]

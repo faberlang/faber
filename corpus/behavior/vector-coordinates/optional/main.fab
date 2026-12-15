@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn select(vf32[4] ∪ none v) → vf32[3] ∪ none {
+    return v?xyz
+}
+
+fn first(vf32[4] ∪ none v) → f32 {
+    return v!x
+}
+
+main {
+    let vf32[4] v ← [1.0, 2.0, 3.0, 4.0] ↦ vf32[4]
+    console.out ⇇ "§\n"(select(v))
+    console.out ⇇ "§\n"(select(null))
+    console.out ⇇ "§\n"(first(v))
+}
+
++++ text stdout
+[1.0, 2.0, 3.0]
+none
+1.0

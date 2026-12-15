@@ -1,0 +1,38 @@
++++ toml
+locale = "en"
+summary = "The axis-one gather VJP accumulates repeated indices by scatter sum."
+
+[case.targets.clif-jit]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ radix { lane = "air" }
+@ radix backward "pick_backward"
+fn pick(tf32[2, 3] x, tensor<u32, [3]> ids) → f32 {
+    return x.gather(axis 1, ids).sum()
+}
+
+main {
+    let tf32[2, 3] x ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ tensor<f32, [2, 3]>
+    let tensor<u32, [3]> ids ← [2, 0, 2] ↦ tensor<u32, [3]>
+    let _ gs ← pick_backward(x, ids, null, 1.0)
+    let tf32[2, 3] g ← gs[0]
+
+    for exclusive 2 let r {
+        for exclusive 3 let c {
+            console.out ⇇ "§\n"(g[[r, c]])
+        }
+    }
+}
+
++++ text stdout
+1.0
+0.0
+2.0
+1.0
+0.0
+2.0

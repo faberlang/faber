@@ -1,0 +1,100 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Preserves the migrated loop-control cases formerly in the archived BASIC and
+# EVM fixture suites (sum_to_ten, arith_convert, and loop_continue) using the
+# modern `for ∞` / `for range` loop forms.
+
+fn sum_to(int n) → int {
+    mut int total ← 0
+    mut int i ← 1
+
+    for ∞ while i ≼ n {
+        total ← total + i
+        i ← i + 1
+    }
+
+    return total
+}
+
+fn half(int n) → f64 {
+    return n ÷ 2
+}
+
+fn odd_sum_up_to(int n) → int {
+    mut int i ← 0
+    mut int total ← 0
+
+    for ∞ while i ≺ n {
+        i ← i + 1
+
+        if i % 2 ≡ 0 {
+            continue
+        }
+
+        total ← total + i
+    }
+
+    return total
+}
+
+main {
+    console.out ⇇ "§\n"(sum_to(10))
+
+    mut int i ← 0
+    mut int odds ← 0
+
+    for ∞ {
+        i ↑
+
+        if i ≻ 10 {
+            break
+        }
+
+        if i % 2 ≡ 0 {
+            continue
+        }
+
+        odds ← odds + i
+    }
+
+    console.out ⇇ "§\n"(odds)
+    console.out ⇇ "§\n"(-7 / 2)
+    console.out ⇇ "§\n"(-7 % 2)
+    console.out ⇇ "§\n"(7 % -2)
+    console.out ⇇ "§\n"(half(7))
+    let f64 back ← odds ↦ f64
+    console.out ⇇ "§\n"(back * 0.5)
+
+    # Independent odd-square oracle over n in -2..=40:
+    # sum of odd integers in 1..=n equals ((max(n, 0) + 1) / 2)^2.
+    mut bool all_match ← true
+
+    for range -2 … 40 let n {
+        let int clamped ← n ≺ 0 ✓ 0 ✗ n
+        let int k ← (clamped + 1) / 2
+        let int expected ← k * k
+
+        if odd_sum_up_to(n) ≢ expected {
+            all_match ← false
+        }
+    }
+
+    console.out ⇇ "§\n"(all_match)
+}
+
++++ text stdout
+55
+25
+-4
+1
+-1
+3.5
+12.5
+true

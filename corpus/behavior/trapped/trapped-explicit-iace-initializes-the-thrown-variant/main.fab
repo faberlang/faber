@@ -1,0 +1,38 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_captures_trapped_iace_into_carrier"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+# An explicit `iace` inside the trap body initializes the `thrown` variant,
+# which the ordinary variant match reads at the runner.
+functio directum(bivalens cadi) → vacuum {
+    sit _ r ← capta {
+        si cadi {
+            iace "direct"
+        }
+
+        1
+    }
+
+    discerne r {
+        casu returned sit value {
+            console.out ⇇ "§\n"(value)
+        }
+        casu thrown sit error {
+            console.out ⇇ "§\n"(error)
+        }
+    }
+}
+
+incipit {
+    directum(verum)
+}
+
++++ text stdout
+direct
+
++++ text stderr

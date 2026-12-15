@@ -1,0 +1,37 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio permuta<magnitudo B, magnitudo T, magnitudo D>(tensor<f32, [B, T, D]> x) → tensor<f32, [B, D, T]> {
+    redde x.permuta<tf32[B, D, T]>().materialize()
+}
+
+functio permuta_statica(tf32[2, 3, 4] x) → tf32[4, 2, 3] {
+    redde x.permuta<tf32[4, 2, 3]>().materialize()
+}
+
+functio transpositio_axium(tf32[2, 3, 4] x) → tf32[4, 3, 2] {
+    redde x.transpose(axis 0, axis 2).materialize()
+}
+
+functio transpositio_aequalis<magnitudo N>(tensor<f32, [N, N]> x) → tensor<f32, [N, N]> {
+    redde x.transpose(axis 0, axis 1).materialize()
+}
+
+functio transpositio_nulla(tf32[2, 3] x) → tf32[3, 2] {
+    redde x.transpose().materialize()
+}
+
+functio composita(tf32[2, 3, 4] x) → tf32[4, 3, 2] {
+    redde x.permuta<tf32[4, 2, 3]>().materialize().transpose(axis 1, axis 2).materialize()
+}
+
+console.out ⇇ "§\n"("permute and transpose bodies ok")

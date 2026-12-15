@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel square(tensor<f32, [2, 3]> src, mut tensor<f32, [2, 3]> out) → void {
+    for from src at [i, j] thread lane let value {
+        let vector<f32, [3]> v ↤ [value, value + 1.0, value + 2.0]
+        out[[i, j]] ← v ⋅ v
+    }
+}
+
+main {
+    mut tensor<f32, [2, 3]> src ← tf32[2, 3] {}
+    mut tensor<f32, [2, 3]> out ← tf32[2, 3] {}
+
+    for exclusive 2 let i {
+        for exclusive 3 let j {
+            src[[i, j]] ← (i * 3 + j) ↦ f32
+        }
+    }
+
+    square(src, mut out)
+    console.out ⇇ "§\n"(out[[0, 0]])
+    console.out ⇇ "§\n"(out[[1, 2]])
+}
+
++++ text stdout
+5.0
+110.0

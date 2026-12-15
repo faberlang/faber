@@ -1,0 +1,123 @@
+# Faber idiom & performance review: a read-only T1+ CI check that audits added/modified
+# `.fab` source code in pull requests against `skills/faber/references/idioms.md` and
+# `skills/faber/references/performance.md`.
+#
+# Pull requests that do not add or modify any `.fab` files skip immediately (exit 0, zero LLM calls).
+# Blocking findings fail this check and post a review comment naming the exact idiomatic Faber replacement.
+name: Faber idiom review
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: faber-idiom-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: write
+
+jobs:
+  faber-idiom-review:
+    if: github.event.pull_request.draft == false && vars.PAUSE_FABER_IDIOM_REVIEW != '1' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, faber-review]
+    timeout-minutes: 25
+    steps:
+      - name: Prepare lane (PR #${{ github.event.pull_request.number }})
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+          : "${LANE_REPO:?this runner is not a lane}"
+          if [ -d "$LANE_REPO/.git" ]; then
+            find "$LANE_REPO/.git" -name '*.lock' -delete 2>/dev/null || true
+            git -C "$LANE_REPO" config core.hooksPath /dev/null
+          fi
+          git -C "$LANE_REPO" fetch -q origin "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null || true
+          git -C "$LANE_REPO" show "origin/main:.github/lane/prepare" > "$RUNNER_TEMP/prepare" 2>/dev/null \
+            || cp "$(command -v lane-prepare)" "$RUNNER_TEMP/prepare" \
+            || { echo "::error::lane prepare script not found"; exit 2; }
+          # pull_request_target fires before GitHub finishes computing refs/pull/N/merge (and
+          # GitHub omits the merge ref while a PR has conflicts). Poll mergeable briefly to
+          # materialize the merge ref, verify it exists on GitHub, and fall back to refs/pull/N/head.
+          PR_NUM="${{ github.event.pull_request.number }}"
+          GH_URL="https://github.com/${{ github.repository }}.git"
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          TARGET_REF="refs/pull/${PR_NUM}/head"
+          for _ in 1 2 3 4 5 6; do
+            MERGEABLE=$(gh api "repos/${{ github.repository }}/pulls/${PR_NUM}" --jq '.mergeable' 2>/dev/null || echo "null")
+            if [ "$MERGEABLE" = "false" ]; then
+              break
+            fi
+            if git -c "http.https://github.com/.extraheader=$AUTH_HEADER" ls-remote --exit-code "$GH_URL" "refs/pull/${PR_NUM}/merge" >/dev/null 2>&1; then
+              TARGET_REF="refs/pull/${PR_NUM}/merge"
+              break
+            fi
+            sleep 5
+          done
+          if ! repo=$(bash "$RUNNER_TEMP/prepare" "$TARGET_REF"); then
+            if [ "$TARGET_REF" != "refs/pull/${PR_NUM}/head" ]; then
+              echo "::warning::merge ref disappeared before checkout; falling back to refs/pull/${PR_NUM}/head"
+              TARGET_REF="refs/pull/${PR_NUM}/head"
+              repo=$(bash "$RUNNER_TEMP/prepare" "$TARGET_REF")
+            else
+              exit 2
+            fi
+          fi
+          # Refresh origin/main inside the prepared $repo (distinct from $LANE_REPO on org-pool
+          # runners) directly from GitHub so trusted review tools/docs and fallback diffs against
+          # origin/main...HEAD never use a stale or mirror-lagged ref.
+          git -C "$repo" -c "http.https://github.com/.extraheader=$AUTH_HEADER" fetch -q "$GH_URL" "+refs/heads/main:refs/remotes/origin/main" \
+            || git -C "$repo" fetch -q origin "+refs/heads/main:refs/remotes/origin/main"
+          BASE_REF="origin/main"
+          if [ -n "${PR_BASE_REF:-}" ] && [ "$PR_BASE_REF" != "main" ] \
+             && git -C "$repo" check-ref-format --branch "$PR_BASE_REF" >/dev/null 2>&1; then
+            git -C "$repo" -c "http.https://github.com/.extraheader=$AUTH_HEADER" fetch -q "$GH_URL" "+refs/heads/${PR_BASE_REF}:refs/remotes/origin/${PR_BASE_REF}" \
+              || git -C "$repo" fetch -q origin "+refs/heads/${PR_BASE_REF}:refs/remotes/origin/${PR_BASE_REF}"
+            BASE_REF="origin/${PR_BASE_REF}"
+          fi
+          echo "REPO_DIR=$repo" >> "$GITHUB_ENV"
+          echo "AUDIT_REF=$TARGET_REF" >> "$GITHUB_ENV"
+          echo "BASE_REF=$BASE_REF" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/review-tools"
+          for f in run-faber-idiom-review schema.json; do
+            git -C "$repo" show "origin/main:.github/review/$f" > "$RUNNER_TEMP/review-tools/$f"
+          done
+          if git -C "$repo" cat-file -e "origin/main:.github/review/explain_guard.py" 2>/dev/null; then
+            git -C "$repo" show "origin/main:.github/review/explain_guard.py" > "$RUNNER_TEMP/review-tools/explain_guard.py"
+          fi
+          # Pin Shipyard so idiom review does not float on mutable main.
+          SHIPYARD_REF=3d6ccd2167eda12fd0b5bba8f586bf3ac74a85bd
+          shipyard_tools="$RUNNER_TEMP/shipyard-tools"
+          rm -rf "$shipyard_tools" && mkdir -p "$shipyard_tools"
+          GIT_TERMINAL_PROMPT=0 git -C "$shipyard_tools" init -q
+          git -C "$shipyard_tools" config core.hooksPath /dev/null
+          GIT_TERMINAL_PROMPT=0 git -C "$shipyard_tools" fetch -q --depth 1 \
+            https://github.com/ianzepp/shipyard.git "$SHIPYARD_REF" \
+            || { echo "::error::failed to fetch pinned Shipyard ref $SHIPYARD_REF"; exit 1; }
+          git -C "$shipyard_tools" checkout -q FETCH_HEAD
+          # Point ORG_TOOLS at the fetched scripts tree so run-faber-idiom-review
+          # invokes shipyard's pi-json in place (sibling lib/ via Path(__file__).resolve()).
+          # Do not ln/cp pi-json into review-tools — that breaks own-location lookups.
+          pi_json="$shipyard_tools/orchestration/scripts/agent/pi-json"
+          [ -f "$pi_json" ] || {
+            echo "::error::pinned Shipyard checkout missing orchestration/scripts/agent/pi-json (ref $SHIPYARD_REF)"
+            exit 1
+          }
+          echo "ORG_TOOLS=$shipyard_tools/orchestration/scripts" >> "$GITHUB_ENV"
+          chmod 755 "$RUNNER_TEMP/review-tools/run-faber-idiom-review"
+
+      - name: Audit Faber code
+        working-directory: ${{ env.REPO_DIR }}
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REVIEW_TOOLS: ${{ runner.temp }}/review-tools
+          AUDIT_REF: ${{ env.AUDIT_REF }}
+          BASE_REF: ${{ env.BASE_REF }}
+        run: python3 "$REVIEW_TOOLS/run-faber-idiom-review"

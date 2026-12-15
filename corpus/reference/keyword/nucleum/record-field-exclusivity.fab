@@ -1,0 +1,76 @@
++++ toml
+embed = true
+term = "nucleum"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "genus_decl", "genus_member", "field_decl", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "width_type_sugar", "shape_suffix", "fixum_decl", "typed_constructor", "field_list", "field_init", "field_key", "incipit_stmt", "array_literal", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "transfer", "assignment", "place", "additive_expr"]
+category = "kernel"
+canonical = false
+summary = "Kernel argument exclusivity across record fields: sibling fields of one record with at least one `mut` are disjoint buffers for a launch, so `run(raw, mut p.a, mut p.b)` is legal; the same field or the whole record is not."
+syntax = "run(raw, mut p.a, mut p.b)"
+related = ["nucleum", "mutabilitas", "genus"]
+locale = "en"
+no_expected = "prints-nothing"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# nucleum — kernel argument exclusivity across record fields
+# =============================================================================
+#
+# What this teaches:
+#   • A record's fields are separate places, so sibling fields with at least
+#     one `mut` are disjoint buffers for a launch: one kernel may write
+#     `p.a` and `p.b` in the same call.
+#   • The same field spelled twice, a whole record beside one of its own
+#     fields, and a prefix path all overlap and are refused with
+#     `kernel_argument_overlap`.
+#   • Parameter trust still applies across arguments: two distinct kernel
+#     parameters overlap unless one is `mut`/`own`, which is why `run_pair`
+#     forwards `mut` parameters as `mut`.
+#
+# Common mistakes:
+#   • passing `p` and `mut p.a` to one launch — the whole record hands every
+#     field's storage to the kernel, so the writable field overlaps it
+#   • assuming field paths are ignored — sibling fields are checked by the
+#     root's declared record type, and an unresolved divergence stays refused
+#
+# See also: nucleum, mutabilitas, genus
+# =============================================================================
+
+class Pair {
+    mut tf32[3] a
+    mut tf32[3] b
+}
+
+@ public
+kernel pair_outputs(tf32[3] src, mut tf32[3] out_a, mut tf32[3] out_b) → void {
+    out_a ⇇ src
+    out_b ⇇ src
+}
+
+fn run_pair(tf32[3] src, mut tf32[3] out_a, mut tf32[3] out_b) → void {
+    pair_outputs(src, mut out_a, mut out_b)
+}
+
+main {
+    mut tf32[3] raw ← tf32[3] {}
+
+    for exclusive 3 let i {
+        raw[[i]] ← (i + 1) ↦ f32
+    }
+
+    let tf32[3] slot_a ← tf32[3] {}
+    let tf32[3] slot_b ← tf32[3] {}
+    mut Pair p ← Pair { a ← slot_a, b ← slot_b }
+
+    # Sibling fields of one record are disjoint buffers for the launch: one
+    # call writes both.
+    run_pair(raw, mut p.a, mut p.b)
+
+    # A read-only field beside its writable sibling stays legal too: `p.a`
+    # feeds the read-only position while `mut p.b` is written.
+    mut tf32[3] scratch ← tf32[3] {}
+    run_pair(p.a, mut scratch, mut p.b)
+}

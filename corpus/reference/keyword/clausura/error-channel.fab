@@ -1,0 +1,75 @@
++++ toml
+embed = true
+term = "clausura"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "clausura_expr", "clausura_param", "clausura_params", "return_clause", "alternate_exit_clause", "fac_stmt", "cape_clause", "si_stmt", "iace_stmt", "iace_expr", "expression", "additive_expr", "multiplicative_expr", "comparison", "equality", "call_expr", "call_suffix", "argument_list", "argument", "literal", "nota_stmt"]
+category = "function"
+canonical = false
+summary = "A closure may declare its own error channel: fn (params) → T ⇥ E { … }; the call site must handle the channel."
+syntax = "fn (<params>) → <type> ⇥ <error-type> { <body> }"
+aliases = ["error-channel closure"]
+related = ["clausura", "⇥", "fac", "cape", "iace"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# clausura — closure with its own error channel
+# =============================================================================
+#
+# What this teaches:
+#   • Own channel — `⇥ string` after the return clause gives the closure its
+#     own recoverable error channel; the body throws into it with `throw`
+#   • The normal result can be declared with `→ int`; the error channel
+#     follows it as `⇥ string`
+#   • Fail-closed call sites — invoking a failable closure outside a
+#     `do { } catch { }` handler is rejected (failable_call_requires_handler)
+#
+# Common mistakes:
+#   • calling the closure without a handler — the channel is part of the
+#     closure type, so every call must be recoverable
+#   • `throw` in expression position — `∴ throw …` is not an expression;
+#     throw is a statement inside the lexical body
+#
+# See also: clausura, ⇥, fac, cape, iace
+# =============================================================================
+
+# clausura — error-channel declaration and both exit paths
+#
+# GRAMMAR:
+#   closureExpr :← 'fn' '(' params ')' '→' type '⇥' errorType block
+#
+# EXPECTED OUTPUT:
+#   error-channel.expected — the thrown payload and the happy-path value.
+
+main {
+    let (int) → int ⇥ string guard ← fn (int x) → int ⇥ string {
+        if x ≻ 3 {
+            throw "too big"
+        }
+
+        return x + 1
+    }
+
+    do {
+        console.out ⇇ "§\n"(guard(5))
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught: §"(err))
+    }
+
+    do {
+        console.out ⇇ "§\n"(guard(2))
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught: §"(err))
+    }
+}
+
++++ text stdout
+caught: too big
+3

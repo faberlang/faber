@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_panics_on_an_unhandled_failable_call_in_main"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "error: negative input"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio risky(numerus n) → numerus ⇥ textus {
+    si n ≺ 0 {
+        iace "negative input"
+    }
+
+    redde n + 1
+}
+
+incipit {
+    console.out ⇇ "§\n"(risky(1))
+    sit numerus x ← risky(-1)
+    console.out ⇇ "§\n"(x)
+}
+
++++ text stdout
+
+2

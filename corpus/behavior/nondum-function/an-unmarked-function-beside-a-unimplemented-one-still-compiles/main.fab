@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/nondum_function_test.rs::an_unmarked_function_beside_a_unimplemented_one_still_compiles"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+@ nondum { ratio = "later" }
+functio later(textus s) → textus
+
+functio now(textus s) → textus {
+    redde s
+}
+
+incipit {
+    console.out ⇇ "§\n"(now("x"))
+}

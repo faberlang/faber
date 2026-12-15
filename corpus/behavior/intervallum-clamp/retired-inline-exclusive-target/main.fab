@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E0421"]
+
++++ faber
+main {
+    let int clamped ← 15 ↦ 0 ‥ 10
+}

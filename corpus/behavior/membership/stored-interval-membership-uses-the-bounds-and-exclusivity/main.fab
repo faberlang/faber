@@ -1,0 +1,74 @@
++++ toml
+origin = "crates/radix-module/src/mir/membership_test.rs::stored_interval_value_uses_the_interval_bounds_and_exclusivity"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A stored intervallum value answers membership with its own bounds and
+# exclusivity, not those of a literal range.
+incipit {
+    sit intervallum<numerus> half ← 0 ‥ 4
+    sit intervallum<numerus> closed ← 0 … 4
+
+    si 3 ∈ half {
+        console.out ⇇ "§\n"("yes")
+    }
+    secus {
+        console.out ⇇ "§\n"("no")
+    }
+
+    si 4 ∈ half {
+        console.out ⇇ "§\n"("yes")
+    }
+    secus {
+        console.out ⇇ "§\n"("no")
+    }
+
+    si 4 ∈ closed {
+        console.out ⇇ "§\n"("yes")
+    }
+    secus {
+        console.out ⇇ "§\n"("no")
+    }
+
+    si 5 ∈ closed {
+        console.out ⇇ "§\n"("yes")
+    }
+    secus {
+        console.out ⇇ "§\n"("no")
+    }
+
+    si 4 ∉ half {
+        console.out ⇇ "§\n"("yes")
+    }
+    secus {
+        console.out ⇇ "§\n"("no")
+    }
+
+    si 5 ∉ closed {
+        console.out ⇇ "§\n"("yes")
+    }
+    secus {
+        console.out ⇇ "§\n"("no")
+    }
+
+    si 0 ∈ half {
+        console.out ⇇ "§\n"("yes")
+    }
+    secus {
+        console.out ⇇ "§\n"("no")
+    }
+}
+
++++ text stdout
+yes
+no
+yes
+no
+yes
+yes
+yes

@@ -1,0 +1,38 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range", "range_expr"]
+canonical = false
+summary = "Predicate-bodied first distinguishes empty implied ranges from inclusive zero and inverted written ranges."
+syntax = "reduce via first exclusive <end> let <item> { return <predicate> }"
+related = ["reduce", "first", "exclusive", "inclusive"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let int negative ← -2
+    let int zero ← 0
+    console.out ⇇ "§\n"( reduce via first exclusive negative let k { return true })
+    console.out ⇇ "§\n"( reduce via first inclusive negative let k { return true })
+    console.out ⇇ "§\n"( reduce via first exclusive zero let k { return true })
+    console.out ⇇ "§\n"( reduce via first inclusive zero let k { return true })
+    console.out ⇇ "§\n"( reduce via first inclusive zero let k { return false })
+    console.out ⇇ "§\n"( reduce via first exclusive 5 step 2 let k { return k ≻ 0 })
+    console.out ⇇ "§\n"( reduce via first reverse 0 … 3 let k { return k ≺ 3 })
+}
+
++++ text stdout
+none
+none
+none
+0
+none
+2
+2

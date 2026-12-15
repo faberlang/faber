@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/closing_test.rs::sermo_close_defaults_on_failure"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit sermo s ← ad 'runtime:echo' ("x")
+    sit bivalens clausa ← s.close() ⊥ falsum
+    console.out ⇇ "§\n"(clausa)
+}

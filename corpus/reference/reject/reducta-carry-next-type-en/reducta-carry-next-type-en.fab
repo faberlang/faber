@@ -1,0 +1,22 @@
++++ toml
+embed = true
+term = "reducta-carry-next-type-en"
+kind = "reject"
+category = "reduction"
+grammar = ["carried_reducta_expr"]
+canonical = false
+summary = "A carried reduction step return must match the carried state type."
+syntax = "reduce from xs carry 0 as acc let x { return \"bad\" }"
+no_expected = "rejects"
+diagnostics = ["E1001"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn fold(list<int> xs) → int {
+    return reduce from xs carry 0 as acc let x {
+        return "bad"
+    }
+}

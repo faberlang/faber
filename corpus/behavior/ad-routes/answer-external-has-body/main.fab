@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1958"]
+
++++ faber
+answer 'demo:host' () external → string {
+    return "illegal"
+}

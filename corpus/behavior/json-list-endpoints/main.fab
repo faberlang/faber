@@ -1,0 +1,103 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+import from "norma:json"
+
+# first() and last() on a parsed list<value> return the endpoint's own dynamic
+# handle, so it re-encodes exactly like the in-bounds get at that end; an
+# empty list yields none, and a scalar list keeps its boxed optional.
+# Assertions fail the case outright, so the stdout oracle is only reached when
+# every check holds.
+main {
+    # A one-element array: both endpoints are the element.
+    let value single ← json.parse("[42]") ↦ value
+    let list<value> one ↤ single
+    let value one_0 ← one.get(0)
+    let value ∪ none head_1 ← one.first()
+    let value ∪ none last_1 ← one.last()
+
+    if head_1 ≢ null {
+        let value h ← head_1
+        assert json.stringify(h ↦ json) ≡ json.stringify(one_0 ↦ json)
+        assert json.stringify(h ↦ json) ≡ "42"
+    }
+    else {
+        panic "first() of [42] is none"
+    }
+
+    if last_1 ≢ null {
+        let value t ← last_1
+        assert json.stringify(t ↦ json) ≡ json.stringify(one_0 ↦ json)
+    }
+    else {
+        panic "last() of [42] is none"
+    }
+
+    # Distinct endpoints, each agreeing with get at its end.
+    let value mixed ← json.parse(«[{"id":7},"tail",true]») ↦ value
+    let list<value> many ↤ mixed
+    let value many_0 ← many.get(0)
+    let value many_2 ← many.get(2)
+    let value ∪ none head_n ← many.first()
+    let value ∪ none last_n ← many.last()
+
+    if head_n ≢ null {
+        let value h ← head_n
+        assert json.stringify(h ↦ json) ≡ json.stringify(many_0 ↦ json)
+        assert json.stringify(h ↦ json) ≡ «{"id":7}»
+    }
+    else {
+        panic "first() of a nonempty array is none"
+    }
+
+    if last_n ≢ null {
+        let value t ← last_n
+        assert json.stringify(t ↦ json) ≡ json.stringify(many_2 ↦ json)
+        assert json.stringify(t ↦ json) ≡ "true"
+    }
+    else {
+        panic "last() of a nonempty array is none"
+    }
+
+    # Empty endpoints are none.
+    let value none_doc ← json.parse("[]") ↦ value
+    let list<value> blank ↤ none_doc
+    let value ∪ none head_e ← blank.first()
+    let value ∪ none last_e ← blank.last()
+    assert head_e ≡ null
+    assert last_e ≡ null
+
+    # Control: a scalar list still boxes its endpoint.
+    let list<i8> digits ← [0, 5, 9]
+    let i8 ∪ none head_s ← digits.first()
+    let i8 ∪ none last_s ← digits.last()
+    let list<i8> no_digits ← empty
+
+    if head_s ≢ null {
+        let i8 h ← head_s
+        assert h ≡ 0
+    }
+    else {
+        panic "first() of [0, 5, 9] is none"
+    }
+
+    if last_s ≢ null {
+        let i8 t ← last_s
+        assert t ≡ 9
+    }
+    else {
+        panic "last() of [0, 5, 9] is none"
+    }
+
+    assert no_digits.first() ≡ null
+    assert no_digits.last() ≡ null
+    console.out ⇇ "§\n"("json-list-endpoints ok")
+}
+
++++ text stdout
+json-list-endpoints ok

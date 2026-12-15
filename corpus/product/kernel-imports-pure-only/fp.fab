@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+fn affine(f32 x) pure → f32 {
+    return x * 2.0 + 1.0
+}

@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_panics_on_an_unhandled_failable_call_statement_in_main"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "error: check failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio check(numerus n) → vacuum ⇥ textus {
+    si n ≺ 0 {
+        iace "check failed"
+    }
+}
+
+incipit {
+    check(1)
+    console.out ⇇ "§\n"(1)
+    check(-1)
+    console.out ⇇ "§\n"(2)
+}
+
++++ text stdout
+
+1

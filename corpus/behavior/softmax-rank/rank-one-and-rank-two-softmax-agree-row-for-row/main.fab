@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/softmax_rank_test.rs::softmax_rank1_and_rank2_unchanged"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<f32> row ← [0.0, -1000.0, 2.0]
+    let tf32[3] one ← row ↦ tensor<f32, [3]>
+    let list<f32> rows ← [0.0, -1000.0, 2.0, 0.0, -1000.0, 2.0]
+    let tf32[2, 3] two ← rows ↦ tensor<f32, [2, 3]>
+    let list<f32> a ← one.softmax().flatten()
+    let list<f32> b ← two.softmax().flatten()
+    console.out ⇇ "§ §\n"(a.length(), b.length())
+    console.out ⇇ "§\n"(b[0] ≡ a[0] and b[1] ≡ a[1] and b[2] ≡ a[2])
+    console.out ⇇ "§\n"(b[3] ≡ a[0] and b[4] ≡ a[1] and b[5] ≡ a[2])
+    console.out ⇇ "§\n"(b[0] + b[1] + b[2] ≻ 0.999)
+    console.out ⇇ "§\n"(b[0] + b[1] + b[2] ≺ 1.001)
+}
+
++++ text stdout
+3 6
+true
+true
+true
+true

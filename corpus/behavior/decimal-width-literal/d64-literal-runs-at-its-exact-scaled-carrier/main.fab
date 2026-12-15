@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower_test.rs::decimal_literal_executes_at_the_exact_scaled_carrier"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# 92233720368.54775807 × 10⁸ is exactly i64::MAX: the accepted literal runs
+# at its exact scaled carrier and prints back the original digit text.
+incipit {
+    sit d64 x ← 92233720368.54775807
+    console.out ⇇ "§\n"(x)
+}
+
++++ text stdout
+92233720368.54775807

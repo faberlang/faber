@@ -1,0 +1,11 @@
+[package]
+name = "cli-mounted-call-route"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "."
+entry = "main.fab"
+
+[routes]
+math = "@demo/math"

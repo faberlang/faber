@@ -1,0 +1,576 @@
++++ toml
+locale = "en"
+category = "prefill"
+summary = "One SmolLM2-360M decoder layer over a T-token prompt in one pass: row RMSNorm, `⇇ ⋅` matrix products, RoPE and K/V cache rows for every position, causally masked attention."
+work = "N prompts of T tokens through one layer; 39.3 MB of weights each"
+
+[case]
+args = ["1", "64", "0"]
+
++++ faber
+# Inference rung: prefill, one decoder layer over a whole prompt.
+#
+#   faber run --device metal corpus/inference/prefill-layer/main.fab -- <n> <T> <form>
+#
+# decode-layer runs one token; a prompt of T tokens through it is T launch chains.
+# Here every step runs over all T rows at once, positions 0 .. T - 1 against an
+# empty cache of T rows:
+#
+#   norm_rows                              1   x.rms_norm(axis 1, ...)
+#   q, k, v products                       3   [T, 960] ⋅ W per projection
+#   rope_rows q, k                         2   row t at position t
+#   kv_write_rows                          1   every cache row, the cache as the lane domain
+#   scores_rows, row_softmax,
+#   context_rows                           3   [15 T, T] scores masked past each row's position
+#   o product, add_rows                    2
+#   norm_rows                              1
+#   gate, up products, swiglu_rows         3
+#   down product, add_rows                 2
+#                                         18 launches, whatever T is
+#
+# `form` picks how a product meets its weight:
+#   0  the weight is stored [out, in], the layout the decode GEMV glyph reads (and
+#      Gradus keeps), and the kernel multiplies by a transposed view:
+#      `let _ wt ← w.transpose()` then `y ⇇ x ⋅ wt`;
+#   1  the weight is stored [in, out] (the corpus/training gemm-layer layout) and
+#      the kernel is the plain product `y ⇇ x ⋅ w`.
+# Both must print the same; comparing their times prices the transposed view. On
+# Metal and CUDA a form 0 product reads w in place, column by column, in its one
+# launch, so both forms run 18 launches and cost about the same. The CPU device and a
+# multi-partition run first copy each weight into a transposed temporary (7 more
+# launches per unit).
+#
+# SmolLM2-360M shapes and closed-form weights as in decode-layer (seeds 0 .. 8);
+# prompt row t is x[t, j] = (((j * 5 + t * 11 + 1) % 13) - 6) / 8. T is a run-time
+# size (the header's 64, or `--extra "<T> <form>"`).
+#
+# The case checks itself in f64 from the same formulas: every K/V cache row (all T
+# positions: projections, RoPE, the cache write) and the output rows 0, T / 2 and
+# T - 1 (attention and the MLP), each element within 1e-5 + 1e-4 * max|ref row|.
+# One unit is one prompt: tokens per second is units per second times T.
+
+# ---------------------------------------------------------------------------
+# Fills.
+
+@ kernel
+@ public
+fn fill_weight<size N, size K>(mut tensor<f32, [N, K]> fw, i32 fwseed) → void {
+    for from fw at [r, c] thread lane let old {
+        fw[[r, c]] ← (((r * 7 + c * 3 + fwseed) % 11 ↦ f32) - 5.0) * 0.02
+    }
+}
+
+# The same matrix stored transposed: fwt[c, r] = W[r, c].
+@ kernel
+@ public
+fn fill_weight_t<size K, size N>(mut tensor<f32, [K, N]> fwt, i32 ftseed) → void {
+    for from fwt at [c, r] thread lane let old {
+        fwt[[c, r]] ← (((r * 7 + c * 3 + ftseed) % 11 ↦ f32) - 5.0) * 0.02
+    }
+}
+
+@ kernel
+@ public
+fn fill_norm<size D>(mut tensor<f32, [D]> fnw, i32 fnseed) → void {
+    for from fnw at [j] thread lane let old {
+        fnw[[j]] ← 1.0 + (((j * 5 + fnseed) % 7 ↦ f32) - 3.0) * 0.01
+    }
+}
+
+@ kernel
+@ public
+fn fill_rows<size T>(mut tensor<f32, [T, 960]> fr) → void {
+    for from fr at [t, j] thread lane let old {
+        fr[[t, j]] ← (((j * 5 + t * 11 + 1) % 13 ↦ f32) - 6.0) * 0.125
+    }
+}
+
+# ---------------------------------------------------------------------------
+# The layer's kernels.
+
+@ kernel
+@ public
+fn norm_rows<size T, size D>(tensor<f32, [T, D]> nrx, tensor<f32, [D]> nrw, mut tensor<f32, [T, D]> nro, f32 nreps) → void {
+    nro ⇇ nrx.rms_norm(axis 1, nreps, nrw)
+}
+
+# Form 0: a weight stored [out, in], multiplied through a transposed view.
+@ kernel
+@ public
+fn product_t<size T, size K, size N>(tensor<f32, [T, K]> ptx, tensor<f32, [N, K]> ptw, mut tensor<f32, [T, N]> pty) → void {
+    let _ ptwt ← ptw.transpose()
+    pty ⇇ ptx ⋅ ptwt
+}
+
+# Form 1: a weight stored [in, out].
+@ kernel
+@ public
+fn product<size T, size K, size N>(tensor<f32, [T, K]> ppx, tensor<f32, [K, N]> ppw, mut tensor<f32, [T, N]> ppy) → void {
+    ppy ⇇ ppx ⋅ ppw
+}
+
+# Rotate-half RoPE of every row, row t at position t (span 32: head width 64).
+@ kernel
+@ public
+fn rope_rows<size T, size N>(tensor<f32, [T, N]> rrx, mut tensor<f32, [T, N]> rro, f32 rrlntheta) → void {
+    for from rrx at [t, j] thread lane let v {
+        let i32 jj ← j % 64
+        let i32 base ← j - jj
+        let i32 p ← jj % 32
+        let f32 freq ← (-(p ↦ f32) / 32.0 * rrlntheta).exp()
+        let f32 ang ← (t ↦ f32) * freq
+        let f32 c ← ang.cos()
+        let f32 s ← ang.sin()
+
+        if jj ≺ 32 {
+            rro[[t, j]] ← v * c - rrx[[t, base + jj + 32]] * s
+        }
+        else {
+            rro[[t, j]] ← rrx[[t, base + jj - 32]] * s + v * c
+        }
+    }
+}
+
+# Cache row t of the keys and values: the cache is the lane domain, since a lane
+# stores only at its own coordinate.
+@ kernel
+@ public
+fn kv_write_rows<size T, size C>(tensor<f32, [T, 320]> kwk, tensor<f32, [T, 320]> kwv, mut tensor<f32, [C, 320]> kwkc, mut tensor<f32, [C, 320]> kwvc) → void {
+    for from kwkc at [c, j] thread lane let old {
+        if c ≺ T {
+            kwkc[[c, j]] ← kwk[[c, j]]
+            kwvc[[c, j]] ← kwv[[c, j]]
+        }
+    }
+}
+
+# Scores of every (head, row): sc[h * T + t, c] = (q[t, h * 64 + :] . kc[c, (h / 3) * 64 + :]) / 8
+# for c <= t, and -3.0e38 past it, so the row softmax gives those columns 0. `rows` is
+# T as an i32: the lane index is split by it.
+@ kernel
+@ public
+fn scores_rows<size T, size HT, size C>(tensor<f32, [T, 960]> srq, tensor<f32, [C, 320]> srkc, mut tensor<f32, [HT, C]> srsc, i32 rows) → void {
+    for from srsc at [r, c] thread lane let old {
+        mut f32 score ← -3.0e38
+
+        if rows ≽ 1 and rows ≼ 1000000 {
+            let i32 h ← r / rows
+            let i32 t ← r % rows
+
+            if c ≼ t {
+                let i32 base ← h / 3 * 64
+                let i32 width ← 64
+                mut f32 acc ← 0.0
+
+                for exclusive width let d {
+                    acc ← acc + srq[[t, h * 64 + d]] * srkc[[c, base + d]]
+                }
+
+                score ← acc * 0.125
+            }
+        }
+
+        srsc[[r, c]] ← score
+    }
+}
+
+@ kernel
+@ public
+fn row_softmax<size HT, size C>(tensor<f32, [HT, C]> rss, mut tensor<f32, [HT, C]> rso) → void {
+    rso ⇇ rss.softmax()
+}
+
+# ctx[t, h * 64 + d] = sum over c <= t of p[h * T + t, c] * vc[c, (h / 3) * 64 + d].
+@ kernel
+@ public
+fn context_rows<size T, size HT, size C>(tensor<f32, [HT, C]> crp, tensor<f32, [C, 320]> crvc, mut tensor<f32, [T, 960]> crctx, i32 rows) → void {
+    for from crctx at [t, j] thread lane let old {
+        if rows ≽ 1 and rows ≼ 1000000 and t ≺ C {
+            let i32 h ← j / 64
+            let i32 d ← j % 64
+            let i32 base ← h / 3 * 64
+            let i32 r ← h * rows + t
+            mut f32 acc ← 0.0
+
+            for exclusive t + 1 let c {
+                acc ← acc + crp[[r, c]] * crvc[[c, base + d]]
+            }
+
+            crctx[[t, j]] ← acc
+        }
+    }
+}
+
+@ kernel
+@ public
+fn add_rows<size T, size D>(tensor<f32, [T, D]> ara, tensor<f32, [T, D]> arb, mut tensor<f32, [T, D]> aro) → void {
+    for from ara at [t, j] thread lane let a {
+        aro[[t, j]] ← a + arb[[t, j]]
+    }
+}
+
+@ kernel
+@ public
+fn swiglu_rows<size T, size F>(tensor<f32, [T, F]> swg, tensor<f32, [T, F]> swu, mut tensor<f32, [T, F]> swo) → void {
+    for from swg at [t, j] thread lane let g {
+        swo[[t, j]] ← g / (1.0 + (-g).exp()) * swu[[t, j]]
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Host reference, in f64, from the same closed forms.
+
+fn weight(int r, int c, int seed) → f64 {
+    return (((r * 7 + c * 3 + seed) % 11 ↦ f64) - 5.0) * 0.02
+}
+
+fn norm_weight(int j, int seed) → f64 {
+    return 1.0 + (((j * 5 + seed) % 7 ↦ f64) - 3.0) * 0.01
+}
+
+fn input_row(int t) → list<f64> {
+    mut list<f64> x ← []
+
+    for exclusive 960 let j {
+        x.append((((j * 5 + t * 11 + 1) % 13 ↦ f64) - 6.0) * 0.125)
+    }
+
+    return x
+}
+
+fn ref_rmsnorm(list<f64> x, int seed) → list<f64> {
+    mut f64 ss ← 0.0
+
+    for from x let v {
+        ss ← ss + v * v
+    }
+
+    let f64 s ← 1.0 / (ss / 960.0 + 0.00001).sqrt()
+    mut list<f64> out ← []
+
+    for from x at [j] let v {
+        out.append(v * s * norm_weight(j, seed))
+    }
+
+    return out
+}
+
+fn ref_gemv(list<f64> x, int rows, int cols, int seed) → list<f64> {
+    mut list<f64> out ← []
+
+    for exclusive rows let r {
+        mut f64 acc ← 0.0
+
+        for exclusive cols let c {
+            acc ← acc + weight(r, c, seed) * x[c]
+        }
+
+        out.append(acc)
+    }
+
+    return out
+}
+
+fn ref_rope(list<f64> x, int pos) → list<f64> {
+    mut list<f64> out ← []
+
+    for from x at [j] let v {
+        let int jj ← j % 64
+        let int base ← j - jj
+        let int p ← jj % 32
+        let f64 freq ← (-(p ↦ f64) / 32.0 * 11.512925).exp()
+        let f64 ang ← (pos ↦ f64) * freq
+
+        if jj ≺ 32 {
+            out.append(v * ang.cos() - x[base + jj + 32] * ang.sin())
+        }
+        else {
+            out.append(x[base + jj - 32] * ang.sin() + v * ang.cos())
+        }
+    }
+
+    return out
+}
+
+# Rotated keys and values of every prompt row.
+class RefCache {
+    let list<list<f64>> keys
+    let list<list<f64>> values
+}
+
+fn ref_cache(int rows) → RefCache {
+    mut list<list<f64>> keys ← []
+    mut list<list<f64>> values ← []
+
+    for exclusive rows let t {
+        let list<f64> xn ← ref_rmsnorm(input_row(t), 7)
+        keys.append(ref_rope(ref_gemv(xn, 320, 960, 1), t))
+        values.append(ref_gemv(xn, 320, 960, 2))
+    }
+
+    return RefCache { keys = keys, values = values }
+}
+
+# Output row t of the layer, attending over the prompt's rows 0 .. t.
+fn ref_row(int t, RefCache cache) → list<f64> {
+    let list<f64> h ← input_row(t)
+    let list<f64> xn ← ref_rmsnorm(h, 7)
+    let list<f64> q ← ref_rope(ref_gemv(xn, 960, 960, 0), t)
+    mut list<f64> ctx ← []
+
+    for exclusive 15 let head {
+        let int base ← head / 3 * 64
+        mut list<f64> sc ← []
+        mut f64 top ← -1.0e300
+
+        for exclusive t + 1 let c {
+            let list<f64> kc ← cache.keys[c]
+            mut f64 acc ← 0.0
+
+            for exclusive 64 let d {
+                acc ← acc + q[head * 64 + d] * kc[base + d]
+            }
+
+            let f64 s ← acc * 0.125
+            sc.append(s)
+
+            if s ≻ top {
+                top ← s
+            }
+        }
+
+        mut f64 total ← 0.0
+
+        for from sc let s {
+            total ← total + (s - top).exp()
+        }
+
+        for exclusive 64 let d {
+            mut f64 acc ← 0.0
+
+            for exclusive t + 1 let c {
+                let list<f64> vc ← cache.values[c]
+                acc ← acc + (sc[c] - top).exp() / total * vc[base + d]
+            }
+
+            ctx.append(acc)
+        }
+    }
+
+    let list<f64> ao ← ref_gemv(ctx, 960, 960, 3)
+    mut list<f64> h1 ← []
+
+    for from h at [j] let v {
+        h1.append(v + ao[j])
+    }
+
+    let list<f64> fx ← ref_rmsnorm(h1, 8)
+    let list<f64> gate ← ref_gemv(fx, 2560, 960, 4)
+    let list<f64> up ← ref_gemv(fx, 2560, 960, 5)
+    mut list<f64> act ← []
+
+    for from gate at [j] let g {
+        act.append(g / (1.0 + (-g).exp()) * up[j])
+    }
+
+    let list<f64> dn ← ref_gemv(act, 960, 2560, 6)
+    mut list<f64> out ← []
+
+    for from h1 at [j] let v {
+        out.append(v + dn[j])
+    }
+
+    return out
+}
+
+# A row's elements are judged against the row's scale, not each its own: a
+# reduction's f32 error grows with the magnitude of what it sums (PATTERNS P15),
+# so an element near zero in a row of thousands carries the row's rounding.
+fn row_scale(list<f64> row) → f64 {
+    mut f64 top ← 0.0
+
+    for from row let v {
+        if v.abs() ≻ top {
+            top ← v.abs()
+        }
+    }
+
+    return top
+}
+
+fn outside(f64 got, f64 want, f64 scale) → bool {
+    return (got - want).abs() ≻ 0.00001 + 0.0001 * scale
+}
+
+@ cli { name = "prefill-layer" }
+@ operand { type = int, binding = n }
+@ operand { type = int, binding = prompt }
+@ operand { type = int, binding = form }
+main args args {
+    let int n ← args.n
+    let int prompt ← args.prompt
+    let int form ← args.form
+    let size T ← prompt
+    let int heads_rows ← 15 * prompt
+    let size HT ← heads_rows
+    let i32 rows ← prompt ↦ i32
+
+    # Seeds: weights q 0, k 1, v 2, o 3, gate 4, up 5, down 6; norms 7 and 8.
+    mut tensor<f32, [960, 960]> wq ← tf32[960, 960] {}
+    mut tensor<f32, [320, 960]> wk ← tf32[320, 960] {}
+    mut tensor<f32, [320, 960]> wv ← tf32[320, 960] {}
+    mut tensor<f32, [960, 960]> wo ← tf32[960, 960] {}
+    mut tensor<f32, [2560, 960]> wg ← tf32[2560, 960] {}
+    mut tensor<f32, [2560, 960]> wu ← tf32[2560, 960] {}
+    mut tensor<f32, [960, 2560]> wd ← tf32[960, 2560] {}
+    mut tensor<f32, [960, 960]> tq ← tf32[960, 960] {}
+    mut tensor<f32, [960, 320]> tk ← tf32[960, 320] {}
+    mut tensor<f32, [960, 320]> tv ← tf32[960, 320] {}
+    mut tensor<f32, [960, 960]> to ← tf32[960, 960] {}
+    mut tensor<f32, [960, 2560]> tg ← tf32[960, 2560] {}
+    mut tensor<f32, [960, 2560]> tu ← tf32[960, 2560] {}
+    mut tensor<f32, [2560, 960]> td ← tf32[2560, 960] {}
+
+    if form ≡ 0 {
+        fill_weight(mut wq, 0)
+        fill_weight(mut wk, 1)
+        fill_weight(mut wv, 2)
+        fill_weight(mut wo, 3)
+        fill_weight(mut wg, 4)
+        fill_weight(mut wu, 5)
+        fill_weight(mut wd, 6)
+    }
+    else {
+        fill_weight_t(mut tq, 0)
+        fill_weight_t(mut tk, 1)
+        fill_weight_t(mut tv, 2)
+        fill_weight_t(mut to, 3)
+        fill_weight_t(mut tg, 4)
+        fill_weight_t(mut tu, 5)
+        fill_weight_t(mut td, 6)
+    }
+
+    mut tensor<f32, [960]> anorm ← tf32[960] {}
+    mut tensor<f32, [960]> fnorm ← tf32[960] {}
+    fill_norm(mut anorm, 7)
+    fill_norm(mut fnorm, 8)
+    mut tensor<f32, [size T, 960]> hin ← tf32[size T, 960] {}
+    fill_rows(mut hin)
+
+    mut tensor<f32, [size T, 320]> kc ← tf32[size T, 320] {}
+    mut tensor<f32, [size T, 320]> vc ← tf32[size T, 320] {}
+    mut tensor<f32, [size T, 960]> xn ← tf32[size T, 960] {}
+    mut tensor<f32, [size T, 960]> q ← tf32[size T, 960] {}
+    mut tensor<f32, [size T, 320]> k ← tf32[size T, 320] {}
+    mut tensor<f32, [size T, 320]> v ← tf32[size T, 320] {}
+    mut tensor<f32, [size T, 960]> qr ← tf32[size T, 960] {}
+    mut tensor<f32, [size T, 320]> kr ← tf32[size T, 320] {}
+    mut tensor<f32, [size HT, size T]> sc ← tf32[size HT, size T] {}
+    mut tensor<f32, [size HT, size T]> pr ← tf32[size HT, size T] {}
+    mut tensor<f32, [size T, 960]> ctx ← tf32[size T, 960] {}
+    mut tensor<f32, [size T, 960]> ao ← tf32[size T, 960] {}
+    mut tensor<f32, [size T, 960]> h1 ← tf32[size T, 960] {}
+    mut tensor<f32, [size T, 2560]> gate ← tf32[size T, 2560] {}
+    mut tensor<f32, [size T, 2560]> up ← tf32[size T, 2560] {}
+    mut tensor<f32, [size T, 2560]> act ← tf32[size T, 2560] {}
+    mut tensor<f32, [size T, 960]> dn ← tf32[size T, 960] {}
+    mut tensor<f32, [size T, 960]> hout ← tf32[size T, 960] {}
+
+    for exclusive n let step {
+        norm_rows(hin, anorm, mut xn, 0.00001)
+
+        if form ≡ 0 {
+            product_t(xn, wq, mut q)
+            product_t(xn, wk, mut k)
+            product_t(xn, wv, mut v)
+        }
+        else {
+            product(xn, tq, mut q)
+            product(xn, tk, mut k)
+            product(xn, tv, mut v)
+        }
+
+        rope_rows(q, mut qr, 11.512925)
+        rope_rows(k, mut kr, 11.512925)
+        kv_write_rows(kr, v, mut kc, mut vc)
+        scores_rows(qr, kc, mut sc, rows)
+        row_softmax(sc, mut pr)
+        context_rows(pr, vc, mut ctx, rows)
+
+        if form ≡ 0 {
+            product_t(ctx, wo, mut ao)
+        }
+        else {
+            product(ctx, to, mut ao)
+        }
+
+        add_rows(hin, ao, mut h1)
+        norm_rows(h1, fnorm, mut xn, 0.00001)
+
+        if form ≡ 0 {
+            product_t(xn, wg, mut gate)
+            product_t(xn, wu, mut up)
+        }
+        else {
+            product(xn, tg, mut gate)
+            product(xn, tu, mut up)
+        }
+
+        swiglu_rows(gate, up, mut act)
+
+        if form ≡ 0 {
+            product_t(act, wd, mut dn)
+        }
+        else {
+            product(act, td, mut dn)
+        }
+
+        add_rows(h1, dn, mut hout)
+    }
+
+    let RefCache cache ← ref_cache(prompt)
+    mut int bad_cache ← 0
+
+    for exclusive prompt let t {
+        let list<f64> wk_row ← cache.keys[t]
+        let list<f64> wv_row ← cache.values[t]
+        let f64 kscale ← row_scale(wk_row)
+        let f64 vscale ← row_scale(wv_row)
+
+        for exclusive 320 let j {
+            if outside(kc[[t, j]] ↦ f64, wk_row[j], kscale) {
+                bad_cache ← bad_cache + 1
+            }
+
+            if outside(vc[[t, j]] ↦ f64, wv_row[j], vscale) {
+                bad_cache ← bad_cache + 1
+            }
+        }
+    }
+
+    mut int bad_rows ← 0
+
+    for from [0, prompt / 2, prompt - 1] let t {
+        let list<f64> want ← ref_row(t, cache)
+        let f64 scale ← row_scale(want)
+
+        for exclusive 960 let j {
+            if outside(hout[[t, j]] ↦ f64, want[j], scale) {
+                bad_rows ← bad_rows + 1
+            }
+        }
+    }
+
+    print "unit prompt"
+    print "bytes_per_unit 39321600"
+    print "launches_per_unit 18"
+    print "cache_elements_outside_tolerance §"(bad_cache)
+    print "row_elements_outside_tolerance §"(bad_rows)
+}
+
++++ text stdout
+unit prompt
+bytes_per_unit 39321600
+launches_per_unit 18
+cache_elements_outside_tolerance 0
+row_elements_outside_tolerance 0

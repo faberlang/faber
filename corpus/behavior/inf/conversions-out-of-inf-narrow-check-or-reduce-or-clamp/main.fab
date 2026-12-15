@@ -1,0 +1,35 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::conversions_out_of_inf_narrow_checked_or_reduce_or_clamp"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# Explicit conversions out of `inf` narrow checked (with a `⊥` fallback),
+# reduce at a `modulus` slot, or clamp at a `saturatus` slot.
+
++++ faber test
+probandum "conversions out of inf narrow checked or reduce or clamp" {
+    proba "checked narrowing takes the fallback when out of range" {
+        sit inf big ← 18446744073709551616
+        sit inf mid ← 200
+        sit inf neg ← -1
+        adfirma (mid ↦ u8 ⊥ 7) ≡ 200
+        adfirma (big ↦ u8 ⊥ 7) ≡ 7
+        adfirma (big ↦ u64 ⊥ 9) ≡ 9
+        adfirma (neg ↦ u8 ⊥ 8) ≡ 8
+        adfirma (big ↦ numerus ⊥ 5) ≡ 5
+        adfirma (mid ↦ i8 ⊥ -1) ≡ -1
+    }
+    proba "modulus reduces and saturatus clamps" {
+        sit inf big ← 18446744073709551616
+        sit inf mid ← 200
+        sit inf neg ← -1
+        sit inf sum ← big + 5
+        adfirma (sum ↦ modulus<u8>) ≡ 5
+        adfirma (big ↦ saturatus<u8>) ≡ 255
+        adfirma (neg ↦ saturatus<u8>) ≡ 0
+        adfirma (mid ↦ modulus<i8>) ≡ -56
+    }
+}

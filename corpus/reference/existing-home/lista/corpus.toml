@@ -1,0 +1,6 @@
+# The lista existing-home exempla as their own suite root, so
+# `faber corpus corpus/reference/existing-home/lista --filter <case>` runs the
+# cluster instead of refusing the directory as one bare package.
+version = 1
+cases_dir = "."
+group = "language"

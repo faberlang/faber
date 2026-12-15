@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A class named like a Go keyword, with fields named like Go keywords, a
+# generic type parameter and a constant named like a predeclared function.
+class type {
+    mut int range
+    mut int chan
+    mut int type
+}
+
+class Wrapper<type> {
+    let type value
+}
+
+const int len = 12
+
+main {
+    let type var ← type { range = 5, chan = 6, type = 7 }
+    console.out ⇇ "§\n"(var.range + var.chan + var.type + len)
+    console.out ⇇ "§\n"(var)
+    let Wrapper<int> boxed ← Wrapper<int> { value = 30 }
+    console.out ⇇ "§\n"(boxed.value)
+}
+
++++ text stdout
+30
+type { range = 5, chan = 6, type = 7 }
+30

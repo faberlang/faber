@@ -1,0 +1,518 @@
+#!/usr/bin/env python3
+"""Stage-1 gate: every #[ignore = "toolchain test: ..."] test is listed.
+
+The toolchain runner reads exactly the tests in `scripta/toolchain-tests.list`
+and nothing else. A test that says `#[ignore = "toolchain test: ...; run with
+the toolchain runner"]` and has no list line is therefore dead weight whose
+run instructions are false: `cargo test` skips it (ignored), and the toolchain
+runner never names it (issue 5786: the signed byte list round-trip test from
+#5758 and two siblings from #5485 landed that way). `scripta/test-spawn-audit`
+only catches the inverse direction — a spawner that is not ignored — so this
+gate reads the tree for the forward direction.
+
+The gate reads `git ls-files` (tracked .rs only), finds every ignore attribute
+whose reason begins `toolchain test`, takes the `fn` name that follows it, and
+requires the package, Cargo target and full test path to match a list line
+whose features satisfy the test and its enclosing modules. Platform cfgs are
+left unknown; the runner still checks for zero tests on the executing host.
+
+Some ignored toolchain tests need unavailable platforms or toolchains; listing
+them in a default runner group would run zero tests and leave it `STALE`. Those are
+frozen in `scripta/check-toolchain-test-list.baseline`, one
+`<path><TAB><inline module path and test name>` per line. The baseline is a ratchet: it may only
+shrink. A baselined test that gains a list line, or that no longer exists as an
+ignored toolchain test, fails the gate until its baseline line is deleted, so
+the frozen set cannot hide a later listing.
+
+Usage:
+  scripta/check-toolchain-test-list [--root <radix-root>]
+
+Exit codes: 0 clean, 1 drift found, 2 usage or unreadable tree.
+"""
+
+import tomllib
+import shlex
+from functools import lru_cache
+import re
+import subprocess
+import sys
+
+from pathlib import Path
+
+LIST_REL = "scripta/toolchain-tests.list"
+BASELINE_REL = "scripta/check-toolchain-test-list.baseline"
+
+# The attribute only counts with its reason: `#[ignore = "requires naga CLI"]`
+# and the timing oracles are not toolchain-lane tests.
+IGNORE_RE = re.compile(r'#\[\s*ignore\s*=\s*"toolchain test[^"]*"\s*\]')
+# Search for the reason, which may be on a later line than the attribute.
+GREP_RE = r'toolchain test'
+
+
+def strip_comments(text: str) -> str:
+    return re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", text, flags=re.S))
+
+
+# Keep braces inside strings and comments out of the inline module stack.
+TOKEN_RE = re.compile(r"""//[^\n]*|/\*.*?\*/|r(\#*)".*?"\1|'(?:\\.|[^'\\])'|"(?:\\.|[^"\\])*"|[A-Za-z_][A-Za-z0-9_]*|[{};]""", re.S)
+
+
+ATTRS_BEFORE_RE = re.compile(r'((?:#\s*\[[^\]]*\]\s*)+)(?:(?:pub(?:\([^)]*\))?|async|unsafe)\s+)*$', re.S)
+ATTRIBUTE_RE = re.compile(r'#!?\s*\[([^\]]*)\]', re.S)
+
+
+def cfg_attributes(text: str) -> tuple[str, ...]:
+    def translate(attribute: str) -> list[str]:
+        attribute = attribute.strip()
+        cfg = re.fullmatch(r'cfg\s*\((.*)\)', attribute, re.S)
+        if cfg:
+            return [cfg.group(1)]
+        cfg_attr = re.fullmatch(r'cfg_attr\s*\((.*)\)', attribute, re.S)
+        if cfg_attr:
+            content = cfg_attr.group(1)
+            depth = 0
+            pieces = []
+            start = 0
+            quoted = False
+            escaped = False
+            for index, char in enumerate(content):
+                if quoted:
+                    if escaped:
+                        escaped = False
+                    elif char == '\\':
+                        escaped = True
+                    elif char == '"':
+                        quoted = False
+                elif char == '"':
+                    quoted = True
+                elif char == '(':
+                    depth += 1
+                elif char == ')':
+                    depth -= 1
+                elif char == ',' and depth == 0:
+                    pieces.append(content[start:index])
+                    start = index + 1
+            pieces.append(content[start:])
+            if len(pieces) > 1:
+                return [f'any(not({pieces[0]}), {cfg})'
+                        for part in pieces[1:] for cfg in translate(part)]
+        return []
+    return tuple(cfg for match in ATTRIBUTE_RE.finditer(text) for cfg in translate(match.group(1)))
+
+
+def attributes_before(text: str, offset: int) -> tuple[str, ...]:
+    match = ATTRS_BEFORE_RE.search(text[:offset])
+    return cfg_attributes(match.group(1)) if match else ()
+
+
+def file_cfg(text: str) -> tuple[str, ...]:
+    # Inner attributes apply to the file only at its start, not in nested modules or strings.
+    prefix = re.match(r'(?:\s|//[^\n]*(?:\n|$)|/\*.*?\*/|#!\s*\[[^\]]*\])*', text, re.S)
+    return cfg_attributes(prefix.group())
+
+
+def declaration_context(file: Path, name: str, offset: int | None = None) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Inline module path and cfgs surrounding a module declaration."""
+    if not file.exists():
+        return (), ()
+    text = TOKEN_RE.sub(lambda m: ' ' * len(m.group()) if m.group().startswith(('//', '/*')) else m.group(), file.read_text(encoding='utf-8'))
+    tokens = list(TOKEN_RE.finditer(text))
+    stack = []
+    pending = None
+    for i, token in enumerate(tokens):
+        value = token.group()
+        if value == 'mod' and i + 2 < len(tokens) and tokens[i + 2].group() in ('{', ';'):
+            mod_name = tokens[i + 1].group()
+            cfgs = attributes_before(text, token.start())
+            if mod_name == name and (offset is None or token.start() == offset):
+                return (tuple(x[0] for x in stack if x),
+                        tuple(c for x in stack if x for c in x[1]) + cfgs)
+            if tokens[i + 2].group() == '{':
+                pending = (mod_name, cfgs)
+        elif value == '{':
+            if pending:
+                pending = (pending[0], pending[1] + file_cfg(text[token.end():]))
+            stack.append(pending)
+            pending = None
+        elif value == '}':
+            if stack:
+                stack.pop()
+        elif value == ';':
+            pending = None
+    return (), ()
+
+
+def declaration_cfg(file: Path, name: str) -> tuple[str, ...]:
+    return declaration_context(file, name)[1]
+
+
+def cfg_allows(expr: str, features: set[str]) -> bool:
+    """Evaluate feature predicates; leave platform/other predicates unknown."""
+    tokens = re.findall(r'"(?:\\.|[^"\\])*"|[A-Za-z_][A-Za-z0-9_-]*|[(),=]', expr)
+    i = 0
+
+    def parse():
+        nonlocal i
+        if i >= len(tokens):
+            return None
+        name = tokens[i]
+        i += 1
+        if i < len(tokens) and tokens[i] == '=':
+            i += 1
+            value = tokens[i].strip('"') if i < len(tokens) else ''
+            i += 1
+            return value in features if name == 'feature' else None
+        if i < len(tokens) and tokens[i] == '(':
+            i += 1
+            args = []
+            while i < len(tokens) and tokens[i] != ')':
+                args.append(parse())
+                if i < len(tokens) and tokens[i] == ',':
+                    i += 1
+            i += 1
+            if name == 'all':
+                return False if False in args else (None if None in args else True)
+            if name == 'any':
+                return True if True in args else (None if None in args else False)
+            if name == 'not' and len(args) == 1:
+                return None if args[0] is None else not args[0]
+        return True if name == 'test' else None
+
+    return parse() is not False
+
+
+def enabled_features(manifest: dict, selector: str) -> set[str]:
+    options = shlex.split(selector)
+    defined = manifest.get('features', {})
+    dependencies = {}
+    for section in ('dependencies', 'build-dependencies', 'dev-dependencies'):
+        dependencies.update(manifest.get(section, {}))
+        for target in manifest.get('target', {}).values():
+            dependencies.update(target.get(section, {}))
+    hidden = {entry[4:] for values in defined.values() for entry in values if entry.startswith('dep:')}
+    implicit = {name for name, dep in dependencies.items()
+                if isinstance(dep, dict) and dep.get('optional') and name not in hidden and name not in defined}
+    enabled = set()
+    if '--no-default-features' not in options and 'default' in defined:
+        enabled.add('default')
+    if '--all-features' in options:
+        enabled.update(defined)
+        enabled.update(implicit)
+    for i, option in enumerate(options):
+        value = options[i + 1] if option == '--features' and i + 1 < len(options) else ''
+        if option.startswith('--features='):
+            value = option.split('=', 1)[1]
+        enabled.update(filter(None, re.split(r'[,\s]+', value)))
+    for option in tuple(enabled):
+        if '/' in option:
+            dep = option.split('/', 1)[0]
+            if dep in implicit:
+                enabled.add(dep)
+    pending = list(enabled)
+    while pending:
+        for feature in defined.get(pending.pop(), []):
+            # `dep/feature` enables an implicit optional-dependency feature;
+            # `dep?/feature` and `dep:dep` do not enable a feature of that name.
+            if '/' in feature:
+                dep = feature.split('/', 1)[0]
+                feature = dep if dep in implicit else ''
+            elif feature.startswith('dep:'):
+                feature = ''
+            if feature and feature not in enabled:
+                enabled.add(feature)
+                pending.append(feature)
+    return enabled
+
+
+def toolchain_test_names(text: str) -> list[tuple[str, str, tuple[str, ...]]]:
+    """Return names, inline module prefixes, and enclosing cfgs."""
+    # Mask only actual comments, not comment-like text in strings.
+    clean = TOKEN_RE.sub(lambda m: ' ' * len(m.group()) if m.group().startswith(('//', '/*')) else m.group(), text)
+    ignored = [m.end() for m in IGNORE_RE.finditer(clean)]
+    tokens = list(TOKEN_RE.finditer(clean))
+    stack = []
+    pending = None
+    result = []
+    active = False
+    root_cfg = file_cfg(clean)
+    for i, token in enumerate(tokens):
+        value = token.group()
+        if ignored and token.start() >= ignored[0]:
+            active = True
+            ignored.pop(0)
+        if value == 'mod' and i + 2 < len(tokens) and tokens[i + 2].group() == '{':
+            pending = (tokens[i + 1].group(), attributes_before(clean, token.start()))
+        elif value == '{':
+            if pending:
+                pending = (pending[0], pending[1] + file_cfg(clean[token.end():]))
+            stack.append(pending)
+            pending = None
+        elif value == '}':
+            if stack:
+                stack.pop()
+        elif value == ';':
+            pending = None
+        elif value == 'fn' and active and i + 1 < len(tokens):
+            inline = '::'.join(x[0] for x in stack if x)
+            cfgs = root_cfg + tuple(c for x in stack if x for c in x[1]) + attributes_before(clean, token.start())
+            result.append((tokens[i + 1].group(), inline, cfgs))
+            active = False
+    return result
+
+
+@lru_cache(maxsize=None)
+def path_mounts(source: Path) -> dict:
+    mounts = {}
+    pattern = re.compile(r'#\[\s*path\s*=\s*"([^"]+)"\s*\]\s*(?:#\[[^]]*\]\s*)*mod\s+(\w+)\s*;')
+    for parent in source.rglob('*.rs'):
+        for match in pattern.finditer(parent.read_text(encoding='utf-8')):
+            declaration = re.search(r'\bmod\s+' + re.escape(match.group(2)) + r'\s*;', match.group())
+            inline, cfgs = declaration_context(parent, match.group(2), match.start() + declaration.start())
+            directory = parent.parent if parent.stem in ('mod', 'lib', 'main') else parent.parent / parent.stem
+            # A path on an external module is relative to its source file; inside
+            # inline modules it is relative to the enclosing module directory.
+            if not inline:
+                directory = parent.parent
+            child = directory.joinpath(*inline, match.group(1)).resolve()
+            mounts.setdefault(child, []).append((parent, match.group(2), inline, cfgs))
+    return mounts
+
+
+@lru_cache(maxsize=None)
+def module_paths(file: Path, source: Path) -> set[tuple[tuple[str, ...], str | None, tuple[str, ...]]]:
+    """Resolve conventional modules and explicit #[path] mounts with their cfgs."""
+    mounts = path_mounts(source).get(file.resolve(), [])
+    if mounts:
+        return {(prefix + inline + (name,), origin, cfgs + mount_cfgs + file_cfg(parent.read_text()))
+                for parent, name, inline, mount_cfgs in mounts
+                for prefix, origin, cfgs in module_paths(parent, source)}
+    parts = list(file.relative_to(source).parts)
+    parts[-1] = file.stem
+    if parts[-1] in ('mod', 'lib', 'main'):
+        parts.pop()
+    if not parts:
+        origin = file.name if file.name in ('lib.rs', 'main.rs') else None
+        return {((), origin, ())}
+    name = parts[-1]
+    parent_parts = parts[:-1]
+    # A conventional child can also be declared inside an inline ancestor,
+    # with no corresponding expr.rs or expr/mod.rs on disk.
+    for depth in range(len(parent_parts), -1, -1):
+        prefix_parts = parent_parts[:depth]
+        if prefix_parts:
+            base = source.joinpath(*prefix_parts)
+            candidates = [base.with_suffix('.rs'), base / 'mod.rs']
+        else:
+            candidates = [source / 'lib.rs', source / 'main.rs']
+        parents = []
+        for parent in candidates:
+            if not parent.exists() or not re.search(
+                r'\bmod\s+' + re.escape(name) + r'\s*[;{]', strip_comments(parent.read_text())):
+                continue
+            inline, cfgs = declaration_context(parent, name)
+            if inline == tuple(parent_parts[depth:]):
+                parents.append((parent, inline, cfgs))
+        if parents:
+            return {(prefix + inline + (name,), origin, cfgs + decl_cfgs + file_cfg(parent.read_text()))
+                    for parent, inline, decl_cfgs in parents
+                    for prefix, origin, cfgs in module_paths(parent, source)}
+    return {(tuple(parts), None, ())}
+
+
+
+def identities(root: Path, rel: str, name: str, inline: str, local_cfgs: tuple[str, ...]) -> set:
+    """Map source, target and inline modules to exact runner identities."""
+    path = Path(rel)
+    package_dir = path.parent
+    while package_dir != Path('.') and not (root / package_dir / 'Cargo.toml').is_file():
+        package_dir = package_dir.parent
+    if package_dir == Path('.'):
+        package_dir = Path(*path.parts[:2])
+    try:
+        manifest = tomllib.loads((root / package_dir / 'Cargo.toml').read_text())
+        package = manifest['package']['name']
+    except (OSError, KeyError, ValueError):
+        manifest = {}
+        package = package_dir.name
+    parts = path.relative_to(package_dir).parts
+    if parts[0] == 'tests':
+        targets = []
+        explicit_names = set()
+        for target in manifest.get('test', []):
+            explicit_names.add(target['name'])
+            required = tuple('feature = "' + f + '"' for f in target.get('required-features', []))
+            entry = root / package_dir / target.get('path', 'tests/' + target['name'] + '.rs')
+            if entry == root / path:
+                targets.append(('--test ' + target['name'], {((), required)}))
+            elif entry.exists() and re.search(r'\bmod\s+' + re.escape(Path(parts[1]).stem) + r'\s*;', strip_comments(entry.read_text())):
+                targets.append(('--test ' + target['name'], {((Path(parts[1]).stem,), declaration_cfg(entry, Path(parts[1]).stem) + file_cfg(entry.read_text()) + required)}))
+        if manifest.get('package', {}).get('autotests', True) and Path(parts[1]).stem not in explicit_names:
+            targets.append(('--test ' + Path(parts[1]).stem, {(tuple(Path(p).stem for p in parts[2:]), ())}))
+    elif parts[0] == 'src':
+        source = root / package_dir / 'src'
+        paths = module_paths(root / path, source)
+        targets = []
+        for selector, filename in [('--lib', 'lib.rs'), ('--bin ' + package, 'main.rs')]:
+            entry = source / filename
+            if not entry.exists() and (manifest or selector != "--lib"):
+                continue
+            text = strip_comments(entry.read_text()) if entry.exists() else ''
+            wired = {(p, cfgs) for p, origin, cfgs in paths if (origin is None or origin == filename) and
+                     ((p and (not entry.exists() or re.search(r'\bmod\s+' + re.escape(p[0]) + r'\b', text)))
+                      or (not p and (root / path == entry or not entry.exists())))}
+            if selector.startswith('--bin '):
+                for target in manifest.get('bin', []):
+                    if target.get('name') == package:
+                        required = tuple('feature = "' + f + '"' for f in target.get('required-features', []))
+                        wired = {(p, cfgs + required) for p, cfgs in wired}
+            targets.append((selector, wired))
+    else:
+        return set()
+    return {(package, selector, '::'.join(list(prefix) + ([inline] if inline else []) + [name]), cfgs + local_cfgs, str(package_dir))
+            for selector, paths in targets for prefix, cfgs in paths}
+
+
+def candidate_files(root: Path) -> list[str] | None:
+    """Tracked .rs files carrying a toolchain-test ignore, or None on error."""
+    result = subprocess.run(
+        ["git", "grep", "-l", "-I", "-E", "-e", GREP_RE],
+        cwd=root,
+        check=False,
+        capture_output=True,
+        text=True,
+        errors="replace",
+    )
+    if result.returncode == 0:
+        return [rel for rel in result.stdout.splitlines() if rel.endswith(".rs")]
+    if result.returncode == 1:
+        return []  # no match: no ignored toolchain tests in the tree
+    detail = result.stderr.strip() or f"exit {result.returncode}"
+    print(f"error: git grep failed in {root}: {detail}", file=sys.stderr)
+    return None
+
+
+def read_rows(path: Path, fields: int | tuple[int, ...]) -> list[tuple[str, ...]] | None:
+    """Comment-free rows with an allowed number of tab-separated columns, or None."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        print(f"error: cannot read {path}: {error}", file=sys.stderr)
+        return None
+    allowed_fields = (fields,) if isinstance(fields, int) else fields
+    rows = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) not in allowed_fields:
+            print(
+                f"error: {path}:{number}: expected {allowed_fields} tab-separated "
+                f"fields, found {len(parts)}",
+                file=sys.stderr,
+            )
+            return None
+        rows.append(tuple(parts))
+    return rows
+
+
+def main(argv: list[str]) -> int:
+    root = Path(__file__).resolve().parent.parent
+    args = argv[1:]
+    while args:
+        if args[0] == "--root" and len(args) >= 2:
+            root = Path(args[1])
+            args = args[2:]
+        else:
+            print(
+                "usage: check-toolchain-test-list [--root <dir>]", file=sys.stderr
+            )
+            return 2
+    files = candidate_files(root)
+    if files is None:
+        return 2
+    list_rows = read_rows(root / LIST_REL, (3, 4))
+    baseline_rows = read_rows(root / BASELINE_REL, 2)
+    if list_rows is None or baseline_rows is None:
+        return 2
+    for row in list_rows:
+        if len(row) == 4 and row[3] != "macos":
+            print(f"error: {root / LIST_REL}: unknown platform {row[3]!r}", file=sys.stderr)
+            return 2
+    listed = [row[:3] for row in list_rows]
+
+    @lru_cache(maxsize=None)
+    def matches(identity: tuple) -> bool:
+        package, target, name, cfgs, package_dir = identity
+        try:
+            manifest = tomllib.loads((root / package_dir / 'Cargo.toml').read_text())
+        except (OSError, ValueError):
+            manifest = {}
+        for row_package, selector, row_name in listed:
+            options = shlex.split(selector)
+            row_target = ' '.join(options[:1] if options and options[0] == '--lib' else options[:2])
+            if (package, target, name) == (row_package, row_target, row_name):
+                features = enabled_features(manifest, selector)
+                if all(cfg_allows(cfg, features) for cfg in cfgs):
+                    return True
+        return False
+
+    baseline = {(row[0], row[1]) for row in baseline_rows}
+
+    observed = {}
+    for rel in files:
+        try:
+            text = (root / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError as error:
+            print(f"error: cannot read {rel}: {error}", file=sys.stderr)
+            return 2
+        for name, inline, cfgs in toolchain_test_names(text):
+            scoped_name = '::'.join(filter(None, (inline, name)))
+            observed.setdefault((rel, scoped_name), set()).update(identities(root, rel, name, inline, cfgs))
+
+    offenders = sorted(
+        (rel, name)
+        for rel, name in observed
+        if not any(map(matches, observed[(rel, name)])) and (rel, name) not in baseline
+    )
+    listed_baseline = sorted(entry for entry in baseline if any(map(matches, observed.get(entry, set()))))
+    gone_baseline = sorted(
+        entry for entry in baseline if entry not in observed
+    )
+
+    print(
+        f"=== check-toolchain-test-list · {len(observed)} ignored toolchain tests "
+        f"· {len(listed)} listed names · {len(baseline)} baselined ==="
+    )
+    for rel, name in offenders:
+        print(f"offender: {rel}: {name}: no {LIST_REL} line with required features")
+    for rel, name in listed_baseline:
+        print(
+            f"stale baseline: {rel}: {name}: now listed, "
+            f"delete its {BASELINE_REL} line"
+        )
+    for rel, name in gone_baseline:
+        print(
+            f"stale baseline: {rel}: {name}: no longer an ignored toolchain test, "
+            f"delete its {BASELINE_REL} line"
+        )
+    if not offenders and not listed_baseline and not gone_baseline:
+        print("ok: every ignored toolchain test is listed or baselined")
+        return 0
+    if offenders:
+        print(
+            f"error: {len(offenders)} ignored toolchain test(s) name no "
+            f"{LIST_REL} line with required features, so the toolchain runner may not run them; "
+            "add the line in the same change",
+            file=sys.stderr,
+        )
+    if listed_baseline or gone_baseline:
+        print(
+            f"error: {len(listed_baseline) + len(gone_baseline)} stale "
+            f"{BASELINE_REL} entr(ies); the baseline may only shrink",
+            file=sys.stderr,
+        )
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

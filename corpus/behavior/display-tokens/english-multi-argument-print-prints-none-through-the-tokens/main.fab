@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/display_tokens_run_test.rs::english_multi_argument_print_prints_none_through_the_tokens"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let int ∪ none absent ← null
+    console.out ⇇ "§ § §\n"(1, absent, true)
+}
+
++++ text stdout
+1 none true

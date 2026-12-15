@@ -1,0 +1,157 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# C4 scan device proof. The host and three device routes execute the same
+# source-shaped operations; the 521-element sum crosses multiple chunks.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-scan-device
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+
+@ public
+kernel scan_sum(tf32[8] xs) → tf32[8] {
+    return scan via sum from xs at [i] order asc thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel scan_product(tf32[8] xs) → tf32[8] {
+    return scan via product from xs at [i] order asc thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel scan_min(tf32[8] xs) → tf32[8] {
+    return scan via min from xs at [i] order asc thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel scan_max(tf32[8] xs) → tf32[8] {
+    return scan via max from xs at [i] order asc thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel scan_i32_min(tensor<i32, [8]> xs) → tensor<i32, [8]> {
+    return scan via min from xs at [i] order asc thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel scan_i32_max(tensor<i32, [8]> xs) → tensor<i32, [8]> {
+    return scan via max from xs at [i] order asc thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel scan_count(tensor<bool, [8]> xs) → tensor<i32, [8]> {
+    return scan via count from xs at [i] order asc thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel scan_all(tensor<bool, [8]> xs) → tensor<bool, [8]> {
+    return scan via all from xs at [i] order asc thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel scan_any(tensor<bool, [8]> xs) → tensor<bool, [8]> {
+    return scan via any from xs at [i] order asc thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel scan_exclusive_sum(tf32[8] xs) → tf32[8] {
+    return scan via sum total exclusive from xs at [i] order asc thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel scan_descending_sum(tf32[8] xs) → tf32[8] {
+    return scan via sum from xs at [i] order desc thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel scan_grouped_sum(tf32[8] xs) → tf32[8] {
+    return scan via sum from xs at [i] per (i % 2) order asc thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel scan_large_sum(tf32[521] xs) → tf32[521] {
+    return scan via sum from xs at [i] order asc thread lane let v {
+        return v
+    }
+}
+
+main {
+    let tf32[8] xs ← [1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [8]>
+    let tf32[8] extrema ← [-2.0, 3.0, -1.0, 4.0, 0.0, 5.0, 2.0, -3.0] ↦ tensor<f32, [8]>
+    let tensor<i32, [8]> integers ← [5, -4, 7, -2, 1, -8, 3, 6] ↦ tensor<i32, [8]>
+    let tensor<i32, [8]> flags ← [0, 0, 1, 0, 1, 0, 0, 1] ↦ tensor<i32, [8]>
+    let tensor<i32, [8]> all_flags ← [1, 1, -1, 1, 1, -1, 1, 1] ↦ tensor<i32, [8]>
+    let tensor<bool, [8]> count_values ← flags ≻ 0
+    let tensor<bool, [8]> all_values ← all_flags ≻ 0
+    let tensor<bool, [8]> any_values ← flags ≻ 0
+    console.out ⇇ "§\n"( scan_sum(xs))
+    console.out ⇇ "§\n"( scan_product(xs))
+    console.out ⇇ "§\n"( scan_min(extrema))
+    console.out ⇇ "§\n"( scan_max(extrema))
+    console.out ⇇ "§\n"( scan_i32_min(integers))
+    console.out ⇇ "§\n"( scan_i32_max(integers))
+    console.out ⇇ "§\n"( scan_count(count_values))
+    console.out ⇇ "§\n"( scan_all(all_values))
+    console.out ⇇ "§\n"( scan_any(any_values))
+    console.out ⇇ "§\n"( scan_exclusive_sum(xs))
+    console.out ⇇ "§\n"( scan_descending_sum(xs))
+    console.out ⇇ "§\n"( scan_grouped_sum(xs))
+    mut tf32[521] sparse ← tf32[521] {}
+    sparse[0] ← 1.0
+    sparse[255] ← 2.0
+    sparse[256] ← 3.0
+    sparse[520] ← 4.0
+    let tf32[521] large_prefix ← scan_large_sum(sparse)
+    console.out ⇇ "§\n"( large_prefix[255])
+    console.out ⇇ "§\n"( large_prefix[256])
+    console.out ⇇ "§\n"( large_prefix[520])
+}
+
++++ text stdout
+[1.0, 3.0, 6.0, 10.0, 11.0, 13.0, 16.0, 20.0]
+[1.0, 2.0, 6.0, 24.0, 24.0, 48.0, 144.0, 576.0]
+[-2.0, -2.0, -2.0, -2.0, -2.0, -2.0, -2.0, -3.0]
+[-2.0, 3.0, 3.0, 4.0, 4.0, 5.0, 5.0, 5.0]
+[5, -4, -4, -4, -4, -8, -8, -8]
+[5, 5, 7, 7, 7, 7, 7, 7]
+[0, 0, 1, 1, 2, 2, 2, 3]
+[true, true, false, false, false, false, false, false]
+[false, false, true, true, true, true, true, true]
+[0.0, 1.0, 3.0, 6.0, 10.0, 11.0, 13.0, 16.0]
+[20.0, 19.0, 17.0, 14.0, 10.0, 9.0, 7.0, 4.0]
+[1.0, 2.0, 4.0, 6.0, 5.0, 8.0, 8.0, 12.0]
+3.0
+6.0
+10.0

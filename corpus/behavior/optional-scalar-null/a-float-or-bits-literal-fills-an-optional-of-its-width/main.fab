@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A written float or bits literal stored into `T ∪ none` takes the member's
+# width, as it does for the plain slot, and is present even when it is zero.
+main {
+    let f32 ∪ none a ← 0.0
+    let b8 ∪ none b ← 0x00
+    let b32 ∪ none c ← 0x00000000
+    let f64 ∪ none d ← 1.5
+    let f32 ∪ none e ← 0
+    console.out ⇇ "§ § § § §\n"(a, b, c, d, e)
+    console.out ⇇ "§ §\n"(a ≢ null, b ≢ null)
+}
+
++++ text stdout
+0.0 0 0 1.5 0.0
+true true

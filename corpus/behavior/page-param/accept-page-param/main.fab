@@ -1,0 +1,64 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn id<page P = pages[1]>(own P x) → P {
+    return x
+}
+
+fn nested<page P>(own P x) → P {
+    return id(own x)
+}
+
+fn ops<page P>(ref P a, ref P b) → bool {
+    let bool eq ← a ≡ b
+    let bool neq ← a ≢ b
+    let P band ← a ∧ b
+    let P bor ← a ∨ b
+    let P bxor ← a ⊻ b
+    let P bnot ← ∼a
+    let words[32] lane0 ← band[0]
+    let words[32] lane1 ← (bor ⊻ bxor ⊻ bnot)[0]
+    return eq and neq and (lane0 ≡ lane1)
+}
+
+fn conv<page P>(P p, list<words[32]> w32s, list<b32> b32s, list<b8> b8s) → P {
+    let list<words[32]> as_w32s ← p ↦ list<words[32]>
+    let list<b32> as_b32s ← p ↦ list<b32>
+    let list<b8> as_b8s ← p ↦ list<b8> via le
+    let P from_w32s ← w32s ↦ P ⊥ p
+    let P from_b32s ← b32s ↦ P ⊥ from_w32s
+    let P from_b8s ← b8s ↦ P via be ⊥ from_b32s
+    let P same ← from_b8s ↦ P
+    let bool ok ← (as_w32s.length() ≡ as_b32s.length()) and (as_b8s.length() ≻ 0)
+
+    if ok {
+        return same ⊻ from_b8s
+    }
+
+    return p
+}
+
+fn lone_page<page>(page x) → page {
+    let i32 page ← 1
+
+    if page ≡ 1 {
+        return x
+    }
+
+    return x
+}
+
+@ public
+fn test_concrete(own pages[1] a1, own pages[2] a2, ref pages[4] a4, own pages[8] a8, own pages[32] a32, list<words[32]> w32s, list<b32> b32s, list<b8> b8s) → bool {
+    let pages[1] r1 ← id(own a1)
+    let pages[2] r2 ← nested(own a2)
+    let pages[8] r8 ← id(own a8)
+    let pages[32] r32 ← id(own a32)
+    let bool b4 ← ops(a4, a4)
+    let pages[4] c4 ← conv(a4, w32s, b32s, b8s)
+    return (r1 ≡ r1) and (r2 ≡ r2) and (r8 ≡ r8) and (r32 ≡ r32) and b4 and (c4 ≡ a4) and (lone_page(42) ≡ 42)
+}

@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::rejects_reddet_outside_async_finite_function"
+locale = "la"
+diagnostics = ["E0989"]
+
++++ faber
+functio fetch() fiet → textus {
+  redde "data"
+}
+
+incipit fiet {
+  redde exspecta fetch()
+}

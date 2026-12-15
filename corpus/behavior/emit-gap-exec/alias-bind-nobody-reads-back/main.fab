@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/alias_test.rs::a_bind_nobody_reads_back_still_emits"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The source of a shared bind is never read again, so the sharing is not
+# observable and every target emits the program.
+main {
+    mut list<int> a ← [1, 2]
+    mut list<int> b ← a
+    b.append(3)
+    console.out ⇇ "§\n"( b.length())
+    console.out ⇇ "§\n"( b[2])
+}
+
++++ text stdout
+3
+3

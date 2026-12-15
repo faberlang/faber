@@ -1,0 +1,40 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::an_inf_key_hashes_by_value_in_map_and_set"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# An `inf` key hashes by value: 2^64 collides with itself only.
+
++++ faber test
+probandum "an inf key hashes by value in a map" {
+    proba "tabula" {
+        sit inf big ← 18446744073709551616
+        sit inf nbig ← -big
+        varia tabula<inf, textus> names ← vacua
+        names[big] ← "two-to-64"
+        names[5] ← "five"
+        names[nbig] ← "neg"
+        names[big + 0] ← "again"
+        adfirma names[big] ≡ "again"
+        adfirma names[5] ≡ "five"
+        adfirma names[nbig] ≡ "neg"
+        adfirma names.longitudo() ≡ 3
+    }
+}
+
+probandum "an inf key hashes by value in a set" {
+    proba "copia" {
+        sit inf big ← 18446744073709551616
+        varia copia<inf> seen ← vacua
+        seen.adde(big)
+        seen.adde(big + 0)
+        seen.adde(5)
+        seen.adde(5)
+        adfirma seen.longitudo() ≡ 2
+        adfirma seen.habet(big)
+        adfirma ¬ (seen.habet(6))
+    }
+}

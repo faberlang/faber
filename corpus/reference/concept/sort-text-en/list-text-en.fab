@@ -1,0 +1,27 @@
++++ toml
+embed = true
+locale = "en"
+term = "sort-text-en"
+kind = "concept"
+category = "sort"
+grammar = ["sort_expr", "sort_direction", "sort_body"]
+canonical = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Text sorts by code point: uppercase before lowercase, accents after ASCII.
+main {
+    let list<string> names ← ["marcus", "Livia", "aulus", "Cornelia", "émilia"]
+    console.out ⇇ "§\n"(sort via asc from names)
+    console.out ⇇ "§\n"(sort via desc from names)
+    console.out ⇇ "§\n"(names)
+}
+
++++ text stdout
+["Cornelia", "Livia", "aulus", "marcus", "émilia"]
+["émilia", "marcus", "aulus", "Livia", "Cornelia"]
+["marcus", "Livia", "aulus", "Cornelia", "émilia"]

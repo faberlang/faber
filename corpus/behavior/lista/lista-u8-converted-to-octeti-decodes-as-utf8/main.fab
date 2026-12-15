@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::lista_u8_converted_to_octeti_decodes_as_utf8"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia lista<u8> raw ← vacua
+    raw.appende(104 ∷ u8)
+    raw.appende(105 ∷ u8)
+    sit lista<b8> bytes ← raw ↦ lista<b8>
+    sit textus text ← bytes ↦ textus
+    console.out ⇇ "§\n"(text)
+}
+
++++ text stdout
+hi

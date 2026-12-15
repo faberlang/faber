@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Parity gate for the `Magnus` copies, the unbounded `inf` integer (inf-delivery-spec ruling 44):
+# the compiler's `crates/handroll/src/magnus.rs`, public Rust runtime's
+# and `runtime/rust/src/magnus.rs`. These are the same std-only implementation; this gate keeps
+# each target carrier in lockstep. Their property tests
+# are compared too, so each runtime copy runs the compiler copy's arithmetic proofs.
+#
+# The Rust runtime tree must carry the exact implementation: a missing carrier makes `inf` unusable
+# on that host.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+RUNTIME_RUST_SRC="$REPO_ROOT/runtime/rust/src"
+COMPILER_SRC="$REPO_ROOT/crates/handroll/src"
+
+for runtime_src in "$RUNTIME_RUST_SRC"; do
+  if [[ ! -d "$runtime_src" ]]; then
+    echo "check-magnus-parity: FAILED — runtime source missing: $runtime_src" >&2
+    exit 1
+  fi
+done
+
+status=0
+for file in magnus.rs magnus_test.rs; do
+  if [[ ! -f "$COMPILER_SRC/$file" ]]; then
+    echo "check-magnus-parity: FAILED — compiler copy missing: $COMPILER_SRC/$file" >&2
+    status=1
+    continue
+  fi
+  for runtime_src in "$RUNTIME_RUST_SRC"; do
+    if [[ ! -f "$runtime_src/$file" ]]; then
+      echo "check-magnus-parity: FAILED — runtime copy missing: $runtime_src/$file" >&2
+      status=1
+    elif ! cmp -s "$COMPILER_SRC/$file" "$runtime_src/$file"; then
+      echo "check-magnus-parity: FAILED — $file differs between handroll and $runtime_src:" >&2
+      diff -u "$COMPILER_SRC/$file" "$runtime_src/$file" | head -40 >&2 || true
+      status=1
+    fi
+  done
+done
+
+if [[ "$status" -ne 0 ]]; then
+  echo "check-magnus-parity: edit the handroll copy first, then copy it byte for byte to runtime/rust/src/" >&2
+  exit 1
+fi
+echo "check-magnus-parity: ok — handroll and runtime/rust copies identical"
+

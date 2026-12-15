@@ -1,0 +1,6 @@
++++ toml
+locale = "de"
+
++++ faber
+# Fault: misspelled keyword (LOCALE002 suggestion).
+ffunktion grüßen() { }

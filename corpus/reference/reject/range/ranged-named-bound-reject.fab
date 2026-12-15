@@ -1,0 +1,42 @@
++++ toml
+embed = true
+term = "‥"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "expression", "literal", "call_expr", "call_suffix", "argument_list", "argument", "nota_stmt"]
+category = "arithmetic"
+canonical = false
+summary = "A value name is not a range end: declare a `let size N ← n` witness, or use an integer literal, ∞, or a static size."
+syntax = "saturating<u32, 0 ‥ n> — rejected"
+related = ["saturating<W, lo ‥ hi>", "trapping<W, lo ‥ hi>", "wrapping<W, lo ‥ hi>"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0724"
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# ‥ — a range end is a literal integer or ∞
+# =============================================================================
+# This exemplum intentionally fails to compile.
+#
+# What this teaches:
+#   • A run-time value name is not a range end. Declare a size witness
+#     (`let size N ← n`) and end the range with N; a module-scope
+#     `const size N = 8` is the static size form.
+#
+# Common mistakes:
+#   • Writing the extent of a run-time buffer as an end (`0‥n`); declare
+#     `let size N ← n` and write `0‥N`, or spell a literal or static size end.
+
+fn bound(int n) → void {
+    let saturating<u32, 0 ‥ n> x ← 1
+    console.out ⇇ "§\n"(x)
+}
+
+main {
+    bound(8)
+}

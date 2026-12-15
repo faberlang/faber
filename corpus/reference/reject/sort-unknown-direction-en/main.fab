@@ -1,0 +1,16 @@
++++ toml
+embed = true
+term = "sort-unknown-direction-en"
+kind = "reject"
+category = "sort"
+grammar = ["sort_expr", "sort_direction"]
+locale = "en"
+diagnostics = ["E1066"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn ordered(list<int> xs) → list<int> {
+    return sort via unknown from xs
+}

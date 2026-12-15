@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/iuncta_hole_test.rs::iuncta_union_type_arg_is_rejected_with_targeted_issue"
+locale = "la"
+diagnostics = ["E0651"]
+
++++ faber
+incipit {
+    sit iuncta<f32, ∪> pair ← iuncta<f32, numerus> [1.0, 2]
+}

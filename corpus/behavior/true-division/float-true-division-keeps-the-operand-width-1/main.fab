@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/true_division_test.rs::float_true_division_keeps_the_operand_width"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio p(f32 a, f32 b) → f32 {
+    redde a ÷ b
+}

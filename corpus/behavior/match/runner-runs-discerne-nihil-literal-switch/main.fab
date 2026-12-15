@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_discerne_nihil_literal_switch"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit textus ∪ nihil missing ← nulla
+    sit textus ∪ nihil present ← "faber"
+
+    discerne missing {
+        casu nihil {
+            console.out ⇇ "§\n"("missing")
+        }
+        casu _ {
+            console.out ⇇ "§\n"("present")
+        }
+    }
+
+    discerne present {
+        casu nihil {
+            console.out ⇇ "§\n"("missing")
+        }
+        casu _ {
+            console.out ⇇ "§\n"("present")
+        }
+    }
+}
+
++++ text stdout
+missing
+present

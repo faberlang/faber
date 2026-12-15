@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
+# A newline glyph in a map key and its value is the same LF the lookup uses.
+# console.print adds the trailing newline, so the value is two lines.
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let map<string, string> table ← { "a↵b": "x↵y" }
+    console.print(table["a↵b"])
+}
+
++++ text stdout
+x
+y

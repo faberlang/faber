@@ -1,0 +1,17 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio value() fiet → numerus { redde 1 }
+
+probandum "async contexts" {
+    praeparabit { sit numerus a ↢ value() }
+    praepara fiet { exspecta value() }
+    postparabit { exspecta value() }
+    postpara fiet { exspecta value() }
+    proba "async" fiet { sit numerus b ↢ value() }
+    proba "sync" { adfirma verum }
+}

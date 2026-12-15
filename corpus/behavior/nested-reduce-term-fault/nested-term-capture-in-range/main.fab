@@ -1,0 +1,41 @@
++++ toml
+origin = "issue 1373"
+locale = "en"
+
+[case.targets.interpreter]
+engine = "cpu"
+threads = [1, 4]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A reduction nested inside an outer filum lane: the term helper captures a
+# read-only tensor of the kernel and the outer lane's carrier, and reads the
+# tensor in range at a computed coordinate. As in the faulting case, the
+# reduction's term is checked before the fold reads its staged values.
+@ kernel
+@ public
+fn weighted_row_sums(tf32[3] row, tf32[2] carriers, tf32[4] scale, mut tf32[2] out) → void {
+    for from carriers at [i] thread lane let carrier {
+        out[i] ← reduce via sum from row at [j] thread lane let v {
+            return v * scale[[j + 1]] + carrier
+        }
+    }
+}
+
+main {
+    let tf32[3] row ← [1.0, 2.0, 3.0] ↦ tensor<f32, [3]>
+    let tf32[2] carriers ← [0.0, 1.0] ↦ tensor<f32, [2]>
+    let tf32[4] scale ← [0.0, 0.5, 1.0, 1.5] ↦ tensor<f32, [4]>
+    mut tf32[2] out ← tf32[2] {}
+    weighted_row_sums(row, carriers, scale, mut out)
+    console.out ⇇ "§\n"(out[0])
+    console.out ⇇ "§\n"(out[1])
+}
+
++++ text stdout
+7.0
+10.0

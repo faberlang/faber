@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+const int N = 320
+
+const int K = 960
+
+@ internal
+const int ELEMENTS = N * K

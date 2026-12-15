@@ -1,0 +1,56 @@
++++ toml
+origin = "crates/faber/tests/run_default_engine_test.rs::grouped_reductions_run_natively_on_the_strict_cpu_device"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn fill(mut tensor<f32, [6]> w) → void {
+    for from w at [i] thread lane let old {
+        if i ≡ 0 {
+            w[[i]] ← 1.0e16
+        }
+        elif i ≡ 1 {
+            w[[i]] ← 1.0
+        }
+        elif i ≡ 2 {
+            w[[i]] ← -1.0e16
+        }
+        else {
+            w[[i]] ← (i ↦ f32) * 0.5
+        }
+    }
+}
+
+@ kernel
+@ public
+fn halves(tensor<f32, [6]> w, mut tensor<f32, [2]> out) → void {
+    out ⇇ reduce via sum from w at [i] per [i / 3] thread lane let value {
+        return value
+    }
+}
+
+@ kernel
+@ public
+fn widest(tensor<f32, [6]> w) → tensor<f32, [3]> {
+    return reduce via max from w at [i] per [i % 2] coalesce each -7.0
+}
+
+main {
+    mut tensor<f32, [6]> w ← tf32[6] {}
+    mut tensor<f32, [2]> h ← tf32[2] {}
+    fill(mut w)
+    halves(w, mut h)
+    let tensor<f32, [3]> m ← widest(w)
+    console.out ⇇ "§\n"("§ §"(h[[0]], h[[1]]))
+    console.out ⇇ "§\n"("§ §"(m[[1]], m[[2]]))
+}
+
++++ text stdout
+1.0 6.0
+2.5 -7.0

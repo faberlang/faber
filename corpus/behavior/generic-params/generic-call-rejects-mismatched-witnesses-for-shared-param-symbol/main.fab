@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::generic_call_rejects_mismatched_witnesses_for_shared_param_symbol"
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+functio pair<T>(T a, T b) → T {
+    redde a
+}
+
+incipit {
+    sit _ n ← pair(1, "two")
+}

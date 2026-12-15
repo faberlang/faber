@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower_test.rs::decimal_intermediate_may_leave_the_range_until_the_store"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "184467440736 does not fit in `d64`"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# big * 2.0 lands outside the d64 range and traps at the store, naming the
+# value that does not fit.
+incipit {
+    sit d64 big ← 92233720368.0
+    sit d64 two ← 2.0
+    sit d64 boom ← big * two
+    console.out ⇇ "§\n"(boom)
+}

@@ -1,0 +1,9 @@
++++ toml
+locale = "he"
+
++++ faber
+# Fault: undeclared spelling of a similar name (LOCALE002 suggestion).
+ראשי {
+  יהי מחרוזת נתון ← "שלום"
+  הדפס נתוון
+}

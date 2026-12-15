@@ -1,0 +1,59 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/sermo_fault_test.rs::channel_failure_is_converted_to_the_declared_fault"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A bare `sermo ↦ T` failure crosses as the leaf's {kind, path} record and
+# the registered `@ conversion` row turns it into the declared fault, so
+# the catch binds `NotFound`, never the raw record.
+union Fault {
+    NotFound {
+        string path
+    },
+    Other
+}
+
+@ conversion
+fn fault_from(value raw) → Fault {
+    do {
+        let map<string, value> record ← raw ↦ map<string, value>
+        let string kind ← record["kind"] ↦ string
+        let string path ← record["path"] ↦ string
+
+        if kind ≡ "NotFound" then return variant NotFound { path = path }
+
+        return variant Other
+    }
+    catch err {
+        return variant Other
+    }
+}
+
+fn read(string p) → string ⇥ Fault {
+    return call 'solum:lege' (p) ↦ string
+}
+
+main {
+    do {
+        let string text ← read("/nonexistent/341d49e1-5/sermo-fault.txt")
+        console.out ⇇ "§\n"(text)
+    }
+    catch err {
+        match err {
+            case NotFound let path {
+                console.out ⇇ "§\n"(path)
+            }
+            case Other {
+                console.out ⇇ "§\n"("other")
+            }
+        }
+    }
+}
+
++++ text stdout
+/nonexistent/341d49e1-5/sermo-fault.txt

@@ -1,0 +1,29 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/closing_test.rs::typed_sermo_close_propagates_textus"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[routes]
+numeri = "@demo/numeri"
+
++++ faber
+importa ex "norma:console"
+
+@ ad 'numeri:bis'
+functio bis(numerus n) → numerus {
+    redde n * 2
+}
+
+functio finis(sermo<numerus, numerus> s) → bivalens ⇥ textus {
+    redde s.close()
+}
+
+incipit {
+    sit _ s ← ad 'numeri:bis' (2)
+    console.out ⇇ "§\n"(finis(s) ⊥ falsum)
+}

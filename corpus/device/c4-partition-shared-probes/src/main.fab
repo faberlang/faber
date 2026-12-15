@@ -1,0 +1,187 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Partition-sharing correctness probes. The 257-element lane grids tail past
+# 128-thread workgroups; the checksum's 256-thread reduction has two active
+# workgroups, so P=128 creates empty shares. The host checks every stencil and
+# copy element.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-partition-shared-probes
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+
+@ public
+kernel stencil<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst) → void {
+    for from src at [i] thread lane let center {
+        let tensor<f32, [N]> left ← src.shift([-1]).edge<via clamp>()
+        let tensor<f32, [N]> right ← src.shift([1]).edge<via clamp>()
+        dst[[i]] ← left[[i]] + center + right[[i]]
+    }
+}
+
+@ public
+kernel copy<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst) → void {
+    for from src at [i] thread lane let value {
+        dst[[i]] ← value
+    }
+}
+
+@ public
+kernel checksum<size N>(tensor<f32, [N]> values, mut tensor<f32, [1]> result) → void {
+    result[0] ← reduce via sum from values at [i] thread lane let value {
+        return value
+    }
+}
+
+# The read-only seed parameter is deliberate: the kernel mutates the state
+# tensor in place but must not derive its launch extent from that parameter.
+@ public
+kernel advance(tensor<f32, [1]> seed, mut tensor<f32, [1]> clock) → void {
+    clock[0] ← clock[0] + seed[0]
+}
+
+@ public
+kernel mm(tensor<f32, [3, 5]> left, tensor<f32, [5, 7]> right) → tensor<f32, [3, 7]> {
+    return left ⋅ right
+}
+
+main {
+    let size N ← 257
+    let f32 zero ← 0.0
+    mut tensor<f32, [size N]> stencil_src ← tf32[size N] {}
+
+    for exclusive 257 let i {
+        stencil_src[[i]] ← (i * 3 + 1) % 17 ↦ f32
+    }
+
+    mut tensor<f32, [size N]> stencil_dst ← tf32[size N] {}
+    stencil(stencil_src, mut stencil_dst)
+    mut int stencil_bad ← 0
+    mut f32 stencil_sum ← 0.0
+
+    for exclusive 257 let i {
+        let f32 center ← stencil_src[[i]] coalesce zero
+        mut f32 left ← center
+        mut f32 right ← center
+
+        if i ≻ 0 {
+            left ← stencil_src[[i - 1]] coalesce zero
+        }
+
+        if i ≺ 256 {
+            right ← stencil_src[[i + 1]] coalesce zero
+        }
+
+        let f32 want ← left + center + right
+        let f32 got ← stencil_dst[[i]] coalesce zero
+
+        if got ≢ want {
+            stencil_bad ← stencil_bad + 1
+        }
+
+        stencil_sum ← stencil_sum + got
+    }
+
+    console.out ⇇ "§\n"( stencil_bad)
+    console.out ⇇ "§\n"( stencil_sum)
+    mut tensor<f32, [size N]> copy_src ← tf32[size N] {}
+
+    for exclusive 257 let i {
+        copy_src[[i]] ← i ↦ f32
+    }
+
+    mut tensor<f32, [size N]> copy_dst ← tf32[size N] {}
+    copy(copy_src, mut copy_dst)
+    mut tensor<f32, [1]> copy_device_sum ← tf32[1] {}
+    checksum(copy_dst, mut copy_device_sum)
+    mut int copy_bad ← 0
+    mut f32 copy_host_sum ← 0.0
+
+    for exclusive 257 let i {
+        let f32 got ← copy_dst[[i]] coalesce zero
+        let f32 want ← i ↦ f32
+
+        if got ≢ want {
+            copy_bad ← copy_bad + 1
+        }
+
+        copy_host_sum ← copy_host_sum + got
+    }
+
+    let f32 copy_gpu_sum ← copy_device_sum[0] coalesce zero
+
+    if copy_gpu_sum ≢ copy_host_sum {
+        copy_bad ← copy_bad + 1
+    }
+
+    console.out ⇇ "§\n"( copy_bad)
+    console.out ⇇ "§\n"( copy_gpu_sum)
+    console.out ⇇ "§\n"( copy_host_sum)
+    let tensor<f32, [1]> seed ← [1.0] ↦ tensor<f32, [1]>
+    mut tensor<f32, [1]> clock ← tf32[1] {}
+
+    for exclusive 7 let step {
+        advance(seed, mut clock)
+    }
+
+    console.out ⇇ "§\n"( clock[0])
+    mut tensor<f32, [3, 5]> a ← tf32[3, 5] {}
+    mut tensor<f32, [5, 7]> b ← tf32[5, 7] {}
+
+    for exclusive 3 let i {
+        for exclusive 5 let j {
+            a[[i, j]] ← (i * 5 + j + 1) ↦ f32
+        }
+    }
+
+    for exclusive 5 let j {
+        for exclusive 7 let k {
+            b[[j, k]] ← (j * 7 + k + 1) % 5 ↦ f32
+        }
+    }
+
+    let tensor<f32, [3, 7]> product ← mm(a, b)
+
+    for exclusive 3 let i {
+        for exclusive 7 let j {
+            console.out ⇇ "§\n"( product[[i, j]])
+        }
+    }
+}
+
++++ text stdout
+0
+6135.0
+0
+32896.0
+32896.0
+7.0
+35.0
+25.0
+30.0
+25.0
+35.0
+35.0
+25.0
+85.0
+75.0
+80.0
+75.0
+85.0
+85.0
+75.0
+135.0
+125.0
+130.0
+125.0
+135.0
+135.0
+125.0

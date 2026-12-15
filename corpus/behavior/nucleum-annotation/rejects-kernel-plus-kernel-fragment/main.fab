@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-parser/src/nucleum_annotation_test.rs::kernel_fragment_sugar_is_rejected_at_its_keyword"
+locale = "la"
+diagnostics = ["E0350"]
+
++++ faber
+@ nucleum
+@ nucleum fragment
+functio k() → vacuum { }

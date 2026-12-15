@@ -1,0 +1,26 @@
++++ toml
+locale = "la"
+diagnostics = ["E1148"]
+
++++ faber
+implendum Mensurabile {
+    functio mensura() → numerus
+}
+
+genus Arca implet Mensurabile {
+    varia numerus pondus
+
+    functio mensura() → numerus { redde ego.pondus }
+}
+
+functio idem<M implet Mensurabile>(M v) → M {
+    redde v
+}
+
+genus Lapis {
+    varia numerus pondus
+}
+
+incipit {
+    sit _ a ← idem(Lapis { pondus = 42 })
+}

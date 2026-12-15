@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::accepts_continue_in_catch_arm_inside_loop"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    itera ante 3 sit i {
+        fac {
+            si i ≡ 1 {
+                iace "x"
+            }
+        }
+        cape err {
+            perge
+        }
+
+        console.out ⇇ "§\n"(i)
+    }
+}

@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_member_refinement_test.rs::si_est_null_narrowing_stays_green"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(textus ∪ nihil x) → numerus {
+    si x ⊭ nihil ergo redde x.longitudo()
+
+    redde 0
+}

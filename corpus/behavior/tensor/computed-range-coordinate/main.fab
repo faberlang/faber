@@ -1,0 +1,36 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let int end ← 4
+    mut tensor<i32, [4, 4]> grid ← ti32[4, 4] {}
+
+    for range 1 ‥ end - 1 let r {
+        for range 1 ‥ end - 1 let c {
+            grid[[r, c]] ← r * 10 + c
+        }
+    }
+
+    for range 1 ‥ end - 1 let r {
+        for range 1 ‥ end - 1 let c {
+            console.out ⇇ "§\n"(grid[[r, c]])
+            console.out ⇇ "§\n"(grid[[r - 1, c]])
+        }
+    }
+}
+
++++ text stdout
+11
+0
+12
+0
+21
+11
+22
+12

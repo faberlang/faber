@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_keeps_inline_conversio_recovery_local"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+functio inlineRecovery(valor v, instans epoch) → instans {
+    redde v ↦ instans ⊥ epoch
+}
+
+incipit {
+    sit instans epoch ← "1970-01-01T00:00:00Z" ↦ instans
+    sit valor bad ← "not-a-datetime"
+    console.out ⇇ "§\n"(inlineRecovery(bad, epoch) ↦ textus)
+}
+
++++ text stdout
+1970-01-01T00:00:00Z
+
++++ text stderr

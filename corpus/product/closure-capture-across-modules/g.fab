@@ -1,0 +1,50 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./keys"
+
+fn _cut(list<u8> b, int start, int length) → int {
+    return start + length
+}
+
+fn _add3(int a, int b, int base) → int {
+    return a + b + base
+}
+
+fn _add(int start, int base) → int {
+    return start + base
+}
+
+fn _fold((int, int) capture → int f, int n) → int {
+    return f(1, n)
+}
+
+@ public
+const int LIMIT = 8
+
+@ public
+fn inspect_wrap(list<u8> b) → int {
+    return _fold(fn (int start, int length) capture → int ∴ _cut(b, start, length), b.length())
+}
+
+@ public
+fn inspect_local(int n) → int {
+    let int base ← 2
+    return _fold(fn (int a, int b) capture → int ∴ _add3(a, b, base), n)
+}
+
+@ public
+fn inspect_limit(int start) → int {
+    return _fold(fn (int a, int b) → int ∴ _add(a, LIMIT), start)
+}
+
+@ public
+fn inspect_cross(int start) → int {
+    return _fold(fn (int a, int b) → int ∴ _add(a, keys.LIMIT), start)
+}
+
+@ public
+fn inspect_pure(int n) → int {
+    return _fold(fn (int start, int length) → int ∴ start + length, n)
+}

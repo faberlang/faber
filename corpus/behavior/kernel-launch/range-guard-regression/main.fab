@@ -1,0 +1,86 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel guarded(tensor<i32, [8]> src, mut tensor<u32, [8]> dst, i32 steps) → void {
+    for from src at [i] thread lane let v {
+        mut i32 step ← v
+
+        for exclusive steps let ? {
+            if step ≺ steps {
+                step ← step + 1
+            }
+        }
+
+        let u32 result ← v ↦ u32 ⊥ 0
+        dst[[i]] ← result + (step ↦ u32 ⊥ 0)
+    }
+}
+
+@ public
+kernel invalidated(tensor<i32, [8]> src, mut tensor<i32, [8]> dst, i32 steps) → void {
+    for from src at [i] thread lane let v {
+        mut i32 step ← v
+
+        for exclusive steps let ? {
+            if step ≺ steps {
+                step ← step + 1
+                step ← step + 1
+            }
+        }
+
+        dst[[i]] ← step
+    }
+}
+
+@ public
+kernel recovery(tensor<i32, [8]> src, mut tensor<u32, [8]> dst, i64 fallback) → void {
+    for from src at [i] thread lane let v {
+        let u32 result ← v ↦ u32 ⊥ fallback
+        dst[[i]] ← result
+    }
+}
+
+@ public
+kernel changed_limit(tensor<i32, [8]> src, mut tensor<i32, [8]> dst, i32 steps) → void {
+    for from src at [i] thread lane let v {
+        mut i32 step ← v
+        mut i32 limit ← steps
+
+        for exclusive steps let ? {
+            if step ≺ limit {
+                limit ← 0
+                step ← step + 1
+            }
+        }
+
+        dst[[i]] ← step
+    }
+}
+
+@ public
+kernel signed_compare(tensor<i32, [8]> src, mut tensor<i32, [8]> dst) → void {
+    for from src at [i] thread lane let v {
+        if (v ↦ i64) ≺ (i ↦ u64 ⊥ 0) {
+            dst[[i]] ← 1
+        } else {
+            dst[[i]] ← 0
+        }
+    }
+}
+
+main {
+    let tensor<i32, [8]> src ← ti32[8] {}
+    mut tensor<u32, [8]> dst ← tu32[8] {}
+    guarded(src, mut dst, 2)
+    console.out ⇇ "§\n"( dst.flatten())
+}
+
++++ text stdout
+[2, 2, 2, 2, 2, 2, 2, 2]

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::finge_colon_field_rejected"
+locale = "la"
+diagnostics = ["E0150"]
+
++++ faber
+sit _ event ← finge Click { x: 1 } ∷ Event

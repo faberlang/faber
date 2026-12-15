@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel scan_vals<via Op>(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    return scan via Op from xs at [i] order asc thread lane let v {
+        return v
+    }
+}
+
+fn forward_scan<via P>(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    return scan_vals<via P>(xs)
+}
+
+main {
+    let tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    console.out ⇇ "§\n"(forward_scan<via sum>(xs))
+    console.out ⇇ "§\n"(forward_scan<via max>(xs))
+}
+
++++ text stdout
+[1.0, 3.0, 6.0, 10.0]
+[1.0, 2.0, 3.0, 4.0]

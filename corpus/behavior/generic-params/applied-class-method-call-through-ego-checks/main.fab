@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::applied_class_method_call_through_ego_checks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Cista<T> {
+    varia T res
+
+    functio accipe() → T {
+        redde ego.res
+    }
+
+    functio itera() → T {
+        redde ego.accipe()
+    }
+}

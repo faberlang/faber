@@ -1,0 +1,50 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_own_arg_test.rs::a_value_created_in_the_loop_body_moves_once_per_iteration"
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Box {
+    mut list<int> xs
+}
+
+fn eat(own list<int> xs) → void {
+    console.out ⇇ "§\n"(xs.length())
+}
+
+fn dup(copy list<int> xs) → void {
+    console.out ⇇ "§\n"(xs.length())
+}
+
+fn peek(list<int> xs) → void {
+    console.out ⇇ "§\n"(xs.length())
+}
+
+fn make() → list<int> {
+    return [7, 8, 9]
+}
+
+class Sink {
+    fn take(own list<int> xs) → void {
+        console.out ⇇ "§\n"(xs.length())
+    }
+}
+
+const list<int> K = [1, 2]
+
+main {
+    mut bool c ← true
+
+    for ∞ while c {
+        mut list<int> b ← [1]
+        eat(own b)
+        c ← false
+    }
+}

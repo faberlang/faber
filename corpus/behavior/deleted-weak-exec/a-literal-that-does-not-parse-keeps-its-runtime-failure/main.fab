@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-hir-rust/src/narrow_shadow_emit_test.rs::a_literal_that_does_not_parse_keeps_its_runtime_failure"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A literal that is not a number stays a run-time failure: it is not folded
+# away at compile time and nothing prints.
+main {
+    console.out ⇇ "§\n"("before")
+    let int bad ← "x" ↦ int
+    console.out ⇇ "§\n"(bad)
+}
+
++++ text stdout
+before

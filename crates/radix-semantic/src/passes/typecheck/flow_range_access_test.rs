@@ -1,0 +1,655 @@
+//! Failable list/text `at` (`apud`) and `slice` (`sectio`) discharge their
+//! handler requirement (SEM011, `failable_call_requires_handler`) only when the
+//! checker's interval facts prove the call stays inside its receiver (need
+//! 5d3a8afd, slice 5). `at` needs `0 ≼ i < len`; `slice` needs the whole window
+//! `0 ≼ start ≼ end ≼ len`, the empty window at the end included. Everything
+//! unproven keeps the handler requirement with the same diagnostic.
+//!
+//! Most fixtures use Latin spellings (`itera ab`, `sit`, `varia`, `et`); the locale-specific
+//! regression keeps its English surface to exercise pre-scan intrinsic effect classification.
+
+use crate::locale::LocalePack;
+use crate::test_support::{
+    analyze_source_la, analyze_source_with_config, assert_rejects_with_id_la,
+};
+use radix_target::Target;
+
+fn en_pack() -> LocalePack {
+    LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("installed en pack should load")
+}
+
+fn analyze_in_en(source: &str) -> crate::test_support::AnalyzedFixture {
+    let mut config = crate::PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(en_pack());
+    analyze_source_with_config(source, config)
+}
+
+/// Only the final read loses its proof; earlier reads must remain accepted.
+fn final_at_needs_handler_in_en(source: &str) {
+    let result = analyze_in_en(source);
+    let errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|err| err.is_error())
+        .collect();
+    assert_eq!(errors.len(), 1, "diagnostics: {:?}", result.diagnostics);
+    assert_eq!(
+        errors[0].kind,
+        crate::SemanticErrorKind::OperandTypesInvalid
+    );
+    assert_eq!(
+        errors[0].diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::FailableCallRequiresHandler)
+    );
+    assert_eq!(
+        usize::try_from(errors[0].span.start).expect("span offset fits"),
+        source.rfind("xs.at(i)").expect("final read")
+    );
+}
+
+fn accepted(source: &str) {
+    let result = analyze_source_la(source);
+    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+}
+
+fn rejected(source: &str) {
+    assert_rejects_with_id_la(
+        source,
+        radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
+    );
+}
+
+/// A function over `params` whose body is `body`, returning the counter `n`.
+fn int_fn(params: &str, body: &str) -> String {
+    format!(
+        "functio g(numerus a) → numerus {{ redde a }}\n\
+         functio f({params}) → numerus {{\n    varia numerus n ← 0\n{body}\n    redde n\n}}"
+    )
+}
+
+// ── at ────────────────────────────────────────────────────────────────────
+
+#[test]
+fn english_mutation_after_a_proven_read_requires_a_handler_again() {
+    final_at_needs_handler_in_en(
+        "fn pick(mut list<int> xs, int i) → int {\n\
+         if i ≽ 0 and i ≺ xs.length() {\n\
+             let int first ← xs.at(i)\n\
+             xs.append(first)\n\
+             return xs.at(i)\n\
+         }\n\
+         return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn english_user_call_after_a_proven_read_requires_a_handler_again() {
+    final_at_needs_handler_in_en(
+        "fn echo(int n) → int { return n }\n\
+         fn pick(list<int> xs, int i) → int {\n\
+         if i ≽ 0 and i ≺ xs.length() {\n\
+             let int first ← xs.at(i)\n\
+             let int echoed ← echo(first)\n\
+             return xs.at(i)\n\
+         }\n\
+         return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn english_loop_prescan_does_not_exempt_a_mutating_intrinsic() {
+    final_at_needs_handler_in_en(
+        "fn total(mut list<int> xs) → int {\n\
+         mut int s ← 0\n\
+         for range 0 ‥ xs.length() let i {\n\
+             s ← s + xs.at(i)\n\
+             xs.append(1)\n\
+         }\n\
+         return s\n\
+         }",
+    );
+}
+
+#[test]
+fn at_inside_a_range_loop_over_the_length_is_proven() {
+    accepted(&int_fn(
+        "lista<numerus> xs",
+        "    itera ab 0‥xs.longitudo() sit i { n ← xs.apud(i) }",
+    ));
+}
+
+#[test]
+fn at_inside_a_list_coordinate_loop_is_proven() {
+    accepted(&int_fn(
+        "lista<numerus> xs",
+        "    itera ex xs apud [i] sit v { n ← xs.apud(i) }",
+    ));
+}
+
+#[test]
+fn at_behind_a_two_sided_guard_is_proven() {
+    accepted(&int_fn(
+        "lista<numerus> xs, numerus i",
+        "    si i ≽ 0 et i ≺ xs.longitudo() { n ← xs.apud(i) }",
+    ));
+}
+
+#[test]
+fn at_through_a_value_preserving_integer_conversion_is_proven() {
+    accepted(&int_fn(
+        "lista<numerus> xs, u8 i",
+        "    si i ≺ xs.longitudo() {\n        sit u16 converted ← i ↦ u16\n        n ← xs.apud(converted)\n    }",
+    ));
+}
+
+#[test]
+fn a_defaulted_conversion_does_not_retain_the_source_length_bound() {
+    rejected(&int_fn(
+        "lista<numerus> xs, numerus i",
+        "    si i ≽ 0 et i ≺ xs.longitudo() {\n        sit u8 converted ← i ↦ u8 ⊥ 0\n        n ← xs.apud(converted)\n    }",
+    ));
+}
+
+#[test]
+fn wrapping_and_saturating_conversions_do_not_retain_source_bounds() {
+    for target in ["modulus<u8>", "saturatus<u8>"] {
+        rejected(&int_fn(
+            "lista<numerus> xs, numerus i",
+            &format!(
+                "    si i ≽ 0 et i ≺ xs.longitudo() {{\n        n ← xs.apud(i ↦ {target})\n    }}"
+            ),
+        ));
+    }
+}
+
+#[test]
+fn at_without_a_fact_keeps_the_handler() {
+    rejected(&int_fn(
+        "lista<numerus> xs, numerus i",
+        "    n ← xs.apud(i)",
+    ));
+    rejected(&int_fn("lista<numerus> xs", "    n ← xs.apud(0)"));
+}
+
+#[test]
+fn at_with_half_a_proof_keeps_the_handler() {
+    // No lower bound.
+    rejected(&int_fn(
+        "lista<numerus> xs, numerus i",
+        "    si i ≺ xs.longitudo() { n ← xs.apud(i) }",
+    ));
+    // No upper bound.
+    rejected(&int_fn(
+        "lista<numerus> xs, numerus i",
+        "    si i ≽ 0 { n ← xs.apud(i) }",
+    ));
+    // The index may equal the length.
+    rejected(&int_fn(
+        "lista<numerus> xs, numerus i",
+        "    si i ≽ 0 et i ≼ xs.longitudo() { n ← xs.apud(i) }",
+    ));
+}
+
+#[test]
+fn at_one_past_the_length_keeps_the_handler() {
+    rejected(&int_fn(
+        "lista<numerus> xs",
+        "    itera ab 0‥xs.longitudo() sit i { n ← xs.apud(i + 1) }",
+    ));
+}
+
+#[test]
+fn at_a_length_proven_for_another_list_keeps_the_handler() {
+    rejected(&int_fn(
+        "lista<numerus> xs, lista<numerus> ys",
+        "    itera ab 0‥xs.longitudo() sit i { n ← ys.apud(i) }",
+    ));
+}
+
+#[test]
+fn a_provably_out_of_range_at_keeps_the_handler() {
+    rejected(&int_fn(
+        "lista<numerus> xs",
+        "    itera ab 1…5 sit i { n ← xs.apud(i - 10) }",
+    ));
+}
+
+#[test]
+fn a_default_on_a_proven_at_is_still_accepted() {
+    accepted(&int_fn(
+        "lista<numerus> xs",
+        "    itera ab 0‥xs.longitudo() sit i { n ← xs.apud(i) ⊥ 0 }",
+    ));
+}
+
+#[test]
+fn a_catch_handler_on_a_proven_at_is_still_accepted() {
+    accepted(&int_fn(
+        "lista<numerus> xs",
+        "    itera ab 0‥xs.longitudo() sit i {\n        fac {\n            n ← xs.apud(i)\n        } cape err {\n            n ← 9\n        }\n    }",
+    ));
+}
+
+// ── mutable lists ─────────────────────────────────────────────────────────
+
+#[test]
+fn at_on_a_mutable_list_with_a_live_fact_is_proven() {
+    accepted(&int_fn(
+        "varia lista<numerus> xs, numerus i",
+        "    si i ≽ 0 et i ≺ xs.longitudo() { n ← xs.apud(i) }",
+    ));
+}
+
+#[test]
+fn append_before_the_access_kills_the_length_fact() {
+    rejected(&int_fn(
+        "varia lista<numerus> xs, numerus i",
+        "    si i ≽ 0 et i ≺ xs.longitudo() {\n        xs.appende(1)\n        n ← xs.apud(i)\n    }",
+    ));
+}
+
+#[test]
+fn a_call_before_the_access_kills_the_length_fact() {
+    rejected(&int_fn(
+        "varia lista<numerus> xs, numerus i",
+        "    si i ≽ 0 et i ≺ xs.longitudo() {\n        n ← g(1)\n        n ← xs.apud(i)\n    }",
+    ));
+}
+
+#[test]
+fn a_mutating_call_inside_the_loop_body_keeps_the_handler() {
+    rejected(&int_fn(
+        "varia lista<numerus> xs",
+        "    itera ab 0‥xs.longitudo() sit i {\n        n ← xs.apud(i)\n        xs.detrahe()\n    }",
+    ));
+}
+
+// ── slice ─────────────────────────────────────────────────────────────────
+
+#[test]
+fn the_unit_slice_loop_over_a_list_is_proven() {
+    accepted(&int_fn(
+        "lista<numerus> xs",
+        "    itera ab 0‥xs.longitudo() sit i { n ← xs.sectio(i, i + 1).longitudo() }",
+    ));
+}
+
+#[test]
+fn the_whole_and_the_tail_windows_are_proven() {
+    accepted("functio f(textus s) → textus {\n    redde s.sectio(0, s.longitudo())\n}");
+    accepted(&int_fn(
+        "lista<numerus> xs",
+        "    itera ab 0…xs.longitudo() sit i { n ← xs.sectio(i, xs.longitudo()).longitudo() }",
+    ));
+}
+
+#[test]
+fn a_variable_addend_proves_nothing() {
+    rejected(&int_fn(
+        "lista<numerus> xs, numerus b",
+        "    itera ab 0‥xs.longitudo() sit i { n ← xs.sectio(i, i + b).longitudo() }",
+    ));
+}
+
+#[test]
+fn a_window_between_unrelated_bindings_keeps_the_handler() {
+    rejected(&int_fn(
+        "lista<numerus> xs, numerus a, numerus b",
+        "    si a ≽ 0 et b ≽ 0 et a ≺ xs.longitudo() et b ≺ xs.longitudo() {\n        n ← xs.sectio(a, b).longitudo()\n    }",
+    ));
+}
+
+#[test]
+fn unknown_endpoints_keep_the_handler() {
+    rejected(&int_fn(
+        "lista<numerus> xs, numerus a, numerus b",
+        "    n ← xs.sectio(a, b).longitudo()",
+    ));
+}
+
+#[test]
+fn a_slice_on_a_mutable_list_after_append_keeps_the_handler() {
+    accepted(&int_fn(
+        "varia lista<numerus> xs, numerus i",
+        "    si i ≽ 0 et i ≺ xs.longitudo() { n ← xs.sectio(i, i + 1).longitudo() }",
+    ));
+    rejected(&int_fn(
+        "varia lista<numerus> xs, numerus i",
+        "    si i ≽ 0 et i ≺ xs.longitudo() {\n        xs.appende(1)\n        n ← xs.sectio(i, i + 1).longitudo()\n    }",
+    ));
+}
+
+#[test]
+fn a_provably_out_of_range_slice_keeps_the_handler() {
+    rejected(&int_fn(
+        "lista<numerus> xs",
+        "    itera ab 5…9 sit i { n ← xs.sectio(i, i - 3).longitudo() }",
+    ));
+}
+
+// ── the stem walk over a text ──────────────────────────────────────────────
+
+#[test]
+fn a_while_walk_with_only_the_upper_bound_keeps_the_handler() {
+    rejected(&int_fn(
+        "lista<numerus> xs",
+        "    varia numerus i ← 0\n    itera ∞ dum i ≺ xs.longitudo() {\n        n ← n + xs.sectio(i, i + 1).longitudo()\n        i ← i + 1\n    }",
+    ));
+}
+
+#[test]
+fn a_loop_over_a_let_bound_text_proves_its_slice() {
+    accepted(&int_fn(
+        "textus c",
+        "    sit textus table ← \"abcdef\"\n    itera ab 0‥table.longitudo() sit i {\n        n ← n + table.sectio(i, i + 1).longitudo()\n    }",
+    ));
+}
+
+// ── the map read is unchanged ─────────────────────────────────────────────
+
+// ── pure user calls ───────────────────────────────────────────────────────
+
+fn accepted_in_en(source: &str) {
+    let result = analyze_in_en(source);
+    let errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|err| err.is_error())
+        .collect();
+    assert!(errors.is_empty(), "diagnostics: {:?}", result.diagnostics);
+}
+
+#[test]
+fn pure_user_call_preserves_at_proof_in_english() {
+    accepted_in_en(
+        "fn bump(int x) pure → int { return x + 1 }\n\
+         fn f(list<int> xs, int i) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int ? ← bump(i)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn pure_user_call_preserves_mutable_index_and_list_length() {
+    accepted_in_en(
+        "fn bump(int x) pure → int { return x + 1 }\n\
+         fn peek_len(list<int> ys) pure → int { return ys.length() }\n\
+         fn f(mut list<int> xs, mut int i) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int ? ← bump(i)\n\
+                 let int ? ← peek_len(xs)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn loop_calling_pure_helper_preserves_at_proof() {
+    accepted_in_en(
+        "fn bump(int x) pure → int { return x + 1 }\n\
+         fn total(mut list<int> xs) → int {\n\
+             mut int s ← 0\n\
+             for range 0 ‥ xs.length() let i {\n\
+                 s ← s + bump(xs.at(i))\n\
+             }\n\
+             return s\n\
+         }",
+    );
+}
+
+#[test]
+fn short_circuit_guard_with_pure_call_preserves_at_proof() {
+    accepted_in_en(
+        "fn positive(int x) pure → bool { return x ≻ 0 }\n\
+         fn f(list<int> xs, int i) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() and positive(i) {\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn pure_readonly_method_preserves_at_proof_straight_line_and_loop() {
+    accepted_in_en(
+        "class Offset {\n\
+             let int delta\n\
+             fn shift(int x) pure readonly → int { return x + self.delta }\n\
+         }\n\
+         fn pick(Offset o, mut list<int> xs, int i) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int ? ← o.shift(i)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }\n\
+         fn total(Offset o, mut list<int> xs) → int {\n\
+             mut int s ← 0\n\
+             for range 0 ‥ xs.length() let i {\n\
+                 s ← s + o.shift(xs.at(i))\n\
+             }\n\
+             return s\n\
+         }",
+    );
+}
+
+#[test]
+fn pure_function_value_preserves_at_proof_and_impure_invalidates() {
+    accepted_in_en(
+        "fn pick(list<int> xs, int i, (int) pure → int step) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int ? ← step(i)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+    final_at_needs_handler_in_en(
+        "fn pick(list<int> xs, int i, (int) → int step) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int first ← xs.at(i)\n\
+                 let int ? ← step(first)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn pure_non_readonly_method_invalidates_at_proof() {
+    final_at_needs_handler_in_en(
+        "class Holder {\n\
+             mut list<int> items\n\
+             fn grow() pure → int {\n\
+                 self.items.append(1)\n\
+                 return 0\n\
+             }\n\
+         }\n\
+         fn pick(mut Holder h, int i) → int {\n\
+             let list<int> xs ← h.items\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int first ← xs.at(i)\n\
+                 let int ? ← h.grow()\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn pure_call_with_mut_list_param_invalidates_at_proof() {
+    final_at_needs_handler_in_en(
+        "fn push_pure(mut list<int> ys) pure → void { ys.append(1) }\n\
+         fn pick(mut list<int> xs, int i) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int first ← xs.at(i)\n\
+                 push_pure(mut xs)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+    final_at_needs_handler_in_en(
+        "fn push_pure(mut list<int> ys) pure → void { ys.append(1) }\n\
+         fn total(mut list<int> xs) → int {\n\
+             mut int s ← 0\n\
+             for range 0 ‥ xs.length() let i {\n\
+                 s ← s + xs.at(i)\n\
+                 push_pure(mut xs)\n\
+             }\n\
+             return s\n\
+         }",
+    );
+}
+
+#[test]
+fn pure_call_with_mut_index_param_invalidates_at_proof() {
+    final_at_needs_handler_in_en(
+        "fn inc(mut int x) pure → void { x ↑ }\n\
+         fn pick(list<int> xs, mut int i) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int first ← xs.at(i)\n\
+                 inc(mut i)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn pure_call_with_own_list_param_invalidates_at_proof() {
+    final_at_needs_handler_in_en(
+        "fn consume(own list<int> ys) pure → void { ys.append(1) }\n\
+         fn pick(mut list<int> xs, int i) → int {\n\
+             mut list<int> alias ← xs\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int first ← xs.at(i)\n\
+                 consume(own alias)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn pure_call_with_impure_argument_invalidates_at_proof() {
+    final_at_needs_handler_in_en(
+        "fn bump(int x) pure → int { return x + 1 }\n\
+         fn impure_push(mut list<int> ys) → int {\n\
+             ys.append(1)\n\
+             return 0\n\
+         }\n\
+         fn pick(mut list<int> xs, int i) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int first ← xs.at(i)\n\
+                 let int ? ← bump(impure_push(mut xs))\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+    final_at_needs_handler_in_en(
+        "fn bump(int x) pure → int { return x + 1 }\n\
+         fn impure_push(mut list<int> ys) → int {\n\
+             ys.append(1)\n\
+             return 0\n\
+         }\n\
+         fn total(mut list<int> xs) → int {\n\
+             mut int s ← 0\n\
+             for range 0 ‥ xs.length() let i {\n\
+                 s ← s + xs.at(i)\n\
+                 let int ? ← bump(impure_push(mut xs))\n\
+             }\n\
+             return s\n\
+         }",
+    );
+}
+
+#[test]
+fn loop_calling_impure_helper_invalidates_at_proof() {
+    final_at_needs_handler_in_en(
+        "fn echo(int x) → int { return x }\n\
+         fn total(list<int> xs) → int {\n\
+             mut int s ← 0\n\
+             for range 0 ‥ xs.length() let i {\n\
+                 let int ? ← echo(i)\n\
+                 s ← s + xs.at(i)\n\
+             }\n\
+             return s\n\
+         }",
+    );
+}
+
+#[test]
+fn pure_capturing_closure_and_callable_field_preserve_at_proof() {
+    accepted_in_en(
+        "class Hooks {\n\
+             let (int) pure → int cb\n\
+         }\n\
+         fn pick(Hooks h, mut list<int> xs, int i, int k) → int {\n\
+             let (int) capture pure → int step ← fn (int x) capture pure → int ∴ x + k\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int ? ← step(i)\n\
+                 let int ? ← h.cb(i)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+    final_at_needs_handler_in_en(
+        "class Hooks {\n\
+             let (int) → int cb\n\
+         }\n\
+         fn pick(Hooks h, list<int> xs, int i) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int first ← xs.at(i)\n\
+                 let int ? ← h.cb(first)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+}
+
+#[test]
+fn pure_readonly_interface_method_preserves_and_pure_non_readonly_invalidates() {
+    accepted_in_en(
+        "interface Reader {\n\
+             fn map(int x) pure readonly → int\n\
+         }\n\
+         fn pick(Reader r, mut list<int> xs, int i) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int ? ← r.map(i)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+    final_at_needs_handler_in_en(
+        "interface Mutator {\n\
+             fn step(int x) pure → int\n\
+         }\n\
+         fn pick(Mutator m, list<int> xs, int i) → int {\n\
+             if i ≽ 0 and i ≺ xs.length() {\n\
+                 let int first ← xs.at(i)\n\
+                 let int ? ← m.step(first)\n\
+                 return xs.at(i)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+}

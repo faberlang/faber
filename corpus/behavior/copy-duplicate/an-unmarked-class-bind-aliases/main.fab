@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/copy_duplicate_test.rs::unmarked_class_bind_aliases"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An unmarked class bind aliases: the write through `b` lands on `a`.
+class V3 {
+    mut f64 x = 0.0
+}
+
+main {
+    mut V3 a ← V3 { x = 1.0 }
+    mut V3 b ← a
+    b.x ← 5.0
+    console.out ⇇ "§\n"(a.x)
+}
+
++++ text stdout
+5.0

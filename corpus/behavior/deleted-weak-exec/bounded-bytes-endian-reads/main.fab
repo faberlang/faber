@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-hir-rust/src/expr/bytes_endian_emit_test.rs::bounded_bytes_endian_le_emits_to_bytes_then_from_le_bytes"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A bounded byte list reads its live bytes in the named byte order, for an
+# integer and a float target; the capacity is not the width.
+main {
+    let list<b8, [8]> two ← |de ad| ↦ list<b8, [8]>
+    let list<b8, [8]> four ← |de ad be ef| ↦ list<b8, [8]>
+    let list<b8, [8]> single ← |3f 80 00 00| ↦ list<b8, [8]>
+    let list<b8, [8]> reversed ← |00 00 80 3f| ↦ list<b8, [8]>
+    console.out ⇇ "§\n"(two ↦ u16 via le)
+    console.out ⇇ "§\n"(two ↦ u16 via be)
+    console.out ⇇ "§\n"(four ↦ u32 via le)
+    console.out ⇇ "§\n"(four ↦ u32 via be)
+    console.out ⇇ "§\n"(single ↦ f32 via be)
+    console.out ⇇ "§\n"(reversed ↦ f32 via le)
+}
+
++++ text stdout
+44510
+57005
+4022250974
+3735928559
+1.0
+1.0

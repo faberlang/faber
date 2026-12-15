@@ -1,0 +1,1751 @@
+#!/opt/homebrew/bin/python3
+# -*- coding: utf-8 -*-
+"""Extract Rust unit tests that are really "run this Faber program, expect this
+stdout" or "this program checks / is refused" into single-file corpus cases.
+
+    scripta/extract-test-cases <test.rs> <out-dir> [--locale la] [--report report.json]
+                               [--faber target/debug/faber] [--delete-converted]
+
+Each extracted test becomes a case directory `<out-dir>/<test-name>/main.fab`
+(`<out-dir>` is a subject group such as `corpus/behavior/<subject>`): a
+`+++ toml` header recording where it came from, the `text stdout` (and
+`text stderr`) sections, then the program under `+++ faber`. A program that
+already carries a legacy `+++` header has it folded into the `+++ toml` header:
+the bare pair is the style only for a file with no other sections. Every test
+the script cannot turn into a case is listed in the report with a reason, so
+nothing is dropped silently.
+
+With `--faber`, every case is `faber check`ed against the Rust test's verdict
+before it is kept, and a semantic rejection takes its `CODE` from that check;
+a case the CLI disagrees with is a leftover, not a case. With
+`--delete-converted`, each test that became a case is removed from the Rust
+file (its attributes and directly attached comments with it); unused imports
+and emptied modules left behind are the caller's to tidy.
+
+The script reads only literal sources and literal expectations. A test whose
+source is built at run time, that checks anything besides exact stdout and
+stderr, or that expects a failure, is a leftover.
+
+File-local check helpers whose names say nothing (`accepts`, `accepted`,
+`rejects_with_issue`, `rejected`, …) are learned from their bodies: one
+analyzer run over the source parameter, then exactly an acceptance assertion,
+or exactly an error carrying the issue parameter (or a delegation to the crate
+helpers). The analyzer's locale and program template come from the file's own
+call graph. A helper that also asserts a kind, a count, an argument list or
+another parameter is not learned, so its tests stay in Rust.
+
+Three idioms are recognized. The original runner family (`run_ok`/`run`/
+`execute` plus `assert_stdout`/`assert_eq!` on stdout lines) writes plain
+stdout cases. The radix-semantic accept/reject family
+(`assert_accepts[_la]`, `analyze_ok[_la]`, `assert_rejects_with_issue[_la]`,
+bare or path-qualified as `test_support::…`) writes what the helper asserted
+and nothing more: acceptance is a `check_only` case with no sections,
+rejection a top-level `diagnostics = ["CODE:issue"]` reject oracle (needs
+`--faber`); a file-local helper of these names gets the program template its
+own chain builds (`program(body)`) learned and applied to the literal. The
+radix-module mir-run family (`ok`/`main_body`/`run_lines`, each recognized
+only in a file that defines the helper returning `Vec<String>`) writes runner
+cases; the wrapper the helper builds around its parameter — an
+`incipit`/`main` template, a const prelude, an English header — is learned
+from the helper's own definition and applied to each call's literal. A
+`Vec<String>` helper of those names whose chain reads `.diagnostics` returns
+issue slugs, not stdout: its `assert_eq!` lists classify through the semantic
+verdicts (empty list accepts, one slug rejects).
+"""
+
+import argparse
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+RUN_CALLS = {"run_ok", "run", "execute"}
+FAIL_CALLS = {"run_err"}
+CORPUS_CALLS = {"run_corpus", "run_corpus_matching_expected", "run_corpus_at"}
+
+# radix-semantic accept/reject family (crates/radix-semantic/src/test_support.rs).
+# The plain variants analyze with the lexer's default reader, which is the
+# canonical Latin keyword surface (radix-lexer `lex`), and the `_la` variants
+# load the workspace Latin pack: both read Latin, so every crate-level call
+# tags its case `la`. Files that define their own wrapper (they wrap
+# `analyze_en`, which loads the workspace English pack) are sniffed per def.
+SEMANTIC_ACCEPT_CALLS = {
+    "assert_accepts",
+    "assert_accepts_la",
+    "analyze_ok",
+    "analyze_ok_la",
+    "assert_analysis_accepts",
+    "assert_analysis_accepts_la",
+}
+SEMANTIC_REJECT_CALLS = {
+    "assert_rejects_with_issue",
+    "assert_rejects_with_issue_la",
+    "assert_analysis_rejects_with_issue",
+    "assert_analysis_rejects_with_issue_la",
+    # radix-parser: a parse error carrying the issue (packless reader = Latin).
+    "assert_parse_error_issue",
+    "assert_parse_error_issue_la",
+}
+# radix-parser's structured form: only `ParseExpectation::Issue("…")` and
+# `ParseExpectation::Arg { name: "issue", value: "…" }` are issue checks; Kind,
+# Args and ArgPrefix assert more than a reject oracle can say.
+PARSE_MATCH_CALLS = {"assert_parse_error_matches", "assert_parse_error_matches_la"}
+# Recognized semantic shapes that never convert: per-target variants select an
+# analysis policy the case format cannot pin, `_with_args` asserts the whole
+# diagnostic argument list, and the warning family has no corpus oracle.
+SEMANTIC_TARGET_CALLS = {
+    "assert_accepts_for_target",
+    "assert_accepts_for_target_la",
+    "assert_rejects_with_issue_for_target",
+    "assert_rejects_with_issue_for_target_la",
+}
+SEMANTIC_ARGS_CALLS = {
+    "assert_rejects_with_args",
+    "assert_rejects_with_args_la",
+}
+SEMANTIC_WARN_CALLS = {
+    "assert_warns_with_issue",
+    "assert_warns_with_issue_la",
+}
+SEMANTIC_CALLS = (
+    SEMANTIC_ACCEPT_CALLS
+    | SEMANTIC_REJECT_CALLS
+    | PARSE_MATCH_CALLS
+    | SEMANTIC_TARGET_CALLS
+    | SEMANTIC_ARGS_CALLS
+    | SEMANTIC_WARN_CALLS
+    | {"assert_rejects", "assert_rejects_la"}
+)
+
+# radix-module mir-run family (crates/radix-module/src/mir/*_run_test.rs and
+# kin): `ok`/`main_body`/`run_lines` run one literal source on a Latin
+# HirTypeScript session and return its stdout lines. The names are too generic
+# to recognize outright, so a call counts only in a file that defines the
+# helper itself (`fn ok(` …), and never in method position (`.ok()`).
+MIR_RUN_CALLS = {"ok", "main_body", "run_lines"}
+
+
+# --- Rust tokenizer (just enough to find literals and balanced braces) ------
+
+
+def decode_escapes(text):
+    out = []
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch != "\\":
+            out.append(ch)
+            i += 1
+            continue
+        nxt = text[i + 1]
+        if nxt == "\n":
+            i += 2
+            while i < len(text) and text[i] in " \t\n\r":
+                i += 1
+            continue
+        if nxt == "u":
+            close = text.index("}", i)
+            out.append(chr(int(text[i + 3 : close], 16)))
+            i = close + 1
+            continue
+        if nxt == "x":
+            out.append(chr(int(text[i + 2 : i + 4], 16)))
+            i += 4
+            continue
+        out.append({"n": "\n", "t": "\t", "r": "\r", "0": "\0", "\\": "\\", '"': '"', "'": "'"}[nxt])
+        i += 2
+    return "".join(out)
+
+
+def tokenize(src, spans=None):
+    """Lex `src`; when `spans` is a list, append each token's (start, end) offsets."""
+    tokens = []
+    i = 0
+    n = len(src)
+    while i < n:
+        if spans is not None and len(spans) < len(tokens):
+            spans.append((start, i))
+        start = i
+        ch = src[i]
+        if ch in " \t\r\n":
+            i += 1
+        elif src.startswith("//", i):
+            i = src.find("\n", i)
+            i = n if i < 0 else i
+        elif src.startswith("/*", i):
+            i = src.index("*/", i) + 2
+        elif ch == "r" and re.match(r'r#*"', src[i:]):
+            hashes = re.match(r"r(#*)\"", src[i:]).group(1)
+            start = i + 2 + len(hashes)
+            end = src.index('"' + hashes, start)
+            tokens.append(("str", src[start:end]))
+            i = end + 1 + len(hashes)
+        elif ch == '"':
+            j = i + 1
+            while src[j] != '"':
+                j += 2 if src[j] == "\\" else 1
+            tokens.append(("str", decode_escapes(src[i + 1 : j])))
+            i = j + 1
+        elif ch == "'":
+            if src[i + 1] == "\\":
+                # Scan past the escaped character: for '\'' the quote at i+2 is
+                # escaped, not the closing delimiter.
+                j = src.index("'", i + 3)
+                tokens.append(("char", src[i + 1 : j]))
+                i = j + 1
+            elif i + 2 < n and src[i + 2] == "'":
+                tokens.append(("char", src[i + 1]))
+                i += 3
+            else:
+                m = re.match(r"'[A-Za-z_]\w*", src[i:])
+                tokens.append(("lifetime", m.group(0)))
+                i += len(m.group(0))
+        elif ch.isalpha() or ch == "_":
+            m = re.match(r"[A-Za-z_]\w*!?", src[i:])
+            tokens.append(("ident", m.group(0)))
+            i += len(m.group(0))
+        elif ch.isdigit():
+            m = re.match(r"[0-9][0-9A-Za-z_.]*", src[i:])
+            tokens.append(("num", m.group(0)))
+            i += len(m.group(0))
+        else:
+            tokens.append(("punct", ch))
+            i += 1
+    if spans is not None and len(spans) < len(tokens):
+        spans.append((start, i))
+    return tokens
+
+
+def matching(tokens, start, open_ch, close_ch):
+    depth = 0
+    for k in range(start, len(tokens)):
+        kind, val = tokens[k]
+        if kind == "punct" and val == open_ch:
+            depth += 1
+        elif kind == "punct" and val == close_ch:
+            depth -= 1
+            if depth == 0:
+                return k
+    raise ValueError("unbalanced")
+
+
+# --- test discovery ---------------------------------------------------------
+
+
+def find_tests(tokens, with_range=False):
+    """Yield (module, name, body_tokens, ignore_reason). Module is the innermost `mod` name.
+
+    ignore_reason is None for a live test and the `#[ignore = "..."]` text otherwise.
+    With `with_range`, each item also carries the token indices of the `#[test]`
+    `#` and of the body's closing `}`.
+    """
+    mods = []  # stack of (name, close_index)
+    k = 0
+    while k < len(tokens):
+        while mods and k > mods[-1][1]:
+            mods.pop()
+        kind, val = tokens[k]
+        if kind == "ident" and val == "mod" and tokens[k + 1][0] == "ident" and tokens[k + 2] == ("punct", "{"):
+            mods.append((tokens[k + 1][1], matching(tokens, k + 2, "{", "}")))
+            k += 3
+            continue
+        if tokens[k : k + 4] == [("punct", "#"), ("punct", "["), ("ident", "test"), ("punct", "]")]:
+            j = k + 4
+            ignored = None
+            while tokens[j] != ("ident", "fn"):
+                if tokens[j] == ("ident", "ignore"):
+                    ignored = tokens[j + 2][1] if tokens[j + 1] == ("punct", "=") else ""
+                j += 1
+            name = tokens[j + 1][1]
+            while tokens[j] != ("punct", "{"):
+                j += 1
+            end = matching(tokens, j, "{", "}")
+            item = (mods[-1][0] if mods else None, name, tokens[j + 1 : end], ignored)
+            yield item + ((k, end),) if with_range else item
+            k = end + 1
+            continue
+        k += 1
+
+
+def string_consts(tokens):
+    """`const NAME: &str = "...";` anywhere in the file."""
+    consts = {}
+    for k in range(len(tokens) - 6):
+        if tokens[k] == ("ident", "const") and tokens[k + 1][0] == "ident":
+            seq = tokens[k + 2 : k + 7]
+            if seq[:4] == [("punct", ":"), ("punct", "&"), ("ident", "str"), ("punct", "=")] and seq[4][0] == "str":
+                consts[tokens[k + 1][1]] = seq[4][1]
+    return consts
+
+
+def fn_defs(tokens):
+    """Every `fn name(…) -> Ret {…}` in the file: name -> (params, ret, body).
+
+    Test files declare their per-file helpers before the tests, so this is the
+    registry the mir-run and file-local semantic recognition reads. Parameters
+    and the return-type span are kept as tokens; `str_param_names` pulls the
+    `&str` names out.
+    """
+    defs = {}
+    for k in range(len(tokens) - 4):
+        if tokens[k] != ("ident", "fn") or tokens[k + 1][0] != "ident":
+            continue
+        if tokens[k + 2] != ("punct", "("):
+            continue
+        pclose = matching(tokens, k + 2, "(", ")")
+        # The body `{` is the first `{` after the signature at bracket depth 0.
+        # The return type can be arbitrarily long (`-> (Vec<String>, Vec<(String, String)>)`
+        # is 17 tokens), so a fixed lookahead window misses the fn entirely and a
+        # helper that delegates to it silently degrades to passthrough.
+        bopen = None
+        depth = 0
+        j = pclose + 1
+        if tokens[j : j + 2] == [("punct", "-"), ("punct", ">")]:
+            j += 2  # skip the arrow; its `>` is not a closing angle
+        for j in range(j, len(tokens)):
+            kind, val = tokens[j]
+            if kind == "punct" and val in ("(", "[", "<"):
+                depth += 1
+            elif kind == "punct" and val in (")", "]", ">"):
+                depth -= 1
+            elif tokens[j] == ("punct", "{") and depth == 0:
+                bopen = j
+                break
+            elif tokens[j] == ("punct", ";") and depth == 0:
+                break  # a body-less declaration
+        if bopen is None:
+            continue
+        defs.setdefault(
+            tokens[k + 1][1],
+            (
+                tokens[k + 3 : pclose],
+                tokens[pclose + 1 : bopen],
+                tokens[bopen + 1 : matching(tokens, bopen, "{", "}")],
+            ),
+        )
+    return defs
+
+
+def str_param_names(params):
+    """Names of the `name: &str` parameters, in order."""
+    names = []
+    for j in range(len(params) - 3):
+        if params[j][0] == "ident" and params[j + 1 : j + 4] == [("punct", ":"), ("punct", "&"), ("ident", "str")]:
+            names.append(params[j][1])
+    return names
+
+
+def all_param_names(params):
+    """Parameter names in order (`name: &str`, `name: &mut T`, …)."""
+    names = []
+    for j, tok in enumerate(params):
+        if tok[0] == "ident" and (j + 1 >= len(params) or params[j + 1] == ("punct", ":")):
+            names.append(tok[1])
+    return names
+
+
+def split_args(tokens):
+    """Top-level comma-separated arguments of one call's token span."""
+    args, cur, depth = [], [], 0
+    for tok in tokens:
+        if tok[0] == "punct" and tok[1] in "([{":
+            depth += 1
+        elif tok[0] == "punct" and tok[1] in ")]}":
+            depth -= 1
+        if depth == 0 and tok == ("punct", ","):
+            args.append(cur)
+            cur = []
+        else:
+            cur.append(tok)
+    if cur:
+        args.append(cur)
+    return args
+
+
+# --- Rust format-string templates (the mir-run wrappers) ---------------------
+
+
+def parse_format(template):
+    """Parse a Rust format string into [('lit', text) | ('hole', name)] parts.
+
+    `{{` and `}}` are literal braces; `{name}` is a hole. Positional `{}`,
+    indexed `{0}` and formatted `{x:>4}` holes have no literal spelling the
+    extractor could substitute, so the whole template is refused (None).
+    """
+    parts, lit, i = [], [], 0
+    while i < len(template):
+        ch = template[i]
+        if ch == "{":
+            if template.startswith("{{", i):
+                lit.append("{")
+                i += 2
+                continue
+            close = template.find("}", i)
+            if close < 0:
+                return None
+            name = template[i + 1 : close]
+            if not re.fullmatch(r"[A-Za-z_]\w*", name):
+                return None
+            if lit:
+                parts.append(("lit", "".join(lit)))
+                lit = []
+            parts.append(("hole", name))
+            i = close + 1
+            continue
+        if ch == "}":
+            if template.startswith("}}", i):
+                lit.append("}")
+                i += 2
+                continue
+            return None
+        lit.append(ch)
+        i += 1
+    if lit:
+        parts.append(("lit", "".join(lit)))
+    return parts
+
+
+def fill_holes(parts, values, keep):
+    """Fill every named hole from `values` except `keep`, which stays a hole."""
+    out = []
+    for kind, val in parts:
+        if kind == "lit":
+            out.append((kind, val))
+        elif val == keep:
+            out.append(("hole", None))
+        elif val in values:
+            out.append(("lit", values[val]))
+        else:
+            raise ValueError(f"unresolvable template hole {{{val}}}")
+    return out
+
+
+def format_calls(body):
+    """Every `format!("…")` in a token span: (start, parts_or_None, close)."""
+    out = []
+    for k in range(len(body) - 2):
+        if body[k] == ("ident", "format!") and body[k + 1] == ("punct", "(") and body[k + 2][0] == "str":
+            out.append((k, parse_format(body[k + 2][1]), matching(body, k + 1, "(", ")")))
+    return out
+
+
+def literal_arg(arg):
+    """A `"…"`/`&"…"` argument as its string, else None."""
+    if arg and arg[0] == ("punct", "&"):
+        arg = arg[1:]
+    if len(arg) == 1 and arg[0][0] == "str":
+        return arg[0][1]
+    return None
+
+
+def compose(outer, inner):
+    """Splice `inner` parts into the single hole of `outer`."""
+    out = []
+    for part in outer:
+        if part == ("hole", None):
+            out.extend(inner)
+        else:
+            out.append(part)
+    return out
+
+
+def fn_applied_param(arg, prog):
+    """`&g2(prog)` / `g2(prog)` as the called fn's name, else None."""
+    if arg and arg[0] == ("punct", "&"):
+        arg = arg[1:]
+    if (
+        len(arg) == 4
+        and arg[0][0] == "ident"
+        and arg[1] == ("punct", "(")
+        and arg[2] == ("ident", prog)
+        and arg[3] == ("punct", ")")
+    ):
+        return arg[0][1]
+    return None
+
+
+def mir_wrapper(defs, consts, helper, fills=None, seen=()):
+    """How `helper` turns its last `&str` parameter into the run source.
+
+    Returns parts with at most one anonymous hole (where the parameter goes),
+    or None when the parameter passes through unchanged. Raises ValueError for
+    a wrapping this cannot learn (loops, unresolvable holes, positional
+    formats): the calling tests then report as leftovers instead of getting a
+    wrong program.
+
+    The wrappers this reads are the ones the mir-run files actually use: a
+    `format!` template naming the parameter (`"incipit {{\\n{body}\\n}}"`), with
+    the other holes file-level consts; delegation to another file-local fn
+    with literal arguments (`run_items("", body)`); one string fn applied
+    around the template (`english(&format!(…))`); and the parameter handed to
+    a delegating call already inside another file-local fn's template
+    (`analyze_en(&program(body))`).
+    """
+    fills = fills or {}
+    if helper in seen:
+        raise ValueError(f"delegation loop at {helper}")
+    if helper not in defs:
+        raise ValueError(f"{helper} is not defined in this file")
+    params, _ret, body = defs[helper]
+    str_names = str_param_names(params)
+    if not str_names:
+        raise ValueError(f"{helper} takes no &str parameter")
+    prog = str_names[-1]
+
+    # The innermost template in this body that names the program parameter.
+    inner = None
+    for start, parts, close in format_calls(body):
+        if parts is not None and ("hole", prog) in parts:
+            inner = fill_holes(parts, {**fills, **consts}, keep=prog)
+        elif parts is None and any(tok == ("ident", prog) for tok in body[start + 3 : close]):
+            # An unsupported format whose arguments mention the parameter: the
+            # program text goes through a spelling this cannot reconstruct.
+            raise ValueError(f"{helper} formats {prog} unsupportedly")
+
+    # Delegation: a call to another file-local fn carrying the parameter.
+    for k in range(len(body) - 1):
+        g = body[k][1]
+        if body[k][0] != "ident" or g not in defs or body[k + 1] != ("punct", "("):
+            continue
+        if k > 0 and body[k - 1] == ("punct", "."):
+            continue
+        close = matching(body, k + 1, "(", ")")
+        args = split_args(body[k + 2 : close])
+        gnames = all_param_names(defs[g][0])
+        gstr = str_param_names(defs[g][0])
+        gfills, plain, wrapped, fnwrap = dict(fills), False, False, None
+        for pos, arg in enumerate(args):
+            if pos >= len(gnames):
+                break
+            lit = literal_arg(arg)
+            if lit is not None:
+                gfills.setdefault(gnames[pos], lit)
+            elif arg in ([("ident", prog)], [("punct", "&"), ("ident", prog)]):
+                if gnames[pos] in gstr:
+                    plain = True
+                else:
+                    raise ValueError(f"{helper} passes {prog} to {g} as a non-source parameter")
+            elif any(tok == ("ident", "format!") for tok in arg):
+                tmpl = next((parse_format(t[1]) for t in arg if t[0] == "str" and parse_format(t[1]) is not None), None)
+                if tmpl is not None and ("hole", prog) in tmpl and gnames[pos] in gstr:
+                    wrapped = True
+            elif fn_applied_param(arg, prog):
+                # `g(&program(prog))`: the parameter reaches g already inside
+                # another file-local fn's template, so that fn is the wrapper.
+                fnwrap = mir_wrapper(defs, consts, fn_applied_param(arg, prog), fills, seen + (helper, g))
+                wrapped = True
+        if not (plain or wrapped):
+            continue
+        gwrap = mir_wrapper(defs, consts, g, gfills, seen + (helper,))
+        if wrapped and fnwrap is not None:
+            return fnwrap
+        if wrapped:
+            return compose(gwrap, inner) if gwrap is not None else inner
+        return gwrap
+    return inner
+
+
+# --- expectation parsing ----------------------------------------------------
+
+
+def literal_list(tokens, k):
+    """Parse `[L, ...]`, `&[L, ...]` or `vec![L(.to_owned()|.to_string())?, ...]` at k.
+
+    Returns (list_of_strings, next_index) or None.
+    """
+    if tokens[k] == ("punct", "&"):
+        k += 1
+    if tokens[k] == ("ident", "vec!"):
+        k += 1
+    if tokens[k] != ("punct", "["):
+        return None
+    end = matching(tokens, k, "[", "]")
+    items = []
+    j = k + 1
+    while j < end:
+        if tokens[j][0] != "str":
+            return None
+        items.append(tokens[j][1])
+        j += 1
+        if tokens[j : j + 4] in (
+            [("punct", "."), ("ident", "to_owned"), ("punct", "("), ("punct", ")")],
+            [("punct", "."), ("ident", "to_string"), ("punct", "("), ("punct", ")")],
+        ):
+            j += 4
+        if j < end:
+            if tokens[j] != ("punct", ","):
+                return None
+            j += 1
+    return items, end + 1
+
+
+def statements(body):
+    """Split body tokens on top-level `;`."""
+    out, cur, depth = [], [], 0
+    for tok in body:
+        if tok[0] == "punct" and tok[1] in "([{":
+            depth += 1
+        elif tok[0] == "punct" and tok[1] in ")]}":
+            depth -= 1
+        if depth == 0 and tok == ("punct", ";"):
+            out.append(cur)
+            cur = []
+        else:
+            cur.append(tok)
+    if cur:
+        out.append(cur)
+    return out
+
+
+def idents(stmt):
+    return {val for kind, val in stmt if kind == "ident"}
+
+
+def resolve_source(arg, locals_, consts):
+    """A call argument as its literal string: `"…"`, `&"…"`, a `let` local or a
+    file-level `const`. None when the argument is built at run time."""
+    if arg and arg[0] == ("punct", "&"):
+        arg = arg[1:]
+    if len(arg) == 1 and arg[0][0] == "str":
+        return arg[0][1]
+    if len(arg) == 1 and arg[0][0] == "ident":
+        name = arg[0][1]
+        if name in locals_:
+            return locals_[name]
+        if name in consts:
+            return consts[name]
+    return None
+
+
+def sniff_locale(defs, helper, seen=()):
+    """The reader pack a file-local semantic wrapper selects, or None.
+
+    `workspace_locale_pack_path("en")` in the wrapper (or in the file-local fn
+    it delegates to, one `analyze_en`-style hop) means the fixtures are written
+    on that pack's surface; None leaves the crate default (Latin)."""
+    if helper in seen or helper not in defs:
+        return None
+    body = defs[helper][2]
+    for k in range(len(body) - 2):
+        if body[k] == ("ident", "workspace_locale_pack_path") and body[k + 1] == ("punct", "(") and body[k + 2][0] == "str":
+            return body[k + 2][1]
+    for k in range(len(body) - 1):
+        if body[k][0] == "ident" and body[k][1] in defs and body[k + 1] == ("punct", "("):
+            pack = sniff_locale(defs, body[k][1], seen + (helper,))
+            if pack is not None:
+                return pack
+    return None
+
+
+def apply_local_wrapper(defs, consts, call, source):
+    """Wrap a file-local semantic helper's literal in the template its chain builds.
+
+    The crate-level helpers analyze their argument as-is, but a file that
+    defines its own `assert_accepts`-shaped wrapper may build the real program
+    from the parameter (`errors(body)` → `analyze_en(&program(body))`). Returns
+    the wrapped source, the source unchanged when the parameter passes
+    through, or a leftover when the wrapping cannot be learned.
+    """
+    try:
+        wrap = mir_wrapper(defs, consts, call)
+    except ValueError as err:
+        return {"leftover": "unlearnable-wrapper", "reason": str(err)}
+    if wrap is not None:
+        source = "".join(source if kind == "hole" else val for kind, val in wrap)
+    return {"source": source}
+
+
+def classify_semantic(body, consts, defs):
+    """radix-semantic accept/reject: one helper call on one literal source.
+
+    Acceptance becomes a `check_only` case (the helpers assert analysis, never
+    output), rejection a `rejects` pin carrying the asserted issue. Anything
+    else in the body — a second call, another assertion — is a leftover.
+    """
+    found = []
+    locals_ = {}
+    for stmt in statements(body):
+        verdict = source = issue = None
+        if stmt[:1] == [("ident", "let")] and len(stmt) == 4 and stmt[2] == ("punct", "=") and stmt[3][0] == "str":
+            locals_[stmt[1][1]] = stmt[3][1]
+            continue
+        if stmt[:1] == [("ident", "let")]:
+            continue  # a computed local: using it as a source reports below
+        # `test_support::assert_accepts(…)` / `crate::test_support::…` name the
+        # crate helper by path: strip the path, and never apply a file-local
+        # wrapper of the same name to it.
+        qualified = False
+        while len(stmt) > 3 and stmt[0][0] == "ident" and stmt[1:3] == [("punct", ":"), ("punct", ":")]:
+            stmt = stmt[3:]
+            qualified = True
+        if stmt and stmt[0][0] == "ident" and stmt[0][1] in SEMANTIC_CALLS and stmt[1:2] == [("punct", "(")]:
+            call = stmt[0][1]
+            close = matching(stmt, 1, "(", ")")
+            if stmt[close + 1 :]:
+                return {"leftover": "unrecognized-statement", "statement": " ".join(v for _, v in stmt)[:120]}
+            if call in SEMANTIC_TARGET_CALLS:
+                return {"leftover": "semantic-target-scoped"}
+            if call in SEMANTIC_ARGS_CALLS:
+                return {"leftover": "semantic-args-assertion"}
+            if call in SEMANTIC_WARN_CALLS:
+                return {"leftover": "semantic-warning-assertion"}
+            if call in {"assert_rejects", "assert_rejects_la"}:
+                # No crate-level plain form exists; every file-local wrapper
+                # with these names also asserts a SemanticErrorKind, which a
+                # diagnostic_contains pin cannot carry. Person-work.
+                return {"leftover": "kind-checked-rejection"}
+            args = split_args(stmt[2:close])
+            if call in SEMANTIC_ACCEPT_CALLS and len(args) == 1:
+                source = resolve_source(args[0], locals_, consts)
+                if source is None:
+                    return {"leftover": "non-literal-source"}
+                if call in defs and not qualified:
+                    wrapped = apply_local_wrapper(defs, consts, call, source)
+                    if "leftover" in wrapped:
+                        return wrapped
+                    source = wrapped["source"]
+                verdict = "accept"
+            elif call in PARSE_MATCH_CALLS and len(args) == 2:
+                source = resolve_source(args[0], locals_, consts)
+                issue = parse_expectation_issue(args[1], locals_, consts)
+                if source is None:
+                    return {"leftover": "non-literal-source"}
+                if issue is None:
+                    return {"leftover": "parse-expectation-not-an-issue"}
+                verdict = "reject"
+            elif call in SEMANTIC_REJECT_CALLS and len(args) == 2:
+                source = resolve_source(args[0], locals_, consts)
+                issue = resolve_source(args[1], locals_, consts)
+                if source is None:
+                    return {"leftover": "non-literal-source"}
+                if issue is None:
+                    return {"leftover": "non-literal-issue"}
+                if call in defs and not qualified:
+                    wrapped = apply_local_wrapper(defs, consts, call, source)
+                    if "leftover" in wrapped:
+                        return wrapped
+                    source = wrapped["source"]
+                verdict = "reject"
+            else:
+                return {"leftover": "unrecognized-statement", "statement": " ".join(v for _, v in stmt)[:120]}
+            locale = (None if qualified else sniff_locale(defs, call)) or "la"
+            case = {"source": source, "verdict": verdict, "locale": locale}
+            if verdict == "reject":
+                case["issue"] = issue
+            found.append(case)
+            continue
+        return {"leftover": "unrecognized-statement", "statement": " ".join(v for _, v in stmt)[:120]}
+    return verdicts(found)
+
+
+def verdicts(found):
+    """One verdict is one case; several independent verdict calls in one test
+    split into one case each (the Rust test goes only if every part converts)."""
+    if not found:
+        return {"leftover": "no-assert-call"}
+    if len(found) == 1:
+        return found[0]
+    return {"split": found}
+
+
+def parse_expectation_issue(arg, locals_, consts):
+    """The issue of `ParseExpectation::Issue("…")` / `::Arg { name: "issue", value: "…" }`."""
+    if arg[:3] == [("ident", "ParseExpectation"), ("punct", ":"), ("punct", ":")]:
+        arg = arg[3:]
+    if arg[:2] == [("ident", "Issue"), ("punct", "(")] and arg[-1] == ("punct", ")"):
+        return resolve_source(arg[2:-1], locals_, consts)
+    if arg[:2] == [("ident", "Arg"), ("punct", "{")] and arg[-1] == ("punct", "}"):
+        fields = {}
+        for field in split_args(arg[2:-1]):
+            if len(field) >= 3 and field[0][0] == "ident" and field[1] == ("punct", ":"):
+                fields[field[0][1]] = resolve_source(field[2:], locals_, consts)
+        if set(fields) == {"name", "value"} and fields["name"] == "issue":
+            return fields["value"]
+    return None
+
+
+def parse_mir_call(tokens, k, wrappers, locals_, consts):
+    """One `ok`/`main_body`/`run_lines` call at `tokens[k]` as its program.
+
+    The source argument is the helper's last parameter, so both `ok(source)`
+    and `run_lines(name, source)` resolve their program from the final
+    argument. The helper's learned wrapper template (if any) is applied to it.
+    """
+    helper = tokens[k][1]
+    info = wrappers[helper]
+    if isinstance(info, tuple):
+        return {"leftover": "unlearnable-wrapper", "reason": info[1]}
+    close = matching(tokens, k + 1, "(", ")")
+    args = split_args(tokens[k + 2 : close])
+    if not args:
+        return {"leftover": "non-literal-source"}
+    raw = resolve_source(args[-1], locals_, consts)
+    if raw is None:
+        return {"leftover": "non-literal-source"}
+    if info is None:
+        return {"source": raw, "end": close}
+    return {"source": "".join(raw if kind == "hole" else val for kind, val in info), "end": close}
+
+
+def classify_mir_run(body, consts, wrappers):
+    """radix-module mir-run: the helper's literal source plus `assert_eq!` on
+    the returned stdout lines, mapped exactly like the pilot's runner cases."""
+    locals_ = {}
+    bound = source = stdout = None
+    for stmt in statements(body):
+        if stmt[:1] == [("ident", "let")] and len(stmt) == 4 and stmt[2] == ("punct", "=") and stmt[3][0] == "str":
+            locals_[stmt[1][1]] = stmt[3][1]
+            continue
+        # let out = ok("…");
+        if (
+            stmt[:1] == [("ident", "let")]
+            and len(stmt) >= 5
+            and stmt[1][0] == "ident"
+            and stmt[2] == ("punct", "=")
+            and stmt[3][0] == "ident"
+            and stmt[3][1] in wrappers
+            and stmt[4] == ("punct", "(")
+        ):
+            if source is not None:
+                return {"leftover": "several-runs"}
+            parsed = parse_mir_call(stmt, 3, wrappers, locals_, consts)
+            if "leftover" in parsed:
+                return parsed
+            if stmt[parsed["end"] + 1 :]:
+                return {"leftover": "unrecognized-statement", "statement": " ".join(v for _, v in stmt)[:120]}
+            bound, source = stmt[1][1], parsed["source"]
+            continue
+        if stmt[:1] == [("ident", "let")]:
+            continue  # a computed local: using it as a source reports below
+        if stmt[:2] == [("ident", "assert_eq!"), ("punct", "(")]:
+            direct = len(stmt) > 4 and stmt[2][0] == "ident" and stmt[2][1] in wrappers and stmt[3] == ("punct", "(")
+            if direct:
+                # The call's own arguments may hold commas (`run_lines(name,
+                # source)`), so the assert split follows the call, not the
+                # first comma in the statement.
+                inner = parse_mir_call(stmt, 2, wrappers, locals_, consts)
+                if "leftover" in inner:
+                    return inner
+                comma = inner["end"] + 1
+                if stmt[comma : comma + 1] != [("punct", ",")]:
+                    return {"leftover": "unrecognized-statement", "statement": " ".join(v for _, v in stmt)[:120]}
+                parsed = literal_list(stmt, comma + 1)
+                if parsed is None:
+                    return {"leftover": "non-literal-expectation"}
+                if stmt[parsed[1] :] != [("punct", ")")]:
+                    return {"leftover": "unrecognized-statement", "statement": " ".join(v for _, v in stmt)[:120]}
+                if source is not None:
+                    return {"leftover": "several-runs"}
+                source, stdout = inner["source"], parsed[0]
+                continue
+            comma = stmt.index(("punct", ","))
+            lhs = stmt[2:comma]
+            parsed = literal_list(stmt, comma + 1)
+            if parsed is None:
+                return {"leftover": "non-literal-expectation"}
+            if bound is not None and lhs == [("ident", bound)]:
+                stdout = parsed[0]
+                continue
+            return {"leftover": "other-assertion"}
+        return {"leftover": "unrecognized-statement", "statement": " ".join(v for _, v in stmt)[:120]}
+    if source is None:
+        return {"leftover": "no-run-call"}
+    if stdout is None:
+        return {"leftover": "no-output-expectation"}
+    return {"source": source, "stdout": stdout, "stderr": None}
+
+
+def reads_diagnostics(defs, helper, seen=()):
+    """True when the helper's chain reads `.diagnostics`: it returns issue
+    slugs (a semantic oracle), not a program's stdout lines."""
+    if helper in seen or helper not in defs:
+        return False
+    body = defs[helper][2]
+    # A field/method READ is `.diagnostics` — a `.` token then the ident. A bare
+    # `diagnostics` ident is only a pattern binding (e.g. the
+    # `RunSourceError::Frontend(diagnostics) =>` panic arm a mir-run wrapper
+    # carries), which is not an issue oracle.
+    if any(
+        body[k] == ("punct", ".") and body[k + 1] == ("ident", "diagnostics")
+        for k in range(len(body) - 1)
+    ):
+        return True
+    return any(
+        reads_diagnostics(defs, body[k][1], seen + (helper,))
+        for k in range(len(body) - 1)
+        if body[k][0] == "ident" and body[k][1] in defs and body[k + 1] == ("punct", "(")
+    )
+
+
+def mir_run_helpers(defs, consts):
+    """The file's mir-run vocabulary: (stdout helpers, issue helpers).
+
+    Each maps helper -> wrapper (None = passthrough). A `Vec<String>` helper
+    whose chain reads `.diagnostics` returns issue slugs, so its
+    `assert_eq!` lists are semantic verdicts, not stdout goldens; those move
+    to the second map and classify through the issue-assert path.
+    """
+    out, issues = {}, {}
+    for name in MIR_RUN_CALLS:
+        if name not in defs:
+            continue
+        params, ret, _body = defs[name]
+        if [v for k, v in ret if k == "ident"] != ["Vec", "String"]:
+            continue
+        try:
+            wrapper = mir_wrapper(defs, consts, name)
+        except ValueError as err:
+            wrapper = ("unresolved", str(err))
+        (issues if reads_diagnostics(defs, name) else out)[name] = wrapper
+    return out, issues
+
+
+def has_mir_call(body, wrappers):
+    """A helper call in call position (`ok(…)`, not `.ok()`)."""
+    for k, tok in enumerate(body):
+        if tok[0] == "ident" and tok[1] in wrappers and body[k + 1 : k + 2] == [("punct", "(")]:
+            if k > 0 and body[k - 1] == ("punct", "."):
+                continue
+            return True
+    return False
+
+
+def classify_issue_assert(body, consts, wrappers, defs):
+    """An issue-assert helper (`main_body` returning filtered issue slugs):
+    one `assert_eq!` between the helper's wrapped literal and a literal list.
+
+    An empty list is acceptance (check_only, like the semantic accepts); one
+    issue slug is a rejection pin carrying it. More than one call, or a list
+    with several slugs, is a leftover.
+    """
+    verdict = source = issue = None
+    locale = None
+    locals_ = {}
+    for stmt in statements(body):
+        if stmt[:1] == [("ident", "let")] and len(stmt) == 4 and stmt[2] == ("punct", "=") and stmt[3][0] == "str":
+            locals_[stmt[1][1]] = stmt[3][1]
+            continue
+        if stmt[:1] == [("ident", "let")]:
+            continue
+        if (
+            stmt[:2] == [("ident", "assert_eq!"), ("punct", "(")]
+            and len(stmt) > 4
+            and stmt[2][0] == "ident"
+            and stmt[2][1] in wrappers
+            and stmt[3] == ("punct", "(")
+        ):
+            if verdict is not None:
+                return {"leftover": "semantic-multi-assert"}
+            parsed = parse_mir_call(stmt, 2, wrappers, locals_, consts)
+            if "leftover" in parsed:
+                return parsed
+            comma = parsed["end"] + 1
+            if stmt[comma : comma + 1] != [("punct", ",")]:
+                return {"leftover": "unrecognized-statement", "statement": " ".join(v for _, v in stmt)[:120]}
+            listed = literal_list(stmt, comma + 1)
+            if listed is None:
+                return {"leftover": "non-literal-expectation"}
+            items, after = listed
+            tail = stmt[after:]
+            # `[] as [std::string::String; 0]` types an empty literal; the cast
+            # is not an expectation.
+            if tail and tail[0] == ("ident", "as"):
+                close = matching(stmt, after + 1, "[", "]")
+                tail = stmt[close + 1 :]
+            if tail != [("punct", ")")]:
+                return {"leftover": "unrecognized-statement", "statement": " ".join(v for _, v in stmt)[:120]}
+            source = parsed["source"]
+            helper = stmt[2][1]
+            locale = sniff_locale(defs, helper) or "la"
+            if not items:
+                verdict = "accept"
+            elif len(items) == 1:
+                verdict, issue = "reject", items[0]
+            else:
+                return {"leftover": "issue-list-assertion"}
+            continue
+        return {"leftover": "unrecognized-statement", "statement": " ".join(v for _, v in stmt)[:120]}
+    if verdict is None:
+        return {"leftover": "no-assert-call"}
+    case = {"source": source, "verdict": verdict, "locale": locale}
+    if verdict == "reject":
+        case["issue"] = issue
+    return case
+
+
+# --- learned file-local check helpers ---------------------------------------
+#
+# Most radix-semantic test files wrap the analysis in their own helpers
+# (`accepts`, `rejects_with_issue`, `accepted`, `rejected`, …). The name says
+# nothing reliable, so a helper is learned from its body: it must run one
+# analyzer over its source parameter and then assert exactly acceptance
+# (`r.is_ok()` / `r.success()`), or exactly an error carrying its issue
+# parameter. A helper that also checks a kind, a count, an argument list or
+# another parameter asserts more than a case can, and is not learned: its
+# tests stay in Rust. The analyzer's locale and any program template it
+# builds are read from the file's own call graph.
+
+ANALYZER_ENTRIES = {
+    "analyze_source",
+    "analyze_source_la",
+    "analyze_source_with_config",
+    "analyze_source_with_config_la",
+    "analyze_ok",
+    "analyze_ok_la",
+    "analyze",
+    "compile",
+    "compile_str",
+    "compile_cli_source",
+    "analyze_prepared_program_name",
+    "check_diagnostics_for_source_with_locale_pack",
+}
+CRATE_ANALYZERS = {"analyze_source", "analyze_source_la", "analyze_ok", "analyze_ok_la"}
+EN_MARKERS = {"en_config", "en_pack", "english", "analyze_en", "analyze_english"}
+LA_MARKERS = {"with_latin_locale", "latin_pack", "la_config", "latin_config"}
+LATIN_DEFAULT = {"analyze_source", "analyze_ok", "analyze_source_with_config"}
+STRONGER_THAN_A_CASE = {"kind", "len", "all", "code", "SemanticErrorKind", "count", "matches!", "assert_eq!"}
+
+
+def strip_path(stmt):
+    """Drop a leading `a::b::` path from a statement; return (stmt, qualified)."""
+    qualified = False
+    while len(stmt) > 3 and stmt[0][0] == "ident" and stmt[1:3] == [("punct", ":"), ("punct", ":")]:
+        stmt = stmt[3:]
+        qualified = True
+    return stmt, qualified
+
+
+def callees(defs, name):
+    """File-local fns `name`'s body calls (not methods)."""
+    body = defs[name][2]
+    return {
+        body[k][1]
+        for k in range(len(body) - 1)
+        if body[k][0] == "ident" and body[k][1] in defs and body[k + 1] == ("punct", "(")
+        and not (k > 0 and body[k - 1] == ("punct", "."))
+    }
+
+
+def reach(defs, name, seen=()):
+    """Every token reachable from `name` through file-local calls."""
+    if name in seen or name not in defs:
+        return []
+    toks = list(defs[name][2])
+    for g in callees(defs, name):
+        toks += reach(defs, g, seen + (name,))
+    return toks
+
+
+def analyzer_locale(defs, name):
+    """The reader locale an analyzer reads with, or None when unknown."""
+    toks = reach(defs, name) if name in defs else [("ident", name)]
+    marks = set()
+    for k, (kind, val) in enumerate(toks):
+        if kind == "str" and val in ("en", "la"):
+            # A pack named by literal anywhere on the path (`pack("en")`).
+            marks.add(val)
+            continue
+        if kind != "ident":
+            continue
+        if val in ("with_locale_pack", "locale_pack"):
+            marks.add("configured")
+        if val in EN_MARKERS:
+            marks.add("en")
+        elif val == "workspace_locale_pack_path" and k + 2 < len(toks) and toks[k + 2][0] == "str":
+            marks.add(toks[k + 2][1])
+        elif val in LA_MARKERS or val.endswith("_la"):
+            marks.add("la")
+        elif val in LATIN_DEFAULT:
+            marks.add("default")
+    real = marks - {"default", "configured"}
+    if len(real) == 1:
+        return real.pop()
+    # A pack set up in a way this cannot read is unknown, never Latin by
+    # default: the caller's `--locale` decides instead.
+    if not real and "default" in marks and "configured" not in marks:
+        return "la"
+    return None
+
+
+def is_analyzer(defs, name):
+    if name in CRATE_ANALYZERS:
+        return True
+    return name in defs and any(t[0] == "ident" and t[1] in ANALYZER_ENTRIES for t in reach(defs, name))
+
+
+def arg_wrap(defs, consts, arg, strs):
+    """How a call argument carries one of the `&str` params: (param, parts|None), or None."""
+    if arg and arg[0] == ("punct", "&"):
+        arg = arg[1:]
+    if len(arg) == 1 and arg[0][0] == "ident" and arg[0][1] in strs:
+        return arg[0][1], None
+    for p in strs:
+        g = fn_applied_param(arg, p)
+        if g is not None and g in defs and len(str_param_names(defs[g][0])) == 1:
+            return p, mir_wrapper(defs, consts, g)
+    if arg[:2] == [("ident", "format!"), ("punct", "(")] and len(arg) > 2 and arg[2][0] == "str":
+        parts = parse_format(arg[2][1])
+        if parts is not None:
+            holes = {name for kind, name in parts if kind == "hole"}
+            hit = [p for p in strs if p in holes]
+            if len(hit) == 1 and holes - {hit[0]} <= set(consts):
+                return hit[0], fill_holes(parts, consts, keep=hit[0])
+    return None
+
+
+def analyzer_call(defs, consts, stmt, strs):
+    """`let R = F(ARG)` with F an analyzer and ARG one source param: (R, info)."""
+    if len(stmt) < 6 or stmt[0] != ("ident", "let") or stmt[1][0] != "ident" or stmt[2] != ("punct", "="):
+        return None
+    call, _ = strip_path(stmt[3:])
+    if len(call) < 3 or call[0][0] != "ident" or call[1] != ("punct", "("):
+        return None
+    close = matching(call, 1, "(", ")")
+    if call[close + 1 :] or not is_analyzer(defs, call[0][1]):
+        return None
+    args = split_args(call[2:close])
+    if len(args) != 1:
+        return None
+    carried = arg_wrap(defs, consts, args[0], strs)
+    if carried is None:
+        return None
+    prog, inner = carried
+    outer = mir_wrapper(defs, consts, call[0][1]) if call[0][1] in defs else None
+    wrap = compose(outer, inner) if outer is not None and inner is not None else (outer or inner)
+    return stmt[1][1], {"prog": prog, "wrap": wrap, "locale": analyzer_locale(defs, call[0][1])}
+
+
+def assert_cond(stmt):
+    """The condition tokens of an `assert!(cond, …)` statement, else None."""
+    if stmt[:2] != [("ident", "assert!"), ("punct", "(")]:
+        return None
+    close = matching(stmt, 1, "(", ")")
+    if stmt[close + 1 :]:
+        return None
+    args = split_args(stmt[2:close])
+    return args[0] if args else None
+
+
+def learn_helper(defs, consts, name, seen=()):
+    """A file-local helper's verdict, or None when it cannot be learned."""
+    if name in seen or name not in defs:
+        return None
+    params, _ret, body = defs[name]
+    pnames = all_param_names(params)
+    strs = str_param_names(params)
+    stmts = [s for s in statements(body) if s]
+    # Delegation: the whole body is one call to a crate verdict helper (or a
+    # learned local one), passing the source and issue straight through.
+    if len(stmts) == 1:
+        call, qualified = strip_path(stmts[0])
+        if len(call) > 2 and call[0][0] == "ident" and call[1] == ("punct", "("):
+            close = matching(call, 1, "(", ")")
+            callee = call[0][1]
+            local = callee in defs and not qualified
+            if not call[close + 1 :] and (local or callee in SEMANTIC_ACCEPT_CALLS | SEMANTIC_REJECT_CALLS):
+                inner = learn_helper(defs, consts, callee, seen + (name,)) if local else {
+                    "verdict": "accept" if callee in SEMANTIC_ACCEPT_CALLS else "reject",
+                    "prog": 0, "issue": ("param", 1), "wrap": None, "locale": "la", "shape": "source",
+                }
+                if inner is None or inner.get("shape") != "source":
+                    return None
+                args = split_args(call[2 : close])
+                if len(args) <= inner["prog"]:
+                    return None
+                carried = arg_wrap(defs, consts, args[inner["prog"]], strs)
+                if carried is None:
+                    return None
+                prog, wrap = carried
+                if inner["wrap"] is not None:
+                    wrap = compose(inner["wrap"], wrap) if wrap is not None else inner["wrap"]
+                info = {"verdict": inner["verdict"], "prog": pnames.index(prog), "wrap": wrap,
+                        "locale": inner["locale"], "shape": "source", "issue": None}
+                if inner["verdict"] == "reject":
+                    kind, where = inner["issue"]
+                    if kind == "const":
+                        info["issue"] = inner["issue"]
+                    else:
+                        if len(args) <= where:
+                            return None
+                        issue_arg = args[where]
+                        if len(issue_arg) == 1 and issue_arg[0][0] == "ident" and issue_arg[0][1] in strs:
+                            info["issue"] = ("param", pnames.index(issue_arg[0][1]))
+                        elif len(issue_arg) == 1 and issue_arg[0][0] == "ident" and issue_arg[0][1] in consts:
+                            info["issue"] = ("const", consts[issue_arg[0][1]])
+                        elif literal_arg(issue_arg) is not None:
+                            info["issue"] = ("const", literal_arg(issue_arg))
+                        else:
+                            return None
+                    if info["issue"][0] == "param" and pnames[info["issue"][1]] == prog:
+                        return None
+                return info
+    # Assertion: one analyzer run, then exactly the verdict's assertions.
+    result = None
+    shape = "source"
+    rest = stmts
+    first = analyzer_call(defs, consts, stmts[0], strs) if stmts else None
+    if first is not None:
+        result, info = first
+        rest = stmts[1:]
+    elif pnames and pnames[0] not in strs and any(
+        t[0] == "ident" and t[1] in {"SemanticResult", "AnalyzedFixture", "CompileResult"} for t in params
+    ):
+        result, info, shape = pnames[0], {"prog": None, "wrap": None, "locale": None}, "result"
+    else:
+        return None
+    issue_params = [p for p in strs if p != info["prog"]]
+    accepts = rejects = notok = 0
+    issue_name = None
+    for stmt in rest:
+        if stmt[:2] == [("ident", "let"), ("ident", "diagnostics")] and ("ident", result) in stmt:
+            continue
+        if stmt[:2] == [("ident", "let"), ("ident", "issue_arg")] and ("ident", "DiagnosticArg") in stmt:
+            continue
+        cond = assert_cond(stmt)
+        if cond is None:
+            return None
+        flat = [v for _, v in cond]
+        if flat in ([result, ".", "is_ok", "(", ")"], [result, ".", "success", "(", ")"]):
+            accepts += 1
+            continue
+        if flat in (["!", result, ".", "is_ok", "(", ")"], ["!", result, ".", "success", "(", ")"]):
+            notok += 1
+            continue
+        names = {v for k, v in cond if k == "ident"}
+        if ("punct", "!") in cond:
+            # `!…any(…issue…)` asserts the issue is absent: the opposite of a
+            # rejection, and nothing a reject oracle can say.
+            return None
+        used = [p for p in issue_params if p in names]
+        if "any" in names and (len(used) == 1 or (not used and "issue_arg" in names)) and not names & STRONGER_THAN_A_CASE:
+            others = set(pnames) - {result, info["prog"]} - set(used)
+            if names & others:
+                return None
+            if not used:
+                issue_name = issue_params[0] if len(issue_params) == 1 else None
+                if issue_name is None:
+                    return None
+            else:
+                issue_name = used[0]
+            rejects += 1
+            continue
+        return None
+    out = {"wrap": info["wrap"], "locale": info["locale"], "shape": shape,
+           "prog": pnames.index(info["prog"]) if info["prog"] else None}
+    if accepts == 1 and not (rejects or notok) and len(issue_params) == 0:
+        return {**out, "verdict": "accept", "issue": None}
+    if rejects == 1 and accepts == 0 and notok <= 1 and issue_name is not None:
+        return {**out, "verdict": "reject", "issue": ("param", pnames.index(issue_name))}
+    return None
+
+
+def learned_helpers(defs, consts):
+    learned = {}
+    for name in defs:
+        if name in SEMANTIC_CALLS:
+            continue
+        try:
+            info = learn_helper(defs, consts, name)
+        except (ValueError, IndexError):
+            info = None
+        if info is not None:
+            learned[name] = info
+    return learned
+
+
+def classify_learned(body, consts, defs, learned):
+    """One call to a learned helper on one literal source."""
+    found = []
+    locals_ = {}
+    for stmt in statements(body):
+        if stmt[:1] == [("ident", "let")] and len(stmt) == 4 and stmt[2] == ("punct", "=") and stmt[3][0] == "str":
+            locals_[stmt[1][1]] = stmt[3][1]
+            continue
+        call, _ = strip_path(stmt)
+        if call and call[0][0] == "ident" and call[0][1] in learned and call[1:2] == [("punct", "(")]:
+            close = matching(call, 1, "(", ")")
+            if call[close + 1 :]:
+                return {"leftover": "unrecognized-statement", "statement": " ".join(v for _, v in stmt)[:120]}
+            info = learned[call[0][1]]
+            args = split_args(call[2:close])
+            locale, wrap = info["locale"], info["wrap"]
+            if info["shape"] == "result":
+                arg = args[0] if args else []
+                if arg and arg[0] == ("punct", "&"):
+                    arg = arg[1:]
+                arg, _ = strip_path(arg)
+                if len(arg) < 4 or arg[0][0] != "ident" or arg[1] != ("punct", "(") or matching(arg, 1, "(", ")") != len(arg) - 1:
+                    return {"leftover": "non-literal-source"}
+                inner = split_args(arg[2:-1])
+                if len(inner) != 1 or not is_analyzer(defs, arg[0][1]):
+                    return {"leftover": "non-literal-source"}
+                source = resolve_source(inner[0], locals_, consts)
+                locale = analyzer_locale(defs, arg[0][1])
+                wrap = mir_wrapper(defs, consts, arg[0][1]) if arg[0][1] in defs else None
+            else:
+                if len(args) <= info["prog"]:
+                    return {"leftover": "unrecognized-statement", "statement": " ".join(v for _, v in stmt)[:120]}
+                source = resolve_source(args[info["prog"]], locals_, consts)
+            if source is None:
+                return {"leftover": "non-literal-source"}
+            if wrap is not None:
+                source = "".join(source if kind == "hole" else val for kind, val in wrap)
+            case = {"source": source, "verdict": info["verdict"]}
+            if locale is not None:
+                case["locale"] = locale
+            if info["verdict"] == "reject":
+                kind, where = info["issue"]
+                issue = where if kind == "const" else (resolve_source(args[where], locals_, consts) if len(args) > where else None)
+                if issue is None:
+                    return {"leftover": "non-literal-issue"}
+                case["issue"] = issue
+            found.append(case)
+            continue
+        return {"leftover": "unrecognized-statement", "statement": " ".join(v for _, v in stmt)[:120]}
+    return verdicts(found)
+
+
+
+
+def inline_analyzer(stmt, defs):
+    """`let R = F(…)` where F is an analyzer: (R, F, args), else None."""
+    if len(stmt) < 6 or stmt[0] != ("ident", "let") or stmt[1][0] != "ident" or stmt[2] != ("punct", "="):
+        return None
+    call, _ = strip_path(stmt[3:])
+    if len(call) < 3 or call[0][0] != "ident" or call[1] != ("punct", "(") or not is_analyzer(defs, call[0][1]):
+        return None
+    close = matching(call, 1, "(", ")")
+    if call[close + 1 :]:
+        return None
+    return stmt[1][1], call[0][1], split_args(call[2:close])
+
+
+def classify_inline(body, consts, defs):
+    """A test that runs one analyzer on one literal and asserts the verdict itself.
+
+    The same rule as a learned helper: exactly `r.is_ok()` / `r.success()`, or
+    (optionally `!r.is_ok()` and) one `any(…)` matching a literal issue, with
+    no negation, kind, count or other argument in the condition.
+    """
+    locals_ = {}
+    run = None
+    accepts = rejects = notok = 0
+    issue = None
+    for stmt in statements(body):
+        if stmt[:1] == [("ident", "let")] and len(stmt) == 4 and stmt[2] == ("punct", "=") and stmt[3][0] == "str":
+            locals_[stmt[1][1]] = stmt[3][1]
+            continue
+        found = inline_analyzer(stmt, defs)
+        if found is not None:
+            if run is not None:
+                return {"leftover": "several-analyzer-runs"}
+            result, analyzer, args = found
+            if len(args) != 1:
+                return {"leftover": "unrecognized-statement", "statement": " ".join(v for _, v in stmt)[:120]}
+            source = resolve_source(args[0], locals_, consts)
+            if source is None:
+                return {"leftover": "non-literal-source"}
+            run = (result, analyzer, source)
+            continue
+        if run is not None and stmt[:2] == [("ident", "let"), ("ident", "diagnostics")] and ("ident", run[0]) in stmt:
+            continue
+        cond = assert_cond(stmt)
+        if cond is None or run is None:
+            return {"leftover": "unrecognized-statement", "statement": " ".join(v for _, v in stmt)[:120]}
+        result = run[0]
+        flat = [v for _, v in cond]
+        if flat in ([result, ".", "is_ok", "(", ")"], [result, ".", "success", "(", ")"]):
+            accepts += 1
+            continue
+        if flat in (["!", result, ".", "is_ok", "(", ")"], ["!", result, ".", "success", "(", ")"]):
+            notok += 1
+            continue
+        names = {v for k, v in cond if k == "ident"}
+        lits = [v for k, v in cond if k == "str"] + [consts[v] for k, v in cond if k == "ident" and v in consts]
+        if (
+            "any" in names
+            and ("punct", "!") not in cond
+            and not names & STRONGER_THAN_A_CASE
+            and len(lits) == 1
+            and (result in names or "diagnostics" in names)
+        ):
+            rejects += 1
+            issue = lits[0]
+            continue
+        return {"leftover": "other-assertion"}
+    if run is None:
+        return {"leftover": "no-run-call"}
+    result, analyzer, source = run
+    wrap = mir_wrapper(defs, consts, analyzer) if analyzer in defs else None
+    if wrap is not None:
+        source = "".join(source if kind == "hole" else val for kind, val in wrap)
+    case = {"source": source}
+    locale = analyzer_locale(defs, analyzer)
+    if locale is not None:
+        case["locale"] = locale
+    if accepts == 1 and not (rejects or notok):
+        return {**case, "verdict": "accept"}
+    if rejects == 1 and not accepts and notok <= 1:
+        return {**case, "verdict": "reject", "issue": issue}
+    return {"leftover": "other-assertion"}
+
+
+def classify(module, name, body, consts, ctx):
+    """Return a case dict or a leftover dict."""
+    names = idents(body)
+    if names & CORPUS_CALLS:
+        extra = [v for v in ("assert_eq!", "assert!", "assert_ne!") if v in names]
+        return {"leftover": "corpus-wrapper" + ("+property" if extra else "")}
+    if names & FAIL_CALLS or "is_err" in names or "Err" in names or "expect_err" in names:
+        issues = [tok[1] for s in statements(body) if ("ident", "assert_has_issue") in s for tok in s if tok[0] == "str"]
+        return {"leftover": "expects-failure", "issues": issues}
+    if names & SEMANTIC_CALLS:
+        return classify_semantic(body, consts, ctx["defs"])
+    if names & ctx.get("learned", {}).keys():
+        return classify_learned(body, consts, ctx["defs"], ctx["learned"])
+    if any(inline_analyzer(stmt, ctx["defs"]) for stmt in statements(body)):
+        try:
+            return classify_inline(body, consts, ctx["defs"])
+        except ValueError as err:
+            return {"leftover": "unlearnable-wrapper", "reason": str(err)}
+    if ctx.get("issues") and has_mir_call(body, ctx["issues"]):
+        return classify_issue_assert(body, consts, ctx["issues"], ctx["defs"])
+    if ctx["mir"] and has_mir_call(body, ctx["mir"]):
+        return classify_mir_run(body, consts, ctx["mir"])
+    if not names & RUN_CALLS:
+        return {"leftover": "no-run-call"}
+
+    locals_ = {}
+    source = None
+    stdout = stderr = None
+    for stmt in statements(body):
+        ids = idents(stmt)
+        # let NAME = "literal";
+        if stmt[:1] == [("ident", "let")] and len(stmt) == 4 and stmt[2] == ("punct", "=") and stmt[3][0] == "str":
+            locals_[stmt[1][1]] = stmt[3][1]
+            continue
+        call_idx = next((i for i, t in enumerate(stmt) if t[0] == "ident" and t[1] in RUN_CALLS and stmt[i + 1 : i + 2] == [("punct", "(")]), None)
+        if call_idx is not None:
+            if source is not None:
+                return {"leftover": "several-runs"}
+            arg = stmt[call_idx + 2]
+            close = matching(stmt, call_idx + 1, "(", ")")
+            if close != call_idx + 3 and not (close == call_idx + 4 and stmt[call_idx + 3] == ("punct", ",")):
+                return {"leftover": "non-literal-source"}
+            if arg[0] == "str":
+                source = arg[1]
+            elif arg[0] == "ident" and arg[1] in locals_:
+                source = locals_[arg[1]]
+            elif arg[0] == "ident" and arg[1] in consts:
+                source = consts[arg[1]]
+            else:
+                return {"leftover": "non-literal-source"}
+            wrap = ctx["run_wrappers"].get(stmt[call_idx][1])
+            if isinstance(wrap, tuple):
+                return {"leftover": "unlearnable-wrapper", "reason": wrap[1]}
+            if wrap is not None:
+                # The file defines this helper, and it wraps its source
+                # parameter (an `incipit` template, a legacy locale header,
+                # a const prelude): the case runs the wrapped program.
+                source = "".join(source if kind == "hole" else val for kind, val in wrap)
+            elif stmt[call_idx][1] == "execute":
+                source = f'+++ toml\nlocale = "en"\n+++ faber\nmain {{\n{source}\n}}\n'
+            rest = stmt[close + 1 :]
+            # Allowed tails: nothing, `.expect("...")`, `.unwrap()`.
+            if rest and not (
+                rest[:3] == [("punct", "."), ("ident", "expect"), ("punct", "(")] or rest[:2] == [("punct", "."), ("ident", "unwrap")]
+            ):
+                return {"leftover": "unrecognized-run-tail"}
+            continue
+        if stmt[:2] == [("ident", "assert_stdout"), ("punct", "(")] or stmt[:2] == [("ident", "assert_stderr"), ("punct", "(")]:
+            comma = stmt.index(("punct", ","))
+            parsed = literal_list(stmt, comma + 1)
+            if parsed is None:
+                return {"leftover": "non-literal-expectation"}
+            if stmt[0][1] == "assert_stdout":
+                stdout = parsed[0]
+            else:
+                stderr = parsed[0]
+            continue
+        if stmt[:2] == [("ident", "assert_eq!"), ("punct", "(")]:
+            comma = stmt.index(("punct", ","))
+            lhs = [v for _, v in stmt[2:comma]]
+            parsed = literal_list(stmt, comma + 1)
+            if parsed is None:
+                return {"leftover": "non-literal-expectation"}
+            if lhs[-1:] == ["stdout_lines"] or lhs == ["lines"]:
+                stdout = parsed[0]
+            elif lhs[-1:] == ["stderr_lines"]:
+                stderr = parsed[0]
+            else:
+                return {"leftover": "other-assertion"}
+            continue
+        # assert!(host.stdout_lines.is_empty()) and the stderr twin: an empty stream.
+        empty = [v for _, v in stmt]
+        if empty[:2] == ["assert!", "("] and "is_empty" in empty and len(stmt) <= 12:
+            target = empty[empty.index("is_empty") - 2]
+            if target in ("stdout_lines", "lines"):
+                stdout = stdout or []
+                continue
+            if target == "stderr_lines":
+                stderr = stderr or []
+                continue
+        if stmt[:1] == [("ident", "let")] and ids & RUN_CALLS:
+            continue
+        if ids & {"assert!", "assert_ne!", "matches!", "panic!"}:
+            return {"leftover": "other-assertion"}
+        if stmt[:1] == [("ident", "result")] and ("ident", "expect") in stmt:
+            continue
+        return {"leftover": "unrecognized-statement", "statement": " ".join(v for _, v in stmt)[:120]}
+    if source is None:
+        return {"leftover": "non-literal-source"}
+    if stdout is None and stderr is None:
+        return {"leftover": "no-output-expectation"}
+    return {"source": source, "stdout": stdout, "stderr": stderr}
+
+
+# --- case writing -----------------------------------------------------------
+
+LEGACY = re.compile(r"\A\+\+\+\n(.*?)^\+\+\+\n", re.S | re.M)
+
+
+def render_case(case, origin, locale):
+    source = case["source"]
+    if not source.endswith("\n"):
+        source += "\n"
+    sections = []
+    for name in ("stdout", "stderr"):
+        if case.get(name) is not None:
+            sections.append(f"+++ text {name}\n" + "".join(line + "\n" for line in case[name]))
+    # The semantic accept/reject verdicts carry their oracle in the header:
+    # acceptance only has to check (the helper asserted analysis, never
+    # output); rejection is the top-level `diagnostics` reject oracle, whose
+    # `CODE` the CLI supplied (`verify_with_faber`).
+    tables = []
+    if case.get("verdict") == "accept":
+        tables.append("[case.expect]\ncheck_only = true")
+    # One layout for every case, the one `faber format` writes: the header
+    # (root keys, then tables), the program, then the stream sections. A
+    # source's own legacy `+++` pair is rewritten into the `+++ toml` header,
+    # because the bare pair is the style only for a file that has no other
+    # sections. Spacing is canonical from birth (blank-line ruling,
+    # 2026-11-04): exactly one blank line between the root keys, every table,
+    # the `+++ faber` marker and every section. The program text itself is kept
+    # as the Rust test proved it.
+    locale = case.get("locale", locale)
+    header = f'origin = "{origin}"\n'
+    legacy = LEGACY.match(source)
+    if legacy:
+        header += legacy.group(1)
+        source = source[legacy.end() :]
+    source = source.lstrip("\n")
+    if not re.search(r"^locale\s*=", header, re.M):
+        header += f'locale = "{locale}"\n'
+    if case.get("verdict") == "reject":
+        header += f'diagnostics = ["{case["code"]}:{case["issue"]}"]\n'
+    blocks = [block.rstrip("\n") for block in [header] + tables if block.strip("\n")]
+    blocks.append("+++ faber\n" + source.rstrip("\n"))
+    blocks += [section.rstrip("\n") for section in sections]
+    return "+++ toml\n" + "\n\n".join(blocks) + "\n"
+
+ERROR_TOKEN = re.compile(r"^error\[([A-Z][A-Z0-9]*):([A-Za-z0-9_.]+)\]", re.M)
+
+
+def verify_with_faber(faber, case_file, case):
+    """Run `faber check` on a written case and hold it to the Rust test's verdict.
+
+    Acceptance must check clean (exit 0). Rejection must fail with an error
+    carrying the asserted issue; that diagnostic's `CODE` completes the
+    case's `diagnostics` token. Returns None when the CLI agrees, else a
+    leftover: the Rust helper analyzes directly, the CLI through the driver,
+    and a case whose verdict differs between them is not this test's twin.
+    """
+    result = subprocess.run([faber, "check", str(case_file)], capture_output=True, text=True, check=False)
+    output = result.stdout + result.stderr
+    if case.get("verdict") == "accept":
+        if result.returncode != 0:
+            return {"leftover": "cli-refuses-accepted-source", "detail": output.strip()[:400]}
+        return None
+    if case.get("verdict") == "reject":
+        codes = [code for code, issue in ERROR_TOKEN.findall(output) if issue == case["issue"]]
+        if result.returncode == 0 or not codes:
+            return {"leftover": "cli-misses-asserted-issue", "detail": output.strip()[:400]}
+        case["code"] = codes[0]
+    return None
+
+
+def verify_with_corpus(faber, case_file):
+    """None when `faber corpus <case>` passes the case on the reference runner,
+    else a `corpus-disagrees` leftover carrying the runner's reason."""
+    result = subprocess.run([faber, "corpus", str(case_file)], capture_output=True, text=True, check=False)
+    if result.returncode == 0:
+        return None
+    reason = result.stderr.strip()[-400:]
+    for line in result.stdout.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if row.get("type") == "case":
+            reason = row.get("reason") or row.get("status") or reason
+    return {"leftover": "corpus-disagrees", "detail": reason}
+
+
+def delete_tests(src, spans, ranges):
+    """Remove each `#[test]` fn — with its attributes and the comment lines
+    directly above it — from the Rust source. `ranges` are token index pairs
+    from `find_tests(..., with_range=True)`."""
+    cuts = []
+    for first, last in ranges:
+        start = src.rfind("\n", 0, spans[first][0]) + 1
+        while start > 0:
+            prev = src.rfind("\n", 0, start - 1) + 1
+            line = src[prev : start - 1].strip()
+            if not (line.startswith("#[") or line.startswith("//")):
+                break
+            start = prev
+        end = src.find("\n", spans[last][1])
+        end = len(src) if end < 0 else end + 1
+        # Take one blank separator with the fn, so no double blank is left.
+        if src[end : end + 1] == "\n":
+            end += 1
+        elif start > 0 and src[start - 1 : start] == "\n" and src[start - 2 : start - 1] == "\n":
+            start -= 1
+        cuts.append((start, end))
+    # Neighbouring tests can both claim the blank line between them, so merge
+    # overlapping cuts first: applying overlapping ranges one after another
+    # would eat characters of whatever follows the second one.
+    merged = []
+    for start, end in sorted(cuts):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    for start, end in reversed(merged):
+        src = src[:start] + src[end:]
+    # Cutting the last fn must not leave a trailing blank line.
+    return src.rstrip("\n") + "\n"
+
+
+def write_case(result, case_dir, test_id, args):
+    """Write one case directory and hold it to the CLI gate; None when kept,
+    else the leftover (and nothing is left on disk)."""
+    if result.get("verdict") == "reject" and not args.faber:
+        return {"leftover": "reject-needs-faber-code"}
+    case_file = case_dir / "main.fab"
+    if case_dir.exists():
+        return {"leftover": "name-collision"}
+    case_dir.mkdir(parents=True)
+    if args.faber:
+        # Check the program under its final header minus the reject token,
+        # whose CODE is what the check supplies.
+        case_file.write_text(render_case({**result, "verdict": result.get("verdict") and "checking"}, test_id, args.locale))
+        refused = verify_with_faber(args.faber, case_file, result)
+        if refused is not None:
+            case_file.unlink()
+            case_dir.rmdir()
+            return refused
+    case_file.write_text(render_case(result, test_id, args.locale))
+    if args.faber:
+        # The finished case must pass its own oracles on the reference
+        # runner (`faber corpus <case>`): a wrong locale, a stale output or
+        # a verdict the runner judges differently is caught here.
+        refused = verify_with_corpus(args.faber, case_file)
+        if refused is not None:
+            case_file.unlink()
+            case_dir.rmdir()
+            return refused
+    return None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("test_file")
+    ap.add_argument("out_dir")
+    ap.add_argument("--locale", default="la", help="code locale of untagged sources (the test session's default)")
+    ap.add_argument("--report")
+    ap.add_argument(
+        "--faber",
+        help="faber binary: `faber check` each case against the test's verdict and supply reject codes "
+        "(required for semantic rejections, which cannot be written without a CODE)",
+    )
+    ap.add_argument(
+        "--delete-converted",
+        action="store_true",
+        help="remove each test that became a case from the Rust file (the case is its replacement)",
+    )
+    args = ap.parse_args()
+
+    path = pathlib.Path(args.test_file)
+    text = path.read_text()
+    spans = []
+    tokens = tokenize(text, spans)
+    consts = string_consts(tokens)
+    defs = fn_defs(tokens)
+    mir, issues = mir_run_helpers(defs, consts)
+    # The runner-family verbs learn their file-local wrappers the same way the
+    # mir-run helpers do: a locally defined `run` that wraps its parameter
+    # must wrap the case's program too, and one that cannot be learned is an
+    # honest leftover, never a silently unwrapped (wrong) case.
+    run_wrappers = {}
+    for name in RUN_CALLS & defs.keys():
+        try:
+            run_wrappers[name] = mir_wrapper(defs, consts, name)
+        except ValueError as err:
+            run_wrappers[name] = ("unresolved", str(err))
+    ctx = {"defs": defs, "mir": mir, "issues": issues, "run_wrappers": run_wrappers, "learned": learned_helpers(defs, consts)}
+    out = pathlib.Path(args.out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+
+    report = {"file": str(path), "cases": [], "leftovers": []}
+    converted = []
+    for module, name, body, ignored, token_range in find_tests(tokens, with_range=True):
+        # An ignored test proves nothing today; it needs a known-fail expectation, not a case.
+        result = {"leftover": "ignored-in-rust", "reason": ignored} if ignored is not None else classify(module, name, body, consts, ctx)
+        test_id = f"{path}::{module}::{name}" if module else f"{path}::{name}"
+        if "leftover" in result:
+            report["leftovers"].append({"test": test_id, **result})
+            continue
+        # A test with several independent verdict calls splits into one case
+        # per call, `<name>-1`, `<name>-2`, …; it is converted only when every
+        # part is, so a failing part leaves the whole test in Rust.
+        parts = result["split"] if "split" in result else [result]
+        dash = name.replace("_", "-")
+        dirs = [out / dash] if len(parts) == 1 else [out / f"{dash}-{k}" for k in range(1, len(parts) + 1)]
+        written, refused = [], None
+        for part, case_dir in zip(parts, dirs):
+            refused = write_case(part, case_dir, test_id, args)
+            if refused is not None:
+                break
+            written.append(case_dir / "main.fab")
+        if refused is not None:
+            for case_file in written:
+                case_file.unlink()
+                case_file.parent.rmdir()
+            if len(parts) > 1:
+                refused = {**refused, "split_parts": len(parts)}
+            report["leftovers"].append({"test": test_id, **refused})
+            continue
+        for case_file in written:
+            report["cases"].append({"test": test_id, "case": str(case_file)})
+        converted.append(token_range)
+
+    if args.delete_converted and converted:
+        path.write_text(delete_tests(text, spans, converted))
+        report["deleted"] = len(converted)
+        # Zero means the file is now test-free: delete it and its `mod` line.
+        report["tests_remaining"] = sum(1 for _ in find_tests(tokenize(path.read_text())))
+
+    counts = {}
+    for item in report["leftovers"]:
+        counts[item["leftover"]] = counts.get(item["leftover"], 0) + 1
+    report["summary"] = {"cases": len(report["cases"]), "leftovers": counts}
+    if args.report:
+        pathlib.Path(args.report).write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
+    json.dump(report["summary"], sys.stdout, indent=2)
+    print()
+
+
+if __name__ == "__main__":
+    main()

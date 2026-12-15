@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+class C { let int spread }
+
+fn forma() → int { return 1 }
+
+main {
+    mut int schema ← 1
+    schema ← schema + 1
+    let C c ← C { spread ← forma() }
+    let forma patch ← `hello`
+    let int sin ← 1
+    let f64 x ← 1.0.sin()
+}

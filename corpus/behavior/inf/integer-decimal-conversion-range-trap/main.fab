@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 65
+stderr_contains = "text to integer conversion out of range"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let int value ← 92233720369
+    console.out ⇇ "§\n"(value ↦ d64)
+}

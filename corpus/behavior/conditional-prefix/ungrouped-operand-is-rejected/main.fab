@@ -1,0 +1,6 @@
++++ toml
+locale = "la"
+diagnostics = ["E1864"]
+
++++ faber
+sit _ v ← k * ubi c ergo 1.0 secus 2.0

@@ -1,0 +1,13 @@
+[package]
+name = "radix-ide"
+version = "0.84.0"
+edition = "2024"
+description = "Protocol-neutral semantic indexing and IDE analysis core for Faber"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+radix-module = { path = "../radix-module", default-features = false }

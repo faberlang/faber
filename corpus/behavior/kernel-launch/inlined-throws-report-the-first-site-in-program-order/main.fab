@@ -1,0 +1,89 @@
++++ toml
+origin = "corpus/acceptance/c4-kernel-throw-inline"
+locale = "en"
+
+[case.targets.interpreter]
+engine = "cpu"
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.python]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.swift]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.go]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `guard` is inlined into `scale`, so its two throws become the caller's sites
+# in program order. One negative lane reaches both checks: the first site in
+# program order reports, whichever worker count cuts the lane region.
+@ public
+kernel guard(f32 v) → f32 ⇥ string {
+    if v + 2.5 ≺ 0.0 {
+        throw "first site: very negative lane"
+    }
+
+    if v ≺ 0.0 {
+        throw "second site: negative lane"
+    }
+
+    return v * 2.0
+}
+
+@ public
+kernel scale(tensor<f32, [32]> src, mut tensor<f32, [32]> dst) → void ⇥ string {
+    for from src at [k] thread lane let v {
+        dst[[k]] ← guard(v)
+    }
+}
+
+main {
+    mut tensor<f32, [32]> both ← tf32[32] {}
+    mut tensor<f32, [32]> late ← tf32[32] {}
+
+    for exclusive 32 let k {
+        both[[k]] ← (k + 1) ↦ f32
+        late[[k]] ← (k + 1) ↦ f32
+    }
+
+    both[[5]] ← -3.0
+    late[[5]] ← -1.0
+
+    mut tensor<f32, [32]> both_out ← tf32[32] {}
+    mut tensor<f32, [32]> late_out ← tf32[32] {}
+
+    do all {
+        scale(both, mut both_out)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    console.out ⇇ "§\n"(both_out[[4]])
+    console.out ⇇ "§\n"(both_out[[5]])
+
+    do all {
+        scale(late, mut late_out)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    console.out ⇇ "§\n"(late_out[[4]])
+    console.out ⇇ "§\n"(late_out[[5]])
+}
+
++++ text stdout
+first site: very negative lane
+10.0
+0.0
+second site: negative lane
+10.0
+0.0

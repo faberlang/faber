@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/return_path_test.rs::accepts_statement_bodied_closure_when_all_paths_return"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit _ magnitudo ← functio (numerus x) → numerus {
+        si x ≻ 0 ergo redde x
+        secus ergo redde 0 - x
+    }
+    console.out ⇇ "§\n"(magnitudo(-3))
+}

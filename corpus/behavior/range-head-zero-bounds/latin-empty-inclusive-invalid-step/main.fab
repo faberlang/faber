@@ -1,0 +1,23 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia numerus passus ← 1
+    passus ← passus - 3
+
+    itera usque -1 per passus sit i {
+        console.out ⇇ "§\n"(i)
+    }
+}
+
++++ text stdout

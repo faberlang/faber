@@ -1,0 +1,60 @@
++++ toml
+origin = "radix-kir-lower: unmasked runtime-sized integer matrix product"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The lane fills narrow a run-time index arithmetic result to `u32`; the lane
+# index is not proven to fit, so the conversion carries an inline default.
+@ kernel
+@ public
+fn fill_weights<size R, size K>(mut tensor<u32, [R, K]> w) → void {
+    for from w at [r, c] thread lane let old {
+        w[[r, c]] ← (r * K + c + 1) ↦ u32 ⊥ 0
+    }
+}
+
+@ kernel
+@ public
+fn fill_vector<size K>(mut tensor<u32, [K]> x) → void {
+    for from x at [c] thread lane let old {
+        x[[c]] ← (c + 1) ↦ u32 ⊥ 0
+    }
+}
+
+@ kernel
+@ public
+fn matmul<size R, size K>(tensor<u32, [R, K]> w, tensor<u32, [K]> x, mut tensor<u32, [R]> y) → void {
+    for from y at [r] thread lane let old {
+        mut u32 total ← 0
+
+        for exclusive K let j {
+            total ← total + w[[r, j]] * x[[j]]
+        }
+
+        y[[r]] ← total
+    }
+}
+
+main {
+    let int row_count ← 2
+    let int inner_count ← 3
+    let size R ← row_count
+    let size K ← inner_count
+    mut tensor<u32, [R, K]> w ← tensor<u32, [R, K]> {}
+    mut tensor<u32, [K]> x ← tensor<u32, [K]> {}
+    mut tensor<u32, [R]> y ← tensor<u32, [R]> {}
+    fill_weights(mut w)
+    fill_vector(mut x)
+    matmul(w, x, mut y)
+    console.out ⇇ "§\n"(y[[0]])
+    console.out ⇇ "§\n"(y[[1]])
+}
+
++++ text stdout
+14
+32

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/glyph_binary_test.rs::glyph_dot_matvec_returns_vector"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio apply(matrix<f32, [2, 3]> m, vector<f32, [3]> v) → vector<f32, [2]> {
+    redde m ⋅ v
+}

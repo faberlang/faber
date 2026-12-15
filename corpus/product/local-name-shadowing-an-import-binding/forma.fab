@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+fn quantitas(list<int> forma) → int {
+    return forma.length()
+}
+
+@ public
+fn causa(int n) → int {
+    return n + 1
+}

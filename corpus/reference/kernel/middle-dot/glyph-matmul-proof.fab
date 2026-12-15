@@ -1,0 +1,38 @@
++++ toml
+term = "⋅"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "assignment", "place", "expression", "literal"]
+category = "kernel"
+summary = "Glyph dot/matmul proof kernel: rank-2 (M,K)×(K,N)→(M,N) f32 matmul spelled with the ⋅ glyph, lowering through the tiled shared-memory recipe (two threadgroup operand tiles, K-tile loop, barriers, OOB zero-fill)."
+related = ["nucleum", "tensor"]
+locale = "en"
+no_expected = "needs-device"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# cuda — ⋅ glyph dot/matmul proof kernel
+# =============================================================================
+#
+# What this teaches:
+#   • Glyph matmul — `out ⇇ a ⋅ b` on rank-2 tensors is the glyph spelling of
+#     the shipped `a.matmul(b)` method recipe: the MIR lane dispatches the
+#     tensor ⋅ pair to the same `Collection(TensorMatMul)` intrinsic and the
+#     tiled `CollectionKernelPlan::TiledMatMul` recipe (one (8,8) workgroup
+#     per output tile, two `threadgroup` operand tiles, a cooperative K-tile
+#     load with zero-fill for OOB tails, a barrier after the load and after
+#     the inner-product step, and a guarded output write).
+#   • Rank rule — `⋅` is rank-2 inner product on tensors: the inner dimension
+#     contracts and the outer dims form the result shape.
+#   • Honest surface — the glyph and the method twin reach the exact same
+#     device kernel; there is no separate glyph-only recipe.
+#
+# See also: nucleum, tensor, cuda
+# =============================================================================
+
+@ public
+kernel multiplico(tf32[16, 8] a, tf32[8, 16] b, mut tf32[16, 16] out) → void {
+    out ⇇ a ⋅ b
+}

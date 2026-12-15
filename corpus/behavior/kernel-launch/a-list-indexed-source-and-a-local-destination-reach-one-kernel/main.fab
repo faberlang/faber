@@ -1,0 +1,53 @@
++++ toml
+locale = "en"
+summary = "A list-indexed tensor element and a local tensor of the same runtime extent both feed one size-generic kernel."
+
+[case.targets.clif-jit]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `banks[0]` is a projected list element whose extent is the caller's runtime
+# `size N` binding; it must bind the kernel's dependent formal axis exactly as
+# the direct local `src` does, so both destinations receive the same cells.
+
+@ public
+kernel step<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst) → void {
+    for from src at [i] thread lane let v {
+        dst[[i]] ← v
+    }
+}
+
+main {
+    let size N ← 4
+    mut list<tensor<f32, [size N]>> banks ← empty
+    let tensor<f32, [size N]> src ← tensor<f32, [size N]> {}
+
+    for exclusive 4 let i {
+        src[[i]] ← (i + 1) ↦ f32
+    }
+
+    banks.append(src)
+    mut tensor<f32, [size N]> indexed ← tensor<f32, [size N]> {}
+    mut tensor<f32, [size N]> direct ← tensor<f32, [size N]> {}
+    step(banks[0], mut indexed)
+    step(src, mut direct)
+    mut int equal ← 0
+    mut int written ← 0
+
+    for exclusive 4 let i {
+        if indexed[[i]] ≡ direct[[i]] then equal ← equal + 1
+
+        if indexed[[i]] ≻ 0.0 then written ← written + 1
+    }
+
+    console.out ⇇ "§\n"(equal)
+    console.out ⇇ "§\n"(written)
+}
+
++++ text stdout
+4
+4

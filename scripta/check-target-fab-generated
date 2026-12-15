@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Compare the checked-in target policy crate with freshly emitted, formatted Rust.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/target-fab.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+faber emit --target rust crates/radix-target-fab/fab > "$tmp/lib.rs"
+rustfmt --edition 2024 "$tmp/lib.rs"
+if ! diff -u crates/radix-target-fab/src/lib.rs "$tmp/lib.rs"; then
+  echo 'target-fab generated Rust is stale; regenerate it as described in crates/radix-target-fab/README.md' >&2
+  exit 1
+fi

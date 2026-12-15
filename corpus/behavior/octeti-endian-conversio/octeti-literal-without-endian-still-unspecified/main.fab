@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_endian_conversio_test.rs::octeti_literal_without_endian_still_unspecified"
+locale = "la"
+diagnostics = ["E1397"]
+
++++ faber
+incipit { sit _ n ← |de ad be ef| ↦ u32 }

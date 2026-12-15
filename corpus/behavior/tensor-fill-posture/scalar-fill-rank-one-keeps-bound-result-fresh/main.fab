@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+summary = "Scalar tensor fill keeps a bound result fresh and mutates a discarded result."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<f32> values ← [1.0, 2.0, 3.0, 4.0]
+    mut tf32[4] source ← values ↦ tensor<f32, [4]>
+    let tf32[4] filled ← source.fill(-2.5)
+    console.out ⇇ "§\n"(filled.flatten())
+    console.out ⇇ "§\n"(source.flatten())
+    source.fill(3.5)
+    console.out ⇇ "§\n"(source.flatten())
+    console.out ⇇ "§\n"(filled.flatten())
+}
+
++++ text stdout
+[-2.5, -2.5, -2.5, -2.5]
+[1.0, 2.0, 3.0, 4.0]
+[3.5, 3.5, 3.5, 3.5]
+[-2.5, -2.5, -2.5, -2.5]

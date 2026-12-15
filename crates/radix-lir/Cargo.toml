@@ -1,0 +1,17 @@
+[package]
+name = "radix-lir"
+version = "0.84.0"
+edition = "2024"
+description = "Faber LIR (low-level host IR): the typed SSA CPU IR between MIR and native host/ISA backends"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# No `radix-mir` edge, direct or transitive: LIR flows forward from MIR into
+# CPU backends (Cranelift, LLVM, WASM, and direct ISA emitters) and never
+# re-enters MIR.
+[dependencies]
+handroll = { path = "../handroll" }
+serde = { version = "1.0.228", features = ["derive"] }
+
+[lints]
+workspace = true

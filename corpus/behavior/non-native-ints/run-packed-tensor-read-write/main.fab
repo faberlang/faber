@@ -1,0 +1,80 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
++++ faber
+import from "norma:console"
+
+fn zero_i63() → tensor<signed[63], [2, 3]> {
+    return tensor<signed[63], [2, 3]> {}
+}
+
+main {
+    mut tensor<unsigned[1], [2, 3]> a ← tensor<unsigned[1], [2, 3]> {}
+    a[[0, 0]] ← 1
+    a[[1, 2]] ← 1
+    console.out ⇇ "§\n"(a[[0, 0]])
+    console.out ⇇ "§\n"(a[[1, 2]])
+    console.out ⇇ "§\n"(a[[0, 1]])
+    mut tensor<signed[2], [3]> b ← tensor<signed[2], [3]> {}
+    b[[0]] ← -2
+    b[[2]] ← 1
+    console.out ⇇ "§\n"(b[[0]])
+    console.out ⇇ "§\n"(b[[2]])
+    mut tensor<unsigned[4], [3]> c ← tensor<unsigned[4], [3]> {}
+    c[[1]] ← 15
+    console.out ⇇ "§\n"(c[[1]])
+    mut tensor<unsigned[6], [2, 3]> d ← tensor<unsigned[6], [2, 3]> {}
+    d[[0, 1]] ← 42
+    d[[1, 2]] ← 63
+    console.out ⇇ "§\n"(d[[0, 1]])
+    console.out ⇇ "§\n"(d[[1, 2]])
+    mut tensor<signed[12], [3]> e ← tensor<signed[12], [3]> {}
+    e[[0]] ← -2048
+    e[[2]] ← 2047
+    console.out ⇇ "§\n"(e[[0]])
+    console.out ⇇ "§\n"(e[[2]])
+    mut tensor<unsigned[24], [3]> f ← tensor<unsigned[24], [3]> {}
+    f[[1]] ← 8388607
+    console.out ⇇ "§\n"(f[[1]])
+    mut tensor<unsigned[34], [3]> g ← tensor<unsigned[34], [3]> {}
+    g[[1]] ← 17179869183
+    console.out ⇇ "§\n"(g[[1]])
+    mut tensor<signed[48], [2, 3]> h ← tensor<signed[48], [2, 3]> {}
+    h[[0, 2]] ← -140737488355328
+    h[[1, 0]] ← 140737488355327
+    console.out ⇇ "§\n"(h[[0, 2]])
+    console.out ⇇ "§\n"(h[[1, 0]])
+    mut tensor<unsigned[63], [2, 3]> i ← tensor<unsigned[63], [2, 3]> {}
+    i[[0, 0]] ← 9223372036854775807
+    i[[1, 1]] ← 4611686018427387903
+    console.out ⇇ "§\n"(i[[0, 0]])
+    console.out ⇇ "§\n"(i[[1, 1]])
+    mut tensor<signed[63], [2, 3]> j ← zero_i63()
+    j[[0, 1]] ← -4611686018427387904
+    j[[1, 2]] ← 4611686018427387903
+    console.out ⇇ "§\n"(j[[0, 1]])
+    console.out ⇇ "§\n"(j[[1, 2]])
+}
+
++++ text stdout
+1
+1
+0
+-2
+1
+15
+42
+63
+-2048
+2047
+8388607
+17179869183
+-140737488355328
+140737488355327
+9223372036854775807
+4611686018427387903
+-4611686018427387904
+4611686018427387903

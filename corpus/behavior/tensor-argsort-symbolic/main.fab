@@ -1,0 +1,82 @@
++++ toml
+locale = "en"
+
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+fn order<size N>(tensor<f32, [N]> x) → tensor<u32, [N]> {
+    return x.argsort()
+}
+
+fn orderaxis<size M, size N, size P>(tensor<f32, [M, N, P]> x) → tensor<u32, [M, N, P]> {
+    return x.argsort<via desc>(axis 1)
+}
+
+fn orderaxisasc<size M, size N, size P>(tensor<f32, [M, N, P]> x) → tensor<u32, [M, N, P]> {
+    return x.argsort(axis 1)
+}
+
+fn check(int m, int n, int p) → void {
+    let size M ← m
+    let size N ← n
+    let size P ← p
+    mut tensor<f32, [size N]> v ← tf32[size N] {}
+    v[[0]] ← 2.0
+    v[[1]] ← 1.0
+    v[[2]] ← 1.0
+    let tensor<u32, [size N]> rankone ← order<size N>(v)
+    console.out ⇇ "§\n"(rankone.flatten())
+    let size Z ← 0
+    let tensor<f32, [size Z]> empty ← tf32[size Z] {}
+    let tensor<u32, [size Z]> emptyorder ← order<size Z>(empty)
+    console.out ⇇ "§\n"(emptyorder.flatten())
+    let size S ← 1
+    let tensor<f32, [size S]> singleton ← tf32[size S] {}
+    let tensor<u32, [size S]> singletonorder ← order<size S>(singleton)
+    console.out ⇇ "§\n"(singletonorder.flatten())
+
+    mut tensor<f32, [size M, size N, size P]> x ← tf32[size M, size N, size P] {}
+    let f32 nan ← 0.0 / 0.0
+    x[[0, 0, 0]] ← nan
+    x[[0, 0, 1]] ← 2.0
+    x[[0, 1, 0]] ← 1.0
+    x[[0, 1, 1]] ← -0.0
+    x[[0, 2, 0]] ← 1.0
+    x[[0, 2, 1]] ← 0.0
+    x[[1, 0, 0]] ← 3.0
+    x[[1, 0, 1]] ← nan
+    x[[1, 1, 0]] ← 3.0
+    x[[1, 1, 1]] ← nan
+    x[[1, 2, 0]] ← 2.0
+    x[[1, 2, 1]] ← nan
+    let tensor<u32, [size M, size N, size P]> result ← orderaxis<size M, size N, size P>(x)
+    console.out ⇇ "§\n"(result.shape()[0])
+    console.out ⇇ "§\n"(result.shape()[1])
+    console.out ⇇ "§\n"(result.shape()[2])
+    console.out ⇇ "§\n"(result.flatten())
+    let tensor<u32, [size M, size N, size P]> ascending ← orderaxisasc<size M, size N, size P>(x)
+    console.out ⇇ "§\n"(ascending.flatten())
+    let tensor<f32, [size M, size N, size Z]> zerovolume ← tf32[size M, size N, size Z] {}
+    let tensor<u32, [size M, size N, size Z]> zeroorder ← orderaxis<size M, size N, size Z>(zerovolume)
+    console.out ⇇ "§\n"(zeroorder.shape()[1])
+    console.out ⇇ "§\n"(zeroorder.flatten())
+}
+
+main {
+    check(2, 3, 2)
+}
+
++++ text stdout
+[1, 2, 0]
+[]
+[0]
+2
+3
+2
+[1, 0, 2, 1, 0, 2, 0, 0, 1, 1, 2, 2]
+[1, 1, 2, 2, 0, 0, 2, 0, 0, 1, 1, 2]
+3
+[]

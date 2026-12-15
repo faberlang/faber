@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/register_conversio_test.rs::vector_to_lista_element_mismatch_rejects"
+locale = "la"
+diagnostics = ["E1415"]
+
++++ faber
+functio out(vector<u32, [4]> v) → lista<u16> {
+    redde v ↦ lista<u16>
+}

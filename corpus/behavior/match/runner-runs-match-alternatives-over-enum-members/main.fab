@@ -1,0 +1,43 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_match_alternatives_over_enum_members"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+enum C {
+    a,
+    b,
+    c,
+    d
+}
+
+fn f(C x) → int {
+    match x {
+        case C.a or C.b {
+            return 10
+        }
+        case C.c {
+            return 20
+        }
+        case _ {
+            return 0
+        }
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(f(C.a))
+    console.out ⇇ "§\n"(f(C.b))
+    console.out ⇇ "§\n"(f(C.c))
+    console.out ⇇ "§\n"(f(C.d))
+}
+
++++ text stdout
+10
+10
+20
+0

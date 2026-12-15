@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::empty_generic_catalog_row_rejects_type_args_without_a_method_name_branch"
+locale = "la"
+diagnostics = ["E1181"]
+
++++ faber
+incipit {
+    sit lista<numerus> xs ← [1, 2, 3]
+    varia _ ok ← xs.continet<textus>(1)
+}

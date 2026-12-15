@@ -1,0 +1,38 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A lane body may initialize a bounded `list<f32, [2]>` stack array from
+# runtime values: the literal's elements are lane-varying, so the array
+# spills into the lane's PrivateArray as one constant-index store per
+# element, and the reads sum per lane exactly as the literal-initialized
+# form does.
+@ public
+kernel lane_stack(tensor<f32, [4]> src, mut tensor<f32, [4]> out) → void {
+    for from src at [i] thread lane let v {
+        mut list<f32, [2]> pair ← [v, v * 2.0]
+        out[[i]] ← pair[0] + pair[1]
+    }
+}
+
+main {
+    let list<f32> xs ← [1.0, 2.0, 3.0, 4.0]
+    let tensor<f32, [4]> x ← xs ↦ tensor<f32, [4]>
+    mut tensor<f32, [4]> out ← tensor<f32, [4]> {}
+    lane_stack(x, mut out)
+
+    for exclusive 4 let i {
+        console.out ⇇ "§\n"(out[[i]])
+    }
+}
+
++++ text stdout
+3.0
+6.0
+9.0
+12.0

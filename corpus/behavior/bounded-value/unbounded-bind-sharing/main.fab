@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut list<int> source ← [1, 2]
+    mut list<int> alias ← source
+    alias[0] ← 9
+    source[1] ← 8
+    console.out ⇇ "§\n"(source[0])
+    console.out ⇇ "§\n"(alias[1])
+}
+
++++ text stdout
+9
+8

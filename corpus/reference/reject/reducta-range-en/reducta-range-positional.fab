@@ -1,0 +1,20 @@
++++ toml
+embed = true
+locale = "en"
+term = "reducta-range-en"
+kind = "reject"
+category = "reduction"
+grammar = ["reducta_expr", "range_expr"]
+summary = "argmax and argmin over a range would name a position in the walk, which is the binder's own value."
+diagnostics = ["E1025"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+# This exemplum intentionally fails to compile. argmax and argmin over a range would name a position in the walk, which is the binder's own value.
+main {
+    console.out ⇇ "§\n"( reduce via argmax from 0 ‥ 4 let k { return k })
+}

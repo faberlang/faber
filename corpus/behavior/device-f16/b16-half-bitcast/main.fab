@@ -1,0 +1,80 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A pair of thread-lane kernels tests b16 <-> f16 and b16 <-> bf16 bitcasts
+# across signed zeros, subnormals, normal values, infinities, and canonical qNaN.
+@ public
+kernel decode_half(
+    tensor<u32, [9]> f16_raw,
+    tensor<u32, [9]> bf16_raw,
+    mut tensor<f16, [9]> out_f16,
+    mut tensor<bf16, [9]> out_bf16,
+    mut tensor<u32, [9]> out_f16_f32_bits,
+    mut tensor<u32, [9]> out_bf16_f32_bits
+) → void {
+    for from f16_raw at [i] thread lane let raw16 {
+        let b16 h_bits ← (raw16 ↦ u16 ⊥ 0) ↦ b16
+        let f16 h ← h_bits ↦ f16
+        out_f16[[i]] ← h
+        out_f16_f32_bits[[i]] ← ((h ↦ f32) ↦ b32) ↦ u32
+
+        let b16 bf_bits ← (bf16_raw[[i]] ↦ u16 ⊥ 0) ↦ b16
+        let bf16 bf ← bf_bits ↦ bf16
+        out_bf16[[i]] ← bf
+        out_bf16_f32_bits[[i]] ← ((bf ↦ f32) ↦ b32) ↦ u32
+    }
+}
+
+@ public
+kernel encode_half(
+    tensor<f16, [9]> in_f16,
+    tensor<bf16, [9]> in_bf16,
+    mut tensor<u32, [9]> out_f16_bits,
+    mut tensor<u32, [9]> out_bf16_bits
+) → void {
+    for from in_f16 at [i] thread lane let h {
+        let b16 h_bits ← h ↦ b16
+        out_f16_bits[[i]] ← (h_bits ↦ u16) ↦ u32
+
+        let b16 bf_bits ← in_bf16[[i]] ↦ b16
+        out_bf16_bits[[i]] ← (bf_bits ↦ u16) ↦ u32
+    }
+}
+
+main {
+    let list<u32> f16_list ← [0x0000, 0x8000, 0x0001, 0x8001, 0x03ff, 0x3c00, 0x7c00, 0xfc00, 0x7e00]
+    let list<u32> bf16_list ← [0x0000, 0x8000, 0x0001, 0x8001, 0x007f, 0x3f80, 0x7f80, 0xff80, 0x7fc0]
+    let tensor<u32, [9]> f16_raw ← f16_list ↦ tensor<u32, [9]>
+    let tensor<u32, [9]> bf16_raw ← bf16_list ↦ tensor<u32, [9]>
+
+    mut tensor<f16, [9]> out_f16 ← tensor<f16, [9]> {}
+    mut tensor<bf16, [9]> out_bf16 ← tensor<bf16, [9]> {}
+    mut tensor<u32, [9]> out_f16_f32_bits ← tensor<u32, [9]> {}
+    mut tensor<u32, [9]> out_bf16_f32_bits ← tensor<u32, [9]> {}
+    decode_half(f16_raw, bf16_raw, mut out_f16, mut out_bf16, mut out_f16_f32_bits, mut out_bf16_f32_bits)
+
+    mut tensor<u32, [9]> out_f16_bits ← tensor<u32, [9]> {}
+    mut tensor<u32, [9]> out_bf16_bits ← tensor<u32, [9]> {}
+    encode_half(out_f16, out_bf16, mut out_f16_bits, mut out_bf16_bits)
+
+    for exclusive 9 let i {
+        console.out ⇇ "§\n"("§ § § §"(out_f16_f32_bits[[i]], out_f16_bits[[i]], out_bf16_f32_bits[[i]], out_bf16_bits[[i]]))
+    }
+}
+
++++ text stdout
+0 0 0 0
+2147483648 32768 2147483648 32768
+864026624 1 65536 1
+3011510272 32769 2147549184 32769
+947896320 1023 8323072 127
+1065353216 15360 1065353216 16256
+2139095040 31744 2139095040 32640
+4286578688 64512 4286578688 65408
+2143289344 32256 2143289344 32704

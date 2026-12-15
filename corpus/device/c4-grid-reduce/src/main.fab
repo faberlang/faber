@@ -1,0 +1,100 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# C4-8 U4: the whole-grid reduction on the real route.
+#
+#   faber run --device metal corpus/device/c4-grid-reduce -- <rows> <cols>
+#
+# `mx` and `sm` are `reduce via max` / `reduce via sum` lane regions over a
+# runtime-shaped rank-2 tensor into one element of a `mut` tensor. On the
+# supported GPU targets in non-deterministic mode each uses a single-pass
+# reduction launch; other configurations may use partials and a combine. The shape comes from the
+# program arguments. The data is whole numbers, so the sum is
+# exact and `--device cpu` (the sequential fold, the oracle) prints the same
+# lines byte for byte. The `mx` source has NaN cells and a planted maximum at
+# two coordinates.
+#
+# `mxh` reduces a TERM that calls a helper with an early return and a branch
+# (`clampabs`), so the term is a function with its own control flow, not a
+# straight-line expression; on the single-pass GPU path it rides the fold stage.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu corpus/device/c4-grid-reduce -- 4 6
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+kernel clampabs(f32 v) → f32 {
+    if v ≺ 0.0 then return 0.0 - v
+
+    return v
+}
+
+@ public
+kernel mx<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [4]> out) → void {
+    out[0] ← reduce via max from src at [i, j] thread lane let v {
+        return v
+    } coalesce 0.0
+}
+
+@ public
+kernel sm<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [4]> out) → void {
+    out[1] ← reduce via sum from src at [i, j] thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel mxh<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [4]> out) → void {
+    out[2] ← reduce via max from src at [i, j] thread lane let v {
+        return clampabs(v - 9.0)
+    } coalesce 0.0
+}
+
+@ cli { name = "c4-grid-reduce" }
+@ operand { type = int, binding = rows }
+@ operand { type = int, binding = cols }
+main args args {
+    let int rows ← args.rows
+    let int cols ← args.cols
+    let size R ← rows
+    let size C ← cols
+    mut tensor<f32, [size R, size C]> wavy ← tf32[size R, size C] {}
+    mut tensor<f32, [size R, size C]> clean ← tf32[size R, size C] {}
+
+    for exclusive rows let i {
+        for exclusive cols let j {
+            let f32 v ← (i * 7 + j * 3) % 13 ↦ f32
+            clean[[i, j]] ← v
+            wavy[[i, j]] ← v
+
+            if (i * 5 + j * 11) % 17 ≡ 3 {
+                wavy[[i, j]] ← NaN
+            }
+        }
+    }
+
+    wavy[[0, 0]] ← 9999.0
+    wavy[[rows - 1, cols - 1]] ← 9999.0
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    mx(wavy, mut out)
+    sm(clean, mut out)
+    mxh(clean, mut out)
+    console.out ⇇ "§\n"( rows)
+    console.out ⇇ "§\n"( cols)
+    console.out ⇇ "§\n"( out[0])
+    console.out ⇇ "§\n"( out[1])
+    console.out ⇇ "§\n"( out[2])
+}
+
++++ text stdout
+4
+6
+9999.0
+133.0
+9.0

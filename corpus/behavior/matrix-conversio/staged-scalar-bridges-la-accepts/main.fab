@@ -1,0 +1,26 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio tensor_bridge(tensor<i8, [2]> a) → tensor<i16, [2]> {
+    redde a ↠ i16
+}
+functio vector_bridge(vector<u32, [4]> a) → vector<f32, [4]> {
+    redde a ↠ f32
+}
+functio codec_bridge(vector<u32, [4]> a) → lista<b8, [16]> {
+    redde a ↦ lista<b8, [16]> via le
+}
+functio scalar_bridge(i8 a) → i16 {
+    redde a ↦ i16
+}
+functio assign(tensor<i8, [2]> t, varia tensor<i16, [2]> out_t,
+               vector<u32, [4]> v, varia vector<f32, [4]> out_v,
+               i8 n, varia i16 out_n) {
+    out_t ↞ t
+    out_v ↞ v
+    out_n ↤ n
+}

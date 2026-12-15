@@ -1,0 +1,75 @@
++++ toml
+origin = "kernel fault rule for host thread loops (operator ruling 2026-11-25)"
+locale = "en"
+
+[case.targets.interpreter]
+engine = "cpu"
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An error escaping a host `for … thread` lane follows the kernel fault rule:
+# the lowest failing lane wins, then its first throw site in program order, and
+# the delivered error is identical at every worker count, including 1. Three
+# sites sit at lanes 51, 37 (first) and 37 (second), so lane 37's first-site
+# text is delivered twice — once to the plain catch, once to the `do batch`
+# handler. Only the winning error is asserted: writes from other lanes on a
+# failing loop are unspecified.
+#
+# This sweep guards parallel host thread loops: a future backend that runs
+# lanes concurrently and breaks lowest-lane or first-site selection fails the
+# byte-identical judgment across these worker counts. Direct host effects in a
+# lane body stay refused (`unproved_call_effect`).
+
+fn fill(tensor<i32, [64]> src, mut tensor<i32, [64]> out) → void ⇥ string {
+    for from src at [i] thread lane let v {
+        out[i] ← v
+
+        if i ≡ 51 {
+            throw "site at lane 51"
+        }
+
+        if i ≡ 37 {
+            throw "first site at lane 37"
+        }
+
+        if i ≡ 37 {
+            throw "second site at lane 37"
+        }
+
+        if i ≡ 52 {
+            throw "site at lane 52"
+        }
+    }
+}
+
+main {
+    mut tensor<i32, [64]> src ← ti32[64] {}
+    mut tensor<i32, [64]> out ← ti32[64] {}
+
+    for exclusive 64 let i {
+        src[i] ← (i + 1) * 10
+    }
+
+    do {
+        fill(src, mut out)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    do batch {
+        fill(src, mut out)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+}
+
++++ text stdout
+first site at lane 37
+first site at lane 37

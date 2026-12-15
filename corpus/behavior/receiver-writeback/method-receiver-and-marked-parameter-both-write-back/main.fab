@@ -1,0 +1,47 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A class value with an optional field is written through a method receiver
+# (`c.add(5)`) and through a `mut` first parameter (`bump(mut c)`), and each
+# write reaches the caller's value exactly once: 5 + 7 = 12 with last 7, then
+# +100 is 112, then +100 and +1 is 213 with last 1.
+class Counter {
+    mut int total
+    mut int ∪ none last
+
+    fn add(int d) → void {
+        self.total ← self.total + d
+        self.last ← d
+    }
+}
+
+fn bump(mut Counter c) → void {
+    c.total ← c.total + 100
+}
+
+main {
+    mut Counter c ← Counter { total = 0, last = null }
+    c.add(5)
+    c.add(7)
+    console.out ⇇ "§\n"(c.total)
+    console.out ⇇ "§\n"(c.last)
+    bump(mut c)
+    console.out ⇇ "§\n"(c.total)
+    bump(mut c)
+    c.add(1)
+    console.out ⇇ "§\n"(c.total)
+    console.out ⇇ "§\n"(c.last)
+}
+
++++ text stdout
+12
+7
+112
+213
+1

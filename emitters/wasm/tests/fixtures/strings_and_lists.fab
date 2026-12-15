@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    let string raw ← "  faber wasm  "
+    let string clean ← raw.trim().uppercase()
+    console.write_line(clean)
+    console.write_line(«len=§»(clean.length()))
+    let bool has_wasm ← clean.contains("WASM")
+    console.write_line(«has=§»(has_wasm))
+
+    mut list<int> nums ← [10, 20, 30]
+    nums.append(40)
+    console.write_line(«count=§»(nums.length()))
+    console.write_line(«third=§»(nums[2]))
+    console.write_line(«last=§»(nums[3]))
+}

@@ -1,0 +1,70 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# A looped training step over one shared weight: a host loop visits two
+# micro-batches with their own cotangents, and every visit reads the weight the
+# previous visit updated. The gradient results have unequal shapes (dX is
+# [2, 3] and dW is [3, 2]); the per-visit weight gradients accumulate.
+#
+# For mean(X ⋅ W) and cotangent c the oracle is dX = c · (row sums of W) / 4
+# and dW = c · (column sums of X) / 4.
+
+# W0 = [[1, 2], [3, 4], [5, 6]], X0 = [[1, 2, 3], [4, 5, 6]] with c = 1, then
+# X1 = [[6, 5, 4], [3, 2, 1]] with c = 2.
+@ radix { lane = "air" }
+@ radix backward "loss_backward"
+@ public
+kernel loss<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w) → f32 {
+    return (x ⋅ w).mean()
+}
+
+fn check(f32 actual, f32 expected) → void {
+    assert (actual - expected).abs() ≺ 0.00001 panic "looped shared-weight oracle mismatch"
+}
+
+main {
+    let list<f32> values ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let list<f32> reversed ← [6.0, 5.0, 4.0, 3.0, 2.0, 1.0]
+    let list<f32> zero_values ← [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let tensor<f32, [2, 3]> x0 ← values ↦ tensor<f32, [2, 3]>
+    let tensor<f32, [2, 3]> x1 ← reversed ↦ tensor<f32, [2, 3]>
+    let list<f32> cotangents ← [1.0, 2.0]
+    let list<tensor<f32, [2, 3]>> batches ← [x0, x1]
+    check(loss(x0, values ↦ tensor<f32, [3, 2]>), 40.75)
+    mut tensor<f32, [3, 2]> w ← values ↦ tensor<f32, [3, 2]>
+    mut tensor<f32, [3, 2]> dw_total ← zero_values ↦ tensor<f32, [3, 2]>
+
+    do eligible {
+        for from batches with cotangents let x with cotangent {
+            let [dx, dw] ← loss_backward(x, w, null, cotangent)
+            dw_total ← dw_total + dw
+            w ← w - dw
+            console.out ⇇ "§\n"( dx[[0, 2]])
+            console.out ⇇ "§\n"( loss(x, w))
+        }
+    }
+
+    check(dw_total[[0, 0]], 5.75)
+    check(dw_total[[0, 1]], 5.75)
+    check(dw_total[[1, 0]], 5.25)
+    check(dw_total[[1, 1]], 5.25)
+    check(dw_total[[2, 0]], 4.75)
+    check(dw_total[[2, 1]], 4.75)
+    check(w[[0, 0]], -4.75)
+    check(w[[0, 1]], -3.75)
+    check(w[[1, 0]], -2.25)
+    check(w[[1, 1]], -1.25)
+    check(w[[2, 0]], 0.25)
+    check(w[[2, 1]], 1.25)
+    console.out ⇇ "§\n"( "PASS: looped shared-weight unequal-shape gradients")
+}
+
++++ text stdout
+2.75
+21.375
+3.25
+-23.375
+PASS: looped shared-weight unequal-shape gradients

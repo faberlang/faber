@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
++++ faber
+# Exported pure differentiable AIR layers consumed across packages by main.fab.
+
+@ public
+@ radix { lane = "air" }
+fn linear(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> b) → tensor<f32, [2, 3]> {
+    return (x ⋅ w).added_bias(b)
+}
+
+@ public
+@ radix { lane = "air" }
+fn gelu_layer(tensor<f32, [2, 3]> h) → tensor<f32, [2, 3]> {
+    return h.gelu()
+}

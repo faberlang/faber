@@ -1,0 +1,45 @@
++++ toml
+embed = true
+locale = "en"
+term = "store-policy"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "binding_decl", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "literal", "nota_stmt"]
+category = "binding"
+canonical = false
+summary = "A wrapping destination reduces a product of plain integer values."
+syntax = "let wrapping<u8> result ← a * b"
+related = ["wrapping", "store-policy"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut u32 a ← 200
+    mut u32 b ← 3
+    let wrapping<u8> product ← a * b
+    console.out ⇇ "§\n"(product)
+    # Division must see the exact product, not a prematurely reduced value.
+    let wrapping<u8> quotient ← a * b / 100
+    console.out ⇇ "§\n"(quotient)
+    # Operand policies do not reduce arithmetic in a wider destination.
+    mut wrapping<u8> left ← 200
+    mut wrapping<u8> right ← 100
+    let wrapping<u16> wider ← left + right
+    console.out ⇇ "§\n"(wider)
+    let saturating<u16> saturated ← left + right
+    console.out ⇇ "§\n"(saturated)
+    mut saturating<u8> sat_left ← 200
+    mut saturating<u8> sat_right ← 100
+    let wrapping<u16> from_saturating ← sat_left + sat_right
+    console.out ⇇ "§\n"(from_saturating)
+}
+
++++ text stdout
+88
+6
+300
+300
+300

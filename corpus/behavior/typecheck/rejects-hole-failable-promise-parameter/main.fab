@@ -1,0 +1,7 @@
++++ toml
+locale = "la"
+
+diagnostics = ["E1820"]
+
++++ faber
+functio discard(fiet<numerus ⇥ textus> ?) {}

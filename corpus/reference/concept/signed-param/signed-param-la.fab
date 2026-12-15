@@ -1,0 +1,79 @@
++++ toml
+embed = true
+term = "signed-param-la"
+explains = ["insignatus", "signatus"]
+kind = "concept"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "functio_decl", "generic_params", "generic_param", "signed_param", "unsigned_param", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "incipit_stmt", "nota_stmt", "expression", "redde_stmt"]
+productions = ["signed_param", "unsigned_param"]
+category = "generic"
+canonical = true
+summary = "The markers `signed` and `unsigned` constrain generic type parameters to fixed signed and unsigned integer widths."
+syntax = "fn keep_signed<signed I>(I value) → I"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+\texttt{signed I} (Latin \texttt{signatus}) confines a type parameter to the
+fixed-width signed integers, and \texttt{unsigned U} (Latin
+\texttt{insignatus}) to the fixed-width unsigned ones. A signed
+value of width $W$ ranges over $[-2^{W-1},\, 2^{W-1}-1]$ and an unsigned one
+over $[0,\, 2^{W}-1]$, so the parameter is an index into those families, such as
+\texttt{i8}, \texttt{i16}, \texttt{i32}, \texttt{i64} and
+\texttt{u8}, \texttt{u16}, \texttt{u32}, \texttt{u64}:
+\[
+  \texttt{keep\_signed}\langle I\rangle : I \to I,
+  \qquad I \in \{\texttt{i8},\, \texttt{i16},\, \texttt{i32},\, \texttt{i64},\, \dots\}.
+\]
+The call fixes the width from its argument (\texttt{keep\_signed(small)} with an
+\texttt{i16}), and the body is valid at every admitted width. Operations that
+are exact on all of them, such as \texttt{a + 1}, are allowed. True division is
+not: its result is a float rather than an integer, so \texttt{÷} on values of
+these parameters is refused.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use \texttt{signed} or \texttt{unsigned} when a function must keep
+        the exact integer width of its argument:
+        \texttt{fn keep\_signed<signed I>(I value) → I}.
+  \item Give an unsigned parameter an unsigned default,
+        \texttt{unsigned U = u32}.
+  \item Take a plain \texttt{int} instead when the width does not matter.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Passing the wrong signedness (\texttt{E1252},
+        \texttt{E1299}):} a \texttt{u8} (or a bare \texttt{int}) for a
+        \texttt{signed} parameter is \texttt{E1252}; an \texttt{i16} for an
+        \texttt{unsigned} one is \texttt{E1299}.
+  \item \textbf{A default of the wrong signedness (\texttt{E1297}):}
+        \texttt{unsigned U = i32}; the signed counterpart is
+        \texttt{E1251}.
+  \item \textbf{Dividing with \texttt{÷} (\texttt{E1175}):} convert both
+        operands to a float first.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+fn keep_signed<signed I>(I value) → I {
+    return value
+}
+
+fn keep_unsigned<unsigned U = u32>(U value) → U {
+    return value
+}
+
+main {
+    let i16 small ← -12
+    let u8 byte_value ← 200
+    console.out ⇇ "§\n"(keep_signed(small))
+    console.out ⇇ "§\n"(keep_unsigned(byte_value))
+}
+
++++ text stdout
+-12
+200

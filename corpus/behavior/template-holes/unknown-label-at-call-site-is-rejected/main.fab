@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/lower/template_holes_test.rs::unknown_label_at_call_site_is_rejected"
+locale = "la"
+diagnostics = ["E0776"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit textus out ← "§{greet} world"(other: "salve")
+    console.out ⇇ "§\n"( out)
+}

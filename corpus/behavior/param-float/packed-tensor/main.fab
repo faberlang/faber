@@ -1,0 +1,36 @@
++++ toml
+origin = "issue 3904 / 4018"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    # 4-bit FP4 (float[2, 1]) packed tensor
+    let tensor<float[2, 1], [4]> fp4 ← [0.0, 1.0, 1.5, -1.5] ↦ tensor<float[2, 1], [4]>
+    console.out ⇇ "§\n"(fp4[0])
+    console.out ⇇ "§\n"(fp4[1])
+    console.out ⇇ "§\n"(fp4[2])
+    console.out ⇇ "§\n"(fp4[3])
+
+    # 8-bit UE8M0 packed tensor + .ldexp(k)
+    let tensor<float[0, 8, 0], [4]> scales ← [0.5, 1.0, 2.0, 4.0] ↦ tensor<float[0, 8, 0], [4]>
+    let tensor<float[0, 8, 0], [4]> scaled ← scales.ldexp(2)
+    console.out ⇇ "§\n"(scaled[0])
+    console.out ⇇ "§\n"(scaled[1])
+    console.out ⇇ "§\n"(scaled[2])
+    console.out ⇇ "§\n"(scaled[3])
+}
+
++++ text stdout
+0.0
+1.0
+1.5
+-1.5
+2.0
+4.0
+8.0
+16.0

@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+class Cache {
+    mut list<tensor<f32, [2]>> keys
+    mut list<tensor<f32, [2]>> values
+}

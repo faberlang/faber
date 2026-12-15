@@ -1,0 +1,92 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Reverse scans over several chunks on a spanned device. 1000 elements give
+# four stage-one chunks, so three Metal partitions each own a chunk range,
+# and a reverse scan's chunk `c` writes the mirrored prefix slice. Every
+# value is a small whole number, so the prefixes are exact and any
+# difference from reference is a placement error.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-scan-reverse-span
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+@ public
+kernel fwd(tf32[1000] xs) → tf32[1000] {
+    return scan via sum from xs at [i] order asc thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel desc(tf32[1000] xs) → tf32[1000] {
+    return scan via sum from xs at [i] order desc thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel excl_desc(tf32[1000] xs) → tf32[1000] {
+    return scan via sum total exclusive from xs at [i] order desc thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel grouped_desc(tf32[1000] xs) → tf32[1000] {
+    return scan via sum from xs at [i] per (i % 7) order desc thread lane let v {
+        return v
+    }
+}
+
+fn report(tf32[1000] ys) → void {
+    let f32 zero ← 0.0
+    mut f32 total ← 0.0
+
+    for exclusive 1000 let i {
+        total ← total + ys[[i]] coalesce zero
+    }
+
+    console.out ⇇ "§\n"( total)
+    console.out ⇇ "§\n"( ys[[0]])
+    console.out ⇇ "§\n"( ys[[499]])
+    console.out ⇇ "§\n"( ys[[999]])
+}
+
+main {
+    mut tf32[1000] xs ← tf32[1000] {}
+
+    for exclusive 1000 let i {
+        xs[[i]] ← i % 3 ↦ f32
+    }
+
+    report(fwd(xs))
+    report(desc(xs))
+    report(excl_desc(xs))
+    report(grouped_desc(xs))
+}
+
++++ text stdout
+499833.0
+0.0
+499.0
+999.0
+500166.0
+999.0
+501.0
+0.0
+499167.0
+999.0
+500.0
+0.0
+71881.0
+142.0
+72.0
+0.0

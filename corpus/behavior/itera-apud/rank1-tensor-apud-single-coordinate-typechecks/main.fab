@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/itera_apud_test.rs::rank1_tensor_apud_single_coordinate_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio line(tensor<f32, [8]> t) → vacuum {
+    itera ex t apud [i] sit cell {
+        sit f32 x ← cell
+        sit numerus a ← i
+        console.out ⇇ "§ §\n"("§"(x), "§"(a))
+    }
+}

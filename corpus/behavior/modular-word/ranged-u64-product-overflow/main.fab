@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+target = "clif"
+
+[case.expect]
+exit = 70
+stderr_contains = "integer overflow"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The checked product of a ranged u64 operand traps before its wrapping store
+# when the exact result leaves u64, rather than wrapping through a signed read.
+main {
+    let trapping<u64, 1 ‥ 18446744073709551615> big ← 9223372036854775808
+    let wrapping<u64> two ← 2
+    let wrapping<u64> overflow ← big * two
+    console.out ⇇ "§\n"(overflow)
+}

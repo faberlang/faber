@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = ["does not fit in `i64`", "integer overflow"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A shift count above 64 produces a value past the i64 return store.
+fn shift(int a, int count) → int {
+    return a ⇐ count
+}
+
+main {
+    console.out ⇇ "§\n"(shift(1, 65))
+}
+
++++ text stderr
+error: 36893488147419103232 does not fit in `i64` (return) (integer overflow)

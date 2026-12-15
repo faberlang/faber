@@ -1,0 +1,38 @@
++++ toml
+locale = "en"
+category = "kernel"
+summary = "A lane conditional with a long scalar arm preserves its result."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel choose(tensor<u32, [6]> a, mut tensor<f32, [6]> out) → void {
+    for from a at [i] thread lane let v {
+        let f32 f ← v ↦ f32
+        let f32 x ← (when v ≡ 0 then ((((((f * 2.0) + 1.0) * 2.0) + 1.0) * 2.0) + 1.0) else (f + 1.0))
+        out[[i]] ← x * 2.0
+    }
+}
+
+main {
+    let list<u32> values ← [0, 1, 0, 2, 3, 0]
+    let tensor<u32, [6]> a ← values ↦ tensor<u32, [6]>
+    mut tensor<f32, [6]> out ← tensor<f32, [6]> {}
+    choose(a, mut out)
+
+    for exclusive 6 let i {
+        console.out ⇇ "§\n"(out[[i]])
+    }
+}
+
++++ text stdout
+14.0
+4.0
+14.0
+6.0
+8.0
+14.0

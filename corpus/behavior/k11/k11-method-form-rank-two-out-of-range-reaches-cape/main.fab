@@ -1,0 +1,28 @@
++++ toml
+origin = "corpus/behavior/k11/k11-method-form-rank-two-out-of-range-reaches-cape"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia tf32[2, 2] t ← tf32[2, 2] {}
+    t[[0, 0]] ← 3.0
+    sit numerus past ← 7
+
+    fac {
+        t.ponde([past, past], 9.0)
+    }
+    cape err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    console.out ⇇ "§\n"(t.accipe([0, 0]))
+}
+
++++ text stdout
+tensor set invalid index
+3.0

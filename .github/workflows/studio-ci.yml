@@ -1,0 +1,233 @@
+# Studio CI: the pull-request checks, run on the self-hosted runners on the Mac Studios.
+# Supports both new lane runners ($LANE_REPO via .github/lane/prepare) and legacy ci/<slot> runners
+# during rolling cutover.
+name: Studio CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: studio-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+# Cargo runs build.rs even during checks. Never package a runtime on verification lanes.
+env:
+  FABER_VERIFY_ONLY: "1"
+
+jobs:
+  build:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: static-gates
+    runs-on: [self-hosted, faber-studio]
+    timeout-minutes: 60
+    steps:
+      - name: Prepare checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANT: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -n "${LANE_REPO:-}" ]; then
+            if [ -d "$LANE_REPO/.git" ]; then
+              find "$LANE_REPO/.git" -name '*.lock' -delete 2>/dev/null || true
+              git -C "$LANE_REPO" config core.hooksPath /dev/null
+            fi
+            git -C "$LANE_REPO" fetch -q origin "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null || true
+            git -C "$LANE_REPO" show "origin/main:.github/lane/prepare" > "$RUNNER_TEMP/prepare" 2>/dev/null \
+              || cp "$(command -v lane-prepare)" "$RUNNER_TEMP/prepare"
+            repo=$(bash "$RUNNER_TEMP/prepare" "$WANT")
+            echo "REPO_DIR=$repo" >> "$GITHUB_ENV"
+            echo "USE_CHECKOUT=0" >> "$GITHUB_ENV"
+          else
+            echo "REPO_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+            echo "USE_CHECKOUT=1" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/checkout@v4
+        if: env.USE_CHECKOUT == '1'
+        with:
+          fetch-depth: 1
+      - name: Lean check (default members, all targets)
+        working-directory: ${{ env.REPO_DIR }}
+        run: cargo check --locked --all-targets
+      - name: Release-flags check (faber bin, full-targets, -D warnings)
+        working-directory: ${{ env.REPO_DIR }}
+        run: |
+          # Match scripta/locked-release-build's non-test faber binary feature set and
+          # `-D warnings` policy so release-breaking warnings fail PR CI instead of waiting
+          # for a release cut. Use a dedicated target subdir so `-D warnings` does not
+          # invalidate the warm lean `--all-targets` cache above; omit `prebuilt-clif-runtime`
+          # (which only triggers a nested `runtime/clif` archive build in build.rs).
+          set -euo pipefail
+          unset CARGO_ENCODED_RUSTFLAGS
+          export CARGO_INCREMENTAL=0
+          export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}/release-check"
+          RUSTFLAGS="${RUSTFLAGS:-} -D warnings" \
+            cargo check --locked -p faber --bin faber \
+              --no-default-features --features full-targets
+      - name: Check Faber workspace crates lower to MIR
+        working-directory: ${{ env.REPO_DIR }}
+        run: |
+          set -euo pipefail
+          cargo build --locked -p faber --bin faber --features lir
+          python3 scripta/check-fab-crates-lower --faber "${CARGO_TARGET_DIR:-target}/debug/faber"
+
+      - name: Lower and smoke-test all public emitters with the PR compiler
+        working-directory: ${{ env.REPO_DIR }}
+        run: python3 scripta/check-public-emitters --faber "${CARGO_TARGET_DIR:-target}/debug/faber"
+
+  fmt:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, faber-check]
+    timeout-minutes: 10
+    steps:
+      - name: Prepare checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANT: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -n "${LANE_REPO:-}" ]; then
+            if [ -d "$LANE_REPO/.git" ]; then
+              find "$LANE_REPO/.git" -name '*.lock' -delete 2>/dev/null || true
+              git -C "$LANE_REPO" config core.hooksPath /dev/null
+            fi
+            git -C "$LANE_REPO" fetch -q origin "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null || true
+            git -C "$LANE_REPO" show "origin/main:.github/lane/prepare" > "$RUNNER_TEMP/prepare" 2>/dev/null \
+              || cp "$(command -v lane-prepare)" "$RUNNER_TEMP/prepare"
+            repo=$(bash "$RUNNER_TEMP/prepare" "$WANT")
+            echo "REPO_DIR=$repo" >> "$GITHUB_ENV"
+            echo "USE_CHECKOUT=0" >> "$GITHUB_ENV"
+          else
+            echo "REPO_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+            echo "USE_CHECKOUT=1" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/checkout@v4
+        if: env.USE_CHECKOUT == '1'
+        with:
+          fetch-depth: 1
+      - name: cargo fmt --check
+        working-directory: ${{ env.REPO_DIR }}
+        run: cargo fmt --all --check
+
+  static-gates:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, faber-check]
+    timeout-minutes: 15
+    steps:
+      - name: Prepare checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANT: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -n "${LANE_REPO:-}" ]; then
+            if [ -d "$LANE_REPO/.git" ]; then
+              find "$LANE_REPO/.git" -name '*.lock' -delete 2>/dev/null || true
+              git -C "$LANE_REPO" config core.hooksPath /dev/null
+            fi
+            git -C "$LANE_REPO" fetch -q origin "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null || true
+            git -C "$LANE_REPO" show "origin/main:.github/lane/prepare" > "$RUNNER_TEMP/prepare" 2>/dev/null \
+              || cp "$(command -v lane-prepare)" "$RUNNER_TEMP/prepare"
+            repo=$(bash "$RUNNER_TEMP/prepare" "$WANT")
+            echo "REPO_DIR=$repo" >> "$GITHUB_ENV"
+            echo "USE_CHECKOUT=0" >> "$GITHUB_ENV"
+          else
+            echo "REPO_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+            echo "USE_CHECKOUT=1" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/checkout@v4
+        if: env.USE_CHECKOUT == '1'
+        with:
+          fetch-depth: 1
+      - name: Static gates (stage 1)
+        working-directory: ${{ env.REPO_DIR }}
+        run: ./scripta/check-static-gates
+
+  hygiene:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, faber-check]
+    timeout-minutes: 60
+    steps:
+      - name: Prepare checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANT: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -n "${LANE_REPO:-}" ]; then
+            if [ -d "$LANE_REPO/.git" ]; then
+              find "$LANE_REPO/.git" -name '*.lock' -delete 2>/dev/null || true
+              git -C "$LANE_REPO" config core.hooksPath /dev/null
+            fi
+            git -C "$LANE_REPO" fetch -q origin "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null || true
+            git -C "$LANE_REPO" show "origin/main:.github/lane/prepare" > "$RUNNER_TEMP/prepare" 2>/dev/null \
+              || cp "$(command -v lane-prepare)" "$RUNNER_TEMP/prepare"
+            repo=$(bash "$RUNNER_TEMP/prepare" "$WANT")
+            echo "REPO_DIR=$repo" >> "$GITHUB_ENV"
+            echo "USE_CHECKOUT=0" >> "$GITHUB_ENV"
+          else
+            echo "REPO_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+            echo "USE_CHECKOUT=1" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/checkout@v4
+        if: env.USE_CHECKOUT == '1'
+        with:
+          fetch-depth: 1
+      - name: Workspace hygiene scans (radix-hygiene)
+        working-directory: ${{ env.REPO_DIR }}
+        run: |
+          # Test binaries embed CARGO_MANIFEST_DIR; do not reuse them across checkouts.
+          checkout_key=$(printf '%s' "$REPO_DIR" | shasum -a 256 | cut -d ' ' -f 1)
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/radix-hygiene-target/$checkout_key"
+          cargo test --locked -p radix-hygiene --tests
+
+  commit-messages:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, faber-check]
+    timeout-minutes: 10
+    steps:
+      - name: Prepare checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANT: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -n "${LANE_REPO:-}" ]; then
+            if [ -d "$LANE_REPO/.git" ]; then
+              find "$LANE_REPO/.git" -name '*.lock' -delete 2>/dev/null || true
+              git -C "$LANE_REPO" config core.hooksPath /dev/null
+            fi
+            git -C "$LANE_REPO" fetch -q origin "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null || true
+            git -C "$LANE_REPO" show "origin/main:.github/lane/prepare" > "$RUNNER_TEMP/prepare" 2>/dev/null \
+              || cp "$(command -v lane-prepare)" "$RUNNER_TEMP/prepare"
+            repo=$(bash "$RUNNER_TEMP/prepare" "$WANT")
+            echo "REPO_DIR=$repo" >> "$GITHUB_ENV"
+            echo "USE_CHECKOUT=0" >> "$GITHUB_ENV"
+          else
+            echo "REPO_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+            echo "USE_CHECKOUT=1" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/checkout@v4
+        if: env.USE_CHECKOUT == '1'
+        with:
+          fetch-depth: 1
+      - name: Commit messages
+        working-directory: ${{ env.REPO_DIR }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            src="repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/commits"
+            jq_list='.[]'
+          else
+            src="repos/${{ github.repository }}/compare/main...${{ github.sha }}"
+            jq_list='.commits[]'
+          fi
+          gh api --paginate "$src" \
+            --jq "$jq_list | {sha: .sha, message: .commit.message, parents: (.parents | length)}" \
+            | python3 scripta/check-commit-messages --json

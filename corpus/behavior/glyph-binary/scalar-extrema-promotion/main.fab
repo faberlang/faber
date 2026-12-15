@@ -1,0 +1,42 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn high(u8 a, u16 b) → u16 {
+    return a ⊔ b
+}
+
+fn low(u8 a, u16 b) → u16 {
+    return a ⊓ b
+}
+
+main {
+    let u8 small ← 7
+    let u16 wide ← 300
+    console.out ⇇ "§\n"(high(small, wide))
+    console.out ⇇ "§\n"(low(small, wide))
+    let u16 narrow_value ← 2
+    console.out ⇇ "§\n"(high(small, narrow_value))
+    console.out ⇇ "§\n"(low(small, narrow_value))
+    let u8 boundary ← 255
+    let u16 equal_wide ← 255
+    console.out ⇇ "§\n"(high(boundary, equal_wide))
+    console.out ⇇ "§\n"(low(boundary, equal_wide))
+    console.out ⇇ "§\n"(2 ⊔ 5 - 4)
+    console.out ⇇ "§\n"(2 + 3 ⊓ 4)
+}
+
++++ text stdout
+300
+7
+7
+2
+255
+255
+1
+4

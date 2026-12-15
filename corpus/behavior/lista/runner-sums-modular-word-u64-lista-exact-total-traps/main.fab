@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_sums_modular_word_u64_lista_exact_total_traps"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer overflow"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<modulus<u64>> values ← [18446744073709551615, 1]
+    console.out ⇇ "§\n"(values.summa())
+}
+
++++ text stdout
+
+

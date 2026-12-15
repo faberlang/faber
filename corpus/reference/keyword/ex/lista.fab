@@ -1,0 +1,119 @@
++++ toml
+embed = true
+term = "ex"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "array_destruct", "array_pattern", "array_pattern_element", "type_annotation", "owned_type", "base_type", "hole_type", "expression", "literal", "array_literal", "argument_list", "argument", "assignment", "expr_stmt", "nota_stmt"]
+category = "binding"
+canonical = true
+summary = "Extracts fields from a value into local bindings."
+syntax = "ex <expression> <sit|varia> <field> [, ...] [ceteri <ident>]"
+related = ["de", "ut", "ceteri"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# ex — Extracts fields from a value into local bindings.
+# =============================================================================
+#
+# What this teaches:
+#   • Lista destructuring — `sit [a, b, c] ← lista` extracts elements from a lista into individual bindings.
+#   • Rest patterns — `sit [caput, ceteri cauda] ← lista` captures remaining elements.
+#   • Mutable destructuring — `varia [x, y] ← lista` for mutable bindings.
+#   • Skip and nested patterns — underscore `_` skips elements; nested listas destructure recursively.
+#
+# Common mistakes:
+#   • Destructuring fewer or more elements than the lista contains without handling bounds — pattern must match or the destructuring will fail.
+#
+# See also: de, ut, ceteri
+# =============================================================================
+
+# destructura — lista destructuring patterns
+#
+# sit [a, b, c] ← lista
+# varia [x, y, z] ← lista
+# sit [caput, ceteri cauda] ← lista
+# sit [?, medius, ?] ← lista
+#
+# GRAMMAR:
+#   destructStmt :← ('sit' | 'varia') '[' patternList ']' '←' expr
+#
+# EXPECTED OUTPUT:
+#   Element values from inline and bound listas, rest slices, nested rows.
+
+main {
+    # --- Basic lista destructuring ---
+
+    let _ numeri ← [1, 2, 3]
+    let [a, b, c] ← numeri
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(c)
+
+    # Destructure inline lista literal
+    let [primus, secundus, tertius] ← [10, 20, 30]
+    console.out ⇇ "§\n"(primus)
+    console.out ⇇ "§\n"(secundus)
+    console.out ⇇ "§\n"(tertius)
+
+    # --- Mutable destructuring with varia ---
+
+    let _ coordinata ← [100, 200]
+    mut [x, y] ← coordinata
+    console.out ⇇ "§\n"(x)
+    console.out ⇇ "§\n"(y)
+    x ← x + 50
+    y ← y + 50
+    console.out ⇇ "§\n"(x)
+    console.out ⇇ "§\n"(y)
+
+    # --- Partial destructuring (fewer variables than elements) ---
+
+    let _ valores ← [1, 2, 3, 4, 5]
+    let [unus, duo] ← valores
+    console.out ⇇ "§\n"(unus)
+    console.out ⇇ "§\n"(duo)
+
+    # --- Rest pattern with ceteri ---
+
+    let _ res ← [1, 2, 3, 4, 5]
+    let [caput, rest cauda] ← res
+    console.out ⇇ "§\n"(caput)
+    console.out ⇇ "§\n"(cauda)
+
+    # --- Skip elements with the name hole ? ---
+
+    let _ triplex ← [10, 20, 30]
+    let [?, medius, ?] ← triplex
+    console.out ⇇ "§\n"(medius)
+
+    # --- Nested listas ---
+
+    let list<list<int>> matrix ← [[1, 2], [3, 4]]
+    let [ordo1, ordo2] ← matrix
+    console.out ⇇ "§\n"(ordo1)
+    console.out ⇇ "§\n"(ordo2)
+}
+
++++ text stdout
+1
+2
+3
+10
+20
+30
+100
+200
+150
+250
+1
+2
+1
+[2, 3, 4, 5]
+20
+[1, 2]
+[3, 4]

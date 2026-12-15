@@ -1,0 +1,85 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel dense_scores<size T, size R, size C, size Q, size K>(tensor<f32, [R, C]> domain, tensor<f32, [T, Q]> q, tensor<f32, [C, K]> k, mut tensor<f32, [R, C]> scores, i32 heads, i32 prefix, i32 ratio, i32 head_width, f32 scale) → void {
+    assert heads ∈ 1 … 4096 and ratio ∈ 1 … 128 and head_width ∈ 1 … 960 and R ∈ 1 … 16777216 and C ∈ 1 … 16777216 panic "dense_scores: invalid geometry"
+
+    for from domain at [r, j] thread lane let e {
+        let i32 ii ← r / heads
+        let i32 hh ← r % heads
+
+        if j ≻ prefix + ii or prefix ≺ 0 {
+            scores[[r, j]] ← -3.0e38
+        }
+        else {
+            let i32 qbase ← hh * head_width
+            let i32 kbase ← hh / ratio * head_width
+            mut f32 acc ← 0.0
+
+            for exclusive head_width let d {
+                acc ← acc + q[[ii, qbase + d]] * k[[j, kbase + d]]
+            }
+
+            scores[[r, j]] ← acc * scale
+        }
+    }
+}
+
+@ public
+kernel dense_context<size T, size R, size C, size Q, size K>(tensor<f32, [T, Q]> domain, tensor<f32, [R, C]> weights, tensor<f32, [C, K]> v, mut tensor<f32, [T, Q]> context, i32 heads, i32 prefix, i32 ratio, i32 head_width) → void {
+    assert heads ∈ 1 … 4096 and ratio ∈ 1 … 128 and head_width ∈ 1 … 960 and prefix ≽ 0 and prefix ≺ C panic "dense_context: invalid geometry"
+
+    for from domain at [i, col] thread lane let e {
+        let i32 h ← col / head_width
+        let i32 d ← col % head_width
+        let i32 row ← i * heads + h
+        let i32 vbase ← h / ratio * head_width + d
+        let i32 n ← prefix + i + 1
+        mut f32 acc ← 0.0
+
+        for exclusive n let j {
+            acc ← acc + weights[[row, j]] * v[[j, vbase]]
+        }
+
+        context[[i, col]] ← acc
+    }
+}
+
+main {
+    let size T ← 1
+    let size R ← 2
+    let size C ← 2
+    let size Q ← 2
+    let size K ← 2
+    mut tensor<f32, [size R, size C]> domain ← tf32[size R, size C] {}
+    mut tensor<f32, [size T, size Q]> q ← tf32[size T, size Q] {}
+    q[[0, 0]] ← 2.0
+    q[[0, 1]] ← 3.0
+    mut tensor<f32, [size C, size K]> k ← tf32[size C, size K] {}
+    k[[0, 0]] ← 4.0
+    k[[0, 1]] ← 5.0
+    mut tensor<f32, [size R, size C]> scores ← tf32[size R, size C] {}
+    dense_scores(domain, q, k, mut scores, 2, 0, 1, 1, 1.0)
+    console.out ⇇ "§\n"(scores[[0, 0]])
+    console.out ⇇ "§\n"(scores[[1, 0]])
+    mut tensor<f32, [size R, size C]> weights ← tf32[size R, size C] {}
+    weights[[0, 0]] ← 1.0
+    weights[[1, 0]] ← 3.0
+    mut tensor<f32, [size T, size Q]> context ← tf32[size T, size Q] {}
+    dense_context(q, weights, k, mut context, 2, 0, 1, 1)
+    console.out ⇇ "§\n"(context[[0, 0]])
+    console.out ⇇ "§\n"(context[[0, 1]])
+}
+
++++ text stdout
+8.0
+15.0
+4.0
+15.0

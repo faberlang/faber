@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
++++ faber
+interface Greets {
+    fn greet() → string
+}
+
+class Hello implements Greets {
+    fn greet() → string {
+        return "hello"
+    }
+}
+
+fn probe(Greets g) → string {
+    return g.greet()
+}
+
+fn main() → void {
+    let Hello h ← Hello {}
+    print probe(h)
+}

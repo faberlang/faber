@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/itera_binder_test.rs::lockstep_admits_adjacent_pair_windows_of_one_immutable_list"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Adjacent half-open windows over one immutable list have the same length by
+# construction, so a lockstep walk over them is admitted.
+incipit {
+    sit lista<numerus> xs ← [1, 4, 6]
+    sit numerus n ← xs.longitudo()
+
+    itera ex xs[0 ‥ n - 1] cum xs[1 ‥ n] sit left cum right {
+        console.out ⇇ "§\n"(left + right)
+    }
+}
+
++++ text stdout
+5
+10

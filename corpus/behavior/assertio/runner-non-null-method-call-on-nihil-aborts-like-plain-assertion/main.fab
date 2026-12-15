@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_non_null_method_call_on_nihil_aborts_like_plain_assertion"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "error: unwrap of none"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio involve(lista<numerus> v) → lista<numerus> ∪ nihil {
+    redde v
+}
+
+functio salve() → textus ∪ nihil {
+    redde 'salve'
+}
+
+functio nihil_textus() → textus ∪ nihil {
+    redde nulla
+}
+
+incipit {
+    console.out ⇇ "§\n"('ante')
+    sit textus ∪ nihil t ← nihil_textus()
+    console.out ⇇ "§\n"(t!longitudo())
+    console.out ⇇ "§\n"('post')
+}
+
++++ text stdout
+
+ante

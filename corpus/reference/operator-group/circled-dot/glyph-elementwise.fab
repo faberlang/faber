@@ -1,0 +1,76 @@
++++ toml
+embed = true
+term = "⊙"
+explains = ["⊙"]
+kind = "operator-group"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "conversio_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+productions = ["multiplicative_expr"]
+category = "tensor"
+canonical = true
+summary = "Glyph Hadamard: identical-shape elementwise product on vectors, matrices, and tensors."
+syntax = "<expression> ⊙ <expression>"
+related = ["tensor", "vector", "matrix"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+\texttt{⊙} is the Hadamard product: for two operands of the same shape and
+element type it multiplies position by position,
+\[
+  (a \odot b)_{\mathbf{i}} \;=\; a_{\mathbf{i}} \, b_{\mathbf{i}}.
+\]
+It is defined on vectors, matrices and tensors, always under an
+identical-shape contract; there is no broadcasting and no implicit stretching.
+For \texttt{[1.0, 2.0, 3.0] ⊙ [4.0, 5.0, 6.0]} the result is
+\texttt{[4.0, 10.0, 18.0]}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Multiply same-shaped aggregates with \texttt{a ⊙ b}.
+  \item Scale by a scalar with plain \texttt{*}, which takes a scalar on one
+        side.
+  \item Build a matrix from \texttt{a ⊗ q} and combine it with another matrix of
+        the same shape by \texttt{o ⊙ o}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using \texttt{*} between two vectors or tensors
+        (\texttt{E1305}, \texttt{E1282}):} those are refused; the message names
+        \texttt{⊙} for the elementwise product and \texttt{⋅} for the
+        contraction.
+  \item \textbf{Mismatching shape or element type (\texttt{E1154},
+        \texttt{E1153}):} \texttt{vf32[3] ⊙ vf32[2]} and
+        \texttt{vf32[3] ⊙ vi32[3]} are refused.
+  \item \textbf{Giving it a scalar (\texttt{E1159}):} \texttt{a ⊙ 2.0} takes two
+        aggregates; write \texttt{a * 2.0}.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+main {
+    let vf32[3] a ← [1.0, 2.0, 3.0] ↦ vector<f32, [3]>
+    let vf32[3] b ← [4.0, 5.0, 6.0] ↦ vector<f32, [3]>
+    let vf32[2] q ← [4.0, 5.0] ↦ vector<f32, [2]>
+    let matrix<f32, [3, 2]> o ← a ⊗ q
+    let vf32[3] v ← a ⊙ b
+    console.out ⇇ "§\n"(v)
+    let matrix<f32, [3, 2]> m ← o ⊙ o
+    console.out ⇇ "§\n"(m)
+    let list<f32> flat_a ← [1.0, 2.0, 3.0, 4.0]
+    let list<f32> flat_b ← [1.0, 2.0, 3.0, 4.0]
+    mut tf32[2, 2] ta ← flat_a ↦ tensor<f32, [2, 2]>
+    mut tf32[2, 2] tb ← flat_b ↦ tensor<f32, [2, 2]>
+    let tf32[2, 2] t ← ta ⊙ tb
+    let list<f32> out ← t.flatten()
+    console.out ⇇ "§\n"(out)
+}
+
++++ text stdout
+[4.0, 10.0, 18.0]
+[[16.0, 25.0], [64.0, 100.0], [144.0, 225.0]]
+[1.0, 4.0, 9.0, 16.0]

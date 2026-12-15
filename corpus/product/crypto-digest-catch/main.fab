@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An imported failable function (norma:crypto digest) called through its namespace
+# inside do/catch: the local initializer unwraps the Result on every target, so the
+# failure reaches the handler and the success value is the byte list.
+
+import from "norma:crypto"
+
+main {
+    let list<b8> data ← |61 62 63|
+
+    do {
+        let list<b8> digest_bytes ← crypto.digest<via sha256>(data)
+        console.out ⇇ "§\n"( digest_bytes.length())
+    }
+    catch err {
+        console.out ⇇ "§\n"( err)
+    }
+}
+
++++ text stdout
+32

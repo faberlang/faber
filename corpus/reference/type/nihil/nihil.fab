@@ -1,0 +1,62 @@
++++ toml
+embed = true
+term = "nihil"
+explains = ["nihil"]
+kind = "type"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "hole_type", "expression", "literal", "nota_stmt"]
+productions = ["base_type"]
+category = "logic"
+canonical = true
+summary = "The absent-member type: `nihil` is the type, `nulla` is its value."
+syntax = "T ∪ none | null"
+aliases = ["none"]
+related = ["∪", "sponte", "nulla"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+\texttt{none} (Latin \texttt{nihil}) is the type with exactly one inhabitant,
+and \texttt{null} (Latin \texttt{nulla}) is that inhabitant. In a nullable union
+$T \sqcup \mathbf{1}$, written \texttt{T ∪ none}, the unit type is the
+\emph{absent} summand. The two words live in different worlds: \texttt{none}
+appears where a type is expected and is never a value, and \texttt{null}
+appears where a value is expected and is never a type. A variable can be of type
+\texttt{none} itself, as in \texttt{let none nothing ← null}, which prints as
+\texttt{none}. The test \texttt{x ⊨ none} checks the type, and a value literal
+cannot stand on the right of \texttt{⊨}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Write the nullable type as \texttt{T ∪ none} and the value as
+        \texttt{null}.
+  \item Test the type with \texttt{⊨ none} and \texttt{⊭ none}.
+  \item Write \texttt{none} only in type positions.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using \texttt{none} as a value (\texttt{E0409}):}
+        \texttt{let int ∪ none a ← none}; the value is \texttt{null}.
+  \item \textbf{Using \texttt{null} as a type (\texttt{E0427}):}
+        \texttt{int ∪ null}; the union is \texttt{T ∪ none}.
+  \item \textbf{Testing against the value (\texttt{E0420}):}
+        \texttt{x ⊨ null} tests types, and \texttt{null} is a value; compare
+        a value with \texttt{x ≡ null}, or test the type with
+        \texttt{x ⊨ none}.
+  \item \textbf{Using the \texttt{?} suffix (\texttt{E0428}):} \texttt{int?} is
+        replaced by \texttt{int ∪ none}.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+main {
+    let none nothing ← null
+    console.out ⇇ "§\n"(nothing)
+}
+
++++ text stdout
+none

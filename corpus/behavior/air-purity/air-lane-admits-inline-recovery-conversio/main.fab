@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/air_purity_test.rs::air_lane_admits_inline_recovery_conversio"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ radix { lane = "air" }
+functio parse_or_zero(textus s) → numerus {
+    sit numerus v ← s ↦ numerus ⊥ 0
+    redde v
+}

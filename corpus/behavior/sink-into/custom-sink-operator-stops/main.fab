@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "refused item"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+import from "norma:fault" let { IoFault }
+import from "norma:sink" let { Sink }
+
+class Refusing implements Sink<string> {
+    fn sink(string item) → void ⇥ IoFault {
+        throw variant Io { path ← "refused item" }
+    }
+
+    fn flush() → void ⇥ IoFault {
+    }
+}
+
+main {
+    let Refusing receiver ← Refusing {}
+
+    do {
+        receiver ⇇ "one"
+        console.out ⇇ "§\n"( "unreachable")
+    }
+    catch err {
+        console.out ⇇ "§\n"( "caught")
+    }
+
+    console.out ⇇ "§\n"( "continued")
+}
+
++++ text stdout

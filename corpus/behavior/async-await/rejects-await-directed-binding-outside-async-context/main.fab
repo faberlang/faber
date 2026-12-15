@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::rejects_await_directed_binding_outside_async_context"
+locale = "la"
+diagnostics = ["E0833"]
+
++++ faber
+functio fetch() fiet → textus {
+  redde "data"
+}
+
+incipit {
+  sit textus value ↢ fetch()
+}

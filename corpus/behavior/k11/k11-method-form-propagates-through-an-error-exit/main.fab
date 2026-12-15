@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::k11_method_form_propagates_through_an_error_exit"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio put(numerus i) → vacuum ⇥ textus {
+    varia tf32[2] t ← tf32[2] {}
+    t.ponde([i], 1.0)
+    console.out ⇇ "§\n"("stored")
+}
+
+incipit {
+    fac {
+        put(1)
+        put(9)
+        console.out ⇇ "§\n"("not reached")
+    }
+    cape err {
+        console.out ⇇ "§\n"(err)
+    }
+}
+
++++ text stdout
+stored
+tensor set invalid index

@@ -1,0 +1,45 @@
++++ toml
+origin = "crates/mir-emit-harness/src/metal_d64_test.rs::d64_three_term_sum_emits_carrier_overflow_guards"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# x*x + y*y + z*z over d64: each product is wide and the sum is exact before the store.
+# Runs on `--device cpu` and `--device metal`.
+@ public
+kernel k_distance(tensor<d64, [3]> dx, tensor<d64, [3]> dy, tensor<d64, [3]> dz, mut tensor<d64, [3]> out) → void {
+    for from dx at [i] thread lane let x {
+        let d64 y ← dy[i]
+        let d64 z ← dz[i]
+        out[i] ← x * x + y * y + z * z
+    }
+}
+
+main {
+    mut tensor<d64, [3]> x ← tensor<d64, [3]> {}
+    x[0] ← 1.0
+    x[1] ← 0.5
+    x[2] ← 3.0
+    mut tensor<d64, [3]> y ← tensor<d64, [3]> {}
+    y[0] ← 2.0
+    y[1] ← 0.5
+    y[2] ← 4.0
+    mut tensor<d64, [3]> z ← tensor<d64, [3]> {}
+    z[0] ← 2.0
+    z[1] ← 0.5
+    z[2] ← 12.0
+    mut tensor<d64, [3]> out ← tensor<d64, [3]> {}
+    k_distance(x, y, z, mut out)
+    console.out ⇇ "§\n"(out[0])
+    console.out ⇇ "§\n"(out[1])
+    console.out ⇇ "§\n"(out[2])
+}
+
++++ text stdout
+9
+0.75
+169

@@ -1,0 +1,37 @@
++++ toml
+embed = true
+term = "purus"
+kind = "modifier"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "A pure closure may mutate fresh storage after rebinding a captured alias."
+syntax = "alias ← Holder { value = 3 }"
+related = ["purus"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Holder {
+    mut int value
+}
+
+main {
+    mut Holder outer ← Holder { value = 10 }
+    let () capture pure → int read ← fn () capture pure → int {
+        mut Holder alias ← outer
+        alias ← Holder { value = 3 }
+        alias.value ↑
+        return alias.value
+    }
+    console.out ⇇ "§\n"(read())
+    console.out ⇇ "§\n"(outer.value)
+}
+
++++ text stdout
+4
+10

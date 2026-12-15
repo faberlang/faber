@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::cap_typed_sum_is_checked_at_argument_and_return_stores"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ publica
+functio add(numerus x, numerus y) → numerus {
+    redde x + y
+}
+
++++ faber test
+probandum "a sum at the cap is a legal intermediate (f1, ruling 17b)" {
+    proba "no slot, no store: the legal intermediate" {
+        varia numerus a ← 9223372036854775807
+        varia numerus b ← 9223372036854775807
+        adfirma a + b ≡ 18446744073709551614
+    }
+    proba "a fitting sum flows through every store" {
+        adfirma add(40, 2) ≡ 42
+    }
+}

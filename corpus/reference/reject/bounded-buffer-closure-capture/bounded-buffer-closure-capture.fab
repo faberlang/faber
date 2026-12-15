@@ -1,0 +1,25 @@
++++ toml
+embed = true
+term = "bounded-buffer"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "clausura_expr", "expression", "array_literal", "nota_stmt"]
+category = "binding"
+canonical = false
+summary = "A closure cannot capture a bounded buffer from an outer named place; pass it as a parameter instead."
+syntax = "let () → int read ← fn () → int ∴ values[0] — rejected"
+related = ["clausura", "copy", "own", "ref"]
+locale = "en"
+diagnostic = "E1664"
+diagnostics = ["E1664"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int, [4]> values ← [1]
+    let () capture → int read ← fn () capture → int ∴ values[0]
+    console.out ⇇ "§\n"(read())
+}

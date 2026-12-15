@@ -1,0 +1,31 @@
++++ toml
+locale = "en"
+
++++ faber
+class Entry {
+    mut int n
+}
+
+fn borrowed(ref list<Entry> xs) → int {
+    return xs.reduce(fn (int acc, Entry x) ∴ acc + x.n, 0)
+}
+
+fn owned(list<Entry> xs) → int {
+    return xs.reduce(fn (int acc, Entry x) ∴ acc + x.n, 0)
+}
+
+main {
+    let list<Entry> empty ← []
+    let list<Entry> single ← [Entry {n ← 3}]
+    let list<Entry> many ← [Entry {n ← 2}, Entry {n ← 5}]
+    assert borrowed(empty) ≡ 0
+    assert borrowed(single) ≡ 3
+    assert borrowed(many) ≡ 7
+    assert many[0].n ≡ 2
+    assert many[1].n ≡ 5
+    assert owned(empty) ≡ 0
+    assert owned(single) ≡ 3
+    assert owned(many) ≡ 7
+}
+
++++ text stdout

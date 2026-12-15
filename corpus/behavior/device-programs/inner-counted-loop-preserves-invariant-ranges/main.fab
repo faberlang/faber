@@ -1,0 +1,64 @@
++++ toml
+origin = "compiler regression"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Preserve loop-invariant integer range facts (clamped mut local, guarded param,
+# and lane coordinate) across an inner counted loop into range-dependent
+# indexing and arithmetic.
+@ kernel
+@ public
+fn sweep_step<size N>(tensor<i32, [N]> idx, i32 scale, tensor<i32, [8, 2]> lut, mut tensor<i32, [N]> out) → void {
+    for from idx at [i] thread lane let raw {
+        if scale ≽ 1 and scale ≼ 1000 {
+            mut i32 k ← raw
+
+            if k ≺ 0 {
+                k ← 0
+            }
+
+            if k ≽ 8 {
+                k ← 7
+            }
+
+            mut i32 acc ← 0
+
+            for exclusive 4 let g {
+                acc ← acc + g
+            }
+
+            let i32 base ← lut[[k, 0]]
+            let i32 stride ← lut[[k, 1]]
+            out[[i]] ← base + stride + acc + i * scale
+        }
+    }
+}
+
+main {
+    mut tensor<i32, [3]> idx ← ti32[3] {}
+    idx[[0]] ← -5
+    idx[[1]] ← 3
+    idx[[2]] ← 99
+    mut tensor<i32, [8, 2]> lut ← ti32[8, 2] {}
+    lut[[0, 0]] ← 10
+    lut[[0, 1]] ← 1
+    lut[[3, 0]] ← 40
+    lut[[3, 1]] ← 2
+    lut[[7, 0]] ← 80
+    lut[[7, 1]] ← 3
+    mut tensor<i32, [3]> out ← ti32[3] {}
+    sweep_step(idx, 10, lut, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+    console.out ⇇ "§\n"(out[[1]])
+    console.out ⇇ "§\n"(out[[2]])
+}
+
++++ text stdout
+17
+58
+109

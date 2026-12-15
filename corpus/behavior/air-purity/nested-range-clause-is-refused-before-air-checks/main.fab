@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/air_purity_test.rs::nested_range_clause_is_refused_before_air_checks"
+locale = "la"
+
+diagnostics = ["E1601"]
+
++++ faber
+@ radix lane "air"
+functio grid(numerus m, numerus n) → numerus {
+    varia numerus total ← 0
+
+    itera ante m, ante n sit i, j {
+        total ← i
+    }
+
+    redde total
+}

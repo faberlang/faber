@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::refuses_generator_before_async_posture_by_name"
+locale = "la"
+diagnostics = ["E0289"]
+
++++ faber
+functio f() fiunt fiet → numerus {
+    cede 1
+}

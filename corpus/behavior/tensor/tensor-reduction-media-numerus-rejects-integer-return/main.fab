@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_reduction_media_numerus_rejects_integer_return"
+locale = "la"
+diagnostics = ["E0900"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit tensor<numerus, [3]> grid ← vacua
+  sit numerus mean ← grid.mean()
+  console.out ⇇ "§\n"( mean)
+}

@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/inf_type_test.rs::inf_is_a_type_for_locals_params_returns_fields_and_list_elements"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Capsa {
+    sit inf a
+    varia inf b
+}
+
+functio transmitte(inf x) → inf {
+    redde x
+}
+
+incipit {
+    sit inf x ← 0
+    sit inf y ← transmitte(x)
+    sit Capsa c ← Capsa { a = y, b = x }
+    sit lista<inf> xs ← [x, y]
+    sit inf z ← xs[0]
+    console.out ⇇ "§\n"(c.a)
+    console.out ⇇ "§\n"(z)
+}

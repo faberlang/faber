@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "triga:demo"
+main {
+    let size N ← 4
+    let tf32[N] factors ↤ [1.0,1.0,1.0,1.0]
+    mut tf32[4] values ← tf32[4] {}
+
+    do device {
+        demo.scale(factors, mut values)
+    } catch err {
+        panic err
+    }
+
+    assert values[[3]] ≡ (12.0 ∷ f32)
+}

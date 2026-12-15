@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/glyph_binary_test.rs::glyph_dot_tensor_rank1_rhs_returns_rank1_tensor"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio apply(tensor<f32, [2, 3]> weights, tensor<f32, [3]> input) → tensor<f32, [2]> {
+    redde weights ⋅ input
+}

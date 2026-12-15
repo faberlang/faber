@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/ad_serve_test.rs::plain_handler_answers_one_item"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[routes]
+salutatio = "@demo/salutatio"
+
++++ faber
+importa ex "norma:console"
+
+@ ad 'salutatio:saluta'
+functio saluta(textus nomen) → textus {
+    redde "salve, " + nomen
+}
+
+incipit {
+    console.out ⇇ "§\n"(ad 'salutatio:saluta' ("munde") ↦ textus)
+}
+
++++ text stdout
+salve, munde

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/scalar_numeric_width_test.rs::integer_i32_arithmetic_joins_int_constant_by_value"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio addOne(i32 x) → i64 {
+    redde x + 1
+}

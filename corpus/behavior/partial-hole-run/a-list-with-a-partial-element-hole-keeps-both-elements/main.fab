@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-module/src/driver/partial_hole_test.rs::partial_hole_list_runs_on_the_mir_runner"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<_> a ← [1, 2] ∷ list<_>
+    console.out ⇇ "§\n"(a.length())
+}
+
++++ text stdout
+2

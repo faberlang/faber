@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bounded_lista_test.rs::bounded_lista_longitudo_and_vacua_are_len_not_capacity"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus, [8]> xs ← vacua
+    sit numerus n ← xs.longitudo()
+    sit bivalens empty ← xs.vacua()
+    console.out ⇇ "§\n"(n)
+    console.out ⇇ "§\n"(empty)
+}

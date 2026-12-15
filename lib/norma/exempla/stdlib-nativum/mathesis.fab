@@ -1,0 +1,95 @@
++++ toml
+term = "mathesis"
+kind = "concept"
+category = "stdlib"
+canonical = false
+summary = "Built-in scalar constants, clamp, and transcendentals."
+syntax = "π | x.sin() | x.maximum(lo).minimum(hi)"
+related = ["mathesis", "stdlib-nativum"]
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# stdlib-nativum/mathesis — built-in scalar math
+#
+# EXPECTED OUTPUT:
+#   3.141592653589793
+#   0.0
+#   1.0
+#   2.0
+#   3.0
+#   0.0
+#   2.718281828459045
+#   1.0
+#   2.0
+#   NaN
+#   NaN
+#   16331239353195370.0
+#   -inf
+#   8.0
+#   8.0
+#   4.0
+#   -8.0
+#   NaN
+
+main {
+    let float pi ← π
+    let float s ← 0.0.sin()
+    let float c ← 0.0.cos()
+    let float r ← 4.0.sqrt()
+    let float clamped ← 5.0.maximum(0.0).minimum(3.0)
+    let float t ← 0.0.tan()
+    let float exp1 ← 1.0.exp()
+    let float ln_e ← 1.0.exp().ln()
+    let float ln10 ← 100.0.log10()
+    let float neg_sqrt ← (-1.0).sqrt()
+    let float neg_log ← (-1.0).ln()
+    let float pole_tan ← (π / 2.0).tan()
+    let float zero_log ← 0.0.ln()
+    let float pow_cat ← 2.0.power(3.0)
+    let float b ← 2.0
+    let float pow_recv ← b.power(3.0)
+    let float neg_b ← -2.0
+    let float neg_pow_recv ← neg_b.power(2.0)
+    let float neg_cube ← neg_b.power(3.0)
+    let float neg_root ← neg_b.power(0.5)
+    console.out ⇇ "§\n"(pi)
+    console.out ⇇ "§\n"(s)
+    console.out ⇇ "§\n"(c)
+    console.out ⇇ "§\n"(r)
+    console.out ⇇ "§\n"(clamped)
+    console.out ⇇ "§\n"(t)
+    console.out ⇇ "§\n"(exp1)
+    console.out ⇇ "§\n"(ln_e)
+    console.out ⇇ "§\n"(ln10)
+    console.out ⇇ "§\n"(neg_sqrt)
+    console.out ⇇ "§\n"(neg_log)
+    console.out ⇇ "§\n"(pole_tan)
+    console.out ⇇ "§\n"(zero_log)
+    console.out ⇇ "§\n"(pow_cat)
+    console.out ⇇ "§\n"(pow_recv)
+    console.out ⇇ "§\n"(neg_pow_recv)
+    console.out ⇇ "§\n"(neg_cube)
+    console.out ⇇ "§\n"(neg_root)
+    assert s ≅ 0.0
+    assert c ≅ 1.0
+    assert r ≅ 2.0
+    assert clamped ≡ 3.0
+    assert t ≅ 0.0
+    assert exp1.approx(2.718281828459045, 0.000001)
+    assert ln_e.approx(1.0, 0.000001)
+    assert ln10.approx(2.0, 0.000001)
+    # IEEE 754 results (operator ruling 2026-09-24): NaN ≠ NaN, so `x ≠ x`
+    # is the NaN probe; out-of-domain input yields NaN or ±∞, never 0.0.
+    assert neg_sqrt ≢ neg_sqrt
+    assert neg_log ≢ neg_log
+    assert pole_tan ≻ 1.0e15
+    assert zero_log ≡ -∞
+    assert pow_cat ≡ 8.0
+    assert pow_recv ≡ pow_cat
+    assert neg_pow_recv ≡ 4.0
+    assert neg_cube ≡ -8.0
+    assert neg_root ≢ neg_root
+    assert (-2.0).power(2.0) ≡ 4.0
+}

@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1961"]
+
++++ faber
+main {
+    let _ f ← lambda int x: x
+}

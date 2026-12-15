@@ -1,0 +1,10 @@
++++ toml
+locale = "la"
+
+diagnostics = ["E1069"]
+
++++ faber
+functio f() → saturatus<u8> {
+    fixum saturatus<u8> w = 300
+    redde w
+}

@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::tensor_numerus_to_fractus_conversio_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit tensor<numerus, []> a ← vacua
+    sit _ b ← a ↠ fractus
+}

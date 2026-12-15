@@ -1,0 +1,38 @@
++++ toml
+locale = "en"
+category = "kernel"
+summary = "A device kernel's handled tensor read takes its alternate exit at run time: the out-of-range lane yields the default on the bounds branch's else arm, and every in-range lane reads its own element."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The checked tensor-read default of a device kernel: `src.get([i + 1]) ⊥ 99.5`
+# lowers to one bounds branch; the in-range lanes read `src` one past their
+# own coordinate and the last lane, whose read is out of range, takes the
+# alternate exit and yields the default. The printed row shows both arms.
+@ public
+kernel gather(tensor<f32, [4]> src, mut tensor<f32, [4]> out) → void {
+    for from src at [i] thread lane let v {
+        out[[i]] ← src.get([i + 1]) ⊥ 99.5
+    }
+}
+
+main {
+    let tensor<f32, [4]> src ← [10.0, 11.0, 12.0, 13.0] ↦ tensor<f32, [4]>
+    mut tensor<f32, [4]> out ← tf32[4] {}
+
+    do device {
+        gather(src, mut out)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    console.out ⇇ "§\n"(out)
+}
+
++++ text stdout
+[11.0, 12.0, 13.0, 99.5]

@@ -1,0 +1,39 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/aggregate_compare_test.rs::logic_lifts_over_bool_registers"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(vector<bivalens, [3]> a, vector<bivalens, [3]> b) → vector<bivalens, [3]> {
+    redde a et b
+}
+
+functio g(vector<bivalens, [3]> a, vector<bivalens, [3]> b) → vector<bivalens, [3]> {
+    redde a aut b
+}
+
+functio h(vector<bivalens, [3]> a) → vector<bivalens, [3]> {
+    redde ¬ a
+}
+
+functio i(vector<bivalens, [3]> a) → vector<bivalens, [3]> {
+    redde a et verum
+}
+
+functio j(vector<bivalens, [3]> a) → vector<bivalens, [3]> {
+    redde falsum aut a
+}
+
+functio k(matrix<bivalens, [2, 2]> a, matrix<bivalens, [2, 2]> b) → matrix<bivalens, [2, 2]> {
+    redde a et b
+}
+
+functio l(matrix<bivalens, [2, 2]> a) → matrix<bivalens, [2, 2]> {
+    redde ¬ a
+}
+
+functio m(vector<f32, [3]> a, vector<f32, [3]> b) → vector<bivalens, [3]> {
+    redde a ≻ b aut a ≺ b
+}

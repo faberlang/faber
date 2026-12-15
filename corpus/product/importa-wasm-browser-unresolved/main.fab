@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.wasm]
+diagnostics = ["E0502"]
+
+[routes]
+host = "@demo/host"
+
++++ faber
+# The browser has no alias registry for this host route. A linked Wasm module
+# containing its import must be refused, not published as executable glue.
+answer 'host:fetch' (string key) external → string
+
+main {
+    let string result ← call 'host:fetch' ("key") ↦ string ⊥ "fallback"
+    assert result ≡ "fallback"
+}

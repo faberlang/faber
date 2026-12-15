@@ -1,0 +1,23 @@
++++ toml
+embed = true
+locale = "en"
+term = "unbounded-implied-range-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "`for exclusive ∞` is refused; write `for ∞`."
+no_expected = "rejects"
+diagnostics = ["E0161"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    for exclusive ∞ let i {
+        if i ≡ 2 {
+            break
+        }
+    }
+}

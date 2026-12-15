@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-hir-python/src/corpus_regression_test.rs::word_division_routes_use_analyzed_alias_operand_facts"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "modular division failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Division and remainder through an alias of a wrapping word use the word's
+# arithmetic: ordinary operands divide as integers and a zero divisor aborts.
+type Word = wrapping<u32>
+
+main {
+    let Word numerator ← 8
+    let Word three ← 3
+    let Word denominator ← 0
+    console.out ⇇ "§\n"(numerator / three)
+    console.out ⇇ "§\n"(numerator % three)
+    console.out ⇇ "§\n"(numerator / denominator)
+    console.out ⇇ "§\n"(numerator % denominator)
+}
+
++++ text stdout
+2
+2

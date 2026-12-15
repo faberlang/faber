@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""Parity gate for the shared shipping build-and-package recipe.
+
+`scripta/locked-release-build` owns the pinned build, path remaps, SOURCE_DATE_EPOCH,
+leakage check, dev-kit assembly and verification, archive, checksum, smoke test,
+and identity receipt. The release workflow and local release gate call it.
+The workflow must not restate any recipe steps, and its native-target matrix
+must retain both verified archive identities.
+
+Stdlib-only python3; reads the committed files, runs nothing.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+RECIPE = Path(__file__).resolve().parent / "locked-release-build"
+SCAN = Path(__file__).resolve().parent / "scan-release-leakage"
+GATE = Path(__file__).resolve().parent / "release-gate"
+STUDIO_CI = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "studio-ci.yml"
+WORKFLOWS = (
+    Path(__file__).resolve().parent.parent / ".github" / "workflows" / "release-faber.yml",
+    Path(__file__).resolve().parent.parent / ".github" / "workflows" / "needs-release.yml",
+)
+
+def workflow_problems(workflow: Path, text: str) -> list[str]:
+    problems: list[str] = []
+    if "scripta/locked-release-build" not in text:
+        problems.append(f"{workflow}: the build must run the shared recipe")
+    forbidden_steps = (
+        "--remap-path-prefix",
+        "prebuilt-clif-runtime",
+        "cargo build",
+        "scripta/assemble-dev-kit",
+        "scripta/verify-dev-kit",
+        "scripta/package-archive",
+        "scripta/smoke-test-release-archive",
+    )
+    for step in forbidden_steps:
+        if step in text:
+            problems.append(
+                f"{workflow}: restates shipping-recipe detail `{step}`; "
+                "the recipe lives in locked-release-build alone"
+            )
+    if "dtolnay/rust-toolchain@1.99.1" not in text:
+        problems.append(f"{workflow}: release toolchain must be pinned to 1.99.1")
+    for triple in ("x86_64-unknown-linux-gnu", "aarch64-apple-darwin"):
+        if triple not in text:
+            problems.append(f"{workflow}: native release target {triple} is missing")
+    if ".identity.json" not in text:
+        problems.append(f"{workflow}: upload must retain each archive identity receipt")
+    return problems
+
+
+def recipe_build_problems(recipe: str) -> list[str]:
+    problems: list[str] = []
+    commands = recipe.replace("\\\n", " ")
+    for command in ("build", "zigbuild"):
+        match = re.search(rf"cargo {command} --locked --release -p faber --bin faber[^\n]*", commands)
+        if not match:
+            problems.append(f"{RECIPE.name}: missing release cargo {command}")
+        elif "--features full-targets,prebuilt-clif-runtime" not in match.group():
+            problems.append(f"{RECIPE.name}: cargo {command} must use the release features")
+    return problems
+
+
+def recipe_warning_problems(recipe: str) -> list[str]:
+    # The recipe owns the warnings policy, so a release build and a local
+    # release-gate build fail on the same warnings instead of depending on the
+    # lane's environment.
+    for line in recipe.splitlines():
+        code = line.split("#", 1)[0]
+        if code.strip().startswith("RELEASE_RUSTFLAGS") and "-D warnings" in code:
+            return []
+    return [
+        f"{RECIPE.name}: release RUSTFLAGS must deny warnings (-D warnings) "
+        "so lane and local builds compile one configuration"
+    ]
+
+
+def recipe_encoded_flags_problems(recipe: str) -> list[str]:
+    # Cargo prefers CARGO_ENCODED_RUSTFLAGS over RUSTFLAGS, so a caller that
+    # exports it bypasses both the warnings policy and the path remaps. The
+    # recipe must neutralize it before the build (nested-build precedent:
+    # crates/faber/build.rs).
+    lines = [line.split("#", 1)[0].strip() for line in recipe.splitlines()]
+    unset_at = next(
+        (
+            index
+            for index, code in enumerate(lines)
+            if code.startswith("unset CARGO_ENCODED_RUSTFLAGS")
+        ),
+        None,
+    )
+    build_at = next(
+        (
+            index
+            for index, code in enumerate(lines)
+            if code.startswith(("cargo build ", "cargo zigbuild "))
+        ),
+        None,
+    )
+    if unset_at is None:
+        return [
+            f"{RECIPE.name}: the build must unset CARGO_ENCODED_RUSTFLAGS, which Cargo "
+            "prefers over RUSTFLAGS, so the warnings policy and the remaps still apply"
+        ]
+    if build_at is not None and unset_at > build_at:
+        return [
+            f"{RECIPE.name}: CARGO_ENCODED_RUSTFLAGS must be unset before the release "
+            "cargo build, otherwise Cargo ignores RELEASE_RUSTFLAGS"
+        ]
+    return []
+
+
+def studio_ci_problems(text: str) -> list[str]:
+    """Verify PR CI's `build` job checks the non-test faber binary with release features and -D warnings."""
+    problems: list[str] = []
+    if not re.search(r'(?m)^env:\n  FABER_VERIFY_ONLY: "1"$', text):
+        problems.append(f"{STUDIO_CI.name}: set FABER_VERIFY_ONLY to skip the nested runtime build")
+    # Extract the `build:` job block from `jobs:` so assertions cannot pass from unrelated jobs.
+    build_job_match = re.search(r"(?ms)^  build:\n(.*?)(?=^  [a-zA-Z0-9_-]+:\n|\Z)", text)
+    if not build_job_match:
+        return [f"{STUDIO_CI.name}: missing `build` job"]
+    build_job = build_job_match.group(1)
+
+    # Extract each `run:` block inside the `build` job and locate the release-flags check step.
+    step_blocks: list[str] = []
+    lines = build_job.splitlines()
+    i = 0
+    while i < len(lines):
+        m_run = re.match(r"^(\s*)run:\s*(.*)$", lines[i])
+        if not m_run:
+            i += 1
+            continue
+        indent = len(m_run.group(1))
+        rest = m_run.group(2).strip()
+        if rest in ("|", "|-", "|+", ">", ">-", ">+"):
+            block_lines: list[str] = []
+            i += 1
+            while i < len(lines):
+                if lines[i].strip() == "":
+                    block_lines.append("")
+                    i += 1
+                    continue
+                cur_indent = len(lines[i]) - len(lines[i].lstrip(" "))
+                if cur_indent <= indent:
+                    break
+                block_lines.append(lines[i])
+                i += 1
+            step_blocks.append("\n".join(block_lines))
+        else:
+            step_blocks.append(rest)
+            i += 1
+
+    target_block = None
+    for blk in step_blocks:
+        stripped = "\n".join(ln.split("#", 1)[0] for ln in blk.splitlines())
+        collapsed = re.sub(r"\\\n\s*", " ", stripped)
+        if re.search(r"cargo check --locked -p faber --bin faber\b", collapsed):
+            target_block = collapsed
+            break
+
+    if target_block is None:
+        return [
+            f"{STUDIO_CI.name}: `build` job must run `cargo check --locked -p faber --bin faber` "
+            "without `--all-targets` so test-only callers cannot hide release dead-code errors"
+        ]
+
+    cmd_lines = [ln.strip() for ln in target_block.splitlines() if ln.strip()]
+    check_idx = next(
+        (idx for idx, ln in enumerate(cmd_lines) if re.search(r"cargo check --locked -p faber --bin faber\b", ln)),
+        None,
+    )
+    assert check_idx is not None
+    check_line = cmd_lines[check_idx]
+
+    if "--features full-targets" not in check_line:
+        problems.append(
+            f"{STUDIO_CI.name}: release-flags check must enable `--features full-targets`"
+        )
+    if "--no-default-features" not in check_line or "prebuilt-clif-runtime" in check_line:
+        problems.append(
+            f"{STUDIO_CI.name}: release-flags check must pass `--no-default-features` and omit "
+            "`prebuilt-clif-runtime` to avoid a nested `runtime/clif` release build on every PR"
+        )
+    if "--all-targets" in check_line or "--tests" in check_line:
+        problems.append(
+            f"{STUDIO_CI.name}: release-flags check must not pass `--all-targets` or `--tests`"
+        )
+    has_deny_warnings = (
+        ("RUSTFLAGS=" in check_line and "-D warnings" in check_line)
+        or any(
+            ln.startswith("export RUSTFLAGS=") and "-D warnings" in ln
+            for ln in cmd_lines[:check_idx]
+        )
+    )
+    if not has_deny_warnings:
+        problems.append(
+            f"{STUDIO_CI.name}: release-flags check must set RUSTFLAGS with `-D warnings` on the cargo check"
+        )
+    unset_at = next(
+        (idx for idx, ln in enumerate(cmd_lines) if ln.startswith("unset CARGO_ENCODED_RUSTFLAGS")),
+        None,
+    )
+    if unset_at is None or unset_at > check_idx:
+        problems.append(
+            f"{STUDIO_CI.name}: must unset CARGO_ENCODED_RUSTFLAGS before the release-flags cargo check in the same step"
+        )
+    has_isolated_target = (
+        ("CARGO_TARGET_DIR=" in check_line and "/release-check" in check_line)
+        or any(
+            ln.startswith("export CARGO_TARGET_DIR=") and "/release-check" in ln
+            for ln in cmd_lines[:check_idx]
+        )
+    )
+    if not has_isolated_target:
+        problems.append(
+            f"{STUDIO_CI.name}: release-flags check must export CARGO_TARGET_DIR under `/release-check` "
+            "before the cargo check so `-D warnings` does not thrash the warm lean target cache"
+        )
+    return problems
+
+
+def failures() -> list[str]:
+    problems: list[str] = []
+    recipe = RECIPE.read_text(encoding="utf-8")
+    problems.extend(recipe_build_problems(recipe))
+    problems.extend(recipe_warning_problems(recipe))
+    problems.extend(recipe_encoded_flags_problems(recipe))
+    for required in (
+        'RUST_TOOLCHAIN_VERSION="1.99.1"',
+        "--remap-path-prefix",
+        "=/faberlang",
+        "=/cargo/registry",
+        "=/cargo/git",
+        "CARGO_MANIFEST_DIR=/faberlang",
+        "RUSTC=\"$(command -v rustc)\"",
+        'cargo build --locked --release -p faber --bin faber',
+        # Linux release builds link against an old glibc through cargo-zigbuild (2026-11-24).
+        'cargo zigbuild --locked --release -p faber --bin faber',
+        "full-targets,prebuilt-clif-runtime",
+        'export SOURCE_DATE_EPOCH',
+        "scripta/scan-release-leakage",
+        "scripta/assemble-dev-kit",
+        "scripta/verify-dev-kit",
+        "scripta/package-archive",
+        "scripta/smoke-test-release-archive",
+        ".identity.json",
+    ):
+        if required not in recipe:
+            problems.append(f"{RECIPE.name}: missing shared recipe step `{required}`")
+    scan = SCAN.read_text(encoding="utf-8")
+    for required in ("/git", "cargo-git paths"):
+        if required not in scan:
+            problems.append(f"{SCAN.name}: missing cargo-git leakage check `{required}`")
+    gate = GATE.read_text(encoding="utf-8")
+    if 'locked-release-build" "$TRIPLE"' not in gate:
+        problems.append(f"{GATE.name}: --locked-release-build must run the shared recipe")
+    # Callers may choose a target, but the build/package implementation lives
+    # only in the shared recipe.
+    for flag in ("--remap-path-prefix", "RELEASE_RUSTFLAGS", "RUSTC_WRAPPER"):
+        if flag in gate:
+            problems.append(
+                f"{GATE.name}: restates shipping-recipe detail `{flag}`; "
+                "the recipe lives in locked-release-build alone"
+            )
+    for workflow in WORKFLOWS:
+        problems.extend(
+            workflow_problems(workflow, workflow.read_text(encoding="utf-8"))
+        )
+    problems.extend(studio_ci_problems(STUDIO_CI.read_text(encoding="utf-8")))
+    return problems
+
+
+def main(argv: list[str]) -> int:
+    missing = [path for path in (RECIPE, SCAN, GATE, STUDIO_CI, *WORKFLOWS) if not path.is_file()]
+    for path in missing:
+        print(f"error: {path} is missing", file=sys.stderr)
+    if missing:
+        return 2
+    problems = failures()
+    for problem in problems:
+        print(f"  drift: {problem}", file=sys.stderr)
+    if problems:
+        print(
+            "FAIL: shipping build/package recipe or callers drifted — "
+            "scripta/locked-release-build must own the complete pipeline",
+            file=sys.stderr,
+        )
+        return 1
+    print("ok: one shipping build-and-package recipe, shared by release callers")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

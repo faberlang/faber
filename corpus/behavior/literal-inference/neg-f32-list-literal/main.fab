@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/literal_inference_test.rs::neg_f32_list_literal"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f() → lista<f32> {
+    redde [1.0, -1.0, 3.0]
+}

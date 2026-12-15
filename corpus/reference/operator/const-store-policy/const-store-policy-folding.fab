@@ -1,0 +1,69 @@
++++ toml
+embed = true
+term = "const-store-policy-folding"
+kind = "operator"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "genus_decl", "genus_const_decl", "genus_field_decl", "type_annotation", "typed_constructor", "sit_decl", "incipit_stmt", "nota_stmt"]
+category = "arithmetic"
+canonical = false
+summary = "Compile-time `=` initializers must fit the declared domain, regardless of store policy."
+syntax = "const saturating<u8> K = 100 + 100"
+related = ["saturating", "wrapping", "trapping", "const"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# Compile-time `=` domain facts (saturating and wrapping)
+# =============================================================================
+
+const int BASE = 100
+const saturating<u8> SAT = BASE + 100
+const wrapping<u8> WRAP = BASE + 100
+const saturating<u8, 10 … 200> RANGED_SAT = 200
+const wrapping<u8, 10 ‥ 20> RANGED_WRAP = 15
+const saturating<f32, 0.0 … 1.0> CLAMPED_F32 = 1.0
+
+class Defaults {
+    const saturating<u8> CLASS_SAT = 100 + 100
+    const wrapping<u8> CLASS_WRAP = 100 + 100
+    mut saturating<u8> sat = 100 + 100
+    let wrapping<u8> wrap = 100 + 100
+    mut saturating<f32, 0.0 … 1.0> clamped = 1.0
+}
+
+main {
+    const saturating<u8> LOCAL_SAT = 100 + 100
+    const wrapping<u8> LOCAL_WRAP = 100 + 100
+    let Defaults d ← Defaults {}
+
+    console.out ⇇ "§\n"(SAT)
+    console.out ⇇ "§\n"(WRAP)
+    console.out ⇇ "§\n"(RANGED_SAT)
+    console.out ⇇ "§\n"(RANGED_WRAP)
+    console.out ⇇ "§\n"(CLAMPED_F32)
+    console.out ⇇ "§\n"(Defaults.CLASS_SAT)
+    console.out ⇇ "§\n"(Defaults.CLASS_WRAP)
+    console.out ⇇ "§\n"(d.sat)
+    console.out ⇇ "§\n"(d.wrap)
+    console.out ⇇ "§\n"(d.clamped)
+    console.out ⇇ "§\n"(LOCAL_SAT)
+    console.out ⇇ "§\n"(LOCAL_WRAP)
+}
+
++++ text stdout
+200
+200
+200
+15
+1.0
+200
+200
+200
+200
+1.0
+200
+200

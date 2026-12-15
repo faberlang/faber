@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/driver/gather_intrinsic_test.rs::gather_empty_ids_tensor_yields_empty_result"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 10.0, 20.0, 30.0, 100.0, 200.0, 300.0, 1000.0, 2000.0, 3000.0]
+    let tf32[4, 3] table ← flat ↦ tensor<f32, [4, 3]>
+    let list<u32> rows ← []
+    let tensor<u32, [0]> ids ← rows ↦ tensor<u32, [0]>
+    let tf32[0, 3] out ← table.gather(ids)
+    console.out ⇇ "§\n"(out.shape())
+}
+
++++ text stdout
+[0, 3]

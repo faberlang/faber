@@ -1,0 +1,18 @@
++++ toml
+embed = true
+term = "scan-order-unknown-la"
+kind = "reject"
+category = "tensor"
+grammar = ["scan_expr", "scan_order_clause"]
+locale = "la"
+diagnostics = ["E0143"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+@ nucleum
+functio prefixes<via V>(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    redde scan via summa ex xs apud [i] order incognitum filum lane sit value { redde value }
+}

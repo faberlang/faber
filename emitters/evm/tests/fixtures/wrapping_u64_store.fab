@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+fn evm_entry(bool multiply, wrapping<u64> max, wrapping<u64> one, wrapping<u64> two) → wrapping<u64> {
+    let wrapping<u64> sum ← max + one
+    let wrapping<u64> product ← max * two
+
+    if multiply then return product
+
+    return sum
+}

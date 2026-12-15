@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn squared_norms(record<a: list<int>, b: list<int>> r) → record<a: int, b: int> {
+    return map from r let xs → int {
+        return reduce from xs carry 0 as total let x { return total + x * x }
+    }
+}
+
+main {
+    let record<a: list<int>, b: list<int>> r ← record<a: list<int>, b: list<int>> { a = [3, 4], b = [1, 2] }
+    console.out ⇇ "§\n"(squared_norms(r))
+}
+
++++ text stdout
+{ a = 25, b = 5 }

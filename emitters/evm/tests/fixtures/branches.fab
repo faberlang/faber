@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+fn evm_entry(int a, int b) → int {
+    if a ≺ b then return a - b
+    elif a ≡ b then return 7
+    else then return b - a
+}

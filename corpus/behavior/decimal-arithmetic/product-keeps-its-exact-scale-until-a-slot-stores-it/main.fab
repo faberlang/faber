@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower_test.rs::decimal_product_keeps_its_exact_scale_until_a_slot_stores_it"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# 19.99 * 0.0725 = 1.449275 exactly (no rounding: 6 fraction digits).
+# 19.99 * 0.0725 * 0.0725 = 0.1050724375 (scale 10) prints exactly and
+# stores half-even at scale 8 as 0.10507244.
+incipit {
+    sit d64 p ← 19.99
+    sit d64 r ← 0.0725
+    sit d64 t ← p * r
+    console.out ⇇ "§\n"(t)
+    console.out ⇇ "§\n"(p * r * r)
+    sit d64 s ← p * r * r
+    console.out ⇇ "§\n"(s)
+}
+
++++ text stdout
+1.449275
+0.1050724375
+0.10507244

@@ -1,0 +1,176 @@
+[package]
+name = "faber"
+version = "1.37.0"
+edition = "2024"
+description = "Faber project and package tool"
+license = "MIT OR Apache-2.0"
+homepage = "https://faberlang.org"
+repository = "https://github.com/faberlang/faber"
+# The integration tests build as one binary (tests/main.rs declares every file
+# beside it as a module), so the compiler is linked once for all of them.
+autotests = false
+
+[package.metadata.binstall]
+pkg-url = "https://github.com/faberlang/releases/releases/download/faber-v{ version }/faber-v{ version }-{ target }.tar.gz"
+pkg-fmt = "tgz"
+bin-dir = "bin/{ bin }{ binary-ext }"
+
+[lib]
+name = "faber_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "faber"
+path = "src/main.rs"
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"
+
+[[test]]
+name = "corpus_cli"
+path = "tests/corpus_cli.rs"
+
+[dependencies]
+# Private compiler workspace (local org layout). Not published with this crate.
+radix = { path = "../radix", default-features = false }
+radix-lsp = { path = "../radix-lsp" }
+radix-mcp = { path = "../radix-mcp" }
+# M7 (code review 2026-08-12): the shared library-module naming rule
+# (`library_module::library_module_dash_name`). The TS product layer derives
+# emitted `.ts` file names and `.js` relative ESM paths from the same stem the
+# radix-hir-ts import emitter uses, so the product map cannot drift.
+radix-codegen-shared = { path = "../radix-codegen-shared" }
+# `faber format --width N`: the opt-in wrapping pass over emitted Faber source;
+# pulled only by `hir-faber`.
+radix-hir-faber = { path = "../radix-hir-faber", optional = true }
+# GI3-5 (gpu-inference-gguf): the Q1-default prefill device-run driver
+# constructs the prefill MIR program programmatically (tensor types via the
+# shared TypeTable / IndexExpr surface — the same typed-fact construction the
+# emitter fixtures use). radix-types is the leaf crate radix re-exports from.
+radix-types = { path = "../radix-types" }
+radix-hir-fhir = { path = "../radix-hir-fhir" }
+radix-mir = { path = "../radix-mir" }
+radix-lir = { path = "../radix-lir" }
+radix-kir = { path = "../radix-kir", optional = true }
+radix-kir-lower = { path = "../radix-kir-lower", optional = true }
+radix-mir-fmir = { path = "../radix-mir-fmir" }
+radix-kir-clif = { path = "../radix-kir-clif", optional = true }
+radix-mir-clif = { path = "../radix-mir-clif", optional = true }
+radix-mir-values = { path = "../radix-mir-values", optional = true }
+proba = { path = "../proba", default-features = false, optional = true }
+clap = { version = "4.5", features = ["derive"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+toml = "1.1.2"
+tempfile = "3"
+postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+# Embedded reader-locale packs: gzip via flate2 (already in the workspace lock
+# through zip's deflate backend). Build-time compressor + runtime decoder.
+flate2 = "1"
+# The TS product wrapper scans emitted declaration names with the lexer's own
+# identifier continuation class (XID), so a Hindi or Thai name carrying
+# combining marks is never truncated at the mark.
+unicode-ident = "1"
+
+# `faber update`: public release lookup, verified archive download, and the
+# versioned install layout. HTTP(S) rides the shared `faber-leaf` client
+# (rustls TLS, already linked); the SHA-256 checksum is `handroll::sha256`.
+# The updater does not shell out to curl or python3.
+tar = "0.4"
+semver = "1"
+handroll = { path = "../handroll" }
+radix-runtime-contract = { path = "../radix-runtime-contract" }
+# Shared native leaves (core-norma N2): plan-time `solum:*` classification.
+faber-leaf = { path = "../faber-leaf" }
+# `faber run --target clif-jit` runs the program in this process: the CLIF
+# runtime is linked as an rlib and its entry points are registered with the JIT
+# from an explicit table. `faber build --target clif` uses only its embedded archive.
+faber-host-clif = { path = "../../runtime/clif", optional = true }
+
+# libc: process control and load average (`clif_cases`, `perf`).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[build-dependencies]
+flate2 = "1"
+postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
+serde = { version = "1.0.228", features = ["derive"] }
+toml = "1.1.2"
+# Build-time pack compilation parses and validates the reader packs with the
+# same loader the driver uses, so an invalid pack fails the build, not the
+# first runtime use of its locale.
+radix-semantic = { path = "../radix-semantic" }
+# Build-time Norma precompilation stamps `+++ sexp hir`/`+++ sexp mir` into
+# OUT_DIR copies of lib/norma/src (tracked sources stay unstamped). Minimal
+# features keep host build deps free of mir-clif/device/interpreter.
+radix-program = { path = "../radix-program", default-features = false, features = ["hir-fhir", "package-mir"] }
+
+[dev-dependencies]
+radix-hir = { path = "../radix-hir" }
+radix-lexer = { path = "../radix-lexer" }
+radix-mir-lower = { path = "../radix-mir-lower" }
+radix-parser = { path = "../radix-parser" }
+radix-semantic = { path = "../radix-semantic" }
+radix-target = { path = "../radix-target" }
+
+[features]
+private-tests = []
+default = ["run", "prebuilt-clif-runtime", "hir-faber", "hir-fhir"]
+# Embeds the host-target `runtime/clif` archive for `faber build --target clif`;
+# without a matching archive, that command refuses instead of building a fallback.
+prebuilt-clif-runtime = []
+# WHY: the Rust corpus lanes (`faber corpus --target rust` and `--target canonical`) build
+# plugin-emitted Rust against the private Rust runtime sources. The public export ships neither
+# the executor (`commands/corpus/{rust,canonical}*`) nor that runtime, so this feature is
+# private: `scripta/export-public/manifest_rewrite.py` drops it there and both lanes refuse by name.
+corpus-rust = []
+full-targets = [
+    "hir-faber",
+    "hir-fhir",
+    "mir-fmir",
+    "mir-metal",
+    "kir-amdgcn",
+    "mir-clif",
+    "run",
+    "device",
+    "lir",
+]
+hir-faber = ["radix/hir-faber", "dep:radix-hir-faber"]
+# RP5: the FHIR writer half is cfg-gated on the façade's `hir-fhir`.
+hir-fhir = ["radix/hir-fhir"]
+# RP5: the package-MIR/FMIR subset uses the façade's matching target feature.
+mir-fmir = ["radix/mir-fmir"]
+mir-metal = ["radix/mir-metal"]
+# AMD through KIR: external `faber-emit-amd` plugin (LLVM IR + HSACO via clang/ld.lld).
+kir-amdgcn = ["device"]
+# AMD through the direct gfx942 mode of `faber-emit-amd`: the HSACO code object is the
+# printed artifact itself, so no LLVM IR is printed and no external toolchain runs.
+# An explicit opt-in that selects this producer for the AMDGCN target and never
+# falls back to `kir-amdgcn`.
+kir-amdgcn-direct = ["device"]
+mir-clif = ["radix/mir-clif", "dep:faber-host-clif", "dep:radix-kir-clif", "dep:radix-mir-clif"]
+# Feature-granularity axes (U8): `faber run` executes host programs on the Cranelift JIT
+# and hands off device/cluster execution to an external `faber-device-*` plugin; `faber test`
+# runs each host case on the JIT and hands off `--device cpu` to the device plugin.
+run = ["mir-clif", "mir-metal", "device", "dep:radix-mir-values", "dep:proba"]
+# The private KIR lowering crates; `device` implies it, and the
+# public export removes the feature together with the dependencies.
+kir = ["dep:radix-kir", "dep:radix-kir-lower"]
+device = ["radix/device", "kir"]
+# `faber emit --target lir`. Follows radix-lir-lower: MIR lane plus the LIR crates.
+lir = ["radix/lir"]
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+
+# Compiler pipeline dependencies for the route execution regression on every host.
+[target.'cfg(all())'.dev-dependencies]
+radix-hir = { path = "../radix-hir" }
+radix-lexer = { path = "../radix-lexer" }
+radix-mir-lower = { path = "../radix-mir-lower" }
+radix-parser = { path = "../radix-parser" }
+radix-semantic = { path = "../radix-semantic" }
+radix-target = { path = "../radix-target" }

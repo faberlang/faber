@@ -1,0 +1,37 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+class Sample {
+    let f32 value
+}
+
+fn xor_byte(u8 x, u8 y) pure static → u8 {
+    return x ⊻ y
+}
+
+@ public
+fn byte_mix(u8 x, u8 y) pure static → u8 {
+    return xor_byte(x, y)
+}
+
+@ public
+fn word_mix(u32 x, u32 y) pure static → u32 {
+    return x ⊻ y
+}
+
+@ public
+fn raw_mix(b32 x, b32 y) pure static → b32 {
+    return x ⊻ y
+}
+
+@ public
+fn twice(vf32[4] v) pure static → vf32[4] {
+    return v * 2.0
+}
+
+@ public
+fn forward(Sample sample) pure static → Sample {
+    return sample
+}

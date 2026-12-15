@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/first_reduction_test.rs::first_returns_the_first_live_element"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# `reducta via prima` returns the first element that satisfies the
+# predicate — never a later one.
+functio elige(tf32[3] x) → fractus ∪ nihil {
+    redde reducta via prima ex x sit v {
+        redde v ≻ 6.0
+    }
+}
+
+incipit {
+    sit lista<f32> flat ← [5.0, 7.0, 9.0]
+    sit tf32[3] a ← flat ↦ tensor<f32, [3]>
+    sit fractus out ← elige(a) vel (-1.0)
+    console.out ⇇ "§\n"(out)
+}
+
++++ text stdout
+7.0

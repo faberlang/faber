@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/glyph_binary_test.rs::glyph_hadamard_symbolic_tuple_shapes_typecheck"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio mask<magnitudo B, magnitudo D>(tensor<f32, [B, D]> a, tensor<f32, [B, D]> b) → tensor<f32, [B, D]> {
+    redde a ⊙ b
+}

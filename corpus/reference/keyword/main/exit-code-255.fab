@@ -1,0 +1,20 @@
++++ toml
+embed = true
+term = "main"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "entry_header", "expression", "literal"]
+category = "package"
+canonical = false
+summary = "A main exit status of 255 is a valid POSIX process status."
+syntax = "main exit 255 { }"
+related = ["main", "exit"]
+locale = "en"
+no_expected = "prints-nothing"
+exit = 255
+
+[case.expect]
+exit = 255
+
++++ faber
+main exit 255 {
+}

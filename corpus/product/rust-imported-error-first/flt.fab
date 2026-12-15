@@ -1,0 +1,50 @@
++++ toml
+locale = "en"
+
++++ faber
+# The fault module: a union of leaf failure kinds and the boundary row that
+# turns a leaf's `{kind, path}` crossing record into it. No Norma involved.
+
+@ public
+union IoFault {
+    NotFound {
+        string path
+    },
+    Io {
+        string path
+    }
+}
+
+fn text_at(value raw, string key) → string {
+    let map<string, value> rec ← raw ↦ map<string, value> ⊥ empty
+
+    if rec.has(key) {
+        let value got ← rec[key]
+        return got ↦ string ⊥ ""
+    }
+
+    return ""
+}
+
+@ public
+@ conversion
+fn io_fault_from(value raw) → IoFault {
+    let string kind ← text_at(raw, "kind")
+    let string p ← text_at(raw, "path")
+
+    if kind ≡ "NotFound" then return variant NotFound { path = p }
+
+    return variant Io { path = p }
+}
+
+@ public
+fn describe(IoFault fault) → string {
+    match fault {
+        case NotFound let path {
+            return "not-found §"(path)
+        }
+        case Io let path {
+            return "io §"(path)
+        }
+    }
+}

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::bivalens_to_octeti_conversio_rejects"
+locale = "la"
+diagnostics = ["E1393"]
+
++++ faber
+incipit { sit _ b ← verum ↦ lista<b8> }

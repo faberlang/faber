@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/itera_inf_test.rs::an_inf_range_product_walks_first_range_outermost"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let inf n ← 2
+
+    for exclusive n let i {
+        for exclusive n let j {
+            console.out ⇇ "§\n"(i * 18446744073709551616 + j)
+        }
+    }
+}
+
++++ text stdout
+0
+1
+18446744073709551616
+18446744073709551617

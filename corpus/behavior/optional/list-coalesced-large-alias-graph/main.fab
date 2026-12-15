@@ -1,0 +1,72 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn fallback() → list<int> {
+    return [7]
+}
+
+main {
+    mut list<int> xs ← [1]
+    mut list<int> ys ← [2]
+    mut list<int> ∪ none view ← when false then xs else ys
+    mut list<int> item0 ← view coalesce fallback()
+    mut list<int> item1 ← view coalesce fallback()
+    mut list<int> item2 ← view coalesce fallback()
+    mut list<int> item3 ← view coalesce fallback()
+    mut list<int> item4 ← view coalesce fallback()
+    mut list<int> item5 ← view coalesce fallback()
+    mut list<int> item6 ← view coalesce fallback()
+    mut list<int> item7 ← view coalesce fallback()
+    mut list<int> item8 ← view coalesce fallback()
+    mut list<int> item9 ← view coalesce fallback()
+    view ← when true then xs else ys
+    mut list<int> item10 ← view coalesce fallback()
+    mut list<int> item11 ← view coalesce fallback()
+    mut list<int> item12 ← view coalesce fallback()
+    mut list<int> item13 ← view coalesce fallback()
+    mut list<int> item14 ← view coalesce fallback()
+    mut list<int> item15 ← view coalesce fallback()
+    mut list<int> item16 ← view coalesce fallback()
+    mut list<int> item17 ← view coalesce fallback()
+    mut list<int> item18 ← view coalesce fallback()
+    mut list<int> item19 ← view coalesce fallback()
+    let list<int> ∪ none peer ← item19
+    item0.append(3)
+    console.out ⇇ "§\n"(xs.length())
+    console.out ⇇ "§\n"(ys.length())
+    console.out ⇇ "§\n"(item19.length())
+    console.out ⇇ "§\n"(peer!length())
+    ys.append(4)
+    console.out ⇇ "§\n"(item0.length())
+    console.out ⇇ "§\n"(peer!length())
+    item19.append(5)
+    console.out ⇇ "§\n"(xs.length())
+    console.out ⇇ "§\n"(peer!length())
+
+    for exclusive 2 let i {
+        item10.append(i)
+    }
+
+    console.out ⇇ "§\n"(xs.length())
+    console.out ⇇ "§\n"(peer!length())
+    console.out ⇇ "§\n"(ys.length())
+}
+
++++ text stdout
+1
+2
+1
+1
+3
+1
+2
+2
+4
+4
+3

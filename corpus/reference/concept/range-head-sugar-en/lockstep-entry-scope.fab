@@ -1,0 +1,67 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
+canonical = false
+summary = "Joined range bounds and steps are captured before binders shadow outer names."
+syntax = "for exclusive <end> step <step> with <range> let <i> with <j> { … }"
+related = ["for", "exclusive", "inclusive"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn bound(int n) → int {
+    console.out ⇇ "§ §\n"("bound", n)
+    return n
+}
+
+fn stride(int n) → int {
+    console.out ⇇ "§ §\n"("step", n)
+    return n
+}
+
+main {
+    let int i ← 3
+    let int j ← 2
+
+    for exclusive bound(i) step stride(j) with reverse bound(2) … 3 step stride(1) let i with j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    console.out ⇇ "§ § §\n"("outer", i, j)
+
+    for exclusive 3, inclusive bound(k - 1) step stride(2) let k, m {
+        console.out ⇇ "§ § §\n"("nested", k, m)
+    }
+
+    for exclusive bound(-1) step stride(2) with inclusive bound(-1) step stride(1) let a with b {
+        console.out ⇇ "§ §\n"(a, b)
+    }
+}
+
++++ text stdout
+bound 3
+step 2
+bound 2
+step 1
+0 3
+2 2
+outer 3 2
+bound -1
+step 2
+bound 0
+step 2
+nested 1 0
+bound 1
+step 2
+nested 2 0
+bound -1
+step 2
+bound -1
+step 1

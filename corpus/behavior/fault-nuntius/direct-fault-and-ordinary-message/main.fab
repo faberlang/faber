@@ -1,0 +1,45 @@
++++ toml
+origin = "crates/radix-mir-lower/src/lower/return_shape_test.rs::fault_message_mixed_with_ordinary_fields"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Epistula {
+    varia textus nuntius
+}
+
+discretio Responsum {
+    @ commune
+    textus nuntius
+    Prima,
+    Altera
+}
+
+functio sententia(IndexFault culpa) → textus {
+    redde culpa.nuntius
+}
+
+functio structa(Epistula res) → textus {
+    redde res.nuntius
+}
+
+functio enumera(Responsum res) → textus {
+    redde res.nuntius
+}
+
+incipit {
+    varia IndexFault culpa ← finge IndexFault.NegativeIndex
+    varia Responsum prima ← finge Responsum.Prima { nuntius = "enum message" }
+    console.out ⇇ "§\n"(sententia(culpa))
+    console.out ⇇ "§\n"(structa(Epistula { nuntius = "struct message" }))
+    console.out ⇇ "§\n"(enumera(prima))
+}
+
++++ text stdout
+expected non-negative integer index
+struct message
+enum message

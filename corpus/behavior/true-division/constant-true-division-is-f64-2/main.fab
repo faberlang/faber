@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/true_division_test.rs::constant_true_division_is_f64"
+locale = "la"
+diagnostics = ["E1040"]
+
++++ faber
+functio p() → numerus { redde 7 ÷ 2 }

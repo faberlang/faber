@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::k11_method_form_wrong_rank_index_is_an_error_not_a_store"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia tf32[2, 2] t ← tf32[2, 2] {}
+    sit lista<numerus> ix ← [1]
+
+    fac {
+        t.ponde(ix, 4.0)
+    }
+    cape err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    console.out ⇇ "§\n"(t.accipe([1, 0]))
+}
+
++++ text stdout
+tensor set invalid index
+0.0

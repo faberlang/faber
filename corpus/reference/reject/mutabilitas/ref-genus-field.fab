@@ -1,0 +1,30 @@
++++ toml
+embed = true
+term = "mutabilitas"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "literal", "array_literal", "expr_stmt", "call_expr", "member_suffix", "genus_decl", "genus_member", "field_decl", "typed_constructor", "field_list", "field_init", "field_key"]
+category = "binding"
+summary = "MU-2 red: mutating a referential field of a ref genus is rejected."
+syntax = "let ref Person p; p.friends.append(3)"
+related = ["ref", "genus"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1545"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# mutabilitas — ref genus field transitivity (MU-2)
+# =============================================================================
+# This exemplum intentionally fails to compile.
+
+class Person {
+    mut list<int> friends
+}
+
+main {
+    let ref Person p ← Person { friends = [1, 2] }
+    p.friends.append(3)
+}

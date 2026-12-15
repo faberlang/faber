@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    mut list<float> xs ← [1.5, 2.5]
+    xs.append(3.5)
+    xs[0] ← 4.5
+    console.write_line(«len=§»(xs.length()))
+    console.write_line(«xs=§,§,§»(xs[0], xs[1], xs[2]))
+}

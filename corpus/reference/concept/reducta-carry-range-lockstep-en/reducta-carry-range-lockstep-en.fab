@@ -1,0 +1,54 @@
++++ toml
+embed = true
+locale = "en"
+term = "reducta-carry-range-lockstep-en"
+kind = "concept"
+category = "reduction"
+grammar = ["carried_reducta_expr", "itera_clause", "implied_range", "range_expr", "siste_stmt"]
+canonical = false
+summary = "Carried-state reductions fold joined range heads as one aligned lockstep walk."
+syntax = "reduce exclusive 4 with inclusive 3 carry 0 as acc let i with j { return acc + i * j }"
+related = ["reduce", "for", "exclusive", "inclusive"]
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+fn aligned_implied_heads() → int {
+    return reduce exclusive 4 with inclusive 3 carry 0 as acc let i with j {
+        return acc + i * j
+    }
+}
+
+@ public
+fn aligned_explicit_heads() → int {
+    let int a ← reduce range 0 ‥ 3 with 0 … 2 carry 0 as acc let i with j {
+        if j ≺ 0 {
+            stop
+        }
+
+        return acc + i + j
+    }
+    return reduce range 3 … 1 with 2 … 0 carry a as acc let i with j {
+        return acc + i * 10 + j
+    }
+}
+
+@ public
+fn aligned_empty_heads() → int {
+    let int a ← reduce exclusive 0 with inclusive -1 carry 7 as acc let i with j {
+        return acc + i + j
+    }
+    return reduce exclusive -3 with exclusive -3 carry a as acc let i with j {
+        return acc + i + j
+    }
+}
+
+@ public
+fn nested_then_aligned_heads() → int {
+    return reduce exclusive 3, exclusive 3 with inclusive 2 carry 0 as acc let i, j with k {
+        return acc + i + j + k
+    }
+}

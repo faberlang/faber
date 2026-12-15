@@ -1,0 +1,1060 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Idempotent rewriter for the retired Faber binding-word spellings.
+
+One tool for the whole Faber 2.0 binding-word migration (operator rulings
+2026-10-15, prior work):
+
+  0. NO SHORT FORM (operator ruling 2026-10-15, prior work-era follow-up):
+     every declaration writes its type slot, ``_`` asks for inference. The
+     type-omitted ``let x ← e`` / ``sit x ← e`` (and the deferred ``let x``)
+     becomes ``let _ x ← e`` / ``sit _ x ← e``. The pass never touches binders
+     (``itera … let j``, ``ex … let a``, ``casu … let v``, sort and reduce
+     heads, destructuring heads): they carry no ``←`` and no type slot.
+  1. run-time ``const T x ← e``            → ``let T x ← e``  (la ``fixum`` → ``sit``);
+     the inferred ``const _ x ← e`` keeps its slot: ``let _ x ← e``
+  2. the writable local ``var T x ← e``    → ``mut T x ← e``  (per-locale words)
+  3. the retired mut parameter / call marker word (la ``in``) → the mut word
+  4. binder positions (``itera``/``ex`` heads, ``casu`` pattern binds, sort and
+     reduce body heads, destructuring heads): the retired ``const``/``fixum``
+     binder word → the ``let``/``sit`` word (operator ruling, third on need
+     fffd72c0: binders take let/mut; ``ref`` is refused there)
+  5. genus field modifiers: the retired read-only field word ``const T x``
+     (la ``fixum``) without an initializer becomes ``let T x`` (la ``sit``),
+     and the retired mutable field word ``var T x`` becomes ``mut T x``
+  6. genus ``static T X = e`` (la ``generis``) members become the type-level
+     constant ``const T X = e`` (la ``fixum``): ``static``/``generis`` is retired
+     in genus bodies too (operator ruling 2026-10-15). A ``const`` member WITH
+     ``=`` is that constant and is never rewritten.
+
+  7. a deferred declaration with no initializer (``const T x`` / ``var T x``,
+     la ``fixum T x``) takes the same new word as the arrow form
+  8. the retired call-site / parameter marker: la ``in``, and the English ``in``
+     of the pre-0.79 pack, become the mut word (``f(in n)`` → ``f(mut n)``)
+
+Alignment padding between the type, the name and the arrow is preserved, and
+comment lines (``#`` first on the line) are never part of the code pass, so
+English asides like ``(in n items)`` in a comment are never read as markers.
+
+The compile-time ``const T X = e`` (with ``=``) is NOT rewritten: ``const``
+stays a compile-time fact. Only arrow-bearing declarations match.
+
+Modes (pick by file type):
+
+  fab    .fab / .proba sources: locale read from the ``+++`` frontmatter,
+         then the nearest faber.toml manifest, then detected from the code's
+         keyword spellings (a lone file with neither is common), then ``en``
+  rust   Faber embedded in Rust tests and fixtures: both the en and la word
+         pairs run (arrow-bearing guards keep Rust / Go / Swift keywords safe)
+  md     Faber code fences in Markdown (```fab … ```): each fence rewrites
+         with the en and la pairs
+
+The old spellings are frozen here, not read from the live locale packs: they
+are retired words, and every rewrite is one-way (old word → new word), so the
+tool is idempotent and safe to re-run on a tree that already contains
+new-syntax files next to newly added old-syntax files. A locale whose old and
+new word are the same spelling (la ``varia`` locals) is skipped for that word.
+
+Usage:
+  scripta/migrate-binding-words [--mode fab|rust|md] [--check] [--root DIR] [PATH...]
+  --comments  fab mode only: also rewrite code shown in comments and
+              frontmatter strings (header blocks of the corpus exempla): arrow
+              declarations, binder heads, ``a|b`` binder-word placeholders and
+              backtick spans, for the file's locale and for the canonical
+              ``en`` / ``la`` words quoted beside it. A reject exemplar whose
+              code keeps a retired spelling on purpose is left alone, so its
+              explanation stays correct about what is retired
+  --check   report (and exit 1) when anything is left to rewrite; writes nothing
+  --root    default tree to walk when no PATH is given (default: the repo root)
+
+Examples:
+  scripta/migrate-binding-words                          # this repo, fab mode
+  scripta/migrate-binding-words --mode rust crates
+  scripta/migrate-binding-words --mode md --root <tree>
+  scripta/migrate-binding-words --check --root <tree>
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+import tomllib
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve()
+REPO_ROOT = SCRIPT.parent.parent
+PACK_DIR = REPO_ROOT / "locale"
+
+# Retired spellings (base cdd17f33f9) → the ruling's new words, per locale.
+# Rows: locale, old_const, old_let, old_var, old_in_mut (param/call marker).
+# The new words are read from the live packs so a future word change keeps
+# the tool honest; the old words are frozen because they are retired.
+OLD_WORDS: dict[str, tuple[str, str, str, str]] = {
+    # Rows: old_const, old_let, old_var_local, old_mut_param_word.
+    "en": ("const", "let", "var", "mut"),
+    "la": ("fixum", "sit", "varia", "in"),
+    "ar": ("ثابت", "ليكن", "متغير", "في"),
+    "hi": ("स्थिर", "बैठा", "चर", "में"),
+    "th-TH": ("คงที่", "อนุมานคงที่", "แปร", "ใน"),
+    "vi": ("hằng", "đặt", "biến", "vào"),
+    "zh-Hans": ("常量", "设", "变量", "传入"),
+    "zh-Hant": ("定值", "設為", "變值", "傳入"),
+}
+
+# The runtime size declaration is also a binding-word migration:
+# `const size N ← n` (and locale-equivalent spellings) becomes
+# the write-once witness `let size N ← n` / `sit magnitudo N ← n`.
+OLD_SIZE_WORDS = {
+    "en": "size", "la": "magnitudo", "ar": "حجم", "hi": "आकार",
+    "th-TH": "ขนาด", "vi": "kích_thước", "zh-Hans": "维度", "zh-Hant": "尺寸",
+}
+
+LOCALES = tuple(sorted(OLD_WORDS))
+
+
+def load_new_words() -> dict[str, tuple[str, str, str]]:
+    """New (let, mut-local, mut-param/marker) words per locale from the packs."""
+    new: dict[str, tuple[str, str, str]] = {}
+    for loc in LOCALES:
+        pack = tomllib.loads((PACK_DIR / loc / "pack.toml").read_text("utf-8"))
+        kw = pack["keywords"]
+        new[loc] = (kw["sit"], kw["varia"], kw["in"])
+    return new
+
+
+NEW_WORDS = load_new_words()
+
+FRONTMATTER = re.compile(r"\A\+\+\+\n(.*?)\n\+\+\+", re.S)
+FRONTMATTER_LOCALE = re.compile(r'^locale\s*=\s*"([^"]+)"', re.M)
+
+# An identifier-shaped binding name (no operators, brackets, arrows).
+NAME_SHAPE = re.compile(r"(?:[^\s\[\]{}()<>,.:∪→])+")
+ARROW = r"(←|↤|↢|\\u\{2190\}|\\u\{21a4\}|\\u\{21a2\})"
+
+
+def is_type_shape(ty: str) -> bool:
+    """A declared type as written between the head word and the name.
+
+    Compound types (``list<int>``, ``string ∪ none``, ``tensor<f32, [2, 2]>``)
+    are legal; the text must have balanced brackets, no quote characters and no
+    trailing comma, so prose and other languages' code never pass.
+    """
+    if not ty or ty.endswith(",") or re.search(r"[\"'`]", ty):
+        return False
+    if not re.match(r"[\w\[(∪]", ty):
+        return False
+    stack: list[str] = []
+    pairs = {">": "<", "]": "[", ")": "("}
+    for ch in ty:
+        if ch in "<[(":
+            stack.append(ch)
+        elif ch in pairs:
+            if not stack or stack.pop() != pairs[ch]:
+                return False
+    return not stack
+
+
+def decl_pattern(word: str) -> re.Pattern[str]:
+    """``word T name ←`` — an arrow-bearing declaration headed by `word`.
+
+    The guard after the word rejects destructuring heads (``word [`` and
+    ``word {``): those positions keep their own spelling until the binder
+    ruling, and `let` refuses destructuring outright. The body excludes
+    braces entirely, so a Rust format placeholder can never pose as a
+    binding shape.
+    """
+    body = r"((?:[^=←↤↢\n\\;{}])+?)"
+    head = (
+        r"(?:(?<![\w.])|(?<=\\n))"
+        + re.escape(word)
+        + r"[ \t]+(?!\[|\{)"
+    )
+    return re.compile(head + body + r"[ \t]*" + ARROW)
+
+
+def rewrite_runtime_const(text: str, old: str, new: str) -> tuple[str, int]:
+    """``old T name ←`` → ``new T name ←`` (``_`` is a type slot and stays).
+
+    Only the head word changes, so alignment padding between the type, the
+    name and the arrow survives. This includes run-time size witnesses.
+    """
+    count = 0
+
+    def repl(m: re.Match[str]) -> str:
+        nonlocal count
+        body = m.group(1).strip()
+        parts = body.rsplit(None, 1)
+        if len(parts) == 1:
+            name, ty = parts[0], None
+        else:
+            ty, name = parts
+        if not NAME_SHAPE.fullmatch(name):
+            return m.group(0)
+        if ty is not None and not is_type_shape(ty):
+            return m.group(0)
+        count += 1
+        return new + m.group(0)[len(old):]
+
+    return decl_pattern(old).sub(repl, text), count
+
+
+# A single binding name for the short-form pass: no whitespace, brackets, type
+# punctuation, arrows, `=`, quotes, backslash (Rust `\\u{2190}` escapes) or `#`.
+SHORT_NAME = r"[^\s\[\]{}()<>,.:∪→←↤↢=;\"'`#\\]+"
+
+
+def rewrite_short_decl(text: str, loc: str, embedded: bool = False) -> tuple[str, int]:
+    """The type-omitted declaration → the explicit inference slot.
+
+    ``let x ← e`` → ``let _ x ← e`` (la ``sit``), and the deferred ``let x`` on
+    a line of its own. A binder never matches: it carries no arrow and sits
+    behind a head keyword on its line, and the deferred line must be exactly
+    the word and one name. A name that is already ``_`` (a wildcard
+    declaration) and a destructuring head never match.
+    """
+    word = NEW_WORDS[loc][0]
+    count = 0
+    head = r"(?:(?<![\w.])|(?<=\\n))" + re.escape(word)
+
+    arrow_pat = re.compile(
+        head + r"([ \t]+)(" + SHORT_NAME + r")([ \t]*)" + ARROW
+    )
+
+    def arrow_repl(m: re.Match[str]) -> str:
+        nonlocal count
+        if m.group(2) == "_":
+            return m.group(0)
+        count += 1
+        return word + m.group(1) + "_ " + m.group(2) + m.group(3) + m.group(4)
+
+    text = arrow_pat.sub(arrow_repl, text)
+    if embedded:
+        return text, count
+
+    deferred = re.compile(
+        r"^([ \t]*)" + re.escape(word) + r"([ \t]+)(" + SHORT_NAME + r")[ \t]*;?[ \t]*$",
+        re.M,
+    )
+
+    def deferred_repl(m: re.Match[str]) -> str:
+        nonlocal count
+        if m.group(3) == "_":
+            return m.group(0)
+        count += 1
+        return m.group(1) + word + m.group(2) + "_ " + m.group(3)
+
+    return deferred.sub(deferred_repl, text), count
+
+
+def rewrite_var_local(text: str, old: str, new: str) -> tuple[str, int]:
+    """``old T name ←`` → ``new T name ←`` keeping the declared type verbatim."""
+    if old == new:
+        return text, 0
+    count = 0
+
+    def repl(m: re.Match[str]) -> str:
+        nonlocal count
+        count += 1
+        return new + m.group(0)[len(old):]
+
+    return decl_pattern(old).sub(repl, text), count
+
+
+# Extra retired marker words per locale: before the 0.79 pack the English
+# parameter / call-site marker was also spelled `in`.
+OLD_MARKER_EXTRA: dict[str, tuple[str, ...]] = {"en": ("in",)}
+
+IDENT = r"[^\W\d]\w*"
+
+
+def inside_string(text: str, pos: int) -> bool:
+    """True when `pos` lies inside a double-quoted literal on its own line."""
+    start = text.rfind("\n", 0, pos) + 1
+    quotes = 0
+    i = start
+    while i < pos:
+        if text[i] == "\\":
+            i += 2
+            continue
+        if text[i] == '"':
+            quotes += 1
+        i += 1
+    return quotes % 2 == 1
+
+
+def rewrite_mut_marker(text: str, old: str, new: str, embedded: bool = False) -> tuple[str, int]:
+    """The retired mut parameter / call-marker word → the new mut word.
+
+    Matches the old word only inside parameter and argument lists: a typed
+    parameter (``fn f(old T x``), a bare marker (``f(old x)``), or a leading
+    list item after ``,``. The word must be followed by an identifier or `_`,
+    never by `=`` (a named argument) — keeping annotation words and prose
+    `in`/`in`-shaped identifiers untouched. A match inside a string literal is
+    prose, not a marker.
+
+    Embedded sources (Rust, Markdown) also carry diagnostic fragments shaped
+    like ``(in WORD)``: there the marker must introduce a typed parameter —
+    two words before the separator — so bare marker-name forms rewrite only
+    in .fab files.
+    """
+    if old == new:
+        return text, 0
+    tail = (
+        r"(?=[ \t]+" + IDENT + r"[ \t]+(?:" + IDENT + r"|_)[ \t]*(?:[,)]))"
+        if embedded
+        else r"(?=[ \t]+(?:" + IDENT + r")(?![ \t]*=))"
+    )
+    pat = re.compile(
+        r"((?<!pub)[,(]\s*)" + re.escape(old) + tail
+    )
+    count = 0
+
+    def repl(m: re.Match[str]) -> str:
+        nonlocal count
+        if inside_string(text, m.start()):
+            return m.group(0)
+        count += 1
+        return m.group(1) + new
+
+    return pat.sub(repl, text), count
+
+
+def rewrite_deferred(
+    text: str, loc: str, size_word: str | None
+) -> tuple[str, int]:
+    """A deferred declaration with no initializer (``const T x`` / ``var T x``).
+
+    The statement-start line ``old T name`` (no ``=``, no arrow) is the
+    declare-now-assign-later form; it takes the same new word as the arrow
+    form. The line must be exactly head, type and name, so a destructuring
+    head, an import list and prose never match.
+    """
+    old_const, _l, old_var, _i = OLD_WORDS[loc]
+    new_let, new_mut, _p = NEW_WORDS[loc]
+    words = {old_const: new_let}
+    if old_var != new_mut:
+        words[old_var] = new_mut
+    words = {o: n for o, n in words.items() if o != n}
+    count = 0
+    for old, new in words.items():
+        pat = re.compile(
+            r"^([ \t]*)" + re.escape(old) + r"([ \t]+)([^\n=←↤↢\\;{}#]+?)[ \t]*;?[ \t]*$",
+            re.M,
+        )
+
+        def repl(m: re.Match[str]) -> str:
+            nonlocal count
+            parts = m.group(3).rsplit(None, 1)
+            if len(parts) != 2:
+                return m.group(0)
+            ty, name = parts
+            if ty == "_" or ty == size_word:
+                return m.group(0)
+            if not NAME_SHAPE.fullmatch(name) or not is_type_shape(ty):
+                return m.group(0)
+            count += 1
+            return m.group(1) + new + m.group(0)[len(m.group(1)) + len(old):]
+
+        text = pat.sub(repl, text)
+    return text, count
+
+
+# Words that open a binder head on a line (read from the live packs, since
+# these are structure words, not retired spellings): iteration, extraction,
+# match arms, and the sort / reduce expression heads.
+BINDER_HEAD_KEYS = ("itera", "ex", "casu", "reducta", "ordinata")
+ERGO_KEY = "ergo"
+# Words that end a binder name inside a head: the arm separator `et`, the
+# alternative `aut`, the alias `ut`.
+TAIL_KEYS = ("et", "aut", "ut")
+
+
+def load_binder_heads() -> dict[str, tuple[str, ...]]:
+    heads: dict[str, tuple[str, ...]] = {}
+    ERGO.clear()
+    IMPORTA.clear()
+    KW.clear()
+    TAILS.clear()
+    for loc in LOCALES:
+        pack = tomllib.loads((PACK_DIR / loc / "pack.toml").read_text("utf-8"))
+        kw = pack["keywords"]
+        heads[loc] = tuple(kw[k] for k in BINDER_HEAD_KEYS if k in kw)
+        ERGO[loc] = kw[ERGO_KEY]
+        IMPORTA[loc] = kw["importa"]
+        KW[loc] = kw
+        TAILS[loc] = tuple(kw[k] for k in TAIL_KEYS if k in kw)
+    return heads
+
+
+ERGO: dict[str, str] = {}
+IMPORTA: dict[str, str] = {}
+KW: dict[str, dict[str, str]] = {}
+TAILS: dict[str, tuple[str, ...]] = {}
+BINDER_HEADS = load_binder_heads()
+
+def rewrite_binders(text: str, loc: str, embedded: bool = False) -> tuple[str, int]:
+    """Retired binder word → the let word, in binder positions only.
+
+    * on a line carrying a binder-head keyword (iteration, extraction, match
+      arm, sort, reduce), every ``old NAME`` / ``old [..]`` / ``old {..}``
+      that follows the keyword and precedes ``ergo`` is a binder;
+    * a destructuring head ``old [..]`` / ``old {..}`` anywhere is a binder.
+
+    A compile-time ``old T NAME = e`` never matches: the name must be followed
+    by a head terminator, and ``=`` is not one.
+
+    Embedded sources (Rust, Markdown) share lines with emitter code for other
+    languages (`for (const [k, v] of …)`, `export const {x} = …`): there a
+    pattern binder (`old [..]` / `old {..}`) needs an arrow later on the line
+    (a destructuring declaration) or no ` = ` at all (a head), and the old
+    word never follows `(`.
+    """
+    old, *_ = OLD_WORDS[loc]
+    new, _m, _p = NEW_WORDS[loc]
+    if old == new:
+        return text, 0
+    heads = BINDER_HEADS[loc]
+    ew = re.escape(old)
+    ergo = r"(?<![\w.])" + re.escape(ERGO[loc]) + r"(?![\w])"
+    ends = "|".join(
+        r"(?<![\w.])" + re.escape(w) + r"(?![\w])" for w in (ERGO[loc], *TAILS[loc])
+    )
+    if embedded:
+        # Embedded sources hold prose and other languages' code (`for … const`,
+        # `case X: const …`): only the unambiguous head shapes count.
+        kw = KW[loc]
+        word = lambda k: re.escape(kw[k])  # noqa: E731
+        head_re = re.compile(
+            r"(?<![\w.])(?:"
+            + word("itera") + r"[ \t]+(?:" + "|".join(word(k) for k in ("ex", "ab", "de")) + r")"
+            + r"|(?:" + word("reducta") + "|" + word("ordinata") + r")[ \t]+" + word("via")
+            + r"|" + word("casu") + r"[ \t]+[^\s:]+"
+            + r"|^[ \t\"'#r]*" + word("ex") + r"(?!:)"
+            + r")(?![\w])"
+        )
+    else:
+        head_re = re.compile(
+            r"(?<![\w.])(?:" + "|".join(re.escape(h) for h in heads) + r")(?![\w])"
+        )
+    name_re = re.compile(
+        r"(?<![\w.(])" + ew + r"(?=[ \t]+(?:[^\s=←↤↢:,;(){}\[\]\"'`]+[ \t]*"
+        r"(?:\{|,|" + ends + r"|$|[\"'`)]|\\n)|[\[{]))"
+    )
+    bracket_re = re.compile(r"(?<![\w.(])" + ew + r"(?=[ \t]+[\[{])")
+    import_re = re.compile(
+        r"(?<![\w.])" + re.escape(IMPORTA[loc]) + r"(?![\w])"
+        + r"|(?<![\w.])" + re.escape(heads[1]) + r"[ \t]+[\"']"
+    )
+    bare_equals = re.compile(r"(?<![=!<>≡≢≤≥])=(?![=>])")
+    count = 0
+
+    def sub(pattern: re.Pattern[str], seg: str, after: str, declaration_only: bool = False) -> str:
+        """Rewrite `pattern` matches in `seg`; `after` is the line's tail."""
+
+        def repl(m: re.Match[str]) -> str:
+            nonlocal count
+            following = seg[m.end():] + after
+            if declaration_only and "←" not in following and "\\u{2190}" not in following:
+                return m.group(0)
+            if embedded and re.search(r"=\s*$", seg[: m.start()]):
+                return m.group(0)
+            if embedded and re.match(r"[ \t]+[\[{]", following):
+                # Another language's code (`export const {x} = …`) has a bare
+                # `=`; a Faber destructuring declaration has an arrow, a head
+                # has neither.
+                if "←" not in following and "\\u{2190}" not in following and bare_equals.search(following):
+                    return m.group(0)
+            count += 1
+            return new
+
+        return pattern.sub(repl, seg)
+
+    def rewrite_line(line: str) -> str:
+        # A selective import keeps `const` (`importa ex "path" fixum a, b`).
+        if import_re.search(line):
+            return line
+        head = head_re.search(line)
+        if head:
+            start = head.end()
+            tail = line[start:]
+            cut = re.search(ergo, tail)
+            seg = tail if not cut else tail[: cut.start()]
+            rest = "" if not cut else tail[cut.start():]
+            line = line[:start] + sub(name_re, seg, rest) + rest
+        return sub(bracket_re, line, "", declaration_only=embedded)
+
+    out_lines = []
+    for line in text.split("\n"):
+        if embedded and "\\n" in line:
+            # A Rust string with escaped newlines holds several Faber lines.
+            line = "\\n".join(rewrite_line(part) for part in line.split("\\n"))
+        else:
+            line = rewrite_line(line)
+        out_lines.append(line)
+    return "\n".join(out_lines), count
+
+
+def rewrite_fields(text: str, loc: str, embedded: bool = False) -> tuple[str, int]:
+    """Retired genus member words, at member level inside genus bodies.
+
+    A ``genus`` body holds fields and methods only, so a word at member-start
+    position of the body's own brace level is a member modifier:
+
+    * the retired read-only field word (``const`` / ``fixum``) with NO ``=``
+      on its line becomes the let word; with ``=`` it is the type-level
+      constant (``const T X = e``) and stays;
+    * the retired ``static`` / ``generis`` becomes the constant word
+      (``const`` / ``fixum``).
+
+    Nested levels (method bodies, default literals) are never touched, and
+    neither are ``discretio`` variant fields, which carry no modifier.
+
+    The scan skips string literals and, for .fab sources, ``#`` comments, so
+    braces inside them cannot shift the depth. Embedded sources (Rust,
+    Markdown) also treat the escape backslash-n as a line break and
+    backslash-quote as a quote.
+    """
+    old = OLD_WORDS[loc][0]
+    old_var = OLD_WORDS[loc][2]
+    let_word, mut_word, _p = NEW_WORDS[loc]
+    const_word = KW[loc]["fixum"]
+    static_word = KW[loc]["generis"]
+    genus_re = re.compile(
+        r"(?:(?<![\w.])|(?<=\\n))"
+        + re.escape(KW[loc]["genus"])
+        + r"[ \t]+[^\W\d][^{}\n\\\"]*\{"
+    )
+    words = {static_word: const_word}
+    if old != let_word:
+        words[old] = let_word
+    if old_var != mut_word:
+        words[old_var] = mut_word
+    word_re = re.compile(
+        "(" + "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True)) + r")(?=[ \t]+[^\s=])"
+    )
+    edits: list[tuple[int, str, str]] = []
+    pos = 0
+    n = len(text)
+
+    def has_initializer(at: int) -> bool:
+        end = n
+        for marker in ("\n",) + (("\\n", '"') if embedded else ()):
+            hit = text.find(marker, at)
+            if hit >= 0:
+                end = min(end, hit)
+        return "=" in text[at:end]
+
+    while True:
+        m = genus_re.search(text, pos)
+        if not m:
+            break
+        i = m.end()
+        depth = 1
+        at_start = True
+        while i < n and depth > 0:
+            c = text[i]
+            if c in " \t":
+                i += 1
+                continue
+            if at_start and depth == 1:
+                hit = word_re.match(text, i)
+                if hit:
+                    word = hit.group(1)
+                    # The retired read-only word (`const` / `fixum`) is a
+                    # field modifier only without an initializer; the static
+                    # word always becomes the constant; the retired mutable
+                    # word (`var`) always becomes the mut word.
+                    if word == old_var or word == static_word or not has_initializer(hit.end()):
+                        edits.append((i, word, words[word]))
+            at_start = False
+            if c == "\n":
+                at_start = depth == 1
+            elif c == "\\":
+                nxt = text[i + 1] if i + 1 < n else ""
+                if embedded and nxt == "n":
+                    at_start = depth == 1
+                    i += 2
+                    continue
+                if embedded and nxt == '"':
+                    close = text.find('\\"', i + 2)
+                    i = (close + 2) if close >= 0 else i + 2
+                    continue
+                i += 2
+                continue
+            elif c == '"':
+                j = i + 1
+                while j < n and text[j] != '"':
+                    j += 2 if text[j] == "\\" else 1
+                i = j + 1
+                continue
+            elif c == "#" and not embedded:
+                while i < n and text[i] != "\n":
+                    i += 1
+                continue
+            elif c == "{":
+                depth += 1
+                at_start = depth == 1
+            elif c == "}":
+                depth -= 1
+            i += 1
+        pos = max(i, m.end())
+    for at, word, new in reversed(edits):
+        text = text[:at] + new + text[at + len(word):]
+    return text, len(edits)
+
+
+def apply_locale(
+    text: str,
+    loc: str,
+    embedded: bool = False,
+    binders_only: bool = False,
+    markers: bool = True,
+) -> tuple[str, int]:
+    """All rewrites for one locale's old words.
+
+    `markers=False` leaves the parameter / call-site marker word alone: prose
+    snippets (comments, frontmatter strings) carry English `(in …)` asides.
+    """
+    old_const, _old_let, old_var, old_in = OLD_WORDS[loc]
+    new_let, new_mut, _new_param = NEW_WORDS[loc]
+    total = 0
+    text, n = rewrite_binders(text, loc, embedded)
+    total += n
+    text, n = rewrite_fields(text, loc, embedded)
+    total += n
+    text, n = rewrite_short_decl(text, loc, embedded)
+    total += n
+    if binders_only:
+        return text, total
+    text, n = rewrite_runtime_const(text, old_const, new_let)
+    total += n
+    text, n = rewrite_short_decl(text, loc, embedded)
+    total += n
+    text, n = rewrite_var_local(text, old_var, new_mut)
+    total += n
+    for word in (old_in, *(() if embedded else OLD_MARKER_EXTRA.get(loc, ()))):
+        if not markers:
+            break
+        text, n = rewrite_mut_marker(text, word, new_mut, embedded=embedded)
+        total += n
+    if not embedded:
+        text, n = rewrite_deferred(text, loc, OLD_SIZE_WORDS[loc])
+        total += n
+    return text, total
+
+
+def apply_embedded(text: str, binders_only: bool = False) -> tuple[str, int]:
+    """en + la pairs for Faber embedded in Rust sources and Markdown fences."""
+    # Comment lines are blanked first so the word patterns cannot match Rust
+    # prose; the rewritten text is re-assembled against the original lines so
+    # comments survive byte for byte.
+    original_lines = text.split("\n")
+    stripped = "\n".join(
+        "" if "//" in line else line for line in original_lines
+    )
+    total = 0
+    for loc in ("en", "la"):
+        stripped, n = apply_locale(stripped, loc, embedded=True, binders_only=binders_only)
+        total += n
+    if not total:
+        return text, 0
+    new_lines = stripped.split("\n")
+    merged = [
+        # A line blanked as a comment keeps its original text; every other
+        # line takes the rewrite. Patterns are line-local (`\n` is excluded
+        # from every body class), so the line count never changes.
+        orig if (orig and not new) else new
+        for orig, new in zip(original_lines, new_lines)
+    ]
+    return "\n".join(merged), total
+
+
+def _distinctive_words() -> dict[str, frozenset[str]]:
+    """Per locale, the keyword / type spellings no other locale shares."""
+    spell: dict[str, set[str]] = {}
+    for loc in LOCALES:
+        pack = tomllib.loads((PACK_DIR / loc / "pack.toml").read_text("utf-8"))
+        words = set(pack["keywords"].values())
+        words.update(v for v in pack.get("types", {}).values() if isinstance(v, str))
+        spell[loc] = {w for w in words if re.fullmatch(r"[^\W\d]\w*", w)}
+    return {
+        loc: frozenset(
+            w for w in spell[loc] if not any(w in spell[o] for o in LOCALES if o != loc)
+        )
+        for loc in LOCALES
+    }
+
+
+DISTINCT = _distinctive_words()
+
+
+def detect_locale(text: str) -> str:
+    """Best-guess locale of a .fab file with no frontmatter and no manifest.
+
+    Counts the tokens of the code (comment lines and string literals dropped)
+    that are spelled only by one locale's pack; the locale with the most hits
+    wins, and ``en`` wins ties and the no-evidence case.
+    """
+    code = "\n".join(
+        "" if line.lstrip().startswith("#") else line for line in text.split("\n")
+    )
+    code = re.sub(r'"(?:[^"\\\n]|\\.)*"', '""', code)
+    tokens = re.findall(r"[^\W\d]\w*", code)
+    scores = {loc: sum(1 for t in tokens if t in DISTINCT[loc]) for loc in LOCALES}
+    best = max(LOCALES, key=lambda loc: (scores[loc], loc == "en"))
+    return best if scores[best] > 0 else "en"
+
+
+def file_locale(path: Path, text: str) -> str:
+    m = FRONTMATTER.match(text)
+    if m:
+        loc = FRONTMATTER_LOCALE.search(m.group(1))
+        if loc and loc.group(1) in OLD_WORDS:
+            return loc.group(1)
+    d = path.resolve().parent
+    while len(d.parts) > 1:
+        manifest = d / "faber.toml"
+        if manifest.is_file():
+            try:
+                t = tomllib.loads(manifest.read_text("utf-8"))
+            except tomllib.TOMLDecodeError:
+                return "en"
+            for sec in ("locale", "reader"):
+                loc = t.get(sec, {}).get("locale")
+                if loc in OLD_WORDS:
+                    return loc
+            return "en"
+        d = d.parent
+    return detect_locale(text)
+
+
+FENCE = re.compile(r"(```+)[ \t]*(?:fab|faber)\b[^\n]*\n(.*?)\n?```+", re.S)
+
+
+INLINE_CODE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
+
+
+def rewrite_inline_binders(text: str) -> tuple[str, int]:
+    """Binder positions inside inline code spans (`itera ex xs fixum x`).
+
+    Only prose outside fences is scanned, and only the binder rewrite runs:
+    a span that merely names a retired word (`fixum`) has no binder shape.
+    """
+    total = 0
+
+    def repl(m: re.Match[str]) -> str:
+        nonlocal total
+        span = m.group(1)
+        for loc in ("en", "la"):
+            span, n = rewrite_binders(span, loc, embedded=True)
+            total += n
+        return "`" + span + "`"
+
+    return INLINE_CODE.sub(repl, text), total
+
+
+def rewrite_markdown(text: str) -> tuple[str, int]:
+    """Rewrite every ```fab / ```faber fence body with the embedded pairs.
+
+    Inline code spans outside the fences get the binder rewrite only.
+    """
+    total = 0
+    out = []
+    last = 0
+    for m in FENCE.finditer(text):
+        prose, n = rewrite_inline_binders(text[last:m.start(2)])
+        total += n
+        out.append(prose)
+        body, n = apply_embedded(m.group(2))
+        total += n
+        out.append(body)
+        last = m.end(2)
+    prose, n = rewrite_inline_binders(text[last:])
+    total += n
+    out.append(prose)
+    return "".join(out), total
+
+
+def is_comment_line(line: str) -> bool:
+    """A Faber line comment: `#` first on its line (the lexer has no other form)."""
+    return line.lstrip().startswith("#")
+
+
+BACKTICK_SPAN = re.compile(r"`([^`\n]+)`")
+
+
+def rewrite_snippet(snip: str, loc: str) -> tuple[str, int]:
+    """Full rewrite of a short code snippet (a `syntax` value or a code span)."""
+    snip, n = apply_locale(snip, loc, markers=False)
+    return snip, n
+
+
+def rewrite_alternations(text: str, loc: str) -> tuple[str, int]:
+    """``<const|var>`` / ``('fixum' | 'varia')`` placeholders → the new pair.
+
+    Both orders, with optional quotes around each word, so grammar sketches in
+    comments name the binder words that exist now (``<let|mut>``, ``sit|varia``).
+    """
+    old_const, _l, old_var, _i = OLD_WORDS[loc]
+    new_let, new_mut, _p = NEW_WORDS[loc]
+    count = 0
+
+    def pair(first: str, second: str, new_first: str, new_second: str) -> None:
+        nonlocal text, count
+        pat = re.compile(
+            r"(?<![\w.])(['\"]?)" + re.escape(first) + r"(['\"]?[ \t]*\|[ \t]*['\"]?)"
+            + re.escape(second) + r"(?![\w])"
+        )
+
+        def repl(m: re.Match[str]) -> str:
+            nonlocal count
+            count += 1
+            return m.group(1) + new_first + m.group(2) + new_second
+
+        text = pat.sub(repl, text)
+
+    if (old_const, old_var) != (new_let, new_mut):
+        pair(old_const, old_var, new_let, new_mut)
+        pair(old_var, old_const, new_mut, new_let)
+    return text, count
+
+
+def prose_locales(loc: str) -> tuple[str, ...]:
+    """Locales whose old words can appear in a comment of a `loc` file.
+
+    Corpus header comments quote the canonical Latin keywords next to the
+    file's own locale, so the file locale, `en` and `la` all run.
+    """
+    return tuple(dict.fromkeys((loc, "en", "la")))
+
+
+def rewrite_prose_code(text: str, loc: str) -> tuple[str, int]:
+    """Code shown in prose (a comment line or a frontmatter string).
+
+    * the arrow-bearing declarations, binder heads and ``a|b`` binder-word
+      placeholders rewrite anywhere in the text, for the file's locale and
+      for the canonical ``en`` / ``la`` words quoted beside it;
+    * a backtick span is a code snippet: the full rewrite runs inside it in
+      the file's locale (deferred declarations included, the call-site marker
+      never: English `(in …)` asides live in spans too), and a span that is exactly the retired mutable word becomes
+      the mut word;
+    * the call-site marker never rewrites in prose: `(in …)` in a comment or
+      a frontmatter string is an English aside.
+    """
+    total = 0
+    for L in prose_locales(loc):
+        old_const, _l, old_var, _i = OLD_WORDS[L]
+        new_let, new_mut, _p = NEW_WORDS[L]
+        text, n = rewrite_binders(text, L)
+        total += n
+        text, n = rewrite_runtime_const(text, old_const, new_let)
+        total += n
+        text, n = rewrite_var_local(text, old_var, new_mut)
+        total += n
+        text, n = rewrite_short_decl(text, L, embedded=True)
+        total += n
+        text, n = rewrite_alternations(text, L)
+        total += n
+
+    old_var = OLD_WORDS[loc][2]
+    new_mut = NEW_WORDS[loc][1]
+
+    def span(m: re.Match[str]) -> str:
+        nonlocal total
+        body = m.group(1)
+        if old_var != new_mut and body == old_var:
+            total += 1
+            return "`" + new_mut + "`"
+        body, n = rewrite_snippet(body, loc)
+        total += n
+        return "`" + body + "`"
+
+    return BACKTICK_SPAN.sub(span, text), total
+
+
+SYNTAX_LINE = re.compile(r'^(syntax\s*=\s*")(.*)(")\s*$')
+
+
+def rewrite_frontmatter_line(line: str, loc: str) -> tuple[str, int]:
+    """A frontmatter line: the `syntax` value is a code snippet, the rest prose."""
+    line, total = rewrite_prose_code(line, loc)
+    m = SYNTAX_LINE.match(line)
+    if m:
+        value, n = rewrite_snippet(m.group(2), loc)
+        total += n
+        line = m.group(1) + value + m.group(3)
+    return line, total
+
+
+def rewrite_fab(text: str, loc: str, binders_only: bool, comments: bool) -> tuple[str, int]:
+    """Rewrite one .fab source in locale `loc`.
+
+    Comment lines (a `#` first on the line) are never part of the code pass,
+    so prose such as ``# … (in n items)`` can never read as a call-site
+    marker. With `comments`, code shown in comments and in frontmatter
+    strings rewrites too (see :func:`rewrite_prose_code`) — unless the file
+    is a reject exemplar whose code keeps a retired spelling on purpose: its
+    explanation text must stay correct about what is retired.
+    """
+    lines = text.split("\n")
+    fm = FRONTMATTER.match(text)
+    body_start = text[: fm.end()].count("\n") + 1 if fm else 0
+    is_comment = [i >= body_start and is_comment_line(line) for i, line in enumerate(lines)]
+    code = "\n".join("" if c else line for c, line in zip(is_comment, lines))
+    new_code, total = apply_locale(code, loc, binders_only=binders_only)
+    new_lines = new_code.split("\n")
+    assert len(new_lines) == len(lines), "rewrite changed the line count"
+    out = [line if c else new for c, line, new in zip(is_comment, lines, new_lines)]
+    if comments:
+        body = "\n".join(code.split("\n")[body_start:])
+        keeps_retired = binders_only and apply_locale(body, loc)[1] > 0
+        if not keeps_retired:
+            for i, line in enumerate(out):
+                if is_comment[i]:
+                    out[i], n = rewrite_prose_code(line, loc)
+                    total += n
+                elif i < body_start:
+                    out[i], n = rewrite_frontmatter_line(line, loc)
+                    total += n
+    return "\n".join(out), total
+
+
+FAB_SUFFIXES = {".fab", ".proba"}
+
+
+# Rust fixtures that exist to spell the retired words (the parser's
+# retirement tests): the tool must not migrate the words they prove retired.
+RETIRED_WORD_FIXTURES = {
+    "crates/radix-parser/src/mod_test.rs",
+}
+
+# Fixtures that teach the retirement diagnostics themselves, binders
+# included: the tool leaves them alone entirely.
+RETIRED_WORD_FIXTURES_FULL = {
+    "crates/radix-parser/src/binding_words_test.rs",
+    "crates/radix-parser/src/field_modifier_test.rs",
+    "crates/radix-parser/src/static_decl_test.rs",
+}
+
+
+def migrate_file(path: Path, mode: str, check: bool, comments: bool = False) -> int:
+    try:
+        text = path.read_text("utf-8")
+    except (UnicodeDecodeError, OSError):
+        return 0
+    if mode == "fab":
+        if path.suffix not in FAB_SUFFIXES and not path.name.endswith(".format.expected"):
+            return 0
+        # A reject exemplar is a diagnostic fixture: several teach the
+        # retirement diagnostics themselves and keep the old declaration
+        # words on purpose; their binder positions still migrate, since a binder that
+        # keeps the retired word would raise the binder diagnostic ahead of
+        # the one the exemplar teaches.
+        head = text[:800]
+        reject = bool(re.search(r'^kind\s*=\s*"reject"', head, re.M))
+        # The exemplar that teaches the retired binder keeps its binder.
+        if re.search(
+            r'^diagnostic\s*=\s*"PARSE010:(?:binder_fixum_retired|static_member_retired|binding_type_slot_required)"',
+            head,
+            re.M,
+        ):
+            return 0
+        new_text, n = rewrite_fab(
+            text, file_locale(path, text), binders_only=reject, comments=comments
+        )
+    elif mode == "rust":
+        if path.suffix != ".rs":
+            return 0
+        try:
+            rel = path.resolve().relative_to(REPO_ROOT).as_posix()
+        except ValueError:
+            rel = path.as_posix()
+        if rel in RETIRED_WORD_FIXTURES_FULL:
+            return 0
+        # Those fixtures spell the retired declaration words on purpose, but
+        # their binder positions still migrate.
+        new_text, n = apply_embedded(text, binders_only=rel in RETIRED_WORD_FIXTURES)
+    elif mode == "md":
+        if path.suffix != ".md":
+            return 0
+        new_text, n = rewrite_markdown(text)
+    else:  # pragma: no cover - argparse guards
+        raise AssertionError(mode)
+    if n and not check:
+        path.write_text(new_text, "utf-8")
+    return n
+
+
+def walk(root: Path, mode: str) -> list[Path]:
+    skip_parts = {".git", "target", "node_modules", ".vivi", ".tugboat"}
+    suffixes = {
+        "fab": FAB_SUFFIXES | {".expected"},
+        "rust": {".rs"},
+        "md": {".md"},
+    }[mode]
+    out = []
+    for p in sorted(root.rglob("*")):
+        if not p.is_file():
+            continue
+        # Judge only the path below the walk root: a root that itself sits under a skipped name
+        # (a scratch tree in a job slot's `.vivi/tmp`, a checkout under some `target/`) must still
+        # be walked, or every file is skipped and the rewrite silently does nothing.
+        if skip_parts.intersection(p.relative_to(root).parts):
+            continue
+        if p.suffix in suffixes and (p.suffix != ".expected" or p.name.endswith(".format.expected")):
+            out.append(p)
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Rewrite retired Faber binding-word spellings (idempotent)."
+    )
+    parser.add_argument("--mode", choices=("fab", "rust", "md"), default="fab")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="exit 1 when anything is left to rewrite; write nothing",
+    )
+    parser.add_argument(
+        "--comments",
+        action="store_true",
+        help="fab mode: also rewrite code shown in comments and frontmatter strings",
+    )
+    parser.add_argument(
+        "--root",
+        default=str(REPO_ROOT),
+        help="tree to walk when no PATH is given (default: this repo)",
+    )
+    parser.add_argument("paths", nargs="*", help="files or directories (default: --root)")
+    args = parser.parse_args(argv)
+
+    targets: list[Path] = []
+    if args.paths:
+        for raw in args.paths:
+            p = Path(raw)
+            if p.is_dir():
+                targets.extend(walk(p, args.mode))
+            elif p.is_file():
+                targets.append(p)
+    else:
+        targets = walk(Path(args.root), args.mode)
+
+    total = 0
+    files = 0
+    for path in targets:
+        n = migrate_file(path, args.mode, args.check, args.comments)
+        if n:
+            files += 1
+            print(f"{n:5d}  {path}")
+        total += n
+    state = "left to rewrite" if args.check else "rewritten"
+    print(f"TOTAL {total} sites in {files} files {state}")
+    if args.check and total:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

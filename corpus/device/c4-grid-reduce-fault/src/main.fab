@@ -1,0 +1,65 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# C4-9 / U9: the index fault inside a whole-grid reduction helper.
+#
+#   faber run --device metal radix/corpus/acceptance/c4-grid-reduce-fault -- <shift>
+#
+# `table_sum`: the reduction term calls `look`, a helper that reads the
+# captured four-element `table` at an index taken from data (`idx[i] = shift +
+# i`, three elements). With shift 0 every read is in range and the program
+# prints the same lines on every device. With shift 2 the third element reads
+# `table[4]`: the helper has no lane to prove the index, so the kernel carries
+# the bounds compare and a fault slot, and the run ends with
+# E_DEVICE_KERNEL_FAULT naming the kernel (Metal also names element 2, the lowest
+# faulting element; `--device cpu` reports its own chunk lane). CUDA uses the
+# same guarded helper fault channel. Source-level group-key tensor reads are
+# proven at compile time and carry no redundant device bounds guard.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-grid-reduce-fault -- 0
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+# Reference shift 0 (the clean reduction through the helper); the
+# in-helper index fault at nonzero shift is the device fault oracle.
+kernel look(tensor<f32, [4]> t, i32 k) → f32 {
+    return t[[k]]
+}
+
+@ public
+kernel table_sum<size N>(tensor<i32, [N]> idx, tensor<f32, [4]> table, mut tensor<f32, [4]> out) → void {
+    out[0] ← reduce via sum from idx at [i] thread lane let k {
+        return look(table, k)
+    }
+}
+
+@ cli { name = "c4-grid-reduce-fault" }
+@ operand { type = int, binding = shift }
+main args args {
+    let int shift ← args.shift
+    mut tensor<i32, [3]> idx ← ti32[3] {}
+
+    for exclusive 3 let i {
+        idx[[i]] ← (i + shift) ↦ i32
+    }
+
+    mut tensor<f32, [4]> table ← tf32[4] {}
+
+    for exclusive 4 let k {
+        table[[k]] ← 10.0
+    }
+
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    table_sum(idx, table, mut out)
+    console.out ⇇ "§\n"( out[[0]])
+}
+
++++ text stdout
+30.0

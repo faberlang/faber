@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_conversio_test.rs::absent_direct_row_suggests_a_named_helper_when_available"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+discretio A {
+    Failed
+}
+
+discretio B {
+    FromA
+}
+
+discretio C {
+    FromB
+}
+
+@ conversio
+functio a_to_c(A err) → C {
+    redde finge FromB ∷ C
+}
+
+@ conversio
+functio b_to_c(B err) → C {
+    redde finge FromB ∷ C
+}
+
+functio source() → vacuum ⇥ B {
+}
+
+functio target() → vacuum ⇥ C {
+    redde source()
+}

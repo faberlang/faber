@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn make() → list<int, [4]> { return [3] }
+main {
+    let none missing ← null
+    let list<int, [4]> ∪ none fresh ← when true then missing else make()
+    mut list<int, [4]> ∪ none target ← null
+    target ← when false then missing else make()
+}

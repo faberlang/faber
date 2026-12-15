@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+import from "norma:text"
+import from "norma:json"
+
+main {
+    console.print(text.reverse("roma"))
+
+    mut string output ← ""
+
+    do {
+        let json doc ← json.parse("{\"n\":42}")
+        output ← json.stringify(doc)
+    }
+    catch err {
+        output ← "parse failed"
+    }
+
+    console.print(output)
+}
+
++++ text stdout
+amor
+{"n":42}

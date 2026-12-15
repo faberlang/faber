@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bounded_capacity_slot_test.rs::ascii_hole_rejects_bare_multi_byte"
+locale = "la"
+diagnostics = ["E0877"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit ascii[_] c ← 'ab'
+    console.out ⇇ "§\n"( c)
+}

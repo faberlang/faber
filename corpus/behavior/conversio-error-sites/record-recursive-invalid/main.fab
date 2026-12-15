@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "value to record conversion failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ json
+class Node {
+    mut bool active
+    mut Node ∪ none next
+}
+
+main {
+    let json input ← { "active": true, "next": { "active": "bad" } }
+    let Node result ← input ↦ Node
+    console.out ⇇ "§\n"(result.active)
+}

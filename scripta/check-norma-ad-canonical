@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Reject legacy block-local `ad` collect boilerplate in Norma source.
+#
+# Canonical inbound wrappers: `redde ad 'module:verb' (opener) ↦ T`
+# (or `fixum _ ← ad ... ↦ T` when the function returns numquam).
+#
+# WHY: sermo-norma-expansion migrated collect arms to expression materialization;
+# block `tuus<T>` arms belong in exempla only until outbound sink ships.
+set -euo pipefail
+
+RG="${RG_BIN:-rg}"
+command -v "$RG" >/dev/null 2>&1 || {
+  echo "check-norma-ad-canonical: required tool '$RG' (ripgrep) is not installed" >&2
+  exit 2
+}
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+cd "$REPO_ROOT"
+
+ROOT="$REPO_ROOT/lib/norma/src"
+status=0
+
+if [[ ! -d "$ROOT" ]]; then
+  echo "norma ad canonical guardrail FAILED: missing Norma source at $ROOT" >&2
+  exit 1
+fi
+
+# Classify one rg run: rc 0 = hits, rc 1 = clean, rc >= 2 = rg itself failed.
+# An rg failure must fail the gate, never read as clean.
+fail_if_matches() {
+  local label="$1"
+  local pattern="$2"
+  local rc
+  set +e
+  "$RG" --no-heading -n "$pattern" "$ROOT" --glob '*.fab'
+  rc=$?
+  set -e
+  if [[ "$rc" -ge 2 ]]; then
+    echo "norma ad canonical guardrail FAILED: rg failed (rc $rc) on pattern: $pattern" >&2
+    exit 1
+  fi
+  if [[ "$rc" -eq 0 ]]; then
+    echo "norma ad canonical guardrail FAILED: $label"
+    status=1
+  fi
+}
+
+fail_if_matches "block-local tuus<T> arm" 'tuus<'
+fail_if_matches "legacy collect boilerplate" 'valor ← frame'
+fail_if_matches 'double-quoted ad route (use asciiLiteral)' 'ad "'
+
+if [[ "$status" -ne 0 ]]; then
+  exit 1
+fi
+
+echo "norma ad canonical guardrail clean"
+exit 0

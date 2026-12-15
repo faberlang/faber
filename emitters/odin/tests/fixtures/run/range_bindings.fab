@@ -1,0 +1,7 @@
+main {
+    for exclusive 3 let i { print 1 }
+
+    for range 2 … 0 let j { print j }
+
+    for inclusive 1 let outer { for exclusive 1 let inner { print outer } }
+}

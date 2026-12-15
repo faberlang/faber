@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::unary_twins_follow_the_range_rule"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "the unary twin follows the range rule" {
+    proba "negativa of i8::MIN is 128" {
+        sit i8 n ← -128
+        adfirma n.negativa() ≡ 128
+    }
+}

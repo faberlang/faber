@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/at_read_test.rs::at_read_tabula_without_a_handler_is_rejected"
+locale = "la"
+diagnostics = ["E1137"]
+
++++ faber
+functio f(tabula<textus, numerus> m) → numerus {
+    redde m.apud("k")
+}

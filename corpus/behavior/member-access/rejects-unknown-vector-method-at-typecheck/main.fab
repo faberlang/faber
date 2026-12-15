@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::rejects_unknown_vector_method_at_typecheck"
+locale = "la"
+diagnostics = ["E0547"]
+
++++ faber
+functio probe(vector<f32, [2]> x) → vector<f32, [2]> { redde x.silu() }

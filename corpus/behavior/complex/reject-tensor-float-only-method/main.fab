@@ -1,0 +1,13 @@
++++ toml
+origin = "issue 5165"
+locale = "en"
+diagnostics = ["E1280"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn lifted(tensor<cf64, [2]> a) → tensor<cf64, [2]> {
+    let _ b ← a.abs()
+    return b.exp()
+}

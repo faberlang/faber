@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "diamond:data"
+import from "diamond:math"
+
+@ public
+fn build() → data.Geometry ∪ none {
+    return data.make(math.Color { value = 1 })
+}

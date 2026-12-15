@@ -1,0 +1,37 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Associated size rows are bodyless contract declarations: the interface
+# keeps them, and an implementing genus satisfies the row by a checked
+# supply (`fixum magnitudo N = 4`, a natural literal, or a forward of the
+# genus's own size parameter).
+implendum Mensuratum {
+    fixum magnitudo N
+    functio lege() → numerus
+}
+
+genus Arca implet Mensuratum {
+    varia numerus pondus
+
+    fixum magnitudo N = 4
+
+    functio lege() → numerus { redde ego.pondus }
+}
+
+functio idem<M implet Mensuratum>(M v) → M {
+    redde v
+}
+
+incipit {
+    sit _ a ← idem(Arca { pondus ← 42 })
+    console.out ⇇ "§\n"(a.lege())
+}
+
++++ text stdout
+42

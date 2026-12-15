@@ -1,0 +1,17 @@
++++ toml
+embed = true
+term = "sort-via-glyph-la"
+kind = "reject"
+category = "sort"
+grammar = ["sort_expr"]
+locale = "la"
+diagnostics = ["E1680"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+functio sorted<via V>(lista<i32> xs) → lista<i32> {
+    redde ordinata via ∑ ex xs
+}

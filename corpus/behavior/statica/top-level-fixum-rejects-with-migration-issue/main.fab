@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/statica_test.rs::top_level_fixum_rejects_with_migration_issue"
+locale = "la"
+diagnostics = ["E1642"]
+
++++ faber
+sit numerus N ← 4

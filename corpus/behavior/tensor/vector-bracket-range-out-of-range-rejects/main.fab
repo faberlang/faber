@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_bracket_test.rs::vector_bracket_range_out_of_range_rejects"
+locale = "la"
+diagnostics = ["E1167"]
+
++++ faber
+functio bad(vector<f32, [4]> v) → vector<f32, [2]> {
+    sit vector<f32, [2]> w ← v[3 ‥ 7]
+    redde w
+}

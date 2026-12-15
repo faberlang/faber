@@ -1,0 +1,21 @@
++++ toml
+locale = "ar"
+summary = "Arabic scatter forwards a localized reduction policy through a generic wrapper."
+
+[case.targets.interpreter]
+
++++ faber
+استورد من "./lib" lib
+
+بداية {
+    ليكن tf32[2, 3] x ← [[10.0, 20.0, 30.0], [40.0, 50.0, 60.0]] ↦ موتر<f32, [2, 3]>
+    ليكن موتر<i32, [2]> ids ← [1, 1] ↦ موتر<i32, [2]>
+    ليكن tf32[2, 2] values ← [[2.0, 3.0], [4.0, 5.0]] ↦ موتر<f32, [2, 2]>
+    ليكن tf32[2, 3] result ← lib.update<عبر المجموع>(x, ids, values)
+    اعرض result[[0, 1]]
+    اعرض result[[1, 1]]
+}
+
++++ text stdout
+25.0
+59.0

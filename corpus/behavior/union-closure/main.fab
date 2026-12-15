@@ -1,0 +1,130 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+type Callback = (int) capture → int
+type PureCallback = (int) pure → int
+type StaticCallback = (int) static → int
+
+fn apply(Callback callback) → int {
+    return callback(8)
+}
+
+fn keep(string ∪ (int) capture → int value) → string ∪ (int) capture → int {
+    return value
+}
+
+main {
+    let int offset ← 4
+    let string ∪ (int) capture → int callable ← fn (int n) capture → int ∴ n + offset
+
+    if callable ⊨ string {
+        console.out ⇇ "§\n"(callable)
+    }
+    else {
+        console.out ⇇ "§\n"(callable(3))
+        console.out ⇇ "§\n"(apply(callable))
+        let string ∪ (int) capture → int again ← keep(callable)
+
+        if again ⊨ string {
+            console.out ⇇ "§\n"(again)
+        }
+        else {
+            console.out ⇇ "§\n"(again(7))
+        }
+    }
+
+    let (int) capture → int callback ← fn (int n) capture → int ∴ n + offset
+    let string ∪ Callback stored ← callback
+    console.out ⇇ "§\n"(stored)
+    let string ∪ (int) capture → int returned ← keep(stored)
+
+    if returned ⊨ string {
+        console.out ⇇ "§\n"(returned)
+    }
+    else {
+        console.out ⇇ "§\n"(returned(5))
+    }
+
+    let string ∪ (int) capture → int direct ← keep(fn (int n) capture → int ∴ n + offset)
+
+    if direct ⊨ string {
+        console.out ⇇ "§\n"(direct)
+    }
+    else {
+        console.out ⇇ "§\n"(direct(6))
+    }
+
+    let (int) pure static → int pure_callback ← fn (int n) pure static → int ∴ n + 2
+    let string ∪ (int) → int widened ← pure_callback
+
+    if widened ⊨ string {
+        console.out ⇇ "§\n"(widened)
+    }
+    else {
+        console.out ⇇ "§\n"(widened(8))
+    }
+
+    let string ∪ (int) → int literal ← fn (int n) pure static → int ∴ n + 3
+
+    if literal ⊨ string {
+        console.out ⇇ "§\n"(literal)
+    }
+    else {
+        console.out ⇇ "§\n"(literal(8))
+    }
+
+    let int ∪ Callback number ← 42
+
+    if number ⊨ int {
+        console.out ⇇ "§\n"(number + 1)
+    }
+    else {
+        console.out ⇇ "§\n"(number(6))
+    }
+
+    let bool ∪ Callback flag ← true
+    console.out ⇇ "§\n"(flag)
+    let float ∪ Callback fraction ← 2.0
+    console.out ⇇ "§\n"(fraction)
+    let PureCallback ∪ StaticCallback modifiers ← fn (int n) pure → int ∴ n + 1
+    console.out ⇇ "§\n"(modifiers)
+    let PureCallback ∪ StaticCallback static_modifiers ← fn (int n) static → int ∴ n + 2
+    console.out ⇇ "§\n"(static_modifiers)
+    let char ch ← 'x'
+    let char ∪ Callback letter ← ch
+    console.out ⇇ "§\n"(letter)
+
+    let string ∪ (int) capture → int text ← "hello"
+    console.out ⇇ "§\n"(text)
+
+    if text ⊨ string {
+        console.out ⇇ "§\n"(text)
+    }
+    else {
+        console.out ⇇ "§\n"(text(3))
+    }
+}
+
++++ text stdout
+7
+12
+11
+<closure>
+9
+10
+10
+11
+43
+true
+2.0
+<closure>
+<closure>
+x
+hello
+hello

@@ -1,0 +1,6 @@
++++ toml
+locale = "la"
+diagnostics = ["E1811"]
+
++++ faber
+incipit { sit numerus x ← 1 fac generis { sit () captura → numerus f ← functio () captura → numerus ∴ x } }

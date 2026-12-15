@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_expande_allows_inserted_and_singleton_stretch_axes"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<numerus, [3]> row ← vacua
+    sit tensor<numerus, [1, 3]> inserted ← row.expande([1, 3])
+    sit tensor<numerus, [4, 3]> broadcast ← inserted.expande([4, 3])
+    console.out ⇇ "§\n"(broadcast.longitudo())
+}

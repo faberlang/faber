@@ -1,0 +1,57 @@
++++ toml
+embed = true
+locale = "en"
+term = "reducta-ops-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_op", "reducta_group", "reducta_body"]
+canonical = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn total(tf32[4] a) → f32 {
+    return reduce via product from a
+}
+
+fn big(tf32[4] a) → int {
+    return reduce via count from a at [i] let s {
+        return s ≻ 2.0
+    }
+}
+
+fn all_pos(tf32[4] a) → bool {
+    return reduce via all from a at [i] let s {
+        return s ≻ 0.5
+    }
+}
+
+fn some_huge(tf32[4] a) → bool {
+    return reduce via any from a at [i] let s {
+        return s ≻ 3.5
+    }
+}
+
+fn peak(tf32[4] a) → f32 {
+    return reduce via max from a at [i]
+}
+
+main {
+    let list<f32> flat ← [3.0, 1.0, 3.0, 2.0]
+    let tf32[4] a ← flat ↦ tensor<f32, [4]>
+    console.out ⇇ "§\n"(total(a))
+    console.out ⇇ "§\n"(big(a))
+    console.out ⇇ "§\n"(all_pos(a))
+    console.out ⇇ "§\n"(some_huge(a))
+    console.out ⇇ "§\n"(peak(a))
+}
+
++++ text stdout
+18.0
+2
+true
+false
+3.0

@@ -1,0 +1,100 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# =============================================================================
+# faber-emit-haskell — pure-Faber external emit plugin targeting Haskell 2010
+# =============================================================================
+
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:sexp"
+
+import from "./emit"
+
+import from "./fast_sexp"
+
+import from "./protocol"
+
+fn load_input(list<string> args) → fast_sexp.LoadResult {
+    if args.length() ≽ 2 and args[1] ≢ "-" {
+        let string path ← args[1]
+        mut string document ← ""
+
+        do {
+            document ← fs.read_file<string>(path)
+        }
+        catch err {
+            let _ ? ← err
+            protocol.write_refusal("refusal", "io", "haskell_io_error", "io", "failed to read §"(path))
+            process.exit_process(66)
+        }
+
+        return fast_sexp.parse_document_text(document)
+    }
+
+    return fast_sexp.parse_document_stdin()
+}
+
+main {
+    let list<string> args ← process.argv()
+
+    if args.length() ≺ 1 {
+        console.warn_line("usage: faber-emit-haskell <capabilities | emit [path|-]>")
+        process.exit_process(64)
+    }
+
+    let string cmd ← args[0]
+
+    if cmd ≡ "capabilities" or cmd ≡ "--capabilities" {
+        do {
+            console.write_line(protocol.capabilities_json())
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(1)
+        }
+
+        process.exit_process(0)
+    }
+
+    if cmd ≢ "emit" {
+        console.warn_line("usage: faber-emit-haskell <capabilities | emit [path|-]>")
+        process.exit_process(64)
+    }
+
+    let fast_sexp.LoadResult parsed ← load_input(args)
+
+    if ¬parsed.ok {
+        if parsed.err_stage ≡ "section" {
+            protocol.write_refusal("refusal", "section", "haskell_section_error", "hir-section", parsed.err_msg)
+        }
+        else {
+            protocol.write_refusal("refusal", "sexp", "haskell_sexp_error", "hir-sexp", parsed.err_msg)
+        }
+
+        process.exit_process(65)
+    }
+
+    let sexp.Tree tree ← parsed.tree
+    let emit.EmitOutput res ← emit.emit_hir_tree(tree)
+
+    if ¬res.ok {
+        let string cat ← when res.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"
+        protocol.write_refusal("refusal", cat, res.err_issue, res.err_shape, res.err_msg)
+        process.exit_process(2)
+    }
+
+    do {
+        console.write_partial(res.code)
+    }
+    catch err {
+        let _ ? ← err
+        process.exit_process(1)
+    }
+}

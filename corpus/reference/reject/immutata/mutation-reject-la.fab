@@ -1,0 +1,18 @@
++++ toml
+embed = true
+term = "immutata"
+kind = "reject"
+grammar = ["functio_decl", "func_modifier"]
+category = "function"
+canonical = false
+summary = "Readonly callable constraint violation."
+syntax = "functio inspice(numerus x) immutata → numerus { x ↑ redde x }"
+locale = "la"
+no_expected = "rejects"
+diagnostic = "E0988"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio inspice(numerus x) immutata → numerus { x ↑ redde x }

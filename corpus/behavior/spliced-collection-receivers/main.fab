@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn list_source() → list<int> {
+    console.out ⇇ "§\n"("contains receiver")
+    return [2, 4]
+}
+
+fn map_source() → map<string, int> {
+    console.out ⇇ "§\n"("keys receiver")
+    return { "alpha": 1 }
+}
+
+main {
+    console.out ⇇ "§\n"(list_source().contains(4))
+    console.out ⇇ "§\n"(map_source().keys())
+}
+
++++ text stdout
+contains receiver
+true
+keys receiver
+["alpha"]

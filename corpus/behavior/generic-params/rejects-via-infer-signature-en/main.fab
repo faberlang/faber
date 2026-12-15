@@ -1,0 +1,7 @@
++++ toml
+locale = "en"
+diagnostics = ["E0704"]
+
++++ faber
+class Box<via V> { mut int value }
+fn use_box(Box<via _> box) → int { return 0 }

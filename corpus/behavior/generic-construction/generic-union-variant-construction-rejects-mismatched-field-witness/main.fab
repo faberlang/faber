@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_construction_test.rs::generic_union_variant_construction_rejects_mismatched_field_witness"
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+discretio Cista<T> {
+    Plena { T res }
+}
+
+functio facere() → Cista<numerus> {
+    redde finge Plena { res = "x" } ∷ Cista<numerus>
+}

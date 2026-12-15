@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A record-element tensor (`tensor<Block, [1]>`) reinterpreted from raw
+# little-endian bytes (`via le`) decodes a `d64` field and a lane kernel
+# writes it into a `d64` tensor.
+
+@ public
+class Block {
+    let d64 price
+}
+
+@ public
+kernel k(tensor<Block, [1]> blocks, mut tensor<d64, [1]> out) → void {
+    for from blocks at [i] thread lane let b {
+        out[[i]] ← b.price
+    }
+}
+
+main {
+    let list<b8> raw ← |00 e1 f5 05 00 00 00 00|
+    let tensor<Block, [1]> blocks ← raw ↦ tensor<Block, [1]> via le
+    mut tensor<d64, [1]> out ← td64[1] {}
+    k(blocks, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+}
+
++++ text stdout
+1

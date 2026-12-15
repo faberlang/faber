@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::non_numeric_lista_ordering_is_still_refused"
+locale = "la"
+diagnostics = ["E1208"]
+
++++ faber
+functio ordered(lista<textus> a, lista<textus> b) → lista<bivalens> {
+    redde a ≺ b
+}

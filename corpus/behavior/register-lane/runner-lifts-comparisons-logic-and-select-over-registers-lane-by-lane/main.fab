@@ -1,0 +1,72 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_lifts_comparisons_logic_and_select_over_registers_lane_by_lane"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit vector<i32, [3]> a ← [1, 5, 3] ↦ vector<i32, [3]>
+    sit vector<i32, [3]> b ← [4, 5, 2] ↦ vector<i32, [3]>
+    sit vector<bivalens, [3]> lt ← a ≺ b
+    console.out ⇇ "§\n"(lt)
+    console.out ⇇ "§\n"(a ≽ 3)
+    console.out ⇇ "§\n"(3 ≻ a)
+    console.out ⇇ "§\n"(a.eq(b))
+    console.out ⇇ "§\n"(a.neq(b))
+    console.out ⇇ "§\n"(lt et a ≽ 3)
+    console.out ⇇ "§\n"(lt aut a ≽ 3)
+    console.out ⇇ "§\n"(¬ lt)
+    console.out ⇇ "§\n"(ubi lt ergo a secus b)
+    console.out ⇇ "§\n"(ubi lt ergo 9 secus a)
+    console.out ⇇ "§\n"(a ≡ b)
+    console.out ⇇ "§\n"(a ≢ b)
+    console.out ⇇ "§\n"(a ≡ a)
+    sit matrix<i32, [2, 2]> m ← [[1, 5], [3, 4]] ↦ matrix<i32, [2, 2]>
+    sit matrix<i32, [2, 2]> n ← [[4, 5], [2, 4]] ↦ matrix<i32, [2, 2]>
+    sit matrix<bivalens, [2, 2]> low ← m ≺ n
+    console.out ⇇ "§\n"(low)
+    console.out ⇇ "§\n"(m ≽ 3)
+    console.out ⇇ "§\n"(3 ≻ m)
+    console.out ⇇ "§\n"(m.eq(n))
+    console.out ⇇ "§\n"(m.neq(n))
+    console.out ⇇ "§\n"(low et m ≽ 3)
+    console.out ⇇ "§\n"(low aut m ≽ 3)
+    console.out ⇇ "§\n"(¬ low)
+    console.out ⇇ "§\n"(ubi low ergo m secus n)
+    console.out ⇇ "§\n"(ubi low ergo 9 secus m)
+    console.out ⇇ "§\n"(m ≡ n)
+    console.out ⇇ "§\n"(m ≡ m)
+}
+
++++ text stdout
+[verum, falsum, falsum]
+[falsum, verum, verum]
+[verum, falsum, falsum]
+[falsum, verum, falsum]
+[verum, falsum, verum]
+[falsum, falsum, falsum]
+[verum, verum, verum]
+[falsum, verum, verum]
+[1, 5, 2]
+[9, 5, 3]
+falsum
+verum
+verum
+[[verum, falsum], [falsum, falsum]]
+[[falsum, verum], [verum, verum]]
+[[verum, falsum], [falsum, falsum]]
+[[falsum, verum], [falsum, verum]]
+[[verum, falsum], [verum, falsum]]
+[[falsum, falsum], [falsum, falsum]]
+[[verum, verum], [verum, verum]]
+[[falsum, verum], [verum, verum]]
+[[1, 5], [2, 4]]
+[[9, 5], [3, 4]]
+falsum
+verum
+
++++ text stderr

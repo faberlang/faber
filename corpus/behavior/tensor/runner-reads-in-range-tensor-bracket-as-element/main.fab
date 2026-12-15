@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_reads_in_range_tensor_bracket_as_element"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tf32[] seed ← vacua
+    varia tf32[2] input ← tf32[2] {}
+    input[1] ← 9.0
+    console.out ⇇ "§\n"(input[1] + 1.0)
+}
+
++++ text stdout
+10.0

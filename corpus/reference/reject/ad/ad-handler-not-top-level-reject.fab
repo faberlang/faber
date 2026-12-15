@@ -1,0 +1,38 @@
++++ toml
+embed = true
+term = "ad"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "genus_decl", "genus_member", "annotation", "functio_method_decl", "param_list", "parameter", "return_clause", "type_annotation", "base_type", "block_stmt", "redde_stmt", "expression", "incipit_stmt", "literal"]
+category = "endpoint"
+summary = "An answer handler must be a top-level function; a @ answer annotation on a class method is refused."
+syntax = "class C { @ answer 'prefix:name' fn g(O o) → R { … } }"
+related = ["ad", "call", "genus"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1460"
+
+[case.expect]
+check_only = true
+
+[routes]
+m = "@demo/m"
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# ad — a handler is a top-level function, never a class method
+# =============================================================================
+# Registering a route with `@ answer` requires a top-level function. A method
+# belongs to its genus and cannot serve a program route.
+
+class C {
+    @ answer 'm:a'
+    fn g(int n) → int {
+        return n
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(1)
+}

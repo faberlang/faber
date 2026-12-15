@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+target = "clif"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let trapping<u64, 1 … 18446744073709551615> value ← 18446744073709551615
+    mut list<trapping<u64, 1 … 18446744073709551615>> values ← [value]
+    console.out ⇇ "§\n"(values)
+    console.out ⇇ "§\n"(values[0])
+    console.out ⇇ "§\n"(values.sum())
+    let tuple<trapping<u64, 1 … 18446744073709551615>, int> pair ← tuple<trapping<u64, 1 … 18446744073709551615>, int> [value, -1]
+    console.out ⇇ "§\n"(pair)
+    values.append(value)
+    console.out ⇇ "§\n"(values)
+}
+
++++ text stdout
+[18446744073709551615]
+18446744073709551615
+18446744073709551615
+tuple [18446744073709551615, -1]
+[18446744073709551615, 18446744073709551615]

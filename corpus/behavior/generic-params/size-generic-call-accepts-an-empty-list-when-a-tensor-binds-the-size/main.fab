@@ -1,0 +1,49 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A size-generic function fills an empty mut list of tensors while a tensor
+# argument binds the generic size: the call boundary reads the size from the
+# tensor argument, and the empty list contributes no first element to read.
+# Both argument orders fill and read back.
+fn fill<size C>(mut list<tensor<f32, [C, 4]>> ka, tensor<f32, [2, C]> sc) → void {
+    for exclusive 3 let l {
+        let tensor<f32, [C, 4]> k ← tf32[C, 4] {}.fill(1.0)
+        ka.append(k)
+    }
+}
+
+fn fill_swapped<size C>(tensor<f32, [2, C]> sc, mut list<tensor<f32, [C, 4]>> ka) → void {
+    for exclusive 2 let l {
+        let tensor<f32, [C, 4]> k ← tf32[C, 4] {}.fill(2.0)
+        ka.append(k)
+    }
+}
+
+fn run(int capacity) → void {
+    let size C ← capacity
+    let tensor<f32, [2, size C]> sc ← tf32[2, size C] {}
+    mut list<tensor<f32, [size C, 4]>> ka ← empty
+    fill(mut ka, sc)
+    console.out ⇇ "§\n"(ka.length())
+    console.out ⇇ "§\n"(ka[2][[15, 3]])
+    mut list<tensor<f32, [size C, 4]>> kb ← empty
+    fill_swapped(sc, mut kb)
+    console.out ⇇ "§\n"(kb.length())
+    console.out ⇇ "§\n"(kb[1][[15, 3]])
+}
+
+main {
+    run(16)
+}
+
++++ text stdout
+3
+1.0
+2
+2.0

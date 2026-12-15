@@ -1,0 +1,22 @@
++++ toml
+locale = "la"
+
+[build]
+target = "rust"
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> xs ← [3, 1, 2]
+    sit lista<numerus> ordo ← xs.argsort()
+    console.out ⇇ "§"(ordo)
+    sit [valores, positiones] ← xs.topk(2)
+    console.out ⇇ "§"(valores)
+    console.out ⇇ "§"(positiones)
+}
+
++++ text stdout
+[1, 2, 0]
+[3, 2]
+[0, 2]

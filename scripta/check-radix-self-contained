@@ -1,0 +1,529 @@
+#!/usr/bin/env python3
+"""Fail if the Radix repository reaches outside its own tree.
+
+Stage-1 / clean-room gate, single-repo-development U7. Four checks, all cheap
+(no compile, stdlib only):
+
+1. Every `path =` dependency in a workspace-member Cargo.toml must resolve
+   inside this repository. Optional path deps still load the sibling
+   manifest, so a feature gate is not enough.
+2. `cargo metadata --locked --offline --no-deps` must succeed. That is the
+   same resolution step the frozen clean-room audit failed.
+3. No tracked code, test, script, manifest or workflow names a path that
+   leaves the repository (rules a-d below).
+4. Crate direction: workspace members never depend on `runtime/*` crates, and
+   `runtime/*` crates reach `crates/` only through `crates/radix-abi`
+   and `crates/faber-leaf` (shared native leaves; core-norma N2), plus the
+   one recorded edge in RUNTIME_CRATE_EDGES.
+
+Check 3 scans every `git ls-files` file of these kinds: `*.rs`, `*.py`,
+`*.sh`, `*.yml`/`*.yaml` (every directory), `*.toml`, and extensionless
+executables under `scripta/` and `crates/*/scripta/`. Markdown (`*.md`),
+`corpus*/`, `*/testdata/*` and `scripta/fixtures/` are not scanned; neither
+are this gate and its own test, which must name the offending patterns.
+
+Rules (a hit prints as `path:line: <rule> <text>`):
+
+  a  a `../` literal that climbs above the repository root, resolved from the
+     file's directory (nearest Cargo.toml ancestor for `.rs`; `include_str!`
+     and `#[path]` literals from the source file; workflow steps from the
+     checkout root, which is where they run);
+  b  a literal sibling-repository path `../hosts`, `../gradus`, ... that
+     resolves above the root (from the file's directory, or from a repository
+     root variable on the same line). `../faber` from `crates/corpus-matrix`, which
+     stays inside the repository, is not a hit;
+  c  removed container idioms: `faberlang_home`, `ROOT.parent`,
+     `RADIX.parent`, `CONTAINER`, `/Users/` absolute paths, `parents[N]` or a
+     `__file__` `.parent` chain that resolves above the root;
+  d  a skip-on-missing-sibling branch: one string literal or echo line naming
+     a sibling/container word and `skip`;
+  e  a path built from separate `".."` components (Python `join(HERE, "..",
+     "..")`, Rust `.join("..").join("..")`) or from a repository-root variable
+     plus `..` that climbs above the root, a Rust `.parent()` chain on
+     `CARGO_MANIFEST_DIR` that climbs above the root, or a workflow that
+     checks out a repository other than itself (`repository:`).
+
+Rule c also names the operator-home idioms (`~/work/`, `$HOME/work`,
+`Path.home() / "work"`), `dirname(<root variable>)` and the `FABERLANG`
+container variable. A shell script that does `cd "$(dirname "$0")/.."` resolves
+its relative literals from the repository root, not from its own directory.
+
+Non-member trees (for example `crates/radix-hygiene`) are not part of the
+workspace graph and are not scanned by checks 1, 2 or 4.
+
+Allow marker. A line that contains `radix-self-contained: allow(<reason>)` (in
+a comment, any comment syntax) is exempt from rules a-d. The reason is
+mandatory: `allow()` with an empty or blank reason is still a hit. After a
+pass the gate prints the count and every exempted line as `path:line: reason`,
+so each exemption is visible in stage 1 output. Only lines that would
+otherwise be hits are listed. The marker applies to check 3 only; checks 1, 2
+and 4 have no exemption.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MEMBER_RE = re.compile(r'^\s*"([^"]+)"\s*,?\s*$')
+PATH_RE = re.compile(r'path\s*=\s*"([^"]+)"')
+
+SELF_NAMES = {"scripta/check-radix-self-contained", "scripta/check-radix-self-contained-test.py"}
+SCANNED_SUFFIXES = {".rs", ".py", ".sh", ".toml"}
+SIBLINGS = "hosts|examples|gradus|triga|tela|pagina|faber|norma|cista|inferentia|faberlang\\.dev|tractatus"
+ROOT_VARS = (
+    r"\$\{?(?:ROOT|RADIX|REPO|REPO_ROOT|RADIX_ROOT|WORKSPACE_ROOT)\}?"
+    r"|\b(?:ROOT|RADIX|REPO_ROOT|RADIX_ROOT|WORKSPACE_ROOT|repo_root|radix_root|workspace_root)\b"
+)
+
+CLIMB_RE = re.compile(r"(?<![\w.\-~])(\.\.(?:/\.\.)*)(?=/|[\"'`\s,;)\]}]|$)")
+SIBLING_RE = re.compile(rf"^/(?:{SIBLINGS})(?:/|\"|'|$)")
+ROOT_VAR_RE = re.compile(ROOT_VARS)
+ROOT_PREFIX_RE = re.compile(rf"(?:{ROOT_VARS})/$")
+MANIFEST_PREFIX_RE = re.compile(r"CARGO_MANIFEST_DIR\}?\)?/$")
+LITERAL_RE = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'")
+PARENTS_RE = re.compile(r"\.parents\[(\d+)\]")
+PARENT_CHAIN_RE = re.compile(r"__file__.*?((?:\.parent\b(?:\(\))?)+)")
+CONTAINER_WORD_RE = re.compile(
+    r"\bsibling[- ](?:repo\w*|tree\w*|checkout\w*|clone\w*|dir\w*)\b|\b(?:container|examples|gradus|hosts)\b",
+    re.IGNORECASE,
+)
+INCLUDE_RE = re.compile(r"include_(?:str|bytes)!|\binclude!|#\[path")
+SKIP_RE = re.compile(r"\bskip", re.IGNORECASE)
+ALLOW_RE = re.compile(r"radix-self-contained:\s*allow\(([^)]*)\)")
+ECHO_RE = re.compile(r"^\s*(?:echo|printf|print|println!|eprintln!)\b")
+ASSIGN_LHS_RE = re.compile(r"^\s*(?:let\s+(?:mut\s+)?|const\s+|static\s+)?[A-Za-z_][\w.]*\s*(?::[^=]+)?=(?!=)")
+QUOTE_CHARS = "\"'"
+DIRNAME_ROOT_RE = re.compile(rf"dirname\(\s*(?:{ROOT_VARS})\s*\)")
+CD_TO_ROOT_RE = re.compile(r"""\bcd\s+["']?\$\(\s*dirname\s+["']?\$\{?0\}?["']?\s*\)/\.\.""")
+MANIFEST_PARENT_RE = re.compile(r"CARGO_MANIFEST_DIR|manifest_dir", re.IGNORECASE)
+CHECKOUT_REPOSITORY_RE = re.compile(r"^\s*(?:-\s*)?repository:\s*(?!\$\{\{\s*github\.repository\b)\S")
+CONTAINER_IDIOMS = (
+    ("operator home tree", re.compile(r"~/work\b|\$\{?HOME\}?/work\b|\bhome\(\)\s*/\s*[\"']work[\"']")),
+    ("dirname(<root variable>)", DIRNAME_ROOT_RE),
+    ("<root variable>.parent", re.compile(r"\b(?:root|repo|repo_root|radix_root|workspace_root)\.parent\b")),
+    ("FABERLANG", re.compile(r"\bFABERLANG\b")),
+    ("faberlang_home", re.compile(r"\bfaberlang_home\b")),
+    ("ROOT.parent", re.compile(r"\bROOT\.parent\b")),
+    ("RADIX.parent", re.compile(r"\bRADIX\.parent\b")),
+    ("CONTAINER", re.compile(r"\bCONTAINER\b")),
+    ("/Users/", re.compile(r"/Users/")),
+)
+
+
+TRIGGER_TOKENS = (
+    "..",
+    "faberlang_home",
+    ".parent",
+    "CONTAINER",
+    "/Users/",
+    "parents[",
+    "skip",
+    "Skip",
+    "SKIP",
+    "~/work",
+    "HOME",
+    "home()",
+    "dirname",
+    "FABERLANG",
+)
+
+
+def workspace_members(root: Path = ROOT) -> list[Path]:
+    cargo = (root / "Cargo.toml").read_text()
+    in_members = False
+    members: list[Path] = []
+    for line in cargo.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("members"):
+            in_members = True
+            continue
+        if in_members:
+            if stripped.startswith("]"):
+                break
+            match = MEMBER_RE.match(line)
+            if match:
+                members.append(root / match.group(1))
+    if not members:
+        raise SystemExit("check-radix-self-contained: no workspace members parsed")
+    return members
+
+
+def escaping_paths(members: list[Path], root: Path = ROOT) -> list[str]:
+    root = root.resolve()
+    hits: list[str] = []
+    for member in members:
+        manifest = member / "Cargo.toml"
+        if not manifest.is_file():
+            hits.append(f"missing member manifest: {manifest.relative_to(root)}")
+            continue
+        text = manifest.read_text()
+        for match in PATH_RE.finditer(text):
+            raw = match.group(1)
+            resolved = (member / raw).resolve()
+            try:
+                resolved.relative_to(root)
+            except ValueError:
+                rel = manifest.relative_to(root)
+                hits.append(f"{rel}: path = \"{raw}\" -> {resolved}")
+    return hits
+
+
+# ── check 3: no path leaves the repository ────────────────────────────────
+
+
+def tracked_files(root: Path) -> list[tuple[str, bool]]:
+    """Return (relative path, executable) for every tracked file."""
+    out = subprocess.run(
+        ["git", "ls-files", "-s", "-z"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+        errors="replace",
+    ).stdout
+    files: list[tuple[str, bool]] = []
+    for entry in out.split("\0"):
+        if not entry:
+            continue
+        meta, _, rel = entry.partition("\t")
+        files.append((rel, meta.startswith("100755")))
+    return files
+
+
+def is_scanned(rel: str, executable: bool) -> bool:
+    if rel in SELF_NAMES:
+        return False
+    parts = rel.split("/")
+    if parts[0].startswith("corpus"):
+        return False
+    if "testdata" in parts[:-1] or rel.startswith("scripta/fixtures/"):
+        return False
+    name = parts[-1]
+    suffix = Path(name).suffix
+    if suffix == ".md" or name == "Cargo.lock":
+        return False
+    if suffix in SCANNED_SUFFIXES:
+        return True
+    if suffix in {".yml", ".yaml"}:
+        return True
+    return "scripta" in parts[:-1] and parts[0] in {"scripta", "crates"} and suffix == "" and executable
+
+
+def base_depth(root: Path, rel: str, cache: dict[Path, int]) -> int:
+    """Depth below the root of the directory path literals resolve from."""
+    directory = (root / rel).parent
+    if rel.endswith((".yml", ".yaml")):
+        return 0  # workflow steps run from the checkout root, not the workflow's directory
+    if not rel.endswith(".rs"):
+        return len(directory.relative_to(root).parts)
+    start = directory
+    if start in cache:
+        return cache[start]
+    current = directory
+    while current != root and not (current / "Cargo.toml").is_file():
+        current = current.parent
+    depth = len(directory.relative_to(root).parts) if current == root else len(current.relative_to(root).parts)
+    cache[start] = depth
+    return depth
+
+
+def in_data_literal(text: str, start: int) -> bool:
+    """True when a token sits inside a quoted blob that is data, not a path."""
+    for literal in LITERAL_RE.finditer(text):
+        if literal.start() < start < literal.end():
+            body = literal.group(0)[1:-1]
+            return "\\n" in body or "=" in body
+    return False
+
+
+def operands(text: str) -> str:
+    """The text after an assignment target: `RADIX = join(HERE, ..)` names RADIX only as a target."""
+    match = ASSIGN_LHS_RE.match(text)
+    return text[match.end() :] if match else text
+
+
+def line_hits(text: str, depth: int, script: bool = False) -> list[tuple[str, str]]:
+    """Return (rule, label) pairs one source line triggers."""
+    found: dict[str, str] = {}
+
+    components = 0
+    first_component = None
+    for match in CLIMB_RE.finditer(text):
+        if script and in_data_literal(text, match.start()):
+            continue
+        count = match.group(1).count("..")
+        pre = text[: match.start()]
+        quoted = pre[-1:] in QUOTE_CHARS if pre else False
+        literal_end = text[match.end() : match.end() + 1] in QUOTE_CHARS
+        if quoted and literal_end:
+            components += count  # a bare ".." path component, joined with others on this line
+            if first_component is None:
+                first_component = match.start()
+        climb_rule = "a"
+        if pre.endswith("/"):
+            if ROOT_PREFIX_RE.search(pre):
+                base = 0
+            elif MANIFEST_PREFIX_RE.search(pre):
+                base = depth
+            else:
+                continue
+        elif quoted and ROOT_VAR_RE.search(operands(pre)):
+            base = 0  # `ROOT / "../x"`, `join(RADIX, "..")`: relative to the repository root
+            climb_rule = "e"
+        else:
+            base = depth
+        after = text[match.end() :]
+        sibling = SIBLING_RE.match(after) is not None
+        if sibling and (count > base or (ROOT_VAR_RE.search(text) and base == depth and count > 0)):
+            found.setdefault("b", "sibling path " + match.group(0) + after.split()[0][:40])
+        elif count > base:
+            found.setdefault(climb_rule, f"climbs {count} above depth {base}: {match.group(0)}")
+
+    if components > 1 and first_component is not None and "a" not in found and "e" not in found:
+        base = 0 if ROOT_VAR_RE.search(operands(text[:first_component])) else depth
+        if components > base:
+            found.setdefault("e", f"{components} separate '..' components above depth {base}")
+
+    if MANIFEST_PARENT_RE.search(text) and text.count(".parent()") > depth:
+        found.setdefault("e", f".parent() chain above depth {depth}")
+
+    for label, pattern in CONTAINER_IDIOMS:
+        if pattern.search(text):
+            found.setdefault("c", f"container idiom {label}")
+    for match in PARENTS_RE.finditer(text):
+        if int(match.group(1)) > depth and "__file__" in text:
+            found.setdefault("c", f"parents[{match.group(1)}] above root")
+    chain = PARENT_CHAIN_RE.search(text)
+    if chain and chain.group(1).count(".parent") > depth + 1:
+        found.setdefault("c", "__file__ parent chain above root")
+
+    if ECHO_RE.match(text):
+        candidates = [text]
+    else:
+        candidates = [m.group(0) for m in LITERAL_RE.finditer(text)]
+    for candidate in candidates:
+        if SKIP_RE.search(candidate) and CONTAINER_WORD_RE.search(candidate):
+            found.setdefault("d", "skip-on-missing-sibling branch")
+            break
+
+    return list(found.items())
+
+
+def allow_reason(line: str) -> str | None:
+    """Return the reason of a valid allow marker on the line, else None."""
+    match = ALLOW_RE.search(line)
+    if match and match.group(1).strip():
+        return match.group(1).strip()
+    return None
+
+
+def scan_paths(root: Path = ROOT, allowed: list[str] | None = None) -> list[str]:
+    """Return hits; lines exempted by an allow marker are appended to `allowed`."""
+    root = root.resolve()
+    cache: dict[Path, int] = {}
+    hits: list[str] = []
+    for rel, executable in tracked_files(root):
+        if not is_scanned(rel, executable):
+            continue
+        path = root / rel
+        if not path.is_file() or path.is_symlink():
+            continue
+        depth = base_depth(root, rel, cache)
+        file_depth = len(path.parent.relative_to(root).parts)
+        script = not rel.endswith((".rs", ".toml"))
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        if not rel.endswith((".rs", ".py", ".toml", ".yml", ".yaml")) and any(CD_TO_ROOT_RE.search(l) for l in lines):
+            depth = 0  # the script cds to the repository root before it uses a relative path
+        checkout = rel.endswith((".yml", ".yaml")) and any("actions/checkout" in l for l in lines)
+        for number, line in enumerate(lines, start=1):
+            if checkout and CHECKOUT_REPOSITORY_RE.match(line):
+                reason = allow_reason(line)
+                if reason is not None:
+                    if allowed is not None:
+                        allowed.append(f"{rel}:{number}: {reason}")
+                    continue
+                hits.append(f"{rel}:{number}: e {line.strip()[:160]}")
+                continue
+            if not any(token in line for token in TRIGGER_TOKENS):
+                continue
+            line_depth = depth
+            if rel.endswith(".rs") and INCLUDE_RE.search("\n".join(lines[max(0, number - 3) : number])):
+                line_depth = file_depth  # include_str!/#[path] resolve from the source file
+            line_found = line_hits(line, line_depth, script)
+            if not line_found:
+                continue
+            reason = allow_reason(line)
+            if reason is not None:
+                if allowed is not None:
+                    allowed.append(f"{rel}:{number}: {reason}")
+                continue
+            for rule, _label in line_found:
+                hits.append(f"{rel}:{number}: {rule} {line.strip()[:160]}")
+    return hits
+
+
+# ── check 4: crate direction ──────────────────────────────────────────────
+
+TABLE_RE = re.compile(r"^\s*\[+\s*([^\]]+?)\s*\]+\s*(?:#.*)?$")
+SUPPORT_CRATES = ("crates/radix-abi", "crates/faber-leaf")
+
+# Narrow, per-edge carve-outs: (runtime crate, crates/ dependency it may use).
+# runtime/clif is the public static library native CLIF code links. Its scalar
+# print goes through the display helpers in radix-runtime-contract, which has
+# no dependencies and ships in the public set. This is not a blanket allowance
+# for the crate: no other runtime may reach it, and runtime/clif may reach no
+# other compiler crate. Ruling: radix-mir-clif goal, operator ruling D3 and
+# unit C1 (2026-10-14).
+RUNTIME_CRATE_EDGES = (("runtime/clif", "crates/radix-runtime-contract"),)
+
+# The reverse carve-out: (workspace member, runtime crate it may use). The faber
+# product links runtime/clif as an rlib so `faber run --target clif-jit` runs a
+# program in memory with no linker: the JIT image calls the runtime's
+# `extern "C"` entry points from an explicit table. This is the one edge; no
+# other crate may reach a runtime, and faber may reach no other one. Ruling:
+# operator direction 2026-10-28 (clif-jit, unit 1).
+COMPILER_CRATE_EDGES = (("crates/faber", "runtime/clif"),)
+
+
+def manifest_path_deps(manifest: Path) -> list[tuple[int, str]]:
+    """Return (line, raw path) for each path dependency in a manifest."""
+    deps: list[tuple[int, str]] = []
+    in_deps = False
+    for number, line in enumerate(manifest.read_text().splitlines(), start=1):
+        table = TABLE_RE.match(line)
+        if table:
+            in_deps = "dependencies" in table.group(1)
+            continue
+        if not in_deps:
+            continue
+        for match in PATH_RE.finditer(line):
+            deps.append((number, match.group(1)))
+    return deps
+
+
+def crate_direction(root: Path = ROOT) -> list[str]:
+    root = root.resolve()
+    hits: list[str] = []
+    manifests: list[tuple[Path, bool]] = []
+    seen: set[Path] = set()
+    for member in [root, *workspace_members(root)]:
+        manifest = (member / "Cargo.toml").resolve()
+        if manifest.is_file() and manifest not in seen:
+            seen.add(manifest)
+            under_runtime = "runtime" in manifest.relative_to(root).parts[:1]
+            manifests.append((manifest, under_runtime))
+    for manifest in sorted((root / "runtime").glob("*/Cargo.toml")):
+        manifest = manifest.resolve()
+        if manifest not in seen:
+            seen.add(manifest)
+            manifests.append((manifest, True))
+
+    for manifest, is_runtime in manifests:
+        rel = manifest.relative_to(root)
+        for number, raw in manifest_path_deps(manifest):
+            try:
+                target = (manifest.parent / raw).resolve().relative_to(root).as_posix()
+            except ValueError:
+                continue  # leaves the repository: check 1 owns it
+            under_runtime_dep = target == "runtime" or target.startswith("runtime/")
+            if not is_runtime:
+                if under_runtime_dep and (rel.parent.as_posix(), target) not in COMPILER_CRATE_EDGES:
+                    hits.append(
+                        f"{rel}:{number}: crate-direction (i) workspace member depends on "
+                        f'runtime crate: path = "{raw}" -> {target}'
+                    )
+                continue
+            if under_runtime_dep or any(
+                target == crate or target.startswith(crate + "/") for crate in SUPPORT_CRATES
+            ):
+                continue
+            if (rel.parent.as_posix(), target) in RUNTIME_CRATE_EDGES:
+                continue
+            if target.startswith("crates/"):
+                hits.append(
+                    f"{rel}:{number}: crate-direction (ii) runtime crate depends on compiler "
+                    f"crate other than radix-abi / faber-leaf: path = \"{raw}\" -> {target}"
+                )
+            else:
+                hits.append(
+                    f"{rel}:{number}: crate-direction (iii) runtime crate depends on a path "
+                    f'outside runtime/ and the support crates: path = "{raw}" -> {target}'
+                )
+    return hits
+
+
+def main() -> int:
+    members = workspace_members()
+    failed = False
+
+    hits = escaping_paths(members)
+    if hits:
+        failed = True
+        print("radix self-containment FAILED: workspace path leaves the repository")
+        print()
+        for hit in hits:
+            print(f"  {hit}")
+        print()
+        print("A Radix build must not resolve or link a path outside this tree.")
+        print("Feature-gating a path dependency is not enough: Cargo still loads it.")
+
+    allowed: list[str] = []
+    hits = scan_paths(allowed=allowed)
+    if hits:
+        failed = True
+        print("radix self-containment FAILED: tracked file names a path outside the repository")
+        print()
+        for hit in hits:
+            print(f"  {hit}")
+        print()
+        print(
+            "Rules: a=../ climbs above root, b=sibling repo path, c=container idiom, "
+            "d=skip-on-missing-sibling, e=joined .. components / root-variable climb / other-repository checkout."
+        )
+
+    hits = crate_direction()
+    if hits:
+        failed = True
+        print("radix crate-direction FAILED: compiler and runtime crates depend the wrong way")
+        print()
+        for hit in hits:
+            print(f"  {hit}")
+        print()
+        print(
+            "Compiler crates never depend on runtime/*; runtime/* reaches crates/ "
+            "only via radix-abi or faber-leaf."
+        )
+
+    if failed:
+        return 1
+
+    metadata = subprocess.run(
+        ["cargo", "metadata", "--locked", "--offline", "--no-deps", "--format-version", "1"],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if metadata.returncode != 0:
+        print("radix self-containment FAILED: cargo metadata --locked --offline --no-deps")
+        if metadata.stderr:
+            print(metadata.stderr, end="")
+        return metadata.returncode
+
+    if allowed:
+        print(f"radix self-containment: {len(allowed)} line(s) exempted by allow marker")
+        for entry in allowed:
+            print(f"  allowed {entry}")
+    print(
+        f"radix self-containment clean ({len(members)} workspace members, no escaping paths, "
+        "no outside path in tracked files, crate direction ok)"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

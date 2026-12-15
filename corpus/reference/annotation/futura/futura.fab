@@ -1,0 +1,21 @@
++++ toml
+embed = true
+term = "futura"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "annotation", "annotation_sugar", "annotation_name"]
+category = "async"
+canonical = false
+summary = "The former async posture annotation is retired."
+syntax = "@ future"
+diagnostics = ["E0297"]
+related = ["fiet", "fiunt"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ future
+fn responds() async → int {
+    return 42
+}

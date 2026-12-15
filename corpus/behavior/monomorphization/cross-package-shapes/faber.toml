@@ -1,0 +1,9 @@
+[package]
+name = "cross-package-shapes"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+entry = "main.fab"
+library_home = "libhome"

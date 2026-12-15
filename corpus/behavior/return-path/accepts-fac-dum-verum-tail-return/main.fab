@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/return_path_test.rs::accepts_fac_dum_verum_tail_return"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f() → numerus {
+    varia numerus i ← 0
+
+    itera ∞ {
+        i ← i + 1
+
+        si i ≡ 4 ergo redde i * 10
+    }
+}

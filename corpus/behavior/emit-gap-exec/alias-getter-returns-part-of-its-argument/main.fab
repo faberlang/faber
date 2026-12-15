@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/alias_test.rs::a_getter_that_returns_part_of_its_argument_links_the_result_to_it"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `first(all)` returns `all[0]` itself, not a copy: appending to the result is
+# seen when `all` is read again.
+fn first(list<list<int>> all) → list<int> {
+    return all[0]
+}
+
+main {
+    let list<list<int>> all ← [[1]]
+    mut list<int> row ← first(all)
+    row.append(2)
+    console.out ⇇ "§\n"( all[0].length())
+}
+
++++ text stdout
+2

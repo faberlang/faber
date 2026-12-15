@@ -1,0 +1,66 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Pure-module proof for norma:encoding edges (corpus coverage E20).
+# Output must match under `faber run` and a `faber build` Rust binary.
+
+import from "norma:encoding"
+
+main {
+    let list<b8> bytes ← |00 80 ff|
+    assert encoding.decode_base64(encoding.base64(bytes)) ≡ bytes
+    assert encoding.try_decode_base64("====") ⊨ none
+    assert encoding.try_decode_base64("YQ===") ⊨ none
+    assert encoding.try_decode_base64("YQ=") ⊨ none
+    assert encoding.try_decode_base64("A===") ⊨ none
+    assert encoding.try_decode_base64("YWJj=") ⊨ none
+    assert encoding.try_decode_base64("YWI==") ⊨ none
+    assert encoding.decode_base64("YQ") ≡ |61|
+    assert encoding.decode_base64("YQ==") ≡ |61|
+    assert encoding.decode_base64("YWI") ≡ |61 62|
+    assert encoding.decode_base64("Y W I = ") ≡ |61 62|
+    assert encoding.decode_hex(encoding.hex(bytes)) ≡ bytes
+    console.out ⇇ "§\n"( encoding.base64(||))
+    console.out ⇇ "§\n"( encoding.base64(|61|))
+    console.out ⇇ "§\n"( encoding.base64(|61 62|))
+    console.out ⇇ "§\n"( encoding.base64(|61 62 63 64|))
+    console.out ⇇ "§\n"( encoding.base64(|ff fe fd|))
+    console.out ⇇ "§\n"( encoding.hex(|00 ff|))
+    console.out ⇇ "§\n"( encoding.hex(encoding.decode_hex("00FF")))
+    console.out ⇇ "§\n"( encoding.try_decode_hex("abc") ⊨ none)
+    console.out ⇇ "§\n"( encoding.try_decode_base64("YWJj") ⊨ none)
+    console.out ⇇ "§\n"( encoding.try_decode_base64("YW=j") ⊨ none)
+    console.out ⇇ "§\n"( encoding.try_decode_base64("YQ") ⊨ none)
+    console.out ⇇ "§\n"( encoding.hex(encoding.decode_base64("YQ==")))
+    console.out ⇇ "§\n"( encoding.hex(encoding.decode_base64("YWI=")))
+    console.out ⇇ "§\n"( encoding.url("a b&c=d/é~-_."))
+    console.out ⇇ "§\n"( encoding.encode_url_component("a b&c=d/é~-_."))
+    console.out ⇇ "§\n"( encoding.decode_url("a%20b+c%C3%A9"))
+    console.out ⇇ "§\n"( encoding.decode_url_component("a%20b+c"))
+    console.out ⇇ "§\n"( encoding.url(""))
+}
+
++++ text stdout
+
+YQ==
+YWI=
+YWJjZA==
+//79
+00ff
+00ff
+true
+false
+true
+false
+61
+6162
+a+b%26c%3Dd%2F%C3%A9~-_.
+a%20b%26c%3Dd%2F%C3%A9~-_.
+a b cé
+a b+c

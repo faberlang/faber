@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-hir-rust/src/param_borrow_emit_test.rs::kernel_marker_and_special_tensor_params_stay_owned"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A nullable kernel tensor parameter (`T ∪ none … coalesce null`) that the
+# caller omits is never read by the kernel body, so the launch must not fail on
+# its absence.
+@ kernel
+@ public
+fn mixed(tensor<i32, [4]> plain, mut tensor<i32, [4]> writable, i32 n, tensor<i32, [4]> ∪ none opt coalesce null) → void {
+    writable[[0]] ← plain[[0]] + n
+}
+
+main {
+    let tensor<i32, [4]> p ← ti32[4] {}
+    mut tensor<i32, [4]> w ← ti32[4] {}
+    mixed(p, mut w, 3)
+    console.out ⇇ "§\n"(w[[0]])
+}
+
++++ text stdout
+3

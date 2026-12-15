@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/ad_routes_test.rs::reserved_routes_are_rejected"
+locale = "la"
+diagnostics = ["E1461"]
+
++++ faber
+@ ad 'runtime:echo'
+functio f() { }

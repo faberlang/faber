@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An alias can name a tuple type; the alias and the spelled-out tuple are one type.
+type Pair = tuple<int, string>
+
+fn make() → Pair {
+    let Pair p ← tuple<int, string> [1, "a"]
+    return p
+}
+
+main {
+    console.out ⇇ "§\n"(make())
+}
+
++++ text stdout
+tuple [1, "a"]

@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/empty_dense_test.rs::empty_accepts_return_assignment_and_argument_positions"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn pick() → tf32[2] {
+    return empty
+}
+
+fn take(tf32[2] x) → void {
+}
+
+fn main() → void {
+    mut tf32[2] w ← pick()
+    w ← empty
+    take(empty)
+}

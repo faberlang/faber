@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/air_purity_test.rs::air_lane_admits_secus_arm_cape_when_locally_resolved"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# Locally resolved recovery arms catch the throw in-region and are admitted by the AIR lane.
+@ radix { lane = "air" }
+functio secus_arm(bivalens bad) → numerus {
+    si bad ergo redde 1
+    secus {
+        iace "x"
+    }
+    cape err {
+        redde 0
+    }
+
+    redde 3
+}

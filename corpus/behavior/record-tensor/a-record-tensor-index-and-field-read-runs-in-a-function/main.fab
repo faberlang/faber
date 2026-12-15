@@ -1,0 +1,35 @@
++++ toml
+origin = "crates/faber/src/commands/run_test.rs::record_tensor_index_and_field_read_runs_in_reference"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+class Block {
+    let f16 scale
+    let list<int, [2]> values
+}
+
+@ public
+fn read_blocks(tensor<Block, [2]> blocks, mut tensor<f32, [2]> out) → void {
+    for from blocks at [i] let b {
+        out[[i]] ← (b.scale ↦ f32) + (b.values[0] ↦ f32)
+    }
+}
+
+main {
+    let list<Block> rows ← [Block { scale = 1.5 ↦ f16, values = [3, 4] ↦ list<int, [2]> }, Block { scale = 2.5 ↦ f16, values = [5, 6] ↦ list<int, [2]> }]
+    mut tensor<Block, [2]> blocks ← rows ↦ tensor<Block, [2]>
+    mut tensor<f32, [2]> out ← tf32[2] {}
+    read_blocks(blocks, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+    console.out ⇇ "§\n"(out[[1]])
+}
+
++++ text stdout
+4.5
+7.5

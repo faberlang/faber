@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/ledger_gate_test.rs::ledger_ops_at_read_types_like_the_map_twin"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(tabulae<textus, numerus> l) → numerus {
+    redde l.apud("a") ⊥ 0
+}

@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::saturating_u64_intermediates_must_lie_in_the_exact_range"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer overflow"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Every exact value lies in [-2^63, 2^64 - 1] (u9a, ruling 17): a chain
+# through 2^64 traps.
+incipit {
+    varia saturatus<u64> top ← 18446744073709551615
+    sit saturatus<u64> r ← top + 1 - 5
+    console.out ⇇ "§\n"(r)
+}
+
++++ text stdout

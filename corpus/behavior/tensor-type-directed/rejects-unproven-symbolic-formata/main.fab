@@ -1,0 +1,8 @@
++++ toml
+locale = "la"
+diagnostics = ["E1274"]
+
++++ faber
+functio bad<magnitudo D, magnitudo E>(tf32[D] data) → tf32[E] {
+    redde data.formata<tf32[E]>()
+}

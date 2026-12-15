@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""compare <results-dir> <sha> <suite>...: judge one corpus run against the previous one.
+
+The target is CORPUS_TARGET (default clif-jit). Each run writes
+<results-dir>/<target>-<sha>-<suite>-<utc>.jsonl (faber corpus's JSON lines:
+one record per case, then a summary). Case rows carry an input fingerprint. A run is judged against
+the newest earlier run of the same suite, never against pinned expectations (no runtime outcomes
+in git): a case that passed before and has unchanged input but does not now is a regression; a
+changed or new case that fails is new failing. One that did not pass and does now is fixed. Two
+runs of the same commit that disagree show a flaky case.
+
+Prints a Markdown report (for the job summary) and exits 1 when anything regressed, so the
+run shows red in the Actions list. Nothing is blocked by it.
+"""
+import glob
+import json
+import os
+import re
+import sys
+
+TARGET = os.environ.get("CORPUS_TARGET") or "clif-jit"
+TITLES = {"clif-jit": "Cranelift JIT"}
+
+
+def run_sha(path):
+    """The commit a run checked, from its name, or None when the file is another target's: the
+    prefix must be exactly this target's (so `c-…` never takes a `clif-jit-…` file)."""
+    name = os.path.basename(path)
+    if not name.startswith(f"{TARGET}-"):
+        return None
+    m = re.match(r"([0-9a-f]{10})-", name[len(TARGET) + 1:])
+    return m.group(1) if m else None
+
+
+def stamp(path):
+    """The run's UTC start, from its name (<target>-<sha>-<suite>-<utc>.jsonl). Runs come from
+    both studios and the cache, so file times say nothing about their order."""
+    return os.path.basename(path).rsplit("-", 1)[-1]
+
+
+def load(path):
+    cases, summary = {}, {}
+    for line in open(path, errors="replace"):
+        if not line.startswith("{"):
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if record.get("type") == "summary":
+            summary = record
+        elif record.get("case"):
+            cases[record["case"]] = {
+                "status": record.get("status"),
+                "fingerprint": record.get("fingerprint"),
+                "reason": record.get("reason"),
+            }
+    return cases, summary
+
+
+def unchanged_case(current, previous):
+    """Only compare statuses when both runs identify the same case contents.
+
+    Older logs have no fingerprint; they cannot establish that the source was unchanged.
+    Treat them as an unknown baseline rather than inventing a regression during migration.
+    """
+    return bool(
+        current
+        and previous
+        and current.get("fingerprint")
+        and current["fingerprint"] == previous.get("fingerprint")
+    )
+
+
+def needs_device_skip(case):
+    return (case["status"] == "not-applicable"
+            and case.get("reason") == "no_expected = needs-device on cpu")
+
+
+# How many earlier runs a regression stays red for when it is not fixed (about 6 h at 30 min).
+STICKY = 12
+
+
+def main():
+    results, sha, suites = sys.argv[1], sys.argv[2], sys.argv[3:]
+    regressed_any = False
+    print(f"### {TITLES.get(TARGET, f'`{TARGET}`')} corpus at `{sha[:10]}`\n")
+    print("| Suite | Cases | Passed | Refused | Failed | Wall time | vs previous run |")
+    print("|---|---|---|---|---|---|---|")
+    details = []
+    for suite in suites:
+        runs = sorted((r for r in glob.glob(f"{results}/{TARGET}-*-{suite}-*.jsonl") if run_sha(r)),
+                      key=stamp)
+        mine = [r for r in runs if os.path.basename(r).startswith(f"{TARGET}-{sha[:10]}-{suite}-")]
+        if not mine:
+            print(f"| {suite} | (no run) | | | | | |")
+            continue
+        new = mine[-1]
+        cases, summary = load(new)
+        earlier = [r for r in runs if stamp(r) < stamp(new)]
+        wall = (summary.get("timing_ms") or {}).get("total", 0) / 1000
+        verdict = "first run"
+        if earlier:
+            old_cases, _ = load(earlier[-1])
+            old_sha = run_sha(earlier[-1])
+            same = old_sha == sha[:10]
+            regressed = sorted(c for c in cases if unchanged_case(cases[c], old_cases.get(c))
+                               and old_cases[c]["status"] == "pass"
+                               and cases[c]["status"] != "pass"
+                               and not needs_device_skip(cases[c]))
+            fixed = sorted(c for c in cases if unchanged_case(cases[c], old_cases.get(c))
+                           and old_cases[c]["status"] != "pass"
+                           and cases[c]["status"] == "pass")
+            new_failing = sorted(c for c in cases if cases[c]["status"] == "fail"
+                                 and not unchanged_case(cases[c], old_cases.get(c)))
+            what = "same commit" if same else f"`{old_sha}`"
+            verdict = f"vs {what}: {len(regressed)} regressed, {len(fixed)} fixed, {len(new_failing)} new failing"
+            label = "flaky (same commit, different result)" if same else "regressed"
+            for c in regressed:
+                details.append(f"- **{label}** `{suite}/{c}` ({cases[c]['status']})")
+            for c in new_failing:
+                details.append(f"- **new failing** `{suite}/{c}`")
+            for c in fixed:
+                details.append(f"- fixed `{suite}/{c}`")
+            # Still regressed: a case that passed in one of the last STICKY runs and fails now, though
+            # not newly (it failed last run too). Without this a regression showed red once, and the
+            # next run, compared with that red one, came back green while the case still failed
+            # (11-22: 17 product cases sat failing for over an hour behind a green run).
+            history = [load(r)[0] for r in reversed(earlier[-STICKY:])]
+            reclassified = sorted(c for c in cases if needs_device_skip(cases[c])
+                                  and any(unchanged_case(cases[c], h.get(c))
+                                          and h[c]["status"] == "pass" for h in history))
+            if reclassified:
+                verdict += f", {len(reclassified)} reclassified (needs-device)"
+            for c in reclassified:
+                details.append(f"- **reclassified (needs-device)** `{suite}/{c}`")
+            still = []
+            for c in sorted(cases):
+                if cases[c]["status"] == "pass" or needs_device_skip(cases[c]) or c in regressed:
+                    continue
+                if unchanged_case(cases[c], old_cases.get(c)) and old_cases[c]["status"] == "pass":
+                    continue
+                for back, h in zip(reversed(earlier[-STICKY:]), history):
+                    if unchanged_case(cases[c], h.get(c)) and h[c]["status"] == "pass":
+                        still.append((c, run_sha(back)))
+                        break
+            if still:
+                verdict += f", {len(still)} still regressed"
+            for c, last in still:
+                details.append(f"- **still regressed** `{suite}/{c}` ({cases[c]['status']}; last passed at `{last}`)")
+            regressed_any = regressed_any or bool(regressed or new_failing or still)
+        print(f"| {suite} | {summary.get('cases', len(cases))} | {summary.get('passed', '?')} | "
+              f"{summary.get('refused', '?')} | {summary.get('failed', '?')} | {wall:.1f} s | {verdict} |")
+    if details:
+        print("\n" + "\n".join(details[:60]))
+    return 1 if regressed_any else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

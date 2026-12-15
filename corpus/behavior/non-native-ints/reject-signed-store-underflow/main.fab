@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad() → signed[4] {
+    let signed[4] x ← -9
+    return x
+}

@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::copia_to_tabula_conversio_rejects"
+locale = "la"
+diagnostics = ["E1363"]
+
++++ faber
+incipit {
+  varia copia<numerus> s ← vacua
+  sit _ m ← s ↦ tabula<textus, numerus>
+}

@@ -1,0 +1,45 @@
++++ toml
+locale = "en"
+diagnostics = ["E0884"]
+
++++ faber
+import from "norma:console"
+
+# Residual → norm fusion boundary, refused side.
+#
+# The fusion candidate carries the elementwise residual-add lane loop and the
+# whole-row RMSNorm into ONE kernel body: the norm statement reads the
+# residual the same body's lane loop wrote. The thread-independence gate
+# refuses the body before any lowering runs — at the lane-loop store, with
+# issue `filum_independence_unproven` and reason `unknown_storage_identity` —
+# so no device form exists, no launch split is reachable, and the separate
+# kernels in the sibling case provide a legal residual → norm baseline.
+# The identity and the baseline are recorded
+# in RECEIPT.md beside this case.
+@ kernel
+@ public
+fn residual_norm_rows(tensor<f32, [2, 4]> rna, tensor<f32, [2, 4]> rnb, tensor<f32, [4]> rnw, mut tensor<f32, [2, 4]> rno, mut tensor<f32, [2, 4]> rnout, f32 rneps) → void {
+    for from rna at [t, j] thread lane let a {
+        rno[[t, j]] ← a + rnb[[t, j]]
+    }
+
+    rnout ⇇ rno.rms_norm(axis 1, rneps, rnw)
+}
+
+main {
+    let tf32[2, 4] xa ← [[1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0]] ↦ tensor<f32, [2, 4]>
+    let tf32[2, 4] xb ← [[0.5, 0.25, 1.5, 0.75], [2.5, 1.25, 0.5, 1.75]] ↦ tensor<f32, [2, 4]>
+    let tf32[4] w ← [1.25, 0.5, 2.0, 0.75] ↦ tensor<f32, [4]>
+    mut tensor<f32, [2, 4]> res ← tf32[2, 4] {}
+    mut tensor<f32, [2, 4]> out ← tf32[2, 4] {}
+
+    do device {
+        residual_norm_rows(xa, xb, w, mut res, mut out, 0.125)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    console.out ⇇ "§\n"(res)
+    console.out ⇇ "§\n"(out)
+}

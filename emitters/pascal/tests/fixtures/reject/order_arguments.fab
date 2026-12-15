@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
++++ faber
+fn a() → int {
+    print "a"
+    return 1
+}
+
+fn b() → int {
+    print "b"
+    return 2
+}
+
+fn two(int x, int y) → int {
+    return x * 10 + y
+}
+
+main {
+    print two(a(), b())
+}

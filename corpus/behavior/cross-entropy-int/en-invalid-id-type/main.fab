@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+diagnostics = ["E0825"]
+
++++ faber
+fn loss(tf32[2, 4] logits, tensor<i16, [2]> ids, tf32[2] weights) → f32 {
+    return logits.cross_entropy(ids, weights)
+}
+main {}

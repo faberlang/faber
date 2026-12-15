@@ -1,0 +1,38 @@
++++ toml
+origin = "crates/radix-hir-c/src/list_test.rs::a_constant_append_initialization_loop_becomes_one_pre_sized_fill"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An initialization loop that only appends one constant to a fresh list is a
+# fill: the emitter sizes the list once and fills it, so the program still holds
+# exactly `limit` members, and a negative implied bound holds none.
+main {
+    let int limit ← 4
+    mut list<bool> composite ← []
+
+    for exclusive limit {
+        composite.append(false)
+    }
+
+    console.out ⇇ "§\n"(composite.length())
+    console.out ⇇ "§\n"(composite[3])
+
+    let int empty_limit ← 0 - 3
+    mut list<int> zeros ← []
+
+    for exclusive empty_limit {
+        zeros.append(0)
+    }
+
+    console.out ⇇ "§\n"(zeros.length())
+}
+
++++ text stdout
+4
+false
+0

@@ -1,0 +1,26 @@
++++ toml
+embed = true
+term = "reducta-carry-bare-return-la"
+kind = "reject"
+category = "reduction"
+grammar = ["carried_reducta_expr"]
+canonical = false
+summary = "Redde nudum sine valore in corpore reductionis translatae recusatur."
+syntax = "reducta ex xs fer 0 ut acc sit x { redde }"
+no_expected = "rejects"
+diagnostics = ["E0998"]
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio plica(lista<numerus> xs) → numerus {
+    redde reducta ex xs fer 0 ut acc sit x {
+        si x ≡ 0 {
+            redde
+        }
+
+        redde acc + x
+    }
+}

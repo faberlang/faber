@@ -1,0 +1,24 @@
++++ toml
+embed = true
+term = "mixed-type-test-pattern"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "expression"]
+category = "variant"
+canonical = false
+summary = "A literal arm cannot be mixed with type-test arms."
+syntax = "casu verum"
+locale = "la"
+diagnostic = "E1928"
+diagnostics = ["E1928"]
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(bivalens ∪ nihil u) {
+    discerne u {
+        casu verum { tacet }
+        casu bivalens sit b { tacet }
+        ceterum { tacet }
+    }
+}

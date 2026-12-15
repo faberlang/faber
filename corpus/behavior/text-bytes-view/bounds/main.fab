@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "out of bounds"
+
++++ faber
+import from "norma:console"
+
+main {
+    let string text ← "é"
+    let ref list<b8> view ← text.bytes()
+    console.out ⇇ "§\n"(view[1] ↦ u8)
+    console.out ⇇ "§\n"(view[2] ↦ u8)
+}
+
++++ text stdout
+169

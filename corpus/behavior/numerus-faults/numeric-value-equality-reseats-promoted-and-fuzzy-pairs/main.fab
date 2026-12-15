@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::numeric_value_equality_reseats_promoted_and_fuzzy_pairs"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    console.out ⇇ "§\n"(1 ≅ 1.0)
+    console.out ⇇ "§\n"(42.145 ≅ 42.0)
+    console.out ⇇ "§\n"(1 ≇ 2)
+    console.out ⇇ "§\n"(42.0 ≈ 42.00000001)
+    console.out ⇇ "§\n"(42.145 ≈ 42.0)
+    sit f32 f32a ← 1.00000001 ∷ f32
+    sit f32 f32b ← 1.0 ∷ f32
+    console.out ⇇ "§\n"(f32a ≈ f32b)
+}
+
++++ text stdout
+verum
+falsum
+verum
+verum
+falsum
+verum

@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+
++++ faber
+const i8 SMALL = -128
+
+main {
+    print 1, SMALL
+}

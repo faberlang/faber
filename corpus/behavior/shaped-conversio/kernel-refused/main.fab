@@ -1,0 +1,14 @@
++++ toml
+locale = "la"
+diagnostics = ["E1419"]
+
++++ faber
+# A whole-shape cast has no lane lowering inside a kernel body yet, so both
+# forms stay refused there by name while they execute on the host.
+nucleum widen(tensor<i32, [4]> src) → tensor<f32, [4]> {
+    redde src ↠ f32
+}
+
+nucleum into(tensor<i32, [4]> src) {
+    sit tensor<f32, [4]> dest ↞ src
+}

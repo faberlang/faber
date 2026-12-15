@@ -1,0 +1,493 @@
+use crate::workspace::{WorkspaceSession, normalize_workspace_path};
+use radix_module::driver::Config;
+use std::fs;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn fresh_temp_dir(tag: &str) -> PathBuf {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock after epoch")
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "radix-ide-workspace-{tag}-{}-{stamp}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+#[test]
+fn cross_file_imports_overlays_navigation_and_workspace_symbols() {
+    let dir = fresh_temp_dir("multifile");
+    let src_dir = dir.join("src");
+    fs::create_dir_all(&src_dir).expect("create src dir");
+
+    fs::write(
+        dir.join("faber.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\n",
+    )
+    .expect("write manifest");
+
+    let math_path = src_dir.join("math.fab");
+    let math_source = "\
+# Add two numbers together.
+@ public
+fn add(int a, int b) → int {
+    return a + b
+}
+
+@ public
+class Vec2 {
+    let int x
+    let int y
+}
+";
+    fs::write(&math_path, math_source).expect("write math.fab");
+
+    let main_path = src_dir.join("main.fab");
+    let main_source = "\
+import from \"./math\" let math
+
+fn use_vec(math.Vec2 v) → int {
+    return math.add(v.x, v.y)
+}
+
+main {
+    let _ v ← math.Vec2 { x ← 3, y ← 4 }
+    let int ? ← use_vec(v)
+}
+";
+    fs::write(&main_path, main_source).expect("write main.fab");
+
+    let mut session = WorkspaceSession::new(Config::default(), None).with_roots([&dir]);
+    let (_, main_analysis) = session.analyze_file(&main_path).expect("analyze main");
+    assert!(
+        main_analysis.diagnostics.is_empty(),
+        "expected clean multi-file package, got {:?}",
+        main_analysis.diagnostics
+    );
+
+    let canonical_math = normalize_workspace_path(&math_path);
+    let canonical_main = normalize_workspace_path(&main_path);
+
+    // 1. Cross-file go-to-definition from `math.add(...)` jumps to `fn add` in math.fab.
+    let call_add_byte = main_source.find("math.add").expect("find math.add") + "math.".len();
+    let def_loc = session
+        .definition(&main_path, call_add_byte)
+        .expect("cross-file definition for math.add");
+    assert_eq!(def_loc.path, canonical_math);
+    assert_eq!(&math_source[def_loc.span.start..def_loc.span.end], "add");
+
+    // 2. Cross-file hover on `math.add` shows provider doc comment and signature.
+    let hover = session
+        .hover(&main_path, call_add_byte)
+        .expect("cross-file hover for math.add");
+    assert!(
+        hover.markdown.contains("Add two numbers together."),
+        "expected provider doc comment in cross-file hover, got:\n{}",
+        hover.markdown
+    );
+
+    // 3. Cross-file type annotation `math.Vec2` jumps to `class Vec2` in math.fab.
+    let type_vec_byte = main_source.find("math.Vec2 v").expect("find math.Vec2") + "math.".len();
+    let vec_def = session
+        .definition(&main_path, type_vec_byte)
+        .expect("cross-file definition for math.Vec2");
+    assert_eq!(vec_def.path, canonical_math);
+    assert_eq!(&math_source[vec_def.span.start..vec_def.span.end], "Vec2");
+
+    // 4. Cross-file find-references from `fn add` in math.fab finds BOTH math.fab and main.fab!
+    let decl_add_byte = math_source.find("fn add").expect("find fn add") + 3;
+    let refs = session.references(&math_path, decl_add_byte, true);
+    assert_eq!(refs.len(), 2, "expected decl + call site, got {refs:?}");
+    assert!(refs.iter().any(|loc| loc.path == canonical_math));
+    assert!(refs.iter().any(|loc| loc.path == canonical_main));
+
+    // 5. Workspace symbols finds symbols across both files.
+    let hits = session.workspace_symbols("vec");
+    assert!(
+        hits.iter()
+            .any(|h| h.hit.name == "Vec2" && h.path == canonical_math),
+        "expected Vec2 from math.fab, got {hits:?}"
+    );
+    assert!(
+        hits.iter()
+            .any(|h| h.hit.name == "use_vec" && h.path == canonical_main),
+        "expected use_vec from main.fab, got {hits:?}"
+    );
+
+    // 6. Unsaved dirty overlay on `math.fab` immediately updates diagnostics in `main.fab`
+    //    without writing to disk!
+    let broken_math = "\
+@ public
+fn add(string a, string b) → string {
+    return a
+}
+
+@ public
+class Vec2 {
+    let int x
+    let int y
+}
+";
+    session.set_overlay(&math_path, broken_math.to_owned());
+    let (_, updated_main) = session
+        .analyze_file(&main_path)
+        .expect("re-analyze main against dirty overlay");
+    assert!(
+        !updated_main.diagnostics.is_empty(),
+        "expected type error in main.fab after changing math.add signature in dirty overlay"
+    );
+
+    // Clearing the overlay restores clean on-disk checking.
+    session.remove_overlay(&math_path);
+    let (_, restored_main) = session
+        .analyze_file(&main_path)
+        .expect("re-analyze main after clearing overlay");
+    assert!(
+        restored_main.diagnostics.is_empty(),
+        "expected clean check after clearing overlay, got {:?}",
+        restored_main.diagnostics
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn dual_section_authored_import_overlap_and_top_level_module_lookup() {
+    let dir = fresh_temp_dir("dual_overlap_and_top_level");
+    let src_dir = dir.join("src");
+    let docs_dir = dir.join("docs");
+    fs::create_dir_all(&src_dir).expect("create src");
+    fs::create_dir_all(&docs_dir).expect("create docs");
+
+    fs::write(
+        dir.join("faber.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\n",
+    )
+    .expect("write faber.toml");
+
+    let other_path = src_dir.join("other.fab");
+    let other_src = "\
++++ toml
+locale = \"en\"
+
++++ faber
+
+@ public
+fn value() → int {
+    return 99
+}
+";
+    fs::write(&other_path, other_src).expect("write other.fab");
+
+    // Provider defines both a class field `value` and a top-level `@ public fn value()`,
+    // plus a `+++ faber test` section with an authored import overlapping `value`.
+    let provider_path = src_dir.join("provider.fab");
+    let provider_src = "\
++++ toml
+locale = \"en\"
+
++++ faber
+
+@ public
+class Holder {
+    let int value
+}
+
+@ public
+fn value() → int {
+    return 42
+}
+
++++ faber test
+import from \"./other\" let { value }
+
+test \"authored import overlap stays clean\" {
+    let int ? ← value()
+}
+";
+    fs::write(&provider_path, provider_src).expect("write provider.fab");
+
+    let consumer_path = src_dir.join("consumer.fab");
+    let consumer_src = "\
++++ toml
+locale = \"en\"
+
++++ faber
+
+import from \"./provider\" let provider
+
+@ public
+fn main_val() → int {
+    return provider.value()
+}
+";
+    fs::write(&consumer_path, consumer_src).expect("write consumer.fab");
+
+    let mut session = WorkspaceSession::new(Config::default(), None).with_roots([dir.as_path()]);
+
+    let (_, provider_analysis) = session
+        .analyze_file(&provider_path)
+        .expect("analyze provider.fab");
+    assert!(
+        provider_analysis.diagnostics.is_empty(),
+        "expected authored import overlap in +++ faber test to check cleanly, got {:?}",
+        provider_analysis.diagnostics
+    );
+
+    let (_, consumer_analysis) = session
+        .analyze_file(&consumer_path)
+        .expect("analyze consumer.fab");
+    assert!(
+        consumer_analysis.diagnostics.is_empty(),
+        "expected consumer.fab to check cleanly, got {:?}",
+        consumer_analysis.diagnostics
+    );
+
+    let use_byte = consumer_src
+        .find("provider.value")
+        .expect("find provider.value")
+        + "provider.".len();
+    let def = session
+        .definition(&consumer_path, use_byte)
+        .expect("cross-file definition for provider.value");
+    let fn_offset = provider_src.find("fn value").expect("find fn value") + "fn ".len();
+    assert_eq!(
+        def.span.start, fn_offset,
+        "provider.value must resolve to top-level `fn value`, not class field `Holder.value`"
+    );
+
+    let hover = session
+        .hover(&consumer_path, use_byte)
+        .expect("cross-file hover for provider.value");
+    assert!(
+        hover.markdown.contains("fn value() → int"),
+        "expected top-level fn hover, got {}",
+        hover.markdown
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn dual_section_package_qualified_self_import_keeps_hir_navigation() {
+    let dir = fresh_temp_dir("dual_pkg_self_import");
+    let pkg_dir = dir.join("demo");
+    let src_dir = pkg_dir.join("src");
+    fs::create_dir_all(&src_dir).expect("create src");
+
+    fs::write(
+        pkg_dir.join("faber.toml"),
+        "[package]\nname = \"demo\"\nversion = \"1.0.0\"\n\n[library]\nprovider = \"demo\"\n\n[paths]\nsource = \"src\"\nlibrary_home = \"..\"\n",
+    )
+    .expect("write faber.toml");
+
+    let muon_path = src_dir.join("muon.fab");
+    let muon_src = "\
++++ toml
+locale = \"en\"
+
++++ faber
+
+@ public
+class Param<size R, size C> {
+    mut tensor<f32, [R, C]> p
+}
+
+@ public
+kernel bump<size R, size C>(tensor<f32, [R, C]> a, mut tensor<f32, [R, C]> dst) → void {
+    for from dst at [r, c] thread lane {
+        dst[[r, c]] ← a[[r, c]] + 1.0 ∷ f32
+    }
+}
+
+@ public
+fn step<size R, size C>(mut Param<size R, size C> st, tensor<f32, [R, C]> src) → void {
+    bump(src, mut st.p)
+}
+
++++ faber test
+import from \"demo:muon\" let muon
+
+fn helper(int v) → int {
+    return v * 2
+}
+
+test \"qualified self import\" {
+    let tensor<f32, [2, 2]> a ← tf32[2, 2] {}
+    let tensor<f32, [2, 2]> b ← tf32[2, 2] {}
+    mut muon.Param<size 2, size 2> st ← muon.Param<size 2, size 2> { p = a }
+    let int ? ← helper(3)
+    muon.step(mut st, b)
+}
+";
+    fs::write(&muon_path, muon_src).expect("write muon.fab");
+
+    let mut session =
+        WorkspaceSession::new(Config::default(), None).with_roots([pkg_dir.as_path()]);
+    let (_, analysis) = session.analyze_file(&muon_path).expect("analyze muon.fab");
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "expected clean dual-section package self-import, got {:?}",
+        analysis.diagnostics
+    );
+
+    // `helper` in `+++ faber test` must have full HIR detail (not AST fallback `detail: None`).
+    let helper_sym = analysis
+        .index
+        .outline_symbols()
+        .iter()
+        .find(|s| s.name == "helper")
+        .expect("helper in outline");
+    assert!(
+        helper_sym.detail.is_some(),
+        "expected HIR signature detail on test helper, got AST fallback (None)"
+    );
+
+    // Hover & go-to-def on `muon.step` inside `+++ faber test` must resolve to `fn step` in `+++ faber`.
+    let call_byte = muon_src.find("muon.step").expect("find muon.step") + "muon.".len();
+    let hover = session
+        .hover(&muon_path, call_byte)
+        .expect("hover on muon.step in +++ faber test");
+    assert!(
+        hover
+            .markdown
+            .contains("fn step<R, C>(mut Param<R, C> st, tensor<f32, [R, C]> src) → void"),
+        "unexpected hover: {}",
+        hover.markdown
+    );
+    let def = session
+        .definition(&muon_path, call_byte)
+        .expect("definition on muon.step in +++ faber test");
+    let step_decl = muon_src.find("fn step").expect("find fn step") + "fn ".len();
+    assert_eq!(def.span.start, step_decl);
+
+    // References from `fn step` must include both the declaration and `muon.step` in `+++ faber test`.
+    let refs = session.references(&muon_path, step_decl, true);
+    assert_eq!(
+        refs.len(),
+        2,
+        "expected declaration + package-qualified self-import call in +++ faber test, got {refs:?}"
+    );
+
+    // Workspace symbol search also works on uncached files.
+    let mut cold_session =
+        WorkspaceSession::new(Config::default(), None).with_roots([pkg_dir.as_path()]);
+    let hits = cold_session.workspace_symbols("helper");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].hit.name, "helper");
+
+    let member_hits = cold_session.workspace_symbols("Param.p");
+    assert_eq!(member_hits.len(), 1);
+    assert_eq!(
+        member_hits[0].hit.qualified_name.as_deref(),
+        Some("Param.p")
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn workspace_symbols_match_cold_and_warm_semantic_indexes() {
+    let dir = fresh_temp_dir("symbol-cache");
+    let path = dir.join("symbols.fab");
+    let source = "\
+# Describes the calculation.
+fn calculate(int parameter) → int {
+    let int local_value ← parameter
+    return local_value
+}
+
+class Container {
+    let int member
+}
+";
+    fs::write(&path, source).expect("write source");
+    let mut warm = WorkspaceSession::new(Config::default(), None).with_roots([&dir]);
+    warm.analyze_file(&path).expect("warm analysis");
+    for query in [
+        "",
+        "calculate",
+        "parameter",
+        "local_value",
+        "Container.member",
+        "missing",
+    ] {
+        let mut cold = WorkspaceSession::new(Config::default(), None).with_roots([&dir]);
+        let cold_hits = cold.workspace_symbols(query);
+        let warm_hits = warm.workspace_symbols(query);
+        assert_eq!(cold_hits, warm_hits, "query {query:?}");
+        if matches!(
+            query,
+            "calculate" | "parameter" | "local_value" | "Container.member"
+        ) {
+            assert!(!cold_hits.is_empty(), "missing semantic symbol for {query}");
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn workspace_symbols_prefilters_uncached_files() {
+    let dir = fresh_temp_dir("symbol-prefilter");
+    let matching = dir.join("matching.fab");
+    let unrelated = dir.join("unrelated.fab");
+    fs::write(&matching, "class Container {\n    let int member\n}\n").unwrap();
+    fs::write(&unrelated, "fn other() {}\n").unwrap();
+    let mut session = WorkspaceSession::new(Config::default(), None).with_roots([&dir]);
+    assert_eq!(session.workspace_symbols("container.MEMBER").len(), 1);
+    assert!(session.has_fresh_analysis(&matching));
+    assert!(!session.has_fresh_analysis(&unrelated));
+    session.workspace_symbols("");
+    assert!(session.has_fresh_analysis(&unrelated));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cold_cross_file_references_include_module_without_stem_in_import() {
+    let dir = fresh_temp_dir("cold_refs");
+    let src = dir.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        dir.join("faber.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[paths]\nsource = \"src\"\n",
+    )
+    .unwrap();
+    let provider = src.join("mod.fab");
+    let provider_text = "@ public\nfn add(int a, int b) → int {\n    return a + b\n}\n";
+    fs::write(&provider, provider_text).unwrap();
+    let first = src.join("first.fab");
+    let first_text =
+        "import from \"./mod\" let math\n\nmain {\n    let int ? ← math.add(1, 2)\n}\n";
+    fs::write(&first, first_text).unwrap();
+    let second = src.join("second.fab");
+    let second_text = "import from \"./\" let math\n\nmain {\n    let int ? ← math.add(3, 4)\n}\n";
+    fs::write(&second, second_text).unwrap();
+    let session = || WorkspaceSession::new(Config::default(), None).with_roots([&dir]);
+    let mut cold = session();
+    let refs = cold.references(&provider, provider_text.find("add").unwrap(), true);
+    for path in [&provider, &first, &second] {
+        assert!(
+            refs.iter()
+                .any(|r| r.path == normalize_workspace_path(path)),
+            "missing {path:?}: {refs:?}"
+        );
+    }
+    let mut cold = session();
+    let refs = cold.references(&first, first_text.find("./mod").unwrap(), true);
+    assert!(
+        refs.iter()
+            .any(|r| r.path == normalize_workspace_path(&second)),
+        "missing stem-free import: {refs:?}"
+    );
+    let mut cold = session();
+    let refs = cold.references(&first, first_text.find("math.add").unwrap() + 5, true);
+    assert!(
+        refs.iter()
+            .any(|r| r.path == normalize_workspace_path(&second)),
+        "missing imported member: {refs:?}"
+    );
+    let _ = fs::remove_dir_all(dir);
+}

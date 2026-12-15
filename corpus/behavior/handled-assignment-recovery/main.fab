@@ -1,0 +1,38 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn parse(bool fail) → int ⇥ string {
+    if fail {
+        throw "bad"
+    }
+
+    return 5
+}
+
+fn recover(bool fail) → int {
+    mut int value
+
+    do {
+        value ← parse(fail)
+    }
+    catch err {
+        value ← 9
+    }
+
+    return value
+}
+
+main {
+    console.out ⇇ "§\n"(recover(false))
+    console.out ⇇ "§\n"(recover(true))
+}
+
++++ text stdout
+5
+9

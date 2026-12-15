@@ -1,0 +1,21 @@
++++ toml
+locale = "la"
+
+[case.expect]
+stderr_contains = "W0064"
+
++++ faber
+incipit {
+    sit textus ∪ nihil a ← lege lineam
+    sit textus ∪ nihil b ← lege lineam
+    nota a
+    nota b
+}
+
++++ text stdin
+one
+two
+
++++ text stdout
+one
+two

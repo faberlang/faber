@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "value to record conversion failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Event {
+    mut instant when
+}
+
+main {
+    let value input ← { "when": "not-a-time" } ↦ value
+    let Event result ← input ↦ Event
+    console.out ⇇ "§\n"(result.when ↦ string)
+}

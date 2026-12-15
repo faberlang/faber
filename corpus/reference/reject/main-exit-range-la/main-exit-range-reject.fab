@@ -1,0 +1,19 @@
++++ toml
+embed = true
+term = "main exit"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "entry_header", "expression", "literal"]
+category = "package"
+canonical = false
+summary = "Valor main exit tempore compilatione notus supra 255 reicitur."
+syntax = "incipit exitus 256 { } — reiectum"
+related = ["main", "exit"]
+locale = "la"
+no_expected = "rejects"
+diagnostics = ["E0948"]
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit exitus 256 { }

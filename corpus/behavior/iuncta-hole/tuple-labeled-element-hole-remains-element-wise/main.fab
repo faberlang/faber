@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/iuncta_hole_test.rs::tuple_labeled_element_hole_remains_element_wise"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit iuncta<loss: _, numerus> pair ← iuncta<f32, numerus> [1.0, 2]
+    console.out ⇇ "§\n"(pair[0])
+}

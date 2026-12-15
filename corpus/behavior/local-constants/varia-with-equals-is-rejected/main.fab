@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/local_constants_test.rs::varia_with_equals_is_rejected"
+locale = "la"
+diagnostics = ["E0325"]
+
++++ faber
+functio f() → numerus {
+    varia numerus n = 4
+    redde n
+}

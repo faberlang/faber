@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/record_literal_test.rs::sized_tuple_and_record_literal_elements_take_member_types"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Sized tuple and record literal elements take their member types: a u8/i16
+# pair stores 7 and 9 without widening.
+main {
+    let tuple<u8, i16> t ← tuple<u8, i16> [7, 9]
+    console.out ⇇ "§\n"(t)
+    let record<g: u8, w: i16> r ← record<g: u8, w: i16> { g ← 7, w ← 9 }
+    console.out ⇇ "§\n"(r.g)
+    console.out ⇇ "§\n"(r.w)
+}
+
++++ text stdout
+tuple [7, 9]
+7
+9

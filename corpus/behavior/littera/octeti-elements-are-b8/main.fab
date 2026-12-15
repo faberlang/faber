@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/littera_test.rs::octeti_elements_are_b8"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(lista<b8> b) → vacuum {
+    itera ex b sit x {
+        sit b8 y ← x
+        console.out ⇇ "§\n"(y)
+    }
+}

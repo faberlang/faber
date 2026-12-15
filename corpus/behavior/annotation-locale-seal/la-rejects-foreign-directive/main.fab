@@ -1,0 +1,7 @@
++++ toml
+locale = "la"
+diagnostics = ["E0411"]
+
++++ faber
+@ faber warn(unknown)
+functio probe() {}

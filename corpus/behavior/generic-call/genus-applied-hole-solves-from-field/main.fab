@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::genus_applied_hole_solves_from_field"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus C<T> {
+    varia T value
+}
+
+incipit {
+    sit C<_> x ← C { value = 1 }
+    console.out ⇇ "§\n"(x)
+}

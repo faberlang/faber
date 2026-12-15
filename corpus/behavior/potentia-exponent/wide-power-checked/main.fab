@@ -1,0 +1,95 @@
++++ toml
+locale = "en"
+
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+fn upow(u128 base, u8 exp) → u128 ⇥ string {
+    return base.power(exp)
+}
+
+fn ipow(i128 base, u8 exp) → i128 ⇥ string {
+    return base.power(exp)
+}
+
+fn small_signed_power(signed[65] base, u8 exp) → signed[65] ⇥ string {
+    return base.power(exp)
+}
+
+fn signed_exp_power(i128 base, i8 exp) → i128 ⇥ string {
+    return base.power(exp)
+}
+
+fn very_wide_power(unsigned[256] base, u16 exp) → unsigned[256] ⇥ string {
+    return base.power(exp)
+}
+
+fn direct(u128 base, u8 exp) → u128 {
+    return base.power(exp) ⊥ 777
+}
+
+fn wrap(wrapping<u128> a, wrapping<u128> b) → wrapping<u128> {
+    return a * b
+}
+
+main {
+    do { console.out ⇇ "§\n"(upow(2, 128)) } catch err { console.out ⇇ "§\n"(err) }
+
+    do { console.out ⇇ "§\n"(upow(10, 40)) } catch err { console.out ⇇ "§\n"(err) }
+
+    do { console.out ⇇ "§\n"(ipow(2, 127)) } catch err { console.out ⇇ "§\n"(err) }
+
+    do { console.out ⇇ "§\n"(signed_exp_power(2, -1)) } catch err { console.out ⇇ "§\n"(err) }
+
+    console.out ⇇ "§\n"(direct(2, 128))
+    console.out ⇇ "§\n"(direct(2, 4))
+    console.out ⇇ "§\n"(upow(2, 128) ⊥ 999)
+    console.out ⇇ "§\n"(upow(10, 40) ⊥ 999)
+    console.out ⇇ "§\n"(ipow(2, 127) ⊥ 999)
+    console.out ⇇ "§\n"(upow(10, 3) ⊥ 999)
+    console.out ⇇ "§\n"(upow(0, 0) ⊥ 999)
+    console.out ⇇ "§\n"(upow(0, 200) ⊥ 999)
+    console.out ⇇ "§\n"(ipow(-2, 3) ⊥ 999)
+    console.out ⇇ "§\n"(ipow(-2, 4) ⊥ 999)
+    console.out ⇇ "§\n"(ipow(-2, 127) ⊥ 999)
+    console.out ⇇ "§\n"(ipow(-170141183460469231731687303715884105728, 1) ⊥ 999)
+    console.out ⇇ "§\n"(upow(340282366920938463463374607431768211455, 1) ⊥ 999)
+    console.out ⇇ "§\n"(ipow(-1, 255) ⊥ 999)
+    console.out ⇇ "§\n"(ipow(1, 255) ⊥ 999)
+    console.out ⇇ "§\n"(signed_exp_power(2, -1) ⊥ 999)
+    console.out ⇇ "§\n"(small_signed_power(-2, 63) ⊥ 999)
+    console.out ⇇ "§\n"(small_signed_power(2, 127) ⊥ 999)
+    console.out ⇇ "§\n"(very_wide_power(2, 256) ⊥ 999)
+    console.out ⇇ "§\n"(very_wide_power(2, 200) ⊥ 999)
+    console.out ⇇ "§\n"(wrap(340282366920938463463374607431768211455, 2))
+}
+
++++ text stdout
+integer overflow
+integer overflow
+integer overflow
+integer power failed: negative exponent
+777
+16
+999
+999
+999
+1000
+1
+0
+-8
+16
+-170141183460469231731687303715884105728
+-170141183460469231731687303715884105728
+340282366920938463463374607431768211455
+-1
+1
+999
+-9223372036854775808
+999
+999
+1606938044258990275541962092341162602522202993782792835301376
+340282366920938463463374607431768211454

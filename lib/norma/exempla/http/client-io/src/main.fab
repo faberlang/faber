@@ -1,0 +1,118 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Live client I/O against a local fixture server (H5 run proof).
+# The fixture is started by the invoking shell; argv[0] is the origin.
+# `faber check` compiles the verb calls. A rust package build currently
+# hits the faber-runtime tag-pin window (generated manifests still
+# require package `faber-runtime`; live `faber/runtime/rust` is `faber`).
+
+import from "norma:http/client"
+
+import from "norma:http/headers"
+
+import from "norma:http/response"
+
+import from "norma:process"
+
+fn origin() → string {
+    let list<string> args ← process.argv()
+
+    if args.length() ≻ 0 {
+        let string ∪ none first ← args.get(0)
+
+        if first ⊭ none then return first ↦ string
+    }
+
+    return "http://127.0.0.1:18765"
+}
+
+main {
+    let string base ← origin()
+    let client.Url parsed ← client.split(base + "/get")
+
+    if ¬ client.is_absolute(parsed) {
+        panic "client-io: fixture origin is not an absolute URL"
+    }
+
+    let response.Response got ← client.get(base + "/get")
+    console.out ⇇ "§\n"("get-status")
+    console.out ⇇ "§\n"(got.status)
+    console.out ⇇ "§\n"("get-body")
+    console.out ⇇ "§\n"(got.body)
+    let response.Response posted ← client.post(base + "/post", "hello")
+    console.out ⇇ "§\n"("post-status")
+    console.out ⇇ "§\n"(posted.status)
+    console.out ⇇ "§\n"("post-body")
+    console.out ⇇ "§\n"(posted.body)
+    mut headers.Headers marked ← headers.empty()
+
+    if marked.append("x-test", "yes") {
+    }
+
+    let response.Response patched ← client.patch_with(base + "/patch", marked, "delta")
+    console.out ⇇ "§\n"("patch-status")
+    console.out ⇇ "§\n"(patched.status)
+    console.out ⇇ "§\n"("patch-body")
+    console.out ⇇ "§\n"(patched.body)
+    let string ∪ none echo ← patched.header("x-echo-test")
+
+    if echo ⊨ none {
+        console.out ⇇ "§\n"("patch-echo-missing")
+    }
+    else {
+        console.out ⇇ "§\n"("patch-echo")
+        console.out ⇇ "§\n"(echo ↦ string)
+    }
+
+    let client.Client pooled ← client.session()
+    let response.Response first ← client.get_on(pooled, base + "/one")
+    let response.Response second ← client.get_on(pooled, base + "/two")
+    console.out ⇇ "§\n"("agent-status")
+    console.out ⇇ "§\n"(first.status)
+    console.out ⇇ "§\n"(second.status)
+    mut client.Receive stream ← client.open("GET", base + "/sse", headers.empty(), "")
+    console.out ⇇ "§\n"("open-status")
+    console.out ⇇ "§\n"(stream.status)
+    mut string acc ← ""
+    mut int pulls ← 0
+    mut bool finished ← false
+
+    for exclusive 16 until finished {
+        let client.Chunk chunk ← client.receive_n(mut stream, 16)
+        acc ← acc + chunk.text
+        finished ← chunk.done
+        pulls ← pulls + 1
+        console.out ⇇ "§\n"("chunk-done")
+
+        if chunk.done {
+            console.out ⇇ "§\n"("true")
+        }
+        else {
+            console.out ⇇ "§\n"("false")
+        }
+
+        console.out ⇇ "§\n"("chunk-text")
+        console.out ⇇ "§\n"(chunk.text)
+    }
+
+    console.out ⇇ "§\n"("stream-pulls")
+    console.out ⇇ "§\n"(pulls)
+    console.out ⇇ "§\n"("stream-acc")
+    console.out ⇇ "§\n"(acc)
+
+    if pulls ≺ 2 {
+        panic "client-io: streaming receive did not yield incrementally"
+    }
+
+    if ¬ acc.contains("data: one") {
+        panic "client-io: missing first SSE event"
+    }
+
+    if ¬ acc.contains("data: two") {
+        panic "client-io: missing second SSE event"
+    }
+}

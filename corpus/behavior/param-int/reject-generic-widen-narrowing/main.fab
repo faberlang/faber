@@ -1,0 +1,11 @@
++++ toml
+origin = "symbolic integer narrowing"
+locale = "en"
+diagnostics = ["E0899", "E1040"]
+
++++ faber
+fn narrow<size W>(unsigned[W + 1] x) → unsigned[W] {
+    return x
+}
+
+main {}

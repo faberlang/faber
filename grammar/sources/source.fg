@@ -1,0 +1,2196 @@
+# Faber grammar source — EBNF.md transcription with GSD-4 repairs.
+# @grammar 2. ID-spine rename pass: snake_case, Latin introducers, and aliases.
+
+@grammar 2
+@start fab_file
+
+@glyphs
+# GSD-2 glyph/glossary registry.
+#
+# Each `glyph` is one source codepoint.  Multi-codepoint terminals such as
+# `?[`, `![`, and `+++` claim their component codepoints here; the complete
+# terminal remains named by the claiming production slot.  Findings are
+# report-only reconciliation rows and do not grant a consumer glyph grammar
+# authority.
+
+[registry]
+schema = 1
+source = "docs/EBNF.md"
+role_table = [
+  "access",
+  "alternate_exit",
+  "annotation",
+  "arithmetic",
+  "assignment",
+  "await_assignment",
+  "bitwise",
+  "closure_joint",
+  "coalesce",
+  "comparison",
+  "conditional",
+  "conversion",
+  "default",
+  "equality",
+  "format",
+  "generic",
+  "gradient",
+  "imaginary",
+  "increment",
+  "literal",
+  "range",
+  "reduction_head",
+  "return_type",
+  "rounding",
+  "separator",
+  "shift",
+  "string_delimiter",
+  "template_hole",
+  "tensor_product",
+  "transfer",
+  "transpose",
+  "type_ascription",
+  "type_intersection",
+  "type_union",
+  "unary",
+]
+
+[[glyphs]]
+glyph = "!"
+codepoint = "U+0021"
+unicode_name = "EXCLAMATION MARK"
+role = "access"
+claiming_slots = ["non_null_suffix"]
+
+[[glyphs]]
+glyph = "%"
+codepoint = "U+0025"
+unicode_name = "PERCENT SIGN"
+role = "arithmetic"
+claiming_slots = ["multiplicative_expr"]
+
+[[glyphs]]
+glyph = "*"
+codepoint = "U+002A"
+unicode_name = "ASTERISK"
+role = "arithmetic"
+claiming_slots = ["multiplicative_expr", "wildcard_import"]
+
+[[glyphs]]
+glyph = "+"
+codepoint = "U+002B"
+unicode_name = "PLUS SIGN"
+role = "arithmetic"
+claiming_slots = ["additive_expr"]
+
+[[glyphs]]
+glyph = "-"
+codepoint = "U+002D"
+unicode_name = "HYPHEN-MINUS"
+role = "arithmetic"
+claiming_slots = ["additive_expr", "enum_member", "unary_expr"]
+
+[[glyphs]]
+glyph = "."
+codepoint = "U+002E"
+unicode_name = "FULL STOP"
+role = "access"
+claiming_slots = ["member_suffix", "qualified_ident", "qualified_type"]
+
+[[glyphs]]
+glyph = "/"
+codepoint = "U+002F"
+unicode_name = "SOLIDUS"
+role = "arithmetic"
+claiming_slots = ["multiplicative_expr", "regex_literal"]
+
+[[glyphs]]
+glyph = ":"
+codepoint = "U+003A"
+unicode_name = "COLON"
+role = "separator"
+claiming_slots = ["json_member"]
+
+[[glyphs]]
+glyph = "<"
+codepoint = "U+003C"
+unicode_name = "LESS-THAN SIGN"
+role = "generic"
+claiming_slots = ["call_type_args", "generic_params", "type_arguments"]
+
+[[glyphs]]
+glyph = "="
+codepoint = "U+003D"
+unicode_name = "EQUALS SIGN"
+role = "assignment"
+claiming_slots = ["annotation_field", "enum_member", "field_decl", "field_init", "fixum_decl", "ut_field", "nomen_field", "ex_field", "visibilitas_field", "omnia_field", "typus_decl"]
+
+[[glyphs]]
+glyph = ">"
+codepoint = "U+003E"
+unicode_name = "GREATER-THAN SIGN"
+role = "generic"
+claiming_slots = ["call_type_args", "generic_params", "type_arguments"]
+
+[[glyphs]]
+glyph = "?"
+codepoint = "U+003F"
+unicode_name = "QUESTION MARK"
+role = "access"
+claiming_slots = ["optional_suffix", "name_slot"]
+
+[[glyphs]]
+glyph = "⁇"
+codepoint = "U+2047"
+unicode_name = "DOUBLE QUESTION MARK"
+role = "coalesce"
+claiming_slots = ["vel_expr"]
+
+[[glyphs]]
+glyph = "@"
+codepoint = "U+0040"
+unicode_name = "COMMERCIAL AT"
+role = "annotation"
+claiming_slots = ["ad_annotation", "annotation_sugar", "braced_annotation", "faber_annotation", "nondum_annotation", "nucleum_braced", "nucleum_sugar", "radix_annotation"]
+
+[[glyphs]]
+glyph = "¶"
+codepoint = "U+00B6"
+unicode_name = "PILCROW SIGN"
+role = "format"
+claiming_slots = ["format_expr"]
+
+[[glyphs]]
+glyph = "∼"
+codepoint = "U+223C"
+unicode_name = "TILDE OPERATOR"
+role = "unary"
+claiming_slots = ["unary_expr"]
+
+[[glyphs]]
+glyph = "¬"
+codepoint = "U+00AC"
+unicode_name = "NOT SIGN"
+role = "unary"
+claiming_slots = ["unary_expr"]
+
+[[glyphs]]
+glyph = "⋅"
+codepoint = "U+22C5"
+unicode_name = "DOT OPERATOR"
+role = "tensor_product"
+claiming_slots = ["multiplicative_expr"]
+
+[[glyphs]]
+glyph = "×"
+codepoint = "U+00D7"
+unicode_name = "MULTIPLICATION SIGN"
+role = "tensor_product"
+claiming_slots = ["multiplicative_expr"]
+
+[[glyphs]]
+glyph = "÷"
+codepoint = "U+00F7"
+unicode_name = "DIVISION SIGN"
+role = "arithmetic"
+claiming_slots = ["multiplicative_expr"]
+
+[[glyphs]]
+glyph = "π"
+codepoint = "U+03C0"
+unicode_name = "GREEK SMALL LETTER PI"
+role = "literal"
+claiming_slots = ["literal"]
+
+[[glyphs]]
+glyph = "‥"
+codepoint = "U+2025"
+unicode_name = "TWO DOT LEADER"
+role = "range"
+claiming_slots = ["range_tail", "vel_range_tail"]
+
+[[glyphs]]
+glyph = "…"
+codepoint = "U+2026"
+unicode_name = "HORIZONTAL ELLIPSIS"
+role = "range"
+claiming_slots = ["range_tail", "vel_range_tail"]
+
+[[glyphs]]
+glyph = "←"
+codepoint = "U+2190"
+unicode_name = "LEFTWARDS ARROW"
+role = "assignment"
+claiming_slots = ["array_destruct", "assignment", "field_init", "object_destruct", "ref_decl", "sit_decl", "fixum_decl"]
+
+[[glyphs]]
+glyph = "↑"
+codepoint = "U+2191"
+unicode_name = "UPWARDS ARROW"
+role = "increment"
+claiming_slots = ["inc_dec_stmt"]
+
+[[glyphs]]
+glyph = "→"
+codepoint = "U+2192"
+unicode_name = "RIGHTWARDS ARROW"
+role = "return_type"
+claiming_slots = ["function_type", "return_clause"]
+
+[[glyphs]]
+glyph = "↓"
+codepoint = "U+2193"
+unicode_name = "DOWNWARDS ARROW"
+role = "increment"
+claiming_slots = ["inc_dec_stmt"]
+
+[[glyphs]]
+glyph = "↤"
+codepoint = "U+21A4"
+unicode_name = "LEFTWARDS ARROW FROM BAR"
+role = "assignment"
+claiming_slots = ["assignment", "field_init", "fixum_decl", "sit_decl"]
+
+[[glyphs]]
+glyph = "↞"
+codepoint = "U+219E"
+unicode_name = "LEFTWARDS TWO HEADED ARROW"
+role = "assignment"
+claiming_slots = ["assignment", "varia_decl", "sit_decl"]
+
+[[glyphs]]
+glyph = "↠"
+codepoint = "U+21A0"
+unicode_name = "RIGHTWARDS TWO HEADED ARROW"
+role = "conversion"
+claiming_slots = ["cast_expr"]
+
+[[glyphs]]
+glyph = "↦"
+codepoint = "U+21A6"
+unicode_name = "RIGHTWARDS ARROW FROM BAR"
+role = "conversion"
+claiming_slots = ["conversio_expr", "conversio_tail", "reducta_body"]
+
+[[glyphs]]
+glyph = "⇇"
+codepoint = "U+21C7"
+unicode_name = "LEFTWARDS PAIRED ARROWS"
+role = "transfer"
+claiming_slots = ["transfer"]
+
+[[glyphs]]
+glyph = "⇐"
+codepoint = "U+21D0"
+unicode_name = "LEFTWARDS DOUBLE ARROW"
+role = "shift"
+claiming_slots = ["shift_expr"]
+
+[[glyphs]]
+glyph = "⇒"
+codepoint = "U+21D2"
+unicode_name = "RIGHTWARDS DOUBLE ARROW"
+role = "shift"
+claiming_slots = ["shift_expr"]
+
+[[glyphs]]
+glyph = "⇥"
+codepoint = "U+21E5"
+unicode_name = "RIGHTWARDS ARROW TO BAR"
+role = "alternate_exit"
+claiming_slots = ["alternate_exit_clause"]
+
+[[glyphs]]
+glyph = "⊥"
+codepoint = "U+22A5"
+unicode_name = "UP TACK"
+role = "default"
+claiming_slots = ["inline_default"]
+
+[[glyphs]]
+glyph = "✓"
+codepoint = "U+2713"
+unicode_name = "CHECK MARK"
+role = "conditional"
+claiming_slots = ["ternary"]
+
+[[glyphs]]
+glyph = "✗"
+codepoint = "U+2717"
+unicode_name = "BALLOT X"
+role = "conditional"
+claiming_slots = ["ternary"]
+
+[[glyphs]]
+glyph = "↢"
+codepoint = "U+21A2"
+unicode_name = "LEFTWARDS ARROW WITH TAIL"
+role = "await_assignment"
+claiming_slots = ["fixum_decl", "sit_decl"]
+
+[[glyphs]]
+glyph = "∇"
+codepoint = "U+2207"
+unicode_name = "NABLA"
+role = "gradient"
+claiming_slots = ["gradient_expr"]
+
+[[glyphs]]
+glyph = "∞"
+codepoint = "U+221E"
+unicode_name = "INFINITY"
+role = "literal"
+claiming_slots = ["literal", "unbounded_range"]
+
+[[glyphs]]
+glyph = "∧"
+codepoint = "U+2227"
+unicode_name = "LOGICAL AND"
+role = "bitwise"
+claiming_slots = ["bitwise_and_expr"]
+
+[[glyphs]]
+glyph = "∨"
+codepoint = "U+2228"
+unicode_name = "LOGICAL OR"
+role = "bitwise"
+claiming_slots = ["bitwise_or_expr"]
+
+[[glyphs]]
+glyph = "∩"
+codepoint = "U+2229"
+unicode_name = "INTERSECTION"
+role = "type_intersection"
+claiming_slots = ["generic_bound", "genus_decl"]
+
+[[glyphs]]
+glyph = "∪"
+codepoint = "U+222A"
+unicode_name = "UNION"
+role = "type_union"
+claiming_slots = ["type_annotation", "union_hole_type"]
+
+[[glyphs]]
+glyph = "∴"
+codepoint = "U+2234"
+unicode_name = "THEREFORE"
+role = "closure_joint"
+claiming_slots = ["reducta_body", "statement_body", "carried_reducta_expr", "scan_expr", "sort_body"]
+
+[[glyphs]]
+glyph = "∑"
+codepoint = "U+2211"
+unicode_name = "N-ARY SUMMATION"
+role = "reduction_head"
+claiming_slots = ["reducta_head"]
+
+[[glyphs]]
+glyph = "∏"
+codepoint = "U+220F"
+unicode_name = "N-ARY PRODUCT"
+role = "reduction_head"
+claiming_slots = ["reducta_head"]
+
+[[glyphs]]
+glyph = "∀"
+codepoint = "U+2200"
+unicode_name = "FOR ALL"
+role = "reduction_head"
+claiming_slots = ["reducta_head"]
+
+[[glyphs]]
+glyph = "∃"
+codepoint = "U+2203"
+unicode_name = "THERE EXISTS"
+role = "reduction_head"
+claiming_slots = ["reducta_head"]
+
+[[glyphs]]
+glyph = "√"
+codepoint = "U+221A"
+unicode_name = "SQUARE ROOT"
+role = "unary"
+claiming_slots = ["unary_expr"]
+
+[[glyphs]]
+glyph = "∛"
+codepoint = "U+221B"
+unicode_name = "CUBE ROOT"
+role = "unary"
+claiming_slots = ["unary_expr"]
+
+[[glyphs]]
+glyph = "∜"
+codepoint = "U+221C"
+unicode_name = "FOURTH ROOT"
+role = "unary"
+claiming_slots = ["unary_expr"]
+
+[[glyphs]]
+glyph = "⌈"
+codepoint = "U+2308"
+unicode_name = "LEFT CEILING"
+role = "rounding"
+claiming_slots = ["rounding_expr"]
+
+[[glyphs]]
+glyph = "⌉"
+codepoint = "U+2309"
+unicode_name = "RIGHT CEILING"
+role = "rounding"
+claiming_slots = ["rounding_expr"]
+
+[[glyphs]]
+glyph = "⌊"
+codepoint = "U+230A"
+unicode_name = "LEFT FLOOR"
+role = "rounding"
+claiming_slots = ["rounding_expr"]
+
+[[glyphs]]
+glyph = "⌋"
+codepoint = "U+230B"
+unicode_name = "RIGHT FLOOR"
+role = "rounding"
+claiming_slots = ["rounding_expr"]
+
+[[glyphs]]
+glyph = "∷"
+codepoint = "U+2237"
+unicode_name = "PROPORTION"
+role = "type_ascription"
+claiming_slots = ["cast_expr", "finge_expr"]
+
+[[glyphs]]
+glyph = "≅"
+codepoint = "U+2245"
+unicode_name = "APPROXIMATELY EQUAL TO"
+role = "equality"
+claiming_slots = ["equality_tail"]
+
+[[glyphs]]
+glyph = "≇"
+codepoint = "U+2247"
+unicode_name = "NEITHER APPROXIMATELY NOR ACTUALLY EQUAL TO"
+role = "equality"
+claiming_slots = ["equality_tail"]
+
+[[glyphs]]
+glyph = "≈"
+codepoint = "U+2248"
+unicode_name = "ALMOST EQUAL TO"
+role = "equality"
+claiming_slots = ["equality_tail"]
+
+[[glyphs]]
+glyph = "≉"
+codepoint = "U+2249"
+unicode_name = "NOT ALMOST EQUAL TO"
+role = "equality"
+claiming_slots = ["equality_tail"]
+
+[[glyphs]]
+glyph = "≡"
+codepoint = "U+2261"
+unicode_name = "IDENTICAL TO"
+role = "equality"
+claiming_slots = ["equality_tail"]
+
+[[glyphs]]
+glyph = "≢"
+codepoint = "U+2262"
+unicode_name = "NOT IDENTICAL TO"
+role = "equality"
+claiming_slots = ["equality_tail"]
+
+[[glyphs]]
+glyph = "⊨"
+codepoint = "U+22A8"
+unicode_name = "TRUE"
+role = "equality"
+claiming_slots = ["equality_tail"]
+
+[[glyphs]]
+glyph = "⊭"
+codepoint = "U+22AD"
+unicode_name = "NOT TRUE"
+role = "equality"
+claiming_slots = ["equality_tail"]
+
+[[glyphs]]
+glyph = "≼"
+codepoint = "U+227C"
+unicode_name = "PRECEDES OR EQUAL TO"
+role = "comparison"
+claiming_slots = ["comparison"]
+
+[[glyphs]]
+glyph = "≽"
+codepoint = "U+227D"
+unicode_name = "SUCCEEDS OR EQUAL TO"
+role = "comparison"
+claiming_slots = ["comparison"]
+
+[[glyphs]]
+glyph = "∈"
+codepoint = "U+2208"
+unicode_name = "ELEMENT OF"
+role = "comparison"
+claiming_slots = ["comparison"]
+
+[[glyphs]]
+glyph = "∉"
+codepoint = "U+2209"
+unicode_name = "NOT AN ELEMENT OF"
+role = "comparison"
+claiming_slots = ["comparison"]
+
+[[glyphs]]
+glyph = "⊂"
+codepoint = "U+2282"
+unicode_name = "SUBSET OF"
+role = "comparison"
+claiming_slots = ["comparison"]
+
+[[glyphs]]
+glyph = "⊆"
+codepoint = "U+2286"
+unicode_name = "SUBSET OF OR EQUAL TO"
+role = "comparison"
+claiming_slots = ["comparison"]
+
+[[glyphs]]
+glyph = "⊃"
+codepoint = "U+2283"
+unicode_name = "SUPERSET OF"
+role = "comparison"
+claiming_slots = ["comparison"]
+
+[[glyphs]]
+glyph = "⊇"
+codepoint = "U+2287"
+unicode_name = "SUPERSET OF OR EQUAL TO"
+role = "comparison"
+claiming_slots = ["comparison"]
+
+[[glyphs]]
+glyph = "≺"
+codepoint = "U+227A"
+unicode_name = "PRECEDES"
+role = "comparison"
+claiming_slots = ["comparison"]
+
+[[glyphs]]
+glyph = "≻"
+codepoint = "U+227B"
+unicode_name = "SUCCEEDS"
+role = "comparison"
+claiming_slots = ["comparison"]
+
+[[glyphs]]
+glyph = "⊏"
+codepoint = "U+228F"
+unicode_name = "SQUARE IMAGE OF"
+role = "comparison"
+claiming_slots = ["comparison"]
+
+[[glyphs]]
+glyph = "⊑"
+codepoint = "U+2291"
+unicode_name = "SQUARE IMAGE OF OR EQUAL TO"
+role = "comparison"
+claiming_slots = ["comparison"]
+
+[[glyphs]]
+glyph = "⊐"
+codepoint = "U+2290"
+unicode_name = "SQUARE ORIGINAL OF"
+role = "comparison"
+claiming_slots = ["comparison"]
+
+[[glyphs]]
+glyph = "⊒"
+codepoint = "U+2292"
+unicode_name = "SQUARE ORIGINAL OF OR EQUAL TO"
+role = "comparison"
+claiming_slots = ["comparison"]
+
+[[glyphs]]
+glyph = "⊗"
+codepoint = "U+2297"
+unicode_name = "CIRCLED TIMES"
+role = "tensor_product"
+claiming_slots = ["multiplicative_expr"]
+
+[[glyphs]]
+glyph = "⊘"
+codepoint = "U+2298"
+unicode_name = "CIRCLED DIVISION SLASH"
+role = "tensor_product"
+claiming_slots = ["multiplicative_expr"]
+
+[[glyphs]]
+glyph = "⊙"
+codepoint = "U+2299"
+unicode_name = "CIRCLED DOT OPERATOR"
+role = "tensor_product"
+claiming_slots = ["multiplicative_expr"]
+
+[[glyphs]]
+glyph = "⊻"
+codepoint = "U+22BB"
+unicode_name = "XOR"
+role = "bitwise"
+claiming_slots = ["bitwise_xor_expr"]
+
+[[glyphs]]
+glyph = "ⅈ"
+codepoint = "U+2148"
+unicode_name = "DOUBLE-STRUCK ITALIC SMALL I"
+role = "imaginary"
+claiming_slots = ["imaginary_suffix"]
+
+[[glyphs]]
+glyph = "⊺"
+codepoint = "U+22BA"
+unicode_name = "INTERCALATE"
+role = "transpose"
+claiming_slots = ["transpose_suffix"]
+
+[[glyphs]]
+glyph = "⊔"
+codepoint = "U+2294"
+unicode_name = "SQUARE CUP"
+role = "arithmetic"
+claiming_slots = ["additive_expr"]
+
+[[glyphs]]
+glyph = "⊓"
+codepoint = "U+2293"
+unicode_name = "SQUARE CAP"
+role = "arithmetic"
+claiming_slots = ["additive_expr"]
+
+[[glyphs]]
+glyph = "§"
+codepoint = "U+00A7"
+unicode_name = "SECTION SIGN"
+role = "template_hole"
+claiming_slots = ["string_template"]
+source_refs = ["EBNF.md:768"]
+
+[[glyphs]]
+glyph = "«"
+codepoint = "U+00AB"
+unicode_name = "LEFT-POINTING DOUBLE ANGLE QUOTATION MARK"
+role = "string_delimiter"
+claiming_slots = ["block_string_literal"]
+source_refs = ["EBNF.md:760", "EBNF.md:779"]
+
+[[glyphs]]
+glyph = "»"
+codepoint = "U+00BB"
+unicode_name = "RIGHT-POINTING DOUBLE ANGLE QUOTATION MARK"
+role = "string_delimiter"
+claiming_slots = ["block_string_literal"]
+source_refs = ["EBNF.md:760", "EBNF.md:779"]
+
+# Read-only reconciliation findings.  These rows record consumer/corpus drift;
+# they do not add a glyph to the grammar registry.
+[[findings]]
+kind = "corpus-stray"
+glyph = "↔"
+codepoint = "U+2194"
+unicode_name = "LEFT RIGHT ARROW"
+source = "radix/corpus/**/*.fab"
+occurrences = 22
+status = "not-claimed"
+note = "Corpus prose uses ↔ for bidirectional conversion; no EBNF production claims it."
+
+[[findings]]
+kind = "corpus-stray"
+glyph = "−"
+codepoint = "U+2212"
+unicode_name = "MINUS SIGN"
+source = "radix/corpus/binarius/binarius.fab"
+occurrences = 2
+status = "not-claimed"
+note = "Comment-only typographic minus; the active arithmetic terminal is ASCII '-'."
+
+[[findings]]
+kind = "corpus-stray"
+glyph = "≯"
+codepoint = "U+226F"
+unicode_name = "NOT GREATER-THAN"
+source = "radix/corpus/si/si.fab"
+occurrences = 1
+status = "not-claimed"
+note = "Comment-only skipped example; no EBNF production claims it."
+
+[[findings]]
+kind = "corpus-prose"
+glyph = "–"
+codepoint = "U+2013"
+unicode_name = "EN DASH"
+source = "radix/corpus/**/*.fab"
+occurrences = 3
+status = "documentation-only"
+note = "Prose punctuation, not a Faber terminal."
+
+[[findings]]
+kind = "corpus-prose"
+glyph = "—"
+codepoint = "U+2014"
+unicode_name = "EM DASH"
+source = "radix/corpus/**/*.fab"
+occurrences = 1500
+status = "documentation-only"
+note = "Prose punctuation, not a Faber terminal."
+
+[[findings]]
+kind = "corpus-prose"
+glyph = "•"
+codepoint = "U+2022"
+unicode_name = "BULLET"
+source = "radix/corpus/**/*.fab"
+occurrences = 1048
+status = "documentation-only"
+note = "Prose list marker, not a Faber terminal."
+
+[[findings]]
+kind = "corpus-prose"
+glyph = "❝"
+codepoint = "U+275D"
+unicode_name = "HEAVY DOUBLE TURNED COMMA QUOTATION MARK ORNAMENT"
+source = "radix/corpus/literalia/block-string.fab"
+occurrences = 1
+status = "documentation-only"
+note = "Comment-only retired block-string delimiter example; active block strings use «...»."
+
+[[findings]]
+kind = "corpus-prose"
+glyph = "❞"
+codepoint = "U+275E"
+unicode_name = "HEAVY DOUBLE COMMA QUOTATION MARK ORNAMENT"
+source = "radix/corpus/literalia/block-string.fab"
+occurrences = 1
+status = "documentation-only"
+note = "Comment-only retired block-string delimiter example; active block strings use «...»."
+
+[[findings]]
+kind = "consumer-extra"
+glyph = "⊜"
+codepoint = "U+229C"
+unicode_name = "SQUARED DOT OPERATOR"
+source = "tree-sitter-faber/grammar.js:768"
+status = "consumer-only"
+note = "tree-sitter-faber lists ⊜, but no EBNF production or corpus language example claims it."
+
+[reconciliation]
+explain_consumer = "radix/corpus/**/*.fab via faber explain"
+explain_symbolic_gaps = []
+tree_sitter_extra = ["⊜"]
+tree_sitter_missing = []
+@keywords
+## Keyword Reference
+#
+# Derived table (GSD-4): every quoted latin keyword literal from the productions.
+# | Category | Faber | Meaning |
+# | --- | --- | --- |
+# | Declarations | `discretio` | tagged union |
+# | Declarations | `fixum` | immutable binding |
+# | Declarations | `functio` | function |
+# | Declarations | `genus` | class |
+# | Declarations | `implendum` | interface contract |
+# | Declarations | `importa` | import |
+# | Declarations | `incipit` | entrypoint |
+# | Declarations | `magnitudo` | size/index generic parameter |
+# | Types | `fractus` | float-constrained generic type parameter marker |
+# | Types | `decimalis` | decimal-constrained generic type parameter marker |
+# | Declarations | `signatus` | signed-integer generic type parameter marker (contextual) |
+# | Declarations | `insignatus` | unsigned-integer generic type parameter marker (contextual) |
+# | Declarations | `bits` | raw-bits generic type parameter marker (contextual) |
+# | Declarations | `verbum` | word-aligned generic type parameter marker (contextual) |
+# | Declarations | `pagina` | page-aligned buffer generic type parameter marker (contextual) |
+# | Declarations | `nomen` | import binding name |
+# | Declarations | `ordo` | enum |
+# | Declarations | `publica` | public visibility |
+# | Declarations | `regio` | file module name (contextual) |
+# | Declarations | `schema` | relational heading (experimental; census-types) |
+# | Declarations | `columna` | relational column (experimental; census-types) |
+# | Declarations | `sit` | write-once local |
+# | Declarations | `sponte` | optional declaration slot |
+# | Declarations | `typus` | type alias |
+# | Control | `ubi` | contextual value conditional (en `when`) |
+# | Declarations | `varia` | mutable binding |
+# | Declarations | `visibilitas` | visibility field |
+# | Genus | `implet` | implements |
+# | Comptime | `insere` | build-time file embed |
+# | Control | `casu` | case |
+# | Control | `ceterum` | default case |
+# | Control | `custodi` | guard |
+# | Control | `discerne` | pattern match |
+# | Control | `donec` | `for`-head stop guard (en `until`); contextual |
+# | Control | `dum` | `for`-head continuation guard (en `while`) |
+# | Control | `elige` | switch |
+# | Control | `ergo` | compact statement-body joint |
+# | Control | `fac` | do block |
+# | Control | `itera` | for |
+# | Control | `omnia` | legacy `fac` deferred-fault modifier (en `all`); contextual |
+# | Control | `gregatim` | `fac` deferred-fault modifier (en `batch`); contextual |
+# | Control | `machina` | device region modifier after `fac` (en `device`); contextual |
+# | Control | `idonea` | device-eligibility modifier after `fac` (en `eligible`); contextual |
+# | Control | `perge` | continue |
+# | Control | `redde` | return |
+# | Control | `rumpe` | break |
+# | Control | `secus` | else |
+# | Control | `si` | if |
+# | Control | `sin` | else-if |
+# | Control | `tacet` | no-op |
+# | Error | `adfirma` | assert |
+# | Error | `cape` | local handler |
+# | Error | `capta` | capture boundary (error channel reified as a value) |
+# | Error | `iace` | throw |
+# | Error | `iacit` | throws marker |
+# | Error | `mori` | panic |
+# | Error | `requirit` | require |
+# | Error | `reice` | reject |
+# | Async | `cede` | yield |
+# | Async | `fiet` | async finite posture |
+# | Async | `fiunt` | sync stream posture |
+# | Async | `flumen` | asynchronous stream posture |
+# | Async | `exspecta` | await-discard / await-return particle |
+# | Endpoints | `ad` | capability call |
+# | Endpoints | `responsum` | route handler declaration head and legacy `@` annotation (en `answer`) |
+# | Endpoints | `externa` | postfix modifier on `responsum` marking a host-answered bodiless route (en `external`) |
+# | Boolean | `aut` | or |
+# | Boolean | `et` | and |
+# | Boolean | `falsum` | false |
+# | Boolean | `vel` | nullable default (the universal `⁇` glyph shares the expression tier) |
+# | Boolean | `singula` | element-wise `vel`/`⁇` modifier: fill each nihil cell (en `each`; contextual) |
+# | Boolean | `verum` | true |
+# | Expression | `argmaxima` | argmax reduction operator (en `argmax`) |
+# | Expression | `argminima` | argmin reduction operator (en `argmin`) |
+# | Expression | `factum` | product reduction operator (en `product`) |
+# | Expression | `maxima` | maximum reduction operator (en `max`) |
+# | Expression | `minima` | minimum reduction operator (en `min`) |
+# | Expression | `numeratio` | count reduction operator (en `count`) |
+# | Expression | `prima` | first-match reduction operator (en `first`; contextual) |
+# | Expression | `ordinata` | sort expression head (en `sort`; contextual) |
+# | Expression | `ascendens` | ascending sort direction (en `asc`; contextual) |
+# | Expression | `descendens` | descending sort direction (en `desc`; contextual) |
+# | Expression | `pro` | grouped reduction clause (en `per`; contextual) |
+# | Expression | `quilibet` | any reduction operator (en `any`; contextual) |
+# | Expression | `reducta` | reduction expression head (en `reduce`; contextual) |
+# | Expression | `mapa` | field map expression head (en `map`; contextual; single-source subset live) |
+# | Expression | `cum` | lockstep pairing and multi-subject match separator (en `with`; contextual) |
+# | Expression | `fer` | carried-reduction initializer introducer (en `carry`; contextual) |
+# | Statement | `siste` | carried-reduction stop statement (en `stop`; contextual) |
+# | Expression | `summa` | sum reduction operator (en `sum`) |
+# | Expression | `scan` | ordered prefix-scan head (shared source spelling; contextual) |
+# | Expression | `scan_total` | prefix-scan total-mode introducer (shared source spelling; contextual) |
+# | Expression | `scan_inclusive` | inclusive prefix-scan mode (shared source spelling; contextual) |
+# | Expression | `scan_exclusive` | exclusive prefix-scan mode (shared source spelling; contextual) |
+# | Expression | `scan_order` | scan order-clause introducer (shared source spelling; contextual) |
+# | Objects | `clausura` | legacy closure |
+# | Objects | `ego` | self |
+# | Objects | `finge` | construct variant |
+# | Objects | `iuncta` | tuple type/constructor |
+# | Objects | `ratio` | named-field aggregate type/constructor |
+# | Objects | `praefixum` | prefix expression |
+# | Conversion | `via` | convert-hint clause, reduction operator clause, scan operator clause or sort direction clause (contextual) |
+# | Type | `copy` | copy ownership |
+# | Type | `de` | borrow / for-in keys |
+# | Type | `in` | ownership in |
+# | Type | `modulus` | modular-word policy type head (en `wrapping`) |
+# | Type | `nihil` | none (the null type; design note) |
+# | Type | `own` | owned |
+# | Iteration | `ab` | range iteration |
+# | Iteration | `ante` | zero-start exclusive (en `exclusive`) |
+# | Iteration | `ex` | for-of / import from / reduction source |
+# | Iteration | `per` | range step |
+# | Iteration | `retro` | descending two-bound range (en `reverse`) |
+# | Iteration | `usque` | zero-start inclusive (en `inclusive`) |
+# | Params | `argumenta` | CLI arguments modifier |
+# | Params | `axis` | axis marker word: a parameter declares it (`axis int a`), a call echoes it (`t.mean(axis 1)`); shared source spelling; contextual |
+# | Params | `ceteri` | rest |
+# | Params | `errata` | error channel |
+# | Params | `exitus` | exit code |
+# | Params | `immutata` | explicit readonly callable modifier; receiver and parameters are protected from mutation, local mutable bindings remain permitted |
+# | Params | `captura` | capturing closure/function-type modifier (en `capture`); closures and function types are capture-free by default |
+# | Params | `purus` | effect-free callable modifier (en `pure`) |
+# | Params | `generis` | allocation-free callable modifier (en `static`); prefix declaration/member use remains retired |
+# | Params | `omnia` | all reduction operator / glob |
+# | Params | `optiones` | options modifier |
+# | Params | `sparge` | spread |
+# | Params | `ut` | as / alias |
+# | Diagnostics | `mone` | warn |
+# | Diagnostics | `nota` | note |
+# | Diagnostics | `scribe` | diagnostic channel |
+# | Diagnostics | `vide` | debug |
+# | Literals | `nulla` | null |
+# | Literals | `NaN` | universal NaN literal (identical in every locale pack) |
+# | JSON | `false` | JSON false |
+# | JSON | `null` | JSON null |
+# | JSON | `true` | JSON true |
+# | Builtin | `lege` | read |
+# | Builtin | `lineam` | line |
+# | Builtin | `scriptum` | write |
+# | Kernel | `fragment` | retired kernel-mode spelling; retained for migration diagnostics |
+# | Kernel | `laxus` | kernel tier after the signature (en `relaxed`); contextual |
+# | Kernel | `intutus` | kernel tier after the signature (en `unsafe`); contextual |
+# | Annotation | `nondum` | availability marker `@ nondum` (en `@ unstable`) |
+# | Kernel | `nucleum` | kernel declaration head; legacy annotation also accepted |
+# | Annotation | `faber` | language-owned compiler annotation root `@ faber` |
+# | Annotation | `obsoletum` | declaration deprecation directive `@ faber obsoletum` (en `deprecated`) |
+# | Annotation | `permitte` | scoped diagnostic allow directive `@ faber permitte(...)` (en `allow`) |
+# | Annotation | `nega` | scoped diagnostic deny directive `@ faber nega(...)` (en `deny`) |
+# | Annotation | `radix` | deprecated compiler annotation alias (retired in `hyginus`) |
+# | Annotation | `lane` | `@ radix` compiler-lane directive |
+# | Annotation | `contract` | `@ radix` contract-role mark |
+# | Annotation | `backward` | `@ radix` gradient-companion directive |
+# | Testing | `erratur` | expect failure |
+# | Testing | `fragilis` | flaky |
+# | Testing | `futurum` | future |
+# | Testing | `metior` | benchmark |
+# | Testing | `omitte` | skip |
+# | Testing | `postpara` | teardown |
+# | Testing | `postparabit` | async teardown |
+# | Testing | `praepara` | setup |
+# | Testing | `praeparabit` | async setup |
+# | Testing | `proba` | test |
+# | Testing | `probandum` | test suite |
+# | Testing | `repete` | repeat |
+# | Testing | `solum` | only |
+# | Testing | `solum_in` | only-in |
+# | Testing | `tag` | tag |
+# | Testing | `temporis` | timeout |
+#
+## End derived keyword table
+
+@lexicon
+# Lexical tier. Empty RHS; status is capture-pending. radix-lexer / driver /
+# parser is the authority (crates/radix-lexer/src/). Not a second lexer spec.
+
+# scan.rs scan_identifier; Unicode XID_Start or '_' then XID_Continue or '_'; NFKC intern; TokenKind::Ident (keywords also lex as identifiers)
+@status capture-pending
+IDENTIFIER ::=
+
+# not a distinct lexer token; an IDENTIFIER whose reader spelling is the code locale's method name for one of the seventeen keys in radix_lexer::MATH_PREFIX_KEYS (the standard math names sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh, plus sigmoid, rsqrt, exp, ln and abs, untranslated across packs); parser math_prefix_word claims it only in the unary_expr slot, before a same-line token that can only start an operand (a non-keyword identifier, a number, '(', a radical, a rounding opener), separated by whitespace except before '(' (`sin(x)` ≡ `sin (x)` ≡ `sin x`); never reserved; when a binding with the same spelling is in scope, the prefix form (`cos x`, `cos(x)`) is refused with `E0504`; operand uses (`exp - 127`) mean the binding; declaring the binding warns with `W0036`; reach the built-in with the method form (`x.cos()`), while qualified (`m.cos`) and method uses are not bare
+@status capture-pending
+MATH_WORD ::=
+
+# scan.rs scan_number; decimal/hex/bin/oct integers and floats with '_' separators; TokenKind::Integer(u64) when it fits u64, TokenKind::BigInteger(text) when longer (no upper bound; inf track, F9 ruling 34), or FloatText; a BigInteger is legal only in an expression literal or `casu` constant pattern (its value must fit the receiving slot: always an `inf` slot, otherwise the slot's range) and is a parse error in a NATURAL, enum-member or JSON-literal position (a JSON integer keeps the signed 64-bit wire range: `json_integer_overflow` / `json_integer_underflow`); '∞' lexes as TokenKind::Infinity, never an `inf` value
+@status capture-pending
+NUMBER ::=
+
+# not a distinct lexer token; TokenKind::Integer (so at most u64::MAX; a BigInteger here is a parse error) used as magnitudo capacity in type position, as the count of a `proba` modifier (`temporis`, `repete`, `fragilis`; a float is `test_modifier_integer`), and as a function's `exitus` code (no fraction/exponent)
+@status capture-pending
+NATURAL ::=
+
+# scan.rs scan_string / scan_guillemet_block_string; double-quoted or guillemet block; TokenKind::String
+@status capture-pending
+STRING ::=
+
+# scan.rs scan_ascii_string; single-quoted; TokenKind::AsciiString
+@status capture-pending
+ASCII_STRING ::=
+
+# scan.rs scan_backtick_string; backtick forma template; TokenKind::BacktickString
+@status capture-pending
+BACKTICK_STRING ::=
+
+# scan.rs scan_octeti_string; pipe-delimited hex; TokenKind::OctetiString
+@status capture-pending
+OCTETI_STRING ::=
+
+# the file locale's regex type word (English `regex`); the lexer opens a raw body at `/` only after this spelling or `_`; not a lexer token
+@status capture-pending
+REGEX_TYPE_WORD ::=
+
+# scan.rs scan_slash; raw body between slashes; one-token lookbehind on the
+# immediately preceding emitted token (no trivia skipped, and not after `.`),
+# so a newline or `#` comment between the regex type word/`_` and `/` prevents
+# regex lexing and leaves `/` as division; TokenKind::RegexString
+@status capture-pending
+REGEX_BODY ::=
+
+# scan.rs scan_line_break; LF or CRLF; TokenKind::Newline
+@status capture-pending
+NEWLINE ::=
+
+# parser type-position identifier i8/i16/i32/i64/i128/i256/i512 or u8/u16/u32/u64/u128/u256/u512 (other widths use signed[W] or unsigned[W]; non-native sub-64 widths are bit-packed in tensors and sit in the next native register as scalars; wide widths above 64 lower via native 128-bit registers or fixed-count [u64; ceil(W / 64)] limbs) and decimal d64 (numerus and exactus), f16/bf16/f32/f64 (fractus only); every integer width (modulus; no d64, no float); every integer width and float width f16..f64 (saturatus; no d64); integer widths, d64 and float widths (exactus; a float cell traps only when a non-finite value is stored or converted into it); the unbounded integer marker `inf` (numerus, exactus, modulus and saturatus all name the same type; locale-invariant, not a keyword; never prefixed sugar; not a float width; not a tensor, sparsa, vector or matrix element; host-only, so no kernel or AIR-lane position takes it); not a lexer token
+@status capture-pending
+WIDTH_MARKER ::=
+
+# parser type-position identifier cf32 or cf64 (locale-invariant, type-position and braced-constructor head only so value identifiers stay unreserved); long form complexus<f32> / complexus<f64> (en complex<f32> / complex<f64>); not a lexer token
+@status capture-pending
+COMPLEX_WIDTH_SUGAR ::=
+
+# parser type-position l + numeric WIDTH_MARKER (except inf) or b8/b16/b32/b64/b128/b256/b512: lb8..lb512 denote lista<b8>..lista<b512>; other collection prefixes do not accept bits widths; not a lexer token
+@status capture-pending
+LISTA_WIDTH_SUGAR ::=
+
+# parser type-position t + WIDTH_MARKER; not a lexer token
+@status capture-pending
+TENSOR_WIDTH_SUGAR ::=
+
+# parser type-position s + WIDTH_MARKER; not a lexer token
+@status capture-pending
+SPARSA_WIDTH_SUGAR ::=
+
+# parser type-position v + WIDTH_MARKER; not a lexer token
+@status capture-pending
+VECTOR_WIDTH_SUGAR ::=
+
+# parser type-position m + WIDTH_MARKER; not a lexer token
+@status capture-pending
+MATRIX_WIDTH_SUGAR ::=
+
+# driver peels a whole line that is exactly +++ before lexing (the legacy header pair)
+@status capture-pending
+FRONTMATTER_DELIMITER ::=
+
+# driver; TOML body between FRONTMATTER_DELIMITER lines, or of a +++ toml section
+@status capture-pending
+TOML_LINES ::=
+
+# driver peels a whole line that is exactly `+++ toml`, on line 1 only, before lexing
+@status capture-pending
+TOML_MARKER ::=
+
+# driver peels a whole line that is exactly `+++ faber` before lexing
+@status capture-pending
+FABER_MARKER ::=
+
+# driver peels a whole line that is exactly `+++ faber test` before lexing;
+# `test` is reserved on faber sections beside the reserved stream names
+# stdin/stdout/stderr. The test section is compiled and run only by
+# `faber test`; a file whose only Faber section is the tests is a test-only
+# file (its first marker line declares what the file is), which nothing
+# imports and `faber run`/`faber build` refuse or skip
+@status capture-pending
+FABER_TEST_MARKER ::=
+
+# driver peels a whole line `+++ <text|json|jsonl|base64> <stdin|stdout|stderr>` before
+# lexing; a base64 stream ends with ` sha256:<64 lowercase hex>`, the digest of its decoded
+# bytes; other recognized markers include the S-expression IR markers below
+@status capture-pending
+STREAM_MARKER ::=
+
+# driver; raw lines of a stream section, up to the next marker line or end of file
+@status capture-pending
+STREAM_LINES ::=
+
+# driver peels a whole line `+++ license <type>` before lexing; `<type>` is one
+# SPDX-like identifier `[A-Za-z0-9._+-]+`, at most once per distinct type per file
+@status capture-pending
+LICENSE_MARKER ::=
+# driver; raw license notice lines up to the next marker line or end of file;
+# must contain non-whitespace text; ignored by compilation, testing, and execution
+@status capture-pending
+LICENSE_LINES ::=
+
+# Whole line `+++ latex explain`; verbatim LaTeX documentation read by `faber explain`
+# and `faber explain --path`, ignored by compilation, testing, and runtime execution.
+@status capture-pending
+LATEX_EXPLAIN_MARKER ::=
+# Raw LaTeX documentation lines up to the next marker line or end of file.
+@status capture-pending
+LATEX_EXPLAIN_LINES ::=
+
+# Whole line `+++ sexp hir`; optional ` sha256:` plus exactly 64 lowercase hex digits.
+@status capture-pending
+SEXP_HIR_MARKER ::=
+# Whole line `+++ sexp mir`; optional ` sha256:` plus exactly 64 lowercase hex digits.
+@status capture-pending
+SEXP_MIR_MARKER ::=
+# Whole line `+++ sexp kir`; optional ` sha256:` plus exactly 64 lowercase hex digits.
+@status capture-pending
+SEXP_KIR_MARKER ::=
+# Whole line `+++ sexp lir`; optional ` sha256:` plus exactly 64 lowercase hex digits.
+@status capture-pending
+SEXP_LIR_MARKER ::=
+# Raw S-expression IR payload up to the next marker or EOF; must contain non-whitespace text.
+@status capture-pending
+SEXP_IR_LINES ::=
+
+# Whole line `+++ lean model`; optional ` sha256:` plus exactly 64 lowercase hex digits.
+@status capture-pending
+LEAN_MODEL_MARKER ::=
+# Whole line `+++ lean proof`.
+@status capture-pending
+LEAN_PROOF_MARKER ::=
+# Raw Lean 4 payload up to the next marker or EOF; must contain non-whitespace text.
+@status capture-pending
+LEAN_LINES ::=
+
+# parser; identifier spelling after @, including keyword spellings
+@status capture-pending
+ANNOTATION_NAME ::=
+
+# parser; identifier spelling in annotation field position
+@status capture-pending
+ANNOTATION_FIELD_NAME ::=
+
+# parser (is_annotation_arg): one same-line token from the unbraced-annotation
+# allowlist (identifiers, `_`, strings, numbers, `π`, `, ( ) → ⇥ < > : . = ←`,
+# payload keywords), stopping at NEWLINE, `@`, or declaration/block-start
+# lookahead (`{` or 13 declaration-start keywords)
+@status capture-pending
+NON_NEWLINE_TOKEN ::=
+
+# parser zero-width constraint: adjacent parts stay on the same logical line
+@status capture-pending
+NO_NEWLINE ::=
+@rewrite
+
+# File sections (prior work; test sections prior work). Without markers
+# the whole file is the program. Code before the first marker is the program.
+# Once a marker has appeared, at least one Faber or S-expression IR section is
+# required: the program's own `+++ faber`, the tests' `+++ faber test`, or
+# one or more `+++ sexp <hir|mir|kir>` sections. Each
+# section appears at most once, in any order, except that a header is always
+# on line 1 and `+++ license <type>` appears once per distinct `<type>`. A
+# section runs to the next marker line or the end of the file;
+# there are no closers. A test section sees its file's program section the
+# way a separate sibling file would: the public items only, in scope by name.
+# Markers are whole physical lines with no lexical context, so a
+# marker-shaped line inside a multi-line string still splits the file
+# (`PARSE052`, one issue per structural error).
+fab_file       := frontmatter program file_section*
+               | toml_section? file_section* faber_section file_section*
+               | program file_section*
+               | faber_test_section file_section*
+               | toml_section? file_section* faber_section file_section* faber_test_section file_section*
+               | toml_section? file_section* faber_test_section file_section* faber_section file_section*
+               | frontmatter faber_test_section file_section*
+               | program file_section* faber_test_section file_section*
+               | faber_test_section file_section* faber_section file_section*
+               | toml_section? file_section* sexp_ir_section file_section*
+frontmatter   := FRONTMATTER_DELIMITER NEWLINE TOML_LINES FRONTMATTER_DELIMITER NEWLINE?
+toml_section  := TOML_MARKER NEWLINE TOML_LINES
+faber_section := FABER_MARKER NEWLINE program
+faber_test_section := FABER_TEST_MARKER NEWLINE statement*
+file_section  := stream_section | sexp_ir_section | latex_explain_section | lean_section | license_section
+stream_section := STREAM_MARKER NEWLINE STREAM_LINES
+program       := regio_decl? statement*
+# `regio_decl` (design note, en `module`): an optional file name, at most one, and
+# only as the file's first declaration — before any import or other
+# statement (`module_declaration_duplicate` on a second one,
+# `module_declaration_misplaced` elsewhere). `regio` is contextual: it is
+# claimed only in this leading, statement-initial position followed by an
+# identifier; every other appearance of the spelling is an ordinary
+# identifier (e.g. a field or local named `regio`). It does two jobs: the
+# name is the file's default import binding (`importa ex "library:geo"`
+# binds the declared name instead of the last path segment), and it is the
+# anchor for the module's documentation comment (the leading comment block
+# directly above it, design note/design note), replacing the old "first block in the file"
+# rule. A file without it keeps today's behaviour (default import name = last
+# path segment; leading comment block still attaches forward to whatever
+# follows). Two imports that would default to the same name are a compile
+# error; alias one with `ut`.
+regio_decl    := annotation* 'regio' IDENTIFIER
+statement     := annotation* statement_core | kernel_decl | answer_decl | ad_handler_decl | nondum_functio_decl
+# Canonical route handler declaration head: `responsum '<route>' (...)` (en
+# `answer '<route>' (...)`). Claimed contextually only when a single-quoted
+# ASCII route literal follows on the same line, so `answer` / `responsum`
+# remain ordinary identifiers everywhere else. A Faber-served handler requires
+# a body; a host-answered route carries postfix `externa` (en `external`) and
+# forbids a body (`E1958 answer_external_has_body`).
+answer_decl   := annotation* 'responsum' ASCII_STRING '(' param_list ')' func_modifier* (callable_posture? return_clause? alternate_exit_clause? statement_body | 'externa' callable_posture? return_clause? alternate_exit_clause?)
+# An `@ responsum '<route>'` annotation must be followed — directly, or after
+# further stacked annotations — by a `functio`
+# (`answer_annotation_requires_functio`); it attaches to no other declaration
+# and to no `genus` member, `discretio` field or `implendum` method, so
+# `annotation` below leaves it out. Top-level placement, handler shape and
+# reserved routes are semantic. Latin spells the annotation `@ ad`.
+ad_handler_decl := annotation* ad_annotation annotation* functio_decl
+# A top-level `functio` marked `@ nondum` (en `@ unstable`) may omit its
+# block: the declaration is part of the interface and is unavailable, so any
+# use of it — a call, a call through an imported namespace or name, or the
+# function taken as a value — is refused (`E1439 NondumFunctionForTarget`),
+# and no backend emits it. The annotation need not be the only one; stacked
+# annotations may precede or follow it. A signature-only `functio` without
+# `@ nondum` stays `PARSE012 function_body_absent`, and the exemption reaches
+# only the `functio` directly after the annotations: never a nested
+# declaration or a later top-level declaration. A `genus` method gets the same
+# exemption through `nondum_method_decl`. Library analysis of a
+# `kind = "lib"` package or an imported library interface additionally accepts
+# any signature-only `functio` as a binding declaration (a parser option, not
+# part of this grammar).
+nondum_functio_decl := annotation* nondum_annotation annotation* 'functio' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
+statement_core := importa_decl | binding_decl | functio_decl | genus_decl | implendum_decl
+               | typus_decl | ordo_decl | discretio_decl | schema_decl
+               | si_stmt | itera_stmt
+               | elige_stmt | discerne_stmt | custodi_stmt | fac_stmt
+               | redde_stmt | exspecta_stmt | cede_stmt
+               | rumpe_stmt | perge_stmt | tacet_stmt | siste_stmt | iace_stmt
+               | adfirma_stmt | requirit_stmt | reice_stmt | nota_stmt | incipit_stmt
+               | ex_stmt | probandum_decl | proba_stmt | block_stmt
+               | inc_dec_stmt | expr_stmt
+binding_decl   := fixum_decl | varia_decl | sit_decl | ref_decl | array_destruct | object_destruct
+expr_stmt      := expression
+block_stmt     := '{' statement* '}'
+# `const_init` (design note, st1 R4): the initializer of an `=` binding is either the
+# build-time file embed or an ordinary expression (`praefixum { … }` is an
+# expression, design note-design note). It is the `=` tail of a `fixum` constant, at module
+# level or inside a block (`fixum_decl`), of a `genus` constant member
+# (`genus_const_decl`) and of a `genus` field default under `sit` / `varia`
+# (`genus_field_decl`, `field_decl`).
+const_init     := insere_expr | expression
+# `insere` (en `embed`, design note) is contextual: the parser claims it in
+# expression-primary position when the word is directly followed by a string
+# literal; any other appearance of the spelling (a call `insere(21)`, a binding
+# named `insere`) stays an ordinary identifier. Lowering admits an
+# `insere_expr` only as the whole initializer of a `const_init` — a
+# module-level `=` constant, a block-level `=` constant, or a `genus` field
+# default under any modifier (`fixum` constant member, `sit`, `varia`). Anywhere else
+# (`x ← insere "p"`, a call argument, a `redde` value) it is
+# `E1637 EmbedOutsideConstant`; as a bare operand of a larger initializer
+# expression it has no slot of its own (`E1641 EmbedTypeRequired`). The string is
+# a package-relative path, resolved against the nearest ancestor `faber.toml`
+# (or, absent one, the source file's own directory); an absolute path or a `..`
+# escape is rejected, and a missing file is a compile error. The file is a
+# build input, read once at compile time. The result's type follows the slot,
+# the declared type of the constant or field: `textus` requires the file to be
+# valid UTF-8; `lista<b8>` reads the raw bytes. A `_` slot, or no slot,
+# is `E1641 EmbedTypeRequired`; any other concrete slot type is
+# `E1640 EmbedTypeInvalid`.
+insere_expr    := 'insere' STRING
+
+# `fixum T x = e` (design note) is a typed constant: `=` states a compile-time fact,
+# so `e` is evaluated while compiling (literals, arithmetic, module constants
+# and earlier constants) and must fit `T` whatever `T`'s policy. At the top of a
+# file the same declaration is the module-level constant (st1 R1; en
+# `const T X = e`); that is the only value a module can declare, so a
+# module-level `varia`, `sit`, destructuring, or a runtime `←` / `↤` / `↢`
+# initializer is `E1642 TopLevelBinding`. `varia` never takes `=`
+# (`varia_compile_time_initializer`); a runtime store is `←`. The retired
+# `generis T X = e` declaration (en `static`) parses whole for recovery and is
+# reported as `PARSE010 static_decl_retired`, at the top level and in blocks
+# alike; in a `genus` body the same word is `PARSE010 static_member_retired`
+# and a type-level member is the constant `genus_const_decl` below.
+# The `copy`/`own` marker sits on the value (`value_marker`), never on the
+# declared type: the binding-side spelling `varia copy T b ← a` is retired and
+# reported as `PARSE010 binding_marker_moved_to_value` (FABER-2-SUNSET).
+# `fixum` is the compile-time constant only (`=`); the run-time write-once name is
+# `sit`, and `varia` is the writable name. Every declaration writes its type slot
+# (`type_annotation`, `_` to infer); the type-omitted `sit x ← e` (and `varia x`,
+# `de x`, `fixum x`) is `PARSE010 binding_type_slot_required`. Binders carry no
+# type slot. A run-time `fixum` declaration (`fixum T x ← e`) parses whole for
+# recovery and is reported as `PARSE010 runtime_const_retired`; this includes a
+# run-time size lift (`fixum magnitudo N ← e`). A size witness is instead
+# `sit magnitudo N ← e` and needs an initializer; the static size form is
+# `fixum magnitudo N = NATURAL`. Await-directed initializers use run-time
+# `sit`/`varia`, never `fixum`. The retired English spelling `var` is
+# `PARSE010 var_retired` (the writable word is `mut`). `ref_decl` (the `de`
+# mode, en `ref`) names a place and may be re-pointed: it takes `←` only, a
+# `copy`/`own` marker is `PARSE010 ref_local_value_marker`, a pattern is
+# `PARSE010 ref_local_requires_name`, and a scalar type takes no marker
+# (`E0739 ScalarAccessMarker`). The type may be an optional union of a
+# reference type (`de Node ∪ none cur ← head`, ruling 2026-10-15 option A): the
+# marker covers the whole cell, so the type slot is `concrete_type`; whether
+# the members are reference types is a semantic rule (`E0739`
+# ScalarAccessMarker`, `E1697` `NestedAccessMarker`), not a grammar one.
+# Operator ruling 2026-11-02: `_` fills a type slot; `?` fills a positional
+# name slot and never stands in for `_`. A name hole is permitted only in the
+# write-once `sit` declaration, parameter, array-pattern, variant-payload, and loop-binder slots
+# below. In particular, `varia`, `de`, and `fixum` name slots remain identifiers.
+name_slot      := IDENTIFIER | '?'
+fixum_decl      := ('fixum' 'magnitudo' IDENTIFIER '=' NATURAL) | ('fixum' type_annotation IDENTIFIER '=' const_init)
+varia_decl      := 'varia' type_annotation IDENTIFIER (('←' (value_marker? expression | await_rhs)) | (('↤' | '↞') (assignment | await_rhs) via_clause? inline_default?) | ('↢' expression))?
+sit_decl      := ('sit' 'magnitudo' name_slot '←' expression) | ('sit' type_annotation name_slot (('←' (value_marker? expression | await_rhs)) | (('↤' | '↞') (assignment | await_rhs) via_clause? inline_default?) | ('↢' expression))?)
+ref_decl      := 'de' concrete_type IDENTIFIER '←' expression
+array_destruct := ('sit' | 'varia') array_pattern ('←' (expression | await_rhs))
+object_destruct := ('sit' | 'varia') object_pattern ('←' (expression | await_rhs))
+
+functio_decl     := 'functio' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? statement_body
+# Canonical kernel head (operator ruling 2026-10-30): `nucleum` (en `kernel`)
+# replaces `functio`, not a post-signature modifier. It is claimed contextually
+# only before a declaration-name/header shape; ordinary identifiers and calls
+# such as `nucleum(...)` remain ordinary. A kernel is still a function internally,
+# with the same parameters, return/error clauses, lowering and target contracts.
+# Other annotations stack before the head. A `nucleum_annotation` together with
+# this head is a named error, never a silent merge. `@ conversio` (en
+# `@ conversion`) must accept the kernel head or refuse it by name, not silently
+# require `functio`.
+kernel_decl   := annotation* 'nucleum' IDENTIFIER generic_params? '(' param_list ')' func_modifier* kernel_mode? return_clause? alternate_exit_clause? statement_body
+kernel_mode   := 'laxus' | 'intutus'
+param_list    := (parameter (',' parameter)*)?
+generic_params := '<' (type_param_list (',' size_param_list)? (',' policy_param_list)? | size_param_list (',' policy_param_list)? | policy_param_list) '>'
+# Type parameters come first, `magnitudo` size parameters after them, and `via`
+# policy parameters last: a type parameter following a size parameter is
+# `type_param_after_magnitudo`, and a type or size parameter following a `via`
+# parameter is `generic_param_after_via`.
+type_param_list := generic_param (',' generic_param)*
+size_param_list := size_param (',' size_param)*
+policy_param_list := policy_param (',' policy_param)*
+generic_param  := float_param | decimal_param | signed_param | unsigned_param | bits_param | word_param | page_param | IDENTIFIER generic_bound? generic_type_default?
+# `fractus` is a [types] word, claimed here only when an IDENTIFIER follows;
+# `<float>` therefore remains a type parameter named `float` in the en surface.
+float_param    := 'fractus' IDENTIFIER generic_type_default?
+# `decimalis` (en `decimal`) is a [types] word, claimed here only when an
+# IDENTIFIER follows (`<decimal>` stays a type parameter named `decimal`).
+# A `decimalis` witness is `d64` or any concrete `decimalis[W, S]` / `decimalis[S]`;
+# bare `decimalis` is refused.
+decimal_param  := 'decimalis' IDENTIFIER generic_type_default?
+# `signatus` / `insignatus` (en `signed` / `unsigned`) are contextual words claimed
+# only here before an IDENTIFIER, so `<signed>` stays a parameter named `signed`.
+# A `signatus` witness is `signed[W]` (`W ∈ 2..=65535`); an `insignatus` witness is `unsigned[W]` (`W ∈ 1..=65535`).
+signed_param   := 'signatus' IDENTIFIER generic_type_default?
+unsigned_param := 'insignatus' IDENTIFIER generic_type_default?
+# `bits` (en and la alike) is claimed only here before an IDENTIFIER
+# (`<bits>` stays a parameter named `bits`); a witness is `bits[W]` for `W ∈ 1..=65535`
+# (including the power-of-two shorthands `b8`, `b16`, `b32`, `b64`, `b128`, `b256`, `b512`).
+bits_param     := 'bits' IDENTIFIER generic_type_default?
+# `verbum` (en `word`) is claimed only here before an IDENTIFIER
+# (`<word>` stays a parameter named `word`); a witness is any word-aligned `bits`
+# width (`W >= 32` and `W % 32 == 0`, including `b32`..`b512`, `verba[N]`, `bits[32 * N]`).
+word_param     := 'verbum' IDENTIFIER generic_type_default?
+# `pagina` (en `page`) is claimed only here before an IDENTIFIER
+# (`<page>` stays a parameter named `page`); a witness is `paginae[N]` (`N ∈ 1..=65535`).
+page_param     := 'pagina' IDENTIFIER generic_type_default?
+size_param     := 'magnitudo' IDENTIFIER generic_size_default?
+# `via` is claimed here only when an IDENTIFIER follows (`<via>` stays an
+# ordinary type parameter named `via`). A policy parameter carries a compile-time
+# policy name bound at specialization, may scope that name to a policy domain
+# (`∈` a named enum or an anonymous `[...]` member list), and may carry a
+# bare-member default.
+policy_param   := 'via' IDENTIFIER generic_policy_domain? generic_policy_default?
+generic_policy_domain := '∈' (IDENTIFIER | '[' IDENTIFIER (',' IDENTIFIER)* ']')
+generic_policy_default := '=' IDENTIFIER
+# defaults are declaration-time facts; once one parameter defaults, every following parameter must default (`generic_default_not_trailing`)
+# `generic_bound` (design note-design note, C1): a type parameter may name the contracts its
+# witnesses must declare. Inside `<…>` the comma separates parameters, so
+# several bounds on one parameter join with `∩` only — a comma there would
+# read as the next parameter. Bounds are checked (and usable inside the
+# bounded body) only on a `functio_decl` / `functio_method_decl` type
+# parameter; the same clause parses on `genus_decl` / `typus_decl` /
+# `discretio_decl` / `implendum_decl` type parameters but is rejected there
+# (`implet_bound_on_type_declaration`) — those declarations state contracts
+# through `genus_decl`'s own `implet` clause, not a parameter bound.
+generic_bound := 'implet' contract_ref ('∩' contract_ref)*
+# `contract_ref` (C1): a generic contract is always written with its type
+# arguments in full (`Orderable<Persona>`, `Orderable<T>`); there is no
+# bare-name shorthand for a generic `implendum` (`implet_contract_arity` when
+# the argument count does not match the contract's declared parameters). The
+# angle-bracket part is grammatically optional only for a zero-parameter
+# contract.
+contract_ref := IDENTIFIER ('<' type_annotation (',' type_annotation)* '>')?
+generic_type_default := '=' type_annotation
+generic_size_default := '=' NATURAL
+# A call-site list is unambiguously an argument list, so each member is a type,
+# a size, or a `via` policy. A size is written behind the `size` marker
+# (`take<size 2, size 2>(a)`, `construct<int, size [4]>(xs)`), a spelled lift.
+# A policy is written behind `via` (`scatter<via sum>(...)`, `f<via V>(x)`),
+# or spelled as the inference hole `via _` (`f<via _>(x)`), solved from
+# context or refused; it never falls back to a policy default.
+# The bare size forms also parse (a natural, a bracketed shape, a dimension term
+# such as `n + 1` or `d / 2`) so the checker can name the missing marker
+# (`size_marker_required`), as it does for `axis` and unmarked `via` policy
+# parameters (`via_marker_required`). A bare name or `_` stays a type.
+call_type_args  := '<' call_type_arg (',' call_type_arg)* '>'
+call_type_arg   := policy_arg | type_annotation | call_size_arg
+policy_arg      := 'via' (IDENTIFIER | '_')
+call_size_arg   := NATURAL dimension_tail? | IDENTIFIER dimension_tail | spelled_lift | '[' figura_list? ']'
+dimension_tail  := ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)+
+parameter    := 'ceteri'? 'axis'? type_annotation name_slot ('ut' IDENTIFIER)? ('vel' expression)?
+func_modifier := 'argumenta' IDENTIFIER | 'errata' IDENTIFIER | 'exitus' (IDENTIFIER | NATURAL) | 'generis' | 'immutata' | 'iacit' | 'optiones' IDENTIFIER | 'purus'
+callable_purity := ('captura' | 'generis' | 'immutata' | 'purus')+
+callable_posture := 'fiet' | 'fiunt' | 'flumen'
+return_clause := '→' type_annotation
+alternate_exit_clause := '⇥' type_annotation
+ergo_joint  := 'ergo'
+clausura_expr   := 'functio' '(' clausura_params? ')' callable_purity? return_clause? alternate_exit_clause? statement_body
+clausura_params := clausura_param (',' clausura_param)*
+clausura_param  := type_annotation name_slot
+
+genus_decl    := 'genus' IDENTIFIER generic_params? ('implet' contract_ref ((',' | '∩') contract_ref)*)? '{' genus_member* '}'
+genus_member  := annotation* (genus_field_decl | functio_method_decl) | kernel_decl | nondum_method_decl
+# A `genus` method marked `@ nondum` (en `@ unstable`) may omit its block, like
+# a top-level `functio` (`nondum_functio_decl`): the method is declared and
+# unavailable, a call of it — through an instance, through `self`, or through an
+# imported genus — is refused (`E1439 NondumFunctionForTarget`), no backend
+# emits it, and the genus's other methods are unaffected. The annotation need
+# not be the only one; the exemption reaches only the method directly after
+# the annotations. A signature-only method without `@ nondum` stays `PARSE012
+# function_body_absent`.
+nondum_method_decl := annotation* nondum_annotation annotation* 'functio' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
+# `genus_field_decl` (design note-design note, D5c): every `genus` field declares exactly one
+# of `sit` (en `let`) / `varia` (en `mut`) or is the type-level constant
+# `genus_const_decl` (en `const`) — there is no default, and an unmarked genus
+# field is PARSE010 `field_modifier_missing`. The unmarked form survives only
+# in the `discretio` shared-field position (`union_member` → `field_decl`, fork
+# F7 held).
+# `sit T x`: set only in a construction literal (`Genus { … }`), never
+# reassigned (`E1500 AssignmentToConstField`); `Genus { … } ex p` copies
+# it unchanged. `varia T x`: reassignable per instance. Independent of
+# visibility (`@ privata` + `sit` is legal). The initializer is `const_init`
+# (design note): a field default may be an ordinary expression, the build-time
+# `insere_expr`, or a `praefixum { … }` block. The retired `generis` (en
+# `static`) member word is PARSE010 `static_member_retired` and `de` (en `ref`)
+# is `ref_field_refused`.
+genus_field_decl := (('sit' | 'varia') type_annotation IDENTIFIER 'sponte'? ('=' const_init)?) | genus_const_decl | 'fixum' 'magnitudo' IDENTIFIER '=' const_init
+# `genus_const_decl` (operator ruling 2026-10-15): the type-level member, one per
+# type, read through the type name (`Tab.X`) and never stored to
+# (`E1498 AssignmentToConstMember`). It is the same compile-time fact as a
+# module or block `fixum_decl`: the `=` initializer is mandatory
+# (`PARSE010 const_member_requires_initializer`) and `←` is
+# `PARSE010 const_member_assign_initializer`; the initializer is `const_init`.
+genus_const_decl := 'fixum' type_annotation IDENTIFIER '=' const_init
+# The trailing `'fixum' 'magnitudo' IDENTIFIER '=' const_init` alternative on
+# `genus_field_decl` is the associated const size supply for a
+# declared contract size (`implendum_size_decl`). Its value is a compile-time
+# fact of type Int: a natural literal, or the genus's own size parameter
+# forwarded (`genus Tabula<magnitudo M> … fixum magnitudo N = M`). The same
+# initializer diagnostics as `genus_const_decl` apply. It exists only in the
+# `genus` member position; the `discretio` shared-field form does not take it.
+# `field_decl` is the `discretio` shared-field form, where the modifier stays
+# optional (F7 held); `genus_field_decl` above is the `genus` form.
+field_decl    := (('sit' | 'varia')? type_annotation IDENTIFIER 'sponte'? ('=' const_init)?) | genus_const_decl
+functio_method_decl   := 'functio' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? statement_body
+
+annotation            := nucleum_annotation | faber_annotation | radix_annotation | braced_annotation | annotation_sugar
+annotation_name        := ANNOTATION_NAME | 'fragment'
+braced_annotation      := '@' annotation_name '{' annotation_field_list? '}'
+annotation_field_list   := annotation_field (',' annotation_field)*
+annotation_field       := ANNOTATION_FIELD_NAME '=' (expression | concrete_type)
+annotation_sugar       := '@' annotation_name (NEWLINE | NON_NEWLINE_TOKEN+ NEWLINE?)
+# Accepted legacy kernel annotations on `functio` (en `@ kernel fn`), including
+# tier forms. Ordinary formatting preserves this spelling; only an explicit
+# normalization may rewrite it to `kernel_decl`.
+nucleum_annotation     := nucleum_sugar | nucleum_braced
+# A tier word (`laxus`, `intutus`; en `relaxed`, `unsafe`) sets the kernel's
+# safety tier (operator ruling 2026-10-28). The keyword head takes its optional
+# `kernel_mode` after the signature; legacy sugar takes it after `@ nucleum`.
+# The tiers are ordered and one choice, never both: a second tier word is
+# `duplicate_nucleum_tier`, an unknown word `unknown_nucleum_tier`. A tier belongs to a kernel function;
+# on any other declaration it is `nucleum_tier_non_kernel`. `--safe` /
+# `safe = true` lowers every kernel to the default tier.
+nucleum_sugar          := '@' 'nucleum' nucleum_modifier? NEWLINE
+nucleum_braced         := '@' 'nucleum' '{' '}'
+nucleum_modifier       := nucleum_tier
+nucleum_tier           := 'laxus' | 'intutus'
+# `@ radix` is reserved for compiler-owned metadata; applications must not
+# define or rely on it. Directive words `lane` and `backward` are claimed by
+# exact spelling after `@ radix`. The braced records `@ radix { lane = STRING }`
+# and `@ radix { param = IDENT, allowed = TYPE, ... }` use braced_annotation.
+# `contract STRING` (design note) marks an `implendum` as a norma contract the
+# compiler itself must recognize, because built-in types conform to it and
+# operators derive from it: `@ radix contract "ordering"` on norma's
+# `Orderable<T>` (`norma:order`). The mark reuses this same
+# `@ radix <directive> STRING` shape; `contract`, like `backward`, is a plain
+# claimed spelling, not a locale-translated keyword. Valid only on an
+# `implendum_decl`; the compiler finds the contract by the mark, never by its
+# name. `"ordering"` is the only recognized role today.
+# `@ faber` is the reserved compiler/language control root (operator ruling
+# prior work). Applications cannot declare a user `@ annotatio` named `faber`.
+# Compiler directives (`lane`, `backward`, `contract`, `typus T in ...`),
+# scoped diagnostic policies (`permitte`/`mone`/`nega`, en `allow`/`warn`/`deny`),
+# and declaration deprecations (`obsoletum`, en `deprecated`) live here.
+# `@ radix` is a deprecated alias in `balbus` (`I0010`) and retired in `hyginus`.
+faber_annotation       := '@' 'faber' faber_directive NEWLINE?
+faber_directive        := faber_deprecated_directive | faber_diagnostic_directive | radix_directive
+faber_deprecated_directive := 'obsoletum' (STRING STRING? | '{' annotation_field_list? '}')?
+faber_diagnostic_directive := ('permitte' | 'mone' | 'nega') '(' faber_diagnostic_target (',' faber_diagnostic_target)* ')'
+faber_diagnostic_target    := IDENTIFIER ('-' IDENTIFIER)*
+radix_annotation       := '@' 'radix' radix_directive NEWLINE?
+radix_directive        := 'lane' STRING | 'backward' STRING | 'contract' STRING | 'typus' IDENTIFIER 'in' concrete_type+
+# `@ responsum '<route>'` (en `@ answer`) registers a top-level `functio` as
+# the handler for one exact route. Pattern routes (`@ responsum sed "…"`) are
+# deferred. The annotation keyword is its own registry identity (`responsum`):
+# every pack that owns that row accepts exactly this spelling, and en spells it
+# `answer` while keeping `call` for the route expression. A pack that owns no
+# `responsum` row (Latin) accepts its route-opener spelling (`ad`) in the
+# annotation slot instead, and only then: the parser dispatches `@ ad` as this
+# annotation when the pack owns no `responsum` row.
+ad_annotation          := '@' 'responsum' ASCII_STRING NEWLINE
+# `@ nondum [TARGET] ["REASON"]` (en `@ unstable`): the availability marker.
+# Without a target the declaration is unavailable on every target. It is an
+# `annotation_sugar` or `braced_annotation` with the claimed name `nondum`
+# (`{ target = …, ratio = "…" }` in the braced spelling); this production names
+# it only so `nondum_functio_decl` can require it.
+nondum_annotation      := '@' 'nondum' (NEWLINE | NON_NEWLINE_TOKEN+ NEWLINE?) | '@' 'nondum' '{' annotation_field_list? '}'
+
+implendum_decl   := 'implendum' IDENTIFIER generic_params? '{' (implendum_size_decl | implendum_method_decl)* '}'
+implendum_size_decl := annotation* 'fixum' 'magnitudo' IDENTIFIER
+implendum_method_decl := annotation* 'functio' IDENTIFIER '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
+
+typus_decl := 'typus' IDENTIFIER generic_params? '=' type_annotation
+
+ordo_decl   := 'ordo' IDENTIFIER '{' enum_member (',' enum_member)* '}'
+enum_member := annotation* IDENTIFIER ('=' ('-'? NUMBER | STRING))?
+
+discretio_decl := 'discretio' IDENTIFIER generic_params? '{' union_fields? variant (',' variant)* '}'
+# Shared fields come first, before every variant. The first shared field must
+# open with an annotation — `@ commune` (en `@ shared`) in practice — and the
+# fields after it join the same region with or without one; a bare `T name`
+# before any annotation reads as a variant. A variant may not redeclare a
+# shared field (`union_variant_redeclares_shared_field`).
+union_fields  := annotation+ field_decl union_member*
+union_member  := annotation* field_decl
+variant       := annotation* IDENTIFIER ('{' variant_fields '}')?
+variant_fields := (type_annotation IDENTIFIER)*
+
+# Experimental (owned by the census-types goal): a relational heading naming
+# only the columns the application reads. One inline column on the header line
+# (`schema S { columna T id }`) is permitted; `columna columna …` or a second
+# `columna` on the same line after `columna T name` is `E1671`
+# (`PARSE010:schema_nested_column`). The optional `: source` alias maps the
+# public column name to a source column.
+schema_decl   := 'schema' IDENTIFIER '{' (schema_column (NEWLINE schema_column)*)? '}'
+schema_column := 'columna' type_annotation IDENTIFIER (':' IDENTIFIER)?
+
+importa_decl     := importa_record | importa_sugar
+importa_record   := 'importa' '{' import_field_list '}'
+# A record needs its `ex = STRING` source (`missing_import_source`); `omnia`
+# cannot be combined with `nomen` or `ut` (`mixed_wildcard_and_named_import`),
+# `visibilitas` takes only `publica`, and an unknown field is
+# `unknown_import_field`.
+import_field_list := import_field (',' import_field)*
+import_field    := ex_field | visibilitas_field | nomen_field
+                | ut_field | omnia_field
+ex_field := 'ex' '=' STRING
+visibilitas_field := 'visibilitas' '=' publica
+nomen_field := 'nomen' '=' IDENTIFIER
+ut_field := 'ut' '=' IDENTIFIER
+omnia_field := 'omnia' '=' IDENTIFIER
+
+# A target-native import (`import python "math" m`) puts a target CLI name where
+# `ex` stands. The word is contextual to this slot and never translated; an
+# unknown word is `import_target_unknown` (with a did-you-mean over the target
+# names), and the binding is required (`import_target_binding_required`). The
+# string is the target's own module specifier, copied verbatim. Target imports
+# keep their pre-migration binding tail while their new placement is decided.
+importa_sugar    := 'importa' 'ex' STRING publica? (named_import | wildcard_import | selective_import)?
+                | 'importa' import_target STRING publica? (named_import | wildcard_import | selective_import)?
+import_target    := IDENTIFIER
+publica    := 'publica'
+# Canonical module imports use `sit`: either one chosen module binding or a
+# flat selective object pattern. With no binding, the path-derived module name applies.
+# Migration forms remain parseable for one window; format emits the `sit` forms.
+named_import   := 'sit' IDENTIFIER | IDENTIFIER ('ut' IDENTIFIER)?
+wildcard_import := '*' 'ut' IDENTIFIER
+selective_import := 'sit' object_pattern | 'fixum' import_value_binding (',' import_value_binding)*
+import_value_binding := IDENTIFIER ('ut' IDENTIFIER)?
+
+type_annotation := union_hole_type | concrete_type
+# `concrete_type` is every type expression except the standalone `∪` hole. The
+# slots that cannot take a hole take this form: a static's declared type, an
+# annotation field's type value and the `@ radix typus` domain list. (The
+# monomorphic hole `_` is also rejected in a static's type slot; it stays a
+# legal member of a union elsewhere.)
+concrete_type   := intersection_type ('∪' intersection_type)*
+# The standalone union hole `∪` is a complete type expression: it consumes the
+# whole type, so a following `∪` or `∩` (`∪ ∪ A`, `∪ ∩ A`) is a parse error
+# (`unexpected_cup_after_union_hole`), and it is never a member of a union or
+# intersection. The monomorphic hole `_` (`hole_type`) has no such rule.
+union_hole_type := ('de' | 'varia' | 'own' | 'copy')? '∪'
+# `∩` binds tighter than `∪`: the cup tail parses at intersection level.
+intersection_type := owned_type ('∩' owned_type)*
+owned_type      := ('de' | 'varia' | 'own' | 'copy')? base_type
+# In type position `(` opens a function type, not a grouping.
+# Put access markers on each union member (`de A ∪ B`).
+base_type       := hole_type | function_type | param_int_type | param_float_type | param_decimal_type | param_bits_type | bounded_text_type | width_type_sugar | ratio_type | 'flumen' '<' type_annotation alternate_exit_clause? '>' | failable_promissum_type | qualified_type type_arguments?
+# Parameterized signed and unsigned integers; width bounds are checked during lowering.
+param_int_type := ('signatus' | 'insignatus') '[' figura ']'
+# Parameterized binary float: `fractus[E, M]` (shorthand for `fractus[1, E, M]`) or
+# `fractus[S, E, M]` (en `float[E, M]` / `float[S, E, M]`). Bounds: `S ∈ {0, 1}`,
+# `E ∈ 1..=11` (`E ≥ 2` when `M ≥ 1`), `M ∈ 0..=52`, `S + E + M ≤ 64`. Canonical
+# aliases (`f16`, `bf16`, `f32`, `f64`) unify identically with their explicit
+# `[E, M]` / `[1, E, M]` spellings. Either form may be wrapped in `exactus<...>`
+# or `saturatus<...>` (en `trapping<...>` / `saturating<...>`), with or without a range.
+param_float_type := 'fractus' '[' figura ',' figura (',' figura)? ']'
+# Parameterized fixed-point decimal: `decimalis[S]` (shorthand for `decimalis[64, S]`)
+# or `decimalis[W, S]` (en `decimal[S]` / `decimal[W, S]`). Bounds: `W ∈ 2..=64`,
+# `S ≥ 0`, `10^S ≤ 2^(W - 1) - 1`. `d64` unifies identically with `decimalis[64, 8]`
+# and `decimalis[8]`. Bare `decimalis` (en `decimal`) defaults to `d64` on the host
+# and is refused in kernels and `<decimalis D>` instantiations.
+param_decimal_type := 'decimalis' '[' figura (',' figura)? ']'
+# Parameterized raw bits: `bits[W]` with static `size` extent `W ∈ 1..=65535`.
+# Power-of-two widths have canonical shorthands `b8`..`b512`, and word-aligned
+# widths unify with `verba[N]` (en `words[N]`, `N ∈ 1..=2047`)
+# (`verba[N] ≡ bits[32 * N]`); bare `bits` without `[W]` is not a concrete type.
+param_bits_type := 'bits' '[' figura ']'
+# Static-extent bracketed type heads (`textus[N]` / `ascii[N]` / `verba[N]` /
+# `paginae[N]`, en `string[N]` / `ascii[N]` / `words[N]` / `pages[N]`), valid
+# in every type and `↦` conversion position. The head is a keyword-free type
+# name (`IDENTIFIER` here). `verba[N]` unifies identically with `bits[32 * N]`
+# (`N ∈ 1..=2047`); `paginae[N]` denotes `N` 4 KiB pages (`N ∈ 1..=65535`).
+bounded_text_type := IDENTIFIER '[' figura ']'
+# `fiet<T ⇥ E>` is the failable async carrier: an applied type whose
+# argument list carries an alternate-exit clause. The head must be the
+# `fiet` keyword; any other head, and the comma form `fiet<T, E>`, is a
+# parse error (`promissum_alternate_uses_exit_arrow`). `fiet<T>` with no `⇥`
+# is an ordinary applied type.
+# Retired carrier spellings are refused rather than aliased.
+failable_promissum_type := 'fiet' '<' type_annotation alternate_exit_clause '>'
+ratio_type      := 'ratio' '<' ('*' | labeled_type_argument (',' labeled_type_argument)*) '>'
+hole_type       := '_'
+# `modulus` (en `wrapping`, the modular-word policy) is claimed as a type-name
+# head by the type parser, so `modulus<u32>` is an ordinary applied type
+# (`exactus` and `saturatus` are plain identifiers). Outside a type slot the
+# spelling is an ordinary identifier.
+# The collection type words `tabula` (map, unordered) and `tabulae` (ledger,
+# insertion-ordered) are ordinary type names here: `tabulae<K, V>` is an applied
+# `qualified_type`, accepted wherever `tabula<K, V>` is. The two spellings sit
+# one letter apart on purpose ("two shades of the same thing"; Roman account
+# books were called tabulae). It is not a typo and must not be "fixed" later
+# (operator ruling 2026-10-10).
+qualified_type  := type_head ('.' IDENTIFIER)*
+type_head       := IDENTIFIER | 'modulus' | 'fiet' | 'fiunt'
+# The bare numeric type words `numerus` and `fractus` (and their locale words)
+# take no type arguments: the wrapped spelling `numerus<W>` / `fractus<W>`,
+# including the holes `numerus<_>` / `fractus<_>`, is a parse error
+# (`numeric_wrapper_retired`), not a production of this grammar. A width marker
+# is its own type (`width_type_sugar`); only the policy words `modulus`,
+# `saturatus` and `exactus` wrap a marker (`modulus<u32>`).
+# The built-in heap head is a type word like `queue` and `stack`, spelled by
+# the locale pack, and restricts these arguments to
+# `heap<T[, magnitudo N][, via ascendens | descendens]>` (en `size`, `asc`,
+# `desc`). T is required and first; N is a compile-time natural, including 0.
+# Bracket capacities and direction glyphs or holes are not heap arguments.
+# Omitted direction is the same type as explicit ascending, not inference.
+type_arguments  := '<' type_argument (',' type_argument)* '>'
+type_argument   := labeled_type_argument | policy_arg | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | shape_suffix
+# Bounded capacities use `[...]` canonically: `textus[N]` / `textus[_]`
+# (en `string[N]` / `string[_]`), `ascii[N]` / `ascii[_]`,
+# `lista<T, [N]>` / `lista<T, [lo … hi]>` / `lista<T, [lo ‥ hi]>` / `lista<T, [_]>`,
+# `vector<T, [N]>` / `vector<T, [_]>`, `queue<T, [N]>` / `queue<T, [_]>`, and
+# `stack<T, [N]>` / `stack<T, [_]>`. Transitional `magnitudo` (en `size`) forms
+# (`lista<T, magnitudo N>`, `textus<magnitudo N>`, `lista<T, magnitudo lo … hi>`)
+# remain accepted during migration and re-emit canonically as `[...]`.
+labeled_type_argument := IDENTIFIER ':' type_annotation
+# A range argument is the second argument of a store policy: the range refines
+# the explicit width (including `numerus`, en `int`, for ranged policy types
+# only) inside which a store applies the policy
+# (`saturatus<u32, 0 ‥ 8>`, `exactus<i32, -2 ‥ 3>`, `exactus<numerus, 0 ‥ E>`,
+# `modulus<u32, 0 ‥ 8>`). It is its
+# own slot, told apart from a type or a size by the range glyph after its first
+# bound. Both ends are always written: `0 …` alone is a parse error
+# (`range_bound_required`). The half-open `‥` holds the low end up to, not
+# including, the high end; the inclusive `…` holds both. `∞` and `-∞` mean no
+# bound on that side. A bound may also be a float literal (`trapping<f32, 0.0…1.0>`),
+# which refines a float width. The policy word is mandatory: `u8<0 ‥ 8>` is
+# `ranged_policy_word_required`. The same slot is the second argument of `lista`
+# (`lista<T, [1 … ∞]>`): a list size range, trapping only, with no
+# policy word; brackets distinguish the count from a bare value range,
+# which instead bounds a value. A bare
+# `lista<T, 4>` or `lista<T, 4 ‥ 8>` is `list_count_needs_size`, and a bare
+# `queue<T, 4>`, `stack<T, 4>`, `textus<4>` or `ascii<4>` is `capacity_needs_size`:
+# a capacity is written in brackets.
+range_argument  := range_bound range_glyph range_bound
+sized_range_argument := 'magnitudo' range_argument
+range_glyph     := '‥' | '…'
+range_bound     := '-'? NATURAL | '-'? NUMBER | '-'? '∞' | 'magnitudo'? IDENTIFIER (('+' | '-') NATURAL)?
+width_type_sugar := WIDTH_MARKER | COMPLEX_WIDTH_SUGAR | LISTA_WIDTH_SUGAR
+                | (TENSOR_WIDTH_SUGAR | SPARSA_WIDTH_SUGAR | VECTOR_WIDTH_SUGAR) shape_suffix?
+                | MATRIX_WIDTH_SUGAR shape_suffix
+shape_suffix    := '[' figura_list? ']'
+# A spelled lift marks a run-time extent: `magnitudo` (en `size`) then a name,
+# a natural, or a parenthesized figura term (`size (n - 1)`). The value is
+# checked at the store that observes it. In a call's type-argument list the
+# marker also admits a whole bracketed shape (`size [4]`, `size [2, 3]`).
+# A single `M.D` atom projects an associated size in an extent; explicit
+# applied/call arguments and value reads spell `magnitudo M.D` (en `size M.D`).
+# Unmarked projections there are `E1570` and `E0505`, respectively. Qualified
+# types, ordinary fields and numeric type-parameter members retain their meaning.
+figura          := spelled_lift | figura_product (('+' | '-') figura_product)*
+spelled_lift    := 'magnitudo' lift_extent
+lift_extent     := '_' | NATURAL | '-' NATURAL | '(' figura ')' | size_projection | IDENTIFIER | '[' figura_list? ']'
+figura_product  := figura_primary ('/' NATURAL)*
+figura_primary  := '_' | NATURAL | size_projection | IDENTIFIER | '[' figura_list? ']' | '(' figura ')'
+size_projection := IDENTIFIER '.' IDENTIFIER
+figura_list     := (figura | range_argument) (',' (figura | range_argument))*
+function_type   := '(' type_list? ')' callable_purity? '→' type_annotation alternate_exit_clause?
+type_list       := type_annotation (',' type_annotation)*
+
+si_stmt     := 'si' si_tail
+# `sin` is the else-if word and is followed directly by the next condition,
+# not by another `si`: `si a { … } sin b { … } secus { … }`. Both `sin si b`
+# and `secus si b` are parse errors. Each branch arm may carry its own `cape`.
+si_tail     := expression arm ('sin' si_tail | secus_clause)?
+secus_clause := 'secus' else_arm
+statement_body := block_stmt | ergo_joint statement | '∴' expression
+arm        := statement_body cape_clause?
+else_arm    := statement_body cape_clause?
+
+# Each clause is one loop level: a comma opens the next level inward, outermost first.
+# `cum` (en `with`) joins same-clause sources; `apud` coordinates and binders
+# follow clause groups. The complete binder series is optional; without it,
+# every iterated value is discarded, and any written binder opens with `sit` or
+# `varia`. `de` remains unary; same-clause range sources may be joined.
+# At most one `dum` (en `while`) continuation guard OR `donec` (en `until`) stop guard
+# (mutually exclusive) followed by at most one `si` (en `if`) filter guard may follow
+# binders (`dum` breaks when false; `donec` breaks when true; either precedes `si`, which
+# skips when false). Both `dum` and `donec` are allowed on single-clause heads including
+# lockstep `cum` and refused on comma multi-heads, `filum` loops, and reductions.
+itera_stmt  := 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? (('varia' | 'sit') itera_binding)? (('dum' | 'donec') expression)? ('si' expression)? statement_body cape_clause?
+itera_clause := ('ex' | 'ab') expression ('cum' (implied_range | reverse_range | expression))* | (implied_range | reverse_range) ('cum' (implied_range | reverse_range | expression))* | unbounded_range
+implied_range := ('ante' | 'usque') additive_expr ('per' additive_expr)?
+reverse_range := 'retro' additive_expr ('‥' | '…' | 'ante') additive_expr ('per' additive_expr)?
+unbounded_range := '∞' ('per' additive_expr)?
+# Per the 2026-11-26 ruling on prior work: a named loop-head binder may carry a
+# conversion tail by reusing `conversio_expr` (`let j ↦ f32`, meaning a hidden
+# binder plus a leading `↦` local at the top of the body). Pattern and name-hole
+# binders take no tail and are refused by name; `carried_reducta_expr` shares
+# this production and refuses a written tail (`reducta_carry_binder_conversio_refused`).
+itera_binding := array_pattern | object_pattern | name_slot conversio_expr? (('cum' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
+# `apud` (C7, design note-design note): one name binds a `lista` position, a `tabula` key,
+# or (for a composite `tabula<iuncta<K1, …, Kn>, V>`) N names for the parts of
+# the `iuncta` key, in addition to the tensor/matrix axis coordinates above.
+# `copia`, cursors, generators, `textus`, and `sparsa` have no index surface
+# and reject `apud` fail-closed (`E0914 ForLoopApudRequiresIndexedIterable`).
+# The same-shaped bracket list indexes a composite key directly outside a
+# loop: `m[[k1, …, kn]]` on that `tabula` reads/writes the entry keyed by that
+# `iuncta` (ordinary `index_expr`, not a distinct production). A `tabula` key
+# or `copia` element must be hashable — no `fractus`, no mutable collection,
+# no `valor`/`json`/regex; `iuncta`/`genus`/`discretio` keys are hashable when
+# every part is (`tabula_key_not_hashable`, `copia_element_not_hashable`).
+# Map/set iteration order is unspecified.
+# One `apud` name over a `ratio` record or a `genus` instance walks its
+# immediate instance fields, excluding `fixum` fields. The walk is unrolled at
+# compile time, with the name bound as `textus` and the value at each field's
+# own type. `varia` binders (`itera_campi_binder_requires_let`), lockstep or
+# comma heads (`itera_campi_lockstep_unsupported`) and two or more names
+# (`itera_campi_requires_single_apud`) are refused. No field order is promised.
+apud_clause := 'apud' '[' IDENTIFIER (',' IDENTIFIER)* ']'
+
+elige_stmt    := 'elige' expression '{' casu_elige_clause* ceterum_clause? '}' cape_clause?
+# Case expressions are tested in order; the first match executes the body once.
+casu_elige_clause    := 'casu' expression (',' expression)* statement_body
+ceterum_clause  := 'ceterum' statement_body
+
+discerne_stmt := 'discerne' 'omnia'? discriminants '{' casu_variant_clause* ceterum_clause? '}'
+discriminants := subject_path ('cum' subject_path)*
+# A `discerne` subject is a name or member path, not an expression; bind a
+# call or computed value to a name first.
+subject_path := IDENTIFIER ('.' IDENTIFIER)*
+casu_variant_clause  := 'casu' patterns statement_body
+patterns     := pattern ('cum' pattern)*
+# `aut` joins alternatives for one subject into one pattern; `cum` separates
+# patterns for multi-subject arms. A comma only separates the field bindings
+# inside one variant pattern, never two patterns.
+pattern      := pattern_atom ('aut' pattern_atom)*
+# A one-segment type name in a `discerne` arm is classified as a type pattern
+# by the parser's type-name lookahead; qualified paths remain variant patterns.
+pattern_atom  := '_' | negated_number | literal | type_pattern | (IDENTIFIER ut_pattern?)
+# The lexer never signs a number, so a pattern claims a leading `-` directly
+# before a number literal as its sign (`casu -1`). `∞` is a NUMBER, so `-∞` is
+# a negated number. `-` before anything else is not pattern syntax. A NaN
+# literal (`NaN`) in a pattern slot is rejected: NaN never equals itself.
+negated_number := '-' NUMBER
+# Type arguments name a generic member type (`casu lista<numerus>`). `discerne`
+# matches a closed set only (a union's members, an enum's variants), so a type
+# pattern that is not a member of the scrutinee's closed set — a length-shaped
+# collection (`lista<T, [4]>`) or a numeric width (`u32` over `numerus`) — parses
+# but is rejected (`E0870 MatchPatternNotInClosedSet`). The bare family atoms
+# are canonical `ratio` (English `record`) and `tensor`; these select exactly one
+# matching record/tensor member of the closed set, otherwise they diagnose no match or ambiguity.
+type_pattern := IDENTIFIER type_arguments? ut_pattern?
+ut_pattern  := ('ut' IDENTIFIER) | (('sit' | 'varia') pattern_binding (',' pattern_binding)*)
+pattern_binding := (IDENTIFIER ('ut' IDENTIFIER)?) | '?'
+
+custodi_stmt   := 'custodi' '{' si_guard_clause+ '}'
+si_guard_clause := 'si' expression statement_body
+
+
+ex_stmt   := 'ex' expression ('sit' | 'varia') extract_fields
+extract_fields := extract_field (',' extract_field)* (',' ceteri_field)? | ceteri_field
+extract_field  := IDENTIFIER ('ut' IDENTIFIER)?
+ceteri_field     := 'ceteri' IDENTIFIER
+
+redde_stmt   := 'redde' ('filum' expression? | 'exspecta' expression | expression?)
+exspecta_stmt := 'exspecta' expression
+# Operator ruling 2026-12-04: `await` (la `exspecta`) is admitted at flat
+# statement boundaries only — never as a general sub-expression operator.
+# `await_rhs` is the promise operand spelled after an assignment arrow or the
+# `cede` introducer: the arrow binds or converts the resolved value, and the
+# `↢` initializer arrow stays the alternate shorthand for `← await`.
+@status planned
+await_rhs   := 'exspecta' expression
+cede_stmt    := 'cede' ('exspecta' expression | expression)
+rumpe_stmt    := 'rumpe'
+perge_stmt := 'perge'
+tacet_stmt     := 'tacet'
+siste_stmt     := 'siste'
+
+iace_stmt         := iace_expr | iace_guarded_expr
+iace_expr         := ('iace' | 'mori') expression
+iace_guarded_expr := ('iace' | 'mori') expression NO_NEWLINE 'si' expression
+cape_clause       := 'cape' IDENTIFIER block_stmt
+adfirma_stmt        := 'adfirma' expression ('mori' expression)?
+requirit_stmt      := 'requirit' expression 'iace' expression
+reice_stmt         := 'reice' expression 'iace' expression
+
+expression := assignment
+# Into: `target ⇇ value` is the one into-operator; the (value, target) pair
+# decides whether the whole value is copied into tensor storage or one item is
+# delivered to a sink. The retired sink-only glyph `⇜` still lexes, reports
+# `sink_into_glyph_retired`, and parses as this same operator. Binds above
+# assignment and below ternary; operands are complete before the copy. One ⇇
+# per statement: a chain is `copy_into_chain`.
+transfer   := ternary ('⇇' ternary)?
+# `value_marker` (operator ruling 2026-10-08): the `copy`/`own` marker sits on
+# the value at the place it is copied or given away. In a declaration it
+# duplicates or transfers the initializer (`var T b ← copy a`, `var T b ← own a`);
+# in an assignment only `copy` is written (`b ← copy c`). The word is a marker
+# only when an operand follows; otherwise it is an ordinary identifier.
+value_marker := 'own' | 'copy'
+# `↤` takes the same `via` rounding/convert hint as `↦` (`a ↤ x via trunc ⊥ 0`);
+# the clause binds tighter than the `⊥` default. An `await_rhs` after the
+# arrow resolves the promise first; the conversion then runs on the resolved
+# value, with `via` and `⊥` applying to the conversion as usual.
+assignment := transfer ('←' ('copy'? assignment | await_rhs) | ('↤' | '↞') (assignment | await_rhs) via_clause? inline_default?)?
+inc_dec_stmt := place ('↑' | '↓')
+place      := call_expr  (* semantic analysis requires an assignable target *)
+# `ubi` is contextual; an ordinary call remains legal. The prefix form is canonical.
+# The glyph alternative is temporary input compatibility. Either spelling nested
+# in the condition or either arm is rejected (`conditional_nested`, design note).
+ternary    := 'ubi' aut_expr 'ergo' expression 'secus' ternary
+            | aut_expr ('✓' expression '✗' ternary)?
+aut_expr         := et_expr (('aut') et_expr)*
+et_expr        := equality (('et') equality)*
+equality   := comparison equality_tail*
+# The equality tier carries two jobs that share a precedence level, not a
+# meaning (design note): a value comparison with a `comparison` on the right, and a
+# type test (`⊨` / `⊭`) with a *type* on the right.
+equality_tail := ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison
+               | ('⊨' | '⊭') type_annotation
+comparison := format_expr (('≺' | '≻' | '≼' | '≽' | '∈' | '∉' | '⊂' | '⊆' | '⊃' | '⊇' | '⊏' | '⊑' | '⊐' | '⊒') format_expr)*
+# Ordering operators use the canonical Unicode glyphs `≺`/`≻`/`≼`/`≽`;
+# membership uses the glyphs `∈`/`∉` (element of / not an element of);
+# set inclusion uses the curved glyphs `⊂`/`⊆`/`⊃`/`⊇` (strict subset, subset
+# or equal, strict superset, superset or equal), backed 1-to-1 by the set
+# intrinsic methods `subset`, `subseteq`, `supset`, and `supseteq`;
+# fused whole-aggregate shaped comparisons use the universal all-element square
+# comparison glyphs `⊏`/`⊑`/`⊐`/`⊒` on numeric `tensor`, `vector`, and `matrix`
+# (returning a single scalar `bool` without allocating a boolean mask; backed
+# 1-for-1 by the methods `below`, `beloweq`, `above`, `aboveeq`). One membership operator
+# covers collection membership and range containment; the semantic pass
+# dispatches on the right operand's type, not on the spelling. `∉` is the
+# first-class negation (not sugar over `¬`), and there is no ASCII spelling.
+# `¶` (design note) is looser than arithmetic and tighter than comparison, so both
+# operands of a comparison see the format tier first: `a + b ¶ ".2" ≼ 100 ¶ ".2"`
+# is `(a + b ¶ ".2") ≼ (100 ¶ ".2")`. The spec must be a string literal
+# (design note); `¶` does not chain (`format_chained`).
+format_expr := bitwise_or_expr ('¶' STRING)?
+bitwise_or_expr  := bitwise_xor_expr ('∨' bitwise_xor_expr)*
+bitwise_xor_expr := bitwise_and_expr ('⊻' bitwise_and_expr)*
+bitwise_and_expr := shift_expr ('∧' shift_expr)*
+shift_expr      := range_expr (('⇐' | '⇒') range_expr)*
+range_expr      := additive_expr range_tail?
+range_tail  := ('‥' | '…') additive_expr ('per' additive_expr)?
+# `⊔` (maximum) and `⊓` (minimum) are arithmetic extrema at the additive tier,
+# left-associative: `a ⊔ b ⊓ c` is `(a ⊔ b) ⊓ c`.
+additive_expr   := multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicative_expr)*
+# Glyph products (`⋅` `×` `⊗` `⊙`) and Hadamard divide `⊘` bind at the
+# multiplicative level with `*`, left-associative. `⋅` inner product
+# dispatches dot/matvec/matmul by rank.
+# `/` and `÷` are two divisions (design note). On integers `/` is floor division
+# (`-7 / 2` is -4) and `%` is the matching remainder, which takes the divisor's
+# sign (`-7 % 2` is 1); the only failure is a zero divisor. `÷` is true
+# division and never yields an integer: `7 ÷ 2` is 3.5. On integers it yields
+# `f32` when the widest operand is 8 or 16 bits and `f64` for 32 or 64 bits
+# (an untyped constant joins by value: `u8 ÷ 2` is `f32`, `7 ÷ 2` is `f64`);
+# on floats and `d64` it equals `/`. `÷` has `/`'s precedence and
+# associativity and the same glyph in every locale.
+multiplicative_expr := vel_expr (('*' | '/' | '÷' | '%' | '⋅' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
+# Coalescing is local nullable elimination (`T ∪ nihil ⁇ T → T`), not logical `aut`.
+# It binds tighter than arithmetic so `prefix + item ⁇ ""` is `prefix + (item ⁇ "")`.
+# `velRhs` greedily consumes a following range tail, so `a ⁇ b ‥ c` is `a ⁇ (b ‥ c)`.
+# The `⁇` glyph (`U+2047`) shares the tier with the word `vel` in every locale and
+# binds exactly like it; `⊥` stays tighter (inside `cast_expr`), so `f() ⊥ e ⁇ n`
+# is `(f() ⊥ e) ⁇ n`.
+vel_expr   := unary_expr (('vel' | '⁇') 'singula'? vel_rhs)*
+vel_rhs     := unary_expr vel_range_tail?
+vel_range_tail := ('‥' | '…') unary_expr ('per' unary_expr)?
+unary_expr      := ('-' | '∼' | '¬' | '√' | '∛' | '∜') unary_expr | MATH_WORD NO_NEWLINE unary_expr | rounding_expr | finge_expr | cast_expr
+# Paired rounding delimiters: `⌊x⌋` floor (sugar for `.floor()`), `⌈x⌉` ceiling
+# (sugar for `.ceiling()`), `⌊x⌉` nearest with ties to the even neighbour
+# (sugar for `.round()`; `⌊2.5⌉` is 2). On scalar floats these yield uncommitted
+# whole numbers; on float tensors, vectors, and matrices they lift elementwise
+# preserving the float element type. `⌈x⌋` is the named error
+# `PARSE030 ceiling_floor_delimiters`.
+rounding_expr   := '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
+# `∇` is a structural POSTFIX gradient-selection operator, never a prefix unary
+# form. It binds in the expression postfix fold after calls have been formed,
+# and its optional selector bracket is consumed as part of the gradient suffix
+# before ordinary postfix continuation resumes. The concrete parser accepts an
+# ordinary expression as the left side; semantic analysis must require it to
+# resolve to an eligible differentiable forward call.
+gradient_expr := call_expr ('∇' gradient_selection?)?
+gradient_selection := '[' gradient_place (',' gradient_place)* ']'
+gradient_place := expression  (* semantic analysis requires a direct call_expr argument place *)
+# `inline_default` after the cast/conversio repeats (X3, design note) is the call
+# default: a trailing `⊥` following an operand whose last postfix step was a
+# call is that call's default, evaluated only when the call fails through its
+# `⇥` channel (`f() ⊥ 0`); the call must be failable, and the default must
+# type-check as the success type, same rules as the conversion default below.
+# `⊥` after any other non-conversion operand — one that ends in neither a
+# call nor `↦ T` — is rejected (`default_requires_failable`); it is not a
+# general postfix operator. `f() ⊥ 0 ⊥ 1` (a second default) is the same
+# rejection: one default per expression.
+cast_expr       := gradient_expr ('∷' type_annotation | conversio_expr | '↠' type_annotation via_clause? inline_default?)* inline_default?
+# `via` (design note) is the convert-hint clause: a modifier of the conversion, not
+# part of the target type (`"ff" ↦ i32 via hex`, `lista<b8>[0 ‥ 2] ↦ u16 via le`).
+# It binds tighter than the `⊥` default: `x ↦ u32 via hex ⊥ 0` is
+# `(x ↦ u32 via hex) ⊥ 0`. The retired spellings — the hint as a further type
+# argument (`ascii<N, hex>`, `littera<code>`) and as a bracketed tail
+# (`lista<b8, 16><le>`) — are parse errors (`conversio_hint_type_argument`,
+# `conversio_hint_tail_argument`), not productions of this grammar.
+conversio_expr        := conversio_tail
+conversio_tail        := '↦' type_annotation via_clause? inline_default?
+# `via` is contextual: it is claimed only on the conversion's own line,
+# immediately after the target type; everywhere else it is an ordinary
+# identifier. The hint is a compile-time identifier (`hex`, `bin`, `oct`,
+# `be`, `le`, `code`) that selects the conversion row; whether the
+# hint is known, and whether the target takes one, is semantic.
+via_clause            := NO_NEWLINE 'via' NO_NEWLINE IDENTIFIER
+# `⊥` (U+22A5) is the default channel (design note): it binds looser than `↦ T`.
+# `⇥` only ever names an error type; it never carries a value.
+inline_default    := '⊥' unary_expr
+
+call_expr          := primary (call_suffix | member_suffix | transpose_suffix | imaginary_suffix | optional_suffix | non_null_suffix)*
+call_suffix    := call_type_args? '(' argument_list ')'
+member_suffix  := '.' IDENTIFIER | '[' expression ']'
+# Postfix tensor transpose (U+22BA), swapping the last two axes; sugar for the `transpose` intrinsic.
+transpose_suffix := '⊺'
+imaginary_suffix := 'ⅈ'
+optional_suffix := '?' NO_NEWLINE IDENTIFIER | '?[' expression ']' | '?(' argument_list ')'
+non_null_suffix := '!' NO_NEWLINE IDENTIFIER | '![' expression ']' | '!(' argument_list ')'
+argument_list  := (argument (',' argument)*)?
+# The optional call-site marker repeats the access marker its parameter declares
+# (see the prose rule "Call-site access markers"). `axis` is the one marker of
+# the second kind: it says what a number means, and a parameter declares it
+# before its type (`axis int a`) with the call echoing it (`t.mean(axis 1)`).
+argument      := template_argument | (call_marker | 'axis')? 'sparge'? expression
+call_marker   := 'de' | 'varia' | 'own' | 'copy'
+template_argument := 'sparge'? IDENTIFIER ':' expression
+
+# `∞` and `NaN` are non-finite floating-point literals; `NaN` is universal
+# across every locale pack and claimed only in the literal slot (a following `(` keeps it a call).
+literal := NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING
+         | 'verum' | 'falsum' | 'nulla' | '∞' | 'NaN' | 'π'
+# The inline regex literal (ruling d381ae56): the file locale's regex type
+# word followed by a slash-delimited raw body, or `_` followed by the body
+# when the expected slot supplies the type. A bare `/pattern/` is not legal:
+# the lexer checks only the immediately preceding emitted token (without
+# skipping trivia, and not after `.`), so a newline or `#` comment between
+# `regex`/`_` and `/` prevents regex lexing and leaves `/` as division (or a
+# parse/C-comment error). A binding named `regex` used as the left operand of
+# division is written `(regex) / 2`. The body is raw to the next unescaped `/`
+# on the same line: `\/` writes a literal slash, Faber processes no other
+# backslash escape, an empty pattern (`//`) is rejected, and there are no
+# suffix flags (the inline `(?i)` form is the spelling). The literal is checked
+# at `faber check` and is infallible once accepted.
+regex_literal := REGEX_TYPE_WORD NO_NEWLINE REGEX_BODY | '_' NO_NEWLINE REGEX_BODY
+primary := 'magnitudo' size_projection | IDENTIFIER | literal | regex_literal | 'ego'
+         | array_literal | json_literal | typed_constructor | iuncta_expr
+         | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr
+         | reducta_expr | carried_reducta_expr | mapa_expr
+         | scan_expr
+         | sort_expr
+         | capta_expr
+         | '(' expression ')'
+ad_expr    := 'ad' ASCII_STRING ad_opener?
+ad_opener  := '(' expression ')'
+array_literal := '[' array_element_list? ']'
+array_element_list := array_element (',' array_element)*
+array_element := argument | '_'
+iuncta_expr := 'iuncta' type_arguments '[' argument_list? ']'
+# Bare `{ ... }` with no member or with quoted `:` members is a JSON document
+# literal. Anonymous Faber objects are retired (literal-family validation step 6).
+# Genus construction uses `typedConstructor`: a typed head (`Type { … }`), the
+# hole (`_ { … }`), or braces alone, which imply the hole — the cell supplies
+# the type (operator ruling 2026-10-10). The bare form claims only when the
+# head member is an `IDENTIFIER = value` init, so empty braces and quoted
+# members stay a json_literal. A stated type before a keyed literal builds
+# that type (`json { … }`, `map<K, V> { … }`), a bare keyed literal needs a
+# typed cell (operator ruling 2026-10-10). `*` is the
+# field-list hole: `record<*>` (la `ratio<*>`) is the whole field list, solved
+# from the shape. It is legal only as the sole argument of `record<...>`;
+# `record<g: f32, *>` is `ratio_field_list_hole_not_sole`, and `record<_>`
+# stays `ratio_type_arg_label_required`. A bare `{ field ← value }` with no
+# typed cell is `record<*>` (a record), while `_ { ... }` has no default
+# (operator ruling 2026-10-14).
+# The stated bracket constructor takes only collection words: `lista<…> [ … ]`
+# builds the stated list from its elements (an `array_literal` body), and
+# `lista<_> [ … ]` infers the element type. A tensor, vector, or matrix type
+# word before `[` is the retired bare type form and stays
+# `PARSE030 constructor_requires_empty_braces`. A heap typed constructor
+# accepts only empty braces: `heap<T> {}`.
+json_literal := '{' (json_member (',' json_member)*)? '}'
+json_member  := STRING ':' json_value
+typed_constructor := (type_annotation | hole_type) ('{' field_list? '}' construction_source? | json_literal) | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
+field_list := field_init (',' field_init)*
+field_init := (field_key ('←' | '=') expression) | (field_key '↤' expression via_clause? inline_default?) | IDENTIFIER
+field_key := IDENTIFIER | STRING | '[' expression ']'
+# `construction_source` (design note-design note): "copy with changes" — a new genus
+# value from braced overrides and one source, `Genus { field ← value, … } ex
+# source`. Braced fields override; every other field copies from the source.
+# Both `Genus { … }` and `Genus { … } ex source` are legal only where every
+# instance field of `Genus` is visible (`E1648` `MemberPrivateConstruct` /
+# `E1644` `MemberInternalConstruct` when any field is hidden at the
+# site). `ex` keeps
+# its one meaning ("from") and must start on the same line as the closing `}` —
+# a line-leading `ex` is the extraction statement (`ex p fixum x`) instead.
+# Exactly one source is legal; a second same-line `ex` is rejected
+# (`construction_source_repeated`). The source must be the same genus type as
+# the constructor.
+construction_source := NO_NEWLINE 'ex' call_expr
+# JSON values: constants only (no Faber expressions, no variable references).
+json_value := json_object | json_array | json_string | json_number | 'true' | 'false' | 'null'
+json_object := '{' (json_member (',' json_member)*)? '}'
+json_array  := '[' (json_value (',' json_value)*)? ']'
+json_string := STRING
+# Numerus when no decimal point or exponent is present; otherwise Fractus. A
+# numerus literal keeps the signed 64-bit wire range (`json_integer_overflow`).
+json_number := NUMBER
+
+finge_expr     := 'finge' qualified_ident ('{' field_list? '}')? ('∷' type_annotation)?
+qualified_ident := IDENTIFIER ('.' IDENTIFIER)*
+# `praefixum` (design note-design note, D9): the compile-time initializer for a constant. The
+# retired parenthesized form (`'praefixum' '(' expression ')'`) is gone; a
+# bare block is the only shape, rejected with `praefixum_expression_form_retired`
+# when written. It is legal as the whole initializer of an `=` constant
+# (`fixum_decl`) at module level or at block level (inside any function,
+# method, closure or entry body), and as a `genus` field default under any
+# modifier (`const_init`); anywhere else it is `E1657`
+# (`ComptimeOutsideConstant`). The body stands alone: it may read module
+# constants but not a parameter or local of the enclosing body
+# (`praefixum_captures_local`), and inside a generic function, method or genus
+# it may not mention a type parameter (`praefixum_type_parameter`). A
+# block-level body is evaluated like a module constant; an inner `praefixum`
+# constant runs before the one that contains it, and a cycle through a site is
+# `constant_cycle`. The body is a
+# `block_stmt` ending in a `redde`; it lowers to MIR and runs on `radix-mir-interpreter` during the build
+# under a step budget (10M steps), so an endless loop fails the build instead
+# of hanging it (`E1659 ComptimeStepLimit`), and `mori` or a propagated
+# `⇥` is a build error carrying its message (`praefixum_failed`). Allowed:
+# pure computation (arithmetic, `textus`, collections, loops, `si`,
+# `discerne`, building `genus` values), calls to ordinary functions that obey
+# the same rules (checked transitively), reading other module constants in
+# dependency order (a cycle is an error), and sync generators (`fiunt`). Forbidden: any
+# `ad`, await, async cursors, and `externa` — each rejected as `E1654`
+# (`ComptimeForbidden`). A body with no `redde` value is
+# `praefixum_no_result`; a result with no literal form on every backend
+# (closure, handle, generic genus) is `praefixum_result_not_literal`; a
+# construct the runner cannot lower is `praefixum_unsupported`.
+praefixum_expr := 'praefixum' block_stmt
+scriptum_expr  := 'scriptum' '(' STRING (',' expression)* ')'
+lege_expr      := 'lege' 'lineam'?
+# One concrete record or rebuildable accessible class source and one value
+# binder execute on clif. Pure bodies return each immediate field value with its
+# original type and label; the result retains the source type. Field order and
+# automatic descent are not promised. Multiple sources, coordinates, and result
+# conversion remain staged. `et` joins lockstep sources and binders; comma heads
+# are refused.
+mapa_expr := 'mapa' 'ex' equality ('et' equality)* apud_clause? ('sit' IDENTIFIER ('et' IDENTIFIER)*)? ('→' type_annotation)? block_stmt
+# General shaped-source reduction. `via` is mandatory; the operator is one of
+# the ten locale-pack words below. Grouping is contextual.
+# The first source is tight (ruling 2026-11-16): one operand, a parenthesized
+# expression, a written range with operand bounds, or a zero-start range word.
+# `cum` joins lockstep sources; every other operator applies to the reduction's
+# result, so a logical AND on a result needs parentheses. A lockstep head needs
+# a body and one binder per source, written `('sit' | 'varia') IDENTIFIER
+# ('cum' IDENTIFIER)* block_stmt`; a comma clause is refused. Range joins have
+# target restrictions.
+# Lockstep with `pro` or `filum` is refused.
+# A following operator applies to the reduction's result.
+# A body binder can carry a conversion tail, including each lockstep binder.
+# A following declaration remains a separate statement; conversion tails are
+# currently refused until reduction lowering supports them. `reducta` and its
+# operator words stay ordinary identifiers outside their grammar slots. An
+# unclaimed identifier after `via` names an enclosing `via V` policy parameter
+# (unknown or non-policy words are refused in semantic analysis; `via` is
+# strictly word-only).
+reducta_head := 'reducta' 'via' reducta_op | '∑' | '∏' | '∀' | '∃'
+reducta_expr := reducta_head ('ex' reducta_source | implied_range_tight | reverse_range_tight) ('cum' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
+reducta_op := 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'omnia' | 'quilibet' | 'numeratio' | 'prima' | IDENTIFIER
+reducta_source := vel_rhs | implied_range_tight | reverse_range_tight
+# The reduction form follows `vel_range_tail`: unary bounds keep following operators
+# attached to the reduction result.
+implied_range_tight := ('ante' | 'usque') unary_expr ('per' unary_expr)?
+reverse_range_tight := 'retro' unary_expr ('‥' | '…' | 'ante') unary_expr ('per' unary_expr)?
+reducta_group := 'pro' (group_key | '[' expression (',' expression)* ']')
+group_key := unary_expr
+reducta_body := ('sit' | 'varia') IDENTIFIER conversio_expr? ('cum' IDENTIFIER conversio_expr?)* ('si' expression)* (block_stmt | '∴' expression)
+# A carried reduction folds each term into an explicit accumulator initialized
+# before the walk. `siste` is a contextual statement only inside its block.
+# `carried_reducta_expr` shares `itera_binding`, so a head binder tail parses
+# here and is refused by name, never silently dropped.
+carried_reducta_expr := 'reducta' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? 'fer' expression 'ut' IDENTIFIER (('varia' | 'sit') itera_binding)? ('si' expression)* (block_stmt | '∴' expression)
+# Ordered prefix scan. `vel` is parsed at the ordinary outer expression level,
+# so a trailing coalesce wraps the complete source-shaped scan result and is
+# never captured as an accumulator seed. The total mode defaults to inclusive;
+# grouped keys require a compiler-proven finite domain.
+scan_expr := 'scan' 'via' scan_op ('scan_total' ('scan_inclusive' | 'scan_exclusive'))? 'ex' expression apud_clause scan_group? scan_order_clause? filum_clause 'sit' IDENTIFIER conversio_tail? (block_stmt | '∴' expression)
+# Semantic analysis rejects prima, argmaxima, and argminima for scans; an
+# unclaimed identifier after `via` names an enclosing `via V` policy parameter.
+scan_op := 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'prima' | 'omnia' | 'quilibet' | 'numeratio' | IDENTIFIER
+scan_group := 'pro' expression
+# Non-`via` scan order stays strictly literal (`ascendens` | `descendens`).
+scan_order_clause := 'scan_order' ('ascendens' | 'descendens')
+# Sort expression. `via` is mandatory and selects the direction (or an enclosing
+# `via V` policy parameter); `ex` sorts a list, set or map's values and `de`
+# sorts a map's keys. The optional body is the reduce body form and returns the
+# sort key; without one the source elements are the keys. The result is always a
+# new list. `ordinata`, `ascendens` and `descendens` stay ordinary identifiers
+# outside their slots.
+sort_expr := 'ordinata' 'via' sort_direction ('ex' | 'de') expression sort_body?
+sort_direction := 'ascendens' | 'descendens' | IDENTIFIER
+sort_body := ('sit' | 'varia') IDENTIFIER (block_stmt | '∴' expression)
+# `filum` is claimed by exact spelling only inside a reduction production.
+# The word after `filum` is the required `lane`, `group`, or `ordered` directive, not a
+# binding: it binds no name, and all words keep their ordinary-identifier
+# spelling in every reader locale. Any other word is `thread_mode_unknown`;
+# a missing word is `thread_mode_missing`.
+filum_clause := 'filum' ('lane' | 'group' | 'ordered')
+# Capture boundary: `capta` claims its spelling only in expression-primary
+# position directly followed by `{`; the block's trailing expression is the
+# success value and the error channel is reified into a value union.
+capta_expr := 'capta' block_stmt
+
+object_pattern  := '{' pattern_property (',' pattern_property)* '}'
+pattern_property := 'ceteri'? IDENTIFIER ('ut' IDENTIFIER)?
+array_pattern   := '[' array_pattern_element (',' array_pattern_element)* ']'
+array_pattern_element := '?' | 'ceteri'? name_slot
+
+# A same-named value binding warns at its declaration and refuses this statement
+# form; ordinary calls resolve to the binding. For print, use the console
+# namespace instead; for other output words, rename the binding.
+nota_stmt := ('nota' | 'vide' | 'mone' | 'scribe') expression (',' expression)*
+
+entry_header  := ('argumenta' IDENTIFIER)? 'fiet'? ('exitus' expression)?
+incipit_stmt  := 'incipit' entry_header block_stmt
+
+probandum_decl := 'probandum' STRING proba_modifier* '{' probandum_body '}'
+probandum_body := (praepara_block | probandum_decl | proba_stmt)*
+proba_stmt     := 'proba' STRING proba_modifier* 'fiet'? block_stmt
+proba_modifier := 'erratur' | 'omitte' STRING | 'futurum' STRING | 'solum' | 'tag' STRING
+              | 'temporis' NATURAL | 'metior' | 'repete' NATURAL | 'fragilis' NATURAL
+              | 'solum_in' STRING
+praepara_block := ('praepara' | 'praeparabit' | 'postpara' | 'postparabit') 'omnia'? 'fiet'? block_stmt
+
+fac_stmt := 'fac' fac_modifier* block_stmt cape_clause?
+fac_modifier := 'omnia' | 'gregatim' | 'machina' | 'idonea' | 'purus' | 'immutata' | 'generis'
+
+# Each SEXP_*_MARKER is a whole line `+++ sexp <hir|mir|kir|lir>` optionally followed
+# by `sha256:` and exactly 64 lowercase hexadecimal digits. Each tier occurs at most once;
+# its SEXP_IR_LINES payload must contain non-whitespace text.
+sexp_ir_section := (SEXP_HIR_MARKER | SEXP_MIR_MARKER | SEXP_KIR_MARKER | SEXP_LIR_MARKER) NEWLINE SEXP_IR_LINES
+# `+++ latex explain` occurs at most once per file; its payload is verbatim LaTeX
+# documentation consumed by `faber explain` (and `faber explain --path`) and ignored by
+# compilation, testing, and runtime execution.
+latex_explain_section := LATEX_EXPLAIN_MARKER NEWLINE LATEX_EXPLAIN_LINES
+# `+++ lean model [sha256:<hex>]` (generated, optionally freshness-stamped) and
+# `+++ lean proof` (authored) each occur at most once per file; both require
+# non-whitespace Lean content and are ignored by compilation, testing, and execution.
+lean_section := (LEAN_MODEL_MARKER | LEAN_PROOF_MARKER) NEWLINE LEAN_LINES
+# `+++ license <type>` repeats, once per distinct `<type>`; its payload is a
+# verbatim license notice that `faber format` preserves and compilation,
+# testing, and runtime execution ignore.
+license_section := LICENSE_MARKER NEWLINE LICENSE_LINES
+
+# @reserved-keyword clausura — retained by the lexer for retired-head diagnostics.

@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/k8_filum_methods_test.rs::reduction_term_may_call_a_public_kernel"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum
+@ publica
+functio shown(f32 x) → f32 {
+    redde x
+}
+
+@ nucleum
+functio k(tensor<f32, [32]> xs) → f32 {
+    redde reducta via summa ex xs apud [i] sit s {
+        redde shown(s)
+    }
+}

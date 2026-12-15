@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bits_same_width_conversio_test.rs::number_to_float_is_still_a_value_conversion"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(u16 a) → f16 {
+    redde a ↦ f16
+}

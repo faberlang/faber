@@ -1,0 +1,34 @@
++++ toml
+embed = true
+locale = "la"
+term = "three-shape-body-la"
+kind = "concept"
+category = "branch"
+grammar = ["si_stmt", "functio_decl", "statement_body", "sort_expr"]
+canonical = false
+summary = "Compact valued returns in Latin bodies."
+syntax = "si condicio ∴ valor"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio elige_valorem(bivalens redde, bivalens x) → bivalens {
+    si x ∴ redde secus ∴ falsum
+}
+functio dupla(numerus x) → numerus ∴ x * 2
+incipit {
+    console.out ⇇ "§\n"(elige_valorem(verum, verum))
+    console.out ⇇ "§\n"(elige_valorem(verum, falsum))
+    console.out ⇇ "§\n"(dupla(3))
+    sit lista<numerus> xs ← [3, 1, 2]
+    console.out ⇇ "§\n"(ordinata via ascendens ex xs sit x ∴ -x)
+}
+
++++ text stdout
+verum
+falsum
+6
+[3, 2, 1]

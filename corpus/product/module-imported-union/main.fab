@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A union imported from a sibling module is constructed and matched through
+# its qualified variants.
+import from "./kit" let kit
+
+fn describe(kit.Signal s) → string {
+    match s {
+        case kit.Idle {
+            return "idle"
+        }
+        case kit.Level let amount {
+            return "level §"(amount)
+        }
+    }
+}
+
+main {
+    console.out ⇇ "§\n"( describe(variant kit.Idle))
+    console.out ⇇ "§\n"( describe(variant kit.Level { amount = 3 }))
+}
+
++++ text stdout
+idle
+level 3

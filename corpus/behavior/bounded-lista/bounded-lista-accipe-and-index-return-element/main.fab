@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bounded_lista_test.rs::bounded_lista_accipe_and_index_return_element"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia lista<numerus, [8]> xs ← [7]
+    sit numerus ∪ nihil got ← xs.accipe(0)
+    sit numerus x ← xs[0]
+    console.out ⇇ "§\n"(got)
+    console.out ⇇ "§\n"(x)
+}

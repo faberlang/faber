@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::factorial_of_30_runs_in_an_inf_loop"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia inf f ← 1
+
+    itera ab 1 … 30 sit i {
+        f ← f * i
+    }
+
+    console.out ⇇ "§\n"(f)
+}
+
++++ text stdout
+265252859812191058636308480000000

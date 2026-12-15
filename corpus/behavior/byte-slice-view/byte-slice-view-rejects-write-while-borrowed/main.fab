@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+diagnostics = ["E1535"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut list<b8> raw ← |00 01 02 03|
+    let ref list<b8, [2]> view ← raw.slice<size 2>(1)
+    raw[0] ← 9
+    console.out ⇇ "§\n"(view[0])
+}

@@ -1,0 +1,45 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# GGML `Q8_0` is a 34-byte block (`f16 d` + `i8 qs[32]`). A read-only record
+# tensor with that exact shape reinterprets raw little-endian bytes (`via le`)
+# and a lane kernel decodes the `f16` scale and all 32 array elements.
+
+@ public
+class Q8_0 {
+    let f16 scale
+    let list<i8, size 32> quants
+}
+
+@ public
+kernel q8_0_sum(tensor<Q8_0, [2]> blocks, mut tensor<f32, [2]> out) → void {
+    for from blocks at [i] thread lane let b {
+        mut f32 acc ← 0.0 ↦ f32
+        let f32 scale ← b.scale ↦ f32
+
+        for exclusive 32 let k {
+            acc ← acc + scale * (b.quants[k] ↦ f32)
+        }
+
+        out[[i]] ← acc
+    }
+}
+
+main {
+    let list<b8> raw ← |00 3c 01 01 01 01 01 01 01 01 01 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 b8 01 01 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00|
+    let tensor<Q8_0, [2]> blocks ← raw ↦ tensor<Q8_0, [2]> via le
+    mut tensor<f32, [2]> out ← tf32[2] {}
+    q8_0_sum(blocks, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+    console.out ⇇ "§\n"(out[[1]])
+}
+
++++ text stdout
+12.0
+-2.5

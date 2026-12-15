@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/integer_range_test.rs::u64_with_constants_is_not_an_error"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(u64 a) → vacuum {
+    sit _ r ← a - 1
+    sit _ s ← a + -5
+}

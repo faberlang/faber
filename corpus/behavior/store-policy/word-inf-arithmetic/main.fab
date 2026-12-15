@@ -1,0 +1,41 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia saturatus<u8> s ← 200
+    varia modulus<u8> w ← 100
+    varia saturatus<i8> negative ← -100
+    varia inf x ← 300
+    sit inf sum ← s + x
+    sit inf difference ← x - s
+    sit inf product ← w * x
+    sit inf conjunction ← x ∧ s
+    sit inf disjunction ← w ∨ x
+    sit inf signed_sum ← negative + x
+    sit saturatus<u8> clamped ← x + s
+    sit modulus<u8> wrapped ← x + s
+    console.out ⇇ "§\n"(sum)
+    console.out ⇇ "§\n"(difference)
+    console.out ⇇ "§\n"(product)
+    console.out ⇇ "§\n"(conjunction)
+    console.out ⇇ "§\n"(disjunction)
+    console.out ⇇ "§\n"(signed_sum)
+    console.out ⇇ "§\n"(clamped)
+    console.out ⇇ "§\n"(wrapped)
+}
+
++++ text stdout
+500
+100
+30000
+8
+364
+200
+255
+244

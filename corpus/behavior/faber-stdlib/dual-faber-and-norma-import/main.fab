@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "faber:console" let fab_console
+import from "norma:console" let norma_console
+
+main {
+    fab_console.out ⇇ "from-faber\n"
+    norma_console.out ⇇ "from-norma\n"
+}
+
++++ text stdout
+from-faber
+from-norma

@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let string s ← "abc"
+    let u64 i ← 1
+    let u64 oob ← 5
+    console.out ⇇ "§\n"(s[i])
+    console.out ⇇ "§\n"(s.get(2 ↦ u64) coalesce '?')
+    console.out ⇇ "§\n"(s.get(oob) coalesce '?')
+}
+
++++ text stdout
+b
+c
+?

@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "18446744073709551616 does not fit in `trapping<i32, 1‥11>` (declaration of `x`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn take(inf n) {
+    let trapping<i32, 1 … 10> x ← n
+    console.out ⇇ "§\n"(x)
+}
+
+main {
+    take(18446744073709551616)
+}

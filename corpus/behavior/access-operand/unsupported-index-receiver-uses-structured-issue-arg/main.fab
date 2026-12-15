@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/access_operand_test.rs::unsupported_index_receiver_uses_structured_issue_arg"
+locale = "la"
+diagnostics = ["E1169"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit numerus value ← 1
+  console.out ⇇ "§\n"(value[0])
+}

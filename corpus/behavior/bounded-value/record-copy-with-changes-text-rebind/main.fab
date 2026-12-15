@@ -1,0 +1,44 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Whole-field replacement proves slot independence, not text storage independence.
+class Container {
+    mut int n
+    mut string[8] text
+    mut ascii[4] code
+}
+
+main {
+    let record<n: int, text: string[8], code: ascii[4]> original ← { n = 1, text = "ab" ↦ string[8], code = 'ab' }
+    let record<n: int, text: string[8], code: ascii[4]> updated ← record<n: int, text: string[8], code: ascii[4]> { n = 2 } from original
+    mut Container source ← original ↦ Container
+    mut Container copied ← updated ↦ Container
+    source.text ← "left" ↦ string[8]
+    copied.code ← 'rt'
+    console.out ⇇ "§\n"(source.text)
+    console.out ⇇ "§\n"(copied.text)
+    console.out ⇇ "§\n"(source.code)
+    console.out ⇇ "§\n"(copied.code)
+    copied.text ← "right" ↦ string[8]
+    source.code ← 'lt'
+    console.out ⇇ "§\n"(source.text)
+    console.out ⇇ "§\n"(copied.text)
+    console.out ⇇ "§\n"(source.code)
+    console.out ⇇ "§\n"(copied.code)
+}
+
++++ text stdout
+left
+ab
+ab
+rt
+left
+right
+lt
+rt

@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_shifts_numerus_by_exact_width"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "does not fit in `i64`"
+
++++ faber
+incipit {
+    sit numerus one ← 1
+    sit numerus shifted ← one ⇐ 64
+}
+
++++ text stdout

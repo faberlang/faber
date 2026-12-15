@@ -1,0 +1,6 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+fn value() → int { return 1 }

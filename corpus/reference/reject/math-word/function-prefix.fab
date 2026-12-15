@@ -1,0 +1,27 @@
++++ toml
+embed = true
+locale = "en"
+term = "math-word-shadow-function-prefix"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "unary_expr", "MATH_WORD", "expression", "literal", "redde_stmt"]
+category = "arithmetic"
+summary = "A function named like a math word refuses the prefix form."
+syntax = "fn cos(…) / cos <operand> — rejected"
+related = ["math-word"]
+no_expected = "rejects"
+diagnostics = ["E0504"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+fn cos(f64 v) → f64 {
+    return v * 2.0
+}
+
+main {
+    let f64 x ← 1.0
+    console.out ⇇ "§\n"(cos x)
+}

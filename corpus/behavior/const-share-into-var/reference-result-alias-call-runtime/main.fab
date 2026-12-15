@@ -1,0 +1,38 @@
++++ toml
+locale = "la"
+
++++ faber
+functio pick(de lista<numerus> a, de lista<numerus> b) → de lista<numerus> {
+    redde a
+}
+
+functio pick_second(de lista<numerus> a, de lista<numerus> b) → de lista<numerus> {
+    redde b
+}
+
+functio f() → numerus {
+    varia lista<numerus> a ← [1]
+    varia lista<numerus> b ← [2, 3]
+    varia lista<numerus> y ← pick(a, b)
+    redde y.longitudo()
+}
+
+functio empty_first() → numerus {
+    varia lista<numerus> a ← []
+    varia lista<numerus> b ← [2, 3]
+    varia lista<numerus> y ← pick(a, b)
+    redde y.longitudo()
+}
+
+functio second_length() → numerus {
+    varia lista<numerus> a ← [1]
+    varia lista<numerus> b ← [2, 3]
+    varia lista<numerus> y ← pick_second(a, b)
+    redde y.longitudo()
+}
+
+incipit {
+    adfirma f() ≡ 1
+    adfirma empty_first() ≡ 0
+    adfirma second_length() ≡ 2
+}

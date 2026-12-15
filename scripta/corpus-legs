@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# corpus-legs — run `faber corpus <suite> --target <t>` once per target, one at a time.
+#
+# The corpus run log is JSON lines and large: each leg is redirected to a file
+# and summarised afterwards with scripta/corpus-legs-summary.py, never printed.
+#
+# usage: scripta/corpus-legs [--suite corpus/reference] [--out DIR]
+#                            [--timeout SECS] [--build] [TARGET...]
+#
+#   --suite    suite directory, relative to the radix root (default corpus/reference)
+#   --out      output directory (default: a fresh temporary directory, printed first)
+#   --timeout  per-leg bound in seconds (default 600); rc=124 means it was hit
+#   --build    run `cargo build -p faber --features
+#              full-targets[,hir-c,interpreter]` first (default: use
+#              target/debug/faber as is)
+#   TARGET     faber corpus target names (default: rust go swift ts sexp wasm
+#              canonical mir roundtrip). `interpreter` is a leg only when named
+#              explicitly; `--build` then adds the opt-in `interpreter` feature.
+#
+# Prints "<target> rc=N Ns" per leg and "ALL DONE" at the end. Exits nonzero
+# if the build or any leg command failed.
+set -u
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+SUITE=corpus/reference
+OUT=""
+LIMIT=600
+BUILD=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --suite) SUITE=$2; shift 2 ;;
+    --out) OUT=$2; shift 2 ;;
+    --timeout) LIMIT=$2; shift 2 ;;
+    --build) BUILD=1; shift ;;
+    --) shift; break ;;
+    -*) echo "corpus-legs: unknown argument $1" >&2; exit 2 ;;
+    *) break ;;
+  esac
+done
+
+if [ $# -eq 0 ]; then
+  set -- rust go swift ts sexp wasm canonical mir roundtrip
+fi
+
+cd "$ROOT" || exit 1
+if [ -z "$OUT" ]; then OUT=$(mktemp -d "${TMPDIR:-/tmp}/corpus-legs.XXXXXX"); fi
+mkdir -p "$OUT"
+echo "out: $OUT"
+failed=0
+
+if [ "$BUILD" -eq 1 ]; then
+  FEATURES=full-targets
+  # The MIR interpreter is opt-in and not part of `full-targets`, so it is added
+  # only for a leg that needs it: an `interpreter` corpus leg, and the C leg's
+  # check-only library detour, which probes the source with
+  # `faber run --device interpreter`; without the feature the probe cannot run,
+  # and entry-less check-only cases fail on the emitter's no-entry trap instead
+  # of being judged as library-shaped.
+  NEED_INTERPRETER=0
+  for t in "$@"; do
+    case "$t" in
+      c) NEED_INTERPRETER=1 ;;
+      interpreter) NEED_INTERPRETER=1 ;;
+    esac
+  done
+  if [ "$NEED_INTERPRETER" -eq 1 ]; then FEATURES="$FEATURES,interpreter"; fi
+  s=$(date +%s)
+  if cargo build -p faber --features "$FEATURES" > "$OUT/build.log" 2>&1; then
+    build_rc=0
+  else
+    build_rc=$?
+  fi
+  echo "build rc=$build_rc $(( $(date +%s) - s ))s"
+  [ "$build_rc" -eq 0 ] || failed=1
+fi
+
+TIMEOUT=""
+if command -v timeout >/dev/null 2>&1; then TIMEOUT="timeout"
+elif command -v gtimeout >/dev/null 2>&1; then TIMEOUT="gtimeout"; fi
+
+for t in "$@"; do
+  s=$(date +%s)
+  if [ -n "$TIMEOUT" ]; then
+    if $TIMEOUT "$LIMIT" target/debug/faber corpus "$SUITE" --target "$t" \
+      > "$OUT/$t.jsonl" 2> "$OUT/$t.err"; then
+      rc=0
+    else
+      rc=$?
+    fi
+  else
+    if target/debug/faber corpus "$SUITE" --target "$t" \
+      > "$OUT/$t.jsonl" 2> "$OUT/$t.err"; then
+      rc=0
+    else
+      rc=$?
+    fi
+  fi
+  echo "$t rc=$rc $(( $(date +%s) - s ))s"
+  [ "$rc" -eq 0 ] || failed=1
+done
+echo "ALL DONE"
+exit "$failed"

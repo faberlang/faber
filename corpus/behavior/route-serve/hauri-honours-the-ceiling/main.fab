@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/route_serve_test.rs::hauri_returns_the_bytes_and_honours_the_ceiling"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "InvalidArgument"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A `solum:hauri` metadata ceiling under the file's size is refused.
+incipit {
+    sit textus tmp ← ad 'solum:temporarium' ↦ textus
+    sit textus p ← ad 'solum:iunge' ([tmp, "route-serve-hauri-ceiling.bin"]) ↦ textus
+    sit vacuum w ← ad 'solum:conde' ([p, "xyz"]) ↦ vacuum
+    sit lista<valor> args ← [p, 2]
+    console.out ⇇ "§\n"(ad 'solum:hauri' (args) ↦ lista<b8>)
+}
+
++++ text stdout
+

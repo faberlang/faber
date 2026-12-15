@@ -1,0 +1,4 @@
+@ radix lane "air"
+functio dense(tf32[2, 3] x, tf32[3, 2] w) → tf32[2, 2] {
+    redde x ⋅ w
+}

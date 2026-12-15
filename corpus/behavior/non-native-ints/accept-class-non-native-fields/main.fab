@@ -1,0 +1,51 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Non-native integer class fields: each field occupies its native
+# register carrier with the exact K-bit store policy at every store, and a
+# host list<uK> field carries native-register elements, never bit-packing.
+# The runtime out-of-range trap is pinned by the reject case beside this one.
+class Meter {
+    mut unsigned[6] hour
+    mut signed[24] delta
+    mut list<unsigned[6]> samples
+}
+
+main {
+    mut Meter m ← Meter { hour = 21, delta = -100000, samples = [1, 2, 3] }
+    console.out ⇇ "§\n"(m.hour)
+    console.out ⇇ "§\n"(m.delta)
+    console.out ⇇ "§\n"(m.samples[2])
+
+    # Field stores hold every value inside the K-bit range, at the bounds.
+    m.hour ← 63
+    m.delta ← 8388607
+    m.delta ← -8388608
+    console.out ⇇ "§\n"(m.hour)
+    console.out ⇇ "§\n"(m.delta)
+
+    # A list<unsigned[6]> field stores and reads its elements with the same policy.
+    m.samples[1] ← 42
+    console.out ⇇ "§\n"(m.samples[1])
+
+    # An out-of-range run-time value reaches the field through a checked
+    # conversion's recovery, storing the default.
+    let inf big ← 70
+    m.hour ← big ↦ unsigned[6] ⊥ 7
+    console.out ⇇ "§\n"(m.hour)
+}
+
++++ text stdout
+21
+-100000
+3
+63
+-8388608
+42
+7

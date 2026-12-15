@@ -1,0 +1,41 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<b8> bs ← [1, 2, 3]
+
+    console.out ⇇ "§\n"(bs.slice(0, 3) ⊥ [0])
+    console.out ⇇ "§\n"(bs.slice(1, 2) ⊥ [0])
+    console.out ⇇ "§\n"(bs.slice(3, 3) ⊥ [0])
+    console.out ⇇ "§\n"(bs.slice(-1, 2) ⊥ [0])
+    console.out ⇇ "§\n"(bs.slice(2, 1) ⊥ [0])
+    console.out ⇇ "§\n"(bs.slice(0, 4) ⊥ [0])
+
+    do {
+        console.out ⇇ "§\n"(bs.slice(1, 9))
+    }
+    catch err {
+        console.out ⇇ "§\n"("bytes slice caught")
+    }
+
+    let list<b8> empty ← []
+    console.out ⇇ "§\n"(empty.slice(0, 0) ⊥ [0])
+    console.out ⇇ "§\n"(empty.slice(0, 1) ⊥ [0])
+}
+
++++ text stdout
+[0x01, 0x02, 0x03]
+[0x02]
+[]
+[0x00]
+[0x00]
+[0x00]
+bytes slice caught
+[]
+[0x00]

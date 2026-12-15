@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/itera_apud_test.rs::apud_on_tuple_key_tabula_binds_each_key_part"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio sales(tabula<iuncta<textus, numerus>, numerus> m) → vacuum {
+    itera ex m apud [regio, annus] sit v {
+        sit textus r ← regio
+        sit numerus a ← annus
+        sit numerus value ← v
+        console.out ⇇ "§ § §\n"("§"(r), "§"(a), "§"(value))
+    }
+}

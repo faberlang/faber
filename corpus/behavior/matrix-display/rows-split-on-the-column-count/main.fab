@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/lib_test.rs::matrix_display_rows_split_on_column_count"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let matrix<i32, [2, 3]> m ← [[1, 2, 3], [4, 5, 6]] ↦ matrix<i32, [2, 3]>
+    console.out ⇇ "§\n"(m)
+}
+
++++ text stdout
+[[1, 2, 3], [4, 5, 6]]

@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/axis_marker_test.rs::axis_builtin_misplaced_marker_refused"
+locale = "la"
+diagnostics = ["E1548"]
+
++++ faber
+functio norm(tf32[2, 8] x, tf32[8] gamma) → tf32[2, 8] {
+    redde x.rms_norm(axis 1, axis 1e-5, gamma)
+}

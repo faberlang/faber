@@ -1,0 +1,8 @@
++++ toml
+locale = "la"
+diagnostics = ["E1857"]
+
++++ faber
+functio bad(matrix<i32, [2, 2]> src) {
+    sit matrix<f32, [2, 3]> dest ↞ src
+}

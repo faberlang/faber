@@ -1,0 +1,16 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<textus> partes ← ["Marcus", "Livia", "Quintus"]
+    console.out ⇇ "§\n"("[§]"(partes.conglutina(" et ")))
+}
+
++++ text stdout
+[Marcus et Livia et Quintus]

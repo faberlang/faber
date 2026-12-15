@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::applied_two_parameter_class_method_instantiates_each"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Par<K, V> {
+    varia K clavis
+    varia V valor
+
+    functio accipeValor() → V {
+        redde ego.valor
+    }
+}
+
+functio a(Par<textus, numerus> p) → numerus {
+    redde p.accipeValor()
+}

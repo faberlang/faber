@@ -1,0 +1,84 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Non-native integer scalars: arithmetic happens in the ether, exact
+# K-bit bounds apply at stores and conversions, and widening is lossless.
+main {
+    let unsigned[1] a1 ← 1
+    let signed[2] b2 ← -2
+    let unsigned[4] a4 ← 15
+    let unsigned[6] a6 ← 63
+    let signed[12] s12 ← -2048
+    let unsigned[24] a24 ← 16777215
+    let unsigned[34] a34 ← 17179869183
+    let signed[48] s48 ← 140737488355327
+    let unsigned[63] a63 ← 9223372036854775807
+    let signed[63] s63 ← -4611686018427387904
+
+    # Arithmetic widens through inf, never wraps per operation.
+    let inf sum ← (a1 ↦ inf) + (b2 ↦ inf) + (a4 ↦ inf) + (a6 ↦ inf)
+    let inf sum2 ← sum + (s12 ↦ inf) + (a24 ↦ inf) + (a34 ↦ inf)
+    let inf sum3 ← sum2 + (s48 ↦ inf) + (a63 ↦ inf) + (s63 ↦ inf)
+    console.out ⇇ "§\n"(sum3)
+
+    # Widening into native registers is lossless.
+    let u8 w8 ← a6
+    let i16 w16 ← s12
+    let u32 w32 ← a24
+    let u64 w64 ← a34
+    let i64 w64s ← s48
+    console.out ⇇ "§\n"(w8)
+    console.out ⇇ "§\n"(w16)
+    console.out ⇇ "§\n"(w32)
+    console.out ⇇ "§\n"(w64)
+    console.out ⇇ "§\n"(w64s)
+
+    # Checked narrowing in range; recovery supplies the default out of range.
+    let inf x ← 42
+    let unsigned[6] n6 ← x ↦ unsigned[6]
+    console.out ⇇ "§\n"(n6)
+    let inf big ← 1000
+    let unsigned[6] r6 ← big ↦ unsigned[6] ⊥ 7
+    console.out ⇇ "§\n"(r6)
+    let signed[4] r4 ← big ↦ signed[4] ⊥ -1
+    console.out ⇇ "§\n"(r4)
+
+    # Float to integer is a checked truncation; integer to float is exact here.
+    let f32 f ← 3.75
+    let signed[4] ti ← f ↦ signed[4] via trunc
+    console.out ⇇ "§\n"(ti)
+    let f32 ff ← -2.5
+    let i8 ti8 ← ff ↦ i8 via trunc
+    console.out ⇇ "§\n"(ti8)
+    let unsigned[6] back ← 7
+    let f32 g ← back ↦ f32
+    console.out ⇇ "§\n"(g)
+
+    # The signed minimum plus one stays inside the width bound.
+    let signed[63] neg ← s63 + 1
+    console.out ⇇ "§\n"(neg)
+    let unsigned[63] pred ← a63 - 1
+    console.out ⇇ "§\n"(pred)
+}
+
++++ text stdout
+4611826773112387657
+63
+-2048
+16777215
+17179869183
+140737488355327
+42
+7
+-1
+3
+-2
+7.0
+-4611686018427387903
+9223372036854775806

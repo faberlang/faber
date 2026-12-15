@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/radix-program/src/mir/lane_test.rs::package_mir_return_channel_mismatch_without_conversion_fails_closed"
+locale = "en"
+diagnostics = ["E1136"]
+
+[case]
+category = "package"
+
++++ faber
+import from "norma:console"
+
+import from "./nn" let nn
+
+@ public
+union GradusError {
+    @ shared
+    string message
+    GradusBad
+}
+
+@ public
+fn wrapper(int x) → int ⇥ GradusError {
+    return nn.linear_carrier(x)
+}
+
+main {
+    do {
+        console.out ⇇ "§\n"(wrapper(1))
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught")
+    }
+}

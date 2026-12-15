@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let f64 value ← 1.0
+    let f64 expected ← 1.0
+    let bool within ← (value - expected).abs() ≺ 0.000000000001
+    let bool beyond ← (value - expected).abs() ≻ 0.000000000001
+    console.out ⇇ "§\n"(within)
+    console.out ⇇ "§\n"(beyond)
+    let bool two_within ← (value - 2.0).abs() ≺ 0.000000000001
+    let bool two_beyond ← (value - 2.0).abs() ≻ 0.000000000001
+    console.out ⇇ "§\n"(two_within)
+    console.out ⇇ "§\n"(two_beyond)
+}
+
++++ text stdout
+true
+false
+false
+true

@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_reports_tensor_ponde_out_of_bounds"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor set invalid index"
+
++++ faber
+incipit {
+    sit tf32[] seed ← vacua
+    varia tf32[2] input ← tf32[2] {}
+    varia numerus index ← 1
+    index ← index + 1
+    input.ponde([index], 9.0)
+}

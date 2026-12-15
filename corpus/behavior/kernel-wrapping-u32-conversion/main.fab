@@ -1,0 +1,43 @@
++++ toml
+locale = "en"
+
++++ faber
+kernel directed(wrapping<u32> value) → u32 {
+    let u32 result ↤ value
+    return result
+}
+kernel expression(wrapping<u32> value) → u32 {
+    let _ result ← value ↦ u32
+    return result
+}
+@ public
+kernel tint(tensor<wrapping<u32>, [4]> values, mut tu32[4] a, mut tu32[4] b) → void {
+    for from values at [i] thread lane let value {
+        a[[i]] ← directed(value)
+        b[[i]] ← expression(value)
+    }
+}
+main {
+    mut tensor<wrapping<u32>, [4]> values ← tensor<wrapping<u32>, [4]> {}
+    values[0] ← 7
+    values[1] ← 2147483647
+    values[2] ← 2147483648
+    values[3] ← 4294967295
+    mut tu32[4] a ← tu32[4] {}
+    mut tu32[4] b ← tu32[4] {}
+
+    do {
+        tint(values, mut a, mut b)
+    } catch err {
+        panic err
+    }
+
+    assert a[[0]] ≡ (7 ∷ u32)
+    assert a[[1]] ≡ (2147483647 ∷ u32)
+    assert a[[2]] ≡ (2147483648 ∷ u32)
+    assert a[[3]] ≡ (4294967295 ∷ u32)
+    assert a[[0]] ≡ b[[0]]
+    assert a[[1]] ≡ b[[1]]
+    assert a[[2]] ≡ b[[2]]
+    assert a[[3]] ≡ b[[3]]
+}

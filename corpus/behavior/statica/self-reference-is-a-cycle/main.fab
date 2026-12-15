@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/statica_test.rs::self_reference_is_a_cycle"
+locale = "la"
+diagnostics = ["E0580"]
+
++++ faber
+fixum numerus A = A + 1

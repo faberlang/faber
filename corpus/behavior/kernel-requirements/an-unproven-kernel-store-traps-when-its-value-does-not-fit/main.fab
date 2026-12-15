@@ -1,0 +1,44 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A kernel store the range rule cannot prove is checked at run time (ruling
+# 18, option F): an `i32` lane value stored into a `u32` cell is stored when it
+# fits and traps when it does not, on every device, as it would on the host.
+@ kernel
+@ public
+fn fill(mut tensor<i32, [8]> f, i32 base) → void {
+    for from f at [i] thread lane let old {
+        f[[i]] ← base
+    }
+}
+
+@ kernel
+@ public
+fn narrow(tensor<i32, [8]> xi, mut tensor<u32, [8]> ou) → void {
+    for from xi at [i] thread lane let v {
+        ou[[i]] ← v
+    }
+}
+
+main {
+    mut tensor<i32, [8]> xi ← ti32[8] {}
+    mut tensor<u32, [8]> ou ← tensor<u32, [8]> {}
+    fill(mut xi, 5)
+    narrow(xi, mut ou)
+    console.out ⇇ "§\n"(ou[[1]])
+    fill(mut xi, -3)
+    narrow(xi, mut ou)
+    console.out ⇇ "§\n"(ou[[7]])
+}
+
++++ text stdout
+5

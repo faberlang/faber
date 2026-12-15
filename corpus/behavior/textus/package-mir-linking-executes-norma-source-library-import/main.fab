@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/faber/src/package_test.rs::package_mir_linking_executes_norma_source_library_import"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# LIB-MIR: non-bridged `norma:*` source libraries are linked into the
+# package MIR program and execute. Previously this import failed closed
+# with `package_mir_library_imports_unsupported`.
+import from "norma:text"
+
+main {
+    console.out ⇇ "§\n"(text.reverse("roma"))
+}
+
++++ text stdout
+amor

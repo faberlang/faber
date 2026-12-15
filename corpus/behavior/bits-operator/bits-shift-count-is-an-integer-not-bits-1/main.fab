@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bits_operator_test.rs::bits_shift_count_is_an_integer_not_bits"
+locale = "la"
+diagnostics = ["E1108"]
+
++++ faber
+functio f(b8 a, b8 n) → b8 { redde a ⇐ n }

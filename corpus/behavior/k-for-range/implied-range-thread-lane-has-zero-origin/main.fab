@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/k_for_range_test.rs::implied_range_thread_lane_has_zero_origin"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum
+@ publica
+functio implied(varia tensor<f32, [16]> out) → vacuum {
+    itera ante 16 filum lane sit i {
+        out[[i]] ← 1.0
+    }
+}

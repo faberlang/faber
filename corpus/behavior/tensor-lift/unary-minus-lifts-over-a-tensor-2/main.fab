@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_lift_test.rs::unary_minus_lifts_over_a_tensor"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(tensor<i8, [3]> a) → tensor<i8, [3]> {
+    redde -a
+}

@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::textus_to_sized_numerus_at_upper_boundary"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit u8 v ← "255" ↦ u8
+    console.out ⇇ "§\n"(v)
+}
+
++++ text stdout
+255

@@ -1,0 +1,54 @@
++++ toml
+embed = true
+term = "summa"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "reducta_expr", "filum_clause", "apud_clause", "fixum_decl", "redde_stmt"]
+category = "reduction"
+summary = "Reducta sum declines misplaced filum and non-scalar terms; partial tails pass."
+syntax = "reducta via summa ex <tensor> apud [coords] filum lane sit s { redde <term> }"
+related = ["summa", "filum", "nucleum", "apud", "tensor"]
+locale = "la"
+diagnostics = ["E1004", "E1031"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+# =============================================================================
+# summa decline — placement and scalar terms fail closed; partial tails pass.
+# =============================================================================
+#
+# Decline rows are listed alongside the admitted partial-tail regression:
+#   1. placement — `filum` admits only inside an `@ nucleum` kernel;
+#      this host function declines:
+#      SEM010 reducta_filum_requires_nucleum_kernel
+#   2. partial tail — K = 33 uses the guarded lane-strided loop and is admitted.
+#   3. non-scalar term — `textus` is not a numeric scalar:
+#      SEM010 reducta_term_type_non_scalar
+#
+# Common mistakes:
+#   • expecting `filum` outside a `@ nucleum` kernel — placement is rejected
+#   • expecting list/tensor terms to combine element-wise — the term type
+#     must be a scalar of the element family
+#
+# See also: summa, filum, nucleum, apud, tensor
+# =============================================================================
+
+# 1. placement — filum outside @ nucleum declines
+functio placement(tensor<f32, [32]> a) → f32 {
+    redde reducta via summa ex a apud [i] filum lane sit s { redde s }
+}
+
+# 2. partial tail — K = 33 is admitted and guarded by the emitted lane loop
+@ nucleum
+@ publica
+functio tail(tensor<f32, [33]> a, varia tf32[1] out) → vacuum {
+    sit f32 total ← reducta via summa ex a apud [i] filum lane sit s { redde s }
+    out[0] ← total
+}
+
+# 3. non-scalar term — a textus element is not a numeric scalar
+functio non_scalar(tensor<textus, [8]> t) → textus {
+    redde reducta via summa ex t apud [i] sit s { redde s }
+}

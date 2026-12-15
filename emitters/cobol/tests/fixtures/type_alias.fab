@@ -1,0 +1,37 @@
++++ toml
+locale = "en"
+
++++ faber
+type Count = int
+
+type Flag = bool
+
+type Small = u8
+
+fn add(Count a, Count b) → Count {
+    return a + b
+}
+
+fn is_set(Flag f) → Flag {
+    return f
+}
+
+fn clamp(Small s) → Small {
+    return s
+}
+
+main {
+    mut Count total ← 0
+
+    for exclusive 10 let i {
+        total ← add(total, 1)
+    }
+
+    print total
+
+    mut Flag on ← true
+    print is_set(on)
+
+    mut Small small ← 200
+    print clamp(small)
+}

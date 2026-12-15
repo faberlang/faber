@@ -1,0 +1,41 @@
++++ toml
+origin = "crates/radix-module/src/mir/tensor_lift_test.rs::comparisons_produce_a_boolean_tensor"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Ordering and .eq/.neq masks produce a bivalens tensor.
+incipit {
+    sit tensor<f32, [2, 2]> a ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>
+    sit tensor<f32, [2, 2]> b ← [[4.0, 3.0], [2.0, 1.0]] ↦ tensor<f32, [2, 2]>
+    sit tensor<bivalens, [2, 2]> m1 ← a ≻ b
+    console.out ⇇ "§\n"(m1.flatten())
+    sit tensor<bivalens, [2, 2]> m2 ← a ≺ b
+    console.out ⇇ "§\n"(m2.flatten())
+    sit tensor<bivalens, [2, 2]> m3 ← a ≼ 2.0
+    console.out ⇇ "§\n"(m3.flatten())
+    sit tensor<bivalens, [2, 2]> m4 ← a ≽ b
+    console.out ⇇ "§\n"(m4.flatten())
+    sit tensor<bivalens, [2, 2]> m5 ← a.eq(a)
+    console.out ⇇ "§\n"(m5.flatten())
+    sit tensor<bivalens, [2, 2]> m6 ← a.eq(b)
+    console.out ⇇ "§\n"(m6.flatten())
+    sit tensor<bivalens, [2, 2]> m7 ← a.neq(b)
+    console.out ⇇ "§\n"(m7.flatten())
+    sit tensor<bivalens, [2, 2]> m8 ← a.eq(2.0)
+    console.out ⇇ "§\n"(m8.flatten())
+}
+
++++ text stdout
+[falsum, falsum, verum, verum]
+[verum, verum, falsum, falsum]
+[verum, verum, falsum, falsum]
+[falsum, falsum, verum, verum]
+[verum, verum, verum, verum]
+[falsum, falsum, falsum, falsum]
+[verum, verum, verum, verum]
+[falsum, verum, falsum, falsum]

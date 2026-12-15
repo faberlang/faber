@@ -1,0 +1,49 @@
++++ toml
+locale = "en"
+summary = "The device scatter-add recipe accumulates repeated run-time ids into the table gradient: row 2 twice, row 0 once, rows 1 and 3 zero."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The from-source Gather/ScatterAdd gradient receipt on the device lane:
+# `table.gather(ids)` with a run-time `tensor<u32, [3]>` ids operand, and its
+# generated backward companion's `TensorScatterAdd` lowered as the two-stage
+# scatter-add recipe (ID-bounds validation, then ordered accumulation):
+#
+#   ids = [2, 0, 2]  ->  row 2 += dy twice, row 0 += dy once
+#   rows 1 and 3 are never selected, so they stay zero.
+#
+# With dy = 1.0 everywhere the expected table gradient is row 2 =
+# [2.0, 2.0], row 0 = [1.0, 1.0], rows 1 and 3 = [0.0, 0.0]. The oracle below
+# is the scatter-add law read directly, not the companion's output.
+@ radix { lane = "air" }
+@ radix backward "lege_backward"
+kernel lege(tensor<f32, [4, 2]> table, tensor<u32, [3]> ids) → f32 {
+    return table.gather(ids).sum()
+}
+
+main {
+    let tensor<f32, [4, 2]> table ← [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0], [7.0, 8.0]] ↦ tensor<f32, [4, 2]>
+    let tensor<u32, [3]> ids ← [2, 0, 2] ↦ tensor<u32, [3]>
+
+    let _ gs ← lege_backward(table, ids, null, 1.0)
+    let tensor<f32, [4, 2]> g ← gs[0]
+
+    for exclusive 4 let r {
+        console.out ⇇ "§\n"(g[[r, 0]])
+        console.out ⇇ "§\n"(g[[r, 1]])
+    }
+}
+
++++ text stdout
+1.0
+1.0
+0.0
+0.0
+2.0
+2.0
+0.0
+0.0

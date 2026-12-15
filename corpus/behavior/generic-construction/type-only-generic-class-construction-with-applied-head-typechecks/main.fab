@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_construction_test.rs::type_only_generic_class_construction_with_applied_head_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Capsula<T> {
+    varia T payload
+}
+
+functio facere() → Capsula<numerus> {
+    redde Capsula<numerus> { payload = 1 }
+}

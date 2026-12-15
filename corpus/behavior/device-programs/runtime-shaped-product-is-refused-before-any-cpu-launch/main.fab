@@ -1,0 +1,26 @@
++++ toml
+origin = "radix-kir-lower: the run-time shaped matrix product launches through the cpu KIR dispatch (prior work)"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The CPU KIR dispatch launches this run-time-shaped rank-2 product.
+@ public
+kernel project<size N, size K>(tf32[N, K] w, tf32[K] x, mut tf32[N] y) → void {
+    y ⇇ w ⋅ x
+}
+
+main {
+    mut tf32[9, 7] w ← empty
+    let tf32[7] x ← empty
+    mut tf32[9] y ← empty
+    project(w, x, mut y)
+    console.out ⇇ "§\n"(0)
+}
+
++++ text stdout
+0

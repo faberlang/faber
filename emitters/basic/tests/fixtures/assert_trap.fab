@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# diffcheck: trap
+
+# A failing `assert` ends the run in `faber run` (the message goes to
+# stderr); BASIC V2 has no stderr, so the listing stops with a division by
+# zero after the same stdout. The passing asserts must not stop it.
+
+fn check(int n) → int {
+    assert n ≻ 0 panic "n must be positive"
+    return n
+}
+
+main {
+    console.print("§"("before"))
+    console.print("§"(check(3)))
+    assert 1 ≻ 2 panic "bad"
+    console.print("§"("after"))
+}

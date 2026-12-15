@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_tensor_conversio_test.rs::bare_conversion_outside_main_requires_a_handler"
+locale = "la"
+diagnostics = ["E1138"]
+
++++ faber
+functio w(lista<b8> b) → tensor<f32, [2]> {
+    redde b ↦ tensor<f32, [2]> via le
+}

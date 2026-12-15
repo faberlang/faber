@@ -1,0 +1,6 @@
++++ toml
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+incipit { sit _ clamped ← (0 ‥ 10).clamp("x") }

@@ -1,0 +1,46 @@
++++ toml
+term = "host lane coordinate arithmetic"
+kind = "concept"
+grammar = ["itera_stmt"]
+locale = "en"
+category = "loop"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int> input ← [2, 4, 6]
+    let list<int> other ← [10, 20, 30]
+    mut list<int> output ← [0, 0, 0]
+
+    for from input at [i] thread lane let value {
+        let int first ← other[i]
+        output[i] ← i
+    }
+
+    console.out ⇇ "§\n"(output[0])
+    console.out ⇇ "§\n"(output[1])
+    console.out ⇇ "§\n"(output[2])
+
+    mut list<int> broadcast ← [0, 0, 0]
+
+    for from input at [i] thread lane let value {
+        let int first ← other[0]
+        broadcast[i] ← i
+    }
+
+    console.out ⇇ "§\n"(broadcast[0])
+    console.out ⇇ "§\n"(broadcast[1])
+    console.out ⇇ "§\n"(broadcast[2])
+}
+
++++ text stdout
+0
+1
+2
+0
+1
+2

@@ -1,0 +1,47 @@
++++ toml
+embed = true
+term = "machina"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "fac_stmt", "fac_modifier", "cape_clause", "expression", "call_expr", "call_suffix", "argument_list", "argument", "literal", "nota_stmt"]
+category = "kernel"
+canonical = false
+summary = "A checked device region: `do device { … } catch e { … }` holds kernel launches that stay on the device, with one fault report at the block exit."
+syntax = "do device <block> catch <name> <block>"
+aliases = ["fac machina"]
+related = ["fac", "cape", "omnia", "nucleum"]
+locale = "la"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+@ publica
+nucleum bump(tensor<f32, [4]> dom, varia tensor<f32, [4]> t, i32 step) → vacuum {
+    itera ex dom apud [i] filum lane sit v {
+        t[[i]] ← v + (step ↦ f32)
+    }
+}
+
+incipit {
+    varia tensor<f32, [4]> t ← tf32[4] {}
+    sit tensor<f32, [4]> z ← tf32[4] {}
+
+    fac machina {
+        itera ante 8 sit k {
+            bump(z, varia t, k ↦ i32)
+
+            si k % 2 ≡ 0 {
+                bump(z, varia t, 1)
+            }
+        }
+    }
+    cape err {
+        console.out ⇇ "§\n"(err)
+    }
+}

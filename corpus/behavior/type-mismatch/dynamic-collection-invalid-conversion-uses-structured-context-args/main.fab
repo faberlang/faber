@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::dynamic_collection_invalid_conversion_uses_structured_context_args"
+locale = "la"
+diagnostics = ["E1380"]
+
++++ faber
+importa ex "norma:console"
+
+incipit { console.out ⇇ "§\n"( [1] ↦ tabula<textus, numerus>) }

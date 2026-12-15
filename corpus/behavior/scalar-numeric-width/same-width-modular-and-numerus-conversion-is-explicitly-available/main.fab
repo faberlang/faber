@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/scalar_numeric_width_test.rs::same_width_modular_and_numerus_conversion_is_explicitly_available"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio toNumerus(modulus<u32> value) → u32 {
+    redde value ↦ u32
+}
+
+functio toModulus(u32 value) → modulus<u32> {
+    redde value ↦ modulus<u32>
+}

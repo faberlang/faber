@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/kernel_legality_test.rs::a_u32_index_vector_parameter_feeding_gather_is_rejected"
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+@ nucleum
+@ publica
+functio pick(tf32[8, 4] table, lista<u32> ids) → tf32[1, 4] {
+    redde table.gather(ids)
+}

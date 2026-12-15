@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+edition = "hyginus"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let vf32[3] a ← [1.0, 2.0, 3.0] ↦ vf32[3]
+    let vf32[2] p ← [1.0, 1.0] ↦ vf32[2]
+    let vf32[4] s ← [1.0, 2.0, 3.0, 4.0] ↦ vf32[4]
+
+    let matrix<f32, [3, 2]> left ← a ⊗ p
+    let matrix<f32, [2, 4]> right ← p ⊗ s
+    let matrix<f32, [3, 4]> product ← left ⋅ right
+    console.out ⇇ "§\n"(product)
+
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let tf32[2, 3] m ← flat ↦ tf32[2, 3]
+    let tf32[3, 2] t ← m ⊺.materialize()
+    let tf32[2, 2] gram ← m ⋅ t
+    let tf32[2, 3] squares ← m ⊙ m
+    console.out ⇇ "§\n"(gram.flatten())
+    console.out ⇇ "§\n"(squares.sum())
+}
+
++++ text stdout
+[[2.0, 4.0, 6.0, 8.0], [4.0, 8.0, 12.0, 16.0], [6.0, 12.0, 18.0, 24.0]]
+[14.0, 32.0, 32.0, 77.0]
+91.0

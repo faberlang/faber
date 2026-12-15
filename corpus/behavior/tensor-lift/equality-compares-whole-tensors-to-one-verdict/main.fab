@@ -1,0 +1,34 @@
++++ toml
+origin = "crates/radix-module/src/mir/tensor_lift_test.rs::equality_compares_whole_tensors_to_one_verdict"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# `≡ ≢` compare whole tensors to one verdict, where the numeric comparisons
+# give a mask.
+incipit {
+    sit tensor<f32, [2, 2]> a ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>
+    sit tensor<f32, [2, 2]> b ← [[4.0, 3.0], [2.0, 1.0]] ↦ tensor<f32, [2, 2]>
+    sit tensor<f32, [2, 2]> c ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>
+    sit bivalens e1 ← a ≡ c
+    console.out ⇇ "§\n"(e1)
+    sit bivalens e2 ← a ≡ a
+    console.out ⇇ "§\n"(e2)
+    sit bivalens e3 ← a ≡ b
+    console.out ⇇ "§\n"(e3)
+    sit bivalens e4 ← a ≢ b
+    console.out ⇇ "§\n"(e4)
+    sit bivalens e5 ← a ≢ c
+    console.out ⇇ "§\n"(e5)
+}
+
++++ text stdout
+verum
+verum
+falsum
+verum
+falsum

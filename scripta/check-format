@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Check rustfmt across every Cargo workspace member, not just default-members.
+# Explicit package names keep out-of-workspace path dependencies out of scope.
+#
+# The gate covers the tracked tree. An untracked .rs file is work-in-progress
+# and is never checked, so a never-added file cannot block an unrelated commit
+# through the pre-commit hook; staging the file (git add) brings it into scope.
+# CI checks a fresh checkout, where every file is tracked.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+ROOT="$(pwd)"
+
+if [[ ! -f "$ROOT/Cargo.toml" ]]; then
+  echo "error: $ROOT is not a Cargo workspace root" >&2
+  exit 1
+fi
+
+members="$(cargo metadata --no-deps --format-version 1 | python3 -c \
+  'import json,sys
+print("\n".join(sorted(p["name"] for p in json.load(sys.stdin)["packages"])))')"
+crate=""
+red=0
+count=0
+batch_rc=0
+fmt_args=()
+while IFS= read -r crate; do
+  [[ -z "$crate" ]] && continue
+  fmt_args+=(-p "$crate")
+  count=$((count + 1))
+done <<<"$members"
+
+if ((count == 0)); then
+  echo "error: cargo metadata found no workspace members" >&2
+  exit 1
+fi
+
+# Untracked .rs files are out of scope. Outside a git work tree nothing is
+# untracked and every file stays in scope, as before.
+git_root=""
+untracked_rs=""
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  git_root="$(git rev-parse --show-toplevel)"
+  untracked_rs="$(git ls-files --others --exclude-standard -- '*.rs')"
+fi
+
+rel_path() {
+  # rustfmt reports absolute paths; git lists repo-relative ones.
+  local p="$1"
+  if [[ -n "$git_root" && "$p" == "$git_root"/* ]]; then
+    p="${p#"$git_root"/}"
+  fi
+  printf '%s' "$p"
+}
+
+is_untracked() {
+  [[ -z "$untracked_rs" ]] && return 1
+  printf '%s\n' "$untracked_rs" | grep -Fxq -- "$1"
+}
+
+printf '%-26s %s\n' crate verdict
+# One Cargo process is the clean path. If any crate is dirty, inspect every
+# member separately so the complete package table remains actionable.
+batch_out=""
+if batch_out="$(cargo fmt "${fmt_args[@]}" -- --check 2>&1)"; then
+  while IFS= read -r crate; do
+    [[ -z "$crate" ]] && continue
+    printf '%-26s %s\n' "$crate" ok
+  done <<<"$members"
+  echo "=== fmt: clean — all $count workspace members checked ==="
+  exit 0
+else
+  batch_rc=$?
+  printf '%s\n' "$batch_out"
+fi
+
+# Drift (or a formatter error) somewhere. `--check -l` names each offending
+# file, so drift confined to untracked files is reported without failing.
+untracked_only=0
+while IFS= read -r crate; do
+  [[ -z "$crate" ]] && continue
+  dirty=""
+  if dirty="$(cargo fmt -p "$crate" -- --check -l 2>/dev/null)"; then
+    printf '%-26s %s\n' "$crate" ok
+    continue
+  fi
+  tracked_drift=0
+  if [[ -z "$dirty" ]]; then
+    # No file list means a formatter error, not drift: fail closed.
+    tracked_drift=1
+  else
+    while IFS= read -r line; do
+      [[ -z "$line" ]] && continue
+      if ! is_untracked "$(rel_path "$line")"; then
+        tracked_drift=1
+      fi
+    done <<<"$dirty"
+  fi
+  if ((tracked_drift)); then
+    printf '%-26s %s\n' "$crate" FAIL
+    red=1
+  else
+    printf '%-26s %s\n' "$crate" "ok (drift only in untracked files)"
+    untracked_only=1
+  fi
+done <<<"$members"
+
+if ((red)); then
+  echo "=== fmt: FAIL — workspace member(s) above have fmt drift ==="
+  exit 1
+fi
+if ((untracked_only)); then
+  echo "=== fmt: clean — all $count workspace members checked; drift reported only in untracked .rs files ==="
+  exit 0
+fi
+echo "=== fmt: FAIL — batch formatter failed; all $count workspace members inspected ==="
+exit "$batch_rc"

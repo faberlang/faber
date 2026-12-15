@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_glyph_vector_outer_product"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit vector<f32, [3]> a ← [1.0, 2.0, 3.0] ↦ vector<f32, [3]>
+    sit vector<f32, [2]> b ← [4.0, 5.0] ↦ vector<f32, [2]>
+    sit matrix<f32, [3, 2]> o ← a ⊗ b
+    console.out ⇇ "§\n"(o)
+}
+
++++ text stdout
+[[4.0, 5.0], [8.0, 10.0], [12.0, 15.0]]
+
++++ text stderr

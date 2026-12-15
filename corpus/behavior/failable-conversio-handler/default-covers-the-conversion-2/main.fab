@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/failable_conversio_handler_test.rs::default_covers_the_conversion"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio g(textus s) → numerus {
+    redde s ↦ numerus ⊥ 0
+}

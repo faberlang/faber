@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+diagnostics = ["E1851"]
+
++++ faber
+main {
+    let int x ← ~5
+    let int ? ← x
+}

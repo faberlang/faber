@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/gradient_test.rs::bare_gradient_fails_closed_in_typecheck"
+locale = "la"
+diagnostics = ["E0888"]
+
++++ faber
+functio loss(f32 x, f32 y) → f32 {
+    redde x * y
+}
+incipit {
+    sit f32 a ← 1.0
+    sit f32 b ← 2.0
+    sit _ g ← loss(a, b) ∇
+}

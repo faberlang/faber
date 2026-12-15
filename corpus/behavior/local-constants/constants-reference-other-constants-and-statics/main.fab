@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/local_constants_test.rs::constants_reference_other_constants_and_statics"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+fixum numerus BASIS = 10
+
+functio f() → numerus {
+    fixum numerus a = BASIS * 2
+    fixum numerus b = a + 1
+    redde b
+}

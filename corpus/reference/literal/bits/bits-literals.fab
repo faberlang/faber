@@ -1,0 +1,77 @@
++++ toml
+embed = true
+term = "bits"
+kind = "literal"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt"]
+category = "bits"
+canonical = true
+summary = "A hex, binary or decimal integer literal in a bits cell takes the cell's type at all four widths."
+syntax = "let b8 x ← 0xff | let b16 x ← 0b1010 | let b64 x ← 255"
+related = ["bits", "u8"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# bits — Literals take the cell's type
+# =============================================================================
+#
+# What this teaches:
+#   • an integer literal in a bN cell is a bN value, not a number
+#   • hex, binary and decimal spellings are all accepted
+#   • the literal must fit the width: 0xff fits a b8, 0x1ff does not
+#
+# Common mistakes:
+#   • writing a literal wider than the cell — that is a compile error
+#
+# See also: bits-display, bits-literal-range-reject
+# =============================================================================
+
+# bits — hex, binary and decimal literals at every width
+#
+# EXPECTED stdout: see bits-literals.expected
+
+main {
+    let b8 hex8 ← 255
+    let b8 bin8 ← 165
+    let b8 dec8 ← 255
+    let b16 hex16 ← 65535
+    let b16 bin16 ← 10
+    let b16 dec16 ← 65535
+    let b32 hex32 ← 4294967295
+    let b32 bin32 ← 1
+    let b32 dec32 ← 4294967295
+    let b64 hex64 ← 18446744073709551615
+    let b64 bin64 ← 8
+    let b64 dec64 ← 255
+    console.out ⇇ "§\n"(hex8)
+    console.out ⇇ "§\n"(bin8)
+    console.out ⇇ "§\n"(dec8)
+    console.out ⇇ "§\n"(hex16)
+    console.out ⇇ "§\n"(bin16)
+    console.out ⇇ "§\n"(dec16)
+    console.out ⇇ "§\n"(hex32)
+    console.out ⇇ "§\n"(bin32)
+    console.out ⇇ "§\n"(dec32)
+    console.out ⇇ "§\n"(hex64)
+    console.out ⇇ "§\n"(bin64)
+    console.out ⇇ "§\n"(dec64)
+}
+
++++ text stdout
+0xff
+0xa5
+0xff
+0xffff
+0x000a
+0xffff
+0xffffffff
+0x00000001
+0xffffffff
+0xffffffffffffffff
+0x0000000000000008
+0x00000000000000ff

@@ -1,0 +1,28 @@
++++ toml
+locale = "la"
+summary = "Latin scatter reduction resolves its policy before AIR lowering."
+
+[case.targets.interpreter]
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+@ radix { lane = "air" }
+functio update(tf32[2, 3] x, tensor<i32, [2]> ids, tf32[2, 2] values) → tf32[2, 3] {
+    redde x.scatter<via summa>(axis 1, ids, values)
+}
+
+incipit {
+    sit tf32[2, 3] x ← [[10.0, 20.0, 30.0], [40.0, 50.0, 60.0]] ↦ tensor<f32, [2, 3]>
+    sit tensor<i32, [2]> ids ← [1, 1] ↦ tensor<i32, [2]>
+    sit tf32[2, 2] values ← [[2.0, 3.0], [4.0, 5.0]] ↦ tensor<f32, [2, 2]>
+    sit tf32[2, 3] result ← update(x, ids, values)
+    console.out ⇇ "§\n"(result[[0, 1]])
+    console.out ⇇ "§\n"(result[[1, 1]])
+}
+
++++ text stdout
+25.0
+59.0

@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ordering_test.rs::bounded_parameter_glyphs_are_admitted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ radix contract "ordering"
+implendum Orderable<T> {
+    functio compare(T other) → numerus
+}
+
+genus Persona implet Orderable<Persona> {
+    varia numerus anni
+
+    functio compare(Persona other) → numerus {
+        redde ego.anni - other.anni
+    }
+}
+
+genus Lapis {
+    varia numerus massa
+}
+
+functio maior<T implet Orderable<T>>(T a, T b) → T {
+    si a.compare(b) ≻ 0 ergo redde a
+
+    redde b
+}

@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/annotation_contract_test.rs::rejects_vertex_without_contract"
+locale = "la"
+diagnostics = ["E1451"]
+
+[case.expect]
+check_only = true
+
++++ faber
+@ vertex
+functio vertex_entry() → vacuum {
+}

@@ -1,0 +1,68 @@
++++ toml
+origin = "issue 3904 / 4019"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    # Tensor with scalar k and equal-shape integer tensor k
+    let tensor<f32, [4]> t ← [1.0, 1.5, 2.0, -3.0] ↦ tensor<f32, [4]>
+    let tensor<f32, [4]> t_scalar ← t.ldexp(2)
+    console.out ⇇ "§\n"(t_scalar[0])
+    console.out ⇇ "§\n"(t_scalar[1])
+    console.out ⇇ "§\n"(t_scalar[2])
+    console.out ⇇ "§\n"(t_scalar[3])
+
+    let tensor<i32, [4]> ks ← [0, 1, -1, 2] ↦ tensor<i32, [4]>
+    let tensor<f32, [4]> t_vec ← t.ldexp(ks)
+    console.out ⇇ "§\n"(t_vec[0])
+    console.out ⇇ "§\n"(t_vec[1])
+    console.out ⇇ "§\n"(t_vec[2])
+    console.out ⇇ "§\n"(t_vec[3])
+
+    # Vector with scalar k and equal-width integer vector k
+    let vector<f32, [4]> v ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    let vector<f32, [4]> v_scalar ← v.ldexp(1)
+    console.out ⇇ "§\n"(v_scalar[0])
+    console.out ⇇ "§\n"(v_scalar[3])
+
+    let vector<i32, [4]> vk ← [1, 0, -1, 2] ↦ vector<i32, [4]>
+    let vector<f32, [4]> v_pair ← v.ldexp(vk)
+    console.out ⇇ "§\n"(v_pair[0])
+    console.out ⇇ "§\n"(v_pair[2])
+    console.out ⇇ "§\n"(v_pair[3])
+
+    # Matrix with scalar k and equal-shape integer matrix k
+    let matrix<f32, [2, 2]> m ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>
+    let matrix<f32, [2, 2]> m_scalar ← m.ldexp(1)
+    console.out ⇇ "§\n"(m_scalar[[0, 0]])
+    console.out ⇇ "§\n"(m_scalar[[1, 1]])
+
+    let matrix<i32, [2, 2]> mk ← [[1, 2], [-1, 0]] ↦ matrix<i32, [2, 2]>
+    let matrix<f32, [2, 2]> m_pair ← m.ldexp(mk)
+    console.out ⇇ "§\n"(m_pair[[0, 1]])
+    console.out ⇇ "§\n"(m_pair[[1, 0]])
+}
+
++++ text stdout
+4.0
+6.0
+8.0
+-12.0
+1.0
+3.0
+1.0
+-12.0
+2.0
+8.0
+2.0
+1.5
+16.0
+2.0
+8.0
+8.0
+1.5

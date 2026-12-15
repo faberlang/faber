@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-module/src/mir/optional_vector_literal_test.rs::vector_literal_returned_into_optional_slot_lowers_as_the_vector"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# The vector literal is the vector member; the surrounding return widens
+# it into the option, present and absent alike.
+functio normalis(numerus codex) → vector<f32, [3]> ∪ nihil {
+    si codex ≡ 1 ergo redde [-1.0, 0.0, 0.0] ↦ vector<f32, [3]>
+
+    redde nulla
+}
+
+incipit {
+    console.out ⇇ "§\n"(normalis(1))
+    console.out ⇇ "§\n"(normalis(2))
+}
+
++++ text stdout
+[-1.0, 0.0, 0.0]
+nihil

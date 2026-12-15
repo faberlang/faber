@@ -1,0 +1,126 @@
++++ toml
+embed = true
+term = "trapped"
+explains = ["capta", "trapped"]
+kind = "type"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "fixum_decl", "redde_stmt", "si_stmt", "iace_stmt", "capta_expr", "discerne_stmt", "discriminants", "casu_variant_clause", "patterns", "pattern", "pattern_binding", "incipit_stmt", "nota_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal"]
+productions = ["capta_expr"]
+category = "error"
+canonical = true
+summary = "The result of a capture boundary: trap { ... } reifies the error channel into a value read by match."
+syntax = "trapped<R, T>"
+aliases = ["fault", "error", "result"]
+related = ["discerne", "iace", "cape"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+A failable computation has two disjoint exit channels: normal return
+($\to R$) and the checked error channel (\texttt{⇥ T}). Unchecked failure
+(\texttt{panic} / \texttt{assert}) sits outside this model and is never
+captured by \texttt{trap}.
+
+The capture boundary \texttt{trap \{ ... \}} evaluates its block and reifies
+the dual-channel exit into a single tagged sum (coproduct) value, where the
+block's trailing expression supplies $R$:
+\[
+  (\to R \mid \texttt{⇥}\ T) \;\leadsto\;
+  \mathrm{trapped}\langle R, T \rangle
+  \;=\; \mathrm{returned}(R) \;\sqcup\; \mathrm{thrown}(T).
+\]
+Because the sum is tagged rather than an untagged type union, $R = T$ is
+legal (for example, \texttt{trapped<string, string>}): discrimination is
+carried by the variant tags \texttt{returned} and \texttt{thrown}, read with
+\texttt{match}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare failable functions with \texttt{→ R ⇥ T} instead of returning a
+        wrapper type; standard-library fault types (such as \texttt{IoFault})
+        live in \texttt{norma:fault} (\texttt{faber doc norma:fault}).
+  \item Choose the lightest handler for the call site: \texttt{call() ⊥ default}
+        for an inline fallback, \texttt{do \{ ... \} catch err \{ ... \}} for
+        statement-level recovery, or \texttt{trap \{ ... \}} when the two exits
+        must be stored, returned, or inspected as a value.
+  \item Destructure \texttt{trapped<R, T>} exhaustively with
+        \texttt{match} over \texttt{case returned let v} and
+        \texttt{case thrown let e}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Matching payload types instead of variant tags (\texttt{E0870}):}
+        writing \texttt{case int} / \texttt{case string} fails because
+        \texttt{trapped<R, T>} is a tagged sum; arm heads must name
+        \texttt{returned} and \texttt{thrown}.
+  \item \textbf{Expecting \texttt{trap} to catch \texttt{panic} or \texttt{assert}:}
+        \texttt{trap} intercepts only the checked \texttt{⇥} channel; panics
+        remain fatal.
+  \item \textbf{Leaving a failable call unhandled outside \texttt{trap} (\texttt{E1137}):}
+        every \texttt{⇥} call outside a \texttt{trap} / \texttt{do}/\texttt{catch}
+        boundary requires \texttt{⊥ default} or an enclosing \texttt{⇥ E} channel.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+fn half(int n) → int ⇥ string {
+    if n % 2 ≢ 0 {
+        throw "odd"
+    }
+
+    return n / 2
+}
+
+fn twin() → string ⇥ string {
+    return "value"
+}
+
+main {
+    let _ missed ← trap {
+        half(7)
+    }
+
+    match missed {
+        case returned let value {
+            console.out ⇇ "§\n"("returned §"(value))
+        }
+        case thrown let err {
+            console.out ⇇ "§\n"("thrown §"(err))
+        }
+    }
+
+    let _ made ← trap {
+        half(8)
+    }
+
+    match made {
+        case returned let value {
+            console.out ⇇ "§\n"("returned §"(value))
+        }
+        case thrown let err {
+            console.out ⇇ "§\n"("thrown §"(err))
+        }
+    }
+
+    let _ twinned ← trap {
+        twin()
+    }
+
+    match twinned {
+        case returned let value {
+            console.out ⇇ "§\n"("twin returned §"(value))
+        }
+        case thrown let error {
+            console.out ⇇ "§\n"("twin thrown §"(error))
+        }
+    }
+}
+
++++ text stdout
+thrown odd
+returned 4
+twin returned value

@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::word_parameter_takes_a_constant_argument"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ publica
+functio f(saturatus<u64> a) → saturatus<u64> {
+    redde a
+}
+
+@ publica
+functio g(modulus<u8> a) → modulus<u8> {
+    redde a
+}
+
++++ faber test
+probandum "a word parameter takes a constant argument" {
+    proba "saturatus<u64> maximum" {
+        adfirma f(18446744073709551615) ≡ 18446744073709551615
+    }
+    proba "modulus<u8>" {
+        adfirma g(5) ≡ 5
+    }
+}

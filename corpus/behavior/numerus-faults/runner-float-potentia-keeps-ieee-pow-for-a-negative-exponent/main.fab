@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_float_potentia_keeps_ieee_pow_for_a_negative_exponent"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit fractus half ← 2.0
+    console.out ⇇ "§\n"(half.power(-1.0))
+    console.out ⇇ "§\n"(0.0.power(0.0))
+}
+
++++ text stdout
+0.5
+1.0

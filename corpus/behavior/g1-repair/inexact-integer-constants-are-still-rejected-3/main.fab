@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/g1_repair_test.rs::inexact_integer_constants_are_still_rejected"
+locale = "la"
+diagnostics = ["E0885"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+sit f64 x ← 1.5
+console.out ⇇ "§\n"( x * ((1 ⇐ 60) + 1))
+}

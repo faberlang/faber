@@ -1,0 +1,41 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Count primes below four million after the same fresh-list initialization as
+# the sieve benchmark. Composite marks must survive the pre-sized fill.
+fn prime_count(int limit) → int {
+    mut list<bool> composite ← []
+
+    for exclusive limit {
+        composite.append(false)
+    }
+
+    mut int p ← 2
+
+    for ∞ while p * p ≺ limit {
+        if ¬ composite[p] {
+            for range (p * p) ‥ limit step p let multiple {
+                composite[multiple] ← true
+            }
+        }
+
+        p ← p + 1
+    }
+
+    return reduce via count from 2 ‥ limit let i {
+        return ¬ composite[i]
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(prime_count(4000000))
+}
+
++++ text stdout
+283146

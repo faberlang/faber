@@ -1,0 +1,993 @@
+# Diagnostic shard 02-E0250-E0499 for locale he (Hebrew).
+
+[diagnostics.E0250]
+message = "נדרש מקרה בדיקה או הכנה"
+help = "התחל ב־`{proba}`, `{probandum}`, או בקושר: `{praepara}`, `{praeparabit}`, `{postpara}`, או `{postparabit}`"
+
+[diagnostics.E0251]
+message = "נדרש מספר שלם אחרי `{modifier}`"
+help = "כתוב ליטרל שלם שאינו שלילי אחרי `{modifier}`"
+
+[diagnostics.E0252]
+message = "סעיף `{filum}` דורש את מילת ההנחיה שלו"
+help = "כתוב `{filum} lane`, `{filum} group`, או `{filum} ordered`; המילה אחרי `{filum}` מציינת את ההנחיה, לא קישור"
+
+[diagnostics.E0253]
+message = "`{word}` אינה הנחיית חוט"
+help = "המילה אחרי `{filum}` היא הנחיה, לא קישור; כתוב `{filum} lane`, `{filum} group`, או `{filum} ordered`"
+
+[diagnostics.E0254]
+message = "נדרש `:` אחרי תווית רכיב ה־`tuple`"
+help = "הפרד תווית טיפוס ב־`tuple` מהטיפוס באמצעות `:`, כמו ב־`tuple<name: string>`"
+
+[diagnostics.E0255]
+message = "נדרש `=` לפני ערך כינוי הטיפוס"
+help = "כתוב כינוי טיפוס עם `=`, כמו ב־`{typus} Name = string`"
+
+[diagnostics.E0256]
+message = "נדרש `>` אחרי ארגומנטי הטיפוס"
+help = "הוסף את ה־`>` הסוגר אחרי ארגומנטי הטיפוס"
+
+[diagnostics.E0257]
+message = "נדרשת סוגריים מסולסלות סוגרות אחרי שדות הבנאי המטופס"
+help = "סגור את שדות הבנאי המטופס ב־`}` אחרי השדה האחרון"
+
+[diagnostics.E0258]
+message = "נדרשת סוגריים מסולסלות סוגרות אחרי שדות הבנאי"
+help = "סגור את שדות הבנאי ב־`}` אחרי השדה האחרון"
+
+[diagnostics.E0259]
+message = "`_` אינו יכול לשמש שם לקישור"
+help = "כתוב שם, או `?` לחריץ שאינו מקשר דבר (השמט קושר לולאה כדי לזרוק אותו); `_` נשאר חור הטיפוס וכלל־התפיסה בהתאמה"
+
+[diagnostics.E0260]
+message = "נדרשת סוגריים מסולסלות סוגרות אחרי גוף האיחוד"
+help = "סגור את האיחוד אחרי החלופות שלו, כמו ב־`{discretio} Name {{ First, Second }`"
+
+[diagnostics.E0261]
+message = "נדרשת סוגריים מסולסלות פותחות לגוף האיחוד"
+help = "התחל את גוף האיחוד ב־`{{`, כמו ב־`{discretio} Name {{ First, Second }`"
+
+[diagnostics.E0262]
+message = "נדרשת סוגריים מסולסלות סוגרות אחרי שדות חלופת האיחוד"
+help = "סגור מטען חלופה אחרי שדותיו, כמו ב־`Circle {{ int radius }`"
+
+[diagnostics.E0263]
+message = "וקטור דורש רוחב אחרי טיפוס האיבר"
+help = "הוסף פסיק ורוחב וקטור, למשל `vector<T, [4]>`"
+
+[diagnostics.E0264]
+message = "`{keyword}` הוסרה; הקצאה אינה חלק ממשטח השפה"
+help = "מחק את העטיפה או המשנה `{keyword}`; ההקצאה מנוהלת על ידי סביבת הריצה של היעד"
+
+[diagnostics.E0265]
+message = "ליטרל בנייה מקבל מקור `{ex}` אחד בדיוק"
+help = "העתק מערך אחד; הגדר את שאר השינויים כשדות בסוגריים מסולסלות"
+
+[diagnostics.E0266]
+message = "`{sparge}` אינו חוקי בליטרל בנייה"
+help = "תן שם לכל שדה; העתקה־עם־שינויים היא `{genus} {{ field = value } {ex} source`"
+
+[diagnostics.E0267]
+message = "`↤` אינו נתמך בקישורים ממתינים"
+help = "השאר `←` לקישורים רגילים; קישורים ממתינים משתמשים ב־`{sit}` / `{in}` עם `↢`"
+
+[diagnostics.E0268]
+message = "השמה מוכוונת־המרה `↤` דורשת טיפוס יעד קונקרטי"
+help = "כתוב טיפוס קונקרטי לקישור, למשל `let int x ↤ value`"
+
+[diagnostics.E0269]
+message = "פסיקים אינם מפרידים חברים בבלוק הצהרה"
+help = "הסר את הפסיק; חברי הצהרה מופרדים בשורות חדשות"
+
+[diagnostics.E0270]
+message = "ערך חבר במנייה מחוץ לטווח 64 סיביות עם סימן"
+help = "בחר ערך בין −2^63 ל־2^63−1"
+
+[diagnostics.E0271]
+message = "קוד {exitus} מחוץ לטווח 64 סיביות עם סימן"
+help = "בחר ערך בין −2^63 ל־2^63−1"
+
+[diagnostics.E0272]
+message = "נדרש מספר אחרי `-` ב־JSON"
+help = "שים מספר אחרי `-` ב־JSON"
+
+[diagnostics.E0273]
+message = "נדרש ערך JSON"
+help = "השתמש ב־true, false, null, מחרוזת, מספר, עצם או מערך"
+
+[diagnostics.E0274]
+message = "`{keyword}` הוסרה; ירושת מחלקות אינה חלק ממשטח השפה"
+help = "הירושה הוסרה; השתמש בחוזה (`implements`) או בהרכבה"
+
+[diagnostics.E0275]
+message = "מילות מפתח של Faber אינן ערכי JSON חוקיים"
+help = "השתמש ב־true, false, null, מחרוזת, מספר, עצם או מערך"
+
+[diagnostics.E0276]
+message = "שלם בליטרל json מחוץ לטווח 64 סיביות עם סימן"
+help = "כדי לשמור על דיוק של שלם גדול, פרסר את טקסט ה־JSON באמצעות `json.parse` במקום זאת"
+
+[diagnostics.E0277]
+message = "ליטרל שלם ב־JSON חורג מתחת לסף של int"
+help = "כתוב את הערך כצף או כמחרוזת"
+
+[diagnostics.E0278]
+message = "מזהי JSON אינם ערכי JSON חוקיים"
+help = "השתמש ב־true, false, null, מחרוזת, מספר, עצם או מערך"
+
+[diagnostics.E0279]
+message = "`nexum` הוסרה"
+help = "הסר את `nexum` והשתמש בתבנית ספרייה מעל `{ad}`, או הצהר `{sit} T name` / `{varia} T name`"
+
+[diagnostics.E0280]
+message = "השלם של המשנה `{modifier}` מחוץ לטווח 64 סיביות עם סימן"
+help = "השתמש בשלם שאינו שלילי שאינו גדול מ־2^63−1"
+
+[diagnostics.E0281]
+message = "הצהרה לא חוקית"
+help = "בדוק מילות מפתח של הצהרה וחלקים נדרשים"
+
+[diagnostics.E0282]
+message = "עמדת הקריאה `{keyword}` הוצאה משימוש"
+help = "כתוב `{flumen}`"
+
+[diagnostics.E0283]
+message = "נקודת הכניסה האסינכרונית המודבקת `{keyword}` הוצאה משימוש"
+help = "כתוב `{incipit} {fiet} {{ … }`"
+
+[diagnostics.E0284]
+message = "מילת הקישור הממתין המודבקת `{keyword}` הוצאה משימוש"
+help = "כתוב `let T name ↢ promise`"
+
+[diagnostics.E0285]
+message = "מילת הקישור הממתין המודבקת `{keyword}` הוצאה משימוש"
+help = "כתוב `mut T name ↢ promise`"
+
+[diagnostics.E0286]
+message = "קושר `{keyword}` הוצא משימוש"
+help = "קושרים מקבלים `{sit}` (שם קבוע) או `{varia}` (שם ניתן לכתיבה); `{fixum}` מציין עובדה בזמן הידור והולך עם `=`"
+
+[diagnostics.E0287]
+message = "הסמן `{marker}` כבר אינו על הקישור; הוא על הערך"
+help = "כתוב `{keyword} T {name} ← {marker} value`; `{name} ← {marker} value` מאוחר יותר מסמן את הערך באותו אופן, ופרמטר שומר את `{marker}` לפני הטיפוס שלו"
+
+[diagnostics.E0288]
+message = "הצהרת `{keyword}` כותבת את חריץ הטיפוס שלה; ל־`{name}` אין כזה"
+help = "הוסף טיפוס לפני `{name}` (`_` מסיק אותו); השתמש ב־`{sit}` או `{varia}` עם `←`, או ב־`{fixum}` עם `=` לקבוע"
+
+[diagnostics.E0289]
+message = "`{fiunt}` לא יכול להקדים את `{fiet}` בעמדת קריאה"
+help = "כתוב `{flumen}`, או `{fiet}` בלבד"
+
+[diagnostics.E0290]
+message = "קבוע בזמן הידור מקשר שם אחד; `=` אינו יכול לאתחל תבנית פירוק"
+help = "כתוב `{fixum} T name = value` לקבוע אחד; פרק עם `{sit}` או `{varia}` ו־`←`"
+
+[diagnostics.E0291]
+message = "חבר `{fixum}` מאותחל ב־`=`, לא ב־`←`"
+help = "`=` מציין עובדה בזמן הידור: כתוב `{fixum} T NAME = value`"
+
+[diagnostics.E0292]
+message = "חבר `{fixum}` דורש ערך בזמן הידור"
+help = "כתוב `{fixum} T NAME = value`; לשדה לפי מופע השתמש ב־`{sit}` או `{varia}`"
+
+[diagnostics.E0293]
+message = "הערת עמדת המחולל `{keyword}` הוצאה משימוש"
+help = "כתוב `{fiunt}` אחרי פרמטרי הפונקציה"
+
+[diagnostics.E0294]
+message = "הצהרות הן ברמת הקובץ העליונה; הצהרות {functio} וטיפוס אינן יכולות להופיע בתוך בלוק"
+help = "העבר את ההצהרה לרמה העליונה; השתמש בלמבדה להתנהגות מקומית או בפונקציה ברמה עליונה לרקורסיה"
+
+[diagnostics.E0295]
+message = "שדה {genus} חייב להצהיר {sit}, {varia} או {fixum}"
+help = "כתוב `{varia} T name` לשדה ניתן לשינוי, `{sit} T name` כשאין הקצאה מחדש, או `{fixum} T name = value` לקבוע טיפוס"
+
+[diagnostics.E0296]
+message = "שדה מקבל בדיוק אחד מבין {sit}, {varia} או {fixum}"
+help = "השאר משנה אחד: `{sit}` או `{varia}` לשדה מופע, `{fixum}` עם `= value` לקבוע טיפוס"
+
+[diagnostics.E0297]
+message = "הערת עמדת האסינכרון `{keyword}` הוצאה משימוש"
+help = "כתוב `{fiet}` אחרי פרמטרי הפונקציה"
+
+[diagnostics.E0298]
+message = "קושר בדיקה מקבל {fiet}, לא {fiunt}"
+help = "כתוב `{praepara} {fiet}` או `{postpara} {fiet}`; סדר `{omnia}` לפני `{fiet}`"
+
+[diagnostics.E0299]
+message = "גודל משויך בממשק אינו יכול לכלול מאתחל"
+help = "הצהר את הגודל בלי ערך; המחלקה המממשת מספקת את הערך"
+
+[diagnostics.E0300]
+message = "קובץ מצהיר {regio} לכל היותר פעם אחת"
+help = "מחק את `{regio} {name}` השני"
+
+[diagnostics.E0301]
+message = "הצהרת {regio} חייבת להיות ההצהרה הראשונה בקובץ, לפני כל {importa}"
+help = "הפוך את `{regio} {name}` להצהרה הראשונה, אחרי כותרת ה־frontmatter אם קיימת"
+
+[diagnostics.E0302]
+message = "`{keyword}` אינו יכול לקשר `?`; `?` אינו מקשר דבר"
+help = "ל־`?` אין שם לכתיבה או לקיבוע; הסר את `{keyword}`, או תן שם לקישור"
+
+[diagnostics.E0303]
+message = "צורת הצמצום `{head} {ex}` הוסרה"
+help = "כתוב `{reducta} {via} <operator> {ex} …` באמצעות אחד מאופרטורי הצמצום של לוקאל הקורא הפעיל"
+
+[diagnostics.E0304]
+message = "`{keyword}` אינו יכול להציג קושר"
+help = "קושר נותן שם לערך בכל איטרציה או התאמה; כתוב `{sit}` לשם קבוע או `{varia}` לשם ניתן לכתיבה"
+
+[diagnostics.E0305]
+message = "`{keyword}` אינו יכול לשנות שדה"
+help = "שדה הוא לקריאה בלבד (`{sit}`) או ניתן לכתיבה (`{varia}`); קבוע לפי טיפוס הוא `{fixum} T X = …`"
+
+[diagnostics.E0306]
+message = "מקומי `{keyword}` דורש מקום לקריאה: `{keyword} T name ← place`"
+help = "כתוב `{keyword} T name ← place`, או השתמש ב־`{sit}` או `{varia}` לשם בלי מקום התחלתי"
+
+[diagnostics.E0307]
+message = "מקומי `{keyword}` מקשר שם אחד; אינו יכול לפרק"
+help = "כתוב `{keyword} T name ← place`, ואז קרא את החלקים דרך השם"
+
+[diagnostics.E0308]
+message = "מקומי `{keyword}` קורא מקום ואינו יכול לקבל ערך `{marker}`"
+help = "כתוב `{keyword} T name ← place` לקריאת מקום, או `{sit} T name ← {marker} place` לערך עצמאי"
+
+[diagnostics.E0309]
+message = "מילת החזרה־עם־המתנה המודבקת `{keyword}` הוצאה משימוש"
+help = "השתמש בצורת ההחזרה הפעילה בגוף אסינכרוני"
+
+[diagnostics.E0310]
+message = "הצהרת `{keyword}` בזמן ריצה הוצאה משימוש; `{name}` הוא שם בזמן ריצה"
+help = "כתוב `{sit} T {name} ← …` (או `{sit} {magnitudo} N ← value` לעד ראיית־גודל בזמן ריצה); `{fixum}`, כולל `{fixum} {magnitudo}`, הוא בזמן הידור בלבד ומשתמש ב־`=`; מאתחלים ממתינים משתמשים ב־`{sit}`, לא ב־`{fixum}`"
+
+[diagnostics.E0311]
+message = "סכמה אינה יכולה לצרף `sub`, {implet}, או ממשק"
+help = "הסר את הסעיף הזה; סכמות מגדירות עמודות בלבד"
+
+[diagnostics.E0312]
+message = "סכמה אינה יכולה להצהיר מתודה"
+help = "הצהר את המתודה על מחלקה במקום זאת"
+
+[diagnostics.E0313]
+message = "הצהרת `{size_param}` היא כתיבה־פעם־אחת; {varia} אינו יכול להצהיר אחת"
+help = "כתוב `{fixum} {size_param} <name> ← value`; הקישור אינו מקצה מחדש"
+
+[diagnostics.E0314]
+message = "הצהרת `{size_param}` היא תמיד קבוע; `{size_param}` עירום אינו יכול להתחיל הצהרה"
+help = "כתוב `{suggestion}`"
+
+[diagnostics.E0315]
+message = "`let size {name}` מקבל רק `←` עם ערך; צורת ה־`=` הסטטית היא `const size`"
+help = "כתוב `const size {name} = <natural-number literal>` לגודל סטטי, או `let size {name} ← <value>` לעד בזמן ריצה"
+
+[diagnostics.E0316]
+message = "צורת ה־`=` הסטטית של הצהרת `{size_param}` דורשת ליטרל מספר טבעי"
+help = "כתוב ליטרל מספר טבעי אחרי `=`, או אחסן ערך בזמן ריצה עם `←`"
+
+[diagnostics.E0317]
+message = "עד גודל בזמן ריצה דורש מאתחל אחרי `let size {name}`"
+help = "כתוב `let size {name} ← value` לקישור ממד בזמן ריצה"
+
+[diagnostics.E0318]
+message = "`ref size` אינו מצהיר עד גודל"
+help = "כתוב `let size N ← value` לעד בזמן ריצה, או `const size N = literal` לגודל סטטי"
+
+[diagnostics.E0319]
+message = "הצהרת `{keyword}` ברמת המודול הוסרה; `{name}` הוא קבוע"
+help = "כתוב `{fixum} T {name} = …`; קבוע ברמת מודול נכתב כמו מקומי, וחבר מחלקה מקבל את אותה מילה"
+
+[diagnostics.E0320]
+message = "משנה החבר `{keyword}` הוסר; חבר ברמת טיפוס הוא קבוע"
+help = "כתוב `{fixum} T NAME = …`; `{fixum}` מציין עובדה בזמן הידור וחבר מחלקה מקבל אותו גם כן"
+
+[diagnostics.E0321]
+message = "טיפוסי סכום הם נתונים בלבד; לא ניתן להצהיר {functio} בתוך {ordo} או {discretio}"
+help = "כתוב {functio} ברמה עליונה שמשתמש ב־{discerne} על הערך, או השתמש ב־{genus}"
+
+[diagnostics.E0322]
+message = "טיפוסי סכום הם נתונים בלבד; {ordo} או {discretio} אינו יכול {implet} חוזה"
+help = "כתוב פונקציות ברמה עליונה שמשתמשות ב־{discerne} על הערך, או השתמש ב־{genus} ש־{implet} את החוזה"
+
+[diagnostics.E0323]
+message = "`_` ממלא חריץ טיפוס; זהו חריץ שם"
+help = "כתוב `?` להשארת חריץ השם ריק, או תן שם לקישור; `_` הוא חור הטיפוס (`let _ x ← e`)"
+
+[diagnostics.E0324]
+message = "מילת ההצהרה `{keyword}` הוצאה משימוש; `{name}` הוא שם ניתן לכתיבה"
+help = "כתוב `{varia} T {name} ← …`; השם הניתן לכתיבה בזמן ריצה הוא `{varia}`"
+
+[diagnostics.E0325]
+message = "קישור {varia} אינו יכול להיות קבוע בזמן הידור; `=` מציין עובדה בזמן הידור ו־`←` מאחסן בזמן ריצה"
+help = "כתוב `{varia} T name ← value` לקישור ניתן לשינוי, או `{fixum} T name = value` לקבוע"
+
+[diagnostics.E0326]
+message = "נדרש שם פונקציה אחרי `{functio}`"
+help = "הוסף שם פונקציה אחרי `{functio}`"
+
+[diagnostics.E0327]
+message = "נדרש גוף פונקציה להצהרת `{functio}`"
+help = "הוסף `{block}` להצהרת הפונקציה"
+
+[diagnostics.E0328]
+message = "נדרש שם מחלקה אחרי `{genus}`"
+help = "הוסף שם מחלקה אחרי `{genus}`"
+
+[diagnostics.E0329]
+message = "נדרש גוף מחלקה אחרי הצהרת `{genus}`"
+help = "הוסף בלוק אחרי כותרת הצהרת `{genus}`"
+
+[diagnostics.E0330]
+message = "פרמטר לא חוקי"
+help = "בדוק תחביר פרמטר וסדר"
+
+[diagnostics.E0331]
+message = "לפרמטר הגנרי {parameter} חסר ערך ברירת מחדל אחרי `=`"
+help = "כתוב טיפוס אחרי `=` לפרמטר טיפוס, או ליטרל מספר טבעי אחרי `=` לפרמטר `{magnitudo}`"
+
+[diagnostics.E0332]
+message = "הפרמטר הגנרי {parameter} בא אחרי פרמטר עם ברירת מחדל וחייב גם להצהיר ברירת מחדל"
+help = "תן ל־{parameter} ברירת מחדל או העבר אותו לפני הפרמטר הראשון עם ברירת מחדל"
+
+[diagnostics.E0333]
+message = "ברירת המחדל לפרמטר גנרי מסוג {sort} {parameter} חייבת להיות {expected}"
+help = "כתוב טיפוס אחרי `=` לפרמטר טיפוס, או ליטרל מספר טבעי אחרי `=` לפרמטר `{magnitudo}`"
+
+[diagnostics.E0334]
+message = "פרמטרי טיפוס ו־{magnitudo} חייבים לקדום לפרמטרי {policy_param} ברשימות גנריות"
+help = "העבר פרמטרי טיפוס ו־{magnitudo} לפני פרמטרי {policy_param}"
+
+[diagnostics.E0335]
+message = "פרמטר מדיניות גנרי {parameter} אינו תומך בערכי ברירת מחדל"
+help = "הסר את ברירת המחדל מ־`via {parameter}` והעבר את המדיניות במפורש באתרי הקריאה"
+
+[diagnostics.E0336]
+message = "`{keyword}` הוא איות ערך־רשותי בזמן ריצה ואינו חוקי ברשימות גנריות"
+help = "השתמש ב־`=` ואחריו טיפוס או ליטרל מספר טבעי לברירת המחדל הגנרית"
+
+[diagnostics.E0337]
+message = "פרמטרי טיפוס חייבים לקדום לפרמטרי {size_param} ברשימות גנריות"
+help = "העבר פרמטרי טיפוס לפני פרמטרי {size_param}"
+
+[diagnostics.E0338]
+message = "משנה לא חוקי"
+help = "העבר או הסר את המשנה"
+
+[diagnostics.E0339]
+message = "יעד `@ annotation` לא ידוע"
+help = "השתמש ב־`target = {functio}` ב־v1"
+
+[diagnostics.E0340]
+message = "`@ {responsum}` חייב להעיר הצהרת {functio}"
+help = "הצב `@ {responsum} 'prefix:name'` ישירות לפני {functio} ברמה עליונה"
+
+[diagnostics.E0341]
+message = "`@ {responsum}` דורש נתיב ASCII במרכאות בודדות"
+help = "כתוב `@ {responsum} 'prefix:name'` לפני פונקציית הטיפול {functio}"
+
+[diagnostics.E0342]
+message = "נתיבי תבנית אחרי `@ {responsum}` נדחו"
+help = "הגש נתיב מדויק אחד: `@ {responsum} 'prefix:name'`"
+
+[diagnostics.E0343]
+message = "`@ {conversio}` מציין המרת מארח; ראש `{nucleum}` מציין גרעין התקן"
+help = "הסר את `@ {conversio}` או את ראש `{nucleum}`; שורת המרה היא פונקציית מארח"
+
+[diagnostics.E0344]
+message = "הצהרה נושאת יותר מהערת `@ {nucleum}` אחת"
+help = "השאר הערת `@ {nucleum}` אחת"
+
+[diagnostics.E0345]
+message = "הערת `@ {nucleum}` מציינת יותר משכבה אחת"
+help = "כתוב `{laxus}` או `{intutus}`, או אף אחד מהם לשכבת ברירת המחדל"
+
+[diagnostics.E0346]
+message = "תחום @ faber {typus} דורש לפחות טיפוס מותר אחד"
+help = "פרט לפחות טיפוס מותר אחד אחרי `in`"
+
+[diagnostics.E0347]
+message = "נדרש {context}"
+help = "הוסף כאן את מילת המפתח הנדרשת, לפי לוקאל הקורא של קובץ זה"
+
+[diagnostics.E0348]
+message = "משנה @ {annotation} לא חוקי"
+help = "השתמש במשנה נתמך להערה זו"
+
+[diagnostics.E0349]
+message = "הצהרה נושאת גם את הערת `@ {nucleum}` וגם את ראש ההצהרה `{nucleum}`"
+help = "השאר ראש אחד: הערת `@ {nucleum}` או ראש ההצהרה `{nucleum}`"
+
+[diagnostics.E0350]
+message = "צורות המצב וההערה של גרעין {keyword} הוצאו משימוש"
+help = "השתמש ב־`{nucleum}` לכניסה ניתנת לשיגור או ב־`{functio}` לעוזר משותף"
+
+[diagnostics.E0351]
+message = "קישור הנתיב @ {nucleum} `{name}` הוסר; גרעין לעולם אינו נותן שם לנתיב שלו"
+help = "קשר את קואורדינטת האיטרציה עם `{apud}` בלולאת `{filum}`: `{itera} {ex} t {apud} [i] {filum} lane {sit} v`"
+
+[diagnostics.E0352]
+message = "שכבת גרעין דורשת פונקציית גרעין"
+help = "כתוב את השכבה על הצהרת פונקציית `@ {nucleum}`, או הסר אותה"
+
+[diagnostics.E0353]
+message = "אסימון בלתי צפוי אחרי {context}"
+help = "סיים את ההערה לפני ההצהרה; העבר את ההצהרה לשורה חדשה או הסר טקסט הערה עודף"
+
+[diagnostics.E0354]
+message = "`{name}` אינה שכבת גרעין"
+help = "השכבות הן `{laxus}` ו־`{intutus}`; כתוב אף אחת מהן לשכבת ברירת המחדל"
+
+[diagnostics.E0355]
+message = "ההערה `@ {annotation}` אינה מוצהרת על משטח קורא זה"
+help = "השתמש ב־`@ {expected}` ללוקאל הקורא של קובץ זה"
+
+[diagnostics.E0356]
+message = "משנה כפול"
+help = "הסר את המשנה הכפול"
+
+[diagnostics.E0357]
+message = "משפט לא חוקי"
+help = "השתמש בצורת משפט חוקית"
+
+[diagnostics.E0358]
+message = "קריאה חוקית רק בעמדת ביטוי"
+help = "השתמש ב־{replacement}"
+
+[diagnostics.E0359]
+message = "פסיק אינו מפריד עוד נושאי `{discerne}`"
+help = "הפרד את הנושאים ב־`{cum}`"
+
+[diagnostics.E0360]
+message = "נושא `{discerne}` חייב להיות שם או נתיב חבר"
+help = "קשר תחילה את הערך לשם, ואז השתמש ב־`{discerne}` על אותו שם"
+
+[diagnostics.E0361]
+message = "נקודת כניסה מקבלת {fiet}, לא {fiunt}"
+help = "כתוב `{incipit}`, `{incipit} {fiet}`, או `{incipit} {argumenta} <ident> {fiet}`"
+
+[diagnostics.E0363]
+message = "בלוק `{fac}` מקבל לכל היותר משנה ריצה אחד וכל משמעת פעם אחת; `{gregatim}` ו־`{omnia}` המורשת חולקים את חריץ הריצה"
+help = "הסר את המשמעת החוזרת או את משנה הריצה העודף"
+
+[diagnostics.E0364]
+message = "המקור מקונן עמוק יותר ממגבלת המפרסר של {limit}"
+help = "פצל את המבנה לקישורים בעלי שם"
+
+[diagnostics.E0365]
+message = "חסר תנאי"
+help = "הוסף ביטוי תנאי"
+
+[diagnostics.E0366]
+message = "נדרש בלוק `{block}` או גוף `{ergo}`"
+help = "הוסף `{block}` או הצג משפט יחיד עם `{ergo}`"
+
+[diagnostics.E0367]
+message = "נדרש בלוק `{block}` או גוף `{ergo}` אחרי טיפוס הקושר"
+help = "כתוב את ההמרה אחרי השם: `{binder} ↦ {type}`"
+
+[diagnostics.E0368]
+message = "נדרש בלוק `{block}` או גוף `{ergo}` אחרי טיפוס קושר הצמצום"
+help = "כתוב את ההמרה אחרי השם: `{binder} ↦ {type}`"
+
+[diagnostics.E0369]
+message = "נדרש בלוק `{block}` או גוף `{ergo}` אחרי טיפוס קושר הסריקה"
+help = "כתוב את ההמרה אחרי השם: `{binder} ↦ {type}`"
+
+[diagnostics.E0370]
+message = "נדרשת תבנית כגון `{wildcard}` או {identifier}"
+help = "השתמש ב־`{wildcard}`, בליטרל, או בתבנית {identifier}"
+
+[diagnostics.E0371]
+message = "פסיק אינו מפריד עוד תבניות `{casu}`"
+help = "הפרד את התבניות ב־`{cum}`"
+
+[diagnostics.E0372]
+message = "נדרשת זרוע `{casu}` או ברירת מחדל `{ceterum}`"
+help = "התחל את זרוע השיגור ב־`{casu}` או סגור ב־`{ceterum}`"
+
+[diagnostics.E0373]
+message = "ערך מקרה לא חוקי"
+help = "השתמש בביטוי מקרה חוקי"
+
+[diagnostics.E0374]
+message = "`∴` אינו מותר בעמדה זו"
+help = "השתמש ב־`∴` רק בחיבור גוף ביטוי קומפקטי"
+
+[diagnostics.E0375]
+message = "`{ergo}` מיועד לגופים בני משפט יחיד בלבד"
+help = "השתמש ב־`∴` בין חתימת `{clausura}` לגופה"
+
+[diagnostics.E0376]
+message = "ביטוי לא חוקי"
+help = "בדוק תחביר ביטוי"
+
+[diagnostics.E0377]
+message = "מדיניות קריאה שייכת בתוך סוגריים משולשים, לא אחרי הקריאה"
+help = "כתוב את המדיניות בתוך סוגריים משולשים לפני הארגומנטים, למשל `f<via sum>(x)`"
+
+[diagnostics.E0378]
+message = "מפרידי התקרה `⌈` ו־`⌉` סוגרים תקרה; `⌈x⌋` אינה צורת עיגול"
+help = "כתוב `⌊x⌉` לעיגול לשלם הקרוב, שוויונות לשכן הזוגי; כתוב `⌈x⌉` לתקרה או `⌊x⌋` לרצפה"
+
+[diagnostics.E0379]
+message = "גוף ביטוי של למבדה אינו יכול להיות בלוק פקודות"
+help = "החלף את גוף הלמבדה, כולל ∴ אם קיים, ב־: {fac_body}"
+
+[diagnostics.E0381]
+message = "ה־ASCII `{operator}` אינו אופרטור השוואה; השוואה נכתבת `{glyph}`"
+help = "כתוב `{glyph}` עבור `{operator}` (`≼` ו־`≽` לצורות הלא־מקפידות); `<` ו־`>` הם סוגריים משולשים גנריים בלבד"
+
+[diagnostics.E0382]
+message = "תנאי ערך אינו יכול להופיע בתוך תנאי ערך אחר"
+help = "העבר את הבחירות למשפטי `{si}`/`{sin}` או `{discerne}`, או השתמש בפונקציית עזר שמחזירה כל ערך"
+
+[diagnostics.E0383]
+message = "תחביר התנאי `c ? a : b` הוסר"
+help = "כתוב `{ubi} c {ergo} a {secus} b` לתנאי הערך"
+
+[diagnostics.E0384]
+message = "תחביר התנאי `c yields a else b` הוסר"
+help = "כתוב `{ubi} c {ergo} a {secus} b` לתנאי הערך"
+
+[diagnostics.E0385]
+message = "האפס המטופס של טיפוס נכתב `Type` ואחריו סוגריים מסולסלות ריקות; צורת הטיפוס העירומה הוצאה משימוש"
+help = "כתוב את האפס כטיפוס ואחריו סוגריים מסולסלות ריקות"
+
+[diagnostics.E0386]
+message = "בנאי ביטוי־טיפוס מותרים רק בעמדות אחסון"
+help = "קשר תחילה את הבנאי: `let tf32[2, 3] a ←` הטיפוס `tf32[2, 3]` ואחריו סוגריים מסולסלות ריקות"
+
+[diagnostics.E0387]
+message = "האפס המטופס קיים רק לטיפוסי tensor, vector ו־matrix; טיפוס אוסף כגון list אינו נתבע"
+help = "כתוב טיפוס tensor, vector או matrix ואחריו סוגריים מסולסלות ריקות, או בנה את האוסף עם ליטרל"
+
+[diagnostics.E0388]
+message = "המרה מסיימת את הביטוי, ולכן אופרטור אינו יכול לבוא אחריה כאן"
+help = "עטוף את ההמרה והחל את האופרטור על תוצאתה: `(x ↦ float) / 1.0e9`"
+
+[diagnostics.E0389]
+message = "רמז המרה אינו בא אחרי היעד בסוגריים משולשים"
+help = "כתוב את הרמז כסעיף via אחרי היעד: `{lista}<b8, {magnitudo} 16> via le`"
+
+[diagnostics.E0390]
+message = "רמז המרה אינו ארגומנט טיפוס"
+help = "כתוב את הרמז כסעיף via אחרי היעד: `u32 via le`, `ascii<{magnitudo} 8> via hex`, `{littera} via code`"
+
+[diagnostics.E0391]
+message = "השתמש ב־⊥ לברירת מחדל של המרה"
+help = "השתמש ב־⊥; `⁇` מיועד רק לאיחוד ערכים ריקים"
+
+[diagnostics.E0392]
+message = "`{via}` דורש רמז המרה אחריו"
+help = "הוסף רמז חוקי אחרי `{via}`, למשל `x ↦ u32 via hex`"
+
+[diagnostics.E0393]
+message = "`⇇` אינו משתשלשל"
+help = "כתוב `target ⇇ value` אחד לכל משפט; ל־`⇇` אין תוצאה להשתלשלות"
+
+[diagnostics.E0394]
+message = "ברירת המחדל `⊥` באה אחרי קריאה שעלולה להיכשל או המרה `↦ T` או `↤`"
+help = "שים `⊥` מיד אחרי קריאה שעלולה להיכשל (`⇥`) או המרה (`↦`/`↤`), או השתמש ב־{capta} לבדיקת השגיאה; לערך רשותי או מפתח map/list חסר, השתמש ב־`.get(k) {vel} default` במקום זאת"
+
+[diagnostics.E0395]
+message = "ביטוי או מפיץ עם `⇥` או נותן ברירת מחדל עם `⊥`, לעולם לא שניהם"
+help = "השאר `⊥` לנתיב חלופי, או הסר אותו והפץ את השגיאה מפונקציה עם ערוץ שגיאה `⇥`"
+
+[diagnostics.E0396]
+message = "`{glyph}` הוא אופרטור מכפלה פנימית שהוצא משימוש (הוחלף ב־`{replacement}`)"
+help = "כתוב `{replacement}` (U+22C5 DOT OPERATOR) במקום `{glyph}` (U+00B7 MIDDLE DOT)"
+
+[diagnostics.E0397]
+message = "נדרש ביטוי"
+help = "ספק ביטוי חוקי בעמדה זו"
+
+[diagnostics.E0398]
+message = "צורת הביטוי של ad אינה יכולה לכלול בלוק"
+help = "השתמש ב־ad `route` (פותח) ↦ T בלי בלוק"
+
+[diagnostics.E0399]
+message = "הביטוי חורג ממגבלת המפרסר של {limit} אופרטורים"
+help = "פצל את הביטוי לקישורים בעלי שם"
+
+[diagnostics.E0400]
+message = "`{glyph}` הוא אופרטור קיצון שהוצא משימוש (הוחלף ב־`{replacement}`)"
+help = "כתוב `{replacement}` עבור `{glyph}`"
+
+[diagnostics.E0401]
+message = "`¶` אינו משתשלשל"
+help = "עצב פעם אחת; שים בסוגריים כדי לעצב טקסט מעוצב"
+
+[diagnostics.E0402]
+message = "מפרט העיצוב `¶` חייב להיות ליטרל מחרוזת"
+help = "כתוב את המפרט במרכאות, כמו `x ¶ \".2\"`; מפרט מחושב אינו מותר"
+
+[diagnostics.E0403]
+message = "ביטוי מיון או צמצום אינו יכול להיות מקור לולאה"
+help = "קשר אותו לשם תחילה, ואז לולאה על השם: `let list<int> ys ← sort via asc from xs`, ואז `for from ys let x`"
+
+[diagnostics.E0404]
+message = "`{glyph}` הוא אופרטור שהוצא משימוש; השלילה של `≡` נכתבת `{replacement}`"
+help = "כתוב `{replacement}` עבור `{glyph}`; לכל גליף שלילה אותו מספר קווים כמו לגליף שהוא שולל (`≡`/`≢`, `≅`/`≇`, `≈`/`≉`)"
+
+[diagnostics.E0405]
+message = "המקור מקונן עמוק יותר ממגבלת המפרסר של {limit}"
+help = "פצל את הביטוי לקישורים בעלי שם"
+
+[diagnostics.E0406]
+message = "`{glyph}` הוא אופרטור סדר שהוצא משימוש (הוחלף ב־`{replacement}`)"
+help = "כתוב `{replacement}` במקום `{glyph}`"
+
+[diagnostics.E0407]
+message = "`{praefixum}(expression)` הוצא משימוש"
+help = "כתוב קבוע: `{fixum} T NAME = {praefixum}` ואחריו בלוק שמסתיים ב־`{redde}` ואז ערך"
+
+[diagnostics.E0408]
+message = "`⇥` מציין טיפוס שגיאה ליציאה חלופית, לא ערך ברירת מחדל"
+help = "כתוב `↦ T ⊥ value` (או `↤ … ⊥ value`); `⇥` לעולם אינו מקבל ערך"
+
+[diagnostics.E0409]
+message = "`{nihil}` אינו ערך ה־null; ערך ה־null הוא `{replacement}`"
+help = "כתוב `{replacement}` לערך ה־null; `{nihil}` מציין רק את טיפוס ה־null"
+
+[diagnostics.E0410]
+message = "`{glyph}` הוא אופרטור שיקוף שהוצא משימוש (הוחלף ב־`{replacement}`)"
+help = "כתוב `{replacement}` לשיקוף tensor כסיומת"
+
+[diagnostics.E0411]
+message = "מילת המפתח `{keyword}` אינה מוצהרת על משטח קורא זה"
+help = "השתמש ב־`{expected}` ללוקאל הקורא של קובץ זה"
+
+[diagnostics.E0412]
+message = "ליטרל לא חוקי"
+help = "בדוק את צורת הליטרל"
+
+[diagnostics.E0413]
+message = "אופרטור לא חוקי"
+help = "בדוק מיקום אופרטור ואופרנדים"
+
+[diagnostics.E0414]
+message = "קבוצה לא סגורה"
+help = "סגור את מפריד הקיבוץ"
+
+[diagnostics.E0415]
+message = "ארגומנט קריאה לא חוקי"
+help = "בדוק תחביר ארגומנט קריאה"
+
+[diagnostics.E0416]
+message = "גישה לחבר לא חוקית"
+help = "בדוק תחביר גישה לחבר"
+
+[diagnostics.E0417]
+message = "יעד השמה לא חוקי"
+help = "הקצה רק ליעדי השמה חוקיים"
+
+[diagnostics.E0418]
+message = "טיפוס לא חוקי"
+help = "בדוק תחביר טיפוס"
+
+[diagnostics.E0419]
+message = "סוכר רוחב מרוכב `cf32` / `cf64` אינו יכול לקבל צורות סוגריים מרובעות"
+help = "כתוב `cf32` או `cf64` בלי סוגריים מרובעות; השתמש ב־`tensor<cf32, [...]>` ל־tensor מרוכב בעל צורה"
+
+[diagnostics.E0420]
+message = "`⊨` בודק טיפוסים; `{value}` הוא ערך"
+help = "השווה ערכים עם משפחת השוויון: `≡` (מקפיד), `≅` (מקודם־מדויק), `≈` (מעורפל); לבדיקת טיפוס ה־null כתוב `x ⊨ {type}`"
+
+[diagnostics.E0421]
+message = "נדרש שם טיפוס"
+help = "התחל את הטיפוס במזהה, _, או טיפוס פונקציה"
+
+[diagnostics.E0422]
+message = "האריטיות של `{iuncta}` {count} חורגת מהמקסימום 16"
+help = "הקטן את האריטיות של {iuncta} ל־16 או פחות, או הצהר מחלקה לשדות נוספים"
+
+[diagnostics.E0423]
+message = "סוכר {lista} הוא l+רוחב עירום בלבד"
+help = "השתמש ב־{lista}<...> לצורת סוגריים משולשים"
+
+[diagnostics.E0424]
+message = "לסוכר {lista} אין צורת סוגריים מרובעות"
+help = "השתמש בסוכר tensor למאגרי צורה"
+
+[diagnostics.E0425]
+message = "סוכר matrix דורש צורת סוגריים מרובעות דו־ממדית"
+help = "כתוב סוכר matrix כ־mf32[4, 4]"
+
+[diagnostics.E0426]
+message = "המקור מקונן עמוק יותר ממגבלת המפרסר של {limit}"
+help = "פרק טיפוסים מקוננים לכינויי טיפוס בעלי שם"
+
+[diagnostics.E0427]
+message = "`{value}` הוא ערך ה־null, לא טיפוס"
+help = "טיפוס ה־null הוא `{type}`; כתוב `{type}` במקום שנדרש טיפוס"
+
+[diagnostics.E0428]
+message = "`?` אינו סיומת טיפוס שמצרף ערך ריק (הוחלף ב־`{replacement}`)"
+help = "כתוב טיפוסים שמצרפים ערך ריק בצורת האיחוד `{replacement}`"
+
+[diagnostics.E0429]
+message = "`{form}` הוא איות טיפוס מספרי שהוצא משימוש"
+help = "כתוב `{bare}`, לא `{form}`; סמן רוחב הוא טיפוס בפני עצמו"
+
+[diagnostics.E0430]
+message = "{fractus} מפורמטר מצפה ל־2 או 3 פרמטרים בסוגריים מרובעות (`[E, M]` או `[S, E, M]`), התקבל {count}"
+help = "כתוב `{fractus}[E, M]` לפורמט עם סימן (למשל `{fractus}[4, 3]`) או `{fractus}[S, E, M]` עם ספירת סיביות סימן `0` או `1` (למשל `{fractus}[0, 8, 0]`)"
+
+[diagnostics.E0431]
+message = "{signatus} מפורמטר מצפה לרוחב אחד בסוגריים מרובעות, התקבל {count}"
+help = "כתוב `{signatus}[W]` עם רוחב אחד"
+
+[diagnostics.E0432]
+message = "חלופת {promissum} חייבת להשתמש בחץ השגיאה `⇥`, לא בחץ ההחזרה `→`"
+help = "כתוב את הזרוע החלופית עם `⇥`"
+
+[diagnostics.E0433]
+message = "טווח דורש את שני הקצוות"
+help = "כתוב את שני הקצוות עם רווחים: `0 ‥ 8` או `0 … 7`; ∞ או -∞ לקצה פתוח"
+
+[diagnostics.E0434]
+message = "סוכר `{sugar}` משתמש בתחביר צורת סוגריים מרובעות"
+help = "השתמש בסוגריים מרובעות לסוכר רוחב, לא בסוגריים משולשים"
+
+[diagnostics.E0435]
+message = "`∩` אינו יכול לבוא אחרי חור `∪` בטיפוס"
+help = "`∪` עירום הוא חור טיפוס; השתמש בטיפוסים קונקרטיים לפני `∩`, כמו `A ∩ B`"
+
+[diagnostics.E0436]
+message = "`∪` אינו יכול לבוא אחרי חור `∪` בטיפוס"
+help = "השתמש ב־`∪` עירום לבדו כחור טיפוס, או כתוב איבר אחרי איחוד בינארי: `A ∪ B`"
+
+[diagnostics.E0437]
+message = "סוכר vector משתמש ברוחב בסוגריים מרובעות"
+help = "השתמש ב־`vector<f32, size 4>` או בקיצור `vf32[4]`"
+
+[diagnostics.E0438]
+message = "הטיפוס `{type}` אינו מוצהר על משטח קורא זה"
+help = "השתמש באיות הטיפוס שהוצהר בלוקאל הקורא של קובץ זה{?expected|: `|`}"
+
+[diagnostics.E0439]
+message = "הערת טיפוס לא חוקית"
+help = "בדוק צורת הערת טיפוס"
+
+[diagnostics.E0440]
+message = "פרמטרי טיפוס לא סגורים"
+help = "סגור את רשימת פרמטרי הטיפוס ב־`>`"
+
+[diagnostics.E0441]
+message = "שדה ייבוא כפול `{field}`"
+help = "כל שדה ייבוא יכול להופיע פעם אחת; הסר את השדה החוזר"
+
+[diagnostics.E0442]
+message = "לא ניתן להסיק שם ייבוא מ־{path}"
+help = "ספק נתיב מקור שאינו ריק; אם לא ניתן להסיק את שמו, הוסף קישור מפורש אחרי הנתיב"
+
+[diagnostics.E0443]
+message = "`{privata}` על ייבואים הוסר; ייבואים אינם מייצאים מחדש כברירת מחדל"
+help = "הסר את הסמן, או השתמש ב־{publica} לייצוא מחדש"
+
+[diagnostics.E0444]
+message = "ייבוא יעד נותן שם לקישור שלו; לא מוסק דבר מהמפרט"
+help = "כתוב שם קישור אחרי המפרט"
+
+[diagnostics.E0445]
+message = "`{target}` אינו שם יעד"
+help = "כתוב שם יעד מ־`faber targets`; האם התכוונת ל־`{suggestion}`?"
+
+[diagnostics.E0446]
+message = "נראות ייבוא לא חוקית"
+help = "השתמש ב־{publica}"
+
+[diagnostics.E0447]
+message = "רשומת ייבוא דורשת מקור {ex}"
+help = "הוסף {ex} = \"path\" לרשומת הייבוא"
+
+[diagnostics.E0448]
+message = "ייבוא כללי אינו יכול גם לתת שם לקישור"
+help = "השתמש ב־{omnia} לבדו, או ב־{nomen}/{ut} לייבוא בעל שם"
+
+[diagnostics.E0449]
+message = "שדה ייבוא לא ידוע"
+help = "השתמש ב־{ex}, {visibilitas}, {nomen}, {ut}, או {omnia}"
+
+[diagnostics.E0450]
+message = "שדה הייבוא `{field}` אינו מוצהר על משטח קורא זה"
+help = "השתמש ב־`{expected}` ללוקאל הקורא של קובץ זה"
+
+[diagnostics.E0451]
+message = "תקציר SHA-256 של מקטע base64 אינו תואם למטען"
+help = "חשב מחדש את תקציר ה־`sha256:` למטען מקטע ה־base64"
+
+[diagnostics.E0452]
+message = "לכותרת מקטע base64 חסר תקציר ה־`sha256:` שלה"
+help = "הוסף אסימון תקציר `sha256:<hex>` לסמן המקטע `+++ base64`"
+
+[diagnostics.E0453]
+message = "קובץ המקור מתחיל בסימן סדר בתים UTF-8"
+help = "שמור את קובץ המקור כ־UTF-8 רגיל בלי סימן סדר בתים"
+
+[diagnostics.E0454]
+message = "סמן מקטע כפול בקובץ המקור"
+help = "הסר או מזג את מקטע ה־`+++` הכפול"
+
+[diagnostics.E0455]
+message = "מקטע `+++ faber` ריק"
+help = "הוסף קוד מקור בתוך מקטע `+++ faber` או הסר את המקטע הריק"
+
+[diagnostics.E0456]
+message = "מקטע `+++ faber test` ריק"
+help = "הוסף בדיקות בתוך מקטע `+++ faber test` או הסר את המקטע הריק"
+
+[diagnostics.E0457]
+message = "מטען base64 לא חוקי במקטע"
+help = "ודא שגוף המקטע מכיל נתוני base64 חוקיים"
+
+[diagnostics.E0458]
+message = "כותרת frontmatter ב־TOML לא חוקית"
+help = "תקן את תחביר ה־TOML בתוך מקטע ה־frontmatter"
+
+[diagnostics.E0459]
+message = "סמן מקטע `+++` פגום"
+help = "השתמש בסמן חוקי כגון `+++ toml`, `+++ faber`, או `+++ text stdout`"
+
+[diagnostics.E0460]
+message = "סמן מקטע אינו מותר בתוך כותרת `+++` מורשת"
+help = "סגור את כותרת ה־`+++` לפני התחלת מקטע אחר"
+
+[diagnostics.E0461]
+message = "לקובץ מקור רב־מקטעים חסר מקטע `+++ faber`"
+help = "הוסף מקטע `+++ faber` שמכיל את קוד התוכנית"
+
+[diagnostics.E0462]
+message = "קובץ המקור חורג מהגודל המרבי הנתמך"
+help = "פצל את קובץ המקור למודולים קטנים יותר"
+
+[diagnostics.E0463]
+message = "סמן `+++` עירום תועה מחוץ לכותרת"
+help = "הסר את שורת ה־`+++` העירומה או החלף אותה בסמן מקטע בעל שם"
+
+[diagnostics.E0464]
+message = "לא ניתן לסגור מקטע `+++ toml` בסמן `+++` עירום"
+help = "התחל את המקטע הבא בסמן בעל שם כגון `+++ faber`"
+
+[diagnostics.E0465]
+message = "כותרת `+++ toml` חייבת להופיע בשורה הראשונה"
+help = "העבר את מקטע `+++ toml` לשורה 1 של הקובץ"
+
+[diagnostics.E0466]
+message = "פורמט זרם לא ידוע בסמן מקטע"
+help = "השתמש באחד מ־`text`, `json`, `jsonl`, או `base64`"
+
+[diagnostics.E0467]
+message = "שם מקטע לא ידוע בסמן `+++`"
+help = "השתמש במקטע מוכר כגון `toml`, `faber`, `faber test`, או מקטע זרם"
+
+[diagnostics.E0468]
+message = "כותרת `+++` מורשת לא סגורה"
+help = "הוסף שורת `+++` סוגרת או עבור ל־`+++ toml` ואחריו `+++ faber`"
+
+[diagnostics.E0469]
+message = "הערה אינה בעמדת צירוף חוקית"
+help = "הצב הערות לפני משפט, הצהרה או חבר; או מיד לפני `}` הסוגר של בלוק או סוף הקובץ"
+
+[diagnostics.E0470]
+message = "בניית החבילה נכשלה"
+help = "בדוק את אבחון בניית החבילה הקודם ותקן את המודול או רשומת המניפסט הכושלים"
+
+[diagnostics.E0471]
+message = "פעולת התקן {code} נכשלה: {detail}"
+help = "בדוק את עובדות ההתקן, העובד, המשאב או התקציב הנקובים לפני ניסיון חוזר"
+
+[diagnostics.E0472]
+message = "שגיאת מהדר התקן פנימית {code}: {detail}"
+help = "דווח על כשל המהדר הפנימי הזה עם פרטי ההתקן והתוכנית"
+
+[diagnostics.E0473]
+message = "פעולת התקן {code} נכשלה: {detail}"
+help = "בדוק את עובדות ההתקן, העובד, המשאב או התקציב הנקובים לפני ניסיון חוזר"
+
+[diagnostics.E0474]
+message = "פעולת התקן {code} נכשלה: {detail}"
+help = "בדוק את עובדות ההתקן, העובד, המשאב או התקציב הנקובים לפני ניסיון חוזר"
+
+[diagnostics.E0475]
+message = "{detail}"
+help = "בדוק את עובדות ההתקן, העובד, המשאב או התקציב הנקובים לפני ניסיון חוזר"
+
+[diagnostics.E0476]
+message = "פעולת התקן {code} נכשלה: {detail}"
+help = "בדוק את עובדות ההתקן, העובד, המשאב או התקציב הנקובים לפני ניסיון חוזר"
+
+[diagnostics.E0477]
+message = "פעולת התקן {code} נכשלה: {detail}"
+help = "בדוק את עובדות ההתקן, העובד, המשאב או התקציב הנקובים לפני ניסיון חוזר"
+
+[diagnostics.E0478]
+message = "פעולת התקן {code} נכשלה: {detail}"
+help = "בדוק את עובדות ההתקן, העובד, המשאב או התקציב הנקובים לפני ניסיון חוזר"
+
+[diagnostics.E0479]
+message = "פעולת התקן {code} נכשלה: {detail}"
+help = "בדוק את עובדות ההתקן, העובד, המשאב או התקציב הנקובים לפני ניסיון חוזר"
+
+[diagnostics.E0480]
+message = "פעולת התקן {code} נכשלה: {detail}"
+help = "בדוק את עובדות ההתקן, העובד, המשאב או התקציב הנקובים לפני ניסיון חוזר"
+
+[diagnostics.E0481]
+message = "פעולת התקן {code} נכשלה: {detail}"
+help = "בדוק את עובדות ההתקן, העובד, המשאב או התקציב הנקובים לפני ניסיון חוזר"
+
+[diagnostics.E0482]
+message = "פעולת התקן {code} נכשלה: {detail}"
+help = "בדוק את עובדות ההתקן, העובד, המשאב או התקציב הנקובים לפני ניסיון חוזר"
+
+[diagnostics.E0483]
+message = "פעולת התקן {code} נכשלה: {detail}"
+help = "בדוק את עובדות ההתקן, העובד, המשאב או התקציב הנקובים לפני ניסיון חוזר"
+
+[diagnostics.E0484]
+message = "{step} עם `{compiler}` נכשל: {detail}"
+help = "מהדר ה־C דחה את היחידה שנפלטה; הפירוט הוא הפלט של המהדר עצמו"
+
+[diagnostics.E0485]
+message = "בניית חבילת C דורשת מהדר C (`cc`, `gcc` או `clang`) ב־PATH, ולא נמצא אף אחד"
+help = "התקן GCC או Clang, או ודא שאחד מ־`cc`, `gcc`, `clang` נמצא ב־PATH, ואז בנה שוב"
+
+[diagnostics.E0486]
+message = "{step} עם `{compiler}` נכשל: {detail}"
+help = "מהדר ה־C לא יכול לקשר את הבינארי; הפירוט הוא הפלט של המקשר עצמו"
+
+[diagnostics.E0487]
+message = "לא ניתן היה להמשיג את סביבת הריצה המוטמעת של C: {detail}"
+help = "בינארי faber זה מטמיע את כותרת סביבת הריצה של C; דווח על הכשל כפגם אריזה"
+
+[diagnostics.E0488]
+message = "תצורת האשכול אינה חוקית: {detail}"
+help = "בדוק זהויות עובדים, מחלקות התקן, מספרי מחיצות ותקציבי משאבים"
+
+[diagnostics.E0489]
+message = "החוזה דורש יעד `{required}`, אך היעד שנבחר הוא `{target}`"
+help = "בחר את יעד הביצוע הנדרש של החוזה; עיצוב מקור וסריאליזציית HIR שומרים על ההערה"
+
+[diagnostics.E0490]
+message = "גרעין קורא את `{buffer}` לפני שאוחסן בו ערך כלשהו"
+help = "העבר ערך פנימה, או מלא את ה־tensor בקריאת גרעין מוקדמת יותר לפני הקריאה"
+
+[diagnostics.E0491]
+message = "גרעינים אלה תלויים זה בזה: `{writer}` כותב ו־`{reader}` קורא{?buffer| את אותו `|`}"
+help = "{?writer_at|הכתיבה ב־|; }{?reader_at|הקריאה ב־|; }תן לערך tensor משלו בין שתי הקריאות, או סדר מחדש את הקריאות כך שהקריאה תתרחש לפני הכתיבה"
+
+[diagnostics.E0492]
+message = "הגרעין `{kernel}` משתמש בצורה שהתקן {device} אינו יכול לשגר"
+help = "בדוק את פרמטרי הגרעין וגופו מול הצורות שהתקן שנבחר תומך בהן, או בחר התקן אחר"
+
+[diagnostics.E0493]
+message = "הגרעין `{kernel}` מערבב פעולות שהתקן {device} אינו יכול לשגר בנפרד"
+help = "פצל את הגרעין כך שכל קריאה תכסה פעולה אחת, או הרץ את החבילה על התקן שתומך בשילוב"
+
+[diagnostics.E0494]
+message = "פעולת התקן {code} נכשלה: {detail}"
+help = "בדוק את עובדות ההתקן, העובד, המשאב או התקציב הנקובים לפני ניסיון חוזר"
+
+[diagnostics.E0495]
+message = "התקן {device} נכשל בעת הרצת תוכנית זו: {reason}"
+help = "הסיבה מציינת מה החזיר ההתקן; בדוק את ההתקן ואת קלטי הגרעין, ואז הרץ שוב"
+
+[diagnostics.E0496]
+message = "התקן {device} מסרב לתוכנית זו: {reason}"
+help = "הסיבה מציינת את מגבלות ההתקן; שנה את התוכנית או בחר התקן אחר"
+
+[diagnostics.E0497]
+message = "יעד EVM אינו תומך ב־{shape} ({reason})"
+help = "השתמש רק בתת־קבוצת evm_entry הסקלרית החסומה; ליעד ניסיוני זה אין משטח חבילה או ביצוע"
+
+[diagnostics.E0498]
+message = "MIR לא חוקי: חריגה ממגבלת המימוש של שדות מחלקה מיושמים (64)"
+help = "גרף שדות המחלקה המיושמת אינו נסגר: שדה מחלקה גנרי מיישם את המחלקה שלו על הרכב שנבנה מפרמטרי המחלקה עצמה, כך שכל מעבר החלפה היה מפנימי יישום גדול יותר; כתוב מחדש את טיפוס השדה כך שהיישומים הנגישים יישארו סופיים"
+
+[diagnostics.E0499]
+message = "MIR לא חוקי: לצורה גנרית בזמן ריצה אין עד נושא פורמלי יציב"
+help = "העבר את הגדלים בזמן ריצה כארגומנטי גודל מפורשים בקריאה, כגון `conv<size A, size B>(raw)`, או תן לניתן־לקריאה פרמטר שנושא את ההיקף; ההיקף בטיפוס התוצאה לבדו אינו נושא"

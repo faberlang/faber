@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::same_union_duplicate_variant_rejected_by_full_pipeline"
+locale = "la"
+diagnostics = ["E0559"]
+
++++ faber
+discretio A { X, X }

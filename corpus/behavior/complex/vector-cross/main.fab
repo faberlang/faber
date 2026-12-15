@@ -1,0 +1,26 @@
++++ toml
+origin = "complex vector cross product"
+locale = "en"
+
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+main {
+    let vector<cf64, [3]> a ← [1.0 + 1.0 ⅈ, 0.0 + 0.0 ⅈ, 0.0 + 0.0 ⅈ] ↦ vector<cf64, [3]>
+    let vector<cf64, [3]> b ← [0.0 + 0.0 ⅈ, 1.0 + 1.0 ⅈ, 0.0 + 0.0 ⅈ] ↦ vector<cf64, [3]>
+    let vector<cf64, [3]> z ← [0.0 + 0.0 ⅈ, 0.0 + 0.0 ⅈ, 1.0 + 0.0 ⅈ] ↦ vector<cf64, [3]>
+    console.out ⇇ "§\n"(a.cross(b) ⋅ z)
+    console.out ⇇ "§\n"(b.cross(a) ⋅ z)
+    let vector<f32, [3]> x ← [1.0, 0.0, 0.0] ↦ vector<f32, [3]>
+    let vector<f32, [3]> y ← [0.0, 1.0, 0.0] ↦ vector<f32, [3]>
+    let vector<f32, [3]> rz ← [0.0, 0.0, 1.0] ↦ vector<f32, [3]>
+    console.out ⇇ "§\n"(x.cross(y) ⋅ rz)
+}
+
++++ text stdout
+0.0 + 2.0i
+0.0 - 2.0i
+1.0

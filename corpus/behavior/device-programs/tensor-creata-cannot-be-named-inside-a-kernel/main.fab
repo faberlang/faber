@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/faber/src/package/device/runtime_extent_gaps_test.rs::tensor_construction_cannot_be_named_inside_a_kernel"
+locale = "en"
+diagnostics = ["E0505"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn probe(tf32[4] x) → tf32[4] {
+    return tensor.creata<tf32[4]>(0.0)
+}
+
+main {
+    let tf32[4] x ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    let tf32[4] y ← probe(x)
+    console.out ⇇ "§\n"(y)
+}

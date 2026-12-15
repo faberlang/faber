@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/diverging_guard_narrowing_test.rs::continue_guard_does_not_narrow_past_the_loop"
+locale = "la"
+diagnostics = ["E0539"]
+
++++ faber
+functio f(textus ∪ nihil y, lista<numerus> xs) → numerus {
+    itera ex xs sit x {
+        si y ⊨ nihil { perge }
+    }
+
+    redde y.longitudo()
+}

@@ -1,0 +1,158 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# A kernel that declares `⇥ text` throws a constant text on the device.
+#
+#   faber run --device metal radix/corpus/acceptance/c4-kernel-throw -- <rows> <cols> <mode>
+#
+# `scale` doubles every cell and throws at any negative cell.
+# On the device a lane that sees a negative value writes the fault site (lowest
+# lane wins) and leaves the body; the host delivers the ONE text to the handler
+# of the enclosing `fac omnia ... cape`. `--device cpu` runs the throw on the
+# host and prints the same lines.
+#
+# mode 0: no negative cell (the normal result is printed)
+# mode 1: several negative cells, caught by `fac omnia`
+# mode 2: several negative cells, caught by a plain `fac`
+# mode 3: several negative cells, thrown through a `⇥ string` function and
+#         uncaught in main (the run aborts with the thrown text)
+# mode 4: several negative cells; the `fac omnia` body reads a cell of the
+#         faulted output right after the call. The fault is delivered at that
+#         host read, so the read never completes and prints nothing (the
+#         handler prints the text).
+# mode 5: several negative cells; the checked region `do device ... catch`
+#         launches the throwing kernel twice. The faults run to the block
+#         exit and the handler prints the lowest lane's text ONCE.
+# mode 6: no negative cell; the same checked region runs clean and the
+#         handler does not fire.
+#
+# Two throw sites: "very negative lane" (site 0) is hit only by the LAST row's
+# first cell; "negative lane" (site 1) by flat cells 3 and 4, which are lower
+# lanes. The delivered error is the lowest lane's, so the later site's text
+# wins on every device.
+#
+# Shapes need at least 4 columns (the negative cells sit at [0, 3], [0, 4] and
+# [rows - 1, 0]).
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-kernel-throw -- 4 6 1
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+# Reference rows=4 cols=6 mode=1: negative cells make the `⇥ text`
+# kernel throw, the `do all` catch boundary prints the caught text and
+# the program still exits 0. Mode 0 (the clean scale) and the remaining
+# modes stay device-workflow.
+@ public
+kernel scale<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → void ⇥ string {
+    for from src at [i, j] thread lane let v {
+        if v + 2.5 ≺ 0.0 {
+            throw "very negative lane"
+        }
+
+        if v ≺ 0.0 {
+            throw "negative lane"
+        }
+
+        dst[[i, j]] ← v * 2.0
+    }
+}
+
+fn summed<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → void ⇥ string {
+    scale(src, mut dst)
+}
+
+@ cli { name = "c4-kernel-throw" }
+@ operand { type = int, binding = rows }
+@ operand { type = int, binding = cols }
+@ operand { type = int, binding = mode }
+main args args {
+    let int rows ← args.rows
+    let int cols ← args.cols
+    let int mode ← args.mode
+    let size R ← rows
+    let size C ← cols
+    mut tensor<f32, [size R, size C]> src ← tf32[size R, size C] {}
+
+    for exclusive rows let i {
+        for exclusive cols let j {
+            src[[i, j]] ← (i * cols + j + 1) ↦ f32
+        }
+    }
+
+    if mode ≻ 0 {
+        if mode ≺ 6 {
+            # Several negative cells: flat 3, 4 and 20 when the shape has them.
+            src[[0, 3]] ← -1.0
+            src[[0, 4]] ← -2.0
+            src[[rows - 1, 0]] ← -3.0
+        }
+    }
+
+    mut tensor<f32, [size R, size C]> dst ← tf32[size R, size C] {}
+
+    if mode ≺ 2 {
+        do all {
+            scale(src, mut dst)
+        }
+        catch err {
+            console.out ⇇ "§\n"( err)
+        }
+    }
+    else {
+        if mode ≡ 2 {
+            do {
+                scale(src, mut dst)
+            }
+            catch err {
+                console.out ⇇ "§\n"( err)
+            }
+        }
+        else {
+            if mode ≡ 3 {
+                summed(src, mut dst)
+                console.out ⇇ "§\n"( "unreached")
+            }
+            else {
+                if mode ≻ 4 {
+                    do device {
+                        scale(src, mut dst)
+                        scale(src, mut dst)
+                    }
+                    catch err {
+                        console.out ⇇ "§\n"( err)
+                    }
+                }
+                else {
+                    do all {
+                        scale(src, mut dst)
+                        console.out ⇇ "§\n"( dst[[0, 0]])
+                    }
+                    catch err {
+                        console.out ⇇ "§\n"( err)
+                    }
+                }
+            }
+        }
+    }
+
+    if mode ≡ 0 {
+        console.out ⇇ "§\n"( dst[[rows - 1, cols - 1]])
+    }
+
+    if mode ≡ 6 {
+        console.out ⇇ "§\n"( dst[[rows - 1, cols - 1]])
+    }
+
+    console.out ⇇ "§\n"( "done")
+}
+
++++ text stdout
+negative lane
+done

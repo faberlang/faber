@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/loop_shape_test.rs::copia_adde_in_loop_over_same_set_is_rejected"
+locale = "la"
+diagnostics = ["E1192"]
+
++++ faber
+incipit {
+    varia copia<numerus> s ← vacua
+
+    itera ex s sit x {
+        s.adde(x)
+    }
+}

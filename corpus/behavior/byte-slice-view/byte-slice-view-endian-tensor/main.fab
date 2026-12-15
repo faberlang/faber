@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<b8> raw ← |ff 2a 00 00 00 00 00 00 07 ee|
+    let tensor<u32, [1]> little ← raw.slice<size 4>(1) ↦ tensor<u32, [1]> via le
+    let tensor<u32, [1]> big ← raw.slice<size 4>(5) ↦ tensor<u32, [1]> via be
+    console.out ⇇ "§\n"(little[0])
+    console.out ⇇ "§\n"(big[0])
+}
+
++++ text stdout
+42
+7

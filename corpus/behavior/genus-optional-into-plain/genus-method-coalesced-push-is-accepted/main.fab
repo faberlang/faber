@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/genus_optional_into_plain_test.rs::genus_method_coalesced_push_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Box<T> {
+    varia lista<T> head = vacua
+
+    functio copia(T ceterum) → lista<T> {
+        varia lista<T> out ← vacua
+        out.appende(ego.head.accipe(0) vel ceterum)
+        redde out
+    }
+}

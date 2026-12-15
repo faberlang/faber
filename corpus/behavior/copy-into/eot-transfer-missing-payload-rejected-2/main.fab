@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::eot_transfer_missing_payload_rejected"
+locale = "la"
+diagnostics = ["E0393"]
+
++++ faber
+output ⇇ "a" ⇇

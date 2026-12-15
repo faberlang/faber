@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-module/src/locale_test.rs::annotation_target_and_deprecation_sugar_seals_use_installed_packs"
+locale = "la"
+diagnostics = ["E0411"]
+
++++ faber
+@ nondum true "later"
+functio probe() {}

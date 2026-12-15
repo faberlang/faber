@@ -1,0 +1,34 @@
++++ toml
+locale = "en"
+category = "device-program"
+summary = "Empty RoPE input still rejects a mismatched angle table."
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "geometry_shape_not_covered"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+const size D = 4
+
+@ public
+kernel rope<size T, size N, size R, size P>(i32 pos, tensor<f32, [T, N]> x, tensor<f32, [R, P, 3]> table) → tensor<f32, [T, N]> {
+    return x.rope<size D>(pos, table)
+}
+
+fn runtime(int value) → int {
+    return value
+}
+
+main {
+    let size T ← runtime(0)
+    let size N ← runtime(6)
+    let size R ← runtime(1)
+    let size P ← runtime(2)
+    let tensor<f32, [T, N]> x ← tf32[T, N] {}
+    let tensor<f32, [R, P, 3]> table ← tf32[R, P, 3] {}
+    let tensor<f32, [T, N]> y ← rope<size T, size N, size R, size P>(0, x, table)
+    print y
+}

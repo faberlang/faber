@@ -1,0 +1,288 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `rms_norm(axis 1)`, `layer_norm(axis 1)` and `softmax()` over rows at literal
+# shapes (one row, a few rows, a warp's worth of rows) normalize every element:
+# the host checks each element against an f64 reference within the kernel
+# tolerance. Each form writes into a `mut` output, with the epsilon a literal in
+# the kernel and a kernel scalar, on the default and the `relaxed` math tiers.
+@ kernel
+@ public
+fn fill_rows<size R, size C>(mut tensor<f32, [R, C]> f) → void {
+    for from f at [r, c] thread lane let old {
+        f[[r, c]] ← ((r * 7 + c * 3) % 11 ↦ f32) * 0.25 - 1.0
+    }
+}
+
+@ kernel
+@ public
+fn fill_gamma<size C>(mut tensor<f32, [C]> g) → void {
+    for from g at [c] thread lane let old {
+        g[[c]] ← (c % 7 ↦ f32) * 0.25 + 0.5
+    }
+}
+
+@ kernel
+@ public
+fn rms_literal_eps<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, mut tensor<f32, [R, C]> o) → void {
+    o ⇇ x.rms_norm(axis 1, 0.00001, g)
+}
+
+@ kernel
+@ public
+fn rms_scalar_eps<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, f32 eps, mut tensor<f32, [R, C]> o) → void {
+    o ⇇ x.rms_norm(axis 1, eps, g)
+}
+
+@ kernel relaxed
+@ public
+fn rms_scalar_eps_relaxed<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, f32 eps, mut tensor<f32, [R, C]> o) → void {
+    o ⇇ x.rms_norm(axis 1, eps, g)
+}
+
+@ kernel
+@ public
+fn rms_scalar_eps_after<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, mut tensor<f32, [R, C]> o, f32 eps) → void {
+    o ⇇ x.rms_norm(axis 1, eps, g)
+}
+
+@ kernel relaxed
+@ public
+fn rms_norm_rows<size T, size D>(tensor<f32, [T, D]> rrx, tensor<f32, [D]> rrw, mut tensor<f32, [T, D]> rro, f32 rreps) → void {
+    rro ⇇ rrx.rms_norm(axis 1, rreps, rrw)
+}
+
+@ kernel
+@ public
+fn layer_scalar_eps<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, f32 eps, mut tensor<f32, [R, C]> o) → void {
+    o ⇇ x.layer_norm(axis 1, eps, g)
+}
+
+@ kernel relaxed
+@ public
+fn layer_scalar_eps_relaxed<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, f32 eps, mut tensor<f32, [R, C]> o) → void {
+    o ⇇ x.layer_norm(axis 1, eps, g)
+}
+
+@ kernel
+@ public
+fn layer_scalar_eps_after<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, mut tensor<f32, [R, C]> o, f32 eps) → void {
+    o ⇇ x.layer_norm(axis 1, eps, g)
+}
+
+@ kernel relaxed
+@ public
+fn layer_scalar_eps_after_relaxed<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, mut tensor<f32, [R, C]> o, f32 eps) → void {
+    o ⇇ x.layer_norm(axis 1, eps, g)
+}
+
+@ kernel
+@ public
+fn lane_scalar_before<size N>(tensor<f32, [N]> a, f32 s, mut tensor<f32, [N]> o) → void {
+    for from a at [i] thread lane let v {
+        o[[i]] ← v * s + 1.0
+    }
+}
+
+@ kernel
+@ public
+fn lane_scalar_after<size N>(tensor<f32, [N]> a, mut tensor<f32, [N]> o, f32 s) → void {
+    for from a at [i] thread lane let v {
+        o[[i]] ← v * s + 1.0
+    }
+}
+
+@ kernel
+@ public
+fn soft<size R, size C>(tensor<f32, [R, C]> x, mut tensor<f32, [R, C]> o) → void {
+    o ⇇ x.softmax()
+}
+
+@ kernel relaxed
+@ public
+fn soft_relaxed<size R, size C>(tensor<f32, [R, C]> x, mut tensor<f32, [R, C]> o) → void {
+    o ⇇ x.softmax()
+}
+
+# Elements outside abs <= 1e-5 + 1e-4 * abs(want). `form` 0 is RMS norm, 1 is
+# layer norm, 2 is softmax.
+fn check_lane<size N>(tensor<f32, [N]> a, tensor<f32, [N]> o, f32 s) → int {
+    mut int bad ← 0
+
+    for exclusive N let i {
+        let f64 want ← (a[[i]] ↦ f64) * (s ↦ f64) + 1.0
+
+        if ((o[[i]] ↦ f64) - want).abs() ≻ 0.00001 + 0.0001 * want.abs() {
+            bad ← bad + 1
+        }
+    }
+
+    return bad
+}
+
+fn check<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, tensor<f32, [R, C]> o, int form) → int {
+    mut int bad ← 0
+
+    for exclusive R let r {
+        mut f64 sum ← 0.0
+        mut f64 sumsq ← 0.0
+        mut f64 top ← -1.0e30
+
+        for exclusive C let c {
+            let f64 v ← x[[r, c]] ↦ f64
+            sum ← sum + v
+            sumsq ← sumsq + v * v
+
+            if v ≻ top {
+                top ← v
+            }
+        }
+
+        let f64 n ← C ↦ f64
+        let f64 mean ← sum / n
+        mut f64 centered ← 0.0
+        mut f64 total ← 0.0
+
+        for exclusive C let c {
+            let f64 v ← x[[r, c]] ↦ f64
+            centered ← centered + (v - mean) * (v - mean)
+            total ← total + (v - top).exp()
+        }
+
+        let f64 rms ← 1.0 / (sumsq / n + 0.00001).sqrt()
+        let f64 inv ← 1.0 / (centered / n + 0.00001).sqrt()
+
+        for exclusive C let c {
+            let f64 v ← x[[r, c]] ↦ f64
+            let f64 gc ← g[[c]] ↦ f64
+            mut f64 want ← 0.0
+
+            if form ≡ 0 {
+                want ← v * rms * gc
+            }
+            elif form ≡ 1 {
+                want ← (v - mean) * inv * gc
+            }
+            else {
+                want ← (v - top).exp() / total
+            }
+
+            if ((o[[r, c]] ↦ f64) - want).abs() ≻ 0.00001 + 0.0001 * want.abs() {
+                bad ← bad + 1
+            }
+        }
+    }
+
+    return bad
+}
+
+# Every form writes a fresh zeroed output, so an element a kernel leaves
+# unwritten reads as a mismatch rather than as an earlier form's result.
+fn all_forms<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g) → void {
+    mut tensor<f32, [R, C]> o1 ← tf32[R, C] {}
+    rms_literal_eps(x, g, mut o1)
+    console.out ⇇ "§\n"(check(x, g, o1, 0))
+    mut tensor<f32, [R, C]> o2 ← tf32[R, C] {}
+    rms_scalar_eps(x, g, 0.00001, mut o2)
+    console.out ⇇ "§\n"(check(x, g, o2, 0))
+    mut tensor<f32, [R, C]> o3 ← tf32[R, C] {}
+    rms_scalar_eps_relaxed(x, g, 0.00001, mut o3)
+    console.out ⇇ "§\n"(check(x, g, o3, 0))
+    mut tensor<f32, [R, C]> o4 ← tf32[R, C] {}
+    layer_scalar_eps(x, g, 0.00001, mut o4)
+    console.out ⇇ "§\n"(check(x, g, o4, 1))
+    mut tensor<f32, [R, C]> o5 ← tf32[R, C] {}
+    layer_scalar_eps_relaxed(x, g, 0.00001, mut o5)
+    console.out ⇇ "§\n"(check(x, g, o5, 1))
+    mut tensor<f32, [R, C]> o6 ← tf32[R, C] {}
+    soft(x, mut o6)
+    console.out ⇇ "§\n"(check(x, g, o6, 2))
+    mut tensor<f32, [R, C]> o7 ← tf32[R, C] {}
+    soft_relaxed(x, mut o7)
+    console.out ⇇ "§\n"(check(x, g, o7, 2))
+    mut tensor<f32, [R, C]> o8 ← tf32[R, C] {}
+    rms_scalar_eps_after(x, g, mut o8, 0.00001)
+    console.out ⇇ "§\n"(check(x, g, o8, 0))
+    mut tensor<f32, [R, C]> o9 ← tf32[R, C] {}
+    rms_norm_rows(x, g, mut o9, 0.00001)
+    console.out ⇇ "§\n"(check(x, g, o9, 0))
+    mut tensor<f32, [R, C]> o10 ← tf32[R, C] {}
+    layer_scalar_eps_after(x, g, mut o10, 0.00001)
+    console.out ⇇ "§\n"(check(x, g, o10, 1))
+    mut tensor<f32, [R, C]> o11 ← tf32[R, C] {}
+    layer_scalar_eps_after_relaxed(x, g, mut o11, 0.00001)
+    console.out ⇇ "§\n"(check(x, g, o11, 1))
+}
+
+main {
+    mut tensor<f32, [960]> g ← tf32[960] {}
+    fill_gamma(mut g)
+
+    mut tensor<f32, [6, 960]> x6 ← tf32[6, 960] {}
+    fill_rows(mut x6)
+    all_forms(x6, g)
+
+    mut tensor<f32, [1, 960]> x1 ← tf32[1, 960] {}
+    fill_rows(mut x1)
+    all_forms(x1, g)
+
+    mut tensor<f32, [32, 960]> x32 ← tf32[32, 960] {}
+    fill_rows(mut x32)
+    all_forms(x32, g)
+
+    mut tensor<f32, [64]> lane_in ← tf32[64] {}
+    mut tensor<f32, [64]> lane_before ← tf32[64] {}
+    mut tensor<f32, [64]> lane_after ← tf32[64] {}
+
+    for exclusive 64 let i {
+        lane_in[[i]] ← ((i * 7 + 3) % 11 ↦ f32) * 0.25 - 1.0
+    }
+
+    lane_scalar_before(lane_in, 0.5, mut lane_before)
+    lane_scalar_after(lane_in, mut lane_after, 0.5)
+    console.out ⇇ "§\n"(check_lane(lane_in, lane_before, 0.5))
+    console.out ⇇ "§\n"(check_lane(lane_in, lane_after, 0.5))
+}
+
++++ text stdout
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0

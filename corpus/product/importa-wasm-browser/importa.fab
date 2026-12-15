@@ -1,0 +1,17 @@
++++ toml
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+importa ex "./auxilium"
+
+incipit {
+    console.out ⇇ "§\n"(auxilium.saluta(41))
+}
+
++++ text stdout
+42

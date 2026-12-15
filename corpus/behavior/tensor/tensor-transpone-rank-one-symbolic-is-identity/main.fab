@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::tensor_transpone_rank_one_symbolic_is_identity"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio transpose_rank1_sym<magnitudo R>(tensor<f32, [R]> v) → tensor<f32, [R]> {
+    redde v.transpose().materialize()
+}
+
+console.out ⇇ "§\n"("rank-one transpose body ok")

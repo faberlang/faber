@@ -1,0 +1,12 @@
++++ toml
+locale = "la"
+diagnostics = ["E0873"]
+
++++ faber
+genus Capsa {
+    varia copia<numerus> res
+}
+
+functio aequa(Capsa a, Capsa b) → bivalens {
+    redde a ≡ b
+}

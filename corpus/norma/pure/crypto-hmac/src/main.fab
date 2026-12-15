@@ -1,0 +1,44 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Pure-module proof for norma:crypto hmac/digest against RFC 4231 (E20).
+# Output must match under `faber run` and a `faber build` Rust binary.
+
+import from "norma:crypto"
+
+import from "norma:encoding"
+
+import from "norma:text"
+
+main {
+    # RFC 4231 test case 2: key "Jefe", data "what do ya want for nothing?"
+    console.out ⇇ "§\n"( encoding.hex(crypto.hmac<via sha256>(text.encode("Jefe"), text.encode("what do ya want for nothing?"))))
+    console.out ⇇ "§\n"( encoding.hex(crypto.hmac<via sha512>(text.encode("Jefe"), text.encode("what do ya want for nothing?"))))
+    console.out ⇇ "§\n"( encoding.hex(crypto.hmac<via sha384>(text.encode("Jefe"), text.encode("what do ya want for nothing?"))))
+    console.out ⇇ "§\n"( encoding.hex(crypto.digest<via sha256>(text.encode("abc"))))
+
+    # RFC 4231 test case 6: key longer than both 64-byte and 128-byte blocks.
+    mut list<u8> long_key_u8 ← []
+
+    for exclusive 131 let ? {
+        long_key_u8.append(170)
+    }
+
+    let list<b8> long_key ↤ long_key_u8
+    let list<b8> msg ← text.encode("Test Using Larger Than Block-Size Key - Hash Key First")
+    assert encoding.hex(crypto.hmac<via sha256>(long_key, msg)) ≡ "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+    assert encoding.hex(crypto.hmac<via sha384>(long_key, msg)) ≡ "4ece084485813e9088d2c63a041bc5b44f9ef1012a2b588f3cd11f05033ac4c60c2ef6ab4030fe8296248df163f44952"
+    assert encoding.hex(crypto.hmac<via sha512>(long_key, msg)) ≡ "80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f3526b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598"
+}
+
++++ text stdout
+5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843
+164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737
+af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649
+ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad

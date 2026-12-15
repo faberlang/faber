@@ -1,0 +1,11 @@
++++ toml
+locale = "la"
+diagnostics = ["E0547"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit littera c ← 'A'
+    console.out ⇇ "§\n"(c.digit(1))
+}

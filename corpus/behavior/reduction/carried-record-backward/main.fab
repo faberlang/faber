@@ -1,0 +1,34 @@
++++ toml
+locale = "en"
+summary = "A carried record can call a backward companion and a pure step."
+
+[case.targets.clif-jit]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ radix { lane = "air" }
+@ radix backward "loss_backward"
+fn loss(tf32[2] x) → f32 {
+    return x.sum()
+}
+
+fn step(f32 value, tf32[2] gradient) → f32 {
+    return value + gradient[[0]]
+}
+
+main {
+    let tf32[2] x ← [1.0, 2.0] ↦ tensor<f32, [2]>
+    let record<value: f32> initial ← { value = 0.0 }
+    let record<value: f32> result ← reduce exclusive 2 carry initial as state let i {
+        let _ gradients ← loss_backward(x, null, 1.0)
+        return { value = step(state.value, gradients[0]) }
+    }
+    console.out ⇇ "§\n"(result.value)
+}
+
++++ text stdout
+2.0

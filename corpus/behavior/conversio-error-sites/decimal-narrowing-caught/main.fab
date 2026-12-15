@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn narrow(d64 input) → u8 {
+    do {
+        return input ↦ u8 via half_even
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+        return 7
+    }
+}
+
+main {
+    let d64 bad ← 300.7
+    let d64 good ← 42.0
+    console.out ⇇ "§\n"(narrow(bad))
+    console.out ⇇ "§\n"(narrow(good))
+}
+
++++ text stdout
+[ERR017] decimal to integer conversion out of range
+7
+42

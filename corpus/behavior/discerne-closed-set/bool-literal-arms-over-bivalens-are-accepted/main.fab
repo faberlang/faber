@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/discerne_closed_set_test.rs::bool_literal_arms_over_bivalens_are_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio probe(bivalens b) → vacuum {
+    discerne b {
+        casu verum {
+            tacet
+        }
+        casu falsum {
+            tacet
+        }
+    }
+}

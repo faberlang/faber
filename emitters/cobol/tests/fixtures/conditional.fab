@@ -1,0 +1,56 @@
++++ toml
+locale = "en"
+
++++ faber
+fn odd(int n) → bool {
+    print "odd?"
+    return n % 2 ≡ 1
+}
+
+fn pick(int n) → int {
+    return n ≻ 0 ✓ n * 2 ✗ 0 - n
+}
+
+main {
+    let int a ← 7
+    let int b ← a ≽ 5 ✓ a - 5 ✗ a + 5
+    print b
+    print pick(4)
+    print pick(-4)
+    let bool big ← a ≻ 5 ✓ a ≺ 10 ✗ false
+
+    if big {
+        print "big"
+    }
+
+    if a ≻ 100 and odd(a) {
+        print "never"
+    }
+
+    if a ≻ 1 and odd(a) {
+        print "odd and large"
+    }
+
+    if a ≻ 100 or odd(a) {
+        print "odd or huge"
+    }
+
+    if a ≺ 100 or odd(a) {
+        print "small"
+    }
+
+    mut int steps ← 0
+
+    for exclusive 4 {
+        if ¬(steps ≺ 3 and odd(steps + 1)) { break }
+
+        steps ← steps + 1
+    }
+
+    print steps
+    let bool both ← odd(a) and odd(a + 2)
+    print both
+    assert a ≡ 7
+    assert odd(a) panic "seven is odd"
+    print "asserted"
+}

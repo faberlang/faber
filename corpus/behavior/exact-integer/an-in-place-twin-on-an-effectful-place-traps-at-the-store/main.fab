@@ -1,0 +1,29 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::in_place_twin_on_an_effectful_place_traps_at_the_store"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "does not fit in `u8`"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio idx(numerus n) → numerus {
+    console.out ⇇ "§\n"("idx")
+    redde n
+}
+
+incipit {
+    varia _ xs ← [10, 20, 30] ∷ lista<u8>
+
+    xs[idx(1)].multiplica(1000)
+
+    console.out ⇇ "§\n"(xs[1])
+}
+
++++ text stdout
+idx

@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/policy_float_test.rs::policy_float_narrow_formats_trap_on_rounding_to_infinity"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "inf does not fit in `f16` (declaration of `b`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A value that rounds to infinity in a narrow float format traps at the store.
+# 65504 is the largest finite f16 and 65519 rounds down to it, so that store
+# is unchanged; 65520 is the first value that rounds to infinity and traps.
+main {
+    let trapping<f16> top ← 65504.0
+    let trapping<f16> a ← top + 15.0
+    console.out ⇇ "§\n"( a)
+    let trapping<f16> b ← top + 16.0
+    console.out ⇇ "§\n"( b)
+}
+
++++ text stdout
+65504.0

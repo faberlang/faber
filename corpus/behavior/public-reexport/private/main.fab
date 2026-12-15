@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+diagnostics = ["E0578"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+import from "./facade" let facade
+import from "./producer" let { hidden }
+
+main {
+    console.out ⇇ "§\n"(hidden())
+}

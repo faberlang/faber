@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.targets.clif-jit]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel loss(tf32[2, 3] logits, tensor<i32, [2]> ids) → f32 {
+    return logits.cross_entropy(ids)
+}
+
+main {
+    let tf32[2, 3] logits ← [[1000.0, 1000.0, -1000.0], [1000.0, -1000.0, 1000.0]] ↦ tensor<f32, [2, 3]>
+    let tensor<i32, [2]> ids ← [0, 1] ↦ tensor<i32, [2]>
+    # Shifted rows have two tied maxima: their losses are ln(2) and 2000 + ln(2).
+
+    if (loss(logits, ids) - 1000.693147).abs() ≺ 0.0002 then console.out ⇇ "§\n"("ok")
+}
+
++++ text stdout
+ok

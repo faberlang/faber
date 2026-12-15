@@ -1,0 +1,21 @@
++++ toml
+embed = true
+term = "verte-source-not-constructor"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "incipit_stmt", "expression"]
+category = "conversion"
+canonical = false
+summary = "An unknown value is not a list constructor."
+syntax = "raw ∷ lista<numerus>"
+locale = "la"
+diagnostic = "E1772"
+diagnostics = ["E1772"]
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit ignotum raw ← 1
+    sit _ xs ← raw ∷ lista<numerus>
+}

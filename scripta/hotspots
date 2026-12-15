@@ -1,0 +1,2934 @@
+#!/usr/bin/env python3
+"""Deterministic hotspot finder for Radix Rust crates.
+
+Combines five fast, zero-compile static lenses to surface the highest-leverage
+targets for human or LLM code review and structural refactoring without needing
+to read the entire workspace:
+
+  1. Cognitive complexity & nesting density (via rust-code-analysis-cli plus
+     brace-depth measurement). Subtracts nested named items (local helper fns
+     and local impl blocks) from their enclosing function while keeping
+     anonymous closures folded in, avoiding false positives on local visitor
+     structs and distinguishing flat match dispatch from deeply nested tangles.
+  2. Git churn x complexity (recent commit and bugfix-commit frequency crossed
+     with cognitive load, surfacing complex code that keeps getting patched).
+  3. State-machine / struct-smell scan (structs with scattered bool flags,
+     Option<T> fields, parallel collections, or interior mutability where
+     illegal states may be representable).
+  4. Provability / anti-proof scan (TLA+-style bounded-model-check readiness:
+     torn-state `&mut self` mutations across early exits, manual save/restore,
+     `..Default::default()`, wildcard enum `match` arms, effect/impurity
+     entanglement, random-seed maps, and unproved state machines/continuations).
+  5. File bloat, escape-hatch density, and companion-test gaps (oversized
+     production files, #[allow(clippy::...)] / unwrap / clone counts, and
+     complex modules missing sibling *_test.rs files).
+
+Usage:
+  ./scripta/hotspots [options]
+
+Examples:
+  ./scripta/hotspots --core
+  ./scripta/hotspots --core --lens all --top 15
+  ./scripta/hotspots --crate radix-semantic --brief --top 10
+  ./scripta/hotspots --core --lens nesting --top 20
+  ./scripta/hotspots --core --lens state-machine --top 20
+  ./scripta/hotspots --core --lens provability --top 20
+  ./scripta/hotspots --core --format json > /tmp/hotspots.json
+
+Requires rust-code-analysis-cli on PATH for function-complexity lenses (unless
+--rca-json is given). Install with:
+  cargo install --git https://github.com/mozilla/rust-code-analysis \\
+    --rev 37e5d83c rust-code-analysis-cli
+
+Exit codes:
+  0  report generated
+  2  usage error, missing required tool, or unreadable input
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Iterable
+
+try:
+    import tomllib  # Python 3.11+
+except ImportError:  # pragma: no cover - fallback for older Python 3
+    tomllib = None  # type: ignore[assignment]
+
+DEFAULT_ROOT = Path(__file__).resolve().parent.parent
+
+TEST_BASENAME_SUFFIXES = ("_test.rs", "_tests.rs", ".test.rs", "test_gate.rs")
+TEST_EXACT_BASENAMES = ("test_support.rs", "tests.rs", "test.rs")
+TEST_PATH_SEGMENTS = ("/tests/", "/test_support/", "/testdata/", "/benches/", "/examples/")
+
+FIX_SUBJECT_RE = re.compile(
+    r"\b(?:fix(?:es|ed|ing)?|bug|revert|regression|panic|crash|broken|wrong|"
+    r"race|deadlock|leak|overflow|underflow|soundness|unsound|mismatch|stale|"
+    r"harden|guard)\b",
+    re.IGNORECASE,
+)
+
+MEMBERS_BLOCK_RE = re.compile(
+    r"^\s*members\s*=\s*\[(.*?)\]",
+    re.MULTILINE | re.DOTALL,
+)
+DEFAULT_MEMBERS_BLOCK_RE = re.compile(
+    r"^\s*default-members\s*=\s*\[(.*?)\]",
+    re.MULTILINE | re.DOTALL,
+)
+QUOTED_STR_RE = re.compile(r'"([^"]+)"')
+
+# Rust struct / field scanning patterns applied to comment-and-string-scrubbed source.
+STRUCT_HEAD_RE = re.compile(
+    r"(?:^|\n)[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?struct[ \t]+([A-Za-z_][A-Za-z0-9_]*)"
+)
+COLLECTION_TYPE_RE = re.compile(
+    r"\b(?:FxHashMap|HashMap|BTreeMap|IndexMap|FxHashSet|HashSet|BTreeSet|"
+    r"IndexSet|Vec|VecDeque|SmallVec)\s*<"
+)
+INTERIOR_MUT_RE = re.compile(
+    r"\b(?:Cell|RefCell|Mutex|RwLock|OnceCell|OnceLock|LazyLock|"
+    r"AtomicBool|AtomicUsize|AtomicIsize|AtomicU8|AtomicU16|AtomicU32|AtomicU64|"
+    r"AtomicI8|AtomicI16|AtomicI32|AtomicI64|AtomicPtr)\b"
+)
+OPTION_TYPE_RE = re.compile(r"(?:^|::|\s)Option\s*<")
+BOOL_TYPE_RE = re.compile(r"^\s*bool\s*$")
+ALLOW_ATTR_RE = re.compile(r"#!?\s*\[\s*allow\s*\(")
+CLIPPY_ALLOW_RE = re.compile(r"#!?\s*\[\s*allow\s*\([^)]*clippy::")
+UNWRAP_RE = re.compile(r"\.unwrap\s*\(\s*\)")
+EXPECT_RE = re.compile(r"\.expect\s*\(")
+SELF_EXPECT_RE = re.compile(r"\bself\.expect\s*\(")
+CLONE_RE = re.compile(r"\.clone\s*\(\s*\)")
+PANIC_MACRO_RE = re.compile(r"\b(?:panic|unreachable|todo|unimplemented)!\s*[\(\[\{]")
+CFG_TEST_RE = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
+SCRUB_TRIGGER_RE = re.compile(
+    r'//|/\*|(?<![A-Za-z0-9_])b?r#*"|(?<![A-Za-z0-9_])b"|"|\''
+)
+OWNER_PREFIX_STRIP_RE = re.compile(r"^(?:(?:super|crate|self)::)+")
+
+# Provability / anti-proof scanning patterns applied to comment-and-string-scrubbed source.
+STATE_TYPE_HEAD_RE = re.compile(
+    r"(?:^|\n)[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?(?:enum|struct)[ \t]+([A-Za-z_][A-Za-z0-9_]*)"
+)
+STATE_TYPE_INCLUDE_SUFFIXES = (
+    "State",
+    "Phase",
+    "Mode",
+    "Frame",
+    "Machine",
+    "Ledger",
+    "Ring",
+    "Cursor",
+    "Scheduler",
+    "Tracker",
+    "Latch",
+    "Scope",
+)
+STATE_TYPE_EXCLUDE_SUFFIXES = (
+    "Error",
+    "Fault",
+    "Diagnostic",
+    "Config",
+    "Options",
+    "Report",
+    "Stats",
+    "Metrics",
+    "Summary",
+    "Spec",
+    "Info",
+    "Kind",
+    "Id",
+    "Key",
+    "Header",
+    "Span",
+    "Test",
+)
+FN_HEAD_RE = re.compile(
+    r"(?:^|\n)[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?(?:const[ \t]+)?(?:async[ \t]+)?(?:unsafe[ \t]+)?"
+    r"(?:extern[ \t]+)?fn[ \t]+([A-Za-z_][A-Za-z0-9_]*)"
+)
+MUT_SELF_RE = re.compile(r"&\s*(?:'[A-Za-z_][A-Za-z0-9_]*\s+)?mut\s+self\b")
+OWNED_SELF_RE = re.compile(r"(?<!&)\b(?:mut\s+)?self\b")
+TRANSITION_FN_NAME_RE = re.compile(
+    r"^(?:step|apply|transition|advance|commit|rollback|settle|reset|seal|drain|flush|close|"
+    r"abort|finish|complete|enter_|exit_|push_|pop_|begin_|end_|open_|close_|arm_|disarm_|"
+    r"take_|restore|on_)"
+)
+SELF_FIELD_ASSIGN_RE = re.compile(
+    r"\bself\.([A-Za-z_][A-Za-z0-9_]*)\s*(?:[+\-*/%&|^]|<<|>>)?=(?!=|>)"
+)
+SELF_FIELD_MUT_CALL_RE = re.compile(
+    r"\bself\.([A-Za-z_][A-Za-z0-9_]*)\."
+    r"(?:push|pop|insert|remove|clear|extend|drain|swap|take|replace|truncate|retain|set|"
+    r"push_back|pop_front|pop_back)\s*\("
+)
+EARLY_EXIT_RE = re.compile(r"\?(?!\?)|\breturn\b")
+SAVE_SELF_RE = re.compile(
+    r"\blet\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"
+    r"(?:(?:std::)?mem::replace\s*\(\s*&mut\s+)?self\.([A-Za-z_][A-Za-z0-9_]*)\b"
+)
+DEFAULT_SPREAD_RE = re.compile(
+    r"\.\.\s*(?:Self::default|(?:std::default::)?Default::default)\s*\(\s*\)"
+)
+MATCH_KW_RE = re.compile(r"\bmatch\b")
+IDENT_RE = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\b")
+NUMERIC_PAT_RE = re.compile(r"^-?\d")
+SILENT_WILDCARD_RHS_RE = re.compile(
+    r"^(?:\{\s*\}|\(\s*\)|None|false|true|Ok\s*\(\s*\(\s*\)\s*\)|continue|break|"
+    r"return(?:\s+(?:\(\s*\)|None|false|true|Ok\s*\(\s*\(\s*\)\s*\)))?)\s*$"
+)
+EFFECT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("io", re.compile(r"\b(?:std::fs|std::process|std::net|File::open|File::create|Command::new)\b")),
+    ("env", re.compile(r"\bstd::env::")),
+    ("clock", re.compile(r"\b(?:Instant::now|SystemTime::now)\b")),
+    ("unsafe", re.compile(r"\bunsafe\s*(?:\{|fn\b|impl\b)")),
+    ("ffi", re.compile(r"\bextern\s*(?:\{|fn\b)")),
+    ("global-mut", re.compile(r"\b(?:static\s+mut\b|thread_local!\s*[\(\{])")),
+)
+NONDET_COLLECTION_RE = re.compile(r"\b(?:std::collections::)?Hash(?:Map|Set)\b")
+
+RCA_INSTALL_HINT = (
+    "  cargo install --git https://github.com/mozilla/rust-code-analysis \\\n"
+    "    --rev 37e5d83c rust-code-analysis-cli"
+)
+
+LENSES = (
+    "composite",
+    "cognitive",
+    "nesting",
+    "churn",
+    "state-machine",
+    "provability",
+    "files",
+    "all",
+)
+
+
+class HotspotsError(Exception):
+    """Fail-closed operational error reported on stderr with exit 2."""
+
+
+# ── data models ────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class ChurnInfo:
+    commits: int = 0
+    fix_commits: int = 0
+    recent_subjects: tuple[str, ...] = ()
+
+
+@dataclass
+class FunctionHotspot:
+    crate: str
+    file: str
+    name: str
+    start_line: int
+    end_line: int
+    cognitive: int
+    cyclomatic: int
+    cog_ratio: float
+    ploc: int
+    nargs: int
+    nexits: int
+    mi: float
+    max_depth: int
+    commits: int
+    fix_commits: int
+    has_companion_test: bool
+    has_proof_test: bool
+    composite_score: float
+    churn_score: float
+    nesting_score: float
+    tags: list[str] = field(default_factory=list)
+
+
+@dataclass
+class StructHotspot:
+    crate: str
+    file: str
+    name: str
+    line: int
+    field_count: int
+    bool_fields: int
+    option_fields: int
+    collection_fields: int
+    interior_mut_fields: int
+    commits: int
+    fix_commits: int
+    has_proof_test: bool
+    smell_score: float
+    reasons: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ProvabilityHotspot:
+    crate: str
+    file: str
+    state_types: list[str]
+    transition_fns: int
+    torn_state_fns: list[str]
+    save_restore_count: int
+    default_spread_count: int
+    wildcard_matches: int
+    silent_wildcards: int
+    effect_sites: int
+    effect_kinds: list[str]
+    nondet_collections: int
+    panic_surface: int
+    struct_smell_count: int
+    commits: int
+    fix_commits: int
+    has_proof_test: bool
+    provability_score: float
+    tags: list[str] = field(default_factory=list)
+
+
+@dataclass
+class FileHotspot:
+    crate: str
+    file: str
+    total_lines: int
+    code_lines: int
+    fn_count: int
+    max_cognitive: int
+    sum_cognitive_over_15: int
+    allow_attrs: int
+    clippy_allows: int
+    unwrap_expect: int
+    panic_macros: int
+    clone_calls: int
+    commits: int
+    fix_commits: int
+    has_companion_test: bool
+    has_proof_test: bool
+    file_score: float
+    tags: list[str] = field(default_factory=list)
+
+
+# ── workspace & path helpers ───────────────────────────────────────────────
+
+
+def normalize_rel_path(path_str: str, root: Path) -> str:
+    """Return a forward-slash root-relative path string."""
+    p = Path(path_str)
+    if p.is_absolute():
+        try:
+            return p.resolve().relative_to(root.resolve()).as_posix()
+        except ValueError:
+            return p.as_posix()
+    text = path_str.replace("\\", "/")
+    while text.startswith("./"):
+        text = text[2:]
+    return text
+
+
+def is_test_file(rel_path: str) -> bool:
+    """True when a root-relative path is a test, bench, or example file."""
+    norm = "/" + rel_path.lstrip("/")
+    base = rel_path.rsplit("/", 1)[-1]
+    if base.endswith(TEST_BASENAME_SUFFIXES) or base in TEST_EXACT_BASENAMES:
+        return True
+    if "test_support" in base:
+        return True
+    return any(seg in norm for seg in TEST_PATH_SEGMENTS)
+
+
+def crate_of(rel_path: str) -> str:
+    """Derive the crate name from `crates/<crate>/...` or `runtime/<name>/...`."""
+    parts = rel_path.split("/")
+    if "crates" in parts:
+        idx = parts.index("crates")
+        if idx + 1 < len(parts):
+            return parts[idx + 1]
+    if "runtime" in parts:
+        idx = parts.index("runtime")
+        if idx + 1 < len(parts):
+            return f"runtime/{parts[idx + 1]}"
+    base = parts[-1]
+    return base.rsplit(".", 1)[0] if "." in base else base
+
+
+def _member_crate_name(member_rel: str) -> str:
+    """Convert a workspace member path (`crates/foo`, `runtime/clif`) to its crate name."""
+    parts = member_rel.strip("/").split("/")
+    if len(parts) >= 2 and parts[0] == "crates":
+        return parts[1]
+    if len(parts) >= 2 and parts[0] == "runtime":
+        return f"runtime/{parts[1]}"
+    return member_rel.strip("/")
+
+
+def load_workspace_members(
+    root: Path,
+    *,
+    require_manifest: bool,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Read workspace `members` and `default-members` maps (`crate_name -> rel_dir`)."""
+    manifest = root / "Cargo.toml"
+    if not manifest.is_file():
+        if require_manifest:
+            raise HotspotsError(f"Cargo.toml not found under root: {manifest}")
+        return {}, {}
+    text = manifest.read_text(encoding="utf-8", errors="replace")
+    raw_members: list[str] = []
+    raw_defaults: list[str] = []
+    if tomllib is not None:
+        try:
+            data = tomllib.loads(text)
+            ws = data.get("workspace", {})
+            if isinstance(ws, dict):
+                m = ws.get("members", [])
+                d = ws.get("default-members", [])
+                if isinstance(m, list):
+                    raw_members = [str(entry).strip("/") for entry in m]
+                if isinstance(d, list):
+                    raw_defaults = [str(entry).strip("/") for entry in d]
+        except tomllib.TOMLDecodeError as err:
+            raise HotspotsError(f"failed to parse {manifest}: {err}") from err
+    else:
+        m_match = MEMBERS_BLOCK_RE.search(text)
+        if m_match:
+            raw_members = [entry.strip("/") for entry in QUOTED_STR_RE.findall(m_match.group(1))]
+        d_match = DEFAULT_MEMBERS_BLOCK_RE.search(text)
+        if d_match:
+            raw_defaults = [entry.strip("/") for entry in QUOTED_STR_RE.findall(d_match.group(1))]
+
+    members_map = {_member_crate_name(entry): entry for entry in raw_members if entry}
+    defaults_map = {_member_crate_name(entry): entry for entry in raw_defaults if entry}
+    return members_map, defaults_map
+
+
+def load_core_crates(root: Path) -> set[str]:
+    """Read workspace `default-members` crate names from root Cargo.toml."""
+    _members, defaults = load_workspace_members(root, require_manifest=True)
+    return set(defaults.keys())
+
+
+def discover_rust_files(
+    root: Path,
+    include_tests: bool,
+    search_dirs: list[Path] | None = None,
+) -> list[str]:
+    """Return sorted root-relative `.rs` paths across the selected workspace directories."""
+    if search_dirs is None:
+        dirs = [p for p in (root / "crates", root / "runtime") if p.is_dir()]
+    else:
+        dirs = [p for p in search_dirs if p.exists()]
+    found: set[str] = set()
+    for entry in dirs:
+        if entry.is_file():
+            if entry.suffix == ".rs":
+                rel = entry.relative_to(root).as_posix()
+                if include_tests or not is_test_file(rel):
+                    found.add(rel)
+            continue
+        for path in entry.rglob("*.rs"):
+            rel = path.relative_to(root).as_posix()
+            if not include_tests and is_test_file(rel):
+                continue
+            found.add(rel)
+    return sorted(found)
+
+
+def companion_test_status(root: Path, rel_path: str) -> tuple[bool, bool]:
+    """Check whether a production `.rs` file has a sibling test or proof test."""
+    p = root / rel_path
+    stem = p.stem
+    parent = p.parent
+    has_proof = (parent / f"{stem}_proof_test.rs").is_file()
+    if has_proof:
+        return True, True
+    candidates = (
+        parent / f"{stem}_test.rs",
+        parent / f"{stem}.test.rs",
+        parent / f"{stem}_tests.rs",
+    )
+    if any(c.is_file() for c in candidates):
+        return True, False
+    if stem == "mod":
+        if (parent / "mod_proof_test.rs").is_file():
+            return True, True
+        for name in ("tests.rs", "mod_test.rs", "test.rs"):
+            if (parent / name).is_file():
+                return True, False
+    return False, False
+
+
+# ── Rust lexical scrubber (character- and line-aligned) ───────────────────
+
+
+def _blank_preserving_newlines(segment: str) -> str:
+    """Replace every non-newline character in `segment` with a space."""
+    if "\n" not in segment:
+        return " " * len(segment)
+    return "\n".join(" " * len(part) for part in segment.split("\n"))
+
+
+def scrub_rust_source(source: str) -> str:
+    """Replace Rust comments and string/char literals with spaces, keeping newlines.
+
+    Preserves line numbers and character positions so regex and brace scans
+    never confuse comment text or string literals with real syntax.
+    """
+    out: list[str] = []
+    n = len(source)
+    i = 0
+
+    while i < n:
+        match = SCRUB_TRIGGER_RE.search(source, i)
+        if match is None:
+            out.append(source[i:])
+            break
+
+        start = match.start()
+        if start > i:
+            out.append(source[i:start])
+
+        tok = match.group(0)
+        end = match.end()
+
+        # Line comment // ...
+        if tok == "//":
+            nl = source.find("\n", end)
+            stop = n if nl == -1 else nl
+            out.append(" " * (stop - start))
+            i = stop
+            continue
+
+        # Nested block comment /* ... */
+        if tok == "/*":
+            depth = 1
+            j = end
+            while j < n and depth > 0:
+                if source[j] == "/" and j + 1 < n and source[j + 1] == "*":
+                    depth += 1
+                    j += 2
+                elif source[j] == "*" and j + 1 < n and source[j + 1] == "/":
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            out.append(_blank_preserving_newlines(source[start:j]))
+            i = j
+            continue
+
+        # Raw string r#"..."# or br#"..."#
+        if tok.endswith('"') and len(tok) >= 2 and tok[0] in ("r", "b") and "r" in tok:
+            hashes = tok.count("#")
+            closing = '"' + ("#" * hashes)
+            close_idx = source.find(closing, end)
+            stop = n if close_idx == -1 else close_idx + len(closing)
+            out.append(_blank_preserving_newlines(source[start:stop]))
+            i = stop
+            continue
+
+        # Normal or byte string "..." / b"..."
+        if tok in ('"', 'b"'):
+            j = end
+            while j < n:
+                ch = source[j]
+                if ch == "\\" and j + 1 < n:
+                    j += 2
+                elif ch == '"':
+                    j += 1
+                    break
+                else:
+                    j += 1
+            out.append(_blank_preserving_newlines(source[start:j]))
+            i = j
+            continue
+
+        # Character literal 'a', '\n', '\x7f', '\u{...}' (leave lifetimes like 'a untouched)
+        if tok == "'":
+            if start + 2 < n and source[start + 1] == "\\":
+                j = start + 2
+                while j < n and source[j] not in ("'", "\n"):
+                    j += 1
+                if j < n and source[j] == "'":
+                    out.append(" " * (j - start + 1))
+                    i = j + 1
+                    continue
+            elif start + 2 < n and source[start + 2] == "'" and source[start + 1] != "\n":
+                out.append("   ")
+                i = start + 3
+                continue
+            out.append("'")
+            i = end
+            continue
+
+        out.append(tok)
+        i = end
+
+    return "".join(out)
+
+
+def _find_top_level_open_brace(text: str, start: int) -> int:
+    """Find the opening `{` of a Rust item header, stopping at a top-level `;`.
+
+    Tracks `()` and `[]` nesting so array types like `[u8; 2]` or inline const
+    expressions inside brackets neither terminate the header nor get mistaken
+    for the item body's opening brace.
+    """
+    paren = 0
+    bracket = 0
+    n = len(text)
+    i = start
+    while i < n:
+        ch = text[i]
+        if ch == "(":
+            paren += 1
+        elif ch == ")":
+            if paren > 0:
+                paren -= 1
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]":
+            if bracket > 0:
+                bracket -= 1
+        elif paren == 0 and bracket == 0:
+            if ch == "{":
+                return i
+            if ch == ";":
+                return -1
+        i += 1
+    return -1
+
+
+def find_cfg_test_spans(scrubbed: str) -> list[tuple[int, int]]:
+    """Return character offset spans `(start, end_exclusive)` of inline `#[cfg(test)]` blocks."""
+    spans: list[tuple[int, int]] = []
+    n = len(scrubbed)
+    for match in CFG_TEST_RE.finditer(scrubbed):
+        i = match.end()
+        # Skip whitespace and any stacked attributes before the guarded item.
+        while i < n and scrubbed[i] in " \t\r\n":
+            i += 1
+        while i < n and scrubbed[i] == "#":
+            bracket = 0
+            while i < n:
+                if scrubbed[i] == "[":
+                    bracket += 1
+                elif scrubbed[i] == "]":
+                    bracket -= 1
+                    if bracket <= 0:
+                        i += 1
+                        break
+                i += 1
+            while i < n and scrubbed[i] in " \t\r\n":
+                i += 1
+        # Check if this #[cfg(test)] guards a braced block (mod / fn / impl),
+        # ignoring semicolons inside array/tuple types like `-> [u8; 2]`.
+        brace = _find_top_level_open_brace(scrubbed, i)
+        if brace == -1:
+            continue
+        depth = 0
+        j = brace
+        while j < n:
+            if scrubbed[j] == "{":
+                depth += 1
+            elif scrubbed[j] == "}":
+                depth -= 1
+                if depth == 0:
+                    spans.append((match.start(), j + 1))
+                    break
+            j += 1
+    return spans
+
+
+def cfg_test_line_ranges(scrubbed: str, spans: list[tuple[int, int]] | None = None) -> list[tuple[int, int]]:
+    """Return 1-based inclusive `(start_line, end_line)` ranges for inline `#[cfg(test)]` blocks."""
+    if spans is None:
+        spans = find_cfg_test_spans(scrubbed)
+    ranges: list[tuple[int, int]] = []
+    for start, end in spans:
+        start_line = scrubbed.count("\n", 0, start) + 1
+        end_line = scrubbed.count("\n", 0, max(start, end - 1)) + 1
+        ranges.append((start_line, end_line))
+    return ranges
+
+
+def strip_cfg_test_blocks(scrubbed: str, spans: list[tuple[int, int]] | None = None) -> str:
+    """Blank out inline `#[cfg(test)]` braced blocks from scrubbed source."""
+    if spans is None:
+        spans = find_cfg_test_spans(scrubbed)
+    if not spans:
+        return scrubbed
+    chars = list(scrubbed)
+    for start, end in spans:
+        for k in range(start, end):
+            if chars[k] != "\n":
+                chars[k] = " "
+    return "".join(chars)
+
+
+def _is_inline_test_function(
+    raw_fn: dict,
+    prod_lines: list[str],
+    test_line_ranges: list[tuple[int, int]],
+) -> bool:
+    """True when an RCA function's declaration sits inside a blanked `#[cfg(test)]` span.
+
+    Checks `prod_lines` (which has `#[cfg(test)]` character spans blanked while
+    preserving line numbers) so a production function declared before or after
+    an inline test block on the same line is never dropped.
+    """
+    start_line = int(raw_fn.get("start_line", 0) or 0)
+    if start_line <= 0 or not any(lo <= start_line <= hi for lo, hi in test_line_ranges):
+        return False
+    idx = start_line - 1
+    if idx < 0 or idx >= len(prod_lines):
+        return True
+    base_name = str(raw_fn.get("name", "") or "").rsplit("::", 1)[-1].strip()
+    if base_name and base_name != "<anonymous>":
+        if re.search(rf"\bfn\s+{re.escape(base_name)}\b", prod_lines[idx]):
+            return False
+    return True
+
+
+def _nested_item_header_re(kind: str, name: str) -> re.Pattern[str]:
+    """Build a regex matching the declaration head of a nested named Rust item."""
+    short = OWNER_PREFIX_STRIP_RE.sub("", name.split("<", 1)[0].strip())
+    if kind == "function" and short:
+        return re.compile(rf"\bfn\s+{re.escape(short)}\b")
+    if kind == "impl":
+        return re.compile(r"\bimpl\b")
+    if kind == "trait":
+        return re.compile(rf"\btrait\s+{re.escape(short)}\b" if short else r"\btrait\b")
+    if kind in ("struct", "class"):
+        return re.compile(
+            rf"\b(?:struct|enum)\s+{re.escape(short)}\b" if short else r"\b(?:struct|enum)\b"
+        )
+    return re.compile(r"\b(?:fn|impl|trait|struct|enum|mod)\b")
+
+
+def _blank_nested_item_spans(
+    scrubbed_lines: list[str],
+    start_line: int,
+    end_line: int,
+    excluded_items: Iterable[tuple[str, str, int, int]],
+) -> str:
+    """Return the function's scrubbed slice with nested named items blanked by character span.
+
+    Locates each nested item's declaration header on its start line and blanks
+    only the exact `[header .. matching '}']` character span, preserving any
+    enclosing control-flow braces or statements that share a line with it
+    (including nested items declared on the enclosing function's opening line).
+    """
+    lo = max(0, start_line - 1)
+    hi = min(len(scrubbed_lines), end_line)
+    slice_lines = scrubbed_lines[lo:hi]
+    if not slice_lines:
+        return ""
+    text = "\n".join(slice_lines)
+    items = list(excluded_items)
+    if not items:
+        return text
+
+    # Precompute 0-based char offset of each line inside `text`.
+    line_offsets: list[int] = []
+    pos = 0
+    for ln in slice_lines:
+        line_offsets.append(pos)
+        pos += len(ln) + 1  # +1 for '\n'
+
+    outer_open = text.find("{")
+    chars = list(text)
+    n = len(chars)
+
+    for kind, name, c_start, c_end in items:
+        rel_idx = c_start - start_line
+        if rel_idx < 0 or rel_idx >= len(slice_lines):
+            continue
+        line_start = line_offsets[rel_idx]
+        line_end = line_start + len(slice_lines[rel_idx])
+        # On the outer function's opening line, only search after the outer `{`.
+        search_from = line_start
+        if rel_idx == 0 and outer_open != -1:
+            search_from = max(search_from, outer_open + 1)
+
+        header_re = _nested_item_header_re(kind, name)
+        m = header_re.search(text, search_from, line_end)
+        if m is not None:
+            brace_open = _find_top_level_open_brace(text, m.end())
+            if brace_open != -1:
+                brace_close = _find_matching_brace(text, brace_open)
+                if brace_close != -1:
+                    for k in range(m.start(), min(brace_close + 1, n)):
+                        if chars[k] != "\n":
+                            chars[k] = " "
+                    continue
+
+        # Fallback for synthetic RCA items without matching declaration text:
+        # blank full lines strictly inside the enclosing function.
+        skip_from = max(c_start, start_line + 1)
+        skip_to = min(c_end, end_line)
+        for ln_no in range(skip_from, skip_to + 1):
+            r_idx = ln_no - start_line
+            if 0 <= r_idx < len(slice_lines):
+                s_off = line_offsets[r_idx]
+                e_off = s_off + len(slice_lines[r_idx])
+                for k in range(s_off, min(e_off, n)):
+                    chars[k] = " "
+
+    return "".join(chars)
+
+
+def measure_max_brace_depth(
+    scrubbed_lines: list[str],
+    start_line: int,
+    end_line: int,
+    excluded_items: Iterable[tuple[str, str, int, int]] = (),
+) -> int:
+    """Measure maximum nested brace depth inside a function body (1-based lines).
+
+    The function's own outer `{ ... }` block counts as depth 0; an `if`/`match`/
+    `for`/`while` block directly inside the function body counts as depth 1.
+    Character spans belonging to nested named items (`excluded_items`) are
+    blanked before scanning so local helper functions and visitor impls do not
+    inflate the enclosing function's nesting depth or drop surrounding code.
+    """
+    text = _blank_nested_item_spans(scrubbed_lines, start_line, end_line, excluded_items)
+    depth = 0
+    max_depth = 0
+    started = False
+    for ch in text:
+        if ch == "{":
+            if not started:
+                started = True
+                depth = 0
+            else:
+                depth += 1
+                if depth > max_depth:
+                    max_depth = depth
+        elif ch == "}":
+            if started and depth > 0:
+                depth -= 1
+    return max_depth
+
+
+# ── struct / state-machine smell scanner ──────────────────────────────────
+
+
+def _skip_angle_generics(text: str, pos: int) -> int:
+    """Advance past `<...>` generic parameter lists if present at `pos`."""
+    n = len(text)
+    while pos < n and text[pos] in " \t\r\n":
+        pos += 1
+    if pos >= n or text[pos] != "<":
+        return pos
+    depth = 0
+    while pos < n:
+        ch = text[pos]
+        if ch == "<":
+            depth += 1
+        elif ch == ">":
+            depth -= 1
+            if depth == 0:
+                return pos + 1
+        pos += 1
+    return pos
+
+
+def _find_matching_brace(text: str, open_pos: int) -> int:
+    """Return index of `}` matching `{` at `open_pos`, or -1."""
+    depth = 0
+    for i in range(open_pos, len(text)):
+        ch = text[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+
+def _split_top_level_fields(body: str) -> list[str]:
+    """Split a struct `{ ... }` body into top-level comma-separated field strings."""
+    fields: list[str] = []
+    buf: list[str] = []
+    angle = paren = bracket = brace = 0
+    for ch in body:
+        if ch == "<":
+            angle += 1
+        elif ch == ">":
+            if angle > 0:
+                angle -= 1
+        elif ch == "(":
+            paren += 1
+        elif ch == ")":
+            if paren > 0:
+                paren -= 1
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]":
+            if bracket > 0:
+                bracket -= 1
+        elif ch == "{":
+            brace += 1
+        elif ch == "}":
+            if brace > 0:
+                brace -= 1
+        elif ch == "," and angle == 0 and paren == 0 and bracket == 0 and brace == 0:
+            item = "".join(buf).strip()
+            if item:
+                fields.append(item)
+            buf = []
+            continue
+        buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        fields.append(tail)
+    return fields
+
+
+def _strip_leading_attributes(field_text: str) -> str:
+    """Remove leading `#[...]` attributes from a struct field declaration."""
+    i = 0
+    n = len(field_text)
+    while True:
+        while i < n and field_text[i] in " \t\r\n":
+            i += 1
+        if i + 1 < n and field_text[i] == "#" and field_text[i + 1] == "[":
+            depth = 0
+            i += 1
+            while i < n:
+                if field_text[i] == "[":
+                    depth += 1
+                elif field_text[i] == "]":
+                    depth -= 1
+                    if depth == 0:
+                        i += 1
+                        break
+                i += 1
+            continue
+        break
+    return field_text[i:].strip()
+
+
+def scan_struct_smells(
+    crate: str,
+    rel_path: str,
+    prod_scrubbed: str,
+    churn: ChurnInfo,
+    has_proof_test: bool,
+) -> list[StructHotspot]:
+    """Find braced structs with state-machine or god-struct smells."""
+    results: list[StructHotspot] = []
+    n = len(prod_scrubbed)
+
+    for match in STRUCT_HEAD_RE.finditer(prod_scrubbed):
+        name = match.group(1)
+        pos = _skip_angle_generics(prod_scrubbed, match.end())
+        # Skip optional `where ...` clause before `{` (bail on `(` tuple struct or `;` unit struct).
+        brace_pos = -1
+        i = pos
+        while i < n:
+            ch = prod_scrubbed[i]
+            if ch == "{":
+                brace_pos = i
+                break
+            if ch in (";", "("):
+                break
+            i += 1
+        if brace_pos == -1:
+            continue
+
+        close_pos = _find_matching_brace(prod_scrubbed, brace_pos)
+        if close_pos == -1:
+            continue
+
+        body = prod_scrubbed[brace_pos + 1 : close_pos]
+        raw_fields = _split_top_level_fields(body)
+
+        field_count = 0
+        bool_fields = 0
+        option_fields = 0
+        collection_fields = 0
+        interior_mut_fields = 0
+
+        for raw in raw_fields:
+            cleaned = _strip_leading_attributes(raw)
+            if ":" not in cleaned:
+                continue
+            # Split at the first single `:` (not `::`).
+            colon_idx = -1
+            for k in range(len(cleaned)):
+                if cleaned[k] == ":":
+                    prev_c = cleaned[k - 1] if k > 0 else ""
+                    next_c = cleaned[k + 1] if k + 1 < len(cleaned) else ""
+                    if prev_c != ":" and next_c != ":":
+                        colon_idx = k
+                        break
+            if colon_idx == -1:
+                continue
+            ty = cleaned[colon_idx + 1 :].strip()
+            if not ty:
+                continue
+            field_count += 1
+            if BOOL_TYPE_RE.match(ty):
+                bool_fields += 1
+            if OPTION_TYPE_RE.search(ty):
+                option_fields += 1
+            if COLLECTION_TYPE_RE.search(ty):
+                collection_fields += 1
+            if INTERIOR_MUT_RE.search(ty):
+                interior_mut_fields += 1
+
+        # Filter to genuine state-machine / scattered-state candidates.
+        is_candidate = (
+            bool_fields >= 3
+            or option_fields >= 4
+            or (bool_fields + option_fields) >= 5
+            or collection_fields >= 4
+            or (interior_mut_fields >= 2 and field_count >= 5)
+            or (field_count >= 12 and (bool_fields + option_fields >= 3))
+        )
+        if not is_candidate:
+            continue
+
+        line_no = prod_scrubbed.count("\n", 0, match.start(1)) + 1
+        reasons: list[str] = []
+        if bool_fields >= 3:
+            reasons.append(f"{bool_fields} bool flags")
+        if option_fields >= 3:
+            reasons.append(f"{option_fields} Option fields")
+        if collection_fields >= 4:
+            reasons.append(f"{collection_fields} parallel collections")
+        if interior_mut_fields >= 2:
+            reasons.append(f"{interior_mut_fields} interior-mut fields")
+        if field_count >= 12:
+            reasons.append(f"{field_count} total fields")
+        if not reasons:
+            reasons.append(f"{bool_fields} bools + {option_fields} Options")
+
+        base_smell = (
+            bool_fields * 3.5
+            + option_fields * 2.5
+            + max(0, collection_fields - 2) * 2.0
+            + interior_mut_fields * 3.0
+            + max(0, field_count - 10) * 0.75
+        )
+        churn_mult = 1.0 + 0.25 * math.log2(1 + churn.commits + 2 * churn.fix_commits)
+        proof_mult = 1.0 if has_proof_test else 1.15
+        score = round(base_smell * churn_mult * proof_mult, 1)
+
+        results.append(
+            StructHotspot(
+                crate=crate,
+                file=rel_path,
+                name=name,
+                line=line_no,
+                field_count=field_count,
+                bool_fields=bool_fields,
+                option_fields=option_fields,
+                collection_fields=collection_fields,
+                interior_mut_fields=interior_mut_fields,
+                commits=churn.commits,
+                fix_commits=churn.fix_commits,
+                has_proof_test=has_proof_test,
+                smell_score=score,
+                reasons=reasons,
+            )
+        )
+
+    return results
+
+
+# ── provability / anti-proof scanner (TLA+-style readiness) ──────────────
+
+
+def _is_state_type_name(name: str) -> bool:
+    """True when an enum/struct name indicates explicit state or continuation tracking."""
+    if not name or any(name.endswith(sfx) for sfx in STATE_TYPE_EXCLUDE_SUFFIXES):
+        return False
+    return any(name.endswith(sfx) for sfx in STATE_TYPE_INCLUDE_SUFFIXES)
+
+
+def _scan_state_types(prod_scrubbed: str, struct_smells: list[StructHotspot]) -> list[str]:
+    """Collect distinct state-machine / continuation type names declared in a file."""
+    names: set[str] = {s.name for s in struct_smells}
+    for match in STATE_TYPE_HEAD_RE.finditer(prod_scrubbed):
+        name = match.group(1)
+        if _is_state_type_name(name):
+            names.add(name)
+    return sorted(names)
+
+
+def _is_prefix(short: tuple[int, ...], full: tuple[int, ...]) -> bool:
+    return len(short) <= len(full) and full[: len(short)] == short
+
+
+def _stacks_at_offsets(body: str, offsets: list[int]) -> dict[int, tuple[int, ...]]:
+    """Compute the enclosing `{` offset stack for each requested character offset in `body`."""
+    if not offsets:
+        return {}
+    targets = sorted(set(offsets))
+    t_idx = 0
+    t_len = len(targets)
+    stack: list[int] = []
+    result: dict[int, tuple[int, ...]] = {}
+    for pos, ch in enumerate(body):
+        while t_idx < t_len and targets[t_idx] == pos:
+            result[pos] = tuple(stack)
+            t_idx += 1
+        if t_idx >= t_len:
+            break
+        if ch == "{":
+            stack.append(pos)
+        elif ch == "}":
+            if stack:
+                stack.pop()
+    while t_idx < t_len:
+        result[targets[t_idx]] = tuple(stack)
+        t_idx += 1
+    return result
+
+
+def _fn_has_torn_state(body: str) -> bool:
+    """True when a `&mut self` body mutates >=2 distinct fields across an interleaved early exit.
+
+    Uses brace-stack dominance so branch-local early returns (e.g.
+    `if cond { self.a = 1; return Ok(()); } self.b = 2;`) are not flagged, while
+    mutations performed before a `?` or guard-return that precedes another field
+    mutation on the continuation path are flagged.
+    """
+    muts: list[tuple[int, str]] = []
+    for match in SELF_FIELD_ASSIGN_RE.finditer(body):
+        muts.append((match.start(), match.group(1)))
+    for match in SELF_FIELD_MUT_CALL_RE.finditer(body):
+        muts.append((match.start(), match.group(1)))
+    if len({f for _, f in muts}) < 2:
+        return False
+
+    exits: list[tuple[int, str]] = [
+        (m.start(), m.group(0)) for m in EARLY_EXIT_RE.finditer(body)
+    ]
+    if not exits:
+        return False
+
+    muts.sort(key=lambda item: item[0])
+    min_mut = muts[0][0]
+    max_mut = muts[-1][0]
+    candidate_exits = [(pos, tok) for pos, tok in exits if min_mut < pos < max_mut]
+    if not candidate_exits:
+        return False
+
+    offsets = [pos for pos, _ in muts] + [pos for pos, _ in candidate_exits]
+    stacks = _stacks_at_offsets(body, offsets)
+
+    for e_pos, e_tok in candidate_exits:
+        e_stack = stacks[e_pos]
+        prior: list[tuple[str, tuple[int, ...]]] = []
+        for m_pos, m_field in muts:
+            if m_pos >= e_pos:
+                break
+            m_stack = stacks[m_pos]
+            if _is_prefix(m_stack, e_stack):
+                prior.append((m_field, m_stack))
+        if not prior:
+            continue
+        for m_pos, m_field in muts:
+            if m_pos <= e_pos:
+                continue
+            m2_stack = stacks[m_pos]
+            if not _is_prefix(m2_stack, e_stack):
+                continue
+            for p_field, p_stack in prior:
+                if p_field == m_field:
+                    continue
+                if e_tok == "?" or _is_prefix(p_stack, m2_stack):
+                    return True
+    return False
+
+
+def _count_save_restores(body: str) -> int:
+    """Count manual `let prev = self.field ...; self.field = prev;` save/restore pairs."""
+    seen_pairs: set[tuple[str, str]] = set()
+    for match in SAVE_SELF_RE.finditer(body):
+        var_name = match.group(1)
+        field_name = match.group(2)
+        pair = (var_name, field_name)
+        if pair in seen_pairs:
+            continue
+        restore_re = re.compile(
+            rf"\bself\.{re.escape(field_name)}\s*=\s*{re.escape(var_name)}\b"
+        )
+        if restore_re.search(body, match.end()):
+            seen_pairs.add(pair)
+    return len(seen_pairs)
+
+
+def _scan_functions_provability(prod_scrubbed: str) -> tuple[int, int, list[str], int]:
+    """Scan functions for mut-self count, transition-method count, torn-state fns, and save/restores."""
+    mut_self_fns = 0
+    transition_fns = 0
+    torn_state_fns: list[str] = []
+    torn_seen: set[str] = set()
+    save_restore_count = 0
+
+    for match in FN_HEAD_RE.finditer(prod_scrubbed):
+        fn_name = match.group(1)
+        open_brace = _find_top_level_open_brace(prod_scrubbed, match.end())
+        if open_brace == -1:
+            continue
+        close_brace = _find_matching_brace(prod_scrubbed, open_brace)
+        if close_brace == -1:
+            continue
+
+        header = prod_scrubbed[match.end() : open_brace]
+        paren_open = header.find("(")
+        params = ""
+        if paren_open != -1:
+            depth = 0
+            for idx in range(paren_open, len(header)):
+                ch = header[idx]
+                if ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0:
+                        params = header[paren_open + 1 : idx]
+                        break
+
+        is_mut_self = bool(MUT_SELF_RE.search(params))
+        is_owned_self = bool(OWNED_SELF_RE.search(params)) and not is_mut_self
+        if is_mut_self:
+            mut_self_fns += 1
+        if (is_mut_self or is_owned_self) and TRANSITION_FN_NAME_RE.match(fn_name):
+            transition_fns += 1
+
+        body = prod_scrubbed[open_brace + 1 : close_brace]
+        if is_mut_self:
+            save_restore_count += _count_save_restores(body)
+            if fn_name not in torn_seen and _fn_has_torn_state(body):
+                torn_seen.add(fn_name)
+                torn_state_fns.append(fn_name)
+
+    return mut_self_fns, transition_fns, sorted(torn_state_fns), save_restore_count
+
+
+def _strip_match_guard(pattern: str) -> str:
+    """Return the pattern head before any top-level `if` guard."""
+    paren = bracket = brace = 0
+    n = len(pattern)
+    i = 0
+    while i < n:
+        ch = pattern[i]
+        if ch == "(":
+            paren += 1
+        elif ch == ")":
+            if paren > 0:
+                paren -= 1
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]":
+            if bracket > 0:
+                bracket -= 1
+        elif ch == "{":
+            brace += 1
+        elif ch == "}":
+            if brace > 0:
+                brace -= 1
+        elif (
+            paren == 0
+            and bracket == 0
+            and brace == 0
+            and pattern.startswith("if", i)
+            and (i == 0 or not (pattern[i - 1].isalnum() or pattern[i - 1] == "_"))
+            and (i + 2 == n or not (pattern[i + 2].isalnum() or pattern[i + 2] == "_"))
+        ):
+            return pattern[:i].strip()
+        i += 1
+    return pattern.strip()
+
+
+def _split_top_level_pipes(pattern: str) -> list[str]:
+    """Split a match pattern on top-level `|` alternatives."""
+    parts: list[str] = []
+    buf: list[str] = []
+    paren = bracket = brace = 0
+    for ch in pattern:
+        if ch == "(":
+            paren += 1
+        elif ch == ")":
+            if paren > 0:
+                paren -= 1
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]":
+            if bracket > 0:
+                bracket -= 1
+        elif ch == "{":
+            brace += 1
+        elif ch == "}":
+            if brace > 0:
+                brace -= 1
+        elif ch == "|" and paren == 0 and bracket == 0 and brace == 0:
+            parts.append("".join(buf).strip())
+            buf = []
+            continue
+        buf.append(ch)
+    parts.append("".join(buf).strip())
+    return parts
+
+
+def _parse_match_arms(match_body: str) -> list[tuple[str, str]]:
+    """Parse top-level `(pattern, rhs)` pairs from a scrubbed `match { ... }` body."""
+    arms: list[tuple[str, str]] = []
+    n = len(match_body)
+    i = 0
+    while i < n:
+        while i < n and match_body[i] in " \t\r\n,":
+            i += 1
+        if i >= n:
+            break
+        # Find top-level `=>` separating pattern and arm body.
+        pat_start = i
+        paren = bracket = brace = 0
+        arrow = -1
+        while i < n:
+            ch = match_body[i]
+            if ch == "(":
+                paren += 1
+            elif ch == ")":
+                if paren > 0:
+                    paren -= 1
+            elif ch == "[":
+                bracket += 1
+            elif ch == "]":
+                if bracket > 0:
+                    bracket -= 1
+            elif ch == "{":
+                brace += 1
+            elif ch == "}":
+                if brace > 0:
+                    brace -= 1
+            elif (
+                paren == 0
+                and bracket == 0
+                and brace == 0
+                and ch == "="
+                and i + 1 < n
+                and match_body[i + 1] == ">"
+            ):
+                arrow = i
+                break
+            i += 1
+        if arrow == -1:
+            break
+
+        pat = _strip_leading_attributes(match_body[pat_start:arrow].strip())
+        rhs_start = arrow + 2
+        while rhs_start < n and match_body[rhs_start] in " \t\r\n":
+            rhs_start += 1
+        if rhs_start >= n:
+            break
+
+        if match_body[rhs_start] == "{":
+            close_b = _find_matching_brace(match_body, rhs_start)
+            if close_b == -1:
+                break
+            rhs = match_body[rhs_start : close_b + 1].strip()
+            i = close_b + 1
+        else:
+            j = rhs_start
+            paren = bracket = brace = 0
+            while j < n:
+                ch = match_body[j]
+                if ch == "(":
+                    paren += 1
+                elif ch == ")":
+                    if paren > 0:
+                        paren -= 1
+                elif ch == "[":
+                    bracket += 1
+                elif ch == "]":
+                    if bracket > 0:
+                        bracket -= 1
+                elif ch == "{":
+                    brace += 1
+                elif ch == "}":
+                    if brace > 0:
+                        brace -= 1
+                elif ch == "," and paren == 0 and bracket == 0 and brace == 0:
+                    break
+                j += 1
+            rhs = match_body[rhs_start:j].strip()
+            i = j + 1 if j < n else j
+
+        arms.append((pat, rhs))
+    return arms
+
+
+def _scan_wildcard_matches(prod_scrubbed: str) -> tuple[int, int]:
+    """Count wildcard (`_ =>`) and silent-wildcard arms in multi-variant enum `match` blocks.
+
+    Skips primitive/literal matches (numbers, ranges, scrubbed string/char/byte
+    literals) where Rust requires a catch-all arm, and skips 1-arm `if let`-style
+    matches (only 1 concrete pattern + `_ =>`) to focus on multi-variant proof
+    surfaces where `_ =>` silently absorbs newly added enum variants.
+    """
+    wildcard_matches = 0
+    silent_wildcards = 0
+
+    for m in MATCH_KW_RE.finditer(prod_scrubbed):
+        open_b = _find_top_level_open_brace(prod_scrubbed, m.end())
+        if open_b == -1:
+            continue
+        close_b = _find_matching_brace(prod_scrubbed, open_b)
+        if close_b == -1:
+            continue
+        arms = _parse_match_arms(prod_scrubbed[open_b + 1 : close_b])
+        if not arms:
+            continue
+
+        wild_arms: list[str] = []
+        non_wild_arms = 0
+        non_wild_heads: list[str] = []
+        for pat, rhs in arms:
+            head = _strip_match_guard(pat)
+            alts = _split_top_level_pipes(head)
+            if any(alt == "_" for alt in alts):
+                wild_arms.append(rhs)
+            else:
+                non_wild_arms += 1
+                non_wild_heads.extend(alts)
+
+        # Require at least 2 concrete non-wildcard arms (or >=2 alternatives) so
+        # 1-arm predicate matches (`match x { Foo::A => true, _ => false }`) are skipped.
+        if not wild_arms or (non_wild_arms < 2 and len(non_wild_heads) < 2):
+            continue
+
+        # Skip matches over primitives/literals (scrubbed strings/chars become empty or bare `b`).
+        is_primitive_match = False
+        has_named_variant = False
+        for alt in non_wild_heads:
+            if not alt or alt == "b" or NUMERIC_PAT_RE.match(alt) or "..=" in alt:
+                is_primitive_match = True
+                break
+            if IDENT_RE.search(alt):
+                has_named_variant = True
+        if is_primitive_match or not has_named_variant:
+            continue
+
+        wildcard_matches += len(wild_arms)
+        for rhs in wild_arms:
+            if SILENT_WILDCARD_RHS_RE.match(rhs):
+                silent_wildcards += 1
+
+    return wildcard_matches, silent_wildcards
+
+
+def _scan_nondet_struct_fields(prod_scrubbed: str) -> int:
+    """Count `std::collections::HashMap`/`HashSet` fields inside braced struct definitions."""
+    count = 0
+    n = len(prod_scrubbed)
+    for match in STRUCT_HEAD_RE.finditer(prod_scrubbed):
+        pos = _skip_angle_generics(prod_scrubbed, match.end())
+        brace_pos = -1
+        i = pos
+        while i < n:
+            ch = prod_scrubbed[i]
+            if ch == "{":
+                brace_pos = i
+                break
+            if ch in (";", "("):
+                break
+            i += 1
+        if brace_pos == -1:
+            continue
+        close_pos = _find_matching_brace(prod_scrubbed, brace_pos)
+        if close_pos == -1:
+            continue
+        body = prod_scrubbed[brace_pos + 1 : close_pos]
+        for raw in _split_top_level_fields(body):
+            cleaned = _strip_leading_attributes(raw)
+            if ":" not in cleaned:
+                continue
+            colon_idx = -1
+            for k in range(len(cleaned)):
+                if cleaned[k] == ":":
+                    prev_c = cleaned[k - 1] if k > 0 else ""
+                    next_c = cleaned[k + 1] if k + 1 < len(cleaned) else ""
+                    if prev_c != ":" and next_c != ":":
+                        colon_idx = k
+                        break
+            if colon_idx == -1:
+                continue
+            ty = cleaned[colon_idx + 1 :].strip()
+            if NONDET_COLLECTION_RE.search(ty):
+                count += 1
+    return count
+
+
+def _scan_effect_sites(prod_scrubbed: str) -> tuple[int, list[str]]:
+    """Count direct side-effect / impurity sites (I/O, env, clock, unsafe, FFI, static mut)."""
+    total = 0
+    kinds: list[str] = []
+    for label, pattern in EFFECT_PATTERNS:
+        hits = len(pattern.findall(prod_scrubbed))
+        if hits > 0:
+            total += hits
+            kinds.append(label)
+    return total, kinds
+
+
+def scan_provability(
+    crate: str,
+    rel_path: str,
+    prod_scrubbed: str,
+    struct_smells: list[StructHotspot],
+    panic_surface: int,
+    churn: ChurnInfo,
+    has_proof_test: bool,
+) -> ProvabilityHotspot | None:
+    """Assess TLA+-style provability / anti-proof signals for one production Rust file."""
+    state_types = _scan_state_types(prod_scrubbed, struct_smells)
+    mut_self_fns, transition_fns, torn_state_fns, save_restore_count = _scan_functions_provability(
+        prod_scrubbed
+    )
+    default_spread_count = len(DEFAULT_SPREAD_RE.findall(prod_scrubbed))
+    wildcard_matches, silent_wildcards = _scan_wildcard_matches(prod_scrubbed)
+    effect_sites, effect_kinds = _scan_effect_sites(prod_scrubbed)
+    nondet_collections = _scan_nondet_struct_fields(prod_scrubbed)
+    struct_smell_count = len(struct_smells)
+
+    # A file has an active state machine when it defines state/smelly types alongside
+    # behavioral transitions (`&mut self` or owned-`self` transition methods). Passive
+    # AST/CLI data-definition files stay in `state-machine` rather than `provability`.
+    has_behavior = mut_self_fns > 0 or transition_fns > 0
+    has_state_surface = bool((struct_smell_count > 0 or state_types) and has_behavior)
+
+    is_candidate = (
+        bool(torn_state_fns)
+        or save_restore_count >= 1
+        or default_spread_count >= 1
+        or (
+            has_state_surface
+            and (
+                struct_smell_count >= 1
+                or not has_proof_test
+                or effect_sites >= 1
+                or wildcard_matches >= 2
+                or panic_surface >= 2
+            )
+        )
+        or silent_wildcards >= 3
+        or wildcard_matches >= 6
+    )
+    if not is_candidate:
+        return None
+
+    tags: list[str] = []
+    if torn_state_fns:
+        tags.append("torn-state")
+    if save_restore_count > 0:
+        tags.append("save-restore")
+    if default_spread_count > 0:
+        tags.append("default-spread")
+    if silent_wildcards >= 1 or wildcard_matches >= 2:
+        tags.append("wildcard-match")
+    if has_state_surface and effect_sites > 0:
+        tags.append("effect-entangled")
+    if nondet_collections > 0:
+        tags.append("nondet-map")
+    if has_state_surface and panic_surface >= 2:
+        tags.append("panic-on-state")
+    if has_state_surface and not has_proof_test:
+        tags.append("unproved-machine")
+
+    base_score = (
+        len(torn_state_fns) * 18.0
+        + min(save_restore_count, 8) * 12.0
+        + min(default_spread_count, 6) * 10.0
+        + min(silent_wildcards, 12) * 4.0
+        + min(max(0, wildcard_matches - silent_wildcards), 12) * 2.0
+    )
+    if has_state_surface:
+        base_score += min(struct_smell_count, 6) * 14.0
+        if not has_proof_test:
+            base_score += min(len(state_types), 6) * 5.0 + min(transition_fns, 6) * 4.0
+        else:
+            base_score += min(len(state_types), 6) * 1.0
+        base_score += min(effect_sites, 8) * 4.5
+        base_score += min(nondet_collections, 6) * 4.0
+        base_score += min(panic_surface, 12) * 2.5
+    else:
+        base_score += min(nondet_collections, 6) * 1.5
+
+    churn_mult = 1.0 + 0.25 * math.log2(1 + churn.commits + 2 * churn.fix_commits)
+    proof_mult = 1.3 if (has_state_surface and not has_proof_test) else (1.0 if has_proof_test else 1.1)
+    score = round(base_score * churn_mult * proof_mult, 1)
+
+    return ProvabilityHotspot(
+        crate=crate,
+        file=rel_path,
+        state_types=state_types,
+        transition_fns=transition_fns,
+        torn_state_fns=torn_state_fns,
+        save_restore_count=save_restore_count,
+        default_spread_count=default_spread_count,
+        wildcard_matches=wildcard_matches,
+        silent_wildcards=silent_wildcards,
+        effect_sites=effect_sites,
+        effect_kinds=effect_kinds,
+        nondet_collections=nondet_collections,
+        panic_surface=panic_surface,
+        struct_smell_count=struct_smell_count,
+        commits=churn.commits,
+        fix_commits=churn.fix_commits,
+        has_proof_test=has_proof_test,
+        provability_score=score,
+        tags=tags,
+    )
+
+
+# ── git churn collector ───────────────────────────────────────────────────
+
+
+def collect_git_churn(
+    root: Path,
+    since: str,
+    scope_paths: list[str] | None = None,
+) -> dict[str, ChurnInfo]:
+    """Collect per-file commit counts and bugfix counts from git history."""
+    if not (root / ".git").exists():
+        return {}
+    if scope_paths:
+        pathspecs = scope_paths
+    else:
+        pathspecs = [d for d in ("crates/", "runtime/") if (root / d.rstrip("/")).is_dir()]
+        if not pathspecs:
+            pathspecs = ["."]
+    cmd = [
+        "git",
+        "-C",
+        str(root),
+        "log",
+        f"--since={since}",
+        "--no-merges",
+        "--name-only",
+        "--format=%x1e%h%x1f%s",
+        "--",
+        *pathspecs,
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        raise HotspotsError(
+            f"git log failed (exit {proc.returncode}): {proc.stderr.strip()}"
+        )
+
+    counts: dict[str, int] = {}
+    fixes: dict[str, int] = {}
+    subjects: dict[str, list[str]] = {}
+
+    for block in proc.stdout.split("\x1e"):
+        block = block.strip()
+        if not block:
+            continue
+        lines = block.splitlines()
+        header = lines[0]
+        if "\x1f" not in header:
+            continue
+        sha, subject = header.split("\x1f", 1)
+        is_fix = bool(FIX_SUBJECT_RE.search(subject))
+        label = f"{sha} {subject}"
+        seen_in_commit: set[str] = set()
+        for raw_file in lines[1:]:
+            rel = raw_file.strip()
+            if not rel or not rel.endswith(".rs") or rel in seen_in_commit:
+                continue
+            seen_in_commit.add(rel)
+            counts[rel] = counts.get(rel, 0) + 1
+            if is_fix:
+                fixes[rel] = fixes.get(rel, 0) + 1
+            sub_list = subjects.setdefault(rel, [])
+            if len(sub_list) < 5:
+                sub_list.append(label)
+
+    return {
+        rel: ChurnInfo(
+            commits=counts[rel],
+            fix_commits=fixes.get(rel, 0),
+            recent_subjects=tuple(subjects.get(rel, ())),
+        )
+        for rel in counts
+    }
+
+
+# ── rust-code-analysis parser (with nested-item subtraction) ──────────────
+
+
+def _is_anonymous_closure(space: dict) -> bool:
+    return space.get("kind") == "function" and (space.get("name") or "") in ("", "<anonymous>")
+
+
+def _space_metric_sum(space: dict, metric: str, key: str = "sum") -> float:
+    return float(space.get("metrics", {}).get(metric, {}).get(key, 0.0) or 0.0)
+
+
+def _collect_nested_named_items(spaces: list[dict]) -> list[dict]:
+    """Collect outermost named child items, looking through anonymous closures."""
+    found: list[dict] = []
+    for child in spaces:
+        if _is_anonymous_closure(child):
+            found.extend(_collect_nested_named_items(child.get("spaces", [])))
+        else:
+            found.append(child)
+    return found
+
+
+def extract_functions_from_rca_doc(doc: dict) -> list[dict]:
+    """Extract per-function metrics from one rust-code-analysis JSON document.
+
+    Keeps anonymous closures folded into their enclosing function, while
+    subtracting nested named items (local `fn`, local `impl`, `trait`, `mod` —
+    including named items declared inside closures) from the enclosing
+    function's sums and emitting those nested functions individually with
+    qualified names (`Type::method`).
+    """
+    out: list[dict] = []
+
+    def walk(space: dict, owner_prefix: str) -> None:
+        kind = space.get("kind", "")
+        raw_name = (space.get("name") or "").strip()
+
+        if kind == "function":
+            if _is_anonymous_closure(space):
+                # Closures stay folded into their enclosing function.
+                return
+
+            cog = _space_metric_sum(space, "cognitive", "sum")
+            cyc = _space_metric_sum(space, "cyclomatic", "sum")
+            ploc = _space_metric_sum(space, "loc", "ploc")
+            nexits = _space_metric_sum(space, "nexits", "sum")
+            # In Mozilla rust-code-analysis, `metrics.nargs.total_functions` is the sum of
+            # function parameter counts (separate from `nargs.total_closures` and `nom.functions`).
+            # Subtracting nested named items' `nargs.total_functions` yields this function's own
+            # parameter count.
+            nargs = _space_metric_sum(space, "nargs", "total_functions")
+            raw_mi = space.get("metrics", {}).get("mi", {}).get("mi_visual_studio")
+            mi = 100.0 if raw_mi is None else float(raw_mi)
+
+            non_closure_children = _collect_nested_named_items(space.get("spaces", []))
+            excluded_items: list[tuple[str, str, int, int]] = []
+            for child in non_closure_children:
+                c_kind = str(child.get("kind", "") or "")
+                c_name = str(child.get("name", "") or "").strip()
+                c_start = int(child.get("start_line", 0) or 0)
+                c_end = int(child.get("end_line", 0) or 0)
+                if c_start > 0 and c_end >= c_start:
+                    excluded_items.append((c_kind, c_name, c_start, c_end))
+                cog -= _space_metric_sum(child, "cognitive", "sum")
+                cyc -= _space_metric_sum(child, "cyclomatic", "sum")
+                ploc -= _space_metric_sum(child, "loc", "ploc")
+                nexits -= _space_metric_sum(child, "nexits", "sum")
+                nargs -= _space_metric_sum(child, "nargs", "total_functions")
+
+            qual_name = f"{owner_prefix}::{raw_name}" if owner_prefix else raw_name
+            own_cog = max(0, int(round(cog)))
+            own_cyc = max(1, int(round(cyc)))
+            own_ploc = max(1, int(round(ploc)))
+            own_exits = max(0, int(round(nexits)))
+            own_args = max(0, int(round(nargs)))
+
+            out.append(
+                {
+                    "name": qual_name or "<anonymous>",
+                    "start_line": int(space.get("start_line", 0) or 0),
+                    "end_line": int(space.get("end_line", 0) or 0),
+                    "cognitive": own_cog,
+                    "cyclomatic": own_cyc,
+                    "ploc": own_ploc,
+                    "nexits": own_exits,
+                    "nargs": own_args,
+                    "mi": round(mi, 1),
+                    "excluded_items": excluded_items,
+                }
+            )
+
+            # Recurse into nested named items (e.g. local visitor `impl` or nested `fn`).
+            for child in non_closure_children:
+                walk(child, qual_name)
+            return
+
+        next_prefix = owner_prefix
+        if kind in ("impl", "trait", "struct", "class") and raw_name:
+            # Strip generic arguments (`Rewriter<'_, Fty>` -> `Rewriter`) and leading `super::`.
+            short = OWNER_PREFIX_STRIP_RE.sub("", raw_name.split("<", 1)[0].strip())
+            if short:
+                next_prefix = f"{owner_prefix}::{short}" if owner_prefix else short
+
+        for child in space.get("spaces", []):
+            walk(child, next_prefix)
+
+    walk(doc, "")
+    return out
+
+
+def stream_rca_docs(
+    root: Path,
+    rca_json: Path | None,
+    target_paths: list[Path] | None = None,
+) -> list[dict]:
+    """Run rust-code-analysis-cli (or read a saved JSONL file) and parse docs."""
+    lines: Iterable[str]
+    if rca_json is not None:
+        if not rca_json.is_file():
+            raise HotspotsError(f"RCA JSON file not found: {rca_json}")
+        lines = rca_json.read_text(encoding="utf-8", errors="replace").splitlines()
+    else:
+        rca_bin = shutil.which("rust-code-analysis-cli")
+        if rca_bin is None:
+            raise HotspotsError(
+                "rust-code-analysis-cli not on PATH\n"
+                "Install with:\n" + RCA_INSTALL_HINT
+            )
+        if target_paths is not None:
+            paths = target_paths
+        else:
+            paths = [p for p in (root / "crates", root / "runtime") if p.exists()]
+        existing = [p for p in paths if p.exists()]
+        if not existing:
+            return []
+        cmd = [rca_bin, "-m"]
+        for p in existing:
+            cmd.extend(["-p", str(p)])
+        cmd.extend(["-O", "json"])
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise HotspotsError(
+                f"rust-code-analysis-cli failed (exit {proc.returncode}): "
+                f"{proc.stderr.strip()}"
+            )
+        lines = proc.stdout.splitlines()
+
+    source_label = str(rca_json) if rca_json is not None else "rust-code-analysis-cli stdout"
+    docs: list[dict] = []
+    for lineno, raw in enumerate(lines, 1):
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            doc = json.loads(raw)
+        except json.JSONDecodeError as err:
+            raise HotspotsError(
+                f"malformed RCA JSON in {source_label} at line {lineno}: {err}"
+            ) from err
+        if not isinstance(doc, dict):
+            raise HotspotsError(
+                f"malformed RCA JSON in {source_label} at line {lineno}: expected JSON object"
+            )
+        raw_name = doc.get("name")
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            raise HotspotsError(
+                f"malformed RCA JSON in {source_label} at line {lineno}: missing non-empty string 'name'"
+            )
+        docs.append(doc)
+    if rca_json is not None and not docs:
+        raise HotspotsError(f"RCA JSON file contains no documents: {rca_json}")
+    return docs
+
+
+# ── scoring & analysis pipeline ───────────────────────────────────────────
+
+
+def score_function(
+    crate: str,
+    rel_path: str,
+    raw_fn: dict,
+    max_depth: int,
+    churn: ChurnInfo,
+    has_companion_test: bool,
+    has_proof_test: bool,
+) -> FunctionHotspot:
+    """Compute composite, churn, and nesting scores + actionable review tags."""
+    cog = int(raw_fn["cognitive"])
+    cyc = max(1, int(raw_fn["cyclomatic"]))
+    ploc = max(1, int(raw_fn["ploc"]))
+    nargs = int(raw_fn["nargs"])
+    nexits = int(raw_fn["nexits"])
+    mi = float(raw_fn["mi"])
+    cog_ratio = round(cog / cyc, 2)
+
+    tags: list[str] = []
+    if max_depth >= 5 or (cog >= 25 and cog_ratio >= 1.8):
+        tags.append("deep-nesting")
+    if cog >= 40:
+        tags.append("high-cognitive")
+    if ploc >= 200 and cog >= 25:
+        tags.append("god-function")
+    if churn.commits >= 5 or churn.fix_commits >= 2:
+        tags.append("high-churn")
+    if nexits >= 15:
+        tags.append("many-exits")
+    if nargs >= 7:
+        tags.append("many-args")
+    if not has_companion_test and cog >= 20:
+        tags.append("no-companion-test")
+
+    # Nesting score rewards genuinely tangled code over flat match tables.
+    nesting_mult = 1.0 + max(0.0, cog_ratio - 1.0) * 0.55 + max(0, max_depth - 3) * 0.12
+    nesting_score = round(cog * cog_ratio * (1.0 + max(0, max_depth - 3) * 0.2), 1)
+
+    # Churn heat: cognitive load weighted by recent touches and fix commits.
+    churn_mult = 1.0 + 0.35 * math.log2(1 + churn.commits + 2 * churn.fix_commits)
+    churn_score = round(cog * math.log2(1 + churn.commits + 2 * churn.fix_commits), 1)
+
+    # Size & exit pressure.
+    size_mult = 1.0 + min(0.5, max(0.0, (ploc - 100) / 400.0))
+    exit_mult = 1.0 + min(0.3, max(0.0, (nexits - 8) / 40.0))
+    test_mult = 1.0 if has_companion_test else 1.15
+
+    composite = round(cog * nesting_mult * churn_mult * size_mult * exit_mult * test_mult, 1)
+
+    return FunctionHotspot(
+        crate=crate,
+        file=rel_path,
+        name=raw_fn["name"],
+        start_line=int(raw_fn["start_line"]),
+        end_line=int(raw_fn["end_line"]),
+        cognitive=cog,
+        cyclomatic=cyc,
+        cog_ratio=cog_ratio,
+        ploc=ploc,
+        nargs=nargs,
+        nexits=nexits,
+        mi=mi,
+        max_depth=max_depth,
+        commits=churn.commits,
+        fix_commits=churn.fix_commits,
+        has_companion_test=has_companion_test,
+        has_proof_test=has_proof_test,
+        composite_score=composite,
+        churn_score=churn_score,
+        nesting_score=nesting_score,
+        tags=tags,
+    )
+
+
+def resolve_changed_files(
+    root: Path,
+    diff_spec: str | None,
+    pr_num: int | None,
+) -> set[str] | None:
+    if diff_spec is None and pr_num is None:
+        return None
+    if pr_num is not None:
+        r = subprocess.run(
+            ["gh", "pr", "view", str(pr_num), "--json", "files", "-q", ".files[].path"],
+            cwd=str(root), capture_output=True, text=True, timeout=60,
+        )
+        if r.returncode != 0:
+            raise HotspotsError(f"gh pr view #{pr_num} failed: {(r.stderr or r.stdout).strip()[:200]}")
+        return {line.strip() for line in r.stdout.splitlines() if line.strip().endswith(".rs")}
+    spec = diff_spec if ".." in diff_spec else f"origin/main...{diff_spec}"
+    r = subprocess.run(
+        ["git", "-C", str(root), "diff", "--name-only", "--diff-filter=AMR", spec],
+        capture_output=True, text=True, timeout=60,
+    )
+    if r.returncode != 0:
+        raise HotspotsError(f"git diff {spec!r} failed: {(r.stderr or r.stdout).strip()[:200]}")
+    return {line.strip() for line in r.stdout.splitlines() if line.strip().endswith(".rs")}
+
+
+def analyze_workspace(
+    root: Path,
+    *,
+    core_only: bool,
+    only_crates: set[str],
+    exclude_crates: set[str],
+    path_prefix: str | None,
+    only_files: set[str] | None = None,
+    include_tests: bool,
+    since: str | None,
+    rca_json: Path | None,
+    need_rca: bool,
+) -> tuple[
+    list[FunctionHotspot],
+    list[StructHotspot],
+    list[ProvabilityHotspot],
+    list[FileHotspot],
+    dict[str, ChurnInfo],
+]:
+    """Run all selected lenses and return sorted, deterministic hotspot lists."""
+    if only_files is not None and not only_files:
+        return [], [], [], [], {}
+    members_map, defaults_map = load_workspace_members(root, require_manifest=core_only)
+    known_member_paths: dict[str, str] = {**members_map, **defaults_map}
+
+    def resolve_crate_dir(crate_name: str) -> str | None:
+        if crate_name in known_member_paths:
+            rel_dir = known_member_paths[crate_name]
+            if (root / rel_dir).is_dir():
+                return rel_dir
+        for candidate in (crate_name, f"crates/{crate_name}"):
+            if (root / candidate).is_dir():
+                return candidate
+        return None
+
+    if only_crates:
+        unknown = sorted(c for c in only_crates if resolve_crate_dir(c) is None)
+        if unknown:
+            raise HotspotsError(f"unknown crate(s): {', '.join(unknown)}")
+
+    allowed_crates: set[str] | None = None
+    if core_only:
+        allowed_crates = set(defaults_map.keys())
+    if only_crates:
+        allowed_crates = only_crates if allowed_crates is None else (allowed_crates & only_crates)
+        if not allowed_crates:
+            raise HotspotsError(
+                "no crates remain after intersecting --core with --crate: "
+                + ", ".join(sorted(only_crates))
+            )
+
+    norm_prefix: str | None = None
+    if path_prefix is not None:
+        norm_prefix = normalize_rel_path(path_prefix, root).rstrip("/")
+        if not norm_prefix or Path(norm_prefix).is_absolute():
+            raise HotspotsError(f"--path must be inside repository root: {path_prefix}")
+        resolved_prefix = (root / norm_prefix).resolve()
+        try:
+            resolved_prefix.relative_to(root.resolve())
+        except ValueError as err:
+            raise HotspotsError(f"--path escapes repository root: {path_prefix}") from err
+        if not resolved_prefix.exists():
+            raise HotspotsError(f"--path does not exist: {path_prefix}")
+
+    def path_in_scope(rel: str) -> bool:
+        if not rel.endswith(".rs"):
+            return False
+        if only_files is not None and rel not in only_files:
+            return False
+        if not include_tests and is_test_file(rel):
+            return False
+        crate = crate_of(rel)
+        if allowed_crates is not None and crate not in allowed_crates:
+            return False
+        if crate in exclude_crates:
+            return False
+        if norm_prefix and not (rel == norm_prefix or rel.startswith(norm_prefix + "/")):
+            return False
+        return True
+
+    # Narrow git/RCA/disk traversal paths to workspace members (including runtime/*).
+    scope_rel_paths: list[str] | None = None
+    target_dirs: list[Path] | None = None
+    if only_files is not None:
+        scoped_files = sorted(rel for rel in only_files if path_in_scope(rel) and (root / rel).is_file())
+        if not scoped_files:
+            return [], [], [], [], {}
+        scope_rel_paths = scoped_files
+        target_dirs = [root / rel for rel in scoped_files]
+    elif norm_prefix:
+        scope_rel_paths = [norm_prefix]
+        target_dirs = [root / norm_prefix]
+    elif allowed_crates is not None:
+        effective = sorted(c for c in allowed_crates if c not in exclude_crates)
+        if not effective:
+            raise HotspotsError("no crates remain in scope after applying filters")
+        resolved = sorted(
+            d
+            for c in effective
+            for d in (resolve_crate_dir(c),)
+            if d is not None
+        )
+        if not resolved:
+            raise HotspotsError(
+                "no crate directories found on disk for scope: " + ", ".join(effective)
+            )
+        scope_rel_paths = resolved
+        target_dirs = [root / r for r in resolved]
+    elif known_member_paths:
+        resolved = sorted(
+            d
+            for c, d in known_member_paths.items()
+            if c not in exclude_crates and (root / d).is_dir()
+        )
+        if resolved:
+            scope_rel_paths = resolved
+            target_dirs = [root / r for r in resolved]
+
+    churn_map = {} if not since else collect_git_churn(root, since, scope_rel_paths)
+
+    # Discover files on disk first so we can verify RCA coverage against the scope.
+    disk_files = [
+        rel for rel in discover_rust_files(root, include_tests, target_dirs) if path_in_scope(rel)
+    ]
+
+    # Parse RCA docs if needed, rejecting duplicate file entries for determinism.
+    rca_by_file: dict[str, list[dict]] = {}
+    if need_rca:
+        for doc in stream_rca_docs(root, rca_json, target_dirs):
+            rel = normalize_rel_path(doc["name"], root)
+            if not path_in_scope(rel):
+                continue
+            if rel in rca_by_file:
+                raise HotspotsError(f"duplicate RCA document for file: {rel}")
+            rca_by_file[rel] = extract_functions_from_rca_doc(doc)
+        missing_rca = sorted(set(disk_files) - set(rca_by_file.keys()))
+        if missing_rca:
+            sample = ", ".join(missing_rca[:5])
+            more = f" (+{len(missing_rca) - 5} more)" if len(missing_rca) > 5 else ""
+            raise HotspotsError(
+                f"incomplete RCA coverage: missing {len(missing_rca)} of {len(disk_files)} "
+                f"scoped Rust file(s): {sample}{more}"
+            )
+
+    all_files = sorted(set(disk_files) | set(rca_by_file.keys()))
+
+    fn_hotspots: list[FunctionHotspot] = []
+    struct_hotspots: list[StructHotspot] = []
+    provability_hotspots: list[ProvabilityHotspot] = []
+    file_hotspots: list[FileHotspot] = []
+
+    for rel in all_files:
+        crate = crate_of(rel)
+        churn = churn_map.get(rel, ChurnInfo())
+        has_comp, has_proof = companion_test_status(root, rel)
+        abs_path = root / rel
+
+        source = ""
+        prod_lines: list[str] = []
+        prod_scrubbed = ""
+        test_line_ranges: list[tuple[int, int]] = []
+        total_lines = 0
+        code_lines = 0
+        allow_attrs = clippy_allows = unwrap_expect = panic_macros = clone_calls = 0
+
+        if abs_path.is_file():
+            source = abs_path.read_text(encoding="utf-8", errors="replace")
+            scrubbed = scrub_rust_source(source)
+            if include_tests:
+                prod_scrubbed = scrubbed
+            else:
+                cfg_spans = find_cfg_test_spans(scrubbed)
+                test_line_ranges = cfg_test_line_ranges(scrubbed, cfg_spans)
+                prod_scrubbed = strip_cfg_test_blocks(scrubbed, cfg_spans)
+            prod_lines = prod_scrubbed.splitlines()
+            total_lines = len(source.splitlines())
+            code_lines = sum(1 for ln in prod_lines if ln.strip())
+
+            allow_attrs = len(ALLOW_ATTR_RE.findall(prod_scrubbed))
+            clippy_allows = len(CLIPPY_ALLOW_RE.findall(prod_scrubbed))
+            raw_expects = len(EXPECT_RE.findall(prod_scrubbed))
+            self_expects = len(SELF_EXPECT_RE.findall(prod_scrubbed))
+            unwrap_expect = len(UNWRAP_RE.findall(prod_scrubbed)) + max(0, raw_expects - self_expects)
+            panic_macros = len(PANIC_MACRO_RE.findall(prod_scrubbed))
+            clone_calls = len(CLONE_RE.findall(prod_scrubbed))
+
+            file_structs = scan_struct_smells(crate, rel, prod_scrubbed, churn, has_proof)
+            struct_hotspots.extend(file_structs)
+            prov = scan_provability(
+                crate,
+                rel,
+                prod_scrubbed,
+                file_structs,
+                unwrap_expect + panic_macros,
+                churn,
+                has_proof,
+            )
+            if prov is not None:
+                provability_hotspots.append(prov)
+
+        raw_file_fns = rca_by_file.get(rel, [])
+        if test_line_ranges:
+            file_fns = [
+                f
+                for f in raw_file_fns
+                if not _is_inline_test_function(f, prod_lines, test_line_ranges)
+            ]
+        else:
+            file_fns = raw_file_fns
+        max_cog = 0
+        sum_cog_over_15 = 0
+        for raw_fn in file_fns:
+            depth = (
+                measure_max_brace_depth(
+                    prod_lines,
+                    raw_fn["start_line"],
+                    raw_fn["end_line"],
+                    raw_fn.get("excluded_items", ()),
+                )
+                if prod_lines
+                else 0
+            )
+            fh = score_function(crate, rel, raw_fn, depth, churn, has_comp, has_proof)
+            fn_hotspots.append(fh)
+            if fh.cognitive > max_cog:
+                max_cog = fh.cognitive
+            if fh.cognitive > 15:
+                sum_cog_over_15 += fh.cognitive
+
+        if total_lines > 0 or file_fns:
+            ftags: list[str] = []
+            if code_lines >= 1200:
+                ftags.append("god-file")
+            if sum_cog_over_15 >= 150:
+                ftags.append("high-load")
+            if churn.commits >= 5 or churn.fix_commits >= 2:
+                ftags.append("high-churn")
+            if clippy_allows >= 3:
+                ftags.append("lint-suppressions")
+            if unwrap_expect + panic_macros >= 10:
+                ftags.append("panic-surface")
+            if not has_comp and (code_lines >= 300 or max_cog >= 25):
+                ftags.append("no-companion-test")
+
+            churn_mult = 1.0 + 0.3 * math.log2(1 + churn.commits + 2 * churn.fix_commits)
+            test_mult = 1.0 if has_comp else 1.15
+            base_file = (
+                code_lines * 0.15
+                + sum_cog_over_15 * 0.8
+                + max_cog * 1.2
+                + clippy_allows * 12.0
+                + (unwrap_expect + panic_macros) * 3.0
+            )
+            file_score = round(base_file * churn_mult * test_mult, 1)
+
+            file_hotspots.append(
+                FileHotspot(
+                    crate=crate,
+                    file=rel,
+                    total_lines=total_lines,
+                    code_lines=code_lines,
+                    fn_count=len(file_fns),
+                    max_cognitive=max_cog,
+                    sum_cognitive_over_15=sum_cog_over_15,
+                    allow_attrs=allow_attrs,
+                    clippy_allows=clippy_allows,
+                    unwrap_expect=unwrap_expect,
+                    panic_macros=panic_macros,
+                    clone_calls=clone_calls,
+                    commits=churn.commits,
+                    fix_commits=churn.fix_commits,
+                    has_companion_test=has_comp,
+                    has_proof_test=has_proof,
+                    file_score=file_score,
+                    tags=ftags,
+                )
+            )
+
+    return fn_hotspots, struct_hotspots, provability_hotspots, file_hotspots, churn_map
+
+
+# ── sorting helpers (total deterministic order) ───────────────────────────
+
+
+def rank_functions(
+    fns: list[FunctionHotspot],
+    lens: str,
+    min_cognitive: int,
+) -> list[FunctionHotspot]:
+    if lens == "cognitive":
+        filtered = [f for f in fns if f.cognitive >= min_cognitive]
+        return sorted(
+            filtered,
+            key=lambda f: (-f.cognitive, -f.max_depth, -f.ploc, f.file, f.start_line, f.name),
+        )
+    if lens == "nesting":
+        filtered = [f for f in fns if f.cognitive >= min_cognitive and (f.cog_ratio >= 1.3 or f.max_depth >= 4)]
+        return sorted(
+            filtered,
+            key=lambda f: (-f.nesting_score, -f.cog_ratio, -f.max_depth, -f.cognitive, f.file, f.start_line, f.name),
+        )
+    if lens == "churn":
+        filtered = [f for f in fns if f.cognitive >= min_cognitive and f.commits > 0]
+        return sorted(
+            filtered,
+            key=lambda f: (-f.churn_score, -f.fix_commits, -f.commits, -f.cognitive, f.file, f.start_line, f.name),
+        )
+    # Default: composite
+    filtered = [f for f in fns if f.cognitive >= min_cognitive]
+    return sorted(
+        filtered,
+        key=lambda f: (-f.composite_score, -f.cognitive, -f.ploc, f.file, f.start_line, f.name),
+    )
+
+
+def rank_structs(structs: list[StructHotspot]) -> list[StructHotspot]:
+    return sorted(
+        structs,
+        key=lambda s: (-s.smell_score, -(s.bool_fields + s.option_fields), -s.field_count, s.file, s.line, s.name),
+    )
+
+
+def rank_provability(items: list[ProvabilityHotspot]) -> list[ProvabilityHotspot]:
+    return sorted(
+        items,
+        key=lambda p: (
+            -p.provability_score,
+            -len(p.torn_state_fns),
+            -(p.save_restore_count + p.default_spread_count),
+            -p.silent_wildcards,
+            -p.wildcard_matches,
+            p.file,
+        ),
+    )
+
+
+def rank_files(files: list[FileHotspot]) -> list[FileHotspot]:
+    return sorted(
+        files,
+        key=lambda f: (-f.file_score, -f.sum_cognitive_over_15, -f.code_lines, f.file),
+    )
+
+
+# ── formatters (text, markdown brief, json) ───────────────────────────────
+
+
+def _fn_table_lines(title: str, rows: list[FunctionHotspot], top: int, score_attr: str, score_label: str) -> list[str]:
+    lines = [f"=== {title} (showing {min(top, len(rows))} of {len(rows)}) ==="]
+    if not rows:
+        lines.append("  (none matching filters)")
+        return lines
+    lines.append(
+        f"{score_label:>7}  {'cog':>4} {'cyc':>4} {'c/m':>4} {'dep':>3} "
+        f"{'ploc':>5} {'exit':>4} {'arg':>3} {'chg':>5}  function (location) [tags]"
+    )
+    for f in rows[:top]:
+        score_val = getattr(f, score_attr)
+        churn_str = f"{f.commits}/{f.fix_commits}" if f.commits else "-"
+        tag_str = f"  [{', '.join(f.tags)}]" if f.tags else ""
+        lines.append(
+            f"{score_val:>7.1f}  {f.cognitive:>4} {f.cyclomatic:>4} {f.cog_ratio:>4.2f} "
+            f"{f.max_depth:>3} {f.ploc:>5} {f.nexits:>4} {f.nargs:>3} {churn_str:>5}  "
+            f"{f.name} ({f.file}:{f.start_line}-{f.end_line}){tag_str}"
+        )
+    return lines
+
+
+def _struct_table_lines(rows: list[StructHotspot], top: int) -> list[str]:
+    lines = [f"=== state-machine / struct candidates (showing {min(top, len(rows))} of {len(rows)}) ==="]
+    if not rows:
+        lines.append("  (none matching filters)")
+        return lines
+    lines.append(
+        f"{'score':>7}  {'flds':>4} {'bool':>4} {'opt':>4} {'coll':>4} {'mut':>3} {'chg':>5}  struct (location) -- reasons"
+    )
+    for s in rows[:top]:
+        churn_str = f"{s.commits}/{s.fix_commits}" if s.commits else "-"
+        lines.append(
+            f"{s.smell_score:>7.1f}  {s.field_count:>4} {s.bool_fields:>4} {s.option_fields:>4} "
+            f"{s.collection_fields:>4} {s.interior_mut_fields:>3} {churn_str:>5}  "
+            f"{s.name} ({s.file}:{s.line}) -- {', '.join(s.reasons)}"
+        )
+    return lines
+
+
+def _provability_table_lines(rows: list[ProvabilityHotspot], top: int) -> list[str]:
+    lines = [
+        f"=== provability / anti-proof hotspots (showing {min(top, len(rows))} of {len(rows)}) ==="
+    ]
+    if not rows:
+        lines.append("  (none matching filters)")
+        return lines
+    lines.append(
+        f"{'score':>7}  {'st':>2} {'trn':>3} {'sav':>3} {'def':>3} "
+        f"{'wld':>4} {'eff':>3} {'pnc':>3} {'chg':>5} {'prf':>3}  file [tags]"
+    )
+    for p in rows[:top]:
+        churn_str = f"{p.commits}/{p.fix_commits}" if p.commits else "-"
+        wld_str = f"{p.wildcard_matches}/{p.silent_wildcards}" if p.wildcard_matches else "-"
+        prf = "Y" if p.has_proof_test else "N"
+        tag_str = f"  [{', '.join(p.tags)}]" if p.tags else ""
+        lines.append(
+            f"{p.provability_score:>7.1f}  {len(p.state_types):>2} {len(p.torn_state_fns):>3} "
+            f"{p.save_restore_count:>3} {p.default_spread_count:>3} {wld_str:>4} "
+            f"{p.effect_sites:>3} {p.panic_surface:>3} {churn_str:>5} {prf:>3}  "
+            f"{p.file}{tag_str}"
+        )
+    return lines
+
+
+def _file_table_lines(rows: list[FileHotspot], top: int) -> list[str]:
+    lines = [f"=== file bloat & load hotspots (showing {min(top, len(rows))} of {len(rows)}) ==="]
+    if not rows:
+        lines.append("  (none matching filters)")
+        return lines
+    lines.append(
+        f"{'score':>7}  {'code':>5} {'fns':>4} {'maxC':>4} {'sumC':>5} "
+        f"{'alw':>3} {'unw':>3} {'chg':>5} {'tst':>3}  file [tags]"
+    )
+    for f in rows[:top]:
+        churn_str = f"{f.commits}/{f.fix_commits}" if f.commits else "-"
+        tst = "P" if f.has_proof_test else ("Y" if f.has_companion_test else "N")
+        tag_str = f"  [{', '.join(f.tags)}]" if f.tags else ""
+        lines.append(
+            f"{f.file_score:>7.1f}  {f.code_lines:>5} {f.fn_count:>4} {f.max_cognitive:>4} "
+            f"{f.sum_cognitive_over_15:>5} {f.clippy_allows:>3} {f.unwrap_expect + f.panic_macros:>3} "
+            f"{churn_str:>5} {tst:>3}  {f.file}{tag_str}"
+        )
+    return lines
+
+
+def render_text(
+    lens: str,
+    top: int,
+    min_cognitive: int,
+    fns: list[FunctionHotspot],
+    structs: list[StructHotspot],
+    provability: list[ProvabilityHotspot],
+    files: list[FileHotspot],
+    scope_desc: str,
+) -> str:
+    sections: list[str] = [
+        f"radix hotspots ({scope_desc}) · {len(files)} files · {len(fns)} functions · "
+        f"{len(structs)} struct candidates · {len(provability)} provability candidates"
+    ]
+    sections.append(
+        "legend: cog=cognitive, cyc=cyclomatic, c/m=cog/cyc ratio, dep=max brace depth, "
+        "chg=commits/fixes, tst=P(proof)/Y(companion)/N(none), "
+        "prov: st=state types, trn=torn-state fns, sav=save/restore, def=..Default, wld=wildcards/silent, eff=effects, prf=proof test"
+    )
+
+    if lens == "composite":
+        sections.append("")
+        sections.extend(
+            _fn_table_lines(
+                "composite function hotspots",
+                rank_functions(fns, "composite", min_cognitive),
+                top,
+                "composite_score",
+                "score",
+            )
+        )
+    elif lens == "cognitive":
+        sections.append("")
+        sections.extend(
+            _fn_table_lines(
+                "cognitive complexity hotspots",
+                rank_functions(fns, "cognitive", min_cognitive),
+                top,
+                "cognitive",
+                "cog",
+            )
+        )
+    elif lens == "nesting":
+        sections.append("")
+        sections.extend(
+            _fn_table_lines(
+                "deep-nesting hotspots (cog/cyc & brace depth)",
+                rank_functions(fns, "nesting", min_cognitive),
+                top,
+                "nesting_score",
+                "nest",
+            )
+        )
+    elif lens == "churn":
+        sections.append("")
+        sections.extend(
+            _fn_table_lines(
+                "git churn x cognitive hotspots",
+                rank_functions(fns, "churn", min_cognitive),
+                top,
+                "churn_score",
+                "heat",
+            )
+        )
+    elif lens == "state-machine":
+        sections.append("")
+        sections.extend(_struct_table_lines(rank_structs(structs), top))
+    elif lens == "provability":
+        sections.append("")
+        sections.extend(_provability_table_lines(rank_provability(provability), top))
+    elif lens == "files":
+        sections.append("")
+        sections.extend(_file_table_lines(rank_files(files), top))
+    elif lens == "all":
+        for title, sublens, attr, label in (
+            ("composite function hotspots", "composite", "composite_score", "score"),
+            ("deep-nesting hotspots", "nesting", "nesting_score", "nest"),
+            ("git churn x cognitive hotspots", "churn", "churn_score", "heat"),
+        ):
+            sections.append("")
+            sections.extend(_fn_table_lines(title, rank_functions(fns, sublens, min_cognitive), top, attr, label))
+        sections.append("")
+        sections.extend(_struct_table_lines(rank_structs(structs), top))
+        sections.append("")
+        sections.extend(_provability_table_lines(rank_provability(provability), top))
+        sections.append("")
+        sections.extend(_file_table_lines(rank_files(files), top))
+
+    return "\n".join(sections) + "\n"
+
+
+def _provability_prompts(p: ProvabilityHotspot) -> list[str]:
+    prompts: list[str] = []
+    if p.torn_state_fns:
+        fn_list = ", ".join(f"`{n}`" for n in p.torn_state_fns[:4])
+        prompts.append(
+            f"Eliminate torn-state mutation risk in {fn_list}: validate preconditions before mutating `self`, or compute and commit the next state atomically."
+        )
+    if p.save_restore_count > 0:
+        prompts.append(
+            "Replace manual `let prev = self.x; ... self.x = prev;` save/restore with an explicit scoped frame or pure transition that cannot leak on early returns."
+        )
+    if p.default_spread_count > 0:
+        prompts.append(
+            "Replace `..Default::default()` with explicit inherit-vs-reset field construction (`AGENTS.md` state-machine rule 2)."
+        )
+    if p.wildcard_matches > 0:
+        prompts.append(
+            "Audit enum `match` wildcard arms (`_ =>`); make proof-surface matches exhaustive so newly added variants fail to compile until handled."
+        )
+    if p.effect_sites > 0 and (p.state_types or p.struct_smell_count or p.transition_fns):
+        kinds = ", ".join(p.effect_kinds)
+        prompts.append(
+            f"Separate the pure transition machine (generic over handles/ops) from side effects ({kinds}) so transitions can be exhaustively BFS-checked without I/O or FFI."
+        )
+    if p.nondet_collections > 0:
+        prompts.append(
+            "Replace `std::collections::HashMap`/`HashSet` in state with `BTreeMap`/`BTreeSet` (or canonical snapshots) so state transitions and BFS keys are deterministic."
+        )
+    if not p.has_proof_test and (p.state_types or p.struct_smell_count or p.transition_fns):
+        prompts.append(
+            "Add a companion `<stem>_proof_test.rs` with a bounded BFS model check proving coupled state invariants, transition legality, and liveness/termination (avoid trivial single-field leaf proofs)."
+        )
+    if not prompts:
+        prompts.append(
+            "Verify state invariants are enforced by types rather than runtime panics and keep transitions pure and exhaustively checked."
+        )
+    return prompts
+
+
+def _review_prompts_for_tags(tags: list[str], has_structs: bool) -> list[str]:
+    prompts: list[str] = []
+    if "deep-nesting" in tags:
+        prompts.append("Flatten control flow with guard clauses / early returns and extract inner loop or match-arm bodies into named helpers.")
+    if "god-function" in tags or "high-cognitive" in tags:
+        prompts.append("Identify distinct phases or responsibilities inside this function and split pure decision logic from mutation/emission.")
+    if "high-churn" in tags:
+        prompts.append("Inspect recent fix commits to find the recurring invariant violation and make it impossible by construction.")
+    if "many-exits" in tags:
+        prompts.append("Audit exit paths for inconsistent cleanup, partial state updates, or duplicated diagnostic construction.")
+    if "many-args" in tags:
+        prompts.append("Check whether parameter groups belong in a cohesive context struct or typed input.")
+    if has_structs:
+        prompts.append("Check flagged structs in this file for state-machine refactor opportunities (enum variants carrying their own data + pure model check in `<module>_proof_test.rs`).")
+    if "no-companion-test" in tags:
+        prompts.append("Add focused unit tests in a sibling `<stem>_test.rs` before refactoring so behavior stays locked.")
+    if not prompts:
+        prompts.append("Review for accidental complexity, unclear invariants, and opportunities to simplify without changing behavior.")
+    return prompts
+
+
+def render_markdown_brief(
+    lens: str,
+    top: int,
+    min_cognitive: int,
+    fns: list[FunctionHotspot],
+    structs: list[StructHotspot],
+    provability: list[ProvabilityHotspot],
+    files: list[FileHotspot],
+    churn_map: dict[str, ChurnInfo],
+    scope_desc: str,
+) -> str:
+    """Render a deterministic Markdown review packet designed for an LLM or human."""
+    lines: list[str] = [
+        f"# Radix Hotspot Review Brief ({scope_desc})",
+        "",
+        f"- **Scanned:** {len(files)} files, {len(fns)} functions, {len(structs)} state-machine struct candidates, {len(provability)} provability candidates",
+        f"- **Lens:** `{lens}` (top {top}, min cognitive {min_cognitive})",
+        "- **Goal:** Review each target for correctness, simpler control flow, explicit state types, TLA+-style provability, and testability — preserve behavior unless a real defect is proven.",
+        "",
+    ]
+
+    structs_by_file: dict[str, list[StructHotspot]] = {}
+    for s in rank_structs(structs):
+        structs_by_file.setdefault(s.file, []).append(s)
+
+    prov_by_file: dict[str, ProvabilityHotspot] = {p.file: p for p in provability}
+
+    if lens == "provability":
+        ranked_p = rank_provability(provability)[:top]
+        lines.append("## Provability / Anti-Proof Hotspots")
+        lines.append("")
+        if not ranked_p:
+            lines.append("_No provability hotspots matched the current filters._")
+            return "\n".join(lines) + "\n"
+        for idx, p in enumerate(ranked_p, 1):
+            churn = churn_map.get(p.file, ChurnInfo())
+            lines.append(f"### {idx}. `{p.file}` (crate `{p.crate}`)")
+            lines.append(
+                f"- **Score:** {p.provability_score} | "
+                f"**State types:** {', '.join(f'`{t}`' for t in p.state_types[:5]) or 'none'} "
+                f"({len(p.state_types)} total, {p.transition_fns} transition fns) | "
+                f"**Proof test:** {'yes' if p.has_proof_test else 'no'}"
+            )
+            lines.append(
+                f"- **Anti-proof signals:** torn-state fns: {len(p.torn_state_fns)} | "
+                f"save/restore: {p.save_restore_count} | `..Default`: {p.default_spread_count} | "
+                f"enum wildcards: {p.wildcard_matches} ({p.silent_wildcards} silent) | "
+                f"effects: {p.effect_sites} ({', '.join(p.effect_kinds) or 'none'}) | "
+                f"nondet maps: {p.nondet_collections} | panic surface: {p.panic_surface}"
+            )
+            if p.torn_state_fns:
+                lines.append(
+                    "- **Torn-state `&mut self` functions:** "
+                    + ", ".join(f"`{fn}`" for fn in p.torn_state_fns[:6])
+                )
+            lines.append(f"- **Churn:** {p.commits} commits ({p.fix_commits} fix-like)")
+            if p.tags:
+                lines.append(f"- **Flags:** {', '.join(f'`{t}`' for t in p.tags)}")
+            if churn.recent_subjects:
+                lines.append("- **Recent commits touching file:**")
+                for subj in churn.recent_subjects[:3]:
+                    lines.append(f"  - `{subj}`")
+            lines.append("- **Provability checklist:**")
+            for item in _provability_prompts(p):
+                lines.append(f"  - {item}")
+            lines.append("")
+        return "\n".join(lines) + "\n"
+
+    if lens == "state-machine":
+        ranked_s = rank_structs(structs)[:top]
+        lines.append("## State-Machine / Struct Candidates")
+        lines.append("")
+        if not ranked_s:
+            lines.append("_No struct candidates matched the current filters._")
+            return "\n".join(lines) + "\n"
+        for idx, s in enumerate(ranked_s, 1):
+            churn = churn_map.get(s.file, ChurnInfo())
+            lines.append(f"### {idx}. `struct {s.name}` — `{s.file}:{s.line}`")
+            lines.append(
+                f"- **Score:** {s.smell_score} | **Fields:** {s.field_count} "
+                f"(`bool`: {s.bool_fields}, `Option`: {s.option_fields}, "
+                f"collections: {s.collection_fields}, interior-mut: {s.interior_mut_fields})"
+            )
+            lines.append(f"- **Reasons:** {', '.join(s.reasons)}")
+            lines.append(
+                f"- **Churn:** {s.commits} commits ({s.fix_commits} fix-like) | "
+                f"**Proof test:** {'yes' if s.has_proof_test else 'no'}"
+            )
+            if churn.recent_subjects:
+                lines.append("- **Recent commits touching file:**")
+                for subj in churn.recent_subjects[:3]:
+                    lines.append(f"  - `{subj}`")
+            lines.append("- **Review focus:**")
+            lines.append("  - Check which field combinations are actually legal; replace coupled `bool`/`Option`/map fields with a single enum whose variants own their data.")
+            lines.append("  - Decide inherit-vs-reset explicitly for every scoped field and prove transitions in a companion `*_proof_test.rs`.")
+            lines.append("")
+        return "\n".join(lines) + "\n"
+
+    if lens == "files":
+        ranked_f = rank_files(files)[:top]
+        lines.append("## File Bloat & Load Hotspots")
+        lines.append("")
+        for idx, f in enumerate(ranked_f, 1):
+            churn = churn_map.get(f.file, ChurnInfo())
+            lines.append(f"### {idx}. `{f.file}` (crate `{f.crate}`)")
+            lines.append(
+                f"- **Score:** {f.file_score} | **Code lines:** {f.code_lines} ({f.total_lines} total) | "
+                f"**Functions:** {f.fn_count} (max cog {f.max_cognitive}, sum cog>15: {f.sum_cognitive_over_15})"
+            )
+            lines.append(
+                f"- **Escape hatches:** `#[allow(clippy::...)]`: {f.clippy_allows} | "
+                f"`unwrap`/`expect`: {f.unwrap_expect} | panic macros: {f.panic_macros} | `.clone()`: {f.clone_calls}"
+            )
+            lines.append(
+                f"- **Churn:** {f.commits} commits ({f.fix_commits} fix-like) | "
+                f"**Companion test:** {'proof' if f.has_proof_test else ('yes' if f.has_companion_test else 'no')}"
+            )
+            if f.tags:
+                lines.append(f"- **Tags:** {', '.join(f'`{t}`' for t in f.tags)}")
+            if churn.recent_subjects:
+                lines.append("- **Recent commits:**")
+                for subj in churn.recent_subjects[:3]:
+                    lines.append(f"  - `{subj}`")
+            lines.append("")
+        return "\n".join(lines) + "\n"
+
+    fn_lens = "composite" if lens == "all" else lens
+    ranked_fns = rank_functions(fns, fn_lens, min_cognitive)[:top]
+    lines.append(f"## Priority Function Targets (`{fn_lens}`)")
+    lines.append("")
+    if not ranked_fns:
+        lines.append("_No functions matched the current filters._")
+    for idx, f in enumerate(ranked_fns, 1):
+        churn = churn_map.get(f.file, ChurnInfo())
+        file_structs = structs_by_file.get(f.file, [])
+        lines.append(f"### {idx}. `{f.name}` — `{f.file}:{f.start_line}-{f.end_line}`")
+        lines.append(
+            f"- **Crate:** `{f.crate}` | **Composite:** {f.composite_score} | "
+            f"**Cognitive:** {f.cognitive} | **Cyclomatic:** {f.cyclomatic} (ratio {f.cog_ratio:.2f}) | "
+            f"**Max brace depth:** {f.max_depth}"
+        )
+        lines.append(
+            f"- **Size:** {f.ploc} PLOC | **Args:** {f.nargs} | **Exits:** {f.nexits} | "
+            f"**MI:** {f.mi} | **Companion test:** {'proof' if f.has_proof_test else ('yes' if f.has_companion_test else 'no')}"
+        )
+        lines.append(f"- **Churn:** {f.commits} commits ({f.fix_commits} fix-like)")
+        if f.tags:
+            lines.append(f"- **Flags:** {', '.join(f'`{t}`' for t in f.tags)}")
+        if file_structs:
+            names = ", ".join(f"`{s.name}` (L{s.line}: {', '.join(s.reasons)})" for s in file_structs[:3])
+            lines.append(f"- **State-machine candidates in same file:** {names}")
+        file_prov = prov_by_file.get(f.file)
+        if file_prov is not None and file_prov.tags:
+            lines.append(
+                f"- **Provability signals in same file (score {file_prov.provability_score}):** "
+                + ", ".join(f"`{t}`" for t in file_prov.tags)
+            )
+        if churn.recent_subjects:
+            lines.append("- **Recent commits touching file:**")
+            for subj in churn.recent_subjects[:3]:
+                lines.append(f"  - `{subj}`")
+        lines.append("- **Review checklist:**")
+        for item in _review_prompts_for_tags(f.tags, bool(file_structs)):
+            lines.append(f"  - {item}")
+        if file_prov is not None:
+            for item in _provability_prompts(file_prov)[:2]:
+                lines.append(f"  - {item}")
+        lines.append("")
+
+    if lens == "all" and structs:
+        lines.append("## Top State-Machine / Struct Candidates")
+        lines.append("")
+        for s in rank_structs(structs)[: min(top, 10)]:
+            lines.append(
+                f"- `{s.name}` (`{s.file}:{s.line}`, score {s.smell_score}) — {', '.join(s.reasons)}"
+            )
+        lines.append("")
+
+    if lens == "all" and provability:
+        lines.append("## Top Provability / Anti-Proof Hotspots")
+        lines.append("")
+        for p in rank_provability(provability)[: min(top, 10)]:
+            lines.append(
+                f"- `{p.file}` (score {p.provability_score}, proof={'yes' if p.has_proof_test else 'no'}) — "
+                + (", ".join(p.tags) or "state surface")
+            )
+        lines.append("")
+
+    return "\n".join(lines) + "\n"
+
+
+def render_json(
+    lens: str,
+    top: int,
+    min_cognitive: int,
+    fns: list[FunctionHotspot],
+    structs: list[StructHotspot],
+    provability: list[ProvabilityHotspot],
+    files: list[FileHotspot],
+    scope_desc: str,
+) -> str:
+    fn_lens = "composite" if lens in ("all", "state-machine", "provability", "files") else lens
+    payload = {
+        "lens": lens,
+        "scope": scope_desc,
+        "summary": {
+            "files_scanned": len(files),
+            "functions_scanned": len(fns),
+            "struct_candidates": len(structs),
+            "provability_candidates": len(provability),
+        },
+        "functions": [asdict(f) for f in rank_functions(fns, fn_lens, min_cognitive)[:top]],
+        "nesting": [asdict(f) for f in rank_functions(fns, "nesting", min_cognitive)[:top]],
+        "churn": [asdict(f) for f in rank_functions(fns, "churn", min_cognitive)[:top]],
+        "structs": [asdict(s) for s in rank_structs(structs)[:top]],
+        "provability": [asdict(p) for p in rank_provability(provability)[:top]],
+        "files": [asdict(f) for f in rank_files(files)[:top]],
+    }
+    return json.dumps(payload, indent=2, sort_keys=True) + "\n"
+
+
+# ── CLI ───────────────────────────────────────────────────────────────────
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(
+        prog="hotspots",
+        description="Deterministic multi-signal complexity & refactoring hotspot finder for Radix.",
+    )
+    ap.add_argument(
+        "--lens",
+        choices=LENSES,
+        default="composite",
+        help="ranking lens to display (default: composite)",
+    )
+    ap.add_argument(
+        "--top",
+        type=int,
+        default=20,
+        help="number of ranked entries to print per section (default: 20)",
+    )
+    ap.add_argument(
+        "--min-cognitive",
+        type=int,
+        default=15,
+        help="minimum own cognitive complexity for function tables (default: 15)",
+    )
+    ap.add_argument(
+        "--core",
+        action="store_true",
+        help="restrict scan to Cargo.toml workspace default-members",
+    )
+    ap.add_argument(
+        "--crate",
+        action="append",
+        default=[],
+        help="restrict scan to a crate name (repeatable)",
+    )
+    ap.add_argument(
+        "--exclude-crate",
+        action="append",
+        default=[],
+        help="exclude a crate name (repeatable)",
+    )
+    ap.add_argument(
+        "--path",
+        default=None,
+        help="restrict scan to root-relative path prefix (e.g. crates/radix-semantic/src/passes)",
+    )
+    diff_group = ap.add_mutually_exclusive_group()
+    diff_group.add_argument(
+        "--diff",
+        default=None,
+        help="restrict scan to .rs files changed in a git diff range or branch (branch implies origin/main...<branch>)",
+    )
+    diff_group.add_argument(
+        "--pr",
+        type=int,
+        default=None,
+        help="restrict scan to .rs files changed in GitHub PR #N",
+    )
+    ap.add_argument(
+        "--since",
+        default="90 days",
+        help="git log window for churn analysis (default: '90 days')",
+    )
+    ap.add_argument(
+        "--no-git",
+        action="store_true",
+        help="skip git churn collection",
+    )
+    ap.add_argument(
+        "--include-tests",
+        action="store_true",
+        help="include test files and #[cfg(test)] blocks",
+    )
+    ap.add_argument(
+        "--format",
+        choices=("text", "md", "json"),
+        default="text",
+        help="output format (default: text)",
+    )
+    ap.add_argument(
+        "--brief",
+        action="store_true",
+        help="shorthand for --format md (LLM-ready review packet)",
+    )
+    ap.add_argument(
+        "--rca-json",
+        type=Path,
+        default=None,
+        help="read pre-captured rust-code-analysis-cli JSONL from file instead of invoking the binary",
+    )
+    ap.add_argument(
+        "--root",
+        type=Path,
+        default=DEFAULT_ROOT,
+        help="repository root (default: parent of scripta/)",
+    )
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = build_parser()
+    args = ap.parse_args(argv)
+
+    if args.top < 1:
+        print("hotspots: --top must be >= 1", file=sys.stderr)
+        return 2
+    if args.min_cognitive < 0:
+        print("hotspots: --min-cognitive must be >= 0", file=sys.stderr)
+        return 2
+
+    fmt = "md" if args.brief else args.format
+    root = args.root.resolve()
+    since = None if args.no_git else args.since
+    need_rca = args.lens not in ("state-machine", "provability") or args.rca_json is not None
+
+    scope_parts: list[str] = []
+    scope_parts.append("core crates" if args.core else "all crates")
+    if args.crate:
+        scope_parts.append("only=" + ",".join(sorted(set(args.crate))))
+    if args.exclude_crate:
+        scope_parts.append("exclude=" + ",".join(sorted(set(args.exclude_crate))))
+    if args.path:
+        scope_parts.append(f"path={args.path}")
+    if args.diff:
+        scope_parts.append(f"diff={args.diff}")
+    if args.pr is not None:
+        scope_parts.append(f"pr=#{args.pr}")
+    scope_parts.append("no-git" if since is None else f"churn={since}")
+    scope_desc = ", ".join(scope_parts)
+
+    try:
+        only_files = resolve_changed_files(root, args.diff, args.pr)
+        fns, structs, provability, files, churn_map = analyze_workspace(
+            root,
+            core_only=args.core,
+            only_crates=set(args.crate),
+            exclude_crates=set(args.exclude_crate),
+            path_prefix=args.path,
+            only_files=only_files,
+            include_tests=args.include_tests,
+            since=since,
+            rca_json=args.rca_json,
+            need_rca=need_rca,
+        )
+    except HotspotsError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 2
+
+    if fmt == "json":
+        sys.stdout.write(
+            render_json(
+                args.lens, args.top, args.min_cognitive, fns, structs, provability, files, scope_desc
+            )
+        )
+    elif fmt == "md":
+        sys.stdout.write(
+            render_markdown_brief(
+                args.lens,
+                args.top,
+                args.min_cognitive,
+                fns,
+                structs,
+                provability,
+                files,
+                churn_map,
+                scope_desc,
+            )
+        )
+    else:
+        sys.stdout.write(
+            render_text(
+                args.lens, args.top, args.min_cognitive, fns, structs, provability, files, scope_desc
+            )
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

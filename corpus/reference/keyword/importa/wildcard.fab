@@ -1,0 +1,53 @@
++++ toml
+embed = true
+term = "importa"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "named_import", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "package"
+canonical = false
+summary = "A module import binds the module under the local name chosen after `let`."
+syntax = "import from <source> let <name>"
+related = ["importa", "publica", "ut"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# importa — a module import binds the module under a chosen local name
+# =============================================================================
+#
+# What this teaches:
+#   • `let L` binds the module namespace under `L`; `L.greet` is the
+#     exported function, reached through the chosen module binding.
+#   • The namespace reaches only members the module marks `@ public`.
+#
+# Common mistakes:
+#   • Reaching a private member through the binding — an unmarked top-level
+#     declaration stays module-private (`import_module_private`).
+#
+# See also: importa, publica, ut
+# =============================================================================
+
+# importa module binding — every exported member under one module name
+#
+# GRAMMAR:
+#   import from "./lib" let L
+#
+# Requires module layout: wildcard.fab imports lib.fab
+# (package or module mode).
+#
+# EXPECTED OUTPUT:
+#   hi w! (wildcard.expected)
+
+import from "./lib" let L
+
+main {
+    console.out ⇇ "§\n"(L.greet("w"))
+}
+
++++ text stdout
+hi w!

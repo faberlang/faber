@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/axis_marker_test.rs::softmax_axis_not_last_is_refused"
+locale = "la"
+diagnostics = ["E1059"]
+
++++ faber
+functio rows(tf32[2, 8] x) → tf32[2, 8] {
+    redde x.softmax(axis 0)
+}

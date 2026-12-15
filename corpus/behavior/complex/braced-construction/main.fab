@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let cf32 zero ← cf32 {}
+    let complex<f32> a ← complex<f32> { re ← 1.0, im ← 2.0 }
+    let cf32 b ← cf32 { re ← 3.0 } from a
+    let cf64 c ← cf64 { re ← 4.0, im ← 5.0 }
+    let cf64 d ← cf64 { im ← 6.0 } from c
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(c)
+    console.out ⇇ "§\n"(d)
+}
+
++++ text stdout
+1.0 + 2.0i
+3.0 + 2.0i
+4.0 + 5.0i
+4.0 + 6.0i

@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+diagnostics = ["E1950"]
+
++++ faber
+fn check_non_int_rotate(u32 x) → void {
+    x.rotr(1.5)
+    return
+}
+
+main {}

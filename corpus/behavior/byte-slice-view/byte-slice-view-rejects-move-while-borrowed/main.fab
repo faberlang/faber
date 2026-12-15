@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+diagnostics = ["E1537"]
+
++++ faber
+import from "norma:console"
+
+fn swallow(own list<b8> raw) → void { console.out ⇇ "§\n"( raw[0]) }
+main {
+    let list<b8> raw ← |00 01 02 03|
+    let ref list<b8, [2]> view ← raw.slice<size 2>(1)
+    swallow(own raw)
+    console.out ⇇ "§\n"( view[0])
+}

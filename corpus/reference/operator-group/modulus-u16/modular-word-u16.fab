@@ -1,0 +1,120 @@
++++ toml
+embed = true
+term = "modulus<u16>"
+explains = ["modulus<u16>"]
+kind = "operator-group"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "cast_expr", "conversio_expr", "bitwise_and_expr", "bitwise_or_expr", "bitwise_xor_expr", "shift_expr", "unary_expr", "comparison", "equality", "equality_tail", "additive_expr", "multiplicative_expr", "assignment", "place", "inc_dec_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt", "type_head"]
+productions = ["type_head", "type_arguments"]
+category = "arithmetic"
+canonical = true
+summary = "Unsigned 16-bit modular-word arithmetic and bit-pattern edges."
+syntax = "modulus<u16>"
+related = ["numerus", "∼", "⇐", "⇒"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+\texttt{wrapping<u16>} (the Latin-era term is \texttt{modulus<u16>}) is
+the ring $\mathbb{Z} / 2^{16}\mathbb{Z}$: its values are the residues
+$0, \dots, 65535$. Arithmetic on the right of a store is exact; the policy
+applies once, when the value lands in a \texttt{wrapping} destination, and it
+reduces modulo $2^{16}$:
+\[
+  \mathrm{wrap}(v) \;=\; v \bmod 2^{16},
+  \qquad
+  \texttt{max + 1} \mapsto 0,\quad
+  \texttt{0 - 1} \mapsto 65535,\quad
+  \texttt{-1} \mapsto 65535,\quad
+  \texttt{∼ 0} \mapsto 65535,\quad
+  \texttt{1 ⇐ 16} \mapsto 0.
+\]
+Division and remainder by zero fail rather than wrap. The postfix
+\texttt{↑} / \texttt{↓} statements and the methods
+\texttt{.added(x)} / \texttt{.shifted\_left(n)} (copying) and
+\texttt{.add(x)} / \texttt{.shift\_left(n)} (in place) follow the same
+residue arithmetic.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use \texttt{wrapping<u16>} where wrap-around is the contract, such
+        as hashes, checksums and sequence counters, and write the whole
+        expression before storing so the reduction happens once.
+  \item Leave the ring deliberately with \texttt{let u16 x ↤ w}, which
+        converts the residue into the bare, trapping type.
+  \item Compare and sort residues as numbers; \texttt{max ≻ zero} orders by
+        the represented value.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting a trap on overflow:} a bare \texttt{u16} traps at
+        the store (\texttt{65536} does not fit in \texttt{u16}); only the
+        \texttt{wrapping} policy reduces.
+  \item \textbf{Expecting each operation to wrap:} \texttt{(a + b) / 2} is
+        computed exactly, and the range of the destination applies once at the
+        store.
+  \item \textbf{Dividing by a zero residue:} division and remainder by zero
+        fail at run time.
+  \item \textbf{Writing \texttt{modulus<u16>} in an English file
+        (\texttt{E0438}):} the English spelling is \texttt{wrapping<u16>};
+        a float width is \texttt{E0666}.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+main {
+    mut wrapping<u16> max ← 65535
+    let wrapping<u16> one ← 1
+    mut wrapping<u16> zero ← 0
+    let u16 converted ↤ one
+    let wrapping<u16> ring1 ← max + one
+    console.out ⇇ "§\n"(ring1)
+    let wrapping<u16> ring2 ← zero - one
+    console.out ⇇ "§\n"(ring2)
+    let wrapping<u16> ring3 ← max * 2
+    console.out ⇇ "§\n"(ring3)
+    let wrapping<u16> ring4 ← -one
+    console.out ⇇ "§\n"(ring4)
+    let wrapping<u16> ring5 ← ∼ zero
+    console.out ⇇ "§\n"(ring5)
+    let wrapping<u16> ring6 ← one ⇐ 16
+    console.out ⇇ "§\n"(ring6)
+    console.out ⇇ "§\n"(max ⇒ 16)
+    console.out ⇇ "§\n"(max ≻ zero)
+    max ↑
+    zero ↓
+    console.out ⇇ "§\n"(max)
+    console.out ⇇ "§\n"(zero)
+    let wrapping<u16> methodSum ← max.added(one)
+    let wrapping<u16> methodShift ← max.shifted_left(16)
+    mut wrapping<u16> methodAcc ← 0
+    methodAcc.add(one)
+    methodAcc.shift_left(16)
+    console.out ⇇ "§\n"(converted)
+    console.out ⇇ "§\n"(methodSum)
+    console.out ⇇ "§\n"(methodShift)
+    console.out ⇇ "§\n"(methodAcc)
+    let list<wrapping<u16>> words ← [one, max]
+    console.out ⇇ "§\n"(words.get(1) coalesce 0 ∷ wrapping<u16>)
+}
+
++++ text stdout
+0
+65535
+65534
+65535
+65535
+0
+0
+true
+0
+65535
+1
+1
+0
+0
+0

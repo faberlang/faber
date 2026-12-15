@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/itera_element_test.rs::itera_ex_textus_element_compares_with_char_literal"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(textus s) → bivalens {
+    itera ex s sit c {
+        si c ≡ 'b' ergo redde verum
+    }
+
+    redde falsum
+}

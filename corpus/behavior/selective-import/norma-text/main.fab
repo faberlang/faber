@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+import from "norma:text" let { reverse, reverse as rev }
+
+main {
+    console.print(reverse("24"))
+    console.print(rev("24"))
+}
+
++++ text stdout
+42
+42

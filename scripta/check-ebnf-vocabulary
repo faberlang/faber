@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Gate: grammar/sources/source.fg vs lexer registry vs in-tree language corpus keyword coverage.
+#
+# Corpus root is corpus/ only (not examples/). Package fixtures are out of
+# scope for vocabulary law.
+#
+# Exits non-zero when actionable drift remains. Uses audit-ebnf-vocabulary.py
+# --strict (see scripta/audit-ebnf-vocabulary.py --help).
+# Invoked by ./scripta/check-static-gates and housekeeping (see AGENTS.md).
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+python3 scripta/audit-ebnf-vocabulary.py --strict

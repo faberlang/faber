@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/predicate_twins_test.rs::predicate_twins_reuse_predicate_param_and_reject_non_bool_callback"
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+functio numeric(numerus d) → numerus {
+    redde d
+}
+
+functio bad(lista<numerus> xs) → bivalens {
+    redde xs.omnia(numeric)
+}

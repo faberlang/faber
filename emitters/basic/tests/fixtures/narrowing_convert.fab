@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# A conversion that can fail (int to a narrower width) is rejected by name.
+
+main {
+    let int big ← 300
+    let u8 small ← big ↦ u8 ⊥ 0
+    console.print("§"(small))
+}

@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::saturating_unary_negation_is_exact_and_clamps_at_the_store"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "-s over an unsigned saturating leaf is exact (sx5, rulings 3, 19)" {
+    proba "the value is exact" {
+        varia saturatus<u8> s ← 5
+        sit numerus neg ← (- s)
+        adfirma neg ≡ -5
+    }
+    proba "the store clamps to 0" {
+        varia saturatus<u8> s ← 5
+        sit saturatus<u8> t ← (- s)
+        adfirma t ≡ 0
+    }
+}

@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer division failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn divide(int a, int b) → i8 {
+    let i8 result ← (a + 1) / b
+    return result
+}
+
+main {
+    console.out ⇇ "§\n"(divide(-9, 2))
+    console.out ⇇ "§\n"(divide(9223372036854775807, 0))
+}
+
++++ text stdout
+-4

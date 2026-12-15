@@ -1,0 +1,37 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio pete(bivalens cadit) fiet → numerus ⇥ textus {
+    si cadit {
+        iace "malum"
+    }
+
+    redde 7
+}
+
+functio flumen() flumen → numerus ⇥ textus {
+    cede exspecta pete(falsum)
+    cede exspecta pete(verum)
+    cede 99
+}
+
+incipit fiet {
+    fac {
+        itera ex flumen() sit n {
+            console.out ⇇ "§\n"(n)
+        }
+    }
+    cape err {
+        console.out ⇇ "§\n"(err)
+    }
+}
+
++++ text stdout
+7
+malum

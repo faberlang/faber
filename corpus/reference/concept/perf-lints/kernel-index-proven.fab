@@ -1,0 +1,20 @@
++++ toml
+embed = true
+term = "kernel-index-proven"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "expression"]
+category = "kernel"
+summary = "A proven constant tensor index is clean for WARN033."
+syntax = "@ kernel fn read(tensor<i32, [8]> values) { values[3] }"
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+# WARN033 — the constant index is proven in bounds.
+@ kernel
+fn read(tensor<i32, [8]> values) → void {
+    let i32 value ← values[3]
+}

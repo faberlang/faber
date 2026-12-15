@@ -1,0 +1,11 @@
++++ toml
+locale = "la"
+diagnostics = ["E0820"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> numeri ← [1, 2]
+    console.out ⇇ "§\n"(numeri.conglutina(", "))
+}

@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::shape_param_binds_from_expected_type"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio make<T, magnitudo Figura>(T x) → tensor<T, Figura> {
+    redde vacua
+}
+
+incipit {
+    sit tensor<numerus, [2, 2]> u ← make(5)
+    console.out ⇇ "§\n"(u.longitudo())
+}

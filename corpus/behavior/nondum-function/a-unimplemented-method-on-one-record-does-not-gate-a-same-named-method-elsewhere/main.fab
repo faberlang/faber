@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/nondum_function_test.rs::a_unimplemented_method_on_one_record_does_not_gate_a_same_named_method_elsewhere"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Nexus {
+    varia textus nomen
+
+    @ nondum { ratio = "pending" }
+    functio mitte() → vacuum
+}
+
+genus Aliud {
+    varia textus nomen
+
+    functio mitte() → vacuum {
+        console.out ⇇ "§\n"(ego.nomen)
+    }
+}
+
+incipit {
+    varia Aliud a ← Aliud { nomen = "h" }
+    a.mitte()
+}

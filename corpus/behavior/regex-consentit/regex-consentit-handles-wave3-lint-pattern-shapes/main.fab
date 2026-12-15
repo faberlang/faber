@@ -1,0 +1,39 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::regex_consentit_handles_wave3_lint_pattern_shapes"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit regex threejs ← "three\\.js" ↦ regex
+    sit regex mori ← "mori.*deferred" ↦ regex
+    sit regex href ← "href=.*canonical" ↦ regex
+    sit regex whitespace ← "\\s+" ↦ regex
+    sit regex json ← "\\{.*\"manual\"" ↦ regex
+    console.out ⇇ "§\n"(threejs.consentit("import 'three.js'"))
+    console.out ⇇ "§\n"(threejs.consentit("threejs"))
+    console.out ⇇ "§\n"(mori.consentit("mori \"deferred pending\""))
+    console.out ⇇ "§\n"(mori.consentit("mori done"))
+    console.out ⇇ "§\n"(href.consentit("href=\"/en/canonical/\""))
+    console.out ⇇ "§\n"(href.consentit("href=\"/other/\""))
+    console.out ⇇ "§\n"(whitespace.consentit("a  b"))
+    console.out ⇇ "§\n"(whitespace.consentit("ab"))
+    console.out ⇇ "§\n"(json.consentit("{\"manual\": 1}"))
+    console.out ⇇ "§\n"(json.consentit("{\"auto\": 1}"))
+}
+
++++ text stdout
+verum
+falsum
+verum
+falsum
+verum
+falsum
+verum
+falsum
+verum
+falsum

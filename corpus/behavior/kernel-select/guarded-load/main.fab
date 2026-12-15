@@ -1,0 +1,37 @@
++++ toml
+locale = "en"
+category = "kernel"
+summary = "An unselected out-of-bounds load stays unevaluated in a lane kernel."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel choose(tensor<u32, [6]> a, mut tensor<u32, [6]> out) → void {
+    for from a at [i] thread lane let v {
+        let u32 x ← (when v ≡ 0 then 1 else a[[i + 1]])
+        out[[i]] ← x + 1
+    }
+}
+
+main {
+    let list<u32> values ← [0, 1, 2, 3, 4, 0]
+    let tensor<u32, [6]> a ← values ↦ tensor<u32, [6]>
+    mut tensor<u32, [6]> out ← tensor<u32, [6]> {}
+    choose(a, mut out)
+
+    for exclusive 6 let i {
+        console.out ⇇ "§\n"(out[[i]])
+    }
+}
+
++++ text stdout
+2
+3
+4
+5
+1
+2

@@ -1,0 +1,94 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Optional fields of a recursive class (a linked list ending in `none`) and a
+# five-deep chain of classes each holding an optional of the next, with the
+# innermost an optional int, read through every level. The list sums to 6; the
+# full chain reaches the leaf (5 + 10); a bare top reports 1 and a chain whose
+# leaf is none reports 5.
+class Node {
+    let int value
+    mut Node ∪ none next
+}
+
+class L5 {
+    mut int ∪ none leaf
+}
+
+class L4 {
+    mut L5 ∪ none inner
+}
+
+class L3 {
+    mut L4 ∪ none inner
+}
+
+class L2 {
+    mut L3 ∪ none inner
+}
+
+class L1 {
+    mut L2 ∪ none inner
+}
+
+fn depth(L1 top) → int {
+    let L2 ∪ none a ← top.inner
+
+    if a ≡ null then return 1
+
+    let L3 ∪ none b ← a!inner
+
+    if b ≡ null then return 2
+
+    let L4 ∪ none c ← b!inner
+
+    if c ≡ null then return 3
+
+    let L5 ∪ none d ← c!inner
+
+    if d ≡ null then return 4
+
+    let int ∪ none e ← d!leaf
+
+    if e ≡ null then return 5
+
+    return 5 + e coalesce 0
+}
+
+main {
+    let Node third ← Node { value = 3, next = null }
+    let Node second ← Node { value = 2, next = third }
+    let Node first ← Node { value = 1, next = second }
+    mut int total ← 0
+    ref Node ∪ none cursor ← first
+
+    for ∞ until cursor ≡ null {
+        total ← total + cursor!value
+        cursor ← cursor!next
+    }
+
+    console.out ⇇ "§\n"(total)
+    let L5 l5 ← L5 { leaf = 10 }
+    let L4 l4 ← L4 { inner = l5 }
+    let L3 l3 ← L3 { inner = l4 }
+    let L2 l2 ← L2 { inner = l3 }
+    let L1 l1 ← L1 { inner = l2 }
+    console.out ⇇ "§\n"(depth(l1))
+    let L1 bare ← L1 { inner = null }
+    console.out ⇇ "§\n"(depth(bare))
+    let L5 hole ← L5 { leaf = null }
+    let L1 mid ← L1 { inner = L2 { inner = L3 { inner = L4 { inner = hole } } } }
+    console.out ⇇ "§\n"(depth(mid))
+}
+
++++ text stdout
+6
+15
+1
+5

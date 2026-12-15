@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::bounded_tensor_literal_indices_in_bounds_still_accept"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit tf32[3] grid ← vacua
+    sit _ good ← grid.accipe([2])
+    sit _ sugar ← grid[1]
+}

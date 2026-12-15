@@ -1,0 +1,31 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+check_only = false
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn previous<unsigned U>(tensor<f32, [4]> t, U base) → U {
+    mut U acc ← base
+
+    for from t at [j] {
+        let U p ← j - 1
+        acc ← acc + p
+    }
+
+    return acc
+}
+
+main {
+    let tensor<f32, [4]> t ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    console.out ⇇ "§\n"(previous(t, 0 ↦ u8))
+}
+
++++ text stderr
+error: -1 does not fit in `u8` (declaration of `p`) (a negative value cannot be stored in an unsigned slot)

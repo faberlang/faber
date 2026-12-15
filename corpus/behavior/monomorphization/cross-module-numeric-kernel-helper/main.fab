@@ -1,0 +1,77 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "./math" math
+
+main {
+    let f32 alpha32 ← 2.0
+    let list<f32> xf ← [1.0, 2.0, 3.0, 4.0]
+    let list<f32> yf ← [10.0, 20.0, 30.0, 40.0]
+    let tensor<f32, [4]> x32 ← xf ↦ tensor<f32, [4]>
+    let tensor<f32, [4]> y32 ← yf ↦ tensor<f32, [4]>
+    mut tensor<f32, [4]> out32 ← yf ↦ tensor<f32, [4]>
+    math.axpy<f32, size 4>(alpha32, x32, y32, mut out32)
+
+    let list<bf16> xbf ← [1.0 ↦ bf16, 2.0 ↦ bf16, 3.0 ↦ bf16, 4.0 ↦ bf16]
+    let list<bf16> ybf ← [10.0 ↦ bf16, 20.0 ↦ bf16, 30.0 ↦ bf16, 40.0 ↦ bf16]
+    let tensor<bf16, [4]> x16 ← xbf ↦ tensor<bf16, [4]>
+    let tensor<bf16, [4]> y16 ← ybf ↦ tensor<bf16, [4]>
+    mut tensor<f32, [4]> out16 ← tensor<f32, [4]> {}
+    math.axpy<bf16, size 4>(alpha32, x16, y16, mut out16)
+
+    let list<u32> xu32 ← [1, 2, 3, 4]
+    let list<u32> yu32 ← [10, 20, 30, 40]
+    let tensor<u32, [4]> ux32 ← xu32 ↦ tensor<u32, [4]>
+    let tensor<u32, [4]> uy32 ← yu32 ↦ tensor<u32, [4]>
+    mut tensor<u32, [4]> uout32 ← yu32 ↦ tensor<u32, [4]>
+    math.uadd<u32, size 4>(ux32, uy32, mut uout32)
+
+    let list<u64> xu64 ← [1, 2, 3, 4]
+    let list<u64> yu64 ← [10, 20, 30, 40]
+    let tensor<u64, [4]> ux64 ← xu64 ↦ tensor<u64, [4]>
+    let tensor<u64, [4]> uy64 ← yu64 ↦ tensor<u64, [4]>
+    mut tensor<u64, [4]> uout64 ← yu64 ↦ tensor<u64, [4]>
+    math.uadd(ux64, uy64, mut uout64)
+
+    let list<b32> xb32 ← [(0x112 ↦ u32) ↦ b32, (0x224 ↦ u32) ↦ b32, (0x338 ↦ u32) ↦ b32]
+    let tensor<b32, [3]> bx32 ← xb32 ↦ tensor<b32, [3]>
+    mut tensor<b32, [3]> bout32 ← xb32 ↦ tensor<b32, [3]>
+    let b32 mask32 ← (0x0f ↦ u32) ↦ b32
+    math.bit_mask<b32, size 3>(mask32, bx32, mut bout32)
+
+    let list<b64> xb64 ← [(0x112 ↦ u64) ↦ b64, (0x224 ↦ u64) ↦ b64, (0x338 ↦ u64) ↦ b64]
+    let tensor<b64, [3]> bx64 ← xb64 ↦ tensor<b64, [3]>
+    mut tensor<b64, [3]> bout64 ← xb64 ↦ tensor<b64, [3]>
+    let b64 mask64 ← (0x0f ↦ u64) ↦ b64
+    math.bit_mask(mask64, bx64, mut bout64)
+
+    let f32 got32 ← out32.sum()
+    let f32 got16 ← out16.sum()
+    let u32 got_u32 ← uout32.sum()
+    let u64 got_u64 ← uout64.sum()
+    let u32 got_b32 ← (bout32[[0]] ↦ u32) + (bout32[[1]] ↦ u32) + (bout32[[2]] ↦ u32)
+    let b64 want64_0 ← (0x1d ↦ u64) ↦ b64
+    let b64 want64_1 ← (0x2b ↦ u64) ↦ b64
+    let b64 want64_2 ← (0x37 ↦ u64) ↦ b64
+
+    let f32 expected32 ← 120.0
+    let f32 expected16 ← 120.0
+    let u32 expected_u32 ← 110
+    let u64 expected_u64 ← 110
+    let u32 expected_b32 ← 127
+
+    if got32 ≡ expected32 and got16 ≡ expected16 and got_u32 ≡ expected_u32 and got_u64 ≡ expected_u64 and got_b32 ≡ expected_b32 and bout64[[0]] ≡ want64_0 and bout64[[1]] ≡ want64_1 and bout64[[2]] ≡ want64_2 {
+        console.out ⇇ "§\n"("ok")
+    } else {
+        console.out ⇇ "§\n"("fail")
+    }
+}
+
++++ text stdout
+ok

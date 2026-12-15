@@ -1,0 +1,50 @@
++++ toml
+origin = "crates/radix-program/src/mir/const_index_link_test.rs::package_mir_single_bracket_module_const_index_runs"
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A module const indexes a tensor through one bracket and through the double bracket, in reads and in a store; both spellings agree.
+import from "./c" let c
+
+fn read(tensor<f32, [4]> t) → f32 {
+    return t[c.IDX]
+}
+
+fn read_shifted(tensor<f32, [4]> t) → f32 {
+    return t[c.IDX - 1]
+}
+
+fn read_double(tensor<f32, [4]> t) → f32 {
+    return t[[c.IDX]]
+}
+
+fn read_double_shifted(tensor<f32, [4]> t) → f32 {
+    return t[[c.IDX - 1]]
+}
+
+main {
+    mut tf32[4] a ← [1.0, 2.0, 3.0, 4.0] ↦ tf32[4]
+    a[c.IDX] ← 9.0
+    console.out ⇇ "§\n"(read(a))
+    console.out ⇇ "§\n"(read_shifted(a))
+    console.out ⇇ "§\n"(a[c.IDX])
+    console.out ⇇ "§\n"(read_double(a))
+    console.out ⇇ "§\n"(read_double_shifted(a))
+    console.out ⇇ "§\n"(a[[c.IDX]])
+}
+
++++ text stdout
+9.0
+2.0
+9.0
+9.0
+2.0
+9.0

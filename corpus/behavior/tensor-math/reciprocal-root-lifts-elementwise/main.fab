@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-intrinsics/src/registry.rs::rsqrt_scalar_and_lift_rows"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<f64> data ← [4.0, 16.0]
+    sit tensor<f64, [2]> t ← data ↦ tensor<f64, [2]>
+    console.out ⇇ "§\n"(t.rsqrt().summa())
+}
+
++++ text stdout
+0.75

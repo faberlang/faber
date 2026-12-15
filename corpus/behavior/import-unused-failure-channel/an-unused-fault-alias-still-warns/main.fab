@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+import from "norma:fault"
+
+fn read_name(string source) → string {
+    return source
+}
+
+main {
+    console.out ⇇ "§\n"(read_name("fn"))
+}
+
++++ text stdout
+fn

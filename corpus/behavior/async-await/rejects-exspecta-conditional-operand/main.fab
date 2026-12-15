@@ -1,0 +1,12 @@
++++ toml
+locale = "la"
+diagnostics = ["E1850"]
+
++++ faber
+functio valor() fiet → numerus {
+    redde 1
+}
+
+functio exemplum(bivalens condicio) fiet {
+    sit _ x ← ubi condicio ergo exspecta valor() secus 0
+}

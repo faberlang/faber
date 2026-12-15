@@ -1,0 +1,400 @@
++++ toml
+locale = "en"
+
++++ faber
+# encoding.fab - Encoding/Decoding
+#
+# Etymology: encoding — book / code; Latin locale spelling `codex`.
+#
+# Part of the Standard Library.
+#
+# Design notes:
+# - All operations are synchronous (pure in-memory transforms)
+# - Encoding: raw bytes → text representation
+# - Decoding: text representation → raw bytes
+# - URL encoding operates on text (percent-encoding)
+# - Public surface migrates to norma:text (pange/solve/tempta). See
+# docs/stdlib/chorda-methods.md and docs/stdlib/stdlib-mechanical-verbs.md.
+
+# =========================================================================
+# BASE64
+# =========================================================================
+
+@ private
+fn byte_at(list<b8> data, int i) → int {
+    return (data[i] ↦ u8) ↦ int
+}
+
+@ private
+fn as_b8(int value) → b8 {
+    return (value ↦ u8 ⊥ 0) ↦ b8
+}
+
+@ private
+fn hex_byte_lower(int digit) → b8 {
+    if digit ≺ 10 then return as_b8(48 + digit)
+
+    return as_b8(87 + digit)
+}
+
+@ private
+fn hex_byte_upper(int digit) → b8 {
+    if digit ≺ 10 then return as_b8(48 + digit)
+
+    return as_b8(55 + digit)
+}
+
+@ private
+fn hex_byte_value(int b) → int {
+    if b ≽ 48 and b ≼ 57 then return b - 48
+
+    if b ≽ 97 and b ≼ 102 then return b - 87
+
+    if b ≽ 65 and b ≼ 70 then return b - 55
+
+    return -1
+}
+
+@ private
+fn sextet_byte(int bits) → b8 {
+    if bits ≺ 26 then return as_b8(65 + bits)
+
+    if bits ≺ 52 then return as_b8(71 + bits)
+
+    if bits ≺ 62 then return as_b8(bits - 4)
+
+    if bits ≡ 62 then return as_b8(43)
+
+    return as_b8(47)
+}
+
+@ private
+fn base64_byte_value(int b) → int {
+    if b ≽ 65 and b ≼ 90 then return b - 65
+
+    if b ≽ 97 and b ≼ 122 then return b - 71
+
+    if b ≽ 48 and b ≼ 57 then return b + 4
+
+    if b ≡ 43 then return 62
+
+    if b ≡ 47 then return 63
+
+    return -1
+}
+
+@ private
+fn is_b64_space(int b) → bool {
+    return b ≡ 32 or b ≡ 10 or b ≡ 13 or b ≡ 9
+}
+
+# Encode bytes to base64 string
+@ public
+fn base64(list<b8> data) → string {
+    mut list<b8> out ← []
+    mut int i ← 0
+    let int n ← data.length()
+    let int limit ← n - 3
+    let b8 pad ← as_b8(61)
+
+    for ∞ while i ≼ limit {
+        let int b0 ← byte_at(data, i)
+        let int b1 ← byte_at(data, i + 1)
+        let int b2 ← byte_at(data, i + 2)
+        let int p0 ← b0 % 4 * 16
+        let int p1 ← b1 / 16
+        let int p2 ← b1 % 16 * 4
+        let int p3 ← b2 / 64
+        out.append(sextet_byte(b0 / 4))
+        out.append(sextet_byte(p0 + p1))
+        out.append(sextet_byte(p2 + p3))
+        out.append(sextet_byte(b2 % 64))
+        i ← i + 3
+    }
+
+    let int rem ← n - i
+
+    if rem ≡ 1 {
+        let int b0 ← byte_at(data, i)
+        let int triple ← b0 * 65536
+        out.append(sextet_byte(triple / 262144 % 64))
+        out.append(sextet_byte(triple / 4096 % 64))
+        out.append(pad)
+        out.append(pad)
+    }
+
+    if rem ≡ 2 {
+        let int b0 ← byte_at(data, i)
+        let int b1 ← byte_at(data, i + 1)
+        let int triple ← b0 * 65536 + b1 * 256
+        out.append(sextet_byte(triple / 262144 % 64))
+        out.append(sextet_byte(triple / 4096 % 64))
+        out.append(sextet_byte(triple / 64 % 64))
+        out.append(pad)
+    }
+
+    return out ↦ string ⊥ ""
+}
+
+# Decode base64 string to bytes (throws on invalid input)
+@ public
+fn decode_base64(string data) → list<b8> ⇥ string {
+    let list<b8> bytes ← data ↦ list<b8>
+    let int blen ← bytes.length()
+    mut list<int> sextets ← []
+    mut int i ← 0
+
+    for ∞ while i ≺ blen {
+        let int b ← byte_at(bytes, i)
+
+        if is_b64_space(b) {
+            i ← i + 1
+            continue
+        }
+
+        if b ≡ 61 {
+            break
+        }
+
+        let int idx ← base64_byte_value(b)
+
+        if idx ≺ 0 {
+            throw "norma:encoding.decode_base64: invalid character"
+        }
+
+        sextets.append(idx)
+        i ← i + 1
+    }
+
+    mut int pads ← 0
+
+    for ∞ while i ≺ blen {
+        let int b ← byte_at(bytes, i)
+
+        if b ≡ 61 {
+            pads ← pads + 1
+        }
+        elif ¬ is_b64_space(b) {
+            throw "norma:encoding.decode_base64: invalid character after padding"
+        }
+
+        i ← i + 1
+    }
+
+    if sextets.length() % 4 ≡ 1 {
+        throw "norma:encoding.decode_base64: truncated input"
+    }
+
+    let int remainder ← sextets.length() % 4
+
+    if pads ≻ 0 and (remainder ≡ 0 or pads + remainder ≢ 4) {
+        throw "norma:encoding.decode_base64: invalid padding"
+    }
+
+    mut list<b8> out ← []
+    let int n ← sextets.length()
+
+    for exclusive n step 4 let j {
+        let int s0 ← sextets[j]
+        let int s1 ← sextets[j + 1]
+        let int j2 ← j + 2
+        let int j3 ← j + 3
+        mut int s2 ← 0
+        mut int s3 ← 0
+
+        if j2 ≺ n {
+            s2 ← sextets[j2]
+        }
+
+        if j3 ≺ n {
+            s3 ← sextets[j3]
+        }
+
+        let int o0 ← s0 * 4
+        let int o1 ← s1 / 16
+        out.append(as_b8(o0 + o1))
+
+        if j2 ≺ n {
+            let int m0 ← s1 % 16 * 16
+            let int m1 ← s2 / 4
+            out.append(as_b8(m0 + m1))
+        }
+
+        if j3 ≺ n {
+            let int l0 ← s2 % 4 * 64
+            out.append(as_b8(l0 + s3))
+        }
+    }
+
+    return out
+}
+
+# Attempt to decode base64 (returns nihil on invalid input)
+@ public
+fn try_decode_base64(string data) → list<b8> ∪ none {
+    do {
+        return decode_base64(data)
+    }
+    catch err {
+        return null
+    }
+}
+
+# =========================================================================
+# HEX
+# =========================================================================
+
+# Encode bytes to lowercase hex string
+@ public
+fn hex(list<b8> data) → string {
+    mut list<b8> out ← []
+
+    for from data let raw {
+        let int b ← (raw ↦ u8) ↦ int
+        out.append(hex_byte_lower(b / 16))
+        out.append(hex_byte_lower(b % 16))
+    }
+
+    return out ↦ string ⊥ ""
+}
+
+# Decode hex string to bytes (throws on invalid input)
+@ public
+fn decode_hex(string data) → list<b8> ⇥ string {
+    let list<b8> bytes ← data ↦ list<b8>
+    let int blen ← bytes.length()
+
+    if blen % 2 ≢ 0 {
+        throw "norma:encoding.decode_hex: odd digit count"
+    }
+
+    mut list<b8> out ← []
+
+    for exclusive blen step 2 let i {
+        let int hi ← hex_byte_value(byte_at(bytes, i))
+        let int lo ← hex_byte_value(byte_at(bytes, i + 1))
+
+        if hi ≺ 0 or lo ≺ 0 {
+            throw "norma:encoding.decode_hex: invalid hex digit"
+        }
+
+        out.append(as_b8(hi * 16 + lo))
+    }
+
+    return out
+}
+
+# Attempt to decode hex (returns nihil on invalid input)
+@ public
+fn try_decode_hex(string data) → list<b8> ∪ none {
+    do {
+        return decode_hex(data)
+    }
+    catch err {
+        return null
+    }
+}
+
+# =========================================================================
+# URL ENCODING (percent-encoding)
+# =========================================================================
+
+@ private
+fn is_unreserved_byte(int b) → bool {
+    if b ≽ 65 and b ≼ 90 then return true
+
+    if b ≽ 97 and b ≼ 122 then return true
+
+    if b ≽ 48 and b ≼ 57 then return true
+
+    return b ≡ 45 or b ≡ 46 or b ≡ 95 or b ≡ 126
+}
+
+@ private
+fn encode_form(string data, bool plus_space) → string {
+    let list<b8> bytes ← data ↦ list<b8>
+    mut list<b8> out ← []
+    let b8 plus ← as_b8(43)
+    let b8 pct ← as_b8(37)
+
+    for from bytes let raw {
+        let int b ← (raw ↦ u8) ↦ int
+
+        if plus_space and b ≡ 32 {
+            out.append(plus)
+        }
+        elif is_unreserved_byte(b) {
+            out.append(raw)
+        }
+        else {
+            out.append(pct)
+            out.append(hex_byte_upper(b / 16))
+            out.append(hex_byte_upper(b % 16))
+        }
+    }
+
+    return out ↦ string ⊥ ""
+}
+
+# Encode text for URL (percent-encoding; space becomes +)
+@ public
+fn url(string data) → string {
+    return encode_form(data, true)
+}
+
+@ private
+fn decode_percent(string data, bool plus_space) → string ⇥ string {
+    let list<b8> bytes ← data ↦ list<b8>
+    let int blen ← bytes.length()
+    mut list<b8> out ← []
+    let b8 space ← as_b8(32)
+    mut int i ← 0
+
+    for ∞ while i ≺ blen {
+        let int b ← byte_at(bytes, i)
+
+        if plus_space and b ≡ 43 {
+            out.append(space)
+            i ← i + 1
+        }
+        elif b ≡ 37 {
+            if i + 3 ≻ blen {
+                throw "norma:encoding.decode_url: truncated escape"
+            }
+
+            let int hi ← hex_byte_value(byte_at(bytes, i + 1))
+            let int lo ← hex_byte_value(byte_at(bytes, i + 2))
+
+            if hi ≺ 0 or lo ≺ 0 {
+                throw "norma:encoding.decode_url: invalid escape"
+            }
+
+            out.append(as_b8(hi * 16 + lo))
+            i ← i + 3
+        }
+        else {
+            out.append(bytes[i])
+            i ← i + 1
+        }
+    }
+
+    return out ↦ string
+}
+
+# Decode URL-encoded text
+@ public
+fn decode_url(string data) → string ⇥ string {
+    return decode_percent(data, true)
+}
+
+# Encode for URL query component (also encodes &, =, etc.)
+@ public
+fn encode_url_component(string data) → string {
+    return encode_form(data, false)
+}
+
+# Decode URL query component
+@ public
+fn decode_url_component(string data) → string ⇥ string {
+    return decode_percent(data, false)
+}

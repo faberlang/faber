@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_non_null_receiver_test.rs::optional_alias_of_de_list_rejects_non_null_appende"
+locale = "la"
+diagnostics = ["E1543"]
+
++++ faber
+functio f(de lista<numerus> xs) → vacuum {
+ sit lista<numerus> ∪ nihil ys ← xs
+ ys!appende(1)
+}
+incipit { }

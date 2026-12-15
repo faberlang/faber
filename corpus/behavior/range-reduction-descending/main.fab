@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let int ∪ none descending ← reduce via min from 3 … -1 let k { return k * 2 }
+    let int ∪ none empty ← reduce via max from 2 ‥ 2
+    let int ∪ none implied ← reduce via min inclusive -1
+    let int ∪ none filtered ← reduce via max from 3 … -1 let k if false { return k }
+    console.out ⇇ "§\n"(descending coalesce 6)
+    console.out ⇇ "§\n"(empty coalesce 7)
+    console.out ⇇ "§\n"(implied coalesce 8)
+    console.out ⇇ "§\n"(filtered coalesce 9)
+}
+
++++ text stdout
+6
+7
+8
+9

@@ -1,0 +1,74 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn bump(mut int value) → int {
+    value ← value + 1
+    return value
+}
+
+# A negative implied bound runs the walk zero times: ante/exclusive admits
+# nothing below zero and usque/inclusive starts above its bound.
+main {
+    let int under ← -3
+
+    console.out ⇇ "§\n"("literal exclusive")
+
+    for exclusive -3 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("literal inclusive")
+
+    for inclusive -1 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("dynamic exclusive")
+
+    for exclusive under let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("dynamic inclusive")
+
+    for inclusive under let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    mut int seen ← 0
+
+    for exclusive 2, inclusive under let i, j {
+        seen ← seen + 1
+    }
+
+    for exclusive -3 with inclusive -1 let i with j {
+        seen ← seen + 1
+    }
+
+    console.out ⇇ "§\n"(seen)
+
+    mut int bound ← -2
+    mut int stride ← 0
+
+    for exclusive bump(mut bound) step bump(mut stride) let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"(bound)
+    console.out ⇇ "§\n"(stride)
+}
+
++++ text stdout
+literal exclusive
+literal inclusive
+dynamic exclusive
+dynamic inclusive
+0
+-1
+1

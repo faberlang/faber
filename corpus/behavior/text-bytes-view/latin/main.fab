@@ -1,0 +1,20 @@
++++ toml
+locale = "la"
+
++++ faber
+importa ex "norma:console"
+
+functio lege(de textus text) → de lista<b8> {
+    redde text.octeti()
+}
+
+incipit {
+    varia textus text ← "abc"
+    de lista<b8> view ← lege(de text)
+    console.out ⇇ "§\n"(view.longitudo())
+    console.out ⇇ "§\n"(view[1] ↦ u8)
+}
+
++++ text stdout
+3
+98

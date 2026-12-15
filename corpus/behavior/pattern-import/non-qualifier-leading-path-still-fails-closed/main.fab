@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/lower/pattern_import_test.rs::non_qualifier_leading_path_still_fails_closed"
+locale = "la"
+diagnostics = ["E0512"]
+
++++ faber
+discretio Eventum { Ictus, Sonitus }
+
+functio describe(Eventum e) → numerus {
+    discerne e {
+        casu missing.Eventum.Ictus { redde 1 }
+        casu Eventum.Sonitus { redde 2 }
+    }
+}

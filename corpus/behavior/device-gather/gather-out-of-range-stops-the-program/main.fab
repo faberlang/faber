@@ -1,0 +1,64 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor gather id 7 is out of range for table rows 5"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `table.gather(ids)` copies an in-range id's row. An id at or past the table's
+# row count stops the program with the named gather error, checked at run time,
+# and is never clamped or wrapped into a substitute row. The table has 5 rows
+# holding row * 10 + column + 1; the first gather uses ids 3, 0, 4 and prints
+# those rows, and the second's ids [3, 0, 4, 7, 5] reach the fault: id 7 is the
+# first id at or past the 5-row extent, so the error names id 7 and rows 5.
+@ kernel
+@ public
+fn rows(tensor<f32, [5, 3]> table, tensor<u32, [5]> ids, mut tensor<f32, [5, 3]> out) → void {
+    out ⇇ table.gather(ids)
+}
+
+main {
+    mut tensor<f32, [5, 3]> table ← tf32[5, 3] {}
+
+    for exclusive 5 let r {
+        for exclusive 3 let c {
+            table[[r, c]] ← (r * 10 + c + 1) ↦ f32
+        }
+    }
+
+    let tensor<u32, [5]> ids ← [3, 0, 4, 2, 1] ↦ tensor<u32, [5]>
+    mut tensor<f32, [5, 3]> out ← tf32[5, 3] {}
+    rows(table, ids, mut out)
+
+    for exclusive 5 let k {
+        console.out ⇇ "§\n"(out[[k, 0]])
+        console.out ⇇ "§\n"(out[[k, 1]])
+        console.out ⇇ "§\n"(out[[k, 2]])
+    }
+
+    let tensor<u32, [5]> beyond ← [3, 0, 4, 7, 5] ↦ tensor<u32, [5]>
+    rows(table, beyond, mut out)
+}
+
++++ text stdout
+31.0
+32.0
+33.0
+1.0
+2.0
+3.0
+41.0
+42.0
+43.0
+21.0
+22.0
+23.0
+11.0
+12.0
+13.0

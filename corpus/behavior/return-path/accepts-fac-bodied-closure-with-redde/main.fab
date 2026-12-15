@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/return_path_test.rs::accepts_fac_bodied_closure_with_redde"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit _ bump ← functio (numerus n) → numerus {
+        redde n + 10
+    }
+    console.out ⇇ "§\n"(bump(5))
+}

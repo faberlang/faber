@@ -1,0 +1,61 @@
++++ toml
+embed = true
+term = "sponte"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "genus_decl", "genus_member", "field_decl", "expression", "literal", "nota_stmt", "incipit_stmt"]
+category = "function"
+canonical = false
+summary = "Call sites of omittable parameters: a nullable `T ∪ none … coalesce null` parameter (omitted is none) and plain `T … coalesce N` defaults."
+syntax = "greet(\"A\")"
+related = ["sponte", "nihil"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# sponte at call sites — nullable defaulted and plain defaulted parameters
+# =============================================================================
+#
+# What this teaches:
+#   • An omittable parameter is declared `T ∪ none x coalesce null`: omitted means none
+#   • `T x coalesce N` supplies a default that the caller may override
+#   • Defaults are filled positionally, so later arguments still bind correctly
+#
+# EXPECTED OUTPUT:
+#   Mx A, Dr A, 1, 7, 31, 23, 6
+# =============================================================================
+
+fn greet(string n, string ∪ none t coalesce null) → string {
+    return t coalesce "Mx" + " " + n
+}
+
+fn pag(int p coalesce 1) → int {
+    return p
+}
+
+fn many(int a, int b coalesce 10, int c coalesce 20) → int {
+    return a + b + c
+}
+
+main {
+    console.out ⇇ "§\n"(greet("A"))
+    console.out ⇇ "§\n"(greet("A", "Dr"))
+    console.out ⇇ "§\n"(pag())
+    console.out ⇇ "§\n"(pag(7))
+    console.out ⇇ "§\n"(many(1))
+    console.out ⇇ "§\n"(many(1, 2))
+    console.out ⇇ "§\n"(many(1, 2, 3))
+}
+
++++ text stdout
+Mx A
+Dr A
+1
+7
+31
+23
+6

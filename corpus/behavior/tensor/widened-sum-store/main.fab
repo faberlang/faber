@@ -1,0 +1,27 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<i32, [2]> a ← [2147483647, -2147483648] ↦ tensor<i32, [2]>
+    sit tensor<i64, [2]> b ← [-1, 1] ↦ tensor<i64, [2]>
+    sit tensor<i32, [2]> result ← a + b
+    console.out ⇇ "§\n"(result.flatten())
+    sit tensor<i64, [2]> numerator ← [-3, 7] ↦ tensor<i64, [2]>
+    sit tensor<i32, [2]> quotient ← numerator / -2
+    console.out ⇇ "§\n"(quotient.flatten())
+    sit u64 huge ← 9223372036854775808
+    sit tensor<i64, [1]> zero ← [0] ↦ tensor<i64, [1]>
+    sit tensor<u64, [1]> positive ← zero + huge
+    console.out ⇇ "§\n"(positive.flatten())
+}
+
++++ text stdout
+[2147483646, -2147483647]
+[1, -4]
+[9223372036854775808]

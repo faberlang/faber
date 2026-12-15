@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+fn apply<via Mask ∈ [full, causal]>(list<int> xs) → list<tensor<f32, [2, 2]>> {
+    return xs.map(fn (int n) ∴ ([0.0, 0.0, 0.0, 0.0] ↦ tensor<f32, [2, 2]>).softmax<via Mask>())
+}

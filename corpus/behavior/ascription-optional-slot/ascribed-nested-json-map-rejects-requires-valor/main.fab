@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ascription_optional_slot_test.rs::ascribed_nested_json_map_rejects_requires_valor"
+locale = "la"
+diagnostics = ["E0935"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit _ n ← {"a": {"b": 1}} ∷ tabula<textus, tabula<textus, numerus>>
+  console.out ⇇ "§\n"( n)
+}

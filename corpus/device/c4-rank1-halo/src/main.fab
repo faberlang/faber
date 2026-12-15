@@ -1,0 +1,67 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Rank-1 fill, guarded stencil halo and a static pin read.
+@ public
+kernel fill<size N>(mut tensor<f32, [N]> u) → void {
+    for from u at [i] thread lane {
+        u[[i]] ← (i * 3 + 1) ↦ f32
+    }
+}
+
+@ public
+kernel smooth<size N>(tensor<f32, [N]> u, mut tensor<f32, [N]> v) → void {
+    for from u at [i] thread lane {
+        mut f32 total ← 0.0
+        mut i32 count ← 0
+
+        if i ≻ 0 {
+            total ← total + u[[i - 1]]
+            count ← count + 1
+        }
+
+        total ← total + u[[i]]
+        count ← count + 1
+
+        if i + 1 ≺ N {
+            total ← total + u[[i + 1]]
+            count ← count + 1
+        }
+
+        v[[i]] ← total / (count ↦ f32)
+    }
+}
+
+@ public
+kernel pin<size N>(tensor<f32, [N]> u, mut tensor<f32, [N]> p) → void {
+    for from u at [i] thread lane {
+        p[[i]] ← u[[i]] + u[[0]]
+    }
+}
+
+main {
+    const size N = 8
+    mut tensor<f32, [size N]> u ← tf32[size N] {}
+    fill(mut u)
+    mut tensor<f32, [size N]> v ← tf32[size N] {}
+    smooth(u, mut v)
+    mut tensor<f32, [size N]> p ← tf32[size N] {}
+    pin(u, mut p)
+    console.out ⇇ "§\n"( 8)
+    console.out ⇇ "§\n"( v[[0]])
+    console.out ⇇ "§\n"( v[[3]])
+    console.out ⇇ "§\n"( v[[7]])
+    console.out ⇇ "§\n"( p[[0]])
+    console.out ⇇ "§\n"( p[[7]])
+}
+
++++ text stdout
+8
+2.5
+10.0
+20.5
+2.0
+23.0

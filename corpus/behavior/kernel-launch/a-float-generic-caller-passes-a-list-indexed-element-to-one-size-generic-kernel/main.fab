@@ -1,0 +1,38 @@
++++ toml
+origin = "issue 12083: the <float R> generic caller of the reproducer, checked through MIR validation"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+kernel step<float R, size N>(tensor<R, [N]> src, mut tensor<R, [N]> dst) → void {
+    for from src at [i] thread lane let v {
+        dst[[i]] ← v
+    }
+}
+
+fn indexed_step<float R, size N>(
+    list<tensor<R, [size N]>> banks,
+    mut tensor<R, [size N]> dst
+) → void {
+    step(banks[0], mut dst)
+}
+
+fn direct_step<float R, size N>(
+    tensor<R, [size N]> src,
+    mut tensor<R, [size N]> dst
+) → void {
+    step(src, mut dst)
+}
+
+main {
+    let size N ← 4
+    let tensor<f32, [size N]> src ← tensor<f32, [size N]> {}
+    mut list<tensor<f32, [size N]>> banks ← empty
+    banks.append(src)
+    mut tensor<f32, [size N]> dst ← tensor<f32, [size N]> {}
+    indexed_step<f32, size N>(banks, mut dst)
+    direct_step<f32, size N>(src, mut dst)
+}

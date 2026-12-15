@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/itera_binder_test.rs::multiple_range_clauses_refuse_apud_with_the_range_coordinate_issue"
+locale = "la"
+diagnostics = ["E0911"]
+
++++ faber
+importa ex "norma:console"
+
+functio coord(numerus m, numerus n) → vacuum {
+    itera ab 0‥m, ab 0‥n apud [c] sit i, j {
+        console.out ⇇ "§\n"(i)
+    }
+}

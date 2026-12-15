@@ -1,0 +1,26 @@
++++ toml
+term = "reverse"
+kind = "concept"
+category = "stdlib"
+canonical = true
+summary = "First native stdlib body wired through norma:chorda."
+syntax = "reverse(<cord>)"
+related = ["chorda", "stdlib-nativum"]
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+
+
+# stdlib-nativum/retorta — first native stdlib body via norma:chorda
+#
+# EXPECTED OUTPUT:
+#   amor
+
+import from "norma:text" let chorda
+
+main {
+    let string reversed ← chorda.reverse("roma")
+    console.out ⇇ "§\n"(reversed)
+}

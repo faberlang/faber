@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/bounded_ops_test.rs::bounded_ops_equality_stays_same_n"
+locale = "la"
+diagnostics = ["E0872"]
+
++++ faber
+importa ex "norma:console"
+
+functio same(lista<b8, [8]> a, lista<b8, [4]> b) → bivalens {
+    redde a ≡ b
+}
+
+incipit {
+    console.out ⇇ "§\n"(0)
+}

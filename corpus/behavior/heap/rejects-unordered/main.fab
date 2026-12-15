@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+diagnostics = ["E1877"]
+
+[case.expect]
+check_only = true
+
++++ faber
+type Unordered = heap<list<int>>

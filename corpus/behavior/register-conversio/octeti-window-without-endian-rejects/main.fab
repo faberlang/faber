@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/register_conversio_test.rs::octeti_window_without_endian_rejects"
+locale = "la"
+diagnostics = ["E1398"]
+
++++ faber
+functio win(lista<b8> corpus) → vector<u32, [4]> {
+    redde corpus[0 ‥ 16] ↦ vector<u32, [4]>
+}

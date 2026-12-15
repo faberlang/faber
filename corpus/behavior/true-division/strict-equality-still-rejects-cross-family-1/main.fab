@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/true_division_test.rs::strict_equality_still_rejects_cross_family"
+locale = "la"
+diagnostics = ["E0872"]
+
++++ faber
+functio p() → bivalens { redde 1 ≡ 1.0 }

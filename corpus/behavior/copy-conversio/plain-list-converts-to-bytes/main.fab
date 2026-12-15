@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/copy_conversio_test.rs::plain_list_converts_to_bytes"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn mk(list<u8> table) → list<b8> {
+    let list<u8> b ← table
+    return b ↦ list<b8>
+}
+
+main {
+    let list<b8> o ← mk([1, 2, 3])
+    console.out ⇇ "§\n"(o.length())
+}
+
++++ text stdout
+3

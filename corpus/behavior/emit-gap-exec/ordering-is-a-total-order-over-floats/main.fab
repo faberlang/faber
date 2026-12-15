@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/tensor_helpers_test.rs::the_ordering_contract_is_a_total_order"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Ascending and descending sorts are exact reverses over every float class:
+# -inf, negative, negative zero before zero, positive, +inf and NaN.
+main {
+    let float zero ← 0.0
+    let float inf ← 1.0 / zero
+    let list<float> xs ← [3.5, inf, -1.5, 0.0, -0.0, -inf, NaN, 2.0]
+    console.out ⇇ "§\n"(sort via asc from xs)
+    console.out ⇇ "§\n"(sort via desc from xs)
+}
+
++++ text stdout
+[-inf, -1.5, -0.0, 0.0, 2.0, 3.5, inf, NaN]
+[NaN, inf, 3.5, 2.0, 0.0, -0.0, -1.5, -inf]

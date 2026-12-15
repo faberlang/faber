@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-hir-python/src/tensor_test.rs::helper_covers_the_reference_carrier_methods"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The norm of a rank-one tensor is its Euclidean length: 3-4-5.
+main {
+    let list<f32> row ← [3.0, 4.0]
+    let tf32[2] v ← row ↦ tensor<f32, [2]>
+    console.out ⇇ "§\n"(v.norm())
+}
+
++++ text stdout
+5.0

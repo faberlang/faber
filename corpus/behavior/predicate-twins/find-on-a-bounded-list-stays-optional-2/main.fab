@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/predicate_twins_test.rs::find_on_a_bounded_list_stays_optional"
+locale = "la"
+diagnostics = ["E0974"]
+
++++ faber
+functio check(lista<numerus, [1 … 4]> xs) → numerus {
+    redde xs.reperta(functio (numerus d) ∴ d ≻ 10)
+}

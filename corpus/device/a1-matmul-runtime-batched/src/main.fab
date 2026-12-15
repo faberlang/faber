@@ -1,0 +1,149 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# A1 ladder, batched matmul with run-time extents: `o ⇇ a ⋅ b` where B, M, K
+# and N come from program arguments, so no dimension is known at compile time.
+#
+#   faber run --device metal radix/corpus/acceptance/a1-matmul-runtime-batched -- <bt> <m> <k> <n>
+#   faber run --device cpu   radix/corpus/acceptance/a1-matmul-runtime-batched -- <bt> <m> <k> <n>
+#
+# The output tensor is supplied (assign form). Both inputs use a deterministic
+# pattern that varies per batch, so a dropped batch base repeats one batch's
+# numbers instead of matching the oracle. Every element of `o` is printed.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/a1-matmul-runtime-batched -- 2 5 3 7
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+# Reference shape bt=2 m=5 k=3 n=7 (both batches distinct, matching the
+# hw test's small shape); the 3-batch shape stays device-workflow in
+# crates/faber/src/package/device/a1_ladder_hw_test.rs.
+
+@ public
+kernel mm<size B, size M, size K, size N>(tensor<f32, [B, M, K]> a, tensor<f32, [B, K, N]> b, mut tensor<f32, [B, M, N]> o) → void {
+    o ⇇ a ⋅ b
+}
+
+@ cli { name = "a1-matmul-runtime-batched" }
+@ operand { type = int, binding = bt }
+@ operand { type = int, binding = m }
+@ operand { type = int, binding = k }
+@ operand { type = int, binding = n }
+main args args {
+    let int bt ← args.bt
+    let int m ← args.m
+    let int k ← args.k
+    let int n ← args.n
+    let size B ← bt
+    let size M ← m
+    let size K ← k
+    let size N ← n
+    mut tensor<f32, [size B, size M, size K]> a ← tf32[size B, size M, size K] {}
+    mut tensor<f32, [size B, size K, size N]> b ← tf32[size B, size K, size N] {}
+
+    for exclusive bt let bi {
+        for exclusive m let i {
+            for exclusive k let j {
+                a[[bi, i, j]] ← ((bi * 7 + i * 7 + j * 3) % 11 ↦ f32) * 0.25 - 1.0
+            }
+        }
+    }
+
+    for exclusive bt let bi {
+        for exclusive k let i {
+            for exclusive n let j {
+                b[[bi, i, j]] ← ((bi * 5 + i * 5 + j * 2 + 1) % 13 ↦ f32) * 0.125 - 0.75
+            }
+        }
+    }
+
+    mut tensor<f32, [size B, size M, size N]> o ← tf32[size B, size M, size N] {}
+    mm(a, b, mut o)
+
+    for exclusive bt let bi {
+        for exclusive m let i {
+            for exclusive n let j {
+                console.out ⇇ "§\n"( o[[bi, i, j]])
+            }
+        }
+    }
+}
+
++++ text stdout
+0.9375
+-0.0625
+-0.25
+-0.4375
+-0.21875
+-0.40625
+1.03125
+-0.78125
+0.46875
+0.90625
+1.34375
+-0.65625
+-0.21875
+-1.0
+0.9375
+-0.71875
+-0.34375
+0.03125
+-0.40625
+-0.03125
+0.75
+-0.78125
+-0.875
+-0.5625
+-0.25
+0.875
+1.1875
+-0.9375
+-0.78125
+0.6875
+0.9375
+1.1875
+-0.59375
+-0.34375
+-0.90625
+1.125
+-0.875
+-0.4375
+0.0
+-0.78125
+0.46875
+0.90625
+-0.15625
+-0.59375
+-0.21875
+0.15625
+0.9375
+-0.71875
+-0.34375
+-0.40625
+0.71875
+1.03125
+1.34375
+-0.78125
+-0.875
+-0.5625
+1.0625
+-0.71875
+-0.46875
+-0.21875
+-0.78125
+0.6875
+0.9375
+-0.21875
+-0.4375
+-0.25
+-0.0625
+0.9375
+-0.5
+-0.3125

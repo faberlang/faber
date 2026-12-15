@@ -1,0 +1,53 @@
++++ toml
+origin = "crates/radix-module/src/driver/rope_half_intrinsic_test.rs::rope_half_rotates_at_a_run_time_position_and_width"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A rotate-half kernel whose row width, half width and position all arrive at
+# run time: the row's first half rotates against its second half, (j, j + half),
+# by the angle the run-time position sets for that pair.
+fn rt(int v) → int {
+    return v
+}
+
+fn rope_half<size N>(int half, int pos, tensor<f32, [2, N]> x) → tensor<f32, [2, N]> {
+    mut tensor<f32, [2, N]> o ← tf32[2, N] {}
+
+    for exclusive 2 let i {
+        for exclusive N let j {
+            let int p ← j % half
+            let f32 freq ← (0.0 - (p ↦ f32) / (half ↦ f32)).exp()
+            let f32 ang ← (pos ↦ f32) * freq
+            let f32 c ← ang.cos()
+            let f32 s ← ang.sin()
+
+            if j ≺ half {
+                o[[i, j]] ← x[[i, j]] * c - x[[i, j + half]] * s
+            }
+            else {
+                o[[i, j]] ← x[[i, j - half]] * s + x[[i, j]] * c
+            }
+        }
+    }
+
+    return o
+}
+
+main {
+    let int n ← rt(4)
+    let int half ← rt(2)
+    let int pos ← rt(1)
+    let size N ← n
+    let list<f32> flat ← [1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0]
+    let tensor<f32, [2, size N]> x ← flat ↦ tensor<f32, [2, size N]>
+    let tensor<f32, [2, size N]> y ← rope_half(half, pos, x)
+    console.out ⇇ "§\n"(y)
+}
+
++++ text stdout
+[0.5403023, 0.0, 0.84147096, 0.0, 1.0806046, 0.0, 1.6829419, 0.0]

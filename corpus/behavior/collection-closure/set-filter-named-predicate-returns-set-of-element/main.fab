@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/collection_closure_test.rs::set_filter_named_predicate_returns_set_of_element"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio keep(numerus n) → bivalens {
+    redde n ≻ 2
+}
+
+functio large(copia<numerus> s) → copia<numerus> {
+    redde s.filtrata(keep)
+}

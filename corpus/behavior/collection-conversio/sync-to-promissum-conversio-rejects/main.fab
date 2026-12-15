@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::sync_to_promissum_conversio_rejects"
+locale = "la"
+diagnostics = ["E1402"]
+
++++ faber
+incipit { sit _ p ← 42 ↦ fiet<numerus> }

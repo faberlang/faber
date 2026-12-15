@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/format_test.rs::user_type_points_to_an_ordinary_function"
+locale = "la"
+diagnostics = ["E1145"]
+
++++ faber
+genus Punctum { varia numerus x } functio f(Punctum p) → textus { redde p ¶ "5" }

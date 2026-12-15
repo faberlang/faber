@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::tuple_shape_params_bind_from_argument_shape"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio sgd_generic<T, magnitudo B, magnitudo D>(tensor<T, [B, D]> param, tensor<T, [B, D]> grad, T lr) → tensor<T, [B, D]> {
+    redde param
+}
+
+incipit {
+    sit tensor<f32, [2, 2]> p ← vacua
+    sit tensor<f32, [2, 2]> g ← vacua
+    sit tensor<f32, [2, 2]> r ← sgd_generic(p, g, 0.1)
+    console.out ⇇ "§\n"(r.longitudo())
+}

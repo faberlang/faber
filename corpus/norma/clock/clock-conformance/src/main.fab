@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Clock conformance through the direct tempus route boundary.
+
+main {
+    let void ? ← call 'tempus:dormiet' (0) ↦ void
+    let int before ← call 'tempus:monotonicum' ↦ int
+    let int after ← call 'tempus:monotonicum' ↦ int
+    assert after ≽ before
+    console.out ⇇ "§\n"( "clock-ok")
+}
+
++++ text stdout
+clock-ok

@@ -1,0 +1,25 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio valor() fiet → numerus {
+    redde 9
+}
+
+functio flumen() flumen → numerus {
+    cede exspecta valor()
+}
+
+incipit fiet {
+    itera ex flumen() sit n {
+        console.out ⇇ "§\n"(n)
+    }
+}
+
++++ text stdout
+9

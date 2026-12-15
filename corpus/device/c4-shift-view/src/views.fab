@@ -1,0 +1,65 @@
++++ toml
+locale = "en"
+
++++ faber
+# Element reads of shift views inside kernels: each read is the base element
+# at the shifted coordinate, with the edge policy deciding past the edge.
+
+@ public
+kernel clamp_both<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → void {
+    for from src at [i, j] thread lane let v {
+        let tensor<f32, [H, W]> e ← src.shift([-1, 2]).edge<via clamp>()
+        dst[[i, j]] ← e[[i, j]]
+    }
+}
+
+@ public
+kernel wrap_both<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → void {
+    for from src at [i, j] thread lane let v {
+        let tensor<f32, [H, W]> e ← src.shift([1, -3]).edge<via wrap>()
+        dst[[i, j]] ← e[[i, j]]
+    }
+}
+
+@ public
+kernel wrap_past_extent<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → void {
+    for from src at [i, j] thread lane let v {
+        let tensor<f32, [H, W]> e ← src.shift([7, -11]).edge<via wrap>()
+        dst[[i, j]] ← e[[i, j]]
+    }
+}
+
+@ public
+kernel clamp_past_extent<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → void {
+    for from src at [i, j] thread lane let v {
+        let tensor<f32, [H, W]> e ← src.shift([-9, 9]).edge<via clamp>()
+        dst[[i, j]] ← e[[i, j]]
+    }
+}
+
+@ public
+kernel iterate_view<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → void {
+    for from src.shift([0, -1]).edge<via wrap>() at [i, j] thread lane let w {
+        dst[[i, j]] ← w * 10.0 + src[[i, j]]
+    }
+}
+
+@ public
+kernel neighbours<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → void {
+    for from src at [i, j] thread lane let v {
+        let tensor<f32, [H, W]> north ← src.shift([-1, 0]).edge<via clamp>()
+        let tensor<f32, [H, W]> south ← src.shift([1, 0]).edge<via clamp>()
+        let tensor<f32, [H, W]> west ← src.shift([0, -1]).edge<via clamp>()
+        let tensor<f32, [H, W]> east ← src.shift([0, 1]).edge<via clamp>()
+        dst[[i, j]] ← north[[i, j]] + south[[i, j]] + west[[i, j]] + east[[i, j]] - 4.0 * v
+    }
+}
+
+@ public
+kernel rank_one<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst) → void {
+    for from src at [i] thread lane let v {
+        let tensor<f32, [N]> back ← src.shift([-2]).edge<via clamp>()
+        let tensor<f32, [N]> round ← src.shift([3]).edge<via wrap>()
+        dst[i] ← back[i] * 100.0 + round[i]
+    }
+}

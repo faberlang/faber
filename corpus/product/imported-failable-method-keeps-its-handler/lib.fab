@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+class Divisor {
+    mut int x
+
+    fn reciprocal() → int ⇥ string {
+        if self.x ≡ 0 {
+            throw "division by zero"
+        }
+
+        return 100 / self.x
+    }
+}
+
+@ public
+fn make(int x) → Divisor {
+    return Divisor { x = x }
+}

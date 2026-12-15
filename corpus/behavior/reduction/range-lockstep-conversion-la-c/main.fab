@@ -1,0 +1,21 @@
++++ toml
+locale = "la"
+
+[build]
+target = "c"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio total() → fractus {
+    redde reducta via summa ante 16 cum ante 16 sit j cum k ↦ f32 ∴ k
+}
+incipit {
+    console.out ⇇ "§\n"(total())
+}
+
++++ text stdout
+120.0

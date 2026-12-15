@@ -1,0 +1,20 @@
++++ toml
+embed = true
+term = "post-eval-import"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "A deferred imported computation is checked at its trapping store."
+syntax = "const f64 BAD = comptime { return values.computed_float() }"
+related = ["trapping", "const"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "./import-values" let values
+const f64 BAD = comptime { return values.computed_float() }
+main { let trapping<f64, 0.0 … 1.0> bad ← BAD }

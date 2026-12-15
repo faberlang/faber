@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/lower/signed_pattern_test.rs::nan_pattern_is_rejected_in_discerne"
+locale = "la"
+diagnostics = ["E0869"]
+
++++ faber
+incipit {
+    sit fractus x ← NaN
+
+    discerne x {
+        casu NaN { tacet }
+        casu _ { tacet }
+    }
+}

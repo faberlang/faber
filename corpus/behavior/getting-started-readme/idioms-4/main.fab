@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+edition = "hyginus"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn factorial(inf n) → inf {
+    if n ≼ 1 then return 1
+
+    return n * factorial(n - 1)
+}
+
+main {
+    let u64 a ← 5
+    let u64 b ← 7
+    # host u64 - u64 widens to i128 (and a checked store into u64 would trap); opt in to unbounded inf with ↦ inf
+    let inf delta ← (a ↦ inf) - b
+    let inf big ← factorial(30)
+    console.out ⇇ "§\n"(delta)
+    console.out ⇇ "§\n"(big)
+    # narrow back: 30! does not fit u64, so the default 0
+    console.out ⇇ "§\n"(big ↦ u64 ⊥ 0)
+}

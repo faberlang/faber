@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Check Clippy allows against rulings and a shrinking crate-local debt baseline.
+
+Crate-local pedantic overrides are legacy debt being fixed lint by lint, not
+operator rulings. The baseline keeps those existing exceptions explicit
+without inventing rulings for them, and rejects both new debt and stale entries
+so it can only shrink.
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Iterable
+
+WORKSPACE_TABLE = "[workspace.lints.clippy]"
+CRATE_TABLE = "[lints.clippy]"
+WORKSPACE_LINTS = {"implicit_hasher", "must_use_candidate", "too_many_lines"}
+ALLOW = re.compile(r'^\s*([A-Za-z0-9_-]+)\s*=\s*(?:"allow"|\{[^}]*\blevel\s*=\s*"allow")')
+RULING = re.compile(r"operator\s+ruling\s+\d{4}-\d{2}-\d{2}", re.IGNORECASE)
+BASELINE = Path("scripta/check-workspace-lint-allows-baseline.txt")
+
+
+def has_adjacent_ruling(lines: list[str], index: int, line: str, lint: str) -> bool:
+    preceding = lines[index - 1] if index else ""
+    inline = line.split("#", 1)[1] if "#" in line else ""
+    if RULING.search(preceding) or RULING.search(inline):
+        return True
+    # A ruling naming several consecutive workspace allows sits directly
+    # above the first allow in that group (the root's original two-lint ruling).
+    if index >= 2 and ALLOW.match(lines[index - 1]):
+        group_ruling = lines[index - 2]
+        named_lint = re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(lint)}(?![A-Za-z0-9_-])")
+        return bool(RULING.search(group_ruling) and named_lint.search(group_ruling))
+    return False
+
+
+def parse_baseline(path: Path) -> tuple[set[tuple[str, str]], list[str]]:
+    """Read `path lint` debt entries, reporting malformed/duplicate rows."""
+    errors: list[str] = []
+    entries: set[tuple[str, str]] = set()
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        return entries, [f"{path}: cannot read crate-local lint debt baseline ({exc})"]
+    for number, line in enumerate(lines, start=1):
+        if not line.strip():
+            continue
+        fields = line.split()
+        if len(fields) != 2 or not fields[0].endswith("Cargo.toml"):
+            errors.append(f"{path}:{number}: expected one manifest path and one lint")
+            continue
+        entry = (fields[0], fields[1])
+        if entry in entries:
+            errors.append(f"{path}:{number}: duplicate baseline entry {fields[0]} {fields[1]}")
+        entries.add(entry)
+    return entries, errors
+
+
+def manifest_allows(path: Path, display_path: str, baseline: set[tuple[str, str]]) -> tuple[list[str], set[tuple[str, str]]]:
+    errors: list[str] = []
+    debt_found: set[tuple[str, str]] = set()
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as exc:
+        return [f"{display_path}: cannot read Cargo manifest ({exc})"], debt_found
+
+    table = ""
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("["):
+            table = stripped
+        if table not in {WORKSPACE_TABLE, CRATE_TABLE}:
+            continue
+        match = ALLOW.match(line)
+        if not match:
+            continue
+        lint = match.group(1)
+        cited = has_adjacent_ruling(lines, index, line, lint)
+        if table == WORKSPACE_TABLE:
+            if not cited:
+                errors.append(
+                    f"{display_path}:{index + 1}: {lint} workspace Clippy allow "
+                    "lacks a directly adjacent dated operator ruling"
+                )
+            continue
+
+        entry = (display_path, lint)
+        if lint in WORKSPACE_LINTS:
+            if not cited:
+                errors.append(
+                    f"{display_path}:{index + 1}: {lint} crate-local allow of a "
+                    "workspace-wide lint lacks a directly adjacent dated operator ruling"
+                )
+        elif entry in baseline:
+            debt_found.add(entry)
+        else:
+            errors.append(
+                f"{display_path}:{index + 1}: {lint} crate-local allow is not in "
+                "the lint debt baseline"
+            )
+    return errors, debt_found
+
+
+def tracked_manifests(root: Path) -> tuple[list[str], list[str]]:
+    try:
+        result = subprocess.run(
+            ["git", "ls-files", "-z", "--", "*Cargo.toml"],
+            cwd=root,
+            check=True,
+            capture_output=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as exc:
+        return [], [f"{root}: cannot list tracked Cargo manifests ({exc})"]
+    paths = [item.decode("utf-8") for item in result.stdout.split(b"\0") if item]
+    return sorted(paths), []
+
+
+def display_path(path: Path, root: Path) -> str:
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def check(paths: Iterable[str] | None = None, *, root: Path) -> tuple[list[str], int, int]:
+    baseline_path = root / BASELINE
+    baseline, errors = parse_baseline(baseline_path)
+    all_tracked_manifests = paths is None
+    if all_tracked_manifests:
+        paths, list_errors = tracked_manifests(root)
+        errors.extend(list_errors)
+    selected = list(paths)
+    found: set[tuple[str, str]] = set()
+    scanned_names: set[str] = set()
+    for item in selected:
+        path = Path(item)
+        if not path.is_absolute():
+            path = root / path
+        name = display_path(path, root)
+        scanned_names.add(name)
+        if not path.is_file():
+            errors.append(f"{name}: Cargo manifest does not exist")
+            continue
+        manifest_errors, debt = manifest_allows(path, name, baseline)
+        errors.extend(manifest_errors)
+        found.update(debt)
+    # With explicit paths, validate baseline rows for those manifests only;
+    # default mode scans every tracked manifest and therefore checks the full list.
+    for entry in sorted(baseline):
+        if (all_tracked_manifests or entry[0] in scanned_names) and entry not in found:
+            errors.append(
+                f"{entry[0]} {entry[1]}: stale crate-local lint debt baseline entry "
+                "(allow no longer exists)"
+            )
+    return errors, len(selected), len(baseline)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("manifests", nargs="*", help="optional manifests to check")
+    args = parser.parse_args()
+    root = (args.root or Path(__file__).resolve().parent.parent).resolve()
+    errors, count, baseline_size = check(args.manifests or None, root=root)
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        return 1
+    print(
+        f"workspace Clippy allow rulings: checked {count} Cargo manifest(s); "
+        f"{baseline_size} crate-local debt baseline entries"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

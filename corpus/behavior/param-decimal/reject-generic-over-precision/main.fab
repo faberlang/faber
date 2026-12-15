@@ -1,0 +1,16 @@
++++ toml
+origin = "issue 8062"
+locale = "en"
+diagnostics = ["E0866"]
+
++++ faber
+import from "norma:console"
+
+fn over_precision<decimal D>() → D {
+    return 0.123
+}
+
+main {
+    let decimal[8, 2] a ← over_precision<decimal[8, 2]>()
+    console.out ⇇ "§\n"(a)
+}

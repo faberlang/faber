@@ -1,0 +1,9 @@
++++ toml
+locale = "vi"
+
++++ faber
+# Fault: undeclared ASCII spelling of an accented name (LOCALE002 suggestion).
+bắtđầu {
+  đặt vănbản lời_nhắn ← "tạm biệt"
+  in loi_nhan
+}

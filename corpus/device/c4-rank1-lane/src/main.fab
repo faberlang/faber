@@ -1,0 +1,69 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# C4 rank-1 lane loop with the double-bracket coordinate form.
+#
+#   faber run --device metal radix/corpus/acceptance/c4-rank1-lane -- <n>
+#
+# `copy` is a `thread lane` loop over a runtime-shaped rank-1 tensor. The load
+# (`src[[i]]` via the loop binder) and the store (`dst[[i]]`) both use the
+# double-bracket coordinate form, which must lower exactly as `dst[i]` does.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-rank1-lane -- 8
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+@ public
+kernel copy<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst) → void {
+    for from src at [i] thread lane let v {
+        dst[[i]] ← v
+    }
+}
+
+@ cli { name = "c4-rank1-lane" }
+@ operand { type = int, binding = n }
+main args args {
+    let int n ← args.n
+    let size N ← n
+    mut tensor<f32, [size N]> src ← tf32[size N] {}
+
+    for exclusive n let i {
+        src[[i]] ← (i * 3 + 1) ↦ f32
+    }
+
+    mut tensor<f32, [size N]> dst ← tf32[size N] {}
+    copy(src, mut dst)
+    let f32 zero ← 0.0
+    mut f32 sum ← 0.0
+    mut int bad ← 0
+
+    for exclusive n let i {
+        let f32 got ← dst[[i]] coalesce zero
+        let f32 want ← src[[i]] coalesce zero
+        sum ← sum + got
+
+        if got ≢ want {
+            bad ← bad + 1
+        }
+    }
+
+    console.out ⇇ "§\n"( n)
+    console.out ⇇ "§\n"( dst[[0]])
+    console.out ⇇ "§\n"( dst[[(n - 1) ↦ i64]])
+    console.out ⇇ "§\n"( sum)
+    console.out ⇇ "§\n"( bad)
+}
+
++++ text stdout
+8
+1.0
+22.0
+92.0
+0

@@ -1,0 +1,9 @@
++++ toml
+locale = "la"
+diagnostics = ["E0872"]
+
++++ faber
+functio f() → bivalens ⇥ textus {
+    varia saturatus<u8> a ← 10
+    redde a.sinistra(1) ≡ a.dextra(1)
+}

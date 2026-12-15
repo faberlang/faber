@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::verte_ascription_rejects_literal_over_target_width"
+locale = "la"
+diagnostics = ["E1392"]
+
++++ faber
+incipit { sit u8 b ← 300 ∷ u8 }

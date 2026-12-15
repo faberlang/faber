@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/return_path_test.rs::accepts_if_without_else_falls_through_to_trailing_redde"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio clamp(numerus x) → numerus {
+    si x ≻ 10 ergo redde 10
+
+    redde x
+}

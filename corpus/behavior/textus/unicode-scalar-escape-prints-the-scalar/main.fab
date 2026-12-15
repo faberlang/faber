@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-module/src/mir/textus_unicode_escape_test.rs::unicode_scalar_escape_prints_the_scalar"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# The `\u{H…}` text escape decodes on the runner exactly as it does for the
+# typechecker, through the one lexer decoder.
+incipit {
+    console.out ⇇ "§\n"("\u{41}")
+    console.out ⇇ "§\n"("a\u{e9}b")
+}
+
++++ text stdout
+A
+aéb

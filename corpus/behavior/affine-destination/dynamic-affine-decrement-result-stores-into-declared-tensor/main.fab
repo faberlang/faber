@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-module/src/mir/affine_destination_test.rs::dynamic_affine_decrement_result_stores_into_declared_tensor"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn drop_one<size N>(tensor<f32, [N - 1]> value) → tensor<f32, [N - 1]> {
+    return value
+}
+
+fn runtime_size(int value) → int {
+    return value
+}
+
+main {
+    let list<f32> values ← [1.0, 2.0, 3.0]
+    let int n ← runtime_size(4)
+    let tensor<f32, [size (n - 1)]> dynamic ← values ↦ tensor<f32, [size (n - 1)]>
+    let tensor<f32, [size (n - 1)]> dynamic_tail ← drop_one(dynamic)
+    console.out ⇇ "§\n"(dynamic_tail.shape()[0])
+}
+
++++ text stdout
+3

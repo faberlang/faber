@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/contract_bound_test.rs::bound_on_type_declaration_parameter_is_rejected"
+locale = "la"
+diagnostics = ["E0636"]
+
++++ faber
+implendum Comparabile<T> {
+    functio confer(T alius) → numerus
+}
+
+genus Capsa<T implet Comparabile<T>> {
+    varia T res
+}

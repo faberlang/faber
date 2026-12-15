@@ -1,0 +1,21 @@
++++ toml
+embed = true
+term = "comptime-integer-local-ranged-arrow"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "A local integer returned by comptime is checked when stored in a ranged trapping float."
+syntax = "trapping<f64, 0.0 … 1.0> ← bad"
+related = ["trapping"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    const i64 bad = comptime { return 2 }
+    let trapping<f64, 0.0 … 1.0> result ← bad
+}

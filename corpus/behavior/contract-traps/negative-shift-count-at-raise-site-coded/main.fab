@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = ["ERR035"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A negative shift count at the shift site delivers
+# `ArithmeticaFault.NegativeShiftCount`.
+fn shift(int a, int count) → int {
+    return a ⇐ count
+}
+
+main {
+    console.out ⇇ "§\n"(shift(1, -1))
+}
+
++++ text stderr
+error[ERR035]: negative shift count

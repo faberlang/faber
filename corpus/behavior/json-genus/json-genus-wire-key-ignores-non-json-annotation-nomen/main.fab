@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::json_genus_wire_key_ignores_non_json_annotation_nomen"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+@ json
+genus Payload {
+    @ meta { nomen = "wrong" }
+    @ json { nomen = "right" }
+    varia textus value
+}
+
+incipit {
+    sit json doc ← { "right": "ok" }
+    sit Payload decoded ← doc ↦ Payload
+    console.out ⇇ "§\n"(decoded.value)
+}
+
++++ text stdout
+ok

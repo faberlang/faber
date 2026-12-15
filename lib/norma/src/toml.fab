@@ -1,0 +1,43 @@
++++ toml
+locale = "en"
+
++++ faber
+# toml.fab — TOML wire floor facade
+#
+# Etymology: "TOML" — Tom's Obvious Minimal Language (universal, kept as-is).
+#
+# Wire floor only: parse (text → valor), stringify (valor → text), try_parse
+# (lenient parse). Faber-native Norma source (no residual Rust norma crate). Shared valor-tree
+# navigation (cape/carpe/inveni/exige/*ne) lives in norma:value.
+#
+# TOML's predicate semantics are emergent, not implemented here: TOML never
+# produces Valor::Nihil (so valor.nihilne returns falsum on any TOML tree),
+# and TOML datetimes lower to Valor::Instans (so valor.instansne distinguishes
+# them from textus). These behaviors come from what the parser produces, not
+# from predicate overrides — norma:value's generic predicates are correct.
+
+
+import from "norma:toml/solve" let parser
+
+import from "norma:toml/serialize" let encoder
+
+# =========================================================================
+# SERIALIZATION (wire floor)
+# =========================================================================
+@ public
+fn stringify(value document) → string ⇥ string {
+    return encoder.stringify(document)
+}
+
+# =========================================================================
+# PARSING (wire floor)
+# =========================================================================
+@ public
+fn parse(string toml) → value ⇥ string {
+    return parser.parse(toml)
+}
+
+@ public
+fn try_parse(string toml) → value ∪ none {
+    return parser.try_parse(toml)
+}

@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::text_parses_any_length_and_formats_in_every_sqrt"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# Text parses into `inf` at any length, in decimal or a named radix, with a
+# `⊥` fallback for malformed text.
+
++++ faber test
+probandum "text parses any length" {
+    proba "long decimal, signed" {
+        adfirma ("123456789012345678901234567890" ↦ inf ⊥ 0) ≡ 123456789012345678901234567890
+        adfirma ("-99999999999999999999" ↦ inf ⊥ 0) ≡ -99999999999999999999
+    }
+    proba "malformed and empty text take the fallback" {
+        adfirma ("12x" ↦ inf ⊥ 77) ≡ 77
+        adfirma ("" ↦ inf ⊥ 78) ≡ 78
+    }
+}
+
+probandum "text parses in every radix" {
+    proba "hex, binary and octal" {
+        adfirma ("ffffffffffffffffffff" ↦ inf via hex ⊥ 0) ≡ 1208925819614629174706175
+        adfirma ("101" ↦ inf via bin ⊥ 0) ≡ 5
+        adfirma ("-17" ↦ inf via oct ⊥ 0) ≡ -15
+    }
+}

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_width_literal_test.rs::wrapped_numerus_d32_is_the_retired_wrapper_not_the_d32_removal"
+locale = "la"
+diagnostics = ["E0429"]
+
++++ faber
+incipit { sit numerus<d32> a ← 4.2 }

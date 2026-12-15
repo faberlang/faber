@@ -1,0 +1,123 @@
++++ toml
+locale = "en"
+
++++ faber
+# Cooperative nested lane reductions (`nsum`, `nmax`, `nargmax`) over runtime
+# outer (`rows`) and inner (`cols`) extents.
+#
+#   faber run --device cpu corpus/device/c4-nested-reduce -- <rows> <cols>
+#
+# Each kernel runs a `thread lane` reduction nested inside an outer `thread
+# lane` loop so every outer coordinate executes as one cooperative workgroup
+# fold over the inner tensor. The data uses whole numbers bounded by 12 so
+# `nsum` remains exact in `f32` even past 2^20 inner elements; `wavy` injects
+# NaN cells and a two-coordinate maximum tie so `nmax` and `nargmax` exercise
+# NaN-ignoring and lowest-index tie-breaking laws.
+#
+# Oracle: the `+++ text stdout` section below is the expected stdout of
+#     faber run --device cpu corpus/device/c4-nested-reduce -- 4 6
+import from "norma:console"
+
+@ public
+kernel nsum<size R, size C>(tensor<f32, [C]> src, tensor<f32, [R]> xs, mut tensor<f32, [R]> out) → void {
+    for from xs at [i] thread lane let v {
+        let f32 total ← ∑ from src at [k] thread lane let s ∴ s
+        out[[i]] ← v + total
+    }
+}
+
+@ public
+kernel nmax<size R, size C>(tensor<f32, [C]> src, tensor<f32, [R]> xs, mut tensor<f32, [R]> out) → void {
+    for from xs at [i] thread lane let v {
+        let f32 best ← (reduce via max from src at [k] thread lane let s ∴ s) coalesce 0.0
+        out[[i]] ← v + best
+    }
+}
+
+@ public
+kernel nargmax<size R, size C>(tensor<f32, [C]> src, tensor<f32, [R]> xs, mut tensor<i32, [R]> out) → void {
+    for from xs at [i] thread lane {
+        out[[i]] ← (reduce via argmax from src at [k] thread lane let s ∴ s) coalesce (-1) ↦ i32
+    }
+}
+
+@ cli { name = "c4-nested-reduce" }
+@ operand { type = int, binding = rows }
+@ operand { type = int, binding = cols }
+main args args {
+    let int rows ← args.rows
+    let int cols ← args.cols
+    let size R ← rows
+    let size C ← cols
+    mut tensor<f32, [size R]> xs ← tf32[size R] {}
+
+    for exclusive rows let i {
+        xs[[i]] ← i ↦ f32
+    }
+
+    mut tensor<f32, [size C]> clean ← tf32[size C] {}
+    mut tensor<f32, [size C]> wavy ← tf32[size C] {}
+
+    for exclusive cols let k {
+        let f32 v ← (k * 7 + 3) % 13 ↦ f32
+        clean[[k]] ← v
+        wavy[[k]] ← v
+
+        if k % 4 ≡ 2 {
+            wavy[[k]] ← NaN
+        }
+
+        if k ≡ cols - 1 {
+            wavy[[k]] ← 9999.0
+        }
+    }
+
+    if cols ≡ 1 {
+        wavy[[0]] ← 9999.0
+    }
+    else {
+        wavy[[1]] ← 9999.0
+    }
+
+    mut tensor<f32, [size R]> sums ← tf32[size R] {}
+    mut tensor<f32, [size R]> maxes ← tf32[size R] {}
+    mut tensor<i32, [size R]> picks ← ti32[size R] {}
+    nsum(clean, xs, mut sums)
+    nmax(wavy, xs, mut maxes)
+    nargmax(wavy, xs, mut picks)
+    console.out ⇇ "§\n"(rows)
+    console.out ⇇ "§\n"(cols)
+    console.out ⇇ "§\n"(sums[[0]])
+
+    for exclusive rows let i {
+        if i ≡ rows - 1 {
+            console.out ⇇ "§\n"(sums[[i]])
+        }
+    }
+
+    console.out ⇇ "§\n"(maxes[[0]])
+
+    for exclusive rows let i {
+        if i ≡ rows - 1 {
+            console.out ⇇ "§\n"(maxes[[i]])
+        }
+    }
+
+    console.out ⇇ "§\n"(picks[[0]])
+
+    for exclusive rows let i {
+        if i ≡ rows - 1 {
+            console.out ⇇ "§\n"(picks[[i]])
+        }
+    }
+}
+
++++ text stdout
+4
+6
+45.0
+48.0
+9999.0
+10002.0
+1
+1

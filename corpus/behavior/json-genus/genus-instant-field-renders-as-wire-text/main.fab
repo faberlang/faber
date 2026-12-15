@@ -1,0 +1,29 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_process_package_test.rs::json_genus_instans_field_renders_as_wire_textus"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An `@ json` genus with an `instant` field encodes the instant as its RFC3339
+# wire text.
+import from "norma:json" let json_mod
+
+@ json
+class Event {
+    let instant at
+}
+
+main {
+    let value raw ← "1979-05-27T07:32:00Z"
+    let instant at ← raw ↦ instant
+    let Event event ← Event { at = at }
+    let json doc ← event ↦ json
+    console.out ⇇ "§\n"(json_mod.stringify(doc))
+}
+
++++ text stdout
+{"at":"1979-05-27T07:32:00Z"}

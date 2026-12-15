@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+diagnostics = ["E0907"]
+
++++ faber
+main {
+    let range<int, 2> evens ← 0 ‥ 10 step 2
+    let _ result ← evens.clamp(3)
+}

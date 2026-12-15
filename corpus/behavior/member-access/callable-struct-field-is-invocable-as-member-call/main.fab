@@ -1,0 +1,34 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::callable_struct_field_is_invocable_as_member_call"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+discretio Nuntius {
+    Electus {
+        textus identitas
+    }
+}
+
+genus Eventum {
+    varia textus nomen
+}
+
+genus Ligatio {
+    varia (Eventum) → Nuntius nuntius
+}
+
+functio selectum(textus identitas) → Nuntius {
+    redde finge Electus { identitas = identitas } ∷ Nuntius
+}
+
+functio fac() → Ligatio {
+    redde Ligatio { nuntius = functio (Eventum eventum) → Nuntius ∴ selectum(eventum.nomen) }
+}
+
+functio usus() → Nuntius {
+    sit Ligatio ligatio ← fac()
+    redde ligatio.nuntius(Eventum { nomen = "x" })
+}

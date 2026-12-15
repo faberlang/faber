@@ -1,0 +1,29 @@
++++ toml
+embed = true
+locale = "en"
+term = "itera-filum-print-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "apud_clause", "filum_clause", "expression"]
+canonical = false
+summary = "A host print directly inside a `thread` lane is refused; store lane results and print after the loop."
+no_expected = "rejects"
+diagnostic = "E0884"
+diagnostics = ["E0884"]
+
+[case.expect]
+check_only = true
+stderr_contains = "unproved_call_effect"
+
++++ faber
+
+# This intentionally fails: printing is a host effect and cannot run from
+# independent lane bodies. Store each value at its own coordinate, then print
+# from a plain loop after the thread loop to keep output on the host.
+main {
+    let tensor<i32, [4]> values ← [1, 2, 3, 4] ↦ tensor<i32, [4]>
+
+    for from values at [i] thread lane let x {
+        print x
+    }
+}

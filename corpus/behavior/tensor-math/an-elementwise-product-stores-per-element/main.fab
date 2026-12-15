@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::tensor_elementwise_stores_each_element_under_the_element_type"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "each element is exact and stored per element (ts1, rulings 17, 19)" {
+    proba "⊙ by ones keeps the elements" {
+        sit tensor<i8, [3]> a ← [100, 100, -100] ↦ tensor<i8, [3]>
+        sit tensor<i8, [3]> b ← [1, 1, 1] ↦ tensor<i8, [3]>
+        sit tensor<i8, [3]> s ← a ⊙ b
+        adfirma s.summa() ≡ 100
+    }
+}

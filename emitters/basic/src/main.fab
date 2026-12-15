@@ -1,0 +1,205 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# =============================================================================
+# faber-emit-basic — pure-Faber external emit plugin targeting Commodore 64
+# BASIC V2.
+#
+# `faber` resolves `--target basic` to `faber-emit-basic`, negotiates the
+# hybrid `["hir", "mir"]` input tiers via `capabilities`, and streams a single
+# document containing `+++ sexp hir` (type table, symbol interner, display
+# tokens) and `+++ sexp mir` (serialized MIR program) to `emit [path|-]`.
+# =============================================================================
+
+import from "norma:console"
+
+import from "norma:emitter"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:sexp"
+
+import from "./emitter" let basic_emitter
+
+import from "./mir"
+
+import from "./protocol"
+
+const int HIR_SCHEMA = 167
+
+const int MIR_SCHEMA = 2
+
+main {
+    let list<string> args ← process.argv()
+
+    if args.length() ≺ 1 {
+        console.warn_line("usage: faber-emit-basic <capabilities | emit [path|-]>")
+        process.exit_process(64)
+    }
+
+    let string cmd ← args[0]
+
+    if cmd ≡ "capabilities" or cmd ≡ "--capabilities" {
+        do {
+            console.write_line(protocol.capabilities_json())
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(1)
+        }
+
+        process.exit_process(0)
+    }
+
+    if cmd ≢ "emit" {
+        console.warn_line("usage: faber-emit-basic <capabilities | emit [path|-]>")
+        process.exit_process(64)
+    }
+
+    mut string document ← ""
+
+    if args.length() ≽ 2 and args[1] ≢ "-" {
+        let string path ← args[1]
+
+        do {
+            document ← fs.read_file<string>(path)
+        }
+        catch err {
+            let _ ? ← err
+            protocol.write_refusal("refusal", "io", "basic_io_error", "io", "failed to read §"(path))
+            process.exit_process(66)
+        }
+    }
+    else {
+        document ← protocol.read_all_stdin()
+    }
+
+    # Select both canonical sections from the bundled compiler document.
+    mut string hir_section ← ""
+
+    do {
+        hir_section ← emitter.select_section(document, "hir")
+    }
+    catch err {
+        protocol.write_refusal("refusal", "section", "basic_section_error", "hir-section", err)
+        process.exit_process(65)
+    }
+
+    mut string mir_section ← ""
+
+    do {
+        mir_section ← emitter.select_section(document, "mir")
+    }
+    catch err {
+        protocol.write_refusal("refusal", "section", "basic_section_error", "mir-section", err)
+        process.exit_process(65)
+    }
+
+    # Parse HIR artifact (for type-table, interner, and display tokens).
+    mut sexp.Tree htree ← sexp.Tree { nodes = [], kids = [], root = 0 }
+
+    do {
+        htree ← sexp.parse(hir_section)
+    }
+    catch err {
+        protocol.write_refusal("refusal", "sexp", "basic_sexp_error", "hir-sexp", sexp.describe(err))
+        process.exit_process(65)
+    }
+
+    let list<int> hroot_kids ← sexp.kids_of(htree, htree.root)
+
+    if hroot_kids.length() ≺ 2 or ¬sexp.is_symbol(htree, hroot_kids[0]) or sexp.text(htree, hroot_kids[0]) ≢ "artifact" {
+        protocol.write_refusal("refusal", "schema", "basic_schema_error", "artifact", "expected top-level (artifact ...) HIR document")
+        process.exit_process(65)
+    }
+
+    let int hheader ← mir.find_child_by_tag(htree, htree.root, "header")
+    let list<int> hheader_kids ← when hheader ≽ 0 then sexp.kids_of(htree, hheader) else []
+
+    if hheader ≺ 0 or hheader_kids.length() ≺ 2 or mir.parse_int_atom(htree, hheader_kids[1]) ≢ HIR_SCHEMA {
+        protocol.write_refusal("refusal", "schema", "basic_schema_error", "hir-header", "expected HIR schema version §"(HIR_SCHEMA))
+        process.exit_process(65)
+    }
+
+    let int tt_id ← mir.find_child_by_tag(htree, htree.root, "type-table")
+
+    if tt_id ≺ 0 {
+        protocol.write_refusal("refusal", "schema", "basic_schema_error", "artifact", "missing type-table section in HIR artifact")
+        process.exit_process(65)
+    }
+
+    let int types_list_id ← mir.find_child_by_tag(htree, tt_id, "types")
+
+    if types_list_id ≺ 0 {
+        protocol.write_refusal("refusal", "schema", "basic_schema_error", "type-table", "missing (types ...) list in type-table")
+        process.exit_process(65)
+    }
+
+    let int indices_list_id ← mir.find_child_by_tag(htree, tt_id, "indices")
+    let list<int> type_nodes ← mir.extract_list_tail(htree, types_list_id)
+    let list<int> index_nodes ← mir.extract_list_tail(htree, indices_list_id)
+    let list<string> interner ← mir.extract_interner(htree, htree.root)
+    let list<string> display_tokens ← mir.extract_display_tokens(htree, htree.root)
+
+    # Parse MIR document: `(mir (schema 2) (program ((functions ...))))`.
+    mut sexp.Tree mtree ← sexp.Tree { nodes = [], kids = [], root = 0 }
+
+    do {
+        mtree ← sexp.parse(mir_section)
+    }
+    catch err {
+        protocol.write_refusal("refusal", "sexp", "basic_sexp_error", "mir-sexp", sexp.describe(err))
+        process.exit_process(65)
+    }
+
+    let list<int> mroot_kids ← sexp.kids_of(mtree, mtree.root)
+
+    if mroot_kids.length() ≺ 2 or ¬sexp.is_symbol(mtree, mroot_kids[0]) or sexp.text(mtree, mroot_kids[0]) ≢ "mir" {
+        protocol.write_refusal("refusal", "schema", "basic_schema_error", "mir", "expected top-level (mir ...) document")
+        process.exit_process(65)
+    }
+
+    let int mschema ← mir.find_child_by_tag(mtree, mtree.root, "schema")
+    let list<int> mschema_kids ← when mschema ≽ 0 then sexp.kids_of(mtree, mschema) else []
+
+    if mschema ≺ 0 or mschema_kids.length() ≺ 2 or mir.parse_int_atom(mtree, mschema_kids[1]) ≢ MIR_SCHEMA {
+        protocol.write_refusal("refusal", "schema", "basic_schema_error", "mir-schema", "expected MIR schema version §"(MIR_SCHEMA))
+        process.exit_process(65)
+    }
+
+    let int prog_wrap ← mir.find_child_by_tag(mtree, mtree.root, "program")
+
+    if prog_wrap ≺ 0 {
+        protocol.write_refusal("refusal", "schema", "basic_schema_error", "mir", "missing (program ...) section in MIR document")
+        process.exit_process(65)
+    }
+
+    let list<int> prog_kids ← sexp.kids_of(mtree, prog_wrap)
+
+    if prog_kids.length() ≺ 2 {
+        protocol.write_refusal("refusal", "schema", "basic_schema_error", "mir", "malformed (program ...) section in MIR document")
+        process.exit_process(65)
+    }
+
+    let int program_node ← prog_kids[1]
+    let basic_emitter.BasicEmitter emitter_inst ← basic_emitter.new_emitter(htree, type_nodes, index_nodes, interner, display_tokens[0], display_tokens[1], mtree)
+    let string code ← emitter_inst.emit_program(program_node)
+
+    if emitter_inst.has_err() {
+        let string issue ← when emitter_inst.err_category ≡ "not_yet" then "mir_basic_unsupported_not_yet" else "mir_basic_unsupported"
+        protocol.write_refusal("refusal", emitter_inst.err_category, issue, emitter_inst.err_shape, emitter_inst.err_msg)
+        process.exit_process(2)
+    }
+
+    do {
+        console.write_partial(code)
+    }
+    catch err {
+        let _ ? ← err
+        process.exit_process(1)
+    }
+}

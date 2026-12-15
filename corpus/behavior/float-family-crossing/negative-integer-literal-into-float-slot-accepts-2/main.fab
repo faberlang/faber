@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/float_family_crossing_test.rs::negative_integer_literal_into_float_slot_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit f64 f ← -9007199254740992.0
+}

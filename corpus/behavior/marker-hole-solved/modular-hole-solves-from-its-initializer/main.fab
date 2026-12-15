@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-hir-faber/src/types_test.rs::marker_hole_prints_its_family"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A modular word annotated with a hole takes its width from the initializer.
+# The solved annotation re-emits with the width spelled out.
+fn bump(wrapping<u32> m) → wrapping<u32> {
+    let wrapping<u32> n ← m
+    return n + 1
+}
+
+main {
+    let wrapping<u32> start ← 4294967295
+    console.out ⇇ "§\n"(bump(start))
+    console.out ⇇ "§\n"(bump(7))
+}
+
++++ text stdout
+0
+8

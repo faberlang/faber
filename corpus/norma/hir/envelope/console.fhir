@@ -1,0 +1,2417 @@
+(
+  artifact
+  (header 165 1635885849521996299)
+  (source "" "main.fab")
+  (
+    interner
+    "import"
+    "from"
+    "norma:console"
+    "main"
+    "console"
+    "out"
+    "first"
+    "second"
+    "transpose"
+    "__faber_glyph_transpose"
+    "__faber_glyph_imaginary"
+    "forma"
+    "template"
+    "params"
+    "global_invocation_x"
+    "global_invocation_y"
+    "global_invocation_z"
+    "global_invocation_id"
+    "workgroup_id_x"
+    "workgroup_id_y"
+    "workgroup_id_z"
+    "workgroup_id"
+    "local_invocation_id_x"
+    "local_invocation_id_y"
+    "local_invocation_id_z"
+    "local_invocation_id"
+    "workgroup_size_x"
+    "workgroup_size_y"
+    "workgroup_size_z"
+    "erratum"
+    "trapped"
+    "returned"
+    "thrown"
+    "policy"
+    "overwrite"
+    "summa"
+    "factum"
+    "maxima"
+    "minima"
+    "direction"
+    "ascendens"
+    "descendens"
+    "inferior"
+    "superior"
+    "N"
+    "mask"
+    "full"
+    "causal"
+    "T"
+    "dim"
+    "layout"
+    "interleaved"
+    "half"
+    "k"
+    "Policy"
+    "above"
+    "aboveeq"
+    "abs"
+    "accipe"
+    "acos"
+    "acosh"
+    "adde"
+    "addita"
+    "addita_bias"
+    "alterna"
+    "alternata"
+    "appende"
+    "applica"
+    "approximata"
+    "apud"
+    "argmaxima"
+    "argminima"
+    "argsort"
+    "ascii"
+    "asin"
+    "asinh"
+    "atan"
+    "atan2"
+    "atanh"
+    "attention"
+    "below"
+    "beloweq"
+    "biseca"
+    "bswap"
+    "cbrt"
+    "ceiling"
+    "clamp"
+    "claves"
+    "clz"
+    "coetus"
+    "collecta"
+    "commuta"
+    "compare_exchange"
+    "complementa"
+    "complementata"
+    "conglutina"
+    "coniuncta"
+    "coniunge"
+    "conj"
+    "consentit"
+    "continet"
+    "control"
+    "cos"
+    "cosh"
+    "count_nonzero"
+    "crea"
+    "cross"
+    "cross_entropy"
+    "ctz"
+    "cumulata"
+    "cursor"
+    "decapita"
+    "dele"
+    "densata"
+    "detach"
+    "determinans"
+    "detrahe"
+    "dextra"
+    "dextrata"
+    "differentia"
+    "digit"
+    "disiuncta"
+    "disiunge"
+    "disloco"
+    "divida"
+    "divide"
+    "divisa"
+    "dot"
+    "dot4"
+    "eq"
+    "exchange"
+    "exhauri"
+    "exime"
+    "exp"
+    "exp2"
+    "expande"
+    "expm1"
+    "extende"
+    "filtrata"
+    "fini"
+    "finis"
+    "finite"
+    "flatten"
+    "floor"
+    "fma"
+    "formata"
+    "gather"
+    "gelu"
+    "habet"
+    "hypot"
+    "immerge"
+    "inanis"
+    "infinite"
+    "inice"
+    "initium"
+    "insere"
+    "inspice"
+    "inter"
+    "intersectio"
+    "inventa"
+    "inventum"
+    "inversa"
+    "inverte"
+    "layer_norm"
+    "ldexp"
+    "lerp"
+    "letter"
+    "limes"
+    "ln"
+    "load"
+    "log10"
+    "log1p"
+    "log2"
+    "logsumexp"
+    "longitudo"
+    "lower"
+    "maior"
+    "maiuscula"
+    "mappata"
+    "materialize"
+    "matmul"
+    "maxime"
+    "maximus"
+    "mean"
+    "minime"
+    "minimus"
+    "minor"
+    "minuscula"
+    "modula"
+    "modulata"
+    "multiplica"
+    "multiplicata"
+    "munita"
+    "muta"
+    "nan"
+    "nega"
+    "negativa"
+    "neq"
+    "nominatus"
+    "norm"
+    "normalize"
+    "omissa"
+    "omnia"
+    "ones"
+    "ordina"
+    "ordinata"
+    "permute"
+    "ponde"
+    "pone"
+    "positio"
+    "power"
+    "prima"
+    "primus"
+    "principium"
+    "prospectus_octetorum"
+    "quilibet"
+    "rank"
+    "recide"
+    "reducta"
+    "relu"
+    "reperi"
+    "reperta"
+    "reple"
+    "reshape"
+    "rms_norm"
+    "rope"
+    "rotl"
+    "rotr"
+    "round"
+    "routed"
+    "rsqrt"
+    "scaled"
+    "scatter"
+    "sectio"
+    "shape"
+    "sigmoid"
+    "sign"
+    "silu"
+    "sin"
+    "sincos"
+    "sinh"
+    "sinistra"
+    "sinistrata"
+    "softmax"
+    "space"
+    "sqrt"
+    "store"
+    "subset"
+    "subseteq"
+    "subtracta"
+    "subtrahe"
+    "supset"
+    "supseteq"
+    "symmetrica"
+    "tan"
+    "tanh"
+    "terminus"
+    "topk"
+    "truncate"
+    "ultima"
+    "ultimus"
+    "unio"
+    "union"
+    "upper"
+    "vacua"
+    "valores"
+    "atomic"
+    "bool"
+    "census"
+    "complex"
+    "set"
+    "trapping"
+    "async"
+    "filter"
+    "generator"
+    "float"
+    "heap"
+    "unknown"
+    "instant"
+    "range"
+    "json"
+    "list"
+    "char"
+    "matrix"
+    "wrapping_ty"
+    "none"
+    "int"
+    "never"
+    "object"
+    "pages"
+    "queue"
+    "any"
+    "record"
+    "rational"
+    "rationalis"
+    "regex"
+    "saturating"
+    "series"
+    "sparse"
+    "stack"
+    "map"
+    "ledger"
+    "tensor"
+    "string"
+    "void"
+    "value"
+    "vector"
+    "words"
+    "print"
+    "debug"
+    "warn"
+    "write"
+    "stop"
+    "ConsoleErr"
+    "ConsoleOut"
+    "debug_line"
+    "debug_line_async"
+    "err"
+    "read_bytes"
+    "read_bytes_async"
+    "read_line"
+    "read_line_async"
+    "stderr_is_tty"
+    "stdin_is_tty"
+    "stdout_is_tty"
+    "tty_key"
+    "tty_raw"
+    "tty_size"
+    "warn_line"
+    "warn_line_async"
+    "write_bytes"
+    "write_bytes_async"
+    "write_line"
+    "write_line_async"
+    "write_partial"
+    "write_partial_async"
+    "fault"
+    "IoFault"
+    "io_fault_from"
+    "norma:sink"
+    "Collector"
+    "Sink"
+    "find"
+    "find_part"
+    "get"
+    "get_index"
+    "is_bool"
+    "is_float"
+    "is_instant"
+    "is_int"
+    "is_list"
+    "is_map"
+    "is_null"
+    "is_string"
+    "require_string"
+    "require_strings"
+    "NotFound"
+    "Permission"
+    "NotADirectory"
+    "IsADirectory"
+    "InvalidArgument"
+    "AlreadyExists"
+    "TimedOut"
+    "ConnectionRefused"
+    "ConnectionReset"
+    "AddrInUse"
+    "Io"
+    "Closed"
+    "Unset"
+    "Unavailable"
+    "Cancelled"
+    "sink"
+    "flush"
+    "msg"
+    "byte_length"
+    "on"
+    "data"
+    "path"
+    "raw"
+    "received"
+    "to_list"
+    "v"
+    "current"
+    "part"
+    "key"
+    "index"
+    "keys"
+    "__axis0"
+    "__axis1"
+    "__axis2"
+    "__axis3"
+    "__axis4"
+    "__axis5"
+    "__axis6"
+    "__axis7"
+    "le"
+    "be"
+    "hex"
+    "bin"
+    "oct"
+    "code"
+    "ceil"
+    "trunc"
+    "half_even"
+  )
+  (
+    type-table
+    (next-index-var 0)
+    (unspecified-shape #nil)
+    (authored-bits 128)
+    (authored-page-width #f)
+    (indices (literal 3) (literal 3) (literal 3))
+    (
+      types
+      (primitive string)
+      (primitive int)
+      (primitive float)
+      (primitive bool)
+      (primitive none)
+      (primitive void)
+      (primitive never)
+      (primitive unknown)
+      (primitive bytes)
+      (primitive regex)
+      (primitive match)
+      (primitive json)
+      (primitive value)
+      (primitive ascii)
+      (primitive char)
+      (primitive instant)
+      (primitive signed)
+      (primitive unsigned)
+      (primitive decimal)
+      (struct (def builtin 1))
+      (sized-numeric int u32)
+      (
+        func
+        (type-params)
+        (params)
+        20
+        #nil
+        #false
+        #false
+        #false
+        #false
+        #false
+        #false
+      )
+      (vector 20 0)
+      (
+        func
+        (type-params)
+        (params)
+        22
+        #nil
+        #false
+        #false
+        #false
+        #false
+        #false
+        #false
+      )
+      (vector 20 1)
+      (
+        func
+        (type-params)
+        (params)
+        24
+        #nil
+        #false
+        #false
+        #false
+        #false
+        #false
+        #false
+      )
+      (vector 20 2)
+      (
+        func
+        (type-params)
+        (params)
+        26
+        #nil
+        #false
+        #false
+        #false
+        #false
+        #false
+        #false
+      )
+      (struct (def builtin 17))
+      (enum (def builtin 18))
+      (bits b8)
+      (array 30)
+      (struct (def user 1))
+      (struct (def user 2))
+      (enum (def user 3))
+      (struct (def user 19))
+      (interface (def user 20))
+      (applied 36 (type 0))
+      (option 31)
+      (option 0)
+      (array 1)
+      (promise-failable 5 34)
+      (array 0)
+      (param "T")
+      (error)
+      (array 12)
+    )
+  )
+  (resolved-generic-calls)
+  (
+    tensor-edge-policies
+    (calls)
+    (shifted-expressions)
+    (shifted-view-expressions)
+    (shifted-bindings)
+    (shifted-view-bindings)
+    (checked-call-contexts)
+    (function-requirements)
+    (provider-impls)
+    (ordering-comparisons)
+    (word-routes)
+  )
+  (
+    shape-obligations
+    (calls)
+    (call-size-bindings)
+    (functions)
+    (stores)
+    (function-size-bindings)
+    (proven-indexes)
+  )
+  (provenance)
+  (kernel-requirements)
+  (discard-exprs)
+  (
+    module
+    (
+      items
+      (
+        item
+        0
+        (def hir-synthetic 0)
+        (annotations)
+        (
+          import
+          "norma:console"
+          (private)
+          (items (import-item (def user 0) "console" #nil))
+          #false
+          #nil
+        )
+        (span 0 27)
+      )
+    )
+    (
+      block
+      (
+        statements
+        (
+          statement
+          1
+          (span 40 63)
+          (
+            expr
+            (
+              expression
+              2
+              (span 40 63)
+              5
+              (
+                sink-into
+                (
+                  expression
+                  3
+                  (span 40 51)
+                  33
+                  (
+                    field
+                    (expression 4 (span 40 47) #nil (path (def user 0)))
+                    "out"
+                  )
+                )
+                (expression 5 (span 56 63) 0 (literal (string "first")))
+              )
+            )
+          )
+        )
+        (
+          statement
+          6
+          (span 68 92)
+          (
+            expr
+            (
+              expression
+              7
+              (span 68 92)
+              5
+              (
+                sink-into
+                (
+                  expression
+                  8
+                  (span 68 79)
+                  33
+                  (
+                    field
+                    (expression 9 (span 68 75) #nil (path (def user 0)))
+                    "out"
+                  )
+                )
+                (
+                  expression
+                  10
+                  (span 84 92)
+                  0
+                  (literal (string "second"))
+                )
+              )
+            )
+          )
+        )
+      )
+      #nil
+      (span 34 94)
+      (discipline #false #false #false)
+      #nil
+      (end 3 (span 34 94))
+    )
+    (annotations)
+    #nil
+    #false
+  )
+  (
+    presentation
+    (
+      trivia
+      (
+        owners
+        (owner 0 entry #nil)
+        (owner 1 statement (hir 1))
+        (owner 2 statement (hir 6))
+        (owner 3 block-end #nil)
+        (owner 4 program-end #nil)
+      )
+      (
+        attachments
+        (
+          attachment
+          0
+          (leading (newline (span 27 28)) (newline (span 28 29)))
+        )
+        (attachment 1 (leading (newline (span 35 36))))
+        (attachment 2 (leading (newline (span 63 64))))
+        (attachment 3 (leading (newline (span 92 93))))
+        (attachment 4 (leading (newline (span 94 95))))
+      )
+      (block-ends (block-end 3 (span 34 94)))
+      (program-end 4 (span 0 95))
+      (explicit 0)
+      #nil
+    )
+    (exprs (marks) (payloads))
+    (
+      loops
+      (conv-binders)
+      (axis-sugar)
+      (scan-conversions)
+      (range-coords)
+    )
+    (bindings (discards) (destructures) (modifiers))
+    (decls (dmarks) (ordered-enums) (variant-paths))
+    (authored-types)
+    (reduction-preludes)
+    (test-hooks)
+  )
+  #nil
+  (
+    resolver
+    (
+      namespace-exports
+      (
+        row
+        "console"
+        (
+          symbols
+          "out"
+          "print"
+          "ConsoleErr"
+          "ConsoleOut"
+          "debug_line"
+          "debug_line_async"
+          "err"
+          "read_bytes"
+          "read_bytes_async"
+          "read_line"
+          "read_line_async"
+          "stderr_is_tty"
+          "stdin_is_tty"
+          "stdout_is_tty"
+          "tty_key"
+          "tty_raw"
+          "tty_size"
+          "warn_line"
+          "warn_line_async"
+          "write_bytes"
+          "write_bytes_async"
+          "write_line"
+          "write_line_async"
+          "write_partial"
+          "write_partial_async"
+        )
+      )
+      (
+        row
+        "value"
+        (
+          symbols
+          "find"
+          "find_part"
+          "get"
+          "get_index"
+          "is_bool"
+          "is_float"
+          "is_instant"
+          "is_int"
+          "is_list"
+          "is_map"
+          "is_null"
+          "is_string"
+          "require_string"
+          "require_strings"
+        )
+      )
+      (row "fault" (symbols "IoFault" "io_fault_from"))
+      (row "norma:sink" (symbols "Collector" "Sink"))
+    )
+    (
+      file-interfaces
+      (
+        row
+        "console"
+        (
+          interface
+          (eligibility-contracts)
+          (device-contracts)
+          (
+            exports
+            (row "out" (type 33 #nil))
+            (
+              row
+              "print"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 0 owned #false #false))
+                  5
+                  34
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "ConsoleErr"
+              (
+                struct
+                (def user 1)
+                32
+                (symbols)
+                (fields)
+                (
+                  methods
+                  (
+                    method
+                    (def user 21)
+                    "sink"
+                    "sink"
+                    (
+                      func
+                      (type-params)
+                      (params (param-type 0 owned #false #false))
+                      5
+                      34
+                      #false
+                      #false
+                      #false
+                      #false
+                      #false
+                      #false
+                    )
+                    public
+                    (gates)
+                  )
+                  (
+                    method
+                    (def user 22)
+                    "flush"
+                    "flush"
+                    (
+                      func
+                      (type-params)
+                      (params)
+                      5
+                      34
+                      #false
+                      #false
+                      #false
+                      #false
+                      #false
+                      #false
+                    )
+                    public
+                    (gates)
+                  )
+                )
+                #false
+                (implements (contract (def user 20) 0))
+              )
+            )
+            (
+              row
+              "ConsoleOut"
+              (
+                struct
+                (def user 2)
+                33
+                (symbols)
+                (fields)
+                (
+                  methods
+                  (
+                    method
+                    (def user 23)
+                    "sink"
+                    "sink"
+                    (
+                      func
+                      (type-params)
+                      (params (param-type 0 owned #false #false))
+                      5
+                      34
+                      #false
+                      #false
+                      #false
+                      #false
+                      #false
+                      #false
+                    )
+                    public
+                    (gates)
+                  )
+                  (
+                    method
+                    (def user 24)
+                    "flush"
+                    "flush"
+                    (
+                      func
+                      (type-params)
+                      (params)
+                      5
+                      34
+                      #false
+                      #false
+                      #false
+                      #false
+                      #false
+                      #false
+                    )
+                    public
+                    (gates)
+                  )
+                )
+                #false
+                (implements (contract (def user 20) 0))
+              )
+            )
+            (
+              row
+              "debug_line"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 0 owned #false #false))
+                  5
+                  34
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "debug_line_async"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 0 owned #false #false))
+                  5
+                  34
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (row "err" (type 32 #nil))
+            (
+              row
+              "read_bytes"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 1 owned #false #false))
+                  38
+                  34
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "read_bytes_async"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 1 owned #false #false))
+                  38
+                  34
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "read_line"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params)
+                  39
+                  #nil
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "read_line_async"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params)
+                  39
+                  #nil
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "stderr_is_tty"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params)
+                  3
+                  #nil
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "stdin_is_tty"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params)
+                  3
+                  #nil
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "stdout_is_tty"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params)
+                  3
+                  #nil
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "tty_key"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params)
+                  39
+                  #nil
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "tty_raw"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 3 owned #false #false))
+                  5
+                  34
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "tty_size"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params)
+                  40
+                  #nil
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "warn_line"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 0 owned #false #false))
+                  5
+                  34
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "warn_line_async"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 0 owned #false #false))
+                  5
+                  34
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "write_bytes"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 31 owned #false #false))
+                  5
+                  34
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "write_bytes_async"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 31 owned #false #false))
+                  41
+                  #nil
+                  #true
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "write_line"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 0 owned #false #false))
+                  5
+                  34
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "write_line_async"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 0 owned #false #false))
+                  5
+                  34
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "write_partial"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 0 owned #false #false))
+                  5
+                  34
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "write_partial_async"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 0 owned #false #false))
+                  5
+                  34
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+          )
+          (unavailable)
+          (const-values)
+          (symbols "out" "err")
+          (canonical-exports)
+          (symbols)
+          (symbols)
+          (identity "package" "norma" (module-path "console"))
+          (shader-roles)
+          #nil
+          (deprecated)
+          (deprecated-members)
+          (edge-policy-requirements)
+        )
+      )
+      (
+        row
+        "value"
+        (
+          interface
+          (eligibility-contracts)
+          (device-contracts)
+          (
+            exports
+            (
+              row
+              "find"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (
+                    params
+                    (param-type 12 owned #false #false)
+                    (param-type 0 owned #false #false)
+                  )
+                  12
+                  #nil
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "find_part"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (
+                    params
+                    (param-type 12 owned #false #false)
+                    (param-type 0 owned #false #false)
+                  )
+                  12
+                  #nil
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "get"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (
+                    params
+                    (param-type 12 owned #false #false)
+                    (param-type 0 owned #false #false)
+                  )
+                  12
+                  #nil
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "get_index"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (
+                    params
+                    (param-type 12 owned #false #false)
+                    (param-type 1 owned #false #false)
+                  )
+                  12
+                  #nil
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "is_bool"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 12 owned #false #false))
+                  3
+                  #nil
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "is_float"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 12 owned #false #false))
+                  3
+                  #nil
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "is_instant"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 12 owned #false #false))
+                  3
+                  #nil
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "is_int"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 12 owned #false #false))
+                  3
+                  #nil
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "is_list"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 12 owned #false #false))
+                  3
+                  #nil
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "is_map"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 12 owned #false #false))
+                  3
+                  #nil
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "is_null"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 12 owned #false #false))
+                  3
+                  #nil
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "is_string"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 12 owned #false #false))
+                  3
+                  #nil
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "require_string"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (
+                    params
+                    (param-type 12 owned #false #false)
+                    (param-type 0 owned #false #false)
+                  )
+                  0
+                  0
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+            (
+              row
+              "require_strings"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (
+                    params
+                    (param-type 12 owned #false #false)
+                    (param-type 42 owned #false #false)
+                  )
+                  5
+                  0
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+          )
+          (unavailable)
+          (const-values)
+          (symbols)
+          (canonical-exports)
+          (symbols)
+          (symbols)
+          (identity "package" "norma" (module-path "value"))
+          (shader-roles)
+          #nil
+          (deprecated)
+          (deprecated-members)
+          (edge-policy-requirements)
+        )
+      )
+      (
+        row
+        "fault"
+        (
+          interface
+          (eligibility-contracts)
+          (device-contracts)
+          (
+            exports
+            (
+              row
+              "IoFault"
+              (
+                enum
+                (def user 3)
+                34
+                (
+                  variants
+                  (
+                    variant
+                    (def user 4)
+                    "NotFound"
+                    (
+                      fields
+                      (field "path" 0 #false #true #nil public #nil)
+                    )
+                    #false
+                  )
+                  (
+                    variant
+                    (def user 5)
+                    "Permission"
+                    (
+                      fields
+                      (field "path" 0 #false #true #nil public #nil)
+                    )
+                    #false
+                  )
+                  (
+                    variant
+                    (def user 6)
+                    "NotADirectory"
+                    (
+                      fields
+                      (field "path" 0 #false #true #nil public #nil)
+                    )
+                    #false
+                  )
+                  (
+                    variant
+                    (def user 7)
+                    "IsADirectory"
+                    (
+                      fields
+                      (field "path" 0 #false #true #nil public #nil)
+                    )
+                    #false
+                  )
+                  (
+                    variant
+                    (def user 8)
+                    "InvalidArgument"
+                    (
+                      fields
+                      (field "path" 0 #false #true #nil public #nil)
+                    )
+                    #false
+                  )
+                  (
+                    variant
+                    (def user 9)
+                    "AlreadyExists"
+                    (
+                      fields
+                      (field "path" 0 #false #true #nil public #nil)
+                    )
+                    #false
+                  )
+                  (
+                    variant
+                    (def user 10)
+                    "TimedOut"
+                    (
+                      fields
+                      (field "path" 0 #false #true #nil public #nil)
+                    )
+                    #false
+                  )
+                  (
+                    variant
+                    (def user 11)
+                    "ConnectionRefused"
+                    (
+                      fields
+                      (field "path" 0 #false #true #nil public #nil)
+                    )
+                    #false
+                  )
+                  (
+                    variant
+                    (def user 12)
+                    "ConnectionReset"
+                    (
+                      fields
+                      (field "path" 0 #false #true #nil public #nil)
+                    )
+                    #false
+                  )
+                  (
+                    variant
+                    (def user 13)
+                    "AddrInUse"
+                    (
+                      fields
+                      (field "path" 0 #false #true #nil public #nil)
+                    )
+                    #false
+                  )
+                  (
+                    variant
+                    (def user 14)
+                    "Io"
+                    (
+                      fields
+                      (field "path" 0 #false #true #nil public #nil)
+                    )
+                    #false
+                  )
+                  (
+                    variant
+                    (def user 15)
+                    "Closed"
+                    (
+                      fields
+                      (field "path" 0 #false #true #nil public #nil)
+                    )
+                    #false
+                  )
+                  (
+                    variant
+                    (def user 16)
+                    "Unset"
+                    (
+                      fields
+                      (field "path" 0 #false #true #nil public #nil)
+                    )
+                    #false
+                  )
+                  (
+                    variant
+                    (def user 17)
+                    "Unavailable"
+                    (
+                      fields
+                      (field "path" 0 #false #true #nil public #nil)
+                    )
+                    #false
+                  )
+                  (
+                    variant
+                    (def user 18)
+                    "Cancelled"
+                    (
+                      fields
+                      (field "path" 0 #false #true #nil public #nil)
+                    )
+                    #false
+                  )
+                )
+                (fields)
+              )
+            )
+            (
+              row
+              "io_fault_from"
+              (
+                function
+                (
+                  func
+                  (type-params)
+                  (params (param-type 12 owned #false #false))
+                  34
+                  #nil
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                  #false
+                )
+              )
+            )
+          )
+          (unavailable)
+          (const-values)
+          (symbols)
+          (canonical-exports)
+          (symbols)
+          (symbols)
+          (identity "package" "norma" (module-path "fault"))
+          (shader-roles)
+          #nil
+          (deprecated)
+          (deprecated-members)
+          (edge-policy-requirements)
+        )
+      )
+      (
+        row
+        "norma:sink"
+        (
+          interface
+          (eligibility-contracts)
+          (device-contracts)
+          (
+            exports
+            (
+              row
+              "Collector"
+              (
+                struct
+                (def user 19)
+                35
+                (symbols)
+                (
+                  fields
+                  (
+                    field
+                    "received"
+                    42
+                    #false
+                    #false
+                    mut
+                    public
+                    (expression 2 (span 1966 1968) 42 (array))
+                  )
+                )
+                (
+                  methods
+                  (
+                    method
+                    (def user 25)
+                    "sink"
+                    "sink"
+                    (
+                      func
+                      (type-params)
+                      (params (param-type 0 owned #false #false))
+                      5
+                      34
+                      #false
+                      #false
+                      #false
+                      #false
+                      #false
+                      #false
+                    )
+                    public
+                    (gates)
+                  )
+                  (
+                    method
+                    (def user 26)
+                    "flush"
+                    "flush"
+                    (
+                      func
+                      (type-params)
+                      (params)
+                      5
+                      34
+                      #false
+                      #false
+                      #false
+                      #false
+                      #false
+                      #false
+                    )
+                    public
+                    (gates)
+                  )
+                  (
+                    method
+                    (def user 27)
+                    "to_list"
+                    "to_list"
+                    (
+                      func
+                      (type-params)
+                      (params)
+                      42
+                      #nil
+                      #false
+                      #false
+                      #false
+                      #false
+                      #false
+                      #false
+                    )
+                    public
+                    (gates)
+                  )
+                )
+                #false
+                (implements (contract (def user 20) 0))
+              )
+            )
+            (row "Sink" (type 36 (def user 20)))
+          )
+          (unavailable)
+          (const-values)
+          (symbols)
+          (canonical-exports)
+          (symbols)
+          (symbols)
+          (identity "package" "norma" (module-path "sink"))
+          (shader-roles)
+          #nil
+          (deprecated)
+          (deprecated-members)
+          (edge-policy-requirements)
+        )
+      )
+    )
+    (symbols "console")
+    (
+      imported-nominal-types
+      (row struct "ConsoleErr" 32)
+      (row struct "ConsoleOut" 33)
+      (row struct "Collector" 35)
+      (row enum "IoFault" 34)
+      (row interface "Sink" 36)
+    )
+    (ambiguous-nominal-types)
+    (
+      conversions
+      (conv 31 0 #nil (span 0 0) #true)
+      (conv 0 31 #nil (span 0 0) #true)
+    )
+    (module-bindings (row (def user 0) "console"))
+    (shader-roles)
+  )
+  (
+    libraries
+    (
+      bindings
+      (
+        binding
+        (def user 0)
+        (def user 0)
+        (identity (builtin "norma") (path "console"))
+        #nil
+        (methods)
+      )
+    )
+    (
+      items
+      (
+        item
+        (def user 1)
+        (def user 1)
+        (identity (builtin "norma") (path "console"))
+        "ConsoleErr"
+        struct
+        #false
+        #false
+        #nil
+        #false
+      )
+      (
+        item
+        (def user 2)
+        (def user 2)
+        (identity (builtin "norma") (path "console"))
+        "ConsoleOut"
+        struct
+        #false
+        #false
+        #nil
+        #false
+      )
+      (
+        item
+        (def companion 109320702)
+        (def companion 109320702)
+        (identity (builtin "norma") (path "console"))
+        "write_partial"
+        function
+        #true
+        #false
+        "crate::console::write_partial"
+        #false
+      )
+      (
+        item
+        (def companion 356226625)
+        (def companion 356226625)
+        (identity (builtin "norma") (path "console"))
+        "tty_size"
+        function
+        #true
+        #false
+        "crate::console::tty_size"
+        #false
+      )
+      (
+        item
+        (def companion 415130013)
+        (def companion 415130013)
+        (identity (builtin "norma") (path "console"))
+        "write_partial_async"
+        function
+        #true
+        #false
+        "crate::console::write_partial_async"
+        #false
+      )
+      (
+        item
+        (def companion 490372342)
+        (def companion 490372342)
+        (identity (builtin "norma") (path "console"))
+        "err"
+        const
+        #false
+        #false
+        #nil
+        #false
+      )
+      (
+        item
+        (def companion 744882813)
+        (def companion 744882813)
+        (identity (builtin "norma") (path "console"))
+        "debug_line_async"
+        function
+        #true
+        #false
+        "crate::console::debug_line_async"
+        #false
+      )
+      (
+        item
+        (def companion 751160370)
+        (def companion 751160370)
+        (identity (builtin "norma") (path "console"))
+        "tty_raw"
+        function
+        #true
+        #false
+        "crate::console::tty_raw"
+        #false
+      )
+      (
+        item
+        (def companion 769924103)
+        (def companion 769924103)
+        (identity (builtin "norma") (path "console"))
+        "read_line_async"
+        function
+        #true
+        #false
+        "crate::console::read_line_async"
+        #false
+      )
+      (
+        item
+        (def companion 925934886)
+        (def companion 925934886)
+        (identity (builtin "norma") (path "console"))
+        "io_fault"
+        function
+        #false
+        #false
+        "crate::console::io_fault"
+        #false
+      )
+      (
+        item
+        (def companion 938592612)
+        (def companion 938592612)
+        (identity (builtin "norma") (path "console"))
+        "write_bytes"
+        function
+        #true
+        #false
+        "crate::console::write_bytes"
+        #false
+      )
+      (
+        item
+        (def companion 1071628556)
+        (def companion 1071628556)
+        (identity (builtin "norma") (path "console"))
+        "read_bytes_async"
+        function
+        #true
+        #false
+        "crate::console::read_bytes_async"
+        #false
+      )
+      (
+        item
+        (def companion 1078895002)
+        (def companion 1078895002)
+        (identity (builtin "norma") (path "console"))
+        "out"
+        const
+        #false
+        #false
+        #nil
+        #false
+      )
+      (
+        item
+        (def companion 1105277423)
+        (def companion 1105277423)
+        (identity (builtin "norma") (path "console"))
+        "warn_line"
+        function
+        #true
+        #false
+        "crate::console::warn_line"
+        #false
+      )
+      (
+        item
+        (def companion 1227162422)
+        (def companion 1227162422)
+        (identity (builtin "norma") (path "console"))
+        "stdout_is_tty"
+        function
+        #true
+        #false
+        "crate::console::stdout_is_tty"
+        #false
+      )
+      (
+        item
+        (def companion 1271699178)
+        (def companion 1271699178)
+        (identity (builtin "norma") (path "console"))
+        "stdin_is_tty"
+        function
+        #true
+        #false
+        "crate::console::stdin_is_tty"
+        #false
+      )
+      (
+        item
+        (def companion 1453721330)
+        (def companion 1453721330)
+        (identity (builtin "norma") (path "console"))
+        "write_bytes_async"
+        function
+        #true
+        #true
+        "crate::console::write_bytes_async"
+        #false
+      )
+      (
+        item
+        (def companion 1518838580)
+        (def companion 1518838580)
+        (identity (builtin "norma") (path "console"))
+        "input_ended"
+        function
+        #true
+        #false
+        "crate::console::input_ended"
+        #false
+      )
+      (
+        item
+        (def companion 1531392600)
+        (def companion 1531392600)
+        (identity (builtin "norma") (path "console"))
+        "debug_line"
+        function
+        #true
+        #false
+        "crate::console::debug_line"
+        #false
+      )
+      (
+        item
+        (def companion 1537519978)
+        (def companion 1537519978)
+        (identity (builtin "norma") (path "console"))
+        "stderr_is_tty"
+        function
+        #true
+        #false
+        "crate::console::stderr_is_tty"
+        #false
+      )
+      (
+        item
+        (def companion 1541976321)
+        (def companion 1541976321)
+        (identity (builtin "norma") (path "console"))
+        "print"
+        function
+        #true
+        #false
+        "crate::console::print"
+        #false
+      )
+      (
+        item
+        (def companion 1550435774)
+        (def companion 1550435774)
+        (identity (builtin "norma") (path "console"))
+        "read_bytes"
+        function
+        #true
+        #false
+        "crate::console::read_bytes"
+        #false
+      )
+      (
+        item
+        (def companion 1572495502)
+        (def companion 1572495502)
+        (identity (builtin "norma") (path "console"))
+        "write_line"
+        function
+        #true
+        #false
+        "crate::console::write_line"
+        #false
+      )
+      (
+        item
+        (def companion 1708911342)
+        (def companion 1708911342)
+        (identity (builtin "norma") (path "console"))
+        "write_line_async"
+        function
+        #true
+        #false
+        "crate::console::write_line_async"
+        #false
+      )
+      (
+        item
+        (def companion 1941360897)
+        (def companion 1941360897)
+        (identity (builtin "norma") (path "console"))
+        "warn_line_async"
+        function
+        #true
+        #false
+        "crate::console::warn_line_async"
+        #false
+      )
+      (
+        item
+        (def companion 1993517135)
+        (def companion 1993517135)
+        (identity (builtin "norma") (path "console"))
+        "read_line"
+        function
+        #true
+        #false
+        "crate::console::read_line"
+        #false
+      )
+      (
+        item
+        (def companion 2033595035)
+        (def companion 2033595035)
+        (identity (builtin "norma") (path "console"))
+        "tty_key"
+        function
+        #true
+        #false
+        "crate::console::tty_key"
+        #false
+      )
+    )
+    (
+      exports
+      (
+        export
+        (def user 0)
+        (
+          names
+          "ConsoleErr"
+          "ConsoleOut"
+          "debug_line"
+          "debug_line_async"
+          "err"
+          "out"
+          "print"
+          "read_bytes"
+          "read_bytes_async"
+          "read_line"
+          "read_line_async"
+          "stderr_is_tty"
+          "stdin_is_tty"
+          "stdout_is_tty"
+          "tty_key"
+          "tty_raw"
+          "tty_size"
+          "warn_line"
+          "warn_line_async"
+          "write_bytes"
+          "write_bytes_async"
+          "write_line"
+          "write_line_async"
+          "write_partial"
+          "write_partial_async"
+        )
+      )
+    )
+    (reexports)
+  )
+  (
+    function-facts
+    (entries)
+    (
+      fact
+      #false
+      #false
+      #false
+      #false
+      #false
+      (calls)
+      (captures)
+      (parameters)
+      #nil
+    )
+  )
+  (
+    resolved-uses
+    (use (local (def user 0)) import-binding #nil #nil)
+    (use (local (def user 2)) type-ref #nil (def user 2))
+    (use (local (def user 0)) path #nil (def user 0))
+    (use (local (def user 0)) path #nil (def user 0))
+  )
+  (lanes)
+  (
+    gpu-builtins
+    (builtin (def builtin 2) global-invocation-x)
+    (builtin (def builtin 3) global-invocation-y)
+    (builtin (def builtin 4) global-invocation-z)
+    (builtin (def builtin 5) global-invocation-id)
+    (builtin (def builtin 6) workgroup-id-x)
+    (builtin (def builtin 7) workgroup-id-y)
+    (builtin (def builtin 8) workgroup-id-z)
+    (builtin (def builtin 9) workgroup-id)
+    (builtin (def builtin 10) local-invocation-id-x)
+    (builtin (def builtin 11) local-invocation-id-y)
+    (builtin (def builtin 12) local-invocation-id-z)
+    (builtin (def builtin 13) local-invocation-id)
+    (builtin (def builtin 14) workgroup-size-x)
+    (builtin (def builtin 15) workgroup-size-y)
+    (builtin (def builtin 16) workgroup-size-z)
+  )
+  (providers)
+  (
+    contract-roles
+    (ordering #nil)
+    (ordering-bindings)
+    (closing #nil)
+    (sinking (def user 20))
+    (sinking-bindings)
+  )
+  (kernel-eligibility)
+  (display-tokens "true" "false" "none" "tuple")
+  #nil
+  (deprecations (module #nil) (policies) (definitions) (members))
+  (stamp 0)
+  (portable-policy "")
+  (callable-discipline)
+  (conversion-policy-verdicts)
+  (local-constant-facts)
+)

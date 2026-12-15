@@ -1,0 +1,20 @@
++++ toml
+origin = "issue 12499"
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "NaN does not fit in `f64` (declaration of `x`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Dynamic runtime initialization of trapping<f64> from a dynamic NaN must trap.
+main {
+    let trapping<f64> input ← 1.0
+    let trapping<f64> x ← input * NaN
+    console.out ⇇ "§\n"(x)
+}

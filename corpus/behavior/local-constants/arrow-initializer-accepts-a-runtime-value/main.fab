@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/local_constants_test.rs::arrow_initializer_accepts_a_runtime_value"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(numerus p) → numerus {
+    sit numerus n ← p + 1
+    redde n
+}

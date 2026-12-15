@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::batched_transpose_wrong_result_shape_rejects"
+locale = "la"
+diagnostics = ["E0899"]
+
++++ faber
+importa ex "norma:console"
+
+functio bad_batched_transpose(tensor<f32, [5, 76, 64]> keys) → tensor<f32, [5, 76, 64]> {
+    redde keys.transpose()
+}
+
+console.out ⇇ "§\n"( "bad batched transpose body")

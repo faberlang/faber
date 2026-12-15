@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/ledger_gate_test.rs::ledger_ops_membership_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(tabulae<textus, numerus> l) → bivalens {
+    redde "a" ∈ l
+}

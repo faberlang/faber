@@ -1,0 +1,20 @@
++++ toml
+embed = true
+term = "reducta"
+kind = "reject"
+grammar = ["reducta_expr", "reducta_op", "reducta_source", "reducta_body"]
+category = "reduction"
+summary = "A comma clause belongs to a loop head, not a reduction head."
+syntax = "reducta via <op> ex <tensor>, ex <tensor> sit x { redde term }"
+related = ["reducta", "ex", "et"]
+locale = "la"
+diagnostics = ["E0226"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+functio total(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus {
+    redde reducta via summa ex a, ex b sit x { redde x }
+}

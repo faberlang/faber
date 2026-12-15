@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+category = "device-program"
+summary = "RoPE admits a literal empty row domain."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel rope(tf32[0, 6] x, tf32[0, 2, 3] table) → tf32[0, 6] {
+    return x.rope<size 4>(0, table)
+}
+
+main {
+    let tf32[0, 6] x ← tf32[0, 6] {}
+    let tf32[0, 2, 3] table ← tf32[0, 2, 3] {}
+    let tf32[0, 6] y ← rope(x, table)
+    console.out ⇇ "§\n"(y.shape())
+}
+
++++ text stdout
+[0, 6]

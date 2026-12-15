@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::flat_array_ascription_to_tensor_rejects"
+locale = "la"
+diagnostics = ["E1343"]
+
++++ faber
+incipit { sit tensor<numerus, [3]> t ← [1, 2, 3] ∷ tensor<numerus, [3]> }

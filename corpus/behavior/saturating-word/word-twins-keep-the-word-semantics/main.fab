@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::word_twins_keep_the_word_semantics"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "the twins mean the operators: exact until the store (§8)" {
+    proba "the in-place twin wraps" {
+        varia modulus<u8> w ← 200
+        w.adde(100)
+        adfirma w ≡ 44
+    }
+    proba "the value twin is exact" {
+        sit modulus<u8> w ← 200
+        adfirma w.addita(100) ≡ 300
+    }
+    proba "the stored value twin wraps" {
+        sit modulus<u8> w ← 200
+        sit modulus<u8> s ← w.addita(100)
+        adfirma s ≡ 44
+    }
+}

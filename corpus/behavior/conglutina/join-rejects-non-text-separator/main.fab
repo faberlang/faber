@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+diagnostics = ["E0825"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<string> pieces ← ["a", "b"]
+    console.out ⇇ "§\n"( pieces.join(1))
+}

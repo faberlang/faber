@@ -1,0 +1,66 @@
++++ toml
+embed = true
+term = "itera"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "array_literal", "itera_stmt", "itera_binding", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = true
+summary = "Lockstep walk of two lists with two binders."
+syntax = "for from <lista> with <lista> let <left> with <right> { }"
+related = ["ex", "de", "apud"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# lockstep N=2 — one walk over two aligned lists.
+# =============================================================================
+#
+# What this teaches:
+#   • `for from` with sources joined by `and` walks N collections in lockstep —
+#     one iteration per aligned index, with no hand-written counter
+#   • the binder series names one binder per source, in the same order
+#   • every source length must be provably equal: static mismatches fail at
+#     check and unknown lengths need a proof; the compiler adds no runtime guard
+#   • a comma starts the next loop inward; use it for nesting, not lockstep
+#
+# Common mistakes:
+#   • writing `xs[i]` with `for range` to keep two lists aligned — the
+#     lockstep series exists exactly for that index-free shape
+#   • using commas between lockstep sources or expecting silent truncation —
+#     use `and` and prove equal lengths, or the head is refused
+#
+# See also: ex, apud
+# =============================================================================
+
+main {
+    let list<string> labels ← ["one", "two", "three"]
+    let list<int> values ← [1, 2, 3]
+
+    for from labels with values let label with value {
+        console.out ⇇ "§\n"(label)
+        console.out ⇇ "§\n"(value)
+    }
+
+    let list<int> left ← [10, 20, 30]
+    let list<int> right ← [1, 2, 3]
+
+    for from left with right let a with b {
+        console.out ⇇ "§\n"(a - b)
+    }
+}
+
++++ text stdout
+one
+1
+two
+2
+three
+3
+9
+18
+27

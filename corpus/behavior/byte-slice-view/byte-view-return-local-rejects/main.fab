@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+diagnostics = ["E1539"]
+
++++ faber
+fn make() → ref list<b8, [2]> ⇥ string {
+    let list<b8> raw ← |01 02|
+    let ref list<b8, [2]> view ← raw.slice<size 2>(0)
+    return view
+}
+
+main {}

@@ -1,0 +1,27 @@
++++ toml
+embed = true
+locale = "la"
+term = "itera-filum-written-storage-neighbor-read-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "apud_clause", "filum_clause", "assignment", "expression"]
+canonical = false
+summary = "A lane reads a neighboring cell of shared storage; read only grid[i] or use an unwritten input."
+no_expected = "rejects"
+diagnostics = ["E0884"]
+
+[case.expect]
+check_only = true
+stderr_contains = "written_storage_neighbor_read"
+
++++ faber
+
+# This intentionally refused thread loop is not independent. A lane reads a neighboring cell of shared storage; read only grid[i] or use an unwritten input.
+incipit {
+    varia tensor<numerus, [4]> grid ← vacua
+
+    itera ex grid apud [i] filum lane sit value {
+        grid[i] ← value
+        sit numerus neighbor ← grid[i + 1]
+    }
+}

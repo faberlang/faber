@@ -1,0 +1,4715 @@
++++ toml
+locale = "en"
+
++++ faber
+# HIR to GnuCOBOL free-format lowering engine.
+
+import from "norma:sexp"
+
+import from "norma:text"
+
+import from "./hir"
+
+import from "./names"
+
+import from "./protocol"
+
+import from "./state"
+
+import from "./types"
+
+import from "./wide"
+
+@ public
+class EmitOutput {
+    let bool ok
+    let string code
+    let string err_issue
+    let string err_shape
+    let string err_msg
+}
+
+class RecordInitStore {
+    let string word
+    let types.Cell cell
+    let int expr_node
+}
+
+class RecordFieldEntry {
+    let string name
+    let int expr_node
+}
+
+class RecordConstruction {
+    let int def_id
+    let list<RecordFieldEntry> entries
+}
+
+class GroupDeclResult {
+    let list<string> lines
+    let map<string, state.RecordFieldWord> fields
+}
+
+class RecordParamResult {
+    let string linkage_name
+    let list<string> lines
+}
+
+class LockstepBinder {
+    let string counter
+    let string word
+    let types.Cell cell
+}
+
+class ReductionParts {
+    let string value
+    let bool has_tag
+    let string tag
+}
+
+class Lower {
+    let state.ModuleCtx ctx
+    mut state.UnitState u
+
+    fn has_err() → bool {
+        return self.u.has_err()
+    }
+
+    fn cell_of_ty(int ty_id) → types.Cell {
+        return types.cell_of(self.ctx.tree, self.ctx.type_nodes, ty_id, self.ctx.has_authored_wide)
+    }
+
+    fn opt_int_cell(int ty_id) → types.Cell ∪ none {
+        return types.optional_integer_cell(self.ctx.tree, self.ctx.type_nodes, ty_id, self.ctx.has_authored_wide)
+    }
+
+    fn exact_width(int expr_node) → int {
+        let int e ← hir.strip(self.ctx.tree, expr_node)
+        let int ty ← hir.expr_ty(self.ctx.tree, e)
+
+        if ty ≺ 0 then return 0
+
+        let int w ← types.numerus_integer_width(self.ctx.tree, self.ctx.type_nodes, ty)
+
+        if w ≽ 65 then return w
+
+        return 0
+    }
+
+    fn exact_node(int expr_node) → bool {
+        return self.exact_width(expr_node) ≻ 0
+    }
+
+    fn exact_expr(int expr_node) → bool {
+        let int e ← hir.strip(self.ctx.tree, expr_node)
+
+        if self.exact_width(e) ≻ 0 then return true
+
+        let int k ← hir.expr_kind(self.ctx.tree, e)
+
+        if k ≺ 0 then return false
+
+        let string tag ← hir.head_sym(self.ctx.tree, k)
+        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+
+        if tag ≡ "binary" and ks.length() ≽ 4 {
+            return self.exact_width(ks[2]) ≻ 0 or self.exact_width(ks[3]) ≻ 0
+        }
+
+        if tag ≡ "unary" and ks.length() ≽ 3 {
+            return self.exact_width(ks[2]) ≻ 0
+        }
+
+        return false
+    }
+
+    fn wide_marker_of(int e1, int e2) → string {
+        let int w1 ← when e1 ≽ 0 then self.exact_width(e1) else 0
+
+        if w1 ≻ 0 then return "i§"(w1)
+
+        let int w2 ← when e2 ≽ 0 then self.exact_width(e2) else 0
+
+        if w2 ≻ 0 then return "i§"(w2)
+
+        return "i128"
+    }
+
+    fn fail_wide(int e1, int e2, string op) → void {
+        self.u.fail_wide_op(self.wide_marker_of(e1, e2), op)
+    }
+
+    fn mint_word(string prefix, string raw) → string {
+        let string ∪ none w ← names.unique_word(mut self.u.used, prefix, raw)
+
+        if w ⊨ none {
+            self.u.fail_not_yet("non-ASCII identifier")
+            return ""
+        }
+
+        let string out ↤ w
+        return out
+    }
+
+    # ----- Units ----------------------------------------------------------
+
+    fn lower_function(int fn_node, state.FnInfo info) → string {
+        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, fn_node)
+        let list<int> pnodes ← hir.kids_or_empty(self.ctx.tree, ks[3])
+        mut list<string> linkage ← []
+        mut list<string> using_names ← []
+        mut int pidx ← 0
+        mut bool first ← true
+
+        for from pnodes let pnode {
+            if first {
+                first ← false
+                continue
+            }
+
+            self.bind_param(pnode, info.params[pidx], mut linkage, mut using_names)
+
+            if self.has_err() then return ""
+
+            pidx ← pidx + 1
+        }
+
+        if self.u.ret_has_option {
+            linkage.append("01 R-PRESENT BINARY-CHAR UNSIGNED.")
+        }
+
+        let string returning ← when info.ret.kind ≡ types.CELL_VOID then "BINARY-CHAR UNSIGNED" else info.ret.usage()
+
+        if returning.length() ≡ 0 {
+            self.u.fail_unsupported("return value without storage")
+            return ""
+        }
+
+        linkage.append("01 R-RESULT §."(returning))
+
+        if self.u.ret_has_option {
+            using_names.append("R-PRESENT")
+            self.u.emit("MOVE 0 TO R-RESULT")
+            self.u.emit("MOVE 0 TO R-PRESENT")
+        }
+
+        if ¬hir.is_nil(self.ctx.tree, ks[7]) {
+            self.lower_block(ks[7])
+        }
+
+        if self.has_err() then return ""
+
+        return self.u.render_function(info.name, linkage, using_names)
+    }
+
+    fn bind_param(int pnode, state.Slot slot, mut list<string> linkage, mut list<string> using_names) → void {
+        let list<int> pks ← hir.kids_or_empty(self.ctx.tree, pnode)
+        let int pdef ← hir.decode_def_id(self.ctx.tree, pks[1])
+        let string raw ← hir.unquote_string(self.ctx.tree, pks[2])
+
+        if slot.kind ≡ state.SLOT_OPTION {
+            let string payload ← self.mint_word("P", raw)
+            let string presence ← self.mint_word("O", raw)
+
+            if self.has_err() then return
+
+            linkage.append("01 § §."(payload, slot.cell.usage()))
+            linkage.append("01 § BINARY-CHAR UNSIGNED."(presence))
+            using_names.append(payload)
+            using_names.append(presence)
+            self.u.options["§"(pdef)] ← state.OptionVar { payload ← payload, presence ← presence, cell ← slot.cell, read_only ← true }
+        }
+        elif slot.kind ≡ state.SLOT_CELL {
+            let string name ← self.mint_word("P", raw)
+
+            if self.has_err() then return
+
+            let string usage ← slot.cell.usage()
+
+            if usage.length() ≡ 0 {
+                self.u.fail_unsupported("parameter without storage")
+                return
+            }
+
+            linkage.append("01 § §."(name, usage))
+            using_names.append(name)
+            self.u.vars["§"(pdef)] ← state.Var { name ← name, cell ← slot.cell, read_only ← true }
+        }
+        else {
+            let RecordParamResult rp ← self.record_param(pdef, raw, slot.record_def)
+
+            if self.has_err() then return
+
+            for from rp.lines let ln {
+                linkage.append(ln)
+            }
+
+            using_names.append(rp.linkage_name)
+        }
+    }
+
+    fn lower_entry(int block_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, block_node)
+
+        if ks.length() ≺ 3 then return
+
+        mut bool first ← true
+
+        for from hir.kids_or_empty(self.ctx.tree, ks[1]) let snode {
+            if first {
+                first ← false
+                continue
+            }
+
+            self.lower_statement(snode)
+
+            if self.has_err() then return
+        }
+
+        if ¬hir.is_nil(self.ctx.tree, ks[2]) {
+            let int tail ← ks[2]
+            self.u.begin_statement()
+            let int tail_ty ← hir.expr_ty(self.ctx.tree, tail)
+
+            if types.is_exact_primitive_int(self.ctx.tree, self.ctx.type_nodes, tail_ty) {
+                let string val ← self.arith(tail)
+
+                if self.has_err() then return
+
+                self.u.emit("MOVE § TO RETURN-CODE"(val))
+            }
+            else {
+                self.lower_effect(tail)
+            }
+        }
+    }
+
+    fn lower_nested(int block_node) → void {
+        let int mark ← self.u.lines.length()
+        self.u.indent ← self.u.indent + 1
+        self.lower_block(block_node)
+
+        if ¬self.has_err() and self.u.lines.length() ≡ mark {
+            self.u.emit("CONTINUE")
+        }
+
+        self.u.indent ← self.u.indent - 1
+    }
+
+    fn lower_block(int block_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, block_node)
+
+        if ks.length() ≺ 3 then return
+
+        mut bool first ← true
+
+        for from hir.kids_or_empty(self.ctx.tree, ks[1]) let snode {
+            if first {
+                first ← false
+                continue
+            }
+
+            self.lower_statement(snode)
+
+            if self.has_err() then return
+        }
+
+        if ¬hir.is_nil(self.ctx.tree, ks[2]) {
+            self.u.begin_statement()
+            self.lower_effect(ks[2])
+        }
+    }
+
+    # ----- Statements -----------------------------------------------------
+
+    fn lower_statement(int stmt_node) → void {
+        self.u.begin_statement()
+        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, stmt_node)
+
+        if ks.length() ≺ 4 then return
+
+        let int kind ← ks[3]
+        let string tag ← hir.head_sym(self.ctx.tree, kind)
+        let list<int> kks ← hir.kids_or_empty(self.ctx.tree, kind)
+
+        switch tag {
+            case "pass" { return }
+            case "expr" { self.lower_effect(kks[1]) }
+            case "local-statement" { self.lower_local(kks[1]) }
+            case "return" { self.lower_return(kks[1]) }
+            case "break" { self.loop_exit("EXIT PERFORM") }
+            case "continue" { self.loop_exit("EXIT PERFORM CYCLE") }
+            case "inc-dec" { self.lower_inc_dec(kks[1], sexp.text(self.ctx.tree, kks[2])) }
+            default { self.fail_statement_tag(tag) }
+        }
+    }
+
+    fn fail_statement_tag(string tag) → void {
+        if tag ≡ "return-thread" {
+            self.u.fail_not_yet("return_thread_lowering_pending")
+        }
+        elif tag ≡ "reduce-next" or tag ≡ "reduce-stop" or tag ≡ "unsupported-reduce-stop" {
+            self.u.set_err("carried_reduce_target_unsupported_not_yet", "carried_reduce", "carried reduce is not supported on HirCobol")
+        }
+        elif tag ≡ "guard" {
+            self.u.fail_not_yet("custodi guard section")
+        }
+        else {
+            self.u.fail_not_yet(tag)
+        }
+    }
+
+    fn lower_inc_dec(int target, string op) → void {
+        let state.NameCell nc ← self.assignable(target)
+
+        if self.has_err() then return
+
+        let string sign ← when op ≡ "inc" then "+" else "-"
+        self.u.checked_store(nc.name, nc.cell, "§ § 1"(nc.name, sign), false, types.cell_simple(types.CELL_VOID))
+    }
+
+    fn loop_exit(string stmt_text) → void {
+        if self.u.loops ≡ 0 {
+            self.u.fail_unsupported("loop exit outside a loop")
+            return
+        }
+
+        if stmt_text ≡ "EXIT PERFORM CYCLE" and self.u.lockstep_advances.length() ≻ 0 {
+            let state.LockstepAdvance top ← self.u.lockstep_advances[self.u.lockstep_advances.length() - 1]
+
+            if top.depth ≡ self.u.loops {
+                for from top.stmts let adv {
+                    self.u.emit(adv)
+                }
+            }
+        }
+
+        self.u.emit(stmt_text)
+    }
+
+    fn lower_local(int local_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, local_node)
+
+        if ks.length() ≺ 10 then return
+
+        if hir.parse_bool_atom(self.ctx.tree, ks[6]) or hir.parse_bool_atom(self.ctx.tree, ks[7]) {
+            self.u.fail_not_yet("awaited or runtime-provided local")
+            return
+        }
+
+        if hir.is_nil(self.ctx.tree, ks[4]) {
+            self.u.fail_not_yet("uninitialized local")
+            return
+        }
+
+        let int def_id ← hir.decode_def_id(self.ctx.tree, ks[1])
+        let string raw ← hir.unquote_string(self.ctx.tree, ks[2])
+        let int init_expr ← ks[4]
+        let bool is_mut ← hir.parse_bool_atom(self.ctx.tree, ks[5])
+        let int ty_id ← when ¬hir.is_nil(self.ctx.tree, ks[3]) then hir.parse_int_atom(self.ctx.tree, ks[3]) else hir.expr_ty(self.ctx.tree, init_expr)
+
+        if ty_id ≺ 0 {
+            self.u.fail_unsupported("untyped local")
+            return
+        }
+
+        let types.RecordSlot rs ← types.record_slot(self.ctx.tree, self.ctx.type_nodes, ty_id)
+
+        if rs.present {
+            self.record_local(def_id, raw, rs.def_id, rs.is_copy, init_expr)
+            return
+        }
+
+        let types.Cell ∪ none opt_cell ← self.opt_int_cell(ty_id)
+
+        if opt_cell ⊭ none {
+            let types.Cell oc ↤ opt_cell
+            self.lower_option_local(def_id, raw, is_mut, oc, init_expr)
+            return
+        }
+
+        self.lower_scalar_local(def_id, raw, is_mut, ty_id, init_expr)
+    }
+
+    fn lower_option_local(int def_id, string raw, bool is_mut, types.Cell cell, int init_expr) → void {
+        if cell.is_err() {
+            self.u.fail_cell(cell)
+            return
+        }
+
+        let string name ← self.mint_word("V", raw)
+        let string presence ← self.mint_word("O", raw)
+
+        if self.has_err() then return
+
+        self.u.declare(presence, "BINARY-CHAR UNSIGNED")
+        self.u.declare(name, cell.usage())
+        self.store_option(name, presence, cell, init_expr)
+
+        if self.has_err() then return
+
+        self.u.options["§"(def_id)] ← state.OptionVar { payload ← name, presence ← presence, cell ← cell, read_only ← ¬is_mut }
+    }
+
+    fn lower_scalar_local(int def_id, string raw, bool is_mut, int ty_id, int init_expr) → void {
+        let types.Cell cell ← self.cell_of_ty(ty_id)
+
+        if cell.is_err() {
+            self.u.fail_cell(cell)
+            return
+        }
+
+        if cell.kind ≡ types.CELL_TEXT {
+            if is_mut {
+                self.u.fail_not_yet("text local other than a constant literal")
+                return
+            }
+
+            let string ∪ none txt ← self.text_symbol(hir.strip(self.ctx.tree, init_expr))
+
+            if txt ⊨ none {
+                self.u.fail_not_yet("text local other than a constant literal")
+                return
+            }
+
+            let string s ↤ txt
+            self.u.texts["§"(def_id)] ← s
+            return
+        }
+
+        if cell.kind ≢ types.CELL_INT and cell.kind ≢ types.CELL_BOOL and cell.kind ≢ types.CELL_ENUM and cell.kind ≢ types.CELL_DEC {
+            self.u.fail_not_yet("local of this type")
+            return
+        }
+
+        let string name ← self.mint_word("V", raw)
+
+        if self.has_err() then return
+
+        if cell.is_wide() {
+            self.u.exact_decl(name)
+        }
+        else {
+            self.u.declare(name, cell.usage())
+        }
+
+        self.u.vars["§"(def_id)] ← state.Var { name ← name, cell ← cell, read_only ← false }
+        self.store(name, cell, init_expr)
+    }
+
+    fn lower_return(int val_node) → void {
+        if self.u.in_main {
+            self.u.fail_not_yet("return from the entry block")
+            return
+        }
+
+        if ¬hir.is_nil(self.ctx.tree, val_node) {
+            if self.u.ret.kind ≡ types.CELL_VOID {
+                self.u.fail_not_yet("return value from a vacuum function")
+                return
+            }
+
+            if self.u.ret_has_option {
+                self.store_option("R-RESULT", "R-PRESENT", self.u.ret_option, val_node)
+            }
+            else {
+                self.store("R-RESULT", self.u.ret, val_node)
+            }
+
+            if self.has_err() then return
+        }
+
+        self.u.emit("GOBACK")
+    }
+
+    # ----- Effects & Control Flow ----------------------------------------
+
+    fn lower_if_effect(list<int> ks) → void {
+        if ¬hir.is_nil(self.ctx.tree, ks[3]) {
+            self.u.fail_not_yet("conditional with a catch clause")
+            return
+        }
+
+        self.if_statement(ks[1], ks[2], ks[4])
+    }
+
+    fn lower_effect(int expr_node) → void {
+        let int k ← hir.expr_kind(self.ctx.tree, expr_node)
+
+        if k ≺ 0 then return
+
+        let string tag ← hir.head_sym(self.ctx.tree, k)
+        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+
+        switch tag {
+            case "assign" { self.lower_assign(ks[1], ks[2]) }
+            case "if" { self.lower_if_effect(ks) }
+            case "while" { self.while_loop(ks[1], ks[2]) }
+            case "for" { self.range_loop(expr_node) }
+            case "for-lockstep" { self.range_lockstep_loop(expr_node) }
+            case "match" { self.lower_switch(ks[1], ks[2]) }
+            case "assert" { self.lower_assert(ks[1], ks[2]) }
+            case "sink-into" { self.lower_sink(ks) }
+            case "call" { let state.CallResult ? ← self.lower_call(expr_node) }
+            case "block-expr" { self.lower_block(ks[1]) }
+            default { self.u.fail_not_yet(tag) }
+        }
+    }
+
+    fn lower_assign(int target, int value) → void {
+        let int stripped ← hir.strip(self.ctx.tree, target)
+        let int tk ← hir.expr_kind(self.ctx.tree, stripped)
+
+        if tk ≽ 0 and hir.head_sym(self.ctx.tree, tk) ≡ "path" {
+            let list<int> tks ← sexp.kids_of(self.ctx.tree, tk)
+            let int def_id ← hir.decode_def_id(self.ctx.tree, tks[1])
+            let state.OptionVar ∪ none oopt ← self.u.options.get("§"(def_id))
+
+            if oopt ⊭ none {
+                let state.OptionVar ov ↤ oopt
+
+                if ov.read_only {
+                    self.u.fail_unsupported("assignment to a parameter or loop binder")
+                    return
+                }
+
+                self.store_option(ov.payload, ov.presence, ov.cell, value)
+                return
+            }
+        }
+
+        let state.NameCell nc ← self.assignable(target)
+
+        if self.has_err() then return
+
+        self.store(nc.name, nc.cell, value)
+    }
+
+    fn assignable(int target) → state.NameCell {
+        let int stripped ← hir.strip(self.ctx.tree, target)
+        let int tk ← hir.expr_kind(self.ctx.tree, stripped)
+        let string tag ← hir.head_sym(self.ctx.tree, tk)
+
+        if tag ≡ "field" then return self.lower_field(stripped)
+
+        if tag ≢ "path" {
+            self.u.fail_not_yet("assignment target other than a variable")
+            return state.NameCell { name ← "", cell ← types.cell_simple(types.CELL_VOID) }
+        }
+
+        let list<int> tks ← sexp.kids_of(self.ctx.tree, tk)
+        let int def_id ← hir.decode_def_id(self.ctx.tree, tks[1])
+        let string dkey ← "§"(def_id)
+
+        if self.u.records.get(dkey) ⊭ none {
+            self.u.fail_not_yet(state.SHARED_REASSIGN)
+            return state.NameCell { name ← "", cell ← types.cell_simple(types.CELL_VOID) }
+        }
+
+        let state.Var ∪ none vopt ← self.u.vars.get(dkey)
+
+        if vopt ⊨ none {
+            self.u.fail_unsupported("assignment to a non-local")
+            return state.NameCell { name ← "", cell ← types.cell_simple(types.CELL_VOID) }
+        }
+
+        let state.Var v ↤ vopt
+
+        if v.read_only {
+            self.u.fail_unsupported("assignment to a parameter or loop binder")
+            return state.NameCell { name ← "", cell ← types.cell_simple(types.CELL_VOID) }
+        }
+
+        return state.NameCell { name ← v.name, cell ← v.cell }
+    }
+
+    fn block_is_nonempty(int block_node) → bool {
+        if hir.is_nil(self.ctx.tree, block_node) then return false
+
+        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, block_node)
+
+        if ks.length() ≺ 3 then return false
+
+        return hir.kids_or_empty(self.ctx.tree, ks[1]).length() ≻ 1 or ¬hir.is_nil(self.ctx.tree, ks[2])
+    }
+
+    fn if_statement(int cond_expr, int then_block, int else_block) → void {
+        let string test ← self.cond(cond_expr)
+
+        if self.has_err() then return
+
+        self.u.emit("IF §"(test))
+        self.lower_nested(then_block)
+
+        if self.has_err() then return
+
+        if self.block_is_nonempty(else_block) {
+            self.u.emit("ELSE")
+            self.lower_nested(else_block)
+
+            if self.has_err() then return
+        }
+
+        self.u.emit("END-IF")
+    }
+
+    fn while_loop(int cond_expr, int body_block) → void {
+        let int mark ← self.u.lines.length()
+        let string test ← self.cond(cond_expr)
+
+        if self.has_err() then return
+
+        let list<string> pre ← self.u.split_lines_from(mark)
+
+        if pre.length() ≡ 0 {
+            self.u.emit("PERFORM UNTIL §"(state.negate(test)))
+        }
+        else {
+            self.u.emit("PERFORM FOREVER")
+
+            for from pre let line {
+                self.u.lines.append("    §"(line))
+            }
+
+            self.u.indent ← self.u.indent + 1
+            self.u.emit("IF §"(state.negate(test)))
+            self.u.indent ← self.u.indent + 1
+            self.u.emit("EXIT PERFORM")
+            self.u.indent ← self.u.indent - 1
+            self.u.emit("END-IF")
+            self.u.indent ← self.u.indent - 1
+        }
+
+        self.u.loops ← self.u.loops + 1
+        self.lower_nested(body_block)
+        self.u.loops ← self.u.loops - 1
+
+        if self.has_err() then return
+
+        self.u.emit("END-PERFORM")
+    }
+
+    fn lower_assert(int cond_expr, int msg_node) → void {
+        let string test ← self.cond(cond_expr)
+
+        if self.has_err() then return
+
+        mut string msg_piece ← ""
+
+        if ¬hir.is_nil(self.ctx.tree, msg_node) {
+            msg_piece ← self.text_piece(hir.strip(self.ctx.tree, msg_node))
+
+            if self.has_err() then return
+        }
+
+        self.u.emit("IF §"(state.negate(test)))
+        self.u.indent ← self.u.indent + 1
+
+        if msg_piece.length() ≻ 0 {
+            self.u.emit("DISPLAY § UPON SYSERR"(msg_piece))
+        }
+
+        let string trap_stmt ← self.u.trap_call(4)
+        self.u.emit(trap_stmt)
+        self.u.indent ← self.u.indent - 1
+        self.u.emit("END-IF")
+    }
+
+    # ----- Switch / Match -------------------------------------------------
+
+    fn lower_switch(int subjects_node, int arms_node) → void {
+        let list<int> sks ← hir.kids_or_empty(self.ctx.tree, subjects_node)
+
+        if sks.length() ≢ 2 {
+            self.u.fail_not_yet("match over several subjects")
+            return
+        }
+
+        let int subject ← hir.strip(self.ctx.tree, sks[1])
+        let int ty_id ← hir.expr_ty(self.ctx.tree, subject)
+
+        if ty_id ≺ 0 {
+            self.u.fail_unsupported("untyped match subject")
+            return
+        }
+
+        let types.Cell scell ← self.cell_of_ty(ty_id)
+
+        if scell.is_err() {
+            self.u.fail_cell(scell)
+            return
+        }
+
+        mut string operand ← ""
+
+        if scell.kind ≡ types.CELL_INT {
+            let string val ← self.arith(subject)
+
+            if self.has_err() then return
+
+            operand ← self.u.wide_val(val)
+        }
+        elif scell.kind ≡ types.CELL_ENUM {
+            operand ← self.enum_operand(subject)
+
+            if self.has_err() then return
+        }
+        else {
+            self.u.fail_not_yet("match over a non-integer, non-enum value")
+            return
+        }
+
+        let list<int> aks ← hir.kids_or_empty(self.ctx.tree, arms_node)
+
+        if ¬self.check_switch_duplicates(aks) then return
+
+        self.u.emit("EVALUATE §"(operand))
+        self.u.indent ← self.u.indent + 1
+        self.emit_switch_arms(aks)
+        self.u.indent ← self.u.indent - 1
+
+        if ¬self.has_err() {
+            self.u.emit("END-EVALUATE")
+        }
+    }
+
+    fn check_switch_duplicates(list<int> aks) → bool {
+        mut map<string, bool> seen ← {}
+        mut bool first ← true
+
+        for from aks let arm_node {
+            if first {
+                first ← false
+                continue
+            }
+
+            let list<int> arm_ks ← hir.kids_or_empty(self.ctx.tree, arm_node)
+            mut bool pfirst ← true
+
+            for from hir.kids_or_empty(self.ctx.tree, arm_ks[1]) let pat {
+                if pfirst {
+                    pfirst ← false
+                    continue
+                }
+
+                let string test ← self.arm_test(pat)
+
+                if self.has_err() then return false
+
+                if test ≢ "OTHER" {
+                    if seen.get(test) ⊭ none {
+                        self.u.fail_not_yet("switch with a repeated case value")
+                        return false
+                    }
+
+                    seen[test] ← true
+                }
+            }
+        }
+
+        return true
+    }
+
+    fn emit_switch_arms(list<int> aks) → void {
+        mut bool first ← true
+
+        for from aks let arm_node {
+            if first {
+                first ← false
+                continue
+            }
+
+            let list<int> arm_ks ← hir.kids_or_empty(self.ctx.tree, arm_node)
+            mut bool catch_all ← false
+            mut bool pfirst ← true
+
+            for from hir.kids_or_empty(self.ctx.tree, arm_ks[1]) let pat {
+                if pfirst {
+                    pfirst ← false
+                    continue
+                }
+
+                let string test ← self.arm_test(pat)
+
+                if self.has_err() then return
+
+                if test ≡ "OTHER" {
+                    catch_all ← true
+                }
+
+                self.u.emit("WHEN §"(test))
+            }
+
+            self.u.indent ← self.u.indent + 1
+            let int mark ← self.u.lines.length()
+            self.u.begin_statement()
+            self.lower_effect(arm_ks[2])
+
+            if ¬self.has_err() and self.u.lines.length() ≡ mark {
+                self.u.emit("CONTINUE")
+            }
+
+            self.u.indent ← self.u.indent - 1
+
+            if self.has_err() or catch_all then return
+        }
+    }
+
+    fn arm_literal_test(int lnode, bool negated) → string {
+        if hir.head_sym(self.ctx.tree, lnode) ≢ "int" {
+            self.u.fail_not_yet("match pattern other than an integer, a variant or a catch-all")
+            return ""
+        }
+
+        let string digits ← sexp.text(self.ctx.tree, sexp.kids_of(self.ctx.tree, lnode)[1])
+
+        if ¬negated or digits ≡ "0" then return digits
+
+        return "-§"(digits)
+    }
+
+    fn arm_variant_test(list<int> ks) → string {
+        if ks.length() ≢ 2 {
+            self.u.fail_not_yet("match pattern other than an integer, a variant or a catch-all")
+            return ""
+        }
+
+        let int vdef ← hir.decode_def_id(self.ctx.tree, ks[1])
+        let int ∪ none idx ← self.ctx.enum_variants.get("§"(vdef))
+
+        if idx ⊨ none {
+            self.u.fail_unsupported("variant of an unknown enum")
+            return ""
+        }
+
+        let int v ↤ idx
+        return "§"(v)
+    }
+
+    fn arm_test(int pat_node) → string {
+        let string tag ← hir.head_sym(self.ctx.tree, pat_node)
+        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, pat_node)
+
+        switch tag {
+            case "wildcard" { return "OTHER" }
+            case "literal" { return self.arm_literal_test(ks[1], false) }
+            case "negated-literal" { return self.arm_literal_test(ks[1], true) }
+            case "variant" { return self.arm_variant_test(ks) }
+            case "or" {
+                self.u.fail_not_yet("match alternatives")
+                return ""
+            }
+            default {
+                self.u.fail_not_yet("match pattern other than an integer, a variant or a catch-all")
+                return ""
+            }
+        }
+    }
+
+    # ----- Ternary --------------------------------------------------------
+
+    fn ternary(int expr_node, bool is_bool) → string {
+        let int k ← hir.expr_kind(self.ctx.tree, expr_node)
+        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, k)
+
+        if ks.length() ≺ 5 or ¬hir.is_nil(self.ctx.tree, ks[3]) or hir.is_nil(self.ctx.tree, ks[4]) {
+            self.u.fail_not_yet("conditional expression without both branches")
+            return ""
+        }
+
+        let bool exact ← self.exact_node(expr_node)
+        mut string result ← ""
+
+        if exact {
+            result ← self.u.exact_temp()
+        }
+        elif is_bool {
+            result ← self.u.flag()
+        }
+        else {
+            result ← self.u.temp()
+        }
+
+        let string test ← self.cond(ks[1])
+
+        if self.has_err() then return ""
+
+        self.u.emit("IF §"(test))
+        self.branch_value(result, ks[2], is_bool, exact)
+
+        if self.has_err() then return ""
+
+        self.u.emit("ELSE")
+        self.branch_value(result, ks[4], is_bool, exact)
+
+        if self.has_err() then return ""
+
+        self.u.emit("END-IF")
+        return result
+    }
+
+    fn branch_value(string result, int block_node, bool is_bool, bool exact) → void {
+        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, block_node)
+
+        if ks.length() ≺ 3 or hir.kids_or_empty(self.ctx.tree, ks[1]).length() ≻ 1 or hir.is_nil(self.ctx.tree, ks[2]) {
+            self.u.fail_not_yet("conditional expression branch with statements")
+            return
+        }
+
+        let int tail ← ks[2]
+        self.u.indent ← self.u.indent + 1
+
+        if is_bool {
+            let string test ← self.cond(tail)
+
+            if ¬self.has_err() {
+                self.u.emit("IF § MOVE 1 TO § ELSE MOVE 0 TO § END-IF"(test, result, result))
+            }
+        }
+        elif exact {
+            let string val ← self.exact_value(tail)
+
+            if ¬self.has_err() {
+                self.u.emit("MOVE § TO §"(val, result))
+            }
+        }
+        else {
+            let string val ← self.arith(tail)
+
+            if ¬self.has_err() {
+                self.u.compute_into(result, val)
+            }
+        }
+
+        self.u.indent ← self.u.indent - 1
+    }
+
+    # ----- Stores & Expressions ------------------------------------------
+
+    fn store(string dest, types.Cell cell, int expr_node) → void {
+        let int expr ← hir.strip(self.ctx.tree, expr_node)
+
+        if cell.kind ≡ types.CELL_INT {
+            self.store_int(dest, cell, expr)
+        }
+        elif cell.kind ≡ types.CELL_BOOL {
+            self.store_bool(dest, expr)
+        }
+        elif cell.kind ≡ types.CELL_DEC {
+            self.dec_store(dest, expr)
+        }
+        elif cell.kind ≡ types.CELL_ENUM {
+            let string val ← self.enum_operand(expr)
+
+            if ¬self.has_err() {
+                self.u.emit("MOVE § TO §"(val, dest))
+            }
+        }
+        else {
+            self.u.fail_not_yet("store of a text or vacuum value")
+        }
+    }
+
+    fn store_exact_int(string dest, types.Cell cell, int expr) → void {
+        let string val ← self.exact_value(expr)
+
+        if self.has_err() then return
+
+        let string fitted ← self.u.exact_fit(cell, val)
+
+        if ¬self.has_err() {
+            self.u.emit("MOVE § TO §"(fitted, dest))
+        }
+    }
+
+    fn store_wrapped_int(string dest, types.Cell cell, int expr, int wrap_w) → void {
+        if cell.policy ≢ types.POL_WRAP or cell.width ≢ wrap_w {
+            self.u.fail_not_yet("wrapping value stored into a cell of another type")
+            return
+        }
+
+        let string val ← self.ring(expr, wrap_w)
+
+        if ¬self.has_err() {
+            self.u.emit("MOVE § TO §"(val, dest))
+        }
+    }
+
+    fn store_int(string dest, types.Cell cell, int expr) → void {
+        let bool fused ← cell.policy ≡ types.POL_TRAP and ¬cell.is_wide() and types.can_fuse_trapping_int_store(self.ctx.tree, self.ctx.type_nodes, expr)
+
+        if cell.is_wide() or (self.exact_expr(expr) and ¬fused) {
+            self.store_exact_int(dest, cell, expr)
+            return
+        }
+
+        let string ∪ none cint ← hir.constant_int(self.ctx.tree, expr)
+
+        if cint ⊭ none {
+            let string raw_c ↤ cint
+            let string ∪ none folded ← state.fold_constant(raw_c, cell)
+
+            if folded ⊨ none {
+                self.u.fail_unsupported("integer constant")
+                return
+            }
+
+            let string f ↤ folded
+            self.u.emit("MOVE § TO §"(f, dest))
+            return
+        }
+
+        let int wrap_w ← self.wrapping_width(expr)
+
+        if wrap_w ≻ 0 {
+            self.store_wrapped_int(dest, cell, expr, wrap_w)
+            return
+        }
+
+        let string val ← when fused then self.arith_native(expr) else self.arith(expr)
+
+        if self.has_err() then return
+
+        self.checked_store_with_known(dest, cell, val, expr)
+    }
+
+    fn checked_store_with_known(string dest, types.Cell cell, string val, int expr) → void {
+        let types.Cell ∪ none known_opt ← self.known_cell(expr)
+
+        if known_opt ⊭ none {
+            let types.Cell kcell ↤ known_opt
+            self.u.checked_store(dest, cell, val, true, kcell)
+        }
+        else {
+            self.u.checked_store(dest, cell, val, false, types.cell_simple(types.CELL_VOID))
+        }
+    }
+
+    fn store_bool(string dest, int expr) → void {
+        let int k ← hir.expr_kind(self.ctx.tree, expr)
+
+        if k ≽ 0 and hir.head_sym(self.ctx.tree, k) ≡ "literal" {
+            let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+
+            if ks.length() ≽ 2 and hir.head_sym(self.ctx.tree, ks[1]) ≡ "bool" {
+                let list<int> bks ← sexp.kids_of(self.ctx.tree, ks[1])
+                let int bit ← when hir.parse_bool_atom(self.ctx.tree, bks[1]) then 1 else 0
+                self.u.emit("MOVE § TO §"(bit, dest))
+                return
+            }
+        }
+
+        let string test ← self.cond(expr)
+
+        if self.has_err() then return
+
+        self.u.emit("IF §"(test))
+        self.u.indent ← self.u.indent + 1
+        self.u.emit("MOVE 1 TO §"(dest))
+        self.u.indent ← self.u.indent - 1
+        self.u.emit("ELSE")
+        self.u.indent ← self.u.indent + 1
+        self.u.emit("MOVE 0 TO §"(dest))
+        self.u.indent ← self.u.indent - 1
+        self.u.emit("END-IF")
+    }
+
+    fn known_typed_cell(int expr, string tag) → types.Cell ∪ none {
+        let int ty ← hir.expr_ty(self.ctx.tree, expr)
+
+        if ty ≺ 0 then return null
+
+        let types.Cell c ← self.cell_of_ty(ty)
+
+        if c.is_err() then return null
+
+        if tag ≡ "call" then return c
+
+        if (tag ≡ "binary" or tag ≡ "unary" or tag ≡ "conversion") and c.kind ≡ types.CELL_INT and (c.policy ≡ types.POL_WRAP or c.policy ≡ types.POL_SAT) {
+            return c
+        }
+
+        return null
+    }
+
+    fn known_cell(int expr) → types.Cell ∪ none {
+        let int k ← hir.expr_kind(self.ctx.tree, expr)
+
+        if k ≺ 0 then return null
+
+        let string tag ← hir.head_sym(self.ctx.tree, k)
+        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+
+        if tag ≡ "path" and ks.length() ≽ 2 {
+            let state.Var ∪ none vopt ← self.u.vars.get("§"(hir.decode_def_id(self.ctx.tree, ks[1])))
+
+            if vopt ⊭ none {
+                let state.Var v ↤ vopt
+                return v.cell
+            }
+
+            return null
+        }
+
+        if tag ≡ "field" {
+            let state.NameCell ∪ none fopt ← self.try_field(expr)
+
+            if fopt ⊭ none {
+                let state.NameCell fc ↤ fopt
+                return fc.cell
+            }
+
+            return null
+        }
+
+        return self.known_typed_cell(expr, tag)
+    }
+
+    fn var_of(int def_id) → state.NameCell {
+        let string dkey ← "§"(def_id)
+
+        if self.u.records.get(dkey) ⊭ none {
+            self.u.fail_not_yet("struct value used as a whole")
+            return state.NameCell { name ← "", cell ← types.cell_simple(types.CELL_VOID) }
+        }
+
+        let state.Var ∪ none vopt ← self.u.vars.get(dkey)
+
+        if vopt ⊨ none {
+            self.u.fail_unsupported("reference to a non-local")
+            return state.NameCell { name ← "", cell ← types.cell_simple(types.CELL_VOID) }
+        }
+
+        let state.Var v ↤ vopt
+        return state.NameCell { name ← v.name, cell ← v.cell }
+    }
+
+    fn arith(int expr_node) → string {
+        let int expr ← hir.strip(self.ctx.tree, expr_node)
+
+        if self.exact_expr(expr) {
+            let int ty ← hir.expr_ty(self.ctx.tree, expr)
+
+            if ty ≺ 0 {
+                self.u.fail_unsupported("untyped arithmetic")
+                return ""
+            }
+
+            let types.Cell cell ← self.cell_of_ty(ty)
+
+            if cell.is_err() {
+                self.u.fail_cell(cell)
+                return ""
+            }
+
+            if cell.is_wide() {
+                self.fail_wide(expr, -1, "native arithmetic consumer")
+                return ""
+            }
+
+            let string val ← self.exact_value(expr)
+
+            if self.has_err() then return ""
+
+            return self.u.exact_fit(cell, val)
+        }
+
+        return self.arith_native(expr)
+    }
+
+    fn arith_native(int expr) → string {
+        let int k ← hir.expr_kind(self.ctx.tree, expr)
+
+        if k ≺ 0 then return ""
+
+        let string tag ← hir.head_sym(self.ctx.tree, k)
+        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+
+        switch tag {
+            case "literal" { return self.arith_literal(ks[1]) }
+            case "path" { return self.arith_path(hir.decode_def_id(self.ctx.tree, ks[1])) }
+            case "unary" { return self.arith_unary(expr, sexp.text(self.ctx.tree, ks[1]), ks[2]) }
+            case "binary" {
+                if ¬self.refuse_wrapping_intermediate(expr) then return ""
+
+                return self.binary(sexp.text(self.ctx.tree, ks[1]), ks[2], ks[3])
+            }
+            case "conversion" { return self.lower_convert(expr) }
+            case "field" { return self.arith_field(expr) }
+            case "if" { return self.ternary(expr, false) }
+            case "reduction" { return self.range_reduction(expr) }
+            case "call" { return self.arith_call(expr) }
+            default {
+                self.u.fail_not_yet(tag)
+                return ""
+            }
+        }
+    }
+
+    fn arith_literal(int lnode) → string {
+        let string ltag ← hir.head_sym(self.ctx.tree, lnode)
+
+        if ltag ≡ "int" {
+            let list<int> iks ← sexp.kids_of(self.ctx.tree, lnode)
+            return sexp.text(self.ctx.tree, iks[1])
+        }
+
+        self.u.fail_unsupported("§ literal in arithmetic"(ltag))
+        return ""
+    }
+
+    fn arith_path(int def_id) → string {
+        let state.ConstEntry ∪ none copt ← self.ctx.consts.get("§"(def_id))
+
+        if copt ⊭ none {
+            let state.ConstEntry ce ↤ copt
+
+            if ce.cell.kind ≡ types.CELL_INT then return self.arith(ce.expr_node)
+        }
+
+        let state.NameCell nc ← self.var_of(def_id)
+
+        if self.has_err() then return ""
+
+        if nc.cell.kind ≡ types.CELL_INT then return nc.name
+
+        self.u.fail_unsupported("non-integer variable in arithmetic")
+        return ""
+    }
+
+    fn arith_unary(int expr, string op, int inner) → string {
+        if op ≡ "neg" {
+            if ¬self.refuse_wrapping_intermediate(expr) then return ""
+
+            let string val ← self.arith(inner)
+
+            if self.has_err() then return ""
+
+            return "(0 - §)"(val)
+        }
+
+        if op ≡ "bit-not" {
+            self.u.fail_not_yet("bitwise not")
+            return ""
+        }
+
+        self.u.fail_unsupported("logical not in arithmetic")
+        return ""
+    }
+
+    fn arith_field(int expr) → string {
+        let state.NameCell nc ← self.lower_field(expr)
+
+        if self.has_err() then return ""
+
+        if nc.cell.kind ≡ types.CELL_INT then return nc.name
+
+        self.u.fail_unsupported("non-integer field in arithmetic")
+        return ""
+    }
+
+    fn arith_call(int expr) → string {
+        let state.CallResult cr ← self.lower_call(expr)
+
+        if self.has_err() then return ""
+
+        if cr.cell.kind ≡ types.CELL_INT and ¬cr.has_presence then return cr.temp
+
+        self.u.fail_unsupported("non-integer call result in arithmetic")
+        return ""
+    }
+
+    fn apply_int_conversion(types.Cell from_cell, types.Cell to_cell, string val) → string {
+        if to_cell.policy ≡ types.POL_TRAP {
+            let bool lossless ← from_cell.has_range() and to_cell.has_range() and types.range_low(from_cell.width) ≽ types.range_low(to_cell.width) and types.range_high(from_cell.width) ≼ types.range_high(to_cell.width)
+
+            if ¬lossless {
+                self.u.fail_not_yet("narrowing conversion into a trapping integer")
+                return ""
+            }
+
+            return val
+        }
+
+        return self.u.fit(to_cell, val, true, from_cell)
+    }
+
+    fn lower_convert(int expr) → string {
+        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, hir.expr_kind(self.ctx.tree, expr))
+
+        if ks.length() ≺ 7 or ¬hir.is_nil(self.ctx.tree, ks[4]) or ¬hir.is_nil(self.ctx.tree, ks[5]) or ¬hir.is_nil(self.ctx.tree, ks[6]) {
+            self.u.fail_not_yet("conversion other than integer to integer")
+            return ""
+        }
+
+        let types.Cell to_cell ← self.cell_of_ty(hir.parse_int_atom(self.ctx.tree, ks[2]))
+
+        if to_cell.is_err() {
+            self.u.fail_cell(to_cell)
+            return ""
+        }
+
+        let int src_ty ← hir.expr_ty(self.ctx.tree, ks[1])
+
+        if src_ty ≺ 0 {
+            self.u.fail_unsupported("untyped conversion source")
+            return ""
+        }
+
+        let types.Cell from_cell ← self.cell_of_ty(src_ty)
+
+        if from_cell.is_err() {
+            self.u.fail_cell(from_cell)
+            return ""
+        }
+
+        if ¬to_cell.is_int() or ¬from_cell.is_int() {
+            self.u.fail_not_yet("conversion other than integer to integer")
+            return ""
+        }
+
+        let string val ← self.arith(ks[1])
+
+        if self.has_err() then return ""
+
+        return self.apply_int_conversion(from_cell, to_cell, val)
+    }
+
+    fn wrapping_width(int expr) → int {
+        let int k ← hir.expr_kind(self.ctx.tree, expr)
+        let string tag ← hir.head_sym(self.ctx.tree, k)
+
+        if tag ≢ "binary" and tag ≢ "unary" then return 0
+
+        let int ty ← hir.expr_ty(self.ctx.tree, expr)
+
+        if ty ≺ 0 then return 0
+
+        let types.Cell c ← self.cell_of_ty(ty)
+
+        if c.kind ≡ types.CELL_INT and c.policy ≡ types.POL_WRAP then return c.width
+
+        return 0
+    }
+
+    fn refuse_wrapping_intermediate(int expr) → bool {
+        if self.wrapping_width(expr) ≻ 0 {
+            self.u.fail_not_yet(state.WRAPPING_INTERMEDIATE)
+            return false
+        }
+
+        return true
+    }
+
+    fn ring_binary(int expr, list<int> ks, int width) → string {
+        let string op ← sexp.text(self.ctx.tree, ks[1])
+
+        if op ≢ "add" and op ≢ "sub" and op ≢ "mul" {
+            if ¬self.refuse_wrapping_intermediate(expr) then return ""
+
+            return self.arith(expr)
+        }
+
+        let string l ← self.ring_operand(ks[2], width)
+
+        if self.has_err() then return ""
+
+        let string r ← self.ring_operand(ks[3], width)
+
+        if self.has_err() then return ""
+
+        return self.u.reduce("(§ § §)"(l, state.ring_symbol(op), r), width)
+    }
+
+    fn ring(int expr_node, int width) → string {
+        let int expr ← hir.strip(self.ctx.tree, expr_node)
+        let int k ← hir.expr_kind(self.ctx.tree, expr)
+        let string tag ← hir.head_sym(self.ctx.tree, k)
+        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, k)
+
+        if tag ≡ "unary" and ks.length() ≽ 3 and (sexp.text(self.ctx.tree, ks[1])) ≡ "neg" {
+            let string inner ← self.ring_operand(ks[2], width)
+            return when self.has_err() then "" else self.u.reduce("(0 - §)"(inner), width)
+        }
+
+        if tag ≡ "binary" and ks.length() ≽ 4 then return self.ring_binary(expr, ks, width)
+
+        if ¬self.refuse_wrapping_intermediate(expr) then return ""
+
+        return self.arith(expr)
+    }
+
+    fn ring_operand(int expr_node, int width) → string {
+        let int expr ← hir.strip(self.ctx.tree, expr_node)
+
+        if self.wrapping_width(expr) ≡ width then return self.ring(expr, width)
+
+        return self.arith(expr)
+    }
+
+    fn binary(string op, int left, int right) → string {
+        if op ≡ "add" or op ≡ "sub" or op ≡ "mul" {
+            let string l ← self.arith(left)
+
+            if self.has_err() then return ""
+
+            let string r ← self.arith(right)
+
+            if self.has_err() then return ""
+
+            return "(§ § §)"(l, state.ring_symbol(op), r)
+        }
+
+        if op ≡ "div" or op ≡ "mod" {
+            let string num ← self.arith(left)
+
+            if self.has_err() then return ""
+
+            let string den ← self.arith(right)
+
+            if self.has_err() then return ""
+
+            return self.floor_divide(num, den, op ≡ "mod")
+        }
+
+        if op ≡ "coalesce" then return self.lower_coalesce(left, right)
+
+        if op ≡ "true-div" {
+            self.u.fail_not_yet("true division")
+            return ""
+        }
+
+        self.u.fail_not_yet("operator §"(op))
+        return ""
+    }
+
+    fn lower_coalesce(int left, int right) → string {
+        let state.OptPair opt ← self.optional_integer(left)
+
+        if self.has_err() then return ""
+
+        let string value ← self.u.temp()
+        self.u.emit("IF § = 1 MOVE § TO § END-IF"(opt.tag, opt.value, value))
+        self.u.emit("IF § = 0"(opt.tag))
+        self.u.indent ← self.u.indent + 1
+        let string fb ← self.arith(right)
+
+        if ¬self.has_err() {
+            self.u.compute_into(value, fb)
+        }
+
+        self.u.indent ← self.u.indent - 1
+        self.u.emit("END-IF")
+        return value
+    }
+
+    fn floor_divide(string numerator, string denominator, bool want_rem) → string {
+        let string top ← self.u.wide_val(numerator)
+        let string bottom ← self.u.wide_val(denominator)
+        let string quot ← self.u.temp()
+        let string rem ← self.u.temp()
+        self.u.guarded("DIVIDE § BY § GIVING § REMAINDER §"(top, bottom, quot, rem), "END-DIVIDE", 3)
+        let i128 ∪ none lit ← hir.parse_i128_str(bottom)
+        mut string wrong_sign ← "(§ < 0 AND § > 0) OR (§ > 0 AND § < 0)"(rem, bottom, rem, bottom)
+
+        if lit ⊭ none {
+            let i128 lv ↤ lit
+
+            if lv ≻ (0 ↦ i128) {
+                wrong_sign ← "§ < 0"(rem)
+            }
+            elif lv ≺ (0 ↦ i128) {
+                wrong_sign ← "§ > 0"(rem)
+            }
+        }
+
+        self.u.emit("IF §"(wrong_sign))
+        self.u.indent ← self.u.indent + 1
+        self.u.emit("SUBTRACT 1 FROM §"(quot))
+        self.u.emit("ADD § TO §"(bottom, rem))
+        self.u.indent ← self.u.indent - 1
+        self.u.emit("END-IF")
+        return when want_rem then rem else quot
+    }
+
+    # ----- Optional Integers ---------------------------------------------
+
+    fn is_nil_literal(int expr_node) → bool {
+        let int k ← hir.expr_kind(self.ctx.tree, hir.strip(self.ctx.tree, expr_node))
+
+        if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "literal" then return false
+
+        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+
+        return ks.length() ≽ 2 and hir.head_sym(self.ctx.tree, ks[1]) ≡ "nil"
+    }
+
+    fn is_int_literal(int expr_node) → bool {
+        let int k ← hir.expr_kind(self.ctx.tree, expr_node)
+
+        if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "literal" then return false
+
+        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+
+        return ks.length() ≽ 2 and hir.head_sym(self.ctx.tree, ks[1]) ≡ "int"
+    }
+
+    fn store_option(string dest, string presence, types.Cell cell, int expr_node) → void {
+        let int src ← hir.strip(self.ctx.tree, expr_node)
+        let int sty ← hir.expr_ty(self.ctx.tree, src)
+        let bool src_is_trap_int ← self.is_int_literal(src) or (sty ≽ 0 and self.cell_of_ty(sty).kind ≡ types.CELL_INT and self.cell_of_ty(sty).policy ≡ types.POL_TRAP)
+
+        if src_is_trap_int {
+            self.store(dest, cell, src)
+
+            if ¬self.has_err() {
+                self.u.emit("MOVE 1 TO §"(presence))
+            }
+        }
+        else {
+            let state.OptPair opt ← self.optional_integer(src)
+
+            if self.has_err() then return
+
+            self.u.emit("IF § = 1"(opt.tag))
+            self.u.indent ← self.u.indent + 1
+            self.u.checked_store(dest, cell, opt.value, false, types.cell_simple(types.CELL_VOID))
+            self.u.indent ← self.u.indent - 1
+            self.u.emit("END-IF")
+
+            if ¬self.has_err() {
+                self.u.emit("MOVE § TO §"(opt.tag, presence))
+            }
+        }
+    }
+
+    fn optional_literal(int lnode) → state.OptPair ∪ none {
+        let string ltag ← hir.head_sym(self.ctx.tree, lnode)
+
+        if ltag ≡ "nil" {
+            let string fl ← self.u.flag()
+            self.u.emit("MOVE 0 TO §"(fl))
+            return state.OptPair { value ← "0", tag ← fl }
+        }
+
+        if ltag ≡ "int" {
+            let list<int> iks ← sexp.kids_of(self.ctx.tree, lnode)
+            let string fl ← self.u.flag()
+            self.u.emit("MOVE 1 TO §"(fl))
+            return state.OptPair { value ← sexp.text(self.ctx.tree, iks[1]), tag ← fl }
+        }
+
+        return null
+    }
+
+    fn optional_integer(int expr_node) → state.OptPair {
+        let int expr ← hir.strip(self.ctx.tree, expr_node)
+        let int k ← hir.expr_kind(self.ctx.tree, expr)
+        let string tag ← hir.head_sym(self.ctx.tree, k)
+        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, k)
+
+        if tag ≡ "literal" and ks.length() ≽ 2 {
+            let state.OptPair ∪ none lo ← self.optional_literal(ks[1])
+
+            if lo ⊭ none {
+                let state.OptPair pair ↤ lo
+                return pair
+            }
+        }
+
+        if tag ≡ "reduction" then return self.optional_range_reduction(expr)
+
+        if tag ≡ "path" and ks.length() ≽ 2 then return self.optional_path(hir.decode_def_id(self.ctx.tree, ks[1]))
+
+        if tag ≡ "call" then return self.optional_call(expr)
+
+        let int ty ← hir.expr_ty(self.ctx.tree, expr)
+
+        if ty ≽ 0 and self.cell_of_ty(ty).is_int() {
+            let string payload ← self.arith(expr)
+
+            if self.has_err() then return state.OptPair { value ← "", tag ← "" }
+
+            let string fl ← self.u.flag()
+            self.u.emit("MOVE 1 TO §"(fl))
+            return state.OptPair { value ← payload, tag ← fl }
+        }
+
+        self.u.fail_not_yet("optional value")
+        return state.OptPair { value ← "", tag ← "" }
+    }
+
+    fn optional_path(int def_id) → state.OptPair {
+        let state.OptionVar ∪ none oopt ← self.u.options.get("§"(def_id))
+
+        if oopt ⊭ none {
+            let state.OptionVar ov ↤ oopt
+            return state.OptPair { value ← ov.payload, tag ← ov.presence }
+        }
+
+        self.u.fail_not_yet("optional value")
+        return state.OptPair { value ← "", tag ← "" }
+    }
+
+    fn optional_call(int expr) → state.OptPair {
+        let state.CallResult cr ← self.lower_call(expr)
+
+        if ¬self.has_err() and cr.has_presence then return state.OptPair { value ← cr.temp, tag ← cr.presence }
+
+        if ¬self.has_err() {
+            self.u.fail_not_yet("optional value")
+        }
+
+        return state.OptPair { value ← "", tag ← "" }
+    }
+
+    # ----- Conditions -----------------------------------------------------
+
+    fn cond_type_check(list<int> ks) → string ∪ none {
+        if ks.length() ≺ 4 then return null
+
+        let int chk_ty ← hir.parse_int_atom(self.ctx.tree, ks[3])
+
+        if ¬types.is_primitive_none(self.ctx.tree, self.ctx.type_nodes, chk_ty) then return null
+
+        let state.OptPair opt ← self.optional_integer(ks[2])
+
+        if self.has_err() then return ""
+
+        let bool pos ← hir.parse_bool_atom(self.ctx.tree, ks[1])
+        return "§ = §"(opt.tag, when pos then 0 else 1)
+    }
+
+    fn cond_literal(list<int> ks) → string ∪ none {
+        if ks.length() ≺ 2 or hir.head_sym(self.ctx.tree, ks[1]) ≢ "bool" then return null
+
+        let list<int> bks ← sexp.kids_of(self.ctx.tree, ks[1])
+        return when hir.parse_bool_atom(self.ctx.tree, bks[1]) then "1 = 1" else "1 = 0"
+    }
+
+    fn cond_unary(list<int> ks) → string ∪ none {
+        if ks.length() ≺ 3 or (sexp.text(self.ctx.tree, ks[1])) ≢ "not" then return null
+
+        let string inner ← self.cond(ks[2])
+        return when self.has_err() then "" else state.negate(inner)
+    }
+
+    fn cond(int expr_node) → string {
+        let int expr ← hir.strip(self.ctx.tree, expr_node)
+        let int k ← hir.expr_kind(self.ctx.tree, expr)
+
+        if k ≺ 0 then return ""
+
+        let string tag ← hir.head_sym(self.ctx.tree, k)
+        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+
+        switch tag {
+            case "literal" {
+                let string ∪ none lit ← self.cond_literal(ks)
+
+                if lit ⊭ none {
+                    let string s ↤ lit
+                    return s
+                }
+            }
+            case "path" { return self.cond_path(hir.decode_def_id(self.ctx.tree, ks[1])) }
+            case "type-check" {
+                let string ∪ none tc ← self.cond_type_check(ks)
+
+                if tc ⊭ none {
+                    let string s ↤ tc
+                    return s
+                }
+            }
+            case "unary" {
+                let string ∪ none un ← self.cond_unary(ks)
+
+                if un ⊭ none {
+                    let string s ↤ un
+                    return s
+                }
+            }
+            case "binary" { return self.cond_binary(sexp.text(self.ctx.tree, ks[1]), ks[2], ks[3]) }
+            default {}
+        }
+
+        return self.cond_other(expr, tag)
+    }
+
+    fn cond_path(int def_id) → string {
+        let state.ConstEntry ∪ none copt ← self.ctx.consts.get("§"(def_id))
+
+        if copt ⊭ none {
+            let state.ConstEntry ce ↤ copt
+
+            if ce.cell.kind ≡ types.CELL_BOOL then return self.cond(ce.expr_node)
+        }
+
+        let state.NameCell nc ← self.var_of(def_id)
+
+        if self.has_err() then return ""
+
+        if nc.cell.kind ≡ types.CELL_BOOL then return "§ = 1"(nc.name)
+
+        self.u.fail_unsupported("non-boolean variable in a condition")
+        return ""
+    }
+
+    fn cond_other(int expr, string tag) → string {
+        if tag ≡ "field" {
+            let state.NameCell nc ← self.lower_field(expr)
+
+            if self.has_err() then return ""
+
+            if nc.cell.kind ≡ types.CELL_BOOL then return "§ = 1"(nc.name)
+
+            self.u.fail_unsupported("non-boolean field in a condition")
+            return ""
+        }
+
+        if tag ≡ "if" {
+            let string t ← self.ternary(expr, true)
+            return when self.has_err() then "" else "§ = 1"(t)
+        }
+
+        if tag ≡ "reduction" {
+            let string r ← self.range_reduction(expr)
+            return when self.has_err() then "" else "§ = 1"(r)
+        }
+
+        if tag ≡ "call" {
+            let state.CallResult cr ← self.lower_call(expr)
+
+            if self.has_err() then return ""
+
+            if cr.cell.kind ≡ types.CELL_BOOL and ¬cr.has_presence then return "§ = 1"(cr.temp)
+
+            self.u.fail_unsupported("non-boolean call result in a condition")
+            return ""
+        }
+
+        self.u.fail_not_yet(tag)
+        return ""
+    }
+
+    fn is_nil_cmp_op(string op) → bool {
+        switch op {
+            case "is" { return true }
+            case "is-not" { return true }
+            case "eq" { return true }
+            case "not-eq" { return true }
+            case "strict-eq" { return true }
+            case "strict-not-eq" { return true }
+            default { return false }
+        }
+    }
+
+    fn cond_binary(string op, int left, int right) → string {
+        if op ≡ "and" or op ≡ "or" then return self.cond_short_circuit(op, left, right)
+
+        if self.is_nil_cmp_op(op) and (self.is_nil_literal(left) or self.is_nil_literal(right)) {
+            let int operand ← when self.is_nil_literal(right) then left else right
+            let state.OptPair opt ← self.optional_integer(operand)
+
+            if self.has_err() then return ""
+
+            let bool absent ← op ≡ "is" or op ≡ "eq" or op ≡ "strict-eq"
+            return "§ = §"(opt.tag, when absent then 0 else 1)
+        }
+
+        return self.cond_relation(op, left, right)
+    }
+
+    fn cond_short_circuit(string op, int left, int right) → string {
+        let string l ← self.cond(left)
+
+        if self.has_err() then return ""
+
+        let int mark ← self.u.lines.length()
+        let string r ← self.cond(right)
+
+        if self.has_err() then return ""
+
+        let string word ← when op ≡ "and" then "AND" else "OR"
+
+        if self.u.lines.length() ≡ mark then return "(§ § §)"(l, word, r)
+
+        let list<string> pre ← self.u.split_lines_from(mark)
+        let string fl ← self.u.flag()
+        let int start_v ← when op ≡ "and" then 0 else 1
+        let string decided ← when op ≡ "and" then l else state.negate(l)
+        self.u.emit("MOVE § TO §"(start_v, fl))
+        self.u.emit("IF §"(decided))
+
+        for from pre let line {
+            self.u.lines.append("    §"(line))
+        }
+
+        self.u.indent ← self.u.indent + 1
+
+        if op ≡ "and" {
+            self.u.emit("IF § MOVE 1 TO § END-IF"(r, fl))
+        }
+        else {
+            self.u.emit("IF § MOVE 0 TO § END-IF"(state.negate(r), fl))
+        }
+
+        self.u.indent ← self.u.indent - 1
+        self.u.emit("END-IF")
+        return "§ = 1"(fl)
+    }
+
+    fn relation_symbol(string op) → string {
+        if op ≡ "eq" or op ≡ "strict-eq" then return "="
+
+        if op ≡ "not-eq" or op ≡ "strict-not-eq" then return "NOT ="
+
+        if op ≡ "lt" then return "<"
+
+        if op ≡ "gt" then return ">"
+
+        if op ≡ "lt-eq" then return "<="
+
+        if op ≡ "gt-eq" then return ">="
+
+        return ""
+    }
+
+    fn cond_enum_relation(string rel, int left, int right) → string {
+        if rel ≢ "=" and rel ≢ "NOT =" {
+            self.u.fail_not_yet("ordering of enum values")
+            return ""
+        }
+
+        let string l ← self.enum_operand(left)
+
+        if self.has_err() then return ""
+
+        let string r ← self.enum_operand(right)
+        return when self.has_err() then "" else "(§ § §)"(l, rel, r)
+    }
+
+    fn cond_relation_pair(types.Cell lc, types.Cell rc, string rel, int left, int right) → string {
+        if lc.kind ≡ types.CELL_DEC or rc.kind ≡ types.CELL_DEC {
+            let string l ← self.dec(left)
+
+            if self.has_err() then return ""
+
+            let string r ← self.dec(right)
+            return when self.has_err() then "" else "(§ § §)"(l, rel, r)
+        }
+
+        if lc.kind ≡ types.CELL_ENUM then return self.cond_enum_relation(rel, left, right)
+
+        if ¬lc.is_int() or ¬rc.is_int() {
+            self.u.fail_not_yet("comparison of non-integer values")
+            return ""
+        }
+
+        let string l ← self.arith(left)
+
+        if self.has_err() then return ""
+
+        let string r ← self.arith(right)
+        return when self.has_err() then "" else "(§ § §)"(l, rel, r)
+    }
+
+    fn cond_relation(string op, int left, int right) → string {
+        let bool exact ← self.exact_expr(left) or self.exact_expr(right)
+        let string rel ← self.relation_symbol(op)
+
+        if rel.length() ≡ 0 {
+            if exact {
+                self.fail_wide(left, right, op)
+            }
+            else {
+                self.u.fail_not_yet("operator §"(op))
+            }
+
+            return ""
+        }
+
+        if exact {
+            let string l ← self.exact_value(left)
+
+            if self.has_err() then return ""
+
+            let string r ← self.exact_value(right)
+            return when self.has_err() then "" else "(§ § 0)"(self.u.exact_order(l, r), rel)
+        }
+
+        let int lty ← hir.expr_ty(self.ctx.tree, left)
+        let int rty ← hir.expr_ty(self.ctx.tree, right)
+
+        if lty ≺ 0 or rty ≺ 0 {
+            self.u.fail_unsupported("untyped comparison operand")
+            return ""
+        }
+
+        let types.Cell lc ← self.cell_of_ty(lty)
+        let types.Cell rc ← self.cell_of_ty(rty)
+
+        if lc.is_err() {
+            self.u.fail_cell(lc)
+            return ""
+        }
+
+        if rc.is_err() {
+            self.u.fail_cell(rc)
+            return ""
+        }
+
+        return self.cond_relation_pair(lc, rc, rel, left, right)
+    }
+
+    # ----- Calls ----------------------------------------------------------
+
+    fn resolve_callee_info(list<int> ks) → state.FnInfo ∪ none {
+        if ks.length() ≺ 5 {
+            self.u.fail_not_yet("call")
+            return null
+        }
+
+        if ¬hir.is_nil(self.ctx.tree, ks[4]) or hir.kids_or_empty(self.ctx.tree, ks[2]).length() ≻ 1 {
+            self.u.fail_not_yet("generic or error-converting call")
+            return null
+        }
+
+        let int ck ← hir.expr_kind(self.ctx.tree, hir.strip(self.ctx.tree, ks[1]))
+
+        if ck ≺ 0 or hir.head_sym(self.ctx.tree, ck) ≢ "path" {
+            self.u.fail_not_yet("indirect call")
+            return null
+        }
+
+        let int cdef ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, ck)[1])
+        let state.FnInfo ∪ none iopt ← self.ctx.funcs.get("§"(cdef))
+
+        if iopt ⊨ none {
+            self.u.fail_not_yet("call to a non-local function")
+            return null
+        }
+
+        return iopt
+    }
+
+    fn lower_call(int expr_node) → state.CallResult {
+        let state.CallResult blank ← state.CallResult { temp ← "", cell ← types.cell_simple(types.CELL_VOID), has_presence ← false, presence ← "" }
+        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, hir.expr_kind(self.ctx.tree, expr_node))
+        let state.FnInfo ∪ none iopt ← self.resolve_callee_info(ks)
+
+        if iopt ⊨ none then return blank
+
+        let state.FnInfo info ↤ iopt
+        let list<int> arg_kids ← hir.kids_or_empty(self.ctx.tree, ks[3])
+
+        if arg_kids.length() - 1 ≢ info.params.length() {
+            self.u.fail_not_yet("call with omitted arguments")
+            return blank
+        }
+
+        mut list<string> passed ← []
+        mut int aidx ← 0
+        mut bool first ← true
+
+        for from arg_kids let anode {
+            if first {
+                first ← false
+                continue
+            }
+
+            self.pass_call_arg(anode, info.params[aidx], mut passed)
+
+            if self.has_err() then return blank
+
+            aidx ← aidx + 1
+        }
+
+        mut string pres ← ""
+
+        if info.ret_has_option {
+            pres ← self.u.flag()
+            passed.append(pres)
+        }
+
+        let string res ← when info.ret.kind ≡ types.CELL_DEC then self.u.dec_temp() else self.u.temp()
+        let string invoc ← when passed.length() ≡ 0 then "FUNCTION §"(info.name) else "FUNCTION § (§)"(info.name, passed.join(" "))
+        self.u.emit("MOVE § TO §"(invoc, res))
+        self.u.add_callee(info.name)
+        return state.CallResult { temp ← res, cell ← info.ret, has_presence ← info.ret_has_option, presence ← pres }
+    }
+
+    fn pass_call_arg(int anode, state.Slot slot, mut list<string> passed) → void {
+        let list<int> aks ← hir.kids_or_empty(self.ctx.tree, anode)
+
+        if aks.length() ≺ 5 then return
+
+        if ¬hir.is_nil(self.ctx.tree, aks[1]) or hir.parse_bool_atom(self.ctx.tree, aks[2]) {
+            self.u.fail_not_yet("spread or named argument")
+            return
+        }
+
+        let int aexpr ← aks[4]
+
+        if slot.kind ≡ state.SLOT_CELL {
+            let int stripped ← hir.strip(self.ctx.tree, aexpr)
+            let int sk ← hir.expr_kind(self.ctx.tree, stripped)
+
+            if sk ≽ 0 and hir.head_sym(self.ctx.tree, sk) ≡ "path" {
+                let int vdef ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, sk)[1])
+                let state.Var ∪ none vopt ← self.u.vars.get("§"(vdef))
+
+                if vopt ⊭ none {
+                    let state.Var v ↤ vopt
+
+                    if v.cell.eq_cell(slot.cell) {
+                        passed.append(v.name)
+                        return
+                    }
+                }
+            }
+
+            let string t ← self.u.arg_temp(slot.cell)
+
+            if self.has_err() then return
+
+            self.store(t, slot.cell, stripped)
+            passed.append(t)
+        }
+        elif slot.kind ≡ state.SLOT_OPTION {
+            self.pass_option_arg(hir.strip(self.ctx.tree, aexpr), slot.cell, mut passed)
+        }
+        else {
+            let string g ← self.record_argument(aexpr, slot.record_def)
+
+            if ¬self.has_err() {
+                passed.append(g)
+            }
+        }
+    }
+
+    fn is_extremum_reduction(int expr) → bool {
+        let int k ← hir.expr_kind(self.ctx.tree, expr)
+
+        if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "reduction" then return false
+
+        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+        let string op ← hir.head_sym(self.ctx.tree, ks[1])
+        return op ≡ "max" or op ≡ "min" or op ≡ "first"
+    }
+
+    fn pass_option_arg(int val, types.Cell cell, mut list<string> passed) → void {
+        let string payload ← self.u.arg_temp(cell)
+
+        if self.has_err() then return
+
+        let string pres_arg ← self.u.flag()
+        let int vty ← hir.expr_ty(self.ctx.tree, val)
+        let bool has_opt_ty ← vty ≽ 0 and self.opt_int_cell(vty) ⊭ none
+
+        if has_opt_ty or self.is_nil_literal(val) or self.is_extremum_reduction(val) {
+            let state.OptPair opt ← self.optional_integer(val)
+
+            if self.has_err() then return
+
+            self.u.emit("MOVE 0 TO §"(payload))
+            self.u.emit("MOVE § TO §"(opt.tag, pres_arg))
+            self.u.emit("IF § = 1"(opt.tag))
+            self.u.indent ← self.u.indent + 1
+            self.u.checked_store(payload, cell, opt.value, false, types.cell_simple(types.CELL_VOID))
+            self.u.indent ← self.u.indent - 1
+            self.u.emit("END-IF")
+        }
+        else {
+            self.store(payload, cell, val)
+            self.u.emit("MOVE 1 TO §"(pres_arg))
+        }
+
+        passed.append(payload)
+        passed.append(pres_arg)
+    }
+
+    # ----- Decimal (`d64`) ------------------------------------------------
+
+    fn dec_field_or_call(int expr, string tag) → string {
+        if tag ≡ "field" {
+            let state.NameCell nc ← self.lower_field(expr)
+
+            if self.has_err() then return ""
+
+            return when nc.cell.kind ≡ types.CELL_DEC then nc.name else self.dec_operand(expr)
+        }
+
+        let state.CallResult cr ← self.lower_call(expr)
+
+        if self.has_err() then return ""
+
+        return when cr.cell.kind ≡ types.CELL_DEC and ¬cr.has_presence then cr.temp else self.dec_operand(expr)
+    }
+
+    fn dec(int expr_node) → string {
+        let int expr ← hir.strip(self.ctx.tree, expr_node)
+        let int k ← hir.expr_kind(self.ctx.tree, expr)
+
+        if k ≺ 0 then return ""
+
+        let string tag ← hir.head_sym(self.ctx.tree, k)
+        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+
+        switch tag {
+            case "literal" { return self.dec_literal(ks[1]) }
+            case "unary" {
+                if (sexp.text(self.ctx.tree, ks[1])) ≡ "neg" {
+                    let string inner ← self.dec(ks[2])
+                    return when self.has_err() then "" else "(0 - §)"(inner)
+                }
+
+                self.u.fail_not_yet("decimal operator")
+                return ""
+            }
+            case "binary" { return self.dec_binary(sexp.text(self.ctx.tree, ks[1]), ks[2], ks[3]) }
+            case "path" { return self.dec_path(expr, hir.decode_def_id(self.ctx.tree, ks[1])) }
+            case "field" { return self.dec_field_or_call(expr, tag) }
+            case "call" { return self.dec_field_or_call(expr, tag) }
+            default {
+                self.u.fail_not_yet(tag)
+                return ""
+            }
+        }
+    }
+
+    fn dec_literal(int lnode) → string {
+        let string ltag ← hir.head_sym(self.ctx.tree, lnode)
+        let list<int> lks ← hir.kids_or_empty(self.ctx.tree, lnode)
+
+        if ltag ≡ "float-text" and lks.length() ≽ 3 {
+            let string txt ← hir.unquote_string(self.ctx.tree, lks[2])
+
+            if state.is_decimal_literal_text(txt) then return txt
+
+            self.u.fail_not_yet("decimal literal with an exponent")
+            return ""
+        }
+
+        if ltag ≡ "int" and lks.length() ≽ 2 {
+            return sexp.text(self.ctx.tree, lks[1])
+        }
+
+        self.u.fail_not_yet("literal")
+        return ""
+    }
+
+    fn dec_binary(string op, int left, int right) → string {
+        if op ≡ "add" or op ≡ "sub" or op ≡ "mul" {
+            let string l ← self.dec(left)
+
+            if self.has_err() then return ""
+
+            let string r ← self.dec(right)
+
+            if self.has_err() then return ""
+
+            return "(§ § §)"(l, state.ring_symbol(op), r)
+        }
+
+        if op ≡ "div" or op ≡ "true-div" or op ≡ "mod" {
+            self.u.fail_not_yet("decimal division")
+            return ""
+        }
+
+        self.u.fail_not_yet("decimal operator")
+        return ""
+    }
+
+    fn dec_path(int expr, int def_id) → string {
+        let state.ConstEntry ∪ none copt ← self.ctx.consts.get("§"(def_id))
+
+        if copt ⊭ none {
+            let state.ConstEntry ce ↤ copt
+
+            if ce.cell.kind ≡ types.CELL_DEC then return self.dec(ce.expr_node)
+        }
+
+        let state.NameCell nc ← self.var_of(def_id)
+
+        if self.has_err() then return ""
+
+        if nc.cell.kind ≡ types.CELL_DEC then return nc.name
+
+        return self.dec_operand(expr)
+    }
+
+    fn dec_operand(int expr) → string {
+        let int ty ← hir.expr_ty(self.ctx.tree, expr)
+
+        if ty ≽ 0 and self.cell_of_ty(ty).is_int() then return self.arith(expr)
+
+        self.u.fail_unsupported("non-decimal value in decimal arithmetic")
+        return ""
+    }
+
+    fn dec_store(string dest, int expr) → void {
+        let string val ← self.dec(expr)
+
+        if self.has_err() then return
+
+        # Always round half-even and range-check against d64 bounds so even
+        # direct operands (literals or wide decimal temporaries) cannot bypass
+        # size-error trapping or scale rounding.
+        let string wide_d ← self.u.dec_temp()
+        self.u.guarded("COMPUTE § ROUNDED MODE NEAREST-EVEN = §"(wide_d, val), "END-COMPUTE", 1)
+        let string trap_stmt ← self.u.trap_call(2)
+        self.u.emit("IF § < § OR § > § § END-IF"(wide_d, state.DEC_LOW, wide_d, state.DEC_HIGH, trap_stmt))
+        self.u.emit("MOVE § TO §"(wide_d, dest))
+    }
+
+    fn dec_display(int expr) → string {
+        if ¬state.shows_exactly(self.ctx.tree, expr) {
+            self.u.fail_not_yet("print of an unrounded decimal product")
+            return ""
+        }
+
+        let string val ← self.dec(expr)
+
+        if self.has_err() then return ""
+
+        mut string wide_d ← val
+
+        if val.contains(" ") {
+            let string t ← self.u.dec_temp()
+            self.u.guarded("COMPUTE § = §"(t, val), "END-COMPUTE", 1)
+            wide_d ← t
+        }
+
+        self.u.text_n ← self.u.text_n + 1
+        let int id ← self.u.text_n
+        let string edit ← "DE-§"(id)
+        let string txt ← "DT-§"(id)
+        let string len_v ← "DL-§"(id)
+        self.u.declare(edit, "PIC -(20)9.9(8)")
+        self.u.declare(txt, "PIC X(32)")
+        self.u.declare(len_v, "PIC 99")
+        self.u.emit("MOVE § TO §"(wide_d, edit))
+        self.u.emit("MOVE FUNCTION TRIM (§) TO §"(edit, txt))
+        self.u.emit("MOVE FUNCTION LENGTH (FUNCTION TRIM (§)) TO §"(txt, len_v))
+        self.u.emit(«PERFORM UNTIL § (§:1) NOT = "0" SUBTRACT 1 FROM § END-PERFORM»(txt, len_v, len_v))
+        self.u.emit(«IF § (§:1) = "." SUBTRACT 1 FROM § END-IF»(txt, len_v, len_v))
+        return "§ (1:§)"(txt, len_v)
+    }
+
+    # ----- Enums ----------------------------------------------------------
+
+    fn enum_path_operand(int def_id) → string {
+        let int ∪ none idx ← self.ctx.enum_variants.get("§"(def_id))
+
+        if idx ⊭ none {
+            let int v ↤ idx
+            return "§"(v)
+        }
+
+        let state.NameCell nc ← self.var_of(def_id)
+
+        if self.has_err() then return ""
+
+        if nc.cell.kind ≡ types.CELL_ENUM then return nc.name
+
+        self.u.fail_unsupported("non-enum variable as an enum value")
+        return ""
+    }
+
+    fn enum_operand(int expr_node) → string {
+        let int expr ← hir.strip(self.ctx.tree, expr_node)
+        let int k ← hir.expr_kind(self.ctx.tree, expr)
+        let string tag ← hir.head_sym(self.ctx.tree, k)
+        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, k)
+
+        if tag ≡ "path" and ks.length() ≽ 2 then return self.enum_path_operand(hir.decode_def_id(self.ctx.tree, ks[1]))
+
+        if tag ≡ "call" {
+            let state.CallResult cr ← self.lower_call(expr)
+
+            if self.has_err() then return ""
+
+            if cr.cell.kind ≡ types.CELL_ENUM and ¬cr.has_presence then return cr.temp
+
+            self.u.fail_unsupported("non-enum call result as an enum value")
+            return ""
+        }
+
+        if tag ≡ "field" {
+            let state.NameCell nc ← self.lower_field(expr)
+
+            if self.has_err() then return ""
+
+            if nc.cell.kind ≡ types.CELL_ENUM then return nc.name
+
+            self.u.fail_unsupported("non-enum field as an enum value")
+            return ""
+        }
+
+        self.u.fail_not_yet("enum expression other than a variable, variant or call")
+        return ""
+    }
+
+    fn enum_display(int expr, int enum_def) → string {
+        let string val ← self.enum_operand(expr)
+
+        if self.has_err() then return ""
+
+        let state.EnumInfo ∪ none iopt ← self.ctx.enum_decls.get("§"(enum_def))
+
+        if iopt ⊨ none {
+            self.u.fail_unsupported("enum of an unknown declaration")
+            return ""
+        }
+
+        let state.EnumInfo info ↤ iopt
+        mut list<string> labels ← []
+        mut int max_w ← 1
+
+        for from info.variants let vname {
+            let string lbl ← "§.§"(info.name, vname)
+            let int cw ← hir.char_count(lbl)
+
+            if cw ≻ max_w {
+                max_w ← cw
+            }
+
+            labels.append(lbl)
+        }
+
+        let string word ← self.u.sized_text_temp(max_w)
+        self.u.emit("EVALUATE §"(val))
+        self.u.indent ← self.u.indent + 1
+        mut int idx ← 0
+
+        for from labels let lbl {
+            let string ∪ none q ← state.quote_text(lbl)
+
+            if q ⊨ none {
+                self.u.fail_not_yet(state.quote_error_shape(lbl))
+                return ""
+            }
+
+            let string quoted ↤ q
+            self.u.emit("WHEN § MOVE § TO §"(idx, quoted, word))
+            idx ← idx + 1
+        }
+
+        self.u.indent ← self.u.indent - 1
+        self.u.emit("END-EVALUATE")
+        return "FUNCTION TRIM (§)"(word)
+    }
+
+    # ----- Records --------------------------------------------------------
+
+    fn group_items(string group, int def_id) → GroupDeclResult {
+        let list<state.RecordFieldDef> ∪ none dopt ← self.ctx.records.get("§"(def_id))
+
+        if dopt ⊨ none {
+            self.u.fail_unsupported("struct of an unknown declaration")
+            return GroupDeclResult { lines ← [], fields ← {} }
+        }
+
+        let list<state.RecordFieldDef> decls ↤ dopt
+        mut list<string> lines ← ["01 §."(group)]
+        mut map<string, state.RecordFieldWord> fields ← {}
+
+        for from decls let f {
+            let string word ← self.mint_word(group, f.name)
+
+            if self.has_err() then return GroupDeclResult { lines ← [], fields ← {} }
+
+            let string usage ← f.cell.usage()
+
+            if usage.length() ≡ 0 {
+                self.u.fail_unsupported("struct field without storage")
+                return GroupDeclResult { lines ← [], fields ← {} }
+            }
+
+            lines.append("    05 § §."(word, usage))
+            fields[f.name] ← state.RecordFieldWord { word ← word, cell ← f.cell }
+        }
+
+        return GroupDeclResult { lines ← lines, fields ← fields }
+    }
+
+    fn declare_record(int local_def, string raw, int struct_def) → string {
+        let string group ← self.mint_word("V", raw)
+
+        if self.has_err() then return ""
+
+        let GroupDeclResult gd ← self.group_items(group, struct_def)
+
+        if self.has_err() then return ""
+
+        self.u.decls.append(gd.lines.join("\n"))
+        self.u.records["§"(local_def)] ← state.RecordInstance { def_id ← struct_def, group ← group, fields ← gd.fields }
+        return group
+    }
+
+    fn record_param(int pdef, string raw, int struct_def) → RecordParamResult {
+        let string link ← self.mint_word("P", raw)
+
+        if self.has_err() then return RecordParamResult { linkage_name ← "", lines ← [] }
+
+        let GroupDeclResult gd ← self.group_items(link, struct_def)
+
+        if self.has_err() then return RecordParamResult { linkage_name ← "", lines ← [] }
+
+        let string local_g ← self.declare_record(pdef, raw, struct_def)
+
+        if self.has_err() then return RecordParamResult { linkage_name ← "", lines ← [] }
+
+        self.u.emit("MOVE § TO §"(link, local_g))
+        return RecordParamResult { linkage_name ← link, lines ← gd.lines }
+    }
+
+    fn record_argument(int arg_expr, int struct_def) → string {
+        let int stripped ← hir.strip(self.ctx.tree, arg_expr)
+        let int k ← hir.expr_kind(self.ctx.tree, stripped)
+
+        if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "path" {
+            self.u.fail_not_yet("struct argument other than a record local")
+            return ""
+        }
+
+        let int ldef ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, k)[1])
+        let state.RecordInstance ∪ none ropt ← self.u.records.get("§"(ldef))
+
+        if ropt ⊭ none {
+            let state.RecordInstance inst ↤ ropt
+
+            if inst.def_id ≡ struct_def then return inst.group
+        }
+
+        self.u.fail_not_yet("struct argument other than a record local")
+        return ""
+    }
+
+    fn try_record_copy_init(int local_def, string raw, int struct_def, bool is_copy, int stripped) → bool {
+        let int k ← hir.expr_kind(self.ctx.tree, stripped)
+
+        if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "path" then return false
+
+        let int sdef ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, k)[1])
+        let state.RecordInstance ∪ none sopt ← self.u.records.get("§"(sdef))
+
+        if sopt ⊨ none then return false
+
+        if ¬is_copy {
+            self.u.fail_not_yet(state.SHARED_BINDING)
+            return true
+        }
+
+        let state.RecordInstance src_inst ↤ sopt
+
+        if src_inst.def_id ≢ struct_def {
+            self.u.fail_not_yet("copy of a struct value other than a record local")
+            return true
+        }
+
+        let string to_g ← self.declare_record(local_def, raw, struct_def)
+
+        if ¬self.has_err() {
+            self.u.begin_statement()
+            self.u.emit("MOVE § TO §"(src_inst.group, to_g))
+        }
+
+        return true
+    }
+
+    fn record_local(int local_def, string raw, int struct_def, bool is_copy, int init_expr) → void {
+        let int stripped ← hir.strip(self.ctx.tree, init_expr)
+
+        if self.try_record_copy_init(local_def, raw, struct_def, is_copy, stripped) then return
+
+        let RecordConstruction rc ← self.record_construction(stripped)
+
+        if self.has_err() then return
+
+        if rc.def_id ≢ struct_def {
+            self.u.fail_unsupported("struct literal of another type")
+            return
+        }
+
+        let list<state.RecordFieldDef> ∪ none dopt ← self.ctx.records.get("§"(struct_def))
+
+        if dopt ⊨ none {
+            self.u.fail_unsupported("struct of an unknown declaration")
+            return
+        }
+
+        let list<state.RecordFieldDef> declared ↤ dopt
+        let string ? ← self.declare_record(local_def, raw, struct_def)
+
+        if self.has_err() then return
+
+        let state.RecordInstance ∪ none iopt ← self.u.records.get("§"(local_def))
+
+        if iopt ⊨ none then return
+
+        let state.RecordInstance inst ↤ iopt
+        let list<RecordInitStore> stores ← self.collect_record_stores(inst, rc.entries, declared)
+
+        if self.has_err() then return
+
+        for from stores let st {
+            self.u.begin_statement()
+            self.store(st.word, st.cell, st.expr_node)
+
+            if self.has_err() then return
+        }
+    }
+
+    fn collect_record_stores(state.RecordInstance inst, list<RecordFieldEntry> given, list<state.RecordFieldDef> declared) → list<RecordInitStore> {
+        mut list<RecordInitStore> stores ← []
+        mut map<string, bool> seen ← {}
+
+        for from given let entry {
+            let state.RecordFieldWord ∪ none fwopt ← inst.fields.get(entry.name)
+
+            if fwopt ⊨ none {
+                self.u.fail_unsupported("unknown struct field")
+                return []
+            }
+
+            let state.RecordFieldWord fw ↤ fwopt
+            stores.append(RecordInitStore { word ← fw.word, cell ← fw.cell, expr_node ← entry.expr_node })
+            seen[entry.name] ← true
+        }
+
+        for from declared let f {
+            if seen.get(f.name) ⊨ none {
+                if f.default_expr ≺ 0 {
+                    self.u.fail_unsupported("struct field without a value")
+                    return []
+                }
+
+                let state.RecordFieldWord ∪ none fwopt ← inst.fields.get(f.name)
+
+                if fwopt ⊨ none then continue
+
+                let state.RecordFieldWord fw ↤ fwopt
+                stores.append(RecordInitStore { word ← fw.word, cell ← fw.cell, expr_node ← f.default_expr })
+            }
+        }
+
+        return stores
+    }
+
+    fn record_construction(int init_expr) → RecordConstruction {
+        let RecordConstruction blank ← RecordConstruction { def_id ← -1, entries ← [] }
+        let int k ← hir.expr_kind(self.ctx.tree, init_expr)
+        let string tag ← hir.head_sym(self.ctx.tree, k)
+        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, k)
+
+        if tag ≡ "struct-literal" and ks.length() ≽ 3 {
+            let int def_id ← hir.decode_def_id(self.ctx.tree, ks[1])
+            mut list<RecordFieldEntry> entries ← []
+            mut bool first ← true
+
+            for from hir.kids_or_empty(self.ctx.tree, ks[2]) let fnode {
+                if first {
+                    first ← false
+                    continue
+                }
+
+                let list<int> fks ← hir.kids_or_empty(self.ctx.tree, fnode)
+
+                if fks.length() ≽ 3 {
+                    entries.append(RecordFieldEntry { name ← hir.unquote_string(self.ctx.tree, fks[1]), expr_node ← fks[2] })
+                }
+            }
+
+            return RecordConstruction { def_id ← def_id, entries ← entries }
+        }
+
+        if tag ≡ "ascribe" and ks.length() ≽ 4 and ¬hir.is_nil(self.ctx.tree, ks[3]) {
+            return self.ascribe_construction(hir.parse_int_atom(self.ctx.tree, ks[2]), ks[3])
+        }
+
+        self.u.fail_not_yet("struct value other than a construction literal")
+        return blank
+    }
+
+    fn ascribe_construction(int target_ty, int entries_node) → RecordConstruction {
+        let RecordConstruction blank ← RecordConstruction { def_id ← -1, entries ← [] }
+        let int cur ← types.peel_alias(self.ctx.tree, self.ctx.type_nodes, target_ty)
+
+        if cur ≺ 0 or hir.head_sym(self.ctx.tree, self.ctx.type_nodes[cur]) ≢ "struct" {
+            self.u.fail_unsupported("construction of a non-struct")
+            return blank
+        }
+
+        let int def_id ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, self.ctx.type_nodes[cur])[1])
+        mut list<RecordFieldEntry> entries ← []
+        mut bool first ← true
+
+        for from hir.kids_or_empty(self.ctx.tree, entries_node) let enode {
+            if first {
+                first ← false
+                continue
+            }
+
+            let list<int> eks ← hir.kids_or_empty(self.ctx.tree, enode)
+
+            if eks.length() ≺ 3 then continue
+
+            let string ktag ← hir.head_sym(self.ctx.tree, eks[1])
+
+            if ktag ≡ "spread" {
+                self.u.fail_not_yet("spread in a struct literal")
+                return blank
+            }
+
+            if ktag ≢ "ident" or hir.is_nil(self.ctx.tree, eks[2]) {
+                self.u.fail_not_yet("struct entry other than `field = value`")
+                return blank
+            }
+
+            let list<int> iks ← sexp.kids_of(self.ctx.tree, eks[1])
+            entries.append(RecordFieldEntry { name ← hir.unquote_string(self.ctx.tree, iks[1]), expr_node ← eks[2] })
+        }
+
+        return RecordConstruction { def_id ← def_id, entries ← entries }
+    }
+
+    fn try_field(int expr_node) → state.NameCell ∪ none {
+        let int expr ← hir.strip(self.ctx.tree, expr_node)
+        let int k ← hir.expr_kind(self.ctx.tree, expr)
+
+        if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "field" then return null
+
+        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+        let int base ← hir.strip(self.ctx.tree, ks[1])
+        let int bk ← hir.expr_kind(self.ctx.tree, base)
+
+        if bk ≺ 0 or hir.head_sym(self.ctx.tree, bk) ≢ "path" then return null
+
+        let int def_id ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, bk)[1])
+        let state.RecordInstance ∪ none ropt ← self.u.records.get("§"(def_id))
+
+        if ropt ⊨ none then return null
+
+        let state.RecordInstance inst ↤ ropt
+        let string fname ← hir.unquote_string(self.ctx.tree, ks[2])
+        let state.RecordFieldWord ∪ none fwopt ← inst.fields.get(fname)
+
+        if fwopt ⊨ none then return null
+
+        let state.RecordFieldWord fw ↤ fwopt
+        return state.NameCell { name ← fw.word, cell ← fw.cell }
+    }
+
+    fn lower_field(int expr_node) → state.NameCell {
+        let state.NameCell blank ← state.NameCell { name ← "", cell ← types.cell_simple(types.CELL_VOID) }
+        let int expr ← hir.strip(self.ctx.tree, expr_node)
+        let int k ← hir.expr_kind(self.ctx.tree, expr)
+
+        if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "field" {
+            self.u.fail_not_yet("field access")
+            return blank
+        }
+
+        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+        let int base ← hir.strip(self.ctx.tree, ks[1])
+        let int bk ← hir.expr_kind(self.ctx.tree, base)
+
+        if bk ≺ 0 or hir.head_sym(self.ctx.tree, bk) ≢ "path" {
+            self.u.fail_not_yet("field of something other than a record local")
+            return blank
+        }
+
+        let int def_id ← hir.decode_def_id(self.ctx.tree, sexp.kids_of(self.ctx.tree, bk)[1])
+        let state.RecordInstance ∪ none ropt ← self.u.records.get("§"(def_id))
+
+        if ropt ⊨ none {
+            self.u.fail_not_yet("field of something other than a record local")
+            return blank
+        }
+
+        let state.RecordInstance inst ↤ ropt
+        let string fname ← hir.unquote_string(self.ctx.tree, ks[2])
+        let state.RecordFieldWord ∪ none fwopt ← inst.fields.get(fname)
+
+        if fwopt ⊨ none {
+            self.u.fail_unsupported("unknown struct field")
+            return blank
+        }
+
+        let state.RecordFieldWord fw ↤ fwopt
+        return state.NameCell { name ← fw.word, cell ← fw.cell }
+    }
+
+    # ----- Text & Print ---------------------------------------------------
+
+    fn sink_target_kind(int target) → string {
+        let int tk ← hir.expr_kind(self.ctx.tree, target)
+
+        if tk ≺ 0 or hir.head_sym(self.ctx.tree, tk) ≢ "field" {
+            self.u.fail_not_yet("sink target other than console output")
+            return ""
+        }
+
+        let list<int> tks ← sexp.kids_of(self.ctx.tree, tk)
+
+        if tks.length() ≺ 3 then {
+            self.u.fail_not_yet("malformed console sink")
+            return ""
+        }
+
+        let string field ← hir.unquote_string(self.ctx.tree, tks[2])
+
+        if field ≡ "out" or field ≡ "err" then return field
+
+        self.u.fail_not_yet("console sink other than out or err")
+        return ""
+    }
+
+    fn lower_sink(list<int> ks) → void {
+        if ks.length() ≺ 3 then {
+            self.u.fail_not_yet("malformed console sink")
+            return
+        }
+
+        let string route ← self.sink_target_kind(ks[1])
+
+        if self.has_err() then return
+
+        let string upon ← when route ≡ "err" then " UPON SYSERR" else ""
+        let int payload ← ks[2]
+        let int pk ← hir.expr_kind(self.ctx.tree, payload)
+        let list<int> pks ← hir.kids_or_empty(self.ctx.tree, pk)
+
+        if pk ≽ 0 and hir.head_sym(self.ctx.tree, pk) ≡ "format-call" {
+            self.lower_sink_format(pks, upon)
+            return
+        }
+
+        self.lower_sink_value(payload, upon)
+    }
+
+    fn lower_sink_format(list<int> pks, string upon) → void {
+        if pks.length() ≺ 3 {
+            self.u.fail_not_yet("malformed console format sink")
+            return
+        }
+
+        let string raw ← hir.unquote_string(self.ctx.tree, pks[1])
+        let bool newline ← raw.ends_with("\n")
+        let string template ← when newline then raw.slice(0, raw.length() - 1) ⊥ "" else raw
+
+        if template.contains("\\") {
+            self.u.fail_not_yet("escape sequence in a format template (the runner prints it undecoded)")
+            return
+        }
+
+        mut list<string> pieces ← []
+        self.template_pieces(template, pks[2], mut pieces)
+
+        if self.has_err() then return
+
+        if newline {
+            self.emit_display_lines(pieces, upon)
+        }
+        else {
+            self.emit_display_partial(pieces, upon)
+        }
+    }
+
+    fn lower_sink_value(int payload, string upon) → void {
+        if self.is_text_literal(payload) {
+            let string raw ← self.text_literal_value(payload)
+
+            if raw.ends_with("\n") {
+                let string body ← raw.slice(0, raw.length() - 1) ⊥ ""
+                let string ∪ none qopt ← state.quote_text(hir.unescape_faber_text(body))
+
+                if qopt ⊨ none {
+                    self.u.fail_not_yet(state.quote_error_shape(body))
+                    return
+                }
+
+                let string q ↤ qopt
+                self.u.emit("DISPLAY § §"(q, upon))
+                return
+            }
+        }
+
+        mut list<string> pieces ← []
+        self.display_pieces(hir.strip(self.ctx.tree, payload), mut pieces)
+
+        if self.has_err() then return
+
+        self.emit_display_partial(pieces, upon)
+    }
+
+    fn emit_display_partial(list<string> pieces, string upon) → void {
+        if pieces.length() ≡ 0 {
+            self.u.fail_not_yet("empty console sink")
+            return
+        }
+
+        mut list<string> line ← []
+
+        for from pieces let piece {
+            line.append(piece)
+        }
+
+        self.u.emit("DISPLAY §§ WITH NO ADVANCING"(line.join(" "), upon))
+    }
+
+    fn is_text_literal(int expr_node) → bool {
+        let int k ← hir.expr_kind(self.ctx.tree, hir.strip(self.ctx.tree, expr_node))
+
+        if k ≺ 0 or hir.head_sym(self.ctx.tree, k) ≢ "literal" then return false
+
+        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+        return ks.length() ≽ 2 and hir.head_sym(self.ctx.tree, ks[1]) ≡ "string"
+    }
+
+    fn text_literal_value(int expr_node) → string {
+        let int k ← hir.expr_kind(self.ctx.tree, hir.strip(self.ctx.tree, expr_node))
+        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, k)
+        let list<int> sks ← hir.kids_or_empty(self.ctx.tree, ks[1])
+        return when sks.length() ≽ 2 then hir.unquote_string(self.ctx.tree, sks[1]) else ""
+    }
+
+    fn check_print_line_sharing(list<int> aks) → bool {
+        if aks.length() ≼ 2 then return true
+
+        mut bool first ← true
+
+        for from aks let arg {
+            if first {
+                first ← false
+                continue
+            }
+
+            let int aty ← hir.expr_ty(self.ctx.tree, arg)
+
+            if aty ≺ 0 or ¬types.shares_a_line(self.ctx.tree, self.ctx.type_nodes, aty) {
+                self.u.fail_not_yet("print of a sized integer or enum beside other values")
+                return false
+            }
+        }
+
+        return true
+    }
+
+    fn lower_print(string kind, int args_node) → void {
+        # In Faber, both `print` and `write` emit a trailing newline to stdout
+        # (non-advancing output uses `console.write_partial`), while `debug`
+        # and `warn` route to stderr (`UPON SYSERR`).
+        let string upon ← when kind ≡ "debug" or kind ≡ "warn" then " UPON SYSERR" else ""
+        let list<int> aks ← hir.kids_or_empty(self.ctx.tree, args_node)
+
+        if aks.length() ≼ 1 {
+            self.u.fail_not_yet("print without arguments")
+            return
+        }
+
+        if ¬self.check_print_line_sharing(aks) then return
+
+        mut list<string> pieces ← []
+        mut int idx ← 0
+        mut bool first ← true
+
+        for from aks let arg {
+            if first {
+                first ← false
+                continue
+            }
+
+            if idx ≻ 0 {
+                pieces.append(«" "»)
+            }
+
+            self.display_pieces(hir.strip(self.ctx.tree, arg), mut pieces)
+
+            if self.has_err() then return
+
+            idx ← idx + 1
+        }
+
+        self.emit_display_lines(pieces, upon)
+    }
+
+    fn emit_display_lines(list<string> pieces, string upon) → void {
+        mut list<string> line ← []
+        mut int width ← 0
+
+        for from pieces let piece {
+            if width ≻ 0 and width + piece.length() ≻ state.MAX_DISPLAY {
+                self.u.emit("DISPLAY §§ WITH NO ADVANCING"(line.join(" "), upon))
+                line ← []
+                width ← 0
+            }
+
+            width ← width + piece.length() + 1
+            line.append(piece)
+        }
+
+        self.u.emit("DISPLAY §§"(line.join(" "), upon))
+    }
+
+    fn display_pieces(int arg, mut list<string> out) → void {
+        let int ty ← hir.expr_ty(self.ctx.tree, arg)
+
+        if self.exact_expr(arg) and ty ≽ 0 and self.cell_of_ty(ty).is_int() {
+            let string disp ← self.exact_display(arg)
+
+            if ¬self.has_err() {
+                out.append(disp)
+            }
+
+            return
+        }
+
+        if ty ≺ 0 {
+            self.u.fail_unsupported("untyped print argument")
+            return
+        }
+
+        let types.Cell ∪ none oopt ← self.opt_int_cell(ty)
+
+        if oopt ⊭ none {
+            let types.Cell oc ↤ oopt
+            self.display_optional(arg, oc, mut out)
+            return
+        }
+
+        let types.Cell cell ← self.cell_of_ty(ty)
+
+        if cell.is_err() {
+            self.u.fail_cell(cell)
+            return
+        }
+
+        self.display_cell(arg, cell, mut out)
+    }
+
+    fn display_optional(int arg, types.Cell oc, mut list<string> out) → void {
+        if oc.is_err() {
+            self.u.fail_cell(oc)
+            return
+        }
+
+        let string none_tok ← self.ctx.display.none_tok
+        let state.OptPair opt ← self.optional_integer(arg)
+
+        if self.has_err() then return
+
+        let string edit ← self.u.edit_temp()
+        let int nlen ← hir.char_count(none_tok)
+        let string word ← self.u.sized_text_temp(when nlen ≻ 21 then nlen else 21)
+        let string ∪ none qopt ← state.quote_text(none_tok)
+
+        if qopt ⊨ none {
+            self.u.fail_not_yet(state.quote_error_shape(none_tok))
+            return
+        }
+
+        let string qnone ↤ qopt
+        self.u.emit("MOVE § TO §"(opt.value, edit))
+        self.u.emit("IF § = 1"(opt.tag))
+        self.u.indent ← self.u.indent + 1
+        self.u.emit("MOVE FUNCTION TRIM (§) TO §"(edit, word))
+        self.u.indent ← self.u.indent - 1
+        self.u.emit("ELSE")
+        self.u.indent ← self.u.indent + 1
+        self.u.emit("MOVE § TO §"(qnone, word))
+        self.u.indent ← self.u.indent - 1
+        self.u.emit("END-IF")
+        out.append("FUNCTION TRIM (§)"(word))
+    }
+
+    fn display_text_cell(int arg, mut list<string> out) → void {
+        let int k ← hir.expr_kind(self.ctx.tree, arg)
+
+        if k ≽ 0 and hir.head_sym(self.ctx.tree, k) ≡ "format-call" {
+            let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+            self.template_pieces(hir.unquote_string(self.ctx.tree, ks[1]), ks[2], mut out)
+            return
+        }
+
+        let string tp ← self.text_piece(arg)
+
+        if ¬self.has_err() {
+            out.append(tp)
+        }
+    }
+
+    fn display_bool_cell(int arg, mut list<string> out) → void {
+        let string test ← self.cond(arg)
+
+        if self.has_err() then return
+
+        let string yes ← self.ctx.display.true_tok
+        let string no ← self.ctx.display.false_tok
+        let int w ← when yes.length() ≻ no.length() then yes.length() else no.length()
+        let string word ← self.u.sized_text_temp(w)
+        self.u.emit(«IF § MOVE "§" TO § ELSE MOVE "§" TO § END-IF»(test, yes, word, no, word))
+        out.append("FUNCTION TRIM (§)"(word))
+    }
+
+    fn display_cell(int arg, types.Cell cell, mut list<string> out) → void {
+        if cell.kind ≡ types.CELL_TEXT {
+            self.display_text_cell(arg, mut out)
+        }
+        elif cell.kind ≡ types.CELL_INT {
+            let string val ← self.arith(arg)
+
+            if self.has_err() then return
+
+            let string edit ← self.u.edit_temp()
+            self.u.emit("MOVE § TO §"(self.u.wide_val(val), edit))
+            out.append("FUNCTION TRIM (§)"(edit))
+        }
+        elif cell.kind ≡ types.CELL_BOOL {
+            self.display_bool_cell(arg, mut out)
+        }
+        elif cell.kind ≡ types.CELL_DEC {
+            let string dd ← self.dec_display(arg)
+
+            if ¬self.has_err() {
+                out.append(dd)
+            }
+        }
+        elif cell.kind ≡ types.CELL_ENUM {
+            let string ed ← self.enum_display(arg, cell.enum_def)
+
+            if ¬self.has_err() {
+                out.append(ed)
+            }
+        }
+        else {
+            self.u.fail_not_yet("print of a vacuum value")
+        }
+    }
+
+    fn emit_literal_chunk(list<b8> chunk, mut list<string> out) → void {
+        if chunk.length() ≡ 0 then return
+
+        let string s ← hir.unescape_faber_text(text.decode(chunk) ⊥ "")
+        let string ∪ none q ← state.quote_text(s)
+
+        if q ⊨ none {
+            self.u.fail_not_yet(state.quote_error_shape(s))
+            return
+        }
+
+        let string quoted ↤ q
+        out.append(quoted)
+    }
+
+    fn read_slot_index(list<b8> bytes, mut int pos, mut int next_slot) → int {
+        let int n ← bytes.length()
+        mut int slot_idx ← 0
+        mut bool has_digits ← false
+
+        for ∞ {
+            if pos ≽ n then break
+
+            let int d ← (bytes[pos] ↦ u8) ↦ int
+
+            if d ≺ 48 or d ≻ 57 then break
+
+            has_digits ← true
+            slot_idx ← slot_idx * 10 + (d - 48)
+            pos ← pos + 1
+        }
+
+        if ¬has_digits {
+            slot_idx ← next_slot
+            next_slot ← next_slot + 1
+        }
+
+        return slot_idx
+    }
+
+    fn template_pieces(string raw, int args_node, mut list<string> out) → void {
+        if raw.contains("\\") {
+            self.u.fail_not_yet("escape sequence in a format template (the runner prints it undecoded)")
+            return
+        }
+
+        let list<int> all_args ← hir.kids_or_empty(self.ctx.tree, args_node)
+        let int argc ← when all_args.length() ≻ 1 then all_args.length() - 1 else 0
+        mut map<string, list<string>> cached ← {}
+        let list<b8> bytes ← text.encode(raw)
+        let int n ← bytes.length()
+        mut list<b8> lit ← []
+        mut int pos ← 0
+        mut int next_slot ← 0
+
+        for ∞ {
+            if pos ≽ n then break
+
+            let int b ← (bytes[pos] ↦ u8) ↦ int
+
+            if b ≡ 0xC2 and pos + 1 ≺ n and ((bytes[pos + 1] ↦ u8) ↦ int) ≡ 0xA7 {
+                self.emit_literal_chunk(lit, mut out)
+
+                if self.has_err() then return
+
+                lit ← []
+                pos ← pos + 2
+                let int slot_idx ← self.read_slot_index(bytes, mut pos, mut next_slot)
+
+                if slot_idx ≽ argc {
+                    self.u.fail_unsupported("format slot without an argument")
+                    return
+                }
+
+                self.append_template_slot(slot_idx, all_args[slot_idx + 1], mut cached, mut out)
+
+                if self.has_err() then return
+            }
+            else {
+                lit.append(bytes[pos])
+                pos ← pos + 1
+            }
+        }
+
+        self.emit_literal_chunk(lit, mut out)
+    }
+
+    fn append_template_slot(int slot_idx, int arg_expr, mut map<string, list<string>> cached, mut list<string> out) → void {
+        let string skey ← "§"(slot_idx)
+        let list<string> ∪ none prev ← cached.get(skey)
+
+        if prev ⊭ none {
+            let list<string> pieces ↤ prev
+
+            for from pieces let p {
+                out.append(p)
+            }
+
+            return
+        }
+
+        mut list<string> piece ← []
+        self.display_pieces(hir.strip(self.ctx.tree, arg_expr), mut piece)
+
+        if self.has_err() then return
+
+        for from piece let p {
+            out.append(p)
+        }
+
+        cached[skey] ← piece
+    }
+
+    fn text_symbol(int arg) → string ∪ none {
+        let int k ← hir.expr_kind(self.ctx.tree, arg)
+
+        if k ≺ 0 then return null
+
+        let string tag ← hir.head_sym(self.ctx.tree, k)
+        let list<int> ks ← sexp.kids_of(self.ctx.tree, k)
+
+        if tag ≡ "literal" and ks.length() ≽ 2 and hir.head_sym(self.ctx.tree, ks[1]) ≡ "string" {
+            let list<int> sks ← sexp.kids_of(self.ctx.tree, ks[1])
+            return hir.unquote_string(self.ctx.tree, sks[1])
+        }
+
+        if tag ≡ "path" and ks.length() ≽ 2 {
+            let int def_id ← hir.decode_def_id(self.ctx.tree, ks[1])
+            let string dkey ← "§"(def_id)
+            let string ∪ none loc ← self.u.texts.get(dkey)
+
+            if loc ⊭ none then return loc
+
+            let state.ConstEntry ∪ none copt ← self.ctx.consts.get(dkey)
+
+            if copt ⊭ none {
+                let state.ConstEntry ce ↤ copt
+
+                if ce.cell.kind ≡ types.CELL_TEXT then return self.text_symbol(ce.expr_node)
+            }
+        }
+
+        return null
+    }
+
+    fn text_piece(int arg) → string {
+        let string ∪ none sym ← self.text_symbol(arg)
+
+        if sym ⊨ none {
+            self.u.fail_not_yet("text expression other than a literal")
+            return ""
+        }
+
+        let string raw ↤ sym
+        let string unescaped ← hir.unescape_faber_text(raw)
+        let string ∪ none q ← state.quote_text(unescaped)
+
+        if q ⊨ none {
+            self.u.fail_not_yet(state.quote_error_shape(unescaped))
+            return ""
+        }
+
+        let string quoted ↤ q
+        return quoted
+    }
+
+    # ----- Wide Exact 128-bit Values & Ranges -----------------------------
+
+    fn exact_unary(int expr, list<int> ks) → string {
+        if ks.length() ≽ 3 and (sexp.text(self.ctx.tree, ks[1])) ≡ "neg" {
+            let string zero ← self.u.exact_literal(0 ↦ i128)
+            let string operand ← self.exact_value(ks[2])
+            return when self.has_err() then "" else self.u.exact_op(wide.WIDE_OP_SUB, zero, operand)
+        }
+
+        self.fail_wide(expr, -1, "unary")
+        return ""
+    }
+
+    fn exact_value(int expr_node) → string {
+        let int expr ← hir.strip(self.ctx.tree, expr_node)
+
+        if ¬self.exact_expr(expr) {
+            let string val ← self.arith(expr)
+            return when self.has_err() then "" else self.u.exact_import(val)
+        }
+
+        let int k ← hir.expr_kind(self.ctx.tree, expr)
+        let string tag ← hir.head_sym(self.ctx.tree, k)
+        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, k)
+
+        switch tag {
+            case "reduction" { return self.range_reduction(expr) }
+            case "path" { return self.exact_path(expr, hir.decode_def_id(self.ctx.tree, ks[1])) }
+            case "literal" { return self.exact_literal_expr(expr, ks[1]) }
+            case "unary" { return self.exact_unary(expr, ks) }
+            case "binary" { return self.exact_binary(expr, sexp.text(self.ctx.tree, ks[1]), ks[2], ks[3]) }
+            case "if" { return self.ternary(expr, false) }
+            default {
+                self.fail_wide(expr, -1, tag)
+                return ""
+            }
+        }
+    }
+
+    fn exact_path(int expr, int def_id) → string {
+        let state.NameCell nc ← self.var_of(def_id)
+
+        if self.has_err() then return ""
+
+        if ¬nc.cell.is_wide() {
+            self.fail_wide(expr, -1, "non-wide binding read")
+            return ""
+        }
+
+        let string res ← self.u.exact_temp()
+        self.u.emit("MOVE § TO §"(nc.name, res))
+        return res
+    }
+
+    fn exact_literal_expr(int expr, int lnode) → string {
+        let string ltag ← hir.head_sym(self.ctx.tree, lnode)
+        let list<int> lks ← hir.kids_or_empty(self.ctx.tree, lnode)
+
+        if ltag ≡ "int" and lks.length() ≽ 2 {
+            let i128 ∪ none val ← hir.parse_i128_str(sexp.text(self.ctx.tree, lks[1]))
+
+            if val ⊭ none {
+                let i128 v ↤ val
+                return self.u.exact_literal(v)
+            }
+        }
+
+        if ltag ≡ "big-int" and lks.length() ≽ 2 {
+            let i128 ∪ none val ← hir.parse_big_int_str(hir.unquote_string(self.ctx.tree, lks[1]))
+
+            if val ⊭ none {
+                let i128 v ↤ val
+                return self.u.exact_literal(v)
+            }
+
+            self.fail_wide(expr, -1, "literal outside i128")
+            return ""
+        }
+
+        self.fail_wide(expr, -1, ltag)
+        return ""
+    }
+
+    fn exact_binary(int expr, string op, int lnode, int rnode) → string {
+        mut int code ← 0
+
+        if op ≡ "add" {
+            code ← wide.WIDE_OP_ADD
+        }
+        elif op ≡ "sub" {
+            code ← wide.WIDE_OP_SUB
+        }
+        elif op ≡ "mul" {
+            code ← wide.WIDE_OP_MUL
+        }
+        else {
+            self.fail_wide(expr, lnode, op)
+            return ""
+        }
+
+        let string l ← self.exact_value(lnode)
+
+        if self.has_err() then return ""
+
+        let string r ← self.exact_value(rnode)
+
+        if self.has_err() then return ""
+
+        return self.u.exact_op(code, l, r)
+    }
+
+    fn exact_display(int expr) → string {
+        let string val ← self.exact_value(expr)
+
+        if self.has_err() then return ""
+
+        let string buf ← self.u.sized_text_temp(46)
+        let string idx ← self.u.exact_scalar("BINARY-LONG SIGNED")
+        self.u.emit("MOVE § TO §"(val, buf))
+        self.u.emit("MOVE SPACE TO §(1:1)"(buf))
+        self.u.emit("MOVE 2 TO §"(idx))
+        self.u.emit(«PERFORM UNTIL § >= 46 OR §(§:1) NOT = "0"»(idx, buf, idx))
+        self.u.emit("    MOVE SPACE TO §(§:1)"(buf, idx))
+        self.u.emit("    ADD 1 TO §"(idx))
+        self.u.emit("END-PERFORM")
+        self.u.emit("IF §-NEG = 1"(val))
+        self.u.emit("    SUBTRACT 1 FROM §"(idx))
+        self.u.emit(«    MOVE "-" TO §(§:1)»(buf, idx))
+        self.u.emit("END-IF")
+        return "FUNCTION TRIM(§)"(buf)
+    }
+
+    fn exact_range_entry(int start, int end_e, int step_e, bool inclusive, bool descending) → state.ExactRange {
+        let state.ExactRange blank ← state.ExactRange { cursor ← "", end_var ← "", step ← "", past ← "", first ← "" }
+        let string start_v ← self.exact_value(start)
+
+        if self.has_err() then return blank
+
+        let string end_v ← self.exact_value(end_e)
+
+        if self.has_err() then return blank
+
+        let string step ← when ¬hir.is_nil(self.ctx.tree, step_e) then self.exact_value(step_e) else self.u.exact_literal(1 ↦ i128)
+
+        if self.has_err() then return blank
+
+        let string zero ← self.u.exact_literal(0 ↦ i128)
+        let string pos ← self.u.exact_order(step, zero)
+        let string trap ← self.u.trap_call(5)
+        self.u.emit("IF § <= 0 § END-IF"(pos, trap))
+        let string fst ← self.u.exact_scalar("PIC 9")
+        self.u.emit("MOVE 1 TO §"(fst))
+
+        # Use a signed stride and the non-narrowing advance operation even
+        # when the first out-of-bounds value is outside the i128 domain.
+        if descending {
+            let string stride ← self.u.exact_op(wide.WIDE_OP_SUB, zero, step)
+            mut string high ← end_v
+
+            if ¬inclusive {
+                let string one ← self.u.exact_literal(-1 ↦ i128)
+                high ← self.u.exact_op(wide.WIDE_OP_ADVANCE, end_v, one)
+            }
+
+            return state.ExactRange { cursor ← high, end_var ← start_v, step ← stride, past ← "<", first ← fst }
+        }
+
+        let string past ← when inclusive then ">" else ">="
+        return state.ExactRange { cursor ← start_v, end_var ← end_v, step ← step, past ← past, first ← fst }
+    }
+
+    fn exact_range_next(state.ExactRange axis) → void {
+        self.u.indent ← self.u.indent + 1
+        self.u.emit("IF § = 0"(axis.first))
+        self.u.indent ← self.u.indent + 1
+        let string nxt ← self.u.exact_op(wide.WIDE_OP_ADVANCE, axis.cursor, axis.step)
+        self.u.emit("MOVE § TO §"(nxt, axis.cursor))
+        self.u.indent ← self.u.indent - 1
+        self.u.emit("END-IF")
+        self.u.emit("MOVE 0 TO §"(axis.first))
+        let string cmp ← self.u.exact_order(axis.cursor, axis.end_var)
+        self.u.emit("IF § § 0"(cmp, axis.past))
+        self.u.emit("    EXIT PERFORM")
+        self.u.emit("END-IF")
+        self.u.indent ← self.u.indent - 1
+    }
+
+    # ----- Range Loops & Guards -------------------------------------------
+
+    fn emit_guarded_loop_stmts(list<int> sks, int pend, int stmt_count, int guard_node, int filter_node, int tail_expr) → void {
+        for exclusive pend let idx {
+            self.lower_statement(sks[idx + 1])
+
+            if self.has_err() then return
+        }
+
+        if ¬hir.is_nil(self.ctx.tree, guard_node) {
+            self.emit_loop_guard(guard_node)
+
+            if self.has_err() then return
+        }
+
+        if ¬hir.is_nil(self.ctx.tree, filter_node) {
+            self.emit_loop_filter(filter_node, sks, pend, stmt_count, tail_expr)
+        }
+        else {
+            self.emit_loop_tail(sks, pend, stmt_count, tail_expr)
+        }
+    }
+
+    fn emit_guarded_loop_body(int body_block, int prelude_len, int guard_node, int filter_node) → void {
+        if hir.is_nil(self.ctx.tree, guard_node) and hir.is_nil(self.ctx.tree, filter_node) {
+            self.lower_nested(body_block)
+            return
+        }
+
+        let list<int> bks ← hir.kids_or_empty(self.ctx.tree, body_block)
+        let list<int> sks ← hir.kids_or_empty(self.ctx.tree, bks[1])
+        let int stmt_count ← when sks.length() ≻ 1 then sks.length() - 1 else 0
+        let int pend ← when prelude_len ≺ stmt_count then prelude_len else stmt_count
+        let int mark ← self.u.lines.length()
+        self.u.indent ← self.u.indent + 1
+        self.emit_guarded_loop_stmts(sks, pend, stmt_count, guard_node, filter_node, bks[2])
+
+        if ¬self.has_err() and self.u.lines.length() ≡ mark {
+            self.u.emit("CONTINUE")
+        }
+
+        self.u.indent ← self.u.indent - 1
+    }
+
+    fn emit_loop_guard(int guard_node) → void {
+        let list<int> gks ← hir.kids_or_empty(self.ctx.tree, guard_node)
+        let string pol ← sexp.text(self.ctx.tree, gks[1])
+        self.u.begin_statement()
+        let string test ← self.cond(gks[2])
+
+        if self.has_err() then return
+
+        let string brk ← when pol ≡ "while" then state.negate(test) else test
+        self.u.emit("IF §"(brk))
+        self.u.indent ← self.u.indent + 1
+        self.loop_exit("EXIT PERFORM")
+        self.u.indent ← self.u.indent - 1
+        self.u.emit("END-IF")
+    }
+
+    fn emit_loop_filter(int filter_node, list<int> sks, int pend, int stmt_count, int tail_expr) → void {
+        self.u.begin_statement()
+        let string ftest ← self.cond(filter_node)
+
+        if self.has_err() then return
+
+        self.u.emit("IF §"(ftest))
+        let int fmark ← self.u.lines.length()
+        self.u.indent ← self.u.indent + 1
+        self.emit_loop_tail(sks, pend, stmt_count, tail_expr)
+
+        if ¬self.has_err() and self.u.lines.length() ≡ fmark {
+            self.u.emit("CONTINUE")
+        }
+
+        self.u.indent ← self.u.indent - 1
+        self.u.emit("END-IF")
+    }
+
+    fn emit_loop_tail(list<int> sks, int pend, int stmt_count, int tail_expr) → void {
+        for range pend ‥ stmt_count let idx {
+            self.lower_statement(sks[idx + 1])
+
+            if self.has_err() then return
+        }
+
+        if ¬hir.is_nil(self.ctx.tree, tail_expr) {
+            self.u.begin_statement()
+            self.lower_effect(tail_expr)
+        }
+    }
+
+    fn range_cell(int iter_expr) → types.Cell {
+        let int ity ← hir.expr_ty(self.ctx.tree, iter_expr)
+
+        if ity ≺ 0 {
+            self.u.fail_unsupported("untyped range")
+            return types.cell_simple(types.CELL_VOID)
+        }
+
+        let int bty ← types.range_bound_ty(self.ctx.tree, self.ctx.type_nodes, ity)
+
+        if bty ≺ 0 {
+            self.u.fail_not_yet("iteration over a non-range")
+            return types.cell_simple(types.CELL_VOID)
+        }
+
+        let types.Cell c ← self.cell_of_ty(bty)
+
+        if c.is_err() {
+            self.u.fail_cell(c)
+            return c
+        }
+
+        if ¬c.is_int() {
+            self.u.fail_not_yet("range over non-integer bounds")
+            return types.cell_simple(types.CELL_VOID)
+        }
+
+        return c
+    }
+
+    fn range_descending(list<int> rks) → bool {
+        if rks.length() ≺ 7 then {
+            self.u.fail_not_yet("malformed range expression")
+            return false
+        }
+
+        return hir.parse_bool_atom(self.ctx.tree, rks[5])
+    }
+
+    fn range_inclusive(list<int> rks) → bool {
+        if rks.length() ≺ 7 then {
+            self.u.fail_not_yet("malformed range expression")
+            return false
+        }
+
+        return sexp.text(self.ctx.tree, rks[6]) ≡ "inclusive"
+    }
+
+    fn validate_range_for(list<int> ks) → int {
+        if ks.length() ≺ 13 {
+            self.u.fail_not_yet("iteration")
+            return -1
+        }
+
+        if (sexp.text(self.ctx.tree, ks[1])) ≢ "range" {
+            self.u.fail_not_yet("iteration over a collection")
+            return -1
+        }
+
+        if hir.kids_or_empty(self.ctx.tree, ks[2]).length() ≻ 1 or hir.parse_bool_atom(self.ctx.tree, ks[12]) {
+            self.u.fail_not_yet("mutable range binder")
+            return -1
+        }
+
+        let int ik ← hir.expr_kind(self.ctx.tree, ks[7])
+
+        if ik ≺ 0 or hir.head_sym(self.ctx.tree, ik) ≢ "range" {
+            self.u.fail_not_yet("iteration over a collection")
+            return -1
+        }
+
+        let list<int> rks ← hir.kids_or_empty(self.ctx.tree, ik)
+
+        if rks.length() ≺ 8 then {
+            self.u.fail_not_yet("malformed range expression")
+            return -1
+        }
+
+        return ik
+    }
+
+    fn bind_range_var(list<int> ks, types.Cell cell, string counter, bool exact) → void {
+        let int bdef ← hir.decode_def_id(self.ctx.tree, ks[4])
+        let string bname ← self.mint_word("V", hir.unquote_string(self.ctx.tree, ks[5]))
+
+        if self.has_err() then return
+
+        if cell.is_wide() {
+            self.u.exact_decl(bname)
+        }
+        else {
+            self.u.declare(bname, cell.usage())
+        }
+
+        self.u.vars["§"(bdef)] ← state.Var { name ← bname, cell ← cell, read_only ← true }
+        self.u.indent ← self.u.indent + 1
+
+        if exact {
+            let string op ← self.u.exact_fit(cell, counter)
+
+            if ¬self.has_err() {
+                self.u.emit("MOVE § TO §"(op, bname))
+            }
+        }
+        elif cell.is_wide() {
+            let string imp ← self.u.exact_import(counter)
+            self.u.emit("MOVE § TO §"(imp, bname))
+        }
+        else {
+            self.u.checked_store(bname, cell, counter, false, types.cell_simple(types.CELL_VOID))
+        }
+
+        self.u.indent ← self.u.indent - 1
+    }
+
+    fn open_native_range_loop(list<int> rks, bool inclusive, bool implied, bool descending, mut string counter) → bool {
+        self.u.ranges_n ← self.u.ranges_n + 1
+        counter ← "L-§"(self.u.ranges_n)
+        self.u.declare(counter, "PIC S9(20)")
+        let state.RangeHeader rh ← self.range_header(counter, rks[1], rks[2], rks[3], inclusive, implied, descending)
+
+        if self.has_err() then return false
+
+        mut bool has_nonneg ← false
+
+        if rh.has_guard {
+            self.u.emit("IF § >= 0"(rh.guard_end))
+            self.u.indent ← self.u.indent + 1
+            has_nonneg ← true
+        }
+
+        self.u.emit("PERFORM VARYING § FROM § BY § UNTIL §"(counter, rh.from_v, rh.by_v, rh.until_v))
+        return has_nonneg
+    }
+
+    fn range_loop(int expr_node) → void {
+        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, hir.expr_kind(self.ctx.tree, expr_node))
+        let int ik ← self.validate_range_for(ks)
+
+        if ik ≺ 0 then return
+
+        self.range_loop_body(ks, ik)
+    }
+
+    fn open_range_counter(list<int> rks, types.Cell cell, list<int> ks, bool exact, bool implied, bool descending, bool inclusive, mut string counter) → bool {
+        mut bool has_nonneg ← false
+
+        if exact {
+            let state.ExactRange axis ← self.exact_range_entry(rks[1], rks[2], rks[3], inclusive, descending)
+
+            if self.has_err() then return false
+
+            self.u.emit("PERFORM UNTIL 1 = 2")
+            self.exact_range_next(axis)
+            counter ← axis.cursor
+        }
+        else {
+            has_nonneg ← self.open_native_range_loop(rks, inclusive, implied, descending, mut counter)
+
+            if self.has_err() then return false
+        }
+
+        self.bind_range_var(ks, cell, counter, exact)
+        return has_nonneg
+    }
+
+    fn range_loop_body(list<int> ks, int ik) → void {
+        let types.Cell cell ← self.range_cell(ks[7])
+
+        if self.has_err() then return
+
+        let list<int> rks ← sexp.kids_of(self.ctx.tree, ik)
+        let bool implied ← hir.parse_bool_atom(self.ctx.tree, rks[4])
+        let bool descending ← self.range_descending(rks)
+        let bool inclusive ← self.range_inclusive(rks)
+
+        if self.has_err() then return
+
+        let bool exact ← self.exact_expr(rks[1]) or self.exact_expr(rks[2]) or (¬hir.is_nil(self.ctx.tree, rks[3]) and self.exact_expr(rks[3]))
+        mut string counter ← ""
+        let bool has_nonneg ← self.open_range_counter(rks, cell, ks, exact, implied, descending, inclusive, mut counter)
+
+        if self.has_err() then return
+
+        self.u.loops ← self.u.loops + 1
+        self.emit_guarded_loop_body(ks[11], hir.parse_int_atom(self.ctx.tree, ks[8]), ks[9], ks[10])
+        self.u.loops ← self.u.loops - 1
+
+        if self.has_err() then return
+
+        self.u.emit("END-PERFORM")
+
+        if has_nonneg {
+            self.u.indent ← self.u.indent - 1
+            self.u.emit("END-IF")
+        }
+    }
+
+    fn range_header(string counter, int start_e, int end_e, int step_e, bool inclusive, bool implied, bool descending) → state.RangeHeader {
+        let string ∪ none clo ← hir.constant_int(self.ctx.tree, hir.strip(self.ctx.tree, start_e))
+        let string ∪ none chi ← hir.constant_int(self.ctx.tree, hir.strip(self.ctx.tree, end_e))
+
+        if clo ⊭ none and chi ⊭ none and hir.is_nil(self.ctx.tree, step_e) {
+            let string lo ↤ clo
+            let string hi ↤ chi
+
+            if descending {
+                let string first ← when inclusive then hi else "(§ - 1)"(hi)
+                let string past ← "§ < §"(counter, lo)
+                return state.RangeHeader { from_v ← first, until_v ← past, by_v ← "-1", has_guard ← false, guard_end ← "", length_end ← lo }
+            }
+
+            let string cmp ← when inclusive then ">" else ">="
+            let string past ← "§ § §"(counter, cmp, hi)
+            return state.RangeHeader { from_v ← lo, until_v ← past, by_v ← "1", has_guard ← implied, guard_end ← hi, length_end ← hi }
+        }
+
+        return self.dynamic_range_header(counter, start_e, end_e, step_e, inclusive, implied, descending)
+    }
+
+    fn dynamic_range_header(string counter, int start_e, int end_e, int step_e, bool inclusive, bool implied, bool descending) → state.RangeHeader {
+        let state.RangeHeader blank ← state.RangeHeader { from_v ← "", until_v ← "", by_v ← "", has_guard ← false, guard_end ← "", length_end ← "" }
+        let string low ← "§-LO"(counter)
+        let string high ← "§-HI"(counter)
+        let string step ← "§-BY"(counter)
+        self.u.declare(low, "PIC S9(20)")
+        self.u.declare(high, "PIC S9(20)")
+        self.u.declare(step, "PIC S9(20)")
+        let string sv ← self.arith(start_e)
+
+        if self.has_err() then return blank
+
+        self.u.compute_into(low, sv)
+        let string ev ← self.arith(end_e)
+
+        if self.has_err() then return blank
+
+        self.u.compute_into(high, ev)
+        let bool has_step ← ¬hir.is_nil(self.ctx.tree, step_e)
+
+        if has_step {
+            self.emit_range_step(step, step_e)
+
+            if self.has_err() then return blank
+        }
+        elif implied {
+            self.u.emit("MOVE 1 TO §"(step))
+        }
+        else {
+            self.u.emit("MOVE 1 TO §"(step))
+        }
+
+        if descending {
+            let string first ← when inclusive then high else "(§ - 1)"(high)
+            let string past ← "§ < §"(counter, low)
+            return state.RangeHeader { from_v ← first, until_v ← past, by_v ← "(0 - §)"(step), has_guard ← false, guard_end ← "", length_end ← low }
+        }
+
+        let string up ← when inclusive then ">" else ">="
+        let string past ← "§ § §"(counter, up, high)
+        return state.RangeHeader { from_v ← low, until_v ← past, by_v ← step, has_guard ← implied, guard_end ← high, length_end ← high }
+    }
+
+    fn emit_range_step(string step, int step_e) → void {
+        let int sty ← hir.expr_ty(self.ctx.tree, step_e)
+
+        if sty ≺ 0 {
+            self.u.fail_unsupported("untyped range step")
+            return
+        }
+
+        let types.Cell sc ← self.cell_of_ty(sty)
+
+        if sc.is_err() {
+            self.u.fail_cell(sc)
+            return
+        }
+
+        if ¬sc.is_int() {
+            self.u.fail_not_yet("range step over a non-integer")
+            return
+        }
+
+        let string sval ← self.arith(step_e)
+
+        if self.has_err() then return
+
+        self.u.compute_into(step, sval)
+        self.emit_positive_step_guard(step)
+    }
+
+    fn emit_positive_step_guard(string item) → void {
+        self.u.emit("IF § <= 0"(item))
+        self.u.indent ← self.u.indent + 1
+        let string trap_stmt ← self.u.trap_call(5)
+        self.u.emit(trap_stmt)
+        self.u.indent ← self.u.indent - 1
+        self.u.emit("END-IF")
+    }
+
+    # ----- Lockstep Range Loops -------------------------------------------
+
+    fn range_lockstep_loop(int expr_node) → void {
+        let int k ← hir.expr_kind(self.ctx.tree, expr_node)
+        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, k)
+
+        if ks.length() ≺ 10 {
+            self.u.fail_not_yet("lockstep iteration")
+            return
+        }
+
+        if ¬hir.is_nil(self.ctx.tree, ks[9]) {
+            self.u.fail_unsupported("thread lane on a lockstep walk")
+            return
+        }
+
+        if hir.parse_bool_atom(self.ctx.tree, ks[8]) {
+            self.u.fail_not_yet("mutable lockstep iteration")
+            return
+        }
+
+        let list<int> src_kids ← hir.kids_or_empty(self.ctx.tree, ks[1])
+        let list<int> coord_kids ← hir.kids_or_empty(self.ctx.tree, ks[2])
+        let list<int> bind_kids ← hir.kids_or_empty(self.ctx.tree, ks[3])
+
+        if src_kids.length() ≺ 3 or src_kids.length() ≢ bind_kids.length() or coord_kids.length() ≻ 2 {
+            self.u.fail_unsupported("invalid lockstep iteration shape")
+            return
+        }
+
+        mut list<state.LockstepAxis> axes ← []
+        mut list<state.RangeLenSpec> lengths ← []
+        self.build_lockstep_axes(src_kids, bind_kids, mut axes, mut lengths)
+
+        if self.has_err() then return
+
+        self.u.guard_range_lengths(lengths)
+        self.run_lockstep_loop(axes, coord_kids, ks)
+    }
+
+    fn build_lockstep_axes(list<int> src_kids, list<int> bind_kids, mut list<state.LockstepAxis> axes, mut list<state.RangeLenSpec> lengths) → void {
+        for range 1 ‥ src_kids.length() let idx {
+            let int src ← src_kids[idx]
+            let int sk ← hir.expr_kind(self.ctx.tree, src)
+
+            if sk ≺ 0 or hir.head_sym(self.ctx.tree, sk) ≢ "range" {
+                self.u.fail_not_yet("lockstep iteration over a collection")
+                return
+            }
+
+            let types.Cell cell ← self.range_cell(src)
+
+            if self.has_err() then return
+
+            let list<int> rks ← sexp.kids_of(self.ctx.tree, sk)
+            let bool implied ← hir.parse_bool_atom(self.ctx.tree, rks[4])
+            let bool descending ← self.range_descending(rks)
+            let bool inclusive ← self.range_inclusive(rks)
+
+            if self.has_err() then return
+
+            self.u.ranges_n ← self.u.ranges_n + 1
+            let string counter ← "L-§"(self.u.ranges_n)
+            self.u.declare(counter, "PIC S9(20)")
+            let state.RangeHeader rh ← self.range_header(counter, rks[1], rks[2], rks[3], inclusive, implied, descending)
+
+            if self.has_err() then return
+
+            lengths.append(state.RangeLenSpec { from_v ← rh.from_v, end_v ← rh.length_end, by_v ← rh.by_v, inclusive ← inclusive, implied ← implied })
+            let list<int> bks ← hir.kids_or_empty(self.ctx.tree, bind_kids[idx])
+            axes.append(state.LockstepAxis {
+                counter ← counter,
+                from_v ← rh.from_v,
+                until_v ← rh.until_v,
+                by_v ← rh.by_v,
+                has_guard ← rh.has_guard,
+                guard_end ← rh.guard_end,
+                cell ← cell,
+                def_id ← hir.decode_def_id(self.ctx.tree, bks[1]),
+                name ← hir.unquote_string(self.ctx.tree, bks[2])
+            })
+        }
+    }
+
+    fn init_lockstep_coord(list<int> coord_kids) → string {
+        if coord_kids.length() ≢ 2 then return ""
+
+        let list<int> cks ← hir.kids_or_empty(self.ctx.tree, coord_kids[1])
+        let int cdef ← hir.decode_def_id(self.ctx.tree, cks[1])
+        let string coord_word ← self.mint_word("V", hir.unquote_string(self.ctx.tree, cks[2]))
+
+        if self.has_err() then return ""
+
+        let types.Cell ccell ← types.cell_int(types.W_I64, types.POL_TRAP)
+        self.u.declare(coord_word, ccell.usage())
+        self.u.vars["§"(cdef)] ← state.Var { name ← coord_word, cell ← ccell, read_only ← true }
+        self.u.emit("MOVE 0 TO §"(coord_word))
+        return coord_word
+    }
+
+    fn pop_lockstep_advance() → void {
+        let int keep_n ← self.u.lockstep_advances.length() - 1
+        mut list<state.LockstepAdvance> popped ← []
+
+        for exclusive keep_n let i {
+            popped.append(self.u.lockstep_advances[i])
+        }
+
+        self.u.lockstep_advances ← popped
+    }
+
+    fn run_lockstep_loop(list<state.LockstepAxis> axes, list<int> coord_kids, list<int> ks) → void {
+        mut list<string> terms ← []
+
+        for from axes let ax {
+            self.u.emit("MOVE § TO §"(ax.from_v, ax.counter))
+            terms.append("(§)"(ax.until_v))
+
+            if ax.has_guard {
+                terms.append("(§ < 0)"(ax.guard_end))
+            }
+        }
+
+        let string coord_word ← self.init_lockstep_coord(coord_kids)
+
+        if self.has_err() then return
+
+        mut list<LockstepBinder> binders ← []
+        mut list<string> advances ← []
+
+        for from axes let ax {
+            let string bname ← self.mint_word("V", ax.name)
+
+            if self.has_err() then return
+
+            self.u.declare(bname, ax.cell.usage())
+            self.u.vars["§"(ax.def_id)] ← state.Var { name ← bname, cell ← ax.cell, read_only ← true }
+            binders.append(LockstepBinder { counter ← ax.counter, word ← bname, cell ← ax.cell })
+            advances.append("COMPUTE § = § + §"(ax.counter, ax.counter, ax.by_v))
+        }
+
+        if coord_word.length() ≻ 0 {
+            advances.append("ADD 1 TO §"(coord_word))
+        }
+
+        self.u.emit("PERFORM UNTIL §"(terms.join(" OR ")))
+        self.u.indent ← self.u.indent + 1
+
+        for from binders let b {
+            self.u.checked_store(b.word, b.cell, b.counter, false, types.cell_simple(types.CELL_VOID))
+
+            if self.has_err() then return
+        }
+
+        self.u.loops ← self.u.loops + 1
+        self.u.lockstep_advances.append(state.LockstepAdvance { depth ← self.u.loops, stmts ← advances })
+        self.emit_guarded_loop_body(ks[7], hir.parse_int_atom(self.ctx.tree, ks[4]), ks[5], ks[6])
+        self.pop_lockstep_advance()
+        self.u.loops ← self.u.loops - 1
+
+        if self.has_err() then return
+
+        for from advances let adv {
+            self.u.emit(adv)
+        }
+
+        self.u.indent ← self.u.indent - 1
+        self.u.emit("END-PERFORM")
+    }
+
+    # ----- Range Reductions -----------------------------------------------
+
+    fn range_reduction(int expr_node) → string {
+        let ReductionParts rp ← self.range_reduction_parts(expr_node, false)
+        return rp.value
+    }
+
+    fn optional_range_reduction(int expr_node) → state.OptPair {
+        let ReductionParts rp ← self.range_reduction_parts(expr_node, true)
+
+        if self.has_err() then return state.OptPair { value ← "", tag ← "" }
+
+        if ¬rp.has_tag {
+            self.u.fail_unsupported("missing extremum tag")
+            return state.OptPair { value ← "", tag ← "" }
+        }
+
+        return state.OptPair { value ← rp.value, tag ← rp.tag }
+    }
+
+    fn reduction_term(int block_node) → int {
+        let list<int> bks ← hir.kids_or_empty(self.ctx.tree, block_node)
+        let list<int> sks ← hir.kids_or_empty(self.ctx.tree, bks[1])
+
+        if sks.length() ≡ 1 and ¬hir.is_nil(self.ctx.tree, bks[2]) then return bks[2]
+
+        if sks.length() ≡ 2 and hir.is_nil(self.ctx.tree, bks[2]) {
+            let list<int> stks ← hir.kids_or_empty(self.ctx.tree, sks[1])
+
+            if stks.length() ≽ 4 and hir.head_sym(self.ctx.tree, stks[3]) ≡ "return" {
+                let list<int> rks ← sexp.kids_of(self.ctx.tree, stks[3])
+
+                if rks.length() ≽ 2 and ¬hir.is_nil(self.ctx.tree, rks[1]) then return rks[1]
+            }
+        }
+
+        return -1
+    }
+
+    fn is_supported_reduction_op(string op) → bool {
+        switch op {
+            case "sum" { return true }
+            case "product" { return true }
+            case "count" { return true }
+            case "all" { return true }
+            case "any" { return true }
+            case "max" { return true }
+            case "min" { return true }
+            case "first" { return true }
+            default { return false }
+        }
+    }
+
+    fn validate_reduction_op(string op, bool has_identity) → bool {
+        if op ≡ "parameter" {
+            self.u.fail_not_yet("parameterized reduction operator")
+            return false
+        }
+
+        if ¬self.is_supported_reduction_op(op) {
+            self.u.fail_not_yet("optional reduction result")
+            return false
+        }
+
+        if (op ≡ "max" or op ≡ "min" or op ≡ "first") and has_identity {
+            self.u.fail_not_yet("extremum reduction with identity")
+            return false
+        }
+
+        return true
+    }
+
+    fn resolve_opt_reduction_cell(int rty, string op) → types.Cell {
+        if op ≢ "max" and op ≢ "min" and op ≢ "first" {
+            self.u.fail_not_yet("optional reduction result")
+            return types.cell_simple(types.CELL_VOID)
+        }
+
+        let types.Cell ∪ none oopt ← self.opt_int_cell(rty)
+        mut types.Cell rcell ← types.cell_simple(types.CELL_VOID)
+
+        if oopt ⊭ none {
+            let types.Cell oc ↤ oopt
+            rcell ← oc
+        }
+        else {
+            rcell ← self.cell_of_ty(rty)
+        }
+
+        if rcell.is_err() {
+            self.u.fail_cell(rcell)
+            return rcell
+        }
+
+        if rcell.kind ≢ types.CELL_INT or rcell.policy ≢ types.POL_TRAP {
+            self.u.fail_not_yet("optional value")
+        }
+
+        return rcell
+    }
+
+    fn reduction_result_cell(int expr_node, string op, bool optional) → types.Cell {
+        let int rty ← hir.expr_ty(self.ctx.tree, expr_node)
+
+        if rty ≺ 0 {
+            self.u.fail_unsupported("untyped reduction")
+            return types.cell_simple(types.CELL_VOID)
+        }
+
+        let types.Cell rcell ← when optional then self.resolve_opt_reduction_cell(rty, op) else self.cell_of_ty(rty)
+
+        if ¬optional and rcell.is_err() {
+            self.u.fail_cell(rcell)
+            return rcell
+        }
+
+        if self.has_err() then return rcell
+
+        if rcell.kind ≢ types.CELL_INT and rcell.kind ≢ types.CELL_BOOL {
+            self.u.fail_not_yet("reduction result other than an integer or a truth value")
+            return rcell
+        }
+
+        if rcell.is_wide() and op ≢ "sum" and op ≢ "product" {
+            self.fail_wide(expr_node, -1, "range reduction")
+        }
+
+        return rcell
+    }
+
+    fn has_unsupported_reduction_clauses(list<int> ks) → bool {
+        if hir.kids_or_empty(self.ctx.tree, ks[4]).length() ≻ 1 or hir.kids_or_empty(self.ctx.tree, ks[5]).length() ≻ 1 then return true
+
+        if ¬hir.is_nil(self.ctx.tree, ks[6]) or hir.parse_bool_atom(self.ctx.tree, ks[7]) then return true
+
+        return ¬hir.is_nil(self.ctx.tree, ks[9]) or hir.parse_bool_atom(self.ctx.tree, ks[12])
+    }
+
+    fn range_reduction_parts(int expr_node, bool optional) → ReductionParts {
+        let ReductionParts blank ← ReductionParts { value ← "", has_tag ← false, tag ← "" }
+        let list<int> ks ← hir.kids_or_empty(self.ctx.tree, hir.expr_kind(self.ctx.tree, expr_node))
+
+        if ks.length() ≺ 13 {
+            self.u.fail_not_yet("reduction")
+            return blank
+        }
+
+        let int sk ← hir.expr_kind(self.ctx.tree, ks[2])
+
+        if sk ≺ 0 or hir.head_sym(self.ctx.tree, sk) ≢ "range" {
+            self.u.fail_not_yet("reduction over a collection")
+            return blank
+        }
+
+        if self.has_unsupported_reduction_clauses(ks) {
+            self.u.fail_not_yet("reduction clauses other than a plain range walk")
+            return blank
+        }
+
+        let string op ← hir.head_sym(self.ctx.tree, ks[1])
+
+        if ¬self.validate_reduction_op(op, ¬hir.is_nil(self.ctx.tree, ks[11])) then return blank
+
+        let int term ← self.resolve_reduction_term(ks[8], ks[10])
+
+        if self.has_err() then return blank
+
+        let types.Cell cell ← self.range_cell(ks[2])
+
+        if self.has_err() then return blank
+
+        let types.Cell rcell ← self.reduction_result_cell(expr_node, op, optional)
+
+        if self.has_err() then return blank
+
+        return self.emit_range_reduction(ks, sk, op, term, cell, rcell, optional)
+    }
+
+    fn resolve_reduction_term(int bind_node, int body_node) → int {
+        let bool has_b ← ¬hir.is_nil(self.ctx.tree, bind_node)
+        let bool has_body ← ¬hir.is_nil(self.ctx.tree, body_node)
+
+        if has_b and has_body {
+            let int t ← self.reduction_term(body_node)
+
+            if t ≺ 0 {
+                self.u.fail_not_yet("reduction body other than a single term")
+                return -1
+            }
+
+            return t
+        }
+
+        if ¬has_b and ¬has_body then return -1
+
+        self.u.fail_not_yet("reduction body metadata")
+        return -1
+    }
+
+    fn init_reduction_accum(string op, types.Cell rcell, int id_node, string accum) → void {
+        if ¬hir.is_nil(self.ctx.tree, id_node) {
+            if rcell.kind ≡ types.CELL_BOOL {
+                let string test ← self.cond(id_node)
+
+                if ¬self.has_err() {
+                    self.u.emit("IF § MOVE 1 TO § ELSE MOVE 0 TO § END-IF"(test, accum, accum))
+                }
+            }
+            elif rcell.is_wide() {
+                let string val ← self.exact_value(id_node)
+
+                if ¬self.has_err() {
+                    self.u.emit("MOVE § TO §"(val, accum))
+                }
+            }
+            else {
+                let string val ← self.arith(id_node)
+
+                if ¬self.has_err() {
+                    self.u.compute_into(accum, val)
+                }
+            }
+        }
+        elif rcell.is_wide() {
+            let string lit ← self.u.exact_literal(when op ≡ "product" then (1 ↦ i128) else (0 ↦ i128))
+            self.u.emit("MOVE § TO §"(lit, accum))
+        }
+        else {
+            let string start_v ← when op ≡ "product" or op ≡ "all" then "1" else "0"
+            self.u.emit("MOVE § TO §"(start_v, accum))
+        }
+    }
+
+    fn build_reduction_companions(int locksteps_node, mut list<state.LockstepAxis> comps, mut list<state.RangeLenSpec> lengths) → void {
+        mut bool first ← true
+
+        for from hir.kids_or_empty(self.ctx.tree, locksteps_node) let mnode {
+            if first {
+                first ← false
+                continue
+            }
+
+            let list<int> mks ← hir.kids_or_empty(self.ctx.tree, mnode)
+            let int msrc ← mks[1]
+            let int msk ← hir.expr_kind(self.ctx.tree, msrc)
+
+            if msk ≺ 0 or hir.head_sym(self.ctx.tree, msk) ≢ "range" {
+                self.u.fail_not_yet("reduction over a collection")
+                return
+            }
+
+            let types.Cell mcell ← self.range_cell(msrc)
+
+            if self.has_err() then return
+
+            let list<int> mrks ← sexp.kids_of(self.ctx.tree, msk)
+            let bool mimp ← hir.parse_bool_atom(self.ctx.tree, mrks[4])
+            let bool mdesc ← self.range_descending(mrks)
+            let bool minc ← self.range_inclusive(mrks)
+
+            if self.has_err() then return
+
+            self.u.ranges_n ← self.u.ranges_n + 1
+            let string other ← "R-§"(self.u.ranges_n)
+            self.u.declare(other, "PIC S9(20)")
+            let state.RangeHeader mrh ← self.range_header(other, mrks[1], mrks[2], mrks[3], minc, mimp, mdesc)
+
+            if self.has_err() then return
+
+            lengths.append(state.RangeLenSpec { from_v ← mrh.from_v, end_v ← mrh.length_end, by_v ← mrh.by_v, inclusive ← minc, implied ← mimp })
+            let list<int> bks ← hir.kids_or_empty(self.ctx.tree, mks[2])
+            comps.append(state.LockstepAxis {
+                counter ← other,
+                from_v ← mrh.from_v,
+                until_v ← mrh.until_v,
+                by_v ← mrh.by_v,
+                has_guard ← mrh.has_guard,
+                guard_end ← mrh.guard_end,
+                cell ← mcell,
+                def_id ← hir.decode_def_id(self.ctx.tree, bks[1]),
+                name ← hir.unquote_string(self.ctx.tree, bks[2])
+            })
+        }
+    }
+
+    fn alloc_reduction_accum(types.Cell rcell) → string {
+        if rcell.kind ≡ types.CELL_BOOL then return self.u.flag()
+
+        if rcell.is_wide() then return self.u.exact_temp()
+
+        return self.u.temp()
+    }
+
+    fn open_native_reduction_loop(string counter, state.RangeHeader rh, list<state.LockstepAxis> comps) → bool {
+        mut bool has_nonneg ← false
+
+        if rh.has_guard {
+            self.u.emit("IF § >= 0"(rh.guard_end))
+            self.u.indent ← self.u.indent + 1
+            has_nonneg ← true
+        }
+
+        mut string termination ← rh.until_v
+
+        for from comps let c {
+            self.u.emit("MOVE § TO §"(c.from_v, c.counter))
+            termination ← "(§) OR (§)"(termination, c.until_v)
+
+            if c.has_guard {
+                termination ← "(§) OR (§ < 0)"(termination, c.guard_end)
+            }
+        }
+
+        self.u.emit("PERFORM VARYING § FROM § BY § UNTIL §"(counter, rh.from_v, rh.by_v, termination))
+        return has_nonneg
+    }
+
+    fn setup_reduction_locksteps(list<int> ks, state.RangeHeader rh, bool exact, bool inclusive, bool implied) → list<state.LockstepAxis> {
+        mut list<state.RangeLenSpec> lengths ← []
+        mut list<state.LockstepAxis> comps ← []
+
+        if hir.kids_or_empty(self.ctx.tree, ks[3]).length() ≻ 1 {
+            if ¬exact {
+                lengths.append(state.RangeLenSpec { from_v ← rh.from_v, end_v ← rh.length_end, by_v ← rh.by_v, inclusive ← inclusive, implied ← implied })
+            }
+
+            self.build_reduction_companions(ks[3], mut comps, mut lengths)
+
+            if self.has_err() then return []
+        }
+
+        if lengths.length() ≻ 1 {
+            self.u.guard_range_lengths(lengths)
+        }
+
+        return comps
+    }
+
+    fn emit_range_reduction(list<int> ks, int sk, string op, int term, types.Cell cell, types.Cell rcell, bool optional) → ReductionParts {
+        let ReductionParts blank ← ReductionParts { value ← "", has_tag ← false, tag ← "" }
+        let list<int> rks ← sexp.kids_of(self.ctx.tree, sk)
+        let bool implied ← hir.parse_bool_atom(self.ctx.tree, rks[4])
+        let bool descending ← self.range_descending(rks)
+        let bool inclusive ← self.range_inclusive(rks)
+
+        if self.has_err() then return blank
+
+        self.u.ranges_n ← self.u.ranges_n + 1
+        let string counter ← "R-§"(self.u.ranges_n)
+        self.u.declare(counter, "PIC S9(20)")
+        let string accum ← self.alloc_reduction_accum(rcell)
+        let bool exact ← self.exact_expr(rks[1]) or self.exact_expr(rks[2]) or (¬hir.is_nil(self.ctx.tree, rks[3]) and self.exact_expr(rks[3]))
+        mut state.RangeHeader rh ← state.RangeHeader { from_v ← "", until_v ← "", by_v ← "", has_guard ← false, guard_end ← "", length_end ← "" }
+        mut state.ExactRange er ← state.ExactRange { cursor ← "", end_var ← "", step ← "", past ← "", first ← "" }
+
+        if exact {
+            er ← self.exact_range_entry(rks[1], rks[2], rks[3], inclusive, descending)
+        }
+        else {
+            rh ← self.range_header(counter, rks[1], rks[2], rks[3], inclusive, implied, descending)
+        }
+
+        if self.has_err() then return blank
+
+        let list<state.LockstepAxis> comps ← self.setup_reduction_locksteps(ks, rh, exact, inclusive, implied)
+
+        if self.has_err() then return blank
+
+        let bool is_ext ← op ≡ "max" or op ≡ "min" or op ≡ "first"
+        mut string init_flag ← ""
+
+        if is_ext {
+            init_flag ← self.u.flag()
+            self.u.emit("MOVE 0 TO §"(init_flag))
+        }
+
+        self.init_reduction_accum(op, rcell, ks[11], accum)
+
+        if self.has_err() then return blank
+
+        return self.run_reduction_loop(ks, rks, counter, cell, rcell, rh, er, exact, comps, op, term, accum, is_ext, init_flag, optional)
+    }
+
+    fn run_reduction_loop(list<int> ks, list<int> rks, string counter, types.Cell cell, types.Cell rcell, state.RangeHeader rh, state.ExactRange er, bool exact, list<state.LockstepAxis> comps, string op, int term, string accum, bool is_ext, string init_flag, bool optional) → ReductionParts {
+        let ReductionParts blank ← ReductionParts { value ← "", has_tag ← false, tag ← "" }
+        mut bool has_nonneg ← false
+
+        if ¬exact {
+            has_nonneg ← self.open_native_reduction_loop(counter, rh, comps)
+        }
+        else {
+            if comps.length() ≻ 0 {
+                self.fail_wide(rks[1], rks[2], "lockstep reduction range")
+                return blank
+            }
+
+            self.u.emit("PERFORM UNTIL 1 = 2")
+            self.exact_range_next(er)
+
+            if ¬cell.is_wide() {
+                let string nat ← self.u.exact_fit(cell, er.cursor)
+
+                if self.has_err() then return blank
+
+                self.u.emit("MOVE § TO §"(nat, counter))
+            }
+        }
+
+        let string loop_counter ← when exact and cell.is_wide() then er.cursor else counter
+        self.emit_reduction_body(ks[8], loop_counter, cell, comps, op, term, rcell, accum, init_flag)
+
+        if self.has_err() then return blank
+
+        self.u.emit("END-PERFORM")
+
+        if has_nonneg {
+            self.u.indent ← self.u.indent - 1
+            self.u.emit("END-IF")
+        }
+
+        if optional {
+            self.u.emit("IF § = 1"(init_flag))
+            self.u.indent ← self.u.indent + 1
+            self.u.checked_store(accum, rcell, accum, false, types.cell_simple(types.CELL_VOID))
+            self.u.indent ← self.u.indent - 1
+            self.u.emit("END-IF")
+        }
+
+        return ReductionParts { value ← accum, has_tag ← is_ext, tag ← init_flag }
+    }
+
+    fn bind_reduction_var(int bind_node, types.Cell cell) → string {
+        if hir.is_nil(self.ctx.tree, bind_node) then return ""
+
+        let list<int> bks ← hir.kids_or_empty(self.ctx.tree, bind_node)
+        let int bdef ← hir.decode_def_id(self.ctx.tree, bks[1])
+        let string binder_word ← self.mint_word("V", hir.unquote_string(self.ctx.tree, bks[2]))
+
+        if self.has_err() then return ""
+
+        if cell.is_wide() {
+            self.u.exact_decl(binder_word)
+        }
+        else {
+            self.u.declare(binder_word, cell.usage())
+        }
+
+        self.u.vars["§"(bdef)] ← state.Var { name ← binder_word, cell ← cell, read_only ← true }
+        return binder_word
+    }
+
+    fn emit_reduction_body(int bind_node, string counter, types.Cell cell, list<state.LockstepAxis> comps, string op, int term, types.Cell rcell, string accum, string init_flag) → void {
+        let string binder_word ← self.bind_reduction_var(bind_node, cell)
+
+        if self.has_err() then return
+
+        mut list<LockstepBinder> comp_binders ← []
+
+        for from comps let c {
+            let string cw ← self.mint_word("V", c.name)
+
+            if self.has_err() then return
+
+            self.u.declare(cw, c.cell.usage())
+            self.u.vars["§"(c.def_id)] ← state.Var { name ← cw, cell ← c.cell, read_only ← true }
+            comp_binders.append(LockstepBinder { counter ← c.counter, word ← cw, cell ← c.cell })
+        }
+
+        self.u.indent ← self.u.indent + 1
+
+        for from comp_binders let cb {
+            self.u.checked_store(cb.word, cb.cell, cb.counter, false, types.cell_simple(types.CELL_VOID))
+
+            if self.has_err() then return
+        }
+
+        if binder_word.length() ≻ 0 {
+            if cell.is_wide() {
+                self.u.emit("MOVE § TO §"(counter, binder_word))
+            }
+            else {
+                self.u.checked_store(binder_word, cell, counter, false, types.cell_simple(types.CELL_VOID))
+            }
+
+            if self.has_err() then return
+        }
+
+        self.emit_reduction_step(op, term, counter, cell.is_wide(), rcell.is_wide(), accum, init_flag)
+
+        if ¬self.has_err() {
+            for from comps let c {
+                self.u.emit("COMPUTE § = § + §"(c.counter, c.counter, c.by_v))
+            }
+        }
+
+        self.u.indent ← self.u.indent - 1
+    }
+
+    fn emit_reduction_arith_step(string op, int term, string counter, bool wide_counter, bool wide_res, string accum) → void {
+        if wide_res {
+            mut string tv ← ""
+
+            if term ≽ 0 {
+                tv ← self.exact_value(term)
+            }
+            elif wide_counter {
+                tv ← counter
+            }
+            else {
+                tv ← self.u.exact_import(counter)
+            }
+
+            if self.has_err() then return
+
+            let int code ← when op ≡ "sum" then wide.WIDE_OP_ADD else wide.WIDE_OP_MUL
+            let string res ← self.u.exact_op(code, accum, tv)
+            self.u.emit("MOVE § TO §"(res, accum))
+            return
+        }
+
+        let string tv ← when term ≽ 0 then self.arith(term) else counter
+
+        if self.has_err() then return
+
+        let string sign ← when op ≡ "sum" then "+" else "*"
+        self.u.compute_into(accum, "(§ § §)"(accum, sign, tv))
+    }
+
+    fn emit_reduction_pred_step(string op, int term, string counter, string accum, string init_flag) → void {
+        # Faber closed reductions (`first`, `all`, `any`) evaluate their term
+        # across every walked element (no early exit) so traps match `faber run`.
+        if op ≡ "first" {
+            if term ≽ 0 {
+                let string test ← self.cond(term)
+
+                if ¬self.has_err() {
+                    self.u.emit("IF § = 0 AND (§) MOVE § TO § MOVE 1 TO § END-IF"(init_flag, test, counter, accum, init_flag))
+                }
+            }
+            else {
+                self.u.emit("IF § = 0 MOVE § TO § MOVE 1 TO § END-IF"(init_flag, counter, accum, init_flag))
+            }
+
+            return
+        }
+
+        if op ≡ "count" {
+            if term ≽ 0 {
+                let string test ← self.cond(term)
+
+                if ¬self.has_err() {
+                    self.u.emit("IF § ADD 1 TO § END-IF"(test, accum))
+                }
+            }
+            else {
+                self.u.emit("ADD 1 TO §"(accum))
+            }
+
+            return
+        }
+
+        let string test ← when term ≽ 0 then self.cond(term) else "§ NOT = 0"(counter)
+
+        if self.has_err() then return
+
+        if op ≡ "all" {
+            self.u.emit("IF § MOVE 0 TO § END-IF"(state.negate(test), accum))
+        }
+        else {
+            self.u.emit("IF § MOVE 1 TO § END-IF"(test, accum))
+        }
+    }
+
+    fn emit_reduction_step(string op, int term, string counter, bool wide_counter, bool wide_res, string accum, string init_flag) → void {
+        if op ≡ "sum" or op ≡ "product" {
+            self.emit_reduction_arith_step(op, term, counter, wide_counter, wide_res, accum)
+            return
+        }
+
+        if op ≡ "max" or op ≡ "min" {
+            let string tv ← when term ≽ 0 then self.arith(term) else counter
+
+            if self.has_err() then return
+
+            let string v ← self.u.temp()
+            self.u.compute_into(v, tv)
+            let string cmp ← when op ≡ "max" then ">" else "<"
+            self.u.emit("IF § = 0 OR § § § MOVE § TO § MOVE 1 TO § END-IF"(init_flag, v, cmp, accum, v, accum, init_flag))
+            return
+        }
+
+        self.emit_reduction_pred_step(op, term, counter, accum, init_flag)
+    }
+}
+
+fn err_out(string issue, string shape, string msg) → EmitOutput {
+    return EmitOutput { ok ← false, code ← "", err_issue ← issue, err_shape ← shape, err_msg ← msg }
+}
+
+fn check_module_preconditions(sexp.Tree tree, int artifact_id, int mod_node, list<int> type_nodes) → EmitOutput ∪ none {
+    if hir.has_family_pattern(tree, mod_node) {
+        return err_out(protocol.ISSUE_NOT_YET, "family pattern", "unsupported on target cobol: family pattern")
+    }
+
+    let types.GateResult gate ← types.check_int_width_gate(tree, artifact_id, type_nodes)
+
+    if ¬gate.ok then return err_out(gate.issue, gate.shape, gate.message)
+
+    let list<int> mks ← hir.kids_or_empty(tree, mod_node)
+
+    if mks.length() ≺ 6 then return err_out(protocol.ISSUE_UNSUPPORTED, "malformed module", "malformed HIR module")
+
+    if hir.parse_bool_atom(tree, mks[5]) {
+        return err_out(protocol.ISSUE_NOT_YET, "async entry", "unsupported on target cobol: async entry")
+    }
+
+    if ¬hir.is_nil(tree, mks[4]) {
+        return err_out(protocol.ISSUE_NOT_YET, "command-line arguments", "unsupported on target cobol: command-line arguments")
+    }
+
+    if hir.is_nil(tree, mks[2]) {
+        return err_out(protocol.ISSUE_NOT_YET, "module without an entry block", "unsupported on target cobol: module without an entry block")
+    }
+
+    return null
+}
+
+@ public
+fn emit_hir_tree(sexp.Tree tree) → EmitOutput {
+    let int artifact_id ← tree.root
+
+    if hir.head_sym(tree, artifact_id) ≢ "artifact" then return err_out(protocol.ISSUE_UNSUPPORTED, "malformed HIR", "expected (artifact ...) root")
+
+    let int schema ← hir.schema_version(tree, artifact_id)
+
+    if schema ≢ protocol.HIR_SCHEMA {
+        return err_out(protocol.ISSUE_SCHEMA, "hir-schema", "unsupported HIR schema; expected §"(protocol.HIR_SCHEMA))
+    }
+
+    let int mod_node ← hir.find_child_by_tag(tree, artifact_id, "module")
+
+    if mod_node ≺ 0 then return err_out(protocol.ISSUE_UNSUPPORTED, "missing module", "missing (module ...) in HIR artifact")
+
+    let state.ModuleCtx ctx ← state.new_module_ctx(tree, artifact_id)
+    let EmitOutput ∪ none pre_err ← check_module_preconditions(tree, artifact_id, mod_node, ctx.type_nodes)
+
+    if pre_err ⊭ none {
+        let EmitOutput eo ↤ pre_err
+        return eo
+    }
+
+    let list<int> mks ← sexp.kids_of(tree, mod_node)
+    mut bool first_item ← true
+
+    for from hir.kids_or_empty(tree, mks[1]) let inode {
+        if first_item {
+            first_item ← false
+            continue
+        }
+
+        ctx.register_item(inode)
+
+        if ctx.has_err() then return err_out(ctx.err_issue, ctx.err_shape, ctx.err_msg)
+    }
+
+    return emit_all_units(ctx, mks[2])
+}
+
+fn emit_all_units(state.ModuleCtx ctx, int entry_block) → EmitOutput {
+    mut list<string> units ← []
+    mut bool any_traps ← false
+    mut bool any_exact ← false
+
+    for from ctx.bodies let fb {
+        let state.FnInfo ∪ none iopt ← ctx.funcs.get("§"(fb.def_id))
+
+        if iopt ⊨ none then continue
+
+        let state.FnInfo info ↤ iopt
+        mut Lower lo ← Lower { ctx ← ctx, u ← state.new_unit(info.ret, info.ret_has_option, info.ret_option, false) }
+        let string unit_txt ← lo.lower_function(fb.node_id, info)
+
+        if lo.has_err() then return err_out(lo.u.err_issue, lo.u.err_shape, lo.u.err_msg)
+
+        units.append(unit_txt)
+        any_traps ← any_traps or lo.u.traps
+        any_exact ← any_exact or lo.u.exact
+    }
+
+    let types.Cell void_cell ← types.cell_simple(types.CELL_VOID)
+    mut Lower main_lo ← Lower { ctx ← ctx, u ← state.new_unit(void_cell, false, void_cell, true) }
+    main_lo.lower_entry(entry_block)
+
+    if main_lo.has_err() then return err_out(main_lo.u.err_issue, main_lo.u.err_shape, main_lo.u.err_msg)
+
+    units.append(main_lo.u.render_main())
+    any_traps ← any_traps or main_lo.u.traps
+    any_exact ← any_exact or main_lo.u.exact
+
+    if any_traps {
+        units.append(wide.trap_program())
+    }
+
+    if any_exact {
+        units.append(wide.wide_program())
+    }
+
+    return EmitOutput { ok ← true, code ← ">>SOURCE FORMAT IS FREE\n§"(units.join("\n")), err_issue ← "", err_shape ← "", err_msg ← "" }
+}

@@ -1,0 +1,70 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Ordinary helpers retain their host form while device uses compose.
+#
+# Reference and CPU runs agree on this stdout; the ordinary affine helpers remain
+# host functions in authored HIR and compose into the device call path in every
+# device mode.
+fn affine_leaf(f32 x) → f32 {
+    return x * 1.25
+}
+
+fn affine_helper(f32 x) → f32 {
+    return affine_leaf(x) + 0.1
+}
+
+# This ordinary host effect must never become device-eligible.
+fn host_effect(f32 x) → f32 {
+    console.out ⇇ "§\n"( x)
+    return x
+}
+
+@ kernel
+@ public
+fn transform(tensor<f32, [8]> src, mut tensor<f32, [8]> dst) → void {
+    for from src at [i] thread lane let value {
+        dst[i] ← affine_helper(value)
+    }
+}
+
+@ kernel
+@ public
+fn scalar_probe(f32 x) → f32 {
+    return affine_helper(x)
+}
+
+main {
+    console.out ⇇ "§\n"( affine_helper(2.0))
+    mut tensor<f32, [8]> src ← tf32[8] {}
+
+    for exclusive 8 let i {
+        src[i] ← (i - 3) ↦ f32
+    }
+
+    mut tensor<f32, [8]> dst ← tf32[8] {}
+    transform(src, mut dst)
+
+    for exclusive 8 let i {
+        console.out ⇇ "§\n"( dst[i])
+    }
+
+    console.out ⇇ "§\n"( scalar_probe(2.0))
+    console.out ⇇ "§\n"( affine_helper(4.0))
+}
+
++++ text stdout
+2.6
+-3.65
+-2.4
+-1.15
+0.1
+1.35
+2.6
+3.85
+5.1
+2.6
+5.1

@@ -1,0 +1,28 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+discretio A {
+    X,
+    Y
+}
+
+functio f(A a) → textus {
+    elige a {
+        casu A.X, A.Y { redde "x" }
+        ceterum { redde "?" }
+    }
+}
+
+incipit {
+    sit A a ← A.X
+    console.out ⇇ "§\n"(f(a))
+}

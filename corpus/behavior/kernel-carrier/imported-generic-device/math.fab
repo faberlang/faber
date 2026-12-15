@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ kernel
+@ public
+fn scaled<size N>(ti32[N] a, i32 x) → i32 {
+    let i32 product ← x * 3
+    return product
+}
+
+@ kernel
+@ public
+fn safe<size N>(ti32[N] a, i32 x) → i32 {
+    return x + 0
+}
+
+fn instantiate() → void {
+    let ti32[1] a ← ti32[1] {}
+    let i32 first ← scaled(a, 0)
+    let i32 second ← safe(a, 0)
+}

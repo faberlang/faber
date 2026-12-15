@@ -1,0 +1,9 @@
++++ toml
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+functio amittit(tf32[2, 4] logits, tensor<i32, [2]> ids, tf32[2, 1] pondera) → f32 {
+    redde logits.cross_entropy(ids, pondera)
+}
+incipit {}

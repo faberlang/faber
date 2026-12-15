@@ -1,0 +1,754 @@
+//! Parser tests for `captura` (`capture`), `purus` (`pure`), and `immutata` (`readonly`)
+//! postfix modifiers on `functio` (`fn`), closure literals, and function types, plus
+//! retirement diagnostics for `liber` (`free`).
+
+use crate::{ParseErrorKind, ParseResult, parse};
+use radix_diagnostics::DiagnosticId;
+use radix_lexer::{KeywordPack, TokenKind, lex, lex_with_locale_pack};
+use radix_syntax::{ClassMemberKind, ExprKind, FuncModifier, StmtKind, TypeExprKind};
+
+struct EnPurityPack;
+
+impl KeywordPack for EnPurityPack {
+    fn pack_id(&self) -> &'static str {
+        "en"
+    }
+
+    fn keyword_token_kind(&self, text: &str) -> Option<TokenKind> {
+        match text {
+            "let" => Some(TokenKind::Sit),
+            "fn" => Some(TokenKind::Functio),
+            "lambda" => Some(TokenKind::Clausura),
+            "if" => Some(TokenKind::Si),
+            "else" => Some(TokenKind::Secus),
+            "type" => Some(TokenKind::Typus),
+            "class" => Some(TokenKind::Genus),
+            "interface" => Some(TokenKind::Implendum),
+            "return" => Some(TokenKind::Redde),
+            "then" => Some(TokenKind::Ergo),
+            "do" => Some(TokenKind::Fac),
+            _ => None,
+        }
+    }
+
+    fn keyword_latin_key(&self, text: &str) -> Option<&'static str> {
+        match text {
+            "let" => Some("sit"),
+            "fn" => Some("functio"),
+            "lambda" => Some("clausura"),
+            "if" => Some("si"),
+            "else" => Some("secus"),
+            "class" => Some("genus"),
+            "interface" => Some("implendum"),
+            "type" => Some("typus"),
+            "return" => Some("redde"),
+            "then" => Some("ergo"),
+            "do" => Some("fac"),
+            "all" => Some("omnia"),
+            "batch" => Some("gregatim"),
+            "device" => Some("machina"),
+            "eligible" => Some("idonea"),
+            "capture" => Some("captura"),
+            "pure" => Some("purus"),
+            "readonly" => Some("immutata"),
+            "static" => Some("generis"),
+            _ => None,
+        }
+    }
+
+    fn keyword_spelling(&self, key: &str) -> Option<&str> {
+        (key == "fac").then_some("do")
+    }
+
+    fn keyword_suggestion(&self, _text: &str) -> Option<String> {
+        None
+    }
+}
+
+fn parse_en(source: &str) -> ParseResult {
+    parse(lex_with_locale_pack(source, &EnPurityPack))
+}
+
+fn parse_ok_en(source: &str) -> ParseResult {
+    let result = parse_en(source);
+    assert!(
+        result.success(),
+        "expected en parse success: {:?}",
+        result.errors
+    );
+    result
+}
+
+fn parse_la(source: &str) -> ParseResult {
+    parse(lex(source))
+}
+
+fn parse_ok_la(source: &str) -> ParseResult {
+    let result = parse_la(source);
+    assert!(
+        result.success(),
+        "expected la parse success: {:?}",
+        result.errors
+    );
+    result
+}
+
+#[test]
+fn parses_readonly_function_modifier_en_and_la() {
+    for result in [
+        parse_ok_en("fn inspect(int x) readonly → int { return x }"),
+        parse_ok_la("functio inspice(numerus x) immutata → numerus { redde x }"),
+    ] {
+        let program = result.program.expect("program");
+        let StmtKind::Func(func) = &program.statements[0].kind else {
+            panic!("expected function declaration");
+        };
+        assert!(matches!(
+            func.modifiers.as_slice(),
+            [FuncModifier::Unchanged]
+        ));
+    }
+}
+
+#[test]
+fn parses_readonly_method_modifiers_en_and_la() {
+    for result in [
+        parse_ok_en(
+            "class Reader { fn read() readonly → int { return 1 } }\ninterface Readable { fn read() readonly → int }",
+        ),
+        parse_ok_la(
+            "genus Lector { functio lege() immutata → numerus { redde 1 } }\nimplendum Lectum { functio lege() immutata → numerus }",
+        ),
+    ] {
+        let program = result.program.expect("program");
+        let StmtKind::Class(class) = &program.statements[0].kind else {
+            panic!("expected class declaration");
+        };
+        let ClassMemberKind::Method(method) = &class.members[0].kind else {
+            panic!("expected method");
+        };
+        assert!(matches!(
+            method.modifiers.as_slice(),
+            [FuncModifier::Unchanged]
+        ));
+        let StmtKind::Interface(interface) = &program.statements[1].kind else {
+            panic!("expected interface declaration");
+        };
+        assert!(matches!(
+            interface.methods[0].modifiers.as_slice(),
+            [FuncModifier::Unchanged]
+        ));
+    }
+}
+
+#[test]
+fn parses_pure_on_fn_en_and_la() {
+    let en = parse_ok_en("fn magic(int x) pure → int { return x + 1 }");
+    let program = en.program.expect("program");
+    let StmtKind::Func(func) = &program.statements[0].kind else {
+        panic!("expected fn decl");
+    };
+    assert!(
+        func.modifiers
+            .iter()
+            .any(|m| matches!(m, FuncModifier::Pure))
+    );
+
+    let la = parse_ok_la("functio magica(numerus x) purus → numerus { redde x + 1 }");
+    let program = la.program.expect("program");
+    let StmtKind::Func(func) = &program.statements[0].kind else {
+        panic!("expected functio decl");
+    };
+    assert!(
+        func.modifiers
+            .iter()
+            .any(|m| matches!(m, FuncModifier::Pure))
+    );
+}
+
+#[test]
+fn rejects_capture_on_fn_and_methods_en_and_la() {
+    for result in [
+        parse_en("fn magic(int x) capture → int { return x + 1 }"),
+        parse_la("functio magica(numerus x) captura → numerus { redde x + 1 }"),
+        parse_en("class C { fn m(int x) capture → int { return x } }"),
+        parse_la("implendum I { functio m(numerus x) captura → numerus }"),
+    ] {
+        assert!(
+            result
+                .errors
+                .iter()
+                .any(|e| e.diagnostic_id == Some(DiagnosticId::CaptureOnFunctionDecl)),
+            "expected CaptureOnFunctionDecl, got {:?}",
+            result.errors
+        );
+    }
+}
+
+#[test]
+fn rejects_retired_free_and_liber_in_all_modifier_slots() {
+    for (result, expected_word) in [
+        (parse_en("fn magic(int x) free → int { return x }"), "free"),
+        (
+            parse_la("functio magica(numerus x) liber → numerus { redde x }"),
+            "liber",
+        ),
+        (parse_en("let _ f ← fn (int x) free → int ∴ x + 1"), "free"),
+        (
+            parse_la("sit _ f ← functio (numerus x) liber → numerus ∴ x + 1"),
+            "liber",
+        ),
+        (parse_en("type F = (int) free → int"), "free"),
+        (parse_la("typus F = (numerus) liber → numerus"), "liber"),
+        (parse_en("type F = (int) liber → int"), "liber"),
+        (parse_la("typus F = (numerus) free → numerus"), "free"),
+    ] {
+        let err = result
+            .errors
+            .iter()
+            .find(|e| e.diagnostic_id == Some(DiagnosticId::ModifierLiberRetired))
+            .unwrap_or_else(|| panic!("expected ModifierLiberRetired, got {:?}", result.errors));
+        assert!(
+            err.args
+                .iter()
+                .any(|arg| arg.name == "word" && arg.value == expected_word),
+            "expected word={expected_word}, got {:?}",
+            err.args
+        );
+    }
+}
+
+#[test]
+fn parses_capture_and_pure_on_closures_en_and_la() {
+    let en = parse_ok_en("let _ f ← fn (int x) capture pure → int ∴ x + 1");
+    let program = en.program.expect("program");
+    let StmtKind::Var(var) = &program.statements[0].kind else {
+        panic!("expected var decl");
+    };
+    let ExprKind::Closure(closure) = &var.init.as_ref().expect("init").kind else {
+        panic!("expected closure");
+    };
+    assert!(closure.is_capturing);
+    assert!(closure.is_pure);
+
+    let la = parse_ok_la("sit _ f ← functio (numerus x) purus captura → numerus ∴ x + 1");
+    let program = la.program.expect("program");
+    let StmtKind::Var(var) = &program.statements[0].kind else {
+        panic!("expected var decl");
+    };
+    let ExprKind::Closure(closure) = &var.init.as_ref().expect("init").kind else {
+        panic!("expected closure");
+    };
+    assert!(closure.is_capturing);
+    assert!(closure.is_pure);
+}
+
+#[test]
+fn parses_capture_and_pure_on_function_types_en_and_la() {
+    let en = parse_ok_en("type F = (int) capture pure → int");
+    let program = en.program.expect("program");
+    let StmtKind::TypeAlias(alias) = &program.statements[0].kind else {
+        panic!("expected type alias");
+    };
+    let TypeExprKind::Func(func_ty) = &alias.ty.kind else {
+        panic!("expected func type");
+    };
+    assert!(func_ty.is_capturing);
+    assert!(func_ty.is_pure);
+
+    let la = parse_ok_la("typus F = (numerus) captura purus → numerus ⇥ textus");
+    let program = la.program.expect("program");
+    let StmtKind::TypeAlias(alias) = &program.statements[0].kind else {
+        panic!("expected type alias");
+    };
+    let TypeExprKind::Func(func_ty) = &alias.ty.kind else {
+        panic!("expected func type");
+    };
+    assert!(func_ty.is_capturing);
+    assert!(func_ty.is_pure);
+    assert!(func_ty.err.is_some());
+}
+
+#[test]
+fn rejects_duplicate_capture_or_pure_on_closure_and_func_type() {
+    let dup_closure = parse_en("let _ f ← fn (int x) pure pure → int ∴ x");
+    assert!(
+        dup_closure
+            .errors
+            .iter()
+            .any(|e| e.kind == ParseErrorKind::ModifierDuplicate),
+        "expected ModifierDuplicate, got {:?}",
+        dup_closure.errors
+    );
+
+    let dup_ty = parse_la("typus F = (numerus) captura captura → numerus");
+    assert!(
+        dup_ty
+            .errors
+            .iter()
+            .any(|e| e.kind == ParseErrorKind::ModifierDuplicate),
+        "expected ModifierDuplicate, got {:?}",
+        dup_ty.errors
+    );
+}
+
+#[test]
+fn capture_free_and_pure_remain_usable_as_identifiers() {
+    let _ = parse_ok_en(
+        "let int capture ← 1\nlet int free ← 2\nlet int pure ← 3\nlet int sum ← capture + free + pure",
+    );
+    let _ = parse_ok_la(
+        "sit numerus captura ← 1\nsit numerus liber ← 2\nsit numerus purus ← 3\nsit numerus summa ← captura + liber + purus",
+    );
+}
+
+#[test]
+fn parses_readonly_on_closures_and_function_types_en_and_la() {
+    let en = parse_ok_en("let _ f ← fn (int x) readonly → int ∴ x");
+    let program = en.program.expect("program");
+    let StmtKind::Var(var) = &program.statements[0].kind else {
+        panic!("expected var decl");
+    };
+    let ExprKind::Closure(closure) = &var.init.as_ref().expect("init").kind else {
+        panic!("expected closure");
+    };
+    assert!(closure.is_readonly);
+    assert!(!closure.is_capturing);
+    assert!(!closure.is_pure);
+
+    let la = parse_ok_la("typus F = (numerus) immutata captura → numerus");
+    let program = la.program.expect("program");
+    let StmtKind::TypeAlias(alias) = &program.statements[0].kind else {
+        panic!("expected type alias");
+    };
+    let TypeExprKind::Func(func_ty) = &alias.ty.kind else {
+        panic!("expected func type");
+    };
+    assert!(func_ty.is_readonly);
+    assert!(func_ty.is_capturing);
+    assert!(!func_ty.is_pure);
+}
+
+#[test]
+fn rejects_duplicate_readonly_on_closure_and_func_type() {
+    let dup_closure = parse_en("let _ f ← fn (int x) readonly readonly → int ∴ x");
+    assert!(
+        dup_closure
+            .errors
+            .iter()
+            .any(|e| e.kind == ParseErrorKind::ModifierDuplicate),
+        "expected ModifierDuplicate, got {:?}",
+        dup_closure.errors
+    );
+
+    let dup_ty = parse_la("typus F = (numerus) immutata immutata → numerus");
+    assert!(
+        dup_ty
+            .errors
+            .iter()
+            .any(|e| e.kind == ParseErrorKind::ModifierDuplicate),
+        "expected ModifierDuplicate, got {:?}",
+        dup_ty.errors
+    );
+}
+
+#[test]
+fn parses_static_on_functions_methods_closures_and_func_types_en_and_la() {
+    for result in [
+        parse_ok_en(
+            "fn decode(int x) pure static → int { return x }\nclass Decoder { fn step(int x) static → int { return x } }\ninterface Stepper { fn step(int x) pure static → int }",
+        ),
+        parse_ok_la(
+            "functio decoda(numerus x) purus generis → numerus { redde x }\ngenus Decodator { functio gradus(numerus x) generis → numerus { redde x } }\nimplendum Graduum { functio gradus(numerus x) purus generis → numerus }",
+        ),
+    ] {
+        let program = result.program.expect("program");
+        let StmtKind::Func(func) = &program.statements[0].kind else {
+            panic!("expected fn decl");
+        };
+        assert!(matches!(
+            func.modifiers.as_slice(),
+            [FuncModifier::Pure, FuncModifier::Static]
+        ));
+        let StmtKind::Class(class) = &program.statements[1].kind else {
+            panic!("expected class decl");
+        };
+        let ClassMemberKind::Method(method) = &class.members[0].kind else {
+            panic!("expected method");
+        };
+        assert!(matches!(
+            method.modifiers.as_slice(),
+            [FuncModifier::Static]
+        ));
+        let StmtKind::Interface(interface) = &program.statements[2].kind else {
+            panic!("expected interface decl");
+        };
+        assert!(matches!(
+            interface.methods[0].modifiers.as_slice(),
+            [FuncModifier::Pure, FuncModifier::Static]
+        ));
+    }
+
+    for (closure_src, ty_src, is_en) in [
+        (
+            "let _ f ← fn (int x) static pure → int ∴ x + 1",
+            "type F = (int) readonly pure static → int",
+            true,
+        ),
+        (
+            "sit _ f ← functio (numerus x) generis purus → numerus ∴ x + 1",
+            "typus F = (numerus) immutata purus generis → numerus",
+            false,
+        ),
+    ] {
+        let closure_res = if is_en {
+            parse_ok_en(closure_src)
+        } else {
+            parse_ok_la(closure_src)
+        };
+        let program = closure_res.program.expect("program");
+        let StmtKind::Var(var) = &program.statements[0].kind else {
+            panic!("expected var decl");
+        };
+        let ExprKind::Closure(closure) = &var.init.as_ref().expect("init").kind else {
+            panic!("expected closure");
+        };
+        assert!(closure.is_static);
+        assert!(closure.is_pure);
+        assert!(!closure.is_capturing);
+
+        let ty_res = if is_en {
+            parse_ok_en(ty_src)
+        } else {
+            parse_ok_la(ty_src)
+        };
+        let program = ty_res.program.expect("program");
+        let StmtKind::TypeAlias(alias) = &program.statements[0].kind else {
+            panic!("expected type alias");
+        };
+        let TypeExprKind::Func(func_ty) = &alias.ty.kind else {
+            panic!("expected func type");
+        };
+        assert!(func_ty.is_readonly);
+        assert!(func_ty.is_pure);
+        assert!(func_ty.is_static);
+        assert!(!func_ty.is_capturing);
+    }
+}
+
+#[test]
+fn rejects_duplicate_static_on_fn_closure_and_func_type() {
+    for result in [
+        parse_en("fn f(int x) static static → int { return x }"),
+        parse_la("functio f(numerus x) generis generis → numerus { redde x }"),
+        parse_en("class C { fn m() static static → int { return 1 } }"),
+        parse_la("implendum I { functio m() generis generis → numerus }"),
+        parse_en("let _ f ← fn (int x) static static → int ∴ x"),
+        parse_la("typus F = (numerus) generis generis → numerus"),
+    ] {
+        assert!(
+            result
+                .errors
+                .iter()
+                .any(|e| e.kind == ParseErrorKind::ModifierDuplicate),
+            "expected ModifierDuplicate, got {:?}",
+            result.errors
+        );
+    }
+}
+
+#[test]
+fn static_remains_usable_as_identifier_in_en_and_la() {
+    let _ = parse_ok_en("let int static ← 4\nlet int doubled ← static + static");
+    let _ = parse_ok_la("sit numerus generis ← 4\nsit numerus duplex ← generis + generis");
+}
+
+#[test]
+fn closure_anonymous_fn_three_shapes_and_signatures() {
+    for source in [
+        "let _ f ← fn () ∴ 1",
+        "let _ f ← fn (int x) → int { return x }",
+        "let _ f ← fn (int x, int y) then return x + y",
+        "let _ f ← fn () ⇥ int then return",
+        "let _ f ← fn () → int ⇥ int ∴ 1",
+        "let _ f ← fn (int x) capture pure → int ∴ x",
+        "let _ f ← fn (int x) readonly → int then return x",
+        "let _ f ← fn (int x) static → int { return x }",
+        "let _ f ← fn () ∴ do(1)",
+        "let _ f ← fn () ∴ fac(1)",
+        "let _ f ← fn () ∴ { \"x\": 1 }",
+    ] {
+        parse_ok_en(source);
+    }
+    for source in [
+        "sit _ f ← functio () ∴ 1",
+        "sit _ f ← functio (numerus x) → numerus { redde x }",
+        "sit _ f ← functio (numerus x, numerus y) ergo redde x + y",
+        "sit _ f ← functio () ⇥ numerus ergo redde",
+        "sit _ f ← functio () → numerus ⇥ numerus ∴ 1",
+        "sit _ f ← functio (numerus x) captura purus → numerus ∴ x",
+        "sit _ f ← functio (numerus x) immutata → numerus ergo redde x",
+        "sit _ f ← functio (numerus x) generis → numerus { redde x }",
+        "sit _ f ← functio () ∴ fac(1)",
+        "sit _ f ← functio () ∴ do(1)",
+        "sit _ f ← functio () ∴ { \"x\": 1 }",
+    ] {
+        parse_ok_la(source);
+    }
+}
+
+#[test]
+fn closure_anonymous_fn_rejects_statement_after_value_marker() {
+    for source in [
+        "let _ f ← fn () ∴ do { return 1 }",
+        "let _ f ← fn () ∴ do pure { return 1 }",
+        "let _ f ← fn () ∴ do { return 1 } while true",
+        "let _ f ← fn () ∴ { return 1 }",
+        "let _ f ← fn () ∴",
+    ] {
+        assert!(!parse_en(source).success(), "accepted {source}");
+    }
+    for source in [
+        "sit _ f ← functio () ∴ fac { redde 1 }",
+        "sit _ f ← functio () ∴ fac purus { redde 1 }",
+        "sit _ f ← functio () ∴ fac { redde 1 } dum verum",
+        "sit _ f ← functio () ∴ { redde 1 }",
+        "sit _ f ← functio () ∴",
+    ] {
+        assert!(!parse_la(source).success(), "accepted {source}");
+    }
+}
+
+#[test]
+fn closure_anonymous_fn_wrapper_retirement_has_structured_diagnostic() {
+    for (source, latin) in [
+        ("let _ f ← fn () ∴ { return 1 }", false),
+        ("sit _ f ← functio () ∴ { redde 1 }", true),
+    ] {
+        let result = if latin {
+            parse_la(source)
+        } else {
+            parse_en(source)
+        };
+        assert!(
+            result
+                .errors
+                .iter()
+                .any(|e| e.diagnostic_id == Some(DiagnosticId::ClosureBlockBody)),
+            "{source}: {:?}",
+            result.errors
+        );
+    }
+    for modifier in [
+        "",
+        "pure ",
+        "readonly ",
+        "static ",
+        "all ",
+        "batch ",
+        "device ",
+        "eligible ",
+    ] {
+        let source = format!("let _ f ← fn () ∴ do {modifier}{{ return 1 }}");
+        let result = parse_en(&source);
+        let error = result
+            .errors
+            .iter()
+            .find(|e| e.diagnostic_id == Some(DiagnosticId::ClosureDoWrapperRetired))
+            .unwrap_or_else(|| panic!("{source}: {:?}", result.errors));
+        assert!(crate::test_support::has_arg(error, "do", "do"), "{error:?}");
+    }
+    for modifier in [
+        "",
+        "purus ",
+        "immutata ",
+        "generis ",
+        "omnia ",
+        "gregatim ",
+        "machina ",
+        "idonea ",
+    ] {
+        let source = format!("sit _ f ← functio () ∴ fac {modifier}{{ redde 1 }}");
+        let result = parse_la(&source);
+        let error = result
+            .errors
+            .iter()
+            .find(|e| e.diagnostic_id == Some(DiagnosticId::ClosureDoWrapperRetired))
+            .unwrap_or_else(|| panic!("{source}: {:?}", result.errors));
+        assert!(
+            crate::test_support::has_arg(error, "do", "fac"),
+            "{error:?}"
+        );
+    }
+    for (source, latin, wrapper) in [
+        ("let _ f ← fn () ∴ do { return 1 } while true", false, "do"),
+        (
+            "sit _ f ← functio () ∴ fac { redde 1 } dum verum",
+            true,
+            "fac",
+        ),
+    ] {
+        let result = if latin {
+            parse_la(source)
+        } else {
+            parse_en(source)
+        };
+        let error = result
+            .errors
+            .iter()
+            .find(|e| e.diagnostic_id == Some(DiagnosticId::ClosureDoWrapperRetired))
+            .unwrap_or_else(|| panic!("{source}: {:?}", result.errors));
+        assert_eq!(error.span.start as usize, source.find(wrapper).unwrap());
+    }
+}
+
+#[test]
+fn closure_string_led_block_is_not_a_json_expression() {
+    for (source, latin) in [
+        ("let _ f ← fn () ∴ { \"x\" return 1 }", false),
+        ("sit _ f ← functio () ∴ { \"x\" redde 1 }", true),
+    ] {
+        let result = if latin {
+            parse_la(source)
+        } else {
+            parse_en(source)
+        };
+        assert!(
+            result
+                .errors
+                .iter()
+                .any(|e| e.diagnostic_id == Some(DiagnosticId::ClosureBlockBody)),
+            "{source}: {:?}",
+            result.errors
+        );
+    }
+    parse_ok_en("let _ f ← fn () ∴ { \"x\": 1 }");
+    parse_ok_la("sit _ f ← functio () ∴ { \"x\": 1 }");
+}
+
+#[test]
+fn closure_retired_heads_have_structured_diagnostic() {
+    for (source, latin) in [
+        ("let _ f ← lambda int x: x", false),
+        ("let _ f ← apply(() ∴ 1)", false),
+        ("let _ f ← apply(0, x ∴ x)", false),
+        ("let _ f ← apply(x, y ∴ x)", false),
+        ("let _ f ← apply(int x, int y capture ∴ x)", false),
+        ("let _ f ← apply((x, y) pure ∴ x)", false),
+        ("sit _ f ← applica(() ∴ 1)", true),
+        ("sit _ f ← applica(0, x ∴ x)", true),
+        ("sit _ f ← applica(x, y ∴ x)", true),
+        ("sit _ f ← applica(numerus x, numerus y captura ∴ x)", true),
+        ("sit _ f ← applica((x, y) purus ∴ x)", true),
+        ("let _ f ← () ∴ 1", false),
+        ("fn make() { return () ∴ 1 }", false),
+        ("fn make() { return x ∴ x }", false),
+        ("fn make() { return x, y ∴ x }", false),
+        ("let _ f ← int x ∴ x", false),
+        ("let _ f ← int x, int y capture → int ∴ x", false),
+        ("let _ f ← x ∴ x", false),
+        ("let _ f ← x, y ∴ x", false),
+        ("let _ f ← x, y pure → int ∴ x", false),
+        ("let _ f ← x pure → int ∴ x", false),
+        ("let _ f ← (x) ∴ x", false),
+        ("let _ f ← (x, y) ∴ x", false),
+        ("let _ f ← (int x, int y) pure → int ∴ x", false),
+        ("let _ f ← (int x) capture readonly ⇥ int ∴ x", false),
+        ("sit _ f ← clausura numerus x: x", true),
+        ("sit _ f ← () ∴ 1", true),
+        ("functio facit() { redde () ∴ 1 }", true),
+        ("functio facit() { redde x ∴ x }", true),
+        ("functio facit() { redde x, y ∴ x }", true),
+        ("sit _ f ← numerus x ∴ x", true),
+        ("sit _ f ← numerus x, numerus y captura → numerus ∴ x", true),
+        ("sit _ f ← x ∴ x", true),
+        ("sit _ f ← x, y ∴ x", true),
+        ("sit _ f ← x, y purus → numerus ∴ x", true),
+        ("sit _ f ← x purus → numerus ∴ x", true),
+        ("sit _ f ← (x) ∴ x", true),
+        ("sit _ f ← (x, y) ∴ x", true),
+        ("sit _ f ← (numerus x, numerus y) purus → numerus ∴ x", true),
+        ("sit _ f ← (numerus x) captura immutata ⇥ numerus ∴ x", true),
+    ] {
+        let result = if latin {
+            parse_la(source)
+        } else {
+            parse_en(source)
+        };
+        assert!(
+            result
+                .errors
+                .iter()
+                .any(|e| e.diagnostic_id == Some(DiagnosticId::ClosureHeadRetired)),
+            "{source}: {:?}",
+            result.errors
+        );
+    }
+    for (source, latin) in [
+        ("let _ f ← (int, int) → int ∴ 1", false),
+        ("let _ f ← () → int ∴ 1", false),
+        ("sit _ f ← (numerus, numerus) → numerus ∴ 1", true),
+        ("sit _ f ← () → numerus ∴ 1", true),
+    ] {
+        let result = if latin {
+            parse_la(source)
+        } else {
+            parse_en(source)
+        };
+        assert!(
+            !result.errors.is_empty(),
+            "{source}: expected a syntax error"
+        );
+        assert!(
+            !result
+                .errors
+                .iter()
+                .any(|e| e.diagnostic_id == Some(DiagnosticId::ClosureHeadRetired)),
+            "{source}: {:?}",
+            result.errors
+        );
+    }
+    for source in [
+        "sit _ x ← (1 + 2)",
+        "typus F = (numerus, numerus) → numerus",
+        "functio f(numerus x) → numerus ∴ x",
+        "functio f() { si value ∴ 1 secus ∴ 2 }",
+    ] {
+        let result = parse_la(source);
+        assert!(
+            !result
+                .errors
+                .iter()
+                .any(|e| e.diagnostic_id == Some(DiagnosticId::ClosureHeadRetired)),
+            "{source}: {:?}",
+            result.errors
+        );
+    }
+    parse_ok_en("fn f() { if apply(x, y) ∴ 1 else ∴ 0 }");
+    parse_ok_la("functio f() { discerne x { casu Ok sit v ∴ v ceterum ∴ 0 } }");
+    parse_ok_la("sit _ r ← reducta via summa ex xs sit v ∴ v");
+    parse_ok_la("sit _ r ← applica(reducta via summa ex xs sit v ∴ v)");
+    for source in [
+        "let _ x ← (1 + 2)",
+        "let _ x ← apply(x, y)",
+        "fn f() { if apply(x, y) ∴ 1 else ∴ 2 }",
+        "type F = (int) → int",
+        "fn f(int x) → int ∴ x",
+        "fn f() { if value ∴ 1 else ∴ 2 }",
+        "fn f() { if (x, y) ∴ 1 else ∴ 2 }",
+        "fn f() { if (x) ∴ 1 else ∴ 2 }",
+        "fn f() { if x ← y ∴ 1 else ∴ 2 }",
+        "let _ f ← (int, int) → int ∴ 1",
+        "let _ f ← () → int ∴ 1",
+    ] {
+        let result = parse_en(source);
+        assert!(
+            !result
+                .errors
+                .iter()
+                .any(|e| e.diagnostic_id == Some(DiagnosticId::ClosureHeadRetired)),
+            "{source}: {:?}",
+            result.errors
+        );
+    }
+}

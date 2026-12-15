@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/mir/vector_deferral_test.rs::generic_width_method_expands_at_the_instance"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio dot_self<magnitudo N>(vector<f32, [N]> v) → f32 {
+    redde v.dot(v)
+}
+
+incipit {
+    sit vf32[3] v ← [3.0, 4.0, 0.0] ↦ vector<f32, [3]>
+    console.out ⇇ "§\n"(dot_self(v))
+}
+
++++ text stdout
+25.0

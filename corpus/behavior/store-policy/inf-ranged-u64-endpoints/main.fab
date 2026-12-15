@@ -1,0 +1,44 @@
++++ toml
+locale = "en"
+target = "clif"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn small(inf source) {
+    let trapping<u64, 1 … 10> value ← source
+    console.out ⇇ "§\n"(value)
+}
+
+fn full(inf source) {
+    let trapping<u64, 1 … 18446744073709551615> value ← source
+    console.out ⇇ "§\n"(value)
+}
+
+fn high(inf source) {
+    let trapping<u64, 9223372036854775808 … 18446744073709551615> value ← source
+    console.out ⇇ "§\n"(value)
+}
+
+main {
+    let inf input1 ← 1
+    small(input1)
+    let inf input10 ← 10
+    small(input10)
+    let inf input11 ← 11
+    full(input11)
+    let inf input9223372036854775808 ← 9223372036854775808
+    high(input9223372036854775808)
+    let inf input18446744073709551615 ← 18446744073709551615
+    high(input18446744073709551615)
+}
+
++++ text stdout
+1
+10
+11
+9223372036854775808
+18446744073709551615

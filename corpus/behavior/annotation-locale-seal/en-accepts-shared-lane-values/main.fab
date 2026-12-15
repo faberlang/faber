@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ faber lane "air"
+fn air_probe() {}
+
+@ faber { lane = "mir" }
+fn mir_probe() {}
+
+@ faber lane "hir-direct"
+fn direct_probe() {}

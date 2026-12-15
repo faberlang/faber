@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_equality_test.rs::decimal_fractus_fuzzy_equality_accepts_cross_family"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio aequalis(d64 a, fractus f) → bivalens {
+    redde a ≈ f
+}

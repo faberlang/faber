@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::unshadowed_read_stays_the_builtin"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit _ input ← lege
+}

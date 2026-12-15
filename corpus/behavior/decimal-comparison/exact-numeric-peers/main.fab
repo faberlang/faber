@@ -1,0 +1,54 @@
++++ toml
+origin = "crates/radix-mir-lower/src/lower/range_lockstep_pipeline_test.rs::decimal_comparison_keeps_exact_value_for_float_and_integer_peers"
+locale = "la"
+summary = "A d64 compares on its exact value against float and integer literals and variables, in both operand orders and in a conditional, on clif-jit."
+
+# Targets are invocation-scoped, so the `+++ text stdout` oracle below is judged
+# on every target an invocation names; the empty clif-jit table records the row
+# the case was authored against and pins no oracle of its own. Corpus CI runs
+# the behavior suite on clif-jit only, so the interpreter row
+# (`faber corpus corpus/behavior --target interpreter`, which needs the
+# `interpreter` feature) is not exercised there. Two Rust tests in the shared MIR
+# pipeline module read this file: one pins lowering structure (exact carriers
+# and cross-carrier comparisons) without executing it, and one runs the source
+# on the MIR interpreter and compares the result with the declared stdout, so
+# the interpreter oracle is exercised even though no corpus leg runs it.
+[case.targets.clif-jit]
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia d64 a ← 4.2
+    varia fractus f ← 4.2
+    varia numerus n ← 4
+    console.out ⇇ "§\n"(a ≅ 4.2)
+    console.out ⇇ "§\n"(a ≅ f)
+    console.out ⇇ "§\n"(a ≺ f)
+    console.out ⇇ "§\n"(a ≅ 4)
+    varia d64 b ← 1.0
+    console.out ⇇ "§\n"(b ≅ 1)
+    console.out ⇇ "§\n"(1 ≅ b)
+    varia numerus m ← 1
+    console.out ⇇ "§\n"(b ≅ m)
+    console.out ⇇ "§\n"(m ≅ b)
+    console.out ⇇ "§\n"(b ≅ n)
+    console.out ⇇ "§\n"(n ≻ b)
+
+    si a ≅ 4.2 { console.out ⇇ "§\n"(1) }
+}
+
++++ text stdout
+verum
+falsum
+verum
+falsum
+verum
+verum
+verum
+verum
+falsum
+verum
+1

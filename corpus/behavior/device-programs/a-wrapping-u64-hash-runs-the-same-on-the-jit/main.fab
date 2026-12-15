@@ -1,0 +1,52 @@
++++ toml
+origin = "crates/faber/tests/run_default_engine_test.rs::a_wrapping_u64_hash_runs_on_the_jit_like_the_oracle"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+const wrapping<u64> GAMMA = 11400714819323198485
+
+const wrapping<u64> MULT1 = 13787848793156543929
+
+const wrapping<u64> MULT2 = 10723151780598845931
+
+fn mix(wrapping<u64> z0) → wrapping<u64> {
+    mut wrapping<u64> z ← z0 + GAMMA
+    z ← z ⊻ z ⇒ 30
+    z ← z * MULT1
+    z ← z ⊻ z ⇒ 27
+    z ← z * MULT2
+    return z ⊻ z ⇒ 31
+}
+
+fn bucket(wrapping<u64> h, int m) → int {
+    let inf r ← (h ↦ inf) % (m ↦ inf)
+    return r ↦ int ⊥ 0
+}
+
+main {
+    mut wrapping<u64> h ← 20261028 ↦ wrapping<u64>
+
+    for exclusive 4 let tick {
+        h ← mix(h ⊻ (tick ↦ wrapping<u64>))
+        console.out ⇇ "§\n"(h)
+        console.out ⇇ "§\n"(bucket(h, 200000001))
+    }
+
+    console.out ⇇ "§\n"(h ≻ GAMMA)
+}
+
++++ text stdout
+10727398953992791243
+155796742
+14594878258665500346
+91109418
+4700192964881913662
+180948956
+2372774351603235587
+139363889
+false

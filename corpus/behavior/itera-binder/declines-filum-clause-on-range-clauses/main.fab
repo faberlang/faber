@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/itera_binder_test.rs::nested_multi_binder_range_still_refuses_filum"
+locale = "la"
+diagnostics = ["E0925"]
+
++++ faber
+functio declined(numerus n, lista<numerus> left, lista<numerus> right) → vacuum {
+    itera ante n, ex left cum right filum lane sit i, a cum b { }
+}

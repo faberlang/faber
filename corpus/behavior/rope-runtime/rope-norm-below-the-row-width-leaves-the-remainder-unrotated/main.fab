@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-module/src/driver/rope_norm_intrinsic_test.rs::rope_norm_dim_less_than_width_preserves_unrotated_remainder"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# dim 4 over rows of width 8: the first two consecutive pairs rotate by the
+# table's (cos, sin) rows, (0, 1) then (0.5, 0.25); elements 4 to 7 pass through.
+# pair (1, 2):  x0' = 1*0 - 2*1 = -2,  x1' = 1*1 + 2*0 = 1
+# pair (3, 4):  x2' = 3*0.5 - 4*0.25 = 0.5,  x3' = 3*0.25 + 4*0.5 = 2.75
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 101.0, 102.0, 103.0, 104.0, 105.0, 106.0, 107.0, 108.0]
+    let tensor<f32, [2, 8]> x ← flat ↦ tensor<f32, [2, 8]>
+    let list<f32> table_flat ← [0.0, 0.0, 1.0, 0.0, 0.5, 0.25, 0.0, 0.0, 1.0, 0.0, 0.5, 0.25]
+    let tensor<f32, [2, 2, 3]> rope_table ← table_flat ↦ tensor<f32, [2, 2, 3]>
+    let tensor<f32, [2, 8]> y ← x.rope<size 4>(1, rope_table)
+    console.out ⇇ "§\n"(y)
+}
+
++++ text stdout
+[-2.0, 1.0, 0.5, 2.75, 5.0, 6.0, 7.0, 8.0, -102.0, 101.0, 25.5, 77.75, 105.0, 106.0, 107.0, 108.0]

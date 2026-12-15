@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let vector<cf64, [2]> v ← [cf64 { re ← 1.5, im ← -2.25 }, cf64 { re ← -3.0, im ← 4.5 }] ↦ vector<cf64, [2]>
+    let vector<cf32, [2]> vn ← v ↠ cf32
+    let vector<cf64, [2]> vw ↞ vn
+    console.out ⇇ "§\n"(vw[0])
+    console.out ⇇ "§\n"(vw[1])
+    let matrix<cf64, [1, 2]> m ← [[cf64 { re ← 1.5, im ← -2.25 }, cf64 { re ← -3.0, im ← 4.5 }]] ↦ matrix<cf64, [1, 2]>
+    let matrix<cf32, [1, 2]> mn ← m ↠ cf32
+    let matrix<cf64, [1, 2]> mw ↞ mn
+    console.out ⇇ "§\n"(mw[[0, 0]])
+    console.out ⇇ "§\n"(mw[[0, 1]])
+}
+
++++ text stdout
+1.5 - 2.25i
+-3.0 + 4.5i
+1.5 - 2.25i
+-3.0 + 4.5i

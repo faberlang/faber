@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Strict localization-sweep and release gate.
+#
+# Feature/coding PRs own the core packs (`en`, `la`) and defer missing rows in
+# `role = "translated"` packs to periodic localization sweeps driven by
+# `python3 scripta/locale-pack-tool.py pending --all --json`.
+#
+# Run this gate at the end of a localization sweep PR (and before cutting a
+# release) to verify 100% zero-debt parity across every registered pack:
+#   - zero pending keywords, types, intrinsics, diagnostics, or glossary errors
+#   - strict diagnostic prose style & 100% flat coverage across all packs
+#   - strict key-set parity & zero verbatim English across all packs
+#   - strict surface/placeholder/NFKC/distinctness/Norma validation
+#   - strict runtime fault code coverage across all packs
+#   - valid `grammar/sources/glossary.<id>.toml` substitution for every locale
+#   - strict Rust `locale_sweep_*` completeness tests (skipped with `--static-only`)
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$REPO_ROOT"
+
+STATIC_ONLY=0
+for arg in "$@"; do
+  case "$arg" in
+    --static-only)
+      STATIC_ONLY=1
+      ;;
+    *)
+      echo "usage: check-locale-sweep [--static-only]" >&2
+      exit 2
+      ;;
+  esac
+done
+
+echo "==> locale-pack-tool.py pending --all --fail-if-pending"
+python3 scripta/locale-pack-tool.py pending --all --fail-if-pending
+
+echo "==> check-diagnostic-prose-style.py --all --strict-complete"
+python3 scripta/check-diagnostic-prose-style.py --all --strict-complete
+
+echo "==> check-locale-pack-parity --strict"
+./scripta/check-locale-pack-parity --strict
+
+echo "==> locale-pack-tool.py validate --all --strict-parity --strict-intrinsics"
+python3 scripta/locale-pack-tool.py validate --all --strict-parity --strict-intrinsics
+
+echo "==> check-fault-registry.py --all-locales"
+python3 scripta/check-fault-registry.py --all-locales \
+  --faults lib/norma/src/fault.fab \
+  --faults runtime/faults.fab
+
+echo "==> check-grammar --all-locales"
+./scripta/check-grammar --all-locales
+
+if [[ "$STATIC_ONLY" -eq 0 ]]; then
+  echo "==> cargo test --locked -p radix-module --lib locale_sweep_ -- --ignored"
+  source scripta/test-ran-guard.sh
+  run_tests_nonempty cargo test --locked -p radix-module --lib locale_sweep_ -- --ignored
+fi
+
+echo "check-locale-sweep: ok"

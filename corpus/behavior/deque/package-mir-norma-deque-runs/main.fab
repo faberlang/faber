@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/faber/src/package_test.rs::package_mir_norma_deque_runs"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:deque" let deque
+
+main {
+  mut deque.Deque<int> d ← deque.empty<int>()
+  d.append(1)
+  console.out ⇇ "§\n"(d.length())
+}
+
++++ text stdout
+1

@@ -1,0 +1,203 @@
+[workspace]
+members = [
+    "crates/radix-hygiene",
+    "runtime/clif",
+    "crates/handroll",
+    "crates/faber-leaf",
+    "crates/radix",
+    "crates/radix-module",
+    "crates/radix-air",
+    "crates/radix-kir",
+    "crates/radix-lir",
+    "crates/radix-lir-lower",
+    "crates/radix-lir-oracle",
+    "crates/radix-clif-shared",
+    "crates/radix-kir-clif",
+    "crates/radix-kir-lower",
+    "crates/radix-kir-math",
+    "crates/radix-kir-oracle",
+    "crates/radix-air-bridge",
+    "crates/radix-air-nodes",
+    "crates/radix-air-oracle",
+
+    "crates/radix-codegen-shared",
+    "crates/radix-hir-faber",
+    "crates/radix-mir",
+    "crates/radix-mir-lower",
+    "crates/radix-mir-values",
+    "crates/radix-mir-fmir",
+    "crates/radix-mir-clif",
+    # In-process CUDA lane: the Driver API behind radix-device-core's
+    # DeviceRuntime. dlopens libcuda, so it builds everywhere; member, not a
+    # default member: the Cranelift default set keeps the GPU runtimes out.
+    # In-process AMD lane: the HIP runtime behind radix-device-core's
+    # DeviceRuntime. dlopens libamdhip64, so it builds everywhere; member, not a
+    # default member: the Cranelift default set keeps the GPU runtimes out.
+    # radix-program goal: compiler-owned package compilation surface, a default
+    # member through faber's Cranelift path.
+    "crates/radix-program",
+    # Proba runner/support leaf: a default member through faber's `run` feature.
+    "crates/proba",
+    "crates/radix-parser",
+    "crates/radix-abi",
+    "crates/radix-runtime-contract",
+    # gpu-reset C1-b: platform-neutral device runtime facade (coordinator
+    # identity/discovery/partition vocabulary, DeviceRuntime, DeviceRegistry).
+    # Default member: the CPU route of the Cranelift run path needs it.
+    # cpu-device U5: CPU DeviceRuntime used by the Cranelift
+    # run path; default member.
+    # External device-runtime CLI plugin (`faber-device-runtime`) housing private
+    # device/cluster/GPU execution moved out of `crates/faber`.
+    # Device-runtime, GPU, and cluster integration tests staged out of
+    # crates/faber/tests/. Member, not a default member — reached via
+    # explicit `-p faber-device-tests` or `--workspace`.
+    "crates/radix-diagnostics",
+    "crates/radix-hir",
+    "crates/radix-hir-fhir",
+    "crates/radix-lexer",
+    "crates/radix-syntax",
+    "crates/radix-types",
+    "crates/faber-rt-core",
+    "crates/radix-target-fab",
+    "crates/radix-target",
+    "crates/radix-intrinsics",
+    "crates/radix-semantic",
+    "crates/radix-ide",
+    "crates/radix-lsp",
+    "crates/radix-mcp",
+    # validation step 1 recomposition (S1-U2): the faber product crate + its owned
+    # leaves join the private workspace (destination-map §3.1 M1-M3; target 35
+    # members). radix-hygiene stays a single shared seat (M4) — the product
+    # copy is not imported. faber itself is a default member; corpus-matrix
+    # stays opt-in behind explicit `-p` selection.
+    "crates/faber",
+    # MIR emit-probe integration harness (test-only): pipeline-shaped emit
+    # tests that cannot live in a leaf. Workspace member, not a default
+    # member — reached via explicit `-p mir-emit-harness`.
+]
+resolver = "2"
+
+# Default members are the Cranelift path, not the whole workspace. Derive the
+# list from `cargo tree -p faber -e normal,dev --prefix none`: it is the
+# workspace part of faber's default-feature dependency and test-support
+# closure, minus the crates that only emit or drive another target —
+# radix-hir-* other than radix-hir and radix-hir-faber,
+# radix-mir-{wasm,fmir,sexp},
+# and the GPU device runtimes (metal, cuda, amd).
+# The CPU route keeps radix-kir-clif, radix-device-core, -cpu and -cluster. Re-derive after
+# changing a feature or dependency. `cargo test` at the root then exercises this set;
+# `cargo test --workspace` still covers every member.
+default-members = [
+    "crates/radix-hygiene",
+    "runtime/clif",
+    "crates/handroll",
+    "crates/faber-leaf",
+    "crates/radix",
+    "crates/radix-module",
+    "crates/radix-air",
+    "crates/radix-kir",
+    "crates/radix-lir",
+    "crates/radix-lir-lower",
+    "crates/radix-lir-oracle",
+    "crates/radix-kir-clif",
+    "crates/radix-kir-lower",
+    "crates/radix-kir-math",
+    "crates/radix-kir-oracle",
+    "crates/radix-air-bridge",
+    "crates/radix-air-nodes",
+    "crates/radix-codegen-shared",
+    "crates/radix-hir-faber",
+    "crates/radix-mir",
+    "crates/radix-mir-lower",
+    "crates/radix-mir-values",
+    "crates/radix-mir-clif",
+    "crates/radix-program",
+    "crates/proba",
+    "crates/radix-parser",
+    "crates/radix-abi",
+    "crates/radix-runtime-contract",
+    "crates/radix-diagnostics",
+    "crates/radix-hir",
+    "crates/radix-lexer",
+    "crates/radix-syntax",
+    "crates/radix-types",
+    "crates/faber-rt-core",
+    "crates/radix-target-fab",
+    "crates/radix-target",
+    "crates/radix-intrinsics",
+    "crates/radix-semantic",
+    "crates/radix-ide",
+    "crates/radix-lsp",
+    "crates/radix-mcp",
+    "crates/faber",
+]
+
+# Workspace-wide clippy enforcement. Every crate inherits this via
+# `[lints] workspace = true` in its own Cargo.toml. Per-crate overrides
+# (if any) layer on top and are kept local to that crate.
+[workspace.lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+# Operator ruling 2026-10-30: implicit_hasher and must_use_candidate are off workspace-wide.
+implicit_hasher = "allow"
+must_use_candidate = "allow"
+# Operator ruling 2026-11-02: too_many_lines is off workspace-wide, like the two above; its findings are not debt.
+too_many_lines = "allow"
+
+# Faster debug builds for test cycles. Line-table-only debuginfo is enough
+# for stack traces and basic debugging; fuller debuginfo is expensive to
+# compile and bloats artifacts. Every object in target/ (libraries, test
+# binaries and each incremental session) carries it, and on the build hosts
+# those artifacts are most of what is written to disk, so the smallest form
+# that keeps file:line backtraces is used. Higher codegen-units lets rustc
+# parallelize the codegen phase across more threads.
+[profile.dev]
+debug = "line-tables-only"
+codegen-units = 256
+
+[profile.test]
+debug = "line-tables-only"
+codegen-units = 256
+
+# The compile pipeline and Cranelift JIT driver are CPU-bound in large
+# programs: at opt-level 0 the `session_dispatch` hardware tests spend their
+# time building device images (`radix-mir` lane-index proofs) and running the
+# compiler/host pipeline (`radix-module`, `radix-program`, and `faber`),
+# 2.5-3x slower than at opt-level 1. Measured 2026-10-27: those 82 tests cost
+# 186 CPU-s at opt-level 0 and 68 CPU-s at opt-level 1; the whole `faber_cli`
+# executable 450 -> 255 CPU-s. Under a loaded machine that CPU cost is what
+# pushed the executable past the stage-4b 600 s timeout. Debug assertions and
+# overflow checks stay on.
+[profile.dev.package.radix-mir]
+opt-level = 1
+
+[profile.dev.package.cranelift-codegen]
+# This optimizer runs on every JIT invocation, even in a development build.
+# Leave debug assertions enabled, as for the compiler pipeline below.
+opt-level = 1
+
+[profile.dev.package.radix-kir-clif]
+opt-level = 1
+
+[profile.dev.package.radix-mir-clif]
+# `run` JIT-compiles host and tensor code on the execution path. Optimize the
+# lowering driver too; generated native code keeps its independent Cranelift
+# speed settings.
+opt-level = 1
+
+[profile.dev.package.radix-mir-values]
+opt-level = 1
+
+[profile.dev.package.radix-module]
+opt-level = 1
+
+[profile.dev.package.radix-program]
+opt-level = 1
+
+[profile.dev.package.faber]
+opt-level = 1
+
+[profile.dev.package.radix-kir-oracle]
+opt-level = 3
+
+[profile.dev.package.radix-kir]
+opt-level = 3

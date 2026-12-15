@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
++++ faber test
+import from "norma:console"
+
+# Proba cases that call the `twice` kernel.
+import from "./main" let main
+
+describe "twice" {
+    test "doubles every lane of a wide tensor" {
+        let f32 sum ← main.doubled_sum(1000)
+        let f32 want ← 1001000.0
+        console.out ⇇ "§\n"( sum)
+        assert sum ≡ want
+    }
+
+    test "doubles a single lane" {
+        let f32 want ← 2.0
+        assert main.doubled_sum(1) ≡ want
+    }
+
+    test "doubles a ragged width" {
+        let f32 want ← 1406.0
+        assert main.doubled_sum(37) ≡ want
+    }
+}

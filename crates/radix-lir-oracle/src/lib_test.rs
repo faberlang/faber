@@ -1,0 +1,905 @@
+use super::*;
+use radix_lir::{
+    AlignFact, Block, BlockHint, CallConv, CmpOp, ConvertOp, DataObject, Feature, Function, Inst,
+    IntBinOp, IntOvfOp, MemFlags, Ordering, Program, Sig, SlotKind, StackSlot, Target, Ty,
+    ValidationError, sexp, validate,
+};
+
+/// Demonstrates Faber's exact-in-the-ether `(a + 1) - 1` pattern:
+/// hot path runs native `i64` `sadd.ovf`; on overflow, cold block replays in `i128`
+/// and recovers `i64::MAX` without trapping!
+#[test]
+fn fast_store_hot_cold_exact_replay_recovers_i64_max() {
+    let program = Program {
+        name: "fast_store_replay".to_owned(),
+        data: vec![],
+        imports: vec![],
+        entries: vec![],
+        functions: vec![Function {
+            id: FuncId(0),
+            name: "inc_dec".to_owned(),
+            sig: Sig {
+                params: vec![Ty::I64],
+                rets: vec![Ty::I64],
+                cc: CallConv::FaberFast,
+            },
+            section: None,
+            slots: vec![],
+            blocks: vec![
+                // bb0 (hot): (a + 1) - 1 in i64 with overflow check
+                Block {
+                    id: BlockId(0),
+                    hint: BlockHint::Normal,
+                    params: vec![(ValId(0), Ty::I64)],
+                    insts: vec![
+                        Inst {
+                            results: vec![(ValId(1), Ty::I64)],
+                            op: Op::Const(Constant::I64(1)),
+                        },
+                        Inst {
+                            results: vec![(ValId(2), Ty::I64), (ValId(3), Ty::I8)],
+                            op: Op::IntBinOvf {
+                                op: IntOvfOp::SAddOvf,
+                                lhs: ValId(0),
+                                rhs: ValId(1),
+                            },
+                        },
+                    ],
+                    term: Term::Branch {
+                        cond: ValId(3),
+                        then_bb: BlockId(2),
+                        then_args: vec![],
+                        else_bb: BlockId(1),
+                        else_args: vec![ValId(2)],
+                    },
+                },
+                // bb1 (hot): subtract 1 and return
+                Block {
+                    id: BlockId(1),
+                    hint: BlockHint::Normal,
+                    params: vec![(ValId(4), Ty::I64)],
+                    insts: vec![Inst {
+                        results: vec![(ValId(5), Ty::I64)],
+                        op: Op::IntBin {
+                            op: IntBinOp::Sub,
+                            lhs: ValId(4),
+                            rhs: ValId(1),
+                        },
+                    }],
+                    term: Term::Return {
+                        vals: vec![ValId(5)],
+                    },
+                },
+                // bb2 (cold): exact i128 replay of (a + 1) - 1
+                Block {
+                    id: BlockId(2),
+                    hint: BlockHint::Cold,
+                    params: vec![],
+                    insts: vec![
+                        Inst {
+                            results: vec![(ValId(6), Ty::I128)],
+                            op: Op::Convert {
+                                op: ConvertOp::SExt,
+                                src: ValId(0),
+                                dst: Ty::I128,
+                            },
+                        },
+                        Inst {
+                            results: vec![(ValId(7), Ty::I128)],
+                            op: Op::Const(Constant::I128(1)),
+                        },
+                        Inst {
+                            results: vec![(ValId(8), Ty::I128)],
+                            op: Op::IntBin {
+                                op: IntBinOp::Add,
+                                lhs: ValId(6),
+                                rhs: ValId(7),
+                            },
+                        },
+                        Inst {
+                            results: vec![(ValId(9), Ty::I128)],
+                            op: Op::IntBin {
+                                op: IntBinOp::Sub,
+                                lhs: ValId(8),
+                                rhs: ValId(7),
+                            },
+                        },
+                        Inst {
+                            results: vec![(ValId(10), Ty::I64)],
+                            op: Op::Convert {
+                                op: ConvertOp::Trunc,
+                                src: ValId(9),
+                                dst: Ty::I64,
+                            },
+                        },
+                    ],
+                    term: Term::Return {
+                        vals: vec![ValId(10)],
+                    },
+                },
+            ],
+        }],
+    };
+
+    // Round-trip through `+++ sexp lir` before validating and running.
+    let encoded = sexp::to_string_pretty(&program);
+    let decoded = sexp::decode(&encoded).expect("decode sexp lir");
+    let validated = validate(&decoded).expect("validate lir");
+
+    let mut host = NoopHost;
+    assert_eq!(
+        run(&validated, FuncId(0), &[Scalar::I64(41)], &mut host).expect("hot path"),
+        Outcome::Returned(vec![Scalar::I64(41)])
+    );
+    assert_eq!(
+        run(&validated, FuncId(0), &[Scalar::I64(i64::MAX)], &mut host).expect("cold replay"),
+        Outcome::Returned(vec![Scalar::I64(i64::MAX)])
+    );
+}
+
+/// Demonstrates multi-return `⇥` error channel `(payload, err_tag)` + `StackSlot` I/O.
+#[test]
+fn multi_return_error_channel_and_stack_slot() {
+    let program = Program {
+        name: "div_error_channel".to_owned(),
+        data: vec![],
+        imports: vec![],
+        entries: vec![],
+        functions: vec![Function {
+            id: FuncId(0),
+            name: "divide".to_owned(),
+            sig: Sig {
+                params: vec![Ty::I64, Ty::I64],
+                rets: vec![Ty::I64, Ty::I32],
+                cc: CallConv::FaberFast,
+            },
+            section: None,
+            slots: vec![StackSlot {
+                id: SlotId(0),
+                size: 8,
+                align: 8,
+                kind: SlotKind::Local,
+            }],
+            blocks: vec![
+                Block {
+                    id: BlockId(0),
+                    hint: BlockHint::Normal,
+                    params: vec![(ValId(0), Ty::I64), (ValId(1), Ty::I64)],
+                    insts: vec![
+                        Inst {
+                            results: vec![(ValId(2), Ty::I64)],
+                            op: Op::Const(Constant::I64(0)),
+                        },
+                        Inst {
+                            results: vec![(ValId(3), Ty::I8)],
+                            op: Op::Cmp {
+                                op: CmpOp::Eq,
+                                lhs: ValId(1),
+                                rhs: ValId(2),
+                            },
+                        },
+                    ],
+                    term: Term::Branch {
+                        cond: ValId(3),
+                        then_bb: BlockId(1),
+                        then_args: vec![],
+                        else_bb: BlockId(2),
+                        else_args: vec![],
+                    },
+                },
+                Block {
+                    id: BlockId(1),
+                    hint: BlockHint::Cold,
+                    params: vec![],
+                    insts: vec![Inst {
+                        results: vec![(ValId(4), Ty::I32)],
+                        op: Op::Const(Constant::I32(1)),
+                    }],
+                    term: Term::Return {
+                        vals: vec![ValId(2), ValId(4)],
+                    },
+                },
+                Block {
+                    id: BlockId(2),
+                    hint: BlockHint::Normal,
+                    params: vec![],
+                    insts: vec![
+                        Inst {
+                            results: vec![(ValId(5), Ty::I64)],
+                            op: Op::IntBin {
+                                op: IntBinOp::SDivFloor,
+                                lhs: ValId(0),
+                                rhs: ValId(1),
+                            },
+                        },
+                        Inst {
+                            results: vec![(ValId(6), Ty::Ptr)],
+                            op: Op::StackAddr(SlotId(0)),
+                        },
+                        Inst {
+                            results: vec![],
+                            op: Op::Store {
+                                addr: ValId(6),
+                                offset: 0,
+                                val: ValId(5),
+                                flags: MemFlags::natural(),
+                            },
+                        },
+                        Inst {
+                            results: vec![(ValId(7), Ty::I64)],
+                            op: Op::Load {
+                                addr: ValId(6),
+                                offset: 0,
+                                ty: Ty::I64,
+                                flags: MemFlags::natural(),
+                            },
+                        },
+                        Inst {
+                            results: vec![(ValId(8), Ty::I32)],
+                            op: Op::Const(Constant::I32(0)),
+                        },
+                    ],
+                    term: Term::Return {
+                        vals: vec![ValId(7), ValId(8)],
+                    },
+                },
+            ],
+        }],
+    };
+
+    let validated = validate(&program).expect("validate lir");
+    let mut host = NoopHost;
+    // Flooring division: -7 / 2 == -4, err_tag == 0
+    assert_eq!(
+        run(
+            &validated,
+            FuncId(0),
+            &[Scalar::I64(-7), Scalar::I64(2)],
+            &mut host
+        )
+        .expect("ok divide"),
+        Outcome::Returned(vec![Scalar::I64(-4), Scalar::I32(0)])
+    );
+    // Divide by zero returns error tag 1 without trapping
+    assert_eq!(
+        run(
+            &validated,
+            FuncId(0),
+            &[Scalar::I64(7), Scalar::I64(0)],
+            &mut host
+        )
+        .expect("err divide"),
+        Outcome::Returned(vec![Scalar::I64(0), Scalar::I32(1)])
+    );
+}
+
+#[test]
+fn store_into_readonly_data_object_returns_invalid_memory_access() {
+    let program = Program {
+        name: "store_to_ro_data".to_owned(),
+        data: vec![DataObject {
+            id: DataId(0),
+            name: "lit".to_owned(),
+            align: 1,
+            readonly: true,
+            section: None,
+            bytes: vec![0x41, 0x42, 0x43, 0x44],
+        }],
+        imports: vec![],
+        entries: vec![],
+        functions: vec![Function {
+            id: FuncId(0),
+            name: "corrupt".to_owned(),
+            sig: Sig {
+                params: vec![],
+                rets: vec![],
+                cc: CallConv::FaberFast,
+            },
+            section: None,
+            slots: vec![],
+            blocks: vec![Block {
+                id: BlockId(0),
+                hint: BlockHint::Normal,
+                params: vec![],
+                insts: vec![
+                    Inst {
+                        results: vec![(ValId(0), Ty::Ptr)],
+                        op: Op::DataAddr(DataId(0)),
+                    },
+                    Inst {
+                        results: vec![(ValId(1), Ty::I8)],
+                        op: Op::Const(Constant::I8(0x5a)),
+                    },
+                    Inst {
+                        results: vec![],
+                        op: Op::Store {
+                            addr: ValId(0),
+                            offset: 0,
+                            val: ValId(1),
+                            flags: MemFlags::natural(),
+                        },
+                    },
+                ],
+                term: Term::Return { vals: vec![] },
+            }],
+        }],
+    };
+
+    let validated = validate(&program).expect("validate lir");
+    let mut host = NoopHost;
+    let err = run(&validated, FuncId(0), &[], &mut host).expect_err("must reject store to data");
+    assert!(matches!(err, OracleError::InvalidMemoryAccess { .. }));
+}
+
+#[test]
+fn zero_length_memzero_into_readonly_data_object_returns() {
+    let program = Program {
+        name: "memzero_len0_ro_data".to_owned(),
+        data: vec![DataObject {
+            id: DataId(0),
+            name: "lit".to_owned(),
+            align: 1,
+            readonly: true,
+            section: None,
+            bytes: vec![0x41, 0x42, 0x43, 0x44],
+        }],
+        imports: vec![],
+        entries: vec![],
+        functions: vec![Function {
+            id: FuncId(0),
+            name: "noop_zero".to_owned(),
+            sig: Sig {
+                params: vec![],
+                rets: vec![],
+                cc: CallConv::FaberFast,
+            },
+            section: None,
+            slots: vec![],
+            blocks: vec![Block {
+                id: BlockId(0),
+                hint: BlockHint::Normal,
+                params: vec![],
+                insts: vec![
+                    Inst {
+                        results: vec![(ValId(0), Ty::Ptr)],
+                        op: Op::DataAddr(DataId(0)),
+                    },
+                    Inst {
+                        results: vec![(ValId(1), Ty::I64)],
+                        op: Op::Const(Constant::I64(0)),
+                    },
+                    Inst {
+                        results: vec![],
+                        op: Op::MemZero {
+                            dst: ValId(0),
+                            len: ValId(1),
+                        },
+                    },
+                ],
+                term: Term::Return { vals: vec![] },
+            }],
+        }],
+    };
+
+    let validated = validate(&program).expect("validate lir");
+    let mut host = NoopHost;
+    assert_eq!(
+        run(&validated, FuncId(0), &[], &mut host).expect("zero-length memzero is a no-op"),
+        Outcome::Returned(vec![])
+    );
+}
+
+#[test]
+fn memzero_huge_length_returns_invalid_memory_access_without_panicking() {
+    let program = Program {
+        name: "memzero_oob".to_owned(),
+        data: vec![],
+        imports: vec![],
+        entries: vec![],
+        functions: vec![Function {
+            id: FuncId(0),
+            name: "huge_zero".to_owned(),
+            sig: Sig {
+                params: vec![],
+                rets: vec![],
+                cc: CallConv::FaberFast,
+            },
+            section: None,
+            slots: vec![StackSlot {
+                id: SlotId(0),
+                size: 8,
+                align: 8,
+                kind: SlotKind::Local,
+            }],
+            blocks: vec![Block {
+                id: BlockId(0),
+                hint: BlockHint::Normal,
+                params: vec![],
+                insts: vec![
+                    Inst {
+                        results: vec![(ValId(0), Ty::Ptr)],
+                        op: Op::StackAddr(SlotId(0)),
+                    },
+                    Inst {
+                        results: vec![(ValId(1), Ty::I64)],
+                        op: Op::Const(Constant::I64(i64::MAX)),
+                    },
+                    Inst {
+                        results: vec![],
+                        op: Op::MemZero {
+                            dst: ValId(0),
+                            len: ValId(1),
+                        },
+                    },
+                ],
+                term: Term::Return { vals: vec![] },
+            }],
+        }],
+    };
+
+    let validated = validate(&program).expect("validate lir");
+    let mut host = NoopHost;
+    let err = run(&validated, FuncId(0), &[], &mut host).expect_err("must reject oob memzero");
+    assert!(matches!(err, OracleError::InvalidMemoryAccess { .. }));
+}
+
+/// Canonical pointers are `Ptr <-> I64` and `PtrAdd` takes `I64`. `I32` forms are rejected.
+/// Validation accepts `MulOvf64`; a weaker consumer target reports it missing.
+#[test]
+fn canonical_ptr_bitcast_and_consumer_capability_report() {
+    let bitcast_ok = Program {
+        name: "wasm_ptr_bitcast".to_owned(),
+        data: vec![],
+        imports: vec![],
+        entries: vec![],
+        functions: vec![Function {
+            id: FuncId(0),
+            name: "ptr_roundtrip".to_owned(),
+            sig: Sig {
+                params: vec![Ty::Ptr],
+                rets: vec![Ty::I64],
+                cc: CallConv::FaberFast,
+            },
+            section: None,
+            slots: vec![],
+            blocks: vec![Block {
+                id: BlockId(0),
+                hint: BlockHint::Normal,
+                params: vec![(ValId(0), Ty::Ptr)],
+                insts: vec![Inst {
+                    results: vec![(ValId(1), Ty::I64)],
+                    op: Op::Convert {
+                        op: ConvertOp::Bitcast,
+                        src: ValId(0),
+                        dst: Ty::I64,
+                    },
+                }],
+                term: Term::Return {
+                    vals: vec![ValId(1)],
+                },
+            }],
+        }],
+    };
+
+    let validated = validate(&bitcast_ok).expect("ptr<->i64 bitcast valid");
+    let mut host = NoopHost;
+    assert_eq!(
+        run(
+            &validated,
+            FuncId(0),
+            &[Scalar::Ptr(0x1234_0000_0000)],
+            &mut host
+        )
+        .expect("run bitcast"),
+        Outcome::Returned(vec![Scalar::I64(0x1234_0000_0000)])
+    );
+
+    let mut bitcast_bad = bitcast_ok.clone();
+    bitcast_bad.functions[0].sig.rets = vec![Ty::I32];
+    bitcast_bad.functions[0].blocks[0].insts[0] = Inst {
+        results: vec![(ValId(1), Ty::I32)],
+        op: Op::Convert {
+            op: ConvertOp::Bitcast,
+            src: ValId(0),
+            dst: Ty::I32,
+        },
+    };
+    assert!(
+        validate(&bitcast_bad).is_err(),
+        "ptr<->i32 bitcast is invalid"
+    );
+
+    // `CallIndirect` carries an explicit call-site signature and round-trips through sexp.
+    let indirect_prog = Program {
+        name: "wasm_call_indirect".to_owned(),
+        data: vec![],
+        imports: vec![],
+        entries: vec![],
+        functions: vec![Function {
+            id: FuncId(0),
+            name: "dispatch".to_owned(),
+            sig: Sig {
+                params: vec![Ty::Ptr, Ty::I32],
+                rets: vec![Ty::I32],
+                cc: CallConv::FaberFast,
+            },
+            section: None,
+            slots: vec![],
+            blocks: vec![Block {
+                id: BlockId(0),
+                hint: BlockHint::Normal,
+                params: vec![(ValId(0), Ty::Ptr), (ValId(1), Ty::I32)],
+                insts: vec![Inst {
+                    results: vec![(ValId(2), Ty::I32)],
+                    op: Op::CallIndirect {
+                        callee: ValId(0),
+                        sig: Sig {
+                            params: vec![Ty::I32],
+                            rets: vec![Ty::I32],
+                            cc: CallConv::FaberFast,
+                        },
+                        args: vec![ValId(1)],
+                    },
+                }],
+                term: Term::Return {
+                    vals: vec![ValId(2)],
+                },
+            }],
+        }],
+    };
+    assert!(validate(&indirect_prog).is_ok());
+    let decoded = sexp::decode(&sexp::to_string_pretty(&indirect_prog)).expect("decode");
+    assert_eq!(decoded, indirect_prog);
+
+    // Validation accepts 64-bit `SMulOvf`. A consumer without the feature hears that by name.
+    let mul_ovf64 = Program {
+        name: "wasm_mul_ovf64".to_owned(),
+        data: vec![],
+        imports: vec![],
+        entries: vec![],
+        functions: vec![Function {
+            id: FuncId(0),
+            name: "mul64".to_owned(),
+            sig: Sig {
+                params: vec![Ty::I64, Ty::I64],
+                rets: vec![Ty::I64, Ty::I8],
+                cc: CallConv::FaberFast,
+            },
+            section: None,
+            slots: vec![],
+            blocks: vec![Block {
+                id: BlockId(0),
+                hint: BlockHint::Normal,
+                params: vec![(ValId(0), Ty::I64), (ValId(1), Ty::I64)],
+                insts: vec![Inst {
+                    results: vec![(ValId(2), Ty::I64), (ValId(3), Ty::I8)],
+                    op: Op::IntBinOvf {
+                        op: IntOvfOp::SMulOvf,
+                        lhs: ValId(0),
+                        rhs: ValId(1),
+                    },
+                }],
+                term: Term::Return {
+                    vals: vec![ValId(2), ValId(3)],
+                },
+            }],
+        }],
+    };
+    validate(&mul_ovf64).expect("validation accepts mul-ovf-64");
+    let weak = Target {
+        id: radix_lir::TargetId::new("weak-consumer"),
+        ptr_bytes: 8,
+        endian: radix_lir::Endian::Little,
+        stack_align: 16,
+        red_zone_bytes: 0,
+        simd_bytes: 0,
+        max_fast_returns: 2,
+        features: std::collections::BTreeSet::new(),
+    };
+    let report = radix_lir::capability::report(&mul_ovf64, &weak);
+    assert!(
+        report
+            .missing
+            .iter()
+            .any(|req| req.feature == Feature::MulOvf64)
+    );
+    assert!(report.render().contains("missing on weak-consumer"));
+    assert!(
+        radix_lir::capability::report(&mul_ovf64, &Target::aarch64_apple_darwin()).is_supported()
+    );
+}
+
+/// Verifies CFG dominance rejection, volatile MMIO + fence + section round-trip,
+/// and strict `PtrAdd` offset width checking.
+#[test]
+fn dominance_mem_flags_section_and_ptr_add_width() {
+    // Non-dominating sibling use: bb0 branches to bb1/bb2; bb2 defines v2; bb1 uses v2.
+    let bad_dom = Program {
+        name: "bad_dom".to_owned(),
+        data: vec![],
+        imports: vec![],
+        entries: vec![],
+        functions: vec![Function {
+            id: FuncId(0),
+            name: "bad_dom".to_owned(),
+            sig: Sig {
+                params: vec![Ty::I8],
+                rets: vec![Ty::I64],
+                cc: CallConv::FaberFast,
+            },
+            section: None,
+            slots: vec![],
+            blocks: vec![
+                Block {
+                    id: BlockId(0),
+                    hint: BlockHint::Normal,
+                    params: vec![(ValId(0), Ty::I8)],
+                    insts: vec![],
+                    term: Term::Branch {
+                        cond: ValId(0),
+                        then_bb: BlockId(1),
+                        then_args: vec![],
+                        else_bb: BlockId(2),
+                        else_args: vec![],
+                    },
+                },
+                Block {
+                    id: BlockId(1),
+                    hint: BlockHint::Normal,
+                    params: vec![],
+                    insts: vec![],
+                    term: Term::Return {
+                        vals: vec![ValId(2)],
+                    },
+                },
+                Block {
+                    id: BlockId(2),
+                    hint: BlockHint::Normal,
+                    params: vec![],
+                    insts: vec![Inst {
+                        results: vec![(ValId(2), Ty::I64)],
+                        op: Op::Const(Constant::I64(7)),
+                    }],
+                    term: Term::Return {
+                        vals: vec![ValId(2)],
+                    },
+                },
+            ],
+        }],
+    };
+    let dom_errs = validate(&bad_dom).expect_err("non-dominating use must fail");
+    assert!(dom_errs.iter().any(|e| matches!(
+        e,
+        ValidationError::UndefinedValue {
+            block: BlockId(1),
+            val: ValId(2),
+            ..
+        }
+    )));
+
+    // Volatile MMIO load/store + fence + linker sections round-trip. `PtrAdd` offset is `I64`.
+    let mmio = Program {
+        name: "mmio_demo".to_owned(),
+        data: vec![DataObject {
+            id: DataId(0),
+            name: "vectors".to_owned(),
+            align: 4,
+            readonly: true,
+            section: Some(".isr_vector".to_owned()),
+            bytes: vec![1, 2, 3, 4],
+        }],
+        imports: vec![],
+        entries: vec![],
+        functions: vec![Function {
+            id: FuncId(0),
+            name: "poll_reg".to_owned(),
+            sig: Sig {
+                params: vec![Ty::Ptr, Ty::I64],
+                rets: vec![Ty::I32],
+                cc: CallConv::FaberFast,
+            },
+            section: Some(".text.isr".to_owned()),
+            slots: vec![],
+            blocks: vec![Block {
+                id: BlockId(0),
+                hint: BlockHint::Normal,
+                params: vec![(ValId(0), Ty::Ptr), (ValId(1), Ty::I64)],
+                insts: vec![
+                    Inst {
+                        results: vec![(ValId(2), Ty::Ptr)],
+                        op: Op::PtrAdd {
+                            base: ValId(0),
+                            offset: ValId(1),
+                        },
+                    },
+                    Inst {
+                        results: vec![],
+                        op: Op::Fence(Ordering::AcqRel),
+                    },
+                    Inst {
+                        results: vec![(ValId(3), Ty::I32)],
+                        op: Op::Load {
+                            addr: ValId(2),
+                            offset: 0,
+                            ty: Ty::I32,
+                            flags: MemFlags::volatile(AlignFact::Natural),
+                        },
+                    },
+                ],
+                term: Term::Return {
+                    vals: vec![ValId(3)],
+                },
+            }],
+        }],
+    };
+    assert!(validate(&mmio).is_ok());
+    let decoded = sexp::decode(&sexp::to_string_pretty(&mmio)).expect("decode mmio sexp");
+    assert_eq!(decoded, mmio);
+    assert!(!sexp::to_string_pretty(&mmio).contains("(target"));
+
+    let mut bad_ptr_add = mmio.clone();
+    bad_ptr_add.functions[0].sig.params = vec![Ty::Ptr, Ty::I32];
+    bad_ptr_add.functions[0].blocks[0].params = vec![(ValId(0), Ty::Ptr), (ValId(1), Ty::I32)];
+    assert!(
+        validate(&bad_ptr_add).is_err(),
+        "i32 ptr.add offset is invalid"
+    );
+}
+
+/// One canonical `ValidatedLir` runs under both widths: `run` (8-byte) keeps the
+/// upper 32 bits of `Ptr <-> I64`, `PtrAdd`, and a stored `Ty::Ptr`;
+/// `run_for_target(&Target::wasm32())` (4-byte) narrows/zero-extends them.
+#[test]
+fn wasm32_run_for_target_narrows_ptr_bitcast_ptradd_and_load_store() {
+    let inst = |id: u32, ty: Ty, op: Op| Inst {
+        results: vec![(ValId(id), ty)],
+        op,
+    };
+    let program = Program {
+        name: "ptr_width_probe".to_owned(),
+        data: vec![],
+        imports: vec![],
+        entries: vec![],
+        functions: vec![Function {
+            id: FuncId(0),
+            name: "probe".to_owned(),
+            sig: Sig {
+                params: vec![Ty::I64],
+                rets: vec![Ty::I64, Ty::I64],
+                cc: CallConv::FaberFast,
+            },
+            section: None,
+            slots: vec![StackSlot {
+                id: SlotId(0),
+                size: 8,
+                align: 8,
+                kind: SlotKind::Local,
+            }],
+            blocks: vec![Block {
+                id: BlockId(0),
+                hint: BlockHint::Normal,
+                params: vec![(ValId(0), Ty::I64)],
+                insts: vec![
+                    inst(
+                        1,
+                        Ty::Ptr,
+                        Op::Convert {
+                            op: ConvertOp::Bitcast,
+                            src: ValId(0),
+                            dst: Ty::Ptr,
+                        },
+                    ),
+                    inst(
+                        2,
+                        Ty::I64,
+                        Op::Convert {
+                            op: ConvertOp::Bitcast,
+                            src: ValId(1),
+                            dst: Ty::I64,
+                        },
+                    ),
+                    inst(3, Ty::Ptr, Op::StackAddr(SlotId(0))),
+                    Inst {
+                        results: vec![],
+                        op: Op::Store {
+                            addr: ValId(3),
+                            offset: 0,
+                            val: ValId(1),
+                            flags: MemFlags::natural(),
+                        },
+                    },
+                    inst(
+                        4,
+                        Ty::Ptr,
+                        Op::Load {
+                            addr: ValId(3),
+                            offset: 0,
+                            ty: Ty::Ptr,
+                            flags: MemFlags::natural(),
+                        },
+                    ),
+                    inst(
+                        5,
+                        Ty::I64,
+                        Op::Convert {
+                            op: ConvertOp::Bitcast,
+                            src: ValId(4),
+                            dst: Ty::I64,
+                        },
+                    ),
+                    inst(6, Ty::I64, Op::Const(Constant::I64(0x1_0000_0004))),
+                    inst(
+                        7,
+                        Ty::Ptr,
+                        Op::PtrAdd {
+                            base: ValId(1),
+                            offset: ValId(6),
+                        },
+                    ),
+                    inst(
+                        8,
+                        Ty::I64,
+                        Op::Convert {
+                            op: ConvertOp::Bitcast,
+                            src: ValId(7),
+                            dst: Ty::I64,
+                        },
+                    ),
+                    inst(
+                        9,
+                        Ty::I64,
+                        Op::Convert {
+                            op: ConvertOp::Bitcast,
+                            src: ValId(3),
+                            dst: Ty::I64,
+                        },
+                    ),
+                ],
+                term: Term::Return {
+                    vals: vec![ValId(5), ValId(8)],
+                },
+            }],
+        }],
+    };
+    let validated = validate(&program).expect("canonical validate");
+    let input = 0x1234_0000_0000_0020i64;
+    let mut host = NoopHost;
+
+    let Outcome::Returned(canon) =
+        run(&validated, FuncId(0), &[Scalar::I64(input)], &mut host).expect("canonical run")
+    else {
+        panic!("canonical run must return");
+    };
+    assert_eq!(
+        canon[0],
+        Scalar::I64(input),
+        "8-byte Ptr->I64 keeps upper bits"
+    );
+    assert_eq!(
+        canon[1],
+        Scalar::I64(input.wrapping_add(0x1_0000_0004)),
+        "8-byte PtrAdd keeps upper bits"
+    );
+
+    let Outcome::Returned(narrowed) = run_for_target(
+        &validated,
+        &Target::wasm32(),
+        FuncId(0),
+        &[Scalar::I64(input)],
+        &mut host,
+    )
+    .expect("wasm32 run") else {
+        panic!("wasm32 run must return");
+    };
+    let low = i64::from(input as u32);
+    assert_eq!(
+        narrowed[0],
+        Scalar::I64(low),
+        "4-byte Ptr->I64 zero-extends and Load transfers 4 bytes"
+    );
+    assert_eq!(
+        narrowed[1],
+        Scalar::I64(low + 4),
+        "4-byte PtrAdd wraps offset to 32 bits"
+    );
+}

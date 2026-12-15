@@ -1,0 +1,543 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+import from "norma:kernel"
+
+# CUDA spanning probe: one data-parallel training step of a bias-free two-layer
+# ReLU MLP (linear, ReLU, linear, MSE), forward, backward and SGD update, each a
+# device kernel. prior work (feasibility of spreading one training step's
+# lanes across GPUs).
+#
+#   faber check --device cuda --partitions 2 radix/corpus/acceptance/span-train-probe
+#   faber run   --device cuda --stats-file S radix/corpus/acceptance/span-train-probe \
+#       -- <batch> <in> <hidden> <out> <chunks> <steps> <lr_micro>
+#
+# THE SHAPE. The batch is the lane domain: the forward and the backward
+# activation kernels run one lane per (sample, unit), so a split gives each
+# partition a band of the batch. The weights are replicated (every kernel reads
+# the whole weight matrix). The batch gradient is a reduction over samples,
+# written the one way a lane kernel can write it: a partial gradient per batch
+# CHUNK (`gw1`, `gw2`, lane domain [chunks, rows, cols], each lane summing its
+# chunk's samples in order), then an SGD kernel that sums the chunk partials in
+# fixed order c = 0, 1, ... and updates the weight (`upd_w1`, `upd_w2`).
+# `chunks` is a program argument, not the partition count: the same chunks give
+# the same summation order at every partition count, so the run at N = 1 and
+# at N = 2 must print the same bytes. With chunks equal to the partition count
+# each partition owns exactly one chunk.
+#
+# The loss is a whole-grid `reduce via sum` of the squared scaled residuals
+# (`d2`), the one cross-partition reduction that is a true partials gather.
+#
+# The program prints the loss before every step, then a checksum and sampled
+# entries of both trained weight matrices. `lr_micro` is the learning rate in
+# millionths (1000 is 0.001).
+#
+# COST. Every large tensor is filled by a device kernel (the input and target
+# below, the weights in the seeding block) and every number the program prints
+# beyond the loss history is reduced or sampled by a device kernel (`sum_w`,
+# `mix_w`, `pick_w`), so the host reads
+# back only the loss history, the four checksums and sixteen samples. No host
+# loop runs over a weight, the input or the target.
+#
+# Oracle (acceptance, self-checking): the program replays the same training
+# step on the host in f64 (`reference` below: seeds, forward, loss, backward
+# and SGD update, with the chunk partials summed over the whole batch) and
+# prints how many kernel values (each step's loss, the four weight checksums,
+# the sixteen sampled weights) lie outside `abs(got - want) <= kernel.ATOL + kernel.RTOL *
+# abs(want)`, the kernel tolerance (`norma:kernel`). A kernel rounds f32 after every
+# operation, may fuse a multiply into an add and may reorder a reduction, so
+# its last bits differ from the host's and the result is judged within
+# tolerance, never byte for byte. The stdout section below is the expected
+# verdict for the reference arguments `4 3 2 1 1 1 1000`, the same on every
+# device and partition count.
+# Reference batch=4 inputs=3 hidden=2 outputs=1 chunks=1 steps=1
+# lr_micro=1000 (one training step, one chunk, lr 1e-3). The CUDA
+# spanning oracle (`faber check --device cuda --partitions 2`) is the
+# case's planner oracle and stays pinned above; multi-chunk shapes
+# stay device-workflow.
+
+import from "norma:process"
+
+# --- weight seeding ----------------------------------------------------------
+#
+# The weights are written by a device kernel before the step loop. Inside the
+# loop the SGD update rewrites each weight in place and the forward kernels read
+# it again on the next step: a loop-carried dependency, which the device program
+# constructor orders by the host call order (an update's write reaches a forward
+# read only through the loop's carry).
+
+@ kernel
+@ public
+fn seed_w1<size K, size H>(mut tensor<f32, [K, H]> w, i32 salt) → void {
+    for from w at [k, j] thread lane let v {
+        w[[k, j]] ← ((k * 7 + j * 3 + salt) % 19 ↦ f32) * 0.010526316 - 0.1
+    }
+}
+
+@ kernel
+@ public
+fn seed_w2<size H, size N>(mut tensor<f32, [H, N]> w, i32 salt) → void {
+    for from w at [j, n] thread lane let v {
+        w[[j, n]] ← ((j * 7 + n * 3 + salt) % 23 ↦ f32) * 0.008695652 - 0.1
+    }
+}
+
+# Deterministic input and target fills (the same shape as the weight seeds). A
+# fill is written once, ahead of the step loop.
+
+@ kernel
+@ public
+fn seed_x<size B, size K>(tensor<f32, [B, K]> dom, mut tensor<f32, [B, K]> x) → void {
+    for from dom at [b, k] thread lane let v {
+        x[[b, k]] ← ((b * 7 + k * 3 + 1) % 17 ↦ f32) * 0.11764706 - 1.0
+    }
+}
+
+@ kernel
+@ public
+fn seed_y<size B, size N>(tensor<f32, [B, N]> dom, mut tensor<f32, [B, N]> y) → void {
+    for from dom at [b, n] thread lane let v {
+        y[[b, n]] ← ((b * 7 + n * 3 + 5) % 13 ↦ f32) * 0.07692308 - 0.5
+    }
+}
+
+# --- forward ---------------------------------------------------------------
+
+# a1[b, j] = relu(sum_k x[b, k] * w1[k, j]). The lane domain is a1 itself.
+@ kernel
+@ public
+fn fwd1<size B, size K, size H>(tensor<f32, [B, K]> x, tensor<f32, [K, H]> w1, mut tensor<f32, [B, H]> a1, i32 kk) → void {
+    for from a1 at [b, j] thread lane let e {
+        mut f32 acc ← 0.0
+
+        for exclusive kk let k {
+            acc ← acc + x[[b, k]] * w1[[k, j]]
+        }
+
+        a1[[b, j]] ← acc.maximum(0.0)
+    }
+}
+
+# d2[b, n] = dscale * (out - y), out = a1 . w2. The loss reads d2 back (below),
+# so no separate squared-residual tensor is written (and gathered).
+@ kernel
+@ public
+fn fwd2<size B, size H, size N>(tensor<f32, [B, H]> a1, tensor<f32, [H, N]> w2, tensor<f32, [B, N]> y, mut tensor<f32, [B, N]> d2, i32 hh, f32 dscale) → void {
+    for from y at [b, n] thread lane let t {
+        mut f32 acc ← 0.0
+
+        for exclusive hh let j {
+            acc ← acc + a1[[b, j]] * w2[[j, n]]
+        }
+
+        d2[[b, n]] ← (acc - t) * dscale
+    }
+}
+
+# Sum of squared d2: one whole-grid reduction (the host divides by dscale^2 and
+# the element count to get the mean squared error).
+@ kernel
+@ public
+fn loss_sum<size B, size N, size S>(tensor<f32, [B, N]> d2, mut tensor<f32, [S]> out, i32 slot) → void {
+    out[slot] ← reduce via sum from d2 at [b, n] thread lane let v {
+        return v * v
+    }
+}
+
+# --- backward ----------------------------------------------------------------
+
+# d1[b, j] = relu'(a1[b, j]) * sum_n d2[b, n] * w2[j, n].
+@ kernel
+@ public
+fn bwd1<size B, size H, size N>(tensor<f32, [B, N]> d2, tensor<f32, [H, N]> w2, tensor<f32, [B, H]> a1, mut tensor<f32, [B, H]> d1, i32 nn) → void {
+    for from a1 at [b, j] thread lane let h {
+        mut f32 acc ← 0.0
+
+        for exclusive nn let n {
+            acc ← acc + d2[[b, n]] * w2[[j, n]]
+        }
+
+        if h ≻ 0.0 {
+            d1[[b, j]] ← acc
+        }
+        else {
+            d1[[b, j]] ← 0.0
+        }
+    }
+}
+
+# gw2[c, j, n] = sum over the rows of chunk c of a1[b, j] * d2[b, n].
+@ kernel
+@ public
+fn gw2<size C, size B, size H, size N>(tensor<f32, [B, H]> a1, tensor<f32, [B, N]> d2, mut tensor<f32, [C, H, N]> g, i32 rows) → void {
+    for from g at [c, j, n] thread lane let e {
+        mut f32 acc ← 0.0
+
+        for exclusive rows let t {
+            let i32 b ← c * rows + t
+            acc ← acc + a1[[b, j]] * d2[[b, n]]
+        }
+
+        g[[c, j, n]] ← acc
+    }
+}
+
+# gw1[c, k, j] = sum over the rows of chunk c of x[b, k] * d1[b, j].
+@ kernel
+@ public
+fn gw1<size C, size B, size K, size H>(tensor<f32, [B, K]> x, tensor<f32, [B, H]> d1, mut tensor<f32, [C, K, H]> g, i32 rows) → void {
+    for from g at [c, k, j] thread lane let e {
+        mut f32 acc ← 0.0
+
+        for exclusive rows let t {
+            let i32 b ← c * rows + t
+            acc ← acc + x[[b, k]] * d1[[b, j]]
+        }
+
+        g[[c, k, j]] ← acc
+    }
+}
+
+# --- SGD update: the chunk partials combine in fixed order -------------------
+
+@ kernel
+@ public
+fn upd_w1<size C, size K, size H>(tensor<f32, [C, K, H]> g, mut tensor<f32, [K, H]> w, i32 chunks, f32 lr) → void {
+    for from w at [k, j] thread lane let v {
+        mut f32 acc ← 0.0
+
+        for exclusive chunks let c {
+            acc ← acc + g[[c, k, j]]
+        }
+
+        w[[k, j]] ← v - lr * acc
+    }
+}
+
+@ kernel
+@ public
+fn upd_w2<size C, size H, size N>(tensor<f32, [C, H, N]> g, mut tensor<f32, [H, N]> w, i32 chunks, f32 lr) → void {
+    for from w at [j, n] thread lane let v {
+        mut f32 acc ← 0.0
+
+        for exclusive chunks let c {
+            acc ← acc + g[[c, j, n]]
+        }
+
+        w[[j, n]] ← v - lr * acc
+    }
+}
+
+# --- readback: checksums and samples, reduced on the device -----------------
+
+# out[slot] = sum of the weight; out[slot + 1] = sum of weight * (1 + flat % 7),
+# flat = row * cols + col. Both are whole-grid reductions (kernels run f32; the
+# reduction order is fixed, so the sum is the same bytes at every partition
+# count).
+@ kernel
+@ public
+fn sum_w<size R, size C, size S>(tensor<f32, [R, C]> w, mut tensor<f32, [S]> out, i32 slot) → void {
+    out[slot] ← reduce via sum from w at [r, c] thread lane let v {
+        return v
+    }
+}
+
+@ kernel
+@ public
+fn mix_w<size R, size C, size S>(tensor<f32, [R, C]> w, mut tensor<f32, [S]> out, i32 slot, i32 cols) → void {
+    out[slot] ← reduce via sum from w at [r, c] thread lane let v {
+        return v * ((1 + (r * cols + c) % 7) ↦ f32)
+    }
+}
+
+# out[slot] = w[flat / cols, flat % cols], picked by a whole-grid sum in which every other
+# element contributes zero (exact: one nonzero term). A computed gather index
+# would be an unproven kernel index.
+@ kernel
+@ public
+fn pick_w<size R, size C, size S>(tensor<f32, [R, C]> w, mut tensor<f32, [S]> out, i32 slot, i32 cols, i32 flat) → void {
+    out[slot] ← reduce via sum from w at [r, c] thread lane let v {
+        return when r * cols + c ≡ flat then v else (0.0 ↦ f32)
+    }
+}
+
+fn outside(f64 got, f64 want) → int {
+    if (got - want).abs() ≻ kernel.ATOL + kernel.RTOL * want.abs() then return 1
+
+    return 0
+}
+
+# The host f64 replay of the training step: the loss before each step, then the
+# trained w1 (inputs x hidden) and w2 (hidden x outputs), row-major, in one list.
+fn reference(int batch, int inputs, int hidden, int outputs, int steps, f64 lr) → list<f64> {
+    mut list<f64> x ← []
+
+    for exclusive batch let b {
+        for exclusive inputs let k {
+            x.append(((b * 7 + k * 3 + 1) % 17 ↦ f64) * 0.11764706 - 1.0)
+        }
+    }
+
+    mut list<f64> y ← []
+
+    for exclusive batch let b {
+        for exclusive outputs let n {
+            y.append(((b * 7 + n * 3 + 5) % 13 ↦ f64) * 0.07692308 - 0.5)
+        }
+    }
+
+    mut list<f64> w1 ← []
+
+    for exclusive inputs let k {
+        for exclusive hidden let j {
+            w1.append(((k * 7 + j * 3 + 3) % 19 ↦ f64) * 0.010526316 - 0.1)
+        }
+    }
+
+    mut list<f64> w2 ← []
+
+    for exclusive hidden let j {
+        for exclusive outputs let n {
+            w2.append(((j * 7 + n * 3 + 7) % 23 ↦ f64) * 0.008695652 - 0.1)
+        }
+    }
+
+    let f64 dscale ← 2.0 / (batch * outputs ↦ f64)
+    mut list<f64> out ← []
+
+    for exclusive steps let step {
+        mut list<f64> a1 ← []
+
+        for exclusive batch let b {
+            for exclusive hidden let j {
+                mut f64 acc ← 0.0
+
+                for exclusive inputs let k {
+                    acc ← acc + x[b * inputs + k] * w1[k * hidden + j]
+                }
+
+                if acc ≻ 0.0 {
+                    a1.append(acc)
+                }
+                else {
+                    a1.append(0.0)
+                }
+            }
+        }
+
+        mut list<f64> d2 ← []
+        mut f64 loss ← 0.0
+
+        for exclusive batch let b {
+            for exclusive outputs let n {
+                mut f64 acc ← 0.0
+
+                for exclusive hidden let j {
+                    acc ← acc + a1[b * hidden + j] * w2[j * outputs + n]
+                }
+
+                let f64 d ← (acc - y[b * outputs + n]) * dscale
+                d2.append(d)
+                loss ← loss + d * d
+            }
+        }
+
+        out.append(loss / (dscale * dscale * (batch * outputs ↦ f64)))
+        mut list<f64> d1 ← []
+
+        for exclusive batch let b {
+            for exclusive hidden let j {
+                mut f64 acc ← 0.0
+
+                for exclusive outputs let n {
+                    acc ← acc + d2[b * outputs + n] * w2[j * outputs + n]
+                }
+
+                if a1[b * hidden + j] ≻ 0.0 {
+                    d1.append(acc)
+                }
+                else {
+                    d1.append(0.0)
+                }
+            }
+        }
+
+        mut list<f64> g2 ← []
+
+        for exclusive hidden let j {
+            for exclusive outputs let n {
+                mut f64 acc ← 0.0
+
+                for exclusive batch let b {
+                    acc ← acc + a1[b * hidden + j] * d2[b * outputs + n]
+                }
+
+                g2.append(acc)
+            }
+        }
+
+        mut list<f64> g1 ← []
+
+        for exclusive inputs let k {
+            for exclusive hidden let j {
+                mut f64 acc ← 0.0
+
+                for exclusive batch let b {
+                    acc ← acc + x[b * inputs + k] * d1[b * hidden + j]
+                }
+
+                g1.append(acc)
+            }
+        }
+
+        for exclusive inputs * hidden let q {
+            w1[q] ← w1[q] - lr * g1[q]
+        }
+
+        for exclusive hidden * outputs let q {
+            w2[q] ← w2[q] - lr * g2[q]
+        }
+    }
+
+    for exclusive inputs * hidden let q {
+        out.append(w1[q])
+    }
+
+    for exclusive hidden * outputs let q {
+        out.append(w2[q])
+    }
+
+    return out
+}
+
+@ cli { name = "span-train-probe" }
+@ operand { type = int, binding = batch }
+@ operand { type = int, binding = inputs }
+@ operand { type = int, binding = hidden }
+@ operand { type = int, binding = outputs }
+@ operand { type = int, binding = chunks }
+@ operand { type = int, binding = steps }
+@ operand { type = int, binding = lr_micro }
+main args args {
+    let int batch ← args.batch
+    let int inputs ← args.inputs
+    let int hidden ← args.hidden
+    let int outputs ← args.outputs
+    let int chunks ← args.chunks
+    let int steps ← args.steps
+    let f32 lr ← (args.lr_micro ↦ f32) * 0.000001
+    let size B ← batch
+    let size K ← inputs
+    let size H ← hidden
+    let size N ← outputs
+    let size C ← chunks
+    let size S ← steps
+    let int rows ← batch / chunks
+    let f32 dscale ← 2.0 ÷ (batch * outputs ↦ f32)
+
+    mut tensor<f32, [size B, size K]> x ← tf32[size B, size K] {}
+    mut tensor<f32, [size B, size N]> y ← tf32[size B, size N] {}
+    mut tensor<f32, [size K, size H]> w1 ← tf32[size K, size H] {}
+    mut tensor<f32, [size H, size N]> w2 ← tf32[size H, size N] {}
+    mut tensor<f32, [size B, size H]> a1 ← tf32[size B, size H] {}
+    mut tensor<f32, [size B, size H]> d1 ← tf32[size B, size H] {}
+    mut tensor<f32, [size B, size N]> d2 ← tf32[size B, size N] {}
+    mut tensor<f32, [size C, size K, size H]> g1 ← tf32[size C, size K, size H] {}
+    mut tensor<f32, [size C, size H, size N]> g2 ← tf32[size C, size H, size N] {}
+    let i32 kk ← inputs ↦ i32
+    let i32 hh ← hidden ↦ i32
+    let i32 nn ← outputs ↦ i32
+    let i32 rr ← rows ↦ i32
+    let i32 cc ← chunks ↦ i32
+
+    let tensor<f32, [size B, size K]> zx ← tf32[size B, size K] {}
+    let tensor<f32, [size B, size N]> zy ← tf32[size B, size N] {}
+    mut tensor<f32, [size S]> history ← tf32[size S] {}
+    mut tensor<f32, [4]> sums ← tf32[4] {}
+    mut tensor<f32, [8]> samples1 ← tf32[8] {}
+    mut tensor<f32, [8]> samples2 ← tf32[8] {}
+
+    do device {
+        seed_x(zx, mut x)
+        seed_y(zy, mut y)
+        seed_w1(mut w1, 3)
+        seed_w2(mut w2, 7)
+
+        for exclusive S let step {
+            fwd1(x, w1, mut a1, kk)
+            fwd2(a1, w2, y, mut d2, hh, dscale)
+            loss_sum(d2, mut history, step ↦ i32)
+            bwd1(d2, w2, a1, mut d1, nn)
+            gw2(a1, d2, mut g2, rr)
+            gw1(x, d1, mut g1, rr)
+            upd_w1(g1, mut w1, cc, lr)
+            upd_w2(g2, mut w2, cc, lr)
+        }
+
+        sum_w(w1, mut sums, 0)
+        mix_w(w1, mut sums, 1, hh)
+        sum_w(w2, mut sums, 2)
+        mix_w(w2, mut sums, 3, nn)
+
+        for exclusive 8 let s {
+            pick_w(w1, mut samples1, s ↦ i32, hh, (s * 37 % K * H + s * 101 % H) ↦ i32)
+            pick_w(w2, mut samples2, s ↦ i32, nn, (s * 53 % H * N + s * 29 % N) ↦ i32)
+        }
+    }
+    catch err {
+        console.out ⇇ "§\n"( "span-train-probe: kernel failure during the run")
+        process.exit_process(1)
+    }
+
+    let list<f64> want ← reference(batch, inputs, hidden, outputs, steps, (args.lr_micro ↦ f64) * 0.000001)
+    let f64 mean_scale ← (batch * outputs ↦ f64) * ((dscale ↦ f64) * (dscale ↦ f64))
+    mut int bad_loss ← 0
+
+    for exclusive steps let step {
+        bad_loss ← bad_loss + outside((history[[step]] ↦ f64) / mean_scale, want[step])
+    }
+
+    let int w1_at ← steps
+    let int w2_at ← steps + inputs * hidden
+    mut f64 want_w1_sum ← 0.0
+    mut f64 want_w1_mix ← 0.0
+
+    for exclusive inputs * hidden let flat {
+        want_w1_sum ← want_w1_sum + want[w1_at + flat]
+        want_w1_mix ← want_w1_mix + want[w1_at + flat] * ((1 + flat % 7) ↦ f64)
+    }
+
+    mut f64 want_w2_sum ← 0.0
+    mut f64 want_w2_mix ← 0.0
+
+    for exclusive hidden * outputs let flat {
+        want_w2_sum ← want_w2_sum + want[w2_at + flat]
+        want_w2_mix ← want_w2_mix + want[w2_at + flat] * ((1 + flat % 7) ↦ f64)
+    }
+
+    mut int bad_sums ← 0
+    bad_sums ← bad_sums + outside(sums[[0]] ↦ f64, want_w1_sum)
+    bad_sums ← bad_sums + outside(sums[[1]] ↦ f64, want_w1_mix)
+    bad_sums ← bad_sums + outside(sums[[2]] ↦ f64, want_w2_sum)
+    bad_sums ← bad_sums + outside(sums[[3]] ↦ f64, want_w2_mix)
+    mut int bad_samples ← 0
+
+    for exclusive 8 let s {
+        let int at1 ← s * 37 % inputs * hidden + s * 101 % hidden
+        let int at2 ← s * 53 % hidden * outputs + s * 29 % outputs
+        bad_samples ← bad_samples + outside(samples1[[s]] ↦ f64, want[w1_at + at1])
+        bad_samples ← bad_samples + outside(samples2[[s]] ↦ f64, want[w2_at + at2])
+    }
+
+    console.out ⇇ "§\n"( "loss_outside_tolerance §"(bad_loss))
+    console.out ⇇ "§\n"( "weight_sums_outside_tolerance §"(bad_sums))
+    console.out ⇇ "§\n"( "weight_samples_outside_tolerance §"(bad_samples))
+}
+
++++ text stdout
+loss_outside_tolerance 0
+weight_sums_outside_tolerance 0
+weight_samples_outside_tolerance 0

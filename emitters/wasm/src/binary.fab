@@ -1,0 +1,295 @@
++++ toml
+locale = "en"
+
++++ faber
+# WebAssembly 1.0 binary encoder: ULEB128, SLEB128, IEEE-754 f64 bits,
+# UTF-8 names, section framing, and `list<b8>` conversion.
+
+# WebAssembly value types
+@ public
+const int VAL_I32 = 0x7F
+@ public
+const int VAL_I64 = 0x7E
+@ public
+const int VAL_F32 = 0x7D
+@ public
+const int VAL_F64 = 0x7C
+@ public
+const int BLOCK_VOID = 0x40
+
+# Section IDs
+@ public
+const int SEC_TYPE = 1
+@ public
+const int SEC_IMPORT = 2
+@ public
+const int SEC_FUNCTION = 3
+@ public
+const int SEC_MEMORY = 5
+@ public
+const int SEC_EXPORT = 7
+@ public
+const int SEC_CODE = 10
+@ public
+const int SEC_DATA = 11
+
+# Export / import descriptor kinds
+@ public
+const int KIND_FUNC = 0x00
+@ public
+const int KIND_MEM = 0x02
+
+# Control instructions
+@ public
+const int OP_UNREACHABLE = 0x00
+@ public
+const int OP_NOP = 0x01
+@ public
+const int OP_BLOCK = 0x02
+@ public
+const int OP_LOOP = 0x03
+@ public
+const int OP_IF = 0x04
+@ public
+const int OP_ELSE = 0x05
+@ public
+const int OP_END = 0x0B
+@ public
+const int OP_BR = 0x0C
+@ public
+const int OP_BR_IF = 0x0D
+@ public
+const int OP_RETURN = 0x0F
+@ public
+const int OP_CALL = 0x10
+@ public
+const int OP_DROP = 0x1A
+
+# Variable instructions
+@ public
+const int OP_LOCAL_GET = 0x20
+@ public
+const int OP_LOCAL_SET = 0x21
+@ public
+const int OP_LOCAL_TEE = 0x22
+
+# Constants
+@ public
+const int OP_I32_CONST = 0x41
+@ public
+const int OP_I64_CONST = 0x42
+@ public
+const int OP_F64_CONST = 0x44
+
+# Numeric comparisons & ops
+@ public
+const int OP_I32_EQZ = 0x45
+@ public
+const int OP_I32_EQ = 0x46
+@ public
+const int OP_I32_NE = 0x47
+@ public
+const int OP_I32_LT_S = 0x48
+@ public
+const int OP_I32_GT_S = 0x4A
+@ public
+const int OP_I32_LE_S = 0x4C
+@ public
+const int OP_I32_GE_S = 0x4E
+@ public
+const int OP_I32_AND = 0x71
+@ public
+const int OP_I32_OR = 0x72
+@ public
+const int OP_I32_XOR = 0x73
+
+@ public
+const int OP_I64_EQZ = 0x50
+@ public
+const int OP_I64_EQ = 0x51
+@ public
+const int OP_I64_NE = 0x52
+@ public
+const int OP_I64_LT_S = 0x53
+@ public
+const int OP_I64_GT_S = 0x55
+@ public
+const int OP_I64_LE_S = 0x57
+@ public
+const int OP_I64_GE_S = 0x59
+
+@ public
+const int OP_F64_EQ = 0x61
+@ public
+const int OP_F64_NE = 0x62
+@ public
+const int OP_F64_LT = 0x63
+@ public
+const int OP_F64_GT = 0x64
+@ public
+const int OP_F64_LE = 0x65
+@ public
+const int OP_F64_GE = 0x66
+
+@ public
+const int OP_I64_ADD = 0x7C
+@ public
+const int OP_I64_SUB = 0x7D
+@ public
+const int OP_I64_MUL = 0x7E
+@ public
+const int OP_I64_DIV_S = 0x7F
+@ public
+const int OP_I64_REM_S = 0x81
+@ public
+const int OP_I64_AND = 0x83
+@ public
+const int OP_I64_OR = 0x84
+@ public
+const int OP_I64_XOR = 0x85
+@ public
+const int OP_I64_SHL = 0x86
+@ public
+const int OP_I64_SHR_S = 0x87
+@ public
+const int OP_I64_SHR_U = 0x88
+@ public
+const int OP_I64_LT_U = 0x54
+
+@ public
+const int OP_F64_NEG = 0x9A
+@ public
+const int OP_F64_ADD = 0xA0
+@ public
+const int OP_F64_SUB = 0xA1
+@ public
+const int OP_F64_MUL = 0xA2
+@ public
+const int OP_F64_DIV = 0xA3
+
+# Conversions
+@ public
+const int OP_I32_WRAP_I64 = 0xA7
+@ public
+const int OP_I64_TRUNC_F64_S = 0xB0
+@ public
+const int OP_I64_EXTEND_I32_S = 0xAC
+@ public
+const int OP_I64_REINTERPRET_F64 = 0xBD
+@ public
+const int OP_F64_REINTERPRET_I64 = 0xBF
+@ public
+const int OP_F64_CONVERT_I64_S = 0xB9
+
+@ public
+fn append_bytes(mut list<int> dst, list<int> src) → void {
+    for from src let b {
+        dst.append(b ∧ 0xFF)
+    }
+}
+
+@ public
+fn write_u32(mut list<int> out, int val) → void {
+    mut int v ← val
+
+    for ∞ {
+        mut int b ← v ∧ 0x7F
+        v ← (v ⇒ 7) ∧ 0x01FFFFFF
+
+        if v ≢ 0 {
+            b ← b ∨ 0x80
+        }
+
+        out.append(b)
+
+        if v ≡ 0 then break
+    }
+}
+
+@ public
+fn write_i64(mut list<int> out, int val) → void {
+    mut int v ← val
+
+    for ∞ {
+        mut int b ← v ∧ 0x7F
+        v ← v ⇒ 7
+        let bool sign_bit ← (b ∧ 0x40) ≢ 0
+        let bool done ← (v ≡ 0 and ¬sign_bit) or (v ≡ -1 and sign_bit)
+
+        if ¬done {
+            b ← b ∨ 0x80
+        }
+
+        out.append(b)
+
+        if done then break
+    }
+}
+
+@ public
+fn write_i32(mut list<int> out, int val) → void {
+    write_i64(mut out, val)
+}
+
+@ public
+fn write_f64_bits(mut list<int> out, int bits) → void {
+    mut int shift ← 0
+
+    for range 0 ‥ 8 let ? {
+        out.append((bits ⇒ shift) ∧ 0xFF)
+        shift ← shift + 8
+    }
+}
+
+@ public
+fn string_utf8_bytes(string s) → list<int> {
+    let list<b8> raw ← s ↦ list<b8>
+    mut list<int> out ← []
+
+    for from raw let b {
+        let u8 u ← b ↦ u8
+        let int v ← u ↦ int ⊥ 0
+        out.append(v ∧ 0xFF)
+    }
+
+    return out
+}
+
+@ public
+fn write_name(mut list<int> out, string s) → void {
+    let list<int> raw ← string_utf8_bytes(s)
+    write_u32(mut out, raw.length())
+    append_bytes(mut out, raw)
+}
+
+@ public
+fn write_section(mut list<int> out, int section_id, list<int> payload) → void {
+    out.append(section_id ∧ 0xFF)
+    write_u32(mut out, payload.length())
+    append_bytes(mut out, payload)
+}
+
+@ public
+fn write_header(mut list<int> out) → void {
+    # Magic "\0asm" + version 1
+    out.append(0x00)
+    out.append(0x61)
+    out.append(0x73)
+    out.append(0x6D)
+    out.append(0x01)
+    out.append(0x00)
+    out.append(0x00)
+    out.append(0x00)
+}
+
+@ public
+fn to_b8_list(list<int> raw) → list<b8> {
+    mut list<b8> out ← []
+
+    for from raw let v {
+        let u8 u ← (v ∧ 0xFF) ↦ u8 ⊥ 0
+        out.append(u ↦ b8)
+    }
+
+    return out
+}

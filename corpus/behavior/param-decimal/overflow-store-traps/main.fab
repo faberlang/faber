@@ -1,0 +1,20 @@
++++ toml
+origin = "issue 5613"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let decimal[8, 2] a ← 1.00
+    let decimal[8, 2] b ← 0.50
+    # 1.50 exceeds decimal[8, 2] carrier max 1.27 -> must trap at store
+    let decimal[8, 2] overflow ← a + b
+    console.out ⇇ "§\n"(overflow)
+}

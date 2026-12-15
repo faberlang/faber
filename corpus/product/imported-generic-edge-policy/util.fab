@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+fn resolve_shift<via P>(tf32[3] source) → list<f32> {
+    return source.shift([1]).edge<via P>().flatten()
+}

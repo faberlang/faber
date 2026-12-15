@@ -1,0 +1,20 @@
++++ toml
+origin = "issue 12499"
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "NaN does not fit in `saturating<f32>` (declaration of `y`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Dynamic runtime initialization of saturating<f32> from a dynamic NaN must trap.
+main {
+    let saturating<f32> input ← 1.0
+    let saturating<f32> y ← input * NaN
+    console.out ⇇ "§\n"(y)
+}

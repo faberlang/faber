@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+summary = "An out-of-range indexed gather faults at the selected axis."
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor gather id 3 is out of range for table rows 3"
+
+[case.targets.interpreter]
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ radix { lane = "air" }
+fn pick(tf32[2, 3] x, tensor<i32, [1]> ids) → tf32[2, 1] {
+    return x.gather(axis 1, ids)
+}
+
+main {
+    let tf32[2, 3] x ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ tensor<f32, [2, 3]>
+    let tf32[2, 1] y ← pick(x, [3] ↦ tensor<i32, [1]>)
+    console.out ⇇ "§\n"( y[[0, 0]])
+}

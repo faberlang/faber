@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/record_literal_test.rs::destructuring_rest_is_a_record"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The rest of a destructuring binding is itself a record of the leftover
+# fields.
+main {
+    let record<loss: f32, steps: int> metrics ← record<loss: f32, steps: int> { loss ← 3.0, steps ← 4 }
+    let {loss, rest leftover} ← metrics
+    console.out ⇇ "§\n"(leftover.steps)
+    console.out ⇇ "§\n"(leftover)
+}
+
++++ text stdout
+4
+{ steps = 4 }

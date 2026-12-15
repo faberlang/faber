@@ -1,0 +1,7 @@
++++ toml
+locale = "zh-Hant"
+diagnostics = ["E0355"]
+
++++ faber
+@ json
+類型 Probe {}

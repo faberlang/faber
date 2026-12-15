@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/list_extend_test.rs::extende_inside_a_loop_over_its_receiver_is_a_shape_change"
+locale = "la"
+diagnostics = ["E1192"]
+
++++ faber
+incipit {
+    varia lista<numerus> xs ← vacua
+    sit lista<numerus> ys ← vacua
+
+    itera ex xs sit x {
+        xs.extende(ys)
+    }
+}

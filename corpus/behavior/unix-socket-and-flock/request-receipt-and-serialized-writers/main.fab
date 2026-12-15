@@ -1,0 +1,197 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Unix-domain socket request/receipt round trip and contended advisory flock
+# serializing two OS writers around durable atomic file replacement.
+#
+# Covers:
+# - AF_UNIX connect to a missing socket path (NotFound), occupied and stale
+#   bind refusals (AddrInUse; bind never unlinks), JSON request/receipt round
+#   trip, and EOF as none.
+# - Contended advisory flock across two processes: writer A holds LOCK_EX and
+#   blocks writer B (TimedOut on short probe), then writer B blocks in
+#   lock.with_lock until writer A durably writes and unlocks, then reads writer
+#   A's output and durably writes the combined state.
+# - lock.with_lock release on normal scope exit and on a propagated fault.
+import from "norma:fault"
+
+import from "norma:fs"
+
+import from "norma:fs/lock"
+
+import from "norma:net/unix"
+
+import from "norma:process"
+
+import from "norma:time"
+
+main {
+    let string dir ← fs.temp_dir()
+    let string run ← fs.join([dir, "behavior-unix-flock-§"(process.pid())])
+    fs.create_dir(run)
+
+    # 1. AF_UNIX missing path, occupied path, request/receipt round trip, stale path.
+    let string missing_sock ← fs.join([run, "missing.sock"])
+    mut bool missing_refused ← false
+
+    do {
+        unix.connect_unix(missing_sock)
+        assert false panic "connect to a missing unix socket succeeded"
+    }
+    catch err {
+        match err {
+            case fault.NotFound let path {
+                assert path ≡ missing_sock
+                missing_refused ← true
+            }
+            default {
+                assert false panic "missing-socket fault was not NotFound"
+            }
+        }
+    }
+
+    assert missing_refused
+    let string sock_path ← fs.join([run, "edge.sock"])
+    let unix.Listener server ← unix.listen_unix(sock_path)
+    assert server.id ≻ 0
+    mut bool occupied_refused ← false
+
+    do {
+        unix.listen_unix(sock_path)
+        assert false panic "second bind on a live unix socket succeeded"
+    }
+    catch err {
+        match err {
+            case fault.AddrInUse let bound {
+                assert bound ≡ sock_path
+                occupied_refused ← true
+            }
+            default {
+                assert false panic "occupied-socket fault was not AddrInUse"
+            }
+        }
+    }
+
+    assert occupied_refused
+    let unix.Socket client ← unix.connect_unix(sock_path)
+    let unix.Socket peer ← server.accept()
+    let string req_text ← «{"op":"verify","rule":"allow"}»
+    let list<b8> req_bytes ← req_text ↦ list<b8>
+    client.write_bytes(req_bytes)
+    let list<b8> got_req ← peer.read_bytes(req_bytes.length()) ⁇ ||
+    assert got_req ↦ string ⊥ "" ≡ req_text
+    let string receipt_text ← «{"ok":true}»
+    let list<b8> receipt_bytes ← receipt_text ↦ list<b8>
+    peer.write_bytes(receipt_bytes)
+    let list<b8> got_receipt ← client.read_bytes(receipt_bytes.length()) ⁇ ||
+    assert got_receipt ↦ string ⊥ "" ≡ receipt_text
+    client.close()
+    let list<b8> ∪ none eof ← peer.read_bytes(1)
+    assert eof ⊨ none
+    peer.close()
+    server.close()
+    mut bool stale_refused ← false
+
+    do {
+        unix.listen_unix(sock_path)
+        assert false panic "bind on a stale unix socket succeeded"
+    }
+    catch err {
+        match err {
+            case fault.AddrInUse let bound {
+                assert bound ≡ sock_path
+                stale_refused ← true
+            }
+            default {
+                assert false panic "stale-socket fault was not AddrInUse"
+            }
+        }
+    }
+
+    assert stale_refused
+    fs.delete(sock_path)
+
+    # 2. Contended advisory lock serializing two writers (child writer A + parent writer B).
+    let string lock_path ← fs.join([run, "state.lock"])
+    let string data_path ← fs.join([run, "state.txt"])
+    let string ready_path ← fs.join([run, "writer-a.ready"])
+    let string go_path ← fs.join([run, "writer-a.go"])
+    let string writer_a_script ← «import fcntl, os, sys, time↵lock_p, data_p, ready_p, go_p = sys.argv[1:5]↵f = open(lock_p, "a+")↵fcntl.flock(f.fileno(), fcntl.LOCK_EX)↵tmp_r = ready_p + ".tmp"↵with open(tmp_r, "w") as r:↵    r.write("1")↵os.replace(tmp_r, ready_p)↵deadline = time.monotonic() + 5.0↵while not os.path.exists(go_p):↵    if time.monotonic() >= deadline:↵        sys.exit(2)↵    time.sleep(0.005)↵tmp_d = data_p + ".tmp"↵with open(tmp_d, "w") as out:↵    out.write("writer-a\n")↵    out.flush()↵    os.fsync(out.fileno())↵os.replace(tmp_d, data_p)↵fcntl.flock(f.fileno(), fcntl.LOCK_UN)↵f.close()↵»
+    let process.Subprocess writer_a ← process.spawn(["python3", "-c", writer_a_script, lock_path, data_path, ready_path, go_path])
+    mut int waited ← 0
+
+    for ∞ while waited ≺ 500 and fs.exists(ready_path) ≡ false {
+        time.sleep(10)
+        waited ← waited + 1
+    }
+
+    assert fs.exists(ready_path)
+    mut bool contended ← false
+
+    do {
+        let int blocked ← lock.acquire(lock_path, false, 20)
+        lock.release(blocked)
+        assert false panic "writer B acquired lock while writer A held it"
+    }
+    catch err {
+        match err {
+            case fault.TimedOut let path {
+                assert path ≡ lock_path
+                contended ← true
+            }
+            default {
+                assert false panic "contended lock fault was not TimedOut"
+            }
+        }
+    }
+
+    assert contended
+    fs.write_file(go_path, "go")
+    lock.with_lock(lock_path, false, 5000, fn () → void ⇥ fault.IoFault {
+        let string root ← fs.join([fs.temp_dir(), "behavior-unix-flock-§"(process.pid())])
+        let string target ← fs.join([root, "state.txt"])
+        let string prev ← fs.read_file<string>(target)
+        assert prev ≡ "writer-a\n"
+        fs.write_file_durably(target, "§writer-b\n"(prev))
+    })
+    assert process.wait(writer_a) ≡ 0
+    assert fs.read_file<string>(data_path) ≡ "writer-a\nwriter-b\n"
+
+    # 3. with_lock releases on normal scope exit and on propagated error.
+    let int after_normal ← lock.acquire(lock_path, false, 0)
+    lock.release(after_normal)
+    mut bool error_released ← false
+
+    do {
+        lock.with_lock(lock_path, false, 0, fn () → void ⇥ fault.IoFault {
+            let string root ← fs.join([fs.temp_dir(), "behavior-unix-flock-§"(process.pid())])
+            assert fs.read_file<string>(fs.join([root, "no-such-file.txt"])) ≡ ""
+        })
+        assert false panic "faulting with_lock action returned normally"
+    }
+    catch err {
+        match err {
+            case fault.NotFound let path {
+                error_released ← true
+            }
+            default {
+                assert false panic "with_lock error was not NotFound"
+            }
+        }
+    }
+
+    assert error_released
+    let int after_error ← lock.acquire(lock_path, false, 0)
+    lock.release(after_error)
+    fs.remove_tree(run)
+    console.out ⇇ "§\n"("unix-socket-and-flock-ok")
+}
+
++++ text stdout
+unix-socket-and-flock-ok

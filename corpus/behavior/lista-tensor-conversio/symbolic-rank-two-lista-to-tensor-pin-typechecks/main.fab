@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::symbolic_rank_two_lista_to_tensor_pin_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio college<magnitudo V, magnitudo D, magnitudo T>(tensor<f32, [V, D]> mensa, lista<numerus> indices) → tensor<f32, [T, D]> ⇥ textus {
+    redde (mensa ↦ lista<f32>) ↦ tensor<f32, [T, D]>
+}

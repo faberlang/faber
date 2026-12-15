@@ -1,0 +1,37 @@
+path	line	ordinal	literal	classification	evidence
+crates/radix-parser/src/decl.rs	1266	1	ceteri	diagnostic-output-leak	canonical predicate, keyword, or construct reaches diagnostic output
+crates/radix-parser/src/decl.rs	3323	1	proba	diagnostic-argument-key	stable named diagnostic argument
+crates/radix-parser/src/decl.rs	3323	2	proba	diagnostic-output-leak	canonical predicate, keyword, or construct reaches diagnostic output
+crates/radix-parser/src/decl.rs	3324	1	probandum	diagnostic-argument-key	stable named diagnostic argument
+crates/radix-parser/src/decl.rs	3324	2	probandum	diagnostic-output-leak	canonical predicate, keyword, or construct reaches diagnostic output
+crates/radix-parser/src/decl.rs	3325	1	praepara	diagnostic-output-leak	canonical predicate, keyword, or construct reaches diagnostic output
+crates/radix-parser/src/decl.rs	3382	1	temporis	diagnostic-output-leak	canonical predicate, keyword, or construct reaches diagnostic output
+crates/radix-parser/src/decl.rs	3387	1	repete	diagnostic-output-leak	canonical predicate, keyword, or construct reaches diagnostic output
+crates/radix-parser/src/decl.rs	3390	1	fragilis	diagnostic-output-leak	canonical predicate, keyword, or construct reaches diagnostic output
+crates/radix-parser/src/decl.rs	3969	1	operandus	diagnostic-output-leak	canonical predicate, keyword, or construct reaches diagnostic output
+crates/radix-parser/src/decl.rs	4827	1	vel	diagnostic-output-leak	canonical predicate, keyword, or construct reaches diagnostic output
+crates/radix-parser/src/decl.rs	4916	1	magnitudo	diagnostic-output-leak	canonical predicate, keyword, or construct reaches diagnostic output
+crates/radix-parser/src/expr.rs	1595	1	verum	diagnostic-output-leak	canonical predicate, keyword, or construct reaches diagnostic output
+crates/radix-parser/src/expr.rs	1597	1	falsum	diagnostic-output-leak	canonical predicate, keyword, or construct reaches diagnostic output
+crates/radix-parser/src/expr.rs	1599	1	nulla	diagnostic-output-leak	canonical predicate, keyword, or construct reaches diagnostic output
+crates/radix-parser/src/expr.rs	2598	1	ergo	diagnostic-argument-key	argument key with localized keyword_surface value
+crates/radix-parser/src/expr.rs	2787	1	ergo	diagnostic-argument-key	argument key with localized keyword_surface value
+crates/radix-parser/src/expr.rs	5196	1	scriptum	stable-diagnostic-identity	expected_expression_error issue ID
+crates/radix-parser/src/expr.rs	5251	1	lege	stable-diagnostic-identity	expected_expression_error issue ID
+crates/radix-parser/src/expr.rs	5261	1	lege	diagnostic-argument-key	argument key with localized keyword_surface value
+crates/radix-parser/src/expr.rs	5263	1	lineam	diagnostic-argument-key	argument key with localized keyword_surface value
+crates/radix-parser/src/stmt.rs	184	1	ergo	diagnostic-argument-key	stable named diagnostic argument
+crates/radix-parser/src/stmt.rs	271	1	ergo	diagnostic-argument-key	stable named diagnostic argument
+crates/radix-parser/src/stmt.rs	822	1	casu	diagnostic-argument-key	stable named diagnostic argument
+crates/radix-parser/src/stmt.rs	822	2	casu	diagnostic-output-leak	canonical predicate, keyword, or construct reaches diagnostic output
+crates/radix-parser/src/stmt.rs	823	1	ceterum	diagnostic-argument-key	stable named diagnostic argument
+crates/radix-parser/src/stmt.rs	823	2	ceterum	diagnostic-output-leak	canonical predicate, keyword, or construct reaches diagnostic output
+crates/radix-parser/src/stmt.rs	1464	1	ad	diagnostic-output-leak	canonical predicate, keyword, or construct reaches diagnostic output
+crates/radix-semantic/src/passes/exhaustive.rs	375	1	casu	diagnostic-argument-key	stable named diagnostic argument
+crates/radix-semantic/src/passes/exhaustive.rs	375	2	casu	diagnostic-output-leak	canonical predicate, keyword, or construct reaches diagnostic output
+crates/radix-semantic/src/passes/exhaustive.rs	396	1	omnia	diagnostic-output-leak	canonical predicate, keyword, or construct reaches diagnostic output
+crates/radix-semantic/src/passes/exhaustive.rs	411	1	omnia	diagnostic-output-leak	canonical predicate, keyword, or construct reaches diagnostic output
+crates/radix-semantic/src/passes/exhaustive.rs	425	1	omnia	diagnostic-output-leak	canonical predicate, keyword, or construct reaches diagnostic output
+crates/radix-semantic/src/passes/exhaustive.rs	595	1	nihil	locale-projection-boundary	coverage witness projection with explicit no-pack Latin fallback
+crates/radix-semantic/src/passes/exhaustive.rs	622	1	verum	locale-projection-boundary	coverage witness projection with explicit no-pack Latin fallback
+crates/radix-semantic/src/passes/exhaustive.rs	623	1	falsum	locale-projection-boundary	coverage witness projection with explicit no-pack Latin fallback

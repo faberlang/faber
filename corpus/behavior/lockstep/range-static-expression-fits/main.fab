@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+main {
+    for exclusive (1 + 2) step (1 + 1) with reverse (4 - 1) … 5 step (1 + 1) let i with j {
+        console.out ⇇ "§ §\n"("§"(i), "§"(j))
+    }
+}
+
++++ text stdout
+0 5
+2 3

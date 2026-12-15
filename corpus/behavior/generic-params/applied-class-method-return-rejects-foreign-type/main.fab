@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::applied_class_method_return_rejects_foreign_type"
+locale = "la"
+diagnostics = ["E1040"]
+
++++ faber
+genus Cista<T> {
+    varia T res
+
+    functio accipe() → T {
+        redde ego.res
+    }
+}
+
+functio a(Cista<numerus> b) → textus {
+    redde b.accipe()
+}

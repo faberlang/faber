@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+fn replace(mut list<int> values) → int {
+    values ← [9, 9]
+    return 2
+}
+
+main {
+    mut list<int> values ← [1, 2]
+
+    for from values with exclusive replace(mut values) let x with i {
+        console.out ⇇ "§ §\n"(x, i)
+    }
+
+    console.out ⇇ "§ §\n"(values[0], values[1])
+}
+
++++ text stdout
+1 0
+2 1
+9 9

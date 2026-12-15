@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/mir-emit-harness/src/llvm_text_test.rs::llvm_text_unread_generic_sponte_field_local"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A generic genus with an optional (`sponte`) field that is never read still
+# compiles, and a function taking it runs.
+class Holder<T> {
+    mut T item optional
+}
+
+fn consume(Holder<int> value) → void {
+}
+
+main {
+    let Holder<int> h ← Holder<int> {}
+    consume(h)
+    console.out ⇇ "§\n"("ok")
+}
+
++++ text stdout
+ok

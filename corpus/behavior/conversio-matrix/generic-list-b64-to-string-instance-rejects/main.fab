@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+diagnostics = ["E1347"]
+
++++ faber
+import from "norma:console"
+
+fn bad<bits B>(list<B> xs) → string {
+    return xs ↦ string ⊥ "?"
+}
+
+main {
+    let list<b64> xs ← []
+    console.out ⇇ "§\n"(bad<b64>(xs))
+}

@@ -1,0 +1,32 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[routes]
+tabula = "@demo/tabula"
+
++++ faber
+importa ex "norma:console"
+
+@ ad 'tabula:json'
+functio summa(tabula<textus, numerus> entries) → numerus {
+    varia numerus total ← 0
+
+    itera ex entries sit value {
+        total ← total + value
+    }
+
+    redde total
+}
+
+incipit {
+    sit json payload ← { "first": 20, "second": 22 }
+    sit valor apertum ← payload ↦ valor
+    sit tabula<textus, numerus> entries ← apertum ↦ tabula<textus, numerus>
+    console.out ⇇ "§\n"(ad 'tabula:json' (entries) ↦ numerus)
+}
+
++++ text stdout
+42

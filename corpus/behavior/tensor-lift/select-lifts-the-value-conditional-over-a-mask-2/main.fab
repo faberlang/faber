@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_lift_test.rs::select_lifts_the_value_conditional_over_a_mask"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(tensor<u8, [3]> a) → tensor<u8, [3]> {
+    redde ubi a ≻ 100 ergo a secus 0
+}

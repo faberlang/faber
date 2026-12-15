@@ -1,0 +1,76 @@
++++ toml
+embed = true
+term = "scriptum"
+explains = ["scriptum"]
+kind = "keyword"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "scriptum_expr", "call_expr", "call_suffix", "argument_list", "argument", "additive_expr", "expression", "literal", "nota_stmt"]
+productions = ["scriptum_expr"]
+category = "format"
+canonical = true
+summary = "Creates a formatted string with `§` placeholders."
+syntax = "\"<template>\"(<args>...)"
+related = ["lege", "lineam"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+A template with $n$ holes is a function of $n$ arguments into \texttt{string}:
+\[
+  \texttt{"a § b §"} \;:\; V \times V \to \texttt{string},
+\]
+and applying it, \texttt{"Salve, §!"(nomen)}, renders each hole with the
+display of its argument. The application is the one explicit form of the
+operation; the word form \texttt{format("...", args)} (la \texttt{scriptum}) is
+the same call, and \texttt{"..."(args)} lowers to it. Faber has no string
+interpolation and \texttt{+} joins only strings, so a value enters text only
+through a hole. The template must be a literal, which lets the compiler count
+its holes against the arguments.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Build text with a template instead of joining pieces:
+        \texttt{"§ habet annos §"(nomen, aetas)}.
+  \item Pass any expression as an argument, not just a name:
+        \texttt{"10 + 20 ← §"(10 + 20)}.
+  \item Bind the rendered text with a \texttt{string} annotation when it is
+        reused, as in \texttt{let string salutatio ← "Salve, §!"(nomen)}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Giving the wrong number of arguments (\texttt{E0756}):}
+        \texttt{"§ §"(x)} has two holes and one argument.
+  \item \textbf{Applying a variable as the template (\texttt{E1314},
+        \texttt{E0149}):} \texttt{t(1)} calls a string, and
+        \texttt{format(t, 1)} needs a string literal.
+  \item \textbf{Expecting interpolation or concatenation:} \texttt{"x=\$\{x\}"}
+        is plain text, and \texttt{"a" + 1} is refused (\texttt{E1260}).
+  \item \textbf{Escaping a hole (\texttt{E0078}):} \texttt{\textbackslash §} is
+        an unknown escape; there is no way to write a literal hole, but a
+        \texttt{§} passed as an argument prints as text.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+main {
+    let string nomen ← "Marcus"
+    let int aetas ← 30
+
+    let string salutatio ← "Salve, §!"(nomen)
+    console.out ⇇ "§\n"(salutatio)
+
+    let string notitia ← "§ habet annos §"(nomen, aetas)
+    console.out ⇇ "§\n"(notitia)
+
+    let string summa ← "10 + 20 ← §"(10 + 20)
+    console.out ⇇ "§\n"(summa)
+}
+
++++ text stdout
+Salve, Marcus!
+Marcus habet annos 30
+10 + 20 ← 30

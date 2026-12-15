@@ -1,0 +1,60 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel light_terms(tf32[3] power, mut tf32[2, 4, 3] terms) → void {
+    for from terms at [y, x, light] thread lane {
+        let f32 response ← (1 + y * 4 + x + light) ↦ f32
+        terms[[y, x, light]] ← response * power[[light]]
+    }
+}
+
+@ public
+kernel grouped(tf32[2, 4, 3] terms) → tf32[2, 4] {
+    return reduce via sum from terms at [y, x, light] per [y, x] thread lane let value {
+        return value
+    }
+}
+
+@ public
+kernel axis_sum(tf32[2, 4, 3] terms) → tf32[2, 4] {
+    return terms.sum(axis 2)
+}
+
+main {
+    let tf32[3] power ↤ [1.0, 2.0, 4.0]
+    mut tf32[2, 4, 3] terms ← tf32[2, 4, 3] {}
+    mut tf32[2, 4] a ← tf32[2, 4] {}
+    mut tf32[2, 4] b ← tf32[2, 4] {}
+
+    do device {
+        light_terms(power, mut terms)
+        a ← grouped(terms)
+        b ← axis_sum(terms)
+    } catch err {
+        panic err
+    }
+
+    for exclusive 2 let y {
+        for exclusive 4 let x {
+            let f32 expected ← (7 * (1 + 4 * y + x) + 10) ↦ f32
+            console.out ⇇ "§ § §\n"(a[[y, x]], b[[y, x]], expected)
+        }
+    }
+}
+
++++ text stdout
+17.0 17.0 17.0
+24.0 24.0 24.0
+31.0 31.0 31.0
+38.0 38.0 38.0
+45.0 45.0 45.0
+52.0 52.0 52.0
+59.0 59.0 59.0
+66.0 66.0 66.0

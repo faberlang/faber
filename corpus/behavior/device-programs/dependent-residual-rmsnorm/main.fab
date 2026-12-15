@@ -1,0 +1,56 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel vector<size D>(tensor<f32, [D]> x, tensor<f32, [D]> y, tensor<f32, [D]> w, mut tensor<f32, [D]> z, mut tensor<f32, [D]> n) → void {
+    let tensor<f32, [D]> s ← x + y
+    z ⇇ s
+    n ⇇ s.rms_norm(axis 0, 0.01, w)
+}
+
+@ public
+kernel batch<size B, size D>(tensor<f32, [B, D]> x, tensor<f32, [B, D]> y, tensor<f32, [D]> w, mut tensor<f32, [B, D]> z, mut tensor<f32, [B, D]> n) → void {
+    let tensor<f32, [B, D]> s ← x + y
+    z ⇇ s
+    n ⇇ s.rms_norm(axis 1, 0.01, w)
+}
+
+main {
+    let tf32[4] x ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    let tf32[4] y ← [0.5, -1.0, 2.0, -2.0] ↦ tensor<f32, [4]>
+    let tf32[4] w ← [1.0, 2.0, 0.5, 3.0] ↦ tensor<f32, [4]>
+    mut tf32[4] z ← tf32[4] {}
+    mut tf32[4] n ← tf32[4] {}
+    vector(x, y, w, mut z, mut n)
+    let f32 scale ← ((1.5 * 1.5 + 1.0 + 25.0 + 4.0) / 4.0 + 0.01).sqrt()
+
+    for exclusive 4 let i {
+        let f32 want ← x[[i]] + y[[i]]
+        assert (z[[i]] - want).abs() ≺ 0.0001
+        assert (n[[i]] - want * w[[i]] / scale).abs() ≺ 0.0001
+    }
+
+    let tf32[2, 4] a ← [[1.0, 2.0, 3.0, 4.0], [2.0, -1.0, 0.5, 3.0]] ↦ tensor<f32, [2, 4]>
+    let tf32[2, 4] b ← [[0.5, -1.0, 2.0, -2.0], [-1.0, 2.0, 1.5, 1.0]] ↦ tensor<f32, [2, 4]>
+    mut tf32[2, 4] c ← tf32[2, 4] {}
+    mut tf32[2, 4] d ← tf32[2, 4] {}
+    batch(a, b, w, mut c, mut d)
+
+    for exclusive 2 let i {
+        mut f32 sumsq ← 0.0
+
+        for exclusive 4 let j {
+            let f32 v ← a[[i, j]] + b[[i, j]]
+            sumsq ← sumsq + v * v
+        }
+
+        let f32 denom ← (sumsq / 4.0 + 0.01).sqrt()
+
+        for exclusive 4 let j {
+            let f32 want ← a[[i, j]] + b[[i, j]]
+            assert (c[[i, j]] - want).abs() ≺ 0.0001
+            assert (d[[i, j]] - want * w[[j]] / denom).abs() ≺ 0.0001
+        }
+    }
+}

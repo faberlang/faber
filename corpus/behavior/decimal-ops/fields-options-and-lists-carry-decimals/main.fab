@@ -1,0 +1,48 @@
++++ toml
+origin = "crates/mir-emit-harness/src/sexp_decimal_test.rs::decimal_fields_options_and_lists_match_the_runner"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A d64 rides class fields, options and lists: field reads, comparisons,
+# arithmetic, coalesce over none, and list element reads all keep the decimal.
+class Pt {
+    mut d64 x
+    mut int n
+}
+
+fn pick(d64 ∪ none x, d64 fallback) → d64 {
+    return x coalesce fallback
+}
+
+main {
+    let d64 a ← 1.5
+    let Pt p ← Pt { x = 2.5, n = 3 }
+    console.out ⇇ "§\n"(p.x)
+    console.out ⇇ "§\n"(p.x ≺ 3.0)
+    console.out ⇇ "§\n"(p.x + a)
+    let d64 half ← 0.5
+    console.out ⇇ "§\n"(pick(half, a))
+    mut d64 ∪ none none ← null
+    console.out ⇇ "§\n"(pick(none, a))
+    mut list<d64> xs ← [a, 0.5]
+    console.out ⇇ "§\n"(xs)
+    console.out ⇇ "§\n"(xs[0])
+    console.out ⇇ "§\n"(xs[1] + xs[0])
+    console.out ⇇ "§\n"(xs[1] ≻ 0.4)
+}
+
++++ text stdout
+2.5
+true
+4
+0.5
+1.5
+[1.5, 0.5]
+1.5
+2
+true

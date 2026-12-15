@@ -1,0 +1,42 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn choose(bool flag, list<int> ∪ none x, list<int> ∪ none y) → list<int> ∪ none {
+    if flag then return x
+
+    return y
+}
+
+fn identity(list<int> ∪ none value) → list<int> ∪ none {
+    return value
+}
+
+main {
+    mut list<int> xs ← [1]
+    let list<int> ∪ none value ← xs
+    let list<int> ∪ none empty ← null
+    let list<int> ∪ none other ← choose(true, value, empty)
+    let list<int> ∪ none forwarded ← identity(value)
+    xs[0] ← 4
+    console.out ⇇ "§\n"(other!get(0) coalesce -1)
+    console.out ⇇ "§\n"(forwarded!get(0) coalesce -1)
+    mut list<int> ∪ none detached ← xs
+    detached ← [7]
+    xs.append(2)
+    console.out ⇇ "§\n"(detached!length())
+    console.out ⇇ "§\n"(other!length())
+    console.out ⇇ "§\n"(forwarded!get(0) coalesce -1)
+}
+
++++ text stdout
+4
+4
+1
+2
+4

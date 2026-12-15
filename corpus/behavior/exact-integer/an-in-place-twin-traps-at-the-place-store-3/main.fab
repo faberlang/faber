@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::in_place_twin_is_a_store_into_the_place"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "400 does not fit in `u8` (assignment to `x`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia u8 x ← 200
+    console.out ⇇ "§\n"("a")
+    x.sinistra(1)
+    console.out ⇇ "§\n"(x)
+}
+
++++ text stdout
+a

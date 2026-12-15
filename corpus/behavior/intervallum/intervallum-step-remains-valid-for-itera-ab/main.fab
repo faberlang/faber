@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/intervallum_test.rs::intervallum_step_remains_valid_for_itera_ab"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    itera ante 10 per 2 sit i {
+        console.out ⇇ "§\n"(i)
+    }
+}

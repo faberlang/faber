@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ascii_index_test.rs::bounded_ascii_capacity_widens_only_directionally"
+locale = "la"
+diagnostics = ["E0899"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit ascii[16] wide ← 'abc'
+    sit ascii[8] narrow ← wide
+    console.out ⇇ "§\n"( narrow)
+}

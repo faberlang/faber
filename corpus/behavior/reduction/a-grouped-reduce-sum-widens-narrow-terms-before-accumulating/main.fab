@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::grouped_reduce_sum_widens_narrow_integer_terms_before_accumulating"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio grouped(tensor<i8, [2]> values, tensor<numerus, [2]> keys) → tensor<i64, [1]> {
+    redde reducta via summa ex values apud [i] pro [keys[i]]
+}
+
+incipit {
+    sit tensor<i8, [2]> values ← [100, 100] ↦ tensor<i8, [2]>
+    sit tensor<numerus, [2]> keys ← [0, 0] ↦ tensor<numerus, [2]>
+    console.out ⇇ "§\n"(grouped(values, keys))
+}
+
++++ text stdout
+[200]

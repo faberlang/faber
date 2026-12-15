@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower_test.rs::decimal_expression_rounds_once_at_the_store_not_per_operation"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# 1.5 * 0.00000001 = 0.000000015 (a tie at scale 8); * 100.0 gives
+# 0.0000015 exactly. Rounding after `*` would give 0.00000002 * 100.0.
+incipit {
+    sit d64 a ← 1.5
+    sit d64 r ← 0.00000001
+    sit d64 h ← 100.0
+    sit d64 t ← a * r * h
+    console.out ⇇ "§\n"(t)
+}
+
++++ text stdout
+0.0000015

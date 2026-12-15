@@ -1,0 +1,49 @@
++++ toml
+embed = true
+term = "answer"
+canonical_term = "responsum"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "answer_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "block_stmt", "redde_stmt", "incipit_stmt", "sit_decl", "ad_expr", "ad_opener", "conversio_expr", "expression", "literal"]
+category = "endpoint"
+canonical = true
+summary = "answer '<route>' (...) declares a top-level route handler or, with postfix external, a bodiless host-answered route contract."
+syntax = "answer 'prefix:name' (O o) → R { … } | answer 'prefix:name' (O o) external → R"
+related = ["ad", "sermo", "conversio"]
+locale = "en"
+
+[routes]
+salutatio = "@demo/salutatio"
+host = "@demo/host"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "faber:console"
+
+# =============================================================================
+# answer — `answer '<route>' (...)` declares a route handler or external route.
+# =============================================================================
+#
+# What this teaches:
+#   • Serving a route — `answer 'salutatio:saluta' (string name) → string { … }`
+#     declares a top-level Faber handler for that route without naming a function
+#   • External route contract — `answer 'host:time' () external → string`
+#     declares a bodiless route fulfilled by the embedding host
+#
+# See also: call, channel, conversion
+# =============================================================================
+
+answer 'salutatio:saluta' (string name) → string {
+    return "salve, " + name
+}
+
+answer 'host:time' () external → string
+
+main {
+    let string reply ← call 'salutatio:saluta' ("munde") ↦ string
+    console.out ⇇ "§\n"(reply)
+}
+
++++ text stdout
+salve, munde

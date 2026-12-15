@@ -1,0 +1,19 @@
++++ toml
+embed = true
+locale = "en"
+term = "unbounded-range-outside-loop-reject"
+kind = "reject"
+category = "range"
+grammar = ["range_expr", "range_tail"]
+canonical = false
+summary = "Unbounded `0 ‥ ∞` ranges are refused outside direct host `for` loop heads."
+no_expected = "rejects"
+diagnostics = ["E1084"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let _ r ← 0 ‥ ∞
+}

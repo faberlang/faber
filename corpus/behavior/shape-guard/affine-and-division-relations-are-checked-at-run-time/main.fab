@@ -1,0 +1,68 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/lib_test.rs::tensor_shape_check_evaluates_dynamic_axis_and_affine_terms"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn runtime_extent(int value) → int {
+    return value
+}
+
+# A parameter extent written as `N + 2` or `D / 2` is held to that relation
+# by the run-time guard: a pair that satisfies it enters the callee, and one
+# that does not (an offset miss, or a division with a remainder) is the
+# catchable mismatch.
+fn grow<size N>(tf32[N] short, tf32[N + 2] long) → int ⇥ string {
+    return short.length() + long.length()
+}
+
+fn half<size D>(tf32[D] whole, tf32[(D) / 2] part) → int ⇥ string {
+    return whole.length() + part.length()
+}
+
+main {
+    let int a ← runtime_extent(3)
+    let int b ← runtime_extent(5)
+    let int c ← runtime_extent(4)
+    let int d ← runtime_extent(2)
+    let int e ← runtime_extent(7)
+    let int f ← runtime_extent(3)
+    let list<f32> l_x ← [1.0, 2.0, 3.0]
+    let tf32[size a] x ← l_x ↦ tensor<f32, [size a]>
+    let list<f32> l_y ← [1.0, 2.0, 3.0, 4.0, 5.0]
+    let tf32[size b] y ← l_y ↦ tensor<f32, [size b]>
+    let list<f32> l_z ← [1.0, 2.0, 3.0, 4.0]
+    let tf32[size c] z ← l_z ↦ tensor<f32, [size c]>
+    let list<f32> l_w ← [1.0, 2.0]
+    let tf32[size d] w ← l_w ↦ tensor<f32, [size d]>
+    let list<f32> l_v ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]
+    let tf32[size e] v ← l_v ↦ tensor<f32, [size e]>
+    let list<f32> l_u ← [1.0, 2.0, 3.0]
+    let tf32[size f] u ← l_u ↦ tensor<f32, [size f]>
+
+    do {
+        console.out ⇇ "§\n"(grow(x, y))
+        console.out ⇇ "§\n"(grow(x, z))
+    }
+    catch err {
+        console.out ⇇ "§\n"("affine mismatch")
+    }
+
+    do {
+        console.out ⇇ "§\n"(half(z, w))
+        console.out ⇇ "§\n"(half(v, u))
+    }
+    catch err {
+        console.out ⇇ "§\n"("division mismatch")
+    }
+}
+
++++ text stdout
+8
+affine mismatch
+6
+division mismatch

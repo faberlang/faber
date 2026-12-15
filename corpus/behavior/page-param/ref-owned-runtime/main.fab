@@ -1,0 +1,78 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn copied(ref pages[1] a) → pages[1] {
+    return a ↦ pages[1]
+}
+
+fn same(ref pages[1] a, pages[1] b) → bool {
+    return a ≡ b
+}
+
+fn different(ref pages[1] a, pages[1] b) → bool {
+    return a ≢ b
+}
+
+fn copied4(ref pages[4] a) → pages[4] {
+    return a ↦ pages[4]
+}
+
+fn same4(ref pages[4] a, pages[4] b) → bool {
+    return a ≡ b
+}
+
+fn different4(ref pages[4] a, pages[4] b) → bool {
+    return a ≢ b
+}
+
+fn generic_copied<page P>(ref P a) → P {
+    return a ↦ P
+}
+
+fn generic_same<page P>(ref P a, P b) → bool {
+    return a ≡ b
+}
+
+fn generic_different<page P>(ref P a, P b) → bool {
+    return a ≢ b
+}
+
+main {
+    mut list<b32> words ← []
+
+    for exclusive 1024 let i {
+        if i ≡ 0 {
+            words.append(0x11223344)
+        } else {
+            words.append(0x00000000)
+        }
+    }
+
+    let pages[1] a ← words ↦ pages[1]
+    let pages[1] b ← copied(a)
+    console.out ⇇ "§ § § §\n"(same(a, b), different(a, b), b ≡ a, b ≢ a)
+
+    let pages[1] g ← generic_copied(a)
+    console.out ⇇ "§ § § §\n"(generic_same(a, b), generic_different(a, b), g ≡ a, g ≢ a)
+
+    mut list<b32> wide ← []
+
+    for exclusive 4096 let i {
+        wide.append((i ↦ u32) ↦ b32)
+    }
+
+    let pages[4] w ← wide ↦ pages[4]
+    let pages[4] w2 ← copied4(w)
+    console.out ⇇ "§ § § §\n"(same4(w, w2), different4(w, w2), w2 ≡ w, w2 ≢ w)
+}
+
++++ text stdout
+true false true false
+true false true false
+true false true false

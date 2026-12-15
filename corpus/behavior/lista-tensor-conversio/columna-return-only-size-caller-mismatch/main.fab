@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::return_only_size_parameter_reports_its_name"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# `columna`'s size `N` appears only in its return shape, so the call passes
+# the explicitly instantiated `N = 4` and the runtime conversion then finds
+# three elements. The mismatch travels on the declared channel and the caller
+# prints a fixed marker, never the error text.
+functio columna<magnitudo N>(lista<f32> plana) → tensor<f32, [N]> ⇥ textus {
+    redde plana ↦ tensor<f32, [N]>
+}
+
+incipit {
+    fac {
+        sit tensor<f32, [4]> quattuor ← columna<magnitudo 4>([1.0, 2.0, 3.0])
+        console.out ⇇ "§\n"(quattuor.longitudo())
+        console.out ⇇ "§\n"("non pervenit")
+    }
+    cape err {
+        console.out ⇇ "§\n"("captum")
+    }
+}
+
++++ text stdout
+captum

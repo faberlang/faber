@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/faber/tests/clif_jit_test.rs::clif_jit_runs_crypto_digest_in_a_catch_like_the_runner"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:crypto"
+
+main {
+    let list<b8> data ← |61 62 63|
+
+    do {
+        let list<b8> digest_bytes ← crypto.digest<via sha256>(data)
+        console.out ⇇ "§\n"( digest_bytes.length())
+    }
+    catch err {
+        console.out ⇇ "§\n"( err)
+    }
+}
+
++++ text stdout
+32

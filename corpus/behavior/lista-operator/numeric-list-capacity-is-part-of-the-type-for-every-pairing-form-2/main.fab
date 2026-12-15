@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::numeric_list_capacity_is_part_of_the_type_for_every_pairing_form"
+locale = "la"
+diagnostics = ["E1187"]
+
++++ faber
+functio quotient(lista<f32, [4]> a, lista<f32, [8]> b) → lista<f64, [4]> {
+    redde a ÷ b
+}

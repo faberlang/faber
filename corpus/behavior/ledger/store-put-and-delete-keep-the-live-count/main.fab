@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/ledger_lower_test.rs::ledger_run_index_store_and_put_delete"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An index store, a put and a delete together leave three live entries, and an
+# index read returns the updated value.
+main {
+    mut ledger<string, int> x ← { "b": 2, "a": 1, "c": 3 }
+    x["a"] ← 10
+    x.put("d", 4)
+    x.delete("b")
+    console.out ⇇ "§\n"(x.length())
+    console.out ⇇ "§\n"(x["a"])
+}
+
++++ text stdout
+3
+10

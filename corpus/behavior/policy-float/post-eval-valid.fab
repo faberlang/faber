@@ -1,0 +1,89 @@
++++ toml
+embed = true
+term = "post-eval-valid"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "Valid computed comptime values and saturating stores retain their values."
+syntax = "let saturating<f64, 0.0 … 1.0> x ← BAD"
+related = ["trapping", "saturating", "const"]
+locale = "en"
+
+[case.expect]
+exit = 0
+
++++ faber
+import from "norma:console"
+import from "./post-eval-values" let values
+fn half() → f64 { return 0.5 }
+class Box { let saturating<f64, 0.0 … 1.0> value }
+const f64 LOCAL = comptime {
+    let f64 x ← 0.5
+
+    if x ≻ 0.0 { return x }
+
+    return 0.0
+}
+const f64 CALL = comptime { return half() }
+const f64 IMPORTED = comptime { return values.computed_half() }
+const f64 OVERFLOW = comptime { return values.computed_float() }
+const f64 IMPORT_ALIAS = IMPORTED + 0.25
+const f64 NEGATIVE = comptime { let f64 x ← -7.5 return x }
+const f64 INF = comptime { let f64 x ← ∞ return x }
+const f64 HUGE = comptime { let f64 x ← 1.0e39 return x }
+const f32 WIDE = comptime { let f32 x ← 16777216.0 return x }
+const f32 NEXT = WIDE + 1.0
+const f64 PRECISE = comptime { let f64 x ← 16777217.0 return x }
+const f32 ROUNDED = PRECISE
+fn dynamic(f64 x) → f64 {
+    let trapping<f64, 0.0 … 1.0> value ← LOCAL + x
+    return value ↦ f64
+}
+main {
+    let Box b2 ← Box { value ← OVERFLOW }
+    let Box b3 ← Box { value = LOCAL }
+    let trapping<f64, 0.0 … 1.0> a ← LOCAL
+    let trapping<f64, 0.0 … 1.0> b ← CALL
+    let trapping<f64, 0.0 … 1.0> c ← IMPORTED
+    let trapping<f64, 0.0 … 1.0> ci ← IMPORT_ALIAS
+    let saturating<f64, 0.0 … 1.0> d ← OVERFLOW
+    let saturating<f64, 0.0 … 1.0> e ← INF
+    let saturating<f32> saturated ← HUGE
+    let trapping<f32, 1.0 … 1.0> exact ← WIDE + 1.0 - WIDE
+    let trapping<f32, 0.0 … 0.0> alias ← ROUNDED - 16777216.0
+    let trapping<f64, 0.0 … 1.0> remainder ← LOCAL % 1.0
+    let trapping<f64, 0.5 … 0.5> floor_remainder ← NEGATIVE % 2.0
+    console.out ⇇ "§\n"(dynamic(0.25) ≡ 0.75)
+    console.out ⇇ "§\n"((saturated ↦ f64) ≻ 3.0e38)
+    console.out ⇇ "§\n"((b3.value ↦ f64) ≡ 0.5)
+    console.out ⇇ "§\n"((b2.value ↦ f64) ≡ 1.0)
+    console.out ⇇ "§\n"((remainder ↦ f64) ≡ 0.5)
+    console.out ⇇ "§\n"((floor_remainder ↦ f64) ≡ 0.5)
+    console.out ⇇ "§\n"(NEXT ≡ WIDE)
+    console.out ⇇ "§\n"((alias ↦ f32) ≡ 0.0)
+    console.out ⇇ "§\n"((e ↦ f64) ≡ 1.0)
+    console.out ⇇ "§\n"((exact ↦ f32) ≡ 1.0)
+    console.out ⇇ "§\n"((a ↦ f64) ≡ 0.5)
+    console.out ⇇ "§\n"((b ↦ f64) ≡ 0.5)
+    console.out ⇇ "§\n"((ci ↦ f64) ≡ 0.75)
+    console.out ⇇ "§\n"((c ↦ f64) ≡ 0.5)
+    console.out ⇇ "§\n"((d ↦ f64) ≡ 1.0)
+}
+
++++ text stdout
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true

@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/alias_test.rs::a_scalar_bind_never_shares"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A scalar bind copies the value: writing `b` leaves `a` alone.
+main {
+    mut int a ← 1
+    mut int b ← a
+    b ← 2
+    console.out ⇇ "§\n"( a)
+    console.out ⇇ "§\n"( b)
+}
+
++++ text stdout
+1
+2

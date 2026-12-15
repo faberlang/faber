@@ -1,0 +1,636 @@
++++ toml
+locale = "en"
+
++++ faber
+# WebAssembly 1.0 module builder: deduplicated function types, import table,
+# static UTF-8 string pool in linear memory, struct metadata, and binary assembly.
+
+import from "./binary"
+
+@ public
+class TypeSig {
+    let list<int> params
+    let list<int> results
+}
+
+@ public
+class ImportEntry {
+    let string mod_name
+    let string field_name
+    let int type_idx
+}
+
+@ public
+class ExportEntry {
+    let string name
+    let int kind
+    let int idx
+}
+
+@ public
+class FuncBody {
+    let int type_idx
+    let list<int> extra_locals
+    let list<int> code
+}
+
+@ public
+class StructMeta {
+    let int unit_id
+    let int def_id
+    let int genus_id
+    let string name
+    let list<string> field_names
+    let list<int> field_types
+    let list<int> field_opt_codes
+    let int ctor_import_idx
+}
+
+@ public
+class WasmModule {
+    mut list<TypeSig> types
+    mut list<ImportEntry> imports
+    mut list<FuncBody> funcs
+    mut list<ExportEntry> exports
+    mut list<int> data_bytes
+    mut list<string> interned_strings
+    mut list<int> interned_offsets
+    mut list<int> interned_lengths
+    mut list<StructMeta> structs
+
+    # Cached import function indices
+    mut int imp_print_text
+    mut int imp_print_i64
+    mut int imp_print_f64
+    mut int imp_print_bool
+    mut int imp_set_display_tokens
+    mut int imp_diagnostic_nota_i1
+    mut int imp_diagnostic_nota_i64
+    mut int imp_diagnostic_nota_f64
+    mut int imp_diagnostic_nota_ptr
+    mut int imp_text_from_mem
+    mut int imp_text_from_i64
+    mut int imp_text_from_f64
+    mut int imp_text_from_bool
+    mut int imp_text_concat
+    mut int imp_text_eq
+    mut int imp_text_cmp
+    mut int imp_text_bytes
+    mut int imp_bytes_text
+    mut int imp_array_lookup
+    mut int imp_array_extend
+    mut int imp_wide_parse
+    mut int imp_wide_int
+    mut int imp_wide_narrow
+    mut int imp_wide_op
+    mut int imp_wide_text
+    mut int imp_word_text
+    mut int imp_checked_unsigned
+    mut int imp_text_length
+    mut int imp_text_uppercase
+    mut int imp_text_lowercase
+    mut int imp_text_trim
+    mut int imp_text_contains
+    mut int imp_text_starts_with
+    mut int imp_text_ends_with
+    mut int imp_text_replace
+    mut int imp_text_slice
+    mut int imp_text_split
+    mut int imp_text_is_empty
+    mut int imp_text_parse_integer
+    mut int imp_assert
+    mut int imp_assert_message
+    mut int imp_trap
+    mut int imp_option_none
+    mut int imp_option_some
+    mut int imp_option_is_present
+    mut int imp_option_get
+    mut int imp_option_get_or
+    mut int imp_format_i64
+    mut int imp_format_i64_i64
+    mut int imp_format_f64
+    mut int imp_format_text
+    mut int imp_format_1_ptr_to_ptr
+    mut int imp_format_text_text
+    mut int imp_format_text_text_text
+    mut int imp_set_is_subset
+    mut int imp_set_is_superset
+    mut int imp_map_new
+    mut int imp_map_set
+    mut int imp_map_put
+    mut int imp_map_get
+    mut int imp_inf_int
+    mut int imp_inf_neg
+    mut int imp_inf_compare
+    mut int imp_inf_text
+    mut int imp_map_contains
+    mut int imp_map_length
+    mut int imp_map_is_empty
+    mut int imp_map_delete
+    mut int imp_set_new
+    mut int imp_set_from_array
+    mut int imp_set_add
+    mut int imp_set_contains
+    mut int imp_set_length
+    mut int imp_set_is_empty
+    mut int imp_array_new
+    mut int imp_array_push
+    mut int imp_array_push_f64
+    mut int imp_array_length
+    mut int imp_array_is_empty
+    mut int imp_array_get
+    mut int imp_array_get_f64
+    mut int imp_array_set
+    mut int imp_array_set_f64
+    mut int imp_array_contains
+    mut int imp_array_reverse
+    mut int imp_array_sort
+    mut int imp_array_sum_i64
+    mut int imp_array_first
+    mut int imp_array_first_f64
+    mut int imp_array_last
+    mut int imp_array_last_f64
+    mut int imp_array_slice
+    mut int imp_route_call_void
+    mut int imp_route_call_i64
+    mut int imp_route_call_f64
+    mut int imp_route_call_bool
+    mut int imp_route_call_text
+    mut int imp_route_call_list_i64
+    mut int imp_route_call_list_text
+    mut int imp_err_enter
+    mut int imp_err_leave
+    mut int imp_err_throw
+    mut int imp_err_is_set
+    mut int imp_err_take
+    mut int imp_map_keys
+    mut int imp_map_values
+    mut int imp_aggregate_eq
+    mut int imp_genus_id
+    mut int imp_field_get_i64
+    mut int imp_field_get_f64
+    mut int imp_field_get_i32
+    mut int imp_field_set_i64
+    mut int imp_field_set_f64
+    mut int imp_field_set_i32
+
+    fn add_type(list<int> params, list<int> results) → int {
+        for range 0 ‥ self.types.length() let i {
+            let TypeSig sig ← self.types[i]
+
+            if list_eq(sig.params, params) and list_eq(sig.results, results) then return i
+        }
+
+        let int idx ← self.types.length()
+        self.types.append(TypeSig { params ← params, results ← results })
+        return idx
+    }
+
+    fn add_import(string mod_name, string field_name, list<int> params, list<int> results) → int {
+        let int tidx ← self.add_type(params, results)
+        let int fidx ← self.imports.length()
+        self.imports.append(ImportEntry { mod_name ← mod_name, field_name ← field_name, type_idx ← tidx })
+        return fidx
+    }
+
+    fn register_core_imports() → void {
+        let int i32 ← binary.VAL_I32
+        let int i64 ← binary.VAL_I64
+        let int f64 ← binary.VAL_F64
+
+        self.imp_print_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_print_text", [i32], [])
+        self.imp_print_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_print_i64", [i64], [])
+        self.imp_print_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_print_f64", [f64], [])
+        self.imp_print_bool ← self.add_import("faber_rt_v1", "__faber_rt_v1_print_bool", [i32], [])
+        self.imp_set_display_tokens ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_display_tokens", [i32, i32, i32, i32], [])
+        self.imp_diagnostic_nota_i1 ← self.add_import("faber_rt_v1", "__faber_rt_v1_diagnostic_nota_i1", [i32], [])
+        self.imp_diagnostic_nota_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_diagnostic_nota_i64", [i64], [])
+        self.imp_diagnostic_nota_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_diagnostic_nota_f64", [f64], [])
+        self.imp_diagnostic_nota_ptr ← self.add_import("faber_rt_v1", "__faber_rt_v1_diagnostic_nota_ptr", [i32], [])
+        self.imp_text_from_mem ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_from_mem", [i32, i32], [i32])
+        self.imp_text_from_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_from_i64", [i64], [i32])
+        self.imp_text_from_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_from_f64", [f64], [i32])
+        self.imp_text_from_bool ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_from_bool", [i32], [i32])
+        self.imp_text_concat ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_concat", [i32, i32], [i32])
+        self.imp_text_eq ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_eq", [i32, i32], [i32])
+        self.imp_text_cmp ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_cmp", [i32, i32], [i32])
+        self.imp_text_length ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_length", [i32], [i64])
+        self.imp_text_uppercase ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_uppercase", [i32], [i32])
+        self.imp_text_lowercase ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_lowercase", [i32], [i32])
+        self.imp_text_trim ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_trim", [i32], [i32])
+        self.imp_text_contains ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_contains", [i32, i32], [i32])
+        self.imp_text_starts_with ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_starts_with", [i32, i32], [i32])
+        self.imp_text_ends_with ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_ends_with", [i32, i32], [i32])
+        self.imp_text_replace ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_replace", [i32, i32, i32], [i32])
+        self.imp_text_slice ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_slice", [i32, i64, i64], [i32])
+        self.imp_text_split ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_split", [i32, i32], [i32])
+        self.imp_text_is_empty ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_is_empty", [i32], [i32])
+        self.imp_text_parse_integer ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_parse_integer", [i32], [i64])
+        self.imp_assert ← self.add_import("faber_rt_v1", "__faber_rt_v1_assert", [i32], [])
+        self.imp_assert_message ← self.add_import("faber_rt_v1", "__faber_rt_v1_assert_message", [i32, i32], [])
+        self.imp_trap ← self.add_import("faber_rt_v1", "__faber_rt_v1_trap", [i32, i32], [])
+        self.imp_option_none ← self.add_import("faber_rt_v1", "__faber_rt_v1_option_none", [i32], [i32])
+        self.imp_option_some ← self.add_import("faber_rt_v1", "__faber_rt_v1_option_some", [i64, i32], [i32])
+        self.imp_option_is_present ← self.add_import("faber_rt_v1", "__faber_rt_v1_option_is_present", [i32], [i32])
+        self.imp_option_get ← self.add_import("faber_rt_v1", "__faber_rt_v1_option_get", [i32], [i64])
+        self.imp_option_get_or ← self.add_import("faber_rt_v1", "__faber_rt_v1_option_get_or", [i32, i64], [i64])
+        self.imp_format_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_i64", [i32, i64], [i32])
+        self.imp_format_i64_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_i64_i64", [i32, i64, i64], [i32])
+        self.imp_format_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_f64", [i32, f64], [i32])
+        self.imp_format_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_text", [i32, i32], [i32])
+        self.imp_format_1_ptr_to_ptr ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_1_ptr_to_ptr", [i32, i32], [i32])
+        self.imp_format_text_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_text_text", [i32, i32, i32], [i32])
+        self.imp_format_text_text_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_format_text_text_text", [i32, i32, i32, i32], [i32])
+        self.imp_set_is_subset ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_is_subset", [i32, i32], [i32])
+        self.imp_set_is_superset ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_is_superset", [i32, i32], [i32])
+        self.imp_map_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_new", [i32, i32], [i32])
+        self.imp_map_set ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_set", [i32, i64, i64], [i32])
+        self.imp_map_put ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_put", [i32, i64, i64], [i32])
+        self.imp_map_get ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_get", [i32, i64], [i64])
+        self.imp_inf_int ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_int", [i64], [i32])
+        self.imp_inf_neg ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_neg", [i32], [i32])
+        self.imp_inf_compare ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_compare", [i32, i32], [i32])
+        self.imp_inf_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_inf_text", [i32], [i32])
+        self.imp_map_contains ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_contains", [i32, i64], [i32])
+        self.imp_map_length ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_length", [i32], [i64])
+        self.imp_map_is_empty ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_is_empty", [i32], [i32])
+        self.imp_map_delete ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_delete", [i32, i64], [i32])
+        self.imp_set_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_new", [i32], [i32])
+        self.imp_set_from_array ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_from_array", [i32], [i32])
+        self.imp_set_add ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_add", [i32, i64], [i32])
+        self.imp_set_contains ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_contains", [i32, i64], [i32])
+        self.imp_set_length ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_length", [i32], [i64])
+        self.imp_set_is_empty ← self.add_import("faber_rt_v1", "__faber_rt_v1_set_is_empty", [i32], [i32])
+        self.imp_array_new ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_new", [i32], [i32])
+        self.imp_array_push ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_push", [i32, i64], [i32])
+        self.imp_array_push_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_push_f64", [i32, f64], [i32])
+        self.imp_array_length ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_length", [i32], [i64])
+        self.imp_array_is_empty ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_is_empty", [i32], [i32])
+        self.imp_array_get ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_get", [i32, i64], [i64])
+        self.imp_array_get_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_get_f64", [i32, i64], [f64])
+        self.imp_array_set ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_set", [i32, i64, i64], [])
+        self.imp_array_set_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_set_f64", [i32, i64, f64], [])
+        self.imp_array_contains ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_contains", [i32, i64], [i32])
+        self.imp_array_reverse ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_reverse", [i32], [i32])
+        self.imp_array_sort ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_sort", [i32], [i32])
+        self.imp_array_sum_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_sum_i64", [i32], [i64])
+        self.imp_array_first ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_first", [i32], [i64])
+        self.imp_array_first_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_first_f64", [i32], [f64])
+        self.imp_array_last ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_last", [i32], [i64])
+        self.imp_array_last_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_last_f64", [i32], [f64])
+        self.imp_array_slice ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_slice", [i32, i64, i64], [i32])
+        self.imp_route_call_void ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_void", [i32, i32, i64], [])
+        self.imp_route_call_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_i64", [i32, i32, i64], [i64])
+        self.imp_route_call_f64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_f64", [i32, i32, i64], [f64])
+        self.imp_route_call_bool ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_bool", [i32, i32, i64], [i32])
+        self.imp_route_call_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_text", [i32, i32, i64], [i32])
+        self.imp_route_call_list_i64 ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_list_i64", [i32, i32, i64], [i32])
+        self.imp_route_call_list_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_route_call_list_text", [i32, i32, i64], [i32])
+        self.imp_err_enter ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_enter", [], [])
+        self.imp_err_leave ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_leave", [], [])
+        self.imp_err_throw ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_throw", [i64], [])
+        self.imp_err_is_set ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_is_set", [], [i32])
+        self.imp_err_take ← self.add_import("faber_rt_v1", "__faber_rt_v1_err_take", [], [i64])
+        self.imp_map_keys ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_keys", [i32], [i32])
+        self.imp_map_values ← self.add_import("faber_rt_v1", "__faber_rt_v1_map_values", [i32], [i32])
+        self.imp_aggregate_eq ← self.add_import("faber_rt_v1", "__faber_rt_v1_aggregate_eq", [i32, i32], [i32])
+    }
+
+    # Register before assigning function indices, only for programs that
+    # reach word, byte-list, wide integer or optional lookup operations.
+    fn register_word_imports() → void {
+        if self.imp_text_bytes ≽ 0 then return
+
+        let int i32 ← binary.VAL_I32
+        let int i64 ← binary.VAL_I64
+        self.imp_text_bytes ← self.add_import("faber_rt_v1", "__faber_rt_v1_text_bytes", [i32], [i32])
+        self.imp_bytes_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_bytes_text", [i32], [i32])
+        self.imp_array_lookup ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_lookup", [i32, i64], [i32])
+        self.imp_array_extend ← self.add_import("faber_rt_v1", "__faber_rt_v1_array_extend", [i32, i32], [])
+        self.imp_wide_parse ← self.add_import("faber_rt_v1", "__faber_rt_v1_wide_parse", [i32, i32], [i64])
+        self.imp_wide_int ← self.add_import("faber_rt_v1", "__faber_rt_v1_wide_int", [i64], [i64])
+        self.imp_wide_narrow ← self.add_import("faber_rt_v1", "__faber_rt_v1_wide_narrow", [i64, i32], [i64])
+        self.imp_wide_op ← self.add_import("faber_rt_v1", "__faber_rt_v1_wide_op", [i64, i64, i32, i32], [i64])
+        self.imp_wide_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_wide_text", [i64], [i32])
+        self.imp_word_text ← self.add_import("faber_rt_v1", "__faber_rt_v1_word_text", [i64, i32], [i32])
+        self.imp_checked_unsigned ← self.add_import("faber_rt_v1", "__faber_rt_v1_checked_unsigned", [i64, i32], [i64])
+    }
+
+    fn register_aggregate_imports() → void {
+        if self.imp_field_get_i64 ≽ 0 then return
+
+        let int i32 ← binary.VAL_I32
+        let int i64 ← binary.VAL_I64
+        let int f64 ← binary.VAL_F64
+
+        self.imp_genus_id ← self.add_import("faber_aggregate", "genus_id", [i32], [i32])
+        self.imp_field_get_i64 ← self.add_import("faber_aggregate", "field_i32_to_i64", [i32, i32], [i64])
+        self.imp_field_get_f64 ← self.add_import("faber_aggregate", "field_i32_to_f64", [i32, i32], [f64])
+        self.imp_field_get_i32 ← self.add_import("faber_aggregate", "field_i32_to_i32", [i32, i32], [i32])
+        self.imp_field_set_i64 ← self.add_import("faber_aggregate", "set_field_i32_i64", [i32, i32, i64], [])
+        self.imp_field_set_f64 ← self.add_import("faber_aggregate", "set_field_i32_f64", [i32, i32, f64], [])
+        self.imp_field_set_i32 ← self.add_import("faber_aggregate", "set_field_i32_i32", [i32, i32, i32], [])
+    }
+
+    fn register_struct(int unit_id, int def_id, string name, list<string> field_names, list<int> field_types, list<int> field_opt_codes) → int {
+        let int sidx ← self.structs.length()
+        let int genus_id ← sidx + 1
+        mut list<int> params ← [binary.VAL_I32]
+
+        for from field_types let ft {
+            params.append(ft)
+        }
+
+        let string ctor_name ← «struct_§_§»(field_types.length(), genus_id)
+        let int ctor_idx ← self.add_import("faber_aggregate", ctor_name, params, [binary.VAL_I32])
+        self.structs.append(StructMeta {
+            unit_id ← unit_id,
+            def_id ← def_id,
+            genus_id ← genus_id,
+            name ← name,
+            field_names ← field_names,
+            field_types ← field_types,
+            field_opt_codes ← field_opt_codes,
+            ctor_import_idx ← ctor_idx
+        })
+        return sidx
+    }
+
+    fn find_struct(int unit_id, int def_id) → int {
+        for range 0 ‥ self.structs.length() let i {
+            if self.structs[i].unit_id ≡ unit_id and self.structs[i].def_id ≡ def_id then return i
+        }
+
+        return -1
+    }
+
+    fn intern_string(string s) → list<int> {
+        for range 0 ‥ self.interned_strings.length() let i {
+            if self.interned_strings[i] ≡ s then return [self.interned_offsets[i], self.interned_lengths[i]]
+        }
+
+        let int off ← 1024 + self.data_bytes.length()
+        let list<int> raw ← binary.string_utf8_bytes(s)
+        binary.append_bytes(mut self.data_bytes, raw)
+        self.interned_strings.append(s)
+        self.interned_offsets.append(off)
+        self.interned_lengths.append(raw.length())
+        return [off, raw.length()]
+    }
+
+    fn add_func(int type_idx, list<int> extra_locals, list<int> code) → int {
+        let int fidx ← self.imports.length() + self.funcs.length()
+        self.funcs.append(FuncBody { type_idx ← type_idx, extra_locals ← extra_locals, code ← code })
+        return fidx
+    }
+
+    fn add_export(string name, int kind, int idx) → void {
+        self.exports.append(ExportEntry { name ← name, kind ← kind, idx ← idx })
+    }
+
+    fn assemble_wasm() → list<int> {
+        mut list<int> out ← []
+        binary.write_header(mut out)
+
+        # 1. Type section
+        mut list<int> type_sec ← []
+        binary.write_u32(mut type_sec, self.types.length())
+
+        for from self.types let sig {
+            type_sec.append(0x60)
+            binary.write_u32(mut type_sec, sig.params.length())
+            binary.append_bytes(mut type_sec, sig.params)
+            binary.write_u32(mut type_sec, sig.results.length())
+            binary.append_bytes(mut type_sec, sig.results)
+        }
+
+        binary.write_section(mut out, binary.SEC_TYPE, type_sec)
+
+        # 2. Import section
+        if self.imports.length() ≻ 0 {
+            mut list<int> imp_sec ← []
+            binary.write_u32(mut imp_sec, self.imports.length())
+
+            for from self.imports let imp {
+                binary.write_name(mut imp_sec, imp.mod_name)
+                binary.write_name(mut imp_sec, imp.field_name)
+                imp_sec.append(binary.KIND_FUNC)
+                binary.write_u32(mut imp_sec, imp.type_idx)
+            }
+
+            binary.write_section(mut out, binary.SEC_IMPORT, imp_sec)
+        }
+
+        # 3. Function section
+        if self.funcs.length() ≻ 0 {
+            mut list<int> fn_sec ← []
+            binary.write_u32(mut fn_sec, self.funcs.length())
+
+            for from self.funcs let fb {
+                binary.write_u32(mut fn_sec, fb.type_idx)
+            }
+
+            binary.write_section(mut out, binary.SEC_FUNCTION, fn_sec)
+        }
+
+        # 5. Memory section (1 page min = 64 KiB, grows with static data)
+        mut int pages ← 1
+
+        if self.data_bytes.length() + 1024 ≻ 65536 {
+            pages ← ((self.data_bytes.length() + 1024) / 65536) + 1
+        }
+
+        mut list<int> mem_sec ← [0x01, 0x00]
+        binary.write_u32(mut mem_sec, pages)
+        binary.write_section(mut out, binary.SEC_MEMORY, mem_sec)
+
+        # 7. Export section (always export linear memory + functions)
+        mut list<int> exp_sec ← []
+        binary.write_u32(mut exp_sec, self.exports.length() + 1)
+        binary.write_name(mut exp_sec, "memory")
+        exp_sec.append(binary.KIND_MEM)
+        binary.write_u32(mut exp_sec, 0)
+
+        for from self.exports let ex {
+            binary.write_name(mut exp_sec, ex.name)
+            exp_sec.append(ex.kind)
+            binary.write_u32(mut exp_sec, ex.idx)
+        }
+
+        binary.write_section(mut out, binary.SEC_EXPORT, exp_sec)
+
+        # 10. Code section
+        if self.funcs.length() ≻ 0 {
+            mut list<int> code_sec ← []
+            binary.write_u32(mut code_sec, self.funcs.length())
+
+            for from self.funcs let fb {
+                mut list<int> body ← []
+                binary.write_u32(mut body, fb.extra_locals.length())
+
+                for from fb.extra_locals let lt {
+                    binary.write_u32(mut body, 1)
+                    body.append(lt)
+                }
+
+                binary.append_bytes(mut body, fb.code)
+                body.append(binary.OP_END)
+                binary.write_u32(mut code_sec, body.length())
+                binary.append_bytes(mut code_sec, body)
+            }
+
+            binary.write_section(mut out, binary.SEC_CODE, code_sec)
+        }
+
+        # 11. Data section (active segment at offset 1024)
+        if self.data_bytes.length() ≻ 0 {
+            mut list<int> data_sec ← [0x01, 0x00, binary.OP_I32_CONST]
+            binary.write_i32(mut data_sec, 1024)
+            data_sec.append(binary.OP_END)
+            binary.write_u32(mut data_sec, self.data_bytes.length())
+            binary.append_bytes(mut data_sec, self.data_bytes)
+            binary.write_section(mut out, binary.SEC_DATA, data_sec)
+        }
+
+        return out
+    }
+}
+
+fn list_eq(list<int> a, list<int> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    for range 0 ‥ a.length() let i {
+        if a[i] ≢ b[i] then return false
+    }
+
+    return true
+}
+
+@ public
+fn new_module() → WasmModule {
+    return WasmModule {
+        types ← [],
+        imports ← [],
+        funcs ← [],
+        exports ← [],
+        data_bytes ← [],
+        interned_strings ← [],
+        interned_offsets ← [],
+        interned_lengths ← [],
+        structs ← [],
+        imp_print_text ← -1,
+        imp_print_i64 ← -1,
+        imp_print_f64 ← -1,
+        imp_print_bool ← -1,
+        imp_set_display_tokens ← -1,
+        imp_diagnostic_nota_i1 ← -1,
+        imp_diagnostic_nota_i64 ← -1,
+        imp_diagnostic_nota_f64 ← -1,
+        imp_diagnostic_nota_ptr ← -1,
+        imp_text_from_mem ← -1,
+        imp_text_from_i64 ← -1,
+        imp_text_from_f64 ← -1,
+        imp_text_from_bool ← -1,
+        imp_text_concat ← -1,
+        imp_text_eq ← -1,
+        imp_text_cmp ← -1,
+        imp_text_bytes ← -1,
+        imp_bytes_text ← -1,
+        imp_array_lookup ← -1,
+        imp_array_extend ← -1,
+        imp_wide_parse ← -1,
+        imp_wide_int ← -1,
+        imp_wide_narrow ← -1,
+        imp_wide_op ← -1,
+        imp_wide_text ← -1,
+        imp_word_text ← -1,
+        imp_checked_unsigned ← -1,
+        imp_text_length ← -1,
+        imp_text_uppercase ← -1,
+        imp_text_lowercase ← -1,
+        imp_text_trim ← -1,
+        imp_text_contains ← -1,
+        imp_text_starts_with ← -1,
+        imp_text_ends_with ← -1,
+        imp_text_replace ← -1,
+        imp_text_slice ← -1,
+        imp_text_split ← -1,
+        imp_text_is_empty ← -1,
+        imp_text_parse_integer ← -1,
+        imp_assert ← -1,
+        imp_assert_message ← -1,
+        imp_trap ← -1,
+        imp_option_none ← -1,
+        imp_option_some ← -1,
+        imp_option_is_present ← -1,
+        imp_option_get ← -1,
+        imp_option_get_or ← -1,
+        imp_format_i64 ← -1,
+        imp_format_i64_i64 ← -1,
+        imp_format_f64 ← -1,
+        imp_format_text ← -1,
+        imp_format_1_ptr_to_ptr ← -1,
+        imp_format_text_text ← -1,
+        imp_format_text_text_text ← -1,
+        imp_set_is_subset ← -1,
+        imp_set_is_superset ← -1,
+        imp_map_new ← -1,
+        imp_map_set ← -1,
+        imp_map_put ← -1,
+        imp_map_get ← -1,
+        imp_inf_int ← -1,
+        imp_inf_neg ← -1,
+        imp_inf_compare ← -1,
+        imp_inf_text ← -1,
+        imp_map_contains ← -1,
+        imp_map_length ← -1,
+        imp_map_is_empty ← -1,
+        imp_map_delete ← -1,
+        imp_set_new ← -1,
+        imp_set_from_array ← -1,
+        imp_set_add ← -1,
+        imp_set_contains ← -1,
+        imp_set_length ← -1,
+        imp_set_is_empty ← -1,
+        imp_array_new ← -1,
+        imp_array_push ← -1,
+        imp_array_push_f64 ← -1,
+        imp_array_length ← -1,
+        imp_array_is_empty ← -1,
+        imp_array_get ← -1,
+        imp_array_get_f64 ← -1,
+        imp_array_set ← -1,
+        imp_array_set_f64 ← -1,
+        imp_array_contains ← -1,
+        imp_array_reverse ← -1,
+        imp_array_sort ← -1,
+        imp_array_sum_i64 ← -1,
+        imp_array_first ← -1,
+        imp_array_first_f64 ← -1,
+        imp_array_last ← -1,
+        imp_array_last_f64 ← -1,
+        imp_array_slice ← -1,
+        imp_route_call_void ← -1,
+        imp_route_call_i64 ← -1,
+        imp_route_call_f64 ← -1,
+        imp_route_call_bool ← -1,
+        imp_route_call_text ← -1,
+        imp_route_call_list_i64 ← -1,
+        imp_route_call_list_text ← -1,
+        imp_err_enter ← -1,
+        imp_err_leave ← -1,
+        imp_err_throw ← -1,
+        imp_err_is_set ← -1,
+        imp_err_take ← -1,
+        imp_map_keys ← -1,
+        imp_map_values ← -1,
+        imp_aggregate_eq ← -1,
+        imp_genus_id ← -1,
+        imp_field_get_i64 ← -1,
+        imp_field_get_f64 ← -1,
+        imp_field_get_i32 ← -1,
+        imp_field_set_i64 ← -1,
+        imp_field_set_f64 ← -1,
+        imp_field_set_i32 ← -1
+    }
+}

@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-hir-ts/src/module_test.rs::modular_namespace_is_reserved_without_changing_source_text"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A binding named `modulus` beside a modular word: the user's name and the
+# target's modular-arithmetic namespace stay apart.
+main {
+    let int modulus ← 7
+    let wrapping<u8> word ← 250
+    let wrapping<u8> sum ← word + 10
+    console.out ⇇ "§\n"(modulus)
+    console.out ⇇ "§\n"(sum)
+    console.out ⇇ "§\n"(modulus * 2)
+}
+
++++ text stdout
+7
+4
+14

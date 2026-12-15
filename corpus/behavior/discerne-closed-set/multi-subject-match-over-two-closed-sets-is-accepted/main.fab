@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/discerne_closed_set_test.rs::multi_subject_match_over_two_closed_sets_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+discretio Forma {
+    Circulus,
+    Quadratum
+}
+
+functio probe(Forma a, bivalens b) → vacuum {
+    discerne a cum b {
+        casu Circulus cum verum {
+            tacet
+        }
+        casu _ cum _ {
+            tacet
+        }
+    }
+}

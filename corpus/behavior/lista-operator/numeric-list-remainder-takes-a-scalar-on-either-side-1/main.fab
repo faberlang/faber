@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::numeric_list_remainder_takes_a_scalar_on_either_side"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio left(lista<numerus> xs, numerus n) → lista<numerus> {
+    redde xs % n
+}
+
+functio right(lista<numerus> xs, numerus n) → lista<numerus> {
+    redde n % xs
+}

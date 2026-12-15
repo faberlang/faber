@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
++++ faber
+# Maths: exported helpers the entry module imports.
+module maths
+
+@ public
+fn double_it(int x) → int {
+    return x * 2
+}
+
+@ public
+fn describe(int x) → string {
+    return "n:§"(double_it(x))
+}
+
+fn hidden(int x) → int {
+    return x
+}

@@ -1,0 +1,14 @@
+[package]
+name = "geolib"
+version = "1.0.0"
+edition = "balbus"
+
+[library]
+provider = "geolib"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["clif"]

@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bounded_capacity_slot_test.rs::alias_first_solve_does_not_lock_second"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+typus X = ascii[_]
+
+incipit {
+    sit X a ← 'x'
+    sit X b ← penes a
+    console.out ⇇ "§\n"(b)
+}

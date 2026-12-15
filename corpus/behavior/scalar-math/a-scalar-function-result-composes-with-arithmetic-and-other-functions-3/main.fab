@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/scalar_math_test.rs::a_scalar_function_result_composes_with_arithmetic_and_other_functions"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio sized(f32 x) → f32 {
+    redde (x * x + 1.0).sqrt()
+}

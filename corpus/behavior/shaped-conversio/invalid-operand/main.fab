@@ -1,0 +1,8 @@
++++ toml
+locale = "la"
+diagnostics = ["E1855"]
+
++++ faber
+functio bad(numerus src) {
+    sit _ dest ← src ↠ f32
+}

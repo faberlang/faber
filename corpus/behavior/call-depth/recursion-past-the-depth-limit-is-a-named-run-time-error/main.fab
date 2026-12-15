@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/call_depth_test.rs::recursion_past_the_depth_limit_stops_with_a_runner_diagnostic"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "call depth limit of 10000 exceeded"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Recursion past the runner's call depth limit stops with a named runner
+# diagnostic instead of a native stack overflow abort; nothing prints first.
+fn down(int n) → int {
+    if n ≼ 0 then return 0
+
+    return 1 + down(n - 1)
+}
+
+main {
+    console.out ⇇ "§\n"(down(10001))
+}
+
++++ text stdout

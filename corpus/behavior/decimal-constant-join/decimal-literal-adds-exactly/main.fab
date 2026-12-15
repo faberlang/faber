@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-module/src/mir/decimal_constant_join_test.rs::decimal_literal_adds_exactly"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia d64 d ← 4.2
+    console.out ⇇ "§\n"(d + 0.1)
+}
+
++++ text stdout
+4.3

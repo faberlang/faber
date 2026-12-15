@@ -1,0 +1,941 @@
+//! Nullable (`T ∪ none`) physical layout operations, `nil` tests, unwrap traps,
+//! and short-circuiting coalesce lowering.
+
+use crate::aggregate::{LocalStorage, LoweredValue};
+use crate::layout::{AggregateLayoutKind, PhysicalLayout, ValueRepr};
+use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, refuse, zero_constant};
+use radix_lir::{Block, BlockHint, CmpOp, Constant, Inst, MemFlags, Op, Term, TrapKind, Ty, ValId};
+use radix_mir::{MirConstant, MirOperand, MirOptionOp, MirPlaceBase, MirValueId};
+use std::collections::HashMap;
+
+impl FnLowerer<'_> {
+    /// Return `true` when `operand` is statically known to have a nullable (`Option`) or `Nil`
+    /// representation, used to dispatch `MirBinOp::Coalesce` while preserving refusal on bare scalars.
+    pub(crate) fn operand_is_nullable(
+        &self,
+        operand: &MirOperand,
+        block_vals: &HashMap<MirValueId, LoweredValue>,
+    ) -> bool {
+        match operand {
+            MirOperand::Constant(MirConstant::Nil) => true,
+            MirOperand::Constant(_) => false,
+            MirOperand::Value(id) => {
+                matches!(
+                    block_vals.get(id),
+                    Some(LoweredValue::Nil)
+                        | Some(LoweredValue::Physical {
+                            layout: PhysicalLayout {
+                                kind: AggregateLayoutKind::Option { .. },
+                                ..
+                            },
+                            ..
+                        })
+                ) || matches!(
+                    block_vals.get(id),
+                    Some(LoweredValue::Physical { layout, .. }) if Self::union_nil_tag(layout).is_some()
+                )
+            }
+            MirOperand::Temp(id) => {
+                matches!(
+                    self.temp_storage.get(id),
+                    Some(LocalStorage::Nil)
+                        | Some(LocalStorage::Physical {
+                            layout: PhysicalLayout {
+                                kind: AggregateLayoutKind::Option { .. },
+                                ..
+                            },
+                            ..
+                        })
+                ) || matches!(
+                    self.temp_storage.get(id),
+                    Some(LocalStorage::Physical { layout, .. }) if Self::union_nil_tag(layout).is_some()
+                )
+            }
+            MirOperand::Place(_) => {
+                matches!(
+                    self.peek_operand_repr(operand, block_vals),
+                    Some(ValueRepr::Nil)
+                        | Some(ValueRepr::Physical(PhysicalLayout {
+                            kind: AggregateLayoutKind::Option { .. },
+                            ..
+                        }))
+                ) || matches!(
+                    self.peek_operand_repr(operand, block_vals),
+                    Some(ValueRepr::Physical(ref layout)) if Self::union_nil_tag(layout).is_some()
+                )
+            }
+        }
+    }
+
+    pub(crate) fn emit_mem_zero(&mut self, insts: &mut Vec<Inst>, dst: ValId, size: u32) {
+        if size == 0 {
+            return;
+        }
+        let len = self.emit_const(insts, Constant::I64(i64::from(size)));
+        insts.push(Inst {
+            results: vec![],
+            op: Op::MemZero { dst, len },
+        });
+    }
+
+    /// Write an `Option`, `Nil`, or bare payload `T` value into an `Option<T>` address.
+    pub(crate) fn write_option_into_addr(
+        &mut self,
+        dst_addr: ValId,
+        dst_base: Option<MirPlaceBase>,
+        layout: &PhysicalLayout,
+        value: LoweredValue,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        let AggregateLayoutKind::Option {
+            payload,
+            payload_offset,
+            ..
+        } = &layout.kind
+        else {
+            return Err(refuse("option-dest-mismatch", &self.name));
+        };
+        let payload = payload.clone();
+        let payload_offset = *payload_offset;
+
+        match value {
+            LoweredValue::Physical {
+                addr: src_addr,
+                layout: src_layout,
+                base_place: src_base,
+            } if src_layout == *layout => {
+                self.copy_physical(
+                    &mut cursor.insts,
+                    dst_addr,
+                    dst_base,
+                    src_addr,
+                    src_base,
+                    layout,
+                );
+                Ok(())
+            }
+            LoweredValue::Nil => {
+                self.emit_mem_zero(&mut cursor.insts, dst_addr, layout.size);
+                Ok(())
+            }
+            other => {
+                // Stage payload before writing tag if source and destination may share a base slot.
+                let staged = match other {
+                    LoweredValue::Physical {
+                        addr: src_addr,
+                        layout: src_layout,
+                        base_place: src_base,
+                    } if !matches!((&dst_base, &src_base), (Some(d), Some(s)) if d != s) => {
+                        let snap = self.snapshot_physical(&mut cursor.insts, src_addr, &src_layout);
+                        LoweredValue::Physical {
+                            addr: snap,
+                            layout: src_layout,
+                            base_place: None,
+                        }
+                    }
+                    val => val,
+                };
+                self.store_into_offset(
+                    dst_addr,
+                    payload_offset,
+                    &payload,
+                    staged,
+                    cursor,
+                    completed,
+                )?;
+                let one = self.emit_const(&mut cursor.insts, Constant::I8(1));
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr: dst_addr,
+                        offset: 0,
+                        val: one,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
+        }
+    }
+
+    /// Coerce a lowered value to match `dst_repr`, promoting `Nil` or bare `T` into
+    /// an inline `Option<T>` slot when `dst_repr` is an `Option`.
+    pub(crate) fn coerce_to_repr(
+        &mut self,
+        value: LoweredValue,
+        dst_repr: &ValueRepr,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<LoweredValue, LowerError> {
+        match (dst_repr, value) {
+            (ValueRepr::Void, LoweredValue::Void) => Ok(LoweredValue::Void),
+            (ValueRepr::Nil, LoweredValue::Nil) => Ok(LoweredValue::Nil),
+            (ValueRepr::Scalar(dst_info), LoweredValue::Scalar(val, src_info)) => {
+                let val = self.finish_scalar_to_dst(cursor, completed, val, src_info, *dst_info);
+                Ok(LoweredValue::Scalar(val, *dst_info))
+            }
+            (ValueRepr::RuntimeArray(_), LoweredValue::RuntimeArray { handle }) => {
+                Ok(LoweredValue::RuntimeArray { handle })
+            }
+            (ValueRepr::Handle(crate::layout::HandleKind::Value), LoweredValue::Nil) => {
+                let ptr = self.box_to_value(LoweredValue::Nil, &mut cursor.insts)?;
+                Ok(LoweredValue::Handle {
+                    ptr,
+                    kind: crate::layout::HandleKind::Value,
+                })
+            }
+            (ValueRepr::Handle(dst_kind), LoweredValue::Handle { ptr, kind })
+                if *dst_kind == kind =>
+            {
+                Ok(LoweredValue::Handle { ptr, kind })
+            }
+            (ValueRepr::Physical(dst_layout), val)
+                if matches!(dst_layout.kind, AggregateLayoutKind::Option { .. }) =>
+            {
+                if let LoweredValue::Physical {
+                    addr,
+                    layout,
+                    base_place,
+                } = &val
+                    && layout == dst_layout
+                {
+                    return Ok(LoweredValue::Physical {
+                        addr: *addr,
+                        layout: layout.clone(),
+                        base_place: base_place.clone(),
+                    });
+                }
+                let slot = self.alloc_layout_slot(dst_layout.size, dst_layout.align);
+                let addr = self.emit_stack_addr(&mut cursor.insts, slot);
+                self.write_option_into_addr(addr, None, dst_layout, val, cursor, completed)?;
+                Ok(LoweredValue::Physical {
+                    addr,
+                    layout: dst_layout.clone(),
+                    base_place: None,
+                })
+            }
+            (ValueRepr::Physical(dst_layout), val)
+                if matches!(dst_layout.kind, AggregateLayoutKind::Union { .. }) =>
+            {
+                if let LoweredValue::Physical {
+                    addr,
+                    layout,
+                    base_place,
+                } = &val
+                    && layout == dst_layout
+                {
+                    return Ok(LoweredValue::Physical {
+                        addr: *addr,
+                        layout: layout.clone(),
+                        base_place: base_place.clone(),
+                    });
+                }
+                let slot = self.alloc_layout_slot(dst_layout.size, dst_layout.align);
+                let addr = self.emit_stack_addr(&mut cursor.insts, slot);
+                self.write_union_into_addr(addr, None, dst_layout, val, cursor, completed)?;
+                Ok(LoweredValue::Physical {
+                    addr,
+                    layout: dst_layout.clone(),
+                    base_place: None,
+                })
+            }
+            (
+                dst_repr,
+                LoweredValue::Physical {
+                    addr: src_addr,
+                    layout: src_layout,
+                    base_place: src_base,
+                },
+            ) if matches!(src_layout.kind, AggregateLayoutKind::Union { .. }) => {
+                let narrowed = self.extract_union_member(
+                    src_addr,
+                    src_base,
+                    &src_layout,
+                    dst_repr,
+                    cursor,
+                    completed,
+                )?;
+                self.coerce_to_repr(narrowed, dst_repr, cursor, completed)
+            }
+            (
+                ValueRepr::Physical(dst_layout),
+                LoweredValue::Physical {
+                    addr,
+                    layout,
+                    base_place,
+                },
+            ) if layout == *dst_layout => Ok(LoweredValue::Physical {
+                addr,
+                layout,
+                base_place,
+            }),
+            _ => Err(refuse("value-repr-mismatch", &self.name)),
+        }
+    }
+
+    pub(crate) fn load_option_tag(&mut self, insts: &mut Vec<Inst>, addr: ValId) -> ValId {
+        let tag = self.alloc_val();
+        insts.push(Inst {
+            results: vec![(tag, Ty::I8)],
+            op: Op::Load {
+                addr,
+                offset: 0,
+                ty: Ty::I8,
+                flags: MemFlags::natural(),
+            },
+        });
+        tag
+    }
+
+    pub(crate) fn read_option_payload(
+        &mut self,
+        opt_addr: ValId,
+        opt_base: Option<MirPlaceBase>,
+        payload: &ValueRepr,
+        payload_offset: u32,
+        cursor: &mut BlockCursor,
+    ) -> Result<LoweredValue, LowerError> {
+        match payload {
+            ValueRepr::Void => Ok(LoweredValue::Void),
+            ValueRepr::Nil => Ok(LoweredValue::Nil),
+            ValueRepr::Never => Err(refuse("never-option", &self.name)),
+            ValueRepr::Scalar(info) => {
+                let (addr, off) = match i32::try_from(payload_offset) {
+                    Ok(o) => (opt_addr, o),
+                    Err(_) => (
+                        self.emit_ptr_offset(&mut cursor.insts, opt_addr, payload_offset),
+                        0,
+                    ),
+                };
+                let val = self.alloc_val();
+                cursor.insts.push(Inst {
+                    results: vec![(val, info.ty)],
+                    op: Op::Load {
+                        addr,
+                        offset: off,
+                        ty: info.ty,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(LoweredValue::Scalar(val, *info))
+            }
+            ValueRepr::RuntimeArray(_) => {
+                let (addr, off) = match i32::try_from(payload_offset) {
+                    Ok(o) => (opt_addr, o),
+                    Err(_) => (
+                        self.emit_ptr_offset(&mut cursor.insts, opt_addr, payload_offset),
+                        0,
+                    ),
+                };
+                let handle = self.alloc_val();
+                cursor.insts.push(Inst {
+                    results: vec![(handle, Ty::Ptr)],
+                    op: Op::Load {
+                        addr,
+                        offset: off,
+                        ty: Ty::Ptr,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(LoweredValue::RuntimeArray { handle })
+            }
+            ValueRepr::Handle(kind) => {
+                let (addr, off) = match i32::try_from(payload_offset) {
+                    Ok(o) => (opt_addr, o),
+                    Err(_) => (
+                        self.emit_ptr_offset(&mut cursor.insts, opt_addr, payload_offset),
+                        0,
+                    ),
+                };
+                let ptr = self.alloc_val();
+                cursor.insts.push(Inst {
+                    results: vec![(ptr, Ty::Ptr)],
+                    op: Op::Load {
+                        addr,
+                        offset: off,
+                        ty: Ty::Ptr,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(LoweredValue::Handle { ptr, kind: *kind })
+            }
+            ValueRepr::Physical(inner) => {
+                let addr = self.emit_ptr_offset(&mut cursor.insts, opt_addr, payload_offset);
+                Ok(LoweredValue::Physical {
+                    addr,
+                    layout: inner.clone(),
+                    base_place: opt_base,
+                })
+            }
+        }
+    }
+
+    /// Lower `MirOptionOp::IsNil`/`IsNotNil` and `MirUnOp::IsNil`/`IsNotNil`.
+    pub(crate) fn lower_is_nil(
+        &mut self,
+        operand: &MirOperand,
+        is_nil: bool,
+        dst_info: ScalarInfo,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(ValId, ScalarInfo), LowerError> {
+        let val = self.lower_typed_operand(operand, cursor, completed, None)?;
+        let out = match val {
+            LoweredValue::Physical {
+                addr,
+                layout:
+                    PhysicalLayout {
+                        kind: AggregateLayoutKind::Option { .. },
+                        ..
+                    },
+                ..
+            } => {
+                let tag = self.load_option_tag(&mut cursor.insts, addr);
+                let zero = self.emit_const(&mut cursor.insts, Constant::I8(0));
+                let cmp = if is_nil { CmpOp::Eq } else { CmpOp::Ne };
+                self.emit_cmp(&mut cursor.insts, cmp, tag, zero)
+            }
+            LoweredValue::Physical { addr, layout, .. }
+                if matches!(layout.kind, AggregateLayoutKind::Union { .. }) =>
+            {
+                if let Some(nil_tag) = Self::union_nil_tag(&layout) {
+                    let tag = self.load_i32_tag(&mut cursor.insts, addr, 0);
+                    let expected = self.emit_const(&mut cursor.insts, Constant::I32(nil_tag));
+                    let cmp = if is_nil { CmpOp::Eq } else { CmpOp::Ne };
+                    self.emit_cmp(&mut cursor.insts, cmp, tag, expected)
+                } else {
+                    self.emit_const(&mut cursor.insts, Constant::I8(i8::from(!is_nil)))
+                }
+            }
+            LoweredValue::Handle {
+                ptr,
+                kind: crate::layout::HandleKind::Value,
+            } => {
+                let cls = self.emit_const(
+                    &mut cursor.insts,
+                    Constant::I32(i32::try_from(radix_abi::VALOR_CLASS_NIHIL).unwrap_or(1)),
+                );
+                let zero = self.emit_const(&mut cursor.insts, Constant::I32(0));
+                let imp = self.imports.value_is();
+                let hit =
+                    self.call_rt_import_val(&mut cursor.insts, imp, &[ptr, cls, zero], Ty::I8);
+                if is_nil {
+                    hit
+                } else {
+                    let one = self.emit_const(&mut cursor.insts, Constant::I8(1));
+                    self.emit_bit(&mut cursor.insts, radix_lir::BitOp::Xor, Ty::I8, hit, one)
+                }
+            }
+            LoweredValue::Nil => self.emit_const(&mut cursor.insts, Constant::I8(i8::from(is_nil))),
+            _ => self.emit_const(&mut cursor.insts, Constant::I8(i8::from(!is_nil))),
+        };
+        Ok((out, dst_info))
+    }
+
+    /// Lower any `MirValueKind::Option` operation.
+    pub(crate) fn lower_option_op(
+        &mut self,
+        op: &MirOptionOp,
+        dst_repr: &ValueRepr,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<LoweredValue, LowerError> {
+        match op {
+            MirOptionOp::None => {
+                let ValueRepr::Physical(layout) = dst_repr else {
+                    return Err(refuse("option-none-dest-mismatch", &self.name));
+                };
+                if !matches!(layout.kind, AggregateLayoutKind::Option { .. }) {
+                    return Err(refuse("option-none-dest-mismatch", &self.name));
+                }
+                let slot = self.alloc_layout_slot(layout.size, layout.align);
+                let addr = self.emit_stack_addr(&mut cursor.insts, slot);
+                self.emit_mem_zero(&mut cursor.insts, addr, layout.size);
+                Ok(LoweredValue::Physical {
+                    addr,
+                    layout: layout.clone(),
+                    base_place: None,
+                })
+            }
+            MirOptionOp::Some(operand) => {
+                let ValueRepr::Physical(layout) = dst_repr else {
+                    return Err(refuse("option-some-dest-mismatch", &self.name));
+                };
+                let AggregateLayoutKind::Option { payload, .. } = &layout.kind else {
+                    return Err(refuse("option-some-dest-mismatch", &self.name));
+                };
+                let val = self.lower_typed_operand(operand, cursor, completed, Some(payload))?;
+                let slot = self.alloc_layout_slot(layout.size, layout.align);
+                let addr = self.emit_stack_addr(&mut cursor.insts, slot);
+                self.write_option_into_addr(addr, None, layout, val, cursor, completed)?;
+                Ok(LoweredValue::Physical {
+                    addr,
+                    layout: layout.clone(),
+                    base_place: None,
+                })
+            }
+            MirOptionOp::IsNil(operand) => {
+                let ValueRepr::Scalar(dst_info) = dst_repr else {
+                    return Err(refuse("option-test-dest-mismatch", &self.name));
+                };
+                let (v, info) = self.lower_is_nil(operand, true, *dst_info, cursor, completed)?;
+                Ok(LoweredValue::Scalar(v, info))
+            }
+            MirOptionOp::IsNotNil(operand) => {
+                let ValueRepr::Scalar(dst_info) = dst_repr else {
+                    return Err(refuse("option-test-dest-mismatch", &self.name));
+                };
+                let (v, info) = self.lower_is_nil(operand, false, *dst_info, cursor, completed)?;
+                Ok(LoweredValue::Scalar(v, info))
+            }
+            MirOptionOp::Unwrap { value, mode: _ } => {
+                let val = self.lower_typed_operand(value, cursor, completed, None)?;
+                match val {
+                    LoweredValue::Nil => {
+                        let always = self.emit_const(&mut cursor.insts, Constant::I8(1));
+                        self.emit_trap_branch(cursor, completed, always, TrapKind::ProgramLogic);
+                        self.dummy_value_for_repr(dst_repr, &mut cursor.insts)
+                    }
+                    LoweredValue::Physical {
+                        addr,
+                        layout:
+                            PhysicalLayout {
+                                kind:
+                                    AggregateLayoutKind::Option {
+                                        payload,
+                                        payload_offset,
+                                        ..
+                                    },
+                                ..
+                            },
+                        base_place,
+                    } => {
+                        let tag = self.load_option_tag(&mut cursor.insts, addr);
+                        let zero = self.emit_const(&mut cursor.insts, Constant::I8(0));
+                        let is_nil = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, tag, zero);
+                        self.emit_trap_branch(cursor, completed, is_nil, TrapKind::ProgramLogic);
+                        let inner = self.read_option_payload(
+                            addr,
+                            base_place,
+                            &payload,
+                            payload_offset,
+                            cursor,
+                        )?;
+                        self.coerce_to_repr(inner, dst_repr, cursor, completed)
+                    }
+                    _ => Err(refuse("option-unwrap-non-nullable", &self.name)),
+                }
+            }
+            MirOptionOp::Coalesce { value, fallback } => {
+                self.lower_option_coalesce(value, fallback, dst_repr, cursor, completed)
+            }
+            MirOptionOp::Chain { .. } => Err(refuse("option-chain", &self.name)),
+        }
+    }
+
+    /// Lower short-circuiting coalesce: evaluate `fallback` only when `value` is absent.
+    pub(crate) fn lower_option_coalesce(
+        &mut self,
+        value: &MirOperand,
+        fallback: &MirOperand,
+        dst_repr: &ValueRepr,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<LoweredValue, LowerError> {
+        let evaluated = self.lower_typed_operand(value, cursor, completed, None)?;
+        match evaluated {
+            LoweredValue::Nil => {
+                let fb = self.lower_typed_operand(fallback, cursor, completed, Some(dst_repr))?;
+                self.coerce_to_repr(fb, dst_repr, cursor, completed)
+            }
+            LoweredValue::Physical {
+                addr,
+                layout:
+                    PhysicalLayout {
+                        kind:
+                            AggregateLayoutKind::Option {
+                                payload,
+                                payload_offset,
+                                ..
+                            },
+                        ..
+                    },
+                base_place,
+            } => {
+                let tag = self.load_option_tag(&mut cursor.insts, addr);
+                let zero = self.emit_const(&mut cursor.insts, Constant::I8(0));
+                let has_val = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, tag, zero);
+
+                // For physical destinations, allocate one shared destination slot before branching.
+                let phys_out = match dst_repr {
+                    ValueRepr::Physical(dst_layout) => {
+                        let slot = self.alloc_layout_slot(dst_layout.size, dst_layout.align);
+                        let out_addr = self.emit_stack_addr(&mut cursor.insts, slot);
+                        Some((out_addr, dst_layout.clone()))
+                    }
+                    _ => None,
+                };
+
+                let then_bb = self.alloc_block();
+                let else_bb = self.alloc_block();
+                let join_bb = self.alloc_block();
+
+                completed.push(Block {
+                    id: cursor.cur_bb_id,
+                    hint: BlockHint::Normal,
+                    params: std::mem::take(&mut cursor.cur_bb_params),
+                    insts: std::mem::take(&mut cursor.insts),
+                    term: Term::Branch {
+                        cond: has_val,
+                        then_bb,
+                        then_args: vec![],
+                        else_bb,
+                        else_args: vec![],
+                    },
+                });
+
+                // Present arm: extract payload without evaluating `fallback`.
+                let mut then_cursor = BlockCursor {
+                    cur_bb_id: then_bb,
+                    cur_bb_params: vec![],
+                    insts: vec![],
+                    block_vals: cursor.block_vals.clone(),
+                };
+                let inner = self.read_option_payload(
+                    addr,
+                    base_place,
+                    &payload,
+                    payload_offset,
+                    &mut then_cursor,
+                )?;
+                let then_args = self.finish_coalesce_arm(
+                    inner,
+                    dst_repr,
+                    phys_out.as_ref(),
+                    &mut then_cursor,
+                    completed,
+                )?;
+                completed.push(Block {
+                    id: then_cursor.cur_bb_id,
+                    hint: BlockHint::Normal,
+                    params: then_cursor.cur_bb_params,
+                    insts: then_cursor.insts,
+                    term: Term::Jump {
+                        target: join_bb,
+                        args: then_args,
+                    },
+                });
+
+                // Absent arm: evaluate `fallback`.
+                let mut else_cursor = BlockCursor {
+                    cur_bb_id: else_bb,
+                    cur_bb_params: vec![],
+                    insts: vec![],
+                    block_vals: cursor.block_vals.clone(),
+                };
+                let fb = self.lower_typed_operand(
+                    fallback,
+                    &mut else_cursor,
+                    completed,
+                    Some(dst_repr),
+                )?;
+                let else_args = self.finish_coalesce_arm(
+                    fb,
+                    dst_repr,
+                    phys_out.as_ref(),
+                    &mut else_cursor,
+                    completed,
+                )?;
+                completed.push(Block {
+                    id: else_cursor.cur_bb_id,
+                    hint: BlockHint::Normal,
+                    params: else_cursor.cur_bb_params,
+                    insts: else_cursor.insts,
+                    term: Term::Jump {
+                        target: join_bb,
+                        args: else_args,
+                    },
+                });
+
+                cursor.cur_bb_id = join_bb;
+                match dst_repr {
+                    ValueRepr::Void => {
+                        cursor.cur_bb_params = vec![];
+                        Ok(LoweredValue::Void)
+                    }
+                    ValueRepr::Nil => {
+                        cursor.cur_bb_params = vec![];
+                        Ok(LoweredValue::Nil)
+                    }
+                    ValueRepr::Never => Err(refuse("never-value", &self.name)),
+                    ValueRepr::Scalar(info) => {
+                        let joined = self.alloc_val();
+                        cursor.cur_bb_params = vec![(joined, info.ty)];
+                        Ok(LoweredValue::Scalar(joined, *info))
+                    }
+                    ValueRepr::RuntimeArray(_) => {
+                        let joined = self.alloc_val();
+                        cursor.cur_bb_params = vec![(joined, Ty::Ptr)];
+                        Ok(LoweredValue::RuntimeArray { handle: joined })
+                    }
+                    ValueRepr::Handle(kind) => {
+                        let joined = self.alloc_val();
+                        cursor.cur_bb_params = vec![(joined, Ty::Ptr)];
+                        Ok(LoweredValue::Handle {
+                            ptr: joined,
+                            kind: *kind,
+                        })
+                    }
+                    ValueRepr::Physical(_) => {
+                        cursor.cur_bb_params = vec![];
+                        let Some((out_addr, dst_layout)) = phys_out else {
+                            return Err(refuse("option-coalesce-dest-mismatch", &self.name));
+                        };
+                        Ok(LoweredValue::Physical {
+                            addr: out_addr,
+                            layout: dst_layout,
+                            base_place: None,
+                        })
+                    }
+                }
+            }
+            LoweredValue::Physical {
+                addr,
+                layout,
+                base_place,
+            } if Self::union_nil_tag(&layout).is_some() => {
+                let nil_tag = Self::union_nil_tag(&layout).unwrap_or(0);
+                let tag = self.load_i32_tag(&mut cursor.insts, addr, 0);
+                let nil_const = self.emit_const(&mut cursor.insts, Constant::I32(nil_tag));
+                let has_val = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, tag, nil_const);
+
+                let phys_out = match dst_repr {
+                    ValueRepr::Physical(dst_layout) => {
+                        let slot = self.alloc_layout_slot(dst_layout.size, dst_layout.align);
+                        let out_addr = self.emit_stack_addr(&mut cursor.insts, slot);
+                        Some((out_addr, dst_layout.clone()))
+                    }
+                    _ => None,
+                };
+
+                let then_bb = self.alloc_block();
+                let else_bb = self.alloc_block();
+                let join_bb = self.alloc_block();
+
+                completed.push(Block {
+                    id: cursor.cur_bb_id,
+                    hint: BlockHint::Normal,
+                    params: std::mem::take(&mut cursor.cur_bb_params),
+                    insts: std::mem::take(&mut cursor.insts),
+                    term: Term::Branch {
+                        cond: has_val,
+                        then_bb,
+                        then_args: vec![],
+                        else_bb,
+                        else_args: vec![],
+                    },
+                });
+
+                let mut then_cursor = BlockCursor {
+                    cur_bb_id: then_bb,
+                    cur_bb_params: vec![],
+                    insts: vec![],
+                    block_vals: cursor.block_vals.clone(),
+                };
+                let present_val = LoweredValue::Physical {
+                    addr,
+                    layout,
+                    base_place,
+                };
+                let coerced_then =
+                    self.coerce_to_repr(present_val, dst_repr, &mut then_cursor, completed)?;
+                let then_args = self.finish_coalesce_arm(
+                    coerced_then,
+                    dst_repr,
+                    phys_out.as_ref(),
+                    &mut then_cursor,
+                    completed,
+                )?;
+                completed.push(Block {
+                    id: then_cursor.cur_bb_id,
+                    hint: BlockHint::Normal,
+                    params: then_cursor.cur_bb_params,
+                    insts: then_cursor.insts,
+                    term: Term::Jump {
+                        target: join_bb,
+                        args: then_args,
+                    },
+                });
+
+                let mut else_cursor = BlockCursor {
+                    cur_bb_id: else_bb,
+                    cur_bb_params: vec![],
+                    insts: vec![],
+                    block_vals: cursor.block_vals.clone(),
+                };
+                let fb = self.lower_typed_operand(
+                    fallback,
+                    &mut else_cursor,
+                    completed,
+                    Some(dst_repr),
+                )?;
+                let coerced_else =
+                    self.coerce_to_repr(fb, dst_repr, &mut else_cursor, completed)?;
+                let else_args = self.finish_coalesce_arm(
+                    coerced_else,
+                    dst_repr,
+                    phys_out.as_ref(),
+                    &mut else_cursor,
+                    completed,
+                )?;
+                completed.push(Block {
+                    id: else_cursor.cur_bb_id,
+                    hint: BlockHint::Normal,
+                    params: else_cursor.cur_bb_params,
+                    insts: else_cursor.insts,
+                    term: Term::Jump {
+                        target: join_bb,
+                        args: else_args,
+                    },
+                });
+
+                cursor.cur_bb_id = join_bb;
+                match dst_repr {
+                    ValueRepr::Void => {
+                        cursor.cur_bb_params = vec![];
+                        Ok(LoweredValue::Void)
+                    }
+                    ValueRepr::Nil => {
+                        cursor.cur_bb_params = vec![];
+                        Ok(LoweredValue::Nil)
+                    }
+                    ValueRepr::Never => Err(refuse("never-value", &self.name)),
+                    ValueRepr::Scalar(info) => {
+                        let joined = self.alloc_val();
+                        cursor.cur_bb_params = vec![(joined, info.ty)];
+                        Ok(LoweredValue::Scalar(joined, *info))
+                    }
+                    ValueRepr::RuntimeArray(_) => {
+                        let joined = self.alloc_val();
+                        cursor.cur_bb_params = vec![(joined, Ty::Ptr)];
+                        Ok(LoweredValue::RuntimeArray { handle: joined })
+                    }
+                    ValueRepr::Handle(kind) => {
+                        let joined = self.alloc_val();
+                        cursor.cur_bb_params = vec![(joined, Ty::Ptr)];
+                        Ok(LoweredValue::Handle {
+                            ptr: joined,
+                            kind: *kind,
+                        })
+                    }
+                    ValueRepr::Physical(_) => {
+                        cursor.cur_bb_params = vec![];
+                        let Some((out_addr, dst_layout)) = phys_out else {
+                            return Err(refuse("option-coalesce-dest-mismatch", &self.name));
+                        };
+                        Ok(LoweredValue::Physical {
+                            addr: out_addr,
+                            layout: dst_layout,
+                            base_place: None,
+                        })
+                    }
+                }
+            }
+            other => self.coerce_to_repr(other, dst_repr, cursor, completed),
+        }
+    }
+
+    fn finish_coalesce_arm(
+        &mut self,
+        arm_val: LoweredValue,
+        dst_repr: &ValueRepr,
+        phys_out: Option<&(ValId, PhysicalLayout)>,
+        arm_cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<Vec<ValId>, LowerError> {
+        if let Some((out_addr, dst_layout)) = phys_out {
+            if matches!(dst_layout.kind, AggregateLayoutKind::Option { .. }) {
+                self.write_option_into_addr(
+                    *out_addr, None, dst_layout, arm_val, arm_cursor, completed,
+                )?;
+            } else if matches!(dst_layout.kind, AggregateLayoutKind::Union { .. }) {
+                self.write_union_into_addr(
+                    *out_addr, None, dst_layout, arm_val, arm_cursor, completed,
+                )?;
+            } else {
+                let LoweredValue::Physical {
+                    addr: src_addr,
+                    layout: src_layout,
+                    base_place: src_base,
+                } = arm_val
+                else {
+                    return Err(refuse("option-coalesce-dest-mismatch", &self.name));
+                };
+                if src_layout != *dst_layout {
+                    return Err(refuse("option-coalesce-dest-mismatch", &self.name));
+                }
+                self.copy_physical(
+                    &mut arm_cursor.insts,
+                    *out_addr,
+                    None,
+                    src_addr,
+                    src_base,
+                    dst_layout,
+                );
+            }
+            return Ok(vec![]);
+        }
+
+        let coerced = self.coerce_to_repr(arm_val, dst_repr, arm_cursor, completed)?;
+        match coerced {
+            LoweredValue::Void | LoweredValue::Nil => Ok(vec![]),
+            LoweredValue::Scalar(v, _)
+            | LoweredValue::RuntimeArray { handle: v }
+            | LoweredValue::Handle { ptr: v, .. } => Ok(vec![v]),
+            LoweredValue::Physical { .. } => {
+                Err(refuse("option-coalesce-dest-mismatch", &self.name))
+            }
+        }
+    }
+
+    fn dummy_value_for_repr(
+        &mut self,
+        repr: &ValueRepr,
+        insts: &mut Vec<Inst>,
+    ) -> Result<LoweredValue, LowerError> {
+        match repr {
+            ValueRepr::Void => Ok(LoweredValue::Void),
+            ValueRepr::Nil => Ok(LoweredValue::Nil),
+            ValueRepr::Never => Err(refuse("never-value", &self.name)),
+            ValueRepr::Scalar(info) => {
+                let v = self.emit_const(insts, zero_constant(info.ty));
+                Ok(LoweredValue::Scalar(v, *info))
+            }
+            ValueRepr::RuntimeArray(_) => {
+                let v = self.emit_const(insts, Constant::NullPtr);
+                Ok(LoweredValue::RuntimeArray { handle: v })
+            }
+            ValueRepr::Handle(kind) => {
+                let v = self.emit_const(insts, Constant::NullPtr);
+                Ok(LoweredValue::Handle {
+                    ptr: v,
+                    kind: *kind,
+                })
+            }
+            ValueRepr::Physical(layout) => {
+                let slot = self.alloc_layout_slot(layout.size, layout.align);
+                let addr = self.emit_stack_addr(insts, slot);
+                Ok(LoweredValue::Physical {
+                    addr,
+                    layout: layout.clone(),
+                    base_place: None,
+                })
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "option_test.rs"]
+mod tests;

@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+edition = "2026"
+no_expected = "rejects"
+diagnostic = "E1738"
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    assert true
+}

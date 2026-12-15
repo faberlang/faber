@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+fn value<size N>(tensor<f32, [N]> x, f32 v) → f32 {
+    return x[[0]] + v
+}

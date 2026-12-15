@@ -1,0 +1,16 @@
+[package]
+name = "stream-lanes"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[locale]
+locale = "en"
+
+[device]
+# The run route cuts an admitted single-partition lane call into chunks of no
+# more than this many bytes.
+stream_chunk_bytes = 1024

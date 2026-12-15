@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/tensor_bracket_range_test.rs::matrix_bracket_slot_range_runs"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let matrix<f32, [2, 3]> m ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ matrix<f32, [2, 3]>
+    let vector<f32, [3]> row ← m[[1, 0 ‥ 3]]
+    let vector<f32, [2]> col ← m[[0 ‥ 2, 2]]
+    let matrix<f32, [1, 2]> block ← m[[0 … 0, 1 ‥ 3]]
+    console.out ⇇ "§\n"(row[0])
+    console.out ⇇ "§\n"(col[1])
+    console.out ⇇ "§\n"(block[[0, 1]])
+}
+
++++ text stdout
+4.0
+6.0
+3.0

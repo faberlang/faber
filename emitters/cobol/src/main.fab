@@ -1,0 +1,113 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# =============================================================================
+# faber-emit-cobol — pure-Faber external emit plugin targeting GnuCOBOL
+# free-format source.
+# =============================================================================
+
+import from "norma:console"
+
+import from "norma:emitter"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:sexp"
+
+import from "./lower"
+
+import from "./protocol"
+
+main {
+    let list<string> args ← process.argv()
+
+    if args.length() ≺ 1 {
+        console.warn_line("usage: faber-emit-cobol <capabilities | emit [path|-]>")
+        process.exit_process(64)
+    }
+
+    let string cmd ← args[0]
+
+    if cmd ≡ "capabilities" or cmd ≡ "--capabilities" {
+        do {
+            console.write_line(protocol.capabilities_json())
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(1)
+        }
+
+        process.exit_process(0)
+    }
+
+    if cmd ≢ "emit" {
+        console.warn_line("usage: faber-emit-cobol <capabilities | emit [path|-]>")
+        process.exit_process(64)
+    }
+
+    mut string document ← ""
+
+    if args.length() ≽ 2 and args[1] ≢ "-" {
+        let string path ← args[1]
+
+        do {
+            document ← fs.read_file<string>(path)
+        }
+        catch err {
+            let _ ? ← err
+            protocol.write_refusal("refusal", "io", "cobol_io_error", "io", "failed to read §"(path))
+            process.exit_process(66)
+        }
+    }
+    else {
+        document ← protocol.read_all_stdin()
+    }
+
+    mut string hir_section ← ""
+
+    do {
+        hir_section ← emitter.select_section(document, "hir")
+    }
+    catch err {
+        protocol.write_refusal("refusal", "section", "cobol_section_error", "hir-section", err)
+        process.exit_process(65)
+    }
+
+    mut sexp.Tree htree ← sexp.Tree { nodes ← [], kids ← [], root ← 0 }
+
+    do {
+        htree ← sexp.parse(hir_section)
+    }
+    catch err {
+        protocol.write_refusal("refusal", "sexp", "cobol_sexp_error", "hir-sexp", sexp.describe(err))
+        process.exit_process(65)
+    }
+
+    let lower.EmitOutput res ← lower.emit_hir_tree(htree)
+
+    if ¬res.ok {
+        mut string cat ← "unsupported"
+
+        if res.err_issue ≡ protocol.ISSUE_SCHEMA {
+            cat ← "schema"
+        }
+        elif res.err_issue.ends_with("_not_yet") {
+            cat ← "not_yet"
+        }
+
+        protocol.write_refusal("refusal", cat, res.err_issue, res.err_shape, res.err_msg)
+        process.exit_process(2)
+    }
+
+    do {
+        console.write_partial(res.code)
+    }
+    catch err {
+        let _ ? ← err
+        process.exit_process(1)
+    }
+}

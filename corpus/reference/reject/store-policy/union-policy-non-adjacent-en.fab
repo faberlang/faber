@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+term = "store-policy"
+kind = "reject"
+grammar = ["fab_file", "program", "block_stmt", "incipit_stmt", "sit_decl", "type_annotation", "concrete_type"]
+category = "binding"
+canonical = false
+summary = "Non-adjacent union members that differ only in integer store policy are refused."
+syntax = "u8 ∪ string ∪ saturating<u8>"
+related = ["saturatus", "store-policy"]
+diagnostics = ["E1808"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let u8 ∪ string ∪ saturating<u8> x ← 1
+}

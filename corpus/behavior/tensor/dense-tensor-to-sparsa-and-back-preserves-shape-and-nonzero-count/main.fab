@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::dense_tensor_to_sparsa_and_back_preserves_shape_and_nonzero_count"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tf32[2, 2] dense ← [[1.0, 0.0], [0.0, 2.0]] ↦ tensor<f32, [2, 2]>
+    sit sf32[2, 2] sparse ← dense ↦ sparsa<f32, [2, 2]>
+    sit tf32[2, 2] roundtrip ← sparse ↦ tensor<f32, [2, 2]>
+    console.out ⇇ "§\n"(sparse.count_nonzero())
+    console.out ⇇ "§\n"(roundtrip.rank())
+}
+
++++ text stdout
+2
+2

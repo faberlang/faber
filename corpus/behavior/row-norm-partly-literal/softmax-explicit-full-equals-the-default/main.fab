@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Explicit `<via full>` must select the same unmasked row softmax as the
+# omitted default: [0, 0] normalizes to [0.5, 0.5].
+main {
+    let list<f32> flat ← [0.0, 0.0]
+    let tensor<f32, [2]> x ← flat ↦ tensor<f32, [2]>
+    console.out ⇇ "§\n"(x.softmax())
+    console.out ⇇ "§\n"(x.softmax<via full>())
+}
+
++++ text stdout
+[0.5, 0.5]
+[0.5, 0.5]

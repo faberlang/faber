@@ -1,0 +1,68 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ radix { lane = "air", backward = "probs_backward", forward_saved = "probs_forward_saved", saves_type = "ProbsSaves" }
+@ public
+fn probs(tensor<f32, [3]> logits) → tensor<f32, [3]> {
+    let tensor<f32, [3]> ex ← logits.exp()
+    let f32 denom ← ex.sum()
+    return ex * (1.0 / denom)
+}
+
+@ radix { lane = "air", backward = "visit_backward", forward_saved = "visit_forward_saved", saves_type = "VisitSaves" }
+@ public
+fn visit(tensor<f32, [2]> x, tensor<f32, [2]> w) → f32 {
+    let tensor<f32, [2]> h ← (x ⊙ w).exp()
+    return h.sum()
+}
+
+main {
+    let tensor<f32, [3]> logits ← [-12.0, 0.0, -12.0] ↦ tensor<f32, [3]>
+    let tensor<f32, [3]> targets ← [1.0, 0.0, 0.0] ↦ tensor<f32, [3]>
+
+    let [ps, s_ce] ← probs_forward_saved(logits)
+    let f32 p0 ← ps[[0]]
+    let f32 p1 ← ps[[1]]
+    let f32 loss ← 0.0 - p0.ln()
+    let tensor<f32, [3]> d_ps ← [-1.0 / p0, 0.0, 0.0] ↦ tensor<f32, [3]>
+    let _ grads_ce ← probs_backward(logits, s_ce, d_ps)
+    let tensor<f32, [3]> d_logits ← grads_ce[0]
+
+    let f32 expected_d0 ← p0 - targets[[0]]
+    let f32 expected_d1 ← p1 - targets[[1]]
+    let f32 zero_up ← 0.0
+    let tensor<f32, [3]> zero_ups ← [zero_up, zero_up, zero_up] ↦ tensor<f32, [3]>
+    let _ grads_zero ← probs_backward(logits, s_ce, zero_ups)
+    let tensor<f32, [3]> d_zero ← grads_zero[0]
+
+    let tensor<f32, [2]> w ← [0.5, 0.25] ↦ tensor<f32, [2]>
+    let tensor<f32, [2]> x0 ← [1.0, 2.0] ↦ tensor<f32, [2]>
+    let tensor<f32, [2]> x1 ← [0.5, 1.5] ↦ tensor<f32, [2]>
+    let [y0, sv0] ← visit_forward_saved(x0, w)
+    let [y1, sv1] ← visit_forward_saved(x1, w)
+    let list<VisitSaves> cache ← [sv0, sv1]
+    let _ g1 ← visit_backward(x1, w, cache[1], 1.0)
+    let _ g0 ← visit_backward(x0, w, cache[0], 1.0)
+    let tensor<f32, [2]> dw ← g1[1] + g0[1]
+    let f32 ref_dw0 ← x0[[0]] * (x0[[0]] * w[[0]]).exp() + x1[[0]] * (x1[[0]] * w[[0]]).exp()
+    let f32 ref_dw1 ← x0[[1]] * (x0[[1]] * w[[1]]).exp() + x1[[1]] * (x1[[1]] * w[[1]]).exp()
+
+    let bool ce_ok ← p0 ≻ 0.0 and p0 ≺ 1.0e-4 and loss ≻ 11.0 and (d_logits[[0]] - expected_d0).abs() ≺ 1.0e-4 and (d_logits[[1]] - expected_d1).abs() ≺ 1.0e-4
+    let bool zero_ok ← d_zero[[0]].abs() ≺ 1.0e-6 and d_zero[[1]].abs() ≺ 1.0e-6 and d_zero[[2]].abs() ≺ 1.0e-6
+    let bool visit_ok ← (y0 + y1) ≻ 0.0 and (dw[[0]] - ref_dw0).abs() ≺ 1.0e-4 and (dw[[1]] - ref_dw1).abs() ≺ 1.0e-4
+
+    if ce_ok and zero_ok and visit_ok {
+        console.out ⇇ "§\n"("ok")
+    } else {
+        console.out ⇇ "§\n"("wrong")
+    }
+}
+
++++ text stdout
+ok

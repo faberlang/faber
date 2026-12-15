@@ -1,0 +1,94 @@
++++ toml
+locale = "en"
+summary = "Indexed gather and scatter use axis one and resolve duplicate updates in logical order."
+
+[case.targets.interpreter]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ radix { lane = "air" }
+fn gather_signed(tf32[2, 3] x, tensor<i32, [2]> ids) → tf32[2, 2] {
+    return x.gather(axis 1, ids)
+}
+
+@ radix { lane = "air" }
+fn gather_unsigned(tf32[2, 3] x, tensor<u32, [2]> ids) → tf32[2, 2] {
+    return x.gather(axis 1, ids)
+}
+
+@ radix { lane = "air" }
+fn overwrite(tf32[2, 3] x, tensor<i32, [2]> ids, tf32[2, 2] updates) → tf32[2, 3] {
+    return x.scatter(axis 1, ids, updates)
+}
+
+@ radix { lane = "air" }
+fn scatter_sum(tf32[2, 3] x, tensor<i32, [2]> ids, tf32[2, 2] updates) → tf32[2, 3] {
+    return x.scatter<via sum>(axis 1, ids, updates)
+}
+
+@ radix { lane = "air" }
+fn scatter_product(tf32[2, 3] x, tensor<i32, [2]> ids, tf32[2, 2] updates) → tf32[2, 3] {
+    return x.scatter<via product>(axis 1, ids, updates)
+}
+
+@ radix { lane = "air" }
+fn maximum(tf32[2, 3] x, tensor<i32, [2]> ids, tf32[2, 2] updates) → tf32[2, 3] {
+    return x.scatter<via max>(axis 1, ids, updates)
+}
+
+@ radix { lane = "air" }
+fn minimum(tf32[2, 3] x, tensor<i32, [2]> ids, tf32[2, 2] updates) → tf32[2, 3] {
+    return x.scatter<via min>(axis 1, ids, updates)
+}
+
+main {
+    let tf32[2, 3] x ← [[10.0, 20.0, 30.0], [40.0, 50.0, 60.0]] ↦ tensor<f32, [2, 3]>
+    let tensor<i32, [2]> ids ← [1, 1] ↦ tensor<i32, [2]>
+    let tensor<u32, [2]> other ← [2, 0] ↦ tensor<u32, [2]>
+    let tf32[2, 2] a ← gather_signed(x, ids)
+    let tf32[2, 2] b ← gather_unsigned(x, other)
+    console.out ⇇ "§\n"(a[[0, 0]])
+    console.out ⇇ "§\n"(a[[1, 1]])
+    console.out ⇇ "§\n"(b[[0, 0]])
+    console.out ⇇ "§\n"(b[[1, 1]])
+    let tf32[2, 2] updates ← [[2.0, 3.0], [4.0, 5.0]] ↦ tensor<f32, [2, 2]>
+    let tf32[2, 3] p ← overwrite(x, ids, updates)
+    let tf32[2, 3] q ← scatter_sum(x, ids, updates)
+    let tf32[2, 3] r ← scatter_product(x, ids, updates)
+    let tf32[2, 3] s ← maximum(x, ids, updates)
+    let tf32[2, 3] t ← minimum(x, ids, updates)
+    console.out ⇇ "§\n"(p[[0, 1]])
+    console.out ⇇ "§\n"(p[[1, 1]])
+    console.out ⇇ "§\n"(q[[0, 1]])
+    console.out ⇇ "§\n"(q[[1, 1]])
+    console.out ⇇ "§\n"(r[[0, 1]])
+    console.out ⇇ "§\n"(r[[1, 1]])
+    console.out ⇇ "§\n"(s[[0, 1]])
+    console.out ⇇ "§\n"(s[[1, 1]])
+    console.out ⇇ "§\n"(t[[0, 1]])
+    console.out ⇇ "§\n"(t[[1, 1]])
+    console.out ⇇ "§\n"(p[[0, 0]])
+    console.out ⇇ "§\n"(p[[1, 2]])
+}
+
++++ text stdout
+20.0
+50.0
+30.0
+40.0
+3.0
+5.0
+25.0
+59.0
+120.0
+1000.0
+20.0
+50.0
+2.0
+4.0
+10.0
+60.0

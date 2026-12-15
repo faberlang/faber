@@ -1,0 +1,13 @@
+[package]
+name = "radix-target-fab"
+version = "0.84.0"
+edition = "2024"
+description = "Faber-authored target and leaf policy core for radix-target"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+faber = { package = "faber-rt-core", path = "../faber-rt-core" }

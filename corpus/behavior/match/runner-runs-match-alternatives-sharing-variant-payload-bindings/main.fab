@@ -1,0 +1,44 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_match_alternatives_sharing_variant_payload_bindings"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+union Ev {
+    Hit {
+        int vis
+    },
+    Touch {
+        int vis
+    },
+    Sound,
+    Quiet
+}
+
+fn describe(Ev e) → int {
+    match e {
+        case Hit let vis or Touch let vis {
+            return vis
+        }
+        case Sound or Quiet {
+            return 99
+        }
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(describe(variant Hit { vis = 3 } ∷ Ev))
+    console.out ⇇ "§\n"(describe(variant Touch { vis = 4 } ∷ Ev))
+    console.out ⇇ "§\n"(describe(variant Quiet ∷ Ev))
+    console.out ⇇ "§\n"(describe(variant Sound ∷ Ev))
+}
+
++++ text stdout
+3
+4
+99
+99

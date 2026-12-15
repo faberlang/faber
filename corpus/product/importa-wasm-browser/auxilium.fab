@@ -1,0 +1,8 @@
++++ toml
+locale = "la"
+
++++ faber
+@ publica
+functio saluta(numerus n) → numerus {
+    redde n + 1
+}

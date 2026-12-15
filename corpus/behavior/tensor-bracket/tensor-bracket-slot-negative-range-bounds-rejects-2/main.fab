@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_bracket_test.rs::tensor_bracket_slot_negative_range_bounds_rejects"
+locale = "la"
+diagnostics = ["E1167"]
+
++++ faber
+importa ex "norma:console"
+
+functio bad(tf32[2, 3] g) → vacuum {
+    sit _ slice ← g[[1, 0 ‥ 3 per -1]]
+    console.out ⇇ "§\n"( slice)
+}

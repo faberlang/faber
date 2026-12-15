@@ -1,0 +1,23 @@
++++ toml
+origin = "wrapping-store-nested-intermediate-overflow"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn cancel(int a, int b) → wrapping<unsigned[7]> {
+    let wrapping<unsigned[7]> w ← (a * b) - (a * b)
+    return w
+}
+
+main {
+    console.out ⇇ "§\n"("before")
+    console.out ⇇ "§\n"(cancel(8589934592, 8589934592))
+}
+
++++ text stdout
+before
+0

@@ -1,0 +1,27 @@
++++ toml
+locale = "la"
+
+[case.targets.clif-jit]
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+typus Classes = tensor<u32, [2]>
+typus Pondera = tf32[2]
+
+@ publica
+nucleum amittit(tf32[2, 2] logits, Classes ids, Pondera pondera) → f32 {
+    redde logits.cross_entropy(ids, pondera)
+}
+
+incipit {
+    sit tf32[2, 2] logits ← [[1000.0, -1000.0], [NaN, NaN]] ↦ tensor<f32, [2, 2]>
+    sit tensor<u32, [2]> ids ← [1, 4294967295] ↦ tensor<u32, [2]>
+    sit tf32[2] pondera ← [0.25, 0.0] ↦ tensor<f32, [2]>
+    console.out ⇇ "§"(amittit(logits, ids, pondera))
+}
+
++++ text stdout
+2000.0

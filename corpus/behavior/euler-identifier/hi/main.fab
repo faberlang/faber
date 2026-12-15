@@ -1,0 +1,16 @@
++++ toml
+locale = "hi"
+
+[case.expect]
+check_only = true
+
++++ faber
+आरंभ {
+    बैठा f64 ℯ ← 1.0
+    बैठा f64 result ← e + ⅇ + 𝑒
+    बैठा f64 ℯvalue ← result
+    बैठा f64 next ← evalue + ⅇvalue + 𝑒value
+    बैठा f64 a ← exp 1.0
+    बैठा f64 b ← exp e
+    बैठा f64 c ← e.exp()
+}

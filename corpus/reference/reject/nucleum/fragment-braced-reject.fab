@@ -1,0 +1,19 @@
++++ toml
+embed = true
+term = "nucleum"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "annotation", "nucleum_annotation", "nucleum_braced", "functio_decl"]
+category = "kernel"
+summary = "The retired braced fragment annotation names the kernel and fn alternatives."
+syntax = "@ nucleum { fragment = verum }"
+related = ["nucleum"]
+locale = "la"
+no_expected = "rejects"
+diagnostic = "E0350"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum { fragment = verum }
+functio helper() { }

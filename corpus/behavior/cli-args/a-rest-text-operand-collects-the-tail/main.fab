@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/faber/src/package_test.rs::package_mir_cli_root_rest_text_operand_executes_without_rust_emit"
+locale = "en"
+
+[case]
+args = ["seed", "alpha", "beta"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ cli { name = "tool" }
+@ operand { type = string, binding = input }
+@ operand { rest = true, type = string, binding = files }
+main args args {
+    console.out ⇇ "§\n"(args.input)
+    let list<string> files ← args.files
+    console.out ⇇ "§\n"(files.length())
+}
+
++++ text stdout
+seed
+2

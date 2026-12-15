@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+diagnostics = ["E0696"]
+
++++ faber
+@ kernel
+@ public
+fn guarded(i32 n) → d64 {
+    let range<i32> window ← n ‥ n
+    assert (90000000000 ↦ d64) * (90000000000 ↦ d64) * (90000000000 ↦ d64) ≻ 0
+    return 0 ↦ d64
+}
+main {}

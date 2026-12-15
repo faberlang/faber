@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# diffcheck: run
+
+# Exact widened integer intermediates past 2^32 - 1 must not lose precision in
+# Commodore BASIC V2's 32-bit float mantissa.
+
+fn delta(u32 x) → int {
+    return (x + 2) - x
+}
+
+fn delta_signed(i32 x) → int {
+    return (x + 2000000000) - x
+}
+
+main {
+    let u32 top ← 4294967295
+    let u32 near_top ← 4294967294
+    console.print("§"(delta(top)))
+    console.print("§"(delta(near_top)))
+    let i32 hi ← 2147483647
+    let i32 lo ← -2147483647
+    console.print("§"(delta_signed(hi)))
+    console.print("§"(delta_signed(lo)))
+}

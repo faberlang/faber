@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/const_share_into_var_test.rs::wrapped_source_into_var_all_fresh_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(bivalens c) → numerus {
+    varia lista<numerus> ys ← ubi c ergo [1] secus [2]
+    redde ys.longitudo()
+}
+
+incipit {
+}

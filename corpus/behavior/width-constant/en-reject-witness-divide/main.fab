@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+diagnostics = ["E1631"]
+
++++ faber
+fn bad<signed I>(I x) → I {
+    const I zero = I.MAX - I.MAX
+    const I quotient = I.MAX / zero
+    return quotient
+}
+
+fn value() → i32 {
+    return bad<i32>(0)
+}
+
+main {}

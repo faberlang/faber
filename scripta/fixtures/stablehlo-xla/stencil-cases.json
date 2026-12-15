@@ -1,0 +1,1 @@
+{"cases":[{"name":"stencil","inputs":[{"dtype":"f32","shape":[5],"data":[1,2,4,8,16]},{"dtype":"i32","shape":[],"data":[0]},{"dtype":"i32","shape":[],"data":[2]}]}]}

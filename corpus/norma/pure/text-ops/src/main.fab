@@ -1,0 +1,93 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Pure-module proof for norma:text (corpus coverage E20).
+# Output must match under `faber run` and a `faber build` Rust binary.
+
+import from "norma:text"
+
+main {
+    console.out ⇇ "§\n"( text.reverse("abc"))
+    console.out ⇇ "§\n"( text.join(["a", "b", "c"], "-"))
+    console.out ⇇ "§\n"( text.count("banana", "an"))
+    console.out ⇇ "§\n"( text.count("aaaa", "aa"))
+    console.out ⇇ "§\n"( text.count("abc", ""))
+    console.out ⇇ "§\n"( text.is_palindrome("racecar"))
+    console.out ⇇ "§\n"( text.is_palindrome("ab"))
+    console.out ⇇ "§\n"( text.chars("héé").length())
+    console.out ⇇ "§\n"( text.keep_if("a1b2c3", fn (string c) ∴ c ≡ "a" or c ≡ "b"))
+    console.out ⇇ "§\n"( text.drop_if("a1b2c3", fn (string c) ∴ c ≡ "1"))
+    console.out ⇇ "§\n"( text.keep_between("hello world", "a", "m"))
+    console.out ⇇ "§\n"( text.drop_between("hello world", "a", "m"))
+    console.out ⇇ "§\n"( text.keep_between("abc"))
+    console.out ⇇ "§\n"( text.keep_between("abc", null, "b"))
+    console.out ⇇ "§\n"( text.drop_between("abc"))
+    console.out ⇇ "§\n"( text.suffix("hello", 2))
+    console.out ⇇ "§\n"( text.collapse_spaces("a   b    c"))
+    console.out ⇇ "§\n"( text.split_n("a,b,c,d", ",", 2).length())
+    console.out ⇇ "§\n"( text.split_n("a,b,c,d", ",", 2))
+    let list<string> split_four ← text.split_n("aé", "", 4)
+    assert split_four.length() ≡ 4
+    assert split_four[0] ≡ "" and split_four[1] ≡ "a" and split_four[2] ≡ "é" and split_four[3] ≡ ""
+    let list<string> split_one ← text.split_n("aé", "", 1)
+    assert split_one.length() ≡ 1 and split_one[0] ≡ "aé"
+    let list<string> split_two ← text.split_n("aé", "", 2)
+    assert split_two.length() ≡ 2 and split_two[0] ≡ "" and split_two[1] ≡ "aé"
+    let list<string> split_three ← text.split_n("aé", "", 3)
+    assert split_three.length() ≡ 3
+    assert split_three[0] ≡ "" and split_three[1] ≡ "a" and split_three[2] ≡ "é"
+    let list<string> split_eight ← text.split_n("aé", "", 8)
+    assert split_eight.length() ≡ 4
+    assert split_eight[0] ≡ "" and split_eight[1] ≡ "a" and split_eight[2] ≡ "é" and split_eight[3] ≡ ""
+    let list<string> split_empty ← text.split_n("", "", 3)
+    assert split_empty.length() ≡ 2
+    assert split_empty[0] ≡ "" and split_empty[1] ≡ ""
+    assert text.split_n("aé", "", 0).length() ≡ 0
+    console.out ⇇ "§\n"( text.encode("hi").length())
+    console.out ⇇ "§\n"( text.decode(|68 69|))
+    assert text.try_decode(|c3|) ⊨ none
+    mut bool invalid_utf8 ← false
+
+    do {
+        let string decoded ← text.decode(|c3|)
+    }
+    catch err {
+        let string fault ← err
+        invalid_utf8 ← true
+    }
+
+    assert invalid_utf8
+    console.out ⇇ "§\n"( text.try_to_ascii("abc") ⊨ none)
+    console.out ⇇ "§\n"( text.try_to_ascii("é") ⊨ none)
+}
+
++++ text stdout
+cba
+a-b-c
+2
+2
+0
+true
+false
+3
+ab
+ab2c3
+hellld
+o wor
+abc
+ab
+
+llo
+a b c
+2
+["a", "b,c,d"]
+2
+hi
+false
+true

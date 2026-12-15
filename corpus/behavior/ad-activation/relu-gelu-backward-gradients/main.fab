@@ -1,0 +1,55 @@
++++ toml
+locale = "en"
+summary = "The compiler's relu and gelu backward companions bind their scalar float constants with the element type: mean-of-activation gradients lower through clif-jit instead of declining with `representation mismatch Float to Tensor`."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Activation VJP scalar-constant receipt. The relu backward binds its zero
+# threshold (0.0) and the gelu backward binds its five constants
+# (sqrt(2/pi), 0.044715, 1, 0.5, 3) as scalar float literals; binding them
+# with the tensor gradient type declines clif-jit programs at lowering.
+#
+# Oracles are the pointwise derivative laws, exact in f32:
+#   relu'(x)  = select(x > 0.0, upstream, 0.0): 1.0 for x > 0, +0.0 for x <= 0.
+#   gelu'(0)  = 0.5·(1 + tanh(0)) + 0.5·0·(...) = 0.5 exactly.
+#
+# Device coverage, recorded separately: the corpus run judges this case on
+# `--target clif-jit --device cpu`; GPU execution of the relu and gelu
+# backward companions was not run.
+@ radix { lane = "air" }
+@ radix backward "relu_sum_backward"
+fn relu_sum(tensor<f32, [4]> x) → f32 {
+    return x.relu().sum()
+}
+
+@ radix { lane = "air" }
+@ radix backward "gelu_sum_backward"
+fn gelu_sum(tensor<f32, [1]> x) → f32 {
+    return x.gelu().sum()
+}
+
+main {
+    let tensor<f32, [4]> x ← [1.0, 0.0, 0.5, 2.0] ↦ tensor<f32, [4]>
+    let _ gr ← relu_sum_backward(x, null, 1.0)
+    let tensor<f32, [4]> drelu ← gr[0]
+
+    for exclusive 4 let k {
+        console.out ⇇ "§\n"(drelu[[k]])
+    }
+
+    let tensor<f32, [1]> z ← [0.0] ↦ tensor<f32, [1]>
+    let _ gg ← gelu_sum_backward(z, null, 1.0)
+    let tensor<f32, [1]> dgelu ← gg[0]
+    console.out ⇇ "§\n"(dgelu[[0]])
+}
+
++++ text stdout
+1.0
+0.0
+1.0
+1.0
+0.5

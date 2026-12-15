@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-hir-rust/src/narrow_shadow_emit_test.rs::null_check_if_binds_the_present_value_by_pattern"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A none test that guards the block narrows the value inside it.
+fn size(list<int> ∪ none xs) → int {
+    if xs ⊭ none then return xs.length()
+
+    return 0
+}
+
+main {
+    console.out ⇇ "§\n"(size([1, 2]))
+    console.out ⇇ "§\n"(size(null))
+}
+
++++ text stdout
+2
+0

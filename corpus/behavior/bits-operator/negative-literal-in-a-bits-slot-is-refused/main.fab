@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bits_operator_test.rs::negative_literal_in_a_bits_slot_is_refused"
+locale = "la"
+diagnostics = ["E0843"]
+
++++ faber
+incipit { sit b8 x ← -1 }

@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn choose(tensor<f32, [2]> ∪ none value) → tensor<f32, [2]> {
+    return value coalesce ([7.0, 8.0] ↦ tensor<f32, [2]>)
+}
+
+main {
+    let tensor<f32, [2]> ∪ none value ← [4.0, 5.0] ↦ tensor<f32, [2]>
+    let tensor<f32, [2]> result ← choose(value)
+    console.out ⇇ "§\n"(result[[0]])
+    console.out ⇇ "§\n"(result[[1]])
+}
+
++++ text stdout
+4.0
+5.0

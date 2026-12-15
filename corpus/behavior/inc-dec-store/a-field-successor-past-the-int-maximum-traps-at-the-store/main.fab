@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-module/src/mir/inc_dec_store_test.rs::increment_past_i64_max_traps_at_the_store_on_every_place_kind"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "9223372036854775808 does not fit in `i64` (assignment to `c`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Cell {
+    mut int c
+    mut u8 b
+    mut i8 k
+    mut u64 u
+}
+
+main {
+    console.out ⇇ "§\n"("a")
+    mut Cell p ← Cell { c = 9223372036854775807, b = 0, k = 0, u = 0 }
+    p.c ↑
+    console.out ⇇ "§\n"("after")
+}
+
++++ text stdout
+a

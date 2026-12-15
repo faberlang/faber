@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/optional_into_plain_test.rs::optional_element_assignment_into_plain_list_is_rejected"
+locale = "la"
+diagnostics = ["E0974"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(numerus ∪ nihil x) {
+    varia lista<numerus> xs ← [1]
+    xs[0] ← x
+    console.out ⇇ "§\n"(xs)
+}

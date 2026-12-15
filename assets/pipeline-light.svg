@@ -1,0 +1,160 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 270" width="960" height="270" role="img" aria-label="Faber Compilation Architecture: Locale-neutral Front End into Typed HIR (readable host languages) and Checked MIR (oracle runner, native Cranelift, GPU kernels)">
+  <defs>
+    <clipPath id="arch-clip-l">
+      <rect width="960" height="270" rx="14" />
+    </clipPath>
+    <pattern id="arch-grid-l" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="0.95" fill="#b47822" opacity="0.2" />
+    </pattern>
+    <linearGradient id="arch-bg-l" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fbf9f4" />
+      <stop offset="100%" stop-color="#f2ede3" />
+    </linearGradient>
+    <linearGradient id="rail-hir-l" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#b47822" />
+      <stop offset="100%" stop-color="#0284c7" />
+    </linearGradient>
+    <linearGradient id="rail-mir-l" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#b47822" />
+      <stop offset="100%" stop-color="#059669" />
+    </linearGradient>
+    <marker id="arr-gold-l" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#b47822" />
+    </marker>
+    <marker id="arr-cyan-l" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#0284c7" />
+    </marker>
+    <marker id="arr-em-l" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669" />
+    </marker>
+  </defs>
+
+  <style>
+    .flow-a { stroke-dasharray: 8 14; animation: arch-flow 2.3s linear infinite; }
+    .flow-b { stroke-dasharray: 8 14; animation: arch-flow 2.6s linear -0.8s infinite; }
+    @keyframes arch-flow { from { stroke-dashoffset: 44; } to { stroke-dashoffset: 0; } }
+    @media (prefers-reduced-motion: reduce) { .flow-a, .flow-b { animation: none; } }
+  </style>
+
+  <g clip-path="url(#arch-clip-l)">
+    <rect width="960" height="270" fill="url(#arch-bg-l)" />
+    <rect width="960" height="270" fill="url(#arch-grid-l)" />
+
+    <text x="36" y="34" fill="#9a6318" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="700" letter-spacing="1.8">ONE FRONT END · TWO INTERMEDIATE REPRESENTATIONS · FAIL-CLOSED TARGETS</text>
+
+    <!-- -->
+    <g transform="translate(36, 90)">
+      <rect width="160" height="106" rx="10" fill="#ffffff" stroke="#d5cdbd" stroke-width="1.2" />
+      <rect x="10" y="0" width="140" height="3" rx="1.5" fill="#b47822" />
+      <text x="14" y="26" fill="#141720" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="700">.fab Source</text>
+      <text x="14" y="45" fill="#5b584f" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Any locale pack:</text>
+      <text x="14" y="61" fill="#334155" font-family="ui-monospace, Menlo, monospace" font-size="10">en · la · ar · hi</text>
+      <text x="14" y="76" fill="#334155" font-family="ui-monospace, Menlo, monospace" font-size="10">th · vi · zh-Hans</text>
+      <rect x="14" y="84" width="96" height="14" rx="4" fill="#fef3c7" />
+      <text x="20" y="94" fill="#925e17" font-family="ui-monospace, monospace" font-size="9">single grammar</text>
+    </g>
+
+    <line x1="196" y1="143" x2="232" y2="143" stroke="#d5cdbd" stroke-width="1.8" />
+    <line class="flow-a" x1="196" y1="143" x2="232" y2="143" stroke="#b47822" stroke-width="1.8" marker-end="url(#arr-gold-l)" />
+
+    <!-- -->
+    <g transform="translate(236, 90)">
+      <rect width="184" height="106" rx="10" fill="#ffffff" stroke="#c48a3a" stroke-width="1.3" />
+      <rect x="10" y="0" width="164" height="3" rx="1.5" fill="#b47822" />
+      <text x="14" y="26" fill="#141720" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="700">Front End</text>
+      <text x="14" y="45" fill="#5b584f" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Lexer · Parser · Semantics</text>
+      <text x="14" y="62" fill="#334155" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">Exact ether math, tensor</text>
+      <text x="14" y="76" fill="#334155" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">shapes, typed error channels</text>
+      <rect x="14" y="84" width="108" height="14" rx="4" fill="#fef3c7" />
+      <text x="20" y="94" fill="#925e17" font-family="ui-monospace, monospace" font-size="9">public open core</text>
+    </g>
+
+    <g fill="none" stroke-width="1.8">
+      <path d="M 420 128 C 446 128, 444 96, 474 96" stroke="#bae6fd" />
+      <path d="M 420 158 C 446 158, 444 196, 474 196" stroke="#a7f3d0" />
+      <path class="flow-a" d="M 420 128 C 446 128, 444 96, 474 96" stroke="url(#rail-hir-l)" marker-end="url(#arr-cyan-l)" />
+      <path class="flow-b" d="M 420 158 C 446 158, 444 196, 474 196" stroke="url(#rail-mir-l)" marker-end="url(#arr-em-l)" />
+    </g>
+
+    <!-- HIR -->
+    <g transform="translate(478, 54)">
+      <rect width="144" height="84" rx="10" fill="#ffffff" stroke="#38bdf8" stroke-width="1.3" />
+      <rect x="10" y="0" width="124" height="3" rx="1.5" fill="#0284c7" />
+      <text x="14" y="25" fill="#0f172a" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="700">Typed HIR</text>
+      <text x="14" y="43" fill="#475569" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.8">Readable source</text>
+      <text x="14" y="57" fill="#475569" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.8">emitters &amp; format</text>
+      <rect x="14" y="64" width="76" height="14" rx="4" fill="#e0f2fe" />
+      <text x="20" y="74" fill="#0369a1" font-family="ui-monospace, monospace" font-size="9">fhir format</text>
+    </g>
+
+    <!-- MIR -->
+    <g transform="translate(478, 154)">
+      <rect width="144" height="84" rx="10" fill="#ecfdf5" stroke="#10b981" stroke-width="1.3" />
+      <rect x="10" y="0" width="124" height="3" rx="1.5" fill="#059669" />
+      <text x="14" y="25" fill="#0f172a" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="700">Checked MIR</text>
+      <text x="14" y="43" fill="#065f46" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.8">Oracle runner,</text>
+      <text x="14" y="57" fill="#065f46" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.8">native &amp; kernels</text>
+      <rect x="14" y="64" width="76" height="14" rx="4" fill="#a7f3d0" />
+      <text x="20" y="74" fill="#065f46" font-family="ui-monospace, monospace" font-size="9">fmir format</text>
+    </g>
+
+    <line x1="550" y1="138" x2="550" y2="152" stroke="#059669" stroke-width="1.6" marker-end="url(#arr-em-l)" />
+
+    <g fill="none" stroke-width="1.8">
+      <line x1="622" y1="96" x2="660" y2="96" stroke="#bae6fd" />
+      <line x1="622" y1="196" x2="660" y2="196" stroke="#a7f3d0" />
+      <line class="flow-a" x1="622" y1="96" x2="660" y2="96" stroke="#0284c7" marker-end="url(#arr-cyan-l)" />
+      <line class="flow-b" x1="622" y1="196" x2="660" y2="196" stroke="#059669" marker-end="url(#arr-em-l)" />
+    </g>
+
+    <!-- -->
+    <g transform="translate(664, 54)">
+      <rect width="260" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2" />
+      <text x="14" y="23" fill="#0369a1" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" letter-spacing="0.9">HOST LANGUAGE EMITTERS</text>
+      <g font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#1e293b">
+        <rect x="14" y="32" width="50" height="20" rx="5" fill="#f1f5f9" />
+        <text x="39" y="45.5" text-anchor="middle">Rust</text>
+        <rect x="70" y="32" width="38" height="20" rx="5" fill="#f1f5f9" />
+        <text x="89" y="45.5" text-anchor="middle">Go</text>
+        <rect x="114" y="32" width="76" height="20" rx="5" fill="#f1f5f9" />
+        <text x="152" y="45.5" text-anchor="middle">TypeScript</text>
+        <rect x="196" y="32" width="48" height="20" rx="5" fill="#fef3c7" stroke="#d4a054" stroke-width="0.8" />
+        <text x="220" y="45.5" text-anchor="middle" fill="#925e17">C11*</text>
+
+        <rect x="14" y="57" width="54" height="20" rx="5" fill="#f1f5f9" />
+        <text x="41" y="70.5" text-anchor="middle">Swift</text>
+        <rect x="74" y="57" width="60" height="20" rx="5" fill="#f1f5f9" />
+        <text x="104" y="70.5" text-anchor="middle">Python</text>
+        <rect x="140" y="57" width="62" height="20" rx="5" fill="#f1f5f9" />
+        <text x="171" y="70.5" text-anchor="middle">Haskell</text>
+        <rect x="208" y="57" width="38" height="20" rx="5" fill="#f1f5f9" />
+        <text x="227" y="70.5" text-anchor="middle">Sexp</text>
+      </g>
+    </g>
+
+    <!-- -->
+    <g transform="translate(664, 154)">
+      <rect width="260" height="84" rx="10" fill="#ffffff" stroke="#a7f3d0" stroke-width="1.2" />
+      <text x="14" y="23" fill="#047857" font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" letter-spacing="0.9">EXECUTION, NATIVE &amp; GPU</text>
+      <g font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#065f46">
+        <rect x="14" y="32" width="118" height="20" rx="5" fill="#fef3c7" stroke="#d4a054" stroke-width="0.8" />
+        <text x="73" y="45.5" text-anchor="middle" fill="#925e17">MIR Oracle*</text>
+        <rect x="138" y="32" width="108" height="20" rx="5" fill="#fef3c7" stroke="#d4a054" stroke-width="0.8" />
+        <text x="192" y="45.5" text-anchor="middle" fill="#925e17">Cranelift*</text>
+
+        <rect x="14" y="57" width="54" height="20" rx="5" fill="#d1fae5" />
+        <text x="41" y="70.5" text-anchor="middle">Metal</text>
+        <rect x="74" y="57" width="50" height="20" rx="5" fill="#d1fae5" />
+        <text x="99" y="70.5" text-anchor="middle">CUDA</text>
+        <rect x="130" y="57" width="52" height="20" rx="5" fill="#d1fae5" />
+        <text x="156" y="70.5" text-anchor="middle">WGSL</text>
+        <rect x="188" y="57" width="58" height="20" rx="5" fill="#d1fae5" />
+        <text x="217" y="70.5" text-anchor="middle">Wasm</text>
+      </g>
+    </g>
+
+    <text x="924" y="255" text-anchor="end" fill="#64748b" font-family="ui-monospace, Menlo, monospace" font-size="9.5">* included in this public open-source repo; all targets ship in official faber binaries</text>
+
+    <rect x="0.75" y="0.75" width="958.5" height="268.5" rx="13.5" fill="none" stroke="#d8d0c0" stroke-width="1.5" />
+  </g>
+</svg>

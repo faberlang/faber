@@ -1,0 +1,43 @@
++++ toml
+locale = "en"
+edition = "hyginus"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "does not fit"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let wrapping<u8> a ← 200
+    let wrapping<u8> b ← 100
+    let wrapping<u8> mean ← (a + b) / 2
+    console.out ⇇ "§\n"(mean)
+
+    let saturating<u8> hi ← 250
+    let saturating<u8> chain ← hi + 200 - 100
+    console.out ⇇ "§\n"(chain)
+
+    let int big ← 300
+    let wrapping<u8> wrapped ← big ↦ wrapping<u8>
+    let saturating<u8> clamped ← big ↦ saturating<u8>
+    console.out ⇇ "§\n"(wrapped)
+    console.out ⇇ "§\n"(clamped)
+
+    let u8 x ← 255
+    let int exact ← x + x
+    console.out ⇇ "§\n"(exact)
+    let u8 y ← x + 1
+    console.out ⇇ "§\n"(y)
+}
+
++++ text stdout
+150
+255
+44
+255
+510

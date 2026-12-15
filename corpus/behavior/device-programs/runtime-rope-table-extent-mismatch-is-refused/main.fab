@@ -1,0 +1,44 @@
++++ toml
+origin = "crates/faber/src/package/device/rope_plan_runtime_test.rs::runtime_rope_invalid_launches_have_stable_diagnostic_identity"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "table extents [1, 2, 3] must equal [2, 2, 3]"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Run-time sizes reach the session dispatcher, and the table is checked
+# against the input's rows and the rotated width before any launch: two
+# rows need a [2, 2, 3] table, so a one-row table is refused by extent.
+const size D = 4
+
+@ public
+kernel rope<size T, size N, size R, size P>(i32 pos, tensor<f32, [T, N]> x, tensor<f32, [R, P, 3]> table) → tensor<f32, [T, N]> {
+    return x.rope<size D>(pos, table)
+}
+
+fn runtime(int value) → int {
+    return value
+}
+
+fn runtime_i32(i32 value) → i32 {
+    return value
+}
+
+main {
+    let size T ← runtime(2)
+    let size N ← runtime(4)
+    let size R ← runtime(1)
+    let size P ← runtime(2)
+    let list<f32> x_flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    let tensor<f32, [T, N]> x ← x_flat ↦ tensor<f32, [T, N]>
+    let list<f32> t_flat ← [0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
+    let tensor<f32, [R, P, 3]> table ← t_flat ↦ tensor<f32, [R, P, 3]>
+    let tensor<f32, [T, N]> y ← rope<size T, size N, size R, size P>(runtime_i32(1), x, table)
+    console.out ⇇ "§\n"(y)
+}

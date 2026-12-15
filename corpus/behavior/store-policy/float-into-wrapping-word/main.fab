@@ -1,0 +1,83 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia fractus x0 ← 18446744073709551616.0
+    sit modulus<u8> a0 ← x0 ↦ modulus<u8> via trunc
+    console.out ⇇ "§\n"(a0)
+    sit modulus<i64> b0 ← x0 ↦ modulus<i64> via trunc
+    console.out ⇇ "§\n"(b0)
+    sit saturatus<u8> c0 ← x0 ↦ saturatus<u8> via trunc
+    console.out ⇇ "§\n"(c0)
+    varia fractus x1 ← 18446744073709555712.0
+    sit modulus<u8> a1 ← x1 ↦ modulus<u8> via trunc
+    console.out ⇇ "§\n"(a1)
+    sit modulus<i64> b1 ← x1 ↦ modulus<i64> via trunc
+    console.out ⇇ "§\n"(b1)
+    sit saturatus<u8> c1 ← x1 ↦ saturatus<u8> via trunc
+    console.out ⇇ "§\n"(c1)
+    varia fractus x2 ← 9223372036854777856.0
+    sit modulus<u8> a2 ← x2 ↦ modulus<u8> via trunc
+    console.out ⇇ "§\n"(a2)
+    sit modulus<i64> b2 ← x2 ↦ modulus<i64> via trunc
+    console.out ⇇ "§\n"(b2)
+    sit saturatus<u8> c2 ← x2 ↦ saturatus<u8> via trunc
+    console.out ⇇ "§\n"(c2)
+    varia fractus x3 ← -9223372036854777856.0
+    sit modulus<u8> a3 ← x3 ↦ modulus<u8> via trunc
+    console.out ⇇ "§\n"(a3)
+    sit modulus<i64> b3 ← x3 ↦ modulus<i64> via trunc
+    console.out ⇇ "§\n"(b3)
+    sit saturatus<u8> c3 ← x3 ↦ saturatus<u8> via trunc
+    console.out ⇇ "§\n"(c3)
+    varia fractus x4 ← -300.0
+    sit modulus<u8> a4 ← x4 ↦ modulus<u8> via trunc
+    console.out ⇇ "§\n"(a4)
+    sit modulus<i64> b4 ← x4 ↦ modulus<i64> via trunc
+    console.out ⇇ "§\n"(b4)
+    sit saturatus<u8> c4 ← x4 ↦ saturatus<u8> via trunc
+    console.out ⇇ "§\n"(c4)
+    varia fractus x5 ← -2.0
+    sit modulus<u8> a5 ← x5 ↦ modulus<u8> via trunc
+    console.out ⇇ "§\n"(a5)
+    sit modulus<i64> b5 ← x5 ↦ modulus<i64> via trunc
+    console.out ⇇ "§\n"(b5)
+    sit saturatus<u8> c5 ← x5 ↦ saturatus<u8> via trunc
+    console.out ⇇ "§\n"(c5)
+    varia fractus x6 ← 300.0
+    sit modulus<u8> a6 ← x6 ↦ modulus<u8> via trunc
+    console.out ⇇ "§\n"(a6)
+    sit modulus<i64> b6 ← x6 ↦ modulus<i64> via trunc
+    console.out ⇇ "§\n"(b6)
+    sit saturatus<u8> c6 ← x6 ↦ saturatus<u8> via trunc
+    console.out ⇇ "§\n"(c6)
+}
+
++++ text stdout
+0
+0
+255
+0
+4096
+255
+0
+-9223372036854773760
+255
+0
+9223372036854773760
+0
+212
+-300
+0
+254
+-2
+0
+44
+300
+255

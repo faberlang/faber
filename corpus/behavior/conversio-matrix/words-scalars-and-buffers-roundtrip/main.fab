@@ -1,0 +1,121 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    # words[1] <-> 32-bit scalars (b32, i32, u32, f32)
+    let u32 u0 ← 0x3f800000 ↦ u32
+    let words[1] w_from_u ← u0 ↦ words[1]
+    let b32 b_from_w ← w_from_u ↦ b32
+    let i32 i_from_w ← w_from_u ↦ i32
+    let u32 u_from_w ← w_from_u ↦ u32
+    let f32 f_from_w ← w_from_u ↦ f32
+    let f32 expected_f32 ← 1.0
+    console.out ⇇ "§\n"(b_from_w ≡ 0x3f800000)
+    console.out ⇇ "§\n"(i_from_w ≡ 1065353216)
+    console.out ⇇ "§\n"(u_from_w ≡ 0x3f800000)
+    console.out ⇇ "§\n"(f_from_w ≡ expected_f32)
+
+    # words[2] <-> 64-bit scalars (exact-width bitcasts, no via)
+    let u64 u64_val ← 0x0123456789abcdef ↦ u64
+    let words[2] w2_val ← u64_val ↦ words[2]
+    let words[2] w2_alt ← (0x1122334455667788 ↦ u64) ↦ words[2]
+    let bool ok_u64 ← (w2_val ↦ u64) ≡ u64_val
+    console.out ⇇ "§\n"(ok_u64)
+    console.out ⇇ "§\n"(w2_val[0] ≡ 0x89abcdef)
+    console.out ⇇ "§\n"(w2_val[1] ≡ 0x01234567)
+
+    let b64 b64_val ← u64_val ↦ b64
+    let words[2] w2_b64 ← b64_val ↦ words[2]
+    let bool ok_b64 ← (w2_b64 ↦ b64) ≡ b64_val
+    console.out ⇇ "§\n"(ok_b64)
+
+    let i64 i64_val ← -42 ↦ i64
+    let words[2] w2_i64 ← i64_val ↦ words[2]
+    let bool ok_i64 ← (w2_i64 ↦ i64) ≡ i64_val
+    console.out ⇇ "§\n"(ok_i64)
+
+    let f64 f64_val ← 2.5
+    let words[2] w2_f64 ← f64_val ↦ words[2]
+    let bool ok_f64 ← (w2_f64 ↦ f64) ≡ f64_val
+    console.out ⇇ "§\n"(ok_f64)
+
+    # words[2] <-> words[2] identity
+    let words[2] w2_id ← w2_val ↦ words[2]
+    console.out ⇇ "§\n"(w2_id ≡ w2_val)
+
+    # words[2] <-> list<b32, [2]> / list<b32> and list<b8, [8]> / list<b8>
+    let list<b32, [2]> bounded32 ← w2_val ↦ list<b32, [2]>
+    let words[2] from_b32_exact ← bounded32 ↦ words[2]
+    console.out ⇇ "§\n"(from_b32_exact ≡ w2_val)
+
+    let list<b32> unbound32 ← w2_val ↦ list<b32>
+    let words[2] from_unbound32 ← unbound32 ↦ words[2] ⊥ w2_alt
+    let list<b32> bad_b32_list ← [0x00000001]
+    let words[2] bad32 ← bad_b32_list ↦ words[2] ⊥ w2_alt
+    console.out ⇇ "§\n"(from_unbound32 ≡ w2_val)
+    console.out ⇇ "§\n"(bad32 ≡ w2_alt)
+
+    let list<b8, [8]> bounded8 ← w2_val ↦ list<b8, [8]> via be
+    let words[2] from_b8_exact ← bounded8 ↦ words[2] via be
+    console.out ⇇ "§\n"(from_b8_exact ≡ w2_val)
+
+    let list<b8> unbound8 ← w2_val ↦ list<b8> via le
+    let words[2] from_unbound8 ← unbound8 ↦ words[2] via le ⊥ w2_alt
+    let list<b8> bad_b8_list ← [(0x01 ↦ u8) ↦ b8]
+    let words[2] bad8 ← bad_b8_list ↦ words[2] via le ⊥ w2_alt
+    console.out ⇇ "§\n"(from_unbound8 ≡ w2_val)
+    console.out ⇇ "§\n"(bad8 ≡ w2_alt)
+
+    # list<words[2]> <-> list<b32> and list<b8> via le|be
+    let list<words[2]> lw ← [w2_val, w2_alt]
+    let list<b32> flat32 ← lw ↦ list<b32>
+    let list<words[2]> lw_from32 ← flat32 ↦ list<words[2]> ⊥ []
+    console.out ⇇ "§\n"(lw_from32.length() ≡ 2)
+    console.out ⇇ "§\n"(lw_from32[0] ≡ w2_val)
+    console.out ⇇ "§\n"(lw_from32[1] ≡ w2_alt)
+
+    let list<b8> flat8 ← lw ↦ list<b8> via be
+    let list<words[2]> lw_from8 ← flat8 ↦ list<words[2]> via be ⊥ []
+    console.out ⇇ "§\n"(lw_from8.length() ≡ 2)
+    console.out ⇇ "§\n"(lw_from8[0] ≡ w2_val)
+    console.out ⇇ "§\n"(lw_from8[1] ≡ w2_alt)
+
+    # string -> words[2] via hex and words[2] -> ascii[16] via hex
+    let words[2] parsed_hex ← "0123456789abcdef" ↦ words[2] via hex ⊥ w2_alt
+    console.out ⇇ "§\n"(parsed_hex ≡ w2_val)
+    let ascii[16] hex_ascii ← parsed_hex ↦ ascii[16] via hex
+    console.out ⇇ "§\n"(hex_ascii)
+}
+
++++ text stdout
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+0123456789abcdef

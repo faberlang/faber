@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_short_circuits_logical_operands"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio side() → bivalens {
+    console.out ⇇ "§\n"("bad")
+    redde verum
+}
+
+incipit {
+    sit _ left_false ← falsum et side()
+    sit _ left_true ← verum aut side()
+    console.out ⇇ "§\n"(left_false)
+    console.out ⇇ "§\n"(left_true)
+}
+
++++ text stdout
+falsum
+verum

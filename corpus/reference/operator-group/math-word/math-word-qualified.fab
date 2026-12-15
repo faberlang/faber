@@ -1,0 +1,38 @@
++++ toml
+embed = true
+term = "math-word-qualified"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "incipit_stmt", "unary_expr", "MATH_WORD", "equality", "equality_tail", "call_expr", "expression", "literal", "redde_stmt"]
+category = "arithmetic"
+summary = "Qualified (`math.cos(…)`) and method (`x.cos()`) forms stay legal beside the prefix words."
+syntax = "math.cos <args> | x.cos()"
+related = ["math-word"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# WHY: the shadowing refusal covers only bare uses of a math word; a
+# qualified member and a method call are not bare uses.
+
+class TrigBox {
+    fn cos(f64 value) → f64 {
+        return value + 1.0
+    }
+}
+
+main {
+    let TrigBox math ← TrigBox {}
+    console.out ⇇ "§\n"(math.cos(0.0))
+    let f64 x ← 0.5
+    console.out ⇇ "§\n"(x.cos())
+    console.out ⇇ "§\n"(sin x ≡ x.sin())
+}
+
++++ text stdout
+1.0
+0.8775825618903728
+true

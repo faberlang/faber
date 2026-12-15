@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    let saturating<u8> a ← 300
+    let wrapping<u8> b ← 300
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+}
+
++++ text stdout
+255
+44

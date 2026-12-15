@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::rejects_generic_default_wrong_expression_class"
+locale = "la"
+diagnostics = ["E0333"]
+
++++ faber
+functio f<T = 64>(numerus x) → vacuum {}

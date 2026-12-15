@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::matrix_conversio_materialization_accepts_runtime_lista_parametric_shape"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio cast<magnitudo R, magnitudo C>(lista<f32> flat) → matrix<f32, [R, C]> {
+    redde flat ↦ matrix<f32, [R, C]>
+}

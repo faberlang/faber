@@ -1,0 +1,34 @@
++++ toml
+locale = "en"
+edition = "hyginus"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel bump(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
+    for from src at [i] thread lane let v {
+        dst[[i]] ← v + 1.0
+    }
+}
+
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    let tensor<f32, [4]> a ↤ flat
+    mut tensor<f32, [4]> b ← empty
+
+    do device {
+        bump(a, mut b)
+    }
+    catch err {
+        panic "device fault"
+    }
+
+    console.out ⇇ "§\n"(b.flatten())
+}

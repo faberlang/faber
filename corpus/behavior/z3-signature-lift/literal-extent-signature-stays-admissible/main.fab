@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/z3_signature_lift_test.rs::literal_extent_signature_stays_admissible"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn f(tf32[2, 3] x) → int {
+    return 1
+}
+
+main {
+}

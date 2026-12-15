@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    mut int sum ← 0
+
+    for range 1 ‥ 10 let i {
+        if i % 2 ≡ 0 then continue
+
+        sum ← sum + i
+    }
+
+    console.write_line(«odd_sum=§»(sum))
+
+    mut int acc ← 0
+    mut int k ← 1
+
+    for ∞ while k ≼ 10 {
+        acc ← acc + k
+
+        if acc ≽ 15 then break
+
+        k ← k + 1
+    }
+
+    console.write_line(«while_acc=§»(acc))
+}

@@ -1,0 +1,27 @@
++++ toml
+locale = "la"
+
+[build]
+target = "rust"
+
++++ faber
+importa ex "norma:console"
+
+@ publica
+@ nucleum
+functio packed_sum(tensor<insignatus[6], [2, 3]> xs) → insignatus[6] {
+    redde reducta via summa ex xs apud [i, j] filum lane sit value {
+        redde value
+    }
+}
+
+incipit {
+    sit lista<insignatus[6]> values ← [1, 2, 3, 4, 5, 6]
+    sit tensor<insignatus[6], [2, 3]> t ← values ↦ tensor<insignatus[6], [2, 3]>
+    console.out ⇇ "§\n"(t.summa())
+    console.out ⇇ "§\n"(packed_sum(t))
+}
+
++++ text stdout
+21
+21

@@ -1,0 +1,72 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class State<size D> {
+    let tensor<f32, [D]> input
+    mut tensor<f32, [D]> output
+    let f32 bias
+    let tensor<f32, [D]> unused
+}
+
+class Hypers {
+    let f32 scale
+}
+
+@ public
+kernel update<size D>(mut State<D> st, Hypers hp) → void {
+    for from st.output at [i] thread lane {
+        st.output[[i]] ← st.output[[i]] + st.input[[i]] * hp.scale + st.bias
+    }
+}
+
+main {
+    mut tensor<f32, [4]> x4 ← tf32[4] {}
+    mut tensor<f32, [8]> x8 ← tf32[8] {}
+
+    for exclusive 4 let i {
+        x4[[i]] ← i ↦ f32
+    }
+
+    for exclusive 8 let i {
+        x8[[i]] ← (i + 4) ↦ f32
+    }
+
+    mut tensor<f32, [4]> y4 ← tf32[4] {}
+    mut tensor<f32, [8]> y8 ← tf32[8] {}
+    let tensor<f32, [4]> dead4 ← tf32[4] {}
+    let tensor<f32, [8]> dead8 ← tf32[8] {}
+    mut State<4> a ← State<4> { input = x4, output = y4, bias = 1.0, unused = dead4 }
+    mut State<8> b ← State<8> { input = x8, output = y8, bias = 2.0, unused = dead8 }
+    let Hypers hp ← Hypers { scale = 2.0 }
+    update(mut a, hp)
+    update(mut b, hp)
+    update(mut a, hp)
+
+    for exclusive 4 let i {
+        console.out ⇇ "§\n"(a.output[[i]])
+    }
+
+    for exclusive 8 let i {
+        console.out ⇇ "§\n"(b.output[[i]])
+    }
+}
+
++++ text stdout
+2.0
+6.0
+10.0
+14.0
+10.0
+12.0
+14.0
+16.0
+18.0
+20.0
+22.0
+24.0

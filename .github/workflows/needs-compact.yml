@@ -1,0 +1,30 @@
+name: Needs Compact
+run-name: "Needs Compact #${{ github.event_name == 'issues' && github.event.issue.number || inputs.issue }}"
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number
+        required: true
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  compact:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issues' && github.event.issue.pull_request == null && github.event.issue.state == 'open' && (
+        github.event.label.name == 'needs:compact' ||
+        (github.event.label.name == 'needs:human' && github.event.issue.comments > 5 && toJSON(github.event.issue.assignees) == '[]')
+      ))
+    uses: faberlang/.github/.github/workflows/org-needs-compact.yml@main
+    secrets: inherit
+    with:
+      issue: ${{ github.event_name == 'issues' && format('{0}', github.event.issue.number) || inputs.issue }}
+      trigger_label: ${{ github.event_name == 'issues' && github.event.label.name || '' }}

@@ -1,0 +1,32 @@
++++ toml
+term = "exact-integer"
+kind = "concept"
+locale = "la"
+summary = "Wide integer tensor cells, tensor sums and reduction terms preserve exact values while coordinates stay numbers on TypeScript."
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "array_literal", "conversio_expr", "expression", "literal", "nota_stmt", "call_expr", "call_suffix", "member_suffix", "reducta_expr", "reducta_op"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> plana ← [9007199254740993, 7]
+    sit tensor<numerus, [2]> grid ← plana ↦ tensor<numerus, [2]>
+    console.out ⇇ "§\n"(grid[0])
+    console.out ⇇ "§\n"(grid.summa())
+    console.out ⇇ "§\n"(reducta via summa ex grid apud [i])
+    sit tensor<numerus, [2]> shifted ← grid + 1
+    console.out ⇇ "§\n"(shifted.flatten())
+    console.out ⇇ "§\n"(grid.abs().flatten())
+    console.out ⇇ "§\n"(grid.maximus(grid).flatten())
+}
+
++++ text stdout
+9007199254740993
+9007199254741000
+9007199254741000
+[9007199254740994, 8]
+[9007199254740993, 7]
+[9007199254740993, 7]

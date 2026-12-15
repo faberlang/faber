@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+const saturating<f32> HIGH = comptime { return 1.0 }
+const saturating<f64, 0.0 … 1.0> RANGED = comptime { return 1.0 }
+const f64 HIGH_SOURCE = comptime { return ∞ }
+const f64 RANGED_SOURCE = comptime { return 2.0 }
+const f64 LOW_SOURCE = comptime { return -∞ }
+
+main {
+    const saturating<f32> inside = comptime { return -1.0 }
+    let saturating<f32> high ← HIGH_SOURCE
+    let saturating<f64, 0.0 … 1.0> ranged ← RANGED_SOURCE
+    let saturating<f32> low ← LOW_SOURCE
+    let f32 f32_max ← 3.4028235e38
+    console.out ⇇ "§\n"((high ↦ f32) ≡ f32_max)
+    console.out ⇇ "§\n"((low ↦ f32) ≡ -f32_max)
+    console.out ⇇ "§\n"((ranged ↦ f64) ≡ 1.0)
+    console.out ⇇ "§\n"((HIGH ↦ f32) ≡ 1.0)
+    console.out ⇇ "§\n"((RANGED ↦ f64) ≡ 1.0)
+    console.out ⇇ "§\n"((inside ↦ f32) ≡ -1.0)
+}
+
++++ text stdout
+true
+true
+true
+true
+true
+true

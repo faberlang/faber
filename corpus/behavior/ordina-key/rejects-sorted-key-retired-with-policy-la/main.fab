@@ -1,0 +1,17 @@
++++ toml
+locale = "la"
+diagnostics = ["E1259"]
+
++++ faber
+importa ex "norma:console"
+
+genus Res {
+    varia textus nomen
+    varia numerus clavis
+}
+
+incipit {
+    sit lista<Res> res ← [Res { nomen = "a", clavis = 2 }, Res { nomen = "b", clavis = 1 }]
+    sit lista<Res> out ← res.ordinata<via descendens>(functio (Res r) ∴ r.clavis)
+    console.out ⇇ "§\n"(out.longitudo())
+}

@@ -1,0 +1,68 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Scalar float minimum and maximum on the host: a NaN in either operand gives
+# NaN (not the other operand), and -0.0 orders below 0.0 whichever side it is
+# on.
+fn lo32(f32 a, f32 b) → f32 {
+    return a.minimum(b)
+}
+
+fn hi32(f32 a, f32 b) → f32 {
+    return a.maximum(b)
+}
+
+fn lo64(f64 a, f64 b) → f64 {
+    return a.minimum(b)
+}
+
+fn hi64(f64 a, f64 b) → f64 {
+    return a.maximum(b)
+}
+
+main {
+    console.out ⇇ "§\n"(lo32(NaN, 1.0))
+    console.out ⇇ "§\n"(lo32(1.0, NaN))
+    console.out ⇇ "§\n"(hi32(NaN, 1.0))
+    console.out ⇇ "§\n"(hi32(1.0, NaN))
+    console.out ⇇ "§\n"(lo32(-0.0, 0.0))
+    console.out ⇇ "§\n"(lo32(0.0, -0.0))
+    console.out ⇇ "§\n"(hi32(-0.0, 0.0))
+    console.out ⇇ "§\n"(hi32(0.0, -0.0))
+    console.out ⇇ "§\n"(lo64(NaN, 2.0))
+    console.out ⇇ "§\n"(lo64(2.0, NaN))
+    console.out ⇇ "§\n"(hi64(NaN, 2.0))
+    console.out ⇇ "§\n"(hi64(2.0, NaN))
+    console.out ⇇ "§\n"(lo64(-0.0, 0.0))
+    console.out ⇇ "§\n"(lo64(0.0, -0.0))
+    console.out ⇇ "§\n"(hi64(-0.0, 0.0))
+    console.out ⇇ "§\n"(hi64(0.0, -0.0))
+    console.out ⇇ "§\n"(lo64(3.0, 2.0))
+    console.out ⇇ "§\n"(hi64(3.0, 2.0))
+}
+
++++ text stdout
+NaN
+NaN
+NaN
+NaN
+-0.0
+-0.0
+0.0
+0.0
+NaN
+NaN
+NaN
+NaN
+-0.0
+-0.0
+0.0
+0.0
+2.0
+3.0

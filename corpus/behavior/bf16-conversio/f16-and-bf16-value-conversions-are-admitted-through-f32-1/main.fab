@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bf16_conversio_test.rs::f16_and_bf16_value_conversions_are_admitted_through_f32"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio to_bf16(f16 x) → bf16 {
+    redde x ↦ bf16
+}

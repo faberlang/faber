@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-module/src/mir/axis_residual_run_test.rs::mutable_named_axis_stays_not_constant"
+locale = "en"
+diagnostics = ["E0839"]
+
++++ faber
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let tf32[2, 3] grid ← flat ↦ tf32[2, 3]
+    mut int k ← 1
+    let tf32[2] rows ← grid.sum(axis k)
+}

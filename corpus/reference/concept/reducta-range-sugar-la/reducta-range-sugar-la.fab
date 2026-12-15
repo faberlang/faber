@@ -1,0 +1,166 @@
++++ toml
+embed = true
+locale = "la"
+term = "reducta-range-sugar-la"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_op", "reducta_body", "range_expr", "implied_range_tight"]
+canonical = true
+summary = "Intervalla reductionis zero incipientia verbis ante et usque scribi possunt."
+syntax = "reducta via summa usque <finis> sit <vinculum> { redde <terminus> }"
+related = ["reducta", "intervallum", "ante", "usque"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio finis_vacuus() → numerus {
+    console.out ⇇ "§\n"("finis")
+    redde -3
+}
+
+functio gradus_positivus() → numerus {
+    console.out ⇇ "§\n"("gradus")
+    redde 2
+}
+
+incipit {
+    console.out ⇇ "§\n"(reducta via summa ex 0 … 4)
+    console.out ⇇ "§\n"(reducta via summa usque 4)
+
+    console.out ⇇ "§\n"(reducta via summa ex 0 … 4 sit k {
+        redde k
+    })
+    console.out ⇇ "§\n"(reducta via summa usque 4 sit k {
+        redde k
+    })
+
+    console.out ⇇ "§\n"(reducta via summa ex 0 … 4 sit k {
+        redde k * 2
+    })
+    console.out ⇇ "§\n"(reducta via summa usque 4 sit k {
+        redde k * 2
+    })
+
+    console.out ⇇ "§\n"(reducta via summa ex 0 ‥ 0)
+    console.out ⇇ "§\n"(reducta via summa ante 0)
+    console.out ⇇ "§\n"(reducta via maxima ex 0 ‥ 0)
+    console.out ⇇ "§\n"(reducta via maxima ante 0)
+
+    console.out ⇇ "§\n"(reducta via summa ex 0 ‥ 0 sit k {
+        redde k
+    })
+    console.out ⇇ "§\n"(reducta via summa ante 0 sit k {
+        redde k
+    })
+
+    varia numerus negativus ← -3
+    console.out ⇇ "§\n"("reductiones negativae")
+
+    console.out ⇇ "§\n"(reducta via summa ante negativus)
+    console.out ⇇ "§\n"(reducta via summa usque negativus)
+    console.out ⇇ "§\n"(reducta via maxima ante -3)
+    console.out ⇇ "§\n"(reducta via maxima usque -3)
+
+    console.out ⇇ "§\n"(reducta via summa ante negativus sit k {
+        redde k
+    })
+
+    console.out ⇇ "§\n"(reducta via maxima usque negativus sit k {
+        redde k
+    })
+
+    console.out ⇇ "§\n"("effectus ante reductionem vacuam")
+    console.out ⇇ "§\n"(reducta via summa ante finis_vacuus() per gradus_positivus() sit k {
+        redde 1 / (k - k)
+    })
+    console.out ⇇ "§\n"(reducta via summa usque finis_vacuus() per gradus_positivus())
+
+    console.out ⇇ "§\n"("inclusivum zero")
+
+    console.out ⇇ "§\n"(reducta via summa usque 0)
+    console.out ⇇ "§\n"(reducta via numeratio usque 0 sit k {
+        redde verum
+    })
+    sit numerus terminus_negativus ← -3
+
+    console.out ⇇ "§\n"(reducta via summa ante terminus_negativus)
+    console.out ⇇ "§\n"(reducta via summa usque terminus_negativus)
+    console.out ⇇ "§\n"(reducta via summa ante -3)
+    console.out ⇇ "§\n"(reducta via factum usque -1)
+    console.out ⇇ "§\n"(reducta via numeratio ante -3)
+    console.out ⇇ "§\n"(reducta via omnia usque -1 sit k {
+        redde verum
+    })
+    console.out ⇇ "§\n"(reducta via quilibet ante -3 sit k {
+        redde falsum
+    })
+    console.out ⇇ "§\n"(reducta via maxima ante -3)
+    console.out ⇇ "§\n"(reducta via minima usque -3)
+    console.out ⇇ "§\n"(reducta via prima usque -3 sit k {
+        redde verum
+    })
+    console.out ⇇ "§\n"(reducta via factum ante 0)
+    console.out ⇇ "§\n"(reducta via factum usque 0)
+    console.out ⇇ "§\n"(reducta via summa ante 5 per 2)
+    console.out ⇇ "§\n"(reducta via summa usque 4 per 2)
+    console.out ⇇ "§\n"(reducta via summa usque 0 sit k {
+        redde k + 1
+    })
+    console.out ⇇ "§\n"(reducta via summa ante terminus_negativus sit k {
+        redde k
+    })
+    console.out ⇇ "§\n"(reducta via maxima usque -3 sit k {
+        redde k
+    })
+}
+
++++ text stdout
+10
+10
+10
+10
+20
+20
+0
+0
+nihil
+nihil
+0
+0
+reductiones negativae
+0
+0
+nihil
+nihil
+0
+nihil
+effectus ante reductionem vacuam
+finis
+gradus
+0
+finis
+gradus
+0
+inclusivum zero
+0
+1
+0
+0
+0
+1
+0
+verum
+falsum
+nihil
+nihil
+nihil
+1
+0
+6
+6
+1
+0
+nihil

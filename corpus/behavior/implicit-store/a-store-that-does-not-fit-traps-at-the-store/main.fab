@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-module/src/mir/implicit_store_test.rs::a_computed_value_that_does_not_fit_traps_at_the_store"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "300 does not fit in `u8` (declaration of `y`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# `x * 3 / 2` is 300 at `x = 200`: the trap is at the store, not the
+# multiply, so output before it is kept.
+incipit {
+    sit u8 x ← 200
+    console.out ⇇ "§\n"("before")
+    sit u8 y ← x * 3 / 2
+    console.out ⇇ "§\n"("after")
+}
+
++++ text stdout
+before

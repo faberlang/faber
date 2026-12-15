@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn fill(mut tf32[4] dst, tf32[2, 2] src) → void {
+    dst.view<tf32[2, 2]>() ⇇ src
+}

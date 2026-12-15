@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/inc_dec_decimal_test.rs::integer_increment_remains_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio g() → vacuum {
+    varia numerus n ← 1
+    n ↑
+}

@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::a_function_over_inf_recurses_past_the_cap"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ publica
+functio fact(inf n) → inf {
+    si n ≼ 1 ergo redde 1
+
+    redde n * fact(n - 1)
+}
+
++++ faber test
+probandum "a function over inf recurses past the cap" {
+    proba "factorial of 25" {
+        adfirma fact(25) ≡ 15511210043330985984000000
+    }
+}

@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::wrapping_shift_count_is_not_masked"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia modulus<u32> a ← 1
+    varia modulus<u32> n ← 33
+    sit modulus<u32> s ← a ⇐ n
+    console.out ⇇ "§\n"(s)
+    console.out ⇇ "§\n"(a ⇒ n)
+}
+
++++ text stdout
+0
+0

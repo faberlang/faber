@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "instant to integer conversion out of range"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let instant t ← "1970-01-01T00:02:08Z" ↦ instant
+    let i8 n ← t ↦ i8
+    console.out ⇇ "§\n"(n)
+}
+
++++ text stdout

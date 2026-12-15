@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/rounding_conversio_run_test.rs::the_rounded_value_is_what_the_range_check_sees"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let f64 high ← 255.5
+    let f64 low ← -0.5
+    console.out ⇇ "§\n"(high ↦ u8 via floor ⊥ 7)
+    console.out ⇇ "§\n"(high ↦ u8 via trunc ⊥ 7)
+    console.out ⇇ "§\n"(high ↦ u8 via ceil ⊥ 7)
+    console.out ⇇ "§\n"(high ↦ u8 via half_even ⊥ 7)
+    console.out ⇇ "§\n"(low ↦ u8 via trunc ⊥ 7)
+    console.out ⇇ "§\n"(low ↦ u8 via half_even ⊥ 7)
+    console.out ⇇ "§\n"(low ↦ u8 via floor ⊥ 7)
+    console.out ⇇ "§\n"(low ↦ u8 via ceil ⊥ 7)
+}
+
++++ text stdout
+255
+255
+7
+7
+0
+0
+7
+0

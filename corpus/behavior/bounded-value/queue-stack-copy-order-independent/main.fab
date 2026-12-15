@@ -1,0 +1,67 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Fill past Go's slice-growth boundary before copying, so a shallow copy
+# (which shares spare capacity) is clobbered by the source's next append.
+main {
+    do {
+        mut queue<int, [8]> q ← empty
+        q.append(1)
+        q.append(2)
+        q.append(3)
+        q.append(4)
+        q.append(5)
+        mut queue<int, [8]> qc ← copy q
+        qc.append(10)
+        q.append(20)
+
+        for from q let item {
+            if item ≻ 5 {
+                console.out ⇇ "§\n"(item)
+            }
+        }
+
+        for from qc let item {
+            if item ≻ 5 {
+                console.out ⇇ "§\n"(item)
+            }
+        }
+
+        mut stack<int, [8]> s ← empty
+        s.append(1)
+        s.append(2)
+        s.append(3)
+        s.append(4)
+        s.append(5)
+        mut stack<int, [8]> sc ← copy s
+        sc.append(30)
+        s.append(40)
+
+        for from s let item {
+            if item ≻ 5 {
+                console.out ⇇ "§\n"(item)
+            }
+        }
+
+        for from sc let item {
+            if item ≻ 5 {
+                console.out ⇇ "§\n"(item)
+            }
+        }
+    }
+    catch err {
+        console.out ⇇ "§\n"("unexpected capacity error")
+    }
+}
+
++++ text stdout
+20
+10
+40
+30

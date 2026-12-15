@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/scalar_numeric_width_test.rs::modular_word_compares_with_numerus_by_value"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio compare(modulus<u32> x, u32 y) → bivalens {
+    redde x ≻ y
+}
+
+functio constant(modulus<u8> a) → bivalens {
+    redde a ≻ 100 et a ≅ 200 et 3 ≺ a et a ≇ 7
+}

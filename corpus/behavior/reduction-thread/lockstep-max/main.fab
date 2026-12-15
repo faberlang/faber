@@ -1,0 +1,41 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel product_sum<size R, size C>(tensor<f32, [R, C]> a, tensor<f32, [R, C]> b, mut tensor<f32, [1]> out) → void {
+    out[0] ← reduce via max from a with b at [i, j] thread lane let x with y {
+        return x * y
+    } coalesce 0.0
+}
+
+main {
+    mut tensor<f32, [2, 3]> a ← tf32[2, 3] {}
+    mut tensor<f32, [2, 3]> b ← tf32[2, 3] {}
+    mut tensor<f32, [1]> out ← tf32[1] {}
+
+    for exclusive 2 let i {
+        for exclusive 3 let j {
+            a[[i, j]] ← (i * 3 + j + 1) ↦ f32
+            b[[i, j]] ← (j + 1) ↦ f32
+        }
+    }
+
+    product_sum(a, b, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+    mut tensor<f32, [1, 1]> one_a ← tf32[1, 1] {}
+    mut tensor<f32, [1, 1]> one_b ← tf32[1, 1] {}
+    one_a[[0, 0]] ← 4.0
+    one_b[[0, 0]] ← 3.0
+    product_sum(one_a, one_b, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+}
+
++++ text stdout
+18.0
+12.0

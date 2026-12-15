@@ -1,0 +1,22 @@
++++ toml
+embed = true
+term = "itera"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "itera_stmt", "itera_clause", "itera_binding", "range_expr", "range_tail", "expression", "literal"]
+category = "loop"
+canonical = false
+summary = "A full-width inclusive range mismatches a singleton at check time."
+syntax = "for range <a>…<b> with <c>…<d> let <i> with <j>"
+related = ["itera"]
+locale = "en"
+diagnostics = ["E0924"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn ranges() → void {
+    for range -9223372036854775808 … 9223372036854775807 with 0 … 0 let i with j {
+        break
+    }
+}

@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/faber/src/construction_source_run_test.rs::an_explicit_field_is_not_replaced_by_the_source_copy"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Punctum {
+    let int x
+    mut int y
+    let list<int> gradus
+}
+
+class Mutabile {
+    mut int n
+    mut list<int> gradus
+}
+
+main {
+    let Punctum p ← Punctum { x = 1, y = 2, gradus = [4] }
+    let Punctum q ← Punctum { gradus = [7, 8, 9] } from p
+    console.out ⇇ "§\n"(q.gradus.length())
+    console.out ⇇ "§\n"(q.gradus[0])
+    console.out ⇇ "§\n"(p.gradus.length())
+}
+
++++ text stdout
+3
+7
+1

@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::shadowed_format_fn_is_callable"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio scriptum(textus t) → textus {
+    redde t
+}
+
+incipit {
+    sit textus x ← scriptum("hello")
+    console.out ⇇ "§\n"(x)
+}

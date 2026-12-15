@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1570"]
+
++++ faber
+interface Shape { const size D }
+fn consume<size N>(tensor<f32, [N]> x) {}
+fn forward<M implements Shape>(tensor<f32, [M.D]> x) { consume<M.D>(x) }

@@ -1,0 +1,26 @@
++++ toml
+embed = true
+term = "reducta-carry-break-refused-en"
+kind = "reject"
+category = "reduction"
+grammar = ["carried_reducta_expr"]
+canonical = false
+summary = "A break statement cannot target a carried reduction."
+syntax = "reduce from xs carry 0 as acc let x { break }"
+no_expected = "rejects"
+diagnostics = ["E0999"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn fold(list<int> xs) → int {
+    return reduce from xs carry 0 as acc let x {
+        if x ≡ 0 {
+            break
+        }
+
+        return acc + x
+    }
+}

@@ -1,0 +1,104 @@
++++ toml
+origin = "crates/radix-mir-lower/src/lower/control_test.rs::implied_lockstep_ranges_walk_aligned_members"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Joined range heads walk as one aligned lockstep: one shared member index
+# binds every source's k-th member, unlike the comma head's nested product.
+main {
+    for exclusive 3 with inclusive 2 let i with j {
+        console.out ⇇ "§ §\n"("§"(i), "§"(j))
+    }
+
+    console.out ⇇ "§\n"("empty heads")
+
+    for exclusive 0 with inclusive -1 let i with j {
+        console.out ⇇ "§ §\n"("§"(i), "§"(j))
+    }
+
+    for exclusive -3 with exclusive -3 let i with j {
+        console.out ⇇ "§ §\n"("§"(i), "§"(j))
+    }
+
+    console.out ⇇ "§\n"("one member")
+
+    for exclusive 1 with inclusive 0 let i with j {
+        console.out ⇇ "§ §\n"("§"(i), "§"(j))
+    }
+
+    console.out ⇇ "§\n"("authored strides")
+
+    for exclusive 6 step 2 with exclusive 3 let i with j {
+        console.out ⇇ "§ §\n"("§"(i), "§"(j))
+    }
+
+    console.out ⇇ "§\n"("inverted explicit heads")
+
+    for range 3 ‥ 0 with 2 … 0 let i with j {
+        console.out ⇇ "§ §\n"("§"(i), "§"(j))
+    }
+
+    console.out ⇇ "§\n"("nested lockstep")
+
+    for exclusive 2 let outer {
+        for exclusive 3 step 2 with inclusive 1 let i with j {
+            console.out ⇇ "§ § §\n"("§"(outer), "§"(i), "§"(j))
+        }
+
+        for inclusive -1 with exclusive 0 let i with j {
+            console.out ⇇ "§ § §\n"("unreachable", i, j)
+        }
+    }
+
+    console.out ⇇ "§\n"("nested implied joined heads")
+
+    for exclusive 2, exclusive 2 with inclusive 1 let outer, i with j {
+        console.out ⇇ "§ § §\n"("§"(outer), "§"(i), "§"(j))
+    }
+
+    console.out ⇇ "§\n"("nested explicit joined heads")
+
+    for exclusive 2, range 3 ‥ 1 with 2 ‥ 0 let outer, i with j {
+        console.out ⇇ "§ § §\n"("§"(outer), "§"(i), "§"(j))
+    }
+
+    console.out ⇇ "§\n"("comma heads stay products")
+
+    for exclusive 2, exclusive 2 let i, j {
+        console.out ⇇ "§ §\n"("§"(i), "§"(j))
+    }
+}
+
++++ text stdout
+0 0
+1 1
+2 2
+empty heads
+one member
+0 0
+authored strides
+0 0
+2 1
+4 2
+inverted explicit heads
+nested lockstep
+0 0 0
+0 2 1
+1 0 0
+1 2 1
+nested implied joined heads
+0 0 0
+0 1 1
+1 0 0
+1 1 1
+nested explicit joined heads
+comma heads stay products
+0 0
+0 1
+1 0
+1 1

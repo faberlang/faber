@@ -1,0 +1,134 @@
++++ toml
+[case]
+category = "kernel"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# nucleum — a fused matmul + bias + mean at extents 4, 8, 32, 64 and non-square
+# =============================================================================
+#
+# What this teaches:
+#   • A kernel result does not depend on the matrix extent: the same three
+#     statements (`x ⋅ w`, `+ b`, `.mean()`) give the exact mean at 4×4, 8×8,
+#     32×32, 64×64 and at non-square shapes. The data is small integers, so
+#     every sum and every mean below is exact in f32 (the element counts are
+#     powers of two) and the printed values are the same on every device.
+#   • The mean is the one reduction whose partition changes with the extent:
+#     up to 256 elements it fits one workgroup, past that it is split into
+#     several workgroups whose partial means are added. A device that gets
+#     the split wrong passes at 4 and 8 and fails from 32 on. The device
+#     proof is `fused_matmul_mean_hw_test`, which runs this file on Metal
+#     and on the reference route and compares the printed lines.
+#
+# See also: nucleum, tensor, radix
+# =============================================================================
+
+@ radix { lane = "air" }
+@ radix backward "mean_lin_4_backward"
+@ public
+kernel mean_lin_4(tf32[4, 4] x, tf32[4, 4] w, tf32[4, 4] b) → f32 {
+    let _ h ← x ⋅ w
+    let _ hb ← h + b
+    return hb.mean()
+}
+
+@ radix { lane = "air" }
+@ radix backward "mean_lin_8_backward"
+@ public
+kernel mean_lin_8(tf32[8, 8] x, tf32[8, 8] w, tf32[8, 8] b) → f32 {
+    let _ h ← x ⋅ w
+    let _ hb ← h + b
+    return hb.mean()
+}
+
+@ radix { lane = "air" }
+@ radix backward "mean_lin_32_backward"
+@ public
+kernel mean_lin_32(tf32[32, 32] x, tf32[32, 32] w, tf32[32, 32] b) → f32 {
+    let _ h ← x ⋅ w
+    let _ hb ← h + b
+    return hb.mean()
+}
+
+@ radix { lane = "air" }
+@ radix backward "mean_lin_64_backward"
+@ public
+kernel mean_lin_64(tf32[64, 64] x, tf32[64, 64] w, tf32[64, 64] b) → f32 {
+    let _ h ← x ⋅ w
+    let _ hb ← h + b
+    return hb.mean()
+}
+
+# 16×48 times 48×32: a 512-element result, two workgroups of partial means.
+@ radix { lane = "air" }
+@ radix backward "mean_lin_16x48x32_backward"
+@ public
+kernel mean_lin_16x48x32(tf32[16, 48] x, tf32[48, 32] w, tf32[16, 32] b) → f32 {
+    let _ h ← x ⋅ w
+    let _ hb ← h + b
+    return hb.mean()
+}
+
+# 8×40 times 40×64: a 512-element result whose row is wider than its column.
+@ radix { lane = "air" }
+@ radix backward "mean_lin_8x40x64_backward"
+@ public
+kernel mean_lin_8x40x64(tf32[8, 40] x, tf32[40, 64] w, tf32[8, 64] b) → f32 {
+    let _ h ← x ⋅ w
+    let _ hb ← h + b
+    return hb.mean()
+}
+
+# Entry (i, j) of a rows × cols matrix: ((i⋅a + j⋅b + c) mod m) - off.
+fn fill(int rows, int cols, int a, int b, int c, int m, int off) → list<f32> {
+    mut list<f32> out ← empty
+
+    for exclusive rows let i {
+        for exclusive cols let j {
+            let int v ← (i * a + j * b + c) % m - off
+            out.append(v ↦ f32)
+        }
+    }
+
+    return out
+}
+
+main {
+    let tf32[4, 4] x4 ← fill(4, 4, 7, 3, 0, 11, 5) ↦ tensor<f32, [4, 4]>
+    let tf32[4, 4] w4 ← fill(4, 4, 5, 2, 1, 13, 6) ↦ tensor<f32, [4, 4]>
+    let tf32[4, 4] b4 ← fill(4, 4, 0, 0, 0, 1, 0) ↦ tensor<f32, [4, 4]>
+    console.out ⇇ "§\n"(mean_lin_4(x4, w4, b4))
+    let tf32[8, 8] x8 ← fill(8, 8, 7, 3, 0, 11, 5) ↦ tensor<f32, [8, 8]>
+    let tf32[8, 8] w8 ← fill(8, 8, 5, 2, 1, 13, 6) ↦ tensor<f32, [8, 8]>
+    let tf32[8, 8] b8 ← fill(8, 8, 0, 0, 0, 1, 0) ↦ tensor<f32, [8, 8]>
+    console.out ⇇ "§\n"(mean_lin_8(x8, w8, b8))
+    let tf32[32, 32] x32 ← fill(32, 32, 7, 3, 0, 11, 5) ↦ tensor<f32, [32, 32]>
+    let tf32[32, 32] w32 ← fill(32, 32, 5, 2, 1, 13, 6) ↦ tensor<f32, [32, 32]>
+    let tf32[32, 32] b32 ← fill(32, 32, 0, 0, 0, 1, 0) ↦ tensor<f32, [32, 32]>
+    console.out ⇇ "§\n"(mean_lin_32(x32, w32, b32))
+    let tf32[64, 64] x64 ← fill(64, 64, 7, 3, 0, 11, 5) ↦ tensor<f32, [64, 64]>
+    let tf32[64, 64] w64 ← fill(64, 64, 5, 2, 1, 13, 6) ↦ tensor<f32, [64, 64]>
+    let tf32[64, 64] b64 ← fill(64, 64, 0, 0, 0, 1, 0) ↦ tensor<f32, [64, 64]>
+    console.out ⇇ "§\n"(mean_lin_64(x64, w64, b64))
+    let tf32[16, 48] xa ← fill(16, 48, 7, 3, 0, 11, 5) ↦ tensor<f32, [16, 48]>
+    let tf32[48, 32] wa ← fill(48, 32, 5, 2, 1, 13, 6) ↦ tensor<f32, [48, 32]>
+    let tf32[16, 32] ba ← fill(16, 32, 3, 1, 0, 5, 2) ↦ tensor<f32, [16, 32]>
+    console.out ⇇ "§\n"(mean_lin_16x48x32(xa, wa, ba))
+    let tf32[8, 40] xb ← fill(8, 40, 7, 3, 0, 11, 5) ↦ tensor<f32, [8, 40]>
+    let tf32[40, 64] wb ← fill(40, 64, 5, 2, 1, 13, 6) ↦ tensor<f32, [40, 64]>
+    let tf32[8, 64] bb ← fill(8, 64, 3, 1, 0, 5, 2) ↦ tensor<f32, [8, 64]>
+    console.out ⇇ "§\n"(mean_lin_8x40x64(xb, wb, bb))
+}
+
++++ text stdout
+-0.125
+0.28125
+0.024414063
+0.020263672
+0.076171875
+-0.05078125

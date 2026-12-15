@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::import_missing_source_rejected"
+locale = "la"
+diagnostics = ["E0447"]
+
++++ faber
+importa { nomen = chorda }

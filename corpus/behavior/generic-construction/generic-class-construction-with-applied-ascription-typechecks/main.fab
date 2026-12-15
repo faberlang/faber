@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_construction_test.rs::generic_class_construction_with_applied_ascription_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus C<T> {
+    varia T value
+}
+
+functio facere() → C<numerus> {
+    redde C { value = 1 } ∷ C<numerus>
+}

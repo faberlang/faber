@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower_test.rs::reduction_max_without_at_matches_at_form"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn maximum_without_apud(tf32[3] values) → f32 {
+    return reduce via max from values
+}
+
+fn maximum_with_apud(tf32[3] values) → f32 {
+    return reduce via max from values at [i]
+}
+
+main {
+    let list<f32> flat ← [1.0, 4.0, 2.0]
+    let tf32[3] values ← flat ↦ tensor<f32, [3]>
+    console.out ⇇ "§\n"(maximum_without_apud(values))
+    console.out ⇇ "§\n"(maximum_with_apud(values))
+}
+
++++ text stdout
+4.0
+4.0

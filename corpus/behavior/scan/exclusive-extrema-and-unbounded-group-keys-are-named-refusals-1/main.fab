@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/scan_test.rs::exclusive_extrema_and_unbounded_group_keys_are_named_refusals"
+locale = "la"
+diagnostics = ["E1043"]
+
++++ faber
+@ nucleum
+functio minimum(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    redde scan via minima total exclusive ex xs apud [i] filum lane sit value { redde value }
+}

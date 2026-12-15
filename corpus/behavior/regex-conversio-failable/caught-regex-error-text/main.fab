@@ -1,0 +1,37 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+fn verdict(string pat) → string {
+    do {
+        pat ↦ regex
+        return "accepted"
+    }
+    catch err {
+        let list<string> parts ← err.split(":")
+        return parts[0]
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(verdict("(?i)a"))
+    console.out ⇇ "§\n"(verdict("(?x:a b)"))
+    console.out ⇇ "§\n"(verdict("(?u)a"))
+    console.out ⇇ "§\n"(verdict("(a)\\1"))
+    console.out ⇇ "§\n"(verdict("a(?=b)"))
+    console.out ⇇ "§\n"(verdict("(?<=a)b"))
+    console.out ⇇ "§\n"(verdict("(?>a)"))
+    console.out ⇇ "§\n"(verdict("("))
+}
+
++++ text stdout
+accepted
+accepted
+unsupported_flag
+backreference
+lookahead
+lookbehind
+atomic_group
+syntax

@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+type Callback = (int) → int
+
+main {
+    let Callback ∪ none callback ← fn (int x) → int ∴ x + 10
+
+    if callback ⊭ none {
+        console.out ⇇ "§\n"(callback(1))
+        console.out ⇇ "§\n"(callback(2))
+    }
+
+    let (int) → int plain ← fn (int x) → int ∴ x * 2
+    console.out ⇇ "§\n"(plain(3))
+}
+
++++ text stdout
+11
+12
+6

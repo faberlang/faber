@@ -1,0 +1,40 @@
++++ toml
+origin = "crates/radix-mir-lower/src/lower/assoc_size_test.rs::assoc_size_runtime_witness"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+interface Measured {
+    const size N
+}
+
+class Box<size D> implements Measured {
+    let int id
+    const size N = D
+
+    fn read(tensor<f32, [D]> shape) → int { return Box.N }
+}
+
+fn forward<size D>(Box<size D> box, tensor<f32, [D]> shape) → int {
+    return box.read(shape)
+}
+
+fn serve(int n) → int {
+    let size D ← n
+    let tensor<f32, [size D]> shape ← tf32[size D] {}
+    let Box<size D> box ← Box<size D> { id ← 0 }
+    return forward<size D>(box, shape)
+}
+
+main {
+    console.out ⇇ "§\n"(serve(3))
+    console.out ⇇ "§\n"(serve(7))
+}
+
++++ text stdout
+3
+7

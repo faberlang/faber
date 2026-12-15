@@ -1,0 +1,1504 @@
+//! Physical aggregate construction, typed place projections, overlap-safe copies,
+//! and neutral `faber-rt-v1` runtime-backed array operations.
+
+use crate::layout::{AggregateLayoutKind, HandleKind, PhysicalLayout, RuntimeArrayInfo, ValueRepr};
+use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, refuse};
+use radix_lir::{
+    BitOp, Block, CmpOp, Constant, ConvertOp, Inst, IntBinOp, MemFlags, Op, SlotId, TrapKind, Ty,
+    ValId,
+};
+use radix_mir::{
+    MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBlock, MirConstant,
+    MirOperand, MirPlace, MirPlaceBase, MirProjection, MirStatementKind, MirTerminatorKind,
+    MirValueId, MirValueKind,
+};
+use std::collections::HashSet;
+
+/// Per-local or per-temporary storage allocation in a lowered function.
+#[derive(Debug, Clone)]
+pub(crate) enum LocalStorage {
+    Void,
+    Nil,
+    Scalar {
+        slot: SlotId,
+        info: ScalarInfo,
+    },
+    Physical {
+        slot: SlotId,
+        layout: PhysicalLayout,
+    },
+    RuntimeArray {
+        slot: SlotId,
+        info: RuntimeArrayInfo,
+    },
+    Handle {
+        slot: SlotId,
+        kind: HandleKind,
+    },
+}
+
+/// Lowered representation of an evaluated MIR operand or value.
+#[derive(Debug, Clone)]
+pub(crate) enum LoweredValue {
+    Void,
+    Nil,
+    Scalar(ValId, ScalarInfo),
+    Physical {
+        addr: ValId,
+        layout: PhysicalLayout,
+        base_place: Option<MirPlaceBase>,
+    },
+    RuntimeArray {
+        handle: ValId,
+    },
+    Handle {
+        ptr: ValId,
+        kind: HandleKind,
+    },
+}
+
+/// Typed target produced by walking a [`MirPlace`] and its projections.
+#[derive(Debug, Clone)]
+pub(crate) enum ResolvedPlace {
+    Void,
+    Nil,
+    Scalar {
+        addr: ValId,
+        offset: i32,
+        info: ScalarInfo,
+    },
+    Physical {
+        addr: ValId,
+        layout: PhysicalLayout,
+        base: MirPlaceBase,
+    },
+    RuntimeArraySlot {
+        addr: ValId,
+        offset: i32,
+        info: RuntimeArrayInfo,
+    },
+    RuntimeArrayElem {
+        handle: ValId,
+        index: ValId,
+        info: RuntimeArrayInfo,
+    },
+    HandleSlot {
+        addr: ValId,
+        offset: i32,
+        kind: HandleKind,
+    },
+}
+
+/// Collect every `MirValueId` referenced via `MirOperand::Value` inside `block`.
+///
+/// Aggregate-valued `MirValueId`s referenced later in the same block are snapshotted
+/// into a fresh temporary slot so subsequent mutations to their source place cannot
+/// invalidate the recorded value.
+pub(crate) fn collect_referenced_value_ids(block: &MirBlock) -> HashSet<MirValueId> {
+    let mut ids = HashSet::new();
+    for stmt in &block.statements {
+        match &stmt.kind {
+            MirStatementKind::Assign { place, value } => {
+                collect_place_val_ids(place, &mut ids);
+                match &value.kind {
+                    MirValueKind::Operand(op) => collect_operand_val_ids(op, &mut ids),
+                    MirValueKind::Unary { operand, .. } => {
+                        collect_operand_val_ids(operand, &mut ids);
+                    }
+                    MirValueKind::Binary { lhs, rhs, .. } => {
+                        collect_operand_val_ids(lhs, &mut ids);
+                        collect_operand_val_ids(rhs, &mut ids);
+                    }
+                    MirValueKind::Closure(c) => collect_operand_val_ids(&c.environment, &mut ids),
+                    MirValueKind::Option(opt) => match opt {
+                        radix_mir::MirOptionOp::None => {}
+                        radix_mir::MirOptionOp::Some(op)
+                        | radix_mir::MirOptionOp::IsNil(op)
+                        | radix_mir::MirOptionOp::IsNotNil(op)
+                        | radix_mir::MirOptionOp::Unwrap { value: op, .. } => {
+                            collect_operand_val_ids(op, &mut ids);
+                        }
+                        radix_mir::MirOptionOp::Coalesce { value, fallback } => {
+                            collect_operand_val_ids(value, &mut ids);
+                            collect_operand_val_ids(fallback, &mut ids);
+                        }
+                        radix_mir::MirOptionOp::Chain { base, .. } => {
+                            collect_operand_val_ids(base, &mut ids);
+                        }
+                    },
+                    MirValueKind::TensorExtent { tensor, .. } => {
+                        collect_operand_val_ids(tensor, &mut ids);
+                    }
+                }
+            }
+            MirStatementKind::Call {
+                destination, args, ..
+            } => {
+                if let Some(place) = destination {
+                    collect_place_val_ids(place, &mut ids);
+                }
+                for arg in args {
+                    collect_operand_val_ids(arg, &mut ids);
+                }
+            }
+            MirStatementKind::RuntimeCall { destination, call } => {
+                if let Some(place) = destination {
+                    collect_place_val_ids(place, &mut ids);
+                }
+                for arg in &call.args {
+                    collect_operand_val_ids(arg, &mut ids);
+                }
+            }
+            MirStatementKind::Construct {
+                destination,
+                aggregate,
+            } => {
+                collect_place_val_ids(destination, &mut ids);
+                match &aggregate.fields {
+                    MirAggregateFields::Ordered(items) => {
+                        for item in items {
+                            match item {
+                                MirAggregateItem::Operand(op) | MirAggregateItem::Spread(op) => {
+                                    collect_operand_val_ids(op, &mut ids);
+                                }
+                            }
+                        }
+                    }
+                    MirAggregateFields::Named(fields) => {
+                        for f in fields {
+                            collect_operand_val_ids(&f.value, &mut ids);
+                        }
+                    }
+                    MirAggregateFields::Keyed(entries) => {
+                        for e in entries {
+                            collect_operand_val_ids(&e.key, &mut ids);
+                            collect_operand_val_ids(&e.value, &mut ids);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    match &block.terminator.kind {
+        MirTerminatorKind::Return(Some(op)) | MirTerminatorKind::ReturnError(op) => {
+            collect_operand_val_ids(op, &mut ids);
+        }
+        MirTerminatorKind::TryCall {
+            destination,
+            args,
+            error_place,
+            ..
+        } => {
+            if let Some(place) = destination {
+                collect_place_val_ids(place, &mut ids);
+            }
+            collect_place_val_ids(error_place, &mut ids);
+            for arg in args {
+                collect_operand_val_ids(arg, &mut ids);
+            }
+        }
+        MirTerminatorKind::Branch { condition, .. } => {
+            collect_operand_val_ids(condition, &mut ids);
+        }
+        MirTerminatorKind::Switch { value, .. } => {
+            collect_operand_val_ids(value, &mut ids);
+        }
+        MirTerminatorKind::Return(None)
+        | MirTerminatorKind::Goto(_)
+        | MirTerminatorKind::Unreachable => {}
+    }
+    ids
+}
+
+fn collect_operand_val_ids(op: &MirOperand, out: &mut HashSet<MirValueId>) {
+    match op {
+        MirOperand::Value(id) => {
+            out.insert(*id);
+        }
+        MirOperand::Place(place) => collect_place_val_ids(place, out),
+        MirOperand::Temp(_) | MirOperand::Constant(_) => {}
+    }
+}
+
+fn collect_place_val_ids(place: &MirPlace, out: &mut HashSet<MirValueId>) {
+    for proj in &place.projections {
+        if let MirProjection::Index(op) | MirProjection::ProvenIndex(op) = proj {
+            collect_operand_val_ids(op, out);
+        }
+    }
+}
+
+fn operand_uses_base(op: &MirOperand, base: &MirPlaceBase) -> bool {
+    match op {
+        MirOperand::Place(p) => {
+            &p.base == base
+                || p.projections.iter().any(|proj| match proj {
+                    MirProjection::Index(idx) | MirProjection::ProvenIndex(idx) => {
+                        operand_uses_base(idx, base)
+                    }
+                    _ => false,
+                })
+        }
+        MirOperand::Temp(id) => *base == MirPlaceBase::Temp(*id),
+        MirOperand::Value(_) | MirOperand::Constant(_) => false,
+    }
+}
+
+pub(crate) fn fields_use_base(fields: &MirAggregateFields, base: &MirPlaceBase) -> bool {
+    match fields {
+        MirAggregateFields::Ordered(items) => items.iter().any(|item| match item {
+            MirAggregateItem::Operand(op) | MirAggregateItem::Spread(op) => {
+                operand_uses_base(op, base)
+            }
+        }),
+        MirAggregateFields::Named(named) => named.iter().any(|f| operand_uses_base(&f.value, base)),
+        MirAggregateFields::Keyed(entries) => entries
+            .iter()
+            .any(|e| operand_uses_base(&e.key, base) || operand_uses_base(&e.value, base)),
+    }
+}
+
+impl FnLowerer<'_> {
+    pub(crate) fn base_storage(&self, base: &MirPlaceBase) -> Result<&LocalStorage, LowerError> {
+        match base {
+            MirPlaceBase::Local(id) => self
+                .local_storage
+                .get(id)
+                .ok_or(LowerError::UnknownLocal(*id)),
+            MirPlaceBase::Temp(id) => self
+                .temp_storage
+                .get(id)
+                .ok_or(LowerError::UnknownTemp(*id)),
+        }
+    }
+
+    pub(crate) fn emit_stack_addr(&mut self, insts: &mut Vec<Inst>, slot: SlotId) -> ValId {
+        let addr = self.alloc_val();
+        insts.push(Inst {
+            results: vec![(addr, Ty::Ptr)],
+            op: Op::StackAddr(slot),
+        });
+        addr
+    }
+
+    pub(crate) fn emit_ptr_offset(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        base: ValId,
+        offset: u32,
+    ) -> ValId {
+        if offset == 0 {
+            return base;
+        }
+        let off_val = self.emit_const(insts, Constant::I64(i64::from(offset)));
+        let addr = self.alloc_val();
+        insts.push(Inst {
+            results: vec![(addr, Ty::Ptr)],
+            op: Op::PtrAdd {
+                base,
+                offset: off_val,
+            },
+        });
+        addr
+    }
+
+    pub(crate) fn emit_mem_copy(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        dst: ValId,
+        src: ValId,
+        size: u32,
+    ) {
+        if size == 0 {
+            return;
+        }
+        let len = self.emit_const(insts, Constant::I64(i64::from(size)));
+        insts.push(Inst {
+            results: vec![],
+            op: Op::MemCopy { dst, src, len },
+        });
+    }
+
+    /// Copy a physical aggregate value, staging through a temporary stack slot whenever
+    /// source and destination may overlap (never assuming `memcpy` has `memmove` semantics).
+    pub(crate) fn copy_physical(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        dst_addr: ValId,
+        dst_base: Option<MirPlaceBase>,
+        src_addr: ValId,
+        src_base: Option<MirPlaceBase>,
+        layout: &PhysicalLayout,
+    ) {
+        if layout.size == 0 {
+            return;
+        }
+        let provably_disjoint = matches!((dst_base, src_base), (Some(d), Some(s)) if d != s);
+        if provably_disjoint {
+            self.emit_mem_copy(insts, dst_addr, src_addr, layout.size);
+        } else {
+            let tmp_slot = self.alloc_layout_slot(layout.size, layout.align);
+            let tmp_addr = self.emit_stack_addr(insts, tmp_slot);
+            self.emit_mem_copy(insts, tmp_addr, src_addr, layout.size);
+            self.emit_mem_copy(insts, dst_addr, tmp_addr, layout.size);
+        }
+    }
+
+    /// Snapshot an aggregate value into a fresh temporary stack slot so later mutations
+    /// to the source place cannot alter the value.
+    pub(crate) fn snapshot_physical(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        src_addr: ValId,
+        layout: &PhysicalLayout,
+    ) -> ValId {
+        if layout.size == 0 {
+            return src_addr;
+        }
+        let tmp_slot = self.alloc_layout_slot(layout.size, layout.align);
+        let tmp_addr = self.emit_stack_addr(insts, tmp_slot);
+        self.emit_mem_copy(insts, tmp_addr, src_addr, layout.size);
+        tmp_addr
+    }
+
+    /// Resolve a [`MirPlace`] by walking its projections in MIR order.
+    pub(crate) fn resolve_place_typed(
+        &mut self,
+        place: &MirPlace,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ResolvedPlace, LowerError> {
+        let storage = self.base_storage(&place.base)?.clone();
+        let (mut addr, mut current_repr) = match storage {
+            LocalStorage::Void => {
+                if !place.projections.is_empty() {
+                    return Err(refuse("place-projection-void", &self.name));
+                }
+                return Ok(ResolvedPlace::Void);
+            }
+            LocalStorage::Nil => {
+                if !place.projections.is_empty() {
+                    return Err(refuse("place-projection-nil", &self.name));
+                }
+                return Ok(ResolvedPlace::Nil);
+            }
+            LocalStorage::Scalar { slot, info } => {
+                let addr = self.emit_stack_addr(&mut cursor.insts, slot);
+                (addr, ValueRepr::Scalar(info))
+            }
+            LocalStorage::Physical { slot, layout } => {
+                let addr = self.emit_stack_addr(&mut cursor.insts, slot);
+                (addr, ValueRepr::Physical(layout))
+            }
+            LocalStorage::RuntimeArray { slot, info } => {
+                let addr = self.emit_stack_addr(&mut cursor.insts, slot);
+                (addr, ValueRepr::RuntimeArray(info))
+            }
+            LocalStorage::Handle { slot, kind } => {
+                let addr = self.emit_stack_addr(&mut cursor.insts, slot);
+                (addr, ValueRepr::Handle(kind))
+            }
+        };
+
+        let mut static_offset: u32 = 0;
+
+        for (proj_idx, proj) in place.projections.iter().enumerate() {
+            let is_last = proj_idx + 1 == place.projections.len();
+            match proj {
+                MirProjection::Field(sym) => {
+                    let ValueRepr::Physical(layout) = current_repr else {
+                        return Err(refuse("place-projection-field-non-aggregate", &self.name));
+                    };
+                    let (field_offset, field_repr) = match layout.kind {
+                        AggregateLayoutKind::Record(fields)
+                        | AggregateLayoutKind::Struct { fields, .. } => {
+                            let Some(field) = fields.into_iter().find(|f| f.name == *sym) else {
+                                return Err(refuse("place-projection-unknown-field", &self.name));
+                            };
+                            (field.offset, field.repr)
+                        }
+                        AggregateLayoutKind::Enum { variants, .. } => {
+                            self.resolve_enum_shared_field(&variants, *sym)?
+                        }
+                        _ => return Err(refuse("place-projection-field-kind", &self.name)),
+                    };
+                    static_offset = static_offset
+                        .checked_add(field_offset)
+                        .ok_or_else(|| refuse("place-projection-offset-overflow", &self.name))?;
+                    current_repr = field_repr;
+                }
+                MirProjection::Index(idx_op) | MirProjection::ProvenIndex(idx_op) => {
+                    match current_repr {
+                        ValueRepr::Physical(PhysicalLayout {
+                            kind: AggregateLayoutKind::Tuple(members),
+                            ..
+                        }) => {
+                            let idx = constant_tuple_index(idx_op, members.len(), &self.name)?;
+                            let member = members
+                                .into_iter()
+                                .nth(idx)
+                                .ok_or_else(|| refuse("place-projection-tuple-oob", &self.name))?;
+                            static_offset =
+                                static_offset.checked_add(member.offset).ok_or_else(|| {
+                                    refuse("place-projection-offset-overflow", &self.name)
+                                })?;
+                            current_repr = member.repr;
+                        }
+                        ValueRepr::Physical(PhysicalLayout {
+                            kind:
+                                AggregateLayoutKind::BoundedArray {
+                                    elem,
+                                    elem_stride,
+                                    data_offset,
+                                    ..
+                                },
+                            ..
+                        }) => {
+                            addr = self.emit_ptr_offset(&mut cursor.insts, addr, static_offset);
+                            static_offset = 0;
+                            let idx_i64 =
+                                self.lower_bounded_index_checked(addr, idx_op, cursor, completed)?;
+                            let stride_val = self.emit_const(
+                                &mut cursor.insts,
+                                Constant::I64(i64::from(elem_stride)),
+                            );
+                            let scaled = self.alloc_val();
+                            cursor.insts.push(Inst {
+                                results: vec![(scaled, Ty::I64)],
+                                op: Op::IntBin {
+                                    op: IntBinOp::Mul,
+                                    lhs: idx_i64,
+                                    rhs: stride_val,
+                                },
+                            });
+                            let base_off = self.emit_const(
+                                &mut cursor.insts,
+                                Constant::I64(i64::from(data_offset)),
+                            );
+                            let total_off = self.alloc_val();
+                            cursor.insts.push(Inst {
+                                results: vec![(total_off, Ty::I64)],
+                                op: Op::IntBin {
+                                    op: IntBinOp::Add,
+                                    lhs: scaled,
+                                    rhs: base_off,
+                                },
+                            });
+                            let elem_addr = self.alloc_val();
+                            cursor.insts.push(Inst {
+                                results: vec![(elem_addr, Ty::Ptr)],
+                                op: Op::PtrAdd {
+                                    base: addr,
+                                    offset: total_off,
+                                },
+                            });
+                            addr = elem_addr;
+                            current_repr = *elem;
+                        }
+                        ValueRepr::RuntimeArray(info) => {
+                            if !is_last {
+                                return Err(refuse(
+                                    "place-projection-runtime-array-nested",
+                                    &self.name,
+                                ));
+                            }
+                            let load_off = i32::try_from(static_offset).unwrap_or(0);
+                            if i32::try_from(static_offset).is_err() {
+                                addr = self.emit_ptr_offset(&mut cursor.insts, addr, static_offset);
+                            }
+                            let handle = self.alloc_val();
+                            cursor.insts.push(Inst {
+                                results: vec![(handle, Ty::Ptr)],
+                                op: Op::Load {
+                                    addr,
+                                    offset: load_off,
+                                    ty: Ty::Ptr,
+                                    flags: MemFlags::natural(),
+                                },
+                            });
+                            let idx_i64 =
+                                self.lower_runtime_index(handle, idx_op, cursor, completed)?;
+                            return Ok(ResolvedPlace::RuntimeArrayElem {
+                                handle,
+                                index: idx_i64,
+                                info,
+                            });
+                        }
+                        _ => return Err(refuse("place-projection-index-non-array", &self.name)),
+                    }
+                }
+                MirProjection::VariantField { variant, field } => {
+                    let ValueRepr::Physical(PhysicalLayout {
+                        kind: AggregateLayoutKind::Enum { variants, .. },
+                        ..
+                    }) = current_repr
+                    else {
+                        return Err(refuse("place-projection-variant-field", &self.name));
+                    };
+                    let (field_offset, field_repr) = self.project_enum_variant_field(
+                        addr,
+                        static_offset,
+                        &variants,
+                        *variant,
+                        *field,
+                        cursor,
+                        completed,
+                    )?;
+                    static_offset = static_offset
+                        .checked_add(field_offset)
+                        .ok_or_else(|| refuse("place-projection-offset-overflow", &self.name))?;
+                    current_repr = field_repr;
+                }
+                MirProjection::ClosureCapture { .. } => {
+                    return Err(refuse("place-projection-closure-capture", &self.name));
+                }
+                MirProjection::SharedCell => {
+                    return Err(refuse("place-projection-shared-cell", &self.name));
+                }
+                MirProjection::VectorLane(_) => {
+                    return Err(refuse("place-projection-vector-lane", &self.name));
+                }
+                MirProjection::MatrixCell { .. } => {
+                    return Err(refuse("place-projection-matrix-cell", &self.name));
+                }
+                MirProjection::ComplexPart(_) => {
+                    return Err(refuse("place-projection-complex-part", &self.name));
+                }
+            }
+        }
+
+        match current_repr {
+            ValueRepr::Void => Ok(ResolvedPlace::Void),
+            ValueRepr::Nil => Ok(ResolvedPlace::Nil),
+            ValueRepr::Never => Err(refuse("never-place", &self.name)),
+            ValueRepr::Scalar(info) => {
+                let (addr, offset) = match i32::try_from(static_offset) {
+                    Ok(off) => (addr, off),
+                    Err(_) => (
+                        self.emit_ptr_offset(&mut cursor.insts, addr, static_offset),
+                        0,
+                    ),
+                };
+                Ok(ResolvedPlace::Scalar { addr, offset, info })
+            }
+            ValueRepr::Physical(layout) => {
+                let addr = self.emit_ptr_offset(&mut cursor.insts, addr, static_offset);
+                Ok(ResolvedPlace::Physical {
+                    addr,
+                    layout,
+                    base: place.base.clone(),
+                })
+            }
+            ValueRepr::RuntimeArray(info) => {
+                let (addr, offset) = match i32::try_from(static_offset) {
+                    Ok(off) => (addr, off),
+                    Err(_) => (
+                        self.emit_ptr_offset(&mut cursor.insts, addr, static_offset),
+                        0,
+                    ),
+                };
+                Ok(ResolvedPlace::RuntimeArraySlot { addr, offset, info })
+            }
+            ValueRepr::Handle(kind) => {
+                let (addr, offset) = match i32::try_from(static_offset) {
+                    Ok(off) => (addr, off),
+                    Err(_) => (
+                        self.emit_ptr_offset(&mut cursor.insts, addr, static_offset),
+                        0,
+                    ),
+                };
+                Ok(ResolvedPlace::HandleSlot { addr, offset, kind })
+            }
+        }
+    }
+
+    /// Load a `BoundedArray` live length at offset `0` and trap `IndexOutOfBounds`
+    /// for negative indices or indices `>= live_len`.
+    fn lower_bounded_index_checked(
+        &mut self,
+        array_addr: ValId,
+        idx_op: &MirOperand,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        let (idx_val, idx_info) = self.lower_scalar_operand(idx_op, cursor, completed, None)?;
+        if !idx_info.ty.is_int() {
+            return Err(refuse("non-int-array-index", &self.name));
+        }
+        let live_len = self.alloc_val();
+        cursor.insts.push(Inst {
+            results: vec![(live_len, Ty::I64)],
+            op: Op::Load {
+                addr: array_addr,
+                offset: 0,
+                ty: Ty::I64,
+                flags: MemFlags::natural(),
+            },
+        });
+        let idx_i64 = self.fit_extend(&mut cursor.insts, idx_val, idx_info, Ty::I64);
+        let oob = if idx_info.is_signed_int() {
+            let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
+            let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, idx_i64, zero);
+            let hi = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, idx_i64, live_len);
+            self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, neg, hi)
+        } else {
+            self.emit_cmp(&mut cursor.insts, CmpOp::UGe, idx_i64, live_len)
+        };
+        self.emit_trap_branch(cursor, completed, oob, TrapKind::IndexOutOfBounds);
+        Ok(idx_i64)
+    }
+
+    /// Check a runtime-array index against its live length before accessing an element.
+    fn lower_runtime_index(
+        &mut self,
+        handle: ValId,
+        idx_op: &MirOperand,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        let (idx_val, idx_info) = self.lower_scalar_operand(idx_op, cursor, completed, None)?;
+        if !idx_info.ty.is_int() {
+            return Err(refuse("non-int-array-index", &self.name));
+        }
+        let idx_i64 = self.fit_extend(&mut cursor.insts, idx_val, idx_info, Ty::I64);
+        let import = self.imports.array_length();
+        let mut args = Vec::with_capacity(2);
+        if let Some(arena) = self.arena_val {
+            args.push(arena);
+        }
+        args.push(handle);
+        let live_len = self.alloc_val();
+        cursor.insts.push(Inst {
+            results: vec![(live_len, Ty::I64)],
+            op: Op::CallImport { import, args },
+        });
+        let oob = if idx_info.is_signed_int() {
+            let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
+            let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, idx_i64, zero);
+            let hi = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, idx_i64, live_len);
+            self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, neg, hi)
+        } else {
+            self.emit_cmp(&mut cursor.insts, CmpOp::UGe, idx_i64, live_len)
+        };
+        self.emit_trap_branch(cursor, completed, oob, TrapKind::IndexOutOfBounds);
+        Ok(idx_i64)
+    }
+
+    /// Read a [`ResolvedPlace`] into a [`LoweredValue`].
+    pub(crate) fn read_resolved_place(
+        &mut self,
+        resolved: ResolvedPlace,
+        cursor: &mut BlockCursor,
+    ) -> LoweredValue {
+        match resolved {
+            ResolvedPlace::Void => LoweredValue::Void,
+            ResolvedPlace::Nil => LoweredValue::Nil,
+            ResolvedPlace::Scalar { addr, offset, info } => {
+                let v = self.alloc_val();
+                cursor.insts.push(Inst {
+                    results: vec![(v, info.ty)],
+                    op: Op::Load {
+                        addr,
+                        offset,
+                        ty: info.ty,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                LoweredValue::Scalar(v, info)
+            }
+            ResolvedPlace::Physical { addr, layout, base } => LoweredValue::Physical {
+                addr,
+                layout,
+                base_place: Some(base),
+            },
+            ResolvedPlace::RuntimeArraySlot { addr, offset, .. } => {
+                let handle = self.alloc_val();
+                cursor.insts.push(Inst {
+                    results: vec![(handle, Ty::Ptr)],
+                    op: Op::Load {
+                        addr,
+                        offset,
+                        ty: Ty::Ptr,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                LoweredValue::RuntimeArray { handle }
+            }
+            ResolvedPlace::RuntimeArrayElem {
+                handle,
+                index,
+                info,
+            } => {
+                let raw = self.emit_array_get(&mut cursor.insts, handle, index);
+                let val = self.decode_runtime_elem(&mut cursor.insts, raw, info.elem);
+                LoweredValue::Scalar(val, info.elem)
+            }
+            ResolvedPlace::HandleSlot { addr, offset, kind } => {
+                let ptr = self.alloc_val();
+                cursor.insts.push(Inst {
+                    results: vec![(ptr, Ty::Ptr)],
+                    op: Op::Load {
+                        addr,
+                        offset,
+                        ty: Ty::Ptr,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                LoweredValue::Handle { ptr, kind }
+            }
+        }
+    }
+
+    /// Write a [`LoweredValue`] into a [`ResolvedPlace`].
+    pub(crate) fn write_resolved_place(
+        &mut self,
+        dest: ResolvedPlace,
+        value: LoweredValue,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        match (dest, value) {
+            (ResolvedPlace::Void, LoweredValue::Void) | (ResolvedPlace::Nil, LoweredValue::Nil) => {
+                Ok(())
+            }
+            (ResolvedPlace::Scalar { addr, offset, info }, LoweredValue::Scalar(val, val_info)) => {
+                let val = self.finish_scalar_to_dst(cursor, completed, val, val_info, info);
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset,
+                        val,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
+            (
+                ResolvedPlace::Physical {
+                    addr: dst_addr,
+                    layout: dst_layout,
+                    base: dst_base,
+                },
+                val,
+            ) if matches!(dst_layout.kind, AggregateLayoutKind::Option { .. }) => self
+                .write_option_into_addr(
+                    dst_addr,
+                    Some(dst_base),
+                    &dst_layout,
+                    val,
+                    cursor,
+                    completed,
+                ),
+            (
+                ResolvedPlace::Physical {
+                    addr: dst_addr,
+                    layout: dst_layout,
+                    base: dst_base,
+                },
+                val,
+            ) if matches!(dst_layout.kind, AggregateLayoutKind::Union { .. }) => self
+                .write_union_into_addr(
+                    dst_addr,
+                    Some(dst_base),
+                    &dst_layout,
+                    val,
+                    cursor,
+                    completed,
+                ),
+            (
+                dest,
+                LoweredValue::Physical {
+                    addr: src_addr,
+                    layout: src_layout,
+                    base_place: src_base,
+                },
+            ) if matches!(src_layout.kind, AggregateLayoutKind::Union { .. }) => {
+                let dst_repr = match &dest {
+                    ResolvedPlace::Void => ValueRepr::Void,
+                    ResolvedPlace::Nil => ValueRepr::Nil,
+                    ResolvedPlace::Scalar { info, .. } => ValueRepr::Scalar(*info),
+                    ResolvedPlace::Physical { layout, .. } => ValueRepr::Physical(layout.clone()),
+                    ResolvedPlace::RuntimeArraySlot { info, .. } => ValueRepr::RuntimeArray(*info),
+                    ResolvedPlace::RuntimeArrayElem { info, .. } => ValueRepr::Scalar(info.elem),
+                    ResolvedPlace::HandleSlot { kind, .. } => ValueRepr::Handle(*kind),
+                };
+                let narrowed = self.extract_union_member(
+                    src_addr,
+                    src_base,
+                    &src_layout,
+                    &dst_repr,
+                    cursor,
+                    completed,
+                )?;
+                self.write_resolved_place(dest, narrowed, cursor, completed)
+            }
+            (
+                ResolvedPlace::Physical {
+                    addr: dst_addr,
+                    layout: dst_layout,
+                    base: dst_base,
+                },
+                LoweredValue::Physical {
+                    addr: src_addr,
+                    base_place: src_base,
+                    ..
+                },
+            ) => {
+                self.copy_physical(
+                    &mut cursor.insts,
+                    dst_addr,
+                    Some(dst_base),
+                    src_addr,
+                    src_base,
+                    &dst_layout,
+                );
+                Ok(())
+            }
+            (
+                ResolvedPlace::RuntimeArraySlot { addr, offset, .. },
+                LoweredValue::RuntimeArray { handle, .. },
+            ) => {
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset,
+                        val: handle,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
+            (
+                ResolvedPlace::HandleSlot {
+                    addr,
+                    offset,
+                    kind: HandleKind::Value,
+                },
+                LoweredValue::Nil,
+            ) => {
+                let ptr = self.box_to_value(LoweredValue::Nil, &mut cursor.insts)?;
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset,
+                        val: ptr,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
+            (
+                ResolvedPlace::HandleSlot { addr, offset, kind },
+                LoweredValue::Handle {
+                    ptr,
+                    kind: val_kind,
+                },
+            ) if kind == val_kind => {
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset,
+                        val: ptr,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
+            (
+                ResolvedPlace::RuntimeArrayElem {
+                    handle,
+                    index,
+                    info,
+                },
+                LoweredValue::Scalar(val, val_info),
+            ) => {
+                let val = self.finish_scalar_to_dst(cursor, completed, val, val_info, info.elem);
+                let encoded = self.encode_runtime_elem(&mut cursor.insts, val, info.elem);
+                self.emit_array_set(&mut cursor.insts, handle, index, encoded);
+                Ok(())
+            }
+            _ => Err(refuse("place-write-repr-mismatch", &self.name)),
+        }
+    }
+
+    /// Lower any [`MirOperand`] (scalar, physical aggregate, runtime array, handle, nil, or void).
+    pub(crate) fn lower_typed_operand(
+        &mut self,
+        op: &MirOperand,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+        expected: Option<&ValueRepr>,
+    ) -> Result<LoweredValue, LowerError> {
+        match op {
+            MirOperand::Place(place) => {
+                let resolved = self.resolve_place_typed(place, cursor, completed)?;
+                Ok(self.read_resolved_place(resolved, cursor))
+            }
+            MirOperand::Temp(id) => {
+                let place = MirPlace::temp(*id);
+                let resolved = self.resolve_place_typed(&place, cursor, completed)?;
+                Ok(self.read_resolved_place(resolved, cursor))
+            }
+            MirOperand::Value(id) => cursor
+                .block_vals
+                .get(id)
+                .cloned()
+                .ok_or(LowerError::UnknownValue(*id)),
+            MirOperand::Constant(MirConstant::Unit) => match expected {
+                Some(ValueRepr::Void) => Ok(LoweredValue::Void),
+                _ => Err(refuse("constant-unit", &self.name)),
+            },
+            MirOperand::Constant(MirConstant::Nil) => Ok(LoweredValue::Nil),
+            MirOperand::Constant(
+                c @ (MirConstant::String(_) | MirConstant::Ascii(_) | MirConstant::Bytes(_)),
+            ) => self.lower_static_constant(c, &mut cursor.insts),
+            MirOperand::Constant(c) => {
+                let scalar_hint = match expected {
+                    Some(ValueRepr::Scalar(info)) => Some(*info),
+                    Some(ValueRepr::Physical(PhysicalLayout {
+                        kind: AggregateLayoutKind::Option { payload, .. },
+                        ..
+                    })) => match payload.as_ref() {
+                        ValueRepr::Scalar(info) => Some(*info),
+                        _ => None,
+                    },
+                    Some(ValueRepr::Physical(PhysicalLayout {
+                        kind: AggregateLayoutKind::Union { members, .. },
+                        ..
+                    })) => Self::scalar_hint_for_union(c, members),
+                    _ => None,
+                };
+                let (v, info) = self.lower_constant(c, &mut cursor.insts, scalar_hint)?;
+                Ok(LoweredValue::Scalar(v, info))
+            }
+        }
+    }
+
+    /// Lower a scalar operand (including projected scalar places and runtime-array elements).
+    pub(crate) fn lower_scalar_operand(
+        &mut self,
+        op: &MirOperand,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+        expected: Option<ScalarInfo>,
+    ) -> Result<(ValId, ScalarInfo), LowerError> {
+        let hint = expected.map(ValueRepr::Scalar);
+        match self.lower_typed_operand(op, cursor, completed, hint.as_ref())? {
+            LoweredValue::Scalar(v, info) => Ok((v, info)),
+            LoweredValue::Physical {
+                addr,
+                layout,
+                base_place,
+            } if matches!(layout.kind, AggregateLayoutKind::Union { .. }) => {
+                let Some(info) = expected else {
+                    return Err(refuse("non-scalar-operand", &self.name));
+                };
+                let narrowed = self.extract_union_member(
+                    addr,
+                    base_place,
+                    &layout,
+                    &ValueRepr::Scalar(info),
+                    cursor,
+                    completed,
+                )?;
+                match narrowed {
+                    LoweredValue::Scalar(v, v_info) => Ok((v, v_info)),
+                    _ => Err(refuse("non-scalar-operand", &self.name)),
+                }
+            }
+            LoweredValue::Void => Err(refuse("void-as-scalar-operand", &self.name)),
+            LoweredValue::Nil
+            | LoweredValue::Physical { .. }
+            | LoweredValue::RuntimeArray { .. }
+            | LoweredValue::Handle { .. } => Err(refuse("non-scalar-operand", &self.name)),
+        }
+    }
+
+    /// Lower `MirStatementKind::Construct { destination, aggregate }`.
+    pub(crate) fn lower_construct(
+        &mut self,
+        destination: &MirPlace,
+        aggregate: &MirAggregate,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        let repr = crate::layout::classify_repr_with_channels(
+            self.mir_ctx,
+            aggregate.ty,
+            &self.name,
+            self.channel_handles,
+        )?;
+        match (&aggregate.kind, &aggregate.fields, repr) {
+            (
+                MirAggregateKind::Record | MirAggregateKind::Struct(_),
+                MirAggregateFields::Named(named),
+                ValueRepr::Physical(layout),
+            ) => {
+                let dest = self.resolve_place_typed(destination, cursor, completed)?;
+                let ResolvedPlace::Physical {
+                    addr: dst_addr,
+                    base: dst_base,
+                    ..
+                } = dest
+                else {
+                    return Err(refuse("aggregate-construct-dest-mismatch", &self.name));
+                };
+                let fields = match &layout.kind {
+                    AggregateLayoutKind::Record(fields)
+                    | AggregateLayoutKind::Struct { fields, .. } => fields.clone(),
+                    _ => return Err(refuse("aggregate-construct-kind-mismatch", &self.name)),
+                };
+                let needs_staging = fields_use_base(&aggregate.fields, &dst_base);
+                let target_addr = if needs_staging && layout.size > 0 {
+                    let slot = self.alloc_layout_slot(layout.size, layout.align);
+                    self.emit_stack_addr(&mut cursor.insts, slot)
+                } else {
+                    dst_addr
+                };
+                // Evaluate fields strictly in MIR written order and store at resolved offsets.
+                for item in named {
+                    let Some(field) = fields.iter().find(|f| f.name == item.name) else {
+                        return Err(refuse("aggregate-construct-unknown-field", &self.name));
+                    };
+                    let val = self.lower_typed_operand(
+                        &item.value,
+                        cursor,
+                        completed,
+                        Some(&field.repr),
+                    )?;
+                    self.store_into_offset(
+                        target_addr,
+                        field.offset,
+                        &field.repr,
+                        val,
+                        cursor,
+                        completed,
+                    )?;
+                }
+                if needs_staging && layout.size > 0 {
+                    self.emit_mem_copy(&mut cursor.insts, dst_addr, target_addr, layout.size);
+                }
+                Ok(())
+            }
+            (
+                MirAggregateKind::Tuple,
+                MirAggregateFields::Ordered(items),
+                ValueRepr::Physical(layout),
+            ) => {
+                let dest = self.resolve_place_typed(destination, cursor, completed)?;
+                let ResolvedPlace::Physical {
+                    addr: dst_addr,
+                    base: dst_base,
+                    ..
+                } = dest
+                else {
+                    return Err(refuse("aggregate-construct-dest-mismatch", &self.name));
+                };
+                let AggregateLayoutKind::Tuple(members) = &layout.kind else {
+                    return Err(refuse("aggregate-construct-kind-mismatch", &self.name));
+                };
+                let members = members.clone();
+                if items.len() != members.len() {
+                    return Err(refuse("aggregate-construct-tuple-arity", &self.name));
+                }
+                let needs_staging = fields_use_base(&aggregate.fields, &dst_base);
+                let target_addr = if needs_staging && layout.size > 0 {
+                    let slot = self.alloc_layout_slot(layout.size, layout.align);
+                    self.emit_stack_addr(&mut cursor.insts, slot)
+                } else {
+                    dst_addr
+                };
+                for (item, member) in items.iter().zip(&members) {
+                    let MirAggregateItem::Operand(op) = item else {
+                        return Err(refuse("tuple-spread", &self.name));
+                    };
+                    let val =
+                        self.lower_typed_operand(op, cursor, completed, Some(&member.repr))?;
+                    self.store_into_offset(
+                        target_addr,
+                        member.offset,
+                        &member.repr,
+                        val,
+                        cursor,
+                        completed,
+                    )?;
+                }
+                if needs_staging && layout.size > 0 {
+                    self.emit_mem_copy(&mut cursor.insts, dst_addr, target_addr, layout.size);
+                }
+                Ok(())
+            }
+            (
+                MirAggregateKind::Array,
+                MirAggregateFields::Ordered(items),
+                ValueRepr::Physical(layout),
+            ) => {
+                let dest = self.resolve_place_typed(destination, cursor, completed)?;
+                let ResolvedPlace::Physical {
+                    addr: dst_addr,
+                    base: dst_base,
+                    ..
+                } = dest
+                else {
+                    return Err(refuse("aggregate-construct-dest-mismatch", &self.name));
+                };
+                let AggregateLayoutKind::BoundedArray {
+                    elem,
+                    capacity,
+                    elem_stride,
+                    data_offset,
+                } = &layout.kind
+                else {
+                    return Err(refuse("aggregate-construct-kind-mismatch", &self.name));
+                };
+                let elem = (**elem).clone();
+                let capacity = *capacity;
+                let elem_stride = *elem_stride;
+                let data_offset = *data_offset;
+                if items.len() > capacity as usize {
+                    return Err(refuse("bounded-array-exceeds-capacity", &self.name));
+                }
+                let needs_staging = fields_use_base(&aggregate.fields, &dst_base);
+                let target_addr = if needs_staging && layout.size > 0 {
+                    let slot = self.alloc_layout_slot(layout.size, layout.align);
+                    self.emit_stack_addr(&mut cursor.insts, slot)
+                } else {
+                    dst_addr
+                };
+                let len_val = self.emit_const(
+                    &mut cursor.insts,
+                    Constant::I64(i64::try_from(items.len()).unwrap_or(0)),
+                );
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr: target_addr,
+                        offset: 0,
+                        val: len_val,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                for (idx, item) in items.iter().enumerate() {
+                    let MirAggregateItem::Operand(op) = item else {
+                        return Err(refuse("bounded-array-spread", &self.name));
+                    };
+                    let val = self.lower_typed_operand(op, cursor, completed, Some(&elem))?;
+                    let idx_u32 = u32::try_from(idx)
+                        .map_err(|_| refuse("aggregate-layout-overflow", &self.name))?;
+                    let off = idx_u32
+                        .checked_mul(elem_stride)
+                        .and_then(|o| o.checked_add(data_offset))
+                        .ok_or_else(|| refuse("aggregate-layout-overflow", &self.name))?;
+                    self.store_into_offset(target_addr, off, &elem, val, cursor, completed)?;
+                }
+                if needs_staging && layout.size > 0 {
+                    self.emit_mem_copy(&mut cursor.insts, dst_addr, target_addr, layout.size);
+                }
+                Ok(())
+            }
+            (
+                MirAggregateKind::Array,
+                MirAggregateFields::Ordered(items),
+                ValueRepr::RuntimeArray(info),
+            ) => {
+                let mut handle = self.emit_array_new(&mut cursor.insts, info.value_kind);
+                let elem_repr = ValueRepr::Scalar(info.elem);
+                for item in items {
+                    let MirAggregateItem::Operand(op) = item else {
+                        return Err(refuse("runtime-array-spread", &self.name));
+                    };
+                    let LoweredValue::Scalar(val, val_info) =
+                        self.lower_typed_operand(op, cursor, completed, Some(&elem_repr))?
+                    else {
+                        return Err(refuse("runtime-array-non-scalar-element", &self.name));
+                    };
+                    let val =
+                        self.finish_scalar_to_dst(cursor, completed, val, val_info, info.elem);
+                    let encoded = self.encode_runtime_elem(&mut cursor.insts, val, info.elem);
+                    handle = self.emit_array_push(&mut cursor.insts, handle, encoded);
+                }
+                let dest = self.resolve_place_typed(destination, cursor, completed)?;
+                self.write_resolved_place(
+                    dest,
+                    LoweredValue::RuntimeArray { handle },
+                    cursor,
+                    completed,
+                )
+            }
+            (MirAggregateKind::EnumVariant(variant_def), _, ValueRepr::Physical(layout)) => self
+                .lower_enum_variant_construct(
+                    destination,
+                    aggregate,
+                    *variant_def,
+                    layout,
+                    cursor,
+                    completed,
+                ),
+            (MirAggregateKind::Map, _, ValueRepr::Handle(HandleKind::Map)) => {
+                self.lower_map_construct(destination, aggregate, cursor, completed)
+            }
+            (kind, _, _) => Err(refuse(unsupported_construct_feature(kind), &self.name)),
+        }
+    }
+
+    pub(crate) fn store_into_offset(
+        &mut self,
+        base_addr: ValId,
+        offset: u32,
+        field_repr: &ValueRepr,
+        val: LoweredValue,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        match (field_repr, val) {
+            (ValueRepr::Void, LoweredValue::Void) | (ValueRepr::Nil, LoweredValue::Nil) => Ok(()),
+            (ValueRepr::Scalar(info), LoweredValue::Scalar(v, v_info)) => {
+                let v = self.finish_scalar_to_dst(cursor, completed, v, v_info, *info);
+                let (addr, off) = match i32::try_from(offset) {
+                    Ok(o) => (base_addr, o),
+                    Err(_) => (
+                        self.emit_ptr_offset(&mut cursor.insts, base_addr, offset),
+                        0,
+                    ),
+                };
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset: off,
+                        val: v,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
+            (ValueRepr::Physical(layout), val)
+                if matches!(layout.kind, AggregateLayoutKind::Option { .. }) =>
+            {
+                let dst_addr = self.emit_ptr_offset(&mut cursor.insts, base_addr, offset);
+                self.write_option_into_addr(dst_addr, None, layout, val, cursor, completed)
+            }
+            (ValueRepr::Physical(layout), val)
+                if matches!(layout.kind, AggregateLayoutKind::Union { .. }) =>
+            {
+                let dst_addr = self.emit_ptr_offset(&mut cursor.insts, base_addr, offset);
+                self.write_union_into_addr(dst_addr, None, layout, val, cursor, completed)
+            }
+            (
+                dst_repr,
+                LoweredValue::Physical {
+                    addr: src_addr,
+                    layout: src_layout,
+                    base_place: src_base,
+                },
+            ) if matches!(src_layout.kind, AggregateLayoutKind::Union { .. }) => {
+                let narrowed = self.extract_union_member(
+                    src_addr,
+                    src_base,
+                    &src_layout,
+                    dst_repr,
+                    cursor,
+                    completed,
+                )?;
+                self.store_into_offset(base_addr, offset, dst_repr, narrowed, cursor, completed)
+            }
+            (ValueRepr::Physical(layout), LoweredValue::Physical { addr: src_addr, .. }) => {
+                let dst_addr = self.emit_ptr_offset(&mut cursor.insts, base_addr, offset);
+                self.emit_mem_copy(&mut cursor.insts, dst_addr, src_addr, layout.size);
+                Ok(())
+            }
+            (ValueRepr::RuntimeArray(_), LoweredValue::RuntimeArray { handle, .. }) => {
+                let (addr, off) = match i32::try_from(offset) {
+                    Ok(o) => (base_addr, o),
+                    Err(_) => (
+                        self.emit_ptr_offset(&mut cursor.insts, base_addr, offset),
+                        0,
+                    ),
+                };
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset: off,
+                        val: handle,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
+            (
+                ValueRepr::Handle(kind),
+                LoweredValue::Handle {
+                    ptr,
+                    kind: val_kind,
+                },
+            ) if *kind == val_kind => {
+                let (addr, off) = match i32::try_from(offset) {
+                    Ok(o) => (base_addr, o),
+                    Err(_) => (
+                        self.emit_ptr_offset(&mut cursor.insts, base_addr, offset),
+                        0,
+                    ),
+                };
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr,
+                        offset: off,
+                        val: ptr,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                Ok(())
+            }
+            _ => Err(refuse("aggregate-field-repr-mismatch", &self.name)),
+        }
+    }
+
+    fn emit_array_new(&mut self, insts: &mut Vec<Inst>, value_kind: u32) -> ValId {
+        let import = self.imports.array_new();
+        let kind_i32 = i32::try_from(value_kind).unwrap_or(0);
+        let kind_val = self.emit_const(insts, Constant::I32(kind_i32));
+        let mut args = Vec::with_capacity(2);
+        if let Some(arena) = self.arena_val {
+            args.push(arena);
+        }
+        args.push(kind_val);
+        let handle = self.alloc_val();
+        insts.push(Inst {
+            results: vec![(handle, Ty::Ptr)],
+            op: Op::CallImport { import, args },
+        });
+        handle
+    }
+
+    fn emit_array_push(&mut self, insts: &mut Vec<Inst>, handle: ValId, val_i64: ValId) -> ValId {
+        let import = self.imports.array_push();
+        let mut args = Vec::with_capacity(3);
+        if let Some(arena) = self.arena_val {
+            args.push(arena);
+        }
+        args.push(handle);
+        args.push(val_i64);
+        let next = self.alloc_val();
+        insts.push(Inst {
+            results: vec![(next, Ty::Ptr)],
+            op: Op::CallImport { import, args },
+        });
+        next
+    }
+
+    fn emit_array_get(&mut self, insts: &mut Vec<Inst>, handle: ValId, idx_i64: ValId) -> ValId {
+        let import = self.imports.array_get();
+        let mut args = Vec::with_capacity(3);
+        if let Some(arena) = self.arena_val {
+            args.push(arena);
+        }
+        args.push(handle);
+        args.push(idx_i64);
+        let raw = self.alloc_val();
+        insts.push(Inst {
+            results: vec![(raw, Ty::I64)],
+            op: Op::CallImport { import, args },
+        });
+        raw
+    }
+
+    fn emit_array_set(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        handle: ValId,
+        idx_i64: ValId,
+        val_i64: ValId,
+    ) {
+        let import = self.imports.array_set();
+        let mut args = Vec::with_capacity(4);
+        if let Some(arena) = self.arena_val {
+            args.push(arena);
+        }
+        args.push(handle);
+        args.push(idx_i64);
+        args.push(val_i64);
+        insts.push(Inst {
+            results: vec![],
+            op: Op::CallImport { import, args },
+        });
+    }
+
+    pub(crate) fn encode_runtime_elem(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        val: ValId,
+        info: ScalarInfo,
+    ) -> ValId {
+        match info.ty {
+            Ty::I64 => val,
+            Ty::F64 => self.emit_convert(insts, ConvertOp::Bitcast, val, Ty::I64),
+            Ty::F32 => {
+                let bits32 = self.emit_convert(insts, ConvertOp::Bitcast, val, Ty::I32);
+                self.emit_convert(insts, ConvertOp::ZExt, bits32, Ty::I64)
+            }
+            _ => self.fit_extend(insts, val, info, Ty::I64),
+        }
+    }
+
+    pub(crate) fn decode_runtime_elem(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        raw_i64: ValId,
+        info: ScalarInfo,
+    ) -> ValId {
+        match info.ty {
+            Ty::I64 => raw_i64,
+            Ty::F64 => self.emit_convert(insts, ConvertOp::Bitcast, raw_i64, Ty::F64),
+            Ty::F32 => {
+                let bits32 = self.emit_convert(insts, ConvertOp::Trunc, raw_i64, Ty::I32);
+                self.emit_convert(insts, ConvertOp::Bitcast, bits32, Ty::F32)
+            }
+            _ => self.emit_convert(insts, ConvertOp::Trunc, raw_i64, info.ty),
+        }
+    }
+}
+
+fn constant_tuple_index(
+    idx_op: &MirOperand,
+    len: usize,
+    context: &str,
+) -> Result<usize, LowerError> {
+    let idx = match idx_op {
+        MirOperand::Constant(MirConstant::Int(n)) => usize::try_from(*n).ok(),
+        MirOperand::Constant(MirConstant::UInt(n)) => usize::try_from(*n).ok(),
+        _ => return Err(refuse("place-projection-non-const-tuple-index", context)),
+    };
+    idx.filter(|&i| i < len)
+        .ok_or_else(|| refuse("place-projection-tuple-oob", context))
+}
+
+const fn unsupported_construct_feature(kind: &MirAggregateKind) -> &'static str {
+    match kind {
+        MirAggregateKind::Map => "aggregate-construct-map",
+        MirAggregateKind::Set => "aggregate-construct-set",
+        MirAggregateKind::EnumVariant(_) => "aggregate-construct-enum",
+        MirAggregateKind::ClosureEnvironment(_) => "aggregate-construct-closure",
+        MirAggregateKind::SharedCell => "aggregate-construct-shared-cell",
+        MirAggregateKind::Tensor => "aggregate-construct-tensor",
+        MirAggregateKind::SparseTensor => "aggregate-construct-sparse-tensor",
+        MirAggregateKind::Interval { .. } => "aggregate-construct-interval",
+        MirAggregateKind::Vector => "aggregate-construct-vector",
+        MirAggregateKind::Matrix => "aggregate-construct-matrix",
+        MirAggregateKind::Complex => "aggregate-construct-complex",
+        MirAggregateKind::Pages => "aggregate-construct-pages",
+        MirAggregateKind::Tuple
+        | MirAggregateKind::Array
+        | MirAggregateKind::Record
+        | MirAggregateKind::Struct(_) => "aggregate-construct",
+    }
+}
+
+#[cfg(test)]
+#[path = "aggregate_test.rs"]
+mod tests;

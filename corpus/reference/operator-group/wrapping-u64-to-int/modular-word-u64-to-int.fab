@@ -1,0 +1,68 @@
++++ toml
+embed = true
+term = "wrapping<u64> to int"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "cast_expr", "conversio_expr", "bitwise_and_expr", "shift_expr", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = true
+summary = "A 64-bit word reduced by a remainder, mask, shift or quotient converts to int exactly."
+syntax = "(<wrapping<u64>> % m) ↦ int"
+related = ["wrapping", "int", "↦"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# wrapping<u64> to int — reduce first, convert the exact result
+# =============================================================================
+#
+# What this teaches:
+#   • A 64-bit word past 2^53 is still an exact value: the expression
+#     `(h % m)` is computed on the full word, and only the final store into
+#     an `int` cell is checked
+#   • A remainder, a mask, a right shift and a quotient all bring a large word
+#     into `int` range, so each converts without trapping
+#
+# Common mistakes:
+#   • Treating the word as a double before the operator runs
+#
+# See also: wrapping, ↦
+# =============================================================================
+
+main {
+    let wrapping<u64> h ← 16294208416658607535
+    let int r ← h % 200000001 ↦ int
+    console.out ⇇ "§\n"(r)
+    let int low ← (h ∧ 255) ↦ int
+    console.out ⇇ "§\n"(low)
+    let int top ← (h ⇒ 60) ↦ int
+    console.out ⇇ "§\n"(top)
+    let int q ← h / 4000000000000 ↦ int
+    console.out ⇇ "§\n"(q)
+    let int total ← (h % 1000 + h % 7) ↦ int
+    console.out ⇇ "§\n"(total)
+
+    # Checked conversions keep a quotient or remainder wide when it still
+    # exceeds the safe-number range, and normalize genuinely narrow results.
+    let wrapping<u64> exact_h ← 18014398509481986
+    let int wide_q ← exact_h / 2 ↦ int
+    console.out ⇇ "§\n"(wide_q)
+    let int wide_r ← exact_h % 18014398509481987 ↦ int
+    console.out ⇇ "§\n"(wide_r)
+    let u32 narrow_q ← h / 4000000000000 ↦ u32
+    console.out ⇇ "§\n"(narrow_q)
+}
+
++++ text stdout
+187565860
+175
+14
+4073552
+537
+9007199254740993
+18014398509481986
+4073552

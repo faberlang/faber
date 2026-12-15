@@ -1,0 +1,8 @@
+[package]
+name = "return-channel-without-a-declared-conversion-is-refused"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "."
+entry = "main.fab"

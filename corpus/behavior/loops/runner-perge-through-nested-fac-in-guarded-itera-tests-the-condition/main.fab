@@ -1,0 +1,42 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_perge_through_nested_fac_in_guarded_itera_tests_the_condition"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia numerus n ← 0
+
+    varia bivalens first ← verum
+
+    itera ∞ dum first aut n ≺ 4 {
+        first ← falsum
+
+        fac {
+            n ↑
+
+            si n ≻ 9 {
+                rumpe
+            }
+
+            si n ≽ 2 {
+                perge
+            }
+
+            console.out ⇇ "§\n"(n)
+        }
+        cape err {
+            console.out ⇇ "§\n"("caught")
+        }
+    }
+
+    console.out ⇇ "§\n"(n)
+}
+
++++ text stdout
+1
+4

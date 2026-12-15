@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/format_test.rs::layout_spec_on_instans_requires_a_preset"
+locale = "la"
+diagnostics = ["E1144"]
+
++++ faber
+functio f(instans t) → textus { redde t ¶ "10" }

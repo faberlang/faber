@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/mir-emit-harness/src/scalar_math_test.rs::an_f32_result_feeds_wider_arithmetic_exactly"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio root32(f32 x) → f32 {
+    redde x.sqrt()
+}
+
+incipit {
+    sit f64 wide ← root32(2.0)
+    console.out ⇇ "§\n"(wide)
+}
+
++++ text stdout
+1.4142135381698608

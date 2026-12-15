@@ -1,0 +1,47 @@
++++ toml
+origin = "crates/radix-hir-ts/src/decl_test.rs::commune_field_named_tag_falls_back_to_discriminant"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A shared (commune) field spelled `tag` must not clash with the union's
+# discriminant: both stay readable and the variants still tell apart.
+union Labelled {
+    @ shared
+    string tag
+
+    Plain,
+    Counted {
+        int count
+    }
+}
+
+fn describe(Labelled l) → string {
+    match l {
+        case Plain let tag {
+            return "plain §"(tag)
+        }
+        case Counted let tag, count {
+            return "counted § §"(tag, count)
+        }
+    }
+}
+
+main {
+    let Labelled a ← variant Plain { tag = "first" }
+    let Labelled b ← variant Counted { tag = "second", count = 3 }
+    console.out ⇇ "§\n"(a.tag)
+    console.out ⇇ "§\n"(b.tag)
+    console.out ⇇ "§\n"(describe(a))
+    console.out ⇇ "§\n"(describe(b))
+}
+
++++ text stdout
+first
+second
+plain first
+counted second 3

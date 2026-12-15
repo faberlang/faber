@@ -1,0 +1,11 @@
+package = { name = "lean-fhir-consumer", version = "0.1.0", edition = "2024", publish = false }
+
+[workspace]
+
+[dependencies]
+radix-hir-fhir = { path = "../.." }
+radix-codegen-shared = { path = "../../../radix-codegen-shared" }
+
+[features]
+default = ["private-tests"]
+private-tests = []

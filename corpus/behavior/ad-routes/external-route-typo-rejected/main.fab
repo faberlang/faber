@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+diagnostics = ["E1934"]
+
+[routes]
+host = "@demo/host"
+
++++ faber
+answer 'host:fetch' (string key) external → string
+
+main {
+    let _ ? ← call 'host:ftech' ("k")
+}

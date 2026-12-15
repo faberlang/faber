@@ -1,0 +1,95 @@
++++ toml
+embed = true
+term = "π"
+explains = ["π"]
+kind = "operator-group"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "type_annotation", "owned_type", "base_type", "incipit_stmt", "literal", "unary_expr", "additive_expr", "multiplicative_expr", "expression", "nota_stmt"]
+productions = ["literal"]
+category = "arithmetic"
+summary = "The math constant π: an exact real that rounds once into the width that stores it."
+syntax = "π"
+related = ["∞"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+\texttt{π} is a literal atom: the exact real number, not an \texttt{f64}
+approximation of it. Expressions built from literals and \texttt{π} stay exact
+until they are stored, and the store rounds once into the width of the
+destination, $\mathrm{round}_W(\pi)$. An \texttt{f32} receives the nearest
+\texttt{f32} to $\pi$ rather than $\pi$ rounded to \texttt{f64} and then
+narrowed, a \texttt{d64} receives eight decimal places rounded half to even,
+and with no expected type the atom is an \texttt{f64}. An expression such as
+\texttt{π / 2.0} stored into an \texttt{f32} also rounds exactly once.
+\texttt{ℯ} is not an atom: it is an ordinary identifier that normalizes to
+\texttt{e}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Store \texttt{π} straight into the width that needs it:
+        \texttt{let f32 narrow\_pi ← π}.
+  \item Write products with explicit operators:
+        \texttt{2.0 * π * r}.
+  \item Take natural exponentials with \texttt{exp 1.0}, \texttt{exp x} or
+        \texttt{x.exp()}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Writing implicit multiplication:} \texttt{2π r} is not a
+        product; the pieces are read as separate items (\texttt{E0174} inside
+        an argument list).
+  \item \textbf{Storing it in an integer (\texttt{E0877}):}
+        \texttt{let int a ← π} is a type mismatch; round explicitly, for
+        example with \texttt{⌊π⌉}.
+  \item \textbf{Reaching for \texttt{math.PI()} (\texttt{E1873}):}
+        \texttt{norma:math} is retired; the atom is legal anywhere a literal
+        is.
+  \item \textbf{Treating \texttt{ℯ} as Euler's number:} it is just the name
+        \texttt{e}, so \texttt{let f64 ℯ ← 5.0} binds \texttt{e}.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"(π)
+
+    let f32 narrow_pi ← π
+    console.out ⇇ "§\n"(narrow_pi)
+
+    let d64 decimal_pi ← π
+    console.out ⇇ "§\n"(decimal_pi)
+
+    let f64 r ← 2.0
+    console.out ⇇ "§\n"(2.0 * π * r)
+    console.out ⇇ "§\n"(-π)
+
+    let f64 ℯ ← 5.0
+    console.out ⇇ "§\n"(e + 1.0)
+    let f64 expected ← 2.718281828459045
+    let f64 x ← 1.0
+    let f64 literal_exp ← exp 1.0
+    let f64 prefix_exp ← exp x
+    let f64 method_exp ← x.exp()
+    let f64 literal_error ← literal_exp - expected
+    console.out ⇇ "§\n"(literal_error.abs() ≺ 0.000000000001)
+    let f64 prefix_error ← prefix_exp - expected
+    console.out ⇇ "§\n"(prefix_error.abs() ≺ 0.000000000001)
+    let f64 method_error ← method_exp - expected
+    console.out ⇇ "§\n"(method_error.abs() ≺ 0.000000000001)
+}
+
++++ text stdout
+3.141592653589793
+3.1415927
+3.14159265
+12.566370614359172
+-3.141592653589793
+6.0
+true
+true
+true

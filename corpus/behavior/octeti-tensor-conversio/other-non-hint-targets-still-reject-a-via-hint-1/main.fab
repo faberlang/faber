@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_tensor_conversio_test.rs::other_non_hint_targets_still_reject_a_via_hint"
+locale = "la"
+diagnostics = ["E1347"]
+
++++ faber
+functio w(lista<b8> b) → lista<numerus> { redde b ↦ lista<numerus> via le }

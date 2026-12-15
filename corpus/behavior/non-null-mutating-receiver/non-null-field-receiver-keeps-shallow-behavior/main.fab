@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/non_null_mutating_receiver_test.rs::non_null_field_receiver_keeps_shallow_behavior"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Punctum {
+    sit lista<numerus> xs
+}
+
+functio da() → Punctum ∪ nihil {
+    redde Punctum { xs = [] }
+}
+
+incipit {
+    sit Punctum ∪ nihil p ← da()
+    p!xs.appende(3)
+}

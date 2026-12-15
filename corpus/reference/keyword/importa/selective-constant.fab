@@ -1,0 +1,50 @@
++++ toml
+embed = true
+term = "importa"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt", "importa_decl", "importa_sugar", "selective_import", "object_pattern", "pattern_property", "import_value_binding", "additive_expr"]
+category = "package"
+summary = "A selective import binds one exported constant by name, and a rename binds it under another."
+syntax = "import from <path> let { <NAME> [as <alias>] }"
+related = ["import", "importa", "constantia", "imported-constant"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# import — A selective import binds one exported constant by name, and a rename binds it under another.
+# =============================================================================
+#
+# What this teaches:
+#   • `import from "./constantia" let { BASE }` binds the exported constant
+#     `BASE` of the sibling module as a local name, with no module prefix
+#   • `BASE as origin` binds it under another name, so the local
+#     name can differ from the exported one
+#   • The imported constant is an ordinary value: it prints and takes part
+#     in arithmetic
+#
+# Common mistakes:
+#   • Importing a constant the sibling module does not export with `@
+#     public`: the import names a member that is not there
+#   • Expecting the import to copy the module's `main`: only the named
+#     member crosses
+#
+# See also: importa, constantia, imported-constant, selective-import
+# =============================================================================
+
+import from "./constantia" let { BASE, BASE as origin }
+
+main {
+    console.out ⇇ "§\n"(BASE)
+    console.out ⇇ "§\n"(origin)
+    console.out ⇇ "§\n"(BASE * 2 + origin)
+}
+
++++ text stdout
+5
+5
+15

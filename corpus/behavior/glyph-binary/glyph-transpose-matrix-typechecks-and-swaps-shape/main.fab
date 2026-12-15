@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/glyph_binary_test.rs::glyph_transpose_matrix_typechecks_and_swaps_shape"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio transpose(matrix<f32, [2, 3]> grid) → matrix<f32, [3, 2]> {
+    redde grid ⊺
+}

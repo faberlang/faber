@@ -1,0 +1,67 @@
++++ toml
+origin = "corpus/behavior/fault-prelude: a bare `json ↦ value` conversion returned from `do { … } catch` in a non-throwing function lowers into the union catch slot beside a failable call's fault channel (issue 13109)"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+import from "norma:fs"
+import from "norma:json"
+import from "norma:process"
+
+# The protected body raises on two channels — `fs.read_file` carries
+# `fault.IoFault` and the bare `json ↦ value` conversion carries its text
+# failure — so the catch slot solves to the union `string ∪ fault.IoFault`
+# and the conversion must lower into that union handler instead of refusing
+# to lower (issue 13109). The guard before the block keeps the issue's
+# repro shape; `read_raw` lets the read itself fail so the fault member is
+# caught through the same union slot.
+fn read_config(string file_path) → value {
+    if file_path ≡ "" or ¬ fs.is_regular(file_path) {
+        return null
+    }
+
+    do {
+        let string raw ← fs.read_file<string>(file_path)
+        let json doc ← json.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        let string ? ← "§"(err)
+        return null
+    }
+}
+
+fn read_raw(string file_path) → value {
+    do {
+        let string raw ← fs.read_file<string>(file_path)
+        let json doc ← json.parse(raw)
+        return doc ↦ value
+    }
+    catch err {
+        let string ? ← "§"(err)
+        return null
+    }
+}
+
+main {
+    let string run ← fs.join([fs.temp_dir(), "union-catch-conversio-§"(process.pid())])
+    fs.create_dir(run)
+    let string good ← fs.join([run, "config.json"])
+    fs.write_file(good, «{"port": 443}»)
+    let string bad ← fs.join([run, "broken.json"])
+    fs.write_file(bad, "{oops")
+    let value config ← read_config(good)
+    console.out ⇇ "§\n"(config)
+    let value malformed ← read_config(bad)
+    console.out ⇇ "§\n"(malformed)
+    let value unreadable ← read_raw(fs.join([run, "absent.json"]))
+    console.out ⇇ "§\n"(unreadable)
+}
+
++++ text stdout
+{"port": 443}
+none
+none

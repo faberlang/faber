@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/marker_hole_test.rs::instans_hole_rejects_numerus_witness"
+locale = "la"
+diagnostics = ["E0877"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit instans<_> t ← 1
+    console.out ⇇ "§\n"( t)
+}

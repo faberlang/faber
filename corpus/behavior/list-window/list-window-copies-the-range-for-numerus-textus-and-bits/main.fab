@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-module/src/mir/list_window_test.rs::list_window_copies_the_range_for_numerus_textus_and_bits"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> xs ← [10, 11, 12, 13, 14]
+    console.out ⇇ "§\n"(xs[1 ‥ 4])
+    console.out ⇇ "§\n"(xs[1 … 3])
+    sit lista<textus> ts ← ["a", "b", "c"]
+    console.out ⇇ "§\n"(ts[0 ‥ 2])
+    sit lista<b8> bs ← [222, 173, 190, 239]
+    console.out ⇇ "§\n"(bs[1 ‥ 3])
+}
+
++++ text stdout
+[11, 12, 13]
+[11, 12, 13]
+["a", "b"]
+[0xad, 0xbe]

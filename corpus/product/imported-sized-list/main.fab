@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An imported class with a sized list field, and an imported alias of a sized
+# list: the importer reads the field and still meets the
+# size facts.
+import from "./decl" let decl
+
+main {
+    let decl.Block b ← decl.Block { scale = 2, qs = [1, 2, 3, 4] }
+    console.out ⇇ "§\n"( b.qs[2] * b.scale)
+    console.out ⇇ "§\n"( b.qs.length())
+    console.out ⇇ "§\n"( decl.quad_sum(b.qs))
+
+    let decl.Quad q ← [5, 6, 7, 8]
+    console.out ⇇ "§\n"( decl.quad_sum(q))
+}
+
++++ text stdout
+6
+4
+10
+26

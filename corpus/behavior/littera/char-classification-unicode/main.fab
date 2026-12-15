@@ -1,0 +1,61 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let char arabic ← "٣" ↦ char ⊥ '?'
+    let char fullwidth ← "５" ↦ char ⊥ '?'
+    let char superscript ← "²" ↦ char ⊥ '?'
+    let char roman ← "Ⅻ" ↦ char ⊥ '?'
+    let char greek ← "Ω" ↦ char ⊥ '?'
+    let char nbsp ← "\u{00a0}" ↦ char ⊥ '?'
+    let char emspace ← "\u{2003}" ↦ char ⊥ '?'
+    let char upper ← "A" ↦ char ⊥ '?'
+    let char lower ← "é" ↦ char ⊥ '?'
+    let char control ← "\u{007f}" ↦ char ⊥ '?'
+    let char nonascii ← "é" ↦ char ⊥ '?'
+    let char seven ← '7'
+    console.out ⇇ "§\n"(arabic.digit())
+    console.out ⇇ "§\n"(fullwidth.digit())
+    console.out ⇇ "§\n"(superscript.digit())
+    console.out ⇇ "§\n"(roman.digit())
+    console.out ⇇ "§\n"(greek.letter())
+    console.out ⇇ "§\n"(seven.letter())
+    console.out ⇇ "§\n"(emspace.space())
+    console.out ⇇ "§\n"(nbsp.space())
+    console.out ⇇ "§\n"(upper.space())
+    console.out ⇇ "§\n"(upper.upper())
+    console.out ⇇ "§\n"(lower.upper())
+    console.out ⇇ "§\n"(lower.lower())
+    console.out ⇇ "§\n"(upper.lower())
+    console.out ⇇ "§\n"(control.control())
+    console.out ⇇ "§\n"(upper.control())
+    console.out ⇇ "§\n"(control.ascii())
+    console.out ⇇ "§\n"(upper.ascii())
+    console.out ⇇ "§\n"(nonascii.ascii())
+}
+
++++ text stdout
+true
+true
+false
+false
+true
+false
+true
+true
+false
+true
+false
+true
+false
+true
+false
+true
+true
+false

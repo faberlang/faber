@@ -1,0 +1,96 @@
+//! BB-9 pins: warn only for scalar indexing of unbounded `textus`.
+
+use super::test_support::analyze_and_get_diagnostics_la;
+use crate::diagnostics::{Diagnostic, DiagnosticId};
+
+const WARNING_ID: DiagnosticId = DiagnosticId::UnboundedStringIndex;
+
+fn warning_for(source: &str) -> Diagnostic {
+    let diagnostics = analyze_and_get_diagnostics_la(source);
+    let warning = diagnostics
+        .into_iter()
+        .find(|diagnostic| diagnostic.diagnostic_id == Some(WARNING_ID))
+        .unwrap_or_else(|| panic!("expected {WARNING_ID:?}, got diagnostics"));
+    assert!(!warning.is_error(), "textus index guidance must remain a warning");
+    crate::test_support::assert_args_have_no_legacy_message(&warning.args, "textus_index_warn");
+    warning
+}
+
+fn assert_no_warning(source: &str) {
+    let diagnostics = analyze_and_get_diagnostics_la(source);
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.diagnostic_id == Some(WARNING_ID)),
+        "did not expect {WARNING_ID:?}, got {diagnostics:?}"
+    );
+    assert!(
+        !diagnostics.iter().any(Diagnostic::is_error),
+        "fixture should remain valid, got {diagnostics:?}"
+    );
+}
+
+#[test]
+fn warns_on_unbounded_text_scalar_index_with_structured_identity() {
+    warning_for(
+        r"functio probe(textus xs) → littera {
+    redde xs[0]
+}
+
+incipit {
+    nota 0
+}",
+    );
+}
+
+#[test]
+fn does_not_warn_on_unbounded_ascii_scalar_index() {
+    assert_no_warning(
+        r"functio probe(ascii xs) → littera {
+    redde xs[0]
+}
+
+incipit {
+    nota 0
+}",
+    );
+}
+
+#[test]
+fn does_not_warn_on_bounded_text_or_ascii_scalar_index() {
+    assert_no_warning(
+        r"functio probe(textus<magnitudo 32> xs, ascii<magnitudo 32> ys) → littera {
+    nota ys[0]
+    redde xs[0]
+}
+
+incipit {
+    nota 0
+}",
+    );
+}
+
+#[test]
+fn does_not_warn_on_text_range_slice() {
+    assert_no_warning(
+        r"functio probe(textus xs) → textus {
+    redde xs[0‥1]
+}
+
+incipit {
+    nota 0
+}",
+    );
+}
+
+#[test]
+fn does_not_warn_when_iterating_text_scalars() {
+    assert_no_warning(
+        r#"incipit {
+    sit textus xs ← "ab"
+    itera ex xs.cursor() sit scalar {
+        nota scalar
+    }
+}"#,
+    );
+}

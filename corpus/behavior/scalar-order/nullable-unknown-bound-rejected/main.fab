@@ -1,0 +1,16 @@
++++ toml
+locale = "la"
+diagnostics = ["E1176"]
+
++++ faber
+functio retenta(textus s, textus ∪ nihil infimum vel nulla, textus ∪ nihil supremum vel nulla) → textus {
+    redde s
+}
+
+functio relay(textus ∪ nihil bound) → textus {
+    si bound ⊭ nihil {
+        redde retenta("hello", bound)
+    }
+
+    redde "absent"
+}

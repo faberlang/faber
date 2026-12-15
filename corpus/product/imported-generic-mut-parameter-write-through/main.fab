@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-program/src/mir/mut_param_link_test.rs::imported_generic_mut_parameter_links_and_writes_through"
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A size-generic function from another module writes through its `mut` tensor parameter.
+import from "./util" let utilModule
+
+main {
+    let tensor<f32, [2, 2]> input ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>
+    mut tensor<f32, [2, 2]> output ← [[0.0, 0.0], [0.0, 0.0]] ↦ tensor<f32, [2, 2]>
+    utilModule.copy_into<size 2, size 2>(input, mut output)
+    console.out ⇇ "§\n"(output.get([1, 0]))
+}
+
++++ text stdout
+3.0

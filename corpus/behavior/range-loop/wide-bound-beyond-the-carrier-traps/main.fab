@@ -1,0 +1,29 @@
++++ toml
+origin = "issue 9936"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The walk bound is exact `signed[128]` arithmetic narrowed into the `int`
+# counter carrier, so a bound that does not fit the carrier traps at the store
+# instead of truncating.
+fn walk(int limit) → int {
+    mut int seen ← 0
+
+    for exclusive limit + 1 {
+        seen ← seen + 1
+    }
+
+    return seen
+}
+
+main {
+    console.out ⇇ "§\n"(walk(9223372036854775807))
+}

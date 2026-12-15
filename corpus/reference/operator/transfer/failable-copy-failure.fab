@@ -1,0 +1,47 @@
++++ toml
+embed = true
+term = "⇇"
+kind = "operator"
+grammar = ["fab_file", "program", "functio_decl", "return_clause", "alternate_exit_clause", "statement", "transfer", "call_expr", "incipit_stmt"]
+category = "tensor"
+canonical = false
+summary = "A failing tensor source stops copy-into without changing its target."
+syntax = "target ⇇ source()"
+related = ["tensor", "⇥"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn source() → tensor<f32, [2]> ⇥ string {
+    console.out ⇇ "§\n"("source")
+    throw "bad"
+}
+
+fn copy(mut tensor<f32, [2]> target) → void ⇥ string {
+    console.out ⇇ "§\n"("before")
+    target ⇇ source()
+    console.out ⇇ "§\n"("never")
+}
+
+main {
+    mut tf32[2] target ← [1.0, 2.0] ↦ tensor<f32, [2]>
+
+    do {
+        copy(mut target)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    console.out ⇇ "§\n"(target.flatten())
+}
+
++++ text stdout
+before
+source
+bad
+[1.0, 2.0]

@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/ratio_test.rs::ratio_does_not_assign_to_same_field_genus"
+locale = "la"
+diagnostics = ["E0900"]
+
++++ faber
+importa ex "norma:console"
+
+genus P {
+    varia f32 g
+}
+
+incipit {
+    sit ratio<g: f32> r ← ratio<g: f32> { g = 1.0 }
+    sit P p ← r
+    console.out ⇇ "§\n"( p.g)
+}

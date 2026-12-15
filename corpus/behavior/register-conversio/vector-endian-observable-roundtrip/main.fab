@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<b8> raw ← |01 02 03 04 05 06 07 08|
+    let vector<u32, [2]> little ← raw[0 ‥ 8] ↦ vector<u32, [2]> via le
+    let vector<u32, [2]> big ← raw[0 ‥ 8] ↦ vector<u32, [2]> via be
+    let list<b8, [8]> low ← little ↦ list<b8, [8]> via le
+    let list<b8, [8]> high ← big ↦ list<b8, [8]> via be
+    console.out ⇇ "§ §\n"(little[0], little[1])
+    console.out ⇇ "§ §\n"(big[0], big[1])
+    console.out ⇇ "§\n"(low)
+    console.out ⇇ "§\n"(high)
+}
+
++++ text stdout
+67305985 134678021
+16909060 84281096
+[0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]
+[0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]

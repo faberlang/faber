@@ -1,0 +1,25 @@
++++ toml
+embed = true
+locale = "en"
+term = "sort-ref-set-reject-en"
+kind = "reject"
+category = "sort"
+grammar = ["sort_expr", "sort_direction", "sort_body"]
+canonical = false
+summary = "ref sorts map keys and is refused on a set."
+no_expected = "rejects"
+diagnostic = "E1062"
+
+[case.expect]
+check_only = true
+
++++ faber
+
+import from "norma:console"
+
+# This exemplum intentionally fails to compile: `ref` is admitted on a map only.
+main {
+    mut set<int> s ← empty
+    s.add(1)
+    console.out ⇇ "§\n"(sort via asc ref s)
+}

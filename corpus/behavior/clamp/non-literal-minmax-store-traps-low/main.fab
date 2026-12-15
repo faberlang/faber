@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "-129 does not fit in `i8` (declaration of `out`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A non-literal `minimum` whose proven interval reaches `-129` keeps its narrow
+# `i8` store check: the in-range boundary `-128` prints and `-129` traps.
+fn clamp_low(int x, int y) → i8 {
+    let int a ← x.maximum(-128).minimum(127)
+    let int b ← y.maximum(-129).minimum(100)
+    let i8 out ← a.minimum(b)
+    return out
+}
+
+main {
+    console.out ⇇ "§\n"(clamp_low(10, -128))
+    console.out ⇇ "§\n"(clamp_low(10, -129))
+}
+
++++ text stdout
+-128

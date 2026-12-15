@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/driver/enum_variant_slot_test.rs::payload_variant_into_optional_local_prints_qualified_variant"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+union Shape {
+    Dot,
+    Circ {
+        f64 r
+    }
+}
+
+main {
+    let Shape ∪ none s ← variant Circ { r = 2.5 } ∷ Shape
+    console.out ⇇ "§\n"(s)
+}
+
++++ text stdout
+Shape.Circ { r = 2.5 }

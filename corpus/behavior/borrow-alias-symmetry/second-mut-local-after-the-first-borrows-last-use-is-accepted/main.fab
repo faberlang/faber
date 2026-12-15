@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_alias_symmetry_test.rs::second_mut_local_after_the_first_borrows_last_use_is_accepted"
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut list<int> a ← [1, 2, 3]
+    mut list<int> b ← a
+    mut mut list<int> x ← b
+    console.out ⇇ "§\n"(x.length())
+    mut mut list<int> y ← a
+    console.out ⇇ "§\n"(y.length())
+}

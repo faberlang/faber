@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/const_share_into_var_test.rs::var_nested_list_element_shared_into_var_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia lista<lista<numerus>> xs ← [[1], [2]]
+
+    itera ex xs sit r {
+        varia lista<numerus> ys ← r
+        console.out ⇇ "§\n"(ys)
+    }
+}

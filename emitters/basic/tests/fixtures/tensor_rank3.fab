@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# Rank 3 stays rejected: only rank 1 and rank 2 map onto a BASIC DIM.
+
+main {
+    let tf32[2, 2, 2] cube ← tf32[2, 2, 2] {}
+    let f32 corner ← cube[[1, 1, 1]]
+    console.print("§"(corner))
+}

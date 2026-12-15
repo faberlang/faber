@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+diagnostics = ["E1230"]
+
++++ faber
+fn mask<via P ∈ [full, half]>(tensor<f32, [4]> x) → tensor<f32, [4]> {
+    return x.softmax<via P>()
+}
+
+main {}

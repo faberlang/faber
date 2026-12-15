@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_rejects_direct_json_literal_to_textus_conversion"
+locale = "la"
+diagnostics = ["E1430"]
+
++++ faber
+importa ex "norma:console"
+
+
+    incipit {
+        sit json documentum ← {"id": 1, "name": "Ada"}
+        sit textus wire ← documentum ↦ textus
+        console.out ⇇ "§\n"( wire)
+    }
+    

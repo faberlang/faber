@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::promissum_to_sync_conversio_rejects"
+locale = "la"
+diagnostics = ["E1401"]
+
++++ faber
+functio takesPromissum(fiet<numerus> p) → numerus {
+  sit _ n ← p ↦ numerus
+  redde n
+}

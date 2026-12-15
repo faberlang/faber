@@ -1,0 +1,38 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "range step must be positive"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A compositional bound and an effectful step both run once at entry, in
+# source order, before the step validation traps.
+fn left() → int {
+    console.out ⇇ "§\n"("left")
+    return 2
+}
+
+fn right() → int {
+    console.out ⇇ "§\n"("right")
+    return 2
+}
+
+fn stride() → int {
+    console.out ⇇ "§\n"("step")
+    return 0
+}
+
+main {
+    console.out ⇇ "§\n"(reduce via sum exclusive (left() + right()) step stride())
+}
+
++++ text stdout
+left
+right
+step

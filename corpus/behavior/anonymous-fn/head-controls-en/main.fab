@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+union Choice { Ok { int value }, Other }
+type Binary = (int, int) → int
+fn add(int x, int y) → int ∴ x + y
+fn extract(Choice c) → int {
+    match c { case Ok let v ∴ v default ∴ 0 }
+}
+fn choose(bool value) → int {
+    if value ∴ 1 else ∴ 2
+}
+main {
+    let Binary f ← fn (int x, int y) ∴ x + y
+    let int n ← (1 + 2)
+    console.out ⇇ "§ § § § §\n"(n, f(1, 2), add(2, 3), choose(true), extract(variant Ok { value = 7 }))
+}
+
++++ text stdout
+3 3 5 1 7

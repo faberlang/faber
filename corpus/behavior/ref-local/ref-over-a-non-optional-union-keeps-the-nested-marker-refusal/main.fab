@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/ref_local_test.rs::ref_over_a_non_optional_union_keeps_the_nested_marker_refusal"
+locale = "en"
+diagnostics = ["E1697"]
+
++++ faber
+import from "norma:console"
+
+class A { mut int x }
+class B { mut int y }
+main {
+    let A a ← A { x = 1 }
+    let B b ← B { y = 2 }
+    ref A ∪ B cur ← a
+    console.out ⇇ "§\n"(cur.x)
+}

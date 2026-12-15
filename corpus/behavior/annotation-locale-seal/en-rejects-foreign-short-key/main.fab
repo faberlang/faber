@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1834"]
+
++++ faber
+@ cli { name = "demo" }
+@ option { binding = verbose, brevis = "v", long = "verbose", type = bool }
+main args args { }

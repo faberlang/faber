@@ -1,0 +1,63 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn mid(u64 a, u64 b) → u64 {
+    return (a + b) / 2
+}
+
+fn mid_signed(i64 a, i64 b) → i64 {
+    return (a + b) / 2
+}
+
+fn add_sub(u64 a) → u64 {
+    return (a + 1) - 1
+}
+
+fn sub_div(u64 a, u64 b) → i64 {
+    return (a - b) / 2
+}
+
+fn neg_div(u64 a) → i64 {
+    return (-a) / 2
+}
+
+fn mod_sum(u64 a, u64 b) → u64 {
+    return (a + b) % 3
+}
+
+fn cmp_sum(u64 a, u64 b) → bool {
+    return (a + b) ≻ a
+}
+
+fn mul_div_i64(i64 a, i64 b) → i64 {
+    return (a * b) / a
+}
+
+main {
+    console.out ⇇ "§\n"(mid(18446744073709551615, 18446744073709551615))
+    console.out ⇇ "§\n"(mid_signed(-9223372036854775808, -9223372036854775808))
+    console.out ⇇ "§\n"(mid_signed(9223372036854775807, 9223372036854775807))
+    console.out ⇇ "§\n"(add_sub(18446744073709551615))
+    console.out ⇇ "§\n"(sub_div(0, 18446744073709551615))
+    console.out ⇇ "§\n"(neg_div(18446744073709551615))
+    console.out ⇇ "§\n"(mod_sum(18446744073709551615, 18446744073709551615))
+    console.out ⇇ "§\n"(cmp_sum(18446744073709551615, 18446744073709551615))
+    console.out ⇇ "§\n"(mul_div_i64(-9223372036854775808, -9223372036854775808))
+}
+
++++ text stdout
+18446744073709551615
+-9223372036854775808
+9223372036854775807
+18446744073709551615
+-9223372036854775808
+-9223372036854775808
+0
+true
+-9223372036854775808

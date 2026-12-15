@@ -1,0 +1,31 @@
++++ toml
+embed = true
+term = "mutabilitas"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "literal", "array_literal", "expr_stmt", "call_expr", "member_suffix"]
+category = "binding"
+summary = "A let list is read-only all the way down and cannot be shared into a mut name (SEM065)."
+syntax = "let list<int> xs ← [1]; mut list<int> ys ← xs"
+related = ["fixum", "lista"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1662"
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# mutabilitas — let shared into mut (prior work, rule 2)
+# =============================================================================
+# `mut list<int> ys ← xs` with `xs` a `let` would let `ys.append(2)` change `xs`.
+# Write `← copy xs` for an independent value or `← own xs` to take it over.
+
+main {
+    let list<int> xs ← [1]
+    mut list<int> ys ← xs
+    ys.append(2)
+    console.out ⇇ "§\n"(xs)
+}

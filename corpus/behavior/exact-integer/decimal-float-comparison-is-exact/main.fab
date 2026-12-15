@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::decimal_float_comparison_is_exact"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia d64 d ← 0.1
+    varia fractus f ← 0.1
+    varia fractus g ← 0.5
+    console.out ⇇ "§\n"(d ≺ f)
+    console.out ⇇ "§\n"(d ≻ f)
+    console.out ⇇ "§\n"(d ≅ f)
+    console.out ⇇ "§\n"(d ≺ g)
+}
+
++++ text stdout
+verum
+falsum
+falsum
+verum

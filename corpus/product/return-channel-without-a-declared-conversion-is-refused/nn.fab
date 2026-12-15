@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+union NnError {
+    @ shared
+    string message
+
+    NnBad
+}
+
+@ public
+fn linear_carrier(int x) → int ⇥ NnError {
+    return 42
+}

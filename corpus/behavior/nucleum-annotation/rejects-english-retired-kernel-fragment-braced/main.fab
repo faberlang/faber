@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-parser/src/annotation_locale_test.rs::en_retired_fragment_forms_have_structured_identity_and_span"
+locale = "en"
+diagnostics = ["E0350"]
+
++++ faber
+@ kernel { fragment = true }
+fn probe() { }

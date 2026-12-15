@@ -1,0 +1,37 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let int a ← 2
+    let int b ← 2
+    console.out ⇇ "§\n"(a ≼ b)
+    console.out ⇇ "§\n"(a ≽ b)
+    console.out ⇇ "§\n"(a ≺ b)
+    console.out ⇇ "§\n"(a ≻ b)
+    console.out ⇇ "§\n"("abc" ≼ "abc")
+    console.out ⇇ "§\n"("abd" ≽ "abc")
+    console.out ⇇ "§\n"(3 ≼ 2)
+    console.out ⇇ "§\n"(2 ≽ 3)
+    console.out ⇇ "§\n"("abd" ≼ "abc")
+    console.out ⇇ "§\n"("abc" ≽ "abd")
+    console.out ⇇ "§\n"("abc" ≽ "abc")
+}
+
++++ text stdout
+true
+true
+false
+false
+true
+true
+false
+false
+false
+false
+true

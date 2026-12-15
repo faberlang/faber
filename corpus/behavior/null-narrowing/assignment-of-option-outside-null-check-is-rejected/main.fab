@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/null_narrowing_test.rs::assignment_of_option_outside_null_check_is_rejected"
+locale = "la"
+diagnostics = ["E0974"]
+
++++ faber
+functio f(textus ∪ nihil x) → textus {
+    sit textus y ← x
+    redde y
+}

@@ -1,0 +1,14 @@
+[package]
+name = "smoke-norma"
+version = "0.0.0"
+
+[paths]
+source = "."
+entry = "main.fab"
+
+[build]
+target = "clif"
+kind = "bin"
+
+[locale]
+locale = "en"

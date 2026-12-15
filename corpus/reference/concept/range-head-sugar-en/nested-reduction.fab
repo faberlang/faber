@@ -1,0 +1,81 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range"]
+canonical = false
+summary = "Nested reductions run in order within value expressions."
+syntax = "reduce via all exclusive <end>"
+related = ["reduce", "exclusive"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn before() → bool {
+    console.out ⇇ "§\n"( "before")
+    return true
+}
+
+fn bound() → int {
+    console.out ⇇ "§\n"( "bound")
+    return 3
+}
+
+fn identity(int n) → int {
+    return n
+}
+
+class Checks {
+    mut bool first
+    mut bool second
+}
+
+main {
+    console.out ⇇ "§\n"( before() ≡ (reduce via all exclusive bound() let i { return i ≻ -1 }))
+    let int lo ← 3
+    let int hi ← 0
+    console.out ⇇ "§\n"( false ≡ (reduce via any reverse hi … lo let i { return i ≡ 2 }))
+    let int negative ← -1
+    console.out ⇇ "§\n"( true ≡ (reduce via all exclusive negative let i { return i ≻ 0 }))
+    mut int n ← 0
+
+    mut bool first ← true
+
+    for ∞ while first or n ≺ (reduce via count exclusive 2) {
+        first ← false
+        n ↑
+
+        if n ≡ 1 { continue }
+
+        console.out ⇇ "§\n"( n)
+    }
+
+    let Checks checks ← Checks {
+        second = before(),
+        first = reduce via all exclusive bound() let i { return i ≻ -1 }
+    }
+    console.out ⇇ "§\n"( checks.first)
+    let int ∪ none count ← identity(reduce via count exclusive bound())
+    console.out ⇇ "§\n"( count)
+    let int ∪ none empty ← reduce via count exclusive negative
+    console.out ⇇ "§\n"( empty)
+}
+
++++ text stdout
+before
+bound
+true
+false
+true
+2
+before
+bound
+true
+bound
+3
+0

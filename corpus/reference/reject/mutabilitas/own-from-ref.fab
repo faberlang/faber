@@ -1,0 +1,26 @@
++++ toml
+embed = true
+term = "mutabilitas"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "literal", "array_literal", "expr_stmt", "call_expr", "member_suffix"]
+category = "binding"
+summary = "MU-3 red: ref source into own rejects with copy suggestion."
+syntax = "let list<int> b ← own ref_a"
+related = ["own", "ref", "copy"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1567"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# mutabilitas — ref into own bind (MU-3)
+# =============================================================================
+# This exemplum intentionally fails to compile.
+
+main {
+    let ref list<int> a ← [1, 2, 3]
+    let list<int> b ← own a
+}

@@ -1,0 +1,35 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/scan_test.rs::ungrouped_inclusive_and_identity_exclusive_scans_keep_source_shape"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum
+functio summa(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    redde scan via summa ex xs apud [i] order ascendens filum lane sit value {
+        redde value
+    }
+}
+
+@ nucleum
+functio productum(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    redde scan via factum total exclusive ex xs apud [i] order ascendens filum lane sit value {
+        redde value
+    }
+}
+
+@ nucleum
+functio omnia(tensor<bivalens, [4]> xs) → tensor<bivalens, [4]> {
+    redde scan via omnia ex xs apud [i] order ascendens filum lane sit value {
+        redde value
+    }
+}
+
+@ nucleum
+functio numeratio(tensor<bivalens, [4]> xs) → tensor<i32, [4]> {
+    redde scan via numeratio total exclusive ex xs apud [i] order ascendens filum lane sit value {
+        redde value
+    }
+}

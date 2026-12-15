@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::wrapping_and_saturating_stores_apply_the_policy_at_runtime"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "word stores apply the policy at run time from non-constant values (rulings 3 / 17b)" {
+    proba "modulus<u32> into modulus<u8>" {
+        varia modulus<u32> n ← 300
+        sit modulus<u8> w ← n
+        adfirma w ≡ 44
+        varia modulus<u32> m ← 4294967295
+        sit modulus<u8> v ← m
+        adfirma v ≡ 255
+    }
+    proba "saturatus stores clamp at both ends" {
+        varia saturatus<u16> n ← 300
+        sit saturatus<u8> w ← n
+        adfirma w ≡ 255
+        varia saturatus<i16> k ← -500
+        sit saturatus<i8> u ← k
+        adfirma u ≡ -128
+    }
+}

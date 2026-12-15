@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::constrained_generic_call_hole_solves_then_checks_domain"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+@ radix { param = T, allowed = textus, allowed = lista<textus>, allowed = lista<b8> }
+functio load<T>(T value) → T {
+    redde value
+}
+
+incipit {
+    sit textus body ← load<_>("body")
+    console.out ⇇ "§\n"(body)
+}

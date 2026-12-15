@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/bounded_octeti_run_test.rs::bounded_bytes_window_reads_back_through_le"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An octeti window o[0‥N] feeds the same ↦ W via le|be conversion
+# as an unbounded carrier.
+main {
+    let u16 n ← 258
+    let list<b8, [2]> o ← n ↦ list<b8, [2]> via le
+    let u16 back ← o[0 ‥ 2] ↦ u16 via le
+    console.out ⇇ "§\n"(back)
+}
+
++++ text stdout
+258

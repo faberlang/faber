@@ -1,0 +1,41 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "A nested comma head re-enters its inner clause each outer iteration, and break exits only the nearest clause loop."
+syntax = "for exclusive <end>, inclusive <end> let <i>, <j> { … }"
+related = ["itera", "exclusive", "inclusive"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn low() → int {
+    console.out ⇇ "§\n"("low")
+    return 2
+}
+
+fn high() → int {
+    console.out ⇇ "§\n"("high")
+    return 2
+}
+
+main {
+    for exclusive low() + 0, inclusive high() + 0 let i, j {
+        console.out ⇇ "§ §\n"(i, j)
+        break
+    }
+}
+
++++ text stdout
+low
+high
+0 0
+high
+1 0

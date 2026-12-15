@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer overflow"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn narrow(u256 value) → u128 {
+    return value
+}
+
+main {
+    let u8 count ← 128
+    let u256 value ← 1 ⇐ count
+    console.out ⇇ "§\n"("shifted")
+    console.out ⇇ "§\n"(narrow(value))
+}
+
++++ text stdout
+shifted

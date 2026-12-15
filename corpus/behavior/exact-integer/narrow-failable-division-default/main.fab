@@ -1,0 +1,40 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio subsidium() → i32 {
+    console.out ⇇ "§\n"("fallback called")
+    redde 99
+}
+
+incipit {
+    sit i32 a ← 21
+    sit i32 b ← 3
+    sit i32 q ← a.divisa(b)
+    sit i32 d ← a.divisa(b) ⊥ subsidium()
+    sit i32 zero ← 0
+    sit i32 fallback ← a.divisa(zero) ⊥ subsidium()
+    sit numerus count ← 2
+    sit i8 small ← 10
+    sit i8 shifted ← small.sinistrata(count) ⊥ 0
+    varia i8 x ← 10
+    x.sinistra(2)
+    console.out ⇇ "§\n"(q)
+    console.out ⇇ "§\n"(d)
+    console.out ⇇ "§\n"(fallback)
+    console.out ⇇ "§\n"(x)
+    console.out ⇇ "§\n"(shifted)
+}
+
++++ text stdout
+fallback called
+7
+7
+99
+40
+40

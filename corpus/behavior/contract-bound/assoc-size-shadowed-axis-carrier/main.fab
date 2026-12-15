@@ -1,0 +1,78 @@
++++ toml
+origin = "crates/radix-mir-lower/src/lower/assoc_size_test.rs::assoc_size_shadowed_axis_carrier"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+interface Measured { const size N }
+
+class Box<size D> implements Measured {
+    let int id
+    const size N = D
+
+    fn owner<size D>(tensor<f32, [D]> shape) → int { return Box.N }
+
+    fn method<size D>(tensor<f32, [D]> shape) → int { return D }
+
+    fn relay<size D>(tensor<f32, [D]> shape) → int { return self.owner<size D>(shape) }
+
+    fn zero<size D>() → int { return Box.N + D }
+
+    fn relay_zero<size D>() → int { return self.zero<size D>() }
+}
+
+fn forward<size D>(Box<size D> box, tensor<f32, [2, D]> owner_shape, tensor<f32, [5]> method_shape) → int {
+    console.out ⇇ "§\n"(box.owner<size 5>(method_shape))
+    console.out ⇇ "§\n"(box.relay<size 5>(method_shape))
+    console.out ⇇ "§\n"(box.zero<size 5>())
+    console.out ⇇ "§\n"(box.relay_zero<size 5>())
+    return box.method<size 5>(method_shape)
+}
+
+fn serve(int n) → int {
+    let size D ← n
+    let tensor<f32, [2, size D]> shape ← tf32[2, size D] {}
+    let tensor<f32, [5]> method_shape ← tf32[5] {}
+    let Box<size D> box ← Box<size D> { id ← 0 }
+    return forward<size D>(box, shape, method_shape)
+}
+
+fn scalar_call(int n) → int {
+    let size Q ← n
+    let Box<size Q> box ← Box<size Q> { id ← 0 }
+    let tensor<f32, [5]> method_shape ← tf32[5] {}
+    console.out ⇇ "§\n"(box.relay<size 5>(method_shape))
+    return box.owner<size 5>(method_shape)
+}
+
+main {
+    console.out ⇇ "§\n"(serve(3))
+    console.out ⇇ "§\n"(serve(7))
+    let Box<size 9> fixed ← Box<size 9> { id ← 0 }
+    let tensor<f32, [5]> method_shape ← tf32[5] {}
+    console.out ⇇ "§\n"(fixed.owner<size 5>(method_shape))
+    console.out ⇇ "§\n"(fixed.method<size 5>(method_shape))
+    console.out ⇇ "§\n"(fixed.relay<size 5>(method_shape))
+    console.out ⇇ "§\n"(scalar_call(11))
+}
+
++++ text stdout
+3
+3
+8
+8
+5
+7
+7
+12
+12
+5
+9
+5
+9
+11
+11

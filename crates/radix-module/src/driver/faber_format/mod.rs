@@ -1,0 +1,45 @@
+//! Checked Faber source re-emission for formatting and locale conversion.
+//!
+//! Available with `hir-faber`. The `compile` module joins source preparation,
+//! semantic analysis, and the `radix-hir-faber` emitter; it keeps the input reader
+//! pack separate from the output pack. Emission consumes coherent analyzed HIR,
+//! type and symbol arenas, and presentation witnesses, not raw HIR alone.
+//!
+//! `reemit_faber` re-analyzes its output and checks authored forms, canonical HIR
+//! fingerprints, and parsed construct counts before returning source. Failures
+//! return diagnostics without output. The lower-level `emit_from_analyzed` does
+//! not perform those round-trip checks and uses empty presentation data.
+//!
+//! Source preparation and analysis can read locale packs, imports, manifests,
+//! and embedded files. The checked route returns only a Faber body, not the
+//! input's frontmatter; product callers retain or reconstruct metadata before
+//! writing a document. Emission itself is HIR-to-source; MIR consumers and
+//! execution routes live elsewhere.
+//!
+//! `meaning` owns fingerprint comparison; `test_gate` adds reparsing and
+//! idempotency assertions. A successful checked pass is not itself an
+//! idempotency assertion: that requires formatting the returned body again.
+//! Output writing, width wrapping, and command-line policy belong to `faber`.
+
+pub(crate) mod collision;
+/// Analysis, HIR re-emission, and fail-closed round-trip validation.
+pub mod compile;
+mod meaning;
+/// Public test-facing gates; returned strings describe failures without asserting.
+pub mod test_gate;
+/// Checked re-emission for `+++ faber test` sections in sibling-program context.
+mod test_section;
+
+pub(crate) use compile::reemit_faber_with_extra_contract;
+/// Re-emission entry points and result carrier, defined in `compile` and `test_section`.
+pub use compile::{FaberReemitResult, emit_from_analyzed, reemit_faber};
+pub use test_section::reemit_faber_test_section;
+
+#[cfg(test)]
+mod canonical_style_test;
+#[cfg(test)]
+mod compact_style_test;
+#[cfg(test)]
+mod imported_device_test;
+#[cfg(test)]
+mod map_fields_test;

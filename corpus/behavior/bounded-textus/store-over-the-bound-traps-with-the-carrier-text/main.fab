@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/bounded_textus_run_test.rs::store_over_the_bound_traps_with_the_rust_text"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "text to bounded text conversion failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Storing a longer text into a string[N] cell is a run-time error with
+# the store-time width check's failure text; nothing is printed.
+main {
+    let string raw ← "abcdef"
+    let string[4] a ← raw ↦ string[4]
+    console.out ⇇ "§\n"(a ↦ string)
+}
+
++++ text stdout

@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+summary = "A boolean scalar kernel argument carries both values."
+
++++ faber
+@ public
+kernel choose(tensor<f32, [2]> x, mut tensor<f32, [2]> y, bool negate) → void {
+    for from x at [j] thread lane let v {
+        y[[j]] ← when negate then -v else v
+    }
+}
+
+main {
+    mut tensor<f32, [2]> x ← tf32[2] {}
+    mut tensor<f32, [2]> y ← tf32[2] {}
+    x[[0]] ← 3.0
+    choose(x, mut y, true)
+    assert y[[0]] ≡ -3.0
+    choose(x, mut y, false)
+    assert y[[0]] ≡ 3.0
+}

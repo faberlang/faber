@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1367"]
+
++++ faber
+fn convert(f32 value) → i64 ⇥ string {
+    return value ↦ i64
+}

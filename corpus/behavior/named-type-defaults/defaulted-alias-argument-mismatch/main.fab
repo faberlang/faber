@@ -1,0 +1,14 @@
++++ toml
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+typus Alias<T = textus> = T
+
+functio use_alias(Alias value) → textus {
+    redde value
+}
+
+incipit {
+    sit _ value ← use_alias(42)
+}

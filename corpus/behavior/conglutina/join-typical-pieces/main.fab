@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<string> pieces ← ["a", "b", "c"]
+    console.out ⇇ "§\n"("[§]"(pieces.join(", ")))
+    let list<string> one ← ["solus"]
+    console.out ⇇ "§\n"("[§]"(one.join(", ")))
+    let list<string> unicode ← ["α", "β", "γ"]
+    console.out ⇇ "§\n"("[§]"(unicode.join("")))
+    console.out ⇇ "§\n"("§"(unicode.join("").length()))
+    let ascii separator ← '/'
+    console.out ⇇ "§\n"("[§]"(pieces.join(separator)))
+}
+
++++ text stdout
+[a, b, c]
+[solus]
+[αβγ]
+3
+[a/b/c]

@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/sink_into_test.rs::sink_into_a_list_appends_and_keeps_duplicates"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut list<int> xs ← []
+    xs ⇇ 3
+    xs ⇇ 3
+    console.out ⇇ "§\n"(xs.length())
+    console.out ⇇ "§\n"(xs[0])
+    console.out ⇇ "§\n"(xs[1])
+}
+
++++ text stdout
+2
+3
+3

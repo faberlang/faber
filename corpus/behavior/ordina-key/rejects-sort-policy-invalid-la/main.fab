@@ -1,0 +1,9 @@
++++ toml
+locale = "la"
+diagnostics = ["E1220"]
+
++++ faber
+incipit {
+    varia lista<numerus> xs ← [3, 1, 2]
+    xs.ordina<via full>()
+}

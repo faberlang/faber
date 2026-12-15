@@ -1,0 +1,143 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# An unhandled checked `get` / `set` in a kernel that declares `⇥ text`.
+#
+#   faber run --device metal radix/corpus/acceptance/c4-kernel-get-set -- <rows> <cols> <mode>
+#
+# Three lane kernels declare `⇥ string` and handle none of their `get` / `set`
+# calls: an out-of-range index is a failable call whose text is the kernel's
+# error. `copy` moves every cell in range. `shift` stores each cell's east
+# neighbour: the last column has no east neighbour, so `src.get([i, j + 1])` is
+# out of range there. `place` is a one-lane kernel over a fixed [3, 4] shape that
+# stores each cell one column east: the last column's `dst.set([r, c + 1], ..)`
+# is out of range (a lane kernel cannot do this: its stores must be at the lane
+# cell `[i, j]`, which is always in range).
+# On the device each lane compares its indices against the extents and a failing
+# lane writes the fault site (lowest lane wins); the host delivers the ONE text
+# to the handler of the enclosing `fac omnia ... cape`. `--device cpu` runs the
+# same kernel on the host and prints the same lines.
+#
+# mode 0: `copy`, in range (the normal result is printed)
+# mode 1: `shift`, caught by `fac omnia`
+# mode 2: `shift`, caught by a plain `fac`
+# mode 3: `shift` through a `⇥ string` function, uncaught in main (aborts)
+# mode 4: `place` (fixed shape, rows and cols are ignored), caught by `fac omnia`
+#
+# Shapes need at least 2 columns.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-kernel-get-set -- 4 6 0
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+@ public
+kernel copy<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → void ⇥ string {
+    for from src at [i, j] thread lane let v {
+        dst.set([i, j], src.get([i, j]))
+    }
+}
+
+@ public
+kernel shift<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → void ⇥ string {
+    for from src at [i, j] thread lane let v {
+        dst.set([i, j], src.get([i, j + 1]))
+    }
+}
+
+@ public
+kernel place(tensor<f32, [3, 4]> src, mut tensor<f32, [3, 4]> dst) → void ⇥ string {
+    let i32 rows ← 3
+    let i32 cols ← 4
+
+    for exclusive rows let r {
+        for exclusive cols let c {
+            dst.set([r, c + 1], src.get([r, c]))
+        }
+    }
+}
+
+fn shifted<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → void ⇥ string {
+    shift(src, mut dst)
+}
+
+@ cli { name = "c4-kernel-get-set" }
+@ operand { type = int, binding = rows }
+@ operand { type = int, binding = cols }
+@ operand { type = int, binding = mode }
+main args args {
+    let int rows ← args.rows
+    let int cols ← args.cols
+    let int mode ← args.mode
+    let size R ← rows
+    let size C ← cols
+    mut tensor<f32, [size R, size C]> src ← tf32[size R, size C] {}
+
+    for exclusive rows let i {
+        for exclusive cols let j {
+            src[[i, j]] ← (i * cols + j + 1) ↦ f32
+        }
+    }
+
+    mut tensor<f32, [size R, size C]> dst ← tf32[size R, size C] {}
+
+    if mode ≡ 0 {
+        do all {
+            copy(src, mut dst)
+        }
+        catch err {
+            console.out ⇇ "§\n"( err)
+        }
+
+        console.out ⇇ "§\n"( dst[[rows - 1, cols - 1]])
+    }
+    else {
+        if mode ≡ 1 {
+            do all {
+                shift(src, mut dst)
+            }
+            catch err {
+                console.out ⇇ "§\n"( err)
+            }
+        }
+        else {
+            if mode ≡ 2 {
+                do {
+                    shift(src, mut dst)
+                }
+                catch err {
+                    console.out ⇇ "§\n"( err)
+                }
+            }
+            else {
+                if mode ≡ 3 {
+                    shifted(src, mut dst)
+                    console.out ⇇ "§\n"( "unreached")
+                }
+                else {
+                    mut tensor<f32, [3, 4]> fixed_src ← tf32[3, 4] {}
+                    mut tensor<f32, [3, 4]> fixed_dst ← tf32[3, 4] {}
+
+                    do all {
+                        place(fixed_src, mut fixed_dst)
+                    }
+                    catch err {
+                        console.out ⇇ "§\n"( err)
+                    }
+                }
+            }
+        }
+    }
+
+    console.out ⇇ "§\n"( "done")
+}
+
++++ text stdout
+24.0
+done

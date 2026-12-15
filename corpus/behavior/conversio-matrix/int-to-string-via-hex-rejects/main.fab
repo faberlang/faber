@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1361"]
+
++++ faber
+fn bad(int x) → string {
+    return x ↦ string via hex
+}

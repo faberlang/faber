@@ -1,0 +1,37 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "./guards" guards
+
+import from "norma:json/lexer" lexer
+
+main {
+    for exclusive 5 let i while guards.before_three(i) if guards.nonzero(i) {
+        console.out ⇇ "§\n"(i)
+    }
+
+    for exclusive 2 let i while lexer.is_digit(49) {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"(guards.digit_count())
+
+    for exclusive 4 with exclusive 4 let a with b until guards.at_three(a) if guards.nonzero(b) {
+        console.out ⇇ "§ §\n"(a, b)
+    }
+}
+
++++ text stdout
+1
+2
+0
+1
+2
+1 1
+2 2

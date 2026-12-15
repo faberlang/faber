@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/atomic_intrinsic_test.rs::unsupported_atomic_methods_reject_loudly"
+locale = "la"
+diagnostics = ["E1300"]
+
++++ faber
+functio bad(atomic<i32> cell, i32 value) → vacuum {
+    cell.add(value)
+}

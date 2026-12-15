@@ -1,0 +1,76 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+fn classify(int n) → string {
+    if n ≺ 0 {
+        return "neg"
+    }
+    elif n ≡ 0 {
+        return "zero"
+    }
+    elif n ≡ 1 {
+        return "one"
+    }
+    else {
+        return "many"
+    }
+}
+
+main {
+    # 1. if / elif / else chains (both returning and mutating)
+    console.write_line(«cls=§,§,§,§»(classify(-2), classify(0), classify(1), classify(9)))
+
+    mut string branch ← "unset"
+
+    if false {
+        branch ← "then"
+    }
+    else {
+        branch ← "else"
+    }
+
+    console.write_line(«branch=§»(branch))
+
+    # 2. for-from over list<string>, list<int>, list<float> with continue & break
+    let list<string> words ← ["alpha", "skip", "beta", "stop", "gamma"]
+    mut string joined ← ""
+
+    for from words let w {
+        if w ≡ "skip" then continue
+
+        if w ≡ "stop" then break
+
+        joined ← «§§.»(joined, w)
+    }
+
+    console.write_line(«words=§»(joined))
+
+    let list<int> nums ← [3, 5, 7, 11]
+    mut int sum ← 0
+
+    for from nums let n {
+        sum ← sum + n
+    }
+
+    console.write_line(«sum=§»(sum))
+
+    let list<float> fs ← [1.5, 2.5, 4.0]
+    mut float fsum ← 0.0
+
+    for from fs let f {
+        fsum ← fsum + f
+    }
+
+    console.write_line(«fsum=§»(fsum))
+
+    # 3. String escape sequences + raw guillemets + split on newline
+    let string multi ← "200\nok\t\"quoted\"\\end"
+    let list<string> lines ← multi.split("\n")
+    console.write_line(«lines=§»(lines.length()))
+    console.write_line(«head=§»(lines[0]))
+    console.write_line(«tail=§»(lines[1]))
+    console.write_line(«raw=x\ny=§»(42))
+}

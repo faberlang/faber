@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<list<int, size 4>, size 2> a ← [[1], [2]]
+    ref list<list<int, size 4>, size 2> outer ← a
+    ref list<int, size 4> b ← outer[0]
+    console.out ⇇ "§\n"(b[0])
+    b ← when false then outer[0] else outer[1]
+    console.out ⇇ "§\n"(b[0])
+}
+
++++ text stdout
+1
+2

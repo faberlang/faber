@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/itera_apud_test.rs::apud_on_tabula_binds_key_and_value"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio pairs(tabula<textus, numerus> m) → vacuum {
+    itera ex m apud [k] sit v {
+        sit textus key ← k
+        sit numerus value ← v
+        console.out ⇇ "§ §\n"("§"(key), "§"(value))
+    }
+}

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/copy_marked_operand_test.rs::glyph_square_tensor_matmul_without_marker_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio product(tensor<f32, [2, 2]> w) → tensor<f32, [2, 2]> {
+    redde w ⋅ w
+}

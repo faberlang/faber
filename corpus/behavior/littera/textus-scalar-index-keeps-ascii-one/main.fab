@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/littera_test.rs::textus_scalar_index_keeps_ascii_one"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(textus s) → vacuum {
+    sit littera c ← exemplum s[0]
+    console.out ⇇ "§\n"(c)
+}

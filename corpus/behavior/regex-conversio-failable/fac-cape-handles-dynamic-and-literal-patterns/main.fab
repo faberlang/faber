@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/regex_conversio_failable_test.rs::fac_cape_handles_dynamic_and_literal_patterns"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(textus pat) → numerus {
+    fac {
+        sit _ a ← pat ↦ regex
+        sit _ b ← "\\d+" ↦ regex
+    }
+    cape err {
+        redde 0
+    }
+
+    redde 1
+}

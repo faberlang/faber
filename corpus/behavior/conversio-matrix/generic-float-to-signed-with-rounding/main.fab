@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn round_to<float F, signed I>(F x) → I {
+    return x ↦ I via trunc
+}
+
+main {
+    let f64 x ← 3.75 ↦ f64
+    let i32 y ← round_to<f64, i32>(x)
+    console.out ⇇ "§\n"(y)
+}

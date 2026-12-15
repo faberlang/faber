@@ -1,0 +1,18 @@
++++ toml
+term = "wide-int"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "type_annotation", "owned_type", "base_type", "param_int_type", "figura"]
+category = "arithmetic"
+canonical = false
+summary = "`signed[1]` is rejected because signed integer widths require at least 2 bits (`2..=65535`)."
+syntax = "signed[1] — rejected"
+related = ["wide-int", "param-int"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0703"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad(signed[1] x) {}

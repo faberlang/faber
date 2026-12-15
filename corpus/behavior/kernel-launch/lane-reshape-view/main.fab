@@ -1,0 +1,38 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel reshape_copy(tensor<f32, [8]> src, mut tensor<f32, [2, 4]> out) → void {
+    let tensor<f32, [2, 4]> view ← src.reshape([2, 4])
+
+    for from out at [row, col] thread lane {
+        out[[row, col]] ← view[[row, col]]
+    }
+}
+
+main {
+    mut tensor<f32, [8]> src ← tf32[8] {}
+    mut tensor<f32, [2, 4]> out ← tf32[2, 4] {}
+
+    for exclusive 8 let i {
+        src[[i]] ← (i + 10) ↦ f32
+    }
+
+    reshape_copy(src, mut out)
+    console.out ⇇ "§\n"(out[[0, 0]])
+    console.out ⇇ "§\n"(out[[0, 3]])
+    console.out ⇇ "§\n"(out[[1, 0]])
+    console.out ⇇ "§\n"(out[[1, 3]])
+}
+
++++ text stdout
+10.0
+13.0
+14.0
+17.0

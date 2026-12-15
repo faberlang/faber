@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-parser/src/annotation_locale_test.rs::attachment_target_strings_are_rejected_but_user_payloads_remain_strings"
+locale = "en"
+diagnostics = ["E0339"]
+
++++ faber
+@ annotation { target = "fn" }
+class Meta {
+}

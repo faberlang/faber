@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/itera_element_test.rs::itera_ex_copia_textus_does_not_bind_numerus"
+locale = "la"
+diagnostics = ["E0900"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(copia<textus> t) → vacuum {
+    itera ex t sit x {
+        sit numerus y ← x
+        console.out ⇇ "§\n"( y)
+    }
+}

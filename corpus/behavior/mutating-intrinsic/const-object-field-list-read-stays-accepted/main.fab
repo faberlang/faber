@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/mutating_intrinsic_test.rs::const_object_field_list_read_stays_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Punctum {
+    sit lista<numerus> xs
+}
+
+incipit {
+    sit Punctum p ← Punctum { xs = [] }
+    console.out ⇇ "§\n"(p.xs.longitudo())
+}

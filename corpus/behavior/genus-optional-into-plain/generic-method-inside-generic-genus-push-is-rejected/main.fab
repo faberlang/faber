@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/genus_optional_into_plain_test.rs::generic_method_inside_generic_genus_push_is_rejected"
+locale = "la"
+diagnostics = ["E0974"]
+
++++ faber
+genus Box<T> {
+    functio mixta<U>(U u, T ∪ nihil t) → lista<T> {
+        varia lista<T> out ← vacua
+        out.appende(t)
+        redde out
+    }
+}

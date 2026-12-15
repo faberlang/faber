@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_construction_test.rs::same_module_qualified_finge_construction_checks_green"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+discretio Eventum {
+    Ictus { numerus vis },
+    Sonitus
+}
+
+incipit {
+    sit Eventum a ← finge Ictus { vis = 3 } ∷ Eventum
+    sit Eventum b ← finge Eventum.Ictus { vis = 4 } ∷ Eventum
+    sit Eventum c ← finge Eventum.Sonitus { } ∷ Eventum
+}

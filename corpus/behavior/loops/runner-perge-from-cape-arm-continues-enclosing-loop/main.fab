@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_perge_from_cape_arm_continues_enclosing_loop"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio risky(numerus i) → numerus ⇥ textus {
+    si i ≡ 1 {
+        iace "bad"
+    }
+
+    redde i
+}
+
+incipit {
+    itera ante 3 sit i {
+        fac {
+            console.out ⇇ "§\n"(risky(i))
+        }
+        cape err {
+            perge
+        }
+
+        console.out ⇇ "§\n"("after")
+    }
+}
+
++++ text stdout
+0
+after
+2
+after

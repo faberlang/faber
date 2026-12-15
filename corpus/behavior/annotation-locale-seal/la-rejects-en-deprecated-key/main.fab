@@ -1,0 +1,7 @@
++++ toml
+locale = "la"
+diagnostics = ["E1834"]
+
++++ faber
+@ faber obsoletum { note = "old" }
+functio old() { }

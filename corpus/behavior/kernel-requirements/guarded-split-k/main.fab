@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel repro<size Out, size Groups, size KParts>(tensor<f32, [Out, Groups]> scales, mut tensor<f32, [Out, KParts]> partials) → void {
+    assert Groups ∈ 1 … 65536 and KParts ∈ 1 … 256 panic "invalid geometry"
+
+    for from partials at [row, part] thread lane let ? {
+        let i32 n_groups ← Groups ↦ i32
+        let i32 k_parts ← KParts ↦ i32
+        let i32 g_start ← part ↦ i32
+
+        if g_start ≺ n_groups and k_parts ≻ 0 {
+            let i32 n_steps ← (n_groups - 1 - g_start) / k_parts + 1
+
+            for exclusive n_steps let step_i {
+                let i32 g ← g_start + step_i * k_parts
+                partials[[row, part]] ← scales[[row, g]]
+            }
+        }
+    }
+}
+main {}

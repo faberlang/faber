@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/capacity_size_test.rs::a_size_is_the_same_capacity_as_the_old_bare_count"
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn take(queue<int, [4]> q) → int {
+    return q.length()
+}
+
+main {
+    mut queue<int, [4]> q ← empty
+    console.out ⇇ "§\n"(take(q))
+}

@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-program/src/mir/cli_plan_test.rs::package_mir_cli_refuses_an_exit_expression_in_subcommand_mode"
+locale = "en"
+diagnostics = ["E1741"]
+
+[case]
+args = []
+
++++ faber
+import from "norma:console"
+
+@ command { name = "greet" }
+fn greet() args args → void {
+    console.out ⇇ "§\n"("hi")
+}
+
+@ cli { name = "tool" }
+main args args exit 2 {
+}
+
++++ text stdout

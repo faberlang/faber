@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_width_literal_test.rs::bare_d32_type_is_removed"
+locale = "la"
+diagnostics = ["E0736"]
+
++++ faber
+functio f(d32 a) → d32 { redde a }

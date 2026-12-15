@@ -1,0 +1,89 @@
++++ toml
+origin = "crates/radix-module/src/mir/reducta_filum_test.rs::thread_empty_source_yields_the_coalesce_default_or_none"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn t_sum(tf32[0] a) → f32 {
+    return reduce via sum from a at [i] thread lane let s {
+        return s
+    }
+}
+
+@ kernel
+@ public
+fn t_prod(tf32[0] a) → f32 {
+    return reduce via product from a at [i] thread lane let s {
+        return s
+    }
+}
+
+@ kernel
+@ public
+fn t_max(tf32[0] a) → f32 {
+    return reduce via max from a at [i] thread lane let s {
+        return s
+    } coalesce 7.5
+}
+
+@ kernel
+@ public
+fn t_argmax(tf32[0] a) → i32 ∪ none {
+    return reduce via argmax from a at [i] thread lane let s {
+        return s
+    }
+}
+
+@ kernel
+@ public
+fn t_count(tf32[0] a) → i32 {
+    return reduce via count from a at [i] thread lane let s {
+        return s ≻ 0.0
+    }
+}
+
+fn p_max(tf32[0] a) → f32 {
+    return reduce via max from a at [i] let s {
+        return s
+    } coalesce 7.5
+}
+
+fn p_argmax(tf32[0] a) → int ∪ none {
+    return reduce via argmax from a at [i] let s {
+        return s
+    }
+}
+
+fn p_count(tf32[0] a) → int {
+    return reduce via count from a at [i] let s {
+        return s ≻ 0.0
+    }
+}
+
+main {
+    let tf32[0] a ← empty
+    console.out ⇇ "§\n"(t_sum(a))
+    console.out ⇇ "§\n"(t_prod(a))
+    console.out ⇇ "§\n"(t_max(a))
+    console.out ⇇ "§\n"(t_argmax(a))
+    console.out ⇇ "§\n"(t_count(a))
+    console.out ⇇ "§\n"(p_max(a))
+    console.out ⇇ "§\n"(p_argmax(a))
+    console.out ⇇ "§\n"(p_count(a))
+}
+
++++ text stdout
+0.0
+1.0
+7.5
+none
+0
+7.5
+none
+0

@@ -1,0 +1,11 @@
++++ toml
+locale = "la"
+diagnostics = ["E1419"]
+
++++ faber
+# A default that reads an index could fail even when every element converts, so
+# like a calling default it stays refused by name; only a literal or a named
+# place is evaluated up front.
+functio probe(vector<i32, [4]> src, lista<i8> spares) → vector<i8, [4]> {
+    redde src ↠ i8 ⊥ spares[9]
+}

@@ -1,0 +1,56 @@
++++ toml
+origin = "issue 12499"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Direct runtime stores of ±∞ literals into bare saturating<W> clamp to ±MAX
+# on both let initialization and mut reassignment.
+main {
+    let f32 f32_max ← 3.4028235e38
+    let f64 f64_max ← 1.7976931348623157e308
+    let f16 f16_max ← 65504.0
+
+    let saturating<f32> s32_pos ← ∞
+    let saturating<f32> s32_neg ← -∞
+    console.out ⇇ "§\n"((s32_pos ↦ f32) ≡ f32_max)
+    console.out ⇇ "§\n"((s32_neg ↦ f32) ≡ -f32_max)
+
+    mut saturating<f32> m32 ← 0.0
+    m32 ← ∞
+    console.out ⇇ "§\n"((m32 ↦ f32) ≡ f32_max)
+    m32 ← -∞
+    console.out ⇇ "§\n"((m32 ↦ f32) ≡ -f32_max)
+
+    let saturating<f64> s64_pos ← ∞
+    let saturating<f64> s64_neg ← -∞
+    console.out ⇇ "§\n"((s64_pos ↦ f64) ≡ f64_max)
+    console.out ⇇ "§\n"((s64_neg ↦ f64) ≡ -f64_max)
+
+    mut saturating<f64> m64 ← 0.0
+    m64 ← ∞
+    console.out ⇇ "§\n"((m64 ↦ f64) ≡ f64_max)
+    m64 ← -∞
+    console.out ⇇ "§\n"((m64 ↦ f64) ≡ -f64_max)
+
+    let saturating<f16> s16_pos ← ∞
+    let saturating<f16> s16_neg ← -∞
+    console.out ⇇ "§\n"((s16_pos ↦ f16) ≡ f16_max)
+    console.out ⇇ "§\n"((s16_neg ↦ f16) ≡ -f16_max)
+}
+
++++ text stdout
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::array_spread_non_lista_uses_structured_issue_arg"
+locale = "la"
+diagnostics = ["E1096"]
+
++++ faber
+incipit { sit _ a ← [sparge 1] }

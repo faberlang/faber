@@ -1,0 +1,20 @@
++++ toml
+embed = true
+term = "post-eval-import-nan"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "A deferred imported computation is checked at its trapping store."
+syntax = "const f64 BAD = comptime { return values.computed_nan() }"
+related = ["trapping", "const"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "./import-values" let values
+const f64 BAD = comptime { return values.computed_nan() }
+main { let saturating<f64> bad ← BAD }

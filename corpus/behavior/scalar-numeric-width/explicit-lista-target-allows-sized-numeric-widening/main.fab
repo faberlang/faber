@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/scalar_numeric_width_test.rs::explicit_lista_target_allows_sized_numeric_widening"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit f32 single ← 1.0 ∷ f32
+    sit lista<f64> xs ← [single] ∷ lista<f64>
+}

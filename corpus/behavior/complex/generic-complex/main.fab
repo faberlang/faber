@@ -1,0 +1,31 @@
++++ toml
+origin = "issue 3910"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn add_complex<T>(complex<T> a, complex<T> b) → complex<T> {
+    return a + b
+}
+
+fn conj_param<size E, size M>(complex<float[E, M]> z) → complex<float[E, M]> {
+    return z.conj()
+}
+
+main {
+    let cf32 r32 ← add_complex<f32>(cf32 { re ← 1.0, im ← 2.0 }, cf32 { re ← 3.0, im ← -1.0 })
+    let cf64 r64 ← add_complex<f64>(cf64 { re ← 2.5, im ← 0.5 }, cf64 { re ← -0.5, im ← 1.5 })
+    let complex<float[4, 3]> rp ← conj_param<size 4, size 3>(complex<float[4, 3]> { re ← 1.5, im ← 2.0 })
+    console.out ⇇ "§\n"(r32)
+    console.out ⇇ "§\n"(r64)
+    console.out ⇇ "§\n"(rp)
+}
+
++++ text stdout
+4.0 + 1.0i
+2.0 + 2.0i
+1.5 - 2.0i

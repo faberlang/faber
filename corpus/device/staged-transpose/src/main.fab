@@ -1,0 +1,41 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# A computed prefix, a transpose and a pointwise tail are staged into three
+# launches: the prefix writes its own buffer, the transpose reads that buffer
+# and writes a [3, 2] result, and the tail squares it into the mut output.
+# Distinct multipliers make the reference sensitive to prefix indexing as well
+# as the transpose's source and destination order.
+
+@ public
+kernel staged(tensor<f32, [2, 3]> a, tensor<f32, [2, 3]> b, mut tensor<f32, [3, 2]> o) → void {
+    let _ t ← a ⊙ b
+    let _ f ← t.transpose()
+    o ⇇ f ⊙ f
+}
+
+main {
+    let list<f32> av ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let list<f32> bv ← [2.0, 3.0, 4.0, 5.0, 6.0, 7.0]
+    let tensor<f32, [2, 3]> a ← av ↦ tensor<f32, [2, 3]>
+    let tensor<f32, [2, 3]> b ← bv ↦ tensor<f32, [2, 3]>
+    mut tensor<f32, [3, 2]> o ← tf32[3, 2] {}
+    staged(a, b, mut o)
+
+    for exclusive 3 let i {
+        for exclusive 2 let j {
+            console.out ⇇ "§\n"( o[[i, j]])
+        }
+    }
+}
+
++++ text stdout
+4.0
+400.0
+36.0
+900.0
+144.0
+1764.0

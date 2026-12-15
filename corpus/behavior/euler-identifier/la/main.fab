@@ -1,0 +1,16 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit f64 ℯ ← 1.0
+    sit f64 result ← e + ⅇ + 𝑒
+    sit f64 ℯvalue ← result
+    sit f64 next ← evalue + ⅇvalue + 𝑒value
+    sit f64 a ← exp 1.0
+    sit f64 b ← exp e
+    sit f64 c ← e.exp()
+}

@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+diagnostics = ["E1360"]
+
++++ faber
+fn cast<via R>(f64 x) → i64 {
+    do {
+        return x ↦ i64 via R
+    } catch err {
+        return 0
+    }
+}
+
+main {
+    let i64 result ← cast<via hex>(3.75)
+}

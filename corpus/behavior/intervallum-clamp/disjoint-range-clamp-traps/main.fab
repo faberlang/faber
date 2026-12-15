@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "interval clamp produced an empty interval"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Clamping disjoint ranges traps with `RangeFault::IntervalClampEmpty`.
+main {
+    let range<int> left ← 0 ‥ 5
+    let range<int> empty ← left.clamp(5 … 10)
+    console.out ⇇ "§\n"(empty.length())
+}

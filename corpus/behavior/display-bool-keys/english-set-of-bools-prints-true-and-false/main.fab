@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/display_tokens_test.rs::english_tokens_print_bool_set_elements_as_true_false"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A bool set element prints as the bool word, and a one-element set prints in
+# list shape.
+main {
+    mut set<bool> s ← empty
+    s.add(true)
+    console.out ⇇ "§\n"(s)
+    mut set<int> one ← empty
+    one.add(7)
+    console.out ⇇ "§\n"(one)
+}
+
++++ text stdout
+[true]
+[7]

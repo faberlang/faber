@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/mir-emit-harness/src/bool_list_lift_test.rs::bool_list_lift_unequal_lengths_stop_at_run_time"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "list and length mismatch"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An elementwise lift over lists of unequal lengths is a named run-time
+# error, not a quiet truncation.
+main {
+    let list<bool> a ← [true, false]
+    let list<bool> b ← [true, true, false]
+    console.out ⇇ "§\n"(a and b)
+}

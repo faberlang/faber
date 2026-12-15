@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tuple_key_index_test.rs::bracket_list_with_wrong_part_count_rejects"
+locale = "la"
+diagnostics = ["E0950"]
+
++++ faber
+incipit {
+    varia tabula<iuncta<textus, numerus>, numerus> m ← vacua
+    m[["east"]] ← 5
+}

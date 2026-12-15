@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::conversio_assign_evaluates_destination_index_once"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio idx() → numerus {
+    console.out ⇇ "§\n"("idx")
+    redde 0
+}
+
+incipit {
+    varia lista<numerus> xs ← [0, 0]
+    xs[idx()] ↤ "7"
+    console.out ⇇ "§\n"(xs[0])
+}
+
++++ text stdout
+idx
+7

@@ -1,0 +1,26 @@
+[package]
+name = "radix-kir-clif"
+version = "0.84.0"
+edition = "2024"
+description = "Private Cranelift KIR printer and lane-chunk ABI for the CPU device"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Pins copied from radix-mir-clif (without cranelift-object).
+[dependencies]
+cranelift-codegen = { version = "=0.136.2", default-features = false, features = ["std", "unwind", "host-arch"] }
+cranelift-frontend = "=0.136.2"
+cranelift-jit = "=0.136.2"
+cranelift-module = "=0.136.2"
+cranelift-native = "=0.136.2"
+radix-clif-shared = { path = "../radix-clif-shared" }
+radix-kir = { path = "../radix-kir" }
+radix-kir-math = { path = "../radix-kir-math" }
+radix-types = { path = "../radix-types" }
+
+[dev-dependencies]
+radix-kir-lower = { path = "../radix-kir-lower" }
+radix-kir-oracle = { path = "../radix-kir-oracle" }
+
+[lints]
+workspace = true

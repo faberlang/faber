@@ -1,0 +1,88 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn task() async → int { return 1 }
+fn sequence() generator → int { yield 2 }
+fn events() stream → int { yield 3 }
+
+fn fallible_task(bool fail) async → int ⇥ string {
+    if fail { throw "task-error" }
+
+    return 4
+}
+
+fn fallible_events() stream → int ⇥ string {
+    yield 6
+    throw "stream-error"
+}
+
+fn nested() generator → async<int> {
+    yield task()
+}
+
+main async {
+    let async<int> initial_pending ← task()
+    let int initial_value ↢ initial_pending
+    console.out ⇇ "async:§\n"(initial_value)
+
+    let generator<int> numbers ← sequence()
+
+    for from numbers let n {
+        console.out ⇇ "generator:§\n"(n)
+    }
+
+    let stream<int> initial_messages ← events()
+
+    for from initial_messages let n {
+        console.out ⇇ "stream:§\n"(n)
+    }
+
+    do {
+        let async<int ⇥ string> pending ← fallible_task(false)
+        let int value ↢ pending
+        console.out ⇇ "failable async:§\n"(value)
+    } catch err {
+        console.out ⇇ "unexpected:§\n"(err)
+    }
+
+    do {
+        let async<int ⇥ string> pending ← fallible_task(true)
+        let int value ↢ pending
+        console.out ⇇ "unexpected:§\n"(value)
+    } catch err {
+        console.out ⇇ "failable async:§\n"(err)
+    }
+
+    do {
+        let stream<int ⇥ string> messages ← fallible_events()
+
+        for from messages let n {
+            console.out ⇇ "failable stream:§\n"(n)
+        }
+    } catch err {
+        console.out ⇇ "failable stream:§\n"(err)
+    }
+
+    let generator<async<int> > tasks ← nested()
+
+    for from tasks let pending {
+        let int value ↢ pending
+        console.out ⇇ "nested:§\n"(value)
+    }
+}
+
++++ text stdout
+async:1
+generator:2
+stream:3
+failable async:4
+failable async:task-error
+failable stream:6
+failable stream:stream-error
+nested:1

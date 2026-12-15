@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/sermo_route_typing_test.rs::bare_sermo_parameter_accepts_a_typed_conversation"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[routes]
+x = "@demo/x"
+
++++ faber
+importa ex "norma:console"
+
+@ publica
+@ ad 'x:y'
+functio f(textus n) → numerus {
+    redde 1
+}
+
+@ publica
+functio lege(sermo s) → textus {
+    redde s ↦ textus
+}
+
+@ publica
+functio testa() → vacuum {
+    console.out ⇇ "§\n"(lege(ad 'x:y' ("a")))
+}

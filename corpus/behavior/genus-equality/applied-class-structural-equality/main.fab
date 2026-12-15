@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Box<T> {
+    let T value
+}
+
+main {
+    let Box<int> a ← Box { value = 1 }
+    let Box<int> b ← Box { value = 1 }
+    let Box<int> c ← Box { value = 2 }
+    console.out ⇇ "§ § §\n"(a ≡ b, a ≡ c, a ≢ c)
+    mut map<string, Box<int>> m1 ← empty
+    m1.put("x", a)
+    mut map<string, Box<int>> m2 ← empty
+    m2.put("x", b)
+    mut map<string, Box<int>> m3 ← empty
+    m3.put("x", c)
+    console.out ⇇ "§ § §\n"(m1 ≡ m2, m1 ≡ m3, m1 ≢ m3)
+}
+
++++ text stdout
+true false true
+true false true

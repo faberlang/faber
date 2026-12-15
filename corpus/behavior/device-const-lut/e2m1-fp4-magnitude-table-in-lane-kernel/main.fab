@@ -1,0 +1,57 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Indexing module-level const fixed-size scalar lookup tables (`const list<f32, [N]>`
+# and `const tensor<f32, [N]>`) inside `thread lane` kernels lowers cleanly across
+# CPU, Metal, and CUDA without branching ladders.
+
+const list<f32, [8]> E2M1_MAG = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0]
+const tensor<f32, [8]> E2M1_SIGNED = [0.0, 0.5, -1.0, 1.5, -2.0, 3.0, -4.0, 6.0] ↦ tensor<f32, [8]>
+
+@ public
+kernel decode_e2m1_list<size N>(tensor<u32, [N]> codes, mut tensor<f32, [N]> out) → void {
+    for from codes at [i] thread lane let code {
+        out[[i]] ← E2M1_MAG[code]
+    }
+}
+
+@ public
+kernel decode_e2m1_tensor<size N>(tensor<u32, [N]> codes, mut tensor<f32, [N]> out) → void {
+    for from codes at [i] thread lane let code {
+        out[[i]] ← E2M1_SIGNED[code]
+    }
+}
+
+main {
+    let tensor<u32, [4]> codes_a ← [0, 3, 5, 7] ↦ tensor<u32, [4]>
+    mut tensor<f32, [4]> out_a ← tf32[4] {}
+    decode_e2m1_list(codes_a, mut out_a)
+
+    for exclusive 4 let i {
+        console.out ⇇ "§\n"(out_a[[i]])
+    }
+
+    let tensor<u32, [4]> codes_b ← [1, 2, 4, 6] ↦ tensor<u32, [4]>
+    mut tensor<f32, [4]> out_b ← tf32[4] {}
+    decode_e2m1_tensor(codes_b, mut out_b)
+
+    for exclusive 4 let i {
+        console.out ⇇ "§\n"(out_b[[i]])
+    }
+}
+
++++ text stdout
+0.0
+1.5
+3.0
+6.0
+0.5
+-1.0
+-2.0
+-4.0

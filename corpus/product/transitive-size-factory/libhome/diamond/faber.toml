@@ -1,0 +1,14 @@
+[package]
+name = "diamond"
+version = "1.0.0"
+edition = "balbus"
+
+[library]
+provider = "diamond"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["clif"]

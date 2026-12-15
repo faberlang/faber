@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+diagnostics = ["E0489"]
+
++++ faber
+@ contract { target = "evm" }
+class Arithmetic {
+    @ public
+    fn add(int a, int b) → int { return a + b }
+}

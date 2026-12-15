@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/ranged_list_test.rs::a_plain_list_still_returns_an_optional_element"
+locale = "en"
+diagnostics = ["E0974"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int> xs ← [1, 2, 3]
+    let int head ← xs.first()
+    console.out ⇇ "§\n"(head)
+}

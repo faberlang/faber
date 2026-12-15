@@ -1,0 +1,56 @@
++++ toml
+origin = "crates/faber/src/package/device/cpu_engine_test.rs::cpu_float_grid_sum_and_product_match_bytes_at_each_worker_count"
+locale = "en"
+
+[case.targets.interpreter]
+engine = "cpu"
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.python]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.go]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.swift]
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The two 1.0e8 values sit at the ends of the two 1,024-element blocks, and the
+# 1.0 cells between them make the total sensitive to the fold. The canonical
+# order folds each block left to right, then the block partials left to right,
+# giving 1,024.0; the sweep requires the same bytes at every worker count.
+@ public
+kernel float_sum(tensor<f32, [2048]> values, mut tensor<f32, [1]> out) → void {
+    out[0] ← reduce via sum from values at [i] thread lane let v {
+        return v
+    }
+}
+
+main {
+    mut tensor<f32, [2048]> values ← tf32[2048] {}
+    mut tensor<f32, [1]> out ← tf32[1] {}
+
+    for exclusive 1024 let i {
+        values[[i]] ← 1.0
+    }
+
+    for range 1024 ‥ 2048 let i {
+        values[[i]] ← 1.0
+    }
+
+    values[[0]] ← 1.0e8
+    values[[2047]] ← -1.0e8
+
+    float_sum(values, mut out)
+
+    console.out ⇇ "§\n"(out[[0]])
+}
+
++++ text stdout
+1024.0

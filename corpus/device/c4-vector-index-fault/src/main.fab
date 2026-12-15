@@ -1,0 +1,164 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Modes 0-3 retain the original lane read, single-lane read, register-vector
+# write and do-all read cases. Mode 4 reads src[i][pick] directly; mode 5 writes
+# a component of a tensor-vector twice, then prints all rows/components; mode 6
+# checks a width-2 tensor-vector; mode 7 stores through a run-time tensor row
+# and constant vector lane.
+# Modes 5 and 7 seed distinct row values so an update to another component or
+# row is visible in the output.
+# Picks 0 and 3 are valid for width 4; pick 4 is its upper-bound error. Width 2
+# accepts pick 1 and rejects pick 2. Reference rejects negative picks while
+# converting the index; Metal reports a vector bounds fault.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-vector-index-fault -- 1 0
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+# Reference pick=1 mode=0 (the original lane read); modes 1-7 stay
+# device-workflow.
+@ public
+kernel lanes(tensor<vector<f32, [4]>, [3]> src, i32 pick, mut tensor<f32, [3]> dst) → void {
+    for from src at [i] thread lane let value {
+        dst[i] ← value[pick]
+    }
+}
+
+@ public
+kernel single(i32 pick, mut tensor<f32, [3]> dst) → void {
+    let vector<f32, [4]> value ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    dst[0] ← value[pick]
+}
+
+@ public
+kernel store(i32 pick, mut tensor<f32, [3]> dst) → void {
+    mut vector<f32, [4]> value ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    value[pick] ← 9.0
+    dst[0] ← value[0] + value[1] + value[2] + value[3]
+}
+
+@ public
+kernel direct_read(tensor<vector<f32, [4]>, [3]> src, i32 pick, mut tensor<f32, [3]> dst) → void {
+    for from src at [i] thread lane let value {
+        dst[i] ← src[i][pick]
+    }
+}
+
+@ public
+kernel direct_store(mut tensor<vector<f32, [4]>, [3]> src, i32 pick) → void {
+    src[0][pick] ← 7.0
+    src[0][pick] ← 9.0
+}
+
+@ public
+kernel direct_store_row(mut tensor<vector<f32, [4]>, [3]> src, i32 row) → void {
+    src[row][0] ← 99.0
+}
+
+@ public
+kernel width2(tensor<vector<f32, [2]>, [3]> src, i32 pick, mut tensor<f32, [3]> dst) → void {
+    for from src at [i] thread lane let value {
+        dst[i] ← src[i][pick]
+    }
+}
+
+fn seed_store_src(mut tensor<vector<f32, [4]>, [3]> src) → void {
+    let vector<f32, [4]> row0 ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    let vector<f32, [4]> row1 ← [5.0, 6.0, 7.0, 8.0] ↦ vector<f32, [4]>
+    let vector<f32, [4]> row2 ← [13.0, 14.0, 15.0, 16.0] ↦ vector<f32, [4]>
+    src[0] ← row0
+    src[1] ← row1
+    src[2] ← row2
+}
+
+@ cli { name = "c4-vector-index-fault" }
+@ operand { type = int, binding = pick }
+@ operand { type = int, binding = mode }
+main args args {
+    let i32 pick ← args.pick ↦ i32
+    let int mode ← args.mode
+    let vector<f32, [4]> one ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    mut tensor<vector<f32, [4]>, [3]> src ← tensor<vector<f32, [4]>, [3]> {}
+
+    for exclusive 3 let i {
+        src[i] ← one
+    }
+
+    mut tensor<f32, [3]> dst ← tf32[3] {}
+
+    if mode ≡ 3 {
+        do all {
+            lanes(src, pick, mut dst)
+            console.out ⇇ "§\n"( "queued")
+        }
+        catch err {
+            console.out ⇇ "§\n"( err)
+        }
+    }
+    elif mode ≡ 2 {
+        store(pick, mut dst)
+    }
+    elif mode ≡ 4 {
+        direct_read(src, pick, mut dst)
+    }
+    elif mode ≡ 5 {
+        # Printing every row checks that the component store preserves neighbors.
+        mut tensor<vector<f32, [4]>, [3]> store_src ← tensor<vector<f32, [4]>, [3]> {}
+        seed_store_src(mut store_src)
+        direct_store(mut store_src, pick)
+
+        for from store_src let value {
+            console.out ⇇ "§\n"( value[0])
+            console.out ⇇ "§\n"( value[1])
+            console.out ⇇ "§\n"( value[2])
+            console.out ⇇ "§\n"( value[3])
+        }
+
+        dst[0] ← store_src[0][pick]
+    }
+    elif mode ≡ 6 {
+        let vector<f32, [2]> one2 ← [1.0, 2.0] ↦ vector<f32, [2]>
+        mut tensor<vector<f32, [2]>, [3]> src2 ← tensor<vector<f32, [2]>, [3]> {}
+
+        for exclusive 3 let i {
+            src2[i] ← one2
+        }
+
+        width2(src2, pick, mut dst)
+    }
+    elif mode ≡ 7 {
+        mut tensor<vector<f32, [4]>, [3]> store_src ← tensor<vector<f32, [4]>, [3]> {}
+        seed_store_src(mut store_src)
+        direct_store_row(mut store_src, pick)
+
+        for from store_src let value {
+            console.out ⇇ "§\n"( value[0])
+            console.out ⇇ "§\n"( value[1])
+            console.out ⇇ "§\n"( value[2])
+            console.out ⇇ "§\n"( value[3])
+        }
+    }
+    elif mode ≡ 1 {
+        single(pick, mut dst)
+    }
+    else {
+        lanes(src, pick, mut dst)
+    }
+
+    for from dst let value {
+        console.out ⇇ "§\n"( value)
+    }
+}
+
++++ text stdout
+2.0
+2.0
+2.0

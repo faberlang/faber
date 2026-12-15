@@ -1,0 +1,49 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# F-07 vector gather: the Metal fatal index fault on a vector-element tensor.
+#
+#   faber run --device metal radix/corpus/acceptance/c4-vector-gather-fault -- <shift>
+#
+# `gather` reads one lane of `table[[pick[i]]]`, an index taken from data, so
+# the compiler cannot prove it in range and the kernel carries a bounds compare
+# and a fault site exactly as for a scalar tensor. `pick[i] = shift + i`, the
+# table has five rows and the grid three lanes: shift 0 is clean, shift 3
+# faults at lane 2 (row 5), shift -1 at lane 0 (row -1).
+#
+# The lane is selected in the same expression (`table[[row]][0]`), the
+# [Index, VectorLane] place form the device guards. The reference and CPU
+# routes also compile and run this chained vector place. With the case's
+# `args = ["0"]`, the stable reference stdout is pinned above. The out-of-range
+# gather fault remains a Metal-only oracle.
+@ public
+kernel gather<size N, size M>(tensor<i32, [N]> pick, tensor<vector<f32, [4]>, [M]> table, mut tensor<f32, [N]> out) → void {
+    for from pick at [i] thread lane let k {
+        let i32 row ← k
+        out[[i]] ← table[[row]][0]
+    }
+}
+
+@ cli { name = "c4-vector-gather-fault" }
+@ operand { type = int, binding = shift }
+main args args {
+    let int shift ← args.shift
+    mut tensor<i32, [3]> pick ← tensor<i32, [3]> {}
+    mut tensor<vector<f32, [4]>, [5]> table ← tensor<vector<f32, [4]>, [5]> {}
+    mut tensor<f32, [3]> out ← tf32[3] {}
+
+    for exclusive 3 let k {
+        pick[[k]] ← (shift + k) ↦ i32
+    }
+
+    gather(pick, table, mut out)
+    console.out ⇇ "§\n"( out[[0]])
+    console.out ⇇ "§\n"( out[[2]])
+}
+
++++ text stdout
+0.0
+0.0

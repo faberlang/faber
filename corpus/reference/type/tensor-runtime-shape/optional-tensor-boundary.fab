@@ -1,0 +1,49 @@
++++ toml
+embed = true
+locale = "en"
+term = "tensor runtime shape"
+kind = "type"
+grammar = ["fab_file", "program"]
+category = "tensor"
+canonical = false
+summary = "Present optional tensor arguments participate in repeated size checks."
+related = ["tensor", "optional"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn check<size N>(tensor<f32, [N]> ∪ none first coalesce null, tensor<f32, [N]> ∪ none second coalesce null, tensor<f32, [N]> ∪ none third coalesce null) → int ⇥ string {
+    console.out ⇇ "§\n"("entered")
+    return 1
+}
+
+fn check_matrix<size N>(tensor<f32, [N, 2]> ∪ none first coalesce null, tensor<f32, [N, 2]> ∪ none second coalesce null) → int ⇥ string {
+    console.out ⇇ "§\n"("matrix entered")
+    return 1
+}
+
+main {
+    let int n ← 2
+    let int m ← 3
+    let tensor<f32, [size n]> a ← [1.0, 2.0] ↦ tensor<f32, [size n]>
+    let tensor<f32, [size m]> b ← [1.0, 2.0, 3.0] ↦ tensor<f32, [size m]>
+    console.out ⇇ "§\n"(check(a, a))
+    console.out ⇇ "§\n"(check(a))
+
+    do {
+        console.out ⇇ "§\n"(check(a, b))
+    }
+    catch error {
+        console.out ⇇ "§\n"("mismatch")
+    }
+}
+
++++ text stdout
+entered
+1
+entered
+1
+mismatch

@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/conversio/bits_list_test.rs::bytes_list_round_trip_keeps_float_nan_payloads_and_signed_zero"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A whole byte list read as floats and written back gives the same bytes:
+# signaling NaN, quiet NaN with payload, a NaN with the sign set, negative
+# zero, the smallest subnormal and negative infinity, as f32 and as f64.
+main {
+    let list<b8> raw ← |01 00 80 7f 01 00 c0 7f 00 00 a0 ff 00 00 00 80 01 00 00 00 00 00 80 ff|
+    let list<f32> xs ← raw ↦ list<f32> via le
+    let list<b8> back ← xs ↦ list<b8> via le
+    console.out ⇇ "§\n"(xs.length())
+    console.out ⇇ "§\n"(back ≡ raw)
+    let list<b8> wide ← |01 00 00 00 00 00 f0 7f 01 00 00 00 00 00 f8 7f 00 00 00 00 00 00 f4 ff 00 00 00 00 00 00 00 80|
+    let list<f64> ds ← wide ↦ list<f64> via le
+    let list<b8> wide_back ← ds ↦ list<b8> via le
+    console.out ⇇ "§\n"(ds.length())
+    console.out ⇇ "§\n"(wide_back ≡ wide)
+}
+
++++ text stdout
+6
+true
+4
+true

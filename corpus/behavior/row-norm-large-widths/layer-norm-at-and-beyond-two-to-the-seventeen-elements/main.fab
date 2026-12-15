@@ -1,0 +1,129 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `layer_norm(axis 1)` over tensors at and around 2^17 = 131072 elements: one
+# element short ([127, 1024]), exactly at ([128, 1024], and one row of 131072),
+# and beyond ([64, 2049], [256, 960]), with the epsilon a kernel scalar and the
+# gamma applied per column. Both ways of delivering the result, copy-into a
+# `mut` output and a returned tensor, are checked element by element against an
+# f64 recompute on the host within abs <= 1e-5 + 1e-4 * abs(want). Each prints
+# the count of elements outside that tolerance. Run on `--device cpu` and
+# `--device metal`.
+@ kernel
+@ public
+fn fill_rows<size R, size C>(mut tensor<f32, [R, C]> f) → void {
+    for from f at [r, c] thread lane let old {
+        f[[r, c]] ← ((r * 7 + c * 3) % 11 ↦ f32) * 0.25 - 1.0
+    }
+}
+
+@ kernel
+@ public
+fn fill_gamma<size C>(mut tensor<f32, [C]> g) → void {
+    for from g at [c] thread lane let old {
+        g[[c]] ← (c % 7 ↦ f32) * 0.25 + 0.5
+    }
+}
+
+@ kernel
+@ public
+fn layer_into<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, f32 eps, mut tensor<f32, [R, C]> o) → void {
+    o ⇇ x.layer_norm(axis 1, eps, g)
+}
+
+@ kernel
+@ public
+fn layer_returned<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, f32 eps) → tensor<f32, [R, C]> {
+    return x.layer_norm(axis 1, eps, g)
+}
+
+fn check<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, tensor<f32, [R, C]> o) → int {
+    mut int bad ← 0
+
+    for exclusive R let r {
+        mut f64 sum ← 0.0
+
+        for exclusive C let c {
+            sum ← sum + (x[[r, c]] ↦ f64)
+        }
+
+        let f64 n ← C ↦ f64
+        let f64 mean ← sum / n
+        mut f64 centered ← 0.0
+
+        for exclusive C let c {
+            let f64 v ← x[[r, c]] ↦ f64
+            centered ← centered + (v - mean) * (v - mean)
+        }
+
+        let f64 inv ← 1.0 / (centered / n + 0.00001).sqrt()
+
+        for exclusive C let c {
+            let f64 v ← x[[r, c]] ↦ f64
+            let f64 want ← (v - mean) * inv * (g[[c]] ↦ f64)
+
+            if ((o[[r, c]] ↦ f64) - want).abs() ≻ 0.00001 + 0.0001 * want.abs() {
+                bad ← bad + 1
+            }
+        }
+    }
+
+    return bad
+}
+
+fn both_forms<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g) → void {
+    mut tensor<f32, [R, C]> into ← tf32[R, C] {}
+    layer_into(x, g, 0.00001, mut into)
+    console.out ⇇ "§\n"(check(x, g, into))
+    let tensor<f32, [R, C]> returned ← layer_returned(x, g, 0.00001)
+    console.out ⇇ "§\n"(check(x, g, returned))
+}
+
+main {
+    mut tensor<f32, [1024]> g1024 ← tf32[1024] {}
+    fill_gamma(mut g1024)
+
+    mut tensor<f32, [127, 1024]> below ← tf32[127, 1024] {}
+    fill_rows(mut below)
+    both_forms(below, g1024)
+
+    mut tensor<f32, [128, 1024]> at ← tf32[128, 1024] {}
+    fill_rows(mut at)
+    both_forms(at, g1024)
+
+    mut tensor<f32, [131072]> g_wide ← tf32[131072] {}
+    fill_gamma(mut g_wide)
+    mut tensor<f32, [1, 131072]> one_row ← tf32[1, 131072] {}
+    fill_rows(mut one_row)
+    both_forms(one_row, g_wide)
+
+    mut tensor<f32, [2049]> g2049 ← tf32[2049] {}
+    fill_gamma(mut g2049)
+    mut tensor<f32, [64, 2049]> beyond ← tf32[64, 2049] {}
+    fill_rows(mut beyond)
+    both_forms(beyond, g2049)
+
+    mut tensor<f32, [960]> g960 ← tf32[960] {}
+    fill_gamma(mut g960)
+    mut tensor<f32, [256, 960]> model ← tf32[256, 960] {}
+    fill_rows(mut model)
+    both_forms(model, g960)
+}
+
++++ text stdout
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0

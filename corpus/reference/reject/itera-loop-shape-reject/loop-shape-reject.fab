@@ -1,0 +1,30 @@
++++ toml
+embed = true
+locale = "en"
+term = "itera-loop-shape-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "expression", "call_expr"]
+canonical = false
+summary = "A method that changes a collection's shape inside a loop over that collection is refused at check time."
+no_expected = "rejects"
+diagnostic = "E1192"
+
+[case.expect]
+check_only = true
+
++++ faber
+
+# This exemplum intentionally fails to compile: `xs.append(x)` changes the
+# shape of the list that the loop is walking. Shape- or order-changing methods
+# (including `insert` and `swap`), potentially growing map bracket stores, and
+# tracked direct local alias mutations are refused at check time, while in-place
+# list element writes (`xs[i] ← v`) stay allowed. For a worklist, use a queue
+# with `for ∞ while`.
+main {
+    mut list<int> xs ← [1, 2, 3]
+
+    for from xs let x {
+        xs.append(x)
+    }
+}

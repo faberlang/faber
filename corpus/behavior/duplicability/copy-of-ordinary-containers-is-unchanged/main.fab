@@ -1,0 +1,29 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/duplicability_test.rs::copy_of_ordinary_containers_is_unchanged"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Capsa {
+    varia fractus x = 0.0
+    varia lista<numerus> notae = []
+}
+
+incipit {
+    sit Capsa a ← Capsa { x = 1.0, notae = [1] }
+    varia Capsa b ← exemplum a
+    b.x ← 5.0
+    b.notae.appende(2)
+    console.out ⇇ "§\n"(a.x)
+    console.out ⇇ "§\n"(a.notae.longitudo())
+    varia tabula<textus, numerus> ages ← { "a": 1 }
+    varia tabula<textus, numerus> copied ← exemplum ages
+    console.out ⇇ "§\n"(copied.longitudo())
+}

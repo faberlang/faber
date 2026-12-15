@@ -1,0 +1,7 @@
++++ toml
+locale = "la"
+diagnostics = ["E0704"]
+
++++ faber
+genus Capsa<via V> { varia numerus valor }
+typus Handler = (numerus) → Capsa<via _>

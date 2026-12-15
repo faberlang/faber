@@ -1,0 +1,22 @@
+subtract_self_expect = false
+companion_convention = true
+exclude_path_suffixes = [
+]
+
+[budgets]
+    # WHY: minted at D-03 baseline; frozen, not audited here.
+unwrap = 0
+expect = 0
+    # WHY: minted at D-03 baseline; frozen, not audited here.
+panic = 0
+unreachable = 0
+todo = 0
+unimplemented = 0
+    # WHY: minted at D-03 baseline; frozen, not audited here.
+let_underscore = 0
+    # WHY: D03-HIRFHIR extracted all four inline test modules (artifact,
+    # decode, package, and validate).
+inline_test_modules = 0
+    # WHY: D03-HIRFHIR extracted the test attributes from all four assigned
+    # production files.
+test_attr_in_production = 0

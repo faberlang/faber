@@ -1,0 +1,68 @@
++++ toml
+embed = true
+term = "clausura"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "clausura_expr", "clausura_param", "clausura_params", "return_clause", "assignment", "itera_stmt", "expression", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "literal", "nota_stmt"]
+category = "function"
+canonical = false
+summary = "A closure may capture a mutable loop binder; the capture holds the value at creation, and a later binder store does not change it."
+syntax = "for from <list> let mut <name> { fn (<params>) → <type> ∴ <expression> }"
+aliases = ["mutable binder capture"]
+related = ["clausura", "∴", "capture-field-write"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# clausura — closure capturing a mutable loop binder
+# =============================================================================
+#
+# What this teaches:
+#   • A closure created inside a loop may read the loop binder, including a
+#     `let mut` binder
+#   • The capture holds the binder's value at creation: a store to the binder
+#     after the closure was made does not change what the closure sees
+#   • Each iteration binds a fresh binder, so every closure made in the loop
+#     sees its own iteration's value
+#
+# Common mistakes:
+#   • expecting the closure to observe a later `x ← …` on the binder — the
+#     captured value is fixed at creation; capture the binder only after the
+#     stores you want to see, or pass the value as a parameter instead
+#
+# See also: shared-capture, capture-field-write, clausura
+
+main {
+    let list<int> xs ← [1, 2, 3]
+
+    for from xs let mut x {
+        let (int) capture → int bump ← fn (int n) capture → int ∴ n + x
+        x ← x + 1
+        console.out ⇇ "§\n"(bump(10))
+        let () capture → int step ← fn () capture → int {
+            x ← x + 10
+            return x
+        }
+        console.out ⇇ "§\n"(step())
+        console.out ⇇ "§\n"(step())
+        console.out ⇇ "§\n"(x)
+    }
+}
+
++++ text stdout
+11
+12
+22
+2
+12
+13
+23
+3
+13
+14
+24
+4

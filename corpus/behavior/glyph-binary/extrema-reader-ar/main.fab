@@ -1,0 +1,17 @@
++++ toml
+locale = "ar"
+
++++ faber
+بداية {
+    ليكن i32 value ← 9
+    اعرض value ⊔ 2 ⊓ 5
+    اعرض value ⊓ 2 ⊔ 4
+    اعرض value ⊔ 2
+    اعرض value ⊓ 2
+}
+
++++ text stdout
+5
+4
+9
+2

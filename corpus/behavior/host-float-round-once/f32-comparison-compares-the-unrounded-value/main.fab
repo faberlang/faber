@@ -1,0 +1,37 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A comparison is not a store: its operands are compared as the exact f64
+# values, with no rounding between the arithmetic and the comparison. With x
+# the f32 nearest 0.1, x * x needs 48 bits and rounds to f32 only where it is
+# stored. The stored product `xx` is therefore not equal to the product x * x
+# that fed it, and x * x is the smaller (the stored value rounded up). The same
+# holds for a sum: 2^24 + 1 is stored as 2^24, yet a + one is still above `sum`.
+main {
+    let f32 x ← 0.1 + 0.0
+    let f32 xx ← x * x
+    let bool same ← x * x ≡ xx
+    console.out ⇇ "§\n"(same)
+    let bool below ← x * x ≺ xx
+    console.out ⇇ "§\n"(below)
+
+    let f32 a ← 16777216.0 + 0.0
+    let f32 one ← 1.0 + 0.0
+    let f32 sum ← a + one
+    let bool above ← a + one ≻ sum
+    console.out ⇇ "§\n"(above)
+    let bool kept ← sum ≡ a
+    console.out ⇇ "§\n"(kept)
+}
+
++++ text stdout
+false
+true
+true
+true

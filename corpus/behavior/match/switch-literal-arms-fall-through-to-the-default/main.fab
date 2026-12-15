@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-module/src/mir/control_coverage_test.rs::switch_literal_arms_fall_through_to_the_default"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn bucket(int n) → string {
+    switch n {
+        case 1 {
+            return "low"
+        }
+        default {
+            return "other"
+        }
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(bucket(1))
+    console.out ⇇ "§\n"(bucket(2))
+    console.out ⇇ "§\n"(bucket(9))
+}
+
++++ text stdout
+low
+other
+other

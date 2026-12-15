@@ -1,0 +1,22 @@
++++ toml
+embed = true
+term = "comptime-integer-local-dependent-arrow"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "A local constant depending on an integer comptime result is checked at a float store."
+syntax = "const i64 bad = base + 1"
+related = ["trapping"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    const i64 base = comptime { return 1 }
+    const i64 bad = base + 1
+    let trapping<f64, 0.0 … 1.0> result ← bad
+}

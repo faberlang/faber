@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-hir-c/src/list_test.rs::list_arg_extrema_evaluate_an_effectful_receiver_once"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn values() → list<f64> {
+    console.out ⇇ "§\n"("receiver")
+    return [2.0, 1.0]
+}
+
+main {
+    console.out ⇇ "§\n"(values().argmax() coalesce 9)
+}
+
++++ text stdout
+receiver
+0

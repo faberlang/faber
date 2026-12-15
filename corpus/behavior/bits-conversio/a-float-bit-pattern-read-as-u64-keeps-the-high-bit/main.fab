@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/faber/tests/clif_jit_test.rs::a_bit_pattern_read_as_u64_matches_runner_above_signed_range"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"("before")
+    let f64 x ← -2.5
+    let u64 n ← (x ↦ b64) ↦ u64
+    console.out ⇇ "§\n"(n)
+}
+
++++ text stdout
+before
+13836183955189006336

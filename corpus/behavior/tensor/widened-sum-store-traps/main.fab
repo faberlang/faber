@@ -1,0 +1,19 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit = 70
+stderr_contains = "2147483648 does not fit in `i32`"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tensor<i32, [1]> a ← [2147483647] ↦ tensor<i32, [1]>
+    sit tensor<i64, [1]> b ← [1] ↦ tensor<i64, [1]>
+    sit tensor<i32, [1]> result ← a + b
+    console.out ⇇ "§\n"(result.flatten())
+}

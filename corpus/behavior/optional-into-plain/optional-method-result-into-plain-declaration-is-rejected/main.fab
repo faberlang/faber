@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/optional_into_plain_test.rs::optional_method_result_into_plain_declaration_is_rejected"
+locale = "la"
+diagnostics = ["E0974"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<fractus> xs ← vacua
+    sit numerus first ← xs.argmaxima()
+    console.out ⇇ "§\n"(first)
+}

@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+"""Exercise HIR 167, package dispatch, build, and explicit refusals."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+PLUGIN = Path(os.environ.get("PYTHON_EMITTER", ROOT / "target/faber-emit-python"))
+FABER = os.environ.get("FABER", "faber")
+
+
+def run(*cmd, data=None, env=None, status=0):
+    result = subprocess.run(cmd, input=data, capture_output=True, text=True,
+                            env=env, timeout=60)
+    assert result.returncode == status, (cmd, result.returncode, result.stderr)
+    return result
+
+
+def refuse(doc):
+    result = run(PLUGIN, "emit", data=doc, status=2)
+    assert result.stdout == ""
+    assert json.loads(result.stderr)["issue"] == "python_unsupported"
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    caps = json.loads(run(PLUGIN, "capabilities").stdout)
+    assert caps["schema_versions"] == {"hir": 167}
+    assert caps["package_files_v1"]
+    assert caps["supports_package"] and caps["supports_build"]
+    assert caps["distinct_build_verb"] and not caps["supports_run"]
+    source = root / "main.fab"
+    source.write_text('''import from "norma:console"
+fn greeting() → string { return "hello" }
+main { console.out ⇇ "§\\n"(greeting()) }
+''')
+    hir = run(FABER, "emit", "--target", "hir", source).stdout
+    code = run(PLUGIN, "emit", data=hir).stdout
+    script = root / "program.py"
+    script.write_text(code)
+    assert run("python3", script).stdout == "hello\n"
+    assert run(FABER, "run", source).stdout == "hello\n"
+    assert run(PLUGIN, "build", data=hir).stdout == code
+    scalar = root / "scalar.fab"
+    scalar.write_text("fn twice(int n) → int { return n * 2 }\nmain { let int x ← twice(21) }\n")
+    scalar_hir = run(FABER, "emit", "--target", "hir", scalar).stdout
+    scalar_script = root / "scalar.py"
+    scalar_script.write_text(run(PLUGIN, "emit", data=scalar_hir).stdout)
+    check = "import runpy,sys; m=runpy.run_path(sys.argv[1]); assert m['fab_4096'](21)==42"
+    run("python3", "-c", check, scalar_script)
+    refuse(hir.replace("(header 167 ", "(header 999 ", 1))
+    refuse(hir + hir)
+    refuse(hir.replace("+++ sexp hir sha256:", "+++ sexp hir sha256:bad", 1))
+    refuse("+++ sexp hir\n(artifact)")
+    # Primitive float locals now execute. Keep the negative check on a valid
+    # program using a provider outside the supported surface.
+    floating = root / "floating.fab"
+    floating.write_text('main { let float x ← 1.5 }\n')
+    floating_doc = run(FABER, "emit", "--target", "hir", floating).stdout
+    script.write_text(run(PLUGIN, "emit", data=floating_doc).stdout)
+    assert not run("python3", script).stdout
+    unsupported = root / "unsupported.fab"
+    unsupported.write_text('import from "norma:fs"\nmain { let string here ← fs.temp_dir() }\n')
+    refuse(run(FABER, "emit", "--target", "hir", unsupported).stdout)
+
+    power = root / "power.fab"
+    power.write_text('import from "norma:console"\nmain { console.out ⇇ "§"(3.power(4)) }\n')
+    request = run(FABER, "emit", "--target", "hir", power).stdout
+    gap = run(PLUGIN, "emit", data=request, status=2)
+    assert not gap.stdout and json.loads(gap.stderr)["category"] == "not_yet"
+
+    # Use real producer output for both executable and malformed-wire checks.
+    def mutate(doc, old, new):
+        assert old in doc
+        changed = doc.replace(old, new, 1)
+        prefix, section = changed.split("+++ sexp hir sha256:", 1)
+        _, body = section.split("\n", 1)
+        digest = hashlib.sha256(body.encode()).hexdigest()
+        refuse(f"{prefix}+++ sexp hir sha256:{digest}\n{body}")
+
+    refuse(scalar_hir.replace("(int 21)", "(int 22)", 1))
+    mutate(scalar_hir, "(header 167 ", "(header 999 ")
+    mutate(scalar_hir, "(header 167 6882482212974391966)", "(header 167 0)")
+    for bad in ("(def user 995904)", "(def hir-synthetic 99)", "(def builtin 0)"):
+        mutate(scalar_hir, "(path (def hir-synthetic 0))", f"(path {bad})")
+
+    def execute(name, body, stdin=b"", status=0):
+        src = root / (name + ".fab")
+        src.write_text('import from "norma:console"\n' + body)
+        doc = run(FABER, "emit", "--target", "hir", src).stdout
+        wire = root / (name + ".hir")
+        wire.write_text(doc)
+        program = root / (name + ".py")
+        program.write_text(run(PLUGIN, "build", wire).stdout)
+        result = subprocess.run(["python3", program], input=stdin, capture_output=True, timeout=10)
+        assert result.returncode == status, (name, result)
+        return result.stdout, result.stderr
+
+    assert execute("branches", r'''
+fn label(int n) → string {
+    if n ≺ 0 { return "low" }
+    elif n ≡ 0 { return "middle" }
+    else { return "high" }
+}
+main {
+    if true { console.out ⇇ label(0) }
+    console.err ⇇ label(2)
+    let string text ← "αβ😀"
+    console.out ⇇ "§\n"(text[2])
+}
+''') == ("middle😀\n".encode(), b"high")
+
+    assert execute("stream", r'''
+main {
+    mut int total ← 0
+    for ∞ {
+        let string ∪ none line ← console.read_line()
+        if line ≡ null { break }
+        total ← total + 1
+    }
+    console.out ⇇ "read § lines\n"(total)
+}
+''', b"one\n\nlast") == (b"read 3 lines\n", b"")
+
+    assert execute("store", r'''
+main {
+    let int large ← 9223372036854775807
+    console.out ⇇ "§\n"(large + 1 - 1)
+    let int limit ← large + 1
+    console.out ⇇ "§"(limit)
+}
+''', status=70) == (
+        b"9223372036854775807\n",
+        b"error: 9223372036854775808 does not fit in `i64` (declaration of `limit`)\n",
+    )
+
+    # Probe dispatch without assuming the compiler has released this target.
+    caps["target"] = "pyprobe"
+    caps.pop("package_files_v1")  # Exercise the original single-artifact negotiation.
+    probe = root / "faber-emit-pyprobe"
+    probe.write_text('''#!/bin/sh
+set -eu
+if [ "$1" = capabilities ]; then
+  printf '%s\\n' "$CAPS"
+elif [ "$#" = 2 ]; then
+  cp -R "$2" "$CAPTURE"
+  exec "$PLUGIN" "$1" "$2"
+else
+  exec "$PLUGIN" "$1"
+fi
+''')
+    probe.chmod(0o755)
+    env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
+               CAPS=json.dumps(caps), PLUGIN=str(PLUGIN), CAPTURE=str(root / "bundle"))
+    package = root / "package"
+    (package / "src").mkdir(parents=True)
+    (package / "faber.toml").write_text('[package]\nname = "sample"\n[paths]\nsource = "src"\nentry = "main.fab"\n')
+    (package / "src/main.fab").write_text(source.read_text())
+    emitted = run(FABER, "emit", "--package", "--target", "pyprobe", package, env=env)
+    assert emitted.stdout == code
+    assert run(PLUGIN, "emit", root / "bundle").stdout == code
+    assert run(PLUGIN, "build", root / "bundle").stdout == code
+    metadata = root / "bundle/package.json"
+    package_data = json.loads(metadata.read_text())
+    package_data["modules"].append(package_data["modules"][0])
+    metadata.write_text(json.dumps(package_data))
+    refused = run(PLUGIN, "emit", root / "bundle", status=2)
+    assert not refused.stdout and json.loads(refused.stderr)["issue"] == "python_unsupported"
+    # Capture only once; the build probe does not need to preserve a second bundle.
+    env["CAPTURE"] = str(root / "build-bundle")
+    result = run(FABER, "build", "--target", "pyprobe", "--out-dir", root, package, env=env)
+    artifact = root / "package.py"
+    assert artifact.read_text() == code
+    assert os.access(artifact, os.X_OK)
+    assert run(artifact).stdout == "hello\n"
+    # Both libraries export the same spelling and use module-local DefIds.
+    for module, delta in [("first", 1), ("second", 2)]:
+        (package / f"src/{module}.fab").write_text(
+            f"module {module}\n@ public\nfn shift(int x) → int {{ return x + {delta} }}\n")
+    (package / "src/main.fab").write_text(r'''import from "norma:console"
+import from "./first"
+import from "./second"
+main {
+    console.out ⇇ "§/§\n"(first.shift(10), second.shift(10))
+}
+''')
+    bundle = root / "linked"
+    env["CAPTURE"] = str(bundle)
+    linked = run(FABER, "emit", "--package", "--target", "pyprobe", package, env=env)
+    assert linked.stdout == run(PLUGIN, "build", bundle).stdout
+    script.write_text(linked.stdout)
+    assert run("python3", script).stdout == "11/12\n"
+    assert run(FABER, "run", package).stdout == "11/12\n"
+    metadata = bundle / "package.json"
+    manifest = json.loads(metadata.read_text())
+    assert len(manifest["modules"]) == 3
+    def package_files(directory, expected, stdout, status=0, stderr=""):
+        result = json.loads(run(PLUGIN, "build-files", directory).stdout)
+        assert result["entry"] == "main.py"
+        assert sorted(f["path"] for f in result["files"]) == sorted(expected)
+        with tempfile.TemporaryDirectory() as temp:
+            for item in result["files"]:
+                file = Path(temp) / item["path"]
+                file.parent.mkdir(exist_ok=True, parents=True)
+                file.write_text(item["text"])
+            actual = run("python3", Path(temp) / "main.py", status=status)
+            assert (actual.stdout, actual.stderr) == (stdout, stderr)
+
+    package_files(bundle, ["main.py", "_faber_error.py", "first.py", "second.py"], "11/12\n")
+    siblings = [row for row in manifest["modules"] if row["source"] != manifest["entry"]]
+    original = [row["segments"] for row in siblings]
+    for a, b in [(["my-mod"], ["my_mod"]), (["main"], ["other"]),
+                 (["same"], ["Same"]), (["unit"], ["unit", "sub"]), ([".."], ["other"]), (["x/y"], ["other"])]:
+        siblings[0]["segments"], siblings[1]["segments"] = a, b
+        metadata.write_text(json.dumps(manifest))
+        result = run(PLUGIN, "build-files", bundle, status=2)
+        assert not result.stdout and json.loads(result.stderr)["issue"] == "python_unsupported"
+    siblings[0]["segments"], siblings[1]["segments"] = ["io"], ["sub", "class"]
+    metadata.write_text(json.dumps(manifest))
+    package_files(bundle, ["main.py", "_faber_error.py", "_faber_io.py", "sub/class_.py"], "11/12\n")
+    siblings[0]["segments"], siblings[1]["segments"] = original
+    manifest["modules"].reverse()
+    metadata.write_text(json.dumps(manifest))
+    script.write_text(run(PLUGIN, "emit", bundle).stdout)
+    assert run("python3", script).stdout == "11/12\n"
+    entry = next(row for row in manifest["modules"] if row["source"] == manifest["entry"])
+    entry["imports"][0]["source"] = "missing.fab"
+    metadata.write_text(json.dumps(manifest))
+    result = run(PLUGIN, "build", bundle, status=2)
+    assert not result.stdout and json.loads(result.stderr)["issue"] == "python_unsupported"
+
+    # A selective import and a namespace import can refer to one function.
+    (package / "src/main.fab").write_text(r'''import from "norma:console"
+import from "./first" let { shift }
+import from "./first"
+fn apply((int) → int callback) → int { return callback(6) }
+main { console.out ⇇ "§ §\n"(apply(shift), apply(first.shift)) }
+''')
+    env["CAPTURE"] = str(root / "selective")
+    linked = run(FABER, "emit", "--package", "--target", "pyprobe", package, env=env)
+    script.write_text(linked.stdout)
+    assert run("python3", script).stdout == "7 7\n"
+    assert run(FABER, "run", package).stdout == "7 7\n"
+
+    # Exercise a transitive import, then make the same metadata cyclic.
+    (package / "src/second.fab").write_text('''module second
+import from "./first"
+@ public
+fn nested(int n) → int { return first.shift(n) }
+''')
+    (package / "src/main.fab").write_text(r'''import from "norma:console"
+import from "./second"
+main { console.out ⇇ "§\n"(second.nested(10)) }
+''')
+    chain = root / "chain"
+    env["CAPTURE"] = str(chain)
+    linked = run(FABER, "emit", "--package", "--target", "pyprobe", package, env=env)
+    script.write_text(linked.stdout)
+    assert run("python3", script).stdout == "11\n"
+    assert run(FABER, "run", package).stdout == "11\n"
+    package_files(chain, ["main.py", "_faber_error.py", "first.py", "second.py"], "11\n")
+    metadata = chain / "package.json"
+    graph = json.loads(metadata.read_text())
+    first = next(m for m in graph["modules"] if m["source"].endswith("first.fab"))
+    second = next(m for m in graph["modules"] if m["source"].endswith("second.fab"))
+    first["imports"].append({"binding": "second", "source": second["source"]})
+    metadata.write_text(json.dumps(graph))
+    result = run(PLUGIN, "build", chain, status=2)
+    assert not result.stdout and json.loads(result.stderr)["issue"] == "python_unsupported"
+
+    assert json.loads(run(PLUGIN, "build-files", chain, status=2).stderr)["kind"] == "refusal"
+
+    # A failure thrown from a sibling must share the handler's class.
+    (package / "src/first.fab").write_text("""module first
+@ public
+fn accept(int code) → int ⇥ string {
+    if code ≺ 1 { throw «size "small"» }
+    return code
+}
+""")
+    (package / "src/main.fab").write_text(r"""import from "norma:console"
+import from "./first"
+main {
+    do { console.out ⇇ "§\n"(first.accept(0)) }
+    catch reason { console.out ⇇ reason }
+}
+""")
+    cross = root / "cross"
+    env["CAPTURE"] = str(cross)
+    run(FABER, "emit", "--package", "--target", "pyprobe", package, env=env)
+    package_files(cross, ["main.py", "_faber_error.py", "first.py"], 'size "small"')
+    # Check the decoded source, including quotes and backslash escapes.
+    decoded = json.loads(run(PLUGIN, "build-files", cross).stdout)
+    files = {item["path"]: item["text"] for item in decoded["files"]}
+    assert r'"size \"small\""' in files["first.py"]
+    assert r'"\n"' in files["main.py"]
+
+    # The exported class ID in the interface differs from the import binding.
+    (package / "src/first.fab").write_text("""module first
+@ public
+class Ticket { let int number }
+@ public
+const int OFFSET = 8
+@ public
+fn adjust(int amount) → int { return amount + OFFSET }
+""")
+    (package / "src/main.fab").write_text(r"""import from "norma:console"
+import from "./first" first as source
+import from "./first" const Ticket as Pass, adjust as apply
+main {
+    let Pass issued ← _ { number ← 6 }
+    console.out ⇇ "§ §\n"(source.OFFSET, apply(issued.number))
+}
+""")
+    aliases = root / "aliases"
+    env["CAPTURE"] = str(aliases)
+    linked = run(FABER, "emit", "--package", "--target", "pyprobe", package, env=env)
+    script.write_text(linked.stdout)
+    assert run("python3", script).stdout == "8 14\n"
+    package_files(aliases, ["main.py", "_faber_error.py", "first.py"], "8 14\n")
+
+    # A panic must escape even when the caller handles ordinary failures.
+    (package / "src/first.fab").write_text("""module first
+@ public
+fn halt() { panic "stop here" }
+""")
+    (package / "src/main.fab").write_text("""import from "norma:console"
+import from "./first"
+main {
+    do { first.halt() }
+    catch reason { console.out ⇇ "unexpected" }
+}
+""")
+    panic = root / "panic"
+    env["CAPTURE"] = str(panic)
+    run(FABER, "emit", "--package", "--target", "pyprobe", package, env=env)
+    package_files(panic, ["main.py", "_faber_error.py", "first.py"], "",
+                  status=70, stderr="abort: stop here\n")
+
+    corpus = os.environ.get("FABER_CORPUS")
+    if corpus:
+        for name in ["reference/case/sections/toml-faber-stdout.fab",
+                     "behavior/textus/carriage-return-escape-prints-the-carriage-return/main.fab"]:
+            case = Path(corpus) / name
+            doc = run(FABER, "emit", "--target", "hir", case).stdout
+            program = root / "corpus.py"
+            program.write_text(run(PLUGIN, "emit", data=doc).stdout)
+            reference = run(FABER, "run", case)
+            generated = run("python3", program)
+            assert generated.stdout == reference.stdout and not generated.stderr, (name, generated, reference)
+        print("Two corpus cases matched the host output")
+    print("HIR 167 single-file and package emit/build execution and refusals passed")

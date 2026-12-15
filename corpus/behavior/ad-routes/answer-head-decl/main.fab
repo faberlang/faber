@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+
+[routes]
+demo = "@demo/app"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+answer 'demo:greet' (string name) → string {
+    return "hi " + name
+}
+
+main {
+    let string reply ← call 'demo:greet' ("faber") ↦ string
+    assert reply ≡ "hi faber"
+}

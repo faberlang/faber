@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "./weights" dt
+
+type SV = dt.SlotView<size 3, size 2>
+
+main {
+    mut tensor<f32, [3, 2]> kin ← tf32[3, 2] {}
+    mut SV sv ← SV { kin = kin, vin = kin, pos = 1 ∷ i32 }
+    mut SV sv2 ← dt.SlotView<size 3, size 2> { kin = kin, vin = kin, pos = 2 ∷ i32 }
+    console.out ⇇ "§\n"(sv.pos)
+    console.out ⇇ "§\n"(sv2.pos)
+}
+
++++ text stdout
+1
+2

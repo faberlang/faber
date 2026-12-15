@@ -1,0 +1,27 @@
++++ toml
+embed = true
+term = "signed-param-type-arg-not-signed"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "signed_param", "param_list", "parameter", "return_clause", "type_annotation", "incipit_stmt", "call_expr", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = false
+summary = "Decline: a signed generic parameter rejects an explicit type argument that is not i8, i16, i32 or i64 with SEM011:signed_param_type_arg_not_signed."
+syntax = "id<int>(x)"
+related = ["signed-param"]
+locale = "en"
+diagnostics = ["E1252"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+fn id<signed I>(I value) → I {
+    return value
+}
+
+main {
+    let int x ← 1
+    console.out ⇇ "§\n"(id<int>(x))
+}

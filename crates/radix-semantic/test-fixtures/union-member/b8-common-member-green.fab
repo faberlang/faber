@@ -1,0 +1,12 @@
+class Errata {
+    mut string message
+}
+
+class Signum {
+    mut string message
+    mut string tag
+}
+
+fn probe(Errata ∪ Signum r) → string {
+    return r.message
+}

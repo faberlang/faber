@@ -1,0 +1,8 @@
++++ toml
+locale = "la"
+[case.expect]
+check_only = true
+
++++ faber
+@ nondum "later" rs
+functio probe() {}

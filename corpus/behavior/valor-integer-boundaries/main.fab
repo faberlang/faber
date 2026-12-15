@@ -1,0 +1,61 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn inspect(value v) → string {
+    return "§ § §"(v ⊨ int, v ⊨ inf, v ⊨ u64)
+}
+
+fn narrow(value v) → int {
+    if v ⊨ int then return v ↦ int ⊥ (-2)
+
+    return -1
+}
+
+fn widen(value v) → inf {
+    if v ⊨ inf then return v ↦ inf ⊥ (-3)
+
+    return 0
+}
+
+fn typed(int ∪ none x) → bool {
+    return x ⊨ int
+}
+
+main {
+    let inf low ← -9223372036854775808
+    let inf below ← -9223372036854775809
+    let inf high ← 9223372036854775807
+    let inf above ← 9223372036854775808
+    let inf unsigned_max ← 18446744073709551615
+    console.out ⇇ "§ §\n"(inspect(low ↦ value), narrow(low ↦ value))
+    console.out ⇇ "§ §\n"(inspect(below ↦ value), widen(below ↦ value))
+    console.out ⇇ "§ §\n"(inspect(high ↦ value), narrow(high ↦ value))
+    console.out ⇇ "§ §\n"(inspect(above ↦ value), widen(above ↦ value))
+    console.out ⇇ "§ §\n"(inspect(unsigned_max ↦ value), widen(unsigned_max ↦ value))
+    let u64 unsigned_high ← 9223372036854775807
+    let u64 unsigned_above ← 9223372036854775808
+    let u64 unsigned_top ← 18446744073709551615
+    console.out ⇇ "§ § §\n"(inspect(unsigned_high ↦ value), narrow(unsigned_high ↦ value), widen(unsigned_high ↦ value))
+    console.out ⇇ "§ § §\n"(inspect(unsigned_above ↦ value), narrow(unsigned_above ↦ value), widen(unsigned_above ↦ value))
+    console.out ⇇ "§ § §\n"(inspect(unsigned_top ↦ value), narrow(unsigned_top ↦ value), widen(unsigned_top ↦ value))
+    console.out ⇇ "§ §\n"(inspect(1.5 ↦ value), widen(1.5 ↦ value))
+    console.out ⇇ "§ §\n"(typed(7), typed(null))
+}
+
++++ text stdout
+true true true -9223372036854775808
+false true false -9223372036854775809
+true true true 9223372036854775807
+false true false 9223372036854775808
+false true false 18446744073709551615
+true true true 9223372036854775807 9223372036854775807
+false true false -1 9223372036854775808
+false true false -1 18446744073709551615
+false false false 0
+true false

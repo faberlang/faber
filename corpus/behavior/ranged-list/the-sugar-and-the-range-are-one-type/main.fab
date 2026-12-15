@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/ranged_list_test.rs::the_sugar_and_the_range_are_one_type"
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int> plain ← [7, 8]
+    let list<int, [0 … ∞]> open ← plain
+    let list<int, [3]> sized ← [1, 2, 3]
+    let list<int, [0 … 3]> same ← copy sized
+    console.out ⇇ "§\n"(open)
+    console.out ⇇ "§\n"(same)
+}

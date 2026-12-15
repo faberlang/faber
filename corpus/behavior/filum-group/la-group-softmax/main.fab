@@ -1,0 +1,50 @@
++++ toml
+locale = "la"
+
+[build]
+target = "clif"
+
++++ faber
+importa ex "norma:console"
+
+@ publica
+nucleum mollit(tensor<f32, [2, 4]> src, varia tensor<f32, [2, 4]> dst, varia tensor<f32, [2]> maxima, varia tensor<f32, [2]> summae) → vacuum {
+    itera ex src apud [i] filum group sit versum {
+        sit f32 m ← reducta via maxima ex src apud [j] filum lane sit v { redde v }
+        sit f32 t ← reducta via summa ex src apud [j] filum lane sit v { redde v }
+        maxima[[i]] ← m
+        summae[[i]] ← t
+
+        itera ex src apud [j] filum lane sit v { dst[[i, j]] ← v / t }
+    }
+}
+
+incipit {
+    sit tensor<f32, [2, 4]> src ← [[1.0, 2.0, 3.0, 4.0], [1.0, 3.0, 5.0, 7.0]] ↦ tensor<f32, [2, 4]>
+    varia tensor<f32, [2, 4]> dst ← tf32[2, 4] {}
+    varia tensor<f32, [2]> maxima ← tf32[2] {}
+    varia tensor<f32, [2]> summae ← tf32[2] {}
+    mollit(src, varia dst, varia maxima, varia summae)
+
+    itera ante 2 sit i { console.out ⇇ "§\n"( maxima[[i]]) }
+
+    itera ante 2 sit i { console.out ⇇ "§\n"( summae[[i]]) }
+
+    itera ante 2 sit i {
+        itera ante 4 sit j { console.out ⇇ "§\n"( dst[[i, j]]) }
+    }
+}
+
++++ text stdout
+4.0
+7.0
+10.0
+16.0
+0.1
+0.2
+0.3
+0.4
+0.0625
+0.1875
+0.3125
+0.4375

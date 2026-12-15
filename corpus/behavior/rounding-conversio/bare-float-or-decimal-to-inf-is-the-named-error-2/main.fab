@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/rounding_conversio_test.rs::bare_float_or_decimal_to_inf_is_the_named_error"
+locale = "la"
+diagnostics = ["E1367"]
+
++++ faber
+functio r(d64 x) → inf { redde x ↦ inf }

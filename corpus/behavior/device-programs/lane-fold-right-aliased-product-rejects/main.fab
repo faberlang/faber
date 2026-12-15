@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+diagnostics = ["E0884"]
+
++++ faber
+@ kernel
+@ public
+fn product(tensor<f32, [3, 3]> x, mut tensor<f32, [3, 5]> y) → void {
+    for from y at [r, c] thread lane let old {
+        mut f32 acc ← 0.0
+
+        for exclusive 3 let k {
+            acc ← acc + x[[r, k]] * y[[k, c]]
+        }
+
+        y[[r, c]] ← acc
+    }
+}
+
+main {}

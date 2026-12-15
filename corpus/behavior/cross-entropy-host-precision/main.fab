@@ -1,0 +1,56 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let tf64[2] logits ← [0.0, -40.0] ↦ tensor<f64, [2]>
+    let tf64[2] target ← [1.0, 0.0] ↦ tensor<f64, [2]>
+    let f64 loss ← logits.cross_entropy(target)
+
+    if loss ≻ 0.000000000000000004 and loss ≺ 0.000000000000000005 {
+        console.out ⇇ "§\n"("tail ok")
+    } else {
+        console.out ⇇ "§\n"("tail wrong")
+    }
+
+    let tf64[2, 2] tiny_logits ← [[0.0, -745.0], [0.0, -745.0]] ↦ tensor<f64, [2, 2]>
+    let tf64[2, 2] tiny_targets ← [[1.0, 0.0], [1.0, 0.0]] ↦ tensor<f64, [2, 2]>
+    let f64 tiny_mean ← tiny_logits.cross_entropy(tiny_targets)
+
+    if tiny_mean ≻ 0.0 {
+        console.out ⇇ "§\n"("subnormal ok")
+    } else {
+        console.out ⇇ "§\n"("subnormal wrong")
+    }
+
+    let tf64[2, 2] tied ← [[0.0, 0.0], [0.0, 0.0]] ↦ tensor<f64, [2, 2]>
+    let tf64[2, 2] weights ← [[1.0, 0.0], [0.0, 1.0]] ↦ tensor<f64, [2, 2]>
+    let f64 mean ← tied.cross_entropy(weights)
+
+    if mean ≻ 0.69314718055994 and mean ≺ 0.69314718055995 {
+        console.out ⇇ "§\n"("mean ok")
+    } else {
+        console.out ⇇ "§\n"("mean wrong")
+    }
+
+    let tf64[2, 2] overflow_logits ← [[0.0, -1.5e308], [0.0, -1.5e308]] ↦ tensor<f64, [2, 2]>
+    let tf64[2, 2] overflow_targets ← [[0.0, 1.0], [0.0, 1.0]] ↦ tensor<f64, [2, 2]>
+    let f64 overflow_mean ← overflow_logits.cross_entropy(overflow_targets)
+
+    if overflow_mean ≻ 1.49e308 and overflow_mean ≺ 1.51e308 {
+        console.out ⇇ "§\n"("overflow mean ok")
+    } else {
+        console.out ⇇ "§\n"("overflow mean wrong")
+    }
+}
+
++++ text stdout
+tail ok
+subnormal ok
+mean ok
+overflow mean ok

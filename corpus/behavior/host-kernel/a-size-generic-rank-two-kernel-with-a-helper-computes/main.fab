@@ -1,0 +1,37 @@
++++ toml
+origin = "crates/radix-module/src/mir/kernel_host_lowering_test.rs::host_kernel_lowering_runs_a_rank_two_size_generic_kernel_with_a_helper_call"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A size-generic rank-two kernel whose lane body calls a helper kernel
+# computes the sequential meaning on the host route.
+@ kernel
+fn sum2<size H, size W>(tensor<f32, [H, W]> t, i32 x, i32 y) → f32 {
+    if 0 ≼ x and 0 ≼ y then return t[[y, x]] + 1.0
+
+    return 0.0
+}
+
+@ kernel
+@ public
+fn k<size H, size W>(tensor<f32, [H, W]> t, mut tensor<f32, [H, W]> o) → void {
+    for from t at [i, j] thread lane let c {
+        o[[i, j]] ← sum2(t, j, i) * 2.0
+    }
+}
+
+main {
+    let int n ← 4
+    let tf32[size n, size n] a ← tf32[size n, size n] {}.fill(1.5)
+    mut tf32[size n, size n] b ← tf32[size n, size n] {}
+    k(a, mut b)
+    console.out ⇇ "§\n"(b[[2, 3]])
+}
+
++++ text stdout
+5.0

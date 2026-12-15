@@ -1,0 +1,42 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# After a `not is none` test, `↤` onto the struct's own type converts nothing:
+# the narrowed record is the value.
+class Event {
+    mut string name = ""
+    mut int id = 0
+}
+
+fn make(bool ok) → Event ∪ none {
+    if ok then return Event { name = "tick", id = 7 }
+
+    return null
+}
+
+main {
+    let Event ∪ none ev ← make(true)
+
+    if ev ⊭ none {
+        let Event ready ↤ ev
+        console.out ⇇ "§\n"(ready.name)
+        console.out ⇇ "§\n"(ready.id)
+    }
+
+    let Event ∪ none gone ← make(false)
+
+    if gone ⊭ none {
+        let Event never ↤ gone
+        console.out ⇇ "§\n"(never.name)
+    }
+}
+
++++ text stdout
+tick
+7

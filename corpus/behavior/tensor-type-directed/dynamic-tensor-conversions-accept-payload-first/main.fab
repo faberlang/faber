@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_type_directed_test.rs::dynamic_tensor_conversions_accept_payload_first"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    sit lista<numerus> shape ← [2, 2]
+    sit tf32[2, 2] grid ← tf32[2, 2] {}
+    sit tf32[2, 2] data ← flat ↦ tensor<f32, [2, 2]>
+    sit tf32[4] view ← data.reshape([4])
+    console.out ⇇ "§\n"(view.longitudo())
+}

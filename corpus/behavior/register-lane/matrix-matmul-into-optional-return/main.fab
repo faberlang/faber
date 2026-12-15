@@ -1,0 +1,105 @@
++++ toml
+origin = "triga graph/camera PerspectiveCamera.view_projection"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Register products and transforms returned straight into optional matrix and
+# vector return types keep their concrete register shape in HIR so MIR lowering
+# builds the aggregate and widens at the return or declaration boundary.
+type Mat2 = matrix<f32, [2, 2]>
+
+fn compose(matrix<f32, [2, 2]> a, matrix<f32, [2, 2]> b) → matrix<f32, [2, 2]> ∪ none {
+    return a ⋅ b
+}
+
+fn compose_method(matrix<f32, [2, 2]> a, matrix<f32, [2, 2]> b) → matrix<f32, [2, 2]> ∪ none {
+    return a.matmul(b)
+}
+
+fn compose_rect(matrix<f32, [2, 3]> a, matrix<f32, [3, 2]> b) → matrix<f32, [2, 2]> ∪ none {
+    return a ⋅ b
+}
+
+fn transpose_opt(matrix<f32, [2, 3]> a) → matrix<f32, [3, 2]> ∪ none {
+    return a.transpose()
+}
+
+fn matvec_opt(matrix<f32, [2, 2]> a, vector<f32, [2]> v) → vector<f32, [2]> ∪ none {
+    return a ⋅ v
+}
+
+fn vecmat_opt(vector<f32, [2]> v, matrix<f32, [2, 2]> a) → vector<f32, [2]> ∪ none {
+    return v ⋅ a
+}
+
+fn outer_opt(vector<f32, [2]> u, vector<f32, [2]> v) → matrix<f32, [2, 2]> ∪ none {
+    return u ⊗ v
+}
+
+fn alias_opt(Mat2 a, Mat2 b) → Mat2 ∪ none {
+    return a ⋅ b
+}
+
+main {
+    let matrix<f32, [2, 2]> eye ← [[1.0, 0.0], [0.0, 1.0]] ↦ matrix<f32, [2, 2]>
+    let matrix<f32, [2, 2]> a ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>
+    let matrix<f32, [2, 2]> b ← [[5.0, 6.0], [7.0, 8.0]] ↦ matrix<f32, [2, 2]>
+    let matrix<f32, [2, 3]> r1 ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ matrix<f32, [2, 3]>
+    let matrix<f32, [3, 2]> r2 ← [[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]] ↦ matrix<f32, [3, 2]>
+    let vector<f32, [2]> v ← [2.0, 3.0] ↦ vector<f32, [2]>
+    let vector<f32, [2]> w ← [4.0, 5.0] ↦ vector<f32, [2]>
+    let matrix<f32, [3, 2]> zero32 ← [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]] ↦ matrix<f32, [3, 2]>
+    let vector<f32, [2]> zero2 ← [0.0, 0.0] ↦ vector<f32, [2]>
+
+    let matrix<f32, [2, 2]> ∪ none id ← compose(eye, eye)
+    console.out ⇇ "§\n"(id ⊨ none)
+
+    let matrix<f32, [2, 2]> ∪ none c1 ← compose(a, b)
+    console.out ⇇ "§\n"(c1 coalesce eye)
+
+    let matrix<f32, [2, 2]> ∪ none c2 ← compose_method(a, b)
+    console.out ⇇ "§\n"(c2 coalesce eye)
+
+    let matrix<f32, [2, 2]> ∪ none c3 ← compose_rect(r1, r2)
+    console.out ⇇ "§\n"(c3 coalesce eye)
+
+    let matrix<f32, [3, 2]> ∪ none c4 ← transpose_opt(r1)
+    console.out ⇇ "§\n"(c4 coalesce zero32)
+
+    let vector<f32, [2]> ∪ none c5 ← matvec_opt(a, v)
+    console.out ⇇ "§\n"(c5 coalesce zero2)
+
+    let vector<f32, [2]> ∪ none c6 ← vecmat_opt(v, a)
+    console.out ⇇ "§\n"(c6 coalesce zero2)
+
+    let matrix<f32, [2, 2]> ∪ none c7 ← outer_opt(v, w)
+    console.out ⇇ "§\n"(c7 coalesce eye)
+
+    let Mat2 ∪ none c8 ← alias_opt(a, b)
+    console.out ⇇ "§\n"(c8 coalesce eye)
+
+    let matrix<f32, [2, 2]> ∪ none c9 ← a ⋅ b
+
+    if c9 ⊭ none {
+        console.out ⇇ "§\n"(c9[[0, 1]])
+    }
+}
+
++++ text stdout
+false
+[[19.0, 22.0], [43.0, 50.0]]
+[[19.0, 22.0], [43.0, 50.0]]
+[[4.0, 5.0], [10.0, 11.0]]
+[[1.0, 4.0], [2.0, 5.0], [3.0, 6.0]]
+[8.0, 18.0]
+[11.0, 16.0]
+[[8.0, 10.0], [12.0, 15.0]]
+[[19.0, 22.0], [43.0, 50.0]]
+22.0
+
++++ text stderr

@@ -1,0 +1,68 @@
++++ toml
+locale = "en"
+
++++ faber
+# A2 ladder, rung 1: A2 per-lane kernels with the Params genus and tensors of
+# f32 / vector<f32, [4]>, each helper copied VERBATIM from
+# corpus/acceptance/a2-flood/src/kernels.fab. The three public kernels are the
+# smallest lane bodies that exercise the helpers (the real entry kernels also
+# need u8 tensors, genus locals, ghost fetches and the reduction).
+
+import from "./params"
+
+kernel cell(f32 h, f32 hu, f32 hv, f32 z) → vector<f32, [4]> {
+    return [h, hu, hv, z] ↦ vector<f32, [4]>
+}
+
+kernel vec2(f32 x, f32 y) → vector<f32, [2]> {
+    return [x, y] ↦ vector<f32, [2]>
+}
+
+kernel vel(params.Params p, vector<f32, [4]> s) → vector<f32, [2]> {
+    if s[0] ≺ p.h_dry then return vec2(0.0, 0.0)
+
+    return vec2(s[1] / s[0], s[2] / s[0])
+}
+
+kernel clip_dry(params.Params p, vector<f32, [4]> s_in) → vector<f32, [4]> {
+    mut vector<f32, [4]> s ← s_in
+
+    if s[0] ≺ 0.0 {
+        s ← cell(0.0, s[1], s[2], s[3])
+    }
+
+    if s[0] ≺ p.h_dry {
+        s ← cell(s[0], 0.0, 0.0, s[3])
+    }
+
+    return s
+}
+
+kernel speed_of(params.Params p, vector<f32, [4]> s) → f32 {
+    let vector<f32, [2]> v ← vel(p, s)
+    return v[0].abs().maximum(v[1].abs()) + (p.g * s[0]).sqrt()
+}
+
+# Verbatim from a2-flood: the h plane of the state.
+@ public
+kernel depth_plane<size H, size W>(tensor<vector<f32, [4]>, [H, W]> state, mut tensor<f32, [H, W]> depth) → void {
+    for from state at [i, j] thread lane let c {
+        depth[[i, j]] ← c[0]
+    }
+}
+
+# The per-cell wave speed (the body of a2-flood `wave_speed` without the reduction).
+@ public
+kernel speed_plane<size H, size W>(params.Params p, tensor<vector<f32, [4]>, [H, W]> state, mut tensor<f32, [H, W]> speed) → void {
+    for from state at [i, j] thread lane let s {
+        speed[[i, j]] ← speed_of(p, s)
+    }
+}
+
+# The dry clip of a2-flood step 1 on each cell.
+@ public
+kernel clip_state<size H, size W>(params.Params p, tensor<vector<f32, [4]>, [H, W]> src, mut tensor<vector<f32, [4]>, [H, W]> dst) → void {
+    for from src at [i, j] thread lane let s {
+        dst[[i, j]] ← clip_dry(p, s)
+    }
+}

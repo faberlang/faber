@@ -1,0 +1,37 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# diffcheck: run
+
+# Exact widened integer floor division (`/`) and divisor-sign remainder (`%`)
+# across all four sign combinations, including dividends past 2^32 - 1.
+
+fn div_plus(int a, int d) → int {
+    return (a + 10) / d
+}
+
+fn mod_plus(int a, int d) → int {
+    return (a + 10) % d
+}
+
+fn div_neg(int a, int d) → int {
+    return (-a - 10) / d
+}
+
+fn mod_neg(int a, int d) → int {
+    return (-a - 10) % d
+}
+
+main {
+    let int a ← 4294967295
+    console.print("§"(div_plus(a, 7)))
+    console.print("§"(mod_plus(a, 7)))
+    console.print("§"(div_plus(a, -7)))
+    console.print("§"(mod_plus(a, -7)))
+    console.print("§"(div_neg(a, 7)))
+    console.print("§"(mod_neg(a, 7)))
+    console.print("§"(div_neg(a, -7)))
+    console.print("§"(mod_neg(a, -7)))
+}

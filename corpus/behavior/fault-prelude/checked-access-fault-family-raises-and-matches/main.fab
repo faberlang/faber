@@ -1,0 +1,94 @@
++++ toml
+origin = "corpus/behavior/fault-prelude: a checked access under its fault-family channel raises the exact payload-free variant and an enclosing catch matches it (issue 8653)"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A failable checked access whose enclosing function declares the built-in
+# family naming its failure delivers through that family, not `textus`: the
+# raise is the exact payload-free variant, so the enclosing `cape` matches it
+# by family and variant in a `discerne`, and the `ceterum` arm takes any other
+# variant of the same family.
+functio per_indicem(lista<numerus> xs, numerus i) → numerus ⇥ IndexFault {
+    redde xs.apud(i)
+}
+
+functio per_clavem(tabula<textus, numerus> m) → numerus ⇥ MapFault {
+    redde m.apud("k")
+}
+
+functio per_fenestram_textus(textus s, numerus initium, numerus finis) → textus ⇥ IndexFault {
+    redde s.sectio(initium, finis)
+}
+
+functio indicem(lista<numerus> xs, numerus i) → textus {
+    fac {
+        redde "§"(per_indicem(xs, i))
+    } cape culpa {
+        discerne culpa {
+            casu IndexFault.ListIndexOutOfBounds {
+                redde "extra"
+            }
+            casu IndexFault.NegativeIndex {
+                redde "negativum"
+            }
+            ceterum {
+                redde "alia"
+            }
+        }
+    }
+}
+
+functio clavem(tabula<textus, numerus> m) → textus {
+    fac {
+        redde "§"(per_clavem(m))
+    } cape culpa {
+        discerne culpa {
+            casu MapFault.MissingKey {
+                redde "absens"
+            }
+            ceterum {
+                redde "alia"
+            }
+        }
+    }
+}
+
+functio fenestra(textus s, numerus initium, numerus finis) → textus {
+    fac {
+        redde per_fenestram_textus(s, initium, finis)
+    } cape culpa {
+        discerne culpa {
+            casu IndexFault.ListIndexOutOfBounds {
+                redde "extra"
+            }
+            casu IndexFault.NegativeIndex {
+                redde "negativum"
+            }
+            ceterum {
+                redde "alia"
+            }
+        }
+    }
+}
+
+incipit {
+    console.out ⇇ "§\n"(indicem([1, 2, 3], 1))
+    console.out ⇇ "§\n"(indicem([1, 2, 3], 5))
+    console.out ⇇ "§\n"(indicem([1, 2, 3], -1))
+    console.out ⇇ "§\n"(fenestra("ab", 0, 5))
+    console.out ⇇ "§\n"(clavem({ "k": 7 }))
+    console.out ⇇ "§\n"(clavem({ "alter": 7 }))
+}
+
++++ text stdout
+2
+extra
+negativum
+alia
+7
+absens

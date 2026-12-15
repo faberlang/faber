@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_conversio_test.rs::within_width_d64_equality_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio same(d64 a) → bivalens {
+    redde a ≡ a
+}

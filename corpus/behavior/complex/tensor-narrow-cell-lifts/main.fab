@@ -1,0 +1,30 @@
++++ toml
+origin = "complex tensor narrow cell lifts"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<cf32> cells ← [cf32 { re ← 0.1, im ← 0.2 }, cf32 { re ← 3.0, im ← -1.0 }]
+    let tensor<cf32, [2]> a ← cells ↦ tensor<cf32, [2]>
+    let list<cf32> peers ← [cf32 { re ← 1.0, im ← -2.0 }, cf32 { re ← 1.0, im ← 1.0 }]
+    let tensor<cf32, [2]> b ← peers ↦ tensor<cf32, [2]>
+    let tensor<cf32, [2]> product ← a ⊙ b
+    let tensor<cf32, [2]> quotient ← a ⊘ b
+    let cf32 scalar ← cf32 { re ← 1.0, im ← 1.0 }
+    let tensor<cf32, [2]> sum ← a + scalar
+    console.out ⇇ "§\n"(a[[0]])
+    console.out ⇇ "§\n"(product[[1]])
+    console.out ⇇ "§\n"(quotient[[1]])
+    console.out ⇇ "§\n"(sum[[1]])
+}
+
++++ text stdout
+0.1 + 0.2i
+4.0 + 2.0i
+1.0 - 2.0i
+4.0 + 0.0i

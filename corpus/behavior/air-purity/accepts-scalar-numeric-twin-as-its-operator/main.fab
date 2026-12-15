@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/air_purity_test.rs::accepts_scalar_numeric_twin_as_its_operator"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# ss1: `x.addita(y)` on a scalar is exactly `x + y`, so it is the pure
+# operator the lane already admits, not a tensor method call.
+@ radix { lane = "air" }
+functio combine(fractus x, fractus y) → fractus {
+    redde x.addita(y)
+}

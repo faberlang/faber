@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/range_argument_test.rs::a_one_sided_range_is_refused_by_name"
+locale = "la"
+diagnostics = ["E0433"]
+
++++ faber
+sit saturatus<u32, 0…> x ← 1

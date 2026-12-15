@@ -1,0 +1,33 @@
+# The reference suite: every language exemplum in this tree is one single-file case.
+# Run it as `faber corpus corpus/reference --target <t>`.
+version = 1
+cases_dir = "."
+group = "language"
+
+[targets.c]
+product = true
+emit = "c"
+extension = "c"
+run = ["{artifact}"]
+
+[targets.ts]
+product = true
+emit = "ts"
+extension = "ts"
+emit_threads = true
+run = ["node", "{case_dir}/main.js"]
+package_run = ["node", "{artifact}"]
+
+[domains]
+numerics = ["arithmetic", "comparison", "conversion", "bits", "integer"]
+text = ["text", "literal", "format", "regex"]
+collections = ["list", "map", "set", "sort", "reduction", "reduce", "range"]
+tensors = ["tensor", "vector"]
+types = ["type", "variant", "class", "generic", "binding", "words", "word-param", "pages", "page-param"]
+functions = ["function", "async"]
+control = ["branch", "loop", "jump", "logic", "error"]
+io = ["console", "endpoint"]
+gpu = ["kernel", "device"]
+program = ["package", "cli", "annotation", "testing", "comptime", "integration", "identifier", "keyword"]
+locales = ["locale"]
+simulations = ["simulation"]

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/schema_test.rs::rejects_inheritance_syntax_on_schema"
+locale = "la"
+diagnostics = ["E0311"]
+
++++ faber
+schema S sub T { }

@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::symbolic_lista_to_tensor_pin_rejects_element_mismatch"
+locale = "la"
+diagnostics = ["E1382"]
+
++++ faber
+functio college<magnitudo T, magnitudo D>(lista<numerus> plana) → tensor<f32, [T, D]> {
+    redde plana ↦ tensor<f32, [T, D]>
+}

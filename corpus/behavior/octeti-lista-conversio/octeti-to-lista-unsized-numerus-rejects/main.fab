@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_lista_conversio_test.rs::octeti_to_lista_unsized_numerus_rejects"
+locale = "la"
+diagnostics = ["E1347"]
+
++++ faber
+incipit { sit _ b ← |de ad| ↦ lista<numerus> }

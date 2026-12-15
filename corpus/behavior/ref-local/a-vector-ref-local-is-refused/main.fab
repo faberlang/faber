@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/ref_local_test.rs::a_vector_ref_local_is_refused"
+locale = "en"
+diagnostics = ["E0739"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let vf32[3] a ← [1.0, 2.0, 3.0] ↦ vf32[3]
+    ref vf32[3] b ← a
+    console.out ⇇ "§\n"(b[0])
+}

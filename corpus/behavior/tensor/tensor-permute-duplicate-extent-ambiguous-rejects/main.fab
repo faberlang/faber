@@ -1,0 +1,13 @@
++++ toml
+locale = "la"
+diagnostics = ["E1914"]
+
+[case.expect]
+check_only = true
+
++++ faber
+functio ambigua(tf32[2, 2, 3, 3] x) → tf32[3, 3, 2, 2] {
+    redde x.permuta<tf32[3, 3, 2, 2]>()
+}
+
+incipit { }

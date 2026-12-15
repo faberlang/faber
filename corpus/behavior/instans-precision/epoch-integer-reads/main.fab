@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let instant<ns> nano ← "1979-05-27T07:32:00.123456789Z" ↦ instant<ns>
+    let int ns ← nano ↦ int
+    console.out ⇇ "§\n"(ns)
+    let instant<ms> milli ← "1979-05-27T07:32:00.123456789Z" ↦ instant<ms>
+    let int ms ← milli ↦ int
+    console.out ⇇ "§\n"(ms)
+    let instant whole ← "1969-12-31T23:59:59Z" ↦ instant
+    let int s ← whole ↦ int
+    console.out ⇇ "§\n"(s)
+    let instant<ns> rebuilt ← ns ↦ instant<ns>
+    console.out ⇇ "§\n"(rebuilt ≡ nano)
+    console.out ⇇ "§\n"(rebuilt ↦ string)
+}
+
++++ text stdout
+296638320123456789
+296638320123
+-1
+true
+1979-05-27T07:32:00.123456789Z

@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::accepts_continue_through_plain_try_within_loop"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    itera ante 3 sit i {
+        fac {
+            perge
+        }
+    }
+}

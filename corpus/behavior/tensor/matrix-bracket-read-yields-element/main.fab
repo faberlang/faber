@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_bracket_test.rs::matrix_bracket_read_yields_element"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio cell(matrix<f32, [2, 2]> m, numerus r, numerus c) → f32 {
+    redde m[[r, c]]
+}

@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Verify a published build against the release branch before repairing its tag."""
+import argparse
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+loader = importlib.machinery.SourceFileLoader("release_validator", str(HERE / "validate-release-manifest"))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+validator = importlib.util.module_from_spec(spec)
+loader.exec_module(validator)
+
+
+def recover(repo, candidate, evidence, version):
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+
+    candidate = git("rev-parse", "--verify", candidate + "^{commit}")
+    receipts = sorted(evidence.glob("*.identity.json"))
+    if len(receipts) != 2:
+        raise ValueError("expected two published identity receipts")
+    targets = {"x86_64-unknown-linux-gnu", "aarch64-apple-darwin"}
+    seen, commits, archives = set(), set(), []
+    for path in receipts:
+        identity = json.loads(path.read_text())
+        target = identity["target"]
+        name = f"faber-v{version}-{target}.tar.gz"
+        if target not in targets or target in seen or identity["archive"] != name or identity["version"] != version:
+            raise ValueError("invalid published identity target, archive or version")
+        seen.add(target)
+        commit = identity["sourceCommit"]
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise ValueError("invalid build commit")
+        commits.add(commit)
+        archive = evidence / name
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != identity["archiveSha256"]:
+            raise ValueError("published archive digest mismatch")
+        with tarfile.open(archive, "r:gz") as tar:
+            members = [m for m in tar.getmembers() if m.name == "bin/faber"]
+            if len(members) != 1 or not members[0].isfile():
+                raise ValueError("archive must contain exactly one regular bin/faber")
+            if hashlib.sha256(tar.extractfile(members[0]).read()).hexdigest() != identity["binarySha256"]:
+                raise ValueError("published launcher digest mismatch")
+        archives.append(str(archive.resolve()))
+    if seen != targets or len(commits) != 1:
+        raise ValueError("published identities disagree on target or build commit")
+    build = commits.pop()
+    if candidate != build:
+        parents = git("rev-list", "--parents", "-n", "1", candidate).split()[1:]
+        if parents != [build] or git("diff", "--name-only", build, candidate) != "release-manifest.yaml":
+            raise ValueError("release branch is not the manifest-only pin of the published build")
+        old = validator.parse_manifest(git("show", f"{build}:release-manifest.yaml"))
+        new = validator.parse_manifest(git("show", f"{candidate}:release-manifest.yaml"))
+        old_packs = old["pinnedInputs"]["packs"]
+        new_packs = new["pinnedInputs"]["packs"]
+        for pack in old_packs:
+            if pack["name"] == "launcher" and pack["component"] == "faber" and pack["destination"] == "bin/faber":
+                pack["digest"] = next(p["digest"] for p in new_packs if p["name"] == "launcher" and p["component"] == "faber" and p["destination"] == "bin/faber")
+        # Regeneration can cross midnight and refresh the prepare date.
+        old["preparedAt"] = new["preparedAt"]
+        if old != new:
+            raise ValueError("pin commit changes more than the launcher digest and prepare date")
+    # Validate the exact branch tree, not the main checkout or the provisional build.
+    with tempfile.TemporaryDirectory() as temp:
+        tree = Path(temp) / "tree"
+        subprocess.run(["git", "-C", str(repo), "worktree", "add", "--quiet", "--detach", str(tree), candidate], check=True)
+        try:
+            errors = validator.validate_instance_file(tree / "release-manifest.yaml", expected_version=version, launcher_archives=archives)
+            if errors:
+                raise ValueError("; ".join(errors))
+        finally:
+            subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(tree)], check=True)
+    return candidate
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("repo", type=Path)
+    parser.add_argument("candidate")
+    parser.add_argument("evidence", type=Path)
+    parser.add_argument("version")
+    args = parser.parse_args()
+    try:
+        print(recover(args.repo.resolve(), args.candidate, args.evidence, args.version))
+    except (ValueError, KeyError, StopIteration, OSError, subprocess.CalledProcessError, tarfile.TarError) as exc:
+        print(f"release recovery refused: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

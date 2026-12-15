@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+category = "kernel"
+summary = "Handled rank-two reads check each shifted axis independently."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel gather(tensor<f32, [2, 3]> src, mut tensor<f32, [2, 3]> rows, mut tensor<f32, [2, 3]> cols) → void {
+    for from src at [i, j] thread lane let v {
+        rows[[i, j]] ← src.get([i + 1, j]) ⊥ 99.0
+        cols[[i, j]] ← src.get([i, j + 1]) ⊥ 88.0
+    }
+}
+
+main {
+    let tensor<f32, [2, 3]> src ← [[10.0, 11.0, 12.0], [20.0, 21.0, 22.0]] ↦ tensor<f32, [2, 3]>
+    mut tensor<f32, [2, 3]> rows ← tf32[2, 3] {}
+    mut tensor<f32, [2, 3]> cols ← tf32[2, 3] {}
+
+    do device {
+        gather(src, mut rows, mut cols)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    # Tensor display is flat; construct rows to check each coordinate explicitly.
+    console.out ⇇ "§\n"([[rows[[0, 0]], rows[[0, 1]], rows[[0, 2]]], [rows[[1, 0]], rows[[1, 1]], rows[[1, 2]]]])
+    console.out ⇇ "§\n"([[cols[[0, 0]], cols[[0, 1]], cols[[0, 2]]], [cols[[1, 0]], cols[[1, 1]], cols[[1, 2]]]])
+}
+
++++ text stdout
+[[20.0, 21.0, 22.0], [99.0, 99.0, 99.0]]
+[[11.0, 12.0, 88.0], [21.0, 22.0, 88.0]]

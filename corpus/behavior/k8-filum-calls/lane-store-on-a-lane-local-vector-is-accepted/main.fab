@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/k8_filum_calls_test.rs::lane_store_on_a_lane_local_vector_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio k(de tensor<vector<f32, [4]>, [4]> state, varia tensor<vector<f32, [4]>, [4]> out) → vacuum {
+    itera ex state apud [i] filum lane sit c {
+        varia vector<f32, [4]> s ← c
+        s[1] ← 0.0
+        out[i] ← s
+    }
+}
+
+incipit {
+}

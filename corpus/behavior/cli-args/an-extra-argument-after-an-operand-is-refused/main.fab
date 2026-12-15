@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case]
+args = ["first", "extra"]
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = ["unexpected operand 'extra'", "Usage: tool"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ cli { name = "tool" }
+@ operand { type = string, binding = name }
+main args args {
+    console.out ⇇ "§\n"(args.name)
+}

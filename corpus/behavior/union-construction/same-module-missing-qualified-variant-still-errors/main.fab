@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_construction_test.rs::same_module_missing_qualified_variant_still_errors"
+locale = "la"
+diagnostics = ["E0512"]
+
++++ faber
+importa ex "norma:console"
+
+discretio Eventum { Ictus, Sonitus }
+
+incipit {
+    sit Eventum a ← finge Eventum.Perculsus { } ∷ Eventum
+    console.out ⇇ "§\n"( a)
+}

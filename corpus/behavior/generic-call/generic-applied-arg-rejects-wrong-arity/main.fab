@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::generic_applied_arg_rejects_wrong_arity"
+locale = "la"
+diagnostics = ["E1700"]
+
++++ faber
+typus Box<magnitudo N> = vector<f32, [N]>
+functio wrong(Box<3, 4> value) → Box<3, 4> {
+    redde value
+}
+
+incipit { tacet }

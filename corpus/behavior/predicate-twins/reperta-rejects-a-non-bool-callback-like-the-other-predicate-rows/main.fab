@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/predicate_twins_test.rs::reperta_rejects_a_non_bool_callback_like_the_other_predicate_rows"
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+functio numeric(numerus d) → numerus {
+    redde d
+}
+
+functio bad(lista<numerus> xs) → numerus ∪ nihil {
+    redde xs.reperta(numeric)
+}

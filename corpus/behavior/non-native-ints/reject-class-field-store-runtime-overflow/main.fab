@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "does not fit in `unsigned[6]`"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A run-time value outside a non-native integer class field's K-bit range
+# is the implicit-store trap at the field write, not a recoverable
+# conversion.
+class Meter {
+    mut unsigned[6] hour
+}
+
+main {
+    mut Meter m ← Meter { hour = 1 }
+    let inf big ← 70
+    m.hour ← big
+    console.out ⇇ "§\n"(m.hour)
+}

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/expr_test.rs::up_tack_default_on_non_call_non_conversion_is_rejected"
+locale = "la"
+diagnostics = ["E0394"]
+
++++ faber
+a ← b ⊥ c

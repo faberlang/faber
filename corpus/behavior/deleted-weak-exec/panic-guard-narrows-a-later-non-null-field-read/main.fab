@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/radix-hir-rust/src/narrow_shadow_emit_test.rs::panic_guard_narrows_a_later_non_null_field_read"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "missing"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A panicking none-guard narrows the value, so the later non-null field read
+# sees the present value; the absent case dies at the guard.
+class Frame {
+    let int data
+}
+
+fn read(Frame ∪ none result) → int {
+    if result ⊨ none {
+        panic "missing"
+    }
+
+    let int value ← result!data
+    return value
+}
+
+main {
+    console.out ⇇ "§\n"( read(Frame { data = 7 }))
+    console.out ⇇ "§\n"( read(null))
+}
+
++++ text stdout
+7

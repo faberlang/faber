@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/rounding_conversio_test.rs::convert_assign_rounding_hint_is_refused_off_the_float_to_integer_pairing"
+locale = "la"
+diagnostics = ["E1362"]
+
++++ faber
+functio r(i64 n) → i32 { sit i32 a ↤ n via floor ⊥ 0 redde a }

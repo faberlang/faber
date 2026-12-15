@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/scalar_order_test.rs::textus_bindings_whole_string_order_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio prior(textus left, textus right) → bivalens {
+    redde left ≺ right
+}

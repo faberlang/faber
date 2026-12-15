@@ -1,0 +1,10 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio doubled(lista<numerus> s) → lista<numerus> {
+    redde s.mappata(functio (numerus n) ∴ n * 2)
+}

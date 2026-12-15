@@ -1,0 +1,38 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_bare_whole_alias_arm_on_a_nan_payload_matches_variant"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+union Ev {
+    Hit {
+        f64 f
+    },
+    Quiet
+}
+
+fn nan_value(f64 x) → f64 {
+    return x / 0.0
+}
+
+fn describe(Ev e) → int {
+    match e {
+        case Hit as whole {
+            return 1
+        }
+        case Quiet {
+            return 0
+        }
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(describe(variant Hit { f = nan_value(0.0) } ∷ Ev))
+}
+
++++ text stdout
+1

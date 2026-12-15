@@ -1,0 +1,21 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(numerus solum) → numerus {
+    redde solum
+}
+
+incipit {
+    sit numerus solum ← 1
+    sit numerus y ← solum + 1
+    console.out ⇇ "§\n"(f(y))
+}
+
++++ text stdout
+2

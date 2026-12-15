@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::verte_ascription_rejects_runtime_narrowing_into_sized_numerus"
+locale = "la"
+diagnostics = ["E1392"]
+
++++ faber
+functio probe(numerus n) → u8 {
+    redde n ∷ u8
+}

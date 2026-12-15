@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-module/src/mir/itera_apud_indexed_test.rs::map_at_binds_key_and_value"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# The `apud` name is exactly what goes in the index brackets to get the
+# element back: over a tabula it binds the key. Map iteration order is
+# unspecified, so the case asserts per-key facts, not line order.
+
++++ faber test
+probandum "map apud binds key and value" {
+    proba "the key fetches the value at every row" {
+        varia tabula<textus, numerus> m ← vacua
+        m["alpha"] ← 1
+        m["beta"] ← 2
+        varia numerus total ← 0
+        itera ex m apud [k] sit v {
+            adfirma m[k] ≡ v
+            total ← total + v
+        }
+        adfirma total ≡ 3
+        adfirma m["alpha"] ≡ 1
+        adfirma m["beta"] ≡ 2
+    }
+}

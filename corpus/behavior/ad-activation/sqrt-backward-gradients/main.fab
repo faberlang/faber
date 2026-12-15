@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+summary = "The generated tensor sqrt backward companion computes gradients through clif-jit."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Device coverage, recorded separately: the corpus run judges this case on
+# `--target clif-jit --device cpu`; GPU execution of the sqrt backward
+# companion was not run.
+@ radix { lane = "air" }
+@ radix backward "sqrt_sum_backward"
+fn sqrt_sum(tensor<f32, [3]> x) → f32 {
+    return x.sqrt().sum()
+}
+
+main {
+    let tensor<f32, [3]> x ← [1.0, 4.0, 16.0] ↦ tensor<f32, [3]>
+    let _ grads ← sqrt_sum_backward(x, null, 1.0)
+    let tensor<f32, [3]> dx ← grads[0]
+    console.out ⇇ "§\n"(dx[[0]])
+    console.out ⇇ "§\n"(dx[[1]])
+    console.out ⇇ "§\n"(dx[[2]])
+}
+
++++ text stdout
+0.5
+0.25
+0.125

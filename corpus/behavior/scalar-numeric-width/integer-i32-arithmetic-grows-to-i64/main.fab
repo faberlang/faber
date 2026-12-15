@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/scalar_numeric_width_test.rs::integer_i32_arithmetic_grows_to_i64"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio add(i32 x, i32 y) → i64 {
+    redde x + y
+}

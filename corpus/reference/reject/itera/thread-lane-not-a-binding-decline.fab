@@ -1,0 +1,23 @@
++++ toml
+embed = true
+term = "itera"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "itera_stmt", "itera_clause", "apud_clause", "filum_clause", "sit_decl"]
+category = "loop"
+canonical = false
+summary = "The `thread lane` directive binds no name: a body read of `lane` finds no symbol and rejects with SEM001:unknown_identifier."
+syntax = "for from <xs> thread lane let v { let w ← lane }"
+related = ["ex", "itera", "filum", "lane"]
+locale = "en"
+diagnostics = ["E0510"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+fn no_lane_name_in_the_body(list<int> xs) → void {
+    for from xs thread lane let v {
+        let int w ← lane
+    }
+}

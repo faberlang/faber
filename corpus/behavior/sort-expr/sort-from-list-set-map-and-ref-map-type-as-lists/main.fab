@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/sort_expr_test.rs::sort_from_list_set_map_and_ref_map_type_as_lists"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(lista<numerus> xs, copia<textus> s, tabula<textus, numerus> m) → vacuum {
+    sit lista<numerus> a ← ordinata via ascendens ex xs
+    sit lista<textus> b ← ordinata via descendens ex s
+    sit lista<numerus> c ← ordinata via ascendens ex m
+    sit lista<textus> d ← ordinata via descendens de m
+}

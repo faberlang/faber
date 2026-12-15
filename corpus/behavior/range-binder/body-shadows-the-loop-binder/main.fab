@@ -1,0 +1,29 @@
++++ toml
+origin = "crates/radix-hir-ts/src/stmt_test.rs::exact_range_body_shadows_binder_in_a_separate_lexical_scope"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A range loop whose body declares a binding with the binder's own name: the
+# body sees its own value, and the next iteration still gets the next count.
+main {
+    mut int total ← 0
+
+    for exclusive 3 let i {
+        let int i ← 5
+        total ← total + i
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"(total)
+}
+
++++ text stdout
+5
+5
+5
+15

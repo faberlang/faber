@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+diagnostics = ["E1960"]
+
+[routes]
+host = "@demo/host"
+
++++ faber
+answer 'host:greet' (string name) external → string
+
+answer 'host:greet' (int count) → string {
+    return "wrong"
+}
+
+main {
+    let _ ? ← call 'host:greet' ("faber")
+}

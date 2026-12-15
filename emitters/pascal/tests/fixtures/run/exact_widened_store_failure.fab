@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+
++++ faber
+fn overflow(int x) → int {
+    return (x + 1) - 0
+}
+
+main {
+    print overflow(9223372036854775807)
+}

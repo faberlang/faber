@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/faber/src/package_test.rs::package_mir_cli_rejects_unparsed_arguments_for_root_entry"
+locale = "en"
+
+[case]
+args = ["extra"]
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = ["unexpected operand 'extra'", "Usage: tool"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ cli { name = "tool" }
+main args args {
+    console.out ⇇ "§\n"("ran")
+}
+
++++ text stdout

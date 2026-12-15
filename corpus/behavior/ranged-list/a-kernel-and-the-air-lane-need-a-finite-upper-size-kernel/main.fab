@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/ranged_list_test.rs::a_kernel_and_the_air_lane_need_a_finite_upper_size"
+locale = "en"
+diagnostics = ["E0694"]
+
++++ faber
+import from "norma:console"
+
+# A kernel unrolls every slot up to the maximum, so `size …∞` is refused
+# by name there.
+@ kernel
+@ public
+fn launch(list<int, [1 … ∞]> xs, u32 lane) → void {
+}
+main { console.out ⇇ "§\n"( 1) }

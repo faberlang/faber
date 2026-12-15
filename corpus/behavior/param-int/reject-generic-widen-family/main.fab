@@ -1,0 +1,11 @@
++++ toml
+origin = "symbolic integer signedness"
+locale = "en"
+diagnostics = ["E0877", "E1040"]
+
++++ faber
+fn change_family<size W>(signed[W] x) → unsigned[W + 1] {
+    return x
+}
+
+main {}

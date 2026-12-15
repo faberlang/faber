@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/tensor_fill_test.rs::option_wrapped_temp_keeps_the_bound_posture"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Binding the fill result as an optional is the bound form: the result is a
+# fresh tensor and the source keeps its values, even when the source is `mut`.
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    mut tf32[2, 2] t ← flat ↦ tensor<f32, [2, 2]>
+    let tf32[2, 2] ∪ none maybe ← t.fill(0.0)
+    console.out ⇇ "§\n"(t.flatten())
+    console.out ⇇ "§\n"(maybe ⊨ none)
+    console.out ⇇ "§\n"(maybe!flatten())
+}
+
++++ text stdout
+[1.0, 2.0, 3.0, 4.0]
+false
+[0.0, 0.0, 0.0, 0.0]

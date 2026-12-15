@@ -1,0 +1,23 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+fixum signatus[7] narrow_min = i7.MIN
+fixum insignatus[5] narrow_max = u5.MAX
+
+functio minimum<signatus I>(I valor) → I {
+    redde I.MIN
+}
+
+functio maximum<insignatus U>(U valor) → U {
+    fixum U limit = U.MAX
+    redde limit
+}
+
+functio infinitum<fractus F>(F valor) → F {
+    fixum F limit = F.INFINITY
+    redde limit
+}

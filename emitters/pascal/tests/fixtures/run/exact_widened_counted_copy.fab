@@ -1,0 +1,42 @@
++++ toml
+locale = "en"
+
++++ faber
+fn sum_to(int n) → int {
+    mut int total ← 0
+
+    for range 1 ‥ n + 1 let i {
+        total ← total + i
+    }
+
+    return total
+}
+
+fn factorial(int n) → int {
+    if n ≼ 1 then return 1
+
+    return n * factorial(n - 1)
+}
+
+fn half(int n) → int {
+    return n / 2
+}
+
+main {
+    print "sums and factorials"
+    print sum_to(10)
+    print factorial(10)
+    print half(0 - 7)
+    print 7 ÷ 2
+    print half(7) % 2
+    print 1.5 + 2.0
+}
+
++++ text stdout
+sums and factorials
+55
+3628800
+-4
+3.5
+1
+3.5

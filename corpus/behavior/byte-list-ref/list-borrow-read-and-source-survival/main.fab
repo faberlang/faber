@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+fn inspect(ref list<b8> bytes) → void {
+    console.out ⇇ "§\n"(bytes.length())
+    console.out ⇇ "§\n"(bytes[0] ↦ u8)
+    console.out ⇇ "§\n"(bytes[2] ↦ u8)
+}
+
+main {
+    let list<b8> bytes ← |01 80 ff|
+    inspect(bytes)
+    console.out ⇇ "§\n"(bytes[1] ↦ u8)
+    inspect(bytes)
+}
+
++++ text stdout
+3
+1
+255
+128
+3
+1
+255

@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bounded_lista_test.rs::bounded_lista_parameter_widening_stays_explicit"
+locale = "la"
+diagnostics = ["E0825"]
+
++++ faber
+importa ex "norma:console"
+
+functio consume(lista<numerus, [3]> xs) → vacuum { console.out ⇇ "§\n"( xs) }
+incipit {
+    sit lista<numerus, [2]> pair ← [1, 2]
+    consume(pair)
+}

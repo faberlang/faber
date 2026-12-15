@@ -1,0 +1,60 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Element-list conversions: `list<uK> ↦ tensor<uK, [R, C]>` packs
+# row-major with K-bit range checks, and `tensor<uK> ↦ list<uK>` unpacks
+# sign-extended elements in row-major order.
+main {
+    let list<unsigned[6]> xs ← [0, 63, 1, 62, 31, 32, 5, 6, 9, 10, 11, 12]
+    let tensor<unsigned[6], [3, 4]> t ← xs ↦ tensor<unsigned[6], [3, 4]>
+    console.out ⇇ "§\n"(t[[0, 1]])
+    console.out ⇇ "§\n"(t[[1, 0]])
+    console.out ⇇ "§\n"(t[[2, 3]])
+
+    let list<unsigned[6]> back ← t ↦ list<unsigned[6]>
+    console.out ⇇ "§\n"(back[1])
+    console.out ⇇ "§\n"(back[4])
+    console.out ⇇ "§\n"(back[11])
+
+    # Signed elements keep two's complement through both directions.
+    let list<signed[4]> ss ← [7, -8, -1, 0]
+    let tensor<signed[4], [2, 2]> st ← ss ↦ tensor<signed[4], [2, 2]>
+    console.out ⇇ "§\n"(st[[0, 1]])
+    console.out ⇇ "§\n"(st[[1, 0]])
+    let list<signed[4]> sb ← st ↦ list<signed[4]>
+    console.out ⇇ "§\n"(sb[1])
+    console.out ⇇ "§\n"(sb[2])
+
+    # Wide elements exercise multi-word straddles through the element path.
+    let list<unsigned[34]> ws ← [1, 17179869183, 3]
+    let tensor<unsigned[34], [3]> wt ← ws ↦ tensor<unsigned[34], [3]>
+    console.out ⇇ "§\n"(wt[[1]])
+    let list<unsigned[34]> wb ← wt ↦ list<unsigned[34]>
+    console.out ⇇ "§\n"(wb[1])
+
+    # A zero-extent tensor unpacks to an empty element list.
+    let tensor<unsigned[6], [0, 4]> z ← tensor<unsigned[6], [0, 4]> {}
+    let list<unsigned[6]> ze ← z ↦ list<unsigned[6]>
+    console.out ⇇ "§\n"(ze.get(0 ↦ u64) coalesce 0)
+}
+
++++ text stdout
+63
+31
+12
+63
+31
+12
+-8
+-1
+-8
+-1
+17179869183
+17179869183
+0

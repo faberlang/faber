@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/radix-hir-rust/src/expr/bytes_list_regroup_emit_test.rs::primitive_bytes_regrouping_matches_array_emission_at_every_width"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The same regrouping at 64 bits and for floats: 1.0 and 2.0 as f32 pieces
+# (3f800000, 40000000) and as an f64 (3ff0000000000000).
+main {
+    let list<b8> raw ← |01 02 03 04 05 06 07 08|
+    console.out ⇇ "§\n"(raw ↦ list<u64> via le)
+    console.out ⇇ "§\n"(raw ↦ list<u64> via be)
+    console.out ⇇ "§\n"(raw ↦ list<i64> via be)
+    console.out ⇇ "§\n"(|00 00 80 3f 00 00 00 40| ↦ list<f32> via le)
+    console.out ⇇ "§\n"(|3f 80 00 00 40 00 00 00| ↦ list<f32> via be)
+    console.out ⇇ "§\n"(|3f f0 00 00 00 00 00 00| ↦ list<f64> via be)
+    console.out ⇇ "§\n"(|00 00 00 00 00 00 f0 3f| ↦ list<f64> via le)
+    console.out ⇇ "§\n"(raw ↦ list<b64> via be)
+}
+
++++ text stdout
+[578437695752307201]
+[72623859790382856]
+[72623859790382856]
+[1.0, 2.0]
+[1.0, 2.0]
+[1.0]
+[1.0]
+[0x0102030405060708]

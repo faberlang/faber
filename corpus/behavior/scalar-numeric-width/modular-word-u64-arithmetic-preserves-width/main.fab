@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/scalar_numeric_width_test.rs::modular_word_u64_arithmetic_preserves_width"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio add(modulus<u64> x, modulus<u64> y) → modulus<u64> {
+    redde x + y
+}

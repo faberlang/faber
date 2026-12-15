@@ -1,0 +1,9 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ faber obsoletum { ex = "1", ratio = "old", pro = "new", finis = "hyginus" }
+functio old() { }

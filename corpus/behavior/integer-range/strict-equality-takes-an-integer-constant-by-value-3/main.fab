@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/integer_range_test.rs::strict_equality_takes_an_integer_constant_by_value"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio p(u8 a) → bivalens {
+    redde a ≡ 300
+}

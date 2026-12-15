@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/air_purity_test.rs::air_lane_admits_inline_recovery_conversio_inside_handler_region"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ radix { lane = "air" }
+functio in_region(textus s, bivalens bad) → numerus {
+    fac {
+        si bad {
+            iace "x"
+        }
+
+        sit numerus v ← s ↦ numerus ⊥ 0
+        redde v
+    }
+    cape err {
+        redde 1
+    }
+}

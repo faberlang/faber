@@ -1,0 +1,23 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio accipe() fiet → textus {
+    redde "paratum"
+}
+
+incipit fiet {
+    sit textus v ← exspecta accipe()
+    sit textus w ← exspecta (accipe())
+    console.out ⇇ "§\n"(v)
+    console.out ⇇ "§\n"(w)
+}
+
++++ text stdout
+paratum
+paratum

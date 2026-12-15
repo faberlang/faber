@@ -1,0 +1,6 @@
++++ toml
+locale = "la"
+diagnostics = ["E0141"]
+
++++ faber
+functio usa(Heap<numerus, via ∑> x) → vacuum {}

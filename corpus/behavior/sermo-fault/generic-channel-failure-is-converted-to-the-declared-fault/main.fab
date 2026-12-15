@@ -1,0 +1,59 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/sermo_fault_test.rs::generic_channel_failure_is_converted_to_the_declared_fault"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The same conversion row serves a generic `read<T>`: the failure channel
+# carries the record and the catch still binds the declared fault.
+union Fault {
+    NotFound {
+        string path
+    },
+    Other
+}
+
+@ conversion
+fn fault_from(value raw) → Fault {
+    do {
+        let map<string, value> record ← raw ↦ map<string, value>
+        let string kind ← record["kind"] ↦ string
+        let string path ← record["path"] ↦ string
+
+        if kind ≡ "NotFound" then return variant NotFound { path = path }
+
+        return variant Other
+    }
+    catch err {
+        return variant Other
+    }
+}
+
+@ radix { param = T, allowed = string, allowed = list<string>, allowed = list<b8> }
+fn read<T>(string p) → T ⇥ Fault {
+    return call 'solum:lege' (p) ↦ T
+}
+
+main {
+    do {
+        let string text ← read<string>("/nonexistent/341d49e1-5/sermo-fault-generic.txt")
+        console.out ⇇ "§\n"(text)
+    }
+    catch err {
+        match err {
+            case NotFound let path {
+                console.out ⇇ "§\n"(path)
+            }
+            case Other {
+                console.out ⇇ "§\n"("other")
+            }
+        }
+    }
+}
+
++++ text stdout
+/nonexistent/341d49e1-5/sermo-fault-generic.txt

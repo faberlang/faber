@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Event {
+    mut instant when
+}
+
+main {
+    let value valid ← { "when": "1979-05-27T07:32:00Z" } ↦ value
+    let Event fallback ← valid ↦ Event
+    let value invalid ← { "when": "not-a-time" } ↦ value
+    let Event result ← invalid ↦ Event ⊥ fallback
+    console.out ⇇ "§\n"(result.when ↦ string)
+}
+
++++ text stdout
+1979-05-27T07:32:00Z

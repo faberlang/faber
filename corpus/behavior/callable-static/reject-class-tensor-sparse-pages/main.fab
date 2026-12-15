@@ -1,0 +1,35 @@
++++ toml
+origin = "issue 12512"
+locale = "en"
+diagnostics = ["E1809"]
+
++++ faber
+class Box {
+    let int x
+}
+
+fn mk_box(int v) static → Box {
+    return Box { x ← v }
+}
+
+fn mk_ten() static → tf32[4] {
+    return tf32[4] {}
+}
+
+fn mk_sparse() static → sparse<f32, [4]> {
+    return empty
+}
+
+fn mk_pages(list<words[32], [32]> ws) static → pages[1] {
+    return ws ↦ pages[1]
+}
+
+fn fmt_str(int v) static → string {
+    return "v=§"(v)
+}
+
+fn concat_str(string a, string b) static → string {
+    return a + b
+}
+
+main {}

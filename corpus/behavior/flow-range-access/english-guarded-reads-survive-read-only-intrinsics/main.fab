@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/flow_range_access_test.rs::english_guarded_reads_survive_read_only_intrinsics"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn pick(list<int> xs, int i) → int {
+    if i ≺ 0 or i ≽ xs.length() {
+        panic "out of range"
+    }
+
+    let int first ← xs.at(i)
+    let int length ← xs.slice(i, xs.length()).length()
+    return first + xs.at(i) + length
+}

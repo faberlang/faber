@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
++++ faber
+# Float constants exported from a module: finite values, including a negative
+# zero, which the importing module reads selectively.
+@ public
+const f64 NEGATIVE_ZERO = -0.0
+
+@ public
+const f64 HALF = 0.5
+
+@ public
+const f64 HUGE = 1.7976931348623157e308
+
+@ public
+const f32 SMALL = 0.25

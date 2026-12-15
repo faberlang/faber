@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "128 does not fit in `i8` (declaration of `result`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn narrow(i8 input) → i8 {
+    let i8 result ← ((input ↦ i128) + 1).maximum(-128)
+    return result
+}
+
+main {
+    console.out ⇇ "§\n"(narrow(126))
+    console.out ⇇ "§\n"(narrow(127))
+}
+
++++ text stdout
+127

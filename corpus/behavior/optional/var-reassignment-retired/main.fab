@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+diagnostics = ["E0324"]
+
++++ faber
+import from "norma:console"
+
+main {
+    var int ∪ none changing ← 2
+    changing ← null
+    console.out ⇇ "§\n"(changing coalesce 7)
+    changing ← 9
+    console.out ⇇ "§\n"(changing coalesce 7)
+}

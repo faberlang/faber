@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/itera_inf_test.rs::a_bounded_start_against_an_inf_end_joins_to_inf"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let i32 a ← 5
+    let inf hi ← 7
+
+    for range a ‥ hi let m {
+        console.out ⇇ "§\n"(m)
+    }
+}
+
++++ text stdout
+5
+6

@@ -1,0 +1,14 @@
++++ toml
+locale = "la"
+diagnostics = ["E0992"]
+
++++ faber
+# A conversion that carries a fallback gives the scan term an alternate exit,
+# which is not the total term a scan admits: the named refusal is kept.
+@ nucleum
+@ publica
+functio summa(tensor<i32, [4]> xs) → tensor<f32, [4]> {
+    redde scan via summa ex xs apud [i] order ascendens filum lane sit value ↦ f32 ⊥ 0.0 {
+        redde value
+    }
+}

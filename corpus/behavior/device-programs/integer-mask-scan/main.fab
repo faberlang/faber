@@ -1,0 +1,197 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel scan_000(ti32[1100] xs) → ti32[1100] {
+    return scan via sum from xs at [i] order asc thread lane let value {
+        return value
+    }
+}
+
+@ public
+kernel scan_001(ti32[1100] xs) → ti32[1100] {
+    return scan via sum total exclusive from xs at [i] order asc thread lane let value {
+        return value
+    }
+}
+
+@ public
+kernel scan_010(ti32[1100] xs) → ti32[1100] {
+    return scan via sum from xs at [i] order desc thread lane let value {
+        return value
+    }
+}
+
+@ public
+kernel scan_011(ti32[1100] xs) → ti32[1100] {
+    return scan via sum total exclusive from xs at [i] order desc thread lane let value {
+        return value
+    }
+}
+
+@ public
+kernel scan_100(ti32[1100] xs) → ti32[1100] {
+    return scan via sum from xs at [i] per (i % 2) order asc thread lane let value {
+        return value
+    }
+}
+
+@ public
+kernel scan_101(ti32[1100] xs) → ti32[1100] {
+    return scan via sum total exclusive from xs at [i] per (i % 2) order asc thread lane let value {
+        return value
+    }
+}
+
+@ public
+kernel scan_110(ti32[1100] xs) → ti32[1100] {
+    return scan via sum from xs at [i] per (i % 2) order desc thread lane let value {
+        return value
+    }
+}
+
+@ public
+kernel scan_111(ti32[1100] xs) → ti32[1100] {
+    return scan via sum total exclusive from xs at [i] per (i % 2) order desc thread lane let value {
+        return value
+    }
+}
+
+main {
+    for range 0 ‥ 4 let pattern {
+        mut ti32[1100] xs ← ti32[1100] {}
+
+        for range 0 ‥ 1100 let i {
+            if pattern ≡ 1 and i ≡ 1024 { xs[[i]] ← 1 }
+
+            if pattern ≡ 2 { xs[[i]] ← 1 }
+
+            if pattern ≡ 3 and i % 2 ≡ 0 { xs[[i]] ← 1 }
+        }
+
+        let ti32[1100] out_scan_000 ← scan_000(xs)
+        mut i32 a_scan_000 ← 0
+
+        for range 0 ‥ 1100 let j {
+            let i32 i ← j
+            a_scan_000 ← a_scan_000 + xs[[i]]
+
+            if out_scan_000[[i]] ≢ a_scan_000 { panic "incorrect offset" }
+        }
+
+        let ti32[1100] out_scan_001 ← scan_001(xs)
+        mut i32 a_scan_001 ← 0
+
+        for range 0 ‥ 1100 let j {
+            let i32 i ← j
+
+            if out_scan_001[[i]] ≢ a_scan_001 { panic "incorrect offset" }
+
+            a_scan_001 ← a_scan_001 + xs[[i]]
+        }
+
+        let ti32[1100] out_scan_010 ← scan_010(xs)
+        mut i32 a_scan_010 ← 0
+
+        for range 0 ‥ 1100 let j {
+            let i32 i ← 1099 - j
+            a_scan_010 ← a_scan_010 + xs[[i]]
+
+            if out_scan_010[[i]] ≢ a_scan_010 { panic "incorrect offset" }
+        }
+
+        let ti32[1100] out_scan_011 ← scan_011(xs)
+        mut i32 a_scan_011 ← 0
+
+        for range 0 ‥ 1100 let j {
+            let i32 i ← 1099 - j
+
+            if out_scan_011[[i]] ≢ a_scan_011 { panic "incorrect offset" }
+
+            a_scan_011 ← a_scan_011 + xs[[i]]
+        }
+
+        let ti32[1100] out_scan_100 ← scan_100(xs)
+        mut i32 a_scan_100 ← 0
+        mut i32 b_scan_100 ← 0
+
+        for range 0 ‥ 1100 let j {
+            let i32 i ← j
+
+            if i % 2 ≡ 0 {
+                a_scan_100 ← a_scan_100 + xs[[i]]
+
+                if out_scan_100[[i]] ≢ a_scan_100 { panic "incorrect offset" }
+            } else {
+                b_scan_100 ← b_scan_100 + xs[[i]]
+
+                if out_scan_100[[i]] ≢ b_scan_100 { panic "incorrect offset" }
+            }
+        }
+
+        let ti32[1100] out_scan_101 ← scan_101(xs)
+        mut i32 a_scan_101 ← 0
+        mut i32 b_scan_101 ← 0
+
+        for range 0 ‥ 1100 let j {
+            let i32 i ← j
+
+            if i % 2 ≡ 0 {
+                if out_scan_101[[i]] ≢ a_scan_101 { panic "incorrect offset" }
+
+                a_scan_101 ← a_scan_101 + xs[[i]]
+            } else {
+                if out_scan_101[[i]] ≢ b_scan_101 { panic "incorrect offset" }
+
+                b_scan_101 ← b_scan_101 + xs[[i]]
+            }
+        }
+
+        let ti32[1100] out_scan_110 ← scan_110(xs)
+        mut i32 a_scan_110 ← 0
+        mut i32 b_scan_110 ← 0
+
+        for range 0 ‥ 1100 let j {
+            let i32 i ← 1099 - j
+
+            if i % 2 ≡ 0 {
+                a_scan_110 ← a_scan_110 + xs[[i]]
+
+                if out_scan_110[[i]] ≢ a_scan_110 { panic "incorrect offset" }
+            } else {
+                b_scan_110 ← b_scan_110 + xs[[i]]
+
+                if out_scan_110[[i]] ≢ b_scan_110 { panic "incorrect offset" }
+            }
+        }
+
+        let ti32[1100] out_scan_111 ← scan_111(xs)
+        mut i32 a_scan_111 ← 0
+        mut i32 b_scan_111 ← 0
+
+        for range 0 ‥ 1100 let j {
+            let i32 i ← 1099 - j
+
+            if i % 2 ≡ 0 {
+                if out_scan_111[[i]] ≢ a_scan_111 { panic "incorrect offset" }
+
+                a_scan_111 ← a_scan_111 + xs[[i]]
+            } else {
+                if out_scan_111[[i]] ≢ b_scan_111 { panic "incorrect offset" }
+
+                b_scan_111 ← b_scan_111 + xs[[i]]
+            }
+        }
+    }
+
+    console.out ⇇ "ok\n"
+}
+
++++ text stdout
+ok

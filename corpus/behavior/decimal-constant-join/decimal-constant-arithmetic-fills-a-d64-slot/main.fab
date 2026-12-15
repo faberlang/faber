@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-module/src/mir/decimal_constant_join_test.rs::decimal_constant_arithmetic_fills_a_d64_slot"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# An untyped constant arithmetic result joins by exact value into a `d64` slot.
+incipit {
+    sit d64 e ← 0.1 + 0.2
+    console.out ⇇ "§\n"(e)
+}
+
++++ text stdout
+0.3

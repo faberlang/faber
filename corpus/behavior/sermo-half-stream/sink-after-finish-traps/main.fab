@@ -1,0 +1,19 @@
++++ toml
+locale = "la"
+
+[build]
+target = "rust"
+
+[case.expect]
+exit = 70
+stderr_contains = "send half-stream is closed"
+
++++ faber
+incipit {
+    sit sermo s ← ad 'runtime:echo' ("salve")
+    sit meus<textus> m ← s.meus<textus>()
+    sit status clausum ← m.fini()
+    m.sink("value")
+}
+
++++ text stdout

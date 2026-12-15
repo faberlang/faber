@@ -1,0 +1,56 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Copies of both bounded container families remain independent after a move.
+main {
+    do {
+        mut queue<int, [4]> q ← empty
+        q.append(1)
+        mut queue<int, [4]> qc ← copy q
+        mut queue<int, [4]> qm ← own q
+        qc.append(2)
+        qm.append(3)
+
+        for from qc let item {
+            console.out ⇇ "§\n"(item)
+        }
+
+        for from qm let item {
+            console.out ⇇ "§\n"(item)
+        }
+
+        mut stack<int, [4]> s ← empty
+        s.append(4)
+        mut stack<int, [4]> sc ← copy s
+        mut stack<int, [4]> sm ← own s
+        sm.append(5)
+        sc.append(6)
+
+        for from sc let item {
+            console.out ⇇ "§\n"(item)
+        }
+
+        for from sm let item {
+            console.out ⇇ "§\n"(item)
+        }
+    }
+    catch err {
+        console.out ⇇ "§\n"("unexpected capacity error")
+    }
+}
+
++++ text stdout
+1
+2
+1
+3
+6
+4
+5
+4

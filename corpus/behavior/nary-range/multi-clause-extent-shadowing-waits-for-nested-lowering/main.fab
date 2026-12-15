@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/nary_range_test.rs::multi_clause_extent_shadowing_waits_for_nested_lowering"
+locale = "la"
+diagnostics = ["E0930"]
+
++++ faber
+importa ex "norma:console"
+
+functio shadow(numerus m, numerus k) → vacuum {
+    itera ante m, ante k sit i, k {
+        console.out ⇇ "§\n"(i)
+    }
+}

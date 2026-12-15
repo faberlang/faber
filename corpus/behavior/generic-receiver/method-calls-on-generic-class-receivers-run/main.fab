@@ -1,0 +1,46 @@
++++ toml
+origin = "crates/radix-module/src/mir/generic_receiver_call_test.rs"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+# A method call on a value of an instantiated generic class runs: the
+# receiver is `Applied(class, args)` while the method's `self` parameter is
+# the bare class.
+@ public
+class Box<size N> {
+    mut vector<f32, [N]> minima
+
+    fn scalar() → f32 {
+        return 1.5
+    }
+}
+
+@ public
+class Cista<T> {
+    mut T item
+
+    fn put(T value) → void {
+        self.item ← value
+    }
+
+    fn get() → T {
+        return self.item
+    }
+}
+
++++ faber test
+test "method call on a size parameter class runs" {
+    let vector<f32, [3]> v ← [1.0, 2.0, 3.0] ↦ vector<f32, [3]>
+    let Box<3> b ← Box { minima = v }
+    assert b.scalar() ≅ 1.5
+}
+
+test "method calls on a type parameter class run with result substitution" {
+    let Cista<int> b ← Cista { item = 7 }
+    b.put(41)
+    let int x ← b.get()
+    assert x ≡ 41
+}

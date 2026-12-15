@@ -1,0 +1,51 @@
++++ toml
+locale = "en"
+category = "device-program"
+summary = "One-row and rank-one matrix products run through the device program on CPU."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn fill2<size M, size N>(mut tensor<f32, [M, N]> x) → void {
+    for from x at [r, c] thread lane let old {
+        x[[r, c]] ← (r + c + 1) ↦ f32
+    }
+}
+
+@ kernel
+@ public
+fn aggregate(tensor<f32, [4, 16]> h, tensor<f32, [1, 4]> h_pre, mut tensor<f32, [1, 16]> u) → void {
+    u ⇇ h_pre ⋅ h
+}
+
+@ kernel
+@ public
+fn distribute(tensor<f32, [4, 1]> h_post, tensor<f32, [1, 16]> u, mut tensor<f32, [4, 16]> output) → void {
+    output ⇇ h_post ⋅ u
+}
+
+main {
+    mut tensor<f32, [4, 16]> h ← tf32[4, 16] {}
+    mut tensor<f32, [1, 4]> h_pre ← tf32[1, 4] {}
+    mut tensor<f32, [4, 1]> h_post ← tf32[4, 1] {}
+    mut tensor<f32, [1, 16]> u ← tf32[1, 16] {}
+    mut tensor<f32, [4, 16]> output ← tf32[4, 16] {}
+    fill2(mut h)
+    fill2(mut h_pre)
+    fill2(mut h_post)
+    aggregate(h, h_pre, mut u)
+    distribute(h_post, u, mut output)
+    console.out ⇇ "§\n"(output[[0, 0]])
+    console.out ⇇ "§\n"(output[[3, 15]])
+}
+
++++ text stdout
+30.0
+720.0
+
++++ text stderr

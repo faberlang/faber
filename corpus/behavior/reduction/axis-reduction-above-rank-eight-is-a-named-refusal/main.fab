@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::axis_reduction_above_rank_eight_is_a_named_refusal"
+locale = "la"
+diagnostics = ["E0841"]
+
++++ faber
+
+functio bad(tensor<f32, [1, 1, 1, 1, 1, 1, 1, 1, 2]> g) → tensor<f32, [1, 1, 1, 1, 1, 1, 1, 1]> { redde g.summa(axis 8) }

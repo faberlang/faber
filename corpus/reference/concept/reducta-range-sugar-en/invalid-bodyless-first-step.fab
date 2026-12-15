@@ -1,0 +1,39 @@
++++ toml
+embed = true
+locale = "en"
+term = "reducta-range-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range"]
+canonical = false
+summary = "A bodyless first reduction validates its step before an empty walk."
+syntax = "reduce via first exclusive <end> step <step>"
+related = ["reduce", "exclusive"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn bound() → int {
+    console.out ⇇ "§\n"("bound")
+    return -3
+}
+
+fn stride() → int {
+    console.out ⇇ "§\n"("step")
+    return -2
+}
+
+main {
+    console.out ⇇ "§\n"(reduce via first exclusive bound() step stride())
+}
+
++++ text stdout
+bound
+step

@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::in_place_twin_evaluates_an_effectful_place_once"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio idx(numerus n) → numerus {
+    console.out ⇇ "§\n"("idx")
+    redde n
+}
+
+incipit {
+    varia _ xs ← [10, 20, 30] ∷ lista<i32>
+
+    xs[idx(1)].adde(1)
+
+    console.out ⇇ "§\n"(xs[1])
+}
+
++++ text stdout
+idx
+21

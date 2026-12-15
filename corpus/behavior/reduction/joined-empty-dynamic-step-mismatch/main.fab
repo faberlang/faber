@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+[case.expect]
+exit_nonzero = true
+stderr_contains = "iteration sources must have equal length"
+
++++ faber
+fn stride() → int {
+    return 1
+}
+
+main {
+    let int result ← reduce via sum exclusive 0 step stride() with inclusive 0 let i with j {
+        return 1 / (i - i)
+    }
+}
+
++++ text stdout

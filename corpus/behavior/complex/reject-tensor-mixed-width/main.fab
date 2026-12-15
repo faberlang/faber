@@ -1,0 +1,12 @@
++++ toml
+origin = "issue 5165"
+locale = "en"
+diagnostics = ["E1153"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn mixed(tensor<cf32, [2]> a, tensor<cf64, [2]> b) → tensor<cf64, [2]> {
+    return a ⊙ b
+}

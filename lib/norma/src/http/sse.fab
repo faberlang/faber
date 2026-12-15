@@ -1,0 +1,434 @@
++++ toml
+locale = "en"
+
++++ faber
+# http/sse.fab — Server-Sent Events codec
+#
+# Public import: import from "norma:http/sse" let sse
+#
+# Pure format/parse of text/event-stream (WHATWG HTML living standard,
+# Server-sent events). Field names, multi-line data, comment lines,
+# id/retry, LF / CR / CRLF line endings. No transport.
+
+@ public
+class Event {
+    mut string name = ""
+    mut string data = ""
+    mut string id = ""
+    mut string retry = ""
+}
+
+fn byte_at(list<b8> data, int i) → int {
+    return (data[i] ↦ u8) ↦ int
+}
+
+@ public
+fn stringify(Event event) → string {
+    mut list<string> parts ← []
+
+    if event.name.length() ≻ 0 {
+        parts.append("event: ")
+        parts.append(single_line(event.name))
+        parts.append("\n")
+    }
+
+    if event.id.length() ≻ 0 {
+        parts.append("id: ")
+        parts.append(single_line(event.id))
+        parts.append("\n")
+    }
+
+    if event.retry.length() ≻ 0 {
+        parts.append("retry: ")
+        parts.append(single_line(event.retry))
+        parts.append("\n")
+    }
+
+    let list<string> lines ← data_lines(event.data)
+
+    for from lines let line {
+        parts.append("data: ")
+        parts.append(line)
+        parts.append("\n")
+    }
+
+    parts.append("\n")
+    return parts.join("")
+}
+
+@ public
+fn parse(string wire) → list<Event> ⇥ string {
+    let list<b8> bytes ← wire ↦ list<b8>
+    let int n ← bytes.length()
+    mut int i ← 0
+
+    if n ≽ 3 and byte_at(bytes, 0) ≡ 239 and byte_at(bytes, 1) ≡ 187 and byte_at(bytes, 2) ≡ 191 {
+        i ← 3
+    }
+
+    mut list<Event> events ← []
+    mut string last_id ← ""
+    mut string name ← ""
+    mut list<string> data_parts ← []
+    mut string id ← ""
+    mut string retry ← ""
+    mut bool has_data ← false
+    mut bool has_id ← false
+
+    for ∞ while i ≺ n {
+        let int line_start ← i
+        let int line_end_pos ← line_end(bytes, i)
+        i ← after_line(bytes, line_end_pos)
+
+        if line_end_pos ≡ line_start {
+            let Event ∪ none ev ← finish_event(name, data_parts, id, retry, last_id, has_data, has_id)
+
+            if ev ⊭ none {
+                let Event ready ↤ ev
+                events.append(ready)
+            }
+
+            if has_id {
+                last_id ← id
+            }
+
+            name ← ""
+            data_parts ← []
+            id ← ""
+            retry ← ""
+            has_data ← false
+            has_id ← false
+        }
+        elif byte_at(bytes, line_start) ≡ 58 {
+            # comment / keep-alive
+        }
+        else {
+            let int colon ← colon_at(bytes, line_start, line_end_pos)
+            mut string field_name ← ""
+            mut int val_start ← line_end_pos
+            let int val_end ← line_end_pos
+
+            if colon ≽ 0 {
+                field_name ← bytes[line_start ‥ colon] ↦ string ⊥ ""
+                val_start ← colon + 1
+
+                if val_start ≺ line_end_pos and byte_at(bytes, val_start) ≡ 32 {
+                    val_start ← val_start + 1
+                }
+            }
+            else {
+                field_name ← bytes[line_start ‥ line_end_pos] ↦ string ⊥ ""
+            }
+
+            if field_name ≡ "data" {
+                data_parts.append(bytes[val_start ‥ val_end] ↦ string ⊥ "")
+                has_data ← true
+            }
+            elif field_name ≡ "event" {
+                name ← bytes[val_start ‥ val_end] ↦ string ⊥ ""
+            }
+            elif field_name ≡ "id" {
+                if has_nul_range(bytes, val_start, val_end) {
+                    throw "norma:http/sse.parse: illegal id"
+                }
+
+                id ← bytes[val_start ‥ val_end] ↦ string ⊥ ""
+                has_id ← true
+            }
+            elif field_name ≡ "retry" {
+                if val_end ≻ val_start {
+                    if ¬ is_digits_range(bytes, val_start, val_end) {
+                        throw "norma:http/sse.parse: invalid retry"
+                    }
+
+                    retry ← bytes[val_start ‥ val_end] ↦ string ⊥ ""
+                }
+            }
+        }
+    }
+
+    return events
+}
+
+fn data_lines(string data) → list<string> {
+    let list<b8> bytes ← data ↦ list<b8>
+    let int n ← bytes.length()
+    mut list<string> lines ← []
+    mut int start ← 0
+
+    for ∞ while start ≺ n {
+        let int end ← line_end(bytes, start)
+
+        if end ≡ n then break
+
+        lines.append(bytes[start ‥ end] ↦ string ⊥ "")
+        start ← after_line(bytes, end)
+    }
+
+    lines.append(bytes[start ‥ n] ↦ string ⊥ "")
+    return lines
+}
+
+# Strip line endings from fields that must occupy a single wire line.
+fn single_line(string value) → string {
+    let list<string> lines ← data_lines(value)
+    return lines.join("")
+}
+
+fn line_end(list<b8> bytes, int start) → int {
+    let int n ← bytes.length()
+    mut int i ← start
+
+    for ∞ while i ≺ n {
+        let int c ← byte_at(bytes, i)
+
+        if c ≡ 10 or c ≡ 13 then return i
+
+        i ← i + 1
+    }
+
+    return n
+}
+
+fn after_line(list<b8> bytes, int line_end) → int {
+    let int n ← bytes.length()
+
+    if line_end ≽ n then return n
+
+    if byte_at(bytes, line_end) ≡ 13 {
+        if line_end + 1 ≺ n and byte_at(bytes, line_end + 1) ≡ 10 then return line_end + 2
+
+        return line_end + 1
+    }
+
+    return line_end + 1
+}
+
+fn colon_at(list<b8> bytes, int start, int end) → int {
+    mut int i ← start
+
+    for ∞ while i ≺ end {
+        if byte_at(bytes, i) ≡ 58 then return i
+
+        i ← i + 1
+    }
+
+    return -1
+}
+
+fn has_nul_range(list<b8> bytes, int start, int end) → bool {
+    mut int i ← start
+
+    for ∞ while i ≺ end {
+        if byte_at(bytes, i) ≡ 0 then return true
+
+        i ← i + 1
+    }
+
+    return false
+}
+
+fn is_digits_range(list<b8> bytes, int start, int end) → bool {
+    if end ≼ start then return false
+
+    mut int i ← start
+
+    for ∞ while i ≺ end {
+        let int b ← byte_at(bytes, i)
+
+        if b ≺ 48 or b ≻ 57 then return false
+
+        i ← i + 1
+    }
+
+    return true
+}
+
+fn finish_event(string name, list<string> data_parts, string id, string retry, string last_id, bool has_data, bool has_id) → Event ∪ none {
+    if ¬ has_data then return null
+
+    let string payload ← data_parts.join("\n")
+
+    if payload.length() ≡ 0 then return null
+
+    mut string evid ← last_id
+
+    if has_id {
+        evid ← id
+    }
+
+    return Event { name ← name, data ← payload, id ← evid, retry ← retry }
+}
+
+fn must_parse(string wire) → list<Event> {
+    mut list<Event> out ← []
+    mut bool ok ← false
+
+    do {
+        out ← parse(wire)
+        ok ← true
+    }
+    catch err {
+        ok ← false
+    }
+
+    assert ok
+    return out
+}
+
+fn parse_msg(string wire) → string {
+    mut string msg ← ""
+
+    do {
+        let list<Event> events ← parse(wire)
+        msg ← events.length() ↦ string
+    }
+    catch err {
+        msg ← err
+    }
+
+    return msg
+}
+
+describe "sse" {
+    test "serialize data hello golden" {
+        let Event ev ← Event { data ← "hello" }
+        assert stringify(ev) ≡ "data: hello\n\n"
+    }
+
+    test "parse data hello golden" {
+        let list<Event> evs ← must_parse("data: hello\n\n")
+        assert evs.length() ≡ 1
+        assert evs[0].data ≡ "hello"
+        assert evs[0].name ≡ ""
+        assert evs[0].id ≡ ""
+        assert evs[0].retry ≡ ""
+    }
+
+    test "roundtrip hello" {
+        let Event ev ← Event { data ← "hello" }
+        let list<Event> evs ← must_parse(stringify(ev))
+        assert evs.length() ≡ 1
+        assert evs[0].data ≡ "hello"
+    }
+
+    test "serialize and parse multi-line data" {
+        let Event ev ← Event { data ← "hello\nworld" }
+        assert stringify(ev) ≡ "data: hello\ndata: world\n\n"
+        let list<Event> evs ← must_parse(stringify(ev))
+        assert evs.length() ≡ 1
+        assert evs[0].data ≡ "hello\nworld"
+    }
+
+    test "normalize data line endings and sanitize fields" {
+        let Event cr ← Event { data ← "a\rb" }
+        let Event crlf ← Event { data ← "a\r\nb" }
+        let list<Event> a ← must_parse(stringify(cr))
+        let list<Event> b ← must_parse(stringify(crlf))
+        assert a.length() ≡ 1
+        assert b.length() ≡ 1
+        assert a[0].data ≡ "a\nb"
+        assert b[0].data ≡ "a\nb"
+        let Event fields ← Event { name ← "a\nb", id ← "c\rd", retry ← "1\r\n2", data ← "x" }
+        assert stringify(fields) ≡ "event: ab\nid: cd\nretry: 12\ndata: x\n\n"
+        let Event ends ← Event { data ← "\ra\r\n" }
+        assert stringify(ends) ≡ "data: \ndata: a\ndata: \n\n"
+    }
+
+    test "parse multi-line data without space after colon" {
+        let list<Event> evs ← must_parse("data:line1\ndata:line2\n\n")
+        assert evs.length() ≡ 1
+        assert evs[0].data ≡ "line1\nline2"
+    }
+
+    test "serialize and parse id and retry" {
+        let Event ev ← Event { name ← "token", data ← "hello", id ← "42", retry ← "3000" }
+        let string wire ← stringify(ev)
+        assert wire ≡ "event: token\nid: 42\nretry: 3000\ndata: hello\n\n"
+        let list<Event> evs ← must_parse(wire)
+        assert evs.length() ≡ 1
+        assert evs[0].name ≡ "token"
+        assert evs[0].data ≡ "hello"
+        assert evs[0].id ≡ "42"
+        assert evs[0].retry ≡ "3000"
+    }
+
+    test "parse comment lines do not dispatch" {
+        let list<Event> evs ← must_parse(": keep-alive\n\n")
+        assert evs.length() ≡ 0
+    }
+
+    test "parse comment then data" {
+        let list<Event> evs ← must_parse(": ping\ndata: hello\n\n")
+        assert evs.length() ≡ 1
+        assert evs[0].data ≡ "hello"
+    }
+
+    test "parse unknown fields ignored" {
+        let list<Event> evs ← must_parse("foo: bar\ndata: hello\n\n")
+        assert evs.length() ≡ 1
+        assert evs[0].data ≡ "hello"
+    }
+
+    test "parse crlf and cr line endings" {
+        let list<Event> a ← must_parse("data: hello\r\n\r\n")
+        assert a.length() ≡ 1
+        assert a[0].data ≡ "hello"
+        let list<Event> b ← must_parse("data: hello\r\r")
+        assert b.length() ≡ 1
+        assert b[0].data ≡ "hello"
+    }
+
+    test "parse leading bom stripped" {
+        let string bom ↤ |ef bb bf| ⊥ ""
+        let list<Event> evs ← must_parse(bom + "data: hello\n\n")
+        assert evs.length() ≡ 1
+        assert evs[0].data ≡ "hello"
+    }
+
+    test "parse two events" {
+        let list<Event> evs ← must_parse("data: one\n\ndata: two\n\n")
+        assert evs.length() ≡ 2
+        assert evs[0].data ≡ "one"
+        assert evs[1].data ≡ "two"
+    }
+
+    test "parse inherits last event id" {
+        let list<Event> evs ← must_parse("id: 7\n\ndata: hello\n\n")
+        assert evs.length() ≡ 1
+        assert evs[0].data ≡ "hello"
+        assert evs[0].id ≡ "7"
+    }
+
+    test "parse split-boundary trailing event without blank line" {
+        let list<Event> evs ← must_parse("data: hello")
+        assert evs.length() ≡ 0
+        assert must_parse("data: hello\n").length() ≡ 0
+        let list<Event> complete ← must_parse("data: last\n\n")
+        assert complete.length() ≡ 1
+        assert complete[0].data ≡ "last"
+        let list<Event> mixed ← must_parse("data: first\n\ndata: last")
+        assert mixed.length() ≡ 1
+        assert mixed[0].data ≡ "first"
+    }
+
+    test "parse empty stream" {
+        let list<Event> evs ← must_parse("")
+        assert evs.length() ≡ 0
+    }
+
+    test "parse strips one leading space after colon" {
+        let list<Event> evs ← must_parse("data:  hello\n\n")
+        assert evs.length() ≡ 1
+        assert evs[0].data ≡ " hello"
+    }
+
+    test "rejects non-digit retry" {
+        assert parse_msg("retry: 3a\ndata: hello\n\n") ≡ "norma:http/sse.parse: invalid retry"
+    }
+
+    test "rejects nul in id" {
+        let string nul ↤ |00| ⊥ ""
+        assert parse_msg("id: a" + nul + "b\ndata: hello\n\n") ≡ "norma:http/sse.parse: illegal id"
+    }
+}

@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::bool_list_logic_lifts_per_element_and_keeps_the_list_type"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio both(lista<bivalens> a, lista<bivalens> b) → lista<bivalens> {
+    redde a et b
+}
+
+functio either(lista<bivalens> a, lista<bivalens> b) → lista<bivalens> {
+    redde a aut b
+}
+
+functio flip(lista<bivalens> a) → lista<bivalens> {
+    redde ¬ a
+}
+
+functio mixed(lista<bivalens> a, bivalens flag) → lista<bivalens> {
+    redde flag et a
+}

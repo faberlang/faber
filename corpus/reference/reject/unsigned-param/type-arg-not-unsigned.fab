@@ -1,0 +1,27 @@
++++ toml
+embed = true
+term = "unsigned-param-type-arg-not-unsigned"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "unsigned_param", "param_list", "parameter", "return_clause", "type_annotation", "incipit_stmt", "call_expr", "nota_stmt", "expression", "redde_stmt"]
+category = "generic"
+canonical = false
+summary = "Decline: an unsigned generic parameter rejects an explicit signed type argument with SEM011:unsigned_param_type_arg_not_unsigned."
+syntax = "keep<i32>(x)"
+related = ["unsigned-param"]
+locale = "en"
+diagnostics = ["E1299"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+fn keep<unsigned U>(U value) → U {
+    return value
+}
+
+main {
+    let i32 x ← 1
+    console.out ⇇ "§\n"(keep<i32>(x))
+}

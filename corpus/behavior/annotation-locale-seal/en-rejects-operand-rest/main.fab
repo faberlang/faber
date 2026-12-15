@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E0411"]
+
++++ faber
+@ cli { name = "demo" }
+@ operand ceteri list<string> names
+main args args {}

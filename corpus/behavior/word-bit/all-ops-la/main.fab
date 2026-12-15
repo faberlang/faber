@@ -1,0 +1,31 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit i8 a ← -1
+    sit u8 b ← 129
+    sit bits[13] c ← (1 ↦ insignatus[13]) ↦ bits[13]
+    sit insignatus[24] d ← 1193046
+
+    sit u8 r1 ← a.ones()
+    sit u8 r2 ← b.rotl(9)
+    sit bits[13] r3 ← c.inverte()
+    sit insignatus[24] r4 ← d.bswap()
+
+    console.out ⇇ "§\n"(r1)
+    console.out ⇇ "§\n"(r2)
+    console.out ⇇ "§\n"(r3 ↦ insignatus[13])
+    console.out ⇇ "§\n"(r4)
+}
+
++++ text stdout
+8
+3
+4096
+5649426

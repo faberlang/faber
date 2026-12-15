@@ -1,0 +1,27 @@
++++ toml
+origin = "issue 3904 / 4016"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit fractus[4, 3] a ← 1.5
+    sit fractus[0, 8, 0] s ← 2.0
+    sit saturatus<fractus[0, 8, 0]> c ← 0.0
+    sit exactus<fractus[8, 0], 0 … 128> r ← 32.0
+    sit b8 c_bits ← c ↦ fractus[0, 8, 0] ↦ b8
+    console.out ⇇ "§\n"(a.ldexp(1))
+    console.out ⇇ "§\n"(s.ldexp(3))
+    console.out ⇇ "§\n"(c_bits ↦ u8)
+    console.out ⇇ "§\n"(r)
+}
+
++++ text stdout
+3.0
+16.0
+0
+32.0

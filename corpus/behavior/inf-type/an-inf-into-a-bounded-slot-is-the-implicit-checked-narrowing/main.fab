@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/inf_type_test.rs::an_inf_into_a_bounded_slot_is_the_implicit_checked_narrowing"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio contrahe(inf x) → i64 {
+    sit i64 y ← x
+    redde y
+}

@@ -1,0 +1,35 @@
++++ toml
+origin = "crates/mir-emit-harness/src/metal_d64_test.rs::integer_to_d64_conversion_scales_into_the_store"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An integer converted to d64 inside a kernel is the same number, not the raw
+# mantissa: 5 reads 5, not 0.00000005.
+@ public
+kernel k_from(tensor<i64, [3]> a, mut tensor<d64, [3]> out) → void {
+    for from a at [i] thread lane let x {
+        out[i] ← x ↦ d64
+    }
+}
+
+main {
+    mut tensor<i64, [3]> a ← tensor<i64, [3]> {}
+    a[0] ← 5
+    a[1] ← -7
+    a[2] ← 123456789
+    mut tensor<d64, [3]> out ← tensor<d64, [3]> {}
+    k_from(a, mut out)
+    console.out ⇇ "§\n"(out[0])
+    console.out ⇇ "§\n"(out[1])
+    console.out ⇇ "§\n"(out[2])
+}
+
++++ text stdout
+5
+-7
+123456789

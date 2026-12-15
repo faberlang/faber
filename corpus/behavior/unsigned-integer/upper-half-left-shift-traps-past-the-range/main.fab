@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-module/src/mir/unsigned_integer_test.rs::unsigned_integer_runner_upper_half_left_shift_traps_past_the_range"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "does not fit in `u64`"
+
++++ faber
+# `x ⇐ 1` is 2x, and 2x of an upper-half u64 is past the 64-bit range: a
+# trapping integer overflow at the typed store (wrapping is `modulus`).
+incipit {
+    sit u64 big ← 15165310421466868936
+    sit u64 shifted ← big ⇐ 1
+}
+
++++ text stdout

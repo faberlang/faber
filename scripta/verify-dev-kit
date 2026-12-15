@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""Clean-room verify of an assembled Faber dev-kit payload.
+
+Extracts (copies) the payload staging directory to an arbitrary prefix, then
+exercises it with a fresh HOME, minimal PATH, and no sibling checkouts:
+
+  positive:
+    - `faber --version` matches the expected version
+    - `faber explain E0503` (embedded reader pack, en)
+    - `faber explain E0503 --diagnostics-locale <loc>` for each of the
+      reader locales embedded in the launcher (embedded-locale-packs; mirrors
+      smoke-test-release-archive's bare-binary proof)
+    - `faber explain fn` (embedded reference lookup)
+    - `faber check` on a package declaring `[reader] locale = "la"`
+    - payload launcher digest matches release-manifest.yaml
+
+  The launcher carries no Rust emitter: the `rust` target is served by the
+  external `faber-emit-rust` plugin, which the dev-kit does not ship, so the
+  package check declares a target compiled into the release (`clif`).
+
+  negative (each must fail):
+    - a tampered launcher is detected by the manifest digest mismatch
+    - a locale outside the embedded set yields a nonzero, actionable error
+
+Usage:
+    scripta/verify-dev-kit --payload out/dev-kit-1.4.0-aarch64-apple-darwin \\
+        --version 1.4.0 [--manifest faber/release-manifest.yaml] [--work /tmp/v] [--keep]
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_MANIFEST = ROOT / "release-manifest.yaml"
+
+import tomllib
+
+# Reader locales embedded in the launcher (embedded-locale-packs). Derived from
+# locale/registry.toml alongside crates/faber/build.rs and smoke-test-release-archive.
+def _load_embedded_locales() -> list[str]:
+    with (ROOT / "locale" / "registry.toml").open("rb") as fh:
+        data = tomllib.load(fh)
+    return [entry["id"] for entry in data.get("locales", [])]
+
+
+EMBEDDED_LOCALES = _load_embedded_locales()
+
+MINIMAL_PATH = "/usr/bin:/bin"
+
+FAILURES: list[str] = []
+
+
+def check(label: str, ok: bool, detail: str = "") -> None:
+    status = "PASS" if ok else "FAIL"
+    print(f"  [{status}] {label}")
+    if detail:
+        print(f"          {detail}")
+    if not ok:
+        FAILURES.append(label)
+
+
+def run(
+    args: list[str],
+    *,
+    env: dict[str, str],
+    cwd: Path | None = None,
+) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        args,
+        env=env,
+        cwd=str(cwd) if cwd else None,
+        capture_output=True,
+        text=True,
+    )
+
+
+def clean_env(work: Path, *, extra_path: str = "", extra: dict[str, str] | None = None) -> dict[str, str]:
+    env: dict[str, str] = {
+        "HOME": str(work / "home"),
+        "PATH": MINIMAL_PATH + (":" + extra_path if extra_path else ""),
+        "TMPDIR": str(work / "tmp"),
+        "LC_ALL": "C",
+    }
+    if extra:
+        env.update(extra)
+    return env
+
+
+def read_manifest(manifest: Path) -> str:
+    return manifest.read_text(encoding="utf-8")
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def parse_pack_digest(manifest_text: str, name: str) -> str:
+    match = re.search(
+        rf"    - name: {re.escape(name)}\n      component: .*?\n      version: .*?\n      digest: sha256:([0-9a-f]{{64}})",
+        manifest_text,
+    )
+    if not match:
+        raise SystemExit(f"error: release-manifest.yaml has no `{name}` pack row with digest")
+    return match.group(1)
+
+
+def write_minimal_package(root: Path, *, name: str, reader_locale: str | None, target: str) -> None:
+    (root / "src").mkdir(parents=True, exist_ok=True)
+    lines = [
+        "[package]",
+        f"name = {name!r}",
+        'version = "0.0.0"',
+        "",
+        "[paths]",
+        'source = "src"',
+        'entry = "main.fab"',
+        "",
+        "[build]",
+        f"target = {target!r}",
+        'kind = "bin"',
+    ]
+    if reader_locale:
+        lines += ["", "[reader]", f"locale = {reader_locale!r}"]
+    (root / "faber.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    output_verb = "nota" if reader_locale == "la" else "print"
+    (root / "src" / "main.fab").write_text(
+        f'{output_verb} "Salve, munde!"\n', encoding="utf-8"
+    )
+
+
+def positive_checks(prefix: Path, work: Path, version: str, manifest_text: str) -> None:
+    binary = prefix / "bin" / "faber"
+    env = clean_env(work)
+
+    print("positive checks:")
+
+    result = run([str(binary), "--version"], env=env, cwd=work)
+    check(
+        "faber --version",
+        result.returncode == 0 and version in result.stdout,
+        detail=f"stdout={result.stdout.strip()!r} stderr={result.stderr.strip()!r}",
+    )
+
+    result = run([str(binary), "explain", "E0503"], env=env, cwd=work)
+    check(
+        "faber explain E0503 (embedded reader pack, en)",
+        result.returncode == 0 and "E0503" in result.stdout,
+        detail=f"stderr={result.stderr.strip()!r}",
+    )
+
+    for locale in EMBEDDED_LOCALES:
+        result = run(
+            [str(binary), "explain", "E0503", "--diagnostics-locale", locale],
+            env=env,
+            cwd=work,
+        )
+        check(
+            f"faber explain E0503 --diagnostics-locale {locale} (embedded)",
+            result.returncode == 0 and "E0503" in result.stdout,
+            detail=f"stderr={result.stderr.strip()!r}",
+        )
+
+    result = run([str(binary), "explain", "fn"], env=env, cwd=work)
+    check(
+        "faber explain fn (embedded reference)",
+        result.returncode == 0 and "fn" in result.stdout,
+        detail=f"stderr={result.stderr.strip()!r}",
+    )
+
+    la_pkg = work / "packages" / "reader-la"
+    write_minimal_package(la_pkg, name="verify-reader-la", reader_locale="la", target="clif")
+    result = run([str(binary), "check", str(la_pkg)], env=env, cwd=work)
+    check(
+        "[reader] locale = \"la\" package check",
+        result.returncode == 0,
+        detail=f"stderr={result.stderr.strip()!r}",
+    )
+
+    launcher_digest = sha256_file(binary)
+    expected_launcher = parse_pack_digest(manifest_text, "launcher")
+    check(
+        "launcher digest matches manifest",
+        launcher_digest == expected_launcher,
+        detail=f"manifest={expected_launcher} computed={launcher_digest}",
+    )
+
+
+def negative_checks(prefix: Path, work: Path) -> None:
+    print("negative checks:")
+    env = clean_env(work)
+
+    # A tampered launcher is detected by the manifest digest comparison.
+    tampered = work / "tampered"
+    shutil.copytree(prefix, tampered)
+    tampered_launcher = tampered / "bin" / "faber"
+    with tampered_launcher.open("ab") as handle:
+        handle.write(b"# tampered\n")
+    manifest_text = read_manifest(work / "manifest.yaml")
+    expected_launcher = parse_pack_digest(manifest_text, "launcher")
+    tampered_digest = sha256_file(tampered_launcher)
+    check(
+        "tampered launcher detected by digest mismatch",
+        tampered_digest != expected_launcher,
+        detail=f"manifest={expected_launcher} tampered={tampered_digest}",
+    )
+
+    # A locale outside the embedded set fails closed with one next action.
+    result = run(
+        [str(prefix / "bin" / "faber"), "explain", "E0503", "--diagnostics-locale", "zz"],
+        env=env,
+        cwd=work,
+    )
+    check(
+        "unknown reader locale fails closed with next action",
+        result.returncode != 0
+        and "failed to load reader locale 'zz'" in result.stderr
+        and "next action" in result.stderr,
+        detail=f"stderr={result.stderr.strip()!r}",
+    )
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--payload", required=True, type=Path, help="Dev-kit payload staging dir")
+    parser.add_argument("--version", required=True, help="Expected faber version")
+    parser.add_argument(
+        "--manifest",
+        type=Path,
+        default=DEFAULT_MANIFEST,
+        help="release-manifest.yaml used for digest expectations",
+    )
+    parser.add_argument("--work", type=Path, help="Scratch directory (default: fresh temp dir)")
+    parser.add_argument("--keep", action="store_true", help="Keep the scratch directory")
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    payload = args.payload.resolve()
+    if not (payload / "bin" / "faber").is_file():
+        raise SystemExit(f"error: {payload} is not a dev-kit payload (missing bin/faber)")
+
+    manifest_text = read_manifest(args.manifest)
+    work = args.work
+    scratch = work is None  # a directory this run made, removed when it ends unless --keep
+    if scratch:
+        work = Path(tempfile.mkdtemp(prefix="faber-verify-dev-kit-"))
+    else:
+        work = work.resolve()
+        work.mkdir(parents=True, exist_ok=True)
+    try:
+        return verify(args, payload, manifest_text, work)
+    finally:
+        # Each run copies the whole payload (about 0.7 GB); left behind, an hourly build filled its
+        # host's disk (2026-11-24: 36 runs, 26 GB). --keep, or --work, keeps it for a look.
+        if scratch and not args.keep:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def verify(args, payload, manifest_text, work):
+    (work / "home").mkdir(parents=True, exist_ok=True)
+    (work / "tmp").mkdir(parents=True, exist_ok=True)
+
+    # Extract at an arbitrary prefix (a copy is equivalent to an extracted
+    # archive until streamline validation step 3 `package-archive` wraps this layout).
+    prefix = work / "prefix"
+    shutil.copytree(payload, prefix)
+
+    # The manifest is compared against for digest expectations.
+    shutil.copy2(args.manifest, work / "manifest.yaml")
+
+    print(f"verifying payload: {payload}")
+    print(f"prefix: {prefix}")
+    print(f"work: {work}")
+
+    positive_checks(prefix, work, args.version, manifest_text)
+    negative_checks(prefix, work)
+
+    print()
+    if FAILURES:
+        print(f"verify FAILED ({len(FAILURES)} failing check(s)):")
+        for label in FAILURES:
+            print(f"  - {label}")
+        return 1
+    print("verify PASSED")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

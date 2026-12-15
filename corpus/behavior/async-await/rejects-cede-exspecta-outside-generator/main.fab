@@ -1,0 +1,12 @@
++++ toml
+locale = "la"
+diagnostics = ["E0850"]
+
++++ faber
+functio valor() fiet → numerus {
+    redde 1
+}
+
+functio caller() fiet → vacuum {
+    cede exspecta valor()
+}

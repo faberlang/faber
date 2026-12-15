@@ -1,0 +1,125 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Scalar kernel parameters that take one identical literal at every call
+# site specialize the emission: the kernel body reads the literals, the dead
+# literal branches fold away, and the entry `assert` over a specialized
+# parameter never reaches a device fault record. A parameter one call site
+# passes a different literal at stays a runtime parameter (per-position
+# agreement), and the generic kernel computes both calls.
+@ public
+kernel agreed<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst, i32 bits, i32 group_size) → void {
+    assert (bits ≡ 4 or bits ≡ 8) and (group_size ≡ 4 or group_size ≡ 8) panic "agreed: parameters"
+
+    for from dst at [i] thread lane {
+        let f32 x ← src[[i]]
+        mut i32 stride ← 16
+
+        if group_size ≡ 4 {
+            stride ← 4
+        }
+        elif group_size ≡ 8 {
+            stride ← 8
+        }
+
+        mut f32 scaled ← 0.0
+
+        if bits ≡ 4 {
+            scaled ← x * 1.0
+        }
+        elif bits ≡ 8 {
+            scaled ← x * 2.0
+        }
+        else {
+            scaled ← x * 3.0
+        }
+
+        let i32 wi ← (i ↦ i32) ∧ (stride - 1)
+        let f32 lane ← wi ↦ f32
+        dst[[i]] ← scaled + lane
+    }
+}
+
+@ public
+kernel mixed<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst, i32 bits, i32 group_size) → void {
+    assert (bits ≡ 4 or bits ≡ 8) and (group_size ≡ 4 or group_size ≡ 8) panic "mixed: parameters"
+
+    for from dst at [i] thread lane {
+        let f32 x ← src[[i]]
+        mut i32 stride ← 16
+
+        if group_size ≡ 4 {
+            stride ← 4
+        }
+        elif group_size ≡ 8 {
+            stride ← 8
+        }
+
+        mut f32 scaled ← 0.0
+
+        if bits ≡ 4 {
+            scaled ← x * 1.0
+        }
+        elif bits ≡ 8 {
+            scaled ← x * 2.0
+        }
+        else {
+            scaled ← x * 3.0
+        }
+
+        let i32 wi ← (i ↦ i32) ∧ (stride - 1)
+        let f32 lane ← wi ↦ f32
+        dst[[i]] ← scaled + lane
+    }
+}
+
+fn row(tensor<f32, [8]> t) → string {
+    mut string cells ← "["
+
+    for exclusive 8 let i {
+        if i ≻ 0 then cells ← cells + ", "
+
+        cells ← cells + "§"(t[[i]])
+    }
+
+    return cells + "]"
+}
+
+main {
+    mut tensor<f32, [8]> src ← tf32[8] {}
+
+    for exclusive 8 let i {
+        src[[i]] ← (i + 1) ↦ f32
+    }
+
+    mut tensor<f32, [8]> specialized ← tf32[8] {}
+    mut tensor<f32, [8]> four_bit ← tf32[8] {}
+    mut tensor<f32, [8]> eight_bit ← tf32[8] {}
+
+    do batch {
+        # Every call site passes (4, 4): the kernel specializes.
+        agreed(src, mut specialized, 4 ∷ i32, 4 ∷ i32)
+        agreed(src, mut specialized, 4 ∷ i32, 4 ∷ i32)
+
+        # The `bits` sites disagree (4, 8): `bits` stays a parameter, while
+        # the group size the sites agree on still specializes.
+        mixed(src, mut four_bit, 4 ∷ i32, 4 ∷ i32)
+        mixed(src, mut eight_bit, 8 ∷ i32, 4 ∷ i32)
+    }
+    catch err {
+        console.out ⇇ "caught\n"
+    }
+
+    console.out ⇇ "§\n§\n§\n"(row(specialized), row(four_bit), row(eight_bit))
+}
+
++++ text stdout
+[1.0, 3.0, 5.0, 7.0, 5.0, 7.0, 9.0, 11.0]
+[1.0, 3.0, 5.0, 7.0, 5.0, 7.0, 9.0, 11.0]
+[2.0, 5.0, 8.0, 11.0, 10.0, 13.0, 16.0, 19.0]

@@ -1,0 +1,87 @@
++++ toml
+embed = true
+term = "↤"
+explains = ["↤"]
+kind = "operator-group"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "expr_stmt", "assignment", "inline_default", "expression", "literal", "nota_stmt", "varia_decl", "sit_decl"]
+productions = ["assignment", "varia_decl", "sit_decl"]
+category = "binding"
+canonical = true
+summary = "Conversion-directed assignment: evaluate the right side, convert it to the statically known type of the left place through the ↦ route, then assign."
+syntax = "<place> ↤ <expression> [⊥ <recovery>]"
+aliases = ["conversion-directed-assignment", "conversio assign"]
+related = ["←", "↦", "⊥", "fixum", "varia"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+Write $T_p$ for the statically known type of the place $p$. Conversion-directed
+assignment is the composite
+\[
+  p \;\texttt{↤}\; e \;\equiv\; p \;\texttt{←}\; (e \;\texttt{↦}\; T_p),
+\]
+evaluated once: the right side is converted through the same route as
+\texttt{↦}, and the result is stored. The destination supplies the target
+type, so it is never repeated. A conversion that can fail (text to integer)
+may carry a recovery, \texttt{p ↤ e ⊥ fallback}, which attaches to the nearest
+\texttt{↤} and stores the fallback only when the conversion fails. Chains
+associate to the right, so \texttt{a ↤ (b ↤ "42")} converts into \texttt{b}'s
+type and stores it, then converts that value into \texttt{a}'s type and stores
+that too. In declarations the same arrow initializes a typed binding:
+\texttt{let int n ↤ "7"} (Latin \texttt{sit numerus n ↤ "7"}).
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Prefer \texttt{let int n ↤ "42"} over \texttt{let int n ← "42" ↦ int}
+        whenever the destination already fixes the type.
+  \item Attach a default with \texttt{count ↤ text ⊥ 0}; the fallback is
+        stored only on failure.
+  \item Keep \texttt{↦} for places that carry no type: an argument, a
+        sub-expression, or \texttt{let \_}.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Inferring the destination (\texttt{E0268}):}
+        \texttt{let \_ x ↤ "42"} has no concrete conversion target; write the
+        type.
+  \item \textbf{Putting \texttt{⊥} after a plain store (\texttt{E0394}):}
+        \texttt{n ← "x" ⊥ 0} is not a conversion; the default follows
+        \texttt{↦} or \texttt{↤}.
+  \item \textbf{Leaving a failable \texttt{↤} unhandled outside
+        \texttt{main} (\texttt{E1138}):} supply \texttt{⊥ default}, a local
+        handler, or a \texttt{⇥} clause; in \texttt{main} a failed conversion
+        without a fallback faults at run time.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+main {
+    mut int count ← 0
+    count ↤ "42"
+    console.out ⇇ "§\n"(count)
+
+    let int typed ↤ "7"
+    console.out ⇇ "§\n"(typed)
+
+    mut int recovered ← 0
+    recovered ↤ "x" ⊥ 0
+    console.out ⇇ "§\n"(recovered)
+
+    mut int a ← 0
+    mut int b ← 0
+    a ↤ (b ↤ "42")
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+}
+
++++ text stdout
+42
+7
+0
+42
+42

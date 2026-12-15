@@ -1,0 +1,34 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::cede_cursor_tests::generic_generator_runs_on_the_runner"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A generic generator call materializes its concrete instance: the cursor
+# yields the monomorphized arguments in order, interleaved with the body's
+# own notes.
+functio paria<T>(T a, T b) fiunt → T {
+    console.out ⇇ "§\n"("produco a")
+    cede a
+    console.out ⇇ "§\n"("produco b")
+    cede b
+}
+
+incipit {
+    console.out ⇇ "§\n"("ante")
+
+    itera ex paria(7, 8) sit n {
+        console.out ⇇ "§\n"("consumo §"(n))
+    }
+}
+
++++ text stdout
+ante
+produco a
+consumo 7
+produco b
+consumo 8

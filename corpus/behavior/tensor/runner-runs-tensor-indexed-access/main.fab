@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_tensor_indexed_access"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tf32[] seed ← vacua
+    varia tf32[2] input ← tf32[2] {}
+    input.ponde([1], 9.0)
+    console.out ⇇ "§\n"(input.accipe([1]))
+}
+
++++ text stdout
+9.0
+
++++ text stderr

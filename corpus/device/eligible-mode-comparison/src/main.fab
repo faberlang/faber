@@ -1,0 +1,62 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# The identical package runs in explicit and eligible compilation modes.
+# Exact binary32 arithmetic keeps this comparison independent of tolerance.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/eligible-mode-comparison
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+@ public
+kernel explicit_transform(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
+    for from src at [i] thread lane let value {
+        dst[[i]] ← value * 2.0 + 1.0
+    }
+}
+
+fn ordinary_transform(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
+    for from src at [i] thread lane let value {
+        dst[[i]] ← value * 2.0 + 1.0
+    }
+}
+
+main {
+    mut tensor<f32, [4]> src ← tf32[4] {}
+    src[[0]] ← 1.0
+    src[[1]] ← 2.0
+    src[[2]] ← 3.0
+    src[[3]] ← 4.0
+    mut tensor<f32, [4]> explicit_dst ← tf32[4] {}
+    mut tensor<f32, [4]> ordinary_dst ← tf32[4] {}
+
+    for exclusive 8 let iteration {
+        explicit_transform(src, mut explicit_dst)
+
+        do eligible {
+            ordinary_transform(src, mut ordinary_dst)
+        }
+    }
+
+    for exclusive 4 let i {
+        console.out ⇇ "§\n"( explicit_dst[[i]])
+        console.out ⇇ "§\n"( ordinary_dst[[i]])
+    }
+}
+
++++ text stdout
+3.0
+3.0
+5.0
+5.0
+7.0
+7.0
+9.0
+9.0

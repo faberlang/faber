@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/expr_test.rs::duplicate_labeled_actual_is_rejected_at_parse"
+locale = "la"
+diagnostics = ["E0132"]
+
++++ faber
+sit _ out ← "§{greet}"(greet: "a", greet: "b")

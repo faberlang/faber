@@ -1,0 +1,38 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A zero-lane launch gives the lane body no thread to run a `require` in, so
+# catching `h-out-of-range` here proves the top-of-kernel check ran once on the
+# host before dispatch instead of inside a lane.
+@ kernel
+@ public
+fn k_req<size H>(tensor<f32, [H]> src, mut tensor<f32, [H]> out) → void ⇥ string {
+    require H ∈ 1 … 4096 throw "h-out-of-range"
+
+    for from src at [h] thread lane let v {
+        out[[h]] ← v + 1.0
+    }
+}
+
+main {
+    let size N ← 0
+    mut tensor<f32, [size N]> src ← tf32[size N] {}
+    mut tensor<f32, [size N]> out ← tf32[size N] {}
+
+    do {
+        k_req(src, mut out)
+        console.out ⇇ "§\n"("unexpected")
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+}
+
++++ text stdout
+h-out-of-range

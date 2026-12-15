@@ -1,0 +1,41 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn choose(tf32[2, 3] m) → tuple<i32, i32> ∪ none {
+    mut tuple<i32, i32> ∪ none result ← reduce via argmax from m at [i, j] thread lane let s {
+        return s
+    }
+
+    if m[[0, 0]] ≻ 0.0 {
+        result ← reduce via argmin from m at [i, j] thread lane let s {
+            return s
+        }
+    }
+
+    return result
+}
+
+main {
+    let tf32[2, 3] a ← [[1.0, 5.0, 2.0], [5.0, 0.0, 1.0]] ↦ tensor<f32, [2, 3]>
+    let tf32[2, 3] b ← [[-1.0, 5.0, 2.0], [5.0, 0.0, 1.0]] ↦ tensor<f32, [2, 3]>
+    let tuple<i32, i32> x ← choose(a) coalesce tuple<i32, i32> [9, 9]
+    let tuple<i32, i32> y ← choose(b) coalesce tuple<i32, i32> [9, 9]
+    console.out ⇇ "§\n"(x[0])
+    console.out ⇇ "§\n"(x[1])
+    console.out ⇇ "§\n"(y[0])
+    console.out ⇇ "§\n"(y[1])
+}
+
++++ text stdout
+1
+1
+0
+1

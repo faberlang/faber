@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::numeric_lista_comparison_result_is_not_a_single_bivalens"
+locale = "la"
+diagnostics = ["E1040"]
+
++++ faber
+functio single(lista<numerus> a, lista<numerus> b) → bivalens {
+    redde a ≺ b
+}

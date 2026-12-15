@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_index_test.rs::bytes_scalar_index_accepts_as_integer_u8"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio at(lista<b8> b, numerus i) → u8 {
+    redde b[i] ↦ u8
+}

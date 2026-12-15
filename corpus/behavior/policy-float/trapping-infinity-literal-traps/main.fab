@@ -1,0 +1,20 @@
++++ toml
+origin = "issue 12499"
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "inf does not fit in `f32` (declaration of `x`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Dynamic runtime initialization of trapping<f32> from a dynamic ∞ must trap.
+main {
+    let trapping<f32> input ← 1.0
+    let trapping<f32> x ← input * ∞
+    console.out ⇇ "§\n"(x)
+}

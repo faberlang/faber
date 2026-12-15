@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<b8> raw ← |00 01 02 03|
+
+    do {
+        let ref list<b8, [4]> view ← raw.slice<size 4>(1)
+        console.out ⇇ "§\n"(view[0] ↦ u8)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+}
+
++++ text stdout
+slice_view_out_of_range 1 5 4

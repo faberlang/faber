@@ -1,0 +1,30 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+fixum copia<textus> NOMINA = ["Anna", "Roma", "Anna"] ↦ copia<textus>
+fixum copia<textus> DIRECTA = ["x", "y"]
+
+functio continet(textus clavis) → bivalens {
+    redde clavis ∈ NOMINA
+}
+
+incipit {
+    console.out ⇇ "§\n"(continet("Anna"))
+    console.out ⇇ "§\n"(continet("Gaius"))
+    console.out ⇇ "§\n"("x" ∈ DIRECTA)
+    console.out ⇇ "§\n"("z" ∉ DIRECTA)
+    console.out ⇇ "§\n"(NOMINA.longitudo())
+}
+
++++ text stdout
+verum
+falsum
+verum
+verum
+2

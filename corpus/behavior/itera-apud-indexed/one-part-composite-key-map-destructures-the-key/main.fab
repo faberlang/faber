@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-module/src/mir/itera_apud_indexed_test.rs::one_part_composite_key_map_destructures_the_key"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# One `apud` name over `iuncta<textus>` binds the one key part, the way the
+# two-part arm binds each part — not the whole one-element tuple. Map
+# iteration order is unspecified, so the case asserts per-key facts.
+
++++ faber test
+probandum "one part composite key map destructures the key" {
+    proba "the part goes back into the key brackets" {
+        varia tabula<iuncta<textus>, numerus> totals ← vacua
+        totals[["east"]] ← 5
+        totals[["west"]] ← 7
+        varia numerus total ← 0
+        itera ex totals apud [regio] sit v {
+            adfirma totals[[regio]] ≡ v
+            total ← total + v
+        }
+        adfirma total ≡ 12
+        adfirma totals[["east"]] ≡ 5
+        adfirma totals[["west"]] ≡ 7
+    }
+}

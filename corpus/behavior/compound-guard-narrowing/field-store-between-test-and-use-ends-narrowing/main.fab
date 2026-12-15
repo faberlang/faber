@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/compound_guard_narrowing_test.rs::field_store_between_test_and_use_ends_narrowing"
+locale = "la"
+diagnostics = ["E0539"]
+
++++ faber
+genus G {
+    varia textus ∪ nihil nomen
+}
+
+functio f(G g) → numerus {
+    varia G p ← copy g
+
+    si p.nomen ⊭ nihil {
+        p.nomen ← nulla
+        redde p.nomen.longitudo()
+    }
+
+    redde 0
+}

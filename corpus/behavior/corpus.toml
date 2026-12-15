@@ -1,0 +1,4 @@
+# Behavior suite: extracted cases have their stdout/stderr oracles in the files.
+# Targets are invocation-scoped: run `faber corpus corpus/behavior --target <t>`.
+version = 1
+cases_dir = "."

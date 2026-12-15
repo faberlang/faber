@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+fn evm_entry(u64 a, u64 b) → u64 {
+    return a ∧ b
+}

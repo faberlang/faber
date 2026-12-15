@@ -1,0 +1,42 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::bytes_via_endian_is_minimal_two_complement"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# `inf` to bytes is Java `toByteArray` semantics — the minimal two's
+# complement big-endian form — and decoding is the exact inverse in either
+# endianness.
+
++++ faber test
+probandum "bytes via endian is minimal two's complement" {
+    proba "minimal length and byte content" {
+        sit inf z ← 0
+        sit inf p ← 128
+        sit inf n ← -129
+        sit lista<b8> a ← z ↦ lista<b8> via be
+        sit lista<b8> b ← p ↦ lista<b8> via be
+        sit lista<b8> c ← n ↦ lista<b8> via be
+        adfirma a.longitudo() ≡ 1
+        adfirma b.longitudo() ≡ 2
+        adfirma c.longitudo() ≡ 2
+        adfirma (a[0] ↦ u8) ≡ 0
+        adfirma (b[0] ↦ u8) ≡ 0
+        adfirma (b[1] ↦ u8) ≡ 128
+        adfirma (c[0] ↦ u8) ≡ 255
+        adfirma (c[1] ↦ u8) ≡ 127
+    }
+    proba "decode is the exact inverse in either endianness" {
+        sit inf big ← 18446744073709551616
+        sit lista<b8> le ← big ↦ lista<b8> via le
+        adfirma le.longitudo() ≡ 9
+        adfirma (le[8] ↦ u8) ≡ 1
+        sit inf back ← le ↦ inf via le ⊥ 0
+        adfirma back ≡ 18446744073709551616
+        sit lista<b8> be ← big ↦ lista<b8> via be
+        sit inf back2 ← be ↦ inf via be ⊥ 0
+        adfirma back2 ≡ 18446744073709551616
+    }
+}

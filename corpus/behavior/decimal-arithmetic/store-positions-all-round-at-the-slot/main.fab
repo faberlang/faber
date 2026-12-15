@@ -1,0 +1,42 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower_test.rs::decimal_store_positions_all_round_at_the_slot"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# 0.0725^3 = 0.000381078125 (scale 12) stores as 0.00038108 (38108):
+# through a return, an argument, an assignment, an inferred slot and a
+# list element. Unstored, it prints exactly.
+functio cubus(d64 x) → d64 {
+    redde x * x * x
+}
+
+functio idem(d64 x) → d64 {
+    redde x
+}
+
+incipit {
+    sit d64 r ← 0.0725
+    console.out ⇇ "§\n"(cubus(r))
+    console.out ⇇ "§\n"(idem(r * r * r))
+    varia d64 v ← 1.0
+    v ← r * r * r
+    console.out ⇇ "§\n"(v)
+    sit _ w ← r * r * r
+    console.out ⇇ "§\n"(w)
+    sit lista<d64> xs ← [r * r * r]
+    console.out ⇇ "§\n"(xs[0])
+    console.out ⇇ "§\n"(r * r * r)
+}
+
++++ text stdout
+0.00038108
+0.00038108
+0.00038108
+0.00038108
+0.00038108
+0.000381078125

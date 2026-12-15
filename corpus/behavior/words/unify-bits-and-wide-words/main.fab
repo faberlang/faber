@@ -1,0 +1,165 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn word_xor<word W>(W a, W b) → W {
+    return a ⊻ b
+}
+
+fn word_shift_roundtrip<word W>(W a) → W {
+    return a ⇐ 4 ⇒ 4
+}
+
+fn word_order<word W>(W a, W b) → bool {
+    return a ≺ b
+}
+
+fn symbolic_words_id<size N>(words[N] x) → words[N] {
+    return x
+}
+
+fn symbolic_sum_words<size A, size B>(words[A + B] x) → words[A + B] {
+    return x
+}
+
+main {
+    # 1. Exact type identity: words[1] == b32 == bits[32], words[2] == b64 == bits[64],
+    #    words[4] == b128 == bits[128], words[8] == b256 == bits[256],
+    #    words[32] == bits[1024], words[64] == bits[2048] (beyond old 32-word cap)
+    let words[1] w1_v ← (1065353216 ↦ u32) ↦ b32
+    let b32 b32_alias ← w1_v
+    let bits[32] bits32_alias ← w1_v
+    let bool id_w1 ← b32_alias ≡ w1_v and bits32_alias ≡ w1_v
+    console.out ⇇ "§\n"(id_w1)
+
+    let words[2] w2_v ← (81985529216486895 ↦ u64) ↦ b64
+    let b64 b64_alias ← w2_v
+    let bits[64] bits64_alias ← w2_v
+    let bool id_w2 ← b64_alias ≡ w2_v and bits64_alias ≡ w2_v
+    console.out ⇇ "§\n"(id_w2)
+
+    let u128 u128_v ← 81985529216486895 ↦ u128
+    let words[4] w4_v ← u128_v ↦ b128
+    let b128 b128_alias ← w4_v
+    let bits[128] bits128_alias ← w4_v
+    let bool id_w4 ← b128_alias ≡ w4_v and bits128_alias ≡ w4_v
+    console.out ⇇ "§\n"(id_w4)
+
+    let u256 u256_v ← 1234605616436508552 ↦ u256
+    let words[8] w8_v ← u256_v ↦ b256
+    let b256 b256_alias ← w8_v
+    let bits[256] bits256_alias ← w8_v
+    let bool id_w8 ← b256_alias ≡ w8_v and bits256_alias ≡ w8_v
+    console.out ⇇ "§\n"(id_w8)
+
+    # 2. Exact-width scalar bitcasts without via (words[1] <-> f32/u32/i32, words[2] <-> f64/u64/i64, words[4] <-> u128, words[8] <-> u256)
+    let f32 f32_from_w1 ← w1_v ↦ f32
+    let f32 one_f32 ← 1.0
+    console.out ⇇ "§\n"(f32_from_w1 ≡ one_f32)
+    let f64 f64_orig ← 3.25
+    let words[2] w2_from_f64 ← f64_orig ↦ b64
+    let bool ok_f64 ← (w2_from_f64 ↦ f64) ≡ f64_orig
+    console.out ⇇ "§\n"(ok_f64)
+    let u128 u128_back ← w4_v ↦ u128
+    let u256 u256_back ← w8_v ↦ u256
+    console.out ⇇ "§\n"(u128_back ≡ u128_v)
+    console.out ⇇ "§\n"(u256_back ≡ u256_v)
+
+    # 3. Unified bits operators on words[1], words[2], words[4], words[8]: bitwise, masked shifts, unsigned ordering, word indexing
+    let words[4] w4_other ← (81985529216486896 ↦ u128) ↦ b128
+    console.out ⇇ "§\n"(word_order(w4_v, w4_other))
+    console.out ⇇ "§\n"(word_xor(w4_v, w4_v) ≡ ((0 ↦ u128) ↦ b128))
+    let words[4] w4_shifted ← word_shift_roundtrip(w4_v)
+    console.out ⇇ "§\n"(w4_shifted[0] ≡ w4_v[0])
+    console.out ⇇ "§\n"(w4_v[0] ≡ 2309737967)
+    console.out ⇇ "§\n"(w4_v[1] ≡ 19088743)
+    console.out ⇇ "§\n"(w4_v[2] ≡ 0)
+
+    # 4. <word W> accepts both bN (multiples of 32) and words[N]
+    let b32 b32_xor ← word_xor(b32_alias, b32_alias)
+    let b64 b64_xor ← word_xor(b64_alias, b64_alias)
+    let b128 b128_xor ← word_xor(b128_alias, b128_alias)
+    console.out ⇇ "§\n"(b32_xor ≡ 0)
+    console.out ⇇ "§\n"(b64_xor ≡ ((0 ↦ u64) ↦ b64))
+    console.out ⇇ "§\n"(b128_xor ≡ ((0 ↦ u128) ↦ b128))
+
+    # 5. words[64] == bits[2048] (lifts old 1..=32 cap!) + symbolic words[N] and words[A + B]
+    mut list<b32> lanes64 ← []
+
+    for exclusive 64 let i {
+        if i ≡ 0 {
+            lanes64.append(287454020)
+        }
+        elif i ≡ 63 {
+            lanes64.append(1432778632)
+        }
+        else {
+            lanes64.append(0)
+        }
+    }
+
+    let words[64] w64 ← lanes64 ↦ bits[2048]
+    let bits[2048] b2048_alias ← w64
+    let words[64] w64_sym ← symbolic_words_id<size 64>(w64)
+    let words[64] w64_sum ← symbolic_sum_words<size 40, size 24>(w64)
+    let words[64] w64_zero ← word_xor(w64, w64)
+    let words[64] w64_shifted ← w64 ⇐ 32 ⇒ 32
+    console.out ⇇ "§\n"(b2048_alias ≡ w64)
+    console.out ⇇ "§\n"(w64_sym ≡ w64)
+    console.out ⇇ "§\n"(w64_sum ≡ w64)
+    console.out ⇇ "§\n"(w64[0] ≡ 287454020)
+    console.out ⇇ "§\n"(w64[63] ≡ 1432778632)
+    console.out ⇇ "§\n"(w64_zero[0] ≡ 0)
+    console.out ⇇ "§\n"(w64_zero[63] ≡ 0)
+    console.out ⇇ "§\n"(w64_shifted[0] ≡ 287454020)
+    console.out ⇇ "§\n"(w64_shifted[63] ≡ 0)
+    console.out ⇇ "§\n"(w64_zero ≺ w64)
+
+    # 6. Byte & word list roundtrips on words[64]
+    let list<b8> w64_le ← w64 ↦ list<b8> via le
+    let words[64] w64_from_le ← w64_le ↦ bits[2048] via le
+    let list<b32> w64_b32 ← w64 ↦ list<b32>
+    let words[64] w64_from_b32 ← w64_b32 ↦ bits[2048]
+    console.out ⇇ "§\n"(w64_le.length() ≡ 256)
+    console.out ⇇ "§\n"(w64_le[0] ≡ 68)
+    console.out ⇇ "§\n"(w64_from_le ≡ w64)
+    console.out ⇇ "§\n"(w64_from_b32 ≡ w64)
+}
+
++++ text stdout
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true

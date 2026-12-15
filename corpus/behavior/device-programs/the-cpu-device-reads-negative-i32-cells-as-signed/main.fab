@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/faber/tests/run_default_engine_test.rs::the_cpu_device_reads_negative_i32_cells_as_signed"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn fillv(mut tensor<i32, [4]> v, i32 base) → void {
+    for from v at [i] thread lane let old {
+        v[[i]] ← base
+    }
+}
+
+@ kernel
+@ public
+fn half(tensor<i32, [4]> v, mut tensor<f32, [4]> o) → void {
+    for from v at [i] thread lane let x {
+        o[[i]] ← (x ↦ f32) * 0.5
+    }
+}
+
+main {
+    mut tensor<i32, [4]> v ← ti32[4] {}
+    mut tensor<f32, [4]> o ← tf32[4] {}
+    fillv(mut v, -5)
+    half(v, mut o)
+    console.out ⇇ "§\n"(o[[3]])
+}
+
++++ text stdout
+-2.5

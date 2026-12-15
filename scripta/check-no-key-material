@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Stage-1 gate: no tracked private key material.
+
+Private keys must never be tracked, under any extension. The gate reads
+`git ls-files` and fails on either:
+
+  a  a tracked file whose name ends in .pem, .key, .p12, .pfx or .jks; or
+  b  a tracked file of any extension whose bytes contain a
+     "BEGIN ... PRIVATE KEY" block.
+
+The core-norma NA1 / NA2 acceptance runs used to track six throwaway .pem
+files (PR #12). They now generate their material at run time with
+corpus/norma-integration/gen-test-certs; nothing key-shaped belongs
+in the tree or in history.
+
+A tracked file that is missing from disk is skipped: it is a deletion the
+next commit records, and the gate must pass on the working tree that carries
+it.
+
+Usage:
+  scripta/check-no-key-material [--root <radix-root>]
+
+`--root` points at the repository root (default: this checkout).
+Exit codes: 0 clean, 1 offenders found, 2 usage or unreadable tree.
+"""
+
+import re
+import subprocess
+import sys
+
+if sys.version_info < (3, 11):
+    print(
+        "check-no-key-material: Python 3.11 or newer is required "
+        f"(found {sys.version_info.major}.{sys.version_info.minor}).",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+
+from pathlib import Path
+
+KEY_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks")
+
+# The marker is assembled from two pieces so this source and its fixture test
+# never contain a block the gate would flag in the tree it scans.
+PRIVATE_KEY_RE = re.compile(
+    ("-----BEGIN " + r"[A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----").encode()
+)
+
+
+def tracked_files(root: Path) -> list[str] | None:
+    """Return tracked paths, or None when git cannot read the root."""
+    result = subprocess.run(
+        ["git", "ls-files", "-z"],
+        cwd=root,
+        check=False,
+        capture_output=True,
+        text=True,
+        errors="replace",
+    )
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f"exit {result.returncode}"
+        print(f"error: git ls-files failed in {root}: {detail}", file=sys.stderr)
+        return None
+    return [rel for rel in result.stdout.split("\0") if rel]
+
+
+def classify(root: Path, rel: str) -> str | None:
+    """Return None when the tracked path is fine, else the offender reason."""
+    path = root / rel
+    if not path.is_file():
+        return None
+    suffix = Path(rel).suffix.lower()
+    if suffix in KEY_SUFFIXES:
+        return f"tracked key-material extension ({suffix})"
+    try:
+        data = path.read_bytes()
+    except OSError as err:
+        return f"unreadable file: {err}"
+    if PRIVATE_KEY_RE.search(data):
+        return "contains a private key block"
+    return None
+
+
+def main(argv: list[str]) -> int:
+    root = Path(__file__).resolve().parent.parent
+    args = argv[1:]
+    while args:
+        if args[0] == "--root" and len(args) >= 2:
+            root = Path(args[1])
+            args = args[2:]
+        else:
+            print("usage: check-no-key-material [--root <dir>]", file=sys.stderr)
+            return 2
+    files = tracked_files(root)
+    if files is None:
+        return 2
+    offenders = []
+    for rel in files:
+        reason = classify(root, rel)
+        if reason is not None:
+            offenders.append((rel, reason))
+    print(f"=== check-no-key-material · {len(files)} tracked files ===")
+    if not offenders:
+        print("ok: no tracked key material")
+        return 0
+    for rel, reason in offenders:
+        print(f"offender: {rel}: {reason}")
+    print(
+        f"error: {len(offenders)} tracked file(s) carry key material",
+        file=sys.stderr,
+    )
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

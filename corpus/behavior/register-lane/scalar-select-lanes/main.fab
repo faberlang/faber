@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let vector<bool, [4]> mask ← [false, true, false, true] ↦ vector<bool, [4]>
+    let vector<int, [4]> values ← [1, 2, 3, 4] ↦ vector<int, [4]>
+    console.out ⇇ "§\n"(when mask then 7 else 8)
+    console.out ⇇ "§\n"(when mask then 7 else values)
+    console.out ⇇ "§\n"(when mask then values else 8)
+}
+
++++ text stdout
+[8, 7, 8, 7]
+[1, 7, 3, 7]
+[8, 2, 8, 4]
+
++++ text stderr

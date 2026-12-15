@@ -1,0 +1,52 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Reading narrow scalar (`f16`) and fixed-array (`list<u8, [4]>`) fields
+# through direct indexing (`blocks[[i]].field`) and `@ kernel` helper calls
+# (`decode_lane(b, k)`), plus `let f16` narrow local bindings.
+
+@ public
+class Block {
+    let f16 scale
+    let list<u8, [4]> weights
+}
+
+@ kernel
+fn decode_lane(Block b, i32 k) → f32 {
+    let f16 s ← b.scale
+    let u8 w ← b.weights[k]
+    return (s ↦ f32) * (w ↦ f32)
+}
+
+@ public
+kernel weighted_sum(tensor<Block, [2]> blocks, mut tensor<f32, [2]> out) → void {
+    for from blocks at [i] thread lane let b {
+        mut f32 acc ← 0.0 ↦ f32
+
+        for exclusive 4 let k {
+            acc ← acc + decode_lane(b, k ↦ i32)
+        }
+
+        let f32 first ← (blocks[[i]].scale ↦ f32) * (blocks[[i]].weights[0] ↦ f32)
+        out[[i]] ← acc + first
+    }
+}
+
+main {
+    let list<b8> raw ← |00 3c 01 02 03 04 00 be 02 04 06 08|
+    let tensor<Block, [2]> blocks ← raw ↦ tensor<Block, [2]> via le
+    mut tensor<f32, [2]> out ← tf32[2] {}
+    weighted_sum(blocks, mut out)
+    console.out ⇇ "§\n"(out[[0]])
+    console.out ⇇ "§\n"(out[[1]])
+}
+
++++ text stdout
+11.0
+-33.0

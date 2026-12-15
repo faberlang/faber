@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_conversio_test.rs::impure_body_fails_closed"
+locale = "la"
+diagnostics = ["E0607"]
+
++++ faber
+discretio Sourceum { Failed }
+discretio Destinatio { Converted }
+@ conversio
+functio f(Sourceum err) → Destinatio { varia textus t ← "x"  t ← "y"  redde finge Converted {} ∷ Destinatio }

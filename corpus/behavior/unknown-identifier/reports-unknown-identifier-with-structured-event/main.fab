@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::reports_unknown_identifier_with_structured_event"
+locale = "la"
+diagnostics = ["E0510"]
+
++++ faber
+importa ex "norma:console"
+
+incipit { console.out ⇇ "§\n"( nonexistent) }

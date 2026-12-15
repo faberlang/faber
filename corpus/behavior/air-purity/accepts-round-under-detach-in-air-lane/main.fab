@@ -1,0 +1,12 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ radix { lane = "air" }
+functio ste_round(tf32[2, 2] x) → tf32[2, 2] {
+    sit tf32[2, 2] q ← x.round()
+    redde x + (q - x.round()).detach()
+}

@@ -1,0 +1,42 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+# The kernel declares an error channel, so the region can fault and the catch
+# is live. A failable host call inside that catch used to lower blocks the CFG
+# view called unreachable. The thrown text reaches the handler and prints once.
+
+import from "norma:console"
+
+@ public
+kernel probe(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void ⇥ string {
+    for from src at [i] thread lane let v {
+        if v ≺ 0.0 {
+            throw "negative lane"
+        }
+
+        dst[[i]] ← v + 1.0
+    }
+}
+
+main {
+    mut tensor<f32, [4]> src ← tf32[4] {}
+    mut tensor<f32, [4]> dst ← tf32[4] {}
+    src[[1]] ← -1.0
+
+    do device {
+        probe(src, mut dst)
+    }
+    catch err {
+        console.print("§"(err))
+    }
+
+    console.out ⇇ "§\n"("done")
+}
+
++++ text stdout
+negative lane
+done

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/inf_typing_test.rs::a_constant_that_fits_converts_out_of_inf_without_a_handler"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f() → u8 {
+    redde 200 ↦ u8
+}

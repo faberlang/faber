@@ -1,0 +1,36 @@
++++ toml
+origin = "generator binding inside outer loop"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn marked(int x) generator → int {
+    console.out ⇇ "start §\n"(x)
+    yield x
+    console.out ⇇ "finish §\n"(x)
+    yield x + 10
+}
+
+main {
+    for from [1, 2] let i {
+        let _ values ← marked(i)
+        console.out ⇇ "bound §\n"(i)
+
+        for from values let n {
+            console.out ⇇ "consume §\n"(n)
+            break
+        }
+    }
+}
+
++++ text stdout
+bound 1
+start 1
+consume 1
+bound 2
+start 2
+consume 2

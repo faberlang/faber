@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_lift_test.rs::times_divide_and_remainder_lift_against_a_scalar_only"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {
+    redde a * 0.5
+}
+
+functio g(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {
+    redde 2.0 * a
+}
+
+functio h(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {
+    redde a / 2.0
+}
+
+functio i(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> {
+    redde a % 2.0
+}
+
+functio j(tensor<numerus, [4]> a) → tensor<numerus, [4]> {
+    redde a / 3
+}
+
+functio k(tensor<numerus, [4]> a) → tensor<u8, [4]> {
+    redde a % 3
+}

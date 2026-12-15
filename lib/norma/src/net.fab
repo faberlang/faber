@@ -1,0 +1,55 @@
++++ toml
+locale = "en"
+
++++ faber
+# net.fab - Network Socket Device (TCP)
+#
+# Public import: import from "norma:net" net
+# Sub-modules: norma:net/endpoint, norma:net/connection, norma:net/listener
+#
+# TLS: `listen_tls(port, cert, key)` for PEM paths; `connect` takes `secure`.
+
+import from "norma:fault"
+
+import from "norma:net/endpoint"
+
+import from "norma:net/connection"
+
+import from "norma:net/listener"
+
+# Boundary row: a leaf failure crosses as the `{kind, path}` record and this
+# `@ conversion` row turns it into the typed `IoFault` at the `⇥` edge.
+@ conversion
+fn fault_from(value raw) → fault.IoFault {
+    return fault.io_fault_from(raw)
+}
+
+@ public
+fn listen(int port) → listener.Listener ⇥ fault.IoFault {
+    let int id ← call 'caelum:ausculta' (port) ↦ int
+    return listener.Listener { id ← id }
+}
+
+@ public
+fn listen_async(int port) async → listener.Listener ⇥ fault.IoFault {
+    let int id ← call 'caelum:auscultabit' (port) ↦ int
+    return listener.Listener { id ← id }
+}
+
+@ public
+fn listen_tls(int port, string cert, string key) → listener.Listener ⇥ fault.IoFault {
+    let int id ← call 'caelum:ausculta' ([port ↦ value, cert ↦ value, key ↦ value]) ↦ int
+    return listener.Listener { id ← id }
+}
+
+@ public
+fn connect(string host, int port, bool secure coalesce false) → connection.Socket ⇥ fault.IoFault {
+    let int id ← call 'caelum:necte' ([host ↦ value, port ↦ value, secure ↦ value]) ↦ int
+    return connection.Socket { id ← id }
+}
+
+@ public
+fn connect_async(string host, int port, bool secure coalesce false) async → connection.Socket ⇥ fault.IoFault {
+    let int id ← call 'caelum:nectet' ([host ↦ value, port ↦ value, secure ↦ value]) ↦ int
+    return connection.Socket { id ← id }
+}

@@ -1,0 +1,6 @@
++++ toml
+locale = "la"
+diagnostics = ["E1809"]
+
++++ faber
+incipit { fac generis { sit textus s ← "salve §"(1) } }

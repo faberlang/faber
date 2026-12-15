@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
++++ faber
+class Vec2 {
+    mut f32 x
+    mut f32 y
+}
+
+fn dot2(Vec2 a, Vec2 b) → f32 {
+    return a.x * b.x + a.y * b.y
+}
+
+main {
+    let Vec2 v ← Vec2 { x ← 3.0 ↦ f32, y ← 4.0 ↦ f32 }
+    let f32 d ← dot2(v, v)
+}

@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<b32> short ← [0x00000001_b32]
+    let pages[1] bad ← short ↦ pages[1]
+    console.out ⇇ "§\n"(bad[0][0])
+}

@@ -1,0 +1,61 @@
++++ toml
+origin = "issue 3856: composed cross-entropy scalar consumer"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Cross-entropy's scalar output is consumed by a scalar multiply. The call
+# drives the device path; the host-side log-softmax formula is the independent
+# forward oracle. The three-stage KIR program (row partials, mean, scalar
+# tail) executes on a physical Metal device in the ignored crate test
+# `crux_composed_executes_on_metal`, and the paired primal and companion
+# package executes through production dispatch on CPU and physical Metal in
+# `cross_entropy_primal_and_companion_match_reference_on_production_routes`;
+# this case judges the forward value on `--target clif-jit --device cpu`;
+# the separate Metal corpus run remains unverified.
+@ kernel
+@ public
+fn scaled_cross_entropy(tf32[2, 2] logits, tf32[2, 2] targets) → f32 {
+    return logits.cross_entropy(targets) * 2.0
+}
+
+main {
+    mut tensor<f32, [2, 2]> logits ← tf32[2, 2] {}
+    mut tensor<f32, [2, 2]> targets ← tf32[2, 2] {}
+    logits[[0, 0]] ← 1.0
+    logits[[0, 1]] ← 0.0
+    logits[[1, 0]] ← 0.0
+    logits[[1, 1]] ← 1.0
+    targets[[0, 0]] ← 1.0
+    targets[[0, 1]] ← 0.0
+    targets[[1, 0]] ← 0.0
+    targets[[1, 1]] ← 1.0
+
+    let f32 got ← scaled_cross_entropy(logits, targets)
+    let f64 probability ← 1.0 / (1.0 + (-1.0).exp())
+    let f64 expected ← -2.0 * probability.ln()
+
+    logits[[0, 0]] ← 1000.0
+    logits[[0, 1]] ← -1000.0
+    logits[[1, 0]] ← -1000.0
+    logits[[1, 1]] ← 1000.0
+    targets[[0, 0]] ← 0.0
+    targets[[0, 1]] ← 1.0
+    targets[[1, 0]] ← 0.0
+    targets[[1, 1]] ← 0.0
+    let f32 extreme ← scaled_cross_entropy(logits, targets)
+    let f32 host_extreme ← logits.cross_entropy(targets)
+
+    if ((got ↦ f64) - expected).abs() ≺ 0.00001 and (extreme - 2000.0).abs() ≺ 0.00001 and (host_extreme - 1000.0).abs() ≺ 0.00001 {
+        console.out ⇇ "§\n"("ok")
+    } else {
+        console.out ⇇ "§\n"("wrong")
+    }
+}
+
++++ text stdout
+ok

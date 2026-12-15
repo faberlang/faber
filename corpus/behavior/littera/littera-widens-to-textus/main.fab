@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/littera_test.rs::littera_widens_to_textus"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(littera c) → textus {
+    sit textus t ← c
+    redde t
+}

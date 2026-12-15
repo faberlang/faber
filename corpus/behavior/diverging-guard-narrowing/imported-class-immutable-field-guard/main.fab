@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "./helpers" let { Box }
+
+fn guarded(Box b) → int {
+    if b.name ⊨ none then return 0
+
+    return b.name.length()
+}
+
+fn require_form(Box b) → int ⇥ string {
+    require b.name ⊭ none throw "none"
+
+    return b.name.length()
+}
+
+fn reject_form(Box b) → int ⇥ string {
+    reject b.name ⊨ none throw "none"
+
+    return b.name.length()
+}

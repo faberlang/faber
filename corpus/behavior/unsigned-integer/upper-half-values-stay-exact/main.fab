@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-module/src/mir/unsigned_integer_test.rs"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+# The upper half of the unsigned 64-bit range stays exact: an upper-half u64
+# never surfaces as a negative signed bit pattern.
+probandum "upper-half u64 values stay exact" {
+    proba "i64 max plus one" {
+        sit u64 sha ← 9223372036854775808
+        adfirma sha ≡ 9223372036854775808
+    }
+    proba "u64 max as a value and as textus" {
+        sit u64 max ← 18446744073709551615
+        adfirma max ≡ 18446744073709551615
+        adfirma (max ↦ textus) ≡ "18446744073709551615"
+    }
+    proba "the upper half compares above i64 max" {
+        sit u64 high ← 18446744073709551615
+        adfirma high ≻ 9223372036854775807
+    }
+}

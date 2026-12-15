@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/true_division_test.rs::decimal_true_division_follows_slash"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio p(d64 a, d64 b) → d64 {
+    redde a ÷ b
+}

@@ -1,0 +1,17 @@
++++ toml
+origin = "issue 3910"
+locale = "en"
+diagnostics = ["E0597"]
+
++++ faber
+import from "norma:console"
+
+fn make_param<size S, size E, size M>(float[S, E, M] x) → complex<float[S, E, M]> {
+    return complex<float[S, E, M]> { re ← x, im ← x }
+}
+
+main {
+    let float[1, 8, 0] x ← 1.0
+    let _ z ← make_param<size 1, size 8, size 0>(x)
+    console.out ⇇ "§\n"(z)
+}

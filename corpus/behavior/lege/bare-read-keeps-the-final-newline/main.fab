@@ -1,0 +1,29 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_lege_regex_fixture"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Bare `read` returns all of stdin to end of input, keeping the final
+# newline, so printing the result leaves a blank line after it (`read lineam`
+# would print "salve" alone). The sentinel lines pin that blank line
+# mid-stream, because the stdout oracle trims empty lines at the edges.
+main {
+    let string ∪ none input ← read
+    console.out ⇇ "§\n"("ante")
+    console.out ⇇ "§\n"(input)
+    console.out ⇇ "§\n"("post")
+}
+
++++ text stdin
+salve
+
++++ text stdout
+ante
+salve
+
+post

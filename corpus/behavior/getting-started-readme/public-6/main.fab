@@ -1,0 +1,31 @@
++++ toml
+locale = "en"
+edition = "hyginus"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let float x ← 2.5
+    let float y ← -2.5
+    console.out ⇇ "§\n"("§ § §"(x ↦ int via half_even, x ↦ int via floor, x ↦ int via ceil))
+    console.out ⇇ "§\n"("§ §"(y ↦ int via half_even, y ↦ int via trunc))
+
+    let int parsed ← "4x" ↦ int ⊥ -1
+    console.out ⇇ "§\n"(parsed)
+
+    let list<int> xs ← [10, 20, 30]
+    let int ∪ none tenth ← xs.get(9)
+    console.out ⇇ "§\n"(tenth)
+    console.out ⇇ "§\n"(tenth coalesce 0)
+}
+
++++ text stdout
+2 2 3
+-2 -2
+-1
+none
+0

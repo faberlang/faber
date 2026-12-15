@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
++++ faber
+fn wrap(int x, int y) {
+    let _ product ← x * y
+    let wrapping<u32> bits ← x ≻ 0 ✓ product ✗ x
+    print bits
+    let _ negative ← 0 - product
+    let wrapping<u32> mirrored ← negative
+    print mirrored
+    let wrapping<i32> signed ← product
+    print signed
+    let wrapping<i8> byte ← product
+    print byte
+}
+
+main {
+    wrap(9223372036854775807, 9223372032559808515)
+}
+
++++ text stdout
+4294967293
+3
+-3
+-3

@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn value() async → int {
+    return 5
+}
+
+fn stream() stream → int {
+    yield await value()
+    yield await value()
+}
+
+main async {
+    for from stream() let n {
+        console.out ⇇ "§\n"(n)
+    }
+}
+
++++ text stdout
+5
+5

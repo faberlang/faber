@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_sums_empty_numerus_lista"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+incipit {
+    sit lista<numerus> xs ← vacua
+    console.out ⇇ "§\n"(xs.summa())
+}
+
++++ text stdout
+0
+
++++ text stderr

@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-module/src/mir/saturating_word_test.rs::saturating_signed_min_negation_and_division_are_exact_until_stored"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit saturatus<i8> low ← -100
+    sit saturatus<i8> floor ← low - 100
+    console.out ⇇ "§\n"(floor)
+    console.out ⇇ "§\n"(-floor)
+    console.out ⇇ "§\n"(floor / -1)
+    console.out ⇇ "§\n"(floor % -1)
+    sit saturatus<i8> negated ← -floor
+    sit saturatus<i8> quotient ← floor / -1
+    console.out ⇇ "§\n"(negated)
+    console.out ⇇ "§\n"(quotient)
+}
+
++++ text stdout
+-128
+128
+128
+0
+127
+127

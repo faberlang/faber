@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::lista_source_ascription_to_tensor_rejects"
+locale = "la"
+diagnostics = ["E1343"]
+
++++ faber
+functio selecta(lista<fractus, [4]> src) → tensor<fractus, [4]> {
+  redde src ∷ tensor<fractus, [4]>
+}

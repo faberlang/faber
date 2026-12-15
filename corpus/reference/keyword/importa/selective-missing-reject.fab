@@ -1,0 +1,31 @@
++++ toml
+embed = true
+term = "importa"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "importa_decl", "importa_sugar", "selective_import", "import_value_binding", "incipit_stmt", "block_stmt", "nota_stmt"]
+category = "package"
+summary = "A selective import must name a member the imported module exports."
+syntax = "import from <source> let <member>"
+related = ["importa", "fixum"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0578"
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# importa — a selective import names an exported member
+# =============================================================================
+# `nosuch` is not on `lib`'s exported surface (`@ public`), and it is not a
+# module-private name either: a selective binding that names nothing the module
+# exports is its own error, reported at the import.
+
+import from "./lib" let { nosuch }
+
+main {
+    console.out ⇇ "§\n"(1)
+}

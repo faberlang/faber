@@ -1,0 +1,33 @@
++++ toml
+origin = "corpus/behavior/device-programs/grouped-extrema-use-fallback-only-for-empty-buckets"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn largest(tensor<f32, [4]> values) → tensor<f32, [3]> {
+    return reduce via max from values at [i] per [i % 2] ⁇ each 99.0
+}
+
+@ kernel
+@ public
+fn smallest(tensor<f32, [4]> values) → tensor<f32, [3]> {
+    return reduce via min from values at [i] per [i % 2] ⁇ each -99.0
+}
+
+main {
+    let tensor<f32, [4]> values ← [-2.0, -5.0, -3.0, -4.0] ↦ tensor<f32, [4]>
+    let tensor<f32, [3]> hi ← largest(values)
+    let tensor<f32, [3]> lo ← smallest(values)
+    console.out ⇇ "§\n"("§ § §"(hi[[0]], hi[[1]], hi[[2]]))
+    console.out ⇇ "§\n"("§ § §"(lo[[0]], lo[[1]], lo[[2]]))
+}
+
++++ text stdout
+-2.0 -4.0 99.0
+-3.0 -5.0 -99.0

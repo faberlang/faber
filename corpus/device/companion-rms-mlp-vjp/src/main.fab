@@ -1,0 +1,66 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# A normalization-then-projection block and its generated backward companion:
+# RMS-norm over each row, a matmul, and a scalar mean. The companion composes
+# the matmul VJP into the RMS-norm VJP and returns dX [2, 4], dGamma [4] and
+# dW [4, 2] in parameter order (three unequal gradient shapes).
+#
+# Oracle, with r_t = 1 / sqrt(mean_j(x[t, j]^2) + 1e-5) and G = 1 / 4:
+#   dW[j, n] = (sum_t x[t, j] · r_t · gamma[j]) / 4
+#   dH[t, j] = (sum_n w[j, n]) / 4
+#   dot_t    = sum_j dH[t, j] · gamma[j] · x[t, j]
+#   dX[t, j] = dH[t, j] · gamma[j] · r_t − x[t, j] · r_t^3 · dot_t / 4
+#   dGamma[j] = sum_t dH[t, j] · x[t, j] · r_t
+# The expected values below are the f64 oracle rounded to six decimals; a
+# kernel rounds f32 after every operation.
+@ radix { lane = "air" }
+@ radix backward "rms_mlp_loss_backward"
+@ public
+kernel rms_mlp_loss(tensor<f32, [2, 4]> x, tensor<f32, [4]> gamma, tensor<f32, [4, 2]> w) → f32 {
+    let _ normed ← x.rms_norm(axis 1, 1e-5, gamma)
+    let _ hidden ← normed ⋅ w
+    return hidden.mean()
+}
+
+fn check(f32 actual, f32 expected) → void {
+    assert (actual - expected).abs() ≺ 0.00001 panic "RMS-norm plus projection VJP oracle mismatch"
+}
+
+main {
+    let list<f32> x_values ← [1.0, 2.0, 3.0, 4.0, 1.0, 1.0, 1.0, 1.0]
+    let list<f32> gamma_values ← [1.0, 1.0, 1.0, 1.0]
+    let list<f32> w_values ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    let tensor<f32, [2, 4]> x ← x_values ↦ tensor<f32, [2, 4]>
+    let tensor<f32, [4]> gamma ← gamma_values ↦ tensor<f32, [4]>
+    let tensor<f32, [4, 2]> w ← w_values ↦ tensor<f32, [4, 2]>
+    check(rms_mlp_loss(x, gamma, w), 19.041529)
+    let [dx, dgamma, dw] ← rms_mlp_loss_backward(x, gamma, w, null, 1.0)
+    check(dx[[0, 0]], -0.060858)
+    check(dx[[0, 1]], -0.030428)
+    check(dx[[0, 2]], 0.000001)
+    check(dx[[0, 3]], 0.030431)
+    check(dx[[1, 0]], -1.49997)
+    check(dx[[1, 1]], -0.499975)
+    check(dx[[1, 2]], 0.50002)
+    check(dx[[1, 3]], 1.500015)
+    check(dgamma[[0]], 1.023857)
+    check(dgamma[[1]], 3.02801)
+    check(dgamma[[2]], 5.762458)
+    check(dgamma[[3]], 9.227203)
+    check(dw[[0, 0]], 0.341286)
+    check(dw[[0, 1]], 0.341286)
+    check(dw[[1, 0]], 0.432573)
+    check(dw[[1, 1]], 0.432573)
+    check(dw[[2, 0]], 0.52386)
+    check(dw[[2, 1]], 0.52386)
+    check(dw[[3, 0]], 0.615147)
+    check(dw[[3, 1]], 0.615147)
+    console.out ⇇ "§\n"( "PASS: RMS-norm plus projection VJP")
+}
+
++++ text stdout
+PASS: RMS-norm plus projection VJP

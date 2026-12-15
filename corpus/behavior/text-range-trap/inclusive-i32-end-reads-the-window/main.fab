@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A window bound keeps its own integer type: an `i32` end reads the window
+# when it lies inside the value, alone and with a step.
+main {
+    let string s ← "héllo"
+    mut i32 end ← 3
+    console.out ⇇ "§\n"( s[0 … end])
+    console.out ⇇ "§\n"( s[0 ‥ end step 2])
+}
+
++++ text stdout
+héll
+hl

@@ -1,0 +1,44 @@
++++ toml
+locale = "en"
+
++++ faber
+const int LIMIT = 40
+
+const int OFFSET = -3
+
+const u8 SMALL = 200
+
+const bool VERBOSE = true
+
+const string GREETING = "hello"
+
+fn scaled(int x) → int {
+    return x * LIMIT + OFFSET
+}
+
+fn headroom() → int {
+    return SMALL + 55
+}
+
+main {
+    let string who ← "world"
+    print GREETING, who
+    print "sum § and § are §"(LIMIT, OFFSET, LIMIT + OFFSET)
+    print "flag §, name §"(VERBOSE, who)
+    print scaled(2)
+    print headroom()
+
+    if VERBOSE and LIMIT ≻ 10 {
+        print "verbose"
+    }
+
+    mut int total ← 0
+
+    for exclusive LIMIT let i {
+        total ← total + i
+    }
+
+    print total
+    let u8 narrow ← SMALL
+    print narrow
+}

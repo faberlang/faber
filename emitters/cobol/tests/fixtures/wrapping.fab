@@ -1,0 +1,52 @@
++++ toml
+locale = "en"
+
++++ faber
+fn bump(wrapping<u8> x) → wrapping<u8> {
+    return x + 10
+}
+
+fn spin(wrapping<u32> x, wrapping<u32> y) → wrapping<u32> {
+    return x * y * x - y
+}
+
+main {
+    mut wrapping<u8> a ← 250
+    let wrapping<u8> one ← 1
+    let wrapping<u8> sum ← a + 10
+    print sum
+    let wrapping<u8> low ← one - 2
+    print low
+    let wrapping<u8> twice ← a * 2
+    print twice
+    let wrapping<u8> neg ← -one
+    print neg
+    a ← a + 10
+    print a
+    a ↑
+    print a
+    mut wrapping<i8> s ← 127
+    s ← s + 1
+    print s
+    s ↓
+    print s
+    let wrapping<i8> under ← -129
+    print under
+    let wrapping<u16> big ← 70000
+    print big
+    mut wrapping<u32> h ← 4000000000
+    h ← h * 3 + 7
+    print h
+    h ← h * h * h
+    print h
+    let int n ← 300
+    let wrapping<u8> w ← n ↦ wrapping<u8>
+    print w
+    print bump(250)
+    print spin(4000000000, 3000000000)
+    mut wrapping<u8> mix ← 200
+    mix ← (mix + 100) * (mix - 250) - -mix
+    print mix
+    let wrapping<u8> shown ← a
+    print shown
+}

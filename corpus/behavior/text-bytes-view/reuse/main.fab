@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    mut string text ← "abc"
+    let ref list<b8> view ← text.bytes()
+    console.out ⇇ "§\n"(view.length())
+    text ← "xy"
+    console.out ⇇ "§\n"(text)
+}
+
++++ text stdout
+3
+xy

@@ -1,0 +1,124 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# The whole-grid boolean quantifiers on the real device route.
+#
+#   faber run --device cpu corpus/device/c4-grid-reduce-bool
+#   faber run --device metal corpus/device/c4-grid-reduce-bool
+#
+# `∀` (`reduce via all`) and `∃` (`reduce via any`) lower to parallel device
+# grid reductions returning a scalar bool. A boolean source folds its own
+# cells; a float source folds its boolean term (the float classification methods
+# `.finite()`, `not .finite()`, `.nan()`, and `.infinite()`). The 2112-cell sources
+# span nine workgroups of 256 lanes, so the boolean partials combine across
+# workgroups (∧ for `all`, ∨ for `any`): one planted cell decides each fold.
+#
+# The reductions are exact booleans, so every device and every order of
+# folding prints the same lines.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu corpus/device/c4-grid-reduce-bool
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it.
+@ kernel
+@ public
+fn all_true(tensor<bool, [2112]> flags) → bool {
+    return reduce via all from flags at [i] thread lane let v {
+        return v
+    }
+}
+
+@ kernel
+@ public
+fn any_true(tensor<bool, [2112]> flags) → bool {
+    return reduce via any from flags at [i] thread lane let v {
+        return v
+    }
+}
+
+@ kernel
+@ public
+fn all_finite(tensor<f32, [2112]> src) → bool {
+    return reduce via all from src at [i] thread lane let v {
+        return v.finite()
+    }
+}
+
+@ kernel
+@ public
+fn any_not_finite(tensor<f32, [2112]> src) → bool {
+    return reduce via any from src at [i] thread lane let v {
+        return ¬ v.finite()
+    }
+}
+
+@ kernel
+@ public
+fn any_nan(tensor<f32, [2112]> src) → bool {
+    return reduce via any from src at [i] thread lane let v {
+        return v.nan()
+    }
+}
+
+@ kernel
+@ public
+fn all_infinite(tensor<f32, [2112]> src) → bool {
+    return reduce via all from src at [i] thread lane let v {
+        return v.infinite()
+    }
+}
+
+@ kernel
+@ public
+fn any_infinite(tensor<f32, [2112]> src) → bool {
+    return reduce via any from src at [i] thread lane let v {
+        return v.infinite()
+    }
+}
+
+main {
+    let int count ← 2112
+    mut tensor<f32, [2112]> wavy ← tf32[2112] {}
+
+    for exclusive count let i {
+        wavy[i] ← (i % 13) ↦ f32
+    }
+
+    # One planted NaN decides `all finite` and `any nan`; one planted
+    # +infinity decides `all infinite` and `any infinite`; a planted zero
+    # makes the ordering mask's `all` false, and the +infinity makes its
+    # stricter `any` true.
+    wavy[5] ← NaN
+    let f32 zero ← 0.0
+    let f32 one ← 1.0
+    wavy[8] ← one / zero
+
+    let tensor<bool, [2112]> flags ← wavy ≻ 0.0
+    let tensor<bool, [2112]> above ← wavy ≻ 99.0
+
+    console.out ⇇ "§\n"( all_true(flags))
+    console.out ⇇ "§\n"( any_true(flags))
+    console.out ⇇ "§\n"( all_finite(wavy))
+    console.out ⇇ "§\n"( any_not_finite(wavy))
+    console.out ⇇ "§\n"( any_nan(wavy))
+    console.out ⇇ "§\n"( all_infinite(wavy))
+    console.out ⇇ "§\n"( any_infinite(wavy))
+    console.out ⇇ "§\n"( all_true(above))
+    console.out ⇇ "§\n"( any_true(above))
+}
+
++++ text stdout
+false
+true
+false
+true
+true
+false
+true
+false
+true

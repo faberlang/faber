@@ -1,0 +1,78 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "text to integer conversion out of range"
+
++++ faber
+import from "norma:console"
+
+# Exact-range parses ride the recovery/handled ladder on the rust target:
+# `⊥` yields the default, a `do/catch` catches the failure payload, and a
+# `⇥ string` function propagates it to the caller's handler. An uncaught
+# out-of-range parse still traps as the range failure.
+
+fn parse_i6(string s) → signed[6] {
+    return s ↦ signed[6] ⊥ 0
+}
+
+fn parse_u6(string s) → unsigned[6] {
+    return s ↦ unsigned[6] ⊥ 0
+}
+
+fn parse_hex(string s) → unsigned[6] {
+    return s ↦ unsigned[6] via hex ⊥ 0
+}
+
+fn catch_i6(string s) → signed[6] {
+    do {
+        return s ↦ signed[6]
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+        return 0
+    }
+}
+
+fn failable_i6(string s) → signed[6] ⇥ string {
+    return s ↦ signed[6]
+}
+
+fn call_failable(string s) → signed[6] {
+    do {
+        return failable_i6(s)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+        return 0
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(parse_i6("100"))
+    console.out ⇇ "§\n"(parse_i6("-40"))
+    console.out ⇇ "§\n"(parse_u6("100"))
+    console.out ⇇ "§\n"(parse_hex("ff"))
+    console.out ⇇ "§\n"(parse_i6("20"))
+    console.out ⇇ "§\n"(parse_u6("40"))
+    console.out ⇇ "§\n"(catch_i6("100"))
+    console.out ⇇ "§\n"(call_failable("100"))
+    console.out ⇇ "§\n"("100" ↦ signed[6])
+    console.out ⇇ "§\n"("unreachable")
+}
+
++++ text stdout
+0
+0
+0
+0
+20
+40
+number too large to fit in target type
+0
+number too large to fit in target type
+0

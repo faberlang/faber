@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/atomic_intrinsic_test.rs::atomic_method_names_reject_scalar_receivers"
+locale = "la"
+diagnostics = ["E1102"]
+
++++ faber
+functio bad(i32 value) → i32 {
+    redde value.load()
+}

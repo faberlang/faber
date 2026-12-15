@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower_test.rs::decimal_power_executes_exactly_at_the_scaled_carrier"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A d64 receiver runs potentia's exponent at plain numerus, so the
+# by-squaring loop halves an integer exponent and lands on the exact 2.25.
+incipit {
+    sit d64 a ← 1.5
+    console.out ⇇ "§\n"(a.power(2))
+}
+
++++ text stdout
+2.25

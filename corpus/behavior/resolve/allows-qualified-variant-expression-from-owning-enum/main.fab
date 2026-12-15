@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::allows_qualified_variant_expression_from_owning_enum"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+ordo A {
+    One
+}
+
+incipit {
+    console.out ⇇ "§\n"(A.One)
+}

@@ -1,0 +1,72 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Two chain shapes the fusion must not miscompile: a scalar argument that a
+# later statement reassigns keeps each link's own read of it, and a chained
+# result bound through an aliased local that a join block reads keeps that
+# write. Either shape may stay unfused; both must compute these values.
+@ public
+kernel pure_scale(tensor<f32, [8]> x, f32 s) → tensor<f32, [8]> {
+    return x * s
+}
+
+@ public
+kernel pure_add(tensor<f32, [8]> a, f32 b) → tensor<f32, [8]> {
+    return a + b
+}
+
+@ public
+kernel fill(tensor<f32, [8]> dom, mut tensor<f32, [8]> t) → void {
+    for from dom at [i] thread lane let v {
+        t[[i]] ← ((i * 7 + 3) % 5 ↦ f32) * 0.5 - 1.0
+    }
+}
+
+main {
+    let tensor<f32, [8]> dom ← tf32[8] {}
+    mut tensor<f32, [8]> x ← tf32[8] {}
+    mut f32 s ← 0.5
+    mut tensor<f32, [8]> out1 ← tf32[8] {}
+    mut tensor<f32, [8]> out2 ← tf32[8] {}
+    mut tensor<f32, [8]> out3 ← tf32[8] {}
+    mut tensor<f32, [8]> out4 ← tf32[8] {}
+
+    fill(dom, mut x)
+
+    out1 ← pure_scale(x, s)
+    s ← 4.0
+    out2 ← pure_add(out1, s)
+
+    mut tensor<f32, [8]> mid2 ← tf32[8] {}
+
+    if s ≻ 1.0 {
+        mid2 ← pure_scale(x, 2.0)
+        let tensor<f32, [8]> alias ← mid2
+        out3 ← pure_add(alias, 1.0)
+    }
+    else {
+        out3 ← pure_scale(x, 3.0)
+    }
+
+    out4 ← pure_scale(mid2, 1.0)
+
+    for exclusive 8 let i {
+        console.out ⇇ "§ § § §\n"(out1[[i]], out2[[i]], out3[[i]], out4[[i]])
+    }
+}
+
++++ text stdout
+0.25 4.25 2.0 1.0
+-0.5 3.5 -1.0 -2.0
+0.0 4.0 1.0 0.0
+0.5 4.5 3.0 2.0
+-0.25 3.75 0.0 -1.0
+0.25 4.25 2.0 1.0
+-0.5 3.5 -1.0 -2.0
+0.0 4.0 1.0 0.0

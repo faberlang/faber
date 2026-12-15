@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-program/src/mir/library_option_chain_method_test.rs::package_mir_library_option_chain_method_links_from_library_home"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A library method that passes a capturing closure to list.find and then calls
+# an option-chain method (`found?scalar_count()`) on the sibling-imported
+# result must run when the library is linked through the library home. The
+# library unit's linked method targets now reach lowering through a default
+# package-identity record.
+import from "geolib:data" data
+
+main {
+    let data.Geometry g ← data.sample()
+    console.out ⇇ "§\n"(g.attribute_scalar_count("width"))
+    console.out ⇇ "§\n"(g.attribute_scalar_count("missing"))
+}
+
++++ text stdout
+3
+none

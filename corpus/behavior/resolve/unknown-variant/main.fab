@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::reports_unknown_variant_with_structured_event"
+locale = "la"
+diagnostics = ["E0512"]
+
++++ faber
+ordo MyEnum { Red, Green }
+ incipit { sit numerus subject ← 1
+ discerne subject { casu MyEnum.Missing {} } }

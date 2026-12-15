@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-module/src/driver/bias_broadcast_test.rs::added_bias_forward_runs_on_cpu_through_the_runner"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# x is [2, 8] with row sums 36 and 360, the bias is [8] with sum 3600; the bias
+# is added to every row, so sum(y) = 396 + 2 * 3600 = 7596 and mean(y) = 474.75.
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0]
+    let list<f32> bias_flat ← [100.0, 200.0, 300.0, 400.0, 500.0, 600.0, 700.0, 800.0]
+    let tensor<f32, [2, 8]> x ← flat ↦ tensor<f32, [2, 8]>
+    let tensor<f32, [8]> b ← bias_flat ↦ tensor<f32, [8]>
+    let tensor<f32, [2, 8]> y ← x.added_bias(b)
+    console.out ⇇ "§\n"(y.mean())
+    console.out ⇇ "§\n"(y.sum())
+}
+
++++ text stdout
+474.75
+7596.0

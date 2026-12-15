@@ -1,0 +1,14 @@
++++ toml
+locale = "la"
+[case.expect]
+exit_nonzero = true
+stderr_contains = ["E0498"]
+
++++ faber
+# Both fields grow the type argument differently, branching at every substitution.
+genus Rec<T> {
+    varia Rec<iuncta<T, numerus>> ∪ nihil left
+    varia Rec<iuncta<T, bivalens>> ∪ nihil right
+}
+
+functio pede(Rec<numerus> r) → vacuum { }

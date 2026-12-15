@@ -1,0 +1,29 @@
++++ toml
+origin = "crates/radix-module/src/mir/saturating_word_test.rs::saturating_conversio_clamps_and_never_fails"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit numerus n ← 200
+    sit numerus over ← 300
+    sit numerus under ← -5
+    sit numerus neg ← -200
+    sit saturatus<u8> level ← n ↦ saturatus<u8>
+    console.out ⇇ "§\n"(level + 100)
+    console.out ⇇ "§\n"(level ↦ numerus)
+    console.out ⇇ "§\n"(over ↦ saturatus<u8>)
+    console.out ⇇ "§\n"(under ↦ saturatus<u8>)
+    console.out ⇇ "§\n"(neg ↦ saturatus<i8>)
+}
+
++++ text stdout
+300
+200
+255
+0
+-128

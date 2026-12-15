@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel row_totals<size R, size C>(tensor<f32, [R, C]> xs) → tensor<f32, [R]> {
+    return xs.sum(axis 1)
+}
+
+@ public
+kernel column_totals<size R, size C>(tensor<f32, [R, C]> xs) → tensor<f32, [C]> {
+    return xs.sum(axis 0)
+}
+
+main {
+    let tensor<f32, [2, 3]> rows ← [100000000.0, 1.0, -100000000.0, 4.0, 5.0, 6.0] ↦ tensor<f32, [2, 3]>
+    let tensor<f32, [3, 2]> columns ← [100000000.0, 2.0, 1.0, 3.0, -100000000.0, 4.0] ↦ tensor<f32, [3, 2]>
+    console.out ⇇ "§\n"(row_totals(rows))
+    console.out ⇇ "§\n"(column_totals(columns))
+}
+
++++ text stdout
+[1.0, 15.0]
+[1.0, 9.0]

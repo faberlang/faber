@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::matrix_conversion_materialization_accepts_nested_list_literal"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio identitas() → matrix<f32, [2, 2]> {
+    redde [[1.0, 0.0], [0.0, 1.0]] ↦ matrix<f32, [2, 2]>
+}

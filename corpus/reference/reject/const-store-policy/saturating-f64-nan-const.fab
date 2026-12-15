@@ -1,0 +1,18 @@
++++ toml
+embed = true
+term = "saturating-f64-nan-const"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "Constant nan into saturating<f64> is refused at check time."
+syntax = "saturating<f64> ← NaN"
+related = ["trapping", "saturating"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+const saturating<f64> BAD = NaN

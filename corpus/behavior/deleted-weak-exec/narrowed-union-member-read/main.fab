@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-hir-rust/src/expr/type_check_emit_test.rs::narrowed_union_member_read_extracts_from_the_value"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Inside the `is int` arm the union element reads as an int.
+fn tot(list<string ∪ int> xs) → int {
+    mut int t ← 0
+
+    for from xs let x {
+        if x ⊨ int {
+            t ← t + x
+        }
+        else {
+            t ← t + 100
+        }
+    }
+
+    return t
+}
+
+main {
+    console.out ⇇ "§\n"(tot([1, "a", 2]))
+}
+
++++ text stdout
+103

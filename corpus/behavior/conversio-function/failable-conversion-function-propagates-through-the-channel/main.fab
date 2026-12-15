@@ -1,0 +1,62 @@
++++ toml
+origin = "crates/radix-module/src/mir/conversio_function_test.rs::failable_conversion_function_propagates_through_the_channel"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Celsius {
+    varia fractus gradus
+}
+
+genus Fahrenheit {
+    varia fractus gradus
+}
+
+genus Lectio {
+    varia numerus valor
+}
+
+genus Mensura {
+    varia numerus valor
+}
+
+@ conversio
+functio adFahrenheit(Celsius c) → Fahrenheit {
+    redde Fahrenheit { gradus = c.gradus * 9.0 / 5.0 + 32.0 }
+}
+
+@ conversio
+functio adMensuram(Lectio l) → Mensura ⇥ textus {
+    si l.valor ≺ 0 {
+        iace "lectio negativa"
+    }
+
+    redde Mensura { valor = l.valor }
+}
+
+functio mensura(Lectio l) → Mensura ⇥ textus {
+    redde l ↦ Mensura
+}
+
+functio descriptio(Lectio l) → textus {
+    fac {
+        sit Mensura m ← mensura(l)
+        redde "mensura"
+    }
+    cape err {
+        redde err
+    }
+}
+
+incipit {
+    console.out ⇇ "§\n"(descriptio(Lectio { valor = 3 }))
+    console.out ⇇ "§\n"(descriptio(Lectio { valor = -3 }))
+}
+
++++ text stdout
+mensura
+lectio negativa

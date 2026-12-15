@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Gate: reader-pack key-set parity and untranslated diagnostic check.
+
+Checks:
+1. Every reader pack owns the same `[keywords]` and `[types]` rows (comparing
+   owned rows in `locale/<id>/pack.toml` against the union across all packs).
+2. Every pack except canonical Latin `la` owns the full `[intrinsics]` key set
+   declared across all packs (including `en` and `la`).
+3. No non-`en` pack (including `la`) ships verbatim English copy-paste leftovers
+   for diagnostic `message` or `help` entries that contain translatable prose
+   (pure-placeholder entries such as `{detail}` or `{reason}` are skipped).
+
+Rows a pack intentionally omits (settled per-locale exceptions, with the reasons in
+the file header) are listed in locale/pack-parity-baseline.toml `[intended_omissions]`
+and tolerated; the radix-module completeness tests read that same table. A new gap
+fails, and so does a listed omission the pack now owns (remove its line), so the list
+never grows by accident.
+Exits 1 with each offending pack/section/key or diagnostic field.
+"""
+import re
+import sys
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SECTIONS = ("keywords", "types")
+PLACEHOLDER_STRIP_RE = re.compile(r"\{[^{}]*\}")
+# Retired in both core packs; translated rows await the periodic locale sweep.
+RETIRED_INTRINSICS = {"swizzle"}
+
+
+def has_translatable_prose(text: str) -> bool:
+    """Return True when a diagnostic template contains non-placeholder letters."""
+    stripped = PLACEHOLDER_STRIP_RE.sub("", text.replace("{{", "").replace("}}", ""))
+    return any(ch.isalpha() for ch in stripped)
+
+
+def iter_diagnostic_fields(pack: dict) -> dict[str, str]:
+    """Return {label: text} for all diagnostic message/help fields in a pack."""
+    fields: dict[str, str] = {}
+    for code, entry in (pack.get("diagnostics") or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        for field in ("message", "help"):
+            val = entry.get(field)
+            if isinstance(val, str):
+                fields[f"{code}.{field}"] = val
+        for issue, issue_entry in (entry.get("issues") or {}).items():
+            if not isinstance(issue_entry, dict):
+                continue
+            for field in ("message", "help"):
+                val = issue_entry.get(field)
+                if isinstance(val, str):
+                    fields[f"{code}.issues.{issue}.{field}"] = val
+    return fields
+
+
+def load_pack_with_shards(pack_dir: Path) -> dict:
+    """Load `pack.toml` and merge optional sibling `diagnostics/*.toml` shards."""
+    with open(pack_dir / "pack.toml", "rb") as fh:
+        pack = tomllib.load(fh)
+    shard_dir = pack_dir / "diagnostics"
+    if shard_dir.is_dir():
+        diagnostics = pack.setdefault("diagnostics", {})
+        for shard in sorted(shard_dir.glob("*.toml")):
+            with open(shard, "rb") as fh:
+                shard_data = tomllib.load(fh)
+            for code, row in (shard_data.get("diagnostics") or {}).items():
+                diagnostics[code] = row
+    return pack
+
+
+def load_core_packs(locale_dir: Path) -> set[str]:
+    registry_path = locale_dir / "registry.toml"
+    if registry_path.is_file():
+        with open(registry_path, "rb") as fh:
+            data = tomllib.load(fh)
+        core = {
+            entry["id"]
+            for entry in data.get("locales", [])
+            if entry.get("role") == "core"
+        }
+        if core:
+            return core
+    return {"en", "la"}
+
+
+def main() -> int:
+    # `--locale DIR` points the gate at another locale tree (the fixture test uses it).
+    # `--strict` enforces 100% key parity on translated packs as well (sweep/release gate).
+    args = sys.argv[1:]
+    strict = "--strict" in args
+    LOCALE = Path(args[args.index("--locale") + 1]) if "--locale" in args else ROOT / "locale"
+    BASELINE = LOCALE / "pack-parity-baseline.toml"
+    core_packs = load_core_packs(LOCALE)
+    packs = {}
+    for pack in sorted(p for p in LOCALE.iterdir() if (p / "pack.toml").is_file()):
+        packs[pack.name] = load_pack_with_shards(pack)
+    if len(packs) < 2:
+        print(f"check-locale-pack-parity: found {len(packs)} packs under locale/; expected several", file=sys.stderr)
+        return 1
+    baseline = set()
+    if BASELINE.is_file():
+        with open(BASELINE, "rb") as fh:
+            data = tomllib.load(fh)
+        for pack, sections in data.get("intended_omissions", {}).items():
+            for section, keys in sections.items():
+                baseline.update((pack, section, k) for k in keys)
+    gaps = set()
+    deferred_gaps = set()
+    for section in SECTIONS:
+        owned = {pack: set((data.get(section) or {}).keys()) for pack, data in packs.items()}
+        union = set().union(*owned.values())
+        for pack, keys in owned.items():
+            missing = {(pack, section, k) for k in union - keys}
+            if strict or pack in core_packs:
+                gaps.update(missing)
+            else:
+                deferred_gaps.update(missing)
+    # `[intrinsics]` key-set completeness across `en` and all translated packs
+    # against the union across all packs (`la` is canonical Latin and only lists
+    # explicit intrinsic rows).
+    intrinsics_owned = {pack: set((data.get("intrinsics") or {}).keys()) for pack, data in packs.items()}
+    intrinsics_union = set().union(*intrinsics_owned.values())
+    # A retired key is exempt only after both core packs have dropped it.
+    core_intrinsics = set().union(*(intrinsics_owned.get(pack, set()) for pack in core_packs))
+    intrinsics_union -= RETIRED_INTRINSICS - core_intrinsics
+    for pack, keys in intrinsics_owned.items():
+        if pack == "la":
+            continue
+        missing = {(pack, "intrinsics", k) for k in intrinsics_union - keys}
+        if strict or pack in core_packs:
+            gaps.update(missing)
+        else:
+            deferred_gaps.update(missing)
+
+    untranslated = []
+    if "en" in packs:
+        en_fields = iter_diagnostic_fields(packs["en"])
+        for pack, data in sorted(packs.items()):
+            if pack == "en":
+                continue
+            own_fields = iter_diagnostic_fields(data)
+            for label in sorted(own_fields):
+                en_text = en_fields.get(label)
+                if en_text is None:
+                    continue
+                if own_fields[label] == en_text and has_translatable_prose(en_text):
+                    untranslated.append((pack, label))
+
+    all_gaps = gaps | deferred_gaps
+    new = sorted(gaps - baseline)
+    filled = sorted(baseline - all_gaps)
+    for pack, section, key in new:
+        print(f"locale/{pack}/pack.toml [{section}] is missing `{key}` (another pack owns it)")
+    for pack, section, key in filled:
+        print(
+            f"locale/pack-parity-baseline.toml lists {pack} [{section}] `{key}` as omitted,"
+            " but the pack now owns it: remove the line"
+        )
+    for pack, label in untranslated:
+        print(
+            f"locale/{pack}/pack.toml [diagnostics] `{label}` is verbatim English"
+            " (identical to locale/en/pack.toml)"
+        )
+    if new or filled or untranslated:
+        print(
+            f"check-locale-pack-parity: {len(new)} new gap(s), "
+            f"{len(filled)} resolved omission entr(ies), "
+            f"{len(untranslated)} untranslated diagnostic field(s)"
+        )
+        return 1
+    pending = len(deferred_gaps - baseline)
+    suffix = f"; {pending} deferred translated gap(s)" if pending else ""
+    print(f"check-locale-pack-parity: ok ({len(packs)} packs; {len(baseline & all_gaps)} intended omissions{suffix})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::conversio_assign_accepts_field_place"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Persona {
+    varia textus nomen
+    varia numerus aetas
+}
+
+incipit {
+    varia Persona p ← Persona { nomen = "Ada", aetas = 36 }
+    p.aetas ↤ "37"
+    console.out ⇇ "§\n"(p.aetas)
+}
+
++++ text stdout
+37

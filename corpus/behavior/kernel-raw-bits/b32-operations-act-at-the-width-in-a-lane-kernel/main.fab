@@ -1,0 +1,62 @@
++++ toml
+locale = "en"
+category = "kernel"
+summary = "A lane kernel holds raw bits in a b32 slot: a left shift drops bits off the top, a shift by 32 or more gives zeros, the complement flips exactly 32 bits, ordering reads the bit pattern as unsigned, and a float and its pattern convert both ways."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Raw bits are exactly N bits, not numbers. Each lane takes a word and a shift count (0, 1,
+# 31, 32, 33, 63, 64, 65, then 4, 1, 16, 8 across the lanes) and writes the word shifted left, shifted right,
+# complemented, compared with the top bit as unsigned, and read through its float and back.
+@ public
+kernel k_bits(tensor<u32, [12]> xs, tensor<i32, [12]> counts, mut tensor<u32, [12]> left, mut tensor<u32, [12]> right, mut tensor<u32, [12]> flipped, mut tensor<u32, [12]> above, mut tensor<u32, [12]> round) → void {
+    for from xs at [i] thread lane let x {
+        let b32 w ← x ↦ b32
+        let b32 l ← w ⇐ counts[i]
+        let b32 r ← w ⇒ counts[i]
+        let b32 f ← ∼ w
+        let b32 top ← 2147483648
+        left[i] ← l ↦ u32
+        right[i] ← r ↦ u32
+        flipped[i] ← f ↦ u32
+        above[i] ← when w ≻ top then 1 else 0
+        let f32 value ← w ↦ f32
+        let b32 again ← value ↦ b32
+        round[i] ← again ↦ u32
+    }
+}
+
+main {
+    let list<u32> xl ← [0, 1, 2147483648, 4294967295, 305419896, 2147483647, 3735928559, 65535, 305419896, 2147483647, 3735928559, 65535]
+    let list<i32> cl ← [0, 1, 31, 32, 33, 63, 64, 65, 4, 1, 16, 8]
+    let tensor<u32, [12]> xs ← xl ↦ tensor<u32, [12]>
+    let tensor<i32, [12]> counts ← cl ↦ tensor<i32, [12]>
+    mut tensor<u32, [12]> left ← tensor<u32, [12]> {}
+    mut tensor<u32, [12]> right ← tensor<u32, [12]> {}
+    mut tensor<u32, [12]> flipped ← tensor<u32, [12]> {}
+    mut tensor<u32, [12]> above ← tensor<u32, [12]> {}
+    mut tensor<u32, [12]> round ← tensor<u32, [12]> {}
+    k_bits(xs, counts, mut left, mut right, mut flipped, mut above, mut round)
+
+    for exclusive 12 let i {
+        console.out ⇇ "§\n"("§ § § § §"(left[i], right[i], flipped[i], above[i], round[i]))
+    }
+}
+
++++ text stdout
+0 0 4294967295 0 0
+2 0 4294967294 0 1
+0 1 2147483647 0 2147483648
+0 0 0 1 4294967295
+0 0 3989547399 0 305419896
+0 0 2147483648 0 2147483647
+0 0 559038736 1 3735928559
+0 0 4294901760 0 65535
+591751040 19088743 3989547399 0 305419896
+4294967294 1073741823 2147483648 0 2147483647
+3203334144 57005 559038736 1 3735928559
+16776960 255 4294901760 0 65535

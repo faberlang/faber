@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/faber/tests/run_default_engine_test.rs::kernel_host_tensor_extents_and_argv_run_on_the_jit"
+locale = "en"
+
+[case]
+args = ["a", "bb"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn scale_into(tensor<f32, [4]> input, f32 factor, mut tensor<f32, [4]> output) → void {
+    for from input at [i] thread lane let e {
+        output[[i]] ← input[[i]] * factor
+    }
+}
+
+main args argv {
+    mut tf32[4] input ← tf32[4] {}
+    mut tf32[4] output ← tf32[4] {}
+    scale_into(input, 2.0, mut output)
+    console.out ⇇ "§\n"(argv.length())
+
+    for from argv let word {
+        console.out ⇇ "§\n"(word)
+    }
+}
+
++++ text stdout
+2
+a
+bb

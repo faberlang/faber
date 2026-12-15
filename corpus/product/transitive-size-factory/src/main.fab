@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
+[case]
+category = "package"
+
++++ faber
+import from "norma:console"
+import from "diamond:data"
+import from "diamond:factory"
+
+main {
+    let data.Geometry ∪ none result ← factory.build()
+    assert result ⊭ none
+
+    if result ⊭ none {
+        console.out ⇇ "§\n"(result.count)
+    }
+}
+
++++ text stdout
+4

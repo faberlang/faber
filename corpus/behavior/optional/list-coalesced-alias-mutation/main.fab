@@ -1,0 +1,81 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn fallback() → list<int> {
+    console.out ⇇ "§\n"(70)
+    return [7]
+}
+
+main {
+    mut list<int> xs ← [1]
+    mut list<int> ∪ none view ← xs
+    let list<int> ∪ none peer ← view
+    mut list<int> selected ← view coalesce fallback()
+    mut list<int> selected_peer ← view coalesce fallback()
+    selected[0] ← 9
+    selected.append(3)
+    console.out ⇇ "§\n"(xs.get(0) coalesce -1)
+    console.out ⇇ "§\n"(peer!length())
+    console.out ⇇ "§\n"(selected_peer.length())
+    selected_peer[0] ← 10
+    console.out ⇇ "§\n"(selected.get(0) coalesce -1)
+    xs.append(4)
+    console.out ⇇ "§\n"(selected.length())
+    console.out ⇇ "§\n"(view!get(0) coalesce -1)
+
+    mut list<int> zs ← [12]
+    view ← zs
+    selected[0] ← 11
+    console.out ⇇ "§\n"(peer!get(0) coalesce -1)
+    console.out ⇇ "§\n"(view!get(0) coalesce -1)
+    xs.append(5)
+    console.out ⇇ "§\n"(selected.length())
+
+    for exclusive 2 let i {
+        selected.append(i)
+        xs[0] ← i
+    }
+
+    console.out ⇇ "§\n"(selected.length())
+    console.out ⇇ "§\n"(peer!get(0) coalesce -1)
+
+    mut list<int> ys ← [5]
+    mut list<int> ∪ none missing ← ys
+    missing ← null
+    mut list<int> fallback_value ← missing coalesce fallback()
+    mut list<int> fallback_peer ← missing coalesce fallback()
+    missing ← ys
+    fallback_value[0] ← 8
+    ys.append(6)
+    console.out ⇇ "§\n"(fallback_value.length())
+    console.out ⇇ "§\n"(fallback_value.get(0) coalesce -1)
+    console.out ⇇ "§\n"(fallback_peer.get(0) coalesce -1)
+    console.out ⇇ "§\n"(ys.get(0) coalesce -1)
+    console.out ⇇ "§\n"(missing!length())
+}
+
++++ text stdout
+9
+2
+2
+10
+3
+10
+11
+12
+4
+6
+1
+70
+70
+1
+8
+7
+5
+2

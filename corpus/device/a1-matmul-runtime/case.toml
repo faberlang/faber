@@ -1,0 +1,6 @@
+version = 1
+input = "."
+args = ["2", "8", "4"]
+
+[targets.c]
+diagnostics = ["E1765"]

@@ -1,0 +1,33 @@
++++ toml
+origin = "Fable KIR review 2026-11-21 C1"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "E_DEVICE_KERNEL_FAULT"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# i64::MAX + 1 leaves the signed 64-bit carrier: the lane takes the fatal
+# arithmetic fault on every device, never a wrapped store.
+@ kernel
+@ public
+fn bump(tensor<i64, [1]> a, mut tensor<i64, [1]> o) → void {
+    for from o at [i] thread lane let old {
+        o[[i]] ← a[[i]] + 1
+    }
+}
+
+main {
+    mut tensor<i64, [1]> a ← ti64[1] {}
+    mut tensor<i64, [1]> o ← ti64[1] {}
+    a[[0]] ← 9223372036854775807
+    bump(a, mut o)
+    console.out ⇇ "§\n"(o[[0]])
+}
+
++++ text stdout

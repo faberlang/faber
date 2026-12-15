@@ -1,0 +1,20 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio add(modulus<u32> x, u32 y) → modulus<u32> {
+    redde x + y
+}
+incipit {
+    varia modulus<u32> x ← 30
+    varia u32 y ← 12
+    console.out ⇇ "§\n"(add(x, y))
+}
+
++++ text stdout
+42

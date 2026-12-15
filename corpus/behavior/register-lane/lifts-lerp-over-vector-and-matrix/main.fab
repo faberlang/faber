@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-intrinsics/src/registry.rs::lerp_vector_and_matrix_rows"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Linear interpolation over registers composes `a + (b - a) * t` per lane, with
+# the scalar weight broadcast to every lane or cell.
+incipit {
+    sit vector<f64, [3]> a ← [0.0, 10.0, -2.0] ↦ vector<f64, [3]>
+    sit vector<f64, [3]> b ← [2.0, 21.0, 6.0] ↦ vector<f64, [3]>
+    console.out ⇇ "§\n"(a.lerp(b, 0.5))
+    console.out ⇇ "§\n"(a.lerp(b, 0.0))
+    console.out ⇇ "§\n"(a.lerp(b, 1.0))
+    sit matrix<f64, [2, 2]> m ← [[0.0, 10.0], [4.0, -2.0]] ↦ matrix<f64, [2, 2]>
+    sit matrix<f64, [2, 2]> n ← [[2.0, 20.0], [8.0, 6.0]] ↦ matrix<f64, [2, 2]>
+    console.out ⇇ "§\n"(m.lerp(n, 0.5))
+}
+
++++ text stdout
+[1.0, 15.5, 2.0]
+[0.0, 10.0, -2.0]
+[2.0, 21.0, 6.0]
+[[1.0, 15.0], [6.0, 2.0]]
+
++++ text stderr

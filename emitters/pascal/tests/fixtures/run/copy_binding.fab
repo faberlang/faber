@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+
++++ faber
+class Point {
+    mut int x
+    mut int y
+    mut string tag
+}
+
+fn make(int x) → Point {
+    return Point { x = x, y = 2, tag = "t" }
+}
+
+main {
+    mut Point a ← Point { x = 1, y = 2, tag = "ab" }
+    mut Point b ← copy a
+    b.x ← 99
+    b.tag ← b.tag + "!"
+    a.y ← 50
+    print a.x
+    print a.y
+    print a.tag
+    print b.x
+    print b.y
+    print b.tag
+    mut Point c ← copy make(5)
+    c.x ← 6
+    print c.x
+    b ← Point { x = 1, y = 1, tag = "z" }
+    mut Point d ← copy b
+    d.x ← 7
+    print b.x
+    print d.x
+}

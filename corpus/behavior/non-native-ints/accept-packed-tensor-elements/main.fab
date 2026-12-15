@@ -1,0 +1,101 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Packed tensor elements: zero-initialized literals, host element
+# reads and mutable writes with K-bit store range checks, across one-word,
+# two-word straddle and three-word straddle widths.
+main {
+    # Zero-initialized literal, then element stores and reads.
+    mut tensor<unsigned[6], [2, 8]> t ← tensor<unsigned[6], [2, 8]> {}
+    console.out ⇇ "§\n"(t[[0, 0]])
+    t[[0, 3]] ← 63
+    t[[1, 7]] ← 1
+    console.out ⇇ "§\n"(t[[0, 3]])
+    console.out ⇇ "§\n"(t[[1, 7]])
+    console.out ⇇ "§\n"(t[[1, 0]])
+
+    # unsigned[1]: each row of eight single-bit elements packs into one word.
+    mut tensor<unsigned[1], [2, 8]> b ← tensor<unsigned[1], [2, 8]> {}
+    b[[0, 0]] ← 1
+    b[[1, 7]] ← 1
+    console.out ⇇ "§\n"(b[[0, 0]])
+    console.out ⇇ "§\n"(b[[0, 1]])
+    console.out ⇇ "§\n"(b[[1, 7]])
+
+    # signed[2] signs extend on read.
+    mut tensor<signed[2], [2, 8]> s2 ← tensor<signed[2], [2, 8]> {}
+    s2[[0, 0]] ← -1
+    s2[[0, 1]] ← 1
+    console.out ⇇ "§\n"(s2[[0, 0]])
+    console.out ⇇ "§\n"(s2[[0, 1]])
+
+    # unsigned[4] rows of five cross a word boundary with padding bits.
+    mut tensor<unsigned[4], [1, 5]> q4 ← tensor<unsigned[4], [1, 5]> {}
+    q4[[0, 3]] ← 15
+    console.out ⇇ "§\n"(q4[[0, 3]])
+
+    # signed[12]: five per row straddle two words.
+    mut tensor<signed[12], [2, 5]> s12 ← tensor<signed[12], [2, 5]> {}
+    s12[[0, 0]] ← -2048
+    s12[[1, 4]] ← 2047
+    console.out ⇇ "§\n"(s12[[0, 0]])
+    console.out ⇇ "§\n"(s12[[1, 4]])
+
+    # unsigned[24] and unsigned[34] cross one and two word boundaries.
+    mut tensor<unsigned[24], [1, 5]> a24 ← tensor<unsigned[24], [1, 5]> {}
+    a24[[0, 4]] ← 16777215
+    console.out ⇇ "§\n"(a24[[0, 4]])
+    mut tensor<unsigned[34], [1, 3]> a34 ← tensor<unsigned[34], [1, 3]> {}
+    a34[[0, 1]] ← 17179869183
+    console.out ⇇ "§\n"(a34[[0, 1]])
+
+    # signed[48] straddles; unsigned[63] and signed[63] cross whole words (K = 63 at bit 63).
+    mut tensor<signed[48], [1, 3]> s48 ← tensor<signed[48], [1, 3]> {}
+    s48[[0, 2]] ← -140737488355328
+    console.out ⇇ "§\n"(s48[[0, 2]])
+    mut tensor<unsigned[63], [1, 2]> a63 ← tensor<unsigned[63], [1, 2]> {}
+    a63[[0, 1]] ← 9223372036854775807
+    console.out ⇇ "§\n"(a63[[0, 1]])
+    mut tensor<signed[63], [1, 2]> s63 ← tensor<signed[63], [1, 2]> {}
+    s63[[0, 1]] ← -4611686018427387904
+    console.out ⇇ "§\n"(s63[[0, 1]])
+
+    # A run-time out-of-range element write recovers through the conversion
+    # default path.
+    mut tensor<unsigned[6], [4]> v ← tensor<unsigned[6], [4]> {}
+    let inf big ← 70
+    v[[1]] ← big ↦ unsigned[6] ⊥ 7
+    console.out ⇇ "§\n"(v[[1]])
+
+    # Zero-extent shapes hold zero words and stay constructible.
+    let tensor<unsigned[6], [0, 8]> z ← tensor<unsigned[6], [0, 8]> {}
+    let list<b32> zw ← z ↦ list<b32>
+    console.out ⇇ "§\n"(zw.get(0 ↦ u64) coalesce 0)
+}
+
++++ text stdout
+0
+63
+1
+0
+1
+0
+1
+-1
+1
+15
+-2048
+2047
+16777215
+17179869183
+-140737488355328
+9223372036854775807
+-4611686018427387904
+7
+0x00000000

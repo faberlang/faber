@@ -1,0 +1,9 @@
++++ toml
+locale = "la"
+diagnostics = ["E0840"]
+
++++ faber
+functio select(tf32[2, 3] src, tensor<i32, [4]> ids) → tf32[2, 4] {
+    redde src.gather(axis 2, ids)
+}
+incipit {}

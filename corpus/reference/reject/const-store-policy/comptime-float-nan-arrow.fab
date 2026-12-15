@@ -1,0 +1,21 @@
++++ toml
+embed = true
+term = "comptime-float-nan-arrow"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "A local float constant returned by comptime is checked at a saturating store."
+syntax = "const f64 bad = comptime { return NaN }"
+related = ["saturating"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    const f64 bad = comptime { return NaN }
+    let saturating<f64> result ← bad
+}

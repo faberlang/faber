@@ -1,0 +1,15 @@
++++ toml
+embed = true
+term = "output-word-import-prefix"
+kind = "reject"
+category = "identifier"
+grammar = ["nota_stmt"]
+locale = "en"
+diagnostics = ["E0507"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console" let { print }
+main { print "a" }

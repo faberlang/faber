@@ -1,0 +1,9 @@
++++ toml
+origin = "routed contraction rejects mismatched routing shapes"
+locale = "la"
+diagnostics = ["E1957"]
+
++++ faber
+functio route(tf32[2, 2, 3] bank, ti32[2, 3] ids, tf32[2, 4] gates, tf32[2, 3] x) → tf32[2, 2] {
+    redde bank.routed(ids, gates, x)
+}

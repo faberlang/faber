@@ -1,0 +1,55 @@
++++ toml
+origin = "corpus/behavior/kernel-launch/guarded-chain"
+locale = "en"
+
+[case.targets.clif-jit]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+@ public
+kernel visit(ti32[8] links, mut ti32[4] out) → void ⇥ string {
+    for from out at [lane] thread lane {
+        mut i32 cursor ← 0
+
+        for exclusive 8 {
+            if cursor ≽ 8 then break
+
+            let i32 next ← links[[cursor]]
+
+            if next ≼ cursor or next ≻ 8 then throw "bad link"
+
+            cursor ← next
+        }
+
+        out[[lane]] ← cursor
+    }
+}
+
+main {
+    let ti32[8] links ↤ [1,2,3,4,5,6,7,8]
+    mut ti32[4] out ← ti32[4] {}
+
+    do {
+        visit(links,mut out)
+    } catch err {
+        panic err
+    }
+
+    for exclusive 4 let lane {
+        assert out[[lane]] ≅ 8
+    }
+
+    let ti32[8] bad ↤ [1,2,3,3,5,6,7,8]
+    mut bool caught ← false
+
+    do {
+        visit(bad,mut out)
+    } catch err {
+        assert err ≅ "bad link"
+        caught ← true
+    }
+
+    assert caught
+}

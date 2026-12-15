@@ -1,0 +1,39 @@
++++ toml
+embed = true
+term = "ad"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "functio_decl", "param_list", "return_clause", "type_annotation", "base_type", "redde_stmt", "incipit_stmt", "expression", "literal", "nota_stmt"]
+category = "endpoint"
+summary = "Two handlers may not serve the same route; a route is served once per program."
+syntax = "@ answer 'm:x' fn a() → int { … }"
+related = ["ad", "sermo", "conversio"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0553"
+
+[case.expect]
+check_only = true
+
+[routes]
+m = "@demo/m"
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# ad — a route is served once per program
+# =============================================================================
+# `@ answer '<route>'` pins a handler to a route. Two handlers claiming the same
+# route would answer the same traffic, so the program is refused.
+
+@ answer 'm:x'
+fn a() → int {
+    return 1
+}
+@ answer 'm:x'
+fn b() → int {
+    return 2
+}
+main {
+    console.out ⇇ "§\n"(1)
+}

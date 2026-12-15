@@ -1,0 +1,108 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:ir/document"
+
+fn selected(string text, string tier, int start, int end, string digest) → void ⇥ string {
+    let list<b8> bytes ← text ↦ list<b8>
+    let document.Selection got ← document.select(bytes, tier, bytes.length(), 20)
+    assert got.tier ≡ tier and got.start ≡ start and got.end ≡ end and got.digest ≡ digest
+}
+
+fn refused(string text, string tier, int max_bytes, int max_sections) → bool {
+    do {
+        let document.Selection ? ← document.select(text ↦ list<b8>, tier, max_bytes, max_sections)
+        return false
+    }
+    catch err {
+        return true
+    }
+}
+
+main {
+    do {
+        selected("(hir λ)", "hir", 0, 8, "")
+        let string hash ← "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        let string data ← "+++ sexp hir\r\n(hir λ)\r\n\r\n+++ sexp mir sha256:" + hash + "\r\n(mir)"
+        let list<b8> prefix ← "+++ sexp hir\r\n(hir λ)\r\n\r\n+++ sexp mir sha256:" ↦ list<b8>
+        let list<b8> bytes ← data ↦ list<b8>
+        selected(data, "hir", 14, 24, "")
+        selected(data, "mir", prefix.length() + 66, bytes.length(), hash)
+        selected("+++ sexp kir\n(k)", "kir", 13, 16, "")
+        selected("+++ sexp air\n(a)", "air", 13, 16, "")
+        selected("+++ sexp lir\n(l)", "lir", 13, 16, "")
+        let string literal ← "+++ faber\nlet string x ← «nested «\n+++ sexp hir\n»»\n\n+++ sexp mir\n(m)"
+        let document.Selection lit ← document.select(literal ↦ list<b8>, "mir", 1000, 2)
+        assert (literal ↦ list<b8>)[lit.start ‥ lit.end] ↦ string ⊥ "" ≡ "(m)"
+        let string single ← "+++ sexp hir\n(h)"
+        selected(single, "hir", 13, 16, "")
+        let string backtick ← "+++ faber\nlet string x ← `a\\`\n+++ sexp hir\nend` " + "# «\n\n+++ sexp mir\n(m)"
+        let document.Selection bt ← document.select(backtick ↦ list<b8>, "mir", 1000, 2)
+        assert (backtick ↦ list<b8>)[bt.start ‥ bt.end] ↦ string ⊥ "" ≡ "(m)"
+        let string legacy ← "+++\nlocale = \"en\"\n+++\nmain {}\n\n+++ sexp hir\n(h)"
+        let document.Selection lg ← document.select(legacy ↦ list<b8>, "hir", 1000, 3)
+        assert (legacy ↦ list<b8>)[lg.start ‥ lg.end] ↦ string ⊥ "" ≡ "(h)"
+        let string b64 ← "+++ sexp hir\n(h)\n\n+++ base64 stdin sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n"
+        let document.Selection b ← document.select(b64 ↦ list<b8>, "hir", 1000, 2)
+        assert b.start ≡ 13 and b.end ≡ 17
+        assert refused(b64 + "YQ==", "hir", 1000, 2)
+        assert refused("+++ sexp hir\n(h)\n+++ text nonsense\nx", "hir", 1000, 2)
+        assert refused("+++ sexp hir\n(h)\n+++ text stdin\nx\n+++ json stdin\n{}", "hir", 1000, 3)
+        assert refused("+++ sexp hir\n(h)\n+++ sexp mir sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n(m)", "hir", 1000, 2)
+        assert refused("+++ sexp hir\n(h)\n+++ sexp mir extra\n(m)", "hir", 1000, 2)
+        let string b64_a ← "+++ sexp hir\n(h)\n+++ base64 stdin sha256:ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb\nYQ==\n"
+        let document.Selection ba ← document.select(b64_a ↦ list<b8>, "hir", 1000, 2)
+        assert ba.start ≡ 13 and ba.end ≡ 17
+        assert refused("+++ sexp hir\n(h)\n+++ base64 stdin sha256:ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb\nYR==", "hir", 1000, 2)
+        assert refused("+++ sexp hir\n(h)\n+++ sexp mir\n\n+++ sexp kir\n(k)", "hir", 1000, 3)
+        let list<b8> invalid ← [(255 ↦ u8) ↦ b8]
+        mut bool rejected ← false
+
+        do {
+            let document.Selection ? ← document.select(invalid, "hir", 1, 0)
+        }
+        catch err {
+            rejected ← true
+        }
+
+        assert rejected
+        let string raw_mark ← "+++ sexp hir\n(h)\n+++ sexp mir\n«\n+++ sexp lir\n(l)"
+        let document.Selection rm ← document.select(raw_mark ↦ list<b8>, "lir", 1000, 3)
+        assert (raw_mark ↦ list<b8>)[rm.start ‥ rm.end] ↦ string ⊥ "" ≡ "(l)"
+        selected("\n+++ sexp hir\n(h)", "hir", 14, 17, "")
+        let string eof_cr ← "+++ sexp hir\n(h)\r"
+        selected(eof_cr, "hir", 13, 17, "")
+        let string licenses ← "+++ sexp hir\n(h)\n+++ license MIT\na\n+++ license Apache-2.0\nb"
+        let document.Selection ls ← document.select(licenses ↦ list<b8>, "hir", 1000, 3)
+        assert ls.start ≡ 13 and ls.end ≡ 17
+        assert refused(licenses + "\n+++ license MIT\nc", "hir", 1000, 4)
+        let string shebang ← "#!/usr/bin/env fsh\n+++ sexp hir\n(h)"
+        let document.Selection sh ← document.select(shebang ↦ list<b8>, "hir", 1000, 1)
+        assert (shebang ↦ list<b8>)[sh.start ‥ sh.end] ↦ string ⊥ "" ≡ "(h)"
+        assert refused("+++ faber\nmain {}\n+++ faber\nmain {}\n+++ sexp hir\n(h)", "hir", 1000, 3)
+        assert refused("+++ sexp hir\n(h)\n+++ sexp mir\n\n", "hir", 1000, 2)
+        assert refused("+++ sexp hir\n(h)\n+++ unknown\nx", "hir", 1000, 2)
+        assert refused("+++ sexp hir\n(h)\n+++ lean model sha256:BAD\nx", "hir", 1000, 2)
+        assert refused(data, "lir", 1000, 20)
+        assert refused(data + "\n+++ sexp hir\n(x)", "mir", 1000, 20)
+        assert refused("+++ sexp hir\n   \n+++ sexp mir\n(m)", "mir", 1000, 20)
+        assert refused("+++ sexp mir sha256:BAD\n(m)", "mir", 1000, 20)
+        assert refused(data, "mir", bytes.length() - 1, 20)
+        assert refused(data, "mir", bytes.length(), 1)
+        let document.Selection exact ← document.select(bytes, "mir", bytes.length(), 2)
+        assert exact.end ≡ bytes.length()
+        let document.Selection raw ← document.select("(raw)" ↦ list<b8>, "air", 5, 0)
+        assert raw.start ≡ 0 and raw.end ≡ 5
+        assert refused("(raw)", "air", 4, 0)
+        assert refused("(raw)", "air", 5, -1)
+    }
+    catch err {
+        panic err
+    }
+}
+
++++ text stdout

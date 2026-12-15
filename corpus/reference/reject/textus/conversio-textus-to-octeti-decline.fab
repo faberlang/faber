@@ -1,0 +1,32 @@
++++ toml
+embed = true
+term = "textus"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "expression"]
+category = "conversion"
+summary = "Decline: bounded textus[N] cannot convert directly to list<b8, [M]>."
+syntax = "textus[N] ↦ list<b8, [M]>"
+related = ["↦", "textus", "list<b8>"]
+locale = "en"
+diagnostics = ["E1430"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+# =============================================================================
+# bounded textus to list<b8, [M]> — unsupported conversion decline
+# =============================================================================
+#
+# What this teaches:
+#   • A bounded text carrier does not become a bounded byte carrier through a
+#     direct `↦` route.
+#   • The unsupported route fails closed with `SEM016:unsupported_conversio`.
+#
+# Common mistakes:
+#   • treating UTF-8 encoding as a width-only conversion.
+
+fn encode(string[8] raw) → list<b8, [8]> {
+    return raw ↦ list<b8, [8]>
+}

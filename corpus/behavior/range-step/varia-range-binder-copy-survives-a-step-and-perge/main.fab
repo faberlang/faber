@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/range_step_test.rs::varia_range_binder_copy_survives_a_step_and_perge"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    for range 1 ‥ 11 step 3 let mut i {
+        i ← i + 100
+        console.out ⇇ "§\n"(i)
+    }
+}
+
++++ text stdout
+101
+104
+107
+110

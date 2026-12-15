@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/empty_dense_test.rs::empty_accepts_vector_and_matrix"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn main() → void {
+    let vf32[4] a ← empty
+    let mf32[2, 2] b ← empty
+}

@@ -1,0 +1,75 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Cell { mut int value }
+type MaybeCell = Cell ∪ none
+
+fn snapshot(copy MaybeCell value) → MaybeCell {
+    return value
+}
+
+fn pack(Cell input) → record<item: Cell> {
+    return record<item: Cell> { item = input }
+}
+
+fn choose(Cell input, bool borrow) → Cell {
+    if borrow {
+        return input
+    }
+
+    return Cell { value = 5 }
+}
+
+main {
+    mut Cell original ← Cell { value = 3 }
+    let record<item: Cell> packed ← pack(original)
+    mut Cell alias ← choose(original, true)
+    alias.value ← 7
+    console.out ⇇ "§\n"(original.value)
+    console.out ⇇ "§\n"(packed.item.value)
+    mut Cell fresh ← choose(original, false)
+    fresh.value ← 9
+    console.out ⇇ "§\n"(original.value)
+    console.out ⇇ "§\n"(fresh.value)
+    mut MaybeCell held ← original
+    mut MaybeCell copied ← snapshot(copy held)
+    mut Cell selected ← copied coalesce original
+    selected.value ← 11
+    console.out ⇇ "§\n"(original.value)
+    console.out ⇇ "§\n"(selected.value)
+    let Cell ∪ none absent ← null
+    let Cell ∪ none absent_copy ← copy absent
+    console.out ⇇ "§\n"(absent_copy ⊨ none)
+    let list<Cell ∪ none> options ← [null, original]
+    let list<Cell ∪ none> option_copy ← copy options
+
+    for from option_copy let item {
+        console.out ⇇ "§\n"(item ⊨ none)
+    }
+
+    mut list<Cell> source ← [original, original]
+    mut list<Cell> duplicate ← copy source
+    mut Cell first ← duplicate[0]
+    first.value ← 12
+    console.out ⇇ "§\n"(duplicate[1].value)
+    console.out ⇇ "§\n"(original.value)
+}
+
++++ text stdout
+7
+7
+7
+9
+7
+11
+true
+true
+false
+12
+7

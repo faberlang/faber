@@ -1,0 +1,65 @@
++++ toml
+locale = "en"
+summary = "Canonical tensor.tanh() and unary -tensor in the AIR lane: forward values and generated backward companions match the analytic oracles."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Device coverage, recorded separately: the corpus run judges this case on
+# `--target clif-jit --device cpu`; GPU execution of the companions was not run.
+@ radix { lane = "air" }
+fn tanh_forward(tensor<f32, [2]> x) → tensor<f32, [2]> {
+    return x.tanh()
+}
+
+@ radix { lane = "air" }
+fn neg_forward(tensor<f32, [2]> x) → tensor<f32, [2]> {
+    return -x
+}
+
+@ radix { lane = "air" }
+@ radix backward "tanh_sum_backward"
+fn tanh_sum(tensor<f32, [2]> x) → f32 {
+    return x.tanh().sum()
+}
+
+@ radix { lane = "air" }
+@ radix backward "neg_sum_backward"
+fn neg_sum(tensor<f32, [2]> x) → f32 {
+    return (-x).sum()
+}
+
+main {
+    let tensor<f32, [2]> x ← [1.0, -2.0] ↦ tensor<f32, [2]>
+    # Forward tanh: 0.7615942 / -0.9640276
+    let tensor<f32, [2]> t ← tanh_forward(x)
+    console.out ⇇ "§\n"(t[[0]])
+    console.out ⇇ "§\n"(t[[1]])
+    # Forward unary negation: -1 / 2
+    let tensor<f32, [2]> n ← neg_forward(x)
+    console.out ⇇ "§\n"(n[[0]])
+    console.out ⇇ "§\n"(n[[1]])
+    # sech^2(x) = 1 - tanh^2(x), rounded to f32: 0.41997433 / 0.07065082
+    let _ gt ← tanh_sum_backward(x, null, 1.0)
+    let tensor<f32, [2]> dxt ← gt[0]
+    console.out ⇇ "§\n"(dxt[[0]])
+    console.out ⇇ "§\n"(dxt[[1]])
+    # d(-x)/dx · 1: -1 / -1
+    let _ gn ← neg_sum_backward(x, null, 1.0)
+    let tensor<f32, [2]> dxn ← gn[0]
+    console.out ⇇ "§\n"(dxn[[0]])
+    console.out ⇇ "§\n"(dxn[[1]])
+}
+
++++ text stdout
+0.7615942
+-0.9640276
+-1.0
+2.0
+0.41997433
+0.07065082
+-1.0
+-1.0

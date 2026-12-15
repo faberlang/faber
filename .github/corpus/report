@@ -1,0 +1,412 @@
+#!/usr/bin/env python3
+"""report <manifest.json>: render and post one filtered corpus run's evidence.
+
+A filtered dispatch is a proof run, not a series run: it asks for named cases on one target
+and must say, per case, whether the target's output matched the case's own declared stdout.
+The run step writes a manifest (below) and calls this script once with the real output paths
+and exit statuses, so a failed corpus invocation still produces a report. The script prints
+Markdown, optionally appends it to the Actions step summary, writes it to a file, and with
+`--post` comments it on the requested issue.
+
+Manifest (schema 1):
+
+  {
+    "schema": 1,
+    "target": "ts",
+    "sha": "<full source commit the binary was built from>",
+    "filter": "reducta-filter",
+    "issue": 11185,
+    "run_url": "https://github.com/<owner>/<repo>/actions/runs/<id>",
+    "corpus": "corpus",                         # optional, default "corpus"
+    "expected": ["concept/.../x.fab"],          # optional; default: discovered from filter
+    "runs": [
+      {"suite": "reference",
+       "jsonl": "/abs/ev-edge-ts-<sha>-reference-<utc>.jsonl",
+       "exit": 0,
+       "stderr": "/abs/reference.err"}
+    ]
+  }
+
+Each `runs` entry is one suite's JSONL and its real exit status (`exit`) and stderr path.
+The script never runs `faber`; it reads what the corpus command produced.
+
+Verdicts separate the two things a failed case can mean. `stdout mismatch` is a completed run
+whose output differed from the case's declared stdout; `failed before comparison` is a case
+stopped in an earlier phase, or one with no case row. Refused and not-applicable rows keep
+their own names. The report is a pass only when every suite exited 0, every output file parsed
+whole (no malformed rows), and every expected case ran and passed; an empty report or a zero
+exit status alone is never a pass.
+
+Usage:
+  .github/corpus/report <manifest.json> [--out FILE] [--summary FILE] [--post] [--repo O/R]
+
+`--post` calls `gh issue comment <issue> --repo <repo>` with the rendered report (needs
+`GH_TOKEN` with issue-write permission; the repo defaults to `$GITHUB_REPOSITORY`). A failed
+post fails the run after the report is written, so the evidence is never lost. A filtered
+dispatch must bypass the seen gate (`inputs.filter != ''`), keep its `ev-` output out of the
+cache handoff, and skip the series comparison; this script judges only the files it is given.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HEX = re.compile(r"^[0-9a-f]{7,40}$")
+STDOUT_MISMATCH = ("stdout mismatch", "stdout diagnostic mismatch")
+REASON_LIMIT = 160
+
+
+class InputError(Exception):
+    """The manifest or its arguments do not describe a report."""
+
+
+def text(value):
+    """A Markdown table cell: one line, no column break, bounded length."""
+    if value is None:
+        return ""
+    kept = " ".join(str(value).split())
+    if len(kept) > REASON_LIMIT:
+        kept = kept[: REASON_LIMIT - 1] + "…"
+    return kept.replace("|", "\\|").replace("`", "'")
+
+
+def load_manifest(path):
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError as error:
+        raise InputError(f"cannot read manifest {path}: {error}") from None
+    except ValueError as error:
+        raise InputError(f"manifest {path} is not JSON: {error}") from None
+    if not isinstance(data, dict):
+        raise InputError("manifest must be a JSON object")
+    if data.get("schema") != 1:
+        raise InputError("manifest schema must be 1")
+    for key in ("target", "run_url"):
+        if not isinstance(data.get(key), str) or not data[key].strip():
+            raise InputError(f"manifest needs a nonempty {key}")
+    sha = data.get("sha")
+    if not isinstance(sha, str) or not HEX.match(sha):
+        raise InputError("manifest sha must be 7-40 lowercase hex characters")
+    filter_text = data.get("filter")
+    if not isinstance(filter_text, str) or not filter_text:
+        raise InputError("manifest filter must be a nonempty case-id substring")
+    issue = data.get("issue")
+    if not isinstance(issue, int) or isinstance(issue, bool) or issue <= 0:
+        raise InputError("manifest issue must be a positive issue number")
+    corpus = data.get("corpus", "corpus")
+    if not isinstance(corpus, str) or not corpus:
+        raise InputError("manifest corpus must be a directory")
+    expected = data.get("expected")
+    if expected is not None and (
+        not isinstance(expected, list) or not expected
+        or not all(isinstance(item, str) and item and filter_text in item for item in expected)
+    ):
+        raise InputError("manifest expected must be a nonempty list of case ids matching the filter")
+    runs = data.get("runs")
+    if not isinstance(runs, list) or not runs:
+        raise InputError("manifest needs at least one run")
+    seen = set()
+    for run in runs:
+        if not isinstance(run, dict):
+            raise InputError("each run must be an object")
+        suite = run.get("suite")
+        if not isinstance(suite, str) or not suite:
+            raise InputError("each run needs a suite name")
+        if suite in seen:
+            raise InputError(f"suite {suite!r} appears more than once")
+        seen.add(suite)
+        if not isinstance(run.get("jsonl"), str) or not run["jsonl"]:
+            raise InputError(f"run {suite!r} needs a jsonl path")
+        status = run.get("exit")
+        if not isinstance(status, int) or isinstance(status, bool):
+            raise InputError(f"run {suite!r} needs an integer exit status")
+        stderr = run.get("stderr", "")
+        if not isinstance(stderr, str):
+            raise InputError(f"run {suite!r} stderr must be a path")
+    return {
+        "target": data["target"],
+        "sha": sha,
+        "filter": filter_text,
+        "issue": issue,
+        "run_url": data["run_url"],
+        "corpus": corpus,
+        "expected": expected,
+        "runs": runs,
+    }
+
+
+def load_log(path, target):
+    """Case rows, the summary row, and every malformed line, named by number."""
+    rows, summary, malformed = [], None, []
+    name = Path(path).name
+    for number, line in enumerate(Path(path).read_text(errors="replace").splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError as error:
+            malformed.append(f"`{name}` line {number} is not JSON: {error.msg}")
+            continue
+        if not isinstance(record, dict):
+            malformed.append(f"`{name}` line {number} is not a JSON object")
+            continue
+        kind = record.get("type")
+        if kind == "summary":
+            summary = record
+        elif kind == "error":
+            malformed.append(f"`{name}` line {number} reports an error: {text(record.get('message'))}")
+        elif kind == "case":
+            status = record.get("status")
+            phase = record.get("phase")
+            reason = record.get("reason")
+            invalid = (
+                type(record.get("schema")) is not int or record["schema"] != 1
+                or not isinstance(record.get("case"), str) or not record["case"]
+                or record.get("target") != target
+                or status not in ("pass", "fail", "refused", "not-applicable")
+                or (phase not in ("prepare", "lower", "emit", "build", "run")
+                    and not (status == "not-applicable" and phase is None))
+                or (reason is not None and not isinstance(reason, str))
+            )
+            if invalid:
+                malformed.append(f"`{name}` line {number} is a malformed case row")
+            else:
+                rows.append(record)
+        else:
+            malformed.append(f"`{name}` line {number} has unknown record type {kind!r}")
+    return rows, summary, malformed
+
+
+def cases_dir_of(suite_dir):
+    manifest = suite_dir / "corpus.toml"
+    if not manifest.is_file():
+        return "."
+    for line in manifest.read_text(errors="replace").splitlines():
+        match = re.match(r'\s*cases_dir\s*=\s*"([^"]*)"', line)
+        if match:
+            return match.group(1)
+    return "."
+
+
+def suite_cases(corpus, suite):
+    """Every `.fab` case id under one suite, keyed to its file, or None when unreadable.
+
+    A package case owns its directory: `.fab` sources beneath a `case.toml` are its units,
+    not separate cases, so they are skipped. Ids are relative to the suite's cases directory
+    with `/` separators, the same identity `faber corpus --filter` matches.
+    """
+    suite_dir = Path(corpus) / suite
+    root = suite_dir / cases_dir_of(suite_dir)
+    if not root.is_dir():
+        return None
+    found = {}
+    for path in sorted(root.rglob("*.fab")):
+        relative = path.parent.relative_to(root)
+        packages = {parent for parent in [relative, *relative.parents] if parent != Path(".")}
+        if any((root / parent / "case.toml").is_file() for parent in packages):
+            continue
+        found[path.relative_to(root).as_posix()] = path
+    return found
+
+
+def declares_text_stdout(path):
+    try:
+        lines = Path(path).read_text(errors="replace").splitlines()
+    except OSError:
+        return False
+    return any(line.strip() == "+++ text stdout" for line in lines)
+
+
+def verdict(row, declared_stdout):
+    status = row.get("status")
+    reason = row.get("reason") or ""
+    phase = row.get("phase")
+    if status == "pass":
+        if phase != "run":
+            return "passed before comparison"
+        return "stdout matched" if declared_stdout else "passed"
+    if status == "refused":
+        return "refused"
+    if status == "not-applicable":
+        return "not applicable"
+    if any(marker in reason for marker in STDOUT_MISMATCH):
+        return "stdout mismatch"
+    if phase not in ("run", None):
+        return "failed before comparison"
+    return "run failure"
+
+
+def stderr_tail(path):
+    if not path:
+        return ""
+    try:
+        lines = [line.strip() for line in Path(path).read_text(errors="replace").splitlines()]
+    except OSError:
+        return ""
+    return next((line for line in reversed(lines) if line), "")
+
+
+def collect(manifest):
+    """The report's facts: per-suite loads, problems, and per-case verdicts."""
+    corpus = manifest["corpus"]
+    filter_text = manifest["filter"]
+    override = manifest["expected"]
+    problems, rows_by_suite, expected_by_suite, files_by_suite = [], {}, {}, {}
+    for run in manifest["runs"]:
+        suite = run["suite"]
+        name = f"`{suite}`"
+        path = Path(run["jsonl"])
+        rows_by_suite[suite] = {}
+        files = suite_cases(corpus, suite)
+        files_by_suite[suite] = files or {}
+        if override is not None:
+            expected_by_suite[suite] = list(override)
+        elif files is None:
+            problems.append(f"{name}: cannot read the suite's cases directory under `{corpus}/{suite}`")
+            expected_by_suite[suite] = []
+        else:
+            expected_by_suite[suite] = sorted(case for case in files if filter_text in case)
+            if not expected_by_suite[suite]:
+                problems.append(f"{name}: filter {filter_text!r} matches no case")
+        if run["exit"] != 0:
+            detail = stderr_tail(run.get("stderr", ""))
+            suffix = f": `{text(detail)}`" if detail else ""
+            problems.append(f"{name}: corpus exited {run['exit']}{suffix}")
+        if not path.is_file():
+            problems.append(f"{name}: output missing at `{path}`")
+            continue
+        rows, summary, malformed = load_log(path, manifest["target"])
+        problems.extend(f"{name}: {item}" for item in malformed)
+        if not rows:
+            problems.append(f"{name}: output has no case rows")
+        if summary is None:
+            problems.append(f"{name}: output has no summary row")
+        elif summary.get("status") not in ("pass", "no-applicable-cases"):
+            problems.append(f"{name}: summary status is {summary.get('status')!r}")
+        for row in rows:
+            rows_by_suite[suite][row["case"]] = row
+    return problems, rows_by_suite, expected_by_suite, files_by_suite
+
+
+def render(manifest, problems, rows_by_suite, expected_by_suite, files_by_suite):
+    suites = ", ".join(f"`{run['suite']}`" for run in manifest["runs"])
+    lines = [
+        f"### `{manifest['target']}` corpus at `{manifest['sha']}` — filter `{manifest['filter']}`",
+        "",
+        f"Issue #{manifest['issue']} · [run]({manifest['run_url']}) · suites: {suites}",
+        "",
+    ]
+    verdicts = {}
+    for suite, rows in rows_by_suite.items():
+        for case, row in rows.items():
+            path = files_by_suite.get(suite, {}).get(case)
+            verdicts[(suite, case)] = verdict(row, bool(path and declares_text_stdout(path)))
+    unverified = []
+    for suite, expected in expected_by_suite.items():
+        for case in expected:
+            row = rows_by_suite.get(suite, {}).get(case)
+            if row is None:
+                problems.append(f"`{suite}`: expected case `{case}` was not reported")
+                unverified.append(f"`{suite}/{case}`: no case row")
+                continue
+            state = verdicts[(suite, case)]
+            if row.get("status") != "pass" or row.get("phase") != "run":
+                problems.append(
+                    f"`{suite}`: expected case `{case}` is {row.get('status')} "
+                    f"({state}; {text(row.get('reason')) or 'no reason'})"
+                )
+                unverified.append(f"`{suite}/{case}`: {state}")
+    lines.append("**Result: PASS**" if not problems else "**Result: FAIL**")
+    lines.append("")
+    lines.append("| Suite | Exit | Cases | Passed | Failed | Refused | Not applicable |")
+    lines.append("|---|---|---|---|---|---|---|")
+    for run_ in manifest["runs"]:
+        rows = list(rows_by_suite.get(run_["suite"], {}).values())
+        statuses = {state: sum(1 for row in rows if row.get("status") == state)
+                    for state in ("pass", "fail", "refused", "not-applicable")}
+        lines.append(
+            f"| `{run_['suite']}` | {run_['exit']} | {len(rows)} | {statuses['pass']} | "
+            f"{statuses['fail']} | {statuses['refused']} | {statuses['not-applicable']} |"
+        )
+    lines.append("")
+    if verdicts:
+        lines.append("| Case | Status | Phase | Verdict | Reason |")
+        lines.append("|---|---|---|---|---|")
+        for (suite, case), state in sorted(verdicts.items()):
+            row = rows_by_suite[suite][case]
+            lines.append(
+                f"| `{suite}/{case}` | {row.get('status')} | {row.get('phase') or ''} | "
+                f"{state} | {text(row.get('reason'))} |"
+            )
+        lines.append("")
+    if unverified:
+        lines.append("Not verified:")
+        lines.append("")
+        lines.extend(f"- {item}" for item in unverified)
+        lines.append("")
+    if problems:
+        lines.append("Problems:")
+        lines.append("")
+        lines.extend(f"- {item}" for item in problems)
+        lines.append("")
+    return "\n".join(lines), problems
+
+
+def post(manifest, body, repo):
+    command = ["gh", "issue", "comment", str(manifest["issue"]), "--body-file", body]
+    if repo:
+        command += ["--repo", repo]
+    try:
+        completed = subprocess.run(command, text=True, capture_output=True, check=False)
+    except OSError as error:
+        return f"could not post to #{manifest['issue']}: {error}"
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "").strip()
+        return f"could not post to #{manifest['issue']}: gh exited {completed.returncode}: {detail}"
+    return None
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="report", description=__doc__.splitlines()[0])
+    parser.add_argument("manifest")
+    parser.add_argument("--out", help="write the rendered report here")
+    parser.add_argument("--summary", help="append the rendered report to this file")
+    parser.add_argument("--post", action="store_true", help="comment the report on the issue")
+    parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
+    args = parser.parse_args(argv)
+    try:
+        manifest = load_manifest(args.manifest)
+    except InputError as error:
+        print(f"report: {error}", file=sys.stderr)
+        return 2
+    problems, rows_by_suite, expected_by_suite, files_by_suite = collect(manifest)
+    body, problems = render(
+        manifest, problems, rows_by_suite, expected_by_suite, files_by_suite
+    )
+    print(body)
+    if args.out:
+        Path(args.out).write_text(body + "\n", encoding="utf-8")
+    if args.summary:
+        with open(args.summary, "a", encoding="utf-8") as summary:
+            summary.write(body + "\n")
+    failed = bool(problems)
+    if args.post:
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as body_file:
+            body_file.write(body + "\n")
+            body_path = body_file.name
+        try:
+            error = post(manifest, body_path, args.repo)
+        finally:
+            Path(body_path).unlink(missing_ok=True)
+        if error:
+            print(f"report: {error}", file=sys.stderr)
+            failed = True
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

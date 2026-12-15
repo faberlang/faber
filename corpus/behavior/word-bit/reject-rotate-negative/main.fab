@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+diagnostics = ["E1951"]
+
++++ faber
+fn check_negative_rotate(u32 x) → void {
+    x.rotl(-1)
+    return
+}
+
+main {}

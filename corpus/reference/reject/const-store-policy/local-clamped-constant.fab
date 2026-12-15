@@ -1,0 +1,21 @@
++++ toml
+embed = true
+term = "local-clamped-constant"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "A local saturating constant retains its clamped value when checked against a ranged trapping cell."
+syntax = "trapping<f32, 0.0 … 1.0> ← value"
+related = ["trapping"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    const saturating<f32> value = ∞
+    let trapping<f32, 0.0 … 1.0> x ← value
+}

@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+diagnostics = ["E1069"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let record<level: trapping<u8>> gauge ← { level = 300 }
+    console.out ⇇ "§\n"(gauge)
+}

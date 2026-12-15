@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::valor_to_sized_numerus_direct_extraction_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio parse(valor v) → u8 ⇥ textus {
+    redde v ↦ u8
+}

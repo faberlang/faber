@@ -1,0 +1,559 @@
+import from "./leaf" let leaf_mod
+
+@ public
+enum Target {
+    MirStepper,
+    HirRust,
+    HirTypeScript,
+    HirGo,
+    HirSwift,
+    HirPython,
+    HirC,
+    HirFaber,
+    HirFhir,
+    MirWasm,
+    MirClif,
+    MirAmd,
+    MirMetal,
+    MirScena
+}
+
+@ public
+enum IntWidthAdmission {
+    All,
+    UpTo128AndInferredWide,
+    PackedAndNative,
+    NativeAndWide,
+    NativeAndInferredWide,
+    NativeAndExactInferred128,
+    NativeOnly
+}
+
+@ public
+enum PackageMirArtifactRoute {
+    Scena
+}
+
+@ public
+enum OutputMode {
+    Application,
+    Library
+}
+
+@ public
+fn target_all() → list<Target> {
+    return [
+        Target.MirStepper,
+        Target.HirRust,
+        Target.HirTypeScript,
+        Target.HirGo,
+        Target.HirSwift,
+        Target.HirPython,
+        Target.HirC,
+        Target.HirFaber,
+        Target.HirFhir,
+        Target.MirWasm,
+        Target.MirClif,
+        Target.MirAmd,
+        Target.MirMetal,
+        Target.MirScena
+    ]
+}
+
+@ public
+fn target_device_targets() → list<Target> {
+    return [Target.MirAmd, Target.MirMetal]
+}
+
+@ public
+fn target_as_str(Target target) → string {
+    match target {
+        case MirStepper { return "stepper" }
+        case HirRust { return "rust" }
+        case HirTypeScript { return "ts" }
+        case HirGo { return "go" }
+        case HirSwift { return "swift" }
+        case HirPython { return "python" }
+        case HirC { return "c" }
+        case HirFaber { return "faber" }
+        case HirFhir { return "fhir" }
+        case MirWasm { return "wasm-text" }
+        case MirClif { return "clif" }
+        case MirAmd { return "amd" }
+        case MirMetal { return "metal-text" }
+        case MirScena { return "scena" }
+    }
+}
+
+@ public
+fn target_availability_spellings(Target target) → list<string> {
+    match target {
+        case MirStepper { return ["stepper", "mir-stepper"] }
+        case HirRust { return ["rs", "rust"] }
+        case HirFaber { return ["faber", "fab"] }
+        case HirTypeScript { return ["ts", "typescript"] }
+        case HirGo { return ["go"] }
+        case HirSwift { return ["swift"] }
+        case HirPython { return ["python"] }
+        case HirC { return ["c"] }
+        case HirFhir { return ["fhir"] }
+        case MirWasm { return ["wasm", "wasm-text", "wat"] }
+        case MirClif { return ["clif", "cranelift"] }
+        case MirMetal { return ["metal", "metal-text"] }
+        case MirAmd { return ["amd"] }
+        case MirScena { return ["scena"] }
+    }
+}
+
+@ public
+fn target_from_spelling(string spelling) → Target ∪ none {
+    for from target_all() let target {
+        if target_as_str(target) ≡ spelling {
+            return target
+        }
+    }
+
+    return null
+}
+
+@ public
+fn target_is_source_language(Target target) → bool {
+    match target {
+        case HirRust or HirTypeScript or HirGo or HirSwift or HirPython or HirC {
+            return true
+        }
+        case MirStepper or HirFaber or HirFhir or MirWasm or MirClif or MirAmd or MirMetal or MirScena {
+            return false
+        }
+    }
+}
+
+@ public
+fn target_from_import_word(string word) → Target ∪ none {
+    for from target_all() let target {
+        if target_is_source_language(target) {
+            if target_as_str(target) ≡ word {
+                return target
+            }
+
+            for from target_availability_spellings(target) let alias {
+                if alias ≡ word {
+                    return target
+                }
+            }
+        }
+    }
+
+    return null
+}
+
+@ public
+fn target_import_words() → list<string> {
+    mut list<string> words ← []
+
+    for from target_all() let target {
+        if target_is_source_language(target) {
+            words.append(target_as_str(target))
+
+            for from target_availability_spellings(target) let alias {
+                words.append(alias)
+            }
+        }
+    }
+
+    return words
+}
+
+fn abs_diff(int a, int b) → int {
+    if a ≽ b {
+        return a - b
+    }
+
+    return b - a
+}
+
+@ public
+fn edit_distance(string left, string right) → int {
+    mut list<char> left_chars ← []
+
+    for from left let ch {
+        left_chars.append(ch)
+    }
+
+    mut list<char> right_chars ← []
+
+    for from right let ch {
+        right_chars.append(ch)
+    }
+
+    let int left_len ← left_chars.length()
+    let int right_len ← right_chars.length()
+    mut list<int> previous ← []
+
+    for inclusive right_len let j {
+        previous.append(j)
+    }
+
+    mut list<int> current ← []
+
+    for inclusive right_len let ? {
+        current.append(0)
+    }
+
+    for exclusive left_len let i {
+        let char l ← left_chars[i]
+        current[0] ← i + 1
+
+        for exclusive right_len let j {
+            let char r ← right_chars[j]
+            mut int cost ← 1
+
+            if l ≡ r {
+                cost ← 0
+            }
+
+            let int substitution ← previous[j] + cost
+            let int insertion ← current[j] + 1
+            let int deletion ← previous[j + 1] + 1
+            mut int best ← substitution
+
+            if insertion ≺ best {
+                best ← insertion
+            }
+
+            if deletion ≺ best {
+                best ← deletion
+            }
+
+            current[j + 1] ← best
+        }
+
+        let list<int> swap ← copy previous
+        previous ← copy current
+        current ← swap
+    }
+
+    return previous[right_len]
+}
+
+@ public
+fn target_nearest_import_word(string word) → string ∪ none {
+    let int word_len ← word.length()
+    mut int best_distance ← 3
+    mut string ∪ none best_candidate ← null
+
+    for from target_import_words() let candidate {
+        if abs_diff(word_len, candidate.length()) ≻ 2 {
+            continue
+        }
+
+        let int distance ← edit_distance(word, candidate)
+
+        if distance ≼ 2 and distance ≺ best_distance {
+            best_distance ← distance
+            best_candidate ← candidate
+        }
+    }
+
+    return best_candidate
+}
+
+@ public
+fn target_supports_cross_module_numeric_specialize(Target target) → bool {
+    match target {
+        case HirRust or MirClif or MirStepper or MirScena { return true }
+        case HirTypeScript or HirGo or HirSwift or HirPython or HirC or HirFaber or HirFhir or MirWasm or MirAmd or MirMetal { return false }
+    }
+}
+
+@ public
+fn target_supports_optional_range_extremum_store(Target target) → bool {
+    match target {
+        case MirClif or HirRust or HirPython { return true }
+        case MirStepper or HirTypeScript or HirGo or HirSwift or HirC or HirFaber or HirFhir or MirWasm or MirAmd or MirMetal or MirScena { return false }
+    }
+}
+
+@ public
+fn target_handles_reduction_binder_conversion(Target target) → bool {
+    match target {
+        case HirRust or HirGo or HirC or HirTypeScript or HirSwift { return true }
+        case MirStepper or HirPython or HirFaber or HirFhir or MirWasm or MirClif or MirAmd or MirMetal or MirScena { return false }
+    }
+}
+
+@ public
+fn target_is_swift(Target target) → bool {
+    return target ≡ Target.HirSwift
+}
+
+@ public
+fn target_supports_python_range_lockstep(Target target) → bool {
+    return target ≡ Target.HirPython
+}
+
+@ public
+fn target_is_python(Target target) → bool {
+    return target_supports_python_range_lockstep(target)
+}
+
+@ public
+fn target_supports_swift_range_reduction_lockstep(Target target) → bool {
+    return target_is_swift(target)
+}
+
+@ public
+fn target_guards_carried_range_lockstep(Target target) → bool {
+    match target {
+        case HirRust or HirTypeScript or HirGo or HirSwift { return true }
+        case MirStepper or HirPython or HirC or HirFaber or HirFhir or MirWasm or MirClif or MirAmd or MirMetal or MirScena { return false }
+    }
+}
+
+@ public
+fn target_guards_mixed_range_lockstep(Target target) → bool {
+    match target {
+        case HirRust or HirPython or HirTypeScript or HirSwift or HirC or MirClif or MirStepper { return true }
+        case HirGo or HirFaber or HirFhir or MirWasm or MirAmd or MirMetal or MirScena { return false }
+    }
+}
+
+@ public
+fn target_is_mir_backed(Target target) → bool {
+    match target {
+        case MirStepper or MirWasm or MirClif or MirAmd or MirMetal or MirScena { return true }
+        case HirRust or HirTypeScript or HirGo or HirSwift or HirPython or HirC or HirFaber or HirFhir { return false }
+    }
+}
+
+@ public
+fn target_guards_mixed_tensor_range_reductions(Target target) → bool {
+    return target ≡ Target.HirC or target ≡ Target.MirClif or target ≡ Target.MirStepper
+}
+
+@ public
+fn target_guards_dynamic_range_reductions(Target target) → bool {
+    if target ≡ Target.HirC {
+        return true
+    }
+
+    match target {
+        case HirRust or HirGo or HirPython or HirTypeScript or HirSwift { return true }
+        case MirStepper or HirC or HirFaber or HirFhir or MirWasm or MirClif or MirAmd or MirMetal or MirScena { return false }
+    }
+}
+
+@ public
+fn target_guards_range_lockstep(Target target) → bool {
+    return target_is_mir_backed(target) or target_guards_dynamic_range_reductions(target) or target ≡ Target.HirRust or target ≡ Target.HirSwift
+}
+
+@ public
+fn target_is_device_target(Target target) → bool {
+    return target ≡ Target.MirAmd or target ≡ Target.MirMetal
+}
+
+@ public
+fn target_supports_wrapping_kernel_integers(Target target) → bool {
+    return target ≡ Target.MirMetal
+}
+
+@ public
+fn target_lowers_checked_implicit_store(Target target) → bool {
+    return target ≡ Target.MirMetal
+}
+
+@ public
+fn target_supports_wide_kernel_values(Target target) → bool {
+    return target ≡ Target.MirMetal
+}
+
+@ public
+fn target_compiles_package_through_merged_consumer(Target target) → bool {
+    return target ≡ Target.MirMetal
+}
+
+@ public
+fn target_package_mir_artifact_route(Target target) → PackageMirArtifactRoute ∪ none {
+    match target {
+        case MirScena { return PackageMirArtifactRoute.Scena }
+        case MirStepper or HirRust or HirTypeScript or HirGo or HirSwift or HirPython or HirC or HirFaber or HirFhir or MirWasm or MirClif or MirAmd or MirMetal { return null }
+    }
+}
+
+fn is_faber_execution_target(Target target) → bool {
+    match target {
+        case HirFaber or HirRust or MirStepper { return true }
+        case HirTypeScript or HirGo or HirSwift or HirPython or HirC or HirFhir or MirWasm or MirClif or MirAmd or MirMetal or MirScena { return false }
+    }
+}
+
+@ public
+fn target_supports_resource_identity(Target target) → bool {
+    return is_faber_execution_target(target) or target ≡ Target.HirFhir
+}
+
+@ public
+fn target_preserves_inferred_wide_int(Target target) → bool {
+    return target ≡ Target.HirPython
+}
+
+@ public
+fn target_preserves_product_term_range(Target target) → bool {
+    return target ≡ Target.HirTypeScript
+}
+
+@ public
+fn target_is_go(Target target) → bool {
+    return target ≡ Target.HirGo
+}
+
+@ public
+fn target_preserves_range_product_width(Target target) → bool {
+    return target_is_go(target)
+}
+
+@ public
+fn target_int_width_admission(Target target) → IntWidthAdmission {
+    match target {
+        case HirFaber or HirFhir or MirStepper { return IntWidthAdmission.All }
+        case HirRust { return IntWidthAdmission.UpTo128AndInferredWide }
+        case MirClif { return IntWidthAdmission.NativeAndWide }
+        case MirMetal { return IntWidthAdmission.PackedAndNative }
+        case HirTypeScript or HirGo or HirSwift or HirPython or HirC { return IntWidthAdmission.NativeAndInferredWide }
+        case MirWasm or MirAmd or MirScena { return IntWidthAdmission.NativeOnly }
+    }
+}
+
+@ public
+fn target_lowers_ranged_int(Target target) → bool {
+    if is_faber_execution_target(target) {
+        return true
+    }
+
+    match target {
+        case MirClif or HirGo or HirC or HirTypeScript { return true }
+        case HirSwift or HirPython or HirFhir or MirWasm or MirAmd or MirMetal or MirScena or MirStepper or HirRust or HirFaber { return false }
+    }
+}
+
+@ public
+fn target_lowers_ranged_float(Target target) → bool {
+    match target {
+        case HirFaber or HirRust or HirTypeScript or HirGo or MirClif { return true }
+        case MirStepper or HirSwift or HirPython or HirC or HirFhir or MirWasm or MirAmd or MirMetal or MirScena { return false }
+    }
+}
+
+@ public
+fn target_lowers_witness_ranged_int(Target target) → bool {
+    if ¬target_lowers_ranged_int(target) {
+        return false
+    }
+
+    return target ≢ Target.HirC and target ≢ Target.HirTypeScript
+}
+
+@ public
+fn target_lowers_ranged_list(Target target) → bool {
+    return is_faber_execution_target(target) or target ≡ Target.MirClif or target ≡ Target.HirGo
+}
+
+@ public
+fn target_external_emitter_plugin(Target target) → string ∪ none {
+    match target {
+        case HirRust { return "faber-emit-rust" }
+        case HirTypeScript { return "faber-emit-ts" }
+        case HirGo { return "faber-emit-go" }
+        case HirSwift { return "faber-emit-swift" }
+        case HirPython { return "faber-emit-python" }
+        case HirC { return "faber-emit-c" }
+        case MirWasm { return "faber-emit-wasm" }
+        case MirStepper or HirFaber or HirFhir or MirClif or MirAmd or MirMetal or MirScena { return null }
+    }
+}
+
+@ public
+fn target_required_feature(Target target) → string ∪ none {
+    match target {
+        case HirFaber { return "hir-faber" }
+        case HirFhir { return "hir-fhir" }
+        case MirMetal { return "mir-metal" }
+        case MirClif { return "mir-clif" }
+        case HirRust or HirTypeScript or HirGo or HirSwift or HirPython or HirC or MirWasm or MirStepper or MirAmd or MirScena { return null }
+    }
+}
+
+@ public
+fn target_lowers_cli_entry(Target target) → bool {
+    match target {
+        case HirRust or HirGo or HirTypeScript or HirPython or MirWasm or MirClif or HirSwift or HirC { return true }
+        case MirStepper or HirFaber or HirFhir or MirAmd or MirMetal or MirScena { return false }
+    }
+}
+
+@ public
+fn target_supports_list_windows(Target target) → bool {
+    return target_lowers_cli_entry(target) or target ≡ Target.HirFaber or target ≡ Target.MirStepper
+}
+
+@ public
+fn target_supports_unbounded_range_loop(Target target) → bool {
+    if ¬target_is_source_language(target) {
+        return true
+    }
+
+    match target {
+        case HirRust or HirC or HirGo or HirPython or HirTypeScript { return true }
+        case HirSwift or MirStepper or HirFaber or HirFhir or MirWasm or MirClif or MirAmd or MirMetal or MirScena { return false }
+    }
+}
+
+@ public
+fn target_supported_leaves(Target target) → list<leaf_mod.Leaf> {
+    match target {
+        case HirRust or MirStepper or HirFaber or HirFhir { return leaf_mod.leaf_all() }
+        case HirGo {
+            return [leaf_mod.Leaf.Fs, leaf_mod.Leaf.Stdio, leaf_mod.Leaf.Process, leaf_mod.Leaf.Clock, leaf_mod.Leaf.Entropy]
+        }
+        case HirTypeScript {
+            return [
+                leaf_mod.Leaf.Fs,
+                leaf_mod.Leaf.Stdio,
+                leaf_mod.Leaf.Clock,
+                leaf_mod.Leaf.Entropy,
+                leaf_mod.Leaf.Process,
+                leaf_mod.Leaf.Tcp,
+                leaf_mod.Leaf.Http,
+                leaf_mod.Leaf.Websocket
+            ]
+        }
+        case MirWasm { return [leaf_mod.Leaf.Stdio] }
+        case MirClif {
+            return [
+                leaf_mod.Leaf.Fs,
+                leaf_mod.Leaf.Stdio,
+                leaf_mod.Leaf.Process,
+                leaf_mod.Leaf.Clock,
+                leaf_mod.Leaf.Entropy,
+                leaf_mod.Leaf.Tcp,
+                leaf_mod.Leaf.Http,
+                leaf_mod.Leaf.Websocket,
+                leaf_mod.Leaf.Machine
+            ]
+        }
+        case HirSwift { return [leaf_mod.Leaf.Clock] }
+        case HirPython or HirC or MirAmd or MirMetal or MirScena { return [] }
+    }
+}
+
+@ public
+fn target_supports_leaf(Target target, leaf_mod.Leaf leaf) → bool {
+    for from target_supported_leaves(target) let supported {
+        if supported ≡ leaf {
+            return true
+        }
+    }
+
+    return false
+}

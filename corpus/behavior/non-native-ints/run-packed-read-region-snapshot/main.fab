@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
++++ faber
+import from "norma:console"
+
+fn cell(tensor<unsigned[6], [2, 3]> t, i32 j) → unsigned[6] {
+    return t[[0, j]]
+}
+
+fn read_cell(tensor<unsigned[6], [2, 3]> t, i32 j) → unsigned[6] {
+    return cell(t, j)
+}
+
+main {
+    let list<unsigned[6]> values ← [1, 2, 3, 4, 5, 6]
+    let tensor<unsigned[6], [2, 3]> t ← values ↦ tensor<unsigned[6], [2, 3]>
+    console.out ⇇ "§\n"(read_cell(t, 2))
+    console.out ⇇ "§\n"(read_cell(t, 0))
+}
+
++++ text stdout
+3
+1

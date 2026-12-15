@@ -1,0 +1,37 @@
++++ toml
+origin = "crates/radix-mir-lower/src/lower/runtime/tensor_conversion_test.rs::literal_list_to_tensor_propagates_on_declared_error_channel_without_handler"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A `⇥ textus` function with no inner handler lowers the lista ↦ tensor
+# conversio through the failable helper, so a runtime element-count mismatch
+# propagates on the declared channel and the caller's `cape` handles it. The
+# matching list above it converts, so the failure is the count alone.
+functio fabrica(lista<f32> flat) → tensor<f32, [4]> ⇥ textus {
+    redde flat ↦ tensor<f32, [4]>
+}
+
+incipit {
+    fac {
+        sit tensor<f32, [4]> quattuor ← fabrica([1.0, 2.0, 3.0, 4.0])
+        console.out ⇇ "§\n"(quattuor.longitudo())
+        sit tensor<f32, [4]> tres ← fabrica([1.0, 2.0, 3.0])
+        console.out ⇇ "§\n"(tres.longitudo())
+        console.out ⇇ "§\n"("non pervenit")
+    }
+    cape err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    console.out ⇇ "§\n"("post")
+}
+
++++ text stdout
+4
+tensor conversion expected 4 elements, got 3
+post

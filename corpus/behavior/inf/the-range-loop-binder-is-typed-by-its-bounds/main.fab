@@ -1,0 +1,47 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::the_range_loop_binder_is_typed_by_its_bounds"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# An `inf` bound gives an `inf` binder whose `+ step` is exact; bounded
+# bounds keep the `numerus` binder.
+
++++ faber test
+probandum "the range loop binder is typed by its bounds" {
+    proba "an inf bound gives an inf binder" {
+        sit inf top ← 18446744073709551616
+        varia inf first ← 0
+        varia numerus count ← 0
+        varia lista<inf> xs ← vacua
+        itera ab top ‥ top + 3 sit i {
+            si count ≡ 0 {
+                first ← i
+            }
+            xs.appende(i)
+            count ↑
+        }
+        adfirma first ≡ 18446744073709551616
+        adfirma count ≡ 3
+        adfirma xs[0] ≡ 18446744073709551616
+        adfirma xs[1] ≡ 18446744073709551617
+        adfirma xs[2] ≡ 18446744073709551618
+    }
+    proba "a closed inf range sums exactly" {
+        sit inf n ← 100
+        varia inf total ← 0
+        itera ab 0 … n sit i {
+            total ← total + i
+        }
+        adfirma total ≡ 5050
+    }
+    proba "bounded bounds keep the numerus binder" {
+        varia numerus total ← 0
+        itera ab 0 ‥ 5 sit i {
+            total ← total + i
+        }
+        adfirma total ≡ 10
+    }
+}

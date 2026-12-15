@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/mutability_mut_test.rs::narrower_cell_passed_to_wider_mut_param_is_rejected"
+locale = "la"
+diagnostics = ["E0966"]
+
++++ faber
+
+importa ex "norma:console"
+
+functio setit(varia numerus x) → vacuum {
+    x ← 300
+}
+incipit {
+    varia u8 small ← 7
+    setit(varia small)
+    console.out ⇇ "§\n"(small)
+}

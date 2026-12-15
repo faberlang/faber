@@ -1,0 +1,13 @@
++++ toml
+locale = "la"
+diagnostics = ["E1280"]
+
+[case.expect]
+check_only = true
+
++++ faber
+# Float-only lane math refuses integer lanes by name: only abs lifts
+# over integer vectors.
+functio lifted(vector<i32, [3]> x) → vector<i32, [3]> {
+    redde x.sqrt()
+}

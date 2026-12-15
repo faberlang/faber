@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/flow_range_access_test.rs::a_slice_over_a_mutated_text_binding_keeps_the_handler"
+locale = "la"
+diagnostics = ["E1137"]
+
++++ faber
+functio f(varia lista<numerus> xs) → lista<numerus> {
+    varia lista<numerus> t ← []
+
+    itera ante xs.longitudo() sit i {
+        xs ← xs
+        t ← xs.sectio(i, i + 1)
+    }
+
+    redde t
+}

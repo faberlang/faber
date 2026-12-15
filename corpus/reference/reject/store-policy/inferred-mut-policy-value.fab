@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+term = "store-policy"
+kind = "reject"
+grammar = ["fab_file", "program", "block_stmt", "incipit_stmt", "sit_decl", "varia_decl", "type_annotation"]
+category = "binding"
+canonical = false
+summary = "A mutable inferred binding (mut _) cannot acquire a policy-typed integer."
+syntax = "mut _ x ← s"
+related = ["saturatus", "store-policy"]
+diagnostics = ["E1807"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let saturating<u8> s ← 200
+    mut _ x ← s
+}

@@ -1,0 +1,41 @@
++++ toml
+locale = "en"
+
++++ faber
+# one two three four five six seven eight nine ten eleven twelve
+fn convert(string
+    long_value_name)
+    → u32
+    ⇥
+    string {
+    let u32 n
+        ←
+        long_value_name
+        ↦
+        u32 via hex
+    return n
+}
+
+fn names()
+    →
+    bool {
+    let map<string,
+        int>
+        table
+        ← {}
+    let regex pattern
+        ←
+        regex /ab+c/
+    let regex other
+        ←
+        regex /x*y/
+    return pattern.matches("abc")
+        or
+        other.matches("xy")
+        or
+        table.has("k")
+}
+
+main {
+    print names()
+}

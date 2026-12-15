@@ -1,0 +1,40 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 0
+check_only = false
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn shifted_mod<signed I>(tensor<f32, [4]> t, I h) → I {
+    mut I acc ← 0
+
+    for from t at [j] {
+        let I jj ← (j + 1) % h
+        acc ← acc + jj
+    }
+
+    return acc
+}
+
+fn size_shifted<signed I, size N>(tensor<f32, [N]> t, I h) → I {
+    let I k ← (N - 1) + h
+    return k
+}
+
+main {
+    let tensor<f32, [4]> t ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    console.out ⇇ "§\n"(shifted_mod(t, 3 ↦ i8))
+    console.out ⇇ "§\n"(shifted_mod(t, 3 ↦ i64))
+    console.out ⇇ "§\n"(size_shifted(t, 2 ↦ i8))
+}
+
++++ text stdout
+4
+4
+5

@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/nary_range_test.rs::multi_clause_mixed_range_member_waits_for_nested_lowering"
+locale = "la"
+diagnostics = ["E0909"]
+
++++ faber
+importa ex "norma:console"
+
+functio mixed(numerus m, numerus n) → vacuum {
+    itera ante m, ab n sit i, j {
+        console.out ⇇ "§\n"(i)
+    }
+}

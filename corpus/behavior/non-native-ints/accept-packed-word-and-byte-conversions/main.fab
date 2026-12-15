@@ -1,0 +1,213 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Bulk word and byte conversions: `list<b32>` carries the whole word
+# image, `list<b8> via le|be` the byte image with per-word endianness, and
+# both directions check the runtime length. Trailing row padding reads zero.
+main {
+    let list<unsigned[6]> xs ← [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    let tensor<unsigned[6], [2, 8]> t ← xs ↦ tensor<unsigned[6], [2, 8]>
+
+    # Word export: row 0 packs [1..8] LSB-first; element 5 straddles the
+    # first word boundary, and the second word's padding bits read zero.
+    let list<b32> words ← t ↦ list<b32>
+    console.out ⇇ "§\n"(words[0])
+    console.out ⇇ "§\n"(words[1])
+    console.out ⇇ "§\n"(words[2])
+    console.out ⇇ "§\n"(words[3])
+
+    # Word import round trip through a fresh tensor.
+    let tensor<unsigned[6], [2, 8]> rt ← words ↦ tensor<unsigned[6], [2, 8]>
+    console.out ⇇ "§\n"(rt[[0, 5]])
+    console.out ⇇ "§\n"(rt[[1, 0]])
+
+    # Per-word byte order: le and be mirror each other inside every word.
+    let list<b8> le ← t ↦ list<b8> via le
+    console.out ⇇ "§\n"(le[0])
+    console.out ⇇ "§\n"(le[4])
+    let list<b8> be ← t ↦ list<b8> via be
+    console.out ⇇ "§\n"(be[0])
+    console.out ⇇ "§\n"(be[3])
+    let tensor<unsigned[6], [2, 8]> from_le ← le ↦ tensor<unsigned[6], [2, 8]> via le
+    console.out ⇇ "§\n"(from_le[[0, 5]])
+    let tensor<unsigned[6], [2, 8]> from_be ← be ↦ tensor<unsigned[6], [2, 8]> via be
+    console.out ⇇ "§\n"(from_be[[0, 5]])
+
+    # Signed elements sign-extend back after the byte round trip.
+    let list<signed[12]> ss ← [-1, 1, -2048, 2047, 3, 4]
+    let tensor<signed[12], [1, 6]> st ← ss ↦ tensor<signed[12], [1, 6]>
+    let list<b8> sb ← st ↦ list<b8> via le
+    let tensor<signed[12], [1, 6]> back ← sb ↦ tensor<signed[12], [1, 6]> via le
+    console.out ⇇ "§\n"(back[[0, 0]])
+    console.out ⇇ "§\n"(back[[0, 2]])
+    console.out ⇇ "§\n"(back[[0, 3]])
+
+    # A dirty word import masks trailing row padding to zero: each unsigned[6] row of
+    # eight holds 48 payload bits, so the second word's high 16 bits are
+    # padding. Importing words with garbage there still exports zeros, and
+    # the payload survives the normalization.
+    let u32 w0 ← 0x85103081
+    let u32 dirty1 ← 0xFFFF2071
+    let u32 w2 ← 0x8d30b289
+    let u32 dirty3 ← 0xABCD40F3
+    let list<b32> dirty ← [w0 ↦ b32, dirty1 ↦ b32, w2 ↦ b32, dirty3 ↦ b32]
+    let tensor<unsigned[6], [2, 8]> cleaned ← dirty ↦ tensor<unsigned[6], [2, 8]>
+    let list<b32> clean ← cleaned ↦ list<b32>
+    console.out ⇇ "§\n"(clean[1])
+    console.out ⇇ "§\n"(clean[3])
+    console.out ⇇ "§\n"(cleaned[[0, 5]])
+    console.out ⇇ "§\n"(cleaned[[1, 3]])
+
+    # A runtime word-length mismatch is a recoverable conversion failure.
+    do {
+        let u32 z ← 0
+        let list<b32> short ← [z ↦ b32, z ↦ b32]
+        let tensor<unsigned[6], [2, 8]> bad ← short ↦ tensor<unsigned[6], [2, 8]>
+        console.out ⇇ "§\n"(bad[[0, 0]])
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught-words")
+    }
+
+    # A runtime byte-length mismatch is the same recoverable failure.
+    do {
+        let list<b8> few ← |00 01 02 03|
+        let tensor<unsigned[6], [2, 8]> bad ← few ↦ tensor<unsigned[6], [2, 8]> via le
+        console.out ⇇ "§\n"(bad[[0, 0]])
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught-bytes")
+    }
+
+    # Excess images and nonempty images for empty shapes also recover.
+    do {
+        let list<unsigned[6]> excess ← [1, 2, 3, 4, 5]
+        let tensor<unsigned[6], [1, 4]> bad ← excess ↦ tensor<unsigned[6], [1, 4]>
+        console.out ⇇ "§\n"(bad[[0, 0]])
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught-elements")
+    }
+
+    do {
+        let list<unsigned[6]> short ← [1]
+        let tensor<unsigned[6], [1, 4]> bad ← short ↦ tensor<unsigned[6], [1, 4]>
+        console.out ⇇ "§\n"(bad[[0, 0]])
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught-short-elements")
+    }
+
+    do {
+        let u32 z ← 0
+        let list<b32> excess ← [z ↦ b32, z ↦ b32, z ↦ b32, z ↦ b32, z ↦ b32]
+        let tensor<unsigned[6], [2, 8]> bad ← excess ↦ tensor<unsigned[6], [2, 8]>
+        console.out ⇇ "§\n"(bad[[0, 0]])
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught-excess-words")
+    }
+
+    do {
+        let list<b8> excess ← |00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00|
+        let tensor<unsigned[6], [2, 8]> bad ← excess ↦ tensor<unsigned[6], [2, 8]> via be
+        console.out ⇇ "§\n"(bad[[0, 0]])
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught-excess-be")
+    }
+
+    do {
+        let list<b8> excess ← |00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00|
+        let tensor<unsigned[6], [2, 8]> bad ← excess ↦ tensor<unsigned[6], [2, 8]> via le
+        console.out ⇇ "§\n"(bad[[0, 0]])
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught-excess-le")
+    }
+
+    do {
+        let list<b8> short ← |00|
+        let tensor<unsigned[6], [2, 8]> bad ← short ↦ tensor<unsigned[6], [2, 8]> via be
+        console.out ⇇ "§\n"(bad[[0, 0]])
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught-short-be")
+    }
+
+    do {
+        let list<unsigned[6]> one ← [1]
+        let tensor<unsigned[6], [0, 4]> bad ← one ↦ tensor<unsigned[6], [0, 4]>
+        console.out ⇇ "§\n"(bad.length())
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught-empty-elements")
+    }
+
+    do {
+        let u32 z ← 0
+        let list<b32> one ← [z ↦ b32]
+        let tensor<unsigned[6], [0, 4]> bad ← one ↦ tensor<unsigned[6], [0, 4]>
+        console.out ⇇ "§\n"(bad.length())
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught-empty-words")
+    }
+
+    do {
+        let list<b8> one ← |00 00 00 00|
+        let tensor<unsigned[6], [0, 4]> bad ← one ↦ tensor<unsigned[6], [0, 4]> via le
+        console.out ⇇ "§\n"(bad.length())
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught-empty-bytes")
+    }
+
+    do {
+        let list<b8> one ← |00 00 00 00|
+        let tensor<unsigned[6], [0, 4]> bad ← one ↦ tensor<unsigned[6], [0, 4]> via be
+        console.out ⇇ "§\n"(bad.length())
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught-empty-be-bytes")
+    }
+}
+
++++ text stdout
+0x85103081
+0x00002071
+0x8d30b289
+0x000040f3
+6
+9
+0x81
+0x71
+0x85
+0x81
+6
+6
+-1
+-2048
+2047
+0x00002071
+0x000040f3
+6
+12
+caught-words
+caught-bytes
+caught-elements
+caught-short-elements
+caught-excess-words
+caught-excess-be
+caught-excess-le
+caught-short-be
+caught-empty-elements
+caught-empty-words
+caught-empty-bytes
+caught-empty-be-bytes

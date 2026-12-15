@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = ["E0051"]
+
+[case.targets.clif-jit.expect]
+exit_nonzero = true
+stderr_contains = ["E_DEVICE_UNSUPPORTED", "TensorRank"]
+
++++ faber
+# Rank is not a device recipe; a preceding product must not hide that refusal.
+@ public
+kernel bad(tensor<f32, [2, 2]> x, tensor<f32, [2, 2]> w) → tensor<f32, [2, 2]> {
+    let _ product ← x ⋅ w
+    assert product.rank() ≡ 2 panic "rank"
+    return product
+}
+
+main {
+    let tensor<f32, [2, 2]> x ← tf32[2, 2] {}
+    let _ result ← bad(x, x)
+}

@@ -1,0 +1,65 @@
++++ toml
+locale = "en"
+
++++ faber
+# External emitter plugin protocol helpers for `faber-emit-haskell`.
+
+import from "norma:console"
+
+@ public
+const string TARGET = "haskell"
+
+@ public
+const string OUTPUT_EXT = "hs"
+
+@ public
+const int HIR_SCHEMA = 167
+
+@ public
+const string ISSUE_UNSUPPORTED = "haskell_target_unsupported"
+
+@ public
+const string ISSUE_NOT_YET = "haskell_target_unsupported_not_yet"
+
+@ public
+const string ISSUE_WIDE_INT = "wide_int_width_target_unsupported_not_yet"
+
+@ public
+fn capabilities_json() → string {
+    return «{
+  "protocol_version": 1,
+  "target": "haskell",
+  "description": "Pure-Faber Haskell (.hs) source emitter plugin consuming +++ sexp hir",
+  "output_extension": "hs",
+  "supports_package": false,
+  "supports_build": false,
+  "supports_run": false,
+  "input_tiers": ["hir"],
+  "schema_versions": {
+    "hir": 167
+  }
+}»
+}
+
+@ public
+fn write_refusal(string kind, string category, string issue, string shape, string message) → void {
+    let string line ← «{"kind":§,"category":§,"issue":§,"target":"haskell","shape":§,"message":§}»(
+        json_escape(kind),
+        json_escape(category),
+        json_escape(issue),
+        json_escape(shape),
+        json_escape(message)
+    )
+
+    do {
+        console.warn_line(line)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn json_escape(string s) → string {
+    let string escaped ← s.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    return «"§"»(escaped)
+}

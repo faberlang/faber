@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::conversio_expr_successful_conversion_does_not_run_call_fallback"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio fb() → numerus {
+    console.out ⇇ "§\n"("fb")
+    redde 0
+}
+
+incipit {
+    sit numerus value ← "42" ↦ numerus ⊥ fb()
+    console.out ⇇ "§\n"(value)
+}
+
++++ text stdout
+42

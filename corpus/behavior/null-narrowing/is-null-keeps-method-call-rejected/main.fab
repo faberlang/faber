@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/null_narrowing_test.rs::is_null_keeps_method_call_rejected"
+locale = "la"
+diagnostics = ["E0547"]
+
++++ faber
+functio f(textus ∪ nihil x) → numerus { si x ⊨ nihil { redde x.longitudo() } redde 0 }

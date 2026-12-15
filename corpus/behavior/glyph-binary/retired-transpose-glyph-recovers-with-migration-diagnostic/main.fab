@@ -1,0 +1,8 @@
++++ toml
+origin = "retired transpose recovery"
+diagnostics = ["E0410"]
+
++++ faber
+fn retired(tensor<f32, [2, 3]> value) → tensor<f32, [3, 2]> {
+    return valueᵀ
+}

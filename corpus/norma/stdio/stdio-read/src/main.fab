@@ -1,0 +1,90 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+# N3 stdio leaf sync routes through the Norma console wrappers.
+#
+# Covers consolum:lege (read_line) and consolum:hauri (read_bytes). stdout is
+# an exact golden; stdin is `alpha\nbeta\ngamma\n\n` so the two line reads and
+# the byte read see distinct data. hauri does ONE read of at most n bytes, so
+# only the first byte is pinned. End of input is none for both read_line and
+# read_bytes; the trailing blank line stays a present empty string.
+
+import from "norma:console"
+import from "norma:fault" let fault
+
+fn read_checked(int length) → list<b8> ∪ none ⇥ fault.IoFault {
+    return console.read_bytes(length)
+}
+
+fn assert_invalid(int length) → void {
+    do {
+        let list<b8> ∪ none result ← read_checked(length)
+        assert false panic "invalid byte length succeeded"
+    }
+    catch err {
+        match err {
+            case InvalidArgument let path {
+                assert path ≡ ""
+            }
+            default { assert false panic "expected InvalidArgument" }
+        }
+    }
+}
+
+main {
+    assert_invalid(-1)
+    assert_invalid(1048577)
+    let list<b8> ∪ none zero ← console.read_bytes(0)
+    assert zero ⊭ none
+    let list<b8> empty ↤ zero
+    assert empty.length() ≡ 0
+
+    let string ∪ none a ← console.read_line()
+    assert a ⊭ none
+    let string first ↤ a
+    assert first ≡ "alpha"
+    let string ∪ none b ← console.read_line()
+    assert b ⊭ none
+    let string second ↤ b
+    assert second ≡ "beta"
+    let list<b8> chunk ← console.read_bytes(3) coalesce ||
+    assert chunk.length() ≽ 1
+    assert chunk.get(0) coalesce 0 ∷ b8 ≡ 103
+
+    # The remaining gamma suffix depends on how many bytes the read consumed.
+    let string ∪ none rest ← console.read_line()
+    assert rest ⊭ none
+    let string rest_text ↤ rest
+    let string gamma ← "gamma"
+    assert rest_text ≡ gamma[chunk.length() ‥ gamma.length()]
+
+    # A blank line is a present empty string, not end of input.
+    let string ∪ none blank ← console.read_line()
+    assert blank ⊭ none
+    let string blank_text ↤ blank
+    assert blank_text ≡ ""
+
+    # Only past the last byte does a line read report none, and a byte read
+    # at end of input is none as well (not an empty list).
+    let string ∪ none eof ← console.read_line()
+    assert eof ⊨ none
+    let list<b8> ∪ none tail ← console.read_bytes(4)
+    assert tail ⊨ none
+    let list<b8> ∪ none zero_after_eof ← console.read_bytes(0)
+    assert zero_after_eof ⊭ none
+    let list<b8> empty_after_eof ↤ zero_after_eof
+    assert empty_after_eof.length() ≡ 0
+    assert_invalid(-1)
+    assert_invalid(1048577)
+    console.write_line("stdio-read-ok")
+}
+
++++ base64 stdin sha256:bf2e911bf8f04c0bd3952c05de6b83eae772793f416c285031c7a5f563616ede
+YWxwaGEKYmV0YQpnYW1tYQoK
+
++++ text stdout
+stdio-read-ok

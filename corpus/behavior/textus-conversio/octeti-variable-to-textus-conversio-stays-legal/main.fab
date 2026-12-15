@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::octeti_variable_to_textus_conversio_stays_legal"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit lista<b8> b ← |68 69|
+    sit _ s ← b ↦ textus
+}

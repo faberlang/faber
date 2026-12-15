@@ -1,0 +1,1235 @@
+#!/usr/bin/env bash
+# Progressive correctness stages (1–5) + opt-in host smoke for Radix.
+# The opt-in pedantic lane first inventories warnings, then runs the strict
+# -D warnings pass; only the strict pass decides that lane's status.
+# Target verification is a separate surface: faber corpus corpus/reference
+# --target <t> (release shape: ./scripta/corpus-release).
+#
+# Cheap-first law (no exceptions):
+#   Each stage must be strictly more expensive than the one before it.
+#   Stage N must not embed work that belongs to stage N+k (especially cargo
+#   test / full workspace compile). If a "static" check needs cargo test or a
+#   measured matrix regen, it is not validation step 1 — put it on validation step 4+
+#   (check-measurement-gates). Never reverse the cost order (e.g. validation step 1
+#   slower than validation step 2 because it shells out to cargo test).
+#
+# Closeout/cert recipe law (no seat discretion):
+#   The stage-1 fmt gate (ALL workspace members, structural cargo-metadata
+#   enumeration, per-crate table naming every member) and the stage-4b
+#   per-crate test table are mandatory at closeout/cert. A seat may not skip
+#   them, narrow their scope, or substitute a default-members check. Scope
+#   narrowing is the undercount class that hid ten workspace members
+#   (mir-emit-harness, faber-prefill-oracle, radix-program, …) from the old
+#   fmt gate and let the 269-line drift class through repeated green runs.
+#
+# Progressive stages (same meaning locally, for agents, and for CI wrappers),
+# ordered cheap-first so fast lanes gate before slow ones:
+#
+#   1  gate     cheap static gates (rg/python/fmt) + cargo fmt --check
+#               over ALL workspace members (structural enumeration; the
+#               per-crate table names every member)
+#               NO cargo test; NO matrix remeasure
+#   2  lint     cargo clippy -D warnings (not pedantic; see --pedantic) + the
+#               production hygiene budgets (radix-hygiene, dependency-free)
+#   3  proba    RETIRED 2026-11-05 (runs nothing); was: faber test canary + public simulation reference/CPU smokes
+#               (Metal required on the studio), the fusion fixture route
+#               (Metal when available), and the acceptance suite on the
+#               reference lane (oracle-in-file, corpus/acceptance)
+#   4  unit     alias for 4a–4d (CI / --stage 1-4 / --full)
+#   4a measure  cargo-backed freshness (reader pack, EBNF, conversio);
+#               separately runnable reader-pack, compat, features,
+#               mir-coverage, hir-coverage and target-fab gates (--gate)
+#   4b workspace test executables built once and run in parallel, faber
+#      device-runtime honesty tests, and non-LLVM executable housekeeping
+#   4c llvm     RETIRED 2026-11-05 (runs nothing); was: focused LLVM tests, corpus guards, LLVM exempla e2e
+#   4d metal    RETIRED 2026-11-05 (runs nothing); was: emitted-Metal spike plus serial shared-GPU stress proof
+#               (macOS + swiftc; else skip)
+#       (the former 4e generated-crate cargo check is retired: a generated
+#       crate building against runtime/rust is proved by
+#       `faber corpus corpus/reference --target rust`)
+#   5  grammar  Earley reference parser over faber/docs/grammar/source.fg
+#               vs the Rust parser (DECISIONS design note): corpus + seeded
+#               generated inputs; accept/reject agreement against
+#               scripta/grammar-earley-baseline.toml (a NEW or unclassified
+#               disagreement fails). Per-file seeded fuzz is reported, not
+#               gated. Needs a built faber for tokens, which is
+#               why it sits after the product stages rather than in 1–2.
+#               Random-seed soak on demand: scripta/grammar-earley.py --soak
+#               Also runs the release-cut fixture tests (no build needed).
+#
+# ── Ladder input contract ────────────────────────────────────────────────────
+# Each stage declares exactly what it needs, and every need is inside this
+# repository (scripta/check-radix-self-contained enforces it in validation step 1). The
+# public faber checkout is NOT a ladder input — product resolution is always
+# the in-tree workspace member (-p faber, -p corpus-matrix, crates/faber/Cargo.toml).
+#
+#   Stage                    Compiles product?   Declared needs
+#   -----------------------  ------------------  -----------------------------
+#   1 gate                   no                  static gates: in-tree
+#                                                compiler set
+#                                                (check-static-gates); cargo
+#                                                fmt --check over ALL
+#                                                workspace members
+#                                                (structural cargo-metadata
+#                                                enumeration, per-crate
+#                                                table naming every member —
+#                                                never default-members + a
+#                                                hand list); declared content
+#                                                gate
+#                                                check-norma-ad-canonical
+#                                                reads lib/norma/src (content)
+#   2 lint                   no                  in-tree compiler set only
+#                                                (one clippy --lib over
+#                                                STAGE2_LINT_CRATES = all
+#                                                members minus faber,
+#                                                exempla, radix-program;
+#                                                --no-deps
+#                                                --keep-going JSON inventory
+#                                                -D warnings -A clippy::pedantic)
+#   3 proba                  YES — runs the     canary runner freshness-checks,
+#                            in-tree faber bin   builds once if missing/stale,
+#                                                and runs fusion reference/CPU
+#                                                fixture routes (Metal when
+#                                                available) plus the acceptance
+#                                                suite reference-lane run
+#   product ladder           yes                ./scripta/faber-test stages
+#   (faber-test 1–3)                              1–3: cargo test -p faber
+#                                                from the radix workspace
+#                                                root; no compiler-ladder
+#                                                stages; no public faber
+#                                                checkout
+#
+# Stages compile only the targets they use. validation step 3's canary runner ensures a
+# fresh faber binary; stages 4a–4c build their own Cargo test targets.
+# Clippy uses clippy-driver and cannot share rustc test artifacts.
+#
+# validation step 4b builds all workspace lib/bin/test executables with one
+# `cargo test --workspace --lib --bins --tests --no-run`, then runs those
+# executables directly in a bounded pool. The report remains grouped by
+# workspace package: env-gated tests (GEA1_SOURCE / GEA2_F32_GGUF /
+# GEA{1,2,3}_ARTIFACT_DIR absent) are named SKIPS, not reds; capability gaps
+# remain explicit ignores with owners and reasons; any genuine FAIL reds the
+# stage. The device-runtime honesty check, proba unit tests, and
+# non-LLVM dynamic housekeeping remains a separate validation step 4b leg. The LLVM
+# staging gate is validation step 4c so its full corpus run has an independently
+# bounded command. `--coverage` keeps its dedicated instrumented route.
+# Stages 3 and 4a–4b do not share a blanket
+# workspace precompile; each builds the targets it owns.
+# Doctests (rustdoc) are excluded from the 4b fast lane: the rustdoc
+# pass is a full per-crate compile with near-zero doctest coverage in this
+# repo, and it made the unit gate take 30+ minutes. Run them explicitly
+# with `cargo test --doc` when doc-example coverage is wanted.
+#
+# validation step 4 also runs the emitted-Metal live spike and the isolated shared-GPU
+# stress regression (scripta/stage4b-metal-profile) when a macOS Metal
+# toolchain (xcrun/swiftc) is present. CI (ubuntu) and toolchain-less hosts
+# skip with an explicit notice; a present toolchain with a failing proof is a
+# hard ladder failure. Both are closeout proofs and stay out of --check
+# (stages 1-3).
+#
+# The generated-crate cargo check that used to be validation step 4e is retired: its
+# fixture lived outside this repository. Whether a generated crate builds
+# against the runtime crate is covered by
+# `faber corpus corpus/reference --target rust`, and the multi-target
+# typecheck and build matrix is the same command with another --target.
+#
+# --full/--release export RADIX_ECOSYSTEM_STRICT=1 so the stage-1 ecosystem
+# aggregate fails closed on missing inputs for release-boundary runs.
+#
+# Target codegen verification is NOT a ladder stage and not part of this
+# script. It is the corpus verifier, one target per invocation:
+#
+#   target/debug/faber corpus corpus/reference --target <t>
+#   ./scripta/corpus-release            every release target (--release)
+#
+# Host-mutating backend smoke is also not a stage:
+#
+#   --smoke            ./scripta/smoke-ci
+#
+# Defaults and aliases:
+#   (no --stage, no --smoke)             validation step 1
+#   --check                              stages 1–3 (gate + lint + proba)
+#   --full                               stages 1–5 (gate → grammar)
+#   --release                            stages 1–5, then ./scripta/corpus-release
+#   --stage 1-3                          stages 1, 2, and 3
+#   --stage all                          stages 1–5
+#   --stage test                         same as --stage 4
+#   --lower                              fresh faber + check-lower corpus lane
+#
+# This is not a second taxonomy from GitHub Actions. CI should call this script.
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+ROOT="$(pwd)"
+SCRIPTA="$ROOT/scripta"
+
+if [[ ! -f "$ROOT/Cargo.toml" || ! -d "$ROOT/crates" || ! -d "$ROOT/scripta" ]]; then
+  echo "error: $ROOT is not a radix checkout" >&2
+  exit 1
+fi
+
+# Compiler package set (destination-map §10.3.3): the frozen default-members
+# = the pre-import 32-member compiler set. validation step 2 lint and the
+# check-static-gates content checks stay compiler-scoped — product sources
+# and their out-of-workspace path deps must not sit on the cheap ladder's
+# critical path (§10.2 / §10.3.2; S1-U4 ladder selection). The stage-1 fmt
+# gate is the deliberate exception: it checks every workspace member via
+# structural cargo-metadata enumeration (run_stage_1_gate) because fmt
+# drift outside the compiler set was invisible to the old default-members +
+# hand-list scope. validation step 3 proba is the one product touchpoint
+# (`cargo run -p faber`).
+# Package names come from each member manifest, not from the directory name:
+# `runtime/clif` is package `faber-host-clif`.
+COMPILER_CRATES="$(python3 -c '
+import tomllib
+ws = tomllib.loads(open("Cargo.toml").read())["workspace"]
+def name(path):
+    with open(path + "/Cargo.toml", "rb") as f:
+        return tomllib.load(f)["package"]["name"]
+print(" ".join(name(p) for p in ws.get("default-members", [])))')"
+
+# validation step 2 lint set: every workspace member except the explicit exclusions
+# below. The old scope (default-members only) left 22 workspace members —
+# radix-semantic, radix-intrinsics, radix-target, the
+# radix-device-* crates, the extra radix-hir-* targets, … — invisible to the
+# gate. Exclusions (each is a one-line removal when its reason lapses):
+#   faber, exempla  product crates; stay off stages 1–2 (§10.2).
+#   radix-program   68 known clippy::result_large_err / too_many_arguments
+#                   errors, deliberately deferred (operator ruling 2026-10-09:
+#                   "skip result_large_err/too_many_arguments"). Remove it from
+#                   STAGE2_EXCLUDED once those are fixed.
+STAGE2_EXCLUDED=" faber exempla radix-program "
+STAGE2_LINT_CRATES="$(STAGE2_EXCLUDED="$STAGE2_EXCLUDED" python3 -c '
+import os, tomllib
+ws = tomllib.loads(open("Cargo.toml").read())["workspace"]
+skip = os.environ["STAGE2_EXCLUDED"].split()
+def name(path):
+    with open(path + "/Cargo.toml", "rb") as f:
+        return tomllib.load(f)["package"]["name"]
+print(" ".join(n for n in (name(p) for p in ws["members"]) if n not in skip))')"
+
+# Path-dep for emitted-Rust cargo smoke: the in-tree runtime crate. Absence is
+# a hard failure, not a skip.
+if [[ -z "${FABER_RUST_RUNTIME_CRATE:-}" ]]; then
+  export FABER_RUST_RUNTIME_CRATE="$ROOT/runtime/rust"
+fi
+if [[ ! -f "$FABER_RUST_RUNTIME_CRATE/Cargo.toml" ]]; then
+  echo "error: runtime crate missing: $FABER_RUST_RUNTIME_CRATE/Cargo.toml" >&2
+  exit 1
+fi
+
+usage() {
+  cat <<'EOF'
+usage: ./scripta/test [options] [cargo args...]
+
+Progressive stages (run with --stage; may combine), cheap-first:
+  1  gate     cheap static gates + cargo fmt --check over ALL workspace
+              members (per-crate table naming every member; no cargo test)
+  2  lint     cargo clippy -D warnings (pedantic allowed; see --pedantic)
+               + production hygiene budgets (radix-hygiene)
+  3  proba    RETIRED: selectable, runs nothing (corpus legs cover it)
+  4  test     all of 4a–4d (including the separately timed LLVM stage 4c)
+  4a measure  cargo-backed freshness; repeatable --gate selection:
+              reader-pack, compat, features, mir-coverage, hir-coverage, target-fab
+  4b workspace test executables built once and run in parallel
+              (per-package pass/fail/skip table; env-gated GEA_* tests are named)
+              + faber device-runtime honesty + proba unit tests + non-LLVM housekeeping
+  4c llvm     RETIRED: selectable, runs nothing (corpus legs cover it)
+  4d metal    RETIRED: selectable, runs nothing (GPU lane owns Metal proofs)
+  5  grammar  Earley reference parser (source.fg) vs the Rust parser over
+              corpus + seeded generated inputs, gated by
+              scripta/grammar-earley-baseline.toml (D8.8); fuzz informational
+
+Target verification is a separate surface (NOT a stage, NOT part of this
+script). Use the corpus verifier, one target per invocation:
+  target/debug/faber corpus corpus/reference --target <t>
+  ./scripta/corpus-release            every release target (one run per target)
+
+Host smoke (NOT a stage — may install toolchains):
+  --smoke        ./scripta/smoke-ci
+
+Other options:
+  --stage SPEC   stage number, name, range, or list (repeatable)
+                   examples: 1  |  1-3  |  4a  |  4b-4d  |  1,3,4  |  test  |  all
+  --check        stages 1–3 (gate + lint + proba) — cheap pre-test gates
+  --full         stages 1–5 (gate → grammar); stage 4 expands to 4a–4d;
+                 strict run: exports RADIX_ECOSYSTEM_STRICT=1 so the
+                 stage 1 ecosystem aggregate fails closed
+  --release      stages 1–5, then runs ./scripta/corpus-release (release shape;
+                 strict like --full)
+  --coverage     stage 4b runs instrumented cargo llvm-cov instead of cargo test
+  --gate NAME    stage 4a only: select measurement gate (repeatable;
+                 reader-pack, compat, features, mir-coverage, hir-coverage, target-fab)
+  --crate SPEC   stage 4b only: select workspace crates (repeatable). SPEC is an
+                 exact name (radix-hir-rust), a glob ('hir-*'), or a short form
+                 expanded with the radix- prefix (hir-rust → radix-hir-rust).
+                 Prefix SPEC with ! to exclude matches after inclusions;
+                 exclusion-only selection means every crate except those excluded.
+                 A SPEC matching no crate is an error, never a silent full run.
+  --list-crates  stage 4b only: print resolved crates without building
+  --pedantic     clippy pedantic on the compiler set; runs last, not in stage 2
+  --lower        separately timed check --lower corpus sweep (builds fresh faber)
+  -h, --help     this message
+
+Defaults:
+  no --stage, no --smoke, no --release, no --pedantic, no --lower → stage 1 only
+  --smoke / --pedantic / --lower alone run only those lanes (no implicit stage 1)
+
+Remaining args are forwarded to Stage 4b test executables (or
+audit-test-coverage when --coverage is set); --crate is consumed by this
+script and never reaches them.
+
+Examples:
+  ./scripta/test                         # stage 1 (gate) only
+  ./scripta/test --check                 # stages 1–3 (gate + lint + proba)
+  ./scripta/test --stage 1-4             # gate + lint + proba + test
+  ./scripta/test --stage 4               # 4a–4d
+  ./scripta/test --stage 4b              # workspace tests + non-LLVM housekeeping
+  ./scripta/test --stage 4a --gate compat           # only the compat gate
+  ./scripta/test --stage 4b --crate radix-hir-rust   # one crate's 4b tests (subset)
+  ./scripta/test --stage 4b --crate 'hir-*'          # a crate family (subset)
+  ./scripta/test --stage 4b --crate '!faber' --list-crates # resolved exclusion scope
+  ./scripta/test --stage 4c              # focused LLVM + corpus guards + exempla e2e
+  ./scripta/test --stage 4d              # emitted-Metal spike and isolated GPU stress
+  ./scripta/test --stage 5               # grammar (Earley vs parser) only
+  ./scripta/test --full                  # stages 1–5 (gate → grammar)
+  ./scripta/test --release               # stages 1–5 + ./scripta/corpus-release
+  ./scripta/test --smoke                 # host smoke only
+  ./scripta/test --pedantic              # pedantic clippy only
+  ./scripta/test --lower                 # fresh faber + check --lower corpus sweep
+EOF
+}
+
+# Selected progressive stages (1–5): 0 off, 1 on.
+# validation step 4 is four independently retryable units (4a–4d). Selecting 4
+# turns all four on. Ranges such as 1-4 still mean “through unit”.
+SELECTED=([1]=0 [2]=0 [3]=0 [4]=0 [5]=0)
+STAGE4A=0
+STAGE4B=0
+STAGE4C=0
+STAGE4D=0
+
+COVERAGE=0
+RUN_SMOKE=0
+RUN_PEDANTIC=0
+RUN_LOWER_SWEEP=0
+RUN_CORPUS_RELEASE=0
+# Strict ladder (P4-7 / B2-08): --full/--release only.
+STRICT_LADDER=0
+CARGO_ARGS=()
+# validation step 4b crate selection (--crate): resolved by run-test-artifacts.py
+# against workspace member names; empty means the full workspace.
+CRATE_SPECS=()
+LIST_CRATES=0
+# validation step 4a gate selection (--gate), forwarded to check-measurement-gates.
+GATE_SPECS=()
+
+stage_name() {
+  case "$1" in
+    1) echo gate ;;
+    2) echo lint ;;
+    3) echo proba ;;
+    4) echo test ;;
+    4a) echo measure ;;
+    4b) echo workspace ;;
+    4c) echo llvm ;;
+    4d) echo metal ;;
+    5) echo grammar ;;
+    *) echo "stage$1" ;;
+  esac
+}
+
+resolve_stage_token() {
+  # stdout: stage number 1–5, a 4x unit (4a–4d), or "all"
+  local tok
+  tok="$(echo "$1" | tr '[:upper:]' '[:lower:]')"
+  case "$tok" in
+    all) echo all ;;
+    1|gate|gates) echo 1 ;;
+    2|lint) echo 2 ;;
+    3|proba|canary) echo 3 ;;
+    4a|measure|measurement|gates) echo 4a ;;
+    4b|workspace) echo 4b ;;
+    4c|llvm|llvm-staging) echo 4c ;;
+    4d|metal|spike) echo 4d ;;
+    4|test|tests) echo 4 ;;
+    5|grammar) echo 5 ;;
+    6)
+      echo "error: stage 6 (parity) was removed from the ladder" >&2
+      echo "target verification is now the separate corpus surface:" >&2
+      echo "  target/debug/faber corpus corpus/reference --target <t>   (e.g. rust)" >&2
+      echo "  ./scripta/corpus-release" >&2
+      return 1
+      ;;
+    matrix|coverage|parity)
+      echo "error: $1 is not a stage — the old matrix/parity stages were removed" >&2
+      echo "target verification is now the separate corpus surface:" >&2
+      echo "  target/debug/faber corpus corpus/reference --target <t>" >&2
+      return 1
+      ;;
+    e2e)
+      echo "error: e2e is not a progressive stage; the e2e driver is retired" >&2
+      echo "use: target/debug/faber corpus corpus/reference --target <t>  (e.g. rust)" >&2
+      echo "     ./scripta/corpus-release" >&2
+      return 1
+      ;;
+    smoke)
+      echo "error: smoke is not a progressive stage" >&2
+      echo "use: ./scripta/test --smoke" >&2
+      return 1
+      ;;
+    *)
+      echo "unknown stage token: $1" >&2
+      echo "expected 1-5, 4a-4d, or gate|lint|proba|test|measure|workspace|llvm|metal|grammar|all" >&2
+      echo "(target verification: faber corpus corpus/reference --target <t>; host smoke: ./scripta/test --smoke)" >&2
+      return 1
+      ;;
+  esac
+}
+
+select_stage4_unit() {
+  case "$1" in
+    4a) STAGE4A=1 ;;
+    4b) STAGE4B=1 ;;
+    4c) STAGE4C=1 ;;
+    4d) STAGE4D=1 ;;
+    *)
+      echo "unknown stage-4 unit: $1" >&2
+      return 1
+      ;;
+  esac
+}
+
+select_stage() {
+  local n="$1"
+  case "$n" in
+    4a|4b|4c|4d)
+      select_stage4_unit "$n"
+      return 0
+      ;;
+    4)
+      select_stage4_unit 4a
+      select_stage4_unit 4b
+      select_stage4_unit 4c
+      select_stage4_unit 4d
+      SELECTED[4]=1
+      return 0
+      ;;
+  esac
+  if [[ "$n" -lt 1 || "$n" -gt 5 ]]; then
+    echo "stage out of range: $n (progressive stages are 1–5, plus 4a–4d)" >&2
+    return 1
+  fi
+  SELECTED[$n]=1
+}
+
+parse_stage_spec() {
+  # SPEC: "1" | "1-3" | "1,3,4" | "test" | "all" | mixed "1-2,4"
+  local spec="$1"
+  local part lo hi i tok resolved
+  IFS=',' read -ra parts <<<"$spec"
+  for part in "${parts[@]}"; do
+    part="${part// /}"
+    [[ -z "$part" ]] && continue
+    if [[ "$part" == *-* ]]; then
+      lo="${part%%-*}"
+      hi="${part#*-}"
+      lo="$(resolve_stage_token "$lo")" || return 1
+      hi="$(resolve_stage_token "$hi")" || return 1
+      if [[ "$lo" == all || "$hi" == all ]]; then
+        echo "cannot use 'all' inside a range: $part" >&2
+        return 1
+      fi
+      if [[ "$lo" == 4[abcd] && "$hi" == 4[abcd] ]]; then
+        if [[ "$lo" > "$hi" ]]; then
+          echo "empty stage range: $part" >&2
+          return 1
+        fi
+        for i in 4a 4b 4c 4d; do
+          if [[ "$i" < "$lo" || "$i" > "$hi" ]]; then
+            continue
+          fi
+          select_stage "$i"
+        done
+      else
+        if [[ "$lo" == 4[abcd] || "$hi" == 4[abcd] ]]; then
+          echo "cannot mix 4a–4d with 1–4 inside a range: $part (use 4 for all of stage 4)" >&2
+          return 1
+        fi
+        if [[ "$lo" -gt "$hi" ]]; then
+          echo "empty stage range: $part" >&2
+          return 1
+        fi
+        for ((i = lo; i <= hi; i++)); do
+          select_stage "$i"
+        done
+      fi
+    else
+      resolved="$(resolve_stage_token "$part")" || return 1
+      if [[ "$resolved" == all ]]; then
+        for i in 1 2 3 4 5; do
+          select_stage "$i"
+        done
+      else
+        select_stage "$resolved"
+      fi
+    fi
+  done
+}
+
+any_selected() {
+  local i
+  for i in 1 2 3 4 5; do
+    if [[ "${SELECTED[$i]}" == "1" ]]; then
+      return 0
+    fi
+  done
+  if [[ "$STAGE4A" == "1" || "$STAGE4B" == "1" || "$STAGE4C" == "1" || "$STAGE4D" == "1" ]]; then
+    return 0
+  fi
+  return 1
+}
+
+faber_manifest() {
+  # In-tree product manifest (destination-map §5/§6.3): the public faber
+  # checkout is no longer a ladder input.
+  echo "$ROOT/crates/faber/Cargo.toml"
+}
+
+run_stage_1_gate() {
+  # Isolate all stage-1 children from the host temp directory, then compare its
+  # top-level entries with the empty pre-stage snapshot. This catches leaked
+  # temp trees without racing unrelated processes on the machine.
+  local stage_tmp stage_status=0 had_tmpdir=0 previous_tmpdir=""
+  # An explicit template under the caller's TMPDIR: macOS mktemp ignores TMPDIR
+  # without one and puts the tree under /var/folders on the system volume, and
+  # every stage-1 build and test then writes its temporary files there.
+  stage_tmp="$(mktemp -d "${TMPDIR:-/tmp}/radix-stage1.XXXXXX")"
+  if [[ ${TMPDIR+x} ]]; then
+    had_tmpdir=1
+    previous_tmpdir="$TMPDIR"
+  fi
+  export TMPDIR="$stage_tmp"
+  shopt -s nullglob dotglob
+  local -a before_entries=("$stage_tmp"/*)
+  shopt -u nullglob dotglob
+
+  # Static checks plus the all-member fmt gate. Run both even if the first
+  # fails, so the temp leak report is always produced.
+  echo "=== stage 1 · gate: static gates (cheap) ==="
+  ./scripta/check-static-gates || stage_status=$?
+  echo "=== stage 1 · gate: export-public unit tests ==="
+  python3 -m unittest discover -s scripta/export-public -p '*_test.py' || stage_status=$?
+  echo "=== stage 1 · gate: migration-manifest unit tests ==="
+  python3 -m unittest discover -s scripta/migration-manifest -p '*_test.py' || stage_status=$?
+  echo "=== stage 1 · gate: signing vectors (requires OpenSSL) ==="
+  python3 signing/vectors/verify.py || stage_status=$?
+  echo "=== stage 1 · gate: cargo fmt --check (all workspace members) ==="
+  ./scripta/check-format || stage_status=$?
+
+  shopt -s nullglob dotglob
+  local -a after_entries=("$stage_tmp"/*)
+  shopt -u nullglob dotglob
+  local entry baseline found found_leak=0
+  if (( ${#after_entries[@]} > 0 )); then
+    for entry in "${after_entries[@]}"; do
+      found=0
+      if (( ${#before_entries[@]} > 0 )); then
+        for baseline in "${before_entries[@]}"; do
+          if [[ "$entry" == "$baseline" ]]; then
+            found=1
+            break
+          fi
+        done
+      fi
+      if [[ "$found" == 0 ]]; then
+        printf 'stage 1 left new temp entry: %s\n' "${entry##*/}" >&2
+        stage_status=1
+        found_leak=1
+      fi
+    done
+  fi
+  if [[ "$found_leak" == 0 ]]; then
+    printf 'stage 1 temp check: no new top-level entries (before=%s, after=%s)\n' \
+      "${#before_entries[@]}" "${#after_entries[@]}"
+  fi
+
+  if [[ "$had_tmpdir" == 1 ]]; then
+    export TMPDIR="$previous_tmpdir"
+  else
+    unset TMPDIR
+  fi
+  rm -rf "$stage_tmp"
+  return "$stage_status"
+}
+
+# Run a selected stage in a subshell so `set -e` remains active inside the
+# stage. The EXIT trap prints timing on both success and failure and preserves
+# the stage's original status.
+run_timed() {
+  local label="$1"
+  shift
+  (
+    timing_label="$label"
+    timing_started=$SECONDS
+    trap 'rc=$?; elapsed=$((SECONDS - timing_started)); printf "timing: %-10s %ss\\n" "$timing_label" "$elapsed"; exit "$rc"' EXIT
+    "$@"
+  )
+}
+
+run_stage_2_lint() {
+  echo "=== stage 2 · lint: cargo clippy -D warnings (compiler set) ==="
+  # One invocation over STAGE2_LINT_CRATES (all members minus exclusions).
+  # A per-crate loop dies on the first
+  # -p failure and restarts rustc 32 times. --workspace is wrong here: it
+  # also lints product crates (faber, exempla, …), which stay off stages 1–2
+  # (§10.2).
+  #
+  # Completeness: --keep-going finishes every selected crate. JSON goes to
+  # the Cargo target directory so a truncated terminal still has the full bag.
+  # report-clippy-json.py prints every diagnostic grouped by package.
+  local target_root="${CARGO_TARGET_DIR:-$ROOT/target}"
+  local report="$target_root/stage-2-clippy.jsonl"
+  mkdir -p "$target_root"
+  # shellcheck disable=SC2086
+  set +e
+  # --lib only: --all-targets compiles every crate twice (lib + tests) and
+  # pulls test-only deps such as proptest. That is stage-4 work. --all-features
+  # also enables optional feature deps. Enable the shipped target leaves
+  # explicitly now that the default build is Cranelift only.
+  cargo clippy \
+    $(printf -- '-p %s ' $STAGE2_LINT_CRATES) \
+    --offline \
+    --no-deps \
+    --lib \
+    --features full-targets \
+    --keep-going \
+    --message-format=json \
+    -- \
+    -D warnings \
+    -A clippy::pedantic \
+    >"$report"
+  local status=$?
+  set -e
+  python3 "$SCRIPTA/report-clippy-json.py" "$report"
+
+  # Production hygiene budgets (no unreachable!/.expect()/`let _ =` in
+  # production code, no inline test modules, tests match diagnostic ids not
+  # rendered text). radix-hygiene is a dependency-free source scanner, so its
+  # tests build in seconds; running it here means every `--stage 1-2` run
+  # (agents, landing proofs, the cadence ladder) catches a new violation
+  # instead of validation step 4b after landing. validation step 4b still runs it with the rest.
+  echo "=== stage 2 · lint: production hygiene budgets (radix-hygiene) ==="
+  local hygiene_status=0
+  cargo test -q --offline -p radix-hygiene || hygiene_status=$?
+  if [[ "$status" == 0 ]]; then status=$hygiene_status; fi
+  return "$status"
+}
+
+run_pedantic_lint() {
+  echo "=== pedantic · warn-mode inventory, then strict -D warnings (compiler set) ==="
+  local inventory_report="$ROOT/target/stage-pedantic-inventory.jsonl"
+  mkdir -p "$ROOT/target"
+  # The warn-mode pass records every pedantic finding before the strict pass.
+  # Its status is informational; only the strict pass gates this lane.
+  # These mirror the workspace lint allows; after -W clippy::pedantic they override its group level.
+  # shellcheck disable=SC2086
+  set +e
+  cargo clippy \
+    $(printf -- '-p %s ' $COMPILER_CRATES) \
+    --offline \
+    --no-deps \
+    --lib \
+    --features full-targets \
+    --keep-going \
+    --message-format=json \
+    -- \
+    -A warnings \
+    -W clippy::pedantic \
+    -A clippy::too_many_lines \
+    -A clippy::implicit_hasher \
+    -A clippy::must_use_candidate \
+    >"$inventory_report"
+  set -e
+  python3 "$SCRIPTA/report-clippy-json.py" "$inventory_report" || true
+
+  local report="$ROOT/target/stage-pedantic-clippy.jsonl"
+  mkdir -p "$ROOT/target"
+  # shellcheck disable=SC2086
+  set +e
+  cargo clippy \
+    $(printf -- '-p %s ' $COMPILER_CRATES) \
+    --offline \
+    --no-deps \
+    --lib \
+    --features full-targets \
+    --keep-going \
+    --message-format=json \
+    -- \
+    -D warnings \
+    >"$report"
+  local status=$?
+  set -e
+  python3 "$SCRIPTA/report-clippy-json.py" "$report"
+  return "$status"
+}
+
+# Stages 3, 4c and 4d are retired from the ladder (operator direction 2026-11-05):
+# target behavior is proved by `faber corpus <suite> --target <t>` legs, and the
+# Metal proofs belong to the GPU lane. The stage names stay selectable so existing
+# rung commands keep working; selecting one prints this notice and runs nothing.
+retired_stage() {
+  echo "=== $1 · retired: $2; nothing run ==="
+}
+
+run_stage_3_proba() {
+  echo "=== stage 3 · proba: faber test canary (see $SCRIPTA/proba-canary.list) ==="
+  # Ratchet lives in the list + runner: only fully green packages (0 failed,
+  # 0 blocked) stay live; residuals stay commented with their blocking gap.
+  "$SCRIPTA/run-proba-canary"
+  echo "=== stage 3 · device suite reference-lane run (oracle-in-file) ==="
+  # Every corpus/device micro-fixture as one case on the runner lane
+  # (`faber run --device interpreter`): stdout oracles are the `+++ text stdout`
+  # sections of the entry units; fault/file/planner-oracle cases pin what they
+  # have (exit+stderr, known-fail diagnostics, not-applicable reasons).
+  "$ROOT/target/debug/faber" corpus corpus/device --target interpreter
+}
+
+run_stage_4a_measure() {
+  echo "=== stage 4a · measure: cargo-backed freshness gates ==="
+  local -a gate_args=() gate
+  for gate in "${GATE_SPECS[@]}"; do gate_args+=(--gate "$gate"); done
+  ./scripta/check-measurement-gates "${gate_args[@]}"
+}
+
+# Per-package test-output parser. Reads the concatenated logs from the
+# package's direct test executables,
+# prints "passed failed ignored envskip genuine" on the first line plus
+# one "skip: <test> (requires <VAR>)" line per env-gated failure.
+# Env-gated = fail-closed tests that panic when GEA1_SOURCE /
+# GEA2_F32_GGUF / any GEA{1,2,3}(_[A-Z0-9_]+)?_ARTIFACT_DIR (incl. the
+# design note / FIXED1000 export gates) is absent. Backend capability
+# gaps are NOT reclassified here: they stay genuine reds until they are
+# left as explicit ignores with owner and reason.
+stage4b_print_failures() {
+  # The executor writes one tab-separated record per failing executable:
+  # target, reason, had libtest summary (yes|no), log path. Name the
+  # executables instead of tailing the crate log, whose last executable may
+  # be green while a sibling died. Fall back to the tail only when no
+  # failure records were written (missing or empty file).
+  local crate="$1" tmpdir="$2"
+  local failures="$tmpdir/$crate.failures"
+  local target reason had_summary log_path
+  if [[ -s "$failures" ]]; then
+    while IFS=$'\t' read -r target reason had_summary log_path; do
+      printf '    %s: %s (libtest summary: %s)  log: %s\n' \
+        "$target" "$reason" "$had_summary" "$log_path"
+    done <"$failures"
+  else
+    tail -5 "$tmpdir/$crate.log" | sed 's/^/    /'
+  fi
+}
+
+stage4b_parse_crate() {
+  python3 - "$1" <<'PY'
+import re
+import sys
+
+text = open(sys.argv[1], errors="replace").read()
+passed = failed = ignored = 0
+for m in re.finditer(
+    r"test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored", text
+):
+    passed += int(m.group(1))
+    failed += int(m.group(2))
+    ignored += int(m.group(3))
+
+gate_re = re.compile(
+    r"GEA\d_[A-Z0-9_]*ARTIFACT_DIR must be set"
+    r"|missing required environment variable (GEA\d_[A-Z0-9_]+)"
+)
+env_skips = []
+cur_name = None
+cur_gated = None
+cur_var = None
+for line in text.splitlines():
+    h = re.match(r"^---- (\S+) stdout ----$", line)
+    if h:
+        if cur_name and cur_gated:
+            env_skips.append((cur_name, cur_var))
+        cur_name, cur_gated, cur_var = h.group(1), False, None
+        continue
+    if line.startswith("failures:") or line.startswith("note: "):
+        if cur_name and cur_gated:
+            env_skips.append((cur_name, cur_var))
+        cur_name = None
+        continue
+    if cur_name is not None:
+        m = gate_re.search(line)
+        if m:
+            cur_gated = True
+            cur_var = m.group(1) or (
+                re.search(r"GEA\d_[A-Z0-9_]+", line).group(0)
+                if re.search(r"GEA\d_[A-Z0-9_]+", line)
+                else "GEA*_export_lock"
+            )
+if cur_name and cur_gated:
+    env_skips.append((cur_name, cur_var))
+
+genuine = failed - len(env_skips)
+print(f"{passed} {failed} {ignored} {len(env_skips)} {genuine}")
+for name, var in env_skips:
+    print(f"skip: {name} (requires {var})")
+PY
+}
+
+stage4b_record_crate() {
+  local crate="$1" tmpdir="$2" report row rc elapsed
+  local _p _f _i skips genuine unclassified=0
+  local failures target reason had_summary log_path exe_row exe_failed
+  local exe_passed exe_ignored exe_skips exe_genuine exit_after_summary=0
+  local log="$tmpdir/$crate.log" status_file="$tmpdir/$crate.status"
+  if [[ -s "$status_file" ]]; then
+    read -r rc elapsed unclassified <"$status_file"
+    unclassified="${unclassified:-0}"
+  else
+    rc=1
+    elapsed=0
+  fi
+  report="$(stage4b_parse_crate "$log")"
+  row="$(head -1 <<<"$report")"
+  read -r _p _f _i skips genuine <<<"$row"
+  if ((rc != 0 && _f == 0)); then
+    # The test executor returned nonzero with zero counted test failures.
+    # Still a red for this crate; name the failing executables. (A crate
+    # whose only failures are env-gated skips still exits nonzero —
+    # that is NOT a build error.)
+    genuine=1
+    echo "---- $crate: test executor exit $rc (unclassified) ----"
+    stage4b_print_failures "$crate" "$tmpdir"
+  fi
+  if ((unclassified > 0)); then
+    # A test executable died (timeout or crash) without a libtest summary;
+    # env-gated failures in sibling executables must not hide it.
+    genuine=$((genuine + unclassified))
+    echo "---- $crate: $unclassified test executable(s) exited nonzero without a test result ----"
+    stage4b_print_failures "$crate" "$tmpdir"
+  fi
+  if ((rc != 0 && _f > 0)); then
+    # A nonzero executor exit can hide beside env-gated sibling failures:
+    # the crate tally counts the sibling's failed test, while an executable
+    # that exited nonzero after a green (or partial) summary goes unnamed.
+    # Its own log decides; records whose log counted a failure stay with the
+    # crate-level failed-minus-env-skips arithmetic above.
+    failures="$tmpdir/$crate.failures"
+    if [[ -s "$failures" ]]; then
+      while IFS=$'\t' read -r target reason had_summary log_path; do
+        [[ "$had_summary" == "yes" ]] || continue
+        [[ -r "$log_path" ]] || continue
+        exe_row="$(head -1 <<<"$(stage4b_parse_crate "$log_path")")"
+        exe_failed=0
+        read -r exe_passed exe_failed exe_ignored exe_skips exe_genuine \
+          <<<"$exe_row" || true
+        if ((exe_failed == 0)); then
+          genuine=$((genuine + 1))
+          exit_after_summary=1
+          echo "---- $crate: $target exited nonzero ($reason) after a libtest summary with no failed test ----"
+        fi
+      done <"$failures"
+      if ((exit_after_summary > 0)); then
+        stage4b_print_failures "$crate" "$tmpdir"
+      fi
+    fi
+  fi
+  if ((genuine > 0)); then
+    red_crates=$((red_crates + 1))
+    total_genuine=$((total_genuine + genuine))
+    printf '%-26s %8s %8s %8s %9s %9s %7s  %s\n' \
+      "$crate" "$_p" "$_f" "$_i" "$skips" "$genuine" "$elapsed" FAIL
+    printf '  failure log · %s\n' "$log"
+  else
+    printf '%-26s %8s %8s %8s %9s %9s %7s  %s\n' \
+      "$crate" "$_p" "$_f" "$_i" "$skips" "$genuine" "$elapsed" ok
+  fi
+  if ((skips > 0)); then
+    total_skip=$((total_skip + skips))
+    grep '^skip: ' <<<"$report" | sed 's/^/  env-skip · /'
+  fi
+}
+
+run_stage_4b_workspace() {
+  echo "=== stage 4b · workspace: build once, run test executables ==="
+  if [[ "$COVERAGE" == "1" ]]; then
+    echo "=== stage 4b · workspace: instrumented coverage ==="
+    if ((${#CARGO_ARGS[@]} > 0)); then
+      ./scripta/audit-test-coverage run "${CARGO_ARGS[@]}"
+    else
+      ./scripta/audit-test-coverage run
+    fi
+  else
+    # Build the workspace test executables once, then run those binaries in
+    # a bounded process pool to avoid Cargo startup and target locks per crate.
+    # A --crate selection scopes the one build and the run to those crates;
+    # such a subset run is marked and is not the full closeout table.
+    local members tmpdir crate key value runner_pid housekeeping_pid
+    local runner_rc=0 housekeeping_rc=0 housekeeping_started=0
+    local cargo_no_run=0 direct_run=0 test_executables=0 workers=0 cargo_lock_waits=0
+    local total_genuine=0 total_skip=0 red_crates=0
+    local runner_args=() spec
+    # The ${arr[@]+set} guard keeps extracted-function fixtures (which never
+    # declare CRATE_SPECS) safe under set -u.
+    if [[ "${CRATE_SPECS[@]+set}" == "set" && "${#CRATE_SPECS[@]}" -gt 0 ]]; then
+      echo "=== stage 4b · subset scope (${CRATE_SPECS[*]}): not the full closeout table ==="
+      for spec in "${CRATE_SPECS[@]}"; do
+        runner_args+=(--crate "$spec")
+      done
+    fi
+    tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/stage4b.XXXXXX")"
+    # The runner prints this flushed line only after cargo --no-run exits.
+    # Start the dynamic audits then, so they overlap the direct test pool but
+    # never contend with its initial Cargo build.
+    python3 ./scripta/run-test-artifacts.py "$tmpdir" ${runner_args[@]+"${runner_args[@]}"} ${CARGO_ARGS[@]+"${CARGO_ARGS[@]}"} >"$tmpdir/runner.log" 2>&1 &
+    runner_pid=$!
+    while kill -0 "$runner_pid" 2>/dev/null; do
+      if grep -q '^built .* test executables; running with ' "$tmpdir/runner.log"; then
+        ./scripta/check-housekeeping --dynamic >"$tmpdir/housekeeping.log" 2>&1 &
+        housekeeping_pid=$!
+        housekeeping_started=1
+        break
+      fi
+      sleep 0.1
+    done
+    if [[ "$housekeeping_started" == "0" ]] && grep -q '^built .* test executables; running with ' "$tmpdir/runner.log"; then
+      ./scripta/check-housekeeping --dynamic >"$tmpdir/housekeeping.log" 2>&1 &
+      housekeeping_pid=$!
+      housekeeping_started=1
+    fi
+    if wait "$runner_pid"; then
+      runner_rc=0
+    else
+      runner_rc=$?
+    fi
+    if [[ "$housekeeping_started" == "1" ]]; then
+      if wait "$housekeeping_pid"; then
+        housekeeping_rc=0
+      else
+        housekeeping_rc=$?
+      fi
+    else
+      housekeeping_rc=1
+      echo "stage 4b: housekeeping was not started because the test-artifact build did not reach its completion marker" >"$tmpdir/housekeeping.log"
+    fi
+    cat "$tmpdir/runner.log"
+    echo "=== stage 4b · executable housekeeping gates ==="
+    cat "$tmpdir/housekeeping.log"
+    if ((runner_rc != 0)); then
+      echo "=== stage 4b · test-artifact runner failed (exit $runner_rc); logs preserved at $tmpdir ===" >&2
+      return "$runner_rc"
+    fi
+    members="$(cat "$tmpdir/members.txt")"
+    while IFS='=' read -r key value; do
+      case "$key" in
+        cargo_no_run_seconds) cargo_no_run="$value" ;;
+        direct_run_seconds) direct_run="$value" ;;
+        test_executables) test_executables="$value" ;;
+        workers) workers="$value" ;;
+        cargo_lock_waits) cargo_lock_waits="$value" ;;
+      esac
+    done <"$tmpdir/metrics.txt"
+    printf '=== stage 4b · built %s test executables in %ss; direct run %ss with %s workers; Cargo lock waits %s ===\n' "$test_executables" "$cargo_no_run" "$direct_run" "$workers" "$cargo_lock_waits"
+    printf '%-26s %8s %8s %8s %9s %9s %7s  %s\n' \
+      crate passed failed ignored env-skip genuine seconds verdict
+    while IFS= read -r crate; do
+      [[ -z "$crate" ]] && continue
+      stage4b_record_crate "$crate" "$tmpdir"
+    done <<<"$members"
+    printf '=== stage 4b · logs preserved at %s ===\n' "$tmpdir"
+    printf '=== stage 4b · workspace build log: %s/cargo-no-run.jsonl ===\n' "$tmpdir"
+    printf '=== stage 4b · timing records: %s/target/stage4b/results.jsonl ===\n' "$ROOT"
+    echo "=== stage 4b · verdict: genuine FAILs $total_genuine across $red_crates crate(s); env-gated skips $total_skip (named above; not red) ==="
+    if ((total_genuine > 0)); then
+      return 1
+    fi
+  fi
+  if [[ "$COVERAGE" == "1" ]]; then
+    echo "=== stage 4b · executable housekeeping gates ==="
+    ./scripta/check-housekeeping --dynamic
+  elif ((housekeeping_rc != 0)); then
+    echo "=== stage 4b · executable housekeeping gates failed (exit $housekeeping_rc) ===" >&2
+    return 1
+  fi
+}
+
+run_stage_4d_metal() {
+  echo "=== stage 4d · metal: emitted-Metal spike and isolated GPU stress proof ==="
+  # macOS + Metal + swiftc only. CI runners (ubuntu) and toolchain-less hosts SKIP;
+  # a present toolchain with a failing proof is a hard ladder failure.
+  if [[ "$(uname -s)" != "Darwin" ]]; then
+    echo "  skip: requires macOS (Metal)"
+    return 0
+  fi
+  if ! xcrun --find swiftc >/dev/null 2>&1; then
+    echo "  skip: xcrun/swiftc unavailable"
+    return 0
+  fi
+  perl -e 'alarm shift; exec @ARGV' 300 ./scripta/metal-faber-spike
+  ./scripta/stage4b-metal-profile --build --tests --ignored \
+    --filter reverse_span_scans_remain_correct_during_shared_gpu_contention
+}
+
+run_stage_5_grammar() {
+  echo "=== stage 5 · grammar: Earley reference parser vs Rust parser (D8.8) ==="
+  # Tokens and parser verdicts come from the in-tree faber binary. Build it
+  # here so a lone --stage 5 run always has the required executable.
+  cargo build -p faber --offline
+  python3 "$SCRIPTA/grammar-earley-test.py"
+  python3 "$SCRIPTA/release-cut-test.py"
+  python3 "$SCRIPTA/grammar-earley.py" --faber "$ROOT/target/debug/faber"
+}
+
+run_lower_sweep() {
+  echo "=== lower · check --lower corpus sweep (fresh in-tree faber) ==="
+  # This is a compiler-backed lane, not a static stage-1 gate or stage-2 lint.
+  # Build unconditionally so a stale target/debug/faber cannot silently skip
+  # newly edited compiler sources.
+  cargo build -p faber --offline
+  ./scripta/check-lower-sweep --faber "$ROOT/target/debug/faber"
+}
+
+run_smoke() {
+  echo "=== smoke · ./scripta/smoke-ci ==="
+  ./scripta/smoke-ci
+}
+
+# ── args ──────────────────────────────────────────────────────────────────
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --stage)
+      shift
+      if [[ $# -eq 0 ]]; then
+        echo "error: --stage requires an argument" >&2
+        exit 2
+      fi
+      parse_stage_spec "$1" || exit 2
+      shift
+      ;;
+    --stage=*)
+      parse_stage_spec "${1#--stage=}" || exit 2
+      shift
+      ;;
+    --e2e|--e2e=*)
+      echo "error: --e2e is removed from scripta/test" >&2
+      echo "target verification is its own surface: faber corpus corpus/reference --target <t>" >&2
+      echo "     ./scripta/corpus-release" >&2
+      exit 2
+      ;;
+    --smoke)
+      RUN_SMOKE=1
+      shift
+      ;;
+    --ignored)
+      echo "error: --ignored is removed from scripta/test" >&2
+      echo "the emitted-code toolchain-smoke typechecks are target verification" >&2
+      echo "and now belong to the corpus surface: faber corpus corpus/reference --target <t>" >&2
+      exit 2
+      ;;
+    --pedantic)
+      RUN_PEDANTIC=1
+      shift
+      ;;
+    --check)
+      # Cheap pre-test lanes: gate + lint + proba.
+      select_stage 1
+      select_stage 2
+      select_stage 3
+      shift
+      ;;
+    --full)
+      # Full progressive ladder: stages 1–5 (gate → grammar). Strict: a
+      # full run must not silently skip sibling-dependent gates.
+      select_stage 1
+      select_stage 2
+      select_stage 3
+      select_stage 4
+      select_stage 5
+      STRICT_LADDER=1
+      shift
+      ;;
+    --release)
+      # Release shape: ./scripta/test --full (stages 1–5), then the corpus
+      # verifier runs every release target (./scripta/corpus-release). Not
+      # host smoke.
+      # Strict like --full (P4-7 / B2-08 strictness seam).
+      select_stage 1
+      select_stage 2
+      select_stage 3
+      select_stage 4
+      select_stage 5
+      RUN_CORPUS_RELEASE=1
+      STRICT_LADDER=1
+      shift
+      ;;
+    --lower)
+      RUN_LOWER_SWEEP=1
+      shift
+      ;;
+    --coverage)
+      COVERAGE=1
+      shift
+      ;;
+    --crate)
+      if [[ $# -lt 2 ]]; then
+        echo "error: --crate requires a value (crate name or glob)" >&2
+        exit 2
+      fi
+      CRATE_SPECS+=("$2")
+      shift 2
+      ;;
+    --gate)
+      if [[ $# -lt 2 || -z "$2" ]]; then
+        echo "error: --gate requires a name" >&2
+        exit 2
+      fi
+      GATE_SPECS+=("$2")
+      shift 2
+      ;;
+    --list-crates)
+      LIST_CRATES=1
+      shift
+      ;;
+    -p|--package|--exclude|--workspace)
+      # Cargo selection syntax is intercepted on purpose: forwarded to the
+      # test executables it is a libtest error after a full build, and
+      # honored it would quietly behave unlike cargo (globs, radix- prefix
+      # expansion). Crate selection here is --crate.
+      echo "error: \`$1\` is cargo selection syntax and is not an option of scripta/test" >&2
+      echo "unknown args are forwarded to the stage 4b test executables, where \`$1\` only fails after the build" >&2
+      echo "crate selection is: --crate <name|glob>   e.g. ./scripta/test --stage 4b --crate radix-hir-rust" >&2
+      exit 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      CARGO_ARGS+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if ! any_selected && [[ "$RUN_SMOKE" != "1" && "$RUN_PEDANTIC" != "1" && "$RUN_LOWER_SWEEP" != "1" ]]; then
+  # Default: validation step 1 only (cheapest gate lane).
+  select_stage 1
+fi
+
+# Coverage only makes sense with the workspace test-artifact unit (4b).
+if [[ "$COVERAGE" == "1" && "$STAGE4B" != "1" ]]; then
+  echo "error: --coverage requires stage 4b (workspace test stage)" >&2
+  exit 2
+fi
+
+# Gate selection is restricted to a standalone validation step 4a run.
+if ((${#GATE_SPECS[@]} > 0)); then
+  other_stage=0
+  for i in 1 2 3 4 5; do
+    [[ "${SELECTED[$i]}" == 1 ]] && other_stage=1
+  done
+  if [[ "$STAGE4A" != 1 || "$STAGE4B" == 1 || "$STAGE4C" == 1 || "$STAGE4D" == 1 || "$other_stage" == 1 ]]; then
+    echo "error: --gate is only valid with --stage 4a and no other stage" >&2
+    exit 2
+  fi
+fi
+
+# Crate selection is a validation step 4b concept (validation step 2 has its own crate-set law).
+if (( ${#CRATE_SPECS[@]} > 0 )); then
+  if [[ "$STAGE4B" != "1" ]]; then
+    echo "error: --crate selects crates for stage 4b; rerun with --stage 4b" >&2
+    exit 2
+  fi
+  if [[ "$COVERAGE" == "1" ]]; then
+    echo "error: --crate does not scope --coverage runs (audit-test-coverage takes cargo llvm-cov args directly)" >&2
+    exit 2
+  fi
+fi
+
+if [[ "$LIST_CRATES" == 1 ]]; then
+  other_stage=0
+  for i in 1 2 3 4 5; do
+    [[ "${SELECTED[$i]}" == 1 ]] && other_stage=1
+  done
+  if [[ "$STAGE4B" != 1 || "$STAGE4A" == 1 || "$STAGE4C" == 1 || "$STAGE4D" == 1 || "$other_stage" == 1 ]]; then
+    echo "error: --list-crates is only valid with --stage 4b and no other stage" >&2
+    exit 2
+  fi
+  if [[ "$COVERAGE" == 1 || ${#CARGO_ARGS[@]} -gt 0 ]]; then
+    echo "error: --list-crates cannot be combined with --coverage or test arguments" >&2
+    exit 2
+  fi
+  list_args=(--list-crates)
+  for spec in "${CRATE_SPECS[@]}"; do list_args+=(--crate "$spec"); done
+  exec python3 "$SCRIPTA/run-test-artifacts.py" "${list_args[@]}"
+fi
+
+# Strict ladder export (P4-7 / B2-08 seam): hardens the stage-1 ecosystem
+# aggregate (check-ecosystem-gates) for release-boundary runs. Must precede stage execution.
+if [[ "$STRICT_LADDER" == "1" ]]; then
+  export RADIX_ECOSYSTEM_STRICT=1
+fi
+
+echo "scripta/test plan:" >&2
+for i in 1 2 3; do
+  if [[ "${SELECTED[$i]}" == "1" ]]; then
+    echo "  · stage $i $(stage_name "$i")" >&2
+  fi
+done
+for i in 4a 4b 4c 4d; do
+  stage4_on=0
+  case "$i" in
+    4a) stage4_on="$STAGE4A" ;;
+    4b) stage4_on="$STAGE4B" ;;
+    4c) stage4_on="$STAGE4C" ;;
+    4d) stage4_on="$STAGE4D" ;;
+  esac
+  if [[ "$stage4_on" == "1" ]]; then
+    echo "  · stage $i $(stage_name "$i")" >&2
+  fi
+done
+if [[ "${SELECTED[5]}" == "1" ]]; then
+  echo "  · stage 5 $(stage_name 5)" >&2
+fi
+if (( ${#CRATE_SPECS[@]} > 0 )); then
+  echo "  · stage 4b crates: ${CRATE_SPECS[*]} (subset)" >&2
+fi
+if [[ "$RUN_CORPUS_RELEASE" == "1" ]]; then
+  echo "  · release corpus: ./scripta/corpus-release (after the ladder)" >&2
+fi
+if [[ "$STRICT_LADDER" == "1" ]]; then
+  echo "  · strict: RADIX_ECOSYSTEM_STRICT=1 (ecosystem gates fail closed)" >&2
+fi
+if [[ "$RUN_SMOKE" == "1" ]]; then
+  echo "  · smoke" >&2
+fi
+if [[ "$RUN_PEDANTIC" == "1" ]]; then
+  echo "  · pedantic (clippy, after selected stages)" >&2
+fi
+if [[ "${SELECTED[1]}" == "1" ]]; then run_timed "stage 1" run_stage_1_gate; fi
+if [[ "${SELECTED[2]}" == "1" ]]; then run_timed "stage 2" run_stage_2_lint; fi
+if [[ "${SELECTED[3]}" == "1" ]]; then retired_stage "stage 3 (proba)" "faber corpus legs cover it"; fi
+if [[ "$STAGE4A" == "1" ]]; then run_timed "stage 4a" run_stage_4a_measure; fi
+if [[ "$STAGE4B" == "1" ]]; then run_timed "stage 4b" run_stage_4b_workspace; fi
+if [[ "$STAGE4C" == "1" ]]; then retired_stage "stage 4c (llvm)" "faber corpus legs cover it"; fi
+if [[ "$STAGE4D" == "1" ]]; then retired_stage "stage 4d (metal)" "the GPU lane owns Metal proofs"; fi
+if [[ "${SELECTED[5]}" == "1" ]]; then run_timed "stage 5" run_stage_5_grammar; fi
+if [[ "$RUN_LOWER_SWEEP" == "1" ]]; then run_timed "lower sweep" run_lower_sweep; fi
+if [[ "$RUN_SMOKE" == "1" ]]; then run_smoke; fi
+if [[ "$RUN_PEDANTIC" == "1" ]]; then run_pedantic_lint; fi
+
+if [[ "$RUN_CORPUS_RELEASE" == "1" ]]; then
+  echo "scripta/test: ladder (stages 1–5) ok — release corpus next" >&2
+  exec "$SCRIPTA/corpus-release"
+fi
+
+echo "scripta/test: selected plan finished ok" >&2

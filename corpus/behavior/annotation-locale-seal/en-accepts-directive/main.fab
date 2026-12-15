@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ faber allow(deprecated)
+fn probe() {}

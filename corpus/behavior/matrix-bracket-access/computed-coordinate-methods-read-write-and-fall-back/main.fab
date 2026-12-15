@@ -1,0 +1,29 @@
++++ toml
+origin = "crates/radix-module/src/mir/matrix_bracket_access_test.rs::matrix_computed_coordinate_methods_read_write_and_fall_back"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Computed coordinates run through apud (trapping read),ponde (failable
+# write) and the ⊥ fallback on a miss.
+incipit {
+    varia matrix<f32, [2, 2]> grid ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>
+    sit numerus r ← 1
+    sit f32 read ← grid.apud([r, 0]) ⊥ 0.0
+    grid.ponde([r, 1], 8.5)
+    sit f32 written ← grid.apud([r, r]) ⊥ 0.0
+    sit numerus far ← 5
+    sit f32 miss ← grid.apud([far, 0]) ⊥ 0.0
+    console.out ⇇ "§\n"(read)
+    console.out ⇇ "§\n"(written)
+    console.out ⇇ "§\n"(miss)
+}
+
++++ text stdout
+3.0
+8.5
+0.0

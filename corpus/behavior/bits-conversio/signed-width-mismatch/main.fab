@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1347"]
+
++++ faber
+fn bad(i16 n) → f32 {
+    return (n ↦ b16) ↦ f32
+}

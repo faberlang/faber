@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/mutability_own_test.rs::own_param_call_then_use_is_sem050"
+locale = "la"
+diagnostics = ["E1528"]
+
++++ faber
+importa ex "norma:console"
+
+functio take(own lista<numerus> xs) → vacuum {
+    console.out ⇇ "§\n"( xs.longitudo())
+}
+incipit {
+    sit lista<numerus> a ← own [1, 2, 3]
+    take(a)
+    console.out ⇇ "§\n"( a.longitudo())
+}

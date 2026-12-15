@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_index_test.rs::lista_window_is_not_an_element"
+locale = "la"
+diagnostics = ["E1040"]
+
++++ faber
+functio win(lista<numerus> xs) → numerus { redde xs[0 ‥ 4] }

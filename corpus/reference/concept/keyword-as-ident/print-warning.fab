@@ -1,0 +1,17 @@
++++ toml
+embed = true
+term = "keyword-as-ident"
+kind = "concept"
+category = "identifier"
+grammar = ["call_expr", "functio_decl"]
+locale = "en"
+summary = "A user print function remains callable with parentheses."
+
++++ faber
+fn print(string value) → string { return value }
+main {
+    let string result ← print("b")
+    assert result ≡ "b"
+}
+
++++ text stdout

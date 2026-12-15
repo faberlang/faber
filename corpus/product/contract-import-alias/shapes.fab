@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+
++++ faber
+module shapes
+
+@ public
+interface Figurable {
+    fn draw() → string
+}
+
+@ public
+class Circle implements Figurable {
+    mut int radius = 10
+
+    fn draw() → string {
+        return "circle §"(self.radius)
+    }
+}

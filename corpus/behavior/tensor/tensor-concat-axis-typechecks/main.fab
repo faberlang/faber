@@ -1,0 +1,22 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+importa ex "norma:tensor" sit tensor
+
+functio iungere(tf32[2, 3] a, tf32[4, 3] b) → tf32[6, 3] {
+    redde tensor.concat(axis 0, [a, b])
+}
+
+functio iungere_columna(tf32[2, 3] a, tf32[2, 1] b) → tf32[2, 4] {
+    redde tensor.concat(axis 1, [a, b])
+}
+
+console.out ⇇ "§\n"("concat bodies ok")

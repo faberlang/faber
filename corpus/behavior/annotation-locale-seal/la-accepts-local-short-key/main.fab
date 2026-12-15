@@ -1,0 +1,10 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ cli { nomen = "demo" }
+@ optio { binding = verbose, brevis = "v", longum = "verbose", typus = bivalens }
+incipit argumenta args { }

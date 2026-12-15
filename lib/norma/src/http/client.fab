@@ -1,0 +1,913 @@
++++ toml
+locale = "en"
+
++++ faber
+# http/client.fab — HTTP client verbs
+#
+# Public import: import from "norma:http/client" client
+# Depends on: norma:http/headers, norma:http/response
+#
+# URL split, header assembly, Client agent reuse, and I/O verbs over
+# dispatched http:* client routes:
+#   http:agent           [] or [timeout_ms] → handle
+#   http:get|delete      [url] | [url, headers] | [agent, url] | [agent, url, headers]
+#   http:post|put|patch  [url, body] | [url, headers, body] | [agent, …]
+#   http:request         [method, url, headers, body] | [agent, method, url, headers, body]
+#   http:request_open    same arity as http:request → {reader, status, headers}
+#   http:read            [reader] | [reader, max_bytes] → {bytes, done}
+# Streaming receive pulls one bounded chunk per call (never read_to_end)
+# so an SSE consumer can parse events as they arrive.
+#
+# Stems (Grade D HTTP loanwords) and open cells:
+#   get, delete — finite: bare | _with headers | _on Client
+#   post, put, patch — finite: url+body | _with headers | _on Client
+#   send — finite generic (send_request folds a map; send_on reuses Client)
+#   open — streaming start (bare | _on Client)
+#   receive — one chunk (receive_n bounds the read)
+
+import from "norma:http/headers"
+
+import from "norma:http/response"
+
+import from "norma:fault"
+
+# A bare leaf `call ↦ T` failure crosses as the record (`valor`); this
+# same-file row converts it through the boundary row in `norma:fault`, so
+# every leaf call below reports on the declared `⇥ fault.IoFault` channel.
+@ conversion
+fn fault_from_value(value raw) → fault.IoFault {
+    return fault.io_fault_from(raw)
+}
+
+# Minimal origin-form split (scheme/host/port/path/query). No standalone
+# URL genus elsewhere — design killed that leaf for v1.
+@ public
+class Url {
+    mut string scheme = ""
+    mut string host = ""
+    mut int port = 0
+    mut string path = ""
+    mut string query = ""
+}
+
+# Reuse holder. `agent` is the http:agent handle; 0 means ephemeral
+# (the provider builds a one-shot agent for that call).
+@ public
+class Client {
+    mut int agent = 0
+
+    fn close() → void {
+        return call 'http:stop' ([self.agent ↦ value]) ↦ void
+    }
+}
+
+# Incremental receive handle from http:request_open. `next` / `next_n`
+# pull one chunk via http:read; they never drain the remainder.
+@ public
+class Receive {
+    mut int reader = 0
+    mut int status = 0
+    mut headers.Headers headers = headers.Headers {}
+    # Incomplete UTF-8 suffix from the preceding read.
+    mut list<b8> pending = []
+
+    fn close() → void {
+        return call 'http:stop' ([self.reader ↦ value]) ↦ void
+    }
+
+    fn next() → Chunk ⇥ fault.IoFault {
+        return receive(mut self)
+    }
+
+    fn next_n(int max_bytes) → Chunk ⇥ fault.IoFault {
+        return receive_n(mut self, max_bytes)
+    }
+}
+
+# Pended client request from http:request_send. finish_pending reads the
+# response head after the server answered and consumes the pending handle.
+@ public
+class Request {
+    mut int id = 0
+
+    fn close() → void {
+        return call 'http:stop' ([self.id ↦ value]) ↦ void
+    }
+}
+
+# One incremental body chunk. `bytes` is the exact read; `text` includes
+# complete UTF-8 scalars, carrying incomplete suffixes to the next read.
+# Malformed or truncated UTF-8 fails with IoFault.Io. `done` is true only on the
+# terminal read. The receive handle must be mutable between reads.
+@ public
+class Chunk {
+    mut list<b8> bytes = []
+    mut string text = ""
+    mut bool done = false
+}
+
+@ public
+fn empty() → Client {
+    return Client {}
+}
+
+@ public
+fn session() → Client {
+    let list<value> none ← []
+    let int handle ↤ call 'http:agent' (none)
+    return Client { agent ← handle }
+}
+
+@ public
+fn session_timeout(int timeout_ms) → Client {
+    let int handle ↤ call 'http:agent' ([timeout_ms ↦ value])
+    return Client { agent ← handle }
+}
+
+# Split an absolute URL. Invalid input yields an empty scheme (no host).
+# Default ports: http 80, https 443. Empty path becomes `/`. Fragment
+# is dropped. Port, when present, must be between 1 and 65535.
+@ public
+fn split(string url) → Url {
+    let list<b8> bytes ← url ↦ list<b8>
+    let int sep ← find_scheme_sep(bytes)
+
+    if sep ≺ 0 then return Url {}
+
+    let string scheme ← ascii_lower_range(bytes, 0, sep)
+
+    if ¬ is_scheme_bytes(scheme ↦ list<b8>) then return Url {}
+
+    let list<b8> rest ← bytes[sep + 3 ‥ bytes.length()]
+    let int auth_end ← authority_end(rest)
+
+    if auth_end ≺ 0 then return Url {}
+
+    let list<b8> authority ← rest[0 ‥ auth_end]
+    let list<b8> remainder ← rest[auth_end ‥ rest.length()]
+    let list<b8> hostport ← strip_userinfo(authority)
+    let list<b8> raw_host ← host_of(hostport)
+    let string host ← ascii_lower_range(raw_host, 0, raw_host.length())
+
+    if host.length() ≡ 0 then return Url {}
+
+    if ¬ is_host_bytes(host ↦ list<b8>) then return Url {}
+
+    let int ∪ none port ← port_of(hostport, scheme)
+
+    if port ⊨ none then return Url {}
+
+    let string path ← remainder_path(remainder)
+    let string query ← remainder_query(remainder)
+    return Url { scheme ← scheme, host ← host, port ← port ↦ int, path ← path, query ← query }
+}
+
+@ public
+fn is_absolute(Url url) → bool {
+    return url.scheme.length() ≻ 0 and url.host.length() ≻ 0
+}
+
+# Host header value: omit the port when it is the scheme default.
+@ public
+fn host_header(Url url) → string {
+    if is_default_port(url.scheme, url.port) then return host_literal(url.host)
+
+    return "§:§"(host_literal(url.host), url.port ↦ string)
+}
+
+# Origin-form request target (`/path` or `/path?query`).
+@ public
+fn request_target(Url url) → string {
+    if url.query.length() ≡ 0 then return url.path
+
+    return "§?§"(url.path, url.query)
+}
+
+# Fold a name→value map into the shared Headers genus (illegal lines dropped).
+@ public
+fn headers_from_map(map<string, string> pairs) → headers.Headers {
+    mut headers.Headers out ← headers.empty()
+    let list<string> names ← pairs.keys()
+
+    for from names let name {
+        let string ∪ none value ← pairs.get(name)
+
+        if value ⊭ none {
+            if out.append(name, value ↦ string) {
+            }
+        }
+    }
+
+    return out
+}
+
+@ public
+fn get(string url) → response.Response ⇥ fault.IoFault {
+    return no_body("http:get", 0, url, headers.empty())
+}
+
+@ public
+fn get_with(string url, headers.Headers headers) → response.Response ⇥ fault.IoFault {
+    return no_body("http:get", 0, url, headers)
+}
+
+@ public
+fn get_on(Client client, string url) → response.Response ⇥ fault.IoFault {
+    return no_body("http:get", client.agent, url, headers.empty())
+}
+
+@ public
+fn post(string url, string body) → response.Response ⇥ fault.IoFault {
+    return with_body("http:post", 0, url, headers.empty(), body)
+}
+
+@ public
+fn post_with(string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault {
+    return with_body("http:post", 0, url, headers, body)
+}
+
+@ public
+fn post_on(Client client, string url, string body) → response.Response ⇥ fault.IoFault {
+    return with_body("http:post", client.agent, url, headers.empty(), body)
+}
+
+@ public
+fn put(string url, string body) → response.Response ⇥ fault.IoFault {
+    return with_body("http:put", 0, url, headers.empty(), body)
+}
+
+@ public
+fn put_with(string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault {
+    return with_body("http:put", 0, url, headers, body)
+}
+
+@ public
+fn put_on(Client client, string url, string body) → response.Response ⇥ fault.IoFault {
+    return with_body("http:put", client.agent, url, headers.empty(), body)
+}
+
+@ public
+fn delete(string url) → response.Response ⇥ fault.IoFault {
+    return no_body("http:delete", 0, url, headers.empty())
+}
+
+@ public
+fn delete_with(string url, headers.Headers headers) → response.Response ⇥ fault.IoFault {
+    return no_body("http:delete", 0, url, headers)
+}
+
+@ public
+fn delete_on(Client client, string url) → response.Response ⇥ fault.IoFault {
+    return no_body("http:delete", client.agent, url, headers.empty())
+}
+
+@ public
+fn patch(string url, string body) → response.Response ⇥ fault.IoFault {
+    return with_body("http:patch", 0, url, headers.empty(), body)
+}
+
+@ public
+fn patch_with(string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault {
+    return with_body("http:patch", 0, url, headers, body)
+}
+
+@ public
+fn patch_on(Client client, string url, string body) → response.Response ⇥ fault.IoFault {
+    return with_body("http:patch", client.agent, url, headers.empty(), body)
+}
+
+@ public
+fn send_request(string method, string url, map<string, string> pairs, string body) → response.Response ⇥ fault.IoFault {
+    return send(method, url, headers_from_map(pairs), body)
+}
+
+@ public
+fn send(string method, string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault {
+    return generic(0, method, url, headers, body)
+}
+
+@ public
+fn send_on(Client client, string method, string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault {
+    return generic(client.agent, method, url, headers, body)
+}
+
+# Open a streaming receive. The body is not buffered; pull chunks with
+# receive / Receive.next. Designed for text/event-stream consumption.
+@ public
+fn open(string method, string url, headers.Headers headers, string body) → Receive ⇥ fault.IoFault {
+    return open_stream(0, method, url, headers, body)
+}
+
+@ public
+fn open_on(Client client, string method, string url, headers.Headers headers, string body) → Receive ⇥ fault.IoFault {
+    return open_stream(client.agent, method, url, headers, body)
+}
+
+# Split client exchange, the http twin of websocket connect_open/connect_finish:
+# open_pending writes the request and pends; finish_pending reads the response
+# head after the server answered. One thread can serve the listener between
+# the halves, the same interleave the sequential loopback proofs rely on.
+@ public
+fn open_pending(string method, string url, headers.Headers headers, string body) → Request ⇥ fault.IoFault {
+    require_url(url)
+    let list<value> args ← [method ↦ value, url ↦ value, headers_carrier(headers) ↦ value, body ↦ value]
+    let int id ↤ call 'http:request_send' (args) ↦ int
+    return Request { id ← id }
+}
+
+@ public
+fn finish_pending(Request request) → Receive ⇥ fault.IoFault {
+    let value raw ↤ call 'http:request_head' ([request.id ↦ value]) ↦ value
+    return receive_of(raw)
+}
+
+# A clean end of body is the leaf's `done` flag, not a failure; subsequent
+# reads return empty terminal chunks. `⇥ IoFault` carries a crossing failure.
+@ public
+fn receive(mut Receive stream) → Chunk ⇥ fault.IoFault {
+    let list<value> args ↤ [stream.reader ↦ value]
+    return chunk_of(mut stream, call 'http:read' (args) ↦ value)
+}
+
+@ public
+fn receive_n(mut Receive stream, int max_bytes) → Chunk ⇥ fault.IoFault {
+    let list<value> args ↤ [stream.reader ↦ value, max_bytes ↦ value]
+    return chunk_of(mut stream, call 'http:read' (args) ↦ value)
+}
+
+fn require_url(string url) → void ⇥ fault.IoFault {
+    let Url parsed ← split(url)
+
+    if ¬ is_absolute(parsed) {
+        throw variant InvalidArgument { path ← url }
+    }
+
+    return
+}
+
+fn no_body(string route, int agent, string url, headers.Headers headers) → response.Response ⇥ fault.IoFault {
+    require_url(url)
+    mut list<value> args ← []
+
+    if agent ≻ 0 {
+        args.append(agent ↦ value)
+    }
+
+    args.append(url ↦ value)
+
+    if headers.length() ≻ 0 {
+        args.append(headers_carrier(headers) ↦ value)
+    }
+
+    if route ≡ "http:get" then return response_of(call 'http:get' (args) ↦ value)
+
+    return response_of(call 'http:delete' (args) ↦ value)
+}
+
+fn with_body(string route, int agent, string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault {
+    require_url(url)
+    mut list<value> args ← []
+
+    if agent ≻ 0 {
+        args.append(agent ↦ value)
+    }
+
+    args.append(url ↦ value)
+
+    if headers.length() ≻ 0 {
+        args.append(headers_carrier(headers) ↦ value)
+    }
+
+    args.append(body ↦ value)
+
+    if route ≡ "http:post" then return response_of(call 'http:post' (args) ↦ value)
+
+    if route ≡ "http:put" then return response_of(call 'http:put' (args) ↦ value)
+
+    return response_of(call 'http:patch' (args) ↦ value)
+}
+
+fn generic(int agent, string method, string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault {
+    require_url(url)
+    let value raw ← dispatch_generic("http:request", agent, method, url, headers, body)
+    return response_of(raw)
+}
+
+fn open_stream(int agent, string method, string url, headers.Headers headers, string body) → Receive ⇥ fault.IoFault {
+    require_url(url)
+    let value raw ← dispatch_generic("http:request_open", agent, method, url, headers, body)
+    return receive_of(raw)
+}
+
+fn receive_of(value raw) → Receive {
+    # Why: a carrier that is not {reader, status, headers} is a broken host
+    # contract, not caller input, so it panics instead of
+    # defaulting a reader or status.
+    do {
+        let map<string, value> fields ↤ raw
+        return Receive { reader ← fields["reader"] ↦ int, status ← fields["status"] ↦ int, headers ← headers_from_carrier(fields["headers"]) }
+    }
+    catch err {
+        panic "norma:http/client: malformed stream response: §"(err)
+    }
+}
+
+fn dispatch_generic(string route, int agent, string method, string url, headers.Headers headers, string body) → value ⇥ fault.IoFault {
+    mut list<value> args ← []
+
+    if agent ≻ 0 {
+        args.append(agent ↦ value)
+    }
+
+    args.append(method ↦ value)
+    args.append(url ↦ value)
+    args.append(headers_carrier(headers) ↦ value)
+    args.append(body ↦ value)
+
+    if route ≡ "http:request_open" then return call 'http:request_open' (args) ↦ value
+
+    return call 'http:request' (args) ↦ value
+}
+
+fn response_of(value raw) → response.Response {
+    do {
+        let map<string, value> fields ↤ raw
+        return response.of(fields["status"] ↦ int, headers_from_carrier(fields["headers"]), body_text(fields["body"]))
+    }
+    catch err {
+        panic "norma:http/client: malformed response carrier: §"(err)
+    }
+}
+
+fn chunk_of(mut Receive stream, value raw) → Chunk ⇥ fault.IoFault {
+    mut list<b8> bytes ← []
+    mut bool done ← false
+
+    do {
+        let map<string, value> fields ↤ raw
+        bytes ← fields["bytes"] ↦ list<b8>
+        done ← fields["done"] ↦ bool
+    }
+    catch err {
+        panic "norma:http/client.receive: malformed http:read response: §"(err)
+    }
+
+    mut list<b8> data ← []
+
+    for from stream.pending let byte { data.append(byte) }
+
+    for from bytes let byte { data.append(byte) }
+
+    mut int i ← 0
+    mut int complete ← 0
+    let int n ← data.length()
+
+    for ∞ until i ≽ n {
+        let int lead ← byte_at(data, i)
+        mut int width ← 0
+
+        if lead ≼ 127 { width ← 1 }
+        elif lead ≽ 194 and lead ≼ 223 { width ← 2 }
+        elif lead ≽ 224 and lead ≼ 239 { width ← 3 }
+        elif lead ≽ 240 and lead ≼ 244 { width ← 4 }
+        else { throw variant Io { path ← "http:read invalid UTF-8" } }
+
+        mut int j ← 1
+
+        for ∞ until j ≽ width or i + j ≽ n {
+            let int b ← byte_at(data, i + j)
+
+            if b ≺ 128 or b ≻ 191 or (j ≡ 1 and lead ≡ 224 and b ≺ 160) or (j ≡ 1 and lead ≡ 237 and b ≻ 159) or (j ≡ 1 and lead ≡ 240 and b ≺ 144) or (j ≡ 1 and lead ≡ 244 and b ≻ 143) {
+                throw variant Io { path ← "http:read invalid UTF-8" }
+            }
+
+            j ← j + 1
+        }
+
+        if j ≺ width { break }
+
+        i ← i + width
+        complete ← i
+    }
+
+    if done and complete ≺ n {
+        throw variant Io { path ← "http:read truncated UTF-8" }
+    }
+
+    mut list<b8> pending ← []
+    mut int tail ← complete
+
+    for ∞ until tail ≽ n {
+        pending.append(data[tail])
+        tail ← tail + 1
+    }
+
+    stream.pending ← pending
+    mut string text ← ""
+
+    do {
+        text ← data[0 ‥ complete] ↦ string
+    }
+    catch err {
+        throw variant Io { path ← "http:read invalid UTF-8" }
+    }
+
+    return Chunk { bytes ← bytes, text ← text, done ← done }
+}
+
+fn headers_carrier(headers.Headers headers) → list<value> {
+    mut list<value> out ← []
+
+    for from headers.entries let entry {
+        mut map<string, value> row ← {}
+        row.put("name", entry.name ↦ value)
+        row.put("value", entry.value ↦ value)
+        out.append(row ↦ value)
+    }
+
+    return out
+}
+
+fn headers_from_carrier(value raw) → headers.Headers {
+    mut headers.Headers out ← headers.empty()
+
+    if raw ⊭ list<value> then return out
+
+    do {
+        let list<value> items ↤ raw
+
+        for from items let item {
+            if item ⊨ map<string, value> {
+                let map<string, value> row ↤ item
+                let string name ↤ row["name"]
+                let string header_value ↤ row["value"]
+
+                if out.append(name, header_value) {
+                }
+            }
+        }
+
+        return out
+    }
+    catch err {
+        panic "norma:http/client: malformed headers carrier: §"(err)
+    }
+}
+
+fn body_text(value raw) → string {
+    if raw ⊨ none then return ""
+
+    # Guarded by the `is` test, so the default never applies.
+    if raw ⊨ string then return raw ↦ string ⊥ ""
+
+    do {
+        let list<b8> data ↤ raw
+
+        do {
+            return data ↦ string
+        }
+        catch err {
+            return ""
+        }
+    }
+    catch err {
+        return ""
+    }
+}
+
+fn byte_at(list<b8> data, int i) → int {
+    return (data[i] ↦ u8) ↦ int
+}
+
+fn find_scheme_sep(list<b8> bytes) → int {
+    let int n ← bytes.length()
+
+    if n ≺ 3 then return -1
+
+    for exclusive n - 2 let i {
+        if byte_at(bytes, i) ≡ 58 and byte_at(bytes, i + 1) ≡ 47 and byte_at(bytes, i + 2) ≡ 47 then return i
+    }
+
+    return -1
+}
+
+fn is_scheme_bytes(list<b8> scheme) → bool {
+    let int n ← scheme.length()
+
+    if n ≡ 0 then return false
+
+    if ¬ is_alpha_byte(byte_at(scheme, 0)) then return false
+
+    for from scheme let raw {
+        let int b ← (raw ↦ u8) ↦ int
+
+        if ¬ is_alpha_byte(b) and ¬ is_digit_byte(b) and b ≢ 43 and b ≢ 45 and b ≢ 46 then return false
+    }
+
+    return true
+}
+
+fn authority_end(list<b8> rest) → int {
+    let int n ← rest.length()
+
+    if n ≡ 0 then return -1
+
+    mut bool v6 ← false
+
+    for exclusive n let i {
+        let int b ← byte_at(rest, i)
+
+        if b ≡ 91 {
+            v6 ← true
+        }
+        elif b ≡ 93 {
+            v6 ← false
+        }
+        elif ¬ v6 and (b ≡ 47 or b ≡ 63 or b ≡ 35) then return i
+    }
+
+    return n
+}
+
+fn strip_userinfo(list<b8> authority) → list<b8> {
+    let int n ← authority.length()
+    mut int at ← -1
+    mut bool v6 ← false
+
+    for exclusive n let i {
+        let int b ← byte_at(authority, i)
+
+        if b ≡ 91 {
+            v6 ← true
+        }
+        elif b ≡ 93 {
+            v6 ← false
+        }
+        elif b ≡ 64 and ¬ v6 {
+            at ← i
+        }
+    }
+
+    if at ≺ 0 then return authority
+
+    return authority[at + 1 ‥ n]
+}
+
+fn host_of(list<b8> hostport) → list<b8> {
+    let int n ← hostport.length()
+
+    if n ≡ 0 then return []
+
+    if byte_at(hostport, 0) ≡ 91 {
+        for exclusive n let i {
+            if i ≻ 0 and byte_at(hostport, i) ≡ 93 then return hostport[1 ‥ i]
+        }
+
+        return []
+    }
+
+    for exclusive n let i {
+        if byte_at(hostport, i) ≡ 58 then return hostport[0 ‥ i]
+    }
+
+    return hostport
+}
+
+fn port_of(list<b8> hostport, string scheme) → int ∪ none {
+    let int n ← hostport.length()
+
+    if n ≡ 0 then return null
+
+    mut int digits_start ← n
+
+    if byte_at(hostport, 0) ≡ 91 {
+        mut int i ← 1
+        mut bool closed ← false
+
+        for ∞ while i ≺ n {
+            if byte_at(hostport, i) ≡ 93 {
+                closed ← true
+                i ← i + 1
+                break
+            }
+
+            i ← i + 1
+        }
+
+        if ¬ closed then return null
+
+        if i ≡ n then return default_port(scheme)
+
+        if byte_at(hostport, i) ≢ 58 then return null
+
+        digits_start ← i + 1
+    }
+    else {
+        mut int colon ← -1
+
+        for exclusive n let i {
+            if byte_at(hostport, i) ≡ 58 {
+                if colon ≽ 0 then return null
+
+                colon ← i
+            }
+        }
+
+        if colon ≺ 0 then return default_port(scheme)
+
+        digits_start ← colon + 1
+    }
+
+    if digits_start ≽ n then return null
+
+    if ¬ is_digits_range(hostport, digits_start, n) then return null
+
+    let string digits ← hostport[digits_start ‥ n] ↦ string ⊥ ""
+
+    do {
+        let int parsed ↤ digits
+
+        if parsed ≺ 1 or parsed ≻ 65535 then return null
+
+        return parsed
+    }
+    catch err {
+        return null
+    }
+}
+
+fn default_port(string scheme) → int {
+    if scheme ≡ "http" then return 80
+
+    if scheme ≡ "https" then return 443
+
+    return 0
+}
+
+fn is_default_port(string scheme, int port) → bool {
+    let int def ← default_port(scheme)
+    return def ≻ 0 and port ≡ def
+}
+
+fn is_host_bytes(list<b8> host) → bool {
+    if host.length() ≡ 0 then return false
+
+    for from host let raw {
+        let int b ← (raw ↦ u8) ↦ int
+
+        if b ≡ 32 or b ≡ 47 or b ≡ 63 or b ≡ 35 or b ≡ 64 or b ≡ 91 or b ≡ 93 then return false
+    }
+
+    return true
+}
+
+fn host_literal(string host) → string {
+    let list<b8> bytes ← host ↦ list<b8>
+
+    for from bytes let raw {
+        if (raw ↦ u8) ↦ int ≡ 58 then return "[§]"(host)
+    }
+
+    return host
+}
+
+fn remainder_path(list<b8> remainder) → string {
+    let int n ← remainder.length()
+
+    if n ≡ 0 then return "/"
+
+    let int first ← byte_at(remainder, 0)
+
+    if first ≡ 63 or first ≡ 35 then return "/"
+
+    for exclusive n let i {
+        let int b ← byte_at(remainder, i)
+
+        if b ≡ 63 or b ≡ 35 {
+            if i ≡ 0 then return "/"
+
+            return remainder[0 ‥ i] ↦ string ⊥ ""
+        }
+    }
+
+    return remainder ↦ string ⊥ ""
+}
+
+fn remainder_query(list<b8> remainder) → string {
+    let int n ← remainder.length()
+
+    for exclusive n let i {
+        let int b ← byte_at(remainder, i)
+
+        if b ≡ 35 then return ""
+
+        if b ≡ 63 {
+            let int start ← i + 1
+            mut int j ← start
+
+            for ∞ while j ≺ n {
+                if byte_at(remainder, j) ≡ 35 then return remainder[start ‥ j] ↦ string ⊥ ""
+
+                j ← j + 1
+            }
+
+            return remainder[start ‥ n] ↦ string ⊥ ""
+        }
+    }
+
+    return ""
+}
+
+fn ascii_lower_range(list<b8> bytes, int start, int end) → string {
+    mut list<b8> out ← []
+    mut int i ← start
+
+    for ∞ while i ≺ end {
+        let int b ← byte_at(bytes, i)
+
+        if b ≽ 65 and b ≼ 90 {
+            out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)
+        }
+        else {
+            out.append(bytes[i])
+        }
+
+        i ← i + 1
+    }
+
+    return out ↦ string ⊥ ""
+}
+
+fn is_alpha_byte(int b) → bool {
+    return b ≽ 65 and b ≼ 90 or b ≽ 97 and b ≼ 122
+}
+
+fn is_digit_byte(int b) → bool {
+    return b ≽ 48 and b ≼ 57
+}
+
+fn is_digits_range(list<b8> bytes, int start, int end) → bool {
+    mut int i ← start
+
+    for ∞ while i ≺ end {
+        if ¬ is_digit_byte(byte_at(bytes, i)) then return false
+
+        i ← i + 1
+    }
+
+    return true
+}
+
++++ faber test
+import from "norma:console"
+
+# Colocated construct fixture for norma:http/client.
+#
+# The MIR runner treats imported module functions as provider routes
+# (same residual as src/mathesis.proba / exempla/http/headers.proba).
+# This file proves the genera construct. Verb I/O and URL-split behavior
+# are compiled in src/http/client.fab (`faber check`); live route calls
+# run in exempla/http/client-io against a local fixture.
+
+import from "./client"
+
+describe "client_construct" {
+    test "Url and Client construct" {
+        let client.Url url ← client.Url {
+            scheme ← "http",
+            host ← "127.0.0.1",
+            port ← 9,
+            path ← "/test",
+            query ← "q=1"
+        }
+        let client.Client session ← client.Client { }
+        assert url.scheme ≡ "http"
+        assert url.host ≡ "127.0.0.1"
+        assert url.port ≡ 9
+        assert url.path ≡ "/test"
+        assert url.query ≡ "q=1"
+        console.out ⇇ "§\n"("client constructed")
+    }
+
+    test "Receive and Chunk construct" {
+        let client.Receive stream ← client.Receive {
+            reader ← 1,
+            status ← 200
+        }
+        let Chunk chunk ← Chunk {
+            text ← "data: one\n\n",
+            done ← false
+        }
+        assert stream.reader ≡ 1
+        assert stream.status ≡ 200
+        assert chunk.text ≡ "data: one\n\n"
+        assert chunk.done ≡ false
+        console.out ⇇ "§\n"("receive constructed")
+    }
+
+    test "Request construct" {
+        let Request pending ← Request { id ← 7 }
+        assert pending.id ≡ 7
+        console.out ⇇ "§\n"("request constructed")
+    }
+}

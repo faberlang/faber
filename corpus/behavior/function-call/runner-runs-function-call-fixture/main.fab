@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_function_call_fixture"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio duplex(numerus n) → numerus {
+    redde n * 2
+}
+
+incipit {
+    console.out ⇇ "§\n"(duplex(21))
+}
+
++++ text stdout
+42

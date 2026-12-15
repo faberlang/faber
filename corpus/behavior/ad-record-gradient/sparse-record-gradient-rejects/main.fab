@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+category = "training"
+summary = "Sparse record leaves have no settled gradient semantics."
+diagnostics = ["E0470"]
+
+[case.expect]
+stderr_contains = "PKG001:record_gradient_sparse_unsettled"
+
++++ faber
+@ radix { lane = "air" }
+@ radix backward "loss_backward"
+fn loss(record<w: tensor<f32, [2]>, sparse_weights: sparse<f32, [2]>> model) → f32 {
+    return model.w.sum()
+}
+
+main {
+    pass
+}

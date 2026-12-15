@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/failable_conversio_handler_test.rs::integer_into_policy_word_needs_no_handler"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio g(numerus x) → modulus<u8> {
+    redde x ↦ modulus<u8>
+}

@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+diagnostics = ["E1347"]
+
++++ faber
+import from "norma:console"
+
+type MyB8 = b8
+
+fn convert<word T>(T x) {
+    x ↦ list<MyB8, [7]> via le
+}
+
+main {
+    mut list<b32> src ← []
+
+    for exclusive 2 let i { src.append(0) }
+
+    let words[2] value ← src ↦ words[2]
+    convert(value)
+    console.out ⇇ "§\n"(1)
+}

@@ -1,0 +1,20 @@
++++ toml
+embed = true
+term = "comptime-integer-chain-ranged-arrow"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "Integer comptime constants are tracked through forward references for float stores."
+syntax = "trapping<f64, 0.0 … 1.0> ← BAD"
+related = ["trapping"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+const i64 BAD = comptime { return BASE + 1 }
+const i64 BASE = comptime { return 1 }
+main { let trapping<f64, 0.0 … 1.0> result ← BAD }

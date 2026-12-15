@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Fail closed if the standalone KIR reader gains an impure dependency."""
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parent.parent
+IMPORT = re.compile(r'^\s*import\s+from\s+"([^"]+)"', re.MULTILINE)
+IMPORT_LINE = re.compile(r'^\s*(?:import|importa)\b[^\n]*', re.MULTILINE)
+FOREIGN_CALL = re.compile(r"\b(?:call|voca)\s*['\"]")
+SECTION = re.compile(r'^\+\+\+\s+([^\n]+)', re.MULTILINE)
+# Explicit floor: unrelated IR tiers and private/backend modules cannot enter
+# the closure through an innocently named transitive import.
+ALLOWED = {"kir", "ir/document", "ir/wire", "sexp", "json", "value",
+           "encoding", "crypto", "fault"}
+ALLOWED_PREFIXES = ("kir/", "json/", "encoding/", "crypto/")
+
+
+def check(root: Path) -> int:
+    source = (root / "lib/norma/src").resolve()
+    example = (root / "lib/norma/exempla/kir-reader/src/main.fab").resolve()
+    pending = [example, source / "kir.fab"]
+    seen = set()
+    while pending:
+        path = pending.pop().resolve()
+        if path in seen:
+            continue
+        seen.add(path)
+        if path != example and not path.is_relative_to(source):
+            raise ValueError(f"import escapes Norma source: {path}")
+        if not path.is_file():
+            raise ValueError(f"missing module: {path}")
+        text = path.read_text()
+        # Test sections are not part of the executable import closure.
+        sections = list(SECTION.finditer(text))
+        for i, section in enumerate(sections):
+            kind = section.group(1).strip()
+            if kind == "faber test":
+                continue
+            if kind not in ("toml", "faber"):
+                raise ValueError(f"non-Faber section {kind} in {path}")
+            if kind != "faber":
+                continue
+            end = sections[i + 1].start() if i + 1 < len(sections) else len(text)
+            code = text[section.end():end]
+            # Provider calls cross the runtime/FFI boundary even without an import.
+            for line in code.splitlines():
+                if not line.lstrip().startswith("#") and FOREIGN_CALL.search(line):
+                    raise ValueError(f"foreign call in {path}: {line.strip()}")
+            for line in IMPORT_LINE.findall(code):
+                if not IMPORT.match(line):
+                    raise ValueError(f"native or unrecognized import in {path}: {line.strip()}")
+            for name in IMPORT.findall(code):
+                if name.startswith("norma:"):
+                    target = (source / (name.removeprefix("norma:") + ".fab")).resolve()
+                elif name.startswith(("./", "../")):
+                    target = (path.parent / (name + ".fab")).resolve()
+                else:
+                    raise ValueError(f"non-Norma import {name} in {path}")
+                if not target.is_relative_to(source):
+                    raise ValueError(f"import escapes Norma source: {name} in {path}")
+                module = target.relative_to(source).with_suffix("").as_posix()
+                if module not in ALLOWED and not module.startswith(ALLOWED_PREFIXES):
+                    raise ValueError(f"forbidden import {name} in {path}")
+                pending.append(target)
+    return len(seen)
+
+
+if __name__ == "__main__":
+    try:
+        count = check(ROOT)
+    except ValueError as error:
+        sys.exit(str(error))
+    print(f"Norma KIR reader import closure: {count} modules, pure floor only")

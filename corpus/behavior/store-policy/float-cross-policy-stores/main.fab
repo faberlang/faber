@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+fn checked(f32 x) → trapping<f32> { return x }
+fn clamped(trapping<f32> x) → saturating<f32, 0.0 … 1.0> { return x }
+fn bare(saturating<f32, 0.0 … 1.0> x) → f32 { return x }
+fn widen(saturating<f32, 0.0 … 1.0> x) → f64 { return x }
+
+main {
+    let f32 x ← 2.5
+    let trapping<f32> t ← checked(x)
+    let saturating<f32, 0.0 … 1.0> s ← clamped(t)
+    let f32 result ← bare(s)
+    console.out ⇇ "§\n"(result)
+    console.out ⇇ "§\n"(widen(s))
+}
+
++++ text stdout
+1.0
+1.0

@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1837"]
+
++++ faber
+main {
+    map from a, b let x and y { return x }
+}

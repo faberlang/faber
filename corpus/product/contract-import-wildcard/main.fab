@@ -1,0 +1,23 @@
++++ toml
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "./shapes" let s
+
+fn render(s.Figurable f) → string {
+    return f.draw()
+}
+
+main {
+    let s.Circle c ← s.Circle { radius = 25 }
+    console.out ⇇ "§\n"(render(c))
+}
+
++++ text stdout
+circle 25

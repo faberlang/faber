@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/mir-emit-harness/src/sexp_decimal_test.rs::decimal_traps_carry_the_runner_text"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "72370055771603455542477142166828193535819776 does not fit in `d64` (declaration of `over`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A decimal intermediate has no carrier bound: the third power of 92233720368
+# is exact, and so is the fourth, well past a 128-bit carrier. Only the store
+# into a d64 slot is bounded, and it traps with the exact unrounded value.
+main {
+    let d64 big ← 92233720368.0
+    console.out ⇇ "§\n"(big * big * big)
+    console.out ⇇ "§\n"(big * big * big * big)
+    let d64 over ← big * big * big * big
+    console.out ⇇ "§\n"(over)
+}
+
++++ text stdout
+784637716909355664282371541676032
+72370055771603455542477142166828193535819776

@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::shifts_are_unmasked"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "shift counts are unmasked; the math is exact (ruling 10)" {
+    proba "u8 1 ⇐ 63 is 2^63 in a u64" {
+        varia u8 a ← 1
+        varia u8 n ← 63
+        sit u64 y ← a ⇐ n
+        adfirma y ≡ 9223372036854775808
+    }
+    proba "numerus right shifts" {
+        varia numerus a ← 5
+        varia numerus n ← 200
+        adfirma a ⇒ n ≡ 0
+        varia numerus m ← -5
+        adfirma m ⇒ n ≡ -1
+        adfirma m ⇒ 1 ≡ -3
+    }
+}

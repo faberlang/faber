@@ -1,0 +1,59 @@
+[package]
+name = "radix"
+version = "0.84.0"
+edition = "2024"
+description = "Thin complete compiler façade over radix-module and radix-program"
+license = "MIT OR Apache-2.0"
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+
+[dependencies]
+radix-kir = { path = "../radix-kir", optional = true }
+radix-module = { path = "../radix-module", default-features = false }
+radix-program = { path = "../radix-program", default-features = false }
+
+[dev-dependencies]
+# The compat measurement example registers the linked CLIF runtime so build-time
+# `praefixum` sites evaluate exactly as they do under the product CLI; the
+# matrix harness takes the same runtime from this crate.
+faber = { path = "../faber", default-features = false, features = ["run", "hir-faber"] }
+
+[features]
+# The default build enables the Cranelift target path and device support.
+# Other targets are opt-in; `full-targets` names the shipped emitters as one bundle.
+default = ["mir-clif", "mir-metal", "device"]
+full-targets = [
+    "hir-faber",
+    "hir-fhir",
+    "mir-fmir",
+    "mir-metal",
+    "mir-clif",
+    "device",
+    "lir",
+]
+hir-faber = ["radix-module/hir-faber", "radix-program/hir-faber"]
+hir-fhir = ["radix-module/hir-fhir", "radix-program/hir-fhir"]
+# U8: every mir-* leaf implies mir-core. FMIR has no façade leaf crate.
+mir-fmir = ["mir-core", "radix-module/mir-fmir", "radix-program/mir-fmir"]
+mir-metal = ["mir-core", "radix-module/mir-metal", "radix-program/mir-metal"]
+mir-clif = ["mir-core", "radix-module/mir-clif", "radix-program/mir-clif"]
+mir-core = ["radix-module/mir-core"]
+# The kernel IR alone: re-exported as `radix::kir` exactly when the private
+# `radix-kir` dependency is built (radix-module's `kir` feature mirrors this
+# for its own re-export).
+kir = ["dep:radix-kir"]
+# Device forwarding stays on radix-program (AIR companions). That crate
+# already forwards device onto radix-module.
+device = ["mir-core", "kir", "radix-program/device"]
+# Standalone LIR documents. The feature follows radix-module's `lir` gate
+# (`mir-core` plus `radix-lir` and `radix-lir-lower`).
+lir = ["mir-core", "radix-module/lir"]
+
+# Measurement of the public matrix column (scripta/emit-compat-json.py); it
+# classifies the HIR Faber emitter lane and folds `praefixum` through the
+# Cranelift JIT like the matrix harness.
+[[example]]
+name = "compat_measure"
+path = "examples/compat_measure.rs"
+required-features = ["mir-clif"]

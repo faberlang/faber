@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+diagnostics = ["E1930"]
+
++++ faber
+main {
+}
+
+main {
+}

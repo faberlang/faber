@@ -1,0 +1,47 @@
++++ toml
+locale = "en"
+
++++ faber
+class Pair<size N> {
+    mut tf32[N] x
+    mut tf32[N] y
+}
+@ public
+kernel write_pair<size N>(tf32[N] a, mut Pair<size N> dst) → void {
+    for from a at [i] thread lane let value {
+        dst.x[[i]] ← value
+        dst.y[[i]] ← value + (1.0 ∷ f32)
+    }
+}
+@ public
+kernel read_pair<size N>(Pair<size N> src, mut tf32[N] out) → void {
+    for from out at [i] thread lane {
+        out[[i]] ← src.x[[i]] + src.y[[i]]
+    }
+}
+main {
+    let tf32[3] a ↤ [1.0, 2.0, 3.0]
+    let tf32[3] x ← tf32[3] {}
+    let tf32[3] y ← tf32[3] {}
+    mut tf32[3] out ← tf32[3] {}
+    mut tf32[3] out2 ← tf32[3] {}
+    mut _ p ← Pair<size 3> {x ← x, y ← y}
+
+    do device {
+        write_pair(a, mut p)
+        read_pair(p, mut out)
+    } catch err {
+        panic err
+    }
+
+    assert out[[2]] ≡ (7.0 ∷ f32)
+
+    do device {
+        write_pair(out, mut p)
+        read_pair(p, mut out2)
+    } catch err {
+        panic err
+    }
+
+    assert out2[[2]] ≡ (15.0 ∷ f32)
+}

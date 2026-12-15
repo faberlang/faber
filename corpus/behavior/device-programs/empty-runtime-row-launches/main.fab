@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+category = "device-program"
+summary = "Empty outer axis of runtime matmul skips its device launch."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn mm<size M>(tensor<f32, [M, 3]> a, tensor<f32, [3, 4]> b, mut tensor<f32, [M, 4]> o) → void {
+    o ⇇ a ⋅ b
+}
+
+main {
+    let int rows ← 0
+    let size M ← rows
+    let tensor<f32, [size M, 3]> a ← tf32[size M, 3] {}
+    let tensor<f32, [3, 4]> b ← tf32[3, 4] {}
+    mut tensor<f32, [size M, 4]> o ← tf32[size M, 4] {}
+    mm(a, b, mut o)
+    console.out ⇇ "§\n"(o.shape())
+}
+
++++ text stdout
+[0, 4]

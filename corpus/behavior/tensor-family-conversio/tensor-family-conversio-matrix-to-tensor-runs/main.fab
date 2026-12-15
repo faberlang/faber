@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-module/src/mir/tensor_family_conversio_test.rs::tensor_family_conversio_matrix_to_tensor_runs"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let matrix<f32, [2, 2]> m ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>
+    let tf32[2, 2] t ← m ↦ tensor<f32, [2, 2]>
+    console.out ⇇ "§\n"(t[[1, 1]])
+}
+
++++ text stdout
+4.0

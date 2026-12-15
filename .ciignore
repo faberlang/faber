@@ -1,0 +1,27 @@
+# Repo-wide CI auditor exemptions (read from origin/main so PRs cannot self-exempt).
+# Sections: [all] applies everywhere; [faber-idiom], [polish], [test-audit] scope to one auditor.
+
+[faber-idiom]
+# Acceptance & benchmark comparison suites intentionally keep non-idiomatic or -hand/-lane baselines.
+corpus/acceptance/**
+# Negative / error / refusal / diagnostic fixtures intentionally use invalid or non-canonical syntax.
+**/errors/**
+**/error/**
+**/invalid/**
+**/refusal/**
+**/refusals/**
+**/diagnostic/**
+**/diagnostics/**
+**/negative/**
+**/reject/**
+**/unsupported/**
+**/*-hand.fab
+**/*-lane.fab
+**/*_hand.fab
+**/*_lane.fab
+
+[polish]
+corpus/**
+
+[test-audit]
+corpus/acceptance/**

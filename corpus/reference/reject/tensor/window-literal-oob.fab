@@ -1,0 +1,25 @@
++++ toml
+embed = true
+term = "tensor"
+kind = "reject"
+grammar = ["fab_file", "program", "functio_decl", "param_list", "parameter", "type_annotation", "base_type", "type_arguments", "type_argument", "figura", "figura_list", "block_stmt", "statement", "statement_core", "call_expr", "expression", "literal"]
+category = "tensor"
+canonical = false
+summary = "A leading-axis tensor window index outside the shape is rejected."
+syntax = "tensor[index]"
+related = ["tensor"]
+locale = "en"
+diagnostics = ["E1167"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+import from "norma:console"
+
+fn read_window(tensor<f32, [8, 4]> data) → void {
+    console.out ⇇ "§\n"(data[8])
+}
+
+main {}

@@ -1,0 +1,28 @@
++++ toml
+embed = true
+locale = "en"
+term = "math-word-shadow-variable-operand"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "additive_expr", "MATH_WORD", "expression", "literal"]
+category = "arithmetic"
+summary = "A variable named like a math word is read in operand uses, including subtraction and a condition."
+syntax = "let int exp / exp - 127 / if exp ≡ 0 — accepted"
+related = ["math-word"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let int exp ← 0
+    console.out ⇇ "§\n"(exp - 127)
+
+    if exp ≡ 0 {
+        console.out ⇇ "§\n"("even")
+    }
+}
+
++++ text stdout
+-127
+even

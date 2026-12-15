@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/scalar_numeric_width_test.rs::arithmetic_rejects_typed_integer_beside_float"
+locale = "la"
+diagnostics = ["E1204"]
+
++++ faber
+functio add(f32 x, i32 n) → f32 {
+    redde x + n
+}

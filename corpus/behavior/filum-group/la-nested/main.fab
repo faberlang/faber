@@ -1,0 +1,10 @@
++++ toml
+locale = "la"
+diagnostics = ["E0883"]
+
++++ faber
+nucleum opus(tensor<f32, [4]> src, varia tensor<f32, [4]> dst) → vacuum {
+    itera ex src apud [i] filum lane sit v {
+        itera ex src apud [j] filum group sit w { dst[[j]] ← w }
+    }
+}

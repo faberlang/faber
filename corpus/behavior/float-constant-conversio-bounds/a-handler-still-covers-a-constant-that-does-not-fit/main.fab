@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/float_constant_conversio_bounds_test.rs::a_handler_still_covers_a_constant_that_does_not_fit"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio g() → u64 {
+    redde 18446744073709551616.0 ↦ u64 via trunc ⊥ 0
+}

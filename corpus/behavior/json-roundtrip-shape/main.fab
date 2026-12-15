@@ -1,0 +1,67 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The clif-jit json-roundtrip bench shape: parse a nested wire document,
+# decode it into the codec-neutral value tree, navigate the decoded maps and
+# lists, re-encode, and stringify. The exact stdout oracle pins the wire text
+# of the whole roundtrip path, so a codegen or runtime change on this path
+# cannot alter program output without failing the case.
+
+import from "norma:json"
+
+@ json
+class Doc {
+    let string label
+    let list<int> points
+    let bool on
+}
+
+fn parse_valid(string wire) → json {
+    do {
+        return json.parse(wire)
+    }
+    catch err {
+        panic err
+    }
+}
+
+main {
+    let string wire ← «{"service":"lambda","counts":[1,2,3],"ratio":0.125,"live":true,"owner":{"name":"ada","city":"roma"},"note":null}»
+    let json document ← parse_valid(wire)
+
+    let value tree ← document ↦ value
+    let json rebuilt ← tree ↦ json
+    console.out ⇇ "§\n"(json.stringify(rebuilt))
+
+    let map<string, value> root ↤ tree
+    let string service ← root.get("service") ↦ string
+    console.out ⇇ "§\n"(service)
+    let list<value> counts ↤ root["counts"]
+    console.out ⇇ "§\n"(counts.length())
+    let map<string, value> owner ↤ root["owner"]
+    let string owner_name ← owner.get("name") ↦ string
+    console.out ⇇ "§\n"(owner_name)
+    let bool note_missing ← root.get("note") ⊨ none
+    console.out ⇇ "§\n"(note_missing)
+
+    let string doc_wire ← «{"label":"job","points":[7,9,4],"on":false}»
+    let json doc ← parse_valid(doc_wire)
+    let Doc typed ← doc ↦ Doc
+    console.out ⇇ "§ § § §\n"(typed.label, typed.points.length(), (typed.points.get(1) coalesce 0), typed.on)
+    console.out ⇇ "§\n"(json.stringify(typed ↦ json))
+}
+
++++ text stdout
+{"counts":[1,2,3],"live":true,"note":null,"owner":{"city":"roma","name":"ada"},"ratio":0.125,"service":"lambda"}
+lambda
+3
+ada
+true
+job 3 9 false
+{"label":"job","on":false,"points":[7,9,4]}

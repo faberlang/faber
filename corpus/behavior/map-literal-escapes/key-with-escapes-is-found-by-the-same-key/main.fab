@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-hir-python/src/map_set_test.rs::json_map_key_decodes_escapes_once"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A map literal key with an escape decodes to the same key a later lookup
+# spells the same way.
+main {
+    let map<string, int> m ← { "a\nb": 1, "t\tab": 2, "plain": 3 }
+    console.out ⇇ "§\n"(m["a\nb"])
+    console.out ⇇ "§\n"(m["t\tab"])
+    console.out ⇇ "§\n"(m["plain"])
+    console.out ⇇ "§\n"(m.has("a\\nb"))
+}
+
++++ text stdout
+1
+2
+3
+false

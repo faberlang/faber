@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+diagnostics = ["E1666"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<list<int, [4]>> source ← [[1]]
+    let list<list<int, [4]>> result ← own [spread source]
+    console.out ⇇ "§\n"(result[0][0])
+    console.out ⇇ "§\n"(source[0][0])
+}

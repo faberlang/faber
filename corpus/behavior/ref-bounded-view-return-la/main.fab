@@ -1,0 +1,31 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio elige(de lista<numerus, [4]> a, de lista<numerus, [4]> b, bivalens flag) → de lista<numerus, [4]> {
+    redde ubi flag ergo a secus b
+}
+
+incipit {
+    varia lista<numerus, [4]> a ← [1]
+    varia lista<numerus, [4]> b ← [2]
+    de lista<numerus, [4]> primus ← elige(a, b, verum)
+    console.out ⇇ "§\n"(primus[0])
+    de lista<numerus, [4]> secundus ← elige(a, b, falsum)
+    console.out ⇇ "§\n"(secundus[0])
+    a[0] ← 3
+    b[0] ← 4
+    console.out ⇇ "§\n"(a[0])
+    console.out ⇇ "§\n"(b[0])
+}
+
++++ text stdout
+1
+2
+3
+4

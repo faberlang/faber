@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/faber/tests/clif_jit_parity_regression_test.rs::small_i64_edge_range_loop_matches_the_runner"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"("before")
+    mut int n ← 0
+
+    for range 9223372036854775800 … 9223372036854775807 let i {
+        n ← n + 1
+    }
+
+    console.out ⇇ "§\n"(n)
+}
+
++++ text stdout
+before
+8

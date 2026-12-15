@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let vector<f32, [4]> v ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    let vector<bool, [4]> lo ← v ≼ 2.5
+    let vector<bool, [4]> hi ← v ≽ 2.5
+    console.out ⇇ "§\n"(lo)
+    console.out ⇇ "§\n"(hi)
+}

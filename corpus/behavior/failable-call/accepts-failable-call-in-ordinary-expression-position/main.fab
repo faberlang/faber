@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::accepts_failable_call_in_ordinary_expression_position"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio fail() → numerus ⇥ textus {
+    iace "bad"
+}
+
+functio caller() → numerus ⇥ textus {
+    redde fail()
+}

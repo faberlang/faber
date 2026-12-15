@@ -1,0 +1,26 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit u64 x ← 1
+    console.out ⇇ "§\n"(x.sinistrata(63) ⊥ 0)
+    varia u64 v ← 1
+    v.sinistra(63)
+    console.out ⇇ "§\n"(v)
+    console.out ⇇ "§\n"(x ⇐ 63)
+    sit u64 two ← 2
+    console.out ⇇ "§\n"(two.sinistrata(63) ⊥ 77)
+}
+
++++ text stdout
+
+9223372036854775808
+9223372036854775808
+9223372036854775808
+77

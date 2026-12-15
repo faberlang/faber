@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::bitnot_is_minus_x_minus_one"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "bitwise not is -x - 1 (rulings 9, 19b)" {
+    proba "∼250 stored as i16" {
+        varia u8 x ← 250
+        sit i16 y ← (∼ x)
+        adfirma y ≡ -251
+    }
+    proba "∼0" {
+        adfirma (∼ 0) ≡ -1
+    }
+    proba "∼(2^63 - 1) stays at the cap" {
+        varia u64 a ← 9223372036854775807
+        adfirma (∼ a) ≡ -9223372036854775808
+    }
+}

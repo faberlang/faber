@@ -1,0 +1,16 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ imperium "greet"
+@ alias "g"
+functio greet() {}
+
+@ json
+genus Payload {
+    @ meta { nomen = "field" }
+    varia textus value
+}

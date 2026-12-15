@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+diagnostics = ["E1033"]
+
++++ faber
+import from "norma:console"
+
+fn reduce_rows<size R, size C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    return reduce via Op from x at [r, c] per r let v {
+        return v
+    }
+}
+
+main {
+    let tensor<f32, [2, 3]> m ↤ [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+    console.out ⇇ "§\n"(reduce_rows<via asc>(m))
+}

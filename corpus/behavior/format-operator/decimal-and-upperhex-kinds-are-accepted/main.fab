@@ -1,0 +1,38 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let int n ← -42
+    let u8 byte ← 255
+    let inf big ← -255
+    console.out ⇇ "§\n"(n ¶ "07d")
+    console.out ⇇ "§\n"(n ¶ "+08d")
+    console.out ⇇ "§\n"(n ¶ "08X")
+    console.out ⇇ "§\n"(byte ¶ "02x")
+    console.out ⇇ "§\n"(byte ¶ "08b")
+    console.out ⇇ "§\n"(big ¶ "08X")
+    console.out ⇇ "§\n"(big ¶ "d")
+    console.out ⇇ "§\n"(n ¶ "o")
+    console.out ⇇ "§\n"(n ¶ "*<7X")
+    console.out ⇇ "§\n"(byte ¶ "+07d")
+    console.out ⇇ "§\n"(big ¶ "*^9X")
+}
+
++++ text stdout
+-000042
+-0000042
+-000002A
+ff
+11111111
+-00000FF
+-255
+-52
+-2A****
++000255
+***-FF***

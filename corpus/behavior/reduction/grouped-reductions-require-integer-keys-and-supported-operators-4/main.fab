@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::grouped_reductions_require_integer_keys_and_supported_operators"
+locale = "la"
+diagnostics = ["E1006"]
+
++++ faber
+functio grouped_max(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<numerus, [2]> {
+    redde reducta via maxima ex xs apud [i] pro [keys[i]]
+}

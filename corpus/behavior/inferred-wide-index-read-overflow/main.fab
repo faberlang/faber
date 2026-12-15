@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn read_sample(list<int> values, int a, int b, int c) → int {
+    return values[a * b + c]
+}
+
+main {
+    # The index is exactly 2^64, not zero.
+    console.out ⇇ "§\n"(read_sample([42], 4294967296, 4294967296, 0))
+}
+
++++ text stdout

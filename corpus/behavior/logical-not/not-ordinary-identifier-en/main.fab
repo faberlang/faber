@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn not(int x) → int {
+    return x + 10
+}
+
+fn read_local_not() → int {
+    let int not ← 1
+    let int y ← not + 1
+    return y + not
+}
+
+fn return_local_not(int not) → int {
+    return not
+}
+
+main {
+    console.out ⇇ "§\n"(read_local_not())
+    console.out ⇇ "§\n"(return_local_not(7))
+    console.out ⇇ "§\n"(not(1))
+
+    let int ∪ string not ← 42
+    console.out ⇇ "§\n"(not ⊭ string)
+    console.out ⇇ "§\n"(¬ (not ⊭ int))
+}
+
++++ text stdout
+3
+7
+11
+true
+true

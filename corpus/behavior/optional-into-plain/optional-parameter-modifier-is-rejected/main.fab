@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-parser/src/optional_parameter_retired_test.rs::latin_sponte_parameter_is_retired"
+locale = "la"
+diagnostics = ["E1889"]
+
++++ faber
+importa ex "norma:console"
+
+functio describe(numerus x sponte) → textus {
+    si x est nihil tunc redde "absens"
+
+    redde "§"(x)
+}
+
+functio relay(numerus ∪ nihil y) → textus {
+    redde describe(y)
+}
+
+incipit {
+    console.out ⇇ relay(3.0)
+    console.out ⇇ relay(nulla)
+}

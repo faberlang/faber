@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/lista_tensor_conversio_test.rs::lista_tensor_conversio_solves_single_target_hole_from_flat_count"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    sit tensor<f32, [2, 2]> shaped ← flat ↦ tensor<f32, [2, _]>
+    console.out ⇇ "§\n"(shaped.longitudo())
+}
+
++++ text stdout
+4

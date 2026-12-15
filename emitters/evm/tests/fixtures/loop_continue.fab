@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+fn evm_entry(int n) → int {
+    mut int i ← 0
+    mut int total ← 0
+
+    for ∞ let k while i ≺ n {
+        i ← i + 1
+
+        if i % 2 ≡ 0 {
+            continue
+        }
+
+        total ← total + i
+    }
+
+    return total
+}

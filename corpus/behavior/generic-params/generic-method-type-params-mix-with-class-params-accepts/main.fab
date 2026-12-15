@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::generic_method_type_params_mix_with_class_params_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Something<A> {
+    functio run<C>(A b, C c) → A {
+        sit C local ← c
+        sit A a2 ← b
+        redde a2
+    }
+}

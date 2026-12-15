@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::tensor_family_conversio_width_mismatch_rejects"
+locale = "la"
+diagnostics = ["E1425"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit tf32[4] t ← vacua
+  sit vector<f32, [3]> v ← t ↦ vector<f32, [3]>
+  console.out ⇇ "§\n"( v)
+}

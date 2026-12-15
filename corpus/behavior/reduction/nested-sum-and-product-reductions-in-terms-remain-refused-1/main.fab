@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::nested_sum_and_product_reductions_in_terms_remain_refused"
+locale = "la"
+diagnostics = ["E0992"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    console.out ⇇ "§\n"( reducta via summa usque 1 sit k { redde reducta via summa ante k })
+}

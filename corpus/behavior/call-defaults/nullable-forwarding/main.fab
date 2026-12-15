@@ -1,0 +1,51 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn describe(f64 ∪ none x coalesce null) → string {
+    if x ⊨ none then return "absent"
+
+    return "§"(x)
+}
+
+fn relay(f64 ∪ none y) → string {
+    return describe(y)
+}
+
+fn fallback(f64 ∪ none x coalesce 9.0) → string {
+    if x ⊨ none then return "absent"
+
+    return "§"(x)
+}
+
+fn flag(bool secure coalesce false) → bool {
+    return secure
+}
+
+main {
+    console.out ⇇ "§\n"( describe())
+    console.out ⇇ "§\n"( describe(3.0))
+    console.out ⇇ "§\n"( describe(null))
+    console.out ⇇ "§\n"( relay(3.0))
+    console.out ⇇ "§\n"( relay(null))
+    console.out ⇇ "§\n"( fallback())
+    console.out ⇇ "§\n"( fallback(null))
+    console.out ⇇ "§\n"( flag())
+    console.out ⇇ "§\n"( flag(true))
+}
+
++++ text stdout
+absent
+3.0
+absent
+3.0
+absent
+9.0
+absent
+false
+true

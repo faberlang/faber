@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/littera_test.rs::littera_orders_against_char_literal"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(littera c) → bivalens {
+    redde c ≽ 'a' et c ≼ 'z'
+}

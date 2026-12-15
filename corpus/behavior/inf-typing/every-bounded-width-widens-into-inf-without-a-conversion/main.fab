@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/inf_typing_test.rs::every_bounded_width_widens_into_inf_without_a_conversion"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio f(u64 u, i64 i, u8 b, i8 s) → inf {
+    sit inf a ← u
+    sit inf c ← i
+    sit inf d ← b
+    sit inf e ← s
+    console.out ⇇ "§\n"(c)
+    console.out ⇇ "§\n"(d)
+    console.out ⇇ "§\n"(e)
+    redde a
+}

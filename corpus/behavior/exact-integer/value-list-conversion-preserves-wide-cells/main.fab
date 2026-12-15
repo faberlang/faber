@@ -1,0 +1,23 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit valor raw ← [9007199254740993, 7, -9007199254740993]
+    sit lista<numerus> values ← raw ↦ lista<numerus>
+    console.out ⇇ "§\n"(values[0])
+    console.out ⇇ "§\n"(values[1])
+    console.out ⇇ "§\n"(values[2])
+    console.out ⇇ "§\n"(values[0] - 9007199254740992)
+}
+
++++ text stdout
+9007199254740993
+7
+-9007199254740993
+1

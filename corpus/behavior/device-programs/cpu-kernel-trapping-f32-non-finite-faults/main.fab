@@ -1,0 +1,29 @@
++++ toml
+origin = "compiler regression"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "E_DEVICE_KERNEL_FAULT"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel k(tf32[2] a, mut tensor<trapping<f32>, [2]> o) → void {
+    for from a at [i] thread lane let x {
+        o[[i]] ← (x * x) ↦ trapping<f32>
+    }
+}
+
+main {
+    let tf32[2] a ↤ [1.0, 3.0e38]
+    mut tensor<trapping<f32>, [2]> o ← tensor<trapping<f32>, [2]> {}
+    k(a, mut o)
+    console.out ⇇ "§\n"(o[[1]])
+}
+
++++ text stdout

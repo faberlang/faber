@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+"""Prepare a branch-first Faber release tree (`release/vX.Y.Z`) and parse release issues.
+
+Used by `.github/workflows/needs-release.yml`:
+  1. `--parse-issue --title ... --body-file ...`: extracts target version, optional
+     `launcher_digest`, and release notes text from a `needs:release` tracking issue.
+  2. `--repo <dir> --version X.Y.Z --base-sha <sha> [--notes-file <path>] [--launcher-digest sha256:...]`:
+     deterministically updates `crates/faber/Cargo.toml`, `Cargo.lock`,
+     `packaging/public/README.md`, `packaging/public/install.sh`, writes
+     `packaging/release/notes/vX.Y.Z.md`, generates `release-manifest.yaml`, and validates
+     it against `scripta/validate-release-manifest --expected-version X.Y.Z`.
+
+The launcher digest is two-phase. A tracking issue that supplies no digest
+prepares with the zero placeholder: the committed manifest then declares a
+provisional pin, which publication refuses. Before publishing anything, the
+`needs-release.yml` publish job re-invokes this script (`--base-sha` read
+back from the manifest's pinned source commit, `--launcher-digest` computed
+from the built launcher archive bytes by `scripta/launcher-digest`) and
+commits the re-pinned manifest on `release/vX.Y.Z`, so the release lands
+with genuine digest evidence; `validate-release-manifest --launcher-archive`
+fails the publication if the manifest and the built launchers ever disagree.
+
+Stdlib-only python3.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+VERSION_RE = re.compile(r"\bv?(\d+\.\d+\.\d+)\b")
+META_RE = re.compile(r"<!--\s*release-meta\s+(\{.*?\})\s*-->", re.DOTALL)
+NOTES_BLOCK_RE = re.compile(
+    r"<!--\s*release-notes-start\s*-->(.*?)<!--\s*release-notes-end\s*-->",
+    re.DOTALL,
+)
+DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+DEFAULT_DIGEST = "sha256:" + ("0" * 64)  # legacy sentinel; never a release digest
+
+
+def strip_markdown_fence(text: str) -> str:
+    s = text.strip()
+    m = re.match(r"^(`{3,})[^\n]*\n(.*)\n\1\s*$", s, re.DOTALL)
+    if m:
+        return m.group(2).strip()
+    return s
+
+
+def parse_issue_release_info(title: str, body: str) -> dict[str, str | None]:
+    meta: dict = {}
+    m_meta = META_RE.search(body or "")
+    if m_meta:
+        try:
+            parsed = json.loads(m_meta.group(1))
+            if isinstance(parsed, dict):
+                meta = parsed
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"malformed release-meta JSON: {exc}") from exc
+
+    version = meta.get("version")
+    if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        m_title = VERSION_RE.search(title or "")
+        if not m_title:
+            raise ValueError(f"could not determine release version X.Y.Z from title {title!r}")
+        version = m_title.group(1)
+
+    digest = meta.get("launcher_digest") or DEFAULT_DIGEST
+    if not isinstance(digest, str) or not DIGEST_RE.fullmatch(digest):
+        raise ValueError(f"invalid launcher_digest in release-meta: {digest!r}")
+
+    base_sha_raw = meta.get("base_sha")
+    base_sha: str | None = None
+    if base_sha_raw is not None and base_sha_raw != "":
+        if not isinstance(base_sha_raw, str) or not re.fullmatch(r"[0-9a-f]{40}", base_sha_raw.strip().lower()):
+            raise ValueError(f"invalid base_sha in release-meta: {base_sha_raw!r}")
+        base_sha = base_sha_raw.strip().lower()
+
+    notes: str | None = None
+    m_notes = NOTES_BLOCK_RE.search(body or "")
+    if m_notes:
+        extracted = strip_markdown_fence(m_notes.group(1)).replace("--&gt;", "-->")
+        if extracted:
+            notes = extracted
+
+    return {
+        "version": version,
+        "launcher_digest": digest,
+        "base_sha": base_sha,
+        "notes": notes,
+    }
+
+
+def read_cargo_version(cargo_toml: str) -> str:
+    in_pkg = False
+    for line in cargo_toml.splitlines():
+        s = line.strip()
+        if s == "[package]":
+            in_pkg = True
+            continue
+        if s.startswith("[") and in_pkg:
+            break
+        if in_pkg:
+            m = re.match(r'^version\s*=\s*"(\d+\.\d+\.\d+)"', s)
+            if m:
+                return m.group(1)
+    raise ValueError("could not parse [package] version from crates/faber/Cargo.toml")
+
+
+def _replace_once(text: str, pattern: str, repl: str, label: str) -> str:
+    new_text, count = re.subn(pattern, repl, text, count=1)
+    if count != 1:
+        raise ValueError(f"expected 1 match for {label}, got {count}")
+    return new_text
+
+
+def bump_version_files(
+    repo_dir: Path,
+    target_ver: str,
+    notes_text: str | None = None,
+) -> list[str]:
+    """Deterministically update versioned release files and release notes.
+
+    If `crates/faber/Cargo.toml` is already at `target_ver` (retry on an existing
+    `release/vX.Y.Z` branch), version files are left intact and only missing/supplied
+    release notes are written.
+    """
+    changed: list[str] = []
+    notes_rel = Path(f"packaging/release/notes/v{target_ver}.md")
+    notes_path = repo_dir / notes_rel
+    if notes_text:
+        notes_path.parent.mkdir(parents=True, exist_ok=True)
+        normalized = notes_text.rstrip() + "\n"
+        if not notes_path.is_file() or notes_path.read_text(encoding="utf-8") != normalized:
+            notes_path.write_text(normalized, encoding="utf-8")
+            changed.append(str(notes_rel))
+    elif not notes_path.is_file():
+        raise ValueError(
+            f"missing release notes: {notes_rel} does not exist and no "
+            "<!-- release-notes-start --> block was provided in the issue body"
+        )
+
+    cargo_rel = Path("crates/faber/Cargo.toml")
+    cargo_path = repo_dir / cargo_rel
+    cargo_text = cargo_path.read_text(encoding="utf-8")
+    cur_ver = read_cargo_version(cargo_text)
+    if cur_ver == target_ver:
+        return changed
+
+    # 1. crates/faber/Cargo.toml — only [package] version.
+    cargo_lines = cargo_text.splitlines(keepends=True)
+    in_pkg = False
+    replaced = False
+    for i, line in enumerate(cargo_lines):
+        stripped = line.strip()
+        if stripped == "[package]":
+            in_pkg = True
+            continue
+        if stripped.startswith("[") and in_pkg:
+            break
+        if in_pkg and re.match(rf'^version\s*=\s*"{re.escape(cur_ver)}"\s*$', stripped):
+            cargo_lines[i] = line.replace(f'"{cur_ver}"', f'"{target_ver}"', 1)
+            replaced = True
+            break
+    if not replaced:
+        raise ValueError(f'could not find [package] version = "{cur_ver}" in {cargo_rel}')
+    cargo_path.write_text("".join(cargo_lines), encoding="utf-8")
+    changed.append(str(cargo_rel))
+
+    # 2. Cargo.lock — only the [[package]] block for name = "faber".
+    lock_rel = Path("Cargo.lock")
+    lock_path = repo_dir / lock_rel
+    lock_text = lock_path.read_text(encoding="utf-8")
+    lock_pat = rf'(\[\[package\]\]\nname = "faber"\nversion = "){re.escape(cur_ver)}(")'
+    lock_text = _replace_once(lock_text, lock_pat, rf"\g<1>{target_ver}\g<2>", f"Cargo.lock faber {cur_ver}")
+    lock_path.write_text(lock_text, encoding="utf-8")
+    changed.append(str(lock_rel))
+
+    # 3. packaging/public/README.md — targeted replacements preserving archive platform suffixes
+    #    and leaving historical examples (e.g., 1.17.0 rollback) intact.
+    readme_rel = Path("packaging/public/README.md")
+    readme_path = repo_dir / readme_rel
+    readme_text = readme_path.read_text(encoding="utf-8")
+    readme_new = readme_text
+    readme_new = readme_new.replace(f"[Faber {cur_ver}]", f"[Faber {target_ver}]")
+    readme_new = readme_new.replace(f"/tag/faber-v{cur_ver})", f"/tag/faber-v{target_ver})")
+    readme_new = readme_new.replace(f"--version {cur_ver} ", f"--version {target_ver} ")
+    readme_new = readme_new.replace(f"faber-v{cur_ver}-", f"faber-v{target_ver}-")
+    if readme_new == readme_text:
+        raise ValueError(f"no {cur_ver} references updated in {readme_rel}")
+    if f"faber-v{cur_ver}-" in readme_new or f"[Faber {cur_ver}]" in readme_new:
+        raise ValueError(f"stale {cur_ver} references remain in {readme_rel}")
+    readme_path.write_text(readme_new, encoding="utf-8")
+    changed.append(str(readme_rel))
+
+    # 4. packaging/public/install.sh — example flag and usage error message.
+    install_rel = Path("packaging/public/install.sh")
+    install_path = repo_dir / install_rel
+    install_text = install_path.read_text(encoding="utf-8")
+    install_new = install_text
+    install_new = install_new.replace(f"--version {cur_ver}", f"--version {target_ver}")
+    install_new = install_new.replace(f"must look like {cur_ver}", f"must look like {target_ver}")
+    if install_new == install_text:
+        raise ValueError(f"no {cur_ver} references updated in {install_rel}")
+    install_path.write_text(install_new, encoding="utf-8")
+    changed.append(str(install_rel))
+
+    return changed
+
+
+def prepare_tree(
+    repo_dir: Path,
+    version: str,
+    base_sha: str,
+    notes_text: str | None = None,
+    launcher_digest: str = DEFAULT_DIGEST,
+) -> list[str]:
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError(f"invalid version {version!r}")
+    if not re.fullmatch(r"[0-9a-f]{40}", base_sha):
+        raise ValueError(f"invalid base SHA {base_sha!r}")
+    # The zero placeholder is accepted here as the declared provisional pin for a
+    # request that supplies no digest; publication refuses it, and the release
+    # lane re-pins the manifest from built launcher bytes before publishing.
+    if not DIGEST_RE.fullmatch(launcher_digest):
+        raise ValueError(f"invalid launcher digest {launcher_digest!r}; "
+                         "supply sha256:<64 hex digits>")
+
+    changed = bump_version_files(repo_dir, version, notes_text=notes_text)
+    major = version.split(".")[0]
+    packs_json = json.dumps(
+        [{
+            "name": "launcher",
+            "component": "faber",
+            "version": version,
+            "digest": launcher_digest,
+            "compatibility": f"faber {major}.x",
+            "license": "MIT",
+            "destination": "bin/faber",
+        }],
+        separators=(",", ":"),
+    )
+    subprocess.run(
+        [
+            sys.executable,
+            str(repo_dir / "scripta/generate-release-manifest"),
+            "--version", version,
+            "--channel", "candidate",
+            "--faber-sha", base_sha,
+            "--radix-sha", base_sha,
+            "--packs", packs_json,
+            "--force",
+        ],
+        cwd=repo_dir,
+        check=True,
+    )
+    subprocess.run(
+        [
+            sys.executable,
+            str(repo_dir / "scripta/validate-release-manifest"),
+            "release-manifest.yaml",
+            "--expected-version", version,
+            "--expected-commit", base_sha,
+        ],
+        cwd=repo_dir,
+        check=True,
+    )
+    changed.append("release-manifest.yaml")
+    return changed
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--parse-issue", action="store_true", help="Parse issue title/body and emit JSON.")
+    ap.add_argument("--title", default="")
+    ap.add_argument("--body-file", default="")
+    ap.add_argument("--notes-out", default="", help="With --parse-issue, write extracted notes to this path.")
+    ap.add_argument("--repo", default=".")
+    ap.add_argument("--version", default="")
+    ap.add_argument("--base-sha", default="")
+    ap.add_argument("--notes-file", default="")
+    ap.add_argument("--launcher-digest", default=DEFAULT_DIGEST)
+    args = ap.parse_args(argv)
+
+    if args.parse_issue:
+        body = Path(args.body_file).read_text(encoding="utf-8") if args.body_file else ""
+        info = parse_issue_release_info(args.title, body)
+        if args.notes_out and info["notes"]:
+            Path(args.notes_out).write_text(info["notes"] + "\n", encoding="utf-8")
+        print(json.dumps({
+            "version": info["version"],
+            "launcher_digest": info["launcher_digest"],
+            "base_sha": info["base_sha"] or "",
+            "has_notes": bool(info["notes"]),
+        }))
+        return 0
+
+    notes_text = None
+    if args.notes_file and Path(args.notes_file).is_file():
+        notes_text = Path(args.notes_file).read_text(encoding="utf-8").strip() or None
+    changed = prepare_tree(
+        Path(args.repo).resolve(),
+        args.version,
+        args.base_sha,
+        notes_text=notes_text,
+        launcher_digest=args.launcher_digest,
+    )
+    print(f"ok: prepared Faber v{args.version} ({', '.join(changed)})")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ValueError, subprocess.CalledProcessError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(1)

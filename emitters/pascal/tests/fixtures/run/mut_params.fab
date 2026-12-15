@@ -1,0 +1,45 @@
++++ toml
+locale = "en"
+
++++ faber
+fn double_it(mut int value) → void {
+    value ← value * 2
+}
+
+fn add_into(mut int total, int amount) → void {
+    total ← total + amount
+}
+
+fn append_bang(mut string text) → void {
+    text ← text + "!"
+}
+
+fn grow(mut float x, float by) → void {
+    x ← x + by
+}
+
+fn bump_twice(mut int value) → void {
+    double_it(mut value)
+    double_it(mut value)
+}
+
+main {
+    mut int n ← 3
+    double_it(mut n)
+    print n
+    mut int sum ← 0
+
+    for range 1 … 4 let k {
+        add_into(mut sum, k)
+    }
+
+    print sum
+    mut string s ← "hey"
+    append_bang(mut s)
+    print s
+    mut float f ← 1.5
+    grow(mut f, 2.0)
+    print f
+    bump_twice(mut n)
+    print n
+}

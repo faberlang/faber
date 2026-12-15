@@ -1,0 +1,12 @@
++++ toml
+locale = "la"
+diagnostics = ["E1937"]
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit tensor<f32, [4]> x ↤ [1.0, 2.0, 3.0, 4.0]
+    sit _ par ← x.topk<via ascendens, magnitudo 2>()
+}

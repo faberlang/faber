@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_commune_test.rs::variant_redeclaring_unannotated_region_field_is_rejected"
+locale = "la"
+diagnostics = ["E0564"]
+
++++ faber
+discretio ShapeError {
+    @ commune
+    textus message
+    numerus code
+
+    Incompatible { numerus code }
+}

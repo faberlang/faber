@@ -1,0 +1,33 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio fetch() fiet → numerus ⇥ textus { iace "bad" }
+functio fail() → numerus ⇥ textus { iace "bad" }
+functio consume(fiet<numerus ⇥ textus> p) → bivalens { redde consume(p) }
+functio test() {
+    sit fiet<numerus ⇥ textus> pending ← fetch()
+
+    fac {
+        consume(pending)
+        sit numerus value ← fail()
+    }
+    cape err { console.out ⇇ "§\n"( err) }
+}
+functio proven(tensor<f32, [8]> tabula, exactus<i32, 0 ‥ 8> ordo) → vacuum {
+    sit fiet<numerus ⇥ textus> pending ← fetch()
+
+    fac { sit fractus value ← tabula.accipe([ordo]) }
+    cape err { redde }
+
+    consume(pending)
+}
+incipit {}

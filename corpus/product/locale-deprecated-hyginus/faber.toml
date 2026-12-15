@@ -1,0 +1,12 @@
+[package]
+name = "locale-deprecated-hyginus"
+version = "0.1.0"
+edition = "hyginus"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[locale]
+locale = "en-dep"
+pack = "pack.toml"

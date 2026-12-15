@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/expr_test.rs::index_comma_reports_coordinate_hint"
+locale = "la"
+diagnostics = ["E0167"]
+
++++ faber
+sit _ x ← a[1

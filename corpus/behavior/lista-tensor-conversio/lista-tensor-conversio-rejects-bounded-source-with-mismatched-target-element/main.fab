@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/lista_tensor_conversio_test.rs::lista_tensor_conversio_rejects_bounded_source_with_mismatched_target_element"
+locale = "la"
+diagnostics = ["E1382"]
+
++++ faber
+functio selecta(lista<numerus, [8]> src) → tensor<textus, [8]> {
+  redde src ↦ tensor<textus, [8]>
+}

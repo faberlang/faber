@@ -1,0 +1,80 @@
++++ toml
+embed = true
+term = "itera"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "requirit_stmt", "reice_stmt", "iace_expr", "binding_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "itera_stmt", "itera_clause", "itera_binding", "apud_clause", "range_expr", "range_tail", "comparison", "equality", "equality_tail", "expression", "literal", "si_stmt", "fac_stmt", "cape_clause", "nota_stmt", "redde_stmt"]
+category = "loop"
+canonical = false
+summary = "A dominating length guard and adjacent-pair windows prove lockstep list lengths."
+syntax = "require a.length() ≡ b.length() throw error; for from a with b let x with y"
+related = ["ex", "itera", "requirit", "reice"]
+locale = "en"
+
+[case.expect]
+check_only = false
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn kept(list<f64> xs, list<bool> keep) → int ⇥ string {
+    require xs.length() ≡ keep.length() throw "lengths differ"
+
+    mut i32 n ← 0
+
+    for from xs with keep let x with k {
+        if k {
+            n ← n + (1 ↦ i32)
+        }
+    }
+
+    return n
+}
+
+fn guarded_by_reject(list<i16> xs, list<i16> ys) → int ⇥ string {
+    reject xs.length() ≢ ys.length() throw "lengths differ"
+
+    mut i32 total ← 0
+
+    for from xs with ys let x with y {
+        total ← total + (x - y)
+    }
+
+    return total
+}
+
+fn adjacent_pairs(list<i16> xs) → int {
+    let i32 n ← xs.length()
+    mut i32 total ← 0
+
+    for from xs[0 ‥ n - 1] with xs[1 ‥ n] let left with right {
+        total ← total + (left + right)
+    }
+
+    return total
+}
+
+main {
+    do {
+        console.out ⇇ "§\n"(kept([1.0, 2.0, 3.0], [true, false, true]))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    do {
+        console.out ⇇ "§\n"(guarded_by_reject([1, 4], [1, 2]))
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    console.out ⇇ "§\n"(adjacent_pairs([1, 4, 6]))
+}
+
++++ text stdout
+2
+2
+15

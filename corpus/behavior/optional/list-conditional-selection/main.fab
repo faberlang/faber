@@ -1,0 +1,57 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn mark(int value) → int {
+    console.out ⇇ "§\n"(value)
+    return value
+}
+
+main {
+    mut list<int> xs ← [1]
+    mut list<int> ys ← [2]
+    let list<int> ∪ none x ← xs
+    let list<int> ∪ none y ← ys
+    mut list<int> ∪ none value ← xs
+
+    for exclusive 2 let i {
+        value ← when i ≡ 0 then x else y
+        xs.append(3)
+        ys.append(4)
+        console.out ⇇ "§\n"(value!length())
+        console.out ⇇ "§\n"(value!get(0) coalesce -1)
+    }
+
+    let list<int> ∪ none mixed ← when false then x else ys
+    ys.append(11)
+    console.out ⇇ "§\n"(mixed!length())
+    let list<int> ∪ none fresh ← when true then x else ([mark(99)] ↦ list<int>)
+    console.out ⇇ "§\n"(fresh!get(0) coalesce -1)
+    let list<int> ∪ none fallback ← when false then y else ([mark(7)] ↦ list<int>)
+    console.out ⇇ "§\n"(fallback!get(0) coalesce -1)
+    let list<int> ∪ none absent ← when false then x else null
+    console.out ⇇ "§\n"(absent ≡ null)
+    let list<int> ∪ none kept ← when false then ([mark(98)] ↦ list<int>) else y
+    console.out ⇇ "§\n"(kept!get(0) coalesce -1)
+    let list<int> ∪ none built ← when true then ([mark(6)] ↦ list<int>) else y
+    console.out ⇇ "§\n"(built!get(0) coalesce -1)
+}
+
++++ text stdout
+2
+1
+3
+2
+4
+1
+7
+7
+true
+2
+6
+6

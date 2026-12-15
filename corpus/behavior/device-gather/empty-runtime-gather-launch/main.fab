@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+summary = "A runtime gather with no ids has an empty result and launches no work."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn rows<size V, size D, size T>(tensor<f32, [V, D]> table, tensor<u32, [T]> ids, mut tensor<f32, [T, D]> out) → void {
+    out ⇇ table.gather(ids)
+}
+
+main {
+    let size V ← 4
+    let size D ← 3
+    let size T ← 0
+    let tensor<f32, [size V, size D]> table ← tf32[size V, size D] {}
+    let tensor<u32, [size T]> ids ← tensor<u32, [size T]> {}
+    mut tensor<f32, [size T, size D]> out ← tf32[size T, size D] {}
+    rows(table, ids, mut out)
+    console.out ⇇ "§\n"(out.shape())
+}
+
++++ text stdout
+[0, 3]

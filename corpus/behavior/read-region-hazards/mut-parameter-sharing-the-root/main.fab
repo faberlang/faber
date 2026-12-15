@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A by-value tensor read repeatedly in a function that also writes a mut
+# tensor parameter: when the caller passes one tensor at both positions, the
+# later reads see the write.
+fn leaf(tensor<i32, [2, 3]> t, i32 j) → i32 {
+    return t[[0, j]]
+}
+
+fn both(tensor<i32, [2, 3]> t, mut tensor<i32, [2, 3]> u, i32 j) → i32 {
+    let i32 a ← leaf(t, j)
+    u[[0, 0]] ← 9
+    return a + t[[0, 0]] + leaf(t, 0)
+}
+
+main {
+    let tensor<i32, [2, 3]> a ← [[1, 2, 3], [4, 5, 6]] ↦ tensor<i32, [2, 3]>
+    mut tensor<i32, [2, 3]> b ← [[1, 2, 3], [4, 5, 6]] ↦ tensor<i32, [2, 3]>
+    mut tensor<i32, [2, 3]> c ← [[1, 2, 3], [4, 5, 6]] ↦ tensor<i32, [2, 3]>
+    console.out ⇇ "§\n"(both(a, mut c, 1))
+    console.out ⇇ "§\n"(both(b, mut b, 1))
+}
+
++++ text stdout
+4
+20

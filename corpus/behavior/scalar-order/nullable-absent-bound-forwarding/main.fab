@@ -1,0 +1,41 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio retenta(textus s, textus ∪ nihil infimum vel nulla, textus ∪ nihil supremum vel nulla) → textus {
+    redde s
+}
+
+functio expurgata(textus s, textus ∪ nihil infimum vel nulla, textus ∪ nihil supremum vel nulla) → textus {
+    redde s
+}
+
+functio relay(textus ∪ nihil bound) → textus {
+    si bound ⊨ nihil {
+        redde retenta("hello", bound, bound)
+    }
+
+    redde "present"
+}
+
+functio relay_drop(textus ∪ nihil bound) → textus {
+    si bound ⊭ nihil {
+        redde "present"
+    }
+
+    redde expurgata("hello", bound, bound)
+}
+
+incipit {
+    console.out ⇇ "§\n"( relay(nulla))
+    console.out ⇇ "§\n"( relay_drop(nulla))
+}
+
++++ text stdout
+hello
+hello

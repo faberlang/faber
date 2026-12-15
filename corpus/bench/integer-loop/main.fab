@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Seed the checksum independently of the loop-carried remainder.
+main {
+    mut int x ← 0
+    mut int acc ← 231159235
+
+    for exclusive 2000 let i {
+        for exclusive 1000 let j {
+            x ← (x * 31 + j + i) % 100003
+            acc ← acc + x
+        }
+    }
+
+    console.out ⇇ "§\n"( acc)
+}
+
++++ text stdout
+100207051266

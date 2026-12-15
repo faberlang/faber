@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::mir_modular_word_runner_runs_explicit_conversion_in_both_directions"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+typus Verbum = modulus<u32>
+
+incipit {
+    sit u32 checked ← 4294967295
+    sit modulus<u32> word ← checked ↦ modulus<u32>
+    sit u32 roundTrip ← word ↦ u32
+    sit Verbum aliased ← checked ↦ Verbum
+    sit modulus<u32> next ← word + 1
+    sit Verbum wrapped ← aliased + 1
+    console.out ⇇ "§\n"(next)
+    console.out ⇇ "§\n"(roundTrip)
+    console.out ⇇ "§\n"(wrapped)
+}
+
++++ text stdout
+0
+4294967295
+0

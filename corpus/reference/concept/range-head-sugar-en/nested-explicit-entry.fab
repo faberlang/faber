@@ -1,0 +1,46 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
+canonical = false
+summary = "An inverted explicit inner walk evaluates its entry only when an implied outer walk enters."
+syntax = "for inclusive <end>, range <start> … <end> step <step> let <i>, <j> { ... }"
+related = ["for", "inclusive"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn bound() → int {
+    console.out ⇇ "§\n"("bound")
+    return -3
+}
+
+fn stride() → int {
+    console.out ⇇ "§\n"("step")
+    return 2
+}
+
+main {
+    for exclusive 0, reverse bound() … 0 step stride() let i, j {
+        console.out ⇇ "§\n"("unreached")
+    }
+
+    console.out ⇇ "§\n"("outer empty")
+
+    for inclusive 0, reverse bound() … 0 step stride() let i, j {
+        console.out ⇇ "§\n"(j)
+    }
+}
+
++++ text stdout
+outer empty
+bound
+step
+0
+-2

@@ -1,0 +1,36 @@
++++ toml
+origin = "issue 5613"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn sum_pair<decimal D>(D a, D b) → D {
+    return a + b
+}
+
+fn default_zero<decimal D = d64>() → D {
+    return 0.0
+}
+
+main {
+    let d64 a ← sum_pair<d64>(1.25, 2.75)
+    let decimal[2] b ← sum_pair<decimal[2]>(10.05, 0.95)
+    let decimal[32, 2] x ← 1.50
+    let decimal[32, 2] y ← 2.25
+    let decimal[32, 2] c ← sum_pair(x, y)
+    let d64 d ← default_zero() + 3.5
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(c)
+    console.out ⇇ "§\n"(d)
+}
+
++++ text stdout
+4
+11
+3.75
+3.5

@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::bare_field_literal_takes_the_class_cell_type"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus P {
+    varia numerus x = 0
+    varia numerus y = 0
+}
+
+functio f() → P {
+    redde _ { x = 1, y = 2 }
+}
+
+functio g(P p) → numerus {
+    redde p.x
+}
+
+incipit {
+    sit P p ← _ { x = 1 }
+    console.out ⇇ "§\n"(g(_ { x = 2, y = 3 }))
+    console.out ⇇ "§\n"(f().y)
+}

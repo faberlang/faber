@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/statica_test.rs::reference_to_top_level_fixum_rejects_the_fixum_itself"
+locale = "la"
+diagnostics = ["E1642"]
+
++++ faber
+sit numerus A ← 1
+fixum numerus N = A + 1

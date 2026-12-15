@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::numeric_list_glyphs_reject_scalars_and_mixed_elements"
+locale = "la"
+diagnostics = ["E1153"]
+
++++ faber
+functio mixed(lista<i32> a, lista<i64> b) → lista<i32> {
+    redde a ⊙ b
+}

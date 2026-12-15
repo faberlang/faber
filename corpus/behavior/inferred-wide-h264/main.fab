@@ -1,0 +1,127 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Encoder and serial: frame geometry, including the derived job count.
+class Geometry {
+    let int size
+    let int jobs
+    let bool too_many_blocks
+}
+
+fn geometry(int width, int height, int count) → Geometry {
+    return Geometry { size = width * height * 3 / 2, jobs = count * (width / 16) * (height / 16), too_many_blocks = width / 16 * (height / 16) ≻ 8192 }
+}
+
+# Encoder and serial: address a chroma sample within a planar frame.
+fn plane_index(int width, int height, int plane, int mb, int x, int y) → int {
+    let int mx ← mb % (width / 16)
+    let int my ← mb / (width / 16)
+    let int stride ← when plane ≡ 0 then width else width / 2
+    let int side ← when plane ≡ 0 then 16 else 8
+    let int base ← when plane ≡ 0 then 0 else width * height + (plane - 1) * (width * height / 4)
+    return base + (my * side + y) * stride + mx * side + x
+}
+
+fn read_sample(list<int> frame, int base, int my, int mx, int side, int stride, int x, int y) → int {
+    return frame[base + (my * side + y) * stride + mx * side + x]
+}
+
+fn put_sample(mut list<int> frame, int base, int my, int mx, int side, int stride, int x, int y, int sample) {
+    frame[base + (my * side + y) * stride + mx * side + x] ← sample
+}
+
+# Inter: address a reference sample with floor-divided motion offsets.
+fn inter_sample(list<int> reference, int base, int x, int y, int dx, int dy) → int {
+    return reference[base + (y + dy / 2 + 2) * 12 + x + dx / 2 + 2]
+}
+
+# Intra: address a chroma sample and round the DC predictor via a shift.
+fn intra_index(int base, int mb_y, int by, int dy, int c_width, int mb_x, int bx, int dx) → int {
+    return base + (mb_y * 8 + by * 4 + dy) * c_width + mb_x * 8 + bx * 4 + dx
+}
+
+fn dc_predict(int left, int top) → int {
+    return left + top + 4 ⇒ 3
+}
+
+# Transform: rounding, scaling, and the chroma DC inverse's two shifts.
+fn quantize(int magnitude, int scale, int qp) → int {
+    let int shift ← 15 + qp / 6
+    let int rounding ← 1 ⇐ shift - 1
+    return magnitude * scale + rounding ⇒ shift
+}
+
+fn inverse_dc(list<int> values, int scale, int qp) → list<int> {
+    mut list<int> out ← empty
+
+    for from values let value {
+        out.append(value * scale ⇐ qp / 6 ⇒ 1)
+    }
+
+    return out
+}
+
+fn dequantize(list<int> coeff, list<int> table, int qp) → list<int> {
+    mut list<int> out ← empty
+
+    for from coeff let value {
+        out.append(value * table[qp % 6 * 3] ⇐ qp / 6)
+    }
+
+    return out
+}
+
+# Clip generation: mask the low bits of the accumulated coordinates.
+fn background(int base, int x, int y, int frame) → int {
+    return (base + (x + y + frame ∧ 15)).minimum(235)
+}
+
+main {
+    let Geometry shape ← geometry(32, 48, 7)
+    console.out ⇇ "§\n"(shape.size)
+    console.out ⇇ "§\n"(shape.jobs)
+    console.out ⇇ "§\n"(shape.too_many_blocks)
+    console.out ⇇ "§\n"(geometry(4096, 4096, 1).too_many_blocks)
+    console.out ⇇ "§\n"(plane_index(32, 48, 2, 3, 2, 1))
+    mut list<int> frame ← [0, 0, 0, 0, 0, 0, 0]
+    put_sample(mut frame, 1, 0, 1, 2, 4, 1, 0, 42)
+    console.out ⇇ "§\n"(frame[4])
+    put_sample(mut frame, 1, 9223372036854775807, -9223372036854775807, 16, 1, 1, 1, 99)
+    console.out ⇇ "§\n"(read_sample(frame, 1, 9223372036854775807, -9223372036854775807, 16, 1, 1, 1))
+    console.out ⇇ "§\n"(inter_sample(frame, 0, 3, 0, -1, -3))
+    console.out ⇇ "§\n"(intra_index(500, 2, 1, 3, 32, 1, 1, 2))
+    console.out ⇇ "§\n"(dc_predict(1020, 1016))
+    console.out ⇇ "§\n"(quantize(301, 13107, 24))
+    console.out ⇇ "§\n"(inverse_dc([-17], 16, 25)[0])
+    console.out ⇇ "§\n"(inverse_dc([-5], 3, 0)[0])
+    console.out ⇇ "§\n"(dequantize([-17], [10, 11, 12, 13], 25)[0])
+    console.out ⇇ "§\n"(background(223, -5, 2, -7))
+    console.out ⇇ "§\n"(background(234, -5, 2, -7))
+}
+
++++ text stdout
+2304
+42
+false
+true
+2074
+42
+99
+42
+1250
+255
+8
+-2176
+-8
+-3536
+229
+235

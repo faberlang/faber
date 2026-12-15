@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel floor_i64(tensor<f32, [6]> a, mut tensor<i64, [6]> out) → void {
+    for from a at [i] thread lane let x {
+        out[i] ← x ↦ i64 via floor ⊥ 99
+    }
+}
+
+main {
+    mut tensor<f32, [6]> a ← tensor<f32, [6]> {}
+    a[0] ← -0.25
+    a[1] ← 1.75
+    a[2] ← 9223371487098961920.0
+    a[3] ← 9223372036854775808.0
+    a[4] ← -9223372036854775808.0
+    a[5] ← -9223373136366403584.0
+    mut tensor<i64, [6]> out ← tensor<i64, [6]> {}
+    floor_i64(a, mut out)
+
+    for exclusive 6 let i {
+        console.out ⇇ "§\n"(out[i])
+    }
+}
+
++++ text stdout
+-1
+1
+9223371487098961920
+99
+-9223372036854775808
+99

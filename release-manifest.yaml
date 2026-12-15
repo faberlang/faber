@@ -1,0 +1,40 @@
+schemaVersion: "1"
+manifestName: faber-release
+preparedAt: 2026-12-12
+releaseIntent:
+  component: faber
+  version: "1.37.0"
+  channel: candidate
+  line: 1.x
+pinnedInputs:
+  source:
+    - name: faber
+      commit: b839392ac7947e45a24a80cd72f692a575a89c82
+    - name: radix
+      commit: b839392ac7947e45a24a80cd72f692a575a89c82
+  packs:
+    - name: launcher
+      component: faber
+      version: "1.37.0"
+      digest: sha256:bfd33d83c756bb44e18b1dd1891711986ae16851027df9c37c973a0d1ee9c817
+      compatibility: faber 1.x
+      license: MIT
+      destination: bin/faber
+versionSources:
+  - component: faber
+    manifest: crates/faber/Cargo.toml
+    version: "1.37.0"
+  - component: radix
+    manifest: crates/radix/Cargo.toml
+    version: "0.84.0"
+exclusions:
+  - component: faber
+    path: crates/radix-hygiene
+    reason: not release-aligned; stays 0.1.0
+  - component: radix
+    path: crates/radix-hygiene
+    reason: not release-aligned; stays 0.1.0
+publication:
+  releaseTag: faber-v1.37.0
+  host: faberlang/releases
+  advancesGlobalLatest: false

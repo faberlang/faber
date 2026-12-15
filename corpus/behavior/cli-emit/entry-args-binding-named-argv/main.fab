@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
+[case]
+args = ["--verbose"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The entry's args binding is an ordinary name: the body reads the options
+# through it.
+@ cli { name = "argv-test" }
+@ option { binding = verbose, short = "v", long = "verbose", type = bool }
+main args argv {
+    if argv.verbose {
+        console.out ⇇ "§\n"("verbose")
+    }
+
+    console.out ⇇ "§\n"(argv.verbose)
+}
+
++++ text stdout
+verbose
+true

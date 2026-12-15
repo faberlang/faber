@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/faber/tests/clif_jit_parity_regression_test.rs::small_unwrap_and_open_integer_programs_preserve_output_and_abort"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn take(value v) → inf {
+    return v ↦ inf ⊥ (-1)
+}
+
+main {
+    let inf small ← 7
+    let inf big ← 18446744073709551616
+    console.out ⇇ "§\n"(take(small ↦ value))
+    console.out ⇇ "§\n"(take(big ↦ value))
+    console.out ⇇ "§\n"(take(3.0 ↦ value))
+}
+
++++ text stdout
+7
+18446744073709551616
+-1

@@ -1,0 +1,71 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Point {
+    let int x
+    let int y
+}
+
+fn fallback() → Point {
+    console.out ⇇ "§\n"("fallback")
+    return Point { x = 7, y = 8 }
+}
+
+fn choose(Point ∪ none p) → Point {
+    return p coalesce fallback()
+}
+
+fn makePoint(bool present) → Point ∪ none {
+    if present {
+        return Point { x = 11, y = 12 }
+    }
+
+    return null
+}
+
+main {
+    let Point ∪ none present ← Point { x = 2, y = 3 }
+    let Point ∪ none absent ← null
+    let Point a ← choose(present)
+    console.out ⇇ "§\n"(a.x)
+    console.out ⇇ "§\n"(a.y)
+    let Point b ← choose(absent)
+    console.out ⇇ "§\n"(b.x)
+    console.out ⇇ "§\n"(b.y)
+    mut Point ∪ none changing ← copy present
+    changing ← null
+    let Point c ← choose(changing)
+    console.out ⇇ "§\n"(c.x)
+    changing ← Point { x = 9, y = 10 }
+    let Point d ← choose(changing)
+    console.out ⇇ "§\n"(d.x)
+    console.out ⇇ "§\n"(d.y)
+    let Point e ← choose(makePoint(true))
+    console.out ⇇ "§\n"(e.x)
+    console.out ⇇ "§\n"(e.y)
+    let Point f ← choose(makePoint(false))
+    console.out ⇇ "§\n"(f.x)
+    console.out ⇇ "§\n"(f.y)
+}
+
++++ text stdout
+2
+3
+fallback
+7
+8
+fallback
+7
+9
+10
+11
+12
+fallback
+7
+8

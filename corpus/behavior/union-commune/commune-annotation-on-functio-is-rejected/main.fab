@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_commune_test.rs::commune_annotation_on_functio_is_rejected"
+locale = "la"
+diagnostics = ["E1463"]
+
++++ faber
+@ commune
+functio f() → vacuum {
+}

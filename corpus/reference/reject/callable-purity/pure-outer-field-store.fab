@@ -1,0 +1,29 @@
++++ toml
+embed = true
+term = "purus"
+kind = "reject"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "A pure closure cannot store to a field of a binding captured from an enclosing scope."
+syntax = "fn () capture pure → int { c.value ← 11 }"
+related = ["purus"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0980"
+
+[case.expect]
+check_only = true
+
++++ faber
+class Holder {
+    mut int value
+}
+
+main {
+    mut Holder c ← Holder { value = 10 }
+    let () capture pure → int read ← fn () capture pure → int {
+        c.value ← 11
+        return c.value
+    }
+}

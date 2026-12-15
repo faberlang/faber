@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_traps_a_vector_lane_only_at_the_element_store"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "does not fit in `i8` (collection element)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit vector<i8, [2]> low ← [-128, 1] ↦ vector<i8, [2]>
+    console.out ⇇ "§\n"(-low)
+}

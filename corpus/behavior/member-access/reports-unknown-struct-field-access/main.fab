@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::reports_unknown_struct_field_access"
+locale = "la"
+diagnostics = ["E0548"]
+
++++ faber
+importa ex "norma:console"
+
+genus S { varia numerus f } incipit { sit S s console.out ⇇ "§\n"(s.g) }

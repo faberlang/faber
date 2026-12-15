@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer overflow"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn overflow(int x) → int {
+    let int result ← x * 3 + 1
+    return result
+}
+
+main {
+    console.out ⇇ "§\n"(overflow(9223372036854775807))
+}

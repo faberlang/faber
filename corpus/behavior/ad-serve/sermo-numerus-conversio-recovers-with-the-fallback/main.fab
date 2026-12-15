@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::sermo_to_numerus_recovery_uses_fallback"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "a sermo numerus conversio recovers with the fallback" {
+    proba "non-numeric echo falls back to zero" {
+        sit numerus value ← ad 'runtime:echo' ("non-numeric") ↦ numerus ⊥ 0
+        adfirma value ≡ 0
+    }
+}

@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/inf_type_test.rs::a_prefixed_inf_name_is_an_ordinary_identifier"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit numerus linf ← 1
+    sit numerus sinf ← 2
+    console.out ⇇ "§\n"(linf + sinf)
+}

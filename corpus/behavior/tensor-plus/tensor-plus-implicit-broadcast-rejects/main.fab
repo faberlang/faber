@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_plus_test.rs::tensor_plus_implicit_broadcast_rejects"
+locale = "la"
+diagnostics = ["E0899"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+  sit tf32[2] a ← vacua
+  sit tf32[2, 1] b ← vacua
+  sit tf32[2, 2] c ← a + b
+  console.out ⇇ "§\n"( c.longitudo())
+}

@@ -1,0 +1,8 @@
++++ toml
+locale = "he"
+
++++ faber
+# Fault: use of an undeclared name (SEM001 unknown_identifier).
+ראשי {
+  הדפס משתנה_חסר
+}

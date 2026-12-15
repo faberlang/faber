@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::verte_ascription_rejects_float_literal_into_integer"
+locale = "la"
+diagnostics = ["E1392"]
+
++++ faber
+incipit { sit numerus n ← 3.0 ∷ numerus }

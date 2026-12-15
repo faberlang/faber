@@ -1,0 +1,36 @@
+# Migration for open issues labeled before this workflow was enabled:
+# Run in bash with gh authenticated to the target repository (actions:write and
+# issues:read). Review the list first; dispatching twice starts duplicate runs.
+#   repo=OWNER/REPO
+#   gh api --paginate "repos/$repo/issues?state=open&labels=status%3Aplan&per_page=100" --jq '.[] | select(.pull_request == null) | .number'
+#   set -o pipefail
+#   gh api --paginate "repos/$repo/issues?state=open&labels=status%3Aplan&per_page=100" --jq '.[] | select(.pull_request == null) | .number' |
+#     while IFS= read -r issue; do
+#       gh workflow run status-plan.yml --repo "$repo" -f "issue=$issue" || exit 1
+#     done
+# Check the workflow runs for failures; rerunning the whole command redispatches
+# every still-labeled issue, so dispatch only failed or missed issue numbers.
+name: Status Plan
+run-name: "Status Plan #${{ github.event_name == 'issues' && github.event.issue.number || inputs.issue }}"
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number
+        required: true
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  plan:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.label.name == 'status:plan' && github.event.issue.pull_request == null && github.event.issue.state == 'open')
+    uses: faberlang/.github/.github/workflows/org-status-plan.yml@main
+    secrets: inherit
+    with:
+      issue: ${{ github.event_name == 'issues' && format('{0}', github.event.issue.number) || inputs.issue }}

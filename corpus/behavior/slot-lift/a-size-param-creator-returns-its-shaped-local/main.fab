@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/slot_pin_run_test.rs::size_type_tn5_creator_return_shape_runs"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A callee returning an [H, W]-shaped local against a declared
+# `→ tf32[H, W]` runs; the failure mode this retires is
+# `invalid MIR: return type mismatch`.
+fn make<size H, size W>() → tf32[H, W] {
+    mut tf32[H, W] out ← tf32[H, W] {}
+    out[[0, 0]] ← 7.5
+    return out
+}
+
+main {
+    let tf32[2, 3] a ← make<size 2, size 3>()
+    console.out ⇇ "§\n"(a.shape().get(0))
+    console.out ⇇ "§\n"(a.shape().get(1))
+    console.out ⇇ "§\n"(a.flatten())
+}
+
++++ text stdout
+2
+3
+[7.5, 0.0, 0.0, 0.0, 0.0, 0.0]

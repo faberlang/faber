@@ -1,0 +1,284 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Row operations at run-time extents. `rms_norm(axis 1)` and
+# `layer_norm(axis 1)` over a rank-2 tensor, and over a rank-1 vector (axis 0),
+# and `softmax()` over a rank-3 tensor (the leading axes fold into rows), all
+# with run-time sizes and a run-time scalar epsilon, written into a `mut` output
+# and returned. The same compiled kernels run at two run-time shapes each
+# ([3, 5] and [4, 64]; [7] and [96]; [2, 3, 5] and [3, 4, 64]), and every
+# element is checked against an f64 recompute on the host within
+# abs <= 1e-5 + 1e-4 * abs(want). Prints the count of elements outside that
+# tolerance. Run on `--device cpu` and `--device metal`.
+@ kernel
+@ public
+fn fill_gamma<size C>(mut tensor<f32, [C]> g) → void {
+    for from g at [c] thread lane let old {
+        g[[c]] ← (c % 7 ↦ f32) * 0.25 + 0.5
+    }
+}
+
+@ kernel
+@ public
+fn rms_into<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, f32 eps, mut tensor<f32, [R, C]> o) → void {
+    o ⇇ x.rms_norm(axis 1, eps, g)
+}
+
+@ kernel
+@ public
+fn rms_returned<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, f32 eps) → tensor<f32, [R, C]> {
+    return x.rms_norm(axis 1, eps, g)
+}
+
+@ kernel
+@ public
+fn layer_into<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, f32 eps, mut tensor<f32, [R, C]> o) → void {
+    o ⇇ x.layer_norm(axis 1, eps, g)
+}
+
+@ kernel
+@ public
+fn layer_returned<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, f32 eps) → tensor<f32, [R, C]> {
+    return x.layer_norm(axis 1, eps, g)
+}
+
+@ kernel
+@ public
+fn rms_vector<size C>(tensor<f32, [C]> x, tensor<f32, [C]> g, f32 eps, mut tensor<f32, [C]> o) → void {
+    o ⇇ x.rms_norm(axis 0, eps, g)
+}
+
+@ kernel
+@ public
+fn layer_vector<size C>(tensor<f32, [C]> x, tensor<f32, [C]> g, f32 eps, mut tensor<f32, [C]> o) → void {
+    o ⇇ x.layer_norm(axis 0, eps, g)
+}
+
+@ kernel
+@ public
+fn soft_into<size B, size R, size C>(tensor<f32, [B, R, C]> x, mut tensor<f32, [B, R, C]> o) → void {
+    o ⇇ x.softmax()
+}
+
+@ kernel
+@ public
+fn soft_returned<size B, size R, size C>(tensor<f32, [B, R, C]> x) → tensor<f32, [B, R, C]> {
+    return x.softmax()
+}
+
+# One row's elements against the f64 recompute. `form` 0 is RMS norm, 1 is
+# layer norm, 2 is softmax; `want` for one element is built from the row's
+# statistics.
+fn want_of(f64 v, f64 gc, f64 mean, f64 rms, f64 inv, f64 top, f64 total, int form) → f64 {
+    if form ≡ 0 then return v * rms * gc
+
+    if form ≡ 1 then return (v - mean) * inv * gc
+
+    return (v - top).exp() / total
+}
+
+fn check2<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, tensor<f32, [R, C]> o, int form) → int {
+    mut int bad ← 0
+
+    for exclusive R let r {
+        mut f64 sum ← 0.0
+        mut f64 sumsq ← 0.0
+
+        for exclusive C let c {
+            let f64 v ← x[[r, c]] ↦ f64
+            sum ← sum + v
+            sumsq ← sumsq + v * v
+        }
+
+        let f64 n ← C ↦ f64
+        let f64 mean ← sum / n
+        mut f64 centered ← 0.0
+
+        for exclusive C let c {
+            let f64 v ← x[[r, c]] ↦ f64
+            centered ← centered + (v - mean) * (v - mean)
+        }
+
+        let f64 rms ← 1.0 / (sumsq / n + 0.00001).sqrt()
+        let f64 inv ← 1.0 / (centered / n + 0.00001).sqrt()
+
+        for exclusive C let c {
+            let f64 want ← want_of(x[[r, c]] ↦ f64, g[[c]] ↦ f64, mean, rms, inv, 0.0, 1.0, form)
+
+            if ((o[[r, c]] ↦ f64) - want).abs() ≻ 0.00001 + 0.0001 * want.abs() {
+                bad ← bad + 1
+            }
+        }
+    }
+
+    return bad
+}
+
+fn check1<size C>(tensor<f32, [C]> x, tensor<f32, [C]> g, tensor<f32, [C]> o, int form) → int {
+    mut int bad ← 0
+    mut f64 sum ← 0.0
+    mut f64 sumsq ← 0.0
+
+    for exclusive C let c {
+        let f64 v ← x[[c]] ↦ f64
+        sum ← sum + v
+        sumsq ← sumsq + v * v
+    }
+
+    let f64 n ← C ↦ f64
+    let f64 mean ← sum / n
+    mut f64 centered ← 0.0
+
+    for exclusive C let c {
+        let f64 v ← x[[c]] ↦ f64
+        centered ← centered + (v - mean) * (v - mean)
+    }
+
+    let f64 rms ← 1.0 / (sumsq / n + 0.00001).sqrt()
+    let f64 inv ← 1.0 / (centered / n + 0.00001).sqrt()
+
+    for exclusive C let c {
+        let f64 want ← want_of(x[[c]] ↦ f64, g[[c]] ↦ f64, mean, rms, inv, 0.0, 1.0, form)
+
+        if ((o[[c]] ↦ f64) - want).abs() ≻ 0.00001 + 0.0001 * want.abs() {
+            bad ← bad + 1
+        }
+    }
+
+    return bad
+}
+
+fn check_softmax<size B, size R, size C>(tensor<f32, [B, R, C]> x, tensor<f32, [B, R, C]> o) → int {
+    mut int bad ← 0
+
+    for exclusive B let b {
+        for exclusive R let r {
+            mut f64 top ← -1.0e30
+
+            for exclusive C let c {
+                let f64 v ← x[[b, r, c]] ↦ f64
+
+                if v ≻ top {
+                    top ← v
+                }
+            }
+
+            mut f64 total ← 0.0
+
+            for exclusive C let c {
+                total ← total + ((x[[b, r, c]] ↦ f64) - top).exp()
+            }
+
+            for exclusive C let c {
+                let f64 want ← ((x[[b, r, c]] ↦ f64) - top).exp() / total
+
+                if ((o[[b, r, c]] ↦ f64) - want).abs() ≻ 0.00001 + 0.0001 * want.abs() {
+                    bad ← bad + 1
+                }
+            }
+        }
+    }
+
+    return bad
+}
+
+fn cell(int i, int j, int k) → f32 {
+    return ((i * 5 + j * 7 + k * 3) % 11 ↦ f32) * 0.25 - 1.0
+}
+
+fn run_rows(int r, int c) → void {
+    let size SR ← r
+    let size SC ← c
+    mut tensor<f32, [size SR, size SC]> x ← tf32[size SR, size SC] {}
+
+    for exclusive r let i {
+        for exclusive c let j {
+            x[[i, j]] ← cell(i, 0, j)
+        }
+    }
+
+    mut tensor<f32, [size SC]> g ← tf32[size SC] {}
+    fill_gamma(mut g)
+    mut tensor<f32, [size SR, size SC]> a ← tf32[size SR, size SC] {}
+    rms_into(x, g, 0.00001, mut a)
+    console.out ⇇ "§\n"(check2(x, g, a, 0))
+    let tensor<f32, [size SR, size SC]> b ← rms_returned(x, g, 0.00001)
+    console.out ⇇ "§\n"(check2(x, g, b, 0))
+    mut tensor<f32, [size SR, size SC]> d ← tf32[size SR, size SC] {}
+    layer_into(x, g, 0.00001, mut d)
+    console.out ⇇ "§\n"(check2(x, g, d, 1))
+    let tensor<f32, [size SR, size SC]> e ← layer_returned(x, g, 0.00001)
+    console.out ⇇ "§\n"(check2(x, g, e, 1))
+}
+
+fn run_vector(int c) → void {
+    let size SC ← c
+    mut tensor<f32, [size SC]> x ← tf32[size SC] {}
+
+    for exclusive c let j {
+        x[[j]] ← cell(1, 0, j)
+    }
+
+    mut tensor<f32, [size SC]> g ← tf32[size SC] {}
+    fill_gamma(mut g)
+    mut tensor<f32, [size SC]> a ← tf32[size SC] {}
+    rms_vector(x, g, 0.00001, mut a)
+    console.out ⇇ "§\n"(check1(x, g, a, 0))
+    mut tensor<f32, [size SC]> d ← tf32[size SC] {}
+    layer_vector(x, g, 0.00001, mut d)
+    console.out ⇇ "§\n"(check1(x, g, d, 1))
+}
+
+fn run_batched(int b, int r, int c) → void {
+    let size SB ← b
+    let size SR ← r
+    let size SC ← c
+    mut tensor<f32, [size SB, size SR, size SC]> x ← tf32[size SB, size SR, size SC] {}
+
+    for exclusive b let i {
+        for exclusive r let j {
+            for exclusive c let k {
+                x[[i, j, k]] ← cell(i, j, k)
+            }
+        }
+    }
+
+    mut tensor<f32, [size SB, size SR, size SC]> a ← tf32[size SB, size SR, size SC] {}
+    soft_into(x, mut a)
+    console.out ⇇ "§\n"(check_softmax(x, a))
+    let tensor<f32, [size SB, size SR, size SC]> d ← soft_returned(x)
+    console.out ⇇ "§\n"(check_softmax(x, d))
+}
+
+main {
+    run_rows(3, 5)
+    run_rows(4, 64)
+    run_vector(7)
+    run_vector(96)
+    run_batched(2, 3, 5)
+    run_batched(3, 4, 64)
+}
+
++++ text stdout
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0

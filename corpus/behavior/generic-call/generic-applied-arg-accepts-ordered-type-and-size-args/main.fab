@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::generic_applied_arg_accepts_ordered_type_and_size_args"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+typus Box<T, magnitudo N> = vector<T, [N]>
+functio concrete(Box<fractus, 3> value) → Box<fractus, 3> {
+    redde value
+}
+
+incipit { tacet }

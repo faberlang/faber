@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+term = "generis"
+kind = "reject"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "SEM010:static_call_forbidden: a static caller cannot call an unlabeled chain that allocates."
+syntax = "fn invoke(string name) static → string { return middle(name) }"
+related = ["generis"]
+no_expected = "rejects"
+diagnostics = ["E1810"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn allocate(string name) → string {
+    return "hi, §"(name)
+}
+
+fn middle(string name) → string {
+    return allocate(name)
+}
+
+fn invoke(string name) static → string {
+    return middle(name)
+}
+
+main {}

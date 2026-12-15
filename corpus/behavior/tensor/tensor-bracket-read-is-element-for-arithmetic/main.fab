@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_bracket_test.rs::tensor_bracket_read_is_element_for_arithmetic"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio plus(tf32[16] input, numerus id) → f32 {
+    redde input[id] + 1.0
+}

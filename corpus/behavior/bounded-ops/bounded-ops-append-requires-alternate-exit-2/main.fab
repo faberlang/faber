@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/bounded_ops_test.rs::bounded_ops_append_requires_alternate_exit"
+locale = "la"
+diagnostics = ["E1137"]
+
++++ faber
+importa ex "norma:console"
+
+functio grow() → vacuum {
+    varia textus raw ← "ab"
+    varia textus[8] t ← raw ↦ textus[8]
+    t.appende('c')
+}
+
+incipit {
+    console.out ⇇ "§\n"(0)
+}

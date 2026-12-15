@@ -1,0 +1,65 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/kernel_arg_exclusivity_test.rs::an_independent_copy_beside_the_writable_original_stays_legal"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ kernel
+@ public
+fn k_read_write(mut tf32[2, 2] a, tf32[2, 2] b) → void {
+    a ⇇ b
+}
+
+@ kernel
+@ public
+fn k_write_read(tf32[2, 2] a, mut tf32[2, 2] b) → void {
+    b ⇇ a
+}
+
+@ kernel
+@ public
+fn k_read_read(tf32[2, 2] a, tf32[2, 2] b) → void {
+    let f32 v ← a[[0, 0]] + b[[0, 0]]
+}
+
+@ kernel
+@ public
+fn k_two_writable(mut tf32[2, 2] a, mut tf32[2, 2] b) → void {
+    a ⇇ b
+}
+
+@ kernel
+@ public
+fn k_own_read(own tf32[2, 2] a, tf32[2, 2] b) → void {
+    let f32 v ← a[[0, 0]] + b[[0, 0]]
+}
+
+@ kernel
+@ public
+fn k_two_own(own tf32[2, 2] a, own tf32[2, 2] b) → void {
+    let f32 v ← a[[0, 0]] + b[[0, 0]]
+}
+
+@ kernel
+@ public
+fn k_writable_scalar(mut tf32[2, 2] a, i32 n) → void {
+    let f32 v ← (n ↦ f32) + a[[0, 0]]
+}
+
+fn host_read_write(mut tf32[2, 2] a, tf32[2, 2] b) → void {
+    a ⇇ b
+}
+
+fn host_write_read(tf32[2, 2] a, mut tf32[2, 2] b) → void {
+    b ⇇ a
+}
+
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    mut tf32[2, 2] g ← flat ↦ tensor<f32, [2, 2]>
+    mut tf32[2, 2] fresh ← flat ↦ tensor<f32, [2, 2]>
+    mut tf32[2, 2] dup ← copy g
+    k_read_write(mut g, dup)
+}

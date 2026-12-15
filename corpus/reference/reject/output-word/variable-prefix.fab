@@ -1,0 +1,14 @@
++++ toml
+embed = true
+term = "output-word-variable-prefix"
+kind = "reject"
+category = "identifier"
+grammar = ["nota_stmt"]
+locale = "en"
+diagnostics = ["E0507"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main { let string print ← "a" print print }

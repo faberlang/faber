@@ -1,0 +1,26 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit numerus one ← 1
+    console.out ⇇ "§\n"(one ⇐ 63)
+    sit lista<modulus<u64>> values ← [18446744073709551614, 1]
+    console.out ⇇ "§\n"(values.summa())
+    varia saturatus<u64> top ← 18446744073709551615
+    sit saturatus<u64> r ← top - 5 + 3
+    console.out ⇇ "§\n"(r)
+    sit u64 max ← 18446744073709551615
+    console.out ⇇ "§\n"(max + max)
+}
+
++++ text stdout
+9223372036854775808
+18446744073709551615
+18446744073709551613
+36893488147419103230

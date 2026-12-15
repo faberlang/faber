@@ -1,0 +1,38 @@
++++ toml
+origin = "crates/faber/tests/run_default_engine_test.rs::strict_jit_passes_a_class_argument_to_a_size_generic_helper"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+
+class Scratch {
+    let f32 value
+}
+
+fn read<size N>(Scratch s, tensor<f32, [N]> dom) → f32 {
+    return s.value
+}
+
+main {
+    let tensor<f32, [4]> dom ← tf32[4] {}
+    mut tensor<f32, [4]> out ← tf32[4] {}
+    fill(dom, mut out)
+    let Scratch s ← Scratch { value = 3.5 }
+    console.out ⇇ "§\n"(read(s, dom))
+    console.out ⇇ "§\n"(out[[0]])
+}
+
++++ text stdout
+3.5
+1.0

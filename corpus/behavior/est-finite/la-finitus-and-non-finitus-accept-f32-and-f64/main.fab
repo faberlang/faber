@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/est_finite_test.rs::la_finitus_and_non_finitus_accept_f32_and_f64"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio classifica(f64 valor) → bivalens {
+    redde valor.abs() ≺ ∞
+}
+
+functio classifica32(f32 valor) → bivalens {
+    redde valor.abs() ≺ ∞
+}
+
+functio reice(f64 valor) → bivalens {
+    redde ¬ (valor.abs() ≺ ∞)
+}
+
+functio reice32(f32 valor) → bivalens {
+    redde ¬ (valor.abs() ≺ ∞)
+}
+
+incipit {
+    tacet
+}

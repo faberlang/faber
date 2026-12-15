@@ -1,0 +1,20 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit = 70
+stderr_contains = "128 does not fit in `i8` (declaration of `q`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# The value-form division twin computes in the exact carrier; only the
+# declaration store checks the narrow slot.
+incipit {
+    sit i8 min8 ← -128
+    sit i8 q ← min8.divisa(-1)
+    console.out ⇇ "§\n"(q)
+}

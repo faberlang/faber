@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_commune_test.rs::commune_field_on_genus_is_rejected"
+locale = "la"
+diagnostics = ["E1463"]
+
++++ faber
+importa ex "norma:console"
+
+genus Box {
+    @ commune
+    varia textus message
+}
+
+incipit {
+    console.out ⇇ "§\n"(1)
+}

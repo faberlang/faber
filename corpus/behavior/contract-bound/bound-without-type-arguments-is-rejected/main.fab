@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/contract_bound_test.rs::bound_without_type_arguments_is_rejected"
+locale = "la"
+diagnostics = ["E0892"]
+
++++ faber
+implendum Comparabile<T> {
+    functio confer(T alius) → numerus
+}
+
+functio f<T implet Comparabile>(T a) → T { redde a }

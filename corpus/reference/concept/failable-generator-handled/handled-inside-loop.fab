@@ -1,0 +1,57 @@
++++ toml
+embed = true
+term = "failable generator handled inside loop"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "redde_stmt", "iace_stmt", "si_stmt", "fac_stmt", "cape_clause", "fixum_decl", "type_annotation", "owned_type", "base_type", "comparison", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "scriptum_expr", "nota_stmt", "callable_posture", "itera_stmt", "range_expr", "cede_stmt"]
+category = "error"
+canonical = false
+summary = "A handled block inside a failable-generator loop body returns its failure to its own handler, not to the generator consumer."
+syntax = "fn <name>(<params>) generator → <type> ⇥ <error-type> <block>  |  for from <generator-call> let <x> { do { … } catch e { … } }"
+related = ["functio", "⇥", "fac", "cape", "yield"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A handled block inside a failable-generator consumer loop body: the
+# failure inside the handled block leaves through that block's own handler
+# and iteration continues with the next element.
+
+fn gen(int n) generator → int ⇥ string {
+    for exclusive n let i {
+        yield i
+    }
+}
+
+fn risky(int n) → int ⇥ string {
+    if n ≡ 2 {
+        throw "two"
+    }
+
+    return n * 10
+}
+
+main {
+    do {
+        for from gen(4) let x {
+            do {
+                console.out ⇇ "§\n"(risky(x))
+            }
+            catch e {
+                console.out ⇇ "§\n"("caught §"(e))
+            }
+        }
+    }
+    catch e {
+        console.out ⇇ "§\n"("outer §"(e))
+    }
+}
+
++++ text stdout
+0
+10
+caught two
+30

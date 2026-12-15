@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
++++ faber
+# The declaring module: a public class with a sized list field and a public
+# alias of a sized list. The size fact travels with the exported
+# types. The length-range form is proved in the radix-program interface tests:
+# only the runner and Rust targets accept it yet.
+
+@ public
+class Block {
+    let int scale
+    let list<int, [4]> qs
+}
+
+@ public
+type Quad = list<int, [4]>
+
+@ public
+fn quad_sum(Quad q) → int {
+    return q[0] + q[1] + q[2] + q[3]
+}

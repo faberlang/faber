@@ -1,0 +1,44 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel copy_u16(tensor<u16, [5]> src, mut tensor<u16, [5]> dst) → void {
+    for from src at [i] thread lane let v {
+        dst[[i]] ← v
+    }
+}
+
+@ public
+kernel copy_i16(tensor<i16, [5]> src, mut tensor<i16, [5]> dst) → void {
+    for from src at [i] thread lane let v {
+        dst[[i]] ← v
+    }
+}
+
+main {
+    let list<u16> us ← [0, 1, 32768, 65534, 65535]
+    let list<i16> ss ← [-32768, -1, 0, 1, 32767]
+    let tensor<u16, [5]> u ← us ↦ tensor<u16, [5]>
+    let tensor<i16, [5]> s ← ss ↦ tensor<i16, [5]>
+    mut tensor<u16, [5]> ud ← tensor<u16, [5]> {}
+    mut tensor<i16, [5]> sd ← tensor<i16, [5]> {}
+    copy_u16(u, mut ud)
+    copy_i16(s, mut sd)
+
+    for exclusive 5 let i {
+        console.out ⇇ "§\n"("§ §"(ud[[i]], sd[[i]]))
+    }
+}
+
++++ text stdout
+0 -32768
+1 -1
+32768 0
+65534 1
+65535 32767

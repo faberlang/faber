@@ -1,0 +1,73 @@
++++ toml
+embed = true
+term = "fac"
+explains = ["fac"]
+kind = "keyword"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "fac_stmt", "cape_clause", "si_stmt", "arm", "iace_stmt", "iace_expr", "assignment", "place", "comparison", "equality", "equality_tail", "additive_expr", "call_expr", "call_suffix", "member_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["fac_stmt", "cape_clause"]
+category = "error"
+canonical = true
+summary = "Starts a scoped breakable block, optionally with an error handler."
+syntax = "fac <block> [cape <name> <block>]"
+aliases = ["do"]
+related = ["itera", "cape", "clausura", "perge"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+\texttt{do \{ B \}} is a scoped, breakable block: it runs $B$ once and
+completes. A \texttt{break} in $B$ leaves the block early. Adding
+\texttt{catch e \{ H \}} closes the block's error channel: a throw out of $B$
+ends $B$ and runs $H$ with the thrown value.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Use \texttt{do \{ ... \} catch e \{ ... \}} for statement-level
+        recovery when a failable call must be handled locally.
+  \item Put the block inside a loop for per-iteration recovery, so one
+        failing item does not stop the others.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Expecting \texttt{do} to repeat:} it runs once.
+  \item \textbf{Using \texttt{continue} in a plain \texttt{do} block
+        (\texttt{E1510}):} \texttt{continue} needs a loop; \texttt{break}
+        alone may leave the block.
+  \item \textbf{Leaving a failable call outside any handler
+        (\texttt{E1137}):} wrap it in \texttt{do} / \texttt{catch}, give it
+        \texttt{⊥ default}, or declare \texttt{⇥ E}.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+main {
+    do {
+        console.out ⇇ "§\n"("Block executed successfully")
+    }
+    catch err {
+        console.out ⇇ "§\n"("Caught error: §"(err.nuntius))
+    }
+
+    mut int attempts ← 0
+
+    do {
+        attempts ← attempts + 1
+        console.out ⇇ "§\n"("Attempt §"(attempts))
+
+        if attempts ≡ 2 {
+            throw "Simulated failure"
+        }
+    }
+    catch err {
+        console.out ⇇ "§\n"("Failed on attempt §: §"(attempts, err.nuntius))
+    }
+}
+
++++ text stdout
+Block executed successfully
+Attempt 1

@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
++++ faber
+fn add(int a, int b) → int {
+    return a + b
+}
+
+fn factorial(int n) → int {
+    if n ≼ 1 then return 1
+
+    return n * factorial(n - 1)
+}
+
+main {
+    let int s ← add(20, 22)
+    let int f ← factorial(6)
+    print s
+    print f
+}

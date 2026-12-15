@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+
++++ faber
+fn width(int x) → int {
+    switch x {
+        case 1, 2, 3 {
+            return 2
+        }
+        default {
+            return 0
+        }
+    }
+}

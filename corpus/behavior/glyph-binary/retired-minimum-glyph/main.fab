@@ -1,0 +1,8 @@
++++ toml
+origin = "retired minimum glyph recovery"
+diagnostics = ["E0400"]
+
++++ faber
+fn retired(int value) → int {
+    return value ⤓ 0
+}

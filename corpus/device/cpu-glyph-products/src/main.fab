@@ -1,0 +1,46 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Both glyph products must run natively, including generic instantiation.
+# The clif-jit corpus leg selects CPU; an interpreted kernel would be refused (ENGINE002).
+#   faber run --device cpu corpus/acceptance/cpu-glyph-products
+# Integer-valued inputs make the six nonzero results exact on every route.
+
+@ public
+kernel gemv<size M, size K>(tensor<f32, [M, K]> a, tensor<f32, [K]> x, mut tensor<f32, [M]> y) → void {
+    y ⇇ a ⋅ x
+}
+
+@ public
+kernel gemm<size M, size K, size N>(tensor<f32, [M, K]> a, tensor<f32, [K, N]> b, mut tensor<f32, [M, N]> y) → void {
+    y ⇇ a ⋅ b
+}
+
+main {
+    let list<f32> av ← [1.0, -2.0, 3.0, 4.0, 5.0, -6.0]
+    let tensor<f32, [2, 3]> a ← av ↦ tensor<f32, [2, 3]>
+    let tensor<f32, [3]> x ← [2.0, 3.0, 4.0] ↦ tensor<f32, [3]>
+    let list<f32> bv ← [2.0, 3.0, 4.0, 5.0, 6.0, 7.0]
+    let tensor<f32, [3, 2]> b ← bv ↦ tensor<f32, [3, 2]>
+    mut tensor<f32, [2]> y ← empty
+    mut tensor<f32, [2, 2]> c ← empty
+    gemv(a, x, mut y)
+    gemm(a, b, mut c)
+    console.out ⇇ "§\n"( y[[0]])
+    console.out ⇇ "§\n"( y[[1]])
+    console.out ⇇ "§\n"( c[[0, 0]])
+    console.out ⇇ "§\n"( c[[0, 1]])
+    console.out ⇇ "§\n"( c[[1, 0]])
+    console.out ⇇ "§\n"( c[[1, 1]])
+}
+
++++ text stdout
+8.0
+-1.0
+12.0
+14.0
+-8.0
+-5.0

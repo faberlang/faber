@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let float nan ← 0.0 ÷ 0.0
+    let float infinity ← ∞
+    console.out ⇇ "§\n"(nan ↦ inf via trunc ⊥ 42)
+    console.out ⇇ "§\n"(infinity ↦ inf via trunc ⊥ 43)
+    console.out ⇇ "§\n"(-infinity ↦ inf via trunc ⊥ 44)
+    console.out ⇇ "§\n"(-2.9 ↦ inf via trunc ⊥ 45)
+}
+
++++ text stdout
+42
+43
+44
+-2

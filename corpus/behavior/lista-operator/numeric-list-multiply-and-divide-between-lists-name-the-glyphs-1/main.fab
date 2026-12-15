@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/lista_operator_test.rs::numeric_list_multiply_and_divide_between_lists_name_the_glyphs"
+locale = "la"
+diagnostics = ["E1190"]
+
++++ faber
+functio multiplica(lista<numerus> a, lista<numerus> b) → lista<numerus> {
+    redde a * b
+}

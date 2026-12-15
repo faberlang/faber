@@ -1,0 +1,54 @@
++++ toml
+embed = true
+locale = "la"
+term = "reducta-carry-range-lockstep-la"
+kind = "concept"
+category = "reduction"
+grammar = ["carried_reducta_expr", "itera_clause", "implied_range", "range_expr", "siste_stmt"]
+canonical = false
+summary = "Reductiones cum statu translato capita intervallorum simul iuncta ambulant una acie."
+syntax = "reducta ante 4 cum usque 3 fer 0 ut acc sit i cum j { redde acc + i * j }"
+related = ["reducta", "itera", "ante", "usque"]
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ publica
+functio capita_implementa_simul() → numerus {
+    redde reducta ante 4 cum usque 3 fer 0 ut acc sit i cum j {
+        redde acc + i * j
+    }
+}
+
+@ publica
+functio capita_aperta_simul() → numerus {
+    sit numerus a ← reducta ab 0 ‥ 3 cum 0 … 2 fer 0 ut acc sit i cum j {
+        si j ≺ 0 {
+            siste
+        }
+
+        redde acc + i + j
+    }
+    redde reducta ab 3 … 1 cum 2 … 0 fer a ut acc sit i cum j {
+        redde acc + i * 10 + j
+    }
+}
+
+@ publica
+functio capita_vacua_simul() → numerus {
+    sit numerus a ← reducta ante 0 cum usque -1 fer 7 ut acc sit i cum j {
+        redde acc + i + j
+    }
+    redde reducta ante -3 cum ante -3 fer a ut acc sit i cum j {
+        redde acc + i + j
+    }
+}
+
+@ publica
+functio capita_comma_deinde_simul() → numerus {
+    redde reducta ante 3, ante 3 cum usque 2 fer 0 ut acc sit i, j cum k {
+        redde acc + i + j + k
+    }
+}

@@ -1,0 +1,22 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A reducta binder conversion tail binds the raw range element, converts it
+# per iteration, and the converted binder feeds the term: the sum runs over
+# the float conversions, not the raw integer counter.
+functio total() → fractus {
+    redde reducta via summa ante 4 sit j ↦ fractus ∴ j
+}
+
+incipit {
+    console.out ⇇ "§\n"(total())
+}
+
++++ text stdout
+6.0

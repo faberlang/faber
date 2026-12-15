@@ -1,0 +1,86 @@
++++ toml
+[case]
+category = "kernel"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# nucleum — whole-tensor elementwise copy-into (`out ⇇ …`) on a device
+# =============================================================================
+#
+# What this teaches:
+#   • `out ⇇ a ⊙ b`, `out ⇇ w - g * lr` and `out ⇇ a` write an elementwise
+#     tensor expression into a `mut` tensor parameter. The expression is a
+#     per-element value, so the kernel runs one invocation per output element:
+#     the Hadamard product, the tensor-by-scalar product (a scalar parameter
+#     `lr`) and the plain copy all reach the device and print the oracle's
+#     values. The device proof is `elementwise_copy_into_hw_test`, which runs
+#     this package on Metal and on the CPU oracle and compares the lines.
+#   • The data is small binary fractions, so every product and sum is exact
+#     in f32 and the printed values are the same on every device.
+#
+# See also: nucleum, tensor, transfer
+# =============================================================================
+
+@ public
+kernel hadamard_into(tf32[4, 4] a, tf32[4, 4] b, mut tf32[4, 4] out) → void {
+    out ⇇ a ⊙ b
+}
+
+@ public
+kernel sgd_into(tf32[4, 4] w, tf32[4, 4] g, f32 lr, mut tf32[4, 4] out) → void {
+    out ⇇ w - g * lr
+}
+
+@ public
+kernel copy_into(tf32[4, 4] a, mut tf32[4, 4] out) → void {
+    out ⇇ a
+}
+
+# A runtime-shaped extent: the same copy-into over `size` generics.
+@ public
+kernel scale_into<size M, size N>(tensor<f32, [M, N]> g, f32 lr, mut tensor<f32, [M, N]> out) → void {
+    out ⇇ g * lr
+}
+
+# Weighted sum of every element, so a wrong element or a wrong position moves it.
+fn total(tf32[4, 4] t) → f32 {
+    mut f32 sum ← 0.0
+
+    for exclusive 4 let i {
+        for exclusive 4 let j {
+            sum ← sum + t[[i, j]] * ((i * 4 + j + 1) ↦ f32)
+        }
+    }
+
+    return sum
+}
+
+main {
+    let list<f32> da ← [1.0, 2.0, 3.0, 4.0, -1.0, -2.0, -3.0, -4.0, 0.5, 1.5, 2.5, 3.5, 8.0, 7.0, 6.0, 5.0]
+    let list<f32> db ← [2.0, 0.5, -1.0, 3.0, 4.0, 4.0, 1.0, -1.0, 2.0, 2.0, 2.0, 2.0, 0.25, 0.5, 1.0, 2.0]
+    let tf32[4, 4] a ← da ↦ tensor<f32, [4, 4]>
+    let tf32[4, 4] b ← db ↦ tensor<f32, [4, 4]>
+    mut tf32[4, 4] h ← tf32[4, 4] {}
+    mut tf32[4, 4] s ← tf32[4, 4] {}
+    mut tf32[4, 4] c ← tf32[4, 4] {}
+    mut tf32[4, 4] g ← tf32[4, 4] {}
+    hadamard_into(a, b, mut h)
+    sgd_into(a, b, 0.5, mut s)
+    copy_into(a, mut c)
+    scale_into(a, 0.25, mut g)
+    console.out ⇇ "§\n"(total(h))
+    console.out ⇇ "§\n"(total(s))
+    console.out ⇇ "§\n"(total(c))
+    console.out ⇇ "§\n"(total(g))
+}
+
++++ text stdout
+489.0
+322.875
+421.0
+105.25

@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::stream_directional_live_methods_typecheck"
+locale = "la"
+diagnostics = ["E1744"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit sermo s ← ad 'runtime:echo' ("salve")
+    sit meus<textus> m ← s.meus<textus>()
+    sit tuus<textus> t ← s.tuus<textus>()
+    m.sink("salve")
+    sit scrinium<textus> ∪ nihil reply ← t.accipe()
+    sit textus drained ← t.exhauri()
+    sit status outbound ← m.fini()
+    sit status inbound ← t.fini()
+    console.out ⇇ "§\n"(reply)
+    console.out ⇇ "§\n"(drained)
+    console.out ⇇ "§\n"(outbound)
+    console.out ⇇ "§\n"(inbound)
+}

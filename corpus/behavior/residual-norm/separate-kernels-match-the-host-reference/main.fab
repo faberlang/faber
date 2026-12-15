@@ -1,0 +1,120 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Residual → norm fusion boundary, legal side.
+#
+# The residual add and the row RMSNorm run as two separate kernels (the
+# prefill-layer composition) over fixed [2, 4] shapes, a nonuniform weight row
+# and a nonzero epsilon. The case observes the residual after the add — the
+# buffer a fused lowering would have to keep or reconstruct — checks it
+# element-for-element against the exact sums, and checks the norm output
+# against an f64 recompute from that residual. The one-kernel fused body that
+# would delete the separate norm launch is refused before any lowering runs;
+# that refusal, its identity and the launch-split constraint are recorded in
+# RECEIPT.md beside this case and pinned by the faber crate's
+# residual_norm_device_boundary and cross-grid device tests.
+@ kernel
+@ public
+fn add_rows(tensor<f32, [2, 4]> ara, tensor<f32, [2, 4]> arb, mut tensor<f32, [2, 4]> aro) → void {
+    for from ara at [t, j] thread lane let a {
+        aro[[t, j]] ← a + arb[[t, j]]
+    }
+}
+
+@ kernel
+@ public
+fn norm_rows(tensor<f32, [2, 4]> nrx, tensor<f32, [4]> nrw, mut tensor<f32, [2, 4]> nro, f32 nreps) → void {
+    nro ⇇ nrx.rms_norm(axis 1, nreps, nrw)
+}
+
+# The residual is dyadic, so the exact f32 sums are the reference.
+fn residual_bad(tensor<f32, [2, 4]> xa, tensor<f32, [2, 4]> xb, tensor<f32, [2, 4]> res) → int {
+    mut int bad ← 0
+
+    for exclusive 2 let t {
+        for exclusive 4 let j {
+            if (xa[[t, j]] + xb[[t, j]]) ≢ res[[t, j]] {
+                bad ← bad + 1
+            }
+        }
+    }
+
+    return bad
+}
+
+# RMSNorm recompute in f64 from the exact residual:
+# out = x * w / sqrt(mean(x^2) + eps), tolerance 1e-5 + 1e-4 * |want|.
+fn norm_bad(tensor<f32, [2, 4]> res, tensor<f32, [2, 4]> base, tensor<f32, [4]> w, f32 eps) → int {
+    mut int bad ← 0
+
+    for exclusive 2 let t {
+        mut f64 sumsq ← 0.0
+
+        for exclusive 4 let j {
+            let f64 v ← res[[t, j]] ↦ f64
+            sumsq ← sumsq + v * v
+        }
+
+        let f64 inv ← 1.0 / (sumsq / 4.0 + (eps ↦ f64)).sqrt()
+
+        for exclusive 4 let j {
+            let f64 want ← (res[[t, j]] ↦ f64) * (w[[j]] ↦ f64) * inv
+
+            if ((base[[t, j]] ↦ f64) - want).abs() ≻ 0.00001 + 0.0001 * want.abs() {
+                bad ← bad + 1
+            }
+        }
+    }
+
+    return bad
+}
+
+main {
+    let tf32[2, 4] xa ← [[1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0]] ↦ tensor<f32, [2, 4]>
+    let tf32[2, 4] xb ← [[0.5, 0.25, 1.5, 0.75], [2.5, 1.25, 0.5, 1.75]] ↦ tensor<f32, [2, 4]>
+    let tf32[4] w ← [1.25, 0.5, 2.0, 0.75] ↦ tensor<f32, [4]>
+    let f32 eps ← 0.125
+
+    mut tensor<f32, [2, 4]> res ← tf32[2, 4] {}
+    mut tensor<f32, [2, 4]> base ← tf32[2, 4] {}
+
+    do device {
+        add_rows(xa, xb, mut res)
+        norm_rows(res, w, mut base, eps)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+    }
+
+    # The residual is observed after the add: the external consumer a fused
+    # lowering that deleted the temporary would break.
+    console.out ⇇ "§\n"(res[[0, 0]])
+    console.out ⇇ "§\n"(res[[0, 1]])
+    console.out ⇇ "§\n"(res[[0, 2]])
+    console.out ⇇ "§\n"(res[[0, 3]])
+    console.out ⇇ "§\n"(res[[1, 0]])
+    console.out ⇇ "§\n"(res[[1, 1]])
+    console.out ⇇ "§\n"(res[[1, 2]])
+    console.out ⇇ "§\n"(res[[1, 3]])
+
+    console.out ⇇ "§\n"(residual_bad(xa, xb, res))
+    console.out ⇇ "§\n"(norm_bad(res, base, w, eps))
+}
+
++++ text stdout
+1.5
+2.25
+4.5
+4.75
+7.5
+7.25
+7.5
+9.75
+0
+0

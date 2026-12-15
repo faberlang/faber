@@ -1,0 +1,55 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let u8 a ← 7
+    let u16 b ← 7
+    let u16 c ← 263
+    let i64 neg ← -1
+    let u64 max ← 18446744073709551615
+    let inf big ← 18446744073709551616
+    let inf seven ← 7
+    let saturating<u8> sat ← 7
+    let wrapping<u8> wrap ← 7
+    let wrapping<u16> wide ← 263
+    let trapping<u8, 0 ‥ 200> ranged ← 7
+    let saturating<u16, 0 ‥ 300> range2 ← 7
+    let wrapping<i64> minus ← -1
+    let saturating<u64> umax ← 18446744073709551615
+    console.out ⇇ "§\n"(sat ≡ wrap)
+    console.out ⇇ "§\n"(sat ≢ wide)
+    console.out ⇇ "§\n"(sat ≡ a)
+    console.out ⇇ "§\n"(wrap ≡ wide)
+    console.out ⇇ "§\n"(ranged ≡ sat)
+    console.out ⇇ "§\n"(ranged ≡ range2)
+    console.out ⇇ "§\n"(minus ≡ umax)
+    console.out ⇇ "§\n"(minus ≢ umax)
+    console.out ⇇ "§\n"(a ≡ b)
+    console.out ⇇ "§\n"(a ≡ c)
+    console.out ⇇ "§\n"(neg ≡ max)
+    console.out ⇇ "§\n"(neg ≢ max)
+    console.out ⇇ "§\n"(big ≡ max)
+    console.out ⇇ "§\n"(seven ≡ a)
+}
+
++++ text stdout
+true
+true
+true
+false
+true
+true
+false
+true
+true
+false
+false
+true
+false
+true

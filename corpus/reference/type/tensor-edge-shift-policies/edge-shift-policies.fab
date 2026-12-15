@@ -1,0 +1,42 @@
++++ toml
+embed = true
+term = "tensor edge shift policies"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "implendum_decl", "implendum_method_decl", "genus_decl", "genus_member", "functio_method_decl", "generic_params", "generic_param", "contract_ref", "param_list", "parameter", "return_clause", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "call_expr", "call_suffix", "call_type_args", "argument_list", "argument", "member_suffix", "vel_expr", "conversio_expr", "redde_stmt", "expression", "literal", "nota_stmt"]
+category = "tensor"
+canonical = false
+summary = "Negative, zero, large and rank-2 shifts resolve edges under clamp, coalesce, wrap and reflect."
+related = ["tensor", "edge", "shift"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let tf32[4] base ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    let tf32[4] clamped ← base.shift([-1]).edge<via clamp>()
+    let tf32[4] filled ← base.shift([-2]) coalesce each 9.0
+    let tf32[4] wrapped ← base.shift([5]).edge<via wrap>()
+    let tf32[4] reflected ← base.shift([0]).edge<via reflect>()
+    console.out ⇇ "§\n"(clamped.flatten())
+    console.out ⇇ "§\n"(filled.flatten())
+    console.out ⇇ "§\n"(wrapped.flatten())
+    console.out ⇇ "§\n"(reflected.flatten())
+    let list<f32> source ← [1.0, 2.0, 3.0, 4.0]
+    let tf32[2, 2] grid ← source ↦ tensor<f32, [2, 2]>
+    let tf32[2, 2] grid_wrapped ← grid.shift([1, 0]).edge<via wrap>()
+    let tf32[2, 2] grid_filled ← grid.shift([0, 1]) coalesce each 0.0
+    console.out ⇇ "§\n"(grid_wrapped.flatten())
+    console.out ⇇ "§\n"(grid_filled.flatten())
+}
+
++++ text stdout
+[1.0, 1.0, 2.0, 3.0]
+[9.0, 9.0, 1.0, 2.0]
+[2.0, 3.0, 4.0, 1.0]
+[1.0, 2.0, 3.0, 4.0]
+[3.0, 4.0, 1.0, 2.0]
+[2.0, 0.0, 4.0, 0.0]

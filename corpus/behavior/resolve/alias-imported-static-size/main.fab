@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "./weights" dt
+
+const size D = 4
+type PLW = dt.LayerWeights<size D, size 4, size 2, size 6>
+
+main {
+    console.out ⇇ "§\n"(0)
+}

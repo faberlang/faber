@@ -1,0 +1,65 @@
++++ toml
+embed = true
+term = "lista"
+kind = "existing-home"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "expression", "literal", "nota_stmt"]
+category = "list"
+canonical = false
+summary = "Ordering lifts per element on numeric lists; equality compares whole lists."
+syntax = "<numeric-list> (≺ | ≻ | ≼ | ≽) <numeric-list> | <numeric-list> (≺ | ≻ | ≼ | ≽) <scalar> | <scalar> (≺ | ≻ | ≼ | ≽) <numeric-list> | <numeric-list> (≅ | ≇) <numeric-list>"
+related = ["≺", "≻", "≼", "≽", "≅", "≇", "≡"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# Numeric lista comparisons — ordering lifts; equality compares whole lists.
+# =============================================================================
+#
+# What this teaches:
+#   • `≺ ≻ ≼ ≽` apply per element between two numeric lists, or between a
+#     list and a scalar on either side, and give a list of bool
+#   • two lists are paired by position and must have equal length
+#   • `≅`, `≇`, `≡` and `≢` compare whole lists and give one bool
+#   • tensor equality masks use `.eq` and `.neq`; reduce masks for one answer
+#   • a list of bool is a mask, never a truth value; `reduce via all` or
+#     `reduce via any` gives a single answer
+#
+# Common mistakes:
+#   • expecting a list to order lexicographically — a tuple does, a list does not
+#   • ordering a list of bits (b8) — bits are not numbers; use ≡ on whole lists
+#
+# See also: elementwise-operators, lift-scalar
+# =============================================================================
+
+main {
+    let list<int> xs ← [1, 5, 3]
+    let list<int> ys ← [2, 4, 3]
+    console.out ⇇ "§\n"(xs ≺ ys)
+    console.out ⇇ "§\n"(xs ≻ ys)
+    console.out ⇇ "§\n"(xs ≼ ys)
+    console.out ⇇ "§\n"(xs ≽ ys)
+    console.out ⇇ "§\n"(xs ≅ ys)
+    console.out ⇇ "§\n"(xs ≇ ys)
+    console.out ⇇ "§\n"(xs ≼ 3)
+    console.out ⇇ "§\n"(3 ≼ xs)
+    let list<bool> mask ← xs ≻ 2
+    console.out ⇇ "§\n"(mask)
+    console.out ⇇ "§\n"(xs ≡ ys)
+}
+
++++ text stdout
+[true, false, false]
+[false, true, false]
+[true, false, true]
+[false, true, true]
+false
+true
+[true, false, true]
+[false, true, true]
+[false, true, true]
+false

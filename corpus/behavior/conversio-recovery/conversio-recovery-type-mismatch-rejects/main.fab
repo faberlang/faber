@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::conversio_recovery_type_mismatch_rejects"
+locale = "la"
+diagnostics = ["E0861"]
+
++++ faber
+incipit { sit _ n ← "x" ↦ numerus ⊥ "string" }

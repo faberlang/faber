@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/bytes_endian_conversion_test.rs::register_windows_admit_every_fixed_width_byte_layout_element"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio win(lista<b8> corpus) → vector<u8, [16]> {
+    redde corpus[0 ‥ 16] ↦ vector<u8, [16]> via be
+}

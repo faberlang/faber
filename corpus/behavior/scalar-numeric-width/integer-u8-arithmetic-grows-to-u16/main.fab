@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/scalar_numeric_width_test.rs::integer_u8_arithmetic_grows_to_u16"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio add(u8 x, u8 y) → u16 {
+    redde x + y
+}

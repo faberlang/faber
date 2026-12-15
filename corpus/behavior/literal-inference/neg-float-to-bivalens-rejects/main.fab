@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/literal_inference_test.rs::neg_float_to_bivalens_rejects"
+locale = "la"
+diagnostics = ["E1040"]
+
++++ faber
+functio f() → bivalens {
+    redde -1.0
+}

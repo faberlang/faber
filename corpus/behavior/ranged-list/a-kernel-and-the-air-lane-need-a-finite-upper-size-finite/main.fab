@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/ranged_list_test.rs::a_kernel_and_the_air_lane_need_a_finite_upper_size"
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ kernel
+@ public
+fn launch(list<i32, [1 … 8]> xs, u32 lane) → void {
+}
+
+main {
+    console.out ⇇ "§\n"(1)
+}

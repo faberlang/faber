@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/device_region_test.rs::a_wide_integer_capture_is_admitted"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ kernel
+@ public
+fn bump<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> t, i32 step) → void {
+    for from dom at [i] thread lane let v {
+        t[[i]] ← v + (step ↦ f32)
+    }
+}
+
+fn host_helper(int x) → int {
+    return x + 1
+}
+
+main {
+    let size N ← 4
+    mut tensor<f32, [size N]> t ← tf32[size N] {}
+    let tensor<f32, [size N]> z ← tf32[size N] {}
+    let int steps ← 5
+
+    do device {
+        for exclusive steps let k {
+            bump(z, mut t, k ↦ i32)
+        }
+    }
+}

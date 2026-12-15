@@ -1,0 +1,8 @@
++++ toml
+locale = "la"
+
++++ faber
+incipit {
+    nota verum, falsum
+    scribe "!"
+}

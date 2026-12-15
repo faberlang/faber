@@ -1,0 +1,29 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::accepts_continue_inside_try_while_loop"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia numerus i ← 0
+
+    varia bivalens first ← verum
+
+    itera ∞ dum first aut i ≺ 4 {
+        first ← falsum
+        i ← i + 1
+
+        si i ≡ 2 {
+            perge
+        }
+
+        console.out ⇇ "§\n"(i)
+    }
+}

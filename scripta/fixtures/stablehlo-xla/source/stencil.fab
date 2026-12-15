@@ -1,0 +1,8 @@
+@ radix lane "air"
+functio step(tf32[4, 4] grid, tensor<i32, [4]> north, tensor<i32, [4]> south, tensor<i32, [4]> west, tensor<i32, [4]> east) → tf32[4, 4] {
+    sit tf32[4, 4] n ← grid.gather(axis 0, north)
+    sit tf32[4, 4] s ← grid.gather(axis 0, south)
+    sit tf32[4, 4] w ← grid.gather(axis 1, west)
+    sit tf32[4, 4] e ← grid.gather(axis 1, east)
+    redde grid + (n - grid) + (s - grid) + (w - grid) + (e - grid)
+}

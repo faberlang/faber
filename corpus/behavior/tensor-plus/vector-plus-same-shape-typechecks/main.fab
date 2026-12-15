@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_plus_test.rs::vector_plus_same_shape_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio sum(vector<f32, [3]> a, vector<f32, [3]> b) → vector<f32, [3]> {
+    redde a + b
+}

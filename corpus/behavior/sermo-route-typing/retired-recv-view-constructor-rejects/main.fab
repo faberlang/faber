@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+diagnostics = ["E1195"]
+
++++ faber
+# The inbound view constructor is `receive<T>()`; `recv<T>()` is retired.
+main {
+    let channel s ← call 'runtime:echo' ("salve")
+    let _ inbound ← s.recv<string>()
+}

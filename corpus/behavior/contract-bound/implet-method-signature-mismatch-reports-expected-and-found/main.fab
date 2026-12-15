@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/contract_bound_test.rs::implet_method_signature_mismatch_reports_expected_and_found"
+locale = "la"
+diagnostics = ["E0893"]
+
++++ faber
+implendum Legens {
+    functio lege() → numerus
+}
+
+genus Charta implet Legens {
+    functio lege() → textus { redde "charta" }
+}
+
+incipit { }

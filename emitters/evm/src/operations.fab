@@ -1,0 +1,388 @@
++++ toml
+locale = "en"
+
++++ faber
+# Scalar operand, constant, unary, binary, shift, and floor division/modulo
+# lowering with explicit Shanghai EVM operand stack order.
+
+import from "norma:sexp"
+
+import from "./assemble"
+
+import from "./frame"
+
+import from "./mir"
+
+import from "./numeric"
+
+@ public
+class OpError {
+    let string issue
+    let string shape
+
+    fn is_err() → bool {
+        return self.issue.length() ≻ 0
+    }
+}
+
+fn ok_op() → OpError {
+    return OpError { issue ← "", shape ← "" }
+}
+
+fn err_op(string issue, string shape) → OpError {
+    return OpError { issue ← issue, shape ← shape }
+}
+
+@ public
+fn emit_constant(mut assemble.Assembly asm, sexp.Tree mtree, int const_node) → OpError {
+    let string tag ← mir.variant_tag(mtree, const_node)
+
+    if tag ≡ "Int" or tag ≡ "UInt" {
+        let i128 val ← mir.parse_i128_atom(mtree, mir.variant_newtype(mtree, const_node))
+        asm.push(val)
+        return ok_op()
+    }
+
+    if tag ≡ "Bool" {
+        let bool b ← mir.is_true(mtree, mir.variant_newtype(mtree, const_node))
+        asm.push_int(when b then 1 else 0)
+        return ok_op()
+    }
+
+    return err_op("unsupported_constant_not_yet", tag)
+}
+
+@ public
+fn emit_operand(
+    mut assemble.Assembly asm,
+    frame.Frame fr,
+    sexp.Tree mtree,
+    int block_id,
+    int op_node
+) → OpError {
+    if fr.is_receiver(mtree, op_node) then return err_op("receiver_as_value", "receiver")
+
+    let string tag ← mir.variant_tag(mtree, op_node)
+
+    if tag ≡ "Place" {
+        let int place ← mir.variant_newtype(mtree, op_node)
+        let int slot ← fr.place_slot(mtree, place)
+
+        if slot ≡ -2 then return err_op("unsupported_projection_not_yet", "Place")
+
+        if slot ≺ 0 then return err_op("missing_place", "Place")
+
+        asm.load(slot)
+        return ok_op()
+    }
+
+    if tag ≡ "Temp" {
+        let int tid ← mir.parse_int_atom(mtree, mir.variant_newtype(mtree, op_node))
+        let int slot ← fr.temp_slot(tid)
+
+        if slot ≺ 0 then return err_op("missing_temp", "MirTempId(§)"(tid))
+
+        asm.load(slot)
+        return ok_op()
+    }
+
+    if tag ≡ "Value" {
+        let int vid ← mir.parse_int_atom(mtree, mir.variant_newtype(mtree, op_node))
+        let int slot ← fr.value_slot(block_id, vid)
+
+        if slot ≺ 0 then return err_op("missing_value", "MirValueId(§)"(vid))
+
+        asm.load(slot)
+        return ok_op()
+    }
+
+    if tag ≡ "Constant" then return emit_constant(mut asm, mtree, mir.variant_newtype(mtree, op_node))
+
+    return err_op("unsupported_operand_not_yet", tag)
+}
+
+fn emit_unary(mut assemble.Assembly asm, string op, int trap) → OpError {
+    if op ≡ "Neg" {
+        asm.push_int(0)
+        asm.op(0x03)
+        numeric.bounds(mut asm, numeric.MIN_BOUND, numeric.MAX_BOUND, trap)
+        return ok_op()
+    }
+
+    if op ≡ "Not" {
+        asm.op(0x15)
+        return ok_op()
+    }
+
+    if op ≡ "BitNot" {
+        asm.op(0x19)
+        numeric.bounds(mut asm, numeric.MIN_BOUND, numeric.MAX_BOUND, trap)
+        return ok_op()
+    }
+
+    return err_op("unsupported_operation_not_yet", op)
+}
+
+fn emit_arithmetic(mut assemble.Assembly asm, int opcode, int trap, bool check_cap) → void {
+    asm.op(opcode)
+
+    if check_cap {
+        numeric.bounds(mut asm, numeric.MIN_BOUND, numeric.MAX_BOUND, trap)
+    }
+}
+
+fn emit_shift_left(mut assemble.Assembly asm, int trap) → void {
+    asm.store(0)
+    asm.store(32)
+    asm.push_int(0)
+    asm.load(32)
+    asm.op(0x12)
+    asm.jump_if(trap)
+    let int zero ← asm.label()
+    let int done ← asm.label()
+    asm.load(0)
+    asm.op(0x15)
+    asm.jump_if(zero)
+    asm.push_int(63)
+    asm.load(32)
+    asm.op(0x13)
+    asm.jump_if(trap)
+    asm.load(0)
+    asm.load(32)
+    asm.op(0x1B)
+    numeric.bounds(mut asm, numeric.MIN_BOUND, numeric.MAX_BOUND, trap)
+    asm.jump(done)
+    asm.mark(zero)
+    asm.push_int(0)
+    asm.mark(done)
+}
+
+fn emit_shift_right(mut assemble.Assembly asm, int trap) → void {
+    asm.store(0)
+    asm.store(32)
+    asm.push_int(0)
+    asm.load(32)
+    asm.op(0x12)
+    asm.jump_if(trap)
+    let int huge ← asm.label()
+    let int done ← asm.label()
+    asm.push_int(255)
+    asm.load(32)
+    asm.op(0x13)
+    asm.jump_if(huge)
+    asm.load(0)
+    asm.load(32)
+    asm.op(0x1D)
+    asm.jump(done)
+    asm.mark(huge)
+    asm.push_int(0)
+    asm.load(0)
+    asm.op(0x12)
+    asm.push_int(0)
+    asm.op(0x03)
+    asm.mark(done)
+}
+
+fn emit_division(mut assemble.Assembly asm, bool is_div, int trap) → void {
+    asm.store(0)
+    asm.store(32)
+    asm.load(32)
+    asm.op(0x15)
+    asm.jump_if(trap)
+    asm.load(32)
+    asm.load(0)
+    asm.op(0x07)
+    asm.store(64)
+    let int unchanged ← asm.label()
+    asm.load(64)
+    asm.op(0x15)
+    asm.jump_if(unchanged)
+    asm.push_int(0)
+    asm.load(0)
+    asm.op(0x12)
+    asm.push_int(0)
+    asm.load(32)
+    asm.op(0x12)
+    asm.op(0x18)
+    asm.op(0x15)
+    asm.jump_if(unchanged)
+
+    if is_div {
+        asm.load(32)
+        asm.load(0)
+        asm.op(0x05)
+        asm.push_int(1)
+        asm.op(0x90)
+        asm.op(0x03)
+    }
+    else {
+        asm.load(64)
+        asm.load(32)
+        asm.op(0x01)
+    }
+
+    let int done ← asm.label()
+    asm.jump(done)
+    asm.mark(unchanged)
+
+    if is_div {
+        asm.load(32)
+        asm.load(0)
+        asm.op(0x05)
+    }
+    else {
+        asm.load(64)
+    }
+
+    asm.mark(done)
+    numeric.bounds(mut asm, numeric.MIN_BOUND, numeric.MAX_BOUND, trap)
+}
+
+fn emit_binary_cmp(mut assemble.Assembly asm, string op) → bool {
+    if op ≡ "Eq" {
+        asm.op(0x14)
+        return true
+    }
+
+    if op ≡ "NotEq" {
+        asm.op(0x14)
+        asm.op(0x15)
+        return true
+    }
+
+    if op ≡ "Lt" {
+        asm.op(0x12)
+        return true
+    }
+
+    if op ≡ "Gt" {
+        asm.op(0x13)
+        return true
+    }
+
+    if op ≡ "LtEq" {
+        asm.op(0x13)
+        asm.op(0x15)
+        return true
+    }
+
+    if op ≡ "GtEq" {
+        asm.op(0x12)
+        asm.op(0x15)
+        return true
+    }
+
+    return false
+}
+
+fn emit_binary_bit(mut assemble.Assembly asm, string op, int trap) → bool {
+    if op ≡ "And" {
+        asm.op(0x16)
+        return true
+    }
+
+    if op ≡ "Or" {
+        asm.op(0x17)
+        return true
+    }
+
+    if op ≡ "BitAnd" {
+        emit_arithmetic(mut asm, 0x16, trap, true)
+        return true
+    }
+
+    if op ≡ "BitOr" {
+        emit_arithmetic(mut asm, 0x17, trap, true)
+        return true
+    }
+
+    if op ≡ "BitXor" {
+        emit_arithmetic(mut asm, 0x18, trap, true)
+        return true
+    }
+
+    if op ≡ "Shl" {
+        emit_shift_left(mut asm, trap)
+        return true
+    }
+
+    if op ≡ "Shr" {
+        emit_shift_right(mut asm, trap)
+        return true
+    }
+
+    return false
+}
+
+fn emit_binary(mut assemble.Assembly asm, string op, int trap, bool wrapping_store_value) → OpError {
+    if op ≡ "Add" {
+        emit_arithmetic(mut asm, 0x01, trap, ¬wrapping_store_value)
+        return ok_op()
+    }
+
+    if op ≡ "Sub" {
+        emit_arithmetic(mut asm, 0x03, trap, ¬wrapping_store_value)
+        return ok_op()
+    }
+
+    if op ≡ "Mul" {
+        emit_arithmetic(mut asm, 0x02, trap, ¬wrapping_store_value)
+        return ok_op()
+    }
+
+    if op ≡ "Div" or op ≡ "DivWord" {
+        emit_division(mut asm, true, trap)
+        return ok_op()
+    }
+
+    if op ≡ "Mod" or op ≡ "ModWord" {
+        emit_division(mut asm, false, trap)
+        return ok_op()
+    }
+
+    if emit_binary_cmp(mut asm, op) then return ok_op()
+
+    if emit_binary_bit(mut asm, op, trap) then return ok_op()
+
+    return err_op("unsupported_operation_not_yet", op)
+}
+
+@ public
+fn emit_value(
+    mut assemble.Assembly asm,
+    frame.Frame fr,
+    sexp.Tree mtree,
+    int block_id,
+    int value_node,
+    int trap,
+    bool wrapping_store_value
+) → OpError {
+    let int kind ← mir.field_val(mtree, value_node, "kind")
+    let string tag ← mir.variant_tag(mtree, kind)
+
+    if tag ≡ "Operand" then return emit_operand(mut asm, fr, mtree, block_id, mir.variant_newtype(mtree, kind))
+
+    if tag ≡ "Unary" {
+        let int st ← mir.variant_struct(mtree, kind)
+        let OpError e ← emit_operand(mut asm, fr, mtree, block_id, mir.field_val(mtree, st, "operand"))
+
+        if e.is_err() then return e
+
+        return emit_unary(mut asm, mir.variant_tag(mtree, mir.field_val(mtree, st, "op")), trap)
+    }
+
+    if tag ≡ "Binary" {
+        let int st ← mir.variant_struct(mtree, kind)
+        let OpError e_rhs ← emit_operand(mut asm, fr, mtree, block_id, mir.field_val(mtree, st, "rhs"))
+
+        if e_rhs.is_err() then return e_rhs
+
+        let OpError e_lhs ← emit_operand(mut asm, fr, mtree, block_id, mir.field_val(mtree, st, "lhs"))
+
+        if e_lhs.is_err() then return e_lhs
+
+        return emit_binary(mut asm, mir.variant_tag(mtree, mir.field_val(mtree, st, "op")), trap, wrapping_store_value)
+    }
+
+    return err_op("unsupported_value_not_yet", tag)
+}

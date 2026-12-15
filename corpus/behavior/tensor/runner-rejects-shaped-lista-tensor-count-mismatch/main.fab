@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_rejects_shaped_lista_tensor_count_mismatch"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor conversion expected 4 elements, got 3"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<f32> flat ← [1.0, 2.0, 3.0]
+    sit tf32[2, 2] grid ← flat ↦ tensor<f32, [2, 2]>
+    console.out ⇇ "§\n"(grid.shape())
+}

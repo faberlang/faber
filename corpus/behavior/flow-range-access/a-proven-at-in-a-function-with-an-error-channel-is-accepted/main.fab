@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/flow_range_access_test.rs::a_proven_at_in_a_function_with_an_error_channel_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(lista<numerus> xs) → numerus ⇥ textus {
+    varia numerus n ← 0
+
+    itera ante xs.longitudo() sit i {
+        n ← xs.apud(i)
+    }
+
+    redde n
+}

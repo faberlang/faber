@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::vector_runtime_lane_index_is_a_checked_lane_select"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio lane(vector<f32, [3]> v, numerus i) → f32 {
+    redde v[i]
+}

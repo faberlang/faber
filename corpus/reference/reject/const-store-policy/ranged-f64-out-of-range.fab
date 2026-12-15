@@ -1,0 +1,18 @@
++++ toml
+embed = true
+term = "ranged-f64-out-of-range"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "A constant violating a float store policy is refused."
+syntax = "trapping<f64> ← ∞"
+related = ["trapping", "saturating"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+const trapping<f64, 0.0 … 1.0> BAD = -1.0

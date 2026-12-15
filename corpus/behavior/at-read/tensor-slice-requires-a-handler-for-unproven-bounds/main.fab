@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/at_read_test.rs::tensor_slice_requires_a_handler_for_unproven_bounds"
+locale = "la"
+diagnostics = ["E1137"]
+
++++ faber
+functio f(tensor<numerus, [2]> xs, numerus end) → tensor<numerus, [2]> {
+    redde xs.sectio(0, end)
+}

@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+diagnostics = ["E1137"]
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console" let console
+
+# Shadowing print does not make the neighboring console write_line call infallible.
+fn print(string value) → void {
+    console.write_line(value)
+}
+
+main {
+    print("hello")
+}

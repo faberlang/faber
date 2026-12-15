@@ -1,0 +1,25 @@
++++ toml
+embed = true
+term = "bounded-value-named-place"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "binding_decl", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "array_literal", "expression"]
+category = "binding"
+canonical = false
+summary = "An unmarked acquisition from a named bounded buffer is refused."
+syntax = "sit lista<numerus, [4]> b ← a — rejected"
+related = ["copy", "own", "ref"]
+locale = "la"
+diagnostic = "E1666"
+diagnostics = ["E1666"]
+
+[case.expect]
+check_only = true
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus, [4]> a ← [1]
+    sit lista<numerus, [4]> b ← a
+    console.out ⇇ "§\n"(b[0])
+}

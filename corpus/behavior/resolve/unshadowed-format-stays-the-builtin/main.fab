@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::unshadowed_format_stays_the_builtin"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit textus x ← "hello"()
+    console.out ⇇ "§\n"(x)
+}

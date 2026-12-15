@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "range step must be positive"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+fn walk(int n, unsigned[128] stride) → void {
+    for reverse 0 ‥ n step stride let i { }
+}
+
+main {
+    walk(0, 0)
+}
+
++++ text stdout

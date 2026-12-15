@@ -1,0 +1,47 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
+canonical = false
+summary = "Joined ranges walk in lockstep while comma-separated ranges form a product."
+syntax = "for exclusive <end> with <range> let <i> with <j> { ... }"
+related = ["for", "exclusive", "inclusive"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"("aligned")
+
+    for exclusive 3 with 0 ‥ 3 let i with j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    console.out ⇇ "§\n"("product")
+
+    for exclusive 3, range 0 ‥ 3 let i, j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+}
+
++++ text stdout
+aligned
+0 0
+1 1
+2 2
+product
+0 0
+0 1
+0 2
+1 0
+1 1
+1 2
+2 0
+2 1
+2 2

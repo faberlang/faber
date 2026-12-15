@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::u64_arithmetic_past_the_range_traps"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia u64 a ← 18446744073709551615
+    varia u64 b ← 1
+    console.out ⇇ "§\n"("a")
+    console.out ⇇ "§\n"(a + b)
+}
+
++++ text stdout
+a
+18446744073709551616

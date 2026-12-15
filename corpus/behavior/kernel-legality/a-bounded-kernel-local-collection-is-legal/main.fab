@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/kernel_legality_test.rs::a_bounded_kernel_local_collection_is_legal"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum
+@ publica
+functio scratch(f32 x) → f32 {
+    sit lista<f32, [4]> s ← [x, x, x, x]
+    redde s[0]
+}

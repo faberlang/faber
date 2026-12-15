@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+diagnostics = ["E0924"]
+[build]
+target = "clif"
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let int result ← reduce via sum exclusive 0 step 1 with inclusive 0 let i with j { return i + j }
+}

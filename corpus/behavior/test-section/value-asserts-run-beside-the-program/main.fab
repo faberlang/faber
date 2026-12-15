@@ -1,0 +1,37 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A case may carry a test section beside its program: the runner judges the
+# program's stdout, then runs the tests with `faber test`, and both must pass.
+@ public
+fn clamp(int x, int lo, int hi) → int {
+    if x ≺ lo then return lo
+
+    if x ≻ hi then return hi
+
+    return x
+}
+
+main {
+    console.out ⇇ "§\n"(clamp(12, 0, 10))
+}
+
++++ faber test
+test "inside the range is unchanged" {
+    assert clamp(5, 0, 10) ≡ 5
+}
+test "below the range takes the floor" {
+    assert clamp(-3, 0, 10) ≡ 0
+}
+test "above the range takes the ceiling" {
+    assert clamp(12, 0, 10) ≡ 10
+}
+
++++ text stdout
+10

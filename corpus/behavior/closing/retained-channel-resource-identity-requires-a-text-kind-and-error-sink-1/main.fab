@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/closing_test.rs::retained_channel_resource_identity_requires_a_text_kind_and_error_sink"
+locale = "la"
+diagnostics = ["E1248"]
+
++++ faber
+importa ex "norma:console"
+
+# The text-kind argument and `⊥` error sink make the call shape-legal, but the
+# Cranelift target carries no resource-identity support, so typechecking refuses
+# it by name; the accepting targets (Rust, interpreter) keep the original
+# acceptance proof in their own Rust tests.
+incipit {
+    sit sermo s ← ad 'runtime:echo' (1)
+    console.out ⇇ "§\n"(s.resource_id("Connection") ⊥ (-1))
+}

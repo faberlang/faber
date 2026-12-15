@@ -1,0 +1,25 @@
++++ toml
+embed = true
+term = "modulus<u64>"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "width_type_sugar", "additive_expr", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+summary = "Addition in a wrapping u64 ring wraps before the following subtraction."
+syntax = "(z + 1) - 1"
+related = ["wrapping<u64>", "+", "-"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let wrapping<u64> z ← 18446744073709551615
+    let wrapping<u64> result ← (z + 1) - 1
+    console.out ⇇ "§\n"(result)
+}
+
++++ text stdout
+18446744073709551615

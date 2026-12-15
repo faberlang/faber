@@ -1,0 +1,6 @@
+# The failable-call case cluster as its own suite root, so
+# `faber corpus corpus/behavior/failable-call --filter <case> --target clif-jit`
+# selects a case instead of refusing the selectors on a bare directory, as with
+# the other nested behavior clusters.
+version = 1
+cases_dir = "."

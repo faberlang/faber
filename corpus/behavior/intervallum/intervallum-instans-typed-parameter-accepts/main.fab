@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/intervallum_test.rs::intervallum_instans_typed_parameter_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio probe(instans initium, instans finis, intervallum<instans> fines) → vacuum {
+}

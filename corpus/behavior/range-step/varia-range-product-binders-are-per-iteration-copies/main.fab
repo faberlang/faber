@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/range_step_test.rs::varia_range_product_binders_are_per_iteration_copies"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    for exclusive 2 let mut i {
+        for exclusive 2 let mut j {
+            console.out ⇇ "§\n"(i)
+            console.out ⇇ "§\n"(j)
+            i ← i + 5
+            j ← j + 5
+        }
+    }
+}
+
++++ text stdout
+0
+0
+5
+1
+1
+0
+6
+1

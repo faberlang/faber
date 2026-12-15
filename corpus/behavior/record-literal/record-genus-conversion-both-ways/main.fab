@@ -1,0 +1,52 @@
++++ toml
+origin = "corpus/behavior/record-literal/record-genus-conversion-both-ways/main.fab"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A record and a genus with exactly the same fields convert field by field in
+# either direction. Field order is not identity: records compare by field name,
+# and a differently ordered record type accepts the value unchanged.
+class Point {
+    let f32 g
+    let int w
+}
+
+main {
+    # The sugar chain: bare literal, record<*>, and a typed record all print
+    # namelessly in written order.
+    let _ bare ← { g ← 1.0, w ← 2 }
+    console.out ⇇ "§\n"(bare)
+    let record<*> star ← record<*> { g ← 1.0, w ← 2 }
+    console.out ⇇ "§\n"(star)
+    let record<g: f32, w: int> typed ← { g ← 1.0, w ← 2 }
+    console.out ⇇ "§\n"(typed)
+
+    # Both conversion directions, field by field.
+    let Point p ← typed ↦ Point
+    console.out ⇇ "§\n"(p.g)
+    console.out ⇇ "§\n"(p.w)
+    let record<g: f32, w: int> back ← p ↦ record<g: f32, w: int>
+    console.out ⇇ "§\n"(back)
+
+    # Identity ignores declaration order.
+    let record<w: int, g: f32> reordered ← record<w: int, g: f32> { w ← 2, g ← 1.0 }
+    console.out ⇇ "§\n"(reordered ≡ typed)
+
+    let record<w: int, g: f32> moved ← typed
+    console.out ⇇ "§\n"(moved ≡ typed)
+}
+
++++ text stdout
+{ g = 1.0, w = 2 }
+{ g = 1.0, w = 2 }
+{ g = 1.0, w = 2 }
+1.0
+2
+{ g = 1.0, w = 2 }
+true
+true

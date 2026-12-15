@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+grammar = ["param_int_type"]
+diagnostics = ["E0431"]
+
++++ faber
+# Keep the arity rejection when integer widths lower in part 2.
+fn use_width(unsigned[4, 8] value) {}

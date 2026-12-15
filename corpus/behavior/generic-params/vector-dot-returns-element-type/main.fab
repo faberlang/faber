@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::vector_dot_returns_element_type"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit vf32[4] a ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    sit vf32[4] b ← [4.0, 3.0, 2.0, 1.0] ↦ vector<f32, [4]>
+    sit f32 d ← a.dot(b)
+    console.out ⇇ "§\n"(d)
+}

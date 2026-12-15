@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
++++ faber
+interface A {
+    fn a() → int
+}
+
+interface B {
+    fn b() → int
+}
+
+fn forward(map<string, A ∩ B> m) → map<string, A ∩ B> {
+    return m
+}
+
+main {
+    let map<string, A ∩ B> m ← {}
+    let map<string, A ∩ B> copy ← forward(m)
+    print "bad"
+}

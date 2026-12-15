@@ -1,0 +1,17 @@
+[package]
+name = "triga"
+version = "0.3.0"
+edition = "balbus"
+
+[library]
+provider = "triga"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["rust", "ts"]
+
+[locale]
+locale = "en"

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/expr_test.rs::labeled_spread_actual_is_rejected_at_parse"
+locale = "la"
+diagnostics = ["E0192"]
+
++++ faber
+sit _ out ← "§{items}"(items: sparge values)

@@ -1,0 +1,39 @@
++++ toml
+origin = "issue 6782 / 6908"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn keep_signed(signed a) → signed {
+    return a
+}
+
+fn keep_unsigned(unsigned a) → unsigned {
+    return a
+}
+
+main {
+    let signed a ← -15
+    let i64 b ← a
+    let signed s_kept ← keep_signed(b)
+    let unsigned u_hi ← 9223372036854775808
+    let u64 u_alias ← u_hi
+    let unsigned u_kept ← keep_unsigned(u_alias)
+    let unsigned u_max ← 18446744073709551615
+    let int legacy ← s_kept
+    let signed from_legacy ← legacy
+    console.out ⇇ "§\n"(s_kept)
+    console.out ⇇ "§\n"(u_kept)
+    console.out ⇇ "§\n"(u_max)
+    console.out ⇇ "§\n"(from_legacy)
+}
+
++++ text stdout
+-15
+9223372036854775808
+18446744073709551615
+-15

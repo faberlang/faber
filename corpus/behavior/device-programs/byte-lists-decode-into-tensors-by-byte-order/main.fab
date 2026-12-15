@@ -1,0 +1,73 @@
++++ toml
+origin = "crates/faber/tests/run_default_engine_test.rs::byte_lists_decode_to_bridge_tensors_like_the_interpreter"
+locale = "en"
+
+[case.expect]
+exit = 65
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn matrix<size N, size K>(list<b8> raw, tensor<f32, [N]> rows, tensor<f32, [K]> cols) → tensor<f32, [N, K]> ⇥ string {
+    let tensor<f32, [N, K]> loaded ← raw ↦ tensor<f32, [N, K]> via le
+    console.out ⇇ "§\n"(rows[[1]] + cols[[0]])
+    return loaded
+}
+
+main {
+    let list<b8> floats ← [0, 0, 128, 63, 0, 0, 0, 64, 0, 0, 64, 64, 0, 0, 128, 64] ↦ list<b8>
+    let tensor<f32, [2, 2]> grid ← floats ↦ tensor<f32, [2, 2]> via le
+    console.out ⇇ "§\n"(grid[[0, 0]])
+    console.out ⇇ "§\n"(grid[[1, 1]])
+    let tensor<f32, [4]> flat ← floats ↦ tensor<f32, [4]> via le
+    console.out ⇇ "§\n"(flat[[2]])
+    let list<b8> doubles ← [63, 240, 0, 0, 0, 0, 0, 0, 64, 4, 0, 0, 0, 0, 0, 0] ↦ list<b8>
+    let tensor<f64, [2]> pair ← doubles ↦ tensor<f64, [2]> via be
+    console.out ⇇ "§\n"(pair[[0]])
+    console.out ⇇ "§\n"(pair[[1]])
+    let list<b8> ints ← [1, 0, 0, 0, 255, 255, 255, 255] ↦ list<b8>
+    let tensor<i32, [2]> signed ← ints ↦ tensor<i32, [2]> via le
+    console.out ⇇ "§\n"(signed[[0]])
+    console.out ⇇ "§\n"(signed[[1]])
+    let list<b8> raw ← [7, 9, 250] ↦ list<b8>
+    let tensor<u8, [3]> octets ← raw ↦ tensor<u8, [3]>
+    console.out ⇇ "§\n"(octets[[2]])
+    let tensor<f32, [2]> rows ← tf32[2] {}
+    let tensor<f32, [2]> cols ← tf32[2] {}
+    let tensor<f32, [2, 2]> general ← matrix(floats, rows, cols)
+    console.out ⇇ "§\n"(general[[1, 0]])
+    let tensor<f32, [4]> fallback ← tf32[4] {}
+    let tensor<f32, [4]> short ← raw ↦ tensor<f32, [4]> via le ⊥ fallback
+    console.out ⇇ "§\n"(short[[0]])
+
+    do {
+        let tensor<f32, [4]> bad ← raw ↦ tensor<f32, [4]> via le
+        console.out ⇇ "§\n"(bad[[0]])
+    }
+    catch err {
+        console.out ⇇ "§\n"("caught")
+    }
+
+    console.out ⇇ "§\n"("before")
+    let tensor<f32, [4]> fatal ← raw ↦ tensor<f32, [4]> via le
+    console.out ⇇ "§\n"(fatal[[0]])
+    console.out ⇇ "§\n"("after")
+}
+
++++ text stdout
+1.0
+4.0
+3.0
+1.0
+2.5
+1
+-1
+250
+0.0
+3.0
+0.0
+caught
+before

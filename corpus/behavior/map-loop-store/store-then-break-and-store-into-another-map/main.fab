@@ -1,0 +1,50 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A guarded map loop checks map size at each step, but a loop that breaks right
+# after an indirect key addition never takes another step. Storing into a second
+# map is never checked.
+fn add_fig(mut map<string, int> target, int value) → void {
+    target["fig"] ← value
+}
+
+fn add_then_break(mut map<string, int> m) → int {
+    for from m at [k] let v {
+        m[k] ← v
+        add_fig(mut m, v + 100)
+        break
+    }
+
+    return m.length()
+}
+
+fn copy_into_other(map<string, int> m, mut map<string, int> other) → int {
+    for from m let v {
+        other["fig"] ← v
+    }
+
+    return other.length()
+}
+
+main {
+    mut map<string, int> m ← empty
+    m.put("apple", 1)
+    m.put("pear", 2)
+    console.out ⇇ "§\n"(add_then_break(mut m))
+    console.out ⇇ "§ §\n"(m.has("fig"), m.length())
+    mut map<string, int> other ← empty
+    console.out ⇇ "§\n"(copy_into_other(m, mut other))
+    console.out ⇇ "§ §\n"(m.length(), other.length())
+}
+
++++ text stdout
+3
+true 3
+1
+3 1

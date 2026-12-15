@@ -1,0 +1,82 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn id_generic<size N>(ref pages[N] x) → ref pages[N] {
+    return x
+}
+
+fn borrow_read(ref pages[4] x) → b32 {
+    return x[0][0]
+}
+
+fn test_all(pages[1] x1, pages[4] x4, pages[4] y4, pages[32] x32) → bool {
+    # Value identifiers p1 / p2 remain unreserved
+    let i32 p1 ← 10
+    let i32 p2 ← p1 + 20
+    let bool eq_id ← (p1 + p2) ≡ 30
+
+    # Buffer-class access markers (ref)
+    let b32 b0 ← borrow_read(x4)
+
+    # Same-width equality and bitwise
+    let bool eq ← x4 ≡ y4
+    let bool neq ← x4 ≢ y4
+    let pages[4] band ← x4 ∧ y4
+    let pages[4] bor ← x4 ∨ y4
+    let pages[4] bxor ← x4 ⊻ y4
+    let pages[4] bnot ← ∼x4
+
+    # Sub-unit indexing: x[i] -> words[32] (0 ‥ 32 * N), composing with words[32][j] -> b32
+    let words[32] blk0 ← x4[0]
+    let words[32] blk127 ← x4[127]
+    let b32 lane0 ← blk0[0]
+    let b32 lane31 ← x4[127][31]
+
+    for exclusive 32 let i {
+        let words[32] blk_i ← x1[i]
+        let b32 w_i ← blk_i[0]
+        let bool ok_lane ← w_i ≡ b0
+    }
+
+    # Same-width identity
+    let pages[4] c4 ← x4 ↦ pages[4]
+
+    # pages[1] <-> list<words[32], [32]> and checked list<words[32]> (no via)
+    let list<words[32], [32]> bw32 ← x1 ↦ list<words[32], [32]>
+    let pages[1] from_bw32 ← bw32 ↦ pages[1]
+    let list<words[32]> uw32 ← x1 ↦ list<words[32]>
+    let pages[1] from_uw32 ← uw32 ↦ pages[1] ⊥ x1
+
+    # pages[1] <-> list<b32, [1024]> and checked list<b32> (no via)
+    let list<b32, [1024]> bb32 ← x1 ↦ list<b32, [1024]>
+    let pages[1] from_bb32 ← bb32 ↦ pages[1]
+    let list<b32> ub32 ← x1 ↦ list<b32>
+    let pages[1] from_ub32 ← ub32 ↦ pages[1] ⊥ x1
+
+    # pages[1] <-> list<b8, [4096]> and checked list<b8> (via le|be required)
+    let list<b8, [4096]> bb8 ← x1 ↦ list<b8, [4096]> via le
+    let pages[1] from_bb8 ← bb8 ↦ pages[1] via le
+    let list<b8> ub8 ← x1 ↦ list<b8> via be
+    let pages[1] from_ub8 ← ub8 ↦ pages[1] via be ⊥ x1
+
+    # Generic size N
+    let ref pages[4] g4 ← id_generic<size 4>(x4)
+    let pages[32] g32 ← x32 ↦ pages[32]
+
+    return eq_id and eq and neq
+}
+
+main {
+    let i32 p1 ← 1
+    let i32 p2 ← 2
+    console.out ⇇ "§\n"(p1 + p2)
+}

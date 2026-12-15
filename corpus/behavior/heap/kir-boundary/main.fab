@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn probe(tensor<f32, [4]> input) → tensor<f32, [4]> {
+    mut heap<int> h ← empty
+    h ⇇ 1
+    return input + input
+}

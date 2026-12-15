@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Build and record the complete Norma/Rust proof, including both sorted-map cases.
+
+Run only on a build host, from a clean checkout:
+    scripta/prove-norma-rust --out target/norma-rust-proof
+The output directory must be new. No filtered or full-language corpus run is used.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tomllib
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fab_sections import has_stream, header_table, split_source  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+SUITE = Path("corpus/norma")
+SORTED_MAP_CASES = (
+    "sorted-map/sorted-map-basic",
+    "sorted-map/sorted-map-from-map",
+)
+COUNTERS = {
+    "pass": "passed",
+    "refused": "refused",
+    "not-applicable": "not_applicable",
+    "fail": "failed",
+}
+
+
+def require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ValueError(message)
+
+
+def inventory(root: Path) -> set[str]:
+    """The suite's case ids (package paths under corpus/norma, as the harness names them), after
+    checking that both sorted-map cases still run against a stdout golden on a plain Rust pass."""
+    suite = root / SUITE
+    cases = {path.parent.relative_to(suite).as_posix() for path in suite.glob("*/*/faber.toml")}
+    for case_id in SORTED_MAP_CASES:
+        require(case_id in cases, f"missing package: {case_id}")
+        entry = suite / case_id / "src/main.fab"
+        source = entry.read_text(encoding="utf-8") if entry.is_file() else ""
+        require(has_stream(source, "stdout"),
+                f"{case_id} stdout golden is missing: {entry} needs a +++ text stdout section")
+        case = header_table(split_source(source)).get("case", {})
+        require(case.get("expect", {}).get("check_only", False) is False,
+                f"{case_id} must run against a stdout golden")
+        require(not case.get("targets", {}).get("rust", {}).get("outcome"),
+                f"{case_id} cannot carry a target outcome")
+    return cases
+
+
+def verify_log(path: Path, expected_ids: set[str]) -> tuple[dict, list[dict]]:
+    rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    require(bool(rows), "empty corpus log")
+    require(all(isinstance(row, dict) and row.get("target") == "rust"
+                and row.get("type") in ("case", "summary") for row in rows),
+            "expected only Rust case and summary rows")
+    summaries = [row for row in rows if row["type"] == "summary"]
+    require(len(summaries) == 1 and rows[-1]["type"] == "summary",
+            "expected one final corpus summary")
+    summary = summaries[0]
+    cases = rows[:-1]
+    ids = [row.get("case") for row in cases]
+    require(len(ids) == len(set(ids)), "duplicate corpus case rows")
+    require(set(ids) == expected_ids, "corpus log does not cover the complete Norma suite")
+    require(summary.get("cases") == len(expected_ids), "incorrect summary case count")
+    counts = Counter(row.get("status") for row in cases)
+    require(set(counts) <= COUNTERS.keys(), "unrecognized or failing corpus status")
+    for status, counter in COUNTERS.items():
+        require(type(summary.get(counter)) is int and summary[counter] == counts[status],
+                f"summary {counter} does not match case rows")
+    require(summary["failed"] == 0 and summary.get("status") == "pass",
+            "Norma/Rust must report failed: 0 and status: pass")
+    build = summary.get("build", {})
+    require(build.get("exit") == 0 and build.get("finished") is True
+            and build.get("timed_out") is False and build.get("unbuilt_cases") == [],
+            "corpus Rust build did not finish successfully")
+    sorted_maps = [row for row in cases if row["case"] in SORTED_MAP_CASES]
+    require({row["case"] for row in sorted_maps} == set(SORTED_MAP_CASES),
+            "both sorted-map results are required")
+    for row in sorted_maps:
+        require(row.get("status") == "pass" and row.get("phase") == "run"
+                and row.get("exit") == 0,
+                f"{row['case']} must build, run and match stdout normally")
+    return summary, sorted_maps
+
+
+def snapshot(root: Path) -> str:
+    status = subprocess.check_output(
+        ["git", "status", "--porcelain"], cwd=root, text=True,
+    )
+    require(not status.strip(), "proof requires a clean checkout")
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+
+
+def run_logged(root: Path, out: Path, argv: list[str], name: str) -> dict:
+    stdout = out / f"{name}.stdout"
+    stderr = out / f"{name}.stderr"
+    with stdout.open("w") as output, stderr.open("w") as errors:
+        result = subprocess.run(argv, cwd=root, stdout=output, stderr=errors, check=False)
+    require(result.returncode == 0, f"{name} exited {result.returncode}; see {stderr}")
+    return {"argv": argv, "exit": result.returncode}
+
+
+def prove(root: Path, out: Path) -> Path:
+    target = (root / "target").resolve()
+    destination = out.resolve()
+    require(destination != target and destination.is_relative_to(target)
+            and destination.is_relative_to(root.resolve()),
+            "proof output must stay under this checkout's target directory")
+    revision = snapshot(root)
+    expected_ids = inventory(root)
+    out.mkdir(parents=True, exist_ok=False)
+    commands = [run_logged(root, out,
+                           ["cargo", "build", "-p", "faber", "--target-dir", "target"], "build")]
+    commands.append(run_logged(root, out,
+                               ["target/debug/faber", "corpus", str(SUITE), "--target", "rust"],
+                               "rust"))
+    summary, sorted_maps = verify_log(out / "rust.stdout", expected_ids)
+    require(snapshot(root) == revision, "checkout changed during the proof")
+    receipt = out / "proof.json"
+    receipt.write_text(json.dumps({
+        "schema": 1,
+        "revision": revision,
+        "suite": str(SUITE),
+        "target": "rust",
+        "commands": commands,
+        "summary": summary,
+        "sorted_map_cases": sorted_maps,
+        "sha256": {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                   for path in sorted(out.iterdir())},
+    }, indent=2) + "\n")
+    return receipt
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, required=True,
+                        help="new output directory under this checkout's target directory")
+    args = parser.parse_args()
+    out = args.out if args.out.is_absolute() else ROOT / args.out
+    try:
+        receipt = prove(ROOT, out)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+        print(f"Norma/Rust proof failed: {error}", file=sys.stderr)
+        return 1
+    print(f"Norma/Rust failed: 0; both sorted-map cases passed; receipt: {receipt}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

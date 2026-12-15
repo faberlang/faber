@@ -1,0 +1,80 @@
+# Public Faber CI
+name: ci
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '37 5 * * *'
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  contribution-policy:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a same-repository pull request
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: test "$HEAD_REPO" = "$BASE_REPO"
+
+  build-and-test:
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Check public test targets
+        run: python3 scripta/check-public-ci-targets
+      - name: Build faber
+        run: cargo build --release --locked -p faber
+      - name: Check README examples
+        run: python3 scripta/check-readme-examples --faber target/release/faber README.md
+      - name: Workspace tests
+        run: cargo test --locked --workspace
+      - name: Corpus suites on the runner
+        run: |
+          set +e
+          code=0
+          : > corpus-clif-jit.jsonl
+          for suite in corpus/reference corpus/product; do
+            target/release/faber corpus "$suite" --target clif-jit > corpus-clif-jit-part.jsonl || code=1
+            jq -c 'select(.type=="summary" or (.type=="case" and .status!="pass")) | if .type=="summary" then . else {case,status,reason} end' corpus-clif-jit-part.jsonl
+            jq -e -s '([.[] | select(.type == "summary" and .target == "clif-jit" and .status == "pass" and .failed == 0)] | length) == 1 and all(.[]; .type != "case" or .status != "fail")' corpus-clif-jit-part.jsonl > /dev/null || code=1
+            cat corpus-clif-jit-part.jsonl >> corpus-clif-jit.jsonl
+          done
+          exit $code
+      - name: Upload runner corpus results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: corpus-clif-jit-${{ matrix.os }}
+          path: corpus-clif-jit.jsonl
+          if-no-files-found: warn
+      - name: Faber round trip
+        if: always()
+        run: |
+          set +e
+          target/release/faber corpus corpus/reference --target roundtrip > corpus-roundtrip.jsonl
+          code=$?
+          jq -c 'select(.type=="summary" or (.type=="case" and .status!="pass")) | if .type=="summary" then . else {case,status,reason} end' corpus-roundtrip.jsonl
+          jq -e -s '([.[] | select(.type == "summary" and .target == "roundtrip" and .status == "pass" and .failed == 0)] | length) == 1 and all(.[]; .type != "case" or .status != "fail")' corpus-roundtrip.jsonl > /dev/null || code=1
+          exit $code
+      - name: Upload round trip corpus results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: corpus-roundtrip-${{ matrix.os }}
+          path: corpus-roundtrip.jsonl
+          if-no-files-found: warn

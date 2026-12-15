@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "128 does not fit in `i8` (declaration of `out`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A non-literal `maximum` whose proven interval reaches `128` keeps its narrow
+# `i8` store check: the in-range boundary `127` prints and `128` traps.
+fn clamp_high(int x, int y) → i8 {
+    let int a ← x.maximum(-128).minimum(127)
+    let int b ← y.maximum(0).minimum(128)
+    let i8 out ← a.maximum(b)
+    return out
+}
+
+main {
+    console.out ⇇ "§\n"(clamp_high(10, 127))
+    console.out ⇇ "§\n"(clamp_high(10, 128))
+}
+
++++ text stdout
+127

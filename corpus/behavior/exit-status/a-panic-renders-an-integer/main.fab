@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "abort: 42"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+main {
+    panic 42
+}

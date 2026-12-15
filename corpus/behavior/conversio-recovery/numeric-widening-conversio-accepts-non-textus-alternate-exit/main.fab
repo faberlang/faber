@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::numeric_widening_conversio_accepts_non_textus_alternate_exit"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio widen(u8 n) → numerus ⇥ numerus {
+    redde n ↦ numerus
+}

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Install the current faber binary as ~/.local/bin/faber.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+if [[ ! -f target/release/faber ]]; then
+    echo "Error: target/release/faber not found. Run 'cargo build --release -p faber' from the radix workspace root first."
+    exit 1
+fi
+
+mkdir -p ~/.local/bin
+rm -f ~/.local/bin/faber
+ln -s "$(pwd)/target/release/faber" ~/.local/bin/faber
+echo "Installed: ~/.local/bin/faber -> $(pwd)/target/release/faber"

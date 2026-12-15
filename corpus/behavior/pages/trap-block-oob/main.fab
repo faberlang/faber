@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut list<b32> words ← []
+
+    for exclusive 1024 let i {
+        words.append(0x00000000_b32)
+    }
+
+    let pages[1] p ← words ↦ pages[1]
+    mut int idx ← 32
+    console.out ⇇ "§\n"(p[idx][0])
+}

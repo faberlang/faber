@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/rounding_conversio_test.rs::integer_and_float_to_float_and_decimal_conversions_are_unchanged"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio r(f32 x) → f64 {
+    redde x ↦ f64
+}

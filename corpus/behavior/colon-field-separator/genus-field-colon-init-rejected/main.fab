@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::genus_field_colon_init_rejected"
+locale = "la"
+diagnostics = ["E0421"]
+
++++ faber
+genus Point { sit numerus x : 0 }

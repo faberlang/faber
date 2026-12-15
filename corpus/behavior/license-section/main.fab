@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ license mit
+SPDX-License-Identifier: MIT
+Permission is granted, free of charge, to any person obtaining a copy of this
+software, to deal in it without restriction.
+
++++ license apache-2.0
+SPDX-License-Identifier: Apache-2.0
+Licensed under the Apache License, Version 2.0.
+
++++ faber
+import from "norma:console"
+
+# A file may carry `+++ license <type>` sections, one per distinct type, right
+# after its header. Compilation and execution ignore them.
+main {
+    console.out ⇇ "§\n"(21 * 2)
+}
+
++++ text stdout
+42

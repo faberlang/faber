@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# complexity — per-function cyclomatic census over the radix Rust tree.
+#
+# Wrapper over rust-code-analysis-cli (pinned rev in the header comment;
+# the crates.io release does not build — install with:
+#   cargo install --git https://github.com/mozilla/rust-code-analysis \
+#     --rev 37e5d83c rust-code-analysis-cli
+# ). Warn-only report by default; --gate exits 1 on budget violations but is
+# manual use only: no ladder caller passes it, so the budget blocks nothing
+# (about 10% of production functions are over the default budget today).
+#
+# Usage:
+#   ./scripta/complexity [--budget N] [--top N] [--include-tests] [--gate]
+#
+# NOT a scripta/test stage: the tool install (~9 min cold) is not CI-cacheable
+# here; this is an operator-local hardening reference, per the complexity
+# planner brief (2026-09-20).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if ! command -v rust-code-analysis-cli >/dev/null 2>&1; then
+  echo "error: rust-code-analysis-cli not on PATH" >&2
+  echo "  cargo install --git https://github.com/mozilla/rust-code-analysis \\" >&2
+  echo "    --rev 37e5d83c rust-code-analysis-cli" >&2
+  exit 2
+fi
+
+if command -v fsh >/dev/null 2>&1; then
+  RUNNER=(fsh)
+elif [ -x target/debug/faber ]; then
+  RUNNER=(target/debug/faber shell)
+elif [ -x target/release/faber ]; then
+  RUNNER=(target/release/faber shell)
+else
+  echo "error: fsh not on PATH and target/{debug,release}/faber not built" >&2
+  echo "  cargo build -p faber" >&2
+  exit 2
+fi
+
+rust-code-analysis-cli -m -p crates -O json 2>/dev/null \
+  | "${RUNNER[@]}" scripta/complexity-report.fab "$@"

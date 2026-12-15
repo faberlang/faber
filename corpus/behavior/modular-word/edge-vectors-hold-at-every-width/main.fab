@@ -1,0 +1,183 @@
++++ toml
+origin = "crates/radix-module/src/mir/unsigned_integer_test.rs"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+# One row of the shared modular width edge-vector table: max is 2^W - 1 and
+# every operation is reduced modulo 2^W, at each of u8, u16 and u64.
+probandum "at u8" {
+    proba "additive wrap" {
+        sit modulus<u8> max ← 255
+        sit modulus<u8> one ← 1
+        sit modulus<u8> two ← 2
+        sit modulus<u8> r0 ← max + one
+        adfirma r0 ≡ 0
+        sit modulus<u8> r2 ← max * two
+        adfirma r2 ≡ 254
+        varia modulus<u8> inc ← max
+        inc ↑
+        adfirma inc ≡ 0
+        sit modulus<u8> t0 ← max.addita(one)
+        adfirma t0 ≡ 0
+    }
+    proba "underflow wraps" {
+        sit modulus<u8> max ← 255
+        sit modulus<u8> one ← 1
+        sit modulus<u8> zero ← 0
+        sit modulus<u8> r1 ← zero - one
+        adfirma r1 ≡ 255
+        sit modulus<u8> r3 ← -one
+        adfirma r3 ≡ 255
+        varia modulus<u8> dec ← zero
+        dec ↓
+        adfirma dec ≡ 255
+        adfirma max.subtrahe(one) ≡ 254
+    }
+    proba "bitwise not of zero is the max" {
+        sit modulus<u8> zero ← 0
+        sit modulus<u8> r4 ← ∼zero
+        adfirma r4 ≡ 255
+    }
+    proba "a shift by the width gives zero" {
+        sit modulus<u8> one ← 1
+        sit modulus<u8> max ← 255
+        sit modulus<u8> r5 ← one ⇐ 8
+        adfirma r5 ≡ 0
+        adfirma (max ⇒ 8) ≡ 0
+        sit modulus<u8> t1 ← one.sinistrata(8) ⊥ 0
+        adfirma t1 ≡ 0
+        adfirma (max.dextrata(8) ⊥ 0) ≡ 0
+    }
+    proba "unsigned division, remainder and ordering" {
+        sit modulus<u8> max ← 255
+        sit modulus<u8> zero ← 0
+        sit modulus<u8> two ← 2
+        adfirma (max / two) ≡ 127
+        adfirma (max % two) ≡ 1
+        adfirma max ≻ zero
+    }
+    proba "same-width conversion round trip" {
+        sit modulus<u8> max ← 255
+        sit modulus<u8> roundTrip ← max ↦ u8 ↦ modulus<u8>
+        adfirma roundTrip ≡ 255
+    }
+}
+
+probandum "at u16" {
+    proba "additive wrap" {
+        sit modulus<u16> max ← 65535
+        sit modulus<u16> one ← 1
+        sit modulus<u16> two ← 2
+        sit modulus<u16> r0 ← max + one
+        adfirma r0 ≡ 0
+        sit modulus<u16> r2 ← max * two
+        adfirma r2 ≡ 65534
+        varia modulus<u16> inc ← max
+        inc ↑
+        adfirma inc ≡ 0
+        sit modulus<u16> t0 ← max.addita(one)
+        adfirma t0 ≡ 0
+    }
+    proba "underflow wraps" {
+        sit modulus<u16> max ← 65535
+        sit modulus<u16> one ← 1
+        sit modulus<u16> zero ← 0
+        sit modulus<u16> r1 ← zero - one
+        adfirma r1 ≡ 65535
+        sit modulus<u16> r3 ← -one
+        adfirma r3 ≡ 65535
+        varia modulus<u16> dec ← zero
+        dec ↓
+        adfirma dec ≡ 65535
+        adfirma max.subtrahe(one) ≡ 65534
+    }
+    proba "bitwise not of zero is the max" {
+        sit modulus<u16> zero ← 0
+        sit modulus<u16> r4 ← ∼zero
+        adfirma r4 ≡ 65535
+    }
+    proba "a shift by the width gives zero" {
+        sit modulus<u16> one ← 1
+        sit modulus<u16> max ← 65535
+        sit modulus<u16> r5 ← one ⇐ 16
+        adfirma r5 ≡ 0
+        adfirma (max ⇒ 16) ≡ 0
+        sit modulus<u16> t1 ← one.sinistrata(16) ⊥ 0
+        adfirma t1 ≡ 0
+        adfirma (max.dextrata(16) ⊥ 0) ≡ 0
+    }
+    proba "unsigned division, remainder and ordering" {
+        sit modulus<u16> max ← 65535
+        sit modulus<u16> zero ← 0
+        sit modulus<u16> two ← 2
+        adfirma (max / two) ≡ 32767
+        adfirma (max % two) ≡ 1
+        adfirma max ≻ zero
+    }
+    proba "same-width conversion round trip" {
+        sit modulus<u16> max ← 65535
+        sit modulus<u16> roundTrip ← max ↦ u16 ↦ modulus<u16>
+        adfirma roundTrip ≡ 65535
+    }
+}
+
+probandum "at u64" {
+    proba "additive wrap" {
+        sit modulus<u64> max ← 18446744073709551615
+        sit modulus<u64> one ← 1
+        sit modulus<u64> two ← 2
+        sit modulus<u64> r0 ← max + one
+        adfirma r0 ≡ 0
+        sit modulus<u64> r2 ← max * two
+        adfirma r2 ≡ 18446744073709551614
+        varia modulus<u64> inc ← max
+        inc ↑
+        adfirma inc ≡ 0
+        sit modulus<u64> t0 ← max.addita(one)
+        adfirma t0 ≡ 0
+    }
+    proba "underflow wraps" {
+        sit modulus<u64> max ← 18446744073709551615
+        sit modulus<u64> one ← 1
+        sit modulus<u64> zero ← 0
+        sit modulus<u64> r1 ← zero - one
+        adfirma r1 ≡ 18446744073709551615
+        sit modulus<u64> r3 ← -one
+        adfirma r3 ≡ 18446744073709551615
+        varia modulus<u64> dec ← zero
+        dec ↓
+        adfirma dec ≡ 18446744073709551615
+        adfirma max.subtrahe(one) ≡ 18446744073709551614
+    }
+    proba "bitwise not of zero is the max" {
+        sit modulus<u64> zero ← 0
+        sit modulus<u64> r4 ← ∼zero
+        adfirma r4 ≡ 18446744073709551615
+    }
+    proba "a shift by the width gives zero" {
+        sit modulus<u64> one ← 1
+        sit modulus<u64> max ← 18446744073709551615
+        sit modulus<u64> r5 ← one ⇐ 64
+        adfirma r5 ≡ 0
+        adfirma (max ⇒ 64) ≡ 0
+        sit modulus<u64> t1 ← one.sinistrata(64) ⊥ 0
+        adfirma t1 ≡ 0
+        adfirma (max.dextrata(64) ⊥ 0) ≡ 0
+    }
+    proba "unsigned division, remainder and ordering" {
+        sit modulus<u64> max ← 18446744073709551615
+        sit modulus<u64> zero ← 0
+        sit modulus<u64> two ← 2
+        adfirma (max / two) ≡ 9223372036854775807
+        adfirma (max % two) ≡ 1
+        adfirma max ≻ zero
+    }
+    proba "same-width conversion round trip" {
+        sit modulus<u64> max ← 18446744073709551615
+        sit modulus<u64> roundTrip ← max ↦ u64 ↦ modulus<u64>
+        adfirma roundTrip ≡ 18446744073709551615
+    }
+}

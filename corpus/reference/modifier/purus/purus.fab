@@ -1,0 +1,91 @@
++++ toml
+embed = true
+term = "purus"
+explains = ["purus"]
+kind = "modifier"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "callable_purity", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "function_type", "clausura_expr", "incipit_stmt", "typus_decl", "sit_decl", "si_stmt", "equality", "equality_tail", "unary_expr", "expression", "literal", "nota_stmt"]
+productions = ["callable_purity", "func_modifier", "function_type"]
+category = "function"
+canonical = true
+summary = "Marks a function, closure, or function type as effect-free."
+syntax = "fn <name>(...) pure → <type>"
+related = ["captura", "immutata"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+\texttt{pure} (Latin \texttt{purus}) is an effect contract: the result is a
+function of the arguments, so a call performs no host effect and changes
+nothing it does not own. The body may change its own locals and its
+\texttt{mut} parameters, as \texttt{accumulate} does, because those are the
+call's own state; it may not do input or output, change a captured binding, or
+call anything that is not itself \texttt{pure}. Unmarked helpers in the same
+module are inferred, so the word is needed mainly at boundaries such as
+function types.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Mark computations that must stay deterministic \texttt{pure}, and
+        keep input and output in the entry.
+  \item Write the qualifier on callback types,
+        \texttt{type PureCallback = (int) pure → int}, so only
+        effect-free functions are accepted.
+  \item An unmarked same-module function that has no effects already coerces to
+        a \texttt{pure} type, so a helper needs no annotation for that alone.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Doing output in the body (\texttt{E0981}):} printing and other
+        ambient host effects are refused.
+  \item \textbf{Calling an impure function (\texttt{E0982}), or storing one in
+        a \texttt{pure} type (\texttt{E0877}):} every callee must be
+        \texttt{pure} too.
+  \item \textbf{Making it asynchronous (\texttt{E0979}) or mutating a
+        captured binding (\texttt{E0980}):} neither fits a pure call.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+fn accumulate(mut int acc, int delta) pure → int {
+    let int res ← acc + delta
+    acc ← res
+    return res
+}
+
+type PureCallback = (int) pure → int
+
+main {
+    mut int x ← 10
+    let (int) pure → int inc ← fn (int n) pure → int ∴ n + 1
+    let (int) → int plain ← inc
+    let PureCallback ∪ none opt ← fn (int n) pure → int ∴ n + 2
+
+    if opt ⊭ none {
+        console.out ⇇ "§\n"(opt(5))
+    }
+
+    let string ∪ (int) pure → int mixed ← fn (int n) pure → int ∴ n + 2
+
+    if mixed ⊨ string {
+        console.out ⇇ "§\n"(mixed)
+    }
+    else {
+        console.out ⇇ "§\n"(mixed(3))
+    }
+
+    console.out ⇇ "§\n"(accumulate(mut x, 5))
+    console.out ⇇ "§\n"(x)
+    console.out ⇇ "§\n"(plain(7))
+}
+
++++ text stdout
+7
+5
+15
+15
+8

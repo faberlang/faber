@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/z3_anonymous_param_test.rs::underscore_kernel_parameters_fall_through_to_the_carrier"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ kernel
+@ public
+fn k(tensor<f32, [_, _]> src, mut tensor<f32, [_, _]> dst) → void {
+    for from src at [i, j] thread lane let c {
+        dst[[i, j]] ← c
+    }
+}
+
+main {
+}

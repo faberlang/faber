@@ -1,0 +1,36 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+discretio C { a, b, c, d }
+
+functio elige_valorem(C x) → numerus {
+    elige x {
+        casu C.a, C.b {
+            console.out ⇇ "§\n"("grex")
+            redde 10
+        }
+        casu C.c { redde 20 }
+        ceterum { redde 0 }
+    }
+}
+
+incipit {
+    console.out ⇇ "§\n"(elige_valorem(C.a))
+    console.out ⇇ "§\n"(elige_valorem(C.b))
+    console.out ⇇ "§\n"(elige_valorem(C.c))
+    console.out ⇇ "§\n"(elige_valorem(C.d))
+}
+
++++ text stdout
+grex
+10
+grex
+10
+20
+0

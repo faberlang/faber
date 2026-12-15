@@ -1,0 +1,21 @@
++++ toml
+embed = true
+term = "named-float-nan-expression"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "type_annotation", "literal"]
+category = "arithmetic"
+canonical = false
+summary = "A float expression over named compile-time constants cannot store NaN into a saturating cell."
+syntax = "saturating<f64> ← ZERO / ZERO"
+related = ["trapping"]
+locale = "en"
+diagnostics = ["E1069"]
+
+[case.expect]
+check_only = true
+
++++ faber
+const f64 ZERO = 0.0
+main {
+    let saturating<f64> x ← ZERO / ZERO
+}

@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Preflight for the Linux full-toolchain pool image. It requires every
+# toolchain used by the gates and applicable Linux target proofs and records
+# actual versions for image-build and slot receipts.
+set -euo pipefail
+
+fail() {
+  echo "check-pool-toolchain-image: $*" >&2
+  exit 1
+}
+
+required=(cargo rustc rustfmt clippy-driver rg python3 go deno wasm-tools \
+  llvm-as opt llc clang ghc wasmtime wat2wasm racket node npm tsc swiftc)
+for tool in "${required[@]}"; do
+  command -v "$tool" >/dev/null 2>&1 || fail "required command is missing: $tool"
+done
+
+python_version="$(python3 --version 2>&1)"
+python3 - <<'PY' || fail "python3 3.12 or newer is required"
+import sys
+raise SystemExit(0 if sys.version_info >= (3, 12) else 1)
+PY
+[[ "$python_version" == "Python ${PYTHON_VERSION}" ]] || \
+  fail "expected Python ${PYTHON_VERSION}, found '${python_version}'"
+
+rustup component list --installed | grep -Eq '^rustfmt-' || fail "rustfmt component is not installed"
+rustup component list --installed | grep -Eq '^clippy-' || fail "clippy component is not installed"
+
+check_exact() {
+  local tool="$1" expected="$2" actual="$3"
+  [[ "$actual" == "$expected" ]] || fail "expected ${tool} ${expected}, found '${actual}'"
+}
+
+check_exact go "go version go${GO_VERSION}" "$(go version | awk '{print $1, $3}')"
+check_exact deno "deno ${DENO_VERSION}" "$(deno --version | head -n 1 | awk '{print $1, $2}')"
+check_exact wasm-tools "wasm-tools ${WASM_TOOLS_VERSION}" "$(wasm-tools --version)"
+check_exact node "v${NODE_VERSION}" "$(node --version)"
+check_exact npm "${NPM_VERSION}" "$(npm --version)"
+check_exact tsc "Version ${TYPESCRIPT_VERSION}" "$(tsc --version)"
+check_exact wasmtime "wasmtime ${WASMTIME_VERSION}" "$(wasmtime --version | awk '{print $1, $2}')"
+check_exact ghc "${GHC_VERSION}" "$(ghc --numeric-version)"
+
+racket_version="$(racket --version 2>&1)"
+[[ "$racket_version" == *"v${RACKET_VERSION}"* ]] || \
+  fail "expected Racket ${RACKET_VERSION}, found '${racket_version}'"
+swift_version="$(swiftc --version | head -n 1)"
+[[ "$swift_version" == "Swift version ${SWIFT_VERSION}"* ]] || \
+  fail "expected Swift ${SWIFT_VERSION}, found '${swift_version}'"
+
+llvm_as_version="$(llvm-as --version 2>&1 | head -n 1)"
+opt_version="$(opt --version 2>&1 | head -n 1)"
+llc_version="$(llc --version 2>&1 | head -n 1)"
+clang_version="$(clang --version 2>&1 | head -n 1)"
+llvm_as_major="$(sed -nE 's/.*LLVM version ([0-9]+).*/\1/p' <<<"$llvm_as_version" | head -n 1)"
+opt_major="$(sed -nE 's/.*LLVM version ([0-9]+).*/\1/p' <<<"$opt_version" | head -n 1)"
+llc_major="$(sed -nE 's/.*LLVM version ([0-9]+).*/\1/p' <<<"$llc_version" | head -n 1)"
+clang_major="$(sed -nE 's/.*(clang|LLVM) version ([0-9]+).*/\2/p' <<<"$clang_version" | head -n 1)"
+[[ "$llvm_as_major" == "$LLVM_VERSION" && "$opt_major" == "$LLVM_VERSION" \
+   && "$llc_major" == "$LLVM_VERSION" && "$clang_major" == "$LLVM_VERSION" ]] || \
+  fail "llvm-as, opt, llc, and clang must all be LLVM ${LLVM_VERSION} (found '$llvm_as_major', '$opt_major', '$llc_major', '$clang_major')"
+
+printf '%-12s %s\n' \
+  rustc "$(rustc --version)" \
+  cargo "$(cargo --version)" \
+  rustfmt "$(rustfmt --version)" \
+  clippy "$(cargo clippy --version)" \
+  ripgrep "$(rg --version | head -n 1)" \
+  python "$python_version" \
+  go "$(go version)" \
+  deno "$(deno --version | head -n 1)" \
+  node "$(node --version)" \
+  npm "$(npm --version)" \
+  typescript "$(tsc --version)" \
+  swiftc "$swift_version" \
+  racket "$racket_version" \
+  wasm-tools "$(wasm-tools --version)" \
+  wasmtime "$(wasmtime --version)" \
+  wat2wasm "$(wat2wasm --version 2>&1 | head -n 1)" \
+  llvm-as "$llvm_as_version" \
+  opt "$opt_version" \
+  llc "$llc_version" \
+  clang "$clang_version" \
+  ghc "GHC $(ghc --numeric-version)"
+
+echo "check-pool-toolchain-image: required Linux toolchain is ready"

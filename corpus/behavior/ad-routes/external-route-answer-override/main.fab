@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
+[routes]
+host = "@demo/host"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+answer 'host:greet' (string name) external → string
+
+answer 'host:greet' (string name) → string {
+    return "mock:" + name
+}
+
+main {
+    let string reply ← call 'host:greet' ("faber") ↦ string
+    assert reply ≡ "mock:faber"
+}

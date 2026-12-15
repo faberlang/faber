@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/list_extend_test.rs::extende_accepts_a_bounded_list_of_the_same_element_type"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio join(lista<numerus, [4]> part) → lista<numerus> {
+    varia lista<numerus> out ← vacua
+    out.extende(part)
+    redde out
+}

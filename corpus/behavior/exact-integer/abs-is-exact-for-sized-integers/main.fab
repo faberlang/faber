@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::abs_is_exact_for_sized_integers"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+probandum "abs is exact for sized integers" {
+    proba "abs of i8::MIN" {
+        sit i8 n ← -128
+        adfirma n.abs() ≡ 128
+    }
+    proba "stored into u8" {
+        sit i8 n ← -128
+        sit u8 m ← n.abs()
+        adfirma m ≡ 128
+    }
+    proba "|i64::MIN| is 2^63, a valid exact value" {
+        sit numerus m ← -9223372036854775807 - 1
+        adfirma m.abs() ≡ 9223372036854775808
+    }
+}

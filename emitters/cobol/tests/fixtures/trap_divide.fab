@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+
++++ faber
+fn split(int a, int b) → int {
+    return a / b
+}
+
+main {
+    print split(7, 2)
+    print split(7, 0)
+    print "unreached"
+}

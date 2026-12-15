@@ -1,0 +1,100 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The float remainder `%` in a lane kernel is the exact truncated remainder (C's
+# `fmod`): it takes the sign of the dividend and is exact for every finite pair,
+# whatever the gap between their exponents. 4000 pairs of f64 and of f32 values
+# across thirty decades each way, both signs, are checked against the host's `%`.
+# Prints the count of device results that differ. Run on `--device cpu` and
+# `--device cuda`.
+@ public
+kernel rem64<size N>(tensor<f64, [N]> a, tensor<f64, [N]> b, mut tensor<f64, [N]> out) → void {
+    for from a at [i] thread lane let v {
+        out[[i]] ← v % b[[i]]
+    }
+}
+
+@ public
+kernel rem32<size N>(tensor<f32, [N]> a, tensor<f32, [N]> b, mut tensor<f32, [N]> out) → void {
+    for from a at [i] thread lane let v {
+        out[[i]] ← v % b[[i]]
+    }
+}
+
+main {
+    let size N ← 4000
+    mut tensor<f64, [size N]> a ← tf64[size N] {}
+    mut tensor<f64, [size N]> b ← tf64[size N] {}
+    mut tensor<f32, [size N]> aw ← tf32[size N] {}
+    mut tensor<f32, [size N]> bw ← tf32[size N] {}
+
+    for exclusive 4000 let i {
+        let int h ← (i * 2654435761 + 12345) % 1000003
+        let int g ← (i * 40503 + 977) % 999983
+        let int ea ← i % 61 - 30
+        let int eb ← i / 61 % 41 - 20
+        mut f64 x ← (h ↦ f64) + 0.5
+        mut f64 y ← (g ↦ f64) + 0.25
+
+        for exclusive ea {
+            x ← x * 10.0
+        }
+
+        for exclusive -ea {
+            x ← x / 10.0
+        }
+
+        for exclusive eb {
+            y ← y * 10.0
+        }
+
+        for exclusive -eb {
+            y ← y / 10.0
+        }
+
+        if i % 2 ≡ 1 {
+            x ← 0.0 - x
+        }
+
+        if i % 3 ≡ 1 {
+            y ← 0.0 - y
+        }
+
+        a[[i]] ← x
+        b[[i]] ← y
+        let f32 xn ← x ↦ f32
+        let f32 yn ← y ↦ f32
+        aw[[i]] ← xn
+        bw[[i]] ← yn
+    }
+
+    mut tensor<f64, [size N]> out ← tf64[size N] {}
+    rem64(a, b, mut out)
+    mut tensor<f32, [size N]> out32 ← tf32[size N] {}
+    rem32(aw, bw, mut out32)
+    mut int differ ← 0
+
+    for exclusive 4000 let i {
+        let f64 want ← a[[i]] % b[[i]]
+        let f32 want32 ← aw[[i]] % bw[[i]]
+
+        if out[[i]] ≢ want {
+            differ ← differ + 1
+        }
+
+        if out32[[i]] ≢ want32 {
+            differ ← differ + 1
+        }
+    }
+
+    console.out ⇇ "§\n"(differ)
+}
+
++++ text stdout
+0

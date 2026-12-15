@@ -1,0 +1,117 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn real_value() → f32 {
+    console.out ⇇ "§\n"("real")
+    return 4.0
+}
+
+fn complex_value() → cf32 {
+    console.out ⇇ "§\n"("complex")
+    return cf32 { re ← 4.0, im ← 4.0 }
+}
+
+main {
+    let cf32 a ← cf32 { re ← 4.0, im ← 4.0 }
+    let f32 x ← 4.0
+    console.out ⇇ "§\n"(x + a)
+    console.out ⇇ "§\n"(a + x)
+    console.out ⇇ "§\n"(x - a)
+    console.out ⇇ "§\n"(a - x)
+    console.out ⇇ "§\n"(x * a)
+    console.out ⇇ "§\n"(a * x)
+    console.out ⇇ "§\n"(x / a)
+    console.out ⇇ "§\n"(a / x)
+    console.out ⇇ "§\n"(x ÷ a)
+    console.out ⇇ "§\n"(a ÷ x)
+    let cf32 shaped ← 2.0 * a
+    console.out ⇇ "§\n"(shaped)
+    console.out ⇇ "§\n"(1.0 + a)
+    console.out ⇇ "§\n"(a + 1.0)
+    console.out ⇇ "§\n"(a - 1.0)
+    console.out ⇇ "§\n"(a / 2.0)
+    console.out ⇇ "§\n"(a ÷ 2.0)
+    console.out ⇇ "§\n"(2.0 - a)
+    console.out ⇇ "§\n"(2.0 / a)
+    console.out ⇇ "§\n"(2.0 ÷ a)
+    console.out ⇇ "§\n"(a * 2.0)
+    let cf64 b ← cf64 { re ← 4.0, im ← 4.0 }
+    let f64 y ← 4.0
+    console.out ⇇ "§\n"(y + b)
+    console.out ⇇ "§\n"(b + y)
+    console.out ⇇ "§\n"(y - b)
+    console.out ⇇ "§\n"(b - y)
+    console.out ⇇ "§\n"(y * b)
+    console.out ⇇ "§\n"(b * y)
+    console.out ⇇ "§\n"(y / b)
+    console.out ⇇ "§\n"(b / y)
+    console.out ⇇ "§\n"(y ÷ b)
+    console.out ⇇ "§\n"(b ÷ y)
+    console.out ⇇ "§\n"(b - 1.0)
+    let cf64 shaped64 ← 2.0 * b
+    console.out ⇇ "§\n"(shaped64)
+    console.out ⇇ "§\n"(1.0 + b)
+    console.out ⇇ "§\n"(b + 1.0)
+    console.out ⇇ "§\n"(2.0 - b)
+    console.out ⇇ "§\n"(2.0 / b)
+    console.out ⇇ "§\n"(2.0 ÷ b)
+    console.out ⇇ "§\n"(b * 2.0)
+    console.out ⇇ "§\n"(b / 2.0)
+    console.out ⇇ "§\n"(b ÷ 2.0)
+    console.out ⇇ "§\n"(real_value() - complex_value())
+    console.out ⇇ "§\n"(complex_value() - real_value())
+}
+
++++ text stdout
+8.0 + 4.0i
+8.0 + 4.0i
+0.0 - 4.0i
+0.0 + 4.0i
+16.0 + 16.0i
+16.0 + 16.0i
+0.5 - 0.5i
+1.0 + 1.0i
+0.5 - 0.5i
+1.0 + 1.0i
+8.0 + 8.0i
+5.0 + 4.0i
+5.0 + 4.0i
+3.0 + 4.0i
+2.0 + 2.0i
+2.0 + 2.0i
+-2.0 - 4.0i
+0.25 - 0.25i
+0.25 - 0.25i
+8.0 + 8.0i
+8.0 + 4.0i
+8.0 + 4.0i
+0.0 - 4.0i
+0.0 + 4.0i
+16.0 + 16.0i
+16.0 + 16.0i
+0.5 - 0.5i
+1.0 + 1.0i
+0.5 - 0.5i
+1.0 + 1.0i
+3.0 + 4.0i
+8.0 + 8.0i
+5.0 + 4.0i
+5.0 + 4.0i
+-2.0 - 4.0i
+0.25 - 0.25i
+0.25 - 0.25i
+8.0 + 8.0i
+2.0 + 2.0i
+2.0 + 2.0i
+real
+complex
+0.0 - 4.0i
+complex
+real
+0.0 + 4.0i

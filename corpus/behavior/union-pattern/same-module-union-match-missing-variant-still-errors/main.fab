@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_pattern_test.rs::same_module_union_match_missing_variant_still_errors"
+locale = "la"
+diagnostics = ["E0512"]
+
++++ faber
+importa ex "norma:console"
+
+discretio Eventum { Ictus, Sonitus }
+
+functio describe(Eventum e) → textus {
+    discerne e {
+        casu Eventum.Perculsus { redde "perculsus" }
+        casu Eventum.Sonitus { redde "sonitus" }
+    }
+}
+
+incipit {
+    sit Eventum e ← Eventum.Sonitus
+    console.out ⇇ "§\n"(describe(e))
+}

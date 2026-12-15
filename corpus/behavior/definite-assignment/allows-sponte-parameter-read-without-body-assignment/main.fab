@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/definite_assignment_test.rs::allows_sponte_parameter_read_without_body_assignment"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio pick(numerus ∪ nihil value vel nulla) → numerus ∪ nihil {
+    redde value
+}

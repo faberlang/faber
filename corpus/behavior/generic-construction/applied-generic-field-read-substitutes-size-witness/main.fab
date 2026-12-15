@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_construction_test.rs::applied_generic_field_read_substitutes_size_witness"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Capsa<magnitudo N> {
+    varia vector<f32, [N]> minima
+}
+
+functio minimum(Capsa<magnitudo 3> capsam) → vector<f32, [3]> {
+    sit vector<f32, [3]> lo ← capsam.minima
+    redde lo
+}

@@ -1,0 +1,20 @@
++++ toml
+origin = "issue 5600"
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "does not fit in `saturating<f64>`"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let f64 zero ← 0.0
+    let f64 nan ← zero / zero
+    let saturating<f64> bad ← nan ↦ saturating<f64>
+    console.out ⇇ "§\n"(bad)
+}

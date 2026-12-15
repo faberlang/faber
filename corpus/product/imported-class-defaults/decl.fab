@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
++++ faber
+# The declaring module: one class with a default of every kind. The strings
+# below ("declared-default", "optdef") are deliberate noise for a consumer that
+# reads this file's text instead of the resolver's importer-space value.
+
+@ public
+class Inner {
+    mut int a = 3
+}
+
+@ public
+class Event {
+    mut string name = ""
+    mut string note = "declared-default"
+    mut string retry = "R"
+    mut int n = 5
+    mut int neg = -7
+    mut float f = 1.5
+    mut bool b = true
+    mut list<string> xs = ["aa", "bb"]
+    mut list<string> ys = []
+    mut Inner inner = Inner {}
+    mut int calc = 2 * 3
+    mut string ∪ none opt = "optdef"
+}

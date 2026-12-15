@@ -1,0 +1,109 @@
++++ toml
+embed = true
+locale = "en"
+term = "reducta-range-evaluation-order"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "range_expr"]
+summary = "Range bounds run before reduction evaluation exactly once, and a failed bound skips the range body."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Source range steps must be literals and term bodies must be pure. The
+# lowering unit test additionally pins effectful steps at the HIR boundary.
+fn mark(string label, int value) → int {
+    console.out ⇇ "§\n"(label)
+    return value
+}
+
+fn bound(string label, int value, bool fail) → int ⇥ string {
+    console.out ⇇ "§\n"(label)
+
+    if fail {
+        throw label
+    }
+
+    return value
+}
+
+main {
+    console.out ⇇ "§\n"("nonempty")
+    console.out ⇇ "§\n"(reduce via max from mark("start", 0) ‥ mark("end", 3) step 2 let k {
+        return k
+    })
+
+    console.out ⇇ "§\n"("composite")
+    console.out ⇇ "§\n"(reduce via sum from (mark("start", 0) + 1) ‥ (mark("end", 3) + 1) let k {
+        return k
+    })
+
+    console.out ⇇ "§\n"("embedded")
+    console.out ⇇ "§\n"(reduce via sum exclusive ((reduce via sum exclusive mark("inner", 3)) + 1))
+
+    console.out ⇇ "§\n"("descending-default")
+    console.out ⇇ "§\n"(reduce via min reverse mark("start", 2) … mark("end", 3) let k {
+        return k
+    })
+
+    console.out ⇇ "§\n"("empty")
+    console.out ⇇ "§\n"(reduce via min from mark("start", 2) ‥ mark("end", 2) step 1 let k {
+        return k
+    })
+
+    console.out ⇇ "§\n"("implied effectful bounds")
+    console.out ⇇ "§\n"(reduce via sum exclusive mark("negative", -3))
+    console.out ⇇ "§\n"(reduce via count inclusive mark("zero", 0))
+    console.out ⇇ "§\n"(reduce via sum reverse mark("high", 1) … mark("low", 3))
+
+    console.out ⇇ "§\n"("failed-bounds")
+
+    for exclusive 2 let failure {
+        do {
+            console.out ⇇ "§\n"(reduce via max from bound("start", 0, failure ≡ 0) ‥ bound("end", 2, failure ≡ 1) step 1 let k {
+                return k
+            })
+        }
+        catch err {
+            console.out ⇇ "§\n"("caught §"(err))
+        }
+    }
+}
+
++++ text stdout
+nonempty
+start
+end
+2
+composite
+start
+end
+6
+embedded
+inner
+6
+descending-default
+start
+end
+2
+empty
+start
+end
+none
+implied effectful bounds
+negative
+0
+zero
+1
+high
+low
+6
+failed-bounds
+start
+caught start
+start
+end
+caught end

@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::conversio_assign_rejects_unsupported_route"
+locale = "la"
+diagnostics = ["E1430"]
+
++++ faber
+incipit {
+  sit json j ↤ "x"
+}

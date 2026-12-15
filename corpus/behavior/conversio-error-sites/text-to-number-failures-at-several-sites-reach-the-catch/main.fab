@@ -1,0 +1,78 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Bind the actual variant and its site labels at both parse sites.
+fn to_int(string s) → int {
+    do {
+        return s ↦ int
+    }
+    catch err {
+        match err {
+            case ConversionFault.Failed let from, to {
+                console.out ⇇ "Failed § §\n"(from, to)
+            }
+            case ConversionFault.OutOfRange let from, to {
+                console.out ⇇ "OutOfRange § §\n"(from, to)
+            }
+            default {
+                console.out ⇇ "other\n"
+            }
+        }
+
+        return -1
+    }
+}
+
+fn to_float(string s) → f64 {
+    do {
+        return s ↦ f64
+    }
+    catch err {
+        match err {
+            case ConversionFault.Failed let from, to {
+                console.out ⇇ "Failed § §\n"(from, to)
+            }
+            case ConversionFault.OutOfRange let from, to {
+                console.out ⇇ "OutOfRange § §\n"(from, to)
+            }
+            default {
+                console.out ⇇ "other\n"
+            }
+        }
+
+        return -1.0
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(to_int("12"))
+    console.out ⇇ "§\n"(to_int("x1"))
+    console.out ⇇ "§\n"(to_int("y2"))
+    console.out ⇇ "§\n"(to_float("2.5"))
+    console.out ⇇ "§\n"(to_float("q"))
+    console.out ⇇ "§\n"(to_float("r"))
+    console.out ⇇ "§\n"("z" ↦ int ⊥ 7)
+    console.out ⇇ "§\n"("z" ↦ int ⊥ 8)
+    console.out ⇇ "§\n"("z" ↦ f64 ⊥ 0.5)
+}
+
++++ text stdout
+12
+Failed textus numerus
+-1
+Failed textus numerus
+-1
+2.5
+Failed textus fractus
+-1.0
+Failed textus fractus
+-1.0
+7
+8
+0.5

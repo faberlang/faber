@@ -1,0 +1,48 @@
++++ toml
+origin = "issue 6782 / 6908"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+const size HALF = 6
+
+fn take_i2(signed[2] x) → signed[2] {
+    return x
+}
+
+fn take_i12(signed[HALF + HALF] x) → signed[12] {
+    return x
+}
+
+fn take_u1(unsigned[1] x) → unsigned[1] {
+    return x
+}
+
+fn take_u12(unsigned[12] x) → unsigned[12] {
+    return x
+}
+
+main {
+    let signed[2] a ← -2
+    let signed[2] a2 ← take_i2(a)
+    let signed[12] b ← -1024
+    let signed[12] b2 ← take_i12(b)
+    let unsigned[1] c ← 1
+    let unsigned[1] c2 ← take_u1(c)
+    let unsigned[HALF + 6] d ← 4095
+    let unsigned[12] d2 ← take_u12(d)
+    console.out ⇇ "§\n"(a2)
+    console.out ⇇ "§\n"(b2)
+    console.out ⇇ "§\n"(c2)
+    console.out ⇇ "§\n"(d2)
+}
+
++++ text stdout
+-2
+-1024
+1
+4095

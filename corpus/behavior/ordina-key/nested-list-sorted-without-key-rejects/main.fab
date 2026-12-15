@@ -1,0 +1,15 @@
++++ toml
+locale = "la"
+diagnostics = ["E1064"]
+
+[case.expect]
+check_only = true
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<lista<numerus>> xss ← [[2, 1], [1]]
+    sit lista<lista<numerus>> o ← xss.ordinata()
+    console.out ⇇ "§\n"( o.longitudo())
+}

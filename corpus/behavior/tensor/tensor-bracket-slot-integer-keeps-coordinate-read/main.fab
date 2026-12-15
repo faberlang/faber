@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_bracket_test.rs::tensor_bracket_slot_integer_keeps_coordinate_read"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio cell(tf32[2, 3] g) → f32 {
+    redde g[[1, 2]]
+}

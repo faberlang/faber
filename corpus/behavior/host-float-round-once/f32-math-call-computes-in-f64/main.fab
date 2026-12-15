@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A math method on f32 is a rounding operation like any other: sin(2) is
+# computed in f64 and flows into exp without a rounding to f32 between them.
+# sin(2) = 0.9092974268256817 (f32 0.9092974), and exp of the f64 value is
+# 2.4825777..., which rounds once to 2.4825778; exp of the rounded sine would
+# give 2.4825776.
+main {
+    let f32 two ← 2.0 + 0.0
+    let f32 w ← two.sin().exp()
+    console.out ⇇ "§\n"(w)
+
+    let f32 s ← two.sin()
+    let f32 v ← s.exp()
+    console.out ⇇ "§\n"(v)
+}
+
++++ text stdout
+2.4825778
+2.4825776

@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-program/src/mir/const_index_link_test.rs::package_mir_single_bracket_module_const_index_rank_two_is_named_error"
+locale = "en"
+diagnostics = ["E1040"]
+
+[case]
+category = "package"
+
++++ faber
+import from "norma:console"
+
+import from "./c" let c
+
+fn read(tensor<f32, [2, 2]> t) → f32 {
+    return t[c.IDX]
+}
+
+main {
+    let tf32[2, 2] a ← [[1.0, 2.0], [3.0, 4.0]] ↦ tf32[2, 2]
+    console.out ⇇ "§\n"(read(a))
+}

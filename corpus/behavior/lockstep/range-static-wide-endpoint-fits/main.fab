@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+main {
+    for exclusive (9223372036854775806 + 1) step 9223372036854775807 with exclusive 1 let i with j {
+        console.out ⇇ "§ §\n"("§"(i), "§"(j))
+    }
+}
+
++++ text stdout
+0 0

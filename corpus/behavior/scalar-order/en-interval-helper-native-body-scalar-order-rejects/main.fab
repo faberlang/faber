@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/scalar_order_test.rs::en_interval_helper_native_body_scalar_order_typechecks"
+locale = "la"
+
+diagnostics = ["E1208"]
+
++++ faber
+functio keep_between(textus s, textus ∪ nihil infimum vel nulla, textus ∪ nihil supremum vel nulla) → textus {
+    varia lista<textus> kept ← vacua
+
+    itera ante s.longitudo() sit i {
+        sit textus c ← s.sectio(i, i + 1) ⊥ ""
+
+        si c ≽ infimum et c ≼ supremum {
+            kept.appende(c)
+        }
+    }
+
+    redde ""
+}

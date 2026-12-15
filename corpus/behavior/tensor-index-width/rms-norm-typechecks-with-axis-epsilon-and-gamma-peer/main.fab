@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_width_test.rs::rms_norm_typechecks_with_axis_epsilon_and_gamma_peer"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio norm(tf32[2, 8] x, tf32[8] gamma) → tf32[2, 8] {
+    redde x.rms_norm(axis 1, 1e-5, gamma)
+}

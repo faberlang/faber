@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+fn walk(list<int> values, int start, int end, int step_size) → int {
+    mut int count ← 0
+
+    for from values with start … end step step_size let value with i {
+        count ← count + 1
+    }
+
+    return count
+}
+
+main {
+    console.out ⇇ "§\n"(walk([], 5, 1, 2))
+    console.out ⇇ "§\n"(walk([4, 5], 1, 3, 2))
+}
+
++++ text stdout
+0
+2

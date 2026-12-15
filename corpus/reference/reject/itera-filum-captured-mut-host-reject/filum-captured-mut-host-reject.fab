@@ -1,0 +1,28 @@
++++ toml
+embed = true
+locale = "la"
+term = "itera-filum-captured-mut-host-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "apud_clause", "filum_clause", "assignment", "expression"]
+canonical = false
+summary = "The reduction helper writes captured mutable storage; keep the term pure and return a value for reduction."
+no_expected = "rejects"
+diagnostics = ["E0992"]
+
+[case.expect]
+check_only = true
+stderr_contains = "captured_mut_host"
+
++++ faber
+
+# This intentionally refused thread loop is not independent. The reduction helper writes captured mutable storage; keep the term pure and return a value for reduction.
+@ nucleum
+functio dirty(varia tensor<numerus, [4]> t, numerus x) → numerus { t[0] ← x
+    redde x
+}
+@ nucleum
+functio kernel(varia tensor<numerus, [4]> xs) → numerus {
+    redde reducta via summa ex xs apud [i] filum lane sit s { redde dirty(varia xs, s) }
+}
+incipit {}

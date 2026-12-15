@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/lower/size_decl_test.rs::assoc_size_supply_rejects_arbitrary_expressions"
+locale = "la"
+diagnostics = ["E1839"]
+
++++ faber
+# A supply must be a natural literal or a forward of the genus's own
+# size parameter; any other initializer is refused.
+genus Tabula {
+    fixum magnitudo N = 2 + 2
+}
+
+incipit { }

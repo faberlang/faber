@@ -1,0 +1,24 @@
++++ toml
+embed = true
+locale = "en"
+term = "math-word-shadow-function-call"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "unary_expr", "MATH_WORD", "expression", "literal", "redde_stmt"]
+category = "arithmetic"
+summary = "A function named like a math word refuses the tight parenthesized prefix form, which is the same prefix as `abs (1.0)`."
+syntax = "fn abs(…) / abs(1.0) — rejected"
+related = ["math-word"]
+no_expected = "rejects"
+diagnostics = ["E0504"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn abs(f64 value) → f64 {
+    return value * 2.0
+}
+
+main {
+    let f64 result ← abs(1.0)
+}

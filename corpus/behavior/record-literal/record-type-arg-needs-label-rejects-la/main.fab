@@ -1,0 +1,13 @@
++++ toml
+origin = "corpus/behavior/record-literal/record-type-arg-needs-label-rejects-la/main.fab"
+locale = "la"
+diagnostics = ["E0215"]
+
++++ faber
+importa ex "norma:console"
+
+# Argumentum generis ratio nomen campi fert; foramen nudum nullum campum nominat.
+incipit {
+    sit ratio<_> r ← ratio<_> { g ← 1.0 }
+    console.out ⇇ "§\n"(r)
+}

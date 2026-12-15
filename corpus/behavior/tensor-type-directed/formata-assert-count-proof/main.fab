@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_type_directed_test.rs::tensor_type_directed_symbolic_formata_proves_count_with_facts"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio flatten<magnitudo H, magnitudo DH, magnitudo QD>(tf32[H, DH] data) → tf32[QD] {
+    adfirma H * DH ≡ QD
+    redde data.formata<tf32[QD]>()
+}
+
+incipit {
+    sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    sit tf32[2, 2] data ← flat ↦ tf32[2, 2]
+    sit tf32[4] out ← flatten(data)
+    console.out ⇇ "§\n"(out.longitudo())
+    console.out ⇇ "§\n"(out.accipe([3]))
+}
+
++++ text stdout
+4
+4.0

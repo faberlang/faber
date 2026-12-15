@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-module/src/mir/vector_deferral_test.rs::vector_longitudo_is_the_lane_count_and_norma_is_the_norm"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit vf32[3] v ← [3.0, 4.0, 0.0] ↦ vector<f32, [3]>
+    console.out ⇇ "§\n"(v.longitudo())
+    console.out ⇇ "§\n"(v.norm())
+}
+
++++ text stdout
+3
+5.0

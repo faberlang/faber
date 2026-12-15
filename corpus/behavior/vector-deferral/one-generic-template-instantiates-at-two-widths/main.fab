@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/vector_deferral_test.rs::one_generic_template_instantiates_at_two_widths"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio dot_self<magnitudo N>(vector<f32, [N]> v) → f32 {
+    redde v.dot(v)
+}
+
+incipit {
+    sit vf32[2] a ← [3.0, 4.0] ↦ vector<f32, [2]>
+    sit vf32[3] b ← [1.0, 2.0, 2.0] ↦ vector<f32, [3]>
+    console.out ⇇ "§\n"(dot_self(a))
+    console.out ⇇ "§\n"(dot_self(b))
+}
+
++++ text stdout
+25.0
+9.0

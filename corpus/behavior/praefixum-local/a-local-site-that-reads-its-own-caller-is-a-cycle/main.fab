@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/praefixum_local_test.rs::a_local_site_that_reads_its_own_caller_is_a_cycle"
+locale = "la"
+diagnostics = ["E0580"]
+
++++ faber
+fixum numerus SUMMA = praefixum {
+    redde ima()
+}
+functio ima() → numerus {
+    fixum numerus k = praefixum {
+        redde SUMMA
+    }
+    redde k
+}

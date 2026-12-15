@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::conversion_assign_recovery_typed_before_storage"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    varia numerus count ← 0
+    count ↤ "x" ⊥ 0
+}

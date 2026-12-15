@@ -1,0 +1,31 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio source() → fractus {
+    console.out ⇇ "§\n"("once")
+    redde 2.7
+}
+
+incipit {
+    sit fractus minimum ← -9223372036854775808.0
+    sit fractus maximum ← 9223372036854774784.0
+    console.out ⇇ "§\n"(⌊minimum⌋)
+    console.out ⇇ "§\n"(⌈maximum⌉)
+    console.out ⇇ "§\n"(⌊2.5⌉)
+    console.out ⇇ "§\n"(1 + ⌊3.5⌉)
+    console.out ⇇ "§\n"(⌊source()⌋)
+}
+
++++ text stdout
+-9223372036854775808
+9223372036854774784
+2
+5
+once
+2

@@ -1,0 +1,43 @@
++++ toml
+locale = "en"
+
++++ faber
+# Fixture library module `zqstage:stage`: stage and IO annotation contracts.
+# The compiler core names none of these words; the library's WGSL bindings
+# manifest maps each contract route to a WGSL spelling.
+
+@ public
+@ annotation { target = fn }
+class Vertex {
+}
+
+@ public
+@ annotation { target = fn }
+class Fragment {
+}
+
+@ public
+@ annotation { target = field }
+class Position {
+}
+
+@ public
+class ZqTex {
+    mut int id
+}
+
+@ public
+class ZqSampler {
+    mut int id
+}
+
+@ public
+fn zq_halve(f32 x) → f32 {
+    return x
+}
+
+@ public
+fn zq_sample(ZqTex tex, ZqSampler samp, vector<f32, size 2> uv) → vector<f32, size 4> {
+    let vector<f32, size 4> zero ← [0.0, 0.0, 0.0, 0.0] ↦ vector<f32, size 4>
+    return zero
+}

@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+
+[build]
+target = "clif"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "range step must be positive"
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"( reduce via sum exclusive 0 with exclusive 0 step 0 let i with j { return i + j })
+}
+
++++ text stdout

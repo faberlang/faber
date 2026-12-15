@@ -1,0 +1,72 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn bump(mut int calls) → int {
+    calls ← calls + 1
+    return calls
+}
+
+main {
+    mut int calls ← 0
+
+    # a positive dynamic bound runs once; the bound is evaluated once, at entry
+    for exclusive bump(mut calls) let i {
+        console.out ⇇ "§\n"("ran")
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"(calls)
+
+    mut int gone ← -1
+
+    # a dynamic zero bound runs nothing: no body side effect, still one bump
+    for exclusive bump(mut gone) let i {
+        console.out ⇇ "§\n"("ran")
+    }
+
+    console.out ⇇ "§\n"(gone)
+
+    mut int last ← -1
+
+    # a dynamic zero inclusive bound runs once, with the binder at zero
+    for inclusive bump(mut last) let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"(last)
+
+    # literal zero bounds: exclusive runs nothing, inclusive runs once
+    for exclusive 0 let i {
+        console.out ⇇ "§\n"("ran")
+    }
+
+    for inclusive 0 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    # nested zero-start walks: the inner zero bound skips the inner axis
+    for exclusive 2 let r {
+        for exclusive 0 let c {
+            console.out ⇇ "§\n"(r * 10 + c)
+        }
+
+        console.out ⇇ "§\n"("row")
+    }
+}
+
++++ text stdout
+ran
+0
+1
+0
+0
+0
+0
+row
+row

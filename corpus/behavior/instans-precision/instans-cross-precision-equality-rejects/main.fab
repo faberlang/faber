@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::instans_cross_precision_equality_rejects"
+locale = "la"
+diagnostics = ["E0872"]
+
++++ faber
+functio same(instans<ns> fine, instans<ms> coarse) → bivalens {
+    redde fine ≡ coarse
+}

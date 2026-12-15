@@ -1,0 +1,18 @@
++++ toml
+term = "param-bits"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "param_bits_type", "figura"]
+category = "bits"
+canonical = false
+summary = "`bits[...]` accepts exactly one width extent."
+syntax = "bits[4, 8] — rejected"
+related = ["param-bits", "bits"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1796"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad(bits[4, 8] x) {}

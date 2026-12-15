@@ -1,0 +1,10 @@
+[package]
+name = "radix_target_core"
+version = "0.84.0"
+
+[build]
+kind = "lib"
+targets = ["rust"]
+
+[library]
+provider = "radix_target"

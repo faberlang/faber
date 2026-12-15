@@ -1,0 +1,722 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+import from "norma:kernel"
+
+# A1 row-op rungs for SmolLM2-360M decode. RMS, softmax stats (both
+# separate and fused), lane LM head and attention scores use nested lane
+# reductions over read-only row carriers. Attention context stays serial: its
+# prefix ends at pos + 1, and a full-cache fold could read beyond that prefix.
+# The first read tensor supplies the outer lane domain. Scalar parameters are
+# i32; row carrier extents match the corresponding scalar lengths.
+# Modes 0-5 print raw values; mode 6 is the unchanged self-check and modes
+# 7-8 check fused softmax against the host oracle at small and decode shapes.
+
+# rmsnorm launch 1: rsstats[i] = 1 / sqrt(mean(rsx[i, :]^2) + eps).
+#
+# Oracle (acceptance, self-checking), mode 6: the small shapes of mode 0, with
+# every kernel result recomputed on the host in f64 from the f32 values stored
+# in the input tensors. The program counts the elements whose kernel value lies
+# outside `abs(got - want) <= kernel.ATOL + kernel.RTOL * abs(want)`, the kernel tolerance (`norma:kernel`), and
+# prints one count per kernel. A kernel rounds f32 after every operation, may
+# fuse a multiply into an add and may reorder a reduction, while host float code
+# computes in f64 and rounds once at the store, so a kernel's last bits differ
+# from the host's. Why the former byte-for-byte golden failed on clif-jit: it
+# pinned the kernel values (and a host f32 sum of them) as computed by older
+# host f32 stepwise arithmetic, and a kernel result is never compared against a
+# host-semantics value. The stdout section at the end of the file is the
+# expected verdict, the same on every device. Modes 0-5 keep printing the raw
+# kernel values for the device-workflow tests, mode 1 (the real 960-wide
+# shapes) among them: crates/faber/src/package/device/a1_rowops_hw_test.rs.
+@ public
+kernel rms_stats<size T, size D>(tensor<f32, [T]> rsdom, tensor<f32, [T, D]> rsx, tensor<f32, [D]> rsrow, mut tensor<f32, [T]> rsstats, i32 d) → void {
+    for from rsdom at [i] thread lane let e {
+        let f32 acc ← ∑ from rsrow at [k] thread lane let x ∴ rsx[[i, k]] * rsx[[i, k]]
+
+        rsstats[[i]] ← 1.0 / (acc / (d ↦ f32) + 0.00001).sqrt()
+    }
+}
+
+# rmsnorm launch 2: rao[i, j] = rax[i, j] * rast[i] * raw[j].
+@ public
+kernel rms_apply<size T, size D>(tensor<f32, [T, D]> rax, tensor<f32, [T]> rast, tensor<f32, [D]> raw, mut tensor<f32, [T, D]> rao) → void {
+    for from rax at [i, j] thread lane let v {
+        rao[[i, j]] ← v * rast[[i]] * raw[[j]]
+    }
+}
+
+# softmax launch 1: smmx[i] = max(smxs[i, :]). (Max and sum are separate
+# launches: a loop kernel with two `mut` outputs does not decompose.)
+@ public
+kernel softmax_max<size R, size C>(tensor<f32, [R]> smdom, tensor<f32, [R, C]> smxs, tensor<f32, [C]> smrow, mut tensor<f32, [R]> smmx, i32 c) → void {
+    for from smdom at [i] thread lane let e {
+        let f32 m ← (reduce via max from smrow at [k] thread lane let x ∴ smxs[[i, k]]) coalesce 0.0
+
+        smmx[[i]] ← m
+    }
+}
+
+# softmax launch 2: susm[i] = sum(exp(sus[i, :] - sumx[i])).
+@ public
+kernel softmax_sum<size R, size C>(tensor<f32, [R]> sudom, tensor<f32, [R, C]> sus, tensor<f32, [C]> surow, tensor<f32, [R]> sumx, mut tensor<f32, [R]> susm, i32 c) → void {
+    for from sudom at [i] thread lane let e {
+        let f32 acc ← ∑ from surow at [q] thread lane let x ∴ (sus[[i, q]] - sumx[[i]]).exp()
+
+        susm[[i]] ← acc
+    }
+}
+
+# softmax launch 3.
+@ public
+kernel softmax_apply<size R, size C>(tensor<f32, [R, C]> sas, tensor<f32, [R]> samx, tensor<f32, [R]> sasm, mut tensor<f32, [R, C]> sao) → void {
+    for from sas at [i, j] thread lane let v {
+        sao[[i, j]] ← (v - samx[[i]]).exp() / sasm[[i]]
+    }
+}
+
+# softmax stats, ONE launch with TWO `mut` outputs: per row, the nested max
+# and sum of exp(x - max), written at the lane's own
+# coordinate into ssmx[[i]] and sssm[[i]]. A loop kernel with several `mut`
+# outputs is one kernel with several Write resources.
+@ public
+kernel softmax_stats<size R, size C>(tensor<f32, [R]> ssdom, tensor<f32, [R, C]> sss, tensor<f32, [C]> ssrow, mut tensor<f32, [R]> ssmx, mut tensor<f32, [R]> sssm, i32 c) → void {
+    for from ssdom at [i] thread lane let e {
+        let f32 m ← (reduce via max from ssrow at [k] thread lane let x ∴ sss[[i, k]]) coalesce 0.0
+        let f32 acc ← ∑ from ssrow at [q] thread lane let x ∴ (sss[[i, q]] - m).exp()
+        ssmx[[i]] ← m
+        sssm[[i]] ← acc
+    }
+}
+
+# GQA decode scores: sc[h, c] = (q[h, :] . kc[c, (h / group) * dh + :]) * scale,
+# masked to -1e30 for c > pos. `askc` is the K cache [C, KV * dh].
+@ public
+kernel attn_scores<size H, size C, size DH, size KVD>(tensor<f32, [H, C]> asdom, tensor<f32, [H, DH]> asq, tensor<f32, [C, KVD]> askc, tensor<f32, [DH]> asrow, mut tensor<f32, [H, C]> assc, i32 pos, i32 group, i32 dh) → void {
+    # Scalar guards establish the portable integer envelope without clamping arithmetic.
+    for from asdom at [h, c] thread lane let e {
+        if group ≻ 0 and dh ≽ 1 and dh ≼ 960 {
+            let i32 head ← h
+            let i32 n ← dh
+            let i32 base ← head / group * n
+            let f32 acc ← ∑ from asrow at [k] thread lane let x ∴ asq[[h, k]] * askc[[c, base + k]]
+
+            if c ≻ pos {
+                assc[[h, c]] ← -1.0e30
+            }
+            else {
+                assc[[h, c]] ← acc * 0.125
+            }
+        }
+    }
+}
+
+# GQA decode context: acctx[h, d] = sum_{c <= pos} acp[h, c] * acvc[c, (h / group) * dh + d].
+@ public
+kernel attn_context<size H, size C, size DH, size KVD>(tensor<f32, [H, DH]> acdom, tensor<f32, [H, C]> acp, tensor<f32, [C, KVD]> acvc, mut tensor<f32, [H, DH]> acctx, i32 pos, i32 group, i32 dh) → void {
+    # Scalar guards establish the portable integer envelope without clamping arithmetic.
+    for from acdom at [h, d] thread lane let e {
+        if group ≻ 0 and dh ≽ 1 and dh ≼ 960 and pos ≼ 2147483646 {
+            let i32 head ← h
+            let i32 col ← d
+            let i32 n ← pos + 1
+            let i32 base ← head / group * dh
+            mut f32 acc ← 0.0
+
+            for exclusive n let c {
+                acc ← acc + acp[[h, c]] * acvc[[c, base + col]]
+            }
+
+            acctx[[h, d]] ← acc
+        }
+    }
+}
+
+# The KV-row write: lane per cache element; row `pos` takes `row`, every other
+# element is rewritten with its old value.
+@ public
+kernel kv_write<size C, size K>(tensor<f32, [C, K]> kwcache, tensor<f32, [K]> kwrow, mut tensor<f32, [C, K]> kwout, i32 pos) → void {
+    for from kwcache at [c, j] thread lane let v {
+        let i32 row ← c
+
+        if row ≡ pos {
+            kwout[[c, j]] ← kwrow[[j]]
+        }
+        else {
+            kwout[[c, j]] ← v
+        }
+    }
+}
+
+# lm_head, recipe form: logits = w [V, D] . x [D]. The dedicated GEMV recipe
+# lowers literal shapes only (a run-time shaped ⇇ ⋅ lowers through the general
+# product recipe instead), so this one is the real SmolLM2 shape only.
+@ public
+kernel lm_head_gemv(tensor<f32, [49152, 960]> gw, tensor<f32, [960]> gx, mut tensor<f32, [49152]> go) → void {
+    go ⇇ gw ⋅ gx
+}
+
+# lm_head, lane form: one lane per vocabulary row, nested dot over D; any shape.
+@ public
+kernel lm_head_lane<size V, size D>(tensor<f32, [V]> lhdom, tensor<f32, [V, D]> lhw, tensor<f32, [D]> lhx, mut tensor<f32, [V]> lho, i32 d) → void {
+    for from lhdom at [i] thread lane let e {
+        let f32 acc ← ∑ from lhx at [k] thread lane let x ∴ lhw[[i, k]] * x
+
+        lho[[i]] ← acc
+    }
+}
+
+# RoPE, rotate-half pairs (j, j + half) at position `pos`:
+# angle = pos * theta^(-2p / head_dim), p = j mod half. ln_theta is ln(100000).
+@ public
+kernel rope_half<size H, size DH>(tensor<f32, [H, DH]> rhx, mut tensor<f32, [H, DH]> rho, i32 pos, i32 span) → void {
+    # Scalar guards establish the portable integer envelope without clamping arithmetic.
+    for from rhx at [h, j] thread lane let v {
+        if span ≻ 0 {
+            let i32 hf ← span
+            let i32 col ← j
+            let i32 p ← col % hf
+            let f32 freq ← (0.0 - (p ↦ f32) / (hf ↦ f32) * 11.512925).exp()
+            let f32 ang ← (pos ↦ f32) * freq
+            let f32 c ← ang.cos()
+            let f32 s ← ang.sin()
+
+            if j ≺ hf {
+                rho[[h, j]] ← v * c - rhx[[h, col + hf]] * s
+            }
+            else {
+                rho[[h, j]] ← rhx[[h, col - hf]] * s + v * c
+            }
+        }
+    }
+}
+
+# Deterministic fill value in [-1.5, 1.5).
+fn outside(f64 got, f64 want) → int {
+    if (got - want).abs() ≻ kernel.ATOL + kernel.RTOL * want.abs() then return 1
+
+    return 0
+}
+
+fn pat(int a, int b, int m) → f32 {
+    return ((a * 7 + b * 3) % m ↦ f32) * (3.0 / (m ↦ f32)) - 1.5
+}
+
+# Every section sizes its tensors at run time from `mode` (0 small; 1 the real
+# SmolLM2-360M decode shape of the row ops; 2 the real lm_head `⇇` GEMV; 3 the
+# real lm_head in lane form; 4 and 5 the softmax from the two-output stats kernel,
+# small and real shape): a generic kernel instantiated at two different
+# static shapes in one package is not admitted (duplicate Metal entry names),
+# so one process runs one shape. Prints are sampled with `step`.
+fn pick(int mode, int small, int real) → int {
+    if mode ≡ 0 then return small
+
+    return real
+}
+
+fn pick32(int mode, i32 small, i32 real) → i32 {
+    if mode ≡ 0 then return small
+
+    return real
+}
+
+fn run_rms(int mode, int chk) → void {
+    let int t ← pick(mode, 3, 1)
+    let int d ← pick(mode, 8, 960)
+    let size T ← t
+    let size D ← d
+    mut tensor<f32, [size T]> dom ← tf32[size T] {}
+    mut tensor<f32, [size T, size D]> x ← tf32[size T, size D] {}
+    mut tensor<f32, [size D]> w ← tf32[size D] {}
+    mut tensor<f32, [size T]> st ← tf32[size T] {}
+    mut tensor<f32, [size T, size D]> o ← tf32[size T, size D] {}
+
+    for exclusive t let i {
+        for exclusive d let j {
+            x[[i, j]] ← pat(i + 5, j, 13)
+        }
+    }
+
+    for exclusive d let j {
+        w[[j]] ← pat(j, 2, 9) + 2.0
+    }
+
+    rms_stats(dom, x, w, mut st, pick32(mode, 8, 960))
+    rms_apply(x, st, w, mut o)
+
+    if chk ≡ 1 {
+        mut int bad_stats ← 0
+        mut int bad_apply ← 0
+
+        for exclusive t let i {
+            mut f64 ss ← 0.0
+
+            for exclusive d let k {
+                ss ← ss + (x[[i, k]] ↦ f64) * (x[[i, k]] ↦ f64)
+            }
+
+            bad_stats ← bad_stats + outside(st[[i]] ↦ f64, 1.0 / (ss / (d ↦ f64) + 0.00001).sqrt())
+
+            for exclusive d let j {
+                bad_apply ← bad_apply + outside(o[[i, j]] ↦ f64, (x[[i, j]] ↦ f64) * (st[[i]] ↦ f64) * (w[[j]] ↦ f64))
+            }
+        }
+
+        console.out ⇇ "§\n"( "rms_stats_outside_tolerance §"(bad_stats))
+        console.out ⇇ "§\n"( "rms_apply_outside_tolerance §"(bad_apply))
+    }
+    else {
+        for exclusive t let i {
+            console.out ⇇ "§\n"( st[[i]])
+        }
+
+        let int step ← pick(mode, 1, 60)
+
+        for exclusive d let j {
+            if j % step ≡ 7 % step {
+                console.out ⇇ "§\n"( o[[t - 1, j]])
+            }
+        }
+    }
+}
+
+# `fused` 1 builds the softmax from the one-launch two-output stats kernel plus
+# the apply; 0 from the separate max and sum launches.
+fn run_softmax(int mode, int fused, int chk) → void {
+    let int r ← pick(mode, 3, 15)
+    let int c ← pick(mode, 8, 128)
+    let size R ← r
+    let size C ← c
+    mut tensor<f32, [size R]> dom ← tf32[size R] {}
+    mut tensor<f32, [size C]> row ← tf32[size C] {}
+    mut tensor<f32, [size R, size C]> s ← tf32[size R, size C] {}
+    mut tensor<f32, [size R]> mx ← tf32[size R] {}
+    mut tensor<f32, [size R]> sm ← tf32[size R] {}
+    mut tensor<f32, [size R, size C]> p ← tf32[size R, size C] {}
+
+    for exclusive r let i {
+        for exclusive c let j {
+            s[[i, j]] ← pat(i, j, 17) * 3.0
+        }
+    }
+
+    if fused ≡ 1 {
+        softmax_stats(dom, s, row, mut mx, mut sm, pick32(mode, 8, 128))
+    }
+    else {
+        softmax_max(dom, s, row, mut mx, pick32(mode, 8, 128))
+        softmax_sum(dom, s, row, mx, mut sm, pick32(mode, 8, 128))
+    }
+
+    softmax_apply(s, mx, sm, mut p)
+
+    if chk ≡ 1 {
+        mut int bad_max ← 0
+        mut int bad_sum ← 0
+        mut int bad_apply ← 0
+
+        for exclusive r let i {
+            mut f64 top ← s[[i, 0]] ↦ f64
+
+            for exclusive c let j {
+                if (s[[i, j]] ↦ f64) ≻ top {
+                    top ← s[[i, j]] ↦ f64
+                }
+            }
+
+            mut f64 total ← 0.0
+
+            for exclusive c let j {
+                total ← total + ((s[[i, j]] ↦ f64) - top).exp()
+            }
+
+            bad_max ← bad_max + outside(mx[[i]] ↦ f64, top)
+            bad_sum ← bad_sum + outside(sm[[i]] ↦ f64, total)
+
+            for exclusive c let j {
+                bad_apply ← bad_apply + outside(p[[i, j]] ↦ f64, ((s[[i, j]] ↦ f64) - top).exp() / total)
+            }
+        }
+
+        console.out ⇇ "§\n"( "softmax_max_outside_tolerance §"(bad_max))
+        console.out ⇇ "§\n"( "softmax_sum_outside_tolerance §"(bad_sum))
+        console.out ⇇ "§\n"( "softmax_apply_outside_tolerance §"(bad_apply))
+    }
+    else {
+        console.out ⇇ "§\n"( mx[[r - 1]])
+        console.out ⇇ "§\n"( sm[[r - 1]])
+        let int step ← pick(mode, 1, 17)
+
+        for exclusive c let j {
+            if j % step ≡ 3 % step {
+                console.out ⇇ "§\n"( p[[r - 1, j]])
+            }
+        }
+    }
+}
+
+fn run_kv(int mode, int chk) → void {
+    let int c ← pick(mode, 6, 16)
+    let int k ← pick(mode, 4, 320)
+    let int pos ← pick(mode, 2, 9)
+    let size C ← c
+    let size K ← k
+    mut tensor<f32, [size C, size K]> cache ← tf32[size C, size K] {}
+    mut tensor<f32, [size K]> row ← tf32[size K] {}
+    mut tensor<f32, [size C, size K]> out ← tf32[size C, size K] {}
+
+    for exclusive c let i {
+        for exclusive k let j {
+            cache[[i, j]] ← pat(i, j, 23)
+        }
+    }
+
+    for exclusive k let j {
+        row[[j]] ← 100.0 + (j ↦ f32)
+    }
+
+    kv_write(cache, row, mut out, pick32(mode, 2, 9))
+
+    if chk ≡ 1 {
+        mut int bad_write ← 0
+
+        for exclusive c let i {
+            for exclusive k let j {
+                if i ≡ pos {
+                    bad_write ← bad_write + outside(out[[i, j]] ↦ f64, row[[j]] ↦ f64)
+                }
+                else {
+                    bad_write ← bad_write + outside(out[[i, j]] ↦ f64, cache[[i, j]] ↦ f64)
+                }
+            }
+        }
+
+        console.out ⇇ "§\n"( "kv_write_outside_tolerance §"(bad_write))
+    }
+    else {
+        for exclusive c let i {
+            console.out ⇇ "§\n"( out[[i, 0]] + out[[i, k - 1]])
+        }
+
+        mut f32 total ← 0.0
+
+        for exclusive c let i {
+            for exclusive k let j {
+                total ← total + out[[i, j]] * (j % 5 ↦ f32)
+            }
+        }
+
+        console.out ⇇ "§\n"( total)
+    }
+}
+
+fn run_rope(int mode, int chk) → void {
+    let int h ← pick(mode, 2, 15)
+    let int dh ← pick(mode, 8, 64)
+    let int pos ← pick(mode, 5, 17)
+    let size H ← h
+    let size DH ← dh
+    mut tensor<f32, [size H, size DH]> x ← tf32[size H, size DH] {}
+    mut tensor<f32, [size H, size DH]> o ← tf32[size H, size DH] {}
+
+    for exclusive h let i {
+        for exclusive dh let j {
+            x[[i, j]] ← pat(i, j, 19)
+        }
+    }
+
+    rope_half(x, mut o, pick32(mode, 5, 17), pick32(mode, 4, 32))
+
+    if chk ≡ 1 {
+        mut int bad_rope ← 0
+        let int half ← pick(mode, 4, 32)
+
+        for exclusive h let i {
+            for exclusive dh let j {
+                let int p ← j % half
+                let f64 freq ← (0.0 - (p ↦ f64) / (half ↦ f64) * 11.512925).exp()
+                let f64 ang ← (pos ↦ f64) * freq
+                let f64 c ← ang.cos()
+                let f64 s ← ang.sin()
+
+                if j ≺ half {
+                    bad_rope ← bad_rope + outside(o[[i, j]] ↦ f64, (x[[i, j]] ↦ f64) * c - (x[[i, j + half]] ↦ f64) * s)
+                }
+                else {
+                    bad_rope ← bad_rope + outside(o[[i, j]] ↦ f64, (x[[i, j - half]] ↦ f64) * s + (x[[i, j]] ↦ f64) * c)
+                }
+            }
+        }
+
+        console.out ⇇ "§\n"( "rope_outside_tolerance §"(bad_rope))
+    }
+    else {
+        for exclusive dh let j {
+            if j % 5 ≡ 1 % 5 {
+                console.out ⇇ "§\n"( o[[h - 1, j]])
+            }
+        }
+    }
+}
+
+fn run_attn(int mode, int chk) → void {
+    let int h ← pick(mode, 4, 15)
+    let int kvh ← pick(mode, 2, 5)
+    let int dh ← pick(mode, 8, 64)
+    let int c ← pick(mode, 7, 128)
+    let int pos ← pick(mode, 3, 76)
+    let int group ← h / kvh
+    let int kvd ← kvh * dh
+    let size H ← h
+    let size DH ← dh
+    let size C ← c
+    let size KVD ← kvd
+    mut tensor<f32, [size DH]> dhrow ← tf32[size DH] {}
+    mut tensor<f32, [size C]> crow ← tf32[size C] {}
+    mut tensor<f32, [size H, size C]> hc ← tf32[size H, size C] {}
+    mut tensor<f32, [size H, size DH]> hd ← tf32[size H, size DH] {}
+    mut tensor<f32, [size H]> hdom ← tf32[size H] {}
+    mut tensor<f32, [size H, size DH]> q ← tf32[size H, size DH] {}
+    mut tensor<f32, [size C, size KVD]> kc ← tf32[size C, size KVD] {}
+    mut tensor<f32, [size C, size KVD]> vc ← tf32[size C, size KVD] {}
+    mut tensor<f32, [size H, size C]> sc ← tf32[size H, size C] {}
+    mut tensor<f32, [size H]> mx ← tf32[size H] {}
+    mut tensor<f32, [size H]> sm ← tf32[size H] {}
+    mut tensor<f32, [size H, size C]> p ← tf32[size H, size C] {}
+    mut tensor<f32, [size H, size DH]> ctx ← tf32[size H, size DH] {}
+
+    for exclusive h let i {
+        for exclusive dh let j {
+            q[[i, j]] ← pat(i, j, 29)
+        }
+    }
+
+    for exclusive c let i {
+        for exclusive kvd let j {
+            kc[[i, j]] ← pat(i, j + 1, 31) * 0.5
+            vc[[i, j]] ← pat(i + 3, j, 37)
+        }
+    }
+
+    attn_scores(hc, q, kc, dhrow, mut sc, pick32(mode, 3, 76), pick32(mode, 2, 3), pick32(mode, 8, 64))
+    softmax_max(hdom, sc, crow, mut mx, pick32(mode, 7, 128))
+    softmax_sum(hdom, sc, crow, mx, mut sm, pick32(mode, 7, 128))
+    softmax_apply(sc, mx, sm, mut p)
+    attn_context(hd, p, vc, mut ctx, pick32(mode, 3, 76), pick32(mode, 2, 3), pick32(mode, 8, 64))
+
+    if chk ≡ 1 {
+        mut tensor<f64, [size H, size C]> want_sc ← tf64[size H, size C] {}
+        mut tensor<f64, [size H, size C]> want_p ← tf64[size H, size C] {}
+        mut int bad_scores ← 0
+        mut int bad_probs ← 0
+        mut int bad_ctx ← 0
+
+        for exclusive h let i {
+            let int base ← i / group * dh
+            mut f64 top ← -1.0e30
+
+            for exclusive c let j {
+                if j ≻ pos {
+                    want_sc[[i, j]] ← -1.0e30
+                }
+                else {
+                    mut f64 dot ← 0.0
+
+                    for exclusive dh let k {
+                        dot ← dot + (q[[i, k]] ↦ f64) * (kc[[j, base + k]] ↦ f64)
+                    }
+
+                    want_sc[[i, j]] ← dot * 0.125
+                }
+
+                if want_sc[[i, j]] ≻ top {
+                    top ← want_sc[[i, j]]
+                }
+            }
+
+            mut f64 total ← 0.0
+
+            for exclusive c let j {
+                total ← total + (want_sc[[i, j]] - top).exp()
+            }
+
+            for exclusive c let j {
+                want_p[[i, j]] ← (want_sc[[i, j]] - top).exp() / total
+                bad_scores ← bad_scores + outside(sc[[i, j]] ↦ f64, want_sc[[i, j]])
+                bad_probs ← bad_probs + outside(p[[i, j]] ↦ f64, want_p[[i, j]])
+            }
+
+            for exclusive dh let d {
+                mut f64 acc ← 0.0
+
+                for exclusive pos + 1 let j {
+                    acc ← acc + want_p[[i, j]] * (vc[[j, base + d]] ↦ f64)
+                }
+
+                bad_ctx ← bad_ctx + outside(ctx[[i, d]] ↦ f64, acc)
+            }
+        }
+
+        console.out ⇇ "§\n"( "attn_scores_outside_tolerance §"(bad_scores))
+        console.out ⇇ "§\n"( "attn_softmax_outside_tolerance §"(bad_probs))
+        console.out ⇇ "§\n"( "attn_context_outside_tolerance §"(bad_ctx))
+    }
+    else {
+        let int cstep ← pick(mode, 1, 9)
+
+        for exclusive c let j {
+            if j % cstep ≡ 4 % cstep {
+                console.out ⇇ "§\n"( p[[h - 1, j]])
+            }
+        }
+
+        let int dstep ← pick(mode, 1, 5)
+
+        for exclusive dh let j {
+            if j % dstep ≡ 2 % dstep {
+                console.out ⇇ "§\n"( ctx[[h - 1, j]])
+                console.out ⇇ "§\n"( ctx[[0, j]])
+            }
+        }
+    }
+}
+
+fn run_lm_head(int mode, int chk) → void {
+    let int v ← pick(mode, 16, 49152)
+    let int d ← pick(mode, 8, 960)
+    let size V ← v
+    let size D ← d
+    mut tensor<f32, [size V, size D]> w ← tf32[size V, size D] {}
+    mut tensor<f32, [size D]> x ← tf32[size D] {}
+    mut tensor<f32, [size V]> o ← tf32[size V] {}
+    mut tensor<f32, [size V]> dom ← tf32[size V] {}
+
+    # The real [49152, 960] matrix is 47M elements: filling every one on the
+    # sequential oracle takes minutes, so only rows 0..7, every 4099th row and
+    # the last 4 rows are non-zero; the rest are zero but still launched.
+    for exclusive v let i {
+        if mode ≡ 0 or i ≺ 8 or i % 4099 ≡ 0 or i ≽ v - 4 {
+            for exclusive d let j {
+                w[[i, j]] ← pat(i, j, 13)
+            }
+        }
+    }
+
+    for exclusive d let j {
+        x[[j]] ← pat(j, 3, 11)
+    }
+
+    lm_head_lane(dom, w, x, mut o, pick32(mode, 8, 960))
+
+    if chk ≡ 1 {
+        mut int bad_logits ← 0
+
+        for exclusive v let i {
+            mut f64 dot ← 0.0
+
+            for exclusive d let j {
+                dot ← dot + (w[[i, j]] ↦ f64) * (x[[j]] ↦ f64)
+            }
+
+            bad_logits ← bad_logits + outside(o[[i]] ↦ f64, dot)
+        }
+
+        console.out ⇇ "§\n"( "lm_head_outside_tolerance §"(bad_logits))
+    }
+    else {
+        for exclusive v let i {
+            if mode ≡ 0 or i ≺ 8 or i % 4099 ≡ 0 or i ≽ v - 4 or i ≡ 1234 {
+                console.out ⇇ "§\n"( o[[i]])
+            }
+        }
+    }
+}
+
+# The literal-shape `⇇` GEMV at the real lm_head shape (mode 1 only).
+fn run_lm_head_gemv() → void {
+    mut tensor<f32, [49152, 960]> w ← tf32[49152, 960] {}
+    mut tensor<f32, [960]> x ← tf32[960] {}
+    mut tensor<f32, [49152]> o ← tf32[49152] {}
+
+    for exclusive 49152 let i {
+        if i ≺ 8 or i % 4099 ≡ 0 or i ≽ 49148 {
+            for exclusive 960 let j {
+                w[[i, j]] ← pat(i, j, 13)
+            }
+        }
+    }
+
+    for exclusive 960 let j {
+        x[[j]] ← pat(j, 3, 11)
+    }
+
+    lm_head_gemv(w, x, mut o)
+
+    for exclusive 49152 let i {
+        if i ≺ 8 or i % 4099 ≡ 0 or i ≽ 49148 or i ≡ 1234 {
+            console.out ⇇ "§\n"( o[[i]])
+        }
+    }
+}
+
+@ cli { name = "a1-rowops" }
+@ operand { type = int, binding = mode }
+main args args {
+    let int mode ← args.mode
+
+    if mode ≺ 2 {
+        run_rms(mode, 0)
+        run_softmax(mode, 0, 0)
+        run_kv(mode, 0)
+        run_rope(mode, 0)
+        run_attn(mode, 0)
+    }
+
+    if mode ≡ 0 or mode ≡ 3 {
+        run_lm_head(mode, 0)
+    }
+
+    if mode ≡ 6 {
+        run_rms(0, 1)
+        run_softmax(0, 0, 1)
+        run_kv(0, 1)
+        run_rope(0, 1)
+        run_attn(0, 1)
+        run_lm_head(0, 1)
+    }
+
+    if mode ≡ 7 {
+        run_softmax(0, 1, 1)
+    }
+
+    if mode ≡ 8 {
+        run_softmax(1, 1, 1)
+    }
+
+    if mode ≡ 2 {
+        run_lm_head_gemv()
+    }
+
+    if mode ≡ 4 {
+        run_softmax(0, 1, 0)
+    }
+
+    if mode ≡ 5 {
+        run_softmax(1, 1, 0)
+    }
+}
+
++++ text stdout
+rms_stats_outside_tolerance 0
+rms_apply_outside_tolerance 0
+softmax_max_outside_tolerance 0
+softmax_sum_outside_tolerance 0
+softmax_apply_outside_tolerance 0
+kv_write_outside_tolerance 0
+rope_outside_tolerance 0
+attn_scores_outside_tolerance 0
+attn_softmax_outside_tolerance 0
+attn_context_outside_tolerance 0
+lm_head_outside_tolerance 0

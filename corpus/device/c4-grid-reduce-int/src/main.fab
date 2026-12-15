@@ -1,0 +1,124 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# The whole-grid reduction over integer elements.
+#
+#   faber run --device cpu radix/corpus/acceptance/c4-grid-reduce-int -- <rows> <cols>
+#   faber run --device metal radix/corpus/acceptance/c4-grid-reduce-int -- <rows> <cols>
+#
+# An integer reduction is exact, so every device and every order of folding
+# prints the same lines. `sm`, `mx` and `mn` reduce `i32` cells into an `i32`
+# tensor; `pr` multiplies ones, minus ones and a few twos; `big` adds `i64`
+# cells far past 32 bits into an `i64` cell; `usum` adds `u32` cells into a
+# `u32` cell.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-grid-reduce-int -- 4 6
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it.
+@ public
+kernel sm<size H, size W>(tensor<i32, [H, W]> src, mut tensor<i32, [4]> out) → void {
+    out[0] ← reduce via sum from src at [i, j] thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel mx<size H, size W>(tensor<i32, [H, W]> src, mut tensor<i32, [4]> out) → void {
+    out[1] ← reduce via max from src at [i, j] thread lane let v {
+        return v
+    } coalesce 0
+}
+
+@ public
+kernel mn<size H, size W>(tensor<i32, [H, W]> src, mut tensor<i32, [4]> out) → void {
+    out[2] ← reduce via min from src at [i, j] thread lane let v {
+        return v
+    } coalesce 0
+}
+
+@ public
+kernel pr<size H, size W>(tensor<i32, [H, W]> src, mut tensor<i32, [4]> out) → void {
+    out[3] ← reduce via product from src at [i, j] thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel big<size H, size W>(tensor<i64, [H, W]> src, mut tensor<i64, [2]> out) → void {
+    out[0] ← reduce via sum from src at [i, j] thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel usum<size H, size W>(tensor<u32, [H, W]> src, mut tensor<u32, [2]> out) → void {
+    out[1] ← reduce via sum from src at [i, j] thread lane let v {
+        return v
+    }
+}
+
+@ cli { name = "c4-grid-reduce-int" }
+@ operand { type = int, binding = rows }
+@ operand { type = int, binding = cols }
+main args args {
+    let int rows ← args.rows
+    let int cols ← args.cols
+    let size R ← rows
+    let size C ← cols
+    mut tensor<i32, [size R, size C]> wavy ← ti32[size R, size C] {}
+    mut tensor<i32, [size R, size C]> factors ← ti32[size R, size C] {}
+    mut tensor<i64, [size R, size C]> wide ← ti64[size R, size C] {}
+    mut tensor<u32, [size R, size C]> counts ← tu32[size R, size C] {}
+
+    for exclusive rows let i {
+        for exclusive cols let j {
+            wavy[[i, j]] ← ((i * 7 + j * 3) % 13 - 6) ↦ i32
+            factors[[i, j]] ← 1
+
+            if (i * 5 + j * 11) % 17 ≡ 3 {
+                factors[[i, j]] ← 2
+            }
+
+            if (i * 5 + j * 11) % 17 ≡ 5 {
+                factors[[i, j]] ← -1
+            }
+
+            wide[[i, j]] ← ((i * 7 + j * 3) % 13 - 6) * 100000000000 ↦ i64
+            counts[[i, j]] ← ((i * 7 + j * 3) % 13 + 1000000) ↦ u32
+        }
+    }
+
+    mut tensor<i32, [4]> out ← ti32[4] {}
+    mut tensor<i64, [2]> out_wide ← ti64[2] {}
+    mut tensor<u32, [2]> out_count ← tu32[2] {}
+    sm(wavy, mut out)
+    mx(wavy, mut out)
+    mn(wavy, mut out)
+    pr(factors, mut out)
+    big(wide, mut out_wide)
+    usum(counts, mut out_count)
+    console.out ⇇ "§\n"( rows)
+    console.out ⇇ "§\n"( cols)
+    console.out ⇇ "§\n"( out[0])
+    console.out ⇇ "§\n"( out[1])
+    console.out ⇇ "§\n"( out[2])
+    console.out ⇇ "§\n"( out[3])
+    console.out ⇇ "§\n"( out_wide[0])
+    console.out ⇇ "§\n"( out_count[1])
+}
+
++++ text stdout
+4
+6
+-11
+6
+-6
+4
+-1100000000000
+24000133

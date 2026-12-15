@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+class Point {
+    mut int x
+    mut int y
+}
+
+fn manhattan(Point p) → int {
+    return p.x + p.y
+}
+
+main {
+    mut Point p ← Point { x ← 3, y ← 4 }
+    p.x ← p.x + 7
+    console.write_line(«dist=§»(manhattan(p)))
+}

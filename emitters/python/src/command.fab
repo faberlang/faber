@@ -1,0 +1,118 @@
++++ toml
+locale = "en"
+
++++ faber
+# The producer supplies normalized routes, bindings, options and operands.
+@ public
+fn runtime() → string {
+    return «
+        def _cli(name, version, summary, shared, options, operands, commands):
+            mounted = any(len(row[0]) > 1 for row in commands)
+
+            def usage(command, flags, args, root):
+                line = 'Usage: ' + command
+                if flags or (mounted and root):
+                    line += ' [OPTIONS]'
+                if root and commands:
+                    line += ' <COMMAND>'
+                return line + ''.join(' <' + key + '>' for key, _ in args)
+
+            def fail(message, command=name, flags=shared, args=(), root=True):
+                print('error: ' + message, file=sys.stderr)
+                if mounted:
+                    print(usage(command, flags, args, root), file=sys.stderr)
+                raise SystemExit(64 if mounted else 2)
+
+            def spellings(flag):
+                _, short, long, _, _ = flag
+                return (['-' + short] if short else []) + (['--' + long] if long else [])
+
+            def help_for(command, text, flags, args, root):
+                print(usage(command, flags, args, root))
+                if text:
+                    print('\n' + text)
+                if flags:
+                    print('\nGlobal Options:' if root and commands else '\nOptions:')
+                    for flag in flags:
+                        label = ', '.join(spellings(flag)) + (' <TEXTUS>' if flag[4] else '')
+                        print('  ' + label.ljust(24) + (flag[3] or ''))
+                if args:
+                    print('\nOperands:')
+                    for key, description in args:
+                        print('  ' + key.ljust(24) + (description or ''))
+                if root and commands:
+                    print('\nCommands:')
+                    for route, aliases, description, *_ in commands:
+                        suffix = ' (alias: ' + ', '.join(aliases) + ')' if aliases else ''
+                        print('  ' + ' '.join(route).ljust(24) + (description or '') + suffix)
+                print('\n  -h, --help              Print help')
+                if root and version:
+                    print('      --version           Print version')
+
+            values = {}
+            def parse(raw, command, text, flags, args, root):
+                def reject(message):
+                    fail(message, command, flags, args, root)
+                keys = {word: flag for flag in flags for word in spellings(flag)}
+                for flag in flags:
+                    values.setdefault(flag[0], None if flag[4] else False)
+                positional = []
+                tokens = iter(enumerate(raw))
+                for i, item in tokens:
+                    if item in ('--help', '-h'):
+                        help_for(command, text, flags, args, root)
+                        raise SystemExit(0)
+                    if item == '--version' and root and version:
+                        print(version)
+                        raise SystemExit(0)
+                    if item == '--' and not (root and commands):
+                        positional.extend(raw[i+1:])
+                        break
+                    if item.startswith('-') and len(item) > 1:
+                        key = item.partition('=')[0]
+                        if key not in keys:
+                            reject(f"unknown option '{item}'")
+                        flag = keys[key]
+                        if flag[4]:
+                            if '=' in item:
+                                value = item.partition('=')[2]
+                            else:
+                                _, value = next(tokens, (None, None))
+                                if value is None:
+                                    reject(f"missing value for {key}")
+                            values[flag[0]] = value
+                        else:
+                            values[flag[0]] = True
+                    elif root and commands:
+                        return raw[i:]
+                    else:
+                        positional.append(item)
+                for i, (key, _) in enumerate(args):
+                    if i >= len(positional):
+                        reject(f"missing operand '{key}'")
+                    values[key] = positional[i]
+                if len(positional) > len(args):
+                    reject(f"unexpected operand '{positional[len(args)]}'")
+                return []
+
+            tail = parse(sys.argv[1:], name, summary, shared + options, operands, True)
+            if not commands:
+                return values
+            if tail:
+                for route, aliases, text, function, takes_args, flags, args in commands:
+                    size = len(route)
+                    if tail[:size] == route or (tail[:size-1] == route[:-1] and len(tail) >= size and tail[size-1] in aliases):
+                        parse(tail[size:], name + ' ' + ' '.join(route), text, shared + flags, args, False)
+                        function(values) if takes_args else function()
+                        raise SystemExit(0)
+                if mounted:
+                    depth = max(len(row[0]) for row in commands)
+                    unknown = ' '.join(tail[:depth])
+                    fail(f"unknown command '{unknown}'")
+                print(f"error: unknown command '{tail[0]}'", file=sys.stderr)
+            if mounted:
+                fail("unknown command ''")
+            help_for(name, summary, shared, [], True)
+            raise SystemExit(2)
+        »
+}

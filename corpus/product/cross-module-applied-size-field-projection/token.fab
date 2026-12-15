@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+class Workspace<size D, size H, size DH, size V, size A, size N, size Q> {
+    mut tensor<f32, [D, H]> k
+    mut tensor<f32, [DH, V]> v
+    mut tensor<f32, [N, Q]> q
+}

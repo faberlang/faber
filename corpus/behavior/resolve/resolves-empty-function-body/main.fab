@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::resolves_empty_function_body"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f() → vacuum {
+}

@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/expr_test.rs::labeled_actual_on_ordinary_call_is_rejected_at_parse"
+locale = "la"
+diagnostics = ["E0191"]
+
++++ faber
+sit _ out ← f(greet: "x")

@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::power_is_exact_and_range_typed"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "10000000000 does not fit in `i32` (declaration of `q`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit i32 p ← 100000
+    sit i32 q ← p.power(2)
+    console.out ⇇ "§\n"(q)
+}

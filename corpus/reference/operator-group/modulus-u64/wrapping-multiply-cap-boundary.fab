@@ -1,0 +1,30 @@
++++ toml
+embed = true
+term = "modulus<u64>"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "width_type_sugar", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+summary = "A wrapping<u64> product at the exact upper cap and a zero product remain valid."
+syntax = "z * one"
+related = ["wrapping<u64>", "*"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let wrapping<u64> z ← 18446744073709551615
+    let wrapping<u64> one ← 1
+    let wrapping<u64> zero ← 0
+    let wrapping<u64> boundary ← z * one
+    let wrapping<u64> empty ← z * zero
+    console.out ⇇ "§\n"(boundary)
+    console.out ⇇ "§\n"(empty)
+}
+
++++ text stdout
+18446744073709551615
+0

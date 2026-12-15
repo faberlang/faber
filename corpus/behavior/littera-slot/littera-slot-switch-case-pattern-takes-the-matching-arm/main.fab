@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/radix-module/src/mir/littera_slot_test.rs::littera_slot_switch_case_pattern_takes_the_matching_arm"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit littera c ← 'a'
+
+    elige c {
+        casu 'a' {
+            console.out ⇇ "§\n"("hit")
+        }
+        ceterum {
+            console.out ⇇ "§\n"("miss")
+        }
+    }
+}
+
++++ text stdout
+hit

@@ -1,0 +1,31 @@
++++ toml
+origin = "crates/radix-module/src/mir/unsigned_integer_test.rs::unsigned_integer_runner_modular_collection_literals_validate"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber test
+# Integer literal constants that fit the declared modular element, key or
+# member type validate and run.
+probandum "collection constants that fit the modular type validate" {
+    proba "lista literals at modulus<u32> and modulus<u64>" {
+        sit lista<modulus<u32>> ws ← [4294967295, 3, 10]
+        adfirma ws.longitudo() ≡ 3
+        sit lista<modulus<u64>> big ← [18446744073709551615, 3, 10]
+        adfirma big.longitudo() ≡ 3
+    }
+    proba "tabula keys" {
+        varia tabula<modulus<u32>, textus> t ← vacua
+        t.pone(4294967295, "max")
+        t.pone(7, "septem")
+        adfirma (t.accipe(4294967295) vel "absens") ≡ "max"
+        adfirma t.longitudo() ≡ 2
+    }
+    proba "copia members" {
+        varia copia<modulus<u64>> c ← vacua
+        c.adde(18446744073709551615)
+        c.adde(3)
+        adfirma c.habet(18446744073709551615)
+    }
+}

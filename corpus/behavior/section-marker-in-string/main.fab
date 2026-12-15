@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
+# A physical line that starts with `+++` inside an open backtick template or
+# `«…»` block string is string payload: the section splitter does not split.
+# Pin a contiguous fragment of actual stdout (the two markers are not adjacent).
+[case.expect]
+stdout_contains = "+++ b/foo\n@@ -1 +1 @@\n-old\n+new\n\n+++ c/bar\n"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let forma patch ← `--- a/foo
++++ b/foo
+@@ -1 +1 @@
+-old
++new
+`
+    console.out ⇇ "§\n"(patch.template)
+    let string nested ← «
+    +++ c/bar
+    »
+    console.out ⇇ "§\n"(nested)
+}

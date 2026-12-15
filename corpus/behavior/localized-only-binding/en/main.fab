@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn f(int only) → int {
+    return only
+}
+
+main {
+    let int only ← 1
+    let int y ← only + 1
+    console.out ⇇ "§\n"(f(y))
+}
+
++++ text stdout
+2

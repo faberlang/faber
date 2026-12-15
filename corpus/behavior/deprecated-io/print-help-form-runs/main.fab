@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[case.expect]
+stderr_contains = ["careful\n", "from sink\n"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Both the console helpers and the sink forms recommended by W0064 write their lines.
+main {
+    console.print("hi")
+    console.warn_line("careful")
+    console.out ⇇ "§"("from ")
+    console.out ⇇ "§\n"("sink")
+    console.err ⇇ "§\n"("from sink")
+}
+
++++ text stdout
+hi
+from sink

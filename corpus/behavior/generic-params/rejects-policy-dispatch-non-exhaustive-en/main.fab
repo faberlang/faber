@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+diagnostics = ["E1515"]
+
++++ faber
+import from "norma:console"
+
+fn partial<via P ∈ [low, mid, high]>(int x) → int {
+    match P {
+        case low {
+            return x + 1
+        }
+        case mid {
+            return x + 2
+        }
+    }
+
+    return x
+}
+
+main {
+    console.out ⇇ "§\n"(partial<via low>(1))
+}

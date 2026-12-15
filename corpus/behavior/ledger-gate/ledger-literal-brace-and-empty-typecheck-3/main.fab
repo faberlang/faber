@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/ledger_gate_test.rs::ledger_literal_brace_and_empty_typecheck"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f() → vacuum {
+    varia tabulae<textus, numerus> x ← vacua
+}

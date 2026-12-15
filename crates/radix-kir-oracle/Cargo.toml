@@ -1,0 +1,19 @@
+[package]
+name = "radix-kir-oracle"
+version = "0.84.0"
+edition = "2024"
+description = "Faber KIR oracle: a test-only host reference executor for staged kernel programs"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Depends on `radix-kir` alone: no `radix-mir` edge and no edge to the MIR to
+# KIR lowering (`radix-kir-lower`), so the reference cannot learn from the code
+# it checks. Independence is a compile error, not a convention.
+[dependencies]
+radix-kir = { path = "../radix-kir" }
+
+[dev-dependencies]
+radix-syntax = { path = "../radix-syntax" }
+
+[lints]
+workspace = true

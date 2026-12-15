@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-parser/src/nucleum_annotation_test.rs::rejects_doubled_kernel_sugar"
+locale = "la"
+diagnostics = ["E0344"]
+
++++ faber
+@ nucleum
+@ nucleum
+functio k() → vacuum { }

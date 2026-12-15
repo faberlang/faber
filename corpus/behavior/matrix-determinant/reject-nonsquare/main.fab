@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1954"]
+
++++ faber
+fn bad(matrix<f32, [2, 3]> m) → f32 {
+    return m.det()
+}

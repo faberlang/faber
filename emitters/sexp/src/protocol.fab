@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+
++++ faber
+# Plugin protocol helpers for faber-emit-sexp: capabilities handshake JSON,
+# stdin collection, and structured JSON refusal reporting on stderr.
+
+import from "norma:console"
+
+@ public
+fn capabilities_json() → string {
+    return «{"protocol_version":1,"target":"sexp","description":"Racket validation emitter","output_extension":"rkt","supports_package":true,"supports_build":true,"supports_run":false,"input_tiers":["hir","mir"],"schema_versions":{"hir":167,"mir":4}}»
+}
+
+@ public
+fn read_all_stdin() → string {
+    mut list<string> lines ← []
+
+    for ∞ {
+        let string ∪ none next ← console.read_line()
+
+        if next ⊨ none {
+            break
+        }
+
+        let string line ↤ next
+        lines.append(line + "\n")
+    }
+
+    return lines.join("")
+}
+
+@ public
+fn write_refusal(string kind, string category, string issue, string shape, string message) → void {
+    let string line ← «{"kind":§,"category":§,"issue":§,"target":"sexp","shape":§,"message":§}»(json_escape(kind), json_escape(category), json_escape(issue), json_escape(shape), json_escape(message))
+
+    do {
+        console.warn_line(line)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn json_escape(string s) → string {
+    let string escaped ← s.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    return «"§"»(escaped)
+}

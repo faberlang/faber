@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+diagnostics = ["E1934"]
+
+[routes]
+missing = "@demo/missing"
+
++++ faber
+main { let _ ? ← call 'missing:op' (1) }

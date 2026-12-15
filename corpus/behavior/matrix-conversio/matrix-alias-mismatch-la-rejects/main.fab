@@ -1,0 +1,10 @@
++++ toml
+locale = "la"
+diagnostics = ["E1390"]
+
++++ faber
+typus Mat<magnitudo R, magnitudo C> = matrix<f32, [R, C]>
+functio assign(Mat<2, 2> a, Mat<2, 3> b) {
+    varia Mat<2, 3> x ← b
+    x ↤ a
+}

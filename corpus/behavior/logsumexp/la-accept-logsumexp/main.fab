@@ -1,0 +1,14 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.clif-jit]
+
++++ faber
+functio reduced(tf32[2, 3, 4] x, numerus k) → tf32[2, 4] {
+    redde x.logsumexp(axis 2 - 1)
+}
+
+incipit {}

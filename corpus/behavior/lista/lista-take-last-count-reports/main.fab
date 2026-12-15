@@ -1,0 +1,49 @@
++++ toml
+origin = "crates/radix-module/src/codegen/go/run_proof_test.rs::list_slice_and_take_past_the_end_trap"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int> xs ← [10, 20, 30]
+
+    do {
+        console.out ⇇ "§\n"(xs.take_last(9))
+    }
+    catch err {
+        console.out ⇇ "§\n"("take_last caught")
+    }
+
+    console.out ⇇ "§\n"(xs.take_last(-1) ⊥ [0])
+    console.out ⇇ "§\n"(xs.take_last(3))
+    console.out ⇇ "§\n"(xs.take_last(5 ⊓ xs.length()))
+
+    let list<b8> bs ← [1, 2, 3]
+
+    do {
+        console.out ⇇ "§\n"(bs.take_last(9))
+    }
+    catch err {
+        console.out ⇇ "§\n"("bytes take_last caught")
+    }
+
+    console.out ⇇ "§\n"(bs.take_last(0))
+    console.out ⇇ "§\n"(bs.take_last(2))
+    console.out ⇇ "§\n"(bs.take_last(3))
+    console.out ⇇ "§\n"(bs.take_last(-1) ⊥ [0])
+}
+
++++ text stdout
+take_last caught
+[0]
+[10, 20, 30]
+[10, 20, 30]
+bytes take_last caught
+[]
+[0x02, 0x03]
+[0x01, 0x02, 0x03]
+[0x00]

@@ -1,0 +1,172 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# =============================================================================
+# faber-emit-evm — pure-Faber external emit plugin targeting Shanghai EVM
+# bytecode.
+#
+# `faber` resolves `--target evm` to `faber-emit-evm`, negotiates the hybrid
+# `["hir", "mir"]` input tiers via `capabilities`, and streams a document
+# containing `+++ sexp hir` (type table, interner, `@ contract` metadata) and
+# `+++ sexp mir` (serialized MIR program) to `emit [path|-]`.
+# =============================================================================
+
+import from "norma:console"
+
+import from "norma:emitter"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+import from "norma:sexp"
+
+import from "./assemble"
+
+import from "./emitter" let evm_emitter
+
+import from "./mir"
+
+import from "./protocol"
+
+main {
+    let list<string> args ← process.argv()
+
+    if args.length() ≺ 1 {
+        console.warn_line("usage: faber-emit-evm <capabilities | emit [path|-]>")
+        process.exit_process(64)
+    }
+
+    let string cmd ← args[0]
+
+    if cmd ≡ "capabilities" or cmd ≡ "--capabilities" {
+        do {
+            console.write_line(protocol.capabilities_json())
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(1)
+        }
+
+        process.exit_process(0)
+    }
+
+    if cmd ≢ "emit" {
+        console.warn_line("usage: faber-emit-evm <capabilities | emit [path|-]>")
+        process.exit_process(64)
+    }
+
+    mut string document ← ""
+
+    if args.length() ≽ 2 and args[1] ≢ "-" {
+        let string path ← args[1]
+
+        do {
+            document ← fs.read_file<string>(path)
+        }
+        catch err {
+            let _ ? ← err
+            protocol.write_refusal("refusal", "io", "evm_io_error", "io", "failed to read §"(path))
+            process.exit_process(66)
+        }
+    }
+    else {
+        document ← protocol.read_all_stdin()
+    }
+
+    mut string hir_section ← ""
+
+    do {
+        hir_section ← emitter.select_section(document, "hir")
+    }
+    catch err {
+        protocol.write_refusal("refusal", "section", "evm_section_error", "hir-section", err)
+        process.exit_process(65)
+    }
+
+    mut string mir_section ← ""
+
+    do {
+        mir_section ← emitter.select_section(document, "mir")
+    }
+    catch err {
+        protocol.write_refusal("refusal", "section", "evm_section_error", "mir-section", err)
+        process.exit_process(65)
+    }
+
+    mut sexp.Tree htree ← sexp.Tree { nodes ← [], kids ← [], root ← 0 }
+
+    do {
+        htree ← sexp.parse(hir_section)
+    }
+    catch err {
+        protocol.write_refusal("refusal", "sexp", "evm_sexp_error", "hir-sexp", sexp.describe(err))
+        process.exit_process(65)
+    }
+
+    let list<int> hroot_kids ← sexp.kids_of(htree, htree.root)
+
+    if hroot_kids.length() ≡ 0 or mir.head_sym(htree, htree.root) ≢ "artifact" {
+        protocol.write_refusal("refusal", "schema", "evm_schema_error", "hir", "expected top-level (artifact ...) form")
+        process.exit_process(65)
+    }
+
+    let int hir_schema ← mir.hir_schema_version(htree, htree.root)
+
+    if hir_schema ≢ mir.HIR_SCHEMA_VERSION {
+        protocol.write_refusal("refusal", "schema", "evm_hir_schema_unsupported", "hir", "expected HIR schema §, got §"(mir.HIR_SCHEMA_VERSION, hir_schema))
+        process.exit_process(65)
+    }
+
+    let list<int> type_nodes ← mir.extract_type_nodes(htree, htree.root)
+    let list<string> interner ← mir.extract_interner(htree, htree.root)
+
+    mut sexp.Tree mtree ← sexp.Tree { nodes ← [], kids ← [], root ← 0 }
+
+    do {
+        mtree ← sexp.parse(mir_section)
+    }
+    catch err {
+        protocol.write_refusal("refusal", "sexp", "evm_sexp_error", "mir-sexp", sexp.describe(err))
+        process.exit_process(65)
+    }
+
+    if mir.head_sym(mtree, mtree.root) ≢ "mir" {
+        protocol.write_refusal("refusal", "schema", "evm_schema_error", "mir", "expected top-level (mir ...) form")
+        process.exit_process(65)
+    }
+
+    let int prog_wrap ← mir.find_child_by_tag(mtree, mtree.root, "program")
+
+    if prog_wrap ≺ 0 {
+        protocol.write_refusal("refusal", "schema", "evm_schema_error", "mir", "missing (program ...) section in MIR document")
+        process.exit_process(65)
+    }
+
+    let list<int> prog_kids ← sexp.kids_of(mtree, prog_wrap)
+
+    if prog_kids.length() ≺ 2 {
+        protocol.write_refusal("refusal", "schema", "evm_schema_error", "mir", "malformed (program ...) section in MIR document")
+        process.exit_process(65)
+    }
+
+    let int program_node ← prog_kids[1]
+    let evm_emitter.EvmEmitter emitter_inst ← evm_emitter.new_emitter(htree, type_nodes, interner, mtree)
+    let list<int> init_bytes ← emitter_inst.emit_program(htree.root, program_node)
+
+    if emitter_inst.has_err() {
+        let string cat ← when emitter_inst.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"
+        protocol.write_refusal("refusal", cat, emitter_inst.err_issue, emitter_inst.err_shape, emitter_inst.err_msg)
+        process.exit_process(2)
+    }
+
+    do {
+        console.write_bytes(assemble.to_b8_list(init_bytes))
+    }
+    catch err {
+        let _ ? ← err
+        process.exit_process(1)
+    }
+}

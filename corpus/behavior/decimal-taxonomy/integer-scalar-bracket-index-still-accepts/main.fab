@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/decimal_taxonomy_test.rs::integer_scalar_bracket_index_still_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio pick(tf32[16] input, i32 id) → f32 {
+    redde input[id]
+}

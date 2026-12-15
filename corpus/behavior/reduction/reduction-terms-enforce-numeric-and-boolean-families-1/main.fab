@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::reduction_terms_enforce_numeric_and_boolean_families"
+locale = "la"
+diagnostics = ["E1031"]
+
++++ faber
+functio sum(tensor<textus, [4]> xs) → textus {
+    redde reducta via summa ex xs
+}

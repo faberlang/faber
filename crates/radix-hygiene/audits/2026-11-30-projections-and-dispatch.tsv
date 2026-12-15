@@ -1,0 +1,225 @@
+path	line	ordinal	literal	classification	evidence
+crates/faber/src/commands/shell_interactive.rs	317	1	incipit	locale-projection-boundary	lookup of canonical key in active reader pack
+crates/faber/src/commands/shell_interactive.rs	319	1	importa	locale-projection-boundary	lookup of canonical key in active reader pack
+crates/faber/src/commands/shell_interactive.rs	320	1	functio	locale-projection-boundary	lookup of canonical key in active reader pack
+crates/faber/src/commands/shell_interactive.rs	321	1	nucleum	locale-projection-boundary	lookup of canonical key in active reader pack
+crates/faber/src/commands/shell_interactive.rs	322	1	genus	locale-projection-boundary	lookup of canonical key in active reader pack
+crates/faber/src/commands/shell_interactive.rs	323	1	implendum	locale-projection-boundary	lookup of canonical key in active reader pack
+crates/faber/src/commands/shell_interactive.rs	324	1	ordo	locale-projection-boundary	lookup of canonical key in active reader pack
+crates/faber/src/commands/shell_interactive.rs	325	1	discretio	locale-projection-boundary	lookup of canonical key in active reader pack
+crates/faber/src/commands/shell_interactive.rs	326	1	typus	locale-projection-boundary	lookup of canonical key in active reader pack
+crates/faber/src/commands/shell_interactive.rs	328	1	regio	locale-projection-boundary	lookup of canonical key in active reader pack
+crates/faber/src/commands/shell_interactive.rs	331	1	proba	locale-projection-boundary	lookup of canonical key in active reader pack
+crates/faber/src/commands/shell_interactive.rs	331	1	probandum	locale-projection-boundary	lookup of canonical key in active reader pack
+crates/faber/src/commands/shell_interactive.rs	986	1	incipit	locale-projection-boundary	lookup of canonical key in active reader pack
+crates/radix-codegen-shared/src/runtime_api.rs	45	1	verum	runtime-catalog-boundary	RuntimeItem and Namespace runtime symbol catalog
+crates/radix-codegen-shared/src/runtime_api.rs	61	1	valor	runtime-catalog-boundary	RuntimeItem and Namespace runtime symbol catalog
+crates/radix-codegen-shared/src/runtime_api.rs	79	1	bivalens	runtime-catalog-boundary	RuntimeItem and Namespace runtime symbol catalog
+crates/radix-codegen-shared/src/runtime_api.rs	83	1	fractus	runtime-catalog-boundary	RuntimeItem and Namespace runtime symbol catalog
+crates/radix-codegen-shared/src/runtime_api.rs	133	1	numerus	runtime-catalog-boundary	RuntimeItem and Namespace runtime symbol catalog
+crates/radix-codegen-shared/src/runtime_api.rs	137	1	sparsa	runtime-catalog-boundary	RuntimeItem and Namespace runtime symbol catalog
+crates/radix-codegen-shared/src/runtime_api.rs	831	1	instans	runtime-catalog-boundary	RuntimeItem and Namespace runtime symbol catalog
+crates/radix-codegen-shared/src/runtime_api.rs	887	1	disloco	runtime-catalog-boundary	RuntimeItem and Namespace runtime symbol catalog
+crates/radix-codegen-shared/src/runtime_api.rs	892	1	limes	runtime-catalog-boundary	RuntimeItem and Namespace runtime symbol catalog
+crates/radix-codegen-shared/src/runtime_api.rs	1060	1	numerus	runtime-catalog-boundary	RuntimeItem and Namespace runtime symbol catalog
+crates/radix-codegen-shared/src/runtime_api.rs	1946	1	modulus	runtime-catalog-boundary	RuntimeItem and Namespace runtime symbol catalog
+crates/radix-codegen-shared/src/runtime_api.rs	1950	1	sparsa	runtime-catalog-boundary	RuntimeItem and Namespace runtime symbol catalog
+crates/radix-codegen-shared/src/runtime_api.rs	1953	1	intervallum	runtime-catalog-boundary	RuntimeItem and Namespace runtime symbol catalog
+crates/radix-codegen-shared/src/runtime_api.rs	1955	1	instans	runtime-catalog-boundary	RuntimeItem and Namespace runtime symbol catalog
+crates/radix-codegen-shared/src/runtime_api.rs	1958	1	valor	runtime-catalog-boundary	RuntimeItem and Namespace runtime symbol catalog
+crates/radix-codegen-shared/src/runtime_api.rs	1964	1	sermo	runtime-catalog-boundary	RuntimeItem and Namespace runtime symbol catalog
+crates/radix-codegen-shared/src/tensor_lift_gate.rs	364	1	et	diagnostic-output-leak	lift refusal label reaches diagnostic message
+crates/radix-codegen-shared/src/tensor_lift_gate.rs	365	1	aut	diagnostic-output-leak	lift refusal label reaches diagnostic message
+crates/radix-codegen-shared/src/tensor_lift_gate.rs	396	1	non	diagnostic-output-leak	lift refusal label reaches diagnostic message
+crates/radix-codegen-shared/src/tensor_lift_gate.rs	403	1	maximus	identity-dispatch-leak	raw method-name comparison
+crates/radix-codegen-shared/src/tensor_lift_gate.rs	403	1	minimus	identity-dispatch-leak	raw method-name comparison
+crates/radix-codegen-shared/src/tensor_lift_gate.rs	510	1	maximus	identity-dispatch-leak	raw method-name comparison
+crates/radix-codegen-shared/src/tensor_lift_gate.rs	510	1	minimus	identity-dispatch-leak	raw method-name comparison
+crates/radix-codegen-shared/src/tensor_lift_gate.rs	573	1	non	diagnostic-output-leak	lift refusal label reaches diagnostic message
+crates/radix-codegen-shared/src/tensor_lift_gate.rs	582	1	maximus	identity-dispatch-leak	raw method-name comparison
+crates/radix-codegen-shared/src/tensor_lift_gate.rs	582	1	minimus	identity-dispatch-leak	raw method-name comparison
+crates/radix-codegen-shared/src/tensor_lift_gate.rs	620	1	et	diagnostic-output-leak	lift refusal label reaches diagnostic message
+crates/radix-codegen-shared/src/tensor_lift_gate.rs	621	1	aut	diagnostic-output-leak	lift refusal label reaches diagnostic message
+crates/radix-codegen-shared/src/tensor_lift_gate.rs	622	1	vel	diagnostic-output-leak	lift refusal label reaches diagnostic message
+crates/radix-hir-go/src/alias_hazard.rs	49	1	appende	identity-dispatch-leak	raw mutator-name matching in alias analysis
+crates/radix-hir-go/src/alias_hazard.rs	49	1	decapita	identity-dispatch-leak	raw mutator-name matching in alias analysis
+crates/radix-hir-go/src/alias_hazard.rs	49	1	detrahe	identity-dispatch-leak	raw mutator-name matching in alias analysis
+crates/radix-hir-go/src/alias_hazard.rs	49	1	extende	identity-dispatch-leak	raw mutator-name matching in alias analysis
+crates/radix-hir-go/src/alias_hazard.rs	49	1	inverte	identity-dispatch-leak	raw mutator-name matching in alias analysis
+crates/radix-hir-go/src/alias_hazard.rs	49	1	ordina	identity-dispatch-leak	raw mutator-name matching in alias analysis
+crates/radix-hir-go/src/alias_hazard.rs	644	1	inverte	identity-dispatch-leak	raw mutator-name matching in alias analysis
+crates/radix-hir-go/src/alias_hazard.rs	644	1	ordina	identity-dispatch-leak	raw mutator-name matching in alias analysis
+crates/radix-hir-go/src/alias_hazard.rs	649	1	appende	identity-dispatch-leak	raw mutator-name matching in alias analysis
+crates/radix-hir-go/src/alias_hazard.rs	649	1	pone	identity-dispatch-leak	raw mutator-name matching in alias analysis
+crates/radix-hir-go/src/alias_hazard.rs	670	1	inverte	identity-dispatch-leak	raw mutator-name matching in alias analysis
+crates/radix-hir-go/src/alias_hazard.rs	670	1	ordina	identity-dispatch-leak	raw mutator-name matching in alias analysis
+crates/radix-hir-go/src/go_needs.rs	460	1	nota	identity-dispatch-leak	name-based emitter dependency selection
+crates/radix-hir-go/src/go_needs.rs	460	1	scribe	identity-dispatch-leak	name-based emitter dependency selection
+crates/radix-hir-go/src/go_needs.rs	466	1	mone	identity-dispatch-leak	name-based emitter dependency selection
+crates/radix-hir-go/src/go_needs.rs	466	1	vide	identity-dispatch-leak	name-based emitter dependency selection
+crates/radix-hir-go/src/go_needs.rs	1081	1	appende	identity-dispatch-leak	name-based emitter dependency selection
+crates/radix-hir-go/src/go_needs.rs	1085	1	apud	identity-dispatch-leak	name-based emitter dependency selection
+crates/radix-hir-go/src/go_needs.rs	1142	1	continet	identity-dispatch-leak	name-based emitter dependency selection
+crates/radix-hir-go/src/go_needs.rs	1142	1	finis	identity-dispatch-leak	name-based emitter dependency selection
+crates/radix-hir-go/src/go_needs.rs	1142	1	initium	identity-dispatch-leak	name-based emitter dependency selection
+crates/radix-hir-go/src/go_needs.rs	1142	1	muta	identity-dispatch-leak	name-based emitter dependency selection
+crates/radix-hir-go/src/go_needs.rs	1142	1	recide	identity-dispatch-leak	name-based emitter dependency selection
+crates/radix-hir-go/src/go_needs.rs	1145	1	approximata	identity-dispatch-leak	name-based emitter dependency selection
+crates/radix-hir-go/src/go_needs.rs	1145	1	maximus	identity-dispatch-leak	name-based emitter dependency selection
+crates/radix-hir-go/src/go_needs.rs	1145	1	minimus	identity-dispatch-leak	name-based emitter dependency selection
+crates/radix-hir-go/src/go_needs.rs	1157	1	ordina	identity-dispatch-leak	name-based emitter dependency selection
+crates/radix-hir-go/src/go_needs.rs	1157	1	ordinata	identity-dispatch-leak	name-based emitter dependency selection
+crates/radix-hir-haskell/src/lower.rs	906	1	conversio	diagnostic-output-leak	Haskell CodegenError construct in message and argument
+crates/radix-hir-haskell/src/lower.rs	916	1	custodi	diagnostic-output-leak	Haskell CodegenError construct in message and argument
+crates/radix-hir-haskell/src/lower.rs	2014	1	intervallum	diagnostic-output-leak	Haskell CodegenError construct in message and argument
+crates/radix-hir-haskell/src/lower.rs	4162	1	scribe	diagnostic-output-leak	Haskell CodegenError construct in message and argument
+crates/radix-hir-haskell/src/lower.rs	4165	1	scribe	diagnostic-output-leak	Haskell CodegenError construct in message and argument
+crates/radix-hir-haskell/src/lower.rs	4925	1	custodi	diagnostic-output-leak	Haskell CodegenError construct in message and argument
+crates/radix-hir-haskell/src/lower.rs	4992	1	scribe	diagnostic-output-leak	Haskell CodegenError construct in message and argument
+crates/radix-hir-haskell/src/lower.rs	5002	1	itera	diagnostic-output-leak	Haskell CodegenError construct in message and argument
+crates/radix-hir-haskell/src/lower.rs	5013	1	intervallum	diagnostic-output-leak	Haskell CodegenError construct in message and argument
+crates/radix-hir-haskell/src/lower.rs	5014	1	scriptum	diagnostic-output-leak	Haskell CodegenError construct in message and argument
+crates/radix-hir-haskell/src/lower.rs	5018	1	praefixum	diagnostic-output-leak	Haskell CodegenError construct in message and argument
+crates/radix-hir-haskell/src/lower.rs	5019	1	insere	diagnostic-output-leak	Haskell CodegenError construct in message and argument
+crates/radix-hir-haskell/src/lower.rs	5029	1	conversio	diagnostic-output-leak	Haskell CodegenError construct in message and argument
+crates/radix-hir-haskell/src/lower.rs	5031	1	conversio	diagnostic-output-leak	Haskell CodegenError construct in message and argument
+crates/radix-hir-haskell/src/lower.rs	5034	1	ad	diagnostic-output-leak	Haskell CodegenError construct in message and argument
+crates/radix-hir-rust/src/format_type.rs	91	1	ignotum	generated-output-locale-leak	canonical Faber annotation in generated Rust comments
+crates/radix-hir-rust/src/format_type.rs	160	1	ignotum	generated-output-locale-leak	canonical Faber annotation in generated Rust comments
+crates/radix-hir-rust/src/format_type.rs	191	1	exactus	generated-output-locale-leak	canonical Faber annotation in generated Rust comments
+crates/radix-hir-rust/src/format_type.rs	192	1	saturatus	generated-output-locale-leak	canonical Faber annotation in generated Rust comments
+crates/radix-hir-rust/src/format_type.rs	204	1	exactus	generated-output-locale-leak	canonical Faber annotation in generated Rust comments
+crates/radix-hir-rust/src/format_type.rs	205	1	saturatus	generated-output-locale-leak	canonical Faber annotation in generated Rust comments
+crates/radix-hir-rust/src/format_type.rs	222	1	de	generated-output-locale-leak	canonical Faber annotation in generated Rust comments
+crates/radix-hir-rust/src/format_type.rs	278	1	ignotum	generated-output-locale-leak	canonical Faber annotation in generated Rust comments
+crates/radix-hir-rust/src/format_type.rs	279	1	ignotum	generated-output-locale-leak	canonical Faber annotation in generated Rust comments
+crates/radix-hir-rust/src/format_type.rs	307	1	littera	generated-output-locale-leak	canonical Faber annotation in generated Rust comments
+crates/radix-hir-rust/src/format_type.rs	308	1	textus	generated-output-locale-leak	canonical Faber annotation in generated Rust comments
+crates/radix-hir-rust/src/format_type.rs	309	1	numerus	generated-output-locale-leak	canonical Faber annotation in generated Rust comments
+crates/radix-hir-rust/src/format_type.rs	310	1	fractus	generated-output-locale-leak	canonical Faber annotation in generated Rust comments
+crates/radix-hir-rust/src/format_type.rs	311	1	bivalens	generated-output-locale-leak	canonical Faber annotation in generated Rust comments
+crates/radix-hir-rust/src/format_type.rs	312	1	nihil	generated-output-locale-leak	canonical Faber annotation in generated Rust comments
+crates/radix-hir-rust/src/format_type.rs	313	1	vacuum	generated-output-locale-leak	canonical Faber annotation in generated Rust comments
+crates/radix-hir-rust/src/format_type.rs	314	1	numquam	generated-output-locale-leak	canonical Faber annotation in generated Rust comments
+crates/radix-hir-rust/src/format_type.rs	315	1	ignotum	generated-output-locale-leak	canonical Faber annotation in generated Rust comments
+crates/radix-hir-rust/src/format_type.rs	317	1	valor	generated-output-locale-leak	canonical Faber annotation in generated Rust comments
+crates/radix-hir-rust/src/format_type.rs	322	1	instans	generated-output-locale-leak	canonical Faber annotation in generated Rust comments
+crates/radix-hir-swift/src/lib.rs	1366	1	immerge	identity-dispatch-leak	raw method-name comparison
+crates/radix-hir-swift/src/lib.rs	1509	1	littera	generated-output-locale-leak	union case names pinned by Swift types_test
+crates/radix-hir-swift/src/lib.rs	1510	1	textus	generated-output-locale-leak	union case names pinned by Swift types_test
+crates/radix-hir-swift/src/lib.rs	1511	1	numerus	generated-output-locale-leak	union case names pinned by Swift types_test
+crates/radix-hir-swift/src/lib.rs	1512	1	fractus	generated-output-locale-leak	union case names pinned by Swift types_test
+crates/radix-hir-swift/src/lib.rs	1513	1	bivalens	generated-output-locale-leak	union case names pinned by Swift types_test
+crates/radix-hir-swift/src/lib.rs	1514	1	nihil	generated-output-locale-leak	union case names pinned by Swift types_test
+crates/radix-hir-swift/src/lib.rs	1515	1	vacuum	generated-output-locale-leak	union case names pinned by Swift types_test
+crates/radix-hir-swift/src/lib.rs	1516	1	numquam	generated-output-locale-leak	union case names pinned by Swift types_test
+crates/radix-hir-swift/src/lib.rs	1518	1	ignotum	generated-output-locale-leak	union case names pinned by Swift types_test
+crates/radix-hir-swift/src/lib.rs	1519	1	valor	generated-output-locale-leak	union case names pinned by Swift types_test
+crates/radix-hir-swift/src/lib.rs	1523	1	instans	generated-output-locale-leak	union case names pinned by Swift types_test
+crates/radix-hir-swift/src/lib.rs	1677	1	sectio	identity-dispatch-leak	raw method-name comparison
+crates/radix-hir-swift/src/lib.rs	1678	1	omissa	identity-dispatch-leak	raw method-name comparison
+crates/radix-hir-swift/src/lib.rs	1678	1	prima	identity-dispatch-leak	raw method-name comparison
+crates/radix-hir-swift/src/lib.rs	1678	1	ultima	identity-dispatch-leak	raw method-name comparison
+crates/radix-hir-ts/src/expr/convert.rs	3569	1	accipe	identity-dispatch-leak	raw method-name matching in conversion emitter
+crates/radix-hir-ts/src/expr/convert.rs	3576	1	ponde	identity-dispatch-leak	raw method-name matching in conversion emitter
+crates/radix-hir-ts/src/expr/convert.rs	3590	1	densata	identity-dispatch-leak	raw method-name matching in conversion emitter
+crates/radix-hir-ts/src/expr/convert.rs	3590	1	longitudo	identity-dispatch-leak	raw method-name matching in conversion emitter
+crates/radix-hir-ts/src/expr/convert.rs	3616	1	longitudo	identity-dispatch-leak	raw method-name matching in conversion emitter
+crates/radix-hir-ts/src/expr/convert.rs	3667	1	addita	identity-dispatch-leak	raw method-name matching in conversion emitter
+crates/radix-hir-ts/src/expr/convert.rs	3675	1	subtracta	identity-dispatch-leak	raw method-name matching in conversion emitter
+crates/radix-hir-ts/src/expr/convert.rs	3675	1	subtrahe	identity-dispatch-leak	raw method-name matching in conversion emitter
+crates/radix-hir-ts/src/expr/convert.rs	3678	1	multiplica	identity-dispatch-leak	raw method-name matching in conversion emitter
+crates/radix-hir-ts/src/expr/convert.rs	3678	1	multiplicata	identity-dispatch-leak	raw method-name matching in conversion emitter
+crates/radix-hir-ts/src/expr/convert.rs	3681	1	divida	identity-dispatch-leak	raw method-name matching in conversion emitter
+crates/radix-hir-ts/src/expr/convert.rs	3681	1	divisa	identity-dispatch-leak	raw method-name matching in conversion emitter
+crates/radix-hir-ts/src/expr/tensor_lift.rs	509	1	et	diagnostic-output-leak	lift refusal label reaches diagnostic message
+crates/radix-hir-ts/src/expr/tensor_lift.rs	510	1	aut	diagnostic-output-leak	lift refusal label reaches diagnostic message
+crates/radix-hir-ts/src/expr/tensor_lift.rs	636	1	disloco	identity-dispatch-leak	raw method-name comparison
+crates/radix-hir-ts/src/expr/tensor_lift.rs	638	1	vel	diagnostic-output-leak	lift refusal label reaches diagnostic message
+crates/radix-hir-ts/src/expr/tensor_lift.rs	774	1	et	diagnostic-output-leak	lift refusal label reaches diagnostic message
+crates/radix-hir-ts/src/expr/tensor_lift.rs	775	1	aut	diagnostic-output-leak	lift refusal label reaches diagnostic message
+crates/radix-hir-ts/src/expr/tensor_lift.rs	776	1	vel	diagnostic-output-leak	lift refusal label reaches diagnostic message
+crates/radix-hir-ts/src/expr/tensor_lift.rs	862	1	non	diagnostic-output-leak	lift refusal label reaches diagnostic message
+crates/radix-hir-ts/src/expr/tensor_lift.rs	872	1	non	diagnostic-output-leak	lift refusal label reaches diagnostic message
+crates/radix-hir-ts/src/expr/tensor_lift.rs	883	1	non	diagnostic-output-leak	lift refusal label reaches diagnostic message
+crates/radix-hir-ts/src/expr/tensor_lift.rs	941	1	maximus	identity-dispatch-leak	raw method-name comparison
+crates/radix-hir-ts/src/expr/tensor_lift.rs	942	1	minimus	identity-dispatch-leak	raw method-name comparison
+crates/radix-mir-interpreter/src/conversio.rs	500	1	lista	diagnostic-projection-input	canonical type labels consumed by trap_text type_word
+crates/radix-mir-interpreter/src/conversio.rs	509	1	lista	diagnostic-projection-input	canonical type labels consumed by trap_text type_word
+crates/radix-mir-interpreter/src/conversio.rs	517	1	lista	diagnostic-projection-input	canonical type labels consumed by trap_text type_word
+crates/radix-mir-interpreter/src/conversio.rs	528	1	lista	diagnostic-projection-input	canonical type labels consumed by trap_text type_word
+crates/radix-mir-interpreter/src/conversio.rs	556	1	lista	diagnostic-projection-input	canonical type labels consumed by trap_text type_word
+crates/radix-mir-interpreter/src/conversio.rs	774	1	textus	diagnostic-projection-input	canonical type labels consumed by trap_text type_word
+crates/radix-mir-interpreter/src/conversio.rs	775	1	numerus	diagnostic-projection-input	canonical type labels consumed by trap_text type_word
+crates/radix-mir-interpreter/src/conversio.rs	776	1	fractus	diagnostic-projection-input	canonical type labels consumed by trap_text type_word
+crates/radix-mir-interpreter/src/conversio.rs	777	1	bivalens	diagnostic-projection-input	canonical type labels consumed by trap_text type_word
+crates/radix-mir-interpreter/src/conversio.rs	781	1	instans	diagnostic-projection-input	canonical type labels consumed by trap_text type_word
+crates/radix-mir-interpreter/src/conversio.rs	782	1	lista	diagnostic-projection-input	canonical type labels consumed by trap_text type_word
+crates/radix-mir-interpreter/src/conversio.rs	783	1	tabula	diagnostic-projection-input	canonical type labels consumed by trap_text type_word
+crates/radix-mir-interpreter/src/conversio.rs	784	1	genus	diagnostic-projection-input	canonical type labels consumed by trap_text type_word
+crates/radix-mir-interpreter/src/conversio.rs	788	1	valor	diagnostic-projection-input	canonical type labels consumed by trap_text type_word
+crates/radix-mir/src/validate/value.rs	1643	1	littera	diagnostic-output-leak	spell_type_id inserts canonical spelling into MIR diagnostic
+crates/radix-mir/src/validate/value.rs	1644	1	textus	diagnostic-output-leak	spell_type_id inserts canonical spelling into MIR diagnostic
+crates/radix-mir/src/validate/value.rs	1645	1	numerus	diagnostic-output-leak	spell_type_id inserts canonical spelling into MIR diagnostic
+crates/radix-mir/src/validate/value.rs	1646	1	fractus	diagnostic-output-leak	spell_type_id inserts canonical spelling into MIR diagnostic
+crates/radix-mir/src/validate/value.rs	1647	1	bivalens	diagnostic-output-leak	spell_type_id inserts canonical spelling into MIR diagnostic
+crates/radix-mir/src/validate/value.rs	1648	1	nihil	diagnostic-output-leak	spell_type_id inserts canonical spelling into MIR diagnostic
+crates/radix-mir/src/validate/value.rs	1649	1	vacuum	diagnostic-output-leak	spell_type_id inserts canonical spelling into MIR diagnostic
+crates/radix-mir/src/validate/value.rs	1650	1	numquam	diagnostic-output-leak	spell_type_id inserts canonical spelling into MIR diagnostic
+crates/radix-mir/src/validate/value.rs	1651	1	ignotum	diagnostic-output-leak	spell_type_id inserts canonical spelling into MIR diagnostic
+crates/radix-mir/src/validate/value.rs	1656	1	valor	diagnostic-output-leak	spell_type_id inserts canonical spelling into MIR diagnostic
+crates/radix-mir/src/validate/value.rs	1657	1	instans	diagnostic-output-leak	spell_type_id inserts canonical spelling into MIR diagnostic
+crates/radix-mir/src/validate/value.rs	1664	1	ignotum	diagnostic-output-leak	spell_type_id inserts canonical spelling into MIR diagnostic
+crates/radix-module/src/codegen/conversio_coverage.rs	193	1	numerus	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	194	1	fractus	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	195	1	bivalens	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	196	1	textus	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	201	1	valor	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	202	1	instans	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	203	1	modulus	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	204	1	lista	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	205	1	tabula	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	206	1	copia	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	207	1	intervallum	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	211	1	sparsa	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	213	1	promissum	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	221	1	numerus	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	222	1	fractus	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	223	1	bivalens	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	224	1	textus	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	229	1	valor	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	230	1	instans	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	231	1	modulus	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	232	1	lista	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	233	1	tabula	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	234	1	copia	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	235	1	intervallum	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	239	1	sparsa	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/codegen/conversio_coverage.rs	241	1	promissum	measurement-contract-boundary	canonical family labels pinned by conversio_coverage_test
+crates/radix-module/src/program/compile.rs	2849	1	futura	annotation-identity-leak	raw canonical annotation or type identity comparison
+crates/radix-module/src/program/compile.rs	2960	1	futura	annotation-identity-leak	raw canonical annotation or type identity comparison
+crates/radix-module/src/program/compile.rs	3957	1	futura	annotation-identity-leak	raw canonical annotation or type identity comparison
+crates/radix-module/src/program/compile.rs	3985	1	futura	annotation-identity-leak	raw canonical annotation or type identity comparison
+crates/radix-module/src/program/compile.rs	3987	1	nucleum	annotation-identity-leak	raw canonical annotation or type identity comparison
+crates/radix-module/src/program/compile.rs	4045	1	functio	interface-wire-key	portable InterfaceAnnotationContract target token
+crates/radix-module/src/program/compile.rs	4067	1	annotatio	annotation-identity-leak	raw canonical annotation or type identity comparison
+crates/radix-module/src/program/compile.rs	4068	1	annotatio	annotation-identity-leak	raw canonical annotation or type identity comparison
+crates/radix-module/src/program/compile.rs	4077	1	functio	interface-wire-key	portable InterfaceAnnotationContract target token
+crates/radix-module/src/program/compile.rs	4078	1	functio	interface-wire-key	portable InterfaceAnnotationContract target token
+crates/radix-module/src/program/compile.rs	4084	1	functio	interface-wire-key	portable InterfaceAnnotationContract target token
+crates/radix-module/src/program/compile.rs	4121	1	nihil	annotation-identity-leak	raw canonical annotation or type identity comparison
+crates/radix-semantic/src/passes/typecheck/generic.rs	2696	1	summa	policy-identity-leak	canonical policy-name matching in typechecking
+crates/radix-semantic/src/passes/typecheck/generic.rs	2697	1	factum	policy-identity-leak	canonical policy-name matching in typechecking
+crates/radix-semantic/src/passes/typecheck/generic.rs	2698	1	maxima	policy-identity-leak	canonical policy-name matching in typechecking
+crates/radix-semantic/src/passes/typecheck/generic.rs	2699	1	minima	policy-identity-leak	canonical policy-name matching in typechecking
+crates/radix-semantic/src/passes/typecheck/generic.rs	2700	1	omnia	policy-identity-leak	canonical policy-name matching in typechecking
+crates/radix-semantic/src/passes/typecheck/generic.rs	2701	1	quilibet	policy-identity-leak	canonical policy-name matching in typechecking
+crates/radix-semantic/src/passes/typecheck/generic.rs	2702	1	numeratio	policy-identity-leak	canonical policy-name matching in typechecking
+crates/radix-semantic/src/passes/typecheck/generic.rs	2703	1	argmaxima	policy-identity-leak	canonical policy-name matching in typechecking
+crates/radix-semantic/src/passes/typecheck/generic.rs	2704	1	argminima	policy-identity-leak	canonical policy-name matching in typechecking
+crates/radix-semantic/src/passes/typecheck/generic.rs	2705	1	prima	policy-identity-leak	canonical policy-name matching in typechecking
+crates/radix-semantic/src/passes/typecheck/generic.rs	2706	1	ascendens	policy-identity-leak	canonical policy-name matching in typechecking
+crates/radix-semantic/src/passes/typecheck/generic.rs	2707	1	descendens	policy-identity-leak	canonical policy-name matching in typechecking
+crates/radix-semantic/src/passes/typecheck/generic.rs	2723	1	clampa	policy-identity-leak	canonical policy-name matching in typechecking
+crates/radix-semantic/src/passes/typecheck/generic.rs	2723	1	involuta	policy-identity-leak	canonical policy-name matching in typechecking
+crates/radix-semantic/src/passes/typecheck/generic.rs	2723	1	reflexa	policy-identity-leak	canonical policy-name matching in typechecking

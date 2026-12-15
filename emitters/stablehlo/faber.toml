@@ -1,0 +1,15 @@
+[package]
+name = "faber-emit-stablehlo"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[build]
+kind = "bin"
+target = "clif"
+
+[locale]
+locale = "en"

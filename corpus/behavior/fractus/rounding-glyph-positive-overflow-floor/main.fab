@@ -1,0 +1,16 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit fractus x ← 1e30
+    console.out ⇇ "§"(⌊x⌋)
+}

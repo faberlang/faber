@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
+[case]
+args = ["--payload", "héllo", "raw", "x", "y"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A byte-list option and operand take the argument's UTF-8 bytes; a rest
+# operand collects text arguments.
+@ cli { name = "tool" }
+@ option { binding = payload, long = "payload", type = list<b8> }
+@ operand { type = list<b8>, binding = data }
+@ operand { rest = true, type = list<string>, binding = names }
+main args argv {
+    console.out ⇇ "§ §\n"(argv.payload!length(), argv.data.length())
+    console.out ⇇ "§ §\n"(argv.payload![1] ↦ u8, argv.data[0] ↦ u8)
+    console.out ⇇ "§\n"(argv.names)
+}
+
++++ text stdout
+6 3
+195 114
+["x", "y"]

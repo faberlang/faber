@@ -1,0 +1,103 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn identity(list<int> ∪ none value) → list<int> ∪ none {
+    return value
+}
+
+fn select(bool fresh, list<int> ∪ none value) → list<int> ∪ none {
+    if fresh then return [90]
+
+    return value
+}
+
+fn fallback() → list<int> {
+    console.out ⇇ "§\n"("fallback")
+    return [7, 8, 9]
+}
+
+fn escape(list<int> ∪ none value) → list<int> {
+    return identity(select(false, value)) coalesce fallback()
+}
+
+fn snapshot(copy list<int> value) → list<int> {
+    value.append(77)
+    return value
+}
+
+fn mark(int value) → int {
+    console.out ⇇ "§\n"(value)
+    return value
+}
+
+main {
+    mut list<int> xs ← [1]
+    let list<int> ∪ none view ← xs
+    mut list<int> chosen ← escape(view)
+    let list<int> saved ← snapshot(copy chosen)
+    chosen[0] ← 5
+    chosen.append(2)
+    console.out ⇇ "§\n"(view)
+    console.out ⇇ "§\n"(saved)
+
+    xs ← [4]
+    chosen.append(3)
+    console.out ⇇ "§\n"(view)
+    console.out ⇇ "§\n"(xs)
+
+    mut list<int> ∪ none selected ← identity(select(true, view))
+    selected!append(91)
+    console.out ⇇ "§\n"(selected)
+    console.out ⇇ "§\n"(xs)
+
+    mut list<int> ∪ none older ← null
+
+    for exclusive 260 let i {
+        let list<int> current ← [i]
+
+        if i ≡ 0 { older ← current }
+
+        selected ← current
+        selected!append(50)
+    }
+
+    older!append(41)
+    console.out ⇇ "§\n"(older)
+    console.out ⇇ "§\n"(selected)
+
+    let list<int> ∪ none absent ← null
+    console.out ⇇ "§\n"(escape(view).length())
+    console.out ⇇ "§\n"(escape(absent).length())
+    console.out ⇇ "§\n"(escape(view).length())
+    console.out ⇇ "§\n"(escape(absent).length())
+
+    let list<int> kept ← view coalesce ([mark(71)] ↦ list<int>)
+    console.out ⇇ "§\n"(kept.length())
+    let list<int> built ← absent coalesce ([mark(72)] ↦ list<int>)
+    console.out ⇇ "§\n"(built.length())
+}
+
++++ text stdout
+[5, 2]
+[1, 77]
+[5, 2, 3]
+[4]
+[90, 91]
+[4]
+[0, 50, 41]
+[259, 50]
+3
+fallback
+3
+3
+fallback
+3
+3
+72
+1

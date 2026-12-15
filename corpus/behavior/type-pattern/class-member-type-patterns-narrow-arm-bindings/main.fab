@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/type_pattern_test.rs::class_member_type_patterns_narrow_arm_bindings"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Formal {
+    varia textus greeting
+}
+
+genus Casual {
+    varia textus greeting
+}
+
+functio probe(Formal ∪ Casual u) → textus {
+    discerne u {
+        casu Formal sit f {
+            redde f.greeting
+        }
+        casu Casual sit c {
+            redde c.greeting
+        }
+    }
+}

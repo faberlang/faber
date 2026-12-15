@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/expr_test.rs::exit_arrow_value_is_rejected_on_ordinary_assign"
+locale = "la"
+diagnostics = ["E0408"]
+
++++ faber
+a ← b ⇥ c

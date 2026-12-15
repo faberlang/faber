@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1389"]
+
++++ faber
+fn convert(matrix<i32, [2, 2]> a) → matrix<f32, [2, 2]> {
+    return a ↦ matrix<f32, [2, 2]>
+}

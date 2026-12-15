@@ -1,0 +1,37 @@
++++ toml
+origin = "crates/mir-emit-harness/src/metal_wide_integer_test.rs::i64_tensor_sum_emits_in_long_lanes"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The masked sum of two 32-bit halves is a 33-bit exact intermediate stored
+# into an i64 cell: it is computed in a 64-bit lane, never wrapped in 32 bits.
+@ public
+kernel k_sum(tensor<i64, [4]> a, tensor<i64, [4]> b, mut tensor<i64, [4]> out) → void {
+    for from a at [i] thread lane let x {
+        out[i] ← (x ∧ 4294967295) + (b[i] ∧ 4294967295)
+    }
+}
+
+main {
+    let list<i64> al ← [4294967295, 4294967296, 8589934591, 1]
+    let list<i64> bl ← [4294967295, 4294967297, 8589934591, 2]
+    let tensor<i64, [4]> a ← al ↦ tensor<i64, [4]>
+    let tensor<i64, [4]> b ← bl ↦ tensor<i64, [4]>
+    mut tensor<i64, [4]> out ← tensor<i64, [4]> {}
+    k_sum(a, b, mut out)
+    console.out ⇇ "§\n"(out[0])
+    console.out ⇇ "§\n"(out[1])
+    console.out ⇇ "§\n"(out[2])
+    console.out ⇇ "§\n"(out[3])
+}
+
++++ text stdout
+8589934590
+1
+8589934590
+3

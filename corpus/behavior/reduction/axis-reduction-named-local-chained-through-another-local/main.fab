@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/reduction_test.rs::axis_reduction_named_local_chained_through_another_local"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio rows(tensor<f32, [2, 3]> g) → tensor<f32, [2]> {
+    sit numerus a ← 1
+    sit numerus k ← a
+    redde g.summa(axis 1)
+}

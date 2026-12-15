@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::valor_to_genus_sized_fractus_field_rejects_until_width_policy_exists"
+locale = "la"
+diagnostics = ["E1434"]
+
++++ faber
+genus Sample {
+    varia f32 ratio
+}
+
+incipit {
+    sit valor v ← { "ratio": 1.5 } ↦ valor
+    sit Sample s ← v ↦ Sample
+}

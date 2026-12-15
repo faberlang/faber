@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-mir-lower/src/lower/assoc_size_test.rs::assoc_size_neighbor_method_parameter"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+interface Measured {
+    const size N
+}
+
+class Holder<size D> implements Measured {
+    let int id
+    const size N = D
+
+    fn read<size E>(tensor<f32, [D]> owner_shape, tensor<f32, [E]> method_shape) → int {
+        return Holder.N + E
+    }
+}
+
+main {
+    let Holder<size 3> holder ← Holder<size 3> { id ← 0 }
+    let tensor<f32, [3]> owner_shape ← tf32[3] {}
+    let tensor<f32, [7]> method_shape ← tf32[7] {}
+    console.out ⇇ "§\n"(holder.read<size 7>(owner_shape, method_shape))
+}
+
++++ text stdout
+10

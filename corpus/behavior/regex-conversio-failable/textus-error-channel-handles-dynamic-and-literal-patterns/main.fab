@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/regex_conversio_failable_test.rs::textus_error_channel_handles_dynamic_and_literal_patterns"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(textus pat) → regex ⇥ textus {
+    redde pat ↦ regex
+}
+
+functio g() → regex ⇥ textus {
+    redde "\\d+" ↦ regex
+}

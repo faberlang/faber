@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+diagnostics = ["E1228"]
+
++++ faber
+import from "norma:crypto"
+
+main {
+    let list<b8> key ← |6b 65 79|
+    let list<b8> data ← |61 62 63|
+    let list<b8> ? ← crypto.hmac<via hmac_sha256>(key, data)
+}

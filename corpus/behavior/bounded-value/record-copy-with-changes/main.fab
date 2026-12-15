@@ -1,0 +1,41 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Exercise the converted records; the lowering test also checks the record-copy boundary.
+class Container {
+    mut int n
+    mut list<list<int, [2]>, [2]> values
+}
+
+main {
+    let record<n: int, values: list<list<int, [2]>, [2]>> source_record ← { n = 1, values = [[1, 2], [3, 4]] }
+    let record<n: int, values: list<list<int, [2]>, [2]>> copied_record ← record<n: int, values: list<list<int, [2]>, [2]>> { n = 2 } from source_record
+    mut Container source ← source_record ↦ Container
+    mut Container copied ← copied_record ↦ Container
+    copied.values[0][0] ← 9
+    source.values[1][1] ← 8
+    console.out ⇇ "§\n"(source.values[0][0])
+    console.out ⇇ "§\n"(source.values[1][1])
+    console.out ⇇ "§\n"(copied.values[0][0])
+    console.out ⇇ "§\n"(copied.values[1][1])
+    console.out ⇇ "§\n"(source_record.values[0][0])
+    console.out ⇇ "§\n"(copied_record.values[1][1])
+    console.out ⇇ "§\n"(source.n)
+    console.out ⇇ "§\n"(copied.n)
+}
+
++++ text stdout
+1
+8
+9
+4
+1
+4
+1
+2

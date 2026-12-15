@@ -1,0 +1,29 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# `≅` / `≇` on two lists compare length and element values, so two
+# separately built lists with the same contents are equal; `≺` still lifts to
+# a mask.
+incipit {
+    sit lista<numerus> a ← [1, 5, 3]
+    sit lista<numerus> b ← [1, 5, 3]
+    sit lista<numerus> c ← [1, 5, 4]
+    console.out ⇇ "§\n"(a ≅ b)
+    console.out ⇇ "§\n"(a ≇ b)
+    console.out ⇇ "§\n"(a ≅ c)
+    console.out ⇇ "§\n"(a ≡ b)
+    console.out ⇇ "§\n"(a ≺ c)
+}
+
++++ text stdout
+verum
+falsum
+falsum
+verum
+[falsum, falsum, verum]

@@ -1,0 +1,23 @@
++++ toml
+embed = true
+term = "tensor"
+kind = "reject"
+category = "tensor"
+grammar = ["policy_param", "call_expr"]
+locale = "en"
+canonical = false
+summary = "A generic edge selector belongs to its named function, not to a closure."
+syntax = "base.shift([1]).edge<via P>()"
+related = ["tensor", "via", "capture"]
+no_expected = "rejects"
+diagnostic = "E1962"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn shifted<via P>(tf32[3] base) → tf32[3] {
+    let () capture → tf32[3] apply ← fn () capture → tf32[3] ∴ base.shift([1]).edge<via P>().materialize()
+    return apply()
+}
+main { }

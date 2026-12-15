@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-module/src/mir/implicit_store_test.rs::a_narrowing_await_bind_that_does_not_fit_traps"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "300 does not fit in `u8` (await-binding `v`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio fetch(numerus n) fiet → numerus {
+    redde n
+}
+
+incipit fiet {
+    console.out ⇇ "§\n"("before")
+    sit u8 v ↢ fetch(300)
+    console.out ⇇ "§\n"(v)
+}
+
++++ text stdout
+before

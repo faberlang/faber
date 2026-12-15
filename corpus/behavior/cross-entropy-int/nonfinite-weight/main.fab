@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "E_DEVICE_KERNEL_FAULT"
+
+[case.targets.clif-jit]
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel loss(tf32[2, 2] logits, tensor<i32, [2]> ids, tf32[2] weights) → f32 {
+    return logits.cross_entropy(ids, weights)
+}
+
+main {
+    let tf32[2, 2] logits ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>
+    let tensor<i32, [2]> ids ← [0, 1] ↦ tensor<i32, [2]>
+    let tf32[2] weights ← [1.0, NaN] ↦ tensor<f32, [2]>
+    console.out ⇇ "§\n"(loss(logits, ids, weights))
+}
+
++++ text stdout

@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/inf_typing_test.rs::increment_and_range_loops_over_inf_type_check"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit inf n ← 3
+
+    itera ante n sit i {
+        console.out ⇇ "§\n"(i)
+    }
+}

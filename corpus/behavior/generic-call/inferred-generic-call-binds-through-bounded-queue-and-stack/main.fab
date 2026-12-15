@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::inferred_generic_call_binds_through_bounded_queue_and_stack"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio peek_bounded_queue<T>(queue<T, [4]> q) → numerus {
+    redde 0
+}
+
+functio peek_bounded_stack<T>(stack<T, [4]> s) → numerus {
+    redde 0
+}
+
+functio caller(queue<numerus, [4]> bq, stack<numerus, [4]> bs) → numerus {
+    redde peek_bounded_queue(bq) + peek_bounded_stack(bs)
+}

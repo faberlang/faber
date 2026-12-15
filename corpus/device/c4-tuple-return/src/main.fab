@@ -1,0 +1,80 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# A forward kernel returning a constructed tuple of tensors (the gradus
+# transformer `dense_qkv` shape): three projections of one input, built into a
+# `tuple<..>` at the return. The device lowering resolves the tuple through the
+# per-field output buffers (the multi-output ABI): each projection subchain
+# writes its own buffer and the call yields the three tensors as one tuple.
+# The second call projects to unequal extents (Q != K), so the sequence covers
+# every field buffer under the union dispatch.
+#
+#   faber run --device metal corpus/acceptance/c4-tuple-return
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-tuple-return
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+@ public
+kernel dense_qkv<size T, size D, size Q, size K>(tensor<f32, [T, D]> x, tensor<f32, [D, Q]> wq, tensor<f32, [D, K]> wk, tensor<f32, [D, K]> wv) → tuple<tensor<f32, [T, Q]>, tensor<f32, [T, K]>, tensor<f32, [T, K]>> {
+    let _ q ← x ⋅ wq
+    let _ k ← x ⋅ wk
+    let _ v ← x ⋅ wv
+    return tuple<tensor<f32, [T, Q]>, tensor<f32, [T, K]>, tensor<f32, [T, K]>> [q, k, v]
+}
+
+main {
+    # x = [[0, 1], [2, 3]]; wq = identity, wk = axis swap, wv = rank-1 broadcast.
+    let list<f32> xd ← [0.0, 1.0, 2.0, 3.0]
+    let tensor<f32, [2, 2]> x ← xd ↦ tensor<f32, [2, 2]>
+    let list<f32> iq ← [1.0, 0.0, 0.0, 1.0]
+    let tensor<f32, [2, 2]> wq ← iq ↦ tensor<f32, [2, 2]>
+    let list<f32> sw ← [0.0, 1.0, 1.0, 0.0]
+    let tensor<f32, [2, 2]> wk ← sw ↦ tensor<f32, [2, 2]>
+    let list<f32> bcast ← [1.0, 1.0, 0.0, 0.0]
+    let tensor<f32, [2, 2]> wv ← bcast ↦ tensor<f32, [2, 2]>
+    let [q, k, v] ← dense_qkv(x, wq, wk, wv)
+    # q = x, k = x with the axes swapped, v = [[0, 0], [2, 2]].
+    console.out ⇇ "§\n"( q[[0, 0]] coalesce 0.0)
+    console.out ⇇ "§\n"( q[[1, 1]] coalesce 0.0)
+    console.out ⇇ "§\n"( k[[0, 1]] coalesce 0.0)
+    console.out ⇇ "§\n"( k[[1, 0]] coalesce 0.0)
+    console.out ⇇ "§\n"( v[[1, 0]] coalesce 0.0)
+    console.out ⇇ "§\n"( v[[1, 1]] coalesce 0.0)
+
+    # Unequal tuple-element extents (Q = 2, K = 4): the dispatch is the union
+    # over the field buffers and every element lands in its own field.
+    let list<f32> xd23 ← [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
+    let tensor<f32, [2, 3]> x23 ← xd23 ↦ tensor<f32, [2, 3]>
+    let list<f32> qd ← [1.0, 0.0, 0.0, 1.0, 1.0, 0.0]
+    let tensor<f32, [3, 2]> wq2 ← qd ↦ tensor<f32, [3, 2]>
+    let list<f32> kd ← [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+    let tensor<f32, [3, 4]> wk4 ← kd ↦ tensor<f32, [3, 4]>
+    let tensor<f32, [3, 4]> wv4 ← kd ↦ tensor<f32, [3, 4]>
+    let [q2, k4, v4] ← dense_qkv(x23, wq2, wk4, wv4)
+    console.out ⇇ "§\n"( q2[[0, 0]] coalesce 0.0)
+    console.out ⇇ "§\n"( q2[[1, 1]] coalesce 0.0)
+    console.out ⇇ "§\n"( k4[[0, 3]] coalesce 0.0)
+    console.out ⇇ "§\n"( k4[[1, 1]] coalesce 0.0)
+    console.out ⇇ "§\n"( v4[[1, 2]] coalesce 0.0)
+}
+
++++ text stdout
+0.0
+3.0
+0.0
+3.0
+2.0
+2.0
+2.0
+4.0
+0.0
+4.0
+5.0

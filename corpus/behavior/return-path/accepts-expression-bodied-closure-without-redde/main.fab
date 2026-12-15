@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/return_path_test.rs::accepts_expression_bodied_closure_without_redde"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit _ summa ← functio (numerus a, numerus b) → numerus ∴ a + b
+    console.out ⇇ "§\n"(summa(2, 3))
+}

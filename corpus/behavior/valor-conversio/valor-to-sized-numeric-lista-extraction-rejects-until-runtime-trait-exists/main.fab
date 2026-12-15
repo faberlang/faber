@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::valor_to_sized_numeric_lista_extraction_rejects_until_runtime_trait_exists"
+locale = "la"
+diagnostics = ["E1434"]
+
++++ faber
+incipit {
+    sit valor v ← [1, 2]
+    sit lista<u8> xs ← v ↦ lista<u8>
+}

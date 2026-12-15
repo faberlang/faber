@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/access_operand_test.rs::non_null_index_on_tuple_yields_the_element_type"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio second(iuncta<numerus, textus> t) → textus {
+    sit textus s ← t![1]
+    redde s
+}

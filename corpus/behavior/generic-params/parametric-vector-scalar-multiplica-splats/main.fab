@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::parametric_vector_scalar_multiplica_splats"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio scala<magnitudo N>(vector<f32, [N]> v, f32 s) → vector<f32, [N]> {
+    redde v.multiplicata(s)
+}

@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+#
+# Oracle (acceptance): this case's oracle is its fault — keys [0, 4, 2]
+# index bucket 4 of a 4-bucket grouped reduction, so the run must fail
+# with exit nonzero and the `tensor set invalid index` diagnostic
+# (PKG001). The acceptance suite pins exit_nonzero plus that stderr
+# fragment; no stdout section is attached (the fault is the oracle).
+@ public
+kernel bucket_sum<size N>(tensor<f32, [N]> values, tensor<i32, [N]> keys) → tensor<f32, [4]> {
+    return reduce via sum from values at [i] per keys[i] thread lane let value {
+        return value
+    }
+}
+
+@ cli { name = "grouped-reduce-invalid" }
+main args args {
+    let tensor<f32, [3]> values ← [2.0, 3.0, 4.0] ↦ tensor<f32, [3]>
+    let tensor<i32, [3]> keys ← [0, 4, 2] ↦ tensor<i32, [3]>
+    console.out ⇇ "§\n"( bucket_sum(values, keys))
+}

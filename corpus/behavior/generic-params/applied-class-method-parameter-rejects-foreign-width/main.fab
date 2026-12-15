@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::applied_class_method_parameter_rejects_foreign_width"
+locale = "la"
+diagnostics = ["E0899"]
+
++++ faber
+genus Capsa<magnitudo N> {
+    varia vector<f32, [N]> minima
+
+    functio muta(vector<f32, [N]> offset) → vector<f32, [N]> {
+        redde offset
+    }
+}
+
+functio a(Capsa<3> b, vector<f32, [2]> o) → vector<f32, [3]> {
+    redde b.muta(o)
+}

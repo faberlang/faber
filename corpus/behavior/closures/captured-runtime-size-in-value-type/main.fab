@@ -1,0 +1,38 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Weights<size D> {
+    let tensor<f32, [D]> out_norm
+}
+
+class Model {
+    let (int) capture → string run
+    let (int) capture → int count
+}
+
+fn use_weights<size D>(Weights<size D> w, int k) → string {
+    return "k=§"(k)
+}
+
+fn build(int d) → Model {
+    let size D ← d
+    let tensor<f32, [size D]> n ← tf32[size D] {}
+    let Weights<size D> w ← Weights<size D> { out_norm = n }
+    return Model { run = fn (int k) capture → string ∴ use_weights(w, k), count = fn (int ignored) capture → int ∴ w.out_norm.length() }
+}
+
+main {
+    let Model model ← build(3)
+    console.out ⇇ "§\n"(model.run(5))
+    console.out ⇇ "§\n"(model.count(0))
+}
+
++++ text stdout
+k=5
+3

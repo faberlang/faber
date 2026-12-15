@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/named_type_defaults_test.rs::explicit_prefix_and_full_named_type_arguments_share_the_descriptor_law"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Pair<T, U = textus> {
+    varia T first
+    varia U second
+}
+
+functio prefix(Pair<numerus> value) → numerus {
+    redde 1
+}
+
+functio full(Pair<numerus, textus> value) → numerus {
+    redde 1
+}
+
+genus Sized<magnitudo N = 4> {
+    varia vector<f32, [N]> lanes
+}
+
+functio sized_default(Sized value) → numerus {
+    redde 1
+}
+
+functio sized_explicit(Sized<magnitudo 8> value) → numerus {
+    redde 1
+}

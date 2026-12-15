@@ -1,0 +1,29 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower_test.rs::reduce_group_out_of_range_uses_existing_tensor_write_failure"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "tensor set invalid index"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# An out-of-range grouped bucket key reuses the existing tensor write
+# failure rather than a reduction-specific error.
+functio count(tensor<bivalens, [3]> values, tensor<numerus, [3]> keys) → tensor<numerus, [2]> {
+    redde reducta via numeratio ex values apud [i] pro [keys[i]] sit v {
+        redde v
+    }
+}
+
+incipit {
+    sit lista<bivalens> values_data ← [verum, falsum, verum]
+    sit tensor<bivalens, [3]> values ← values_data ↦ tensor<bivalens, [3]>
+    sit lista<numerus> keys_data ← [0, 1, 2]
+    sit tensor<numerus, [3]> keys ← keys_data ↦ tensor<numerus, [3]>
+    console.out ⇇ "§\n"(count(values, keys))
+}

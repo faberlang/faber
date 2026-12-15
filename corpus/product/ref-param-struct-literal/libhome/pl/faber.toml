@@ -1,0 +1,14 @@
+[package]
+name = "pl"
+version = "0.1.0"
+edition = "balbus"
+
+[library]
+provider = "pl"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["rust", "ts"]

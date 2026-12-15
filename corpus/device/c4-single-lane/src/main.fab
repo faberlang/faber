@@ -1,0 +1,70 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# A2 rung 3 (part 1): a kernel with no `thread lane` loop runs as ONE lane.
+#
+#   faber run --device metal radix/corpus/acceptance/c4-single-lane
+#   faber run --device cpu   radix/corpus/acceptance/c4-single-lane
+#
+# `bump` has a scalar parameter, one `mut` tensor that the body both reads and
+# writes, and a fixed `for range` loop. There is no `filum` loop, so the body
+# is sequential: later iterations see the writes of earlier ones. The program
+# prints the eight elements after two calls.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-single-lane
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+@ public
+kernel bump(f32 scale, mut tensor<f32, [8]> t) → void {
+    # The device proof reads the bounds of this fixed range directly; the loop
+    # has no lane binder, so each body pass sees the previous writes.
+    let i32 k_lo ← 0
+    let i32 k_hi ← 3
+
+    for range k_lo ‥ k_hi let k {
+        t[k] ← t[k] * scale + t[k + 4]
+        t[k + 4] ← t[k] - t[k + 1]
+    }
+
+    if t[0] ≻ 4.0 {
+        {
+            t[7] ← t[0] + t[7]
+        }
+    }
+    else {
+        t[7] ← t[7] - 1.0
+    }
+}
+
+main {
+    mut tensor<f32, [8]> t ← tf32[8] {}
+
+    for exclusive 8 let i {
+        t[i] ← (i + 1) ↦ f32
+    }
+
+    bump(0.5, mut t)
+    bump(2.0, mut t)
+
+    for exclusive 8 let i {
+        console.out ⇇ "§\n"( t[i])
+    }
+}
+
++++ text stdout
+14.5
+18.0
+21.5
+4.0
+7.5
+9.5
+17.5
+28.0

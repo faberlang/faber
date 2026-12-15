@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+diagnostics = ["E1575"]
+
++++ faber
+main {
+    let tf32[3] base ← [1.0, 2.0, 3.0] ↦ tf32[3]
+    let tf32[3] resolved ← base.shift([1]).edge<clamp>()
+}

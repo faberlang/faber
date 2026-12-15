@@ -1,0 +1,86 @@
++++ toml
+locale = "en"
+no_expected = "needs-device"
+
++++ faber
+import from "norma:console"
+
+# The clif-jit CPU lane has no whole-tensor softmax executor: `guarded_soft` is
+# refused by name (`ENGINE002:refused`, `E0052` naming `Collection(TensorSoftmax)`)
+# before the program runs. The rows run on the device lanes and on the reference
+# interpreter by request; the CPU softmax gap is tracked separately.
+# Leading shape `assert` guards are checked by the host prelaunch companion,
+# but shape-dependent guards before row operations are not yet supported by
+# the literal-only row-guard recognizer; the device body retains them.
+# A literal guard is admitted; see `literal-assert-before-row-operation`.
+# Constant inputs make each closed form exact: an RMS norm of 2 with gamma 0.5
+# is 1, a layer norm of a constant row is 0, and a softmax of an equal row is
+# one quarter per element.
+@ kernel
+@ public
+fn guarded_rms<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, mut tensor<f32, [R, C]> o) → void {
+    assert C ∈ 1 … 4096 panic "bad-c-bound"
+    o ⇇ x.rms_norm(axis 1, 0.00001, g)
+}
+
+@ kernel
+@ public
+fn guarded_rms_min<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, mut tensor<f32, [R, C]> o) → void {
+    assert C ≽ 1
+    o ⇇ x.rms_norm(axis 1, 0.00001, g)
+}
+
+@ kernel
+@ public
+fn guarded_layer<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, mut tensor<f32, [R, C]> o) → void {
+    assert C ∈ 1 … 4096 panic "bad-c-bound"
+    o ⇇ x.layer_norm(axis 1, 0.00001, g)
+}
+
+@ kernel
+@ public
+fn guarded_soft<size R, size C>(tensor<f32, [R, C]> x, mut tensor<f32, [R, C]> o) → void {
+    assert C ∈ 1 … 4096 panic "bad-c-bound"
+    o ⇇ x.softmax()
+}
+
+main {
+    mut tensor<f32, [2, 4]> x ← tf32[2, 4] {}
+    mut tensor<f32, [4]> g ← tf32[4] {}
+    mut tensor<f32, [2, 4]> rms ← tf32[2, 4] {}
+    mut tensor<f32, [2, 4]> rms_min ← tf32[2, 4] {}
+    mut tensor<f32, [2, 4]> layer ← tf32[2, 4] {}
+    mut tensor<f32, [2, 4]> soft ← tf32[2, 4] {}
+
+    for exclusive 4 let column {
+        x[[0, column]] ← 2.0
+        x[[1, column]] ← 0.0
+    }
+
+    for exclusive 4 let column {
+        g[[column]] ← 0.5
+    }
+
+    guarded_rms(x, g, mut rms)
+    guarded_rms_min(x, g, mut rms_min)
+    guarded_layer(x, g, mut layer)
+    guarded_soft(x, mut soft)
+    console.out ⇇ "§\n"(rms[[0, 0]])
+    console.out ⇇ "§\n"(rms[[1, 3]])
+    console.out ⇇ "§\n"(rms_min[[0, 0]])
+    console.out ⇇ "§\n"(rms_min[[1, 3]])
+    console.out ⇇ "§\n"(layer[[0, 0]])
+    console.out ⇇ "§\n"(layer[[1, 3]])
+    console.out ⇇ "§\n"(soft[[0, 0]])
+    console.out ⇇ "§\n"(soft[[1, 3]])
+}
+
++++ text stdout
+1
+0
+1
+0
+0
+0
+0.25
+0.25

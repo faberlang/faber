@@ -1,0 +1,729 @@
++++ toml
+locale = "en"
+
++++ faber
+# HIR S-expression navigation, DefId decoding, text unescaping, and pattern scan
+# helpers for `faber-emit-cobol`.
+
+import from "norma:sexp"
+
+import from "norma:text"
+
+const int DEF_BASE_BUILTIN = 0
+
+const int DEF_BASE_USER = 4096
+
+const int DEF_BASE_HIR_SYNTH = 1000000
+
+const int DEF_BASE_CLOSURE = 1073741824
+
+const int DEF_BASE_PKG_MIR = 2000000000
+
+const int DEF_BASE_PROVIDER = 2147479552
+
+const int DEF_BASE_COMPANION = 2147483648
+
+@ public
+class DisplayTokens {
+    let string true_tok
+    let string false_tok
+    let string none_tok
+    let string tuple_tok
+}
+
+# Extract the `+++ sexp hir` section from a compiler-supplied input document,
+# or return the document itself if it starts directly with an S-expression.
+@ public
+fn extract_hir_section(string doc) → string {
+    let list<string> lines ← doc.split("\n")
+    mut list<string> out ← []
+    mut bool capturing ← false
+    mut bool saw_section ← false
+
+    for from lines let line {
+        let string trimmed ← line.trim()
+
+        if trimmed.starts_with("+++") {
+            saw_section ← true
+            capturing ← trimmed ≡ "+++ sexp hir"
+            continue
+        }
+
+        if capturing {
+            out.append(line)
+        }
+    }
+
+    if saw_section then return out.join("\n")
+
+    return doc
+}
+
+@ public
+fn head_sym(sexp.Tree tree, int node_id) → string {
+    if node_id ≺ 0 or ¬sexp.is_list(tree, node_id) then return ""
+
+    let list<int> ks ← sexp.kids_of(tree, node_id)
+
+    if ks.length() ≡ 0 then return ""
+
+    return sexp.text(tree, ks[0])
+}
+
+@ public
+fn is_nil(sexp.Tree tree, int node_id) → bool {
+    if node_id ≺ 0 then return true
+
+    if sexp.is_list(tree, node_id) then return false
+
+    let string raw ← sexp.text(tree, node_id)
+    return raw ≡ "#nil" or raw ≡ "nil"
+}
+
+@ public
+fn find_child_by_tag(sexp.Tree tree, int list_id, string tag) → int {
+    if list_id ≺ 0 or ¬sexp.is_list(tree, list_id) then return -1
+
+    mut bool first ← true
+
+    for from sexp.kids_of(tree, list_id) let kid {
+        if first {
+            first ← false
+            continue
+        }
+
+        if head_sym(tree, kid) ≡ tag then return kid
+    }
+
+    return -1
+}
+
+@ public
+fn kids_or_empty(sexp.Tree tree, int node_id) → list<int> {
+    if node_id ≽ 0 and sexp.is_list(tree, node_id) then return sexp.kids_of(tree, node_id)
+
+    return []
+}
+
+@ public
+fn parse_int_atom(sexp.Tree tree, int node_id) → int {
+    if node_id ≺ 0 or sexp.is_list(tree, node_id) then return -1
+
+    let string raw ← sexp.text(tree, node_id)
+    return raw ↦ int ⊥ (-1)
+}
+
+@ public
+fn parse_bool_atom(sexp.Tree tree, int node_id) → bool {
+    if node_id ≺ 0 or sexp.is_list(tree, node_id) then return false
+
+    let string raw ← sexp.text(tree, node_id)
+    return raw ≡ "#t" or raw ≡ "#true" or raw ≡ "true"
+}
+
+@ public
+fn schema_version(sexp.Tree tree, int artifact_id) → int {
+    let int header ← find_child_by_tag(tree, artifact_id, "header")
+    let list<int> ks ← kids_or_empty(tree, header)
+
+    if ks.length() ≺ 2 then return -1
+
+    return parse_int_atom(tree, ks[1])
+}
+
+fn hex_nibble(int code) → int {
+    if code ≽ 48 and code ≼ 57 then return code - 48
+
+    if code ≽ 65 and code ≼ 70 then return 10 + (code - 65)
+
+    if code ≽ 97 and code ≼ 102 then return 10 + (code - 97)
+
+    return -1
+}
+
+fn to_b8(int x) → b8 {
+    return (x ↦ u8 ⊥ 0) ↦ b8
+}
+
+fn push_sexp_escape(int nxt, mut list<b8> out) → void {
+    if nxt ≡ 110 {
+        out.append(to_b8(10))
+    }
+    elif nxt ≡ 114 {
+        out.append(to_b8(13))
+    }
+    elif nxt ≡ 116 {
+        out.append(to_b8(9))
+    }
+    else {
+        out.append(to_b8(nxt))
+    }
+}
+
+# Unquote an S-expression string atom (`"..."`), decoding S-exp escapes
+# (`\"`, `\\`, `\n`, `\r`, `\t`).
+@ public
+fn unquote_string(sexp.Tree tree, int node_id) → string {
+    if node_id ≺ 0 or sexp.is_list(tree, node_id) then return ""
+
+    let string raw ← sexp.text(tree, node_id)
+
+    if raw.length() ≺ 2 or ¬raw.starts_with(«"») or ¬raw.ends_with(«"») then return raw
+
+    let string inner ← raw.slice(1, raw.length() - 1) ⊥ ""
+    let list<b8> bytes ← text.encode(inner)
+    mut list<b8> out ← []
+    mut int i ← 0
+    let int n ← bytes.length()
+
+    for ∞ {
+        if i ≽ n then break
+
+        let int b ← (bytes[i] ↦ u8) ↦ int
+
+        if b ≡ 92 and i + 1 ≺ n {
+            push_sexp_escape((bytes[i + 1] ↦ u8) ↦ int, mut out)
+            i ← i + 2
+        }
+        else {
+            out.append(bytes[i])
+            i ← i + 1
+        }
+    }
+
+    return text.decode(out) ⊥ inner
+}
+
+fn def_band_base(string band) → int {
+    if band ≡ "builtin" then return DEF_BASE_BUILTIN
+
+    if band ≡ "user" then return DEF_BASE_USER
+
+    if band ≡ "hir-synthetic" then return DEF_BASE_HIR_SYNTH
+
+    if band ≡ "closure-lift" then return DEF_BASE_CLOSURE
+
+    if band ≡ "package-mir-synthetic" then return DEF_BASE_PKG_MIR
+
+    if band ≡ "provider" then return DEF_BASE_PROVIDER
+
+    if band ≡ "companion" then return DEF_BASE_COMPANION
+
+    return -1
+}
+
+@ public
+fn is_builtin_def(int def_id) → bool {
+    return def_id ≽ DEF_BASE_BUILTIN and def_id ≺ DEF_BASE_USER
+}
+
+@ public
+fn decode_def_id(sexp.Tree tree, int node_id) → int {
+    if node_id ≺ 0 or ¬sexp.is_list(tree, node_id) then return -1
+
+    let list<int> ks ← sexp.kids_of(tree, node_id)
+
+    if ks.length() ≺ 3 or head_sym(tree, node_id) ≢ "def" then return -1
+
+    let string band ← sexp.text(tree, ks[1])
+    let int base ← def_band_base(band)
+
+    if base ≺ 0 then return -1
+
+    let int index ← parse_int_atom(tree, ks[2])
+
+    if index ≺ 0 then return -1
+
+    return base + index
+}
+
+@ public
+fn extract_type_nodes(sexp.Tree tree, int artifact_id) → list<int> {
+    let int tt_node ← find_child_by_tag(tree, artifact_id, "type-table")
+    let int tnode ← when tt_node ≽ 0 then find_child_by_tag(tree, tt_node, "types") else -1
+    mut list<int> out ← []
+
+    if tnode ≺ 0 then return out
+
+    mut bool first ← true
+
+    for from sexp.kids_of(tree, tnode) let kid {
+        if first {
+            first ← false
+            continue
+        }
+
+        out.append(kid)
+    }
+
+    return out
+}
+
+@ public
+fn extract_display_tokens(sexp.Tree tree, int artifact_id) → DisplayTokens {
+    let int node ← find_child_by_tag(tree, artifact_id, "display-tokens")
+
+    if node ≺ 0 then return DisplayTokens { true_tok ← "true", false_tok ← "false", none_tok ← "none", tuple_tok ← "tuple" }
+
+    let list<int> ks ← sexp.kids_of(tree, node)
+
+    if ks.length() ≺ 5 then return DisplayTokens { true_tok ← "true", false_tok ← "false", none_tok ← "none", tuple_tok ← "tuple" }
+
+    return DisplayTokens {
+        true_tok ← unquote_string(tree, ks[1]),
+        false_tok ← unquote_string(tree, ks[2]),
+        none_tok ← unquote_string(tree, ks[3]),
+        tuple_tok ← unquote_string(tree, ks[4])
+    }
+}
+
+@ public
+fn type_table_provenance_node(sexp.Tree tree, int artifact_id, string tag) → int {
+    let int tt_node ← find_child_by_tag(tree, artifact_id, "type-table")
+
+    if tt_node ≺ 0 then return -1
+
+    let int pnode ← find_child_by_tag(tree, tt_node, tag)
+
+    if pnode ≺ 0 then return -1
+
+    let list<int> ks ← sexp.kids_of(tree, pnode)
+
+    if ks.length() ≺ 2 or is_nil(tree, ks[1]) then return -1
+
+    return ks[1]
+}
+
+@ public
+fn expr_ty(sexp.Tree tree, int expr_node) → int {
+    let list<int> ks ← kids_or_empty(tree, expr_node)
+
+    if ks.length() ≺ 5 or head_sym(tree, expr_node) ≢ "expression" then return -1
+
+    if is_nil(tree, ks[3]) then return -1
+
+    return parse_int_atom(tree, ks[3])
+}
+
+@ public
+fn expr_kind(sexp.Tree tree, int expr_node) → int {
+    let list<int> ks ← kids_or_empty(tree, expr_node)
+
+    if ks.length() ≺ 5 or head_sym(tree, expr_node) ≢ "expression" then return -1
+
+    return ks[4]
+}
+
+# Peel implicit `(conversion <src> <tgt> <params> <recovery> <route> <implicit>)`
+# nodes inserted at narrowing stores.
+@ public
+fn strip(sexp.Tree tree, int expr_node) → int {
+    mut int cur ← expr_node
+    mut int depth ← 0
+
+    for ∞ {
+        if depth ≽ 64 then return cur
+
+        depth ← depth + 1
+        let int k ← expr_kind(tree, cur)
+
+        if k ≺ 0 or head_sym(tree, k) ≢ "conversion" then return cur
+
+        let list<int> ks ← sexp.kids_of(tree, k)
+
+        if ks.length() ≺ 7 or is_nil(tree, ks[6]) then return cur
+
+        cur ← ks[1]
+    }
+}
+
+fn int_literal_digits(sexp.Tree tree, int expr_node) → string ∪ none {
+    let int k ← expr_kind(tree, expr_node)
+
+    if k ≺ 0 or head_sym(tree, k) ≢ "literal" then return null
+
+    let list<int> ks ← sexp.kids_of(tree, k)
+
+    if ks.length() ≺ 2 or head_sym(tree, ks[1]) ≢ "int" then return null
+
+    let list<int> iks ← sexp.kids_of(tree, ks[1])
+
+    if iks.length() ≺ 2 then return null
+
+    return sexp.text(tree, iks[1])
+}
+
+# Return an integer literal, or its unary negation, as decimal text.
+@ public
+fn constant_int(sexp.Tree tree, int expr_node) → string ∪ none {
+    let string ∪ none direct ← int_literal_digits(tree, expr_node)
+
+    if direct ⊭ none then return direct
+
+    let int k ← expr_kind(tree, expr_node)
+
+    if k ≺ 0 or head_sym(tree, k) ≢ "unary" then return null
+
+    let list<int> ks ← sexp.kids_of(tree, k)
+
+    if ks.length() ≺ 3 or sexp.text(tree, ks[1]) ≢ "neg" then return null
+
+    let string ∪ none inner ← int_literal_digits(tree, ks[2])
+
+    if inner ⊨ none then return null
+
+    let string digits ↤ inner
+
+    if digits ≡ "0" then return "0"
+
+    return "-§"(digits)
+}
+
+# Parse a signed decimal string (optionally with `_` separators) into `i128`.
+@ public
+fn parse_i128_str(string raw) → i128 ∪ none {
+    let list<b8> bytes ← text.encode(raw)
+    let int n ← bytes.length()
+
+    if n ≡ 0 then return null
+
+    mut int pos ← 0
+    mut bool neg ← false
+
+    if ((bytes[0] ↦ u8) ↦ int) ≡ 45 {
+        neg ← true
+        pos ← 1
+    }
+
+    if pos ≽ n then return null
+
+    let i128 max_i128 ← 170141183460469231731687303715884105727
+    let i128 min_i128 ← (0 ↦ i128) - max_i128 - (1 ↦ i128)
+    mut i128 acc ← 0
+    mut bool saw_digit ← false
+
+    for range pos ‥ n let idx {
+        let int code ← (bytes[idx] ↦ u8) ↦ int
+
+        if code ≡ 95 then continue
+
+        if code ≺ 48 or code ≻ 57 then return null
+
+        saw_digit ← true
+        let i128 d ← (code - 48) ↦ i128
+
+        if neg {
+            if acc ≺ (min_i128 + d) / (10 ↦ i128) then return null
+
+            acc ← acc * (10 ↦ i128) - d
+        }
+        else {
+            if acc ≻ (max_i128 - d) / (10 ↦ i128) then return null
+
+            acc ← acc * (10 ↦ i128) + d
+        }
+    }
+
+    if ¬saw_digit then return null
+
+    return acc
+}
+
+fn detect_radix(string s) → int {
+    if s.starts_with("0x") or s.starts_with("0X") then return 16
+
+    if s.starts_with("0b") or s.starts_with("0B") then return 2
+
+    if s.starts_with("0o") or s.starts_with("0O") then return 8
+
+    return 10
+}
+
+# Parse a `big-int` literal string (decimal, `0x`, `0o`, `0b`, `_` separators)
+# into `i128`, returning `null` on overflow or malformed syntax.
+@ public
+fn parse_big_int_str(string raw) → i128 ∪ none {
+    mut string s ← raw.trim()
+    mut bool neg ← false
+
+    if s.starts_with("-") {
+        neg ← true
+        s ← s.slice(1, s.length()) ⊥ ""
+    }
+    elif s.starts_with("+") {
+        s ← s.slice(1, s.length()) ⊥ ""
+    }
+
+    let int radix ← detect_radix(s)
+
+    if radix ≡ 10 {
+        let string signed ← when neg then "-§"(s) else s
+        return parse_i128_str(signed)
+    }
+
+    return parse_radix_i128(s.slice(2, s.length()) ⊥ "", radix, neg)
+}
+
+fn parse_radix_i128(string digits, int radix, bool neg) → i128 ∪ none {
+    let list<b8> bytes ← text.encode(digits)
+    let i128 r ← radix ↦ i128
+    let i128 max_i128 ← 170141183460469231731687303715884105727
+    let i128 min_i128 ← (0 ↦ i128) - max_i128 - (1 ↦ i128)
+    mut i128 acc ← 0
+    mut bool saw ← false
+
+    for from bytes let b {
+        let int code ← (b ↦ u8) ↦ int
+
+        if code ≡ 95 then continue
+
+        let int d ← hex_nibble(code)
+
+        if d ≺ 0 or d ≽ radix then return null
+
+        saw ← true
+        let i128 di ← d ↦ i128
+
+        if neg {
+            if acc ≺ (min_i128 + di) / r then return null
+
+            acc ← acc * r - di
+        }
+        else {
+            if acc ≻ (max_i128 - di) / r then return null
+
+            acc ← acc * r + di
+        }
+    }
+
+    if ¬saw then return null
+
+    return acc
+}
+
+# Scan a HIR module subtree for any `(family ...)` match pattern.
+@ public
+fn has_family_pattern(sexp.Tree tree, int node_id) → bool {
+    if node_id ≺ 0 or ¬sexp.is_list(tree, node_id) then return false
+
+    let string tag ← head_sym(tree, node_id)
+
+    if tag ≡ "patterns" {
+        if scan_pattern_list(tree, node_id) then return true
+    }
+
+    mut bool first ← true
+
+    for from sexp.kids_of(tree, node_id) let kid {
+        if first {
+            first ← false
+            continue
+        }
+
+        if has_family_pattern(tree, kid) then return true
+    }
+
+    return false
+}
+
+fn scan_pattern_list(sexp.Tree tree, int node_id) → bool {
+    if node_id ≺ 0 or ¬sexp.is_list(tree, node_id) then return false
+
+    let string tag ← head_sym(tree, node_id)
+
+    if tag ≡ "family" then return true
+
+    mut bool first ← true
+
+    for from sexp.kids_of(tree, node_id) let kid {
+        if first {
+            first ← false
+            continue
+        }
+
+        if scan_pattern_list(tree, kid) then return true
+    }
+
+    return false
+}
+
+fn push_utf8_scalar(mut list<b8> out, int cp) → bool {
+    if cp ≺ 0 or cp ≻ 0x10FFFF or (cp ≽ 0xD800 and cp ≼ 0xDFFF) then return false
+
+    if cp ≼ 0x7F {
+        out.append(to_b8(cp))
+    }
+    elif cp ≼ 0x7FF {
+        out.append(to_b8(0xC0 ∨ (cp ⇒ 6)))
+        out.append(to_b8(0x80 ∨ (cp ∧ 0x3F)))
+    }
+    elif cp ≼ 0xFFFF {
+        out.append(to_b8(0xE0 ∨ (cp ⇒ 12)))
+        out.append(to_b8(0x80 ∨ ((cp ⇒ 6) ∧ 0x3F)))
+        out.append(to_b8(0x80 ∨ (cp ∧ 0x3F)))
+    }
+    else {
+        out.append(to_b8(0xF0 ∨ (cp ⇒ 18)))
+        out.append(to_b8(0x80 ∨ ((cp ⇒ 12) ∧ 0x3F)))
+        out.append(to_b8(0x80 ∨ ((cp ⇒ 6) ∧ 0x3F)))
+        out.append(to_b8(0x80 ∨ (cp ∧ 0x3F)))
+    }
+
+    return true
+}
+
+fn try_unicode_escape(list<b8> bytes, int start, mut list<b8> out) → int {
+    let int n ← bytes.length()
+
+    if start ≽ n or ((bytes[start] ↦ u8) ↦ int) ≢ 123 then return -1
+
+    mut int pos ← start + 1
+    mut int cp ← 0
+    mut int digits ← 0
+
+    for ∞ {
+        if pos ≽ n or digits ≻ 6 then return -1
+
+        let int c ← (bytes[pos] ↦ u8) ↦ int
+
+        if c ≡ 125 {
+            if digits ≡ 0 then return -1
+
+            if ¬push_utf8_scalar(mut out, cp) then return -1
+
+            return pos + 1
+        }
+
+        let int nib ← hex_nibble(c)
+
+        if nib ≺ 0 then return -1
+
+        cp ← (cp ⇐ 4) ∨ nib
+        digits ← digits + 1
+        pos ← pos + 1
+    }
+}
+
+fn append_simple_escape(int nxt, mut list<b8> out) → bool {
+    if nxt ≡ 92 or nxt ≡ 34 or nxt ≡ 39 or nxt ≡ 96 {
+        out.append(to_b8(nxt))
+        return true
+    }
+
+    if nxt ≡ 110 {
+        out.append(to_b8(10))
+        return true
+    }
+
+    if nxt ≡ 116 {
+        out.append(to_b8(9))
+        return true
+    }
+
+    if nxt ≡ 114 {
+        out.append(to_b8(13))
+        return true
+    }
+
+    return false
+}
+
+# Decode Faber text-literal escapes (`\\`, `\"`, `\'`, `\»`, `` \` ``, `\n`,
+# `\t`, `\r`, `\u{H...}`), preserving unrecognized escapes verbatim.
+@ public
+fn unescape_faber_text(string raw) → string {
+    let list<b8> bytes ← text.encode(raw)
+    let int n ← bytes.length()
+    mut list<b8> out ← []
+    mut int i ← 0
+
+    for ∞ {
+        if i ≽ n then break
+
+        let int b ← (bytes[i] ↦ u8) ↦ int
+
+        if b ≢ 92 {
+            out.append(bytes[i])
+            i ← i + 1
+            continue
+        }
+
+        if i + 1 ≽ n {
+            out.append(bytes[i])
+            break
+        }
+
+        let int nxt ← (bytes[i + 1] ↦ u8) ↦ int
+
+        if append_simple_escape(nxt, mut out) {
+            i ← i + 2
+        }
+        elif nxt ≡ 0xC2 and i + 2 ≺ n and ((bytes[i + 2] ↦ u8) ↦ int) ≡ 0xBB {
+            out.append(bytes[i + 1])
+            out.append(bytes[i + 2])
+            i ← i + 3
+        }
+        elif nxt ≡ 117 {
+            let int after ← try_unicode_escape(bytes, i + 2, mut out)
+
+            if after ≽ 0 {
+                i ← after
+            }
+            else {
+                out.append(bytes[i])
+                out.append(bytes[i + 1])
+                i ← i + 2
+            }
+        }
+        else {
+            out.append(bytes[i])
+            out.append(bytes[i + 1])
+            i ← i + 2
+        }
+    }
+
+    return text.decode(out) ⊥ raw
+}
+
+# Count UTF-8 scalar characters in `s`.
+@ public
+fn char_count(string s) → int {
+    let list<b8> bytes ← text.encode(s)
+    mut int count ← 0
+
+    for from bytes let b {
+        let int code ← (b ↦ u8) ↦ int
+
+        if (code ∧ 0xC0) ≢ 0x80 {
+            count ← count + 1
+        }
+    }
+
+    return count
+}
+
+# Return `true` if `s` contains any ASCII or C1 Unicode control character.
+@ public
+fn has_control_char(string s) → bool {
+    let list<b8> bytes ← text.encode(s)
+    let int n ← bytes.length()
+    mut int i ← 0
+
+    for ∞ {
+        if i ≽ n then break
+
+        let int b ← (bytes[i] ↦ u8) ↦ int
+
+        if b ≺ 0x20 or b ≡ 0x7F then return true
+
+        if b ≡ 0xC2 and i + 1 ≺ n {
+            let int b2 ← (bytes[i + 1] ↦ u8) ↦ int
+
+            if b2 ≽ 0x80 and b2 ≼ 0x9F then return true
+        }
+
+        i ← i + 1
+    }
+
+    return false
+}

@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn flip(bits[65] value) {
+    console.out ⇇ "§\n"(true and (value ⊻ 1) ≡ 0)
+}
+
+main {
+    flip(1)
+}
+
++++ text stdout
+true

@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/named_type_defaults_test.rs::named_type_application_rejects_excess_arguments"
+locale = "la"
+diagnostics = ["E1700"]
+
++++ faber
+genus Box<T = textus> {
+    varia T value
+}
+
+functio use(Box<numerus, textus> value) → numerus {
+    redde 1
+}

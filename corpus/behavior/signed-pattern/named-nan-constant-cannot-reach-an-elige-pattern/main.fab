@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/lower/signed_pattern_test.rs::named_nan_constant_cannot_reach_an_elige_pattern"
+locale = "la"
+diagnostics = ["E0616"]
+
++++ faber
+sit fractus NAN ← NaN
+incipit {
+    sit fractus x ← 1.0
+
+    elige x {
+        casu NAN { tacet }
+        ceterum { tacet }
+    }
+}

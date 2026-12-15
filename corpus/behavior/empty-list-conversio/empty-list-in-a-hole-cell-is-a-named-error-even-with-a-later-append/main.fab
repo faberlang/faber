@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::empty_list_in_a_hole_cell_is_a_named_error_even_with_a_later_append"
+locale = "la"
+diagnostics = ["E1371"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia _ headers ← []
+    headers.appende(1)
+    sit valor packed ← headers ↦ valor
+    console.out ⇇ "§\n"(packed)
+}

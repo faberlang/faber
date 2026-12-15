@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/radix-program/src/analyze_test.rs::colocated_test_constructs_own_public_class_without_retired_import_warning"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A co-located test section sees the program section's `@ public` items through
+# the implicit self-import, in the canonical `let { … }` member form: the class
+# name binds as a type, so the test constructs it like a sibling file would.
+@ public
+class Box {
+    let int v
+}
+
+@ public
+fn make() → Box {
+    return Box { v = 5 }
+}
+
+main {
+    console.out ⇇ "§\n"(make().v)
+}
+
++++ faber test
+test "local class constructs in test scope" {
+    let Box b ← Box { v = 1 }
+    assert b.v ≡ 1
+    assert make().v ≡ 5
+}
+
++++ text stdout
+5

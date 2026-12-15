@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/copy_into_test.rs::r1_a_runtime_extent_target_accepts_the_same_symbolic_extent"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn t<size T>(tensor<f32, [T]> input, mut tensor<f32, [T]> output) → void {
+    output ⇇ input
+}
+
+main {
+}

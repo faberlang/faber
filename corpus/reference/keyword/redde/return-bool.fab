@@ -1,0 +1,49 @@
++++ toml
+embed = true
+term = "redde"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal"]
+category = "function"
+canonical = true
+summary = "Functions returning boolean literals via redde verum and redde falsum."
+syntax = "redde <bool-literal>"
+aliases = ["return"]
+related = ["verum", "falsum", "bivalens", "functio"]
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# redde — Functions returning boolean literals via redde verum and redde falsum.
+# =============================================================================
+#
+# What this teaches:
+#   • Boolean return values — `redde verum` and `redde falsum` are valid return
+#     expressions for `bivalens`-typed functions
+#   • Demonstrates that boolean literals pass through the return statement
+#     unchanged
+#
+# Common mistakes:
+#   • Confusing a scalar (single-value) return with a collection return — this function returns one `bivalens`, not a list.
+#
+# See also: verum, falsum, bivalens, functio
+# =============================================================================
+
+# scalar/return-bool — return boolean literals
+#
+# GRAMMAR:
+#   returnStmt :← 'redde' expr
+#
+# Verifies that the Swift backend emits functions returning
+# boolean literals (SC-001: primitives, functions, return).
+
+fn da_verum() → bool {
+    return true
+}
+
+fn da_falsum() → bool {
+    return false
+}

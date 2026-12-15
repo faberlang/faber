@@ -1,0 +1,36 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel attend(tensor<f32, [1, 1, 1, 2]> q, tensor<f32, [1, 4, 2]> k, tensor<f32, [1, 4, 2]> v, f32 scale, i32 valid_len, i32 query_pos) → tensor<f32, [1, 2]> {
+    return q.attention<via causal>(k, v, scale, valid_len, query_pos)
+}
+
+main {
+    mut tensor<f32, [1, 1, 1, 2]> q ← tf32[1, 1, 1, 2] {}
+    mut tensor<f32, [1, 4, 2]> k ← tf32[1, 4, 2] {}
+    mut tensor<f32, [1, 4, 2]> v ← tf32[1, 4, 2] {}
+
+    for exclusive 4 let t {
+        for exclusive 2 let d {
+            v[[0, t, d]] ← (t * 2 + d) ↦ f32
+        }
+    }
+
+    let i32 pos ← 1
+    let i32 valid ← pos + 1
+    let f32 scale ← 0.5
+    let tensor<f32, [1, 2]> out ← attend(q, k, v, scale, valid, pos)
+    console.out ⇇ "§\n"( out[[0, 0]])
+    console.out ⇇ "§\n"( out[[0, 1]])
+}
+
++++ text stdout
+1.0
+2.0

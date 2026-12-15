@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+diagnostics = ["E1180"]
+
++++ faber
+main {
+    let u32 value ← 1
+    let list<b8, [4]> encoded ← value ↦ list<b8, [4]> via le
+    mut list<b8> out ← []
+    out ⇇ encoded
+}

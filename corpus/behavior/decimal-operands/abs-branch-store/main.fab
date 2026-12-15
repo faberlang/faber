@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Branch tails carrying an exact abs round only at the destination store.
+fn rounded(bool pick, d64 tiny, d64 half) → d64 {
+    let d64 result ← when pick then (-tiny * half).abs() else (tiny * 3.0 * half).abs()
+    return result
+}
+
+main {
+    let d64 tiny ← 0.00000001
+    let d64 half ← 0.5
+    console.out ⇇ "§\n"(rounded(true, tiny, half))
+    console.out ⇇ "§\n"(rounded(false, tiny, half))
+    console.print("§"((tiny * half).abs().sign()))
+}
+
++++ text stdout
+0
+0.00000002
+1

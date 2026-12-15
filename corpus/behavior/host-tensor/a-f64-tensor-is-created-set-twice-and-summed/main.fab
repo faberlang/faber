@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/faber/tests/run_host_tensor_jit_test.rs::host_tensor_create_get_set_and_sum_matches_reference"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut tf64[4096] x ← tf64[4096] {}
+
+    for exclusive 4096 let i {
+        x[i] ← i % 7 ↦ f64
+    }
+
+    for exclusive 4096 let i {
+        x[i] ← x[i] * 2.0 + 1.0
+    }
+
+    console.out ⇇ "§\n"(x.sum())
+}
+
++++ text stdout
+28666.0

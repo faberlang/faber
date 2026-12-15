@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Elementwise addition and subtraction of two d64 lists of equal scale.
+main {
+    let list<d64> a ← [1.25, 2.5, 3.75]
+    let list<d64> b ← [0.75, 0.5, 0.25]
+    let list<d64> sum ← a + b
+    let list<d64> diff ← a - b
+    console.out ⇇ "§\n"(sum)
+    console.out ⇇ "§\n"(diff)
+}
+
++++ text stdout
+[2, 3, 4]
+[0.5, 2, 3.5]

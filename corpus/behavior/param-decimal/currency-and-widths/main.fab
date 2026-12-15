@@ -1,0 +1,49 @@
++++ toml
+origin = "issue 5613"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    # 64-bit currency at scale 2 (`decimal[2]` ≡ `decimal[64, 2]`)
+    let decimal[2] subtotal ← 19.99
+    let decimal[2] tax_rate ← 0.08
+    # Exact intermediate: 19.99 * 0.08 = 1.5992 -> rounds half-even at store to 1.60
+    let decimal[2] tax ← subtotal * tax_rate
+    let decimal[2] total ← subtotal + tax
+    console.out ⇇ "§\n"(tax)
+    console.out ⇇ "§\n"(total)
+    console.out ⇇ "§\n"(total ¶ ".2")
+
+    # Half-even tie rounding at scale 2: 0.025 -> 0.02, 0.035 -> 0.04
+    let decimal[2] half_a ← 0.10
+    let decimal[2] tie_even ← half_a * 0.25
+    let decimal[2] tie_odd ← half_a * 0.35
+    console.out ⇇ "§\n"(tie_even)
+    console.out ⇇ "§\n"(tie_odd)
+
+    # 32-bit currency at scale 2
+    let decimal[32, 2] small ← 1234.56
+    let decimal[32, 2] small_sum ← small + 0.44
+    console.out ⇇ "§\n"(small_sum)
+
+    # 8-bit decimal at scale 2: carrier range [-128, 127] -> [-1.28, 1.27]
+    let decimal[8, 2] min_d8 ← -1.28
+    let decimal[8, 2] max_d8 ← 1.27
+    console.out ⇇ "§\n"(min_d8)
+    console.out ⇇ "§\n"(max_d8)
+}
+
++++ text stdout
+1.6
+21.59
+21.59
+0.02
+0.04
+1235
+-1.28
+1.27

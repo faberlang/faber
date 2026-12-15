@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
+[case.expect]
+stderr_contains = "W0064"
+
++++ faber
+main {
+    print "literal §", 42
+    print "prefix", 1, 2
+    print "prefix", 1, 2, 3
+}
+
++++ text stdout
+literal § 42
+prefix 1 2
+prefix 1 2 3

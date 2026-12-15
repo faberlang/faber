@@ -1,0 +1,111 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_fractus_math_fixture"
+term = "fractus-math"
+kind = "method"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "width_type_sugar", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = false
+summary = "Built-in math functions as methods on a scalar float: sqrt, exp, ln, log10, sin, cos, tan."
+syntax = "x.sqrt() | x.exp() | x.ln() | x.log10() | x.sin() | x.cos() | x.tan()"
+related = ["tensor", "fractus", "intrinseca"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# fractus-math — Built-in math functions as methods on a scalar float
+# =============================================================================
+#
+# What this teaches:
+#   • Scalar math methods — `sqrt`, `exp`, `ln`, `log10`, `sin`, `cos`, `tan` on an `f32` or `f64` receiver
+#   • Same names as the tensor lift — a tensor applies the same function to each element
+#   • IEEE results — a domain miss is NaN, an overflow is infinity, nothing traps
+#   • Width at the result — the math runs unbounded and an `f32` result is rounded where it lands
+#
+# Common mistakes:
+#   • calling `sqrt` on an integer — convert to a float first; only `abs` takes integers
+#   • expecting `sqrt` of a negative number to fail — it is NaN, as in IEEE
+#
+# See also: tensor, fractus, intrinseca
+# =============================================================================
+
+# intrinseca/fractus-math — scalar math methods
+#
+# WHY: the kernel spelling for scalar math is a method, like `abs` and `power`
+# (`x.sqrt()`, not a free function), so one name works on a scalar and, lifted,
+# on a tensor.
+#
+# EXPECTED stdout: see fractus-math.expected
+
+fn root32(f32 x) → f32 {
+    return x.sqrt()
+}
+
+fn root64(f64 x) → f64 {
+    return x.sqrt()
+}
+
+fn logged(f64 x) → f64 {
+    return x.ln()
+}
+
+fn decade(f64 x) → f64 {
+    return x.log10()
+}
+
+fn grown64(f64 x) → f64 {
+    return x.exp()
+}
+
+fn grown32(f32 x) → f32 {
+    return x.exp()
+}
+
+fn sine32(f32 x) → f32 {
+    return x.sin()
+}
+
+fn cosine64(f64 x) → f64 {
+    return x.cos()
+}
+
+fn tangent64(f64 x) → f64 {
+    return x.tan()
+}
+
+main {
+    console.out ⇇ "§\n"(root32(2.0))
+    console.out ⇇ "§\n"(root64(2.0))
+    console.out ⇇ "§\n"(root64(-1.0))
+    console.out ⇇ "§\n"(logged(0.0))
+    console.out ⇇ "§\n"(logged(-1.0))
+    console.out ⇇ "§\n"(decade(1000.0))
+    console.out ⇇ "§\n"(grown64(1000.0))
+    console.out ⇇ "§\n"(grown64(1000.0) - grown64(1000.0))
+    console.out ⇇ "§\n"(grown32(89.0))
+    console.out ⇇ "§\n"(grown32(1.0))
+    console.out ⇇ "§\n"(sine32(1.0))
+    console.out ⇇ "§\n"(cosine64(0.0))
+    console.out ⇇ "§\n"(tangent64(0.5))
+}
+
++++ text stdout
+1.4142135
+1.4142135623730951
+NaN
+-inf
+NaN
+3.0
+inf
+NaN
+inf
+2.7182817
+0.84147096
+1.0
+0.5463024898437905
+
++++ text stderr

@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+type Logits<size B> = tf32[B, 4]
+fn loss(ref Logits<size 2> logits, tf32[2, 4] targets) → f32 {
+    return logits.cross_entropy(targets)
+}
+main {}

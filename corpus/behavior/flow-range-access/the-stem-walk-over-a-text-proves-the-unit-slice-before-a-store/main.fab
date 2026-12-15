@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/flow_range_access_test.rs::the_stem_walk_over_a_text_proves_the_unit_slice_before_a_store"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio f(textus s) → textus {
+    varia textus out ← ""
+
+    itera ante s.longitudo() sit i {
+        out ← out + s.sectio(i, i + 1)
+    }
+
+    redde out
+}

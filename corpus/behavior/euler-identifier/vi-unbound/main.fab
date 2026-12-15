@@ -1,0 +1,6 @@
++++ toml
+locale = "vi"
+diagnostics = ["E0510"]
+
++++ faber
+bắt_đầu { đặt _ x ← ℯ }

@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/return_path_test.rs::accepts_throw_as_terminating_path"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio divide(numerus a, numerus b) → numerus ⇥ textus {
+    si b ≡ 0 {
+        iace "division by zero"
+    }
+
+    redde a / b
+}

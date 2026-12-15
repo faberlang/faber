@@ -1,0 +1,88 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+kernel and_helper(u32 x) → u32 {
+    let u32 y ← x ∧ (127 ∷ u32)
+    return y
+}
+
+kernel bits_helper(u32 x) → u32 {
+    let b32 y ← x ↦ b32
+    return y ↦ u32
+}
+
+kernel combined_helper(u32 x) → u32 {
+    let u32 y ← x ∧ (127 ∷ u32)
+    let b32 z ← y ↦ b32
+    return z ↦ u32
+}
+
+kernel decode(u32 x) → f32 {
+    let u32 mag ← x ∧ (127 ∷ u32)
+    let b32 bits ← (mag ↦ b32) ⇐ (20 ∷ u32)
+    return bits ↦ f32
+}
+
+@ public
+kernel generic_byte<size N>(tensor<u8, [N]> src, mut tensor<u32, [N]> dst) → void {
+    for from src at [i] thread lane let byte {
+        let u32 x ← byte ↦ u32
+        let u32 mag ← x ∧ (127 ∷ u32)
+        let b32 bits ← (mag ↦ b32) ⇐ (20 ∷ u32)
+
+        if decode(x) ≡ (bits ↦ f32) {
+            dst[[i]] ← 1
+        }
+    }
+}
+
+@ public
+kernel generic<size N>(tensor<u32, [N]> src, mut tensor<u32, [N]> dst) → void {
+    for from src at [i] thread lane let x {
+        let u32 a ← x ∧ (127 ∷ u32)
+        let b32 b ← x ↦ b32
+        let b32 c ← a ↦ b32
+
+        if and_helper(x) ≡ a and bits_helper(x) ≡ (b ↦ u32) and combined_helper(x) ≡ (c ↦ u32) {
+            dst[[i]] ← 1
+        }
+    }
+}
+
+main {
+    let list<u32> values ← [0, 1, 127, 128, 255, 2147483648, 4294967295]
+    let tensor<u32, [7]> src ← values ↦ tensor<u32, [7]>
+    mut tensor<u32, [7]> dst ← tensor<u32, [7]> {}
+    generic(src, mut dst)
+    let list<u8> bytes ← [0, 1, 127, 128, 255, 126, 254]
+    let tensor<u8, [7]> byte_src ← bytes ↦ tensor<u8, [7]>
+    mut tensor<u32, [7]> byte_dst ← tensor<u32, [7]> {}
+    generic_byte(byte_src, mut byte_dst)
+
+    for exclusive 7 let i {
+        console.out ⇇ "§\n"(dst[[i]])
+        console.out ⇇ "§\n"(byte_dst[[i]])
+    }
+}
+
++++ text stdout
+1
+1
+1
+1
+1
+1
+1
+1
+1
+1
+1
+1
+1
+1

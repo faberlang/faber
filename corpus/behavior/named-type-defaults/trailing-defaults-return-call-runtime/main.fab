@@ -1,0 +1,60 @@
++++ toml
+locale = "la"
+
++++ faber
+typus Alias<T = textus> = T
+typus Words<T = textus> = lista<T>
+
+genus Box<T = textus> {
+    varia T value
+}
+
+discretio Maybe<T = textus> {
+    Some {
+        T value
+    },
+    None
+}
+
+implendum Contract<T = textus> {
+    functio read(T value) → textus
+}
+
+functio use_alias(Alias value) → textus {
+    redde value
+}
+
+functio use_words(Words value) → numerus {
+    redde value.longitudo()
+}
+
+functio use_explicit(Alias<numerus> value) → numerus {
+    redde value
+}
+
+functio make_box() → Box {
+    redde Box { value = "salve" }
+}
+
+functio make_maybe() → Maybe {
+    redde finge Some { value = "salve" } ∷ Maybe
+}
+
+functio use_contract(Contract value) → numerus {
+    redde 1
+}
+
+incipit {
+    adfirma use_alias("salve") ≡ "salve"
+    adfirma use_words(["a", "b"]) ≡ 2
+    adfirma use_explicit(42) ≡ 42
+    adfirma make_box().value ≡ "salve"
+    sit Maybe result ← make_maybe()
+    adfirma result ⊨ Some
+    adfirma result ⊭ None
+
+    discerne result {
+        casu Some sit value { adfirma value ≡ "salve" }
+        casu None { adfirma falsum }
+    }
+}

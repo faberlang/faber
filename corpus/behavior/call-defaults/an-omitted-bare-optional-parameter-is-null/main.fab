@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/faber/tests/clif_jit_parity_regression_test.rs::small_optional_parameter_omissions_match_the_runner"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn greet(string n, string ∪ none t coalesce null) → string {
+    return t coalesce "Mx" + " " + n
+}
+
+main {
+    console.out ⇇ "§\n"("before")
+    console.out ⇇ "§\n"(greet("A"))
+}
+
++++ text stdout
+before
+Mx A

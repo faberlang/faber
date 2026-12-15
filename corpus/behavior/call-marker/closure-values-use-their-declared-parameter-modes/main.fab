@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/call_marker_test.rs::closure_values_use_their_declared_parameter_modes"
+locale = "la"
+diagnostics = ["E1550"]
+
++++ faber
+incipit {
+    varia lista<numerus> a ← [1]
+    sit _ g ← functio (varia lista<numerus> ys) ∴ ys.appende(2)
+    g(a)
+}

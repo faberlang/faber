@@ -1,0 +1,557 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn fetch(bool fail) async → int ⇥ string {
+    if fail {
+        throw "bad"
+    }
+
+    return 42
+}
+
+fn flag() → bool {
+    console.out ⇇ "arg\n"
+    return false
+}
+
+fn success() async → int ⇥ string {
+    let _ pending ← fetch(flag())
+    let int value ↢ pending
+    return value
+}
+
+fn failure() async → int ⇥ string {
+    let bool fail ← true
+    let async<int ⇥ string> pending ← fetch(fail)
+    let int value ↢ pending
+    return value
+}
+
+fn delayed_success() async → int ⇥ string {
+    let _ pending ← fetch(false)
+    console.out ⇇ "before-ok\n"
+    let int value ↢ pending
+    return value
+}
+
+fn inert_middle() async → int ⇥ string {
+    let _ pending ← fetch(flag())
+    let bool marker ← true
+    let int value ↢ pending
+    return value
+}
+
+fn captured_argument() async → int ⇥ string {
+    let _ pending ← fetch(flag())
+    console.out ⇇ "after-arg\n"
+    let int value ↢ pending
+    return value
+}
+
+fn captured_mutation() async → int ⇥ string {
+    mut bool fail ← false
+    let _ pending ← fetch(fail)
+    fail ← true
+    let int value ↢ pending
+    return value
+}
+
+fn delayed_failure() async → int ⇥ string {
+    let _ pending ← fetch(true)
+    console.out ⇇ "before-err\n"
+    let int value ↢ pending
+    return value
+}
+
+fn fetch_number(int number) async → int ⇥ string {
+    if number ≺ 0 { throw "negative" }
+
+    return number
+}
+
+fn number_snapshot(int initial) async → int ⇥ string {
+    mut int number ← initial
+    let async<int ⇥ string> pending ← fetch_number(number)
+    number ← 99
+    let int value ↢ pending
+    return value
+}
+
+fn nested_snapshot(int initial) async → int ⇥ string {
+    mut int number ← initial
+    let _ pending ← fetch_number(number)
+    {
+        number ← 99
+        let int value ↢ pending
+        return value
+    }
+}
+
+fn fetch_float(float number) async → int ⇥ string {
+    if number ≺ 0.0 { throw "negative-float" }
+
+    return 8
+}
+
+fn float_snapshot(float initial) async → int ⇥ string {
+    mut float number ← initial
+    let _ pending ← fetch_float(number)
+    number ← 99.0
+    let int value ↢ pending
+    return value
+}
+
+fn fetch_text(string text) async → int ⇥ string {
+    if text ≡ "bad" { throw "bad-text" }
+
+    return 9
+}
+
+fn text_snapshot(string initial) async → int ⇥ string {
+    mut string text ← initial
+    let _ pending ← fetch_text(text)
+    text ← "changed"
+    let int value ↢ pending
+    return value
+}
+
+fn returned_snapshot(int initial) async → int ⇥ string {
+    mut int number ← initial
+    let _ pending ← fetch_number(number)
+    number ← 99
+    return await pending
+}
+
+fn discarded_snapshot(int initial) async → int ⇥ string {
+    mut int number ← initial
+    let _ pending ← fetch_number(number)
+    number ← 99
+    await pending
+    return 12
+}
+
+fn fetch_default(bool fail coalesce false) async → int ⇥ string {
+    if fail { throw "default-failed" }
+
+    return 13
+}
+
+fn default_snapshot() async → int ⇥ string {
+    let _ pending ← fetch_default()
+    console.out ⇇ "before-default\n"
+    let int value ↢ pending
+    return value
+}
+
+fn fetch_list(list<int> values, bool fail) async → int ⇥ string {
+    if fail { throw "list-error" }
+
+    return 17
+}
+
+fn list_inert_snapshot(bool fail) async → int ⇥ string {
+    let _ pending ← fetch_list([1, 2], fail)
+    let int marker ← 1
+    let int value ↢ pending
+    return value + marker
+}
+
+fn mixed_arg(bool fail) → bool {
+    console.out ⇇ "mixed-arg\n"
+    return fail
+}
+
+fn fetch_mixed(list<int> values, bool fail) async → int ⇥ string {
+    console.out ⇇ "mixed-body\n"
+
+    if fail { throw "list-error" }
+
+    return 17
+}
+
+fn list_mixed_snapshot(bool initial) async → int ⇥ string {
+    mut bool fail ← initial
+    let _ pending ← fetch_mixed([1, 2], mixed_arg(fail))
+    console.out ⇇ "between-mixed\n"
+    fail ← ¬ fail
+    let int value ↢ pending
+    return value
+}
+
+fn list_nested_adjacent(bool fail) async → int ⇥ string {
+    let _ pending ← fetch_list([1, 2], fail)
+    {
+        let int value ↢ pending
+        return value
+    }
+}
+
+fn list_effect_snapshot() async → int ⇥ string {
+    let _ pending ← fetch_list([1, 2], false)
+    console.out ⇇ "between-list\n"
+    let int value ↢ pending
+    return value
+}
+
+fn list_effect_failure() async → int ⇥ string {
+    let _ pending ← fetch_list([1, 2], true)
+    console.out ⇇ "between-list-err\n"
+    let int value ↢ pending
+    return value
+}
+
+fn fetch_inert_default(bool fail coalesce flag()) async → int ⇥ string {
+    if fail { throw "inert-default-error" }
+
+    return 15
+}
+
+fn inert_default_snapshot() async → int ⇥ string {
+    let _ pending ← fetch_inert_default()
+    let int marker ← 1
+    let int value ↢ pending
+    return value + marker
+}
+
+fn effectful_default_snapshot() async → int ⇥ string {
+    let _ pending ← fetch_inert_default()
+    console.out ⇇ "after-default-arg\n"
+    let int value ↢ pending
+    return value
+}
+
+fn fetch_with_offset(int number, int offset coalesce 7) async → int ⇥ string {
+    if number ≺ 0 { throw "offset-error" }
+
+    return number + offset
+}
+
+fn offset_snapshot(int initial) async → int ⇥ string {
+    mut int number ← initial
+    let _ pending ← fetch_with_offset(number)
+    number ← 99
+    let int result ↢ pending
+    return result
+}
+
+fn fetch_ascii(ascii text) async → int ⇥ string {
+    if text ≡ 'bad' { throw "bad-ascii" }
+
+    return 10
+}
+
+fn ascii_snapshot(ascii initial) async → int ⇥ string {
+    mut ascii text ← initial
+    let _ pending ← fetch_ascii(text)
+    text ← 'changed'
+    let int value ↢ pending
+    return value
+}
+
+fn fetch_char(char value) async → int ⇥ string {
+    if value ≡ 'a' { throw "bad-char" }
+
+    return 14
+}
+
+fn char_snapshot(char initial) async → int ⇥ string {
+    mut char value ← initial
+    let _ pending ← fetch_char(value)
+    value ← 'b'
+    let int result ↢ pending
+    return result
+}
+
+main async {
+    do {
+        let int value ↢ list_mixed_snapshot(false)
+        console.out ⇇ "mixed:§\n"(value)
+    } catch e {
+        console.out ⇇ "unexpected:§\n"(e)
+    }
+
+    do {
+        let int value ↢ list_mixed_snapshot(true)
+        console.out ⇇ "unexpected:§\n"(value)
+    } catch e {
+        console.out ⇇ "mixed-err:§\n"(e)
+    }
+
+    do {
+        let int value ↢ list_nested_adjacent(false)
+        console.out ⇇ "list-nested:§\n"(value)
+    } catch e {
+        console.out ⇇ "unexpected:§\n"(e)
+    }
+
+    do {
+        let int value ↢ list_nested_adjacent(true)
+        console.out ⇇ "unexpected:§\n"(value)
+    } catch e {
+        console.out ⇇ "list-nested-err:§\n"(e)
+    }
+
+    do {
+        let int value ↢ list_effect_snapshot()
+        console.out ⇇ "list-effect:§\n"(value)
+    } catch e {
+        console.out ⇇ "unexpected:§\n"(e)
+    }
+
+    do {
+        let int value ↢ list_effect_failure()
+        console.out ⇇ "unexpected:§\n"(value)
+    } catch e {
+        console.out ⇇ "list-effect-err:§\n"(e)
+    }
+
+    do {
+        let int value ↢ nested_snapshot(5)
+        console.out ⇇ "nested-snapshot:§\n"(value)
+    } catch e {
+        console.out ⇇ "unexpected:§\n"(e)
+    }
+
+    do {
+        let int value ↢ nested_snapshot(-1)
+        console.out ⇇ "unexpected:§\n"(value)
+    } catch e {
+        console.out ⇇ "nested-snapshot-err:§\n"(e)
+    }
+
+    do {
+        let int value ↢ list_inert_snapshot(false)
+        console.out ⇇ "list:§\n"(value)
+    } catch e {
+        console.out ⇇ "unexpected:§\n"(e)
+    }
+
+    do {
+        let int value ↢ list_inert_snapshot(true)
+        console.out ⇇ "unexpected:§\n"(value)
+    } catch e {
+        console.out ⇇ "list-err:§\n"(e)
+    }
+
+    do {
+        let int value ↢ effectful_default_snapshot()
+        console.out ⇇ "effectful-default:§\n"(value)
+    } catch e {
+        console.out ⇇ "unexpected:§\n"(e)
+    }
+
+    do {
+        let int value ↢ inert_default_snapshot()
+        console.out ⇇ "inert-default:§\n"(value)
+    } catch e {
+        console.out ⇇ "unexpected:§\n"(e)
+    }
+
+    do {
+        let int value ↢ offset_snapshot(5)
+        console.out ⇇ "offset:§\n"(value)
+    } catch e {
+        console.out ⇇ "unexpected:§\n"(e)
+    }
+
+    do {
+        let int value ↢ offset_snapshot(-1)
+        console.out ⇇ "unexpected:§\n"(value)
+    } catch e {
+        console.out ⇇ "offset-err:§\n"(e)
+    }
+
+    do {
+        let int value ↢ char_snapshot('a')
+        console.out ⇇ "unexpected:§\n"(value)
+    } catch e {
+        console.out ⇇ "char-err:§\n"(e)
+    }
+
+    do {
+        let int value ↢ ascii_snapshot('bad')
+        console.out ⇇ "unexpected:§\n"(value)
+    } catch e {
+        console.out ⇇ "ascii-err:§\n"(e)
+    }
+
+    do {
+        let int value ↢ default_snapshot()
+        console.out ⇇ "default:§\n"(value)
+    } catch e {
+        console.out ⇇ "unexpected:§\n"(e)
+    }
+
+    do {
+        let int value ↢ discarded_snapshot(1)
+        console.out ⇇ "discarded:§\n"(value)
+    } catch e {
+        console.out ⇇ "unexpected:§\n"(e)
+    }
+
+    do {
+        let int value ↢ discarded_snapshot(-1)
+        console.out ⇇ "unexpected:§\n"(value)
+    } catch e {
+        console.out ⇇ "discarded-err:§\n"(e)
+    }
+
+    do {
+        let int value ↢ returned_snapshot(11)
+        console.out ⇇ "returned:§\n"(value)
+    } catch e {
+        console.out ⇇ "unexpected:§\n"(e)
+    }
+
+    do {
+        let int value ↢ returned_snapshot(-1)
+        console.out ⇇ "unexpected:§\n"(value)
+    } catch e {
+        console.out ⇇ "returned-err:§\n"(e)
+    }
+
+    do {
+        let int value ↢ text_snapshot("bad")
+        console.out ⇇ "unexpected:§\n"(value)
+    } catch e {
+        console.out ⇇ "text-err:§\n"(e)
+    }
+
+    do {
+        let int value ↢ float_snapshot(-1.0)
+        console.out ⇇ "unexpected:§\n"(value)
+    } catch e {
+        console.out ⇇ "float-err:§\n"(e)
+    }
+
+    do {
+        let int value ↢ number_snapshot(7)
+        console.out ⇇ "number:§\n"(value)
+    } catch e {
+        console.out ⇇ "unexpected:§\n"(e)
+    }
+
+    do {
+        let int value ↢ number_snapshot(-1)
+        console.out ⇇ "unexpected:§\n"(value)
+    } catch e {
+        console.out ⇇ "number-err:§\n"(e)
+    }
+
+    do {
+        let bool fail ← false
+        let _ pending ← fetch(fail)
+        let int value ↢ pending
+        console.out ⇇ "nested:§\n"(value)
+    } catch e {
+        console.out ⇇ "unexpected:§\n"(e)
+    }
+
+    do {
+        let int value ↢ success()
+        console.out ⇇ "ok:§\n"(value)
+    } catch e {
+        console.out ⇇ "unexpected:§\n"(e)
+    }
+
+    do {
+        let int value ↢ failure()
+        console.out ⇇ "unexpected:§\n"(value)
+    } catch e {
+        console.out ⇇ "err:§\n"(e)
+    }
+
+    do {
+        let int value ↢ delayed_success()
+        console.out ⇇ "delayed:§\n"(value)
+    } catch e {
+        console.out ⇇ "unexpected:§\n"(e)
+    }
+
+    do {
+        let int value ↢ inert_middle()
+        console.out ⇇ "inert:§\n"(value)
+    } catch e {
+        console.out ⇇ "unexpected:§\n"(e)
+    }
+
+    do {
+        let int value ↢ captured_argument()
+        console.out ⇇ "captured:§\n"(value)
+    } catch e {
+        console.out ⇇ "unexpected:§\n"(e)
+    }
+
+    do {
+        let int value ↢ captured_mutation()
+        console.out ⇇ "snapshot:§\n"(value)
+    } catch e {
+        console.out ⇇ "unexpected:§\n"(e)
+    }
+
+    do {
+        let int value ↢ delayed_failure()
+        console.out ⇇ "unexpected:§\n"(value)
+    } catch e {
+        console.out ⇇ "delayed-err:§\n"(e)
+    }
+}
+
++++ text stdout
+mixed-arg
+between-mixed
+mixed-body
+mixed:17
+mixed-arg
+between-mixed
+mixed-body
+mixed-err:list-error
+list-nested:17
+list-nested-err:list-error
+between-list
+list-effect:17
+between-list-err
+list-effect-err:list-error
+nested-snapshot:5
+nested-snapshot-err:negative
+list:18
+list-err:list-error
+arg
+after-default-arg
+effectful-default:15
+arg
+inert-default:16
+offset:12
+offset-err:offset-error
+char-err:bad-char
+ascii-err:bad-ascii
+before-default
+default:13
+discarded:12
+discarded-err:negative
+returned:11
+returned-err:negative
+text-err:bad-text
+float-err:negative-float
+number:7
+number-err:negative
+nested:42
+arg
+ok:42
+err:bad
+before-ok
+delayed:42
+arg
+inert:42
+arg
+after-arg
+captured:42
+snapshot:42
+before-err
+delayed-err:bad

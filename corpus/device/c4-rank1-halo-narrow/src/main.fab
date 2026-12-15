@@ -1,0 +1,100 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Rank-1 fill, a guarded f32 stencil halo and a static pin read, with the two
+# consumer outputs narrowed to i8 so the halo fits a tight budget.
+# The fill iterates a read-only seed so `u` is a write-only lane output; the
+# host calls keep the same `u` place across fill, smooth and pin.
+@ public
+kernel fill<size N>(tensor<i8, [N]> seed, mut tensor<f32, [N]> u) → void {
+    for from seed at [i] thread lane {
+        u[[i]] ← (i % 13) ↦ f32
+    }
+}
+
+@ public
+kernel smooth<size N>(tensor<f32, [N]> u, mut tensor<i8, [N]> v) → void {
+    for from u at [i] thread lane {
+        mut f32 total ← 0.0
+        mut i32 count ← 0
+
+        if i ≻ 0 {
+            total ← total + u[[i - 1]]
+            count ← count + 1
+        }
+
+        total ← total + u[[i]]
+        count ← count + 1
+
+        if i + 1 ≺ N {
+            total ← total + u[[i + 1]]
+            count ← count + 1
+        }
+
+        v[[i]] ← (total / (count ↦ f32)) ↦ i8 via floor ⊥ 0
+    }
+}
+
+@ public
+kernel pin<size N>(tensor<f32, [N]> u, mut tensor<i8, [N]> p) → void {
+    for from u at [i] thread lane {
+        p[[i]] ← (u[[i]] + u[[0]]) ↦ i8 via floor ⊥ 0
+    }
+}
+
+main {
+    const int N = 2048
+    let size M ← N
+    let tensor<i8, [size M]> seed ← ti8[size M] {}
+    mut tensor<f32, [size M]> u ← tf32[size M] {}
+    fill(seed, mut u)
+    mut tensor<i8, [size M]> v ← ti8[size M] {}
+    smooth(u, mut v)
+    mut tensor<i8, [size M]> p ← ti8[size M] {}
+    pin(u, mut p)
+    mut int bad ← 0
+
+    for exclusive N let i {
+        mut f32 total ← 0.0
+        mut i32 count ← 0
+
+        if i ≻ 0 {
+            total ← total + u[[i - 1]]
+            count ← count + 1
+        }
+
+        total ← total + u[[i]]
+        count ← count + 1
+
+        if i + 1 ≺ N {
+            total ← total + u[[i + 1]]
+            count ← count + 1
+        }
+
+        let f32 want_u ← (i % 13) ↦ f32
+        let i8 want_v ← (total / (count ↦ f32)) ↦ i8 via floor ⊥ 0
+        let i8 want_p ← (u[[i]] + u[[0]]) ↦ i8 via floor ⊥ 0
+
+        if u[[i]] ≢ want_u {
+            bad ← bad + 1
+        }
+
+        if v[[i]] ≢ want_v {
+            bad ← bad + 1
+        }
+
+        if p[[i]] ≢ want_p {
+            bad ← bad + 1
+        }
+    }
+
+    console.out ⇇ "§\n"( N)
+    console.out ⇇ "§\n"( bad)
+}
+
++++ text stdout
+2048
+0

@@ -1,0 +1,43 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# `minimum` and `maximum` over a wide exact product and a scale-8 slot compare
+# the exact values, select one, and only then round at the store. With a =
+# 0.00000003, a * a * a * a * a * a is 729e-48 and a * a * a is 27e-24:
+# both are below 0.5, so the minimum is the product and it stores as 0 at scale
+# 8, and the maximum is 0.5. A product against a scale-8 value it exceeds keeps
+# the scale-8 value when that is the larger.
+fn low_of_sixth(d64 a, d64 b) → d64 {
+    return (a * a * a * a * a * a).minimum(b)
+}
+
+fn high_of_sixth(d64 a, d64 b) → d64 {
+    return (a * a * a * a * a * a).maximum(b)
+}
+
+fn low_of_cube(d64 a) → d64 {
+    return (a * a * a).minimum(a)
+}
+
+fn high_of_cube(d64 a) → d64 {
+    return (a * a * a).maximum(a)
+}
+
+main {
+    console.out ⇇ "§\n"(low_of_sixth(0.00000003, 0.5))
+    console.out ⇇ "§\n"(high_of_sixth(0.00000003, 0.5))
+    console.out ⇇ "§\n"(low_of_cube(0.00000003))
+    console.out ⇇ "§\n"(high_of_cube(0.00000003))
+}
+
++++ text stdout
+0
+0.5
+0
+0.00000003

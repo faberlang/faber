@@ -1,0 +1,148 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn g(int x, int y, int frame, int seed) → u32 {
+    return (seed + frame * 31 + x * 17 + y * 7) ↦ u32 ⊥ 0
+}
+
+fn f(int frame, int width, int seed) → int {
+    return (frame * 3 + seed) % width.maximum(8)
+}
+
+fn d(int a, int b, int c) → int {
+    return (a * 3 + b) / c
+}
+
+fn r(int a, int b, int c) → int {
+    return (a * 3 + b) % c
+}
+
+fn mask(int a, int b, int c) → int {
+    return (a * 3 + b) ∧ c
+}
+
+fn nested(int a, int b, int c) → int {
+    return ((a * 3 + b) / c + a) % c
+}
+
+fn xor_mask(int a, int b, int c) → int {
+    return ((a * 3 + b) ⊻ c) ∧ 255
+}
+
+fn or_mask(int a, int b, int c) → int {
+    return ((a * 3 + b) ∨ c) ∧ 255
+}
+
+fn inverted(int a, int b, int c) → int {
+    return (∼(a * 3 + b)) % c
+}
+
+fn shifted(int a, int b, int c) → int {
+    return ((a * 3 + b) ⇐ 2) % c
+}
+
+fn shifted_right(int a, int b, int c) → int {
+    return (a * 3 + b) ⇒ c
+}
+
+fn scaled(int a, int b, int c) → int {
+    return ((a * b / (((c ∨ 1) % 256) + 512)) * 256) % 97
+}
+
+fn selected(int a, int b, int c) → int {
+    return ((when a ≺ 0 then b * 2 - 1 else b * 2 - 2) + b * 3) % c
+}
+
+fn chosen(bool pick, int a, int c) → int {
+    return (when pick then a * 2 + 1 else (a * 2 + 1) / c) % 11
+}
+
+fn flag(int a) → bool {
+    console.out ⇇ "§\n"(a)
+    return a ≺ 0
+}
+
+fn selected_effect(int a, int b) → int {
+    return (when flag(a) then b * 2 - 1 else b * 2 - 2) % 11
+}
+
+fn remainder_sign(int a, int b, int c) → int {
+    return ((c ∨ 1) % 2) * ((a.minimum(0) * b.minimum(0)) * -2)
+}
+
+fn bit_sign(int a, int b, int c) → int {
+    return ((c % 2) ∨ 0) * ((a.minimum(0) * b.minimum(0)) * -2)
+}
+
+main {
+    console.out ⇇ "§\n"(bit_sign(-3, -4, -5))
+    console.out ⇇ "§\n"(remainder_sign(-3, -4, -5))
+    console.out ⇇ "§\n"(selected_effect(-3, 7))
+    console.out ⇇ "§\n"(chosen(true, -7, 0))
+    console.out ⇇ "§\n"(chosen(false, -7, 2))
+    console.out ⇇ "§\n"(selected(-1, 7, 11))
+    console.out ⇇ "§\n"(selected(1, -7, 11))
+    console.out ⇇ "§\n"(scaled(-1000, 999, 97))
+    console.out ⇇ "§\n"(g(1, 2, 3, 4))
+    console.out ⇇ "§\n"(f(1, 16, 20261030))
+    console.out ⇇ "§\n"(d(-5, 2, -4))
+    console.out ⇇ "§\n"(d(-5, 2, 4))
+    console.out ⇇ "§\n"(r(-5, 2, -4))
+    console.out ⇇ "§\n"(r(-5, 2, 4))
+    console.out ⇇ "§\n"(r(333, 0, 50))
+    console.out ⇇ "§\n"(r(-333, 0, -50))
+    console.out ⇇ "§\n"(mask(85, 1, -1))
+    console.out ⇇ "§\n"(mask(-5, 2, 7))
+    console.out ⇇ "§\n"(nested(-5, 2, -4))
+    console.out ⇇ "§\n"(xor_mask(-5, 2, 7))
+    console.out ⇇ "§\n"(or_mask(-5, 2, 7))
+    console.out ⇇ "§\n"(inverted(-5, 2, -4))
+    console.out ⇇ "§\n"(d(-9223372036854775808, 0, 3))
+    console.out ⇇ "§\n"(r(-9223372036854775808, 0, -3))
+    console.out ⇇ "§\n"(d(9223372036854775807, 0, 3))
+    console.out ⇇ "§\n"(r(9223372036854775807, 0, 3))
+    console.out ⇇ "§\n"(shifted(-5, 2, 7))
+    console.out ⇇ "§\n"(shifted_right(-5, 2, 2))
+    console.out ⇇ "§\n"(shifted_right(-5, 2, 200))
+}
+
++++ text stdout
+-24
+-24
+-3
+2
+9
+4
+1
+7
+11
+128
+9
+3
+-4
+-1
+3
+49
+-49
+256
+3
+-2
+244
+247
+0
+-9223372036854775808
+0
+9223372036854775807
+0
+4
+-4
+-1

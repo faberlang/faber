@@ -1,0 +1,6 @@
++++ toml
+locale = "th-TH"
+diagnostics = ["E0510"]
+
++++ faber
+เริ่ม { กำหนด _ x ← ℯ }

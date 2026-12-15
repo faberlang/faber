@@ -1,0 +1,27 @@
++++ toml
+origin = "crates/radix-mir-interpreter/src/tensor_fill_test.rs::returned_temp_keeps_the_bound_posture"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A fill whose result is returned is the bound form: the caller receives a
+# fresh tensor and its source keeps its values.
+fn cleared(tf32[2, 2] src) → tf32[2, 2] {
+    return src.fill(0.0)
+}
+
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    mut tf32[2, 2] t ← flat ↦ tensor<f32, [2, 2]>
+    let tf32[2, 2] got ← cleared(t)
+    console.out ⇇ "§\n"(t.flatten())
+    console.out ⇇ "§\n"(got.flatten())
+}
+
++++ text stdout
+[1.0, 2.0, 3.0, 4.0]
+[0.0, 0.0, 0.0, 0.0]

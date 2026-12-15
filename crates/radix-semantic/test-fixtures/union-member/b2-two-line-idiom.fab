@@ -1,0 +1,13 @@
+class Errata {
+    mut string message
+}
+
+class Bonum {
+    mut string payload
+}
+
+fn probe(Errata ∪ Bonum r) → string {
+    assert r ⊨ Errata
+    assert r.message ≡ "boom"
+    return "done"
+}

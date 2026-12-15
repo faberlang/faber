@@ -1,0 +1,30 @@
++++ toml
+embed = true
+term = "iace"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "sit_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt"]
+category = "error"
+summary = "A ⊥ default follows a failable call or a conversion; anything else is rejected."
+syntax = "print x ⊥ 0"
+related = ["iace", "⊥", "↦"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0394"
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# iace — a ⊥ default with no failable call or conversion before it
+# =============================================================================
+# `⊥ v` supplies the recovery value of a failable call (`f() ⊥ v`) or a
+# conversion (`x ↦ T ⊥ v`). After any other expression there is nothing to
+# recover, so the leftover `⊥` is rejected as a parse error.
+
+main {
+    let int x ← 5
+    console.out ⇇ "§\n"(x ⊥ 0)
+}

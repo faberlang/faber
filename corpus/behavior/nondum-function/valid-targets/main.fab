@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ unstable { target = rs, ratio = "later" }
+fn rust_only() → int
+
+@ unstable { target = typescript, ratio = "later" }
+fn ts_only() → int
+
+@ unstable
+fn everywhere() → int

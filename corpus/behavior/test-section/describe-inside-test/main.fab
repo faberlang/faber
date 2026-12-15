@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+diagnostics = ["E1922"]
+
++++ faber
+test "outer" {
+    describe "inner" {
+        test "case" {}
+    }
+}

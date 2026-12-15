@@ -1,0 +1,13 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::generic_type_alias_campaign_shape_resolves"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+# The alias body uses its own `Message` parameter with a declared `Eventum` argument type.
+genus Eventum {
+}
+
+typus Nuntius<Message> = (Eventum) → Message

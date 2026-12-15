@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let inf big ← 18446744073709551616
+    let value boxed ← big ↦ value
+    let value word ← "text" ↦ value
+    let value small ← 7 ↦ value
+    console.out ⇇ "§\n"(boxed ↦ inf)
+    console.out ⇇ "§\n"(word ↦ inf ⊥ 8)
+    console.out ⇇ "§\n"(small ↦ int ⊥ 9)
+}
+
++++ text stdout
+18446744073709551616
+8
+7

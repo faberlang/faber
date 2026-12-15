@@ -1,0 +1,43 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "A mixed lockstep product evaluates an independent implied range once."
+syntax = "for from <list> with <range>, inclusive <end> step <step> let <x> with <i>, <j> { ... }"
+related = ["for", "exclusive", "inclusive"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn bound() → int {
+    console.out ⇇ "§\n"( "bound")
+    return -3
+}
+
+fn stride() → int {
+    console.out ⇇ "§\n"( "step")
+    return 1
+}
+
+fn values() → list<int> {
+    console.out ⇇ "§\n"( "values")
+    return [1, 2]
+}
+
+main {
+    for from values() with 0 ‥ 2, inclusive bound() step stride() let x with i, j {
+        console.out ⇇ "§ § §\n"( x, i, j)
+    }
+}
+
++++ text stdout
+values
+bound
+step

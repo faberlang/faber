@@ -1,0 +1,134 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# This standalone example starts with 32 sequential values. It applies a
+# predecessor stencil, then separate clamp and wrap three-neighbor stencils,
+# and prints sampled final values.
+# The +++ toml frontmatter selects settings; locale = "en" selects English
+# syntax. +++ faber begins the program section.
+
+# @ public exposes this kernel. kernel ...<size N> defines a kernel generic
+# over a shape size, and → void says it returns no value.
+# Types precede names: tensor<f32, [N]> is a one-dimensional tensor of N
+# floats. mut allows the parameter to be written, as it does at call sites.
+# fill initializes the first input with values 1 through 32.
+@ public
+kernel fill<size N>(mut tensor<f32, [N]> u) → void {
+    # Traverse u with one thread lane per element, binding its index as i.
+    # [[i]] indexes the tensor; ← assigns and ↦ converts the index to f32.
+    for from u at [i] thread lane {
+        u[[i]] ← (i + 1) ↦ f32
+    }
+}
+
+# smooth adds each value to its predecessor, reusing the current value at
+# index zero. ≻ means greater than.
+@ public
+kernel smooth<size N>(tensor<f32, [N]> u, mut tensor<f32, [N]> v) → void {
+    for from u at [i] thread lane {
+        mut f32 previous ← u[[i]]
+
+        if i ≻ 0 {
+            previous ← u[[i - 1]]
+        }
+
+        v[[i]] ← previous + u[[i]]
+    }
+}
+
+# Shifted views access neighbors without copying the tensor. A halo is the
+# neighboring values a stencil needs beyond its local region. These stencils
+# sum left, center, and right without averaging.
+@ public
+kernel smooth_shift<size N>(tensor<f32, [N]> u, mut tensor<f32, [N]> v) → void {
+    # let center binds the current lane's value; let creates a write-once
+    # binding. .shift([-1]).edge<via clamp>() views the left neighbor and repeats
+    # the endpoint when the shift goes beyond the tensor; [1] views the right.
+    for from u at [i] thread lane let center {
+        let tensor<f32, [N]> left ← u.shift([-1]).edge<via clamp>()
+        let tensor<f32, [N]> right ← u.shift([1]).edge<via clamp>()
+        v[[i]] ← left[[i]] + center + right[[i]]
+    }
+}
+
+# edge<via wrap>() instead reads from the opposite endpoint beyond either edge.
+@ public
+kernel smooth_wrap<size N>(tensor<f32, [N]> u, mut tensor<f32, [N]> v) → void {
+    for from u at [i] thread lane let center {
+        let tensor<f32, [N]> left ← u.shift([-1]).edge<via wrap>()
+        let tensor<f32, [N]> right ← u.shift([1]).edge<via wrap>()
+        v[[i]] ← left[[i]] + center + right[[i]]
+    }
+}
+
+main {
+    # A constant shape size and a shape-specialized tf32 initializer create
+    # the 32-element buffers.
+    const size N = 32
+    mut tensor<f32, [size N]> a ← tf32[size N] {}
+    mut tensor<f32, [size N]> b ← tf32[size N] {}
+    fill(mut a)
+    # Each pass reads one buffer and writes the other, so it never overwrites
+    # values still needed by that pass. Swapping roles makes the last output
+    # a after two passes.
+    smooth(a, mut b)
+    smooth(b, mut a)
+    console.out ⇇ "§\n"( a[[0]])
+    console.out ⇇ "§\n"( a[[8]])
+    console.out ⇇ "§\n"( a[[31]])
+    mut tensor<f32, [size N]> c ← tf32[size N] {}
+    mut tensor<f32, [size N]> d ← tf32[size N] {}
+    mut tensor<f32, [size N]> e ← tf32[size N] {}
+    mut tensor<f32, [size N]> f ← tf32[size N] {}
+
+    # The clamp and wrap runs start with identical inputs. This loop binds i
+    # from zero up to, but not including, 32.
+    for exclusive 32 let i {
+        c[[i]] ← (i + 1) ↦ f32
+        e[[i]] ← (i + 1) ↦ f32
+    }
+
+    # The buffers swap roles between the three passes, leaving the final
+    # clamp result in d and the final wrap result in f.
+    smooth_shift(c, mut d)
+    smooth_shift(d, mut c)
+    smooth_shift(c, mut d)
+    console.out ⇇ "§\n"( d[[0]])
+    console.out ⇇ "§\n"( d[[8]])
+    console.out ⇇ "§\n"( d[[16]])
+    console.out ⇇ "§\n"( d[[24]])
+    console.out ⇇ "§\n"( d[[31]])
+    smooth_wrap(e, mut f)
+    smooth_wrap(f, mut e)
+    smooth_wrap(e, mut f)
+    console.out ⇇ "§\n"( f[[0]])
+    console.out ⇇ "§\n"( f[[8]])
+    console.out ⇇ "§\n"( f[[16]])
+    console.out ⇇ "§\n"( f[[24]])
+    console.out ⇇ "§\n"( f[[31]])
+}
+
+# The stdout fixture records the sampled final values expected from main.
+# Interior samples agree between clamp and wrap; endpoint samples differ
+# because their edge policies supply different neighbors.
+
++++ text stdout
+4.0
+32.0
+124.0
+47.0
+243.0
+459.0
+675.0
+844.0
+347.0
+243.0
+459.0
+675.0
+544.0

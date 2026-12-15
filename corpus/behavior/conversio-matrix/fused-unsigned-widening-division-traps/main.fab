@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer division failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn quotient(u64 input, int divisor) → u64 {
+    let u64 result ← (input ↦ i128) / divisor
+    return result
+}
+
+main {
+    let u64 high ← 18446744073709551615
+
+    if quotient(high, 2) ≡ 9223372036854775807 { console.out ⇇ "§\n"( 1) } else { console.out ⇇ "§\n"( 0) }
+
+    let u64 zero ← quotient(high, 0)
+    console.out ⇇ "§\n"( zero)
+}
+
++++ text stdout
+1

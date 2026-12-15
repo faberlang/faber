@@ -1,0 +1,58 @@
++++ toml
+origin = "crates/radix-module/src/mir/union_overlap_dispatch_test.rs::overlap_method_call_dispatches_to_each_member"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A method call through a `∪` of nominal members narrows the receiver to
+# each member and runs that member's own method.
+genus Circulus {
+    varia textus nomen
+    varia numerus radius
+
+    functio area() → numerus {
+        redde 3 * ego.radius * ego.radius
+    }
+
+    functio scala(numerus k) → numerus {
+        redde k * ego.radius
+    }
+}
+
+genus Quadratum {
+    varia textus nomen
+    varia numerus latus
+
+    functio area() → numerus {
+        redde ego.latus * ego.latus
+    }
+
+    functio scala(numerus k) → numerus {
+        redde k + ego.latus
+    }
+}
+
+typus Figura = Circulus ∪ Quadratum
+
+functio area_of(Figura f) → numerus {
+    redde f.area()
+}
+
+incipit {
+    sit Figura c ← Circulus { nomen = "c", radius = 2 }
+    sit Figura q ← Quadratum { nomen = "q", latus = 3 }
+    console.out ⇇ "§\n"(area_of(c))
+    console.out ⇇ "§\n"(area_of(q))
+    console.out ⇇ "§\n"(c.scala(10))
+    console.out ⇇ "§\n"(q.scala(10))
+}
+
++++ text stdout
+12
+9
+20
+13

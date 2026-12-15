@@ -1,0 +1,49 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A named function passed as an argument is a callable value the callee invokes:
+# a plain `(int) → int` parameter, and a failable `(int) → int ⇥ string`
+# parameter whose error the callee catches.
+fn twice(int x) → int {
+    return x * 2
+}
+
+fn checked(int x) → int ⇥ string {
+    if x ≺ 0 {
+        throw "negative"
+    }
+
+    return x + 1
+}
+
+fn apply((int) → int f, int x) → int {
+    return f(x)
+}
+
+fn apply_checked((int) → int ⇥ string f, int x) → int {
+    do {
+        return f(x)
+    }
+    catch err {
+        console.out ⇇ "§\n"(err)
+        return -1
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(apply(twice, 21))
+    console.out ⇇ "§\n"(apply_checked(checked, 4))
+    console.out ⇇ "§\n"(apply_checked(checked, -4))
+}
+
++++ text stdout
+42
+5
+negative
+-1

@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/radix-module/src/mir/decimal_projection_compare_test.rs::projected_decimal_above_the_operand_is_false"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Pt {
+    varia d64 x
+}
+
+incipit {
+    varia lista<d64> xs ← [1.5]
+    varia fractus f ← 1.0
+    varia numerus i ← 1
+    console.out ⇇ "§\n"(xs[0] ≺ f)
+    console.out ⇇ "§\n"(xs[0] ≺ i)
+    console.out ⇇ "§\n"(xs[0] ≻ f)
+    console.out ⇇ "§\n"(xs[0] ≻ i)
+    console.out ⇇ "§\n"(xs[0] ≅ f)
+    console.out ⇇ "§\n"(f ≅ xs[0])
+}
+
++++ text stdout
+falsum
+falsum
+verum
+verum
+falsum
+falsum

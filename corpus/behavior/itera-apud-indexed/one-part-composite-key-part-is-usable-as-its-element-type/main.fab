@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/mir/itera_apud_indexed_test.rs::one_part_composite_key_part_is_usable_as_its_element_type"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia tabula<iuncta<textus>, numerus> totals ← vacua
+    totals[["east"]] ← 5
+
+    itera ex totals apud [regio] sit v {
+        console.out ⇇ "§ §\n"(regio.longitudo(), v)
+    }
+}
+
++++ text stdout
+4 5

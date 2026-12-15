@@ -1,0 +1,8 @@
++++ toml
+origin = "crates/radix-parser/src/mod_test.rs::bare_cli_annotation_requires_string_default"
+locale = "la"
+diagnostics = ["E0149"]
+
++++ faber
+@ cli
+incipit argumenta args {}

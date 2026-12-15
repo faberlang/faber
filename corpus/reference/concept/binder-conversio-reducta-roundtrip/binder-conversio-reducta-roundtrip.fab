@@ -1,0 +1,31 @@
++++ toml
+embed = true
+term = "binder-conversio-reducta-roundtrip"
+kind = "concept"
+grammar = ["reducta_expr", "conversio_tail", "reducta_body"]
+category = "reduction"
+canonical = false
+summary = "Filtered compact reduction binder conversions round-trip."
+syntax = "∑ from xs let value ↦ f32 if value ≻ 2.0 ∴ value"
+related = ["sum", "conversion", "tensor"]
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+fn converted_tensor_sum(tensor<int, [4]> xs) → f32 {
+    return ∑ from xs let value ↦ f32 if value ≻ 2.0 ∴ value
+}
+
+@ public
+fn converted_range_sum() → f32 {
+    return ∑ from 1 … 4 let value ↦ f32 if value ≺ 3.0 ∴ value
+}
+
+@ public
+fn converted_empty_sum() → f32 {
+    return ∑ from 1 … 4 let value ↦ f32 if value ≻ 4.0 ∴ value
+}

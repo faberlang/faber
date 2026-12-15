@@ -1,0 +1,9 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/integer_range_test.rs::float_constant_beside_integer_rejects"
+locale = "la"
+diagnostics = ["E1204"]
+
++++ faber
+functio f(i32 n) → numerus {
+    redde n + 1.5
+}

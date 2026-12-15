@@ -1,0 +1,17 @@
++++ toml
+embed = true
+term = "reducta-coalesce-en"
+kind = "reject"
+locale = "en"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_op", "reducta_body", "apud_clause"]
+summary = "Coalesce after a reduction is the general operator; a maximum over a literal non-empty shape is plain, so coalescing it is refused as on any plain value."
+diagnostics = ["E0877"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn peak(tf32[4] xs) → f32 {
+    return reduce via max from xs at [i] let value { return value } coalesce 0.0
+}

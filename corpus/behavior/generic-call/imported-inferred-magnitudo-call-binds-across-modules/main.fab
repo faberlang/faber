@@ -1,0 +1,21 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+importa ex "./math" math
+
+incipit {
+    sit tensor<f32, [2, 3]> a ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ tensor<f32, [2, 3]>
+    sit _ b ← math.sink(a)
+    console.out ⇇ "§\n"(b.shape()[0])
+    console.out ⇇ "§\n"(b.shape()[1])
+}
+
++++ text stdout
+2
+3

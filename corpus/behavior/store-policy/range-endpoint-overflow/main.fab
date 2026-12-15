@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer overflow"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+type Bounds = range<int>
+
+fn make(int lo, int hi) → Bounds {
+    return lo + 1 … hi
+}
+
+main {
+    let int max ← 9223372036854775807
+    let range<int> result ← make(max, 0)
+    console.out ⇇ "§\n"(result)
+}

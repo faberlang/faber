@@ -1,0 +1,34 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel qkv(tensor<f32, [2, 3]> x, tensor<f32, [2, 3]> q, tensor<f32, [2, 3]> k, tensor<f32, [2, 3]> v) → tuple<tensor<f32, [2, 2]>, tensor<f32, [2, 2]>, tensor<f32, [2, 2]>> {
+    let _ qt ← q.transpose()
+    let _ kt ← k.transpose()
+    let _ vt ← v.transpose()
+    let _ a ← x ⋅ qt
+    let _ b ← x ⋅ kt
+    let _ c ← x ⋅ vt
+    return tuple<tensor<f32, [2, 2]>, tensor<f32, [2, 2]>, tensor<f32, [2, 2]>> [a, b, c]
+}
+
+main {
+    let tensor<f32, [2, 3]> x ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] ↦ tensor<f32, [2, 3]>
+    let tensor<f32, [2, 3]> q ← [1.0, 0.0, 0.0, 0.0, 1.0, 0.0] ↦ tensor<f32, [2, 3]>
+    let tensor<f32, [2, 3]> k ← [0.0, 1.0, 0.0, 0.0, 0.0, 1.0] ↦ tensor<f32, [2, 3]>
+    let tensor<f32, [2, 3]> v ← [0.0, 0.0, 1.0, 1.0, 0.0, 0.0] ↦ tensor<f32, [2, 3]>
+    let [a, b, c] ← qkv(x, q, k, v)
+    assert a[[0, 0]] ≡ 1.0 panic "q00"
+    assert a[[1, 1]] ≡ 5.0 panic "q11"
+    assert b[[0, 0]] ≡ 2.0 panic "k00"
+    assert b[[1, 1]] ≡ 6.0 panic "k11"
+    assert c[[0, 0]] ≡ 3.0 panic "v00"
+    assert c[[1, 1]] ≡ 4.0 panic "v11"
+    console.out ⇇ "§\n"( "PASS: qkv transpose matmul")
+}
+
++++ text stdout
+PASS: qkv transpose matmul

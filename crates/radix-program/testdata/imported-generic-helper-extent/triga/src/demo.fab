@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
++++ faber
+kernel fold<size N>(tf32[N] input, f32 x) → f32 {
+    mut f32 acc ← 0.0
+
+    for exclusive N let j {
+        acc ← acc + x * input[[j]]
+    }
+
+    return acc
+}
+
+@ public
+kernel scale<size N>(tf32[N] input, mut tf32[4] output) → void {
+    for from output at [i] thread lane {
+        output[[i]] ← fold(input, i ↦ f32)
+    }
+}

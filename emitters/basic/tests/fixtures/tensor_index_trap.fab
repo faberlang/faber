@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# diffcheck: trap
+
+# A rank-2 read past the end traps in the runner and raises BAD SUBSCRIPT in
+# BASIC; the line printed before it matches.
+
+main {
+    let tf32[2, 3] grid ← tf32[2, 3] {}
+    let f32 first ← grid[[1, 2]]
+    console.print("§"(first))
+
+    for inclusive 2 let i {
+        let f32 x ← grid[[i, 2]]
+        console.print("§"(x))
+    }
+}

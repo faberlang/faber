@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
++++ faber
+class Point {
+    mut int x
+
+    mut int y
+
+    mut int z
+
+    fn doubled() → int {
+        return self.x * 2
+    }
+}
+
+enum Color {
+    Red,
+
+    Green,
+
+    Blue
+}
+
+main {
+    mut Point p ← Point { x ← 1, y ← 2, z ← 3 }
+    print p.doubled()
+    mut Color c ← Blue
+    print c
+}

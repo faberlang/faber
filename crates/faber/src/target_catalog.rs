@@ -1,0 +1,269 @@
+//! Shared Faber target spellings and product-feature report rows.
+//!
+//! Both `faber targets` and unavailable-target diagnostics use this catalog, so the advertised
+//! names and the help list cannot drift apart. Target availability is a product Cargo-feature
+//! observation, not a promise of command-route or host-tool support.
+
+use clap::ValueEnum;
+use radix::module::codegen::Target;
+use std::collections::BTreeSet;
+
+/// Target spellings accepted by `--target` on `faber emit`, `faber build`,
+/// and `faber check`.
+///
+/// The variant set is a spelling table, not a capability claim: an enum
+/// variant can name a backend whose feature is not compiled into the binary,
+/// and dispatch refuses such a target through the product gate. Two hidden
+/// spellings name in-memory engines rather than output targets; they exist in
+/// this table so the artifact commands can refuse them by name with a precise
+/// message instead of clap's generic invalid-value error. Parsing an alias normalizes to the same
+/// variant; `to_radix` is total and performs no feature, toolchain, or capability check.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
+pub enum FaberCliTarget {
+    /// Canonical Faber re-emission through the HIR re-emitter. Single-file
+    /// only: dispatch refuses `--package` for this spelling.
+    #[value(name = "faber", alias = "fab")]
+    HirFaber,
+
+    /// Experimental MIR-backed Metal Shading Language source probe.
+    #[value(name = "metal-text", alias = "metal")]
+    MirMetal,
+
+    /// NVIDIA PTX source for device kernels (emit only).
+    #[value(name = "ptx-text")]
+    PtxText,
+
+    /// Canonical portable HIR `.fab` document (`+++ toml` + `+++ sexp hir`, emit only).
+    #[value(name = "hir")]
+    HirDocument,
+
+    /// Canonical schema-1 AIR S-expression document (emit only; preparation needs `device`).
+    #[value(name = "air")]
+    AirDocument,
+
+    /// Canonical schema-1 LIR S-expression document (emit only; needs `lir`).
+    /// The document's target profile is fixed; this spelling takes no host or target flag.
+    #[value(name = "lir")]
+    LirDocument,
+
+    /// HIR artifact serialization target.
+    #[value(name = "fhir")]
+    HirFhir,
+
+    /// Public Cranelift native object (host triple); `faber build --target clif` links it.
+    #[default]
+    #[value(name = "clif", alias = "cranelift")]
+    MirClif,
+
+    /// In-memory Cranelift engine: `faber run --target clif-jit` only. Named
+    /// here so `build` and `emit` can refuse it by name; it lowers exactly as
+    /// `clif` does.
+    #[value(name = "clif-jit", hide = true)]
+    ClifJit,
+
+    /// The MIR interpreter's legacy artifact spelling, retained so `build` and `emit` can refuse it
+    /// by name. Source `run` selects interpretation with `--device interpreter` instead.
+    #[value(name = "interpreter", hide = true)]
+    Interpreter,
+
+    /// Legacy source-backed MIR package artifact runtime.
+    #[value(name = "scena", hide = true)]
+    MirScena,
+
+    /// Canonical MIR S-expression document (emit only).
+    #[value(name = "mir")]
+    MirDocument,
+
+    /// Canonical KIR program S-expression document for the selected
+    /// `--kir-target` profile. Emit-only: `build` and `check` refuse the
+    /// spelling, and `faber targets` does not report it as a product target.
+    #[value(name = "kir")]
+    Kir,
+}
+
+impl FaberCliTarget {
+    /// Return whether this is the Faber source re-emission spelling.
+    ///
+    /// The emit dispatcher uses this to select its single-file-only handler. This predicate
+    /// neither checks input shape nor enforces that handler's package prohibition.
+    pub fn is_faber(self) -> bool {
+        matches!(self, Self::HirFaber)
+    }
+
+    /// Whether this spelling names an engine that runs in memory and has no build or emit output:
+    /// `clif-jit` (Cranelift, in this process) and the `interpreter` spelling (the MIR
+    /// interpreter). `build` and `emit` refuse both by name; source `run` selects the interpreter
+    /// with `--device interpreter`.
+    pub fn is_in_memory_engine(self) -> bool {
+        matches!(self, Self::ClifJit | Self::Interpreter)
+    }
+
+    /// Whether this spelling selects the KIR program document route.
+    ///
+    /// Only `emit` serves it; `build` and `check` refuse it by name. The route
+    /// lowers with the neutral Cranelift front-end identity and embeds the KIR
+    /// target profile selected by `--kir-target` in the document.
+    pub fn is_kir(self) -> bool {
+        matches!(self, Self::Kir)
+    }
+
+    /// Whether this spelling selects the schema-1 AIR document route.
+    ///
+    /// Only `emit` serves it; `build` and `check` refuse it by name.
+    /// Preparation and emission require the `device` feature.
+    pub fn is_air(self) -> bool {
+        matches!(self, Self::AirDocument)
+    }
+
+    /// Whether this spelling selects the schema-1 LIR document route.
+    ///
+    /// Only `emit` serves it; `build` and `check` refuse it by name.
+    /// Emission requires the `lir` feature. The lowered target profile is fixed.
+    pub fn is_lir(self) -> bool {
+        matches!(self, Self::LirDocument)
+    }
+
+    /// Map this spelling to compiler identity without checking availability or input policy.
+    ///
+    /// Every spelling maps, including the engine-only ones: `clif-jit`
+    /// lowers exactly as `clif` does (the difference is the execution
+    /// route), and `interpreter` maps onto the MIR interpreter target. Callers
+    /// that produce artifacts must refuse those two spellings first
+    /// (`is_in_memory_engine`); the mapping itself does not guard them.
+    pub fn to_radix(self) -> Target {
+        match self {
+            FaberCliTarget::HirFaber => Target::HirFaber,
+            FaberCliTarget::MirMetal => Target::MirMetal,
+            FaberCliTarget::HirDocument | FaberCliTarget::HirFhir => Target::HirFhir,
+            FaberCliTarget::MirClif | FaberCliTarget::ClifJit => Target::MirClif,
+            // Artifact commands reject engine spellings before this total mapping. Keep the
+            // interpreter identity distinct from the compiled Cranelift target above.
+            FaberCliTarget::Interpreter => Target::MirStepper,
+            FaberCliTarget::MirScena => Target::MirScena,
+            // The KIR document route chooses its own KIR target profile; the
+            // neutral device-inspection identity admits source analysis and
+            // device lowering. Emit dispatch selects the route first and
+            // build/check refuse the spelling.
+            FaberCliTarget::Kir
+            | FaberCliTarget::MirDocument
+            | FaberCliTarget::AirDocument
+            | FaberCliTarget::LirDocument
+            | FaberCliTarget::PtxText => Target::MirStepper,
+        }
+    }
+}
+
+/// A CLI-derived emit target and the product feature that controls its availability.
+pub struct FaberTargetRowSpec {
+    /// Shared backend identity; compatibility spellings can share this value.
+    pub target: Target,
+    /// Canonical target spelling.
+    pub name: String,
+    /// Faber Cargo feature required for `available=yes`.
+    pub feature: &'static str,
+}
+
+/// Derive report rows from the emit grammar, preserving variant order.
+///
+/// Hidden execution spellings and the emit-only MIR and KIR document spellings have
+/// no emit row. Clap aliases do not receive separate rows; external emitter targets
+/// such as `rust` and `wasm` are discovered from installed `faber-emit-*` plugins.
+///
+/// The target's `Display` implementation supplies row names, not clap's primary-name metadata;
+/// CLI and neutral spellings must stay aligned. `row_set_equals_cli_selectable_variant_set` checks
+/// that agreement independently of this builder. Discovery is driven by the emit grammar rather
+/// than `Target::ALL`, so a target with no product spelling is not advertised by accident.
+///
+/// # Errors
+///
+/// Returns a mapping error if any included target has neither a required feature nor a product
+/// override. No partial row list is returned; this does not check whether the feature is enabled.
+pub fn faber_target_row_specs() -> Result<Vec<FaberTargetRowSpec>, String> {
+    let mut rows = Vec::new();
+    for variant in FaberCliTarget::value_variants() {
+        if matches!(
+            variant,
+            FaberCliTarget::MirScena
+                | FaberCliTarget::ClifJit
+                | FaberCliTarget::Interpreter
+                | FaberCliTarget::HirDocument
+                | FaberCliTarget::AirDocument
+                | FaberCliTarget::LirDocument
+                | FaberCliTarget::Kir
+                | FaberCliTarget::PtxText
+                | FaberCliTarget::MirDocument
+        ) {
+            // Execution engines are not additional emit products. A plain run can try JIT and
+            // fall back to interpretation before execution; neither deserves a separate emit row.
+            // HIR/AIR/LIR/MIR/KIR are document sinks, not product target rows.
+            continue;
+        }
+        let target = variant.to_radix();
+        let feature = faber_row_feature(target)?;
+        rows.push(FaberTargetRowSpec {
+            target,
+            name: target.to_string(),
+            feature,
+        });
+    }
+    Ok(rows)
+}
+
+/// Resolve the Faber feature for a reportable target, or reject an unmapped target.
+///
+/// Names forward `Target::required_feature` unchanged.
+/// Refusing a `None` mapping makes new CLI targets require an explicit reporting policy.
+/// The returned name must also be represented in `compiled_features`; this lookup does not verify
+/// that a Cargo feature or a corresponding `cfg!` arm actually exists.
+///
+/// # Errors
+///
+/// Returns a descriptive string for an ungated target without an explicit product override.
+fn faber_row_feature(target: Target) -> Result<&'static str, String> {
+    match target {
+        other => other.required_feature().ok_or_else(|| {
+            format!(
+                "CLI target {other} has no faber feature mapping: every \
+                 `faber targets` row must name a faber feature (extend \
+                 faber_row_feature's overrides)"
+            )
+        }),
+    }
+}
+
+/// Collect the report-relevant Faber Cargo features enabled in this binary.
+///
+/// Each feature returned by the row mapping needs a corresponding `cfg!` arm here, so enabled
+/// product features are not confused with neutral target availability. Missing arms silently
+/// report their rows unavailable; `every_row_feature_is_compiled_in_the_default_test_build`
+/// checks the expected full-targets surface. The set is recomputed, not cached or read from the user's
+/// environment, and an empty set is valid for a build without these features. No host probes occur.
+pub fn compiled_features() -> BTreeSet<&'static str> {
+    let mut compiled = BTreeSet::new();
+    if cfg!(feature = "hir-fhir") {
+        compiled.insert("hir-fhir");
+    }
+    if cfg!(feature = "mir-fmir") {
+        compiled.insert("mir-fmir");
+    }
+    if cfg!(feature = "hir-faber") {
+        compiled.insert("hir-faber");
+    }
+    if cfg!(feature = "mir-clif") {
+        compiled.insert("mir-clif");
+    }
+    if cfg!(feature = "mir-metal") {
+        compiled.insert("mir-metal");
+    }
+    compiled
+}
+
+/// Return the target names this build reports as available in `faber targets`.
+pub fn compiled_target_names() -> Result<Vec<String>, String> {
+    let compiled = compiled_features();
+    Ok(faber_target_row_specs()?
+        .into_iter()
+        .filter(|spec| compiled.contains(spec.feature))
+        .map(|spec| spec.name)
+        .collect())
+}

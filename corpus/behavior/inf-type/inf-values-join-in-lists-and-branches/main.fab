@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/inf_type_test.rs::inf_values_join_in_lists_and_branches"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio elige(bivalens b, inf x, inf y) → inf {
+    redde ubi b ergo x secus y
+}
+
+incipit {
+    sit inf x ← 1
+    sit lista<inf> xs ← [x, 2, -3]
+    console.out ⇇ "§\n"(elige(verum, x, 4))
+    console.out ⇇ "§\n"(xs)
+}

@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-module/src/mir/ascii_unicode_escape_test.rs::unicode_control_escape_prints_the_scalar"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"('\u{1B}')
+}
+
++++ text stdout
+

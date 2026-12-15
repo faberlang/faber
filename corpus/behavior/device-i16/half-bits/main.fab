@@ -1,0 +1,40 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel half_bits(tensor<u16, [7]> src, mut tensor<u16, [7]> half_out, mut tensor<u16, [7]> brain_out) → void {
+    for from src at [i] thread lane let raw {
+        let b16 bits ← raw ↦ b16
+        let f16 h ← bits ↦ f16
+        let bf16 b ← bits ↦ bf16
+        half_out[[i]] ← (h ↦ b16) ↦ u16
+        brain_out[[i]] ← (b ↦ b16) ↦ u16
+    }
+}
+
+main {
+    let list<u16> patterns ← [0x0000, 0x8000, 0x0001, 0x8001, 0x3c00, 0x7c00, 0xfc00]
+    let tensor<u16, [7]> src ← patterns ↦ tensor<u16, [7]>
+    mut tensor<u16, [7]> h ← tensor<u16, [7]> {}
+    mut tensor<u16, [7]> b ← tensor<u16, [7]> {}
+    half_bits(src, mut h, mut b)
+
+    for exclusive 7 let i {
+        console.out ⇇ "§\n"("§ §"(h[[i]], b[[i]]))
+    }
+}
+
++++ text stdout
+0 0
+32768 32768
+1 1
+32769 32769
+15360 15360
+31744 31744
+64512 64512

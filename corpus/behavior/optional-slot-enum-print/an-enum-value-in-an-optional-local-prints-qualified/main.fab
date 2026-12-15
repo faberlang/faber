@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/driver/enum_variant_slot_test.rs::enum_value_into_optional_local_prints_qualified_variant"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+enum Color {
+    Red,
+    Green
+}
+
+main {
+    let Color ∪ none o ← Color.Green
+    console.out ⇇ "§\n"(o)
+}
+
++++ text stdout
+Color.Green

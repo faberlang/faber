@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/copy_into_test.rs::a_var_local_is_writable_and_still_rebinds_with_the_arrow"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn locals(tf32[3, 3] source) → void {
+    mut tf32[3, 3] local ← source + source
+    local ← source + source
+    local ⇇ source
+    local ⇇ source.transpose()
+}
+
+main {
+}

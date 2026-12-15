@@ -1,0 +1,6 @@
++++ toml
+locale = "la"
+diagnostics = ["E1931"]
+
++++ faber
+functio f<M>() → numerus { redde magnitudo M.D }

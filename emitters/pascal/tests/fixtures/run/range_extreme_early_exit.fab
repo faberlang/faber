@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+
++++ faber
+fn walk(int a, int b, int stride) {
+    mut int seen ← 0
+
+    for range a … b step stride let i {
+        print i
+        seen ← seen + 1
+
+        if seen ≡ 2 { break }
+    }
+}
+
+main {
+    walk(-9223372036854775807 - 1, 9223372036854775807, 2)
+    walk(9223372036854775807, -9223372036854775807 - 1, 2)
+}

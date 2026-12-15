@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::bounded_octeti_append_at_capacity_fails"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia lista<b8, [2]> bytes ← || ↦ lista<b8, [2]>
+    bytes.appende(3)
+    bytes.appende(4)
+    console.out ⇇ "§\n"(bytes.longitudo())
+}
+
++++ text stdout
+
+2

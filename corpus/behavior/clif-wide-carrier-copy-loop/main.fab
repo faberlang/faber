@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn loop_value(int seed, int count) → int {
+    mut int x ← seed
+
+    for exclusive count {
+        x ← (x * 31 + 7) % 100003
+    }
+
+    return x
+}
+
+fn recover(int x) → int {
+    mut int result ← 0
+    result ← (x + 1) % 7
+    return result
+}
+
+fn authored_wide(int x) → int {
+    let signed[128] wide ← 9223372036854775807
+    let int result ← (wide + x) - wide
+    return result
+}
+
+main {
+    console.out ⇇ "§ §\n"(loop_value(1, 3), loop_value(-1, 1))
+    console.out ⇇ "§ §\n"(recover(9223372036854775807), authored_wide(42))
+}
+
++++ text stdout
+36742 99979
+1 42

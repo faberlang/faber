@@ -1,0 +1,82 @@
++++ toml
+embed = true
+term = "clausura"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "clausura_expr", "clausura_param", "clausura_params", "return_clause", "expression", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "argument", "literal", "nota_stmt", "array_literal", "itera_stmt", "assignment", "place"]
+category = "function"
+canonical = false
+summary = "Closures returned from functions: counters with captured state, compose, curry, two-level nesting, and a list of closures called in a loop."
+syntax = "fn mk(int start) → () → int"
+aliases = []
+related = ["clausura", "functio"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# clausura/curry-compose — closures returned from functions.
+# =============================================================================
+#
+# What this teaches:
+#   • A closure returned by a `fn` keeps its own captured state: `mk(10)` and
+#     `mk(100)` are independent counters, each carrying its own `c`.
+#   • `compose` returns a closure built from two closure parameters;
+#     `both(5)` is `dbl(inc(5))`.
+#   • `curry` returns a closure that returns a closure; the innermost body
+#     still reads the outermost parameter.
+#   • A `list<(int) → int>` holds closures and is folded in a `for from` loop;
+#     indexing the list yields a callable.
+# =============================================================================
+
+fn mk(int start) → () capture → int {
+    mut int c ← start
+    return fn () capture → int {
+        c ← c + 1
+        return c
+    }
+}
+
+fn compose((int) → int f, (int) → int g) → (int) capture → int {
+    return fn (int x) capture → int ∴ g(f(x))
+}
+
+fn curry(int a) → (int) capture → (int) capture → int {
+    return fn (int b) capture → (int) capture → int ∴ fn (int c) capture → int ∴ a + b + c
+}
+
+main {
+    let () capture → int a ← mk(10)
+    let () capture → int b ← mk(100)
+    console.out ⇇ "§\n"(a())
+    console.out ⇇ "§\n"(a())
+    console.out ⇇ "§\n"(b())
+    console.out ⇇ "§\n"(a())
+    let (int) → int inc ← fn (int x) ∴ x + 1
+    let (int) → int dbl ← fn (int x) ∴ x * 2
+    let (int) capture → int both ← compose(inc, dbl)
+    console.out ⇇ "§\n"(both(5))
+    console.out ⇇ "§\n"(curry(1)(2)(3))
+    let list<(int) → int> fs ← [fn (int x) ∴ x + 1, fn (int x) ∴ x * 2, fn (int x) ∴ x - 3]
+    mut int v ← 5
+
+    for from fs let f {
+        v ← f(v)
+    }
+
+    console.out ⇇ "§\n"(v)
+    console.out ⇇ "§\n"(fs[1](10))
+}
+
++++ text stdout
+11
+12
+101
+13
+12
+6
+9
+20

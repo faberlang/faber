@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# One ordinary tensor function, used on the host and in an eligible scope.
+# There are no scalar helper entries that could satisfy the device trace.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/eligible-tensor-scope
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+fn scale(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
+    for from src at [i] thread lane let value {
+        dst[[i]] ← value * 1.25 + 0.1
+    }
+}
+
+main {
+    mut tensor<f32, [4]> src ← tf32[4] {}
+    src[[0]] ← 2.0
+    src[[1]] ← 4.0
+    src[[2]] ← 6.0
+    src[[3]] ← 8.0
+    mut tensor<f32, [4]> host_dst ← tf32[4] {}
+    mut tensor<f32, [4]> device_dst ← tf32[4] {}
+    scale(src, mut host_dst)
+
+    do eligible {
+        scale(src, mut device_dst)
+    }
+
+    console.out ⇇ "§\n"( host_dst[[0]])
+    console.out ⇇ "§\n"( host_dst[[3]])
+    console.out ⇇ "§\n"( device_dst[[0]])
+    console.out ⇇ "§\n"( device_dst[[3]])
+}
+
++++ text stdout
+2.6
+10.1
+2.6
+10.1

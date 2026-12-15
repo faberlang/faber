@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/kernel_host_lowering_test.rs::cpu_route_runs_f64_kernel_natively"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The reference route lowers `@ kernel` functions as ordinary host functions
+# and runs them: a scalar f64 kernel computes its sequential meaning.
+@ kernel
+@ public
+fn add_half(f64 value) → f64 {
+    return value + 0.5
+}
+
+main {
+    console.out ⇇ "§\n"(add_half(1.25))
+}
+
++++ text stdout
+1.75

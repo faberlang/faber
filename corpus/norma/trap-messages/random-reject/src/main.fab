@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "error: InvalidArgument"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:random"
+
+main {
+    console.out ⇇ "§\n"( random.random_int(5, 1))
+    console.out ⇇ "§\n"( random.random_bytes(-1).length())
+}
+
++++ text stdout

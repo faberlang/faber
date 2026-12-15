@@ -1,0 +1,32 @@
++++ toml
+origin = "crates/radix-mir-sexp/src/method_receiver_test.rs::a_method_that_calls_a_writing_method_on_self_writes_back_too"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A method that writes nothing itself but calls a writing method on `self`
+# still changes the caller's receiver.
+class C {
+    mut int n = 1
+
+    fn inner() → void {
+        self.n ← 7
+    }
+
+    fn outer() → void {
+        self.inner()
+    }
+}
+
+main {
+    mut C c ← C {}
+    c.outer()
+    console.out ⇇ "§\n"(c.n)
+}
+
++++ text stdout
+7

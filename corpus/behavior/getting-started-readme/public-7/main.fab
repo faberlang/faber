@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+edition = "hyginus"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel halve(tf32[4] a) relaxed → tf32[4] {
+    return a / 2.0
+}
+
+main {
+    let tf32[4] x ← [1.0, 2.0, 3.0, 4.0] ↦ tf32[4]
+    console.out ⇇ "§\n"(halve(x))
+}
+
++++ text stdout
+[0.5, 1.0, 1.5, 2.0]

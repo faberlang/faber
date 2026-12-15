@@ -1,0 +1,11 @@
++++ toml
+locale = "la"
+diagnostics = ["E0299"]
+
++++ faber
+implendum Mensuratum {
+    fixum magnitudo N ← 3
+    functio lege() → numerus
+}
+
+incipit { }

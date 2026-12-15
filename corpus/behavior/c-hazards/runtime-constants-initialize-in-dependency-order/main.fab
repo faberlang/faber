@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/radix-hir-c/src/class_const_test.rs::runtime_constants_initialize_in_dependency_order_across_items"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Alpha {
+    const list<int> FIRST = Alpha.SECOND
+    const list<int> SECOND = Beta.VALUE
+}
+
+class Beta {
+    const list<int> VALUE = [7]
+}
+
+const list<int> TOP = BOTTOM
+
+const list<int> BOTTOM = [9]
+
+main {
+    console.out ⇇ "§\n"(Alpha.FIRST)
+    console.out ⇇ "§\n"(Alpha.SECOND)
+    console.out ⇇ "§\n"(TOP)
+}
+
++++ text stdout
+[7]
+[7]
+[9]

@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::mir_modular_word_store_reduces_the_exact_value"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit modulus<u8> a ← 200
+    sit modulus<u8> b ← 100
+    sit modulus<u8> sum ← a + b
+    sit modulus<u8> mixed ← a * b + a
+    console.out ⇇ "§\n"(sum)
+    console.out ⇇ "§\n"(mixed)
+}
+
++++ text stdout
+44
+232

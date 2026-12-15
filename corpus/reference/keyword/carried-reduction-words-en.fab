@@ -1,0 +1,26 @@
++++ toml
+embed = true
+term = "carried reduction contextual words en"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "incipit_stmt", "binding_decl", "sit_decl", "expr_stmt"]
+category = "identifier"
+canonical = false
+summary = "with and stop remain ordinary names outside carried-reduction slots."
+syntax = "let int with ← 1; let int stop ← with"
+related = ["reduce"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let int with ← 1
+    let int stop ← with
+    console.out ⇇ "§\n"(stop)
+}
+
++++ text stdout
+1

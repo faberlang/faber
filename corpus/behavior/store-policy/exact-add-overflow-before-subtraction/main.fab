@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn exact_add_then_subtract(u64 value) → u64 {
+    return (value + 1) - 1
+}
+
+main {
+    console.out ⇇ "§\n"(exact_add_then_subtract(18446744073709551614))
+    console.out ⇇ "§\n"(exact_add_then_subtract(18446744073709551615))
+}
+
++++ text stdout
+18446744073709551614
+18446744073709551615

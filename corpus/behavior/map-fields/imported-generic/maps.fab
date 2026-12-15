@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+fn copy<T>(T value) → T {
+    return map from value let x { return x }
+}

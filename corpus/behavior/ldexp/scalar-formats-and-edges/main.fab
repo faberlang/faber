@@ -1,0 +1,52 @@
++++ toml
+origin = "issue 3904 / 4019"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let f64 x ← 1.5
+    console.out ⇇ "§\n"(x.ldexp(3))
+    console.out ⇇ "§\n"(x.ldexp(-2))
+
+    let i8 k8 ← 4
+    let u8 u8k ← 2
+    let u64 big_u ← 18446744073709551615
+    let i64 min_i ← -9223372036854775807
+    console.out ⇇ "§\n"(x.ldexp(k8))
+    console.out ⇇ "§\n"(x.ldexp(u8k))
+    console.out ⇇ "§\n"(x.ldexp(big_u))
+    console.out ⇇ "§\n"(x.ldexp(min_i))
+
+    let f32 xf ← 1.25
+    console.out ⇇ "§\n"(xf.ldexp(2))
+    console.out ⇇ "§\n"(xf.ldexp(big_u))
+
+    let f16 xh ← 1.5
+    console.out ⇇ "§\n"(xh.ldexp(2))
+
+    let float[4, 3] x8 ← 1.5
+    console.out ⇇ "§\n"(x8.ldexp(2))
+
+    let float[0, 8, 0] s ← 2.0
+    console.out ⇇ "§\n"(s.ldexp(3))
+    console.out ⇇ "§\n"(s.ldexp(-1))
+}
+
++++ text stdout
+12.0
+0.375
+24.0
+6.0
+inf
+0.0
+5.0
+inf
+6.0
+6.0
+16.0
+1.0

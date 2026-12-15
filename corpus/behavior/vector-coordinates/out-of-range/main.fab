@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E1953"]
+
++++ faber
+fn bad(vf32[3] v) → f32 {
+    return v.w
+}

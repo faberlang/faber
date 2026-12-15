@@ -1,0 +1,29 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+@ publica
+nucleum scan_vals<via Op>(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    redde scan via Op ex xs apud [i] order ascendens filum lane sit v {
+        redde v
+    }
+}
+
+functio forward_scan<via P>(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    redde scan_vals<via P>(xs)
+}
+
+incipit {
+    sit tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    console.out ⇇ "§\n"(forward_scan<via summa>(xs))
+    console.out ⇇ "§\n"(forward_scan<via maxima>(xs))
+}
+
++++ text stdout
+[1.0, 3.0, 6.0, 10.0]
+[1.0, 2.0, 3.0, 4.0]

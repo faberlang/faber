@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Ecosystem / conformance gates — aggregate wired into validation step 1
+# (scripta/check-static-gates). Every member reads inputs that live in this
+# repository; a missing input is a hard failure, never a skip.
+#
+# | Gate                     | Inputs                                      |
+# |--------------------------|---------------------------------------------|
+# | check-norma-ad-canonical | lib/norma/src                               |
+# | check-norma-kir-import-closure | KIR reader and transitive imports     |
+# | check-ebnf-vocabulary    | grammar/sources/source.fg + in-tree corpus  |
+# | check-grammar            | grammar/sources/ spine                      |
+# | check-grammar-tags       | grammar/sources/grammar.jsonl + corpus      |
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+cd "$REPO_ROOT"
+
+if [[ $# -gt 0 ]]; then
+  echo "check-ecosystem-gates: unknown argument: $1" >&2
+  exit 2
+fi
+
+if [[ ! -d "$REPO_ROOT/lib/norma/src" ]]; then
+  echo "check-ecosystem-gates FAILED: missing Norma source at $REPO_ROOT/lib/norma/src" >&2
+  exit 1
+fi
+if [[ ! -f "$REPO_ROOT/grammar/sources/source.fg" ]]; then
+  echo "check-ecosystem-gates FAILED: missing grammar at $REPO_ROOT/grammar/sources/source.fg" >&2
+  exit 1
+fi
+
+./scripta/check-norma-ad-canonical
+./scripta/check-norma-kir-import-closure
+./scripta/check-ebnf-vocabulary
+./scripta/check-grammar
+./scripta/check-grammar-tags

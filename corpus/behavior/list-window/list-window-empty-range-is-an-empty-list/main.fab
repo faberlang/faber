@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-module/src/mir/list_window_test.rs::list_window_empty_range_is_an_empty_list"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> xs ← [1, 2, 3]
+    sit lista<numerus> w ← xs[2 ‥ 2]
+    console.out ⇇ "§\n"(w.longitudo())
+}
+
++++ text stdout
+0

@@ -1,0 +1,10 @@
+{
+  "rung": 1,
+  "name": "tiny-linear-device-two-matmul",
+  "dtype": "f32",
+  "shape": [4, 2],
+  "tolerance": 0.00001,
+  "reference": [12.1, 9.2, 24.1, 18.2, 36.1, 27.2, 48.1, 36.2],
+  "output_reference": [12.1, 9.2, 24.1, 18.2, 36.1, 27.2, 48.1, 36.2],
+  "source": "hand-computed: y = (x·W)·V + b with V swapping the two columns. x·W = [[9,12],[18,24],[27,36],[36,48]]."
+}

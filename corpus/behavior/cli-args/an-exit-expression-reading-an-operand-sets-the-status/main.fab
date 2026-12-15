@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/faber/src/package_test.rs::package_mir_cli_dynamic_exit_field_runs_through_host_exit"
+locale = "en"
+
+[case]
+args = ["7"]
+
+[case.expect]
+exit = 7
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ cli { name = "tool" }
+@ operand { type = int, binding = code }
+main args args exit args.code {
+    console.out ⇇ "§\n"("done")
+}
+
++++ text stdout
+done

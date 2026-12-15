@@ -1,0 +1,44 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::cross_union_same_name_variants_typecheck_distinct_values"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+discretio A {
+    X
+}
+
+discretio B {
+    X
+}
+
+functio read_a(A a) → textus {
+    discerne a {
+        casu A.X {
+            redde "A.X"
+        }
+    }
+}
+
+functio read_b(B b) → textus {
+    discerne b {
+        casu B.X {
+            redde "B.X"
+        }
+    }
+}
+
+incipit {
+    sit A a ← A.X
+    sit B b ← B.X
+    sit textus sa ← read_a(a)
+    sit textus sb ← read_b(b)
+    console.out ⇇ "§\n"(sa + sb)
+}

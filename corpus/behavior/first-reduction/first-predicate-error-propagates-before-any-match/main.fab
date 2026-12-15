@@ -1,0 +1,28 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/first_reduction_test.rs::first_predicate_error_propagates_before_any_match"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer division failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A predicate error before any match rides the error channel; it is never
+# converted into a `nihil` result.
+functio elige(tensor<numerus, [1]> x) → numerus ∪ nihil {
+    redde reducta via prima ex x sit v {
+        redde 10 / v ≻ 1
+    }
+}
+
+incipit {
+    sit lista<numerus> flat ← [0]
+    sit tensor<numerus, [1]> a ← flat ↦ tensor<numerus, [1]>
+    sit numerus out ← elige(a) vel (-1)
+    console.out ⇇ "§\n"(out)
+}

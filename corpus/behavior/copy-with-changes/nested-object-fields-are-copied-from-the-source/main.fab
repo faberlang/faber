@@ -1,0 +1,49 @@
++++ toml
+origin = "crates/faber/src/construction_source_run_test.rs::nested_object_fields_are_copied_from_the_source"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Punctum {
+    let int x
+    mut int y
+    let list<int> gradus
+}
+
+class Mutabile {
+    mut int n
+    mut list<int> gradus
+}
+
+class Intus {
+    mut int n
+}
+
+class Cista {
+    mut int k
+    mut Intus intus
+    mut list<int> gradus
+}
+
+main {
+    mut Cista a ← Cista { k = 1, intus = Intus { n = 5 }, gradus = [1] }
+    mut Cista b ← Cista { k = 9 } from a
+    b.intus.n ← 6
+    b.gradus.append(2)
+    console.out ⇇ "§\n"(a.intus.n)
+    console.out ⇇ "§\n"(b.intus.n)
+    console.out ⇇ "§\n"(a.gradus.length())
+    console.out ⇇ "§\n"(b.gradus.length())
+    console.out ⇇ "§\n"(b.k)
+}
+
++++ text stdout
+5
+6
+1
+2
+9

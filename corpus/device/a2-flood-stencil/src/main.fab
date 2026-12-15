@@ -1,0 +1,330 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# A2 ladder, rung 2: the stencil kernels of A2 on an 8 x 8 grid, self-contained.
+#
+#   faber run --device metal radix/corpus/device/a2-flood-stencil
+#   faber run --device cpu   radix/corpus/device/a2-flood-stencil
+#   faber run --device cpu   radix/corpus/device/a2-flood-stencil -- loop
+#
+# The grid is the crosscheck/mkgrid.py 8 x 8 terrain (west ocean sloping to
+# -200 m, east land, a bump island). The clock is seeded on the host instead of
+# produced by `advance` / `wave_speed` (those need a ruling): a fixed dt of 2 s
+# and a small frame acceleration and rotation so the flow is not at rest. The
+# program runs 20 steps of potential (every 10th), stage1 and stage2, then one
+# rung-3 `advance` from a seeded mid-run clock. With the argument `loop` it
+# also runs the rung-3 launch graph (12 steps, the time step chosen on the
+# device) from a clock seeded at 21600 s.
+#
+# Oracle: an independent binary64 reference and an error budget
+#
+# The kernels are f32 throughout, and the host setup rounds to f32 once. No
+# device matches a binary64 solution bit for bit, and no two devices match each
+# other: the CPU, Metal and CUDA each round, contract multiply-adds, expand
+# transcendental functions and order reductions in their own legal way (a CUDA
+# device printed 44.287624 for the cell where the CPU prints 44.28774). So the
+# case compares no device's printed output. It compares each value with the
+# binary64 solution of the same problem, `src/reference.fab`, which
+# crosscheck/ref.js writes: a plain JavaScript port of the donor solver
+# (flood-regional-sim b00944a) that shares no code with the case, runs no
+# Faber, and never rounds to f32. `node crosscheck/ref.js --check` verifies the
+# tables are its output. The program prints a verdict, the number of values
+# outside the budget below, so the stored stdout is the same on every device and
+# in both modes (a value outside the budget is also printed with its allowance).
+#
+# The budget (check.fab computes it from these constants; none of it was chosen
+# by looking at a run)
+#
+# An f32 operation has relative error at most u = 2^-24 = 6.0e-8. Over n steps
+# of an explicit scheme at a stable step the errors add at most linearly (the
+# scheme does not amplify them), so a quantity carries at most n K u, K being
+# the rounded operations along the longest dependency chain of one step, a
+# library call counting as 16 (the 8 ulp that CUDA documents for powf; sin, cos,
+# exp, ln and sqrt are within it). A step is two stages. One stage's chain is
+# the velocity division (1), the face reconstruction (5), the HLL flux (18), the
+# axis right-hand side (16), the axis sum and force terms (3) and the update
+# (2): 45 operations. The second stage also runs the friction and Coriolis
+# completion: 30 operations and 3 library calls (sin, cos, pow). So
+#
+#     K = 2 x 45 + 30 + 3 x 16 = 168,        n K u = n x 1.0e-5.
+#
+# Depth plane. The depth is stored in f32 and updated from face fluxes. The
+# pressure flux 1/2 g h^2 (2.4e5 m^3/s^2 at the deepest cell) cancels against
+# the bed-slope term in the hydrostatic balance, and what rounding leaves of
+# it, u times that, enters the depth multiplied by dt/dx. So the error scale of
+# the depth is 1/2 g H^2 dt/dx (H the deepest reference cell), not h, and every
+# cell may differ from the reference by n K u times it (a cell beside the front
+# receives its neighbours' rounding, so the allowance is the same everywhere):
+#
+#     default run  n = 20, dt = 2 s:       1/2 g H^2 dt/dx = 237 m    budget 0.047 m
+#     loop run     n = 12, dt = 18.06 s:   1/2 g H^2 dt/dx = 1772 m   budget 0.21 m
+#
+# (the loop's dt is the CFL step 0.4 dx / sqrt(g H); its depth moves about 1e-3 m
+# from rest in 12 steps, so this budget only rejects gross faults there, and the
+# loop's dynamics are judged by its clock).
+#
+# Clock. The 20 values are scalars and 3-vectors written by `advance` (in the loop
+# fed back through the wave speed). Each is allowed n K u times a condition number
+# c times its own scale: a 3-vector's scale is its largest component; the time,
+# compared as whole + fraction, takes the scale of one step; a reference value
+# below the smallest normal f32 (1.2e-38) is matched by zero, since a device may
+# flush it. c is the larger of 2 p + 1 = 21 (p = 10 is the flip profile's power:
+# the frame angle, rotation and acceleration follow sin^(2p)(pi t / T), which
+# magnifies a relative error of t by 2 p + 1) and 1/2 g H dt/dx (the depth's
+# relative error, which the time step and wave speed inherit). So the clock
+# allows 2.1e-4 of its scale after the one `advance` of the default run, and
+# 2.5e-3 after the 12 steps of the loop.
+#
+# Validation. Against the reference the CPU and Metal runs (one and two
+# partitions) use at most 0.4% of the default depth budget (worst cell 2.1e-4 m of
+# 0.047 m) and 0.04% of the clock's (worst slot 9e-8 of 2.1e-4); the loop run
+# uses 0.3% of its depth budget (6.6e-4 m of 0.21 m) and 0.06% of its clock's
+# (worst slot 1.4e-6 of 2.5e-3; the time is 2e-4 s off of a 0.045 s allowance).
+# The CUDA cell 44.287624 (the CPU prints
+# 44.28774, the reference is 44.28754697) is 2e-3 of the default depth budget
+# from the reference. The budget is not so loose that it passes a wrong solver:
+# each of these changes to the kernels, run on the CPU, is reported outside it:
+# a stage-1 step 1% long (10 cells), g 1% high (1 cell, and 4 clock slots in
+# the loop run), friction 5% high (1), Coriolis off (4), the potential off (2),
+# the flip force off (16). It does not see what stays below it: a dry
+# threshold twice as large moves the depth by 0.011 m, and none of the changes
+# above moves the loop run's depth (which barely leaves rest) beyond its budget.
+#
+# Provenance. The stored stdout below once held the 88 printed values of a
+# captured run, compared per value at 1e-6; that capture proved nothing about
+# correctness and is gone. It now holds only the two verdict lines.
+
+import from "norma:process"
+
+import from "./params"
+
+import from "./kernels"
+
+import from "./check"
+
+import from "./reference"
+
+# Steps of the default run and of the loop run (the budget's n).
+const int RUN_STEPS = 20
+
+const int LOOP_STEPS = 12
+
+# The seeded time step of the default run, in seconds.
+const float RUN_DT = 2.0
+
+fn terrain_z(int x, int y) → float {
+    let float n ← 8.0
+    let float fx ← x ↦ float
+    let float fy ← y ↦ float
+    mut float z ← 5.0 + 40.0 * (fx - n * 0.6)
+
+    if fx ≺ n * 0.6 {
+        z ← -200.0 + 6.0 * fx * (200.0 ÷ n)
+    }
+
+    if (fx - n * 0.3) * (fx - n * 0.3) + (fy - n * 0.5) * (fy - n * 0.5) ≺ 4.0 {
+        z ← 8.0
+    }
+
+    return z
+}
+
+fn geo_nodes() → list<vector<f32, [4]>> {
+    let list<float> data ← [0.6596887707710266, -1.7507414817810059, 0.11520528048276901, 0.0, 0.6602523326873779, -1.7445014715194702, 0.11224568635225296, 0.0, 0.654640257358551, -1.750038504600525, 0.1146523505449295, 0.0, 0.6552016139030457, -1.7438163757324219, 0.11170578002929688, 0.0]
+    mut list<vector<f32, [4]>> nodes ← []
+
+    for exclusive 4 let k {
+        let float lat ← (data[4 * k] ↦ f32) ↦ float
+        let float lon ← (data[4 * k + 1] ↦ f32) ↦ float
+        let float gamma ← (data[4 * k + 2] ↦ f32) ↦ float
+        let float cl ← lat.cos()
+        let float sl ← lat.sin()
+        let float co ← lon.cos()
+        let float so ← lon.sin()
+        let float cg ← gamma.cos()
+        let float sg ← gamma.sin()
+        let float ex_x ← cg * -so + sg * (-sl * co)
+        let float ex_y ← cg * co + sg * (-sl * so)
+        let float ex_z ← cg * 0.0 + sg * cl
+        let float ey_x ← sg * -so - cg * (-sl * co)
+        let float ey_y ← sg * co - cg * (-sl * so)
+        let float ey_z ← sg * 0.0 - cg * cl
+        nodes.append([cl * co ↦ f32, cl * so ↦ f32, sl ↦ f32, sl ÷ cl ↦ f32] ↦ vector<f32, [4]>)
+        nodes.append([ex_x ↦ f32, ex_y ↦ f32, ex_z ↦ f32, cg ↦ f32] ↦ vector<f32, [4]>)
+        nodes.append([ey_x ↦ f32, ey_y ↦ f32, ey_z ↦ f32, sg ↦ f32] ↦ vector<f32, [4]>)
+    }
+
+    return nodes
+}
+
+main {
+    let list<string> argv ← process.argv()
+    let string mode ← argv.get(0) coalesce ""
+    let params.Meta meta ← params.Meta { width = 8, height = 8, cell = 2000, geo = params.GeoMeta { step = 16, width = 2, height = 2 } }
+    let size H ← 8
+    let size W ← 8
+    let size GH ← 2
+    let size GW ← 2
+    mut list<f32> elev_list ← []
+    mut list<u8> kind_list ← []
+
+    for exclusive 8 let y {
+        for exclusive 8 let x {
+            let float z ← terrain_z(x, y)
+            elev_list.append(z ↦ f32)
+            mut int kind ← 0
+
+            if z ≺ 0.0 {
+                kind ← 1
+            }
+
+            kind_list.append(kind ↦ u8)
+        }
+    }
+
+    let tensor<f32, [size H, size W]> elev ← elev_list ↦ tensor<f32, [size H, size W]>
+    let tensor<u8, [size H, size W]> kinds ← kind_list ↦ tensor<u8, [size H, size W]>
+    let tensor<vector<f32, [4]>, [size GH, size GW, 3]> geo ← geo_nodes() ↦ tensor<vector<f32, [4]>, [size GH, size GW, 3]>
+    let params.FlipProfile flip ← params.flip_profile()
+    let params.Params p ← params.make_params(meta, flip)
+    let float g ← p.g ↦ float
+    let float dx ← p.dx ↦ float
+    mut int depth_bad ← 0
+    mut int clock_bad ← 0
+    mut tensor<vector<f32, [4]>, [size H, size W]> a ← tensor<vector<f32, [4]>, [size H, size W]> {}
+    mut tensor<vector<f32, [4]>, [size H, size W]> b ← tensor<vector<f32, [4]>, [size H, size W]> {}
+    mut tensor<f32, [8]> clock ← tf32[8] {}
+    mut tensor<vector<f32, [3]>, [4]> om_al ← tensor<vector<f32, [3]>, [4]> {}
+    mut tensor<f32, [size H, size W]> depth ← tf32[size H, size W] {}
+    clock[params.CLK_DT] ← RUN_DT ↦ f32
+    om_al[params.CLK_AL_START] ← [3.0e-7, -2.0e-7, 1.0e-7] ↦ vector<f32, [3]>
+    om_al[params.CLK_AL_END] ← [3.0e-7, -2.0e-7, 1.0e-7] ↦ vector<f32, [3]>
+    om_al[params.CLK_OM_START] ← [0.0, 0.0, 7.0e-5] ↦ vector<f32, [3]>
+    om_al[params.CLK_OM_END] ← [0.0, 0.0, 7.0e-5] ↦ vector<f32, [3]>
+    kernels.init_state(p, elev, kinds, mut a)
+    kernels.init_state(p, elev, kinds, mut b)
+
+    do all {
+        for exclusive RUN_STEPS let k {
+            if k % params.POTENTIAL_EVERY ≡ 0 {
+                kernels.potential(p, elev, kinds, geo, clock, om_al, mut a)
+            }
+
+            kernels.stage1(p, elev, kinds, geo, clock, om_al, a, mut b)
+            kernels.stage2(p, elev, kinds, geo, clock, om_al, b, mut a)
+        }
+    }
+    catch err {
+        panic err
+    }
+
+    kernels.depth_plane(a, mut depth)
+    mut list<float> depth_got ← []
+
+    for exclusive 8 let y {
+        for exclusive 8 let x {
+            depth_got.append(depth[[y, x]] ↦ float)
+        }
+    }
+
+    let list<float> depth_want ← reference.depth_after_20_steps()
+    depth_bad ← depth_bad + check.plane_outside("depth", depth_got, depth_want, check.depth_budget(RUN_STEPS, g, RUN_DT, dx, depth_want))
+
+    # Rung 3: `advance`, a kernel with no lane loop, runs as one sequential lane.
+    # The host seeds the wave speed and a mid-run clock; the 20 clock values
+    # after one step are checked after the depth plane.
+    clock[params.CLK_T_WHOLE] ← 40.0
+    clock[params.CLK_T_FRAC] ← 0.75
+    clock[params.CLK_DT] ← 1.5
+    clock[params.CLK_SPEED] ← 14.0
+    clock[params.CLK_THETA] ← 0.2
+    clock[params.CLK_THETA_RATE] ← 1.0e-5
+    kernels.advance(p, mut clock, mut om_al)
+    mut list<float> clock_got ← []
+
+    for exclusive 8 let k {
+        clock_got.append(clock[k] ↦ float)
+    }
+
+    for from om_al let v {
+        for exclusive 3 let k {
+            clock_got.append(v[k] ↦ float)
+        }
+    }
+
+    let list<float> clock_want ← reference.clock_after_advance()
+    clock_bad ← clock_bad + check.clock_outside("clock", clock_got, clock_want, check.clock_error(1, flip.power, g, RUN_DT, dx, depth_want))
+
+    if mode ≡ "loop" {
+        # Rung 3 loop (only with the program argument `loop`): the A2 launch graph with the GPU-chosen timestep. The host
+        # seeds a mid-run clock once; then, with no host read between steps,
+        #   advance (dt from the previous wave speed), potential (every 10th),
+        #   stage1, stage2, wave_speed
+        # run 12 times. The depth plane and the 20 clock values are checked after.
+        mut tensor<vector<f32, [4]>, [size H, size W]> la ← tensor<vector<f32, [4]>, [size H, size W]> {}
+        mut tensor<vector<f32, [4]>, [size H, size W]> lb ← tensor<vector<f32, [4]>, [size H, size W]> {}
+        mut tensor<f32, [8]> lclock ← tf32[8] {}
+        mut tensor<vector<f32, [3]>, [4]> lom_al ← tensor<vector<f32, [3]>, [4]> {}
+        mut tensor<f32, [size H, size W]> ldepth ← tf32[size H, size W] {}
+        lclock[params.CLK_T_WHOLE] ← 21600.0
+        lclock[params.CLK_DT] ← 2.0
+
+        do all {
+            kernels.init_state(p, elev, kinds, mut la)
+            kernels.init_state(p, elev, kinds, mut lb)
+            kernels.wave_speed(p, la, mut lclock)
+
+            for exclusive LOOP_STEPS let k {
+                kernels.advance(p, mut lclock, mut lom_al)
+
+                if k % params.POTENTIAL_EVERY ≡ 0 {
+                    kernels.potential(p, elev, kinds, geo, lclock, lom_al, mut la)
+                }
+
+                kernels.stage1(p, elev, kinds, geo, lclock, lom_al, la, mut lb)
+                kernels.stage2(p, elev, kinds, geo, lclock, lom_al, lb, mut la)
+                kernels.wave_speed(p, la, mut lclock)
+            }
+
+            kernels.depth_plane(la, mut ldepth)
+        }
+        catch err {
+            console.out ⇇ "§\n"( "a2-flood-stencil: kernel failure during the loop")
+        }
+
+        mut list<float> loop_depth_got ← []
+
+        for exclusive 8 let y {
+            for exclusive 8 let x {
+                loop_depth_got.append(ldepth[[y, x]] ↦ float)
+            }
+        }
+
+        mut list<float> loop_clock_got ← []
+
+        for exclusive 8 let k {
+            loop_clock_got.append(lclock[k] ↦ float)
+        }
+
+        for from lom_al let v {
+            for exclusive 3 let k {
+                loop_clock_got.append(v[k] ↦ float)
+            }
+        }
+
+        let list<float> loop_depth_want ← reference.loop_depth_after_12_steps()
+        let float loop_dt ← check.loop_dt(p.cfl ↦ float, dx, g, p.dt_max ↦ float, loop_depth_want)
+        depth_bad ← depth_bad + check.plane_outside("loop depth", loop_depth_got, loop_depth_want, check.depth_budget(LOOP_STEPS, g, loop_dt, dx, loop_depth_want))
+        clock_bad ← clock_bad + check.clock_outside("loop clock", loop_clock_got, reference.loop_clock_after_12_steps(), check.clock_error(LOOP_STEPS, flip.power, g, loop_dt, dx, loop_depth_want))
+    }
+
+    console.out ⇇ "§\n"( "a2-flood-stencil depth_outside_budget §"(depth_bad))
+    console.out ⇇ "§\n"( "a2-flood-stencil clock_outside_budget §"(clock_bad))
+}
+
++++ text stdout
+a2-flood-stencil depth_outside_budget 0
+a2-flood-stencil clock_outside_budget 0

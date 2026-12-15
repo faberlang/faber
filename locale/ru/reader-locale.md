@@ -1,0 +1,472 @@
+## Conventions
+
+# Russian (`ru`) Reader Locale Conventions
+
+**Pack:** `locale/ru/pack.toml` (id `ru`, `schema_version = 1`, Tier 1).
+
+## 1. Pure Script Rule
+
+Every translated keyword, built-in type, and non-standard intrinsic is written in **pure Cyrillic** (UTF-8, NFKC-normalized). No single token mixes Cyrillic and Latin characters.
+
+- **Standard mathematical and tensor intrinsics** (the 60 international names such as `sqrt`, `sin`, `cos`, `exp`, `ln`, `matmul`, `softmax`, `gelu`, `silu`, `layer_norm`, `rms_norm`, `rope`, `transpose`, `reshape`, `flatten`, `gather`, etc.) retain their exact ASCII identity spellings, matching universal Russian mathematical and ML engineering usage.
+- **Fault union types** use pure Cyrillic PascalCase (`СбойАрифметики`, `СбойПреобразования`, `СбойИндекса`, `СбойСловаря`, `СбойДиапазона`), cleanly distinguishing runtime faults (`Сбой*`) from the general error type `ошибка` (`erratum`).
+- **Norma crypto primitives** (`digest`, `hmac`) retain ASCII identity, while `sink` (`влей`), `flush` (`сбрось`), and `digest_file` (`дайджест_файла`) use pure Cyrillic.
+
+## 2. Consistent `е` Instead of `ё`
+
+All keywords, built-in types, and intrinsics consistently use **`е`** rather than **`ё`** (e.g., `все`, `свертка`, `счет`, `защищенный`, `прием`, `обертка`, `деленный`, `приближенно`, `смещенный`).
+
+Rationale: on standard Russian keyboards `ё` sits on an awkward corner key and is routinely omitted in Russian software engineering prose and code. Fixing `е` as the canonical pack spelling eliminates silent mismatches between `все`/`всё` or `свертка`/`свёртка`. User-authored identifiers may still use `ё` freely; `расчёт` and `расчет` remain distinct identifiers.
+
+## 3. Minimal Underscores
+
+Single idiomatic Russian engineering and mathematical words are strongly preferred over underscore compounds:
+
+- **Keywords (194):** only 1 underscore compound (`иначе_если`).
+- **Types (57):** 0 underscores.
+- **Character classification predicates (7):** all single Cyrillic words (`цифра`, `буква`, `пробел`, `заглавная`, `строчная`, `управляющий`, `аски`).
+- **Non-standard intrinsics (118):** only 7 underscore compounds (`сравни_обменяй`, `сдвинь_вправо`, `сдвинут_вправо`, `сдвинь_влево`, `сдвинут_влево`, `не_менее`, `не_более`).
+
+## 4. Morphology and Parts of Speech
+
+- **Declarations and types** use nouns (`функция`, `класс`, `интерфейс`, `модуль`, `перечисление`, `тип`, `список`, `словарь`, `текст`) or substantivized neuter adjectives for numeric/abstract types (`целое`, `вещественное`, `булево`, `ничто`, `конечное`, `насыщаемое`, `модульное`).
+- **Modifiers and attributes** use masculine singular adjectives (`изменяемый`, `неизменяемый`, `статический`, `приватный`, `защищенный`, `публичный`, `внутренний`, `чистый`, `свободный`, `знаковый`, `беззнаковый`, `асинхронный`, `нестабильный`, `небезопасный`).
+- **Control-flow and I/O statements** use concise 2nd-person singular imperatives (`верни`, `прерви`, `продолжи`, `брось`, `поймай`, `перехвати`, `уступи`, `утверди`, `требуй`, `отклони`, `читай`, `пиши`, `печатай`, `предупреди`, `отладь`, `сопоставь`, `выбери`, `делай`, `жди`).
+- **Mutating vs. immutable intrinsics** preserve Faber's Latin morphology axis: mutating methods take imperative verbs (`добавь`, `удали`, `сортируй`, `переверни`, `раздели`, `умножь`, `вычти`, `сдвинь_влево`, `инвертируй`), whereas immutable value-returning counterparts take participles or nouns (`прибавленный`, `отсортированный`, `обратный`, `деленный`, `умноженный`, `вычтенный`, `сдвинут_влево`, `инвертированный`).
+
+## 5. Cross-Section Disambiguation
+
+- `keywords.modulus` (`циклический`) vs. `types.modulus` (`модульное`).
+- `keywords.cursor` (`курсор`) vs. `types.cursor` / `intrinsics.cursor` (`итератор`).
+- `keywords.ab` (`диапазон`) vs. `types.intervallum` (`интервал`).
+- `keywords.lineam` (`строка`) vs. `types.textus` (`текст`).
+- `keywords.nulla` (`нуль`) vs. `types.nihil` (`ничто`).
+- `keywords.signatus` / `types.signatus` (`знаковый`) and `keywords.insignatus` / `types.insignatus` (`беззнаковый`) intentionally match across both sections, mirroring `en` and `la`.
+- Reduction keywords (`сумма`, `все`, `любой`, `аргмакс`, `аргмин`, `свертка`) match their corresponding method names in `[intrinsics]`.
+
+## Surface Summary
+
+- row: ab - section: keywords - surface: диапазон
+- row: ad - section: keywords - surface: вызов
+- row: adfirma - section: keywords - surface: утверди
+- row: annotatio - section: keywords - surface: аннотация
+- row: ante - section: keywords - surface: исключая
+- row: apud - section: keywords - surface: при
+- row: argmaxima - section: keywords - surface: аргмакс
+- row: argminima - section: keywords - surface: аргмин
+- row: argumenta - section: keywords - surface: аргументы
+- row: ascendens - section: keywords - surface: возрастание
+- row: aut - section: keywords - surface: или
+- row: axis - section: keywords - surface: ось
+- row: be - section: keywords - surface: старший
+- row: bin - section: keywords - surface: двоичный
+- row: bits - section: keywords - surface: биты
+- row: brevis - section: keywords - surface: краткий
+- row: cape - section: keywords - surface: поймай
+- row: capta - section: keywords - surface: перехвати
+- row: casu - section: keywords - surface: случай
+- row: causal - section: keywords - surface: причинный
+- row: cede - section: keywords - surface: уступи
+- row: ceil - section: keywords - surface: вверх
+- row: ceteri - section: keywords - surface: остаток
+- row: ceterum - section: keywords - surface: прочее
+- row: clausura - section: keywords - surface: лямбда
+- row: cli - section: keywords - surface: консоль
+- row: code - section: keywords - surface: код
+- row: columna - section: keywords - surface: столбец
+- row: commune - section: keywords - surface: общий
+- row: conversio - section: keywords - surface: преобразование
+- row: conversion - section: keywords - surface: конверсия
+- row: copy - section: keywords - surface: копия
+- row: cum - section: keywords - surface: с
+- row: cursor - section: keywords - surface: курсор
+- row: custodi - section: keywords - surface: огради
+- row: de - section: keywords - surface: ссылка
+- row: descendens - section: keywords - surface: убывание
+- row: descriptio - section: keywords - surface: описание
+- row: discerne - section: keywords - surface: сопоставь
+- row: discretio - section: keywords - surface: объединение
+- row: dum - section: keywords - surface: пока
+- row: ego - section: keywords - surface: сам
+- row: elige - section: keywords - surface: выбери
+- row: ergo - section: keywords - surface: тогда
+- row: errata - section: keywords - surface: ошибки
+- row: erratur - section: keywords - surface: откажет
+- row: est - section: keywords - surface: есть
+- row: et - section: keywords - surface: и
+- row: ex - section: keywords - surface: из
+- row: exitus - section: keywords - surface: выход
+- row: fac - section: keywords - surface: делай
+- row: factum - section: keywords - surface: произведение
+- row: falsum - section: keywords - surface: ложь
+- row: fer - section: keywords - surface: перенос
+- row: fiet - section: keywords - surface: асинхронный
+- row: filum - section: keywords - surface: поток
+- row: finge - section: keywords - surface: вариант
+- row: fiunt - section: keywords - surface: генератор
+- row: fixum - section: keywords - surface: константа
+- row: floor - section: keywords - surface: вниз
+- row: fragilis - section: keywords - surface: хрупкий
+- row: fragment - section: keywords - surface: фрагмент
+- row: full - section: keywords - surface: полный
+- row: functio - section: keywords - surface: функция
+- row: futura - section: keywords - surface: будущее
+- row: futurum - section: keywords - surface: предстоит
+- row: generis - section: keywords - surface: статический
+- row: genus - section: keywords - surface: класс
+- row: gregatim - section: keywords - surface: пакетно
+- row: half - section: keywords - surface: половина
+- row: half_even - section: keywords - surface: банковское
+- row: hex - section: keywords - surface: шестнадцатеричный
+- row: iace - section: keywords - surface: брось
+- row: iacit - section: keywords - surface: бросает
+- row: idonea - section: keywords - surface: пригодный
+- row: immutata - section: keywords - surface: неизменяемый
+- row: imperia - section: keywords - surface: команды
+- row: imperium - section: keywords - surface: команда
+- row: implendum - section: keywords - surface: интерфейс
+- row: implet - section: keywords - surface: реализует
+- row: importa - section: keywords - surface: импорт
+- row: in - section: keywords - surface: изменяемый
+- row: incipit - section: keywords - surface: начало
+- row: insere - section: keywords - surface: встрой
+- row: insignatus - section: keywords - surface: беззнаковый
+- row: inter - section: keywords - surface: между
+- row: interleaved - section: keywords - surface: чередуемый
+- row: interna - section: keywords - surface: внутренний
+- row: intra - section: keywords - surface: внутри
+- row: intutus - section: keywords - surface: небезопасный
+- row: itera - section: keywords - surface: для
+- row: iuncta - section: keywords - surface: кортеж
+- row: lane - section: keywords - surface: полоса
+- row: laxus - section: keywords - surface: ослабленный
+- row: le - section: keywords - surface: младший
+- row: lege - section: keywords - surface: читай
+- row: liber - section: keywords - surface: свободный
+- row: lineam - section: keywords - surface: строка
+- row: longum - section: keywords - surface: длинный
+- row: machina - section: keywords - surface: устройство
+- row: magnitudo - section: keywords - surface: размер
+- row: maxima - section: keywords - surface: макс
+- row: metior - section: keywords - surface: замер
+- row: minima - section: keywords - surface: мин
+- row: modulus - section: keywords - surface: циклический
+- row: mone - section: keywords - surface: предупреди
+- row: mori - section: keywords - surface: паника
+- row: nomen - section: keywords - surface: имя
+- row: non - section: keywords - surface: не
+- row: nondum - section: keywords - surface: нестабильный
+- row: nonnumerus - section: keywords - surface: нечисло
+- row: nota - section: keywords - surface: печатай
+- row: nucleum - section: keywords - surface: ядро
+- row: nulla - section: keywords - surface: нуль
+- row: numeratio - section: keywords - surface: счет
+- row: oct - section: keywords - surface: восьмеричный
+- row: omitte - section: keywords - surface: пропусти
+- row: omnia - section: keywords - surface: все
+- row: operandus - section: keywords - surface: операнд
+- row: optio - section: keywords - surface: опция
+- row: optiones - section: keywords - surface: параметры
+- row: ordinata - section: keywords - surface: сортировка
+- row: ordo - section: keywords - surface: перечисление
+- row: own - section: keywords - surface: владение
+- row: pagina - section: keywords - surface: страница
+- row: per - section: keywords - surface: шаг
+- row: perge - section: keywords - surface: продолжи
+- row: postpara - section: keywords - surface: очистка
+- row: postparabit - section: keywords - surface: очистит
+- row: praefixum - section: keywords - surface: предвычисление
+- row: praepara - section: keywords - surface: подготовка
+- row: praeparabit - section: keywords - surface: подготовит
+- row: prima - section: keywords - surface: первый
+- row: privata - section: keywords - surface: приватный
+- row: pro - section: keywords - surface: на
+- row: proba - section: keywords - surface: тест
+- row: probandum - section: keywords - surface: опиши
+- row: protecta - section: keywords - surface: защищенный
+- row: publica - section: keywords - surface: публичный
+- row: purus - section: keywords - surface: чистый
+- row: quilibet - section: keywords - surface: любой
+- row: radix - section: keywords - surface: радикс
+- row: redde - section: keywords - surface: верни
+- row: reducta - section: keywords - surface: свертка
+- row: regio - section: keywords - surface: модуль
+- row: reice - section: keywords - surface: отклони
+- row: repete - section: keywords - surface: повтори
+- row: requirit - section: keywords - surface: требуй
+- row: responsum - section: keywords - surface: ответ
+- row: rumpe - section: keywords - surface: прерви
+- row: scan - section: keywords - surface: скан
+- row: scan_exclusive - section: keywords - surface: исключая
+- row: scan_inclusive - section: keywords - surface: включая
+- row: scan_order - section: keywords - surface: порядок
+- row: scan_total - section: keywords - surface: итог
+- row: schema - section: keywords - surface: схема
+- row: scribe - section: keywords - surface: пиши
+- row: scriptum - section: keywords - surface: формат
+- row: secus - section: keywords - surface: иначе
+- row: si - section: keywords - surface: если
+- row: signatus - section: keywords - surface: знаковый
+- row: sin - section: keywords - surface: иначе_если
+- row: singula - section: keywords - surface: каждый
+- row: siste - section: keywords - surface: стоп
+- row: sit - section: keywords - surface: пусть
+- row: solum - section: keywords - surface: только
+- row: solum_in - section: keywords - surface: исключительно
+- row: sparge - section: keywords - surface: раскрой
+- row: sponte - section: keywords - surface: опциональный
+- row: summa - section: keywords - surface: сумма
+- row: exspecta - section: keywords - surface: жди
+- row: tacet - section: keywords - surface: бездействие
+- row: tag - section: keywords - surface: метка
+- row: temporis - section: keywords - surface: таймаут
+- row: trunc - section: keywords - surface: усечение
+- row: typus - section: keywords - surface: тип
+- row: ubique - section: keywords - surface: глобальный
+- row: usque - section: keywords - surface: включая
+- row: ut - section: keywords - surface: как
+- row: vacua - section: keywords - surface: пусто
+- row: varia - section: keywords - surface: изменяемый
+- row: vel - section: keywords - surface: либо
+- row: verbum - section: keywords - surface: слово
+- row: versio - section: keywords - surface: версия
+- row: verte - section: keywords - surface: переименуй
+- row: verum - section: keywords - surface: истина
+- row: via - section: keywords - surface: через
+- row: vide - section: keywords - surface: отладь
+- row: visibilitas - section: keywords - surface: видимость
+- row: ArithmeticaFault - section: types - surface: СбойАрифметики
+- row: ConversioFault - section: types - surface: СбойПреобразования
+- row: IndexFault - section: types - surface: СбойИндекса
+- row: MapFault - section: types - surface: СбойСловаря
+- row: RangeFault - section: types - surface: СбойДиапазона
+- row: ascii - section: types - surface: аски
+- row: atomic - section: types - surface: атомарный
+- row: bivalens - section: types - surface: булево
+- row: census - section: types - surface: сводка
+- row: clampa - section: types - surface: ограничение
+- row: complexus - section: types - surface: комплексное
+- row: copia - section: types - surface: множество
+- row: cursor - section: types - surface: итератор
+- row: erratum - section: types - surface: ошибка
+- row: exactus - section: types - surface: строгое
+- row: filtrum - section: types - surface: фильтр
+- row: finitus - section: types - surface: конечное
+- row: fractus - section: types - surface: вещественное
+- row: ignotum - section: types - surface: неизвестное
+- row: insignatus - section: types - surface: беззнаковый
+- row: instans - section: types - surface: момент
+- row: intervallum - section: types - surface: интервал
+- row: involuta - section: types - surface: обертка
+- row: json - section: types - surface: джейсон
+- row: lista - section: types - surface: список
+- row: littera - section: types - surface: символ
+- row: matrix - section: types - surface: матрица
+- row: meus - section: types - surface: отправка
+- row: modulus - section: types - surface: модульное
+- row: nihil - section: types - surface: ничто
+- row: numerus - section: types - surface: целое
+- row: numquam - section: types - surface: никогда
+- row: objectum - section: types - surface: объект
+- row: paginae - section: types - surface: страницы
+- row: promissum - section: types - surface: обещание
+- row: queue - section: types - surface: очередь
+- row: quidlibet - section: types - surface: всякое
+- row: ratio - section: types - surface: запись
+- row: reflexa - section: types - surface: отражение
+- row: regex - section: types - surface: регвыр
+- row: saturatus - section: types - surface: насыщаемое
+- row: scrinium - section: types - surface: кадр
+- row: series - section: types - surface: ряд
+- row: sermo - section: types - surface: канал
+- row: signatus - section: types - surface: знаковый
+- row: sparsa - section: types - surface: разреженное
+- row: stack - section: types - surface: стек
+- row: tabula - section: types - surface: словарь
+- row: tabulae - section: types - surface: реестр
+- row: tensor - section: types - surface: тензор
+- row: textus - section: types - surface: текст
+- row: trapped - section: types - surface: перехваченное
+- row: tuus - section: types - surface: прием
+- row: vacuum - section: types - surface: пустота
+- row: valor - section: types - surface: значение
+- row: vector - section: types - surface: вектор
+- row: verba - section: types - surface: слова
+- row: abs - section: intrinsics - surface: abs
+- row: accipe - section: intrinsics - surface: получи
+- row: acos - section: intrinsics - surface: acos
+- row: acosh - section: intrinsics - surface: acosh
+- row: adde - section: intrinsics - surface: добавь
+- row: addita - section: intrinsics - surface: прибавленный
+- row: addita_bias - section: intrinsics - surface: смещенный
+- row: alterna - section: intrinsics - surface: переключи
+- row: alternata - section: intrinsics - surface: переключенный
+- row: appende - section: intrinsics - surface: допиши
+- row: applica - section: intrinsics - surface: примени
+- row: approximata - section: intrinsics - surface: приближенно
+- row: apud - section: intrinsics - surface: элемент
+- row: argmaxima - section: intrinsics - surface: аргмакс
+- row: argminima - section: intrinsics - surface: аргмин
+- row: ascii - section: intrinsics - surface: аски
+- row: asin - section: intrinsics - surface: asin
+- row: asinh - section: intrinsics - surface: asinh
+- row: atan - section: intrinsics - surface: atan
+- row: atan2 - section: intrinsics - surface: atan2
+- row: atanh - section: intrinsics - surface: atanh
+- row: cbrt - section: intrinsics - surface: cbrt
+- row: ceiling - section: intrinsics - surface: ceiling
+- row: clamp - section: intrinsics - surface: clamp
+- row: claves - section: intrinsics - surface: ключи
+- row: coetus - section: intrinsics - surface: группа
+- row: collecta - section: intrinsics - surface: собери
+- row: compare_exchange - section: intrinsics - surface: сравни_обменяй
+- row: complementa - section: intrinsics - surface: инвертируй
+- row: complementata - section: intrinsics - surface: инвертированный
+- row: coniuncta - section: intrinsics - surface: конъюнкция
+- row: coniunge - section: intrinsics - surface: маскируй
+- row: conj - section: intrinsics - surface: conj
+- row: consentit - section: intrinsics - surface: совпадает
+- row: continet - section: intrinsics - surface: содержит
+- row: control - section: intrinsics - surface: управляющий
+- row: cos - section: intrinsics - surface: cos
+- row: cosh - section: intrinsics - surface: cosh
+- row: count_nonzero - section: intrinsics - surface: count_nonzero
+- row: crea - section: intrinsics - surface: создай
+- row: cross - section: intrinsics - surface: cross
+- row: cross_entropy - section: intrinsics - surface: cross_entropy
+- row: cumulata - section: intrinsics - surface: накопленный
+- row: cursor - section: intrinsics - surface: итератор
+- row: decapita - section: intrinsics - surface: отсеки
+- row: dele - section: intrinsics - surface: удали
+- row: densata - section: intrinsics - surface: уплотни
+- row: detrahe - section: intrinsics - surface: извлеки
+- row: dextra - section: intrinsics - surface: сдвинь_вправо
+- row: dextrata - section: intrinsics - surface: сдвинут_вправо
+- row: differentia - section: intrinsics - surface: разность
+- row: digit - section: intrinsics - surface: цифра
+- row: disiuncta - section: intrinsics - surface: дизъюнкция
+- row: disiunge - section: intrinsics - surface: объедини
+- row: disloco - section: intrinsics - surface: сдвиг
+- row: divida - section: intrinsics - surface: раздели
+- row: divide - section: intrinsics - surface: разбей
+- row: divisa - section: intrinsics - surface: деленный
+- row: dot - section: intrinsics - surface: dot
+- row: eq - section: intrinsics - surface: eq
+- row: exchange - section: intrinsics - surface: обменяй
+- row: exhauri - section: intrinsics - surface: исчерпай
+- row: exp - section: intrinsics - surface: exp
+- row: exp2 - section: intrinsics - surface: exp2
+- row: expande - section: intrinsics - surface: расширенный
+- row: expm1 - section: intrinsics - surface: expm1
+- row: extende - section: intrinsics - surface: расширь
+- row: filtrata - section: intrinsics - surface: фильтруй
+- row: fini - section: intrinsics - surface: заверши
+- row: finis - section: intrinsics - surface: кончается
+- row: flatten - section: intrinsics - surface: flatten
+- row: floor - section: intrinsics - surface: floor
+- row: formata - section: intrinsics - surface: вид
+- row: gather - section: intrinsics - surface: gather
+- row: gelu - section: intrinsics - surface: gelu
+- row: habet - section: intrinsics - surface: имеет
+- row: hypot - section: intrinsics - surface: hypot
+- row: immerge - section: intrinsics - surface: влей
+- row: initium - section: intrinsics - surface: начинается
+- row: inter - section: intrinsics - surface: пересеки
+- row: intersectio - section: intrinsics - surface: пересечение
+- row: inventa - section: intrinsics - surface: найди
+- row: inventum - section: intrinsics - surface: текст
+- row: inversa - section: intrinsics - surface: обратный
+- row: inverte - section: intrinsics - surface: переверни
+- row: layer_norm - section: intrinsics - surface: layer_norm
+- row: ldexp - section: intrinsics - surface: ldexp
+- row: lerp - section: intrinsics - surface: lerp
+- row: letter - section: intrinsics - surface: буква
+- row: limes - section: intrinsics - surface: граница
+- row: ln - section: intrinsics - surface: ln
+- row: load - section: intrinsics - surface: загрузи
+- row: log10 - section: intrinsics - surface: log10
+- row: log1p - section: intrinsics - surface: log1p
+- row: log2 - section: intrinsics - surface: log2
+- row: longitudo - section: intrinsics - surface: длина
+- row: lower - section: intrinsics - surface: строчная
+- row: maior - section: intrinsics - surface: больше
+- row: maiuscula - section: intrinsics - surface: прописные
+- row: mappata - section: intrinsics - surface: отобрази
+- row: materialize - section: intrinsics - surface: materialize
+- row: matmul - section: intrinsics - surface: matmul
+- row: maxima - section: intrinsics - surface: макс
+- row: maxime - section: intrinsics - surface: не_менее
+- row: maximus - section: intrinsics - surface: максимум
+- row: mean - section: intrinsics - surface: mean
+- row: minima - section: intrinsics - surface: мин
+- row: minime - section: intrinsics - surface: не_более
+- row: minimus - section: intrinsics - surface: минимум
+- row: minor - section: intrinsics - surface: меньше
+- row: minuscula - section: intrinsics - surface: строчные
+- row: modula - section: intrinsics - surface: модулируй
+- row: modulata - section: intrinsics - surface: остаток
+- row: multiplica - section: intrinsics - surface: умножь
+- row: multiplicata - section: intrinsics - surface: умноженный
+- row: munita - section: intrinsics - surface: экранируй
+- row: muta - section: intrinsics - surface: замени
+- row: nega - section: intrinsics - surface: отрицай
+- row: negativa - section: intrinsics - surface: отрицательный
+- row: neq - section: intrinsics - surface: neq
+- row: nominatus - section: intrinsics - surface: именованная
+- row: norm - section: intrinsics - surface: norm
+- row: normalize - section: intrinsics - surface: normalize
+- row: omissa - section: intrinsics - surface: отбрось
+- row: omnia - section: intrinsics - surface: все
+- row: ordina - section: intrinsics - surface: сортируй
+- row: ordinata - section: intrinsics - surface: отсортированный
+- row: ponde - section: intrinsics - surface: установи
+- row: pone - section: intrinsics - surface: положи
+- row: power - section: intrinsics - surface: power
+- row: prima - section: intrinsics - surface: возьми
+- row: primus - section: intrinsics - surface: первый
+- row: principium - section: intrinsics - surface: начало
+- row: quilibet - section: intrinsics - surface: любой
+- row: rank - section: intrinsics - surface: rank
+- row: recide - section: intrinsics - surface: обрежь
+- row: reducta - section: intrinsics - surface: свертка
+- row: relu - section: intrinsics - surface: relu
+- row: reperta - section: intrinsics - surface: найди
+- row: reple - section: intrinsics - surface: заполни
+- row: reshape - section: intrinsics - surface: reshape
+- row: rms_norm - section: intrinsics - surface: rms_norm
+- row: rope - section: intrinsics - surface: rope
+- row: round - section: intrinsics - surface: round
+- row: rsqrt - section: intrinsics - surface: rsqrt
+- row: scatter - section: intrinsics - surface: рассей
+- row: sectio - section: intrinsics - surface: срез
+- row: shape - section: intrinsics - surface: shape
+- row: sigmoid - section: intrinsics - surface: sigmoid
+- row: sign - section: intrinsics - surface: sign
+- row: silu - section: intrinsics - surface: silu
+- row: sin - section: intrinsics - surface: sin
+- row: sinh - section: intrinsics - surface: sinh
+- row: sinistra - section: intrinsics - surface: сдвинь_влево
+- row: sinistrata - section: intrinsics - surface: сдвинут_влево
+- row: softmax - section: intrinsics - surface: softmax
+- row: space - section: intrinsics - surface: пробел
+- row: sqrt - section: intrinsics - surface: sqrt
+- row: store - section: intrinsics - surface: сохрани
+- row: subseteq - section: intrinsics - surface: subseteq
+- row: subtracta - section: intrinsics - surface: вычтенный
+- row: subtrahe - section: intrinsics - surface: вычти
+- row: summa - section: intrinsics - surface: сумма
+- row: supseteq - section: intrinsics - surface: supseteq
+- row: swizzle - section: intrinsics - surface: перестановка
+- row: symmetrica - section: intrinsics - surface: симметричная
+- row: tan - section: intrinsics - surface: tan
+- row: tanh - section: intrinsics - surface: tanh
+- row: terminus - section: intrinsics - surface: конец
+- row: transpose - section: intrinsics - surface: transpose
+- row: truncate - section: intrinsics - surface: truncate
+- row: ultima - section: intrinsics - surface: последние
+- row: ultimus - section: intrinsics - surface: последний
+- row: unio - section: intrinsics - surface: объединение
+- row: union - section: intrinsics - surface: объединение
+- row: upper - section: intrinsics - surface: заглавная
+- row: vacua - section: intrinsics - surface: пусто
+- row: valores - section: intrinsics - surface: значения

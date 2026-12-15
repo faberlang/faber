@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn maximum<signed I>(I x) → I {
+    const I limit = I.MAX
+    return limit
+}
+
+fn endpoint_delta<signed I>(I x) → I {
+    const I limit = I.MAX
+    const I zero = limit - limit
+    const I one = zero + 1
+    return one
+}
+
+main {
+    console.out ⇇ "§\n"(i32.MAX)
+    console.out ⇇ "§\n"(maximum(1 ↦ i32))
+    console.out ⇇ "§\n"(i64.MIN)
+    console.out ⇇ "§\n"(endpoint_delta(1 ↦ i32))
+}
+
++++ text stdout
+2147483647
+2147483647
+-9223372036854775808
+1

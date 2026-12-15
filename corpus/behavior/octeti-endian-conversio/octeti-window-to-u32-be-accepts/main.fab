@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/octeti_endian_conversio_test.rs::octeti_window_to_u32_be_accepts"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio win(lista<b8> corpus) → u32 {
+    redde corpus[0 ‥ 4] ↦ u32 via be
+}

@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Validate corpus grammar = [...] frontmatter tags against the grammar spine.
+#
+# Wired into scripta/check-ecosystem-gates (validation step 1). Invoked
+# without a path it audits the full corpus, and the all-tagged precondition is
+# itself machine-checked: --require-grammar fails on any untagged exemplum,
+# and every cited id must exist in the grammar/sources/grammar.jsonl spine.
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+python3 scripta/audit-exempla-frontmatter.py \
+  --strict \
+  --grammar-spine grammar/sources/grammar.jsonl \
+  --require-grammar \
+  --require-coverage \
+  "$@"

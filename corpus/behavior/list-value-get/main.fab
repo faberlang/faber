@@ -1,0 +1,31 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:json"
+import from "norma:value"
+
+main {
+    let value empty ← json.parse("[]") ↦ value
+    let list<value> empty_items ↤ empty
+    assert empty_items.get(0) ≡ null
+    assert value.get_index(empty, 0) ≡ null
+
+    let value parsed ← json.parse("[42]") ↦ value
+    let list<value> items ↤ parsed
+    assert items.get(-1) ≡ null
+    assert items.get(1) ≡ null
+    assert value.get_index(parsed, -1) ≡ null
+    assert value.get_index(parsed, 1) ≡ null
+    assert json.stringify(items.get(0) ↦ json) ≡ "42"
+    assert json.stringify(value.get_index(parsed, 0) ↦ json) ≡ "42"
+
+    let value forty_two ← 42 ↦ value
+    let list<value> native ← [forty_two, null]
+    assert json.stringify(native.get(0) ↦ json) ≡ "42"
+    assert native.get(1) ≡ null
+    assert native.get(2) ≡ null
+}

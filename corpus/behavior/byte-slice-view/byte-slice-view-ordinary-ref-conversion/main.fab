@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<b8, [4]> raw ← |2a 00 00 00| ↦ list<b8, [4]>
+    let ref list<b8, [4]> bytes ← raw
+    let u32 from_ref ← bytes ↦ u32 via le
+    let ref list<b8, [4]> view ← raw.slice<size 4>(0)
+    let u32 from_view ← view ↦ u32 via le
+    console.out ⇇ "§\n"(from_ref)
+    console.out ⇇ "§\n"(from_view)
+    console.out ⇇ "§\n"(view[0] ↦ u8)
+}
+
++++ text stdout
+42
+42
+42

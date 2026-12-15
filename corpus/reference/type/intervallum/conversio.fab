@@ -1,0 +1,68 @@
++++ toml
+embed = true
+term = "intervallum"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "range_expr", "range_tail", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "adfirma_stmt", "equality", "equality_tail", "expression", "literal"]
+category = "range"
+canonical = true
+summary = "Clamp, materialize, and contain via clamp, conversio, and continet."
+related = ["∈", "↦", "⊔", "⊓", "lista"]
+locale = "en"
+no_expected = "prints-nothing"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# intervallum — Clamp, materialize, and contain via clamp, conversio, and continet
+# =============================================================================
+#
+# What this teaches:
+#   • Clamp with `⊔`/`⊓` and `range.clamp(x)`, materialize with `↦`, and test containment with `contains`.
+#   • Related keywords: ∈, ↦, ⊔, ⊓, lista
+#
+# Common mistakes:
+#   • Confusing `‥` (exclusive end) with `…` (inclusive end) — `(0 ‥ 10).clamp(15)` clamps to 9, while `(0 … 10).clamp(15)` clamps to 10.
+#
+# See also: ∈, ↦, ⊔, ⊓, lista
+# =============================================================================
+
+# intervallum — clamp, conversio materialize, and continet
+#
+# Inline value clamping uses `x ⊔ lo ⊓ hi`; stored-range clamping uses `range.clamp(x)`.
+# Range materialize honors declared inclusivity on `‥` / `…`.
+#
+# EXPECTED OUTPUT:
+#   none — stdout not pinned for this exemplum.
+
+main {
+    # --- value clamp (half-open range vs inclusive extrema chain) ---
+    let range<int> half_window ← 0 ‥ 10
+    let int half ← half_window.clamp(15)
+    let int closed ← 15 ⊔ 0 ⊓ 10
+    assert half ≡ 9
+    assert closed ≡ 10
+
+    # --- materialize to lista or 1-d tensor ---
+    let list<int> half_list ← 0 ‥ 10 ↦ list<int>
+    let list<int> closed_list ← 0 … 3 ↦ list<int>
+    let tensor<int, [10]> half_grid ← 0 ‥ 10 ↦ tensor<int, [10]>
+    let tensor<int, [4]> closed_grid ← 0 … 3 ↦ tensor<int, [4]>
+    let list<int> half_flat ← half_grid.flatten()
+    let list<int> closed_flat ← closed_grid.flatten()
+    assert half_list.length() ≡ 10
+    assert closed_list.length() ≡ 4
+    assert half_flat.length() ≡ 10
+    assert closed_flat.length() ≡ 4
+
+    # --- range-to-range clamp inherits target inclusivity ---
+    let range<int> wide ← 0 ‥ 100
+    let range<int> narrow ← wide.clamp(10 … 50)
+    assert narrow.length() ≡ 41
+
+    # --- stored containment via continet (`∈` over a range tests the same containment) ---
+    let range<int> fines ← 0 ‥ 10
+    let bool inside ← fines.contains(5)
+    assert inside
+}

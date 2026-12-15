@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-program/src/mir/cli_plan_test.rs::package_mir_cli_bytes_option_value_is_the_arguments_utf8_bytes"
+locale = "en"
+
+[case]
+args = ["--payload", "Az"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ cli { name = "tool" }
+@ option { binding = payload, long = "payload", type = list<b8> }
+main args args {
+    let list<b8> payload ← args.payload coalesce |21|
+    console.out ⇇ "§\n"(payload.length())
+}
+
++++ text stdout
+2

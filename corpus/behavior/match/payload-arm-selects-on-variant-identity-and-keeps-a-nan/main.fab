@@ -1,0 +1,38 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/discerne_test.rs::runs_match_nan_payload_without_unreachable"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A quiet NaN compares unequal to every value, itself included: a discerne
+# payload arm must select on variant identity alone and hand the NaN through,
+# never miss every arm.
+discretio Messis {
+    Gravitas {
+        fractus pondus
+    },
+    Vacuum
+}
+
+functio metiris(Messis m) → fractus {
+    discerne m {
+        casu Gravitas sit pondus {
+            redde pondus
+        }
+        casu Vacuum {
+            redde 0.0
+        }
+    }
+}
+
+incipit {
+    sit Messis quiet ← finge Gravitas { pondus = NaN } ∷ Messis
+    console.out ⇇ "§\n"(metiris(quiet))
+}
+
++++ text stdout
+NaN

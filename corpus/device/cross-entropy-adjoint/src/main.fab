@@ -1,0 +1,63 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Cross-entropy loss and its generated reverse-mode companion on a device.
+# The forward is the AD cross-entropy intrinsic; the companion exposes the
+# two tensor adjoints in argument order.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of the case on `--target clif-jit --device cpu`. The forward loss is
+# judged in script against the independent epsilon-free form -ln(1/2)
+# rather than printed, so a wrong loss value flips the line to `wrong loss`
+# on either route. The companion is differentiated against an all-zero
+# (masked) target tensor: the ruled `(softmax - targets) / batch`
+# gives 0.25 for each element, exactly representable on every route. A kernel
+# rounds f32 after every operation: device conformance is judged within the kernel-math tolerance
+# tiers, never by byte equality.
+
+@ radix { lane = "air" }
+@ radix backward "loss_backward"
+@ public
+kernel loss(tensor<f32, [2, 2]> logits, tensor<f32, [2, 2]> targets) → f32 {
+    return logits.cross_entropy(targets)
+}
+
+main {
+    let tensor<f32, [2, 2]> logits ← [[0.0, 0.0], [0.0, 0.0]] ↦ tensor<f32, [2, 2]>
+    let tensor<f32, [2, 2]> targets ← [[1.0, 0.0], [0.0, 1.0]] ↦ tensor<f32, [2, 2]>
+    let tensor<f32, [2, 2]> masked ← [[0.0, 0.0], [0.0, 0.0]] ↦ tensor<f32, [2, 2]>
+    let f32 got ← loss(logits, targets)
+    let f64 expected ← -(0.5 + 0.0).ln()
+    let _ gradients ← loss_backward(logits, masked, null, 1.0)
+    let tensor<f32, [2, 2]> dx ← gradients[0]
+    console.out ⇇ "§\n"( dx[[0, 0]])
+    console.out ⇇ "§\n"( dx[[0, 1]])
+    console.out ⇇ "§\n"( dx[[1, 0]])
+    console.out ⇇ "§\n"( dx[[1, 1]])
+
+    let _ unmasked_gradients ← loss_backward(logits, targets, null, 1.0)
+    let tensor<f32, [2, 2]> unmasked_dx ← unmasked_gradients[0]
+
+    if ((unmasked_dx[[0, 0]] ↦ f64) + 0.25).abs() ≺ 0.00001 and ((unmasked_dx[[0, 1]] ↦ f64) - 0.25).abs() ≺ 0.00001 and ((unmasked_dx[[1, 0]] ↦ f64) - 0.25).abs() ≺ 0.00001 and ((unmasked_dx[[1, 1]] ↦ f64) + 0.25).abs() ≺ 0.00001 {
+        console.out ⇇ "§\n"( "gradient ok")
+    } else {
+        console.out ⇇ "§\n"( "wrong gradient")
+    }
+
+    if ((got ↦ f64) - expected).abs() ≺ 0.00001 {
+        console.out ⇇ "§\n"( "ok")
+    } else {
+        console.out ⇇ "§\n"( "wrong loss")
+    }
+}
+
++++ text stdout
+0.25
+0.25
+0.25
+0.25
+gradient ok
+ok

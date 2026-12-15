@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/lower/signed_pattern_test.rs::elige_rejects_negation_over_a_non_number"
+locale = "la"
+diagnostics = ["E0616"]
+
++++ faber
+incipit {
+    sit bivalens b ← verum
+
+    elige b {
+        casu -verum { tacet }
+        ceterum { tacet }
+    }
+}

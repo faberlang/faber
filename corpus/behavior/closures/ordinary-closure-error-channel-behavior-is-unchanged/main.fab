@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::ordinary_closure_error_channel_behavior_is_unchanged"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio guard(numerus value) → numerus ⇥ textus {
+    redde value
+}
+
+functio take() → vacuum {
+    sit _ plain ← functio (numerus value) → numerus ⇥ textus {
+        si value ≻ 3 {
+            iace "too big"
+        }
+
+        redde value
+    }
+    tacet
+}

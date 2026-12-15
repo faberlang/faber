@@ -1,0 +1,219 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+import from "norma:kernel"
+
+# A1 ladder, the rungs that run on Metal today: residual add, f32 GEMV
+# (`weights [N, K] ⋅ input [K]`, the SmolLM2 projection shape), row softmax,
+# and three lane-form kernels: SwiGLU gate, embedding gather, rotary pairs.
+# A lane kernel's domain is its FIRST read tensor (kernel_plan LaneGrid).
+#
+#   faber run --device metal radix/corpus/acceptance/a1-rungs
+#   faber run --device cpu   radix/corpus/acceptance/a1-rungs
+#
+# Oracle (acceptance, self-checking): the program recomputes every kernel
+# result on the host in f64 and counts the elements whose kernel value lies
+# outside `abs(got - want) <= kernel.ATOL + kernel.RTOL * abs(want)`, the kernel tolerance (`norma:kernel`). A kernel rounds f32 after every operation, may fuse a multiply into
+# an add and may reorder a reduction, so its last bits differ from the host's
+# and the result is judged within tolerance, never byte for byte. The `+++ text
+# stdout` section below is the expected verdict, the same on every device.
+@ public
+kernel residual_add(tensor<f32, [2, 8]> a, tensor<f32, [2, 8]> b) → tensor<f32, [2, 8]> {
+    return a + b
+}
+
+@ public
+kernel gemv(tensor<f32, [16, 8]> w, tensor<f32, [8]> x, mut tensor<f32, [16]> o) → void {
+    o ⇇ w ⋅ x
+}
+
+@ public
+kernel softmax_rows(tensor<f32, [2, 8]> s) → tensor<f32, [2, 8]> {
+    return s.softmax()
+}
+
+@ public
+kernel swiglu_lane(tensor<f32, [2, 8]> g, tensor<f32, [2, 8]> u, mut tensor<f32, [2, 8]> o) → void {
+    for from g at [i, j] thread lane let v {
+        o[[i, j]] ← v / (1.0 + (0.0 - v).exp()) * u[[i, j]]
+    }
+}
+
+@ public
+kernel gather_lane(tensor<f32, [4, 8]> dom, tensor<f32, [6, 8]> t, tensor<i32, [4]> ids, mut tensor<f32, [4, 8]> o) → void {
+    for from dom at [i, j] thread lane let v {
+        o[[i, j]] ← t[[ids[i] % 6, j]]
+    }
+}
+
+@ public
+kernel rope_lane(tensor<f32, [2, 8]> x, mut tensor<f32, [2, 8]> o) → void {
+    for from x at [i, j] thread lane let v {
+        let i32 ii ← i
+        let i32 pair ← j / 2
+        let f32 ang ← (ii ↦ f32) * (0.5 / ((pair + 1) ↦ f32))
+        let f32 c ← ang.cos()
+        let f32 s ← ang.sin()
+
+        if j % 2 ≡ 0 {
+            o[[i, j]] ← v * c - x[[i, pair * 2 + 1]] * s
+        }
+        else {
+            o[[i, j]] ← x[[i, pair * 2]] * s + v * c
+        }
+    }
+}
+
+fn outside(f64 got, f64 want) → int {
+    if (got - want).abs() ≻ kernel.ATOL + kernel.RTOL * want.abs() then return 1
+
+    return 0
+}
+
+fn grid(int i, int j) → f64 {
+    return ((i * 7 + j * 3) % 11 ↦ f64) * 0.25 - 1.0
+}
+
+fn grid_next(int i, int j) → f64 {
+    return ((i * 7 + j * 3 + 1) % 11 ↦ f64) * 0.25 - 1.0
+}
+
+fn vec_at(int j) → f64 {
+    return ((j * 3 + 1) % 11 ↦ f64) * 0.25 - 1.0
+}
+
+fn softmax_at(int i, int j) → f64 {
+    mut f64 top ← grid(i, 0)
+
+    for exclusive 8 let k {
+        if grid(i, k) ≻ top {
+            top ← grid(i, k)
+        }
+    }
+
+    mut f64 total ← 0.0
+
+    for exclusive 8 let k {
+        total ← total + (grid(i, k) - top).exp()
+    }
+
+    return (grid(i, j) - top).exp() / total
+}
+
+fn rope_at(int i, int j) → f64 {
+    let int pair ← j / 2
+    let f64 ang ← (i ↦ f64) * (0.5 / ((pair + 1) ↦ f64))
+    let f64 c ← ang.cos()
+    let f64 s ← ang.sin()
+
+    if j % 2 ≡ 0 then return grid(i, j) * c - grid(i, pair * 2 + 1) * s
+
+    return grid(i, pair * 2) * s + grid(i, j) * c
+}
+
+main {
+    mut tensor<f32, [2, 8]> a ← tf32[2, 8] {}
+    mut tensor<f32, [2, 8]> b ← tf32[2, 8] {}
+    mut tensor<f32, [16, 8]> w ← tf32[16, 8] {}
+    mut tensor<f32, [8]> x ← tf32[8] {}
+
+    for exclusive 2 let i {
+        for exclusive 8 let j {
+            a[[i, j]] ← grid(i, j) ↦ f32
+            b[[i, j]] ← grid_next(i, j) ↦ f32
+        }
+    }
+
+    for exclusive 16 let i {
+        for exclusive 8 let j {
+            w[[i, j]] ← grid(i, j) ↦ f32
+        }
+    }
+
+    for exclusive 8 let j {
+        x[j] ← vec_at(j) ↦ f32
+    }
+
+    mut tensor<f32, [2, 8]> sum ← tf32[2, 8] {}
+    mut tensor<f32, [16]> o ← tf32[16] {}
+    mut tensor<f32, [2, 8]> p ← tf32[2, 8] {}
+    sum ← residual_add(a, b)
+    gemv(w, x, mut o)
+    p ← softmax_rows(a)
+    mut tensor<f32, [2, 8]> sw ← tf32[2, 8] {}
+    swiglu_lane(a, b, mut sw)
+    mut tensor<f32, [6, 8]> table ← tf32[6, 8] {}
+
+    for exclusive 6 let i {
+        for exclusive 8 let j {
+            table[[i, j]] ← ((i * 10 + j) ↦ f64) * 0.5 ↦ f32
+        }
+    }
+
+    mut tensor<f32, [4, 8]> dom ← tf32[4, 8] {}
+    mut tensor<i32, [4]> ids ← tensor<i32, [4]> {}
+
+    for exclusive 4 let q {
+        ids[q] ← (q * 5 + 1) % 6 ↦ i32
+    }
+
+    mut tensor<f32, [4, 8]> rows ← tf32[4, 8] {}
+    gather_lane(dom, table, ids, mut rows)
+    mut tensor<f32, [2, 8]> rot ← tf32[2, 8] {}
+    rope_lane(a, mut rot)
+
+    mut int bad_sum ← 0
+    mut int bad_softmax ← 0
+    mut int bad_swiglu ← 0
+    mut int bad_rope ← 0
+
+    for exclusive 2 let i {
+        for exclusive 8 let j {
+            let f64 u ← grid(i, j)
+            let f64 v ← grid_next(i, j)
+            bad_sum ← bad_sum + outside(sum[[i, j]] ↦ f64, u + v)
+            bad_softmax ← bad_softmax + outside(p[[i, j]] ↦ f64, softmax_at(i, j))
+            bad_swiglu ← bad_swiglu + outside(sw[[i, j]] ↦ f64, u / (1.0 + (0.0 - u).exp()) * v)
+            bad_rope ← bad_rope + outside(rot[[i, j]] ↦ f64, rope_at(i, j))
+        }
+    }
+
+    mut int bad_gemv ← 0
+
+    for exclusive 16 let i {
+        mut f64 dot ← 0.0
+
+        for exclusive 8 let j {
+            dot ← dot + grid(i, j) * vec_at(j)
+        }
+
+        bad_gemv ← bad_gemv + outside(o[i] ↦ f64, dot)
+    }
+
+    mut int bad_gather ← 0
+
+    for exclusive 4 let i {
+        for exclusive 8 let j {
+            let int src ← (i * 5 + 1) % 6
+            bad_gather ← bad_gather + outside(rows[[i, j]] ↦ f64, ((src * 10 + j) ↦ f64) * 0.5)
+        }
+    }
+
+    console.out ⇇ "§\n"( "residual_add_outside_tolerance §"(bad_sum))
+    console.out ⇇ "§\n"( "gemv_outside_tolerance §"(bad_gemv))
+    console.out ⇇ "§\n"( "softmax_outside_tolerance §"(bad_softmax))
+    console.out ⇇ "§\n"( "swiglu_outside_tolerance §"(bad_swiglu))
+    console.out ⇇ "§\n"( "gather_outside_tolerance §"(bad_gather))
+    console.out ⇇ "§\n"( "rope_outside_tolerance §"(bad_rope))
+}
+
++++ text stdout
+residual_add_outside_tolerance 0
+gemv_outside_tolerance 0
+softmax_outside_tolerance 0
+swiglu_outside_tolerance 0
+gather_outside_tolerance 0
+rope_outside_tolerance 0

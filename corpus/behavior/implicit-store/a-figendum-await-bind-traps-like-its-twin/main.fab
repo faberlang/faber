@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/radix-module/src/mir/implicit_store_test.rs::a_await_const_await_bind_traps_like_its_twin"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "300 does not fit in `u8` (await-binding `v`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# An immutable await-bind narrows at the store.
+functio fetch(numerus n) fiet → numerus {
+    redde n
+}
+
+incipit fiet {
+    sit u8 v ↢ fetch(300)
+    console.out ⇇ "§\n"(v)
+}

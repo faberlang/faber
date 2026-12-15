@@ -1,0 +1,96 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A cursor saved to disk resumes at the same next window, and a failed read
+# loads as none. The load returns an optional cursor: the struct literal and
+# the parse result cross the optional return boundary, while the catch arm
+# returns null directly.
+class Cursor {
+    let string corpus
+    let int window
+}
+
+union ReadError {
+    Missing {
+        string message
+    }
+}
+
+fn read_text(string path) → string ⇥ ReadError {
+    require path ≢ "" throw variant Missing { message = "missing" }
+    return path
+}
+
+fn write_text_impl(string path, string wire) → none ⇥ ReadError {
+    require path ≢ "" throw variant Missing { message = "missing" }
+    let _ written ← wire
+}
+
+fn write_text(string path, string wire) → none ⇥ ReadError {
+    return write_text_impl(path, wire)
+}
+
+fn parse(string wire) → Cursor ∪ none {
+    if wire ≡ "" then return null
+
+    return Cursor { corpus = wire, window = 1 }
+}
+
+fn save(string path, Cursor cursor) → bool {
+    do {
+        write_text(path, cursor.corpus)
+    }
+    catch err {
+        return false
+    }
+
+    return true
+}
+
+fn load(string path) → Cursor ∪ none {
+    mut string wire ← ""
+
+    do {
+        wire ← read_text(path)
+    }
+    catch err {
+        return null
+    }
+
+    return parse(wire)
+}
+
+main {
+    let Cursor cursor ← Cursor { corpus = "lm-cursor-v1", window = 2 }
+    console.out ⇇ "§\n"(save("cursor.tmp", cursor))
+    let Cursor ∪ none found ← load("lm-cursor-v1")
+
+    if found ⊨ none {
+        console.out ⇇ "§\n"("none")
+    }
+    else {
+        console.out ⇇ "§\n"(found.corpus)
+    }
+
+    console.out ⇇ "§\n"(save("", cursor))
+    let Cursor ∪ none missing ← load("")
+
+    if missing ⊨ none {
+        console.out ⇇ "§\n"("none")
+    }
+    else {
+        console.out ⇇ "§\n"(missing.corpus)
+    }
+}
+
++++ text stdout
+true
+lm-cursor-v1
+false
+none

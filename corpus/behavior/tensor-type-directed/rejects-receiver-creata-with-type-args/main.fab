@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_type_directed_test.rs::rejects_receiver_creata_with_type_args"
+locale = "la"
+diagnostics = ["E1283"]
+
++++ faber
+incipit {
+  sit tf32[] seed ← vacua
+  sit _ grid ← seed.creata<tf32[2, 2]>(0.0)
+}

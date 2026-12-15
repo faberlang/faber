@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A compositional bound that lands negative still evaluates every operand
+# once at entry and yields the operator's identity: the reduction is empty.
+fn left() → int {
+    console.out ⇇ "§\n"("left")
+    return -3
+}
+
+fn right() → int {
+    console.out ⇇ "§\n"("right")
+    return 0
+}
+
+main {
+    console.out ⇇ "§\n"(reduce via sum exclusive (left() + right()))
+}
+
++++ text stdout
+left
+right
+0

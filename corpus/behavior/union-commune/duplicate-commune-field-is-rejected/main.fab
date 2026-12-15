@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_commune_test.rs::duplicate_commune_field_is_rejected"
+locale = "la"
+diagnostics = ["E0558"]
+
++++ faber
+discretio ShapeError {
+    @ commune
+    textus message
+    @ commune
+    textus message
+
+    Incompatible
+}

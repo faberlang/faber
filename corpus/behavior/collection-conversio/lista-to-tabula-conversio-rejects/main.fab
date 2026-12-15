@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::lista_to_tabula_conversio_rejects"
+locale = "la"
+diagnostics = ["E1380"]
+
++++ faber
+incipit { sit _ m ← [1, 2] ↦ tabula<textus, numerus> }

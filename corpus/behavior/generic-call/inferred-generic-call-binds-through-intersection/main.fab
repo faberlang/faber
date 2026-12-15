@@ -1,0 +1,37 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_call_test.rs::inferred_generic_call_binds_through_intersection"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+implendum Nomen {
+    functio nomen() → textus
+}
+
+implendum Salutans {
+    functio saluta() → textus
+}
+
+genus Civis implet Nomen, Salutans {
+    functio nomen() → textus {
+        redde "civis"
+    }
+
+    functio saluta() → textus {
+        redde "salve"
+    }
+}
+
+functio peek<T>(T ∩ Nomen x) → numerus {
+    redde 0
+}
+
+functio caller_inter(Nomen ∩ Salutans ns) → numerus {
+    redde peek(ns)
+}
+
+functio caller_genus(Civis c) → numerus {
+    redde peek(c)
+}

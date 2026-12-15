@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Each independently typed tensor supplies its own row-major flatten carrier.
+main {
+    mut tensor<i32, [2, 3]> xs ← ti32[2, 3] {}
+    mut tensor<i64, [2, 3]> ys ← ti64[2, 3] {}
+
+    for exclusive 2 let i {
+        for exclusive 3 let j {
+            xs[[i, j]] ← (i ↦ i8) * (10 ↦ i8) + (j ↦ i8)
+            ys[[i, j]] ← (100 ↦ i64) + (i ↦ i64) * (10 ↦ i64) + (j ↦ i64)
+        }
+    }
+
+    for from xs with ys let x with y {
+        console.out ⇇ "§ §\n"("§"(x), "§"(y))
+    }
+}
+
++++ text stdout
+0 100
+1 101
+2 102
+10 110
+11 111
+12 112

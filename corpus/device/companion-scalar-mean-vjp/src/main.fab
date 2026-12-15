@@ -1,0 +1,45 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Scalar-mean tails in generated backward companions: each loss ends in a
+# scalar mean over a computed tensor, and the companion lowers the scalar
+# reduction together with what follows it.
+
+# The tail multiplies the mean by a literal. With cotangent 1 the scaled mean
+# spreads G = 0.5 / 4 = 0.125 over the four elements, so dX = G · Y and
+# dY = G · X.
+@ radix { lane = "air" }
+@ radix backward "scaled_loss_backward"
+@ public
+kernel scaled_loss(tensor<f32, [2, 2]> x, tensor<f32, [2, 2]> y) → f32 {
+    let _ product ← x ⊙ y
+    return product.mean() * 0.5
+}
+
+fn check(f32 actual, f32 expected) → void {
+    assert (actual - expected).abs() ≺ 0.00001 panic "scalar-mean VJP oracle mismatch"
+}
+
+main {
+    let list<f32> x_values ← [1.0, 2.0, 3.0, 4.0]
+    let list<f32> y_values ← [2.0, 3.0, 4.0, 5.0]
+    let tensor<f32, [2, 2]> x ← x_values ↦ tensor<f32, [2, 2]>
+    let tensor<f32, [2, 2]> y ← y_values ↦ tensor<f32, [2, 2]>
+    check(scaled_loss(x, y), 5.0)
+    let [scaled_dx, scaled_dy] ← scaled_loss_backward(x, y, null, 1.0)
+    check(scaled_dx[[0, 0]], 0.25)
+    check(scaled_dx[[0, 1]], 0.375)
+    check(scaled_dx[[1, 0]], 0.5)
+    check(scaled_dx[[1, 1]], 0.625)
+    check(scaled_dy[[0, 0]], 0.125)
+    check(scaled_dy[[0, 1]], 0.25)
+    check(scaled_dy[[1, 0]], 0.375)
+    check(scaled_dy[[1, 1]], 0.5)
+    console.out ⇇ "§\n"( "PASS: literal-scaled scalar-mean VJP")
+}
+
++++ text stdout
+PASS: literal-scaled scalar-mean VJP

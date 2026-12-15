@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/return_path_test.rs::accepts_value_discerne_with_catchall_returning"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio saluta(textus lingua) → textus {
+    elige lingua {
+        casu "latina" {
+            redde "Salve"
+        }
+        ceterum {
+            redde "Ave"
+        }
+    }
+}

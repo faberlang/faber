@@ -1,0 +1,304 @@
+//! Six-cell seam matrix: 2 packages × 3 tiers.
+//!
+//! Policy cells prove [`super::importability`] / [`super::violation_issue`].
+//! Integration cells compile a real importer against a real target and assert
+//! `code` / `issue()` / args on every diagnostic.
+
+use super::import_seam::{
+    ISSUE_IMPORT_INTERNA_CROSS_PACKAGE, ISSUE_IMPORT_MODULE_PRIVATE, ImportSeam, Importability, importability,
+    seam_from_flag, violation_issue,
+};
+use crate::diagnostics::{Diagnostic, DiagnosticId};
+use crate::driver::AnalyzeRequest;
+use crate::import_resolve::library_home_test_support;
+use crate::semantic::SemanticErrorKind;
+use crate::semantic::passes::visibility_annotation::VisibilityTier;
+use crate::services::check_diagnostics_for_source_with_locale_pack;
+use crate::test_support::args_have_no_legacy_message;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// The built-in Latin (`la`) reader pack: the canonical surface these tests
+/// are written in.
+fn la_pack() -> crate::locale::LocalePack {
+    crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la"))
+        .expect("installed la pack should load")
+}
+
+fn temp_dir(label: &str) -> (tempfile::TempDir, PathBuf) {
+    let dir = crate::test_support::test_temp_dir(&format!("import-seam-{label}"));
+    let path = dir.path().to_path_buf();
+    (dir, path)
+}
+
+struct LibraryHomeGuard {
+    previous: Option<PathBuf>,
+}
+
+impl LibraryHomeGuard {
+    fn set(home: &Path) -> Self {
+        let previous = library_home_test_support::set_thread_library_home(Some(home.to_path_buf()));
+        Self { previous }
+    }
+}
+
+impl Drop for LibraryHomeGuard {
+    fn drop(&mut self) {
+        library_home_test_support::set_thread_library_home(self.previous.take());
+    }
+}
+
+fn write_lib_manifest(root: &Path, name: &str) {
+    fs::create_dir_all(root.join("src")).expect("src");
+    fs::write(
+        root.join("faber.toml"),
+        format!(
+            r#"[package]
+name = "{name}"
+[library]
+provider = "{name}"
+[paths]
+source = "src"
+[build]
+kind = "lib"
+targets = ["rust"]
+"#
+        ),
+    )
+    .expect("manifest");
+}
+
+const TARGET_SOURCE: &str = r"
+@ publica
+functio aperta() → vacuum {
+}
+
+@ interna
+functio clausa() → vacuum {
+}
+
+@ privata
+functio secretum() → vacuum {
+}
+
+functio occultum() → vacuum {
+}
+";
+
+const CONSUMER_TEMPLATE: &str = r#"
+importa ex "{import}" {binding}
+incipit {{
+  {binding}.{member}()
+}}
+"#;
+
+fn write_target_lib(root: &Path, file_stem: &str) {
+    fs::write(root.join("src").join(format!("{file_stem}.fab")), TARGET_SOURCE).expect("lib");
+}
+
+fn consumer_source(import: &str, binding: &str, member: &str) -> String {
+    CONSUMER_TEMPLATE
+        .replace("{import}", import)
+        .replace("{binding}", binding)
+        .replace("{member}", member)
+}
+
+fn expect_structured(diag: &Diagnostic, id: DiagnosticId, name: &str) {
+    assert_eq!(diag.diagnostic_id, Some(id), "diagnostic_id: {diag:?}");
+    assert!(
+        diag.args
+            .iter()
+            .any(|arg| arg.name == "name" && arg.value == name),
+        "name arg {name}: {diag:?}"
+    );
+    assert!(
+        args_have_no_legacy_message(&diag.args),
+        "seam diagnostic must not choose prose at emit site: {diag:?}"
+    );
+}
+
+fn find_id(diagnostics: &[Diagnostic], id: DiagnosticId) -> &Diagnostic {
+    diagnostics
+        .iter()
+        .find(|diag| diag.diagnostic_id == Some(id))
+        .unwrap_or_else(|| panic!("missing {id:?}: {diagnostics:?}"))
+}
+
+// ──── Policy matrix (2 seams × 3 tiers) ────
+
+#[test]
+fn seam_matrix_policy_six_cells() {
+    let cells = [
+        (
+            Some(VisibilityTier::Public),
+            ImportSeam::SamePackage,
+            Importability::Allowed,
+            None,
+        ),
+        (
+            Some(VisibilityTier::Internal),
+            ImportSeam::SamePackage,
+            Importability::Allowed,
+            None,
+        ),
+        (
+            Some(VisibilityTier::Private),
+            ImportSeam::SamePackage,
+            Importability::ModulePrivate,
+            Some(ISSUE_IMPORT_MODULE_PRIVATE),
+        ),
+        (
+            Some(VisibilityTier::Public),
+            ImportSeam::CrossPackage,
+            Importability::Allowed,
+            None,
+        ),
+        (
+            Some(VisibilityTier::Internal),
+            ImportSeam::CrossPackage,
+            Importability::InternalCrossPackage,
+            Some(ISSUE_IMPORT_INTERNA_CROSS_PACKAGE),
+        ),
+        (
+            Some(VisibilityTier::Private),
+            ImportSeam::CrossPackage,
+            Importability::ModulePrivate,
+            Some(ISSUE_IMPORT_MODULE_PRIVATE),
+        ),
+    ];
+    for (tier, seam, expected, issue) in cells {
+        assert_eq!(importability(tier, seam), expected, "importability {tier:?} {seam:?}");
+        assert_eq!(violation_issue(tier, seam), issue, "issue {tier:?} {seam:?}");
+    }
+}
+
+#[test]
+fn unmarked_name_is_module_private() {
+    assert_eq!(
+        importability(Some(VisibilityTier::Private), ImportSeam::SamePackage),
+        Importability::ModulePrivate
+    );
+    assert_eq!(importability(None, ImportSeam::SamePackage), Importability::Missing);
+}
+
+#[test]
+fn same_package_root_is_same_seam() {
+    let (_td, root) = temp_dir("seam-root");
+    write_lib_manifest(&root, "probe");
+    write_target_lib(&root, "probe");
+    let from = root.join("src/consumer.fab");
+    let target = root.join("src/probe.fab");
+    fs::write(&from, "importa ex \"./probe\" probe\n").expect("consumer");
+    let session = crate::driver::Session::new(crate::driver::Config::default().with_latin_locale());
+    assert!(crate::import_resolve::same_package(&session, &from, &target));
+    assert_eq!(seam_from_flag(true), ImportSeam::SamePackage);
+}
+
+#[test]
+fn different_package_roots_are_cross_seam() {
+    let (_td, home) = temp_dir("cross-root");
+    let probe = home.join("probe");
+    write_lib_manifest(&probe, "probe");
+    write_target_lib(&probe, "probe");
+    let app = home.join("app.fab");
+    fs::write(&app, "importa ex \"probe:probe\" probe\n").expect("app");
+    let session = crate::driver::Session::new(crate::driver::Config::default().with_latin_locale());
+    assert!(!crate::import_resolve::same_package(
+        &session,
+        &app,
+        &probe.join("src/probe.fab")
+    ));
+    assert_eq!(seam_from_flag(false), ImportSeam::CrossPackage);
+}
+
+// ──── Integration matrix ────
+
+fn check_same_package(member: &str) -> crate::services::CheckDiagnosticsResult {
+    let (_td, root) = temp_dir(&format!("same-{member}"));
+    write_lib_manifest(&root, "probe");
+    write_target_lib(&root, "probe");
+    let consumer = root.join("src/consumer.fab");
+    fs::write(&consumer, consumer_source("./probe", "probe", member)).expect("consumer");
+    let source = fs::read_to_string(&consumer).expect("read");
+    check_diagnostics_for_source_with_locale_pack(
+        &consumer.display().to_string(),
+        &source,
+        false,
+        Some(&la_pack()),
+        None,
+    )
+}
+
+fn check_cross_package(member: &str) -> crate::services::CheckDiagnosticsResult {
+    let (_td, home) = temp_dir(&format!("cross-{member}"));
+    let probe = home.join("probe");
+    write_lib_manifest(&probe, "probe");
+    write_target_lib(&probe, "probe");
+    let app = home.join("app.fab");
+    fs::write(&app, consumer_source("probe:probe", "probe", member)).expect("app");
+    let source = fs::read_to_string(&app).expect("read");
+    let _guard = LibraryHomeGuard::set(&home);
+    check_diagnostics_for_source_with_locale_pack(&app.display().to_string(), &source, false, Some(&la_pack()), None)
+}
+
+#[test]
+fn same_package_public_resolves() {
+    let result = check_same_package("aperta");
+    assert!(result.success, "same-package @ publica must resolve: {:?}", result.diagnostics);
+}
+
+#[test]
+fn same_package_internal_resolves() {
+    let result = check_same_package("clausa");
+    assert!(result.success, "same-package @ interna must resolve: {:?}", result.diagnostics);
+}
+
+#[test]
+fn same_package_private_errors() {
+    let result = check_same_package("secretum");
+    assert!(!result.success, "same-package @ privata must error: {:?}", result.diagnostics);
+    let diag = find_id(&result.diagnostics, DiagnosticId::ImportModulePrivate);
+    expect_structured(diag, DiagnosticId::ImportModulePrivate, "secretum");
+}
+
+#[test]
+fn same_package_unmarked_errors() {
+    let result = check_same_package("occultum");
+    assert!(
+        !result.success,
+        "same-package unmarked name must error: {:?}",
+        result.diagnostics
+    );
+    let diag = find_id(&result.diagnostics, DiagnosticId::ImportModulePrivate);
+    expect_structured(diag, DiagnosticId::ImportModulePrivate, "occultum");
+}
+
+#[test]
+fn cross_package_public_resolves() {
+    let result = check_cross_package("aperta");
+    assert!(result.success, "cross-package @ publica must resolve: {:?}", result.diagnostics);
+}
+
+#[test]
+fn cross_package_internal_errors() {
+    let result = check_cross_package("clausa");
+    assert!(!result.success, "cross-package @ interna must error: {:?}", result.diagnostics);
+    let diag = find_id(&result.diagnostics, DiagnosticId::ImportInternalCrossPackage);
+    expect_structured(diag, DiagnosticId::ImportInternalCrossPackage, "clausa");
+}
+
+#[test]
+fn cross_package_private_errors() {
+    let result = check_cross_package("secretum");
+    assert!(!result.success, "cross-package @ privata must error: {:?}", result.diagnostics);
+    let diag = find_id(&result.diagnostics, DiagnosticId::ImportModulePrivate);
+    expect_structured(diag, DiagnosticId::ImportModulePrivate, "secretum");
+}
+
+#[test]
+fn diagnostic_kind_is_import_not_found() {
+    assert_eq!(
+        crate::diagnostics::semantic_spec(SemanticErrorKind::ImportAbsent).code,
+        "SEM006"
+    );
+}

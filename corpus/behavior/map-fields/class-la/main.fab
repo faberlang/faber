@@ -1,0 +1,34 @@
++++ toml
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+genus Par {
+    sit numerus a
+    sit numerus b
+}
+
+functio copia(Par p) → Par {
+    redde mapa ex p sit x { redde x }
+}
+
+functio converte(Par p) → ratio<a: textus, b: textus> {
+    redde mapa ex p sit x → textus { redde "campus" }
+}
+
+incipit {
+    sit Par p ← Par { a = 1, b = 2 }
+    sit Par q ← copia(p)
+    console.out ⇇ "§\n"(q.a)
+    console.out ⇇ "§\n"(q.b)
+    console.out ⇇ "§\n"(converte(p))
+}
+
++++ text stdout
+1
+2
+{ a = "campus", b = "campus" }

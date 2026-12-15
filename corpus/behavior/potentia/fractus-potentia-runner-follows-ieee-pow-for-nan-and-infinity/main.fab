@@ -1,0 +1,49 @@
++++ toml
+origin = "crates/radix-module/src/mir/potentia_test.rs::fractus_potentia_runner_follows_ieee_pow_for_nan_and_infinity"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit fractus n ← NaN
+    sit fractus one ← 1.0
+    sit fractus minus_one ← -1.0
+    sit fractus two ← 2.0
+    sit fractus half ← 0.5
+    sit fractus ten ← 10.0
+    sit fractus neg_inf ← -∞
+    console.out ⇇ "§\n"(n.power(0.0))
+    console.out ⇇ "§\n"(one.power(NaN))
+    console.out ⇇ "§\n"(two.power(NaN))
+    console.out ⇇ "§\n"(n.power(2.0))
+    console.out ⇇ "§\n"(minus_one.power(∞))
+    console.out ⇇ "§\n"(two.power(∞))
+    console.out ⇇ "§\n"(two.power(-∞))
+    console.out ⇇ "§\n"(half.power(∞))
+    console.out ⇇ "§\n"(neg_inf.power(3.0))
+    console.out ⇇ "§\n"(neg_inf.power(-3.0))
+    console.out ⇇ "§\n"(neg_inf.power(2.0))
+    console.out ⇇ "§\n"(ten.power(400.0))
+    console.out ⇇ "§\n"(ten.power(-400.0))
+    console.out ⇇ "§\n"(two.power(1e308))
+}
+
++++ text stdout
+1.0
+1.0
+NaN
+NaN
+1.0
+inf
+0.0
+0.0
+-inf
+-0.0
+inf
+inf
+0.0
+inf

@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/sink_into_test.rs::rule8_a_set_receiver_sinks_its_element_without_a_contract_declaration"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    mut set<string> xs ← []
+    xs ⇇ "x"
+}

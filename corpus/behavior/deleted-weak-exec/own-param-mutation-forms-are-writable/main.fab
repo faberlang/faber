@@ -1,0 +1,66 @@
++++ toml
+origin = "crates/radix-hir-rust/src/own_param_writable_emit_test.rs::own_param_mutation_forms_bind_mut"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Every mutation form on a own parameter writes the callee's own value:
+# a method call, a class method call, a field write, a whole reassignment and
+# an element write.
+class Cell {
+    mut int n = 0
+
+    fn bump() → void {
+        self.n ← 3
+    }
+}
+
+fn method(own list<int> xs) → int {
+    xs.append(9)
+    return xs.length()
+}
+
+fn class_method(own Cell c) → int {
+    c.bump()
+    return c.n
+}
+
+fn field(own Cell c) → int {
+    c.n ← 5
+    return c.n
+}
+
+fn reassign(own list<int> xs) → int {
+    xs ← [1, 2]
+    return xs.length()
+}
+
+fn element(own list<int> xs) → int {
+    xs[0] ← 7
+    return xs[0]
+}
+
+fn reads(own list<int> xs) → int {
+    return xs.length()
+}
+
+main {
+    console.out ⇇ "§\n"(method(own [1, 2, 3]))
+    console.out ⇇ "§\n"(class_method(own Cell {}))
+    console.out ⇇ "§\n"(field(own Cell {}))
+    console.out ⇇ "§\n"(reassign(own [4]))
+    console.out ⇇ "§\n"(element(own [0, 0]))
+    console.out ⇇ "§\n"(reads(own [1, 2]))
+}
+
++++ text stdout
+4
+3
+5
+2
+7
+2

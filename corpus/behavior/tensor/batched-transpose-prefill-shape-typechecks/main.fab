@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_index_test.rs::batched_transpose_prefill_shape_typechecks"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio key_transpose_prefill(tensor<f32, [5, 36, 64]> keys) → tensor<f32, [5, 64, 36]> {
+    redde keys.transpose().materialize()
+}
+
+console.out ⇇ "§\n"("batched transpose prefill body ok")

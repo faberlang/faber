@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+diagnostics = ["E0411"]
+
++++ faber
+@ cli { name = "demo" }
+@ option verbose brevis "v"
+main args args {}

@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/air_purity_test.rs::accepts_tensor_arithmetic_glyphs_on_tensor_receivers"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ radix { lane = "air" }
+functio combine(tf32[2, 2] x, tf32[2, 2] y) → tf32[2, 2] {
+    redde (x + y) ⊙ y
+}

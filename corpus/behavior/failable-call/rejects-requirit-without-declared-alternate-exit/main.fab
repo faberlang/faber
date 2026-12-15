@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck_test.rs::rejects_requirit_without_declared_alternate_exit"
+locale = "la"
+diagnostics = ["E0889"]
+
++++ faber
+functio f() → numerus {
+  requirit verum iace "bad"
+  redde 1
+}

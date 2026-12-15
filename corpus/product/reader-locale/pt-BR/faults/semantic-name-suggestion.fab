@@ -1,0 +1,11 @@
++++ toml
+locale = "pt-BR"
+
++++ faber
+importe de "norma:console"
+
+# Fault: undeclared spelling of an accented/similar name (LOCALE002 suggestion).
+principal {
+  seja texto número ← "Tchau!"
+  console.out ⇇ "§\n"( numero)
+}

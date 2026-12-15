@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
++++ faber
+fn run() → int {
+    let () → int a ← fn () → int {
+        do all {
+            return 1
+        }
+    }
+    let () → int b ← fn () → int {
+        do batch {
+            return 2
+        }
+    }
+    let () → int c ← fn () → int {
+        do eligible {
+            return 3
+        }
+    }
+    return a() + b() + c()
+}
+
+main {
+    print run()
+}

@@ -1,0 +1,53 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = false
+
++++ faber
+importa ex "norma:console"
+
+functio fetch(bivalens fail) fiet → numerus ⇥ textus {
+    console.out ⇇ "body\n"
+
+    si fail { iace "bad" }
+
+    redde 42
+}
+
+functio store(bivalens fail) → fiet<numerus ⇥ textus> {
+    redde fetch(fail)
+}
+
+functio flag(bivalens fail) → bivalens {
+    console.out ⇇ "arg\n"
+    redde fail
+}
+
+functio consume(fiet<numerus ⇥ textus> pending) fiet → numerus ⇥ textus {
+    console.out ⇇ "consume\n"
+    sit numerus value ↢ pending
+    redde value
+}
+
+incipit fiet {
+    fac {
+        sit numerus value ↢ consume(fetch(flag(falsum)))
+        console.out ⇇ "ok:§\n"(value)
+    } cape err { console.out ⇇ "unexpected:§\n"(err) }
+
+    fac {
+        sit numerus value ↢ consume(fetch(flag(verum)))
+        console.out ⇇ "unexpected:§\n"(value)
+    } cape err { console.out ⇇ "err:§\n"(err) }
+}
+
++++ text stdout
+arg
+consume
+body
+ok:42
+arg
+consume
+body
+err:bad

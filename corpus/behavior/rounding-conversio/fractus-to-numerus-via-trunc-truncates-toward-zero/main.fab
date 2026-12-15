@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::conversio_tests::fractus_to_numerus_truncates_without_failing"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# `fractus ↦ numerus via trunc` is a non-fallible truncation toward zero:
+# 1.9 becomes 1, with no `⊥` arm and no rounding.
+incipit {
+    sit numerus v ← 1.9 ↦ numerus via trunc
+    console.out ⇇ "§\n"(v)
+}
+
++++ text stdout
+1

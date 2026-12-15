@@ -1,0 +1,36 @@
++++ toml
+origin = "crates/radix-semantic/src/lower/size_decl_test.rs::assoc_size_owner_param_resolution_forwards_the_supply"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A genus forwards a contract row to its own size parameter: the supply
+# is checked once at the declaration and follows every instantiation.
+implendum Mensuratum {
+    fixum magnitudo N
+    functio lege() → numerus
+}
+
+genus Arca<magnitudo D> implet Mensuratum {
+    varia numerus pondus
+
+    fixum magnitudo N = D
+
+    functio lege() → numerus { redde ego.pondus }
+}
+
+functio lege_arcae(Arca<magnitudo 4> arca) → numerus {
+    redde arca.lege()
+}
+
+incipit {
+    sit Arca<magnitudo 4> arca ← Arca<magnitudo 4> { pondus ← 42 }
+    console.out ⇇ "§\n"(lege_arcae(arca))
+}
+
++++ text stdout
+42

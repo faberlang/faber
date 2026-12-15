@@ -1,0 +1,36 @@
++++ toml
+locale = "en"
+
++++ faber
+class Counter {
+    mut int hits
+    mut string name
+}
+
+fn total(copy Counter c) → int {
+    return c.hits + 1
+}
+
+fn renamed(copy Counter c) → Counter {
+    return c
+}
+
+fn twice(copy Counter c) → int {
+    mut Counter d ← copy c
+    d.hits ← d.hits * 2
+    return d.hits + c.hits
+}
+
+main {
+    mut Counter a ← Counter { hits = 3, name = "a" }
+    print total(copy a)
+    print a.hits
+    print twice(copy a)
+    print a.hits
+    mut Counter b ← renamed(copy a)
+    b.hits ← 40
+    print a.hits
+    print b.hits
+    a.hits ← 8
+    print total(copy a)
+}

@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+diagnostics = ["E0377"]
+
++++ faber
+fn tag<via V>(int x) → int {
+    return x
+}
+
+main {
+    let int x ← tag(1) via sum
+}

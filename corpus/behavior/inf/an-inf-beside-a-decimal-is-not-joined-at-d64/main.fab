@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-module/src/mir/inf_test.rs::an_inf_beside_a_decimal_is_not_joined_at_d64"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit inf huge ← 10 ⇐ 200
+    sit d64 d ← 1.5
+    console.out ⇇ "§\n"(huge ≻ d)
+    console.out ⇇ "§\n"(d ≺ huge)
+    console.out ⇇ "§\n"(huge ≽ 1.5)
+}
+
++++ text stdout
+verum
+verum
+verum

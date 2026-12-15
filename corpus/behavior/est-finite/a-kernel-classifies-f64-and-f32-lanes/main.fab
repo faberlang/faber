@@ -1,0 +1,116 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/est_finite_test.rs::float_classification_methods_typecheck_across_float_widths_and_policies"
+locale = "en"
+
+[case.targets.interpreter]
+engine = "cpu"
+threads = [1, 2, 3, 7, 8]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A kernel lane classifies floats with `.finite()`, `.infinite()`, and `.nan()`
+# at the lane's float width. Lane order: NaN, +inf, -inf, zero, normal, subnormal.
+@ public
+kernel classify64(
+    tensor<f64, [6]> source,
+    mut tensor<i32, [6]> finite,
+    mut tensor<i32, [6]> infinite,
+    mut tensor<i32, [6]> nan_flag
+) → void {
+    for from source at [i] thread lane let value {
+        if value.finite() {
+            finite[[i]] ← 1
+        }
+
+        if value.infinite() {
+            infinite[[i]] ← 1
+        }
+
+        if value.nan() {
+            nan_flag[[i]] ← 1
+        }
+    }
+}
+
+@ public
+kernel classify32(
+    tensor<f32, [6]> source,
+    mut tensor<i32, [6]> finite,
+    mut tensor<i32, [6]> infinite,
+    mut tensor<i32, [6]> nan_flag
+) → void {
+    for from source at [i] thread lane let value {
+        if value.finite() {
+            finite[[i]] ← 1
+        }
+
+        if value.infinite() {
+            infinite[[i]] ← 1
+        }
+
+        if value.nan() {
+            nan_flag[[i]] ← 1
+        }
+    }
+}
+
+main {
+    let f64 zero ← 0.0
+    let f64 tiny ← 1.0e-300
+    let f64 scale ← 1.0e20
+
+    mut tensor<f64, [6]> source64 ← tf64[6] {}
+    source64[[0]] ← zero / zero
+    source64[[1]] ← ∞
+    source64[[2]] ← -∞
+    source64[[3]] ← zero
+    source64[[4]] ← 1.5
+    source64[[5]] ← tiny / scale
+
+    mut tensor<i32, [6]> finite64 ← ti32[6] {}
+    mut tensor<i32, [6]> infinite64 ← ti32[6] {}
+    mut tensor<i32, [6]> nan64 ← ti32[6] {}
+    classify64(source64, mut finite64, mut infinite64, mut nan64)
+
+    let f64 tiny32 ← 1.0e-30
+    let f64 scale32 ← 1.0e10
+
+    mut tensor<f32, [6]> source32 ← tf32[6] {}
+    source32[[0]] ← (zero / zero) ↦ f32
+    source32[[1]] ← ∞
+    source32[[2]] ← -∞
+    source32[[3]] ← 0.0
+    source32[[4]] ← 1.5
+    source32[[5]] ← (tiny32 / scale32) ↦ f32
+
+    mut tensor<i32, [6]> finite32 ← ti32[6] {}
+    mut tensor<i32, [6]> infinite32 ← ti32[6] {}
+    mut tensor<i32, [6]> nan32 ← ti32[6] {}
+    classify32(source32, mut finite32, mut infinite32, mut nan32)
+
+    for exclusive 6 let i {
+        console.out ⇇ "§ § §\n"(finite64[[i]], infinite64[[i]], nan64[[i]])
+    }
+
+    for exclusive 6 let i {
+        console.out ⇇ "§ § §\n"(finite32[[i]], infinite32[[i]], nan32[[i]])
+    }
+}
+
++++ text stdout
+0 0 1
+0 1 0
+0 1 0
+1 0 0
+1 0 0
+1 0 0
+0 0 1
+0 1 0
+0 1 0
+1 0 0
+1 0 0
+1 0 0

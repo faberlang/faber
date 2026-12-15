@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::stepped_range::stepped_range_computed_non_positive_step_dies"
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "interval step must be positive"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut int n ← 1
+    n ← n - 1
+    let string s ← "abc"
+    console.out ⇇ "§\n"(s[0 ‥ 3 step n])
+}
+
++++ text stdout
+
+

@@ -1,0 +1,42 @@
++++ toml
+origin = "crates/radix-module/src/mir/axis_residual_run_test.rs::runtime_shaped_sum_uses_each_callers_extents"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn print_row_sums(tensor<f32, [_, _]> values) → void {
+    console.out ⇇ "§\n"(values.sum(axis 1))
+}
+
+fn print_row_means(tensor<f32, [_, _]> values) → void {
+    console.out ⇇ "§\n"(values.mean(axis 1))
+}
+
+fn print_integer_row_means(tensor<i32, [_, _]> values) → void {
+    console.out ⇇ "§\n"(values.mean(axis 1))
+}
+
+main {
+    let list<f32> values ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let tensor<f32, [2, 3]> first ← values ↦ tensor<f32, [2, 3]>
+    print_row_sums(first)
+    print_row_means(first)
+    let list<i32> integer_values ← [1, 2, 3, 4, 5, 6]
+    let tensor<i32, [2, 3]> integer_grid ← integer_values ↦ tensor<i32, [2, 3]>
+    print_integer_row_means(integer_grid)
+    let list<f32> none ← []
+    let tensor<f32, [0, 5]> empty ← none ↦ tensor<f32, [0, 5]>
+    print_row_sums(empty)
+    print_row_means(empty)
+}
+
++++ text stdout
+[6.0, 15.0]
+[2.0, 5.0]
+[2.0, 5.0]
+[]
+[]

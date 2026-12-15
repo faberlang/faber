@@ -1,0 +1,488 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range", "reverse_range", "range_expr", "reducta_expr", "implied_range_tight"]
+canonical = true
+summary = "Zero-start range loops and reductions use exclusive or inclusive directly in the head."
+syntax = "for exclusive n let i { … }"
+related = ["itera", "range", "exclusive", "inclusive"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let int exclusive_bound ← 5
+    console.out ⇇ "§\n"("exclusive step 2")
+
+    for exclusive exclusive_bound step 2 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    for exclusive -3 step 2 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    let int inclusive_bound ← 4
+    console.out ⇇ "§\n"("inclusive step 2")
+
+    for inclusive inclusive_bound step 2 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    for inclusive -3 step 2 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("exclusive zero")
+
+    for exclusive 0 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    for exclusive 0 step 2 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("inclusive zero")
+
+    for inclusive 0 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    let int zero_bound ← 0
+    console.out ⇇ "§\n"("dynamic exclusive zero")
+
+    for exclusive zero_bound let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("dynamic inclusive zero")
+
+    for inclusive zero_bound let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    let int negative_bound ← -3
+    console.out ⇇ "§\n"("negative exclusive")
+
+    for exclusive negative_bound let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("negative inclusive")
+
+    for inclusive negative_bound let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("literal negative exclusive")
+
+    for exclusive -3 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("literal negative-one inclusive")
+
+    for inclusive -1 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("empty implied ranges with positive steps")
+
+    for exclusive 0 step 2 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    for inclusive 0 step 2 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    for exclusive -3 step 2 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    for inclusive -3 step 2 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("nested negative implied range")
+
+    for exclusive 2, inclusive -1 let i, j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    console.out ⇇ "§\n"("lockstep negative implied range")
+
+    for exclusive 0 with inclusive -1 let i with j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    for exclusive 0 with exclusive 0 let i with j {
+    }
+
+    console.out ⇇ "§\n"("nested implied ranges")
+
+    for exclusive 2, inclusive 1 let i, j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    console.out ⇇ "§\n"("negative nested implied range")
+
+    for exclusive 2, inclusive negative_bound let i, j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    console.out ⇇ "§\n"("lockstep implied ranges")
+
+    for exclusive 2 with inclusive 1 let i with j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    console.out ⇇ "§\n"("mixed-origin stepped lockstep")
+
+    for exclusive 5 step 2 with 0 … 10 step 5 let i with j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    console.out ⇇ "§\n"("nested negative")
+
+    for exclusive -3, inclusive 1 let i, j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    console.out ⇇ "§\n"("lockstep negative")
+
+    for exclusive -3 with inclusive -1 let i with j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    console.out ⇇ "§\n"("nested and lockstep negative implied ranges")
+
+    for exclusive 2, inclusive negative_bound let i, j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    for exclusive 0 with inclusive -1 let i with j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    console.out ⇇ "§\n"("stepped implied bounds")
+
+    for exclusive negative_bound step 2 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    for inclusive negative_bound step 2 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    for exclusive 0 step 2 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    for inclusive 0 step 2 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("inverted explicit")
+
+    for reverse -2 … 0 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    for reverse 0 … 10 step 5 let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    console.out ⇇ "§\n"("inverted lockstep")
+
+    for reverse 0 … 10 step 5 with reverse 1 … 3 let i with j {
+        console.out ⇇ "§ §\n"(i, j)
+    }
+
+    console.out ⇇ "§\n"("reduction bounds")
+
+    console.out ⇇ "§\n"(reduce via sum exclusive 0)
+    console.out ⇇ "§\n"(reduce via sum inclusive 0)
+    console.out ⇇ "§\n"(reduce via sum exclusive -3)
+    console.out ⇇ "§\n"(reduce via sum inclusive -3)
+    console.out ⇇ "§\n"(reduce via count inclusive 0)
+    console.out ⇇ "§\n"(reduce via count exclusive -3)
+    console.out ⇇ "§\n"(reduce via count from 1 ‥ 10 step 2 let k { return true })
+    console.out ⇇ "§\n"(reduce via count reverse -2 … 0 let k { return true })
+    console.out ⇇ "§\n"(reduce via product exclusive -3)
+    console.out ⇇ "§\n"(reduce via product inclusive 0)
+    console.out ⇇ "§\n"(reduce via product exclusive 0)
+    console.out ⇇ "§\n"(reduce via count inclusive -3)
+    console.out ⇇ "§\n"(reduce via max inclusive -3)
+    console.out ⇇ "§\n"(reduce via min exclusive -3)
+    console.out ⇇ "§\n"(reduce via first inclusive -3 let k { return true })
+    console.out ⇇ "§\n"(reduce via first inclusive 0 let k { return true })
+
+    console.out ⇇ "§\n"(reduce via sum exclusive negative_bound)
+    console.out ⇇ "§\n"(reduce via sum inclusive negative_bound)
+    console.out ⇇ "§\n"(reduce via sum exclusive zero_bound)
+    console.out ⇇ "§\n"(reduce via sum inclusive zero_bound)
+    console.out ⇇ "§\n"(reduce via sum exclusive 0 let k {
+        return (k ↦ i32) + 1
+    })
+    console.out ⇇ "§\n"(reduce via sum inclusive negative_bound let k {
+        return (k ↦ i32) + 1
+    })
+    console.out ⇇ "§\n"(reduce via sum exclusive negative_bound let k {
+        return (k ↦ i32) + 1
+    })
+    console.out ⇇ "§\n"(reduce via sum inclusive 0 let k {
+        return (k ↦ i32) + 1
+    })
+    console.out ⇇ "§\n"(reduce via count exclusive zero_bound)
+    console.out ⇇ "§\n"(reduce via count inclusive zero_bound)
+    console.out ⇇ "§\n"(reduce via count inclusive negative_bound)
+    console.out ⇇ "§\n"(reduce via sum inclusive 0 let k {
+        return (k ↦ i32) * 2
+    })
+    console.out ⇇ "§\n"(reduce via all inclusive negative_bound let k {
+        return k ≻ 0
+    })
+    console.out ⇇ "§\n"(reduce via any exclusive negative_bound let k {
+        return k ≻ 0
+    })
+    console.out ⇇ "§\n"(reduce via all exclusive 0 let k {
+        return false
+    })
+    console.out ⇇ "§\n"(reduce via any inclusive 0 let k {
+        return k ≡ 0
+    })
+    console.out ⇇ "§\n"(reduce via first inclusive negative_bound let k {
+        return true
+    })
+    console.out ⇇ "§\n"(reduce via first exclusive 0 let k {
+        return true
+    })
+    console.out ⇇ "§\n"(reduce via first inclusive 0 let k {
+        return k ≡ 0
+    })
+    console.out ⇇ "§\n"(reduce via first inclusive 4 let k {
+        return k ≻ 1
+    })
+    console.out ⇇ "§\n"(reduce via first reverse 1 … 3 let k {
+        return k ≺ 3
+    })
+    console.out ⇇ "§\n"(reduce via sum reverse -2 … 0)
+    console.out ⇇ "§\n"(reduce via sum reverse 1 … 3 step 2)
+    console.out ⇇ "§\n"(reduce via sum inclusive 4 step 2)
+    console.out ⇇ "§\n"(reduce via count exclusive negative_bound step 2)
+    console.out ⇇ "§\n"(reduce via count inclusive negative_bound step 2)
+    console.out ⇇ "§\n"(reduce via count exclusive zero_bound step 2)
+    console.out ⇇ "§\n"(reduce via count inclusive zero_bound step 2)
+
+    console.out ⇇ "§\n"("bodyless negative identities")
+    console.out ⇇ "§\n"(reduce via sum exclusive negative_bound step 2)
+    console.out ⇇ "§\n"(reduce via sum inclusive negative_bound step 2)
+    console.out ⇇ "§\n"(reduce via product exclusive negative_bound step 2)
+    console.out ⇇ "§\n"(reduce via product inclusive negative_bound step 2)
+    console.out ⇇ "§\n"(reduce via count exclusive negative_bound step 2)
+    console.out ⇇ "§\n"(reduce via count inclusive negative_bound step 2)
+    console.out ⇇ "§\n"(reduce via max exclusive negative_bound step 2)
+    console.out ⇇ "§\n"(reduce via max inclusive negative_bound step 2)
+    console.out ⇇ "§\n"(reduce via min exclusive negative_bound step 2)
+    console.out ⇇ "§\n"(reduce via min inclusive negative_bound step 2)
+
+    console.out ⇇ "§\n"("empty reduction body identities")
+    console.out ⇇ "§\n"(reduce via all exclusive negative_bound let k {
+        return false
+    })
+    console.out ⇇ "§\n"(reduce via any inclusive negative_bound let k {
+        return true
+    })
+    console.out ⇇ "§\n"(reduce via first exclusive negative_bound let k {
+        return true
+    })
+    console.out ⇇ "§\n"(reduce via product inclusive negative_bound let k {
+        return (k ↦ i32) + 1
+    })
+    console.out ⇇ "§\n"(reduce via count exclusive negative_bound let k {
+        return k ≻ 0
+    })
+    console.out ⇇ "§\n"(reduce via max exclusive negative_bound let k {
+        return (k ↦ i32) + 1
+    })
+    console.out ⇇ "§\n"(reduce via min inclusive negative_bound let k {
+        return (k ↦ i32) + 1
+    })
+
+    console.out ⇇ "§\n"("empty reduction bodies are not evaluated")
+    console.out ⇇ "§\n"(reduce via sum exclusive negative_bound let k {
+        return 1 / ((k ↦ i32) - (k ↦ i32))
+    })
+    console.out ⇇ "§\n"(reduce via product inclusive negative_bound let k {
+        return 1 / ((k ↦ i32) - (k ↦ i32))
+    })
+    console.out ⇇ "§\n"(reduce via sum inclusive 0 let k {
+        return 1 / ((k ↦ i32) + 1)
+    })
+
+    console.out ⇇ "§\n"("dynamic reduction bodies")
+    console.out ⇇ "§\n"(reduce via sum exclusive zero_bound let k {
+        return (k ↦ i32) + 1
+    })
+    console.out ⇇ "§\n"(reduce via sum inclusive zero_bound let k {
+        return (k ↦ i32) + 1
+    })
+    console.out ⇇ "§\n"(reduce via sum exclusive negative_bound let k {
+        return (k ↦ i32) + 1
+    })
+    console.out ⇇ "§\n"(reduce via sum inclusive negative_bound let k {
+        return (k ↦ i32) + 1
+    })
+
+    let u64 wide_bound ← 3
+    console.out ⇇ "§\n"("u64 bound")
+
+    for exclusive wide_bound let i {
+        console.out ⇇ "§\n"(i)
+    }
+
+    for exclusive wide_bound let i {
+        console.out ⇇ "§\n"(i)
+    }
+}
+
++++ text stdout
+exclusive step 2
+0
+2
+4
+inclusive step 2
+0
+2
+4
+exclusive zero
+inclusive zero
+0
+dynamic exclusive zero
+dynamic inclusive zero
+0
+negative exclusive
+negative inclusive
+literal negative exclusive
+literal negative-one inclusive
+empty implied ranges with positive steps
+0
+nested negative implied range
+lockstep negative implied range
+nested implied ranges
+0 0
+0 1
+1 0
+1 1
+negative nested implied range
+lockstep implied ranges
+0 0
+1 1
+mixed-origin stepped lockstep
+0 0
+2 5
+4 10
+nested negative
+lockstep negative
+nested and lockstep negative implied ranges
+stepped implied bounds
+0
+inverted explicit
+0
+-1
+-2
+10
+5
+0
+inverted lockstep
+10 3
+5 2
+0 1
+reduction bounds
+0
+0
+0
+0
+1
+0
+5
+3
+1
+0
+1
+0
+none
+none
+none
+0
+0
+0
+0
+0
+0
+0
+0
+1
+0
+1
+0
+0
+true
+false
+true
+true
+none
+none
+0
+2
+2
+-3
+4
+6
+0
+0
+0
+1
+bodyless negative identities
+0
+0
+1
+1
+0
+0
+none
+none
+none
+none
+empty reduction body identities
+true
+false
+none
+1
+0
+none
+none
+empty reduction bodies are not evaluated
+0
+1
+1
+dynamic reduction bodies
+0
+1
+0
+0
+u64 bound
+0
+1
+2
+0
+1
+2

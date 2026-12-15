@@ -1,0 +1,88 @@
++++ toml
+embed = true
+term = "iace"
+explains = ["iace"]
+kind = "keyword"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "fac_stmt", "cape_clause", "si_stmt", "arm", "iace_stmt", "iace_expr", "assignment", "place", "comparison", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+productions = ["iace_stmt", "iace_expr"]
+category = "error"
+canonical = true
+summary = "Throws a recoverable error."
+syntax = "iace <expression>"
+aliases = ["throw"]
+related = ["⇥", "cape", "mori", "redde"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+A failable function has two disjoint exit channels, a normal return
+($\to R$) and a checked error exit (\texttt{⇥ T}). \texttt{throw e} takes the
+second one: it abandons the current computation and delivers $e \in T$ to the
+nearest handler, either an enclosing \texttt{do} / \texttt{catch} or the
+caller through the function's \texttt{⇥ T}. It is a recoverable exit and
+distinct from \texttt{panic}, which is fatal.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare the channel in the signature, \texttt{fn f(...) → R ⇥ E},
+        and use a \texttt{union} of variants for \texttt{E} when callers must
+        tell failures apart.
+  \item Throw a typed variant (\texttt{throw variant Invalid \{ ... \}})
+        rather than a bare string on public operations.
+  \item Use \texttt{require} / \texttt{reject} for parameter checks; keep
+        \texttt{throw} for failures found mid-way.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Throwing without a channel (\texttt{E0889}):} \texttt{throw}
+        needs an enclosing \texttt{do} / \texttt{catch} or a function with a
+        \texttt{⇥} type.
+  \item \textbf{Throwing the wrong type (\texttt{E0890}):} the thrown value
+        must match the declared \texttt{⇥ T}.
+  \item \textbf{Calling a failable function unhandled (\texttt{E1137}):}
+        the caller must catch, use \texttt{⊥ default}, or declare its own
+        \texttt{⇥ E}.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+main {
+    do {
+        throw "Something went wrong"
+    }
+    catch err {
+        console.out ⇇ "§ §\n"("Caught:", err)
+    }
+
+    let int code ← 404
+
+    do {
+        throw "Error code: §"(code)
+    }
+    catch err {
+        console.out ⇇ "§ §\n"("Caught:", err)
+    }
+
+    let int value ← -5
+
+    do {
+        if value ≺ 0 {
+            throw "Value must be non-negative"
+        }
+
+        console.out ⇇ "§\n"("Value is valid")
+    }
+    catch err {
+        console.out ⇇ "§ §\n"("Validation failed:", err)
+    }
+}
+
++++ text stdout
+Caught: Something went wrong
+Caught: Error code: 404
+Validation failed: Value must be non-negative

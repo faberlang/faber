@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/kernel_legality_test.rs::a_host_function_may_call_a_public_kernel"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum
+@ publica
+functio bump(f32 x) → f32 {
+    redde x + 1.0
+}
+
+functio host() → f32 {
+    redde bump(1.0)
+}

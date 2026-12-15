@@ -1,0 +1,61 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<unsigned[6]> a ← [20, 30]
+    let list<unsigned[6]> b ← [1, 2]
+    console.out ⇇ "§\n"(a + b)
+    console.out ⇇ "§\n"(a - b)
+    let list<signed[6]> negative ← [-5]
+    let signed[6] divisor ← 3
+    console.out ⇇ "§\n"(negative / divisor)
+
+    let list<wrapping<unsigned[6]>> w ← [50, 9]
+    let list<wrapping<unsigned[6]>> v ← [20, 3]
+    console.out ⇇ "§\n"(w + v)
+    console.out ⇇ "§\n"(w - v)
+    let wrapping<unsigned[6]> five ← 5
+    let wrapping<unsigned[6]> two ← 2
+    console.out ⇇ "§\n"(w * five)
+    console.out ⇇ "§\n"(w / two)
+
+    let list<wrapping<signed[4]>> s ← [-8, 7]
+    let list<wrapping<signed[4]>> t ← [-1, 1]
+    console.out ⇇ "§\n"(s + t)
+    let wrapping<signed[4]> three ← 3
+    let wrapping<signed[4]> minus_one ← -1
+    console.out ⇇ "§\n"(s * three)
+    console.out ⇇ "§\n"(s / minus_one)
+
+    let list<saturating<unsigned[6]>> x ← [50, 20]
+    let list<saturating<unsigned[6]>> y ← [20, 30]
+    console.out ⇇ "§\n"(x + y)
+    console.out ⇇ "§\n"(x - y)
+    let saturating<unsigned[6]> factor ← 2
+    console.out ⇇ "§\n"(x * factor)
+    let list<saturating<signed[4]>> z ← [-8, -5]
+    let saturating<signed[4]> divisor_signed ← 3
+    console.out ⇇ "§\n"(z / divisor_signed)
+}
+
++++ text stdout
+[21, 32]
+[19, 28]
+[-2]
+[6, 12]
+[30, 6]
+[58, 45]
+[25, 4]
+[7, -8]
+[-8, 5]
+[-8, -7]
+[63, 50]
+[30, 0]
+[63, 40]
+[-3, -2]

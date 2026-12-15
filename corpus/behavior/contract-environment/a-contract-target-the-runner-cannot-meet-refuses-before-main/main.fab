@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/contract_environment_test.rs::single_source_run_refuses_contract_before_main_executes"
+locale = "en"
+diagnostics = ["E0489"]
+
++++ faber
+import from "norma:console"
+
+@ contract { target = "evm" }
+class Arithmetic {
+    @ public
+    fn add(int a, int b) → int {
+        return a + b
+    }
+}
+
+main {
+    console.out ⇇ "§\n"("ordinary-main")
+}
+
++++ text stdout

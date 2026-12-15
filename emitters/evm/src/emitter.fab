@@ -1,0 +1,1169 @@
++++ toml
+locale = "en"
+
++++ faber
+# Shanghai EVM emitter orchestration for both raw-word `evm_entry` units and
+# `@ contract { target = "evm" }` field-free classes with strict static ABI
+# selector dispatch.
+
+import from "norma:sexp"
+
+import from "./assemble"
+
+import from "./frame"
+
+import from "./keccak"
+
+import from "./mir"
+
+import from "./numeric"
+
+import from "./operations"
+
+import from "./wrapping"
+
+@ public
+class ContractMethodMeta {
+    let int def_id
+    let bool is_public
+    let int selector
+}
+
+@ public
+class ContractMetadata {
+    let bool present
+    let int class_def_id
+    let list<ContractMethodMeta> methods
+    let string err_issue
+    let string err_shape
+}
+
+@ public
+class ContractEntry {
+    let int func_id
+    let int selector
+}
+
+fn empty_contract_meta() → ContractMetadata {
+    return ContractMetadata { present ← false, class_def_id ← -1, methods ← [], err_issue ← "", err_shape ← "" }
+}
+
+fn err_contract_meta(int class_def, string issue, string shape) → ContractMetadata {
+    return ContractMetadata { present ← true, class_def_id ← class_def, methods ← [], err_issue ← issue, err_shape ← shape }
+}
+
+fn method_param_abi_types(sexp.Tree htree, list<int> type_nodes, int params_list) → list<string> ∪ none {
+    mut list<string> param_abi ← []
+
+    if params_list ≺ 0 or ¬sexp.is_list(htree, params_list) then return param_abi
+
+    let list<int> pks ← sexp.kids_of(htree, params_list)
+
+    for range 1 ‥ pks.length() let k {
+        let int pnode ← pks[k]
+
+        if mir.head_sym(htree, pnode) ≢ "parameter" then continue
+
+        let list<int> pparts ← sexp.kids_of(htree, pnode)
+
+        if pparts.length() ≺ 4 then continue
+
+        let int pty ← mir.parse_int_atom(htree, pparts[3])
+        let string abi_ty ← numeric.abi_type_name(htree, type_nodes, pty)
+
+        if abi_ty.length() ≡ 0 then return null
+
+        param_abi.append(abi_ty)
+    }
+
+    return param_abi
+}
+
+fn validate_contract_struct(sexp.Tree htree, int class_def, int body_node) → ContractMetadata ∪ none {
+    let int tparams_node ← mir.find_child_by_tag(htree, body_node, "type-params")
+
+    if tparams_node ≽ 0 and sexp.kids_of(htree, tparams_node).length() ≻ 1 {
+        return err_contract_meta(class_def, "generic_class", "contract")
+    }
+
+    let int fields_node ← mir.find_child_by_tag(htree, body_node, "fields")
+
+    if fields_node ≽ 0 and sexp.kids_of(htree, fields_node).length() ≻ 1 {
+        return err_contract_meta(class_def, "contract_fields_unsupported", "fields")
+    }
+
+    return null
+}
+
+fn collect_contract_methods(sexp.Tree htree, list<int> type_nodes, int class_def, int body_node) → ContractMetadata {
+    let ContractMetadata ∪ none invalid ← validate_contract_struct(htree, class_def, body_node)
+
+    if invalid ⊭ none {
+        let ContractMetadata err_meta ↤ invalid
+        return err_meta
+    }
+
+    let int methods_node ← mir.find_child_by_tag(htree, body_node, "methods")
+    mut list<ContractMethodMeta> out_methods ← []
+    mut map<string, bool> seen_selectors ← {}
+
+    if methods_node ≺ 0 {
+        return ContractMetadata { present ← true, class_def_id ← class_def, methods ← out_methods, err_issue ← "", err_shape ← "" }
+    }
+
+    let list<int> mks ← sexp.kids_of(htree, methods_node)
+
+    for range 1 ‥ mks.length() let j {
+        let int mnode ← mks[j]
+
+        if mir.head_sym(htree, mnode) ≢ "method" then continue
+
+        let list<int> mparts ← sexp.kids_of(htree, mnode)
+
+        if mparts.length() ≺ 4 then continue
+
+        let int mdef ← mir.decode_def_id(htree, mparts[1])
+        let int fnode ← mparts[2]
+        let bool is_pub ← mir.has_annotation(htree, mparts[3], "publica", "public")
+
+        if ¬is_pub {
+            out_methods.append(ContractMethodMeta { def_id ← mdef, is_public ← false, selector ← 0 })
+            continue
+        }
+
+        let list<int> fparts ← sexp.kids_of(htree, fnode)
+
+        if fparts.length() ≺ 4 then return err_contract_meta(class_def, "malformed_contract_method", "contract")
+
+        let string mname ← mir.unquote_string(htree, fparts[1])
+        let list<string> ∪ none param_abi_opt ← method_param_abi_types(htree, type_nodes, fparts[3])
+
+        if param_abi_opt ⊨ none then return err_contract_meta(class_def, "unsupported_abi_type_not_yet", "param")
+
+        let list<string> param_abi ↤ param_abi_opt
+        let string sig ← "§(§)"(mname, param_abi.join(","))
+        let int sel ← keccak.function_selector_u32(sig)
+        let string skey ← "§"(sel)
+
+        if seen_selectors.get(skey) coalesce false then return err_contract_meta(class_def, "selector_collision", sig)
+
+        seen_selectors[skey] ← true
+        out_methods.append(ContractMethodMeta { def_id ← mdef, is_public ← true, selector ← sel })
+    }
+
+    return ContractMetadata { present ← true, class_def_id ← class_def, methods ← out_methods, err_issue ← "", err_shape ← "" }
+}
+
+fn kids_or_empty(sexp.Tree tree, int node_id) → list<int> {
+    if node_id ≽ 0 and sexp.is_list(tree, node_id) then return sexp.kids_of(tree, node_id)
+
+    return []
+}
+
+@ public
+class EvmEmitter {
+    let sexp.Tree htree
+    let list<int> type_nodes
+    let list<string> interner
+    let sexp.Tree mtree
+    mut map<string, int> func_by_id
+    mut map<string, int> func_by_source
+    mut map<string, frame.Frame> frames
+    mut int trap
+    mut int expected_recv_sem
+    mut int expected_recv_lay
+    mut string err_issue
+    mut string err_shape
+    mut string err_msg
+
+    fn has_err() → bool {
+        return self.err_issue.length() ≻ 0
+    }
+
+    fn set_err(string issue, string shape) → void {
+        if self.err_issue.length() ≡ 0 {
+            self.err_issue ← issue
+            self.err_shape ← shape
+            self.err_msg ← "EVM §: §"(issue, shape)
+        }
+    }
+
+    fn resolve_contract(int artifact_id) → ContractMetadata {
+        let int mod_node ← mir.find_child_by_tag(self.htree, artifact_id, "module")
+        let int items_node ← when mod_node ≽ 0 then mir.find_child_by_tag(self.htree, mod_node, "items") else mir.find_child_by_tag(self.htree, artifact_id, "items")
+
+        if items_node ≺ 0 then return empty_contract_meta()
+
+        mut ContractMetadata selected ← empty_contract_meta()
+        mut bool first ← true
+
+        for from sexp.kids_of(self.htree, items_node) let inode {
+            if first {
+                first ← false
+                continue
+            }
+
+            if mir.head_sym(self.htree, inode) ≢ "item" then continue
+
+            let list<int> iks ← sexp.kids_of(self.htree, inode)
+
+            if iks.length() ≺ 5 then continue
+
+            if ¬mir.has_evm_contract_annotation(self.htree, iks[3]) then continue
+
+            if selected.present then return err_contract_meta(-1, "multiple_contracts", "contract")
+
+            if mir.head_sym(self.htree, iks[4]) ≢ "struct" then return err_contract_meta(-1, "selected_class_missing", "contract")
+
+            let int class_def ← mir.decode_def_id(self.htree, iks[2])
+            selected ← collect_contract_methods(self.htree, self.type_nodes, class_def, iks[4])
+
+            if selected.err_issue.length() ≻ 0 then return selected
+        }
+
+        return selected
+    }
+
+    fn check_func_params(int fnode, int recv_local) → void {
+        for from kids_or_empty(self.mtree, mir.field_val(self.mtree, fnode, "params")) let pnode {
+            let int plid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, pnode, "local"))
+
+            if recv_local ≡ plid then continue
+
+            let string mode ← mir.variant_tag(self.mtree, mir.field_val(self.mtree, pnode, "mode"))
+
+            if mode ≢ "Owned" and mode ≢ "Ex" {
+                self.set_err("unsupported_parameter_mode_not_yet", mode)
+                return
+            }
+
+            let int psem ← mir.mir_type_semantic(self.mtree, mir.field_val(self.mtree, pnode, "ty"))
+            let numeric.Scalar psc ← numeric.scalar(self.htree, self.type_nodes, psem)
+
+            if psc.kind ≡ numeric.SCALAR_ERR {
+                self.set_err(psc.err_issue, psc.err_shape)
+                return
+            }
+        }
+    }
+
+    fn init_frames(assemble.Assembly asm, list<int> order, map<string, int> receivers) → void {
+        self.trap ← asm.label()
+        mut int next_offset ← 128
+
+        for from order let fid {
+            let string fkey ← "§"(fid)
+            let int ∪ none fnode_opt ← self.func_by_id.get(fkey)
+
+            if fnode_opt ⊨ none {
+                self.set_err("missing_function", "MirFunctionId(§)"(fid))
+                return
+            }
+
+            let int fnode ↤ fnode_opt
+            let int recv_local ← receivers.get(fkey) coalesce (-1)
+            mut frame.Frame fr ← frame.build_frame(self.htree, self.type_nodes, self.mtree, fnode, mut next_offset, recv_local)
+
+            if fr.has_err() {
+                self.set_err(fr.err_issue, fr.err_shape)
+                return
+            }
+
+            for from fr.block_ids let bid {
+                fr.blocks["§"(bid)] ← asm.label()
+            }
+
+            self.frames[fkey] ← fr
+            self.check_func_params(fnode, recv_local)
+
+            if self.has_err() then return
+        }
+    }
+
+    fn load_entry_params(mut assemble.Assembly asm, frame.Frame fr, list<int> params, int skip, int prefix) → void {
+        for range skip ‥ params.length() let idx {
+            let int offset ← (idx - skip) * 32 + prefix
+            asm.push_int(offset)
+            asm.op(0x35)
+            let int pnode ← params[idx]
+            let int psem ← mir.mir_type_semantic(self.mtree, mir.field_val(self.mtree, pnode, "ty"))
+            let numeric.Scalar psc ← numeric.scalar(self.htree, self.type_nodes, psem)
+
+            if psc.kind ≡ numeric.SCALAR_ERR {
+                self.set_err(psc.err_issue, psc.err_shape)
+                return
+            }
+
+            let string cerr ← numeric.canonical(mut asm, psc, self.trap)
+
+            if cerr.length() ≻ 0 {
+                self.set_err(cerr, "parameter or operand")
+                return
+            }
+
+            let int plid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, pnode, "local"))
+            let int pslot ← fr.local_slot(plid)
+
+            if pslot ≺ 0 {
+                self.set_err("missing_place", "MirLocalId(§)"(plid))
+                return
+            }
+
+            asm.store(pslot)
+        }
+    }
+
+    fn emit_entry(mut assemble.Assembly asm, int entry_id, int skip, int prefix) → void {
+        let string ekey ← "§"(entry_id)
+        let int ∪ none fnode_opt ← self.func_by_id.get(ekey)
+        let frame.Frame ∪ none fr_opt ← self.frames.get(ekey)
+
+        if fnode_opt ⊨ none or fr_opt ⊨ none {
+            self.set_err("missing_frame", "MirFunctionId(§)"(entry_id))
+            return
+        }
+
+        let int fnode ↤ fnode_opt
+        let frame.Frame fr ↤ fr_opt
+        let list<int> params ← kids_or_empty(self.mtree, mir.field_val(self.mtree, fnode, "params"))
+        let int count ← params.length() - skip
+
+        if count ≺ 0 {
+            self.set_err("calldata_size_limit", "§"(params.length()))
+            return
+        }
+
+        asm.op(0x36)
+        asm.push_int(count * 32 + prefix)
+        asm.op(0x14)
+        asm.op(0x15)
+        asm.jump_if(self.trap)
+
+        if fr.receiver ≽ 0 {
+            let int rslot ← fr.local_slot(fr.receiver)
+
+            if rslot ≺ 0 {
+                self.set_err("missing_place", "receiver")
+                return
+            }
+
+            asm.push_int(0)
+            asm.store(rslot)
+        }
+
+        self.load_entry_params(mut asm, fr, params, skip, prefix)
+
+        if self.has_err() then return
+
+        let int cont ← asm.label()
+        asm.address(cont)
+        asm.store(fr.continuation)
+        let int entry_lbl ← fr.entry_label()
+
+        if entry_lbl ≺ 0 {
+            self.set_err("missing_block", "MirBlockId(0)")
+            return
+        }
+
+        asm.jump(entry_lbl)
+        asm.mark(cont)
+        let int ret_sem ← mir.mir_type_semantic(self.mtree, mir.field_val(self.mtree, fnode, "return_ty"))
+        let numeric.Scalar ret_sc ← numeric.scalar(self.htree, self.type_nodes, ret_sem)
+
+        if ret_sc.kind ≡ numeric.SCALAR_ERR {
+            self.set_err(ret_sc.err_issue, ret_sc.err_shape)
+            return
+        }
+
+        if ret_sc.kind ≡ numeric.SCALAR_VOID {
+            asm.push_int(0)
+            asm.push_int(0)
+        }
+        else {
+            asm.load(fr.result)
+            asm.store(0)
+            asm.push_int(32)
+            asm.push_int(0)
+        }
+
+        asm.op(0xF3)
+    }
+
+    fn store_destination(mut assemble.Assembly asm, frame.Frame fr, int place_node) → void {
+        if fr.is_receiver_place(self.mtree, place_node) {
+            self.set_err("receiver_store", "receiver")
+            return
+        }
+
+        let int slot ← fr.place_slot(self.mtree, place_node)
+
+        if slot ≡ -2 {
+            self.set_err("unsupported_projection_not_yet", "Place")
+            return
+        }
+
+        if slot ≺ 0 {
+            self.set_err("missing_place", "Place")
+            return
+        }
+
+        let numeric.Scalar ∪ none cell_opt ← fr.cell_for_place(self.mtree, place_node)
+
+        if cell_opt ≢ null {
+            let numeric.Scalar cell ↤ cell_opt
+            let string oerr ← numeric.observe(mut asm, cell, self.trap)
+
+            if oerr.length() ≻ 0 {
+                self.set_err(oerr, "store")
+                return
+            }
+        }
+
+        asm.store(slot)
+    }
+
+    fn emit_call_arg(mut assemble.Assembly asm, frame.Frame caller_fr, frame.Frame target_fr, int block_id, int pnode, int arg_node) → void {
+        let int plid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, pnode, "local"))
+
+        if target_fr.receiver ≡ plid {
+            if ¬caller_fr.is_receiver(self.mtree, arg_node) {
+                self.set_err("invalid_receiver_argument", "arg")
+                return
+            }
+
+            asm.push_int(0)
+        }
+        else {
+            let operations.OpError oe ← operations.emit_operand(mut asm, caller_fr, self.mtree, block_id, arg_node)
+
+            if oe.is_err() {
+                self.set_err(oe.issue, oe.shape)
+                return
+            }
+
+            let int psem ← mir.mir_type_semantic(self.mtree, mir.field_val(self.mtree, pnode, "ty"))
+            let numeric.Scalar psc ← numeric.scalar(self.htree, self.type_nodes, psem)
+
+            if psc.kind ≡ numeric.SCALAR_ERR {
+                self.set_err(psc.err_issue, psc.err_shape)
+                return
+            }
+
+            let string oerr ← numeric.observe(mut asm, psc, self.trap)
+
+            if oerr.length() ≻ 0 {
+                self.set_err(oerr, "call argument")
+                return
+            }
+        }
+
+        let int pslot ← target_fr.local_slot(plid)
+
+        if pslot ≺ 0 {
+            self.set_err("missing_place", "MirLocalId(§)"(plid))
+            return
+        }
+
+        asm.store(pslot)
+    }
+
+    fn emit_call(mut assemble.Assembly asm, frame.Frame caller_fr, int block_id, int target_id, int dest_node, int args_node) → void {
+        let string tkey ← "§"(target_id)
+        let int ∪ none target_fnode_opt ← self.func_by_id.get(tkey)
+        let frame.Frame ∪ none target_fr_opt ← self.frames.get(tkey)
+
+        if target_fnode_opt ⊨ none or target_fr_opt ⊨ none {
+            self.set_err("missing_frame", "MirFunctionId(§)"(target_id))
+            return
+        }
+
+        let int target_fnode ↤ target_fnode_opt
+        let frame.Frame target_fr ↤ target_fr_opt
+        let list<int> params ← kids_or_empty(self.mtree, mir.field_val(self.mtree, target_fnode, "params"))
+        let list<int> args ← kids_or_empty(self.mtree, args_node)
+
+        if params.length() ≢ args.length() {
+            self.set_err("call_arity", "MirFunctionId(§)"(target_id))
+            return
+        }
+
+        for range 0 ‥ args.length() let i {
+            self.emit_call_arg(mut asm, caller_fr, target_fr, block_id, params[i], args[i])
+
+            if self.has_err() then return
+        }
+
+        let int cont ← asm.label()
+        asm.address(cont)
+        asm.store(target_fr.continuation)
+        let int target_entry ← target_fr.entry_label()
+
+        if target_entry ≺ 0 {
+            self.set_err("missing_block", "MirBlockId(0)")
+            return
+        }
+
+        asm.jump(target_entry)
+        asm.mark(cont)
+
+        if dest_node ≽ 0 and ¬mir.is_nil(self.mtree, dest_node) {
+            asm.load(target_fr.result)
+            self.store_destination(mut asm, caller_fr, dest_node)
+        }
+    }
+
+    fn check_convert_shape(int conv, list<int> args) → bool {
+        let list<int> cparams ← kids_or_empty(self.mtree, mir.field_val(self.mtree, conv, "params"))
+        let int rec ← mir.field_val(self.mtree, conv, "recovery")
+        let list<int> sdefs ← kids_or_empty(self.mtree, mir.field_val(self.mtree, conv, "struct_defaults"))
+        let bool has_rec ← rec ≽ 0 and ¬mir.is_nil(self.mtree, rec)
+        return cparams.length() ≡ 0 and ¬has_rec and sdefs.length() ≡ 0 and args.length() ≡ 1
+    }
+
+    fn emit_convert(mut assemble.Assembly asm, frame.Frame fr, int block_id, int dest_node, int conv, list<int> args) → void {
+        if ¬self.check_convert_shape(conv, args) {
+            self.set_err("unsupported_conversion_not_yet", "Convert")
+            return
+        }
+
+        let int src_sem ← mir.mir_type_semantic(self.mtree, mir.field_val(self.mtree, conv, "source_ty"))
+        let int tgt_sem ← mir.mir_type_semantic(self.mtree, mir.field_val(self.mtree, conv, "target_ty"))
+        let numeric.Scalar src_sc ← numeric.staged(self.htree, self.type_nodes, src_sem)
+        let numeric.Scalar tgt_sc ← numeric.scalar(self.htree, self.type_nodes, tgt_sem)
+
+        if src_sc.kind ≡ numeric.SCALAR_ERR {
+            self.set_err(src_sc.err_issue, src_sc.err_shape)
+            return
+        }
+
+        if tgt_sc.kind ≡ numeric.SCALAR_ERR {
+            self.set_err(tgt_sc.err_issue, tgt_sc.err_shape)
+            return
+        }
+
+        let bool compatible ← (src_sc.kind ≡ numeric.SCALAR_INT and tgt_sc.kind ≡ numeric.SCALAR_INT)
+            or (src_sc.kind ≡ numeric.SCALAR_BOOL and tgt_sc.kind ≡ numeric.SCALAR_BOOL)
+
+        if ¬compatible {
+            self.set_err("unsupported_conversion_not_yet", "Convert")
+            return
+        }
+
+        let operations.OpError oe ← operations.emit_operand(mut asm, fr, self.mtree, block_id, args[0])
+
+        if oe.is_err() {
+            self.set_err(oe.issue, oe.shape)
+            return
+        }
+
+        let string oerr ← numeric.observe(mut asm, tgt_sc, self.trap)
+
+        if oerr.length() ≻ 0 {
+            self.set_err(oerr, "conversion")
+            return
+        }
+
+        if dest_node ≽ 0 and ¬mir.is_nil(self.mtree, dest_node) {
+            self.store_destination(mut asm, fr, dest_node)
+        }
+        else {
+            asm.op(0x50)
+        }
+    }
+
+    fn emit_runtime(mut assemble.Assembly asm, frame.Frame fr, int block_id, int dest_node, int call_node) → void {
+        let int intrinsic_node ← mir.field_val(self.mtree, call_node, "intrinsic")
+        let string itag ← mir.variant_tag(self.mtree, intrinsic_node)
+        let list<int> args ← kids_or_empty(self.mtree, mir.field_val(self.mtree, call_node, "args"))
+
+        if itag ≡ "Convert" {
+            self.emit_convert(mut asm, fr, block_id, dest_node, mir.variant_newtype(self.mtree, intrinsic_node), args)
+            return
+        }
+
+        if itag ≡ "Panic" or itag ≡ "Abort" {
+            asm.jump(self.trap)
+            return
+        }
+
+        if itag ≡ "Assert" {
+            if args.length() ≺ 1 {
+                self.set_err("assert_arity", "0")
+                return
+            }
+
+            let operations.OpError oe ← operations.emit_operand(mut asm, fr, self.mtree, block_id, args[0])
+
+            if oe.is_err() {
+                self.set_err(oe.issue, oe.shape)
+                return
+            }
+
+            asm.op(0x15)
+            asm.jump_if(self.trap)
+            return
+        }
+
+        self.set_err("unsupported_intrinsic_not_yet", itag)
+    }
+
+    fn emit_statement(mut assemble.Assembly asm, frame.Frame fr, int block_id, int stmt_node, map<string, bool> wrapping_values) → void {
+        let int kind ← mir.field_val(self.mtree, stmt_node, "kind")
+        let string tag ← mir.variant_tag(self.mtree, kind)
+
+        if tag ≡ "Assign" {
+            let int st ← mir.variant_struct(self.mtree, kind)
+            let int place ← mir.field_val(self.mtree, st, "place")
+            let int val ← mir.field_val(self.mtree, st, "value")
+            let int vid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, val, "id"))
+            let bool is_wrap ← wrapping_values.get("§"(vid)) coalesce false
+            let operations.OpError oe ← operations.emit_value(mut asm, fr, self.mtree, block_id, val, self.trap, is_wrap)
+
+            if oe.is_err() {
+                self.set_err(oe.issue, oe.shape)
+                return
+            }
+
+            let int vslot ← fr.value_slot(block_id, vid)
+
+            if vslot ≺ 0 {
+                self.set_err("missing_value", "MirValueId(§)"(vid))
+                return
+            }
+
+            asm.op(0x80)
+            asm.store(vslot)
+            self.store_destination(mut asm, fr, place)
+            return
+        }
+
+        if tag ≡ "Call" {
+            let int st ← mir.variant_struct(self.mtree, kind)
+            let frame.CalleeResolution cr ← frame.resolve_callee(self.mtree, self.func_by_id, self.func_by_source, mir.field_val(self.mtree, st, "callee"))
+
+            if cr.err_issue.length() ≻ 0 {
+                self.set_err(cr.err_issue, cr.err_shape)
+                return
+            }
+
+            self.emit_call(mut asm, fr, block_id, cr.func_id, mir.field_val(self.mtree, st, "destination"), mir.field_val(self.mtree, st, "args"))
+            return
+        }
+
+        if tag ≡ "RuntimeCall" {
+            let int st ← mir.variant_struct(self.mtree, kind)
+            self.emit_runtime(mut asm, fr, block_id, mir.field_val(self.mtree, st, "destination"), mir.field_val(self.mtree, st, "call"))
+            return
+        }
+
+        self.set_err("unsupported_statement_not_yet", tag)
+    }
+
+    fn emit_return_term(mut assemble.Assembly asm, int fnode, frame.Frame fr, int block_id, int kind) → void {
+        let int inner ← mir.variant_newtype(self.mtree, kind)
+
+        if inner ≽ 0 and ¬mir.is_nil(self.mtree, inner) {
+            let operations.OpError oe ← operations.emit_operand(mut asm, fr, self.mtree, block_id, inner)
+
+            if oe.is_err() {
+                self.set_err(oe.issue, oe.shape)
+                return
+            }
+
+            let int ret_sem ← mir.mir_type_semantic(self.mtree, mir.field_val(self.mtree, fnode, "return_ty"))
+            let numeric.Scalar ret_sc ← numeric.scalar(self.htree, self.type_nodes, ret_sem)
+
+            if ret_sc.kind ≡ numeric.SCALAR_ERR {
+                self.set_err(ret_sc.err_issue, ret_sc.err_shape)
+                return
+            }
+
+            let string oerr ← numeric.observe(mut asm, ret_sc, self.trap)
+
+            if oerr.length() ≻ 0 {
+                self.set_err(oerr, "return")
+                return
+            }
+
+            asm.store(fr.result)
+        }
+
+        asm.load(fr.continuation)
+        asm.op(0x56)
+    }
+
+    fn emit_switch_term(mut assemble.Assembly asm, frame.Frame fr, int block_id, int st) → void {
+        let int val_op ← mir.field_val(self.mtree, st, "value")
+
+        for from kids_or_empty(self.mtree, mir.field_val(self.mtree, st, "cases")) let cnode {
+            let operations.OpError oe ← operations.emit_operand(mut asm, fr, self.mtree, block_id, val_op)
+
+            if oe.is_err() {
+                self.set_err(oe.issue, oe.shape)
+                return
+            }
+
+            let operations.OpError ce ← operations.emit_constant(mut asm, self.mtree, mir.field_val(self.mtree, cnode, "value"))
+
+            if ce.is_err() {
+                self.set_err(ce.issue, ce.shape)
+                return
+            }
+
+            asm.op(0x14)
+            let int tbid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, cnode, "target"))
+            let int tlbl ← fr.block_label(tbid)
+
+            if tlbl ≺ 0 {
+                self.set_err("missing_block", "MirBlockId(§)"(tbid))
+                return
+            }
+
+            asm.jump_if(tlbl)
+        }
+
+        let int def_bid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, st, "default"))
+        let int def_lbl ← fr.block_label(def_bid)
+
+        if def_lbl ≺ 0 {
+            self.set_err("missing_block", "MirBlockId(§)"(def_bid))
+            return
+        }
+
+        asm.jump(def_lbl)
+    }
+
+    fn emit_terminator(mut assemble.Assembly asm, int fnode, frame.Frame fr, int block_id, int term_node) → void {
+        let int kind ← mir.field_val(self.mtree, term_node, "kind")
+        let string tag ← mir.variant_tag(self.mtree, kind)
+
+        if tag ≡ "Return" {
+            self.emit_return_term(mut asm, fnode, fr, block_id, kind)
+            return
+        }
+
+        if tag ≡ "Goto" {
+            let int target_bid ← mir.parse_int_atom(self.mtree, mir.variant_newtype(self.mtree, kind))
+            let int lbl ← fr.block_label(target_bid)
+
+            if lbl ≺ 0 {
+                self.set_err("missing_block", "MirBlockId(§)"(target_bid))
+                return
+            }
+
+            asm.jump(lbl)
+            return
+        }
+
+        if tag ≡ "Branch" {
+            let int st ← mir.variant_struct(self.mtree, kind)
+            let operations.OpError oe ← operations.emit_operand(mut asm, fr, self.mtree, block_id, mir.field_val(self.mtree, st, "condition"))
+
+            if oe.is_err() {
+                self.set_err(oe.issue, oe.shape)
+                return
+            }
+
+            let int then_lbl ← fr.block_label(mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, st, "then_block")))
+            let int else_lbl ← fr.block_label(mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, st, "else_block")))
+
+            if then_lbl ≺ 0 or else_lbl ≺ 0 {
+                self.set_err("missing_block", "Branch")
+                return
+            }
+
+            asm.jump_if(then_lbl)
+            asm.jump(else_lbl)
+            return
+        }
+
+        if tag ≡ "Switch" {
+            self.emit_switch_term(mut asm, fr, block_id, mir.variant_struct(self.mtree, kind))
+            return
+        }
+
+        if tag ≡ "Unreachable" {
+            asm.jump(self.trap)
+            return
+        }
+
+        self.set_err("unsupported_terminator_not_yet", tag)
+    }
+
+    fn emit_function(mut assemble.Assembly asm, int fid) → void {
+        let string fkey ← "§"(fid)
+        let int ∪ none fnode_opt ← self.func_by_id.get(fkey)
+        let frame.Frame ∪ none fr_opt ← self.frames.get(fkey)
+
+        if fnode_opt ⊨ none or fr_opt ⊨ none {
+            self.set_err("missing_frame", "MirFunctionId(§)"(fid))
+            return
+        }
+
+        let int fnode ↤ fnode_opt
+        let frame.Frame fr ↤ fr_opt
+        let map<string, bool> wrapping_vals ← wrapping.wrapping_store_values(self.htree, self.type_nodes, self.mtree, fnode)
+
+        for from kids_or_empty(self.mtree, mir.field_val(self.mtree, fnode, "blocks")) let bnode {
+            let int bid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, bnode, "id"))
+            let int blbl ← fr.block_label(bid)
+
+            if blbl ≺ 0 {
+                self.set_err("missing_block", "MirBlockId(§)"(bid))
+                return
+            }
+
+            asm.mark(blbl)
+
+            for from kids_or_empty(self.mtree, mir.field_val(self.mtree, bnode, "statements")) let snode {
+                self.emit_statement(mut asm, fr, bid, snode, wrapping_vals)
+
+                if self.has_err() then return
+            }
+
+            self.emit_terminator(mut asm, fnode, fr, bid, mir.field_val(self.mtree, bnode, "terminator"))
+
+            if self.has_err() then return
+        }
+    }
+
+    fn finish(mut assemble.Assembly asm, list<int> order, bool nonpayable) → list<int> {
+        for from order let fid {
+            self.emit_function(mut asm, fid)
+
+            if self.has_err() then return []
+        }
+
+        asm.mark(self.trap)
+        asm.push_int(0)
+        asm.push_int(0)
+        asm.op(0xFD)
+        let list<int> runtime ← asm.finish()
+
+        if asm.has_err() {
+            self.set_err(asm.err_issue, asm.err_shape)
+            return []
+        }
+
+        if nonpayable then return assemble.nonpayable_deployment(runtime)
+
+        return assemble.deployment(runtime)
+    }
+
+    fn find_contract_method_mir(list<int> funcs, int def_id) → int {
+        mut list<int> matching ← []
+
+        for from funcs let fnode {
+            let int src_node ← mir.field_val(self.mtree, fnode, "source")
+
+            if src_node ≽ 0 and ¬mir.is_nil(self.mtree, src_node) {
+                if mir.parse_int_atom(self.mtree, src_node) ≡ def_id {
+                    matching.append(fnode)
+                }
+            }
+        }
+
+        if matching.length() ≡ 0 {
+            self.set_err("method_mir_missing", "contract")
+            return -1
+        }
+
+        if matching.length() ≻ 1 {
+            self.set_err("method_mir_ambiguous", "contract")
+            return -1
+        }
+
+        return matching[0]
+    }
+
+    fn check_contract_entry_abi(ContractEntry entry) → void {
+        let int ∪ none fnode_opt ← self.func_by_id.get("§"(entry.func_id))
+
+        if fnode_opt ⊨ none {
+            self.set_err("missing_function", "MirFunctionId(§)"(entry.func_id))
+            return
+        }
+
+        let int fnode ↤ fnode_opt
+        let int ret_sem ← mir.mir_type_semantic(self.mtree, mir.field_val(self.mtree, fnode, "return_ty"))
+
+        if numeric.abi_type_name(self.htree, self.type_nodes, ret_sem).length() ≡ 0 {
+            self.set_err("unsupported_abi_type_not_yet", "return")
+            return
+        }
+
+        let list<int> pks ← kids_or_empty(self.mtree, mir.field_val(self.mtree, fnode, "params"))
+
+        for range 1 ‥ pks.length() let idx {
+            let int psem ← mir.mir_type_semantic(self.mtree, mir.field_val(self.mtree, pks[idx], "ty"))
+            let string pabi ← numeric.abi_type_name(self.htree, self.type_nodes, psem)
+
+            if pabi.length() ≡ 0 {
+                self.set_err("unsupported_abi_type_not_yet", "param")
+                return
+            }
+
+            if pabi ≡ "void" {
+                self.set_err("void_value", "param")
+                return
+            }
+        }
+    }
+
+    fn check_contract_receiver(int class_def_id, int first_p) → bool {
+        let int rty ← mir.field_val(self.mtree, first_p, "ty")
+        let int rsem ← mir.mir_type_semantic(self.mtree, rty)
+        let int rlay ← mir.mir_type_layout(self.mtree, rty)
+
+        if mir.struct_def_id(self.htree, self.type_nodes, rsem) ≢ class_def_id {
+            self.set_err("method_receiver_identity", "contract")
+            return false
+        }
+
+        if self.expected_recv_sem ≽ 0 and (self.expected_recv_sem ≢ rsem or self.expected_recv_lay ≢ rlay) {
+            self.set_err("method_receiver_type_mismatch", "contract")
+            return false
+        }
+
+        self.expected_recv_sem ← rsem
+        self.expected_recv_lay ← rlay
+        let string rmode ← mir.variant_tag(self.mtree, mir.field_val(self.mtree, first_p, "mode"))
+
+        if rmode ≢ "Owned" and rmode ≢ "Ex" and rmode ≢ "De" and rmode ≢ "In" {
+            self.set_err("unsupported_parameter_mode_not_yet", rmode)
+            return false
+        }
+
+        return true
+    }
+
+    fn bind_one_contract_method(
+        int class_def_id,
+        ContractMethodMeta m,
+        list<int> funcs,
+        mut map<string, int> receivers,
+        mut list<ContractEntry> entries
+    ) → void {
+        let int fnode ← self.find_contract_method_mir(funcs, m.def_id)
+
+        if self.has_err() then return
+
+        let int fid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, fnode, "id"))
+        let list<int> pks ← kids_or_empty(self.mtree, mir.field_val(self.mtree, fnode, "params"))
+
+        if pks.length() ≡ 0 {
+            self.set_err("method_receiver_missing", "contract")
+            return
+        }
+
+        if ¬self.check_contract_receiver(class_def_id, pks[0]) then return
+
+        let string fkey ← "§"(fid)
+
+        if receivers.get(fkey) ≢ null {
+            self.set_err("duplicate_contract_method", "MirFunctionId(§)"(fid))
+            return
+        }
+
+        receivers[fkey] ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, pks[0], "local"))
+
+        if m.is_public {
+            entries.append(ContractEntry { func_id ← fid, selector ← m.selector })
+        }
+    }
+
+    fn collect_contract_order(list<ContractEntry> entries) → list<int> {
+        mut map<string, bool> seen_funcs ← {}
+        mut list<int> order ← []
+
+        for from entries let entry {
+            self.check_contract_entry_abi(entry)
+
+            if self.has_err() then return []
+
+            let frame.ReachableResult rr ← frame.reachable(self.mtree, self.func_by_id, self.func_by_source, entry.func_id)
+
+            if rr.err_issue.length() ≻ 0 {
+                self.set_err(rr.err_issue, rr.err_shape)
+                return []
+            }
+
+            for from rr.order let rid {
+                let string rkey ← "§"(rid)
+
+                if ¬(seen_funcs.get(rkey) coalesce false) {
+                    seen_funcs[rkey] ← true
+                    order.append(rid)
+                }
+            }
+        }
+
+        return order
+    }
+
+    fn emit_contract(mut assemble.Assembly asm, ContractMetadata meta, list<int> funcs) → list<int> {
+        if meta.err_issue.length() ≻ 0 {
+            self.set_err(meta.err_issue, meta.err_shape)
+            return []
+        }
+
+        mut map<string, int> receivers ← {}
+        mut list<ContractEntry> entries ← []
+        self.expected_recv_sem ← -1
+        self.expected_recv_lay ← -2
+
+        for from meta.methods let m {
+            self.bind_one_contract_method(meta.class_def_id, m, funcs, mut receivers, mut entries)
+
+            if self.has_err() then return []
+        }
+
+        if self.expected_recv_sem ≺ 0 {
+            self.set_err("contract_methods_missing", "contract")
+            return []
+        }
+
+        if entries.length() ≡ 0 {
+            self.set_err("missing_contract_entry", "public method")
+            return []
+        }
+
+        let list<int> order ← self.collect_contract_order(entries)
+
+        if self.has_err() then return []
+
+        self.init_frames(asm, order, receivers)
+
+        if self.has_err() then return []
+
+        asm.op(0x34)
+        asm.jump_if(self.trap)
+        asm.push_int(4)
+        asm.op(0x36)
+        asm.op(0x10)
+        asm.jump_if(self.trap)
+
+        mut list<int> handler_labels ← []
+        mut list<int> handler_funcs ← []
+
+        for from entries let entry {
+            let int handler ← asm.label()
+            asm.push_int(0)
+            asm.op(0x35)
+            asm.push_int(224)
+            asm.op(0x1C)
+            asm.push_int(entry.selector)
+            asm.op(0x14)
+            asm.jump_if(handler)
+            handler_labels.append(handler)
+            handler_funcs.append(entry.func_id)
+        }
+
+        asm.jump(self.trap)
+
+        for range 0 ‥ handler_labels.length() let i {
+            asm.mark(handler_labels[i])
+            self.emit_entry(mut asm, handler_funcs[i], 1, 4)
+
+            if self.has_err() then return []
+        }
+
+        return self.finish(mut asm, order, true)
+    }
+
+    fn index_mir_functions(list<int> funcs) → void {
+        for from funcs let fnode {
+            let int fid ← mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, fnode, "id"))
+            self.func_by_id["§"(fid)] ← fnode
+            let int src_node ← mir.field_val(self.mtree, fnode, "source")
+
+            if src_node ≽ 0 and ¬mir.is_nil(self.mtree, src_node) {
+                let string skey ← "§"(mir.parse_int_atom(self.mtree, src_node))
+
+                if self.func_by_source.get(skey) ⊨ none {
+                    self.func_by_source[skey] ← fid
+                }
+            }
+        }
+    }
+
+    fn find_raw_entry_id(list<int> funcs) → int {
+        mut list<int> matching ← []
+
+        for from funcs let fnode {
+            let int name_node ← mir.field_val(self.mtree, fnode, "name")
+
+            if name_node ≽ 0 and ¬mir.is_nil(self.mtree, name_node) {
+                if mir.resolve_symbol(self.interner, mir.parse_int_atom(self.mtree, name_node)) ≡ "evm_entry" {
+                    matching.append(mir.parse_int_atom(self.mtree, mir.field_val(self.mtree, fnode, "id")))
+                }
+            }
+        }
+
+        if matching.length() ≡ 0 {
+            self.set_err("missing_entry", "evm_entry")
+            return -1
+        }
+
+        if matching.length() ≻ 1 {
+            self.set_err("ambiguous_entry", "evm_entry")
+            return -1
+        }
+
+        return matching[0]
+    }
+
+    fn emit_program(int artifact_id, int program_node) → list<int> {
+        mut assemble.Assembly asm ← assemble.new_assembly()
+        let list<int> funcs ← kids_or_empty(self.mtree, mir.field_val(self.mtree, program_node, "functions"))
+        self.index_mir_functions(funcs)
+        let ContractMetadata meta ← self.resolve_contract(artifact_id)
+
+        if meta.present then return self.emit_contract(mut asm, meta, funcs)
+
+        let int entry_id ← self.find_raw_entry_id(funcs)
+
+        if self.has_err() then return []
+
+        let frame.ReachableResult rr ← frame.reachable(self.mtree, self.func_by_id, self.func_by_source, entry_id)
+
+        if rr.err_issue.length() ≻ 0 {
+            self.set_err(rr.err_issue, rr.err_shape)
+            return []
+        }
+
+        self.init_frames(asm, rr.order, {})
+
+        if self.has_err() then return []
+
+        self.emit_entry(mut asm, entry_id, 0, 0)
+
+        if self.has_err() then return []
+
+        return self.finish(mut asm, rr.order, false)
+    }
+}
+
+@ public
+fn new_emitter(
+    sexp.Tree htree,
+    list<int> type_nodes,
+    list<string> interner,
+    sexp.Tree mtree
+) → EvmEmitter {
+    return EvmEmitter {
+        htree ← htree,
+        type_nodes ← type_nodes,
+        interner ← interner,
+        mtree ← mtree,
+        func_by_id ← {},
+        func_by_source ← {},
+        frames ← {},
+        trap ← -1,
+        expected_recv_sem ← -1,
+        expected_recv_lay ← -2,
+        err_issue ← "",
+        err_shape ← "",
+        err_msg ← ""
+    }
+}

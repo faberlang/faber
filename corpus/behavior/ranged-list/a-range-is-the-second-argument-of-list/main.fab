@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/ranged_list_test.rs::a_range_is_the_second_argument_of_list"
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut list<int, [4 ‥ 8]> a ← [1, 2, 3, 4]
+    mut list<int, [1 … ∞]> b ← [1]
+    let list<int, [2 … 2]> c ← [1, 2]
+    console.out ⇇ "§\n"(a)
+    console.out ⇇ "§\n"(b)
+    console.out ⇇ "§\n"(c)
+}

@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/ranged_list_test.rs::a_kernel_and_the_air_lane_need_a_finite_upper_size"
+locale = "en"
+diagnostics = ["E1582"]
+
++++ faber
+import from "norma:console"
+
+# The reverse-AD lane unrolls the same way.
+@ radix lane "air"
+fn p(list<int, [1 … ∞]> xs) → int {
+    return 1
+}
+main { console.out ⇇ "§\n"( 1) }

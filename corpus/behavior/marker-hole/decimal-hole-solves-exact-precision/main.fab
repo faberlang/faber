@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/marker_hole_test.rs::decimal_hole_solves_exact_precision"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio pin(instans<ms> t) → instans<ms> {
+    sit instans<ms> hole ← t
+    redde hole
+}

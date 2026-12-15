@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-module/src/mir/lower/own_class_field_test.rs::own_bind_of_class_value_reads_field_on_runner"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# A value-side `own` bind of a class value stores the payload type, so a
+# field read on it runs.
+genus Holder {
+    varia f64 x = 0.0
+}
+
+incipit {
+    sit Holder d ← Holder { x = 2.0 }
+    sit Holder f ← penes d
+    console.out ⇇ "§\n"(f.x)
+}
+
++++ text stdout
+2.0

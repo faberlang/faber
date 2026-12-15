@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-intrinsics/src/registry.rs::lerp_scalar_and_tensor_rows"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<f64> left ← [0.0, 10.0]
+    sit lista<f64> right ← [2.0, 21.0]
+    sit tensor<f64, [2]> a ← left ↦ tensor<f64, [2]>
+    sit tensor<f64, [2]> b ← right ↦ tensor<f64, [2]>
+    console.out ⇇ "§\n"(a.lerp(b, 0.5).summa())
+}
+
++++ text stdout
+16.5

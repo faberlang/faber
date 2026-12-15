@@ -1,0 +1,44 @@
++++ toml
+locale = "la"
+summary = "Axis concat of peers whose extents are known only at run time: the joined extent is the witnessed sum M + N."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+importa ex "norma:tensor" sit tensor
+
+functio mensura(numerus v) → numerus {
+    redde v
+}
+
+# The peers' extents are size parameters bound to run-time values, so the
+# joined extent M + N is a run-time witness rather than a static sum.
+functio iuncta_longitudo<magnitudo M, magnitudo N>(tf32[M] a, tf32[N] b) → numerus {
+    sit tf32[M + N] iunctum ← tensor.concat(axis 0, [a, b])
+    redde iunctum.longitudo()
+}
+
+# The first element of the second peer lands at the first peer's run-time extent.
+functio iunctum_elementum<magnitudo M, magnitudo N>(tf32[M] a, tf32[N] b) → f32 {
+    sit tf32[M + N] iunctum ← tensor.concat(axis 0, [a, b])
+    redde iunctum[2]
+}
+
+incipit {
+    sit numerus m ← mensura(2)
+    sit numerus n ← mensura(3)
+    sit lista<f32> l_a ← [1.0, 2.0]
+    sit lista<f32> l_b ← [3.0, 4.0, 5.0]
+    sit tf32[magnitudo m] a ← l_a ↦ tensor<f32, [magnitudo m]>
+    sit tf32[magnitudo n] b ← l_b ↦ tensor<f32, [magnitudo n]>
+    console.out ⇇ "§\n"(iuncta_longitudo(a, b))
+    console.out ⇇ "§\n"(iunctum_elementum(a, b))
+    console.out ⇇ "§\n"(iuncta_longitudo(b, b))
+}
+
++++ text stdout
+5
+3.0
+6

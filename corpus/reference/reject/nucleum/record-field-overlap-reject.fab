@@ -1,0 +1,55 @@
++++ toml
+embed = true
+term = "record-field-overlap-reject"
+kind = "reject"
+grammar = ["genus_decl", "genus_member", "field_decl", "incipit_stmt", "statement", "statement_core", "fixum_decl", "expression", "assignment", "call_expr", "functio_decl", "return_clause", "transfer"]
+category = "kernel"
+canonical = false
+summary = "Constructing a record whose sibling tensor fields share storage is accepted, but passing those aliased siblings together to a kernel call with a writable argument is refused with `SEM057:kernel_argument_overlap`."
+syntax = "add_two(src, mut p.a, mut p.b)"
+related = ["nucleum", "mutabilitas", "tensor"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1559"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# nucleum — aliased sibling record fields collide at a kernel call
+# =============================================================================
+#
+# What this teaches:
+#   • Constructing `Pair { a = t, b = t }` is legal on its own: storage
+#     provenance is tracked per field path rather than refused at construction.
+#   • Passing `mut p.a` and `mut p.b` of that record to one kernel call
+#     collides under `SEM057:kernel_argument_overlap`, because both field paths
+#     resolve to the same backing tensor `t`.
+#   • Bind an independent copy (`← copy t`) or distinct tensors so the fields
+#     have disjoint provenance.
+#
+# See also: nucleum, mutabilitas, tensor
+# =============================================================================
+
+class Pair {
+    mut tf32[3] a
+    mut tf32[3] b
+}
+
+@ public
+kernel add_two(tf32[3] src, mut tf32[3] out_a, mut tf32[3] out_b) → void {
+    out_a ⇇ src
+    out_b ⇇ src
+}
+
+main {
+    let tf32[3] src ← [1.0, 2.0, 3.0] ↦ tf32[3]
+    mut tf32[3] t ← [4.0, 5.0, 6.0] ↦ tf32[3]
+
+    # Construction with shared sibling storage is accepted.
+    mut Pair p ← Pair { a = t, b = t }
+
+    # Passing both writable siblings to one kernel call collides on `t`.
+    add_two(src, mut p.a, mut p.b)
+}

@@ -1,0 +1,16 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/return_path_test.rs::accepts_vacuum_function_without_redde"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio greet(textus name) → vacuum {
+    console.out ⇇ "§\n"("Salve, §!"(name))
+}

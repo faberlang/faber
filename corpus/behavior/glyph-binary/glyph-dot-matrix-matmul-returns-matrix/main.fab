@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/glyph_binary_test.rs::glyph_dot_matrix_matmul_returns_matrix"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio product(matrix<f32, [2, 3]> a, matrix<f32, [3, 4]> b) → matrix<f32, [2, 4]> {
+    redde a ⋅ b
+}

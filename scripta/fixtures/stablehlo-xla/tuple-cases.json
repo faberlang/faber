@@ -1,0 +1,1 @@
+{"cases":[{"name":"gradient","inputs":[{"dtype":"f32","shape":[2],"data":[2,3]},{"dtype":"f32","shape":[2],"data":[4,5]}]}]}

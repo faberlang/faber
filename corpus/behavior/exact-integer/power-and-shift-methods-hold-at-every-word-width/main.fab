@@ -1,0 +1,80 @@
++++ toml
+origin = "crates/radix-mir-lower/src/lower/runtime/numeric.rs::scalar_arith_helpers_hold_at_every_word_width (issue 2599 done-when)"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit numerus k ← 2
+
+    # Integer potentia with a literal argument, on each word width.
+    varia u8 a8 ← 3
+    varia u16 a16 ← 3
+    varia u32 a32 ← 3
+    varia u64 a64 ← 3
+    sit inf p8 ← a8.power(2)
+    sit inf p16 ← a16.power(2)
+    sit inf p32 ← a32.power(2)
+    sit inf p64 ← a64.power(2)
+    console.out ⇇ "§\n"(p8)
+    console.out ⇇ "§\n"(p16)
+    console.out ⇇ "§\n"(p32)
+    console.out ⇇ "§\n"(p64)
+
+    # Integer potentia with a literal receiver at each word width.
+    sit inf q8 ← (3 ∷ u8).power(k) ⊥ 0
+    sit inf q16 ← (3 ∷ u16).power(k) ⊥ 0
+    sit inf q32 ← (3 ∷ u32).power(k) ⊥ 0
+    sit inf q64 ← (3 ∷ u64).power(k) ⊥ 0
+    console.out ⇇ "§\n"(q8)
+    console.out ⇇ "§\n"(q16)
+    console.out ⇇ "§\n"(q32)
+    console.out ⇇ "§\n"(q64)
+
+    # shifted_left with a literal argument at each word width.
+    sit inf s8 ← a8.sinistrata(2) ⊥ 0
+    sit inf s16 ← a16.sinistrata(2) ⊥ 0
+    sit inf s32 ← a32.sinistrata(2) ⊥ 0
+    sit inf s64 ← a64.sinistrata(2) ⊥ 0
+    console.out ⇇ "§\n"(s8)
+    console.out ⇇ "§\n"(s16)
+    console.out ⇇ "§\n"(s32)
+    console.out ⇇ "§\n"(s64)
+
+    # shift_left with a literal argument at each word width: the twin stores
+    # into its place under the slot's policy.
+    varia u8 m8 ← 3
+    varia u16 m16 ← 3
+    varia u32 m32 ← 3
+    varia u64 m64 ← 3
+    m8.sinistra(2)
+    m16.sinistra(2)
+    m32.sinistra(2)
+    m64.sinistra(2)
+    console.out ⇇ "§\n"(m8)
+    console.out ⇇ "§\n"(m16)
+    console.out ⇇ "§\n"(m32)
+    console.out ⇇ "§\n"(m64)
+}
+
++++ text stdout
+9
+9
+9
+9
+9
+9
+9
+9
+12
+12
+12
+12
+12
+12
+12
+12

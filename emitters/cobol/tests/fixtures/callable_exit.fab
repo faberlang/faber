@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+
++++ faber
+fn status() → int {
+    return 3
+}
+
+main exit status() {
+    print "done"
+}

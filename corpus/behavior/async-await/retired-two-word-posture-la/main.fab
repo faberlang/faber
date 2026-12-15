@@ -1,0 +1,6 @@
++++ toml
+locale = "la"
+diagnostics = ["E0282"]
+
++++ faber
+functio values() fiet fiunt → numerus { cede 1 }

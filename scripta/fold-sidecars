@@ -1,0 +1,442 @@
+#!/opt/homebrew/bin/python3
+# -*- coding: utf-8 -*-
+"""Fold `.expected`, `.stdin` and `stdin.txt` sidecars into their `.fab` files.
+
+A Faber program keeps its expected stdout, expected stderr and stdin inside its own file, as
+`+++ text stdout`, `+++ text stderr` and `+++ text stdin` sections (the format is described in
+skills/faber/references/grammar.md and split by crates/radix-module/src/driver/frontmatter.rs).
+This script moves every sidecar into those sections and trashes the sidecar. The `.expected` of
+a reject exemplum instead folds into its header, as the `diagnostics = ["CODE:issue", ...]`
+oracle key (operator decision 2026-11-04).
+
+Layout of a rewritten file, one for every file, so a diff of the corpus is regular:
+
+    +++ toml            only when the file has a header (a legacy bare `+++` pair becomes this)
+    <header>
+    +++ text stdin      each present section, in this order: stdin, stdout, stderr
+    +++ text stdout
+    +++ text stderr
+    +++ faber           the program, last, byte-identical to the program before
+
+Which program a sidecar belongs to:
+  * `X.expected`, `X.stderr.expected` and `X.stdin` belong to `X.fab` beside them;
+  * in a package directory (one with a `faber.toml`), a sidecar with no `X.fab` of that name
+    (`stdout.expected`, `stderr.expected`, `stdin.txt`, `<name>.expected`) belongs to the package
+    entry, `[paths] source` joined with `[paths] entry` (defaults `src` and `main.fab`); in a
+    hand-written case directory (a `case.toml` with an `input` and no `input_root`) it belongs
+    to that input;
+  * the `.expected` of a `kind = "reject"` exemplum, or of one that declares a `diagnostic`,
+    holds diagnostic tokens, not output: they fold into the header's `diagnostics` key and the
+    sidecar is trashed like any other;
+  * anything else is not a sidecar of a program (a formatter golden, say) and is left alone and
+    listed, except a bare `stdout.expected`, `stderr.expected` or `stdin.txt` with no program
+    (a generated suite case), which counts as a sidecar that remains.
+
+The run refuses, lists, and writes nothing when:
+  * a sidecar has a line that starts with `+++` (it would read as a section marker);
+  * a sidecar is not UTF-8;
+  * the program file does not split, or is not UTF-8;
+  * the program already carries the stream as a section;
+  * a reject-oracle sidecar holds a line that is not a diagnostic token
+    (`CODE:issue`, `error[CODE:issue]`, `error: CODE.issue`), or its program has no header,
+    or the header already carries a `diagnostics` key.
+
+It reports how many folds the section whitespace rule loosens: trailing spaces or tabs, leading
+or trailing blank lines, or CR characters in the sidecar no longer count when output is compared.
+
+`--base64-marker-lines` folds the first kind of refusal as an exact `+++ base64 <stream> sha256:...`
+section instead: no text section can hold such a line, and a base64 section can.
+
+Usage:
+  scripta/fold-sidecars [--check] [--base64-marker-lines] [--trash-command CMD] ROOT [ROOT ...]
+
+`--check` writes nothing and exits 1 while any sidecar remains (or a refusal stands).
+Exit codes: 0 clean, 1 sidecars remain or refusals, 2 usage.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+# The script directory is sys.path[0] when this file runs as a script.
+from fab_sections import (
+    DIAGNOSTICS_KEY,
+    STREAMS,
+    Parts,
+    Section,
+    SplitError,
+    canonical_diagnostic_token,
+    header_table,
+    render,
+    split_source,
+)
+
+SKIP_DIRS = {".git", "target", "node_modules", "worktrees"}
+PACKAGE_NAMES = {"stdout.expected": "stdout", "stderr.expected": "stderr", "stdin.txt": "stdin"}
+TRASH_BATCH = 100
+
+
+def package_entry(directory: Path) -> Path | None:
+    manifest = directory / "faber.toml"
+    if not manifest.is_file():
+        return None
+    try:
+        table = tomllib.loads(manifest.read_text(encoding="utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+        return None
+    paths = table.get("paths", {})
+    entry = directory / paths.get("source", "src") / paths.get("entry", "main.fab")
+    return entry if entry.is_file() else None
+
+
+def case_input(directory: Path) -> Path | None:
+    """The program a hand-written case manifest names: its `input` when that sits beside the
+    manifest (no `input_root`), a `.fab` file or a package directory. Generated suite manifests
+    name their input in a root elsewhere and are not folded here."""
+    manifest = directory / "case.toml"
+    if not manifest.is_file():
+        return None
+    try:
+        table = tomllib.loads(manifest.read_text(encoding="utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+        return None
+    if "input_root" in table or not isinstance(table.get("input"), str):
+        return None
+    target = directory / table["input"]
+    if target.is_file() and target.suffix == ".fab":
+        return target
+    return package_entry(target) if target.is_dir() else None
+
+
+def is_reject_oracle(program: Path) -> bool:
+    """The `.expected` of a `kind = "reject"` exemplum lists diagnostic tokens for the checker
+    (the grammar reject harness), and that of a file declaring a `diagnostic` is the
+    diagnostic itself; neither is the program's output, so it folds into the header."""
+    try:
+        header = header_table(split_source(program.read_text(encoding="utf-8")))
+        return header.get("kind") == "reject" or "diagnostic" in header
+    except (UnicodeDecodeError, SplitError, tomllib.TOMLDecodeError):
+        return False
+
+
+def sidecar_stream(name: str) -> tuple[str | None, str] | None:
+    """(stem or None for package-level names, stream) when `name` looks like a sidecar."""
+    if name in PACKAGE_NAMES:
+        return None, PACKAGE_NAMES[name]
+    if name.endswith(".stderr.expected"):
+        return name[: -len(".stderr.expected")], "stderr"
+    if name.endswith(".expected"):
+        return name[: -len(".expected")], "stdout"
+    if name.endswith(".stdin"):
+        return name[: -len(".stdin")], "stdin"
+    return None
+
+
+def discover(roots: list[Path]):
+    """Group sidecars by program: stream sidecars, reject oracles, plus unclaimed."""
+    programs: dict[Path, dict[str, Path]] = {}
+    oracles: dict[Path, Path] = {}
+    unclaimed: list[Path] = []
+    remaining: list[Path] = []
+    for root in roots:
+        for directory, subdirs, files in os.walk(root):
+            subdirs[:] = sorted(name for name in subdirs if name not in SKIP_DIRS)
+            for name in sorted(files):
+                found = sidecar_stream(name)
+                if found is None:
+                    continue
+                stem, stream = found
+                path = Path(directory) / name
+                sibling = Path(directory) / f"{stem}.fab" if stem else None
+                by_stem = sibling is not None and sibling.is_file()
+                if by_stem:
+                    program = sibling
+                else:
+                    program = case_input(Path(directory)) or package_entry(Path(directory))
+                if program is None:
+                    unclaimed.append(path)
+                    if name in PACKAGE_NAMES:
+                        remaining.append(path)
+                    continue
+                if by_stem and stream == "stdout" and is_reject_oracle(program):
+                    if program in oracles:
+                        raise SystemExit(
+                            f"fold-sidecars: two reject-oracle sidecars for {program}: "
+                            f"{oracles[program]}, {path}"
+                        )
+                    oracles[program] = path
+                    continue
+                slot = programs.setdefault(program, {})
+                if stream in slot:
+                    raise SystemExit(f"fold-sidecars: two {stream} sidecars for {program}: {slot[stream]}, {path}")
+                slot[stream] = path
+    return programs, oracles, unclaimed, remaining
+
+
+def loosening(text: str) -> list[str]:
+    """Why the section whitespace rule would compare `text` differently from the sidecar rule."""
+    reasons = []
+    lines = text.split("\n")
+    if "\r" in text:
+        reasons.append("carriage return")
+    if any(line.rstrip("\r") != line.rstrip("\r").rstrip(" \t") for line in lines):
+        reasons.append("trailing spaces")
+    if text.startswith("\n") or text.startswith("\r\n"):
+        reasons.append("leading blank line")
+    body = text.rstrip("\r")
+    if body.endswith("\n\n") or (body.strip(" \t\r\n") == "" and text != ""):
+        reasons.append("trailing blank line")
+    return reasons
+
+
+def verify(new: str, body: str, parts: Parts) -> str | None:
+    """Re-split the rewritten text: the program is byte-identical, header and sections intact."""
+    try:
+        again = split_source(new)
+    except SplitError as error:
+        return f"rewritten file does not split: {error}"
+    if again.body != body:
+        return "program bytes would change"
+    trimmed = lambda text: None if text is None else text.rstrip("\n")  # noqa: E731
+    if trimmed(again.header) != trimmed(parts.header):
+        return "header would change"
+    def key(sections: list[Section]):
+        return {(s.stream, s.marker): s.content.rstrip("\n") for s in sections}
+    if key(again.sections) != key(parts.sections):
+        return "sections would change"
+    return None
+
+
+def base64_section(stream: str, data: bytes) -> Section:
+    """The exact-bytes form: `+++ base64 <stream> sha256:<hex>`, payload wrapped at 76 columns."""
+    marker = f"+++ base64 {stream} sha256:{hashlib.sha256(data).hexdigest()}"
+    return Section(stream, marker, base64.encodebytes(data).decode("ascii"))
+
+
+def oracle_tokens(sidecar: Path) -> list[str]:
+    """The sidecar's diagnostic tokens, canonical `CODE:issue`, first-seen order.
+
+    Blank lines and `#` comments are ignored, the sidecar shapes
+    (`error[CODE:issue]`, `error: CODE.issue`) normalize to `CODE:issue`, and a
+    repeated token collapses onto its first copy: the sidecar checker tested
+    each line independently, so a duplicate added no strictness.
+    """
+    tokens: list[str] = []
+    for line in sidecar.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        token = canonical_diagnostic_token(stripped)
+        if token is None:
+            raise ValueError(f"reject-oracle line is not a diagnostic token: {stripped!r}")
+        if token not in tokens:
+            tokens.append(token)
+    if not tokens:
+        raise ValueError("reject oracle is empty")
+    return tokens
+
+
+def fold_oracle_into(parts: Parts, sidecar: Path) -> list[str]:
+    """Add the sidecar's tokens to `parts.header` as `diagnostics = [...]`; returns them."""
+    if parts.header is None or not parts.header.strip():
+        raise ValueError("program has no header to hold the diagnostics key")
+    header = header_table(parts)
+    if DIAGNOSTICS_KEY in header:
+        raise ValueError(f"header already carries a {DIAGNOSTICS_KEY} key")
+    tokens = oracle_tokens(sidecar)
+    rendered = ", ".join(json.dumps(token, ensure_ascii=False) for token in tokens)
+    line = f"{DIAGNOSTICS_KEY} = [{rendered}]"
+    body = parts.header.rstrip("\n")
+    parts.header = f"{body}\n{line}\n" if body else f"{line}\n"
+    return tokens
+
+
+def plan(
+    programs: dict[Path, dict[str, Path]],
+    oracles: dict[Path, Path],
+    escape_markers: bool = False,
+):
+    """(rewrites, refusals, loosened, escaped, oracle folds [(program, tokens)]).
+
+    A program with both an oracle sidecar and stream sidecars takes both folds in
+    one rewrite: the header key first, the sections on top. One refusal writes
+    nothing for that program.
+    """
+    rewrites: dict[Path, str] = {}
+    refusals: list[tuple[Path, str]] = []
+    loosened: list[tuple[Path, str, list[str]]] = []
+    escaped: list[tuple[Path, str]] = []
+    folded_oracles: list[tuple[Path, list[str]]] = []
+    every = sorted(set(programs) | set(oracles))
+    for program in every:
+        streams = programs.get(program, {})
+        sidecar_oracle = oracles.get(program)
+        try:
+            source = program.read_text(encoding="utf-8")
+            parts = split_source(source)
+        except UnicodeDecodeError:
+            refusals.append((program, "program is not UTF-8"))
+            continue
+        except SplitError as error:
+            refusals.append((program, f"program does not split: {error}"))
+            continue
+        bad = False
+        tokens: list[str] | None = None
+        if sidecar_oracle is not None:
+            try:
+                tokens = fold_oracle_into(parts, sidecar_oracle)
+            except (UnicodeDecodeError, tomllib.TOMLDecodeError, ValueError) as error:
+                refusals.append((sidecar_oracle, f"{program.name}: {error}"))
+                bad = True
+        for stream, sidecar in sorted(streams.items()):
+            if any(section.stream == stream for section in parts.sections):
+                refusals.append((sidecar, f"{program.name} already has a {stream} section"))
+                bad = True
+                continue
+            try:
+                text = sidecar.read_bytes().decode("utf-8")
+            except UnicodeDecodeError:
+                refusals.append((sidecar, "not UTF-8"))
+                bad = True
+                continue
+            if re.search(r"^\+\+\+", text, re.M):
+                if escape_markers:
+                    # No text section can hold such a line; exact bytes in base64 can.
+                    parts.sections.append(base64_section(stream, text.encode("utf-8")))
+                    escaped.append((sidecar, stream))
+                    continue
+                refusals.append((sidecar, "has a line starting with +++"))
+                bad = True
+                continue
+            why = loosening(text)
+            if why and stream == "stdin" and text:
+                # WHY: an output section is only compared, so loosening it is accepted. A stdin
+                # section is fed to the program, and normalizing it would change the input itself
+                # (a trailing blank line a program reads as a terminator, say): keep exact bytes.
+                parts.sections.append(base64_section(stream, text.encode("utf-8")))
+                escaped.append((sidecar, stream))
+                continue
+            if why:
+                loosened.append((sidecar, stream, why))
+            parts.sections.append(Section(stream, f"+++ text {stream}", text))
+        if bad:
+            continue
+        # A bare legacy header becomes `+++ toml`; the layout is the same for every file.
+        new = render(parts)
+        problem = verify(new, split_source(source).body, parts)
+        if problem is None and tokens is not None:
+            try:
+                reads_back = header_table(split_source(new)).get(DIAGNOSTICS_KEY)
+            except (SplitError, tomllib.TOMLDecodeError) as error:
+                problem = f"rewritten header does not parse: {error}"
+            if problem is None and reads_back != tokens:
+                problem = "folded diagnostics key does not read back as the tokens"
+        if problem:
+            refusals.append((program, problem))
+            continue
+        rewrites[program] = new
+        if tokens is not None:
+            folded_oracles.append((program, tokens))
+    return rewrites, refusals, loosened, escaped, folded_oracles
+
+
+def write_atomic(path: Path, text: str) -> None:
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".fold-", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="") as stream:
+            stream.write(text)
+        os.chmod(temporary, path.stat().st_mode & 0o7777)
+        os.replace(temporary, path)
+    except BaseException:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+        raise
+
+
+def trash(paths: list[Path], command: str) -> None:
+    for index in range(0, len(paths), TRASH_BATCH):
+        batch = [str(path) for path in paths[index : index + TRASH_BATCH]]
+        subprocess.run([command, *batch], check=True)
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description="Fold sidecars into file sections.")
+    parser.add_argument("roots", nargs="+", type=Path)
+    parser.add_argument("--check", action="store_true", help="write nothing; exit 1 while sidecars remain")
+    parser.add_argument(
+        "--base64-marker-lines",
+        action="store_true",
+        help="fold a sidecar with a line starting with +++ as an exact `base64` section instead of refusing",
+    )
+    parser.add_argument("--trash-command", default="trash", help="command that trashes the paths it is given")
+    args = parser.parse_args(argv)
+    for root in args.roots:
+        if not root.exists():
+            print(f"fold-sidecars: no such root {root}", file=sys.stderr)
+            return 2
+
+    programs, oracles, unclaimed, remaining = discover(args.roots)
+    rewrites, refusals, loosened, escaped, folded_oracles = plan(
+        programs, oracles, args.base64_marker_lines
+    )
+    sidecars = sorted(
+        path
+        for streams in programs.values()
+        for path in streams.values()
+    ) + sorted(oracles.values())
+
+    for path, reason in refusals:
+        print(f"refused: {path}: {reason}")
+    for path, stream in escaped:
+        print(f"escaped as base64: {path} ({stream})")
+    for path in unclaimed:
+        print(f"not a program sidecar, left alone: {path}")
+    loose_counts: dict[str, int] = {}
+    for _path, _stream, why in loosened:
+        for reason in why:
+            loose_counts[reason] = loose_counts.get(reason, 0) + 1
+    for path, stream, why in loosened:
+        print(f"loosened: {path} ({stream}): {', '.join(why)}")
+    if not args.check:
+        for program, tokens in folded_oracles:
+            print(f"oracle folded: {program}: diagnostics = [{', '.join(tokens)}]")
+
+    summary = (
+        f"fold-sidecars: {len(sidecars)} sidecars for {len(set(programs) | set(oracles))} programs "
+        f"({len(folded_oracles)} reject oracle(s)); "
+        f"{len(refusals)} refused; {len(loosened)} folds loosened by the section whitespace rule"
+    )
+    if loose_counts:
+        summary += " (" + ", ".join(f"{count} {reason}" for reason, count in sorted(loose_counts.items())) + ")"
+    print(summary)
+
+    if args.check:
+        if sidecars or remaining or refusals:
+            for path in remaining:
+                print(f"sidecar remains: {path}")
+            for path in sidecars:
+                print(f"sidecar remains: {path}")
+            return 1
+        return 0
+    if refusals:
+        print("fold-sidecars: nothing written", file=sys.stderr)
+        return 1
+    for program, text in sorted(rewrites.items()):
+        write_atomic(program, text)
+    trash(sidecars, args.trash_command)
+    print(f"fold-sidecars: rewrote {len(rewrites)} files, trashed {len(sidecars)} sidecars")
+    return 1 if remaining else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

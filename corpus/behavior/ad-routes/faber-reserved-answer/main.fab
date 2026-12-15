@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+diagnostics = ["E1461"]
+
++++ faber
+@ answer 'faber:custom'
+fn hijack() → int {
+    return 1
+}
+
+main {
+    let _ ? ← call 'faber:custom'
+}

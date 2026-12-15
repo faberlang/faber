@@ -1,0 +1,22 @@
+name: Status Claimed
+run-name: "Status Claimed #${{ github.event.issue.number }}"
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  id-token: write
+  contents: read
+  issues: read
+  pull-requests: read
+  actions: read
+
+jobs:
+  claimed:
+    if: (github.event_name == 'issues' && github.event.label.name == 'status:claimed' && github.event.issue.pull_request == null && github.event.issue.state == 'open')
+    uses: faberlang/.github/.github/workflows/org-status-claimed.yml@main
+    secrets: inherit
+    with:
+      fleet_gateway: https://127.0.0.1:18473/v1
+      issue: ${{ format('{0}', github.event.issue.number) }}

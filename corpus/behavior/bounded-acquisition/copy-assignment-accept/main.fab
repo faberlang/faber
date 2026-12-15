@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<int, [4]> a ← [1]
+    mut list<int, [4]> b ← [2]
+    b ← copy a
+    b ← [3]
+    console.out ⇇ "§\n"(b[0])
+}

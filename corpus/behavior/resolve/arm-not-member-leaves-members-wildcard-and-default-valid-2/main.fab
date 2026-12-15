@@ -1,0 +1,29 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/resolve_test.rs::arm_not_member_leaves_members_wildcard_and_default_valid-2"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# Closed-set matching permits a default after naming every enum member.
+ordo Color {
+    Rubrum,
+    Viridis
+}
+
+functio f(Color c) → vacuum {
+    discerne c {
+        casu Rubrum aut Viridis {
+            console.out ⇇ "§\n"(1)
+        }
+        casu _ {
+            console.out ⇇ "§\n"(2)
+        }
+    }
+}

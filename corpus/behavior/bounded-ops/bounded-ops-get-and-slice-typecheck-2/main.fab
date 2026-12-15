@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/bounded_ops_test.rs::bounded_ops_get_and_slice_typecheck"
+locale = "la"
+diagnostics = ["E1137"]
+
++++ faber
+importa ex "norma:console"
+
+functio probe(lista<numerus, [8]> xs) → vacuum {
+    console.out ⇇ "§\n"(xs.sectio(0, 2))
+}
+
+incipit {
+    console.out ⇇ "§\n"(0)
+}

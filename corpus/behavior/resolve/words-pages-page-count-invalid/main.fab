@@ -1,0 +1,6 @@
++++ toml
+locale = "en"
+diagnostics = ["E1224"]
+
++++ faber
+type Bad = pages[65536]

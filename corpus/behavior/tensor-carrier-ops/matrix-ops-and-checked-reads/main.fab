@@ -1,0 +1,33 @@
++++ toml
+origin = "crates/radix-hir-python/src/tensor_test.rs::helper_covers_the_reference_carrier_methods"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# The rank-two tensor carrier: reductions, transpose, flatten, and the
+# checked read, which yields the fallback instead of trapping when an index is
+# outside the extents.
+main {
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    let tf32[2, 2] grid ← flat ↦ tensor<f32, [2, 2]>
+    console.out ⇇ "§\n"(grid.sum())
+    console.out ⇇ "§\n"(grid.mean())
+    console.out ⇇ "§\n"(grid.transpose().flatten())
+    mut int r ← 1
+    console.out ⇇ "§\n"(grid.get([r, 0]) ⊥ (-1.0))
+    r ← r + 1
+    console.out ⇇ "§\n"(grid.get([r, 0]) ⊥ (-1.0))
+    console.out ⇇ "§\n"(grid.get([0, r]) ⊥ (-1.0))
+}
+
++++ text stdout
+10.0
+2.5
+[1.0, 3.0, 2.0, 4.0]
+3.0
+-1.0
+-1.0

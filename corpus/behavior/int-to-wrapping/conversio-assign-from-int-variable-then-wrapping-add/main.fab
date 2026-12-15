@@ -1,0 +1,26 @@
++++ toml
+origin = "corpus/simulations/swarm-decimal/repros/g10a-clif-int-to-wrapping.fab"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# An `int` variable converted into `wrapping<u64>` by the typed initializer
+# (`↤`) and then added with wrapping arithmetic builds and runs on every
+# target: the conversion into a modular word is admitted everywhere,
+# including the clif native build.
+
+fn f(int tick) → wrapping<u64> {
+    let wrapping<u64> t ↤ tick
+    return t + 5
+}
+
+main {
+    console.out ⇇ "§\n"(f(3))
+}
+
++++ text stdout
+8

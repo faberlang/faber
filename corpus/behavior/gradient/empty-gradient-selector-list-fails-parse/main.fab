@@ -1,0 +1,7 @@
++++ toml
+origin = "crates/radix-parser/src/expr_test.rs::empty_gradient_selector_list_fails_parse"
+locale = "la"
+diagnostics = ["E0158"]
+
++++ faber
+sit _ g ← loss(x, y) ∇ []

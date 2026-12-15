@@ -1,0 +1,19 @@
++++ toml
+embed = true
+term = "payload-variant-requires-constructor"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "incipit_stmt", "expression"]
+category = "conversion"
+canonical = false
+summary = "A variant with a payload requires a constructor call."
+syntax = "Porta.PortaNumerus"
+locale = "la"
+diagnostic = "E1879"
+diagnostics = ["E1879"]
+
+[case.expect]
+check_only = true
+
++++ faber
+discretio Porta { PortaNumerus { numerus numerus } }
+incipit { sit _ x ← Porta.PortaNumerus }

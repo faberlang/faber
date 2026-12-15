@@ -1,0 +1,14 @@
++++ toml
+origin = "crates/radix-semantic/src/lower/signed_pattern_test.rs::nan_pattern_is_rejected_in_match"
+locale = "la"
+diagnostics = ["E0670"]
+
++++ faber
+incipit {
+    sit fractus x ← NaN
+
+    elige x {
+        casu -NaN { tacet }
+        ceterum { tacet }
+    }
+}

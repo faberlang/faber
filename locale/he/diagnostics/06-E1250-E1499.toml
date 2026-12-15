@@ -1,0 +1,977 @@
+# Diagnostic shard 06-E1250-E1499 for locale he (Hebrew).
+
+[diagnostics.E1250]
+message = "פרמטר ערך {param} אינו יכול לתפוס טווח בחתימה"
+help = "השתמש בפרמטר גנרי `<{magnitudo} N>` בצורה, או כתוב `{magnitudo} {param}` כאשר מיועד טווח בזמן ריצה"
+
+[diagnostics.E1251]
+message = "טיפוס ברירת מחדל {rejected} אינו רוחב שלם עם סימן קבוע לפרמטר עם סימן {param}"
+help = "השתמש ברוחב שלם עם סימן קבוע (`i8`, `i16`, `i32` או `i64`) כברירת מחדל לפרמטר גנרי עם סימן"
+
+[diagnostics.E1252]
+message = "ארגומנט טיפוס {rejected} אינו רוחב שלם עם סימן קבוע לפרמטר עם סימן {param}"
+help = "העבר רוחב שלם עם סימן קבוע (`i8`, `i16`, `i32` או `i64`) לפרמטר הגנרי עם סימן הזה"
+
+[diagnostics.E1253]
+message = "תצוגת פרוסת בתים דורשת מקבל מרשימת בתים (`list<b8>`)"
+help = "קרא ל־`slice<size N>(off)` על מקבל `list<b8>`"
+
+[diagnostics.E1254]
+message = "גודל תצוגת פרוסה חייב להיות ליטרל או פרמטר גודל מועבר"
+help = "השתמש בגודל ליטרלי או בפרמטר `size N`; גודל בזמן ריצה אינו יכול לקרוא לתצוגה בגודל קבוע"
+
+[diagnostics.E1255]
+message = "תצוגת `slice` דורשת ארגומנט גנרי `{magnitudo}` בזמן הידור"
+help = "העבר `{magnitudo}` בזמן הידור, כמו `value.slice<{magnitudo} 4>(0)`"
+
+[diagnostics.E1256]
+message = "תצוגות פרוסת בתים אינן ממומשות ליעד הזה"
+help = "השתמש ביעד עם תמיכה בתצוגות פרוסת בתים: Rust או CLIF"
+
+[diagnostics.E1257]
+message = "`.softmax_causal` הוסר"
+help = "כתוב `x.softmax<{via} causal>()`"
+
+[diagnostics.E1258]
+message = "מדיניות מסכת softmax חייבת להיות `{full}` או `{causal}`"
+help = "כתוב `x.softmax<{via} {full}>()` או `x.softmax<{via} {causal}>()`"
+
+[diagnostics.E1259]
+message = "המתודה המפתחת `.sorted(key)` הוסרה"
+help = "כתוב `{ordinata} {via} {ascendens} {ex} source {sit} x` ואחריו בלוק שמסתיים ב־`{redde}` ומפתח; `{descendens}` נותן סדר הפוך"
+
+[diagnostics.E1260]
+message = "נדרשים אופרנדים מסוג מחרוזת"
+help = "השתמש בשני ערכי מחרוזת או ASCII עם `+`"
+
+[diagnostics.E1261]
+message = "מפתחות מחושבים אינם תקפים בבניית מבנה"
+help = "השתמש בשמות שדות מבנה מוצהרים בבניית מבנה"
+
+[diagnostics.E1262]
+message = "החלת תבנית אינה מקבלת ארגומנטי טיפוס"
+help = "הסר את רשימת ארגומנטי הטיפוס המפורשת"
+
+[diagnostics.E1263]
+message = "{op} על {kind} עדיין אינו מותר"
+help = "השווה עם השוואת סדר או השוואה מדויקת, או השווה את האלמנטים בכלים"
+
+[diagnostics.E1264]
+message = "חשבון טנזורים דורש טיפוס אלמנט מספרי"
+help = "השתמש בטיפוסי אלמנט מספריים לטנזור או לדליל"
+
+[diagnostics.E1265]
+message = "ערכים עשרוניים אינם אינדקסי סוגריים תקפים לטנזור"
+help = "אנדקס את הטנזור בשלם"
+
+[diagnostics.E1266]
+message = "אינדקס סוגריים של טנזור דורש שלם או {lista}<integer>"
+help = "השתמש בסקלר שלם או ב־{lista} של אינדקסים שלמים"
+
+[diagnostics.E1267]
+message = "חריץ סוגריים של טנזור דורש שלם או טווח"
+help = "הפוך כל חריץ סוגריים לשלם או לטווח שלמים כמו 0 ‥ 2"
+
+[diagnostics.E1268]
+message = "מתודת מקבל טנזור `create` הוצאה משירות"
+help = "בנה אפס מטופס בהצהרה, למשל: `{sit} tf32[2, 2] a ← tf32[2, 2] {{}`"
+
+[diagnostics.E1269]
+message = "`tensor.creata` דורש ארגומנט טיפוס טנזור שלם"
+help = "העבר טיפוס שלם, כמו `tensor.creata<tf32[2]>(fill)`"
+
+[diagnostics.E1270]
+message = "טנזור מוזז לא־פתור ניתן לצריכה רק על ידי {limes} או מיזוג טנזור"
+help = "פתור אותו עם `{limes}<{clampa}>()` או מזג אלמנטים רשותיים עם `{vel}`"
+
+[diagnostics.E1271]
+message = "`{formata}` דורש ארגומנט טיפוס טנזור שלם"
+help = "העבר טיפוס שלם, כמו `grid.{formata}<tf32[2, 3]>()` לטנזור בן שישה אלמנטים"
+
+[diagnostics.E1272]
+message = "`{formata}` אינו מקבל ארגומנטי ערך"
+help = "השתמש ב־`grid.{reshape}(shape)` לשינוי צורה בזמן ריצה"
+
+[diagnostics.E1273]
+message = "{formata}<_> דורש טיפוס טנזור צפוי"
+help = "ספק ארגומנט טיפוס טנזור או טיפוס טנזור צפוי"
+
+[diagnostics.E1274]
+message = "שינוי צורת טנזור סמלי דורש הוכחה שמספרי האלמנטים שווים"
+help = "השתמש במספרים תואמים או בטענת שוויון מכפלת פרמטרי־גודל דומיננטית"
+
+[diagnostics.E1275]
+message = "פונקציה של מספר אחד אינה מוחלת על טנזור שלם"
+help = "השתמש בלולאת `{itera}` על הטנזור לקריאה לפונקציה על כל אלמנט, או השתמש במתודת מתמטיקה מובנית כמו `abs`, `sqrt` או `exp`"
+
+[diagnostics.E1276]
+message = "וקטור אינדקס של טנזור דורש {lista} של אלמנטי שלם"
+help = "השתמש ב־{lista} של אלמנטי אינדקס שלמים נתמכים"
+
+[diagnostics.E1277]
+message = "אופרטורים אלמנט־אלמנט על טנזורים עדיין אינם תומכים באלמנטים עשרוניים"
+help = "המר את הטנזור עם ↦ לטיפוס אלמנט צף או שלם נתמך תחילה"
+
+[diagnostics.E1278]
+message = "{limes} זקוק למדיניות קצה מובנית או למחלקת מדיניות תקפה ללא שדות"
+help = "השתמש במדיניות מובנית כמו `{clampa}`, `{involuta}` או `{reflexa}`, או הגדר מחלקת מדיניות ללא שדות עם מתודת `remap` ו־`transform` רשותי"
+
+[diagnostics.E1279]
+message = "{limes} דורש תצוגת טנזור מוזז לא־פתורה"
+help = "קרא ל־`source.{disloco}([1]).{limes}<{clampa}>()`"
+
+[diagnostics.E1280]
+message = "פונקציית המתמטיקה הזו זקוקה לטנזור צף"
+help = "המר את אלמנטי השלם תחילה עם `↦` לטנזור צף; רק `abs` מקבל אלמנטי שלם"
+
+[diagnostics.E1281]
+message = "ערכים עשרוניים אינם אופרנדי ממוצע טנזור תקפים"
+help = "השתמש ב־`{mean}()` עם טנזור שאלמנטיו שלמים או צפים"
+
+[diagnostics.E1282]
+message = "`tensor` `*` `tensor` אינו נתמך"
+help = "השתמש ב־`⊙` לכפל אלמנט־אלמנט או ב־`⋅` לכיווץ"
+
+[diagnostics.E1283]
+message = "מקבל טנזור `creata` אינו מקבל ארגומנטי טיפוס"
+help = "קרא ל־`tensor.creata<tf32[2, 2]>(fill)` לבנייה סטטית"
+
+[diagnostics.E1284]
+message = "מתודת מקבל טנזור `structa` הוצאה משירות"
+help = "המר עם `data ↦ tensor<f32, [2, 2]>`, תוך מתן טיפוס הטנזור השלם"
+
+[diagnostics.E1285]
+message = "אינדקס סקלרי של טנזור דורש דרגה 1"
+help = "לכתיבת אלמנטים או לגישה למטריצה, השתמש ברשימת קואורדינטות כמו `grid[[row, column]]`; במקום טווח חשוף, השתמש בפרוסה בגודל קבוע לחלון כתיבה מוטמע"
+
+[diagnostics.E1286]
+message = "חור צורה דורש ארגומנט צורה"
+help = "השתמש ב־`_` רק כטווח מוסק בארגומנט צורת טנזור; כתוב אלמנטי רשימה ואינדקסים ממשיים"
+
+[diagnostics.E1287]
+message = "הזזה דורשת אלמנטי טנזור שאינם רשותיים ואינה יכולה להזיז תצוגת קצה לא־פתורה"
+help = "לפני הזזה נוספת, פתור תצוגת קצה עם `{limes}<{clampa}>()` או מזג אלמנטים רשותיים עם `{vel}`"
+
+[diagnostics.E1288]
+message = "היסטים של הזזת טנזור חייבים להתאים לדרגת הטנזור"
+help = "ספק היסט שלם אחד לכל ציר של הטנזור"
+
+[diagnostics.E1290]
+message = "`tensor.structa_forma` הוסר"
+help = "השתמש ב־`tensor.structa<tf32[2, 2]>(data)`"
+
+[diagnostics.E1291]
+message = "מתודת מקבל טנזור `from_flat` הוצאה משירות"
+help = "כתוב `flat ↦ tensor<f32, [2, 2]>` להמרת נתונים שטוחים לטנזור"
+
+[diagnostics.E1292]
+message = "ארגומנט טיפוס טנזור חייב להיות טיפוס טנזור שלם כמו tf32[2, 2] או tensor<int, [4]>"
+help = "כלול גם טיפוס אלמנט וגם צורה בארגומנט טיפוס הטנזור"
+
+[diagnostics.E1293]
+message = "אינדקס מחרוזת חייב להיות שלם או טווח"
+help = "אנדקס מחרוזת בשלם או בטווח שלמים"
+
+[diagnostics.E1294]
+message = "ליטרל {textus} חורג מהקיבולת המוצהרת שלו {capacity}"
+help = "הגדל את קיבולת {textus}<{magnitudo} N> או קצר את הליטרל; השתמש ב־{textus} ללא גבול אם אין צורך בקיבולת"
+
+[diagnostics.E1295]
+message = "אינדקס רשומה דורש אינדקס קבוע בזמן הידור"
+help = "השתמש באינדקס שלם ליטרלי כמו pair[0] או pair[1]"
+
+[diagnostics.E1297]
+message = "טיפוס ברירת מחדל {rejected} אינו רוחב שלם ללא סימן קבוע לפרמטר ללא סימן {param}"
+help = "השתמש ברוחב שלם ללא סימן קבוע (`u8`, `u16`, `u32` או `u64`) כברירת מחדל לפרמטר גנרי ללא סימן"
+
+[diagnostics.E1298]
+message = "מינוס חד־מקומי - נדחה על ערכי פרמטר גנרי ללא סימן"
+help = "לערך גנרי ללא סימן אין שלילי; המר אותו לרוחב עם סימן לפני שלילה"
+
+[diagnostics.E1299]
+message = "ארגומנט טיפוס {rejected} אינו רוחב שלם ללא סימן קבוע לפרמטר ללא סימן {param}"
+help = "העבר רוחב שלם ללא סימן קבוע (`u8`, `u16`, `u32` או `u64`) לפרמטר הגנרי ללא סימן הזה"
+
+[diagnostics.E1300]
+message = "פעולה אטומית לא נתמכת"
+help = "השתמש ב־load, store, exchange או compare_exchange"
+
+[diagnostics.E1301]
+message = "ריקון דורש טיפוס אוסף"
+help = "תן ל־{vacua} טיפוס {lista}, {tabula}, {tabulae}, {copia}, {queue}, {stack}, טנזור, וקטור, מטריצה או {sparsa}"
+
+[diagnostics.E1302]
+message = "ריקון זקוק לצורה עם ערך לכל טווח"
+help = "לטווחי טנזור השתמש בליטרלים או בשמות גודל; טווחי וקטור ומטריצה חייבים להיות ליטרלים; אל תשתמש ב־`_` או בטווחים מחושבים"
+
+[diagnostics.E1303]
+message = "בונה וריאנט אינו מקבל ארגומנטי טיפוס"
+help = "הסר את רשימת ארגומנטי הטיפוס המפורשת"
+
+[diagnostics.E1304]
+message = "בונה וקטור אינו מקבל ארגומנטי פיזור"
+help = "השתמש באלמנטים מפורשים בליטרל הרשימה לפני המרה לוקטור"
+
+[diagnostics.E1305]
+message = "`vector` `*` `vector` אינו נתמך"
+help = "השתמש ב־`⊙` לכפל אלמנט־אלמנט או ב־`⋅` למכפלה סקלרית"
+
+[diagnostics.E1306]
+message = "חלון [lo ‥ hi] זקוק לרשימה"
+help = "קח חלון [lo ‥ hi] רק מערך {lista}, {textus}, {ascii} או {lista}<b8>"
+
+[diagnostics.E1307]
+message = "טיפוס ברירת מחדל {rejected} אינו רוחב מילה לפרמטר מילה {param}"
+help = "השתמש ברוחב כפולות־32־ביט (`b32`, `b64`, words[N] או bits[32 * N]) כברירת מחדל לפרמטר מילה גנרי"
+
+[diagnostics.E1308]
+message = "ארגומנט טיפוס {rejected} אינו רוחב מילה לפרמטר מילה {param}"
+help = "העבר רוחב כפולות־32־ביט (`b32`, `b64`, words[N] או bits[32 * N]) לפרמטר המילה הגנרי הזה"
+
+[diagnostics.E1310]
+message = "ספירת מילים {count} מחוץ לטווח המותר"
+help = "השתמש בספירת מילים סטטית ב־1..=2047 (words[N])"
+
+[diagnostics.E1314]
+message = "הנקרא אינו ניתן לקריאה"
+help = "קרא לפונקציה, לסגירה או לערך ניתן לקריאה"
+
+[diagnostics.E1315]
+message = "מרחב שמות מודול אינו ניתן לקריאה"
+help = "הגע לחברים דרך קישור הייבוא (`m.f(...)`) או ייבא את החבר ישירות (`{importa} {ex} \"./util\" {sit} {{ f }`)"
+
+[diagnostics.E1316]
+message = "`sink ⇇ value` (ניתן לקריאה בשמאל) הוצא משירות"
+help = "קרא לפונקציה כ־`function(value)`; לפלט השתמש ב־`{nota} value` או שלח לכיור עם `sink ⇇ value`"
+
+[diagnostics.E1317]
+message = "הנקרא אינו מקבל ארגומנטי טיפוס"
+help = "הסר את רשימת ארגומנטי הטיפוס המפורשת"
+
+[diagnostics.E1318]
+message = "קריאת מובנה GPU אינה מצפה לארגומנטים"
+help = "הסר את ארגומנטי הקריאה"
+
+[diagnostics.E1319]
+message = "בניית {iuncta} כוללת {actual} אלמנטים אך לטיפוס יש {expected}"
+help = "התאם את מספר הערכים ב־`{iuncta}` לטיפוס המוצהר שלו"
+
+[diagnostics.E1320]
+message = "{method} אינו מקבל ארגומנטים"
+help = "הסר את ארגומנטי הקריאה"
+
+[diagnostics.E1321]
+message = "אי־התאמת ארטיות בתבנית וריאנט"
+help = "התאם את מספר שדות התבנית לווריאנט"
+
+[diagnostics.E1322]
+message = "מספר ארגומנטי בונה וקטור חייב להתאים לרוחב הווקטור"
+help = "ספק אלמנט בונה אחד לכל נתיב וקטור"
+
+[diagnostics.E1323]
+message = "מספר ארגומנטים שגוי"
+help = "התאם את מספר הערכים לפרמטרים של הפונקציה או הפעולה"
+
+[diagnostics.E1324]
+message = "מספר ארגומנטי טיפוס שגוי"
+help = "התאם את ארגומנטי הטיפוס המפורשים לפרמטרים הגנריים שהוצהרו על ידי הפונקציה או הטיפוס"
+
+[diagnostics.E1325]
+message = "לא ניתן להסיק קיבולת חסומה"
+help = "כתוב קיבולת מוחשית, כמו `{lista}<T, {magnitudo} 4>`, או השתמש בליטרל או בערך חסום שמספק אותה"
+
+[diagnostics.E1326]
+message = "לא ניתן להסיק טיפוס יציאה חלופית"
+help = "הוסף הערת טיפוס מפורשת"
+
+[diagnostics.E1327]
+message = "לא ניתן להסיק טיפוס קבוע"
+help = "הוסף הערת טיפוס מפורשת"
+
+[diagnostics.E1328]
+message = "לא ניתן להסיק את טיפוס האלמנט של רשימה ריקה"
+help = "הצהר מקומי list<T> שמאותחל ב־empty, או ייחס [] ל־list<T> לפני המרה"
+
+[diagnostics.E1329]
+message = "לא ניתן להסיק טיפוס ביטוי"
+help = "הוסף הערת טיפוס מפורשת"
+
+[diagnostics.E1330]
+message = "לא ניתן להסיק טיפוס שדה"
+help = "הוסף הערת טיפוס מפורשת"
+
+[diagnostics.E1331]
+message = "לא ניתן להסיק טיפוס החזרה"
+help = "הוסף הערת טיפוס מפורשת"
+
+[diagnostics.E1332]
+message = "לא ניתן להסיק פרמטר גודל {param}"
+help = "העבר את הגודל במפורש (`<size N>`) או תן לתוצאה טיפוס מוחשי"
+
+[diagnostics.E1333]
+message = "לא ניתן להסיק צורת טנזור"
+help = "ספק צורת טנזור או דליל מוחשית"
+
+[diagnostics.E1334]
+message = "לא ניתן להסיק טיפוס משתנה"
+help = "הוסף הערת טיפוס מפורשת"
+
+[diagnostics.E1335]
+message = "טיפוס תצוגה כיוונית לא רשום"
+help = "ודא שטיפוסי מסגרת מובנים רשומים לפני בדיקת טיפוסים"
+
+[diagnostics.E1336]
+message = "לא ניתן להסיק סמן רוחב מספרי"
+help = "כתוב את הסמן במפורש, כמו `{modulus}<u32>`, או ספק ערך מאותה משפחה להסקת הרוחב"
+
+[diagnostics.E1337]
+message = "טיפוס {scrinium} לא רשום"
+help = "ודא שטיפוסי מסגרת מובנים רשומים לפני בדיקת טיפוסים"
+
+[diagnostics.E1338]
+message = "טיפוס {sermo} לא רשום"
+help = "ודא שטיפוסי מסגרת מובנים רשומים לפני בדיקת טיפוסים"
+
+[diagnostics.E1339]
+message = "ריקון דורש טיפוס מוצהר מפורש"
+help = "הוסף טיפוס אוסף מוצהר לריקון"
+
+[diagnostics.E1340]
+message = "המרה כפויה לא תקפה"
+help = "המר לטיפוס תואם"
+
+[diagnostics.E1341]
+message = "המרה לא תקפה"
+help = "השתמש בהמרה תקפה או ספק ברירת מחדל מוטמעת עם `⊥`"
+
+[diagnostics.E1342]
+message = "מערך אינו מפה: `∷` מאשר טיפוס שכבר יש לביטוי, והתייחסות לאינדקסי מערך כמפתחות עדיין המרה"
+help = "השתמש ב־`empty` למפה ריקה או בנה אחת מרשומות מפתח/ערך מפורשות"
+
+[diagnostics.E1343]
+message = "מערך אינו טנזור: `∷` מאשר טיפוס שכבר יש לביטוי, והתאמת דרגה ואורכים היא מקריות ולא תאימות מבנית"
+help = "המר במפורש עם `↦`, כמו `flat ↦ tensor<f32, [8]>`"
+
+[diagnostics.E1344]
+message = "חריץ 1 של `ascii` הוא קיבולת (מספר טבעי או `_`), לא רמז פורמט"
+help = "כתוב ascii<{magnitudo} N> via hex, ascii<{magnitudo} N> via bin או ascii<{magnitudo} N> via oct כאשר N הוא רוחב ספרות"
+
+[diagnostics.E1345]
+message = "אריזת פורמט ascii דוחה מקורות שליליים; צמצם תחילה לרוחב ללא סימן"
+help = "ודא שהערך אינו שלילי, ואז בחר רוחב ללא סימן שמתאים לו לפני אריזה"
+
+[diagnostics.E1346]
+message = "אריזת פורמט ascii זקוקה ליותר ספרות מהקיבולת המוצהרת N; הרחב את N או צמצם את המקור תחילה"
+help = "הגדל את N או המר את המקור לרוחב שמספר הספרות שלו מתאים"
+
+[diagnostics.E1347]
+message = "bN מומר רק למספר או לטיפוס ביטים באותו רוחב"
+help = "המר bN רק לטיפוס שלם, צף או ביטים באותו רוחב, כמו b8 ל־u8 או b32 ל־f32"
+
+[diagnostics.E1348]
+message = "המרת ביטים באותו רוחב אינה מקבלת סעיף via"
+help = "הסר את סעיף via; המרת bN באותו רוחב שומרת על תבנית הביטים ואינה מקבלת רמז"
+
+[diagnostics.E1349]
+message = "המרת רשימת ביטים שמשנה את רוחב הביטים זקוקה לסעיף via le או via be"
+help = "כתוב את סדר הבתים עם ההמרה, כמו `{lista}<b8> ↦ {lista}<u16> {via} le`; המרה באותו רוחב אינה מקבלת סעיף"
+
+[diagnostics.E1350]
+message = "המרה ל־{bivalens} אינה יכולה להיכשל, ולכן אינה מקבלת ברירת מחדל `⊥`"
+help = "הסר את זרוע השחזור; השתמש בתוצאת האמיתיות ישירות"
+
+[diagnostics.E1351]
+message = "רמז הקוד ממיר רק char ↦ u32 via code (קריאת נקודת קוד) ו־int ↦ char via code (בנייה)"
+help = "השתמש ב־char ↦ u32 via code או int ↦ char via code; בלי code מספר מומר לספרותיו"
+
+[diagnostics.E1352]
+message = "המרה בין ערכים מרוכבים ל־`list<b8>` דורשת סדר בתים מפורש"
+help = "הוסף `via le` או `via be` להמרה"
+
+[diagnostics.E1353]
+message = "המרת `via le|be` בינארית דורשת פורמט רכיב מרוכב מיושר־בתים"
+help = "השתמש ברכיב צף בינארי עם סימן ב־8, 16, 32 או 64 ביט (`f16`, `bf16`, `f32`, `f64`, `float[4, 3]` וכו׳)"
+
+[diagnostics.E1354]
+message = "המרות מרוכב סקלריות אינן מקבלות סעיף `{via}`"
+help = "הסר `via le` / `via be` מההמרה הסקלרית הזו"
+
+[diagnostics.E1355]
+message = "`↤` עדיין אינו ממיר דרך שורת {ordo}"
+help = "כתוב `target ← source ↦ T` במקום `↤` להמרה הזו"
+
+[diagnostics.E1356]
+message = "הפצת כשל {conversio} דורשת ערוץ יציאה חלופית מסוג `string`"
+help = "השתמש ב־`⇥ {textus}` כערוץ יציאה חלופית, או ספק שחזור מוטמע עם `⊥`"
+
+[diagnostics.E1357]
+message = "הפצת כשל מימוש {sermo} דורשת ערוץ יציאה חלופית מסוג `value`"
+help = "הצהר את הערוץ כ־`{valor}` או `{ignotum}`, או רשום שורת `@ {conversio}` מ־`{valor}` לטיפוס השגיאה של הערוץ"
+
+[diagnostics.E1358]
+message = "מפתח מפה שהומר אל ערך או ממנו חייב להיות טקסט"
+help = "כתוב את המפה עם מפתחות `string`; המרה לעולם אינה מנתחת מפתחות, ו־`@ json` על מחלקה מגדיר את מיפוי החוט"
+
+[diagnostics.E1359]
+message = "`{via} Bits` הוצא משירות: תבנית ביטים מוחזקת בסמן bN, לא נבחרת ברמז"
+help = "כתוב `x ↦ b32` לקריאת צף כתבנית הביטים שלו (b16, b32 או b64 לפי רוחב) ו־`b32 ↦ f32` לבנייה; תבנית במספר עוברת דרך הסמן תחילה, כמו `u16 ↦ b16 ↦ f16`"
+
+[diagnostics.E1360]
+message = "קישור פרמטר via `{hint}` אינו תקף להמרה הזו"
+help = "קשר את פרמטר via לרמז תואם להמרה הזו"
+
+[diagnostics.E1361]
+message = "יעד ההמרה הזה אינו מקבל רמז המרה"
+help = "השמט `{via}` כאן; השתמש בו רק במקום שבו ההמרה מגדירה רמז, כמו `↦ i32 via hex`, `↦ f32 via le` או `↦ {ascii}<{magnitudo} N> via hex`"
+
+[diagnostics.E1362]
+message = "`{hint}` אינו רמז המרה"
+help = "השתמש באחד מ־hex, bin, oct, be, le או code אחרי via; floor, ceil, half_even ו־trunc שייכים רק לצף או עשרוני שמומר לשלם"
+
+[diagnostics.E1363]
+message = "להמרה בין אוספים אין משמעות ברירת מחדל ל־`↦`"
+help = "בנה את אוסף היעד במפורש; ל־`↦` אין המרת ברירת מחדל לזוג הזה"
+
+[diagnostics.E1364]
+message = "המרת איטרטור ל־{valor} חוצה את גבול eager/lazy; ממש דרך `cursor ↦ {lista}` ואז `{lista} ↦ {valor}`"
+help = "המר את האיטרטור ל־`{lista}`, ואז המר את הרשימה ל־`{valor}`"
+
+[diagnostics.E1365]
+message = "המרה עשרונית אינה מקבלת רמז endianness"
+help = "פענח בתים לשלם או צף ברוחב קבוע עם `via be` או `via le`, ואז המר לעשרוני; המר עשרוני למספר ברוחב קבוע לפני פלט בתים"
+
+[diagnostics.E1366]
+message = "המרה עשרונית אינה מקבלת רמז בסיס"
+help = "נתח טקסט עשרוני בלי רמז בסיס; לפורמט בסיס, המר תחילה לשלם עם רמז עיגול"
+
+[diagnostics.E1367]
+message = "צף או עשרוני אינו מומר לשלם בלי לנקוב את העיגול"
+help = "נקוב כלל עיגול, למשל `x ↦ {numerus} via floor` או `x ↦ {numerus} via half_even` (גם `ceil` ו־`trunc`)"
+
+[diagnostics.E1368]
+message = "`_ {{ … }` בונה את הטיפוס הצפוי, אך הטיפוס הצפוי הוא איחוד של מספר טיפוסים"
+help = "כתוב את `Type {{ … }` המפורש לחבר שאתה מתכוון אליו"
+
+[diagnostics.E1369]
+message = "`_ {{ \"key\": value, … }` נותן רשומות, אך הטיפוס הצפוי אינו מפה"
+help = "רשומות `\"key\": value` בונות מפה; ל־{genus} כתוב שדות `name = value`"
+
+[diagnostics.E1370]
+message = "`_ {{ name = value, … }` נותן שדות, אך הטיפוס הצפוי הוא מפה"
+help = "מפה מקבלת רשומות `\"key\": value`; שדות `name = value` בונים {genus}"
+
+[diagnostics.E1371]
+message = "`_ {{ … }` בונה את הטיפוס הצפוי, אך אין כאן אחד"
+help = "נקוב את הטיפוס: כתוב `Type {{ … }`, או תן לקישור, לפרמטר או להחזרה טיפוס מפורש"
+
+[diagnostics.E1372]
+message = "מימוש טווח דורש טיפוס אלמנט {lista} תואם"
+help = "השתמש בטיפוס אלמנט רשימה שתואם לטיפוס הגבול של הטווח"
+
+[diagnostics.E1373]
+message = "מימוש טווח דורש טיפוס אלמנט טנזור תואם"
+help = "השתמש בטיפוס אלמנט טנזור שתואם לטיפוס הגבול של הטווח"
+
+[diagnostics.E1374]
+message = "המרת json/מחלקה דורשת שהמחלקה תסומן `@ json`"
+help = "סמן את המחלקה `@ json` לפני המרה אליה או ממנה ל־`json`"
+
+[diagnostics.E1375]
+message = "אורך {lista}<b32> חייב להיות שווה לספירת המילים המרופדות־שורה: צפוי {expected} מילים, נמצאו {actual}"
+help = "התאם את מאגר {lista}<b32> לספירת מילים 32־ביט מרופדות־שורה לצורת הטנזור, או שנה את צורת הטנזור"
+
+[diagnostics.E1376]
+message = "{lista}<b8> מומר רק לטנזור של אלמנטי u8, i8, i16, u16, i32, u32, i64, u64, f32 או f64"
+help = "השתמש באחד מ־u8, i8, i16, u16, i32, u32, i64, u64, f32 או f64 כטיפוס אלמנט הטנזור"
+
+[diagnostics.E1377]
+message = "אורך {lista}<b8> חייב להיות שווה למספר האלמנטים כפול רוחב האלמנט: צפוי {expected} בתים, נמצאו {actual}"
+help = "התאם את חלון {lista}<b8> למכפלת(צורה) כפול רוחב האלמנט, או שנה את צורת הטנזור"
+
+[diagnostics.E1378]
+message = "טנזור רשומה קורא את בתיו בפריסת little-endian בלבד"
+help = "כתוב `{lista}<b8> ↦ tensor<Record, [n]> {via} le`; לאלמנט רשומה יש סדר בתים אחד הקבוע בפריסה שלו"
+
+[diagnostics.E1379]
+message = "המרה מ־`{lista}<b8>` לטנזור דורשת סדר בתים מפורש לאלמנט"
+help = "כתוב `{lista}<b8> ↦ tensor<f32, [rows, cols]> via le` (או via be) לאלמנטים רחבים מ־8 ביט; `u8` ו־`i8` אינם מקבלים רמז"
+
+[diagnostics.E1380]
+message = "להמרת `{lista}` למפה אין גזירת מפתח/ערך ברירת מחדל"
+help = "בנה מפה ממופתחת עם מפתחות וערכים מפורשים במקום להמיר את הרשימה"
+
+[diagnostics.E1381]
+message = "אורך הרשימה אינו תואם לקיבולת הטנזור"
+help = "השתמש בטנזור דרגה־1 שטווח הליטרל שלו תואם לקיבולת הרשימה החסומה"
+
+[diagnostics.E1382]
+message = "המרת {lista} לטנזור {conversio} דורשת טיפוסי אלמנט תואמים; המר אלמנטים במפורש לפני `↦`"
+help = "המר אלמנטי {lista} לטיפוס אלמנט הטנזור תחילה"
+
+[diagnostics.E1383]
+message = "המרת {lista} לטנזור {conversio} דורשת {lista} שטוחה; שטח ערכי {lista} מקוננים במפורש לפני `↦`"
+help = "השתמש ב־`{lista}` שטוחה ל־`↦ tensor`; ליטרל מקונן מלבני עובד לטנזור דרגה־2"
+
+[diagnostics.E1384]
+message = "המרת {lista} לטנזור {conversio} דורשת אלמנטים מספריים"
+help = "השתמש באלמנטים מספריים להמרת רשימה־לטנזור חסומה; השאר טיפוסי אלמנט אחרים ברשימה"
+
+[diagnostics.E1385]
+message = "רשימה אינה מומרת למחרוזת; טיפוס האלמנט אינו אומר איזה קידוד טקסט זה"
+help = "כתוב `{lista}<b8> ↦ {textus}` (UTF-8), `{lista}<b16> ↦ {textus}` (UTF-16) או `{lista}<b32> ↦ {textus}` (UTF-32); השתמש ב־`\"§\"(xs)` להצגת הרשימה"
+
+[diagnostics.E1386]
+message = "המרת {lista} לווקטור {conversio} דורשת טיפוסי אלמנט תואמים"
+help = "התאם את טיפוס אלמנט הרשימה לטיפוס אלמנט הווקטור"
+
+[diagnostics.E1387]
+message = "מימוש וקטור דורש מקור ליטרל {lista}"
+help = "השתמש בליטרל רשימה או ברשימה חסומה שקיבולתה תואמת לרוחב הווקטור"
+
+[diagnostics.E1388]
+message = "המרת {lista} לווקטור {conversio} דורשת רוחב וקטור ליטרלי"
+help = "השתמש ברוחב וקטור ליטרלי; קיבולת רשימה חסומה חייבת להתאים לו"
+
+[diagnostics.E1389]
+message = "המרת מצבר באותה צורה דורשת חץ מעוצב"
+help = "השתמש ב־`↠` או `↞` להמרת טנזור, וקטור או מטריצה אלמנט־אלמנט"
+
+[diagnostics.E1390]
+message = "צורות מטריצה שונות בהמרה"
+help = "שנה צורה במפורש לפני המרה"
+
+[diagnostics.E1391]
+message = "מימוש מטריצה דורש מקור {lista} עם טיפוס אלמנט תואם"
+help = "ממש {lista} של תאי מטריצה עם `↦ matrix<T, [R, C]>`; מקור ליטרלי זקוק לצורה ליטרלית"
+
+[diagnostics.E1392]
+message = "`∷` קובע עובדה שהמהדר יכול להוכיח; ייחוס מספרי זה מצמצם, מאבד דיוק צף או חוצה int↔float, ולכן זו המרה"
+help = "המר במפורש עם `↦`, כמו `n ↦ u8`"
+
+[diagnostics.E1393]
+message = "להמרה ל־`{lista}<b8>` מ־`{numerus}`, `{fractus}` או `{bivalens}` אין רוחב בתים או endianness ברירת מחדל"
+help = "בחר מספר 16, 32 או 64 ביט והמר אותו ל־`{lista}<b8, {magnitudo} N>` עם `{via} le` או `{via} be`; קבע את N לרוחב הבתים שלו"
+
+[diagnostics.E1394]
+message = "המרת endian של {lista}<b8> דורשת חלון שאורכו תואם לרוחב היעד (2, 4 או 8 בתים)"
+help = "השתמש בחלון של 2, 4 או 8 בתים לשלם 16, 32 או 64 ביט, או לצף 32 או 64 ביט"
+
+[diagnostics.E1395]
+message = "להמרה מ־{lista}<b8> ל־bool אין משמעות ברירת מחדל; פענח למחרוזת או השווה את {lista}<b8> במפורש"
+help = "פענח בתים טקסט עם `↦ {textus}` (UTF-8), או השווה את ערכי הבתים במפורש"
+
+[diagnostics.E1396]
+message = "להמרה מ־`{lista}<b8>` ל־`{fractus}` אין רוחב או endianness ברירת מחדל"
+help = "קרא חלון בתים ברוחב מדויק עם סדר מפורש, למשל `raw[0 ‥ 4] ↦ f32 via le`"
+
+[diagnostics.E1397]
+message = "להמרה מ־`{lista}<b8>` ל־`{numerus}` אין רוחב או endianness ברירת מחדל"
+help = "בחר יעד ברוחב קבוע וחלון בתים מדויק, למשל `bytes[0 ‥ 4] ↦ u32 {via} le`"
+
+[diagnostics.E1398]
+message = "המרת {lista}<b8> לווקטור זקוקה לטיפוס אלמנט"
+help = "הוסף `via be` או `via le`; חלון הבתים זקוק ל־2 בתים לכל אלמנט `u16` או 4 לכל אלמנט `u32`"
+
+[diagnostics.E1399]
+message = "המרת {ordo} זו אינה יכולה להיכשל, ולכן אינה מקבלת ברירת מחדל `⊥`"
+help = "הסר את ברירת המחדל `⊥`; המרת {ordo} זו אינה יכולה להיכשל"
+
+[diagnostics.E1400]
+message = "ל־{ordo} הזה יש חבר בעל ערך מחרוזת, ולכן אין לו המרת שלם"
+help = "רק {ordo} שחבריו מספרים מומר אל שלם וממנו; המר למחרוזת לשם החבר"
+
+[diagnostics.E1401]
+message = "המרה מ־{promissum} חוצה את גבול async/sync; קשר את הערך שנפתר עם `↢` בגוף בעל יכולת אסינכרונית"
+help = "המתן לו עם `↢` בתוך גוף `{fiet}` לפני שימוש בערך שנפתר"
+
+[diagnostics.E1402]
+message = "המרה ל־`{promissum}` חוצה את גבול async/sync"
+help = "הפוך את היצרן ל־`{fiet}` והחזר את הערך; תוצאתו עטופה כ־`{promissum}<T>`"
+
+[diagnostics.E1403]
+message = "המרת {promissum} ל־{valor} חוצה את גבול async/sync; קשר את הערך שנפתר עם `↢` לפני אריזה"
+help = "קשר את התוצאה עם `↢`, ואז המר את הערך שנפתר ל־`{valor}`"
+
+[diagnostics.E1404]
+message = "המרת רשומה דורשת בנייה מחדש מפורשת במקום `↦`"
+help = "בנה מחדש בכתיבת `Type {{ field = value, … }` במקום המרה עם `↦`"
+
+[diagnostics.E1405]
+message = "המרת ליטרל {lista} מלבני {conversio} דורשת אלמנטי עלה ליטרליים"
+help = "השתמש בעלי סקלר ליטרליים ב־{lista} המקוננת"
+
+[diagnostics.E1406]
+message = "ליטרל `{lista}` מקונן משונן אינו יכול להמיר לטנזור"
+help = "הפוך כל שורה מקוננת לאותו אורך או שטח במפורש לפני בניית הטנזור"
+
+[diagnostics.E1407]
+message = "אורכי שורות ליטרל {lista} מלבני אינם מסכימים"
+help = "הפוך כל שורה מקוננת לאותו אורך"
+
+[diagnostics.E1408]
+message = "צורת ליטרל {lista} מלבני אינה תואמת ליעד {conversio}"
+help = "התאם את ממדי הליטרל המקונן לצורת טנזור היעד"
+
+[diagnostics.E1409]
+message = "המרת ליטרל {lista} מלבני {conversio} אינה מאפשרת אלמנטי פיזור"
+help = "הרחב אלמנטי פיזור לפני המרת טנזור"
+
+[diagnostics.E1410]
+message = "המרת ליטרל {lista} מלבני {conversio} דורשת יעד צורת טנזור ליטרלי בדרגה־2"
+help = "השתמש ביעד טנזור עם צורה ליטרלית בדרגה־2 לליטרל רשימה מקוננת"
+
+[diagnostics.E1411]
+message = "המרת ביטוי רגולרי דורשת אופרנד מחרוזת או ascii"
+help = "הפוך את האופרנד לערך `{textus}` או `{ascii}`, ואז המר אותו עם `↦ {regex}`"
+
+[diagnostics.E1412]
+message = "המרת ביטוי רגולרי אינה תומכת בברירת מחדל `⊥`; לביטוי רגולרי אין צורת ליטרל, ולכן אין ערך מטופס־יעד להחלפה"
+help = "הסר את זרוע השחזור מהמרת הביטוי הרגולרי הזו"
+
+[diagnostics.E1413]
+message = "טיפוס אלמנט גשר רגיסטר אינו נתמך"
+help = "השתמש בטיפוסי אלמנט מספריים בשני הווקטורים"
+
+[diagnostics.E1414]
+message = "רוחב גשר רגיסטר אינו תואם"
+help = "השתמש ברוחבי רגיסטר תואמים"
+
+[diagnostics.E1415]
+message = "טיפוס אלמנט פלט רגיסטר אינו תואם"
+help = "השתמש ברשימה עם אותו טיפוס אלמנט כמו הווקטור"
+
+[diagnostics.E1416]
+message = "רוחב חלון רגיסטר אינו תואם"
+help = "השתמש באלמנטי `u16` או `u32` והתאם את מספר הבתים לרוחב הווקטור (2 או 4 בתים לאלמנט)"
+
+[diagnostics.E1417]
+message = "להמרת סקלר לטנזור אין צורת שידור ברירת מחדל"
+help = "בנה או מלא את הטנזור במפורש עם טיפוס טנזור שלם"
+
+[diagnostics.E1418]
+message = "יעד מימוש {sermo} אינו נתמך; צפוי {vacuum}, {valor}, סקלר (int, float, bool, string, ascii, {lista}<b8>, instant) או {lista}<T>"
+help = "השתמש ביעד ערוץ נתמך, כמו `{valor}`, `{lista}<T>` או טיפוס סקלרי"
+
+[diagnostics.E1419]
+message = "ההמרה המעוצבת הזו אינה נתמכת בהקשר הזה"
+help = "הסר את ההמרה המעוצבת או העבר אותה להקשר נתמך"
+
+[diagnostics.E1420]
+message = "ארגומנט גודל שלילי"
+help = "השתמש בערך שאינו שלילי אחרי `{magnitudo}`"
+
+[diagnostics.E1421]
+message = "להמרה דלילה אין משמעות `{lista}` ברירת מחדל"
+help = "קרא ל־`.{densata}()` לפני המרה ל־`{lista}`, או השתמש במתודות גישה דלילות לרשומות נבחרות"
+
+[diagnostics.E1422]
+message = "המרת טנזור ודליל {conversio} דורשת אותו טיפוס אלמנט; המר רוחב אלמנט במפורש לפני שינוי ייצוג"
+help = "המר רוחבי אלמנט במפורש לפני שינוי ייצוג"
+
+[diagnostics.E1423]
+message = "המרת טנזור ודליל {conversio} דורשת אותה צורת צורה; שנה צורה במפורש לפני `↦`"
+help = "לקלט דליל, קרא ל־`.{densata}()` תחילה; שנה צורה וממש לצורה היעד עם `.{reshape}(newshape).{materialize}()` לפני המרה"
+
+[diagnostics.E1424]
+message = "המרת טיפוס־אלמנט של טנזור אינה נתמכת לזוג הזה"
+help = "המר רוחבי אלמנט במפורש לפני שינוי ייצוג"
+
+[diagnostics.E1425]
+message = "המרת צורת טנזור אינה נתמכת לזוג הזה"
+help = "שנה צורה וממש את הטנזור לצורה היעד עם `.{reshape}(newshape).{materialize}()` לפני המרה"
+
+[diagnostics.E1426]
+message = "טנזור מומר ל־{lista}<b8> רק כאשר אלמנטיו הם u8, i8, i16, u16, i32, u32, i64, u64, f32 או f64"
+help = "השתמש באחד מ־u8, i8, i16, u16, i32, u32, i64, u64, f32 או f64 כטיפוס אלמנט הטנזור"
+
+[diagnostics.E1427]
+message = "המרה מטנזור ל־`{lista}<b8>` דורשת סדר בתים מפורש לאלמנט"
+help = "כתוב `tensor<f32, [rows, cols]> ↦ {lista}<b8> via le` (או via be) לאלמנטים רחבים מ־8 ביט; `u8` ו־`i8` אינם מקבלים רמז"
+
+[diagnostics.E1428]
+message = "להמרת טנזור לסקלר אין בחירת אלמנט ברירת מחדל"
+help = "קרא אלמנט אחד עם `.{accipe}(index)` או צמצם את הטנזור לפני המרה"
+
+[diagnostics.E1429]
+message = "מחרוזת אינה מומרת לרשימה; טיפוס האלמנט אינו אומר איזה קידוד זה"
+help = "קודד עם `↦ {lista}<b8>`, `↦ {lista}<b16>` או `↦ {lista}<b32>` לבחירת UTF-8, UTF-16 או UTF-32; בנה רשימת תווים אם זה מה שאתה צריך"
+
+[diagnostics.E1430]
+message = "המרה אינה נתמכת"
+help = "השתמש בהמרה נתמכת או הוסף שורת המרה"
+
+[diagnostics.E1431]
+message = "המרת {valor} לאיטרטור חוצה את גבול eager/lazy; ממש דרך `{valor} ↦ {lista}` ואז `{lista} ↦ cursor`"
+help = "המר `{valor}` ל־`{lista}`, ואז המר את הרשימה לאיטרטור"
+
+[diagnostics.E1432]
+message = "המרת `{valor}` ל־`{promissum}` חוצה את גבול async/sync"
+help = "הפוך את היצרן לפונקציית `{fiet}` והשתמש ב־`{promissum}` המוחזרת שלה"
+
+[diagnostics.E1433]
+message = "להמרת `{valor}` ל־`regex` אין תבנית ברירת מחדל"
+help = "המר `{valor}` ל־`{textus}` תחילה, כמו `{valor} ↦ {textus} ↦ regex`"
+
+[diagnostics.E1434]
+message = "חילוץ {valor} לטיפוס מספרי בגודל אינו נתמך"
+help = "חלץ ערכים מספריים כ־`{numerus}` או `{fractus}` תחילה, ואז המר לטיפוס בגודל"
+
+[diagnostics.E1435]
+message = "`{valor} ∷ T` אינו נתמך כי לא ניתן לאשר את צורת ערך דינמי בזמן הידור"
+help = "השתמש ב־`↦ T` לחילוץ בזמן ריצה (עם `⊥` לברירת מחדל)"
+
+[diagnostics.E1436]
+message = "המרת וקטור ל־{lista}<b8> זקוקה לטיפוס אלמנט"
+help = "הוסף `via be` או `via le` והשתמש ביעד `{lista}<b8, {magnitudo} N>` חסום"
+
+[diagnostics.E1437]
+message = "המרה לעטיפה או רוויה אינה יכולה להיכשל"
+help = "הסר את ברירת המחדל `⊥`; המרה לעטיפה או רוויה אינה יכולה להיכשל"
+
+[diagnostics.E1438]
+message = "התוכנית הזו מייבאת {target} \"{specifier}\" ויכולה להיבנות רק ל־{target}; יעד הבנייה הוא {build}"
+help = "בנה תוכנית זו ל־`{target}`, או הסר את ייבוא היעד"
+
+[diagnostics.E1439]
+message = "פונקציה `{function}` מסומנת {nondum} ליעד הזה{?reason|: |}"
+help = "השתמש בהצהרה זמינה או שנה את היעד"
+
+[diagnostics.E1440]
+message = "מתודה `{method}` מסומנת {nondum} ליעד הזה{?reason|: |}"
+help = "השתמש בהצהרה זמינה או שנה את היעד"
+
+[diagnostics.E1441]
+message = "שדה `{field}` ניתן יותר מפעם אחת במטען ההערה"
+help = "תן לכל שדה פעם אחת בלבד במטען, והשתמש בשמות שהוצהרו על ידי חוזה ה־{genus}"
+
+[diagnostics.E1442]
+message = "{genus} מצהיר `@ annotation` יותר מפעם אחת"
+help = "שמור סמן `@ annotation` אחד מיד לפני {genus} ברמה העליונה"
+
+[diagnostics.E1443]
+message = "חוזה ההערה הזה מצורף רק להצהרות `{expected}`"
+help = "החל חוזה זה רק על הצהרות {functio}"
+
+[diagnostics.E1444]
+message = "שדה חוזה הערה `{field}` חייב להיות בעל טיפוס סקלרי"
+help = "הצהר שדות סקלריים בלבד: `{textus} name`, `{numerus} n`, `{fractus} f` או `{bivalens} flag`"
+
+[diagnostics.E1445]
+message = "סמן `@ annotation` לא תקף{?detail|: |}"
+help = "השתמש ב־`@ annotation` חשוף או `@ annotation {{ target = {functio} }` מיד לפני {genus} ברמה העליונה"
+
+[diagnostics.E1446]
+message = "לשדה הערה `{field}` מטען לא תקף; צפוי {expected}"
+help = "השתמש בליטרל מחרוזת, מספר, בוליאני או `{nulla}` התואם לטיפוס השדה"
+
+[diagnostics.E1447]
+message = "חוזי הערה אינם יכולים להצהיר מתודות{?method|: |}"
+help = "הצהר שדות סקלריים בלבד: `{textus} name`, `{numerus} n`, `{fractus} f` או `{bivalens} flag`"
+
+[diagnostics.E1448]
+message = "`@ annotation` תקף רק מיד לפני הצהרת {genus}{?placement|, not on |}"
+help = "שים `@ annotation` חשוף מיד לפני הצהרת {genus} ברמה העליונה"
+
+[diagnostics.E1449]
+message = "חוזה הערה{?contract| `|`} דורש שדה `{field}`"
+help = "הוסף כל שדה נדרש מסכמת החוזה למטען הסוגריים המסולסלים"
+
+[diagnostics.E1450]
+message = "`{name}` אינו חוזה הערה"
+help = "ייבא או הצהר את חוזה ה־{genus} עם `@ annotation` לפני החלתו"
+
+[diagnostics.E1451]
+message = "חוזה הערה לא ידוע `{name}`"
+help = "ייבא או הצהר את חוזה ה־{genus} עם `@ annotation` לפני החלתו"
+
+[diagnostics.E1452]
+message = "לחוזה הערה{?contract| `|`} אין שדה `{field}`"
+help = "התאם את שדות המטען המסולסל לסכמת שדות חוזה ה־{genus}"
+
+[diagnostics.E1453]
+message = "יעד `@ annotation` לא ידוע{?target|: |}"
+help = "השתמש ב־`target = {functio}` ב־v1"
+
+[diagnostics.E1454]
+message = "מטפל נתיב מקבל אפס או פרמטר אחד, נמצאו {count}"
+help = "השתמש באפס פרמטרים או בפרמטר פותח אחד; קבץ ערכי קלט מרובים ב־{genus} עם `@ json`"
+
+[diagnostics.E1455]
+message = "מטפל נתיב זקוק לגוף"
+help = "תן ל־{functio} המטפל גוף"
+
+[diagnostics.E1456]
+message = "הצהרה חיצונית אינה יכולה לשרת נתיב"
+help = "שרת את הנתיב מ־{functio} עם גוף"
+
+[diagnostics.E1457]
+message = "מטפל נתיב אינו יכול להיות גנרי"
+help = "תן למטפל טיפוסי פרמטר והחזרה מוחשיים"
+
+[diagnostics.E1458]
+message = "קרנל התקן אינו יכול לשרת נתיב"
+help = "שרת את הנתיב מ־{functio} רגילה שמשיקה את הקרנל"
+
+[diagnostics.E1459]
+message = "מטפל משרת בדיוק נתיב אחד"
+help = "הסר את `@ {responsum}` העודף; כתוב {functio} אחת לנתיב"
+
+[diagnostics.E1460]
+message = "`@ {responsum}` חוקי רק על {functio} ברמה העליונה"
+help = "העבר את המטפל ל־{functio} ברמה העליונה; מתודות והצהרות אחרות אינן יכולות לשרת נתיבים"
+
+[diagnostics.E1461]
+message = "נתיב `{route}` שמור לזמן הריצה של השפה"
+help = "בחר נתיב מחוץ לקידומת `runtime:` ולנתיבים המובנים"
+
+[diagnostics.E1462]
+message = "נתיב `{route}` אינו נתיב מדויק מסוג `prefix:name` או `prefix/name`"
+help = "כתוב נתיב ASCII לא־ריק כמו `@ {responsum} 'orders:list'`"
+
+[diagnostics.E1463]
+message = "`@ {commune}` תקף רק על שדות איחוד"
+help = "הצהר שדות משותפים באזור `@ shared` של איחוד"
+
+[diagnostics.E1464]
+message = "הערות נתיב @ faber מתנגשות: `{existing}` ו־`{parsed}`"
+help = "שמור הערת `@ faber lane` אחת, ובחר `\"air\"`, `\"mir\"` או `\"hir-direct\"` על {functio} ברמה העליונה"
+
+[diagnostics.E1465]
+message = "הערת חוזה מהדר לא תקפה: {reason}"
+help = "כתוב `@ contract { target = \"evm\" }` על מחלקה אחת"
+
+[diagnostics.E1466]
+message = "תחום @ faber {typus} דורש לפחות טיפוס מותר אחד"
+help = "השתמש ב־`@ faber {typus} T in string {lista}<b8>` או ב־`{radix_typus_braced}` מסולסל עם לפחות טיפוס מותר אחד"
+
+[diagnostics.E1467]
+message = "צורת חוזה EVM ניסיונית לא נתמכת: {reason}"
+help = "השתמש במחלקה אחת ללא שדות עם מתודות סקלריות וכניסות ציבוריות מפורשות"
+
+[diagnostics.E1468]
+message = "צורת חוזה EVM ניסיונית לא נתמכת: {reason}"
+help = "השתמש במחלקה אחת ללא שדות עם מתודות סקלריות וכניסות ציבוריות מפורשות"
+
+[diagnostics.E1469]
+message = "הערת json אינה תקפה באתר הזה"
+help = "שים `@ json` על {genus}, או השתמש ב־`@ json {{ name = \"wire_name\" }` על אחד משדותיו"
+
+[diagnostics.E1470]
+message = "אפשרות הערת שדה json אינה מוכרת"
+help = "על שדה, השתמש רק ב־`@ json {{ name = \"wire_name\" }` לקביעת שם ה־JSON שלו"
+
+[diagnostics.E1471]
+message = "הערת שדה json מחוץ ל־{genus} json"
+help = "שים `@ json` מיד לפני הצהרת ה־{genus} העוטפת"
+
+[diagnostics.E1472]
+message = "שם שדה json ריק"
+help = "תן לשדה json שם לא־ריק"
+
+[diagnostics.E1473]
+message = "ל־{genus} json יש שם שדה כפול"
+help = "תן לכל שדה json שם ייחודי"
+
+[diagnostics.E1474]
+message = "טיפוס שדה {genus} json אינו נתמך"
+help = "השתמש בטיפוס שדה שניתן לסריאליזציית json"
+
+[diagnostics.E1475]
+message = "מפתח מפת json אינו טקסט"
+help = "השתמש ב־{textus} כטיפוס מפתח המפה"
+
+[diagnostics.E1476]
+message = "{genus} מקונן אינו מסומן json"
+help = "הוסף `@ {json}` להצהרת ה־`{genus}` המקוננת"
+
+[diagnostics.E1477]
+message = "@ faber דורש הנחיה כמו `lane`"
+help = "השתמש ב־`@ faber {{ lane = \"air\" }`, `@ faber {{ lane = \"mir\" }` או `@ faber {{ lane = \"hir-direct\" }` על {functio} ברמה העליונה"
+
+[diagnostics.E1478]
+message = "@ faber lane דורש ערך מחרוזת"
+help = "השתמש ב־`@ faber {{ lane = \"air\" }`, `@ faber {{ lane = \"mir\" }` או `@ faber {{ lane = \"hir-direct\" }` על {functio} ברמה העליונה"
+
+[diagnostics.E1479]
+message = "@ faber {typus} דורש פרמטר טיפוס גנרי"
+help = "השתמש ב־`@ faber {typus} T in string {lista}<b8>` או ב־`{radix_typus_braced}` מסולסל עם לפחות טיפוס מותר אחד"
+
+[diagnostics.E1480]
+message = "פרמטר @ faber {typus} חייב להיות מזהה"
+help = "השתמש ב־`@ faber {typus} T in string {lista}<b8>` או ב־`{radix_typus_braced}` מסולסל עם לפחות טיפוס מותר אחד"
+
+[diagnostics.E1481]
+message = "ערך @ faber lane חייב להיות ליטרל מחרוזת"
+help = "השתמש ב־`@ faber {{ lane = \"air\" }`, `@ faber {{ lane = \"mir\" }` או `@ faber {{ lane = \"hir-direct\" }` על {functio} ברמה העליונה"
+
+[diagnostics.E1482]
+message = "ערך מותר של @ faber {typus} חייב להיות טיפוס"
+help = "השתמש ב־`@ faber {typus} T in string {lista}<b8>` או ב־`{radix_typus_braced}` מסולסל עם לפחות טיפוס מותר אחד"
+
+[diagnostics.E1483]
+message = "`{annotation}` שמור ואין לו משמעות נראות פעילה"
+help = "השתמש ב־`{publica}` לכוונת ייצוא מפורשת או ב־`{privata}` לכוונה פרטית־לקובץ"
+
+[diagnostics.E1484]
+message = "חוזה הסגירה חייב להצהיר בדיוק `close() → {bivalens} ⇥ {textus}` וללא פרמטרי טיפוס"
+help = "הצהר `{implendum} Closable` עם המתודה היחידה `{functio} close() → {bivalens} ⇥ {textus}`"
+
+[diagnostics.E1485]
+message = "{implendum} שני טוען את חוזה הסדר"
+help = "השתמש בחוזה אחד בלבד לכל תפקיד מהדר; הסר את ההצהרה או הייבוא העודפים"
+
+[diagnostics.E1486]
+message = "חוזה הסדר חייב להצהיר בדיוק `compare(T other) → {numerus}` על פרמטר טיפוס אחד"
+help = "הצהר `{implendum} Orderable<T>` עם המתודה היחידה `{functio} compare(T other) → {numerus}`"
+
+[diagnostics.E1487]
+message = "@ faber contract תקף רק על {implendum}"
+help = "העבר את הסימון ל־{implendum} שמצהיר את החוזה"
+
+[diagnostics.E1488]
+message = "@ faber contract דורש מחרוזת תפקיד אחת"
+help = "השתמש ב־`@ faber contract \"ordering\"`, `@ faber contract \"closing\"` או `@ faber contract \"sinking\"` על {implendum}"
+
+[diagnostics.E1489]
+message = "חוזה הכיור חייב להצהיר בדיוק `sink(T) → {vacuum} ⇥ E` ו־`flush() → {vacuum} ⇥ E` על פרמטר טיפוס אחד"
+help = "הצהר `{implendum} Sink<T>` עם `{functio} sink(T res) → {vacuum} ⇥ E` ו־`{functio} flush() → {vacuum} ⇥ E`"
+
+[diagnostics.E1490]
+message = "תפקיד חוזה @ faber לא ידוע `{role}`"
+help = "השתמש ב־`@ faber contract \"ordering\"`, `@ faber contract \"closing\"` או `@ faber contract \"sinking\"` על {implendum}"
+
+[diagnostics.E1491]
+message = "הערת המרת איחוד במקום לא נכון"
+help = "הצהר פונקציה ברמה העליונה להמרה ושים עליה `@ {conversio}`"
+
+[diagnostics.E1492]
+message = "הנחיית @ faber לא ידועה; צפויה `lane`"
+help = "השתמש בהנחיה נתמכת: `@ faber {{ lane = \"air\" }`, `@ faber {{ backward = \"name\" }` על {functio} בנתיב AIR, או `@ faber contract \"ordering\"` על {implendum}"
+
+[diagnostics.E1493]
+message = "נתיב @ faber לא ידוע `{lane}`; צפוי `air`, `mir` או `hir-direct`"
+help = "השתמש ב־`@ faber {{ lane = \"air\" }`, `@ faber {{ lane = \"mir\" }` או `@ faber {{ lane = \"hir-direct\" }` על {functio} ברמה העליונה"
+
+[diagnostics.E1494]
+message = "@ faber lane נתמך רק על הצהרות {functio} ברמה העליונה, לא על {placement}"
+help = "שים `@ faber {{ lane = \"air\" }` על {functio} ברמה העליונה; שים `@ faber {{ backward = \"name\" }` על {functio} ברמה העליונה בנתיב AIR"
+
+[diagnostics.E1495]
+message = "הערות נראות מתנגשות: `{first}` ו־`{second}`"
+help = "השתמש בשכבת נראות אחת לכל הצהרה"
+
+[diagnostics.E1496]
+message = "השמה לקריאה בלבד"
+help = "השתמש בקישור `{in}` לאפשר השמה חוזרת, או הסר את ההשמה העודפת"
+
+[diagnostics.E1497]
+message = "השמה לשדה {commune}"
+help = "שדות משותפים לקריאה בלבד דרך איחוד; בנה ערך חלופי עם השדה המעודכן והשם אותו לקישור משתנה"
+
+[diagnostics.E1498]
+message = "השמה לחבר {fixum} `{field}`"
+help = "חבר {fixum} הוא קבוע בזמן הידור של הטיפוס ולעולם אינו מאוחסן; השתמש בשדה {varia} למצב שמשתנה"
+
+[diagnostics.E1499]
+message = "השמה לקבוע"
+help = "השתמש בקישור `{in}` לאפשר השמה חוזרת, או הסר את ההשמה העודפת"

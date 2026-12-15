@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+summary = "An entry kernel returns the sum of squared f32 samples."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel energy(tensor<f32, [4]> samples) → f32 {
+    return reduce via sum from samples at [i] thread lane let x { return x * x }
+}
+
+main {
+    let tensor<f32, [4]> samples ← [1.0, -2.0, 3.0, -4.0] ↦ tensor<f32, [4]>
+    console.out ⇇ "§\n"(energy(samples))
+}
+
++++ text stdout
+30.0

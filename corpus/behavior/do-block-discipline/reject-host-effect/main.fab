@@ -1,0 +1,8 @@
++++ toml
+locale = "la"
+diagnostics = ["E0981"]
+
++++ faber
+importa ex "norma:console"
+
+incipit { fac purus { console.out ⇇ "§"( 1) } }

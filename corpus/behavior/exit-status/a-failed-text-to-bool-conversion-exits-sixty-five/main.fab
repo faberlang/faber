@@ -1,0 +1,19 @@
++++ toml
+origin = "crates/faber/tests/run_integration_test.rs::run_conversion_failure_exits_sixty_five_with_one_error_line"
+locale = "en"
+
+[case.expect]
+exit = 65
+stderr_contains = "text to bool conversion failed"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    console.out ⇇ "§\n"("salve" ↦ bool)
+}
+
++++ text stdout

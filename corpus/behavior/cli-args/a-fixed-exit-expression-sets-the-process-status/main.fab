@@ -1,0 +1,23 @@
++++ toml
+origin = "crates/faber/src/package_test.rs::package_mir_cli_root_fixed_exit_runs_through_host_exit"
+locale = "en"
+
+[case]
+args = []
+
+[case.expect]
+exit = 7
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ cli { name = "tool" }
+main args args exit 7 {
+    console.out ⇇ "§\n"("done")
+}
+
++++ text stdout
+done

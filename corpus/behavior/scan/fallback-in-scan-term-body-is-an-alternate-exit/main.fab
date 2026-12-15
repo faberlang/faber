@@ -1,0 +1,13 @@
++++ toml
+locale = "la"
+diagnostics = ["E0992"]
+
++++ faber
+# A fallback inside the returned scan term is also an alternate exit.
+@ nucleum
+@ publica
+functio summa(tensor<i32, [4]> xs) → tensor<f32, [4]> {
+    redde scan via summa ex xs apud [i] order ascendens filum lane sit value {
+        redde value ↦ f32 ⊥ 0.0
+    }
+}

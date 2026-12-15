@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/iuncta_label_test.rs::iuncta_label_destructuring_unlabeled_tuple_is_rejected"
+locale = "la"
+diagnostics = ["E0777"]
+
++++ faber
+functio bad(iuncta<f32, numerus> pair) → f32 {
+    sit {gx} ← pair
+    redde gx
+}

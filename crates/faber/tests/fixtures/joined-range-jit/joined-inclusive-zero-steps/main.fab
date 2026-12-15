@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+
++++ faber
+import from "norma:console"
+
+fn primary() → int {
+    console.out ⇇ "§\n"("primary step")
+    return 4
+}
+
+fn companion() → int {
+    console.out ⇇ "§\n"("companion step")
+    return 2
+}
+
+main {
+    console.out ⇇ "§\n"(reduce via sum inclusive 0 step primary() with inclusive 0 step companion() let i with j { return i + j + 1 })
+}
+
++++ text stdout
+primary step
+companion step
+1

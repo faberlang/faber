@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-hir-c/src/genus_list_test.rs::optional_class_list_cells_keep_null_and_present_pointers"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+class Cell {
+    let int value
+}
+
+main {
+    let Cell cell ← Cell { value = 17 }
+    let list<Cell ∪ none> cells ← [null, cell]
+
+    for from cells let item {
+        console.out ⇇ "§\n"(item ⊨ none)
+    }
+}
+
++++ text stdout
+true
+false

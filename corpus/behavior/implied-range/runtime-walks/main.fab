@@ -1,0 +1,62 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn bound(mut int calls, int n) → int {
+    calls ← calls + 1
+    return n
+}
+
+fn stride(mut int calls, int n) → int {
+    calls ← calls + 1
+    return n
+}
+
+fn walk(mut int calls, int n, int step) → int {
+    mut int total ← 0
+
+    for exclusive bound(mut calls, n) step stride(mut calls, step) let i {
+        total ← total + i
+    }
+
+    return total
+}
+
+fn fold(mut int calls, int n, int step) → int {
+    return reduce via sum inclusive bound(mut calls, n) step stride(mut calls, step) let i {
+        return i + 1
+    }
+}
+
+fn descending(int n) → int {
+    mut int total ← 0
+
+    for reverse n … 3 step 2 let i {
+        total ← total + i
+    }
+
+    return total
+}
+
+main {
+    mut int calls ← 0
+    console.out ⇇ "§\n"(walk(mut calls, -3, 2))
+    console.out ⇇ "§\n"(walk(mut calls, 4, 2))
+    console.out ⇇ "§\n"(fold(mut calls, -3, 2))
+    console.out ⇇ "§\n"(fold(mut calls, 0, 2))
+    console.out ⇇ "§\n"(descending(-1))
+    console.out ⇇ "§\n"(calls)
+}
+
++++ text stdout
+0
+2
+0
+1
+3
+8

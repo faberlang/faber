@@ -1,0 +1,37 @@
++++ toml
+origin = "crates/radix-module/src/driver/closure_shared_capture_test.rs::loop_body_var_captured_and_mutated_is_fresh_per_iteration"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    mut list<() capture → int> fs ← empty
+
+    for exclusive 3 let i {
+        mut int acc ← i
+        fs.append(fn () capture → int {
+            acc ← acc + 100
+            return acc
+        })
+    }
+
+    for from fs let f {
+        console.out ⇇ "§\n"(f())
+    }
+
+    for from fs let f {
+        console.out ⇇ "§\n"(f())
+    }
+}
+
++++ text stdout
+100
+101
+102
+200
+201
+202

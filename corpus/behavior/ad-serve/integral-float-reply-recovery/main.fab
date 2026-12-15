@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[routes]
+numbers = "@demo/numbers"
+
++++ faber
+import from "norma:console"
+
+@ answer 'numbers:float'
+fn reply(int value) → float {
+    return value ↦ float
+}
+
+fn narrow(channel source) → i8 {
+    return source ↦ i8 ⊥ 42
+}
+
+fn ordinary(channel source) → int {
+    return source ↦ int
+}
+
+main {
+    console.out ⇇ "§\n"(narrow(call 'numbers:float' (128)))
+    console.out ⇇ "§\n"(narrow(call 'numbers:float' (127)))
+    console.out ⇇ "§\n"(ordinary(call 'numbers:float' (300)))
+}
+
++++ text stdout
+42
+127
+300

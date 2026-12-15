@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    let int a ← 7
+    print "before"
+    assert a ≻ 10 panic "a is too small"
+    print "after"
+}

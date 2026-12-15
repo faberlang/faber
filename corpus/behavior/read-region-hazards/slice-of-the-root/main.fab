@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A slice of the root tensor is read beside plain element reads of it.
+fn lege(tensor<i32, [2, 3]> t, i32 j) → i32 {
+    return t[[0 ‥ 2, j]][1] + t[[1, j]]
+}
+
+fn summa(tensor<i32, [2, 3]> t, i32 j) → i32 {
+    return lege(t, j) + t[[0, 0]]
+}
+
+main {
+    let tensor<i32, [2, 3]> a ← [[1, 2, 3], [4, 5, 6]] ↦ tensor<i32, [2, 3]>
+    console.out ⇇ "§\n"(summa(a, 1))
+}
+
++++ text stdout
+11

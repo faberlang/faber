@@ -1,0 +1,56 @@
++++ toml
+embed = true
+term = "sponte"
+explains = ["sponte"]
+kind = "keyword"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "type_annotation", "owned_type", "base_type", "qualified_type", "genus_decl", "genus_member", "field_decl", "expression", "literal"]
+productions = ["field_decl"]
+category = "function"
+canonical = true
+summary = "Marks a named `genus` field as voluntary — the construction may omit the value. The parameter form is retired: write `T ∪ none x coalesce null`."
+syntax = "<type> <name> sponte [= default]"
+aliases = ["optional", "voluntary"]
+related = ["vel", "nihil", "∪", "functio", "genus"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ latex explain
+\subsection*{Model}
+\texttt{optional} makes a class field voluntary: the construction may leave
+the value out. Its type widens from $T$ to $T \cup \{\mathrm{none}\}$, and
+omission supplies \texttt{none}. The parameter form is retired: an omittable
+parameter is declared with a nullable type and a default,
+\texttt{int ∪ none n coalesce null}, so the declared type matches the body
+type and an omitted call supplies \texttt{none}.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Mark a class field optional when the value may be absent from a
+        record: \texttt{mut string email optional}.
+  \item Declare an omittable parameter with a nullable type and a default:
+        \texttt{fn greet(string ∪ none titulus coalesce null)}, then test it
+        before use; the checker narrows it in the branch.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Using the value as if it were always there (\texttt{E0974} /
+        \texttt{E1260}):} an optional \texttt{int} cannot be stored in an
+        \texttt{int} cell, and an optional \texttt{string} cannot be
+        concatenated, until it has been checked.
+  \item \textbf{Omitting an argument that is not optional (\texttt{E1323}).}
+  \item \textbf{Writing a default with \texttt{=} (\texttt{E0152}):} a
+        parameter default is \texttt{coalesce value}.
+  \item \textbf{Using a \texttt{?} suffix (\texttt{E0428}):} \texttt{string?}
+        is not a type; write \texttt{string ∪ none}.
+\end{itemize}
+
++++ faber
+class User {
+    mut string name
+    mut string email optional
+}
+
++++ text stdout

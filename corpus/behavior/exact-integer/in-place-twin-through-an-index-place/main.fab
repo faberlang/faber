@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::in_place_twin_through_an_index_place"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia _ xs ← [1, 2, 3] ∷ lista<i32>
+    xs[1].multiplica(10)
+    console.out ⇇ "§\n"(xs[1])
+}
+
++++ text stdout
+20

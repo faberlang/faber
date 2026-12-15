@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+import from "norma:json"
+
+main {
+    mut string output ← "unexpected success"
+
+    do {
+        let json doc ← json.parse("{]")
+        output ← json.stringify(doc)
+    }
+    catch err {
+        output ← "parse failed"
+    }
+
+    console.print(output)
+}
+
++++ text stdout
+parse failed

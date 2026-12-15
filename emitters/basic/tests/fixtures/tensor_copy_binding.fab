@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+# diffcheck: run
+
+# `copy a` makes an independent tensor: a write to the source afterwards is
+# not seen through the copy, so this target's array assignment is the same
+# program. A rank-1 copy is read by index. `faber run` cannot read an element
+# of a rank-2 copy (an upstream defect), so the rank-2 copy is only made.
+
+main {
+    mut tf32[4] a ← tf32[4] {}
+    mut tf32[4] w ← copy a
+    a[1] ← 5.0
+    a[3] ← 2.0
+    let f32 source ← a[1]
+    let f32 dup ← w[1]
+    let f32 dup_last ← w[3]
+    console.print("§"(source))
+    console.print("§"(dup))
+    console.print("§"(dup_last))
+
+    mut tf32[2, 2] m ← tf32[2, 2] {}
+    mut tf32[2, 2] n ← copy m
+    m[[1, 1]] ← 8.0
+    let f32 m11 ← m[[1, 1]]
+    console.print("§"(m11))
+}

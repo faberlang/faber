@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+[build]
+target = "clif"
+[case.expect]
+exit_nonzero = true
+stderr_contains = "integer overflow"
+
++++ faber
+import from "norma:console"
+
+main {
+    for exclusive 0 step ((9223372036854775807 + 1) - 9223372036854775807) with exclusive 0 let i with j {
+        console.out ⇇ "§\n"("body")
+    }
+}
+
++++ text stdout

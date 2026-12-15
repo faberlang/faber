@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/kernel_legality_test.rs::structured_control_flow_in_a_kernel_loop_is_legal"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ nucleum
+@ publica
+functio relu(tensor<f32, [8]> x, varia tensor<f32, [8]> out) → vacuum {
+    itera ex x apud [i] sit v {
+        si v ≻ 0.0 {
+            out[i] ← v
+        }
+        secus {
+            out[i] ← 0.0
+        }
+    }
+}

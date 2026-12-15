@@ -1,0 +1,40 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+union Choice {
+    Empty,
+    Other,
+    Left { int value },
+    Right { int value }
+}
+
+class Wrapper {
+    let Choice choice
+}
+
+main {
+    let Choice empty1 ← variant Empty ∷ Choice
+    let Choice empty2 ← variant Empty ∷ Choice
+    let Choice other ← variant Other ∷ Choice
+    let Choice left1 ← variant Left { value = 1 } ∷ Choice
+    let Choice left2 ← variant Left { value = 1 } ∷ Choice
+    let Choice left3 ← variant Left { value = 2 } ∷ Choice
+    let Choice right ← variant Right { value = 1 } ∷ Choice
+    console.out ⇇ "§ § §\n"(empty1 ≡ empty2, empty1 ≢ other, empty1 ≢ left1)
+    console.out ⇇ "§ § §\n"(left1 ≡ left2, left1 ≢ left3, left1 ≢ right)
+    let Wrapper a ← Wrapper { choice = left1 }
+    let Wrapper b ← Wrapper { choice = left2 }
+    let Wrapper c ← Wrapper { choice = right }
+    console.out ⇇ "§ §\n"(a ≡ b, a ≢ c)
+}
+
++++ text stdout
+true true true
+true true true
+true true

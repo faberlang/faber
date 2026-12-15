@@ -1,0 +1,21 @@
++++ toml
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "does not fit in `i64` (assignment to `s`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+incipit {
+    sit lista<numerus> a ← [9223372036854775807, 1]
+    varia numerus s ← 0
+    s ← a.summa()
+    console.out ⇇ "§\n"(s)
+}
+
++++ text stderr
+error: 9223372036854775808 does not fit in `i64` (assignment to `s`)

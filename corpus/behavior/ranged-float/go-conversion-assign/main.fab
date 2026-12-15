@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    let f64 source ← 0.5
+    mut trapping<f32, 0.0 … 1.0> result
+    result ↤ source
+    assert result ≻ 0.0
+}
+
++++ text stdout

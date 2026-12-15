@@ -1,0 +1,83 @@
++++ toml
+embed = true
+term = "summa"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "apud_clause", "fixum_decl", "range_expr", "redde_stmt", "expression", "incipit_stmt", "literal"]
+category = "reduction"
+summary = "Maximum/minimum reductions over shaped tensors: fixed non-empty shapes return values; an empty source returns none."
+syntax = "reduce via max from <tensor> [at [i]] | reduce via min from <tensor> [at [i]]"
+related = ["summa", "tensor", "nihil"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# max/min — shaped tensor extrema and optional empty results
+# =============================================================================
+#
+# What this teaches:
+#   • Sibling reductions — `reduce via max from` and `reduce via min from` are
+#     dedicated reductions, not configuration flags on `reduce via sum from`.
+#   • Binderless default — omit `at [...]` when the operand needs no index.
+#   • Static shape — a non-empty `tf32[4]` result is plain `f32`.
+#   • Empty source — max/min over a possibly empty shape return `f32 ∪ none`.
+#   • No fallback clause — use a statically non-empty shape when a plain
+#     extremum is required.
+#
+# Common mistakes:
+#   • hand-rolling a max loop instead of using the dedicated reduction form
+#   • using a zero-length source where the consumer requires a plain number
+#
+# See also: summa, tensor, null
+# =============================================================================
+
+fn max_static(tf32[4] values) → f32 {
+    let f32 result ← reduce via max from values
+    return result
+}
+
+# The `at`-binder is for bodies that use the index.
+fn max_scaled(tf32[4] row, tf32[4] scale) → f32 {
+    let f32 result ← reduce via max from row at [i] let s {
+        return s * scale[[i]]
+    }
+    return result
+}
+
+fn min_static(tf32[4] values) → f32 {
+    let f32 result ← reduce via min from values at [i]
+    return result
+}
+
+fn max_empty() → f32 ∪ none {
+    let f32 ∪ none result ← reduce via max exclusive 0 let k {
+        return k ↦ f32
+    }
+    return result
+}
+
+# EXPECTED OUTPUT:
+#   4.0
+#   1.0
+#   4.0
+#   none
+
+main {
+    let list<f32> flat ← [4.0, 1.0, 3.0, 2.0]
+    let tf32[4] values ← flat ↦ tensor<f32, [4]>
+    let tf32[4] scale ← [1.0, 1.0, 1.0, 1.0] ↦ tensor<f32, [4]>
+    console.out ⇇ "§\n"(max_static(values))
+    console.out ⇇ "§\n"(min_static(values))
+    console.out ⇇ "§\n"(max_scaled(values, scale))
+    console.out ⇇ "§\n"(max_empty())
+}
+
++++ text stdout
+4.0
+1.0
+4.0
+none

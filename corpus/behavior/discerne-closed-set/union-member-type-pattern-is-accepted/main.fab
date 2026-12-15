@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/discerne_closed_set_test.rs::union_member_type_pattern_is_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio probe(lista<numerus, [4]> ∪ lista<numerus, [8]> values) → vacuum {
+    discerne values {
+        casu lista<numerus, [4]> {
+            tacet
+        }
+        casu lista<numerus, [8]> {
+            tacet
+        }
+    }
+}

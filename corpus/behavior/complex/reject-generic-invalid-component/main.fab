@@ -1,0 +1,17 @@
++++ toml
+origin = "issue 3910"
+locale = "en"
+diagnostics = ["E0598"]
+
++++ faber
+import from "norma:console"
+
+fn make_complex<T>(T x) → complex<T> {
+    return complex<T> { re ← x, im ← x }
+}
+
+main {
+    let i32 n ← 1
+    let _ z ← make_complex(n)
+    console.out ⇇ "§\n"(z)
+}

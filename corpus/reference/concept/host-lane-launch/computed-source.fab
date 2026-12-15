@@ -1,0 +1,37 @@
++++ toml
+term = "host lane launch"
+kind = "concept"
+grammar = ["itera_stmt"]
+locale = "en"
+category = "loop"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let tensor<int, [3]> input ← [2, 4, 6] ↦ tensor<int, [3]>
+    mut list<int> output ← [0, 0, 0]
+
+    for from input[0 ‥ 3] at [i] thread lane let value {
+        output[i] ← value
+    }
+
+    console.out ⇇ "§\n"(output[0])
+    console.out ⇇ "§\n"(output[1])
+    console.out ⇇ "§\n"(output[2])
+
+    for from input[0 ‥ 3] at [i] thread lane let value {
+        output[i] ← value + 1
+    }
+
+    console.out ⇇ "§\n"(output[0])
+}
+
++++ text stdout
+2
+4
+6
+3

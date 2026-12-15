@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./error_conversio" let conversion
+
+# Executed package entry: the converted error reaches the destination union.
+main {
+    do {
+        let string ? ← conversion.inspect_after()
+        assert false
+    }
+    catch err {
+        assert err.message ≡ "wire rejected"
+    }
+}

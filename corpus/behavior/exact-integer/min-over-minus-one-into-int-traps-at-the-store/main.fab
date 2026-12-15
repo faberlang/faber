@@ -1,0 +1,20 @@
++++ toml
+origin = "crates/radix-module/src/mir/exact_integer_test.rs::min_over_minus_one_is_exact_and_only_the_i64_store_traps"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "9223372036854775808 does not fit in `i64` (declaration of `r`)"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia numerus m ← -9223372036854775807 - 1
+    varia numerus d ← -1
+    sit numerus r ← m / d
+    console.out ⇇ "§\n"(r)
+}

@@ -1,0 +1,95 @@
+# Single source of truth for installed reader locale packs.
+#
+# Consumed by:
+#   - crates/radix-semantic (installed, translated, non-Latin, and detectable locale lists)
+#   - crates/faber/build.rs (embedded postcard pack compilation and lookup table codegen)
+#   - scripta/grammar-pipeline.py (grammar/EBNF.<id>.md rendering)
+#   - scripta/verify-dev-kit, scripta/smoke-test-release-archive, scripta/check-fault-registry.py
+#
+# Display order follows the order declared below (alphabetical by exact BCP-47 id).
+
+schema_version = 1
+
+[[locales]]
+id = "ar"
+role = "translated"
+detectable = true
+render_ebnf = true
+
+[[locales]]
+id = "de"
+role = "translated"
+detectable = true
+render_ebnf = true
+
+[[locales]]
+id = "en"
+role = "core"
+detectable = true
+render_ebnf = true
+
+[[locales]]
+id = "es"
+role = "translated"
+detectable = true
+render_ebnf = true
+
+[[locales]]
+id = "fr"
+role = "translated"
+detectable = true
+render_ebnf = true
+
+[[locales]]
+id = "he"
+role = "translated"
+detectable = true
+render_ebnf = true
+
+[[locales]]
+id = "hi"
+role = "translated"
+detectable = true
+render_ebnf = true
+
+[[locales]]
+id = "la"
+role = "core"
+detectable = true
+render_ebnf = false
+
+[[locales]]
+id = "pt-BR"
+role = "translated"
+detectable = true
+render_ebnf = true
+
+[[locales]]
+id = "ru"
+role = "translated"
+detectable = true
+render_ebnf = true
+
+[[locales]]
+id = "th-TH"
+role = "translated"
+detectable = true
+render_ebnf = true
+
+[[locales]]
+id = "vi"
+role = "translated"
+detectable = true
+render_ebnf = true
+
+[[locales]]
+id = "zh-Hans"
+role = "translated"
+detectable = true
+render_ebnf = true
+
+[[locales]]
+id = "zh-Hant"
+role = "translated"
+detectable = true
+render_ebnf = true

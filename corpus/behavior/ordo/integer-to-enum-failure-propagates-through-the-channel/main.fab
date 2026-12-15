@@ -1,0 +1,44 @@
++++ toml
+origin = "crates/radix-module/src/mir/ordo_conversio_test.rs::integer_to_enum_failure_propagates_through_the_channel"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+ordo Color {
+    rubrum,
+    viridis,
+    caeruleum
+}
+
+ordo Status {
+    pendens = 10,
+    actum,
+    finitum = -3,
+    deletum
+}
+
+functio lege(numerus n) → Color ⇥ textus {
+    redde n ↦ Color
+}
+
+functio tuta(numerus n) → textus {
+    fac {
+        redde lege(n) ↦ textus
+    }
+    cape err {
+        redde err
+    }
+}
+
+incipit {
+    console.out ⇇ "§\n"(tuta(2))
+    console.out ⇇ "§\n"(tuta(5))
+}
+
++++ text stdout
+caeruleum
+no enum member has this value

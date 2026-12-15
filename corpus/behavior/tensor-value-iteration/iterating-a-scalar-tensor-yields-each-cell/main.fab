@@ -1,0 +1,56 @@
++++ toml
+origin = "crates/faber/tests/clif_jit_test.rs::clif_jit_scalar_tensor_value_iteration_matches_reference"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<f32> f32_flat ← [1.25, -2.5, 0.0, 4.0]
+    let tf32[4] f32_tensor ← f32_flat ↦ tensor<f32, [4]>
+
+    for from f32_tensor let x {
+        console.out ⇇ "§\n"(x)
+    }
+
+    let list<f64> f64_flat ← [1.25, -2.5, 0.0, 4.0]
+    let tf64[4] f64_tensor ← f64_flat ↦ tensor<f64, [4]>
+
+    for from f64_tensor let x {
+        console.out ⇇ "§\n"(x)
+    }
+
+    let list<i32> i32_flat ← [-2147483648, -1, 0, 2147483647]
+    let ti32[4] i32_tensor ← i32_flat ↦ tensor<i32, [4]>
+
+    for from i32_tensor let x {
+        console.out ⇇ "§\n"(x)
+    }
+
+    let list<bool> bool_flat ← [true, false, true]
+    let tensor<bool, [3]> bool_tensor ← bool_flat ↦ tensor<bool, [3]>
+
+    for from bool_tensor let x {
+        console.out ⇇ "§\n"(x)
+    }
+}
+
++++ text stdout
+1.25
+-2.5
+0.0
+4.0
+1.25
+-2.5
+0.0
+4.0
+-2147483648
+-1
+0
+2147483647
+true
+false
+true

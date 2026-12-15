@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/union_construction_test.rs::braced_variants_and_ordinary_calls_remain_valid"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+discretio Forma {
+    Plena {
+        numerus res
+    },
+    Vacua
+}
+
+functio value() → numerus {
+    redde 1
+}
+
+functio construct() → Forma {
+    redde finge Plena { res ← value() } ∷ Forma
+}
+
+functio empty() → Forma {
+    redde finge Vacua { } ∷ Forma
+}

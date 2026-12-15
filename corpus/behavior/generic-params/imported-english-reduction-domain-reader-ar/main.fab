@@ -1,0 +1,15 @@
++++ toml
+locale = "ar"
+summary = "Arabic reader calls an imported English wrapper's listed policy domain using its authored literal words."
+
++++ faber
+استورد من "./math" math
+
+بداية {
+    اعرض math.wrapper<عبر sum>(7)
+    اعرض math.wrapper<عبر max>(9)
+}
+
++++ text stdout
+7
+9

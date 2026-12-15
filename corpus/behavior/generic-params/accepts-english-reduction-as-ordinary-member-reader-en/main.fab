@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/radix-module/src/program/compile_policy_identity_test.rs::english_reduction_does_not_select_an_arabic_ordinary_member"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "./math" math
+
+main {
+    console.out ⇇ "§\n"(math.tag<via sum>(1))
+}
+
++++ text stdout
+1

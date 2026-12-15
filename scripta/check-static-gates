@@ -1,0 +1,404 @@
+#!/usr/bin/env bash
+# Cheap static checks only — no cargo test, no compile-to-measure.
+#
+# Invoked by ./scripta/test validation step 1. Cheap-first law: validation step 1 must stay faster
+# than later stages. Anything that runs `cargo test` or rebuilds measured
+# matrices lives in ./scripta/check-measurement-gates (validation step 4+).
+#
+# In-tree contract (validation step 1 / clean-room):
+# These gates must pass from a Radix checkout with no sibling trees, and every
+# input they read lives in this repository. Norma, public EBNF, grammar spine
+# and corpus grammar-tag conformance run through scripta/check-ecosystem-gates;
+# a missing in-tree input is a hard failure, never a skip.
+#
+# | Gate                              | Standalone radix? | Requirement                                |
+# |-----------------------------------|-------------------|--------------------------------------------|
+# | check-line-start-comments         | yes               | in-tree corpus/; skips missing norma       |
+# | check-exempla-ad-canonical        | yes               | in-tree corpus/                            |
+# | check-fab-section-order             | yes               | tracked .fab section order + separators |
+# | check-fab-section-order-test.py     | yes               | fixtures for canonical section gate      |
+# | check-fab-blank-lines.py            | yes               | tracked .fab blank-line rules (block separators) |
+# | check-corpus-suite                | yes               | norma suite invariants |
+# | check-corpus-suite-test.py        | yes               | fixture tests for the corpus suite gate |
+# | test-check-norma-suite.py         | yes               | fixture tests for the norma route gate |
+# | test-check-release-skill.py       | yes               | fixture tests for the release skill-guide gate |
+# | check-readme-examples-test.py     | yes (stub faber)  | fixture test for the public README tour checker |
+# | check-case-manifests              | yes               | corpus case manifest schema |
+# | check-case-manifests-test.py      | yes               | fixture tests for the case manifest gate |
+# | check-corpus-expected             | yes               | every corpus .fab has a runnable oracle and every declared diagnostic identity is emitted |
+# | check-corpus-expected-test.py     | yes               | fixture test for the check-corpus-expected gate |
+# | fold-sidecars-test.py             | yes               | fixture test for the sidecar-to-section fold script |
+# | check-target-sweep-test.py        | yes (stub faber)  | fixture test for the check/emit target-agreement ratchet |
+# | extract-test-cases-test.py        | yes               | fixture test for the Rust-test extractor's tokenizer |
+# | check-no-key-material             | yes               | git ls-files: no key-material path, no private key block |
+# | check-no-key-material-test.py     | yes               | fixture test for check-no-key-material     |
+# | check-tracked-file-size           | yes               | git ls-files + stat: no new tracked file >= 256 KiB; allowlisted ones cannot grow; stale entries fail |
+# | check-tracked-file-size-test.py   | yes               | fixture test for check-tracked-file-size   |
+# | check-unwired-tests               | yes               | git ls-files: every tracked crates/*/src **/*_test.rs is compiled by a mod declaration or #[path] attr |
+# | check-unwired-tests-test.py       | yes               | fixture test for check-unwired-tests       |
+# | check-toolchain-test-list         | yes               | git grep + toolchain-tests.list: every #[ignore = "toolchain test: ..."] test is listed, else baselined |
+# | check-toolchain-test-list-test.py | yes               | fixture test for check-toolchain-test-list |
+# | check-fault-registry.py           | yes               | every variant of a *Fault union has one ERRnnn code; no duplicate or reused code |
+# | check-fault-registry-test.py      | yes               | fixture test for check-fault-registry      |
+# | check-diagnostic-registry.py      | yes               | central [EWI]nnnn registry format, uniqueness, severity, gapless order, and baseline parity |
+# | check-diagnostic-registry-test.py | yes               | fixture test for check-diagnostic-registry |
+# | check-diagnostic-prose-style.py   | yes               | English [EWI]nnnn diagnostic prose style rules (lowercase fragments, backticks, no leaks) |
+# | check-diagnostic-prose-style-test.py | yes            | fixture test for check-diagnostic-prose-style |
+# | check-corpus-variant-cells       | yes               | corpus variant-cell ledger + bare-cell ratchet |
+# | check-exempla-frontmatter         | yes               | in-tree corpus/                            |
+# | audit-explain-coverage --strict   | yes               | every active keyword and EBNF glyph is explained |
+# | build-reference-compendium-test.py | yes              | fixture test for the reference-book Markdown/LaTeX conversion (no TeX run) |
+# | check-locale-pack-parity          | yes               | every locale/*/pack.toml owns the same [keywords]/[types] rows; baseline only shrinks |
+# | check-locale-pack-parity-test.py  | yes               | fixture test for check-locale-pack-parity  |
+# | locale-pack-tool.py validate      | yes               | NFKC identifiers, distinctness, and registry/pack-id checks across locale/*/pack.toml |
+# | locale-pack-tool-test.py          | yes               | unit tests for locale-pack-tool.py         |
+# | render-matrices.py --check        | yes               | grammar/*_MATRIX.md = render of in-tree corpus/reference/measurement |
+# | render-matrices-test.py           | yes               | fixture test for the matrix freshness check |
+# | inventory-mir-unsupported-test.py | yes               | fixture test for the MIR inventory |
+# | inventory-mir-unsupported.py --check | yes            | MIR inventory freshness |
+# | render-corpus-matrix-test.py      | yes               | fixture test for the run-log disclosure-matrix renderer |
+# | run-stablehlo-xla-test.py         | yes               | stdlib-only StableHLO verifier fixtures |
+# | perf-ab-test.py                   | yes               | fixture test for the perf A/B walk over prebuilt binaries |
+# | hotspots-test.py                  | yes               | fixture test for the multi-signal complexity hotspot finder |
+# | check-radix-self-contained        | yes               | member paths, cargo metadata, no outside path in tracked files, crate direction |
+# | check-radix-self-contained-test.py| yes               | fixture tests for the gate rules and allow marker |
+# | check-lock-resolution(-test.py)   | yes               | cargo metadata --locked resolves every tracked Cargo.lock root (no build, ~1 s) |
+# | check-ecosystem-gates             | yes               | in-tree lib/norma/src, grammar/            |
+# | check-norma-kir-import-closure-test.py | yes          | fixture tests for the KIR import guard |
+# | check-housekeeping --static       | yes               | §7 static housekeeping gates               |
+# | runpod/free_default.py            | yes               | default-stage manifest vs executed scripts |
+# | check-open-core-boundary(-test.py)| yes               | crates/ public set vs committed private-reference budget; needs Python 3.11+ |
+# | check-planning-hygiene(-test.py)  | yes               | exported file set vs committed private-planning-citation budget; needs Python 3.11+ |
+# | check-export-module-gates(-test.py) | yes            | exported files never declare a module the export omits; needs Python 3.11+ |
+# | check-fab-crates(-test.py)        | yes               | crates/*-fab invariants: pure std rt-core, crate DAG, header, target-neutrality, public-export parity; needs Python 3.11+ |
+# | check-fab-crates-lower-test.py    | yes (stub faber)  | fixture test for the crates/*-fab MIR lowering gate |
+# | regen-fab-crates-test.py          | yes (stub faber)  | fixture test for the crates/*-fab regeneration & --check helper |
+# | check-handoff-cache-keys(-test.py)| yes               | every saved workflow handoff cache key carries the run attempt and keeps its restore-keys prefix |
+# | test-gpu-label.py                 | yes               | GPU verification labels inspect a rename's current and previous path |
+#
+# Executable housekeeping checks run in validation step 4b. validation step 1 calls only its
+# static members.
+#
+# Measurement gates (cargo-backed; validation step 4):
+#   check-reader-pack-completeness, check-compat-json-freshness —
+#   see check-measurement-gates.
+#
+# The one cargo-backed member allowed here besides the structural metadata
+# enumeration is check-lock-resolution: `cargo metadata --locked` resolves
+# without compiling and fails a stale nested lockfile (runtime/*, acceptance)
+# in about a second. Do not add further cargo test or cargo-backed regen.
+
+set -uo pipefail
+
+cd "$(dirname "$0")/.."
+
+# Every gate runs, even after one fails, and the run ends with one line per gate: a failing gate
+# must not hide the ones after it (11-22: main had drifted past two gates, and the first stopped
+# the run before any other was seen). Gates are read-only and run in a bounded parallel worker pool
+# (default up to 6, override via STATIC_GATE_JOBS) with deterministic declaration-order output.
+# Exit 1 when any gate failed. In GitHub Actions the table also goes to the job summary, with one
+# error annotation per failing gate.
+GATE_NAMES=(); GATE_PIDS=(); GATE_RESULTS=(); ACTIVE_IDXS=()
+GATE_COUNT=0; ACTIVE_COUNT=0
+GATE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/static-gates.XXXXXX")
+_GATE_DONE=0
+_gate_cleanup() {
+  if [ "$_GATE_DONE" -eq 0 ]; then
+    local p
+    for p in ${GATE_PIDS[@]+"${GATE_PIDS[@]}"}; do
+      kill "$p" 2>/dev/null || true
+    done
+  fi
+  rm -rf "$GATE_DIR"
+}
+trap _gate_cleanup EXIT
+GATE_JOBS="${STATIC_GATE_JOBS:-}"
+if [ -z "$GATE_JOBS" ]; then
+  GATE_JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
+  [ "$GATE_JOBS" -gt 6 ] 2>/dev/null && GATE_JOBS=6
+fi
+[ "$GATE_JOBS" -ge 1 ] 2>/dev/null || GATE_JOBS=1
+
+_gate_reap_slot() {
+  while [ "$ACTIVE_COUNT" -ge "$GATE_JOBS" ]; do
+    local next=() next_count=0 idx
+    for idx in ${ACTIVE_IDXS[@]+"${ACTIVE_IDXS[@]}"}; do
+      if [ -f "$GATE_DIR/$idx.rc" ] || ! kill -0 "${GATE_PIDS[$idx]}" 2>/dev/null; then
+        wait "${GATE_PIDS[$idx]}" 2>/dev/null || true
+      else
+        next+=("$idx")
+        next_count=$((next_count + 1))
+      fi
+    done
+    ACTIVE_IDXS=(${next[@]+"${next[@]}"})
+    ACTIVE_COUNT=$next_count
+    [ "$ACTIVE_COUNT" -ge "$GATE_JOBS" ] && sleep 0.05
+  done
+}
+
+gate() {
+  local a d name="" idx
+  # Named by its script and arguments (`fold-sidecars --check ...`), whatever runs it.
+  for a in "$@"; do
+    d=${a%/*}
+    if [ "$d" != "$a" ] && [ "${d##*/}" = scripta ]; then name=${a##*/}
+    elif [ -n "$name" ]; then name="$name $a"; fi
+  done
+  [ -n "$name" ] || name=$*
+  _gate_reap_slot
+  idx=$GATE_COUNT
+  GATE_COUNT=$((GATE_COUNT + 1))
+  GATE_NAMES+=("$name")
+  (
+    trap - EXIT
+    "$@" >"$GATE_DIR/$idx.log" 2>&1
+    status=$?
+    printf '%s\n' "$status" >"$GATE_DIR/$idx.rc.tmp"
+    mv "$GATE_DIR/$idx.rc.tmp" "$GATE_DIR/$idx.rc"
+  ) &
+  GATE_PIDS+=("$!")
+  ACTIVE_IDXS+=("$idx")
+  ACTIVE_COUNT=$((ACTIVE_COUNT + 1))
+}
+gate_report() {
+  local i status name log failed=0 total=$GATE_COUNT
+  for i in ${GATE_NAMES[@]+"${!GATE_NAMES[@]}"}; do
+    wait "${GATE_PIDS[$i]}" 2>/dev/null || true
+    status=$(cat "$GATE_DIR/$i.rc" 2>/dev/null || echo 1)
+    GATE_RESULTS+=("$status")
+    name=${GATE_NAMES[$i]}
+    log="$GATE_DIR/$i.log"
+    if [ "$status" -eq 0 ]; then
+      echo "ok    $name"
+    else
+      failed=$((failed + 1))
+      echo "FAIL  $name (exit $status)"
+      tail -n 60 "$log" | sed 's/^/      /'
+      if [ -n "${GITHUB_ACTIONS:-}" ]; then
+        echo "::error title=static gate: $name::$(grep -m1 -v '^[[:space:]]*$' "$log" | cut -c1-300)"
+      fi
+    fi
+  done
+  _GATE_DONE=1
+  echo
+  echo "check-static-gates: $((total - failed)) of $total gates passed"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    {
+      echo "### Static gates: $((total - failed)) of $total passed"
+      echo
+      echo "| Gate | Result |"
+      echo "|---|---|"
+      for i in ${GATE_NAMES[@]+"${!GATE_NAMES[@]}"}; do
+        if [ "${GATE_RESULTS[$i]}" -eq 0 ]; then echo "| \`${GATE_NAMES[$i]}\` | ok |"
+        else echo "| \`${GATE_NAMES[$i]}\` | **failed** (exit ${GATE_RESULTS[$i]}) |"; fi
+      done
+    } >> "$GITHUB_STEP_SUMMARY"
+  fi
+  [ "$failed" -eq 0 ]
+}
+
+# Tool presence: a missing rg/python3 must fail as an explicit check (exit 2
+# naming the tool), never as a silent 127 inside a gate command substitution.
+RG="${RG_BIN:-rg}"
+for tool in "$RG" python3; do
+  command -v "$tool" >/dev/null 2>&1 || {
+    echo "check-static-gates: required tool '$tool' is not installed" >&2
+    exit 2
+  }
+done
+
+gate ./scripta/check-radix-self-contained
+gate python3 scripta/check-public-emitters
+gate python3 scripta/check-public-emitters-test.py
+gate python3 .github/faber-build/test_check_emitters.py
+gate python3 scripta/check-radix-self-contained-test.py
+# Workspace Clippy allows need dated rulings; crate-local debt is baselined.
+gate python3 scripta/check-workspace-lint-allows-test.py
+gate python3 scripta/check-workspace-lint-allows
+# One shipping build-and-package recipe (scripta/locked-release-build), shared
+# by release and local callers. Callers may not restate pipeline steps.
+gate python3 scripta/check-release-build-parity
+# The dev-kit verification runs against a launcher with no Rust emitter (the
+# `rust` target is the external faber-emit-rust plugin); its fixture tests
+# prove that with a stub launcher.
+gate python3 scripta/verify-dev-kit-test.py
+# A rerun keeps its run_id and a cache key is immutable, so a handoff cache save keyed by
+# run_id alone is refused on attempt 2 (main-corpus.yml's #5697 fix). Every workflow handoff
+# cache keys by run_id and run_attempt, and its key's prefix stays the restore-keys entry.
+gate python3 scripta/check-handoff-cache-keys-test.py
+gate python3 scripta/check-handoff-cache-keys
+# GPU verification labels: a pull-request file entry's `previous_filename` is a
+# rename's old path, so a file moved out of a GPU directory still labels the PR
+# when either path is inspected.
+# Dependency resolution for every tracked Cargo.lock root (root, runtime/rust,
+# acceptance probes): `cargo metadata --locked` refuses a stale lock in
+# seconds.
+gate python3 scripta/check-lock-resolution-test.py
+gate ./scripta/check-lock-resolution
+gate ./scripta/check-line-start-comments
+gate ./scripta/check-exempla-ad-canonical
+gate python3 scripta/check-fab-section-order-test.py
+gate python3 scripta/check-fab-section-order.py
+# Canonical blank lines: one empty line around block statements and nested
+# declarations, none at block edges, continuations attached, comment owns the
+# gap, authored runs collapse to one. Read-only; it never rewrites source.
+gate python3 scripta/check-fab-blank-lines.py
+# Corpus source inventories and case-owned output oracles.
+gate python3 scripta/check-corpus-suite-test.py
+# Corpus run comparison: a candidate leg log is diffed against a recorded
+# baseline, so outcomes never need to be committed.
+gate python3 scripta/corpus-legs-compare-test.py
+gate python3 scripta/vox-verify-test.py
+gate ./scripta/check-corpus-suite
+gate python3 scripta/test-check-norma-suite.py
+# Release skill guide: every fenced example carries a passing contract and the
+# guide points only at installed-binary resources (no compiler-checkout paths).
+gate python3 scripta/test-check-release-skill.py
+# README tour fences: every runnable `fab` block is checked by the real compiler;
+# only an exact `fab fragment` is skipped, and any extra attribute is refused
+# before the compiler runs. The fixture test drives that path with a stub faber.
+gate python3 scripta/check-readme-examples-test.py
+# The binding-word migrator must stay idempotent and fixture-safe.
+gate python3 scripta/test-migrate-binding-words.py
+# Check case manifest schema before suite load.
+gate python3 scripta/check-case-manifests-test.py
+gate ./scripta/check-case-manifests
+# Golden-or-declared gate: a corpus .fab with neither a stdout section nor a
+# closed-set no_expected declaration in its front matter fails validation step 1 by name,
+# as does a declared diagnostic identity no production code emits.
+gate python3 scripta/check-corpus-expected-test.py
+gate ./scripta/check-corpus-expected
+# Sidecar fold: the layout, refusals and idempotence of scripta/fold-sidecars, and
+# no `.expected` / `.stdin` / `stdin.txt` sidecar of a Faber program left in the corpus roots.
+gate python3 scripta/fold-sidecars-test.py
+gate python3 scripta/fold-sidecars --check corpus corpus/product lib/norma crates
+# Fixture test for the check/target agreement ratchet (scripta/check-target-
+# sweep, a corpus-lane gate that needs a built faber and is run on demand;
+# this companion proves its counting and ratchet mechanics with a stub faber).
+gate python3 scripta/check-target-sweep-test.py
+# Rust-test extractor: char literals with an escaped quote ('\'' and friends)
+# lex as one token instead of desynchronizing the tokenizer.
+gate python3 scripta/extract-test-cases-test.py
+# No tracked private key material: a .pem/.key/.p12/.pfx/.jks path or a
+# "BEGIN ... PRIVATE KEY" block in any file fails validation step 1 by name.
+gate python3 scripta/check-no-key-material-test.py
+gate ./scripta/check-no-key-material
+# No new large tracked files: a tracked file at or above 256 KiB fails validation step 1
+# by name unless frozen in scripta/check-tracked-file-size.allow, and a frozen
+# file cannot grow; stale allowlist entries fail too. Stats only, no contents.
+gate python3 scripta/check-tracked-file-size-test.py
+gate ./scripta/check-tracked-file-size
+# No unwired test files: a tracked crates/*/src *_test.rs no mod declaration
+# compiles fails validation step 1 by name — agents kept editing test modules nothing
+# declared (2442), so the edits never ran.
+gate python3 scripta/check-unwired-tests-test.py
+gate ./scripta/check-unwired-tests
+# Every `#[ignore = "toolchain test: ..."]` test is listed in
+# scripta/toolchain-tests.list: an unlisted one never runs (`cargo test` skips
+# it and the runner names only listed tests), so its run instructions lie
+# (5786). The baseline freezes the feature-gated leftovers and may only shrink.
+gate python3 scripta/check-toolchain-test-list-test.py
+gate python3 scripta/check-toolchain-test-list
+gate python3 scripta/check-fault-registry-test.py
+# The audit covers Norma's I/O faults and the language-owned built-in
+# families (docs/design/built-in-error-codes.md, approved 2026-11-25).
+gate python3 scripta/check-fault-registry.py --faults lib/norma/src/fault.fab --faults runtime/faults.fab
+gate python3 scripta/check-diagnostic-registry-test.py
+# Central compiler diagnostic code registry ([EWI]nnnn, docs/design/standardized-diagnostic-codes.md).
+gate python3 scripta/check-diagnostic-registry.py
+gate python3 scripta/check-diagnostic-prose-style-test.py
+# English diagnostic prose baseline + cross-pack diagnostic parity/style across all 13 packs.
+gate python3 scripta/check-diagnostic-prose-style.py --all
+# Variant-cell ledger gate (corpus-backfill mechanism): every direct row must
+# name a real corpus exemplum, stdout-pin claims must match disk, required rows
+# cannot land bare, and the bare-cell ratchet baseline cannot grow. Current
+# bare cells are the recorded baseline (informational until a wave lands them).
+gate ./scripta/check-corpus-variant-cells
+gate ./scripta/check-exempla-frontmatter
+gate ./scripta/check-locale-pack-parity
+gate python3 scripta/check-locale-pack-parity-test.py
+gate python3 scripta/locale-pack-tool.py validate --all
+gate python3 scripta/locale-pack-tool-test.py
+# Matrix freshness: grammar/EBNF_MATRIX.md and grammar/CONVERSIO_MATRIX.md must
+# equal the render of the committed corpus/reference/measurement JSON. Python only, no
+# cargo, and no skip path: a stale or missing matrix fails validation step 1 by name. A
+# commit that changes corpus/reference/measurement/** or the matrix overrides re-renders
+# with `python3 scripta/render-matrices.py` in the same commit.
+gate python3 scripta/render-matrices-test.py
+gate python3 scripta/render-matrices.py --check
+
+# Regenerate the MIR inventory md in the same commit as any emission change.
+gate python3 scripta/inventory-mir-unsupported-test.py
+gate python3 scripta/inventory-mir-unsupported.py --check
+# Corpus disclosure matrix: fixture test only. The renderer itself maps run
+# logs (never committed runtime state) to an on-demand markdown table, so
+# there is no committed artifact to freshness-check here; run it with
+# `python3 scripta/render-corpus-matrix.py LOG [LOG ...] [--out FILE]`.
+gate python3 scripta/render-corpus-matrix-test.py
+# StableHLO verifier fixtures use only the Python standard library.
+gate python3 scripta/run-stablehlo-xla-test.py
+# perf-ab fixture test: the prebuilt-binary A/B walk tool (scripta/perf-ab) is
+# compiler-development-only, and its fixture test is cheap pure Python and runs
+# here.
+gate python3 scripta/perf-ab-test.py
+# hotspots fixture test: pure Python, no rust-code-analysis-cli required.
+gate python3 scripta/hotspots-test.py
+# Reference book generator: pure Markdown/LaTeX conversion only; the PDF build
+# needs tectonic and a released faber, so it is not a gate.
+gate python3 scripta/build-reference-compendium-test.py
+# Grammar pipeline fixture tests: pure Python, about one second, no cargo.
+gate python3 scripta/grammar-pipeline-test.py
+# Ecosystem aggregate: grammar triple, corpus grammar tags, EBNF vocabulary,
+# norma ad-canonical — all read in-tree inputs and fail hard when one is absent.
+gate ./scripta/check-ecosystem-gates
+gate python3 scripta/check-norma-kir-import-closure-test.py
+# RunPod free-default gate (MX-9): the default stage scripts, derived
+# transitively, never reach a RunPod key, provider endpoint, or sweep driver.
+# Reads committed files only.
+# Open-core boundary ratchet: references from the public crate set to private
+# backends never grow past scripta/open-core-boundary-budget.toml (lower it with
+# `check-open-core-boundary --lower`). Planning-hygiene ratchet: private
+# planning citations (docs/factory, tracker handles, decision/unit/arch/PGC/
+# stage/sprint codes) in the exported file set never grow past
+# scripta/planning-hygiene-budget.toml (lower it with
+# `check-planning-hygiene --lower`). Both need Python 3.11+ (tomllib); use the
+# first interpreter that has it, since system python3 may be 3.9.
+TOML_PY=""
+for candidate in python3 python3.15 python3.14 python3.13 python3.12 python3.11; do
+  if command -v "$candidate" >/dev/null 2>&1 &&
+    "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    TOML_PY="$candidate"
+    break
+  fi
+done
+[ -n "$TOML_PY" ] || {
+  echo "check-static-gates: the budget-ratchet gates need Python 3.11 or newer (none on PATH)" >&2
+  exit 2
+}
+gate "$TOML_PY" scripta/check-planning-hygiene-test.py
+gate "$TOML_PY" scripta/check-planning-hygiene
+# Export module gate: a file the public export keeps never declares (`mod x;`,
+# plain or `#[path]`) a file the export drops unless a cfg the public build
+# cannot enable hides it, which is how the public mirror stopped compiling
+# (13544). It reads the export's own policy: paths.txt, export_rules.transform
+# and manifest_rewrite.rewrite. Needs Python 3.11+ (tomllib).
+# Faber-authored workspace crates (crates/*-fab) and faber-rt-core invariants:
+# pure std core runtime, strict *-fab dependency DAG, generated crate root header,
+# no target-native imports, and public-export parity. Needs Python 3.11+ (tomllib).
+gate "$TOML_PY" scripta/check-fab-crates-test.py
+gate "$TOML_PY" scripta/check-fab-crates
+# Fixture tests for the compiler-backed crates/*-fab MIR lowering gate and
+# regeneration helper (stub faber / rustfmt; no Cargo build).
+gate python3 scripta/check-fab-crates-lower-test.py
+gate python3 scripta/regen-fab-crates-test.py
+# Explain coverage: every active lexer keyword and EBNF glyph resolves through
+# corpus `explains`/`aliases` or legacy redirects, with one owner per term.
+# Reads in-tree inputs only; needs Python 3.11+ (tomllib).
+gate "$TOML_PY" scripta/audit-explain-coverage-test.py
+gate "$TOML_PY" scripta/audit-explain-coverage.py --strict
+# Synthetic validation step 4b artifact-executor parity fixture; no Cargo build or
+# product corpus walk.
+# Static housekeeping members run last; live-tree audits and executable
+# housekeeping members run in validation step 4b.
+gate ./scripta/check-housekeeping --static
+gate_report

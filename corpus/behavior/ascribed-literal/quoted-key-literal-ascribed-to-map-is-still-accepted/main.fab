@@ -1,0 +1,17 @@
++++ toml
+origin = "crates/radix-semantic/src/lower/ascribed_literal_test.rs::quoted_key_literal_ascribed_to_map_is_still_accepted"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit tabula<textus, numerus> m ← { "a": 1 } ∷ tabula<textus, numerus>
+    console.out ⇇ "§\n"(m)
+}

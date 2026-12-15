@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-parser/src/annotation_locale_test.rs::en_annotation_attachment_target_words_are_locale_sealed"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ annotation { target = fn }
+class FunctionTag {
+}
+
+@ annotation { target = field }
+class FieldTag {
+}

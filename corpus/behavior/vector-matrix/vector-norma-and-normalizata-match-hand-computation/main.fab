@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_vector_norma_and_normalizata"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# `norm` computes the length (3-4-5 gives 5.0), `normalizata` scales to unit
+# length, and the zero vector normalizes to zeros.
+incipit {
+    sit vector<f32, [3]> v ← [3.0, 0.0, 4.0] ↦ vector<f32, [3]>
+    console.out ⇇ "§\n"(v.norm())
+    console.out ⇇ "§\n"(v.normalize())
+    sit vector<f32, [3]> z ← [0.0, 0.0, 0.0] ↦ vector<f32, [3]>
+    console.out ⇇ "§\n"(z.normalize())
+}
+
++++ text stdout
+5.0
+[0.6, 0.0, 0.8]
+[0.0, 0.0, 0.0]
+
++++ text stderr

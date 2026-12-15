@@ -1,0 +1,30 @@
++++ toml
+embed = true
+term = "mutabilitas"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "literal", "array_literal", "expr_stmt", "call_expr", "member_suffix", "functio_decl", "param_list", "parameter", "func_modifier", "argument_list", "argument"]
+category = "binding"
+summary = "MU-2 red: passing a ref value into a mut position is rejected."
+syntax = "fn poke(mut list<int> xs); poke(ref_value)"
+related = ["ref", "mut"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1568"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# mutabilitas — ref into mut (MU-2)
+# =============================================================================
+# This exemplum intentionally fails to compile.
+
+fn poke(mut list<int> xs) → void {
+    xs.append(4)
+}
+
+main {
+    mut ref list<int> a ← [1, 2, 3]
+    poke(mut a)
+}

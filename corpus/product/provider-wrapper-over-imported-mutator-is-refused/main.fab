@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-program/src/file_interface_test.rs::imported_receiver_writes_seed_provider_wrappers_across_three_modules"
+locale = "en"
+diagnostics = ["E0980"]
+
+[case]
+category = "package"
+
++++ faber
+# Three modules: the producer exports a receiver-mutating method, the provider
+# wraps it on a field and re-wraps its own wrapper, and the consumer's pure
+# closure calls that wrapper on captured storage.
+import from "./provider" let provider
+
+fn outer(provider.Box box) → int {
+    let () capture pure → int f ← fn () capture pure → int {
+        box.poke_twice()
+        return 1
+    }
+
+    return f()
+}
+
+main {}

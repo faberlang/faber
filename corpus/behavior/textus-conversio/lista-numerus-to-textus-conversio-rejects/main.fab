@@ -1,0 +1,10 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/convert_test.rs::lista_numerus_to_textus_conversio_rejects"
+locale = "la"
+diagnostics = ["E1385"]
+
++++ faber
+incipit {
+  sit lista<numerus> a ← [72, 105]
+  sit _ s ← a ↦ textus
+}

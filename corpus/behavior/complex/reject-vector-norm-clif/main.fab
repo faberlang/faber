@@ -1,0 +1,18 @@
++++ toml
+origin = "complex vector norm clif decline"
+locale = "en"
+
+[case.targets.clif-jit.expect]
+exit_nonzero = true
+stderr_contains = ["E0002", "unary operation Sqrt on Complex"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+main {
+    let vector<cf64, [2]> v ← [1.0 + 1.0 ⅈ, 2.0 + 0.0 ⅈ] ↦ vector<cf64, [2]>
+    console.out ⇇ "§\n"(v.norm())
+}

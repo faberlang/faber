@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+diagnostics = ["E0991"]
+
++++ faber
+fn noisy(f32 x) → f32 {
+    let string ∪ none input ← read
+    return x
+}
+
+main {
+    let tensor<f32, [2]> xs ← [1.0, 2.0] ↦ tensor<f32, [2]>
+    let f32 total ← reduce via sum from xs at [i] let x { return noisy(x) }
+    let tensor<f32, [2]> prefix ← scan via sum from xs at [i] order asc thread ordered let x { return noisy(x) }
+}

@@ -1,0 +1,75 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn hard_stop() → never ⇥ never {
+    panic "unexpected hard stop"
+}
+
+fn fail(int value) → never ⇥ string {
+    console.out ⇇ "§\n"( value)
+    throw "refused"
+}
+
+fn value() → int ⇥ never {
+    return 5
+}
+
+fn ordinary(bool refused) → int ⇥ string {
+    if refused then fail(6)
+
+    return value()
+}
+
+fn nested(bool choose) → int {
+    return choose ✓ value() ✗ hard_stop()
+}
+
+fn recover() → int {
+    do {
+        fail(3)
+    } catch err {
+        console.out ⇇ "§\n"( err)
+    }
+
+    return 4
+}
+
+fn propagate() → int ⇥ string {
+    return fail(8)
+}
+
+fn eager(bool refused) → int ⇥ string {
+    if refused then return 2 * fail(2)
+
+    return 7
+}
+
+main {
+    console.out ⇇ "§\n"( nested(true))
+    console.out ⇇ "§\n"( recover())
+    console.out ⇇ "§\n"( fail(2) ⊥ 7)
+    console.out ⇇ "§\n"( ordinary(false) ⊥ 0)
+    console.out ⇇ "§\n"( propagate() ⊥ 9)
+    console.out ⇇ "§\n"( eager(true) ⊥ 0)
+    console.out ⇇ "§\n"( eager(false) ⊥ 0)
+}
+
++++ text stdout
+5
+3
+refused
+4
+2
+7
+5
+8
+9
+2
+0
+7

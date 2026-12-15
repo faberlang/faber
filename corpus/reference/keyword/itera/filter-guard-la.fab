@@ -1,0 +1,40 @@
++++ toml
+embed = true
+term = "itera"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "itera_stmt", "itera_clause", "itera_binding", "range_expr", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "Optional si filter guard after binders in an itera loop head."
+syntax = "itera ex <source> sit <binder> si <cond> { ... }"
+related = ["ex", "si"]
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> xs ← [-2, 1, 4, 7, 12]
+    varia numerus summa_pos ← 0
+
+    itera ex xs sit x si x ≻ 0 {
+        summa_pos ← summa_pos + x
+    }
+
+    console.out ⇇ "§\n"(summa_pos)
+
+    varia numerus summa_range ← 0
+
+    itera ab 1 … 10 sit k si k % 2 ≡ 0 et k ≺ 8 {
+        summa_range ← summa_range + k
+    }
+
+    console.out ⇇ "§\n"(summa_range)
+}
+
++++ text stdout
+24
+12

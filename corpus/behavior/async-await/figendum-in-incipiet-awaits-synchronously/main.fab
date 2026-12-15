@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::cede_cursor_tests::figendum_in_incipiet_awaits_synchronously"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio accipe() fiet → textus {
+    redde "paratum"
+}
+
+incipit fiet {
+    sit textus v ↢ accipe()
+    console.out ⇇ "§\n"(v)
+}
+
++++ text stdout
+paratum

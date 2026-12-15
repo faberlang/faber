@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:value"
+
+fn show_args(string path, int offset, int length) → int {
+    let list<value> args ← [path ↦ value, offset ↦ value, length ↦ value]
+    console.out ⇇ "§\n"(args)
+    return offset
+}
+
+main {
+    let int ignored ← show_args("x", 3, 10)
+}
+
++++ text stdout
+[x, 3, 10]

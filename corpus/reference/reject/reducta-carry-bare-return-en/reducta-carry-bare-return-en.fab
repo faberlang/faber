@@ -1,0 +1,26 @@
++++ toml
+embed = true
+term = "reducta-carry-bare-return-en"
+kind = "reject"
+category = "reduction"
+grammar = ["carried_reducta_expr"]
+canonical = false
+summary = "A bare return without a value is refused inside a carried reduction body."
+syntax = "reduce from xs carry 0 as acc let x { return }"
+no_expected = "rejects"
+diagnostics = ["E0998"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn fold(list<int> xs) → int {
+    return reduce from xs carry 0 as acc let x {
+        if x ≡ 0 {
+            return
+        }
+
+        return acc + x
+    }
+}

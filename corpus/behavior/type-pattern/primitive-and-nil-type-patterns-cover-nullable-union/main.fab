@@ -1,0 +1,26 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/type_pattern_test.rs::primitive_and_nil_type_patterns_cover_nullable_union"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+functio probe(textus ∪ numerus ∪ nihil u) → vacuum {
+    discerne u {
+        casu numerus sit i {
+            console.out ⇇ "§\n"(i)
+        }
+        casu textus sit s {
+            console.out ⇇ "§\n"(s)
+        }
+        casu nihil {
+            console.out ⇇ "§\n"("nihil")
+        }
+    }
+}

@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+category = "device-program"
+summary = "Cached attention with no query rows skips the launch."
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel attend(tensor<f32, [1, 1, 0, 2]> q, tensor<f32, [1, 4, 2]> k, tensor<f32, [1, 4, 2]> v, f32 scale, i32 valid, i32 pos) → tensor<f32, [0, 2]> {
+    return q.attention<via causal>(k, v, scale, valid, pos)
+}
+
+main {
+    let tensor<f32, [1, 1, 0, 2]> q ← tf32[1, 1, 0, 2] {}
+    let tensor<f32, [1, 4, 2]> k ← tf32[1, 4, 2] {}
+    let tensor<f32, [1, 4, 2]> v ← tf32[1, 4, 2] {}
+    let tensor<f32, [0, 2]> out ← attend(q, k, v, 0.5, 4, 0)
+    console.out ⇇ "§\n"(out.shape())
+}
+
++++ text stdout
+[0, 2]

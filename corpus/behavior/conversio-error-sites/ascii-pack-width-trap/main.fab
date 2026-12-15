@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "ascii packing exceeds the available width"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn pack(int n) → ascii[2] {
+    return n ↦ ascii[2] via hex
+}
+
+main {
+    console.out ⇇ "§\n"(pack(42))
+    console.out ⇇ "§\n"(pack(256))
+}
+
++++ text stdout
+2a

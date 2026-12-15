@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/predicate_twins_test.rs::list_find_and_regex_find_resolve_by_receiver_type"
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> xs ← vacua
+    sit numerus ∪ nihil hit ← xs.reperta(functio (numerus d) ∴ d ≻ 10)
+    sit regex re ← "[0-9]+" ↦ regex
+    sit _ found ← re.inventa("ab 42")
+    console.out ⇇ "§\n"(hit)
+    console.out ⇇ "§\n"(found)
+}

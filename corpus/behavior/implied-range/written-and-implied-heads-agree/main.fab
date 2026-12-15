@@ -1,0 +1,127 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# A written zero-start head and its implied twin bind the same coordinates.
+# The pair covers exclusive and inclusive bounds, a step, nesting, and a
+# reduction, so a codemod that rewrites the written form cannot change output.
+fn written() → int {
+    mut int total ← 0
+
+    for range 0 ‥ 6 let i {
+        total ← total + i
+    }
+
+    return total
+}
+
+fn implied() → int {
+    mut int total ← 0
+
+    for exclusive 6 let i {
+        total ← total + i
+    }
+
+    return total
+}
+
+fn written_inclusive() → int {
+    mut int total ← 0
+
+    for range 0 … 4 let i {
+        total ← total + i
+    }
+
+    return total
+}
+
+fn implied_inclusive() → int {
+    mut int total ← 0
+
+    for inclusive 4 let i {
+        total ← total + i
+    }
+
+    return total
+}
+
+fn written_step() → int {
+    mut int total ← 0
+
+    for range 0 ‥ 10 step 3 let i {
+        total ← total + i
+    }
+
+    return total
+}
+
+fn implied_step() → int {
+    mut int total ← 0
+
+    for exclusive 10 step 3 let i {
+        total ← total + i
+    }
+
+    return total
+}
+
+main {
+    console.out ⇇ "§\n"(written())
+    console.out ⇇ "§\n"(implied())
+    console.out ⇇ "§\n"(written_inclusive())
+    console.out ⇇ "§\n"(implied_inclusive())
+    console.out ⇇ "§\n"(written_step())
+    console.out ⇇ "§\n"(implied_step())
+
+    console.out ⇇ "§\n"(reduce via sum from 0 ‥ 5 let i {
+        return i
+    })
+    console.out ⇇ "§\n"(reduce via sum exclusive 5 let i {
+        return i
+    })
+
+    console.out ⇇ "§\n"(reduce via sum from 0 … 5 let i {
+        return i
+    })
+    console.out ⇇ "§\n"(reduce via sum inclusive 5 let i {
+        return i
+    })
+
+    mut int nested_written ← 0
+
+    for range 0 ‥ 3 let r {
+        for range 0 ‥ 2 let c {
+            nested_written ← nested_written + r * 10 + c
+        }
+    }
+
+    mut int nested_implied ← 0
+
+    for exclusive 3 let r {
+        for exclusive 2 let c {
+            nested_implied ← nested_implied + r * 10 + c
+        }
+    }
+
+    console.out ⇇ "§\n"(nested_written)
+    console.out ⇇ "§\n"(nested_implied)
+}
+
++++ text stdout
+15
+15
+10
+10
+18
+18
+10
+10
+15
+15
+63
+63

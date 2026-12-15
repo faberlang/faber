@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+# Exported generic template: each distinct caller shape selects a separate
+# specialization, published when the merged package instantiates the import.
+@ public
+fn value<size N>(tensor<f32, [N]> x) → int {
+    return x.length()
+}

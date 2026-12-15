@@ -1,0 +1,35 @@
++++ toml
+embed = true
+term = "vector"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "nucleum_annotation", "nucleum_sugar", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "width_type_sugar", "redde_stmt", "additive_expr", "expression", "literal"]
+category = "vector"
+summary = "nucleum kernel baseline for vector GPU emit"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# vector — nucleum kernel baseline for vector GPU emit.
+# =============================================================================
+#
+# What this teaches:
+#   • Kernel baseline — minimal `@ nucleum` function that compiles to WGSL
+#   • GPU entry point — `@ nucleum` marks a function as a GPU compute kernel entry
+#
+# Common mistakes:
+#   • using non-numeric types or non-kernel-compatible operations inside @ nucleum — kernels are numeric-only
+#
+# See also: vector, gpu, nucleum
+# =============================================================================
+
+
+
+@ public
+kernel scala(f32 x) → f32 {
+    return x + 1.0
+}
+
++++ text stdout

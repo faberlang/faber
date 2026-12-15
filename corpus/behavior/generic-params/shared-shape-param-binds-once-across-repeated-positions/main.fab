@@ -1,0 +1,15 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/generic_params_test.rs::shared_shape_param_binds_once_across_repeated_positions"
+locale = "la"
+diagnostics = ["E0899"]
+
++++ faber
+functio pair_shaped<T, magnitudo Figura>(tensor<T, Figura> a, tensor<T, Figura> b) → tensor<T, Figura> {
+    redde a
+}
+
+incipit {
+    sit tensor<f32, [2, 2]> x ← vacua
+    sit tensor<f32, [2]> y ← vacua
+    sit _ r ← pair_shaped(x, y)
+}

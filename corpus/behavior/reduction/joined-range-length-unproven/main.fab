@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+diagnostics = ["E0925"]
+
+[build]
+target = "clif"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn fold(int n) → int {
+    return reduce via sum exclusive n with exclusive 3 let i with x { return i + x }
+}
+main { }

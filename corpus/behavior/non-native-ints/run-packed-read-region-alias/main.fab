@@ -1,0 +1,36 @@
++++ toml
+locale = "en"
+
+[build]
+target = "rust"
+
++++ faber
+import from "norma:console"
+
+fn sum_and_write(tensor<unsigned[6], [2, 3]> t, mut tensor<unsigned[6], [2, 3]> u) → unsigned[6] {
+    mut unsigned[6] total ← 0
+
+    for exclusive 2 let i {
+        for exclusive 3 let j {
+            total ← total + t[[i, j]]
+        }
+    }
+
+    u[[0, 0]] ← 7
+    return total
+}
+
+main {
+    mut tensor<unsigned[6], [2, 3]> a ← [[1, 2, 3], [4, 5, 6]] ↦ tensor<unsigned[6], [2, 3]>
+    mut tensor<unsigned[6], [2, 3]> b ← [[10, 20, 30], [40, 50, 60]] ↦ tensor<unsigned[6], [2, 3]>
+    console.out ⇇ "§\n"(sum_and_write(a, mut b))
+    console.out ⇇ "§\n"(b[[0, 0]])
+    console.out ⇇ "§\n"(sum_and_write(a, mut a))
+    console.out ⇇ "§\n"(a[[0, 0]])
+}
+
++++ text stdout
+21
+7
+21
+7

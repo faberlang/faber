@@ -1,0 +1,42 @@
++++ toml
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+kernel axpy<float F, size N>(
+    f32 alpha,
+    tensor<F, [N]> x,
+    tensor<F, [N]> y,
+    mut tensor<f32, [N]> out
+) → void {
+    for from x at [i] thread lane let xi {
+        out[[i]] ← alpha * (xi ↦ f32) + (y[[i]] ↦ f32)
+    }
+}
+
+@ public
+kernel uadd<unsigned U, size N>(
+    tensor<U, [N]> x,
+    tensor<U, [N]> y,
+    mut tensor<U, [N]> out
+) → void {
+    for from x at [i] thread lane let xi {
+        out[[i]] ← xi + y[[i]]
+    }
+}
+
+@ public
+kernel bit_mask<bits B, size N>(
+    B mask,
+    tensor<B, [N]> x,
+    mut tensor<B, [N]> out
+) → void {
+    for from x at [i] thread lane let xi {
+        let B lo ← xi ∧ 0xff
+        out[[i]] ← (lo ⊻ mask) ∨ 1
+    }
+}

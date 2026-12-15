@@ -1,0 +1,30 @@
++++ toml
+origin = "crates/radix-module/src/mir/runner/route_serve_test.rs::conde_writes_durably_and_leaves_no_temporary"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+# `solum:conde` replaces the target durably: the size and the content
+# prove the replacement landed, and the directory listing proves the
+# replace left only the target, no `.faber-conde` temporary.
+incipit {
+    sit textus tmp ← ad 'solum:temporarium' ↦ textus
+    sit textus dir ← ad 'solum:iunge' ([tmp, "route-serve-conde"]) ↦ textus
+    sit vacuum mkdir ← ad 'solum:crea' (dir) ↦ vacuum
+    sit textus target ← ad 'solum:iunge' ([dir, "artifact.bin"]) ↦ textus
+    sit vacuum prior ← ad 'solum:scribe' ([target, "previous"]) ↦ vacuum
+    sit vacuum gestum ← ad 'solum:conde' ([target, "custodia integra"]) ↦ vacuum
+    console.out ⇇ "§\n"(ad 'solum:mensura' (target) ↦ numerus)
+    console.out ⇇ "§\n"(ad 'solum:lege' (target) ↦ textus)
+    console.out ⇇ "§\n"(ad 'solum:enumera' (dir) ↦ lista<textus>)
+    sit vacuum cleanup ← ad 'solum:amputa' (dir) ↦ vacuum
+}
+
++++ text stdout
+16
+custodia integra
+["artifact.bin"]

@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/list_extend_test.rs::extende_needs_a_mutable_receiver"
+locale = "la"
+diagnostics = ["E1503"]
+
++++ faber
+incipit {
+    sit lista<numerus> xs ← vacua
+    sit lista<numerus> ys ← vacua
+    xs.extende(ys)
+}

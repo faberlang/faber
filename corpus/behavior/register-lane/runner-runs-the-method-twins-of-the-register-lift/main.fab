@@ -1,0 +1,29 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::runner_runs_the_method_twins_of_the_register_lift"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit vector<f32, [3]> a ← [1.0, 5.0, 3.0] ↦ vector<f32, [3]>
+    sit f32 s ← 2.0
+    console.out ⇇ "§\n"(a.multiplicata(s))
+    console.out ⇇ "§\n"(a.maximus(s))
+    console.out ⇇ "§\n"(a.minimus(a.multiplicata(s)))
+    sit matrix<f32, [2, 2]> m ← [[1.0, 5.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>
+    console.out ⇇ "§\n"(m.maximus(s))
+    console.out ⇇ "§\n"(m.minimus(m.addita(m)))
+}
+
++++ text stdout
+[2.0, 10.0, 6.0]
+[2.0, 5.0, 3.0]
+[1.0, 5.0, 3.0]
+[[2.0, 5.0], [3.0, 4.0]]
+[[1.0, 5.0], [3.0, 4.0]]
+
++++ text stderr

@@ -1,0 +1,208 @@
+//! A1: numeric `+`, `-`, `*`, and `/` on lists are elementwise.
+//!
+//! Dynamic list lengths typecheck here; A2 owns the runtime equal-length check.
+
+use crate::Type;
+use crate::locale::LocalePack;
+use crate::test_support::{analyze_ok_la, assert_rejects_with_id_la};
+use radix_diagnostics::{Diagnostic, DiagnosticId};
+use radix_target::Target;
+
+#[test]
+fn numeric_list_multiplication_is_broadcast_not_repetition() {
+    // The result remains a fresh list expression, not an integer repetition
+    // count. A2 supplies the elementwise lowering; A1 only admits its type.
+    let fixture = analyze_ok_la(
+        r"incipit {
+    sit lista<numerus> xs ← [1, 2]
+    sit lista<numerus> scaled ← xs * 3
+    nota scaled
+}",
+    );
+    let entry = fixture.hir.as_ref().expect("entry HIR");
+    let result_ty = entry
+        .entry
+        .as_ref()
+        .expect("entry block")
+        .statements
+        .iter()
+        .find_map(|statement| match &statement.kind {
+            radix_hir::HirStatementKind::Local(local)
+                if fixture.interner.resolve(local.name) == "scaled" =>
+            {
+                local.ty
+            }
+            _ => None,
+        })
+        .expect("scaled type");
+    assert!(matches!(fixture.types.get(result_ty), Type::Array(_)));
+}
+
+#[test]
+fn numeric_list_operator_law_is_localized_in_en_and_la() {
+    let diagnostic =
+        Diagnostic::from_id_bridged(DiagnosticId::NumericListOperatorLaw).with_arg("operator", "+");
+    for (locale, expected) in [
+        (
+            "en",
+            "numeric list operator + is elementwise; scalars broadcast on either side, lists must have equal length; use ↦ for explicit width conversion",
+        ),
+        (
+            "la",
+            "operator listae numericae + per elementa agit; scalaria utrimque propagantur, listae parem longitudinem requirunt; utere ↦ ad latitudinem convertendam",
+        ),
+    ] {
+        let path = crate::locale::workspace_locale_pack_path(locale);
+        let pack = LocalePack::from_toml_path(path).expect("locale pack");
+        let rendered = pack
+            .render_diagnostic_text(&diagnostic)
+            .expect("diagnostic template")
+            .expect("SEM011 row");
+        assert_eq!(rendered.message, expected, "locale {locale}");
+    }
+}
+
+#[test]
+fn numeric_list_operator_law_uses_rust_semantic_pipeline() {
+    let result = crate::test_support::analyze_source_for_target_la(
+        "functio addita(lista<numerus> a, lista<numerus> b) → lista<numerus> { redde a + b }",
+        Target::HirRust,
+    );
+    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+}
+
+// ---- 2026-10-04 aggregate operator rulings --------------------------------
+
+#[test]
+fn list_arithmetic_diagnostics_are_localized_in_en_and_la() {
+    let cases: [(DiagnosticId, Vec<(&str, &str)>, &str, &str); 4] = [
+        (
+            DiagnosticId::ListMultiplyRequiresGlyph,
+            vec![],
+            "list `*` list is unsupported; use ⊙ (elementwise)",
+            "lista `*` lista non licet; utere ⊙ (elementwise)",
+        ),
+        (
+            DiagnosticId::ListDivideRequiresGlyph,
+            vec![],
+            "list `/` list is unsupported; use ⊘ (elementwise, like `/`) or ÷ (elementwise true division)",
+            "lista `/` lista non licet; utere ⊘ (elementwise, ut `/`) aut ÷ (divisio vera per elementa)",
+        ),
+        (
+            DiagnosticId::ListScalarRequired,
+            vec![("operator", "%")],
+            "list `%` list is unsupported; `%` takes a scalar on one side",
+            "lista `%` lista non licet; `%` scalare ex una parte requirit",
+        ),
+        (
+            DiagnosticId::ListCapacityMismatch,
+            vec![("operator", "+"), ("lhs", "4"), ("rhs", "8")],
+            "list `+` needs equal capacities; found capacity 4 and capacity 8",
+            "lista `+` capacitates pares requirit; inventae sunt capacitas 4 et capacitas 8",
+        ),
+    ];
+    for (id, args, en, la) in cases {
+        for (locale, expected) in [("en", en), ("la", la)] {
+            let mut diagnostic = Diagnostic::from_id_bridged(id);
+            for (name, value) in &args {
+                diagnostic = diagnostic.with_arg(name, *value);
+            }
+            let path = crate::locale::workspace_locale_pack_path(locale);
+            let pack = LocalePack::from_toml_path(path).expect("locale pack");
+            let rendered = pack
+                .render_diagnostic_text(&diagnostic)
+                .expect("diagnostic template")
+                .expect("SEM011 row");
+            assert_eq!(rendered.message, expected, "{id:?} in {locale}");
+        }
+    }
+}
+
+#[test]
+fn list_bits_whole_equality_only_is_localized_in_en_and_la() {
+    let diagnostic = Diagnostic::from_id_bridged(DiagnosticId::ListBitsWholeEqualityOnly);
+    for locale in ["en", "la"] {
+        let path = crate::locale::workspace_locale_pack_path(locale);
+        let pack = LocalePack::from_toml_path(path).expect("locale pack");
+        let rendered = pack
+            .render_diagnostic_text(&diagnostic)
+            .expect("diagnostic template")
+            .expect("SEM011 row");
+        assert!(
+            rendered.message.contains(match locale {
+                "en" => "whole-value equality only",
+                _ => "aequalitatem totius valoris tantum",
+            }),
+            "{locale}: {}",
+            rendered.message
+        );
+    }
+}
+
+// prior work A5 (`approx-aggregate-named-reject`): `≈ ≉` over a list, set,
+// map or other aggregate that is not a numeric tensor is a named check error,
+// never an `invalid MIR` failure at run time.
+#[test]
+fn approx_over_non_numeric_lists_is_a_named_check_error() {
+    for (element, glyph) in [("textus", "≈"), ("bivalens", "≉"), ("lista<numerus>", "≈")] {
+        assert_rejects_with_id_la(
+            &format!(
+                r"functio near(lista<{element}> a, lista<{element}> b) → bivalens {{
+    redde a {glyph} b
+}}"
+            ),
+            radix_diagnostics::DiagnosticId::ApproxRequiresNumericOperands,
+        );
+    }
+}
+
+#[test]
+fn approx_requires_numeric_operands_is_localized_in_every_pack() {
+    let diagnostic = Diagnostic::from_id_bridged(DiagnosticId::ApproxRequiresNumericOperands)
+        .with_arg("op", "≈")
+        .with_arg("kind", "list");
+    for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+        let path = crate::locale::workspace_locale_pack_path(locale);
+        let pack = LocalePack::from_toml_path(path).expect("locale pack");
+        let rendered = pack
+            .render_diagnostic_text(&diagnostic)
+            .expect("diagnostic template")
+            .expect("SEM011 row");
+        assert!(
+            rendered.message.contains('≈') && !rendered.message.contains("{op}"),
+            "{locale}: {}",
+            rendered.message
+        );
+    }
+}
+
+#[test]
+fn numeric_list_comparison_capacity_mismatch_adds_no_scalar_operand_diagnostic() {
+    for glyph in ["≺", "≅"] {
+        let source = format!(
+            "functio mismatched(lista<numerus, magnitudo 4> a, lista<numerus, magnitudo 8> b) → lista<bivalens, magnitudo 4> {{
+    redde a {glyph} b
+}}"
+        );
+        let ids: Vec<DiagnosticId> = crate::test_support::analyze_and_get_diagnostics_la(&source)
+            .iter()
+            .filter(|err| err.is_error())
+            .filter_map(|err| err.diagnostic_id)
+            .collect();
+        assert_eq!(
+            ids.iter()
+                .filter(|id| **id == DiagnosticId::ListCapacityMismatch)
+                .count(),
+            1,
+            "`{glyph}` over mismatched capacities: {ids:?}"
+        );
+        assert!(
+            !ids.iter().any(|id| matches!(
+                id,
+                DiagnosticId::SemanticNumericOperandsRequired
+                    | DiagnosticId::SemanticNumericOperandsRequired011
+            )),
+            "`{glyph}` over mismatched capacities fell through to the scalar path: {ids:?}"
+        );
+    }
+}

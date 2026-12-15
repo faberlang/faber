@@ -1,0 +1,21 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::bounded_octeti_append_at_capacity_fails"
+locale = "la"
+
+[case.expect]
+exit_nonzero = true
+stderr_contains = "bounded collection push at capacity"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    varia lista<b8, [2]> bytes ← || ↦ lista<b8, [2]>
+    bytes.appende(3)
+    bytes.appende(4)
+    bytes.appende(5)
+    console.out ⇇ "§\n"(bytes.longitudo())
+}

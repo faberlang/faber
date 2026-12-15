@@ -1,0 +1,59 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+# Constant indexes read inside device kernels.
+#
+#   faber run --device metal radix/corpus/acceptance/c4-constant-index -- <rows> <cols>
+#
+# `kernels` reads `clock` at `2`, `K`, `K + 1` and `[K + 5]` and calls a
+# module-private helper declared ahead of the public kernels. Every route
+# (`metal`, `cpu`, `reference`) prints the same lines.
+#
+# Oracle (acceptance): the `+++ text stdout` section below is the expected
+# stdout of
+#     faber run --device cpu radix/corpus/acceptance/c4-constant-index -- 4 6
+# It is host-semantics output (what ordinary host code computes), kept as data
+# rather than a capture to regenerate; the MIR interpreter is not run to check
+# it. A kernel rounds f32 after every operation, so a kernel's float result can
+# differ from a host-semantics value in the last bits: device conformance is
+# judged within the kernel-math tolerance tiers, never by byte equality.
+import from "./kernels"
+
+@ cli { name = "c4-constant-index" }
+@ operand { type = int, binding = rows }
+@ operand { type = int, binding = cols }
+main args args {
+    let int rows ← args.rows
+    let int cols ← args.cols
+    let size H ← rows
+    let size W ← cols
+    mut tensor<f32, [size H, size W]> src ← tf32[size H, size W] {}
+
+    for exclusive rows let i {
+        for exclusive cols let j {
+            src[[i, j]] ← (i * cols + j) ↦ f32
+        }
+    }
+
+    mut tensor<f32, [8]> clock ← tf32[8] {}
+
+    for exclusive 8 let k {
+        clock[k] ← (k * 10 + 1) ↦ f32
+    }
+
+    mut tensor<f32, [size H, size W]> dst ← tf32[size H, size W] {}
+    kernels.literal(src, clock, mut dst)
+    console.out ⇇ "§\n"( dst.flatten())
+    kernels.constant(src, clock, mut dst)
+    console.out ⇇ "§\n"( dst.flatten())
+    kernels.helper(src, clock, mut dst)
+    console.out ⇇ "§\n"( dst.flatten())
+}
+
++++ text stdout
+[21.0, 22.0, 23.0, 24.0, 25.0, 26.0, 27.0, 28.0, 29.0, 30.0, 31.0, 32.0, 33.0, 34.0, 35.0, 36.0, 37.0, 38.0, 39.0, 40.0, 41.0, 42.0, 43.0, 44.0]
+[651.0, 652.0, 653.0, 654.0, 655.0, 656.0, 657.0, 658.0, 659.0, 660.0, 661.0, 662.0, 663.0, 664.0, 665.0, 666.0, 667.0, 668.0, 669.0, 670.0, 671.0, 672.0, 673.0, 674.0]
+[0.0, 71.0, 142.0, 213.0, 284.0, 355.0, 426.0, 497.0, 568.0, 639.0, 710.0, 781.0, 852.0, 923.0, 994.0, 1065.0, 1136.0, 1207.0, 1278.0, 1349.0, 1420.0, 1491.0, 1562.0, 1633.0]

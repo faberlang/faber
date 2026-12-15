@@ -1,0 +1,11 @@
++++ toml
+origin = "crates/radix-module/src/semantic/passes/typecheck/scalar_numeric_width_test.rs::modular_word_reduces_out_of_range_literals_at_the_store"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio keep(modulus<u32> x) → modulus<u32> {
+    redde 4294967296
+}

@@ -1,0 +1,63 @@
++++ toml
+locale = "en"
+
+[case.targets.clif-jit]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+@ faber { lane = "air" }
+@ faber backward "loss_backward"
+@ public
+kernel loss(tf32[3, 3] logits, tensor<i32, 3> ids, tensor<f32, 3> weights) → f32 {
+    return logits.cross_entropy(ids, weights)
+}
+
+main {
+    let tf32[3, 3] logits ← [[1000.0, 1000.0, 1000.0], [NaN, NaN, NaN], [1000.0, 999.0, 998.0]] ↦ tensor<f32, [3, 3]>
+    let tensor<i32, 3> ids ← [1, -1, 2] ↦ tensor<i32, 3>
+    let tensor<f32, 3> weights ← [3.0, 0.0, 1.0] ↦ tensor<f32, 3>
+    let _ gradients ← loss_backward(logits, ids, weights, null, 2.0)
+    let tf32[3, 3] gradient ← gradients[0]
+    # Independent f64 shifted reference; weights normalize to 3/4 and 1/4.
+    let f64 a ← -1.0
+    let f64 b ← -2.0
+    let f64 z ← 1.0 + a.exp() + b.exp()
+    let f64 three ← 3.0
+    let f64 reference ← (three * three.ln() + 2.0 + z.ln()) / 4.0
+
+    if ((loss(logits, ids, weights) ↦ f64) - reference).abs() ≺ 0.00001 then console.out ⇇ "§\n"("loss ok")
+
+    if (gradient[[0, 0]] - 0.5).abs() ≺ 0.00001 then console.out ⇇ "§\n"("first non-target ok")
+
+    if (gradient[[0, 1]] + 1.0).abs() ≺ 0.00001 then console.out ⇇ "§\n"("first target ok")
+
+    if (gradient[[0, 2]] - 0.5).abs() ≺ 0.00001 then console.out ⇇ "§\n"("first peer ok")
+
+    if ((gradient[[1, 0]] ↦ b32) ↦ u32) ≡ 0 ∷ u32 then console.out ⇇ "§\n"("masked 0")
+
+    if ((gradient[[1, 1]] ↦ b32) ↦ u32) ≡ 0 ∷ u32 then console.out ⇇ "§\n"("masked 1")
+
+    if ((gradient[[1, 2]] ↦ b32) ↦ u32) ≡ 0 ∷ u32 then console.out ⇇ "§\n"("masked 2")
+
+    if ((gradient[[2, 0]] ↦ f64) - 0.5 / z).abs() ≺ 0.00001 then console.out ⇇ "§\n"("last non-target ok")
+
+    if ((gradient[[2, 1]] ↦ f64) - 0.5 * a.exp() / z).abs() ≺ 0.00001 then console.out ⇇ "§\n"("last peer ok")
+
+    if ((gradient[[2, 2]] ↦ f64) - 0.5 * (b.exp() / z - 1.0)).abs() ≺ 0.00001 then console.out ⇇ "§\n"("last target ok")
+}
+
++++ text stdout
+loss ok
+first non-target ok
+first target ok
+first peer ok
+masked 0
+masked 1
+masked 2
+last non-target ok
+last peer ok
+last target ok

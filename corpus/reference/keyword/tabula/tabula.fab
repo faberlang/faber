@@ -1,0 +1,77 @@
++++ toml
+embed = true
+term = "tabula"
+explains = ["tabula"]
+kind = "keyword"
+grammar = ["fab_file", "latex_explain_section", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "assignment", "place", "call_expr", "member_suffix", "expression", "literal", "nota_stmt"]
+productions = ["qualified_type", "type_arguments", "member_suffix"]
+category = "map"
+canonical = true
+summary = "Built-in key/value map type: literals, bracket access, and the map method surface."
+syntax = "map<K, V> | m[k] | m.get(k) | m.put(k, v) | m.keys() | m.values() | m.length()"
+aliases = ["map", "dictionary", "delete", "get"]
+related = ["lista", "copia", "∷", "itera"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ latex explain
+\subsection*{Model}
+\texttt{map<K, V>} (Latin \texttt{tabula<K, V>}) is a finite partial function
+$K \rightharpoonup V$. The bracket read \texttt{m[k]} is defined only on keys
+that are present, and ends the run for a missing key. \texttt{m.get(k)} makes
+the function total by lifting it to $V \cup \texttt{none}$, which a
+\texttt{coalesce} default then closes. The stored key order is unspecified:
+never print a whole map and expect a stable order, and sort the keys when the
+output must be stable.
+
+\subsection*{Recommended Patterns}
+\begin{itemize}
+  \item Declare it with its types, \texttt{mut map<string, int> m ← empty}, and
+        store with \texttt{m[k] ← v} (or \texttt{put}).
+  \item Read a possibly missing key with \texttt{m.get(k) coalesce 0}; test with
+        \texttt{has(k)}, remove with \texttt{delete(k)}.
+  \item Walk entries with \texttt{for from m at [key] let value}, and take
+        \texttt{keys()} or \texttt{values()} when a list is wanted.
+\end{itemize}
+
+\subsection*{Common Mistakes}
+\begin{itemize}
+  \item \textbf{Putting \texttt{coalesce} on a bracket read (\texttt{E1870}):}
+        \texttt{m["a"] coalesce 0} is refused, because the bracket read traps
+        rather than returning \texttt{none}; use \texttt{m.get("a") coalesce 0}.
+  \item \textbf{Using the wrong key or value type (\texttt{E0950},
+        \texttt{E0829}):} \texttt{m[1] ← 2} on a \texttt{map<string, int>} and
+        \texttt{m["a"] ← "x"} are both refused.
+  \item \textbf{Storing into a \texttt{let} map (\texttt{E1502}):} declare the
+        map \texttt{mut}.
+  \item \textbf{Adding a key while walking the map (\texttt{E1192}):} a store
+        that could grow the map inside its own loop is refused.
+  \item \textbf{Calling \texttt{contains} or \texttt{size()}
+        (\texttt{E0547}):} the methods are \texttt{has(k)} and
+        \texttt{length()}.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+main {
+    mut map<string, int> puncta ← empty
+    puncta["alpha"] ← 1
+    puncta["beta"] ← 2
+    puncta["gamma"] ← 3
+    console.out ⇇ "§\n"(puncta.length())
+    console.out ⇇ "§\n"(puncta["alpha"])
+    console.out ⇇ "§\n"(puncta["beta"])
+    console.out ⇇ "§\n"(puncta["gamma"])
+    let int ∪ none absens ← puncta.get("missing")
+    console.out ⇇ "§\n"(absens)
+}
+
++++ text stdout
+3
+1
+2
+3
+none

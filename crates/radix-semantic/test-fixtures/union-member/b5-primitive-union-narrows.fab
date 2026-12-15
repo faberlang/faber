@@ -1,0 +1,4 @@
+fn probe(string ∪ int u) → int {
+    if u ⊨ int then return u + 1
+    else then return u.length()
+}

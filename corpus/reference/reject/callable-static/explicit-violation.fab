@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+term = "generis"
+kind = "reject"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "An authored static function cannot allocate an unbounded string."
+syntax = "fn greet(string name) static → string { return \"hi, §\"(name) }"
+related = ["generis"]
+no_expected = "rejects"
+diagnostics = ["E1809"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn greet(string name) static → string {
+    return "hi, §"(name)
+}
+
+main {}

@@ -1,0 +1,108 @@
++++ toml
+origin = "generator binding effect order"
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn marked(int start) generator → int {
+    console.out ⇇ "before\n"
+    yield start
+    console.out ⇇ "between\n"
+    yield start + 1
+    console.out ⇇ "after\n"
+}
+
+fn pure() generator → int {
+    yield 1
+    yield 2
+}
+
+fn argument() → int {
+    console.out ⇇ "argument\n"
+    return 1
+}
+
+main {
+    let _ unused ← marked(argument())
+    console.out ⇇ "discard\n"
+    let _ first ← marked(argument())
+    console.out ⇇ "bound first\n"
+
+    for from first let n {
+        console.out ⇇ "consume §\n"(n)
+        break
+    }
+
+    console.out ⇇ "direct first\n"
+
+    for from marked(1) let n {
+        console.out ⇇ "consume §\n"(n)
+        break
+    }
+
+    console.out ⇇ "direct all\n"
+
+    for from marked(1) let n {
+        console.out ⇇ "consume §\n"(n)
+    }
+
+    let _ all ← marked(1)
+    console.out ⇇ "bound all\n"
+
+    for from all let n {
+        console.out ⇇ "consume §\n"(n)
+    }
+
+    console.out ⇇ "pure direct\n"
+
+    for from pure() let n {
+        console.out ⇇ "§\n"(n)
+    }
+
+    let _ values ← pure()
+    console.out ⇇ "pure bound\n"
+
+    for from values let n {
+        console.out ⇇ "§\n"(n)
+    }
+
+    let list<int> collected ← marked(1) ↦ list<int>
+    console.out ⇇ "collected §\n"(collected.length())
+}
+
++++ text stdout
+argument
+discard
+argument
+bound first
+before
+consume 1
+direct first
+before
+consume 1
+direct all
+before
+consume 1
+between
+consume 2
+after
+bound all
+before
+consume 1
+between
+consume 2
+after
+pure direct
+1
+2
+pure bound
+1
+2
+before
+between
+after
+collected 2

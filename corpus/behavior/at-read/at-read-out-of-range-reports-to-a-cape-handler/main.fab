@@ -1,0 +1,43 @@
++++ toml
+origin = "crates/mir-emit-harness/src/runner_pipeline_test.rs::runner_tests::at_read_out_of_range_reports_to_a_cape_handler"
+locale = "la"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit lista<numerus> xs ← [10, 20, 30]
+    sit tabula<textus, numerus> m ← { "a": 7 }
+    sit textus s ← "hej"
+    varia numerus i ← 2
+    i ← i + 5
+
+    fac {
+        console.out ⇇ "§\n"(xs.apud(i))
+    }
+    cape err {
+        console.out ⇇ "§\n"("list caught")
+    }
+
+    fac {
+        console.out ⇇ "§\n"(m.apud("zz"))
+    }
+    cape err {
+        console.out ⇇ "§\n"("map caught")
+    }
+
+    fac {
+        console.out ⇇ "§\n"(s.apud(i))
+    }
+    cape err {
+        console.out ⇇ "§\n"("text caught")
+    }
+}
+
++++ text stdout
+list caught
+map caught
+text caught

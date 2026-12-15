@@ -1,0 +1,53 @@
++++ toml
+embed = true
+term = "clausura"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "clausura_expr", "clausura_param", "clausura_params", "return_clause", "expression", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "argument", "literal", "nota_stmt"]
+category = "function"
+canonical = false
+summary = "An anonymous function can have a lexical block with statements."
+syntax = "fn (<params>) → <type> { <statements> }"
+aliases = ["fac-block closure", "block-body closure"]
+related = ["clausura", "fac", "∴"]
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# =============================================================================
+# clausura — fac-block closure body
+# =============================================================================
+#
+# What this teaches:
+#   • A closure body can be a lexical block with local bindings and returns.
+#   • A signature may declare the result type before the block.
+#   • In Latin the anonymous function head is `functio`.
+#
+# Common mistakes:
+#   • Using `∴` before a statement block: use a direct lexical block instead.
+#   • Using `∴` for a void return: use `then return` instead.
+#
+# See also: clausura, fac, ∴
+# =============================================================================
+
+# clausura — fac-block body with a local binding
+#
+# GRAMMAR:
+#   closureExpr :← 'fn' '(' params ')' '→' type block
+#
+# EXPECTED OUTPUT:
+#   fac-block.expected — the doubled, shifted value.
+
+main {
+    let (int) → int f ← fn (int x) → int {
+        let int y ← x + 1
+        return y * 2
+    }
+    console.out ⇇ "§\n"(f(5))
+}
+
++++ text stdout
+12

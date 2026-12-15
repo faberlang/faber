@@ -1,0 +1,12 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/typecheck/tensor_bracket_test.rs::matrix_bracket_slot_range_row_is_vector"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio row(matrix<f32, [2, 3]> m) → vector<f32, [3]> {
+    sit vector<f32, [3]> r ← m[[1, 0 ‥ 3]]
+    redde r
+}

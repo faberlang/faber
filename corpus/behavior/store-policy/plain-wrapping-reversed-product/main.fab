@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "integer overflow"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn product(wrapping<u64> value) → int {
+    return 3 * value
+}
+
+main {
+    let wrapping<u64> factor ← 9223372036854775807
+    console.out ⇇ "§\n"(product(factor))
+}

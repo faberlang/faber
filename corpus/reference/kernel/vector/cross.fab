@@ -1,0 +1,38 @@
++++ toml
+embed = true
+term = "vector"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "nucleum_annotation", "nucleum_sugar", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "fixum_decl", "array_literal", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "redde_stmt", "expression", "literal"]
+category = "vector"
+summary = "vector cross product lowers for GPU text emit"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# vector — vector cross product lowers for GPU text emit.
+# =============================================================================
+#
+# What this teaches:
+#   • Cross product — `transversum()` computes the 3D vector cross product
+#   • GPU lowering — vector operations lower to WGSL for GPU kernel emission
+#
+# Common mistakes:
+#   • using transversum (cross product) on vectors of non-3D dimensions — cross product requires exactly 3 components
+#
+# See also: vector, gpu, nucleum
+# =============================================================================
+
+
+
+@ public
+kernel transversum(f32 x) → f32 {
+    let vf32[3] a ← [x, 2.0, 3.0] ↦ vector<f32, [3]>
+    let vf32[3] b ← [4.0, 5.0, 6.0] ↦ vector<f32, [3]>
+    let vf32[3] c ← a.cross(b)
+    return c.dot(b)
+}
+
++++ text stdout

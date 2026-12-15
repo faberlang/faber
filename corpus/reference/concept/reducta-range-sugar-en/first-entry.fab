@@ -1,0 +1,71 @@
++++ toml
+embed = true
+locale = "en"
+term = "reducta-range-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_body", "implied_range"]
+canonical = false
+summary = "First range reductions evaluate entry expressions even when the walk is empty."
+syntax = "reduce via first exclusive <end> step <step> let <binder> { return <predicate> }"
+related = ["reduce", "exclusive", "inclusive"]
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn empty_bound() → int {
+    console.out ⇇ "§\n"("bound")
+    return -2
+}
+
+fn stride() → int {
+    console.out ⇇ "§\n"("step")
+    return 2
+}
+
+fn start_bound() → int {
+    console.out ⇇ "§\n"("start")
+    return 0
+}
+
+fn end_bound() → int {
+    console.out ⇇ "§\n"("end")
+    return 5
+}
+
+main {
+    console.out ⇇ "§\n"(reduce via first exclusive empty_bound() step stride())
+    console.out ⇇ "§\n"(reduce via first inclusive 4 step stride())
+    console.out ⇇ "§\n"(reduce via first exclusive empty_bound() step stride() let k { return true })
+    console.out ⇇ "§\n"(reduce via first inclusive empty_bound() step stride() let k { return k ≻ 0 })
+    console.out ⇇ "§\n"(reduce via first reverse start_bound() … end_bound() step stride())
+    console.out ⇇ "§\n"(reduce via first reverse 0 … 5 step stride() let k { return true })
+    console.out ⇇ "§\n"(reduce via first reverse 0 … 5 step stride() let k { return k ≺ 4 })
+    console.out ⇇ "§\n"(reduce via first reverse 0 … 5 step stride() let k { return k ≺ 0 })
+}
+
++++ text stdout
+bound
+step
+none
+step
+0
+bound
+step
+none
+bound
+step
+none
+start
+end
+step
+5
+step
+5
+step
+3
+step
+none

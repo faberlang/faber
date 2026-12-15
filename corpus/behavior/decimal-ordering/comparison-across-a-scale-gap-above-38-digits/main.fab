@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Decimal comparison across a scale gap wider than 38 digits compares by exact
+# value instead of overflowing: five and six factors of 1e-8 multiply into
+# intermediates with scale 40 and 48, compared against a scale-1 value.
+
+main {
+    let d64 tiny ← 0.00000001
+    let d64 one ← 1.5
+    let bool below ← tiny * tiny * tiny * tiny * tiny ≺ one
+    let bool above ← one ≻ tiny * tiny * tiny * tiny * tiny
+    let bool same ← tiny * tiny * tiny * tiny * tiny ≡ one
+    let bool order ← tiny * tiny * tiny * tiny * tiny ≺ tiny * tiny * tiny
+    let bool wide ← tiny * tiny * tiny * tiny * tiny * tiny ≺ tiny * tiny * tiny * tiny * tiny
+    console.out ⇇ "§ § § § §\n"(below, above, same, order, wide)
+}
+
++++ text stdout
+true true false true true
