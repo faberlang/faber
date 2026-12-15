@@ -275,6 +275,10 @@ fn release_role(receipt: &release_registry::ReleaseReceipt) -> String {
             Some(target) => format!("emitter:{target}"),
             None => "emitter".to_owned(),
         },
+        release_registry::PackageRole::Device => match receipt.target.as_deref() {
+            Some(target) => format!("device:{target}"),
+            None => "device".to_owned(),
+        },
         release_registry::PackageRole::Library => match receipt.provider.as_deref() {
             Some(provider) => format!("library:{provider}"),
             None => "library".to_owned(),

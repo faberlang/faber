@@ -72,6 +72,35 @@ class HomebrewFormulaTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "not a sha256"):
                 hf.read_checksums("1.20.0", tmp)
 
+    def test_device_runtime_resource_included_when_checksums_given(self):
+        dev_mac = "c" * 64
+        dev_linux = "d" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            write_checksums(tmp, "1.38.0", {
+                "aarch64-apple-darwin": MAC,
+                "x86_64-unknown-linux-gnu": LINUX,
+            })
+            for triple, digest in [
+                ("aarch64-apple-darwin", dev_mac),
+                ("x86_64-unknown-linux-gnu", dev_linux),
+            ]:
+                name = f"faber-device-runtime-v1.38.0-{triple}.tar.gz"
+                (Path(tmp) / f"{name}.sha256").write_text(f"{digest}  {name}\n")
+            text = hf.formula(
+                "1.38.0",
+                hf.read_checksums("1.38.0", tmp),
+                "1.38.0",
+                hf.read_checksums("1.38.0", tmp, component="faber-device-runtime"),
+            )
+        self.assertIn('resource "faber-device-runtime" do', text)
+        self.assertIn(
+            "faber-device-runtime-v1.38.0/faber-device-runtime-v1.38.0-aarch64-apple-darwin.tar.gz",
+            text,
+        )
+        self.assertIn(f'sha256 "{dev_mac}"', text)
+        self.assertIn(f'sha256 "{dev_linux}"', text)
+        self.assertIn('resource("faber-device-runtime").stage do', text)
+
 
 if __name__ == "__main__":
     unittest.main()

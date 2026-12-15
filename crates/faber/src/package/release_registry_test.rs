@@ -1497,3 +1497,150 @@ fn air_managed_install_and_offline_sync_refuse_stale_reader() {
         PackageSyncStatus::UpToDate { .. } | PackageSyncStatus::SwitchedLocal { .. }
     ));
 }
+
+#[test]
+fn device_runtime_install_sync_offline_switch_and_remove() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let triple = "aarch64-apple-darwin";
+    let base = "https://github.com/faberlang/releases/releases/download";
+    let catalog_url = format!("{base}/catalog/faber-device-runtime.json");
+    let mut transport = MemoryTransport::new();
+
+    let mut releases = Vec::new();
+    for (version, faber_req, marker) in [
+        ("1.38.0", ">=1.38.0, <1.39.0", "device-1.38.0"),
+        ("1.39.0", ">=1.39.0, <1.40.0", "device-1.39.0"),
+    ] {
+        let tag = format!("faber-device-runtime-v{version}");
+        let archive_name = format!("faber-device-runtime-v{version}-{triple}.tar.gz");
+        let sha_name = format!("{archive_name}.sha256");
+        let id_name = format!("faber-device-runtime-v{version}-{triple}.identity.json");
+        let bin_bytes = format!("#!/bin/sh\n# {marker}\nexit 0\n").into_bytes();
+        let archive_bytes = build_tar_gz(&[("bin/faber-device-runtime", &bin_bytes)]);
+        let archive_sha = sha256_hex(&archive_bytes);
+        let binary_sha = sha256_hex(&bin_bytes);
+
+        transport.insert_bytes(format!("{base}/{tag}/{archive_name}"), archive_bytes);
+        transport.insert_bytes(
+            format!("{base}/{tag}/{sha_name}"),
+            format!("{archive_sha}  {archive_name}\n").into_bytes(),
+        );
+        transport.insert_json(
+            format!("{base}/{tag}/{id_name}"),
+            &serde_json::json!({
+                "schemaVersion": 1,
+                "package": "@faberlang/faber-device-runtime",
+                "component": "faber-device-runtime",
+                "version": version,
+                "role": "device",
+                "target": "runtime",
+                "faber": faber_req,
+                "commit": "abc123",
+                "target_triple": triple,
+                "archive": archive_name,
+                "archiveSha256": archive_sha,
+                "binarySha256": binary_sha,
+            }),
+        );
+        releases.push(serde_json::json!({
+            "version": version,
+            "tag": tag,
+            "faber": faber_req,
+            "assets": {
+                triple: {
+                    "archive": archive_name,
+                    "sha256": sha_name,
+                    "identity": id_name,
+                }
+            }
+        }));
+    }
+    transport.insert_json(
+        catalog_url,
+        &serde_json::json!({
+            "schemaVersion": 1,
+            "package": "@faberlang/faber-device-runtime",
+            "component": "faber-device-runtime",
+            "role": "device",
+            "target": "runtime",
+            "releases": releases,
+        }),
+    );
+
+    let spec = ScopedSpec::parse("@faberlang/faber-device-runtime").unwrap();
+    let options = InstallOptions {
+        force: false,
+        host_triple: Some(triple),
+        base_url: None,
+    };
+    let compat_38 = test_compat("1.38.0", 167);
+    let compat_39 = test_compat("1.39.0", 167);
+
+    let outcome = install_scoped(
+        &home,
+        &spec,
+        &compat_38,
+        &options,
+        &mut transport,
+        &|_, _| {
+            panic!("device role should not invoke emitter capabilities verifier");
+        },
+    )
+    .unwrap();
+    let ScopedInstallOutcome::Installed(summary) = outcome else {
+        panic!("expected Installed outcome");
+    };
+    assert_eq!(summary.role, PackageRole::Device);
+    assert_eq!(summary.version, "1.38.0");
+    let active = home.join("devices/faber-device-runtime");
+    assert_eq!(
+        fs::read_link(&active).unwrap(),
+        PathBuf::from("faber-device-runtime-1.38.0")
+    );
+
+    // Upgrade via sync to 1.39.0.
+    let reports =
+        sync_installed_packages_for_faber(&home, &compat_39, &options, &mut transport, &|_, _| {
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(reports.len(), 1);
+    assert!(matches!(
+        &reports[0].status,
+        PackageSyncStatus::Updated { from, to } if from == "1.38.0" && to == "1.39.0"
+    ));
+    assert_eq!(
+        fs::read_link(&active).unwrap(),
+        PathBuf::from("faber-device-runtime-1.39.0")
+    );
+
+    // Offline downgrade back to 1.38.0 using locally cached version.
+    let mut offline = FailingTransport;
+    let reports = sync_installed_packages_for_faber(
+        &home,
+        &compat_38,
+        &options,
+        &mut offline,
+        &|_, _| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(reports.len(), 1);
+    assert!(matches!(
+        &reports[0].status,
+        PackageSyncStatus::SwitchedLocal { from, to } if from == "1.39.0" && to == "1.38.0"
+    ));
+    assert_eq!(
+        fs::read_link(&active).unwrap(),
+        PathBuf::from("faber-device-runtime-1.38.0")
+    );
+
+    // Selector matching and clean removal.
+    let found = find_matching_receipts(&home, "faber-device-runtime").unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].role, PackageRole::Device);
+    remove_scoped(&home, "@faberlang/faber-device-runtime").unwrap();
+    assert!(!active.exists());
+    assert!(!home.join("devices/faber-device-runtime-1.38.0").exists());
+    assert!(!home.join("devices/faber-device-runtime-1.39.0").exists());
+}

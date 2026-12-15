@@ -13,6 +13,8 @@
 //! ```text
 //! ~/.faber/emitters/faber-emit-<target>-<version>
 //! ~/.faber/emitters/faber-emit-<target> -> faber-emit-<target>-<version>
+//! ~/.faber/devices/faber-device-<target>-<version>
+//! ~/.faber/devices/faber-device-<target> -> faber-device-<target>-<version>
 //! ~/.faber/libraries/@<owner>/<package>-<version>/
 //! ~/.faber/libraries/@<owner>/<package> -> <package>-<version>
 //! ~/.faber/packages/<owner>/<package>.toml
@@ -401,6 +403,8 @@ impl FaberCompatibility {
 pub enum PackageRole {
     /// External `faber-emit-<target>` executable installed under `~/.faber/emitters/`.
     Emitter,
+    /// External `faber-device-<target>` executable installed under `~/.faber/devices/`.
+    Device,
     /// Versioned library snapshot installed under `~/.faber/libraries/`.
     Library,
 }
@@ -411,6 +415,7 @@ impl PackageRole {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Emitter => "emitter",
+            Self::Device => "device",
             Self::Library => "library",
         }
     }
@@ -566,8 +571,8 @@ pub struct ReleaseReceipt {
 }
 
 impl ReleaseReceipt {
-    /// Active symlink path inside `home` (`emitters/faber-emit-<target>` or
-    /// `libraries/@<owner>/<package>`).
+    /// Active symlink path inside `home` (`emitters/faber-emit-<target>`,
+    /// `devices/faber-device-<target>`, or `libraries/@<owner>/<package>`).
     #[must_use]
     pub fn active_path(&self, home: &Path) -> Option<PathBuf> {
         match self.role {
@@ -575,6 +580,10 @@ impl ReleaseReceipt {
                 .target
                 .as_deref()
                 .map(|target| home.join("emitters").join(format!("faber-emit-{target}"))),
+            PackageRole::Device => self
+                .target
+                .as_deref()
+                .map(|target| home.join("devices").join(format!("faber-device-{target}"))),
             PackageRole::Library => Some(
                 home.join("libraries")
                     .join(format!("@{}", self.owner))
@@ -590,6 +599,10 @@ impl ReleaseReceipt {
             PackageRole::Emitter => self.target.as_deref().map(|target| {
                 home.join("emitters")
                     .join(format!("faber-emit-{target}-{version}"))
+            }),
+            PackageRole::Device => self.target.as_deref().map(|target| {
+                home.join("devices")
+                    .join(format!("faber-device-{target}-{version}"))
             }),
             PackageRole::Library => Some(
                 home.join("libraries")
@@ -607,6 +620,10 @@ impl ReleaseReceipt {
                 .target
                 .as_deref()
                 .map(|target| format!("faber-emit-{target}-{version}")),
+            PackageRole::Device => self
+                .target
+                .as_deref()
+                .map(|target| format!("faber-device-{target}-{version}")),
             PackageRole::Library => Some(format!("{}-{version}", self.name)),
         }
     }
@@ -620,6 +637,9 @@ impl ReleaseReceipt {
         match self.role {
             PackageRole::Emitter => self.target.as_deref().is_some_and(|target| {
                 selector == target || selector == format!("faber-emit-{target}")
+            }),
+            PackageRole::Device => self.target.as_deref().is_some_and(|target| {
+                selector == target || selector == format!("faber-device-{target}")
             }),
             PackageRole::Library => self
                 .provider
@@ -941,6 +961,21 @@ pub fn has_dev_link(home: &Path, target: &str) -> bool {
     fs::read_link(&active).is_ok_and(|link_target| link_target.starts_with(&dev_links_dir))
 }
 
+/// Return whether `<home>/development-links/faber-device-<target>` is active.
+#[must_use]
+pub fn has_device_dev_link(home: &Path, target: &str) -> bool {
+    if !valid_identifier(target) {
+        return false;
+    }
+    let file = format!("faber-device-{target}");
+    let dev_links_dir = home.join("development-links");
+    if fs::symlink_metadata(dev_links_dir.join(&file)).is_ok() {
+        return true;
+    }
+    let active = home.join("devices").join(&file);
+    fs::read_link(&active).is_ok_and(|link_target| link_target.starts_with(&dev_links_dir))
+}
+
 /// Check whether one release entry is compatible with `compat`.
 ///
 /// Enforces:
@@ -1011,10 +1046,11 @@ fn select_asset_for_platform(
     host_triple: Option<&str>,
 ) -> Result<(String, CatalogAsset), String> {
     match role {
-        PackageRole::Emitter => {
+        PackageRole::Emitter | PackageRole::Device => {
+            let kind = role.as_str();
             let triple = host_triple.ok_or_else(|| {
                 format!(
-                    "no published emitter triple for host {}-{}",
+                    "no published {kind} triple for host {}-{}",
                     std::env::consts::ARCH,
                     std::env::consts::OS
                 )
@@ -1065,9 +1101,23 @@ fn validate_catalog(catalog: &Catalog, spec: &ScopedSpec) -> Result<(), String> 
             .as_deref()
             .ok_or_else(|| format!("emitter catalog `{}` is missing `target`", catalog.package))?;
         validate_emitter_target(target)?;
+    } else if catalog.role == PackageRole::Device {
+        let target = catalog
+            .target
+            .as_deref()
+            .ok_or_else(|| format!("device catalog `{}` is missing `target`", catalog.package))?;
+        validate_device_target(target)?;
     }
     if let Some(provider) = catalog.provider.as_deref() {
         validate_library_provider(provider)?;
+    }
+    Ok(())
+}
+
+/// Validate a device plugin target name (e.g. `runtime`, `metal`, `cuda`, `amd`, `cpu`).
+fn validate_device_target(target: &str) -> Result<(), String> {
+    if !valid_identifier(target) {
+        return Err(format!("invalid device target `{target}`"));
     }
     Ok(())
 }
@@ -1421,6 +1471,18 @@ fn evaluate_repo_release_candidate(
                 "{version}: emitter cannot use `any` triple"
             )));
         }
+    } else if identity.role == PackageRole::Device {
+        let Some(target) = identity.target.as_deref() else {
+            return Ok(CandidateVerdict::Rejected(format!(
+                "{version}: device identity missing `target`"
+            )));
+        };
+        validate_device_target(target)?;
+        if selected_triple == "any" {
+            return Ok(CandidateVerdict::Rejected(format!(
+                "{version}: device cannot use `any` triple"
+            )));
+        }
     }
     let asset = CatalogAsset {
         archive: identity.archive.clone(),
@@ -1665,11 +1727,12 @@ fn verify_identity(
     }
     let archive_sha256 = parse_hex_digest(&identity.archive_sha256, "identity archiveSha256")?;
     let binary_sha256 = match identity.role {
-        PackageRole::Emitter => {
+        PackageRole::Emitter | PackageRole::Device => {
+            let kind = identity.role.as_str();
             let raw = identity
                 .binary_sha256
                 .as_deref()
-                .ok_or("emitter identity receipt is missing `binarySha256`")?;
+                .ok_or_else(|| format!("{kind} identity receipt is missing `binarySha256`"))?;
             Some(parse_hex_digest(raw, "identity binarySha256")?)
         }
         PackageRole::Library => match identity.binary_sha256.as_deref() {
@@ -2132,15 +2195,16 @@ pub fn find_matching_receipts(home: &Path, selector: &str) -> Result<Vec<Release
         .collect())
 }
 
-/// Destination slot for an emitter (`emitters/faber-emit-<target>`) or scoped library
-/// (`libraries/@<owner>/<package>`).
+/// Destination slot for an emitter (`emitters/faber-emit-<target>`), device plugin
+/// (`devices/faber-device-<target>`), or scoped library (`libraries/@<owner>/<package>`).
 #[derive(Clone, Copy)]
 enum ActivationSlot<'a> {
     Emitter { target: &'a str },
+    Device { target: &'a str },
     Library { owner: &'a str, package: &'a str },
 }
 
-/// Check destination collision rules before activating an emitter or library symlink.
+/// Check destination collision rules before activating an emitter, device, or library symlink.
 fn check_activation_destination(
     home: &Path,
     slot: ActivationSlot<'_>,
@@ -2164,6 +2228,22 @@ fn check_activation_destination(
                 target.to_owned(),
             )
         }
+        ActivationSlot::Device { target } => {
+            if has_device_dev_link(home, target) {
+                return Err(format!(
+                    "cannot activate device `{target}`: a development link is active at {}; remove it first with `faber library remove faber-device-{target}`",
+                    home.join("development-links")
+                        .join(format!("faber-device-{target}"))
+                        .display()
+                ));
+            }
+            (
+                PackageRole::Device,
+                home.join("devices"),
+                format!("faber-device-{target}"),
+                target.to_owned(),
+            )
+        }
         ActivationSlot::Library {
             owner,
             package: pkg,
@@ -2181,7 +2261,8 @@ fn check_activation_destination(
             continue;
         }
         let same_slot = match (slot, existing.role) {
-            (ActivationSlot::Emitter { target }, PackageRole::Emitter) => {
+            (ActivationSlot::Emitter { target }, PackageRole::Emitter)
+            | (ActivationSlot::Device { target }, PackageRole::Device) => {
                 existing.target.as_deref() == Some(target)
             }
             (
@@ -2330,6 +2411,48 @@ fn stage_and_activate_emitter(
     ))
 }
 
+/// Stage, verify, and atomically activate a device runtime binary into `<home>/devices/`.
+#[cfg(unix)]
+fn stage_and_activate_device(
+    home: &Path,
+    resolved: &ResolvedRelease,
+    archive_bytes: &[u8],
+    expected_binary_sha: &str,
+) -> Result<(Option<String>, Option<String>, PathBuf, PathBuf), String> {
+    let target = resolved
+        .target
+        .as_deref()
+        .ok_or("device release is missing `target`")?;
+    let devices_dir = home.join("devices");
+    fs::create_dir_all(&devices_dir)
+        .map_err(|err| format!("cannot create {}: {err}", devices_dir.display()))?;
+    let staged_dir = tempfile::Builder::new()
+        .prefix(".stage-")
+        .tempdir_in(&devices_dir)
+        .map_err(|err| format!("cannot create staging directory: {err}"))?;
+    let staged_bin = staged_dir.path().join(&resolved.component);
+    let actual_binary_sha =
+        extract_archive_binary(archive_bytes, &resolved.component, &staged_bin)?;
+    if actual_binary_sha != expected_binary_sha {
+        return Err(format!(
+            "extracted binary SHA-256 mismatch for `{}`: identity says {expected_binary_sha}, got {actual_binary_sha}",
+            resolved.spec.canonical_name()
+        ));
+    }
+    let versioned_name = format!("faber-device-{target}-{}", resolved.release.version);
+    let versioned_path = devices_dir.join(&versioned_name);
+    fs::rename(&staged_bin, &versioned_path)
+        .map_err(|err| format!("cannot install {}: {err}", versioned_path.display()))?;
+    let link_name = format!("faber-device-{target}");
+    point_relative_symlink(&devices_dir, &link_name, &versioned_name)?;
+    Ok((
+        None,
+        Some(target.to_owned()),
+        devices_dir.join(&link_name),
+        versioned_path,
+    ))
+}
+
 /// Stage, validate, and atomically activate a library archive into
 /// `<home>/libraries/@<owner>/<package>-<version>/` with active symlink
 /// `<home>/libraries/@<owner>/<package> -> <package>-<version>`.
@@ -2402,6 +2525,18 @@ fn install_resolved_locked(
             &resolved.spec.canonical_name(),
             force,
         )?;
+    } else if resolved.role == PackageRole::Device {
+        let target = resolved
+            .target
+            .as_deref()
+            .ok_or("device release is missing `target`")?;
+        validate_device_target(target)?;
+        check_activation_destination(
+            home,
+            ActivationSlot::Device { target },
+            &resolved.spec.canonical_name(),
+            force,
+        )?;
     }
 
     if let Some(summary) =
@@ -2465,6 +2600,12 @@ fn install_resolved_locked(
                 expected_binary_sha,
                 verify_emitter,
             )?
+        }
+        PackageRole::Device => {
+            let expected_binary_sha = identity_binary_sha
+                .as_deref()
+                .ok_or("device identity receipt is missing `binarySha256`")?;
+            stage_and_activate_device(home, resolved, &archive_bytes, expected_binary_sha)?
         }
         PackageRole::Library => stage_and_activate_library(home, resolved, &archive_bytes, force)?,
     };
@@ -2549,6 +2690,28 @@ fn try_reuse_local_version(
             )?;
             let link_name = format!("faber-emit-{target}");
             point_relative_symlink(&home.join("emitters"), &link_name, &relative_target)?;
+        }
+        PackageRole::Device => {
+            if !versioned_path.is_file() {
+                return Ok(None);
+            }
+            let Some(expected_sha) = record.binary_sha256.as_deref() else {
+                return Ok(None);
+            };
+            if sha256_file_hex(&versioned_path).ok().as_deref() != Some(expected_sha) {
+                return Ok(None);
+            }
+            let Some(target) = receipt.target.as_deref() else {
+                return Ok(None);
+            };
+            check_activation_destination(
+                home,
+                ActivationSlot::Device { target },
+                &receipt.package,
+                force,
+            )?;
+            let link_name = format!("faber-device-{target}");
+            point_relative_symlink(&home.join("devices"), &link_name, &relative_target)?;
         }
         PackageRole::Library => {
             if !versioned_path.is_dir() || !versioned_path.join("faber.toml").is_file() {
@@ -2866,6 +3029,18 @@ pub fn sync_installed_packages_for_faber(
             });
             continue;
         }
+        if receipt.role == PackageRole::Device
+            && let Some(target) = receipt.target.as_deref()
+            && has_device_dev_link(home, target)
+        {
+            reports.push(PackageSyncReport {
+                package: receipt.package,
+                status: PackageSyncStatus::SkippedDevLink {
+                    target: target.to_owned(),
+                },
+            });
+            continue;
+        }
         if is_active_version_compatible(home, &receipt, compat, verify_emitter) {
             reports.push(PackageSyncReport {
                 package: receipt.package,
@@ -3005,6 +3180,13 @@ fn is_active_version_compatible(
                 && sha256_file_hex(&versioned_path).ok().as_deref() == Some(expected_sha)
                 && verify_emitter(&versioned_path, target).is_ok()
         }
+        PackageRole::Device => {
+            let Some(expected_sha) = record.binary_sha256.as_deref() else {
+                return false;
+            };
+            versioned_path.is_file()
+                && sha256_file_hex(&versioned_path).ok().as_deref() == Some(expected_sha)
+        }
         PackageRole::Library => {
             versioned_path.is_dir() && versioned_path.join("faber.toml").is_file()
         }
@@ -3056,6 +3238,16 @@ fn try_offline_local_switch(
                     continue;
                 }
             }
+            PackageRole::Device => {
+                let Some(expected_sha) = record.binary_sha256.as_deref() else {
+                    continue;
+                };
+                if !versioned_path.is_file()
+                    || sha256_file_hex(&versioned_path).ok().as_deref() != Some(expected_sha)
+                {
+                    continue;
+                }
+            }
             PackageRole::Library => {
                 if !versioned_path.is_dir() || !versioned_path.join("faber.toml").is_file() {
                     continue;
@@ -3088,6 +3280,20 @@ fn try_offline_local_switch(
             point_relative_symlink(
                 &home.join("emitters"),
                 &format!("faber-emit-{target}"),
+                &relative_target,
+            )?;
+        }
+        PackageRole::Device => {
+            let target = receipt.target.as_deref().ok_or("missing device target")?;
+            check_activation_destination(
+                home,
+                ActivationSlot::Device { target },
+                &receipt.package,
+                true,
+            )?;
+            point_relative_symlink(
+                &home.join("devices"),
+                &format!("faber-device-{target}"),
                 &relative_target,
             )?;
         }

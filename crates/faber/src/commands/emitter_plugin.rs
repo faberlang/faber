@@ -11,7 +11,12 @@
 //! `error: ...` diagnostic stream before the exit status; a plugin failure never silently falls
 //! back to a builtin target.
 
-include!("emitter_protocol.inc.rs");
+use std::ffi::OsStr;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+pub(crate) use faber_cli::emitter_protocol::*;
 
 pub(super) fn rational_failure(error: radix_codegen_shared::CodegenError) -> Failure {
     let diagnostic =

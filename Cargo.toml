@@ -27,12 +27,6 @@ members = [
     "crates/radix-mir-values",
     "crates/radix-mir-fmir",
     "crates/radix-mir-clif",
-    # In-process CUDA lane: the Driver API behind radix-device-core's
-    # DeviceRuntime. dlopens libcuda, so it builds everywhere; member, not a
-    # default member: the Cranelift default set keeps the GPU runtimes out.
-    # In-process AMD lane: the HIP runtime behind radix-device-core's
-    # DeviceRuntime. dlopens libamdhip64, so it builds everywhere; member, not a
-    # default member: the Cranelift default set keeps the GPU runtimes out.
     # radix-program goal: compiler-owned package compilation surface, a default
     # member through faber's Cranelift path.
     "crates/radix-program",
@@ -41,16 +35,6 @@ members = [
     "crates/radix-parser",
     "crates/radix-abi",
     "crates/radix-runtime-contract",
-    # gpu-reset C1-b: platform-neutral device runtime facade (coordinator
-    # identity/discovery/partition vocabulary, DeviceRuntime, DeviceRegistry).
-    # Default member: the CPU route of the Cranelift run path needs it.
-    # cpu-device U5: CPU DeviceRuntime used by the Cranelift
-    # run path; default member.
-    # External device-runtime CLI plugin (`faber-device-runtime`) housing private
-    # device/cluster/GPU execution moved out of `crates/faber`.
-    # Device-runtime, GPU, and cluster integration tests staged out of
-    # crates/faber/tests/. Member, not a default member — reached via
-    # explicit `-p faber-device-tests` or `--workspace`.
     "crates/radix-diagnostics",
     "crates/radix-hir",
     "crates/radix-hir-fhir",
@@ -80,11 +64,7 @@ resolver = "2"
 # Default members are the Cranelift path, not the whole workspace. Derive the
 # list from `cargo tree -p faber -e normal,dev --prefix none`: it is the
 # workspace part of faber's default-feature dependency and test-support
-# closure, minus the crates that only emit or drive another target —
-# radix-hir-* other than radix-hir and radix-hir-faber,
-# radix-mir-{wasm,fmir,sexp},
-# and the GPU device runtimes (metal, cuda, amd).
-# The CPU route keeps radix-kir-clif, radix-device-core, -cpu and -cluster. Re-derive after
+# closure, minus the crates that only emit or drive another target. Re-derive after
 # changing a feature or dependency. `cargo test` at the root then exercises this set;
 # `cargo test --workspace` still covers every member.
 default-members = [

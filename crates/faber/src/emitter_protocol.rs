@@ -1,19 +1,26 @@
-use std::ffi::OsStr;
-use std::io::{Read, Write};
+//! Shared external emitter plugin protocol (`faber-emit-*`).
+//!
+//! Exposed through `faber_cli` so both `faber` and external device-runtime plugins
+//! (`faber-device-runtime`) share exact discovery, capability negotiation, schema
+//! validation, and structured refusal parsing without source-relative includes.
+
+#![allow(clippy::missing_errors_doc)]
+
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde::Deserialize;
 
 /// The plugin protocol major this binary speaks. A descriptor with another major is refused.
-pub(crate) const PROTOCOL_MAJOR: u32 = 1;
+pub const PROTOCOL_MAJOR: u32 = 1;
 
 /// Expected schema version for each prepared tier.
-const HIR_SCHEMA: u32 = radix_hir_fhir::SCHEMA_VERSION;
+pub const HIR_SCHEMA: u32 = radix_hir_fhir::SCHEMA_VERSION;
 /// AIR codec schema, or the discovery schema when AIR support is unavailable.
-const AIR_SCHEMA: u32 = radix::services::air_validation::SCHEMA;
-const MIR_SCHEMA: u32 = radix_mir::sexp::SCHEMA_VERSION as u32;
-const PACKAGE_MIR_SCHEMA: u32 = radix_mir::sexp::serde_codec::ARENA_SCHEMA_VERSION as u32;
+pub const AIR_SCHEMA: u32 = radix::services::air_validation::SCHEMA;
+pub const MIR_SCHEMA: u32 = radix_mir::sexp::SCHEMA_VERSION as u32;
+pub const PACKAGE_MIR_SCHEMA: u32 = radix_mir::sexp::serde_codec::ARENA_SCHEMA_VERSION as u32;
 #[cfg(feature = "lir")]
 const LIR_SCHEMA: u32 = radix_lir::sexp::SCHEMA_VERSION as u32;
 // Without the LIR lane the builtin preparation route refuses the request; this value only
@@ -43,7 +50,7 @@ const KIR_SCHEMA: u32 = 1;
 /// so pin a verified compiler revision and distribute and verify the matching
 /// reader before relying on the external Racket route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Tier {
+pub enum Tier {
     Hir,
     Air,
     Mir,
@@ -52,7 +59,7 @@ pub(crate) enum Tier {
 }
 
 impl Tier {
-    pub(crate) fn spelling(self) -> &'static str {
+    pub fn spelling(self) -> &'static str {
         match self {
             Self::Hir => "hir",
             Self::Air => "air",
@@ -62,7 +69,7 @@ impl Tier {
         }
     }
 
-    fn expected_schema(self, package: bool) -> u32 {
+    pub fn expected_schema(self, package: bool) -> u32 {
         match self {
             Self::Hir => HIR_SCHEMA,
             Self::Air => AIR_SCHEMA,
@@ -73,7 +80,7 @@ impl Tier {
         }
     }
 
-    fn preparation_available(self) -> bool {
+    pub fn preparation_available(self) -> bool {
         match self {
             Self::Hir => cfg!(feature = "hir-fhir"),
             // Same device gate as `faber emit --target air` / `debug air`.
@@ -85,7 +92,7 @@ impl Tier {
         }
     }
 
-    fn parse(word: &str) -> Option<Self> {
+    pub fn parse(word: &str) -> Option<Self> {
         match word {
             "hir" => Some(Self::Hir),
             "air" => Some(Self::Air),
@@ -97,7 +104,7 @@ impl Tier {
     }
 
     /// Builtin `--target` spelling that emits this tier's document.
-    pub(crate) fn document_target(self) -> &'static str {
+    pub fn document_target(self) -> &'static str {
         match self {
             Self::Hir => "hir",
             Self::Air => "air",
@@ -113,7 +120,7 @@ impl Tier {
 /// A request must name `schema_version` explicitly, either in the tier object or in the
 /// descriptor's `schema_versions` mapping; no schema is inferred.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TierRequest {
+pub struct TierRequest {
     pub tier: Tier,
     pub schema_version: u32,
 }
@@ -130,7 +137,7 @@ enum RawTierRequest {
 
 /// In-file `.fab` section an external plugin can refresh via `faber emit --target <name> --cache`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CacheSection {
+pub enum CacheSection {
     /// `+++ lean model sha256:<hex>`
     LeanModel,
 }
@@ -147,7 +154,7 @@ impl CacheSection {
 /// Versioned JSON descriptor returned by `<plugin> capabilities`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(try_from = "RawCapabilities")]
-pub(crate) struct Capabilities {
+pub struct Capabilities {
     pub protocol_version: u32,
     pub target: String,
     #[serde(default)]
@@ -192,7 +199,7 @@ pub(crate) struct Capabilities {
 /// MIR profile, accepting legacy option names or a map of explicit boolean settings.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(untagged)]
-pub(crate) enum MirOptions {
+pub enum MirOptions {
     Names(Vec<String>),
     Settings(
         #[serde(deserialize_with = "deserialize_unique_map")]
@@ -335,7 +342,7 @@ impl TryFrom<RawCapabilities> for Capabilities {
     }
 }
 
-fn safe_extension(value: &str) -> Option<&str> {
+pub fn safe_extension(value: &str) -> Option<&str> {
     let extension = value.strip_prefix('.').unwrap_or(value);
     (value != "."
         && extension
@@ -346,28 +353,28 @@ fn safe_extension(value: &str) -> Option<&str> {
 
 impl Capabilities {
     /// Whether the descriptor supplies a safe single-file build artifact extension.
-    pub(crate) fn build_extension(&self) -> Option<&str> {
+    pub fn build_extension(&self) -> Option<&str> {
         safe_extension(&self.output_extension)
     }
 
-    pub(crate) fn supports_single_dispatch(&self) -> bool {
+    pub fn supports_single_dispatch(&self) -> bool {
         self.check_dispatch(false, false, Tier::preparation_available)
             .is_ok()
     }
 
-    pub(crate) fn supports_package_dispatch(&self) -> bool {
+    pub fn supports_package_dispatch(&self) -> bool {
         self.check_dispatch(true, false, Tier::preparation_available)
             .is_ok()
     }
 
-    pub(crate) fn supports_build_dispatch(&self) -> bool {
+    pub fn supports_build_dispatch(&self) -> bool {
         [false, true].into_iter().any(|package| {
             self.check_dispatch(package, true, Tier::preparation_available)
                 .is_ok()
         })
     }
 
-    fn check_host_run(
+    pub fn check_host_run(
         &self,
         package: bool,
         tier_available: fn(Tier) -> bool,
@@ -375,13 +382,13 @@ impl Capabilities {
         self.check_dispatch(package, true, tier_available)?;
         if !matches!(self.target.as_str(), "go" | "swift" | "python") {
             return Err(Failure::new(
-                faber_cli::exit_status::UNAVAILABLE,
+                crate::exit_status::UNAVAILABLE,
                 format!("host-managed run is not supported for {}", self.target),
             ));
         }
         if !self.distinct_build_verb {
             return Err(Failure::new(
-                faber_cli::exit_status::UNAVAILABLE,
+                crate::exit_status::UNAVAILABLE,
                 format!(
                     "{} run requires a modern emitter with a distinct build verb; upgrade faber-emit-{}",
                     match self.target.as_str() {
@@ -396,7 +403,7 @@ impl Capabilities {
         Ok(())
     }
 
-    pub(crate) fn supports_host_run(&self) -> bool {
+    pub fn supports_host_run(&self) -> bool {
         cfg!(feature = "run")
             && [false, true].into_iter().any(|package| {
                 self.check_host_run(package, Tier::preparation_available)
@@ -406,13 +413,13 @@ impl Capabilities {
 
     /// Admit the exact route before preparing any tier or deriving a build output path.
     /// Return the negotiated extension for a build, including the empty extension if requested.
-    fn check_dispatch(
+    pub fn check_dispatch(
         &self,
         package: bool,
         build: bool,
         tier_available: fn(Tier) -> bool,
     ) -> Result<Option<&str>, Failure> {
-        use faber_cli::exit_status::{CONFIG, UNAVAILABLE};
+        use crate::exit_status::{CONFIG, UNAVAILABLE};
         if package && !self.supports_package {
             return Err(Failure::new(
                 UNAVAILABLE,
@@ -467,10 +474,8 @@ impl Capabilities {
 
     /// Validate the descriptor independently of an invocation. MIR may advertise either exact
     /// wire schema, but the selected route must then explicitly admit that version.
-    pub(crate) fn validate(&self) -> Result<(), String> {
-        if self.target == "python"
-            && (!self.package_files_v1 || self.output_extension != "py")
-        {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.target == "python" && (!self.package_files_v1 || self.output_extension != "py") {
             return Err("Python requires a package_files_v1 emitter with py extension".to_owned());
         }
         if self.package_files_v1
@@ -533,7 +538,7 @@ impl Capabilities {
             .or_else(|single_error| self.check_route_schema(true).map_err(|_| single_error))
     }
 
-    fn check_route_schema(&self, package: bool) -> Result<(), String> {
+    pub fn check_route_schema(&self, package: bool) -> Result<(), String> {
         for request in &self.input_tiers {
             let expected = request.tier.expected_schema(package);
             if request.tier == Tier::Mir && !package && request.schema_version == PACKAGE_MIR_SCHEMA
@@ -559,7 +564,7 @@ impl Capabilities {
     /// MIR's `range_guard_i64_edges` defaults to enabled; an explicit setting selects either
     /// policy. Unknown MIR options fail closed.
     /// `kir_target` is honored for the KIR tier and required with it.
-    fn check_profiles(&self) -> Result<(), String> {
+    pub fn check_profiles(&self) -> Result<(), String> {
         let requests = |tier: Tier| self.input_tiers.iter().any(|r| r.tier == tier);
         if requests(Tier::Mir)
             && let Some(options) = &self.mir_options
@@ -592,12 +597,12 @@ impl Capabilities {
         Ok(())
     }
 
-    fn omit_mir_edge_guard(&self) -> bool {
+    pub fn omit_mir_edge_guard(&self) -> bool {
         matches!(&self.mir_options, Some(MirOptions::Settings(options)) if options.get("range_guard_i64_edges") == Some(&false))
     }
 
     /// KIR target profile to request, only meaningful when the descriptor asks for KIR.
-    fn kir_profile(&self) -> Option<&str> {
+    pub fn kir_profile(&self) -> Option<&str> {
         self.kir_target.as_deref()
     }
 
@@ -605,7 +610,7 @@ impl Capabilities {
     ///
     /// Discovery locates `faber-emit-<name>` by file name; the descriptor must serve the same
     /// name, so a misinstalled binary fails closed instead of receiving another target's IR.
-    pub(crate) fn check_target(&self, expected: &str) -> Result<(), String> {
+    pub fn check_target(&self, expected: &str) -> Result<(), String> {
         if self.target != expected {
             return Err(format!(
                 "plugin declares target `{}`, but this request is `{expected}`",
@@ -618,14 +623,14 @@ impl Capabilities {
 
 /// One structured refusal record written by a plugin to stderr.
 #[derive(Debug, Deserialize)]
-pub(crate) struct Refusal {
+pub struct Refusal {
     pub kind: String,
     pub category: String,
     // Optional extension fields must not affect older refusal records.
     #[serde(default)]
-    target: serde_json::Value,
+    pub target: serde_json::Value,
     #[serde(default)]
-    issue: serde_json::Value,
+    pub issue: serde_json::Value,
     #[serde(default)]
     pub shape: Option<String>,
     pub message: String,
@@ -637,18 +642,18 @@ pub(crate) struct Refusal {
 
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
-pub(crate) enum RefusalSpan {
+pub enum RefusalSpan {
     Text(String),
     Bytes { start: u32, end: u32 },
 }
 
 impl Refusal {
     /// Render through the ordinary diagnostic stream, preserving category, message, and location.
-    pub(crate) fn render(&self) -> String {
+    pub fn render(&self) -> String {
         radix::module::diagnostics::render_plain(&self.diagnostic(None))
     }
 
-    fn diagnostic(&self, unsupported_target: Option<&str>) -> radix::diagnostics::Diagnostic {
+    pub fn diagnostic(&self, unsupported_target: Option<&str>) -> radix::diagnostics::Diagnostic {
         let mut text = format!("[{}] {}", self.category, self.message);
         if let Some(shape) = &self.shape {
             text.push_str(&format!(" [{shape}]"));
@@ -676,7 +681,7 @@ impl Refusal {
     /// Whether this record is a refusal the diagnostic stream should render.
     ///
     /// A JSON record with another `kind` is not a refusal; it passes through stderr verbatim.
-    pub(crate) fn is_refusal(&self) -> bool {
+    pub fn is_refusal(&self) -> bool {
         matches!(self.kind.as_str(), "refusal" | "target_refusal")
     }
 }
@@ -686,7 +691,7 @@ impl Refusal {
 /// The default `~/.faber/emitters` comes first, then `PATH`.
 /// Lookup and listing share this list so a plugin found for `--target` is also the plugin listed
 /// by `faber targets`.
-fn search_dirs() -> Vec<PathBuf> {
+pub fn search_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(home) = std::env::var_os("HOME") {
         dirs.push(PathBuf::from(home).join(".faber/emitters"));
@@ -698,7 +703,7 @@ fn search_dirs() -> Vec<PathBuf> {
 }
 
 /// Executable file check without following platform-specific extension rules beyond `PATH`.
-fn is_executable(path: &Path) -> bool {
+pub fn is_executable(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -714,7 +719,7 @@ fn is_executable(path: &Path) -> bool {
 }
 
 /// Map CLI aliases to the canonical descriptor and executable name.
-pub(crate) fn canonical_external_target(name: &str) -> &str {
+pub fn canonical_external_target(name: &str) -> &str {
     match name {
         word if ["stablehlo", "tpu", "xla"]
             .iter()
@@ -735,7 +740,7 @@ pub(crate) fn canonical_external_target(name: &str) -> &str {
     }
 }
 
-fn valid_name(name: &str) -> bool {
+pub fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name
             .chars()
@@ -743,11 +748,11 @@ fn valid_name(name: &str) -> bool {
 }
 
 /// Locate `faber-emit-<name>` for a target spelling, searching emitter dirs then `PATH`.
-pub(crate) fn discover(name: &str) -> Result<PathBuf, String> {
+pub fn discover(name: &str) -> Result<PathBuf, String> {
     discover_in(name, &search_dirs())
 }
 
-fn discover_in(name: &str, dirs: &[PathBuf]) -> Result<PathBuf, String> {
+pub fn discover_in(name: &str, dirs: &[PathBuf]) -> Result<PathBuf, String> {
     let name = canonical_external_target(name);
     if !valid_name(name) {
         return Err(format!("invalid external target name `{name}`"));
@@ -774,24 +779,20 @@ fn discover_in(name: &str, dirs: &[PathBuf]) -> Result<PathBuf, String> {
 }
 
 /// One discovered plugin binary and the target name it serves.
-pub(crate) struct Discovered {
+pub struct Discovered {
     pub name: String,
     pub path: PathBuf,
 }
 
-/// Discover every `faber-emit-*` executable across the configured search locations.
-///
-/// Only `faber-emit-*` names are listed, so scanning `PATH` cannot flood the table with
-/// unrelated tools; builtin spellings are skipped because they never dispatch externally. The
 /// Run `<plugin> capabilities` and validate the descriptor against the requested target name.
-pub(crate) fn capabilities(path: &Path, expected_target: &str) -> Result<Capabilities, Failure> {
+pub fn capabilities(path: &Path, expected_target: &str) -> Result<Capabilities, Failure> {
     let output = Command::new(path)
         .arg("capabilities")
         .stdin(Stdio::null())
         .output()
         .map_err(|error| {
             Failure::new(
-                faber_cli::exit_status::UNAVAILABLE,
+                crate::exit_status::UNAVAILABLE,
                 format!("cannot run `{} capabilities`: {error}", path.display()),
             )
         })?;
@@ -821,7 +822,7 @@ pub(crate) fn capabilities(path: &Path, expected_target: &str) -> Result<Capabil
 }
 
 /// Extract each `+++ sexp <tier>` section from a document, plus its `+++ toml` header.
-fn split_document(text: &str) -> (Option<String>, Vec<(String, String)>) {
+pub fn split_document(text: &str) -> (Option<String>, Vec<(String, String)>) {
     let mut header = None;
     let mut sections = Vec::new();
     let mut marker: Option<String> = None;
@@ -857,7 +858,7 @@ fn split_document(text: &str) -> (Option<String>, Vec<(String, String)>) {
 }
 
 /// Bundle the prepared tier documents into one `.fab` document.
-pub(crate) fn bundle(tier_documents: &[(Tier, String)]) -> Result<String, String> {
+pub fn bundle(tier_documents: &[(Tier, String)]) -> Result<String, String> {
     let mut header: Option<String> = None;
     let mut sections: Vec<(String, String)> = Vec::new();
     for (tier, text) in tier_documents {
@@ -900,14 +901,14 @@ pub(crate) fn bundle(tier_documents: &[(Tier, String)]) -> Result<String, String
 
 /// A dispatch failure with the CLI exit class that owns it.
 #[derive(Debug)]
-pub(crate) struct Failure {
-    message: String,
-    status: i32,
-    rendered: bool,
+pub struct Failure {
+    pub message: String,
+    pub status: i32,
+    pub rendered: bool,
 }
 
 impl Failure {
-    pub(super) fn new(status: i32, message: impl Into<String>) -> Self {
+    pub fn new(status: i32, message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             status,
@@ -915,15 +916,15 @@ impl Failure {
         }
     }
 
-    fn unsupported(diagnostic: &radix::diagnostics::Diagnostic) -> Self {
+    pub fn unsupported(diagnostic: &radix::diagnostics::Diagnostic) -> Self {
         Self {
             message: radix::module::diagnostics::render_plain(diagnostic),
-            status: faber_cli::exit_status::DATA_ERROR,
+            status: crate::exit_status::DATA_ERROR,
             rendered: true,
         }
     }
 
-    fn report(&self) {
+    pub fn report(&self) {
         if self.rendered {
             eprintln!("{self}");
         } else {
@@ -934,7 +935,7 @@ impl Failure {
 
 impl From<String> for Failure {
     fn from(message: String) -> Self {
-        Self::new(faber_cli::exit_status::SOFTWARE, message)
+        Self::new(crate::exit_status::SOFTWARE, message)
     }
 }
 
@@ -955,7 +956,7 @@ impl std::ops::Deref for Failure {
 ///
 /// Each line with nonempty JSON `category` and `message` fields and a refusal `kind` is a
 /// refusal; the remaining lines are returned verbatim so their text is never swallowed.
-pub(crate) fn parse_refusals(stderr: &str) -> (Vec<Refusal>, Vec<String>) {
+pub fn parse_refusals(stderr: &str) -> (Vec<Refusal>, Vec<String>) {
     let mut refusals = Vec::new();
     let mut other = Vec::new();
     for line in stderr.lines() {
@@ -980,7 +981,7 @@ pub(crate) fn parse_refusals(stderr: &str) -> (Vec<Refusal>, Vec<String>) {
 /// A protocol-1 emitter can report an unsupported operation with exit 2,
 /// empty stdout, and exactly one target-bound not_yet record. Keep mixed
 /// diagnostics, incompatible input and process failures on the ordinary path.
-fn unsupported_emission(
+pub fn unsupported_emission(
     target: &str,
     code: Option<i32>,
     stdout: &[u8],
@@ -1002,7 +1003,7 @@ fn unsupported_emission(
 }
 
 /// Render every stderr line, returning whether it contained a structured refusal.
-fn render_plugin_stderr(stderr: &[u8]) -> std::io::Result<bool> {
+pub fn render_plugin_stderr(stderr: &[u8]) -> std::io::Result<bool> {
     let mut refused = false;
     for line in stderr.split_inclusive(|byte| *byte == b'\n') {
         let text = String::from_utf8_lossy(line);
@@ -1037,8 +1038,8 @@ fn render_plugin_stderr(stderr: &[u8]) -> std::io::Result<bool> {
     Ok(refused)
 }
 
-fn child_failure_status(status: std::process::ExitStatus) -> i32 {
-    use faber_cli::exit_status::{
+pub fn child_failure_status(status: std::process::ExitStatus) -> i32 {
+    use crate::exit_status::{
         CANT_CREATE, CONFIG, DATA_ERROR, NO_INPUT, SOFTWARE, UNAVAILABLE, USAGE,
     };
     status

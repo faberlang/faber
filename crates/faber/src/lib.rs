@@ -39,6 +39,9 @@ mod reference_parse;
 /// Shared CLI argument records used by `faber` and external device-runtime plugins.
 #[doc(hidden)]
 pub mod cli_surface;
+/// Shared external emitter plugin protocol used by `faber` and external device-runtime plugins.
+#[doc(hidden)]
+pub mod emitter_protocol;
 /// Re-exported CLIF host runtime symbols for external device-runtime plugins.
 #[doc(hidden)]
 #[cfg(feature = "mir-clif")]
