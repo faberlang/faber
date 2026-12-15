@@ -14,19 +14,23 @@
 
 set -eu
 
+DEFAULT_BASE_URL="https://github.com/faberlang/releases/releases/download"
 PREFIX="${FABER_PREFIX:-${HOME:?HOME is not set}/.faber}"
 VERSION="${FABER_VERSION:-}"
-BASE_URL="${FABER_BASE_URL:-https://github.com/faberlang/releases/releases/download}"
+BASE_URL="${FABER_BASE_URL:-$DEFAULT_BASE_URL}"
+INSTALL_DEVICE="${FABER_INSTALL_DEVICE:-1}"
 
 usage() {
     cat <<'EOF'
-usage: install.sh [--version VERSION] [--prefix DIR] [--base-url URL]
+usage: install.sh [--version VERSION] [--prefix DIR] [--base-url URL] [--no-device]
 
   --version VERSION  release to install (default: the latest release)
   --prefix DIR       install prefix (default: ~/.faber)
   --base-url URL     release asset base (default: the public release host)
+  --no-device        install only the faber compiler binary (skip faber-device-runtime)
 
-Installs <prefix>/bin/faber-VERSION and points <prefix>/bin/faber at it.
+Installs <prefix>/bin/faber-VERSION, points <prefix>/bin/faber at it, and
+installs the matching faber-device-runtime plugin when published for the release.
 EOF
 }
 
@@ -38,6 +42,7 @@ while [ $# -gt 0 ]; do
         --prefix=*) PREFIX="${1#--prefix=}"; shift ;;
         --base-url) BASE_URL="${2:?--base-url needs a value}"; shift 2 ;;
         --base-url=*) BASE_URL="${1#--base-url=}"; shift ;;
+        --no-device) INSTALL_DEVICE=0; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "error: unknown argument: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -105,6 +110,41 @@ if [ ! -e "${PREFIX}/bin/fsh" ] || [ -L "${PREFIX}/bin/fsh" ]; then
     rm -f "${PREFIX}/bin/.fsh.link.tmp"
     ln -s "faber" "${PREFIX}/bin/.fsh.link.tmp"
     mv -f "${PREFIX}/bin/.fsh.link.tmp" "${PREFIX}/bin/fsh"
+fi
+
+if [ "$INSTALL_DEVICE" = "1" ]; then
+    default_prefix="${HOME}/.faber"
+    if [ "$PREFIX" = "$default_prefix" ] && [ "$BASE_URL" = "$DEFAULT_BASE_URL" ]; then
+        if "${PREFIX}/bin/faber" library install @faberlang/faber-device-runtime; then
+            echo "device:    ${PREFIX}/devices/faber-device-runtime"
+        else
+            echo "note: no compatible @faberlang/faber-device-runtime published for faber ${VERSION}; skipping device runtime plugin" >&2
+        fi
+    else
+        device_archive="faber-device-runtime-v${VERSION}-${TRIPLE}.tar.gz"
+        device_url="${BASE_URL}/faber-device-runtime-v${VERSION}/${device_archive}"
+        if curl -fsSL "$device_url" -o "${tmp}/${device_archive}" 2>/dev/null \
+            && curl -fsSL "${device_url}.sha256" -o "${tmp}/${device_archive}.sha256" 2>/dev/null; then
+            if command -v shasum >/dev/null 2>&1; then
+                (cd "$tmp" && shasum -a 256 -c "${device_archive}.sha256")
+            else
+                (cd "$tmp" && sha256sum -c "${device_archive}.sha256")
+            fi
+            mkdir -p "${PREFIX}/devices"
+            tar -xzf "${tmp}/${device_archive}" -C "$tmp" bin/faber-device-runtime
+            mv "${tmp}/bin/faber-device-runtime" "${PREFIX}/devices/faber-device-runtime-${VERSION}"
+            chmod 755 "${PREFIX}/devices/faber-device-runtime-${VERSION}"
+            rm -f "${PREFIX}/devices/.faber-device-runtime.link.tmp"
+            ln -s "faber-device-runtime-${VERSION}" "${PREFIX}/devices/.faber-device-runtime.link.tmp"
+            mv -f "${PREFIX}/devices/.faber-device-runtime.link.tmp" "${PREFIX}/devices/faber-device-runtime"
+            rm -f "${PREFIX}/bin/.faber-device-runtime.link.tmp"
+            ln -s "../devices/faber-device-runtime" "${PREFIX}/bin/.faber-device-runtime.link.tmp"
+            mv -f "${PREFIX}/bin/.faber-device-runtime.link.tmp" "${PREFIX}/bin/faber-device-runtime"
+            echo "device:    ${PREFIX}/devices/faber-device-runtime -> faber-device-runtime-${VERSION}"
+        else
+            echo "note: no matching faber-device-runtime-v${VERSION} archive at ${BASE_URL}; skipping device runtime plugin" >&2
+        fi
+    fi
 fi
 
 echo "installed ${PREFIX}/bin/faber-${VERSION}"
