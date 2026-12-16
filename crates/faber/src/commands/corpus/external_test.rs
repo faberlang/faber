@@ -2378,3 +2378,129 @@ fn narrow_integer_widening_suite_loads_with_plugin_product_swift_recipe() {
     assert_eq!(recipe.emit.as_deref(), Some("swift"));
     assert_eq!(recipe.run, ["{artifact}"]);
 }
+
+#[test]
+fn build_phase_classifies_plugin_not_yet_refusals_and_keeps_build_failures() {
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::Output;
+
+    let output_with_stderr = |stderr: &str| Output {
+        status: std::process::ExitStatus::from_raw(70 << 8),
+        stdout: Vec::new(),
+        stderr: stderr.as_bytes().to_vec(),
+    };
+
+    let normal = case(Outcome::Pass, None);
+    let not_yet = output_with_stderr(
+        "error: : [not_yet] Tensor is not supported in the Swift backend [swift_type_unsupported_not_yet]\n\
+         error: `faber-emit-swift build` failed with exit status: 2 (plugin refusal)\n",
+    );
+    let (status, reason, class) = super::judge_phase(&normal, "build", &not_yet);
+    assert_eq!(status, "refused");
+    assert_eq!(class, Some(super::super::RefusalClass::NotYet));
+    assert!(
+        reason
+            .as_deref()
+            .is_some_and(|r| r.contains("swift_type_unsupported_not_yet")),
+        "{reason:?}"
+    );
+
+    let build_err = output_with_stderr(
+        "error: : [build] main.swift:10: error: cannot find 'foo' in scope\n\
+         error: `faber-emit-swift build` failed with exit status: 1 (plugin refusal)\n",
+    );
+    let (status, _, class) = super::judge_phase(&normal, "build", &build_err);
+    assert_eq!(status, "fail");
+    assert_eq!(class, None);
+
+    // A case whose own reject oracle explicitly pins the plugin refusal shape still scores Designed.
+    let mut pinned = case(Outcome::Pass, None);
+    pinned.target.reject_tokens = vec!["swift_type_unsupported_not_yet".to_owned()];
+    let (status, _, class) = super::judge_phase(&pinned, "build", &not_yet);
+    assert_eq!(status, "refused");
+    assert_eq!(class, Some(super::super::RefusalClass::Designed));
+}
+
+#[test]
+fn external_plugin_capability_refusals_classify_by_category_and_keep_build_errors_as_failures() {
+    use super::super::{RefusalClass, named_capability_refusal};
+
+    // Protocol-1 `not_yet` refusal with warnings preceding it (as emitted by `faber build -t swift`).
+    let swift_not_yet = concat!(
+        "warning[W0014]: jobs.fab:13\n",
+        "  | fn run() args args -> void {\n",
+        "error: : [not_yet] Swift CLI surface is not supported yet: swift_cli_mounted_command_unsupported [swift_cli_mounted_command_unsupported_not_yet]\n",
+        "error: `/Users/runner/.faber/emitters/faber-emit-swift build` failed with exit status: 2 (plugin refusal)\n",
+    );
+    assert_eq!(
+        named_capability_refusal(swift_not_yet),
+        Some((
+            "swift_cli_mounted_command_unsupported_not_yet".to_owned(),
+            RefusalClass::NotYet
+        ))
+    );
+
+    // File-located refusal with trailing text span and no separate `[shape]` identifier.
+    let located_not_yet = "error: src/main.fab:12: [not_yet] unsupported operand (line 12)\n";
+    assert_eq!(
+        named_capability_refusal(located_not_yet),
+        Some(("not_yet".to_owned(), RefusalClass::NotYet))
+    );
+
+    // Refusal whose prose contains brackets before the trailing `[shape]`.
+    let bracketed_prose = "error: : [not_yet] lowering for Scan { statements: [a, b] } not implemented [swift_expr_not_implemented_not_yet]\n";
+    assert_eq!(
+        named_capability_refusal(bracketed_prose),
+        Some((
+            "swift_expr_not_implemented_not_yet".to_owned(),
+            RefusalClass::NotYet
+        ))
+    );
+
+    // `target_refusal` with `_deferred` shape classifies as NotYet; without `_not_yet`/`_deferred`, Never.
+    assert_eq!(
+        named_capability_refusal(
+            "error: : [target_refusal] Rust target-native import `python` from `math` is deferred [rust_target_import_deferred]\n"
+        ),
+        Some((
+            "rust_target_import_deferred".to_owned(),
+            RefusalClass::NotYet
+        ))
+    );
+    assert_eq!(
+        named_capability_refusal(
+            "error: : [never] target forbids dynamic eval [target_eval_forbidden]\n"
+        ),
+        Some(("target_eval_forbidden".to_owned(), RefusalClass::Never))
+    );
+    assert_eq!(
+        named_capability_refusal(
+            "error: : [unsupported] recursion is unsupported on basic [mir_basic_unsupported]\n"
+        ),
+        Some(("mir_basic_unsupported".to_owned(), RefusalClass::Never))
+    );
+
+    // Real plugin failures (`[build]`, `[hir_codec]`, source snippets) must NEVER be treated as refusals.
+    assert_eq!(
+        named_capability_refusal(
+            "error: : [build] cannot locate the `faber` Rust runtime crate [runtime]\n"
+        ),
+        None
+    );
+    assert_eq!(
+        named_capability_refusal(
+            "error: : [hir_codec] malformed sexp snapshot: unknown node variant [hir]\n"
+        ),
+        None
+    );
+    assert_eq!(
+        named_capability_refusal(
+            "error: : [build] main.swift:1: error: : [not_yet] nested text inside build error\n"
+        ),
+        None
+    );
+    assert_eq!(
+        named_capability_refusal("warning[W0010]: main.fab:1\n  | print \": [not_yet] literal\"\n"),
+        None
+    );
+}

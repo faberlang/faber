@@ -3192,6 +3192,76 @@ pub(super) fn named_capability_refusal(diagnostics: &str) -> Option<(String, Ref
                 || (uppercase_alphanumeric && issue.ends_with("_not_yet"));
             matched.then(|| (token.to_owned(), RefusalClass::from_issue(issue)))
         })
+        .or_else(|| plugin_capability_refusal(diagnostics))
+}
+
+/// Recognize a rendered protocol-1 external emitter plugin capability refusal:
+/// `error: [<location>]: [<category>] <message>[ [<shape>]][ (<span_text>)]`.
+///
+/// Only capability refusal categories (`not_yet`, `never`, `unsupported`,
+/// `target_refusal`) qualify. Build, codec, runtime, and internal plugin errors
+/// (`[build]`, `[hir_codec]`, etc.) stay failures.
+fn plugin_capability_refusal(diagnostics: &str) -> Option<(String, RefusalClass)> {
+    for line in diagnostics.lines() {
+        let Some(after_error) = line.trim_start().strip_prefix("error:") else {
+            continue;
+        };
+        let Some(after_colon) = after_error.find(": [").map(|idx| &after_error[idx + 3..]) else {
+            continue;
+        };
+        let Some((category, rest)) = after_colon.split_once("] ") else {
+            continue;
+        };
+        if !matches!(
+            category,
+            "not_yet" | "never" | "unsupported" | "target_refusal"
+        ) {
+            continue;
+        }
+        let shape = extract_plugin_refusal_shape(rest);
+        let class = match category {
+            "not_yet" => RefusalClass::NotYet,
+            "never" => RefusalClass::Never,
+            "unsupported" => {
+                if shape.is_some_and(|s| s.ends_with("_not_yet")) {
+                    RefusalClass::NotYet
+                } else {
+                    RefusalClass::Never
+                }
+            }
+            "target_refusal" => {
+                if shape.is_some_and(|s| s.ends_with("_not_yet") || s.ends_with("_deferred")) {
+                    RefusalClass::NotYet
+                } else {
+                    RefusalClass::Never
+                }
+            }
+            _ => continue,
+        };
+        let name = shape.unwrap_or(category).to_owned();
+        return Some((name, class));
+    }
+    None
+}
+
+/// Extract the trailing `[<shape>]` identifier from a rendered plugin refusal
+/// message, ignoring an optional trailing `(<span_text>)` suffix.
+fn extract_plugin_refusal_shape(message: &str) -> Option<&str> {
+    let trimmed = message.trim_end();
+    let without_span = if let Some(prefix) = trimmed.strip_suffix(')') {
+        prefix
+            .rsplit_once(" (")
+            .map_or(trimmed, |(before, _)| before.trim_end())
+    } else {
+        trimmed
+    };
+    let inner = without_span.strip_suffix(']')?;
+    let (_, candidate) = inner.rsplit_once(" [")?;
+    (!candidate.is_empty()
+        && candidate
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')))
+    .then_some(candidate)
 }
 
 fn judge_compile_failure(case: &Case, diagnostics: &str) -> Verdict {
