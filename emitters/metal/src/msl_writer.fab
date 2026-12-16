@@ -12,6 +12,7 @@ import from "./protocol"
 import from "./msl_types"
 import from "./msl_bindings"
 import from "./msl_typing"
+import from "./msl_facts"
 
 const string FAULT_ARITH_CODE = "2147483650u"
 
@@ -25,8 +26,37 @@ class Emitter {
     mut list<string> pre_stmts
     mut map<string, bool> helpers
     mut list<map<int, bool>> frag_scopes
+    mut msl_facts.Facts facts
+    mut list<string> hoisted_decls
+    mut map<string, string> hoisted_scalars
+    mut map<string, bool> hoisted_lanes
+    mut int next_hoisted_scalar
     mut int depth
     mut int next_tmp
+
+    fn hoist_scalar(string name, string msl_ty, string read_expr) → string {
+        if self.hoisted_scalars.has(name) {
+            return self.hoisted_scalars.get(name) ⁇ read_expr
+        }
+
+        let int idx ← self.next_hoisted_scalar
+        self.next_hoisted_scalar ← idx + 1
+        let string ident ← "kir_stage_scalar_§"(idx)
+        self.hoisted_scalars.put(name, ident)
+        self.hoisted_decls.append("    const §{ty} §{id} = §{ex};"(ty: msl_ty, id: ident, ex: read_expr))
+        return ident
+    }
+
+    fn hoist_global_lane(string axis_field) → string {
+        let string ident ← "kir_global_lane_§"(axis_field)
+
+        if ¬ self.hoisted_lanes.has(axis_field) {
+            self.hoisted_lanes.put(axis_field, true)
+            self.hoisted_decls.append("    const ulong §{id} = static_cast<ulong>(kir_gid.§{a}) * static_cast<ulong>(kir_gsz.§{a}) + static_cast<ulong>(kir_tid.§{a});"(id: ident, a: axis_field))
+        }
+
+        return ident
+    }
 
     fn push_frag_scope() → void {
         let map<int, bool> fresh ← empty
@@ -163,7 +193,8 @@ class Emitter {
 @ public {}
 fn new_emitter(sexp.Tree tree, body.Body decoded, msl_bindings.StageContext ctx, msl_typing.StageAnalysis typing) → Emitter {
     let map<int, bool> root_scope ← empty
-    return Emitter { tree ← tree, decoded ← decoded, ctx ← ctx, typing ← typing, lines ← empty, pre_stmts ← empty, helpers ← empty, frag_scopes ← [root_scope], depth ← 1, next_tmp ← 0 }
+    let msl_facts.Facts facts ← msl_facts.new_facts(decoded, typing, ctx.wg_x, ctx.wg_y, ctx.wg_z, ctx.grid_x, ctx.grid_y, ctx.grid_z)
+    return Emitter { tree ← tree, decoded ← decoded, ctx ← ctx, typing ← typing, lines ← empty, pre_stmts ← empty, helpers ← empty, frag_scopes ← [root_scope], facts ← facts, hoisted_decls ← empty, hoisted_scalars ← empty, hoisted_lanes ← empty, next_hoisted_scalar ← 0, depth ← 1, next_tmp ← 0 }
 }
 
 @ public {}

@@ -16,6 +16,7 @@ import from "./msl_types"
 import from "./msl_helpers"
 import from "./msl_bindings"
 import from "./msl_typing"
+import from "./msl_facts"
 import from "./msl_writer"
 import from "./msl_policy"
 import from "./msl_expr"
@@ -284,7 +285,7 @@ fn emit_store(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ protocol.E
     let int val_id ← stmt.children[1]
     let body.Node place ← em.node(place_id)
     let string base ← em.place_ident(place)
-    let string idx ← em.place_index(place, msl_expr.emit(mut em, place.children[0]))
+    let string idx ← msl_expr.emit_place_index(mut em, place)
     let string val ← msl_expr.emit(mut em, val_id)
     let msl_types.ValueType dst_vt ← em.node_type(place_id)
     let msl_types.ValueType src_vt ← em.node_type(val_id)
@@ -422,7 +423,60 @@ fn try_emit_adjacent_sincos(mut msl_writer.Emitter em, int first_id, int second_
     return true
 }
 
+fn update_facts_if(mut msl_writer.Emitter em, body.Node stmt, mut list<int> marks) → void {
+    let bool then_exits ← msl_facts.block_always_exits(em.decoded, stmt.children[1])
+    let bool else_exits ← msl_facts.block_always_exits(em.decoded, stmt.children[2])
+
+    if then_exits and ¬ else_exits {
+        marks.append(em.facts.push_guard(stmt.children[0], false))
+        em.facts.invalidate_assigned_in(stmt.children[2])
+    }
+    elif else_exits and ¬ then_exits {
+        marks.append(em.facts.push_guard(stmt.children[0], true))
+        em.facts.invalidate_assigned_in(stmt.children[1])
+    }
+    else {
+        em.facts.invalidate_assigned_in(stmt.children[1])
+        em.facts.invalidate_assigned_in(stmt.children[2])
+    }
+}
+
+fn update_facts_after_stmt(mut msl_writer.Emitter em, body.Node stmt, mut list<int> marks) → void {
+    switch stmt.kind {
+        case "Let" {
+            em.facts.pin_let(stmt.var, stmt.children[0])
+        }
+        case "Var" {
+            em.facts.invalidate(stmt.var)
+        }
+        case "Assign" {
+            em.facts.invalidate(stmt.var)
+        }
+        case "Atomic" {
+            let body.AtomicMeta meta ← em.decoded.atomics[stmt.meta]
+
+            if meta.has_result {
+                em.facts.invalidate(meta.result)
+            }
+        }
+        case "If" {
+            update_facts_if(mut em, stmt, mut marks)
+        }
+        case "For" {
+            em.facts.invalidate(stmt.var)
+            em.facts.invalidate_assigned_in(stmt.children[2])
+        }
+        case "Loop" {
+            em.facts.invalidate_assigned_in(stmt.children[0])
+        }
+        default {
+            pass
+        }
+    }
+}
+
 fn emit_stmt_list(mut msl_writer.Emitter em, list<int> stmts, int start_idx) → void ⇥ protocol.EmitError {
+    mut list<int> marks ← empty
     mut int i ← start_idx
     let int n ← stmts.length()
 
@@ -431,9 +485,27 @@ fn emit_stmt_list(mut msl_writer.Emitter em, list<int> stmts, int start_idx) →
             i ← i + 2
         }
         else {
+            let body.Node s ← em.node(stmts[i])
+
+            if s.kind ≡ "For" {
+                em.facts.invalidate(s.var)
+                em.facts.invalidate_assigned_in(s.children[2])
+            }
+            elif s.kind ≡ "Loop" {
+                em.facts.invalidate_assigned_in(s.children[0])
+            }
+
             emit_stmt(mut em, stmts[i])
+            update_facts_after_stmt(mut em, s, mut marks)
             i ← i + 1
         }
+    }
+
+    mut int m ← marks.length()
+
+    for ∞ while m ≻ 0 {
+        em.facts.pop_guards(marks[m - 1])
+        m ← m - 1
     }
 }
 
@@ -450,11 +522,15 @@ fn emit_if(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ protocol.Emit
     let string cond ← strip_outer_parens(msl_expr.emit(mut em, stmt.children[0]))
     em.flush_pre()
     em.line("if (§) {"(cond))
+    let int then_mark ← em.facts.push_guard(stmt.children[0], true)
     emit_block(mut em, stmt.children[1])
+    em.facts.pop_guards(then_mark)
 
     if em.node(stmt.children[2]).children.length() ≻ 0 {
         em.line("} else {")
+        let int else_mark ← em.facts.push_guard(stmt.children[0], false)
         emit_block(mut em, stmt.children[2])
+        em.facts.pop_guards(else_mark)
     }
 
     em.line("}")
@@ -611,6 +687,28 @@ fn kernel_signature(string entry_name, list<string> kernel_params, bool needs_sg
     return "kernel void §{entry}(\n§{params})\n{"(entry: entry_name, params: params.join(",\n"))
 }
 
+fn splice_hoisted_lines(list<string> lines, list<string> hoisted, int insert_pos) → list<string> {
+    if hoisted.length() ≡ 0 {
+        return lines
+    }
+
+    mut list<string> out ← empty
+
+    for range 0 ‥ insert_pos let i {
+        out.append(lines[i])
+    }
+
+    for from hoisted let hd {
+        out.append(hd)
+    }
+
+    for range insert_pos ‥ lines.length() let i {
+        out.append(lines[i])
+    }
+
+    return out
+}
+
 @ public {}
 fn emit_stage(program.Program prog, program.Stage stage, string entry_name, int max_nodes, int max_depth) → PrintedStage ⇥ protocol.EmitError {
     if stage.work.kind ≡ "Routine" {
@@ -630,16 +728,21 @@ fn emit_stage(program.Program prog, program.Stage stage, string entry_name, int 
     }
 
     emit_shared_arrays(mut em, stage.work.shared_arrays)
+    let int hoist_pos ← em.lines.length()
     let int leading ← count_leading_guards(decoded)
+    mut list<int> lead_marks ← empty
 
     for range 0 ‥ leading let gi {
+        let body.Node gstmt ← em.node(decoded.roots[gi])
         emit_stmt(mut em, decoded.roots[gi])
+        update_facts_after_stmt(mut em, gstmt, mut lead_marks)
     }
 
     emit_mut_privates(mut em, stage.work.private_arrays)
     emit_stmt_list(mut em, decoded.roots, leading)
 
     em.lines.append("}\n")
+    let list<string> final_lines ← splice_hoisted_lines(em.lines, em.hoisted_decls, hoist_pos)
     let _ spec ← record.StageSpec { entry ← entry_name, bindings ← ctx.bindings, no_buffer_reads ← checker.stage_has_no_buffer_reads(decoded) }
     mut list<msl_helpers.HelperBlock> helpers ← empty
     msl_tile.collect_tile_helpers(em.helpers, mut helpers)
@@ -655,5 +758,5 @@ fn emit_stage(program.Program prog, program.Stage stage, string entry_name, int 
     msl_math.collect_math_helpers(em.helpers, mut helpers)
     msl_decimal.collect_decimal_helpers(em.helpers, mut helpers)
     msl_coop.collect_coop_helpers(em.helpers, mut helpers)
-    return PrintedStage { entry ← entry_name, msl_body ← em.lines.join("\n"), spec ← spec, helpers ← helpers }
+    return PrintedStage { entry ← entry_name, msl_body ← final_lines.join("\n"), spec ← spec, helpers ← helpers }
 }

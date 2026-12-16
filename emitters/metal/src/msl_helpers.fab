@@ -40,6 +40,26 @@ fn floor_rem_helper() → HelperBlock {
 }
 
 @ public {}
+fn floor_div32_helper() → HelperBlock {
+    return HelperBlock { key ← "KIR_HELPER_FLOOR_DIV32", code ← «#ifndef KIR_HELPER_FLOOR_DIV32↵#define KIR_HELPER_FLOOR_DIV32↵static inline int kir_floor_div32(int a, int b) {↵    if (b == 0 || (a == (-2147483647 - 1) && b == -1)) { return 0; }↵    int q = a / b;↵    int r = a - q * b;↵    return (r != 0 && ((r < 0) != (b < 0))) ? q - 1 : q;↵}↵#endif» }
+}
+
+@ public {}
+fn floor_rem32_helper() → HelperBlock {
+    return HelperBlock { key ← "KIR_HELPER_FLOOR_REM32", code ← «#ifndef KIR_HELPER_FLOOR_REM32↵#define KIR_HELPER_FLOOR_REM32↵static inline int kir_floor_rem32(int a, int b) {↵    if (b == 0 || b == -1) { return 0; }↵    int r = a % b;↵    return (r != 0 && ((r < 0) != (b < 0))) ? r + b : r;↵}↵#endif» }
+}
+
+@ public {}
+fn udiv_helper() → HelperBlock {
+    return HelperBlock { key ← "KIR_HELPER_UDIV", code ← «#ifndef KIR_HELPER_UDIV↵#define KIR_HELPER_UDIV↵static inline ulong kir_udiv(ulong a, ulong b) { return b == 0ul ? 0ul : a / b; }↵static inline uint kir_udiv32(uint a, uint b) { return b == 0u ? 0u : a / b; }↵#endif» }
+}
+
+@ public {}
+fn urem_helper() → HelperBlock {
+    return HelperBlock { key ← "KIR_HELPER_UREM", code ← «#ifndef KIR_HELPER_UREM↵#define KIR_HELPER_UREM↵static inline ulong kir_urem(ulong a, ulong b) { return b == 0ul ? 0ul : a % b; }↵static inline uint kir_urem32(uint a, uint b) { return b == 0u ? 0u : a % b; }↵#endif» }
+}
+
+@ public {}
 fn int_clamp_helper() → HelperBlock {
     return HelperBlock { key ← "KIR_HELPER_INT_CLAMP", code ← «#ifndef KIR_HELPER_INT_CLAMP↵#define KIR_HELPER_INT_CLAMP↵static inline long kir_sat_i64(long v, long lo, long hi) { return v < lo ? lo : (v > hi ? hi : v); }↵static inline ulong kir_sat_u64(ulong v, ulong lo, ulong hi) { return v < lo ? lo : (v > hi ? hi : v); }↵static inline ulong kir_sat_s2u(long v, ulong lo, ulong hi) {↵    if (v < 0l) { return lo; }↵    return kir_sat_u64(static_cast<ulong>(v), lo, hi);↵}↵static inline long kir_sat_u2s(ulong v, long lo, long hi) {↵    if (hi < 0l || v > static_cast<ulong>(hi)) { return hi; }↵    return kir_sat_i64(static_cast<long>(v), lo, hi);↵}↵static inline bool kir_fits_i64(long v, long lo, long hi) { return v >= lo && v <= hi; }↵static inline bool kir_fits_u64(ulong v, ulong lo, ulong hi) { return v >= lo && v <= hi; }↵static inline bool kir_fits_s2u(long v, ulong lo, ulong hi) {↵    return v >= 0l && kir_fits_u64(static_cast<ulong>(v), lo, hi);↵}↵static inline bool kir_fits_u2s(ulong v, long lo, long hi) {↵    return hi >= 0l && v <= static_cast<ulong>(hi) && static_cast<long>(v) >= lo;↵}↵#endif» }
 }
@@ -99,6 +119,22 @@ fn collect_numeric_helpers(map<string, bool> flags, mut list<HelperBlock> out) �
 
     if flags.has("floor_rem") {
         out.append(floor_rem_helper())
+    }
+
+    if flags.has("floor_div32") {
+        out.append(floor_div32_helper())
+    }
+
+    if flags.has("floor_rem32") {
+        out.append(floor_rem32_helper())
+    }
+
+    if flags.has("udiv") {
+        out.append(udiv_helper())
+    }
+
+    if flags.has("urem") {
+        out.append(urem_helper())
     }
 
     if flags.has("int_clamp") {
