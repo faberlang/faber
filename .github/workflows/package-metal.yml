@@ -1,0 +1,227 @@
+# Stage the pure-Faber Apple Metal KIR emitter plugin (`emitters/metal`).
+# Coordinated releases publish the verified assets to `faberlang/releases` using
+# monotonic `faber-emit-metal-vX.Y.Z` tags (>= 1.39.0, superseding earlier external
+# releases without tag collisions).
+name: Package faber-emit-metal
+
+on:
+  workflow_dispatch:
+    inputs:
+      faber_tag:
+        description: Compiler release tag containing both host archives
+        type: string
+        required: true
+      version:
+        description: Metal emitter version (defaults to emitters/metal/faber.toml)
+        type: string
+        required: false
+
+concurrency:
+  group: faber-emit-metal-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  COMPONENT: faber-emit-metal
+  PACKAGE: '@faberlang/faber-emit-metal'
+  FABER_COMPAT: '>=1.39.0, <2.0.0'
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      faber_tag: ${{ steps.plan.outputs.faber_tag }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Resolve release version
+        id: plan
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          FABER_TAG: ${{ inputs.faber_tag }}
+        run: |
+          set -euo pipefail
+          pkg_version="$(
+            awk '
+              /^\[package\]/ { in_package=1; next }
+              /^\[/ && in_package { exit }
+              in_package && /^version[[:space:]]*=/ { gsub(/"/, "", $3); print $3; exit }
+            ' emitters/metal/faber.toml
+          )"
+          if [[ -z "$pkg_version" ]]; then
+            echo "::error::unable to read [package].version from emitters/metal/faber.toml" >&2
+            exit 1
+          fi
+          if [[ -n "$INPUT_VERSION" ]]; then
+            version="${INPUT_VERSION#v}"
+          else
+            version="$pkg_version"
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::invalid semver version '${version}'" >&2
+            exit 1
+          fi
+          {
+            echo "version=${version}"
+            echo "faber_tag=${FABER_TAG}"
+          } >> "${GITHUB_OUTPUT}"
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      FABER_TAG: ${{ needs.plan.outputs.faber_tag }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download faber (${{ env.FABER_TAG }})
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          gh release download "${FABER_TAG}" --repo faberlang/releases --dir "$d" \
+            --pattern "faber-v*-${TARGET}.tar.gz" --pattern "faber-v*-${TARGET}.tar.gz.sha256"
+          (cd "$d" && if command -v sha256sum >/dev/null 2>&1; then sha256sum -c ./*.tar.gz.sha256; else shasum -a 256 -c ./*.tar.gz.sha256; fi)
+          tar xzf "$d"/*.tar.gz -C "$d"
+          echo "FABER_BIN=$d/bin/faber" >> "$GITHUB_ENV"
+
+      - name: Build and verify faber-emit-metal
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$FABER_BIN" format --check emitters/metal
+          "$FABER_BIN" check emitters/metal
+          "$FABER_BIN" build -t clif --out-dir "$RUNNER_TEMP/metal-bin" emitters/metal
+          BINARY="$RUNNER_TEMP/metal-bin/$COMPONENT"
+          test -x "$BINARY"
+          FABER_BIN="$FABER_BIN" FABER_EMIT_METAL_BIN="$BINARY" python3 emitters/metal/tests/verify.py
+          CAPS_JSON="$("$BINARY" capabilities)"
+          echo "Capabilities: ${CAPS_JSON}"
+
+          DIST_DIR="${RUNNER_TEMP}/release-dist"
+          STAGE_DIR="${RUNNER_TEMP}/stage"
+          mkdir -p "$DIST_DIR" "${STAGE_DIR}/bin"
+          cp "$BINARY" "${STAGE_DIR}/bin/${COMPONENT}"
+          chmod 0755 "${STAGE_DIR}/bin/${COMPONENT}"
+
+          ARCHIVE_NAME="${COMPONENT}-v${VERSION}-${TARGET}.tar.gz"
+          ARCHIVE_PATH="${DIST_DIR}/${ARCHIVE_NAME}"
+          CHECKSUM_PATH="${ARCHIVE_PATH}.sha256"
+          IDENTITY_PATH="${DIST_DIR}/${COMPONENT}-v${VERSION}-${TARGET}.identity.json"
+
+          tar czf "$ARCHIVE_PATH" -C "$STAGE_DIR" bin
+          CAPS_JSON="$CAPS_JSON" \
+          BINARY_PATH="$BINARY" \
+          ARCHIVE_PATH="$ARCHIVE_PATH" \
+          CHECKSUM_PATH="$CHECKSUM_PATH" \
+          IDENTITY_PATH="$IDENTITY_PATH" \
+          COMMIT_SHA="${GITHUB_SHA}" \
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+
+          caps = json.loads(os.environ["CAPS_JSON"])
+          binary_path = Path(os.environ["BINARY_PATH"])
+          archive_path = Path(os.environ["ARCHIVE_PATH"])
+          checksum_path = Path(os.environ["CHECKSUM_PATH"])
+          identity_path = Path(os.environ["IDENTITY_PATH"])
+
+          archive_sha = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+          binary_sha = hashlib.sha256(binary_path.read_bytes()).hexdigest()
+          checksum_path.write_text(f"{archive_sha}  {archive_path.name}\n", encoding="utf-8")
+
+          identity = {
+              "schemaVersion": 1,
+              "package": os.environ["PACKAGE"],
+              "component": os.environ["COMPONENT"],
+              "version": os.environ["VERSION"],
+              "role": "emitter",
+              "target": caps["target"],
+              "kir_target": caps["kir_target"],
+              "faber": os.environ["FABER_COMPAT"],
+              "protocol_version": caps["protocol_version"],
+              "schema_versions": caps["schema_versions"],
+              "commit": os.environ["COMMIT_SHA"],
+              "compilerTag": os.environ["FABER_TAG"],
+              "compilerSha256": hashlib.sha256(Path(os.environ["FABER_BIN"]).read_bytes()).hexdigest(),
+              "target_triple": os.environ["TARGET"],
+              "archive": archive_path.name,
+              "archiveSha256": archive_sha,
+              "binarySha256": binary_sha,
+          }
+          identity_path.write_text(json.dumps(identity, indent=2) + "\n", encoding="utf-8")
+          PY
+
+      - name: Upload target artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.COMPONENT }}-${{ env.VERSION }}-${{ matrix.target }}
+          path: |
+            ${{ runner.temp }}/release-dist/${{ env.COMPONENT }}-v${{ env.VERSION }}-${{ matrix.target }}.tar.gz
+            ${{ runner.temp }}/release-dist/${{ env.COMPONENT }}-v${{ env.VERSION }}-${{ matrix.target }}.tar.gz.sha256
+            ${{ runner.temp }}/release-dist/${{ env.COMPONENT }}-v${{ env.VERSION }}-${{ matrix.target }}.identity.json
+          if-no-files-found: error
+
+  verify:
+    name: Verify staged component
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Verify checksums and identity receipts
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c ./*.sha256)
+          python3 - dist "$VERSION" "$GITHUB_SHA" <<'PY'
+          import hashlib, json, sys
+          from pathlib import Path
+
+          root = Path(sys.argv[1])
+          version, commit = sys.argv[2:]
+          expected = {"aarch64-apple-darwin", "x86_64-unknown-linux-gnu"}
+          seen = set()
+          for path in sorted(root.glob("*.identity.json")):
+              data = json.loads(path.read_text(encoding="utf-8"))
+              triple = data["target_triple"]
+              seen.add(triple)
+              archive = root / data["archive"]
+              assert hashlib.sha256(archive.read_bytes()).hexdigest() == data["archiveSha256"]
+              assert data["component"] == "faber-emit-metal"
+              assert data["target"] == "metal"
+              assert data["kir_target"] == "metal"
+              assert data["version"] == version
+              assert data["commit"] == commit
+          assert seen == expected, f"missing targets: {expected - seen}"
+          print(f"Verified all {len(seen)} target receipts for faber-emit-metal {version}")
+          PY

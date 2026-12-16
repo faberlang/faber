@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify protocol v1 CLI, capabilities, --module assembly, and core Lane MSL codegen for faber-emit-metal."""
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -1716,7 +1717,115 @@ def maybe_compile_msl_units(units: list[tuple[str, str]]):
         print(f"PASS xcrun -sdk macosx metal -c ({len(units)} generated .metal units)")
 
 
+def verify_all_corpus_device(generated_units: list[tuple[str, str]]):
+    faber_bin = find_faber_bin()
+    assert faber_bin, "--all-corpus requires FABER_BIN or faber on PATH"
+    corpus_root = REPO_ROOT / "corpus" / "device"
+    passed = 0
+    for case_dir in sorted(corpus_root.iterdir()):
+        src_path = case_dir / "src" / "main.fab"
+        if not src_path.is_file():
+            continue
+        kir = subprocess.run(
+            [faber_bin, "emit", "--target", "kir", "--kir-target", "metal", str(src_path)],
+            capture_output=True,
+            timeout=60,
+        )
+        if kir.returncode != 0 or b"(kir" not in kir.stdout:
+            continue
+        res = subprocess.run(
+            [str(PLUGIN), "emit", "--json", "--module"],
+            input=kir.stdout,
+            capture_output=True,
+            timeout=120,
+        )
+        assert res.returncode == 0, f"{case_dir.name}: {res.stderr.decode(errors='replace')}"
+        mod = json.loads(res.stdout)
+        assert mod["entries"] and "kernel void " in mod["msl"], case_dir.name
+        assert "§" not in mod["msl"], case_dir.name
+        generated_units.append((f"all_{case_dir.name}", mod["msl"]))
+        passed += 1
+    assert passed > 0, "no Metal-eligible corpus/device cases found"
+    print(f"PASS --all-corpus ({passed} Metal-eligible corpus/device programs emitted cleanly)")
+
+
+def verify_live_metal_gpu():
+    if sys.platform != "darwin":
+        print("NOTE: skipping --metal live GPU tests (non-macOS)")
+        return
+    faber_bin = find_faber_bin()
+    assert faber_bin, "--metal requires FABER_BIN or faber on PATH"
+    plugin_resolved = PLUGIN.resolve()
+    with tempfile.TemporaryDirectory() as tmp:
+        emit_dir = Path(tmp) / ".faber" / "emitters"
+        emit_dir.mkdir(parents=True)
+        os.symlink(plugin_resolved, emit_dir / "faber-emit-metal")
+        env = os.environ.copy()
+        env["HOME"] = tmp
+        env["PATH"] = f"{plugin_resolved.parent}:{env.get('PATH', '')}"
+
+        # Live GPU device corpus checks (Lane, math, cooperative reductions, scan, softmax, records, matmul)
+        gpu_device_cases = [
+            ("c2-device-scalar", []),
+            ("a1-matmul", []),
+            ("c4-grid-reduce", ["4", "64"]),
+            ("c4-grid-reduce-bool", ["4", "64"]),
+            ("c4-group-softmax", ["4", "64"]),
+            ("c4-scan-device", []),
+            ("whole-tensor-scalar-sqrt", []),
+            ("c4-lane-extrema", []),
+            ("c4-ping-pong-halo", []),
+            ("kir-lane-records", []),
+        ]
+        for name, extra_args in gpu_device_cases:
+            src_path = REPO_ROOT / "corpus" / "device" / name / "src" / "main.fab"
+            if not src_path.is_file():
+                continue
+            cmd = [faber_bin, "run", "--device", "metal", str(src_path)]
+            if extra_args:
+                cmd.extend(["--", *extra_args])
+            res = subprocess.run(cmd, env=env, capture_output=True, timeout=60)
+            assert res.returncode == 0, (
+                f"--metal dev/{name} failed (rc={res.returncode}):\n"
+                f"stdout={res.stdout.decode(errors='replace')}\n"
+                f"stderr={res.stderr.decode(errors='replace')}"
+            )
+
+        # Live GPU d64 decimal suite (all 13 cases including grid reductions & negative-sqrt fault)
+        d64_root = REPO_ROOT / "corpus" / "behavior" / "kernel-d64-metal"
+        d64_count = 0
+        if d64_root.is_dir():
+            for case_dir in sorted(d64_root.iterdir()):
+                src_path = case_dir / "main.fab"
+                if not src_path.is_file():
+                    continue
+                res = subprocess.run(
+                    [faber_bin, "run", "--device", "metal", str(src_path)],
+                    env=env,
+                    capture_output=True,
+                    timeout=60,
+                )
+                if case_dir.name == "sqrt-rounds-and-faults-negative":
+                    assert res.returncode != 0 and "E_DEVICE_KERNEL_FAULT" in res.stderr.decode(errors="replace"), (
+                        f"expected E_DEVICE_KERNEL_FAULT for {case_dir.name}: rc={res.returncode}\n"
+                        f"stderr={res.stderr.decode(errors='replace')}"
+                    )
+                    assert "1.41421356" in res.stdout.decode(errors="replace")
+                else:
+                    assert res.returncode == 0, (
+                        f"--metal d64/{case_dir.name} failed (rc={res.returncode}):\n"
+                        f"stderr={res.stderr.decode(errors='replace')}"
+                    )
+                d64_count += 1
+        print(f"PASS --metal live GPU execution ({len(gpu_device_cases)} device + {d64_count} d64 cases)")
+
+
 def main():
+    parser = argparse.ArgumentParser(description="Verify faber-emit-metal protocol v1 and MSL codegen.")
+    parser.add_argument("--metal", action="store_true", help="Run live --device metal GPU execution checks on macOS")
+    parser.add_argument("--all-corpus", action="store_true", help="Sweep all Metal-eligible corpus/device programs")
+    args = parser.parse_args()
+
     assert PLUGIN.is_file(), f"missing plugin binary: {PLUGIN}"
     assert FIXTURE.is_file(), f"missing fixture: {FIXTURE}"
     fixture_bytes = FIXTURE.read_bytes()
@@ -1736,7 +1845,11 @@ def main():
     verify_tiles_epilogues_and_matmul2d(generated_units)
     verify_refusals_and_exit_codes(fixture_bytes, single_envelope)
     verify_edge_probe_and_corpus(generated_units)
+    if args.all_corpus:
+        verify_all_corpus_device(generated_units)
     maybe_compile_msl_units(generated_units)
+    if args.metal:
+        verify_live_metal_gpu()
     print(f"PASS faber-emit-metal full Lane + Cooperative + Tiles + d64 & protocol v1 ({len(generated_units)} MSL units verified)")
 
 

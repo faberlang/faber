@@ -23,7 +23,8 @@ listed in the crate map below. Rust, TypeScript, Go, Swift, Python, and C
 emission live in external plugins (`faber-emit-rust`, `faber-emit-ts`,
 `faber-emit-go`, `faber-emit-swift`, `faber-emit-python`, and `faber-emit-c`);
 WebAssembly emission and its JS/browser host live in
-`emitters/wasm/` (`faber-emit-wasm`); see Pipeline below.
+`emitters/wasm/` (`faber-emit-wasm`), and Apple Metal KIR-to-MSL emission lives
+in `emitters/metal/` (`faber-emit-metal`); see Pipeline below.
 
 ## First decision
 

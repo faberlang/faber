@@ -407,8 +407,8 @@ fn emit_simd_halving(mut msl_writer.Emitter em, FoldSpec spec, string sv, string
     mut int delta ← start_delta
 
     for ∞ while delta ≽ 1 {
-        let string shv ← "§_sv"(spec.tag)
-        let string shi ← "§_si"(spec.tag)
+        let string shv ← "§_shv"(spec.tag)
+        let string shi ← "§_shi"(spec.tag)
         em.line("{")
         em.depth ← em.depth + 1
         em.line("const §{ty} §{shv} = §{ex};"(ty: spec.acc_msl, shv: shv, ex: emit_shuffle_down_expr(mut em, spec, sv, delta)))
