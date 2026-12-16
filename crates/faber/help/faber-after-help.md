@@ -79,14 +79,13 @@ Common flows:
     faber run --device metal <device-package>   # Apple Metal
     faber run --device cuda  <device-package>   # NVIDIA CUDA (driver + direct KIR-to-PTX)
     faber run --device amd   <device-package>   # AMD ROCm/HIP
-    faber run --device auto  <device-package>   # exactly one admitted device
-    faber run --device cpu   <input>            # processor cores as one device:
+    faber run --device cpu   <input>            # processor cores as one device (default):
                                                 # kernels run on --threads N workers
     faber run --device cpu --partitions 3 --threads 6 <input>
                                                 # 3 logical partitions splitting workgroups across one shared pool of 6 workers
 
-    `--device` takes auto|cpu|metal|cuda|amd. Precedence: `--device` >
-    manifest `[device] device` > auto. CPU worker count: `--threads N` > manifest
+    `--device` takes cpu|metal|cuda|amd. Precedence: `--device` >
+    manifest `[device] device` > cpu. CPU worker count: `--threads N` > manifest
     `[device] threads = N` > half the cores. Explicit GPU requests never silently
     fall back; failures carry stable codes (`E_DEVICE_UNAVAILABLE`,
     `E_DEVICE_NONE_ADMITTED`, `E_NO_DEVICE_PROGRAM`).

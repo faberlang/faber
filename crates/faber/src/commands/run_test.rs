@@ -105,9 +105,9 @@ fn route_selection_cli_flag_overrides_manifest() {
     let dir = temp_dir("device-cli-overrides-manifest");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, Some("metal"));
-    let args = run_args(dir.to_path_buf(), Some(DeviceChoice::Auto));
+    let args = run_args(dir.to_path_buf(), Some(DeviceChoice::Cpu));
     let selection = resolve_route_selection(&args, &dir).expect("resolves");
-    assert_eq!(selection, DeviceSelection::Auto);
+    assert_eq!(selection, DeviceSelection::Cpu);
 }
 
 #[test]
@@ -121,22 +121,44 @@ fn route_selection_manifest_used_when_no_cli_flag() {
 }
 
 #[test]
-fn route_selection_defaults_to_auto_without_manifest_key() {
-    let dir = temp_dir("device-default-auto");
+fn route_selection_defaults_to_cpu_without_manifest_key() {
+    let dir = temp_dir("device-default-cpu");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, None);
     let args = run_args(dir.to_path_buf(), None);
     let selection = resolve_route_selection(&args, &dir).expect("resolves");
-    assert_eq!(selection, DeviceSelection::Auto);
+    assert_eq!(selection, DeviceSelection::Cpu);
 }
 
 #[test]
-fn route_selection_defaults_to_auto_without_manifest() {
+fn route_selection_defaults_to_cpu_without_manifest() {
     let dir = temp_dir("device-no-manifest");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     let args = run_args(dir.to_path_buf(), None);
     let selection = resolve_route_selection(&args, &dir).expect("resolves");
-    assert_eq!(selection, DeviceSelection::Auto);
+    assert_eq!(selection, DeviceSelection::Cpu);
+}
+
+#[test]
+fn route_selection_rejects_retired_auto_manifest_device() {
+    let dir = temp_dir("device-auto-manifest");
+    std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
+    write_manifest(&dir, Some("auto"));
+    let args = run_args(dir.to_path_buf(), None);
+    let err = resolve_route_selection(&args, &dir).expect_err("retired auto must fail closed");
+    assert!(err.args.contains(&DiagnosticArg::new("device", "auto")));
+    assert!(
+        err.args
+            .contains(&DiagnosticArg::new("key", "device.device"))
+    );
+    assert!(
+        err.message.contains("cpu")
+            && err.message.contains("metal")
+            && err.message.contains("cuda")
+            && err.message.contains("amd"),
+        "expected supported devices in diagnostic: {}",
+        err.message
+    );
 }
 
 #[test]
@@ -160,9 +182,9 @@ fn route_selection_invalid_manifest_with_cli_flag_is_ignored() {
     let dir = temp_dir("device-cli-overrides-invalid-manifest");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, Some("rocm"));
-    let args = run_args(dir.to_path_buf(), Some(DeviceChoice::Auto));
+    let args = run_args(dir.to_path_buf(), Some(DeviceChoice::Cpu));
     let selection = resolve_route_selection(&args, &dir).expect("CLI flag wins");
-    assert_eq!(selection, DeviceSelection::Auto);
+    assert_eq!(selection, DeviceSelection::Cpu);
 }
 
 #[test]
@@ -284,23 +306,16 @@ fn route_selection_allows_stats_with_explicit_device() {
 }
 
 #[test]
-fn route_selection_allows_stats_with_auto_or_absent_device() {
-    let dir = temp_dir("stats-auto-allowed");
+fn route_selection_allows_stats_with_absent_cpu_or_interpreter_device() {
+    let dir = temp_dir("stats-cpu-allowed");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, None);
-
-    let mut auto_args = run_args(dir.to_path_buf(), Some(DeviceChoice::Auto));
-    auto_args.stats = true;
-    assert_eq!(
-        resolve_route_selection(&auto_args, &dir).expect("auto stays on the CPU route"),
-        DeviceSelection::Auto
-    );
 
     let mut manifest_args = run_args(dir.to_path_buf(), None);
     manifest_args.stats = true;
     assert_eq!(
-        resolve_route_selection(&manifest_args, &dir).expect("absent device resolves"),
-        DeviceSelection::Auto
+        resolve_route_selection(&manifest_args, &dir).expect("absent device resolves to cpu"),
+        DeviceSelection::Cpu
     );
 
     // `cpu` runs the interpreter the meter measures, so stats are allowed.
@@ -402,7 +417,7 @@ fn run_partitions_pass_on_the_cpu_route_and_shape_the_device() {
 }
 
 #[test]
-fn run_partitions_pass_on_the_cuda_route_and_still_refuse_auto() {
+fn run_partitions_pass_on_the_cuda_and_default_cpu_routes() {
     let dir = temp_dir("partitions-cuda-route");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, None);
@@ -413,14 +428,12 @@ fn run_partitions_pass_on_the_cuda_route_and_still_refuse_auto() {
         DeviceSelection::Cuda
     );
     assert_eq!(cpu_device_shape(&args, None).partitions.get(), 2);
-    // `auto` is not a spanning selection: the flag is refused, not ignored.
-    let mut auto = run_args(dir.to_path_buf(), Some(DeviceChoice::Auto));
-    auto.partitions = Some(2);
-    let err = resolve_route_selection(&auto, &dir).expect_err("auto refuses --partitions");
-    assert_eq!(err.diagnostic_id, Some(DiagnosticId::PackageBuildFailed));
-    assert!(
-        err.args
-            .contains(&DiagnosticArg::new("issue", "E_PARTITIONS_REQUIRES_CPU"))
+    // Omitted `--device` defaults explicitly to `cpu`, which supports spanning.
+    let mut default_cpu = run_args(dir.to_path_buf(), None);
+    default_cpu.partitions = Some(2);
+    assert_eq!(
+        resolve_route_selection(&default_cpu, &dir).expect("omitted device defaults to cpu"),
+        DeviceSelection::Cpu
     );
 }
 

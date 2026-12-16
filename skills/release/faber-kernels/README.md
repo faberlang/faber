@@ -338,6 +338,6 @@ The second launch reads the first launch's result without a round trip through t
 | How do I write the output? | a `mut` tensor parameter marked `mut` at the call, or a returned value; never `←` onto a parameter (`E1561`) |
 | Are kernel numbers host numbers? | no: host expressions round once at the store, kernel operations round per operation |
 | How do I trade exactness for speed? | the tier word: default, `relaxed`, `unsafe`; `--safe` and `--deterministic` verify |
-| Which device runs it? | `--device` or `[device]`; explicit requests fail closed, `auto` is GPU-only |
+| Which device runs it? | `--device` or `[device]`; defaults to `cpu`, explicit GPU requests fail closed |
 
 See `faber explain` for each form, the numerics paper for the full rationale behind per-operation rounding, and the types chapter for the numeric store policies that kernels share with the host.

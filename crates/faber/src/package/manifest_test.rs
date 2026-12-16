@@ -35,7 +35,6 @@ fn absent_device_key_is_none() {
 #[test]
 fn valid_device_spellings_parse() {
     for (spelling, expected) in [
-        ("auto", DeviceChoice::Auto),
         ("interpreter", DeviceChoice::Interpreter),
         ("cpu", DeviceChoice::Cpu),
         ("metal", DeviceChoice::Metal),
@@ -46,6 +45,10 @@ fn valid_device_spellings_parse() {
             manifest_device_choice(Some(spelling), Path::new("faber.toml")).expect("parses");
         assert_eq!(result, Some(expected), "spelling {spelling}");
     }
+    let err = manifest_device_choice(Some("auto"), Path::new("faber.toml"))
+        .expect_err("retired auto must fail closed");
+    assert_package_issue(&err, "package_device_unsupported");
+    assert!(err.args.contains(&DiagnosticArg::new("device", "auto")));
 }
 
 #[test]
@@ -165,7 +168,7 @@ fn invalid_threads_fail_closed_with_issue() {
 
 #[test]
 fn threads_beside_a_non_cpu_device_fail_closed() {
-    for device in ["auto", "interpreter", "metal", "cuda", "amd"] {
+    for device in ["interpreter", "metal", "cuda", "amd"] {
         let body = format!("device = \"{device}\"\nthreads = 2\n");
         let err = manifest_device_threads(&device_table(&body), Path::new("faber.toml"))
             .expect_err("threads with a non-cpu device must fail closed");
@@ -345,7 +348,7 @@ fn emitted_host_threads_resolve_flag_then_manifest_then_runtime_default() {
 #[test]
 fn manifest_threads_apply_only_on_the_cpu_device() {
     let dir = threads_package("interpreter", "threads = 4\n");
-    for selection in [DeviceSelection::Interpreter, DeviceSelection::Auto] {
+    for selection in [DeviceSelection::Interpreter, DeviceSelection::Metal] {
         assert_eq!(
             resolve_cpu_threads(None, selection, &dir).expect("resolves"),
             None,

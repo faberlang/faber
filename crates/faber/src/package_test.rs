@@ -619,7 +619,7 @@ steps = {value}
 fn manifest_without_device_steps_reads() {
     let dir = test_temp_dir("device-steps-absent");
     let manifest_path = dir.join("faber.toml");
-    fs::write(&manifest_path, "[package]\nname = \"device-steps-absent\"\n[paths]\nentry = \"main.fab\"\n[device]\ndevice = \"auto\"\n").expect("write manifest");
+    fs::write(&manifest_path, "[package]\nname = \"device-steps-absent\"\n[paths]\nentry = \"main.fab\"\n[device]\ndevice = \"cpu\"\n").expect("write manifest");
     let manifest = read_manifest(&manifest_path).expect("read manifest");
     validate_manifest(&manifest, &manifest_path).expect("manifest validates");
     assert!(manifest.device.steps.is_none());

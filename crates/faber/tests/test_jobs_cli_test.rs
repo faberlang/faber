@@ -209,8 +209,8 @@ fn faber_test_shared_jit_handles_host_tensor_cases_in_serial_and_parallel() {
     .expect("write source");
 
     for args in [
-        vec!["test", "--no-package", "--device", "auto", "-j", "1"],
-        vec!["test", "--no-package", "--device", "auto", "-j", "4"],
+        vec!["test", "--no-package", "-j", "1"],
+        vec!["test", "--no-package", "-j", "4"],
     ] {
         let output = faber()
             .args(&args)
@@ -238,21 +238,14 @@ fn faber_test_shared_jit_isolates_refused_case_from_valid_siblings() {
         &src,
         concat!(
             "+++ toml\nlocale = \"en\"\n\n+++ faber\n",
-            "@ public\n",
-            "kernel bump<size N>(tensor<f32, [N]> qs, mut tensor<i32, [N]> cells) → void {\n",
-            "    for from qs at [i] thread lane let q {\n",
-            "        cells[[i]] ← q ↦ i32 via floor ⊥ 0\n",
-            "    }\n",
-            "}\n",
+            "import from \"norma:random\" random\n",
             "test \"valid_one\" {\n",
             "    assert 1 + 1 ≡ 2\n",
             "}\n",
-            "test \"refused_kernel_under_auto\" {\n",
-            "    let list<f32, [2]> vals ← [1.0, 2.0]\n",
-            "    let tensor<f32, [2]> qs ← vals ↦ tensor<f32, [2]>\n",
-            "    mut tensor<i32, [2]> cells ← ti32[2] {}\n",
-            "    bump(qs, mut cells)\n",
-            "    assert cells[[0]] ≡ 1\n",
+            "test \"refused_random_on_jit\" {\n",
+            "    random.seed(7)\n",
+            "    let int drawn ← random.random_int(1, 9)\n",
+            "    assert drawn ≽ 1\n",
             "}\n",
             "test \"valid_two\" {\n",
             "    assert 2 + 2 ≡ 4\n",
@@ -265,7 +258,7 @@ fn faber_test_shared_jit_isolates_refused_case_from_valid_siblings() {
     .expect("write source");
 
     let output = faber()
-        .args(["test", "--no-package", "--device", "auto", "-j", "4"])
+        .args(["test", "--no-package", "-j", "4"])
         .arg(&src)
         .output()
         .expect("run refusal isolation");
@@ -276,6 +269,6 @@ fn faber_test_shared_jit_isolates_refused_case_from_valid_siblings() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         stdout.contains("3 passed; 0 failed; 1 blocked; 0 skipped"),
-        "valid siblings must still pass while the kernel case is blocked:\n{stdout}"
+        "valid siblings must still pass while the refused case is blocked:\n{stdout}"
     );
 }

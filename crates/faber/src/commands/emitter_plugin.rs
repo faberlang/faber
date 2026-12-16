@@ -1681,13 +1681,15 @@ pub(crate) fn dispatch_external_run(target: &str, args: &crate::cli::RunArgs, in
         ));
     }
     #[cfg(feature = "run")]
-    if faber_cli::package::resolve_device_selection(None, input).unwrap_or_else(|diagnostic| {
-        eprintln!(
-            "error: {}",
-            radix::module::diagnostics::render_plain(&diagnostic)
-        );
-        std::process::exit(faber_cli::exit_status::DATA_ERROR)
-    }) != radix::program::mir::DeviceSelection::Auto
+    if faber_cli::package::resolve_manifest_device_selection(input)
+        .unwrap_or_else(|diagnostic| {
+            eprintln!(
+                "error: {}",
+                radix::module::diagnostics::render_plain(&diagnostic)
+            );
+            std::process::exit(faber_cli::exit_status::DATA_ERROR)
+        })
+        .is_some()
     {
         refuse(&format!(
             "external {label} run cannot honor manifest device selection"

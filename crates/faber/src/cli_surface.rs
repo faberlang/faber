@@ -588,7 +588,7 @@ pub struct RunArgs {
     #[command(flatten)]
     pub source: SourcePolicyArgs,
 
-    /// Device selection for programs with kernels: `auto`, `cpu`, `metal`, `cuda`, or `amd`.
+    /// Device selection for programs with kernels: `cpu` (default), `metal`, `cuda`, `amd`, or `interpreter`.
     #[arg(long = "device", value_enum, value_name = "DEVICE")]
     pub device: Option<DeviceChoice>,
 
@@ -710,11 +710,10 @@ pub struct TestArgs {
     pub source: SourcePolicyArgs,
 
     /// Device selection. Every case runs on the Cranelift JIT, in its own
-    /// process. `cpu` dispatches its kernels through a CPU device session, as
-    /// `faber run --device cpu` does; `auto` opens none and refuses a case that
-    /// reaches a kernel by name. `interpreter` and the GPU devices
-    /// are refused before a test runs; `--list` executes nothing and needs no
-    /// device.
+    /// process. Defaults to `cpu`, which dispatches kernels through a CPU
+    /// device session, as `faber run --device cpu` does. `interpreter` and
+    /// GPU devices are refused before a test runs; `--list` executes nothing
+    /// and needs no device.
     #[arg(long = "device", value_enum, value_name = "DEVICE")]
     pub device: Option<DeviceChoice>,
 
