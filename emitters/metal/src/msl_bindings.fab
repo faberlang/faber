@@ -28,6 +28,7 @@ class StageSchema {
     let map<string, FieldLayout> record_fields
     let map<string, msl_types.ValueType> privates
     let map<string, msl_types.ValueType> scratches
+    let bool uses_decimal
 }
 
 @ public {}
@@ -130,7 +131,41 @@ fn align_up(int offset, int align) → int {
     return when rem ≡ 0 then offset else offset + (align - rem)
 }
 
-fn decode_buffer_param(sexp.Tree tree, program.Param p, mut map<string, msl_types.ValueType> buffers, mut map<string, bool> packed_buffers) → void ⇥ protocol.EmitError {
+fn record_has_decimal(sexp.Tree tree, int type_node) → bool ⇥ protocol.EmitError {
+    mut _ info ← program.TypeInfo { kind ← "", scalar ← "", width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
+
+    do {
+        info ← program.decode_type(tree, type_node)
+    }
+    catch err {
+        let _ ? ← err
+        throw protocol.refusal("kir", "metal_invalid_type", "Record", "failed to decode KIR record layout")
+    }
+
+    for from info.fields let field {
+        let msl_types.ValueType fvt ← msl_types.decode_value_type(tree, field.type_node)
+
+        if fvt.kind ≡ "Decimal128" {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn value_type_uses_decimal(sexp.Tree tree, msl_types.ValueType vt) → bool ⇥ protocol.EmitError {
+    if vt.kind ≡ "Decimal128" {
+        return true
+    }
+
+    if vt.kind ≡ "Record" {
+        return record_has_decimal(tree, vt.type_node)
+    }
+
+    return false
+}
+
+fn decode_buffer_param(sexp.Tree tree, program.Param p, mut map<string, msl_types.ValueType> buffers, mut map<string, bool> packed_buffers) → bool ⇥ protocol.EmitError {
     mut _ elem ← program.ElementType { kind ← "", type_node ← -1, bits ← 0, block ← 0 }
 
     do {
@@ -142,20 +177,21 @@ fn decode_buffer_param(sexp.Tree tree, program.Param p, mut map<string, msl_type
     }
 
     if elem.kind ≡ "Value" {
-        buffers.put(p.name, msl_types.decode_value_type(tree, elem.type_node))
-        return
+        let msl_types.ValueType vt ← msl_types.decode_value_type(tree, elem.type_node)
+        buffers.put(p.name, vt)
+        return value_type_uses_decimal(tree, vt)
     }
 
     if elem.kind ≡ "Packed" {
         packed_buffers.put(p.name, true)
         buffers.put(p.name, msl_types.scalar_type("U8"))
-        return
+        return false
     }
 
     throw protocol.not_yet(elem.kind, "metal printer: buffer element kind `§` is not implemented"(elem.kind))
 }
 
-fn decode_record_fields(sexp.Tree tree, string param_name, int type_node, mut map<string, FieldLayout> out) → void ⇥ protocol.EmitError {
+fn decode_record_fields(sexp.Tree tree, string param_name, int type_node, mut map<string, FieldLayout> out) → bool ⇥ protocol.EmitError {
     mut _ info ← program.TypeInfo { kind ← "", scalar ← "", width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
 
     do {
@@ -166,10 +202,19 @@ fn decode_record_fields(sexp.Tree tree, string param_name, int type_node, mut ma
         throw protocol.refusal("kir", "metal_invalid_type", "Record", "failed to decode record scalar parameter")
     }
 
+    mut bool has_dec ← false
+
     for from info.fields let field {
         let msl_types.ValueType fvt ← msl_types.decode_value_type(tree, field.type_node)
+
+        if fvt.kind ≡ "Decimal128" {
+            has_dec ← true
+        }
+
         out.put("§{p}.§{f}"(p: param_name, f: field.name), FieldLayout { offset ← field.offset, value_type ← fvt })
     }
+
+    return has_dec
 }
 
 @ public {}
@@ -180,16 +225,21 @@ fn decode_stage_schema(program.Program prog, program.Stage stage) → StageSchem
     mut map<string, FieldLayout> record_fields ← empty
     mut map<string, msl_types.ValueType> privates ← empty
     mut map<string, msl_types.ValueType> scratches ← empty
+    mut bool uses_decimal ← false
 
     for from stage.work.params let p {
         if p.kind ≡ "Buffer" {
-            decode_buffer_param(prog.tree, p, mut buffers, mut packed_buffers)
+            if decode_buffer_param(prog.tree, p, mut buffers, mut packed_buffers) {
+                uses_decimal ← true
+            }
         }
         elif p.kind ≡ "Scalar" {
             let msl_types.ValueType vt ← msl_types.decode_value_type(prog.tree, p.type_node)
 
             if vt.kind ≡ "Record" {
-                decode_record_fields(prog.tree, p.name, p.type_node, mut record_fields)
+                if decode_record_fields(prog.tree, p.name, p.type_node, mut record_fields) {
+                    uses_decimal ← true
+                }
             }
             else {
                 require vt.kind ≡ "Scalar" throw protocol.not_yet(vt.kind, "metal printer: scalar parameter type `§` is not implemented"(vt.kind))
@@ -199,14 +249,24 @@ fn decode_stage_schema(program.Program prog, program.Stage stage) → StageSchem
     }
 
     for from stage.work.private_arrays let arr {
-        privates.put(arr.name, msl_types.decode_value_type(prog.tree, arr.type_node))
+        let msl_types.ValueType vt ← msl_types.decode_value_type(prog.tree, arr.type_node)
+        privates.put(arr.name, vt)
+
+        if value_type_uses_decimal(prog.tree, vt) {
+            uses_decimal ← true
+        }
     }
 
     for from prog.scratch let sc {
-        scratches.put(sc.name, msl_types.decode_value_type(prog.tree, sc.type_node))
+        let msl_types.ValueType vt ← msl_types.decode_value_type(prog.tree, sc.type_node)
+        scratches.put(sc.name, vt)
+
+        if value_type_uses_decimal(prog.tree, vt) {
+            uses_decimal ← true
+        }
     }
 
-    return StageSchema { buffers ← buffers, packed_buffers ← packed_buffers, scalars ← scalars, record_fields ← record_fields, privates ← privates, scratches ← scratches }
+    return StageSchema { buffers ← buffers, packed_buffers ← packed_buffers, scalars ← scalars, record_fields ← record_fields, privates ← privates, scratches ← scratches, uses_decimal ← uses_decimal }
 }
 
 fn find_constants_block_name(list<program.Param> params) → string {

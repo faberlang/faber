@@ -20,6 +20,7 @@ import from "./msl_writer"
 import from "./msl_policy"
 import from "./msl_expr"
 import from "./msl_math"
+import from "./msl_decimal"
 
 @ public {}
 class PrintedStage {
@@ -165,6 +166,16 @@ fn emit_store(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ protocol.E
     if dst_vt.kind ≡ "Record" {
         em.flush_pre()
         em.line("§{base}[§{idx}] = §{val};"(base: base, idx: idx, val: val))
+        return
+    }
+
+    if dst_vt.kind ≡ "Decimal128" {
+        let string tmp ← em.tmp()
+        em.flush_pre()
+        em.line("const kir_dec128 §{tmp} = §{val};"(tmp: tmp, val: val))
+        em.fault_guard("(§.bad != 0u)"(tmp))
+        em.flush_pre()
+        em.line("§{base}[§{idx}] = §{tmp};"(base: base, idx: idx, tmp: tmp))
         return
     }
 
@@ -324,7 +335,17 @@ fn emit_stage(program.Program prog, program.Stage stage, string entry_name, int 
 
     em.lines.append("}\n")
     let _ spec ← record.StageSpec { entry ← entry_name, bindings ← ctx.bindings, no_buffer_reads ← checker.stage_has_no_buffer_reads(decoded) }
-    mut list<msl_helpers.HelperBlock> helpers ← msl_helpers.collect_standard_helpers(ctx.record_helpers, em.helpers)
+    mut list<msl_helpers.HelperBlock> helpers ← empty
+
+    if typing.uses_decimal or em.helpers.has("decimal128_type") {
+        helpers.append(msl_decimal.decimal_type_helper())
+    }
+
+    for from msl_helpers.collect_standard_helpers(ctx.record_helpers, em.helpers) let hb {
+        helpers.append(hb)
+    }
+
     msl_math.collect_math_helpers(em.helpers, mut helpers)
+    msl_decimal.collect_decimal_helpers(em.helpers, mut helpers)
     return PrintedStage { entry ← entry_name, msl_body ← em.lines.join("\n"), spec ← spec, helpers ← helpers }
 }

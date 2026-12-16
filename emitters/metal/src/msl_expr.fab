@@ -10,6 +10,7 @@ import from "./msl_bindings"
 import from "./msl_writer"
 import from "./msl_policy"
 import from "./msl_math"
+import from "./msl_decimal"
 
 fn axis_field(string axis) → string ⇥ protocol.EmitError {
     switch axis {
@@ -514,6 +515,17 @@ fn emit_convert(mut msl_writer.Emitter em, body.Node node) → string ⇥ protoc
     return msl_policy.apply_policy(mut em, req)
 }
 
+fn emit_decimal_expr(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.EmitError {
+    mut list<string> args ← empty
+
+    for from node.children let cid {
+        args.append(emit(mut em, cid))
+    }
+
+    let string arg0_sc ← when node.children.length() ≻ 0 then em.node_type(node.children[0]).scalar else ""
+    return msl_decimal.emit_decimal(mut em, node, args, arg0_sc)
+}
+
 fn emit_special(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.EmitError {
     switch node.kind {
         case "PackedLoad" {
@@ -530,6 +542,9 @@ fn emit_special(mut msl_writer.Emitter em, body.Node node) → string ⇥ protoc
         }
         case "IntDot" {
             return emit_int_dot(mut em, node)
+        }
+        case "Decimal" {
+            return emit_decimal_expr(mut em, node)
         }
         default {
             throw protocol.not_yet(node.kind, "metal printer: expression `§` is not implemented yet"(node.kind))

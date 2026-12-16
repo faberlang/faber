@@ -14,6 +14,7 @@ class StageAnalysis {
     let map<int, msl_types.ValueType> var_types
     let map<string, bool> used_scratch
     let bool needs_fault
+    let bool uses_decimal
 }
 
 fn unknown_type() → msl_types.ValueType {
@@ -28,6 +29,7 @@ class TypeChecker {
     mut map<int, msl_types.ValueType> var_types
     mut map<string, bool> used_scratch
     mut bool needs_fault
+    mut bool uses_decimal
 
     fn place(int id) → msl_types.ValueType ⇥ protocol.EmitError {
         let body.Node node ← self.decoded.nodes[id]
@@ -133,6 +135,24 @@ class TypeChecker {
         return fl.value_type
     }
 
+    fn decimal_expr(body.Node node) → msl_types.ValueType ⇥ protocol.EmitError {
+        self.uses_decimal ← true
+
+        for from node.children let cid {
+            let _ ? ← self.expr(cid)
+        }
+
+        if node.op ≡ "Compare" or node.op ≡ "IsBad" {
+            return msl_types.scalar_type("Bool")
+        }
+
+        if node.op ≡ "Mantissa" {
+            return msl_types.scalar_type(node.ty)
+        }
+
+        return msl_types.decimal_type()
+    }
+
     fn special_expr(body.Node node) → msl_types.ValueType ⇥ protocol.EmitError {
         switch node.kind {
             case "PackedLoad" {
@@ -151,6 +171,9 @@ class TypeChecker {
             case "FloatToBits" {
                 let _ ? ← self.expr(node.children[0])
                 return msl_types.scalar_type("U32")
+            }
+            case "Decimal" {
+                return self.decimal_expr(node)
             }
             default {
                 throw protocol.not_yet(node.kind, "metal printer: expression `§` is not implemented yet"(node.kind))
@@ -292,7 +315,13 @@ class TypeChecker {
                 self.var_types.put(node.var, self.expr(node.children[0]))
             }
             case "Var" {
-                self.var_types.put(node.var, msl_types.decode_value_type(self.tree, node.type_node))
+                let msl_types.ValueType vt ← msl_types.decode_value_type(self.tree, node.type_node)
+
+                if vt.kind ≡ "Decimal128" {
+                    self.uses_decimal ← true
+                }
+
+                self.var_types.put(node.var, vt)
             }
             case "Assign" {
                 let _ ? ← self.expr(node.children[0])
@@ -300,10 +329,10 @@ class TypeChecker {
             case "Store" {
                 let int place_id ← node.children[0]
                 reject self.is_packed_place(place_id) throw protocol.refusal("kir", "metal_packed_plain_store", "Store", "metal printer: plain Store cannot write a packed buffer")
-                let _ ? ← self.place(place_id)
+                let msl_types.ValueType dst_vt ← self.place(place_id)
                 let _ ? ← self.expr(node.children[1])
 
-                if node.policy ≡ "Trapping" {
+                if node.policy ≡ "Trapping" or dst_vt.kind ≡ "Decimal128" {
                     self.needs_fault ← true
                 }
             }
@@ -349,11 +378,11 @@ fn analyze_stage(sexp.Tree tree, msl_bindings.StageSchema schema, body.Body deco
         node_types.append(unknown_type())
     }
 
-    mut _ checker ← TypeChecker { tree ← tree, decoded ← decoded, schema ← schema, node_types ← node_types, var_types ← empty, used_scratch ← empty, needs_fault ← false }
+    mut _ checker ← TypeChecker { tree ← tree, decoded ← decoded, schema ← schema, node_types ← node_types, var_types ← empty, used_scratch ← empty, needs_fault ← false, uses_decimal ← schema.uses_decimal }
 
     for from decoded.roots let stmt_id {
         checker.stmt(stmt_id)
     }
 
-    return StageAnalysis { node_types ← checker.node_types, var_types ← checker.var_types, used_scratch ← checker.used_scratch, needs_fault ← checker.needs_fault }
+    return StageAnalysis { node_types ← checker.node_types, var_types ← checker.var_types, used_scratch ← checker.used_scratch, needs_fault ← checker.needs_fault, uses_decimal ← checker.uses_decimal }
 }

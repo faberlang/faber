@@ -1,0 +1,158 @@
+# Exact 128-bit fixed-point decimal (`d64` / `Decimal128`) MSL helpers and lowering for `faber-emit-metal`.
+#
+# Public import: import from "./msl_decimal" let msl_decimal
+# Depends on: norma:kir/body, ./protocol, ./msl_helpers, ./msl_writer
+#
+# Emits three on-demand, `#ifndef`-guarded helper blocks registered through the
+# shared `HelperBlock` pipeline so non-decimal programs carry zero preamble and
+# batched `--json --module` output deduplicates each helper once:
+#   - `KIR_HELPER_DECIMAL128_TYPE` (emitted before record structs)
+#   - `KIR_HELPER_DECIMAL128_CORE` (128-bit arithmetic, scaling, compare, store, to_int)
+#   - `KIR_HELPER_DECIMAL128_SQRT` (exact 384-bit / 256-bit integer square root)
+import from "norma:kir/body"
+import from "./protocol"
+import from "./msl_helpers"
+import from "./msl_writer"
+
+@ public {}
+fn decimal_type_helper() → msl_helpers.HelperBlock {
+    return msl_helpers.HelperBlock { key ← "KIR_HELPER_DECIMAL128_TYPE", code ← «#ifndef KIR_HELPER_DECIMAL128_TYPE↵#define KIR_HELPER_DECIMAL128_TYPE↵struct alignas(8) kir_dec128 {↵    ulong lo;↵    ulong hi;↵    uint scale;↵    uint bad;↵};↵#endif» }
+}
+
+fn decimal_core_helper() → msl_helpers.HelperBlock {
+    return msl_helpers.HelperBlock { key ← "KIR_HELPER_DECIMAL128_CORE", code ← «#ifndef KIR_HELPER_DECIMAL128_CORE↵#define KIR_HELPER_DECIMAL128_CORE↵struct kir_u128 {↵    ulong lo;↵    ulong hi;↵};↵static inline kir_u128 kir_u128_add(kir_u128 a, kir_u128 b) {↵    ulong lo = a.lo + b.lo;↵    ulong c = (lo < a.lo) ? 1ul : 0ul;↵    return { lo, a.hi + b.hi + c };↵}↵static inline kir_u128 kir_u128_sub(kir_u128 a, kir_u128 b) {↵    ulong br = (a.lo < b.lo) ? 1ul : 0ul;↵    return { a.lo - b.lo, a.hi - b.hi - br };↵}↵static inline kir_u128 kir_u128_neg(kir_u128 a) {↵    ulong lo = 0ul - a.lo;↵    ulong hi = 0ul - a.hi - ((a.lo != 0ul) ? 1ul : 0ul);↵    return { lo, hi };↵}↵static inline bool kir_u128_is_neg(kir_u128 a) {↵    return (a.hi >> 63u) != 0ul;↵}↵static inline bool kir_u128_is_zero(kir_u128 a) {↵    return a.lo == 0ul && a.hi == 0ul;↵}↵static inline bool kir_u128_is_min(kir_u128 a) {↵    return a.lo == 0ul && a.hi == 0x8000000000000000ul;↵}↵static inline kir_u128 kir_u128_abs(kir_u128 a) {↵    return kir_u128_is_neg(a) ? kir_u128_neg(a) : a;↵}↵static inline int kir_u128_ucmp(kir_u128 a, kir_u128 b) {↵    if (a.hi != b.hi) { return (a.hi < b.hi) ? -1 : 1; }↵    if (a.lo != b.lo) { return (a.lo < b.lo) ? -1 : 1; }↵    return 0;↵}↵static inline int kir_u128_scmp(kir_u128 a, kir_u128 b) {↵    long ah = as_type<long>(a.hi);↵    long bh = as_type<long>(b.hi);↵    if (ah != bh) { return (ah < bh) ? -1 : 1; }↵    if (a.lo != b.lo) { return (a.lo < b.lo) ? -1 : 1; }↵    return 0;↵}↵static inline bool kir_i128_add_checked(kir_u128 a, kir_u128 b, thread kir_u128& out) {↵    out = kir_u128_add(a, b);↵    bool sa = kir_u128_is_neg(a);↵    bool sb = kir_u128_is_neg(b);↵    bool sr = kir_u128_is_neg(out);↵    return !(sa == sb && sa != sr);↵}↵static inline bool kir_i128_sub_checked(kir_u128 a, kir_u128 b, thread kir_u128& out) {↵    out = kir_u128_sub(a, b);↵    bool sa = kir_u128_is_neg(a);↵    bool sb = kir_u128_is_neg(b);↵    bool sr = kir_u128_is_neg(out);↵    return !(sa != sb && sa != sr);↵}↵static inline bool kir_u128_mul_checked(kir_u128 a, kir_u128 b, thread kir_u128& out) {↵    if (a.hi != 0ul && b.hi != 0ul) { return false; }↵    ulong p0_lo = a.lo * b.lo;↵    ulong p0_hi = mulhi(a.lo, b.lo);↵    ulong c1_lo = a.hi * b.lo;↵    ulong c1_hi = mulhi(a.hi, b.lo);↵    ulong c2_lo = a.lo * b.hi;↵    ulong c2_hi = mulhi(a.lo, b.hi);↵    if (c1_hi != 0ul || c2_hi != 0ul) { return false; }↵    ulong hi1 = p0_hi + c1_lo;↵    if (hi1 < p0_hi) { return false; }↵    ulong hi2 = hi1 + c2_lo;↵    if (hi2 < hi1) { return false; }↵    out = { p0_lo, hi2 };↵    return true;↵}↵static inline bool kir_i128_mul_checked(kir_u128 a, kir_u128 b, thread kir_u128& out) {↵    bool neg = kir_u128_is_neg(a) != kir_u128_is_neg(b);↵    kir_u128 ua = kir_u128_abs(a);↵    kir_u128 ub = kir_u128_abs(b);↵    kir_u128 mag;↵    if (!kir_u128_mul_checked(ua, ub, mag)) { return false; }↵    if (neg) {↵        if (mag.hi > 0x8000000000000000ul || (mag.hi == 0x8000000000000000ul && mag.lo != 0ul)) { return false; }↵        out = kir_u128_neg(mag);↵        return true;↵    }↵    if (mag.hi >= 0x8000000000000000ul) { return false; }↵    out = mag;↵    return true;↵}↵static inline kir_u128 kir_u128_divmod(kir_u128 n, kir_u128 d, thread kir_u128& rem) {↵    kir_u128 q = { 0ul, 0ul };↵    kir_u128 r = { 0ul, 0ul };↵    for (int i = 127; i >= 0; --i) {↵        ulong bit = (i >= 64) ? ((n.hi >> static_cast<uint>(i - 64)) & 1ul) : ((n.lo >> static_cast<uint>(i)) & 1ul);↵        r.hi = (r.hi << 1u) | (r.lo >> 63u);↵        r.lo = (r.lo << 1u) | bit;↵        if (kir_u128_ucmp(r, d) >= 0) {↵            r = kir_u128_sub(r, d);↵            if (i >= 64) { q.hi |= (1ul << static_cast<uint>(i - 64)); }↵            else { q.lo |= (1ul << static_cast<uint>(i)); }↵        }↵    }↵    rem = r;↵    return q;↵}↵static inline kir_u128 kir_u128_divmod10(kir_u128 n, thread uint& rem) {↵    ulong r = 0ul;↵    uint w3 = static_cast<uint>(n.hi >> 32u); ulong v3 = (r << 32u) | w3; uint q3 = static_cast<uint>(v3 / 10ul); r = v3 % 10ul;↵    uint w2 = static_cast<uint>(n.hi & 0xfffffffful); ulong v2 = (r << 32u) | w2; uint q2 = static_cast<uint>(v2 / 10ul); r = v2 % 10ul;↵    uint w1 = static_cast<uint>(n.lo >> 32u); ulong v1 = (r << 32u) | w1; uint q1 = static_cast<uint>(v1 / 10ul); r = v1 % 10ul;↵    uint w0 = static_cast<uint>(n.lo & 0xfffffffful); ulong v0 = (r << 32u) | w0; uint q0 = static_cast<uint>(v0 / 10ul); r = v0 % 10ul;↵    rem = static_cast<uint>(r);↵    return { (static_cast<ulong>(q1) << 32u) | q0, (static_cast<ulong>(q3) << 32u) | q2 };↵}↵static inline kir_u128 kir_u128_pow10(uint k) {↵    kir_u128 p = { 1ul, 0ul };↵    for (uint i = 0u; i < k; ++i) {↵        ulong lo = p.lo * 10ul;↵        ulong hi = p.hi * 10ul + mulhi(p.lo, 10ul);↵        p = { lo, hi };↵    }↵    return p;↵}↵static inline kir_dec128 kir_dec_bad(uint scale) {↵    return { 0ul, 0ul, scale, 1u };↵}↵static inline kir_dec128 kir_dec_ok(kir_u128 v, uint scale) {↵    return { v.lo, v.hi, scale, 0u };↵}↵static inline kir_dec128 kir_dec_mulk(kir_dec128 a, uint k) {↵    uint scale = a.scale + k;↵    if (scale < a.scale) { return kir_dec_bad(0xffffffffu); }↵    kir_u128 av = { a.lo, a.hi };↵    if (kir_u128_is_zero(av)) { return { 0ul, 0ul, scale, a.bad }; }↵    if (k > 38u) { return { a.lo, a.hi, scale, 1u }; }↵    kir_u128 p = kir_u128_pow10(k);↵    kir_u128 out;↵    if (!kir_i128_mul_checked(av, p, out)) { return { a.lo, a.hi, scale, 1u }; }↵    return { out.lo, out.hi, scale, a.bad };↵}↵static inline kir_dec128 kir_dec_normalize(kir_dec128 a) {↵    if (a.bad != 0u || a.scale <= 8u) { return a; }↵    kir_u128 v = { a.lo, a.hi };↵    if (kir_u128_is_zero(v)) { return { 0ul, 0ul, 8u, 0u }; }↵    bool neg = kir_u128_is_neg(v);↵    kir_u128 mag = neg ? kir_u128_neg(v) : v;↵    uint scale = a.scale;↵    while (scale > 8u) {↵        uint rem = 0u;↵        kir_u128 q = kir_u128_divmod10(mag, rem);↵        if (rem != 0u) { break; }↵        mag = q;↵        scale -= 1u;↵    }↵    kir_u128 res = neg ? kir_u128_neg(mag) : mag;↵    return kir_dec_ok(res, scale);↵}↵static inline bool kir_dec_round_half_even(bool neg, kir_u128 q, kir_u128 r, kir_u128 d, thread kir_u128& out) {↵    if (!kir_u128_is_zero(r)) {↵        kir_u128 rest = kir_u128_sub(d, r);↵        int cmp = kir_u128_ucmp(r, rest);↵        if (cmp > 0 || (cmp == 0 && (q.lo & 1ul) != 0ul)) {↵            kir_u128 inc = kir_u128_add(q, { 1ul, 0ul });↵            if (inc.hi < q.hi || (inc.hi == q.hi && inc.lo < q.lo)) { return false; }↵            q = inc;↵        }↵    }↵    if (neg) {↵        if (q.hi > 0x8000000000000000ul || (q.hi == 0x8000000000000000ul && q.lo != 0ul)) { return false; }↵        out = kir_u128_neg(q);↵        return true;↵    }↵    if (q.hi >= 0x8000000000000000ul) { return false; }↵    out = q;↵    return true;↵}↵static inline kir_dec128 kir_dec_widen(long stored) {↵    ulong lo = as_type<ulong>(stored);↵    ulong hi = (stored < 0l) ? 0xfffffffffffffffful : 0ul;↵    return { lo, hi, 8u, 0u };↵}↵static inline kir_dec128 kir_dec_from_i64(long word) {↵    ulong lo = as_type<ulong>(word);↵    ulong hi = (word < 0l) ? 0xfffffffffffffffful : 0ul;↵    return kir_dec_mulk({ lo, hi, 0u, 0u }, 8u);↵}↵static inline kir_dec128 kir_dec_from_u64(ulong word) {↵    return kir_dec_mulk({ word, 0ul, 0u, 0u }, 8u);↵}↵static inline kir_dec128 kir_dec_add(kir_dec128 a, kir_dec128 b) {↵    uint scale = (a.scale >= b.scale) ? a.scale : b.scale;↵    kir_dec128 x = kir_dec_mulk(a, scale - a.scale);↵    kir_dec128 y = kir_dec_mulk(b, scale - b.scale);↵    if (a.bad != 0u || b.bad != 0u || x.bad != 0u || y.bad != 0u) { return kir_dec_bad(scale); }↵    kir_u128 out;↵    if (!kir_i128_add_checked({ x.lo, x.hi }, { y.lo, y.hi }, out)) { return kir_dec_bad(scale); }↵    return kir_dec_normalize(kir_dec_ok(out, scale));↵}↵static inline kir_dec128 kir_dec_sub(kir_dec128 a, kir_dec128 b) {↵    uint scale = (a.scale >= b.scale) ? a.scale : b.scale;↵    kir_dec128 x = kir_dec_mulk(a, scale - a.scale);↵    kir_dec128 y = kir_dec_mulk(b, scale - b.scale);↵    if (a.bad != 0u || b.bad != 0u || x.bad != 0u || y.bad != 0u) { return kir_dec_bad(scale); }↵    kir_u128 out;↵    if (!kir_i128_sub_checked({ x.lo, x.hi }, { y.lo, y.hi }, out)) { return kir_dec_bad(scale); }↵    return kir_dec_normalize(kir_dec_ok(out, scale));↵}↵static inline kir_dec128 kir_dec_mul(kir_dec128 a, kir_dec128 b) {↵    uint scale = a.scale + b.scale;↵    if (scale < a.scale) { return kir_dec_bad(0xffffffffu); }↵    if (a.bad != 0u || b.bad != 0u) { return kir_dec_bad(scale); }↵    kir_u128 out;↵    if (!kir_i128_mul_checked({ a.lo, a.hi }, { b.lo, b.hi }, out)) { return kir_dec_bad(scale); }↵    return kir_dec_normalize(kir_dec_ok(out, scale));↵}↵static inline kir_dec128 kir_dec_div(kir_dec128 a, kir_dec128 b) {↵    uint scale = (a.scale >= b.scale) ? a.scale : b.scale;↵    kir_u128 bv = { b.lo, b.hi };↵    if (kir_u128_is_zero(bv)) { return kir_dec_bad(scale); }↵    ulong lift64 = static_cast<ulong>(scale) + static_cast<ulong>(b.scale) - static_cast<ulong>(a.scale);↵    if (lift64 > 0xfffffffful) { return kir_dec_bad(scale); }↵    kir_dec128 num = kir_dec_mulk(a, static_cast<uint>(lift64));↵    if (a.bad != 0u || b.bad != 0u || num.bad != 0u) { return kir_dec_bad(scale); }↵    kir_u128 nv = { num.lo, num.hi };↵    bool neg = kir_u128_is_neg(nv) != kir_u128_is_neg(bv);↵    kir_u128 un = kir_u128_abs(nv);↵    kir_u128 ud = kir_u128_abs(bv);↵    kir_u128 rem;↵    kir_u128 q = kir_u128_divmod(un, ud, rem);↵    kir_u128 out;↵    if (!kir_dec_round_half_even(neg, q, rem, ud, out)) { return kir_dec_bad(scale); }↵    return kir_dec_normalize(kir_dec_ok(out, scale));↵}↵static inline kir_dec128 kir_dec_neg(kir_dec128 a) {↵    kir_u128 av = { a.lo, a.hi };↵    bool min_ov = kir_u128_is_min(av);↵    kir_u128 nv = kir_u128_neg(av);↵    return { nv.lo, nv.hi, a.scale, (a.bad != 0u || min_ov) ? 1u : 0u };↵}↵static inline int kir_dec_cmp(kir_dec128 a, kir_dec128 b) {↵    uint scale = (a.scale >= b.scale) ? a.scale : b.scale;↵    kir_dec128 x = kir_dec_mulk({ a.lo, a.hi, a.scale, 0u }, scale - a.scale);↵    kir_dec128 y = kir_dec_mulk({ b.lo, b.hi, b.scale, 0u }, scale - b.scale);↵    if (x.bad != 0u) { return kir_u128_is_neg({ a.lo, a.hi }) ? -1 : 1; }↵    if (y.bad != 0u) { return kir_u128_is_neg({ b.lo, b.hi }) ? 1 : -1; }↵    return kir_u128_scmp({ x.lo, x.hi }, { y.lo, y.hi });↵}↵static inline kir_dec128 kir_dec_store(kir_dec128 a) {↵    kir_dec128 rounded;↵    if (a.scale > 8u) {↵        uint k = a.scale - 8u;↵        if (k > 38u) {↵            rounded = { 0ul, 0ul, 8u, 0u };↵        } else {↵            kir_u128 av = { a.lo, a.hi };↵            kir_u128 d = kir_u128_pow10(k);↵            kir_u128 rem;↵            kir_u128 q = kir_u128_divmod(kir_u128_abs(av), d, rem);↵            kir_u128 out;↵            if (kir_dec_round_half_even(kir_u128_is_neg(av), q, rem, d, out)) {↵                rounded = kir_dec_ok(out, 8u);↵            } else {↵                rounded = kir_dec_bad(8u);↵            }↵        }↵    } else if (a.scale < 8u) {↵        rounded = kir_dec_mulk(a, 8u - a.scale);↵    } else {↵        rounded = a;↵    }↵    ulong sign_ext = ((rounded.lo >> 63u) != 0ul) ? 0xfffffffffffffffful : 0ul;↵    bool fits = (rounded.hi == sign_ext);↵    return { rounded.lo, rounded.hi, 8u, (a.bad != 0u || rounded.bad != 0u || !fits) ? 1u : 0u };↵}↵static inline kir_dec128 kir_dec_to_int(kir_dec128 a, uint mode, bool is_unsigned) {↵    kir_u128 av = { a.lo, a.hi };↵    kir_u128 val = av;↵    uint bad = a.bad;↵    if (a.scale > 38u) {↵        bool neg = kir_u128_is_neg(av);↵        bool nz = !kir_u128_is_zero(av);↵        if (mode == 1u && neg) {↵            val = { 0xfffffffffffffffful, 0xfffffffffffffffful };↵        } else if (mode == 2u && !neg && nz) {↵            val = { 1ul, 0ul };↵        } else {↵            val = { 0ul, 0ul };↵        }↵    } else if (a.scale > 0u) {↵        kir_u128 d = kir_u128_pow10(a.scale);↵        bool neg = kir_u128_is_neg(av);↵        kir_u128 rem;↵        kir_u128 q = kir_u128_divmod(kir_u128_abs(av), d, rem);↵        if (mode == 3u) {↵            kir_u128 out;↵            if (kir_dec_round_half_even(neg, q, rem, d, out)) {↵                val = out;↵            } else {↵                val = { 0ul, 0ul };↵                bad = 1u;↵            }↵        } else {↵            bool r_nz = !kir_u128_is_zero(rem);↵            if (neg) {↵                val = kir_u128_neg(q);↵                if (mode == 1u && r_nz) { val = kir_u128_sub(val, { 1ul, 0ul }); }↵            } else {↵                val = q;↵                if (mode == 2u && r_nz) { val = kir_u128_add(val, { 1ul, 0ul }); }↵            }↵        }↵    }↵    bool fits = false;↵    if (is_unsigned) {↵        fits = (val.hi == 0ul);↵    } else {↵        ulong sign_ext = ((val.lo >> 63u) != 0ul) ? 0xfffffffffffffffful : 0ul;↵        fits = (val.hi == sign_ext);↵    }↵    return { val.lo, val.hi, 0u, (bad != 0u || !fits) ? 1u : 0u };↵}↵#endif» }
+}
+
+fn decimal_sqrt_helper() → msl_helpers.HelperBlock {
+    return msl_helpers.HelperBlock { key ← "KIR_HELPER_DECIMAL128_SQRT", code ← «#ifndef KIR_HELPER_DECIMAL128_SQRT↵#define KIR_HELPER_DECIMAL128_SQRT↵static inline void kir_u128_sqr256(kir_u128 a, thread ulong sq[4]) {↵    ulong p00_lo = a.lo * a.lo; ulong p00_hi = mulhi(a.lo, a.lo);↵    ulong p01_lo = a.lo * a.hi; ulong p01_hi = mulhi(a.lo, a.hi);↵    ulong p11_lo = a.hi * a.hi; ulong p11_hi = mulhi(a.hi, a.hi);↵    ulong m0 = p01_lo << 1u;↵    ulong m1 = (p01_hi << 1u) | (p01_lo >> 63u);↵    ulong m2 = p01_hi >> 63u;↵    sq[0] = p00_lo;↵    ulong s1 = p00_hi + m0; ulong c1 = (s1 < p00_hi) ? 1ul : 0ul;↵    sq[1] = s1;↵    ulong s2a = p11_lo + m1; ulong c2a = (s2a < p11_lo) ? 1ul : 0ul;↵    ulong s2 = s2a + c1; ulong c2b = (s2 < s2a) ? 1ul : 0ul;↵    sq[2] = s2;↵    sq[3] = p11_hi + m2 + c2a + c2b;↵}↵static inline int kir_u256_cmp(thread const ulong a[4], thread const ulong b[4]) {↵    for (int i = 3; i >= 0; --i) {↵        if (a[i] != b[i]) { return (a[i] < b[i]) ? -1 : 1; }↵    }↵    return 0;↵}↵static inline kir_dec128 kir_dec_sqrt(kir_dec128 a) {↵    kir_u128 av = { a.lo, a.hi };↵    if (a.bad != 0u || kir_u128_is_neg(av)) { return kir_dec_bad(a.scale); }↵    if (kir_u128_is_zero(av)) { return { 0ul, 0ul, a.scale, 0u }; }↵    if (a.scale >= 77u) { return kir_dec_bad(a.scale); }↵    ulong n[6] = { a.lo, a.hi, 0ul, 0ul, 0ul, 0ul };↵    for (uint s = 0u; s < a.scale; ++s) {↵        ulong carry = 0ul;↵        for (int j = 0; j < 6; ++j) {↵            ulong p_lo = n[j] * 10ul;↵            ulong p_hi = mulhi(n[j], 10ul);↵            ulong sum = p_lo + carry;↵            carry = p_hi + ((sum < p_lo) ? 1ul : 0ul);↵            n[j] = sum;↵        }↵    }↵    if (n[4] != 0ul || n[5] != 0ul || n[3] >= 0x4000000000000000ul) { return kir_dec_bad(a.scale); }↵    ulong n4[4] = { n[0], n[1], n[2], n[3] };↵    kir_u128 root = { 0ul, 0ul };↵    ulong sq[4];↵    for (int bit = 126; bit >= 0; --bit) {↵        kir_u128 cand = root;↵        if (bit >= 64) { cand.hi |= (1ul << static_cast<uint>(bit - 64)); }↵        else { cand.lo |= (1ul << static_cast<uint>(bit)); }↵        kir_u128_sqr256(cand, sq);↵        if (kir_u256_cmp(sq, n4) <= 0) { root = cand; }↵    }↵    kir_u128_sqr256(root, sq);↵    ulong s0 = sq[0] + root.lo; ulong c0 = (s0 < sq[0]) ? 1ul : 0ul; sq[0] = s0;↵    ulong s1a = sq[1] + root.hi; ulong c1a = (s1a < sq[1]) ? 1ul : 0ul;↵    ulong s1 = s1a + c0; ulong c1b = (s1 < s1a) ? 1ul : 0ul; sq[1] = s1;↵    ulong s2 = sq[2] + c1a + c1b; ulong c2 = (s2 < sq[2]) ? 1ul : 0ul; sq[2] = s2;↵    sq[3] += c2;↵    if (kir_u256_cmp(n4, sq) > 0) {↵        if (root.hi == 0x7ffffffffffffffful && root.lo == 0xfffffffffffffffful) { return kir_dec_bad(a.scale); }↵        root = kir_u128_add(root, { 1ul, 0ul });↵    }↵    return kir_dec_ok(root, a.scale);↵}↵#endif» }
+}
+
+fn decimal_rounding_code(string mode) → string ⇥ protocol.EmitError {
+    switch mode {
+        case "Trunc" {
+            return "0u"
+        }
+        case "Floor" {
+            return "1u"
+        }
+        case "Ceil" {
+            return "2u"
+        }
+        case "HalfEven" {
+            return "3u"
+        }
+        default {
+            throw protocol.not_yet(mode, "metal printer: decimal rounding mode `§` is not implemented"(mode))
+        }
+    }
+}
+
+fn decimal_compare_sym(string cmp) → string ⇥ protocol.EmitError {
+    switch cmp {
+        case "Eq" {
+            return "=="
+        }
+        case "Ne" {
+            return "!="
+        }
+        case "Lt" {
+            return "<"
+        }
+        case "Le" {
+            return "<="
+        }
+        case "Gt" {
+            return ">"
+        }
+        case "Ge" {
+            return ">="
+        }
+        default {
+            throw protocol.not_yet(cmp, "metal printer: decimal compare op `§` is not implemented"(cmp))
+        }
+    }
+}
+
+fn emit_decimal_binary(body.Node node, list<string> args) → string ⇥ protocol.EmitError {
+    switch node.op {
+        case "Add" {
+            return "kir_dec_add(§{a}, §{b})"(a: args[0], b: args[1])
+        }
+        case "Sub" {
+            return "kir_dec_sub(§{a}, §{b})"(a: args[0], b: args[1])
+        }
+        case "Mul" {
+            return "kir_dec_mul(§{a}, §{b})"(a: args[0], b: args[1])
+        }
+        case "Div" {
+            return "kir_dec_div(§{a}, §{b})"(a: args[0], b: args[1])
+        }
+        case "Compare" {
+            return "(kir_dec_cmp(§{a}, §{b}) §{sym} 0)"(a: args[0], b: args[1], sym: decimal_compare_sym(node.text))
+        }
+        default {
+            throw protocol.not_yet(node.op, "metal printer: decimal op `§` is not implemented"(node.op))
+        }
+    }
+}
+
+@ public {}
+fn emit_decimal(mut msl_writer.Emitter em, body.Node node, list<string> args, string arg0_scalar) → string ⇥ protocol.EmitError {
+    em.need("decimal128_type")
+
+    if node.op ≡ "IsBad" {
+        return "((§).bad != 0u)"(args[0])
+    }
+
+    if node.op ≡ "Mantissa" {
+        if node.ty ≡ "I64" {
+            return "as_type<long>((§).lo)"(args[0])
+        }
+
+        return "(§).lo"(args[0])
+    }
+
+    em.need("decimal128_core")
+
+    switch node.op {
+        case "Widen" {
+            return "kir_dec_widen(static_cast<long>(§))"(args[0])
+        }
+        case "FromInt" {
+            if arg0_scalar ≡ "U64" {
+                return "kir_dec_from_u64(static_cast<ulong>(§))"(args[0])
+            }
+
+            return "kir_dec_from_i64(static_cast<long>(§))"(args[0])
+        }
+        case "Neg" {
+            return "kir_dec_neg(§)"(args[0])
+        }
+        case "Sqrt" {
+            em.need("decimal128_sqrt")
+            return "kir_dec_sqrt(§)"(args[0])
+        }
+        case "Store" {
+            return "kir_dec_store(§)"(args[0])
+        }
+        case "ToInt" {
+            let string mode_code ← decimal_rounding_code(node.rounding)
+            let string is_u ← when node.ty ≡ "U64" then "true" else "false"
+            return "kir_dec_to_int(§{a}, §{m}, §{u})"(a: args[0], m: mode_code, u: is_u)
+        }
+        default {
+            return emit_decimal_binary(node, args)
+        }
+    }
+}
+
+@ public {}
+fn collect_decimal_helpers(map<string, bool> flags, mut list<msl_helpers.HelperBlock> out) → void {
+    if flags.has("decimal128_core") or flags.has("decimal128_sqrt") {
+        out.append(decimal_core_helper())
+    }
+
+    if flags.has("decimal128_sqrt") {
+        out.append(decimal_sqrt_helper())
+    }
+}

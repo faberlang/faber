@@ -70,6 +70,14 @@ def ty_vec(sc: str, width: str) -> str:
     return s_var("Vector", s_obj(("elem", s_str(sc)), ("width", s_str(width))))
 
 
+def ty_decimal() -> str:
+    return s_str("Decimal128")
+
+
+def expr_dec(op_node: str, *args: str) -> str:
+    return s_var("Decimal", s_obj(("op", op_node), ("args", s_arr(*args))))
+
+
 def ty_record(name: str, size: int, align: int, fields: list[tuple[str, int, str]]) -> str:
     f_nodes = [
         s_obj(("name", s_str(fname)), ("offset", s_num(off)), ("ty", fty))
@@ -994,6 +1002,125 @@ def verify_packed_buffers_and_int_dot(generated_units: list[tuple[str, str]]):
     generated_units.append(("packed_dot_module", mod["msl"]))
 
 
+def verify_decimal_d64_and_sqrt(single_envelope: str, generated_units: list[tuple[str, str]]):
+    tid = s_var("ThreadId", s_str("X"))
+    dec_env = build_kernel_envelope(
+        prog_name="dec_full",
+        stage_name="dec_full",
+        params=[
+            param_buf("in_d64", ty_scalar("I64"), "Read"),
+            param_buf("in_u64", ty_scalar("U64"), "Read"),
+            param_buf("in_dec", ty_decimal(), "Read"),
+            param_buf("out_d64", ty_scalar("I64"), "Write"),
+            param_buf("out_dec", ty_decimal(), "Write"),
+            param_buf("out_i64", ty_scalar("I64"), "Write"),
+            param_buf("out_u64", ty_scalar("U64"), "Write"),
+            param_buf("out_bool", ty_scalar("Bool"), "Write"),
+        ],
+        body=[
+            stmt_let(0, expr_dec(s_str("Widen"), expr_load(place_buf("in_d64", tid)))),
+            stmt_let(1, expr_dec(s_str("FromInt"), expr_load(place_buf("in_d64", tid)))),
+            stmt_let(2, expr_dec(s_str("FromInt"), expr_load(place_buf("in_u64", tid)))),
+            stmt_let(3, expr_dec(s_str("Add"), expr_var(0), expr_var(1))),
+            stmt_let(4, expr_dec(s_str("Sub"), expr_var(3), expr_var(2))),
+            stmt_let(5, expr_dec(s_str("Mul"), expr_var(4), expr_load(place_buf("in_dec", tid)))),
+            stmt_let(6, expr_dec(s_str("Div"), expr_var(5), expr_var(1))),
+            stmt_let(7, expr_dec(s_str("Neg"), expr_var(6))),
+            stmt_let(8, expr_dec(s_str("Sqrt"), expr_var(7))),
+            s_var(
+                "If",
+                s_obj(
+                    ("cond", expr_dec(s_str("IsBad"), expr_var(8))),
+                    ("then_block", s_arr(s_var("Fault", s_obj(("code", s_num(2147483650)), ("detail", "(null)"))))),
+                    ("else_block", s_arr()),
+                ),
+            ),
+            stmt_let(9, expr_dec(s_var("Compare", s_str("Lt")), expr_var(8), expr_var(0))),
+            stmt_let(10, expr_dec(s_var("Compare", s_str("Ge")), expr_var(8), expr_var(0))),
+            stmt_let(11, expr_dec(s_str("Store"), expr_var(8))),
+            stmt_let(12, expr_dec(s_var("Mantissa", s_str("I64")), expr_var(11))),
+            stmt_let(13, expr_dec(s_var("ToInt", s_obj(("mode", s_str("HalfEven")), ("to", s_str("I64")))), expr_var(8))),
+            stmt_let(14, expr_dec(s_var("ToInt", s_obj(("mode", s_str("Floor")), ("to", s_str("U64")))), expr_var(8))),
+            stmt_let(15, expr_dec(s_var("Mantissa", s_str("I64")), expr_var(13))),
+            stmt_let(16, expr_dec(s_var("Mantissa", s_str("U64")), expr_var(14))),
+            s_var("Var", s_obj(("var", s_num(17)), ("ty", ty_decimal()))),
+            s_var("Assign", s_obj(("var", s_num(17)), ("value", expr_var(8)))),
+            stmt_store(place_buf("out_d64", tid), expr_var(12)),
+            stmt_store(place_buf("out_dec", tid), expr_var(17)),
+            stmt_store(place_buf("out_i64", tid), expr_var(15)),
+            stmt_store(place_buf("out_u64", tid), expr_var(16)),
+            stmt_store(place_buf("out_bool", tid), s_var("Arith", s_arr(s_str("Or"), expr_var(9), expr_var(10)))),
+        ],
+    )
+    progs = json.loads(run_plugin("emit", "--json", stdin_bytes=make_batch_doc([dec_env])).stdout)
+    msl = progs[0]["msl"]
+    generated_units.append(("dec_full", msl))
+
+    for snippet in (
+        "KIR_HELPER_DECIMAL128_TYPE",
+        "KIR_HELPER_DECIMAL128_CORE",
+        "KIR_HELPER_DECIMAL128_SQRT",
+        "struct alignas(8) kir_dec128",
+        "device const kir_dec128* b_in_dec",
+        "device kir_dec128* b_out_dec",
+        "kir_dec_widen(",
+        "kir_dec_from_i64(",
+        "kir_dec_from_u64(",
+        "kir_dec_add(",
+        "kir_dec_sub(",
+        "kir_dec_mul(",
+        "kir_dec_div(",
+        "kir_dec_neg(",
+        "kir_dec_sqrt(",
+        "(kir_dec_cmp(",
+        "kir_dec_store(",
+        "kir_dec_to_int(",
+        "as_type<long>((v11).lo)",
+        "(v14).lo",
+        ".bad != 0u",
+        "kir_fault_write(",
+    ):
+        assert snippet in msl, f"missing {snippet!r} in dec_full MSL"
+    assert msl.index("KIR_HELPER_DECIMAL128_TYPE") < msl.index("KIR_HELPER_DECIMAL128_CORE")
+    assert msl.index("KIR_HELPER_DECIMAL128_CORE") < msl.index("KIR_HELPER_DECIMAL128_SQRT")
+    assert progs[0]["dispatch"]["stages"][0]["bindings"][-1]["source"] == "FaultRecord"
+
+    # Record containing a Decimal128 field emits only KIR_HELPER_DECIMAL128_TYPE before the record struct.
+    price_rec = ty_record("PriceRow", 32, 8, [("id", 0, ty_scalar("U64")), ("amt", 8, ty_decimal())])
+    rec_env = build_kernel_envelope(
+        prog_name="dec_rec",
+        stage_name="dec_rec",
+        params=[
+            param_buf("src", price_rec, "Read"),
+            param_buf("dst", price_rec, "Write"),
+        ],
+        body=[stmt_store(place_buf("dst", tid), expr_load(place_buf("src", tid)))],
+    )
+    rec_msl = run_plugin("emit", stdin_bytes=make_batch_doc([rec_env])).stdout.decode("utf-8")
+    generated_units.append(("dec_rec", rec_msl))
+    assert "KIR_HELPER_DECIMAL128_TYPE" in rec_msl
+    assert "KIR_HELPER_DECIMAL128_CORE" not in rec_msl
+    assert "KIR_HELPER_DECIMAL128_SQRT" not in rec_msl
+    assert rec_msl.index("KIR_HELPER_DECIMAL128_TYPE") < rec_msl.index("struct alignas(8) kir_rec_PriceRow")
+
+    # Batched `--json --module`: non-decimal + two decimal programs deduplicate helpers once
+    # while keeping each program's `isolated_msl` self-contained and zero-bloat for non-decimal.
+    mod = json.loads(
+        run_plugin("emit", "--json", "--module", stdin_bytes=make_batch_doc([single_envelope, dec_env, dec_env])).stdout
+    )
+    assert mod["entries"] == ["kir_k0", "kir_dec_full", "kir_dec_full_2"]
+    for guard in (
+        "#ifndef KIR_HELPER_DECIMAL128_TYPE\n",
+        "#ifndef KIR_HELPER_DECIMAL128_CORE\n",
+        "#ifndef KIR_HELPER_DECIMAL128_SQRT\n",
+    ):
+        assert mod["msl"].count(guard) == 1, f"expected single {guard!r} in merged module"
+        assert guard not in mod["programs"][0]["isolated_msl"]
+        assert mod["programs"][1]["isolated_msl"].count(guard) == 1
+        assert mod["programs"][2]["isolated_msl"].count(guard) == 1
+    generated_units.append(("dec_module", mod["msl"]))
+
+
 def verify_refusals_and_exit_codes(fixture_bytes: bytes, single_envelope: str):
     for bad_args in (
         (),
@@ -1186,6 +1313,33 @@ def verify_edge_probe_and_corpus(generated_units: list[tuple[str, str]]):
         assert "§" not in mod["msl"]
         generated_units.append((case, mod["msl"]))
 
+    for dcase in (
+        "arithmetic-computes-wide-and-stores-rounded",
+        "comparisons-scale-decimal-literals",
+        "floor-to-i32-boundaries",
+        "integer-to-d64-scales-into-the-store",
+        "intermediate-times-a-stored-value-keeps-every-digit",
+        "sqrt-rounds-and-faults-negative",
+        "store-rounds-half-even-to-the-cell-scale",
+        "three-term-sum-keeps-the-carrier-exact",
+        "to-integer-rounds-and-recovers",
+        "to-integer-rounds-by-mode-without-an-intermediate",
+        "wide-intermediates-compare-negate-and-convert",
+    ):
+        src_path = REPO_ROOT / "corpus" / "behavior" / "kernel-d64-metal" / dcase / "main.fab"
+        if not src_path.is_file():
+            continue
+        kir = subprocess.run(
+            [faber_bin, "emit", "--target", "kir", "--kir-target", "metal", str(src_path)],
+            capture_output=True,
+            timeout=30,
+        )
+        assert kir.returncode == 0, f"{dcase}: {kir.stderr.decode(errors='replace')}"
+        mod = json.loads(run_plugin("emit", "--json", "--module", stdin_bytes=kir.stdout).stdout)
+        assert mod["entries"] and "KIR_HELPER_DECIMAL128_CORE" in mod["msl"]
+        assert "§" not in mod["msl"]
+        generated_units.append((f"d64_{dcase}", mod["msl"]))
+
 
 def maybe_compile_msl_units(units: list[tuple[str, str]]):
     if sys.platform != "darwin":
@@ -1228,10 +1382,11 @@ def main():
     verify_math_tiers_and_determinism(generated_units)
     verify_f16_bf16_and_narrowing(generated_units)
     verify_packed_buffers_and_int_dot(generated_units)
+    verify_decimal_d64_and_sqrt(single_envelope, generated_units)
     verify_refusals_and_exit_codes(fixture_bytes, single_envelope)
     verify_edge_probe_and_corpus(generated_units)
     maybe_compile_msl_units(generated_units)
-    print(f"PASS faber-emit-metal Lane + math/f16/packed & protocol v1 ({len(generated_units)} MSL units verified)")
+    print(f"PASS faber-emit-metal Lane + math/f16/packed/d64 & protocol v1 ({len(generated_units)} MSL units verified)")
 
 
 if __name__ == "__main__":
