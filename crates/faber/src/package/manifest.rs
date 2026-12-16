@@ -551,6 +551,31 @@ pub(crate) fn manifest_check_section(input: &Path) -> Option<ManifestCheck> {
         .map(|(manifest, _)| manifest.check)
 }
 
+/// Apply manifest `[check]` complexity budgets (with optional CLI overrides) to `config`.
+///
+/// Each CLI override beats its matching `[check]` key in `faber.toml`, which beats the
+/// driver's baked default; the ordinary and kernel budgets never borrow each other's layer.
+#[must_use]
+pub fn apply_manifest_check_budgets(
+    config: radix::module::Config,
+    input: &Path,
+    complexity_budget: Option<u32>,
+    kernel_complexity_budget: Option<u32>,
+) -> radix::module::Config {
+    let check = manifest_check_section(input);
+    let budget = complexity_budget.or_else(|| check.as_ref()?.complexity_budget);
+    let kernel_budget =
+        kernel_complexity_budget.or_else(|| check.as_ref()?.kernel_complexity_budget);
+    let config = match budget {
+        Some(budget) => config.with_complexity_budget(budget),
+        None => config,
+    };
+    match kernel_budget {
+        Some(budget) => config.with_kernel_complexity_budget(budget),
+        None => config,
+    }
+}
+
 /// The `[locale] locale` a package manifest declares for an input path.
 ///
 /// `None` when layout discovery fails, no manifest passes the existence probe, the product

@@ -18,8 +18,10 @@
 //! - Calls — including receiver-resolved method calls — to failable
 //!   functions make callers failable, repeated to a fixed point.
 //! - `Handled` bodies (the source `fac`/`cape` form), `capta` trap bodies,
-//!   `call ⊥ default` bodies, and the then-arm of an arm-attached `cape`
-//!   are contained: their throws and failable calls do not escape.
+//!   `call ⊥ default` bodies, locally recovered route materializations
+//!   (`ad … ↦ T ⊥ default` and `dst ↤ ad … ⊥ default`), and the then-arm of an
+//!   arm-attached `cape` are contained: their throws and failable calls do not
+//!   escape.
 //! - A closure body is not a boundary: a throw or failable call inside a
 //!   closure marks the enclosing function failable, as in the semantic
 //!   function-fact table; only the containment forms above suppress it.
@@ -212,6 +214,25 @@ impl DependencyVisitor<'_> {
             self.deps.calls.insert(callee);
         }
     }
+
+    /// Visit the source operand of a `↦` / `↤` conversion that carries an
+    /// inline `⊥ recovery`.
+    ///
+    /// WHY: `ad '<route>' [(opener)] ↦ T ⊥ fallback` (and `dst ↤ ad … ⊥ fallback`)
+    /// catches its own route/materialization failure locally, so the `Route`
+    /// node itself does not escape as `direct_ad`; any unrecovered throw or
+    /// failable call inside `opener` still executes before conversion and is
+    /// visited at the current suppression level.
+    fn visit_recovered_conversion_source(&mut self, source: &HirExpression) {
+        match &source.kind {
+            HirExpressionKind::Route { opener, .. } => {
+                if let Some(opener) = opener {
+                    self.visit_expr(opener);
+                }
+            }
+            _ => self.visit_expr(source),
+        }
+    }
 }
 
 impl HirVisitor for DependencyVisitor<'_> {
@@ -266,6 +287,30 @@ impl HirVisitor for DependencyVisitor<'_> {
             HirExpressionKind::CallDefault { body, default, .. } => {
                 self.with_suppressed(true, |visitor| visitor.visit_block(body));
                 self.visit_expr(default);
+            }
+            HirExpressionKind::Conversion {
+                source, recovery, ..
+            } => {
+                if let Some(recovery) = recovery {
+                    self.visit_recovered_conversion_source(source);
+                    self.visit_expr(recovery);
+                } else {
+                    walk_expr(self, expr);
+                }
+            }
+            HirExpressionKind::ConversionAssign {
+                target,
+                source,
+                recovery,
+                ..
+            } => {
+                if let Some(recovery) = recovery {
+                    self.visit_expr(target);
+                    self.visit_recovered_conversion_source(source);
+                    self.visit_expr(recovery);
+                } else {
+                    walk_expr(self, expr);
+                }
             }
             HirExpressionKind::If {
                 cond,

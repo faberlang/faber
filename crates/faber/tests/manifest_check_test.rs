@@ -212,3 +212,85 @@ fn manifest_check_unknown_key_fails_closed() {
         "the offending key must be named:\n{stderr}"
     );
 }
+
+#[test]
+fn manifest_check_budget_honored_by_emit_package() {
+    // Raised budget (45) suppresses W0046 on `branchy` (13) during `faber emit --package`.
+    let quiet_pkg = manifest_check_package("emit-quiet", Some("[check]\ncomplexity-budget = 45\n"));
+    let (_, stderr, code) = run_faber_check(&["emit", "-t", "clif", "--package"], &quiet_pkg);
+    assert_eq!(code, Some(0), "emit --package must succeed:\n{stderr}");
+    assert_eq!(
+        warn_count(&stderr),
+        0,
+        "manifest complexity-budget = 45 must suppress W0046 on emit --package:\n{stderr}"
+    );
+
+    // Lowered budget (4) warns on all 3 functions during `faber emit --package`.
+    let strict_pkg =
+        manifest_check_package("emit-strict", Some("[check]\ncomplexity-budget = 4\n"));
+    let (_, stderr, code) = run_faber_check(&["emit", "-t", "clif", "--package"], &strict_pkg);
+    assert_eq!(
+        code,
+        Some(0),
+        "warn-only emit --package must succeed:\n{stderr}"
+    );
+    assert_eq!(
+        warn_count(&stderr),
+        3,
+        "manifest complexity-budget = 4 must warn on all 3 functions during emit --package:\n{stderr}"
+    );
+}
+
+#[cfg(all(unix, feature = "hir-fhir"))]
+#[test]
+fn manifest_check_budget_honored_by_external_plugin_emit_package() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let plugin_dir = TempDir::new("faber-manifest-check", "mock-plugin");
+    let caps_path = plugin_dir.join("caps.json");
+    fs::write(
+        &caps_path,
+        format!(
+            r#"{{"protocol_version":1,"target":"mockbudget","input_tiers":[{{"tier":"hir","schema_version":{}}}],"supports_package":true}}"#,
+            radix_hir_fhir::SCHEMA_VERSION
+        ),
+    )
+    .expect("write caps");
+    let plugin_bin = plugin_dir.join("faber-emit-mockbudget");
+    fs::write(
+        &plugin_bin,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = capabilities ]; then cat '{}'; else printf 'ok\\n'; fi\n",
+            caps_path.display()
+        ),
+    )
+    .expect("write mock plugin");
+    let mut perms = fs::metadata(&plugin_bin)
+        .expect("stat plugin")
+        .permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&plugin_bin, perms).expect("chmod plugin");
+
+    let path_env = format!(
+        "{}:{}",
+        plugin_dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+
+    let quiet_pkg =
+        manifest_check_package("ext-emit-quiet", Some("[check]\ncomplexity-budget = 45\n"));
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .env("PATH", &path_env)
+        .args(["emit", "-t", "mockbudget", "--package"])
+        .arg(&*quiet_pkg)
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn external emit --package");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "stderr:\n{stderr}");
+    assert_eq!(
+        warn_count(&stderr),
+        0,
+        "external plugin emit --package must honor [check] complexity-budget = 45:\n{stderr}"
+    );
+}

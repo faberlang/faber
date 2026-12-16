@@ -86,8 +86,13 @@ pub(super) fn prepare(
     let input = faber_cli::package::absolutize_path(Path::new(input));
     // Analyze in the portable, target-neutral posture; backend qualification can
     // otherwise specialize or prune the HIR before it reaches the plugin.
-    let mut config = faber_cli::package::product_locale_base()
-        .with_target(radix::module::codegen::Target::HirFhir);
+    let mut config = faber_cli::package::apply_manifest_check_budgets(
+        faber_cli::package::product_locale_base()
+            .with_target(radix::module::codegen::Target::HirFhir),
+        &input,
+        None,
+        None,
+    );
     if let Some(home) = library_home {
         config = config.with_library_home(faber_cli::package::absolutize_path(home));
     }

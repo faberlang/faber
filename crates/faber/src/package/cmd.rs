@@ -579,6 +579,11 @@ fn resolve_build_config(
         Some(count) => config.with_host_worker_count(count),
         None => config,
     };
+    let config = if setup.no_package {
+        config
+    } else {
+        super::manifest::apply_manifest_check_budgets(config, input_path, None, None)
+    };
     (config, locale_pack)
 }
 
@@ -1474,21 +1479,22 @@ fn resolve_check_config(
                 .with_diagnostic_policy(diagnostic_policy);
             // Each CLI flag beats its manifest `[check]` key, which beats the baked
             // default; the two budgets never borrow each other's layers.
-            let check = if no_package {
-                None
+            let config = if no_package {
+                let config = match complexity_budget {
+                    Some(budget) => config.with_complexity_budget(budget),
+                    None => config,
+                };
+                match kernel_complexity_budget {
+                    Some(budget) => config.with_kernel_complexity_budget(budget),
+                    None => config,
+                }
             } else {
-                super::manifest::manifest_check_section(input_path)
-            };
-            let budget = complexity_budget.or_else(|| check.as_ref()?.complexity_budget);
-            let kernel_budget =
-                kernel_complexity_budget.or_else(|| check.as_ref()?.kernel_complexity_budget);
-            let config = match budget {
-                Some(budget) => config.with_complexity_budget(budget),
-                None => config,
-            };
-            let config = match kernel_budget {
-                Some(budget) => config.with_kernel_complexity_budget(budget),
-                None => config,
+                super::manifest::apply_manifest_check_budgets(
+                    config,
+                    input_path,
+                    complexity_budget,
+                    kernel_complexity_budget,
+                )
             };
             let config = match command.edition {
                 Some(edition) => config.with_explicit_edition(edition),
@@ -1984,7 +1990,12 @@ pub fn cmd_emit_package(
                     fail_with_diagnostic(&diag)
                 }
             };
-            let config = kernel.apply(config.with_diagnostic_policy(effective_policy), Some(&path));
+            let config = super::manifest::apply_manifest_check_budgets(
+                kernel.apply(config.with_diagnostic_policy(effective_policy), Some(&path)),
+                &path,
+                None,
+                None,
+            );
             let metal_output = match compile_package_metal_text_output(&config, &path) {
                 Ok(output) => output,
                 Err(diagnostics) => report_diagnostics_and_exit(
@@ -2314,7 +2325,12 @@ pub fn compile_package_input(
             fail_with_diagnostic(&diag)
         }
     };
-    let config = kernel.apply(config.with_diagnostic_policy(effective_policy), Some(&path));
+    let config = super::manifest::apply_manifest_check_budgets(
+        kernel.apply(config.with_diagnostic_policy(effective_policy), Some(&path)),
+        &path,
+        None,
+        None,
+    );
     // The package emitter owns built-in routing, including the Clif object lane.
     (
         package_compile_result(&config, &path, target, &[]),

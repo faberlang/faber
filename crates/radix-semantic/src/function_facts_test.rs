@@ -728,3 +728,52 @@ fn function_fact_inequality() {
     };
     assert_ne!(a, b);
 }
+
+#[test]
+fn locally_recovered_route_materialization_does_not_mark_function_failable() {
+    let fixture = crate::test_support::analyze_ok_la(
+        r#"
+functio home_dir() → textus {
+    redde ad 'runtime:echo' ("ok") ↦ textus ⊥ ""
+}
+
+functio assign_dir() → textus {
+    sit textus out ↤ ad 'runtime:echo' ("ok") ⊥ ""
+    redde out
+}
+
+functio raw_dir() → textus ⇥ valor {
+    redde ad 'runtime:echo' ("ok") ↦ textus
+}
+
+incipit {
+    sit _ a ← home_dir()
+    sit _ b ← assign_dir()
+}
+"#,
+    );
+    let hir = fixture.result.hir.as_ref().expect("typed HIR");
+    let table = analyze_function_facts(hir, &fixture.result.types);
+    for item in &hir.items {
+        let radix_hir::HirItemKind::Function(func) = &item.kind else {
+            continue;
+        };
+        let name = fixture.interner.resolve(func.name);
+        let fact = table.get(item.def_id).expect("function fact row");
+        match name {
+            "home_dir" | "assign_dir" => {
+                assert!(
+                    !fact.may_fail,
+                    "locally recovered `{name}` must not be marked may_fail: {fact:?}"
+                );
+            }
+            "raw_dir" => {
+                assert!(
+                    fact.may_fail,
+                    "unrecovered `{name}` must remain may_fail: {fact:?}"
+                );
+            }
+            _ => {}
+        }
+    }
+}
