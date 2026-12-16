@@ -62,6 +62,13 @@ main {
     let compact = format(source, FormatStyle::Compact);
     assert!(compact.contains("i32 dividend"), "{compact}");
     assert!(compact.contains("vf32[4]"), "{compact}");
+    let common = format(source, FormatStyle::Common);
+    assert!(common.contains("i32 dividend"), "{common}");
+    assert!(common.contains("vector<f32, [4]> v"), "{common}");
+    assert!(common.contains("if divisor ≡ 0 then throw \"division by zero\""), "{common}");
+    assert!(common.contains("cos angle"), "{common}");
+    assert!(common.contains("cos(π)"), "{common}");
+    assert_eq!(common, format(&common, FormatStyle::Common));
 }
 
 #[test]
@@ -73,7 +80,12 @@ fn render_issue(string n, string title) → string {
     return open + pair
 }
 "#;
-    for style in [FormatStyle::Preserve, FormatStyle::Canonical, FormatStyle::Compact] {
+    for style in [
+        FormatStyle::Preserve,
+        FormatStyle::Canonical,
+        FormatStyle::Compact,
+        FormatStyle::Common,
+    ] {
         let once = format(source, style);
         if !style.is_preserve() {
             assert!(once.contains("«<issue number=\"§\">»(n)"), "{style:?}:\n{once}");
@@ -106,7 +118,12 @@ fn run(bool flag) → int {
     return status + local_status + formatted + branched + direct + b.count
 }
 "#;
-    for style in [FormatStyle::Preserve, FormatStyle::Canonical, FormatStyle::Compact] {
+    for style in [
+        FormatStyle::Preserve,
+        FormatStyle::Canonical,
+        FormatStyle::Compact,
+        FormatStyle::Common,
+    ] {
         let once = format(source, style);
         assert!(once.contains("direct ↤ (fetch()) ⊥ -1"), "{style:?}:\n{once}");
         if !style.is_preserve() {

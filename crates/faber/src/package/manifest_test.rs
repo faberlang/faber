@@ -500,6 +500,15 @@ fn format_style_resolves_and_flag_wins_over_manifest() {
         resolve_format_style(None, &compact).expect("resolves"),
         FormatStyle::Compact
     );
+    let common = format_package("style-common", Some("style = \"common\"\n"));
+    assert_eq!(
+        resolve_format_style(None, &common).expect("resolves"),
+        FormatStyle::Common
+    );
+    assert_eq!(
+        resolve_format_style(Some(FormatStyle::Common), &canonical).expect("resolves"),
+        FormatStyle::Common
+    );
 }
 
 #[test]

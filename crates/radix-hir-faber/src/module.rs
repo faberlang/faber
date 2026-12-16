@@ -71,7 +71,7 @@ pub struct FaberCodegen<'a> {
     /// Caller-installed set of Tier-2 HIR normalizers (for example `normalize-kernel-heads`).
     /// Retained across [`Self::generate`] calls.
     pub(crate) normalizers: NormalizerSet,
-    /// Output surface style policy (`Preserve`, `Canonical`, or `Compact`).
+    /// Output surface style policy (`Preserve`, `Canonical`, `Compact`, or `Common`).
     /// Retained across [`Self::generate`] calls.
     pub(crate) format_style: FormatStyle,
     /// Per-call presentation witnesses and trivia; replaced wholesale on installation.
@@ -179,11 +179,11 @@ impl<'a> FaberCodegen<'a> {
         self
     }
 
-    /// Select the output surface style (`Preserve`, `Canonical`, or `Compact`) for re-emission.
+    /// Select the output surface style (`Preserve`, `Canonical`, `Compact`, or `Common`) for re-emission.
     ///
     /// Retained across [`Self::generate`] calls. `Preserve` (the default) retains authored
     /// syntax distinctions; `Canonical` emits whitespace-irrelevant explicit Faber; `Compact`
-    /// emits maximum shorthand sugar.
+    /// emits maximum shorthand sugar; `Common` emits the idiomatic middle-ground style.
     #[must_use]
     pub fn with_format_style(mut self, style: FormatStyle) -> Self {
         self.format_style = style;

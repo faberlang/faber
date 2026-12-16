@@ -5,8 +5,9 @@
 
 use super::EmitEnv;
 use crate::state::ExprWitnessFlags;
+use crate::stmt::CompactBlockMode;
 use crate::surface::KeywordSurface;
-use radix_codegen_shared::{CodeWriter, CodegenError};
+use radix_codegen_shared::{CodeWriter, CodegenError, FormatStyle};
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::{
     HirBlock, HirCatch, HirExpression, HirExpressionKind, HirId, HirMatchArm, HirOwnerRef,
@@ -240,11 +241,17 @@ impl crate::FaberCodegen<'_> {
                     writer.write(" ");
                     self.write_policy_pattern(&arm.pattern, env.surface, writer);
                 }
-                if self.format_style.is_compact()
+                let compact_mode = match self.format_style {
+                    FormatStyle::Compact => Some(CompactBlockMode::ThereforeOrThen),
+                    FormatStyle::Common => Some(CompactBlockMode::ThenOnly),
+                    FormatStyle::Preserve | FormatStyle::Canonical => None,
+                };
+                if let Some(mode) = compact_mode
                     && let HirExpressionKind::Block(block) = &arm.body.kind
                     && self.try_write_compact_block_body(
                         block,
                         false,
+                        mode,
                         env.names,
                         env.surface,
                         writer,
@@ -426,19 +433,33 @@ impl crate::FaberCodegen<'_> {
         }
         match &body.kind {
             HirExpressionKind::Block(block) => {
-                if self
-                    .presentation
-                    .expr_surface
-                    .has_flag(expr_id, ExprWitnessFlags::CLOSURE_THEN)
-                {
-                    return !self.is_compact_empty_block(block, 0, true);
+                if self.is_unit_pass_literal(block) {
+                    return true;
                 }
-                self.format_style.is_compact()
-                    && block.breakable.is_none()
-                    && !self.presentation.trivia.block_has_trivia(block)
-                    && block.expr.is_none()
-                    && block.statements.len() == 1
-                    && self.is_compact_then_stmt(&block.statements[0])
+                match self.format_style {
+                    FormatStyle::Canonical => false,
+                    FormatStyle::Preserve => {
+                        self.presentation
+                            .expr_surface
+                            .has_flag(expr_id, ExprWitnessFlags::CLOSURE_THEN)
+                            && !self.is_compact_empty_block(block, 0, true)
+                    }
+                    FormatStyle::Compact => {
+                        (self
+                            .presentation
+                            .expr_surface
+                            .has_flag(expr_id, ExprWitnessFlags::CLOSURE_THEN)
+                            && !self.is_compact_empty_block(block, 0, true))
+                            || (block.breakable.is_none()
+                                && !self.presentation.trivia.block_has_trivia(block)
+                                && block.expr.is_none()
+                                && block.statements.len() == 1
+                                && self.is_compact_then_stmt(&block.statements[0]))
+                    }
+                    FormatStyle::Common => {
+                        block.breakable.is_none() && self.block_has_compact_therefore_return(block)
+                    }
+                }
             }
             HirExpressionKind::Handled { .. } => false,
             _ => true,
@@ -493,13 +514,20 @@ impl crate::FaberCodegen<'_> {
             let rendered = self.render_type_at(&site, err, env.names, env.surface);
             writer.write(&rendered);
         }
+        let closure_compact_mode = match self.format_style {
+            FormatStyle::Compact => Some(CompactBlockMode::ThereforeOrThen),
+            FormatStyle::Common => Some(CompactBlockMode::ThereforeOnly),
+            FormatStyle::Preserve | FormatStyle::Canonical => None,
+        };
         match &spec.body.kind {
             HirExpressionKind::Block(block)
-                if !self.format_style.is_canonical()
-                    && self
-                        .presentation
-                        .expr_surface
-                        .has_flag(spec.expr.id, ExprWitnessFlags::CLOSURE_THEN)
+                if matches!(
+                    self.format_style,
+                    FormatStyle::Preserve | FormatStyle::Compact
+                ) && self
+                    .presentation
+                    .expr_surface
+                    .has_flag(spec.expr.id, ExprWitnessFlags::CLOSURE_THEN)
                     && !self.is_compact_empty_block(block, 0, true) =>
             {
                 writer.write(" ");
@@ -521,11 +549,12 @@ impl crate::FaberCodegen<'_> {
             }
             HirExpressionKind::Block(block)
                 if !self.is_unit_pass_literal(block)
-                    && self.format_style.is_compact()
+                    && let Some(mode) = closure_compact_mode
                     && block.breakable.is_none()
                     && self.try_write_compact_block_body(
                         block,
                         false,
+                        mode,
                         env.names,
                         env.surface,
                         writer,

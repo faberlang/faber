@@ -11,9 +11,10 @@
 //! `stmt` trivia slots. Rendering appends to the supplied writer and can record deferred type
 //! errors through delegated writers; it performs no I/O or semantic analysis.
 
+use crate::stmt::CompactBlockMode;
 use crate::surface::{KeywordSurface, TypeBindingKind};
 use handroll::FxHashMap;
-use radix_codegen_shared::CodeWriter;
+use radix_codegen_shared::{CodeWriter, FormatStyle};
 use radix_hir::{DefId, HirExpression, HirExpressionKind, HirMatchArm, HirPattern};
 use radix_lexer::{Symbol, TokenKind};
 use radix_semantic::TensorFamilyKind;
@@ -66,9 +67,14 @@ impl super::FaberCodegen<'_> {
                     self.write_arm_patterns(&arm.patterns, names, surface, writer);
                 }
             }
-            if self.format_style.is_compact()
+            let compact_mode = match self.format_style {
+                FormatStyle::Compact => Some(CompactBlockMode::ThereforeOrThen),
+                FormatStyle::Common => Some(CompactBlockMode::ThenOnly),
+                FormatStyle::Preserve | FormatStyle::Canonical => None,
+            };
+            if let Some(mode) = compact_mode
                 && let HirExpressionKind::Block(block) = &arm.body.kind
-                && self.try_write_compact_block_body(block, false, names, surface, writer)
+                && self.try_write_compact_block_body(block, false, mode, names, surface, writer)
             {
                 writer.newline();
                 continue;

@@ -91,12 +91,12 @@ pub struct FormatCommand {
     /// `None` uses the manifest, or disables wrapping if that is absent too. Protected tokens/spans
     /// can exceed the limit; it is not a maximum byte or character count.
     pub width: Option<NonZeroU32>,
-    /// Explicit CLI surface style (`--canonical` / `--compact`); `None` defers to manifest
-    /// `[format] style` and then [`radix::module::driver::FormatStyle::Preserve`].
+    /// Explicit CLI surface style (`--canonical` / `--compact` / `--common`); `None` defers to
+    /// manifest `[format] style` and then [`radix::module::driver::FormatStyle::Preserve`].
     pub style: Option<radix::module::driver::FormatStyle>,
 }
 
-/// Effective surface style for one file: CLI `--canonical` / `--compact` > manifest
+/// Effective surface style for one file: CLI `--canonical` / `--compact` / `--common` > manifest
 /// `[format] style` > `Preserve`.
 ///
 /// # Errors
