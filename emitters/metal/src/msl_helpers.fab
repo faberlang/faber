@@ -1,0 +1,233 @@
++++ toml
+locale = "en"
+
++++ faber
+# On-demand, deduplicated MSL helper library blocks for `faber-emit-metal`.
+#
+# Public import: import from "./msl_helpers" let msl_helpers
+# Depends on: none
+#
+# Each helper is emitted once per isolated unit or combined `--module` unit
+# using `#ifndef KIR_HELPER_*` guards and a stable deduplication key.
+
+@ public
+class HelperBlock {
+    let string key
+    let string code
+}
+
+@ public
+fn record_helper(string struct_name, string code) → HelperBlock {
+    let string guard ← "KIR_RECORD_§"(struct_name)
+    let string wrapped ← "#ifndef §{g}\n#define §{g}\n§{c}\n#endif\n"(g: guard, c: code)
+    return HelperBlock { key ← guard, code ← wrapped }
+}
+
+@ public
+fn fault_write_helper() → HelperBlock {
+    let list<string> lines ← [
+        "#ifndef KIR_HELPER_FAULT_WRITE",
+        "#define KIR_HELPER_FAULT_WRITE",
+        "static __attribute__((noinline)) void kir_fault_write(device atomic_uint* kir_fault, uint kir_f_want, uint code, ulong detail) {",
+        "    uint kir_f_old = atomic_load_explicit(&kir_fault[2], memory_order_relaxed);",
+        "    while (true) {",
+        "        const uint kir_f_low = kir_f_old & 0x7fffffffu;",
+        "        if (kir_f_low != 0u && kir_f_low <= kir_f_want) { break; }",
+        "        if ((kir_f_old & 0x80000000u) != 0u) {",
+        "            kir_f_old = atomic_load_explicit(&kir_fault[2], memory_order_relaxed);",
+        "            continue;",
+        "        }",
+        "        if (atomic_compare_exchange_weak_explicit(&kir_fault[2], &kir_f_old, kir_f_want | 0x80000000u, memory_order_relaxed, memory_order_relaxed)) {",
+        "            atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device);",
+        "            atomic_store_explicit(&kir_fault[0], code, memory_order_relaxed);",
+        "            atomic_store_explicit(&kir_fault[4], uint(detail), memory_order_relaxed);",
+        "            atomic_store_explicit(&kir_fault[5], uint(detail >> 32), memory_order_relaxed);",
+        "            atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device);",
+        "            atomic_store_explicit(&kir_fault[2], kir_f_want, memory_order_relaxed);",
+        "            break;",
+        "        }",
+        "    }",
+        "}",
+        "#endif",
+        ""
+    ]
+    return HelperBlock { key ← "KIR_HELPER_FAULT_WRITE", code ← lines.join("\n") }
+}
+
+@ public
+fn checked_arithmetic_helper() → HelperBlock {
+    let list<string> lines ← [
+        "#ifndef KIR_HELPER_CHECKED_ARITHMETIC",
+        "#define KIR_HELPER_CHECKED_ARITHMETIC",
+        "static inline bool kir_add_overflows(long a, long b) {",
+        "    return (b > 0l && a > 9223372036854775807l - b) ||",
+        "           (b < 0l && a < (-9223372036854775807l - 1l) - b);",
+        "}",
+        "static inline bool kir_sub_overflows(long a, long b) {",
+        "    return (b > 0l && a < (-9223372036854775807l - 1l) + b) ||",
+        "           (b < 0l && a > 9223372036854775807l + b);",
+        "}",
+        "static inline bool kir_mul_overflows(long a, long b) {",
+        "    long lo = as_type<long>(as_type<ulong>(a) * as_type<ulong>(b));",
+        "    return mulhi(a, b) != (lo >> 63);",
+        "}",
+        "static inline bool kir_add_overflows(ulong a, ulong b) { return a > (~0ul - b); }",
+        "static inline bool kir_sub_overflows(ulong a, ulong b) { return a < b; }",
+        "static inline bool kir_mul_overflows(ulong a, ulong b) { return mulhi(a, b) != 0ul; }",
+        "static inline bool kir_shl_overflows(long a, long b) {",
+        "    if (b < 0l) { return true; }",
+        "    if (a == 0l) { return false; }",
+        "    if (b >= 64l) { return true; }",
+        "    if (b == 63l) { return a != -1l; }",
+        "    long factor = 1l << b;",
+        "    return a > 0l ? a > 9223372036854775807l / factor : a < (-9223372036854775807l - 1l) / factor;",
+        "}",
+        "static inline bool kir_shl_overflows(ulong a, ulong b) {",
+        "    if (a == 0ul) { return false; }",
+        "    if (b >= 64ul) { return true; }",
+        "    return a > (~0ul >> b);",
+        "}",
+        "#endif",
+        ""
+    ]
+    return HelperBlock { key ← "KIR_HELPER_CHECKED_ARITHMETIC", code ← lines.join("\n") }
+}
+
+@ public
+fn floor_div_helper() → HelperBlock {
+    let list<string> lines ← [
+        "#ifndef KIR_HELPER_FLOOR_DIV",
+        "#define KIR_HELPER_FLOOR_DIV",
+        "static inline long kir_floor_div(long a, long b) {",
+        "    if (b == 0l) { return 0l; }",
+        "    if (a == (-9223372036854775807l - 1l) && b == -1l) { return (-9223372036854775807l - 1l); }",
+        "    long q = a / b;",
+        "    long r = a % b;",
+        "    return (r != 0l && ((r < 0l) != (b < 0l))) ? q - 1l : q;",
+        "}",
+        "#endif",
+        ""
+    ]
+    return HelperBlock { key ← "KIR_HELPER_FLOOR_DIV", code ← lines.join("\n") }
+}
+
+@ public
+fn floor_rem_helper() → HelperBlock {
+    let list<string> lines ← [
+        "#ifndef KIR_HELPER_FLOOR_REM",
+        "#define KIR_HELPER_FLOOR_REM",
+        "static inline long kir_floor_rem(long a, long b) {",
+        "    if (b == 0l || b == -1l) { return 0l; }",
+        "    long r = a % b;",
+        "    return (r != 0l && ((r < 0l) != (b < 0l))) ? r + b : r;",
+        "}",
+        "#endif",
+        ""
+    ]
+    return HelperBlock { key ← "KIR_HELPER_FLOOR_REM", code ← lines.join("\n") }
+}
+
+@ public
+fn ranged_wrap_helper() → HelperBlock {
+    let list<string> lines ← [
+        "#ifndef KIR_HELPER_RANGED_WRAP",
+        "#define KIR_HELPER_RANGED_WRAP",
+        "static inline long kir_wrap_range_i64(long v, long lo, long hi) {",
+        "    ulong span = (as_type<ulong>(hi) - as_type<ulong>(lo)) + 1ul;",
+        "    if (span == 0ul) { return v; }",
+        "    ulong diff = as_type<ulong>(v) - as_type<ulong>(lo);",
+        "    if (v >= lo) { return as_type<long>(as_type<ulong>(lo) + (diff % span)); }",
+        "    ulong dist = as_type<ulong>(lo) - as_type<ulong>(v);",
+        "    ulong rem = dist % span;",
+        "    return rem == 0ul ? lo : as_type<long>(as_type<ulong>(lo) + (span - rem));",
+        "}",
+        "static inline ulong kir_wrap_range_u64(ulong v, ulong lo, ulong hi) {",
+        "    ulong span = (hi - lo) + 1ul;",
+        "    if (span == 0ul) { return v; }",
+        "    if (v >= lo) { return lo + ((v - lo) % span); }",
+        "    ulong rem = (lo - v) % span;",
+        "    return rem == 0ul ? lo : lo + (span - rem);",
+        "}",
+        "#endif",
+        ""
+    ]
+    return HelperBlock { key ← "KIR_HELPER_RANGED_WRAP", code ← lines.join("\n") }
+}
+
+@ public
+fn div_ceil_helper() → HelperBlock {
+    let list<string> lines ← [
+        "#ifndef KIR_HELPER_DIV_CEIL",
+        "#define KIR_HELPER_DIV_CEIL",
+        "static inline uint kir_div_ceil(uint a, uint b) {",
+        "    uint q = a / b; return q + (q * b != a ? 1u : 0u);",
+        "}",
+        "#endif",
+        ""
+    ]
+    return HelperBlock { key ← "KIR_HELPER_DIV_CEIL", code ← lines.join("\n") }
+}
+
+@ public
+fn float_to_int_helper() → HelperBlock {
+    let list<string> lines ← [
+        "#ifndef KIR_HELPER_FLOAT_TO_INT",
+        "#define KIR_HELPER_FLOAT_TO_INT",
+        "static inline long kir_f32_to_i64_sat(float x, long lo, long hi) {",
+        "    if (isnan(x)) { return (lo <= 0l && 0l <= hi) ? 0l : (lo > 0l ? lo : hi); }",
+        "    float t = trunc(x);",
+        "    if (t >= 9223372036854775808.0f) { return hi; }",
+        "    if (t < -9223372036854775808.0f) { return lo; }",
+        "    long v = static_cast<long>(t);",
+        "    return v < lo ? lo : (v > hi ? hi : v);",
+        "}",
+        "static inline ulong kir_f32_to_u64_sat(float x, ulong lo, ulong hi) {",
+        "    if (isnan(x)) { return lo; }",
+        "    float t = trunc(x);",
+        "    if (t >= 18446744073709551616.0f) { return hi; }",
+        "    if (t <= 0.0f) { return lo; }",
+        "    ulong v = static_cast<ulong>(t);",
+        "    return v < lo ? lo : (v > hi ? hi : v);",
+        "}",
+        "static inline bool kir_f32_fits_i64(float x, long lo, long hi) {",
+        "    if (!isfinite(x)) { return false; }",
+        "    float t = trunc(x);",
+        "    if (t >= 9223372036854775808.0f || t < -9223372036854775808.0f) { return false; }",
+        "    long v = static_cast<long>(t);",
+        "    return v >= lo && v <= hi;",
+        "}",
+        "static inline bool kir_f32_fits_u64(float x, ulong lo, ulong hi) {",
+        "    if (!isfinite(x)) { return false; }",
+        "    float t = trunc(x);",
+        "    if (t >= 18446744073709551616.0f || t < 0.0f) { return false; }",
+        "    ulong v = static_cast<ulong>(t);",
+        "    return v >= lo && v <= hi;",
+        "}",
+        "#endif",
+        ""
+    ]
+    return HelperBlock { key ← "KIR_HELPER_FLOAT_TO_INT", code ← lines.join("\n") }
+}
+
+@ public
+fn int_to_float_rtz_helper() → HelperBlock {
+    let list<string> lines ← [
+        "#ifndef KIR_HELPER_INT_TO_FLOAT_RTZ",
+        "#define KIR_HELPER_INT_TO_FLOAT_RTZ",
+        "static inline float kir_u64_to_f32_rtz(ulong x) {",
+        "    float f = static_cast<float>(x);",
+        "    if (f == 18446744073709551616.0f || static_cast<ulong>(f) > x) {",
+        "        return as_type<float>(as_type<uint>(f) - 1u);",
+        "    }",
+        "    return f;",
+        "}",
+        "static inline float kir_i64_to_f32_rtz(long x) {",
+        "    if (x >= 0l) { return kir_u64_to_f32_rtz(static_cast<ulong>(x)); }",
+        "    ulong mag = (x == (-9223372036854775807l - 1l)) ? 9223372036854775808ul : static_cast<ulong>(-x);",
+        "    return -kir_u64_to_f32_rtz(mag);",
+        "}",
+        "#endif",
+        ""
+    ]
+    return HelperBlock { key ← "KIR_HELPER_INT_TO_FLOAT_RTZ", code ← lines.join("\n") }
+}

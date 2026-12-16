@@ -14,6 +14,7 @@ import from "norma:kir/program" let program
 import from "norma:kir/record" let record
 import from "./protocol" let protocol
 import from "./msl_types" let msl_types
+import from "./msl_helpers" let msl_helpers
 import from "./msl_stmt" let msl_stmt
 
 const string MSL_PREAMBLE = "// Generated from KIR by the Metal printer. Do not edit.\n#include <metal_stdlib>\nusing namespace metal;\n"
@@ -25,7 +26,7 @@ class AssembledProgram {
     let string isolated_msl
     let string dispatch_json
     let list<string> entries
-    let list<msl_stmt.HelperBlock> helpers
+    let list<msl_helpers.HelperBlock> helpers
     let list<string> stage_bodies
     let int kernel_start
     let int kernel_end
@@ -69,7 +70,7 @@ fn assign_entry(string raw_name, mut map<string, bool> taken) → string {
     }
 }
 
-fn append_unique_helpers(list<msl_stmt.HelperBlock> incoming, mut map<string, bool> seen, mut list<msl_stmt.HelperBlock> out) → void {
+fn append_unique_helpers(list<msl_helpers.HelperBlock> incoming, mut map<string, bool> seen, mut list<msl_helpers.HelperBlock> out) → void {
     for from incoming let helper {
         if ¬ seen.has(helper.key) {
             seen.put(helper.key, true)
@@ -78,7 +79,7 @@ fn append_unique_helpers(list<msl_stmt.HelperBlock> incoming, mut map<string, bo
     }
 }
 
-fn render_msl_unit(list<msl_stmt.HelperBlock> helpers, list<string> stage_bodies) → string {
+fn render_msl_unit(list<msl_helpers.HelperBlock> helpers, list<string> stage_bodies) → string {
     mut list<string> sections ← [MSL_PREAMBLE]
 
     for from helpers let helper { sections.append(helper.code) }
@@ -97,12 +98,12 @@ fn assemble_one(program.Program prog, mut map<string, bool> taken, int kernel_st
     mut list<string> entries ← empty
     mut list<record.StageSpec> specs ← empty
     mut list<string> bodies ← empty
-    mut list<msl_stmt.HelperBlock> helpers ← empty
+    mut list<msl_helpers.HelperBlock> helpers ← empty
     mut map<string, bool> seen_helpers ← empty
 
     for from prog.stages let stage {
         let string entry ← assign_entry(stage.work.name, mut taken)
-        let msl_stmt.PrintedStage printed ← msl_stmt.emit_stage(prog.tree, stage, entry, max_nodes, max_depth)
+        let msl_stmt.PrintedStage printed ← msl_stmt.emit_stage(prog, stage, entry, max_nodes, max_depth)
         entries.append(printed.entry)
         specs.append(printed.spec)
         bodies.append(printed.msl_body)
@@ -127,7 +128,7 @@ fn assemble(list<program.Program> progs, list<string> taken_names, bool share_sy
     mut map<string, bool> shared_taken ← copy_taken(taken_names)
     mut list<AssembledProgram> programs ← empty
     mut list<string> all_entries ← empty
-    mut list<msl_stmt.HelperBlock> all_helpers ← empty
+    mut list<msl_helpers.HelperBlock> all_helpers ← empty
     mut map<string, bool> seen_helpers ← empty
     mut list<string> all_bodies ← empty
 
