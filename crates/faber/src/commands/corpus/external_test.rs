@@ -2504,3 +2504,42 @@ fn external_plugin_capability_refusals_classify_by_category_and_keep_build_error
         None
     );
 }
+
+#[test]
+fn implicit_library_accepts_no_entry_runtime_exit_on_external_targets() {
+    let mut case = case(Outcome::Pass, None);
+    case.implicit_library = true;
+    case.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: None,
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: Vec::new(),
+        check_only: false,
+    });
+    assert_eq!(
+        super::judge_run_output(
+            &case,
+            &run_output(
+                faber_cli::exit_status::SOFTWARE,
+                "",
+                &format!("error: {}\n", radix_mir::names::NO_ENTRY_FUNCTION),
+            )
+        ),
+        ("pass", None)
+    );
+    case.implicit_library = false;
+    assert_eq!(
+        super::judge_run_output(
+            &case,
+            &run_output(
+                faber_cli::exit_status::SOFTWARE,
+                "",
+                &format!("error: {}\n", radix_mir::names::NO_ENTRY_FUNCTION),
+            )
+        )
+        .0,
+        "fail"
+    );
+}

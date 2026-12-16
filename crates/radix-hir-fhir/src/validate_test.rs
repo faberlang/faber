@@ -3494,3 +3494,74 @@ fn pure_static_eligibility_wire_requires_explicit_marks() {
     iface.eligibility_contracts[0].1.body = crate::artifact::DeviceBodyChannelWire::Missing;
     assert!(decode(&encode(&artifact).expect("encode")).is_err());
 }
+
+#[test]
+fn assoc_size_projection_accepts_hir_synthetic_path_def_id() {
+    use radix_types::HIR_SYNTHETIC_DEF_ID_BASE;
+
+    let mut artifact = stub_artifact();
+    let base_def = DefId(USER_DEF_ID_BASE + 1);
+    let path_def = DefId(HIR_SYNTHETIC_DEF_ID_BASE + 9);
+    let mut types = TypeTable::new();
+    let sym_idx = artifact.interner.len() as u32;
+    artifact
+        .interner
+        .push(radix_types::spell_assoc_size("M", "N"));
+    let index = types.intern_index(radix_types::IndexExpr::Param(Symbol(sym_idx)));
+    types
+        .assoc_size_value_indices
+        .insert(path_def, (base_def, index));
+    artifact.types = types.snapshot();
+
+    let decoded = decode(&encode(&artifact).expect("encode")).expect("synthetic assoc-size loads");
+    assert_eq!(
+        decoded.types.assoc_size_value_indices(),
+        &[(path_def, base_def, index)]
+    );
+}
+
+#[test]
+fn imported_tensor_edge_policy_accepts_policy_sort_generic_param() {
+    let mut artifact = artifact_with_ordinary_eligibility_contract();
+    let mut types = TypeTable::new();
+    let param_sym = Symbol(artifact.interner.len() as u32);
+    artifact.interner.push("P".to_owned());
+    let policy_ty = types.intern(Type::Param(param_sym));
+    let elem_ty = types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32));
+    artifact.types = types.snapshot();
+    let iface = &mut artifact.resolver.file_interfaces[0].1;
+    iface.eligibility_contracts.clear();
+    let member_sym = iface.exports[0].0;
+    let crate::artifact::FileExportSnapshot::Function(sig) = &mut iface.exports[0].1 else {
+        panic!("function")
+    };
+    sig.ret = elem_ty;
+    sig.type_params.push(radix_types::GenericParamDescriptor {
+        name: param_sym,
+        sort: radix_types::GenericParamSort::Policy,
+        constraint: radix_types::TypeParamConstraint::Any,
+        default: None,
+        domain: None,
+    });
+    iface.tensor_edge_policy_requirements.push((
+        member_sym,
+        crate::artifact::TensorEdgePolicyFunctionRequirementsWire {
+            function: DefId(1),
+            requirements: vec![crate::artifact::TensorEdgePolicyRequirementWire {
+                policy_type: policy_ty,
+                element_type: elem_ty,
+                rank: 1,
+            }],
+        },
+    ));
+
+    let decoded =
+        decode(&encode(&artifact).expect("encode")).expect("policy-sort edge requirement loads");
+    assert_eq!(
+        decoded.resolver.file_interfaces[0]
+            .1
+            .tensor_edge_policy_requirements
+            .len(),
+        1
+    );
+}

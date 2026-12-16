@@ -228,7 +228,7 @@ fn refused_at_compile(output: &Output) -> bool {
 
 /// Distinguish the JIT runner's post-compilation no-entry failure from a compiler refusal.
 /// The status alone is ambiguous: compile and runtime failures can also exit with SOFTWARE.
-fn accepted_without_entry(output: &Output) -> bool {
+pub(super) fn accepted_without_entry(output: &Output) -> bool {
     output.status.code() == Some(faber_cli::exit_status::SOFTWARE)
         && String::from_utf8_lossy(&output.stderr)
             .lines()

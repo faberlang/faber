@@ -90,7 +90,7 @@ fn register_assoc_size_paths(
         };
         if !valid_base
             || !valid_index
-            || !path.is_user()
+            || path.is_builtin()
             || path == radix_types::DefId::INVALID
             || registry.contains(&path)
             || !paths.insert(path)
@@ -4161,7 +4161,11 @@ pub(crate) fn validate_referential_integrity(
                     };
                     signature.type_params.iter().any(|param| {
                         param.name == *name
-                            && matches!(param.sort, radix_types::GenericParamSort::Type)
+                            && matches!(
+                                param.sort,
+                                radix_types::GenericParamSort::Type
+                                    | radix_types::GenericParamSort::Policy
+                            )
                     })
                 }) {
                     return Err(HirArtifactError::MalformedSnapshot {
