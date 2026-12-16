@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_mut_arg_sibling_test.rs::aliased_sibling_list_fields_in_literal_or_field_write_still_conflict"
+locale = "en"
+diagnostics = ["E1534"]
+
++++ faber
+class Pair {
+    mut list<string> left = []
+    mut list<string> right = []
+}
+
+fn merge(mut list<string> dst, list<string> src) → void {
+    dst.extend(src)
+}
+
+fn bad(mut Pair p) → void {
+    p.left ← p.right
+    merge(mut p.left, p.right)
+}
+
+main {
+    mut Pair p ← Pair {}
+    bad(mut p)
+}

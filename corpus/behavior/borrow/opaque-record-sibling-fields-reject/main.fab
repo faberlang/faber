@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_mut_arg_sibling_test.rs::opaque_call_result_record_sibling_fields_stay_conservative"
+locale = "en"
+diagnostics = ["E1534"]
+
++++ faber
+class Pair {
+    mut list<string> left = []
+    mut list<string> right = []
+}
+
+fn mk(list<string> left, list<string> right) → Pair {
+    return Pair { left ← left, right ← right }
+}
+
+fn merge(mut list<string> dst, list<string> src) → void {
+    dst.extend(src)
+}
+
+main {
+    mut list<string> xs ← ["a"]
+    mut Pair p ← mk(xs, xs)
+    merge(mut p.left, p.right)
+}

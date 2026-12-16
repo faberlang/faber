@@ -65,7 +65,18 @@ impl HirVisitor for BorrowChecker<'_> {
                 self.visit_expr(index);
                 self.pop_scope();
             }
-            HirExpressionKind::Field(object, _) | HirExpressionKind::Index(object, _)
+            HirExpressionKind::Field(object, _) => {
+                if matches!(object.kind, HirExpressionKind::Path(_)) {
+                    self.read_element_storage(expr);
+                }
+                if let Some((root, path)) = Self::place_key(expr) {
+                    self.seed_place_root(expr);
+                    self.read_place(root, &path, expr.span);
+                } else {
+                    walk_expr(self, expr);
+                }
+            }
+            HirExpressionKind::Index(object, _)
                 if matches!(object.kind, HirExpressionKind::Path(_)) =>
             {
                 self.read_element_storage(expr);
@@ -1046,6 +1057,7 @@ impl BorrowChecker<'_> {
             self.visit_expr(receiver);
             return;
         };
+        self.seed_place_root(receiver);
         self.check_projection_inputs(receiver);
         if self.body.bindings.is_de_param(def_id)
             || self.body.bindings.has_flag(def_id, BindingFlags::DE_ALIAS)
@@ -1056,7 +1068,8 @@ impl BorrowChecker<'_> {
                 call_expr.span,
             );
         }
-        self.write_use(def_id, call_expr.span);
+        let path = Self::place_key_prefix(receiver).map_or_else(Vec::new, |(_, path)| path);
+        self.write_place(def_id, &path, call_expr.span);
     }
 }
 

@@ -43,6 +43,26 @@ impl BorrowChecker<'_> {
         }
     }
 
+    /// Longest field path from a named root before any index, deref, or
+    /// non-null step (`st.b[0]` yields `(st, [b])`; `arr[0].b` yields `(arr, [])`).
+    pub(super) fn place_key_prefix(expr: &HirExpression) -> Option<PlaceKey> {
+        match &expr.kind {
+            HirExpressionKind::Path(def_id) => Some((*def_id, Vec::new())),
+            HirExpressionKind::Field(object, name) => {
+                if let Some((root, mut path)) = Self::place_key(object) {
+                    path.push(*name);
+                    Some((root, path))
+                } else {
+                    Self::root_def_id(object).map(|root| (root, Vec::new()))
+                }
+            }
+            HirExpressionKind::Index(object, _)
+            | HirExpressionKind::Deref(object)
+            | HirExpressionKind::NonNull(object, _) => Self::place_key_prefix(object),
+            _ => None,
+        }
+    }
+
     /// Collapse projections and non-null chains to their named base. `None`
     /// denotes an expression without a recognizable root, not an invalid HIR ID.
     pub(super) fn root_def_id(expr: &HirExpression) -> Option<DefId> {
@@ -887,17 +907,7 @@ impl BorrowChecker<'_> {
     }
 
     /// The place whose live borrow conflicts with a use, write or new borrow
-    /// of `def_id` by `acting`.
-    pub(super) fn conflicting_borrow_on_storage(
-        &self,
-        def_id: DefId,
-        acting: DefId,
-        access: StorageAccess,
-    ) -> Option<DefId> {
-        self.conflicting_borrow_on_place(&(def_id, Vec::new()), acting, access)
-    }
-
-    /// Field-path-aware variant of [`Self::conflicting_borrow_on_storage`].
+    /// of `place` by `acting`.
     pub(super) fn conflicting_borrow_on_place(
         &self,
         place: &PlaceKey,

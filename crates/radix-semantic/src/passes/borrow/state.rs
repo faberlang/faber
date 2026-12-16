@@ -125,7 +125,7 @@ pub(super) struct RecordField {
 /// Access demand of a retained borrow, independent of the source's type marker.
 ///
 /// The direct-root checks enforce these exclusions. Cross-alias queries use
-/// `conflicting_borrow_on_storage`, whose region handling is narrower.
+/// `conflicting_borrow_on_place`, whose region handling is narrower.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in super::super) enum BorrowKind {
     /// Allows other shared borrows of the root but excludes mutation.

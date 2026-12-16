@@ -668,13 +668,15 @@ impl BorrowChecker<'_> {
         {
             self.nonmut_agg_write_error(origin, target.span);
         }
+        self.seed_place_root(target);
         self.check_projection_inputs(target);
         let access = if is_proj || self.body.bindings.has_flag(def_id, BindingFlags::MUT_PARAM) {
             StorageAccess::Mutate
         } else {
             StorageAccess::RebindSlot
         };
-        self.write_use_with_access_mode(def_id, target.span, access, check_moved);
+        let path = Self::place_key_prefix(target).map_or_else(Vec::new, |(_, path)| path);
+        self.write_place_with_access_mode(def_id, &path, target.span, access, check_moved);
     }
 
     fn projects_through_bounded_view(&self, target: &HirExpression) -> bool {
@@ -990,19 +992,30 @@ impl BorrowChecker<'_> {
 
     /// Validate a root read against moves and live mutable borrows, including storage aliases.
     pub(super) fn read_use(&mut self, def_id: DefId, span: Span) {
+        self.read_place(def_id, &[], span);
+    }
+
+    /// Validate a field-path-aware read against moves and overlapping live mutable borrows.
+    pub(super) fn read_place(&mut self, def_id: DefId, path: &[Symbol], span: Span) {
         self.note_live_unmarked_own_bind(def_id);
         self.note_live_own_arg(def_id);
-        let (region_mut_live, _) = self.region_liveness(def_id);
+        let (region_mut_live, _) = self.region_liveness_for_place(def_id, path);
         let state = self.body.ledger.entry_mut(def_id);
         if state.moved {
             self.error(SemanticErrorKind::UseAfterMove, ISSUE_USE_AFTER_MOVE, span);
             return;
         }
-        if state.any_mutable() || region_mut_live {
+        let direct_mut_conflict = if path.is_empty() {
+            state.any_mutable()
+        } else {
+            state.whole.is_mutable() || self.has_overlapping_field_borrow(def_id, path, true)
+        };
+        if direct_mut_conflict || region_mut_live {
             self.conflict(ISSUE_USE_WHILE_MUTABLY_BORROWED, def_id, span);
             return;
         }
-        if let Some(name) = self.conflicting_borrow_on_storage(def_id, def_id, StorageAccess::Read)
+        if let Some(name) =
+            self.conflicting_borrow_on_place(&(def_id, path.to_vec()), def_id, StorageAccess::Read)
         {
             self.conflict(ISSUE_USE_WHILE_MUTABLY_BORROWED, name, span);
         }
@@ -1010,17 +1023,18 @@ impl BorrowChecker<'_> {
 
     /// Write existing storage (rather than replacing the slot that names it).
     pub(super) fn write_use(&mut self, def_id: DefId, span: Span) {
-        self.write_use_with_access(def_id, span, StorageAccess::Mutate);
+        self.write_place(def_id, &[], span);
     }
 
-    /// Record write demand even if access fails, then reject moved or borrowed storage.
-    fn write_use_with_access(&mut self, def_id: DefId, span: Span, access: StorageAccess) {
-        self.write_use_with_access_mode(def_id, span, access, true);
+    /// Field-path-aware write to existing storage.
+    pub(super) fn write_place(&mut self, def_id: DefId, path: &[Symbol], span: Span) {
+        self.write_place_with_access_mode(def_id, path, span, StorageAccess::Mutate, true);
     }
 
-    fn write_use_with_access_mode(
+    fn write_place_with_access_mode(
         &mut self,
         def_id: DefId,
+        path: &[Symbol],
         span: Span,
         access: StorageAccess,
         check_moved: bool,
@@ -1042,15 +1056,24 @@ impl BorrowChecker<'_> {
                 }
             }
         }
-        let (_region_mut_live, region_any_live) = self.region_liveness(def_id);
+        let (_region_mut_live, region_any_live) = self.region_liveness_for_place(def_id, path);
         let state = self.body.ledger.entry_mut(def_id);
         if check_moved && state.moved {
             self.error(SemanticErrorKind::UseAfterMove, ISSUE_USE_AFTER_MOVE, span);
             return;
         }
-        if state.any_mutable() || state.any_shared() || region_any_live {
+        let direct_conflict = if path.is_empty() {
+            state.any_mutable() || state.any_shared()
+        } else {
+            state.whole.is_mutable()
+                || state.whole.is_shared()
+                || self.has_overlapping_field_borrow(def_id, path, false)
+        };
+        if direct_conflict || region_any_live {
             self.conflict(ISSUE_WRITE_WHILE_BORROWED, def_id, span);
-        } else if let Some(name) = self.conflicting_borrow_on_storage(def_id, def_id, access) {
+        } else if let Some(name) =
+            self.conflicting_borrow_on_place(&(def_id, path.to_vec()), def_id, access)
+        {
             self.conflict(ISSUE_WRITE_WHILE_BORROWED, name, span);
         }
     }
