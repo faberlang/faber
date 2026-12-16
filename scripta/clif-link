@@ -8,6 +8,6 @@ object="$1"
 archive="$2"
 output="$3"
 case "$(uname -s)" in
-  Darwin) exec cc "$object" "$archive" -Wl,-dead_strip -o "$output" ;;
+  Darwin) exec cc "$object" "$archive" -Wl,-dead_strip -framework Security -framework CoreFoundation -o "$output" ;;
   *) exec cc "$object" "$archive" -Wl,--gc-sections -lm -ldl -lpthread -o "$output" ;;
 esac
