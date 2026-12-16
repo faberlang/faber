@@ -3,22 +3,22 @@ locale = "en"
 
 +++ faber
 # Shared S-expression wire primitives for `norma:kir` decoders.
+#
+# Public import: import from "norma:kir/wire_util" let wu
+# Depends on: norma:sexp, norma:ir/wire
 import from "norma:sexp" let sexp
 import from "norma:ir/wire" let wire
 
 @ public
 fn fields(sexp.Tree tree, int id, list<string> names) → void ⇥ wire.WireError {
     wire.expect_tag(tree, id, "object")
-
-    if wire.arity(tree, id) ≢ names.length() + 1 { throw variant Invalid { reason = "wrong fields", node = id } }
+    require wire.arity(tree, id) ≡ names.length() + 1 throw variant Invalid { reason ← "wrong fields", node ← id }
 
     for from names let name { wire.string_field(tree, id, 1, name, names.length()) }
 }
 
 @ public
-fn field(sexp.Tree tree, int id, string name, int count) → int ⇥ wire.WireError {
-    return wire.string_field(tree, id, 1, name, count)
-}
+fn field(sexp.Tree tree, int id, string name, int count) → int ⇥ wire.WireError ∴ wire.string_field(tree, id, 1, name, count)
 
 @ public
 fn text(sexp.Tree tree, int id) → string ⇥ wire.WireError {
@@ -32,17 +32,13 @@ fn number(sexp.Tree tree, int id, int max) → int ⇥ wire.WireError {
     wire.expect_tag(tree, id, "number")
     wire.expect_arity(tree, id, 2)
     let string digits ← wire.unsigned_bits(tree, wire.child(tree, id, 1))
-    let list<b8> spelling ← digits ↦ list<b8>
-
-    if spelling.length() ≻ 0 and ((spelling[0] ↦ u8) ↦ int) ≡ 43 { throw variant Invalid { reason = "invalid JSON integer", node = id } }
-
+    let list<b8> spelling ↤ digits
+    reject spelling.length() ≻ 0 and ((spelling[0] ↦ u8) ↦ int) ≡ 43 throw variant Invalid { reason ← "invalid JSON integer", node ← id }
     mut int result ← 0
 
     for from spelling let byte {
         let int digit ← ((byte ↦ u8) ↦ int) - 48
-
-        if result ≻ (max - digit) / 10 { throw variant Invalid { reason = "integer out of range", node = id } }
-
+        reject result ≻ (max - digit) / 10 throw variant Invalid { reason ← "integer out of range", node ← id }
         result ← result * 10 + digit
     }
 
@@ -54,10 +50,8 @@ fn bits(sexp.Tree tree, int id) → string ⇥ wire.WireError {
     wire.expect_tag(tree, id, "number")
     wire.expect_arity(tree, id, 2)
     let string result ← wire.unsigned_bits(tree, wire.child(tree, id, 1))
-    let list<b8> spelling ← result ↦ list<b8>
-
-    if spelling.length() ≻ 0 and ((spelling[0] ↦ u8) ↦ int) ≡ 43 { throw variant Invalid { reason = "invalid JSON integer", node = id } }
-
+    let list<b8> spelling ↤ result
+    reject spelling.length() ≻ 0 and ((spelling[0] ↦ u8) ↦ int) ≡ 43 throw variant Invalid { reason ← "invalid JSON integer", node ← id }
     return result
 }
 
@@ -65,9 +59,11 @@ fn bits(sexp.Tree tree, int id) → string ⇥ wire.WireError {
 fn choice(sexp.Tree tree, int id, list<string> choices) → string ⇥ wire.WireError {
     let string s ← text(tree, id)
 
-    for from choices let allowed { if s ≡ allowed { return s } }
+    for from choices let allowed {
+        if s ≡ allowed ∴ s
+    }
 
-    throw variant Invalid { reason = "invalid enum", node = id }
+    throw variant Invalid { reason ← "invalid enum", node ← id }
 }
 
 # Single-entry externally tagged serde enum name.
@@ -81,14 +77,10 @@ fn tag(sexp.Tree tree, int id) → string ⇥ wire.WireError {
 }
 
 @ public
-fn payload(sexp.Tree tree, int id) → int ⇥ wire.WireError {
-    return wire.child(tree, wire.child(tree, id, 1), 1)
-}
+fn payload(sexp.Tree tree, int id) → int ⇥ wire.WireError ∴ wire.child(tree, wire.child(tree, id, 1), 1)
 
 @ public
-fn scalar(sexp.Tree tree, int id) → string ⇥ wire.WireError {
-    return choice(tree, id, ["F32", "F64", "F16", "Bf16", "I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64", "Bool", "B8", "B16", "B32", "B64"])
-}
+fn scalar(sexp.Tree tree, int id) → string ⇥ wire.WireError ∴ choice(tree, id, ["F32", "F64", "F16", "Bf16", "I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64", "Bool", "B8", "B16", "B32", "B64"])
 
 @ public
 fn boolean_value(sexp.Tree tree, int id) → bool ⇥ wire.WireError {
@@ -96,33 +88,27 @@ fn boolean_value(sexp.Tree tree, int id) → bool ⇥ wire.WireError {
     wire.expect_arity(tree, id, 2)
     let int atom ← wire.child(tree, id, 1)
     let string value ← wire.symbol(tree, atom)
-
-    if tree.quoted_symbols.has(atom) or (value ≢ "true" and value ≢ "false") { throw variant Invalid { reason = "invalid bool", node = id } }
-
+    reject tree.quoted_symbols.has(atom) or (value ≢ "true" and value ≢ "false") throw variant Invalid { reason ← "invalid bool", node ← id }
     return value ≡ "true"
 }
 
 @ public
 fn alignment(sexp.Tree tree, int id) → int ⇥ wire.WireError {
-    let string t ← wire.symbol(tree, wire.child(tree, id, 0))
-
-    if t ≡ "string" {
+    if wire.symbol(tree, wire.child(tree, id, 0)) ≡ "string" {
         choice(tree, id, ["Element"])
         return -1
     }
 
-    if tag(tree, id) ≢ "Bytes" { throw variant Invalid { reason = "invalid alignment", node = id } }
-
+    require tag(tree, id) ≡ "Bytes" throw variant Invalid { reason ← "invalid alignment", node ← id }
     return number(tree, payload(tree, id), 4294967295)
 }
 
 fn check_digits(list<b8> bytes, int start, int n, int id) → int ⇥ wire.WireError {
-    if start ≡ n { throw variant Invalid { reason = "invalid integer", node = id } }
+    reject start ≡ n throw variant Invalid { reason ← "invalid integer", node ← id }
 
     for range start ‥ n let i {
-        let int c ← (bytes[i] ↦ u8) ↦ int
-
-        if c ≺ 48 or c ≻ 57 { throw variant Invalid { reason = "invalid integer", node = id } }
+        let int c ↤ bytes[i] ↦ u8
+        reject c ≺ 48 or c ≻ 57 throw variant Invalid { reason ← "invalid integer", node ← id }
     }
 
     mut int first ← start
@@ -135,14 +121,12 @@ fn check_digits(list<b8> bytes, int start, int n, int id) → int ⇥ wire.WireE
 # Validate signed i128 decimal string while preserving its exact wire spelling.
 @ public
 fn check_i128_spelling(string s, int id) → void ⇥ wire.WireError {
-    let list<b8> bytes ← s ↦ list<b8>
+    let list<b8> bytes ↤ s
     let int n ← bytes.length()
-
-    if n ≡ 0 { throw variant Invalid { reason = "invalid integer", node = id } }
-
+    reject n ≡ 0 throw variant Invalid { reason ← "invalid integer", node ← id }
     mut int start ← 0
     mut string bound ← "170141183460469231731687303715884105727"
-    let int head ← (bytes[0] ↦ u8) ↦ int
+    let int head ↤ bytes[0] ↦ u8
 
     if head ≡ 43 { start ← 1 }
     elif head ≡ 45 {
@@ -151,9 +135,8 @@ fn check_i128_spelling(string s, int id) → void ⇥ wire.WireError {
     }
 
     let int first ← check_digits(bytes, start, n, id)
-    let string magnitude ← bytes[first ‥ n] ↦ string ⊥ ""
-
-    if n - first ≻ 39 or (n - first ≡ 39 and magnitude ≻ bound) { throw variant Invalid { reason = "integer out of range", node = id } }
+    let string magnitude ↤ bytes[first ‥ n] ⊥ ""
+    reject n - first ≻ 39 or (n - first ≡ 39 and magnitude ≻ bound) throw variant Invalid { reason ← "integer out of range", node ← id }
 }
 
 @ public
@@ -165,35 +148,35 @@ fn integer_text(sexp.Tree tree, int id) → string ⇥ wire.WireError {
 
 fn signed_bound(string ty, bool negative, int id) → string ⇥ wire.WireError {
     switch ty {
-        case "I8" { return when negative then "128" else "127" }
-        case "I16" { return when negative then "32768" else "32767" }
-        case "I32" { return when negative then "2147483648" else "2147483647" }
-        case "I64" { return when negative then "9223372036854775808" else "9223372036854775807" }
-        default { throw variant Invalid { reason = "invalid integer type", node = id } }
+        case "I8" ∴ when negative then "128" else "127"
+        case "I16" ∴ when negative then "32768" else "32767"
+        case "I32" ∴ when negative then "2147483648" else "2147483647"
+        case "I64" ∴ when negative then "9223372036854775808" else "9223372036854775807"
+        default { throw variant Invalid { reason ← "invalid integer type", node ← id } }
     }
 }
 
 fn unsigned_bound(string ty) → string {
     switch ty {
-        case "U8" { return "255" }
-        case "B8" { return "255" }
-        case "U16" { return "65535" }
-        case "B16" { return "65535" }
-        case "U32" { return "4294967295" }
-        case "B32" { return "4294967295" }
-        case "U64" { return "18446744073709551615" }
-        case "B64" { return "18446744073709551615" }
-        default { return "" }
+        case "U8" ∴ "255"
+        case "B8" ∴ "255"
+        case "U16" ∴ "65535"
+        case "B16" ∴ "65535"
+        case "U32" ∴ "4294967295"
+        case "B32" ∴ "4294967295"
+        case "U64" ∴ "18446744073709551615"
+        case "B64" ∴ "18446744073709551615"
+        default ∴ ""
     }
 }
 
 # The codec uses i128 storage, while each integer tag has a narrower range.
 @ public
 fn check_integer_width(string value, string ty, int id) → void ⇥ wire.WireError {
-    let list<b8> bytes ← value ↦ list<b8>
+    let list<b8> bytes ↤ value
     mut int start ← 0
     mut bool negative ← false
-    let int head ← (bytes[0] ↦ u8) ↦ int
+    let int head ↤ bytes[0] ↦ u8
 
     if head ≡ 45 {
         negative ← true
@@ -205,14 +188,14 @@ fn check_integer_width(string value, string ty, int id) → void ⇥ wire.WireEr
 
     if first ≡ bytes.length() { negative ← false }
 
-    let string magnitude ← bytes[first ‥ bytes.length()] ↦ string ⊥ ""
+    let string magnitude ↤ bytes[first ‥ bytes.length()] ⊥ ""
     let string unsigned_max ← unsigned_bound(ty)
     mut string max ← unsigned_max
 
     if unsigned_max ≢ "" {
-        if negative { throw variant Invalid { reason = "integer out of range", node = id } }
+        reject negative throw variant Invalid { reason ← "integer out of range", node ← id }
     }
     else { max ← signed_bound(ty, negative, id) }
 
-    if magnitude.length() ≻ max.length() or (magnitude.length() ≡ max.length() and magnitude ≻ max) { throw variant Invalid { reason = "integer out of range", node = id } }
+    reject magnitude.length() ≻ max.length() or (magnitude.length() ≡ max.length() and magnitude ≻ max) throw variant Invalid { reason ← "integer out of range", node ← id }
 }

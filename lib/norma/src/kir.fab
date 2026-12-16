@@ -4,6 +4,10 @@ locale = "en"
 +++ faber
 # KIR schema-1 facade: envelope decoding, program/body access, structural
 # checking, and target-neutral `DispatchRecord` JSON serialization.
+#
+# Public import: import from "norma:kir" let kir
+# Depends on: norma:kir/{target,program,body,body_decode,check,record},
+#             norma:ir/{document,wire}, norma:sexp, norma:json, norma:value
 import from "norma:kir/target" let target
 import from "norma:kir/program" public let program
 import from "norma:kir/body" public let body
@@ -18,60 +22,38 @@ import from "norma:value" let value
 
 # Decode a body retained by the program reader.
 @ public
-fn decode_body(sexp.Tree tree, int id, body.Limits limits) → body.Body ⇥ target.TargetError {
-    return body_decode.decode(tree, id, limits)
-}
+fn decode_body(sexp.Tree tree, int id, body.Limits limits) → body.Body ⇥ target.TargetError ∴ body_decode.decode(tree, id, limits)
 
 # Decode a launch or a child expression retained by the program reader.
 @ public
-fn decode_launch(sexp.Tree tree, int id) → program.Launch ⇥ target.TargetError {
-    return program.decode_launch(tree, id)
-}
+fn decode_launch(sexp.Tree tree, int id) → program.Launch ⇥ target.TargetError ∴ program.decode_launch(tree, id)
 
 @ public
-fn decode_size(sexp.Tree tree, int id) → program.SizeExpr ⇥ target.TargetError {
-    return program.decode_size(tree, id)
-}
+fn decode_size(sexp.Tree tree, int id) → program.SizeExpr ⇥ target.TargetError ∴ program.decode_size(tree, id)
 
 @ public
-fn decode_extents(sexp.Tree tree, int id) → list<program.ExtentBinding> ⇥ target.TargetError {
-    return program.decode_extents(tree, id)
-}
+fn decode_extents(sexp.Tree tree, int id) → list<program.ExtentBinding> ⇥ target.TargetError ∴ program.decode_extents(tree, id)
 
 @ public
-fn decode_params(sexp.Tree tree, int id) → list<program.Param> ⇥ target.TargetError {
-    return program.decode_params(tree, id)
-}
+fn decode_params(sexp.Tree tree, int id) → list<program.Param> ⇥ target.TargetError ∴ program.decode_params(tree, id)
 
 @ public
-fn decode_type(sexp.Tree tree, int id) → program.TypeInfo ⇥ target.TargetError {
-    return program.decode_type(tree, id)
-}
+fn decode_type(sexp.Tree tree, int id) → program.TypeInfo ⇥ target.TargetError ∴ program.decode_type(tree, id)
 
 @ public
-fn decode_element(sexp.Tree tree, int id) → program.ElementType ⇥ target.TargetError {
-    return program.decode_element(tree, id)
-}
+fn decode_element(sexp.Tree tree, int id) → program.ElementType ⇥ target.TargetError ∴ program.decode_element(tree, id)
 
 @ public
-fn decode_metadata_size(sexp.Tree tree, int id) → program.MetadataSize ⇥ target.TargetError {
-    return program.decode_metadata_size(tree, id)
-}
+fn decode_metadata_size(sexp.Tree tree, int id) → program.MetadataSize ⇥ target.TargetError ∴ program.decode_metadata_size(tree, id)
 
 @ public
-fn decode_predicate(sexp.Tree tree, int id) → program.Predicate ⇥ target.TargetError {
-    return program.decode_predicate(tree, id)
-}
+fn decode_predicate(sexp.Tree tree, int id) → program.Predicate ⇥ target.TargetError ∴ program.decode_predicate(tree, id)
 
 @ public
-fn stage_has_no_buffer_reads(body.Body decoded) → bool {
-    return checker.stage_has_no_buffer_reads(decoded)
-}
+fn stage_has_no_buffer_reads(body.Body decoded) → bool ∴ checker.stage_has_no_buffer_reads(decoded)
 
 @ public
-fn encode_dispatch_record(program.Program prog, list<record.StageSpec> stages) → string ⇥ target.TargetError {
-    return record.encode_json(prog, stages)
-}
+fn encode_dispatch_record(program.Program prog, list<record.StageSpec> stages) → string ⇥ target.TargetError ∴ record.encode_json(prog, stages)
 
 @ public
 class KirLimits {
@@ -109,9 +91,7 @@ fn tagged_object(sexp.Tree tree, int id, int n, int max_atom) → void ⇥ wire.
         let int entry ← wire.child(tree, id, i)
         wire.expect_arity(tree, entry, 2)
         let string key ← wire.string_atom(tree, wire.child(tree, entry, 0))
-
-        if seen.has(key) { throw variant Invalid { reason = "duplicate object key", node = entry } }
-
+        reject seen.has(key) throw variant Invalid { reason ← "duplicate object key", node ← entry }
         seen.put(key, true)
         tagged(tree, wire.child(tree, entry, 1), max_atom)
     }
@@ -122,7 +102,7 @@ fn tagged_number(sexp.Tree tree, int id, int max_atom) → void ⇥ wire.WireErr
     let string number ← wire.json_number(tree, wire.child(tree, id, 1), max_atom)
 
     do { let json ? ← json_codec.parse(number) }
-    catch err { throw variant Invalid { reason = "number out of range", node = id } }
+    catch err { throw variant Invalid { reason ← "number out of range", node ← id } }
 }
 
 # Validate the tagged wire tree without interpreting program or kernel fields.
@@ -144,11 +124,10 @@ fn tagged(sexp.Tree tree, int id, int max_atom) → void ⇥ wire.WireError {
         case "bool" {
             wire.expect_arity(tree, id, 2)
             let string b ← wire.symbol(tree, wire.child(tree, id, 1))
-
-            if b ≢ "true" and b ≢ "false" { throw variant Invalid { reason = "invalid boolean", node = id } }
+            require b ≡ "true" or b ≡ "false" throw variant Invalid { reason ← "invalid boolean", node ← id }
         }
         case "null" { wire.expect_arity(tree, id, 1) }
-        default { throw variant Invalid { reason = "invalid tagged value", node = id } }
+        default { throw variant Invalid { reason ← "invalid tagged value", node ← id } }
     }
 }
 
@@ -162,9 +141,7 @@ fn envelope(sexp.Tree tree, int id, KirLimits limits) → Envelope ⇥ target.Ta
         wire.expect_tag(tree, id, "kir")
         let int obj ← wire.child(tree, id, 1)
         wire.expect_tag(tree, obj, "object")
-
-        if wire.arity(tree, obj) ≢ 4 { throw variant Invalid { reason = "wrong envelope fields", node = obj } }
-
+        require wire.arity(tree, obj) ≡ 4 throw variant Invalid { reason ← "wrong envelope fields", node ← obj }
         let int schema ← wire.string_field(tree, obj, 1, "schema", 3)
         program ← wire.string_field(tree, obj, 1, "program", 3)
         wire.expect_tag(tree, program, "object")
@@ -177,33 +154,31 @@ fn envelope(sexp.Tree tree, int id, KirLimits limits) → Envelope ⇥ target.Ta
         wire.expect_tag(tree, target_node, "string")
         text ← wire.string_atom(tree, wire.child(tree, target_node, 1))
     }
-    catch err { throw variant Malformed { reason = "invalid KIR envelope" } }
+    catch err { throw variant Malformed { reason ← "invalid KIR envelope" } }
 
-    if version ≢ "1" { throw variant UnsupportedSchema { reason = "unsupported KIR schema" } }
-
+    require version ≡ "1" throw variant UnsupportedSchema { reason ← "unsupported KIR schema" }
     let json descriptor ← target.decode(text, limits.target_bytes, limits.target_depth)
-    return Envelope { tree = tree, program = program, descriptor = descriptor }
+    return Envelope { tree ← tree, program ← program, descriptor ← descriptor }
 }
 
 fn is_syntax_limit(string reason) → bool {
     switch reason {
-        case "byte limit exceeded" { return true }
-        case "node limit exceeded" { return true }
-        case "child limit exceeded" { return true }
-        case "atom limit exceeded" { return true }
-        case "depth limit exceeded" { return true }
-        case "negative resource limit" { return true }
-        case "depth limit exceeds reader maximum" { return true }
-        default { return false }
+        case "byte limit exceeded" ∴ true
+        case "node limit exceeded" ∴ true
+        case "child limit exceeded" ∴ true
+        case "atom limit exceeded" ∴ true
+        case "depth limit exceeded" ∴ true
+        case "negative resource limit" ∴ true
+        case "depth limit exceeds reader maximum" ∴ true
+        default ∴ false
     }
 }
 
 fn select_kir_slice(list<b8> bytes, KirLimits limits) → document.Selection ⇥ target.TargetError {
     do { return document.select(bytes, "kir", limits.wire.bytes, limits.sections) }
     catch err {
-        if err ≡ "section limit exceeded" or err ≡ "input limit exceeded" { throw variant LimitExceeded { reason = err } }
-
-        throw variant Malformed { reason = err }
+        reject err ≡ "section limit exceeded" or err ≡ "input limit exceeded" throw variant LimitExceeded { reason ← err }
+        throw variant Malformed { reason ← err }
     }
 }
 
@@ -211,23 +186,22 @@ fn parse_kir_tree(list<b8> slice, sexp.Limits wire_limits) → sexp.Tree ⇥ tar
     do { return wire.parse_kir(slice, wire_limits) }
     catch err {
         match err {
-            case Syntax let line, column, offset, reason {
-                if is_syntax_limit(reason) { throw variant LimitExceeded { reason = reason } }
-
-                throw variant Malformed { reason = reason }
+            case Syntax let ?, ?, ?, reason {
+                reject is_syntax_limit(reason) throw variant LimitExceeded { reason ← reason }
+                throw variant Malformed { reason ← reason }
             }
         }
     }
 }
 
 fn decode_collection(sexp.Tree tree, int count, KirLimits limits) → list<Envelope> ⇥ target.TargetError {
-    mut list<Envelope> result ← []
+    mut list<Envelope> result ← empty
 
     for range 1 ‥ count let i {
         mut int child ← 0
 
         do { child ← wire.child(tree, tree.root, i) }
-        catch err { throw variant Malformed { reason = "invalid KIR collection" } }
+        catch err { throw variant Malformed { reason ← "invalid KIR collection" } }
 
         result.append(envelope(tree, child, limits))
     }
@@ -237,14 +211,11 @@ fn decode_collection(sexp.Tree tree, int count, KirLimits limits) → list<Envel
 
 @ public
 fn decode(list<b8> bytes, KirLimits limits) → list<Envelope> ⇥ target.TargetError {
-    if limits.wire.bytes ≺ 0 or bytes.length() ≻ limits.wire.bytes or limits.sections ≺ 0 {
-        throw variant LimitExceeded { reason = "document limit exceeded" }
-    }
+    reject limits.wire.bytes ≺ 0 or bytes.length() ≻ limits.wire.bytes or limits.sections ≺ 0 throw variant LimitExceeded { reason ← "document limit exceeded" }
 
     # Tagged-value validation is recursive, so never admit a reader depth that
     # would make that traversal unbounded.
-    if limits.wire.depth ≻ 128 { throw variant LimitExceeded { reason = "wire depth limit exceeds maximum" } }
-
+    reject limits.wire.depth ≻ 128 throw variant LimitExceeded { reason ← "wire depth limit exceeds maximum" }
     let document.Selection sel ← select_kir_slice(bytes, limits)
     let sexp.Tree tree ← parse_kir_tree(bytes[sel.start ‥ sel.end], limits.wire)
     mut string root_tag ← ""
@@ -254,12 +225,11 @@ fn decode(list<b8> bytes, KirLimits limits) → list<Envelope> ⇥ target.Target
         count ← wire.arity(tree, tree.root)
         root_tag ← wire.symbol(tree, wire.child(tree, tree.root, 0))
     }
-    catch err { throw variant Malformed { reason = "invalid KIR root" } }
+    catch err { throw variant Malformed { reason ← "invalid KIR root" } }
 
-    if root_tag ≡ "kir" { return [envelope(tree, tree.root, limits)] }
+    if root_tag ≡ "kir" ∴ [envelope(tree, tree.root, limits)]
 
-    if root_tag ≢ "kir-programs" or count ≼ 1 { throw variant Malformed { reason = "invalid KIR collection" } }
-
+    require root_tag ≡ "kir-programs" and count ≻ 1 throw variant Malformed { reason ← "invalid KIR collection" }
     return decode_collection(tree, count, limits)
 }
 
@@ -267,11 +237,12 @@ fn decode(list<b8> bytes, KirLimits limits) → list<Envelope> ⇥ target.Target
 @ public
 fn decode_programs(list<b8> bytes, KirLimits limits) → list<program.Program> ⇥ target.TargetError {
     let list<Envelope> envelopes ← decode(bytes, limits)
-    mut list<program.Program> result ← []
+    mut list<program.Program> result ← empty
 
     for from envelopes let item {
-        let value descriptor ← item.descriptor ↦ value
-        let string id ← value.get(descriptor, "id") ↦ string ⊥ ""
+        let value descriptor ↤ item.descriptor
+        let value raw_id ← value.get(descriptor, "id")
+        let string id ↤ raw_id ⊥ ""
         result.append(program.decode_program(item.tree, item.program, id))
     }
 
@@ -281,9 +252,9 @@ fn decode_programs(list<b8> bytes, KirLimits limits) → list<program.Program> �
 @ public
 fn decode_structural(list<b8> bytes, KirLimits limits) → list<DecodedProgram> ⇥ target.TargetError {
     let list<program.Program> decoded ← decode_programs(bytes, limits)
-    mut list<DecodedProgram> result ← []
+    mut list<DecodedProgram> result ← empty
 
-    for from decoded let item { result.append(DecodedProgram { value = item }) }
+    for from decoded let item { result.append(DecodedProgram { value ← item }) }
 
     return result
 }
@@ -291,14 +262,14 @@ fn decode_structural(list<b8> bytes, KirLimits limits) → list<DecodedProgram> 
 # All members are checked before any checked collection is returned.
 @ public
 fn check(list<DecodedProgram> input, body.Limits limits) → list<CheckedProgram> ⇥ target.TargetError {
-    mut list<program.Program> raw ← []
+    mut list<program.Program> raw ← empty
 
     for from input let item { raw.append(item.value) }
 
     checker.check_programs(raw, limits)
-    mut list<CheckedProgram> result ← []
+    mut list<CheckedProgram> result ← empty
 
-    for from input let item { result.append(CheckedProgram { value = item.value }) }
+    for from input let item { result.append(CheckedProgram { value ← item.value }) }
 
     return result
 }

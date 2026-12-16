@@ -2,7 +2,10 @@
 locale = "en"
 
 +++ faber
-# Target-neutral DispatchRecord JSON serialization.
+# Target-neutral `DispatchRecord` JSON serialization.
+#
+# Public import: import from "norma:kir/record" let record
+# Depends on: norma:kir/program, norma:kir/target, norma:sexp
 #
 # Printer-owned binding slot assignment, constant-block offsets, and target
 # admission remain outside Norma: callers supply each stage's printed entry
@@ -58,54 +61,34 @@ class StageSpec {
     let bool no_buffer_reads
 }
 
-fn empty_constants() → ConstantsBlock {
-    return ConstantsBlock { name = "", entries = [], size = 0 }
-}
+fn empty_constants() → ConstantsBlock ∴ ConstantsBlock { name ← "", entries ← empty, size ← 0 }
 
 @ public
-fn constant_extent(string buffer, int axis) → ConstantValue {
-    return ConstantValue { kind = "Extent", name = buffer, axis = axis, ty = "" }
-}
+fn constant_extent(string buffer, int axis) → ConstantValue ∴ ConstantValue { kind ← "Extent", name ← buffer, axis ← axis, ty ← "" }
 
 @ public
-fn constant_scalar(string name, string ty) → ConstantValue {
-    return ConstantValue { kind = "Scalar", name = name, axis = 0, ty = ty }
-}
+fn constant_scalar(string name, string ty) → ConstantValue ∴ ConstantValue { kind ← "Scalar", name ← name, axis ← 0, ty ← ty }
 
 @ public
-fn constant_window(string name) → ConstantValue {
-    return ConstantValue { kind = "Window", name = name, axis = 0, ty = "" }
-}
+fn constant_window(string name) → ConstantValue ∴ ConstantValue { kind ← "Window", name ← name, axis ← 0, ty ← "" }
 
 @ public
-fn constant_slab_origin(string buffer) → ConstantValue {
-    return ConstantValue { kind = "SlabOrigin", name = buffer, axis = 0, ty = "" }
-}
+fn constant_slab_origin(string buffer) → ConstantValue ∴ ConstantValue { kind ← "SlabOrigin", name ← buffer, axis ← 0, ty ← "" }
 
 @ public
-fn binding_buffer(int slot, program.Param p) → Binding {
-    return Binding { slot = slot, kind = "Buffer", name = p.name, access = p.access, align = p.align, align_bytes = p.align_bytes, type_node = p.type_node, constants = empty_constants() }
-}
+fn binding_buffer(int slot, program.Param p) → Binding ∴ Binding { slot ← slot, kind ← "Buffer", name ← p.name, access ← p.access, align ← p.align, align_bytes ← p.align_bytes, type_node ← p.type_node, constants ← empty_constants() }
 
 @ public
-fn binding_record_scalar(int slot, program.Param p) → Binding {
-    return Binding { slot = slot, kind = "RecordScalar", name = p.name, access = "", align = "", align_bytes = 0, type_node = p.type_node, constants = empty_constants() }
-}
+fn binding_record_scalar(int slot, program.Param p) → Binding ∴ Binding { slot ← slot, kind ← "RecordScalar", name ← p.name, access ← "", align ← "", align_bytes ← 0, type_node ← p.type_node, constants ← empty_constants() }
 
 @ public
-fn binding_scratch(int slot, string name) → Binding {
-    return Binding { slot = slot, kind = "Scratch", name = name, access = "", align = "", align_bytes = 0, type_node = -1, constants = empty_constants() }
-}
+fn binding_scratch(int slot, string name) → Binding ∴ Binding { slot ← slot, kind ← "Scratch", name ← name, access ← "", align ← "", align_bytes ← 0, type_node ← -1, constants ← empty_constants() }
 
 @ public
-fn binding_fault_record(int slot) → Binding {
-    return Binding { slot = slot, kind = "FaultRecord", name = "", access = "", align = "", align_bytes = 0, type_node = -1, constants = empty_constants() }
-}
+fn binding_fault_record(int slot) → Binding ∴ Binding { slot ← slot, kind ← "FaultRecord", name ← "", access ← "", align ← "", align_bytes ← 0, type_node ← -1, constants ← empty_constants() }
 
 @ public
-fn binding_constants(int slot, ConstantsBlock block) → Binding {
-    return Binding { slot = slot, kind = "Constants", name = block.name, access = "", align = "", align_bytes = 0, type_node = -1, constants = block }
-}
+fn binding_constants(int slot, ConstantsBlock block) → Binding ∴ Binding { slot ← slot, kind ← "Constants", name ← block.name, access ← "", align ← "", align_bytes ← 0, type_node ← -1, constants ← block }
 
 fn hex_nibble(int v) → string {
     let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
@@ -113,31 +96,25 @@ fn hex_nibble(int v) → string {
 }
 
 fn escape_byte(int b) → string {
-    if b ≡ 34 { return «\"» }
-
-    if b ≡ 92 { return «\\» }
-
-    if b ≡ 8 { return «\b» }
-
-    if b ≡ 12 { return «\f» }
-
-    if b ≡ 10 { return «\n» }
-
-    if b ≡ 13 { return «\r» }
-
-    if b ≡ 9 { return «\t» }
-
-    return «\u00§§»(hex_nibble(b / 16), hex_nibble(b % 16))
+    switch b {
+        case 34 ∴ «\"»
+        case 92 ∴ «\\»
+        case 8 ∴ «\b»
+        case 12 ∴ «\f»
+        case 10 ∴ «\n»
+        case 13 ∴ «\r»
+        case 9 ∴ «\t»
+        default ∴ «\u00§{hi}§{lo}»(hi: hex_nibble(b / 16), lo: hex_nibble(b % 16))
+    }
 }
 
 fn json_string(string s) → string {
     mut list<string> parts ← [«"»]
-    let list<b8> bytes ← s ↦ list<b8>
-    let int n ← bytes.length()
+    let list<b8> bytes ↤ s
     mut int start ← 0
 
-    for range 0 ‥ n let i {
-        let int b ← (bytes[i] ↦ u8) ↦ int
+    for from bytes at [i] let raw {
+        let int b ↤ raw ↦ u8
 
         if b ≡ 34 or b ≡ 92 or b ≺ 32 {
             if i ≻ start { parts.append(bytes[start ‥ i] ↦ string ⊥ "") }
@@ -147,148 +124,135 @@ fn json_string(string s) → string {
         }
     }
 
-    if start ≺ n { parts.append(bytes[start ‥ n] ↦ string ⊥ "") }
+    if start ≺ bytes.length() { parts.append(bytes[start ‥ bytes.length()] ↦ string ⊥ "") }
 
     parts.append(«"»)
     return parts.join("")
 }
 
-fn json_bool(bool b) → string {
-    if b { return "true" }
+fn json_bool(bool b) → string ∴ when b then "true" else "false"
 
-    return "false"
-}
-
-fn json_array(list<string> items) → string {
-    return "[§]"(items.join(","))
-}
+fn json_array(list<string> items) → string ∴ "[§]"(items.join(","))
 
 fn encode_size_expr(sexp.Tree tree, program.SizeExpr item) → string ⇥ target.TargetError {
-    if item.kind ≡ "Literal" { return «{"Literal":§}»(item.literal) }
+    switch item.kind {
+        case "Literal" ∴ «{"Literal":§}»(item.literal)
+        case "Extent" ∴ «{"Extent":{"buffer":§{buf},"axis":§{axis}}}»(buf: json_string(item.buffer), axis: item.axis)
+        default {
+            let string left_json ← encode_size_expr(tree, program.decode_size(tree, item.left))
+            let string right_json ← encode_size_expr(tree, program.decode_size(tree, item.right))
 
-    if item.kind ≡ "Extent" { return «{"Extent":{"buffer":§,"axis":§}}»(json_string(item.buffer), item.axis) }
+            if item.kind ≡ "RoundDown" ∴ «{"RoundDown":{"value":§{val},"multiple":§{mult}}}»(val: left_json, mult: right_json)
 
-    let program.SizeExpr lhs ← program.decode_size(tree, item.left)
-    let program.SizeExpr rhs ← program.decode_size(tree, item.right)
-    let string left_json ← encode_size_expr(tree, lhs)
-    let string right_json ← encode_size_expr(tree, rhs)
-
-    if item.kind ≡ "RoundDown" { return «{"RoundDown":{"value":§,"multiple":§}}»(left_json, right_json) }
-
-    return "{§:[§,§]}"(json_string(item.kind), left_json, right_json)
+            return "{§{op}:[§{lhs},§{rhs}]}"(op: json_string(item.kind), lhs: left_json, rhs: right_json)
+        }
+    }
 }
 
 fn encode_metadata_size(sexp.Tree tree, int id) → string ⇥ target.TargetError {
     let program.MetadataSize item ← program.decode_metadata_size(tree, id)
 
-    if item.kind ≡ "Literal" { return «{"Literal":§}»(item.literal) }
+    switch item.kind {
+        case "Literal" ∴ «{"Literal":§}»(item.literal)
+        case "Extent" ∴ «{"Extent":{"buffer":§{buf},"axis":§{axis}}}»(buf: json_string(item.buffer), axis: item.axis)
+        default {
+            let string left_json ← encode_metadata_size(tree, item.left)
+            let string right_json ← encode_metadata_size(tree, item.right)
 
-    if item.kind ≡ "Extent" { return «{"Extent":{"buffer":§,"axis":§}}»(json_string(item.buffer), item.axis) }
+            if item.kind ≡ "RoundDown" ∴ «{"RoundDown":{"value":§{val},"multiple":§{mult}}}»(val: left_json, mult: right_json)
 
-    let string left_json ← encode_metadata_size(tree, item.left)
-    let string right_json ← encode_metadata_size(tree, item.right)
-
-    if item.kind ≡ "RoundDown" { return «{"RoundDown":{"value":§,"multiple":§}}»(left_json, right_json) }
-
-    return "{§:[§,§]}"(json_string(item.kind), left_json, right_json)
+            return "{§{op}:[§{lhs},§{rhs}]}"(op: json_string(item.kind), lhs: left_json, rhs: right_json)
+        }
+    }
 }
 
 fn encode_record_body(sexp.Tree tree, program.TypeInfo info) → string ⇥ target.TargetError {
-    mut list<string> fields ← []
+    mut list<string> fields ← empty
 
     for from info.fields let field {
         let string ty_json ← encode_type_node(tree, field.type_node)
-        fields.append(«{"name":§,"offset":§,"ty":§}»(json_string(field.name), field.offset, ty_json))
+        fields.append(«{"name":§{name},"offset":§{offset},"ty":§{ty}}»(name: json_string(field.name), offset: field.offset, ty: ty_json))
     }
 
-    return «{"name":§,"size":§,"align":§,"fields":§}»(json_string(info.name), info.size, info.align, json_array(fields))
+    return «{"name":§{name},"size":§{size},"align":§{align},"fields":§{fields}}»(name: json_string(info.name), size: info.size, align: info.align, fields: json_array(fields))
 }
 
 fn encode_type_node(sexp.Tree tree, int id) → string ⇥ target.TargetError {
     let program.TypeInfo info ← program.decode_type(tree, id)
 
-    if info.kind ≡ "Decimal128" { return «"Decimal128"» }
-
-    if info.kind ≡ "Scalar" { return «{"Scalar":§}»(json_string(info.scalar)) }
-
-    if info.kind ≡ "Vector" { return «{"Vector":{"elem":§,"width":§}}»(json_string(info.scalar), json_string(info.width)) }
-
-    if info.kind ≡ "Record" { return «{"Record":§}»(encode_record_body(tree, info)) }
-
-    throw variant Malformed { reason = "invalid type" }
+    switch info.kind {
+        case "Decimal128" ∴ «"Decimal128"»
+        case "Scalar" ∴ «{"Scalar":§}»(json_string(info.scalar))
+        case "Vector" ∴ «{"Vector":{"elem":§{elem},"width":§{width}}}»(elem: json_string(info.scalar), width: json_string(info.width))
+        case "Record" ∴ «{"Record":§}»(encode_record_body(tree, info))
+        default { throw variant Malformed { reason ← "invalid type" } }
+    }
 }
 
 fn encode_element_node(sexp.Tree tree, int id) → string ⇥ target.TargetError {
     let program.ElementType elem ← program.decode_element(tree, id)
 
-    if elem.kind ≡ "Value" { return «{"Value":§}»(encode_type_node(tree, elem.type_node)) }
+    switch elem.kind {
+        case "Value" ∴ «{"Value":§}»(encode_type_node(tree, elem.type_node))
+        case "Packed" ∴ «{"Packed":{"bits":§{bits},"block":§{block}}}»(bits: elem.bits, block: elem.block)
+        default { throw variant Malformed { reason ← "invalid element type" } }
+    }
+}
 
-    if elem.kind ≡ "Packed" { return «{"Packed":{"bits":§,"block":§}}»(elem.bits, elem.block) }
+fn encode_predicate_list(sexp.Tree tree, string kind, list<int> children) → string ⇥ target.TargetError {
+    mut list<string> items ← empty
 
-    throw variant Malformed { reason = "invalid element type" }
+    for from children let child_id {
+        items.append(encode_predicate(tree, program.decode_predicate(tree, child_id)))
+    }
+
+    return "{§{kind}:§{items}}"(kind: json_string(kind), items: json_array(items))
 }
 
 fn encode_predicate(sexp.Tree tree, program.Predicate pred) → string ⇥ target.TargetError {
-    if pred.kind ≡ "None" or pred.kind ≡ "Always" { return «"Always"» }
-
-    if pred.kind ≡ "Compare" {
-        let string lhs ← encode_metadata_size(tree, pred.lhs)
-        let string rhs ← encode_metadata_size(tree, pred.rhs)
-        return «{"Compare":{"lhs":§,"op":§,"rhs":§}}»(lhs, json_string(pred.op), rhs)
+    switch pred.kind {
+        case "None" ∴ «"Always"»
+        case "Always" ∴ «"Always"»
+        case "Compare" ∴ «{"Compare":{"lhs":§{lhs},"op":§{op},"rhs":§{rhs}}}»(lhs: encode_metadata_size(tree, pred.lhs), op: json_string(pred.op), rhs: encode_metadata_size(tree, pred.rhs))
+        case "Not" ∴ «{"Not":§}»(encode_predicate(tree, program.decode_predicate(tree, pred.children[0])))
+        case "All" ∴ encode_predicate_list(tree, pred.kind, pred.children)
+        case "Any" ∴ encode_predicate_list(tree, pred.kind, pred.children)
+        default { throw variant Malformed { reason ← "invalid predicate" } }
     }
-
-    if pred.kind ≡ "Not" {
-        let program.Predicate child ← program.decode_predicate(tree, pred.children[0])
-        return «{"Not":§}»(encode_predicate(tree, child))
-    }
-
-    if pred.kind ≡ "All" or pred.kind ≡ "Any" {
-        mut list<string> items ← []
-
-        for from pred.children let child_id {
-            let program.Predicate child ← program.decode_predicate(tree, child_id)
-            items.append(encode_predicate(tree, child))
-        }
-
-        return "{§:§}"(json_string(pred.kind), json_array(items))
-    }
-
-    throw variant Malformed { reason = "invalid predicate" }
 }
 
 fn encode_launch(sexp.Tree tree, program.Launch launch) → string ⇥ target.TargetError {
-    mut list<string> wg ← []
+    mut list<string> wg ← empty
 
     for from launch.workgroup let item { wg.append(encode_size_expr(tree, item)) }
 
-    mut list<string> grid ← []
+    mut list<string> grid ← empty
 
     for from launch.grid let item { grid.append(encode_size_expr(tree, item)) }
 
-    return «{"workgroup":§,"grid":§}»(json_array(wg), json_array(grid))
+    return «{"workgroup":§{wg},"grid":§{grid}}»(wg: json_array(wg), grid: json_array(grid))
 }
 
 fn encode_write_target(program.WriteTarget target_item) → string ⇥ target.TargetError {
-    if target_item.kind ≢ "Buffer" and target_item.kind ≢ "Scratch" { throw variant Malformed { reason = "invalid write target" } }
-
-    return "{§:§}"(json_string(target_item.kind), json_string(target_item.name))
+    require target_item.kind ≡ "Buffer" or target_item.kind ≡ "Scratch" throw variant Malformed { reason ← "invalid write target" }
+    return "{§{kind}:§{name}}"(kind: json_string(target_item.kind), name: json_string(target_item.name))
 }
 
 fn encode_owned_writes(sexp.Tree tree, list<program.OwnedWrite> items) → string ⇥ target.TargetError {
-    mut list<string> out ← []
+    mut list<string> out ← empty
 
     for from items let item {
         let string wt ← encode_write_target(item.target)
         let string bpu ← encode_metadata_size(tree, item.bytes_per_unit)
         let string total ← encode_metadata_size(tree, item.total_bytes)
-        out.append(«{"target":§,"bytes_per_unit":§,"order":§,"total_bytes":§}»(wt, bpu, json_string(item.order), total))
+        out.append(«{"target":§{target},"bytes_per_unit":§{bpu},"order":§{order},"total_bytes":§{total}}»(target: wt, bpu: bpu, order: json_string(item.order), total: total))
     }
 
     return json_array(out)
 }
 
 fn encode_read_windows(sexp.Tree tree, list<program.ReadWindow> items) → string ⇥ target.TargetError {
-    mut list<string> out ← []
+    mut list<string> out ← empty
 
     for from items let item {
         let string wt ← encode_write_target(item.target)
@@ -298,11 +262,8 @@ fn encode_read_windows(sexp.Tree tree, list<program.ReadWindow> items) → strin
             let string bpu ← encode_metadata_size(tree, item.relative.bytes_per_unit)
             let string before ← encode_metadata_size(tree, item.relative.before_bytes)
             let string after ← encode_metadata_size(tree, item.relative.after_bytes)
-            mut string align_rows ← item.relative.align_rows
-
-            if align_rows ≡ "" { align_rows ← "1" }
-
-            rel ← «{"bytes_per_unit":§,"before_bytes":§,"after_bytes":§,"align_rows":§}»(bpu, before, after, align_rows)
+            let string align_rows ← when item.relative.align_rows ≡ "" then "1" else item.relative.align_rows
+            rel ← «{"bytes_per_unit":§{bpu},"before_bytes":§{before},"after_bytes":§{after},"align_rows":§{align}}»(bpu: bpu, before: before, after: after, align: align_rows)
         }
 
         mut string abs_json ← "null"
@@ -310,110 +271,106 @@ fn encode_read_windows(sexp.Tree tree, list<program.ReadWindow> items) → strin
         if item.absolute.length() ≡ 2 {
             let string offset ← encode_metadata_size(tree, item.absolute[0])
             let string length ← encode_metadata_size(tree, item.absolute[1])
-            abs_json ← "[§,§]"(offset, length)
+            abs_json ← "[§{offset},§{length}]"(offset: offset, length: length)
         }
 
-        out.append(«{"target":§,"relative":§,"absolute":§}»(wt, rel, abs_json))
+        out.append(«{"target":§{target},"relative":§{rel},"absolute":§{abs}}»(target: wt, rel: rel, abs: abs_json))
     }
 
     return json_array(out)
 }
 
 fn encode_span(sexp.Tree tree, program.Span sp) → string ⇥ target.TargetError {
-    if sp.kind ≡ "Replicate" { return «"Replicate"» }
-
-    if sp.kind ≡ "First" { return «{"First":{"reason":§}}»(json_string(sp.reason)) }
-
-    let string owned ← encode_owned_writes(tree, sp.owned)
-    let string reads ← encode_read_windows(tree, sp.reads)
-
-    if sp.kind ≡ "SplitLanes" {
-        let string lanes ← encode_metadata_size(tree, sp.lanes)
-        return «{"SplitLanes":{"range":§,"lanes":§,"owned":§,"reads":§}}»(json_string(sp.range_name), lanes, owned, reads)
+    switch sp.kind {
+        case "Replicate" ∴ «"Replicate"»
+        case "First" ∴ «{"First":{"reason":§}}»(json_string(sp.reason))
+        case "SplitLanes" {
+            let string lanes ← encode_metadata_size(tree, sp.lanes)
+            let string owned ← encode_owned_writes(tree, sp.owned)
+            let string reads ← encode_read_windows(tree, sp.reads)
+            return «{"SplitLanes":{"range":§{range},"lanes":§{lanes},"owned":§{owned},"reads":§{reads}}}»(range: json_string(sp.range_name), lanes: lanes, owned: owned, reads: reads)
+        }
+        case "SplitWorkgroups" {
+            let string owned ← encode_owned_writes(tree, sp.owned)
+            let string reads ← encode_read_windows(tree, sp.reads)
+            return «{"SplitWorkgroups":{"range":§{range},"workgroups_per_unit":§{wpu},"owned":§{owned},"reads":§{reads}}}»(range: json_string(sp.range_name), wpu: sp.workgroups_per_unit, owned: owned, reads: reads)
+        }
+        case "SplitWorkgroupsTiled" {
+            let string stride ← encode_metadata_size(tree, sp.tile.stride_bytes)
+            let string tile ← «{"rows":§{rows},"columns":§{cols},"stride_bytes":§{stride}}»(rows: sp.tile.rows, cols: sp.tile.columns, stride: stride)
+            let string owned ← encode_owned_writes(tree, sp.owned)
+            let string reads ← encode_read_windows(tree, sp.reads)
+            return «{"SplitWorkgroupsTiled":{"range":§{range},"workgroups_per_unit":§{wpu},"tile":§{tile},"owned":§{owned},"reads":§{reads}}}»(range: json_string(sp.range_name), wpu: sp.workgroups_per_unit, tile: tile, owned: owned, reads: reads)
+        }
+        default { throw variant Malformed { reason ← "invalid span" } }
     }
-
-    if sp.kind ≡ "SplitWorkgroups" {
-        return «{"SplitWorkgroups":{"range":§,"workgroups_per_unit":§,"owned":§,"reads":§}}»(json_string(sp.range_name), sp.workgroups_per_unit, owned, reads)
-    }
-
-    if sp.kind ≡ "SplitWorkgroupsTiled" {
-        let string stride ← encode_metadata_size(tree, sp.tile.stride_bytes)
-        let string tile ← «{"rows":§,"columns":§,"stride_bytes":§}»(sp.tile.rows, sp.tile.columns, stride)
-        return «{"SplitWorkgroupsTiled":{"range":§,"workgroups_per_unit":§,"tile":§,"owned":§,"reads":§}}»(json_string(sp.range_name), sp.workgroups_per_unit, tile, owned, reads)
-    }
-
-    throw variant Malformed { reason = "invalid span" }
 }
 
 fn encode_align(string align, int align_bytes) → string ⇥ target.TargetError {
-    if align ≡ "Element" { return «"Element"» }
+    if align ≡ "Element" ∴ «"Element"»
 
-    if align ≡ "Bytes" and align_bytes ≽ 0 { return «{"Bytes":§}»(align_bytes) }
+    if align ≡ "Bytes" and align_bytes ≽ 0 ∴ «{"Bytes":§}»(align_bytes)
 
-    throw variant InvalidReference { reason = "invalid binding alignment" }
+    throw variant InvalidReference { reason ← "invalid binding alignment" }
 }
 
 fn encode_constant_value(ConstantValue val) → string ⇥ target.TargetError {
-    if val.kind ≡ "Extent" { return «{"Extent":{"buffer":§,"axis":§}}»(json_string(val.name), val.axis) }
-
-    if val.kind ≡ "Scalar" { return «{"Scalar":{"name":§,"ty":§}}»(json_string(val.name), json_string(val.ty)) }
-
-    if val.kind ≡ "Window" { return «{"Window":§}»(json_string(val.name)) }
-
-    if val.kind ≡ "SlabOrigin" { return «{"SlabOrigin":{"buffer":§}}»(json_string(val.name)) }
-
-    throw variant InvalidReference { reason = "unknown constant value kind" }
+    switch val.kind {
+        case "Extent" ∴ «{"Extent":{"buffer":§{buf},"axis":§{axis}}}»(buf: json_string(val.name), axis: val.axis)
+        case "Scalar" ∴ «{"Scalar":{"name":§{name},"ty":§{ty}}}»(name: json_string(val.name), ty: json_string(val.ty))
+        case "Window" ∴ «{"Window":§}»(json_string(val.name))
+        case "SlabOrigin" ∴ «{"SlabOrigin":{"buffer":§}}»(json_string(val.name))
+        default { throw variant InvalidReference { reason ← "unknown constant value kind" } }
+    }
 }
 
-fn encode_binding(sexp.Tree tree, Binding b) → string ⇥ target.TargetError {
-    mut string source ← ""
-
-    if b.kind ≡ "Buffer" {
-        let string elem ← encode_element_node(tree, b.type_node)
-        let string al ← encode_align(b.align, b.align_bytes)
-        source ← «{"Param":{"Buffer":{"name":§,"elem":§,"access":§,"align":§}}}»(json_string(b.name), elem, json_string(b.access), al)
-    }
-    elif b.kind ≡ "RecordScalar" {
-        let program.TypeInfo info ← program.decode_type(tree, b.type_node)
-
-        if info.kind ≢ "Record" { throw variant InvalidReference { reason = "record scalar binding requires a Record type" } }
-
-        source ← «{"Param":{"Scalar":{"name":§,"record":§}}}»(json_string(b.name), encode_record_body(tree, info))
-    }
-    elif b.kind ≡ "Scratch" { source ← «{"Scratch":§}»(json_string(b.name)) }
-    elif b.kind ≡ "FaultRecord" { source ← «"FaultRecord"» }
-    elif b.kind ≡ "Constants" {
-        mut list<string> entries ← []
-
-        for from b.constants.entries let entry {
-            let string val ← encode_constant_value(entry.value)
-            entries.append(«{"offset":§,"value":§}»(entry.offset, val))
+fn encode_binding_source(sexp.Tree tree, Binding b) → string ⇥ target.TargetError {
+    switch b.kind {
+        case "Buffer" {
+            let string elem ← encode_element_node(tree, b.type_node)
+            let string al ← encode_align(b.align, b.align_bytes)
+            return «{"Param":{"Buffer":{"name":§{name},"elem":§{elem},"access":§{access},"align":§{align}}}}»(name: json_string(b.name), elem: elem, access: json_string(b.access), align: al)
         }
+        case "RecordScalar" {
+            let program.TypeInfo info ← program.decode_type(tree, b.type_node)
+            require info.kind ≡ "Record" throw variant InvalidReference { reason ← "record scalar binding requires a Record type" }
+            return «{"Param":{"Scalar":{"name":§{name},"record":§{rec}}}}»(name: json_string(b.name), rec: encode_record_body(tree, info))
+        }
+        case "Scratch" ∴ «{"Scratch":§}»(json_string(b.name))
+        case "FaultRecord" ∴ «"FaultRecord"»
+        case "Constants" {
+            mut list<string> entries ← empty
 
-        source ← «{"Constants":{"name":§,"entries":§,"size":§}}»(json_string(b.constants.name), json_array(entries), b.constants.size)
+            for from b.constants.entries let entry {
+                let string val ← encode_constant_value(entry.value)
+                entries.append(«{"offset":§{offset},"value":§{val}}»(offset: entry.offset, val: val))
+            }
+
+            return «{"Constants":{"name":§{name},"entries":§{entries},"size":§{size}}}»(name: json_string(b.constants.name), entries: json_array(entries), size: b.constants.size)
+        }
+        default { throw variant InvalidReference { reason ← "unknown binding kind" } }
     }
-    else { throw variant InvalidReference { reason = "unknown binding kind" } }
-
-    return «{"slot":§,"source":§}»(b.slot, source)
 }
+
+fn encode_binding(sexp.Tree tree, Binding b) → string ⇥ target.TargetError ∴ «{"slot":§{slot},"source":§{src}}»(slot: b.slot, src: encode_binding_source(tree, b))
 
 fn encode_extent_map(list<program.ExtentBinding> extents) → string {
-    mut list<string> entries ← []
+    mut list<string> entries ← empty
 
     for from extents let ext {
-        entries.append(«{"logical":[§,§],"physical":[§,§]}»(json_string(ext.logical_buffer), ext.logical_axis, json_string(ext.physical_buffer), ext.physical_axis))
+        entries.append(«{"logical":[§{lb},§{la}],"physical":[§{pb},§{pa}]}»(lb: json_string(ext.logical_buffer), la: ext.logical_axis, pb: json_string(ext.physical_buffer), pa: ext.physical_axis))
     }
 
     return «{"entries":§}»(json_array(entries))
 }
 
 fn encode_scratch(sexp.Tree tree, list<program.Scratch> scratch) → string ⇥ target.TargetError {
-    mut list<string> items ← []
+    mut list<string> items ← empty
 
     for from scratch let entry {
         let string elem ← encode_type_node(tree, entry.type_node)
         let string len ← encode_metadata_size(tree, entry.length_node)
-        items.append(«{"name":§,"elem":§,"len":§,"init":§}»(json_string(entry.name), elem, len, json_string(entry.init)))
+        items.append(«{"name":§{name},"elem":§{elem},"len":§{len},"init":§{init}}»(name: json_string(entry.name), elem: elem, len: len, init: json_string(entry.init)))
     }
 
     return json_array(items)
@@ -422,30 +379,26 @@ fn encode_scratch(sexp.Tree tree, list<program.Scratch> scratch) → string ⇥ 
 # Encode a checked `DispatchRecord` JSON object matching `radix_kir::DispatchRecord`.
 @ public
 fn encode_json(program.Program prog, list<StageSpec> stage_specs) → string ⇥ target.TargetError {
-    if stage_specs.length() ≢ prog.stages.length() {
-        throw variant InvalidReference { reason = "stage count mismatch" }
-    }
-
+    let list<program.Stage> prog_stages ← prog.stages
     let string selection ← encode_predicate(prog.tree, prog.selection)
-    mut list<string> stages ← []
+    mut list<string> stages ← empty
+    require prog_stages.length() ≡ stage_specs.length() throw variant InvalidReference { reason ← "stage count mismatch" }
 
-    for range 0 ‥ prog.stages.length() let i {
-        let program.Stage st ← prog.stages[i]
-        let StageSpec spec ← stage_specs[i]
+    for from prog_stages with stage_specs let st with spec {
         let string launch ← encode_launch(prog.tree, st.launch)
-        mut list<string> bindings ← []
+        mut list<string> bindings ← empty
 
         for from spec.bindings let b { bindings.append(encode_binding(prog.tree, b)) }
 
         let string span ← encode_span(prog.tree, st.span)
-        mut list<string> wide ← []
+        mut list<string> wide ← empty
 
         for from st.wide_buffers let w { wide.append(json_string(w)) }
 
-        stages.append(«{"entry":§,"launch":§,"bindings":§,"span":§,"wide_buffers":§,"no_buffer_reads":§}»(json_string(spec.entry), launch, json_array(bindings), span, json_array(wide), json_bool(spec.no_buffer_reads)))
+        stages.append(«{"entry":§{entry},"launch":§{launch},"bindings":§{bindings},"span":§{span},"wide_buffers":§{wide},"no_buffer_reads":§{nbr}}»(entry: json_string(spec.entry), launch: launch, bindings: json_array(bindings), span: span, wide: json_array(wide), nbr: json_bool(spec.no_buffer_reads)))
     }
 
     let string extent_map ← encode_extent_map(prog.extents)
     let string scratch ← encode_scratch(prog.tree, prog.scratch)
-    return «{"program":§,"target":§,"selection":§,"stages":§,"extent_map":§,"scratch":§}»(json_string(prog.name), json_string(prog.target), selection, json_array(stages), extent_map, scratch)
+    return «{"program":§{prog},"target":§{target},"selection":§{sel},"stages":§{stages},"extent_map":§{ext},"scratch":§{scr}}»(prog: json_string(prog.name), target: json_string(prog.target), sel: selection, stages: json_array(stages), ext: extent_map, scr: scratch)
 }

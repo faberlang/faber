@@ -12,14 +12,14 @@ import from "norma:kir/record" let record
 import from "norma:sexp" let sexp
 
 fn limits() → kir.KirLimits {
-    let sexp.Limits wl ← sexp.Limits { bytes = 65536, nodes = 8192, children = 8192, atom_bytes = 8192, depth = 128 }
-    return kir.KirLimits { wire = wl, sections = 4, target_bytes = 8192, target_depth = 16 }
+    let _ wl ← sexp.Limits { bytes ← 65536, nodes ← 8192, children ← 8192, atom_bytes ← 8192, depth ← 128 }
+    return kir.KirLimits { wire ← wl, sections ← 4, target_bytes ← 8192, target_depth ← 16 }
 }
 
 fn wrap_program(string prog) → string {
     let string desc ← «{"schema":1,"id":"metal","kind":"metal","subgroup_width":32,"max_workgroup":1024,"max_grid":[1,2,3],"shared_bytes":32768,"shared_banks":null,"shared_pad":0,"vector_width_bytes":16,"vector_align":"element","uniform_control_required":false,"fragments":[],"routines":[],"math_library":"metal-precise-fast","fill":{"grid_partial_cap":1024,"gemv_rows_per_workgroup":8},"max_private_bytes":null,"features":[]}»
     let string quoted ← desc.replace("\\", "\\\\").replace(«"», «\"»)
-    return «(kir (object ("schema" (number 1)) ("program" §) ("target" (string "§"))))»(prog, quoted)
+    return «(kir (object ("schema" (number 1)) ("program" §{prog}) ("target" (string "§{desc}"))))»(prog: prog, desc: quoted)
 }
 
 fn decode_one(string prog) → program.Program {
@@ -37,16 +37,16 @@ fn assert_valid_json(string text) → void {
 }
 
 fn make_program(string name, string launch, string span, string params, string wide, string scratch, string selection) → string {
-    let string stage ← «(object ("launch" §) ("span" §) ("wide_buffers" §) ("work" (object ("Kernel" (object ("name" (string "k")) ("domain" (string "Cooperative")) ("params" §) ("signature" §) ("assumptions" (array)) ("private" (array)) ("shared" (array)) ("body" (array)))))))»(launch, span, wide, params, params)
+    let string stage ← «(object ("launch" §{launch}) ("span" §{span}) ("wide_buffers" §{wide}) ("work" (object ("Kernel" (object ("name" (string "k")) ("domain" (string "Cooperative")) ("params" §{params}) ("signature" §{sig}) ("assumptions" (array)) ("private" (array)) ("shared" (array)) ("body" (array)))))))»(launch: launch, span: span, wide: wide, params: params, sig: params)
     let string ext_map ← «(object ("entries" (array (object ("logical" (array (string "a") (number 0))) ("physical" (array (string "a") (number 1)))))))»
-    return «(object ("name" (string "§")) ("target" (string "metal")) ("tier" (string "Default")) ("determinism" (string "Deterministic")) ("extent_map" §) ("scratch" §) ("selection" §) ("stages" (array §)))»(name, ext_map, scratch, selection, stage)
+    return «(object ("name" (string "§{name}")) ("target" (string "metal")) ("tier" (string "Default")) ("determinism" (string "Deterministic")) ("extent_map" §{ext}) ("scratch" §{scr}) ("selection" §{sel}) ("stages" (array §{stage})))»(name: name, ext: ext_map, scr: scratch, sel: selection, stage: stage)
 }
 
 fn base_launch() → string {
     let string lit1 ← «(object ("Literal" (number 1)))»
     let string ext0 ← «(object ("Extent" (object ("buffer" (string "a")) ("axis" (number 0)))))»
     let string min_grid ← «(object ("Min" (array (object ("DivCeil" (array § (object ("Literal" (number 128)))))) (object ("Literal" (number 1024))))))»(ext0)
-    return «(object ("grid" (array § § §)) ("workgroup" (array (object ("Literal" (number 128))) § §)))»(min_grid, lit1, lit1, lit1, lit1)
+    return «(object ("grid" (array §{gx} §{gy} §{gz})) ("workgroup" (array (object ("Literal" (number 128))) §{wy} §{wz})))»(gx: min_grid, gy: lit1, gz: lit1, wy: lit1, wz: lit1)
 }
 
 fn test_all_binding_sources() → void {
@@ -54,14 +54,14 @@ fn test_all_binding_sources() → void {
     let string buf_a ← «(object ("Buffer" (object ("name" (string "a")) ("elem" (object ("Packed" (object ("bits" (number 4)) ("block" (number 32)))))) ("access" (string "Read")) ("align" (object ("Bytes" (number 16)))))))»
     let string buf_out ← «(object ("Buffer" (object ("name" (string "out")) ("elem" (object ("Value" (object ("Scalar" (string "F32")))))) ("access" (string "Write")) ("align" (string "Element")))))»
     let string rec_p ← «(object ("Scalar" (object ("name" (string "cfg")) ("ty" §))))»(rec_ty)
-    let string params ← "(array § § §)"(buf_a, buf_out, rec_p)
+    let string params ← "(array §{a} §{out} §{cfg})"(a: buf_a, out: buf_out, cfg: rec_p)
     let string scratch ← «(array (object ("name" (string "tmp")) ("elem" (string "Decimal128")) ("len" (object ("Literal" (number 16)))) ("init" (string "Zero"))))»
     let program.Program p ← decode_one(make_program("bindings_demo", base_launch(), «(string "Replicate")», params, «(array (string "out"))», scratch, "(null)"))
-    let record.ConstantsBlock cb ← record.ConstantsBlock { name = "constants", entries = [record.ConstantEntry { offset = 0, value = record.constant_extent("a", 0) }, record.ConstantEntry { offset = 8, value = record.constant_window("win") }, record.ConstantEntry { offset = 16, value = record.constant_slab_origin("out") }, record.ConstantEntry { offset = 32, value = record.constant_scalar("alpha", "F32") }], size = 40 }
+    let _ cb ← record.ConstantsBlock { name ← "constants", entries ← [record.ConstantEntry { offset ← 0, value ← record.constant_extent("a", 0) }, record.ConstantEntry { offset ← 8, value ← record.constant_window("win") }, record.ConstantEntry { offset ← 16, value ← record.constant_slab_origin("out") }, record.ConstantEntry { offset ← 32, value ← record.constant_scalar("alpha", "F32") }], size ← 40 }
     let list<record.Binding> binds ← [record.binding_buffer(0, p.stages[0].work.params[0]), record.binding_buffer(1, p.stages[0].work.params[1]), record.binding_record_scalar(2, p.stages[0].work.params[2]), record.binding_scratch(3, "tmp"), record.binding_constants(4, cb), record.binding_fault_record(5)]
 
     do {
-        let string out ← kir.encode_dispatch_record(p, [record.StageSpec { entry = "k_s0", bindings = binds, no_buffer_reads = true }])
+        let string out ← kir.encode_dispatch_record(p, [record.StageSpec { entry ← "k_s0", bindings ← binds, no_buffer_reads ← true }])
         assert_valid_json(out)
         assert out.contains(«"program":"bindings_demo"»)
         assert out.contains(«"selection":"Always"»)
@@ -87,20 +87,20 @@ fn test_all_spans_and_predicates() → void {
     let string ext0 ← «(object ("Extent" (object ("buffer" (string "a")) ("axis" (number 0)))))»
     let string buf_a ← «(object ("Buffer" (object ("name" (string "a")) ("elem" (object ("Value" (object ("Scalar" (string "F32")))))) ("access" (string "Read")) ("align" (string "Element")))))»
     let string params ← "(array §)"(buf_a)
-    let string ow ← «(object ("target" (object ("Scratch" (string "tmp")))) ("bytes_per_unit" §) ("order" (string "Mirrored")) ("total_bytes" §))»(lit4, lit16)
-    let string rw ← «(object ("target" (object ("Buffer" (string "a")))) ("relative" (object ("bytes_per_unit" §) ("before_bytes" §) ("after_bytes" §) ("align_rows" (number 8)))) ("absolute" (array § §)))»(lit4, lit16, lit16, lit1, lit4)
+    let string ow ← «(object ("target" (object ("Scratch" (string "tmp")))) ("bytes_per_unit" §{bpu}) ("order" (string "Mirrored")) ("total_bytes" §{total}))»(bpu: lit4, total: lit16)
+    let string rw ← «(object ("target" (object ("Buffer" (string "a")))) ("relative" (object ("bytes_per_unit" §{bpu}) ("before_bytes" §{before}) ("after_bytes" §{after}) ("align_rows" (number 8)))) ("absolute" (array §{off} §{len})))»(bpu: lit4, before: lit16, after: lit16, off: lit1, len: lit4)
     let string tile ← «(object ("rows" (number 8)) ("columns" (number 16)) ("stride_bytes" §))»(lit16)
-    let string tiled_span ← «(object ("SplitWorkgroupsTiled" (object ("range" (string "win")) ("workgroups_per_unit" (number 2)) ("tile" §) ("owned" (array §)) ("reads" (array §)))))»(tile, ow, rw)
-    let string lanes_span ← «(object ("SplitLanes" (object ("range" (string "win")) ("lanes" §) ("owned" (array §)) ("reads" (array)))))»(ext0, ow)
+    let string tiled_span ← «(object ("SplitWorkgroupsTiled" (object ("range" (string "win")) ("workgroups_per_unit" (number 2)) ("tile" §{tile}) ("owned" (array §{ow})) ("reads" (array §{rw})))))»(tile: tile, ow: ow, rw: rw)
+    let string lanes_span ← «(object ("SplitLanes" (object ("range" (string "win")) ("lanes" §{lanes}) ("owned" (array §{ow})) ("reads" (array)))))»(lanes: ext0, ow: ow)
     let string wg_span ← «(object ("SplitWorkgroups" (object ("range" (string "win")) ("workgroups_per_unit" (number 4)) ("owned" (array)) ("reads" (array)))))»
     let string first_span ← «(object ("First" (object ("reason" (string "Staged")))))»
-    let string pred ← «(object ("Any" (array (object ("All" (array (object ("Compare" (object ("lhs" §) ("op" (string "Ge")) ("rhs" §)))) (object ("Not" (object ("Compare" (object ("lhs" §) ("op" (string "Eq")) ("rhs" §))))))))) (string "Always"))))»(ext0, lit4, ext0, lit1)
+    let string pred ← «(object ("Any" (array (object ("All" (array (object ("Compare" (object ("lhs" §{lhs1}) ("op" (string "Ge")) ("rhs" §{rhs1})))) (object ("Not" (object ("Compare" (object ("lhs" §{lhs2}) ("op" (string "Eq")) ("rhs" §{rhs2}))))))))) (string "Always"))))»(lhs1: ext0, rhs1: lit4, lhs2: ext0, rhs2: lit1)
 
     for from [tiled_span, lanes_span, wg_span, first_span] let sp {
         let program.Program p ← decode_one(make_program("span_test", base_launch(), sp, params, "(array)", "(array)", pred))
 
         do {
-            let string out ← kir.encode_dispatch_record(p, [record.StageSpec { entry = "k", bindings = [], no_buffer_reads = false }])
+            let string out ← kir.encode_dispatch_record(p, [record.StageSpec { entry ← "k", bindings ← empty, no_buffer_reads ← false }])
             assert_valid_json(out)
             assert out.contains(«"Any":[»)
             assert out.contains(«"All":[»)
@@ -113,10 +113,10 @@ fn test_all_spans_and_predicates() → void {
 fn test_json_escaping_and_errors() → void {
     let string buf_a ← «(object ("Buffer" (object ("name" (string "a")) ("elem" (object ("Value" (object ("Scalar" (string "F32")))))) ("access" (string "Read")) ("align" (string "Element")))))»
     let string scalar_p ← «(object ("Scalar" (object ("name" (string "s")) ("ty" (object ("Scalar" (string "F32")))))))»
-    let program.Program p ← decode_one(make_program("esc", base_launch(), «(string "Replicate")», "(array § §)"(buf_a, scalar_p), "(array)", "(array)", "(null)"))
+    let program.Program p ← decode_one(make_program("esc", base_launch(), «(string "Replicate")», "(array §{a} §{s})"(a: buf_a, s: scalar_p), "(array)", "(array)", "(null)"))
 
     do {
-        let string out ← kir.encode_dispatch_record(p, [record.StageSpec { entry = "k\"\\\n\t", bindings = [], no_buffer_reads = false }])
+        let string out ← kir.encode_dispatch_record(p, [record.StageSpec { entry ← "k\"\\\n\t", bindings ← empty, no_buffer_reads ← false }])
         assert_valid_json(out)
         assert out.contains(«"entry":"k\"\\\n\t"»)
     }
@@ -124,20 +124,20 @@ fn test_json_escaping_and_errors() → void {
 
     mut bool count_err ← false
 
-    do { kir.encode_dispatch_record(p, []) }
+    do { kir.encode_dispatch_record(p, empty) }
     catch err { count_err ← true }
 
     assert count_err
     mut bool non_record_err ← false
 
-    do { kir.encode_dispatch_record(p, [record.StageSpec { entry = "k", bindings = [record.binding_record_scalar(0, p.stages[0].work.params[1])], no_buffer_reads = false }]) }
+    do { kir.encode_dispatch_record(p, [record.StageSpec { entry ← "k", bindings ← [record.binding_record_scalar(0, p.stages[0].work.params[1])], no_buffer_reads ← false }]) }
     catch err { non_record_err ← true }
 
     assert non_record_err
-    let record.ConstantsBlock empty_cb ← record.ConstantsBlock { name = "", entries = [], size = 0 }
+    let _ empty_cb ← record.ConstantsBlock { name ← "", entries ← empty, size ← 0 }
     mut bool bad_kind_err ← false
 
-    do { kir.encode_dispatch_record(p, [record.StageSpec { entry = "k", bindings = [record.Binding { slot = 0, kind = "Bogus", name = "", access = "", align = "", align_bytes = 0, type_node = -1, constants = empty_cb }], no_buffer_reads = false }]) }
+    do { kir.encode_dispatch_record(p, [record.StageSpec { entry ← "k", bindings ← [record.Binding { slot ← 0, kind ← "Bogus", name ← "", access ← "", align ← "", align_bytes ← 0, type_node ← -1, constants ← empty_cb }], no_buffer_reads ← false }]) }
     catch err { bad_kind_err ← true }
 
     assert bad_kind_err
