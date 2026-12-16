@@ -92,6 +92,11 @@ fn private_ident(string name) → string {
 }
 
 @ public {}
+fn shared_ident(string name) → string {
+    return "sh_§"(sanitize_ident(name))
+}
+
+@ public {}
 fn record_param_ident(string name) → string {
     return "r_§"(sanitize_ident(name))
 }
@@ -251,6 +256,11 @@ fn scalar_size_bytes(string ty) → int {
 @ public {}
 fn scalar_bit_width(string ty) → int {
     return scalar_size_bytes(ty) * 8
+}
+
+@ public {}
+fn is_64bit_scalar(string ty) → bool {
+    return scalar_size_bytes(ty) ≡ 8
 }
 
 @ public {}

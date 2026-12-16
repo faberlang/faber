@@ -21,6 +21,8 @@ import from "./msl_policy"
 import from "./msl_expr"
 import from "./msl_math"
 import from "./msl_decimal"
+import from "./msl_coop"
+import from "./msl_tile"
 
 @ public {}
 class PrintedStage {
@@ -97,6 +99,40 @@ fn resolve_private_length(sexp.Tree tree, program.ArrayMetadata arr) → string 
     throw protocol.not_yet(arr.name, "metal printer: dynamic private array length without max_len is not supported")
 }
 
+fn emit_shared_arrays(mut msl_writer.Emitter em, list<program.ArrayMetadata> shared_arrs) → void ⇥ protocol.EmitError {
+    for from shared_arrs let arr {
+        let msl_types.ValueType vt ← em.ctx.schema.shared.get(arr.name) ⁇ msl_types.scalar_type("")
+        let string msl_ty ← msl_types.msl_value_type(vt)
+        let string ident ← msl_types.shared_ident(arr.name)
+        let string len ← resolve_private_length(em.tree, arr)
+        em.line("threadgroup §{ty} §{ident}[§{len}];"(ty: msl_ty, ident: ident, len: len))
+    }
+
+    for from em.typing.fold_shared_types let msl_ty {
+        let int sz ← em.typing.fold_shared_max.get(msl_ty) ⁇ 1
+        em.line("threadgroup §{ty} kir_fold_v_§{ty}[§{sz}];"(ty: msl_ty, sz: sz))
+    }
+
+    if em.typing.fold_index_max ≻ 0 {
+        em.line("threadgroup uint kir_fold_i[§];"(em.typing.fold_index_max))
+    }
+
+    for from em.typing.wb_slots let wb {
+        em.line("threadgroup §{ty} kir_wb§{id}[1];"(ty: wb.msl_ty, id: wb.node_id))
+    }
+
+    if em.typing.needs_epilogue_stage {
+        let int wg_tot ← when em.ctx.wg_total ≻ 0 then em.ctx.wg_total else 32
+        let int num_sg ← (wg_tot + 31) / 32
+        let int stage_sz ← num_sg * 64
+        em.line("threadgroup float kir_ep_stage[§];"(stage_sz))
+
+        if em.typing.needs_epilogue_gate {
+            em.line("threadgroup float kir_ep_gate[§];"(stage_sz))
+        }
+    }
+}
+
 fn emit_private_arrays(mut msl_writer.Emitter em, list<program.ArrayMetadata> privs) → void ⇥ protocol.EmitError {
     for from privs let arr {
         let msl_types.ValueType vt ← em.ctx.schema.privates.get(arr.name) ⁇ msl_types.scalar_type("")
@@ -119,12 +155,24 @@ fn emit_private_arrays(mut msl_writer.Emitter em, list<program.ArrayMetadata> pr
     }
 }
 
+fn place_mut_addr_space(string kind) → string {
+    if kind ≡ "Private" {
+        return "thread "
+    }
+
+    if kind ≡ "Shared" {
+        return "threadgroup "
+    }
+
+    return "device "
+}
+
 fn emit_store_wide(mut msl_writer.Emitter em, StoreOp op) → void ⇥ protocol.EmitError {
     let string elem_msl ← msl_types.msl_scalar(op.dst_sc)
 
     if msl_writer.vector_aligned(op.stmt, op.dst_sc) and op.policy.kind ≡ "Plain" and op.src_sc ≡ op.dst_sc {
         let string vec_ty ← msl_types.msl_vector(elem_msl, op.stmt.width, false)
-        let string addr_space ← when op.place.kind ≡ "Private" then "thread " else "device "
+        let string addr_space ← place_mut_addr_space(op.place.kind)
         em.flush_pre()
         em.line("(*(§{as}§{vty}*)(§{base} + (§{idx}))) = §{val};"(as: addr_space, vty: vec_ty, base: op.base, idx: op.idx, val: op.val))
         return
@@ -231,6 +279,52 @@ fn emit_fault_stmt(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ proto
     em.fault_now("§u"(stmt.var), detail)
 }
 
+fn emit_tile_stmt(mut msl_writer.Emitter em, body.Node stmt, int stmt_id) → void ⇥ protocol.EmitError {
+    switch stmt.kind {
+        case "FragFill" {
+            msl_tile.emit_frag_fill(mut em, stmt)
+        }
+        case "FragLoad" {
+            msl_tile.emit_frag_load(mut em, stmt)
+        }
+        case "TileMma" {
+            msl_tile.emit_tile_mma(mut em, stmt)
+        }
+        case "FragStore" {
+            msl_tile.emit_frag_store(mut em, stmt, stmt_id)
+        }
+        case "Matmul2d" {
+            msl_tile.emit_matmul2d(mut em, stmt, stmt_id)
+        }
+        default {
+            throw protocol.not_yet(stmt.kind, "metal printer: statement `§` is not implemented yet"(stmt.kind))
+        }
+    }
+}
+
+fn emit_coop_stmt(mut msl_writer.Emitter em, body.Node stmt, int stmt_id) → void ⇥ protocol.EmitError {
+    switch stmt.kind {
+        case "Barrier" {
+            msl_coop.emit_barrier(mut em)
+        }
+        case "Fence" {
+            msl_coop.emit_fence(mut em, stmt)
+        }
+        case "Atomic" {
+            msl_coop.emit_atomic(mut em, stmt)
+        }
+        case "Fold" {
+            msl_coop.emit_fold(mut em, stmt, stmt_id)
+        }
+        case "Scan" {
+            msl_coop.emit_scan(mut em, stmt, stmt_id)
+        }
+        default {
+            emit_tile_stmt(mut em, stmt, stmt_id)
+        }
+    }
+}
+
 fn emit_stmt(mut msl_writer.Emitter em, int stmt_id) → void ⇥ protocol.EmitError {
     let body.Node stmt ← em.node(stmt_id)
 
@@ -275,7 +369,7 @@ fn emit_stmt(mut msl_writer.Emitter em, int stmt_id) → void ⇥ protocol.EmitE
             emit_fault_stmt(mut em, stmt)
         }
         default {
-            throw protocol.not_yet(stmt.kind, "metal printer: statement `§` is not implemented yet"(stmt.kind))
+            emit_coop_stmt(mut em, stmt, stmt_id)
         }
     }
 }
@@ -296,7 +390,7 @@ fn decode_stage_body(sexp.Tree tree, program.Stage stage, int max_nodes, int max
     return decoded
 }
 
-fn kernel_signature(string entry_name, list<string> kernel_params) → string {
+fn kernel_signature(string entry_name, list<string> kernel_params, bool needs_sg_idx) → string {
     mut list<string> params ← empty
 
     for from kernel_params let p {
@@ -306,6 +400,12 @@ fn kernel_signature(string entry_name, list<string> kernel_params) → string {
     params.append("    uint3 kir_tid [[thread_position_in_threadgroup]]")
     params.append("    uint3 kir_gid [[threadgroup_position_in_grid]]")
     params.append("    uint3 kir_gsz [[threads_per_threadgroup]]")
+    params.append("    uint kir_sl [[thread_index_in_simdgroup]]")
+
+    if needs_sg_idx {
+        params.append("    uint kir_sg [[simdgroup_index_in_threadgroup]]")
+    }
+
     return "kernel void §{entry}(\n§{params})\n{"(entry: entry_name, params: params.join(",\n"))
 }
 
@@ -315,18 +415,18 @@ fn emit_stage(program.Program prog, program.Stage stage, string entry_name, int 
         throw protocol.refusal("unsupported_routine", "metal_unsupported_routine", stage.work.routine_op.kind, "metal printer: routine stage `§{name}` (§{op}) is not supported on Metal"(name: stage.work.name, op: stage.work.routine_op.kind))
     }
 
-    require stage.work.shared_arrays.length() ≡ 0 throw protocol.not_yet("SharedArray", "metal printer: shared arrays are not implemented yet")
     let body.Body decoded ← decode_stage_body(prog.tree, stage, max_nodes, max_depth)
     let msl_bindings.StageSchema schema ← msl_bindings.decode_stage_schema(prog, stage)
-    let msl_typing.StageAnalysis typing ← msl_typing.analyze_stage(prog.tree, schema, decoded)
+    let msl_typing.StageAnalysis typing ← msl_typing.analyze_stage(prog.tree, schema, decoded, prog.determinism, msl_bindings.literal_wg_x(stage.launch))
     let msl_bindings.StageContext ctx ← msl_bindings.build_stage_context(prog, stage, schema, typing.used_scratch, typing.needs_fault)
     mut msl_writer.Emitter em ← msl_writer.new_emitter(prog.tree, decoded, ctx, typing)
-    em.lines.append(kernel_signature(entry_name, ctx.kernel_params))
+    em.lines.append(kernel_signature(entry_name, ctx.kernel_params, typing.needs_sg_idx))
 
     if prog.determinism ≡ "Deterministic" {
         em.line("#pragma clang fp contract(off)")
     }
 
+    emit_shared_arrays(mut em, stage.work.shared_arrays)
     emit_private_arrays(mut em, stage.work.private_arrays)
 
     for from decoded.roots let stmt_id {
@@ -336,6 +436,7 @@ fn emit_stage(program.Program prog, program.Stage stage, string entry_name, int 
     em.lines.append("}\n")
     let _ spec ← record.StageSpec { entry ← entry_name, bindings ← ctx.bindings, no_buffer_reads ← checker.stage_has_no_buffer_reads(decoded) }
     mut list<msl_helpers.HelperBlock> helpers ← empty
+    msl_tile.collect_tile_helpers(em.helpers, mut helpers)
 
     if typing.uses_decimal or em.helpers.has("decimal128_type") {
         helpers.append(msl_decimal.decimal_type_helper())
@@ -347,5 +448,6 @@ fn emit_stage(program.Program prog, program.Stage stage, string entry_name, int 
 
     msl_math.collect_math_helpers(em.helpers, mut helpers)
     msl_decimal.collect_decimal_helpers(em.helpers, mut helpers)
+    msl_coop.collect_coop_helpers(em.helpers, mut helpers)
     return PrintedStage { entry ← entry_name, msl_body ← em.lines.join("\n"), spec ← spec, helpers ← helpers }
 }

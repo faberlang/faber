@@ -147,6 +147,18 @@ fn emit_bf16_wide_load(mut msl_writer.Emitter em, string base, string idx, strin
     return "§{vty}(§{args})"(vty: vec_ty, args: parts.join(", "))
 }
 
+fn place_const_addr_space(string kind) → string {
+    if kind ≡ "Private" {
+        return "thread const "
+    }
+
+    if kind ≡ "Shared" {
+        return "threadgroup const "
+    }
+
+    return "device const "
+}
+
 fn emit_load(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.EmitError {
     let int place_id ← node.children[0]
     let body.Node place ← em.node(place_id)
@@ -175,7 +187,7 @@ fn emit_load(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.
 
     let string elem_msl ← msl_types.msl_scalar(elem_vt.scalar)
     let string vec_ty ← msl_types.msl_vector(elem_msl, node.width, false)
-    let string addr_space ← when place.kind ≡ "Private" then "thread const " else "device const "
+    let string addr_space ← place_const_addr_space(place.kind)
     mut string loaded ← ""
 
     if msl_writer.vector_aligned(node, elem_vt.scalar) {
@@ -526,7 +538,95 @@ fn emit_decimal_expr(mut msl_writer.Emitter em, body.Node node) → string ⇥ p
     return msl_decimal.emit_decimal(mut em, node, args, arg0_sc)
 }
 
-fn emit_special(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.EmitError {
+fn emit_subgroup_exchange(mut msl_writer.Emitter em, body.Node node, bool is_broadcast) → string ⇥ protocol.EmitError {
+    let int val_id ← node.children[0]
+    let string val ← emit(mut em, val_id)
+    let string lane ← emit(mut em, node.children[1])
+    let msl_types.ValueType vt ← em.node_type(val_id)
+
+    if vt.kind ≡ "Scalar" and vt.scalar ≡ "Bool" {
+        let string op ← when is_broadcast then "simd_broadcast" else "simd_shuffle"
+        return "(§{op}(static_cast<uint>(§{v} ? 1u : 0u), static_cast<ushort>(§{l})) != 0u)"(op: op, v: val, l: lane)
+    }
+
+    if vt.kind ≡ "Scalar" and msl_types.is_64bit_scalar(vt.scalar) {
+        em.need("simd_shuffle64")
+        let string msl_ty ← msl_types.msl_scalar(vt.scalar)
+        let string fn_name ← when is_broadcast then "kir_simd_broadcast_u64" else "kir_simd_shuffle_u64"
+        return "as_type<§{ty}>(§{fn}(as_type<ulong>(§{v}), static_cast<ushort>(§{l})))"(ty: msl_ty, fn: fn_name, v: val, l: lane)
+    }
+
+    let string op ← when is_broadcast then "simd_broadcast" else "simd_shuffle"
+    return "§{op}(§{v}, static_cast<ushort>(§{l}))"(op: op, v: val, l: lane)
+}
+
+fn emit_workgroup_broadcast(mut msl_writer.Emitter em, body.Node node, int id) → string ⇥ protocol.EmitError {
+    let int val_id ← node.children[0]
+    let string val ← emit(mut em, val_id)
+    let msl_types.ValueType vt ← em.node_type(val_id)
+    let bool is_bool ← vt.kind ≡ "Scalar" and vt.scalar ≡ "Bool"
+    let string slot ← "kir_wb§"(id)
+    let string tmp ← "kir_wb§_v"(id)
+    let string msl_ty ← when is_bool then "uchar" else msl_types.msl_value_type(vt)
+    em.pre("if (kir_tid.x == 0u && kir_tid.y == 0u && kir_tid.z == 0u) {")
+    em.pre("    §{s}[0] = §{v};"(s: slot, v: when is_bool then "static_cast<uchar>((§) ? 1u : 0u)"(val) else val))
+    em.pre("}")
+    em.pre("threadgroup_barrier(mem_flags::mem_threadgroup);")
+    em.pre("const §{ty} §{tmp} = §{s}[0];"(ty: msl_ty, tmp: tmp, s: slot))
+    em.pre("threadgroup_barrier(mem_flags::mem_threadgroup);")
+    return when is_bool then "(§ != 0u)"(tmp) else tmp
+}
+
+fn emit_dot(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.EmitError {
+    let int a_id ← node.children[0]
+    let string a ← emit(mut em, a_id)
+    let string b ← emit(mut em, node.children[1])
+    let msl_types.ValueType vt ← em.node_type(a_id)
+
+    if msl_types.is_float(vt.scalar) {
+        return "dot(§{a}, §{b})"(a: a, b: b)
+    }
+
+    let string ta ← em.tmp()
+    let string tb ← em.tmp()
+    let string vec_ty ← msl_types.msl_value_type(vt)
+    em.pre("const §{ty} §{t} = §{v};"(ty: vec_ty, t: ta, v: a))
+    em.pre("const §{ty} §{t} = §{v};"(ty: vec_ty, t: tb, v: b))
+
+    if node.width ≡ "W2" {
+        return "((§{a}).x * (§{b}).x + (§{a}).y * (§{b}).y)"(a: ta, b: tb)
+    }
+
+    return "(((§{a}).x * (§{b}).x + (§{a}).y * (§{b}).y) + ((§{a}).z * (§{b}).z + (§{a}).w * (§{b}).w))"(a: ta, b: tb)
+}
+
+fn emit_coop_expr(mut msl_writer.Emitter em, body.Node node, int id) → string ⇥ protocol.EmitError {
+    switch node.kind {
+        case "SubgroupLane" {
+            return "kir_sl"
+        }
+        case "SubgroupWidth" {
+            return "32u"
+        }
+        case "SubgroupBroadcast" {
+            return emit_subgroup_exchange(mut em, node, true)
+        }
+        case "SubgroupShuffle" {
+            return emit_subgroup_exchange(mut em, node, false)
+        }
+        case "WorkgroupBroadcast" {
+            return emit_workgroup_broadcast(mut em, node, id)
+        }
+        case "Dot" {
+            return emit_dot(mut em, node)
+        }
+        default {
+            throw protocol.not_yet(node.kind, "metal printer: expression `§` is not implemented yet"(node.kind))
+        }
+    }
+}
+
+fn emit_special(mut msl_writer.Emitter em, body.Node node, int id) → string ⇥ protocol.EmitError {
     switch node.kind {
         case "PackedLoad" {
             return emit_packed_load(mut em, node)
@@ -547,7 +647,7 @@ fn emit_special(mut msl_writer.Emitter em, body.Node node) → string ⇥ protoc
             return emit_decimal_expr(mut em, node)
         }
         default {
-            throw protocol.not_yet(node.kind, "metal printer: expression `§` is not implemented yet"(node.kind))
+            return emit_coop_expr(mut em, node, id)
         }
     }
 }
@@ -596,7 +696,7 @@ fn emit_compound(mut msl_writer.Emitter em, int id) → string ⇥ protocol.Emit
             return emit_overflows(mut em, node)
         }
         default {
-            return emit_special(mut em, node)
+            return emit_special(mut em, node, id)
         }
     }
 }

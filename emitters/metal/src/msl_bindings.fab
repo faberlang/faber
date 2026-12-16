@@ -27,14 +27,18 @@ class StageSchema {
     let map<string, msl_types.ValueType> scalars
     let map<string, FieldLayout> record_fields
     let map<string, msl_types.ValueType> privates
+    let map<string, msl_types.ValueType> shared
     let map<string, msl_types.ValueType> scratches
     let bool uses_decimal
 }
 
 @ public {}
 class StageContext {
+    let string target
     let string tier
     let string determinism
+    let int wg_x
+    let int wg_total
     let bool needs_fault
     let string constants_ident
     let list<string> kernel_params
@@ -123,6 +127,20 @@ class SlotBuilder {
         self.kernel_params.append("device atomic_uint* kir_fault [[buffer(§)]]"(self.next_slot))
         self.bindings.append(record.binding_fault_record(self.next_slot))
         self.next_slot ← self.next_slot + 1
+    }
+
+    fn ensure_private_records(list<program.ArrayMetadata> arrs) → void ⇥ protocol.EmitError {
+        for from arrs let arr {
+            let msl_types.ValueType vt ← self.schema.privates.get(arr.name) ⁇ msl_types.scalar_type("")
+            self.ensure_record(vt)
+        }
+    }
+
+    fn ensure_shared_records(list<program.ArrayMetadata> arrs) → void ⇥ protocol.EmitError {
+        for from arrs let arr {
+            let msl_types.ValueType vt ← self.schema.shared.get(arr.name) ⁇ msl_types.scalar_type("")
+            self.ensure_record(vt)
+        }
     }
 }
 
@@ -217,6 +235,21 @@ fn decode_record_fields(sexp.Tree tree, string param_name, int type_node, mut ma
     return has_dec
 }
 
+fn decode_array_map(sexp.Tree tree, list<program.ArrayMetadata> arrs, mut map<string, msl_types.ValueType> out) → bool ⇥ protocol.EmitError {
+    mut bool has_dec ← false
+
+    for from arrs let arr {
+        let msl_types.ValueType vt ← msl_types.decode_value_type(tree, arr.type_node)
+        out.put(arr.name, vt)
+
+        if value_type_uses_decimal(tree, vt) {
+            has_dec ← true
+        }
+    }
+
+    return has_dec
+}
+
 @ public {}
 fn decode_stage_schema(program.Program prog, program.Stage stage) → StageSchema ⇥ protocol.EmitError {
     mut map<string, msl_types.ValueType> buffers ← empty
@@ -224,6 +257,7 @@ fn decode_stage_schema(program.Program prog, program.Stage stage) → StageSchem
     mut map<string, msl_types.ValueType> scalars ← empty
     mut map<string, FieldLayout> record_fields ← empty
     mut map<string, msl_types.ValueType> privates ← empty
+    mut map<string, msl_types.ValueType> shared ← empty
     mut map<string, msl_types.ValueType> scratches ← empty
     mut bool uses_decimal ← false
 
@@ -248,13 +282,12 @@ fn decode_stage_schema(program.Program prog, program.Stage stage) → StageSchem
         }
     }
 
-    for from stage.work.private_arrays let arr {
-        let msl_types.ValueType vt ← msl_types.decode_value_type(prog.tree, arr.type_node)
-        privates.put(arr.name, vt)
+    if decode_array_map(prog.tree, stage.work.private_arrays, mut privates) {
+        uses_decimal ← true
+    }
 
-        if value_type_uses_decimal(prog.tree, vt) {
-            uses_decimal ← true
-        }
+    if decode_array_map(prog.tree, stage.work.shared_arrays, mut shared) {
+        uses_decimal ← true
     }
 
     for from prog.scratch let sc {
@@ -266,7 +299,7 @@ fn decode_stage_schema(program.Program prog, program.Stage stage) → StageSchem
         }
     }
 
-    return StageSchema { buffers ← buffers, packed_buffers ← packed_buffers, scalars ← scalars, record_fields ← record_fields, privates ← privates, scratches ← scratches, uses_decimal ← uses_decimal }
+    return StageSchema { buffers ← buffers, packed_buffers ← packed_buffers, scalars ← scalars, record_fields ← record_fields, privates ← privates, shared ← shared, scratches ← scratches, uses_decimal ← uses_decimal }
 }
 
 fn find_constants_block_name(list<program.Param> params) → string {
@@ -400,6 +433,18 @@ fn is_folded_param(program.Param p, StageSchema schema) → bool {
 }
 
 @ public {}
+fn literal_wg_x(program.Launch launch) → int {
+    return when launch.workgroup[0].kind ≡ "Literal" then launch.workgroup[0].literal else 0
+}
+
+fn literal_wg_total(program.Launch launch) → int {
+    let int x ← when launch.workgroup[0].kind ≡ "Literal" then launch.workgroup[0].literal else 0
+    let int y ← when launch.workgroup[1].kind ≡ "Literal" then launch.workgroup[1].literal else 1
+    let int z ← when launch.workgroup[2].kind ≡ "Literal" then launch.workgroup[2].literal else 1
+    return x * y * z
+}
+
+@ public {}
 fn build_stage_context(program.Program prog, program.Stage stage, StageSchema schema, map<string, bool> used_scratch, bool needs_fault) → StageContext ⇥ protocol.EmitError {
     if needs_fault {
         check_fault_launch_1d(stage.launch)
@@ -434,12 +479,9 @@ fn build_stage_context(program.Program prog, program.Stage stage, StageSchema sc
         builder.bind_fault_record()
     }
 
-    for from stage.work.private_arrays let arr {
-        let msl_types.ValueType vt ← schema.privates.get(arr.name) ⁇ msl_types.scalar_type("")
-        builder.ensure_record(vt)
-    }
-
-    return StageContext { tier ← prog.tier, determinism ← prog.determinism, needs_fault ← needs_fault, constants_ident ← const_ident, kernel_params ← builder.kernel_params, bindings ← builder.bindings, record_helpers ← builder.record_helpers, schema ← schema, wide_buffers ← wide_buffer_set(stage.wide_buffers), extent_offsets ← consts.extent_offsets, scalar_offsets ← consts.scalar_offsets, window_offsets ← consts.window_offsets, slab_offsets ← consts.slab_offsets }
+    builder.ensure_private_records(stage.work.private_arrays)
+    builder.ensure_shared_records(stage.work.shared_arrays)
+    return StageContext { target ← prog.target, tier ← prog.tier, determinism ← prog.determinism, wg_x ← literal_wg_x(stage.launch), wg_total ← literal_wg_total(stage.launch), needs_fault ← needs_fault, constants_ident ← const_ident, kernel_params ← builder.kernel_params, bindings ← builder.bindings, record_helpers ← builder.record_helpers, schema ← schema, wide_buffers ← wide_buffer_set(stage.wide_buffers), extent_offsets ← consts.extent_offsets, scalar_offsets ← consts.scalar_offsets, window_offsets ← consts.window_offsets, slab_offsets ← consts.slab_offsets }
 }
 
 @ public {}
