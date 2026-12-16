@@ -922,7 +922,7 @@ pub(super) fn is_single_fab_file(path: &Path) -> bool {
 
 /// Resolve device selection, then CPU workers, then partition compatibility before launch.
 ///
-/// Device precedence is CLI, manifest, then `auto`. Worker precedence is CLI, applicable CPU
+/// Device precedence is CLI, manifest, then `cpu`. Worker precedence is CLI, applicable CPU
 /// manifest default, then `None` (let the device choose its default). Explicit threads require CPU;
 /// explicit partitions require CPU, Metal, or CUDA. Positive numeric CLI values are a parsing
 /// precondition, not revalidated here. Stats do not restrict device selection.
@@ -939,7 +939,7 @@ fn resolve_route_options(
     let (selection, workers) = if args.routing.no_package {
         let selection = args
             .device
-            .map_or(DeviceSelection::Auto, package::DeviceChoice::selection);
+            .map_or(DeviceSelection::Cpu, package::DeviceChoice::selection);
         let workers = if let Some(threads) = args.threads {
             if selection != DeviceSelection::Cpu {
                 return Err(Box::new(Diagnostic::from_id_bridged_with_message(

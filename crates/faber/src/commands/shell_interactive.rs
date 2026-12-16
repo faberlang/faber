@@ -1137,7 +1137,6 @@ impl ChildProcessRunner {
 
     fn device_flag_value(device: DeviceChoice) -> &'static str {
         match device {
-            DeviceChoice::Auto => "auto",
             DeviceChoice::Cpu => "cpu",
             DeviceChoice::Metal => "metal",
             DeviceChoice::Cuda => "cuda",

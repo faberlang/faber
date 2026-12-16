@@ -44,7 +44,7 @@ pub(crate) struct ShellRequest {
     pub locale: Option<String>,
     /// Explicit library-home override (`--library-home`).
     pub library_home: Option<PathBuf>,
-    /// Explicit device override (`--device`), or `None` for automatic device policy.
+    /// Explicit device override (`--device`), or `None` to default to `cpu`.
     pub device: Option<DeviceChoice>,
     /// Verbatim arguments forwarded to `norma:process.argv()`.
     pub args: Vec<String>,
@@ -105,7 +105,7 @@ Options:
   -e, --eval <PROGRAM|->      Execute a complete Faber program verbatim
   -l, --locale <LOCALE>       Reader locale override ({locales})
       --library-home <DIR>    Library home directory override
-      --device <DEVICE>       Device selection for `@ kernel` programs (`auto`, `cpu`, `metal`, `cuda`, `amd`)
+      --device <DEVICE>       Device selection for `@ kernel` programs (`cpu` [default], `metal`, `cuda`, `amd`)
   -h, --help                  Print help
   -V, --version               Print version
 
@@ -295,7 +295,9 @@ fn next_utf8_value(raw: &[OsString], index: usize, flag: &str) -> Result<String,
 
 fn parse_device_choice(raw: &str) -> Result<DeviceChoice, String> {
     DeviceChoice::from_str(raw, false).map_err(|_| {
-        format!("invalid value `{raw}` for `--device` (expected auto, cpu, metal, cuda, or amd)")
+        format!(
+            "invalid value `{raw}` for `--device` (expected cpu, metal, cuda, amd, or interpreter)"
+        )
     })
 }
 
@@ -634,7 +636,7 @@ fn execute_shell_clif(
     use radix::services::DiagnosticMode;
     use std::io::Read;
 
-    let selection = device.map_or(DeviceSelection::Auto, DeviceChoice::selection);
+    let selection = device.map_or(DeviceSelection::Cpu, DeviceChoice::selection);
     let kernel = package::KernelPolicy {
         device_mode: crate::cli::DeviceMode::default().to_compiler(),
         safe: false,

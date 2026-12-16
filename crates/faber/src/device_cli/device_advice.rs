@@ -23,7 +23,7 @@ pub fn advice_target(
             }
             AdviceDevice::Amd
         }
-        DeviceChoice::Auto | DeviceChoice::Interpreter => {
+        DeviceChoice::Interpreter => {
             eprintln!(
                 "error: `check --device` names the device to advise for: cpu, metal, cuda or amd"
             );

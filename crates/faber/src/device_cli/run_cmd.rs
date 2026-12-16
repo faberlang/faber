@@ -213,8 +213,7 @@ pub fn cmd_run(args: &RunArgs) {
                 }
                 let expected_device = if topology.is_cuda() { "cuda" } else { "metal" };
                 if let Some(choice) = args.device {
-                    let compatible = matches!(choice, package::DeviceChoice::Auto)
-                        || (topology.is_cuda() && choice == package::DeviceChoice::Cuda)
+                    let compatible = (topology.is_cuda() && choice == package::DeviceChoice::Cuda)
                         || (topology.is_metal() && choice == package::DeviceChoice::Metal);
                     if !compatible {
                         return Err(Box::new(
@@ -1336,7 +1335,7 @@ fn resolve_route_options(
     let (selection, workers) = if args.routing.no_package {
         let selection = args
             .device
-            .map_or(DeviceSelection::Auto, package::DeviceChoice::selection);
+            .map_or(DeviceSelection::Cpu, package::DeviceChoice::selection);
         let workers = if let Some(threads) = args.threads {
             if selection != DeviceSelection::Cpu {
                 return Err(Box::new(Diagnostic::from_id_bridged_with_message(

@@ -132,7 +132,7 @@ fn device_section_builder(
         )]);
     }
     let device_inputs = resolve_device_inputs(prepared, lowered, &program, diagnostic_path)?;
-    let selection = prepared.device_selection.unwrap_or(DeviceSelection::Auto);
+    let selection = prepared.device_selection.unwrap_or(DeviceSelection::Cpu);
     // Each kernel's emitted body, by entry: KIR lowering reads them.
     #[cfg(feature = "device")]
     let emissions: std::collections::BTreeMap<String, radix_kir_lower::KernelEmission> = program
