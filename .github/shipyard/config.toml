@@ -1,10 +1,9 @@
 [repo]
-fleet_gateway = "https://127.0.0.1:18473/v1"
 # Includes managed PRs plus claims without PRs.
 max_concurrent_prs = 20
 archetypes = ["compiler"]
 branch_prefix = "agent"
-trusted_bots = ["github-actions[bot]", "shipyard-agents[bot]", "faber-agents[bot]", "faber-romanus-agents[bot]"]
+trusted_bots = ["github-actions[bot]", "shipyard-agents[bot]", "faber-agents[bot]", "faber-romanus-agents[bot]", "airmada-agents[bot]"]
 gate_label = "language"
 gate_ruled_label = "language:ruled"
 required_checks = ["build", "fmt", "hygiene", "commit-messages", "static-gates", "pr-review", "faber-idiom-review", "radix-idiom-review"]
