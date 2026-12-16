@@ -22,13 +22,9 @@ class Request {
     mut headers.Headers headers = headers.Headers {}
     mut string body = ""
 
-    fn header(string name) → string ∪ none {
-        return self.headers.get(name)
-    }
+    fn header(string name) → string ∪ none ∴ self.headers.get(name)
 
-    fn query_field(string name) → string ∪ none {
-        return decode_query_field(self.query, name)
-    }
+    fn query_field(string name) → string ∪ none ∴ decode_query_field(self.query, name)
 }
 
 # Build a Request from a raw request-target (`path` or `path?query`).
@@ -39,16 +35,12 @@ fn from_target(string method, string target, headers.Headers headers, string bod
     return Request { method ← method, path ← path, query ← query, headers ← headers, body ← body }
 }
 
-fn byte_at(list<b8> data, int i) → int {
-    return (data[i] ↦ u8) ↦ int
-}
+fn byte_at(list<b8> data, int i) → int ∴ (data[i] ↦ u8) ↦ int
 
-fn as_b8(int value) → b8 {
-    return (value ↦ u8 ⊥ 0) ↦ b8
-}
+fn as_b8(int value) → b8 ∴ (value ↦ u8 ⊥ 0) ↦ b8
 
 fn target_path(string target) → string {
-    let list<b8> bytes ← target ↦ list<b8>
+    let list<b8> bytes ↤ target
     let int n ← bytes.length()
 
     for exclusive n let i {
@@ -61,7 +53,7 @@ fn target_path(string target) → string {
 }
 
 fn target_query(string target) → string {
-    let list<b8> bytes ← target ↦ list<b8>
+    let list<b8> bytes ↤ target
     let int n ← bytes.length()
 
     for exclusive n let i {
@@ -76,7 +68,7 @@ fn target_query(string target) → string {
             for ∞ while j ≺ n {
                 if byte_at(bytes, j) ≡ 35 then return bytes[start ‥ j] ↦ string ⊥ ""
 
-                j ← j + 1
+                j ↑
             }
 
             return bytes[start ‥ n] ↦ string ⊥ ""
@@ -88,7 +80,7 @@ fn target_query(string target) → string {
 
 fn decode_query_field(string query, string name) → string ∪ none {
     let string want ← percent_decode(name)
-    let list<b8> bytes ← query ↦ list<b8>
+    let list<b8> bytes ↤ query
     let int n ← bytes.length()
     mut int i ← 0
 
@@ -96,7 +88,7 @@ fn decode_query_field(string query, string name) → string ∪ none {
         mut int amp ← i
 
         for ∞ while amp ≺ n and byte_at(bytes, amp) ≢ 38 {
-            amp ← amp + 1
+            amp ↑
         }
 
         mut int eq ← i
@@ -108,7 +100,7 @@ fn decode_query_field(string query, string name) → string ∪ none {
                 break
             }
 
-            eq ← eq + 1
+            eq ↑
         }
 
         mut int key_end ← amp
@@ -131,7 +123,7 @@ fn decode_query_field(string query, string name) → string ∪ none {
 }
 
 fn percent_decode(string s) → string {
-    let list<b8> bytes ← s ↦ list<b8>
+    let list<b8> bytes ↤ s
     return percent_decode_range(bytes, 0, bytes.length())
 }
 
@@ -146,7 +138,7 @@ fn percent_decode_range(list<b8> bytes, int start, int end) → string {
 
         if b ≡ 43 {
             out.append(space)
-            i ← i + 1
+            i ↑
         }
         elif b ≡ 37 and i + 2 ≺ end {
             let int hi ← hex_byte_value(byte_at(bytes, i + 1))
@@ -154,7 +146,7 @@ fn percent_decode_range(list<b8> bytes, int start, int end) → string {
 
             if hi ≺ 0 or lo ≺ 0 {
                 out.append(bytes[i])
-                i ← i + 1
+                i ↑
             }
             else {
                 out.append(as_b8(hi * 16 + lo))
@@ -164,7 +156,7 @@ fn percent_decode_range(list<b8> bytes, int start, int end) → string {
         }
         else {
             out.append(bytes[i])
-            i ← i + 1
+            i ↑
         }
     }
 
@@ -211,11 +203,11 @@ describe "request" {
         assert percent_decode("%2B") ≡ "+"
         assert percent_decode("%C3%A9") ≡ "é"
         let Request unicode ← from_target("GET", "/?x=%C3%A9&plus=%2B&space=+&%C3%A9=yes", headers.empty(), "")
-        assert (unicode.query_field("x") coalesce "none") ≡ "é"
-        assert (unicode.query_field("plus") coalesce "none") ≡ "+"
-        assert (unicode.query_field("space") coalesce "none") ≡ " "
-        assert (unicode.query_field("é") coalesce "none") ≡ "yes"
+        assert unicode.query_field("x") ⁇ "none" ≡ "é"
+        assert unicode.query_field("plus") ⁇ "none" ≡ "+"
+        assert unicode.query_field("space") ⁇ "none" ≡ " "
+        assert unicode.query_field("é") ⁇ "none" ≡ "yes"
         let Request roundtrip ← from_target("GET", "/?x=" + encoding.encode_url_component("é"), headers.empty(), "")
-        assert (roundtrip.query_field("x") coalesce "none") ≡ "é"
+        assert roundtrip.query_field("x") ⁇ "none" ≡ "é"
     }
 }

@@ -6,15 +6,17 @@ locale = "en"
 #
 # Public import: import from "norma:kir/wire_util" let wu
 # Depends on: norma:sexp, norma:ir/wire
-import from "norma:sexp" let sexp
-import from "norma:ir/wire" let wire
+import from "norma:sexp"
+import from "norma:ir/wire"
 
 @ public
 fn fields(sexp.Tree tree, int id, list<string> names) → void ⇥ wire.WireError {
     wire.expect_tag(tree, id, "object")
     require wire.arity(tree, id) ≡ names.length() + 1 throw variant Invalid { reason ← "wrong fields", node ← id }
 
-    for from names let name { wire.string_field(tree, id, 1, name, names.length()) }
+    for from names let name {
+        wire.string_field(tree, id, 1, name, names.length())
+    }
 }
 
 @ public
@@ -33,7 +35,7 @@ fn number(sexp.Tree tree, int id, int max) → int ⇥ wire.WireError {
     wire.expect_arity(tree, id, 2)
     let string digits ← wire.unsigned_bits(tree, wire.child(tree, id, 1))
     let list<b8> spelling ↤ digits
-    reject spelling.length() ≻ 0 and ((spelling[0] ↦ u8) ↦ int) ≡ 43 throw variant Invalid { reason ← "invalid JSON integer", node ← id }
+    reject spelling.length() ≻ 0 and (spelling[0] ↦ u8) ↦ int ≡ 43 throw variant Invalid { reason ← "invalid JSON integer", node ← id }
     mut int result ← 0
 
     for from spelling let byte {
@@ -51,7 +53,7 @@ fn bits(sexp.Tree tree, int id) → string ⇥ wire.WireError {
     wire.expect_arity(tree, id, 2)
     let string result ← wire.unsigned_bits(tree, wire.child(tree, id, 1))
     let list<b8> spelling ↤ result
-    reject spelling.length() ≻ 0 and ((spelling[0] ↦ u8) ↦ int) ≡ 43 throw variant Invalid { reason ← "invalid JSON integer", node ← id }
+    reject spelling.length() ≻ 0 and (spelling[0] ↦ u8) ↦ int ≡ 43 throw variant Invalid { reason ← "invalid JSON integer", node ← id }
     return result
 }
 
@@ -60,7 +62,7 @@ fn choice(sexp.Tree tree, int id, list<string> choices) → string ⇥ wire.Wire
     let string s ← text(tree, id)
 
     for from choices let allowed {
-        if s ≡ allowed ∴ s
+        if s ≡ allowed then return s
     }
 
     throw variant Invalid { reason ← "invalid enum", node ← id }
@@ -113,7 +115,9 @@ fn check_digits(list<b8> bytes, int start, int n, int id) → int ⇥ wire.WireE
 
     mut int first ← start
 
-    for ∞ while first ≺ n and ((bytes[first] ↦ u8) ↦ int) ≡ 48 { first ← first + 1 }
+    for ∞ while first ≺ n and (bytes[first] ↦ u8) ↦ int ≡ 48 {
+        first ↑
+    }
 
     return first
 }
@@ -128,7 +132,9 @@ fn check_i128_spelling(string s, int id) → void ⇥ wire.WireError {
     mut string bound ← "170141183460469231731687303715884105727"
     let int head ↤ bytes[0] ↦ u8
 
-    if head ≡ 43 { start ← 1 }
+    if head ≡ 43 {
+        start ← 1
+    }
     elif head ≡ 45 {
         start ← 1
         bound ← "170141183460469231731687303715884105728"
@@ -148,25 +154,25 @@ fn integer_text(sexp.Tree tree, int id) → string ⇥ wire.WireError {
 
 fn signed_bound(string ty, bool negative, int id) → string ⇥ wire.WireError {
     switch ty {
-        case "I8" ∴ when negative then "128" else "127"
-        case "I16" ∴ when negative then "32768" else "32767"
-        case "I32" ∴ when negative then "2147483648" else "2147483647"
-        case "I64" ∴ when negative then "9223372036854775808" else "9223372036854775807"
-        default { throw variant Invalid { reason ← "invalid integer type", node ← id } }
+        case "I8" then return when negative then "128" else "127"
+        case "I16" then return when negative then "32768" else "32767"
+        case "I32" then return when negative then "2147483648" else "2147483647"
+        case "I64" then return when negative then "9223372036854775808" else "9223372036854775807"
+        default then throw variant Invalid { reason ← "invalid integer type", node ← id }
     }
 }
 
 fn unsigned_bound(string ty) → string {
     switch ty {
-        case "U8" ∴ "255"
-        case "B8" ∴ "255"
-        case "U16" ∴ "65535"
-        case "B16" ∴ "65535"
-        case "U32" ∴ "4294967295"
-        case "B32" ∴ "4294967295"
-        case "U64" ∴ "18446744073709551615"
-        case "B64" ∴ "18446744073709551615"
-        default ∴ ""
+        case "U8" then return "255"
+        case "B8" then return "255"
+        case "U16" then return "65535"
+        case "B16" then return "65535"
+        case "U32" then return "4294967295"
+        case "B32" then return "4294967295"
+        case "U64" then return "18446744073709551615"
+        case "B64" then return "18446744073709551615"
+        default then return ""
     }
 }
 
@@ -182,11 +188,13 @@ fn check_integer_width(string value, string ty, int id) → void ⇥ wire.WireEr
         negative ← true
         start ← 1
     }
-    elif head ≡ 43 { start ← 1 }
+    elif head ≡ 43 {
+        start ← 1
+    }
 
     let int first ← check_digits(bytes, start, bytes.length(), id)
 
-    if first ≡ bytes.length() { negative ← false }
+    if first ≡ bytes.length() then negative ← false
 
     let string magnitude ↤ bytes[first ‥ bytes.length()] ⊥ ""
     let string unsigned_max ← unsigned_bound(ty)
@@ -195,7 +203,9 @@ fn check_integer_width(string value, string ty, int id) → void ⇥ wire.WireEr
     if unsigned_max ≢ "" {
         reject negative throw variant Invalid { reason ← "integer out of range", node ← id }
     }
-    else { max ← signed_bound(ty, negative, id) }
+    else {
+        max ← signed_bound(ty, negative, id)
+    }
 
     reject magnitude.length() ≻ max.length() or (magnitude.length() ≡ max.length() and magnitude ≻ max) throw variant Invalid { reason ← "integer out of range", node ← id }
 }

@@ -13,11 +13,21 @@ import from "norma:json" let json_codec
 
 @ public
 union TargetError {
-    Malformed { string reason },
-    UnsupportedSchema { string reason },
-    LimitExceeded { string reason },
-    InvalidReference { string reason },
-    UnsupportedConstruct { string reason }
+    Malformed {
+        string reason
+    },
+    UnsupportedSchema {
+        string reason
+    },
+    LimitExceeded {
+        string reason
+    },
+    InvalidReference {
+        string reason
+    },
+    UnsupportedConstruct {
+        string reason
+    }
 }
 
 class ScanState {
@@ -28,32 +38,38 @@ class ScanState {
 
 fn scan_byte(int b, int max_depth, mut ScanState st) → void ⇥ TargetError {
     if st.quoted {
-        if st.escaped { st.escaped ← false }
-        elif b ≡ 92 { st.escaped ← true }
-        elif b ≡ 34 { st.quoted ← false }
+        if st.escaped {
+            st.escaped ← false
+        }
+        elif b ≡ 92 {
+            st.escaped ← true
+        }
+        elif b ≡ 34 {
+            st.quoted ← false
+        }
 
         return
     }
 
     switch b {
-        case 34 { st.quoted ← true }
+        case 34 then st.quoted ← true
         case 123 {
-            st.depth ← st.depth + 1
+            st.depth ↑
             reject st.depth ≻ max_depth throw variant LimitExceeded { reason ← "target depth limit exceeded" }
         }
         case 91 {
-            st.depth ← st.depth + 1
+            st.depth ↑
             reject st.depth ≻ max_depth throw variant LimitExceeded { reason ← "target depth limit exceeded" }
         }
         case 125 {
-            st.depth ← st.depth - 1
+            st.depth ↓
             reject st.depth ≺ 0 throw variant Malformed { reason ← "unbalanced target JSON" }
         }
         case 93 {
-            st.depth ← st.depth - 1
+            st.depth ↓
             reject st.depth ≺ 0 throw variant Malformed { reason ← "unbalanced target JSON" }
         }
-        default { }
+        default {}
     }
 }
 
@@ -64,7 +80,9 @@ fn scan(string text, int max_bytes, int max_depth) → void ⇥ TargetError {
     reject max_depth ≺ 0 or max_depth ≻ 128 throw variant LimitExceeded { reason ← "target depth limit exceeded" }
     mut _ st ← ScanState { depth ← 0, quoted ← false, escaped ← false }
 
-    for from bytes let raw { scan_byte((raw ↦ u8) ↦ int, max_depth, mut st) }
+    for from bytes let raw {
+        scan_byte((raw ↦ u8) ↦ int, max_depth, mut st)
+    }
 
     reject st.quoted or st.depth ≢ 0 throw variant Malformed { reason ← "unterminated target JSON" }
 }
@@ -73,8 +91,12 @@ fn scan(string text, int max_bytes, int max_depth) → void ⇥ TargetError {
 fn parse_bounded(string text, int max_bytes, int max_depth) → json ⇥ TargetError {
     scan(text, max_bytes, max_depth)
 
-    do { return json_codec.parse(text) }
-    catch err { throw variant Malformed { reason ← "malformed target JSON" } }
+    do {
+        return json_codec.parse(text)
+    }
+    catch err {
+        throw variant Malformed { reason ← "malformed target JSON" }
+    }
 }
 
 # Objects are closed records: required keys must be present, including nullable
@@ -114,7 +136,7 @@ fn tag(value v, list<string> allowed) → string ⇥ TargetError {
     let string s ← text(v)
 
     for from allowed let candidate {
-        if s ≡ candidate ∴ s
+        if s ≡ candidate then return s
     }
 
     throw variant UnsupportedConstruct { reason ← "unknown target tag" }
@@ -153,7 +175,9 @@ fn validate_memory_and_vectors(map<string, value> f) → void ⇥ TargetError {
     reject width ≡ 0 throw variant Malformed { reason ← "invalid vector width" }
     mut inf power ← 1
 
-    for ∞ while power ≺ width { power ← power * 2 }
+    for ∞ while power ≺ width {
+        power ← power * 2
+    }
 
     require power ≡ width throw variant Malformed { reason ← "invalid vector width" }
     tag(f.get("vector_align"), ["element", "natural"])
@@ -163,21 +187,21 @@ fn validate_memory_and_vectors(map<string, value> f) → void ⇥ TargetError {
 
 fn is_int_fragment_elem(string elem) → bool {
     switch elem {
-        case "i8" ∴ true
-        case "u8" ∴ true
-        case "i4" ∴ true
-        case "u4" ∴ true
-        default ∴ false
+        case "i8" then return true
+        case "u8" then return true
+        case "i4" then return true
+        case "u4" then return true
+        default then return false
     }
 }
 
 fn float_fragment_bits(string elem) → inf ⇥ TargetError {
     switch elem {
-        case "f32" ∴ 32
-        case "f64" ∴ 64
-        case "f16" ∴ 16
-        case "bf16" ∴ 16
-        default { throw variant Malformed { reason ← "invalid fragment" } }
+        case "f32" then return 32
+        case "f64" then return 64
+        case "f16" then return 16
+        case "bf16" then return 16
+        default then throw variant Malformed { reason ← "invalid fragment" }
     }
 }
 
@@ -198,7 +222,7 @@ fn validate_fragment(value fragment) → void ⇥ TargetError {
     let map<string, value> row ← object(fragment, ["elem", "bits", "acc", "tier", "shape", "precision"])
     let string elem ← text(row.get("elem"))
 
-    if elem ≢ "i4" and elem ≢ "u4" { scalar(row.get("elem")) }
+    if elem ≢ "i4" and elem ≢ "u4" then scalar(row.get("elem"))
 
     let inf bits ← integer(row.get("bits"), 255)
     let string acc ← scalar(row.get("acc"))
@@ -210,8 +234,12 @@ fn validate_fragment(value fragment) → void ⇥ TargetError {
         reject integer(shape.get(key), 255) ≡ 0 throw variant Malformed { reason ← "invalid fragment shape" }
     }
 
-    if is_int_fragment_elem(elem) { validate_int_fragment(elem, bits, acc, precision) }
-    else { validate_float_fragment(elem, bits, acc, tier, precision) }
+    if is_int_fragment_elem(elem) {
+        validate_int_fragment(elem, bits, acc, precision)
+    }
+    else {
+        validate_float_fragment(elem, bits, acc, tier, precision)
+    }
 }
 
 fn validate_routines_and_fill(map<string, value> f) → void ⇥ TargetError {
@@ -232,7 +260,7 @@ fn validate_routines_and_fill(map<string, value> f) → void ⇥ TargetError {
 
     let value private_bytes ← f.get("max_private_bytes")
 
-    if private_bytes ⊭ none { integer(private_bytes, u64_max()) }
+    if private_bytes ⊭ none then integer(private_bytes, u64_max())
 }
 
 fn validate_features(value raw_features) → void ⇥ TargetError {
@@ -261,7 +289,9 @@ fn decode(string text_wire, int max_bytes, int max_depth) → json ⇥ TargetErr
     validate_launch_limits(f)
     validate_memory_and_vectors(f)
 
-    for from array(f.get("fragments")) let fragment { validate_fragment(fragment) }
+    for from array(f.get("fragments")) let fragment {
+        validate_fragment(fragment)
+    }
 
     validate_routines_and_fill(f)
     validate_features(f.get("features"))

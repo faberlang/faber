@@ -33,14 +33,14 @@ class Decoder {
     }
 
     fn push(b8 byte) → list<string> ∪ none {
-        let int b ← (byte ↦ u8) ↦ int
+        let int b ↤ byte ↦ u8
 
         if self.cr_pending {
             self.cr_pending ← false
 
             if b ≡ 10 then return self.record()
 
-            self.field.append(13 ↦ u8 ↦ b8)
+            self.field.append((13 ↦ u8) ↦ b8)
             self.field_start ← false
             self.pending ← true
         }
@@ -59,25 +59,31 @@ class Decoder {
         if self.quoted {
             if b ≡ 34 {
                 self.quote_pending ← true
-            } else {
+            }
+            else {
                 self.field.append(byte)
             }
 
             self.pending ← true
-        } elif b ≡ 34 and self.field_start {
+        }
+        elif b ≡ 34 and self.field_start {
             self.quoted ← true
             self.field_start ← false
             self.pending ← true
-        } elif b ≡ 44 {
+        }
+        elif b ≡ 44 {
             self.fields.append(self.field ↦ string ⊥ "")
             self.field ← []
             self.field_start ← true
             self.pending ← true
-        } elif b ≡ 10 {
+        }
+        elif b ≡ 10 {
             return self.record()
-        } elif b ≡ 13 {
+        }
+        elif b ≡ 13 {
             self.cr_pending ← true
-        } else {
+        }
+        else {
             self.field.append(byte)
             self.field_start ← false
             self.pending ← true
@@ -88,7 +94,7 @@ class Decoder {
 
     fn finish() → list<string> ∪ none {
         if self.cr_pending {
-            self.field.append(13 ↦ u8 ↦ b8)
+            self.field.append((13 ↦ u8) ↦ b8)
             self.cr_pending ← false
             self.pending ← true
         }
@@ -102,7 +108,7 @@ class Decoder {
 # The whole-string and streaming interfaces use the same byte transitions.
 @ public
 fn parse(string wire) → list<list<string>> {
-    let list<b8> bytes ← wire ↦ list<b8>
+    let list<b8> bytes ↤ wire
     mut Decoder decoder ← Decoder {}
     mut list<list<string>> rows ← []
 
@@ -143,11 +149,12 @@ class Reader {
         for ∞ {
             if self.offset ≺ self.chunk.length() {
                 let b8 byte ← self.chunk[self.offset]
-                self.offset ← self.offset + 1
+                self.offset ↑
                 let list<string> ∪ none row ← self.decoder.push(byte)
 
                 if row ⊭ none then return row
-            } else {
+            }
+            else {
                 let list<b8> ∪ none bytes ← self.source.next(self.chunk_size)
 
                 if bytes ⊨ none {
@@ -167,9 +174,7 @@ class Reader {
 }
 
 @ public
-fn reader(fs.Reader source, int chunk_size) → Reader {
-    return Reader { source ← source, chunk_size ← chunk_size }
-}
+fn reader(fs.Reader source, int chunk_size) → Reader ∴ Reader { source ← source, chunk_size ← chunk_size }
 
 # Verb: stringify (rows of fields → text)
 # Why: Quote special characters and the ambiguous single empty field.
@@ -181,9 +186,10 @@ fn stringify(list<list<string>> map) → string {
         mut list<string> encoded ← []
 
         for from fields let field {
-            if field.contains(",") or field.contains("\"") or field.contains("\r") or field.contains("\n") or (fields.length() ≡ 1 and field ≡ "") {
-                encoded.append("\"" + field.replace("\"", "\"\"") + "\"")
-            } else {
+            if field.contains(",") or field.contains(«"») or field.contains("\r") or field.contains("\n") or (fields.length() ≡ 1 and field ≡ "") {
+                encoded.append(«"» + field.replace(«"», «""») + «"»)
+            }
+            else {
                 encoded.append(field)
             }
         }

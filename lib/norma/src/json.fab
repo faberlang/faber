@@ -22,39 +22,27 @@ import from "norma:json/serialize" let encoder
 # =========================================================================
 # Verb: stringify from "pangere" (to fasten, compose)
 # Why: Composing/fastening data into JSON text representation.
-
 @ public
-fn stringify(json document) → string {
-    return encoder.stringify(document)
-}
+fn stringify(json document) → string ∴ encoder.stringify(document)
 
 # Verb: stringify_pretty — compact stringify with human-readable indentation.
 # Why: Same sorted-key canonical order and escaping; `indent` spaces per
 # nesting level. A non-positive indent matches `stringify` byte for byte.
-
 @ public
-fn stringify_pretty(json document, int indent) → string {
-    return encoder.stringify_pretty(document, indent)
-}
+fn stringify_pretty(json document, int indent) → string ∴ encoder.stringify_pretty(document, indent)
 
 # =========================================================================
 # PARSING
 # =========================================================================
 # Verb: parse from "solvere" (to loosen, untangle)
 # Why: Untangling/extracting data from JSON text.
-
 @ public
-fn parse(string wire) → json ⇥ string {
-    return parser.parse(wire)
-}
+fn parse(string wire) → json ⇥ string ∴ parser.parse(wire)
 
 # Verb: try_parse from "temptare" (to try, attempt)
 # Why: Attempting to parse, returning null on failure instead of throwing.
-
 @ public
-fn try_parse(string wire) → json ∪ none {
-    return parser.try_parse(wire)
-}
+fn try_parse(string wire) → json ∪ none ∴ parser.try_parse(wire)
 
 +++ faber test
 # Colocated behavior tests for the pure-Faber JSON wire codec.

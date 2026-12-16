@@ -16,7 +16,6 @@ locale = "en"
 # them from textus). These behaviors come from what the parser produces, not
 # from predicate overrides — norma:value's generic predicates are correct.
 
-
 import from "norma:toml/solve" let parser
 
 import from "norma:toml/serialize" let encoder
@@ -25,19 +24,13 @@ import from "norma:toml/serialize" let encoder
 # SERIALIZATION (wire floor)
 # =========================================================================
 @ public
-fn stringify(value document) → string ⇥ string {
-    return encoder.stringify(document)
-}
+fn stringify(value document) → string ⇥ string ∴ encoder.stringify(document)
 
 # =========================================================================
 # PARSING (wire floor)
 # =========================================================================
 @ public
-fn parse(string toml) → value ⇥ string {
-    return parser.parse(toml)
-}
+fn parse(string toml) → value ⇥ string ∴ parser.parse(toml)
 
 @ public
-fn try_parse(string toml) → value ∪ none {
-    return parser.try_parse(toml)
-}
+fn try_parse(string toml) → value ∪ none ∴ parser.try_parse(toml)

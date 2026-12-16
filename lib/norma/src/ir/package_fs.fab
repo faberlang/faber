@@ -3,12 +3,10 @@ locale = "en"
 
 +++ faber
 import from "norma:fault"
-import from "norma:ir/package" let package
+import from "norma:ir/package"
 
 @ conversion
-fn io_fault_from(value raw) → fault.IoFault {
-    return fault.io_fault_from(raw)
-}
+fn io_fault_from(value raw) → fault.IoFault ∴ fault.io_fault_from(raw)
 
 # Opens each component relative to the root without following symlinks. This
 # adapter receives only a validated package document handle, never provider coordinates.

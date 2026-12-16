@@ -18,32 +18,18 @@ class Response {
     mut headers.Headers headers = headers.Headers {}
     mut string body = ""
 
-    fn header(string name) → string ∪ none {
-        return self.headers.get(name)
-    }
+    fn header(string name) → string ∪ none ∴ self.headers.get(name)
 
-    fn is_informational() → bool {
-        return self.status ≽ 100 and self.status ≺ 200
-    }
+    fn is_informational() → bool ∴ self.status ≽ 100 and self.status ≺ 200
 
-    fn is_ok() → bool {
-        return self.status ≽ 200 and self.status ≺ 300
-    }
+    fn is_ok() → bool ∴ self.status ≽ 200 and self.status ≺ 300
 
-    fn is_redirect() → bool {
-        return self.status ≽ 300 and self.status ≺ 400
-    }
+    fn is_redirect() → bool ∴ self.status ≽ 300 and self.status ≺ 400
 
-    fn is_client_error() → bool {
-        return self.status ≽ 400 and self.status ≺ 500
-    }
+    fn is_client_error() → bool ∴ self.status ≽ 400 and self.status ≺ 500
 
-    fn is_server_error() → bool {
-        return self.status ≽ 500 and self.status ≺ 600
-    }
+    fn is_server_error() → bool ∴ self.status ≽ 500 and self.status ≺ 600
 }
 
 @ public
-fn of(int status, headers.Headers headers, string body) → Response {
-    return Response { status ← status, headers ← headers, body ← body }
-}
+fn of(int status, headers.Headers headers, string body) → Response ∴ Response { status ← status, headers ← headers, body ← body }

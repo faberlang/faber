@@ -3,11 +3,11 @@ locale = "en"
 
 +++ faber
 # Source-order views into executable bodies. Node offsets belong to the unit's tree.
-import from "norma:hir/envelope" let envelope
-import from "norma:hir/types" let types
-import from "norma:hir/module" let module
-import from "norma:ir/wire" let wire
-import from "norma:sexp" let sexp
+import from "norma:hir/envelope"
+import from "norma:hir/types"
+import from "norma:hir/module"
+import from "norma:ir/wire"
+import from "norma:sexp"
 
 @ public
 class Statement {
@@ -17,6 +17,7 @@ class Statement {
     let int expression
     let envelope.OwnerId owner
     let envelope.SymbolId local_name
+
     # A negative type index and definition denote absent local fields.
     let envelope.TypeId local_type
     let envelope.DefId local_definition
@@ -25,41 +26,64 @@ class Statement {
 @ public
 class Block {
     let list<Statement> statements
+
     # -1 means the block has no tail expression.
     let int tail
     let envelope.OwnerId owner
 }
 
 fn child(sexp.Tree tree, int node, int index) → int ⇥ envelope.HirError {
-    do { return wire.child(tree, node, index) }
-    catch err { match err { case Invalid let reason, node { throw variant Malformed { reason = reason, node = node } } } }
+    do {
+        return wire.child(tree, node, index)
+    }
+    catch err {
+        match err {
+            case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
+        }
+    }
 }
 
 fn shape(sexp.Tree tree, int node, string name, int count) → void ⇥ envelope.HirError {
     do {
         wire.expect_tag(tree, node, name)
 
-        if count ≽ 0 { wire.expect_arity(tree, node, count) }
+        if count ≽ 0 then wire.expect_arity(tree, node, count)
     }
-    catch err { match err { case Invalid let reason, node { throw variant Malformed { reason = reason, node = node } } } }
+    catch err {
+        match err {
+            case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
+        }
+    }
 }
 
 fn tag(sexp.Tree tree, int node) → string ⇥ envelope.HirError {
-    do { return wire.symbol(tree, node) }
-    catch err { match err { case Invalid let reason, node { throw variant Malformed { reason = reason, node = node } } } }
+    do {
+        return wire.symbol(tree, node)
+    }
+    catch err {
+        match err {
+            case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
+        }
+    }
 }
 
 fn arity(sexp.Tree tree, int node) → int ⇥ envelope.HirError {
-    do { return wire.arity(tree, node) }
-    catch err { match err { case Invalid let reason, node { throw variant Malformed { reason = reason, node = node } } } }
+    do {
+        return wire.arity(tree, node)
+    }
+    catch err {
+        match err {
+            case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
+        }
+    }
 }
 
 fn nil(sexp.Tree tree, int node) → bool {
     let sexp.SexpNode current ← tree.nodes[node]
 
     match current {
-        case Symbol let value { return value ≡ "#nil" and ¬ tree.quoted_symbols.has(node) }
-        case _ { return false }
+        case Symbol let value then return value ≡ "#nil" and ¬ tree.quoted_symbols.has(node)
+        case _ then return false
     }
 }
 
@@ -67,11 +91,17 @@ fn symbol_index(types.Tables tables, int node) → int ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     mut string value ← ""
 
-    do { value ← wire.string_atom(tree, node) }
-    catch err { match err { case Invalid let reason, node { throw variant Malformed { reason = reason, node = node } } } }
+    do {
+        value ← wire.string_atom(tree, node)
+    }
+    catch err {
+        match err {
+            case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
+        }
+    }
 
     for range 0 ‥ tables.symbol_count let i {
-        if types.symbol(tables, envelope.SymbolId { owner = tables.artifact.owner, index = i }) ≡ value { return i }
+        if types.symbol(tables, envelope.SymbolId { owner = tables.artifact.owner, index = i }) ≡ value then return i
     }
 
     throw variant InvalidReference { reason = "symbol absent from interner" }
@@ -79,7 +109,7 @@ fn symbol_index(types.Tables tables, int node) → int ⇥ envelope.HirError {
 
 @ public
 fn decode_block(types.Tables tables, int node) → Block ⇥ envelope.HirError {
-    if node ≺ 0 or node ≽ tables.artifact.tree.nodes.length() { throw variant InvalidReference { reason = "block node out of range" } }
+    if node ≺ 0 or node ≽ tables.artifact.tree.nodes.length() then throw variant InvalidReference { reason = "block node out of range" }
 
     let sexp.Tree tree ← tables.artifact.tree
     shape(tree, node, "block", 7)
@@ -94,9 +124,7 @@ fn decode_block(types.Tables tables, int node) → Block ⇥ envelope.HirError {
         let int payload ← child(tree, statement, 3)
         let string kind ← tag(tree, child(tree, payload, 0))
 
-        if kind ≢ "local-statement" and kind ≢ "expr" and kind ≢ "return" {
-            throw variant UnsupportedConstruct { reason = "statement outside scalar body subset" }
-        }
+        if kind ≢ "local-statement" and kind ≢ "expr" and kind ≢ "return" then throw variant UnsupportedConstruct { reason = "statement outside scalar body subset" }
 
         shape(tree, payload, kind, 2)
         let int value ← child(tree, payload, 1)
@@ -114,20 +142,20 @@ fn decode_block(types.Tables tables, int node) → Block ⇥ envelope.HirError {
             if ¬ nil(tree, type_node) {
                 local_index ← unsigned(tree, type_node)
 
-                if local_index ≽ tables.type_count { throw variant InvalidReference { reason = "local type outside table" } }
+                if local_index ≽ tables.type_count then throw variant InvalidReference { reason = "local type outside table" }
             }
 
             expression ← child(tree, value, 4)
         }
 
-        if nil(tree, expression) { expression ← -1 }
+        if nil(tree, expression) then expression ← -1
 
         statements.append(Statement { node = statement, id = id, kind = kind, expression = expression, owner = tables.artifact.owner, local_name = envelope.SymbolId { owner = tables.artifact.owner, index = local_name }, local_type = envelope.TypeId { owner = tables.artifact.owner, index = local_index }, local_definition = definition })
     }
 
     mut int tail ← child(tree, node, 2)
 
-    if nil(tree, tail) { tail ← -1 }
+    if nil(tree, tail) then tail ← -1
 
     return Block { statements = statements, tail = tail, owner = tables.artifact.owner }
 }
@@ -144,6 +172,7 @@ class Expression {
     let envelope.DefId definition
     let int payload
     let string literal_value
+
     # Authored spelling for int-text, or an invalid negative index when absent.
     let envelope.SymbolId literal_spelling
     let envelope.TypeId conversion_target
@@ -156,15 +185,21 @@ class Expression {
 fn unsigned(sexp.Tree tree, int node) → int ⇥ envelope.HirError {
     mut string raw ← ""
 
-    do { raw ← wire.integer(tree, node, false) }
-    catch err { match err { case Invalid let reason, node { throw variant Malformed { reason = reason, node = node } } } }
+    do {
+        raw ← wire.integer(tree, node, false)
+    }
+    catch err {
+        match err {
+            case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
+        }
+    }
 
     mut int value ← 0
 
-    for from (raw ↦ list<b8>) let byte {
+    for from raw ↦ list<b8> let byte {
         let int digit ← ((byte ↦ u8) ↦ int) - 48
 
-        if value ≻ 429496729 or (value ≡ 429496729 and digit ≻ 5) { throw variant Malformed { reason = "integer out of range", node = node } }
+        if value ≻ 429496729 or (value ≡ 429496729 and digit ≻ 5) then throw variant Malformed { reason = "integer out of range", node = node }
 
         value ← value * 10 + digit
     }
@@ -176,7 +211,7 @@ fn referenced_def(types.Tables tables, int node) → envelope.DefId ⇥ envelope
     let envelope.DefId definition ← envelope.decode_def(tables.artifact.tree, node, tables.artifact.owner)
 
     # Rust load_sexp accepts the reserved builtin band without a declaration.
-    if definition.raw ≽ 4096 and ¬ tables.definitions.has(definition.raw) { throw variant InvalidReference { reason = "expression definition not found" } }
+    if definition.raw ≽ 4096 and ¬ tables.definitions.has(definition.raw) then throw variant InvalidReference { reason = "expression definition not found" }
 
     return definition
 }
@@ -184,28 +219,36 @@ fn referenced_def(types.Tables tables, int node) → envelope.DefId ⇥ envelope
 fn conversion_member_value(sexp.Tree tree, int node) → void ⇥ envelope.HirError {
     mut string raw ← ""
 
-    do { raw ← wire.integer(tree, node, true) }
-    catch err { match err { case Invalid let reason, node { throw variant Malformed { reason = reason, node = node } } } }
+    do {
+        raw ← wire.integer(tree, node, true)
+    }
+    catch err {
+        match err {
+            case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
+        }
+    }
 
-    let list<b8> bytes ← raw ↦ list<b8>
+    let list<b8> bytes ↤ raw
     mut int start ← 0
     mut bool negative ← false
-    let int first ← (bytes[0] ↦ u8) ↦ int
+    let int first ↤ bytes[0] ↦ u8
 
     if first ≡ 43 or first ≡ 45 {
         start ← 1
         negative ← first ≡ 45
     }
 
-    for ∞ while start ≺ bytes.length() and ((bytes[start] ↦ u8) ↦ int) ≡ 48 { start ← start + 1 }
+    for ∞ while start ≺ bytes.length() and (bytes[start] ↦ u8) ↦ int ≡ 48 {
+        start ↑
+    }
 
     let int digits ← bytes.length() - start
-    let string magnitude ← bytes[start ‥ bytes.length()] ↦ string ⊥ ""
+    let string magnitude ↤ bytes[start ‥ bytes.length()] ⊥ ""
     mut string limit ← "9223372036854775807"
 
-    if negative { limit ← "9223372036854775808" }
+    if negative then limit ← "9223372036854775808"
 
-    if digits ≻ 19 or (digits ≡ 19 and magnitude ≻ limit) { throw variant Malformed { reason = "conversion member value out of range", node = node } }
+    if digits ≻ 19 or (digits ≡ 19 and magnitude ≻ limit) then throw variant Malformed { reason = "conversion member value out of range", node = node }
 }
 
 fn validate_conversion_route(types.Tables tables, int node) → void ⇥ envelope.HirError {
@@ -218,16 +261,20 @@ fn validate_conversion_route(types.Tables tables, int node) → void ⇥ envelop
         let int failable ← child(tree, node, 2)
 
         do {
-            if wire.hir_atom_kind(tree, failable, 8) ≢ 3 { throw variant Invalid { reason = "expected boolean", node = failable } }
+            if wire.hir_atom_kind(tree, failable, 8) ≢ 3 then throw variant Invalid { reason = "expected boolean", node = failable }
         }
-        catch err { match err { case Invalid let reason, node { throw variant Malformed { reason = reason, node = node } } } }
+        catch err {
+            match err {
+                case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
+            }
+        }
     }
     elif kind ≡ "enum-route" {
         shape(tree, node, kind, 3)
         let int row ← child(tree, node, 1)
         let string row_kind ← tag(tree, child(tree, row, 0))
 
-        if row_kind ≢ "to-int" and row_kind ≢ "from-int" and row_kind ≢ "to-string" { throw variant Malformed { reason = "invalid conversion row", node = row } }
+        if row_kind ≢ "to-int" and row_kind ≢ "from-int" and row_kind ≢ "to-string" then throw variant Malformed { reason = "invalid conversion row", node = row }
 
         shape(tree, row, row_kind, 1)
         let int members ← child(tree, node, 2)
@@ -241,21 +288,27 @@ fn validate_conversion_route(types.Tables tables, int node) → void ⇥ envelop
             let int value ← child(tree, member, 3)
             let string value_kind ← tag(tree, child(tree, value, 0))
 
-            if value_kind ≡ "none" { shape(tree, value, value_kind, 1) }
+            if value_kind ≡ "none" {
+                shape(tree, value, value_kind, 1)
+            }
             elif value_kind ≡ "some" {
                 shape(tree, value, value_kind, 2)
                 let int number ← child(tree, value, 1)
                 conversion_member_value(tree, number)
             }
-            else { throw variant Malformed { reason = "invalid conversion member value", node = value } }
+            else {
+                throw variant Malformed { reason = "invalid conversion member value", node = value }
+            }
         }
     }
-    else { throw variant Malformed { reason = "invalid conversion route", node = node } }
+    else {
+        throw variant Malformed { reason = "invalid conversion route", node = node }
+    }
 }
 
 @ public
 fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.HirError {
-    if node ≺ 0 or node ≽ tables.artifact.tree.nodes.length() { throw variant InvalidReference { reason = "expression node out of range" } }
+    if node ≺ 0 or node ≽ tables.artifact.tree.nodes.length() then throw variant InvalidReference { reason = "expression node out of range" }
 
     let sexp.Tree tree ← tables.artifact.tree
     shape(tree, node, "expression", 5)
@@ -266,7 +319,7 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
     if ¬ nil(tree, type_node) {
         index ← unsigned(tree, type_node)
 
-        if index ≽ tables.type_count { throw variant InvalidReference { reason = "expression type outside table" } }
+        if index ≽ tables.type_count then throw variant InvalidReference { reason = "expression type outside table" }
     }
 
     let int payload ← child(tree, node, 4)
@@ -290,33 +343,45 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
         let int literal ← child(tree, payload, 1)
         detail ← tag(tree, child(tree, literal, 0))
 
-        if detail ≢ "int" and detail ≢ "int-text" and detail ≢ "bool" and detail ≢ "string" { throw variant UnsupportedConstruct { reason = "literal outside scalar body subset" } }
+        if detail ≢ "int" and detail ≢ "int-text" and detail ≢ "bool" and detail ≢ "string" then throw variant UnsupportedConstruct { reason = "literal outside scalar body subset" }
 
-        if detail ≡ "int-text" { shape(tree, literal, detail, 3) }
-        else { shape(tree, literal, detail, 2) }
+        if detail ≡ "int-text" {
+            shape(tree, literal, detail, 3)
+        }
+        else {
+            shape(tree, literal, detail, 2)
+        }
 
         let int value ← child(tree, literal, 1)
 
         do {
-            if detail ≡ "int" or detail ≡ "int-text" { literal_value ← wire.integer(tree, value, false) }
+            if detail ≡ "int" or detail ≡ "int-text" {
+                literal_value ← wire.integer(tree, value, false)
+            }
             elif detail ≡ "bool" {
-                if wire.hir_atom_kind(tree, value, 8) ≢ 3 { throw variant Invalid { reason = "expected boolean", node = value } }
+                if wire.hir_atom_kind(tree, value, 8) ≢ 3 then throw variant Invalid { reason = "expected boolean", node = value }
 
                 literal_value ← wire.symbol(tree, value)
             }
-            else { literal_value ← wire.string_atom(tree, value) }
+            else {
+                literal_value ← wire.string_atom(tree, value)
+            }
         }
-        catch err { match err { case Invalid let reason, node { throw variant Malformed { reason = reason, node = node } } } }
+        catch err {
+            match err {
+                case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
+            }
+        }
 
-        if detail ≡ "string" { symbol_index(tables, value) }
+        if detail ≡ "string" then symbol_index(tables, value)
 
-        if detail ≡ "int-text" { literal_spelling ← symbol_index(tables, child(tree, literal, 2)) }
+        if detail ≡ "int-text" then literal_spelling ← symbol_index(tables, child(tree, literal, 2))
     }
     elif kind ≡ "binary" {
         shape(tree, payload, kind, 4)
         detail ← tag(tree, child(tree, payload, 1))
 
-        if detail ≢ "add" and detail ≢ "sub" and detail ≢ "mul" and detail ≢ "div" and detail ≢ "true-div" and detail ≢ "mod" and detail ≢ "eq" and detail ≢ "not-eq" and detail ≢ "lt" and detail ≢ "gt" and detail ≢ "lt-eq" and detail ≢ "gt-eq" and detail ≢ "and" and detail ≢ "or" and detail ≢ "bit-and" and detail ≢ "bit-or" and detail ≢ "bit-xor" and detail ≢ "shl" and detail ≢ "shr" { throw variant UnsupportedConstruct { reason = "binary operator outside scalar body subset" } }
+        if detail ≢ "add" and detail ≢ "sub" and detail ≢ "mul" and detail ≢ "div" and detail ≢ "true-div" and detail ≢ "mod" and detail ≢ "eq" and detail ≢ "not-eq" and detail ≢ "lt" and detail ≢ "gt" and detail ≢ "lt-eq" and detail ≢ "gt-eq" and detail ≢ "and" and detail ≢ "or" and detail ≢ "bit-and" and detail ≢ "bit-or" and detail ≢ "bit-xor" and detail ≢ "shl" and detail ≢ "shr" then throw variant UnsupportedConstruct { reason = "binary operator outside scalar body subset" }
 
         children.append(child(tree, payload, 2))
         children.append(child(tree, payload, 3))
@@ -325,7 +390,7 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
         shape(tree, payload, kind, 3)
         detail ← tag(tree, child(tree, payload, 1))
 
-        if detail ≢ "neg" and detail ≢ "not" and detail ≢ "bit-not" { throw variant UnsupportedConstruct { reason = "unary operator outside scalar body subset" } }
+        if detail ≢ "neg" and detail ≢ "not" and detail ≢ "bit-not" then throw variant UnsupportedConstruct { reason = "unary operator outside scalar body subset" }
 
         children.append(child(tree, payload, 2))
     }
@@ -334,7 +399,7 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
         children.append(child(tree, payload, 1))
         let int error_conversion ← child(tree, payload, 4)
 
-        if ¬ nil(tree, error_conversion) { referenced_def(tables, error_conversion) }
+        if ¬ nil(tree, error_conversion) then referenced_def(tables, error_conversion)
 
         let int args ← child(tree, payload, 3)
         shape(tree, args, "arguments", -1)
@@ -356,39 +421,49 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
         let int field ← child(tree, payload, 2)
         symbol_index(tables, field)
 
-        do { detail ← wire.string_atom(tree, field) }
-        catch err { match err { case Invalid let reason, node { throw variant Malformed { reason = reason, node = node } } } }
+        do {
+            detail ← wire.string_atom(tree, field)
+        }
+        catch err {
+            match err {
+                case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
+            }
+        }
     }
     elif kind ≡ "output" {
         shape(tree, payload, kind, 3)
         detail ← tag(tree, child(tree, payload, 1))
 
-        if detail ≢ "print" and detail ≢ "debug" and detail ≢ "warn" and detail ≢ "write" { throw variant Malformed { reason = "invalid output kind", node = payload } }
+        if detail ≢ "print" and detail ≢ "debug" and detail ≢ "warn" and detail ≢ "write" then throw variant Malformed { reason = "invalid output kind", node = payload }
 
         let int args ← child(tree, payload, 2)
         shape(tree, args, "arguments", -1)
 
-        for range 1 ‥ arity(tree, args) let i { children.append(child(tree, args, i)) }
+        for range 1 ‥ arity(tree, args) let i {
+            children.append(child(tree, args, i))
+        }
     }
     elif kind ≡ "conversion" {
         shape(tree, payload, kind, 7)
         let int target ← unsigned(tree, child(tree, payload, 2))
 
-        if target ≽ tables.type_count { throw variant InvalidReference { reason = "conversion type outside table" } }
+        if target ≽ tables.type_count then throw variant InvalidReference { reason = "conversion type outside table" }
 
         conversion_target ← target
         conversion_parameters ← child(tree, payload, 3)
         conversion_route ← child(tree, payload, 5)
         conversion_store ← child(tree, payload, 6)
 
-        if ¬ nil(tree, conversion_route) { validate_conversion_route(tables, conversion_route) }
+        if ¬ nil(tree, conversion_route) then validate_conversion_route(tables, conversion_route)
 
         children.append(child(tree, payload, 1))
         let int fallback ← child(tree, payload, 4)
 
-        if ¬ nil(tree, fallback) { children.append(fallback) }
+        if ¬ nil(tree, fallback) then children.append(fallback)
     }
-    else { throw variant UnsupportedConstruct { reason = "expression outside scalar body subset" } }
+    else {
+        throw variant UnsupportedConstruct { reason = "expression outside scalar body subset" }
+    }
 
     return Expression { id = id, owner = tables.artifact.owner, ty = envelope.TypeId { owner = tables.artifact.owner, index = index }, kind = kind, detail = detail, definition = definition, payload = payload, literal_value = literal_value, literal_spelling = envelope.SymbolId { owner = tables.artifact.owner, index = literal_spelling }, conversion_target = envelope.TypeId { owner = tables.artifact.owner, index = conversion_target }, conversion_parameters = conversion_parameters, conversion_route = conversion_route, conversion_store = conversion_store, children = children }
 }
@@ -409,10 +484,10 @@ fn conversion_verdict(module.Unit unit, Expression expression) → int ⇥ envel
         let int id ← unsigned(tree, child(tree, row, 1))
         let int mask ← unsigned(tree, child(tree, row, 2))
 
-        if mask ≻ 65535 { throw variant Malformed { reason = "conversion verdict overflow", node = row } }
+        if mask ≻ 65535 then throw variant Malformed { reason = "conversion verdict overflow", node = row }
 
         if id ≡ expression.id {
-            if result ≽ 0 { throw variant Malformed { reason = "duplicate conversion verdict", node = row } }
+            if result ≽ 0 then throw variant Malformed { reason = "duplicate conversion verdict", node = row }
 
             result ← mask
         }
@@ -430,7 +505,7 @@ fn lookup_local(types.Tables tables, Block block, envelope.DefId id) → Stateme
     for from block.statements let statement {
         envelope.check_owner(tables.artifact.owner, statement.owner)
 
-        if statement.kind ≡ "local-statement" and statement.local_definition.raw ≡ id.raw { return statement }
+        if statement.kind ≡ "local-statement" and statement.local_definition.raw ≡ id.raw then return statement
     }
 
     throw variant InvalidReference { reason = "local definition not found in block" }
@@ -442,7 +517,7 @@ fn lookup_local(types.Tables tables, Block block, envelope.DefId id) → Stateme
 fn lookup_local_path(types.Tables tables, Block block, Expression expression) → Statement ⇥ envelope.HirError {
     envelope.check_owner(tables.artifact.owner, expression.owner)
 
-    if expression.kind ≢ "path" { throw variant UnsupportedConstruct { reason = "expression is not a local path" } }
+    if expression.kind ≢ "path" then throw variant UnsupportedConstruct { reason = "expression is not a local path" }
 
     return lookup_local(tables, block, expression.definition)
 }
@@ -453,7 +528,7 @@ fn lookup_local_path(types.Tables tables, Block block, Expression expression) �
 fn lookup_function_path(module.Unit unit, Expression expression) → module.Function ⇥ envelope.HirError {
     envelope.check_owner(unit.tables.artifact.owner, expression.owner)
 
-    if expression.kind ≢ "path" { throw variant UnsupportedConstruct { reason = "expression is not a function path" } }
+    if expression.kind ≢ "path" then throw variant UnsupportedConstruct { reason = "expression is not a function path" }
 
     return module.lookup_function(unit, expression.definition)
 }
@@ -465,14 +540,14 @@ fn lookup_parameter_path(types.Tables tables, module.Function function, Expressi
     envelope.check_def_owner(tables.artifact.owner, function.definition)
     envelope.check_owner(tables.artifact.owner, expression.owner)
 
-    if expression.kind ≢ "path" { throw variant UnsupportedConstruct { reason = "expression is not a parameter path" } }
+    if expression.kind ≢ "path" then throw variant UnsupportedConstruct { reason = "expression is not a parameter path" }
 
     envelope.check_def_owner(tables.artifact.owner, expression.definition)
 
     for from function.parameters let parameter {
         envelope.check_def_owner(tables.artifact.owner, parameter.definition)
 
-        if parameter.definition.raw ≡ expression.definition.raw { return parameter }
+        if parameter.definition.raw ≡ expression.definition.raw then return parameter
     }
 
     throw variant InvalidReference { reason = "parameter definition not found in function" }
@@ -482,29 +557,33 @@ fn lookup_parameter_path(types.Tables tables, module.Function function, Expressi
 # The explicit budget bounds work even for caller-constructed cyclic trees.
 @ public
 fn walk_expression(types.Tables tables, int root, int max_nodes) → list<Expression> ⇥ envelope.HirError {
-    if max_nodes ≺ 0 { throw variant LimitExceeded { reason = "negative expression budget" } }
+    if max_nodes ≺ 0 then throw variant LimitExceeded { reason = "negative expression budget" }
 
     mut list<int> stack ← [root]
     mut int top ← 1
     mut list<Expression> result ← []
 
     for ∞ while top ≻ 0 {
-        if result.length() ≽ max_nodes { throw variant LimitExceeded { reason = "expression budget exceeded" } }
+        if result.length() ≽ max_nodes then throw variant LimitExceeded { reason = "expression budget exceeded" }
 
-        top ← top - 1
+        top ↓
         let Expression current ← decode_expression(tables, stack[top])
         result.append(current)
         mut int index ← current.children.length()
 
         for ∞ while index ≻ 0 {
-            index ← index - 1
+            index ↓
 
-            if top ≽ max_nodes { throw variant LimitExceeded { reason = "expression budget exceeded" } }
+            if top ≽ max_nodes then throw variant LimitExceeded { reason = "expression budget exceeded" }
 
-            if top ≺ stack.length() { stack[top] ← current.children[index] }
-            else { stack.append(current.children[index]) }
+            if top ≺ stack.length() {
+                stack[top] ← current.children[index]
+            }
+            else {
+                stack.append(current.children[index])
+            }
 
-            top ← top + 1
+            top ↑
         }
     }
 
@@ -516,7 +595,7 @@ fn walk_expression(types.Tables tables, int root, int max_nodes) → list<Expres
 fn walk_block(types.Tables tables, Block block, int max_nodes) → list<Expression> ⇥ envelope.HirError {
     envelope.check_owner(tables.artifact.owner, block.owner)
 
-    if max_nodes ≺ 0 { throw variant LimitExceeded { reason = "negative expression budget" } }
+    if max_nodes ≺ 0 then throw variant LimitExceeded { reason = "negative expression budget" }
 
     mut list<Expression> result ← []
     mut list<int> roots ← []
@@ -524,15 +603,17 @@ fn walk_block(types.Tables tables, Block block, int max_nodes) → list<Expressi
     for from block.statements let statement {
         envelope.check_owner(tables.artifact.owner, statement.owner)
 
-        if statement.expression ≽ 0 { roots.append(statement.expression) }
+        if statement.expression ≽ 0 then roots.append(statement.expression)
     }
 
-    if block.tail ≽ 0 { roots.append(block.tail) }
+    if block.tail ≽ 0 then roots.append(block.tail)
 
     for from roots let root {
         let list<Expression> expressions ← walk_expression(tables, root, max_nodes - result.length())
 
-        for from expressions let expression { result.append(expression) }
+        for from expressions let expression {
+            result.append(expression)
+        }
     }
 
     return result

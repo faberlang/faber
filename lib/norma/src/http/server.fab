@@ -25,6 +25,7 @@ locale = "en"
 # incrementally so in-language memory stays one frame).
 
 import from "norma:http/headers"
+
 # Alias cannot be `request`: a field type `request.Request` makes that
 # prefix a non-namespace (SEM005/SEM002). Same alias must be used in the
 # facade so PKG001 does not fire.
@@ -42,26 +43,20 @@ import from "norma:fault"
 # same-file row converts it through the boundary row in `norma:fault`, so
 # every leaf call below reports on the declared `⇥ fault.IoFault` channel.
 @ conversion
-fn fault_from_value(value raw) → fault.IoFault {
-    return fault.io_fault_from(raw)
-}
+fn fault_from_value(value raw) → fault.IoFault ∴ fault.io_fault_from(raw)
 
 # Opaque listener handle from http:listen.
 @ public
 class Listener {
     mut int handle = 0
 
-    fn accept() → Incoming ⇥ fault.IoFault {
-        return accept_incoming(self.handle)
-    }
+    fn accept() → Incoming ⇥ fault.IoFault ∴ accept_incoming(self.handle)
 
     fn stop() → void ⇥ fault.IoFault {
         return call 'http:stop' (self.handle) ↦ void
     }
 
-    fn port() → int {
-        return listener_port(self.handle)
-    }
+    fn port() → int ∴ listener_port(self.handle)
 }
 
 # One accepted request plus the provider ids needed to respond.
@@ -92,16 +87,12 @@ class Stream {
 
 # Bind a listener. The returned number is an opaque handle.
 @ public
-fn listen(list<value> args) → int ⇥ fault.IoFault {
-    return call 'http:listen' (args) ↦ int
-}
+fn listen(list<value> args) → int ⇥ fault.IoFault ∴ call 'http:listen' (args) ↦ int
 
 # Accept one request record from a listener. The returned valor contains the
 # provider request id plus method, path, headers, body, and connection fields.
 @ public
-fn accept(int handle) → value ⇥ fault.IoFault {
-    return call 'http:accept' (handle) ↦ value
-}
+fn accept(int handle) → value ⇥ fault.IoFault ∴ call 'http:accept' (handle) ↦ value
 
 # Send one response using the request id and target-neutral status, headers,
 # and body values carried in `args`.
@@ -112,9 +103,7 @@ fn respond(list<value> args) → void ⇥ fault.IoFault {
 
 # Begin a chunked response. `args` is [request_id, status, headers].
 @ public
-fn respond_open(list<value> args) → int ⇥ fault.IoFault {
-    return call 'http:respond_open' (args) ↦ int
-}
+fn respond_open(list<value> args) → int ⇥ fault.IoFault ∴ call 'http:respond_open' (args) ↦ int
 
 # Write one payload. The provider wraps it as a chunk and blocks if the
 # peer is not reading (backpressure).
@@ -162,14 +151,12 @@ fn bind_full(int port, int max_body_bytes, string host) → Listener ⇥ fault.I
 
 @ public
 fn bind_tls(int port, string cert, string key) → Listener ⇥ fault.IoFault {
-    let int handle ← call 'http:listen_tls' ([port ↦ value, cert ↦ value, key ↦ value]) ↦ int
+    let int handle ↤ call 'http:listen_tls' ([port ↦ value, cert ↦ value, key ↦ value])
     return Listener { handle ← handle }
 }
 
 @ public
-fn listener_port(int handle) → int {
-    return call 'http:port' (handle) ↦ int
-}
+fn listener_port(int handle) → int ∴ call 'http:port' (handle) ↦ int
 
 @ public
 fn incoming_of(value raw) → Incoming {
@@ -178,7 +165,7 @@ fn incoming_of(value raw) → Incoming {
     # defaulting an id or connection.
     do {
         let map<string, value> fields ↤ raw
-        return Incoming { id ← fields["id"] ↦ string, connection ← fields["connection"] ↦ int, req ← httpreq.from_target(fields["method"] ↦ string, fields["path"] ↦ string, headers_from_carrier(fields["headers"]), body_text(fields["body"])) }
+        return Incoming { id ↤ fields["id"], connection ↤ fields["connection"], req ← httpreq.from_target(fields["method"] ↦ string, fields["path"] ↦ string, headers_from_carrier(fields["headers"]), body_text(fields["body"])) }
     }
     catch err {
         panic "norma:http/server.incoming_of: malformed accept response: §"(err)
@@ -186,16 +173,12 @@ fn incoming_of(value raw) → Incoming {
 }
 
 @ public
-fn accept_incoming(int handle) → Incoming ⇥ fault.IoFault {
-    return incoming_of(accept(handle))
-}
+fn accept_incoming(int handle) → Incoming ⇥ fault.IoFault ∴ incoming_of(accept(handle))
 
 # HTTP/1.1 default-on. Honor Connection: close. HTTP/1.0 is default-off
 # (keep-alive only when the request names it).
 @ public
-fn keep_alive(headers.Headers headers) → bool {
-    return keep_alive_version("HTTP/1.1", headers)
-}
+fn keep_alive(headers.Headers headers) → bool ∴ keep_alive_version("HTTP/1.1", headers)
 
 @ public
 fn keep_alive_version(string version, headers.Headers headers) → bool {
@@ -230,28 +213,22 @@ fn open(Incoming incoming, int status, headers.Headers headers) → Stream ⇥ f
 fn open_sse(Incoming incoming) → Stream ⇥ fault.IoFault {
     mut headers.Headers head ← headers.empty()
 
-    if head.append("Content-Type", "text/event-stream") {
-    }
+    if head.append("Content-Type", "text/event-stream") {}
 
-    if head.append("Cache-Control", "no-cache") {
-    }
+    if head.append("Cache-Control", "no-cache") {}
 
     return open(incoming, 200, head)
 }
 
 # One SSE event as payload bytes. O(1) in the current event; nothing retained.
 @ public
-fn event_bytes(sse.Event event) → list<b8> {
-    return sse.stringify(event) ↦ list<b8>
-}
+fn event_bytes(sse.Event event) → list<b8> ∴ sse.stringify(event) ↦ list<b8>
 
 # Pure composition: one event as a complete chunked body (last-chunk included).
 # Streaming I/O uses event_bytes + respond_chunk instead so the provider can
 # frame incrementally and apply backpressure per write.
 @ public
-fn event_chunk(sse.Event event) → list<b8> {
-    return chunked.encode(event_bytes(event))
-}
+fn event_chunk(sse.Event event) → list<b8> ∴ chunked.encode(event_bytes(event))
 
 @ public
 fn write_chunk(Stream stream, list<b8> data) → void ⇥ fault.IoFault {
@@ -270,9 +247,7 @@ fn finish_stream(Stream stream, bool keep_alive) → void ⇥ fault.IoFault {
     return respond_finish(args)
 }
 
-fn is_http10(string version) → bool {
-    return version ≡ "HTTP/1.0" or version ≡ "1.0"
-}
+fn is_http10(string version) → bool ∴ version ≡ "HTTP/1.0" or version ≡ "1.0"
 
 fn has_connection_token(headers.Headers headers, string want) → bool {
     let string folded ← ascii_lower(want)
@@ -286,12 +261,10 @@ fn has_connection_token(headers.Headers headers, string want) → bool {
     return false
 }
 
-fn byte_at(list<b8> data, int i) → int {
-    return (data[i] ↦ u8) ↦ int
-}
+fn byte_at(list<b8> data, int i) → int ∴ (data[i] ↦ u8) ↦ int
 
 fn line_has_token(string line, string folded_want) → bool {
-    let list<b8> bytes ← line ↦ list<b8>
+    let list<b8> bytes ↤ line
     let int n ← bytes.length()
     mut int i ← 0
 
@@ -299,11 +272,9 @@ fn line_has_token(string line, string folded_want) → bool {
         for ∞ while i ≺ n {
             let int b ← byte_at(bytes, i)
 
-            if b ≢ 32 and b ≢ 9 and b ≢ 44 {
-                break
-            }
+            if b ≢ 32 and b ≢ 9 and b ≢ 44 then break
 
-            i ← i + 1
+            i ↑
         }
 
         if i ≽ n then return false
@@ -313,11 +284,9 @@ fn line_has_token(string line, string folded_want) → bool {
         for ∞ while j ≺ n {
             let int b ← byte_at(bytes, j)
 
-            if b ≡ 32 or b ≡ 9 or b ≡ 44 {
-                break
-            }
+            if b ≡ 32 or b ≡ 9 or b ≡ 44 then break
 
-            j ← j + 1
+            j ↑
         }
 
         if ascii_lower_range(bytes, i, j) ≡ folded_want then return true
@@ -355,8 +324,7 @@ fn headers_from_carrier(value raw) → headers.Headers {
                 let string name ↤ row["name"]
                 let string header_value ↤ row["value"]
 
-                if out.append(name, header_value) {
-                }
+                if out.append(name, header_value) {}
             }
         }
 
@@ -379,7 +347,7 @@ fn body_text(value raw) → string {
 }
 
 fn ascii_lower(string s) → string {
-    let list<b8> bytes ← s ↦ list<b8>
+    let list<b8> bytes ↤ s
     return ascii_lower_range(bytes, 0, bytes.length())
 }
 
@@ -397,7 +365,7 @@ fn ascii_lower_range(list<b8> bytes, int start, int end) → string {
             out.append(bytes[i])
         }
 
-        i ← i + 1
+        i ↑
     }
 
     return out ↦ string ⊥ ""

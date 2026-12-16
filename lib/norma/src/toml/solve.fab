@@ -13,21 +13,15 @@ locale = "en"
 
 import from "norma:toml/cursor"
 
-fn byte_at(list<b8> data, int i) → int {
-    return (data[i] ↦ u8) ↦ int
-}
+fn byte_at(list<b8> data, int i) → int ∴ (data[i] ↦ u8) ↦ int
 
-fn as_b8(int value) → b8 {
-    return (value ↦ u8 ⊥ 0) ↦ b8
-}
+fn as_b8(int value) → b8 ∴ (value ↦ u8 ⊥ 0) ↦ b8
 
-fn text_range(list<b8> data, int start, int end) → string {
-    return data[start ‥ end] ↦ string ⊥ ""
-}
+fn text_range(list<b8> data, int start, int end) → string ∴ data[start ‥ end] ↦ string ⊥ ""
 
 @ public
 fn parse(string wire) → value ⇥ string {
-    let list<b8> bytes ← wire ↦ list<b8>
+    let list<b8> bytes ↤ wire
     let int wire_size ← bytes.length()
     mut map<string, value> root ← empty
     mut list<string> current ← empty
@@ -87,21 +81,13 @@ fn flag_bool(value node) → bool {
     return false
 }
 
-fn result(value payload, int index) → cursor.Scan {
-    return cursor.Scan { payload ← payload, index ← index }
-}
+fn result(value payload, int index) → cursor.Scan ∴ cursor.Scan { payload ← payload, index ← index }
 
-fn is_space(int b) → bool {
-    return b ≡ 32 or b ≡ 9
-}
+fn is_space(int b) → bool ∴ b ≡ 32 or b ≡ 9
 
-fn is_newline(int b) → bool {
-    return b ≡ 10 or b ≡ 13
-}
+fn is_newline(int b) → bool ∴ b ≡ 10 or b ≡ 13
 
-fn is_digit(int b) → bool {
-    return b ≽ 48 and b ≼ 57
-}
+fn is_digit(int b) → bool ∴ b ≽ 48 and b ≼ 57
 
 fn is_bare(int b) → bool {
     if b ≽ 65 and b ≼ 90 then return true
@@ -118,7 +104,7 @@ fn skip_space(list<b8> wire, int start) → int {
     mut int index ← start
 
     for ∞ while index ≺ wire_size and is_space(byte_at(wire, index)) {
-        index ← index + 1
+        index ↑
     }
 
     return index
@@ -130,7 +116,7 @@ fn skip_comment(list<b8> wire, int start) → int {
 
     if index ≺ wire_size and byte_at(wire, index) ≡ 35 {
         for ∞ while index ≺ wire_size and ¬ is_newline(byte_at(wire, index)) {
-            index ← index + 1
+            index ↑
         }
     }
 
@@ -156,12 +142,14 @@ fn skip_ignored(list<b8> wire, int start) → int {
         let int b ← byte_at(wire, index)
 
         if is_space(b) or is_newline(b) {
-            index ← index + 1
+            index ↑
         }
         elif b ≡ 35 {
             index ← skip_comment(wire, index)
         }
-        else then return index
+        else {
+            return index
+        }
     }
 
     return index
@@ -205,14 +193,10 @@ fn parse_basic_string(list<b8> wire, int start) → cursor.Scan ⇥ string {
 
         if c ≡ 34 then return result((out ↦ string ⊥ "") ↦ value, index + 1)
 
-        if c ≡ 10 {
-            throw "norma:toml.parse: unterminated string"
-        }
+        if c ≡ 10 then throw "norma:toml.parse: unterminated string"
 
         if c ≡ 92 {
-            if index + 1 ≽ wire_size {
-                throw "norma:toml.parse: truncated escape"
-            }
+            if index + 1 ≽ wire_size then throw "norma:toml.parse: truncated escape"
 
             let int letter ← byte_at(wire, index + 1)
 
@@ -229,9 +213,7 @@ fn parse_basic_string(list<b8> wire, int start) → cursor.Scan ⇥ string {
             else {
                 let int raw ← unescape_byte(letter)
 
-                if raw ≺ 0 {
-                    throw "norma:toml.parse: unknown escape"
-                }
+                if raw ≺ 0 then throw "norma:toml.parse: unknown escape"
 
                 out.append(as_b8(raw))
                 index ← index + 2
@@ -239,7 +221,7 @@ fn parse_basic_string(list<b8> wire, int start) → cursor.Scan ⇥ string {
         }
         else {
             out.append(wire[index])
-            index ← index + 1
+            index ↑
         }
     }
 
@@ -270,25 +252,19 @@ fn append_utf8(mut list<b8> out, int code) → void {
 fn parse_unicode_code(list<b8> wire, int start, int digits) → int ⇥ string {
     let int wire_size ← wire.length()
 
-    if start + digits ≻ wire_size {
-        throw "norma:toml.parse: truncated unicode escape"
-    }
+    if start + digits ≻ wire_size then throw "norma:toml.parse: truncated unicode escape"
 
     mut int code ← 0
 
     for exclusive digits let i {
         let int digit ← hex_value(byte_at(wire, start + i))
 
-        if digit ≺ 0 {
-            throw "norma:toml.parse: invalid unicode escape"
-        }
+        if digit ≺ 0 then throw "norma:toml.parse: invalid unicode escape"
 
         code ← code * 16 + digit
     }
 
-    if code ≺ 0 or code ≻ 1114111 or (code ≽ 55296 and code ≼ 57343) {
-        throw "norma:toml.parse: invalid unicode scalar"
-    }
+    if code ≺ 0 or code ≻ 1114111 or (code ≽ 55296 and code ≼ 57343) then throw "norma:toml.parse: invalid unicode scalar"
 
     return code
 }
@@ -303,11 +279,9 @@ fn parse_literal_string(list<b8> wire, int start) → cursor.Scan ⇥ string {
 
         if c ≡ 39 then return result(text_range(wire, content_start, index) ↦ value, index + 1)
 
-        if c ≡ 10 {
-            throw "norma:toml.parse: unterminated literal string"
-        }
+        if c ≡ 10 then throw "norma:toml.parse: unterminated literal string"
 
-        index ← index + 1
+        index ↑
     }
 
     throw "norma:toml.parse: unterminated literal string"
@@ -317,9 +291,7 @@ fn parse_key(list<b8> wire, int start) → cursor.Scan ⇥ string {
     let int wire_size ← wire.length()
     let int index ← skip_space(wire, start)
 
-    if index ≽ wire_size {
-        throw "norma:toml.parse: expected key"
-    }
+    if index ≽ wire_size then throw "norma:toml.parse: expected key"
 
     let int c ← byte_at(wire, index)
 
@@ -327,14 +299,12 @@ fn parse_key(list<b8> wire, int start) → cursor.Scan ⇥ string {
 
     if c ≡ 39 then return parse_literal_string(wire, index)
 
-    if ¬ is_bare(c) {
-        throw "norma:toml.parse: expected key"
-    }
+    if ¬ is_bare(c) then throw "norma:toml.parse: expected key"
 
     mut int end ← index
 
     for ∞ while end ≺ wire_size and is_bare(byte_at(wire, end)) {
-        end ← end + 1
+        end ↑
     }
 
     return result(text_range(wire, index, end) ↦ value, end)
@@ -353,7 +323,7 @@ fn parse_key_path(list<b8> wire, int start) → cursor.Scan ⇥ string {
         index ← skip_space(wire, key.index)
 
         if index ≺ wire_size and byte_at(wire, index) ≡ 46 {
-            index ← index + 1
+            index ↑
         }
         else {
             more ← false
@@ -375,9 +345,7 @@ fn parse_array(list<b8> wire, int start) → cursor.Scan ⇥ string {
         items.append(item.payload)
         index ← skip_ignored(wire, item.index)
 
-        if index ≽ wire_size {
-            throw "norma:toml.parse: unterminated array"
-        }
+        if index ≽ wire_size then throw "norma:toml.parse: unterminated array"
 
         let int delim ← byte_at(wire, index)
 
@@ -407,26 +375,20 @@ fn parse_inline_table(list<b8> wire, int start) → cursor.Scan ⇥ string {
         let cursor.Scan path ← parse_key_path(wire, index)
         index ← skip_space(wire, path.index)
 
-        if index ≽ wire_size or byte_at(wire, index) ≢ 61 {
-            throw "norma:toml.parse: expected '=' in inline table"
-        }
+        if index ≽ wire_size or byte_at(wire, index) ≢ 61 then throw "norma:toml.parse: expected '=' in inline table"
 
         let cursor.Scan scanned ← parse_value(wire, index + 1)
         let list<string> keys ↤ path.payload ⊥ empty
         put_path(mut fields, keys, 0, scanned.payload)
         index ← skip_space(wire, scanned.index)
 
-        if index ≽ wire_size {
-            throw "norma:toml.parse: unterminated inline table"
-        }
+        if index ≽ wire_size then throw "norma:toml.parse: unterminated inline table"
 
         let int delim ← byte_at(wire, index)
 
         if delim ≡ 125 then return result(fields ↦ value, index + 1)
 
-        if delim ≢ 44 {
-            throw "norma:toml.parse: expected ',' or '}'"
-        }
+        if delim ≢ 44 then throw "norma:toml.parse: expected ',' or '}'"
 
         index ← skip_space(wire, index + 1)
     }
@@ -438,20 +400,16 @@ fn take_digits(list<b8> wire, int start) → int ⇥ string {
     let int wire_size ← wire.length()
     mut int index ← start
 
-    if index ≽ wire_size or ¬ is_digit(byte_at(wire, index)) {
-        throw "norma:toml.parse: expected digit"
-    }
+    if index ≽ wire_size or ¬ is_digit(byte_at(wire, index)) then throw "norma:toml.parse: expected digit"
 
     for ∞ while index ≺ wire_size {
         let int c ← byte_at(wire, index)
 
         if is_digit(c) {
-            index ← index + 1
+            index ↑
         }
         elif c ≡ 95 {
-            if index + 1 ≽ wire_size or ¬ is_digit(byte_at(wire, index + 1)) {
-                throw "norma:toml.parse: underscore must be between digits"
-            }
+            if index + 1 ≽ wire_size or ¬ is_digit(byte_at(wire, index + 1)) then throw "norma:toml.parse: underscore must be between digits"
 
             index ← index + 2
         }
@@ -480,17 +438,15 @@ fn parse_datetime(list<b8> wire, int start) → cursor.Scan ⇥ string {
     for ∞ while index ≺ wire_size {
         let int c ← byte_at(wire, index)
 
-        if is_space(c) or is_newline(c) or c ≡ 35 or c ≡ 44 or c ≡ 93 or c ≡ 125 {
-            break
-        }
+        if is_space(c) or is_newline(c) or c ≡ 35 or c ≡ 44 or c ≡ 93 or c ≡ 125 then break
 
-        index ← index + 1
+        index ↑
     }
 
     let string token ← text_range(wire, start, index)
 
     do {
-        let instant stamp ← token ↦ instant
+        let instant stamp ↤ token
         return result(stamp ↦ value, index)
     }
     catch err {
@@ -505,9 +461,7 @@ fn parse_number(list<b8> wire, int start) → cursor.Scan ⇥ string {
     if index ≺ wire_size {
         let int sign ← byte_at(wire, index)
 
-        if sign ≡ 43 or sign ≡ 45 {
-            index ← index + 1
-        }
+        if sign ≡ 43 or sign ≡ 45 then index ↑
     }
 
     if looks_like_datetime(wire, index) then return parse_datetime(wire, start)
@@ -532,14 +486,12 @@ fn parse_number(list<b8> wire, int start) → cursor.Scan ⇥ string {
 
         if marker ≡ 101 or marker ≡ 69 {
             is_float ← true
-            index ← index + 1
+            index ↑
 
             if index ≺ wire_size {
                 let int exp_sign ← byte_at(wire, index)
 
-                if exp_sign ≡ 43 or exp_sign ≡ 45 {
-                    index ← index + 1
-                }
+                if exp_sign ≡ 43 or exp_sign ≡ 45 then index ↑
             }
 
             index ← take_digits(wire, index)
@@ -562,9 +514,7 @@ fn radix_for_mark(int mark) → int {
 }
 
 fn append_radix_digit(int acc, int radix, int digit) → int ⇥ string {
-    if acc ≻ (9223372036854775807 - digit) / radix {
-        throw "norma:toml.parse: integer overflow"
-    }
+    if acc ≻ (9223372036854775807 - digit) / radix then throw "norma:toml.parse: integer overflow"
 
     return acc * radix + digit
 }
@@ -574,32 +524,24 @@ fn parse_prefixed_int(list<b8> wire, int token_start, int digits_start, int mark
     mut int index ← digits_start
     let int radix ← radix_for_mark(mark)
 
-    if index ≽ wire_size {
-        throw "norma:toml.parse: invalid integer prefix"
-    }
+    if index ≽ wire_size then throw "norma:toml.parse: invalid integer prefix"
 
     let int first ← hex_value(byte_at(wire, index))
 
-    if first ≺ 0 or first ≽ radix {
-        throw "norma:toml.parse: invalid integer prefix"
-    }
+    if first ≺ 0 or first ≽ radix then throw "norma:toml.parse: invalid integer prefix"
 
     mut int acc ← first
-    index ← index + 1
+    index ↑
 
     for ∞ while index ≺ wire_size {
         let int c ← byte_at(wire, index)
 
         if c ≡ 95 {
-            if index + 1 ≽ wire_size {
-                throw "norma:toml.parse: underscore must be between digits"
-            }
+            if index + 1 ≽ wire_size then throw "norma:toml.parse: underscore must be between digits"
 
             let int next ← hex_value(byte_at(wire, index + 1))
 
-            if next ≺ 0 or next ≽ radix {
-                throw "norma:toml.parse: underscore must be between digits"
-            }
+            if next ≺ 0 or next ≽ radix then throw "norma:toml.parse: underscore must be between digits"
 
             acc ← append_radix_digit(acc, radix, next)
             index ← index + 2
@@ -608,34 +550,26 @@ fn parse_prefixed_int(list<b8> wire, int token_start, int digits_start, int mark
 
         let int d ← hex_value(c)
 
-        if d ≺ 0 or d ≽ radix {
-            break
-        }
+        if d ≺ 0 or d ≽ radix then break
 
         acc ← append_radix_digit(acc, radix, d)
-        index ← index + 1
+        index ↑
     }
 
-    if byte_at(wire, token_start) ≡ 45 {
-        acc ← 0 - acc
-    }
+    if byte_at(wire, token_start) ≡ 45 then acc ← 0 - acc
 
     return result(acc ↦ value, index)
 }
 
 fn parse_keyword(list<b8> wire, int start, string word, value payload) → cursor.Scan ⇥ string {
-    let list<b8> expected ← word ↦ list<b8>
+    let list<b8> expected ↤ word
     let int wire_size ← wire.length()
     let int end ← start + expected.length()
 
-    if end ≻ wire_size {
-        throw "norma:toml.parse: invalid keyword"
-    }
+    if end ≻ wire_size then throw "norma:toml.parse: invalid keyword"
 
     for exclusive expected.length() let offset {
-        if wire[start + offset] ≢ expected[offset] {
-            throw "norma:toml.parse: invalid keyword"
-        }
+        if wire[start + offset] ≢ expected[offset] then throw "norma:toml.parse: invalid keyword"
     }
 
     return result(payload, end)
@@ -645,9 +579,7 @@ fn parse_value(list<b8> wire, int start) → cursor.Scan ⇥ string {
     let int wire_size ← wire.length()
     let int index ← skip_space(wire, start)
 
-    if index ≽ wire_size {
-        throw "norma:toml.parse: expected value"
-    }
+    if index ≽ wire_size then throw "norma:toml.parse: expected value"
 
     let int c ← byte_at(wire, index)
 
@@ -673,9 +605,7 @@ fn parse_keyval(list<b8> wire, int start) → cursor.Scan ⇥ string {
     let cursor.Scan path ← parse_key_path(wire, start)
     let int eq ← skip_space(wire, path.index)
 
-    if eq ≽ wire_size or byte_at(wire, eq) ≢ 61 {
-        throw "norma:toml.parse: expected '='"
-    }
+    if eq ≽ wire_size or byte_at(wire, eq) ≢ 61 then throw "norma:toml.parse: expected '='"
 
     let cursor.Scan scanned ← parse_value(wire, eq + 1)
     mut map<string, value> mark ← empty
@@ -691,24 +621,20 @@ fn parse_header(list<b8> wire, int start) → cursor.Scan ⇥ string {
 
     if index ≺ wire_size and byte_at(wire, index) ≡ 91 {
         array ← true
-        index ← index + 1
+        index ↑
     }
 
     let cursor.Scan path ← parse_key_path(wire, index)
     index ← skip_space(wire, path.index)
 
-    if index ≽ wire_size or byte_at(wire, index) ≢ 93 {
-        throw "norma:toml.parse: expected ']'"
-    }
+    if index ≽ wire_size or byte_at(wire, index) ≢ 93 then throw "norma:toml.parse: expected ']'"
 
-    index ← index + 1
+    index ↑
 
     if array {
-        if index ≽ wire_size or byte_at(wire, index) ≢ 93 {
-            throw "norma:toml.parse: expected ']]'"
-        }
+        if index ≽ wire_size or byte_at(wire, index) ≢ 93 then throw "norma:toml.parse: expected ']]'"
 
-        index ← index + 1
+        index ↑
     }
 
     mut map<string, value> mark ← empty
@@ -724,9 +650,7 @@ fn concat_keys(list<string> prefix, list<string> extra) → list<string> {
 }
 
 fn map_of(value node) → map<string, value> ⇥ string {
-    if node ⊭ map<string, value> {
-        throw "norma:toml.parse: expected table"
-    }
+    if node ⊭ map<string, value> then throw "norma:toml.parse: expected table"
 
     return node ↦ map<string, value> ⊥ empty
 }
@@ -734,16 +658,12 @@ fn map_of(value node) → map<string, value> ⇥ string {
 fn put_path(mut map<string, value> root, list<string> path, int offset, value payload) → void ⇥ string {
     let int remaining ← path.length() - offset
 
-    if remaining ≼ 0 {
-        throw "norma:toml.parse: empty key"
-    }
+    if remaining ≼ 0 then throw "norma:toml.parse: empty key"
 
     let string head ← path[offset]
 
     if remaining ≡ 1 {
-        if root.has(head) {
-            throw "norma:toml.parse: duplicate key §"(head)
-        }
+        if root.has(head) then throw "norma:toml.parse: duplicate key §"(head)
 
         root.put(head, payload)
         return
@@ -757,14 +677,12 @@ fn put_path(mut map<string, value> root, list<string> path, int offset, value pa
         if existing ⊨ list<value> {
             mut list<value> items ← as_value_list(existing)
 
-            if items.length() ≡ 0 {
-                throw "norma:toml.parse: empty table array"
-            }
+            if items.length() ≡ 0 then throw "norma:toml.parse: empty table array"
 
             let int last ← items.length() - 1
             child ← map_of(items.get(last))
             put_path(mut child, path, offset + 1, payload)
-            items[last] ← child ↦ value
+            items[last] ↤ child
             root.put(head, items ↦ value)
             return
         }
@@ -777,17 +695,13 @@ fn put_path(mut map<string, value> root, list<string> path, int offset, value pa
 }
 
 fn ensure_table(mut map<string, value> root, list<string> path) → void ⇥ string {
-    if path.length() ≡ 0 {
-        return
-    }
+    if path.length() ≡ 0 then return
 
     put_path_table(mut root, path, 0)
 }
 
 fn put_path_table(mut map<string, value> root, list<string> path, int offset) → void ⇥ string {
-    if offset ≽ path.length() {
-        return
-    }
+    if offset ≽ path.length() then return
 
     let string head ← path[offset]
     mut map<string, value> child ← empty
@@ -798,14 +712,12 @@ fn put_path_table(mut map<string, value> root, list<string> path, int offset) �
         if existing ⊨ list<value> {
             mut list<value> items ← as_value_list(existing)
 
-            if items.length() ≡ 0 {
-                throw "norma:toml.parse: empty table array"
-            }
+            if items.length() ≡ 0 then throw "norma:toml.parse: empty table array"
 
             let int last ← items.length() - 1
             child ← map_of(items.get(last))
             put_path_table(mut child, path, offset + 1)
-            items[last] ← child ↦ value
+            items[last] ↤ child
             root.put(head, items ↦ value)
             return
         }
@@ -820,9 +732,7 @@ fn put_path_table(mut map<string, value> root, list<string> path, int offset) �
 fn append_table_array(mut map<string, value> root, list<string> path, int offset) → void ⇥ string {
     let int remaining ← path.length() - offset
 
-    if remaining ≼ 0 {
-        throw "norma:toml.parse: empty table array path"
-    }
+    if remaining ≼ 0 then throw "norma:toml.parse: empty table array path"
 
     let string head ← path[offset]
 
@@ -832,9 +742,7 @@ fn append_table_array(mut map<string, value> root, list<string> path, int offset
         if root.has(head) {
             let value existing ← root.get(head)
 
-            if existing ⊭ list<value> {
-                throw "norma:toml.parse: key is not a table array"
-            }
+            if existing ⊭ list<value> then throw "norma:toml.parse: key is not a table array"
 
             items ← as_value_list(existing)
         }
@@ -847,9 +755,7 @@ fn append_table_array(mut map<string, value> root, list<string> path, int offset
 
     mut map<string, value> child ← empty
 
-    if root.has(head) {
-        child ← map_of(root.get(head))
-    }
+    if root.has(head) then child ← map_of(root.get(head))
 
     append_table_array(mut child, path, offset + 1)
     root.put(head, child ↦ value)
