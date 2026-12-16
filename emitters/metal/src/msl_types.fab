@@ -364,7 +364,7 @@ fn msl_value_type(ValueType vt) → string ⇥ protocol.EmitError {
             return record_struct_ident(vt.record_name)
         }
         case "Decimal128" {
-            throw protocol.not_yet("Decimal128", "metal printer: Decimal128 is not implemented yet")
+            return "kir_dec128"
         }
         default {
             throw protocol.not_yet(vt.kind, "metal printer: value type `§` is not implemented"(vt.kind))
@@ -397,7 +397,7 @@ fn decode_value_type(sexp.Tree tree, int type_node) → ValueType ⇥ protocol.E
             return record_type(info.name, type_node)
         }
         case "Decimal128" {
-            throw protocol.not_yet("Decimal128", "metal printer: Decimal128 is not implemented yet")
+            return decimal_type()
         }
         default {
             throw protocol.not_yet(info.kind, "metal printer: type kind `§` is not implemented"(info.kind))
