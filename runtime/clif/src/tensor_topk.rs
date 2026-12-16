@@ -23,10 +23,12 @@ fn raw_to_topk_key(kind: DenseKind, raw: u64) -> TopkKey {
         DenseKind::U8 => TopkKey::U64(u64::from(raw as u8)),
         DenseKind::U32 => TopkKey::U64(u64::from(raw as u32)),
         DenseKind::U64 => TopkKey::U64(raw),
-        DenseKind::Bool => exit_trap(
-            "tensor topk requires an ordered numeric element type",
-            TrapKind::ProgramLogic,
-        ),
+        DenseKind::Bool | DenseKind::Text | DenseKind::Opt | DenseKind::Cf32 | DenseKind::Cf64 => {
+            exit_trap(
+                "tensor topk requires an ordered numeric element type",
+                TrapKind::ProgramLogic,
+            )
+        }
     }
 }
 
@@ -54,7 +56,10 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_topk(
             source.allocator(),
         )
     };
-    if kind == DenseKind::Bool {
+    if matches!(
+        kind,
+        DenseKind::Bool | DenseKind::Text | DenseKind::Opt | DenseKind::Cf32 | DenseKind::Cf64
+    ) {
         exit_trap(
             "tensor topk requires an ordered numeric element type",
             TrapKind::ProgramLogic,

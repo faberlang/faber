@@ -42,7 +42,7 @@ fn read_dense_numeric(cells: &Cells, idx: usize) -> Option<f64> {
         Cells::U8(values, _) => values.get(idx).map(|&value| f64::from(value)),
         Cells::U32(values, _) => values.get(idx).map(|&value| f64::from(value)),
         Cells::U64(values) => values.get(idx).map(|&value| value as f64),
-        Cells::Bool(..) => None,
+        Cells::Bool(..) | Cells::Raw(..) => None,
     }
 }
 

@@ -1,0 +1,206 @@
+//! Unit tests for CLIF AOT tensor view, query, edge-shift, select, arithmetic,
+//! method-lift, and elementary map exports.
+
+use super::{
+    __faber_clif_v1_sparse_nonzero_count, __faber_clif_v1_tensor_arithmetic,
+    __faber_clif_v1_tensor_copy_into, __faber_clif_v1_tensor_create, __faber_clif_v1_tensor_expand,
+    __faber_clif_v1_tensor_flatten, __faber_clif_v1_tensor_from_flat, __faber_clif_v1_tensor_get,
+    __faber_clif_v1_tensor_limes_builtin, __faber_clif_v1_tensor_map,
+    __faber_clif_v1_tensor_materialize, __faber_clif_v1_tensor_method, __faber_clif_v1_tensor_rank,
+    __faber_clif_v1_tensor_reshape, __faber_clif_v1_tensor_select, __faber_clif_v1_tensor_shape,
+    __faber_clif_v1_tensor_shift, __faber_clif_v1_tensor_slice, __faber_clif_v1_tensor_slice_nd,
+    __faber_clif_v1_tensor_whole_eq, TAG_BOOL, TAG_FLOAT, TAG_FLOAT32, TAG_INT,
+};
+use crate::{Arena, List, TAG_TENSOR, list_new_from, list_ref};
+
+fn arena() -> &'static Arena {
+    Box::leak(Box::new(Arena::new()))
+}
+
+fn int_list(arena: *const Arena, values: &[i64]) -> *mut List {
+    let cells: Vec<(i32, i64)> = values.iter().map(|&v| (TAG_INT, v)).collect();
+    list_new_from(arena, &cells)
+}
+
+fn cells_of(list: *mut List) -> Vec<(i32, i64)> {
+    // SAFETY: live arena list for the duration of the test.
+    unsafe { list_ref(list).items.as_slice() }.to_vec()
+}
+
+fn f32_tensor(arena: *const Arena, shape: &[i64], values: &[f32]) -> i64 {
+    let cells: Vec<(i32, i64)> = values
+        .iter()
+        .map(|&v| (TAG_FLOAT, f64::from(v).to_bits() as i64))
+        .collect();
+    // SAFETY: live arena and lists.
+    unsafe {
+        __faber_clif_v1_tensor_from_flat(
+            arena,
+            list_new_from(arena, &cells),
+            int_list(arena, shape),
+            0,
+            TAG_FLOAT,
+            0,
+            0,
+        )
+    }
+}
+
+fn i64_tensor(arena: *const Arena, shape: &[i64], values: &[i64]) -> i64 {
+    let cells: Vec<(i32, i64)> = values.iter().map(|&v| (TAG_INT, v)).collect();
+    // SAFETY: live arena and lists.
+    unsafe {
+        __faber_clif_v1_tensor_from_flat(
+            arena,
+            list_new_from(arena, &cells),
+            int_list(arena, shape),
+            3,
+            TAG_INT,
+            0,
+            0,
+        )
+    }
+}
+
+fn bool_tensor(arena: *const Arena, shape: &[i64], values: &[bool]) -> i64 {
+    let cells: Vec<(i32, i64)> = values.iter().map(|&v| (TAG_BOOL, i64::from(v))).collect();
+    // SAFETY: live arena and lists.
+    unsafe {
+        __faber_clif_v1_tensor_from_flat(
+            arena,
+            list_new_from(arena, &cells),
+            int_list(arena, shape),
+            7,
+            TAG_BOOL,
+            0,
+            0,
+        )
+    }
+}
+
+fn flatten_i64(arena: *const Arena, handle: i64) -> Vec<i64> {
+    // SAFETY: live arena and registered tensor handle.
+    let list = unsafe { __faber_clif_v1_tensor_flatten(arena, handle, TAG_INT) };
+    cells_of(list).into_iter().map(|(_, bits)| bits).collect()
+}
+
+fn flatten_f64(arena: *const Arena, handle: i64) -> Vec<f64> {
+    // SAFETY: live arena and registered tensor handle.
+    let list = unsafe { __faber_clif_v1_tensor_flatten(arena, handle, TAG_FLOAT) };
+    cells_of(list)
+        .into_iter()
+        .map(|(_, bits)| f64::from_bits(bits as u64))
+        .collect()
+}
+
+#[test]
+fn rank_nonzero_and_whole_eq_cover_dense_tensors() {
+    let arena = arena();
+    let a = i64_tensor(arena, &[2, 3], &[0, 4, 0, -2, 5, 0]);
+    let b = i64_tensor(arena, &[2, 3], &[0, 4, 0, -2, 5, 0]);
+    let c = i64_tensor(arena, &[3, 2], &[0, 4, 0, -2, 5, 0]);
+    // SAFETY: live arena and registered tensor handles.
+    unsafe {
+        assert_eq!(__faber_clif_v1_tensor_rank(arena, a), 2);
+        assert_eq!(__faber_clif_v1_sparse_nonzero_count(arena, a), 3);
+        assert_eq!(__faber_clif_v1_tensor_whole_eq(arena, a, b), 1);
+        assert_eq!(__faber_clif_v1_tensor_whole_eq(arena, a, c), 0);
+    }
+}
+
+#[test]
+fn reshape_expand_slice_and_materialize_preserve_logical_elements() {
+    let arena = arena();
+    let base = i64_tensor(arena, &[2, 3], &[10, 20, 30, 40, 50, 60]);
+    // SAFETY: live arena and registered tensor handles.
+    unsafe {
+        let reshaped = __faber_clif_v1_tensor_reshape(arena, base, int_list(arena, &[3, 2]));
+        assert_eq!(flatten_i64(arena, reshaped), vec![10, 20, 30, 40, 50, 60]);
+        let shape: Vec<i64> = cells_of(__faber_clif_v1_tensor_shape(arena, reshaped))
+            .into_iter()
+            .map(|(_, v)| v)
+            .collect();
+        assert_eq!(shape, vec![3, 2]);
+
+        let row = i64_tensor(arena, &[3], &[1, 2, 3]);
+        let expanded = __faber_clif_v1_tensor_expand(arena, row, int_list(arena, &[2, 3]));
+        assert_eq!(flatten_i64(arena, expanded), vec![1, 2, 3, 1, 2, 3]);
+        let materialized = __faber_clif_v1_tensor_materialize(arena, expanded);
+        assert_eq!(flatten_i64(arena, materialized), vec![1, 2, 3, 1, 2, 3]);
+
+        let sliced_1d = __faber_clif_v1_tensor_slice(arena, base, 1, 2, 1);
+        assert_eq!(flatten_i64(arena, sliced_1d), vec![40, 50, 60]);
+
+        let bool_list = |values: &[bool]| -> *mut List {
+            let cells: Vec<(i32, i64)> = values.iter().map(|&v| (TAG_BOOL, i64::from(v))).collect();
+            list_new_from(arena, &cells)
+        };
+        let sliced_nd = __faber_clif_v1_tensor_slice_nd(
+            arena,
+            base,
+            int_list(arena, &[0, 1]),
+            int_list(arena, &[2, 3]),
+            int_list(arena, &[1, 1]),
+            bool_list(&[true, true]),
+            bool_list(&[false, false]),
+        );
+        assert_eq!(flatten_i64(arena, sliced_nd), vec![20, 30, 50, 60]);
+    }
+}
+
+#[test]
+fn shift_limes_builtin_and_coalesce_cover_edge_policies() {
+    let arena = arena();
+    let v = i64_tensor(arena, &[4], &[10, 20, 30, 40]);
+    // SAFETY: live arena and registered tensor handles.
+    unsafe {
+        let shifted = __faber_clif_v1_tensor_shift(arena, v, int_list(arena, &[-1]));
+        let clamped = __faber_clif_v1_tensor_limes_builtin(arena, shifted, 0);
+        let reflected = __faber_clif_v1_tensor_limes_builtin(arena, shifted, 1);
+        let wrapped = __faber_clif_v1_tensor_limes_builtin(arena, shifted, 2);
+        assert_eq!(flatten_i64(arena, clamped), vec![10, 10, 20, 30]);
+        assert_eq!(flatten_i64(arena, reflected), vec![20, 10, 20, 30]);
+        assert_eq!(flatten_i64(arena, wrapped), vec![40, 10, 20, 30]);
+
+        let coalesced =
+            __faber_clif_v1_tensor_arithmetic(arena, 20, TAG_TENSOR, shifted, TAG_INT, 99, 3);
+        assert_eq!(flatten_i64(arena, coalesced), vec![99, 10, 20, 30]);
+    }
+}
+
+#[test]
+fn select_arithmetic_method_and_elementary_map_agree_with_jit_carrier_rules() {
+    let arena = arena();
+    let mask = bool_tensor(arena, &[4], &[true, false, true, false]);
+    let then_t = i64_tensor(arena, &[4], &[1, 2, 3, 4]);
+    // SAFETY: live arena and registered tensor handles.
+    unsafe {
+        let selected = __faber_clif_v1_tensor_select(
+            arena, TAG_TENSOR, mask, TAG_TENSOR, then_t, TAG_INT, -1, 3,
+        );
+        assert_eq!(flatten_i64(arena, selected), vec![1, -1, 3, -1]);
+
+        let xs = f32_tensor(arena, &[2, 2], &[1.0, 4.0, 9.0, 16.0]);
+        let bias = f32_tensor(arena, &[2], &[0.5, 1.5]);
+        let added = __faber_clif_v1_tensor_method(arena, 0, TAG_TENSOR, xs, TAG_TENSOR, bias, 0);
+        assert_eq!(flatten_f64(arena, added), vec![1.5, 5.5, 9.5, 17.5]);
+
+        // Elementary map reads `f32` cells through `cell_f64` without truncating bits.
+        let roots = __faber_clif_v1_tensor_map(arena, xs, 1, 0);
+        assert_eq!(flatten_f64(arena, roots), vec![1.0, 2.0, 3.0, 4.0]);
+
+        // Copying a binary64-carrier `tensor_method` result into a dense `f32` target narrows cleanly.
+        let dest = __faber_clif_v1_tensor_create(
+            arena,
+            TAG_FLOAT32,
+            0.0_f64.to_bits() as i64,
+            int_list(arena, &[2, 2]),
+            0,
+        );
+        __faber_clif_v1_tensor_copy_into(arena, dest, added);
+        let cell = f64::from_bits(
+            __faber_clif_v1_tensor_get(arena, dest, int_list(arena, &[1, 1])) as u64,
+        );
+        assert_eq!(cell, 17.5);
+    }
+}
