@@ -19,9 +19,7 @@ import from "norma:json/lexer"
 
 # Keep byte-list helpers private so executable Rust packages can borrow the
 # shared input rather than cloning it at every recursive call.
-fn byte_at(list<b8> data, int i) → int {
-    return (data[i] ↦ u8) ↦ int
-}
+fn byte_at(list<b8> data, int i) → int ∴ (data[i] ↦ u8) ↦ int
 
 fn skip_whitespace(list<b8> s, int i) → int {
     let int s_size ← s.length()
@@ -29,9 +27,11 @@ fn skip_whitespace(list<b8> s, int i) → int {
 
     for ∞ while pos ≺ s_size {
         if lexer.is_whitespace(byte_at(s, pos)) {
-            pos ← pos + 1
+            pos ↑
         }
-        else then return pos
+        else {
+            return pos
+        }
     }
 
     return pos
@@ -50,20 +50,16 @@ fn text_range(list<b8> data, int start, int end) → string {
 
 @ public
 fn parse(string wire) → json ⇥ string {
-    let list<b8> bytes ← wire ↦ list<b8>
+    let list<b8> bytes ↤ wire
     let int wire_size ← bytes.length()
     let int start ← skip_whitespace(bytes, 0)
 
-    if start ≽ wire_size {
-        throw "empty JSON document"
-    }
+    if start ≽ wire_size then throw "empty JSON document"
 
     let cursor.ScanResult scanned ← parse_value(bytes, start)
     let int end ← skip_whitespace(bytes, scanned.index)
 
-    if end ≢ wire_size {
-        throw "trailing characters at position §"(end)
-    }
+    if end ≢ wire_size then throw "trailing characters at position §"(end)
 
     return scanned.payload ↦ json
 }
@@ -78,17 +74,13 @@ fn try_parse(string wire) → json ∪ none {
     }
 }
 
-fn result(value payload, int index) → cursor.ScanResult {
-    return cursor.ScanResult { payload ← payload, index ← index }
-}
+fn result(value payload, int index) → cursor.ScanResult ∴ cursor.ScanResult { payload ← payload, index ← index }
 
 fn parse_value(list<b8> wire, int start) → cursor.ScanResult ⇥ string {
     let int wire_size ← wire.length()
     let int index ← skip_whitespace(wire, start)
 
-    if index ≽ wire_size {
-        throw "expected JSON value at end of input"
-    }
+    if index ≽ wire_size then throw "expected JSON value at end of input"
 
     let int c ← byte_at(wire, index)
 
@@ -110,23 +102,17 @@ fn parse_value(list<b8> wire, int start) → cursor.ScanResult ⇥ string {
 }
 
 fn parse_keyword(list<b8> wire, int start, string keyword, value payload) → cursor.ScanResult ⇥ string {
-    let list<b8> expected ← keyword ↦ list<b8>
+    let list<b8> expected ↤ keyword
     let int wire_size ← wire.length()
     let int end ← start + expected.length()
 
-    if end ≻ wire_size {
-        throw "truncated JSON keyword at position §"(start)
-    }
+    if end ≻ wire_size then throw "truncated JSON keyword at position §"(start)
 
     for exclusive expected.length() let offset {
-        if byte_at(wire, start + offset) ≢ byte_at(expected, offset) {
-            throw "invalid JSON keyword at position §"(start)
-        }
+        if byte_at(wire, start + offset) ≢ byte_at(expected, offset) then throw "invalid JSON keyword at position §"(start)
     }
 
-    if end ≺ wire_size and ¬ lexer.is_terminator(byte_at(wire, end)) {
-        throw "invalid character after JSON keyword at position §"(end)
-    }
+    if end ≺ wire_size and ¬ lexer.is_terminator(byte_at(wire, end)) then throw "invalid character after JSON keyword at position §"(end)
 
     return result(payload, end)
 }
@@ -139,38 +125,28 @@ fn parse_object(list<b8> wire, int start) → cursor.ScanResult ⇥ string {
     if index ≺ wire_size and byte_at(wire, index) ≡ 125 then return result(fields ↦ value, index + 1)
 
     for ∞ while index ≺ wire_size {
-        if byte_at(wire, index) ≢ 34 {
-            throw "expected JSON object key at position §"(index)
-        }
+        if byte_at(wire, index) ≢ 34 then throw "expected JSON object key at position §"(index)
 
         let cursor.ScanResult key_scan ← parse_string(wire, index)
         let string key ↤ key_scan.payload
 
-        if fields.has(key) {
-            throw "duplicate JSON object key: §"(key)
-        }
+        if fields.has(key) then throw "duplicate JSON object key: §"(key)
 
         index ← skip_whitespace(wire, key_scan.index)
 
-        if index ≽ wire_size or byte_at(wire, index) ≢ 58 {
-            throw "expected ':' after JSON object key at position §"(index)
-        }
+        if index ≽ wire_size or byte_at(wire, index) ≢ 58 then throw "expected ':' after JSON object key at position §"(index)
 
         let cursor.ScanResult value_scan ← parse_value(wire, index + 1)
         fields.put(key, value_scan.payload)
         index ← skip_whitespace(wire, value_scan.index)
 
-        if index ≽ wire_size {
-            throw "unterminated JSON object"
-        }
+        if index ≽ wire_size then throw "unterminated JSON object"
 
         let int delimiter ← byte_at(wire, index)
 
         if delimiter ≡ 125 then return result(fields ↦ value, index + 1)
 
-        if delimiter ≢ 44 {
-            throw "expected ',' or '}' at position §"(index)
-        }
+        if delimiter ≢ 44 then throw "expected ',' or '}' at position §"(index)
 
         index ← skip_whitespace(wire, index + 1)
     }
@@ -190,17 +166,13 @@ fn parse_array(list<b8> wire, int start) → cursor.ScanResult ⇥ string {
         items.append(item.payload)
         index ← skip_whitespace(wire, item.index)
 
-        if index ≽ wire_size {
-            throw "unterminated JSON array"
-        }
+        if index ≽ wire_size then throw "unterminated JSON array"
 
         let int delimiter ← byte_at(wire, index)
 
         if delimiter ≡ 93 then return result(items ↦ value, index + 1)
 
-        if delimiter ≢ 44 {
-            throw "expected ',' or ']' at position §"(index)
-        }
+        if delimiter ≢ 44 then throw "expected ',' or ']' at position §"(index)
 
         index ← skip_whitespace(wire, index + 1)
     }
@@ -219,17 +191,13 @@ fn parse_string(list<b8> wire, int start) → cursor.ScanResult ⇥ string {
         if c ≡ 34 then return result(((decoded ↦ list<b8>) ↦ string ⊥ "") ↦ value, index + 1)
 
         if c ≢ 92 {
-            if lexer.is_control(c) {
-                throw "unescaped control character at position §"(index)
-            }
+            if lexer.is_control(c) then throw "unescaped control character at position §"(index)
 
             decoded.append(c ↦ u8 ⊥ 0)
-            index ← index + 1
+            index ↑
         }
         else {
-            if index + 1 ≽ wire_size {
-                throw "unterminated JSON escape"
-            }
+            if index + 1 ≽ wire_size then throw "unterminated JSON escape"
 
             let int escaped ← byte_at(wire, index + 1)
 
@@ -241,9 +209,7 @@ fn parse_string(list<b8> wire, int start) → cursor.ScanResult ⇥ string {
             else {
                 let int ∪ none replacement ← lexer.unescape_byte(escaped)
 
-                if replacement ⊨ none {
-                    throw "invalid JSON escape at position §"(index)
-                }
+                if replacement ⊨ none then throw "invalid JSON escape at position §"(index)
 
                 decoded.append(replacement ↦ u8 ⊥ 0)
                 index ← index + 2
@@ -261,19 +227,13 @@ fn parse_unicode_escape(list<b8> wire, int slash) → cursor.ScanResult ⇥ stri
     mut int end ← slash + 6
 
     if first ≽ 55296 and first ≼ 56319 {
-        if end + 6 ≻ wire_size {
-            throw "missing low surrogate at position §"(slash)
-        }
+        if end + 6 ≻ wire_size then throw "missing low surrogate at position §"(slash)
 
-        if byte_at(wire, end) ≢ 92 or byte_at(wire, end + 1) ≢ 117 {
-            throw "missing low surrogate at position §"(slash)
-        }
+        if byte_at(wire, end) ≢ 92 or byte_at(wire, end + 1) ≢ 117 then throw "missing low surrogate at position §"(slash)
 
         let int second ← parse_hex_quad(wire, end + 2)
 
-        if second ≺ 56320 or second ≻ 57343 {
-            throw "invalid low surrogate at position §"(end)
-        }
+        if second ≺ 56320 or second ≻ 57343 then throw "invalid low surrogate at position §"(end)
 
         let int high ← first - 55296
         let int low ← second - 56320
@@ -283,9 +243,7 @@ fn parse_unicode_escape(list<b8> wire, int slash) → cursor.ScanResult ⇥ stri
         end ← end + 6
     }
     else {
-        if first ≽ 56320 and first ≼ 57343 {
-            throw "unexpected low surrogate at position §"(slash)
-        }
+        if first ≽ 56320 and first ≼ 57343 then throw "unexpected low surrogate at position §"(slash)
     }
 
     return result(scalar ↦ value, end)
@@ -294,18 +252,14 @@ fn parse_unicode_escape(list<b8> wire, int slash) → cursor.ScanResult ⇥ stri
 fn parse_hex_quad(list<b8> wire, int start) → int ⇥ string {
     let int wire_size ← wire.length()
 
-    if start + 4 ≻ wire_size {
-        throw "truncated Unicode escape at position §"(start - 2)
-    }
+    if start + 4 ≻ wire_size then throw "truncated Unicode escape at position §"(start - 2)
 
     mut int scalar ← 0
 
     for exclusive 4 let offset {
         let int ∪ none digit ← lexer.hex_value(byte_at(wire, start + offset))
 
-        if digit ⊨ none {
-            throw "invalid Unicode escape at position §"(start - 2)
-        }
+        if digit ⊨ none then throw "invalid Unicode escape at position §"(start - 2)
 
         let int shifted ← scalar * 16
         scalar ← shifted + digit
@@ -316,13 +270,9 @@ fn parse_hex_quad(list<b8> wire, int start) → int ⇥ string {
 
 # Append the UTF-8 encoding of one Unicode scalar to a byte buffer.
 fn append_scalar(mut list<u8> octets, int scalar) → void ⇥ string {
-    if scalar ≺ 0 or scalar ≻ 1114111 {
-        throw "invalid Unicode scalar"
-    }
+    if scalar ≺ 0 or scalar ≻ 1114111 then throw "invalid Unicode scalar"
 
-    if scalar ≽ 55296 and scalar ≼ 57343 {
-        throw "invalid Unicode scalar"
-    }
+    if scalar ≽ 55296 and scalar ≼ 57343 then throw "invalid Unicode scalar"
 
     if scalar ≼ 127 {
         octets.append(scalar ↦ u8)
@@ -333,13 +283,13 @@ fn append_scalar(mut list<u8> octets, int scalar) → void ⇥ string {
     }
     elif scalar ≼ 65535 {
         octets.append((224 + scalar / 4096) ↦ u8)
-        octets.append((128 + scalar / 64 % 64) ↦ u8)
+        octets.append((128 + (scalar / 64) % 64) ↦ u8)
         octets.append((128 + scalar % 64) ↦ u8)
     }
     else {
         octets.append((240 + scalar / 262144) ↦ u8)
-        octets.append((128 + scalar / 4096 % 64) ↦ u8)
-        octets.append((128 + scalar / 64 % 64) ↦ u8)
+        octets.append((128 + (scalar / 4096) % 64) ↦ u8)
+        octets.append((128 + (scalar / 64) % 64) ↦ u8)
         octets.append((128 + scalar % 64) ↦ u8)
     }
 }
@@ -356,9 +306,7 @@ fn parse_number(list<b8> wire, int start) → cursor.ScanResult ⇥ string {
     let int fraction_end ← scan_fraction_part(wire, integer_end)
     let int end ← scan_exponent_part(wire, fraction_end)
 
-    if end ≺ wire_size and ¬ lexer.is_terminator(byte_at(wire, end)) {
-        throw "invalid character in JSON number at position §"(end)
-    }
+    if end ≺ wire_size and ¬ lexer.is_terminator(byte_at(wire, end)) then throw "invalid character in JSON number at position §"(end)
 
     let string token ← text_range(wire, start, end)
 
@@ -372,7 +320,7 @@ fn parse_number(list<b8> wire, int start) → cursor.ScanResult ⇥ string {
 fn integer_value(string token) → value ⇥ string {
     if token.length() ≼ 18 then return (token ↦ int) ↦ value
 
-    let inf exact ← token ↦ inf
+    let inf exact ↤ token
     let inf lowest ← -9223372036854775808
     let inf highest ← 9223372036854775807
 
@@ -386,29 +334,23 @@ fn scan_integer_part(list<b8> wire, int start) → int ⇥ string {
     mut int index ← start
 
     if byte_at(wire, index) ≡ 45 {
-        index ← index + 1
+        index ↑
 
-        if index ≽ wire_size {
-            throw "truncated JSON number at position §"(start)
-        }
+        if index ≽ wire_size then throw "truncated JSON number at position §"(start)
     }
 
     let int first ← byte_at(wire, index)
 
     if first ≡ 48 {
-        index ← index + 1
+        index ↑
 
-        if index ≺ wire_size and lexer.is_digit(byte_at(wire, index)) {
-            throw "leading zero in JSON number at position §"(start)
-        }
+        if index ≺ wire_size and lexer.is_digit(byte_at(wire, index)) then throw "leading zero in JSON number at position §"(start)
     }
     else {
-        if ¬ lexer.is_digit(first) {
-            throw "invalid JSON number at position §"(start)
-        }
+        if ¬ lexer.is_digit(first) then throw "invalid JSON number at position §"(start)
 
         for ∞ while index ≺ wire_size and lexer.is_digit(byte_at(wire, index)) {
-            index ← index + 1
+            index ↑
         }
     }
 
@@ -422,9 +364,7 @@ fn scan_fraction_part(list<b8> wire, int start) → int ⇥ string {
 
     let int digits_start ← start + 1
 
-    if digits_start ≽ wire_size or ¬ lexer.is_digit(byte_at(wire, digits_start)) {
-        throw "missing fraction digits at position §"(digits_start)
-    }
+    if digits_start ≽ wire_size or ¬ lexer.is_digit(byte_at(wire, digits_start)) then throw "missing fraction digits at position §"(digits_start)
 
     return scan_digits(wire, digits_start)
 }
@@ -443,14 +383,10 @@ fn scan_exponent_part(list<b8> wire, int start) → int ⇥ string {
     if digits_start ≺ wire_size {
         let int sign ← byte_at(wire, digits_start)
 
-        if sign ≡ 43 or sign ≡ 45 {
-            digits_start ← digits_start + 1
-        }
+        if sign ≡ 43 or sign ≡ 45 then digits_start ↑
     }
 
-    if digits_start ≽ wire_size or ¬ lexer.is_digit(byte_at(wire, digits_start)) {
-        throw "missing exponent digits at position §"(digits_start)
-    }
+    if digits_start ≽ wire_size or ¬ lexer.is_digit(byte_at(wire, digits_start)) then throw "missing exponent digits at position §"(digits_start)
 
     return scan_digits(wire, digits_start)
 }
@@ -460,7 +396,7 @@ fn scan_digits(list<b8> wire, int start) → int {
     mut int index ← start
 
     for ∞ while index ≺ wire_size and lexer.is_digit(byte_at(wire, index)) {
-        index ← index + 1
+        index ↑
     }
 
     return index

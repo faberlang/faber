@@ -35,9 +35,7 @@ import from "norma:fault"
 # same-file row converts it through the boundary row in `norma:fault`, so
 # every leaf call below reports on the declared `⇥ fault.IoFault` channel.
 @ conversion
-fn fault_from_value(value raw) → fault.IoFault {
-    return fault.io_fault_from(raw)
-}
+fn fault_from_value(value raw) → fault.IoFault ∴ fault.io_fault_from(raw)
 
 # Minimal origin-form split (scheme/host/port/path/query). No standalone
 # URL genus elsewhere — design killed that leaf for v1.
@@ -68,6 +66,7 @@ class Receive {
     mut int reader = 0
     mut int status = 0
     mut headers.Headers headers = headers.Headers {}
+
     # Incomplete UTF-8 suffix from the preceding read.
     mut list<b8> pending = []
 
@@ -75,13 +74,9 @@ class Receive {
         return call 'http:stop' ([self.reader ↦ value]) ↦ void
     }
 
-    fn next() → Chunk ⇥ fault.IoFault {
-        return receive(mut self)
-    }
+    fn next() → Chunk ⇥ fault.IoFault ∴ receive(mut self)
 
-    fn next_n(int max_bytes) → Chunk ⇥ fault.IoFault {
-        return receive_n(mut self, max_bytes)
-    }
+    fn next_n(int max_bytes) → Chunk ⇥ fault.IoFault ∴ receive_n(mut self, max_bytes)
 }
 
 # Pended client request from http:request_send. finish_pending reads the
@@ -107,9 +102,7 @@ class Chunk {
 }
 
 @ public
-fn empty() → Client {
-    return Client {}
-}
+fn empty() → Client ∴ Client {}
 
 @ public
 fn session() → Client {
@@ -129,7 +122,7 @@ fn session_timeout(int timeout_ms) → Client {
 # is dropped. Port, when present, must be between 1 and 65535.
 @ public
 fn split(string url) → Url {
-    let list<b8> bytes ← url ↦ list<b8>
+    let list<b8> bytes ↤ url
     let int sep ← find_scheme_sep(bytes)
 
     if sep ≺ 0 then return Url {}
@@ -159,13 +152,11 @@ fn split(string url) → Url {
 
     let string path ← remainder_path(remainder)
     let string query ← remainder_query(remainder)
-    return Url { scheme ← scheme, host ← host, port ← port ↦ int, path ← path, query ← query }
+    return Url { scheme ← scheme, host ← host, port ↤ port, path ← path, query ← query }
 }
 
 @ public
-fn is_absolute(Url url) → bool {
-    return url.scheme.length() ≻ 0 and url.host.length() ≻ 0
-}
+fn is_absolute(Url url) → bool ∴ url.scheme.length() ≻ 0 and url.host.length() ≻ 0
 
 # Host header value: omit the port when it is the scheme default.
 @ public
@@ -193,8 +184,7 @@ fn headers_from_map(map<string, string> pairs) → headers.Headers {
         let string ∪ none value ← pairs.get(name)
 
         if value ⊭ none {
-            if out.append(name, value ↦ string) {
-            }
+            if out.append(name, value ↦ string) {}
         }
     }
 
@@ -202,106 +192,66 @@ fn headers_from_map(map<string, string> pairs) → headers.Headers {
 }
 
 @ public
-fn get(string url) → response.Response ⇥ fault.IoFault {
-    return no_body("http:get", 0, url, headers.empty())
-}
+fn get(string url) → response.Response ⇥ fault.IoFault ∴ no_body("http:get", 0, url, headers.empty())
 
 @ public
-fn get_with(string url, headers.Headers headers) → response.Response ⇥ fault.IoFault {
-    return no_body("http:get", 0, url, headers)
-}
+fn get_with(string url, headers.Headers headers) → response.Response ⇥ fault.IoFault ∴ no_body("http:get", 0, url, headers)
 
 @ public
-fn get_on(Client client, string url) → response.Response ⇥ fault.IoFault {
-    return no_body("http:get", client.agent, url, headers.empty())
-}
+fn get_on(Client client, string url) → response.Response ⇥ fault.IoFault ∴ no_body("http:get", client.agent, url, headers.empty())
 
 @ public
-fn post(string url, string body) → response.Response ⇥ fault.IoFault {
-    return with_body("http:post", 0, url, headers.empty(), body)
-}
+fn post(string url, string body) → response.Response ⇥ fault.IoFault ∴ with_body("http:post", 0, url, headers.empty(), body)
 
 @ public
-fn post_with(string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault {
-    return with_body("http:post", 0, url, headers, body)
-}
+fn post_with(string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault ∴ with_body("http:post", 0, url, headers, body)
 
 @ public
-fn post_on(Client client, string url, string body) → response.Response ⇥ fault.IoFault {
-    return with_body("http:post", client.agent, url, headers.empty(), body)
-}
+fn post_on(Client client, string url, string body) → response.Response ⇥ fault.IoFault ∴ with_body("http:post", client.agent, url, headers.empty(), body)
 
 @ public
-fn put(string url, string body) → response.Response ⇥ fault.IoFault {
-    return with_body("http:put", 0, url, headers.empty(), body)
-}
+fn put(string url, string body) → response.Response ⇥ fault.IoFault ∴ with_body("http:put", 0, url, headers.empty(), body)
 
 @ public
-fn put_with(string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault {
-    return with_body("http:put", 0, url, headers, body)
-}
+fn put_with(string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault ∴ with_body("http:put", 0, url, headers, body)
 
 @ public
-fn put_on(Client client, string url, string body) → response.Response ⇥ fault.IoFault {
-    return with_body("http:put", client.agent, url, headers.empty(), body)
-}
+fn put_on(Client client, string url, string body) → response.Response ⇥ fault.IoFault ∴ with_body("http:put", client.agent, url, headers.empty(), body)
 
 @ public
-fn delete(string url) → response.Response ⇥ fault.IoFault {
-    return no_body("http:delete", 0, url, headers.empty())
-}
+fn delete(string url) → response.Response ⇥ fault.IoFault ∴ no_body("http:delete", 0, url, headers.empty())
 
 @ public
-fn delete_with(string url, headers.Headers headers) → response.Response ⇥ fault.IoFault {
-    return no_body("http:delete", 0, url, headers)
-}
+fn delete_with(string url, headers.Headers headers) → response.Response ⇥ fault.IoFault ∴ no_body("http:delete", 0, url, headers)
 
 @ public
-fn delete_on(Client client, string url) → response.Response ⇥ fault.IoFault {
-    return no_body("http:delete", client.agent, url, headers.empty())
-}
+fn delete_on(Client client, string url) → response.Response ⇥ fault.IoFault ∴ no_body("http:delete", client.agent, url, headers.empty())
 
 @ public
-fn patch(string url, string body) → response.Response ⇥ fault.IoFault {
-    return with_body("http:patch", 0, url, headers.empty(), body)
-}
+fn patch(string url, string body) → response.Response ⇥ fault.IoFault ∴ with_body("http:patch", 0, url, headers.empty(), body)
 
 @ public
-fn patch_with(string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault {
-    return with_body("http:patch", 0, url, headers, body)
-}
+fn patch_with(string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault ∴ with_body("http:patch", 0, url, headers, body)
 
 @ public
-fn patch_on(Client client, string url, string body) → response.Response ⇥ fault.IoFault {
-    return with_body("http:patch", client.agent, url, headers.empty(), body)
-}
+fn patch_on(Client client, string url, string body) → response.Response ⇥ fault.IoFault ∴ with_body("http:patch", client.agent, url, headers.empty(), body)
 
 @ public
-fn send_request(string method, string url, map<string, string> pairs, string body) → response.Response ⇥ fault.IoFault {
-    return send(method, url, headers_from_map(pairs), body)
-}
+fn send_request(string method, string url, map<string, string> pairs, string body) → response.Response ⇥ fault.IoFault ∴ send(method, url, headers_from_map(pairs), body)
 
 @ public
-fn send(string method, string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault {
-    return generic(0, method, url, headers, body)
-}
+fn send(string method, string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault ∴ generic(0, method, url, headers, body)
 
 @ public
-fn send_on(Client client, string method, string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault {
-    return generic(client.agent, method, url, headers, body)
-}
+fn send_on(Client client, string method, string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault ∴ generic(client.agent, method, url, headers, body)
 
 # Open a streaming receive. The body is not buffered; pull chunks with
 # receive / Receive.next. Designed for text/event-stream consumption.
 @ public
-fn open(string method, string url, headers.Headers headers, string body) → Receive ⇥ fault.IoFault {
-    return open_stream(0, method, url, headers, body)
-}
+fn open(string method, string url, headers.Headers headers, string body) → Receive ⇥ fault.IoFault ∴ open_stream(0, method, url, headers, body)
 
 @ public
-fn open_on(Client client, string method, string url, headers.Headers headers, string body) → Receive ⇥ fault.IoFault {
-    return open_stream(client.agent, method, url, headers, body)
-}
+fn open_on(Client client, string method, string url, headers.Headers headers, string body) → Receive ⇥ fault.IoFault ∴ open_stream(client.agent, method, url, headers, body)
 
 # Split client exchange, the http twin of websocket connect_open/connect_finish:
 # open_pending writes the request and pends; finish_pending reads the response
@@ -338,9 +288,7 @@ fn receive_n(mut Receive stream, int max_bytes) → Chunk ⇥ fault.IoFault {
 fn require_url(string url) → void ⇥ fault.IoFault {
     let Url parsed ← split(url)
 
-    if ¬ is_absolute(parsed) {
-        throw variant InvalidArgument { path ← url }
-    }
+    if ¬ is_absolute(parsed) then throw variant InvalidArgument { path ← url }
 
     return
 }
@@ -349,15 +297,11 @@ fn no_body(string route, int agent, string url, headers.Headers headers) → res
     require_url(url)
     mut list<value> args ← []
 
-    if agent ≻ 0 {
-        args.append(agent ↦ value)
-    }
+    if agent ≻ 0 then args.append(agent ↦ value)
 
     args.append(url ↦ value)
 
-    if headers.length() ≻ 0 {
-        args.append(headers_carrier(headers) ↦ value)
-    }
+    if headers.length() ≻ 0 then args.append(headers_carrier(headers) ↦ value)
 
     if route ≡ "http:get" then return response_of(call 'http:get' (args) ↦ value)
 
@@ -368,15 +312,11 @@ fn with_body(string route, int agent, string url, headers.Headers headers, strin
     require_url(url)
     mut list<value> args ← []
 
-    if agent ≻ 0 {
-        args.append(agent ↦ value)
-    }
+    if agent ≻ 0 then args.append(agent ↦ value)
 
     args.append(url ↦ value)
 
-    if headers.length() ≻ 0 {
-        args.append(headers_carrier(headers) ↦ value)
-    }
+    if headers.length() ≻ 0 then args.append(headers_carrier(headers) ↦ value)
 
     args.append(body ↦ value)
 
@@ -405,7 +345,7 @@ fn receive_of(value raw) → Receive {
     # defaulting a reader or status.
     do {
         let map<string, value> fields ↤ raw
-        return Receive { reader ← fields["reader"] ↦ int, status ← fields["status"] ↦ int, headers ← headers_from_carrier(fields["headers"]) }
+        return Receive { reader ↤ fields["reader"], status ↤ fields["status"], headers ← headers_from_carrier(fields["headers"]) }
     }
     catch err {
         panic "norma:http/client: malformed stream response: §"(err)
@@ -415,9 +355,7 @@ fn receive_of(value raw) → Receive {
 fn dispatch_generic(string route, int agent, string method, string url, headers.Headers headers, string body) → value ⇥ fault.IoFault {
     mut list<value> args ← []
 
-    if agent ≻ 0 {
-        args.append(agent ↦ value)
-    }
+    if agent ≻ 0 then args.append(agent ↦ value)
 
     args.append(method ↦ value)
     args.append(url ↦ value)
@@ -445,8 +383,8 @@ fn chunk_of(mut Receive stream, value raw) → Chunk ⇥ fault.IoFault {
 
     do {
         let map<string, value> fields ↤ raw
-        bytes ← fields["bytes"] ↦ list<b8>
-        done ← fields["done"] ↦ bool
+        bytes ↤ fields["bytes"]
+        done ↤ fields["done"]
     }
     catch err {
         panic "norma:http/client.receive: malformed http:read response: §"(err)
@@ -454,9 +392,13 @@ fn chunk_of(mut Receive stream, value raw) → Chunk ⇥ fault.IoFault {
 
     mut list<b8> data ← []
 
-    for from stream.pending let byte { data.append(byte) }
+    for from stream.pending let byte {
+        data.append(byte)
+    }
 
-    for from bytes let byte { data.append(byte) }
+    for from bytes let byte {
+        data.append(byte)
+    }
 
     mut int i ← 0
     mut int complete ← 0
@@ -466,47 +408,53 @@ fn chunk_of(mut Receive stream, value raw) → Chunk ⇥ fault.IoFault {
         let int lead ← byte_at(data, i)
         mut int width ← 0
 
-        if lead ≼ 127 { width ← 1 }
-        elif lead ≽ 194 and lead ≼ 223 { width ← 2 }
-        elif lead ≽ 224 and lead ≼ 239 { width ← 3 }
-        elif lead ≽ 240 and lead ≼ 244 { width ← 4 }
-        else { throw variant Io { path ← "http:read invalid UTF-8" } }
+        if lead ≼ 127 {
+            width ← 1
+        }
+        elif lead ≽ 194 and lead ≼ 223 {
+            width ← 2
+        }
+        elif lead ≽ 224 and lead ≼ 239 {
+            width ← 3
+        }
+        elif lead ≽ 240 and lead ≼ 244 {
+            width ← 4
+        }
+        else {
+            throw variant Io { path ← "http:read invalid UTF-8" }
+        }
 
         mut int j ← 1
 
         for ∞ until j ≽ width or i + j ≽ n {
             let int b ← byte_at(data, i + j)
 
-            if b ≺ 128 or b ≻ 191 or (j ≡ 1 and lead ≡ 224 and b ≺ 160) or (j ≡ 1 and lead ≡ 237 and b ≻ 159) or (j ≡ 1 and lead ≡ 240 and b ≺ 144) or (j ≡ 1 and lead ≡ 244 and b ≻ 143) {
-                throw variant Io { path ← "http:read invalid UTF-8" }
-            }
+            if b ≺ 128 or b ≻ 191 or (j ≡ 1 and lead ≡ 224 and b ≺ 160) or (j ≡ 1 and lead ≡ 237 and b ≻ 159) or (j ≡ 1 and lead ≡ 240 and b ≺ 144) or (j ≡ 1 and lead ≡ 244 and b ≻ 143) then throw variant Io { path ← "http:read invalid UTF-8" }
 
-            j ← j + 1
+            j ↑
         }
 
-        if j ≺ width { break }
+        if j ≺ width then break
 
         i ← i + width
         complete ← i
     }
 
-    if done and complete ≺ n {
-        throw variant Io { path ← "http:read truncated UTF-8" }
-    }
+    if done and complete ≺ n then throw variant Io { path ← "http:read truncated UTF-8" }
 
     mut list<b8> pending ← []
     mut int tail ← complete
 
     for ∞ until tail ≽ n {
         pending.append(data[tail])
-        tail ← tail + 1
+        tail ↑
     }
 
     stream.pending ← pending
     mut string text ← ""
 
     do {
-        text ← data[0 ‥ complete] ↦ string
+        text ↤ data[0 ‥ complete]
     }
     catch err {
         throw variant Io { path ← "http:read invalid UTF-8" }
@@ -542,8 +490,7 @@ fn headers_from_carrier(value raw) → headers.Headers {
                 let string name ↤ row["name"]
                 let string header_value ↤ row["value"]
 
-                if out.append(name, header_value) {
-                }
+                if out.append(name, header_value) {}
             }
         }
 
@@ -575,9 +522,7 @@ fn body_text(value raw) → string {
     }
 }
 
-fn byte_at(list<b8> data, int i) → int {
-    return (data[i] ↦ u8) ↦ int
-}
+fn byte_at(list<b8> data, int i) → int ∴ (data[i] ↦ u8) ↦ int
 
 fn find_scheme_sep(list<b8> bytes) → int {
     let int n ← bytes.length()
@@ -599,7 +544,7 @@ fn is_scheme_bytes(list<b8> scheme) → bool {
     if ¬ is_alpha_byte(byte_at(scheme, 0)) then return false
 
     for from scheme let raw {
-        let int b ← (raw ↦ u8) ↦ int
+        let int b ↤ raw ↦ u8
 
         if ¬ is_alpha_byte(b) and ¬ is_digit_byte(b) and b ≢ 43 and b ≢ 45 and b ≢ 46 then return false
     }
@@ -623,7 +568,9 @@ fn authority_end(list<b8> rest) → int {
         elif b ≡ 93 {
             v6 ← false
         }
-        elif ¬ v6 and (b ≡ 47 or b ≡ 63 or b ≡ 35) then return i
+        elif ¬ v6 and (b ≡ 47 or b ≡ 63 or b ≡ 35) {
+            return i
+        }
     }
 
     return n
@@ -687,11 +634,11 @@ fn port_of(list<b8> hostport, string scheme) → int ∪ none {
         for ∞ while i ≺ n {
             if byte_at(hostport, i) ≡ 93 {
                 closed ← true
-                i ← i + 1
+                i ↑
                 break
             }
 
-            i ← i + 1
+            i ↑
         }
 
         if ¬ closed then return null
@@ -722,7 +669,7 @@ fn port_of(list<b8> hostport, string scheme) → int ∪ none {
 
     if ¬ is_digits_range(hostport, digits_start, n) then return null
 
-    let string digits ← hostport[digits_start ‥ n] ↦ string ⊥ ""
+    let string digits ↤ hostport[digits_start ‥ n] ⊥ ""
 
     do {
         let int parsed ↤ digits
@@ -753,7 +700,7 @@ fn is_host_bytes(list<b8> host) → bool {
     if host.length() ≡ 0 then return false
 
     for from host let raw {
-        let int b ← (raw ↦ u8) ↦ int
+        let int b ↤ raw ↦ u8
 
         if b ≡ 32 or b ≡ 47 or b ≡ 63 or b ≡ 35 or b ≡ 64 or b ≡ 91 or b ≡ 93 then return false
     }
@@ -762,7 +709,7 @@ fn is_host_bytes(list<b8> host) → bool {
 }
 
 fn host_literal(string host) → string {
-    let list<b8> bytes ← host ↦ list<b8>
+    let list<b8> bytes ↤ host
 
     for from bytes let raw {
         if (raw ↦ u8) ↦ int ≡ 58 then return "[§]"(host)
@@ -808,7 +755,7 @@ fn remainder_query(list<b8> remainder) → string {
             for ∞ while j ≺ n {
                 if byte_at(remainder, j) ≡ 35 then return remainder[start ‥ j] ↦ string ⊥ ""
 
-                j ← j + 1
+                j ↑
             }
 
             return remainder[start ‥ n] ↦ string ⊥ ""
@@ -832,19 +779,15 @@ fn ascii_lower_range(list<b8> bytes, int start, int end) → string {
             out.append(bytes[i])
         }
 
-        i ← i + 1
+        i ↑
     }
 
     return out ↦ string ⊥ ""
 }
 
-fn is_alpha_byte(int b) → bool {
-    return b ≽ 65 and b ≼ 90 or b ≽ 97 and b ≼ 122
-}
+fn is_alpha_byte(int b) → bool ∴ (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122)
 
-fn is_digit_byte(int b) → bool {
-    return b ≽ 48 and b ≼ 57
-}
+fn is_digit_byte(int b) → bool ∴ b ≽ 48 and b ≼ 57
 
 fn is_digits_range(list<b8> bytes, int start, int end) → bool {
     mut int i ← start
@@ -852,7 +795,7 @@ fn is_digits_range(list<b8> bytes, int start, int end) → bool {
     for ∞ while i ≺ end {
         if ¬ is_digit_byte(byte_at(bytes, i)) then return false
 
-        i ← i + 1
+        i ↑
     }
 
     return true

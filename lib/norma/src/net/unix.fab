@@ -8,17 +8,13 @@ locale = "en"
 import from "norma:fault"
 
 @ conversion
-fn fault_from(value raw) → fault.IoFault {
-    return fault.io_fault_from(raw)
-}
+fn fault_from(value raw) → fault.IoFault ∴ fault.io_fault_from(raw)
 
 @ public
 class Socket {
     mut int id = 0
 
-    fn read_bytes(int ∪ none n coalesce null) → list<b8> ∪ none ⇥ fault.IoFault {
-        return socket_read(self, n)
-    }
+    fn read_bytes(int ∪ none n coalesce null) → list<b8> ∪ none ⇥ fault.IoFault ∴ socket_read(self, n)
 
     fn write_bytes(list<b8> data) → void ⇥ fault.IoFault {
         return socket_write(self, data)
@@ -33,9 +29,7 @@ class Socket {
 class Listener {
     mut int id = 0
 
-    fn accept() → Socket ⇥ fault.IoFault {
-        return listener_accept(self)
-    }
+    fn accept() → Socket ⇥ fault.IoFault ∴ listener_accept(self)
 
     fn close() → void {
         return listener_close(self)
@@ -44,18 +38,18 @@ class Listener {
 
 @ public
 fn listen_unix(string path) → Listener ⇥ fault.IoFault {
-    let int id ← call 'caelum:ausculta_unix' (path) ↦ int
+    let int id ↤ call 'caelum:ausculta_unix' (path)
     return Listener { id ← id }
 }
 
 @ public
 fn connect_unix(string path) → Socket ⇥ fault.IoFault {
-    let int id ← call 'caelum:necte_unix' (path) ↦ int
+    let int id ↤ call 'caelum:necte_unix' (path)
     return Socket { id ← id }
 }
 
 fn listener_accept(Listener listener) → Socket ⇥ fault.IoFault {
-    let int id ← call 'caelum:accipe' (listener.id) ↦ int
+    let int id ↤ call 'caelum:accipe' (listener.id)
     return Socket { id ← id }
 }
 
@@ -65,14 +59,14 @@ fn listener_close(Listener listener) → void {
 
 fn socket_read(Socket socket, int ∪ none n coalesce null) → list<b8> ∪ none ⇥ fault.IoFault {
     if n ⊨ none {
-        let list<b8> data ← call 'caelum:hauri' (socket.id) ↦ list<b8>
+        let list<b8> data ↤ call 'caelum:hauri' (socket.id)
 
         if data.length() ≡ 0 then return null
 
         return data
     }
 
-    let list<b8> data ← call 'caelum:hauri' ([socket.id, n coalesce 0]) ↦ list<b8>
+    let list<b8> data ↤ call 'caelum:hauri' ([socket.id, n ⁇ 0])
 
     if data.length() ≡ 0 then return null
 

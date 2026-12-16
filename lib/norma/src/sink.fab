@@ -53,8 +53,7 @@ class Collector implements Sink<string> {
         self.received.append(item)
     }
 
-    fn flush() → void ⇥ fault.IoFault {
-    }
+    fn flush() → void ⇥ fault.IoFault {}
 
     # Perfectum — copy out; does not consume the collector.
     fn to_list() → list<string> {

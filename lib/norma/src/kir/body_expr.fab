@@ -7,10 +7,10 @@ locale = "en"
 # Public import: import from "norma:kir/body_expr" let be
 # Depends on: norma:sexp, norma:ir/wire, norma:kir/wire_util, norma:kir/body,
 #             norma:kir/body_meta
-import from "norma:sexp" let sexp
-import from "norma:ir/wire" let wire
+import from "norma:sexp"
+import from "norma:ir/wire"
 import from "norma:kir/wire_util" let wu
-import from "norma:kir/body" let body
+import from "norma:kir/body"
 import from "norma:kir/body_meta" let bm
 
 fn decode_named_place(sexp.Tree tree, string kind, string field_name, int p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
@@ -28,11 +28,11 @@ fn decode_place(sexp.Tree tree, int id, body.Pending item, mut list<body.Pending
     let int p ← wu.payload(tree, id)
 
     switch kind {
-        case "Buffer" ∴ decode_named_place(tree, kind, "param", p, item, mut queue)
-        case "Shared" ∴ decode_named_place(tree, kind, "array", p, item, mut queue)
-        case "Private" ∴ decode_named_place(tree, kind, "array", p, item, mut queue)
-        case "Scratch" ∴ decode_named_place(tree, kind, "name", p, item, mut queue)
-        default { throw variant Invalid { reason ← "unknown place", node ← id } }
+        case "Buffer" then return decode_named_place(tree, kind, "param", p, item, mut queue)
+        case "Shared" then return decode_named_place(tree, kind, "array", p, item, mut queue)
+        case "Private" then return decode_named_place(tree, kind, "array", p, item, mut queue)
+        case "Scratch" then return decode_named_place(tree, kind, "name", p, item, mut queue)
+        default then throw variant Invalid { reason ← "unknown place", node ← id }
     }
 }
 
@@ -54,8 +54,8 @@ fn decode_const(sexp.Tree tree, int p) → body.Node ⇥ wire.WireError {
             d.ty ← wu.choice(tree, wu.field(tree, cp, "ty", 2), ["F16", "Bf16", "F32", "F64"])
             d.text ← wu.bits(tree, wu.field(tree, cp, "value", 2))
         }
-        case "Bool" { d.text ← when wu.boolean_value(tree, cp) then "true" else "false" }
-        default { throw variant Invalid { reason ← "unknown constant", node ← p } }
+        case "Bool" then d.text ← when wu.boolean_value(tree, cp) then "true" else "false"
+        default then throw variant Invalid { reason ← "unknown constant", node ← p }
     }
 
     return body.freeze_node(d)
@@ -88,7 +88,9 @@ fn decode_tuple_expr(sexp.Tree tree, string kind, int p, body.Pending item, mut 
         start ← 2
     }
 
-    for range start ‥ 4 let i { bm.push(mut queue, mut d.children, wire.child(tree, p, i), "expr", depth, item.budget, item.max_depth) }
+    for range start ‥ 4 let i {
+        bm.push(mut queue, mut d.children, wire.child(tree, p, i), "expr", depth, item.budget, item.max_depth)
+    }
 
     return body.freeze_node(d)
 }
@@ -121,7 +123,9 @@ fn push_expr_array(sexp.Tree tree, int arr, body.Pending item, mut list<body.Pen
     wire.expect_tag(tree, arr, "array")
     let int count ← wire.arity(tree, arr)
 
-    for range 1 ‥ count let i { bm.push(mut queue, mut children, wire.child(tree, arr, i), "expr", item.depth + 1, item.budget, item.max_depth) }
+    for range 1 ‥ count let i {
+        bm.push(mut queue, mut children, wire.child(tree, arr, i), "expr", item.depth + 1, item.budget, item.max_depth)
+    }
 }
 
 fn decode_math(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
@@ -139,7 +143,9 @@ fn decode_int_dot(sexp.Tree tree, int p, body.Pending item, mut list<body.Pendin
     d.flag_a ← wu.boolean_value(tree, wu.field(tree, p, "a_signed", 5))
     d.flag_b ← wu.boolean_value(tree, wu.field(tree, p, "b_signed", 5))
 
-    for from ["a", "b", "acc"] let name { bm.add_field(tree, p, name, 5, "expr", depth, item.budget, item.max_depth, mut queue, mut d.children) }
+    for from ["a", "b", "acc"] let name {
+        bm.add_field(tree, p, name, 5, "expr", depth, item.budget, item.max_depth, mut queue, mut d.children)
+    }
 
     return body.freeze_node(d)
 }
@@ -172,7 +178,9 @@ fn decode_named_fields(sexp.Tree tree, string kind, list<string> names, int p, b
     mut body.NodeDraft d ← body.new_draft(kind, "expr")
     wu.fields(tree, p, names)
 
-    for from names let name { bm.add_field(tree, p, name, names.length(), "expr", depth, item.budget, item.max_depth, mut queue, mut d.children) }
+    for from names let name {
+        bm.add_field(tree, p, name, names.length(), "expr", depth, item.budget, item.max_depth, mut queue, mut d.children)
+    }
 
     return body.freeze_node(d)
 }
@@ -194,7 +202,7 @@ fn decode_simple_expr(sexp.Tree tree, string kind, int p, body.Pending item, mut
     mut body.NodeDraft d ← body.new_draft(kind, "expr")
 
     switch kind {
-        case "Var" { d.var ← wu.number(tree, p, 4294967295) }
+        case "Var" then d.var ← wu.number(tree, p, 4294967295)
         case "ExtentOf" {
             wu.fields(tree, p, ["buffer", "axis"])
             d.text ← wu.text(tree, wu.field(tree, p, "buffer", 2))
@@ -238,7 +246,7 @@ fn decode_simple_expr(sexp.Tree tree, string kind, int p, body.Pending item, mut
             bm.add_field(tree, p, "a", 4, "expr", depth, item.budget, item.max_depth, mut queue, mut d.children)
             bm.add_field(tree, p, "b", 4, "expr", depth, item.budget, item.max_depth, mut queue, mut d.children)
         }
-        default { throw variant Invalid { reason ← "unknown expression", node ← p } }
+        default then throw variant Invalid { reason ← "unknown expression", node ← p }
     }
 
     return body.freeze_node(d)
@@ -248,9 +256,9 @@ fn decode_simple_expr(sexp.Tree tree, string kind, int p, body.Pending item, mut
 fn decode_expr(sexp.Tree tree, int id, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
     if wire.symbol(tree, wire.child(tree, id, 0)) ≡ "string" {
         switch wu.text(tree, id) {
-            case "SubgroupLane" ∴ body.leaf_node("SubgroupLane", "expr")
-            case "SubgroupWidth" ∴ body.leaf_node("SubgroupWidth", "expr")
-            default { throw variant Invalid { reason ← "invalid variant", node ← id } }
+            case "SubgroupLane" then return body.leaf_node("SubgroupLane", "expr")
+            case "SubgroupWidth" then return body.leaf_node("SubgroupWidth", "expr")
+            default then throw variant Invalid { reason ← "invalid variant", node ← id }
         }
     }
 
@@ -258,30 +266,30 @@ fn decode_expr(sexp.Tree tree, int id, body.Pending item, mut list<body.Pending>
     let int p ← wu.payload(tree, id)
 
     switch kind {
-        case "Const" ∴ decode_const(tree, p)
-        case "ThreadId" ∴ decode_axis_expr(tree, kind, p)
-        case "GroupId" ∴ decode_axis_expr(tree, kind, p)
-        case "GroupSize" ∴ decode_axis_expr(tree, kind, p)
-        case "ScalarOf" ∴ decode_text_expr(tree, kind, p)
-        case "RangeOf" ∴ decode_text_expr(tree, kind, p)
-        case "SlabOriginOf" ∴ decode_text_expr(tree, kind, p)
-        case "Load" ∴ decode_load(tree, kind, p, item, mut queue)
-        case "PackedLoad" ∴ decode_load(tree, kind, p, item, mut queue)
-        case "Arith" ∴ decode_tuple_expr(tree, kind, p, item, mut queue)
-        case "Compare" ∴ decode_tuple_expr(tree, kind, p, item, mut queue)
-        case "Fma" ∴ decode_tuple_expr(tree, kind, p, item, mut queue)
-        case "Select" ∴ decode_named_fields(tree, kind, ["cond", "then", "otherwise"], p, item, mut queue)
-        case "Convert" ∴ decode_convert(tree, p, item, mut queue)
-        case "FloatFromBits" ∴ decode_float_bits(tree, kind, "bits", p, item, mut queue)
-        case "FloatToBits" ∴ decode_float_bits(tree, kind, "value", p, item, mut queue)
-        case "Math" ∴ decode_math(tree, p, item, mut queue)
-        case "IntDot" ∴ decode_int_dot(tree, p, item, mut queue)
-        case "Word" ∴ decode_word_op(tree, kind, p, item, mut queue)
-        case "Overflows" ∴ decode_word_op(tree, kind, p, item, mut queue)
-        case "Decimal" ∴ decode_decimal(tree, p, item, mut queue)
-        case "SubgroupBroadcast" ∴ decode_named_fields(tree, kind, ["value", "lane"], p, item, mut queue)
-        case "WorkgroupBroadcast" ∴ decode_named_fields(tree, kind, ["value"], p, item, mut queue)
-        case "SubgroupShuffle" ∴ decode_named_fields(tree, kind, ["value", "src_lane"], p, item, mut queue)
-        default ∴ decode_simple_expr(tree, kind, p, item, mut queue)
+        case "Const" then return decode_const(tree, p)
+        case "ThreadId" then return decode_axis_expr(tree, kind, p)
+        case "GroupId" then return decode_axis_expr(tree, kind, p)
+        case "GroupSize" then return decode_axis_expr(tree, kind, p)
+        case "ScalarOf" then return decode_text_expr(tree, kind, p)
+        case "RangeOf" then return decode_text_expr(tree, kind, p)
+        case "SlabOriginOf" then return decode_text_expr(tree, kind, p)
+        case "Load" then return decode_load(tree, kind, p, item, mut queue)
+        case "PackedLoad" then return decode_load(tree, kind, p, item, mut queue)
+        case "Arith" then return decode_tuple_expr(tree, kind, p, item, mut queue)
+        case "Compare" then return decode_tuple_expr(tree, kind, p, item, mut queue)
+        case "Fma" then return decode_tuple_expr(tree, kind, p, item, mut queue)
+        case "Select" then return decode_named_fields(tree, kind, ["cond", "then", "otherwise"], p, item, mut queue)
+        case "Convert" then return decode_convert(tree, p, item, mut queue)
+        case "FloatFromBits" then return decode_float_bits(tree, kind, "bits", p, item, mut queue)
+        case "FloatToBits" then return decode_float_bits(tree, kind, "value", p, item, mut queue)
+        case "Math" then return decode_math(tree, p, item, mut queue)
+        case "IntDot" then return decode_int_dot(tree, p, item, mut queue)
+        case "Word" then return decode_word_op(tree, kind, p, item, mut queue)
+        case "Overflows" then return decode_word_op(tree, kind, p, item, mut queue)
+        case "Decimal" then return decode_decimal(tree, p, item, mut queue)
+        case "SubgroupBroadcast" then return decode_named_fields(tree, kind, ["value", "lane"], p, item, mut queue)
+        case "WorkgroupBroadcast" then return decode_named_fields(tree, kind, ["value"], p, item, mut queue)
+        case "SubgroupShuffle" then return decode_named_fields(tree, kind, ["value", "src_lane"], p, item, mut queue)
+        default then return decode_simple_expr(tree, kind, p, item, mut queue)
     }
 }

@@ -6,10 +6,10 @@ locale = "en"
 #
 # Public import: import from "norma:kir/body_meta" let bm
 # Depends on: norma:sexp, norma:ir/wire, norma:kir/wire_util, norma:kir/body
-import from "norma:sexp" let sexp
-import from "norma:ir/wire" let wire
+import from "norma:sexp"
+import from "norma:ir/wire"
 import from "norma:kir/wire_util" let wu
-import from "norma:kir/body" let body
+import from "norma:kir/body"
 
 @ public
 class Policy {
@@ -80,7 +80,7 @@ fn size_step(sexp.Tree tree, int current, int cur_depth, mut list<int> pending, 
     let int p ← wu.payload(tree, current)
 
     switch kind {
-        case "Literal" { wu.bits(tree, p) }
+        case "Literal" then wu.bits(tree, p)
         case "Extent" {
             wu.fields(tree, p, ["buffer", "axis"])
             wu.text(tree, wu.field(tree, p, "buffer", 2))
@@ -93,13 +93,13 @@ fn size_step(sexp.Tree tree, int current, int cur_depth, mut list<int> pending, 
             depths.append(cur_depth + 1)
             pending.append(wu.field(tree, p, "multiple", 2))
         }
-        case "Add" { push_binary_size(tree, p, cur_depth, mut pending, mut depths) }
-        case "Sub" { push_binary_size(tree, p, cur_depth, mut pending, mut depths) }
-        case "Mul" { push_binary_size(tree, p, cur_depth, mut pending, mut depths) }
-        case "DivCeil" { push_binary_size(tree, p, cur_depth, mut pending, mut depths) }
-        case "Min" { push_binary_size(tree, p, cur_depth, mut pending, mut depths) }
-        case "Max" { push_binary_size(tree, p, cur_depth, mut pending, mut depths) }
-        default { throw variant Invalid { reason ← "invalid size", node ← current } }
+        case "Add" then push_binary_size(tree, p, cur_depth, mut pending, mut depths)
+        case "Sub" then push_binary_size(tree, p, cur_depth, mut pending, mut depths)
+        case "Mul" then push_binary_size(tree, p, cur_depth, mut pending, mut depths)
+        case "DivCeil" then push_binary_size(tree, p, cur_depth, mut pending, mut depths)
+        case "Min" then push_binary_size(tree, p, cur_depth, mut pending, mut depths)
+        case "Max" then push_binary_size(tree, p, cur_depth, mut pending, mut depths)
+        default then throw variant Invalid { reason ← "invalid size", node ← current }
     }
 }
 
@@ -117,7 +117,7 @@ fn size_shape(sexp.Tree tree, int id, body.Pending item, int queued) → int ⇥
         reject pending.length() ≻ item.budget - queued or cur_depth ≻ item.max_depth throw variant Invalid { reason ← "body limit exceeded", node ← current }
         reject seen.has(current) throw variant Invalid { reason ← "repeated metadata node", node ← current }
         seen.put(current, true)
-        cursor ← cursor + 1
+        cursor ↑
         size_step(tree, current, cur_depth, mut pending, mut depths)
     }
 
@@ -153,14 +153,14 @@ fn type_step(sexp.Tree tree, int current, int cur_depth, int remain, mut list<in
     let int p ← wu.payload(tree, current)
 
     switch kind {
-        case "Scalar" { wu.scalar(tree, p) }
+        case "Scalar" then wu.scalar(tree, p)
         case "Vector" {
             wu.fields(tree, p, ["elem", "width"])
             wu.scalar(tree, wu.field(tree, p, "elem", 2))
             wu.choice(tree, wu.field(tree, p, "width", 2), ["W2", "W4"])
         }
-        case "Record" { record_fields_step(tree, p, current, cur_depth, remain, mut pending, mut depths) }
-        default { throw variant Invalid { reason ← "invalid type", node ← current } }
+        case "Record" then record_fields_step(tree, p, current, cur_depth, remain, mut pending, mut depths)
+        default then throw variant Invalid { reason ← "invalid type", node ← current }
     }
 }
 
@@ -178,14 +178,14 @@ fn type_shape(sexp.Tree tree, int id, body.Pending item, int queued) → void �
         reject pending.length() ≻ remain or cur_depth ≻ item.max_depth throw variant Invalid { reason ← "body limit exceeded", node ← current }
         reject seen.has(current) throw variant Invalid { reason ← "repeated metadata node", node ← current }
         seen.put(current, true)
-        cursor ← cursor + 1
+        cursor ↑
         type_step(tree, current, cur_depth, remain, mut pending, mut depths)
     }
 }
 
 @ public
 fn decode_policy(sexp.Tree tree, int id) → Policy ⇥ wire.WireError {
-    if wire.symbol(tree, wire.child(tree, id, 0)) ≡ "string" ∴ Policy { kind ← wu.choice(tree, id, ["Plain", "Wrapping", "Saturating", "Trapping"]), ranged ← false, lo ← "", hi ← "" }
+    if wire.symbol(tree, wire.child(tree, id, 0)) ≡ "string" then return Policy { kind ← wu.choice(tree, id, ["Plain", "Wrapping", "Saturating", "Trapping"]), ranged ← false, lo ← "", hi ← "" }
 
     require wu.tag(tree, id) ≡ "Ranged" throw variant Invalid { reason ← "invalid policy", node ← id }
     let int p ← wu.payload(tree, id)
@@ -230,14 +230,14 @@ fn decode_scan_order(sexp.Tree tree, int id, body.Pending item, int queued) → 
     mut int group_size ← -1
 
     switch kind {
-        case "Blocked" { wu.fields(tree, p, ["block", "carry_order"]) }
+        case "Blocked" then wu.fields(tree, p, ["block", "carry_order"])
         case "TwoLevel" {
             wu.fields(tree, p, ["block", "group", "carry_order"])
             count ← 3
             group_size ← wu.field(tree, p, "group", 3)
             used ← size_shape(tree, group_size, item, queued)
         }
-        default { throw variant Invalid { reason ← "invalid scan order", node ← id } }
+        default then throw variant Invalid { reason ← "invalid scan order", node ← id }
     }
 
     let int block_size ← wu.field(tree, p, "block", count)
@@ -308,8 +308,8 @@ fn decode_epilogue(sexp.Tree tree, int id, int depth, int budget, int max_depth,
     let int p ← wu.payload(tree, id)
 
     switch kind {
-        case "Bias" ∴ decode_bias_epilogue(tree, kind, p, depth, budget, max_depth, mut queue, mut children, mut tables)
-        case "BiasSilu" ∴ decode_bias_epilogue(tree, kind, p, depth, budget, max_depth, mut queue, mut children, mut tables)
+        case "Bias" then return decode_bias_epilogue(tree, kind, p, depth, budget, max_depth, mut queue, mut children, mut tables)
+        case "BiasSilu" then return decode_bias_epilogue(tree, kind, p, depth, budget, max_depth, mut queue, mut children, mut tables)
         case "ScaledResidual" {
             wu.fields(tree, p, ["residual", "scale"])
             let int res ← queue.length()
@@ -320,9 +320,9 @@ fn decode_epilogue(sexp.Tree tree, int id, int depth, int budget, int max_depth,
             tables.epilogues.append(body.EpilogueMeta { kind ← kind, gate ← -1, place ← -1, residual ← res, scale ← sc, bias_a ← -1, bias_b ← -1 })
             return idx
         }
-        case "PairedSwiGLU" ∴ decode_paired_epilogue(tree, kind, p, depth, budget, max_depth, mut queue, mut children, mut tables)
-        case "PairedGlu" ∴ decode_paired_epilogue(tree, kind, p, depth, budget, max_depth, mut queue, mut children, mut tables)
-        default { throw variant Invalid { reason ← "invalid epilogue", node ← id } }
+        case "PairedSwiGLU" then return decode_paired_epilogue(tree, kind, p, depth, budget, max_depth, mut queue, mut children, mut tables)
+        case "PairedGlu" then return decode_paired_epilogue(tree, kind, p, depth, budget, max_depth, mut queue, mut children, mut tables)
+        default then throw variant Invalid { reason ← "invalid epilogue", node ← id }
     }
 }
 
@@ -337,13 +337,13 @@ fn decode_decimal_op(sexp.Tree tree, int id) → DecimalOpInfo ⇥ wire.WireErro
     let int p ← wu.payload(tree, id)
 
     switch kind {
-        case "Compare" ∴ DecimalOpInfo { op ← "Compare", compare ← wu.choice(tree, p, ["Eq", "Ne", "Lt", "Le", "Gt", "Ge"]), mode ← "", ty ← "" }
-        case "Mantissa" ∴ DecimalOpInfo { op ← "Mantissa", compare ← "", mode ← "", ty ← wu.scalar(tree, p) }
+        case "Compare" then return DecimalOpInfo { op ← "Compare", compare ← wu.choice(tree, p, ["Eq", "Ne", "Lt", "Le", "Gt", "Ge"]), mode ← "", ty ← "" }
+        case "Mantissa" then return DecimalOpInfo { op ← "Mantissa", compare ← "", mode ← "", ty ← wu.scalar(tree, p) }
         case "ToInt" {
             wu.fields(tree, p, ["mode", "to"])
             let string mode ← wu.choice(tree, wu.field(tree, p, "mode", 2), ["Trunc", "Floor", "Ceil", "HalfEven"])
             return DecimalOpInfo { op ← "ToInt", compare ← "", mode ← mode, ty ← wu.scalar(tree, wu.field(tree, p, "to", 2)) }
         }
-        default { throw variant Invalid { reason ← "invalid decimal op", node ← id } }
+        default then throw variant Invalid { reason ← "invalid decimal op", node ← id }
     }
 }

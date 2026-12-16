@@ -15,3 +15,6 @@ targets = ["rust", "fhir", "clif"]
 
 [locale]
 locale = "en"
+
+[format]
+style = "common"

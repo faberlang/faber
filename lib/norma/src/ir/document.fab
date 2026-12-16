@@ -15,23 +15,19 @@ class Selection {
     let string digest
 }
 
-fn valid_tier(string tier) → bool {
-    return tier ≡ "hir" or tier ≡ "mir" or tier ≡ "kir" or tier ≡ "air" or tier ≡ "lir"
-}
+fn valid_tier(string tier) → bool ∴ tier ≡ "hir" or tier ≡ "mir" or tier ≡ "kir" or tier ≡ "air" or tier ≡ "lir"
 
-fn hex(int b) → bool {
-    return (b ≽ 48 and b ≼ 57) or (b ≽ 97 and b ≼ 102)
-}
+fn hex(int b) → bool ∴ (b ≽ 48 and b ≼ 57) or (b ≽ 97 and b ≼ 102)
 
 fn blank(list<b8> bytes, int start, int end) → bool {
-    let string text ← bytes[start ‥ end] ↦ string ⊥ ""
+    let string text ↤ bytes[start ‥ end] ⊥ ""
     return text.trim() ≡ ""
 }
 
 fn valid_hash(string word) → bool {
     if ¬ word.starts_with("sha256:") then return false
 
-    let list<b8> bytes ← word ↦ list<b8>
+    let list<b8> bytes ↤ word
 
     if bytes.length() ≢ 71 then return false
 
@@ -65,12 +61,12 @@ fn check_other_marker(string line) → string ⇥ string {
     }
 
     if format ≡ "license" and words.length() ≡ 3 {
-        let list<b8> chars ← name ↦ list<b8>
+        let list<b8> chars ↤ name
 
         if chars.length() ≡ 0 then throw "malformed section marker"
 
         for from chars let raw {
-            let int b ← (raw ↦ u8) ↦ int
+            let int b ↤ raw ↦ u8
 
             if ¬ ((b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122) or (b ≽ 48 and b ≼ 57) or b ≡ 46 or b ≡ 95 or b ≡ 43 or b ≡ 45) then throw "malformed section marker"
         }
@@ -94,16 +90,16 @@ fn check_other_marker(string line) → string ⇥ string {
 
 # Verify compiler-owned base64 stream integrity, independently of IR digests.
 fn check_base64(list<b8> bytes, int start, int end, string hash) → void ⇥ string {
-    let string content ← bytes[start ‥ end] ↦ string ⊥ ""
+    let string content ↤ bytes[start ‥ end] ⊥ ""
     mut list<b8> compact ← []
 
     for from content ↦ list<b8> let raw {
-        let int b ← (raw ↦ u8) ↦ int
+        let int b ↤ raw ↦ u8
 
         if b ≢ 32 and b ≢ 10 and b ≢ 13 and b ≢ 9 and b ≢ 11 and b ≢ 12 then compact.append(raw)
     }
 
-    let string encoded ← compact ↦ string ⊥ ""
+    let string encoded ↤ compact ⊥ ""
     let list<b8> decoded ← encoding.decode_base64(encoded)
 
     if encoding.base64(decoded) ≢ encoded then throw "invalid base64 section"
@@ -122,7 +118,7 @@ fn digest_of(string marker, string tier) → string ⇥ string {
 
     if ¬ marker.starts_with(hash_prefix) then throw "malformed IR section marker"
 
-    let list<b8> bytes ← marker ↦ list<b8>
+    let list<b8> bytes ↤ marker
     let int start ← hash_prefix.length()
 
     if bytes.length() - start ≢ 64 then throw "malformed IR section marker"
@@ -149,8 +145,8 @@ fn select(list<b8> bytes, string tier, int max_bytes, int max_sections) → Sele
 
     if max_sections ≺ 0 then throw "section limit exceeded"
 
-    let string source ← bytes ↦ string ⊥ ""
-    let list<b8> roundtrip ← source ↦ list<b8>
+    let string source ↤ bytes ⊥ ""
+    let list<b8> roundtrip ↤ source
 
     if roundtrip.length() ≢ n then throw "invalid UTF-8"
 
@@ -185,10 +181,10 @@ fn select(list<b8> bytes, string tier, int max_bytes, int max_sections) → Sele
         first_header ← 2
 
         for ∞ while content_start ≺ n and (bytes[content_start] ↦ u8) ↦ int ≢ 10 {
-            content_start ← content_start + 1
+            content_start ↑
         }
 
-        if content_start ≺ n then content_start ← content_start + 1
+        if content_start ≺ n then content_start ↑
     }
 
     if n ≽ 3 and (bytes[0] ↦ u8) ↦ int ≡ 239 and (bytes[1] ↦ u8) ↦ int ≡ 187 and (bytes[2] ↦ u8) ↦ int ≡ 191 then throw "byte order mark"
@@ -200,35 +196,31 @@ fn select(list<b8> bytes, string tier, int max_bytes, int max_sections) → Sele
     mut int previous_start ← 0
 
     for ∞ while pos ≺ n {
-        line_number ← line_number + 1
+        line_number ↑
         let int line_start ← pos
 
         for ∞ while pos ≺ n and (bytes[pos] ↦ u8) ↦ int ≢ 10 {
-            pos ← pos + 1
+            pos ↑
         }
 
         mut int line_end ← pos
 
-        if pos ≺ n then pos ← pos + 1
+        if pos ≺ n then pos ↑
 
-        if line_end ≻ line_start and (bytes[line_end - 1] ↦ u8) ↦ int ≡ 13 then line_end ← line_end - 1
+        if line_end ≻ line_start and (bytes[line_end - 1] ↦ u8) ↦ int ≡ 13 then line_end ↓
 
-        let string line ← bytes[line_start ‥ line_end] ↦ string ⊥ ""
+        let string line ↤ bytes[line_start ‥ line_end] ⊥ ""
 
         if line.starts_with("+++") and (¬ faber or literal ≡ 0) {
             if count ≽ max_sections then throw "section limit exceeded"
 
-            count ← count + 1
+            count ↑
 
             mut int section_end ← line_start
 
-            if count ≻ 1 and previous ≡ "" and previous_start ≽ section_start {
-                section_end ← previous_start
-            }
+            if count ≻ 1 and previous ≡ "" and previous_start ≽ section_start then section_end ← previous_start
 
-            if count ≡ 1 and line_start ≽ content_start and ¬ blank(bytes, content_start, line_start) {
-                program ← true
-            }
+            if count ≡ 1 and line_start ≽ content_start and ¬ blank(bytes, content_start, line_start) then program ← true
 
             if other_kind ≡ "base64" then check_base64(bytes, other_start, section_end, other_hash)
 
@@ -337,8 +329,8 @@ fn select(list<b8> bytes, string tier, int max_bytes, int max_sections) → Sele
 
                 if line.starts_with("+++ base64 ") {
                     let list<string> words ← line.split(" ")
-                    let list<b8> hash_bytes ← words[3] ↦ list<b8>
-                    other_hash ← hash_bytes[7 ‥ 71] ↦ string ⊥ ""
+                    let list<b8> hash_bytes ↤ words[3]
+                    other_hash ↤ hash_bytes[7 ‥ 71] ⊥ ""
                     other_kind ← "base64"
                     other_start ← pos
                 }
@@ -349,11 +341,11 @@ fn select(list<b8> bytes, string tier, int max_bytes, int max_sections) → Sele
             mut int quote ← 0
 
             for ∞ while i ≺ line_end {
-                let int b ← (bytes[i] ↦ u8) ↦ int
+                let int b ↤ bytes[i] ↦ u8
 
                 if literal ≡ 1 {
                     if b ≡ 92 {
-                        i ← i + 1
+                        i ↑
                     }
                     elif b ≡ 96 {
                         literal ← 0
@@ -361,15 +353,15 @@ fn select(list<b8> bytes, string tier, int max_bytes, int max_sections) → Sele
                 }
                 elif literal ≡ 2 {
                     if b ≡ 194 and i + 1 ≺ line_end {
-                        let int next ← (bytes[i + 1] ↦ u8) ↦ int
+                        let int next ↤ bytes[i + 1] ↦ u8
 
                         if next ≡ 171 {
-                            depth ← depth + 1
-                            i ← i + 1
+                            depth ↑
+                            i ↑
                         }
                         elif next ≡ 187 {
-                            depth ← depth - 1
-                            i ← i + 1
+                            depth ↓
+                            i ↑
 
                             if depth ≡ 0 then literal ← 0
                         }
@@ -377,7 +369,7 @@ fn select(list<b8> bytes, string tier, int max_bytes, int max_sections) → Sele
                 }
                 elif quote ≢ 0 {
                     if b ≡ 92 {
-                        i ← i + 1
+                        i ↑
                     }
                     elif b ≡ quote {
                         quote ← 0
@@ -395,10 +387,10 @@ fn select(list<b8> bytes, string tier, int max_bytes, int max_sections) → Sele
                 elif b ≡ 194 and i + 1 ≺ line_end and (bytes[i + 1] ↦ u8) ↦ int ≡ 171 {
                     literal ← 2
                     depth ← 1
-                    i ← i + 1
+                    i ↑
                 }
 
-                i ← i + 1
+                i ↑
             }
         }
 
@@ -414,9 +406,7 @@ fn select(list<b8> bytes, string tier, int max_bytes, int max_sections) → Sele
 
     if ir_active and blank(bytes, ir_start, n) then throw "empty IR section"
 
-    if count ≡ 0 {
-        return Selection { tier = tier, start = 0, end = n, digest = "" }
-    }
+    if count ≡ 0 then return Selection { tier = tier, start = 0, end = n, digest = "" }
 
     if ¬ selected then throw "missing IR section"
 

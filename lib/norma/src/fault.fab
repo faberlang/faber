@@ -77,8 +77,8 @@ union IoFault {
 @ public
 @ conversion
 fn io_fault_from(value raw) → IoFault {
-    let string kind ← value.get(raw, "kind") ↦ string ⊥ ""
-    let string p ← value.get(raw, "path") ↦ string ⊥ ""
+    let string kind ↤ (value.get(raw, "kind")) ⊥ ""
+    let string p ↤ (value.get(raw, "path")) ⊥ ""
 
     if kind ≡ "NotFound" then return variant NotFound { path ← p } ∷ IoFault
 

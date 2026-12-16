@@ -15,16 +15,12 @@ locale = "en"
 # Verb: flatten from "planare" (to flatten) — Perfectum
 # Why: Flatten grid to lista<T> via default conversio (row-major layout).
 @ public
-fn flatten<T, size Shape>(tensor<T, Shape> grid) → list<T> {
-    return grid ↦ list<T>
-}
+fn flatten<T, size Shape>(tensor<T, Shape> grid) → list<T> ∴ grid ↦ list<T>
 
 # Verb: construct from "struere" (to build) — 1-d bridge
 # Why: Promote lista<T> to 1-d tensor via default conversio; a length that does not fill Shape fails through ⇥.
 @ public
-fn construct<T, size Shape>(list<T> data) → tensor<T, Shape> ⇥ string {
-    return data ↦ tensor<T, Shape>
-}
+fn construct<T, size Shape>(list<T> data) → tensor<T, Shape> ⇥ string ∴ data ↦ tensor<T, Shape>
 
 # =========================================================================
 # CONSTRUCTION
@@ -85,12 +81,8 @@ fn apply<T, size Shape>(tensor<T, Shape> grid, (T) → T f) → tensor<T, Shape>
 
 # Why: Total sum of integer tensor elements — delegates to grid.summa().
 @ public
-fn sum<size Shape>(tensor<int, Shape> grid) → int {
-    return grid.sum()
-}
+fn sum<size Shape>(tensor<int, Shape> grid) → int ∴ grid.sum()
 
 # Why: Total sum of f32 fractus tensor elements — delegates to grid.summa().
 @ public
-fn sum_f32<size Shape>(tensor<f32, Shape> grid) → f32 {
-    return grid.sum()
-}
+fn sum_f32<size Shape>(tensor<f32, Shape> grid) → f32 ∴ grid.sum()

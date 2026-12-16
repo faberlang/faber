@@ -34,13 +34,9 @@ fn optional_integer(value raw) → int ∪ none {
 }
 
 @ conversion
-fn db_fault_from_value(value raw) → DbFault {
-    return DbFault { kind ← value.get(raw, "kind") ↦ string ⊥ "Admission", operation ← value.get(raw, "operation") ↦ string ⊥ "db:fault", source ← optional_text(value.get(raw, "source")), row ← optional_integer(value.get(raw, "row")), column ← optional_text(value.get(raw, "column")), expected ← optional_text(value.get(raw, "expected")), observed ← optional_text(value.get(raw, "observed")), primary_code ← optional_integer(value.get(raw, "primary_code")), extended_code ← optional_integer(value.get(raw, "extended_code")), message ← optional_text(value.get(raw, "message")) }
-}
+fn db_fault_from_value(value raw) → DbFault ∴ DbFault { kind ↤ (value.get(raw, "kind")) ⊥ "Admission", operation ↤ (value.get(raw, "operation")) ⊥ "db:fault", source ← optional_text(value.get(raw, "source")), row ← optional_integer(value.get(raw, "row")), column ← optional_text(value.get(raw, "column")), expected ← optional_text(value.get(raw, "expected")), observed ← optional_text(value.get(raw, "observed")), primary_code ← optional_integer(value.get(raw, "primary_code")), extended_code ← optional_integer(value.get(raw, "extended_code")), message ← optional_text(value.get(raw, "message")) }
 
-fn parse_integer(value raw) → int ⇥ string {
-    return raw ↦ int
-}
+fn parse_integer(value raw) → int ⇥ string ∴ raw ↦ int
 
 fn checked_integer(value raw, string operation) → int ⇥ DbFault {
     do {
@@ -61,12 +57,10 @@ fn identity(channel lease, string kind, string operation) → int ⇥ DbFault {
 }
 
 fn verify(channel lease, string kind, string operation) → void ⇥ DbFault {
-    let int reported ← lease ↦ int
+    let int reported ↤ lease
     let int authenticated ← identity(lease, kind, operation)
 
-    if reported ≢ authenticated {
-        throw DbFault { kind ← "Admission", operation ← operation, expected ← "authenticated resource identity", observed ← "mismatched result" }
-    }
+    if reported ≢ authenticated then throw DbFault { kind ← "Admission", operation ← operation, expected ← "authenticated resource identity", observed ← "mismatched result" }
 }
 
 fn finish_commit(int connection, int transaction) → void ⇥ DbFault {
@@ -103,18 +97,14 @@ class Connection {
     let channel lease
 
     @ internal
-    fn native_id(string operation) → int ⇥ DbFault {
-        return identity(self.lease, "Connection", operation)
-    }
+    fn native_id(string operation) → int ⇥ DbFault ∴ identity(self.lease, "Connection", operation)
 
-    fn close() → bool ⇥ string {
-        return self.lease.close()
-    }
+    fn close() → bool ⇥ string ∴ self.lease.close()
 
     fn execute(string sql, list<value> parameters) → int ⇥ DbFault {
         let int connection ← self.native_id("db:execute")
         let list<value> args ← [connection ↦ value, sql ↦ value, parameters ↦ value]
-        let value result ← call 'db:execute' (args) ↦ value
+        let value result ↤ call 'db:execute' (args)
         return checked_integer(value.get(result, "rows_changed"), "db:execute")
     }
 
@@ -144,20 +134,16 @@ class RowCursor {
     let Connection connection
     let value columns
 
-    fn close() → bool ⇥ string {
-        return self.connection.close()
-    }
+    fn close() → bool ⇥ string ∴ self.connection.close()
 
     fn next() → list<value> ∪ none ⇥ DbFault {
         let int connection ← self.connection.native_id("db:next")
-        let value result ← call 'db:next' (connection) ↦ value
+        let value result ↤ call 'db:next' (connection)
         let value raw_done ← value.get(result, "done")
 
-        if raw_done ⊭ bool {
-            throw DbFault { kind ← "Admission", operation ← "db:next", expected ← "done flag", observed ← "invalid result" }
-        }
+        if raw_done ⊭ bool then throw DbFault { kind ← "Admission", operation ← "db:next", expected ← "done flag", observed ← "invalid result" }
 
-        let bool done ← raw_done ↦ bool ⊥ false
+        let bool done ↤ raw_done ⊥ false
 
         if done {
             do {
@@ -172,17 +158,13 @@ class RowCursor {
 
         let value raw_cells ← value.get(result, "row")
 
-        if raw_cells ⊭ list<value> {
-            throw DbFault { kind ← "Admission", operation ← "db:next", expected ← "row list", observed ← "invalid result" }
-        }
+        if raw_cells ⊭ list<value> then throw DbFault { kind ← "Admission", operation ← "db:next", expected ← "row list", observed ← "invalid result" }
 
-        let list<value> cells ← raw_cells ↦ list<value> ⊥ empty
+        let list<value> cells ↤ raw_cells ⊥ empty
         mut list<value> row ← []
 
         for from cells let cell {
-            if cell ⊭ map<string, value> {
-                throw DbFault { kind ← "Admission", operation ← "db:next", expected ← "cell map", observed ← "invalid result" }
-            }
+            if cell ⊭ map<string, value> then throw DbFault { kind ← "Admission", operation ← "db:next", expected ← "cell map", observed ← "invalid result" }
 
             row.append(value.get(cell, "value"))
         }
@@ -199,13 +181,9 @@ class Transaction {
     let Connection connection
 
     @ internal
-    fn native_id(string operation) → int ⇥ DbFault {
-        return identity(self.lease, "Transaction", operation)
-    }
+    fn native_id(string operation) → int ⇥ DbFault ∴ identity(self.lease, "Transaction", operation)
 
-    fn close() → bool ⇥ string {
-        return self.lease.close()
-    }
+    fn close() → bool ⇥ string ∴ self.lease.close()
 
     fn prepare(string sql) → PreparedWrite ⇥ DbFault {
         let int connection ← self.connection.native_id("db:prepare")
@@ -236,9 +214,7 @@ class PreparedWrite {
     @ private
     let Transaction ∪ none transaction
 
-    fn close() → bool ⇥ string {
-        return self.lease.close()
-    }
+    fn close() → bool ⇥ string ∴ self.lease.close()
 
     @ private
     fn owner_id(string operation) → int ⇥ DbFault {
@@ -252,20 +228,18 @@ class PreparedWrite {
         let int owner ← self.owner_id("db:prepared_execute")
         let int statement ← identity(self.lease, "PreparedWrite", "db:prepared_execute")
         let list<value> args ← [connection ↦ value, owner ↦ value, statement ↦ value, parameters ↦ value]
-        let value result ← call 'db:prepared_execute' (args) ↦ value
+        let value result ↤ call 'db:prepared_execute' (args)
         return checked_integer(value.get(result, "rows_changed"), "db:prepared_execute")
     }
 
     fn execute_returning_id(list<value> parameters) → InsertResult ⇥ DbFault {
-        if self.transaction ⊨ none {
-            throw DbFault { kind ← "Bind", operation ← "db:prepared_returning_id", expected ← "active transaction", observed ← "connection statement" }
-        }
+        if self.transaction ⊨ none then throw DbFault { kind ← "Bind", operation ← "db:prepared_returning_id", expected ← "active transaction", observed ← "connection statement" }
 
         let int connection ← self.connection.native_id("db:prepared_returning_id")
         let int owner ← self.owner_id("db:prepared_returning_id")
         let int statement ← identity(self.lease, "PreparedWrite", "db:prepared_returning_id")
         let list<value> args ← [connection ↦ value, owner ↦ value, statement ↦ value, parameters ↦ value]
-        let value result ← call 'db:prepared_returning_id' (args) ↦ value
+        let value result ↤ call 'db:prepared_returning_id' (args)
         return insertion_result(result)
     }
 }
@@ -284,12 +258,10 @@ fn query(string path, string sql, list<value> parameters) → RowCursor ⇥ DbFa
     let Connection connection ← open(path)
     let int id ← connection.native_id("db:query")
     let list<value> args ← [id ↦ value, sql ↦ value, parameters ↦ value]
-    let value metadata ← call 'db:query' (args) ↦ value
+    let value metadata ↤ call 'db:query' (args)
     let value columns ← value.get(metadata, "columns")
 
-    if columns ⊭ list<value> {
-        throw DbFault { kind ← "Admission", operation ← "db:query", expected ← "column metadata list", observed ← "invalid result" }
-    }
+    if columns ⊭ list<value> then throw DbFault { kind ← "Admission", operation ← "db:query", expected ← "column metadata list", observed ← "invalid result" }
 
     return RowCursor { connection ← connection, columns ← columns }
 }
