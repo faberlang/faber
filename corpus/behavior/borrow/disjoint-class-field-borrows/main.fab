@@ -1,0 +1,86 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_mut_arg_sibling_test.rs::sibling_aliasing_class_fields_are_disjoint_on_mut_param_and_literal_local"
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+class TwoInts {
+    mut int a = 2
+    mut int b = 3
+}
+
+class Alerter {
+    mut int count = 0
+}
+
+class HotkeySpec {
+    let string name = "fn"
+}
+
+class Cfg {
+    let HotkeySpec hk = HotkeySpec {}
+}
+
+class Tracker {
+    mut int count = 0
+}
+
+class State {
+    mut Alerter alerter = Alerter {}
+    mut list<string> history = []
+    mut list<string> left = []
+    mut list<string> right = []
+    mut Cfg ∪ none config = null
+    mut Tracker tracker = Tracker {}
+}
+
+class Msg {
+    mut State st = State {}
+}
+
+fn bump(mut int a, int b) → void {
+    a ← a + b
+}
+
+fn check_alert(mut Alerter a, list<string> h) → void {
+    a.count ← h.length()
+}
+
+fn merge(mut list<string> dst, list<string> src) → void {
+    dst.extend(src)
+}
+
+fn tracker_handle(mut Tracker t, HotkeySpec spec) → void {
+    t.count ← spec.name.length()
+}
+
+fn run_state(mut State st) → void {
+    check_alert(mut st.alerter, st.history)
+    merge(mut st.left, st.right)
+}
+
+fn handle(mut Msg msg) → int {
+    let Cfg ∪ none c ← msg.st.config
+    if c ≡ null {
+        return 0
+    }
+    let HotkeySpec spec ← c.hk
+    tracker_handle(mut msg.st.tracker, spec)
+    return msg.st.tracker.count
+}
+
+main {
+    mut TwoInts t ← TwoInts {}
+    bump(mut t.a, t.b)
+
+    mut State st ← State { alerter ← Alerter {}, history ← ["a", "b"], left ← ["x"], right ← ["y"], config ← Cfg {} }
+    run_state(mut st)
+
+    mut Msg msg ← Msg { st ← st }
+    let int tracked ← handle(mut msg)
+    console.out ⇇ "§ § § §\n"(t.a, st.alerter.count, st.left.length(), tracked)
+}
+
++++ text stdout
+5 2 2 2

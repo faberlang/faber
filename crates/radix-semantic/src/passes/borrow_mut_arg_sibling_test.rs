@@ -584,3 +584,280 @@ fn handle(mut Msg msg) → void {
         "spec",
     );
 }
+
+// =============================================================================
+// Field-disjoint borrows on class fields (#70)
+// =============================================================================
+
+#[test]
+fn sibling_scalar_fields_allow_mut_and_unmarked_read_in_one_call() {
+    let functions = r#"
+class TwoInts {
+    mut int a = 0
+    mut int b = 1
+}
+
+fn bump(mut int a, int b) → void {
+    a ← a + b
+}
+
+fn run(mut TwoInts t) → void {
+    bump(mut t.a, t.b)
+}
+"#;
+    assert_clean(&program(
+        functions,
+        "    mut TwoInts t ← TwoInts {}\n    run(mut t)\n    print t.a",
+    ));
+}
+
+#[test]
+fn sibling_aliasing_class_fields_are_disjoint_on_mut_param_and_literal_local() {
+    let functions = r#"
+class Alerter {
+    mut int count = 0
+}
+
+class State {
+    mut Alerter alerter = Alerter {}
+    mut list<string> history = []
+    mut list<string> left = []
+    mut list<string> right = []
+}
+
+fn check_alert(mut Alerter a, list<string> h) → void {
+    a.count ← h.length()
+}
+
+fn check_alert_ref(ref list<string> h, mut Alerter a) → void {
+    a.count ← h.length()
+}
+
+fn bump_with_len(mut Alerter a, int n) → void {
+    a.count ← a.count + n
+}
+
+fn merge(mut list<string> dst, list<string> src) → void {
+    dst.extend(src)
+}
+
+fn swap_lists(mut list<string> a, mut list<string> b) → void {
+    a.append("x")
+    b.append("y")
+}
+
+fn run(mut State st) → void {
+    check_alert(mut st.alerter, st.history)
+    check_alert_ref(st.history, mut st.alerter)
+    bump_with_len(mut st.alerter, st.history.length())
+    merge(mut st.left, st.right)
+    swap_lists(mut st.left, mut st.right)
+}
+
+fn run_local() → int {
+    mut State st ← State { alerter ← Alerter {}, history ← ["a"], left ← [], right ← ["b"] }
+    check_alert(mut st.alerter, st.history)
+    merge(mut st.left, st.right)
+    mut State def ← State {}
+    check_alert(mut def.alerter, def.history)
+    return st.alerter.count + st.left.length()
+}
+"#;
+    assert_clean(&program(
+        functions,
+        "    mut State st ← State {}\n    run(mut st)\n    print run_local()",
+    ));
+}
+
+#[test]
+fn chained_local_alias_of_sibling_field_stays_disjoint_from_mut_sibling() {
+    let functions = r#"
+class HotkeySpec {
+    let string name = "fn"
+}
+
+class Cfg {
+    let HotkeySpec hk = HotkeySpec {}
+}
+
+class Tracker {
+    mut int count = 0
+}
+
+class State {
+    mut Cfg ∪ none config = null
+    mut Tracker tracker = Tracker {}
+}
+
+class Msg {
+    mut State st = State {}
+}
+
+fn tracker_handle(mut Tracker t, HotkeySpec spec) → void {
+    t.count ← spec.name.length()
+}
+
+fn handle(mut Msg msg) → int {
+    let Cfg ∪ none c ← msg.st.config
+    if c ≡ null {
+        return 0
+    }
+    let HotkeySpec spec ← c.hk
+    tracker_handle(mut msg.st.tracker, spec)
+    return msg.st.tracker.count
+}
+"#;
+    assert_clean(&program(
+        functions,
+        "    mut Msg msg ← Msg { st ← State { config ← Cfg {} } }\n    print handle(mut msg)",
+    ));
+}
+
+#[test]
+fn writing_sibling_field_while_mut_local_borrows_disjoint_field_is_accepted() {
+    let functions = r#"
+class Pair {
+    mut list<int> a = []
+    mut list<int> b = []
+}
+
+fn run(mut Pair p) → int {
+    mut mut list<int> ax ← p.a
+    p.b.append(1)
+    ax.append(2)
+    return p.a.length() + p.b.length()
+}
+"#;
+    assert_clean(&program(
+        functions,
+        "    mut Pair p ← Pair {}\n    print run(mut p)",
+    ));
+}
+
+#[test]
+fn same_field_mut_and_read_still_conflicts() {
+    let functions = r#"
+class State {
+    mut list<string> history = []
+}
+
+fn merge(mut list<string> dst, list<string> src) → void {
+    dst.extend(src)
+}
+
+fn bad(mut State st) → void {
+    merge(mut st.history, st.history)
+}
+"#;
+    assert_borrowed_name(
+        &program(functions, "    mut State st ← State {}\n    bad(mut st)"),
+        "st",
+    );
+}
+
+#[test]
+fn aliased_sibling_list_fields_in_literal_or_field_write_still_conflict() {
+    let literal_fn = r#"
+class Pair {
+    mut list<string> a = []
+    mut list<string> b = []
+}
+
+fn merge(mut list<string> dst, list<string> src) → void {
+    dst.extend(src)
+}
+
+fn bad_literal() → void {
+    mut list<string> xs ← ["a"]
+    mut Pair p ← Pair { a ← xs, b ← xs }
+    merge(mut p.a, p.b)
+}
+"#;
+    assert_borrowed_name(&program(literal_fn, "    bad_literal()"), "p");
+
+    let write_fn = r#"
+class Pair {
+    mut list<string> a = []
+    mut list<string> b = []
+}
+
+fn merge(mut list<string> dst, list<string> src) → void {
+    dst.extend(src)
+}
+
+fn bad_write(mut Pair p) → void {
+    p.a ← p.b
+    merge(mut p.a, p.b)
+}
+"#;
+    assert_borrowed_name(
+        &program(write_fn, "    mut Pair p ← Pair {}\n    bad_write(mut p)"),
+        "p",
+    );
+}
+
+#[test]
+fn opaque_call_result_record_sibling_fields_stay_conservative() {
+    let functions = r#"
+class Pair {
+    mut list<string> a = []
+    mut list<string> b = []
+}
+
+fn mk(list<string> a, list<string> b) → Pair {
+    return Pair { a ← a, b ← b }
+}
+
+fn merge(mut list<string> dst, list<string> src) → void {
+    dst.extend(src)
+}
+
+fn bad() → void {
+    mut list<string> xs ← ["a"]
+    mut Pair p ← mk(xs, xs)
+    merge(mut p.a, p.b)
+}
+"#;
+    assert_borrowed_name(&program(functions, "    bad()"), "p");
+}
+
+#[test]
+fn external_mut_arg_and_disjoint_vs_aliased_field_read() {
+    let functions = r#"
+class State {
+    mut list<string> a = []
+    mut list<string> b = []
+}
+
+fn merge(mut list<string> dst, list<string> src) → void {
+    dst.extend(src)
+}
+
+fn ok() → void {
+    mut list<string> xs ← ["x"]
+    mut list<string> ys ← ["y"]
+    mut State st ← State { a ← xs, b ← ys }
+    merge(mut xs, st.b)
+}
+"#;
+    assert_clean(&program(functions, "    ok()"));
+
+    let bad_fn = r#"
+class State {
+    mut list<string> a = []
+    mut list<string> b = []
+}
+
+fn merge(mut list<string> dst, list<string> src) → void {
+    dst.extend(src)
+}
+
+fn bad() → void {
+    mut list<string> xs ← ["x"]
+    mut list<string> ys ← ["y"]
+    mut State st ← State { a ← xs, b ← ys }
+    merge(mut xs, st.a)
+}
+"#;
+    assert_borrowed_name(&program(bad_fn, "    bad()"), "xs");
+}

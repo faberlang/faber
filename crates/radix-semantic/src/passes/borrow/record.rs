@@ -47,12 +47,19 @@ impl BorrowChecker<'_> {
     /// The indexed record type of a named place's root, resolved from the
     /// root expression rather than from the record receiving the value.
     pub(super) fn place_root_record(&self, place: &HirExpression) -> Option<(DefId, DefId)> {
-        let (root, _) = Self::place_key(place)?;
         let mut root_expr = place;
-        while let HirExpressionKind::Field(object, _) = &root_expr.kind {
-            root_expr = object;
+        loop {
+            match &root_expr.kind {
+                HirExpressionKind::Field(object, _)
+                | HirExpressionKind::Index(object, _)
+                | HirExpressionKind::Deref(object)
+                | HirExpressionKind::NonNull(object, _) => root_expr = object,
+                HirExpressionKind::Path(root) => {
+                    return Some((*root, self.record_def_id(root_expr.ty?)?));
+                }
+                _ => return None,
+            }
         }
-        Some((root, self.record_def_id(root_expr.ty?)?))
     }
 
     /// Register the declared record type of a place's root so sibling paths
@@ -270,14 +277,19 @@ impl BorrowChecker<'_> {
         ) else {
             return true;
         };
-        if left.tensor && right.tensor {
-            return !(left.mutable || right.mutable);
-        }
         if !left.tensor
             && !right.tensor
-            && !self.is_aliasing_type(left.ty)
-            && !self.is_aliasing_type(right.ty)
+            && !self.field_type_is_shared(left.ty)
+            && !self.field_type_is_shared(right.ty)
         {
+            return false;
+        }
+        // Distinct fields of a class where at least one is writable (`mut`) are
+        // structurally disjoint; actual aliasing is tracked via `field_storage`
+        // provenance (`Pair { a = x, b = x }`, `p.a ← p.b`, or unknown
+        // provenance). Two read-only (`let`) aliasing fields stay conservative
+        // so an opaque read-only parameter cannot feed conflicting `mut` borrows.
+        if left.mutable || right.mutable {
             return false;
         }
         true
