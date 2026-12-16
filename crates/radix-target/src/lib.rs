@@ -98,7 +98,11 @@ pub enum Target {
     /// capability, and kernel-requirement tables that index device backends.
     MirAmd,
 
-    /// Metal Shading Language source from lowered MIR (`metal-text`), subject to kernel admission.
+    /// Metal Shading Language target identity (`metal` / `metal-text`).
+    ///
+    /// KIR-to-MSL emission lives in the canonical in-tree pure-Faber external
+    /// emitter plugin `emitters/metal/` (`faber-emit-metal`), discovered via
+    /// plugin protocol v1 (`faber-emitter-protocol`).
     MirMetal,
 
     /// Legacy source-backed package artifact (`scena`), ungated in this crate.

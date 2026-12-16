@@ -746,4 +746,38 @@ mod tests {
             assert_eq!(f32_at(&target, KernelTier::Unsafe), None);
         }
     }
+
+    #[test]
+    fn metal_emitter_protocol_target_descriptor_matches_target_metal() {
+        let protocol_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../emitters/metal/src/protocol.fab");
+        let source = std::fs::read_to_string(&protocol_path)
+            .expect("emitters/metal/src/protocol.fab must exist");
+        let fn_start = source
+            .find("fn target_descriptor_json()")
+            .expect("target_descriptor_json() missing from emitters/metal/src/protocol.fab");
+        let rest = &source[fn_start..];
+        let open = rest
+            .find('«')
+            .expect("opening guillemet missing in target_descriptor_json()");
+        let after_open = &rest[open + '«'.len_utf8()..];
+        let close = after_open
+            .find('»')
+            .expect("closing guillemet missing in target_descriptor_json()");
+        let emitter_json = &after_open[..close];
+
+        let emitter_val: serde_json::Value = serde_json::from_str(emitter_json)
+            .expect("target_descriptor_json() must be valid JSON");
+        let compiler_json = crate::target_codec::encode_target(&Target::metal())
+            .expect("Target::metal() must encode");
+        let compiler_val: serde_json::Value = serde_json::from_str(&compiler_json)
+            .expect("encode_target(&Target::metal()) must be valid JSON");
+        assert_eq!(
+            emitter_val, compiler_val,
+            "emitters/metal/src/protocol.fab target_descriptor_json() drifted from radix_kir::Target::metal()"
+        );
+        let decoded = crate::target_codec::decode_target(emitter_json)
+            .expect("target_descriptor_json() must decode");
+        assert_eq!(decoded, Target::metal());
+    }
 }
