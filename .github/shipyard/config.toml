@@ -46,7 +46,7 @@ max_changed_files = 100
 max_diff_lines = 5000
 
 # Set enabled = false to pause a target without changing its interval or workflow.
-# Cranelift (`clif-jit`) stays event-driven off `build-faber.yml` (`needs-corpus-lean.yml`).
+# Cranelift (`clif-jit`) stays event-driven off `build-faber.yml` (`corpus.yml`, `promote_edge=true`).
 [workflows.corpus-rust]
 workflow = "corpus.yml"
 enabled = false
