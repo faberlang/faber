@@ -1208,3 +1208,106 @@ fn client_handles_release_transports_and_close_idempotently() {
         initial
     );
 }
+
+#[test]
+fn fetch_with_progress_reports_final_2xx_and_skips_redirect_body() {
+    let payload: Vec<u8> = (0_u8..=255).cycle().take(48 * 1024 + 37).collect();
+    let final_listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let final_port = final_listener.local_addr().expect("addr").port();
+    let redirect_listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let redirect_port = redirect_listener.local_addr().expect("addr").port();
+
+    let final_head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        payload.len()
+    );
+    let final_server = serve_raw_response(final_listener, final_head, payload.clone());
+    let redirect_body = b"redirecting...".to_vec();
+    let redirect_server = serve_raw_response(
+        redirect_listener,
+        format!(
+            "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{final_port}/asset\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n",
+            redirect_body.len()
+        ),
+        redirect_body,
+    );
+
+    let mut events = Vec::new();
+    let fetched = super::fetch_with_progress(
+        &format!("http://127.0.0.1:{redirect_port}/asset"),
+        &[],
+        1 << 20,
+        &mut |received, total| events.push((received, total)),
+    )
+    .expect("fetch_with_progress");
+
+    redirect_server.join().expect("redirect server");
+    final_server.join().expect("final server");
+
+    let expected_total = u64::try_from(payload.len()).expect("len");
+    assert_eq!(fetched.status, 200);
+    assert_eq!(fetched.body, payload);
+    assert!(!events.is_empty(), "expected at least one progress event");
+    assert!(
+        events
+            .iter()
+            .all(|(_, total)| *total == Some(expected_total)),
+        "redirect body must not emit progress events: {events:?}"
+    );
+    assert!(
+        events.windows(2).all(|w| w[0].0 <= w[1].0),
+        "progress must be monotonic: {events:?}"
+    );
+    assert_eq!(
+        events.last().copied(),
+        Some((expected_total, Some(expected_total)))
+    );
+}
+
+#[test]
+fn fetch_with_progress_supports_chunked_and_skips_non_2xx() {
+    let chunked_listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let chunked_port = chunked_listener.local_addr().expect("addr").port();
+    let chunked_body = b"5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n".to_vec();
+    let chunked_server = serve_raw_response(
+        chunked_listener,
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".to_owned(),
+        chunked_body,
+    );
+
+    let mut chunked_events = Vec::new();
+    let fetched = super::fetch_with_progress(
+        &format!("http://127.0.0.1:{chunked_port}/chunked"),
+        &[],
+        1 << 20,
+        &mut |received, total| chunked_events.push((received, total)),
+    )
+    .expect("chunked fetch");
+    chunked_server.join().expect("chunked server");
+    assert_eq!(fetched.body, b"hello world");
+    assert!(chunked_events.iter().all(|(_, total)| total.is_none()));
+    assert_eq!(chunked_events.last().copied(), Some((11, None)));
+
+    let err_listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let err_port = err_listener.local_addr().expect("addr").port();
+    let err_server = serve_raw_response(
+        err_listener,
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\n".to_owned(),
+        b"not found".to_vec(),
+    );
+    let mut err_events = Vec::new();
+    let fetched = super::fetch_with_progress(
+        &format!("http://127.0.0.1:{err_port}/missing"),
+        &[],
+        1 << 20,
+        &mut |received, total| err_events.push((received, total)),
+    )
+    .expect("404 fetch");
+    err_server.join().expect("err server");
+    assert_eq!(fetched.status, 404);
+    assert!(
+        err_events.is_empty(),
+        "non-2xx responses must not emit progress events: {err_events:?}"
+    );
+}

@@ -828,6 +828,28 @@ fn check_for_rolling_update(channel: RollingChannel) {
     }
 }
 
+/// Format the indented `active:` status line for a semver release target, aligned with `bin:`/`download:`.
+pub(crate) fn format_active_release_line(target_name: &str, already_active: bool) -> String {
+    if already_active {
+        format!("  active:   {target_name} (already active)")
+    } else {
+        format!("  active:   {target_name}")
+    }
+}
+
+/// Format the indented `active:` status line for a rolling channel target, aligned with `bin:`/`download:`.
+pub(crate) fn format_active_rolling_line(
+    slot_name: &str,
+    cached_name: &str,
+    already_active: bool,
+) -> String {
+    if already_active {
+        format!("  active:   {slot_name} -> {cached_name} (already active)")
+    } else {
+        format!("  active:   {slot_name} -> {cached_name}")
+    }
+}
+
 /// Format an edge build's version, short commit, and build timestamp for status output.
 fn format_edge_summary(edge: &EdgeRelease) -> String {
     match edge.built_at.as_deref() {
@@ -892,10 +914,10 @@ pub(crate) fn run_update_with(
 
     if active.as_deref() == Some(target_name.as_str()) {
         ensure_fsh_symlink(&bin_dir)?;
-        println!("active:     {target_name} (already active)");
+        println!("{}", format_active_release_line(&target_name, true));
     } else {
         point_symlink(&bin_dir, &target)?;
-        println!("active:     {target_name}");
+        println!("{}", format_active_release_line(&target_name, false));
     }
 
     if args.no_emitters {
@@ -1010,14 +1032,16 @@ pub(crate) fn run_update_edge_with(
 
     if active.as_deref() == Some(slot_name) {
         ensure_fsh_symlink(&bin_dir)?;
-        if changed {
-            println!("active:     {slot_name} -> {cached_name}");
-        } else {
-            println!("active:     {slot_name} -> {cached_name} (already active)");
-        }
+        println!(
+            "{}",
+            format_active_rolling_line(slot_name, &cached_name, !changed)
+        );
     } else {
         point_symlink_name(&bin_dir, slot_name)?;
-        println!("active:     {slot_name} -> {cached_name}");
+        println!(
+            "{}",
+            format_active_rolling_line(slot_name, &cached_name, false)
+        );
     }
 
     if args.no_emitters {
@@ -1522,12 +1546,8 @@ pub(crate) fn edge_update_status(
     rolling_update_status(RollingChannel::Edge, current_commit, remote_commit)
 }
 
-/// Fetch a bounded body with GitHub request headers and the first nonempty token, when present.
-/// Non-2xx responses are errors; 403/429 add token/rate-limit guidance. The same headers, including
-/// authorization, are used for arbitrary caller-supplied initial asset hosts, not just the public
-/// API. The HTTP client handles bounded redirects and drops authorization on authority changes;
-/// this helper itself neither restricts hosts nor requires HTTPS.
-fn http_get(url: &str) -> Result<Vec<u8>, String> {
+/// Build the shared GitHub request headers used by updater HTTP fetches.
+fn github_request_headers() -> Vec<(String, String)> {
     let mut headers = vec![
         (
             "User-Agent".to_owned(),
@@ -1541,8 +1561,11 @@ fn http_get(url: &str) -> Result<Vec<u8>, String> {
     if let Some(token) = github_token() {
         headers.push(("Authorization".to_owned(), format!("Bearer {token}")));
     }
-    let response = faber_leaf::http::fetch(url, &headers, MAX_DOWNLOAD_BYTES)
-        .map_err(|err| format!("cannot reach {url}: {err}"))?;
+    headers
+}
+
+/// Check HTTP status of a fetched updater response, formatting rate-limit guidance on 403/429.
+fn check_http_response(url: &str, response: faber_leaf::http::Fetched) -> Result<Vec<u8>, String> {
     let status = usize::from(response.status);
     if (200..300).contains(&status) {
         return Ok(response.body);
@@ -1560,6 +1583,35 @@ fn http_get(url: &str) -> Result<Vec<u8>, String> {
             response.status
         ))
     }
+}
+
+/// Fetch a bounded body with GitHub request headers and the first nonempty token, when present.
+/// Non-2xx responses are errors; 403/429 add token/rate-limit guidance. The same headers, including
+/// authorization, are used for arbitrary caller-supplied initial asset hosts, not just the public
+/// API. The HTTP client handles bounded redirects and drops authorization on authority changes;
+/// this helper itself neither restricts hosts nor requires HTTPS.
+fn http_get(url: &str) -> Result<Vec<u8>, String> {
+    let headers = github_request_headers();
+    let response = faber_leaf::http::fetch(url, &headers, MAX_DOWNLOAD_BYTES)
+        .map_err(|err| format!("cannot reach {url}: {err}"))?;
+    check_http_response(url, response)
+}
+
+/// Like [`http_get`], rendering a live `  progress:` bar on interactive terminals during download.
+fn http_get_with_progress(url: &str) -> Result<Vec<u8>, String> {
+    let headers = github_request_headers();
+    let mut progress = super::update_progress::DownloadProgress::stdout();
+    progress.start_connecting();
+    let response = faber_leaf::http::fetch_with_progress(
+        url,
+        &headers,
+        MAX_DOWNLOAD_BYTES,
+        &mut |received, total| progress.update(received, total),
+    )
+    .map_err(|err| format!("cannot reach {url}: {err}"))?;
+    let body = check_http_response(url, response)?;
+    progress.finish(u64::try_from(body.len()).unwrap_or(u64::MAX));
+    Ok(body)
 }
 
 /// Prefer nonempty `GITHUB_TOKEN` over `GH_TOKEN`; absent/non-Unicode values are ignored.
@@ -1581,6 +1633,17 @@ fn github_token() -> Option<String> {
 pub(crate) fn fetch_location(location: &str) -> Result<Vec<u8>, UpdateError> {
     if location.contains("://") {
         return Ok(http_get(location)?);
+    }
+    fs::read(location).map_err(|err| UpdateError {
+        status: faber_cli::exit_status::NO_INPUT,
+        message: format!("cannot read {location}: {err}"),
+    })
+}
+
+/// Like [`fetch_location`], showing a terminal progress bar for HTTP(S) archive downloads.
+fn fetch_location_with_progress(location: &str) -> Result<Vec<u8>, UpdateError> {
+    if location.contains("://") {
+        return Ok(http_get_with_progress(location)?);
     }
     fs::read(location).map_err(|err| UpdateError {
         status: faber_cli::exit_status::NO_INPUT,
@@ -1613,7 +1676,7 @@ pub(crate) fn install_release(
     let archive_name = format!("faber-v{version}-{triple}.tar.gz");
     let archive_url = format!("{base}/faber-v{version}/{archive_name}");
     let checksum_url = format!("{archive_url}.sha256");
-    let archive = fetch_location(&archive_url)?;
+    let archive = fetch_location_with_progress(&archive_url)?;
     let checksum = fetch_location(&checksum_url)?;
     let expected = parse_checksum(&checksum)?;
     // Check the compressed bytes before creating directories or touching staging. The checksum
@@ -1695,7 +1758,7 @@ pub(crate) fn install_edge_release(
 
     let archive_url = format!("{base}/{}/{}", edge.tag, edge.archive_name);
     let checksum_url = format!("{base}/{}/{}", edge.tag, edge.checksum_name);
-    let archive = fetch_location(&archive_url)?;
+    let archive = fetch_location_with_progress(&archive_url)?;
     let checksum = fetch_location(&checksum_url)?;
     let expected = parse_checksum(&checksum)?;
     let actual = sha256_hex(&archive);
