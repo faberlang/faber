@@ -1150,6 +1150,8 @@ fn dispatch(command: Command) {
                 Some(radix::module::driver::FormatStyle::Canonical)
             } else if args.compact {
                 Some(radix::module::driver::FormatStyle::Compact)
+            } else if args.common {
+                Some(radix::module::driver::FormatStyle::Common)
             } else {
                 None
             };

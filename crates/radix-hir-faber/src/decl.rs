@@ -26,9 +26,10 @@
 //! `crate::expr`, and `crate::stmt`, respectively; `crate::module` owns the final output boundary.
 
 use crate::state::DefWitnessFlags;
+use crate::stmt::CompactBlockMode;
 use crate::surface::{KeywordSurface, TypeBindingKind};
 use handroll::FxHashMap;
-use radix_codegen_shared::CodeWriter;
+use radix_codegen_shared::{CodeWriter, FormatStyle};
 use radix_hir::{
     DefId, HirAnnotation, HirAvailability, HirBlock, HirConst, HirEnum, HirExpressionKind,
     HirFunction, HirFunctionModifierKind, HirImport, HirInterface, HirItem, HirItemKind,
@@ -491,7 +492,18 @@ impl super::FaberCodegen<'_> {
             self.write_callable_posture(func.posture, surface, writer);
         }
         self.write_function_result_types(func.ret_ty, func.err_ty, owner, names, surface, writer);
-        self.write_optional_block_body(func.body.as_ref(), true, names, surface, writer);
+        let is_non_void_return = func.ret_ty.is_some_and(|ty| {
+            !matches!(
+                self.types.get(ty),
+                radix_types::Type::Primitive(radix_types::Primitive::Void)
+            )
+        });
+        let compact_mode = match self.format_style {
+            FormatStyle::Compact => Some(CompactBlockMode::ThereforeOrThen),
+            FormatStyle::Common if is_non_void_return => Some(CompactBlockMode::ThereforeOnly),
+            FormatStyle::Preserve | FormatStyle::Canonical | FormatStyle::Common => None,
+        };
+        self.write_optional_block_body(func.body.as_ref(), compact_mode, names, surface, writer);
         self.render_state.borrow_mut().clear_parameter_names();
     }
 
@@ -655,7 +667,7 @@ impl super::FaberCodegen<'_> {
             self.write_quoted_text(self.interner.resolve(func.name), writer);
         }
 
-        self.write_optional_block_body(func.body.as_ref(), false, names, surface, writer);
+        self.write_optional_block_body(func.body.as_ref(), None, names, surface, writer);
     }
 
     /// Append the canonical separator and leading trivia before a container member.
@@ -1340,15 +1352,14 @@ impl super::FaberCodegen<'_> {
     fn write_optional_block_body(
         &self,
         body: Option<&HirBlock>,
-        allow_compact: bool,
+        compact_mode: Option<CompactBlockMode>,
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
         if let Some(body) = body {
-            if allow_compact
-                && self.format_style.is_compact()
-                && self.try_write_compact_block_body(body, false, names, surface, writer)
+            if let Some(mode) = compact_mode
+                && self.try_write_compact_block_body(body, false, mode, names, surface, writer)
             {
                 writer.newline();
                 return;

@@ -8,7 +8,7 @@ use super::EmitEnv;
 use crate::state::ExprWitnessFlags;
 use crate::surface::{FrameFamily, KeywordSurface, TypeBindingKind};
 use handroll::FxHashMap;
-use radix_codegen_shared::CodeWriter;
+use radix_codegen_shared::{CodeWriter, FormatStyle};
 use radix_hir::{
     DefId, HirArgMarker, HirCallArg, HirExpression, HirExpressionKind, HirId, HirNonNullKind,
     HirOptionalChainKind, HirStatementKind,
@@ -222,18 +222,25 @@ impl crate::FaberCodegen<'_> {
             // TeX style: `sin x` and nested prefixes (`sin cos x`, `tan √ y`)
             // stay bare; grouped operands (`sin(x + y)`, `sin(-x)`) or operands
             // starting with keywords/brackets (`sin(ego.x)`) are parenthesized.
-            if self.format_style.is_preserve()
-                && self
-                    .presentation
-                    .expr_surface
-                    .has_flag(expr_id, ExprWitnessFlags::PARENTHESIZED_CALL)
+            if matches!(
+                self.format_style,
+                FormatStyle::Preserve | FormatStyle::Common
+            ) && self
+                .presentation
+                .expr_surface
+                .has_flag(expr_id, ExprWitnessFlags::PARENTHESIZED_CALL)
             {
                 writer.write("(");
                 self.write_expr_env(receiver, env, writer);
                 writer.write(")");
-            } else if self.format_style.is_preserve()
-                && self.receiver_starts_with_math_prefix_atom(receiver, env.names, env.surface)
-                && !self.operand_needs_parens(receiver, 11)
+            } else if matches!(
+                self.format_style,
+                FormatStyle::Preserve | FormatStyle::Common
+            ) && self.receiver_starts_with_math_prefix_atom(
+                receiver,
+                env.names,
+                env.surface,
+            ) && !self.operand_needs_parens(receiver, 11)
             {
                 writer.write(" ");
                 self.write_expr_prec_env(receiver, 11, env, writer);

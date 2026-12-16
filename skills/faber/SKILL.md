@@ -403,6 +403,7 @@ faber corpus run [id_or_path] -t <t> # verify embedded corpus (default) or on-di
 faber format [path] --width 100      # opt-in wrapping (`[format] width = N`); unwrapped without either
 faber format [path] --canonical      # whitespace-irrelevant explicit form (`[format] style = "canonical"`)
 faber format [path] --compact        # maximum shorthand sugar (`[format] style = "compact"`)
+faber format [path] --common         # idiomatic middle-ground style (`[format] style = "common"`)
 ```
 
 `faber format <path>` is report-only: it writes nothing and exits `1` when
@@ -410,9 +411,9 @@ formatted output differs. `--check` explicitly selects the same drift check;
 use `--write` to apply changes or `--stdout` to print the formatted output
 (for exactly one input file).
 
-Format style modes (`--canonical` and `--compact` are mutually exclusive and
-override `[format] style` in `faber.toml`, which accepts `"preserve"`,
-`"canonical"`, or `"compact"`):
+Format style modes (`--canonical`, `--compact`, and `--common` are mutually
+exclusive and override `[format] style` in `faber.toml`, which accepts
+`"preserve"`, `"canonical"`, `"compact"`, or `"common"`):
 
 - **`preserve` (default):** layout and vertical rhythm only — keeps authored
   keywords, glyphs, type spellings, annotations, inline comments, and block
@@ -446,6 +447,19 @@ override `[format] style` in `faber.toml`, which accepts `"preserve"`,
   `sf32[4, 4]`, `cf32`, `lb8`, `lf32`, `b8`), unshadowed prefix math words
   (`sin x`, `cos x`, `exp(a + b)`, `abs n`), shorthand await (`↢`), and pure
   integer `↑`/`↓` updates.
+- **`--common`:** idiomatic middle-ground style for standard libraries and
+  ordinary packages — expanded container/complex types (`list<b8>`,
+  `tensor<f32, [4, 2]>`, `complex<f32>`) with bare scalar widths (`u8`, `f32`,
+  `b8`, `d64`), bare valueless marker annotations (`@ public`, `@ shared`) with
+  braced key-value annotations when carrying values (`@ faber deprecated { since = "1.0", note = "msg" }`),
+  empty and `pass`-only blocks collapsed to same-line `{}`, inline comments kept
+  inline, keyword `then <stmt>` (la `ergo <stmt>`) on standalone `if` guards and
+  `switch`/`match`/`guard` arms (no `∴`), braced multi-branch `if`/`elif`/`else`
+  chains and `void` functions, `∴ expr` on single-return non-void functions,
+  expression closures, and single-return reductions, integer `↑`/`↓` updates,
+  shared non-preserve glyphs (`√`, `⌊⌋`, `⊔`/`⊓`, `⊺`, `⊂`/`⊏`, `∑`/`∏`, `↤`,
+  `«…»`, `kernel` heads, `"…"(x)` template sugar), and author-preserved await
+  (`← await`/`↢`) and math-prefix (`sin x`/`x.sin()`) spellings.
 
 Run routes beyond the runner (all take program arguments after `--`, and pass standard streams and the program's own exit status through):
 

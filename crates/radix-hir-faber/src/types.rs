@@ -26,7 +26,7 @@
 
 use crate::surface::{KeywordSurface, TypeBindingKind};
 use handroll::FxHashMap;
-use radix_codegen_shared::CodegenError;
+use radix_codegen_shared::{CodegenError, FormatStyle};
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::{
     DefId, HirRangeArgument, HirRangeBound, HirTypeForm, HirTypeFormArg, HirTypeFormHead,
@@ -1108,20 +1108,22 @@ impl super::FaberCodegen<'_> {
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,
     ) -> Result<String, CodegenError> {
-        // Canonical mode expands fused container and complex sugar (`tf32[4, 2]` →
-        // `tensor<f32, [4, 2]>`, `lb8` → `lista<b8>`, `cf32` → `complexus<f32>`)
-        // while keeping scalar width markers (`f32`, `i32`, `u8`, `b8`, `d64`) short.
-        if self.format_style.is_canonical()
-            && matches!(
-                self.types.get(form.ty),
-                Type::Array(_)
-                    | Type::Complex(_)
-                    | Type::Tensor(_, _)
-                    | Type::Vector(_, _)
-                    | Type::Matrix(_, _)
-                    | Type::Sparse(_, _)
-            )
-        {
+        // Canonical and Common modes expand fused container and complex sugar
+        // (`tf32[4, 2]` → `tensor<f32, [4, 2]>`, `lb8` → `lista<b8>`,
+        // `cf32` → `complexus<f32>`) while keeping scalar width markers
+        // (`f32`, `i32`, `u8`, `b8`, `d64`) short.
+        if matches!(
+            self.format_style,
+            FormatStyle::Canonical | FormatStyle::Common
+        ) && matches!(
+            self.types.get(form.ty),
+            Type::Array(_)
+                | Type::Complex(_)
+                | Type::Tensor(_, _)
+                | Type::Vector(_, _)
+                | Type::Matrix(_, _)
+                | Type::Sparse(_, _)
+        ) {
             return Ok(self.type_to_faber(form.ty, names, surface));
         }
         match self.types.get(form.ty) {

@@ -128,6 +128,7 @@ main { console.print("hi") }'      # complete program, run verbatim
     faber format path/to/file.fab --stdout
     faber format path/to/file.fab --canonical --write  # whitespace-irrelevant explicit form (`[format] style = "canonical"`)
     faber format path/to/file.fab --compact --write    # maximum shorthand sugar (`[format] style = "compact"`)
+    faber format path/to/file.fab --common --write     # idiomatic middle-ground style (`[format] style = "common"`)
     printf 'main { let int n ← 1 }\n' | faber format -
     faber convert path/to/file.fab --to la --stdout
     faber convert path/to/file.fab --from en --to la --stdout

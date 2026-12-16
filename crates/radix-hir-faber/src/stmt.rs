@@ -19,7 +19,7 @@
 use crate::state::DefWitnessFlags;
 use crate::surface::KeywordSurface;
 use handroll::FxHashMap;
-use radix_codegen_shared::CodeWriter;
+use radix_codegen_shared::{CodeWriter, FormatStyle};
 use radix_hir::{
     DefId, HirBlock, HirCatch, HirExpression, HirExpressionKind, HirId, HirLiteral, HirLocal,
     HirOwnerRef, HirStatement, HirStatementKind, HirTypeSite, HirTypeSlot,
@@ -27,7 +27,7 @@ use radix_hir::{
 use radix_lexer::{Symbol, TokenKind};
 use radix_types::{Primitive, Type};
 
-/// Structural emptiness of a statement block slice for `Canonical` and `Compact` formatting.
+/// Structural emptiness of a statement block slice for `Canonical`, `Compact`, and `Common` formatting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EmptyBlockShape {
     /// No rendered statements, no included tail expression, and no inner/continuation trivia.
@@ -36,6 +36,17 @@ pub(super) enum EmptyBlockShape {
     PassOnly,
     /// Rendered statements, an included tail expression, or attached trivia.
     NonEmpty,
+}
+
+/// Which inline compact body spellings a call site permits when collapsing a single-item block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CompactBlockMode {
+    /// Prefer `∴ expr` for single valued returns, else `ergo`/`then <stmt>` for other single statements.
+    ThereforeOrThen,
+    /// Allow `∴ expr` for single valued returns only; never emit `ergo`/`then <stmt>`.
+    ThereforeOnly,
+    /// Emit `ergo`/`then <stmt>` for eligible single statements (including `then return expr`); never emit `∴`.
+    ThenOnly,
 }
 
 impl super::FaberCodegen<'_> {
@@ -178,10 +189,19 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
+        // In `Common`, multi-branch `if`/`elif`/`else` chains stay braced on every arm;
+        // only standalone `if` guards (no `else`/`elif` and no `catch`) collapse to `then <stmt>`.
+        let allow_chain_compact = !self.format_style.is_common();
         writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Si));
         writer.write(" ");
         self.write_expr(cond, names, surface, writer);
-        self.write_si_branch_body(then_block, catch.is_none(), names, surface, writer);
+        self.write_si_branch_body(
+            then_block,
+            catch.is_none() && (else_block.is_none() || allow_chain_compact),
+            names,
+            surface,
+            writer,
+        );
 
         if let Some(catch) = catch {
             self.write_arm_cape(catch, names, surface, writer);
@@ -195,7 +215,13 @@ impl super::FaberCodegen<'_> {
                 writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Sin));
                 writer.write(" ");
                 self.write_expr(sin_cond, names, surface, writer);
-                self.write_si_branch_body(sin_then, sin_catch.is_none(), names, surface, writer);
+                self.write_si_branch_body(
+                    sin_then,
+                    sin_catch.is_none() && allow_chain_compact,
+                    names,
+                    surface,
+                    writer,
+                );
                 if let Some(sin_catch) = sin_catch {
                     self.write_arm_cape(sin_catch, names, surface, writer);
                 }
@@ -210,7 +236,7 @@ impl super::FaberCodegen<'_> {
                 break;
             } else {
                 writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Secus));
-                self.write_si_branch_body(block, true, names, surface, writer);
+                self.write_si_branch_body(block, allow_chain_compact, names, surface, writer);
                 break;
             }
         }
@@ -416,7 +442,8 @@ impl super::FaberCodegen<'_> {
     ///
     /// Authored brace blocks carry `block.end.is_some()` and stay braced in `Preserve`;
     /// `Canonical` always braces; `Compact` collapses eligible single-return (`∴`) and
-    /// single-statement (`ergo`) blocks without trivia.
+    /// single-statement (`ergo`) blocks without trivia; `Common` collapses eligible standalone
+    /// `if` guards to keyword `ergo`/`then <stmt>` (never `∴`) while bracing multi-branch chains.
     pub(super) fn write_si_branch_body(
         &self,
         block: &HirBlock,
@@ -425,10 +452,22 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
+        let mode = match self.format_style {
+            FormatStyle::Preserve if block.end.is_none() => Some(CompactBlockMode::ThenOnly),
+            FormatStyle::Preserve | FormatStyle::Canonical => None,
+            FormatStyle::Compact => Some(CompactBlockMode::ThereforeOrThen),
+            FormatStyle::Common => Some(CompactBlockMode::ThenOnly),
+        };
         if allow_compact
-            && !self.format_style.is_canonical()
-            && (block.end.is_none() || self.format_style.is_compact())
-            && self.try_write_compact_block_body(block, block.end.is_none(), names, surface, writer)
+            && let Some(mode) = mode
+            && self.try_write_compact_block_body(
+                block,
+                block.end.is_none(),
+                mode,
+                names,
+                surface,
+                writer,
+            )
         {
             return;
         }
@@ -490,18 +529,20 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// Whether `block` collapses to `{}` on the same line under `FormatStyle::Compact`.
+    /// Whether `block` collapses to `{}` on the same line under `Compact` or `Common`.
     pub(super) fn is_compact_empty_block(
         &self,
         block: &HirBlock,
         start: usize,
         include_tail_expr: bool,
     ) -> bool {
-        self.format_style.is_compact()
-            && matches!(
-                self.empty_block_shape(block, start, include_tail_expr),
-                EmptyBlockShape::Empty | EmptyBlockShape::PassOnly
-            )
+        matches!(
+            self.format_style,
+            FormatStyle::Compact | FormatStyle::Common
+        ) && matches!(
+            self.empty_block_shape(block, start, include_tail_expr),
+            EmptyBlockShape::Empty | EmptyBlockShape::PassOnly
+        )
     }
 
     /// Write a braced statement block `{ ... }` without a trailing newline, applying
@@ -560,8 +601,10 @@ impl super::FaberCodegen<'_> {
         if leading_space {
             writer.write(" ");
         }
-        if self.format_style.is_compact()
-            && matches!(shape, EmptyBlockShape::Empty | EmptyBlockShape::PassOnly)
+        if matches!(
+            self.format_style,
+            FormatStyle::Compact | FormatStyle::Common
+        ) && matches!(shape, EmptyBlockShape::Empty | EmptyBlockShape::PassOnly)
         {
             writer.write("{}");
             return;
@@ -582,8 +625,19 @@ impl super::FaberCodegen<'_> {
         writer.write("}");
     }
 
+    /// Whether `block` is a trivia-free single valued return eligible for `∴ <expr>`.
+    pub(super) fn block_has_compact_therefore_return(&self, block: &HirBlock) -> bool {
+        !self.presentation.trivia.block_has_trivia(block)
+            && block.expr.is_none()
+            && block.statements.len() == 1
+            && matches!(
+                &block.statements[0].kind,
+                HirStatementKind::Return(Some(expr)) if self.is_compact_therefore_expr(expr)
+            )
+    }
+
     /// Emit a single-return (` ∴ <expr>`) or single-statement (` ergo <stmt>`) body without a
-    /// trailing newline when `block` carries no trivia and fits the compact grammar cleanly.
+    /// trailing newline when `block` carries no trivia and fits the requested compact mode.
     ///
     /// `allow_tail_return` permits a statement-free tail expression (`block.expr`) to print as a
     /// compact return (safe only when the block was authored as an `ergo` tail, never for a braced
@@ -592,6 +646,7 @@ impl super::FaberCodegen<'_> {
         &self,
         block: &HirBlock,
         allow_tail_return: bool,
+        mode: CompactBlockMode,
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
@@ -599,8 +654,16 @@ impl super::FaberCodegen<'_> {
         if self.presentation.trivia.block_has_trivia(block) {
             return false;
         }
+        let allow_therefore = matches!(
+            mode,
+            CompactBlockMode::ThereforeOrThen | CompactBlockMode::ThereforeOnly
+        );
+        let allow_then = matches!(
+            mode,
+            CompactBlockMode::ThereforeOrThen | CompactBlockMode::ThenOnly
+        );
         if block.expr.is_none() && block.statements.len() == 1 {
-            if self.format_style.is_compact()
+            if allow_therefore
                 && let HirStatementKind::Return(Some(expr)) = &block.statements[0].kind
                 && self.is_compact_therefore_expr(expr)
             {
@@ -608,7 +671,7 @@ impl super::FaberCodegen<'_> {
                 self.write_expr(expr, names, surface, writer);
                 return true;
             }
-            if self.is_compact_then_stmt(&block.statements[0]) {
+            if allow_then && self.is_compact_then_stmt(&block.statements[0]) {
                 writer.write(" ");
                 writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Ergo));
                 writer.write(" ");
@@ -624,18 +687,20 @@ impl super::FaberCodegen<'_> {
             && block.statements.is_empty()
             && let Some(tail) = block.expr.as_deref()
         {
-            if self.format_style.is_compact() && self.is_compact_therefore_expr(tail) {
+            if allow_therefore && self.is_compact_therefore_expr(tail) {
                 writer.write(" ∴ ");
                 self.write_expr(tail, names, surface, writer);
                 return true;
             }
-            writer.write(" ");
-            writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Ergo));
-            writer.write(" ");
-            writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Redde));
-            writer.write(" ");
-            self.write_expr(tail, names, surface, writer);
-            return true;
+            if allow_then {
+                writer.write(" ");
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Ergo));
+                writer.write(" ");
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Redde));
+                writer.write(" ");
+                self.write_expr(tail, names, surface, writer);
+                return true;
+            }
         }
         false
     }
@@ -657,7 +722,10 @@ impl super::FaberCodegen<'_> {
             | HirStatementKind::Break
             | HirStatementKind::Continue
             | HirStatementKind::IncDec(_) => true,
-            HirStatementKind::Pass => !self.format_style.is_compact(),
+            HirStatementKind::Pass => !matches!(
+                self.format_style,
+                FormatStyle::Compact | FormatStyle::Common
+            ),
             HirStatementKind::Expr(expr) => {
                 !self.presentation.bindings.discards.contains_key(&expr.id)
                     && self.is_compact_then_expr(expr)
@@ -1159,8 +1227,10 @@ impl super::FaberCodegen<'_> {
                     writer.newline();
                     return;
                 }
-                if self.format_style.is_compact()
-                    && self.numeric_twin_call(expr).is_none()
+                if matches!(
+                    self.format_style,
+                    FormatStyle::Compact | FormatStyle::Common
+                ) && self.numeric_twin_call(expr).is_none()
                     && let Some((target, op)) = self.try_compact_inc_dec(expr)
                 {
                     self.write_expr(target, names, surface, writer);
@@ -1244,10 +1314,16 @@ impl super::FaberCodegen<'_> {
                         writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Si));
                         writer.write(" ");
                         self.write_expr(&clause.cond, names, surface, writer);
-                        if self.format_style.is_compact()
+                        let compact_mode = match self.format_style {
+                            FormatStyle::Compact => Some(CompactBlockMode::ThereforeOrThen),
+                            FormatStyle::Common => Some(CompactBlockMode::ThenOnly),
+                            FormatStyle::Preserve | FormatStyle::Canonical => None,
+                        };
+                        if let Some(mode) = compact_mode
                             && self.try_write_compact_block_body(
                                 &clause.body,
                                 false,
+                                mode,
                                 names,
                                 surface,
                                 writer,

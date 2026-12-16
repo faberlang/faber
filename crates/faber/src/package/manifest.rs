@@ -640,7 +640,7 @@ pub fn resolve_format_width(
     Ok(cli.or(manifest_width))
 }
 
-/// Validate `[format] style` (`"preserve"`, `"canonical"`, or `"compact"`).
+/// Validate `[format] style` (`"preserve"`, `"canonical"`, `"compact"`, or `"common"`).
 ///
 /// `Ok(None)` when the key is absent. Non-string values or unsupported spellings fail closed
 /// with `package_format_style_invalid`.
@@ -648,7 +648,7 @@ pub fn resolve_format_width(
 /// # Errors
 ///
 /// Fails when `[format] style` is present and is not one of `"preserve"`, `"canonical"`,
-/// or `"compact"`.
+/// `"compact"`, or `"common"`.
 pub fn manifest_format_style(
     format: &ManifestFormat,
     path: &Path,
@@ -662,7 +662,7 @@ pub fn manifest_format_style(
     else {
         return Err(Box::new(
             crate::package_diagnostic_error(format!(
-                "faber.toml format.style must be 'preserve', 'canonical', or 'compact', found {value}"
+                "faber.toml format.style must be 'preserve', 'canonical', 'compact', or 'common', found {value}"
             ))
             .with_file(path.display().to_string())
             .with_arg("issue", "package_format_style_invalid")
@@ -674,7 +674,7 @@ pub fn manifest_format_style(
 }
 
 /// Resolve the effective `faber format` surface style for an input path: CLI
-/// `--canonical` / `--compact` > manifest `[format] style` > `Preserve`.
+/// `--canonical` / `--compact` / `--common` > manifest `[format] style` > `Preserve`.
 ///
 /// Validates any manifest `[format] style` before applying the CLI override so an invalid
 /// manifest key is never hidden by a flag.
