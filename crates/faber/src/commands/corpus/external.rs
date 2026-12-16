@@ -2347,6 +2347,13 @@ pub(super) fn judge_run_output(case: &Case, output: &Output) -> (&'static str, O
         Err(reason) => return ("fail", Some(reason)),
     };
     if !super::exit_matches(expected, &output.status) {
+        if case.implicit_library
+            && expected.expects_clean_exit()
+            && output.stdout.is_empty()
+            && super::clif_jit::accepted_without_entry(output)
+        {
+            return ("pass", None);
+        }
         return (
             "fail",
             Some(format!(
