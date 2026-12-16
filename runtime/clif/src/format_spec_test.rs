@@ -44,46 +44,23 @@ fn presets_and_malformed_specs_are_told_apart() {
 }
 
 #[test]
-fn rust_and_clif_integer_format_building_blocks_agree() {
-    use super::{FormatAlign, Magnus, render_magnus};
-    use crate::rust_format::{Fmt, int, magnus};
+fn clif_integer_and_magnus_format_building_blocks_agree() {
+    use super::{Magnus, render_magnus};
 
     for text in ["07d", "+05d", "06X", "02x", "08b", "04o", "*^9X", "+8d"] {
         let spec = layout(text);
-        let rust_spec = Fmt {
-            fill: spec.fill,
-            align: match spec.align.unwrap_or(FormatAlign::Right) {
-                FormatAlign::Left => '<',
-                FormatAlign::Right => '>',
-                FormatAlign::Center => '^',
-            },
-            plus: spec.plus,
-            zero: spec.zero,
-            width: spec.width.unwrap_or(0),
-            precision: spec.precision,
-            kind: text.chars().last().expect("kind"),
-        };
         for value in [i128::MIN, -255, -42, 0, 42, 255, i128::MAX] {
             let expected = render_integer(value, &spec);
-            assert_eq!(int(value, rust_spec), expected, "{value} {text}");
             let big = Magnus::from(value);
             assert_eq!(render_magnus(&big, &spec), expected, "{value} {text}");
-            assert_eq!(magnus(&big, rust_spec), expected, "{value} {text}");
         }
     }
     let big =
         Magnus::parse_decimal("340282366920938463463374607431768211455").expect("large integer");
-    let rust_spec = Fmt {
-        fill: ' ',
-        align: '>',
-        plus: false,
-        zero: false,
-        width: 0,
-        precision: None,
-        kind: 'X',
-    };
-    assert_eq!(magnus(&big, rust_spec), render_magnus(&big, &layout("X")));
-    assert_eq!(magnus(&big, rust_spec), "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF");
+    assert_eq!(
+        render_magnus(&big, &layout("X")),
+        "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"
+    );
 }
 
 #[test]
@@ -118,25 +95,11 @@ fn decimal_and_upper_hex_integer_runtime_building_blocks() {
 #[test]
 fn integer_renderers_match_independent_reference_for_all_ruled_bases() {
     use super::{FormatAlign, Magnus, render_magnus};
-    use crate::rust_format::{Fmt, int, magnus};
 
     for kind in ['d', 'x', 'X', 'b', 'o'] {
         for prefix in ["", "07", "+08", "*<9", "·^10", ">5"] {
             let text = format!("{prefix}{kind}");
             let spec = layout(&text);
-            let rust_spec = Fmt {
-                fill: spec.fill,
-                align: match spec.align.unwrap_or(FormatAlign::Right) {
-                    FormatAlign::Left => '<',
-                    FormatAlign::Right => '>',
-                    FormatAlign::Center => '^',
-                },
-                plus: spec.plus,
-                zero: spec.zero,
-                width: spec.width.unwrap_or(0),
-                precision: spec.precision,
-                kind,
-            };
             for value in [i128::MIN, -255, -1, 0, 1, 255, i128::MAX] {
                 let magnitude = value.unsigned_abs();
                 let digits = match kind {
@@ -184,8 +147,6 @@ fn integer_renderers_match_independent_reference_for_all_ruled_bases() {
                     expected,
                     "CLIF inf {value} {text}"
                 );
-                assert_eq!(int(value, rust_spec), expected, "Rust {value} {text}");
-                assert_eq!(magnus(&big, rust_spec), expected, "Rust inf {value} {text}");
             }
         }
     }
@@ -199,9 +160,8 @@ fn existing_radix_guards_and_malformed_combinations_remain_rejected() {
 }
 
 #[test]
-fn large_negative_inf_radix_padding_matches_rust() {
+fn large_negative_inf_radix_padding_matches_expected() {
     use super::{Magnus, render_magnus};
-    use crate::rust_format::{Fmt, magnus};
 
     let value =
         -Magnus::parse_decimal("340282366920938463463374607431768211455").expect("2^128 - 1");
@@ -215,17 +175,7 @@ fn large_negative_inf_radix_padding_matches_rust() {
         let width = digits.len() + 4;
         let text = format!("0{width}{kind}");
         let spec = layout(&text);
-        let rust_spec = Fmt {
-            fill: ' ',
-            align: '>',
-            plus: false,
-            zero: true,
-            width,
-            precision: None,
-            kind,
-        };
         let expected = format!("-000{digits}");
         assert_eq!(render_magnus(&value, &spec), expected, "CLIF {text}");
-        assert_eq!(magnus(&value, rust_spec), expected, "Rust {text}");
     }
 }

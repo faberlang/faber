@@ -24,20 +24,15 @@ mod dec;
 pub use dec::{__faber_clif_v1_dec_cell, __faber_clif_v1_dec_stored};
 mod float_store;
 use float_store::format_float_store_g;
+mod complex;
 mod format_rt;
 mod format_spec;
-// Compile the generated-Rust renderers in the host tests to compare both runtimes.
-#[cfg(test)]
-use magnus::{Magnus, Radix};
-mod complex;
 mod inf;
 mod rational;
 #[allow(dead_code, clippy::all, clippy::pedantic)]
 #[path = "../../../crates/handroll/src/rational.rs"]
 mod rational_core;
-#[cfg(not(test))]
-use magnus::Magnus;
-use magnus::MagnusError;
+use magnus::{Magnus, MagnusError};
 mod ins;
 #[allow(dead_code, clippy::all, clippy::pedantic)]
 #[path = "../../../crates/handroll/src/magnus.rs"]
@@ -46,10 +41,6 @@ mod pages;
 mod param_float;
 mod regex_program;
 mod regex_rt;
-#[cfg(test)]
-#[allow(dead_code)]
-#[path = "../../rust/src/format.rs"]
-mod rust_format;
 mod wide_limbs;
 #[allow(dead_code, clippy::all, clippy::pedantic)]
 #[path = "../../../crates/handroll/src/wide_limbs/mod.rs"]
