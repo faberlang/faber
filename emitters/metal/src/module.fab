@@ -1,7 +1,3 @@
-+++ toml
-locale = "en"
-
-+++ faber
 # Program and batched `--module` assembly for `faber-emit-metal`.
 #
 # Public import: import from "./module" let module_asm
