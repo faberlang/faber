@@ -1,0 +1,124 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:kir" let kir
+import from "norma:kir/program" let program
+import from "norma:kir/body" let body
+import from "norma:sexp" let sexp
+
+fn limits() → kir.KirLimits {
+    let sexp.Limits wl ← sexp.Limits { bytes = 65536, nodes = 8192, children = 8192, atom_bytes = 8192, depth = 128 }
+    return kir.KirLimits { wire = wl, sections = 4, target_bytes = 8192, target_depth = 16 }
+}
+
+fn wrap_program(string prog) → string {
+    let string desc ← «{"schema":1,"id":"metal","kind":"metal","subgroup_width":32,"max_workgroup":1024,"max_grid":[1,2,3],"shared_bytes":32768,"shared_banks":null,"shared_pad":0,"vector_width_bytes":16,"vector_align":"element","uniform_control_required":false,"fragments":[],"routines":[],"math_library":"metal-precise-fast","fill":{"grid_partial_cap":1024,"gemv_rows_per_workgroup":8},"max_private_bytes":null,"features":[]}»
+    let string quoted ← desc.replace("\\", "\\\\").replace(«"», «\"»)
+    return «(kir (object ("schema" (number 1)) ("program" §) ("target" (string "§"))))»(prog, quoted)
+}
+
+fn check_outcome(string doc) → string {
+    do {
+        let list<kir.DecodedProgram> decoded ← kir.decode_structural(doc ↦ list<b8>, limits())
+        kir.check(decoded, body.Limits { nodes = 200, depth = 32 })
+        return "ok"
+    }
+    catch err {
+        match err {
+            case Malformed let reason { return "malformed" }
+            case UnsupportedSchema let reason { return "schema" }
+            case LimitExceeded let reason { return "limit" }
+            case InvalidReference let reason { return "reference" }
+            case UnsupportedConstruct let reason { return "unsupported" }
+        }
+    }
+}
+
+fn buf_param(string name, string access) → string {
+    return «(object ("Buffer" (object ("name" (string "§")) ("elem" (object ("Value" (object ("Scalar" (string "F32")))))) ("access" (string "§")) ("align" (string "Element")))))»(name, access)
+}
+
+fn unit_launch() → string {
+    let string lit1 ← «(object ("Literal" (number 1)))»
+    return «(object ("grid" (array § § §)) ("workgroup" (array § § §)))»(lit1, lit1, lit1, lit1, lit1, lit1)
+}
+
+fn test_routine_decode_and_check() → void {
+    let string ext_m ← «(object ("Extent" (object ("buffer" (string "a")) ("axis" (number 0)))))»
+    let string lit64 ← «(object ("Literal" (number 64)))»
+    let string lit32 ← «(object ("Literal" (number 32)))»
+    let string op ← «(object ("Gemm" (object ("left" (string "a")) ("right" (string "b")) ("out" (string "c")) ("m" §) ("k" §) ("n" §))))»(ext_m, lit64, lit32)
+    let string params ← "(array § § §)"(buf_param("a", "Read"), buf_param("b", "Read"), buf_param("c", "Write"))
+    let string routine_ok ← «(object ("launch" §) ("span" (string "Replicate")) ("work" (object ("Routine" (object ("name" (string "gemm_s0")) ("params" §) ("op" §))))))»(unit_launch(), params, op)
+    let string routine_missing ← «(object ("launch" §) ("span" (string "Replicate")) ("work" (object ("Routine" (object ("name" (string "gemm_s0")) ("params" (array § §)) ("op" §))))))»(unit_launch(), buf_param("a", "Read"), buf_param("b", "Read"), op)
+    let string prog_ok ← «(object ("name" (string "matmul")) ("target" (string "metal")) ("tier" (string "Default")) ("determinism" (string "Bounded")) ("extent_map" (object ("entries" (array)))) ("scratch" (array)) ("selection" (null)) ("stages" (array §)))»(routine_ok)
+    let string prog_missing ← «(object ("name" (string "matmul")) ("target" (string "metal")) ("tier" (string "Default")) ("determinism" (string "Bounded")) ("extent_map" (object ("entries" (array)))) ("scratch" (array)) ("selection" (null)) ("stages" (array §)))»(routine_missing)
+
+    do {
+        let list<program.Program> decoded ← kir.decode_programs(wrap_program(prog_ok) ↦ list<b8>, limits())
+        assert decoded.length() ≡ 1
+        let program.Work w ← decoded[0].stages[0].work
+        assert w.kind ≡ "Routine" and w.name ≡ "gemm_s0"
+        assert w.params.length() ≡ 3
+        assert w.routine_op.kind ≡ "Gemm"
+        assert w.routine_op.left ≡ "a" and w.routine_op.right ≡ "b" and w.routine_op.out ≡ "c"
+        let program.MetadataSize m ← kir.decode_metadata_size(decoded[0].tree, w.routine_op.m)
+        let program.MetadataSize k ← kir.decode_metadata_size(decoded[0].tree, w.routine_op.k)
+        let program.MetadataSize n ← kir.decode_metadata_size(decoded[0].tree, w.routine_op.n)
+        assert m.kind ≡ "Extent" and m.buffer ≡ "a" and m.axis ≡ 0
+        assert k.kind ≡ "Literal" and k.literal ≡ "64"
+        assert n.kind ≡ "Literal" and n.literal ≡ "32"
+    }
+    catch err { panic "routine metadata decode failed" }
+
+    assert check_outcome(wrap_program(prog_ok)) ≡ "ok"
+    assert check_outcome(wrap_program(prog_missing)) ≡ "reference"
+    assert check_outcome("(kir-programs § §)"(wrap_program(prog_ok), wrap_program(prog_ok))) ≡ "reference"
+    assert check_outcome(wrap_program(prog_ok.replace(«"Gemm"», «"UnknownOp"»))) ≡ "malformed"
+}
+
+fn kernel_program(string body_wire, string shared_wire, string priv_wire, string scratch_wire) → string {
+    let string p ← buf_param("out", "Write")
+    let string stage ← «(object ("launch" §) ("span" (string "Replicate")) ("work" (object ("Kernel" (object ("name" (string "k")) ("domain" (string "Cooperative")) ("params" (array §)) ("signature" (array §)) ("assumptions" (array)) ("private" §) ("shared" §) ("body" §))))))»(unit_launch(), p, p, priv_wire, shared_wire, body_wire)
+    return wrap_program(«(object ("name" (string "p")) ("target" (string "metal")) ("tier" (string "Default")) ("determinism" (string "Bounded")) ("extent_map" (object ("entries" (array)))) ("scratch" §) ("selection" (null)) ("stages" (array §)))»(scratch_wire, stage))
+}
+
+fn test_scoped_statements_and_places() → void {
+    let string c0 ← «(object ("Const" (object ("Int" (object ("ty" (string "U32")) ("value" (string "0")))))))»
+    let string c4 ← «(object ("Const" (object ("Int" (object ("ty" (string "U32")) ("value" (string "4")))))))»
+    let string for_ok ← «(array (object ("For" (object ("var" (number 1)) ("from" §) ("to" §) ("step" (object ("Literal" (number 1)))) ("law" (null)) ("body" (array (object ("Let" (object ("var" (number 2)) ("value" (object ("Var" (number 1)))))))))))))»(c0, c4)
+    let string for_escape ← «(array (object ("For" (object ("var" (number 1)) ("from" §) ("to" §) ("step" (object ("Literal" (number 1)))) ("law" (null)) ("body" (array))))) (object ("Let" (object ("var" (number 2)) ("value" (object ("Var" (number 1))))))))»(c0, c4)
+    assert check_outcome(kernel_program(for_ok, "(array)", "(array)", "(array)")) ≡ "ok"
+    assert check_outcome(kernel_program(for_escape, "(array)", "(array)", "(array)")) ≡ "reference"
+
+    let string fold_ok ← «(array (object ("Fold" (object ("op" (string "Sum")) ("ty" (string "U32")) ("domain" (object ("count" (object ("Literal" (number 4)))) ("index" (number 3)) ("elem" (object ("Var" (number 3)))))) ("scope" (string "Serial")) ("order" (string "Target")) ("result" (number 4))))) (object ("Let" (object ("var" (number 5)) ("value" (object ("Var" (number 4))))))))»
+    let string scan_ok ← «(array (object ("Scan" (object ("op" (string "Sum")) ("total" (string "Inclusive")) ("domain" (object ("count" (object ("Literal" (number 4)))) ("index" (number 3)) ("elem" (object ("Var" (number 3)))))) ("order" (object ("Blocked" (object ("block" (object ("Literal" (number 4)))) ("carry_order" (string "Ascending")))))) ("output" (object ("Buffer" (object ("param" (string "out")) ("index" (object ("Var" (number 3))))))))))))»
+    let string atomic_ok ← «(array (object ("Atomic" (object ("op" (string "Add")) ("target" (object ("Buffer" (object ("param" (string "out")) ("index" §))))) ("value" §) ("expected" (null)) ("scope" (string "Workgroup")) ("order" (string "Relaxed")) ("result" (number 7))))) (object ("Let" (object ("var" (number 8)) ("value" (object ("Var" (number 7))))))))»(c0, c4)
+    assert check_outcome(kernel_program(fold_ok, "(array)", "(array)", "(array)")) ≡ "ok"
+    assert check_outcome(kernel_program(scan_ok, "(array)", "(array)", "(array)")) ≡ "ok"
+    assert check_outcome(kernel_program(atomic_ok, "(array)", "(array)", "(array)")) ≡ "ok"
+
+    let string shared_decl ← «(array (object ("name" (string "sh")) ("elem" (object ("Scalar" (string "U32")))) ("len" (object ("Literal" (number 4)))) ("stride" (null)) ("max_len" (null))))»
+    let string priv_decl ← «(array (object ("name" (string "pr")) ("elem" (object ("Scalar" (string "U32")))) ("len" (object ("Literal" (number 4)))) ("max_len" (null)) ("init" (null))))»
+    let string scratch_decl ← «(array (object ("name" (string "sc")) ("elem" (object ("Scalar" (string "U32")))) ("len" (object ("Literal" (number 4)))) ("init" (string "Zero"))))»
+    let string store_sh ← «(array (object ("Store" (object ("target" (object ("Shared" (object ("array" (string "sh")) ("index" §))))) ("value" §) ("width" (string "W1")) ("policy" (string "Plain"))))))»(c0, c4)
+    let string store_pr ← «(array (object ("Store" (object ("target" (object ("Private" (object ("array" (string "pr")) ("index" §))))) ("value" §) ("width" (string "W1")) ("policy" (string "Plain"))))))»(c0, c4)
+    let string store_sc ← «(array (object ("Store" (object ("target" (object ("Scratch" (object ("name" (string "sc")) ("index" §))))) ("value" §) ("width" (string "W1")) ("policy" (string "Plain"))))))»(c0, c4)
+    assert check_outcome(kernel_program(store_sh, shared_decl, "(array)", "(array)")) ≡ "ok"
+    assert check_outcome(kernel_program(store_sh, "(array)", "(array)", "(array)")) ≡ "reference"
+    assert check_outcome(kernel_program(store_pr, "(array)", priv_decl, "(array)")) ≡ "ok"
+    assert check_outcome(kernel_program(store_pr, "(array)", "(array)", "(array)")) ≡ "reference"
+    assert check_outcome(kernel_program(store_sc, "(array)", "(array)", scratch_decl)) ≡ "ok"
+    assert check_outcome(kernel_program(store_sc, "(array)", "(array)", "(array)")) ≡ "reference"
+}
+
+main {
+    test_routine_decode_and_check()
+    test_scoped_statements_and_places()
+}
+
++++ text stdout

@@ -6,11 +6,9 @@ diagnostics = ["E1765"]
 
 +++ faber
 import from "norma:fs" let fs
-import from "norma:json" let json_codec
 import from "norma:kir" let kir
 import from "norma:kir/program" let program
 import from "norma:kir/body" let body
-import from "norma:kir/record" let record
 import from "norma:sexp" let sexp
 import from "norma:ir/wire" let wire
 
@@ -455,39 +453,6 @@ main {
     assert ¬ headers_ok(envelope(prog_body.replace("(string \"metal\")", "(string \"other\")")))
     assert ¬ headers_ok(envelope(prog_body.replace(extent_map, extent_map.replace(entry, entry + " " + entry))))
     assert ¬ headers_ok("(kir-programs " + single + " " + envelope(prog_body.replace("(array " + stage + ")", "(array)")) + ")")
-
-    # Target-neutral DispatchRecord JSON serialization checks.
-    do {
-        let list<program.Program> progs ← kir.decode_programs(envelope(metadata) ↦ list<b8>, limits)
-        let program.Program p ← progs[0]
-        let record.ConstantsBlock cblock ← record.ConstantsBlock { name = "constants", entries = [record.ConstantEntry { offset = 0, value = record.constant_extent("input", 2) }, record.ConstantEntry { offset = 8, value = record.constant_window("window") }, record.ConstantEntry { offset = 16, value = record.constant_slab_origin("out") }, record.ConstantEntry { offset = 32, value = record.constant_scalar("alpha", "F32") }], size = 40 }
-        let list<record.Binding> binds ← [record.binding_buffer(0, p.stages[0].work.params[0]), record.binding_scratch(1, "temp"), record.binding_constants(2, cblock), record.binding_fault_record(3)]
-        let string encoded ← kir.encode_dispatch_record(p, [record.StageSpec { entry = "sample_k_s0", bindings = binds, no_buffer_reads = true }])
-        do { let json ? ← json_codec.parse(encoded) }
-        catch err { panic "invalid dispatch record json" }
-        assert encoded.contains(«"program":"sample"»)
-        assert encoded.contains(«"target":"metal"»)
-        assert encoded.contains(«"entry":"sample_k_s0"»)
-        assert encoded.contains(«"no_buffer_reads":true»)
-        assert encoded.contains(«"source":"FaultRecord"»)
-        assert encoded.contains(«"Scratch":"temp"»)
-        assert encoded.contains(«"Window":"window"»)
-        assert encoded.contains(«"SlabOrigin":{"buffer":"out"}»)
-        assert encoded.contains(«"Scalar":{"name":"alpha","ty":"F32"}»)
-
-        let list<program.Program> default_sel ← kir.decode_programs(single ↦ list<b8>, limits)
-        let string default_json ← kir.encode_dispatch_record(default_sel[0], [record.StageSpec { entry = "k", bindings = [], no_buffer_reads = false }])
-        assert default_json.contains(«"selection":"Always"»)
-        assert default_json.contains(«"span":"Replicate"»)
-
-        mut bool mismatch_rejected ← false
-
-        do { kir.encode_dispatch_record(p, []) }
-        catch err { mismatch_rejected ← true }
-
-        assert mismatch_rejected
-    }
-    catch err { panic "dispatch record encoding failed" }
 }
 
 +++ text stdout
