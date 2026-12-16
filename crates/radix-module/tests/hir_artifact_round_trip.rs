@@ -345,3 +345,44 @@ probandum "end parity" {
         "presentation block_ends must match blocks carrying an authored end",
     );
 }
+
+#[test]
+fn answer_and_call_route_text_round_trips_through_fhir() {
+    let source = concat!(
+        "+++ toml\n",
+        "locale = \"en\"\n",
+        "[routes]\n",
+        "salutatio = \"@demo/salutatio\"\n",
+        "host = \"@demo/host\"\n",
+        "+++ faber\n",
+        "answer 'salutatio:saluta' (string name) → string {\n",
+        "    return \"salve, \" + name\n",
+        "}\n",
+        "answer 'host:time' () external → string\n",
+        "main {\n",
+        "    let string reply ← call 'salutatio:saluta' (\"munde\") ↦ string\n",
+        "    let string ? ← reply\n",
+        "}\n",
+    );
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirFhir)
+            .with_dev_locale_root(),
+    );
+    let unit = analyze_source(&session, "answer-decl.fab", source, AnalyzeRequest::default())
+        .expect("answer/call program should analyze");
+
+    let artifact = radix_module::hir::serialize::from_analyzed(&unit, "answer-sha256", "answer-decl.fab");
+    let text = radix_hir_fhir::encode_sexp(&artifact).expect("FHIR text serialization should succeed");
+    let loaded = radix_module::hir::artifact::load_hir_sexp(&text).expect("answer/call FHIR artifact should load");
+
+    assert!(
+        loaded
+            .presentation
+            .exprs
+            .payloads
+            .iter()
+            .any(|p| matches!(p, radix_hir::HirExprPayload::RouteText(_))),
+        "decoded FHIR artifact must preserve RouteText presentation payload",
+    );
+}
