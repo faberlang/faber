@@ -26,10 +26,10 @@ fn ordinary(channel source) → int {
 }
 
 main {
-    console.out ⇇ "§\n"( narrow(call 'numbers:float-or-text' (128)))
-    console.out ⇇ "§\n"( narrow(call 'numbers:float-or-text' (126)))
-    console.out ⇇ "§\n"( narrow(call 'numbers:float-or-text' (-1)))
-    console.out ⇇ "§\n"( ordinary(call 'numbers:float-or-text' (300)))
+    console.out ⇇ "§\n"( narrow(open 'numbers:float-or-text' (128)))
+    console.out ⇇ "§\n"( narrow(open 'numbers:float-or-text' (126)))
+    console.out ⇇ "§\n"( narrow(open 'numbers:float-or-text' (-1)))
+    console.out ⇇ "§\n"( ordinary(open 'numbers:float-or-text' (300)))
 }
 
 +++ text stdout

@@ -48,6 +48,8 @@ mod family_record_variant_clif_test;
 mod optional_nested_shared_clif_test;
 
 #[cfg(feature = "hir-faber")]
+mod open_and_direct_call_test;
+#[cfg(feature = "hir-faber")]
 mod preserve_surface;
 #[cfg(feature = "hir-faber")]
 mod tacet_literal_roundtrip_test;

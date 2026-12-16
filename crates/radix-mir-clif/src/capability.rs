@@ -1302,7 +1302,17 @@ impl<'a> ClifCapability<'a> {
                 Type::Array(element) | Type::BoundedArray { element, .. } => {
                     self.sermo_list_element_supported(*element)
                 }
-                _ => false,
+                _ => {
+                    self.type_gap(conversion.target_ty).is_none()
+                        && matches!(
+                            crate::lower::rep_of(self.types, conversion.target_ty),
+                            Ok(crate::lower::Rep::Opt
+                                | crate::lower::Rep::Record
+                                | crate::lower::Rep::Map
+                                | crate::lower::Rep::Set
+                                | crate::lower::Rep::Tuple)
+                        )
+                }
             }
     }
 

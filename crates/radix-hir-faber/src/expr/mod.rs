@@ -543,7 +543,11 @@ impl super::FaberCodegen<'_> {
                     .expr_surface
                     .route_text(expr.id)
                     .unwrap_or(*route);
-                self.write_ad_expr(display_route, opener.as_deref(), env, writer);
+                let is_open = self
+                    .presentation
+                    .expr_surface
+                    .has_flag(expr.id, ExprWitnessFlags::GLYPH);
+                self.write_ad_expr(is_open, display_route, opener.as_deref(), env, writer);
             }
             HirExpressionKind::TypeCheck {
                 positive,

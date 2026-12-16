@@ -403,6 +403,21 @@ impl crate::FaberCodegen<'_> {
         let _arm_frame =
             radix_codegen_shared::conversio_arm::conversio_arm_begin(spec.source.ty, Some(ty));
 
+        if spec.params.is_empty()
+            && matches!(spec.source.kind, HirExpressionKind::Route { .. })
+            && self
+                .presentation
+                .expr_surface
+                .has_flag(spec.owner, crate::state::ExprWitnessFlags::GLYPH)
+        {
+            self.write_expr_prec_env(spec.source, 10, env, writer);
+            if let Some(recovery) = spec.recovery {
+                writer.write(" ⊥ ");
+                self.write_expr_prec_env(recovery, 11, env, writer);
+            }
+            return;
+        }
+
         // Operand precedence matches the parser: `↦` binds tighter than shift/bitwise/comparison
         // but looser than additive; `⊥` default binds at unary strength.
         self.write_expr_prec_env(spec.source, 10, env, writer);

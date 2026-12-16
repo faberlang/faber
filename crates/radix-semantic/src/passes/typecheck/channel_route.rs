@@ -250,7 +250,7 @@ impl TypeChecker<'_> {
     }
 
     /// Emit a route diagnostic with the route's spelling as a named argument.
-    fn ad_route_error(
+    pub(super) fn ad_route_error(
         &mut self,
         id: radix_diagnostics::DiagnosticId,
         route: Symbol,

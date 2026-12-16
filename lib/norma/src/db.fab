@@ -121,7 +121,7 @@ class Connection {
     fn begin(string mode coalesce "Deferred") → Transaction ⇥ DbFault {
         let int connection ← self.native_id("db:begin")
         let list<value> args ← [connection ↦ value, mode ↦ value]
-        let channel token ← call 'db:begin' (args)
+        let channel token ← open 'db:begin' (args)
         verify(token, "Transaction", "db:begin")
         return Transaction { lease ← token, connection ← self }
     }
@@ -129,7 +129,7 @@ class Connection {
     fn prepare(string sql) → PreparedWrite ⇥ DbFault {
         let int connection ← self.native_id("db:prepare")
         let list<value> args ← [connection ↦ value, 0 ↦ value, sql ↦ value]
-        let channel token ← call 'db:prepare' (args)
+        let channel token ← open 'db:prepare' (args)
         verify(token, "PreparedWrite", "db:prepare")
         return PreparedWrite { lease ← token, connection ← self, transaction ← null }
     }
@@ -211,7 +211,7 @@ class Transaction {
         let int connection ← self.connection.native_id("db:prepare")
         let int owner ← self.native_id("db:prepare")
         let list<value> args ← [connection ↦ value, owner ↦ value, sql ↦ value]
-        let channel token ← call 'db:prepare' (args)
+        let channel token ← open 'db:prepare' (args)
         verify(token, "PreparedWrite", "db:prepare")
         return PreparedWrite { lease ← token, connection ← self.connection, transaction ← self }
     }
@@ -272,7 +272,7 @@ class PreparedWrite {
 
 @ public
 fn open(string path) → Connection ⇥ DbFault {
-    let channel lease ← call 'db:open' (path)
+    let channel lease ← open 'db:open' (path)
     verify(lease, "Connection", "db:open")
     return Connection { lease ← lease }
 }

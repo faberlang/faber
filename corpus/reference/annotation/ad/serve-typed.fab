@@ -2,11 +2,11 @@
 embed = true
 term = "ad"
 kind = "annotation"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "redde_stmt", "incipit_stmt", "fixum_decl", "ad_expr", "ad_opener", "conversio_expr", "call_expr", "call_suffix", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "redde_stmt", "incipit_stmt", "fixum_decl", "aperi_expr", "ad_opener", "conversio_expr", "call_expr", "call_suffix", "member_suffix", "expression", "literal", "nota_stmt"]
 category = "endpoint"
 canonical = true
-summary = "A call to a Faber-served route is a typed conversation channel<O, R>: the opener and every reply are checked against the handler."
-syntax = "let channel<O, R> s ← call 'prefix:name' (o)"
+summary = "Opening a Faber-served route returns a typed conversation channel<O, R>, while calling it directly returns R."
+syntax = "let channel<O, R> s ← open 'prefix:name' (o)"
 related = ["ad", "sermo", "tuus", "conversio"]
 locale = "en"
 
@@ -52,12 +52,12 @@ fn greeting() → string {
 }
 
 main {
-    let _ s ← call 'numeri:twice' (21)
+    let _ s ← open 'numeri:twice' (21)
     let int doubled ← s ↦ int
     console.out ⇇ "§\n"(doubled)
-    let channel<none, string> g ← call 'salutatio:greeting'
+    let channel<none, string> g ← open 'salutatio:greeting'
     console.out ⇇ "§\n"(g ↦ string)
-    let channel<int, int> t ← call 'numeri:twice' (5)
+    let channel<int, int> t ← open 'numeri:twice' (5)
     let channel loose ← t
     console.out ⇇ "§\n"(loose ↦ int)
 }

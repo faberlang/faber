@@ -24,11 +24,11 @@ main {
     mut map<int, string> m ← empty
     m[9] ← "nine"
     m[5] ← "five"
-    let string result ← call 'collections:int-key-lookup' (m) ↦ string
+    let string result ← call 'collections:int-key-lookup' (m)
     assert result ≡ "nine"
 
     let list<int> xs ← [10, 20, 12]
-    let channel s ← call 'collections:stream-ints' (xs)
+    let channel s ← open 'collections:stream-ints' (xs)
     let receive<int> incoming ← s.receive<int>()
     mut int total ← 0
 

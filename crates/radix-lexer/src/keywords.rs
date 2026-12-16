@@ -1231,6 +1231,8 @@ pub enum KeywordId {
     Responsum,
     /// Canonical registry key `externa`.
     Externa,
+    /// Canonical registry key `aperi` (en `open`): channel-handle route opener.
+    Aperi,
     /// Canonical registry key `ad`.
     Ad,
     /// Canonical registry key `ab`.
@@ -1443,7 +1445,7 @@ pub enum KeywordId {
 
 impl KeywordId {
     /// Every canonical keyword identity in [`KEYWORD_SPECS`] declaration order.
-    pub const ALL: [Self; 234] = [
+    pub const ALL: [Self; 235] = [
         Self::Discretio,
         Self::Fixum,
         Self::Functio,
@@ -1574,6 +1576,7 @@ impl KeywordId {
         Self::Incipit,
         Self::Responsum,
         Self::Externa,
+        Self::Aperi,
         Self::Ad,
         Self::Ab,
         Self::Retro,
@@ -1832,6 +1835,7 @@ impl KeywordId {
             Self::Incipit => "incipit",
             Self::Responsum => "responsum",
             Self::Externa => "externa",
+            Self::Aperi => "aperi",
             Self::Ad => "ad",
             Self::Ab => "ab",
             Self::Retro => "retro",
@@ -3190,6 +3194,13 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         text: "externa",
         token_kind: None,
         scope: KeywordScope::Contextual(DECLARATION_MARKER),
+        category: KeywordKind::Endpoint,
+    },
+    KeywordSpec {
+        id: KeywordId::Aperi,
+        text: "aperi",
+        token_kind: None,
+        scope: KeywordScope::Contextual(ROUTE_EXPRESSION),
         category: KeywordKind::Endpoint,
     },
     KeywordSpec {

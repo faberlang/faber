@@ -125,6 +125,7 @@ vide = "vide"
 argumenta = "argumenta"
 incipit = "incipit"
 ad = "ad"
+aperi = "aperi"
 responsum = "responsum"
 externa = "externa"
 de = "de"
@@ -8615,3 +8616,7 @@ help = "scribe functionem anonymam `functio (...)`"
 [diagnostics.E1962]
 message = "clausura consilium genericum limitis tensoris capere non potest"
 help = "limitem tensoris extra clausuram resolve aut consilio concreto intra clausuram utere"
+
+[diagnostics.E1963]
+message = "`{ad}` in via generatrice `{route}` adhiberi non potest"
+help = "aperi sermonem fluentem per `{aperi} '{route}'`"

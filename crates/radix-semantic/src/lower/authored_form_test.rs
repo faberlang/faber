@@ -398,13 +398,13 @@ fn stream_authored_head_is_named() {
     // erases only the applied semantic witness to the bare carrier `sermo`,
     // canonicalizing the children instead of dropping them.
     let source = concat!(
-        "@ answer 'salutatio:greeting'\n",
+        "@ answer '@demo/salutatio:greeting'\n",
         "fn greeting() → string {\n",
         "    return \"salve\"\n",
         "}\n",
         "\n",
         "main {\n",
-        "    let channel<none, string> g ← call 'salutatio:greeting'\n",
+        "    let channel<none, string> g ← open '@demo/salutatio:greeting'\n",
         "    let channel loose ← g\n",
         "}\n",
     );
@@ -473,13 +473,13 @@ fn stream_authored_head_is_named() {
 #[test]
 fn typed_stream_annotation_keeps_its_authored_children() {
     let fixture = analyze_ok_la(concat!(
-        "@ ad 'numeri:twice'\n",
+        "@ ad '@demo/numeri:twice'\n",
         "functio twice(numerus n) → numerus {\n",
         "    redde n * 2\n",
         "}\n",
         "\n",
         "incipit {\n",
-        "    sit sermo<numerus, numerus> t ← ad 'numeri:twice' (5)\n",
+        "    sit sermo<numerus, numerus> t ← aperi '@demo/numeri:twice' (5)\n",
         "    sit sermo loose ← t\n",
         "}\n"
     ));

@@ -212,7 +212,7 @@ impl TypeChecker<'_> {
             ErrorSink::Function(ty) | ErrorSink::Local(ty) => ty,
             ErrorSink::Trap { hole: var, .. } => self.trap_sink_type(var),
         }) else {
-            if external_route {
+            if external_route || (faber_served && external_error.is_some()) {
                 self.reject_unhandled_conversion(source_ty, target_resolved, span);
             }
             return;

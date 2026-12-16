@@ -2040,3 +2040,4 @@ E1959	RouteNamespaceRequired	Error	SEM018	route_namespace_required	active
 E1960	AnswerOverrideSignatureMismatch	Error	SEM006	answer_override_signature_mismatch	active
 E1961	ClosureHeadRetired	Error	PARSE030	closure_head_retired	active
 E1962	TensorEdgePolicyCapture	Error	SEM011	tensor_edge_policy_capture	active
+E1963	CallGeneratorRouteRequiresOpen	Error	SEM006	call_generator_route_requires_open	active

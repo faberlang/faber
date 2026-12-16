@@ -27,5 +27,5 @@ functio lege(sermo s) → textus {
 
 @ publica
 functio testa() → vacuum {
-    console.out ⇇ "§\n"(lege(ad 'x:y' ("a")))
+    console.out ⇇ "§\n"(lege(aperi 'x:y' ("a")))
 }

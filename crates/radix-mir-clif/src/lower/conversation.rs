@@ -54,6 +54,7 @@ impl FunctionLower<'_, '_> {
             Strs,
             List(i64),
             Valor,
+            Boxed(Rep),
             Instant,
         }
         let types = self.state.input.types;
@@ -120,12 +121,16 @@ impl FunctionLower<'_, '_> {
                     }
                 }
             }
-            _ => {
-                return Err(crate::lower::decline_not_yet!(
-                    "sermo_materialization_target",
-                    "sermo materialization target"
-                ));
-            }
+            _ => match super::rep_of(types, conversion.target_ty)? {
+                Rep::Opt => Reply::Valor,
+                rep @ (Rep::Record | Rep::Map | Rep::Set | Rep::Tuple) => Reply::Boxed(rep),
+                _ => {
+                    return Err(crate::lower::decline_not_yet!(
+                        "sermo_materialization_target",
+                        "sermo materialization target"
+                    ));
+                }
+            },
         };
         let (handle, _rep) = self.scalar(argument)?;
         let region = self.recovery_region(conversion);
@@ -245,6 +250,18 @@ impl FunctionLower<'_, '_> {
                 (
                     self.call_runtime(&abi::SERMO_MATERIALIZE_VALOR, &[handle, fallback])?,
                     Rep::Opt,
+                )
+            }
+            Reply::Boxed(box_rep) => {
+                let default = self.builder.ins().iconst(types::I64, 0);
+                let fallback = self.sermo_fallback(conversion, default)?;
+                let null_box = self.builder.ins().iconst(types::I64, 0);
+                let boxed = self
+                    .call_runtime(&abi::SERMO_MATERIALIZE_VALOR, &[handle, null_box])?
+                    .ok_or_else(|| Decline::new("sermo materialize valor"))?;
+                (
+                    self.call_runtime(&abi::OPT_BITS_OR, &[boxed, fallback])?,
+                    box_rep,
                 )
             }
             Reply::Instant => {

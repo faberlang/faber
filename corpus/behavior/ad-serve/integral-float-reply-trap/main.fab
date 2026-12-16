@@ -24,7 +24,7 @@ fn narrow(channel source) → i8 {
 }
 
 main {
-    console.out ⇇ "§\n"(narrow(call 'numbers:float' (128)))
+    console.out ⇇ "§\n"(narrow(open 'numbers:float' (128)))
 }
 
 +++ text stdout
