@@ -5,6 +5,8 @@
 //! mirror. The managed layout uses versioned binaries and a relative active symlink:
 //!
 //! ```text
+//! <prefix>/bin/faber-danger-zone-123456789abc
+//! <prefix>/bin/faber-danger-zone -> faber-danger-zone-123456789abc
 //! <prefix>/bin/faber-edge-a1b2c3d4e5f6
 //! <prefix>/bin/faber-edge-998877665544
 //! <prefix>/bin/faber-edge -> faber-edge-a1b2c3d4e5f6
@@ -16,12 +18,13 @@
 //! Without a prefix, directory resolution requires a sibling `faber` symlink beside the running
 //! executable; an explicit prefix selects its `bin` subdirectory without that check. Release-list
 //! selection ignores drafts/prereleases and compares semver within a bounded page scan. An exact
-//! version bypasses discovery; an existing versioned file is reused without re-verification. Edge
-//! mode (`--edge`) targets the rolling `faber-edge` prerelease tag, verifies archive and provenance
-//! digests before saving each distinct build as `faber-edge-<sha256-12>` and updating the relative
-//! `faber-edge` symlink atomically, and skips downloading when the matching `faber-edge-<sha256-12>`
-//! binary is already present locally (matching `binarySha256`). Earlier edge downloads remain on
-//! disk so the `faber-edge` symlink can be flipped back locally if a newer edge build breaks.
+//! version bypasses discovery; an existing versioned file is reused without re-verification.
+//! Rolling modes (`--edge` for corpus-verified `faber-edge`, `--danger-zone` for unverified hourly
+//! `faber-danger-zone`) target their rolling prerelease tag, verify archive and provenance digests
+//! before saving each distinct build as `faber-<channel>-<sha256-12>` and updating the relative
+//! `faber-<channel>` symlink atomically, and skip downloading when the matching cached binary is
+//! already present locally (matching `binarySha256`). Earlier rolling downloads remain on disk so
+//! the channel symlink can be flipped back locally if a newer build breaks.
 //!
 //! New assets are buffered, their SHA-256 is compared to the companion checksum before any install
 //! writes, and only the archive's regular `bin/faber` member is extracted. The checksum is an
@@ -109,17 +112,105 @@ impl std::ops::Deref for UpdateError {
 const RELEASES_REPO: &str = "faberlang/releases";
 /// GitHub release list endpoint for the public release repository.
 const RELEASES_API: &str = "https://api.github.com/repos/faberlang/releases/releases";
-/// Release tag for rolling builds of `main` in `RELEASES_REPO`.
+/// Release tag for corpus-verified rolling builds of `main` in `RELEASES_REPO`.
 const EDGE_TAG: &str = "faber-edge";
+/// Release tag for unverified hourly rolling builds of `main` in `RELEASES_REPO`.
+const DANGER_ZONE_TAG: &str = "faber-danger-zone";
 /// GitHub single-tag release endpoint for the rolling edge channel.
 const EDGE_RELEASE_API: &str =
     "https://api.github.com/repos/faberlang/releases/releases/tags/faber-edge";
+/// GitHub single-tag release endpoint for the rolling danger-zone channel.
+const DANGER_ZONE_RELEASE_API: &str =
+    "https://api.github.com/repos/faberlang/releases/releases/tags/faber-danger-zone";
 /// Managed symlink (or legacy regular file) name for the rolling edge slot inside `<prefix>/bin`.
 pub(crate) const EDGE_BINARY_NAME: &str = "faber-edge";
+/// Managed symlink name for the rolling danger-zone slot inside `<prefix>/bin`.
+pub(crate) const DANGER_ZONE_BINARY_NAME: &str = "faber-danger-zone";
 /// Filename prefix for locally cached edge binaries (`faber-edge-<sha256-12>`).
 const EDGE_HASH_PREFIX: &str = "faber-edge-";
-/// Number of lowercase hex characters from `binarySha256` appended to cached edge filenames.
+/// Filename prefix for locally cached danger-zone binaries (`faber-danger-zone-<sha256-12>`).
+const DANGER_ZONE_HASH_PREFIX: &str = "faber-danger-zone-";
+/// Number of lowercase hex characters from `binarySha256` appended to cached rolling filenames.
 pub(crate) const EDGE_HASH_LEN: usize = 12;
+
+/// Rolling prerelease channel managed by `faber update`, `faber uninstall`, and `faber versions`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RollingChannel {
+    /// Corpus-verified rolling build of `main` (`faber-edge`).
+    Edge,
+    /// Unverified hourly rolling build of `main` (`faber-danger-zone`).
+    DangerZone,
+}
+
+impl RollingChannel {
+    /// All recognized rolling channels in `faber versions` display order.
+    pub(crate) const ALL: [Self; 2] = [Self::Edge, Self::DangerZone];
+
+    /// CLI flag selecting this rolling channel.
+    pub(crate) const fn flag(self) -> &'static str {
+        match self {
+            Self::Edge => "--edge",
+            Self::DangerZone => "--danger-zone",
+        }
+    }
+
+    /// Short human label used in status lines and `faber versions`.
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Edge => "edge",
+            Self::DangerZone => "danger-zone",
+        }
+    }
+
+    /// GitHub release tag inside `faberlang/releases`.
+    pub(crate) const fn release_tag(self) -> &'static str {
+        match self {
+            Self::Edge => EDGE_TAG,
+            Self::DangerZone => DANGER_ZONE_TAG,
+        }
+    }
+
+    /// GitHub single-tag release API endpoint.
+    pub(crate) const fn release_api_url(self) -> &'static str {
+        match self {
+            Self::Edge => EDGE_RELEASE_API,
+            Self::DangerZone => DANGER_ZONE_RELEASE_API,
+        }
+    }
+
+    /// Managed symlink basename inside `<prefix>/bin`.
+    pub(crate) const fn binary_name(self) -> &'static str {
+        match self {
+            Self::Edge => EDGE_BINARY_NAME,
+            Self::DangerZone => DANGER_ZONE_BINARY_NAME,
+        }
+    }
+
+    /// Filename prefix for cached hashed builds (`faber-<channel>-<sha256-12>`).
+    pub(crate) const fn hash_prefix(self) -> &'static str {
+        match self {
+            Self::Edge => EDGE_HASH_PREFIX,
+            Self::DangerZone => DANGER_ZONE_HASH_PREFIX,
+        }
+    }
+
+    /// Per-platform metadata filename prefix (`<prefix><triple>.json`).
+    pub(crate) const fn metadata_prefix(self) -> &'static str {
+        match self {
+            Self::Edge => "edge-",
+            Self::DangerZone => "danger-zone-",
+        }
+    }
+
+    /// Temporary symlink filename used for atomic replacement of the channel link.
+    #[cfg(unix)]
+    const fn staged_link_name(self) -> &'static str {
+        match self {
+            Self::Edge => ".faber-edge.link.tmp",
+            Self::DangerZone => ".faber-danger-zone.link.tmp",
+        }
+    }
+}
 /// Download base for a release tag (`<base>/<tag>/<asset>`).
 const DOWNLOAD_BASE: &str = "https://github.com/faberlang/releases/releases/download";
 /// Release tags for this component start with this prefix.
@@ -133,26 +224,35 @@ const MAX_DOWNLOAD_BYTES: usize = 256 << 20;
 
 /// Command-line policy for release checking or installation.
 ///
-/// Clap rejects `check` with `version` and `edge` with `version`; direct Rust construction does
-/// not enforce those conflicts. Check mode ignores all install/mirror options. Otherwise the
-/// handler resolves a release (or the rolling `faber-edge` build when `--edge` is set), selects a
-/// supported host triple, stages missing or updated binaries, and switches the active link.
-/// In-place activation is not based on which version is newest: an exact version can intentionally
-/// roll back, and already-installed semver binaries are trusted by path rather than checked again.
+/// Clap rejects `check` with `version` and mutually exclusive channel selectors (`edge`,
+/// `danger_zone`, `version`); direct Rust construction does not enforce those conflicts. Check
+/// mode ignores all install/mirror options. Otherwise the handler resolves a release (or the
+/// rolling `faber-edge` / `faber-danger-zone` build when `--edge` or `--danger-zone` is set),
+/// selects a supported host triple, stages missing or updated binaries, and switches the active
+/// link. In-place activation is not based on which version is newest: an exact version can
+/// intentionally roll back, and already-installed semver binaries are trusted by path rather than
+/// checked again.
 #[derive(Args, Debug)]
 pub struct UpdateArgs {
-    /// Report whether a newer public release (or newer edge build with `--edge`) exists; do not
-    /// install. Uses the running binary's build version (or embedded commit for `--edge`) and the
-    /// public release API, not the active symlink.
+    /// Report whether a newer public release (or newer rolling build with `--edge` /
+    /// `--danger-zone`) exists; do not install. Uses the running binary's build version (or
+    /// embedded commit for rolling channels) and the public release API, not the active symlink.
     #[arg(long, conflicts_with = "version")]
     pub check: bool,
 
-    /// Install the latest rolling `faber-edge` prerelease (newest build of `main`, rebuilt
-    /// roughly every 30 minutes on macOS and hourly on Linux) into the `faber-edge` slot.
+    /// Install the latest corpus-verified rolling `faber-edge` prerelease (promoted from hourly
+    /// `main` builds once lean corpus and native emitter checks pass) into the `faber-edge` slot.
     /// Combined with `--check`, compares the running binary's embedded build commit against the
     /// latest edge build for this platform.
-    #[arg(long, conflicts_with = "version")]
+    #[arg(long, conflicts_with_all = ["version", "danger_zone"])]
     pub edge: bool,
+
+    /// Install the latest unverified hourly `faber-danger-zone` prerelease (newest raw hourly
+    /// build of `main`, ahead of corpus verification) into the `faber-danger-zone` slot.
+    /// Combined with `--check`, compares the running binary's embedded build commit against the
+    /// latest danger-zone build for this platform.
+    #[arg(long = "danger-zone", conflicts_with_all = ["version", "edge"])]
+    pub danger_zone: bool,
 
     /// Install this exact semver version, including switching versions or rolling back. `None`
     /// selects the newest stable release visible in the bounded public release-list scan. Supplied
@@ -161,16 +261,17 @@ pub struct UpdateArgs {
     pub version: Option<String>,
 
     /// Release asset base URL or directory (default: the public release host). `None` uses GitHub
-    /// downloads; `<base>/faber-v<version>/<asset>` (or `<base>/faber-edge/<asset>` with `--edge`)
-    /// is appended. This changes asset retrieval only, not latest-release discovery or check mode.
-    /// HTTP mirror requests receive the configured GitHub token as well, so callers must trust the
-    /// destination before supplying it.
+    /// downloads; `<base>/faber-v<version>/<asset>` (or `<base>/faber-edge/<asset>` /
+    /// `<base>/faber-danger-zone/<asset>` for rolling channels) is appended. This changes asset
+    /// retrieval only, not latest-release discovery or check mode. HTTP mirror requests receive
+    /// the configured GitHub token as well, so callers must trust the destination before supplying
+    /// it.
     #[arg(long = "base-url", value_name = "URL")]
     pub base_url: Option<String>,
 
-    /// Install prefix; `faber-<version>`, `faber-edge`, and the `faber` symlink live under
-    /// `<PREFIX>/bin`. `None` uses the running executable's parent only if a sibling `faber`
-    /// symlink is present; it does not guess a prefix for an unmanaged binary.
+    /// Install prefix; `faber-<version>`, `faber-edge`, `faber-danger-zone`, and the `faber`
+    /// symlink live under `<PREFIX>/bin`. `None` uses the running executable's parent only if a
+    /// sibling `faber` symlink is present; it does not guess a prefix for an unmanaged binary.
     #[arg(long, value_name = "DIR")]
     pub prefix: Option<PathBuf>,
 
@@ -188,28 +289,49 @@ pub struct UpdateArgs {
     pub no_emitters: bool,
 }
 
+impl UpdateArgs {
+    /// Return the selected rolling channel, if `--edge` or `--danger-zone` is set.
+    pub(crate) const fn rolling_channel(&self) -> Option<RollingChannel> {
+        if self.danger_zone {
+            Some(RollingChannel::DangerZone)
+        } else if self.edge {
+            Some(RollingChannel::Edge)
+        } else {
+            None
+        }
+    }
+}
+
 /// Selection and location of managed binaries to remove.
 ///
-/// Clap rejects conflicting selectors (`all`, `edge`, `version`). With none supplied, the active
-/// symlink's managed target (`faber-<semver>` or `faber-edge`) is selected; removal does not
-/// automatically activate another remaining version.
+/// Clap rejects conflicting selectors (`all`, `edge`, `danger_zone`, `version`). With none
+/// supplied, the active symlink's managed target (`faber-<semver>`, `faber-edge`, or
+/// `faber-danger-zone`) is selected; removal does not automatically activate another remaining
+/// version.
 #[derive(Args, Debug)]
 pub struct UninstallArgs {
-    /// Remove one exact semver version; `None` selects the active version unless `all` or `edge`
-    /// is set. An already missing versioned file is reported but not treated as an error.
+    /// Remove one exact semver version; `None` selects the active version unless `all`, `edge`,
+    /// or `danger_zone` is set. An already missing versioned file is reported but not treated as
+    /// an error.
     #[arg(long, value_name = "VERSION")]
     pub version: Option<String>,
 
     /// Remove the installed rolling `faber-edge` symlink and all cached `faber-edge-<hash>`
     /// binaries (and unlink `bin/faber` when active). Already-missing edge files are reported
     /// without failing.
-    #[arg(long, conflicts_with_all = ["version", "all"])]
+    #[arg(long, conflicts_with_all = ["version", "all", "danger_zone"])]
     pub edge: bool,
 
-    /// Remove all recognized managed binaries (`faber-<semver>`, `faber-edge`, and cached
-    /// `faber-edge-<hash>` builds) and the `faber` symlink. Leaves an ordinary file named `faber`
-    /// alone. Direct Rust construction with multiple selectors gives `all` precedence, though clap
-    /// rejects those combinations.
+    /// Remove the installed rolling `faber-danger-zone` symlink and all cached
+    /// `faber-danger-zone-<hash>` binaries (and unlink `bin/faber` when active). Already-missing
+    /// danger-zone files are reported without failing.
+    #[arg(long = "danger-zone", conflicts_with_all = ["version", "all", "edge"])]
+    pub danger_zone: bool,
+
+    /// Remove all recognized managed binaries (`faber-<semver>`, `faber-edge`,
+    /// `faber-danger-zone`, and cached rolling builds) and the `faber` symlink. Leaves an ordinary
+    /// file named `faber` alone. Direct Rust construction with multiple selectors gives `all`
+    /// precedence, though clap rejects those combinations.
     #[arg(long, conflicts_with = "version")]
     pub all: bool,
 
@@ -219,11 +341,24 @@ pub struct UninstallArgs {
     pub prefix: Option<PathBuf>,
 }
 
+impl UninstallArgs {
+    /// Return the explicitly requested rolling channel to remove, if any.
+    pub(crate) const fn rolling_channel(&self) -> Option<RollingChannel> {
+        if self.danger_zone {
+            Some(RollingChannel::DangerZone)
+        } else if self.edge {
+            Some(RollingChannel::Edge)
+        } else {
+            None
+        }
+    }
+}
+
 /// Location of the managed install to list, without network access or modifications.
 ///
-/// Lists `edge` (when installed) followed by recognized semver filenames newest first and marks
-/// the active symlink basename when it matches. An unreadable/missing directory appears as an
-/// empty inventory.
+/// Lists rolling channels (`edge`, `danger-zone`, when installed) followed by recognized semver
+/// filenames newest first and marks the active symlink basename when it matches. An
+/// unreadable/missing directory appears as an empty inventory.
 #[derive(Args, Debug)]
 pub struct VersionsArgs {
     /// Install prefix whose `bin` directory is examined. `None` requires a sibling `faber` symlink
@@ -232,14 +367,14 @@ pub struct VersionsArgs {
     pub prefix: Option<PathBuf>,
 }
 
-/// One managed binary entry in `<prefix>/bin`: the rolling edge slot, a cached hashed edge build,
-/// or a semver release.
+/// One managed binary entry in `<prefix>/bin`: a rolling channel slot, a cached hashed rolling
+/// build, or a semver release.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum InstalledTarget {
-    /// Rolling `faber-edge` slot (symlink to `faber-edge-<hash>`, or legacy regular file).
-    Edge,
-    /// Cached `faber-edge-<sha256-12>` binary retained for local rollback.
-    EdgeBuild(String),
+    /// Rolling channel slot (`faber-edge` or `faber-danger-zone`, symlink to cached build, or legacy regular file).
+    Rolling(RollingChannel),
+    /// Cached `faber-<channel>-<sha256-12>` binary retained for local rollback.
+    RollingBuild(RollingChannel, String),
     /// Immutable `faber-<semver>` release binary.
     Release(Version),
 }
@@ -248,8 +383,8 @@ impl InstalledTarget {
     /// Basename inside `<prefix>/bin`.
     pub(crate) fn file_name(&self) -> String {
         match self {
-            Self::Edge => EDGE_BINARY_NAME.to_owned(),
-            Self::EdgeBuild(hash) => format!("{EDGE_HASH_PREFIX}{hash}"),
+            Self::Rolling(channel) => channel.binary_name().to_owned(),
+            Self::RollingBuild(channel, hash) => format!("{}{hash}", channel.hash_prefix()),
             Self::Release(version) => format!("faber-{version}"),
         }
     }
@@ -257,19 +392,22 @@ impl InstalledTarget {
     /// Short display label used by `faber versions` and `faber uninstall`.
     pub(crate) fn display_name(&self) -> String {
         match self {
-            Self::Edge => "edge".to_owned(),
-            Self::EdgeBuild(hash) => format!("{EDGE_HASH_PREFIX}{hash}"),
+            Self::Rolling(channel) => channel.label().to_owned(),
+            Self::RollingBuild(channel, hash) => format!("{}{hash}", channel.hash_prefix()),
             Self::Release(version) => version.to_string(),
         }
     }
 
-    /// Parse a managed symlink basename (`faber-edge`, `faber-edge-<sha256-12>`, or `faber-<semver>`).
+    /// Parse a managed symlink basename (`faber-edge`, `faber-danger-zone`, their cached builds,
+    /// or `faber-<semver>`).
     pub(crate) fn from_file_name(name: &str) -> Option<Self> {
-        if name == EDGE_BINARY_NAME {
-            return Some(Self::Edge);
-        }
-        if let Some(hash) = parse_edge_cached_hash(name) {
-            return Some(Self::EdgeBuild(hash.to_owned()));
+        for channel in RollingChannel::ALL {
+            if name == channel.binary_name() {
+                return Some(Self::Rolling(channel));
+            }
+            if let Some(hash) = parse_rolling_cached_hash(channel, name) {
+                return Some(Self::RollingBuild(channel, hash.to_owned()));
+            }
         }
         name.strip_prefix("faber-")
             .and_then(|raw| Version::parse(raw).ok())
@@ -277,27 +415,40 @@ impl InstalledTarget {
     }
 }
 
-/// Format the cached filename `faber-edge-<sha256-12>` for a verified binary SHA-256 digest.
-pub(crate) fn edge_binary_file_name(binary_sha256: &str) -> String {
+/// Format the cached filename `faber-<channel>-<sha256-12>` for a verified binary SHA-256 digest.
+pub(crate) fn rolling_binary_file_name(channel: RollingChannel, binary_sha256: &str) -> String {
     let end = binary_sha256
         .char_indices()
         .nth(EDGE_HASH_LEN)
         .map_or(binary_sha256.len(), |(index, _)| index);
     format!(
-        "{EDGE_HASH_PREFIX}{}",
+        "{}{}",
+        channel.hash_prefix(),
         binary_sha256[..end].to_ascii_lowercase()
     )
 }
 
-/// Extract the 12-character lowercase hex hash from a cached `faber-edge-<sha256-12>` filename.
-pub(crate) fn parse_edge_cached_hash(file_name: &str) -> Option<&str> {
-    let hash = file_name.strip_prefix(EDGE_HASH_PREFIX)?;
+/// Format the cached filename `faber-edge-<sha256-12>` for a verified binary SHA-256 digest.
+#[cfg(test)]
+pub(crate) fn edge_binary_file_name(binary_sha256: &str) -> String {
+    rolling_binary_file_name(RollingChannel::Edge, binary_sha256)
+}
+
+/// Extract the 12-character lowercase hex hash from a cached `faber-<channel>-<sha256-12>` filename.
+pub(crate) fn parse_rolling_cached_hash(channel: RollingChannel, file_name: &str) -> Option<&str> {
+    let hash = file_name.strip_prefix(channel.hash_prefix())?;
     if hash.len() != EDGE_HASH_LEN {
         return None;
     }
     hash.bytes()
         .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         .then_some(hash)
+}
+
+/// Extract the 12-character lowercase hex hash from a cached `faber-edge-<sha256-12>` filename.
+#[cfg(test)]
+pub(crate) fn parse_edge_cached_hash(file_name: &str) -> Option<&str> {
+    parse_rolling_cached_hash(RollingChannel::Edge, file_name)
 }
 
 /// One release row from the GitHub release list.
@@ -385,12 +536,15 @@ pub(crate) struct PublicRelease {
     pub(crate) url: String,
 }
 
-/// Asset names selected from `faber-edge` for one host triple, before fetching asset contents.
+/// Asset names selected from a rolling channel release (`faber-edge` or `faber-danger-zone`) for
+/// one host triple, before fetching asset contents.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EdgeAssetSelection {
+    /// Rolling channel the assets were selected from.
+    pub(crate) channel: RollingChannel,
     /// Semver embedded in the archive filename (`faber-v<version>-<triple>.tar.gz`).
     pub(crate) version: Version,
-    /// Release tag (`faber-edge`).
+    /// Release tag (`faber-edge` or `faber-danger-zone`).
     pub(crate) tag: String,
     /// Human-facing release page URL, possibly empty.
     pub(crate) url: String,
@@ -400,16 +554,18 @@ pub(crate) struct EdgeAssetSelection {
     pub(crate) checksum_name: String,
     /// Matching `faber-v<version>-<triple>.identity.json` asset name (required for provenance).
     pub(crate) identity_name: String,
-    /// Platform `edge-<triple>.json` asset name, when listed.
+    /// Platform `<channel>-<triple>.json` asset name, when listed.
     pub(crate) metadata_name: Option<String>,
 }
 
-/// Resolved rolling edge release ready for `--check` reporting or installation.
+/// Resolved rolling channel release ready for `--check` reporting or installation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EdgeRelease {
+    /// Rolling channel this release belongs to (`edge` or `danger-zone`).
+    pub(crate) channel: RollingChannel,
     /// Crate semver from the archive filename.
     pub(crate) version: Version,
-    /// Release tag (`faber-edge`).
+    /// Release tag (`faber-edge` or `faber-danger-zone`).
     pub(crate) tag: String,
     /// Human-facing release page URL, possibly empty.
     pub(crate) url: String,
@@ -419,7 +575,7 @@ pub(crate) struct EdgeRelease {
     pub(crate) checksum_name: String,
     /// Full git commit SHA from the required `identity.json` receipt.
     pub(crate) commit: String,
-    /// UTC build timestamp from `edge-<triple>.json`, when supplied.
+    /// UTC build timestamp from `<channel>-<triple>.json`, when supplied.
     pub(crate) built_at: Option<String>,
     /// Expected lowercase archive SHA-256 from the required `identity.json` receipt.
     pub(crate) archive_sha256: String,
@@ -482,17 +638,15 @@ pub(crate) enum EdgeInstallOutcome {
 /// Reporting macros can panic if stdout or stderr cannot be written.
 pub(crate) fn cmd_update(args: &UpdateArgs) {
     if args.check {
-        if args.edge {
-            check_for_edge_update();
-        } else {
-            check_for_update();
+        match args.rolling_channel() {
+            Some(channel) => check_for_rolling_update(channel),
+            None => check_for_update(),
         }
         return;
     }
-    let result = if args.edge {
-        run_update_edge(args)
-    } else {
-        run_update(args)
+    let result = match args.rolling_channel() {
+        Some(channel) => run_update_rolling(args, channel),
+        None => run_update(args),
     };
     if let Err(error) = result {
         eprintln!("error: {error}");
@@ -513,33 +667,35 @@ pub(crate) fn cmd_uninstall(args: &UninstallArgs) {
     }
 }
 
-/// Format installed managed targets for `faber versions`: `edge` (annotated with its
-/// `faber-edge-<hash>` symlink target when symlinked), any additional cached edge builds, and
-/// descending semver releases, marking the active `faber` symlink target with `*`.
+/// Format installed managed targets for `faber versions`: rolling channel slots (`edge`,
+/// `danger-zone`, annotated with their cached symlink targets when symlinked), any additional
+/// cached rolling builds, and descending semver releases, marking the active `faber` symlink
+/// target with `*`.
 pub(crate) fn format_versions_lines(bin_dir: &Path) -> Vec<String> {
     let active = active_version(bin_dir);
-    let edge_target = active_edge_target(bin_dir);
     let targets = installed_targets(bin_dir);
     let mut lines = Vec::new();
     for target in &targets {
         let name = target.file_name();
         match target {
-            InstalledTarget::Edge => {
+            InstalledTarget::Rolling(channel) => {
                 let mark = if active.as_deref() == Some(name.as_str()) {
                     "*"
                 } else {
                     " "
                 };
-                match edge_target.as_deref() {
-                    Some(pointed) => lines.push(format!("{mark} edge -> {pointed}")),
-                    None => lines.push(format!("{mark} edge")),
+                match active_rolling_target(bin_dir, *channel).as_deref() {
+                    Some(pointed) => lines.push(format!("{mark} {} -> {pointed}", channel.label())),
+                    None => lines.push(format!("{mark} {}", channel.label())),
                 }
             }
-            InstalledTarget::EdgeBuild(_) => {
+            InstalledTarget::RollingBuild(channel, _) => {
                 let is_active_directly = active.as_deref() == Some(name.as_str());
-                // Avoid repeating the build already shown on the `edge -> <file>` line unless
+                // Avoid repeating the build already shown on the `<channel> -> <file>` line unless
                 // `faber` itself points directly at the cached binary.
-                if !is_active_directly && edge_target.as_deref() == Some(name.as_str()) {
+                if !is_active_directly
+                    && active_rolling_target(bin_dir, *channel).as_deref() == Some(name.as_str())
+                {
                     continue;
                 }
                 let mark = if is_active_directly { "*" } else { " " };
@@ -619,10 +775,11 @@ fn check_for_update() {
     }
 }
 
-/// Compare the running binary's embedded build commit with the latest `faber-edge` build for this
-/// platform independently of the install layout. A differing commit (or missing build commit) is
-/// outcome 1, a lookup/metadata/host error is 2, and a matching commit returns normally.
-fn check_for_edge_update() {
+/// Compare the running binary's embedded build commit with the latest rolling build (`faber-edge`
+/// or `faber-danger-zone`) for this platform independently of the install layout. A differing
+/// commit (or missing build commit) is outcome 1, a lookup/metadata/host error is 2, and a
+/// matching commit returns normally.
+fn check_for_rolling_update(channel: RollingChannel) {
     let triple = match current_triple() {
         Ok(triple) => triple,
         Err(message) => {
@@ -630,15 +787,15 @@ fn check_for_edge_update() {
             std::process::exit(2);
         }
     };
-    let edge = match latest_edge_release(DOWNLOAD_BASE, triple) {
-        Ok(edge) => edge,
+    let release = match latest_rolling_release(channel, DOWNLOAD_BASE, triple) {
+        Ok(release) => release,
         Err(error) => {
             eprintln!("error: {error}");
             std::process::exit(2);
         }
     };
     let current_commit = current_build_commit();
-    let status = match edge_update_status(current_commit.as_deref(), &edge.commit) {
+    let status = match rolling_update_status(channel, current_commit.as_deref(), &release.commit) {
         Ok(status) => status,
         Err(message) => {
             eprintln!("error: {message}");
@@ -655,16 +812,17 @@ fn check_for_edge_update() {
         None => println!("faber {} (unknown commit)", env!("FABER_DISPLAY_VERSION")),
     }
     println!(
-        "latest edge build ({triple}): {}",
-        format_edge_summary(&edge)
+        "latest {} build ({triple}): {}",
+        channel.label(),
+        format_edge_summary(&release)
     );
     match status {
         EdgeCheckStatus::UpToDate => println!("up to date"),
         EdgeCheckStatus::UpdateAvailable => {
-            if !edge.url.is_empty() {
-                println!("  release: {}", edge.url);
+            if !release.url.is_empty() {
+                println!("  release: {}", release.url);
             }
-            println!("update available: faber update --edge");
+            println!("update available: faber update {}", channel.flag());
             std::process::exit(1);
         }
     }
@@ -761,9 +919,10 @@ pub(crate) fn run_update_with(
     Ok(Some(outcome))
 }
 
-/// Resolve the rolling `faber-edge` build for this host, replace `faber-edge` when changed, point
-/// `faber` at `faber-edge`, and sync installed managed packages unless `--no-emitters` is set.
-fn run_update_edge(args: &UpdateArgs) -> Result<(), UpdateError> {
+/// Resolve the rolling build (`faber-edge` or `faber-danger-zone`) for this host, replace the
+/// channel slot when changed, point `faber` at it, and sync installed managed packages unless
+/// `--no-emitters` is set.
+fn run_update_rolling(args: &UpdateArgs, channel: RollingChannel) -> Result<(), UpdateError> {
     parse_optional_with_emitters(args.with_emitters.as_deref())?;
     let triple = current_triple()?;
     let base = args
@@ -771,18 +930,21 @@ fn run_update_edge(args: &UpdateArgs) -> Result<(), UpdateError> {
         .as_deref()
         .unwrap_or(DOWNLOAD_BASE)
         .trim_end_matches('/');
-    let edge = latest_edge_release(base, triple)?;
+    let release = latest_rolling_release(channel, base, triple)?;
     let mut transport = LiveTransport::new();
-    run_update_edge_with(args, &edge, Some(triple), &mut transport).map(|_| ())
+    run_update_edge_with(args, &release, Some(triple), &mut transport).map(|_| ())
 }
 
-/// Testable core of `faber update --edge` given an already-resolved [`EdgeRelease`].
+/// Testable core of `faber update --edge` and `faber update --danger-zone` given an
+/// already-resolved [`EdgeRelease`].
 pub(crate) fn run_update_edge_with(
     args: &UpdateArgs,
     edge: &EdgeRelease,
     host_triple_override: Option<&str>,
     transport: &mut dyn RegistryTransport,
 ) -> Result<Option<PostUpdateSyncOutcome>, UpdateError> {
+    let channel = edge.channel;
+    let slot_name = channel.binary_name();
     let with_emitters = parse_optional_with_emitters(args.with_emitters.as_deref())?;
     let current = current_version()?;
     let bin_dir = managed_bin_dir(args.prefix.as_deref())?;
@@ -795,9 +957,9 @@ pub(crate) fn run_update_edge_with(
         .as_deref()
         .unwrap_or(DOWNLOAD_BASE)
         .trim_end_matches('/');
-    let cached_name = edge_binary_file_name(&edge.binary_sha256);
+    let cached_name = rolling_binary_file_name(channel, &edge.binary_sha256);
     let cached_path = bin_dir.join(&cached_name);
-    let edge_link_path = bin_dir.join(EDGE_BINARY_NAME);
+    let slot_link_path = bin_dir.join(slot_name);
     let active = active_version(&bin_dir);
 
     let current_label = match current_build_commit() {
@@ -808,17 +970,25 @@ pub(crate) fn run_update_edge_with(
         ),
         None => env!("FABER_DISPLAY_VERSION").to_owned(),
     };
-    let remote_label = format!("edge {} ({})", edge.version, short_commit(&edge.commit));
+    let remote_label = format!(
+        "{} {} ({})",
+        channel.label(),
+        edge.version,
+        short_commit(&edge.commit)
+    );
 
-    println!("faber update --edge — {current_label} -> {remote_label} ({triple})");
+    println!(
+        "faber update {} — {current_label} -> {remote_label} ({triple})",
+        channel.flag()
+    );
     println!("  bin:      {}", bin_dir.display());
     if let Some(built_at) = edge.built_at.as_deref() {
         println!("  built:    {built_at}");
     }
 
     let will_download = !edge_binary_matches(&cached_path, &edge.binary_sha256)
-        && !(is_regular_file_not_symlink(&edge_link_path)
-            && edge_binary_matches(&edge_link_path, &edge.binary_sha256));
+        && !(is_regular_file_not_symlink(&slot_link_path)
+            && edge_binary_matches(&slot_link_path, &edge.binary_sha256));
     if will_download {
         println!("  download: {base}/{}/{}", edge.tag, edge.archive_name);
     }
@@ -838,16 +1008,16 @@ pub(crate) fn run_update_edge_with(
         }
     };
 
-    if active.as_deref() == Some(EDGE_BINARY_NAME) {
+    if active.as_deref() == Some(slot_name) {
         ensure_fsh_symlink(&bin_dir)?;
         if changed {
-            println!("active:     {EDGE_BINARY_NAME} -> {cached_name}");
+            println!("active:     {slot_name} -> {cached_name}");
         } else {
-            println!("active:     {EDGE_BINARY_NAME} -> {cached_name} (already active)");
+            println!("active:     {slot_name} -> {cached_name} (already active)");
         }
     } else {
-        point_symlink_name(&bin_dir, EDGE_BINARY_NAME)?;
-        println!("active:     {EDGE_BINARY_NAME} -> {cached_name}");
+        point_symlink_name(&bin_dir, slot_name)?;
+        println!("active:     {slot_name} -> {cached_name}");
     }
 
     if args.no_emitters {
@@ -873,28 +1043,38 @@ pub(crate) fn run_update_edge_with(
     Ok(Some(outcome))
 }
 
-/// Collect `faber-edge` (when present, or when no cached builds exist / `faber` points at it)
-/// plus every cached `faber-edge-<hash>` binary in `bin_dir`.
-fn collect_edge_uninstall_targets(bin_dir: &Path, active: Option<&str>) -> Vec<InstalledTarget> {
-    let edge_builds = installed_edge_builds(bin_dir);
-    let edge_link_exists = fs::symlink_metadata(bin_dir.join(EDGE_BINARY_NAME)).is_ok();
-    let mut targets = Vec::with_capacity(edge_builds.len() + 1);
-    if edge_link_exists || edge_builds.is_empty() || active == Some(EDGE_BINARY_NAME) {
-        targets.push(InstalledTarget::Edge);
+/// Collect a rolling channel's slot link (`faber-edge` / `faber-danger-zone`, when present, or
+/// when no cached builds exist / `faber` points at it) plus every cached hashed binary for that
+/// channel in `bin_dir`.
+fn collect_rolling_uninstall_targets(
+    bin_dir: &Path,
+    channel: RollingChannel,
+    active: Option<&str>,
+) -> Vec<InstalledTarget> {
+    let slot_name = channel.binary_name();
+    let builds = installed_rolling_builds(bin_dir, channel);
+    let slot_exists = fs::symlink_metadata(bin_dir.join(slot_name)).is_ok();
+    let mut targets = Vec::with_capacity(builds.len() + 1);
+    if slot_exists || builds.is_empty() || active == Some(slot_name) {
+        targets.push(InstalledTarget::Rolling(channel));
     }
-    targets.extend(edge_builds.into_iter().map(InstalledTarget::EdgeBuild));
+    targets.extend(
+        builds
+            .into_iter()
+            .map(|hash| InstalledTarget::RollingBuild(channel, hash)),
+    );
     targets
 }
 
-/// Remove all, explicit, edge, or active managed binaries, reporting missing files without
-/// failing.
+/// Remove all, explicit, rolling-channel, or active managed binaries, reporting missing files
+/// without failing.
 ///
 /// `all` removes only a symlink at `bin/faber`; single-target removal unlinks `bin/faber` when its
-/// previously read target basename matches. Removing `edge` (`--edge`, `--all`, or active `edge`)
-/// removes both the `faber-edge` symlink (or legacy regular file) and all cached
-/// `faber-edge-<hash>` builds. No replacement version is activated. Inventory and removal operate
-/// on filenames in `bin_dir`, not the active link's resolved destination: an out-of-directory link
-/// target is never followed to delete its referent.
+/// previously read target basename matches. Removing a rolling channel (`--edge`, `--danger-zone`,
+/// `--all`, or active rolling slot) removes both the channel symlink (or legacy regular file) and
+/// all cached `faber-<channel>-<hash>` builds. No replacement version is activated. Inventory and
+/// removal operate on filenames in `bin_dir`, not the active link's resolved destination: an
+/// out-of-directory link target is never followed to delete its referent.
 ///
 /// This prints progress and remaining versions. A missing/unreadable directory looks empty to
 /// `installed_targets`; `all` can therefore have no targets to attempt removing.
@@ -912,26 +1092,29 @@ pub(crate) fn run_uninstall(args: &UninstallArgs) -> Result<(), UpdateError> {
     let active = active_version(&bin_dir);
     let targets: Vec<InstalledTarget> = if args.all {
         let mut all = installed_targets(&bin_dir);
-        if !all.contains(&InstalledTarget::Edge)
-            && fs::symlink_metadata(bin_dir.join(EDGE_BINARY_NAME))
-                .is_ok_and(|metadata| metadata.file_type().is_symlink())
-        {
-            all.insert(0, InstalledTarget::Edge);
+        for channel in RollingChannel::ALL {
+            let slot = InstalledTarget::Rolling(channel);
+            if !all.contains(&slot)
+                && fs::symlink_metadata(bin_dir.join(channel.binary_name()))
+                    .is_ok_and(|metadata| metadata.file_type().is_symlink())
+            {
+                all.insert(0, slot);
+            }
         }
         all
-    } else if args.edge {
-        collect_edge_uninstall_targets(&bin_dir, active.as_deref())
+    } else if let Some(channel) = args.rolling_channel() {
+        collect_rolling_uninstall_targets(&bin_dir, channel, active.as_deref())
     } else if let Some(raw) = args.version.as_deref() {
         vec![InstalledTarget::Release(parse_version(raw)?)]
     } else {
         match active.as_deref().and_then(InstalledTarget::from_file_name) {
-            Some(InstalledTarget::Edge) => {
-                collect_edge_uninstall_targets(&bin_dir, active.as_deref())
+            Some(InstalledTarget::Rolling(channel)) => {
+                collect_rolling_uninstall_targets(&bin_dir, channel, active.as_deref())
             }
             Some(target) => vec![target],
             None => {
                 return Err(
-                    "no active faber version to remove; pass --version <VERSION>, --edge, or --all"
+                    "no active faber version to remove; pass --version <VERSION>, --edge, --danger-zone, or --all"
                         .to_owned()
                         .into(),
                 );
@@ -1000,20 +1183,24 @@ pub(crate) fn run_uninstall(args: &UninstallArgs) -> Result<(), UpdateError> {
     if remaining.is_empty() {
         println!("no installed faber versions remain");
     } else {
-        let edge_target = active_edge_target(&bin_dir);
         let names: Vec<String> = remaining
             .iter()
             .filter_map(|target| match target {
-                InstalledTarget::Edge => Some(match edge_target.as_deref() {
-                    Some(pointed) => format!("edge -> {pointed}"),
-                    None => "edge".to_owned(),
-                }),
-                InstalledTarget::EdgeBuild(_)
-                    if edge_target.as_deref() == Some(target.file_name().as_str()) =>
+                InstalledTarget::Rolling(channel) => {
+                    Some(match active_rolling_target(&bin_dir, *channel).as_deref() {
+                        Some(pointed) => format!("{} -> {pointed}", channel.label()),
+                        None => channel.label().to_owned(),
+                    })
+                }
+                InstalledTarget::RollingBuild(channel, _)
+                    if active_rolling_target(&bin_dir, *channel).as_deref()
+                        == Some(target.file_name().as_str()) =>
                 {
                     None
                 }
-                _ => Some(target.display_name()),
+                InstalledTarget::RollingBuild(_, _) | InstalledTarget::Release(_) => {
+                    Some(target.display_name())
+                }
             })
             .collect();
         println!("remaining: {}", names.join(", "));
@@ -1084,24 +1271,37 @@ pub(crate) fn consider_release(best: &mut Option<PublicRelease>, release: &Relea
     }
 }
 
-/// Resolve the newest `faber-edge` rolling build for `triple`, fetching its release listing from
-/// GitHub and its optional metadata and identity receipts from `base`.
+/// Resolve the newest rolling build (`faber-edge` or `faber-danger-zone`) for `triple`, fetching
+/// its release listing from GitHub and its optional metadata and identity receipts from `base`.
 ///
 /// # Errors
 ///
 /// Returns an `UpdateError` when the release API, asset selection, metadata download, or
 /// provenance cross-check fails.
-pub(crate) fn latest_edge_release(base: &str, triple: &str) -> Result<EdgeRelease, UpdateError> {
-    let body = http_get(EDGE_RELEASE_API)?;
-    let release: EdgeReleaseJson = serde_json::from_slice(&body)
-        .map_err(|err| format!("cannot parse the edge release from {EDGE_RELEASE_API}: {err}"))?;
-    let selection = select_edge_assets(&release, triple)?;
+pub(crate) fn latest_rolling_release(
+    channel: RollingChannel,
+    base: &str,
+    triple: &str,
+) -> Result<EdgeRelease, UpdateError> {
+    let api_url = channel.release_api_url();
+    let body = http_get(api_url)?;
+    let release: EdgeReleaseJson = serde_json::from_slice(&body).map_err(|err| {
+        format!(
+            "cannot parse the {} release from {api_url}: {err}",
+            channel.label()
+        )
+    })?;
+    let selection = select_rolling_assets(channel, &release, triple)?;
     let metadata = match selection.metadata_name.as_deref() {
         Some(name) => {
             let url = format!("{base}/{}/{name}", selection.tag);
             let raw = fetch_location(&url)?;
-            let parsed: EdgeMetadataJson = serde_json::from_slice(&raw)
-                .map_err(|err| format!("cannot parse edge metadata from {url}: {err}"))?;
+            let parsed: EdgeMetadataJson = serde_json::from_slice(&raw).map_err(|err| {
+                format!(
+                    "cannot parse {} metadata from {url}: {err}",
+                    channel.label()
+                )
+            })?;
             Some(parsed)
         }
         None => None,
@@ -1113,8 +1313,8 @@ pub(crate) fn latest_edge_release(base: &str, triple: &str) -> Result<EdgeReleas
     Ok(build_edge_release(selection, metadata, identity)?)
 }
 
-/// Select the newest archive and companion asset names for `triple` from a `faber-edge` release
-/// payload without I/O.
+/// Select the newest archive and companion asset names for `triple` from a rolling channel release
+/// payload (`faber-edge` or `faber-danger-zone`) without I/O.
 ///
 /// If a version bump briefly leaves two archives for the same triple before cleanup removes the
 /// older one, the archive with the highest semver wins.
@@ -1123,13 +1323,16 @@ pub(crate) fn latest_edge_release(base: &str, triple: &str) -> Result<EdgeReleas
 ///
 /// Refuses draft releases, missing platform archives, missing `.sha256` checksums, or missing
 /// `.identity.json` provenance receipts.
-pub(crate) fn select_edge_assets(
+pub(crate) fn select_rolling_assets(
+    channel: RollingChannel,
     release: &EdgeReleaseJson,
     triple: &str,
 ) -> Result<EdgeAssetSelection, String> {
+    let label = channel.label();
+    let default_tag = channel.release_tag();
     if release.draft {
         return Err(format!(
-            "edge release {EDGE_TAG} in {RELEASES_REPO} is a draft"
+            "{label} release {default_tag} in {RELEASES_REPO} is a draft"
         ));
     }
     let suffix = format!("-{triple}.tar.gz");
@@ -1149,7 +1352,7 @@ pub(crate) fn select_edge_assets(
         }
     }
     let (version, archive_name) = best.ok_or_else(|| {
-        format!("no edge archive for {triple} found in {RELEASES_REPO} ({EDGE_TAG})")
+        format!("no {label} archive for {triple} found in {RELEASES_REPO} ({default_tag})")
     })?;
     let checksum_name = format!("{archive_name}.sha256");
     if !release
@@ -1158,7 +1361,7 @@ pub(crate) fn select_edge_assets(
         .any(|asset| asset.name == checksum_name)
     {
         return Err(format!(
-            "edge release {EDGE_TAG} is missing checksum asset {checksum_name}"
+            "{label} release {default_tag} is missing checksum asset {checksum_name}"
         ));
     }
     let identity_name = format!("{TAG_PREFIX}{version}-{triple}.identity.json");
@@ -1168,21 +1371,22 @@ pub(crate) fn select_edge_assets(
         .any(|asset| asset.name == identity_name)
     {
         return Err(format!(
-            "edge release {EDGE_TAG} is missing identity asset {identity_name}"
+            "{label} release {default_tag} is missing identity asset {identity_name}"
         ));
     }
-    let expected_metadata = format!("edge-{triple}.json");
+    let expected_metadata = format!("{}{triple}.json", channel.metadata_prefix());
     let metadata_name = release
         .assets
         .iter()
         .any(|asset| asset.name == expected_metadata)
         .then_some(expected_metadata);
     let tag = if release.tag_name.is_empty() {
-        EDGE_TAG.to_owned()
+        default_tag.to_owned()
     } else {
         release.tag_name.clone()
     };
     Ok(EdgeAssetSelection {
+        channel,
         version,
         tag,
         url: release.html_url.clone(),
@@ -1193,8 +1397,18 @@ pub(crate) fn select_edge_assets(
     })
 }
 
-/// Combine selected edge asset names with parsed `edge-<triple>.json` and required `identity.json`
-/// payloads, validating digest shapes and detecting mid-publish rotation mismatches.
+/// Select the newest archive and companion asset names for `triple` from a `faber-edge` release.
+#[cfg(test)]
+pub(crate) fn select_edge_assets(
+    release: &EdgeReleaseJson,
+    triple: &str,
+) -> Result<EdgeAssetSelection, String> {
+    select_rolling_assets(RollingChannel::Edge, release, triple)
+}
+
+/// Combine selected rolling asset names with parsed `<channel>-<triple>.json` and required
+/// `identity.json` payloads, validating digest shapes and detecting mid-publish rotation
+/// mismatches.
 ///
 /// # Errors
 ///
@@ -1206,6 +1420,10 @@ pub(crate) fn build_edge_release(
     metadata: Option<EdgeMetadataJson>,
     identity: IdentityJson,
 ) -> Result<EdgeRelease, String> {
+    let channel = selection.channel;
+    let label = channel.label();
+    let tag = channel.release_tag();
+    let flag = channel.flag();
     let meta_sha = metadata
         .as_ref()
         .map(|entry| entry.sha.trim())
@@ -1220,20 +1438,20 @@ pub(crate) fn build_edge_release(
     let id_archive = identity.archive.trim();
     if id_archive.is_empty() {
         return Err(format!(
-            "edge release {EDGE_TAG} identity asset {} is missing archive",
+            "{label} release {tag} identity asset {} is missing archive",
             selection.identity_name
         ));
     }
     if id_archive != selection.archive_name {
         return Err(format!(
-            "edge release {EDGE_TAG} rotated during resolution: identity names {id_archive}, release lists {}; retry faber update --edge",
+            "{label} release {tag} rotated during resolution: identity names {id_archive}, release lists {}; retry faber update {flag}",
             selection.archive_name
         ));
     }
     let commit = identity.source_commit.trim();
     if commit.is_empty() {
         return Err(format!(
-            "edge release {EDGE_TAG} identity asset {} is missing sourceCommit",
+            "{label} release {tag} identity asset {} is missing sourceCommit",
             selection.identity_name
         ));
     }
@@ -1245,13 +1463,14 @@ pub(crate) fn build_edge_release(
         && meta != commit
     {
         return Err(format!(
-            "edge release {EDGE_TAG} rotated during resolution: edge metadata has {}, identity has {}; retry faber update --edge",
+            "{label} release {tag} rotated during resolution: {label} metadata has {}, identity has {}; retry faber update {flag}",
             short_commit(meta),
             short_commit(commit)
         ));
     }
 
     Ok(EdgeRelease {
+        channel,
         version: selection.version,
         tag: selection.tag,
         url: selection.url,
@@ -1266,19 +1485,22 @@ pub(crate) fn build_edge_release(
     })
 }
 
-/// Compare the running binary's embedded build commit with the resolved edge release's commit.
+/// Compare the running binary's embedded build commit with the resolved rolling release's commit.
 ///
 /// # Errors
 ///
 /// Returns a message when `remote_commit` is empty.
-pub(crate) fn edge_update_status(
+pub(crate) fn rolling_update_status(
+    channel: RollingChannel,
     current_commit: Option<&str>,
     remote_commit: &str,
 ) -> Result<EdgeCheckStatus, String> {
     let remote = remote_commit.trim();
     if remote.is_empty() {
         return Err(format!(
-            "edge release {EDGE_TAG} metadata does not include a source commit"
+            "{} release {} metadata does not include a source commit",
+            channel.label(),
+            channel.release_tag()
         ));
     }
     let current = current_commit
@@ -1289,6 +1511,15 @@ pub(crate) fn edge_update_status(
     } else {
         Ok(EdgeCheckStatus::UpdateAvailable)
     }
+}
+
+/// Compare the running binary's embedded build commit with a resolved `faber-edge` commit.
+#[cfg(test)]
+pub(crate) fn edge_update_status(
+    current_commit: Option<&str>,
+    remote_commit: &str,
+) -> Result<EdgeCheckStatus, String> {
+    rolling_update_status(RollingChannel::Edge, current_commit, remote_commit)
 }
 
 /// Fetch a bounded body with GitHub request headers and the first nonempty token, when present.
@@ -1412,20 +1643,20 @@ pub(crate) fn install_release(
     Ok(())
 }
 
-/// Download, verify, and cache one rolling edge binary as `faber-edge-<sha256-12>` inside
-/// `bin_dir`, then atomically point the relative `faber-edge` symlink at it.
+/// Download, verify, and cache one rolling binary as `faber-<channel>-<sha256-12>` inside
+/// `bin_dir`, then atomically point the relative `faber-<channel>` symlink at it.
 ///
-/// Earlier `faber-edge-<sha256-12>` binaries remain untouched on disk so callers can flip the
-/// `faber-edge` symlink back to a previous local edge download if a newer edge build breaks.
+/// Earlier `faber-<channel>-<sha256-12>` binaries remain untouched on disk so callers can flip the
+/// channel symlink back to a previous local download if a newer rolling build breaks.
 ///
-/// - Returns [`EdgeInstallOutcome::AlreadyUpToDate`] when `faber-edge` already points to a cached
-///   binary matching `edge.binary_sha256` (or when a legacy regular `faber-edge` file matches and
-///   is migrated in place without downloading).
-/// - Returns [`EdgeInstallOutcome::SwitchedLocal`] when `faber-edge-<sha256-12>` is already cached
-///   and matches `edge.binary_sha256`, updating `faber-edge` without re-downloading.
+/// - Returns [`EdgeInstallOutcome::AlreadyUpToDate`] when the channel slot already points to a
+///   cached binary matching `edge.binary_sha256` (or when a legacy regular file matches and is
+///   migrated in place without downloading).
+/// - Returns [`EdgeInstallOutcome::SwitchedLocal`] when the cached binary is already present and
+///   matches `edge.binary_sha256`, updating the channel symlink without re-downloading.
 /// - Otherwise downloads, verifies the archive checksum, provenance `archiveSha256`, and extracted
-///   `binarySha256`, preserves any legacy regular `faber-edge` file under its own hash, and
-///   atomically updates the `faber-edge` symlink. Does not switch the `faber` symlink.
+///   `binarySha256`, preserves any legacy regular channel file under its own hash, and atomically
+///   updates the channel symlink. Does not switch the `faber` symlink.
 ///
 /// # Errors
 ///
@@ -1437,27 +1668,28 @@ pub(crate) fn install_edge_release(
     edge: &EdgeRelease,
     bin_dir: &Path,
 ) -> Result<EdgeInstallOutcome, UpdateError> {
-    let cached_name = edge_binary_file_name(&edge.binary_sha256);
+    let channel = edge.channel;
+    let cached_name = rolling_binary_file_name(channel, &edge.binary_sha256);
     let cached_path = bin_dir.join(&cached_name);
-    let edge_link = bin_dir.join(EDGE_BINARY_NAME);
+    let slot_link = bin_dir.join(channel.binary_name());
 
-    if active_edge_target(bin_dir).as_deref() == Some(cached_name.as_str())
+    if active_rolling_target(bin_dir, channel).as_deref() == Some(cached_name.as_str())
         && edge_binary_matches(&cached_path, &edge.binary_sha256)
     {
         return Ok(EdgeInstallOutcome::AlreadyUpToDate);
     }
 
     if edge_binary_matches(&cached_path, &edge.binary_sha256) {
-        migrate_legacy_edge_file(bin_dir, &edge_link, &cached_name)?;
-        point_edge_symlink(bin_dir, &cached_name)?;
+        migrate_legacy_rolling_file(bin_dir, channel, &slot_link, &cached_name)?;
+        point_rolling_symlink(bin_dir, channel, &cached_name)?;
         return Ok(EdgeInstallOutcome::SwitchedLocal);
     }
 
-    if is_regular_file_not_symlink(&edge_link)
-        && edge_binary_matches(&edge_link, &edge.binary_sha256)
+    if is_regular_file_not_symlink(&slot_link)
+        && edge_binary_matches(&slot_link, &edge.binary_sha256)
     {
-        copy_or_link_staged(&edge_link, bin_dir, &cached_name)?;
-        point_edge_symlink(bin_dir, &cached_name)?;
+        copy_or_link_staged(&slot_link, bin_dir, &cached_name)?;
+        point_rolling_symlink(bin_dir, channel, &cached_name)?;
         return Ok(EdgeInstallOutcome::AlreadyUpToDate);
     }
 
@@ -1475,8 +1707,11 @@ pub(crate) fn install_edge_release(
     }
     if actual != edge.archive_sha256 {
         return Err(format!(
-            "edge release {} rotated during download for {archive_url}\n  identity: {}\n  actual:   {actual}\n  retry faber update --edge",
-            edge.tag, edge.archive_sha256
+            "{} release {} rotated during download for {archive_url}\n  identity: {}\n  actual:   {actual}\n  retry faber update {}",
+            channel.label(),
+            edge.tag,
+            edge.archive_sha256,
+            channel.flag()
         )
         .into());
     }
@@ -1502,8 +1737,8 @@ pub(crate) fn install_edge_release(
             cached_path.display()
         )));
     }
-    migrate_legacy_edge_file(bin_dir, &edge_link, &cached_name)?;
-    point_edge_symlink(bin_dir, &cached_name)?;
+    migrate_legacy_rolling_file(bin_dir, channel, &slot_link, &cached_name)?;
+    point_rolling_symlink(bin_dir, channel, &cached_name)?;
     Ok(EdgeInstallOutcome::Installed)
 }
 
@@ -1512,27 +1747,29 @@ fn is_regular_file_not_symlink(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file())
 }
 
-/// If `edge_link` is a legacy regular file (from installs before hashed edge caching), preserve a
-/// hashed copy at `faber-edge-<sha256-12>` before replacing `faber-edge` with a symlink.
-fn migrate_legacy_edge_file(
+/// If `slot_link` is a legacy regular file (from installs before hashed caching), preserve a
+/// hashed copy at `faber-<channel>-<sha256-12>` before replacing the slot with a symlink.
+fn migrate_legacy_rolling_file(
     bin_dir: &Path,
-    edge_link: &Path,
+    channel: RollingChannel,
+    slot_link: &Path,
     new_cached_name: &str,
 ) -> Result<(), UpdateError> {
-    if !is_regular_file_not_symlink(edge_link) {
+    if !is_regular_file_not_symlink(slot_link) {
         return Ok(());
     }
-    let old_sha = sha256_file_hex(edge_link).map_err(|err| {
+    let old_sha = sha256_file_hex(slot_link).map_err(|err| {
         format!(
-            "cannot hash legacy edge binary {}: {err}",
-            edge_link.display()
+            "cannot hash legacy {} binary {}: {err}",
+            channel.label(),
+            slot_link.display()
         )
     })?;
-    let old_cached_name = edge_binary_file_name(&old_sha);
+    let old_cached_name = rolling_binary_file_name(channel, &old_sha);
     if old_cached_name == new_cached_name || bin_dir.join(&old_cached_name).is_file() {
         return Ok(());
     }
-    copy_or_link_staged(edge_link, bin_dir, &old_cached_name)
+    copy_or_link_staged(slot_link, bin_dir, &old_cached_name)
 }
 
 /// Atomically place a copy (preferring a zero-copy hard link) of `src` at `bin_dir/<dest_name>`.
@@ -1764,21 +2001,24 @@ pub(crate) fn point_symlink_name(_bin_dir: &Path, _target_name: &str) -> Result<
         .into())
 }
 
-/// Point `<bin_dir>/faber-edge` at a cached sibling `faber-edge-<hash>` binary with an atomic
-/// rename of a freshly created relative symlink.
+/// Point `<bin_dir>/faber-<channel>` at a cached sibling `faber-<channel>-<hash>` binary with an
+/// atomic rename of a freshly created relative symlink.
 ///
 /// # Errors
 ///
 /// Creation/rename errors carry `CANT_CREATE`; rename failure removes the staged link best-effort.
 #[cfg(unix)]
-pub(crate) fn point_edge_symlink(bin_dir: &Path, target_name: &str) -> Result<(), UpdateError> {
-    let link = bin_dir.join(EDGE_BINARY_NAME);
-    let staged = bin_dir.join(".faber-edge.link.tmp");
+pub(crate) fn point_rolling_symlink(
+    bin_dir: &Path,
+    channel: RollingChannel,
+    target_name: &str,
+) -> Result<(), UpdateError> {
+    let slot_name = channel.binary_name();
+    let link = bin_dir.join(slot_name);
+    let staged = bin_dir.join(channel.staged_link_name());
     fs::remove_file(&staged).ok();
     std::os::unix::fs::symlink(target_name, &staged).map_err(|err| {
-        UpdateError::cant_create(format!(
-            "cannot create the {EDGE_BINARY_NAME} symlink: {err}"
-        ))
+        UpdateError::cant_create(format!("cannot create the {slot_name} symlink: {err}"))
     })?;
     if let Err(err) = fs::rename(&staged, &link) {
         fs::remove_file(&staged).ok();
@@ -1790,16 +2030,27 @@ pub(crate) fn point_edge_symlink(bin_dir: &Path, target_name: &str) -> Result<()
     Ok(())
 }
 
-/// Refuse edge symlink updates on non-Unix platforms rather than installing a different layout.
+/// Refuse rolling channel symlink updates on non-Unix platforms rather than installing a
+/// different layout.
 ///
 /// # Errors
 ///
 /// Always returns a generic update failure explaining the Unix symlink requirement.
 #[cfg(not(unix))]
-pub(crate) fn point_edge_symlink(_bin_dir: &Path, _target_name: &str) -> Result<(), UpdateError> {
+pub(crate) fn point_rolling_symlink(
+    _bin_dir: &Path,
+    _channel: RollingChannel,
+    _target_name: &str,
+) -> Result<(), UpdateError> {
     Err("faber updates require a Unix filesystem (symlinks)"
         .to_owned()
         .into())
+}
+
+/// Point `<bin_dir>/faber-edge` at a cached sibling `faber-edge-<hash>` binary.
+#[cfg(test)]
+pub(crate) fn point_edge_symlink(bin_dir: &Path, target_name: &str) -> Result<(), UpdateError> {
+    point_rolling_symlink(bin_dir, RollingChannel::Edge, target_name)
 }
 
 /// Return the active link target's UTF-8 basename without validating semver or target existence.
@@ -1811,19 +2062,25 @@ pub(crate) fn active_version(bin_dir: &Path) -> Option<String> {
         .and_then(|target| target.file_name()?.to_str().map(str::to_owned))
 }
 
-/// Return the target basename of `<bin_dir>/faber-edge` when it is a symlink.
-/// `None` covers missing files, legacy regular `faber-edge` binaries, read errors, and non-UTF-8
+/// Return the target basename of `<bin_dir>/faber-<channel>` when it is a symlink.
+/// `None` covers missing files, legacy regular channel binaries, read errors, and non-UTF-8
 /// targets.
-pub(crate) fn active_edge_target(bin_dir: &Path) -> Option<String> {
-    fs::read_link(bin_dir.join(EDGE_BINARY_NAME))
+pub(crate) fn active_rolling_target(bin_dir: &Path, channel: RollingChannel) -> Option<String> {
+    fs::read_link(bin_dir.join(channel.binary_name()))
         .ok()
         .and_then(|target| target.file_name()?.to_str().map(str::to_owned))
 }
 
-/// List cached `faber-edge-<sha256-12>` hashes whose paths resolve to files, sorted ascending.
+/// Return the target basename of `<bin_dir>/faber-edge` when it is a symlink.
+#[cfg(test)]
+pub(crate) fn active_edge_target(bin_dir: &Path) -> Option<String> {
+    active_rolling_target(bin_dir, RollingChannel::Edge)
+}
+
+/// List cached `faber-<channel>-<sha256-12>` hashes whose paths resolve to files, sorted ascending.
 ///
 /// An unreadable/missing directory yields an empty list; unrelated names and non-files are skipped.
-pub(crate) fn installed_edge_builds(bin_dir: &Path) -> Vec<String> {
+pub(crate) fn installed_rolling_builds(bin_dir: &Path, channel: RollingChannel) -> Vec<String> {
     let mut hashes = Vec::new();
     let Ok(entries) = fs::read_dir(bin_dir) else {
         return hashes;
@@ -1833,7 +2090,7 @@ pub(crate) fn installed_edge_builds(bin_dir: &Path) -> Vec<String> {
         let Some(name) = name.to_str() else {
             continue;
         };
-        let Some(hash) = parse_edge_cached_hash(name) else {
+        let Some(hash) = parse_rolling_cached_hash(channel, name) else {
             continue;
         };
         if entry.path().is_file() {
@@ -1875,19 +2132,21 @@ pub(crate) fn installed_versions(bin_dir: &Path) -> Vec<Version> {
     versions
 }
 
-/// List all recognized managed binaries: `edge` first (when `faber-edge` resolves to a file),
-/// followed by cached `faber-edge-<sha256-12>` builds sorted ascending, followed by
-/// `installed_versions` sorted newest first.
+/// List all recognized managed binaries: rolling channels (`edge`, `danger-zone`) and their
+/// cached `faber-<channel>-<sha256-12>` builds sorted ascending, followed by `installed_versions`
+/// sorted newest first.
 pub(crate) fn installed_targets(bin_dir: &Path) -> Vec<InstalledTarget> {
     let mut targets = Vec::new();
-    if bin_dir.join(EDGE_BINARY_NAME).is_file() {
-        targets.push(InstalledTarget::Edge);
+    for channel in RollingChannel::ALL {
+        if bin_dir.join(channel.binary_name()).is_file() {
+            targets.push(InstalledTarget::Rolling(channel));
+        }
+        targets.extend(
+            installed_rolling_builds(bin_dir, channel)
+                .into_iter()
+                .map(|hash| InstalledTarget::RollingBuild(channel, hash)),
+        );
     }
-    targets.extend(
-        installed_edge_builds(bin_dir)
-            .into_iter()
-            .map(InstalledTarget::EdgeBuild),
-    );
     targets.extend(
         installed_versions(bin_dir)
             .into_iter()
@@ -2186,8 +2445,8 @@ fn scan_local_mirror_official_emitters(mirror: &Path) -> Vec<ScopedSpec> {
 /// Resolution order:
 /// 1. Probe `<binary> targets --json` (supported by faber 1.36+ binaries).
 /// 2. Fall back to `schema_versions` recorded in the release's `.identity.json`, when present.
-/// 3. If not `--edge` and `target_version == running_version`, fall back to the running binary's
-///    compiled-in [`FaberCompatibility::current`].
+/// 3. If not a rolling channel (`--edge` / `--danger-zone`) and `target_version == running_version`,
+///    fall back to the running binary's compiled-in [`FaberCompatibility::current`].
 /// 4. Gracefully degrade for older pre-1.36 binaries to [`FaberCompatibility::version_only`],
 ///    matching major alignment, `faber` semver range, and protocol version without assuming the
 ///    running updater binary's IR schema versions.
