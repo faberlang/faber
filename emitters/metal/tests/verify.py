@@ -223,6 +223,7 @@ def build_kernel_envelope(
     shared_arrays: list[str] | None = None,
     scratch: list[str] | None = None,
     wide_buffers: list[str] | None = None,
+    span: str | None = None,
     grid: tuple[int, int, int] = (1, 1, 1),
     workgroup: tuple[int, int, int] = (64, 1, 1),
 ) -> str:
@@ -244,7 +245,7 @@ def build_kernel_envelope(
     )
     stage_pairs = [
         ("launch", launch),
-        ("span", s_str("Replicate")),
+        ("span", s_str("Replicate") if span is None else span),
         ("work", kernel),
     ]
     if wide_buffers is not None:
@@ -501,8 +502,9 @@ def verify_bindings_records_scratch_private(generated_units: list[tuple[str, str
 
     assert "#pragma clang fp contract(off)" in msl
     assert "struct alignas(4) kir_rec_Pair" in msl
-    assert "float pr_tmp[4];" in msl
-    assert "const float pr_lut[2] = { as_type<float>(0x3f800000u), as_type<float>(0x40000000u) };" in msl
+    assert "float pr_tmp[4] = {};" in msl
+    assert "constant float kir_bind_stage_c_lut[2] = { as_type<float>(0x3f800000u), as_type<float>(0x40000000u) };" in msl
+    assert msl.index("constant float kir_bind_stage_c_lut[2]") < msl.index("kernel void kir_bind_stage(")
     assert "b_wide_in[static_cast<ulong>(v1)]" in msl
     assert "b_narrow_out[static_cast<uint>(kir_tid.x)]" in msl
     assert "x_work[kir_tid.x]" in msl
@@ -788,8 +790,8 @@ def verify_math_tiers_and_determinism(generated_units: list[tuple[str, str]]):
         "fmod(",
         "precise::atan2(",
         "kir_math_hypot(",
-        "kir_math_ldexp_s(",
-        "kir_math_ldexp_u(",
+        "ldexp(v22, clamp(v2, -2048, 2048))",
+        "ldexp(v23, int(min(v3, 2048u)))",
         "kir_math_sincos_precise(",
         "metal::fma(float2(",
     ):
@@ -822,6 +824,7 @@ def verify_math_tiers_and_determinism(generated_units: list[tuple[str, str]]):
         "fast::tanh(",
         "kir_math_erf(",
         "fast::pow(",
+        "fast::atan2(",
         "kir_math_sincos_fast(",
     ):
         assert snippet in msl_relaxed, f"missing {snippet!r} in Relaxed/Bounded MSL"
@@ -839,7 +842,6 @@ def verify_math_tiers_and_determinism(generated_units: list[tuple[str, str]]):
         "#ifndef KIR_HELPER_MATH_POW\n",
         "#ifndef KIR_HELPER_MATH_SINCOS\n",
         "#ifndef KIR_HELPER_MATH_HYPOT\n",
-        "#ifndef KIR_HELPER_MATH_LDEXP\n",
     ):
         assert mod["msl"].count(guard) == 1, f"expected single {guard!r} in merged module"
     generated_units.append(("math_module", mod["msl"]))
@@ -934,19 +936,25 @@ def verify_f16_bf16_and_narrowing(generated_units: list[tuple[str, str]]):
         "device half* b_out_f16 [[buffer(3)]]",
         "device bfloat* b_out_bf16 [[buffer(4)]]",
         "KIR_HELPER_FLOAT16",
-        "static_cast<float>(b_in_f16[",
-        "static_cast<float4>((*(device const half4*)(b_in_f16 + (",
-        "kir_bf16_bits_to_f32(as_type<ushort>(b_in_bf16[",
-        "float2(kir_bf16_bits_to_f32(as_type<ushort>(b_in_bf16[",
-        "as_type<half>(kir_f32_to_f16_rne(",
+        "float(b_in_f16[",
+        "float4((*(device const half4*)(b_in_f16 + (",
+        "float(b_in_bf16[",
+        "float2(*(device const packed_bfloat2*)(b_in_bf16 + (",
+        "(*(device half4*)(b_out_f16 + (",
+        "(*(device packed_bfloat2*)(b_out_bf16 + (",
+        "half(",
         "kir_f32_to_f16_rtz(",
-        "kir_f32_to_bf16_rne(",
+        "bfloat(",
         "0x7c00u",
         "0x7f80u",
-        "kir_f16_bits_to_f32(static_cast<ushort>((",
-        "as_type<bfloat>(kir_f32_to_bf16_rne(",
+        "float(as_type<half>(ushort((",
+        "as_type<float>(((",
+        "uint(as_type<ushort>(half(",
+        "uint(as_type<ushort>(bfloat(",
     ):
         assert snippet in msl, f"missing {snippet!r} in narrow_floats MSL:\n{msl}"
+    assert "kir_f32_to_f16_rne" not in msl
+    assert "kir_bf16_bits_to_f32" not in msl
 
     bindings = progs[0]["dispatch"]["stages"][0]["bindings"]
     assert bindings[-1]["source"] == "FaultRecord", bindings[-1]
@@ -994,6 +1002,10 @@ def verify_packed_buffers_and_int_dot(generated_units: list[tuple[str, str]]):
         "kir_int_dot_su(",
         "kir_int_dot_us(",
         "kir_int_dot_uu(",
+        "as_type<char4>(",
+        "as_type<uchar4>(",
+        "packed_uchar2",
+        "packed_uchar4",
     ):
         assert snippet in msl, f"missing {snippet!r} in packed_dot MSL:\n{msl}"
 
@@ -1362,7 +1374,7 @@ def verify_tiles_epilogues_and_matmul2d(generated_units: list[tuple[str, str]]):
         "simdgroup_store(kir_frag0, &b_out_f32[static_cast<uint>(0u)], static_cast<ulong>(8u));",
         "simdgroup_barrier(mem_flags::mem_threadgroup);",
         "kir_math_exp(",
-        "as_type<half>(kir_f32_to_f16_rne(",
+        "half(",
     ):
         assert snippet in tile_msl, f"missing {snippet!r} in tile_gemm MSL"
 
@@ -1820,6 +1832,184 @@ def verify_live_metal_gpu():
         print(f"PASS --metal live GPU execution ({len(gpu_device_cases)} device + {d64_count} d64 cases)")
 
 
+def verify_fastpaths(generated_units: list[tuple[str, str]]):
+    tid = s_var("ThreadId", s_str("X"))
+    v0 = expr_var(0)
+    v1 = expr_var(1)
+    v2 = expr_var(2)
+    fzero = expr_const_f32_bits(0)
+
+    def sel(c, t, e):
+        return s_var("Select", s_obj(("cond", c), ("then", t), ("otherwise", e)))
+
+    def cmp(op, l, r):
+        return s_var("Compare", s_arr(s_str(op), l, r))
+
+    # PointwiseExtremum (both fmax and fmin with NaN guards)
+    zeros_max = s_var("Arith", s_arr(s_str("Add"), v0, v1))
+    tie_max = sel(cmp("Eq", v0, fzero), zeros_max, v0)
+    ord_max = sel(cmp("Gt", v1, v0), v1, sel(cmp("Gt", v0, v1), v0, tie_max))
+    nan_max = sel(cmp("Ne", v0, v0), v0, sel(cmp("Ne", v1, v1), v1, ord_max))
+
+    neg_a = s_var("Unary", s_arr(s_str("Neg"), v0))
+    neg_b = s_var("Unary", s_arr(s_str("Neg"), v1))
+    zeros_min = s_var("Unary", s_arr(s_str("Neg"), s_var("Arith", s_arr(s_str("Add"), neg_a, neg_b))))
+    tie_min = sel(cmp("Eq", v0, fzero), zeros_min, v0)
+    ord_min = sel(cmp("Lt", v1, v0), v1, sel(cmp("Lt", v0, v1), v0, tie_min))
+
+    def make_ext_env(name: str, tier: str, det: str) -> str:
+        return build_kernel_envelope(
+            prog_name=name,
+            stage_name=name,
+            tier=tier,
+            determinism=det,
+            params=[
+                param_buf("a", ty_scalar("F32"), "Read"),
+                param_buf("b", ty_scalar("F32"), "Read"),
+                param_buf("iv", ty_scalar("I32"), "Read"),
+                param_buf("out", ty_scalar("F32"), "Write"),
+                param_buf("out_i", ty_scalar("I32"), "Write"),
+            ],
+            body=[
+                stmt_let(0, expr_load(place_buf("a", tid))),
+                stmt_let(1, expr_load(place_buf("b", tid))),
+                stmt_let(2, expr_load(place_buf("iv", tid))),
+                stmt_let(3, expr_math("PointwiseExtremum", nan_max)),
+                stmt_let(4, expr_math("PointwiseExtremum", ord_min)),
+                stmt_let(5, s_var("Arith", s_arr(s_str("Div"), expr_var(3), expr_var(4)))),
+                stmt_let(6, expr_math("Abs", v2)),
+                stmt_let(
+                    7,
+                    s_var(
+                        "Convert",
+                        s_obj(
+                            ("value", expr_var(5)),
+                            ("to", s_str("I32")),
+                            ("policy", s_str("Saturating")),
+                            ("rounding", s_str("NearestEven")),
+                        ),
+                    ),
+                ),
+                stmt_store(place_buf("out", tid), expr_var(5)),
+                stmt_store(place_buf("out_i", tid), s_var("Arith", s_arr(s_str("Add"), expr_var(6), expr_var(7)))),
+            ],
+        )
+
+    msl_unsafe = run_plugin("emit", stdin_bytes=make_batch_doc([make_ext_env("ext_unsafe", "Unsafe", "Bounded")])).stdout.decode("utf-8")
+    msl_det = run_plugin("emit", stdin_bytes=make_batch_doc([make_ext_env("ext_det", "Unsafe", "Deterministic")])).stdout.decode("utf-8")
+    generated_units.extend([("ext_unsafe", msl_unsafe), ("ext_det", msl_det)])
+
+    assert "fmax(v0, v1)" in msl_unsafe, msl_unsafe
+    assert "fmin(v0, v1)" in msl_unsafe, msl_unsafe
+    assert "fast::divide(v3, v4)" in msl_unsafe, msl_unsafe
+    assert "abs(v2)" in msl_unsafe, msl_unsafe
+    assert "KIR_HELPER_SAT_F2I32" in msl_unsafe, msl_unsafe
+    assert "kir_sat_f2i32(v5)" in msl_unsafe, msl_unsafe
+
+    assert "fmax(" not in msl_det, msl_det
+    assert "fmin(" not in msl_det, msl_det
+    assert "fast::divide(" not in msl_det, msl_det
+    assert "(v3 / v4)" in msl_det, msl_det
+    assert "abs(v2)" in msl_det, msl_det
+
+    # Sin/Cos division fusion + adjacent Sin/Cos pair fusion
+    def make_sc_env(name: str, tier: str, det: str) -> str:
+        return build_kernel_envelope(
+            prog_name=name,
+            stage_name=name,
+            tier=tier,
+            determinism=det,
+            params=[
+                param_buf("x", ty_scalar("F32"), "Read"),
+                param_buf("out", ty_scalar("F32"), "Write"),
+            ],
+            body=[
+                stmt_let(0, expr_load(place_buf("x", tid))),
+                stmt_let(1, expr_math("Sin", v0)),
+                stmt_let(2, expr_math("Cos", v0)),
+                stmt_let(3, s_var("Arith", s_arr(s_str("Div"), expr_math("Sin", v0), expr_math("Cos", v0)))),
+                stmt_store(
+                    place_buf("out", tid),
+                    s_var("Arith", s_arr(s_str("Add"), s_var("Arith", s_arr(s_str("Add"), v1, v2)), expr_var(3))),
+                ),
+            ],
+        )
+
+    sc_def = run_plugin("emit", stdin_bytes=make_batch_doc([make_sc_env("sc_def", "Default", "Bounded")])).stdout.decode("utf-8")
+    sc_det = run_plugin("emit", stdin_bytes=make_batch_doc([make_sc_env("sc_det", "Default", "Deterministic")])).stdout.decode("utf-8")
+    sc_rel = run_plugin("emit", stdin_bytes=make_batch_doc([make_sc_env("sc_rel", "Relaxed", "Bounded")])).stdout.decode("utf-8")
+    generated_units.extend([("sc_def", sc_def), ("sc_det", sc_det), ("sc_rel", sc_rel)])
+
+    assert "const float2 kir_sc_v1 = kir_math_sincos_precise(v0);" in sc_def, sc_def
+    assert "kir_math_sincos_div(v0)" in sc_def, sc_def
+    assert "const float2 kir_sc_v1 = kir_math_sincos(v0);" in sc_det, sc_det
+    assert "kir_math_sincos_div(v0)" in sc_det, sc_det
+    assert "kir_math_sincos_div(" not in sc_rel, sc_rel
+    assert "kir_sc_v1" not in sc_rel, sc_rel
+
+    # Leading pure stop-gate hoisting before mutable private arrays + constant half LUT + SplitLanes fault window
+    priv_mut = s_obj(("name", s_str("acc")), ("elem", ty_scalar("F32")), ("len", s_var("Literal", s_num(8))), ("max_len", "(null)"), ("init", "(null)"))
+    priv_f16 = s_obj(
+        ("name", s_str("halves")),
+        ("elem", ty_scalar("F16")),
+        ("len", s_var("Literal", s_num(2))),
+        ("max_len", "(null)"),
+        ("init", s_arr(s_var("Float", s_obj(("ty", s_str("F32")), ("value", s_num(0)))), s_var("Float", s_obj(("ty", s_str("F32")), ("value", s_num(4607182418800017408)))))),
+    )
+    split_span = s_var(
+        "SplitLanes",
+        s_obj(
+            ("range", s_str("win")),
+            ("lanes", s_var("Literal", s_num(64))),
+            ("owned", s_arr()),
+            ("reads", s_arr()),
+        ),
+    )
+    sg_env = build_kernel_envelope(
+        prog_name="stop_gate",
+        stage_name="stop_gate",
+        span=split_span,
+        params=[
+            s_var("Range", s_obj(("name", s_str("win")))),
+            param_buf("out", ty_scalar("F32"), "Write"),
+        ],
+        private_arrays=[priv_mut, priv_f16],
+        body=[
+            s_var(
+                "If",
+                s_obj(
+                    ("cond", cmp("Ge", tid, expr_const_int("U32", "4"))),
+                    ("then_block", s_arr(s_str("Return"))),
+                    ("else_block", s_arr()),
+                ),
+            ),
+            s_var(
+                "If",
+                s_obj(
+                    ("cond", cmp("Eq", tid, expr_const_int("U32", "3"))),
+                    ("then_block", s_arr(s_var("Fault", s_obj(("code", s_num(7)), ("detail", "(null)"))))),
+                    ("else_block", s_arr()),
+                ),
+            ),
+            stmt_let(0, expr_load(place_priv("halves", s_var("Arith", s_arr(s_str("BitAnd"), tid, expr_const_int("U32", "1")))))),
+            stmt_store(place_priv("acc", tid), v0),
+            stmt_store(place_buf("out", tid), expr_load(place_priv("acc", tid))),
+        ],
+    )
+    sg_msl = run_plugin("emit", stdin_bytes=make_batch_doc([sg_env])).stdout.decode("utf-8")
+    generated_units.append(("stop_gate", sg_msl))
+
+    assert "constant half kir_stop_gate_c_halves[2] = { half(as_type<float>(0x00000000u)), half(as_type<float>(0x3f800000u)) };" in sg_msl, sg_msl
+    assert sg_msl.index("constant half kir_stop_gate_c_halves[2]") < sg_msl.index("kernel void kir_stop_gate(")
+    sg_body = sg_msl[sg_msl.index("kernel void kir_stop_gate("):]
+    assert "if (kir_tid.x >= 4u) {" in sg_body, sg_body
+    assert "if (kir_tid.x == 3u) {" in sg_body, sg_body
+    assert "if ((" not in sg_body, f"redundant outer parens in if: {sg_body}"
+    assert "float pr_acc[8] = {};" in sg_body, sg_body
+    assert sg_body.index("if (kir_tid.x >= 4u) {") < sg_body.index("float pr_acc[8] = {};"), sg_body
+    assert "(k_stage[0].x + (kir_gid.x * kir_gsz.x + kir_tid.x)) + 1u" in sg_body, sg_body
+
+
 def main():
     parser = argparse.ArgumentParser(description="Verify faber-emit-metal protocol v1 and MSL codegen.")
     parser.add_argument("--metal", action="store_true", help="Run live --device metal GPU execution checks on macOS")
@@ -1843,6 +2033,7 @@ def main():
     verify_decimal_d64_and_sqrt(single_envelope, generated_units)
     verify_cooperative_folds_scans_atomics(generated_units)
     verify_tiles_epilogues_and_matmul2d(generated_units)
+    verify_fastpaths(generated_units)
     verify_refusals_and_exit_codes(fixture_bytes, single_envelope)
     verify_edge_probe_and_corpus(generated_units)
     if args.all_corpus:

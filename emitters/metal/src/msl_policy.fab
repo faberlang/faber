@@ -46,16 +46,6 @@ fn effective_hi(string dst_ty, PolicySpec pol) → string {
     return when pol.ranged then bound_literal(pol.hi, msl_types.is_unsigned_int(dst_ty)) else msl_types.int_max_literal(dst_ty)
 }
 
-fn narrow_float_helper(string dst_ty, string rounding) → string {
-    let bool rtz ← rounding ≡ "TowardZero"
-
-    if dst_ty ≡ "F16" {
-        return when rtz then "kir_f32_to_f16_rtz" else "kir_f32_to_f16_rne"
-    }
-
-    return when rtz then "kir_f32_to_bf16_rtz" else "kir_f32_to_bf16_rne"
-}
-
 fn to_narrow_float(mut msl_writer.Emitter em, ConvertRequest req) → string ⇥ protocol.EmitError {
     reject msl_types.is_int(req.src_ty) throw protocol.refusal("unsupported", "metal_unsupported_narrow_int_conv", req.dst_ty, "metal printer: direct integer conversion to `§` is unsupported"(req.dst_ty))
     let string dst_msl ← msl_types.msl_scalar(req.dst_ty)
@@ -68,21 +58,34 @@ fn to_narrow_float(mut msl_writer.Emitter em, ConvertRequest req) → string ⇥
 
         let string tmp ← em.tmp()
         em.pre("const §{ty} §{tmp} = §{v};"(ty: dst_msl, tmp: tmp, v: req.val))
-        em.fault_guard("((as_type<ushort>(§{tmp}) & §{m}) == §{m})"(tmp: tmp, m: mask))
+        em.fault_guard("(as_type<ushort>(§{tmp}) & §{m}) == §{m}"(tmp: tmp, m: mask))
         return tmp
     }
 
-    em.need("float16")
-    let string helper ← narrow_float_helper(req.dst_ty, req.policy.rounding)
+    if req.policy.rounding ≡ "TowardZero" {
+        em.need("float16")
+        let string helper ← when req.dst_ty ≡ "F16" then "kir_f32_to_f16_rtz" else "kir_f32_to_bf16_rtz"
 
-    if req.policy.kind ≢ "Trapping" {
-        return "as_type<§{ty}>(§{fn}(§{v}))"(ty: dst_msl, fn: helper, v: req.val)
+        if req.policy.kind ≢ "Trapping" {
+            return "as_type<§{ty}>(§{fn}(§{v}))"(ty: dst_msl, fn: helper, v: req.val)
+        }
+
+        let string bits_tmp ← em.tmp()
+        em.pre("const ushort §{bt} = §{fn}(§{v});"(bt: bits_tmp, fn: helper, v: req.val))
+        em.fault_guard("(§{bt} & §{m}) == §{m}"(bt: bits_tmp, m: mask))
+        return "as_type<§{ty}>(§{bt})"(ty: dst_msl, bt: bits_tmp)
     }
 
-    let string bits_tmp ← em.tmp()
-    em.pre("const ushort §{bt} = §{fn}(§{v});"(bt: bits_tmp, fn: helper, v: req.val))
-    em.fault_guard("((§{bt} & §{m}) == §{m})"(bt: bits_tmp, m: mask))
-    return "as_type<§{ty}>(§{bt})"(ty: dst_msl, bt: bits_tmp)
+    let string native ← "§{ty}(§{v})"(ty: dst_msl, v: req.val)
+
+    if req.policy.kind ≢ "Trapping" {
+        return native
+    }
+
+    let string tmp ← em.tmp()
+    em.pre("const §{ty} §{tmp} = §{v};"(ty: dst_msl, tmp: tmp, v: native))
+    em.fault_guard("(as_type<ushort>(§{tmp}) & §{m}) == §{m}"(tmp: tmp, m: mask))
+    return tmp
 }
 
 fn convert_to_f32(mut msl_writer.Emitter em, ConvertRequest req) → string {
@@ -90,13 +93,8 @@ fn convert_to_f32(mut msl_writer.Emitter em, ConvertRequest req) → string {
         return req.val
     }
 
-    if req.src_ty ≡ "F16" {
-        return "static_cast<float>(§)"(req.val)
-    }
-
-    if req.src_ty ≡ "Bf16" {
-        em.need("float16")
-        return "kir_bf16_bits_to_f32(as_type<ushort>(§))"(req.val)
+    if req.src_ty ≡ "F16" or req.src_ty ≡ "Bf16" {
+        return "float(§)"(req.val)
     }
 
     if req.policy.rounding ≡ "TowardZero" and msl_types.is_int(req.src_ty) {
@@ -136,9 +134,18 @@ fn float_to_int(mut msl_writer.Emitter em, ConvertRequest req) → string ⇥ pr
 
     switch req.policy.kind {
         case "Plain" {
+            if req.dst_ty ≡ "I32" {
+                return "int(§)"(req.val)
+            }
+
             return "static_cast<§{ty}>(trunc(§{v}))"(ty: dst_msl, v: req.val)
         }
         case "Saturating" {
+            if req.dst_ty ≡ "I32" and ¬ req.policy.ranged {
+                em.need("sat_f2i32")
+                return "kir_sat_f2i32(§)"(req.val)
+            }
+
             em.need("float_to_int")
             let string helper ← when dst_u then "kir_f32_to_u64_sat" else "kir_f32_to_i64_sat"
             return "static_cast<§{ty}>(§{fn}(§{v}, §{lo}, §{hi}))"(ty: dst_msl, fn: helper, v: req.val, lo: lo, hi: hi)

@@ -60,15 +60,26 @@ fn lane_suffix(int idx) → string {
     }
 }
 
-fn emit_private_const(program.Constant c) → string ⇥ protocol.EmitError {
+fn emit_private_const(program.Constant c, string target_sc) → string ⇥ protocol.EmitError {
     switch c.kind {
         case "Bool" {
             return c.value
         }
         case "Int" {
-            return msl_types.int_literal(c.scalar, c.value)
+            let string ty ← when target_sc ≢ "" then target_sc else c.scalar
+            return msl_types.int_literal(ty, c.value)
         }
         case "Float" {
+            let string f32 ← msl_types.float_literal("F32", c.value)
+
+            if target_sc ≡ "F16" {
+                return "half(§)"(f32)
+            }
+
+            if target_sc ≡ "Bf16" {
+                return "bfloat(§)"(f32)
+            }
+
             return msl_types.float_literal(c.scalar, c.value)
         }
         default {
@@ -133,26 +144,100 @@ fn emit_shared_arrays(mut msl_writer.Emitter em, list<program.ArrayMetadata> sha
     }
 }
 
-fn emit_private_arrays(mut msl_writer.Emitter em, list<program.ArrayMetadata> privs) → void ⇥ protocol.EmitError {
-    for from privs let arr {
-        let msl_types.ValueType vt ← em.ctx.schema.privates.get(arr.name) ⁇ msl_types.scalar_type("")
-        let string msl_ty ← msl_types.msl_value_type(vt)
-        let string ident ← msl_types.private_ident(arr.name)
-        let string len ← resolve_private_length(em.tree, arr)
+fn emit_const_privates(mut msl_writer.Emitter em, list<program.ArrayMetadata> privs, string entry_name) → void ⇥ protocol.EmitError {
+    mut bool any_const ← false
 
-        if ¬ arr.has_init {
-            em.line("§{ty} §{ident}[§{len}];"(ty: msl_ty, ident: ident, len: len))
-        }
-        else {
+    for from privs let arr {
+        if arr.has_init {
+            let msl_types.ValueType vt ← em.ctx.schema.privates.get(arr.name) ⁇ msl_types.scalar_type("")
+            let string msl_ty ← msl_types.msl_value_type(vt)
+            let string ident ← "§{entry}_c_§{name}"(entry: entry_name, name: msl_types.sanitize_ident(arr.name))
+            let string len ← resolve_private_length(em.tree, arr)
             mut list<string> vals ← empty
 
             for from arr.init let c {
-                vals.append(emit_private_const(c))
+                vals.append(emit_private_const(c, vt.scalar))
             }
 
-            em.line("const §{ty} §{ident}[§{len}] = { §{vals} };"(ty: msl_ty, ident: ident, len: len, vals: vals.join(", ")))
+            em.lines.append("constant §{ty} §{ident}[§{len}] = { §{vals} };"(ty: msl_ty, ident: ident, len: len, vals: vals.join(", ")))
+            any_const ← true
         }
     }
+
+    if any_const {
+        em.lines.append("")
+    }
+}
+
+fn emit_mut_privates(mut msl_writer.Emitter em, list<program.ArrayMetadata> privs) → void ⇥ protocol.EmitError {
+    for from privs let arr {
+        if ¬ arr.has_init {
+            let msl_types.ValueType vt ← em.ctx.schema.privates.get(arr.name) ⁇ msl_types.scalar_type("")
+            let string msl_ty ← msl_types.msl_value_type(vt)
+            let string ident ← msl_types.private_ident(arr.name)
+            let string len ← resolve_private_length(em.tree, arr)
+            em.line("§{ty} §{ident}[§{len}] = {};"(ty: msl_ty, ident: ident, len: len))
+        }
+    }
+}
+
+fn is_pure_entry_expr(body.Body decoded, int expr_id) → bool {
+    let body.Node node ← decoded.nodes[expr_id]
+
+    if node.kind ≡ "Var" or node.kind ≡ "SubgroupBroadcast" or node.kind ≡ "SubgroupShuffle" or node.kind ≡ "WorkgroupBroadcast" {
+        return false
+    }
+
+    if node.kind ≡ "Load" or node.kind ≡ "PackedLoad" {
+        let body.Node place ← decoded.nodes[node.children[0]]
+
+        if place.kind ≡ "Private" or place.kind ≡ "Shared" {
+            return false
+        }
+    }
+
+    for from node.children let cid {
+        if ¬ is_pure_entry_expr(decoded, cid) {
+            return false
+        }
+    }
+
+    return true
+}
+
+fn is_pure_entry_early_return(body.Body decoded, int stmt_id) → bool {
+    let body.Node stmt ← decoded.nodes[stmt_id]
+
+    if stmt.kind ≢ "If" {
+        return false
+    }
+
+    let body.Node then_blk ← decoded.nodes[stmt.children[1]]
+    let body.Node else_blk ← decoded.nodes[stmt.children[2]]
+
+    if else_blk.children.length() ≢ 0 or then_blk.children.length() ≢ 1 {
+        return false
+    }
+
+    if decoded.nodes[then_blk.children[0]].kind ≢ "Return" {
+        return false
+    }
+
+    return is_pure_entry_expr(decoded, stmt.children[0])
+}
+
+fn count_leading_guards(body.Body decoded) → int {
+    mut int n ← 0
+
+    for from decoded.roots let stmt_id {
+        if ¬ is_pure_entry_early_return(decoded, stmt_id) {
+            return n
+        }
+
+        n ← n + 1
+    }
+
+    return n
 }
 
 fn place_mut_addr_space(string kind) → string {
@@ -170,12 +255,23 @@ fn place_mut_addr_space(string kind) → string {
 fn emit_store_wide(mut msl_writer.Emitter em, StoreOp op) → void ⇥ protocol.EmitError {
     let string elem_msl ← msl_types.msl_scalar(op.dst_sc)
 
-    if msl_writer.vector_aligned(op.stmt, op.dst_sc) and op.policy.kind ≡ "Plain" and op.src_sc ≡ op.dst_sc {
-        let string vec_ty ← msl_types.msl_vector(elem_msl, op.stmt.width, false)
+    if op.policy.kind ≡ "Plain" {
         let string addr_space ← place_mut_addr_space(op.place.kind)
-        em.flush_pre()
-        em.line("(*(§{as}§{vty}*)(§{base} + (§{idx}))) = §{val};"(as: addr_space, vty: vec_ty, base: op.base, idx: op.idx, val: op.val))
-        return
+        let bool packed ← ¬ msl_writer.vector_aligned(op.stmt, op.dst_sc)
+        let string dst_vec ← msl_types.msl_vector(elem_msl, op.stmt.width, packed)
+
+        if op.src_sc ≡ op.dst_sc {
+            em.flush_pre()
+            em.line("(*(§{as}§{vty}*)(§{base} + (§{idx}))) = §{val};"(as: addr_space, vty: dst_vec, base: op.base, idx: op.idx, val: op.val))
+            return
+        }
+
+        if op.src_sc ≡ "F32" and (op.dst_sc ≡ "F16" or op.dst_sc ≡ "Bf16") {
+            let string narrow_vec ← msl_types.msl_vector(elem_msl, op.stmt.width, false)
+            em.flush_pre()
+            em.line("(*(§{as}§{vty}*)(§{base} + (§{idx}))) = §{nvec}(§{val});"(as: addr_space, vty: dst_vec, base: op.base, idx: op.idx, nvec: narrow_vec, val: op.val))
+            return
+        }
     }
 
     let string src_vec_msl ← msl_types.msl_vector(msl_types.msl_scalar(op.src_sc), op.stmt.width, false)
@@ -233,19 +329,134 @@ fn emit_store(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ protocol.E
     em.line("§{base}[§{idx}] = §{val};"(base: base, idx: idx, val: applied))
 }
 
+fn strip_outer_parens(string expr) → string {
+    let list<b8> bytes ↤ expr
+    let int n ← bytes.length()
+
+    if n ≺ 2 {
+        return expr
+    }
+
+    let int first ↤ bytes[0] ↦ u8
+    let int last ↤ bytes[n - 1] ↦ u8
+
+    if first ≢ 40 or last ≢ 41 {
+        return expr
+    }
+
+    mut int depth ← 0
+
+    for range 0 ‥ n - 1 let i {
+        let int b ↤ bytes[i] ↦ u8
+
+        if b ≡ 40 {
+            depth ← depth + 1
+        }
+        elif b ≡ 41 {
+            depth ← depth - 1
+        }
+
+        if depth ≡ 0 {
+            return expr
+        }
+    }
+
+    return bytes[1 ‥ n - 1] ↦ string ⊥ expr
+}
+
+class SincosPair {
+    let bool matched
+    let int v1
+    let int v2
+    let int x_var
+    let bool sin_first
+}
+
+fn trig_var_f32(msl_writer.Emitter em, int stmt_id, string want_op) → int {
+    let body.Node s ← em.node(stmt_id)
+
+    if s.kind ≢ "Let" {
+        return -1
+    }
+
+    let body.Node e ← em.node(s.children[0])
+
+    if e.kind ≢ "Math" or e.op ≢ want_op {
+        return -1
+    }
+
+    let body.Node x ← em.node(e.children[0])
+
+    if x.kind ≢ "Var" or em.node_type(e.children[0]).scalar ≢ "F32" {
+        return -1
+    }
+
+    return x.var
+}
+
+fn match_adjacent_sincos(msl_writer.Emitter em, int first_id, int second_id) → SincosPair {
+    let _ none ← SincosPair { matched ← false, v1 ← 0, v2 ← 0, x_var ← 0, sin_first ← false }
+    let int s_then_c ← trig_var_f32(em, first_id, "Sin")
+
+    if s_then_c ≽ 0 and trig_var_f32(em, second_id, "Cos") ≡ s_then_c {
+        return SincosPair { matched ← true, v1 ← em.node(first_id).var, v2 ← em.node(second_id).var, x_var ← s_then_c, sin_first ← true }
+    }
+
+    let int c_then_s ← trig_var_f32(em, first_id, "Cos")
+
+    if c_then_s ≽ 0 and trig_var_f32(em, second_id, "Sin") ≡ c_then_s {
+        return SincosPair { matched ← true, v1 ← em.node(first_id).var, v2 ← em.node(second_id).var, x_var ← c_then_s, sin_first ← false }
+    }
+
+    return none
+}
+
+fn try_emit_adjacent_sincos(mut msl_writer.Emitter em, int first_id, int second_id) → bool {
+    if em.ctx.tier ≢ "Default" {
+        return false
+    }
+
+    let SincosPair pair ← match_adjacent_sincos(em, first_id, second_id)
+
+    if ¬ pair.matched {
+        return false
+    }
+
+    let bool det ← em.ctx.determinism ≡ "Deterministic"
+    let string fn_name ← when det then "kir_math_sincos" else "kir_math_sincos_precise"
+    em.need(when det then "math_sincos" else "math_sincos_precise")
+    let string fa ← when pair.sin_first then "x" else "y"
+    let string fb ← when pair.sin_first then "y" else "x"
+    em.line("const float2 kir_sc_v§{id} = §{fn}(v§{x});"(id: pair.v1, fn: fn_name, x: pair.x_var))
+    em.line("const float v§{id} = kir_sc_v§{sc}.§{f};"(id: pair.v1, sc: pair.v1, f: fa))
+    em.line("const float v§{id} = kir_sc_v§{sc}.§{f};"(id: pair.v2, sc: pair.v1, f: fb))
+    return true
+}
+
+fn emit_stmt_list(mut msl_writer.Emitter em, list<int> stmts, int start_idx) → void ⇥ protocol.EmitError {
+    mut int i ← start_idx
+    let int n ← stmts.length()
+
+    for ∞ while i ≺ n {
+        if i + 1 ≺ n and try_emit_adjacent_sincos(mut em, stmts[i], stmts[i + 1]) {
+            i ← i + 2
+        }
+        else {
+            emit_stmt(mut em, stmts[i])
+            i ← i + 1
+        }
+    }
+}
+
 fn emit_block(mut msl_writer.Emitter em, int block_id) → void ⇥ protocol.EmitError {
     em.depth ← em.depth + 1
     let body.Node blk ← em.node(block_id)
-
-    for from blk.children let stmt_id {
-        emit_stmt(mut em, stmt_id)
-    }
-
+    emit_stmt_list(mut em, blk.children, 0)
     em.depth ← em.depth - 1
 }
 
 fn emit_if(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ protocol.EmitError {
-    let string cond ← msl_expr.emit(mut em, stmt.children[0])
+    let string cond ← strip_outer_parens(msl_expr.emit(mut em, stmt.children[0]))
     em.flush_pre()
     em.line("if (§) {"(cond))
     emit_block(mut em, stmt.children[1])
@@ -418,8 +629,9 @@ fn emit_stage(program.Program prog, program.Stage stage, string entry_name, int 
     let body.Body decoded ← decode_stage_body(prog.tree, stage, max_nodes, max_depth)
     let msl_bindings.StageSchema schema ← msl_bindings.decode_stage_schema(prog, stage)
     let msl_typing.StageAnalysis typing ← msl_typing.analyze_stage(prog.tree, schema, decoded, prog.determinism, msl_bindings.literal_wg_x(stage.launch))
-    let msl_bindings.StageContext ctx ← msl_bindings.build_stage_context(prog, stage, schema, typing.used_scratch, typing.needs_fault)
+    let msl_bindings.StageContext ctx ← msl_bindings.build_stage_context(prog, stage, entry_name, schema, typing.used_scratch, typing.needs_fault)
     mut msl_writer.Emitter em ← msl_writer.new_emitter(prog.tree, decoded, ctx, typing)
+    emit_const_privates(mut em, stage.work.private_arrays, entry_name)
     em.lines.append(kernel_signature(entry_name, ctx.kernel_params, typing.needs_sg_idx))
 
     if prog.determinism ≡ "Deterministic" {
@@ -427,11 +639,14 @@ fn emit_stage(program.Program prog, program.Stage stage, string entry_name, int 
     }
 
     emit_shared_arrays(mut em, stage.work.shared_arrays)
-    emit_private_arrays(mut em, stage.work.private_arrays)
+    let int leading ← count_leading_guards(decoded)
 
-    for from decoded.roots let stmt_id {
-        emit_stmt(mut em, stmt_id)
+    for range 0 ‥ leading let gi {
+        emit_stmt(mut em, decoded.roots[gi])
     }
+
+    emit_mut_privates(mut em, stage.work.private_arrays)
+    emit_stmt_list(mut em, decoded.roots, leading)
 
     em.lines.append("}\n")
     let _ spec ← record.StageSpec { entry ← entry_name, bindings ← ctx.bindings, no_buffer_reads ← checker.stage_has_no_buffer_reads(decoded) }
