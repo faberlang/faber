@@ -9,12 +9,25 @@ import from "./msl_types"
 import from "./msl_bindings"
 
 @ public {}
+class WbSlot {
+    let int node_id
+    let string msl_ty
+}
+
+@ public {}
 class StageAnalysis {
     let list<msl_types.ValueType> node_types
     let map<int, msl_types.ValueType> var_types
     let map<string, bool> used_scratch
     let bool needs_fault
     let bool uses_decimal
+    let list<string> fold_shared_types
+    let map<string, int> fold_shared_max
+    let int fold_index_max
+    let list<WbSlot> wb_slots
+    let bool needs_epilogue_stage
+    let bool needs_epilogue_gate
+    let bool needs_sg_idx
 }
 
 fn unknown_type() → msl_types.ValueType {
@@ -25,11 +38,20 @@ class TypeChecker {
     let sexp.Tree tree
     let body.Body decoded
     let msl_bindings.StageSchema schema
+    let string determinism
+    let int wg_x
     mut list<msl_types.ValueType> node_types
     mut map<int, msl_types.ValueType> var_types
     mut map<string, bool> used_scratch
     mut bool needs_fault
     mut bool uses_decimal
+    mut list<string> fold_shared_types
+    mut map<string, int> fold_shared_max
+    mut int fold_index_max
+    mut list<WbSlot> wb_slots
+    mut bool needs_epilogue_stage
+    mut bool needs_epilogue_gate
+    mut bool needs_sg_idx
 
     fn place(int id) → msl_types.ValueType ⇥ protocol.EmitError {
         let body.Node node ← self.decoded.nodes[id]
@@ -43,6 +65,11 @@ class TypeChecker {
             }
             case "Private" {
                 let msl_types.ValueType vt ← self.schema.privates.get(node.text) ⁇ unknown_type()
+                self.node_types[id] ← vt
+                return vt
+            }
+            case "Shared" {
+                let msl_types.ValueType vt ← self.schema.shared.get(node.text) ⁇ unknown_type()
                 self.node_types[id] ← vt
                 return vt
             }
@@ -153,7 +180,42 @@ class TypeChecker {
         return msl_types.decimal_type()
     }
 
-    fn special_expr(body.Node node) → msl_types.ValueType ⇥ protocol.EmitError {
+    fn coop_expr(body.Node node, int id) → msl_types.ValueType ⇥ protocol.EmitError {
+        switch node.kind {
+            case "SubgroupLane" {
+                return msl_types.scalar_type("U32")
+            }
+            case "SubgroupWidth" {
+                return msl_types.scalar_type("U32")
+            }
+            case "SubgroupBroadcast" {
+                let msl_types.ValueType vt ← self.expr(node.children[0])
+                let _ ? ← self.expr(node.children[1])
+                return vt
+            }
+            case "SubgroupShuffle" {
+                let msl_types.ValueType vt ← self.expr(node.children[0])
+                let _ ? ← self.expr(node.children[1])
+                return vt
+            }
+            case "WorkgroupBroadcast" {
+                let msl_types.ValueType vt ← self.expr(node.children[0])
+                let string msl_ty ← when vt.kind ≡ "Scalar" and vt.scalar ≡ "Bool" then "uchar" else msl_types.msl_value_type(vt)
+                self.wb_slots.append(WbSlot { node_id ← id, msl_ty ← msl_ty })
+                return vt
+            }
+            case "Dot" {
+                let msl_types.ValueType a_vt ← self.expr(node.children[0])
+                let _ ? ← self.expr(node.children[1])
+                return msl_types.scalar_type(a_vt.scalar)
+            }
+            default {
+                throw protocol.not_yet(node.kind, "metal printer: expression `§` is not implemented yet"(node.kind))
+            }
+        }
+    }
+
+    fn special_expr(body.Node node, int id) → msl_types.ValueType ⇥ protocol.EmitError {
         switch node.kind {
             case "PackedLoad" {
                 return self.packed_load_expr(node)
@@ -176,12 +238,12 @@ class TypeChecker {
                 return self.decimal_expr(node)
             }
             default {
-                throw protocol.not_yet(node.kind, "metal printer: expression `§` is not implemented yet"(node.kind))
+                return self.coop_expr(node, id)
             }
         }
     }
 
-    fn compound_expr(body.Node node) → msl_types.ValueType ⇥ protocol.EmitError {
+    fn compound_expr(body.Node node, int id) → msl_types.ValueType ⇥ protocol.EmitError {
         switch node.kind {
             case "Unary" {
                 return self.expr(node.children[0])
@@ -241,7 +303,7 @@ class TypeChecker {
                 return msl_types.scalar_type("Bool")
             }
             default {
-                return self.special_expr(node)
+                return self.special_expr(node, id)
             }
         }
     }
@@ -291,7 +353,7 @@ class TypeChecker {
                 result ← self.pack_expr(node)
             }
             default {
-                result ← self.compound_expr(node)
+                result ← self.compound_expr(node, id)
             }
         }
 
@@ -304,6 +366,158 @@ class TypeChecker {
 
         for from blk.children let stmt_id {
             self.stmt(stmt_id)
+        }
+    }
+
+    fn resolve_fold_partials(body.FoldMeta meta) → int {
+        if meta.order_kind ≡ "Defined" and meta.partials ≻ 0 {
+            return meta.partials
+        }
+
+        if self.wg_x ≻ 0 {
+            return self.wg_x
+        }
+
+        return 256
+    }
+
+    fn is_ordered_fold(body.FoldMeta meta, string val_sc) → bool {
+        if meta.op ≡ "ArgMax" or meta.op ≡ "ArgMin" {
+            return true
+        }
+
+        if meta.op ≢ "Max" and meta.op ≢ "Min" {
+            return false
+        }
+
+        return msl_types.is_int(val_sc) or self.determinism ≡ "Deterministic"
+    }
+
+    fn note_fold_shared(body.FoldMeta meta, string val_sc) → void ⇥ protocol.EmitError {
+        if meta.scope ≡ "Serial" or meta.scope ≡ "Subgroup" {
+            return
+        }
+
+        let int p ← self.resolve_fold_partials(meta)
+        let bool is_bool_op ← meta.op ≡ "All" or meta.op ≡ "Any"
+        let string msl_ty ← when is_bool_op then "uint" else msl_types.msl_scalar(val_sc)
+
+        if ¬ self.fold_shared_max.has(msl_ty) {
+            self.fold_shared_types.append(msl_ty)
+            self.fold_shared_max.put(msl_ty, p)
+        }
+        elif p ≻ self.fold_shared_max.get(msl_ty) ⁇ 0 {
+            self.fold_shared_max.put(msl_ty, p)
+        }
+
+        if self.is_ordered_fold(meta, val_sc) and p ≻ self.fold_index_max {
+            self.fold_index_max ← p
+        }
+    }
+
+    fn visit_epilogue(body.EpilogueMeta ep) → void ⇥ protocol.EmitError {
+        self.needs_epilogue_stage ← true
+        self.needs_sg_idx ← true
+
+        if ep.kind ≡ "PairedSwiGLU" or ep.kind ≡ "PairedGlu" {
+            self.needs_epilogue_gate ← true
+        }
+
+        if ep.place ≽ 0 {
+            let _ ? ← self.place(ep.place)
+        }
+
+        if ep.residual ≽ 0 {
+            let _ ? ← self.place(ep.residual)
+        }
+
+        if ep.scale ≽ 0 {
+            let _ ? ← self.expr(ep.scale)
+        }
+
+        if ep.bias_a ≽ 0 {
+            let _ ? ← self.place(ep.bias_a)
+        }
+
+        if ep.bias_b ≽ 0 {
+            let _ ? ← self.place(ep.bias_b)
+        }
+    }
+
+    fn tile_stmt(body.Node node) → void ⇥ protocol.EmitError {
+        switch node.kind {
+            case "FragFill" {
+                let _ ? ← self.expr(node.children[0])
+            }
+            case "FragLoad" {
+                let _ ? ← self.place(node.children[0])
+                let _ ? ← self.expr(node.children[1])
+            }
+            case "TileMma" {
+                pass
+            }
+            case "FragStore" {
+                let _ ? ← self.place(node.children[0])
+                let _ ? ← self.expr(node.children[1])
+                let body.FragMeta meta ← self.decoded.frags[node.meta]
+
+                if meta.epilogue ≽ 0 {
+                    self.visit_epilogue(self.decoded.epilogues[meta.epilogue])
+                }
+            }
+            case "Matmul2d" {
+                for range 0 ‥ 3 let i {
+                    let _ ? ← self.place(node.children[i])
+                }
+
+                for range 3 ‥ 8 let i {
+                    let _ ? ← self.expr(node.children[i])
+                }
+            }
+            default {
+                throw protocol.not_yet(node.kind, "metal printer: statement `§` is not implemented yet"(node.kind))
+            }
+        }
+    }
+
+    fn coop_stmt(body.Node node) → void ⇥ protocol.EmitError {
+        switch node.kind {
+            case "Barrier" {
+                pass
+            }
+            case "Fence" {
+                pass
+            }
+            case "Atomic" {
+                let body.AtomicMeta meta ← self.decoded.atomics[node.meta]
+                let msl_types.ValueType target_vt ← self.place(node.children[0])
+                let _ ? ← self.expr(node.children[1])
+
+                if meta.has_expected {
+                    let _ ? ← self.expr(node.children[2])
+                }
+
+                if meta.has_result {
+                    self.var_types.put(meta.result, target_vt)
+                }
+            }
+            case "Fold" {
+                let body.FoldMeta meta ← self.decoded.folds[node.meta]
+                self.var_types.put(meta.domain_index, msl_types.scalar_type("U32"))
+                let msl_types.ValueType elem_vt ← self.expr(node.children[0])
+                let string val_sc ← when meta.op ≡ "ArgMax" or meta.op ≡ "ArgMin" then elem_vt.scalar else meta.ty
+                self.note_fold_shared(meta, val_sc)
+                self.var_types.put(meta.result, msl_types.scalar_type(meta.ty))
+            }
+            case "Scan" {
+                let body.ScanMeta meta ← self.decoded.scans[node.meta]
+                self.var_types.put(meta.domain_index, msl_types.scalar_type("U32"))
+                let _ ? ← self.expr(node.children[0])
+                let _ ? ← self.place(node.children[1])
+            }
+            default {
+                self.tile_stmt(node)
+            }
         }
     }
 
@@ -364,25 +578,25 @@ class TypeChecker {
                 }
             }
             default {
-                throw protocol.not_yet(node.kind, "metal printer: statement `§` is not implemented yet"(node.kind))
+                self.coop_stmt(node)
             }
         }
     }
 }
 
 @ public {}
-fn analyze_stage(sexp.Tree tree, msl_bindings.StageSchema schema, body.Body decoded) → StageAnalysis ⇥ protocol.EmitError {
+fn analyze_stage(sexp.Tree tree, msl_bindings.StageSchema schema, body.Body decoded, string determinism, int wg_x) → StageAnalysis ⇥ protocol.EmitError {
     mut list<msl_types.ValueType> node_types ← empty
 
     for range 0 ‥ decoded.nodes.length() {
         node_types.append(unknown_type())
     }
 
-    mut _ checker ← TypeChecker { tree ← tree, decoded ← decoded, schema ← schema, node_types ← node_types, var_types ← empty, used_scratch ← empty, needs_fault ← false, uses_decimal ← schema.uses_decimal }
+    mut _ checker ← TypeChecker { tree ← tree, decoded ← decoded, schema ← schema, determinism ← determinism, wg_x ← wg_x, node_types ← node_types, var_types ← empty, used_scratch ← empty, needs_fault ← false, uses_decimal ← schema.uses_decimal, fold_shared_types ← empty, fold_shared_max ← empty, fold_index_max ← 0, wb_slots ← empty, needs_epilogue_stage ← false, needs_epilogue_gate ← false, needs_sg_idx ← false }
 
     for from decoded.roots let stmt_id {
         checker.stmt(stmt_id)
     }
 
-    return StageAnalysis { node_types ← checker.node_types, var_types ← checker.var_types, used_scratch ← checker.used_scratch, needs_fault ← checker.needs_fault, uses_decimal ← checker.uses_decimal }
+    return StageAnalysis { node_types ← checker.node_types, var_types ← checker.var_types, used_scratch ← checker.used_scratch, needs_fault ← checker.needs_fault, uses_decimal ← checker.uses_decimal, fold_shared_types ← checker.fold_shared_types, fold_shared_max ← checker.fold_shared_max, fold_index_max ← checker.fold_index_max, wb_slots ← checker.wb_slots, needs_epilogue_stage ← checker.needs_epilogue_stage, needs_epilogue_gate ← checker.needs_epilogue_gate, needs_sg_idx ← checker.needs_sg_idx }
 }

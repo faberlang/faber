@@ -214,9 +214,12 @@ def build_kernel_envelope(
     stage_name: str,
     params: list[str],
     body: list[str],
+    target: str = "metal",
+    domain: str = "Lane",
     determinism: str = "Bounded",
     tier: str = "Default",
     private_arrays: list[str] | None = None,
+    shared_arrays: list[str] | None = None,
     scratch: list[str] | None = None,
     wide_buffers: list[str] | None = None,
     grid: tuple[int, int, int] = (1, 1, 1),
@@ -229,12 +232,12 @@ def build_kernel_envelope(
         "Kernel",
         s_obj(
             ("name", s_str(stage_name)),
-            ("domain", s_str("Lane")),
+            ("domain", s_str(domain)),
             ("params", s_arr(*params)),
             ("signature", s_arr(*params)),
             ("assumptions", s_arr()),
             ("private", s_arr(*(private_arrays or []))),
-            ("shared", s_arr()),
+            ("shared", s_arr(*(shared_arrays or []))),
             ("body", s_arr(*body)),
         ),
     )
@@ -245,9 +248,10 @@ def build_kernel_envelope(
     ]
     if wide_buffers is not None:
         stage_pairs.append(("wide_buffers", s_arr(*(s_str(b) for b in wide_buffers))))
+    target_json = METAL_TARGET_JSON if target == "metal" else METAL_TARGET_JSON.replace('"id":"metal"', f'"id":"{target}"')
     prog = s_obj(
         ("name", s_str(prog_name)),
-        ("target", s_str("metal")),
+        ("target", s_str(target)),
         ("tier", s_str(tier)),
         ("determinism", s_str(determinism)),
         ("extent_map", s_obj(("entries", s_arr()))),
@@ -259,7 +263,7 @@ def build_kernel_envelope(
         "(kir "
         + s_obj(
             ("schema", s_num(1)),
-            ("target", s_str(METAL_TARGET_JSON)),
+            ("target", s_str(target_json)),
             ("program", prog),
         )
         + ")"
@@ -1121,6 +1125,302 @@ def verify_decimal_d64_and_sqrt(single_envelope: str, generated_units: list[tupl
     generated_units.append(("dec_module", mod["msl"]))
 
 
+def place_shared(name: str, idx: str) -> str:
+    return s_var("Shared", s_obj(("array", s_str(name)), ("index", idx)))
+
+
+def shared_arr(name: str, elem_ty: str, length: int) -> str:
+    return s_obj(
+        ("name", s_str(name)),
+        ("elem", elem_ty),
+        ("len", s_var("Literal", s_num(length))),
+        ("stride", "(null)"),
+        ("max_len", "(null)"),
+    )
+
+
+def verify_cooperative_folds_scans_atomics(generated_units: list[tuple[str, str]]):
+    tid = s_var("ThreadId", s_str("X"))
+    fold_wg_sum = s_var(
+        "Fold",
+        s_obj(
+            ("op", s_str("Sum")),
+            ("ty", s_str("F32")),
+            ("domain", s_obj(("count", s_var("Literal", s_num(1024))), ("index", s_num(10)), ("elem", expr_load(place_buf("in_f", expr_var(10)))))),
+            ("scope", s_str("Workgroup")),
+            ("order", s_var("Defined", s_obj(("partials", s_num(256)), ("tree", "(null)"), ("grid", "(null)")))),
+            ("result", s_num(11)),
+        ),
+    )
+    fold_wg_argmax = s_var(
+        "Fold",
+        s_obj(
+            ("op", s_str("ArgMax")),
+            ("ty", s_str("I64")),
+            ("domain", s_obj(("count", s_var("Literal", s_num(512))), ("index", s_num(12)), ("elem", expr_load(place_buf("in_f", expr_var(12)))))),
+            ("scope", s_str("Workgroup")),
+            ("order", s_var("Defined", s_obj(("partials", s_num(128)), ("tree", "(null)"), ("grid", "(null)")))),
+            ("result", s_num(13)),
+        ),
+    )
+    fold_sg_min = s_var(
+        "Fold",
+        s_obj(
+            ("op", s_str("Min")),
+            ("ty", s_str("F32")),
+            ("domain", s_obj(("count", s_var("Literal", s_num(64))), ("index", s_num(14)), ("elem", expr_load(place_buf("in_f", expr_var(14)))))),
+            ("scope", s_str("Subgroup")),
+            ("order", s_var("Defined", s_obj(("partials", s_num(32)), ("tree", "(null)"), ("grid", "(null)")))),
+            ("result", s_num(15)),
+        ),
+    )
+    fold_sg_all = s_var(
+        "Fold",
+        s_obj(
+            ("op", s_str("All")),
+            ("ty", s_str("Bool")),
+            ("domain", s_obj(("count", s_var("Literal", s_num(32))), ("index", s_num(16)), ("elem", s_var("Compare", s_arr(s_str("Gt"), expr_load(place_buf("in_f", expr_var(16))), expr_const_f32_bits(0)))))),
+            ("scope", s_str("Subgroup")),
+            ("order", s_str("Target")),
+            ("result", s_num(17)),
+        ),
+    )
+    fold_serial_prod = s_var(
+        "Fold",
+        s_obj(
+            ("op", s_str("Product")),
+            ("ty", s_str("I64")),
+            ("domain", s_obj(("count", s_var("Literal", s_num(8))), ("index", s_num(18)), ("elem", expr_load(place_buf("in_i64", expr_var(18)))))),
+            ("scope", s_str("Serial")),
+            ("order", s_var("Defined", s_obj(("partials", s_num(4)), ("tree", "(null)"), ("grid", "(null)")))),
+            ("result", s_num(19)),
+        ),
+    )
+    scan_inc = s_var(
+        "Scan",
+        s_obj(
+            ("op", s_str("Sum")),
+            ("total", s_str("Inclusive")),
+            ("domain", s_obj(("count", s_var("Literal", s_num(64))), ("index", s_num(20)), ("elem", expr_load(place_buf("in_f", expr_var(20)))))),
+            ("order", s_var("Blocked", s_obj(("block", s_var("Literal", s_num(64))), ("carry_order", s_str("Ascending"))))),
+            ("output", place_buf("out_f", expr_var(20))),
+        ),
+    )
+    env = build_kernel_envelope(
+        prog_name="coop_full",
+        stage_name="coop_full",
+        domain="Cooperative",
+        determinism="Deterministic",
+        workgroup=(256, 1, 1),
+        shared_arrays=[shared_arr("buf", ty_scalar("F32"), 256), shared_arr("tickets", ty_scalar("U32"), 1)],
+        params=[
+            param_buf("in_f", ty_scalar("F32"), "Read"),
+            param_buf("in_i64", ty_scalar("I64"), "Read"),
+            param_buf("in_i32", ty_scalar("I32"), "Read"),
+            param_buf("out_f", ty_scalar("F32"), "ReadWrite"),
+            param_buf("out_i64", ty_scalar("I64"), "Write"),
+            param_buf("out_u32", ty_scalar("U32"), "ReadWrite"),
+        ],
+        body=[
+            stmt_let(0, s_str("SubgroupLane")),
+            stmt_let(1, s_str("SubgroupWidth")),
+            stmt_store(place_shared("buf", tid), expr_load(place_buf("in_f", tid))),
+            s_str("Barrier"),
+            s_var("Fence", s_obj(("scope", s_str("Workgroup")), ("order", s_str("AcquireRelease")))),
+            s_var("Fence", s_obj(("scope", s_str("Device")), ("order", s_str("Release")))),
+            stmt_let(2, s_var("SubgroupBroadcast", s_obj(("value", expr_load(place_shared("buf", tid))), ("lane", expr_const_int("U32", "0"))))),
+            stmt_let(3, s_var("SubgroupShuffle", s_obj(("value", expr_load(place_buf("in_i64", tid))), ("src_lane", expr_var(0))))),
+            stmt_let(4, s_var("WorkgroupBroadcast", s_obj(("value", expr_var(2))))),
+            s_var(
+                "Atomic",
+                s_obj(
+                    ("op", s_str("Add")),
+                    ("scope", s_str("Workgroup")),
+                    ("order", s_str("AcquireRelease")),
+                    ("target", place_shared("tickets", expr_const_int("U32", "0"))),
+                    ("value", expr_const_int("U32", "1")),
+                    ("expected", "(null)"),
+                    ("result", s_num(5)),
+                ),
+            ),
+            s_var(
+                "Atomic",
+                s_obj(
+                    ("op", s_str("Add")),
+                    ("scope", s_str("Device")),
+                    ("order", s_str("Relaxed")),
+                    ("target", place_buf("out_f", expr_const_int("U32", "0"))),
+                    ("value", expr_var(4)),
+                    ("expected", "(null)"),
+                    ("result", "(null)"),
+                ),
+            ),
+            s_var(
+                "Atomic",
+                s_obj(
+                    ("op", s_str("CompareExchange")),
+                    ("scope", s_str("Device")),
+                    ("order", s_str("AcquireRelease")),
+                    ("target", place_buf("out_u32", expr_const_int("U32", "0"))),
+                    ("value", expr_var(1)),
+                    ("expected", expr_var(5)),
+                    ("result", s_num(6)),
+                ),
+            ),
+            stmt_let(7, s_var("Dot", s_obj(("a", expr_load(place_buf("in_f", tid), width="W4")), ("b", expr_load(place_shared("buf", tid), width="W4")), ("width", s_str("W4")), ("order", s_str("Target"))))),
+            stmt_let(8, s_var("Dot", s_obj(("a", expr_load(place_buf("in_i32", tid), width="W4")), ("b", expr_load(place_buf("in_i32", tid), width="W4")), ("width", s_str("W4")), ("order", s_str("Target"))))),
+            fold_wg_sum,
+            fold_wg_argmax,
+            fold_sg_min,
+            fold_sg_all,
+            fold_serial_prod,
+            scan_inc,
+            stmt_store(place_buf("out_f", tid), s_var("Arith", s_arr(s_str("Add"), s_var("Arith", s_arr(s_str("Add"), expr_var(11), expr_var(15))), expr_var(7)))),
+            stmt_store(place_buf("out_i64", tid), s_var("Arith", s_arr(s_str("Add"), s_var("Arith", s_arr(s_str("Add"), expr_var(13), expr_var(19))), expr_var(3)))),
+            stmt_store(place_buf("out_u32", tid), expr_var(6)),
+        ],
+    )
+    progs = json.loads(run_plugin("emit", "--json", stdin_bytes=make_batch_doc([env])).stdout)
+    msl = progs[0]["msl"]
+    generated_units.append(("coop_full", msl))
+
+    for snippet in (
+        "uint kir_sl [[thread_index_in_simdgroup]]",
+        "threadgroup float sh_buf[256];",
+        "threadgroup uint sh_tickets[1];",
+        "threadgroup float kir_fold_v_float[256];",
+        "threadgroup uint kir_fold_i[128];",
+        "threadgroup float kir_wb",
+        "threadgroup_barrier(mem_flags::mem_threadgroup);",
+        "atomic_thread_fence(mem_flags::mem_threadgroup, memory_order_seq_cst, thread_scope_threadgroup);",
+        "atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device);",
+        "simd_broadcast(",
+        "kir_simd_shuffle_u64(",
+        "atomic_fetch_add_explicit((threadgroup atomic_uint*)(&sh_tickets[",
+        "kir_atomic_add_f32((device atomic_uint*)(&b_out_f[",
+        "atomic_compare_exchange_weak_explicit((device atomic_uint*)(&b_out_u32[",
+        "dot(",
+        "kir_outranks_max(",
+        "kir_outranks_min(",
+        "KIR_HELPER_ORDERED_CLASS",
+        "KIR_HELPER_OUTRANKS_MAX",
+        "KIR_HELPER_OUTRANKS_MIN",
+        "KIR_HELPER_SIMD_SHUFFLE64",
+        "KIR_HELPER_ATOMIC_FLOAT",
+    ):
+        assert snippet in msl, f"missing {snippet!r} in coop_full MSL"
+
+
+def verify_tiles_epilogues_and_matmul2d(generated_units: list[tuple[str, str]]):
+    spec_f32 = s_obj(("elem", s_str("F32")), ("shape", s_obj(("m", s_num(8)), ("n", s_num(8)), ("k", s_num(8)))))
+    spec_f16 = s_obj(("elem", s_str("F16")), ("shape", s_obj(("m", s_num(8)), ("n", s_num(8)), ("k", s_num(8)))))
+    zero = expr_const_int("U32", "0")
+    pitch8 = expr_const_int("U32", "8")
+    tile_env = build_kernel_envelope(
+        prog_name="tile_gemm",
+        stage_name="tile_gemm",
+        domain="Cooperative",
+        workgroup=(128, 1, 1),
+        shared_arrays=[shared_arr("sa", ty_scalar("F32"), 64), shared_arr("sb", ty_scalar("F32"), 64), shared_arr("sh16", ty_scalar("F16"), 64)],
+        params=[
+            param_buf("bias", ty_scalar("F32"), "Read"),
+            param_buf("bias_b", ty_scalar("F32"), "Read"),
+            param_buf("res", ty_scalar("F32"), "ReadWrite"),
+            param_buf("out_f32", ty_scalar("F32"), "Write"),
+            param_buf("out_f16", ty_scalar("F16"), "Write"),
+        ],
+        body=[
+            s_var("FragFill", s_obj(("frag", s_num(0)), ("spec", spec_f32), ("value", expr_const_f32_bits(0)))),
+            s_var("FragFill", s_obj(("frag", s_num(1)), ("spec", spec_f32), ("value", expr_const_f32_bits(0)))),
+            s_var("FragLoad", s_obj(("frag", s_num(2)), ("spec", spec_f32), ("from", place_shared("sa", zero)), ("pitch", pitch8), ("transpose", s_bool(False)))),
+            s_var("FragLoad", s_obj(("frag", s_num(3)), ("spec", spec_f32), ("from", place_shared("sb", zero)), ("pitch", pitch8), ("transpose", s_bool(True)))),
+            s_var("TileMma", s_obj(("a", s_num(2)), ("b", s_num(3)), ("acc", s_num(0)), ("spec", spec_f32))),
+            s_var("TileMma", s_obj(("a", s_num(2)), ("b", s_num(3)), ("acc", s_num(1)), ("spec", spec_f32))),
+            s_var("FragStore", s_obj(("frag", s_num(0)), ("to", place_buf("out_f32", zero)), ("pitch", pitch8), ("epilogue", "(null)"))),
+            s_var("FragStore", s_obj(("frag", s_num(0)), ("to", place_buf("out_f32", zero)), ("pitch", pitch8), ("epilogue", s_var("BiasSilu", s_obj(("place", place_buf("bias", zero))))))),
+            s_var("FragStore", s_obj(("frag", s_num(0)), ("to", place_buf("out_f32", zero)), ("pitch", pitch8), ("epilogue", s_var("ScaledResidual", s_obj(("residual", place_buf("res", zero)), ("scale", expr_const_f32_bits(4607182418800017408))))))),
+            s_var("FragStore", s_obj(("frag", s_num(0)), ("to", place_buf("out_f32", zero)), ("pitch", pitch8), ("epilogue", s_var("PairedSwiGLU", s_obj(("gate", s_num(1)), ("bias_a", place_buf("bias", zero)), ("bias_b", place_buf("bias_b", zero))))))),
+            s_var("FragFill", s_obj(("frag", s_num(4)), ("spec", spec_f16), ("value", expr_const_f32_bits(0)))),
+            s_var("FragLoad", s_obj(("frag", s_num(5)), ("spec", spec_f16), ("from", place_shared("sh16", zero)), ("pitch", pitch8), ("transpose", s_bool(False)))),
+            s_var("TileMma", s_obj(("a", s_num(5)), ("b", s_num(5)), ("acc", s_num(4)), ("spec", spec_f16))),
+            s_var("FragStore", s_obj(("frag", s_num(4)), ("to", place_buf("out_f16", zero)), ("pitch", pitch8), ("epilogue", s_str("Silu")))),
+        ],
+    )
+    tile_msl = run_plugin("emit", stdin_bytes=make_batch_doc([tile_env])).stdout.decode("utf-8")
+    generated_units.append(("tile_gemm", tile_msl))
+
+    for snippet in (
+        "uint kir_sg [[simdgroup_index_in_threadgroup]]",
+        "threadgroup float kir_ep_stage[256];",
+        "threadgroup float kir_ep_gate[256];",
+        "simdgroup_float8x8 kir_frag0 = make_filled_simdgroup_matrix<float, 8>(",
+        "simdgroup_half8x8 kir_frag5;",
+        "simdgroup_load(kir_frag2, &sh_sa[0u], static_cast<ulong>(8u));",
+        "simdgroup_load(kir_frag3, &sh_sb[0u], static_cast<ulong>(8u), ulong2(0), true);",
+        "simdgroup_multiply_accumulate(kir_frag0, kir_frag2, kir_frag3, kir_frag0);",
+        "simdgroup_store(kir_frag0, &b_out_f32[static_cast<uint>(0u)], static_cast<ulong>(8u));",
+        "simdgroup_barrier(mem_flags::mem_threadgroup);",
+        "kir_math_exp(",
+        "as_type<half>(kir_f32_to_f16_rne(",
+    ):
+        assert snippet in tile_msl, f"missing {snippet!r} in tile_gemm MSL"
+
+    # Metal 4 Matmul2d
+    mm_stmt = s_var(
+        "Matmul2d",
+        s_obj(
+            ("a", place_buf("a", zero)),
+            ("b", place_buf("b", zero)),
+            ("c", place_buf("c", zero)),
+            ("m", expr_const_int("U32", "64")),
+            ("n", expr_const_int("U32", "64")),
+            ("k", expr_const_int("U32", "64")),
+            ("tile_row", zero),
+            ("tile_col", zero),
+            ("tile_m", s_num(32)),
+            ("tile_n", s_num(32)),
+            ("simdgroups", s_num(4)),
+            ("transpose_right", s_bool(True)),
+            ("elem", s_str("F16")),
+            ("acc", s_str("F32")),
+            ("out_elem", s_str("F32")),
+        ),
+    )
+    mm_env = build_kernel_envelope(
+        prog_name="mm4",
+        stage_name="mm4",
+        target="metal4",
+        domain="Cooperative",
+        workgroup=(128, 1, 1),
+        params=[
+            param_buf("a", ty_scalar("F16"), "Read"),
+            param_buf("b", ty_scalar("F16"), "Read"),
+            param_buf("c", ty_scalar("F32"), "Write"),
+        ],
+        body=[mm_stmt],
+    )
+    mm_msl = run_plugin("emit", stdin_bytes=make_batch_doc([mm_env])).stdout.decode("utf-8")
+    assert "#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>" in mm_msl
+    assert "mpp::tensor_ops::matmul2d_descriptor(32, 32," in mm_msl
+    assert "execution_simdgroups<4>" in mm_msl
+
+    # Matmul2d refused on Metal 3 target
+    mm_bad = build_kernel_envelope(
+        prog_name="mm3_bad",
+        stage_name="mm3_bad",
+        target="metal",
+        domain="Cooperative",
+        workgroup=(128, 1, 1),
+        params=[
+            param_buf("a", ty_scalar("F16"), "Read"),
+            param_buf("b", ty_scalar("F16"), "Read"),
+            param_buf("c", ty_scalar("F32"), "Write"),
+        ],
+        body=[mm_stmt],
+    )
+    assert parse_refusal(run_plugin("emit", stdin_bytes=make_batch_doc([mm_bad]), expected=2).stderr)["issue"] == "metal_unsupported_matmul2d"
+
+
 def verify_refusals_and_exit_codes(fixture_bytes: bytes, single_envelope: str):
     for bad_args in (
         (),
@@ -1244,14 +1544,46 @@ def verify_refusals_and_exit_codes(fixture_bytes: bytes, single_envelope: str):
     )
     assert parse_refusal(run_plugin("emit", stdin_bytes=make_batch_doc([non_packed_load]), expected=2).stderr)["issue"] == "metal_invalid_packed_load"
 
-    # Unimplemented #84/#85 nodes fail closed with metal_not_yet
-    barrier_env = build_kernel_envelope(
-        prog_name="barrier_stub",
-        stage_name="barrier_stub",
+    # Unsupported fragment shape (non-8x8) and unsupported atomic scalar type (I8) fail closed
+    bad_frag = build_kernel_envelope(
+        prog_name="bad_frag",
+        stage_name="bad_frag",
+        domain="Cooperative",
         params=[param_buf("out", ty_scalar("F32"), "Write")],
-        body=[s_str("Barrier")],
+        body=[
+            s_var(
+                "FragFill",
+                s_obj(
+                    ("frag", s_num(0)),
+                    ("spec", s_obj(("elem", s_str("F32")), ("shape", s_obj(("m", s_num(16)), ("n", s_num(16)), ("k", s_num(16)))))),
+                    ("value", expr_const_f32_bits(0)),
+                ),
+            )
+        ],
     )
-    assert parse_refusal(run_plugin("emit", stdin_bytes=make_batch_doc([barrier_env]), expected=2).stderr)["issue"] == "metal_not_yet"
+    assert parse_refusal(run_plugin("emit", stdin_bytes=make_batch_doc([bad_frag]), expected=2).stderr)["issue"] == "metal_unsupported_frag_shape"
+
+    bad_atomic = build_kernel_envelope(
+        prog_name="bad_atomic",
+        stage_name="bad_atomic",
+        domain="Cooperative",
+        params=[param_buf("out", ty_scalar("I8"), "ReadWrite")],
+        body=[
+            s_var(
+                "Atomic",
+                s_obj(
+                    ("op", s_str("Add")),
+                    ("scope", s_str("Device")),
+                    ("order", s_str("Relaxed")),
+                    ("target", place_buf("out", expr_const_int("U32", "0"))),
+                    ("value", expr_const_int("I8", "1")),
+                    ("expected", "(null)"),
+                    ("result", "(null)"),
+                ),
+            )
+        ],
+    )
+    assert parse_refusal(run_plugin("emit", stdin_bytes=make_batch_doc([bad_atomic]), expected=2).stderr)["issue"] == "metal_unsupported_atomic_type"
 
 
 def find_faber_bin() -> str | None:
@@ -1298,6 +1630,19 @@ def verify_edge_probe_and_corpus(generated_units: list[tuple[str, str]]):
         "c4-scalar-extrema",
         "device-function-floor",
         "metal-lifted-select",
+        "a1-matmul",
+        "a1-matmul-return",
+        "attention-cached",
+        "c4-grid-reduce",
+        "c4-grid-reduce-bool",
+        "c4-grid-argmax-int",
+        "c4-group-softmax",
+        "c4-scan-device",
+        "qkv-transpose-matmul",
+        "whole-tensor-scalar-sqrt",
+        "c4-ping-pong-halo",
+        "a1-rungs",
+        "c4-nested-reduce",
     ):
         src_path = REPO_ROOT / "corpus" / "device" / case / "src" / "main.fab"
         if not src_path.is_file():
@@ -1317,6 +1662,8 @@ def verify_edge_probe_and_corpus(generated_units: list[tuple[str, str]]):
         "arithmetic-computes-wide-and-stores-rounded",
         "comparisons-scale-decimal-literals",
         "floor-to-i32-boundaries",
+        "grid-max-picks-the-greatest-mantissa",
+        "grid-sum-is-exact-and-cancels",
         "integer-to-d64-scales-into-the-store",
         "intermediate-times-a-stored-value-keeps-every-digit",
         "sqrt-rounds-and-faults-negative",
@@ -1336,7 +1683,9 @@ def verify_edge_probe_and_corpus(generated_units: list[tuple[str, str]]):
         )
         assert kir.returncode == 0, f"{dcase}: {kir.stderr.decode(errors='replace')}"
         mod = json.loads(run_plugin("emit", "--json", "--module", stdin_bytes=kir.stdout).stdout)
-        assert mod["entries"] and "KIR_HELPER_DECIMAL128_CORE" in mod["msl"]
+        assert mod["entries"] and "kernel void " in mod["msl"]
+        if not dcase.startswith("grid-"):
+            assert "KIR_HELPER_DECIMAL128_CORE" in mod["msl"], dcase
         assert "§" not in mod["msl"]
         generated_units.append((f"d64_{dcase}", mod["msl"]))
 
@@ -1383,10 +1732,12 @@ def main():
     verify_f16_bf16_and_narrowing(generated_units)
     verify_packed_buffers_and_int_dot(generated_units)
     verify_decimal_d64_and_sqrt(single_envelope, generated_units)
+    verify_cooperative_folds_scans_atomics(generated_units)
+    verify_tiles_epilogues_and_matmul2d(generated_units)
     verify_refusals_and_exit_codes(fixture_bytes, single_envelope)
     verify_edge_probe_and_corpus(generated_units)
     maybe_compile_msl_units(generated_units)
-    print(f"PASS faber-emit-metal Lane + math/f16/packed/d64 & protocol v1 ({len(generated_units)} MSL units verified)")
+    print(f"PASS faber-emit-metal full Lane + Cooperative + Tiles + d64 & protocol v1 ({len(generated_units)} MSL units verified)")
 
 
 if __name__ == "__main__":

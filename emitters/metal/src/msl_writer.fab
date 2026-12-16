@@ -24,6 +24,7 @@ class Emitter {
     mut list<string> lines
     mut list<string> pre_stmts
     mut map<string, bool> helpers
+    mut map<int, bool> declared_frags
     mut int depth
     mut int next_tmp
 
@@ -97,6 +98,9 @@ class Emitter {
             case "Private" {
                 return msl_types.private_ident(place.text)
             }
+            case "Shared" {
+                return msl_types.shared_ident(place.text)
+            }
             case "Scratch" {
                 return msl_types.scratch_ident(place.text)
             }
@@ -125,7 +129,7 @@ class Emitter {
 
 @ public {}
 fn new_emitter(sexp.Tree tree, body.Body decoded, msl_bindings.StageContext ctx, msl_typing.StageAnalysis typing) → Emitter {
-    return Emitter { tree ← tree, decoded ← decoded, ctx ← ctx, typing ← typing, lines ← empty, pre_stmts ← empty, helpers ← empty, depth ← 1, next_tmp ← 0 }
+    return Emitter { tree ← tree, decoded ← decoded, ctx ← ctx, typing ← typing, lines ← empty, pre_stmts ← empty, helpers ← empty, declared_frags ← empty, depth ← 1, next_tmp ← 0 }
 }
 
 @ public {}
