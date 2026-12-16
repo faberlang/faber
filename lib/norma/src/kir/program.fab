@@ -136,7 +136,9 @@ fn pair_buffer(sexp.Tree tree, int id) → string ⇥ wire.WireError {
     return wu.text(tree, wire.child(tree, id, 1))
 }
 
-fn pair_axis(sexp.Tree tree, int id) → int ⇥ wire.WireError ∴ wu.number(tree, wire.child(tree, id, 2), 255)
+fn pair_axis(sexp.Tree tree, int id) → int ⇥ wire.WireError {
+    return wu.number(tree, wire.child(tree, id, 2), 255)
+}
 
 fn extents(sexp.Tree tree, int id) → list<ExtentBinding> ⇥ wire.WireError {
     wu.fields(tree, id, ["entries"])
@@ -425,7 +427,9 @@ class RoutineOp {
     let int n
 }
 
-fn empty_routine_op() → RoutineOp ∴ RoutineOp { kind ← "", left ← "", right ← "", out ← "", m ← -1, k ← -1, n ← -1 }
+fn empty_routine_op() → RoutineOp {
+    return RoutineOp { kind ← "", left ← "", right ← "", out ← "", m ← -1, k ← -1, n ← -1 }
+}
 
 fn decode_routine_op(sexp.Tree tree, int id) → RoutineOp ⇥ wire.WireError {
     let string kind ← wu.tag(tree, id)
@@ -893,7 +897,9 @@ class Span {
     let list<ReadWindow> reads
 }
 
-fn empty_tile() → WriteTile ∴ WriteTile { present ← false, rows ← 0, columns ← 0, stride_bytes ← -1 }
+fn empty_tile() → WriteTile {
+    return WriteTile { present ← false, rows ← 0, columns ← 0, stride_bytes ← -1 }
+}
 
 fn span_split_lanes(sexp.Tree tree, int p, int count) → Span ⇥ wire.WireError {
     if count ≡ 3 {

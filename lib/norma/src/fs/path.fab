@@ -40,7 +40,9 @@ locale = "en"
 # Maps to: Rust PathBuf::push, Go path.Join, Node path.join.
 # Imperativus — produces a joined path from parts.
 @ public
-fn join(list<string> parts) → string ∴ call 'solum:iunge' (parts) ↦ string
+fn join(list<string> parts) → string {
+    return call 'solum:iunge' (parts) ↦ string
+}
 
 # =============================================================================
 # PROJECTIONS (nominal — stable facts about a path string)
@@ -49,18 +51,24 @@ fn join(list<string> parts) → string ∴ call 'solum:iunge' (parts) ↦ string
 # Parent directory of a path. Returns "" for paths with no parent.
 # Maps to: Rust Path::parent, Go path.Dir, Node path.dirname.
 @ public
-fn parent(string path) → string ∴ call 'solum:parens' (path) ↦ string
+fn parent(string path) → string {
+    return call 'solum:parens' (path) ↦ string
+}
 
 # Final path segment (the filename). Returns "" for paths ending in "..".
 # Maps to: Rust Path::file_name, Go path.Base, Node path.basename.
 @ public
-fn file_name(string path) → string ∴ call 'solum:nomen' (path) ↦ string
+fn file_name(string path) → string {
+    return call 'solum:nomen' (path) ↦ string
+}
 
 # File extension, including the leading dot (e.g. ".txt"). Returns "" if
 # there is no extension.
 # Maps to: Rust Path::extension, Go path.Ext, Node path.extname.
 @ public
-fn extension(string path) → string ∴ call 'solum:suffixum' (path) ↦ string
+fn extension(string path) → string {
+    return call 'solum:suffixum' (path) ↦ string
+}
 
 # =============================================================================
 # RESOLUTION (Imperativus — produce a canonical or absolute path)
@@ -73,7 +81,9 @@ fn extension(string path) → string ∴ call 'solum:suffixum' (path) ↦ string
 # because it is path resolution, but it can fail on non-existent paths and
 # falls back to cwd-join rather than throwing.
 @ public
-fn resolve(string path) → string ∴ call 'solum:absolve' (path) ↦ string
+fn resolve(string path) → string {
+    return call 'solum:absolve' (path) ↦ string
+}
 
 # =============================================================================
 # ENVIRONMENT PATHS (nominal — stable facts about the environment)
@@ -82,9 +92,13 @@ fn resolve(string path) → string ∴ call 'solum:absolve' (path) ↦ string
 # User's home directory. Reads $HOME on Unix; falls back to "/" if unset.
 # Maps to: Rust env::var("HOME"), Go os.UserHomeDir, Node os.homedir.
 @ public
-fn home() → string ∴ call 'solum:domus' ↦ string
+fn home() → string {
+    return call 'solum:domus' ↦ string
+}
 
 # System temporary directory.
 # Maps to: Rust env::temp_dir, Go os.TempDir, Node os.tmpdir.
 @ public
-fn temp_dir() → string ∴ call 'solum:temporarium' ↦ string
+fn temp_dir() → string {
+    return call 'solum:temporarium' ↦ string
+}

@@ -77,7 +77,9 @@ fn hex_string(int n) → string {
     return acc
 }
 
-fn byte_at(list<b8> data, int i) → int ∴ (data.get(i) ⁇ 0 ∷ b8 ↦ u8) ↦ int
+fn byte_at(list<b8> data, int i) → int {
+    return (data.get(i) ⁇ 0 ∷ b8 ↦ u8) ↦ int
+}
 
 fn at_crlf(list<b8> data, int i) → bool {
     if i + 1 ≽ data.length() then return false

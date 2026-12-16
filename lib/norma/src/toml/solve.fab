@@ -13,11 +13,17 @@ locale = "en"
 
 import from "norma:toml/cursor"
 
-fn byte_at(list<b8> data, int i) → int ∴ (data[i] ↦ u8) ↦ int
+fn byte_at(list<b8> data, int i) → int {
+    return (data[i] ↦ u8) ↦ int
+}
 
-fn as_b8(int value) → b8 ∴ (value ↦ u8 ⊥ 0) ↦ b8
+fn as_b8(int value) → b8 {
+    return (value ↦ u8 ⊥ 0) ↦ b8
+}
 
-fn text_range(list<b8> data, int start, int end) → string ∴ data[start ‥ end] ↦ string ⊥ ""
+fn text_range(list<b8> data, int start, int end) → string {
+    return data[start ‥ end] ↦ string ⊥ ""
+}
 
 @ public
 fn parse(string wire) → value ⇥ string {
@@ -81,13 +87,21 @@ fn flag_bool(value node) → bool {
     return false
 }
 
-fn result(value payload, int index) → cursor.Scan ∴ cursor.Scan { payload ← payload, index ← index }
+fn result(value payload, int index) → cursor.Scan {
+    return cursor.Scan { payload ← payload, index ← index }
+}
 
-fn is_space(int b) → bool ∴ b ≡ 32 or b ≡ 9
+fn is_space(int b) → bool {
+    return b ≡ 32 or b ≡ 9
+}
 
-fn is_newline(int b) → bool ∴ b ≡ 10 or b ≡ 13
+fn is_newline(int b) → bool {
+    return b ≡ 10 or b ≡ 13
+}
 
-fn is_digit(int b) → bool ∴ b ≽ 48 and b ≼ 57
+fn is_digit(int b) → bool {
+    return b ≽ 48 and b ≼ 57
+}
 
 fn is_bare(int b) → bool {
     if b ≽ 65 and b ≼ 90 then return true

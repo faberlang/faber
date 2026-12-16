@@ -18,7 +18,9 @@ import from "norma:fault"
 # Boundary row: the leaf's `{kind, path}` crossing record becomes the
 # declared IoFault; the reporting bodies stay canonical `call` one-liners.
 @ conversion
-fn io_fault(value raw) → fault.IoFault ∴ fault.io_fault_from(raw)
+fn io_fault(value raw) → fault.IoFault {
+    return fault.io_fault_from(raw)
+}
 
 # One CPU core's interval counters. `busy_ns` is user+system+nice time;
 # `total_ns` adds idle, so total ≽ busy within one interval.

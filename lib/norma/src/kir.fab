@@ -22,38 +22,60 @@ import from "norma:value"
 
 # Decode a body retained by the program reader.
 @ public
-fn decode_body(sexp.Tree tree, int id, body.Limits limits) → body.Body ⇥ target.TargetError ∴ body_decode.decode(tree, id, limits)
+fn decode_body(sexp.Tree tree, int id, body.Limits limits) → body.Body ⇥ target.TargetError {
+    return body_decode.decode(tree, id, limits)
+}
 
 # Decode a launch or a child expression retained by the program reader.
 @ public
-fn decode_launch(sexp.Tree tree, int id) → program.Launch ⇥ target.TargetError ∴ program.decode_launch(tree, id)
+fn decode_launch(sexp.Tree tree, int id) → program.Launch ⇥ target.TargetError {
+    return program.decode_launch(tree, id)
+}
 
 @ public
-fn decode_size(sexp.Tree tree, int id) → program.SizeExpr ⇥ target.TargetError ∴ program.decode_size(tree, id)
+fn decode_size(sexp.Tree tree, int id) → program.SizeExpr ⇥ target.TargetError {
+    return program.decode_size(tree, id)
+}
 
 @ public
-fn decode_extents(sexp.Tree tree, int id) → list<program.ExtentBinding> ⇥ target.TargetError ∴ program.decode_extents(tree, id)
+fn decode_extents(sexp.Tree tree, int id) → list<program.ExtentBinding> ⇥ target.TargetError {
+    return program.decode_extents(tree, id)
+}
 
 @ public
-fn decode_params(sexp.Tree tree, int id) → list<program.Param> ⇥ target.TargetError ∴ program.decode_params(tree, id)
+fn decode_params(sexp.Tree tree, int id) → list<program.Param> ⇥ target.TargetError {
+    return program.decode_params(tree, id)
+}
 
 @ public
-fn decode_type(sexp.Tree tree, int id) → program.TypeInfo ⇥ target.TargetError ∴ program.decode_type(tree, id)
+fn decode_type(sexp.Tree tree, int id) → program.TypeInfo ⇥ target.TargetError {
+    return program.decode_type(tree, id)
+}
 
 @ public
-fn decode_element(sexp.Tree tree, int id) → program.ElementType ⇥ target.TargetError ∴ program.decode_element(tree, id)
+fn decode_element(sexp.Tree tree, int id) → program.ElementType ⇥ target.TargetError {
+    return program.decode_element(tree, id)
+}
 
 @ public
-fn decode_metadata_size(sexp.Tree tree, int id) → program.MetadataSize ⇥ target.TargetError ∴ program.decode_metadata_size(tree, id)
+fn decode_metadata_size(sexp.Tree tree, int id) → program.MetadataSize ⇥ target.TargetError {
+    return program.decode_metadata_size(tree, id)
+}
 
 @ public
-fn decode_predicate(sexp.Tree tree, int id) → program.Predicate ⇥ target.TargetError ∴ program.decode_predicate(tree, id)
+fn decode_predicate(sexp.Tree tree, int id) → program.Predicate ⇥ target.TargetError {
+    return program.decode_predicate(tree, id)
+}
 
 @ public
-fn stage_has_no_buffer_reads(body.Body decoded) → bool ∴ checker.stage_has_no_buffer_reads(decoded)
+fn stage_has_no_buffer_reads(body.Body decoded) → bool {
+    return checker.stage_has_no_buffer_reads(decoded)
+}
 
 @ public
-fn encode_dispatch_record(program.Program prog, list<record.StageSpec> stages) → string ⇥ target.TargetError ∴ record.encode_json(prog, stages)
+fn encode_dispatch_record(program.Program prog, list<record.StageSpec> stages) → string ⇥ target.TargetError {
+    return record.encode_json(prog, stages)
+}
 
 @ public
 class KirLimits {

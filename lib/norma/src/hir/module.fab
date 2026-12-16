@@ -233,7 +233,9 @@ fn symbol_index(types.Tables tables, int node) → int ⇥ envelope.HirError {
     throw variant InvalidReference { reason = "symbol absent from interner" }
 }
 
-fn symbol_id(types.Tables tables, int node) → envelope.SymbolId ⇥ envelope.HirError ∴ envelope.SymbolId { owner = tables.artifact.owner, index = symbol_index(tables, node) }
+fn symbol_id(types.Tables tables, int node) → envelope.SymbolId ⇥ envelope.HirError {
+    return envelope.SymbolId { owner = tables.artifact.owner, index = symbol_index(tables, node) }
+}
 
 fn optional_symbol(types.Tables tables, int node) → int ⇥ envelope.HirError {
     if nil(tables.artifact.tree, node) then return -1

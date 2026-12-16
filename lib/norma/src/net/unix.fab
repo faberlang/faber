@@ -8,13 +8,17 @@ locale = "en"
 import from "norma:fault"
 
 @ conversion
-fn fault_from(value raw) → fault.IoFault ∴ fault.io_fault_from(raw)
+fn fault_from(value raw) → fault.IoFault {
+    return fault.io_fault_from(raw)
+}
 
 @ public
 class Socket {
     mut int id = 0
 
-    fn read_bytes(int ∪ none n coalesce null) → list<b8> ∪ none ⇥ fault.IoFault ∴ socket_read(self, n)
+    fn read_bytes(int ∪ none n coalesce null) → list<b8> ∪ none ⇥ fault.IoFault {
+        return socket_read(self, n)
+    }
 
     fn write_bytes(list<b8> data) → void ⇥ fault.IoFault {
         return socket_write(self, data)
@@ -29,7 +33,9 @@ class Socket {
 class Listener {
     mut int id = 0
 
-    fn accept() → Socket ⇥ fault.IoFault ∴ listener_accept(self)
+    fn accept() → Socket ⇥ fault.IoFault {
+        return listener_accept(self)
+    }
 
     fn close() → void {
         return listener_close(self)

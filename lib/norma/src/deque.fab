@@ -48,9 +48,13 @@ class Deque<T> {
     # =========================================================================
     # STATE (nominal / present predicate)
     # =========================================================================
-    fn length() → int ∴ self.head.length() + self.tail.length()
+    fn length() → int {
+        return self.head.length() + self.tail.length()
+    }
 
-    fn is_empty() → bool ∴ self.head.is_empty() and self.tail.is_empty()
+    fn is_empty() → bool {
+        return self.head.is_empty() and self.tail.is_empty()
+    }
 
     # =========================================================================
     # MUTATION (Imperativus — in-place on a mut receiver)
@@ -170,8 +174,12 @@ class Deque<T> {
 # Deque<T> rather than operating on an existing one. `is_empty` is reserved
 # for the emptiness predicate above.
 @ public
-fn empty<T>() → Deque<T> ∴ Deque {}
+fn empty<T>() → Deque<T> {
+    return Deque {}
+}
 
 # First element of the source becomes the queue head (`tail = res` with empty `head`).
 @ public
-fn from_list<T>(list<T> items) → Deque<T> ∴ Deque { tail ← items }
+fn from_list<T>(list<T> items) → Deque<T> {
+    return Deque { tail ← items }
+}

@@ -175,10 +175,16 @@ class NodeDraft {
 }
 
 @ public
-fn new_draft(string kind, string role) → NodeDraft ∴ NodeDraft { kind ← kind, role ← role, text ← "", op ← "", ty ← "", type_kind ← "", policy ← "", policy_ranged ← false, policy_lo ← "", policy_hi ← "", rounding ← "", width ← "", align ← "", align_bytes ← -1, var ← -1, type_node ← -1, axis ← -1, meta ← -1, size_node ← -1, flag_a ← false, flag_b ← false, children ← empty }
+fn new_draft(string kind, string role) → NodeDraft {
+    return NodeDraft { kind ← kind, role ← role, text ← "", op ← "", ty ← "", type_kind ← "", policy ← "", policy_ranged ← false, policy_lo ← "", policy_hi ← "", rounding ← "", width ← "", align ← "", align_bytes ← -1, var ← -1, type_node ← -1, axis ← -1, meta ← -1, size_node ← -1, flag_a ← false, flag_b ← false, children ← empty }
+}
 
 @ public
-fn freeze_node(NodeDraft d) → Node ∴ Node { kind ← d.kind, role ← d.role, text ← d.text, op ← d.op, ty ← d.ty, type_kind ← d.type_kind, policy ← d.policy, policy_ranged ← d.policy_ranged, policy_lo ← d.policy_lo, policy_hi ← d.policy_hi, rounding ← d.rounding, width ← d.width, align ← d.align, align_bytes ← d.align_bytes, var ← d.var, type_node ← d.type_node, axis ← d.axis, meta ← d.meta, size_node ← d.size_node, flag_a ← d.flag_a, flag_b ← d.flag_b, children ← d.children }
+fn freeze_node(NodeDraft d) → Node {
+    return Node { kind ← d.kind, role ← d.role, text ← d.text, op ← d.op, ty ← d.ty, type_kind ← d.type_kind, policy ← d.policy, policy_ranged ← d.policy_ranged, policy_lo ← d.policy_lo, policy_hi ← d.policy_hi, rounding ← d.rounding, width ← d.width, align ← d.align, align_bytes ← d.align_bytes, var ← d.var, type_node ← d.type_node, axis ← d.axis, meta ← d.meta, size_node ← d.size_node, flag_a ← d.flag_a, flag_b ← d.flag_b, children ← d.children }
+}
 
 @ public
-fn leaf_node(string kind, string role) → Node ∴ freeze_node(new_draft(kind, role))
+fn leaf_node(string kind, string role) → Node {
+    return freeze_node(new_draft(kind, role))
+}

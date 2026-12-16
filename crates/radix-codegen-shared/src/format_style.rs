@@ -17,10 +17,10 @@
 //!   and ordinary packages (expanded container types with bare scalar widths, bare
 //!   valueless marker annotations with braced value annotations, same-line `{}`
 //!   empty blocks, inline comments kept inline, `then`/`ergo` on standalone `if`
-//!   and `case`/`guard` arms, braced multi-branch `if`/`elif`/`else` and `void`
-//!   functions, `∴` on non-void single-return functions, expression closures, and
-//!   single-return reductions, `↑`/`↓` integer updates, and author-preserved await
-//!   and math-prefix spellings).
+//!   and `case`/`guard` arms, braced functions/methods and multi-branch
+//!   `if`/`elif`/`else` chains, `∴` on expression closures and single-return
+//!   reductions, `↑`/`↓` integer updates, and author-preserved await and
+//!   math-prefix spellings).
 
 /// Surface-reshaping policy for `faber format` / `radix-hir-faber`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]

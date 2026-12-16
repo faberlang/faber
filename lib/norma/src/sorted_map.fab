@@ -55,21 +55,29 @@ class SortedMap<K, V, via Dir ∈ [asc, desc] = asc> {
     # =========================================================================
 
     # Number of entries. Nominal projection, matches tabula.length().
-    fn length() → int ∴ self.index.length()
+    fn length() → int {
+        return self.index.length()
+    }
 
     # Whether the map holds no entries. Present predicate, matches
     # tabula.is_empty().
-    fn is_empty() → bool ∴ self.index.is_empty()
+    fn is_empty() → bool {
+        return self.index.is_empty()
+    }
 
     # =========================================================================
     # LOOKUP
     # =========================================================================
 
     # Get value by key; nihil if absent. Reuses the tabula lookup stem.
-    fn get(K key) → V ∪ none ∴ self.entries.get(key)
+    fn get(K key) → V ∪ none {
+        return self.entries.get(key)
+    }
 
     # Whether the key is present. Reuses the tabula presence-probe stem.
-    fn has(K key) → bool ∴ self.entries.has(key)
+    fn has(K key) → bool {
+        return self.entries.has(key)
+    }
 
     # =========================================================================
     # MUTATION (Imperativus — in-place on a mut receiver)
@@ -99,7 +107,9 @@ class SortedMap<K, V, via Dir ∈ [asc, desc] = asc> {
     # Keys in `Dir` order (`asc` by default, or `desc`). O(1) — returns the
     # maintained sorted index. Nominal projection (the keys, as a stable fact
     # about the map).
-    fn keys() → list<K> ∴ self.index
+    fn keys() → list<K> {
+        return self.index
+    }
 
     # Values in key `Dir` order (`asc` by default, or `desc`). Nominal projection.
     fn values() → list<V> {
@@ -127,7 +137,9 @@ class SortedMap<K, V, via Dir ∈ [asc, desc] = asc> {
 
 # Empty sorted map constructor.
 @ public
-fn empty<K, V, via Dir ∈ [asc, desc] = asc>() → SortedMap<K, V, via Dir> ∴ SortedMap {}
+fn empty<K, V, via Dir ∈ [asc, desc] = asc>() → SortedMap<K, V, via Dir> {
+    return SortedMap {}
+}
 
 # Build a sorted map from a tabula, sorting keys once at construction.
 # WHY: One sort at build time is cheaper than re-sorting on every ordered
@@ -181,7 +193,9 @@ fn remove<K>(mut list<K> index, K key) → void {
 # null-narrowed binding does not see the refined type, so the comparison is
 # delegated to a two-rigid-param helper.
 @ private
-fn equals<K>(K a, K b) → bool ∴ a ≡ b
+fn equals<K>(K a, K b) → bool {
+    return a ≡ b
+}
 
 # Positional removal helper — rebuilds the lista without index `positio`.
 # The rebuild mutates the receiver in place: a parameter binding cannot be

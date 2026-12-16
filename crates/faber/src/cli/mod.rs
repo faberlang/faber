@@ -98,10 +98,10 @@ manifest key `[format] style = \"preserve\" | \"canonical\" | \"compact\" | \"co
   expanded container/complex types with bare scalar widths, bare valueless marker
   annotations with braced value annotations, same-line `{}` empty blocks, inline
   comments kept inline, keyword `then <stmt>` on standalone `if` guards and
-  `case`/`guard` arms, braced multi-branch `if`/`elif`/`else` and `void`
-  functions, `∴ expr` on single-return non-void functions, expression closures,
-  and single-return reductions, `↑`/`↓` integer updates, and author-preserved
-  await (`← await`/`↢`) and math-prefix (`sin x`/`x.sin()`) spellings.
+  `case`/`guard` arms, braced functions/methods and multi-branch `if`/`elif`/`else`
+  chains, `∴ expr` on expression closures and single-return reductions, `↑`/`↓`
+  integer updates, and author-preserved await (`← await`/`↢`) and math-prefix
+  (`sin x`/`x.sin()`) spellings.
 
 Output is not wrapped: canonical lines keep no width limit. `--width N` (or the
 package manifest key `[format] width = N`) opts in to wrapping lines wider than
@@ -628,8 +628,8 @@ pub struct FormatArgs {
     pub compact: bool,
 
     /// Rewrite source into the idiomatic middle-ground style (expanded container types,
-    /// bare marker annotations, `then` guards/arms, braced `if`/`else` chains and `void`
-    /// functions, `∴` non-void functions/closures/reductions). Wins over manifest `[format] style`
+    /// bare marker annotations, `then` guards/arms, braced functions and `if`/`else`
+    /// chains, `∴` closures/reductions). Wins over manifest `[format] style`
     #[arg(long, conflicts_with_all = ["canonical", "compact"])]
     pub common: bool,
 }

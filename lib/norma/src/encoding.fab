@@ -21,10 +21,14 @@ locale = "en"
 # =========================================================================
 
 @ private
-fn byte_at(list<b8> data, int i) → int ∴ (data[i] ↦ u8) ↦ int
+fn byte_at(list<b8> data, int i) → int {
+    return (data[i] ↦ u8) ↦ int
+}
 
 @ private
-fn as_b8(int value) → b8 ∴ (value ↦ u8 ⊥ 0) ↦ b8
+fn as_b8(int value) → b8 {
+    return (value ↦ u8 ⊥ 0) ↦ b8
+}
 
 @ private
 fn hex_byte_lower(int digit) → b8 {
@@ -80,7 +84,9 @@ fn base64_byte_value(int b) → int {
 }
 
 @ private
-fn is_b64_space(int b) → bool ∴ b ≡ 32 or b ≡ 10 or b ≡ 13 or b ≡ 9
+fn is_b64_space(int b) → bool {
+    return b ≡ 32 or b ≡ 10 or b ≡ 13 or b ≡ 9
+}
 
 # Encode bytes to base64 string
 @ public
@@ -315,7 +321,9 @@ fn encode_form(string data, bool plus_space) → string {
 
 # Encode text for URL (percent-encoding; space becomes +)
 @ public
-fn url(string data) → string ∴ encode_form(data, true)
+fn url(string data) → string {
+    return encode_form(data, true)
+}
 
 @ private
 fn decode_percent(string data, bool plus_space) → string ⇥ string {
@@ -354,12 +362,18 @@ fn decode_percent(string data, bool plus_space) → string ⇥ string {
 
 # Decode URL-encoded text
 @ public
-fn decode_url(string data) → string ⇥ string ∴ decode_percent(data, true)
+fn decode_url(string data) → string ⇥ string {
+    return decode_percent(data, true)
+}
 
 # Encode for URL query component (also encodes &, =, etc.)
 @ public
-fn encode_url_component(string data) → string ∴ encode_form(data, false)
+fn encode_url_component(string data) → string {
+    return encode_form(data, false)
+}
 
 # Decode URL query component
 @ public
-fn decode_url_component(string data) → string ⇥ string ∴ decode_percent(data, false)
+fn decode_url_component(string data) → string ⇥ string {
+    return decode_percent(data, false)
+}
