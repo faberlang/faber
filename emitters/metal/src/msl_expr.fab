@@ -7,6 +7,7 @@ import from "norma:kir/body"
 import from "./protocol"
 import from "./msl_types"
 import from "./msl_bindings"
+import from "./msl_facts"
 import from "./msl_writer"
 import from "./msl_policy"
 import from "./msl_math"
@@ -75,18 +76,20 @@ fn compare_op(string op) → string ⇥ protocol.EmitError {
     }
 }
 
-fn emit_scalar_of(msl_bindings.StageContext ctx, string name) → string ⇥ protocol.EmitError {
-    require ctx.scalar_offsets.has(name) throw protocol.refusal("kir", "metal_missing_scalar", name, "metal printer: missing scalar constant `§`"(name))
-    let int off ← ctx.scalar_offsets.get(name) ⁇ 0
-    let msl_types.ValueType vt ← ctx.schema.scalars.get(name) ⁇ msl_types.scalar_type("")
+fn emit_scalar_of(msl_writer.Emitter em, string name) → string ⇥ protocol.EmitError {
+    require em.ctx.scalar_offsets.has(name) throw protocol.refusal("kir", "metal_missing_scalar", name, "metal printer: missing scalar constant `§`"(name))
+    let int off ← em.ctx.scalar_offsets.get(name) ⁇ 0
+    let msl_types.ValueType vt ← em.ctx.schema.scalars.get(name) ⁇ msl_types.scalar_type("")
 
     if vt.scalar ≡ "Bool" {
-        return "(((constant uchar*)§{ident})[§{off}] != 0u)"(ident: ctx.constants_ident, off: off)
+        let string rd ← "(((constant uchar*)§{ident})[§{off}] != 0u)"(ident: em.ctx.constants_ident, off: off)
+        return em.hoist_scalar(name, "bool", rd)
     }
 
     let string msl_ty ← msl_types.msl_scalar(vt.scalar)
     let int sz ← msl_types.scalar_size_bytes(vt.scalar)
-    return "((constant §{ty}*)§{ident})[§{idx}]"(ty: msl_ty, ident: ctx.constants_ident, idx: off / sz)
+    let string rd ← "((constant §{ty}*)§{ident})[§{idx}]"(ty: msl_ty, ident: em.ctx.constants_ident, idx: off / sz)
+    return em.hoist_scalar(name, msl_ty, rd)
 }
 
 fn emit_range_of(msl_bindings.StageContext ctx, string name) → string ⇥ protocol.EmitError {
@@ -169,11 +172,24 @@ fn emit_load_wide(msl_writer.Emitter em, body.Node node, body.Node place, string
     return "§{vty}(*(§{as}§{pty}*)(§{base} + (§{idx})))"(vty: out_ty, as: addr_space, pty: packed_ty, base: base, idx: idx)
 }
 
+@ public {}
+fn emit_place_index(mut msl_writer.Emitter em, body.Node place) → string ⇥ protocol.EmitError {
+    if place.kind ≡ "Buffer" and ¬ em.ctx.wide_buffers.has(place.text) {
+        let string reduced ← try_emit_reduced_word(mut em, place.children[0])
+
+        if reduced ≢ "" {
+            return reduced
+        }
+    }
+
+    return em.place_index(place, emit(mut em, place.children[0]))
+}
+
 fn emit_load(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.EmitError {
     let int place_id ← node.children[0]
     let body.Node place ← em.node(place_id)
     let string base ← em.place_ident(place)
-    let string idx ← em.place_index(place, emit(mut em, place.children[0]))
+    let string idx ← emit_place_index(mut em, place)
     let msl_types.ValueType elem_vt ← em.node_type(place_id)
 
     if node.width ≡ "W1" {
@@ -488,9 +504,97 @@ fn emit_unary(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol
     }
 }
 
-fn emit_div_or_rem(mut msl_writer.Emitter em, string op, string lhs, string rhs, string sc) → string ⇥ protocol.EmitError {
+fn pow2_mask(int sh) → int {
+    mut int p ← 1
+
+    for range 0 ‥ sh {
+        p ← p * 2
+    }
+
+    return p - 1
+}
+
+fn immediate_shift_count(msl_writer.Emitter em, int id) → int {
+    let body.Node node ← em.node(id)
+
+    if node.kind ≡ "Convert" and node.policy ≡ "Plain" and (node.ty ≡ "U64" or node.ty ≡ "I64") {
+        return immediate_shift_count(em, node.children[0])
+    }
+
+    if node.kind ≢ "Const" or node.op ≢ "Int" {
+        return -1
+    }
+
+    let msl_facts.Interval iv ← em.facts.interval(id)
+
+    if iv.has_low and iv.has_high and iv.low ≡ iv.high and iv.low ≽ 0 and iv.low ≺ 64 {
+        return iv.low
+    }
+
+    return -1
+}
+
+fn emit_signed_div_rem(mut msl_writer.Emitter em, string op, int lhs_id, int rhs_id, string lhs, string rhs, string sc) → string ⇥ protocol.EmitError {
     let string msl_ty ← msl_types.msl_scalar(sc)
 
+    if em.facts.proven_nonneg(lhs_id) and em.facts.proven_positive(rhs_id) {
+        let string u_ty ← msl_types.unsigned_msl_for_width(msl_types.scalar_bit_width(sc))
+        let int sh ← em.facts.exact_pow2(rhs_id)
+
+        if sh ≽ 0 and sh ≼ 30 {
+            if op ≡ "Div" {
+                return "static_cast<§{ty}>(static_cast<§{u}>(§{l}) >> §{s}u)"(ty: msl_ty, u: u_ty, l: lhs, s: sh)
+            }
+
+            return "static_cast<§{ty}>(static_cast<§{u}>(§{l}) & static_cast<§{u}>(§{m}))"(ty: msl_ty, u: u_ty, l: lhs, m: pow2_mask(sh))
+        }
+
+        let string sym ← when op ≡ "Div" then "/" else "%"
+        return "static_cast<§{ty}>(static_cast<§{u}>(§{l}) §{sym} static_cast<§{u}>(§{r}))"(ty: msl_ty, u: u_ty, l: lhs, sym: sym, r: rhs)
+    }
+
+    if sc ≡ "I32" or (em.facts.proven_in_i32(lhs_id) and em.facts.proven_in_i32(rhs_id)) {
+        let string key ← when op ≡ "Div" then "floor_div32" else "floor_rem32"
+        em.need(key)
+        return "static_cast<§{ty}>(kir_§{fn}(static_cast<int>(§{l}), static_cast<int>(§{r})))"(ty: msl_ty, fn: key, l: lhs, r: rhs)
+    }
+
+    let string key ← when op ≡ "Div" then "floor_div" else "floor_rem"
+    em.need(key)
+    return "static_cast<§{ty}>(kir_§{fn}(static_cast<long>(§{l}), static_cast<long>(§{r})))"(ty: msl_ty, fn: key, l: lhs, r: rhs)
+}
+
+fn emit_unsigned_div_rem(mut msl_writer.Emitter em, string op, int rhs_id, string lhs, string rhs, string sc) → string ⇥ protocol.EmitError {
+    let string msl_ty ← msl_types.msl_scalar(sc)
+    let string sym ← when op ≡ "Div" then "/" else "%"
+
+    if em.facts.proven_nonzero(rhs_id) {
+        let int sh ← em.facts.exact_pow2(rhs_id)
+
+        if sh ≽ 0 and sh ≼ 30 {
+            if op ≡ "Div" {
+                return "(§{l} >> §{s}u)"(l: lhs, s: sh)
+            }
+
+            return "(§{l} & static_cast<§{ty}>(§{m}))"(l: lhs, ty: msl_ty, m: pow2_mask(sh))
+        }
+
+        return "(§{l} §{sym} §{r})"(l: lhs, sym: sym, r: rhs)
+    }
+
+    let string key ← when op ≡ "Div" then "udiv" else "urem"
+    em.need(key)
+
+    if sc ≡ "U64" {
+        let string fn_name ← when op ≡ "Div" then "kir_udiv" else "kir_urem"
+        return "§{fn}(static_cast<ulong>(§{l}), static_cast<ulong>(§{r}))"(fn: fn_name, l: lhs, r: rhs)
+    }
+
+    let string fn32 ← when op ≡ "Div" then "kir_udiv32" else "kir_urem32"
+    return "static_cast<§{ty}>(§{fn}(static_cast<uint>(§{l}), static_cast<uint>(§{r})))"(ty: msl_ty, fn: fn32, l: lhs, r: rhs)
+}
+
+fn emit_div_or_rem(mut msl_writer.Emitter em, string op, int lhs_id, int rhs_id, string lhs, string rhs, string sc) → string ⇥ protocol.EmitError {
     if op ≡ "Div" and msl_types.is_float(sc) {
         if em.ctx.determinism ≢ "Deterministic" and (em.ctx.tier ≡ "Relaxed" or em.ctx.tier ≡ "Unsafe") {
             return "fast::divide(§{l}, §{r})"(l: lhs, r: rhs)
@@ -500,19 +604,25 @@ fn emit_div_or_rem(mut msl_writer.Emitter em, string op, string lhs, string rhs,
     }
 
     if msl_types.is_signed_int(sc) {
-        let string key ← when op ≡ "Div" then "floor_div" else "floor_rem"
-        em.need(key)
-        return "static_cast<§{ty}>(kir_§{fn}(static_cast<long>(§{l}), static_cast<long>(§{r})))"(ty: msl_ty, fn: key, l: lhs, r: rhs)
+        return emit_signed_div_rem(mut em, op, lhs_id, rhs_id, lhs, rhs, sc)
     }
 
-    let string sym ← when op ≡ "Div" then "/" else "%"
-    return "((§{r} == static_cast<§{ty}>(0)) ? static_cast<§{ty}>(0) : (§{l} §{sym} §{r}))"(r: rhs, ty: msl_ty, l: lhs, sym: sym)
+    return emit_unsigned_div_rem(mut em, op, rhs_id, lhs, rhs, sc)
 }
 
-fn emit_shift(string op, string lhs, string rhs, string sc) → string ⇥ protocol.EmitError {
+fn emit_shift(msl_writer.Emitter em, string op, int lhs_id, int rhs_id, string lhs, string rhs, string sc) → string ⇥ protocol.EmitError {
     let string msl_ty ← msl_types.msl_scalar(sc)
     let int bits ← msl_types.scalar_bit_width(sc)
     let string sym ← when op ≡ "Shl" then "<<" else ">>"
+    let int imm ← immediate_shift_count(em, rhs_id)
+
+    if imm ≽ 0 and imm ≺ bits {
+        if op ≡ "Shr" and (sc ≡ "I64" or sc ≡ "U64") and imm ≺ 32 and em.facts.proven_in_u32(lhs_id) {
+            return "static_cast<§{ty}>(static_cast<uint>(§{l}) >> §{c}u)"(ty: msl_ty, l: lhs, c: imm)
+        }
+
+        return "static_cast<§{ty}>(§{l} §{sym} §{c}u)"(ty: msl_ty, l: lhs, sym: sym, c: imm)
+    }
 
     if op ≡ "Shl" or msl_types.is_bits(sc) or msl_types.is_unsigned_int(sc) {
         return "(static_cast<ulong>(§{r}) >= §{w}ul ? static_cast<§{ty}>(0) : static_cast<§{ty}>(§{l} §{sym} §{r}))"(r: rhs, w: bits, ty: msl_ty, l: lhs, sym: sym)
@@ -521,7 +631,7 @@ fn emit_shift(string op, string lhs, string rhs, string sc) → string ⇥ proto
     return "(static_cast<ulong>(§{r}) >= §{w}ul ? static_cast<§{ty}>(§{l} >> §{top}) : static_cast<§{ty}>(§{l} >> §{r}))"(r: rhs, w: bits, ty: msl_ty, l: lhs, top: bits - 1)
 }
 
-fn emit_wrap_arith(string op, string lhs, string rhs, string sc) → string ⇥ protocol.EmitError {
+fn emit_wrap_arith(msl_writer.Emitter em, string op, int rhs_id, string lhs, string rhs, string sc) → string ⇥ protocol.EmitError {
     let string msl_ty ← msl_types.msl_scalar(sc)
     let string u_ty ← msl_types.unsigned_msl_for_width(msl_types.scalar_bit_width(sc))
 
@@ -537,12 +647,71 @@ fn emit_wrap_arith(string op, string lhs, string rhs, string sc) → string ⇥ 
         }
         case "WrapShl" {
             let int bits ← msl_types.scalar_bit_width(sc)
+            let int imm ← immediate_shift_count(em, rhs_id)
+
+            if imm ≽ 0 and imm ≺ bits {
+                return "as_type<§{ty}>(static_cast<§{u}>(static_cast<§{u}>(§{l}) << §{c}u))"(ty: msl_ty, u: u_ty, l: lhs, c: imm)
+            }
+
             return "as_type<§{ty}>(static_cast<ulong>(§{r}) >= §{w}ul ? static_cast<§{u}>(0) : static_cast<§{u}>(static_cast<§{u}>(§{l}) << static_cast<§{u}>(§{r})))"(ty: msl_ty, r: rhs, w: bits, u: u_ty, l: lhs)
         }
         default {
             throw protocol.not_yet(op, "metal printer: wrap op `§` is not implemented"(op))
         }
     }
+}
+
+fn strip_wide_converts(msl_writer.Emitter em, int id) → int {
+    mut int cur ← id
+
+    for ∞ {
+        let body.Node n ← em.node(cur)
+
+        if n.kind ≡ "Convert" and n.policy ≡ "Plain" and (n.ty ≡ "I64" or n.ty ≡ "U64") {
+            cur ← n.children[0]
+        }
+        else {
+            return cur
+        }
+    }
+}
+
+fn axis_from_name(string op) → string {
+    if op ≡ "X" {
+        return "x"
+    }
+
+    if op ≡ "Y" {
+        return "y"
+    }
+
+    return "z"
+}
+
+fn is_gid_gsz_pair(body.Node g, body.Node s, string axis) → bool {
+    if g.kind ≡ "GroupId" and g.op ≡ axis and s.kind ≡ "GroupSize" and s.op ≡ axis {
+        return true
+    }
+
+    return s.kind ≡ "GroupId" and s.op ≡ axis and g.kind ≡ "GroupSize" and g.op ≡ axis
+}
+
+fn match_global_lane_axis(msl_writer.Emitter em, int lhs_id, int rhs_id) → string {
+    let body.Node tid ← em.node(strip_wide_converts(em, rhs_id))
+    let body.Node mul ← em.node(strip_wide_converts(em, lhs_id))
+
+    if tid.kind ≢ "ThreadId" or mul.kind ≢ "Arith" or mul.op ≢ "Mul" {
+        return ""
+    }
+
+    let body.Node g ← em.node(strip_wide_converts(em, mul.children[0]))
+    let body.Node s ← em.node(strip_wide_converts(em, mul.children[1]))
+
+    if ¬ is_gid_gsz_pair(g, s, tid.op) {
+        return ""
+    }
+
+    return axis_from_name(tid.op)
 }
 
 fn try_sincos_div(mut msl_writer.Emitter em, int lhs_id, int rhs_id) → string {
@@ -572,18 +741,51 @@ fn try_sincos_div(mut msl_writer.Emitter em, int lhs_id, int rhs_id) → string 
     return "kir_math_sincos_div(v§)"(lv.var)
 }
 
-fn emit_arith(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.EmitError {
+fn is_narrowable_u32_arith(msl_writer.Emitter em, string op, string sc, int lhs_id, int rhs_id, int id) → bool {
+    if (op ≢ "Add" and op ≢ "Mul") or (sc ≢ "U64" and sc ≢ "I64") {
+        return false
+    }
+
+    return em.facts.proven_in_u32(lhs_id) and em.facts.proven_in_u32(rhs_id) and em.facts.proven_in_u32(id)
+}
+
+fn try_emit_arith_fast(mut msl_writer.Emitter em, body.Node node, int id) → string ⇥ protocol.EmitError {
     let int lhs_id ← node.children[0]
     let int rhs_id ← node.children[1]
+    let string sc ← em.node_type(lhs_id).scalar
 
     if node.op ≡ "Div" {
-        let string fused ← try_sincos_div(mut em, lhs_id, rhs_id)
+        return try_sincos_div(mut em, lhs_id, rhs_id)
+    }
 
-        if fused ≢ "" {
-            return fused
+    if node.op ≡ "Add" and (sc ≡ "U64" or sc ≡ "I64") {
+        let string ax ← match_global_lane_axis(em, lhs_id, rhs_id)
+
+        if ax ≢ "" {
+            let string hoisted ← em.hoist_global_lane(ax)
+            return when sc ≡ "U64" then hoisted else "static_cast<long>(§)"(hoisted)
         }
     }
 
+    if is_narrowable_u32_arith(em, node.op, sc, lhs_id, rhs_id, id) {
+        let string lhs ← emit(mut em, lhs_id)
+        let string rhs ← emit(mut em, rhs_id)
+        let string sym ← when node.op ≡ "Add" then "+" else "*"
+        return "static_cast<§{ty}>(static_cast<uint>(§{l}) §{sym} static_cast<uint>(§{r}))"(ty: msl_types.msl_scalar(sc), l: lhs, sym: sym, r: rhs)
+    }
+
+    return ""
+}
+
+fn emit_arith(mut msl_writer.Emitter em, body.Node node, int id) → string ⇥ protocol.EmitError {
+    let string fast ← try_emit_arith_fast(mut em, node, id)
+
+    if fast ≢ "" {
+        return fast
+    }
+
+    let int lhs_id ← node.children[0]
+    let int rhs_id ← node.children[1]
     let string lhs ← emit(mut em, lhs_id)
     let string rhs ← emit(mut em, rhs_id)
     let string sc ← em.node_type(lhs_id).scalar
@@ -599,10 +801,10 @@ fn emit_arith(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol
             return "(§{l} * §{r})"(l: lhs, r: rhs)
         }
         case "Div" {
-            return emit_div_or_rem(mut em, "Div", lhs, rhs, sc)
+            return emit_div_or_rem(mut em, "Div", lhs_id, rhs_id, lhs, rhs, sc)
         }
         case "Rem" {
-            return emit_div_or_rem(mut em, "Rem", lhs, rhs, sc)
+            return emit_div_or_rem(mut em, "Rem", lhs_id, rhs_id, lhs, rhs, sc)
         }
         case "BitAnd" {
             return "(§{l} & §{r})"(l: lhs, r: rhs)
@@ -614,10 +816,10 @@ fn emit_arith(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol
             return "(§{l} ^ §{r})"(l: lhs, r: rhs)
         }
         case "Shl" {
-            return emit_shift("Shl", lhs, rhs, sc)
+            return emit_shift(em, "Shl", lhs_id, rhs_id, lhs, rhs, sc)
         }
         case "Shr" {
-            return emit_shift("Shr", lhs, rhs, sc)
+            return emit_shift(em, "Shr", lhs_id, rhs_id, lhs, rhs, sc)
         }
         case "And" {
             return "(§{l} && §{r})"(l: lhs, r: rhs)
@@ -626,7 +828,7 @@ fn emit_arith(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol
             return "(§{l} || §{r})"(l: lhs, r: rhs)
         }
         default {
-            return emit_wrap_arith(node.op, lhs, rhs, sc)
+            return emit_wrap_arith(em, node.op, rhs_id, lhs, rhs, sc)
         }
     }
 }
@@ -733,11 +935,155 @@ fn emit_select(mut msl_writer.Emitter em, int id) → string ⇥ protocol.EmitEr
     return tmp
 }
 
+fn ring_word_symbol(body.Node n) → string {
+    if n.kind ≡ "Arith" {
+        switch n.op {
+            case "WrapAdd" {
+                return "+"
+            }
+            case "WrapSub" {
+                return "-"
+            }
+            case "WrapMul" {
+                return "*"
+            }
+            default {
+                return ""
+            }
+        }
+    }
+
+    if n.kind ≡ "Word" {
+        switch n.op {
+            case "Add" {
+                return "+"
+            }
+            case "Sub" {
+                return "-"
+            }
+            case "Mul" {
+                return "*"
+            }
+            default {
+                return ""
+            }
+        }
+    }
+
+    return ""
+}
+
+fn try_u32_literal(msl_writer.Emitter em, int id) → string {
+    let body.Node n ← em.node(id)
+
+    if n.kind ≢ "Const" or n.op ≢ "Int" {
+        return ""
+    }
+
+    let msl_facts.Interval iv ← em.facts.interval(id)
+
+    if iv.has_low and iv.has_high and iv.low ≡ iv.high and iv.low ≽ 0 and iv.low ≼ 4294967295 {
+        return "§u"(iv.low)
+    }
+
+    return ""
+}
+
+fn is_plain_u32_widen(msl_writer.Emitter em, body.Node n) → bool {
+    if n.kind ≢ "Convert" or n.policy ≢ "Plain" {
+        return false
+    }
+
+    return (n.ty ≡ "I64" or n.ty ≡ "U64") and em.node_type(n.children[0]).scalar ≡ "U32"
+}
+
+fn emit_low_u32(mut msl_writer.Emitter em, int id) → string ⇥ protocol.EmitError {
+    let string nested ← try_emit_reduced_word(mut em, id)
+
+    if nested ≢ "" {
+        return nested
+    }
+
+    let string lit ← try_u32_literal(em, id)
+
+    if lit ≢ "" {
+        return lit
+    }
+
+    let body.Node n ← em.node(id)
+
+    if is_plain_u32_widen(em, n) {
+        return emit(mut em, n.children[0])
+    }
+
+    let string sc ← em.node_type(id).scalar
+    let string raw ← emit(mut em, id)
+    return when sc ≡ "U32" then raw else "static_cast<uint>(§)"(raw)
+}
+
+fn try_emit_reduced_word(mut msl_writer.Emitter em, int id) → string ⇥ protocol.EmitError {
+    let body.Node n ← em.node(id)
+    let string sym ← ring_word_symbol(n)
+
+    if sym ≢ "" {
+        let string a ← emit_low_u32(mut em, n.children[0])
+        let string b ← emit_low_u32(mut em, n.children[1])
+        return "(§{a} §{sym} §{b})"(a: a, sym: sym, b: b)
+    }
+
+    if n.kind ≡ "Arith" and n.op ≡ "WrapShl" {
+        let int c ← immediate_shift_count(em, n.children[1])
+
+        if c ≽ 0 and c ≺ 32 {
+            let string a ← emit_low_u32(mut em, n.children[0])
+            return "(§{a} << §{c}u)"(a: a, c: c)
+        }
+    }
+
+    return ""
+}
+
+fn try_narrow_int_to_f32(msl_writer.Emitter em, body.Node node, int src_id, string src_sc, string val) → string {
+    if node.ty ≢ "F32" or node.policy ≢ "Plain" or node.rounding ≢ "NearestEven" {
+        return ""
+    }
+
+    if src_sc ≢ "I64" and src_sc ≢ "U64" {
+        return ""
+    }
+
+    if em.facts.proven_in_i32(src_id) {
+        return "static_cast<float>(static_cast<int>(§))"(val)
+    }
+
+    if em.facts.proven_in_u32(src_id) {
+        return "static_cast<float>(static_cast<uint>(§))"(val)
+    }
+
+    return ""
+}
+
 fn emit_convert(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.EmitError {
     let int src_id ← node.children[0]
+
+    if (node.ty ≡ "U32" or node.ty ≡ "I32") and (node.policy ≡ "Plain" or node.policy ≡ "Wrapping") {
+        let string reduced ← try_emit_reduced_word(mut em, src_id)
+
+        if reduced ≢ "" {
+            return when node.ty ≡ "U32" then reduced else "as_type<int>(§)"(reduced)
+        }
+    }
+
+    let string src_sc ← em.node_type(src_id).scalar
     let string val ← emit(mut em, src_id)
+    let string narrow_fp ← try_narrow_int_to_f32(em, node, src_id, src_sc, val)
+
+    if narrow_fp ≢ "" {
+        return narrow_fp
+    }
+
     let _ pol ← msl_policy.PolicySpec { kind ← node.policy, ranged ← node.policy_ranged, lo ← node.policy_lo, hi ← node.policy_hi, rounding ← node.rounding }
-    let _ req ← msl_policy.ConvertRequest { val ← val, src_ty ← em.node_type(src_id).scalar, dst_ty ← node.ty, policy ← pol }
+    let _ req ← msl_policy.ConvertRequest { val ← val, src_ty ← src_sc, dst_ty ← node.ty, policy ← pol }
     return msl_policy.apply_policy(mut em, req)
 }
 
@@ -883,7 +1229,7 @@ fn emit_compound(mut msl_writer.Emitter em, int id) → string ⇥ protocol.Emit
             return emit_unary(mut em, node)
         }
         case "Arith" {
-            return emit_arith(mut em, node)
+            return emit_arith(mut em, node, id)
         }
         case "Compare" {
             return "(§{l} §{op} §{r})"(l: emit(mut em, node.children[0]), op: compare_op(node.op), r: emit(mut em, node.children[1]))
@@ -904,7 +1250,10 @@ fn emit_compound(mut msl_writer.Emitter em, int id) → string ⇥ protocol.Emit
             return "mulhi(§{a}, §{b})"(a: emit(mut em, node.children[0]), b: emit(mut em, node.children[1]))
         }
         case "Word" {
-            return emit_wrap_arith("Wrap§"(node.op), emit(mut em, node.children[0]), emit(mut em, node.children[1]), node.ty)
+            let int rhs_id ← node.children[1]
+            let string lhs ← emit(mut em, node.children[0])
+            let string rhs ← emit(mut em, rhs_id)
+            return emit_wrap_arith(em, "Wrap§"(node.op), rhs_id, lhs, rhs, node.ty)
         }
         case "Overflows" {
             return emit_overflows(mut em, node)
@@ -939,7 +1288,7 @@ fn emit(mut msl_writer.Emitter em, int id) → string ⇥ protocol.EmitError {
             return msl_bindings.emit_extent_read(em.ctx, node.text, node.axis)
         }
         case "ScalarOf" {
-            return emit_scalar_of(em.ctx, node.text)
+            return emit_scalar_of(em, node.text)
         }
         case "RangeOf" {
             return emit_range_of(em.ctx, node.text)

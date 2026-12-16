@@ -677,7 +677,6 @@ def verify_arith_control_flow_and_policies(generated_units: list[tuple[str, str]
         "KIR_HELPER_RANGED_WRAP",
         "KIR_HELPER_FLOAT_TO_INT",
         "KIR_HELPER_INT_TO_FLOAT_RTZ",
-        "KIR_HELPER_DIV_CEIL",
         "kir_floor_div(",
         "kir_floor_rem(",
         "kir_add_overflows(",
@@ -686,7 +685,7 @@ def verify_arith_control_flow_and_policies(generated_units: list[tuple[str, str]
         "kir_i64_to_f32_rtz(",
         "kir_f32_to_i64_sat(",
         "kir_wrap_range_i64(",
-        "kir_div_ceil(",
+        "(((constant uint*)k_stage)[0] + 3u) >> 2u",
         "kir_fault_write(",
         "while (true)",
         "break;",
@@ -2113,6 +2112,106 @@ def verify_fastpaths(generated_units: list[tuple[str, str]]):
     assert "(k_stage[0].x + (kir_gid.x * kir_gsz.x + kir_tid.x)) + 1u" in sg_body, sg_body
 
 
+def verify_facts_and_d64_opts(generated_units: list[tuple[str, str]]):
+    tid = s_var("ThreadId", s_str("X"))
+    gid = s_var("GroupId", s_str("X"))
+    gsz = s_var("GroupSize", s_str("X"))
+
+    def cvt(val, to_ty, pol="Plain", rnd="NearestEven"):
+        return s_var("Convert", s_obj(("value", val), ("to", s_str(to_ty)), ("policy", s_str(pol)), ("rounding", s_str(rnd))))
+
+    def arith(op, a, b):
+        return s_var("Arith", s_arr(s_str(op), a, b))
+
+    gl = arith("Add", arith("Mul", cvt(gid, "U64"), cvt(gsz, "U64")), cvt(tid, "U64"))
+    env = build_kernel_envelope(
+        prog_name="facts_opt",
+        stage_name="facts_opt",
+        workgroup=(64, 1, 1),
+        grid=(16, 1, 1),
+        params=[
+            param_buf("in_i32", ty_scalar("I32"), "Read"),
+            param_buf("in_u32", ty_scalar("U32"), "Read"),
+            param_buf("out_f32", ty_scalar("F32"), "Write"),
+            param_buf("out_u32", ty_scalar("U32"), "Write"),
+            param_buf("out_i32", ty_scalar("I32"), "Write"),
+            param_scalar("alpha", ty_scalar("F32")),
+            param_extent("in_i32", 0),
+        ],
+        body=[
+            # Global lane CSE hoisting (used twice) + bounded 64->32 Add + I64->F32 narrowing
+            stmt_let(0, gl),
+            stmt_let(1, arith("Add", gl, expr_const_int("U64", "1"))),
+            stmt_let(2, cvt(expr_var(0), "I64")),
+            stmt_let(3, cvt(expr_var(2), "F32")),
+            # ScalarOf CSE hoisting (used twice)
+            stmt_let(4, arith("Add", s_var("ScalarOf", s_str("alpha")), s_var("ScalarOf", s_str("alpha")))),
+            # Signed I32 floor_div32 vs proven non-neg pow2 shift/mask
+            stmt_let(5, arith("Div", expr_load(place_buf("in_i32", tid)), expr_const_int("I32", "-3"))),
+            stmt_let(6, arith("Div", expr_var(2), expr_const_int("I64", "8"))),
+            stmt_let(7, arith("Rem", expr_var(2), expr_const_int("I64", "8"))),
+            # Unsigned proven non-zero non-pow2 vs unproven kir_udiv32
+            stmt_let(8, arith("Div", tid, expr_const_int("U32", "3"))),
+            stmt_let(9, arith("Div", tid, expr_load(place_buf("in_u32", tid)))),
+            # Reduced 32-bit ring word conversion + immediate 64->32 Shr narrowing
+            stmt_let(10, cvt(arith("WrapAdd", arith("WrapMul", expr_var(2), expr_const_int("I64", "4")), expr_const_int("I64", "1")), "U32")),
+            stmt_let(11, arith("Shr", expr_var(0), expr_const_int("U64", "2"))),
+            # Non-pow2 DivCeil still emits kir_div_ceil
+            s_var(
+                "For",
+                s_obj(
+                    ("var", s_num(12)),
+                    ("from", expr_const_int("U32", "0")),
+                    ("to", expr_const_int("U32", "9")),
+                    ("step", s_var("DivCeil", s_arr(s_var("Extent", s_obj(("buffer", s_str("in_i32")), ("axis", s_num(0)))), s_var("Literal", s_num(3))))),
+                    ("law", "(null)"),
+                    ("body", s_arr()),
+                ),
+            ),
+            stmt_store(place_buf("out_f32", tid), arith("Add", expr_var(3), expr_var(4))),
+            stmt_store(place_buf("out_u32", tid), arith("Add", arith("Add", expr_var(8), expr_var(9)), arith("Add", expr_var(10), cvt(expr_var(11), "U32")))),
+            stmt_store(place_buf("out_i32", tid), arith("Add", expr_var(5), cvt(arith("Add", expr_var(6), expr_var(7)), "I32"))),
+        ],
+    )
+    msl = run_plugin("emit", stdin_bytes=make_batch_doc([env])).stdout.decode("utf-8")
+    generated_units.append(("facts_opt", msl))
+    for snippet in (
+        "const ulong kir_global_lane_x = static_cast<ulong>(kir_gid.x) * static_cast<ulong>(kir_gsz.x) + static_cast<ulong>(kir_tid.x);",
+        "const float kir_stage_scalar_0 = ((constant float*)k_stage)[0];",
+        "static_cast<ulong>(static_cast<uint>(kir_global_lane_x) + static_cast<uint>(1ul))",
+        "static_cast<float>(static_cast<int>(v2))",
+        "(kir_stage_scalar_0 + kir_stage_scalar_0)",
+        "KIR_HELPER_FLOOR_DIV32",
+        "kir_floor_div32(",
+        "static_cast<long>(static_cast<ulong>(v2) >> 3u)",
+        "static_cast<long>(static_cast<ulong>(v2) & static_cast<ulong>(7))",
+        "(kir_tid.x / 3u)",
+        "KIR_HELPER_UDIV",
+        "kir_udiv32(",
+        "((static_cast<uint>(v2) * 4u) + 1u)",
+        "static_cast<ulong>(static_cast<uint>(v0) >> 2u)",
+        "KIR_HELPER_DIV_CEIL",
+        "kir_div_ceil(",
+    ):
+        assert snippet in msl, f"missing {snippet!r} in facts_opt MSL:\n{msl}"
+    assert msl.count("const ulong kir_global_lane_x =") == 1, msl
+    assert msl.count("const float kir_stage_scalar_0 =") == 1, msl
+
+    # Verify upgraded d64 library markers in already-emitted dec_full unit
+    dec_units = [m for (name, m) in generated_units if name == "dec_full"]
+    assert dec_units, "missing dec_full unit"
+    dec_msl = dec_units[0]
+    for snippet in (
+        "kir_u128_pow10_u64(",
+        "kir_u128_udiv_small(",
+        "kir_u128_udiv_pow10(",
+        "kir_u128_mod10(",
+        "kir_d64_unscale_if_exact(",
+        "0xC767074B22E90E21ul",
+    ):
+        assert snippet in dec_msl, f"missing {snippet!r} in dec_full MSL"
+
+
 def main():
     parser = argparse.ArgumentParser(description="Verify faber-emit-metal protocol v1 and MSL codegen.")
     parser.add_argument("--metal", action="store_true", help="Run live --device metal GPU execution checks on macOS")
@@ -2137,6 +2236,7 @@ def main():
     verify_cooperative_folds_scans_atomics(generated_units)
     verify_tiles_epilogues_and_matmul2d(generated_units)
     verify_fastpaths(generated_units)
+    verify_facts_and_d64_opts(generated_units)
     verify_refusals_and_exit_codes(fixture_bytes, single_envelope)
     verify_edge_probe_and_corpus(generated_units)
     if args.all_corpus:

@@ -39,6 +39,11 @@ class StageContext {
     let string determinism
     let string entry_name
     let int wg_x
+    let int wg_y
+    let int wg_z
+    let int grid_x
+    let int grid_y
+    let int grid_z
     let int wg_total
     let bool needs_fault
     let string lane_window_expr
@@ -472,6 +477,10 @@ fn resolve_lane_window_expr(program.Stage stage, ConstantsLayout consts, string 
     return "§{ident}[§{idx}].x"(ident: const_ident, idx: idx)
 }
 
+fn literal_dim(list<program.SizeExpr> dims, int idx) → int {
+    return when dims[idx].kind ≡ "Literal" then dims[idx].literal else 0
+}
+
 @ public {}
 fn build_stage_context(program.Program prog, program.Stage stage, string entry_name, StageSchema schema, map<string, bool> used_scratch, bool needs_fault) → StageContext ⇥ protocol.EmitError {
     if needs_fault {
@@ -510,7 +519,13 @@ fn build_stage_context(program.Program prog, program.Stage stage, string entry_n
     builder.ensure_private_records(stage.work.private_arrays)
     builder.ensure_shared_records(stage.work.shared_arrays)
     let string lane_win ← resolve_lane_window_expr(stage, consts, const_ident)
-    return StageContext { target ← prog.target, tier ← prog.tier, determinism ← prog.determinism, entry_name ← entry_name, wg_x ← literal_wg_x(stage.launch), wg_total ← literal_wg_total(stage.launch), needs_fault ← needs_fault, lane_window_expr ← lane_win, constants_ident ← const_ident, kernel_params ← builder.kernel_params, bindings ← builder.bindings, record_helpers ← builder.record_helpers, schema ← schema, const_privates ← const_private_set(stage.work.private_arrays), wide_buffers ← wide_buffer_set(stage.wide_buffers), extent_offsets ← consts.extent_offsets, scalar_offsets ← consts.scalar_offsets, window_offsets ← consts.window_offsets, slab_offsets ← consts.slab_offsets }
+    let int wg_x ← literal_dim(stage.launch.workgroup, 0)
+    let int wg_y ← literal_dim(stage.launch.workgroup, 1)
+    let int wg_z ← literal_dim(stage.launch.workgroup, 2)
+    let int grid_x ← literal_dim(stage.launch.grid, 0)
+    let int grid_y ← literal_dim(stage.launch.grid, 1)
+    let int grid_z ← literal_dim(stage.launch.grid, 2)
+    return StageContext { target ← prog.target, tier ← prog.tier, determinism ← prog.determinism, entry_name ← entry_name, wg_x ← wg_x, wg_y ← wg_y, wg_z ← wg_z, grid_x ← grid_x, grid_y ← grid_y, grid_z ← grid_z, wg_total ← literal_wg_total(stage.launch), needs_fault ← needs_fault, lane_window_expr ← lane_win, constants_ident ← const_ident, kernel_params ← builder.kernel_params, bindings ← builder.bindings, record_helpers ← builder.record_helpers, schema ← schema, const_privates ← const_private_set(stage.work.private_arrays), wide_buffers ← wide_buffer_set(stage.wide_buffers), extent_offsets ← consts.extent_offsets, scalar_offsets ← consts.scalar_offsets, window_offsets ← consts.window_offsets, slab_offsets ← consts.slab_offsets }
 }
 
 @ public {}
@@ -519,6 +534,56 @@ fn emit_extent_read(StageContext ctx, string buffer, int axis) → string ⇥ pr
     require ctx.extent_offsets.has(key) throw protocol.refusal("kir", "metal_missing_extent", key, "metal printer: missing extent constant `§`"(key))
     let int word_idx ← (ctx.extent_offsets.get(key) ⁇ 0) / 4
     return "((constant uint*)§{ident})[§{idx}]"(ident: ctx.constants_ident, idx: word_idx)
+}
+
+fn pow2_shift(int n) → int {
+    if n ≼ 0 {
+        return -1
+    }
+
+    mut int v ← n
+    mut int k ← 0
+
+    for ∞ while v ≻ 1 {
+        if v % 2 ≢ 0 {
+            return -1
+        }
+
+        v ← v / 2
+        k ← k + 1
+    }
+
+    return k
+}
+
+fn emit_div_ceil_size(sexp.Tree tree, int left_node, int right_node, StageContext ctx, mut map<string, bool> helper_flags) → string ⇥ protocol.EmitError {
+    mut _ rhs ← program.SizeExpr { kind ← "", literal ← 0, buffer ← "", axis ← 0, left ← -1, right ← -1 }
+
+    do {
+        rhs ← program.decode_size(tree, right_node)
+    }
+    catch err {
+        let _ ? ← err
+        throw protocol.refusal("kir", "metal_invalid_size", "SizeExpr", "failed to decode KIR SizeExpr")
+    }
+
+    let string l ← emit_size_expr(tree, left_node, ctx, mut helper_flags)
+
+    if rhs.kind ≡ "Literal" {
+        let int sh ← pow2_shift(rhs.literal)
+
+        if sh ≡ 0 {
+            return l
+        }
+
+        if sh ≻ 0 {
+            return "((§{l} + §{m}u) >> §{s}u)"(l: l, m: rhs.literal - 1, s: sh)
+        }
+    }
+
+    helper_flags.put("div_ceil", true)
+    let string r ← emit_size_expr(tree, right_node, ctx, mut helper_flags)
+    return "kir_div_ceil(§{l}, §{r})"(l: l, r: r)
 }
 
 @ public {}
@@ -556,8 +621,7 @@ fn emit_size_expr(sexp.Tree tree, int size_node, StageContext ctx, mut map<strin
             return "max(§{l}, §{r})"(l: emit_size_expr(tree, sz.left, ctx, mut helper_flags), r: emit_size_expr(tree, sz.right, ctx, mut helper_flags))
         }
         case "DivCeil" {
-            helper_flags.put("div_ceil", true)
-            return "kir_div_ceil(§{l}, §{r})"(l: emit_size_expr(tree, sz.left, ctx, mut helper_flags), r: emit_size_expr(tree, sz.right, ctx, mut helper_flags))
+            return emit_div_ceil_size(tree, sz.left, sz.right, ctx, mut helper_flags)
         }
         case "RoundDown" {
             let string v ← emit_size_expr(tree, sz.left, ctx, mut helper_flags)
