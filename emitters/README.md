@@ -23,7 +23,7 @@ Each workspace member lives at top-level `<target>/` with its own `faber.toml`:
 | [`python/`](python/) | `faber-emit-python` | `+++ sexp hir` | Preview, scalar subset |
 | [`sexp/`](sexp/) | `faber-emit-sexp` | `+++ sexp hir` + `+++ sexp mir` | Racket validation subset |
 | [`isa/`](isa/) | `faber-emit-isa` | `+++ sexp lir` | Native object preview |
-| [`metal/`](metal/) | `faber-emit-metal` | `+++ sexp kir` | Preview, Lane smoke subset |
+| [`metal/`](metal/) | `faber-emit-metal` | `+++ sexp kir` | Preview, Lane core subset |
 
 ## Building and testing
 
