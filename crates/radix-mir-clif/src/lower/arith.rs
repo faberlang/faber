@@ -139,11 +139,10 @@ impl FunctionLower<'_, '_> {
                         };
                         let abs_a = abs_value(self, a);
                         let abs_b = abs_value(self, b);
-                        let a_larger =
-                            self.builder
-                                .ins()
-                                .icmp(IntCC::SignedGreaterThan, abs_a, abs_b);
-                        let larger = self.builder.ins().select(a_larger, abs_a, abs_b);
+                        // Cranelift's x86-64 backend cannot lower `smax.i128`, and its mid-end
+                        // rewrites `select(icmp(sgt, a, b), a, b)` into `smax.i128`; go through
+                        // `wide_pick` (`select_spectre_guard`) to avoid the rewrite.
+                        let larger = self.wide_pick(IntCC::SignedLessThan, abs_a, abs_b);
                         let scaled = self.builder.ins().imul_imm_s(distance, 1_000_000_000);
                         self.builder
                             .ins()
