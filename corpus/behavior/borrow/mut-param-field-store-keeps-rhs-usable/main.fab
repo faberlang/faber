@@ -1,0 +1,44 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_mut_arg_sibling_test.rs::mut_param_list_and_class_field_stores_do_not_leak_block_borrows"
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+class Cfg {
+    let string hk = "fn"
+}
+
+class State {
+    mut string speech_state = ""
+    mut Cfg ∪ none config = null
+    mut list<string> recent = []
+}
+
+fn touch(mut State st) → void {
+    st.recent.append("touched")
+}
+
+fn update(mut State st, string raw) → int {
+    let string ss ← "§"(raw)
+    st.speech_state ← ss
+    let int s_len ← ss.length()
+
+    mut list<string> next ← ["a"]
+    st.recent ← next
+    let int r_len ← st.recent.length()
+
+    let Cfg cfg ← Cfg {}
+    st.config ← cfg
+    touch(mut st)
+    return s_len + r_len + cfg.hk.length()
+}
+
+main {
+    mut State st ← State {}
+    let int total ← update(mut st, "ready")
+    console.out ⇇ "§ § §\n"(total, st.speech_state, st.recent.length())
+}
+
++++ text stdout
+8 ready 2

@@ -1,0 +1,24 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_mut_arg_sibling_test.rs::mut_param_aliasing_field_store_still_conflicts_when_passed_with_parent"
+locale = "en"
+diagnostics = ["E1534"]
+
++++ faber
+class State {
+    mut list<string> recent = []
+}
+
+fn combine(mut State st, list<string> items) → void {
+    st.recent.extend(items)
+}
+
+fn update(mut State st) → void {
+    mut list<string> next ← ["a"]
+    st.recent ← next
+    combine(mut st, next)
+}
+
+main {
+    mut State st ← State {}
+    update(mut st)
+}
