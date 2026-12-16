@@ -13,4 +13,5 @@ members = [
     "stablehlo",
     "sexp",
     "python",
+    "metal",
 ]

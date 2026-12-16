@@ -1,0 +1,153 @@
++++ toml
+locale = "en"
+
++++ faber
+# Statement and stage MSL printer for the `#82` Lane smoke subset of KIR.
+#
+# Public import: import from "./msl_stmt" let msl_stmt
+# Depends on: norma:sexp, norma:kir/program, norma:kir/body, norma:kir/body_decode,
+#             norma:kir/check, norma:kir/record, ./protocol, ./msl_types, ./msl_expr
+import from "norma:sexp" let sexp
+import from "norma:kir/program" let program
+import from "norma:kir/body" let body
+import from "norma:kir/body_decode" let body_decode
+import from "norma:kir/check" let checker
+import from "norma:kir/record" let record
+import from "./protocol" let protocol
+import from "./msl_types" let msl_types
+import from "./msl_expr" let msl_expr
+
+@ public
+class HelperBlock {
+    let string key
+    let string code
+}
+
+@ public
+class PrintedStage {
+    let string entry
+    let string msl_body
+    let list<HelperBlock> helpers
+    let record.StageSpec spec
+}
+
+fn indent_str(int depth) → string {
+    mut list<string> parts ← empty
+
+    for exclusive depth { parts.append("    ") }
+
+    return parts.join("")
+}
+
+fn emit_store(body.Body decoded, body.Node stmt, map<string, string> buffer_elems, int depth, mut list<string> lines) → void ⇥ protocol.EmitError {
+    require stmt.policy ≡ "Plain" and ¬ stmt.policy_ranged throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← stmt.policy, message ← "metal printer: store policy `§` is not implemented yet"(stmt.policy) }
+    let body.Node place ← decoded.nodes[stmt.children[0]]
+    require place.kind ≡ "Buffer" throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← place.kind, message ← "metal printer: store to place `§` is not implemented yet"(place.kind) }
+    let string idx ← msl_expr.emit(decoded, place.children[0], buffer_elems)
+    let string val ← msl_expr.emit(decoded, stmt.children[1], buffer_elems)
+    let string buf ← msl_types.buffer_ident(place.text)
+    let string pad ← indent_str(depth)
+
+    if stmt.width ≡ "W1" {
+        lines.append("§{pad}§{buf}[§{idx}] = §{val};"(pad: pad, buf: buf, idx: idx, val: val))
+        return
+    }
+
+    let string elem_msl ← buffer_elems.get(place.text) coalesce "float"
+    let bool aligned ← stmt.align ≡ "Bytes" and stmt.align_bytes ≽ 16
+    let string vec_ty ← msl_types.msl_vector(elem_msl, stmt.width, ¬ aligned)
+    lines.append("§{pad}(*(device §{ty}*)(§{buf} + (§{idx}))) = §{val};"(pad: pad, ty: vec_ty, buf: buf, idx: idx, val: val))
+}
+
+fn emit_var_decl(body.Node stmt, int depth, mut list<string> lines) → void ⇥ protocol.EmitError {
+    require stmt.type_kind ≡ "Scalar" throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← stmt.type_kind, message ← "metal printer: local variable type `§` is not implemented yet"(stmt.type_kind) }
+    let string ty ← msl_types.msl_scalar(stmt.ty)
+    lines.append("§{pad}§{ty} v§{id};"(pad: indent_str(depth), ty: ty, id: stmt.var))
+}
+
+fn emit_if(body.Body decoded, body.Node stmt, map<string, string> buffer_elems, int depth, mut list<string> lines) → void ⇥ protocol.EmitError {
+    let string cond ← msl_expr.emit(decoded, stmt.children[0], buffer_elems)
+    let string pad ← indent_str(depth)
+    lines.append("§{pad}if (§{cond}) {"(pad: pad, cond: cond))
+    emit_block(decoded, stmt.children[1], buffer_elems, depth + 1, mut lines)
+    let body.Node else_block ← decoded.nodes[stmt.children[2]]
+
+    if else_block.children.length() ≻ 0 {
+        lines.append("§} else {"(pad))
+        emit_block(decoded, stmt.children[2], buffer_elems, depth + 1, mut lines)
+    }
+
+    lines.append("§}"(pad))
+}
+
+fn emit_stmt(body.Body decoded, body.Node stmt, map<string, string> buffer_elems, int depth, mut list<string> lines) → void ⇥ protocol.EmitError {
+    let string pad ← indent_str(depth)
+
+    switch stmt.kind {
+        case "Let" {
+            let string val ← msl_expr.emit(decoded, stmt.children[0], buffer_elems)
+            lines.append("§{pad}const auto v§{id} = §{val};"(pad: pad, id: stmt.var, val: val))
+        }
+        case "Var" { emit_var_decl(stmt, depth, mut lines) }
+        case "Assign" {
+            let string val ← msl_expr.emit(decoded, stmt.children[0], buffer_elems)
+            lines.append("§{pad}v§{id} = §{val};"(pad: pad, id: stmt.var, val: val))
+        }
+        case "If" { emit_if(decoded, stmt, buffer_elems, depth, mut lines) }
+        case "Return" { lines.append("§return;"(pad)) }
+        case "Store" { emit_store(decoded, stmt, buffer_elems, depth, mut lines) }
+        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← stmt.kind, message ← "metal printer: statement `§` is not implemented yet"(stmt.kind) } }
+    }
+}
+
+fn emit_block(body.Body decoded, int block_id, map<string, string> buffer_elems, int depth, mut list<string> lines) → void ⇥ protocol.EmitError {
+    let body.Node blk ← decoded.nodes[block_id]
+
+    for from blk.children let stmt_id {
+        emit_stmt(decoded, decoded.nodes[stmt_id], buffer_elems, depth, mut lines)
+    }
+}
+
+fn format_kernel_source(string entry, list<string> params, list<string> body_lines) → string {
+    mut list<string> out ← empty
+    out.append("kernel void §("(entry))
+
+    for from params at [i] let param_decl {
+        let string sep ← when i + 1 ≺ params.length() then "," else ")"
+        out.append("    §{decl}§{sep}"(decl: param_decl, sep: sep))
+    }
+
+    out.append("{")
+
+    for from body_lines let line { out.append(line) }
+
+    out.append("}")
+    return "§\n"(out.join("\n"))
+}
+
+@ public
+fn emit_stage(sexp.Tree tree, program.Stage stage, string entry, int max_nodes, int max_depth) → PrintedStage ⇥ protocol.EmitError {
+    if stage.work.kind ≡ "Routine" {
+        throw variant Refusal { category ← "unsupported_routine", issue ← "metal_unsupported_routine", shape ← stage.work.routine_op.kind, message ← "metal printer: routine stage `§{name}` (§{op}) is not supported on Metal"(name: stage.work.name, op: stage.work.routine_op.kind) }
+    }
+
+    require stage.work.private_arrays.length() ≡ 0 throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← "PrivateArray", message ← "metal printer: private arrays are not implemented yet" }
+    require stage.work.shared_arrays.length() ≡ 0 throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← "SharedArray", message ← "metal printer: shared arrays are not implemented yet" }
+    let msl_types.StageSignature sig ← msl_types.build_stage_signature(tree, stage.work)
+    let list<body.Node> empty_nodes ← empty
+    let list<int> empty_roots ← empty
+    mut _ decoded ← body.Body { nodes ← empty_nodes, roots ← empty_roots, folds ← empty, scans ← empty, frags ← empty, epilogues ← empty, matmuls ← empty, atomics ← empty }
+
+    do { decoded ← body_decode.decode(tree, stage.work.body, body.Limits { nodes ← max_nodes, depth ← max_depth }) }
+    catch err {
+        let _ ? ← err
+        throw variant Refusal { category ← "kir", issue ← "metal_body_decode", shape ← "Body", message ← "failed to decode KIR stage body" }
+    }
+
+    mut list<string> body_lines ← empty
+    emit_block(decoded, 0, sig.buffer_elems, 1, mut body_lines)
+    let string msl_body ← format_kernel_source(entry, sig.params, body_lines)
+    let _ spec ← record.StageSpec { entry ← entry, bindings ← sig.bindings, no_buffer_reads ← checker.stage_has_no_buffer_reads(decoded) }
+    let list<HelperBlock> helpers ← empty
+    return PrintedStage { entry ← entry, msl_body ← msl_body, helpers ← helpers, spec ← spec }
+}

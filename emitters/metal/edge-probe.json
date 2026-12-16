@@ -1,0 +1,5 @@
+{
+  "tier": "preview",
+  "source": "@ public\nkernel addita(tf32[256] a, tf32[256] b) → tf32[256] {\n    return a + b\n}\n",
+  "contains": "kernel void "
+}
