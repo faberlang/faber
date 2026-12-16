@@ -109,14 +109,24 @@ impl BorrowChecker<'_> {
         })
     }
 
-    /// A scalar place stores a copy of the assigned value, so assigning into
-    /// it from another place retains no borrow of the source (`a ← b` on two
-    /// `mut int` parameters reads `b`; it does not borrow it).
-    pub(super) fn is_scalar_place(&self, target: &HirExpression) -> bool {
-        target.ty.is_some_and(|ty| {
-            let (_, inner) = self.types.peel_access_marker(ty);
-            self.types.is_scalar_for_access_marker(inner)
-        })
+    /// A scalar or immutable value place stores a copy of the assigned value,
+    /// so assigning into it from another place retains no borrow of the source
+    /// (`a ← b` on two `mut int` or `mut string` parameters reads `b`; it does
+    /// not borrow it).
+    pub(super) fn is_copy_assign_place(&self, target: &HirExpression) -> bool {
+        target.ty.is_some_and(|ty| self.is_copy_assign_type(ty))
+    }
+
+    fn is_copy_assign_type(&self, ty: TypeId) -> bool {
+        let (_, inner) = self.types.peel_access_marker(ty);
+        if self.types.is_scalar_for_access_marker(inner) {
+            return true;
+        }
+        match self.types.get(inner) {
+            Type::Primitive(crate::Primitive::String | crate::Primitive::Ascii) => true,
+            Type::Option(inner) | Type::Alias(_, inner) => self.is_copy_assign_type(*inner),
+            _ => false,
+        }
     }
 
     /// Whether an unmarked bind of `ty` names the source's storage. A
@@ -1131,21 +1141,49 @@ impl BorrowChecker<'_> {
         }
     }
 
+    /// Collapse expanded storage places for one argument into a deterministic,
+    /// non-self-overlapping list with `place.0` first.
+    ///
+    /// A single argument's own alias expansion can surface both a root and a
+    /// strict descendant on that root (for example `(c, [])` and `(c, [hk])`
+    /// from chained local aliases `c ← msg.st.config; spec ← c.hk`), or two
+    /// structurally overlapping paths on the same root. Borrowing both in one
+    /// call argument would conflict with itself.
+    pub(super) fn normalize_arg_borrow_places(
+        &self,
+        place: &PlaceKey,
+        storage: FxHashSet<PlaceKey>,
+    ) -> Vec<PlaceKey> {
+        let mut sorted: Vec<PlaceKey> = storage.into_iter().collect();
+        if !sorted.contains(place) {
+            sorted.push(place.clone());
+        }
+        sorted.sort_unstable_by(|a, b| {
+            let a_primary = a.0 != place.0;
+            let b_primary = b.0 != place.0;
+            a_primary
+                .cmp(&b_primary)
+                .then_with(|| a.0.0.cmp(&b.0.0))
+                .then_with(|| a.1.len().cmp(&b.1.len()))
+                .then_with(|| a.1.iter().map(|s| s.0).cmp(b.1.iter().map(|s| s.0)))
+        });
+        let mut normalized: Vec<PlaceKey> = Vec::with_capacity(sorted.len());
+        for candidate in sorted {
+            let covered = normalized.iter().any(|existing| {
+                existing.0 == candidate.0
+                    && self.same_root_structurally_overlaps(existing.0, &existing.1, &candidate.1)
+            });
+            if !covered {
+                normalized.push(candidate);
+            }
+        }
+        normalized
+    }
+
     /// Borrow a field-path-aware argument place and every storage place reachable from it.
     fn borrow_arg_places(&mut self, place: &PlaceKey, kind: BorrowKind, span: radix_lexer::Span) {
-        // A place already covers every strict descendant of its own path. A
-        // may-rebind field row records the field's own place as retained
-        // provenance, so borrowing a whole record must not also borrow the
-        // fields it contains: that self-conflict refused `store(mut result)`
-        // after a conditional `result.status ← "invalid"`.
-        let subsumed = |candidate: &PlaceKey| {
-            candidate.0 == place.0
-                && candidate.1 != place.1
-                && candidate.1.starts_with(place.1.as_slice())
-        };
         let storage = self.storage_places(place);
-        let mut places = vec![place.clone()];
-        places.extend(storage.into_iter().filter(|p| p != place && !subsumed(p)));
+        let places = self.normalize_arg_borrow_places(place, storage);
         for (name, path) in places {
             if path.is_empty() {
                 if !self.borrow_arg_name(name, kind, span) {

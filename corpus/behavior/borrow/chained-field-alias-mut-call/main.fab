@@ -1,0 +1,45 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_mut_arg_sibling_test.rs::chained_local_aliases_do_not_self_conflict_on_mut_call"
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+class HotkeySpec {
+    let string name = "fn"
+}
+
+class Cfg {
+    let HotkeySpec hk = HotkeySpec {}
+}
+
+class State {
+    mut Cfg ∪ none config = null
+    mut int ticks = 0
+}
+
+class Msg {
+    mut State st = State {}
+}
+
+fn bump(mut State st) → void {
+    st.ticks ← st.ticks + 1
+}
+
+fn handle(mut Msg msg) → int {
+    let Cfg ∪ none c ← msg.st.config
+    if c ≡ null {
+        return 0
+    }
+    let HotkeySpec spec ← c.hk
+    bump(mut msg.st)
+    return spec.name.length() + msg.st.ticks
+}
+
+main {
+    mut Msg msg ← Msg { st ← State { config ← Cfg {} } }
+    console.out ⇇ "§\n"(handle(mut msg))
+}
+
++++ text stdout
+3

@@ -627,18 +627,23 @@ impl BorrowChecker<'_> {
 
     /// Apply copy/own/mut/bounded-ref/plain acquisition rules to the RHS of `target ← value`.
     fn check_assign_rhs(&mut self, target: &HirExpression, value: &HirExpression, rebind: Rebind) {
+        let whole_binding = matches!(target.kind, HirExpressionKind::Path(_));
         let root = Self::root_def_id(target);
         if target.ty.is_some_and(|ty| self.types.is_copy_view(ty))
-            || root.is_some_and(|id| self.body.bindings.has_flag(id, BindingFlags::COPY_ROOT))
+            || (whole_binding
+                && root.is_some_and(|id| self.body.bindings.has_flag(id, BindingFlags::COPY_ROOT)))
         {
             self.bind_copy_from(value);
         } else if target.ty.is_some_and(|ty| self.types.is_own_view(ty))
-            || root.is_some_and(|id| self.body.bindings.has_flag(id, BindingFlags::OWN_ROOT))
+            || (whole_binding
+                && root.is_some_and(|id| self.body.bindings.has_flag(id, BindingFlags::OWN_ROOT)))
         {
             self.bind_own_from(value);
-        } else if !self.is_scalar_place(target)
+        } else if !self.is_copy_assign_place(target)
             && (target.ty.is_some_and(|ty| self.types.is_mut_view(ty))
-                || root.is_some_and(|id| self.body.bindings.has_flag(id, BindingFlags::MUT_ROOT)))
+                || (whole_binding
+                    && root
+                        .is_some_and(|id| self.body.bindings.has_flag(id, BindingFlags::MUT_ROOT))))
         {
             self.bind_mut_from(value, None);
         } else if let HirExpressionKind::Path(local) = target.kind

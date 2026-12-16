@@ -406,3 +406,181 @@ fn resolve(string base_items) → Store<string> {
         "    let Store<string> s ← resolve(\"t\")\n    print s.item",
     ));
 }
+
+// =============================================================================
+// Field writes into a `mut` parameter do not leak a block-long mutable borrow
+// =============================================================================
+
+#[test]
+fn mut_param_string_field_store_keeps_rhs_readable() {
+    let functions = r#"
+class State {
+    mut string speech_state = ""
+}
+
+fn update(mut State st, string raw) → int {
+    let string ss ← "§"(raw)
+    st.speech_state ← ss
+    return ss.length()
+}
+"#;
+    assert_clean(&program(
+        functions,
+        "    mut State st ← State {}\n    let int n ← update(mut st, \"ready\")\n    print n",
+    ));
+}
+
+#[test]
+fn mut_string_param_rebind_keeps_rhs_readable() {
+    let functions = r#"
+fn replace(mut string dst, string src) → int {
+    dst ← src
+    return src.length()
+}
+"#;
+    assert_clean(&program(
+        functions,
+        "    mut string out ← \"\"\n    let int n ← replace(mut out, \"hello\")\n    print n",
+    ));
+}
+
+#[test]
+fn mut_param_list_and_class_field_stores_do_not_leak_block_borrows() {
+    let functions = r#"
+class Cfg {
+    let string hk = "fn"
+}
+
+class State {
+    mut Cfg ∪ none config = null
+    mut list<string> recent = []
+}
+
+fn touch(mut State st) → void {
+    st.recent.append("touched")
+}
+
+fn update(mut State st) → int {
+    mut list<string> next ← ["a"]
+    st.recent ← next
+    let int len ← st.recent.length()
+    let Cfg cfg ← Cfg {}
+    st.config ← cfg
+    touch(mut st)
+    return len + cfg.hk.length()
+}
+"#;
+    assert_clean(&program(
+        functions,
+        "    mut State st ← State {}\n    let int n ← update(mut st)\n    print n",
+    ));
+}
+
+#[test]
+fn mut_param_aliasing_field_store_still_conflicts_when_passed_with_parent() {
+    let functions = r#"
+class State {
+    mut list<string> recent = []
+}
+
+fn combine(mut State st, list<string> items) → void {
+    st.recent.extend(items)
+}
+
+fn update(mut State st) → void {
+    mut list<string> next ← ["a"]
+    st.recent ← next
+    combine(mut st, next)
+}
+"#;
+    assert_borrowed_name(
+        &program(functions, "    mut State st ← State {}\n    update(mut st)"),
+        "next",
+    );
+}
+
+// =============================================================================
+// Chained local aliases do not self-conflict inside a single `mut` argument
+// =============================================================================
+
+#[test]
+fn chained_local_aliases_do_not_self_conflict_on_mut_call() {
+    let functions = r#"
+class HotkeySpec {
+    let string name = "fn"
+}
+
+class Cfg {
+    let HotkeySpec hk = HotkeySpec {}
+}
+
+class State {
+    mut Cfg ∪ none config = null
+    mut int ticks = 0
+}
+
+class Msg {
+    mut State st = State {}
+}
+
+fn bump(mut State st) → void {
+    st.ticks ← st.ticks + 1
+}
+
+fn handle(mut Msg msg) → int {
+    let Cfg ∪ none c ← msg.st.config
+    if c ≡ null {
+        return 0
+    }
+    let HotkeySpec spec ← c.hk
+    bump(mut msg.st)
+    return spec.name.length()
+}
+"#;
+    assert_clean(&program(
+        functions,
+        "    mut Msg msg ← Msg { st ← State { config ← Cfg {} } }\n    let int n ← handle(mut msg)\n    print n",
+    ));
+}
+
+#[test]
+fn chained_local_alias_still_conflicts_as_sibling_arg_beside_mut_parent() {
+    let functions = r#"
+class HotkeySpec {
+    let string name = "fn"
+}
+
+class Cfg {
+    let HotkeySpec hk = HotkeySpec {}
+}
+
+class State {
+    mut Cfg ∪ none config = null
+    mut int ticks = 0
+}
+
+class Msg {
+    mut State st = State {}
+}
+
+fn bump_with(mut State st, HotkeySpec spec) → void {
+    st.ticks ← st.ticks + spec.name.length()
+}
+
+fn handle(mut Msg msg) → void {
+    let Cfg ∪ none c ← msg.st.config
+    if c ≡ null {
+        return
+    }
+    let HotkeySpec spec ← c.hk
+    bump_with(mut msg.st, spec)
+}
+"#;
+    assert_borrowed_name(
+        &program(
+            functions,
+            "    mut Msg msg ← Msg { st ← State { config ← Cfg {} } }\n    handle(mut msg)",
+        ),
+        "spec",
+    );
+}
