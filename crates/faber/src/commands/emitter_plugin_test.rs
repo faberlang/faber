@@ -214,6 +214,7 @@ fn protocol_major_and_tier_schema_are_fail_closed() {
         distinct_build_verb: false,
         package_files_v1: false,
         library_output_extension: None,
+        supports_emit_library: false,
         supports_run: false,
         input_tiers: vec![TierRequest {
             tier: Tier::Hir,
@@ -376,6 +377,7 @@ fn negotiated_profiles_fail_closed_when_unsupported() {
         distinct_build_verb: false,
         package_files_v1: false,
         library_output_extension: None,
+        supports_emit_library: false,
         supports_run: false,
         input_tiers: vec![TierRequest {
             tier: Tier::Hir,
@@ -1583,6 +1585,7 @@ fn lean_plugin_requesting_hir_and_air_caches_lean_model() {
                 build_dir: None,
                 cache: true,
                 package: false,
+                emit_library: false,
                 library_home: None,
                 rational: None,
             },
