@@ -176,6 +176,9 @@ pub struct Capabilities {
     /// Opt in to entryless libraries and name their artifact extension.
     #[serde(default)]
     pub library_output_extension: Option<String>,
+    /// Opt in to receiving `--library` on the `emit` verb (e.g. omitting `@main`).
+    #[serde(default)]
+    pub supports_emit_library: bool,
     #[serde(default)]
     pub supports_run: bool,
     pub input_tiers: Vec<TierRequest>,
@@ -259,6 +262,8 @@ struct RawCapabilities {
     #[serde(default)]
     library_output_extension: Option<String>,
     #[serde(default)]
+    supports_emit_library: bool,
+    #[serde(default)]
     supports_run: bool,
     input_tiers: Vec<RawTierRequest>,
     #[serde(default, deserialize_with = "deserialize_unique_map")]
@@ -331,6 +336,7 @@ impl TryFrom<RawCapabilities> for Capabilities {
             distinct_build_verb: raw.distinct_build_verb,
             package_files_v1: raw.package_files_v1,
             library_output_extension: raw.library_output_extension,
+            supports_emit_library: raw.supports_emit_library,
             supports_run: raw.supports_run,
             input_tiers,
             standalone_air: raw.standalone_air,
