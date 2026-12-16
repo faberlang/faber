@@ -5,11 +5,11 @@
 # lanes (`build runner` / `build runner` for macOS, `build runner` for Linux).
 #
 # Only when BOTH macOS and Linux succeed does `publish-danger-zone` upload both platforms together
-# to the `faber-danger-zone` prerelease in `faberlang/releases`, open `Corpus Lean @ <sha10>`, and
-# dispatch `needs-corpus-lean.yml` pinned to that exact commit. When Cranelift lean corpus and both
-# platforms’ emitter checks pass with zero regressions, `needs-corpus-lean.yml` promotes those
-# exact verified archives and receipts to `faber-edge` (updating `edge.json` and `edge-green.json`),
-# making `faber-edge` the verified cut point for the nightly minor release.
+# to the `faber-danger-zone` prerelease in `faberlang/releases` and dispatch `corpus.yml` pinned
+# to that exact commit (`target=clif-jit`, `promote_edge=true`). When Cranelift passes all three
+# suites cleanly, `corpus.yml` promotes those exact verified archives and receipts to `faber-edge`
+# (updating `edge.json` and `edge-green.json`), making `faber-edge` the verified cut point for the
+# nightly minor release.
 #
 # Two builds per platform, separate warm target dirs:
 #   full  the release build (scripta/locked-release-build: release features, path remaps,
@@ -401,72 +401,23 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-actions: write
           permission-contents: read
-          permission-issues: write
           permission-metadata: read
 
-      - name: Open Corpus Lean verification issue and dispatch workflow
+      - name: Dispatch Corpus verification workflow
         if: steps.publish.outputs.published == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          # Only dedupe against an open corpus-report issue for THIS exact SHA;
-          # concurrency on needs-corpus-lean.yml queues behind any finishing prior run.
-          existing=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&labels=corpus-report&per_page=20" \
-            --jq "[.[] | select(.pull_request == null and ((.title | contains(\"${SHA10}\")) or ((.body // \"\") | contains(\"${SHA}\"))))][0].number // empty")
-          if [ -n "$existing" ]; then
-            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/needs-corpus-lean.yml/dispatches" \
-              -f ref=main \
-              -f "inputs[issue]=${existing}" >/dev/null
-            echo "Existing Corpus Lean issue #${existing} tracks ${SHA10}; re-dispatched needs-corpus-lean.yml" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-
-          gh label create "corpus-report" -R "$GITHUB_REPOSITORY" --color "bfd4f2" \
-            --description "Automated Corpus Lean/Full tracking report issue" --force >/dev/null 2>&1 || true
-
-          meta=$(python3 -c '
-          import json, os
-          print(json.dumps({
-              "build_run_id": int(os.environ["BUILD_RUN_ID"]),
-              "kind": "lean",
-              "sha": os.environ["SHA"],
-              "commit_epoch": int(os.environ["COMMIT_EPOCH"]),
-              "edge": True,
-              "targets": ["clif-jit"],
-              "suites": ["reference", "product", "behavior"],
-          }, sort_keys=True, separators=(",", ":")))
-          ')
-          now_utc=$(date -u "+%Y-%m-%d %H:%M UTC")
-          title="Corpus Lean @ ${SHA10}"
-          body=$(cat <<EOF
-          <!-- corpus-meta ${meta} -->
-
-          Automated **Corpus Lean** edge promotion gate at \`${SHA10}\` (${now_utc}).
-
-          - **Danger-Zone Build:** Synchronous macOS + Linux \`faber-danger-zone\` ([run](${RUN_URL}))
-          - **Targets:** \`clif-jit\`
-          - **Suites:** \`reference\`, \`product\`, \`behavior\`
-          - **Stable emission:** Rust, Python, TypeScript, Go, Metal and CUDA on macOS and Linux
-          - **Device:** \`cpu\`
-
-          > Triggered by \`build-faber.yml\` after both macOS and Linux published to \`faber-danger-zone\`. If both native emitter checks and Cranelift pass with zero suite errors and zero regressions (including against the last green edge baseline), \`needs-corpus-lean.yml\` promotes these verified macOS + Linux archives and receipts to \`faber-edge\` (updating \`edge.json\` and \`edge-green.json\`), making \`${SHA10}\` the verified cut point for the nightly minor release.
-          EOF
-          )
-
-          # Open with `corpus-report` only and trigger `needs-corpus-lean.yml` via `workflow_dispatch`:
-          # GitHub Actions denies cache writes on `issues`-triggered runs (`Cache mode: read`), which
-          # prevents persisting `first-regressed.json`, handoff JSONLs, and `edge-green-baseline`.
-          num=$(gh api "repos/$GITHUB_REPOSITORY/issues" \
-            -f title="$title" \
-            -f body="$body" \
-            -f 'labels[]=corpus-report' \
-            -q .number)
-          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/needs-corpus-lean.yml/dispatches" \
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/corpus.yml/dispatches" \
             -f ref=main \
-            -f "inputs[issue]=${num}" >/dev/null
-          echo "Opened #${num} '${title}' and dispatched needs-corpus-lean.yml" | tee -a "$GITHUB_STEP_SUMMARY"
+            -f "inputs[target]=clif-jit" \
+            -f "inputs[suites]=reference product behavior" \
+            -f "inputs[channel]=danger-zone" \
+            -f "inputs[commit]=${SHA}" \
+            -f "inputs[device]=cpu" \
+            -f "inputs[promote_edge]=true" >/dev/null
+          echo "Dispatched corpus.yml (clif-jit, promote_edge=true) for ${SHA10}" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Retain the latest 48 pinned emitter reports
         if: steps.publish.outputs.published == 'true'

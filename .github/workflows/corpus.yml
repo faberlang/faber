@@ -1,253 +1,709 @@
-# Shared secondary CPU corpus workflow. Shipyard tracks each schedule by its run name.
+# Corpus — unified GitHub-hosted corpus verification workflow.
 #
-# Resolves the newest cached `Build faber` `full` binary on the studio (zero cargo builds
-# of faber), runs the requested corpus suites for the target, matches open `regression`
-# issues against the fresh JSONL, runs a read-only T3 `corpus` LLM adjudication pass,
-# applies guardrail-checked issue actions via a repo-scoped App token, and writes the
-# summary table to `$GITHUB_STEP_SUMMARY`.
-name: Corpus Target Cadence Runner
-run-name: ${{ inputs.shipyard_job || format('manual-{0}', inputs.target) }}
+# Replaces the legacy issue-driven and per-target corpus workflows with one
+# parameterized workflow (`workflow_dispatch` and `workflow_call`):
+#
+#   plan     validate inputs, choose runner (`macos-15` for Swift or Metal,
+#            `ubuntu-latest` otherwise), and resolve the pinned release archive
+#            and commit SHA from `faberlang/releases` (`danger-zone`, `edge`,
+#            or `latest`)
+#   run      check out `faberlang/faber` at the binary's exact `sourceCommit`,
+#            download and SHA-256-verify the `faber` archive, install the
+#            target emitter plugin when needed, run `faber corpus` across the
+#            requested suites, render a Markdown summary to `$GITHUB_STEP_SUMMARY`,
+#            and upload JSONL results as a workflow artifact
+#   promote  optional: when `promote_edge=true` on a clean `danger-zone`
+#            `clif-jit` run covering `reference product behavior`, atomically
+#            promote both macOS arm64 and Linux x86_64 archives and metadata
+#            from `faber-danger-zone` to `faber-edge` in `faberlang/releases`
+#
+# Never opens, edits, or closes GitHub issues.
+name: Corpus
+run-name: "Corpus ${{ inputs.target || 'clif-jit' }} (${{ inputs.suites || 'reference product behavior' }}, ${{ inputs.channel || 'danger-zone' }}${{ inputs.device && inputs.device != 'cpu' && format(', {0}', inputs.device) || '' }})"
 
 on:
   workflow_dispatch:
     inputs:
-      shipyard_job:
-        description: Shipyard schedule name (leave empty for a manual run)
-        type: string
-        required: false
       target:
-        description: "Secondary CPU emitter target (rust, go, ts, c, python, swift)"
-        required: true
+        description: Corpus target to verify
+        required: false
         type: choice
-        options: [rust, go, ts, c, python, swift]
+        default: clif-jit
+        options:
+          - clif-jit
+          - clif
+          - roundtrip
+          - mir
+          - rust
+          - go
+          - ts
+          - c
+          - python
+          - swift
+          - wasm
       suites:
         description: "Space-separated corpus suites (subset of: reference, product, behavior)"
         required: false
         type: string
-        default: "reference"
+        default: "reference product behavior"
+      channel:
+        description: Release channel to download faber from
+        required: false
+        type: choice
+        default: danger-zone
+        options:
+          - danger-zone
+          - edge
+          - latest
+      commit:
+        description: Optional 40-char commit SHA to assert against the downloaded release archive
+        required: false
+        type: string
+        default: ""
+      device:
+        description: Device for clif-jit kernel execution (cpu on Linux/macOS, metal on macos-15)
+        required: false
+        type: choice
+        default: cpu
+        options:
+          - cpu
+          - metal
+      runner:
+        description: Runner selection (auto picks macos-15 for swift/metal, ubuntu-latest otherwise)
+        required: false
+        type: choice
+        default: auto
+        options:
+          - auto
+          - ubuntu-latest
+          - macos-15
+      promote_edge:
+        description: Promote faber-danger-zone to faber-edge when clif-jit passes all three suites
+        required: false
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      target:
+        description: Corpus target to verify
+        required: false
+        type: string
+        default: clif-jit
+      suites:
+        description: "Space-separated corpus suites (subset of: reference, product, behavior)"
+        required: false
+        type: string
+        default: "reference product behavior"
+      channel:
+        description: Release channel to download faber from (danger-zone, edge, latest)
+        required: false
+        type: string
+        default: danger-zone
+      commit:
+        description: Optional 40-char commit SHA to assert against the downloaded release archive
+        required: false
+        type: string
+        default: ""
+      device:
+        description: Device for clif-jit kernel execution (cpu or metal)
+        required: false
+        type: string
+        default: cpu
+      runner:
+        description: Runner selection (auto, ubuntu-latest, macos-15)
+        required: false
+        type: string
+        default: auto
+      promote_edge:
+        description: Promote faber-danger-zone to faber-edge when clif-jit passes all three suites
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: corpus-${{ inputs.target || 'clif-jit' }}-${{ inputs.device || 'cpu' }}-${{ inputs.channel || 'danger-zone' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
-  issues: read
-  pull-requests: read
+
+env:
+  RELEASE_REPO: faberlang/releases
 
 jobs:
-  corpus:
-    name: Corpus ${{ inputs.target }} (${{ inputs.suites || 'reference' }})
-    runs-on: [self-hosted, faber-corpus]
-    timeout-minutes: 55
-    concurrency:
-      # Shares `corpus-rust-target` with manual `needs-corpus-full.yml` runs to serialize
-      # `${{ vars.MACOS_CACHE_ROOT || '/tmp/faber-cache' }}/corpus-rust-target`.
-      group: ${{ inputs.target == 'rust' && 'corpus-rust-target' || format('corpus-cadence-{0}', inputs.target) }}
-      cancel-in-progress: false
-    env:
-      SUITE_BUDGET_S: "1860"
-      LLM_MAX_SECONDS: "600"
-      KIND: full
-      CADENCE_MODE: "1"
-      CORPUS_TARGETS: ${{ inputs.target }}
-      CORPUS_SUITES: ${{ inputs.suites || 'reference' }}
-      RESULTS: ${{ vars.MACOS_CACHE_ROOT || '/tmp/faber-cache' }}/corpus-full-results
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      target: ${{ steps.plan.outputs.target }}
+      suites: ${{ steps.plan.outputs.suites }}
+      channel: ${{ steps.plan.outputs.channel }}
+      device: ${{ steps.plan.outputs.device }}
+      runner: ${{ steps.plan.outputs.runner }}
+      triple: ${{ steps.plan.outputs.triple }}
+      release_tag: ${{ steps.plan.outputs.release_tag }}
+      sha: ${{ steps.plan.outputs.sha }}
+      sha10: ${{ steps.plan.outputs.sha10 }}
+      commit_epoch: ${{ steps.plan.outputs.commit_epoch }}
+      archive: ${{ steps.plan.outputs.archive }}
+      checksum: ${{ steps.plan.outputs.checksum }}
+      identity: ${{ steps.plan.outputs.identity }}
+      needs_emitter_plugin: ${{ steps.plan.outputs.needs_emitter_plugin }}
+      should_promote: ${{ steps.plan.outputs.should_promote }}
     steps:
-      - name: Check the current target switch after queueing
-        id: schedule
+      - name: Validate inputs and resolve pinned release
+        id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          JOB_NAME: ${{ inputs.shipyard_job }}
+          INPUT_TARGET: ${{ inputs.target || 'clif-jit' }}
+          INPUT_SUITES: ${{ inputs.suites || 'reference product behavior' }}
+          INPUT_CHANNEL: ${{ inputs.channel || 'danger-zone' }}
+          INPUT_COMMIT: ${{ inputs.commit || '' }}
+          INPUT_DEVICE: ${{ inputs.device || 'cpu' }}
+          INPUT_RUNNER: ${{ inputs.runner || 'auto' }}
+          INPUT_PROMOTE: ${{ inputs.promote_edge && 'true' || 'false' }}
+        shell: bash
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/contents/.github/shipyard/config.toml?ref=main" \
-            -H 'Accept: application/vnd.github.raw+json' > "$RUNNER_TEMP/corpus-config.toml"
-          python3 - "$RUNNER_TEMP/corpus-config.toml" <<'PY'
-          import os, sys, tomllib
-          with open(sys.argv[1], "rb") as f:
-              schedules = tomllib.load(f)["workflows"]
-          target = os.environ["CORPUS_TARGETS"]
-          name = os.environ["JOB_NAME"] or "corpus-" + target
-          job = schedules.get(name, {})
-          enabled = (
-              job.get("workflow") == "corpus.yml"
-              and job.get("enabled", True) is True
-              and str(job.get("every", "off")).strip().lower() != "off"
-              and job.get("inputs", {}).get("target") == target
-          )
-          if not enabled:
-              print("Skipping disabled, removed or mismatched corpus schedule")
-          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              print(f"enabled={str(enabled).lower()}", file=output)
+
+          python3 - <<'PY' > "$RUNNER_TEMP/plan.env"
+          import json, os, re, shlex, subprocess, sys
+
+          release_repo = os.environ["RELEASE_REPO"]
+          target = os.environ["INPUT_TARGET"].strip()
+          suites_raw = os.environ["INPUT_SUITES"].split()
+          channel = os.environ["INPUT_CHANNEL"].strip()
+          want_commit = os.environ["INPUT_COMMIT"].strip().lower()
+          device = os.environ["INPUT_DEVICE"].strip()
+          runner_req = os.environ["INPUT_RUNNER"].strip()
+          promote = os.environ["INPUT_PROMOTE"].strip().lower() == "true"
+
+          valid_targets = {
+              "clif-jit", "clif", "roundtrip", "mir",
+              "rust", "go", "ts", "c", "python", "swift", "wasm",
+          }
+          external_emitters = {"rust", "go", "ts", "c", "python", "swift", "wasm"}
+          valid_suites = ("reference", "product", "behavior")
+          valid_channels = {"danger-zone", "edge", "latest"}
+          valid_devices = {"cpu", "metal"}
+          valid_runners = {"auto", "ubuntu-latest", "macos-15"}
+
+          if target not in valid_targets:
+              raise SystemExit(f"::error::unsupported corpus target {target!r}")
+          if channel not in valid_channels:
+              raise SystemExit(f"::error::unsupported channel {channel!r}")
+          if device not in valid_devices:
+              raise SystemExit(f"::error::unsupported device {device!r}")
+          if device != "cpu" and target != "clif-jit":
+              raise SystemExit(f"::error::--device {device} is only valid with target=clif-jit")
+          if runner_req not in valid_runners:
+              raise SystemExit(f"::error::unsupported runner {runner_req!r}")
+          if want_commit and not re.fullmatch(r"[0-9a-f]{40}", want_commit):
+              raise SystemExit(f"::error::commit must be a 40-char hex SHA (got {want_commit!r})")
+
+          suites = []
+          for s in suites_raw:
+              if s not in valid_suites:
+                  raise SystemExit(f"::error::unsupported suite {s!r} (expected subset of {valid_suites})")
+              if s not in suites:
+                  suites.append(s)
+          if not suites:
+              raise SystemExit("::error::suites must name at least one suite")
+
+          if runner_req == "auto":
+              runner = "macos-15" if (target == "swift" or device == "metal") else "ubuntu-latest"
+          else:
+              runner = runner_req
+          if (target == "swift" or device == "metal") and runner != "macos-15":
+              raise SystemExit(f"::error::target={target} device={device} requires runner=macos-15")
+
+          triple = "aarch64-apple-darwin" if runner == "macos-15" else "x86_64-unknown-linux-gnu"
+
+          should_promote = False
+          if promote:
+              if channel != "danger-zone" or target != "clif-jit" or device != "cpu" or set(suites) != set(valid_suites):
+                  raise SystemExit(
+                      "::error::promote_edge=true requires channel=danger-zone, target=clif-jit, "
+                      "device=cpu, and suites='reference product behavior'"
+                  )
+              should_promote = True
+
+          meta_dir = os.path.join(os.environ["RUNNER_TEMP"], "release-meta")
+          os.makedirs(meta_dir, exist_ok=True)
+
+          if channel in ("danger-zone", "edge"):
+              release_tag = f"faber-{channel}"
+              subprocess.run(
+                  [
+                      "gh", "release", "download", release_tag,
+                      "--repo", release_repo,
+                      "--pattern", f"{channel}.json",
+                      "--dir", meta_dir,
+                      "--clobber",
+                  ],
+                  check=True,
+              )
+              meta = json.load(open(os.path.join(meta_dir, f"{channel}.json"), encoding="utf-8"))
+              sha = str(meta.get("sha") or "").strip().lower()
+              commit_epoch = int(meta.get("commit_epoch") or 0)
+              plat = (meta.get("platforms") or {}).get(triple) or {}
+              archive = str(plat.get("archive") or "").strip()
+              checksum = str(plat.get("checksum") or "").strip()
+              identity = str(plat.get("identity") or "").strip()
+              if not (re.fullmatch(r"[0-9a-f]{40}", sha) and archive and checksum and identity):
+                  raise SystemExit(f"::error::incomplete {channel}.json for {triple} on {release_tag}")
+          else:
+              release_tag = subprocess.check_output(
+                  ["gh", "release", "view", "--repo", release_repo, "--json", "tagName", "-q", ".tagName"],
+                  text=True,
+              ).strip()
+              assets = subprocess.check_output(
+                  ["gh", "release", "view", release_tag, "--repo", release_repo, "--json", "assets", "-q", ".assets[].name"],
+                  text=True,
+              ).splitlines()
+              identities = [a for a in assets if re.fullmatch(rf"faber-v.*-{re.escape(triple)}\.identity\.json", a)]
+              if len(identities) != 1:
+                  raise SystemExit(f"::error::expected 1 identity for {triple} on {release_tag}, found {identities}")
+              identity = identities[0]
+              subprocess.run(
+                  [
+                      "gh", "release", "download", release_tag,
+                      "--repo", release_repo,
+                      "--pattern", identity,
+                      "--dir", meta_dir,
+                      "--clobber",
+                  ],
+                  check=True,
+              )
+              id_doc = json.load(open(os.path.join(meta_dir, identity), encoding="utf-8"))
+              sha = str(id_doc.get("sourceCommit") or "").strip().lower()
+              archive = str(id_doc.get("archive") or "").strip()
+              checksum = str(id_doc.get("checksumFile") or "").strip()
+              commit_epoch = 0
+              if not (re.fullmatch(r"[0-9a-f]{40}", sha) and archive and checksum):
+                  raise SystemExit(f"::error::incomplete identity {identity} on {release_tag}")
+
+          if want_commit and sha != want_commit:
+              raise SystemExit(
+                  f"::error::{release_tag} holds commit {sha}, which does not match requested commit {want_commit}"
+              )
+
+          values = {
+              "target": target,
+              "suites": " ".join(suites),
+              "channel": channel,
+              "device": device,
+              "runner": runner,
+              "triple": triple,
+              "release_tag": release_tag,
+              "sha": sha,
+              "sha10": sha[:10],
+              "commit_epoch": str(commit_epoch),
+              "archive": archive,
+              "checksum": checksum,
+              "identity": identity,
+              "needs_emitter_plugin": "true" if target in external_emitters else "false",
+              "should_promote": "true" if should_promote else "false",
+          }
+          for k, v in values.items():
+              print(f"{k}={v}")
           PY
 
-      - name: Mint repo-scoped App token
-        if: steps.schedule.outputs.enabled == 'true'
-        id: app-token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.APP_ID || secrets.FABER_APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY || secrets.FABER_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: read
-          permission-issues: write
-          permission-pull-requests: read
-          permission-metadata: read
-
-      - name: Resolve latest full faber binary
-        if: steps.schedule.outputs.enabled == 'true'
-        id: faber
-        run: |
-          set -euo pipefail
-          builds=${{ vars.MACOS_CACHE_ROOT || '/tmp/faber-cache' }}/faber-builds/full
-          dir=$(cd "$builds/current" && pwd -P)
-          [ -f "$dir/ok" ] || { echo "::error::$dir is not a complete build"; exit 1; }
-          commit=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha"])' "$dir/meta.json")
-          [ "$commit" = "$(basename "$dir")" ] || { echo "::error::$dir/meta.json names $commit"; exit 1; }
-          echo "Resolved full build ${commit:0:10} ($dir)"
+          cat "$RUNNER_TEMP/plan.env" >> "$GITHUB_OUTPUT"
           {
-            echo "commit=$commit"
-            echo "faber=$dir/faber"
-          } >> "$GITHUB_OUTPUT"
+            echo "### Corpus Plan"
+            echo ""
+            sed 's/^/- `/' "$RUNNER_TEMP/plan.env" | sed 's/$/`/'
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Prepare lane and extract corpus tools from origin/main
-        if: steps.schedule.outputs.enabled == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          COMMIT: ${{ steps.faber.outputs.commit }}
-        run: |
-          set -euo pipefail
-          tools="$RUNNER_TEMP/corpus-tools"
-          rm -rf "$tools" && mkdir -p "$tools"
-          # Pin Shipyard so corpus verdicts do not float on mutable main.
-          SHIPYARD_REF=d84bda0d1bee37e472187942dc9ac3725f055f11
-          shipyard_tools="$RUNNER_TEMP/shipyard-tools"
-          rm -rf "$shipyard_tools" && mkdir -p "$shipyard_tools"
-          GIT_TERMINAL_PROMPT=0 git -C "$shipyard_tools" init -q
-          git -C "$shipyard_tools" config core.hooksPath /dev/null
-          GIT_TERMINAL_PROMPT=0 git -C "$shipyard_tools" fetch -q --depth 1 \
-            https://github.com/ianzepp/shipyard.git "$SHIPYARD_REF" \
-            || { echo "::error::failed to fetch pinned Shipyard ref $SHIPYARD_REF"; exit 1; }
-          git -C "$shipyard_tools" checkout -q FETCH_HEAD
-          pi_json="$shipyard_tools/orchestration/scripts/agent/pi-json"
-          [ -f "$pi_json" ] || {
-            echo "::error::pinned Shipyard checkout missing orchestration/scripts/agent/pi-json (ref $SHIPYARD_REF)"
-            exit 1
-          }
-          echo "PI_JSON=$pi_json" >> "$GITHUB_ENV"
-          if [ -n "${LANE_REPO:-}" ]; then
-            if [ -d "$LANE_REPO/.git" ]; then
-              find "$LANE_REPO/.git" -name '*.lock' -delete 2>/dev/null || true
-              git -C "$LANE_REPO" config core.hooksPath /dev/null
-            fi
-            git -C "$LANE_REPO" fetch -q origin "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null || true
-            git -C "$LANE_REPO" show "origin/main:.github/corpus/run-needs-corpus" > "$tools/run-needs-corpus"
-            git -C "$LANE_REPO" show "origin/main:.github/corpus/needs-corpus-schema.json" > "$tools/needs-corpus-schema.json"
-            chmod +x "$tools/run-needs-corpus"
-            git -C "$LANE_REPO" show "origin/main:.github/lane/prepare" > "$RUNNER_TEMP/prepare" 2>/dev/null \
-              || cp "$(command -v lane-prepare)" "$RUNNER_TEMP/prepare"
-            repo=$(bash "$RUNNER_TEMP/prepare" "$COMMIT")
-            echo "REPO_DIR=$repo" >> "$GITHUB_ENV"
-            echo "CORPUS_TOOLS=$tools" >> "$GITHUB_ENV"
-            echo "USE_CHECKOUT=0" >> "$GITHUB_ENV"
-          else
-            echo "REPO_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
-            echo "CORPUS_TOOLS=$GITHUB_WORKSPACE/.github/corpus" >> "$GITHUB_ENV"
-            echo "USE_CHECKOUT=1" >> "$GITHUB_ENV"
-          fi
-
-      - uses: actions/checkout@v4
-        if: steps.schedule.outputs.enabled == 'true' && env.USE_CHECKOUT == '1'
+  run:
+    name: Corpus ${{ needs.plan.outputs.target }} (${{ needs.plan.outputs.runner }})
+    needs: plan
+    runs-on: ${{ needs.plan.outputs.runner }}
+    timeout-minutes: 60
+    outputs:
+      all_green: ${{ steps.corpus.outputs.all_green }}
+    env:
+      TARGET: ${{ needs.plan.outputs.target }}
+      SUITES: ${{ needs.plan.outputs.suites }}
+      DEVICE: ${{ needs.plan.outputs.device }}
+      RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+      SHA: ${{ needs.plan.outputs.sha }}
+      SHA10: ${{ needs.plan.outputs.sha10 }}
+      ARCHIVE: ${{ needs.plan.outputs.archive }}
+      CHECKSUM: ${{ needs.plan.outputs.checksum }}
+      IDENTITY: ${{ needs.plan.outputs.identity }}
+    steps:
+      - name: Check out corpus at pinned commit
+        uses: actions/checkout@v4
         with:
-          ref: ${{ steps.faber.outputs.commit }}
+          ref: ${{ needs.plan.outputs.sha }}
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Clean cache staging directory
-        if: steps.schedule.outputs.enabled == 'true'
-        run: rm -rf "$GITHUB_WORKSPACE/.corpus-handoff"
-
-      - name: Restore previous run handoff results
-        if: steps.schedule.outputs.enabled == 'true'
-        uses: actions/cache/restore@v4
-        with:
-          path: .corpus-handoff
-          key: corpus-cadence-${{ inputs.target }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: corpus-cadence-${{ inputs.target }}-
-
-      - name: Merge previous results into studio history
-        if: steps.schedule.outputs.enabled == 'true'
-        id: merge
-        run: |
-          mkdir -p "$RESULTS" "$RUNNER_TEMP/corpus-evidence"
-          rm -rf "$RUNNER_TEMP/corpus-previous" "$RUNNER_TEMP/corpus-handoff"
-          if [ -d "$GITHUB_WORKSPACE/.corpus-handoff" ]; then
-            mv "$GITHUB_WORKSPACE/.corpus-handoff" "$RUNNER_TEMP/corpus-previous"
-            for f in "$RUNNER_TEMP"/corpus-previous/*.jsonl; do
-              [ -f "$f" ] || continue
-              [ -e "$RESULTS/$(basename "$f")" ] || cp "$f" "$RESULTS/"
-            done
-          fi
-          mkdir -p "$RUNNER_TEMP/corpus-handoff"
-          if [ -f "$RUNNER_TEMP/corpus-previous/adjudication-cursor.txt" ]; then
-            cp "$RUNNER_TEMP/corpus-previous/adjudication-cursor.txt" "$RUNNER_TEMP/corpus-handoff/"
-          fi
-
-      - name: Ensure external faber-emit-rust plugin is installed
-        if: steps.schedule.outputs.enabled == 'true' && inputs.target == 'rust'
+      - name: Download and verify faber archive
+        id: faber
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
           set -euo pipefail
-          "${{ steps.faber.outputs.faber }}" library install --force @faberlang/faber-emit-rust
+          bin_dir="$RUNNER_TEMP/faber-release"
+          rm -rf "$bin_dir" && mkdir -p "$bin_dir/unpack"
+          gh release download "$RELEASE_TAG" \
+            --repo "$RELEASE_REPO" \
+            --pattern "$ARCHIVE" \
+            --pattern "$CHECKSUM" \
+            --pattern "$IDENTITY" \
+            --dir "$bin_dir" \
+            --clobber
 
-      - name: Run Corpus ${{ inputs.target }} + LLM adjudication
-        if: steps.schedule.outputs.enabled == 'true'
-        working-directory: ${{ env.REPO_DIR }}
+          python3 - "$bin_dir" "$ARCHIVE" "$CHECKSUM" "$IDENTITY" "$SHA" <<'PY'
+          import hashlib, json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          archive, checksum, identity, want_sha = sys.argv[2:6]
+          digest = hashlib.sha256((root / archive).read_bytes()).hexdigest()
+          recorded, recorded_name = (root / checksum).read_text(encoding="utf-8").split()
+          id_doc = json.loads((root / identity).read_text(encoding="utf-8"))
+          got_sha = str(id_doc.get("sourceCommit") or "").strip().lower()
+          if digest != recorded or recorded_name != archive or id_doc.get("archiveSha256") != digest:
+              raise SystemExit(f"checksum verification failed for {archive}")
+          if got_sha != want_sha:
+              raise SystemExit(f"{identity} sourceCommit={got_sha!r} != {want_sha!r}")
+          print(f"Verified {archive} @ {want_sha[:10]} (sha256:{digest})")
+          PY
+
+          tar -xzf "$bin_dir/$ARCHIVE" -C "$bin_dir/unpack"
+          faber_bin="$(find "$bin_dir/unpack" -type f -name faber | head -n 1)"
+          [[ -x "$faber_bin" ]] || { echo "::error::faber binary not found in $ARCHIVE" >&2; exit 1; }
+          "$faber_bin" --version
+          echo "bin=$faber_bin" >> "$GITHUB_OUTPUT"
+
+      - name: Install external emitter plugin (${{ needs.plan.outputs.target }})
+        if: needs.plan.outputs.needs_emitter_plugin == 'true'
         env:
-          REPO: ${{ github.repository }}
-          ISSUE: "0"
-          KIND: full
-          CADENCE_MODE: "1"
-          CORPUS_TARGETS: ${{ inputs.target }}
-          CORPUS_SUITES: ${{ inputs.suites || 'reference' }}
-          COMMIT: ${{ steps.faber.outputs.commit }}
-          FABER: ${{ steps.faber.outputs.faber }}
-          RESULTS: ${{ env.RESULTS }}
-          HANDOFF_DIR: ${{ runner.temp }}/corpus-handoff
-          EVIDENCE_DIR: ${{ runner.temp }}/corpus-evidence
-          CORPUS_SCHEMA: ${{ env.CORPUS_TOOLS }}/needs-corpus-schema.json
-          PI_JSON: ${{ env.PI_JSON }}
-          EVENT_NAME: workflow_dispatch
-          RUN_ID: ${{ github.run_id }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          GH_READ_TOKEN: ${{ github.token }}
-        run: python3 "$CORPUS_TOOLS/run-needs-corpus"
-
-      - name: Check whether handoff has completed JSONL or cursor
-        id: handoff
-        if: always() && steps.merge.outcome == 'success'
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          has=0
-          for f in "$RUNNER_TEMP"/corpus-handoff/*.jsonl; do
-            [ -f "$f" ] && { has=1; break; }
+          set -euo pipefail
+          "${{ steps.faber.outputs.bin }}" library install --force "@faberlang/faber-emit-${TARGET}"
+          "${{ steps.faber.outputs.bin }}" doctor || true
+
+      - name: Run corpus suites
+        id: corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          out_dir="$RUNNER_TEMP/corpus-results"
+          rm -rf "$out_dir" && mkdir -p "$out_dir"
+          faber_bin="${{ steps.faber.outputs.bin }}"
+
+          all_green=true
+          for suite in $SUITES; do
+            echo "::group::corpus/${suite} (${TARGET}, device=${DEVICE})"
+            cmd=("$faber_bin" corpus "corpus/${suite}" --target "$TARGET")
+            if [[ "$TARGET" == "clif-jit" ]]; then
+              cmd+=(--device "$DEVICE")
+            fi
+            set +e
+            "${cmd[@]}" > "$out_dir/${suite}.jsonl" 2> "$out_dir/${suite}.err"
+            rc=$?
+            set -e
+            echo "$rc" > "$out_dir/${suite}.rc"
+
+            if ! python3 - "$suite" "$out_dir/${suite}.jsonl" "$rc" <<'PY'
+          import json, pathlib, sys
+          suite, path, rc = sys.argv[1], pathlib.Path(sys.argv[2]), int(sys.argv[3])
+          summaries = []
+          fails = []
+          for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+              if not line.strip():
+                  continue
+              try:
+                  row = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              if row.get("type") == "summary":
+                  summaries.append(row)
+              elif row.get("type") == "case" and row.get("status") == "fail":
+                  fails.append((row.get("case", "?"), row.get("reason") or row.get("detail") or ""))
+          if len(summaries) != 1:
+              print(f"ERROR: corpus/{suite} emitted {len(summaries)} summary rows (rc={rc})")
+              sys.exit(1)
+          s = summaries[0]
+          print(
+              f"corpus/{suite}: status={s.get('status')} passed={s.get('passed')} "
+              f"refused={s.get('refused')} n/a={s.get('not_applicable')} failed={s.get('failed')} "
+              f"rc={rc}"
+          )
+          for case_id, reason in fails[:30]:
+              print(f"  FAIL {case_id}: {reason[:200]}")
+          if rc != 0 or s.get("status") != "pass" or int(s.get("failed") or 0) != 0 or fails:
+              sys.exit(1)
+          PY
+            then
+              all_green=false
+              if [[ -s "$out_dir/${suite}.err" ]]; then
+                echo "--- stderr tail (corpus/${suite}) ---"
+                tail -n 40 "$out_dir/${suite}.err"
+              fi
+            fi
+            echo "::endgroup::"
           done
-          [ ! -f "$RUNNER_TEMP/corpus-handoff/adjudication-cursor.txt" ] || has=1
-          rm -rf "$GITHUB_WORKSPACE/.corpus-handoff"
-          if [ "$has" = "1" ]; then
-            cp -pR "$RUNNER_TEMP/corpus-handoff" "$GITHUB_WORKSPACE/.corpus-handoff"
+
+          echo "all_green=${all_green}" >> "$GITHUB_OUTPUT"
+
+          python3 - "$out_dir" "$TARGET" "$DEVICE" "$SHA10" "$RELEASE_TAG" $SUITES <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, pathlib, sys
+          out_dir = pathlib.Path(sys.argv[1])
+          target, device, sha10, tag = sys.argv[2:6]
+          suites = sys.argv[6:]
+          print(f"## Corpus Results — `{target}` (device `{device}`, `{tag}` @ `{sha10}`)\n")
+          print("| Suite | Cases | Passed | Refused | N/A | Failed | Time | Status |")
+          print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
+          all_fails = []
+          for suite in suites:
+              p = out_dir / f"{suite}.jsonl"
+              rc = int((out_dir / f"{suite}.rc").read_text().strip())
+              summary = None
+              fails = []
+              for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+                  if not line.strip():
+                      continue
+                  try:
+                      row = json.loads(line)
+                  except json.JSONDecodeError:
+                      continue
+                  if row.get("type") == "summary":
+                      summary = row
+                  elif row.get("type") == "case" and row.get("status") == "fail":
+                      fails.append((row.get("case", "?"), row.get("reason") or row.get("detail") or ""))
+              if summary is None:
+                  print(f"| `corpus/{suite}` | - | - | - | - | - | - | error (rc={rc}) |")
+              else:
+                  secs = float((summary.get("timing_ms") or {}).get("total") or 0.0) / 1000.0
+                  st = summary.get("status", "error")
+                  print(
+                      f"| `corpus/{suite}` | {summary.get('cases', 0)} | {summary.get('passed', 0)} | "
+                      f"{summary.get('refused', 0)} | {summary.get('not_applicable', 0)} | "
+                      f"**{summary.get('failed', 0)}** | {secs:.1f}s | {st} |"
+                  )
+              if fails:
+                  all_fails.append((suite, fails))
+          for suite, fails in all_fails:
+              print(f"\n### Failures in `corpus/{suite}` ({len(fails)})\n")
+              for case_id, reason in fails[:30]:
+                  clean = str(reason).replace("\n", " ").replace("|", "\\|")[:200]
+                  print(f"- `{case_id}` — {clean}")
+              if len(fails) > 30:
+                  print(f"- ...and {len(fails) - 30} more (see uploaded JSONL artifact)")
+          PY
+
+          if [[ "$all_green" != "true" ]]; then
+            echo "::error::one or more corpus suites failed for target=${TARGET} (see summary and artifact)" >&2
+            exit 1
           fi
-          echo "has_files=$has" >> "$GITHUB_OUTPUT"
 
-      - name: Save handoff results for next run
-        if: always() && steps.handoff.outputs.has_files == '1'
-        uses: actions/cache/save@v4
-        with:
-          path: .corpus-handoff
-          key: corpus-cadence-${{ inputs.target }}-${{ github.run_id }}-${{ github.run_attempt }}
-
-      - name: Upload corpus evidence
-        if: always() && steps.schedule.outputs.enabled == 'true'
+      - name: Upload corpus results artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: corpus-cadence-${{ inputs.target }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/corpus-evidence
+          name: corpus-${{ needs.plan.outputs.target }}-${{ needs.plan.outputs.device }}-${{ needs.plan.outputs.sha10 }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/corpus-results
+          retention-days: 14
           if-no-files-found: ignore
-          retention-days: 7
+
+  promote:
+    name: Promote faber-danger-zone to faber-edge
+    needs: [plan, run]
+    if: needs.plan.outputs.should_promote == 'true' && needs.run.outputs.all_green == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SHA: ${{ needs.plan.outputs.sha }}
+      SHA10: ${{ needs.plan.outputs.sha10 }}
+      COMMIT_EPOCH: ${{ needs.plan.outputs.commit_epoch }}
+      DANGER_TAG: faber-danger-zone
+      EDGE_TAG: faber-edge
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      HAS_FABER_APP: ${{ secrets.FABER_APP_ID != '' && secrets.FABER_APP_PRIVATE_KEY != '' }}
+    steps:
+      - name: Mint release publish token
+        id: publish_token
+        if: env.HAS_FABER_APP == 'true'
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.FABER_APP_ID }}
+          private-key: ${{ secrets.FABER_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: releases
+          permission-contents: write
+
+      - name: Verify both platform archives and promote to faber-edge
+        env:
+          GH_TOKEN: ${{ steps.publish_token.outputs.token || secrets.FABER_PUBLISH_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${GH_TOKEN}" ]]; then
+            echo "::error::FABER_APP_ID/FABER_APP_PRIVATE_KEY or FABER_PUBLISH_TOKEN is required to promote faber-edge" >&2
+            exit 1
+          fi
+
+          promote_dir="$RUNNER_TEMP/promote-edge"
+          rm -rf "$promote_dir" && mkdir -p "$promote_dir"
+
+          # Download danger-zone manifest and both platform archive sets.
+          gh release download "$DANGER_TAG" \
+            --repo "$RELEASE_REPO" \
+            --pattern "danger-zone.json" \
+            --dir "$promote_dir" \
+            --clobber
+
+          python3 - "$promote_dir/danger-zone.json" "$SHA" <<'PY' > "$promote_dir/assets.list"
+          import json, sys
+          doc = json.load(open(sys.argv[1], encoding="utf-8"))
+          want = sys.argv[2].strip().lower()
+          got = str(doc.get("sha") or "").strip().lower()
+          if got != want:
+              raise SystemExit(f"danger-zone.json moved to {got} while verifying {want}; aborting promotion")
+          platforms = doc.get("platforms") or {}
+          for triple in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu"):
+              entry = platforms.get(triple) or {}
+              for key in ("archive", "checksum", "identity"):
+                  name = str(entry.get(key) or "").strip()
+                  if not name:
+                      raise SystemExit(f"danger-zone.json missing {triple}.{key}")
+                  print(name)
+          PY
+
+          patterns=()
+          while IFS= read -r asset; do
+            [[ -n "$asset" ]] && patterns+=(--pattern "$asset")
+          done < "$promote_dir/assets.list"
+          gh release download "$DANGER_TAG" \
+            --repo "$RELEASE_REPO" \
+            "${patterns[@]}" \
+            --dir "$promote_dir" \
+            --clobber
+
+          if ! gh release view "$EDGE_TAG" --repo "$RELEASE_REPO" >/dev/null 2>&1; then
+            gh release create "$EDGE_TAG" --repo "$RELEASE_REPO" --prerelease --latest=false \
+              --title "Faber edge (corpus-verified rolling build of main)" \
+              --notes "Corpus-verified rolling build of faber's main branch, published synchronously for macOS arm64 and Linux x86_64 at the same commit. Install or refresh with \`faber update --edge\`."
+          fi
+
+          # Monotonic commit_epoch guard so an older verification never overwrites a newer edge.
+          prev_epoch=0
+          assets_list="$(gh api "repos/${RELEASE_REPO}/releases/tags/${EDGE_TAG}" -q '.assets[].name' 2>/dev/null || true)"
+          if grep -qxF "edge.json" <<<"$assets_list"; then
+            mkdir -p "$RUNNER_TEMP/edge-prev"
+            gh release download "$EDGE_TAG" --repo "$RELEASE_REPO" --pattern "edge.json" --dir "$RUNNER_TEMP/edge-prev" --clobber
+            prev_epoch="$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1])).get("commit_epoch", 0)))' "$RUNNER_TEMP/edge-prev/edge.json")"
+          fi
+          if [[ "$COMMIT_EPOCH" -lt "$prev_epoch" ]]; then
+            echo "${EDGE_TAG} already holds a newer commit (epoch ${prev_epoch} > ${COMMIT_EPOCH}); leaving untouched" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          python3 - "$promote_dir" "$SHA" "$COMMIT_EPOCH" "$RUN_URL" <<'PY'
+          import datetime, hashlib, json, pathlib, sys
+          dist = pathlib.Path(sys.argv[1])
+          want_sha = sys.argv[2].strip().lower()
+          epoch = int(sys.argv[3])
+          run_url = sys.argv[4]
+          dz = json.loads((dist / "danger-zone.json").read_text(encoding="utf-8"))
+          dz_platforms = dz.get("platforms") or {}
+          now_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          platforms = {}
+          for triple in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu"):
+              dz_entry = dz_platforms[triple]
+              archive = dist / dz_entry["archive"]
+              checksum = dist / dz_entry["checksum"]
+              identity_path = dist / dz_entry["identity"]
+              identity = json.loads(identity_path.read_text(encoding="utf-8"))
+              got_sha = str(identity.get("sourceCommit") or "").strip().lower()
+              if got_sha != want_sha or identity.get("target") != triple or identity.get("archive") != archive.name:
+                  raise SystemExit(f"identity mismatch for {identity_path.name}")
+              digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+              recorded, recorded_name = checksum.read_text(encoding="utf-8").split()
+              if digest != recorded or recorded_name != archive.name or identity.get("archiveSha256") != digest:
+                  raise SystemExit(f"digest mismatch for {archive.name}")
+              entry = {
+                  "sha": want_sha,
+                  "commit_epoch": epoch,
+                  "triple": triple,
+                  "built_at": dz_entry.get("built_at") or now_utc,
+                  "promoted_at": now_utc,
+                  "archive": archive.name,
+                  "checksum": checksum.name,
+                  "identity": identity_path.name,
+              }
+              platforms[triple] = entry
+              (dist / f"edge-{triple}.json").write_text(
+                  json.dumps(entry, indent=2, sort_keys=True) + "\n",
+                  encoding="utf-8",
+              )
+
+          (dist / "edge.json").write_text(
+              json.dumps(
+                  {
+                      "sha": want_sha,
+                      "commit_epoch": epoch,
+                      "published_at": now_utc,
+                      "promoted_at": now_utc,
+                      "corpus_run_url": run_url,
+                      "platforms": platforms,
+                  },
+                  indent=2,
+                  sort_keys=True,
+              )
+              + "\n",
+              encoding="utf-8",
+          )
+
+          (dist / "edge-green.json").write_text(
+              json.dumps(
+                  {
+                      "sha": want_sha,
+                      "commit_epoch": epoch,
+                      "verified_at": now_utc,
+                      "corpus_run_url": run_url,
+                  },
+                  indent=2,
+                  sort_keys=True,
+              )
+              + "\n",
+              encoding="utf-8",
+          )
+          PY
+
+          # 1. Upload verified archives, checksums, and identity receipts first.
+          archive_files=()
+          while IFS= read -r asset; do
+            [[ -n "$asset" ]] && archive_files+=("$promote_dir/$asset")
+          done < "$promote_dir/assets.list"
+          gh release upload "$EDGE_TAG" --repo "$RELEASE_REPO" --clobber "${archive_files[@]}"
+
+          meta_files=(
+            "$promote_dir/edge-aarch64-apple-darwin.json"
+            "$promote_dir/edge-x86_64-unknown-linux-gnu.json"
+            "$promote_dir/edge.json"
+            "$promote_dir/edge-green.json"
+          )
+
+          # 2. Prune stale versioned archive assets from previous versions on faber-edge.
+          keep="$(for f in "${archive_files[@]}" "${meta_files[@]}"; do basename "$f"; done)"
+          gh api "repos/${RELEASE_REPO}/releases/tags/${EDGE_TAG}" \
+            -q '.assets[] | select(.name | test("^faber-v.*-(aarch64-apple-darwin|x86_64-unknown-linux-gnu)\\.(tar\\.gz|tar\\.gz\\.sha256|identity\\.json)$")) | "\(.id) \(.name)"' \
+            | while read -r id name; do
+                [[ -n "$id" ]] || continue
+                grep -qxF "$name" <<<"$keep" || gh api -X DELETE "repos/${RELEASE_REPO}/releases/assets/${id}"
+              done
+
+          # 3. Upload metadata JSONs LAST so readers only observe the promoted SHA once exact assets are live.
+          gh release upload "$EDGE_TAG" --repo "$RELEASE_REPO" --clobber "${meta_files[@]}"
+
+          echo "Promoted ${SHA10} from ${DANGER_TAG} -> ${EDGE_TAG} (edge.json + edge-green.json)" | tee -a "$GITHUB_STEP_SUMMARY"
