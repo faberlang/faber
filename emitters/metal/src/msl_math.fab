@@ -1,0 +1,307 @@
+# Math intrinsic lowering and `radix-kir-math`-compatible MSL helpers for `faber-emit-metal`.
+#
+# Public import: import from "./msl_math" let msl_math
+# Depends on: norma:kir/body, ./protocol, ./msl_types, ./msl_helpers, ./msl_writer
+#
+# Honors `Default`, `Relaxed`, and `Unsafe` tiers as well as `Deterministic`
+# non-contracting rules. Every software math helper carries `#pragma clang fp contract(off)`
+# and registers through the shared `HelperBlock` deduplication pipeline.
+import from "norma:kir/body"
+import from "./protocol"
+import from "./msl_types"
+import from "./msl_helpers"
+import from "./msl_writer"
+
+fn math_scale_helper() → msl_helpers.HelperBlock {
+    return msl_helpers.HelperBlock { key ← "KIR_HELPER_MATH_SCALE", code ← «#ifndef KIR_HELPER_MATH_SCALE↵#define KIR_HELPER_MATH_SCALE↵static inline float kir_math_pow2i(int k) {↵    return as_type<float>(static_cast<uint>(k + 127) << 23u);↵}↵static inline float kir_math_scale(float p, int k) {↵    #pragma clang fp contract(off)↵    int k1 = k >> 1;↵    int k2 = k - k1;↵    return (p * kir_math_pow2i(k1)) * kir_math_pow2i(k2);↵}↵static inline float kir_math_exp_clamped(float x, float x_lo) {↵    #pragma clang fp contract(off)↵    float k = rint(x * as_type<float>(0x3fb8aa3bu));↵    float r = metal::fma(-k, as_type<float>(0x3f317200u), x);↵    r = metal::fma(-k, as_type<float>(0x35bfbe8eu), r) + x_lo;↵    float q = as_type<float>(0x3ab6bb9fu);↵    q = metal::fma(q, r, as_type<float>(0x3c090670u));↵    q = metal::fma(q, r, as_type<float>(0x3d2aaa5cu));↵    q = metal::fma(q, r, as_type<float>(0x3e2aaa6eu));↵    q = metal::fma(q, r, 0.5f);↵    float a = metal::fma(r, q, 1.0f);↵    float p = metal::fma(r, a, 1.0f);↵    return kir_math_scale(p, static_cast<int>(k));↵}↵#endif» }
+}
+
+fn math_exp_helper() → msl_helpers.HelperBlock {
+    return msl_helpers.HelperBlock { key ← "KIR_HELPER_MATH_EXP", code ← «#ifndef KIR_HELPER_MATH_EXP↵#define KIR_HELPER_MATH_EXP↵static inline float kir_math_exp(float x) {↵    #pragma clang fp contract(off)↵    float xc = (x > 89.0f) ? 89.0f : x;↵    xc = (xc < -104.0f) ? -104.0f : xc;↵    return kir_math_exp_clamped(xc, 0.0f);↵}↵#endif» }
+}
+
+fn math_exp2_helper() → msl_helpers.HelperBlock {
+    return msl_helpers.HelperBlock { key ← "KIR_HELPER_MATH_EXP2", code ← «#ifndef KIR_HELPER_MATH_EXP2↵#define KIR_HELPER_MATH_EXP2↵static inline float kir_math_exp2(float x) {↵    #pragma clang fp contract(off)↵    float xc = (x > 129.0f) ? 129.0f : x;↵    xc = (xc < -151.0f) ? -151.0f : xc;↵    float k = rint(xc);↵    float r = xc - k;↵    float a = as_type<float>(0x3922363fu);↵    a = metal::fma(a, r, as_type<float>(0x3aaf844fu));↵    a = metal::fma(a, r, as_type<float>(0x3c1d94f2u));↵    a = metal::fma(a, r, as_type<float>(0x3d6357b6u));↵    a = metal::fma(a, r, as_type<float>(0x3e75fdf0u));↵    a = metal::fma(a, r, as_type<float>(0x3f317218u));↵    float p = metal::fma(r, a, 1.0f);↵    return kir_math_scale(p, static_cast<int>(k));↵}↵#endif» }
+}
+
+fn math_log_parts_helper() → msl_helpers.HelperBlock {
+    return msl_helpers.HelperBlock { key ← "KIR_HELPER_MATH_LOG_PARTS", code ← «#ifndef KIR_HELPER_MATH_LOG_PARTS↵#define KIR_HELPER_MATH_LOG_PARTS↵static inline float3 kir_math_log_parts(float x) {↵    #pragma clang fp contract(off)↵    bool sub = x < as_type<float>(0x00800000u);↵    float xs = sub ? (x * 16777216.0f) : x;↵    int corr = sub ? 24 : 0;↵    int bits = as_type<int>(xs);↵    int d = bits - 0x3f3504f3;↵    int e = d >> 23;↵    float m = as_type<float>(bits - (e << 23));↵    float n = static_cast<float>(e - corr);↵    float f = m - 1.0f;↵    float ff = f * f;↵    float hfsq = ff * 0.5f;↵    float q = as_type<float>(0x3d962b9eu);↵    q = metal::fma(q, f, as_type<float>(0xbdeecb9du));↵    q = metal::fma(q, f, as_type<float>(0x3dee471du));↵    q = metal::fma(q, f, as_type<float>(0xbdfde269u));↵    q = metal::fma(q, f, as_type<float>(0x3e11ee8du));↵    q = metal::fma(q, f, as_type<float>(0xbe2ab12eu));↵    q = metal::fma(q, f, as_type<float>(0x3e4cce9bu));↵    q = metal::fma(q, f, as_type<float>(0xbe7ffff3u));↵    q = metal::fma(q, f, as_type<float>(0x3eaaaaaau));↵    float tail = metal::fma(ff, f * q, -hfsq) - (metal::fma(f, f, -ff) * 0.5f);↵    return float3(n, f, tail);↵}↵static inline float kir_math_log_specials(float x, float res) {↵    if (isnan(x)) { return x; }↵    if (x < 0.0f) { return as_type<float>(0x7fc00000u); }↵    if (x == 0.0f) { return as_type<float>(0xff800000u); }↵    if (isinf(x)) { return as_type<float>(0x7f800000u); }↵    return res;↵}↵#endif» }
+}
+
+fn math_log_helper() → msl_helpers.HelperBlock {
+    return msl_helpers.HelperBlock { key ← "KIR_HELPER_MATH_LOG", code ← «#ifndef KIR_HELPER_MATH_LOG↵#define KIR_HELPER_MATH_LOG↵static inline float kir_math_log(float x) {↵    #pragma clang fp contract(off)↵    float3 p = kir_math_log_parts(x);↵    float big = p.x * as_type<float>(0x3f317200u);↵    float small = p.x * as_type<float>(0x35bfbe8eu);↵    float s = big + p.y;↵    float err = p.y - (s - big);↵    float res = s + ((small + p.z) + err);↵    return kir_math_log_specials(x, res);↵}↵#endif» }
+}
+
+fn math_log2_helper() → msl_helpers.HelperBlock {
+    return msl_helpers.HelperBlock { key ← "KIR_HELPER_MATH_LOG2", code ← «#ifndef KIR_HELPER_MATH_LOG2↵#define KIR_HELPER_MATH_LOG2↵static inline float kir_math_log2(float x) {↵    #pragma clang fp contract(off)↵    float3 p = kir_math_log_parts(x);↵    float v_hi = p.y + p.z;↵    float v_lo = p.z - (v_hi - p.y);↵    float c_hi = as_type<float>(0x3fb8aa3bu);↵    float c_lo = as_type<float>(0x32a57060u);↵    float p_hi = v_hi * c_hi;↵    float exact = metal::fma(v_hi, c_hi, -p_hi);↵    float cross = metal::fma(v_hi, c_lo, v_lo * c_hi);↵    float p_lo = exact + cross;↵    float s = p.x + p_hi;↵    float err = p_hi - (s - p.x);↵    return kir_math_log_specials(x, s + (err + p_lo));↵}↵#endif» }
+}
+
+fn math_tanh_helper() → msl_helpers.HelperBlock {
+    return msl_helpers.HelperBlock { key ← "KIR_HELPER_MATH_TANH", code ← «#ifndef KIR_HELPER_MATH_TANH↵#define KIR_HELPER_MATH_TANH↵static inline float kir_math_tanh(float x) {↵    #pragma clang fp contract(off)↵    if (x == 0.0f) { return x; }↵    float ax = fabs(x);↵    if (ax < 0.55f) {↵        float y = x * x;↵        float p = as_type<float>(0xbbd8f760u);↵        p = metal::fma(p, y, as_type<float>(0x3cae9f15u));↵        p = metal::fma(p, y, as_type<float>(0xbd5cd177u));↵        p = metal::fma(p, y, as_type<float>(0x3e0887fau));↵        p = metal::fma(p, y, as_type<float>(0xbeaaaaaau));↵        return metal::fma(x * y, p, x);↵    }↵    float xc = (ax > 10.0f) ? 10.0f : ax;↵    float e = kir_math_exp_clamped(xc * 2.0f, 0.0f);↵    float mag = 1.0f - (2.0f / (e + 1.0f));↵    return (x < 0.0f) ? -mag : mag;↵}↵#endif» }
+}
+
+fn math_erf_helper() → msl_helpers.HelperBlock {
+    return msl_helpers.HelperBlock { key ← "KIR_HELPER_MATH_ERF", code ← «#ifndef KIR_HELPER_MATH_ERF↵#define KIR_HELPER_MATH_ERF↵static inline float kir_math_erf(float x) {↵    #pragma clang fp contract(off)↵    if (x == 0.0f) { return x; }↵    float ax = fabs(x);↵    if (ax < 1.0f) {↵        float y = x * x;↵        float q = as_type<float>(0x3595bf78u);↵        q = metal::fma(q, y, as_type<float>(0xb76d0b33u));↵        q = metal::fma(q, y, as_type<float>(0x38fb7752u));↵        q = metal::fma(q, y, as_type<float>(0xba600335u));↵        q = metal::fma(q, y, as_type<float>(0x3bab2d4bu));↵        q = metal::fma(q, y, as_type<float>(0xbcdc166du));↵        q = metal::fma(q, y, as_type<float>(0x3de71791u));↵        q = metal::fma(q, y, as_type<float>(0xbec093a3u));↵        float acc = metal::fma(x, as_type<float>(0xb2726f5cu), x * (y * q));↵        return metal::fma(x, as_type<float>(0x3f906ebbu), acc);↵    }↵    float xc = (ax > 4.0f) ? 4.0f : ax;↵    float u = xc * xc;↵    float u_err = metal::fma(xc, xc, -u);↵    float e = kir_math_exp_clamped(-u, -u_err);↵    float g;↵    if (xc < 2.0f) {↵        float t = (xc - 1.5f) * 2.0f;↵        g = as_type<float>(0x35761a1cu);↵        g = metal::fma(g, t, as_type<float>(0xb6b89af8u));↵        g = metal::fma(g, t, as_type<float>(0x37f7039au));↵        g = metal::fma(g, t, as_type<float>(0xb9285c5du));↵        g = metal::fma(g, t, as_type<float>(0x3a5b2cc0u));↵        g = metal::fma(g, t, as_type<float>(0xbb86e324u));↵        g = metal::fma(g, t, as_type<float>(0x3c9bf514u));↵        g = metal::fma(g, t, as_type<float>(0xbda78cc3u));↵        g = metal::fma(g, t, as_type<float>(0x3ea4a6d8u));↵    } else {↵        float t = xc - 3.0f;↵        g = as_type<float>(0x36c293d6u);↵        g = metal::fma(g, t, as_type<float>(0xb7c94c7bu));↵        g = metal::fma(g, t, as_type<float>(0x38ae4ebbu));↵        g = metal::fma(g, t, as_type<float>(0xb9a8b9d1u));↵        g = metal::fma(g, t, as_type<float>(0x3aa05154u));↵        g = metal::fma(g, t, as_type<float>(0xbb92cd9au));↵        g = metal::fma(g, t, as_type<float>(0x3c821ff1u));↵        g = metal::fma(g, t, as_type<float>(0xbd5eb565u));↵        g = metal::fma(g, t, as_type<float>(0x3e374c14u));↵    }↵    float mag = 1.0f - (e * g);↵    return (x < 0.0f) ? -mag : mag;↵}↵#endif» }
+}
+
+fn math_pow_helper() → msl_helpers.HelperBlock {
+    return msl_helpers.HelperBlock { key ← "KIR_HELPER_MATH_POW", code ← «#ifndef KIR_HELPER_MATH_POW↵#define KIR_HELPER_MATH_POW↵static inline float kir_math_pow(float x, float y) {↵    #pragma clang fp contract(off)↵    if (x == 1.0f || y == 0.0f) { return 1.0f; }↵    float ax = fabs(x);↵    if (ax == 1.0f && isinf(y)) { return 1.0f; }↵    if (isnan(x) || isnan(y)) { return as_type<float>(0x7fc00000u); }↵    bool y_int = (rint(y) == y);↵    bool y_odd = y_int && (rint(y * 0.5f) != (y * 0.5f));↵    bool x_neg = (as_type<uint>(x) & 0x80000000u) != 0u;↵    bool flip = x_neg && y_odd;↵    if (ax == 0.0f) {↵        float m = (y < 0.0f) ? as_type<float>(0x7f800000u) : 0.0f;↵        return flip ? -m : m;↵    }↵    if (isinf(ax)) {↵        float m = (y < 0.0f) ? 0.0f : as_type<float>(0x7f800000u);↵        return flip ? -m : m;↵    }↵    if (x < 0.0f && !y_int) { return as_type<float>(0x7fc00000u); }↵    float3 lp = kir_math_log_parts(ax);↵    float v_hi = lp.y + lp.z;↵    float v_lo = lp.z - (v_hi - lp.y);↵    float c_hi = as_type<float>(0x3fb8aa3bu);↵    float c_lo = as_type<float>(0x32a57060u);↵    float lg_hi = v_hi * c_hi;↵    float lg_lo = metal::fma(v_hi, c_hi, -lg_hi) + metal::fma(v_hi, c_lo, v_lo * c_hi);↵    float s_hi = lp.x + lg_hi;↵    float s_lo = (lg_hi - (s_hi - lp.x)) + lg_lo;↵    float p_raw = y * s_hi;↵    bool clamped = (p_raw > 130.0f) || (p_raw < -160.0f);↵    float p_hi = (p_raw > 130.0f) ? 130.0f : ((p_raw < -160.0f) ? -160.0f : p_raw);↵    float p_lo = clamped ? 0.0f : (metal::fma(y, s_hi, -p_raw) + (y * s_lo));↵    float k = rint(p_hi);↵    float r = (p_hi - k) + p_lo;↵    float a = as_type<float>(0x3922363fu);↵    a = metal::fma(a, r, as_type<float>(0x3aaf844fu));↵    a = metal::fma(a, r, as_type<float>(0x3c1d94f2u));↵    a = metal::fma(a, r, as_type<float>(0x3d6357b6u));↵    a = metal::fma(a, r, as_type<float>(0x3e75fdf0u));↵    a = metal::fma(a, r, as_type<float>(0x3f317218u));↵    float mag = kir_math_scale(metal::fma(r, a, 1.0f), static_cast<int>(k));↵    return flip ? -mag : mag;↵}↵#endif» }
+}
+
+fn math_sincos_helper() → msl_helpers.HelperBlock {
+    return msl_helpers.HelperBlock { key ← "KIR_HELPER_MATH_SINCOS", code ← «#ifndef KIR_HELPER_MATH_SINCOS↵#define KIR_HELPER_MATH_SINCOS↵static inline float2 kir_math_sincos(float x) {↵    #pragma clang fp contract(off)↵    float ax = fabs(x);↵    if (isinf(ax) || isnan(x)) { float qnan = as_type<float>(0x7fc00000u); return float2(qnan, qnan); }↵    int n;↵    float r;↵    if (ax < 32768.0f) {↵        float k = rint(x * as_type<float>(0x3f22f983u));↵        r = metal::fma(-k, as_type<float>(0x3fc90fdbu), x);↵        r = metal::fma(-k, as_type<float>(0xb33bbd2eu), r);↵        r = metal::fma(-k, as_type<float>(0xa6f72cedu), r);↵        r = metal::fma(-k, as_type<float>(0x194c5170u), r);↵        n = static_cast<int>(k);↵    } else {↵        uint bits = as_type<uint>(ax);↵        uint mant = (bits & 0x007fffffu) | 0x00800000u;↵        uint q = 342u - (bits >> 23u);↵        uint idx = q >> 5u;↵        uint sh = q & 31u;↵        uint bk = 32u - sh;↵        const uint words[6] = { 0x3c439041u, 0xdb629599u, 0xf534ddc0u, 0xfc2757d1u, 0x4e441529u, 0xa2f9836eu };↵        uint limbs[7];↵        uint carry = 0u;↵        for (uint i = 0u; i < 6u; ++i) {↵            uint lo = mant * words[i];↵            uint hi = mulhi(mant, words[i]);↵            uint sum = lo + carry;↵            carry = hi + (sum < lo ? 1u : 0u);↵            limbs[i] = sum;↵        }↵        limbs[6] = carry;↵        uint w0 = (idx >= 2u && idx - 2u < 7u) ? limbs[idx - 2u] : 0u;↵        uint w1 = (idx >= 1u && idx - 1u < 7u) ? limbs[idx - 1u] : 0u;↵        uint w2 = (idx < 7u) ? limbs[idx] : 0u;↵        uint w3 = (idx + 1u < 7u) ? limbs[idx + 1u] : 0u;↵        uint low = (sh == 0u) ? w0 : ((w0 >> sh) | (w1 << bk));↵        uint high = (sh == 0u) ? w1 : ((w1 >> sh) | (w2 << bk));↵        uint quad = (sh == 0u) ? w2 : ((w2 >> sh) | (w3 << bk));↵        bool up = (high & 0x80000000u) != 0u;↵        if (up) {↵            uint borrow = (low != 0u) ? 1u : 0u;↵            low = 0u - low;↵            high = (0u - high) - borrow;↵            quad = quad + 1u;↵        }↵        float a = static_cast<float>(static_cast<int>(high >> 16u)) * (1.0f / 65536.0f);↵        float c = metal::fma(static_cast<float>(static_cast<int>(high & 0xffffu)), 1.0f / 4294967296.0f, static_cast<float>(static_cast<int>(low >> 16u)) * (1.0f / 281474976710656.0f));↵        float frac = a + c;↵        float vc = frac - a;↵        float ferr = (a - (frac - vc)) + (c - vc);↵        float p0 = as_type<float>(0x3fc90fdbu);↵        float p1 = as_type<float>(0xb33bbd2eu);↵        float angle = metal::fma(frac, p0, metal::fma(frac, p1, ferr * p0));↵        if (up) { angle = -angle; }↵        n = static_cast<int>(quad);↵        r = angle;↵        if (x < 0.0f) { n = -n; r = -r; }↵    }↵    float y = r * r;↵    float sp = as_type<float>(0x3636cb73u);↵    sp = metal::fma(sp, y, as_type<float>(0xb9500996u));↵    sp = metal::fma(sp, y, as_type<float>(0x3c088887u));↵    sp = metal::fma(sp, y, as_type<float>(0xbe2aaaabu));↵    float sin_r = metal::fma(r * y, sp, r);↵    float cq = as_type<float>(0x37cdd833u);↵    cq = metal::fma(cq, y, as_type<float>(0xbab60944u));↵    cq = metal::fma(cq, y, as_type<float>(0x3d2aaaaau));↵    float cos_r = metal::fma(y * y, cq, 1.0f - (y * 0.5f));↵    float sv = ((n & 1) != 0) ? cos_r : sin_r;↵    if ((n & 2) != 0) { sv = -sv; }↵    if (x == 0.0f) { sv = x; }↵    int nc = n + 1;↵    float cv = ((nc & 1) != 0) ? cos_r : sin_r;↵    if ((nc & 2) != 0) { cv = -cv; }↵    return float2(sv, cv);↵}↵#endif» }
+}
+
+fn math_sincos_precise_helper() → msl_helpers.HelperBlock {
+    return msl_helpers.HelperBlock { key ← "KIR_HELPER_MATH_SINCOS_PRECISE", code ← «#ifndef KIR_HELPER_MATH_SINCOS_PRECISE↵#define KIR_HELPER_MATH_SINCOS_PRECISE↵static inline float2 kir_math_sincos_precise(float x) {↵    float c;↵    float s = precise::sincos(x, c);↵    return float2(s, c);↵}↵#endif» }
+}
+
+fn math_sincos_fast_helper() → msl_helpers.HelperBlock {
+    return msl_helpers.HelperBlock { key ← "KIR_HELPER_MATH_SINCOS_FAST", code ← «#ifndef KIR_HELPER_MATH_SINCOS_FAST↵#define KIR_HELPER_MATH_SINCOS_FAST↵static inline float2 kir_math_sincos_fast(float x) {↵    float c;↵    float s = fast::sincos(x, c);↵    return float2(s, c);↵}↵#endif» }
+}
+
+fn math_atan2_helper() → msl_helpers.HelperBlock {
+    return msl_helpers.HelperBlock { key ← "KIR_HELPER_MATH_ATAN2", code ← «#ifndef KIR_HELPER_MATH_ATAN2↵#define KIR_HELPER_MATH_ATAN2↵static inline float kir_math_atan2(float y, float x) {↵    #pragma clang fp contract(off)↵    if (isnan(y) || isnan(x)) { return as_type<float>(0x7fc00000u); }↵    float ay = fabs(y);↵    float ax = fabs(x);↵    bool swap = ay > ax;↵    float larger = swap ? ay : ax;↵    float smaller = swap ? ax : ay;↵    float t = (smaller == larger) ? ((larger == 0.0f) ? 0.0f : 1.0f) : (smaller / larger);↵    float z = t * t;↵    float p = as_type<float>(0xb9d0be13u);↵    p = metal::fma(p, z, as_type<float>(0x3b4470c6u));↵    p = metal::fma(p, z, as_type<float>(0xbc2d5168u));↵    p = metal::fma(p, z, as_type<float>(0x3cc26fb3u));↵    p = metal::fma(p, z, as_type<float>(0xbd20b443u));↵    p = metal::fma(p, z, as_type<float>(0x3d5a12dau));↵    p = metal::fma(p, z, as_type<float>(0xbd851cd1u));↵    p = metal::fma(p, z, as_type<float>(0x3d9cd4f6u));↵    p = metal::fma(p, z, as_type<float>(0xbdba1619u));↵    p = metal::fma(p, z, as_type<float>(0x3de38c3bu));↵    p = metal::fma(p, z, as_type<float>(0xbe12491au));↵    p = metal::fma(p, z, as_type<float>(0x3e4ccccdu));↵    p = metal::fma(p, z, as_type<float>(0xbeaaaaabu));↵    float a = metal::fma(t * z, p, t);↵    bool x_neg = (as_type<uint>(x) & 0x80000000u) != 0u;↵    float theta = a;↵    if (swap || x_neg) {↵        float base = swap ? as_type<float>(0x3fc90fdbu) : as_type<float>(0x40490fdbu);↵        float signed_a = (swap != x_neg) ? -a : a;↵        theta = base + signed_a;↵    }↵    uint y_sign = as_type<uint>(y) & 0x80000000u;↵    return as_type<float>((as_type<uint>(theta) & 0x7fffffffu) | y_sign);↵}↵#endif» }
+}
+
+fn math_hypot_helper() → msl_helpers.HelperBlock {
+    return msl_helpers.HelperBlock { key ← "KIR_HELPER_MATH_HYPOT", code ← «#ifndef KIR_HELPER_MATH_HYPOT↵#define KIR_HELPER_MATH_HYPOT↵static inline float kir_math_hypot(float y, float x) {↵    #pragma clang fp contract(off)↵    float ay = fabs(y);↵    float ax = fabs(x);↵    if (isinf(ay) || isinf(ax)) { return as_type<float>(0x7f800000u); }↵    if (isnan(ay) || isnan(ax)) { return as_type<float>(0x7fc00000u); }↵    float hi = (ay >= ax) ? ay : ax;↵    float lo = (ay >= ax) ? ax : ay;↵    if (hi == 0.0f) { return 0.0f; }↵    float r = lo / hi;↵    return hi * precise::sqrt(metal::fma(r, r, 1.0f));↵}↵#endif» }
+}
+
+fn math_ldexp_helper() → msl_helpers.HelperBlock {
+    return msl_helpers.HelperBlock { key ← "KIR_HELPER_MATH_LDEXP", code ← «#ifndef KIR_HELPER_MATH_LDEXP↵#define KIR_HELPER_MATH_LDEXP↵static inline float kir_math_ldexp_s(float x, long k) {↵    int clamped = (k > 4096l) ? 4096 : ((k < -4096l) ? -4096 : static_cast<int>(k));↵    return ldexp(x, clamped);↵}↵static inline float kir_math_ldexp_u(float x, ulong k) {↵    int clamped = (k > 4096ul) ? 4096 : static_cast<int>(k);↵    return ldexp(x, clamped);↵}↵#endif» }
+}
+
+fn use_fast_math(msl_writer.Emitter em) → bool {
+    return em.ctx.determinism ≢ "Deterministic" and (em.ctx.tier ≡ "Relaxed" or em.ctx.tier ≡ "Unsafe")
+}
+
+fn emit_unary_sw(mut msl_writer.Emitter em, string flag, string fast_fn, string sw_fn, string arg) → string {
+    if use_fast_math(em) {
+        return "§{fn}(§{x})"(fn: fast_fn, x: arg)
+    }
+
+    em.need(flag)
+    return "§{fn}(§{x})"(fn: sw_fn, x: arg)
+}
+
+fn emit_trig(mut msl_writer.Emitter em, string func, list<string> args) → string ⇥ protocol.EmitError {
+    let bool fast ← use_fast_math(em)
+    let bool det ← em.ctx.determinism ≡ "Deterministic"
+
+    switch func {
+        case "Sin" {
+            if fast {
+                return "fast::sin(§)"(args[0])
+            }
+
+            if det {
+                em.need("math_sincos")
+                return "kir_math_sincos(§).x"(args[0])
+            }
+
+            return "precise::sin(§)"(args[0])
+        }
+        case "Cos" {
+            if fast {
+                return "fast::cos(§)"(args[0])
+            }
+
+            if det {
+                em.need("math_sincos")
+                return "kir_math_sincos(§).y"(args[0])
+            }
+
+            return "precise::cos(§)"(args[0])
+        }
+        case "SinCos" {
+            if det {
+                em.need("math_sincos")
+                return "kir_math_sincos(§)"(args[0])
+            }
+
+            if fast {
+                em.need("math_sincos_fast")
+                return "kir_math_sincos_fast(§)"(args[0])
+            }
+
+            em.need("math_sincos_precise")
+            return "kir_math_sincos_precise(§)"(args[0])
+        }
+        case "Atan2" {
+            if fast {
+                return "atan2(§{y}, §{x})"(y: args[0], x: args[1])
+            }
+
+            if det {
+                em.need("math_atan2")
+                return "kir_math_atan2(§{y}, §{x})"(y: args[0], x: args[1])
+            }
+
+            return "precise::atan2(§{y}, §{x})"(y: args[0], x: args[1])
+        }
+        default {
+            throw protocol.not_yet(func, "metal printer: math function `§` is not implemented"(func))
+        }
+    }
+}
+
+fn emit_transcendental(mut msl_writer.Emitter em, string func, list<string> args) → string ⇥ protocol.EmitError {
+    switch func {
+        case "Exp" {
+            return emit_unary_sw(mut em, "math_exp", "fast::exp", "kir_math_exp", args[0])
+        }
+        case "Exp2" {
+            return emit_unary_sw(mut em, "math_exp2", "fast::exp2", "kir_math_exp2", args[0])
+        }
+        case "Log" {
+            return emit_unary_sw(mut em, "math_log", "fast::log", "kir_math_log", args[0])
+        }
+        case "Log2" {
+            return emit_unary_sw(mut em, "math_log2", "fast::log2", "kir_math_log2", args[0])
+        }
+        case "Tanh" {
+            return emit_unary_sw(mut em, "math_tanh", "fast::tanh", "kir_math_tanh", args[0])
+        }
+        case "Erf" {
+            em.need("math_erf")
+            return "kir_math_erf(§)"(args[0])
+        }
+        case "Pow" {
+            if use_fast_math(em) {
+                return "fast::pow(§{x}, §{y})"(x: args[0], y: args[1])
+            }
+
+            em.need("math_pow")
+            return "kir_math_pow(§{x}, §{y})"(x: args[0], y: args[1])
+        }
+        default {
+            return emit_trig(mut em, func, args)
+        }
+    }
+}
+
+@ public {}
+fn emit_math(mut msl_writer.Emitter em, body.Node node, list<string> args, string arg1_scalar) → string ⇥ protocol.EmitError {
+    let bool fast ← use_fast_math(em)
+
+    switch node.op {
+        case "PointwiseExtremum" {
+            return "(§)"(args[0])
+        }
+        case "Abs" {
+            return "fabs(§)"(args[0])
+        }
+        case "Floor" {
+            return "floor(§)"(args[0])
+        }
+        case "Ceil" {
+            return "ceil(§)"(args[0])
+        }
+        case "Trunc" {
+            return "trunc(§)"(args[0])
+        }
+        case "Sqrt" {
+            return when fast then "fast::sqrt(§)"(args[0]) else "precise::sqrt(§)"(args[0])
+        }
+        case "Rsqrt" {
+            return when fast then "fast::rsqrt(§)"(args[0]) else "(1.0f / precise::sqrt(§))"(args[0])
+        }
+        case "Fmod" {
+            return "fmod(§{x}, §{y})"(x: args[0], y: args[1])
+        }
+        case "Hypot" {
+            em.need("math_hypot")
+            return "kir_math_hypot(§{y}, §{x})"(y: args[0], x: args[1])
+        }
+        case "Ldexp" {
+            em.need("math_ldexp")
+
+            if msl_types.is_signed_int(arg1_scalar) {
+                return "kir_math_ldexp_s(§{x}, static_cast<long>(§{k}))"(x: args[0], k: args[1])
+            }
+
+            return "kir_math_ldexp_u(§{x}, static_cast<ulong>(§{k}))"(x: args[0], k: args[1])
+        }
+        default {
+            return emit_transcendental(mut em, node.op, args)
+        }
+    }
+}
+
+fn collect_exp_helpers(map<string, bool> flags, mut list<msl_helpers.HelperBlock> out) → void {
+    let bool need_scale ← flags.has("math_exp") or flags.has("math_exp2") or flags.has("math_tanh") or flags.has("math_erf") or flags.has("math_pow")
+
+    if need_scale {
+        out.append(math_scale_helper())
+    }
+
+    if flags.has("math_exp") {
+        out.append(math_exp_helper())
+    }
+
+    if flags.has("math_exp2") {
+        out.append(math_exp2_helper())
+    }
+}
+
+fn collect_log_helpers(map<string, bool> flags, mut list<msl_helpers.HelperBlock> out) → void {
+    let bool need_log_parts ← flags.has("math_log") or flags.has("math_log2") or flags.has("math_pow")
+
+    if need_log_parts {
+        out.append(math_log_parts_helper())
+    }
+
+    if flags.has("math_log") {
+        out.append(math_log_helper())
+    }
+
+    if flags.has("math_log2") {
+        out.append(math_log2_helper())
+    }
+}
+
+fn collect_trig_misc_helpers(map<string, bool> flags, mut list<msl_helpers.HelperBlock> out) → void {
+    if flags.has("math_tanh") {
+        out.append(math_tanh_helper())
+    }
+
+    if flags.has("math_erf") {
+        out.append(math_erf_helper())
+    }
+
+    if flags.has("math_pow") {
+        out.append(math_pow_helper())
+    }
+
+    if flags.has("math_sincos") {
+        out.append(math_sincos_helper())
+    }
+
+    if flags.has("math_sincos_precise") {
+        out.append(math_sincos_precise_helper())
+    }
+
+    if flags.has("math_sincos_fast") {
+        out.append(math_sincos_fast_helper())
+    }
+
+    if flags.has("math_atan2") {
+        out.append(math_atan2_helper())
+    }
+
+    if flags.has("math_hypot") {
+        out.append(math_hypot_helper())
+    }
+
+    if flags.has("math_ldexp") {
+        out.append(math_ldexp_helper())
+    }
+}
+
+@ public {}
+fn collect_math_helpers(map<string, bool> flags, mut list<msl_helpers.HelperBlock> out) → void {
+    collect_exp_helpers(flags, mut out)
+    collect_log_helpers(flags, mut out)
+    collect_trig_misc_helpers(flags, mut out)
+}

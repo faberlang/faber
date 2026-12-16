@@ -19,6 +19,7 @@ import from "./msl_typing"
 import from "./msl_writer"
 import from "./msl_policy"
 import from "./msl_expr"
+import from "./msl_math"
 
 @ public {}
 class PrintedStage {
@@ -323,6 +324,7 @@ fn emit_stage(program.Program prog, program.Stage stage, string entry_name, int 
 
     em.lines.append("}\n")
     let _ spec ← record.StageSpec { entry ← entry_name, bindings ← ctx.bindings, no_buffer_reads ← checker.stage_has_no_buffer_reads(decoded) }
-    let list<msl_helpers.HelperBlock> helpers ← msl_helpers.collect_standard_helpers(ctx.record_helpers, em.helpers)
+    mut list<msl_helpers.HelperBlock> helpers ← msl_helpers.collect_standard_helpers(ctx.record_helpers, em.helpers)
+    msl_math.collect_math_helpers(em.helpers, mut helpers)
     return PrintedStage { entry ← entry_name, msl_body ← em.lines.join("\n"), spec ← spec, helpers ← helpers }
 }

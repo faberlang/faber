@@ -196,6 +196,11 @@ fn is_float(string ty) → bool {
 }
 
 @ public {}
+fn is_narrow_float(string ty) → bool {
+    return ty ≡ "F16" or ty ≡ "Bf16"
+}
+
+@ public {}
 fn scalar_size_bytes(string ty) → int {
     switch ty {
         case "I8" {
@@ -297,10 +302,10 @@ fn msl_scalar(string ty) → string ⇥ protocol.EmitError {
             throw protocol.refusal("unsupported_type", "metal_unsupported_f64", "F64", "metal does not support binary64 (F64)")
         }
         case "F16" {
-            throw protocol.not_yet("F16", "metal printer: f16 storage and narrowing are not implemented yet")
+            return "half"
         }
         case "Bf16" {
-            throw protocol.not_yet("Bf16", "metal printer: bf16 storage and narrowing are not implemented yet")
+            return "bfloat"
         }
         default {
             throw protocol.not_yet(ty, "metal printer: scalar type `§` is not implemented"(ty))

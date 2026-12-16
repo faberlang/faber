@@ -75,9 +75,44 @@ class TypeChecker {
         }
     }
 
+    fn is_packed_place(int place_id) → bool {
+        let body.Node p ← self.decoded.nodes[place_id]
+        return p.kind ≡ "Buffer" and self.schema.packed_buffers.has(p.text)
+    }
+
     fn load_expr(body.Node node) → msl_types.ValueType ⇥ protocol.EmitError {
-        let msl_types.ValueType elem_vt ← self.place(node.children[0])
-        return when node.width ≡ "W1" then elem_vt else msl_types.vector_type(elem_vt.scalar, node.width)
+        let int place_id ← node.children[0]
+        reject self.is_packed_place(place_id) throw protocol.refusal("kir", "metal_packed_plain_load", "Load", "metal printer: plain Load cannot read a packed buffer")
+        let msl_types.ValueType elem_vt ← self.place(place_id)
+        let string sc ← when elem_vt.kind ≡ "Scalar" and msl_types.is_narrow_float(elem_vt.scalar) then "F32" else elem_vt.scalar
+
+        if node.width ≡ "W1" {
+            return when elem_vt.kind ≡ "Scalar" then msl_types.scalar_type(sc) else elem_vt
+        }
+
+        return msl_types.vector_type(sc, node.width)
+    }
+
+    fn packed_load_expr(body.Node node) → msl_types.ValueType ⇥ protocol.EmitError {
+        let int place_id ← node.children[0]
+        require self.is_packed_place(place_id) throw protocol.refusal("kir", "metal_invalid_packed_load", "PackedLoad", "metal printer: PackedLoad requires a packed buffer parameter")
+        let _ ? ← self.place(place_id)
+        return msl_types.scalar_type("U32")
+    }
+
+    fn math_expr(body.Node node) → msl_types.ValueType ⇥ protocol.EmitError {
+        for from node.children let cid {
+            let _ ? ← self.expr(cid)
+        }
+
+        return when node.op ≡ "SinCos" then msl_types.vector_type("F32", "W2") else msl_types.scalar_type("F32")
+    }
+
+    fn int_dot_expr(body.Node node) → msl_types.ValueType ⇥ protocol.EmitError {
+        let _ ? ← self.expr(node.children[0])
+        let _ ? ← self.expr(node.children[1])
+        let _ ? ← self.expr(node.children[2])
+        return msl_types.scalar_type("I32")
     }
 
     fn pack_expr(body.Node node) → msl_types.ValueType ⇥ protocol.EmitError {
@@ -96,6 +131,31 @@ class TypeChecker {
         let string key ← "§{p}.§{f}"(p: node.text, f: node.op)
         let msl_bindings.FieldLayout fl ← self.schema.record_fields.get(key) ⁇ msl_bindings.FieldLayout { offset ← 0, value_type ← unknown_type() }
         return fl.value_type
+    }
+
+    fn special_expr(body.Node node) → msl_types.ValueType ⇥ protocol.EmitError {
+        switch node.kind {
+            case "PackedLoad" {
+                return self.packed_load_expr(node)
+            }
+            case "Math" {
+                return self.math_expr(node)
+            }
+            case "IntDot" {
+                return self.int_dot_expr(node)
+            }
+            case "FloatFromBits" {
+                let _ ? ← self.expr(node.children[0])
+                return msl_types.scalar_type("F32")
+            }
+            case "FloatToBits" {
+                let _ ? ← self.expr(node.children[0])
+                return msl_types.scalar_type("U32")
+            }
+            default {
+                throw protocol.not_yet(node.kind, "metal printer: expression `§` is not implemented yet"(node.kind))
+            }
+        }
     }
 
     fn compound_expr(body.Node node) → msl_types.ValueType ⇥ protocol.EmitError {
@@ -158,7 +218,7 @@ class TypeChecker {
                 return msl_types.scalar_type("Bool")
             }
             default {
-                throw protocol.not_yet(node.kind, "metal printer: expression `§` is not implemented yet"(node.kind))
+                return self.special_expr(node)
             }
         }
     }
@@ -238,7 +298,9 @@ class TypeChecker {
                 let _ ? ← self.expr(node.children[0])
             }
             case "Store" {
-                let _ ? ← self.place(node.children[0])
+                let int place_id ← node.children[0]
+                reject self.is_packed_place(place_id) throw protocol.refusal("kir", "metal_packed_plain_store", "Store", "metal printer: plain Store cannot write a packed buffer")
+                let _ ? ← self.place(place_id)
                 let _ ? ← self.expr(node.children[1])
 
                 if node.policy ≡ "Trapping" {
