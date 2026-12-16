@@ -1,13 +1,10 @@
-+++ toml
-locale = "en"
-
-+++ faber
 # Core Lane-domain KIR statement and stage kernel emitter for `faber-emit-metal`.
 #
 # Public import: import from "./msl_stmt" let msl_stmt
 # Depends on: norma:sexp, norma:kir/program, norma:kir/body, norma:kir/body_decode,
 #             norma:kir/check, norma:kir/record, ./protocol, ./msl_types,
-#             ./msl_helpers, ./msl_bindings, ./msl_typing, ./msl_policy, ./msl_expr
+#             ./msl_helpers, ./msl_bindings, ./msl_typing, ./msl_writer,
+#             ./msl_policy, ./msl_expr
 import from "norma:sexp" let sexp
 import from "norma:kir/program" let program
 import from "norma:kir/body" let body
@@ -19,6 +16,7 @@ import from "./msl_types" let msl_types
 import from "./msl_helpers" let msl_helpers
 import from "./msl_bindings" let msl_bindings
 import from "./msl_typing" let msl_typing
+import from "./msl_writer" let msl_writer
 import from "./msl_policy" let msl_policy
 import from "./msl_expr" let msl_expr
 
@@ -30,18 +28,15 @@ class PrintedStage {
     let list<msl_helpers.HelperBlock> helpers
 }
 
-fn indent_str(int depth) → string {
-    mut list<string> out ← empty
-
-    for range 0 ‥ depth let ? { out.append("    ") }
-
-    return out.join("")
-}
-
-fn flush_pre_stmts(mut msl_policy.EmitState st, mut list<string> lines) → void {
-    for from st.pre_stmts let line { lines.append(line) }
-
-    st.pre_stmts ← empty
+class StoreOp {
+    let body.Node stmt
+    let body.Node place
+    let string base
+    let string idx
+    let string val
+    let string src_sc
+    let string dst_sc
+    let msl_policy.PolicySpec policy
 }
 
 fn lane_suffix(int idx) → string {
@@ -78,196 +73,157 @@ fn resolve_private_length(sexp.Tree tree, program.ArrayMetadata arr) → string 
     throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← arr.name, message ← "metal printer: dynamic private array length without max_len is not supported" }
 }
 
-fn emit_private_arrays(sexp.Tree tree, list<program.ArrayMetadata> privs, msl_bindings.StageContext ctx, mut list<string> lines) → void ⇥ protocol.EmitError {
+fn emit_private_arrays(mut msl_writer.Emitter em, list<program.ArrayMetadata> privs) → void ⇥ protocol.EmitError {
     for from privs let arr {
-        let msl_types.ValueType vt ← ctx.private_elems.get(arr.name) coalesce msl_types.scalar_type("")
+        let msl_types.ValueType vt ← em.ctx.schema.privates.get(arr.name) coalesce msl_types.scalar_type("")
         let string msl_ty ← msl_types.msl_value_type(vt)
         let string ident ← msl_types.private_ident(arr.name)
-        let string len ← resolve_private_length(tree, arr)
+        let string len ← resolve_private_length(em.tree, arr)
 
-        if ¬ arr.has_init { lines.append("    §{ty} §{ident}[§{len}];"(ty: msl_ty, ident: ident, len: len)) }
+        if ¬ arr.has_init { em.line("§{ty} §{ident}[§{len}];"(ty: msl_ty, ident: ident, len: len)) }
         else {
             mut list<string> vals ← empty
 
             for from arr.init let c { vals.append(emit_private_const(c)) }
 
-            lines.append("    const §{ty} §{ident}[§{len}] = { §{vals} };"(ty: msl_ty, ident: ident, len: len, vals: vals.join(", ")))
+            em.line("const §{ty} §{ident}[§{len}] = { §{vals} };"(ty: msl_ty, ident: ident, len: len, vals: vals.join(", ")))
         }
     }
 }
 
-fn emit_store_wide(body.Node stmt, body.Node place, string base, string idx, string val, string src_sc, string dst_sc, msl_policy.PolicySpec pol, string pad, mut msl_policy.EmitState st, mut list<string> lines) → void ⇥ protocol.EmitError {
-    let bool aligned ← msl_expr.vector_load_aligned(stmt, dst_sc)
-    let string elem_msl ← msl_types.msl_scalar(dst_sc)
+fn emit_store_wide(mut msl_writer.Emitter em, StoreOp op) → void ⇥ protocol.EmitError {
+    let string elem_msl ← msl_types.msl_scalar(op.dst_sc)
 
-    if aligned and pol.kind ≡ "Plain" and src_sc ≡ dst_sc {
-        let string vec_ty ← msl_types.msl_vector(elem_msl, stmt.width, false)
-        let string addr_space ← when place.kind ≡ "Private" then "thread " else "device "
-        flush_pre_stmts(mut st, mut lines)
-        lines.append("§{pad}(*(§{as}§{vty}*)(§{base} + (§{idx}))) = §{val};"(pad: pad, as: addr_space, vty: vec_ty, base: base, idx: idx, val: val))
+    if msl_writer.vector_aligned(op.stmt, op.dst_sc) and op.policy.kind ≡ "Plain" and op.src_sc ≡ op.dst_sc {
+        let string vec_ty ← msl_types.msl_vector(elem_msl, op.stmt.width, false)
+        let string addr_space ← when op.place.kind ≡ "Private" then "thread " else "device "
+        em.flush_pre()
+        em.line("(*(§{as}§{vty}*)(§{base} + (§{idx}))) = §{val};"(as: addr_space, vty: vec_ty, base: op.base, idx: op.idx, val: op.val))
         return
     }
 
-    let string src_vec_msl ← msl_types.msl_vector(msl_types.msl_scalar(src_sc), stmt.width, false)
-    let string vtmp ← msl_policy.fresh_tmp(mut st)
-    let string itmp ← msl_policy.fresh_tmp(mut st)
-    flush_pre_stmts(mut st, mut lines)
-    lines.append("§{pad}const §{ty} §{vtmp} = §{val};"(pad: pad, ty: src_vec_msl, vtmp: vtmp, val: val))
-    lines.append("§{pad}const auto §{itmp} = §{idx};"(pad: pad, itmp: itmp, idx: idx))
-    let int lanes ← when stmt.width ≡ "W2" then 2 else 4
+    let string src_vec_msl ← msl_types.msl_vector(msl_types.msl_scalar(op.src_sc), op.stmt.width, false)
+    let string vtmp ← em.tmp()
+    let string itmp ← em.tmp()
+    em.flush_pre()
+    em.line("const §{ty} §{vtmp} = §{val};"(ty: src_vec_msl, vtmp: vtmp, val: op.val))
+    em.line("const auto §{itmp} = §{idx};"(itmp: itmp, idx: op.idx))
+    let int lanes ← when op.stmt.width ≡ "W2" then 2 else 4
 
     for range 0 ‥ lanes let i {
-        let string lane_val ← "(§{vtmp}).§{lane}"(vtmp: vtmp, lane: lane_suffix(i))
-        let string applied ← msl_policy.apply_policy(lane_val, src_sc, dst_sc, pol, pad, mut st)
-        flush_pre_stmts(mut st, mut lines)
-        lines.append("§{pad}§{base}[§{itmp} + §{off}] = §{val};"(pad: pad, base: base, itmp: itmp, off: i, val: applied))
+        let _ req ← msl_policy.ConvertRequest { val ← "(§{vtmp}).§{lane}"(vtmp: vtmp, lane: lane_suffix(i)), src_ty ← op.src_sc, dst_ty ← op.dst_sc, policy ← op.policy }
+        let string applied ← msl_policy.apply_policy(mut em, req)
+        em.flush_pre()
+        em.line("§{base}[§{itmp} + §{off}] = §{val};"(base: op.base, itmp: itmp, off: i, val: applied))
     }
 }
 
-fn emit_store(body.Body decoded, body.Node stmt, msl_bindings.StageContext ctx, msl_typing.StageAnalysis typing, int depth, mut msl_policy.EmitState st, mut list<string> lines) → void ⇥ protocol.EmitError {
-    let string pad ← indent_str(depth)
+fn emit_store(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ protocol.EmitError {
     let int place_id ← stmt.children[0]
     let int val_id ← stmt.children[1]
-    let body.Node place ← decoded.nodes[place_id]
-    let string base ← msl_expr.place_base_ident(place)
-    let string raw_idx ← msl_expr.emit(decoded, place.children[0], ctx, typing, pad, mut st)
-    let string idx ← msl_expr.format_place_index(place, raw_idx, ctx)
-    let string val ← msl_expr.emit(decoded, val_id, ctx, typing, pad, mut st)
-    let msl_types.ValueType dst_vt ← typing.node_types[place_id]
-    let msl_types.ValueType src_vt ← typing.node_types[val_id]
+    let body.Node place ← em.node(place_id)
+    let string base ← em.place_ident(place)
+    let string idx ← em.place_index(place, msl_expr.emit(mut em, place.children[0]))
+    let string val ← msl_expr.emit(mut em, val_id)
+    let msl_types.ValueType dst_vt ← em.node_type(place_id)
+    let msl_types.ValueType src_vt ← em.node_type(val_id)
     let _ pol ← msl_policy.PolicySpec { kind ← stmt.policy, ranged ← stmt.policy_ranged, lo ← stmt.policy_lo, hi ← stmt.policy_hi, rounding ← "NearestEven" }
 
     if stmt.width ≢ "W1" {
-        emit_store_wide(stmt, place, base, idx, val, src_vt.scalar, dst_vt.scalar, pol, pad, mut st, mut lines)
+        let _ op ← StoreOp { stmt ← stmt, place ← place, base ← base, idx ← idx, val ← val, src_sc ← src_vt.scalar, dst_sc ← dst_vt.scalar, policy ← pol }
+        emit_store_wide(mut em, op)
         return
     }
 
     if dst_vt.kind ≡ "Record" {
-        flush_pre_stmts(mut st, mut lines)
-        lines.append("§{pad}§{base}[§{idx}] = §{val};"(pad: pad, base: base, idx: idx, val: val))
+        em.flush_pre()
+        em.line("§{base}[§{idx}] = §{val};"(base: base, idx: idx, val: val))
         return
     }
 
-    let string applied ← msl_policy.apply_policy(val, src_vt.scalar, dst_vt.scalar, pol, pad, mut st)
-    flush_pre_stmts(mut st, mut lines)
-    lines.append("§{pad}§{base}[§{idx}] = §{val};"(pad: pad, base: base, idx: idx, val: applied))
+    let _ req ← msl_policy.ConvertRequest { val ← val, src_ty ← src_vt.scalar, dst_ty ← dst_vt.scalar, policy ← pol }
+    let string applied ← msl_policy.apply_policy(mut em, req)
+    em.flush_pre()
+    em.line("§{base}[§{idx}] = §{val};"(base: base, idx: idx, val: applied))
 }
 
-fn emit_var_decl(sexp.Tree tree, body.Node stmt, int depth, mut list<string> lines) → void ⇥ protocol.EmitError {
-    let msl_types.ValueType vt ← msl_types.decode_value_type(tree, stmt.type_node)
-    let string msl_ty ← msl_types.msl_value_type(vt)
-    lines.append("§{pad}§{ty} v§{id};"(pad: indent_str(depth), ty: msl_ty, id: stmt.var))
+fn emit_block(mut msl_writer.Emitter em, int block_id) → void ⇥ protocol.EmitError {
+    em.depth ← em.depth + 1
+    let body.Node blk ← em.node(block_id)
+
+    for from blk.children let stmt_id { emit_stmt(mut em, stmt_id) }
+
+    em.depth ← em.depth - 1
 }
 
-fn emit_if(sexp.Tree tree, body.Body decoded, body.Node stmt, msl_bindings.StageContext ctx, msl_typing.StageAnalysis typing, int depth, mut msl_policy.EmitState st, mut list<string> lines) → void ⇥ protocol.EmitError {
-    let string pad ← indent_str(depth)
-    let string cond ← msl_expr.emit(decoded, stmt.children[0], ctx, typing, pad, mut st)
-    flush_pre_stmts(mut st, mut lines)
-    lines.append("§{pad}if (§{cond}) {"(pad: pad, cond: cond))
-    emit_block(tree, decoded, stmt.children[1], ctx, typing, depth + 1, mut st, mut lines)
-    let body.Node else_blk ← decoded.nodes[stmt.children[2]]
+fn emit_if(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ protocol.EmitError {
+    let string cond ← msl_expr.emit(mut em, stmt.children[0])
+    em.flush_pre()
+    em.line("if (§) {"(cond))
+    emit_block(mut em, stmt.children[1])
 
-    if else_blk.children.length() ≻ 0 {
-        lines.append("§} else {"(pad))
-        emit_block(tree, decoded, stmt.children[2], ctx, typing, depth + 1, mut st, mut lines)
+    if em.node(stmt.children[2]).children.length() ≻ 0 {
+        em.line("} else {")
+        emit_block(mut em, stmt.children[2])
     }
 
-    lines.append("§}"(pad))
+    em.line("}")
 }
 
-fn emit_for(sexp.Tree tree, body.Body decoded, body.Node stmt, msl_bindings.StageContext ctx, msl_typing.StageAnalysis typing, int depth, mut msl_policy.EmitState st, mut list<string> lines) → void ⇥ protocol.EmitError {
-    let string pad ← indent_str(depth)
-    let string lo ← msl_expr.emit(decoded, stmt.children[0], ctx, typing, pad, mut st)
-    let string hi ← msl_expr.emit(decoded, stmt.children[1], ctx, typing, pad, mut st)
-    let string step ← msl_bindings.emit_size_expr(tree, stmt.size_node, ctx, mut st.helpers)
-    let msl_types.ValueType idx_vt ← typing.node_types[stmt.children[0]]
-    let string idx_ty ← msl_types.msl_value_type(idx_vt)
-    let string end_tmp ← msl_policy.fresh_tmp(mut st)
-    let string step_tmp ← msl_policy.fresh_tmp(mut st)
-    flush_pre_stmts(mut st, mut lines)
-    lines.append("§{pad}const §{ty} §{end} = §{hi};"(pad: pad, ty: idx_ty, end: end_tmp, hi: hi))
-    lines.append("§{pad}const §{ty} §{stp} = static_cast<§{ty}>(§{step});"(pad: pad, ty: idx_ty, stp: step_tmp, step: step))
-    lines.append("§{pad}for (§{ty} v§{v} = §{lo}; v§{v} < §{end}; v§{v} += §{stp}) {"(pad: pad, ty: idx_ty, v: stmt.var, lo: lo, end: end_tmp, stp: step_tmp))
-    emit_block(tree, decoded, stmt.children[2], ctx, typing, depth + 1, mut st, mut lines)
-    lines.append("§}"(pad))
+fn emit_for(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ protocol.EmitError {
+    let string lo ← msl_expr.emit(mut em, stmt.children[0])
+    let string hi ← msl_expr.emit(mut em, stmt.children[1])
+    let string step ← em.size_expr(stmt.size_node)
+    let string idx_ty ← msl_types.msl_value_type(em.node_type(stmt.children[0]))
+    let string end_tmp ← em.tmp()
+    let string step_tmp ← em.tmp()
+    em.flush_pre()
+    em.line("const §{ty} §{end} = §{hi};"(ty: idx_ty, end: end_tmp, hi: hi))
+    em.line("const §{ty} §{stp} = static_cast<§{ty}>(§{step});"(ty: idx_ty, stp: step_tmp, step: step))
+    em.line("for (§{ty} v§{v} = §{lo}; v§{v} < §{end}; v§{v} += §{stp}) {"(ty: idx_ty, v: stmt.var, lo: lo, end: end_tmp, stp: step_tmp))
+    emit_block(mut em, stmt.children[2])
+    em.line("}")
 }
 
-fn emit_fault_stmt(body.Body decoded, body.Node stmt, msl_bindings.StageContext ctx, msl_typing.StageAnalysis typing, int depth, mut msl_policy.EmitState st, mut list<string> lines) → void ⇥ protocol.EmitError {
-    let string pad ← indent_str(depth)
-    mut string detail ← "0ul"
-
-    if stmt.children.length() ≻ 0 { detail ← "static_cast<ulong>(§)"(msl_expr.emit(decoded, stmt.children[0], ctx, typing, pad, mut st)) }
-
-    flush_pre_stmts(mut st, mut lines)
-    st.helpers.put("fault_write", true)
-    lines.append("§{"(pad))
-    lines.append("§    const uint kir_f_want = kir_gid.x * kir_gsz.x + kir_tid.x + 1u;"(pad))
-    lines.append("§{pad}    kir_fault_write(kir_fault, kir_f_want, §{code}u, §{detail});"(pad: pad, code: stmt.var, detail: detail))
-    lines.append("§    return;"(pad))
-    lines.append("§}"(pad))
+fn emit_fault_stmt(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ protocol.EmitError {
+    let string detail ← when stmt.children.length() ≻ 0 then "static_cast<ulong>(§)"(msl_expr.emit(mut em, stmt.children[0])) else "0ul"
+    em.flush_pre()
+    em.fault_now("§u"(stmt.var), detail)
 }
 
-fn emit_stmt(sexp.Tree tree, body.Body decoded, int stmt_id, msl_bindings.StageContext ctx, msl_typing.StageAnalysis typing, int depth, mut msl_policy.EmitState st, mut list<string> lines) → void ⇥ protocol.EmitError {
-    let body.Node stmt ← decoded.nodes[stmt_id]
-    let string pad ← indent_str(depth)
+fn emit_stmt(mut msl_writer.Emitter em, int stmt_id) → void ⇥ protocol.EmitError {
+    let body.Node stmt ← em.node(stmt_id)
 
     switch stmt.kind {
         case "Let" {
             let int val_id ← stmt.children[0]
-            let string val ← msl_expr.emit(decoded, val_id, ctx, typing, pad, mut st)
-            let string msl_ty ← msl_types.msl_value_type(typing.node_types[val_id])
-            flush_pre_stmts(mut st, mut lines)
-            lines.append("§{pad}const §{ty} v§{id} = §{val};"(pad: pad, ty: msl_ty, id: stmt.var, val: val))
+            let string val ← msl_expr.emit(mut em, val_id)
+            let string msl_ty ← msl_types.msl_value_type(em.node_type(val_id))
+            em.flush_pre()
+            em.line("const §{ty} v§{id} = §{val};"(ty: msl_ty, id: stmt.var, val: val))
         }
-        case "Var" { emit_var_decl(tree, stmt, depth, mut lines) }
+        case "Var" {
+            let string msl_ty ← msl_types.msl_value_type(msl_types.decode_value_type(em.tree, stmt.type_node))
+            em.line("§{ty} v§{id};"(ty: msl_ty, id: stmt.var))
+        }
         case "Assign" {
-            let string val ← msl_expr.emit(decoded, stmt.children[0], ctx, typing, pad, mut st)
-            flush_pre_stmts(mut st, mut lines)
-            lines.append("§{pad}v§{id} = §{val};"(pad: pad, id: stmt.var, val: val))
+            let string val ← msl_expr.emit(mut em, stmt.children[0])
+            em.flush_pre()
+            em.line("v§{id} = §{val};"(id: stmt.var, val: val))
         }
-        case "Store" { emit_store(decoded, stmt, ctx, typing, depth, mut st, mut lines) }
-        case "If" { emit_if(tree, decoded, stmt, ctx, typing, depth, mut st, mut lines) }
-        case "For" { emit_for(tree, decoded, stmt, ctx, typing, depth, mut st, mut lines) }
+        case "Store" { emit_store(mut em, stmt) }
+        case "If" { emit_if(mut em, stmt) }
+        case "For" { emit_for(mut em, stmt) }
         case "Loop" {
-            lines.append("§while (true) {"(pad))
-            emit_block(tree, decoded, stmt.children[0], ctx, typing, depth + 1, mut st, mut lines)
-            lines.append("§}"(pad))
+            em.line("while (true) {")
+            emit_block(mut em, stmt.children[0])
+            em.line("}")
         }
-        case "Break" { lines.append("§break;"(pad)) }
-        case "Return" { lines.append("§return;"(pad)) }
-        case "Fault" { emit_fault_stmt(decoded, stmt, ctx, typing, depth, mut st, mut lines) }
+        case "Break" { em.line("break;") }
+        case "Return" { em.line("return;") }
+        case "Fault" { emit_fault_stmt(mut em, stmt) }
         default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← stmt.kind, message ← "metal printer: statement `§` is not implemented yet"(stmt.kind) } }
     }
-}
-
-fn emit_block(sexp.Tree tree, body.Body decoded, int block_id, msl_bindings.StageContext ctx, msl_typing.StageAnalysis typing, int depth, mut msl_policy.EmitState st, mut list<string> lines) → void ⇥ protocol.EmitError {
-    let body.Node blk ← decoded.nodes[block_id]
-
-    for from blk.children let stmt_id { emit_stmt(tree, decoded, stmt_id, ctx, typing, depth, mut st, mut lines) }
-}
-
-fn collect_helpers(list<msl_helpers.HelperBlock> record_helpers, map<string, bool> flags) → list<msl_helpers.HelperBlock> {
-    mut list<msl_helpers.HelperBlock> out ← empty
-
-    for from record_helpers let rh { out.append(rh) }
-
-    if flags.has("fault_write") { out.append(msl_helpers.fault_write_helper()) }
-
-    if flags.has("checked_arithmetic") { out.append(msl_helpers.checked_arithmetic_helper()) }
-
-    if flags.has("floor_div") { out.append(msl_helpers.floor_div_helper()) }
-
-    if flags.has("floor_rem") { out.append(msl_helpers.floor_rem_helper()) }
-
-    if flags.has("ranged_wrap") { out.append(msl_helpers.ranged_wrap_helper()) }
-
-    if flags.has("float_to_int") { out.append(msl_helpers.float_to_int_helper()) }
-
-    if flags.has("int_to_float_rtz") { out.append(msl_helpers.int_to_float_rtz_helper()) }
-
-    if flags.has("div_ceil") { out.append(msl_helpers.div_ceil_helper()) }
-
-    return out
 }
 
 fn decode_stage_body(sexp.Tree tree, program.Stage stage, int max_nodes, int max_depth) → body.Body ⇥ protocol.EmitError {
@@ -284,6 +240,17 @@ fn decode_stage_body(sexp.Tree tree, program.Stage stage, int max_nodes, int max
     return decoded
 }
 
+fn kernel_signature(string entry_name, list<string> kernel_params) → string {
+    mut list<string> params ← empty
+
+    for from kernel_params let p { params.append("    §"(p)) }
+
+    params.append("    uint3 kir_tid [[thread_position_in_threadgroup]]")
+    params.append("    uint3 kir_gid [[threadgroup_position_in_grid]]")
+    params.append("    uint3 kir_gsz [[threads_per_threadgroup]]")
+    return "kernel void §{entry}(\n§{params})\n{"(entry: entry_name, params: params.join(",\n"))
+}
+
 @ public
 fn emit_stage(program.Program prog, program.Stage stage, string entry_name, int max_nodes, int max_depth) → PrintedStage ⇥ protocol.EmitError {
     if stage.work.kind ≡ "Routine" {
@@ -292,26 +259,20 @@ fn emit_stage(program.Program prog, program.Stage stage, string entry_name, int 
 
     require stage.work.shared_arrays.length() ≡ 0 throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← "SharedArray", message ← "metal printer: shared arrays are not implemented yet" }
     let body.Body decoded ← decode_stage_body(prog.tree, stage, max_nodes, max_depth)
-    let msl_typing.StageAnalysis typing ← msl_typing.analyze_stage(prog, stage, decoded)
-    let msl_bindings.StageContext ctx ← msl_bindings.build_stage_context(prog, stage, typing.used_scratch, typing.needs_fault)
-    mut list<string> all_params ← empty
+    let msl_bindings.StageSchema schema ← msl_bindings.decode_stage_schema(prog, stage)
+    let msl_typing.StageAnalysis typing ← msl_typing.analyze_stage(prog.tree, schema, decoded)
+    let msl_bindings.StageContext ctx ← msl_bindings.build_stage_context(prog, stage, schema, typing.used_scratch, typing.needs_fault)
+    mut msl_writer.Emitter em ← msl_writer.new_emitter(prog.tree, decoded, ctx, typing)
+    em.lines.append(kernel_signature(entry_name, ctx.kernel_params))
 
-    for from ctx.kernel_params let p { all_params.append("    §"(p)) }
+    if prog.determinism ≡ "Deterministic" { em.line("#pragma clang fp contract(off)") }
 
-    all_params.append("    uint3 kir_tid [[thread_position_in_threadgroup]]")
-    all_params.append("    uint3 kir_gid [[threadgroup_position_in_grid]]")
-    all_params.append("    uint3 kir_gsz [[threads_per_threadgroup]]")
-    mut list<string> lines ← ["kernel void §(\n§)\n{"(entry_name, all_params.join(",\n"))]
+    emit_private_arrays(mut em, stage.work.private_arrays)
 
-    if prog.determinism ≡ "Deterministic" { lines.append("    #pragma clang fp contract(off)") }
+    for from decoded.roots let stmt_id { emit_stmt(mut em, stmt_id) }
 
-    emit_private_arrays(prog.tree, stage.work.private_arrays, ctx, mut lines)
-    mut _ st ← msl_policy.EmitState { pre_stmts ← empty, helpers ← empty, next_tmp ← 0 }
-
-    for from decoded.roots let stmt_id { emit_stmt(prog.tree, decoded, stmt_id, ctx, typing, 1, mut st, mut lines) }
-
-    lines.append("}\n")
+    em.lines.append("}\n")
     let _ spec ← record.StageSpec { entry ← entry_name, bindings ← ctx.bindings, no_buffer_reads ← checker.stage_has_no_buffer_reads(decoded) }
-    let list<msl_helpers.HelperBlock> helpers ← collect_helpers(ctx.record_helpers, st.helpers)
-    return PrintedStage { entry ← entry_name, msl_body ← lines.join("\n"), spec ← spec, helpers ← helpers }
+    let list<msl_helpers.HelperBlock> helpers ← msl_helpers.collect_standard_helpers(ctx.record_helpers, em.helpers)
+    return PrintedStage { entry ← entry_name, msl_body ← em.lines.join("\n"), spec ← spec, helpers ← helpers }
 }

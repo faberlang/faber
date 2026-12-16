@@ -1,7 +1,3 @@
-+++ toml
-locale = "en"
-
-+++ faber
 # External emitter protocol v1 helpers for `faber-emit-metal`.
 #
 # Public import: import from "./protocol" let protocol

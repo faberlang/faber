@@ -1,0 +1,110 @@
+# Stateful MSL stage writer (`Emitter`) shared across expression, policy, and statement lowering.
+#
+# Public import: import from "./msl_writer" let msl_writer
+# Depends on: norma:sexp, norma:kir/body, ./protocol, ./msl_types, ./msl_bindings, ./msl_typing
+#
+# Bundles immutable stage inputs (`tree`, `decoded`, `ctx`, `typing`) together
+# with mutable emission buffers (`lines`, `pre_stmts`, `helpers`, `depth`, `next_tmp`)
+# so lowering functions take `mut Emitter` instead of 6–8 positional arguments.
+import from "norma:sexp" let sexp
+import from "norma:kir/body" let body
+import from "./protocol" let protocol
+import from "./msl_types" let msl_types
+import from "./msl_bindings" let msl_bindings
+import from "./msl_typing" let msl_typing
+
+const string FAULT_ARITH_CODE = "2147483650u"
+
+@ public
+class Emitter {
+    let sexp.Tree tree
+    let body.Body decoded
+    let msl_bindings.StageContext ctx
+    let msl_typing.StageAnalysis typing
+    mut list<string> lines
+    mut list<string> pre_stmts
+    mut map<string, bool> helpers
+    mut int depth
+    mut int next_tmp
+
+    fn pad() → string {
+        mut list<string> out ← empty
+
+        for range 0 ‥ self.depth let ? { out.append("    ") }
+
+        return out.join("")
+    }
+
+    fn tmp() → string {
+        let int id ← self.next_tmp
+        self.next_tmp ← id + 1
+        return "kir_t§"(id)
+    }
+
+    fn need(string key) → void { self.helpers.put(key, true) }
+
+    fn line(string text) → void { self.lines.append("§{pad}§{text}"(pad: self.pad(), text: text)) }
+
+    fn pre(string text) → void { self.pre_stmts.append("§{pad}§{text}"(pad: self.pad(), text: text)) }
+
+    fn flush_pre() → void {
+        for from self.pre_stmts let stmt { self.lines.append(stmt) }
+
+        self.pre_stmts ← empty
+    }
+
+    fn fault_guard(string cond) → void {
+        self.need("fault_write")
+        self.pre("if (§) {"(cond))
+        self.pre("    const uint kir_f_want = kir_gid.x * kir_gsz.x + kir_tid.x + 1u;")
+        self.pre("    kir_fault_write(kir_fault, kir_f_want, §, 0ul);"(FAULT_ARITH_CODE))
+        self.pre("    return;")
+        self.pre("}")
+    }
+
+    fn fault_now(string code_expr, string detail_expr) → void {
+        self.need("fault_write")
+        self.line("{")
+        self.line("    const uint kir_f_want = kir_gid.x * kir_gsz.x + kir_tid.x + 1u;")
+        self.line("    kir_fault_write(kir_fault, kir_f_want, §{code}, §{detail});"(code: code_expr, detail: detail_expr))
+        self.line("    return;")
+        self.line("}")
+    }
+
+    fn node(int id) → body.Node ∴ self.decoded.nodes[id]
+
+    fn node_type(int id) → msl_types.ValueType ∴ self.typing.node_types[id]
+
+    fn place_ident(body.Node place) → string ⇥ protocol.EmitError {
+        switch place.kind {
+            case "Buffer" ∴ msl_types.buffer_ident(place.text)
+            case "Private" ∴ msl_types.private_ident(place.text)
+            case "Scratch" ∴ msl_types.scratch_ident(place.text)
+            default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← place.kind, message ← "metal printer: memory place `§` is not implemented yet"(place.kind) } }
+        }
+    }
+
+    fn place_index(body.Node place, string raw_idx) → string {
+        if place.kind ≢ "Buffer" ∴ raw_idx
+
+        if self.ctx.wide_buffers.has(place.text) ∴ "static_cast<ulong>(§)"(raw_idx)
+
+        return "static_cast<uint>(§)"(raw_idx)
+    }
+
+    fn size_expr(int size_node) → string ⇥ protocol.EmitError {
+        return msl_bindings.emit_size_expr(self.tree, size_node, self.ctx, mut self.helpers)
+    }
+}
+
+@ public
+fn new_emitter(sexp.Tree tree, body.Body decoded, msl_bindings.StageContext ctx, msl_typing.StageAnalysis typing) → Emitter {
+    return Emitter { tree ← tree, decoded ← decoded, ctx ← ctx, typing ← typing, lines ← empty, pre_stmts ← empty, helpers ← empty, depth ← 1, next_tmp ← 0 }
+}
+
+@ public
+fn vector_aligned(body.Node node, string elem_scalar) → bool {
+    let int lanes ← when node.width ≡ "W2" then 2 else 4
+    let int need_bytes ← msl_types.scalar_size_bytes(elem_scalar) * lanes
+    return node.align ≡ "Bytes" and node.align_bytes ≽ need_bytes
+}

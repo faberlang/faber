@@ -1,12 +1,12 @@
-+++ toml
-locale = "en"
-
-+++ faber
-# Emitter-owned Metal binding slot layout, `ConstantsBlock` packing, and stage context.
+# Emitter-owned stage schema, Metal binding slot layout, and `ConstantsBlock` packing.
 #
 # Public import: import from "./msl_bindings" let msl_bindings
 # Depends on: norma:sexp, norma:kir/program, norma:kir/record, ./protocol,
 #             ./msl_types, ./msl_helpers
+#
+# `decode_stage_schema` decodes stage parameters, record fields, private arrays,
+# and scratch declarations once so both type analysis and Metal slot binding
+# share a single source of truth.
 import from "norma:sexp" let sexp
 import from "norma:kir/program" let program
 import from "norma:kir/record" let record
@@ -21,6 +21,15 @@ class FieldLayout {
 }
 
 @ public
+class StageSchema {
+    let map<string, msl_types.ValueType> buffers
+    let map<string, msl_types.ValueType> scalars
+    let map<string, FieldLayout> record_fields
+    let map<string, msl_types.ValueType> privates
+    let map<string, msl_types.ValueType> scratches
+}
+
+@ public
 class StageContext {
     let string tier
     let string determinism
@@ -29,16 +38,12 @@ class StageContext {
     let list<string> kernel_params
     let list<record.Binding> bindings
     let list<msl_helpers.HelperBlock> record_helpers
-    let map<string, msl_types.ValueType> buffer_elems
-    let map<string, msl_types.ValueType> scratch_elems
-    let map<string, msl_types.ValueType> private_elems
+    let StageSchema schema
     let map<string, bool> wide_buffers
     let map<string, int> extent_offsets
     let map<string, int> scalar_offsets
-    let map<string, string> scalar_types
     let map<string, int> window_offsets
     let map<string, int> slab_offsets
-    let map<string, FieldLayout> record_fields
 }
 
 class ConstantsLayout {
@@ -46,31 +51,132 @@ class ConstantsLayout {
     let record.ConstantsBlock block
     let map<string, int> extent_offsets
     let map<string, int> scalar_offsets
-    let map<string, string> scalar_types
     let map<string, int> window_offsets
     let map<string, int> slab_offsets
 }
 
-fn align_up(int offset, int align) → int {
-    let int rem ← offset % align
+class SlotBuilder {
+    let sexp.Tree tree
+    let StageSchema schema
+    mut int next_slot
+    mut bool bound_consts
+    mut list<string> kernel_params
+    mut list<record.Binding> bindings
+    mut map<string, bool> seen_records
+    mut list<msl_helpers.HelperBlock> record_helpers
 
-    if rem ≡ 0 ∴ offset
+    fn ensure_record(msl_types.ValueType vt) → void ⇥ protocol.EmitError {
+        if vt.kind ≢ "Record" { return }
 
-    return offset + (align - rem)
+        let string sname ← msl_types.record_struct_ident(vt.record_name)
+
+        if self.seen_records.has(sname) { return }
+
+        self.seen_records.put(sname, true)
+        let string code ← msl_types.render_record_struct(self.tree, vt.type_node)
+        self.record_helpers.append(msl_helpers.record_helper(sname, code))
+    }
+
+    fn bind_buffer(program.Param p) → void ⇥ protocol.EmitError {
+        let msl_types.ValueType vt ← self.schema.buffers.get(p.name) coalesce msl_types.scalar_type("")
+        self.ensure_record(vt)
+        let string elem_msl ← msl_types.msl_value_type(vt)
+        let string qual ← when p.access ≡ "Read" then "device const " else "device "
+        self.kernel_params.append("§{qual}§{ty}* §{ident} [[buffer(§{slot})]]"(qual: qual, ty: elem_msl, ident: msl_types.buffer_ident(p.name), slot: self.next_slot))
+        self.bindings.append(record.binding_buffer(self.next_slot, p))
+        self.next_slot ← self.next_slot + 1
+    }
+
+    fn bind_constants_once(ConstantsLayout consts, string const_ident) → void {
+        if ¬ consts.has_block or self.bound_consts { return }
+
+        self.kernel_params.append("constant uint2* §{ident} [[buffer(§{slot})]]"(ident: const_ident, slot: self.next_slot))
+        self.bindings.append(record.binding_constants(self.next_slot, consts.block))
+        self.bound_consts ← true
+        self.next_slot ← self.next_slot + 1
+    }
+
+    fn bind_record_scalar(program.Param p) → void {
+        self.kernel_params.append("constant uchar* §{ident} [[buffer(§{slot})]]"(ident: msl_types.record_param_ident(p.name), slot: self.next_slot))
+        self.bindings.append(record.binding_record_scalar(self.next_slot, p))
+        self.next_slot ← self.next_slot + 1
+    }
+
+    fn bind_scratch(program.Scratch sc) → void ⇥ protocol.EmitError {
+        let msl_types.ValueType vt ← self.schema.scratches.get(sc.name) coalesce msl_types.scalar_type("")
+        self.ensure_record(vt)
+        let string elem_msl ← msl_types.msl_value_type(vt)
+        self.kernel_params.append("device §{ty}* §{ident} [[buffer(§{slot})]]"(ty: elem_msl, ident: msl_types.scratch_ident(sc.name), slot: self.next_slot))
+        self.bindings.append(record.binding_scratch(self.next_slot, sc.name))
+        self.next_slot ← self.next_slot + 1
+    }
+
+    fn bind_fault_record() → void {
+        self.kernel_params.append("device atomic_uint* kir_fault [[buffer(§)]]"(self.next_slot))
+        self.bindings.append(record.binding_fault_record(self.next_slot))
+        self.next_slot ← self.next_slot + 1
+    }
 }
 
-fn is_folded_param(sexp.Tree tree, program.Param p) → bool ⇥ protocol.EmitError {
-    switch p.kind {
-        case "Constants" ∴ true
-        case "Range" ∴ true
-        case "SlabOrigin" ∴ true
-        case "Extent" ∴ true
-        case "Scalar" {
-            let msl_types.ValueType vt ← msl_types.decode_value_type(tree, p.type_node)
-            return vt.kind ≡ "Scalar"
-        }
-        default ∴ false
+fn align_up(int offset, int align) → int {
+    let int rem ← offset % align
+    return when rem ≡ 0 then offset else offset + (align - rem)
+}
+
+fn decode_buffer_elem(sexp.Tree tree, int elem_node) → msl_types.ValueType ⇥ protocol.EmitError {
+    mut _ elem ← program.ElementType { kind ← "", type_node ← -1, bits ← 0, block ← 0 }
+
+    do { elem ← program.decode_element(tree, elem_node) }
+    catch err {
+        let _ ? ← err
+        throw variant Refusal { category ← "kir", issue ← "metal_invalid_elem", shape ← "ElemType", message ← "failed to decode buffer element type" }
     }
+
+    require elem.kind ≡ "Value" throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← elem.kind, message ← "metal printer: packed buffer elements are not implemented yet" }
+    return msl_types.decode_value_type(tree, elem.type_node)
+}
+
+fn decode_record_fields(sexp.Tree tree, string param_name, int type_node, mut map<string, FieldLayout> out) → void ⇥ protocol.EmitError {
+    mut _ info ← program.TypeInfo { kind ← "", scalar ← "", width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
+
+    do { info ← program.decode_type(tree, type_node) }
+    catch err {
+        let _ ? ← err
+        throw variant Refusal { category ← "kir", issue ← "metal_invalid_type", shape ← "Record", message ← "failed to decode record scalar parameter" }
+    }
+
+    for from info.fields let field {
+        let msl_types.ValueType fvt ← msl_types.decode_value_type(tree, field.type_node)
+        out.put("§{p}.§{f}"(p: param_name, f: field.name), FieldLayout { offset ← field.offset, value_type ← fvt })
+    }
+}
+
+@ public
+fn decode_stage_schema(program.Program prog, program.Stage stage) → StageSchema ⇥ protocol.EmitError {
+    mut map<string, msl_types.ValueType> buffers ← empty
+    mut map<string, msl_types.ValueType> scalars ← empty
+    mut map<string, FieldLayout> record_fields ← empty
+    mut map<string, msl_types.ValueType> privates ← empty
+    mut map<string, msl_types.ValueType> scratches ← empty
+
+    for from stage.work.params let p {
+        if p.kind ≡ "Buffer" { buffers.put(p.name, decode_buffer_elem(prog.tree, p.type_node)) }
+        elif p.kind ≡ "Scalar" {
+            let msl_types.ValueType vt ← msl_types.decode_value_type(prog.tree, p.type_node)
+
+            if vt.kind ≡ "Record" { decode_record_fields(prog.tree, p.name, p.type_node, mut record_fields) }
+            else {
+                require vt.kind ≡ "Scalar" throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← vt.kind, message ← "metal printer: scalar parameter type `§` is not implemented"(vt.kind) }
+                scalars.put(p.name, vt)
+            }
+        }
+    }
+
+    for from stage.work.private_arrays let arr { privates.put(arr.name, msl_types.decode_value_type(prog.tree, arr.type_node)) }
+
+    for from prog.scratch let sc { scratches.put(sc.name, msl_types.decode_value_type(prog.tree, sc.type_node)) }
+
+    return StageSchema { buffers ← buffers, scalars ← scalars, record_fields ← record_fields, privates ← privates, scratches ← scratches }
 }
 
 fn find_constants_block_name(list<program.Param> params) → string {
@@ -108,11 +214,10 @@ fn place_constants_slots(list<program.Param> params, mut list<record.ConstantEnt
     return size
 }
 
-fn layout_constants_block(sexp.Tree tree, list<program.Param> params) → ConstantsLayout ⇥ protocol.EmitError {
+fn layout_constants_block(list<program.Param> params, StageSchema schema) → ConstantsLayout {
     mut list<record.ConstantEntry> entries ← empty
     mut map<string, int> extent_offsets ← empty
     mut map<string, int> scalar_offsets ← empty
-    mut map<string, string> scalar_types ← empty
     mut map<string, int> window_offsets ← empty
     mut map<string, int> slab_offsets ← empty
     mut int size ← place_constants_slots(params, mut entries, mut window_offsets, mut slab_offsets)
@@ -138,14 +243,12 @@ fn layout_constants_block(sexp.Tree tree, list<program.Param> params) → Consta
                 size ← off + 4
             }
             case "Scalar" {
-                let msl_types.ValueType vt ← msl_types.decode_value_type(tree, p.type_node)
-
-                if vt.kind ≡ "Scalar" {
+                if schema.scalars.has(p.name) {
+                    let msl_types.ValueType vt ← schema.scalars.get(p.name) coalesce msl_types.scalar_type("")
                     let int sz ← msl_types.scalar_size_bytes(vt.scalar)
                     let int off ← align_up(size, sz)
                     entries.append(record.ConstantEntry { offset ← off, value ← record.constant_scalar(p.name, vt.scalar) })
                     scalar_offsets.put(p.name, off)
-                    scalar_types.put(p.name, vt.scalar)
                     size ← off + sz
                 }
             }
@@ -155,92 +258,14 @@ fn layout_constants_block(sexp.Tree tree, list<program.Param> params) → Consta
 
     let bool has_block ← entries.length() ≻ 0
     let int aligned_size ← when has_block then align_up(size, 8) else 0
-    let string block_name ← find_constants_block_name(params)
-    let _ block ← record.ConstantsBlock { name ← block_name, entries ← entries, size ← aligned_size }
-    return ConstantsLayout { has_block ← has_block, block ← block, extent_offsets ← extent_offsets, scalar_offsets ← scalar_offsets, scalar_types ← scalar_types, window_offsets ← window_offsets, slab_offsets ← slab_offsets }
-}
-
-fn decode_buffer_elem_type(sexp.Tree tree, int elem_node) → msl_types.ValueType ⇥ protocol.EmitError {
-    mut _ elem ← program.ElementType { kind ← "", type_node ← -1, bits ← 0, block ← 0 }
-
-    do { elem ← program.decode_element(tree, elem_node) }
-    catch err {
-        let _ ? ← err
-        throw variant Refusal { category ← "kir", issue ← "metal_invalid_elem", shape ← "ElemType", message ← "failed to decode buffer element type" }
-    }
-
-    require elem.kind ≡ "Value" throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← elem.kind, message ← "metal printer: packed buffer elements are not implemented yet" }
-    return msl_types.decode_value_type(tree, elem.type_node)
-}
-
-fn register_record_helper(sexp.Tree tree, msl_types.ValueType vt, mut map<string, bool> seen_records, mut list<msl_helpers.HelperBlock> helpers) → void ⇥ protocol.EmitError {
-    if vt.kind ≢ "Record" { return }
-
-    let string sname ← msl_types.record_struct_ident(vt.record_name)
-
-    if seen_records.has(sname) { return }
-
-    seen_records.put(sname, true)
-    let string code ← msl_types.render_record_struct(tree, vt.type_node)
-    helpers.append(msl_helpers.record_helper(sname, code))
-}
-
-fn register_record_param_fields(sexp.Tree tree, string param_name, int type_node, mut map<string, FieldLayout> out) → void ⇥ protocol.EmitError {
-    mut _ info ← program.TypeInfo { kind ← "", scalar ← "", width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
-
-    do { info ← program.decode_type(tree, type_node) }
-    catch err {
-        let _ ? ← err
-        throw variant Refusal { category ← "kir", issue ← "metal_invalid_type", shape ← "Record", message ← "failed to decode record scalar parameter" }
-    }
-
-    for from info.fields let field {
-        let msl_types.ValueType fvt ← msl_types.decode_value_type(tree, field.type_node)
-        let string key ← "§{p}.§{f}"(p: param_name, f: field.name)
-        out.put(key, FieldLayout { offset ← field.offset, value_type ← fvt })
-    }
+    let _ block ← record.ConstantsBlock { name ← find_constants_block_name(params), entries ← entries, size ← aligned_size }
+    return ConstantsLayout { has_block ← has_block, block ← block, extent_offsets ← extent_offsets, scalar_offsets ← scalar_offsets, window_offsets ← window_offsets, slab_offsets ← slab_offsets }
 }
 
 fn check_fault_launch_1d(program.Launch launch) → void ⇥ protocol.EmitError {
     let bool wg_ok ← launch.workgroup[1].kind ≡ "Literal" and launch.workgroup[1].literal ≡ 1 and launch.workgroup[2].kind ≡ "Literal" and launch.workgroup[2].literal ≡ 1
     let bool grid_ok ← launch.grid[1].kind ≡ "Literal" and launch.grid[1].literal ≡ 1 and launch.grid[2].kind ≡ "Literal" and launch.grid[2].literal ≡ 1
     require wg_ok and grid_ok throw variant Refusal { category ← "unsupported", issue ← "metal_fault_multidim_launch", shape ← "Fault", message ← "metal printer: Fault requires a 1D launch (Y and Z extents must be 1)" }
-}
-
-fn bind_buffer_param(sexp.Tree tree, program.Param p, int slot, mut list<string> kernel_params, mut list<record.Binding> bindings, mut map<string, msl_types.ValueType> buffer_elems, mut map<string, bool> seen_records, mut list<msl_helpers.HelperBlock> record_helpers) → void ⇥ protocol.EmitError {
-    let msl_types.ValueType vt ← decode_buffer_elem_type(tree, p.type_node)
-    register_record_helper(tree, vt, mut seen_records, mut record_helpers)
-    let string elem_msl ← msl_types.msl_value_type(vt)
-    let string qual ← when p.access ≡ "Read" then "device const " else "device "
-    kernel_params.append("§{qual}§{ty}* §{ident} [[buffer(§{slot})]]"(qual: qual, ty: elem_msl, ident: msl_types.buffer_ident(p.name), slot: slot))
-    bindings.append(record.binding_buffer(slot, p))
-    buffer_elems.put(p.name, vt)
-}
-
-fn bind_scratch_entries(program.Program prog, map<string, bool> used_scratch, mut int slot, mut list<string> kernel_params, mut list<record.Binding> bindings, mut map<string, msl_types.ValueType> scratch_elems, mut map<string, bool> seen_records, mut list<msl_helpers.HelperBlock> record_helpers) → void ⇥ protocol.EmitError {
-    for from prog.scratch let sc {
-        if ¬ used_scratch.has(sc.name) { continue }
-
-        let msl_types.ValueType vt ← msl_types.decode_value_type(prog.tree, sc.type_node)
-        register_record_helper(prog.tree, vt, mut seen_records, mut record_helpers)
-        let string elem_msl ← msl_types.msl_value_type(vt)
-        kernel_params.append("device §{ty}* §{ident} [[buffer(§{slot})]]"(ty: elem_msl, ident: msl_types.scratch_ident(sc.name), slot: slot))
-        bindings.append(record.binding_scratch(slot, sc.name))
-        scratch_elems.put(sc.name, vt)
-        slot ← slot + 1
-    }
-}
-
-fn decode_private_elems(sexp.Tree tree, list<program.ArrayMetadata> privs, mut map<string, bool> seen_records, mut list<msl_helpers.HelperBlock> record_helpers) → map<string, msl_types.ValueType> ⇥ protocol.EmitError {
-    mut map<string, msl_types.ValueType> out ← empty
-
-    for from privs let arr {
-        let msl_types.ValueType vt ← msl_types.decode_value_type(tree, arr.type_node)
-        register_record_helper(tree, vt, mut seen_records, mut record_helpers)
-        out.put(arr.name, vt)
-    }
-
-    return out
 }
 
 fn wide_buffer_set(list<string> names) → map<string, bool> {
@@ -251,55 +276,44 @@ fn wide_buffer_set(list<string> names) → map<string, bool> {
     return out
 }
 
+fn is_folded_param(program.Param p, StageSchema schema) → bool {
+    switch p.kind {
+        case "Constants" ∴ true
+        case "Range" ∴ true
+        case "SlabOrigin" ∴ true
+        case "Extent" ∴ true
+        case "Scalar" ∴ schema.scalars.has(p.name)
+        default ∴ false
+    }
+}
+
 @ public
-fn build_stage_context(program.Program prog, program.Stage stage, map<string, bool> used_scratch, bool needs_fault) → StageContext ⇥ protocol.EmitError {
+fn build_stage_context(program.Program prog, program.Stage stage, StageSchema schema, map<string, bool> used_scratch, bool needs_fault) → StageContext ⇥ protocol.EmitError {
     if needs_fault { check_fault_launch_1d(stage.launch) }
 
-    let ConstantsLayout consts ← layout_constants_block(prog.tree, stage.work.params)
+    let ConstantsLayout consts ← layout_constants_block(stage.work.params, schema)
     let string const_ident ← msl_types.constants_ident(consts.block.name)
-    mut list<string> kernel_params ← empty
-    mut list<record.Binding> bindings ← empty
-    mut map<string, msl_types.ValueType> buffer_elems ← empty
-    mut map<string, msl_types.ValueType> scratch_elems ← empty
-    mut map<string, FieldLayout> record_fields ← empty
-    mut map<string, bool> seen_records ← empty
-    mut list<msl_helpers.HelperBlock> record_helpers ← empty
-    mut int slot ← 0
-    mut bool bound_consts ← false
+    mut _ builder ← SlotBuilder { tree ← prog.tree, schema ← schema, next_slot ← 0, bound_consts ← false, kernel_params ← empty, bindings ← empty, seen_records ← empty, record_helpers ← empty }
 
     for from stage.work.params let p {
-        if p.kind ≡ "Buffer" {
-            bind_buffer_param(prog.tree, p, slot, mut kernel_params, mut bindings, mut buffer_elems, mut seen_records, mut record_helpers)
-            slot ← slot + 1
-        }
-        elif is_folded_param(prog.tree, p) {
-            if consts.has_block and ¬ bound_consts {
-                kernel_params.append("constant uint2* §{ident} [[buffer(§{slot})]]"(ident: const_ident, slot: slot))
-                bindings.append(record.binding_constants(slot, consts.block))
-                bound_consts ← true
-                slot ← slot + 1
-            }
-        }
-        elif p.kind ≡ "Scalar" {
-            let msl_types.ValueType vt ← msl_types.decode_value_type(prog.tree, p.type_node)
-            require vt.kind ≡ "Record" throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← vt.kind, message ← "metal printer: scalar parameter type `§` is not implemented"(vt.kind) }
-            register_record_param_fields(prog.tree, p.name, p.type_node, mut record_fields)
-            kernel_params.append("constant uchar* §{ident} [[buffer(§{slot})]]"(ident: msl_types.record_param_ident(p.name), slot: slot))
-            bindings.append(record.binding_record_scalar(slot, p))
-            slot ← slot + 1
-        }
+        if p.kind ≡ "Buffer" { builder.bind_buffer(p) }
+        elif is_folded_param(p, schema) { builder.bind_constants_once(consts, const_ident) }
+        elif p.kind ≡ "Scalar" { builder.bind_record_scalar(p) }
         else { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← p.kind, message ← "metal printer: parameter kind `§` is not implemented"(p.kind) } }
     }
 
-    bind_scratch_entries(prog, used_scratch, mut slot, mut kernel_params, mut bindings, mut scratch_elems, mut seen_records, mut record_helpers)
-
-    if needs_fault {
-        kernel_params.append("device atomic_uint* kir_fault [[buffer(§)]]"(slot))
-        bindings.append(record.binding_fault_record(slot))
+    for from prog.scratch let sc {
+        if used_scratch.has(sc.name) { builder.bind_scratch(sc) }
     }
 
-    let map<string, msl_types.ValueType> private_elems ← decode_private_elems(prog.tree, stage.work.private_arrays, mut seen_records, mut record_helpers)
-    return StageContext { tier ← prog.tier, determinism ← prog.determinism, needs_fault ← needs_fault, constants_ident ← const_ident, kernel_params ← kernel_params, bindings ← bindings, record_helpers ← record_helpers, buffer_elems ← buffer_elems, scratch_elems ← scratch_elems, private_elems ← private_elems, wide_buffers ← wide_buffer_set(stage.wide_buffers), extent_offsets ← consts.extent_offsets, scalar_offsets ← consts.scalar_offsets, scalar_types ← consts.scalar_types, window_offsets ← consts.window_offsets, slab_offsets ← consts.slab_offsets, record_fields ← record_fields }
+    if needs_fault { builder.bind_fault_record() }
+
+    for from stage.work.private_arrays let arr {
+        let msl_types.ValueType vt ← schema.privates.get(arr.name) coalesce msl_types.scalar_type("")
+        builder.ensure_record(vt)
+    }
+
+    return StageContext { tier ← prog.tier, determinism ← prog.determinism, needs_fault ← needs_fault, constants_ident ← const_ident, kernel_params ← builder.kernel_params, bindings ← builder.bindings, record_helpers ← builder.record_helpers, schema ← schema, wide_buffers ← wide_buffer_set(stage.wide_buffers), extent_offsets ← consts.extent_offsets, scalar_offsets ← consts.scalar_offsets, window_offsets ← consts.window_offsets, slab_offsets ← consts.slab_offsets }
 }
 
 @ public

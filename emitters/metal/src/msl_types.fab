@@ -1,7 +1,3 @@
-+++ toml
-locale = "en"
-
-+++ faber
 # KIR type, identifier, literal, and record-layout helpers for MSL emission.
 #
 # Public import: import from "./msl_types" let msl_types

@@ -1,19 +1,13 @@
-+++ toml
-locale = "en"
-
-+++ faber
 # Numeric store-policy and conversion lowering for `faber-emit-metal`.
 #
 # Public import: import from "./msl_policy" let msl_policy
-# Depends on: ./protocol, ./msl_types
+# Depends on: ./protocol, ./msl_types, ./msl_writer
 #
 # Implements Plain, Wrapping, Saturating, Trapping, and Ranged integer/float
-# conversions and stores, emitting stop-gate `kir_fault_write` guards when
-# a Trapping policy detects an out-of-range or non-finite value.
+# conversions and stores via small MSL clamp/range helpers and `Emitter.fault_guard`.
 import from "./protocol" let protocol
 import from "./msl_types" let msl_types
-
-const string FAULT_ARITH_CODE = "2147483650u"
+import from "./msl_writer" let msl_writer
 
 @ public
 class PolicySpec {
@@ -25,27 +19,11 @@ class PolicySpec {
 }
 
 @ public
-class EmitState {
-    mut list<string> pre_stmts
-    mut map<string, bool> helpers
-    mut int next_tmp
-}
-
-@ public
-fn fresh_tmp(mut EmitState st) → string {
-    let int id ← st.next_tmp
-    st.next_tmp ← id + 1
-    return "kir_t§"(id)
-}
-
-@ public
-fn emit_fault_guard(string pad, string cond, string code_expr, string detail_expr, mut EmitState st) → void {
-    st.helpers.put("fault_write", true)
-    st.pre_stmts.append("§{pad}if (§{cond}) {"(pad: pad, cond: cond))
-    st.pre_stmts.append("§    const uint kir_f_want = kir_gid.x * kir_gsz.x + kir_tid.x + 1u;"(pad))
-    st.pre_stmts.append("§{pad}    kir_fault_write(kir_fault, kir_f_want, §{code}, §{detail});"(pad: pad, code: code_expr, detail: detail_expr))
-    st.pre_stmts.append("§    return;"(pad))
-    st.pre_stmts.append("§}"(pad))
+class ConvertRequest {
+    let string val
+    let string src_ty
+    let string dst_ty
+    let PolicySpec policy
 }
 
 fn bound_literal(string raw, bool unsigned_dst) → string {
@@ -57,171 +35,141 @@ fn bound_literal(string raw, bool unsigned_dst) → string {
 }
 
 fn effective_lo(string dst_ty, PolicySpec pol) → string {
-    if pol.ranged ∴ bound_literal(pol.lo, msl_types.is_unsigned_int(dst_ty))
-
-    return msl_types.int_min_literal(dst_ty)
+    return when pol.ranged then bound_literal(pol.lo, msl_types.is_unsigned_int(dst_ty)) else msl_types.int_min_literal(dst_ty)
 }
 
 fn effective_hi(string dst_ty, PolicySpec pol) → string {
-    if pol.ranged ∴ bound_literal(pol.hi, msl_types.is_unsigned_int(dst_ty))
-
-    return msl_types.int_max_literal(dst_ty)
+    return when pol.ranged then bound_literal(pol.hi, msl_types.is_unsigned_int(dst_ty)) else msl_types.int_max_literal(dst_ty)
 }
 
-fn convert_to_float(string val, string src_ty, string dst_ty, PolicySpec pol, string pad, mut EmitState st) → string ⇥ protocol.EmitError {
-    reject pol.kind ≡ "Wrapping" throw variant Refusal { category ← "unsupported", issue ← "metal_unsupported_float_wrapping", shape ← "Wrapping", message ← "metal printer: Wrapping policy is invalid for float destination" }
-    let string dst_msl ← msl_types.msl_scalar(dst_ty)
-    mut string converted ← val
+fn to_float(mut msl_writer.Emitter em, ConvertRequest req) → string ⇥ protocol.EmitError {
+    reject req.policy.kind ≡ "Wrapping" throw variant Refusal { category ← "unsupported", issue ← "metal_unsupported_float_wrapping", shape ← "Wrapping", message ← "metal printer: Wrapping policy is invalid for float destination" }
+    let string dst_msl ← msl_types.msl_scalar(req.dst_ty)
+    mut string converted ← req.val
 
-    if src_ty ≢ dst_ty {
-        if pol.rounding ≡ "TowardZero" and msl_types.is_int(src_ty) {
-            st.helpers.put("int_to_float_rtz", true)
-
-            if msl_types.is_signed_int(src_ty) { converted ← "kir_i64_to_f32_rtz(static_cast<long>(§))"(val) }
-            else { converted ← "kir_u64_to_f32_rtz(static_cast<ulong>(§))"(val) }
+    if req.src_ty ≢ req.dst_ty {
+        if req.policy.rounding ≡ "TowardZero" and msl_types.is_int(req.src_ty) {
+            em.need("int_to_float_rtz")
+            converted ← when msl_types.is_signed_int(req.src_ty) then "kir_i64_to_f32_rtz(static_cast<long>(§))"(req.val) else "kir_u64_to_f32_rtz(static_cast<ulong>(§))"(req.val)
         }
-        else { converted ← "static_cast<§{ty}>(§{v})"(ty: dst_msl, v: val) }
+        else { converted ← "static_cast<§{ty}>(§{v})"(ty: dst_msl, v: req.val) }
     }
 
-    if pol.kind ≢ "Trapping" ∴ converted
+    if req.policy.kind ≢ "Trapping" ∴ converted
 
-    let string tmp ← fresh_tmp(mut st)
-    st.pre_stmts.append("§{pad}const §{ty} §{tmp} = §{v};"(pad: pad, ty: dst_msl, tmp: tmp, v: converted))
-    emit_fault_guard(pad, "!isfinite(§)"(tmp), FAULT_ARITH_CODE, "0ul", mut st)
+    let string tmp ← em.tmp()
+    em.pre("const §{ty} §{tmp} = §{v};"(ty: dst_msl, tmp: tmp, v: converted))
+    em.fault_guard("!isfinite(§)"(tmp))
     return tmp
 }
 
-fn float_to_int(string val, string dst_ty, PolicySpec pol, string pad, mut EmitState st) → string ⇥ protocol.EmitError {
-    let string dst_msl ← msl_types.msl_scalar(dst_ty)
-    let bool dst_u ← msl_types.is_unsigned_int(dst_ty)
-    let string lo ← effective_lo(dst_ty, pol)
-    let string hi ← effective_hi(dst_ty, pol)
+fn float_to_int(mut msl_writer.Emitter em, ConvertRequest req) → string ⇥ protocol.EmitError {
+    let string dst_msl ← msl_types.msl_scalar(req.dst_ty)
+    let bool dst_u ← msl_types.is_unsigned_int(req.dst_ty)
+    let string lo ← effective_lo(req.dst_ty, req.policy)
+    let string hi ← effective_hi(req.dst_ty, req.policy)
 
-    switch pol.kind {
-        case "Plain" ∴ "static_cast<§{ty}>(trunc(§{v}))"(ty: dst_msl, v: val)
+    switch req.policy.kind {
+        case "Plain" ∴ "static_cast<§{ty}>(trunc(§{v}))"(ty: dst_msl, v: req.val)
         case "Saturating" {
-            st.helpers.put("float_to_int", true)
-
-            if dst_u ∴ "static_cast<§{ty}>(kir_f32_to_u64_sat(§{v}, §{lo}, §{hi}))"(ty: dst_msl, v: val, lo: lo, hi: hi)
-
-            return "static_cast<§{ty}>(kir_f32_to_i64_sat(§{v}, §{lo}, §{hi}))"(ty: dst_msl, v: val, lo: lo, hi: hi)
+            em.need("float_to_int")
+            let string helper ← when dst_u then "kir_f32_to_u64_sat" else "kir_f32_to_i64_sat"
+            return "static_cast<§{ty}>(§{fn}(§{v}, §{lo}, §{hi}))"(ty: dst_msl, fn: helper, v: req.val, lo: lo, hi: hi)
         }
         case "Trapping" {
-            st.helpers.put("float_to_int", true)
-            let string tmp ← fresh_tmp(mut st)
-            st.pre_stmts.append("§{pad}const float §{tmp} = §{v};"(pad: pad, tmp: tmp, v: val))
-            let string ok_call ← when dst_u then "kir_f32_fits_u64(§{tmp}, §{lo}, §{hi})"(tmp: tmp, lo: lo, hi: hi) else "kir_f32_fits_i64(§{tmp}, §{lo}, §{hi})"(tmp: tmp, lo: lo, hi: hi)
-            emit_fault_guard(pad, "!(§)"(ok_call), FAULT_ARITH_CODE, "0ul", mut st)
+            em.need("float_to_int")
+            let string tmp ← em.tmp()
+            em.pre("const float §{tmp} = §{v};"(tmp: tmp, v: req.val))
+            let string helper ← when dst_u then "kir_f32_fits_u64" else "kir_f32_fits_i64"
+            em.fault_guard("!§{fn}(§{tmp}, §{lo}, §{hi})"(fn: helper, tmp: tmp, lo: lo, hi: hi))
             return "static_cast<§{ty}>(trunc(§{tmp}))"(ty: dst_msl, tmp: tmp)
         }
         case "Wrapping" {
-            if ¬ pol.ranged ∴ "static_cast<§{ty}>(trunc(§{v}))"(ty: dst_msl, v: val)
+            if ¬ req.policy.ranged ∴ "static_cast<§{ty}>(trunc(§{v}))"(ty: dst_msl, v: req.val)
 
-            st.helpers.put("ranged_wrap", true)
-
-            if dst_u ∴ "static_cast<§{ty}>(kir_wrap_range_u64(static_cast<ulong>(trunc(§{v})), §{lo}, §{hi}))"(ty: dst_msl, v: val, lo: lo, hi: hi)
-
-            return "static_cast<§{ty}>(kir_wrap_range_i64(static_cast<long>(trunc(§{v})), §{lo}, §{hi}))"(ty: dst_msl, v: val, lo: lo, hi: hi)
+            em.need("ranged_wrap")
+            let string helper ← when dst_u then "kir_wrap_range_u64" else "kir_wrap_range_i64"
+            let string wide ← when dst_u then "ulong" else "long"
+            return "static_cast<§{ty}>(§{fn}(static_cast<§{w}>(trunc(§{v})), §{lo}, §{hi}))"(ty: dst_msl, fn: helper, w: wide, v: req.val, lo: lo, hi: hi)
         }
-        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← pol.kind, message ← "metal printer: policy `§` is not implemented"(pol.kind) } }
+        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← req.policy.kind, message ← "metal printer: policy `§` is not implemented"(req.policy.kind) } }
     }
 }
 
-fn int_wrap(string val, string src_ty, string dst_ty, PolicySpec pol, mut EmitState st) → string ⇥ protocol.EmitError {
-    let string dst_msl ← msl_types.msl_scalar(dst_ty)
+fn int_wrap(mut msl_writer.Emitter em, ConvertRequest req) → string ⇥ protocol.EmitError {
+    let string dst_msl ← msl_types.msl_scalar(req.dst_ty)
 
-    if ¬ pol.ranged {
-        let string u_msl ← msl_types.unsigned_msl_for_width(msl_types.scalar_bit_width(dst_ty))
-        return "as_type<§{dst}>(static_cast<§{u}>(§{v}))"(dst: dst_msl, u: u_msl, v: val)
+    if ¬ req.policy.ranged {
+        let string u_msl ← msl_types.unsigned_msl_for_width(msl_types.scalar_bit_width(req.dst_ty))
+        return "as_type<§{dst}>(static_cast<§{u}>(§{v}))"(dst: dst_msl, u: u_msl, v: req.val)
     }
 
-    st.helpers.put("ranged_wrap", true)
-    let bool dst_u ← msl_types.is_unsigned_int(dst_ty)
-    let string lo ← effective_lo(dst_ty, pol)
-    let string hi ← effective_hi(dst_ty, pol)
+    em.need("ranged_wrap")
+    let string lo ← effective_lo(req.dst_ty, req.policy)
+    let string hi ← effective_hi(req.dst_ty, req.policy)
 
-    if dst_u and msl_types.is_unsigned_int(src_ty) ∴ "static_cast<§{dst}>(kir_wrap_range_u64(static_cast<ulong>(§{v}), §{lo}, §{hi}))"(dst: dst_msl, v: val, lo: lo, hi: hi)
+    if msl_types.is_unsigned_int(req.dst_ty) and msl_types.is_unsigned_int(req.src_ty) {
+        return "static_cast<§{dst}>(kir_wrap_range_u64(static_cast<ulong>(§{v}), §{lo}, §{hi}))"(dst: dst_msl, v: req.val, lo: lo, hi: hi)
+    }
 
-    return "static_cast<§{dst}>(kir_wrap_range_i64(static_cast<long>(§{v}), static_cast<long>(§{lo}), static_cast<long>(§{hi})))"(dst: dst_msl, v: val, lo: lo, hi: hi)
+    return "static_cast<§{dst}>(kir_wrap_range_i64(static_cast<long>(§{v}), static_cast<long>(§{lo}), static_cast<long>(§{hi})))"(dst: dst_msl, v: req.val, lo: lo, hi: hi)
 }
 
-fn int_saturate(string val, string src_ty, string dst_ty, PolicySpec pol, string pad, mut EmitState st) → string ⇥ protocol.EmitError {
-    let string dst_msl ← msl_types.msl_scalar(dst_ty)
+fn sign_pair_helper(string prefix, string src_ty, string dst_ty) → string {
     let bool src_s ← msl_types.is_signed_int(src_ty)
     let bool dst_s ← msl_types.is_signed_int(dst_ty)
-    let string lo ← effective_lo(dst_ty, pol)
-    let string hi ← effective_hi(dst_ty, pol)
-    let string tmp ← fresh_tmp(mut st)
 
-    if src_s and dst_s {
-        st.pre_stmts.append("§{pad}const long §{tmp} = static_cast<long>(§{v});"(pad: pad, tmp: tmp, v: val))
-        return "static_cast<§{dst}>(§{t} < §{lo} ? §{lo} : (§{t} > §{hi} ? §{hi} : §{t}))"(dst: dst_msl, t: tmp, lo: lo, hi: hi)
-    }
+    if src_s and dst_s ∴ "§_i64"(prefix)
 
-    if ¬ src_s and ¬ dst_s {
-        st.pre_stmts.append("§{pad}const ulong §{tmp} = static_cast<ulong>(§{v});"(pad: pad, tmp: tmp, v: val))
-        return "static_cast<§{dst}>(§{t} < §{lo} ? §{lo} : (§{t} > §{hi} ? §{hi} : §{t}))"(dst: dst_msl, t: tmp, lo: lo, hi: hi)
-    }
+    if ¬ src_s and ¬ dst_s ∴ "§_u64"(prefix)
 
-    if src_s and ¬ dst_s {
-        st.pre_stmts.append("§{pad}const long §{tmp} = static_cast<long>(§{v});"(pad: pad, tmp: tmp, v: val))
-        return "static_cast<§{dst}>(§{t} < 0l ? §{lo} : (static_cast<ulong>(§{t}) < §{lo} ? §{lo} : (static_cast<ulong>(§{t}) > §{hi} ? §{hi} : static_cast<ulong>(§{t}))))"(dst: dst_msl, t: tmp, lo: lo, hi: hi)
-    }
+    if src_s ∴ "§_s2u"(prefix)
 
-    st.pre_stmts.append("§{pad}const ulong §{tmp} = static_cast<ulong>(§{v});"(pad: pad, tmp: tmp, v: val))
-    return "static_cast<§{dst}>((§{hi} < 0l || §{t} > static_cast<ulong>(§{hi})) ? §{hi} : (static_cast<long>(§{t}) < §{lo} ? §{lo} : static_cast<long>(§{t})))"(dst: dst_msl, t: tmp, lo: lo, hi: hi)
+    return "§_u2s"(prefix)
 }
 
-fn int_trap(string val, string src_ty, string dst_ty, PolicySpec pol, string pad, mut EmitState st) → string ⇥ protocol.EmitError {
-    let string dst_msl ← msl_types.msl_scalar(dst_ty)
-    let bool src_s ← msl_types.is_signed_int(src_ty)
-    let bool dst_s ← msl_types.is_signed_int(dst_ty)
-    let string lo ← effective_lo(dst_ty, pol)
-    let string hi ← effective_hi(dst_ty, pol)
-    let string tmp ← fresh_tmp(mut st)
+fn int_saturate(mut msl_writer.Emitter em, ConvertRequest req) → string ⇥ protocol.EmitError {
+    em.need("int_clamp")
+    let string dst_msl ← msl_types.msl_scalar(req.dst_ty)
+    let string src_wide ← when msl_types.is_signed_int(req.src_ty) then "long" else "ulong"
+    let string helper ← sign_pair_helper("kir_sat", req.src_ty, req.dst_ty)
+    let string lo ← effective_lo(req.dst_ty, req.policy)
+    let string hi ← effective_hi(req.dst_ty, req.policy)
+    return "static_cast<§{dst}>(§{fn}(static_cast<§{w}>(§{v}), §{lo}, §{hi}))"(dst: dst_msl, fn: helper, w: src_wide, v: req.val, lo: lo, hi: hi)
+}
 
-    if src_s and dst_s {
-        st.pre_stmts.append("§{pad}const long §{tmp} = static_cast<long>(§{v});"(pad: pad, tmp: tmp, v: val))
-        emit_fault_guard(pad, "(§{t} < §{lo}) || (§{t} > §{hi})"(t: tmp, lo: lo, hi: hi), FAULT_ARITH_CODE, "0ul", mut st)
-        return "static_cast<§{dst}>(§{t})"(dst: dst_msl, t: tmp)
-    }
-
-    if ¬ src_s and ¬ dst_s {
-        st.pre_stmts.append("§{pad}const ulong §{tmp} = static_cast<ulong>(§{v});"(pad: pad, tmp: tmp, v: val))
-        emit_fault_guard(pad, "(§{t} < §{lo}) || (§{t} > §{hi})"(t: tmp, lo: lo, hi: hi), FAULT_ARITH_CODE, "0ul", mut st)
-        return "static_cast<§{dst}>(§{t})"(dst: dst_msl, t: tmp)
-    }
-
-    if src_s and ¬ dst_s {
-        st.pre_stmts.append("§{pad}const long §{tmp} = static_cast<long>(§{v});"(pad: pad, tmp: tmp, v: val))
-        emit_fault_guard(pad, "(§{t} < 0l) || (static_cast<ulong>(§{t}) < §{lo}) || (static_cast<ulong>(§{t}) > §{hi})"(t: tmp, lo: lo, hi: hi), FAULT_ARITH_CODE, "0ul", mut st)
-        return "static_cast<§{dst}>(static_cast<ulong>(§{t}))"(dst: dst_msl, t: tmp)
-    }
-
-    st.pre_stmts.append("§{pad}const ulong §{tmp} = static_cast<ulong>(§{v});"(pad: pad, tmp: tmp, v: val))
-    emit_fault_guard(pad, "(§{hi} < 0l) || (§{t} > static_cast<ulong>(§{hi})) || (static_cast<long>(§{t}) < §{lo})"(t: tmp, lo: lo, hi: hi), FAULT_ARITH_CODE, "0ul", mut st)
-    return "static_cast<§{dst}>(static_cast<long>(§{t}))"(dst: dst_msl, t: tmp)
+fn int_trap(mut msl_writer.Emitter em, ConvertRequest req) → string ⇥ protocol.EmitError {
+    em.need("int_clamp")
+    let string dst_msl ← msl_types.msl_scalar(req.dst_ty)
+    let string src_wide ← when msl_types.is_signed_int(req.src_ty) then "long" else "ulong"
+    let string helper ← sign_pair_helper("kir_fits", req.src_ty, req.dst_ty)
+    let string lo ← effective_lo(req.dst_ty, req.policy)
+    let string hi ← effective_hi(req.dst_ty, req.policy)
+    let string tmp ← em.tmp()
+    em.pre("const §{w} §{tmp} = static_cast<§{w}>(§{v});"(w: src_wide, tmp: tmp, v: req.val))
+    em.fault_guard("!§{fn}(§{tmp}, §{lo}, §{hi})"(fn: helper, tmp: tmp, lo: lo, hi: hi))
+    return "static_cast<§{dst}>(§{tmp})"(dst: dst_msl, tmp: tmp)
 }
 
 @ public
-fn apply_policy(string val, string src_ty, string dst_ty, PolicySpec pol, string pad, mut EmitState st) → string ⇥ protocol.EmitError {
-    if msl_types.is_float(dst_ty) ∴ convert_to_float(val, src_ty, dst_ty, pol, pad, mut st)
+fn apply_policy(mut msl_writer.Emitter em, ConvertRequest req) → string ⇥ protocol.EmitError {
+    if msl_types.is_float(req.dst_ty) ∴ to_float(mut em, req)
 
-    if msl_types.is_bits(dst_ty) or dst_ty ≡ "Bool" {
-        let string dst_msl ← msl_types.msl_scalar(dst_ty)
-        return when src_ty ≡ dst_ty then val else "static_cast<§{ty}>(§{v})"(ty: dst_msl, v: val)
+    if msl_types.is_bits(req.dst_ty) or req.dst_ty ≡ "Bool" {
+        let string dst_msl ← msl_types.msl_scalar(req.dst_ty)
+        return when req.src_ty ≡ req.dst_ty then req.val else "static_cast<§{ty}>(§{v})"(ty: dst_msl, v: req.val)
     }
 
-    if msl_types.is_float(src_ty) ∴ float_to_int(val, dst_ty, pol, pad, mut st)
+    if msl_types.is_float(req.src_ty) ∴ float_to_int(mut em, req)
 
-    switch pol.kind {
+    switch req.policy.kind {
         case "Plain" {
-            let string dst_msl ← msl_types.msl_scalar(dst_ty)
-            return when src_ty ≡ dst_ty then val else "static_cast<§{ty}>(§{v})"(ty: dst_msl, v: val)
+            let string dst_msl ← msl_types.msl_scalar(req.dst_ty)
+            return when req.src_ty ≡ req.dst_ty then req.val else "static_cast<§{ty}>(§{v})"(ty: dst_msl, v: req.val)
         }
-        case "Wrapping" ∴ int_wrap(val, src_ty, dst_ty, pol, mut st)
-        case "Saturating" ∴ int_saturate(val, src_ty, dst_ty, pol, pad, mut st)
-        case "Trapping" ∴ int_trap(val, src_ty, dst_ty, pol, pad, mut st)
-        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← pol.kind, message ← "metal printer: policy `§` is not implemented"(pol.kind) } }
+        case "Wrapping" ∴ int_wrap(mut em, req)
+        case "Saturating" ∴ int_saturate(mut em, req)
+        case "Trapping" ∴ int_trap(mut em, req)
+        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← req.policy.kind, message ← "metal printer: policy `§` is not implemented"(req.policy.kind) } }
     }
 }
