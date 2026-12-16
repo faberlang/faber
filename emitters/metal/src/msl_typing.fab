@@ -377,7 +377,25 @@ class TypeChecker {
         return 256
     }
 
-    fn is_ordered_fold(body.FoldMeta meta, string val_sc) → bool {
+    fn is_pow2(int n) → bool {
+        if n ≼ 0 {
+            return false
+        }
+
+        mut int v ← n
+
+        for ∞ while v ≻ 1 {
+            if v % 2 ≢ 0 {
+                return false
+            }
+
+            v ← v / 2
+        }
+
+        return true
+    }
+
+    fn carries_fold_index(body.FoldMeta meta, string val_sc) → bool {
         if meta.op ≡ "ArgMax" or meta.op ≡ "ArgMin" {
             return true
         }
@@ -386,7 +404,41 @@ class TypeChecker {
             return false
         }
 
-        return msl_types.is_int(val_sc) or self.determinism ≡ "Deterministic"
+        return msl_types.is_float(val_sc) and self.determinism ≡ "Deterministic"
+    }
+
+    fn record_fold_shared(string msl_ty, int slots) → void {
+        if slots ≼ 0 {
+            return
+        }
+
+        if ¬ self.fold_shared_max.has(msl_ty) {
+            self.fold_shared_types.append(msl_ty)
+            self.fold_shared_max.put(msl_ty, slots)
+        }
+        elif slots ≻ self.fold_shared_max.get(msl_ty) ⁇ 0 {
+            self.fold_shared_max.put(msl_ty, slots)
+        }
+    }
+
+    fn is_fast_wg_fold(int p) → bool {
+        if self.wg_x ≺ 32 or ¬ self.is_pow2(self.wg_x) {
+            return false
+        }
+
+        return self.is_pow2(p) and p ≽ self.wg_x and p / self.wg_x ≼ 16
+    }
+
+    fn note_bool_fold_shared(int p) → void {
+        if self.wg_x ≽ 32 and self.wg_x ≼ 1024 and self.is_pow2(self.wg_x) {
+            if self.wg_x ≻ 32 {
+                self.record_fold_shared("bool", self.wg_x / 32)
+            }
+
+            return
+        }
+
+        self.record_fold_shared("uint", p)
     }
 
     fn note_fold_shared(body.FoldMeta meta, string val_sc) → void ⇥ protocol.EmitError {
@@ -395,19 +447,23 @@ class TypeChecker {
         }
 
         let int p ← self.resolve_fold_partials(meta)
-        let bool is_bool_op ← meta.op ≡ "All" or meta.op ≡ "Any"
-        let string msl_ty ← when is_bool_op then "uint" else msl_types.msl_scalar(val_sc)
 
-        if ¬ self.fold_shared_max.has(msl_ty) {
-            self.fold_shared_types.append(msl_ty)
-            self.fold_shared_max.put(msl_ty, p)
-        }
-        elif p ≻ self.fold_shared_max.get(msl_ty) ⁇ 0 {
-            self.fold_shared_max.put(msl_ty, p)
+        if meta.op ≡ "All" or meta.op ≡ "Any" {
+            self.note_bool_fold_shared(p)
+            return
         }
 
-        if self.is_ordered_fold(meta, val_sc) and p ≻ self.fold_index_max {
-            self.fold_index_max ← p
+        let bool fast_wg ← self.is_fast_wg_fold(p)
+
+        if fast_wg and self.wg_x ≡ 32 {
+            return
+        }
+
+        let int slots ← when fast_wg then self.wg_x else p
+        self.record_fold_shared(msl_types.msl_scalar(val_sc), slots)
+
+        if self.carries_fold_index(meta, val_sc) and slots ≻ self.fold_index_max {
+            self.fold_index_max ← slots
         }
     }
 

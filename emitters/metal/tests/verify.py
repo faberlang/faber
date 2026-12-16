@@ -1320,8 +1320,97 @@ def verify_cooperative_folds_scans_atomics(generated_units: list[tuple[str, str]
         "KIR_HELPER_OUTRANKS_MIN",
         "KIR_HELPER_SIMD_SHUFFLE64",
         "KIR_HELPER_ATOMIC_FLOAT",
+        "simd_all(",
+        "if (!",
+        "kir_fold_v_float[kir_tid.x + 32u]",
     ):
         assert snippet in msl, f"missing {snippet!r} in coop_full MSL"
+
+    # Dedicated PR 3 fold fast-path tests:
+    # 1. Target-order subgroup f32 Sum -> simd_sum
+    # 2. Workgroup bool All (wg=256) -> compact threadgroup bool[8] + simd_all + early break
+    # 3. Workgroup Defined(partials=512, wg=256) -> unrolled registers fN_v0/fN_v1, TG[256], fused step-32
+    # 4. Workgroup integer non-arg Max (I64) -> zero kir_fold_i index array
+    fold_opt_env = build_kernel_envelope(
+        prog_name="fold_opts",
+        stage_name="fold_opts",
+        domain="Cooperative",
+        determinism="Bounded",
+        workgroup=(256, 1, 1),
+        params=[
+            param_buf("in_f", ty_scalar("F32"), "Read"),
+            param_buf("in_i64", ty_scalar("I64"), "Read"),
+            param_buf("out_f", ty_scalar("F32"), "Write"),
+            param_buf("out_i64", ty_scalar("I64"), "Write"),
+            param_buf("out_b", ty_scalar("Bool"), "Write"),
+        ],
+        body=[
+            s_var(
+                "Fold",
+                s_obj(
+                    ("op", s_str("Sum")),
+                    ("ty", s_str("F32")),
+                    ("domain", s_obj(("count", s_var("Literal", s_num(128))), ("index", s_num(0)), ("elem", expr_load(place_buf("in_f", expr_var(0)))))),
+                    ("scope", s_str("Subgroup")),
+                    ("order", s_str("Target")),
+                    ("result", s_num(1)),
+                ),
+            ),
+            s_var(
+                "Fold",
+                s_obj(
+                    ("op", s_str("All")),
+                    ("ty", s_str("Bool")),
+                    ("domain", s_obj(("count", s_var("Literal", s_num(512))), ("index", s_num(2)), ("elem", s_var("Compare", s_arr(s_str("Gt"), expr_load(place_buf("in_f", expr_var(2))), expr_const_f32_bits(0)))))),
+                    ("scope", s_str("Workgroup")),
+                    ("order", s_str("Target")),
+                    ("result", s_num(3)),
+                ),
+            ),
+            s_var(
+                "Fold",
+                s_obj(
+                    ("op", s_str("Sum")),
+                    ("ty", s_str("F32")),
+                    ("domain", s_obj(("count", s_var("Literal", s_num(1024))), ("index", s_num(4)), ("elem", expr_load(place_buf("in_f", expr_var(4)))))),
+                    ("scope", s_str("Workgroup")),
+                    ("order", s_var("Defined", s_obj(("partials", s_num(512)), ("tree", "(null)"), ("grid", "(null)")))),
+                    ("result", s_num(5)),
+                ),
+            ),
+            s_var(
+                "Fold",
+                s_obj(
+                    ("op", s_str("Max")),
+                    ("ty", s_str("I64")),
+                    ("domain", s_obj(("count", s_var("Literal", s_num(512))), ("index", s_num(6)), ("elem", expr_load(place_buf("in_i64", expr_var(6)))))),
+                    ("scope", s_str("Workgroup")),
+                    ("order", s_var("Defined", s_obj(("partials", s_num(256)), ("tree", "(null)"), ("grid", "(null)")))),
+                    ("result", s_num(7)),
+                ),
+            ),
+            stmt_store(place_buf("out_f", tid), s_var("Arith", s_arr(s_str("Add"), expr_var(1), expr_var(5)))),
+            stmt_store(place_buf("out_i64", tid), expr_var(7)),
+            stmt_store(place_buf("out_b", tid), expr_var(3)),
+        ],
+    )
+    fold_opt_msl = run_plugin("emit", stdin_bytes=make_batch_doc([fold_opt_env])).stdout.decode("utf-8")
+    generated_units.append(("fold_opts", fold_opt_msl))
+    for snippet in (
+        "simd_sum(",
+        "threadgroup bool kir_fold_v_bool[8];",
+        "threadgroup float kir_fold_v_float[256];",
+        "threadgroup long kir_fold_v_long[256];",
+        "simd_all(",
+        "if (kir_sl == 0u) { kir_fold_v_bool[kir_tid.x / 32u] =",
+        "_v0 =",
+        "_v1 =",
+        "kir_fold_v_float[kir_tid.x + 32u]",
+        "kir_fold_v_long[kir_tid.x + 32u]",
+    ):
+        assert snippet in fold_opt_msl, f"missing {snippet!r} in fold_opts MSL:\n{fold_opt_msl}"
+    assert "kir_fold_i" not in fold_opt_msl, f"unexpected kir_fold_i for integer non-arg Max:\n{fold_opt_msl}"
+    assert "kir_fold_v_uint" not in fold_opt_msl, f"unexpected kir_fold_v_uint for bool All:\n{fold_opt_msl}"
 
 
 def verify_tiles_epilogues_and_matmul2d(generated_units: list[tuple[str, str]]):
