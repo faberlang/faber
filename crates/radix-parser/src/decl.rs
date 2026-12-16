@@ -293,9 +293,7 @@ impl Parser {
                     Some(TokenKind::Redde) => self.parse_return_stmt()?,
                     Some(TokenKind::Rumpe) => self.parse_break_stmt()?,
                     Some(TokenKind::Tacet) => self.parse_pass_stmt()?,
-                    Some(TokenKind::Ad)
-                        if matches!(self.peek_at(1).kind, TokenKind::AsciiString(_)) =>
-                    {
+                    Some(TokenKind::Ad) if self.at_retired_route_block_stmt() => {
                         self.parse_route_stmt()?
                     }
                     Some(TokenKind::Exspecta) => self.parse_await_discard_stmt(start)?,

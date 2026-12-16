@@ -22,7 +22,7 @@ functio omnes() fiunt → numerus {
 }
 
 incipit {
-    sit sermo s ← ad 'numeri:omnes'
+    sit sermo s ← aperi 'numeri:omnes'
     sit tuus<numerus> t ← s.tuus<numerus>()
     sit scrinium<numerus> ∪ nihil primum ← t.accipe()
     console.out ⇇ "§\n"(primum?data)

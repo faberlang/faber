@@ -590,6 +590,7 @@ pub const FOREIGN_KEYWORD_SURFACES: &[(&str, KeywordId)] = &[
     ("opcional", KeywordId::Sponte),
     ("opciones", KeywordId::Optiones),
     ("opción", KeywordId::Optio),
+    ("open", KeywordId::Aperi),
     ("operand", KeywordId::Operandus),
     ("operando", KeywordId::Operandus),
     ("option", KeywordId::Optio),

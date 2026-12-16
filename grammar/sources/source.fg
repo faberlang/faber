@@ -1987,13 +1987,14 @@ literal := NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING
 regex_literal := REGEX_TYPE_WORD NO_NEWLINE REGEX_BODY | '_' NO_NEWLINE REGEX_BODY
 primary := 'magnitudo' size_projection | IDENTIFIER | literal | regex_literal | 'ego'
          | array_literal | json_literal | typed_constructor | iuncta_expr
-         | ad_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr
+         | ad_expr | aperi_expr | clausura_expr | praefixum_expr | scriptum_expr | lege_expr
          | reducta_expr | carried_reducta_expr | mapa_expr
          | scan_expr
          | sort_expr
          | capta_expr
          | '(' expression ')'
 ad_expr    := 'ad' ASCII_STRING ad_opener?
+aperi_expr := 'aperi' ASCII_STRING ad_opener?
 ad_opener  := '(' expression ')'
 array_literal := '[' array_element_list? ']'
 array_element_list := array_element (',' array_element)*

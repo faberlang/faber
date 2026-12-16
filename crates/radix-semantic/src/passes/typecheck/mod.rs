@@ -891,6 +891,10 @@ pub(crate) fn typecheck_with_config(
             checker.presentation.inferred_constructor_ids.drain(..),
             radix_hir::HirExprMarkKind::InferredConstructor,
         );
+        presentation.exprs.mark_many(
+            checker.presentation.direct_route_call_ids.drain(..),
+            radix_hir::HirExprMarkKind::Glyph,
+        );
         presentation
             .loops
             .control_destinations
@@ -1056,6 +1060,7 @@ impl<'a> TypeChecker<'a> {
                 numeric_twin_ids: Vec::new(),
                 empty_dense_ids: Vec::new(),
                 inferred_constructor_ids: Vec::new(),
+                direct_route_call_ids: Vec::new(),
                 axis_sugar: Vec::new(),
                 range_coordinates: Vec::new(),
                 control_destinations: Vec::new(),

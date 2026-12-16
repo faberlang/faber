@@ -628,15 +628,21 @@ impl crate::FaberCodegen<'_> {
         }
     }
 
-    /// Emit a route/dispatch `ad 'route' [(opener)]` expression.
+    /// Emit a route/dispatch `ad 'route' [(opener)]` or `aperi 'route' [(opener)]` expression.
     pub(super) fn write_ad_expr<S: KeywordSurface>(
         &self,
+        is_open: bool,
         route: Symbol,
         opener: Option<&HirExpression>,
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Ad));
+        let keyword = if is_open {
+            radix_lexer::KeywordId::Aperi
+        } else {
+            radix_lexer::KeywordId::Ad
+        };
+        writer.write(env.surface.contextual_keyword(keyword));
         writer.write(" '");
         writer.write(self.interner.resolve(route));
         writer.write("'");

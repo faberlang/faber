@@ -3287,3 +3287,6 @@ mod assoc_size_projection_test;
 
 #[cfg(test)]
 mod tacet_literal_test;
+
+#[cfg(test)]
+mod open_route_test;

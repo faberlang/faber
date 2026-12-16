@@ -38,15 +38,15 @@ functio claude(sermo s) → textus ⇥ textus {
 }
 
 incipit {
-    sit sermo f ← ad 'numeri:defice' (7)
+    sit sermo f ← aperi 'numeri:defice' (7)
     console.out ⇇ "§\n"(f.close() ⊥ verum)
-    sit sermo g ← ad 'numeri:defice' (8)
+    sit sermo g ← aperi 'numeri:defice' (8)
     console.out ⇇ "§\n"(claude(g) ⊥ "error")
-    sit sermo h ← ad 'numeri:bis' (1)
+    sit sermo h ← aperi 'numeri:bis' (1)
     console.out ⇇ "§\n"(claude(h) ⊥ "error")
 
     fac {
-        sit sermo k ← ad 'numeri:defice' (9)
+        sit sermo k ← aperi 'numeri:defice' (9)
         sit bivalens nunquam ← k.close()
         console.out ⇇ "§\n"(nunquam)
     }

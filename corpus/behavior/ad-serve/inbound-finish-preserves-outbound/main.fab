@@ -19,7 +19,7 @@ fn numbers() generator → int {
 }
 
 main {
-    let channel s ← call 'numbers:stream'
+    let channel s ← open 'numbers:stream'
     let receive<int> incoming ← s.receive<int>()
     let send<int> outgoing ← s.send<int>()
     let status finished ← incoming.finish()

@@ -1275,6 +1275,28 @@ impl TypeChecker<'_> {
             && super::integer_range::is_const_int(source)
         {
             self.check_const_operand(source)
+        } else if let HirExpressionKind::Route { route, opener } = &mut source.kind {
+            let route_sym = *route;
+            if !self.glyph_ids.contains(&source.id)
+                && self.imports.ad_routes.get(&route_sym).is_some_and(|info| {
+                    matches!(
+                        info.kind,
+                        crate::file_interface::RouteHandlerKind::Cursor
+                            | crate::file_interface::RouteHandlerKind::AsyncCursor
+                    )
+                })
+            {
+                self.check_ad_expr(route_sym, opener.as_deref_mut(), source.span);
+                self.ad_route_error(
+                    radix_diagnostics::DiagnosticId::CallGeneratorRouteRequiresOpen,
+                    route_sym,
+                    source.span,
+                );
+                return self.error_type;
+            }
+            let ty = self.check_ad_expr(route_sym, opener.as_deref_mut(), source.span);
+            source.ty = Some(ty);
+            ty
         } else {
             self.check_expr(source)
         };
@@ -2136,9 +2158,7 @@ impl TypeChecker<'_> {
             recovery.is_none(),
             faber_served,
             external_route,
-            route_info
-                .filter(|info| info.external)
-                .and_then(|info| info.error),
+            route_info.and_then(|info| info.error),
             span,
         ) {
             if !params.is_empty() {
@@ -2705,15 +2725,18 @@ impl TypeChecker<'_> {
         if !self.is_sermo_type(source_ty) {
             return None;
         }
-        if self.check_typed_sermo_materialize(source_ty, target_resolved, span) == Some(false) {
-            return Some(self.error_type);
-        }
-        if !self.is_sermo_materialize_target(target_resolved) {
-            self.invalid_conversion(
-                radix_diagnostics::DiagnosticId::StreamMaterializeTargetUnsupported,
-                span,
-            );
-            return Some(self.error_type);
+        match self.check_typed_sermo_materialize(source_ty, target_resolved, span) {
+            Some(false) => return Some(self.error_type),
+            Some(true) => {}
+            None => {
+                if !self.is_sermo_materialize_target(target_resolved) {
+                    self.invalid_conversion(
+                        radix_diagnostics::DiagnosticId::StreamMaterializeTargetUnsupported,
+                        span,
+                    );
+                    return Some(self.error_type);
+                }
+            }
         }
         if propagates {
             self.check_sermo_failure_channel(

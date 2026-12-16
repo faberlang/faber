@@ -22,7 +22,7 @@ functio omnes() fiunt → numerus {
 }
 
 incipit {
-    sit sermo s ← ad 'numeri:omnes'
+    sit sermo s ← aperi 'numeri:omnes'
 
     itera ex s.tuus<numerus>().cursor() sit item {
         console.out ⇇ "§\n"("consume §"(item.data))

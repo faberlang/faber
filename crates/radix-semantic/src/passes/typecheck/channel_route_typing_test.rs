@@ -87,12 +87,12 @@ fn materialize_to_other_type_is_a_reply_mismatch() {
 fn inferred_local_carries_route_types() {
     rejects(
         TEXT_TO_NUM,
-        "sit _ s ← ad '@demo/x:y' (\"a\")\nsit textus t ← s ↦ textus\nnota t",
+        "sit _ s ← aperi '@demo/x:y' (\"a\")\nsit textus t ← s ↦ textus\nnota t",
         DiagnosticId::StreamReplyTypeMismatch,
     );
     accepts(
         TEXT_TO_NUM,
-        "sit _ s ← ad '@demo/x:y' (\"a\")\nsit numerus n ← s ↦ numerus\nnota n",
+        "sit _ s ← aperi '@demo/x:y' (\"a\")\nsit numerus n ← s ↦ numerus\nnota n",
     );
 }
 
@@ -128,12 +128,17 @@ fn opener_is_rejected_when_handler_takes_none() {
 fn cursor_handler_materializes_as_list_of_reply() {
     accepts(
         CURSOR,
-        "sit lista<numerus> xs ← ad '@demo/x:c' (\"a\") ↦ lista<numerus>\nnota xs",
+        "sit lista<numerus> xs ← aperi '@demo/x:c' (\"a\") ↦ lista<numerus>\nnota xs",
     );
     rejects(
         CURSOR,
-        "sit lista<textus> xs ← ad '@demo/x:c' (\"a\") ↦ lista<textus>\nnota xs",
+        "sit lista<textus> xs ← aperi '@demo/x:c' (\"a\") ↦ lista<textus>\nnota xs",
         DiagnosticId::StreamReplyTypeMismatch,
+    );
+    rejects(
+        CURSOR,
+        "sit _ xs ← ad '@demo/x:c' (\"a\")\nnota xs",
+        DiagnosticId::CallGeneratorRouteRequiresOpen,
     );
 }
 
@@ -153,12 +158,12 @@ fn unit_handler_materializes_as_unit() {
 fn input_type_must_match_reply() {
     rejects(
         TEXT_TO_NUM,
-        "sit _ s ← ad '@demo/x:y' (\"a\")\nsit _ t ← s.tuus<textus>()\nnota t.fini()",
+        "sit _ s ← aperi '@demo/x:y' (\"a\")\nsit _ t ← s.tuus<textus>()\nnota t.fini()",
         DiagnosticId::StreamViewTypeMismatch,
     );
     accepts(
         TEXT_TO_NUM,
-        "sit _ s ← ad '@demo/x:y' (\"a\")\nsit _ t ← s.tuus<numerus>()\nnota t.fini()",
+        "sit _ s ← aperi '@demo/x:y' (\"a\")\nsit _ t ← s.tuus<numerus>()\nnota t.fini()",
     );
 }
 
@@ -166,11 +171,11 @@ fn input_type_must_match_reply() {
 fn omitted_input_type_is_inferred_from_reply() {
     accepts(
         TEXT_TO_NUM,
-        "sit _ s ← ad '@demo/x:y' (\"a\")\nsit _ t ← s.tuus()\nsit scrinium<numerus> ∪ nihil f ← t.accipe()\nnota f",
+        "sit _ s ← aperi '@demo/x:y' (\"a\")\nsit _ t ← s.tuus()\nsit scrinium<numerus> ∪ nihil f ← t.accipe()\nnota f",
     );
     rejects(
         TEXT_TO_NUM,
-        "sit _ s ← ad '@demo/x:y' (\"a\")\nsit _ t ← s.tuus()\nsit scrinium<textus> ∪ nihil f ← t.accipe()\nnota f",
+        "sit _ s ← aperi '@demo/x:y' (\"a\")\nsit _ t ← s.tuus()\nsit scrinium<textus> ∪ nihil f ← t.accipe()\nnota f",
         DiagnosticId::InitializerAnnotationMismatch,
     );
 }
@@ -179,7 +184,7 @@ fn omitted_input_type_is_inferred_from_reply() {
 fn output_type_must_match_opener() {
     rejects(
         TEXT_TO_NUM,
-        "sit _ s ← ad '@demo/x:y' (\"a\")\nnota s.meus<numerus>().fini()",
+        "sit _ s ← aperi '@demo/x:y' (\"a\")\nnota s.meus<numerus>().fini()",
         DiagnosticId::StreamViewTypeMismatch,
     );
 }
@@ -188,7 +193,7 @@ fn output_type_must_match_opener() {
 fn output_flush_is_legal_on_a_view() {
     accepts(
         TEXT_TO_NUM,
-        "sit _ s ← ad '@demo/x:y' (\"a\")\nsit _ m ← s.meus<textus>()\nm.flush()",
+        "sit _ s ← aperi '@demo/x:y' (\"a\")\nsit _ m ← s.meus<textus>()\nm.flush()",
     );
 }
 
@@ -196,7 +201,7 @@ fn output_flush_is_legal_on_a_view() {
 fn input_flush_is_rejected() {
     rejects(
         TEXT_TO_NUM,
-        "sit _ s ← ad '@demo/x:y' (\"a\")\nsit tuus<numerus> t ← s.tuus<numerus>()\nt.flush()",
+        "sit _ s ← aperi '@demo/x:y' (\"a\")\nsit tuus<numerus> t ← s.tuus<numerus>()\nt.flush()",
         DiagnosticId::UnknownMethod,
     );
 }
@@ -205,7 +210,7 @@ fn input_flush_is_rejected() {
 fn output_close_is_legal_on_a_faber_route() {
     accepts(
         TEXT_TO_NUM,
-        "sit _ s ← ad '@demo/x:y' (\"a\")\nnota s.meus<textus>().fini()\nnota s.meus().fini()",
+        "sit _ s ← aperi '@demo/x:y' (\"a\")\nnota s.meus<textus>().fini()\nnota s.meus().fini()",
     );
 }
 
@@ -213,12 +218,12 @@ fn output_close_is_legal_on_a_faber_route() {
 fn output_send_toward_a_faber_handler_is_rejected() {
     rejects(
         TEXT_TO_NUM,
-        "sit _ s ← ad '@demo/x:y' (\"a\")\ns.meus<textus>().sink(\"b\")",
+        "sit _ s ← aperi '@demo/x:y' (\"a\")\ns.meus<textus>().sink(\"b\")",
         DiagnosticId::AnswerHandlerSendClosed,
     );
     rejects(
         TEXT_TO_NUM,
-        "sit _ s ← ad '@demo/x:y' (\"a\")\nsit _ m ← s.meus<textus>()\nm.sink(\"b\")",
+        "sit _ s ← aperi '@demo/x:y' (\"a\")\nsit _ m ← s.meus<textus>()\nm.sink(\"b\")",
         DiagnosticId::AnswerHandlerSendClosed,
     );
 }
@@ -229,7 +234,7 @@ fn output_send_toward_a_faber_handler_is_rejected() {
 fn typed_conversation_assigns_to_bare_stream() {
     accepts(
         TEXT_TO_NUM,
-        "sit sermo s ← ad '@demo/x:y' (\"a\")\nsit textus t ← s ↦ textus\nnota t",
+        "sit sermo s ← aperi '@demo/x:y' (\"a\")\nsit textus t ← s ↦ textus\nnota t",
     );
 }
 
@@ -237,7 +242,7 @@ fn typed_conversation_assigns_to_bare_stream() {
 fn written_typed_form_matching_the_route_is_accepted() {
     accepts(
         TEXT_TO_NUM,
-        "sit sermo<textus, numerus> s ← ad '@demo/x:y' (\"a\")\nsit numerus n ← s ↦ numerus\nnota n",
+        "sit sermo<textus, numerus> s ← aperi '@demo/x:y' (\"a\")\nsit numerus n ← s ↦ numerus\nnota n",
     );
 }
 
@@ -245,7 +250,7 @@ fn written_typed_form_matching_the_route_is_accepted() {
 fn written_typed_form_disagreeing_with_the_route_is_rejected() {
     rejects(
         TEXT_TO_NUM,
-        "sit sermo<textus, textus> s ← ad '@demo/x:y' (\"a\")\nnota s ↦ textus",
+        "sit sermo<textus, textus> s ← aperi '@demo/x:y' (\"a\")\nnota s ↦ textus",
         DiagnosticId::StreamTypeArgumentsMismatch,
     );
 }
@@ -292,7 +297,7 @@ fn host_route_stays_value_to_value() {
 fn finalized_hir_carries_the_bare_stream_carrier() {
     let result = analyze_source_la(&program(
         TEXT_TO_NUM,
-        "sit _ s ← ad '@demo/x:y' (\"a\")\nnota s ↦ numerus",
+        "sit _ s ← aperi '@demo/x:y' (\"a\")\nnota s ↦ numerus",
     ));
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
     let tys = entry_local_tys(&result);
@@ -337,30 +342,30 @@ fn external_route_implicit_error_channel_requires_handler_outside_main() {
     );
     rejects(
         &format!(
-            "{EXTERNAL_TEXT_TO_NUM}functio helper() → numerus {{\n    sit _ s ← ad '@demo/host:ping' (\"a\")\n    redde s ↦ numerus\n}}\n"
+            "{EXTERNAL_TEXT_TO_NUM}functio helper() → numerus {{\n    sit _ s ← aperi '@demo/host:ping' (\"a\")\n    redde s ↦ numerus\n}}\n"
         ),
         "nota helper()",
         DiagnosticId::FailableConversionRequiresHandler,
     );
     rejects(
         &format!(
-            "{EXTERNAL_TEXT_TO_NUM}functio helper() → numerus {{\n    sit _ s ← ad '@demo/host:ping' (\"a\")\n    sit _ alias ← s\n    redde alias ↦ numerus\n}}\n"
+            "{EXTERNAL_TEXT_TO_NUM}functio helper() → numerus {{\n    sit _ s ← aperi '@demo/host:ping' (\"a\")\n    sit _ alias ← s\n    redde alias ↦ numerus\n}}\n"
         ),
         "nota helper()",
         DiagnosticId::FailableConversionRequiresHandler,
     );
     rejects(
         &format!(
-            "{EXTERNAL_TEXT_TO_NUM}functio helper() → numerus {{\n    varia sermo s\n    s ← ad '@demo/host:ping' (\"a\")\n    redde s ↦ numerus\n}}\n"
+            "{EXTERNAL_TEXT_TO_NUM}functio helper() → numerus {{\n    varia sermo s\n    s ← aperi '@demo/host:ping' (\"a\")\n    redde s ↦ numerus\n}}\n"
         ),
         "nota helper()",
         DiagnosticId::FailableConversionRequiresHandler,
     );
     accepts(
         &format!(
-            "{EXTERNAL_TEXT_TO_NUM}functio bound_default() → numerus {{\n    sit _ s ← ad '@demo/host:ping' (\"a\")\n    redde s ↦ numerus ⊥ 0\n}}\n\
-             functio bound_catch() → numerus {{\n    sit _ s ← ad '@demo/host:ping' (\"a\")\n    fac {{ redde s ↦ numerus }} cape err {{ redde 0 }}\n}}\n\
-             functio bound_propagate() → numerus ⇥ valor {{\n    sit _ s ← ad '@demo/host:ping' (\"a\")\n    redde s ↦ numerus\n}}\n"
+            "{EXTERNAL_TEXT_TO_NUM}functio bound_default() → numerus {{\n    sit _ s ← aperi '@demo/host:ping' (\"a\")\n    redde s ↦ numerus ⊥ 0\n}}\n\
+             functio bound_catch() → numerus {{\n    sit _ s ← aperi '@demo/host:ping' (\"a\")\n    fac {{ redde s ↦ numerus }} cape err {{ redde 0 }}\n}}\n\
+             functio bound_propagate() → numerus ⇥ valor {{\n    sit _ s ← aperi '@demo/host:ping' (\"a\")\n    redde s ↦ numerus\n}}\n"
         ),
         "nota bound_default()\nnota bound_catch()\nfac { nota bound_propagate() } cape err { }",
     );
@@ -514,4 +519,40 @@ fn imported_external_route_preserves_declared_failure_channel() {
         "tacet",
     );
     assert_accepts_la(&local);
+}
+
+#[test]
+fn direct_route_call_evaluates_to_reply_type_for_classes_optionals_and_void_recovery() {
+    let decls = "genus VolumeSpace {\n    sit numerus total\n    sit numerus available\n}\n\
+        responsum '@demo/fs:volume_space' (textus path) externa → VolumeSpace\n\
+        responsum '@demo/fs:read_text' (textus path) externa → textus ∪ nihil\n\
+        responsum '@demo/hud:show' (textus msg) externa → vacuum\n";
+    accepts(
+        &format!(
+            "{decls}\
+             functio safe_space(textus p) → VolumeSpace ⇥ valor {{\n\
+                 redde ad '@demo/fs:volume_space' (p)\n\
+             }}\n\
+             functio safe_read(textus p) → textus ∪ nihil {{\n\
+                 redde ad '@demo/fs:read_text' (p) ⊥ nulla\n\
+             }}\n\
+             functio safe_hud(textus m) → vacuum {{\n\
+                 ad '@demo/hud:show' (m) ⊥ tacet\n\
+             }}\n"
+        ),
+        "ad '@demo/hud:show' (\"hi\")\n\
+         ad '@demo/hud:show' (\"hi\") ⊥ tacet\n\
+         sit VolumeSpace s ← ad '@demo/fs:volume_space' (\"/\")\n\
+         sit textus ∪ nihil t ← safe_read(\"/tmp\")\n\
+         safe_hud(\"ok\")\n\
+         nota s.total\n\
+         nota t",
+    );
+    rejects(
+        &format!(
+            "{decls}functio unhandled_hud(textus m) → vacuum {{\n    ad '@demo/hud:show' (m)\n}}\n"
+        ),
+        "unhandled_hud(\"x\")",
+        DiagnosticId::FailableConversionRequiresHandler,
+    );
 }

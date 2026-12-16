@@ -56,6 +56,83 @@ impl TypeChecker<'_> {
         // A concrete field walk is unrolled at typecheck; the checked pieces
         // replace the authored `Itera` node after the caller releases the borrow.
         let mut field_walk: Option<super::for_fields::FieldWalk> = None;
+
+        // Direct `call '<route>' [(opener)] [⊥ default]` on a declared non-generator
+        // `answer` evaluates directly to its reply type `R` without authored `↦ R`.
+        if let HirExpressionKind::CallDefault { body, default, .. } = &mut expr.kind
+            && body.statements.is_empty()
+            && body
+                .expr
+                .as_deref()
+                .is_some_and(|inner| !self.glyph_ids.contains(&inner.id))
+            && let Some(route_types) = body.expr.as_deref().and_then(|inner| match &inner.kind {
+                HirExpressionKind::Route { route, .. } => {
+                    self.imports.ad_routes.get(route).copied()
+                }
+                _ => None,
+            })
+            && !matches!(
+                route_types.kind,
+                crate::file_interface::RouteHandlerKind::Cursor
+                    | crate::file_interface::RouteHandlerKind::AsyncCursor
+            )
+            && let Some(inner_route) = body.expr.take()
+        {
+            let recovery = std::mem::replace(
+                default,
+                Box::new(HirExpression {
+                    id: expr.id,
+                    kind: HirExpressionKind::Error,
+                    ty: None,
+                    span: expr.span,
+                }),
+            );
+            self.presentation.direct_route_call_ids.push(expr.id);
+            expr.kind = HirExpressionKind::Conversion {
+                source: inner_route,
+                target: radix_hir::HirConversionTarget::Type(route_types.reply),
+                params: Vec::new(),
+                recovery: Some(recovery),
+                route: None,
+                implicit: None,
+            };
+        } else if let HirExpressionKind::Route { route, opener } = &mut expr.kind
+            && !self.glyph_ids.contains(&expr.id)
+            && let Some(route_types) = self.imports.ad_routes.get(route).copied()
+        {
+            if matches!(
+                route_types.kind,
+                crate::file_interface::RouteHandlerKind::Cursor
+                    | crate::file_interface::RouteHandlerKind::AsyncCursor
+            ) {
+                let route_sym = *route;
+                self.check_ad_expr(route_sym, opener.as_deref_mut(), expr.span);
+                self.ad_route_error(
+                    radix_diagnostics::DiagnosticId::CallGeneratorRouteRequiresOpen,
+                    route_sym,
+                    expr.span,
+                );
+                return KindCheck::Refused(self.error_type);
+            }
+            let conv_id = self.fresh_hir_id();
+            let inner_route = HirExpression {
+                id: expr.id,
+                kind: std::mem::replace(&mut expr.kind, HirExpressionKind::Error),
+                ty: None,
+                span: expr.span,
+            };
+            expr.id = conv_id;
+            self.presentation.direct_route_call_ids.push(conv_id);
+            expr.kind = HirExpressionKind::Conversion {
+                source: Box::new(inner_route),
+                target: radix_hir::HirConversionTarget::Type(route_types.reply),
+                params: Vec::new(),
+                recovery: None,
+                route: None,
+                implicit: None,
+            };
+        }
+
         let ty = match &mut expr.kind {
             HirExpressionKind::Path(def_id) => self.check_path(*def_id, expr.span),
             // A math atom is an exact real: a decimal slot rounds its digits

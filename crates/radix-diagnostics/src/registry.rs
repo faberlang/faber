@@ -2137,6 +2137,7 @@ define_diagnostic_registry! {
     (AnswerOverrideSignatureMismatch, "E1960", Error),
     (ClosureHeadRetired, "E1961", Error),
     (TensorEdgePolicyCapture, "E1962", Error),
+    (CallGeneratorRouteRequiresOpen, "E1963", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

@@ -24,9 +24,9 @@ fn ordinary(channel source) → int {
 }
 
 main {
-    console.out ⇇ "§\n"(narrow(call 'numbers:float' (128)))
-    console.out ⇇ "§\n"(narrow(call 'numbers:float' (127)))
-    console.out ⇇ "§\n"(ordinary(call 'numbers:float' (300)))
+    console.out ⇇ "§\n"(narrow(open 'numbers:float' (128)))
+    console.out ⇇ "§\n"(narrow(open 'numbers:float' (127)))
+    console.out ⇇ "§\n"(ordinary(open 'numbers:float' (300)))
 }
 
 +++ text stdout

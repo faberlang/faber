@@ -131,6 +131,7 @@ incipit = "main"
 # the two ends spell apart (operator ruling 2026-11-01): `call` asks,
 # `answer` receives. Latin keeps `ad` for both.
 ad = "call"
+aperi = "open"
 responsum = "answer"
 externa = "external"
 # Morphology-driven async/stream surface
@@ -8931,3 +8932,7 @@ help = "write an anonymous function as `fn (...)`"
 [diagnostics.E1962]
 message = "a closure cannot capture a generic tensor edge policy"
 help = "resolve the tensor edge outside the closure or use a concrete policy inside it"
+
+[diagnostics.E1963]
+message = "cannot use `{ad}` on generator route `{route}`"
+help = "open a streaming channel handle with `{aperi} '{route}'` instead"

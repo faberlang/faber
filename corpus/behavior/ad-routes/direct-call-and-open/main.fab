@@ -1,0 +1,86 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+class VolumeSpace {
+    let string mount
+    let int available
+}
+
+fn open(string label) → string {
+    return label
+}
+
+answer '@demo/fs:volume_space' (string mount) → VolumeSpace {
+    return VolumeSpace { mount ← mount, available ← 512 }
+}
+
+answer '@demo/fs:volumes' () → list<VolumeSpace> {
+    return [
+        VolumeSpace { mount ← "/", available ← 512 },
+        VolumeSpace { mount ← "/data", available ← 1024 }
+    ]
+}
+
+answer '@demo/fs:read_text' (string key) → string ∪ none ⇥ string {
+    if key ≡ "boom" {
+        throw "io fault"
+    }
+    if key ≡ "missing" {
+        return null
+    }
+    return "text:§0"(key)
+}
+
+answer '@demo/hud:show' (string msg) → void ⇥ string {
+    if msg ≡ "fail" {
+        throw "hud fault"
+    }
+    console.out ⇇ "hud:§0\n"(msg)
+}
+
+answer '@demo/num:count_to' (int limit) generator → int {
+    for inclusive limit let i {
+        yield i
+    }
+}
+
+fn safe_hud(string msg) → void {
+    call '@demo/hud:show' (msg) ⊥ pass
+}
+
+fn safe_read(string key) → string ∪ none {
+    return call '@demo/fs:read_text' (key) ⊥ null
+}
+
+main {
+    let string root ← open("/")
+    let VolumeSpace space ← call '@demo/fs:volume_space' (root)
+    console.out ⇇ "§0=§1\n"(space.mount, space.available)
+
+    let list<VolumeSpace> all_vols ← call '@demo/fs:volumes'
+    console.out ⇇ "vols=§0\n"(all_vols.length())
+
+    let string ∪ none ok_val ← safe_read("readme")
+    let string ∪ none miss_val ← safe_read("missing")
+    let string ∪ none rec_val ← safe_read("boom")
+    console.out ⇇ "§0|§1|§2\n"(ok_val coalesce "none", miss_val coalesce "none", rec_val coalesce "none")
+
+    call '@demo/hud:show' ("direct")
+    safe_hud("ok")
+    safe_hud("fail")
+
+    let channel<int, int> stream ← open '@demo/num:count_to' (3)
+    let list<int> nums ← stream ↦ list<int>
+    console.out ⇇ "stream=§0\n"(nums.length())
+}
+
++++ text stdout
+/=512
+vols=2
+text:readme|none|none
+hud:direct
+hud:ok
+stream=4

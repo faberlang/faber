@@ -24,6 +24,6 @@ functio finis(sermo<numerus, numerus> s) → bivalens ⇥ textus {
 }
 
 incipit {
-    sit _ s ← ad 'numeri:bis' (2)
+    sit _ s ← aperi 'numeri:bis' (2)
     console.out ⇇ "§\n"(finis(s) ⊥ falsum)
 }

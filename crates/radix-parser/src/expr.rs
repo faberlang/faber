@@ -2041,7 +2041,9 @@ impl Parser {
             }
         }
 
-        if matches!(expr.kind, ExprKind::Call(_)) && self.check(&TokenKind::UpTack) {
+        if matches!(expr.kind, ExprKind::Call(_) | ExprKind::Route(_))
+            && self.check(&TokenKind::UpTack)
+        {
             return self.parse_call_default(start, expr);
         }
         Ok(expr)
@@ -4204,7 +4206,10 @@ impl Parser {
                         TokenKind::AsciiString(_) | TokenKind::String(_)
                     )
                 {
-                    return self.parse_route_expr();
+                    return self.parse_route_expr(false);
+                }
+                if self.at_open_route_expr() {
+                    return self.parse_route_expr(true);
                 }
                 // `scriptum` is claimed only when followed by `(` so the
                 // spelling stays usable as an ordinary identifier (`discerne
@@ -5059,9 +5064,62 @@ impl Parser {
     /// so this function consumes the keyword itself. A missing opener is `None`.
     /// A following `{` is rejected, not consumed as part of this expression;
     /// block-bearing `ad` belongs to statement parsing. No route is opened here.
-    fn parse_route_expr(&mut self) -> Result<Expr, ParseError> {
+    /// Whether the current token is `aperi` (`open`) followed on the same physical
+    /// line by a single-quoted ASCII route literal (or double-quoted string for
+    /// diagnostic recovery), leaving `open(...)` calls and bindings untouched.
+    fn at_open_route_expr(&self) -> bool {
+        let TokenKind::Ident(sym) = self.peek().kind else {
+            return false;
+        };
+        self.keyword_claim_id(sym) == Some(radix_lexer::KeywordId::Aperi)
+            && matches!(
+                self.peek_at(1).kind,
+                TokenKind::AsciiString(_) | TokenKind::String(_)
+            )
+            && !self.raw_newline_between_words(0, 1)
+    }
+
+    /// Detect retired block-bearing `ad 'route' [(opener)] { ... }` at statement start
+    /// while letting expression-form `call 'route' [(opener)] [↦ T] [⊥ default]` parse
+    /// as an ordinary expression statement.
+    pub(super) fn at_retired_route_block_stmt(&self) -> bool {
+        if matches!(self.peek_at(1).kind, TokenKind::String(_)) {
+            return true;
+        }
+        if !matches!(self.peek_at(1).kind, TokenKind::AsciiString(_)) {
+            return false;
+        }
+        if self.peek_at(2).kind == TokenKind::LBrace {
+            return true;
+        }
+        if self.peek_at(2).kind != TokenKind::LParen {
+            return false;
+        }
+        let mut depth = 0usize;
+        let mut idx = 2usize;
+        loop {
+            match self.peek_at(idx).kind {
+                TokenKind::LParen => depth += 1,
+                TokenKind::RParen => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return self.peek_at(idx + 1).kind == TokenKind::LBrace;
+                    }
+                }
+                TokenKind::Eof => return false,
+                _ => {}
+            }
+            idx += 1;
+        }
+    }
+
+    fn parse_route_expr(&mut self, is_open: bool) -> Result<Expr, ParseError> {
         let start = self.current_span();
-        self.expect_keyword_ident(TokenKind::Ad)?;
+        if is_open {
+            self.advance();
+        } else {
+            self.expect_keyword_ident(TokenKind::Ad)?;
+        }
         let id = self.next_id();
 
         let path = match &self.peek().kind {
@@ -5090,7 +5148,12 @@ impl Parser {
         let span = start.merge(self.previous_span());
         Ok(Expr {
             id,
-            kind: ExprKind::Route(Box::new(RouteExpr { path, opener, span })),
+            kind: ExprKind::Route(Box::new(RouteExpr {
+                is_open,
+                path,
+                opener,
+                span,
+            })),
             span,
         })
     }

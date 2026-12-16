@@ -2879,9 +2879,11 @@ pub struct ReadExpr {
     pub span: Span,
 }
 
-/// Expression-form stream `ad` (blockless, evaluates to `sermo`).
+/// Expression-form route invocation (`ad` / `call`) or channel open (`aperi` / `open`).
 #[derive(Debug)]
 pub struct RouteExpr {
+    /// Whether this expression was authored with `aperi` (`open`) to obtain the raw `sermo` handle.
+    pub is_open: bool,
     /// Authored route literal payload; no request has been opened.
     pub path: Symbol,
     /// Optional opener expression lowered to Request `data` as `valor`.

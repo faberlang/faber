@@ -3820,6 +3820,11 @@ impl Lowerer<'_> {
             .opener
             .as_ref()
             .map(|expr| Box::new(lower_expr(self, expr)));
+        if ad_expr.is_open {
+            self.presentation
+                .exprs
+                .mark(id, radix_hir::HirExprMarkKind::Glyph);
+        }
         let canonical = self.canonicalize_route_symbol(ad_expr.path);
         if canonical != ad_expr.path {
             self.presentation

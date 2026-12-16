@@ -1824,6 +1824,9 @@ pub(crate) struct PresentationOutputs {
     /// Node ids of inferred-constructor holes `_ { … }` the checker rewrote,
     /// handed to the presentation sidecar when the check finishes.
     pub(crate) inferred_constructor_ids: Vec<HirId>,
+    /// Node ids of direct `call '<route>'` conversions synthesized by typecheck
+    /// so `radix-hir-faber` re-emits `call '<route>' [⊥ fallback]` without `↦ T`.
+    pub(crate) direct_route_call_ids: Vec<HirId>,
     /// Authored axis and method of each `t.sum(axis n)` / `t.mean(axis n)`
     /// expansion, keyed by the expanded node id; handed to
     /// the presentation sidecar so emission can restore the authored call.
