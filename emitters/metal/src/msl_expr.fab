@@ -3,50 +3,84 @@
 # Public import: import from "./msl_expr" let msl_expr
 # Depends on: norma:kir/body, ./protocol, ./msl_types, ./msl_bindings,
 #             ./msl_writer, ./msl_policy
-import from "norma:kir/body" let body
-import from "./protocol" let protocol
-import from "./msl_types" let msl_types
-import from "./msl_bindings" let msl_bindings
-import from "./msl_writer" let msl_writer
-import from "./msl_policy" let msl_policy
+import from "norma:kir/body"
+import from "./protocol"
+import from "./msl_types"
+import from "./msl_bindings"
+import from "./msl_writer"
+import from "./msl_policy"
 
 fn axis_field(string axis) → string ⇥ protocol.EmitError {
     switch axis {
-        case "X" ∴ "x"
-        case "Y" ∴ "y"
-        case "Z" ∴ "z"
-        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← axis, message ← "metal printer: unknown axis `§`"(axis) } }
+        case "X" {
+            return "x"
+        }
+        case "Y" {
+            return "y"
+        }
+        case "Z" {
+            return "z"
+        }
+        default {
+            throw protocol.not_yet(axis, "metal printer: unknown axis `§`"(axis))
+        }
     }
 }
 
 fn lane_field(int lane) → string ⇥ protocol.EmitError {
     switch lane {
-        case 0 ∴ "x"
-        case 1 ∴ "y"
-        case 2 ∴ "z"
-        case 3 ∴ "w"
-        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← "Extract", message ← "metal printer: vector lane `§` out of range"(lane) } }
+        case 0 {
+            return "x"
+        }
+        case 1 {
+            return "y"
+        }
+        case 2 {
+            return "z"
+        }
+        case 3 {
+            return "w"
+        }
+        default {
+            throw protocol.not_yet("Extract", "metal printer: vector lane `§` out of range"(lane))
+        }
     }
 }
 
 fn compare_op(string op) → string ⇥ protocol.EmitError {
     switch op {
-        case "Eq" ∴ "=="
-        case "Ne" ∴ "!="
-        case "Lt" ∴ "<"
-        case "Le" ∴ "<="
-        case "Gt" ∴ ">"
-        case "Ge" ∴ ">="
-        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← op, message ← "metal printer: compare op `§` is not implemented"(op) } }
+        case "Eq" {
+            return "=="
+        }
+        case "Ne" {
+            return "!="
+        }
+        case "Lt" {
+            return "<"
+        }
+        case "Le" {
+            return "<="
+        }
+        case "Gt" {
+            return ">"
+        }
+        case "Ge" {
+            return ">="
+        }
+        default {
+            throw protocol.not_yet(op, "metal printer: compare op `§` is not implemented"(op))
+        }
     }
 }
 
 fn emit_scalar_of(msl_bindings.StageContext ctx, string name) → string ⇥ protocol.EmitError {
-    require ctx.scalar_offsets.has(name) throw variant Refusal { category ← "kir", issue ← "metal_missing_scalar", shape ← name, message ← "metal printer: missing scalar constant `§`"(name) }
-    let int off ← ctx.scalar_offsets.get(name) coalesce 0
-    let msl_types.ValueType vt ← ctx.schema.scalars.get(name) coalesce msl_types.scalar_type("")
+    require ctx.scalar_offsets.has(name) throw protocol.refusal("kir", "metal_missing_scalar", name, "metal printer: missing scalar constant `§`"(name))
+    let int off ← ctx.scalar_offsets.get(name) ⁇ 0
+    let msl_types.ValueType vt ← ctx.schema.scalars.get(name) ⁇ msl_types.scalar_type("")
 
-    if vt.scalar ≡ "Bool" ∴ "(((constant uchar*)§{ident})[§{off}] != 0u)"(ident: ctx.constants_ident, off: off)
+    if vt.scalar ≡ "Bool" {
+        return "(((constant uchar*)§{ident})[§{off}] != 0u)"(ident: ctx.constants_ident, off: off)
+    }
 
     let string msl_ty ← msl_types.msl_scalar(vt.scalar)
     let int sz ← msl_types.scalar_size_bytes(vt.scalar)
@@ -54,24 +88,26 @@ fn emit_scalar_of(msl_bindings.StageContext ctx, string name) → string ⇥ pro
 }
 
 fn emit_range_of(msl_bindings.StageContext ctx, string name) → string ⇥ protocol.EmitError {
-    require ctx.window_offsets.has(name) throw variant Refusal { category ← "kir", issue ← "metal_missing_window", shape ← name, message ← "metal printer: missing window constant `§`"(name) }
-    let int idx ← (ctx.window_offsets.get(name) coalesce 0) / 8
+    require ctx.window_offsets.has(name) throw protocol.refusal("kir", "metal_missing_window", name, "metal printer: missing window constant `§`"(name))
+    let int idx ← (ctx.window_offsets.get(name) ⁇ 0) / 8
     return "§{ident}[§{idx}]"(ident: ctx.constants_ident, idx: idx)
 }
 
 fn emit_slab_origin_of(msl_bindings.StageContext ctx, string buffer) → string ⇥ protocol.EmitError {
-    require ctx.slab_offsets.has(buffer) throw variant Refusal { category ← "kir", issue ← "metal_missing_slab", shape ← buffer, message ← "metal printer: missing slab origin `§`"(buffer) }
-    let int w0 ← (ctx.slab_offsets.get(buffer) coalesce 0) / 8
+    require ctx.slab_offsets.has(buffer) throw protocol.refusal("kir", "metal_missing_slab", buffer, "metal printer: missing slab origin `§`"(buffer))
+    let int w0 ← (ctx.slab_offsets.get(buffer) ⁇ 0) / 8
     return "ulong2(((constant ulong*)§{ident})[§{w0}], ((constant ulong*)§{ident})[§{w1}])"(ident: ctx.constants_ident, w0: w0, w1: w0 + 1)
 }
 
 fn emit_field_of(msl_bindings.StageContext ctx, string param, string field) → string ⇥ protocol.EmitError {
     let string key ← "§{p}.§{f}"(p: param, f: field)
-    require ctx.schema.record_fields.has(key) throw variant Refusal { category ← "kir", issue ← "metal_missing_field", shape ← key, message ← "metal printer: missing record field `§`"(key) }
-    let msl_bindings.FieldLayout fl ← ctx.schema.record_fields.get(key) coalesce msl_bindings.FieldLayout { offset ← 0, value_type ← msl_types.scalar_type("") }
+    require ctx.schema.record_fields.has(key) throw protocol.refusal("kir", "metal_missing_field", key, "metal printer: missing record field `§`"(key))
+    let msl_bindings.FieldLayout fl ← ctx.schema.record_fields.get(key) ⁇ msl_bindings.FieldLayout { offset ← 0, value_type ← msl_types.scalar_type("") }
     let string rec_ptr ← msl_types.record_param_ident(param)
 
-    if fl.value_type.kind ≡ "Scalar" and fl.value_type.scalar ≡ "Bool" ∴ "((*(constant uchar*)(§{ptr} + §{off})) != 0u)"(ptr: rec_ptr, off: fl.offset)
+    if fl.value_type.kind ≡ "Scalar" and fl.value_type.scalar ≡ "Bool" {
+        return "((*(constant uchar*)(§{ptr} + §{off})) != 0u)"(ptr: rec_ptr, off: fl.offset)
+    }
 
     let string fmsl ← msl_types.msl_value_type(fl.value_type)
     return "(*(constant §{ty}*)(§{ptr} + §{off}))"(ty: fmsl, ptr: rec_ptr, off: fl.offset)
@@ -79,10 +115,18 @@ fn emit_field_of(msl_bindings.StageContext ctx, string param, string field) → 
 
 fn emit_const(body.Node node) → string ⇥ protocol.EmitError {
     switch node.op {
-        case "Int" ∴ msl_types.int_literal(node.ty, node.text)
-        case "Float" ∴ msl_types.float_literal(node.ty, node.text)
-        case "Bool" ∴ node.text
-        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← node.op, message ← "metal printer: constant kind `§` is not implemented"(node.op) } }
+        case "Int" {
+            return msl_types.int_literal(node.ty, node.text)
+        }
+        case "Float" {
+            return msl_types.float_literal(node.ty, node.text)
+        }
+        case "Bool" {
+            return node.text
+        }
+        default {
+            throw protocol.not_yet(node.op, "metal printer: constant kind `§` is not implemented"(node.op))
+        }
     }
 }
 
@@ -92,14 +136,18 @@ fn emit_load(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.
     let string base ← em.place_ident(place)
     let string idx ← em.place_index(place, emit(mut em, place.children[0]))
 
-    if node.width ≡ "W1" ∴ "§{base}[§{idx}]"(base: base, idx: idx)
+    if node.width ≡ "W1" {
+        return "§{base}[§{idx}]"(base: base, idx: idx)
+    }
 
     let msl_types.ValueType elem_vt ← em.node_type(place_id)
     let string elem_msl ← msl_types.msl_scalar(elem_vt.scalar)
     let string vec_ty ← msl_types.msl_vector(elem_msl, node.width, false)
     let string addr_space ← when place.kind ≡ "Private" then "thread const " else "device const "
 
-    if msl_writer.vector_aligned(node, elem_vt.scalar) ∴ "(*(§{as}§{vty}*)(§{base} + (§{idx})))"(as: addr_space, vty: vec_ty, base: base, idx: idx)
+    if msl_writer.vector_aligned(node, elem_vt.scalar) {
+        return "(*(§{as}§{vty}*)(§{base} + (§{idx})))"(as: addr_space, vty: vec_ty, base: base, idx: idx)
+    }
 
     let string packed_ty ← msl_types.msl_vector(elem_msl, node.width, true)
     return "§{vty}(*(§{as}§{pty}*)(§{base} + (§{idx})))"(vty: vec_ty, as: addr_space, pty: packed_ty, base: base, idx: idx)
@@ -110,7 +158,9 @@ fn emit_pack(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.
     let string vec_ty ← msl_types.msl_vector(elem_msl, when node.children.length() ≡ 2 then "W2" else "W4", false)
     mut list<string> lanes ← empty
 
-    for from node.children let child_id { lanes.append(emit(mut em, child_id)) }
+    for from node.children let child_id {
+        lanes.append(emit(mut em, child_id))
+    }
 
     return "§{vty}(§{args})"(vty: vec_ty, args: lanes.join(", "))
 }
@@ -120,17 +170,27 @@ fn emit_unary(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol
     let string val ← emit(mut em, child_id)
 
     switch node.op {
-        case "Neg" ∴ "(-§)"(val)
-        case "Not" ∴ "(!§)"(val)
-        case "BitNot" ∴ "static_cast<§{ty}>(~(§{v}))"(ty: msl_types.msl_value_type(em.node_type(child_id)), v: val)
-        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← node.op, message ← "metal printer: unary op `§` is not implemented"(node.op) } }
+        case "Neg" {
+            return "(-§)"(val)
+        }
+        case "Not" {
+            return "(!§)"(val)
+        }
+        case "BitNot" {
+            return "static_cast<§{ty}>(~(§{v}))"(ty: msl_types.msl_value_type(em.node_type(child_id)), v: val)
+        }
+        default {
+            throw protocol.not_yet(node.op, "metal printer: unary op `§` is not implemented"(node.op))
+        }
     }
 }
 
 fn emit_div_or_rem(mut msl_writer.Emitter em, string op, string lhs, string rhs, string sc) → string ⇥ protocol.EmitError {
     let string msl_ty ← msl_types.msl_scalar(sc)
 
-    if op ≡ "Div" and msl_types.is_float(sc) ∴ "(§{l} / §{r})"(l: lhs, r: rhs)
+    if op ≡ "Div" and msl_types.is_float(sc) {
+        return "(§{l} / §{r})"(l: lhs, r: rhs)
+    }
 
     if msl_types.is_signed_int(sc) {
         let string key ← when op ≡ "Div" then "floor_div" else "floor_rem"
@@ -159,14 +219,22 @@ fn emit_wrap_arith(string op, string lhs, string rhs, string sc) → string ⇥ 
     let string u_ty ← msl_types.unsigned_msl_for_width(msl_types.scalar_bit_width(sc))
 
     switch op {
-        case "WrapAdd" ∴ "as_type<§{ty}>(static_cast<§{u}>(static_cast<§{u}>(§{l}) + static_cast<§{u}>(§{r})))"(ty: msl_ty, u: u_ty, l: lhs, r: rhs)
-        case "WrapSub" ∴ "as_type<§{ty}>(static_cast<§{u}>(static_cast<§{u}>(§{l}) - static_cast<§{u}>(§{r})))"(ty: msl_ty, u: u_ty, l: lhs, r: rhs)
-        case "WrapMul" ∴ "as_type<§{ty}>(static_cast<§{u}>(static_cast<§{u}>(§{l}) * static_cast<§{u}>(§{r})))"(ty: msl_ty, u: u_ty, l: lhs, r: rhs)
+        case "WrapAdd" {
+            return "as_type<§{ty}>(static_cast<§{u}>(static_cast<§{u}>(§{l}) + static_cast<§{u}>(§{r})))"(ty: msl_ty, u: u_ty, l: lhs, r: rhs)
+        }
+        case "WrapSub" {
+            return "as_type<§{ty}>(static_cast<§{u}>(static_cast<§{u}>(§{l}) - static_cast<§{u}>(§{r})))"(ty: msl_ty, u: u_ty, l: lhs, r: rhs)
+        }
+        case "WrapMul" {
+            return "as_type<§{ty}>(static_cast<§{u}>(static_cast<§{u}>(§{l}) * static_cast<§{u}>(§{r})))"(ty: msl_ty, u: u_ty, l: lhs, r: rhs)
+        }
         case "WrapShl" {
             let int bits ← msl_types.scalar_bit_width(sc)
             return "as_type<§{ty}>(static_cast<ulong>(§{r}) >= §{w}ul ? static_cast<§{u}>(0) : static_cast<§{u}>(static_cast<§{u}>(§{l}) << static_cast<§{u}>(§{r})))"(ty: msl_ty, r: rhs, w: bits, u: u_ty, l: lhs)
         }
-        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← op, message ← "metal printer: wrap op `§` is not implemented"(op) } }
+        default {
+            throw protocol.not_yet(op, "metal printer: wrap op `§` is not implemented"(op))
+        }
     }
 }
 
@@ -177,28 +245,62 @@ fn emit_arith(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol
     let string sc ← em.node_type(lhs_id).scalar
 
     switch node.op {
-        case "Add" ∴ "(§{l} + §{r})"(l: lhs, r: rhs)
-        case "Sub" ∴ "(§{l} - §{r})"(l: lhs, r: rhs)
-        case "Mul" ∴ "(§{l} * §{r})"(l: lhs, r: rhs)
-        case "Div" ∴ emit_div_or_rem(mut em, "Div", lhs, rhs, sc)
-        case "Rem" ∴ emit_div_or_rem(mut em, "Rem", lhs, rhs, sc)
-        case "BitAnd" ∴ "(§{l} & §{r})"(l: lhs, r: rhs)
-        case "BitOr" ∴ "(§{l} | §{r})"(l: lhs, r: rhs)
-        case "BitXor" ∴ "(§{l} ^ §{r})"(l: lhs, r: rhs)
-        case "Shl" ∴ emit_shift("Shl", lhs, rhs, sc)
-        case "Shr" ∴ emit_shift("Shr", lhs, rhs, sc)
-        case "And" ∴ "(§{l} && §{r})"(l: lhs, r: rhs)
-        case "Or" ∴ "(§{l} || §{r})"(l: lhs, r: rhs)
-        default ∴ emit_wrap_arith(node.op, lhs, rhs, sc)
+        case "Add" {
+            return "(§{l} + §{r})"(l: lhs, r: rhs)
+        }
+        case "Sub" {
+            return "(§{l} - §{r})"(l: lhs, r: rhs)
+        }
+        case "Mul" {
+            return "(§{l} * §{r})"(l: lhs, r: rhs)
+        }
+        case "Div" {
+            return emit_div_or_rem(mut em, "Div", lhs, rhs, sc)
+        }
+        case "Rem" {
+            return emit_div_or_rem(mut em, "Rem", lhs, rhs, sc)
+        }
+        case "BitAnd" {
+            return "(§{l} & §{r})"(l: lhs, r: rhs)
+        }
+        case "BitOr" {
+            return "(§{l} | §{r})"(l: lhs, r: rhs)
+        }
+        case "BitXor" {
+            return "(§{l} ^ §{r})"(l: lhs, r: rhs)
+        }
+        case "Shl" {
+            return emit_shift("Shl", lhs, rhs, sc)
+        }
+        case "Shr" {
+            return emit_shift("Shr", lhs, rhs, sc)
+        }
+        case "And" {
+            return "(§{l} && §{r})"(l: lhs, r: rhs)
+        }
+        case "Or" {
+            return "(§{l} || §{r})"(l: lhs, r: rhs)
+        }
+        default {
+            return emit_wrap_arith(node.op, lhs, rhs, sc)
+        }
     }
 }
 
 fn overflow_helper_name(string op) → string {
     switch op {
-        case "Add" ∴ "kir_add_overflows"
-        case "Sub" ∴ "kir_sub_overflows"
-        case "Mul" ∴ "kir_mul_overflows"
-        default ∴ "kir_shl_overflows"
+        case "Add" {
+            return "kir_add_overflows"
+        }
+        case "Sub" {
+            return "kir_sub_overflows"
+        }
+        case "Mul" {
+            return "kir_mul_overflows"
+        }
+        default {
+            return "kir_shl_overflows"
+        }
     }
 }
 
@@ -216,11 +318,19 @@ fn emit_narrow_overflows(mut msl_writer.Emitter em, body.Node node, string lhs, 
     em.pre("const §{w} §{tb} = static_cast<§{w}>(§{r});"(w: wide, tb: tb, r: rhs))
 
     switch node.op {
-        case "Add" ∴ "!§{fits}(§{a} + §{b}, §{lo}, §{hi})"(fits: fits, a: ta, b: tb, lo: lo, hi: hi)
-        case "Sub" ∴ when signed then "!kir_fits_i64(§{a} - §{b}, §{lo}, §{hi})"(a: ta, b: tb, lo: lo, hi: hi) else "(§{a} < §{b})"(a: ta, b: tb)
-        case "Mul" ∴ "!§{fits}(§{a} * §{b}, §{lo}, §{hi})"(fits: fits, a: ta, b: tb, lo: lo, hi: hi)
+        case "Add" {
+            return "!§{fits}(§{a} + §{b}, §{lo}, §{hi})"(fits: fits, a: ta, b: tb, lo: lo, hi: hi)
+        }
+        case "Sub" {
+            return when signed then "!kir_fits_i64(§{a} - §{b}, §{lo}, §{hi})"(a: ta, b: tb, lo: lo, hi: hi) else "(§{a} < §{b})"(a: ta, b: tb)
+        }
+        case "Mul" {
+            return "!§{fits}(§{a} * §{b}, §{lo}, §{hi})"(fits: fits, a: ta, b: tb, lo: lo, hi: hi)
+        }
         default {
-            if signed ∴ "(§{b} < 0l || (§{a} != 0l && (§{b} >= §{w}l || !kir_fits_i64(§{a} << §{b}, §{lo}, §{hi}))))"(a: ta, b: tb, w: bits, lo: lo, hi: hi)
+            if signed {
+                return "(§{b} < 0l || (§{a} != 0l && (§{b} >= §{w}l || !kir_fits_i64(§{a} << §{b}, §{lo}, §{hi}))))"(a: ta, b: tb, w: bits, lo: lo, hi: hi)
+            }
 
             return "(§{a} != 0ul && (§{b} >= §{w}ul || !kir_fits_u64(§{a} << §{b}, §{lo}, §{hi})))"(a: ta, b: tb, w: bits, lo: lo, hi: hi)
         }
@@ -231,7 +341,9 @@ fn emit_overflows(mut msl_writer.Emitter em, body.Node node) → string ⇥ prot
     let string lhs ← emit(mut em, node.children[0])
     let string rhs ← emit(mut em, node.children[1])
 
-    if node.ty ≢ "I64" and node.ty ≢ "U64" ∴ emit_narrow_overflows(mut em, node, lhs, rhs)
+    if node.ty ≢ "I64" and node.ty ≢ "U64" {
+        return emit_narrow_overflows(mut em, node, lhs, rhs)
+    }
 
     em.need("checked_arithmetic")
     let string cty ← when node.ty ≡ "I64" then "long" else "ulong"
@@ -252,19 +364,25 @@ fn emit_select(mut msl_writer.Emitter em, int id) → string ⇥ protocol.EmitEr
     em.depth ← em.depth - 1
     em.pre_stmts ← saved_pre
 
-    if then_pre.length() ≡ 0 and else_pre.length() ≡ 0 ∴ "(§{c} ? §{t} : §{e})"(c: cond, t: then_val, e: else_val)
+    if then_pre.length() ≡ 0 and else_pre.length() ≡ 0 {
+        return "(§{c} ? §{t} : §{e})"(c: cond, t: then_val, e: else_val)
+    }
 
     let string tmp ← em.tmp()
     let string res_msl ← msl_types.msl_value_type(em.node_type(id))
     em.pre("§{ty} §{tmp};"(ty: res_msl, tmp: tmp))
     em.pre("if (§) {"(cond))
 
-    for from then_pre let line { em.pre_stmts.append(line) }
+    for from then_pre let line {
+        em.pre_stmts.append(line)
+    }
 
     em.pre("    §{tmp} = §{t};"(tmp: tmp, t: then_val))
     em.pre("} else {")
 
-    for from else_pre let line { em.pre_stmts.append(line) }
+    for from else_pre let line {
+        em.pre_stmts.append(line)
+    }
 
     em.pre("    §{tmp} = §{e};"(tmp: tmp, e: else_val))
     em.pre("}")
@@ -283,38 +401,88 @@ fn emit_compound(mut msl_writer.Emitter em, int id) → string ⇥ protocol.Emit
     let body.Node node ← em.node(id)
 
     switch node.kind {
-        case "Load" ∴ emit_load(mut em, node)
-        case "Extract" ∴ "(§{vec}).§{lane}"(vec: emit(mut em, node.children[0]), lane: lane_field(node.axis))
-        case "Pack" ∴ emit_pack(mut em, node)
-        case "Unary" ∴ emit_unary(mut em, node)
-        case "Arith" ∴ emit_arith(mut em, node)
-        case "Compare" ∴ "(§{l} §{op} §{r})"(l: emit(mut em, node.children[0]), op: compare_op(node.op), r: emit(mut em, node.children[1]))
-        case "Fma" ∴ "fma(§{a}, §{b}, §{c})"(a: emit(mut em, node.children[0]), b: emit(mut em, node.children[1]), c: emit(mut em, node.children[2]))
-        case "Select" ∴ emit_select(mut em, id)
-        case "Convert" ∴ emit_convert(mut em, node)
-        case "Bitcast" ∴ "as_type<§{ty}>(§{v})"(ty: msl_types.msl_scalar(node.ty), v: emit(mut em, node.children[0]))
-        case "MulHi" ∴ "mulhi(§{a}, §{b})"(a: emit(mut em, node.children[0]), b: emit(mut em, node.children[1]))
-        case "Word" ∴ emit_wrap_arith("Wrap§"(node.op), emit(mut em, node.children[0]), emit(mut em, node.children[1]), node.ty)
-        case "Overflows" ∴ emit_overflows(mut em, node)
-        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← node.kind, message ← "metal printer: expression `§` is not implemented yet"(node.kind) } }
+        case "Load" {
+            return emit_load(mut em, node)
+        }
+        case "Extract" {
+            return "(§{vec}).§{lane}"(vec: emit(mut em, node.children[0]), lane: lane_field(node.axis))
+        }
+        case "Pack" {
+            return emit_pack(mut em, node)
+        }
+        case "Unary" {
+            return emit_unary(mut em, node)
+        }
+        case "Arith" {
+            return emit_arith(mut em, node)
+        }
+        case "Compare" {
+            return "(§{l} §{op} §{r})"(l: emit(mut em, node.children[0]), op: compare_op(node.op), r: emit(mut em, node.children[1]))
+        }
+        case "Fma" {
+            return "fma(§{a}, §{b}, §{c})"(a: emit(mut em, node.children[0]), b: emit(mut em, node.children[1]), c: emit(mut em, node.children[2]))
+        }
+        case "Select" {
+            return emit_select(mut em, id)
+        }
+        case "Convert" {
+            return emit_convert(mut em, node)
+        }
+        case "Bitcast" {
+            return "as_type<§{ty}>(§{v})"(ty: msl_types.msl_scalar(node.ty), v: emit(mut em, node.children[0]))
+        }
+        case "MulHi" {
+            return "mulhi(§{a}, §{b})"(a: emit(mut em, node.children[0]), b: emit(mut em, node.children[1]))
+        }
+        case "Word" {
+            return emit_wrap_arith("Wrap§"(node.op), emit(mut em, node.children[0]), emit(mut em, node.children[1]), node.ty)
+        }
+        case "Overflows" {
+            return emit_overflows(mut em, node)
+        }
+        default {
+            throw protocol.not_yet(node.kind, "metal printer: expression `§` is not implemented yet"(node.kind))
+        }
     }
 }
 
-@ public
+@ public {}
 fn emit(mut msl_writer.Emitter em, int id) → string ⇥ protocol.EmitError {
     let body.Node node ← em.node(id)
 
     switch node.kind {
-        case "Const" ∴ emit_const(node)
-        case "Var" ∴ "v§"(node.var)
-        case "ThreadId" ∴ "kir_tid.§"(axis_field(node.op))
-        case "GroupId" ∴ "kir_gid.§"(axis_field(node.op))
-        case "GroupSize" ∴ "kir_gsz.§"(axis_field(node.op))
-        case "ExtentOf" ∴ msl_bindings.emit_extent_read(em.ctx, node.text, node.axis)
-        case "ScalarOf" ∴ emit_scalar_of(em.ctx, node.text)
-        case "RangeOf" ∴ emit_range_of(em.ctx, node.text)
-        case "SlabOriginOf" ∴ emit_slab_origin_of(em.ctx, node.text)
-        case "FieldOf" ∴ emit_field_of(em.ctx, node.text, node.op)
-        default ∴ emit_compound(mut em, id)
+        case "Const" {
+            return emit_const(node)
+        }
+        case "Var" {
+            return "v§"(node.var)
+        }
+        case "ThreadId" {
+            return "kir_tid.§"(axis_field(node.op))
+        }
+        case "GroupId" {
+            return "kir_gid.§"(axis_field(node.op))
+        }
+        case "GroupSize" {
+            return "kir_gsz.§"(axis_field(node.op))
+        }
+        case "ExtentOf" {
+            return msl_bindings.emit_extent_read(em.ctx, node.text, node.axis)
+        }
+        case "ScalarOf" {
+            return emit_scalar_of(em.ctx, node.text)
+        }
+        case "RangeOf" {
+            return emit_range_of(em.ctx, node.text)
+        }
+        case "SlabOriginOf" {
+            return emit_slab_origin_of(em.ctx, node.text)
+        }
+        case "FieldOf" {
+            return emit_field_of(em.ctx, node.text, node.op)
+        }
+        default {
+            return emit_compound(mut em, id)
+        }
     }
 }

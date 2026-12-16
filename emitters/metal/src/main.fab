@@ -12,12 +12,12 @@ locale = "en"
 import from "norma:console"
 import from "norma:fs"
 import from "norma:process"
-import from "norma:sexp" let sexp
-import from "norma:kir" let kir
-import from "norma:kir/program" let program
-import from "norma:kir/body" let body
-import from "norma:kir/target" let target
-import from "./protocol" let protocol
+import from "norma:sexp"
+import from "norma:kir"
+import from "norma:kir/program"
+import from "norma:kir/body"
+import from "norma:kir/target"
+import from "./protocol"
 import from "./module" let module_asm
 
 const string USAGE = "usage: faber-emit-metal <capabilities | emit [path|-] [-o|--output path] [--kir] [--json] [--module] [--taken name]...>"
@@ -39,7 +39,9 @@ fn default_kir_limits() → kir.KirLimits {
 const int MAX_BODY_NODES = 524288
 const int MAX_BODY_DEPTH = 128
 
-fn default_body_limits() → body.Limits ∴ body.Limits { nodes ← MAX_BODY_NODES, depth ← MAX_BODY_DEPTH }
+fn default_body_limits() → body.Limits {
+    return body.Limits { nodes ← MAX_BODY_NODES, depth ← MAX_BODY_DEPTH }
+}
 
 fn require_arg_value(list<string> args, int idx, string flag) → string ⇥ string {
     require idx + 1 ≺ args.length() throw "`§` requires a value"(flag)
@@ -74,7 +76,9 @@ fn parse_flag_step(mut EmitArgs opts, list<string> args, int idx) → int ⇥ st
             opts.as_module ← true
             return idx + 1
         }
-        default { return parse_other_arg(mut opts, arg, idx) }
+        default {
+            return parse_other_arg(mut opts, arg, idx)
+        }
     }
 }
 
@@ -99,15 +103,21 @@ fn parse_emit_args(list<string> args) → EmitArgs ⇥ string {
     mut _ opts ← EmitArgs { input_path ← "", output_path ← "", include_kir ← false, as_json ← false, as_module ← false, taken ← empty }
     mut int i ← 1
 
-    for ∞ while i ≺ args.length() { i ← parse_flag_step(mut opts, args, i) }
+    for ∞ while i ≺ args.length() {
+        i ← parse_flag_step(mut opts, args, i)
+    }
 
     return opts
 }
 
 fn read_input(string path) → string ⇥ string {
-    if path ≡ "" or path ≡ "-" ∴ protocol.read_all_stdin()
+    if path ≡ "" or path ≡ "-" {
+        return protocol.read_all_stdin()
+    }
 
-    do { return fs.read_file<string>(path) }
+    do {
+        return fs.read_file<string>(path)
+    }
     catch err {
         let _ ? ← err
         throw "failed to read input file `§`"(path)
@@ -116,11 +126,21 @@ fn read_input(string path) → string ⇥ string {
 
 fn target_error_reason(target.TargetError err) → string {
     match err {
-        case Malformed let reason ∴ reason
-        case UnsupportedSchema let reason ∴ reason
-        case LimitExceeded let reason ∴ reason
-        case InvalidReference let reason ∴ reason
-        case UnsupportedConstruct let reason ∴ reason
+        case target.TargetError.Malformed let reason {
+            return reason
+        }
+        case target.TargetError.UnsupportedSchema let reason {
+            return reason
+        }
+        case target.TargetError.LimitExceeded let reason {
+            return reason
+        }
+        case target.TargetError.InvalidReference let reason {
+            return reason
+        }
+        case target.TargetError.UnsupportedConstruct let reason {
+            return reason
+        }
     }
 }
 
@@ -137,13 +157,17 @@ fn decode_and_check_kir(string raw_doc) → list<kir.CheckedProgram> ⇥ string 
 
         return checked
     }
-    catch err { throw target_error_reason(err) }
+    catch err {
+        throw target_error_reason(err)
+    }
 }
 
 fn run_emit(EmitArgs opts) → void {
     mut string doc ← ""
 
-    do { doc ← read_input(opts.input_path) }
+    do {
+        doc ← read_input(opts.input_path)
+    }
     catch err {
         protocol.write_refusal("refusal", "io", "metal_io_error", "io", err)
         process.exit_process(66)
@@ -151,7 +175,9 @@ fn run_emit(EmitArgs opts) → void {
 
     mut list<kir.CheckedProgram> checked ← empty
 
-    do { checked ← decode_and_check_kir(doc) }
+    do {
+        checked ← decode_and_check_kir(doc)
+    }
     catch err {
         protocol.write_refusal("refusal", "kir", "metal_kir_error", "kir", err)
         process.exit_process(65)
@@ -159,28 +185,35 @@ fn run_emit(EmitArgs opts) → void {
 
     mut list<program.Program> progs ← empty
 
-    for from checked let item { progs.append(item.value) }
+    for from checked let item {
+        progs.append(item.value)
+    }
 
     mut _ assembled ← module_asm.AssembledModule { combined_msl ← "", entries ← empty, programs ← empty }
 
-    do { assembled ← module_asm.assemble(progs, opts.taken, opts.as_module or ¬ opts.as_json, MAX_BODY_NODES, MAX_BODY_DEPTH) }
+    do {
+        assembled ← module_asm.assemble(progs, opts.taken, opts.as_module or ¬ opts.as_json, MAX_BODY_NODES, MAX_BODY_DEPTH)
+    }
     catch err {
-        match err {
-            case Refusal let category, issue, shape, message {
-                protocol.write_refusal("target_refusal", category, issue, shape, message)
-            }
-        }
-
+        protocol.write_refusal("target_refusal", err.category, err.issue, err.shape, err.message)
         process.exit_process(2)
     }
 
     mut string rendered ← ""
 
-    if opts.as_json and opts.as_module { rendered ← module_asm.encode_module_json(assembled) }
-    elif opts.as_json { rendered ← module_asm.encode_programs_json(assembled) }
-    else { rendered ← module_asm.render_plain_msl(assembled, opts.include_kir) }
+    if opts.as_json and opts.as_module {
+        rendered ← module_asm.encode_module_json(assembled)
+    }
+    elif opts.as_json {
+        rendered ← module_asm.encode_programs_json(assembled)
+    }
+    else {
+        rendered ← module_asm.render_plain_msl(assembled, opts.include_kir)
+    }
 
-    do { protocol.write_output(opts.output_path, rendered) }
+    do {
+        protocol.write_output(opts.output_path, rendered)
+    }
     catch err {
         protocol.write_refusal("refusal", "io", "metal_io_error", "io", err)
         process.exit_process(66)
@@ -198,7 +231,9 @@ main {
     let string cmd ← args[0]
 
     if cmd ≡ "capabilities" or cmd ≡ "--capabilities" {
-        do { console.write_line(protocol.capabilities_json()) }
+        do {
+            console.write_line(protocol.capabilities_json())
+        }
         catch err {
             let _ ? ← err
             process.exit_process(66)
@@ -214,7 +249,9 @@ main {
 
     mut _ opts ← EmitArgs { input_path ← "", output_path ← "", include_kir ← false, as_json ← false, as_module ← false, taken ← empty }
 
-    do { opts ← parse_emit_args(args) }
+    do {
+        opts ← parse_emit_args(args)
+    }
     catch err {
         protocol.write_refusal("usage", "usage", "metal_usage_error", "cli", err)
         process.exit_process(64)
