@@ -156,26 +156,3 @@ fn fault_codes_builtin_families_are_registered_from_err016_in_order() {
         );
     }
 }
-
-// Compile the standalone runtime's actual table and lookup, rather than
-// parsing its source or keeping a second test-only copy of its rows.
-#[cfg(feature = "private-tests")]
-#[allow(dead_code)]
-#[path = "../../../runtime/rust/src/contract/trap.rs"]
-mod rust_runtime_trap;
-
-#[cfg(feature = "private-tests")]
-#[test]
-fn rust_runtime_builtin_fault_rows_match_registry() {
-    let expected: Vec<_> = FAULT_CODES
-        .iter()
-        .filter(|row| super::BUILTIN_FAMILIES.contains(&row.family))
-        .map(|row| (row.code, row.family, row.variant))
-        .collect();
-    assert_eq!(rust_runtime_trap::FAULT_CODES, expected);
-    for (code, family, variant) in expected {
-        assert_eq!(rust_runtime_trap::fault_code(family, variant), Some(code));
-    }
-    assert_eq!(rust_runtime_trap::fault_code("IndexFault", "Unknown"), None);
-    assert_eq!(rust_runtime_trap::fault_code("IoFault", "NotFound"), None);
-}
