@@ -136,7 +136,7 @@ mod shaped_compare_test;
 
 /// Generation context, owned source result, and presentation-free fallback from [`module`].
 pub use module::{FaberCodegen, FaberOutput, empty_presentation};
-/// Output surface style policy (`Preserve`, `Canonical`, `Compact`), shared across crates.
+/// Output surface style policy (`Preserve`, `Canonical`, `Compact`, `Common`), shared across crates.
 pub use radix_codegen_shared::FormatStyle;
 /// Locale spelling interface and type-family identities exposed through [`surface`].
 pub use surface::{

@@ -34,10 +34,11 @@ LLM Guidance:
      faber explain fn
      faber explain --json fn
      faber explain --list --json
-  7. Update this faber installation from the public release or edge channel:
+  7. Update this faber installation from the public release, edge, or danger-zone channel:
      faber update --check
      faber update
-     faber update --edge                # install the latest rolling edge build
+     faber update --edge                # install the latest corpus-verified edge build
+     faber update --danger-zone         # install the latest unverified hourly build of main
      faber update --version <VERSION>   # switch installed versions / roll back
      faber versions
 
@@ -57,6 +58,7 @@ Common flows:
     faber update --check
     faber update
     faber update --edge
+    faber update --danger-zone
 
   New package:
     faber init .                    # in the current directory
@@ -126,6 +128,7 @@ main { console.print("hi") }'      # complete program, run verbatim
     faber format path/to/file.fab --stdout
     faber format path/to/file.fab --canonical --write  # whitespace-irrelevant explicit form (`[format] style = "canonical"`)
     faber format path/to/file.fab --compact --write    # maximum shorthand sugar (`[format] style = "compact"`)
+    faber format path/to/file.fab --common --write     # idiomatic middle-ground style (`[format] style = "common"`)
     printf 'main { let int n ← 1 }\n' | faber format -
     faber convert path/to/file.fab --to la --stdout
     faber convert path/to/file.fab --from en --to la --stdout
@@ -161,6 +164,6 @@ Output contract:
   - `doctor`: resolved library home and per-library availability as key=value on stdout
   - `library check`: selected home/root as key=value on stdout; diagnostics on stderr
   - `library verify`: verification summary on stdout; diagnostics on stderr
-  - `update --check`: current and latest version (or edge build with `--edge`) on stdout; exit 0 current, 1 update available, 2 lookup error
+  - `update --check`: current and latest version (or rolling build with `--edge` / `--danger-zone`) on stdout; exit 0 current, 1 update available, 2 lookup error
   - `versions`: one installed version per line; `*` marks the active one
   - errors: stderr with hints (e.g. `faber explain --list`)

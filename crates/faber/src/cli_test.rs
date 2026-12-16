@@ -2434,26 +2434,41 @@ fn cli_parses_format_style_flags_and_rejects_conflict() {
     let Some(crate::cli::Command::Format(args)) = default.command else {
         panic!("expected format subcommand");
     };
-    assert!(!args.canonical && !args.compact);
+    assert!(!args.canonical && !args.compact && !args.common);
 
     let canonical = Cli::try_parse_from(["faber", "format", "--canonical", "--write", "main.fab"])
         .expect("parse --canonical");
     let Some(crate::cli::Command::Format(args)) = canonical.command else {
         panic!("expected format subcommand");
     };
-    assert!(args.canonical && !args.compact && args.write);
+    assert!(args.canonical && !args.compact && !args.common && args.write);
 
     let compact = Cli::try_parse_from(["faber", "format", "--compact", "--stdout", "main.fab"])
         .expect("parse --compact");
     let Some(crate::cli::Command::Format(args)) = compact.command else {
         panic!("expected format subcommand");
     };
-    assert!(args.compact && !args.canonical && args.stdout);
+    assert!(args.compact && !args.canonical && !args.common && args.stdout);
 
-    assert!(
-        Cli::try_parse_from(["faber", "format", "--canonical", "--compact", "main.fab"]).is_err(),
-        "--canonical and --compact must conflict"
-    );
+    let common = Cli::try_parse_from(["faber", "format", "--common", "--stdout", "main.fab"])
+        .expect("parse --common");
+    let Some(crate::cli::Command::Format(args)) = common.command else {
+        panic!("expected format subcommand");
+    };
+    assert!(args.common && !args.canonical && !args.compact && args.stdout);
+
+    for pair in [
+        ["--canonical", "--compact"],
+        ["--canonical", "--common"],
+        ["--compact", "--common"],
+    ] {
+        assert!(
+            Cli::try_parse_from(["faber", "format", pair[0], pair[1], "main.fab"]).is_err(),
+            "{} and {} must conflict",
+            pair[0],
+            pair[1]
+        );
+    }
 }
 
 #[test]

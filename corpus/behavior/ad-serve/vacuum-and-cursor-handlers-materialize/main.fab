@@ -26,7 +26,7 @@ functio tres() fiunt → numerus {
 
 incipit {
     sit vacuum v ← ad 'nota:scribe' ("hic") ↦ vacuum
-    sit lista<numerus> xs ← ad 'numeri:tres' ↦ lista<numerus>
+    sit lista<numerus> xs ← aperi 'numeri:tres' ↦ lista<numerus>
     console.out ⇇ "§\n"(xs.longitudo())
 }
 

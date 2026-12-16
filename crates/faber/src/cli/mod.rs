@@ -73,10 +73,10 @@ be inside a complete function or `main` unit; format does not accept fragments.
 Does not write unless `--write` is given: the default reports each file that
 would change and exits 1 when any would.
 
-Three mutually exclusive format styles control how much surface syntax is
-rewritten, selected via `--canonical`, `--compact`, or the package manifest key
-`[format] style = \"preserve\" | \"canonical\" | \"compact\"` (CLI flags win over
-the manifest; stdin `-` has no package, so only flags apply):
+Four mutually exclusive format styles control how much surface syntax is
+rewritten, selected via `--canonical`, `--compact`, `--common`, or the package
+manifest key `[format] style = \"preserve\" | \"canonical\" | \"compact\" | \"common\"`
+(CLI flags win over the manifest; stdin `-` has no package, so only flags apply):
 - `preserve` (default): layout and vertical rhythm only; preserves authored
   keywords, glyphs, type spellings, annotations, inline comments, and block
   shapes while packing bare class/enum/union/interface members tightly.
@@ -94,6 +94,14 @@ the manifest; stdin `-` has no package, so only flags apply):
   bodies, fused type sugar (`tf32[4, 2]`, `vf32[4]`, `mf32[2, 2]`, `cf32`,
   `lb8`, `lf32`, `b8`), unshadowed prefix math words (`sin x`), shorthand await
   (`↢`), and integer `↑`/`↓` updates.
+- `--common`: idiomatic middle-ground style for standard libraries and packages —
+  expanded container/complex types with bare scalar widths, bare valueless marker
+  annotations with braced value annotations, same-line `{}` empty blocks, inline
+  comments kept inline, keyword `then <stmt>` on standalone `if` guards and
+  `case`/`guard` arms, braced multi-branch `if`/`elif`/`else` and `void`
+  functions, `∴ expr` on single-return non-void functions, expression closures,
+  and single-return reductions, `↑`/`↓` integer updates, and author-preserved
+  await (`← await`/`↢`) and math-prefix (`sin x`/`x.sin()`) spellings.
 
 Output is not wrapped: canonical lines keep no width limit. `--width N` (or the
 package manifest key `[format] width = N`) opts in to wrapping lines wider than
@@ -296,7 +304,7 @@ pub enum Command {
     /// Show resolved library home, probing provenance, and availability
     Doctor(DoctorArgs),
 
-    /// Check for or install a newer released faber (or `--edge` rolling build)
+    /// Check for or install a newer released faber (or `--edge` / `--danger-zone` rolling build)
     Update(crate::commands::update::UpdateArgs),
 
     /// Remove installed faber versions (product files only)
@@ -340,7 +348,7 @@ pub enum Command {
     /// Compile to target for stdout (compatibility alias for `radix emit`)
     Emit(EmitArgs),
 
-    /// Format Faber source (layout-only by default, or `--canonical` / `--compact`)
+    /// Format Faber source (layout-only by default, or `--canonical` / `--compact` / `--common`)
     #[command(long_about = FORMAT_LONG_ABOUT)]
     Format(FormatArgs),
 
@@ -610,14 +618,20 @@ pub struct FormatArgs {
     /// Rewrite source into whitespace-irrelevant canonical Faber (braced annotations,
     /// promoted trailing comments, always-braced bodies, expanded container types,
     /// whitespace-invariant glyphs). Wins over manifest `[format] style`
-    #[arg(long, conflicts_with = "compact")]
+    #[arg(long, conflicts_with_all = ["compact", "common"])]
     pub canonical: bool,
 
     /// Rewrite source into maximum shorthand sugar (bare annotations, compact `∴`/`ergo`
     /// bodies, fused type sugar, prefix math words, shorthand arrows). Wins over
     /// manifest `[format] style`
-    #[arg(long, conflicts_with = "canonical")]
+    #[arg(long, conflicts_with_all = ["canonical", "common"])]
     pub compact: bool,
+
+    /// Rewrite source into the idiomatic middle-ground style (expanded container types,
+    /// bare marker annotations, `then` guards/arms, braced `if`/`else` chains and `void`
+    /// functions, `∴` non-void functions/closures/reductions). Wins over manifest `[format] style`
+    #[arg(long, conflicts_with_all = ["canonical", "compact"])]
+    pub common: bool,
 }
 
 /// Complete-unit reader-locale conversion and output-mode selection.

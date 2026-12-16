@@ -14,7 +14,7 @@ main {
     let inf lo ← 18446744073709551614
     let inf hi ← 18446744073709551618
 
-    for range hi ‥ lo let d {
+    for reverse lo + 1 … hi let d {
         console.out ⇇ "§\n"(d)
     }
 

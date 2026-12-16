@@ -23,7 +23,7 @@
 
 use crate::surface::KeywordSurface;
 use handroll::FxHashMap;
-use radix_codegen_shared::CodeWriter;
+use radix_codegen_shared::{CodeWriter, FormatStyle};
 use radix_hir::{
     DefId, HirAnnotation, HirAnnotationField, HirAnnotationValue, HirDeprecation, HirExpression,
     HirExpressionKind, HirLiteral, HirOwnerRef, HirTypeSite, HirTypeSlot,
@@ -311,7 +311,9 @@ impl super::FaberCodegen<'_> {
         writer.write(" ");
         writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Obsoletum));
         let has_braced_only = deprecation.replace.is_some() || deprecation.retired.is_some();
-        if !has_braced_only {
+        let has_any_field =
+            deprecation.since.is_some() || deprecation.note.is_some() || has_braced_only;
+        if !has_braced_only && !(has_any_field && self.format_style.is_common()) {
             if let Some(since) = deprecation.since {
                 writer.write(" ");
                 self.write_text_literal(since, writer);
@@ -435,8 +437,10 @@ impl super::FaberCodegen<'_> {
             }
             return;
         }
-        if !self.format_style.is_canonical()
-            && !brace_authored
+        if !matches!(
+            self.format_style,
+            FormatStyle::Canonical | FormatStyle::Common
+        ) && !brace_authored
             && replace.is_none()
             && retired.is_none()
         {

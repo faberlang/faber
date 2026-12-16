@@ -5,7 +5,7 @@
 //! the input and its side tables are not mutated. Item kinds and annotations,
 //! entry annotations, entry body, argument binding, and async posture participate.
 //! Presentation-only annotation brace spelling is normalized to the canonical
-//! bare form when an annotation has no fields or raw arguments.
+//! bare form for empty markers and `@ faber deprecated` directives.
 //!
 //! Debug renderings avoid a second field-by-field HIR walker, but make Debug
 //! spelling part of this internal comparison protocol. Spans and source anchors
@@ -102,7 +102,7 @@ pub(crate) fn meaning_fingerprint(analysis: &AnalyzedModule) -> Vec<MeaningSegme
     FieldWalkAuthoredBodyCanonicalizer.visit_program_mut(&mut hir);
     MapAuthoredBodyOnly.visit_program_mut(&mut hir);
     BinaryFloatLiteralSpelling { types: &analysis.types }.visit_program_mut(&mut hir);
-    normalize_empty_annotation_braces(&mut hir);
+    normalize_annotation_braces(&mut hir, &analysis.interner);
     normalize_nonselective_import_bindings(&mut hir);
     normalize_selective_import_bindings(&mut hir, &analysis.resolver);
     // The keyword head is represented as a `kernel`/`nucleum` annotation before stacked
@@ -192,20 +192,56 @@ fn normalize_selective_import_bindings(hir: &mut radix_hir::HirModule, resolver:
 }
 
 /// Remove empty annotation brace spelling from the comparison clone.
+/// Normalize presentation-only `brace_authored` bits across module, member, and entry annotations.
 ///
-/// The canonical emitter writes a bare marker for both authored `@ name` and
-/// `@ name { }`; the distinction is presentation-only and cannot survive a
-/// canonical round trip. Annotations with fields or raw arguments retain their
-/// brace shape because it remains part of the emitted syntax.
-fn normalize_empty_annotation_braces(hir: &mut radix_hir::HirModule) {
-    for annotation in hir
-        .items
-        .iter_mut()
-        .flat_map(|item| item.annotations.iter_mut())
-        .chain(hir.entry_annotations.iter_mut())
-    {
-        if annotation.fields.is_empty() && annotation.raw_args.is_empty() {
+/// Empty marker annotations (`@ name` vs `@ name {}`) and `@ faber deprecated` directives
+/// (positional `@ faber deprecated "1.0" "msg"` vs braced `{ since = "1.0", note = "msg" }`)
+/// lower to identical semantic fields/raw arguments; their brace spelling is surface syntax
+/// intentionally normalized by `Canonical`, `Compact`, and `Common`.
+fn normalize_annotation_braces(hir: &mut radix_hir::HirModule, interner: &radix_lexer::Interner) {
+    let normalize = |annotation: &mut radix_hir::HirAnnotation| {
+        let is_empty = annotation.fields.is_empty() && annotation.raw_args.is_empty();
+        let is_faber_deprecated = interner.resolve(annotation.family) == "faber"
+            && annotation.raw_args.first().is_some_and(|tok| {
+                matches!(
+                    tok.kind,
+                    radix_lexer::TokenKind::Ident(sym)
+                        if radix_lexer::lookup_keyword_spec(interner.resolve(sym))
+                            .is_some_and(|spec| spec.id == radix_lexer::KeywordId::Obsoletum)
+                )
+            });
+        if is_empty || is_faber_deprecated {
             annotation.brace_authored = false;
+        }
+    };
+    for annotation in hir.entry_annotations.iter_mut() {
+        normalize(annotation);
+    }
+    for item in &mut hir.items {
+        for annotation in &mut item.annotations {
+            normalize(annotation);
+        }
+        match &mut item.kind {
+            HirItemKind::Struct(structure) => {
+                for field in &mut structure.fields {
+                    for annotation in &mut field.annotations {
+                        normalize(annotation);
+                    }
+                }
+                for method in &mut structure.methods {
+                    for annotation in &mut method.annotations {
+                        normalize(annotation);
+                    }
+                }
+            }
+            HirItemKind::Interface(interface) => {
+                for size in &mut interface.sizes {
+                    for annotation in &mut size.annotations {
+                        normalize(annotation);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }

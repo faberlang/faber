@@ -16,7 +16,7 @@ class Cell {
     mut f32 v
 }
 
-fn pass(f32 x) → f32 {
+fn forward(f32 x) → f32 {
     return x
 }
 
@@ -50,7 +50,7 @@ main {
     let lf32 listed ← [a + one - a, a + one - a]
     console.out ⇇ "§\n"(listed[1])
 
-    console.out ⇇ "§\n"(pass(a + one - a))
+    console.out ⇇ "§\n"(forward(a + one - a))
     console.out ⇇ "§\n"(chain(a, one))
 
     let (f32) capture → f32 shifted ← fn (f32 z) capture → f32 {
