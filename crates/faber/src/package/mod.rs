@@ -41,6 +41,19 @@ pub use build_recipe::exit_code_of;
 /// Native object/runtime linking for the Cranelift build route.
 pub(crate) mod clif_build;
 
+/// Whether this binary carries an embedded `runtime/clif` archive matching the
+/// current host triple.
+pub fn has_embedded_clif_runtime() -> bool {
+    #[cfg(feature = "mir-clif")]
+    {
+        clif_build::has_embedded_runtime()
+    }
+    #[cfg(not(feature = "mir-clif"))]
+    {
+        false
+    }
+}
+
 #[cfg(all(feature = "mir-clif", feature = "run"))]
 mod clif_cases;
 #[cfg(all(feature = "mir-clif", feature = "run"))]

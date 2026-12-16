@@ -962,30 +962,26 @@ fn cmd_corpus_run_path(args: &CorpusRunArgs, input: &Path, pinned_case: Option<&
     super::configure_embedded_library_fallback_if_needed(true);
     // Each executor owns its reporting and failure exits. Return after a successful dispatch
     // so those same cases cannot accidentally run again on the default runner lane.
+    #[cfg(feature = "corpus-rust")]
     if args.target == "rust" {
-        #[cfg(not(feature = "corpus-rust"))]
-        fail_unavailable("rust corpus target requires a faber build with feature `corpus-rust`");
-        #[cfg(feature = "corpus-rust")]
-        {
-            if let Err(message) = super::emitter_plugin::discover("rust") {
-                fail_unavailable(&message);
-            }
-            rust::execute(
-                &suite.cases,
-                &input,
-                suite
-                    .recipe
-                    .as_ref()
-                    .and_then(|item| item.runtime.as_deref())
-                    .unwrap_or_else(|| fail_config("rust target requires [targets.rust] runtime")),
-                suite.recipe.as_ref().is_some_and(|item| item.release),
-                &faber,
-                library_home.as_deref(),
-                discover_ms,
-                started,
-            );
-            return;
+        if let Err(message) = super::emitter_plugin::discover("rust") {
+            fail_unavailable(&message);
         }
+        rust::execute(
+            &suite.cases,
+            &input,
+            suite
+                .recipe
+                .as_ref()
+                .and_then(|item| item.runtime.as_deref())
+                .unwrap_or_else(|| fail_config("rust target requires [targets.rust] runtime")),
+            suite.recipe.as_ref().is_some_and(|item| item.release),
+            &faber,
+            library_home.as_deref(),
+            discover_ms,
+            started,
+        );
+        return;
     }
     if args.target == "canonical" {
         #[cfg(not(feature = "corpus-rust"))]
@@ -1031,8 +1027,8 @@ fn cmd_corpus_run_path(args: &CorpusRunArgs, input: &Path, pinned_case: Option<&
             return;
         }
     }
-    if args.target == "go" && suite.from_default {
-        if let Err(message) = super::emitter_plugin::discover("go") {
+    if suite.from_default && standard_targets::requires_external_emitter(&args.target) {
+        if let Err(message) = super::emitter_plugin::discover(&args.target) {
             fail_unavailable(&message);
         }
     }
@@ -1518,10 +1514,12 @@ fn load_suite_with_profile(
             standard_targets::require_runtime_tool(runtime_tool)
                 .map_err(|message| SuiteError::with_status(exit_status::UNAVAILABLE, message))?;
         }
-        // An embedded_only suite runs the Rust lanes against the runtime
+        // An embedded_only suite runs the workspace Rust lanes against the runtime
         // compiled into this binary (a self-contained checkout): it must not
         // also name a runtime path, and the embedded one must actually exist.
-        if matches!(target, "rust" | "canonical") && suite_embedded_only {
+        // Product-mode Rust recipes delegate runtime resolution to `faber-emit-rust`.
+        let needs_rust_runtime = matches!(target, "rust" | "canonical") && !recipe.product;
+        if needs_rust_runtime && suite_embedded_only {
             if recipe.runtime.is_some() && !from_default {
                 return Err(format!(
                     "embedded_only suite must not set [targets.{target}] runtime in corpus.toml"
@@ -1547,10 +1545,10 @@ fn load_suite_with_profile(
             }
             recipe.runtime = Some(path);
         } else {
-            // The Rust lanes link every member against this runtime crate, so
+            // The workspace Rust lanes link every member against this runtime crate, so
             // it must be present now: a missing runtime is a configuration
             // error before any case runs, not a per-case build failure.
-            if matches!(target, "rust" | "canonical") && recipe.runtime.is_none() {
+            if needs_rust_runtime && recipe.runtime.is_none() {
                 return Err(format!(
                     "{target} target requires [targets.{target}] runtime in corpus.toml"
                 )
@@ -1565,7 +1563,7 @@ fn load_suite_with_profile(
                 if !path.is_dir() {
                     return Err(format!("target runtime is missing: {}", path.display()).into());
                 }
-                if matches!(target, "rust" | "canonical") && !path.join("Cargo.toml").is_file() {
+                if needs_rust_runtime && !path.join("Cargo.toml").is_file() {
                     return Err(format!("Rust runtime crate is missing: {}", path.display()).into());
                 }
                 recipe.runtime = Some(path.canonicalize().map_err(|error| {
