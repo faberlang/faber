@@ -7,36 +7,24 @@ locale = "en"
 # Ordinary Faber. Renders a codec-neutral value tree as TOML text.
 # Nested maps become [tables]; lists of maps become [[array of tables]].
 
-fn as_b8(int value) → b8 {
-    return (value ↦ u8 ⊥ 0) ↦ b8
-}
+fn as_b8(int value) → b8 ∴ (value ↦ u8 ⊥ 0) ↦ b8
 
 @ public
 fn stringify(value document) → string ⇥ string {
-    if document ⊨ none {
-        throw "norma:toml.stringify: TOML has no null"
-    }
+    if document ⊨ none then throw "norma:toml.stringify: TOML has no null"
 
     if document ⊨ map<string, value> then return encode_document(document)
 
     throw "norma:toml.stringify: document must be a table"
 }
 
-fn as_text(value node) → string {
-    return node ↦ string ⊥ ""
-}
+fn as_text(value node) → string ∴ node ↦ string ⊥ ""
 
-fn as_bool(value node) → bool {
-    return node ↦ bool ⊥ false
-}
+fn as_bool(value node) → bool ∴ node ↦ bool ⊥ false
 
-fn as_integer(value node) → inf {
-    return node ↦ inf ⊥ 0
-}
+fn as_integer(value node) → inf ∴ node ↦ inf ⊥ 0
 
-fn as_float(value node) → float {
-    return node ↦ float ⊥ 0.0
-}
+fn as_float(value node) → float ∴ node ↦ float ⊥ 0.0
 
 fn hex_digit(int nibble) → b8 {
     if nibble ≺ 10 then return as_b8(48 + nibble)
@@ -45,13 +33,13 @@ fn hex_digit(int nibble) → b8 {
 }
 
 fn quote(string s) → string {
-    let list<b8> bytes ← s ↦ list<b8>
+    let list<b8> bytes ↤ s
     let b8 dq ← as_b8(34)
     let b8 bs ← as_b8(92)
     mut list<b8> out ← [dq]
 
     for from bytes let raw {
-        let int b ← (raw ↦ u8) ↦ int
+        let int b ↤ raw ↦ u8
 
         if b ≡ 34 {
             out.append(bs)
@@ -109,7 +97,7 @@ fn is_bare_byte(int b) → bool {
 }
 
 fn is_bare_key(string key) → bool {
-    let list<b8> bytes ← key ↦ list<b8>
+    let list<b8> bytes ↤ key
 
     if bytes.length() ≡ 0 then return false
 
@@ -144,16 +132,13 @@ fn encode_scalar(value node) → string ⇥ string {
         return wire
     }
 
-    if node ⊨ none {
-        throw "norma:toml.stringify: TOML has no null"
-    }
+    if node ⊨ none then throw "norma:toml.stringify: TOML has no null"
 
     do {
         let inf big ↤ node
         return big ↦ string
     }
-    catch err {
-    }
+    catch err {}
 
     throw "norma:toml.stringify: unsupported scalar"
 }
@@ -162,9 +147,7 @@ fn encode_array(list<value> items) → string ⇥ string {
     mut list<string> encoded ← empty
 
     for from items let item {
-        if item ⊨ map<string, value> {
-            throw "norma:toml.stringify: table arrays must be top-level [[tables]]"
-        }
+        if item ⊨ map<string, value> then throw "norma:toml.stringify: table arrays must be top-level [[tables]]"
 
         if item ⊨ list<value> {
             let list<value> nested ↤ item ⊥ empty

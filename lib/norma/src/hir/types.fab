@@ -3,16 +3,18 @@ locale = "en"
 
 +++ faber
 # Views into the validated, ordered schema-161 interner and type arena.
-import from "norma:hir/envelope" let envelope
-import from "norma:ir/wire" let wire
-import from "norma:sexp" let sexp
+import from "norma:hir/envelope"
+import from "norma:ir/wire"
+import from "norma:sexp"
 
 # Node offsets refer to Tables.artifact.tree, preserving widths and ranges that
 # have structured wire representations. Function flags retain wire order:
 # async, generator, capturing, pure, readonly, static. error_index is -1 for nil.
 @ public
 union TypeNode {
-    Primitive { string name },
+    Primitive {
+        string name
+    },
     Scalar {
         string kind
         string detail
@@ -55,6 +57,7 @@ class Tables {
     let int types
     let int symbol_count
     let int type_count
+
     # Present on tables returned by module decoding; standalone tables have no unit index.
     let map<int, bool> definitions
 }
@@ -70,7 +73,11 @@ fn decode(envelope.Envelope artifact) → Tables ⇥ envelope.HirError {
         interner ← wire.child(tree, tree.root, 3)
         table ← wire.child(tree, tree.root, 4)
     }
-    catch err { match err { case Invalid let reason, node { throw variant Malformed { reason = reason, node = node } } } }
+    catch err {
+        match err {
+            case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
+        }
+    }
 
     return decode_at(artifact, interner, table)
 }
@@ -88,11 +95,11 @@ fn decode_at(envelope.Envelope artifact, int interner, int table) → Tables ⇥
         let int symbol_count ← wire.arity(tree, interner) - 1
         mut map<string, bool> seen ← empty
 
-        for range 1 ‥ (symbol_count + 1) let i {
+        for range 1 ‥ symbol_count + 1 let i {
             let int row ← wire.child(tree, interner, i)
             let string name ← wire.string_atom(tree, row)
 
-            if seen.has(name) { throw variant Invalid { reason = "duplicate interner entry", node = row } }
+            if seen.has(name) then throw variant Invalid { reason = "duplicate interner entry", node = row }
 
             seen.put(name, true)
         }
@@ -100,7 +107,9 @@ fn decode_at(envelope.Envelope artifact, int interner, int table) → Tables ⇥
         return Tables { artifact = artifact, interner = interner, types = types, symbol_count = symbol_count, type_count = wire.arity(tree, types) - 1, definitions = empty }
     }
     catch err {
-        match err { case Invalid let reason, node { throw variant Malformed { reason = reason, node = node } } }
+        match err {
+            case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
+        }
     }
 }
 
@@ -108,68 +117,106 @@ fn decode_at(envelope.Envelope artifact, int interner, int table) → Tables ⇥
 fn symbol(Tables tables, envelope.SymbolId id) → string ⇥ envelope.HirError {
     envelope.check_symbol_owner(tables.artifact.owner, id)
 
-    if id.index ≺ 0 or id.index ≽ tables.symbol_count { throw variant InvalidReference { reason = "symbol index out of range" } }
+    if id.index ≺ 0 or id.index ≽ tables.symbol_count then throw variant InvalidReference { reason = "symbol index out of range" }
 
-    do { return wire.string_atom(tables.artifact.tree, wire.child(tables.artifact.tree, tables.interner, id.index + 1)) }
-    catch err { match err { case Invalid let reason, node { throw variant Malformed { reason = reason, node = node } } } }
+    do {
+        return wire.string_atom(tables.artifact.tree, wire.child(tables.artifact.tree, tables.interner, id.index + 1))
+    }
+    catch err {
+        match err {
+            case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
+        }
+    }
 }
 
 # Parse an arena offset without overflow, bounding it against the arena size.
 fn target_index(sexp.Tree tree, int node, int count) → int ⇥ envelope.HirError {
     mut string raw ← ""
 
-    do { raw ← wire.integer(tree, node, false) }
-    catch err { match err { case Invalid let reason, node { throw variant Malformed { reason = reason, node = node } } } }
+    do {
+        raw ← wire.integer(tree, node, false)
+    }
+    catch err {
+        match err {
+            case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
+        }
+    }
 
-    let list<b8> bytes ← raw ↦ list<b8>
+    let list<b8> bytes ↤ raw
     mut int value ← 0
 
     for range 0 ‥ bytes.length() let i {
         let int digit ← ((bytes[i] ↦ u8) ↦ int) - 48
 
-        if value ≻ count / 10 or (value ≡ count / 10 and digit ≻ count % 10) { throw variant InvalidReference { reason = "type index out of range" } }
+        if value ≻ count / 10 or (value ≡ count / 10 and digit ≻ count % 10) then throw variant InvalidReference { reason = "type index out of range" }
 
         value ← value * 10 + digit
 
-        if value ≻ count { throw variant InvalidReference { reason = "type index out of range" } }
+        if value ≻ count then throw variant InvalidReference { reason = "type index out of range" }
     }
 
-    if value ≽ count { throw variant InvalidReference { reason = "type index out of range" } }
+    if value ≽ count then throw variant InvalidReference { reason = "type index out of range" }
 
     return value
 }
 
 fn child(sexp.Tree tree, int parent, int index) → int ⇥ envelope.HirError {
-    do { return wire.child(tree, parent, index) }
-    catch err { match err { case Invalid let reason, node { throw variant Malformed { reason = reason, node = node } } } }
+    do {
+        return wire.child(tree, parent, index)
+    }
+    catch err {
+        match err {
+            case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
+        }
+    }
 }
 
 fn tag_at(sexp.Tree tree, int node) → string ⇥ envelope.HirError {
-    do { return wire.symbol(tree, node) }
-    catch err { match err { case Invalid let reason, node { throw variant Malformed { reason = reason, node = node } } } }
+    do {
+        return wire.symbol(tree, node)
+    }
+    catch err {
+        match err {
+            case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
+        }
+    }
 }
 
 fn arity(sexp.Tree tree, int node) → int ⇥ envelope.HirError {
-    do { return wire.arity(tree, node) }
-    catch err { match err { case Invalid let reason, node { throw variant Malformed { reason = reason, node = node } } } }
+    do {
+        return wire.arity(tree, node)
+    }
+    catch err {
+        match err {
+            case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
+        }
+    }
 }
 
 fn shape(sexp.Tree tree, int node, string tag, int count) → void ⇥ envelope.HirError {
     do {
         wire.expect_tag(tree, node, tag)
 
-        if count ≽ 0 { wire.expect_arity(tree, node, count) }
+        if count ≽ 0 then wire.expect_arity(tree, node, count)
     }
-    catch err { match err { case Invalid let reason, node { throw variant Malformed { reason = reason, node = node } } } }
+    catch err {
+        match err {
+            case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
+        }
+    }
 }
 
 fn boolean(sexp.Tree tree, int node) → bool ⇥ envelope.HirError {
     do {
-        if wire.hir_atom_kind(tree, node, 8) ≢ 3 { throw variant Invalid { reason = "expected boolean", node = node } }
+        if wire.hir_atom_kind(tree, node, 8) ≢ 3 then throw variant Invalid { reason = "expected boolean", node = node }
 
         return wire.symbol(tree, node) ≡ "#true"
     }
-    catch err { match err { case Invalid let reason, node { throw variant Malformed { reason = reason, node = node } } } }
+    catch err {
+        match err {
+            case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
+        }
+    }
 }
 
 fn function_type(Tables tables, int node) → TypeNode ⇥ envelope.HirError {
@@ -187,7 +234,7 @@ fn function_type(Tables tables, int node) → TypeNode ⇥ envelope.HirError {
         let int index ← target_index(tree, child(tree, param, 1), tables.type_count)
         let string mode ← tag_at(tree, child(tree, param, 2))
 
-        if mode ≢ "owned" and mode ≢ "ref" and mode ≢ "mut-ref" and mode ≢ "move" { throw variant Malformed { reason = "invalid parameter mode", node = param } }
+        if mode ≢ "owned" and mode ≢ "ref" and mode ≢ "mut-ref" and mode ≢ "move" then throw variant Malformed { reason = "invalid parameter mode", node = param }
 
         params.append(Parameter { ty = envelope.TypeId { owner = owner, index = index }, mode = mode, is_optional = boolean(tree, child(tree, param, 3)), is_sponte = boolean(tree, child(tree, param, 4)) })
     }
@@ -199,15 +246,17 @@ fn function_type(Tables tables, int node) → TypeNode ⇥ envelope.HirError {
     mut bool is_nil ← false
 
     match error_value {
-        case Symbol let text { is_nil ← text ≡ "#nil" and ¬ tree.quoted_symbols.has(error_node) }
-        case _ { }
+        case Symbol let text then is_nil ← text ≡ "#nil" and ¬ tree.quoted_symbols.has(error_node)
+        case _ {}
     }
 
-    if ¬ is_nil { error_index ← target_index(tree, error_node, tables.type_count) }
+    if ¬ is_nil then error_index ← target_index(tree, error_node, tables.type_count)
 
     mut list<bool> flags ← []
 
-    for range 5 ‥ 11 let i { flags.append(boolean(tree, child(tree, node, i))) }
+    for range 5 ‥ 11 let i {
+        flags.append(boolean(tree, child(tree, node, i)))
+    }
 
     return variant Function { params = params, result = envelope.TypeId { owner = owner, index = result }, error_index = error_index, flags = flags, type_params = generic }
 }
@@ -216,17 +265,15 @@ fn function_type(Tables tables, int node) → TypeNode ⇥ envelope.HirError {
 fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError {
     envelope.check_type_owner(tables.artifact.owner, id)
 
-    if id.index ≺ 0 or id.index ≽ tables.type_count { throw variant InvalidReference { reason = "type index out of range" } }
+    if id.index ≺ 0 or id.index ≽ tables.type_count then throw variant InvalidReference { reason = "type index out of range" }
 
     let sexp.Tree tree ← tables.artifact.tree
     let int node ← child(tree, tables.types, id.index + 1)
     let string tag ← tag_at(tree, child(tree, node, 0))
 
-    if tag ≡ "primitive" { return variant Primitive { name = tag_at(tree, child(tree, node, 1)) } }
+    if tag ≡ "primitive" then return variant Primitive { name = tag_at(tree, child(tree, node, 1)) }
 
-    if tag ≡ "struct" or tag ≡ "enum" or tag ≡ "interface" {
-        return variant Nominal { kind = tag, definition = envelope.decode_def(tree, child(tree, node, 1), tables.artifact.owner) }
-    }
+    if tag ≡ "struct" or tag ≡ "enum" or tag ≡ "interface" then return variant Nominal { kind = tag, definition = envelope.decode_def(tree, child(tree, node, 1), tables.artifact.owner) }
 
     if tag ≡ "alias" {
         let envelope.DefId definition ← envelope.decode_def(tree, child(tree, node, 1), tables.artifact.owner)
@@ -234,19 +281,15 @@ fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError
         return variant Alias { definition = definition, target = envelope.TypeId { owner = tables.artifact.owner, index = target } }
     }
 
-    if tag ≡ "func" { return function_type(tables, node) }
+    if tag ≡ "func" then return function_type(tables, node)
 
-    if tag ≡ "sized-numeric" or tag ≡ "policy-float" or tag ≡ "ranged-int" or tag ≡ "witness-ranged-int" or tag ≡ "ranged-float" {
-        return variant Scalar { kind = tag, detail = tag_at(tree, child(tree, node, 1)), width_node = child(tree, node, 2), node = node }
-    }
+    if tag ≡ "sized-numeric" or tag ≡ "policy-float" or tag ≡ "ranged-int" or tag ≡ "witness-ranged-int" or tag ≡ "ranged-float" then return variant Scalar { kind = tag, detail = tag_at(tree, child(tree, node, 1)), width_node = child(tree, node, 2), node = node }
 
-    if tag ≡ "bits" or tag ≡ "modular-word" or tag ≡ "saturating-word" {
-        return variant Scalar { kind = tag, detail = "", width_node = child(tree, node, 1), node = node }
-    }
+    if tag ≡ "bits" or tag ≡ "modular-word" or tag ≡ "saturating-word" then return variant Scalar { kind = tag, detail = "", width_node = child(tree, node, 1), node = node }
 
-    if tag ≡ "sized-instant" { return variant Scalar { kind = tag, detail = tag_at(tree, child(tree, node, 1)), width_node = -1, node = node } }
+    if tag ≡ "sized-instant" then return variant Scalar { kind = tag, detail = tag_at(tree, child(tree, node, 1)), width_node = -1, node = node }
 
-    if tag ≡ "rational" { return variant Scalar { kind = tag, detail = "", width_node = -1, node = node } }
+    if tag ≡ "rational" then return variant Scalar { kind = tag, detail = "", width_node = -1, node = node }
 
     return variant UnsupportedType { kind = tag, node = node }
 }
@@ -255,16 +298,16 @@ fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError
 fn resolve_alias(Tables tables, envelope.TypeId id) → envelope.TypeId ⇥ envelope.HirError {
     mut envelope.TypeId current ← id
 
-    for range 0 ‥ tables.type_count let ? {
+    for range 0 ‥ tables.type_count {
         let TypeNode value ← type_of(tables, current)
 
         match value {
-            case Alias let definition, target { current ← target }
-            case _ { return current }
+            case Alias let definition, target then current ← target
+            case _ then return current
         }
     }
-    # Check ownership and bounds even for an empty table.
 
+    # Check ownership and bounds even for an empty table.
     type_of(tables, current)
     throw variant AliasCycle { reason = "alias cycle" }
 }

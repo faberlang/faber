@@ -388,24 +388,71 @@ pub(crate) fn family_usage(
         depth_exceeded: bool,
     }
 
+    impl FaultUsageVisitor {
+        fn mark_conversio(&mut self) {
+            if let Some(index) = FaultFamilyKind::ALL
+                .iter()
+                .position(|kind| *kind == FaultFamilyKind::Conversio)
+            {
+                self.found[index] = true;
+            }
+        }
+    }
+
     impl Visitor for FaultUsageVisitor {
         fn on_depth_exceeded(&mut self, _exceeded: DepthExceeded) {
             self.depth_exceeded = true;
         }
 
         fn visit_stmt(&mut self, stmt: &radix_syntax::Stmt) {
+            if let radix_syntax::StmtKind::For(for_stmt) = &stmt.kind
+                && for_stmt.conversions.iter().flatten().any(Option::is_some)
+            {
+                self.mark_conversio();
+            }
             walk_stmt(self, stmt);
         }
 
         fn visit_expr(&mut self, expr: &radix_syntax::Expr) {
             match &expr.kind {
                 ExprKind::Conversion(_) | ExprKind::ShapedConversion(_) => {
-                    if let Some(index) = FaultFamilyKind::ALL
+                    self.mark_conversio();
+                }
+                ExprKind::Assign(assign)
+                    if matches!(
+                        assign.op,
+                        radix_syntax::AssignOp::ConversionAssign
+                            | radix_syntax::AssignOp::ShapedConversionAssign(_)
+                    ) =>
+                {
+                    self.mark_conversio();
+                }
+                ExprKind::Object(obj)
+                    if obj.fields.iter().any(|field| {
+                        field.op == Some(radix_syntax::FieldInitOp::ConversionAssign)
+                    }) =>
+                {
+                    self.mark_conversio();
+                }
+                ExprKind::Variant(variant)
+                    if variant
+                        .fields
                         .iter()
-                        .position(|kind| *kind == FaultFamilyKind::Conversio)
-                    {
-                        self.found[index] = true;
-                    }
+                        .any(|field| field.op == radix_syntax::FieldInitOp::ConversionAssign) =>
+                {
+                    self.mark_conversio();
+                }
+                ExprKind::Reduce(reduce)
+                    if reduce.binding_conversion.is_some()
+                        || reduce
+                            .lockstep_binding_conversions
+                            .iter()
+                            .any(Option::is_some) =>
+                {
+                    self.mark_conversio();
+                }
+                ExprKind::Scan(scan) if scan.binding_conversion.is_some() => {
+                    self.mark_conversio();
                 }
                 ExprKind::Member(member) => {
                     self.member_names.insert(std::ptr::from_ref(&member.member));

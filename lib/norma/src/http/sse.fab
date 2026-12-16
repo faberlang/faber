@@ -18,9 +18,7 @@ class Event {
     mut string retry = ""
 }
 
-fn byte_at(list<b8> data, int i) → int {
-    return (data[i] ↦ u8) ↦ int
-}
+fn byte_at(list<b8> data, int i) → int ∴ (data[i] ↦ u8) ↦ int
 
 @ public
 fn stringify(Event event) → string {
@@ -58,13 +56,11 @@ fn stringify(Event event) → string {
 
 @ public
 fn parse(string wire) → list<Event> ⇥ string {
-    let list<b8> bytes ← wire ↦ list<b8>
+    let list<b8> bytes ↤ wire
     let int n ← bytes.length()
     mut int i ← 0
 
-    if n ≽ 3 and byte_at(bytes, 0) ≡ 239 and byte_at(bytes, 1) ≡ 187 and byte_at(bytes, 2) ≡ 191 {
-        i ← 3
-    }
+    if n ≽ 3 and byte_at(bytes, 0) ≡ 239 and byte_at(bytes, 1) ≡ 187 and byte_at(bytes, 2) ≡ 191 then i ← 3
 
     mut list<Event> events ← []
     mut string last_id ← ""
@@ -88,9 +84,7 @@ fn parse(string wire) → list<Event> ⇥ string {
                 events.append(ready)
             }
 
-            if has_id {
-                last_id ← id
-            }
+            if has_id then last_id ← id
 
             name ← ""
             data_parts ← []
@@ -109,15 +103,13 @@ fn parse(string wire) → list<Event> ⇥ string {
             let int val_end ← line_end_pos
 
             if colon ≽ 0 {
-                field_name ← bytes[line_start ‥ colon] ↦ string ⊥ ""
+                field_name ↤ bytes[line_start ‥ colon] ⊥ ""
                 val_start ← colon + 1
 
-                if val_start ≺ line_end_pos and byte_at(bytes, val_start) ≡ 32 {
-                    val_start ← val_start + 1
-                }
+                if val_start ≺ line_end_pos and byte_at(bytes, val_start) ≡ 32 then val_start ↑
             }
             else {
-                field_name ← bytes[line_start ‥ line_end_pos] ↦ string ⊥ ""
+                field_name ↤ bytes[line_start ‥ line_end_pos] ⊥ ""
             }
 
             if field_name ≡ "data" {
@@ -125,23 +117,19 @@ fn parse(string wire) → list<Event> ⇥ string {
                 has_data ← true
             }
             elif field_name ≡ "event" {
-                name ← bytes[val_start ‥ val_end] ↦ string ⊥ ""
+                name ↤ bytes[val_start ‥ val_end] ⊥ ""
             }
             elif field_name ≡ "id" {
-                if has_nul_range(bytes, val_start, val_end) {
-                    throw "norma:http/sse.parse: illegal id"
-                }
+                if has_nul_range(bytes, val_start, val_end) then throw "norma:http/sse.parse: illegal id"
 
-                id ← bytes[val_start ‥ val_end] ↦ string ⊥ ""
+                id ↤ bytes[val_start ‥ val_end] ⊥ ""
                 has_id ← true
             }
             elif field_name ≡ "retry" {
                 if val_end ≻ val_start {
-                    if ¬ is_digits_range(bytes, val_start, val_end) {
-                        throw "norma:http/sse.parse: invalid retry"
-                    }
+                    if ¬ is_digits_range(bytes, val_start, val_end) then throw "norma:http/sse.parse: invalid retry"
 
-                    retry ← bytes[val_start ‥ val_end] ↦ string ⊥ ""
+                    retry ↤ bytes[val_start ‥ val_end] ⊥ ""
                 }
             }
         }
@@ -151,7 +139,7 @@ fn parse(string wire) → list<Event> ⇥ string {
 }
 
 fn data_lines(string data) → list<string> {
-    let list<b8> bytes ← data ↦ list<b8>
+    let list<b8> bytes ↤ data
     let int n ← bytes.length()
     mut list<string> lines ← []
     mut int start ← 0
@@ -184,7 +172,7 @@ fn line_end(list<b8> bytes, int start) → int {
 
         if c ≡ 10 or c ≡ 13 then return i
 
-        i ← i + 1
+        i ↑
     }
 
     return n
@@ -210,7 +198,7 @@ fn colon_at(list<b8> bytes, int start, int end) → int {
     for ∞ while i ≺ end {
         if byte_at(bytes, i) ≡ 58 then return i
 
-        i ← i + 1
+        i ↑
     }
 
     return -1
@@ -222,7 +210,7 @@ fn has_nul_range(list<b8> bytes, int start, int end) → bool {
     for ∞ while i ≺ end {
         if byte_at(bytes, i) ≡ 0 then return true
 
-        i ← i + 1
+        i ↑
     }
 
     return false
@@ -238,7 +226,7 @@ fn is_digits_range(list<b8> bytes, int start, int end) → bool {
 
         if b ≺ 48 or b ≻ 57 then return false
 
-        i ← i + 1
+        i ↑
     }
 
     return true
@@ -253,9 +241,7 @@ fn finish_event(string name, list<string> data_parts, string id, string retry, s
 
     mut string evid ← last_id
 
-    if has_id {
-        evid ← id
-    }
+    if has_id then evid ← id
 
     return Event { name ← name, data ← payload, id ← evid, retry ← retry }
 }
@@ -281,7 +267,7 @@ fn parse_msg(string wire) → string {
 
     do {
         let list<Event> events ← parse(wire)
-        msg ← events.length() ↦ string
+        msg ↤ events.length()
     }
     catch err {
         msg ← err

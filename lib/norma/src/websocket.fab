@@ -13,14 +13,16 @@ import from "norma:fault"
 # Boundary row: a leaf failure crosses as the `{kind, path}` record and this
 # `@ conversion` row turns it into the typed `IoFault` at the `⇥` edge.
 @ conversion
-fn fault_from(value raw) → fault.IoFault {
-    return fault.io_fault_from(raw)
-}
+fn fault_from(value raw) → fault.IoFault ∴ fault.io_fault_from(raw)
 
 @ public
 union Message {
-    Text { string data },
-    Binary { list<b8> data },
+    Text {
+        string data
+    },
+    Binary {
+        list<b8> data
+    },
     Close
 }
 
@@ -36,13 +38,9 @@ class Socket {
         return send_binary_frame(self, data)
     }
 
-    fn receive_message() → Message ⇥ fault.IoFault {
-        return receive_frame(self)
-    }
+    fn receive_message() → Message ⇥ fault.IoFault ∴ receive_frame(self)
 
-    fn receive() → string ∪ none ⇥ fault.IoFault {
-        return receive_text(self)
-    }
+    fn receive() → string ∪ none ⇥ fault.IoFault ∴ receive_text(self)
 
     fn close() → void {
         return close_socket(self)
@@ -95,24 +93,20 @@ fn send_bytes(Socket socket, list<b8> data) → void ⇥ fault.IoFault {
 fn send_binary_frame(Socket socket, list<b8> data) → void ⇥ fault.IoFault {
     # Empty byte lists lose their element type in the generic leaf carrier.
     # The leaf also accepts text and sends its UTF-8 bytes as a binary frame.
-    if data.length() ≡ 0 {
-        return call 'websocket:send_bytes' ([socket.id ↦ value, "" ↦ value]) ↦ void
-    }
+    if data.length() ≡ 0 then return call 'websocket:send_bytes' ([socket.id ↦ value, "" ↦ value]) ↦ void
 
     return call 'websocket:send_bytes' ([socket.id ↦ value, data ↦ value]) ↦ void
 }
 
 @ public
-fn receive_message(Socket socket) → Message ⇥ fault.IoFault {
-    return receive_frame(socket)
-}
+fn receive_message(Socket socket) → Message ⇥ fault.IoFault ∴ receive_frame(socket)
 
 fn receive_frame(Socket socket) → Message ⇥ fault.IoFault {
-    let value raw ← call 'websocket:receive' ([socket.id ↦ value]) ↦ value
+    let value raw ↤ call 'websocket:receive' ([socket.id ↦ value])
 
     do {
         let map<string, value> fields ↤ raw
-        let bool done ← fields["done"] ↦ bool ⊥ false
+        let bool done ↤ fields["done"] ⊥ false
 
         if done then return variant Close ∷ Message
 
@@ -132,7 +126,7 @@ fn receive_frame(Socket socket) → Message ⇥ fault.IoFault {
 # A clean close is a `done` frame today (not a `Closed` error).
 @ public
 fn receive_text(Socket socket) → string ∪ none ⇥ fault.IoFault {
-    let value raw ← call 'websocket:receive' ([socket.id ↦ value]) ↦ value
+    let value raw ↤ call 'websocket:receive' ([socket.id ↦ value])
 
     mut string kind ← ""
     mut string text ← ""
@@ -140,13 +134,13 @@ fn receive_text(Socket socket) → string ∪ none ⇥ fault.IoFault {
 
     do {
         let map<string, value> fields ↤ raw
-        done ← fields["done"] ↦ bool ⊥ false
+        done ↤ fields["done"] ⊥ false
 
         if done then return null
 
-        kind ← fields["kind"] ↦ string
+        kind ↤ fields["kind"]
 
-        if kind ≡ "text" then text ← fields["text"] ↦ string
+        if kind ≡ "text" then text ↤ fields["text"]
     }
     catch err {
         panic "norma:websocket.receive: malformed carrier: §"(err)

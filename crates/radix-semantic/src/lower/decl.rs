@@ -1907,6 +1907,42 @@ impl HirVisitor for ConversionPurityGate {
         }
         match &stmt.kind {
             HirStatementKind::Local(local) if local.mutable => self.impure = Some(stmt.span),
+            HirStatementKind::Local(local) => {
+                // WHY: An immutable `let T x ↤ source [⊥ recovery]` (or `↞`) initializes
+                // a fresh read-only local rather than mutating an existing binding; check
+                // only its source and recovery expressions for purity.
+                if let Some(init) = &local.init {
+                    match &init.kind {
+                        HirExpressionKind::ConversionAssign {
+                            target,
+                            source,
+                            recovery,
+                            ..
+                        } if matches!(
+                            target.kind,
+                            HirExpressionKind::Path(def_id) if def_id == local.def_id
+                        ) =>
+                        {
+                            self.visit_expr(source);
+                            if let Some(recovery) = recovery {
+                                self.visit_expr(recovery);
+                            }
+                        }
+                        HirExpressionKind::ShapedConversionAssign(assign)
+                            if matches!(
+                                assign.target.kind,
+                                HirExpressionKind::Path(def_id) if def_id == local.def_id
+                            ) =>
+                        {
+                            self.visit_expr(&assign.source);
+                            if let Some(recovery) = &assign.recovery {
+                                self.visit_expr(recovery);
+                            }
+                        }
+                        _ => self.visit_expr(init),
+                    }
+                }
+            }
             HirStatementKind::IncDec(_) => self.impure = Some(stmt.span),
             _ => walk_stmt(self, stmt),
         }
@@ -1919,7 +1955,9 @@ impl HirVisitor for ConversionPurityGate {
             return;
         }
         match &expr.kind {
-            HirExpressionKind::Assign(..) | HirExpressionKind::ConversionAssign { .. } => {
+            HirExpressionKind::Assign(..)
+            | HirExpressionKind::ConversionAssign { .. }
+            | HirExpressionKind::ShapedConversionAssign(_) => {
                 self.impure = Some(expr.span);
             }
             _ => walk_expr(self, expr),

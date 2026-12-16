@@ -23,9 +23,7 @@ class Header {
 class Headers {
     mut list<Header> entries = []
 
-    fn length() → int {
-        return self.entries.length()
-    }
+    fn length() → int ∴ self.entries.length()
 
     # Returns false and leaves the map unchanged when name or value is illegal.
     fn append(string name, string value) → bool {
@@ -54,9 +52,7 @@ class Headers {
         mut list<string> out ← []
 
         for from self.entries let entry {
-            if ascii_lower(entry.name) ≡ folded {
-                out.append(entry.value)
-            }
+            if ascii_lower(entry.name) ≡ folded then out.append(entry.value)
         }
 
         return out
@@ -64,16 +60,14 @@ class Headers {
 }
 
 @ public
-fn empty() → Headers {
-    return Headers {}
-}
+fn empty() → Headers ∴ Headers {}
 
 fn ascii_lower(string s) → string {
-    let list<b8> bytes ← s ↦ list<b8>
+    let list<b8> bytes ↤ s
     mut list<b8> out ← []
 
     for from bytes let raw {
-        let int b ← (raw ↦ u8) ↦ int
+        let int b ↤ raw ↦ u8
 
         if b ≽ 65 and b ≼ 90 {
             out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)
@@ -86,9 +80,7 @@ fn ascii_lower(string s) → string {
     return out ↦ string ⊥ ""
 }
 
-fn is_token(string name) → bool {
-    return is_token_bytes(name ↦ list<b8>)
-}
+fn is_token(string name) → bool ∴ is_token_bytes(name ↦ list<b8>)
 
 @ public
 fn is_token_bytes(list<b8> bytes) → bool {
@@ -111,14 +103,12 @@ fn is_tchar_byte(int b) → bool {
     return b ≡ 33 or b ≡ 35 or b ≡ 36 or b ≡ 37 or b ≡ 38 or b ≡ 39 or b ≡ 42 or b ≡ 43 or b ≡ 45 or b ≡ 46 or b ≡ 94 or b ≡ 95 or b ≡ 96 or b ≡ 124 or b ≡ 126
 }
 
-fn is_field_value(string value) → bool {
-    return is_field_value_bytes(value ↦ list<b8>)
-}
+fn is_field_value(string value) → bool ∴ is_field_value_bytes(value ↦ list<b8>)
 
 @ public
 fn is_field_value_bytes(list<b8> bytes) → bool {
     for from bytes let raw {
-        let int b ← (raw ↦ u8) ↦ int
+        let int b ↤ raw ↦ u8
 
         if (b ≺ 32 and b ≢ 9) or b ≡ 127 then return false
     }

@@ -31,9 +31,7 @@ locale = "en"
 
 # Maximum nesting depth accepted by the reader; deeper documents are refused.
 @ public
-fn max_depth() → int {
-    return 1024
-}
+fn max_depth() → int ∴ 1024
 
 # Why a document is not a valid s-expression, with where reading stopped.
 # line and column are one-based. Generic parsing counts characters; wire
@@ -72,6 +70,7 @@ class Tree {
     mut list<SexpNode> nodes
     mut list<int> kids
     mut int root
+
     # HIR bar-quoted symbols remain symbols, but are not numeric atoms.
     mut map<int, bool> quoted_symbols = empty
 }
@@ -83,9 +82,7 @@ class Tree {
 # The node stored at id. Ids come from the reader; an out-of-range id is a
 # corrupt tree, not malformed input.
 @ public
-fn node(Tree tree, int id) → SexpNode {
-    return tree.nodes[id]
-}
+fn node(Tree tree, int id) → SexpNode ∴ tree.nodes[id]
 
 # Node kind probe: 0 list, 1 symbol, 2 string. Dispatch floor for the
 # predicates below.
@@ -93,15 +90,9 @@ fn atom_kind(Tree tree, int id) → int {
     let SexpNode current ← node(tree, id)
 
     match current {
-        case List let ?, ? {
-            return 0
-        }
-        case Symbol let ? {
-            return 1
-        }
-        case Str let ? {
-            return 2
-        }
+        case List let ?, ? then return 0
+        case Symbol let ? then return 1
+        case Str let ? then return 2
     }
 }
 
@@ -111,12 +102,8 @@ fn count(Tree tree, int id) → int {
     let SexpNode current ← node(tree, id)
 
     match current {
-        case List let ?, n {
-            return n
-        }
-        case _ {
-            return 0
-        }
+        case List let ?, n then return n
+        case _ then return 0
     }
 }
 
@@ -126,12 +113,8 @@ fn kids_of(Tree tree, int id) → list<int> {
     let SexpNode current ← node(tree, id)
 
     match current {
-        case List let first, n {
-            return tree.kids[first ‥ first + n]
-        }
-        case _ {
-            return []
-        }
+        case List let first, n then return tree.kids[first ‥ first + n]
+        case _ then return []
     }
 }
 
@@ -141,45 +124,29 @@ fn text(Tree tree, int id) → string {
     let SexpNode current ← node(tree, id)
 
     match current {
-        case Symbol let t {
-            return t
-        }
-        case Str let t {
-            return t
-        }
-        case List let ?, ? {
-            panic "sexp.text: node is a list, not a symbol or string"
-        }
+        case Symbol let t then return t
+        case Str let t then return t
+        case List let ?, ? then panic "sexp.text: node is a list, not a symbol or string"
     }
 }
 
 # Node-kind predicates, for callers that prefer probes over match.
 @ public
-fn is_list(Tree tree, int id) → bool {
-    return atom_kind(tree, id) ≡ 0
-}
+fn is_list(Tree tree, int id) → bool ∴ atom_kind(tree, id) ≡ 0
 
 @ public
-fn is_symbol(Tree tree, int id) → bool {
-    return atom_kind(tree, id) ≡ 1
-}
+fn is_symbol(Tree tree, int id) → bool ∴ atom_kind(tree, id) ≡ 1
 
 @ public
-fn is_string(Tree tree, int id) → bool {
-    return atom_kind(tree, id) ≡ 2
-}
+fn is_string(Tree tree, int id) → bool ∴ atom_kind(tree, id) ≡ 2
 
 # Human-readable location and reason for a structured error:
 # "line 3, column 7 (offset 24): unexpected ')'".
 @ public
 fn describe(SexpError err) → string {
     match err {
-        case Syntax let line, column, offset, reason {
-            return "line §, column § (offset §): §"(line, column, offset, reason)
-        }
-        case _ {
-            return ""
-        }
+        case Syntax let line, column, offset, reason then return "line §, column § (offset §): §"(line, column, offset, reason)
+        case _ then return ""
     }
 }
 
@@ -191,14 +158,12 @@ fn describe(SexpError err) → string {
 # allowed, and trailing content after the form is refused.
 @ public
 fn parse(string doc) → Tree ⇥ SexpError {
-    let list<b8> raw ← doc ↦ list<b8>
+    let list<b8> raw ↤ doc
     mut Parser p ← Parser { bytes = raw }
     let int id ← p.parse_form(1)
     p.skip_space()
 
-    if p.pos ≺ p.bytes.length() {
-        throw p.fail("trailing content after the top-level form")
-    }
+    if p.pos ≺ p.bytes.length() then throw p.fail("trailing content after the top-level form")
 
     return p.finish_one(id)
 }
@@ -215,38 +180,26 @@ class Limits {
 }
 
 @ public
-fn parse_bounded(list<b8> raw, Limits limits) → Tree ⇥ SexpError {
-    return parse_profile(raw, limits, 0)
-}
+fn parse_bounded(list<b8> raw, Limits limits) → Tree ⇥ SexpError ∴ parse_profile(raw, limits, 0)
 
 # Profiles: 0 generic, 1 HIR handroll quoting, 2 KIR JSON quoting.
 # Profiles tokenize; they do not validate native numeric or tagged schemas.
 @ public
 fn parse_profile(list<b8> raw, Limits limits, int profile) → Tree ⇥ SexpError {
-    if profile ≺ 0 or profile ≻ 2 {
-        throw variant Syntax { line = 1, column = 1, offset = 0, reason = "unknown profile" }
-    }
+    if profile ≺ 0 or profile ≻ 2 then throw variant Syntax { line = 1, column = 1, offset = 0, reason = "unknown profile" }
 
-    if limits.bytes ≺ 0 or limits.nodes ≺ 0 or limits.children ≺ 0 or limits.atom_bytes ≺ 0 or limits.depth ≺ 0 {
-        throw variant Syntax { line = 1, column = 1, offset = 0, reason = "negative resource limit" }
-    }
+    if limits.bytes ≺ 0 or limits.nodes ≺ 0 or limits.children ≺ 0 or limits.atom_bytes ≺ 0 or limits.depth ≺ 0 then throw variant Syntax { line = 1, column = 1, offset = 0, reason = "negative resource limit" }
 
-    if limits.depth ≻ 1024 {
-        throw variant Syntax { line = 1, column = 1, offset = 0, reason = "depth limit exceeds reader maximum" }
-    }
+    if limits.depth ≻ 1024 then throw variant Syntax { line = 1, column = 1, offset = 0, reason = "depth limit exceeds reader maximum" }
 
-    if raw.length() ≻ limits.bytes {
-        throw variant Syntax { line = 1, column = 1, offset = 0, reason = "byte limit exceeded" }
-    }
+    if raw.length() ≻ limits.bytes then throw variant Syntax { line = 1, column = 1, offset = 0, reason = "byte limit exceeded" }
 
     validate_utf8(raw)
     mut Parser p ← Parser { bytes = raw, bounded = true, limits = limits, profile = profile }
     let int id ← p.parse_form(1)
     p.skip_space()
 
-    if p.pos ≺ p.bytes.length() {
-        throw p.fail("trailing content after the top-level form")
-    }
+    if p.pos ≺ p.bytes.length() then throw p.fail("trailing content after the top-level form")
 
     return p.finish_one(id)
 }
@@ -262,35 +215,41 @@ fn validate_utf8(list<b8> bytes) → void ⇥ SexpError {
         mut int lower ← 128
         mut int upper ← 191
 
-        if first ≺ 128 { count ← 1 }
-        elif first ≽ 194 and first ≼ 223 { count ← 2 }
+        if first ≺ 128 {
+            count ← 1
+        }
+        elif first ≽ 194 and first ≼ 223 {
+            count ← 2
+        }
         elif first ≽ 224 and first ≼ 239 {
             count ← 3
 
-            if first ≡ 224 { lower ← 160 }
+            if first ≡ 224 then lower ← 160
 
-            if first ≡ 237 { upper ← 159 }
+            if first ≡ 237 then upper ← 159
         }
         elif first ≽ 240 and first ≼ 244 {
             count ← 4
 
-            if first ≡ 240 { lower ← 144 }
+            if first ≡ 240 then lower ← 144
 
-            if first ≡ 244 { upper ← 143 }
+            if first ≡ 244 then upper ← 143
         }
-        else { throw invalid_utf8(bytes, i) }
+        else {
+            throw invalid_utf8(bytes, i)
+        }
 
-        if count ≻ bytes.length() - i { throw invalid_utf8(bytes, i) }
+        if count ≻ bytes.length() - i then throw invalid_utf8(bytes, i)
 
         if count ≻ 1 {
             let int second ← byte_at(bytes, i + 1)
 
-            if second ≺ lower or second ≻ upper { throw invalid_utf8(bytes, i) }
+            if second ≺ lower or second ≻ upper then throw invalid_utf8(bytes, i)
 
             for range 2 ‥ count let j {
                 let int c ← byte_at(bytes, i + j)
 
-                if c ≺ 128 or c ≻ 191 { throw invalid_utf8(bytes, i) }
+                if c ≺ 128 or c ≻ 191 then throw invalid_utf8(bytes, i)
             }
         }
 
@@ -306,7 +265,7 @@ fn invalid_utf8(list<b8> bytes, int offset) → SexpError {
 
     for exclusive offset let i {
         if byte_at(bytes, i) ≡ 10 {
-            line ← line + 1
+            line ↑
             start ← i + 1
         }
     }
@@ -330,7 +289,7 @@ fn try_parse(string doc) → Tree ∪ none {
 # renders the document without the synthetic parentheses.
 @ public
 fn parse_all(string doc) → Tree ⇥ SexpError {
-    let list<b8> raw ← doc ↦ list<b8>
+    let list<b8> raw ↤ doc
     mut Parser p ← Parser { bytes = raw }
     p.parse_forms()
     return p.finish_all()
@@ -363,16 +322,13 @@ fn print_forms(Tree tree) → string {
             mut bool first_form ← true
 
             for from tree.kids[first ‥ first + n] let child {
-                if ¬ first_form {
-                    out.append("\n")
-                }
+                if ¬ first_form then out.append("\n")
 
                 first_form ← false
                 render_form(tree, child, 0, mut out)
             }
         }
-        case _ {
-        }
+        case _ {}
     }
 
     return marker_safe(out.join(""))
@@ -393,15 +349,9 @@ fn render_form(Tree tree, int id, int depth, mut list<string> out) → void {
     let SexpNode current ← node(tree, id)
 
     match current {
-        case Symbol let t {
-            out.append(t)
-        }
-        case Str let t {
-            out.append(quote_text(t))
-        }
-        case List let ?, ? {
-            render_list(tree, id, depth, mut out)
-        }
+        case Symbol let t then out.append(t)
+        case Str let t then out.append(quote_text(t))
+        case List let ?, ? then render_list(tree, id, depth, mut out)
     }
 }
 
@@ -421,9 +371,7 @@ fn render_list(Tree tree, int id, int depth, mut list<string> out) → void {
                 mut bool first_item ← true
 
                 for from tree.kids[first ‥ first + n] let child {
-                    if ¬ first_item {
-                        out.append(" ")
-                    }
+                    if ¬ first_item then out.append(" ")
 
                     first_item ← false
                     render_form(tree, child, depth, mut out)
@@ -463,8 +411,7 @@ fn render_list(Tree tree, int id, int depth, mut list<string> out) → void {
             out.append(pad(depth))
             out.append(")")
         }
-        case _ {
-        }
+        case _ {}
     }
 }
 
@@ -481,7 +428,7 @@ fn all_atoms(Tree tree, int first, int n) → bool {
 fn pad(int depth) → string {
     if depth ≼ 0 then return ""
 
-    let b8 sp ← (32 ↦ u8 ⊥ 0) ↦ b8
+    let b8 sp ↤ 32 ↦ u8 ⊥ 0
     mut list<b8> out ← []
 
     for exclusive depth {
@@ -494,23 +441,21 @@ fn pad(int depth) → string {
 
 # Render decoded text with the reader's five escapes, backslash first.
 fn quote_text(string raw) → string {
-    let string escaped ← raw.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
-    return "\"" + escaped + "\""
+    let string escaped ← raw.replace("\\", "\\\\").replace(«"», «\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    return «"» + escaped + «"»
 }
 
 # =============================================================================
 # PARSER STATE
 # =============================================================================
-fn byte_at(list<b8> data, int i) → int {
-    return (data[i] ↦ u8) ↦ int
-}
+fn byte_at(list<b8> data, int i) → int ∴ (data[i] ↦ u8) ↦ int
 
 fn append_bytes_range(mut list<b8> out, list<b8> src, int start, int end) → void {
     mut int i ← start
 
     for ∞ while i ≺ end {
         out.append(src[i])
-        i ← i + 1
+        i ↑
     }
 }
 
@@ -536,9 +481,7 @@ class Parser {
 
     # Where the character under the cursor sits, as a structured error.
     fn fail(string why) → SexpError {
-        if self.profile ≢ 0 {
-            return variant Syntax { line = self.line, column = self.pos - self.byte_line_start + 1, offset = self.pos, reason = why }
-        }
+        if self.profile ≢ 0 then return variant Syntax { line = self.line, column = self.pos - self.byte_line_start + 1, offset = self.pos, reason = why }
 
         let int col ← self.char_pos - self.line_start + 1
         return variant Syntax { line = self.line, column = col, offset = self.char_pos, reason = why }
@@ -556,20 +499,20 @@ class Parser {
             let int c ← byte_at(self.bytes, pos)
 
             if c ≡ 32 or c ≡ 9 or (self.profile ≡ 2 and (c ≡ 11 or c ≡ 12)) {
-                pos ← pos + 1
-                char_pos ← char_pos + 1
+                pos ↑
+                char_pos ↑
             }
             elif c ≡ 10 or c ≡ 13 {
-                pos ← pos + 1
-                char_pos ← char_pos + 1
+                pos ↑
+                char_pos ↑
 
                 if self.profile ≢ 1 and c ≡ 13 and pos ≺ size and byte_at(self.bytes, pos) ≡ 10 {
-                    pos ← pos + 1
-                    char_pos ← char_pos + 1
+                    pos ↑
+                    char_pos ↑
                 }
 
                 if self.profile ≢ 1 or c ≡ 10 {
-                    line ← line + 1
+                    line ↑
                     line_start ← char_pos
                     self.byte_line_start ← pos
                 }
@@ -578,15 +521,11 @@ class Parser {
                 for ∞ while pos ≺ size {
                     let int b ← byte_at(self.bytes, pos)
 
-                    if b ≡ 10 or (b ≡ 13 and self.profile ≡ 0) {
-                        break
-                    }
+                    if b ≡ 10 or (b ≡ 13 and self.profile ≡ 0) then break
 
-                    pos ← pos + 1
+                    pos ↑
 
-                    if b ≺ 128 or b ≽ 192 {
-                        char_pos ← char_pos + 1
-                    }
+                    if b ≺ 128 or b ≽ 192 then char_pos ↑
                 }
             }
             else {
@@ -604,39 +543,25 @@ class Parser {
     fn parse_form(int depth) → int ⇥ SexpError {
         self.skip_space()
 
-        if self.pos ≽ self.bytes.length() {
-            throw self.fail("expected a form at end of input")
-        }
+        if self.pos ≽ self.bytes.length() then throw self.fail("expected a form at end of input")
 
-        if self.bounded and self.pending_nodes ≽ self.limits.nodes {
-            throw self.fail("node limit exceeded")
-        }
+        if self.bounded and self.pending_nodes ≽ self.limits.nodes then throw self.fail("node limit exceeded")
 
-        if self.bounded {
-            self.pending_nodes ← self.pending_nodes + 1
-        }
+        if self.bounded then self.pending_nodes ↑
 
         let int c ← byte_at(self.bytes, self.pos)
 
         if c ≡ 40 {
-            if self.bounded and depth ≻ self.limits.depth {
-                throw self.fail("depth limit exceeded")
-            }
+            if self.bounded and depth ≻ self.limits.depth then throw self.fail("depth limit exceeded")
 
-            if depth ≻ max_depth() {
-                throw self.fail("nesting deeper than 1024")
-            }
+            if depth ≻ max_depth() then throw self.fail("nesting deeper than 1024")
 
             return self.parse_list(depth)
         }
 
-        if c ≡ 41 {
-            throw self.fail("unexpected ')'")
-        }
+        if c ≡ 41 then throw self.fail("unexpected ')'")
 
-        if self.profile ≡ 1 and c ≡ 35 {
-            return self.parse_hash_atom()
-        }
+        if self.profile ≡ 1 and c ≡ 35 then return self.parse_hash_atom()
 
         if c ≡ 34 then return self.parse_string_node()
 
@@ -647,8 +572,8 @@ class Parser {
 
     # Parse a "(...)" list: children between the parens, closed or refused.
     fn parse_list(int depth) → int ⇥ SexpError {
-        self.pos ← self.pos + 1
-        self.char_pos ← self.char_pos + 1
+        self.pos ↑
+        self.char_pos ↑
         mut list<int> children ← []
         let int size ← self.bytes.length()
         let int child_depth ← depth + 1
@@ -656,23 +581,17 @@ class Parser {
         for ∞ while true {
             self.skip_space()
 
-            if self.pos ≽ size {
-                throw self.fail("unterminated list: expected ')'")
-            }
+            if self.pos ≽ size then throw self.fail("unterminated list: expected ')'")
 
             if byte_at(self.bytes, self.pos) ≡ 41 {
-                self.pos ← self.pos + 1
-                self.char_pos ← self.char_pos + 1
+                self.pos ↑
+                self.char_pos ↑
                 break
             }
 
-            if self.bounded and self.pending_children ≽ self.limits.children {
-                throw self.fail("child limit exceeded")
-            }
+            if self.bounded and self.pending_children ≽ self.limits.children then throw self.fail("child limit exceeded")
 
-            if self.bounded {
-                self.pending_children ← self.pending_children + 1
-            }
+            if self.bounded then self.pending_children ↑
 
             let int child ← self.parse_form(child_depth)
             children.append(child)
@@ -708,7 +627,7 @@ class Parser {
             if pos ≽ size {
                 self.pos ← pos
                 self.char_pos ← char_pos
-                throw self.fail("unterminated string: expected '\"'")
+                throw self.fail(«unterminated string: expected '"'»)
             }
 
             let int c ← byte_at(self.bytes, pos)
@@ -721,35 +640,35 @@ class Parser {
 
             if c ≡ 34 {
                 let int end ← pos
-                pos ← pos + 1
-                char_pos ← char_pos + 1
+                pos ↑
+                char_pos ↑
 
                 if has_escape {
                     append_bytes_range(mut decoded, self.bytes, chunk_start, end)
 
                     if self.bounded {
                         do {
-                            value ← decoded ↦ string
+                            value ↤ decoded
                         }
                         catch err {
                             throw self.fail("invalid UTF-8")
                         }
                     }
                     else {
-                        value ← decoded ↦ string ⊥ ""
+                        value ↤ decoded ⊥ ""
                     }
                 }
                 else {
                     if self.bounded {
                         do {
-                            value ← self.bytes[start ‥ end] ↦ string
+                            value ↤ self.bytes[start ‥ end]
                         }
                         catch err {
                             throw self.fail("invalid UTF-8")
                         }
                     }
                     else {
-                        value ← self.bytes[start ‥ end] ↦ string ⊥ ""
+                        value ↤ self.bytes[start ‥ end] ⊥ ""
                     }
                 }
 
@@ -765,9 +684,7 @@ class Parser {
                     throw self.fail("escape at end of input")
                 }
 
-                if self.bounded and next_pos - start ≽ self.limits.atom_bytes {
-                    throw self.fail("atom limit exceeded")
-                }
+                if self.bounded and next_pos - start ≽ self.limits.atom_bytes then throw self.fail("atom limit exceeded")
 
                 let int e ← byte_at(self.bytes, next_pos)
                 self.pos ← pos
@@ -787,11 +704,9 @@ class Parser {
                     throw self.fail("raw newline in string")
                 }
 
-                pos ← pos + 1
+                pos ↑
 
-                if c ≺ 128 or c ≽ 192 {
-                    char_pos ← char_pos + 1
-                }
+                if c ≺ 128 or c ≽ 192 then char_pos ↑
             }
         }
 
@@ -806,23 +721,21 @@ class Parser {
     fn parse_wire_quoted(int quote) → int ⇥ SexpError {
         let int start ← self.pos + 1
         self.pos ← start
-        self.char_pos ← self.char_pos + 1
+        self.char_pos ↑
         mut list<b8> out ← []
 
         for ∞ while self.pos ≺ self.bytes.length() {
-            if self.pos - start ≻ self.limits.atom_bytes {
-                throw self.fail("atom limit exceeded")
-            }
+            if self.pos - start ≻ self.limits.atom_bytes then throw self.fail("atom limit exceeded")
 
             let int c ← byte_at(self.bytes, self.pos)
 
             if c ≡ quote {
-                self.pos ← self.pos + 1
-                self.char_pos ← self.char_pos + 1
+                self.pos ↑
+                self.char_pos ↑
                 mut string text ← ""
 
                 do {
-                    text ← out ↦ string
+                    text ↤ out
                 }
                 catch err {
                     throw self.fail("invalid UTF-8")
@@ -841,33 +754,25 @@ class Parser {
                 return id
             }
 
-            if c ≺ 32 or (self.profile ≡ 1 and c ≡ 127) {
-                throw self.fail("control character in quoted atom")
-            }
+            if c ≺ 32 or (self.profile ≡ 1 and c ≡ 127) then throw self.fail("control character in quoted atom")
 
             if c ≢ 92 {
-                if self.pos - start ≽ self.limits.atom_bytes {
-                    throw self.fail("atom limit exceeded")
-                }
+                if self.pos - start ≽ self.limits.atom_bytes then throw self.fail("atom limit exceeded")
 
                 out.append(self.bytes[self.pos])
-                self.pos ← self.pos + 1
+                self.pos ↑
 
-                if c ≺ 128 or c ≽ 192 {
-                    self.char_pos ← self.char_pos + 1
-                }
+                if c ≺ 128 or c ≽ 192 then self.char_pos ↑
             }
             else {
-                self.pos ← self.pos + 1
-                self.char_pos ← self.char_pos + 1
+                self.pos ↑
+                self.char_pos ↑
 
-                if self.pos ≽ self.bytes.length() {
-                    throw self.fail("unterminated escape")
-                }
+                if self.pos ≽ self.bytes.length() then throw self.fail("unterminated escape")
 
                 let int e ← byte_at(self.bytes, self.pos)
-                self.pos ← self.pos + 1
-                self.char_pos ← self.char_pos + 1
+                self.pos ↑
+                self.char_pos ↑
                 mut int scalar ← -1
 
                 if e ≡ quote or e ≡ 92 {
@@ -898,21 +803,15 @@ class Parser {
                     scalar ← self.hex_digits(4)
 
                     if scalar ≽ 55296 and scalar ≼ 56319 {
-                        if self.bytes.length() - self.pos ≺ 2 {
-                            throw self.fail("missing low surrogate")
-                        }
+                        if self.bytes.length() - self.pos ≺ 2 then throw self.fail("missing low surrogate")
 
-                        if byte_at(self.bytes, self.pos) ≢ 92 or byte_at(self.bytes, self.pos + 1) ≢ 117 {
-                            throw self.fail("missing low surrogate")
-                        }
+                        if byte_at(self.bytes, self.pos) ≢ 92 or byte_at(self.bytes, self.pos + 1) ≢ 117 then throw self.fail("missing low surrogate")
 
                         self.pos ← self.pos + 2
                         self.char_pos ← self.char_pos + 2
                         let int low ← self.hex_digits(4)
 
-                        if low ≺ 56320 or low ≻ 57343 {
-                            throw self.fail("invalid low surrogate")
-                        }
+                        if low ≺ 56320 or low ≻ 57343 then throw self.fail("invalid low surrogate")
 
                         scalar ← 65536 + (scalar - 55296) * 1024 + low - 56320
                     }
@@ -924,9 +823,7 @@ class Parser {
                     throw self.fail("unknown escape")
                 }
 
-                if self.pos - start ≻ self.limits.atom_bytes {
-                    throw self.fail("atom limit exceeded")
-                }
+                if self.pos - start ≻ self.limits.atom_bytes then throw self.fail("atom limit exceeded")
 
                 self.append_scalar(mut out, scalar)
             }
@@ -936,9 +833,7 @@ class Parser {
     }
 
     fn hex_digits(int count) → int ⇥ SexpError {
-        if self.bytes.length() - self.pos ≺ count {
-            throw self.fail("short hex escape")
-        }
+        if self.bytes.length() - self.pos ≺ count then throw self.fail("short hex escape")
 
         mut int result ← 0
 
@@ -960,8 +855,8 @@ class Parser {
             }
 
             result ← result * 16 + digit
-            self.pos ← self.pos + 1
-            self.char_pos ← self.char_pos + 1
+            self.pos ↑
+            self.char_pos ↑
         }
 
         return result
@@ -1010,13 +905,9 @@ class Parser {
 
         match current {
             case Symbol let text {
-                if text ≢ "#true" and text ≢ "#false" and text ≢ "#t" and text ≢ "#f" and text ≢ "#nil" {
-                    throw self.fail("unknown hash atom")
-                }
+                if text ≢ "#true" and text ≢ "#false" and text ≢ "#t" and text ≢ "#f" and text ≢ "#nil" then throw self.fail("unknown hash atom")
             }
-            case _ {
-                throw self.fail("expected hash atom")
-            }
+            case _ then throw self.fail("expected hash atom")
         }
 
         return id
@@ -1031,42 +922,42 @@ class Parser {
 
         if first ≡ 43 or first ≡ 45 {
             negative ← first ≡ 45
-            digits ← digits + 1
+            digits ↑
         }
 
-        if digits ≡ end { return }
+        if digits ≡ end then return
 
         for range digits ‥ end let i {
             let int c ← byte_at(self.bytes, i)
 
-            if c ≺ 48 or c ≻ 57 { return }
+            if c ≺ 48 or c ≻ 57 then return
         }
 
         mut int significant ← digits
 
         for ∞ while significant ≺ end and byte_at(self.bytes, significant) ≡ 48 {
-            significant ← significant + 1
+            significant ↑
         }
 
         let int size ← end - significant
 
-        if size ≻ 39 { throw self.fail("integer out of range") }
+        if size ≻ 39 then throw self.fail("integer out of range")
 
-        if size ≺ 39 { return }
+        if size ≺ 39 then return
 
         mut string maximum ← "170141183460469231731687303715884105727"
 
-        if negative { maximum ← "170141183460469231731687303715884105728" }
+        if negative then maximum ← "170141183460469231731687303715884105728"
 
-        let list<b8> bound ← maximum ↦ list<b8>
+        let list<b8> bound ↤ maximum
 
         for exclusive 39 let i {
             let int c ← byte_at(self.bytes, significant + i)
             let int b ← byte_at(bound, i)
 
-            if c ≺ b { return }
+            if c ≺ b then return
 
-            if c ≻ b { throw self.fail("integer out of range") }
+            if c ≻ b then throw self.fail("integer out of range")
         }
     }
 
@@ -1082,9 +973,7 @@ class Parser {
         for ∞ while pos ≺ size {
             let int c ← byte_at(self.bytes, pos)
 
-            if (self.profile ≢ 2 and is_delimiter_byte(c)) or (self.profile ≡ 1 and c ≡ 124) or (self.profile ≡ 2 and (c ≡ 40 or c ≡ 41 or c ≡ 34 or c ≡ 59 or c ≡ 32 or (c ≽ 9 and c ≼ 13))) {
-                break
-            }
+            if (self.profile ≢ 2 and is_delimiter_byte(c)) or (self.profile ≡ 1 and c ≡ 124) or (self.profile ≡ 2 and (c ≡ 40 or c ≡ 41 or c ≡ 34 or c ≡ 59 or c ≡ 32 or (c ≽ 9 and c ≼ 13))) then break
 
             if self.profile ≡ 1 and (c ≺ 32 or c ≡ 127) {
                 self.pos ← pos
@@ -1092,7 +981,7 @@ class Parser {
                 throw self.fail("control character in atom")
             }
 
-            pos ← pos + 1
+            pos ↑
 
             if self.bounded and pos - start ≻ self.limits.atom_bytes {
                 self.pos ← pos
@@ -1100,40 +989,34 @@ class Parser {
                 throw self.fail("atom limit exceeded")
             }
 
-            if c ≺ 128 or c ≽ 192 {
-                char_pos ← char_pos + 1
-            }
+            if c ≺ 128 or c ≽ 192 then char_pos ↑
         }
 
         self.pos ← pos
         self.char_pos ← char_pos
 
-        if pos ≡ start {
-            throw self.fail("expected a form")
-        }
+        if pos ≡ start then throw self.fail("expected a form")
 
         let int word_len ← pos - start
 
-        if self.profile ≡ 1 { self.check_hir_integer(start, pos) }
+        if self.profile ≡ 1 then self.check_hir_integer(start, pos)
 
         if self.profile ≡ 0 and word_len ≽ 3 {
-            if byte_at(self.bytes, start) ≡ 43 and byte_at(self.bytes, start + 1) ≡ 43 and byte_at(self.bytes, start + 2) ≡ 43 {
-                throw self.fail("symbol must not start with the '+++' section marker")
-            }
+            if byte_at(self.bytes, start) ≡ 43 and byte_at(self.bytes, start + 1) ≡ 43 and byte_at(self.bytes, start + 2) ≡ 43 then throw self.fail("symbol must not start with the '+++' section marker")
         }
 
         mut string word ← ""
 
         if self.bounded {
             do {
-                word ← self.bytes[start ‥ pos] ↦ string
+                word ↤ self.bytes[start ‥ pos]
             }
             catch err {
                 throw self.fail("invalid UTF-8")
             }
         }
         else {
-            word ← self.bytes[start ‥ pos] ↦ string ⊥ ""
+            word ↤ self.bytes[start ‥ pos] ⊥ ""
         }
 
         let int id ← self.nodes.length()
@@ -1142,9 +1025,7 @@ class Parser {
     }
 
     # One-form finisher: the parsed form is the root.
-    fn finish_one(int id) → Tree {
-        return Tree { nodes = self.nodes, kids = self.kids, root = id, quoted_symbols = self.quoted_symbols }
-    }
+    fn finish_one(int id) → Tree ∴ Tree { nodes = self.nodes, kids = self.kids, root = id, quoted_symbols = self.quoted_symbols }
 
     # All-forms finisher: append the collected form ids to the child list and
     # point a synthetic root List at them, so the document's forms stay its
@@ -1165,9 +1046,7 @@ class Parser {
     fn parse_forms() → void ⇥ SexpError {
         self.skip_space()
 
-        if self.pos ≽ self.bytes.length() {
-            throw self.fail("empty document")
-        }
+        if self.pos ≽ self.bytes.length() then throw self.fail("empty document")
 
         for ∞ while self.pos ≺ self.bytes.length() {
             let int id ← self.parse_form(1)
@@ -1178,9 +1057,7 @@ class Parser {
 }
 
 # Whether a byte ends a bare symbol.
-fn is_delimiter_byte(int c) → bool {
-    return c ≡ 40 or c ≡ 41 or c ≡ 34 or c ≡ 59 or c ≡ 32 or c ≡ 9 or c ≡ 10 or c ≡ 13
-}
+fn is_delimiter_byte(int c) → bool ∴ c ≡ 40 or c ≡ 41 or c ≡ 34 or c ≡ 59 or c ≡ 32 or c ≡ 9 or c ≡ 10 or c ≡ 13
 
 +++ faber test
 # Colocated behavior tests for the pure-Faber S-expression codec.

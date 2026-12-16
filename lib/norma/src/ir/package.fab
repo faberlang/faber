@@ -3,7 +3,7 @@ locale = "en"
 
 +++ faber
 import from "norma:json" let json_codec
-import from "norma:ir/document" let document
+import from "norma:ir/document"
 
 # Limits bound UTF-8 input before parsing and graph tables before allocation.
 # The JSON tree is bounded by bytes; parsing additionally caps nesting at 128.
@@ -17,12 +17,20 @@ class Limits {
 
 @ public
 union PackageError {
-    Invalid { string reason },
+    Invalid {
+        string reason
+    },
     Version,
-    Duplicate { string kind },
-    MissingTarget { string kind },
+    Duplicate {
+        string kind
+    },
+    MissingTarget {
+        string kind
+    },
     Path,
-    Limit { string resource }
+    Limit {
+        string resource
+    }
 }
 
 # A package owns its decoded graph. Module and document records are values,
@@ -61,21 +69,17 @@ fn modules(Package package) → list<ModuleHandle> ⇥ PackageError {
 }
 
 @ public
-fn manifest(Package package) → value ⇥ PackageError {
-    return nullable_text(package.metadata, "manifest")
-}
+fn manifest(Package package) → value ⇥ PackageError ∴ nullable_text(package.metadata, "manifest")
 
 @ public
-fn entry(Package package) → value ⇥ PackageError {
-    return nullable_text(package.metadata, "entry")
-}
+fn entry(Package package) → value ⇥ PackageError ∴ nullable_text(package.metadata, "entry")
 
 @ public
 fn device(Package package) → list<DocumentHandle> ⇥ PackageError {
     let value path ← nullable_text(package.metadata, "device")
 
     if path ⊨ string {
-        let string name ← path ↦ string ⊥ ""
+        let string name ↤ path ⊥ ""
         let DocumentHandle handle ← DocumentHandle { path = name }
         return [handle]
     }
@@ -84,35 +88,23 @@ fn device(Package package) → list<DocumentHandle> ⇥ PackageError {
 }
 
 @ public
-fn module_segments(ModuleHandle module) → list<string> ⇥ PackageError {
-    return segments(module.record, "segments")
-}
+fn module_segments(ModuleHandle module) → list<string> ⇥ PackageError ∴ segments(module.record, "segments")
 
 # Imports and provider bindings remain JSON values, scoped to this module.
 @ public
-fn module_imports(ModuleHandle module) → list<value> ⇥ PackageError {
-    return array(module.record, "imports")
-}
+fn module_imports(ModuleHandle module) → list<value> ⇥ PackageError ∴ array(module.record, "imports")
 
 @ public
-fn module_providers(ModuleHandle module) → list<value> ⇥ PackageError {
-    return array(module.record, "providers")
-}
+fn module_providers(ModuleHandle module) → list<value> ⇥ PackageError ∴ array(module.record, "providers")
 
 @ public
-fn module_source(ModuleHandle module) → string ⇥ PackageError {
-    return text(module.record, "source")
-}
+fn module_source(ModuleHandle module) → string ⇥ PackageError ∴ text(module.record, "source")
 
 @ public
-fn module_document(ModuleHandle module) → DocumentHandle ⇥ PackageError {
-    return DocumentHandle { path = text(module.record, "document") }
-}
+fn module_document(ModuleHandle module) → DocumentHandle ⇥ PackageError ∴ DocumentHandle { path = text(module.record, "document") }
 
 @ public
-fn document_path(DocumentHandle handle) → string {
-    return handle.path
-}
+fn document_path(DocumentHandle handle) → string ∴ handle.path
 
 @ public
 fn select_document(DocumentHandle handle, list<b8> bytes, string tier, int max_bytes, int max_sections) → document.Selection ⇥ string {
@@ -131,9 +123,7 @@ fn provider_document(Package package, string provider, list<string> module) → 
         let string key ← identity_key(module)
 
         for from records let record {
-            if text(record, "provider") ≡ provider and identity_key(segments(record, "module")) ≡ key {
-                return DocumentHandle { path = text(record, "document") }
-            }
+            if text(record, "provider") ≡ provider and identity_key(segments(record, "module")) ≡ key then return DocumentHandle { path = text(record, "document") }
         }
     }
 
@@ -157,7 +147,7 @@ fn document_handle(Package package, string path) → DocumentHandle ⇥ PackageE
     let value device ← nullable_text(package.metadata, "device")
 
     if device ⊨ string {
-        let string device_path ← device ↦ string ⊥ ""
+        let string device_path ↤ device ⊥ ""
 
         if device_path ≡ path then return DocumentHandle { path = path }
     }
@@ -219,7 +209,7 @@ fn nonnegative(value item, string key) → int ⇥ PackageError {
 
     if raw ⊭ int then throw variant Invalid { reason = "invalid MIR ID" }
 
-    let int id ← raw ↦ int ⊥ 0
+    let int id ↤ raw ⊥ 0
 
     if id ≺ 0 or id ≻ 4294967295 then throw variant Invalid { reason = "invalid MIR ID" }
 
@@ -227,7 +217,7 @@ fn nonnegative(value item, string key) → int ⇥ PackageError {
 }
 
 fn decimal_id(string key) → bool {
-    let list<b8> bytes ← key ↦ list<b8>
+    let list<b8> bytes ↤ key
 
     if bytes.length() ≡ 0 then return false
 
@@ -238,7 +228,7 @@ fn decimal_id(string key) → bool {
     mut int number ← 0
 
     for from bytes let raw {
-        let int b ← (raw ↦ u8) ↦ int
+        let int b ↤ raw ↦ u8
 
         if b ≺ 48 or b ≻ 57 then return false
 
@@ -321,9 +311,7 @@ fn supplied_document(Package package, string owner, map<string, list<b8>> suppli
 }
 
 fn object(value item) → map<string, value> ⇥ PackageError {
-    if item ⊭ map<string, value> {
-        throw variant Invalid { reason = "expected object" }
-    }
+    if item ⊭ map<string, value> then throw variant Invalid { reason = "expected object" }
 
     let map<string, value> result ↤ item ⊥ empty
     return result
@@ -367,7 +355,7 @@ fn safe_path(string path) → bool {
     if path ≡ "" then return false
 
     for from path ↦ list<b8> let raw {
-        let int b ← (raw ↦ u8) ↦ int
+        let int b ↤ raw ↦ u8
 
         if b ≡ 0 or b ≡ 92 or b ≡ 58 then return false
     }
@@ -386,7 +374,7 @@ fn segments(value item, string key) → list<string> ⇥ PackageError {
     for from items let part {
         if part ⊭ string then throw variant Invalid { reason = "invalid identity" }
 
-        let string name ← part ↦ string ⊥ ""
+        let string name ↤ part ⊥ ""
 
         if name ≡ "" then throw variant Invalid { reason = "invalid identity" }
 
@@ -415,7 +403,7 @@ fn check_depth(list<b8> bytes) → void ⇥ PackageError {
     mut bool escaped ← false
 
     for from bytes let raw {
-        let int b ← (raw ↦ u8) ↦ int
+        let int b ↤ raw ↦ u8
 
         if quoted {
             if escaped {
@@ -432,12 +420,12 @@ fn check_depth(list<b8> bytes) → void ⇥ PackageError {
             quoted ← true
         }
         elif b ≡ 91 or b ≡ 123 {
-            depth ← depth + 1
+            depth ↑
 
             if depth ≻ 128 then throw variant Limit { resource = "depth" }
         }
         elif b ≡ 93 or b ≡ 125 {
-            if depth ≻ 0 then depth ← depth - 1
+            if depth ≻ 0 then depth ↓
         }
     }
 }
@@ -468,19 +456,25 @@ fn decode(string wire, Limits limits) → Package ⇥ PackageError {
     mut int size ← 0
 
     for from wire let scalar {
-        let int code ← (scalar ↦ u32 via code) ↦ int
+        let int code ↤ scalar ↦ u32 via code
         mut int width ← 1
 
-        if code ≽ 65536 { width ← 4 }
-        elif code ≽ 2048 { width ← 3 }
-        elif code ≽ 128 { width ← 2 }
+        if code ≽ 65536 {
+            width ← 4
+        }
+        elif code ≽ 2048 {
+            width ← 3
+        }
+        elif code ≽ 128 {
+            width ← 2
+        }
 
         if width ≻ limits.bytes - size then throw variant Limit { resource = "bytes" }
 
         size ← size + width
     }
 
-    let list<b8> bytes ← wire ↦ list<b8>
+    let list<b8> bytes ↤ wire
     check_depth(bytes)
 
     let value root ← parse_json(wire)
@@ -489,7 +483,7 @@ fn decode(string wire, Limits limits) → Package ⇥ PackageError {
 
     if version ⊭ int then throw variant Version
 
-    let int number ← version ↦ int ⊥ 0
+    let int number ↤ version ⊥ 0
 
     if number ≢ 1 then throw variant Version
 
@@ -590,13 +584,13 @@ fn decode(string wire, Limits limits) → Package ⇥ PackageError {
     }
 
     if entry ⊨ string {
-        let string name ← entry ↦ string ⊥ ""
+        let string name ↤ entry ⊥ ""
 
         if ¬ sources.has(name) then throw variant MissingTarget { kind = "entry" }
     }
 
     if device ⊨ string {
-        let string path ← device ↦ string ⊥ ""
+        let string path ↤ device ⊥ ""
 
         if ¬ safe_path(path) then throw variant Path
 

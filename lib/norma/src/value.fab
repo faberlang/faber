@@ -23,46 +23,30 @@ locale = "en"
 # faber/runtime/rust/src/valor.rs.
 
 @ public
-fn is_null(value v) → bool {
-    return v ⊨ none
-}
+fn is_null(value v) → bool ∴ v ⊨ none
 
 @ public
-fn is_bool(value v) → bool {
-    return v ⊨ bool
-}
+fn is_bool(value v) → bool ∴ v ⊨ bool
 
 @ public
-fn is_string(value v) → bool {
-    return v ⊨ string
-}
+fn is_string(value v) → bool ∴ v ⊨ string
 
 @ public
-fn is_int(value v) → bool {
-    return v ⊨ int
-}
+fn is_int(value v) → bool ∴ v ⊨ int
 
 @ public
-fn is_float(value v) → bool {
-    return v ⊨ float
-}
+fn is_float(value v) → bool ∴ v ⊨ float
 
 @ public
-fn is_list(value v) → bool {
-    return v ⊨ list<value>
-}
+fn is_list(value v) → bool ∴ v ⊨ list<value>
 
 @ public
-fn is_map(value v) → bool {
-    return v ⊨ map<string, value>
-}
+fn is_map(value v) → bool ∴ v ⊨ map<string, value>
 
 # Instans is the RFC3339 datetime wire form (Valor::Instans). Available to
 # all tree codecs — previously toml-only, now shared.
 @ public
-fn is_instant(value v) → bool {
-    return v ⊨ instant
-}
+fn is_instant(value v) → bool ∴ v ⊨ instant
 
 # =========================================================================
 # VALUE ACCESS
@@ -86,9 +70,7 @@ fn map_lookup(value v, string key) → value {
 }
 
 @ public
-fn get(value v, string key) → value {
-    return map_lookup(v, key)
-}
+fn get(value v, string key) → value ∴ map_lookup(v, key)
 
 # Pluck value by index from a list (returns null if out of bounds or
 # non-list).
@@ -153,13 +135,9 @@ fn find_part(value current, string part) → value {
 fn require_string(value v, string key) → string ⇥ string {
     let value child ← map_lookup(v, key)
 
-    if child ⊨ none {
-        throw "missing key: §"(key)
-    }
+    if child ⊨ none then throw "missing key: §"(key)
 
-    if child ⊭ string {
-        throw "key not textus: §"(key)
-    }
+    if child ⊭ string then throw "key not textus: §"(key)
 
     return child ↦ string
 }

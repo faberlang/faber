@@ -402,3 +402,64 @@ fn register_for_analysis_skips_fault_families_when_unreferenced() {
         "referenced fault family must be registered"
     );
 }
+
+/// Conversion-directed assignments (`↤`), field conversions, and loop binder conversions
+/// seed `ConversioFault` even when no explicit `↦` expression appears in the module.
+#[test]
+fn conversion_assign_forms_seed_conversion_fault() {
+    let cases = [
+        concat!(
+            "functio lege(valor raw) → numerus {\n",
+            "    fac {\n",
+            "        sit numerus n ↤ raw\n",
+            "        redde n\n",
+            "    }\n",
+            "    cape err {\n",
+            "        redde 0\n",
+            "    }\n",
+            "}\n",
+        ),
+        concat!(
+            "genus Row {\n",
+            "    sit numerus n\n",
+            "}\n",
+            "functio lege(valor raw) → Row {\n",
+            "    fac {\n",
+            "        redde Row { n ↤ raw }\n",
+            "    }\n",
+            "    cape err {\n",
+            "        redde Row { n ← 0 }\n",
+            "    }\n",
+            "}\n",
+        ),
+        concat!(
+            "functio lege(lista<valor> xs) → numerus {\n",
+            "    fac {\n",
+            "        itera ex xs sit n ↦ numerus {\n",
+            "            redde n\n",
+            "        }\n",
+            "        redde 0\n",
+            "    }\n",
+            "    cape err {\n",
+            "        redde 0\n",
+            "    }\n",
+            "}\n",
+        ),
+    ];
+    for source in cases {
+        let unit = analyze_source_la(source);
+        assert!(
+            unit.is_ok(),
+            "conversion-assign form must register ConversioFault without E1956: {:?}\n{source}",
+            unit.diagnostics
+        );
+        let module = unit.result.hir.as_ref().expect("analysis must lower HIR");
+        let items = fault_items(module, &unit.interner);
+        assert!(
+            items
+                .iter()
+                .any(|item| unit.interner.resolve(fault_enum(item).name) == "ConversioFault"),
+            "ConversioFault must be injected for:\n{source}"
+        );
+    }
+}

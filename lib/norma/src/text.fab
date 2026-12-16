@@ -20,9 +20,7 @@ locale = "en"
 # =========================================================================
 
 @ private
-fn byte_at(list<b8> data, int i) → int {
-    return (data[i] ↦ u8) ↦ int
-}
+fn byte_at(list<b8> data, int i) → int ∴ (data[i] ↦ u8) ↦ int
 
 @ private
 fn utf8_char_len(int lead) → int {
@@ -49,16 +47,16 @@ fn kmp_lps(list<b8> pat) → list<int> {
 
     for ∞ while i ≺ m {
         if pat[i] ≡ pat[len] {
-            len ← len + 1
+            len ↑
             lps[i] ← len
-            i ← i + 1
+            i ↑
         }
         elif len ≻ 0 {
             len ← lps[len - 1]
         }
         else {
             lps[i] ← 0
-            i ← i + 1
+            i ↑
         }
     }
 
@@ -77,8 +75,8 @@ fn kmp_find(list<b8> haystack, list<b8> needle, list<int> lps, int from) → int
 
     for ∞ while i ≺ n {
         if haystack[i] ≡ needle[j] {
-            i ← i + 1
-            j ← j + 1
+            i ↑
+            j ↑
 
             if j ≡ m then return i - m
         }
@@ -86,7 +84,7 @@ fn kmp_find(list<b8> haystack, list<b8> needle, list<int> lps, int from) → int
             j ← lps[j - 1]
         }
         else {
-            i ← i + 1
+            i ↑
         }
     }
 
@@ -139,7 +137,7 @@ fn cmp_bytes_range(list<b8> data, int start, int end, list<b8> other) → int {
 # Edge: Reverses Unicode scalars in linear time by walking UTF-8 lead bytes.
 @ public
 fn reverse(string s) → string {
-    let list<b8> bytes ← s ↦ list<b8>
+    let list<b8> bytes ↤ s
     mut list<b8> out ← []
     mut int end ← bytes.length()
 
@@ -147,14 +145,14 @@ fn reverse(string s) → string {
         mut int start ← end - 1
 
         for ∞ while start ≻ 0 and byte_at(bytes, start) ≽ 128 and byte_at(bytes, start) ≺ 192 {
-            start ← start - 1
+            start ↓
         }
 
         mut int j ← start
 
         for ∞ while j ≺ end {
             out.append(bytes[j])
-            j ← j + 1
+            j ↑
         }
 
         end ← start
@@ -170,9 +168,7 @@ fn reverse(string s) → string {
 # join helpers for every naming convention.
 # Edge: An empty partes list returns the empty cord.
 @ public
-fn join(list<string> segments, string separator) → string {
-    return segments.join(separator)
-}
+fn join(list<string> segments, string separator) → string ∴ segments.join(separator)
 
 # Name: count (Latin locale: reputat) from reputare, "to reckon" or "to count."
 # Morphologia: Praesens active verb; this observes the cord and reports a
@@ -181,8 +177,8 @@ fn join(list<string> segments, string separator) → string {
 # Edge: Empty quaesitum is defined as zero matches, not every boundary.
 @ public
 fn count(string s, string pattern) → int {
-    let list<b8> bytes ← s ↦ list<b8>
-    let list<b8> pat ← pattern ↦ list<b8>
+    let list<b8> bytes ↤ s
+    let list<b8> pat ↤ pattern
     let int pat_len ← pat.length()
 
     if pat_len ≡ 0 then return 0
@@ -201,11 +197,11 @@ fn count(string s, string pattern) → int {
     # and valid UTF-8 is self-synchronizing so byte matches align to scalars.
     for ∞ while i ≺ total_len {
         if bytes[i] ≡ pat[j] {
-            i ← i + 1
-            j ← j + 1
+            i ↑
+            j ↑
 
             if j ≡ pat_len {
-                total ← total + 1
+                total ↑
                 j ← 0
             }
         }
@@ -213,7 +209,7 @@ fn count(string s, string pattern) → int {
             j ← lps[j - 1]
         }
         else {
-            i ← i + 1
+            i ↑
         }
     }
 
@@ -226,9 +222,7 @@ fn count(string s, string pattern) → int {
 # Why: Public palindrome test built on reverse rather than duplicating the
 # reverse walk.
 @ public
-fn is_palindrome(string s) → bool {
-    return s ≡ reverse(s)
-}
+fn is_palindrome(string s) → bool ∴ s ≡ reverse(s)
 
 # =========================================================================
 # CORD FILTERING (scalar retention — filter ≠ numeric clamp)
@@ -241,7 +235,7 @@ fn is_palindrome(string s) → bool {
 # Edge: v1 follows the same sectio index model used by textus intrinsics.
 @ public
 fn chars(string s) → list<string> {
-    let list<b8> bytes ← s ↦ list<b8>
+    let list<b8> bytes ↤ s
     let int n ← bytes.length()
     mut list<string> out ← []
     mut int i ← 0
@@ -263,7 +257,7 @@ fn chars(string s) → list<string> {
 # Edge: The predicate receives one scalar textus segment at a time.
 @ public
 fn keep_if(string s, (string) → bool pred) → string {
-    let list<b8> bytes ← s ↦ list<b8>
+    let list<b8> bytes ↤ s
     let int n ← bytes.length()
     mut list<b8> kept ← []
     mut int i ← 0
@@ -271,14 +265,14 @@ fn keep_if(string s, (string) → bool pred) → string {
     for ∞ while i ≺ n {
         let int step ← utf8_char_len(byte_at(bytes, i))
         let int end ← i + step ⊓ n
-        let string c ← bytes[i ‥ end] ↦ string ⊥ ""
+        let string c ↤ bytes[i ‥ end] ⊥ ""
 
         if pred(c) {
             mut int j ← i
 
             for ∞ while j ≺ end {
                 kept.append(bytes[j])
-                j ← j + 1
+                j ↑
             }
         }
 
@@ -296,12 +290,12 @@ fn keep_if(string s, (string) → bool pred) → string {
 # nihil supremum means no upper bound.
 @ public
 fn keep_between(string s, string ∪ none lower coalesce null, string ∪ none upper coalesce null) → string {
-    let list<b8> bytes ← s ↦ list<b8>
+    let list<b8> bytes ↤ s
     let int n ← bytes.length()
     let bool has_lower ← lower ⊭ none
     let bool has_upper ← upper ⊭ none
-    let list<b8> lower_bytes ← lower coalesce "" ↦ list<b8>
-    let list<b8> upper_bytes ← upper coalesce "" ↦ list<b8>
+    let list<b8> lower_bytes ↤ lower ⁇ ""
+    let list<b8> upper_bytes ↤ upper ⁇ ""
     mut list<b8> kept ← []
     mut int i ← 0
 
@@ -312,20 +306,16 @@ fn keep_between(string s, string ∪ none lower coalesce null, string ∪ none u
         let int end ← i + step ⊓ n
         mut bool keep ← true
 
-        if has_lower and cmp_bytes_range(bytes, i, end, lower_bytes) ≺ 0 {
-            keep ← false
-        }
+        if has_lower and cmp_bytes_range(bytes, i, end, lower_bytes) ≺ 0 then keep ← false
 
-        if has_upper and cmp_bytes_range(bytes, i, end, upper_bytes) ≻ 0 {
-            keep ← false
-        }
+        if has_upper and cmp_bytes_range(bytes, i, end, upper_bytes) ≻ 0 then keep ← false
 
         if keep {
             mut int j ← i
 
             for ∞ while j ≺ end {
                 kept.append(bytes[j])
-                j ← j + 1
+                j ↑
             }
         }
 
@@ -342,7 +332,7 @@ fn keep_between(string s, string ∪ none lower coalesce null, string ∪ none u
 # Edge: pred(c) = verum means c is removed, not retained.
 @ public
 fn drop_if(string s, (string) → bool pred) → string {
-    let list<b8> bytes ← s ↦ list<b8>
+    let list<b8> bytes ↤ s
     let int n ← bytes.length()
     mut list<b8> kept ← []
     mut int i ← 0
@@ -350,14 +340,14 @@ fn drop_if(string s, (string) → bool pred) → string {
     for ∞ while i ≺ n {
         let int step ← utf8_char_len(byte_at(bytes, i))
         let int end ← i + step ⊓ n
-        let string c ← bytes[i ‥ end] ↦ string ⊥ ""
+        let string c ↤ bytes[i ‥ end] ⊥ ""
 
         if pred(c) ≡ false {
             mut int j ← i
 
             for ∞ while j ≺ end {
                 kept.append(bytes[j])
-                j ← j + 1
+                j ↑
             }
         }
 
@@ -375,12 +365,12 @@ fn drop_if(string s, (string) → bool pred) → string {
 # inside the open interval and is therefore purged.
 @ public
 fn drop_between(string s, string ∪ none lower coalesce null, string ∪ none upper coalesce null) → string {
-    let list<b8> bytes ← s ↦ list<b8>
+    let list<b8> bytes ↤ s
     let int n ← bytes.length()
     let bool has_lower ← lower ⊭ none
     let bool has_upper ← upper ⊭ none
-    let list<b8> lower_bytes ← lower coalesce "" ↦ list<b8>
-    let list<b8> upper_bytes ← upper coalesce "" ↦ list<b8>
+    let list<b8> lower_bytes ↤ lower ⁇ ""
+    let list<b8> upper_bytes ↤ upper ⁇ ""
     mut list<b8> kept ← []
     mut int i ← 0
 
@@ -391,20 +381,16 @@ fn drop_between(string s, string ∪ none lower coalesce null, string ∪ none u
         let int end ← i + step ⊓ n
         mut bool drop ← true
 
-        if has_lower and cmp_bytes_range(bytes, i, end, lower_bytes) ≺ 0 {
-            drop ← false
-        }
+        if has_lower and cmp_bytes_range(bytes, i, end, lower_bytes) ≺ 0 then drop ← false
 
-        if has_upper and cmp_bytes_range(bytes, i, end, upper_bytes) ≻ 0 {
-            drop ← false
-        }
+        if has_upper and cmp_bytes_range(bytes, i, end, upper_bytes) ≻ 0 then drop ← false
 
         if drop ≡ false {
             mut int j ← i
 
             for ∞ while j ≺ end {
                 kept.append(bytes[j])
-                j ← j + 1
+                j ↑
             }
         }
 
@@ -453,7 +439,7 @@ fn delimiter_end(list<b8> document, list<b8> delimiter, int search_from) → int
             }
         }
 
-        pos ← pos + 1
+        pos ↑
     }
 
     return -1
@@ -469,36 +455,26 @@ fn delimiter_end(list<b8> document, list<b8> delimiter, int search_from) → int
 # exit channel instead of returning partial data.
 @ public
 fn split_frontmatter(string document, string delimiter) → list<string> ⇥ string {
-    let list<b8> doc ← document ↦ list<b8>
-    let list<b8> delim ← delimiter ↦ list<b8>
+    let list<b8> doc ↤ document
+    let list<b8> delim ↤ delimiter
     let int doc_len ← doc.length()
     let int delim_len ← delim.length()
 
     # Opening-fence validation is one cohesive guard paragraph. After this
     # block, delimiter slicing is safe and semantically meaningful.
-    if delim_len ≡ 0 {
-        throw "empty delimiter"
-    }
+    if delim_len ≡ 0 then throw "empty delimiter"
 
-    if doc_len ≺ delim_len {
-        throw "missing opening delimiter"
-    }
+    if doc_len ≺ delim_len then throw "missing opening delimiter"
 
-    if ¬ bytes_match_at(doc, 0, delim) {
-        throw "missing opening delimiter"
-    }
+    if ¬ bytes_match_at(doc, 0, delim) then throw "missing opening delimiter"
 
     mut int meta_start ← delim_len
 
-    if meta_start ≺ doc_len and byte_at(doc, meta_start) ≡ 10 {
-        meta_start ← meta_start + 1
-    }
+    if meta_start ≺ doc_len and byte_at(doc, meta_start) ≡ 10 then meta_start ↑
 
     let int close_line ← delimiter_end(doc, delim, delim_len)
 
-    if close_line ≺ 0 {
-        throw "missing closing delimiter"
-    }
+    if close_line ≺ 0 then throw "missing closing delimiter"
 
     mut string metadata ← ""
 
@@ -506,25 +482,19 @@ fn split_frontmatter(string document, string delimiter) → list<string> ⇥ str
         mut int meta_end ← close_line
 
         for ∞ while meta_end ≻ meta_start and byte_at(doc, meta_end - 1) ≡ 10 {
-            meta_end ← meta_end - 1
+            meta_end ↓
         }
 
-        if meta_end ≻ meta_start {
-            metadata ← doc[meta_start ‥ meta_end] ↦ string ⊥ ""
-        }
+        if meta_end ≻ meta_start then metadata ↤ doc[meta_start ‥ meta_end] ⊥ ""
     }
 
     mut int corpus_start ← close_line + 1 + delim_len
 
-    if corpus_start ≺ doc_len and byte_at(doc, corpus_start) ≡ 10 {
-        corpus_start ← corpus_start + 1
-    }
+    if corpus_start ≺ doc_len and byte_at(doc, corpus_start) ≡ 10 then corpus_start ↑
 
     mut string body ← ""
 
-    if corpus_start ≺ doc_len {
-        body ← doc[corpus_start ‥ doc_len] ↦ string ⊥ ""
-    }
+    if corpus_start ≺ doc_len then body ↤ doc[corpus_start ‥ doc_len] ⊥ ""
 
     return [metadata, body]
 }
@@ -540,7 +510,7 @@ fn split_frontmatter(string document, string delimiter) → list<string> ⇥ str
 # normalization, not byte encoding.
 @ public
 fn collapse_spaces(string s) → string {
-    let list<b8> bytes ← s ↦ list<b8>
+    let list<b8> bytes ↤ s
     mut list<b8> out ← []
     mut bool in_space ← false
 
@@ -566,9 +536,7 @@ fn collapse_spaces(string s) → string {
 # Why: Trust-boundary narrowing from textus to ascii.
 # Edge: Throws textus when any codepoint cannot be represented as ascii.
 @ public
-fn to_ascii(string s) → ascii ⇥ string {
-    return s ↦ ascii
-}
+fn to_ascii(string s) → ascii ⇥ string ∴ s ↦ ascii
 
 # Name: try_to_ascii (Latin locale: temptat) from temptare, "to try."
 # Morphologia: Praesens active verb; it attempts narrowing and reports
@@ -601,8 +569,8 @@ fn split_n(string s, string separator, int limit) → list<string> {
 
     if limit ≡ 1 then return [s]
 
-    let list<b8> bytes ← s ↦ list<b8>
-    let list<b8> sep ← separator ↦ list<b8>
+    let list<b8> bytes ↤ s
+    let list<b8> sep ↤ separator
     let int total_len ← bytes.length()
     let int sep_len ← sep.length()
     mut list<string> out ← []
@@ -616,7 +584,7 @@ fn split_n(string s, string separator, int limit) → list<string> {
             let int end ← start + utf8_char_len(byte_at(bytes, start))
             out.append(bytes[start ‥ end] ↦ string ⊥ "")
             start ← end
-            cuts ← cuts + 1
+            cuts ↑
         }
 
         out.append(bytes[start ‥ total_len] ↦ string ⊥ "")
@@ -650,18 +618,14 @@ fn split_n(string s, string separator, int limit) → list<string> {
 # Morphologia: Imperativus mechanical verb shared with structured codecs.
 # Why: Materialize textus as UTF-8 list<b8> for outward or storable byte form.
 @ public
-fn encode(string s) → list<b8> {
-    return s ↦ list<b8>
-}
+fn encode(string s) → list<b8> ∴ s ↦ list<b8>
 
 # Name: decode (Latin locale: solve) from solvere, "to loosen" or "to untangle."
 # Morphologia: Imperativus mechanical verb paired with encode.
 # Why: Interpret UTF-8 list<b8> as textus.
 # Edge: Invalid UTF-8 throws through the backing runtime.
 @ public
-fn decode(list<b8> data) → string ⇥ string {
-    return data ↦ string
-}
+fn decode(list<b8> data) → string ⇥ string ∴ data ↦ string
 
 # Name: try_decode (Latin locale: tempta) from temptare, "to try" or "to attempt."
 # Morphologia: Imperativus mechanical verb; try decode without alternate

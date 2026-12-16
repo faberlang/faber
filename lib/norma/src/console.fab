@@ -24,9 +24,7 @@ import from "norma:sink" let { Sink }
 # Boundary row: the leaf's `{kind, path}` crossing record becomes the
 # declared IoFault; the reporting bodies stay canonical `call` one-liners.
 @ conversion
-fn io_fault(value raw) → fault.IoFault {
-    return fault.io_fault_from(raw)
-}
+fn io_fault(value raw) → fault.IoFault ∴ fault.io_fault_from(raw)
 
 # =========================================================================
 # STDIN - Bytes
@@ -76,9 +74,7 @@ fn read_line_async() → string ∪ none {
 
 # True only at end of input, never for a blank line. Blocks until a byte
 # arrives or stdin closes; consumes nothing.
-fn input_ended() → bool {
-    return call 'consolum:desinit' ↦ bool
-}
+fn input_ended() → bool ∴ call 'consolum:desinit' ↦ bool
 
 # =========================================================================
 # STDOUT - Bytes
@@ -182,15 +178,13 @@ fn debug_line_async(string msg) → void ⇥ fault.IoFault {
 # =========================================================================
 # SINKS - Standard Output and Standard Error
 # =========================================================================
-
 @ public
 class ConsoleOut implements Sink<string> {
     fn sink(string item) → void ⇥ fault.IoFault {
         return call 'consolum:dic' (item) ↦ void
     }
 
-    fn flush() → void ⇥ fault.IoFault {
-    }
+    fn flush() → void ⇥ fault.IoFault {}
 }
 
 @ public
@@ -199,8 +193,7 @@ class ConsoleErr implements Sink<string> {
         return call 'consolum:mone' (item) ↦ void
     }
 
-    fn flush() → void ⇥ fault.IoFault {
-    }
+    fn flush() → void ⇥ fault.IoFault {}
 }
 
 @ public
@@ -217,20 +210,14 @@ const ConsoleErr err = ConsoleErr {}
 
 # Can stdin hear an interactive user?
 @ public
-fn stdin_is_tty() → bool {
-    return call 'consolum:audit' ↦ bool
-}
+fn stdin_is_tty() → bool ∴ call 'consolum:audit' ↦ bool
 
 # Does stdout speak to an interactive user?
 @ public
-fn stdout_is_tty() → bool {
-    return call 'consolum:loquitur' ↦ bool
-}
+fn stdout_is_tty() → bool ∴ call 'consolum:loquitur' ↦ bool
 
 @ public
-fn stderr_is_tty() → bool {
-    return call 'consolum:admonet' ↦ bool
-}
+fn stderr_is_tty() → bool ∴ call 'consolum:admonet' ↦ bool
 
 # =========================================================================
 # TTY Control
@@ -241,7 +228,7 @@ fn stderr_is_tty() → bool {
 # stdin it always returns `none`.
 @ public
 fn tty_size() → list<int> {
-    let value raw ← call 'consolum:metire' ↦ value
+    let value raw ↤ call 'consolum:metire'
     return raw ↦ list<int> ⊥ []
 }
 
@@ -252,7 +239,7 @@ fn tty_raw(bool on) → void ⇥ fault.IoFault {
 
 @ public
 fn tty_key() → string ∪ none {
-    let value raw ← call 'consolum:key' ↦ value
+    let value raw ↤ call 'consolum:key'
 
     if raw ⊨ none then return null
 

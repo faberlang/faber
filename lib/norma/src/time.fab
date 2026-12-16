@@ -41,15 +41,14 @@ fn pad4(int n) → string {
 @ private
 fn field(instant t, int start, int end) → int {
     let string wire ↤ t
+
     # An instant's canonical wire has digits at every civil position, so the default never applies.
     return wire[start ‥ end] ↦ int ⊥ 0
 }
 
 # Why: Build canonical UTC RFC3339 wire from civil components (always ends with Z).
 @ private
-fn wire(int year, int month, int day, int hour, int minute, int second) → string {
-    return "§-§-§T§:§:§Z"(pad4(year), pad2(month), pad2(day), pad2(hour), pad2(minute), pad2(second))
-}
+fn wire(int year, int month, int day, int hour, int minute, int second) → string ∴ "§-§-§T§:§:§Z"(pad4(year), pad2(month), pad2(day), pad2(hour), pad2(minute), pad2(second))
 
 # =========================================================================
 # WIRE ↔ INSTANT
@@ -57,15 +56,11 @@ fn wire(int year, int month, int day, int hour, int minute, int second) → stri
 
 # Verb: parse from "solvere" (to loosen, untangle)
 @ public
-fn parse(string wire) → instant ⇥ string {
-    return wire ↦ instant
-}
+fn parse(string wire) → instant ⇥ string ∴ wire ↦ instant
 
 # Verb: render from "exprimere" (to express, render outward)
 @ public
-fn render(instant t) → string {
-    return t ↦ string
-}
+fn render(instant t) → string ∴ t ↦ string
 
 # =========================================================================
 # CIVIL PROJECTION (UTC wire fields, 1-indexed months)
@@ -73,39 +68,27 @@ fn render(instant t) → string {
 
 # Why: Four-digit calendar year from wire positions [0, 4).
 @ public
-fn year(instant t) → int {
-    return field(t, 0, 4)
-}
+fn year(instant t) → int ∴ field(t, 0, 4)
 
 # Why: Month of year (1-indexed) from wire positions [5, 7).
 @ public
-fn month(instant t) → int {
-    return field(t, 5, 7)
-}
+fn month(instant t) → int ∴ field(t, 5, 7)
 
 # Why: Day of month from wire positions [8, 10).
 @ public
-fn day(instant t) → int {
-    return field(t, 8, 10)
-}
+fn day(instant t) → int ∴ field(t, 8, 10)
 
 # Why: UTC hour from wire positions [11, 13).
 @ public
-fn hour(instant t) → int {
-    return field(t, 11, 13)
-}
+fn hour(instant t) → int ∴ field(t, 11, 13)
 
 # Why: UTC minute from wire positions [14, 16).
 @ public
-fn minute(instant t) → int {
-    return field(t, 14, 16)
-}
+fn minute(instant t) → int ∴ field(t, 14, 16)
 
 # Why: UTC second from wire positions [17, 19); sub-second wire tails are floored.
 @ public
-fn second(instant t) → int {
-    return field(t, 17, 19)
-}
+fn second(instant t) → int ∴ field(t, 17, 19)
 
 # =========================================================================
 # STRICT CIVIL CONSTRUCTION (UTC)
@@ -133,23 +116,16 @@ fn construct_moment(int year, int month, int day, int hour, int minute, int seco
 
 # Current epoch time in nanoseconds (canonical wall clock; downconvert at use site)
 @ public
-fn now() → instant<ns> {
-    return call 'tempus:nunc' ↦ instant<ns>
-}
+fn now() → instant<ns> ∴ call 'tempus:nunc' ↦ instant<ns>
 
 # =========================================================================
 # MONOTONIC CLOCK (never decreases)
 # =========================================================================
+@ public
+fn monotonic() → int ∴ call 'tempus:monotonicum' ↦ int
 
 @ public
-fn monotonic() → int {
-    return call 'tempus:monotonicum' ↦ int
-}
-
-@ public
-fn active() → int {
-    return call 'tempus:activum' ↦ int
-}
+fn active() → int ∴ call 'tempus:activum' ↦ int
 
 # =========================================================================
 # SLEEP / DELAY (host-side timer — Faber blocks on the host response)
@@ -160,7 +136,6 @@ fn active() → int {
 # registration, no Faber-side timing — the host is the event edge.
 # Both postures share `tempus:dormiet`; the `async` posture is caller
 # posture, not a second route.
-
 @ public
 fn sleep_async(int ms) async → void {
     return call 'tempus:dormiet' (ms) ↦ void
@@ -181,9 +156,7 @@ fn sleep(int ms) → void {
 class Ticker {
     mut int period_ms = 0
 
-    fn next() → instant<ns> {
-        return tick(self)
-    }
+    fn next() → instant<ns> ∴ tick(self)
 }
 
 fn tick(Ticker ticks) → instant<ns> {
@@ -192,36 +165,23 @@ fn tick(Ticker ticks) → instant<ns> {
 }
 
 @ public
-fn interval(int ms) → Ticker {
-    return Ticker { period_ms ← ms }
-}
+fn interval(int ms) → Ticker ∴ Ticker { period_ms ← ms }
 
 # =========================================================================
 # DURATION CONSTANTS (milliseconds — pure numeric literals)
 # =========================================================================
 # Why: trivial native Faber bodies; no host route needed.
+@ public
+fn MILLISECOND() → int ∴ 1
 
 @ public
-fn MILLISECOND() → int {
-    return 1
-}
+fn SECOND() → int ∴ 1000
 
 @ public
-fn SECOND() → int {
-    return 1000
-}
+fn MINUTE() → int ∴ 60000
 
 @ public
-fn MINUTE() → int {
-    return 60000
-}
+fn HOUR() → int ∴ 3600000
 
 @ public
-fn HOUR() → int {
-    return 3600000
-}
-
-@ public
-fn DAY() → int {
-    return 86400000
-}
+fn DAY() → int ∴ 86400000

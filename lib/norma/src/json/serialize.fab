@@ -38,24 +38,16 @@ fn stringify_pretty(json document, int indent) → string {
 # Each scalar extraction below follows an `is` test on the same node in encode,
 # so its `⊥` default never applies; it only satisfies design note. The extractions are
 # separate functions to keep encode inside its complexity budget.
-fn as_bool(value node) → bool {
-    return node ↦ bool ⊥ false
-}
+fn as_bool(value node) → bool ∴ node ↦ bool ⊥ false
 
-fn as_text(value node) → string {
-    return node ↦ string ⊥ ""
-}
+fn as_text(value node) → string ∴ node ↦ string ⊥ ""
 
 # Integers render through `inf`: it holds every `int` exactly, so the digits
 # match `int ↦ string`, and a node beyond `int` loses nothing. (`is int` is true
 # only for an integer that fits `int`; a larger node takes the fallback below.)
-fn as_integer(value node) → inf {
-    return node ↦ inf ⊥ 0
-}
+fn as_integer(value node) → inf ∴ node ↦ inf ⊥ 0
 
-fn as_float(value node) → float {
-    return node ↦ float ⊥ 0.0
-}
+fn as_float(value node) → float ∴ node ↦ float ⊥ 0.0
 
 # Renders one scalar node and reports whether it was a scalar. The `⊨` tests
 # and `⊥` defaults match the compact encoder exactly, so pretty and compact
@@ -96,9 +88,7 @@ fn encode_scalar(mut list<u8> parts, value node) → bool {
 }
 
 fn encode(mut list<u8> parts, value node) → void {
-    if encode_scalar(mut parts, node) {
-        return
-    }
+    if encode_scalar(mut parts, node) then return
 
     # An integer beyond `int` is not `is int` (the carrier law: `is int` holds
     # only when the integer fits i64); the scalar tests above have removed every
@@ -108,24 +98,21 @@ fn encode(mut list<u8> parts, value node) → void {
         append_text(mut parts, big ↦ string)
         return
     }
-    catch err {
-    }
+    catch err {}
 
     do {
         let map<string, value> fields ↤ node
         encode_object(mut parts, fields)
         return
     }
-    catch err {
-    }
+    catch err {}
 
     do {
         let list<value> items ↤ node
         encode_array(mut parts, items)
         return
     }
-    catch err {
-    }
+    catch err {}
 
     panic "invalid value in JSON document"
 }
@@ -135,9 +122,7 @@ fn encode_array(mut list<u8> parts, list<value> items) → void {
     mut bool first ← true
 
     for from items let item {
-        if ¬ first {
-            parts.append(44 ↦ u8 ⊥ 0)
-        }
+        if ¬ first then parts.append(44 ↦ u8 ⊥ 0)
 
         first ← false
         encode(mut parts, item)
@@ -147,33 +132,28 @@ fn encode_array(mut list<u8> parts, list<value> items) → void {
 }
 
 fn encode_pretty(mut list<u8> parts, value node, string unit, string prefix) → void {
-    if encode_scalar(mut parts, node) {
-        return
-    }
+    if encode_scalar(mut parts, node) then return
 
     do {
         let inf big ↤ node
         append_text(mut parts, big ↦ string)
         return
     }
-    catch err {
-    }
+    catch err {}
 
     do {
         let map<string, value> fields ↤ node
         encode_object_pretty(mut parts, fields, unit, prefix)
         return
     }
-    catch err {
-    }
+    catch err {}
 
     do {
         let list<value> items ↤ node
         encode_array_pretty(mut parts, items, unit, prefix)
         return
     }
-    catch err {
-    }
+    catch err {}
 
     panic "invalid value in JSON document"
 }
@@ -185,9 +165,7 @@ fn encode_object(mut list<u8> parts, map<string, value> fields) → void {
     mut bool first ← true
 
     for from keys let key {
-        if ¬ first {
-            parts.append(44 ↦ u8 ⊥ 0)
-        }
+        if ¬ first then parts.append(44 ↦ u8 ⊥ 0)
 
         first ← false
         quote(mut parts, key)
@@ -213,9 +191,7 @@ fn encode_object_pretty(mut list<u8> parts, map<string, value> fields, string un
     mut bool first ← true
 
     for from keys let key {
-        if ¬ first {
-            parts.append(44 ↦ u8 ⊥ 0)
-        }
+        if ¬ first then parts.append(44 ↦ u8 ⊥ 0)
 
         first ← false
         append_text(mut parts, "\n")
@@ -243,9 +219,7 @@ fn encode_array_pretty(mut list<u8> parts, list<value> items, string unit, strin
     mut bool first ← true
 
     for from items let item {
-        if ¬ first {
-            parts.append(44 ↦ u8 ⊥ 0)
-        }
+        if ¬ first then parts.append(44 ↦ u8 ⊥ 0)
 
         first ← false
         append_text(mut parts, "\n")
@@ -259,7 +233,7 @@ fn encode_array_pretty(mut list<u8> parts, list<value> items, string unit, strin
 }
 
 fn append_text(mut list<u8> parts, string raw) → void {
-    let list<b8> bytes ← raw ↦ list<b8>
+    let list<b8> bytes ↤ raw
 
     for from bytes let byte {
         parts.append(byte ↦ u8)
@@ -267,11 +241,11 @@ fn append_text(mut list<u8> parts, string raw) → void {
 }
 
 fn quote(mut list<u8> parts, string raw) → void {
-    let list<b8> bytes ← raw ↦ list<b8>
+    let list<b8> bytes ↤ raw
     parts.append(34 ↦ u8 ⊥ 0)
 
     for exclusive bytes.length() let index {
-        let int c ← (bytes[index] ↦ u8) ↦ int
+        let int c ↤ bytes[index] ↦ u8
         let int ∪ none letter ← lexer.escape_letter(c)
 
         if letter ⊭ none {
