@@ -67,3 +67,5 @@ pub mod lower;
 mod clif_jit_test;
 #[cfg(test)]
 mod generator_frame_runner_test;
+#[cfg(test)]
+mod tacet_literal_jit_test;

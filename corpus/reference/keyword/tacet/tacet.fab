@@ -7,7 +7,7 @@ grammar = ["fab_file", "latex_explain_section", "program", "statement", "stateme
 productions = ["tacet_stmt"]
 category = "jump"
 canonical = true
-summary = "Marks an explicit no-op statement."
+summary = "Marks an explicit no-op statement or the unit value literal of type void."
 syntax = "tacet"
 aliases = ["silent noop"]
 related = ["ergo", "redde"]
@@ -18,27 +18,34 @@ diagnostics = ["E1765"]
 
 +++ latex explain
 \subsection*{Model}
-\texttt{pass} is the no-op statement, the unit of sequencing:
+\texttt{pass} is both the explicit no-op statement and the unit value literal of
+type \texttt{void} (\texttt{la} \texttt{vacuum}):
 $s \,;\, \mathrm{skip} = \mathrm{skip} \,;\, s = s$. It changes no state and
-produces no value. It is for the place where the grammar wants a statement
-and the intent is to do nothing, so the emptiness is written down, as a
-musical rest is written down.
+completes the type-to-value table (\texttt{bool} $\leftrightarrow$
+\texttt{true}/\texttt{false}, \texttt{none} $\leftrightarrow$ \texttt{null},
+\texttt{void} $\leftrightarrow$ \texttt{pass}). Use it where a block or branch
+intentionally does nothing, or where an expression of type \texttt{void} is
+needed — such as inline fault recovery (\texttt{f() $\bot$ pass}) or a
+\texttt{void} value conditional (\texttt{when c then act() else pass}).
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
   \item Mark a deliberate empty arm, \texttt{else \{ pass \}}, or the short
         form \texttt{if c then pass}, so a reader knows nothing was forgotten.
-  \item Delete the arm entirely when it only holds \texttt{pass} and no one
-        needs to read the empty case.
+  \item Recover a failable \texttt{void} call inline with \texttt{f() $\bot$ pass}.
+  \item Delete an \texttt{else} arm entirely when it only holds \texttt{pass}
+        and no one needs to read the empty case.
 \end{itemize}
 
 \subsection*{Common Mistakes}
 \begin{itemize}
-  \item \textbf{Using \texttt{pass} as a stub in a function that must return
-        (\texttt{E1512}):} a path that ends in \texttt{pass} gives no result,
-        so the function is rejected for a path without a return.
-  \item \textbf{Using it as a value:} \texttt{pass} is a statement, so
-        \texttt{let x ← pass} is an unknown identifier (\texttt{E0510}).
+  \item \textbf{Using \texttt{pass} as a stub in a function that must return a
+        non-\texttt{void} value (\texttt{E1512}):} a path that ends in
+        \texttt{pass} gives no non-\texttt{void} result, so the function is
+        rejected for a path without a return.
+  \item \textbf{Binding \texttt{pass} to a non-\texttt{void} slot
+        (\texttt{E0900}):} \texttt{pass} has type \texttt{void}, so
+        \texttt{let int x $\leftarrow$ pass} is a type mismatch.
   \item \textbf{Using it in an AIR-lane function (\texttt{E1624}):}
         \texttt{pass} is outside the v1 AIR subset.
 \end{itemize}

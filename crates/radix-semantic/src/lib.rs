@@ -2065,3 +2065,6 @@ mod rational_literal_test;
 
 #[cfg(test)]
 mod assoc_size_projection_read_test;
+
+#[cfg(test)]
+mod tacet_literal_test;

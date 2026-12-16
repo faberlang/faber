@@ -3284,3 +3284,6 @@ mod describe_placement_test;
 
 #[cfg(test)]
 mod assoc_size_projection_test;
+
+#[cfg(test)]
+mod tacet_literal_test;

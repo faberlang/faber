@@ -49,3 +49,5 @@ mod optional_nested_shared_clif_test;
 
 #[cfg(feature = "hir-faber")]
 mod preserve_surface;
+#[cfg(feature = "hir-faber")]
+mod tacet_literal_roundtrip_test;

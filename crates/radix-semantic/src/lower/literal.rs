@@ -75,6 +75,7 @@ pub(crate) fn literal_to_hir(
         Literal::JsonValue(value) => Ok(HirLiteral::JsonValue(value.clone())),
         Literal::Bool(value) => Ok(HirLiteral::Bool(*value)),
         Literal::Nil => Ok(HirLiteral::Nil),
+        Literal::Unit => Err("unit literal must lower through expression pass block"),
         Literal::Template(_) => Err("forma template literals must lower through forma capture"),
     }
 }

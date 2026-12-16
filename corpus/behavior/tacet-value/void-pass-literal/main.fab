@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+fn maybe_fail(bool fail, string label) → void ⇥ string {
+    if fail {
+        throw "fault: §0"(label)
+    }
+    console.out ⇇ "ok: §0\n"(label)
+}
+
+main {
+    let void unit ← pass
+    maybe_fail(false, "first") ⊥ pass
+    maybe_fail(true, "second") ⊥ pass
+    when true then maybe_fail(false, "third") ⊥ pass else pass
+    when false then maybe_fail(false, "fourth") ⊥ pass else pass
+    call 'faber:echo' ("done") ↦ void ⊥ pass
+    console.out ⇇ "complete\n"
+}
+
++++ text stdout
+ok: first
+ok: third
+complete

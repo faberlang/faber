@@ -2109,6 +2109,8 @@ pub enum Literal {
     Bool(bool),
     /// Null literal payload; no source spelling or type is encoded here.
     Nil,
+    /// Unit (`vacuum` / `void`) value literal (`tacet` / `pass`).
+    Unit,
 }
 
 /// A member of a compile-time JSON object literal. Keys are always JSON strings;

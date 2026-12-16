@@ -985,6 +985,7 @@ impl Parser {
             && !self.check_keyword_ident(TokenKind::Verum)
             && !self.check_keyword_ident(TokenKind::Falsum)
             && !self.check_keyword_ident(TokenKind::Nulla)
+            && !self.check_keyword_ident(TokenKind::Tacet)
     }
 
     /// Parse `ident ('.' ident)*` into the expression kinds the expression
