@@ -71,6 +71,125 @@ impl crate::FaberCodegen<'_> {
         }
     }
 
+    /// Whether emitting `expr` directly before a `⊥` inline default (with no
+    /// intervening `via` clause) would let the parser attach `⊥` to `expr`
+    /// instead of to the enclosing `↤` / `↞` conversion assignment.
+    ///
+    /// The parser attaches a trailing `⊥` at the postfix tier to any call
+    /// expression (`parse_call_default`) and to any un-defaulted conversion or
+    /// conversion assignment. Walking the rightmost sub-expression handles
+    /// compound operands whose trailing token is such an expression.
+    pub(crate) fn expr_absorbs_trailing_uptack(expr: &HirExpression) -> bool {
+        match &expr.kind {
+            HirExpressionKind::Call(..)
+            | HirExpressionKind::MethodCall(..)
+            | HirExpressionKind::FormatCall(..)
+            | HirExpressionKind::Conversion {
+                recovery: None,
+                implicit: None,
+                ..
+            }
+            | HirExpressionKind::ConversionAssign { recovery: None, .. } => true,
+            HirExpressionKind::Conversion {
+                implicit: Some(_),
+                source,
+                ..
+            } => Self::expr_absorbs_trailing_uptack(source),
+            HirExpressionKind::Conversion {
+                recovery: Some(rec),
+                ..
+            }
+            | HirExpressionKind::ConversionAssign {
+                recovery: Some(rec),
+                ..
+            }
+            | HirExpressionKind::CallDefault { default: rec, .. } => {
+                Self::expr_absorbs_trailing_uptack(rec)
+            }
+            HirExpressionKind::ShapedConversion(conversion) => conversion
+                .recovery
+                .as_deref()
+                .is_none_or(Self::expr_absorbs_trailing_uptack),
+            HirExpressionKind::ShapedConversionAssign(assign) => assign
+                .recovery
+                .as_deref()
+                .is_none_or(Self::expr_absorbs_trailing_uptack),
+            HirExpressionKind::Range { end, step, .. } => {
+                Self::expr_absorbs_trailing_uptack(step.as_deref().unwrap_or(end))
+            }
+            HirExpressionKind::Closure(_, _, _, body) => {
+                !matches!(body.kind, HirExpressionKind::Block(_))
+                    && Self::expr_absorbs_trailing_uptack(body)
+            }
+            HirExpressionKind::If {
+                else_block: Some(else_block),
+                ..
+            } if else_block.statements.is_empty() => else_block
+                .expr
+                .as_deref()
+                .is_some_and(Self::expr_absorbs_trailing_uptack),
+            HirExpressionKind::Widen { operand: inner, .. }
+            | HirExpressionKind::Binary(_, _, inner)
+            | HirExpressionKind::Assign(_, inner)
+            | HirExpressionKind::Unary(_, inner)
+            | HirExpressionKind::Marked { expr: inner, .. }
+            | HirExpressionKind::Comptime(inner)
+            | HirExpressionKind::Await(inner)
+            | HirExpressionKind::Yield(inner)
+            | HirExpressionKind::ReturnAwait(inner)
+            | HirExpressionKind::LegacySuspend(inner)
+            | HirExpressionKind::Ref(_, inner)
+            | HirExpressionKind::Deref(inner)
+            | HirExpressionKind::CopyInto { value: inner, .. }
+            | HirExpressionKind::SinkInto { item: inner, .. } => {
+                Self::expr_absorbs_trailing_uptack(inner)
+            }
+            _ => false,
+        }
+    }
+
+    /// Emit the source operand of a `↤` / `↞` conversion assignment, parenthesizing
+    /// it when a directly following `⊥` default would otherwise bind to `source`.
+    pub(super) fn write_conversion_assign_source_env<S: KeywordSurface>(
+        &self,
+        source: &HirExpression,
+        params: &[Symbol],
+        has_recovery: bool,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        let needs_parens =
+            has_recovery && params.is_empty() && Self::expr_absorbs_trailing_uptack(source);
+        if needs_parens {
+            writer.write("(");
+            self.write_expr_prec_env(source, 1, env, writer);
+            writer.write(")");
+        } else {
+            self.write_expr_prec_env(source, 1, env, writer);
+        }
+    }
+
+    /// Non-env wrapper around [`Self::write_conversion_assign_source_env`].
+    pub(crate) fn write_conversion_assign_source<S: KeywordSurface>(
+        &self,
+        source: &HirExpression,
+        params: &[Symbol],
+        has_recovery: bool,
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &S,
+        writer: &mut CodeWriter,
+    ) {
+        let needs_parens =
+            has_recovery && params.is_empty() && Self::expr_absorbs_trailing_uptack(source);
+        if needs_parens {
+            writer.write("(");
+            self.write_expr_prec(source, 1, names, surface, writer);
+            writer.write(")");
+        } else {
+            self.write_expr_prec(source, 1, names, surface, writer);
+        }
+    }
+
     /// Emit the shared tail of a shaped assignment expression or initializer.
     pub(crate) fn write_shaped_assignment_tail<S: KeywordSurface>(
         &self,
@@ -80,7 +199,14 @@ impl crate::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         writer.write(" ↞ ");
-        self.write_expr_prec(&assignment.source, 1, names, surface, writer);
+        self.write_conversion_assign_source(
+            &assignment.source,
+            &assignment.params,
+            assignment.recovery.is_some(),
+            names,
+            surface,
+            writer,
+        );
         self.write_conversion_assign_via(&assignment.params, surface, writer);
         if let Some(recovery) = &assignment.recovery {
             writer.write(" ⊥ ");

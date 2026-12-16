@@ -951,7 +951,7 @@ impl super::FaberCodegen<'_> {
         // reparse attached to this `↤` (the nearest in a chain).
         self.write_expr_prec_env(target, 1, env, writer);
         writer.write(" ↤ ");
-        self.write_expr_prec_env(source, 1, env, writer);
+        self.write_conversion_assign_source_env(source, params, recovery.is_some(), env, writer);
         self.write_conversion_assign_via(params, env.surface, writer);
         if let Some(recovery) = recovery {
             writer.write(" ⊥ ");

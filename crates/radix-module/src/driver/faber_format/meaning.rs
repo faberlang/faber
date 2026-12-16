@@ -729,21 +729,27 @@ impl<'a> Canonicalizer<'a> {
         if !starts_word || !rest.as_bytes()[0].is_ascii_uppercase() {
             return None;
         }
-        if let Some(after) = rest.strip_prefix("String(Symbol(") {
-            let digits_len = after.bytes().take_while(u8::is_ascii_digit).count();
-            if digits_len > 0 && after[digits_len..].starts_with("))") {
-                let value: u64 = after[..digits_len].parse().ok()?;
-                let strings = self.analysis.interner.strings();
-                match usize::try_from(value).ok().and_then(|i| strings.get(i)) {
-                    Some(text) => {
-                        let decoded = radix_lexer::string_literal::decode_textus_literal(text);
-                        out.push_str("String(Symbol(");
-                        write!(out, "{decoded:?}").ok();
-                        out.push_str("))");
+        for (prefix, suffix) in [
+            ("String(Symbol(", "))"),
+            ("FormatCall(Symbol(", "), "),
+            ("Embed(Symbol(", "))"),
+        ] {
+            if let Some(after) = rest.strip_prefix(prefix) {
+                let digits_len = after.bytes().take_while(u8::is_ascii_digit).count();
+                if digits_len > 0 && after[digits_len..].starts_with(suffix) {
+                    let value: u64 = after[..digits_len].parse().ok()?;
+                    let strings = self.analysis.interner.strings();
+                    out.push_str(prefix);
+                    match usize::try_from(value).ok().and_then(|i| strings.get(i)) {
+                        Some(text) => {
+                            let decoded = radix_lexer::string_literal::decode_textus_literal(text);
+                            write!(out, "{decoded:?}").ok();
+                        }
+                        None => out.push_str("<unresolved>"),
                     }
-                    None => out.push_str("String(Symbol(<unresolved>))"),
+                    out.push_str(suffix);
+                    return Some(prefix.len() + digits_len + suffix.len());
                 }
-                return Some("String(Symbol(".len() + digits_len + 2);
             }
         }
         if let Some(after) = rest.strip_prefix("Span { start: ") {

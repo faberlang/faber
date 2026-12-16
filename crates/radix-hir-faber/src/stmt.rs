@@ -1434,7 +1434,14 @@ impl super::FaberCodegen<'_> {
                 // `binding ↤ source [⊥ default]` — never `binding ← binding
                 // ↤ source`.
                 writer.write(" ↤ ");
-                self.write_expr_prec(source, 1, names, surface, writer);
+                self.write_conversion_assign_source(
+                    source,
+                    params,
+                    recovery.is_some(),
+                    names,
+                    surface,
+                    writer,
+                );
                 self.write_conversion_assign_via(params, surface, writer);
                 if let Some(recovery) = recovery {
                     writer.write(" ⊥ ");
@@ -1460,7 +1467,14 @@ impl super::FaberCodegen<'_> {
             {
                 // Collapse redundant `sit T x ← e ↦ T` into `sit T x ↤ e`.
                 writer.write(" ↤ ");
-                self.write_expr_prec(source, 1, names, surface, writer);
+                self.write_conversion_assign_source(
+                    source,
+                    params,
+                    recovery.is_some(),
+                    names,
+                    surface,
+                    writer,
+                );
                 self.write_conversion_assign_via(params, surface, writer);
                 if let Some(recovery) = recovery {
                     writer.write(" ⊥ ");
