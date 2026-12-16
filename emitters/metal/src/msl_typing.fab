@@ -2,13 +2,13 @@
 #
 # Public import: import from "./msl_typing" let msl_typing
 # Depends on: norma:sexp, norma:kir/body, ./protocol, ./msl_types, ./msl_bindings
-import from "norma:sexp" let sexp
-import from "norma:kir/body" let body
-import from "./protocol" let protocol
-import from "./msl_types" let msl_types
-import from "./msl_bindings" let msl_bindings
+import from "norma:sexp"
+import from "norma:kir/body"
+import from "./protocol"
+import from "./msl_types"
+import from "./msl_bindings"
 
-@ public
+@ public {}
 class StageAnalysis {
     let list<msl_types.ValueType> node_types
     let map<int, msl_types.ValueType> var_types
@@ -16,7 +16,9 @@ class StageAnalysis {
     let bool needs_fault
 }
 
-fn unknown_type() → msl_types.ValueType ∴ msl_types.scalar_type("")
+fn unknown_type() → msl_types.ValueType {
+    return msl_types.scalar_type("")
+}
 
 class TypeChecker {
     let sexp.Tree tree
@@ -33,28 +35,32 @@ class TypeChecker {
 
         switch node.kind {
             case "Buffer" {
-                let msl_types.ValueType vt ← self.schema.buffers.get(node.text) coalesce unknown_type()
+                let msl_types.ValueType vt ← self.schema.buffers.get(node.text) ⁇ unknown_type()
                 self.node_types[id] ← vt
                 return vt
             }
             case "Private" {
-                let msl_types.ValueType vt ← self.schema.privates.get(node.text) coalesce unknown_type()
+                let msl_types.ValueType vt ← self.schema.privates.get(node.text) ⁇ unknown_type()
                 self.node_types[id] ← vt
                 return vt
             }
             case "Scratch" {
                 self.used_scratch.put(node.text, true)
-                let msl_types.ValueType vt ← self.schema.scratches.get(node.text) coalesce unknown_type()
+                let msl_types.ValueType vt ← self.schema.scratches.get(node.text) ⁇ unknown_type()
                 self.node_types[id] ← vt
                 return vt
             }
-            default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← node.kind, message ← "metal printer: memory place `§` is not implemented yet"(node.kind) } }
+            default {
+                throw protocol.not_yet(node.kind, "metal printer: memory place `§` is not implemented yet"(node.kind))
+            }
         }
     }
 
     fn const_expr(body.Node node) → msl_types.ValueType ⇥ protocol.EmitError {
         switch node.op {
-            case "Bool" ∴ msl_types.scalar_type("Bool")
+            case "Bool" {
+                return msl_types.scalar_type("Bool")
+            }
             case "Int" {
                 let _ ? ← msl_types.msl_scalar(node.ty)
                 return msl_types.scalar_type(node.ty)
@@ -63,7 +69,9 @@ class TypeChecker {
                 let _ ? ← msl_types.msl_scalar(node.ty)
                 return msl_types.scalar_type(node.ty)
             }
-            default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← node.op, message ← "metal printer: constant kind `§` is not implemented yet"(node.op) } }
+            default {
+                throw protocol.not_yet(node.op, "metal printer: constant kind `§` is not implemented yet"(node.op))
+            }
         }
     }
 
@@ -74,7 +82,7 @@ class TypeChecker {
 
     fn pack_expr(body.Node node) → msl_types.ValueType ⇥ protocol.EmitError {
         let int n ← node.children.length()
-        require n ≡ 2 or n ≡ 4 throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← "Pack", message ← "metal printer: Pack requires 2 or 4 lanes" }
+        require n ≡ 2 or n ≡ 4 throw protocol.not_yet("Pack", "metal printer: Pack requires 2 or 4 lanes")
         let msl_types.ValueType first ← self.expr(node.children[0])
 
         for range 1 ‥ n let i {
@@ -86,13 +94,15 @@ class TypeChecker {
 
     fn field_of(body.Node node) → msl_types.ValueType {
         let string key ← "§{p}.§{f}"(p: node.text, f: node.op)
-        let msl_bindings.FieldLayout fl ← self.schema.record_fields.get(key) coalesce msl_bindings.FieldLayout { offset ← 0, value_type ← unknown_type() }
+        let msl_bindings.FieldLayout fl ← self.schema.record_fields.get(key) ⁇ msl_bindings.FieldLayout { offset ← 0, value_type ← unknown_type() }
         return fl.value_type
     }
 
     fn compound_expr(body.Node node) → msl_types.ValueType ⇥ protocol.EmitError {
         switch node.kind {
-            case "Unary" ∴ self.expr(node.children[0])
+            case "Unary" {
+                return self.expr(node.children[0])
+            }
             case "Arith" {
                 let msl_types.ValueType lhs ← self.expr(node.children[0])
                 let _ ? ← self.expr(node.children[1])
@@ -119,7 +129,9 @@ class TypeChecker {
                 let _ ? ← self.expr(node.children[0])
                 let _ ? ← msl_types.msl_scalar(node.ty)
 
-                if node.policy ≡ "Trapping" { self.needs_fault ← true }
+                if node.policy ≡ "Trapping" {
+                    self.needs_fault ← true
+                }
 
                 return msl_types.scalar_type(node.ty)
             }
@@ -145,7 +157,9 @@ class TypeChecker {
                 let _ ? ← msl_types.msl_scalar(node.ty)
                 return msl_types.scalar_type("Bool")
             }
-            default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← node.kind, message ← "metal printer: expression `§` is not implemented yet"(node.kind) } }
+            default {
+                throw protocol.not_yet(node.kind, "metal printer: expression `§` is not implemented yet"(node.kind))
+            }
         }
     }
 
@@ -154,20 +168,48 @@ class TypeChecker {
         mut msl_types.ValueType result ← unknown_type()
 
         switch node.kind {
-            case "Const" { result ← self.const_expr(node) }
-            case "Var" { result ← self.var_types.get(node.var) coalesce unknown_type() }
-            case "ThreadId" { result ← msl_types.scalar_type("U32") }
-            case "GroupId" { result ← msl_types.scalar_type("U32") }
-            case "GroupSize" { result ← msl_types.scalar_type("U32") }
-            case "ExtentOf" { result ← msl_types.scalar_type("U32") }
-            case "ScalarOf" { result ← self.schema.scalars.get(node.text) coalesce unknown_type() }
-            case "FieldOf" { result ← self.field_of(node) }
-            case "RangeOf" { result ← msl_types.vector_type("U32", "W2") }
-            case "SlabOriginOf" { result ← msl_types.vector_type("U64", "W2") }
-            case "Load" { result ← self.load_expr(node) }
-            case "Extract" { result ← msl_types.scalar_type(self.expr(node.children[0]).scalar) }
-            case "Pack" { result ← self.pack_expr(node) }
-            default { result ← self.compound_expr(node) }
+            case "Const" {
+                result ← self.const_expr(node)
+            }
+            case "Var" {
+                result ← self.var_types.get(node.var) ⁇ unknown_type()
+            }
+            case "ThreadId" {
+                result ← msl_types.scalar_type("U32")
+            }
+            case "GroupId" {
+                result ← msl_types.scalar_type("U32")
+            }
+            case "GroupSize" {
+                result ← msl_types.scalar_type("U32")
+            }
+            case "ExtentOf" {
+                result ← msl_types.scalar_type("U32")
+            }
+            case "ScalarOf" {
+                result ← self.schema.scalars.get(node.text) ⁇ unknown_type()
+            }
+            case "FieldOf" {
+                result ← self.field_of(node)
+            }
+            case "RangeOf" {
+                result ← msl_types.vector_type("U32", "W2")
+            }
+            case "SlabOriginOf" {
+                result ← msl_types.vector_type("U64", "W2")
+            }
+            case "Load" {
+                result ← self.load_expr(node)
+            }
+            case "Extract" {
+                result ← msl_types.scalar_type(self.expr(node.children[0]).scalar)
+            }
+            case "Pack" {
+                result ← self.pack_expr(node)
+            }
+            default {
+                result ← self.compound_expr(node)
+            }
         }
 
         self.node_types[id] ← result
@@ -177,15 +219,21 @@ class TypeChecker {
     fn block(int block_id) → void ⇥ protocol.EmitError {
         let body.Node blk ← self.decoded.nodes[block_id]
 
-        for from blk.children let stmt_id { self.stmt(stmt_id) }
+        for from blk.children let stmt_id {
+            self.stmt(stmt_id)
+        }
     }
 
     fn stmt(int stmt_id) → void ⇥ protocol.EmitError {
         let body.Node node ← self.decoded.nodes[stmt_id]
 
         switch node.kind {
-            case "Let" { self.var_types.put(node.var, self.expr(node.children[0])) }
-            case "Var" { self.var_types.put(node.var, msl_types.decode_value_type(self.tree, node.type_node)) }
+            case "Let" {
+                self.var_types.put(node.var, self.expr(node.children[0]))
+            }
+            case "Var" {
+                self.var_types.put(node.var, msl_types.decode_value_type(self.tree, node.type_node))
+            }
             case "Assign" {
                 let _ ? ← self.expr(node.children[0])
             }
@@ -193,7 +241,9 @@ class TypeChecker {
                 let _ ? ← self.place(node.children[0])
                 let _ ? ← self.expr(node.children[1])
 
-                if node.policy ≡ "Trapping" { self.needs_fault ← true }
+                if node.policy ≡ "Trapping" {
+                    self.needs_fault ← true
+                }
             }
             case "If" {
                 let _ ? ← self.expr(node.children[0])
@@ -206,9 +256,15 @@ class TypeChecker {
                 self.var_types.put(node.var, lo_vt)
                 self.block(node.children[2])
             }
-            case "Loop" { self.block(node.children[0]) }
-            case "Break" { }
-            case "Return" { }
+            case "Loop" {
+                self.block(node.children[0])
+            }
+            case "Break" {
+                pass
+            }
+            case "Return" {
+                pass
+            }
             case "Fault" {
                 self.needs_fault ← true
 
@@ -216,20 +272,26 @@ class TypeChecker {
                     let _ ? ← self.expr(node.children[0])
                 }
             }
-            default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← node.kind, message ← "metal printer: statement `§` is not implemented yet"(node.kind) } }
+            default {
+                throw protocol.not_yet(node.kind, "metal printer: statement `§` is not implemented yet"(node.kind))
+            }
         }
     }
 }
 
-@ public
+@ public {}
 fn analyze_stage(sexp.Tree tree, msl_bindings.StageSchema schema, body.Body decoded) → StageAnalysis ⇥ protocol.EmitError {
     mut list<msl_types.ValueType> node_types ← empty
 
-    for range 0 ‥ decoded.nodes.length() let ? { node_types.append(unknown_type()) }
+    for range 0 ‥ decoded.nodes.length() {
+        node_types.append(unknown_type())
+    }
 
     mut _ checker ← TypeChecker { tree ← tree, decoded ← decoded, schema ← schema, node_types ← node_types, var_types ← empty, used_scratch ← empty, needs_fault ← false }
 
-    for from decoded.roots let stmt_id { checker.stmt(stmt_id) }
+    for from decoded.roots let stmt_id {
+        checker.stmt(stmt_id)
+    }
 
     return StageAnalysis { node_types ← checker.node_types, var_types ← checker.var_types, used_scratch ← checker.used_scratch, needs_fault ← checker.needs_fault }
 }

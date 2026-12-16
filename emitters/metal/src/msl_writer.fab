@@ -6,16 +6,16 @@
 # Bundles immutable stage inputs (`tree`, `decoded`, `ctx`, `typing`) together
 # with mutable emission buffers (`lines`, `pre_stmts`, `helpers`, `depth`, `next_tmp`)
 # so lowering functions take `mut Emitter` instead of 6–8 positional arguments.
-import from "norma:sexp" let sexp
-import from "norma:kir/body" let body
-import from "./protocol" let protocol
-import from "./msl_types" let msl_types
-import from "./msl_bindings" let msl_bindings
-import from "./msl_typing" let msl_typing
+import from "norma:sexp"
+import from "norma:kir/body"
+import from "./protocol"
+import from "./msl_types"
+import from "./msl_bindings"
+import from "./msl_typing"
 
 const string FAULT_ARITH_CODE = "2147483650u"
 
-@ public
+@ public {}
 class Emitter {
     let sexp.Tree tree
     let body.Body decoded
@@ -30,7 +30,9 @@ class Emitter {
     fn pad() → string {
         mut list<string> out ← empty
 
-        for range 0 ‥ self.depth let ? { out.append("    ") }
+        for range 0 ‥ self.depth {
+            out.append("    ")
+        }
 
         return out.join("")
     }
@@ -41,14 +43,22 @@ class Emitter {
         return "kir_t§"(id)
     }
 
-    fn need(string key) → void { self.helpers.put(key, true) }
+    fn need(string key) → void {
+        self.helpers.put(key, true)
+    }
 
-    fn line(string text) → void { self.lines.append("§{pad}§{text}"(pad: self.pad(), text: text)) }
+    fn line(string text) → void {
+        self.lines.append("§{pad}§{text}"(pad: self.pad(), text: text))
+    }
 
-    fn pre(string text) → void { self.pre_stmts.append("§{pad}§{text}"(pad: self.pad(), text: text)) }
+    fn pre(string text) → void {
+        self.pre_stmts.append("§{pad}§{text}"(pad: self.pad(), text: text))
+    }
 
     fn flush_pre() → void {
-        for from self.pre_stmts let stmt { self.lines.append(stmt) }
+        for from self.pre_stmts let stmt {
+            self.lines.append(stmt)
+        }
 
         self.pre_stmts ← empty
     }
@@ -71,23 +81,39 @@ class Emitter {
         self.line("}")
     }
 
-    fn node(int id) → body.Node ∴ self.decoded.nodes[id]
+    fn node(int id) → body.Node {
+        return self.decoded.nodes[id]
+    }
 
-    fn node_type(int id) → msl_types.ValueType ∴ self.typing.node_types[id]
+    fn node_type(int id) → msl_types.ValueType {
+        return self.typing.node_types[id]
+    }
 
     fn place_ident(body.Node place) → string ⇥ protocol.EmitError {
         switch place.kind {
-            case "Buffer" ∴ msl_types.buffer_ident(place.text)
-            case "Private" ∴ msl_types.private_ident(place.text)
-            case "Scratch" ∴ msl_types.scratch_ident(place.text)
-            default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← place.kind, message ← "metal printer: memory place `§` is not implemented yet"(place.kind) } }
+            case "Buffer" {
+                return msl_types.buffer_ident(place.text)
+            }
+            case "Private" {
+                return msl_types.private_ident(place.text)
+            }
+            case "Scratch" {
+                return msl_types.scratch_ident(place.text)
+            }
+            default {
+                throw protocol.not_yet(place.kind, "metal printer: memory place `§` is not implemented yet"(place.kind))
+            }
         }
     }
 
     fn place_index(body.Node place, string raw_idx) → string {
-        if place.kind ≢ "Buffer" ∴ raw_idx
+        if place.kind ≢ "Buffer" {
+            return raw_idx
+        }
 
-        if self.ctx.wide_buffers.has(place.text) ∴ "static_cast<ulong>(§)"(raw_idx)
+        if self.ctx.wide_buffers.has(place.text) {
+            return "static_cast<ulong>(§)"(raw_idx)
+        }
 
         return "static_cast<uint>(§)"(raw_idx)
     }
@@ -97,12 +123,12 @@ class Emitter {
     }
 }
 
-@ public
+@ public {}
 fn new_emitter(sexp.Tree tree, body.Body decoded, msl_bindings.StageContext ctx, msl_typing.StageAnalysis typing) → Emitter {
     return Emitter { tree ← tree, decoded ← decoded, ctx ← ctx, typing ← typing, lines ← empty, pre_stmts ← empty, helpers ← empty, depth ← 1, next_tmp ← 0 }
 }
 
-@ public
+@ public {}
 fn vector_aligned(body.Node node, string elem_scalar) → bool {
     let int lanes ← when node.width ≡ "W2" then 2 else 4
     let int need_bytes ← msl_types.scalar_size_bytes(elem_scalar) * lanes

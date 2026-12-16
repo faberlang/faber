@@ -5,11 +5,11 @@
 #
 # Implements Plain, Wrapping, Saturating, Trapping, and Ranged integer/float
 # conversions and stores via small MSL clamp/range helpers and `Emitter.fault_guard`.
-import from "./protocol" let protocol
-import from "./msl_types" let msl_types
-import from "./msl_writer" let msl_writer
+import from "./protocol"
+import from "./msl_types"
+import from "./msl_writer"
 
-@ public
+@ public {}
 class PolicySpec {
     let string kind
     let bool ranged
@@ -18,7 +18,7 @@ class PolicySpec {
     let string rounding
 }
 
-@ public
+@ public {}
 class ConvertRequest {
     let string val
     let string src_ty
@@ -27,9 +27,13 @@ class ConvertRequest {
 }
 
 fn bound_literal(string raw, bool unsigned_dst) → string {
-    if unsigned_dst ∴ "§ul"(raw)
+    if unsigned_dst {
+        return "§ul"(raw)
+    }
 
-    if raw ≡ "-9223372036854775808" ∴ "(-9223372036854775807l - 1l)"
+    if raw ≡ "-9223372036854775808" {
+        return "(-9223372036854775807l - 1l)"
+    }
 
     return "§l"(raw)
 }
@@ -43,7 +47,7 @@ fn effective_hi(string dst_ty, PolicySpec pol) → string {
 }
 
 fn to_float(mut msl_writer.Emitter em, ConvertRequest req) → string ⇥ protocol.EmitError {
-    reject req.policy.kind ≡ "Wrapping" throw variant Refusal { category ← "unsupported", issue ← "metal_unsupported_float_wrapping", shape ← "Wrapping", message ← "metal printer: Wrapping policy is invalid for float destination" }
+    reject req.policy.kind ≡ "Wrapping" throw protocol.refusal("unsupported", "metal_unsupported_float_wrapping", "Wrapping", "metal printer: Wrapping policy is invalid for float destination")
     let string dst_msl ← msl_types.msl_scalar(req.dst_ty)
     mut string converted ← req.val
 
@@ -52,10 +56,14 @@ fn to_float(mut msl_writer.Emitter em, ConvertRequest req) → string ⇥ protoc
             em.need("int_to_float_rtz")
             converted ← when msl_types.is_signed_int(req.src_ty) then "kir_i64_to_f32_rtz(static_cast<long>(§))"(req.val) else "kir_u64_to_f32_rtz(static_cast<ulong>(§))"(req.val)
         }
-        else { converted ← "static_cast<§{ty}>(§{v})"(ty: dst_msl, v: req.val) }
+        else {
+            converted ← "static_cast<§{ty}>(§{v})"(ty: dst_msl, v: req.val)
+        }
     }
 
-    if req.policy.kind ≢ "Trapping" ∴ converted
+    if req.policy.kind ≢ "Trapping" {
+        return converted
+    }
 
     let string tmp ← em.tmp()
     em.pre("const §{ty} §{tmp} = §{v};"(ty: dst_msl, tmp: tmp, v: converted))
@@ -70,7 +78,9 @@ fn float_to_int(mut msl_writer.Emitter em, ConvertRequest req) → string ⇥ pr
     let string hi ← effective_hi(req.dst_ty, req.policy)
 
     switch req.policy.kind {
-        case "Plain" ∴ "static_cast<§{ty}>(trunc(§{v}))"(ty: dst_msl, v: req.val)
+        case "Plain" {
+            return "static_cast<§{ty}>(trunc(§{v}))"(ty: dst_msl, v: req.val)
+        }
         case "Saturating" {
             em.need("float_to_int")
             let string helper ← when dst_u then "kir_f32_to_u64_sat" else "kir_f32_to_i64_sat"
@@ -85,14 +95,18 @@ fn float_to_int(mut msl_writer.Emitter em, ConvertRequest req) → string ⇥ pr
             return "static_cast<§{ty}>(trunc(§{tmp}))"(ty: dst_msl, tmp: tmp)
         }
         case "Wrapping" {
-            if ¬ req.policy.ranged ∴ "static_cast<§{ty}>(trunc(§{v}))"(ty: dst_msl, v: req.val)
+            if ¬ req.policy.ranged {
+                return "static_cast<§{ty}>(trunc(§{v}))"(ty: dst_msl, v: req.val)
+            }
 
             em.need("ranged_wrap")
             let string helper ← when dst_u then "kir_wrap_range_u64" else "kir_wrap_range_i64"
             let string wide ← when dst_u then "ulong" else "long"
             return "static_cast<§{ty}>(§{fn}(static_cast<§{w}>(trunc(§{v})), §{lo}, §{hi}))"(ty: dst_msl, fn: helper, w: wide, v: req.val, lo: lo, hi: hi)
         }
-        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← req.policy.kind, message ← "metal printer: policy `§` is not implemented"(req.policy.kind) } }
+        default {
+            throw protocol.not_yet(req.policy.kind, "metal printer: policy `§` is not implemented"(req.policy.kind))
+        }
     }
 }
 
@@ -119,11 +133,17 @@ fn sign_pair_helper(string prefix, string src_ty, string dst_ty) → string {
     let bool src_s ← msl_types.is_signed_int(src_ty)
     let bool dst_s ← msl_types.is_signed_int(dst_ty)
 
-    if src_s and dst_s ∴ "§_i64"(prefix)
+    if src_s and dst_s {
+        return "§_i64"(prefix)
+    }
 
-    if ¬ src_s and ¬ dst_s ∴ "§_u64"(prefix)
+    if ¬ src_s and ¬ dst_s {
+        return "§_u64"(prefix)
+    }
 
-    if src_s ∴ "§_s2u"(prefix)
+    if src_s {
+        return "§_s2u"(prefix)
+    }
 
     return "§_u2s"(prefix)
 }
@@ -151,25 +171,37 @@ fn int_trap(mut msl_writer.Emitter em, ConvertRequest req) → string ⇥ protoc
     return "static_cast<§{dst}>(§{tmp})"(dst: dst_msl, tmp: tmp)
 }
 
-@ public
+@ public {}
 fn apply_policy(mut msl_writer.Emitter em, ConvertRequest req) → string ⇥ protocol.EmitError {
-    if msl_types.is_float(req.dst_ty) ∴ to_float(mut em, req)
+    if msl_types.is_float(req.dst_ty) {
+        return to_float(mut em, req)
+    }
 
     if msl_types.is_bits(req.dst_ty) or req.dst_ty ≡ "Bool" {
         let string dst_msl ← msl_types.msl_scalar(req.dst_ty)
         return when req.src_ty ≡ req.dst_ty then req.val else "static_cast<§{ty}>(§{v})"(ty: dst_msl, v: req.val)
     }
 
-    if msl_types.is_float(req.src_ty) ∴ float_to_int(mut em, req)
+    if msl_types.is_float(req.src_ty) {
+        return float_to_int(mut em, req)
+    }
 
     switch req.policy.kind {
         case "Plain" {
             let string dst_msl ← msl_types.msl_scalar(req.dst_ty)
             return when req.src_ty ≡ req.dst_ty then req.val else "static_cast<§{ty}>(§{v})"(ty: dst_msl, v: req.val)
         }
-        case "Wrapping" ∴ int_wrap(mut em, req)
-        case "Saturating" ∴ int_saturate(mut em, req)
-        case "Trapping" ∴ int_trap(mut em, req)
-        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← req.policy.kind, message ← "metal printer: policy `§` is not implemented"(req.policy.kind) } }
+        case "Wrapping" {
+            return int_wrap(mut em, req)
+        }
+        case "Saturating" {
+            return int_saturate(mut em, req)
+        }
+        case "Trapping" {
+            return int_trap(mut em, req)
+        }
+        default {
+            throw protocol.not_yet(req.policy.kind, "metal printer: policy `§` is not implemented"(req.policy.kind))
+        }
     }
 }

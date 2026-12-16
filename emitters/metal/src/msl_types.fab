@@ -2,11 +2,11 @@
 #
 # Public import: import from "./msl_types" let msl_types
 # Depends on: norma:sexp, norma:kir/program, ./protocol
-import from "norma:sexp" let sexp
-import from "norma:kir/program" let program
-import from "./protocol" let protocol
+import from "norma:sexp"
+import from "norma:kir/program"
+import from "./protocol"
 
-@ public
+@ public {}
 class ValueType {
     # One of "Scalar", "Vector", "Record", or "Decimal128".
     let string kind
@@ -16,199 +16,367 @@ class ValueType {
     let int type_node
 }
 
-@ public
-fn scalar_type(string sc) → ValueType ∴ ValueType { kind ← "Scalar", scalar ← sc, width ← "", record_name ← "", type_node ← -1 }
+@ public {}
+fn scalar_type(string sc) → ValueType {
+    return ValueType { kind ← "Scalar", scalar ← sc, width ← "", record_name ← "", type_node ← -1 }
+}
 
-@ public
-fn vector_type(string sc, string w) → ValueType ∴ ValueType { kind ← "Vector", scalar ← sc, width ← w, record_name ← "", type_node ← -1 }
+@ public {}
+fn vector_type(string sc, string w) → ValueType {
+    return ValueType { kind ← "Vector", scalar ← sc, width ← w, record_name ← "", type_node ← -1 }
+}
 
-@ public
-fn record_type(string name, int type_node) → ValueType ∴ ValueType { kind ← "Record", scalar ← "", width ← "", record_name ← name, type_node ← type_node }
+@ public {}
+fn record_type(string name, int type_node) → ValueType {
+    return ValueType { kind ← "Record", scalar ← "", width ← "", record_name ← name, type_node ← type_node }
+}
 
-@ public
-fn decimal_type() → ValueType ∴ ValueType { kind ← "Decimal128", scalar ← "", width ← "", record_name ← "", type_node ← -1 }
+@ public {}
+fn decimal_type() → ValueType {
+    return ValueType { kind ← "Decimal128", scalar ← "", width ← "", record_name ← "", type_node ← -1 }
+}
 
 fn is_ident_char(int b) → bool {
-    if b ≽ 48 and b ≼ 57 ∴ true
+    if b ≽ 48 and b ≼ 57 {
+        return true
+    }
 
-    if b ≽ 65 and b ≼ 90 ∴ true
+    if b ≽ 65 and b ≼ 90 {
+        return true
+    }
 
-    if b ≽ 97 and b ≼ 122 ∴ true
+    if b ≽ 97 and b ≼ 122 {
+        return true
+    }
 
     return b ≡ 95
 }
 
-@ public
+@ public {}
 fn sanitize_ident(string raw) → string {
     let list<b8> bytes ↤ raw
 
-    if bytes.length() ≡ 0 ∴ "unnamed"
+    if bytes.length() ≡ 0 {
+        return "unnamed"
+    }
 
     mut list<string> out ← empty
 
     for from bytes at [i] let byte {
         let int b ↤ byte ↦ u8
 
-        if is_ident_char(b) { out.append(bytes[i ‥ i + 1] ↦ string ⊥ "_") }
-        else { out.append("_") }
+        if is_ident_char(b) {
+            out.append(bytes[i ‥ i + 1] ↦ string ⊥ "_")
+        }
+        else {
+            out.append("_")
+        }
     }
 
     return out.join("")
 }
 
-@ public
-fn buffer_ident(string name) → string ∴ "b_§"(sanitize_ident(name))
+@ public {}
+fn buffer_ident(string name) → string {
+    return "b_§"(sanitize_ident(name))
+}
 
-@ public
-fn scratch_ident(string name) → string ∴ "x_§"(sanitize_ident(name))
+@ public {}
+fn scratch_ident(string name) → string {
+    return "x_§"(sanitize_ident(name))
+}
 
-@ public
-fn private_ident(string name) → string ∴ "pr_§"(sanitize_ident(name))
+@ public {}
+fn private_ident(string name) → string {
+    return "pr_§"(sanitize_ident(name))
+}
 
-@ public
-fn record_param_ident(string name) → string ∴ "r_§"(sanitize_ident(name))
+@ public {}
+fn record_param_ident(string name) → string {
+    return "r_§"(sanitize_ident(name))
+}
 
-@ public
-fn constants_ident(string name) → string ∴ "k_§"(sanitize_ident(name))
+@ public {}
+fn constants_ident(string name) → string {
+    return "k_§"(sanitize_ident(name))
+}
 
-@ public
-fn record_struct_ident(string name) → string ∴ "kir_rec_§"(sanitize_ident(name))
+@ public {}
+fn record_struct_ident(string name) → string {
+    return "kir_rec_§"(sanitize_ident(name))
+}
 
-@ public
+@ public {}
 fn is_signed_int(string ty) → bool {
     switch ty {
-        case "I8" ∴ true
-        case "I16" ∴ true
-        case "I32" ∴ true
-        case "I64" ∴ true
-        default ∴ false
+        case "I8" {
+            return true
+        }
+        case "I16" {
+            return true
+        }
+        case "I32" {
+            return true
+        }
+        case "I64" {
+            return true
+        }
+        default {
+            return false
+        }
     }
 }
 
-@ public
+@ public {}
 fn is_unsigned_int(string ty) → bool {
     switch ty {
-        case "U8" ∴ true
-        case "U16" ∴ true
-        case "U32" ∴ true
-        case "U64" ∴ true
-        default ∴ false
+        case "U8" {
+            return true
+        }
+        case "U16" {
+            return true
+        }
+        case "U32" {
+            return true
+        }
+        case "U64" {
+            return true
+        }
+        default {
+            return false
+        }
     }
 }
 
-@ public
-fn is_int(string ty) → bool ∴ is_signed_int(ty) or is_unsigned_int(ty)
+@ public {}
+fn is_int(string ty) → bool {
+    return is_signed_int(ty) or is_unsigned_int(ty)
+}
 
-@ public
+@ public {}
 fn is_bits(string ty) → bool {
     switch ty {
-        case "B8" ∴ true
-        case "B16" ∴ true
-        case "B32" ∴ true
-        case "B64" ∴ true
-        default ∴ false
+        case "B8" {
+            return true
+        }
+        case "B16" {
+            return true
+        }
+        case "B32" {
+            return true
+        }
+        case "B64" {
+            return true
+        }
+        default {
+            return false
+        }
     }
 }
 
-@ public
+@ public {}
 fn is_float(string ty) → bool {
     switch ty {
-        case "F16" ∴ true
-        case "Bf16" ∴ true
-        case "F32" ∴ true
-        case "F64" ∴ true
-        default ∴ false
+        case "F16" {
+            return true
+        }
+        case "Bf16" {
+            return true
+        }
+        case "F32" {
+            return true
+        }
+        case "F64" {
+            return true
+        }
+        default {
+            return false
+        }
     }
 }
 
-@ public
+@ public {}
 fn scalar_size_bytes(string ty) → int {
     switch ty {
-        case "I8" ∴ 1
-        case "U8" ∴ 1
-        case "Bool" ∴ 1
-        case "B8" ∴ 1
-        case "I16" ∴ 2
-        case "U16" ∴ 2
-        case "B16" ∴ 2
-        case "F16" ∴ 2
-        case "Bf16" ∴ 2
-        case "I32" ∴ 4
-        case "U32" ∴ 4
-        case "B32" ∴ 4
-        case "F32" ∴ 4
-        default ∴ 8
+        case "I8" {
+            return 1
+        }
+        case "U8" {
+            return 1
+        }
+        case "Bool" {
+            return 1
+        }
+        case "B8" {
+            return 1
+        }
+        case "I16" {
+            return 2
+        }
+        case "U16" {
+            return 2
+        }
+        case "B16" {
+            return 2
+        }
+        case "F16" {
+            return 2
+        }
+        case "Bf16" {
+            return 2
+        }
+        case "I32" {
+            return 4
+        }
+        case "U32" {
+            return 4
+        }
+        case "B32" {
+            return 4
+        }
+        case "F32" {
+            return 4
+        }
+        default {
+            return 8
+        }
     }
 }
 
-@ public
-fn scalar_bit_width(string ty) → int ∴ scalar_size_bytes(ty) * 8
+@ public {}
+fn scalar_bit_width(string ty) → int {
+    return scalar_size_bytes(ty) * 8
+}
 
-@ public
+@ public {}
 fn msl_scalar(string ty) → string ⇥ protocol.EmitError {
     switch ty {
-        case "F32" ∴ "float"
-        case "I8" ∴ "char"
-        case "I16" ∴ "short"
-        case "I32" ∴ "int"
-        case "I64" ∴ "long"
-        case "U8" ∴ "uchar"
-        case "U16" ∴ "ushort"
-        case "U32" ∴ "uint"
-        case "U64" ∴ "ulong"
-        case "Bool" ∴ "bool"
-        case "B8" ∴ "uchar"
-        case "B16" ∴ "ushort"
-        case "B32" ∴ "uint"
-        case "B64" ∴ "ulong"
-        case "F64" { throw variant Refusal { category ← "unsupported_type", issue ← "metal_unsupported_f64", shape ← "F64", message ← "metal does not support binary64 (F64)" } }
-        case "F16" { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← "F16", message ← "metal printer: f16 storage and narrowing are not implemented yet" } }
-        case "Bf16" { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← "Bf16", message ← "metal printer: bf16 storage and narrowing are not implemented yet" } }
-        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← ty, message ← "metal printer: scalar type `§` is not implemented"(ty) } }
+        case "F32" {
+            return "float"
+        }
+        case "I8" {
+            return "char"
+        }
+        case "I16" {
+            return "short"
+        }
+        case "I32" {
+            return "int"
+        }
+        case "I64" {
+            return "long"
+        }
+        case "U8" {
+            return "uchar"
+        }
+        case "U16" {
+            return "ushort"
+        }
+        case "U32" {
+            return "uint"
+        }
+        case "U64" {
+            return "ulong"
+        }
+        case "Bool" {
+            return "bool"
+        }
+        case "B8" {
+            return "uchar"
+        }
+        case "B16" {
+            return "ushort"
+        }
+        case "B32" {
+            return "uint"
+        }
+        case "B64" {
+            return "ulong"
+        }
+        case "F64" {
+            throw protocol.refusal("unsupported_type", "metal_unsupported_f64", "F64", "metal does not support binary64 (F64)")
+        }
+        case "F16" {
+            throw protocol.not_yet("F16", "metal printer: f16 storage and narrowing are not implemented yet")
+        }
+        case "Bf16" {
+            throw protocol.not_yet("Bf16", "metal printer: bf16 storage and narrowing are not implemented yet")
+        }
+        default {
+            throw protocol.not_yet(ty, "metal printer: scalar type `§` is not implemented"(ty))
+        }
     }
 }
 
-@ public
+@ public {}
 fn unsigned_msl_for_width(int bits) → string {
     switch bits {
-        case 8 ∴ "uchar"
-        case 16 ∴ "ushort"
-        case 32 ∴ "uint"
-        default ∴ "ulong"
+        case 8 {
+            return "uchar"
+        }
+        case 16 {
+            return "ushort"
+        }
+        case 32 {
+            return "uint"
+        }
+        default {
+            return "ulong"
+        }
     }
 }
 
-@ public
+@ public {}
 fn msl_vector(string elem_msl, string width, bool packed) → string ⇥ protocol.EmitError {
     let string prefix ← when packed then "packed_" else ""
 
     switch width {
-        case "W1" ∴ elem_msl
-        case "W2" ∴ "§{prefix}§{elem}§{lanes}"(prefix: prefix, elem: elem_msl, lanes: 2)
-        case "W4" ∴ "§{prefix}§{elem}§{lanes}"(prefix: prefix, elem: elem_msl, lanes: 4)
-        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← width, message ← "metal printer: vector width `§` is not implemented"(width) } }
+        case "W1" {
+            return elem_msl
+        }
+        case "W2" {
+            return "§{prefix}§{elem}§{lanes}"(prefix: prefix, elem: elem_msl, lanes: 2)
+        }
+        case "W4" {
+            return "§{prefix}§{elem}§{lanes}"(prefix: prefix, elem: elem_msl, lanes: 4)
+        }
+        default {
+            throw protocol.not_yet(width, "metal printer: vector width `§` is not implemented"(width))
+        }
     }
 }
 
-@ public
+@ public {}
 fn msl_value_type(ValueType vt) → string ⇥ protocol.EmitError {
     switch vt.kind {
-        case "Scalar" ∴ msl_scalar(vt.scalar)
-        case "Vector" ∴ msl_vector(msl_scalar(vt.scalar), vt.width, false)
-        case "Record" ∴ record_struct_ident(vt.record_name)
-        case "Decimal128" { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← "Decimal128", message ← "metal printer: Decimal128 is not implemented yet" } }
-        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← vt.kind, message ← "metal printer: value type `§` is not implemented"(vt.kind) } }
+        case "Scalar" {
+            return msl_scalar(vt.scalar)
+        }
+        case "Vector" {
+            return msl_vector(msl_scalar(vt.scalar), vt.width, false)
+        }
+        case "Record" {
+            return record_struct_ident(vt.record_name)
+        }
+        case "Decimal128" {
+            throw protocol.not_yet("Decimal128", "metal printer: Decimal128 is not implemented yet")
+        }
+        default {
+            throw protocol.not_yet(vt.kind, "metal printer: value type `§` is not implemented"(vt.kind))
+        }
     }
 }
 
-@ public
+@ public {}
 fn decode_value_type(sexp.Tree tree, int type_node) → ValueType ⇥ protocol.EmitError {
     mut _ info ← program.TypeInfo { kind ← "", scalar ← "", width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
 
-    do { info ← program.decode_type(tree, type_node) }
+    do {
+        info ← program.decode_type(tree, type_node)
+    }
     catch err {
         let _ ? ← err
-        throw variant Refusal { category ← "kir", issue ← "metal_invalid_type", shape ← "Type", message ← "failed to decode KIR type node" }
+        throw protocol.refusal("kir", "metal_invalid_type", "Type", "failed to decode KIR type node")
     }
 
     switch info.kind {
@@ -220,48 +388,90 @@ fn decode_value_type(sexp.Tree tree, int type_node) → ValueType ⇥ protocol.E
             let _ ? ← msl_scalar(info.scalar)
             return vector_type(info.scalar, info.width)
         }
-        case "Record" ∴ record_type(info.name, type_node)
-        case "Decimal128" { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← "Decimal128", message ← "metal printer: Decimal128 is not implemented yet" } }
-        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← info.kind, message ← "metal printer: type kind `§` is not implemented"(info.kind) } }
+        case "Record" {
+            return record_type(info.name, type_node)
+        }
+        case "Decimal128" {
+            throw protocol.not_yet("Decimal128", "metal printer: Decimal128 is not implemented yet")
+        }
+        default {
+            throw protocol.not_yet(info.kind, "metal printer: type kind `§` is not implemented"(info.kind))
+        }
     }
 }
 
-@ public
+@ public {}
 fn int_min_literal(string ty) → string {
     switch ty {
-        case "I8" ∴ "(-128l)"
-        case "I16" ∴ "(-32768l)"
-        case "I32" ∴ "(-2147483647l - 1l)"
-        case "I64" ∴ "(-9223372036854775807l - 1l)"
-        default ∴ "0ul"
+        case "I8" {
+            return "(-128l)"
+        }
+        case "I16" {
+            return "(-32768l)"
+        }
+        case "I32" {
+            return "(-2147483647l - 1l)"
+        }
+        case "I64" {
+            return "(-9223372036854775807l - 1l)"
+        }
+        default {
+            return "0ul"
+        }
     }
 }
 
-@ public
+@ public {}
 fn int_max_literal(string ty) → string {
     switch ty {
-        case "I8" ∴ "127l"
-        case "I16" ∴ "32767l"
-        case "I32" ∴ "2147483647l"
-        case "I64" ∴ "9223372036854775807l"
-        case "U8" ∴ "255ul"
-        case "U16" ∴ "65535ul"
-        case "U32" ∴ "4294967295ul"
-        default ∴ "18446744073709551615ul"
+        case "I8" {
+            return "127l"
+        }
+        case "I16" {
+            return "32767l"
+        }
+        case "I32" {
+            return "2147483647l"
+        }
+        case "I64" {
+            return "9223372036854775807l"
+        }
+        case "U8" {
+            return "255ul"
+        }
+        case "U16" {
+            return "65535ul"
+        }
+        case "U32" {
+            return "4294967295ul"
+        }
+        default {
+            return "18446744073709551615ul"
+        }
     }
 }
 
-@ public
+@ public {}
 fn int_literal(string ty, string text) → string ⇥ protocol.EmitError {
-    if ty ≡ "I64" and text ≡ "-9223372036854775808" ∴ "(-9223372036854775807l - 1l)"
+    if ty ≡ "I64" and text ≡ "-9223372036854775808" {
+        return "(-9223372036854775807l - 1l)"
+    }
 
-    if ty ≡ "I32" and text ≡ "-2147483648" ∴ "(-2147483647 - 1)"
+    if ty ≡ "I32" and text ≡ "-2147483648" {
+        return "(-2147483647 - 1)"
+    }
 
-    if ty ≡ "I64" ∴ "§l"(text)
+    if ty ≡ "I64" {
+        return "§l"(text)
+    }
 
-    if ty ≡ "U64" or ty ≡ "B64" ∴ "§ul"(text)
+    if ty ≡ "U64" or ty ≡ "B64" {
+        return "§ul"(text)
+    }
 
-    if ty ≡ "U32" or ty ≡ "B32" ∴ "§u"(text)
+    if ty ≡ "U32" or ty ≡ "B32" {
+        return "§u"(text)
+    }
 
     let string msl_ty ← msl_scalar(ty)
     return "static_cast<§{ty}>(§{val})"(ty: msl_ty, val: text)
@@ -275,7 +485,9 @@ fn hex_digit(int v) → string {
 fn pow2_int(int n) → int {
     mut int p ← 1
 
-    for range 0 ‥ n let ? { p ← p * 2 }
+    for range 0 ‥ n {
+        p ← p * 2
+    }
 
     return p
 }
@@ -321,7 +533,9 @@ fn parse_u64_split(string digits) → SplitU64 {
 fn f64_subnormal_to_f32(int sign, int biased, int frac) → int {
     let int shift ← 1 - biased
 
-    if shift ≻ 24 ∴ sign
+    if shift ≻ 24 {
+        return sign
+    }
 
     let int sig ← 4503599627370496 + frac
     let int div ← pow2_int(29 + shift)
@@ -329,7 +543,9 @@ fn f64_subnormal_to_f32(int sign, int biased, int frac) → int {
     let int rem ← sig % div
     mut int mant ← sig / div
 
-    if rem ≻ half or (rem ≡ half and (mant % 2) ≡ 1) { mant ← mant + 1 }
+    if rem ≻ half or (rem ≡ half and mant % 2 ≡ 1) {
+        mant ← mant + 1
+    }
 
     return sign + mant
 }
@@ -339,7 +555,7 @@ fn f64_normal_to_f32(int sign, int biased, int frac) → int {
     mut int mant ← frac / 536870912
     mut int out_exp ← biased
 
-    if rem ≻ 268435456 or (rem ≡ 268435456 and (mant % 2) ≡ 1) {
+    if rem ≻ 268435456 or (rem ≡ 268435456 and mant % 2 ≡ 1) {
         mant ← mant + 1
 
         if mant ≡ 8388608 {
@@ -348,36 +564,46 @@ fn f64_normal_to_f32(int sign, int biased, int frac) → int {
         }
     }
 
-    if out_exp ≽ 255 ∴ sign + 2139095040
+    if out_exp ≽ 255 {
+        return sign + 2139095040
+    }
 
-    return sign + (out_exp * 8388608) + mant
+    return sign + out_exp * 8388608 + mant
 }
 
 fn f64_bits_to_f32_bits(SplitU64 bits) → int {
-    let int sign ← (bits.hi / 2147483648) * 2147483648
+    let int sign ← bits.hi / 2147483648 * 2147483648
     let int raw_exp ← (bits.hi / 1048576) % 2048
     let int frac ← (bits.hi % 1048576) * 4294967296 + bits.lo
 
     if raw_exp ≡ 2047 {
-        if frac ≡ 0 ∴ sign + 2139095040
+        if frac ≡ 0 {
+            return sign + 2139095040
+        }
 
         let int raw_payload ← frac / 536870912
         let int quiet_payload ← when raw_payload ≽ 4194304 then raw_payload else raw_payload + 4194304
         return sign + 2139095040 + quiet_payload
     }
 
-    if raw_exp ≡ 0 ∴ sign
+    if raw_exp ≡ 0 {
+        return sign
+    }
 
     let int biased ← raw_exp - 1023 + 127
 
-    if biased ≽ 255 ∴ sign + 2139095040
+    if biased ≽ 255 {
+        return sign + 2139095040
+    }
 
-    if biased ≼ 0 ∴ f64_subnormal_to_f32(sign, biased, frac)
+    if biased ≼ 0 {
+        return f64_subnormal_to_f32(sign, biased, frac)
+    }
 
     return f64_normal_to_f32(sign, biased, frac)
 }
 
-@ public
+@ public {}
 fn float_literal(string ty, string bits_text) → string ⇥ protocol.EmitError {
     if ty ≡ "F32" {
         let SplitU64 f64_bits ← parse_u64_split(bits_text)
@@ -386,38 +612,48 @@ fn float_literal(string ty, string bits_text) → string ⇥ protocol.EmitError 
     }
 
     let _ ? ← msl_scalar(ty)
-    throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← ty, message ← "metal printer: float constant type `§` is not implemented yet"(ty) }
+    throw protocol.not_yet(ty, "metal printer: float constant type `§` is not implemented yet"(ty))
 }
 
-@ public
+@ public {}
 fn type_size_bytes(sexp.Tree tree, int type_node) → int ⇥ protocol.EmitError {
     mut _ info ← program.TypeInfo { kind ← "", scalar ← "", width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
 
-    do { info ← program.decode_type(tree, type_node) }
+    do {
+        info ← program.decode_type(tree, type_node)
+    }
     catch err {
         let _ ? ← err
-        throw variant Refusal { category ← "kir", issue ← "metal_invalid_type", shape ← "Type", message ← "failed to decode KIR type size" }
+        throw protocol.refusal("kir", "metal_invalid_type", "Type", "failed to decode KIR type size")
     }
 
     switch info.kind {
-        case "Scalar" ∴ scalar_size_bytes(info.scalar)
+        case "Scalar" {
+            return scalar_size_bytes(info.scalar)
+        }
         case "Vector" {
             let int lanes ← when info.width ≡ "W2" then 2 else 4
             return scalar_size_bytes(info.scalar) * lanes
         }
-        case "Record" ∴ info.size
-        default ∴ 24
+        case "Record" {
+            return info.size
+        }
+        default {
+            return 24
+        }
     }
 }
 
-@ public
+@ public {}
 fn render_record_struct(sexp.Tree tree, int type_node) → string ⇥ protocol.EmitError {
     mut _ info ← program.TypeInfo { kind ← "", scalar ← "", width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
 
-    do { info ← program.decode_type(tree, type_node) }
+    do {
+        info ← program.decode_type(tree, type_node)
+    }
     catch err {
         let _ ? ← err
-        throw variant Refusal { category ← "kir", issue ← "metal_invalid_type", shape ← "Record", message ← "failed to decode KIR record layout" }
+        throw protocol.refusal("kir", "metal_invalid_type", "Record", "failed to decode KIR record layout")
     }
 
     let string struct_name ← record_struct_ident(info.name)
@@ -437,7 +673,9 @@ fn render_record_struct(sexp.Tree tree, int type_node) → string ⇥ protocol.E
         cursor ← field.offset + type_size_bytes(tree, field.type_node)
     }
 
-    if info.size ≻ cursor { lines.append("    uchar _pad§{id}[§{n}];"(id: pad_idx, n: info.size - cursor)) }
+    if info.size ≻ cursor {
+        lines.append("    uchar _pad§{id}[§{n}];"(id: pad_idx, n: info.size - cursor))
+    }
 
     lines.append("};")
     return lines.join("\n")

@@ -6,16 +6,16 @@
 # Owns collision-free stage entry symbol assignment (respecting `--taken`),
 # shared MSL preamble/helper deduplication, per-program `EmittedProgram` JSON,
 # combined `EmittedModule` JSON (`--json --module`), and plain MSL / `--kir` text.
-import from "norma:kir/program" let program
-import from "norma:kir/record" let record
-import from "./protocol" let protocol
-import from "./msl_types" let msl_types
-import from "./msl_helpers" let msl_helpers
-import from "./msl_stmt" let msl_stmt
+import from "norma:kir/program"
+import from "norma:kir/record"
+import from "./protocol"
+import from "./msl_types"
+import from "./msl_helpers"
+import from "./msl_stmt"
 
 const string MSL_PREAMBLE = "// Generated from KIR by the Metal printer. Do not edit.\n#include <metal_stdlib>\nusing namespace metal;\n"
 
-@ public
+@ public {}
 class AssembledProgram {
     let string name
     let string target_id
@@ -28,7 +28,7 @@ class AssembledProgram {
     let int kernel_end
 }
 
-@ public
+@ public {}
 class AssembledModule {
     let string combined_msl
     let list<string> entries
@@ -38,7 +38,9 @@ class AssembledModule {
 fn copy_taken(list<string> initial) → map<string, bool> {
     mut map<string, bool> out ← empty
 
-    for from initial let name { out.put(name, true) }
+    for from initial let name {
+        out.put(name, true)
+    }
 
     return out
 }
@@ -78,15 +80,19 @@ fn append_unique_helpers(list<msl_helpers.HelperBlock> incoming, mut map<string,
 fn render_msl_unit(list<msl_helpers.HelperBlock> helpers, list<string> stage_bodies) → string {
     mut list<string> sections ← [MSL_PREAMBLE]
 
-    for from helpers let helper { sections.append(helper.code) }
+    for from helpers let helper {
+        sections.append(helper.code)
+    }
 
-    for from stage_bodies let stage_body { sections.append(stage_body) }
+    for from stage_bodies let stage_body {
+        sections.append(stage_body)
+    }
 
     return sections.join("\n")
 }
 
 fn check_metal_target(program.Program prog) → void ⇥ protocol.EmitError {
-    require prog.target ≡ "metal" or prog.target ≡ "metal4" throw variant Refusal { category ← "target", issue ← "metal_unsupported_target", shape ← prog.target, message ← "metal printer: program `§{prog}` targets `§{target}`, not metal"(prog: prog.name, target: prog.target) }
+    require prog.target ≡ "metal" or prog.target ≡ "metal4" throw protocol.refusal("target", "metal_unsupported_target", prog.target, "metal printer: program `§{prog}` targets `§{target}`, not metal"(prog: prog.name, target: prog.target))
 }
 
 fn assemble_one(program.Program prog, mut map<string, bool> taken, int kernel_start, int max_nodes, int max_depth) → AssembledProgram ⇥ protocol.EmitError {
@@ -108,10 +114,12 @@ fn assemble_one(program.Program prog, mut map<string, bool> taken, int kernel_st
 
     mut string dispatch_json ← ""
 
-    do { dispatch_json ← record.encode_json(prog, specs) }
+    do {
+        dispatch_json ← record.encode_json(prog, specs)
+    }
     catch err {
         let _ ? ← err
-        throw variant Refusal { category ← "kir", issue ← "metal_dispatch_encode", shape ← "DispatchRecord", message ← "failed to encode DispatchRecord for program `§`"(prog.name) }
+        throw protocol.refusal("kir", "metal_dispatch_encode", "DispatchRecord", "failed to encode DispatchRecord for program `§`"(prog.name))
     }
 
     let string isolated_msl ← render_msl_unit(helpers, bodies)
@@ -119,7 +127,7 @@ fn assemble_one(program.Program prog, mut map<string, bool> taken, int kernel_st
     return AssembledProgram { name ← prog.name, target_id ← prog.target, isolated_msl ← isolated_msl, dispatch_json ← dispatch_json, entries ← entries, helpers ← helpers, stage_bodies ← bodies, kernel_start ← kernel_start, kernel_end ← kernel_end }
 }
 
-@ public
+@ public {}
 fn assemble(list<program.Program> progs, list<string> taken_names, bool share_symbols, int max_nodes, int max_depth) → AssembledModule ⇥ protocol.EmitError {
     mut map<string, bool> shared_taken ← copy_taken(taken_names)
     mut list<AssembledProgram> programs ← empty
@@ -132,15 +140,21 @@ fn assemble(list<program.Program> progs, list<string> taken_names, bool share_sy
         let int start_idx ← all_entries.length()
         mut AssembledProgram assembled ← AssembledProgram { name ← "", target_id ← "", isolated_msl ← "", dispatch_json ← "", entries ← empty, helpers ← empty, stage_bodies ← empty, kernel_start ← 0, kernel_end ← 0 }
 
-        if share_symbols { assembled ← assemble_one(prog, mut shared_taken, start_idx, max_nodes, max_depth) }
+        if share_symbols {
+            assembled ← assemble_one(prog, mut shared_taken, start_idx, max_nodes, max_depth)
+        }
         else {
             mut map<string, bool> local_taken ← copy_taken(taken_names)
             assembled ← assemble_one(prog, mut local_taken, start_idx, max_nodes, max_depth)
         }
 
-        for from assembled.entries let e { all_entries.append(e) }
+        for from assembled.entries let e {
+            all_entries.append(e)
+        }
 
-        for from assembled.stage_bodies let b { all_bodies.append(b) }
+        for from assembled.stage_bodies let b {
+            all_bodies.append(b)
+        }
 
         append_unique_helpers(assembled.helpers, mut seen_helpers, mut all_helpers)
         programs.append(assembled)
@@ -153,12 +167,14 @@ fn assemble(list<program.Program> progs, list<string> taken_names, bool share_sy
 fn json_string_array(list<string> items) → string {
     mut list<string> encoded ← empty
 
-    for from items let item { encoded.append(protocol.json_string(item)) }
+    for from items let item {
+        encoded.append(protocol.json_string(item))
+    }
 
     return "[§]"(encoded.join(","))
 }
 
-@ public
+@ public {}
 fn encode_programs_json(AssembledModule assembled) → string {
     mut list<string> out ← empty
 
@@ -169,7 +185,7 @@ fn encode_programs_json(AssembledModule assembled) → string {
     return "[§]\n"(out.join(","))
 }
 
-@ public
+@ public {}
 fn encode_module_json(AssembledModule assembled) → string {
     mut list<string> progs ← empty
 
@@ -180,9 +196,11 @@ fn encode_module_json(AssembledModule assembled) → string {
     return «{"msl":§{msl},"entries":§{entries},"programs":[§{progs}]}»(msl: protocol.json_string(assembled.combined_msl), entries: json_string_array(assembled.entries), progs: progs.join(",")) + "\n"
 }
 
-@ public
+@ public {}
 fn render_plain_msl(AssembledModule assembled, bool include_kir_header) → string {
-    if ¬ include_kir_header ∴ assembled.combined_msl
+    if ¬ include_kir_header {
+        return assembled.combined_msl
+    }
 
     mut list<string> header ← empty
 

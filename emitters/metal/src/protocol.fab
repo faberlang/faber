@@ -9,21 +9,33 @@
 import from "norma:console"
 import from "norma:fs"
 
-@ public
-union EmitError {
-    Refusal {
-        string category
-        string issue
-        string shape
-        string message
-    }
+@ public {}
+class EmitError {
+    let string category
+    let string issue
+    let string shape
+    let string message
 }
 
-@ public
-fn target_descriptor_json() → string ∴ «{"schema":1,"id":"metal","kind":"metal","subgroup_width":32,"max_workgroup":1024,"max_grid":[4294967295,4294967295,4294967295],"shared_bytes":32768,"shared_banks":null,"shared_pad":0,"vector_width_bytes":16,"vector_align":"element","uniform_control_required":false,"fragments":[{"elem":"f32","bits":32,"acc":"f32","tier":"default","shape":{"m":8,"n":8,"k":8},"precision":"exact"},{"elem":"f32","bits":32,"acc":"f32","tier":"relaxed","shape":{"m":8,"n":8,"k":8},"precision":"exact"},{"elem":"f16","bits":16,"acc":"f32","tier":"default","shape":{"m":8,"n":8,"k":8},"precision":"exact"}],"routines":[],"math_library":"metal-precise-fast","fill":{"grid_partial_cap":1024,"gemv_rows_per_workgroup":8},"max_private_bytes":null,"features":["shared-memory","workgroup-barrier","subgroup-fold","subgroup-broadcast","subgroup-shuffle","atomic-workgroup","atomic-device","tile-mma","dot","int-dot","float-from-bits","float-to-bits","mul-hi","decimal128","packed","int64","wide-unsigned-carrier","scan"]}»
+@ public {}
+fn refusal(string category, string issue, string shape, string message) → EmitError {
+    return EmitError { category ← category, issue ← issue, shape ← shape, message ← message }
+}
 
-@ public
-fn capabilities_json() → string ∴ «{"protocol_version":1,"target":"metal","description":"Pure-Faber Apple Metal Shading Language (MSL) emitter plugin over +++ sexp kir","output_extension":"metal","supports_package":false,"supports_build":false,"supports_run":false,"input_tiers":["kir"],"schema_versions":{"kir":1},"kir_target":"metal","kir_target_descriptor":§}»(target_descriptor_json())
+@ public {}
+fn not_yet(string shape, string message) → EmitError {
+    return EmitError { category ← "not_yet", issue ← "metal_not_yet", shape ← shape, message ← message }
+}
+
+@ public {}
+fn target_descriptor_json() → string {
+    return «{"schema":1,"id":"metal","kind":"metal","subgroup_width":32,"max_workgroup":1024,"max_grid":[4294967295,4294967295,4294967295],"shared_bytes":32768,"shared_banks":null,"shared_pad":0,"vector_width_bytes":16,"vector_align":"element","uniform_control_required":false,"fragments":[{"elem":"f32","bits":32,"acc":"f32","tier":"default","shape":{"m":8,"n":8,"k":8},"precision":"exact"},{"elem":"f32","bits":32,"acc":"f32","tier":"relaxed","shape":{"m":8,"n":8,"k":8},"precision":"exact"},{"elem":"f16","bits":16,"acc":"f32","tier":"default","shape":{"m":8,"n":8,"k":8},"precision":"exact"}],"routines":[],"math_library":"metal-precise-fast","fill":{"grid_partial_cap":1024,"gemv_rows_per_workgroup":8},"max_private_bytes":null,"features":["shared-memory","workgroup-barrier","subgroup-fold","subgroup-broadcast","subgroup-shuffle","atomic-workgroup","atomic-device","tile-mma","dot","int-dot","float-from-bits","float-to-bits","mul-hi","decimal128","packed","int64","wide-unsigned-carrier","scan"]}»
+}
+
+@ public {}
+fn capabilities_json() → string {
+    return «{"protocol_version":1,"target":"metal","description":"Pure-Faber Apple Metal Shading Language (MSL) emitter plugin over +++ sexp kir","output_extension":"metal","supports_package":false,"supports_build":false,"supports_run":false,"input_tiers":["kir"],"schema_versions":{"kir":1},"kir_target":"metal","kir_target_descriptor":§}»(target_descriptor_json())
+}
 
 fn hex_nibble(int v) → string {
     let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
@@ -32,18 +44,34 @@ fn hex_nibble(int v) → string {
 
 fn escape_byte(int b) → string {
     switch b {
-        case 34 ∴ «\"»
-        case 92 ∴ «\\»
-        case 8 ∴ «\b»
-        case 12 ∴ «\f»
-        case 10 ∴ «\n»
-        case 13 ∴ «\r»
-        case 9 ∴ «\t»
-        default ∴ «\u00§{hi}§{lo}»(hi: hex_nibble(b / 16), lo: hex_nibble(b % 16))
+        case 34 {
+            return «\"»
+        }
+        case 92 {
+            return "\\\\"
+        }
+        case 8 {
+            return "\\b"
+        }
+        case 12 {
+            return "\\f"
+        }
+        case 10 {
+            return "\\n"
+        }
+        case 13 {
+            return "\\r"
+        }
+        case 9 {
+            return "\\t"
+        }
+        default {
+            return "\\u00§{hi}§{lo}"(hi: hex_nibble(b / 16), lo: hex_nibble(b % 16))
+        }
     }
 }
 
-@ public
+@ public {}
 fn json_string(string s) → string {
     mut list<string> parts ← [«"»]
     let list<b8> bytes ↤ s
@@ -53,27 +81,33 @@ fn json_string(string s) → string {
         let int b ↤ raw ↦ u8
 
         if b ≡ 34 or b ≡ 92 or b ≺ 32 {
-            if i ≻ start { parts.append(bytes[start ‥ i] ↦ string ⊥ "") }
+            if i ≻ start {
+                parts.append(bytes[start ‥ i] ↦ string ⊥ "")
+            }
 
             parts.append(escape_byte(b))
             start ← i + 1
         }
     }
 
-    if start ≺ bytes.length() { parts.append(bytes[start ‥ bytes.length()] ↦ string ⊥ "") }
+    if start ≺ bytes.length() {
+        parts.append(bytes[start ‥ bytes.length()] ↦ string ⊥ "")
+    }
 
     parts.append(«"»)
     return parts.join("")
 }
 
-@ public
+@ public {}
 fn read_all_stdin() → string {
     mut list<string> lines ← empty
 
     for ∞ {
         let string ∪ none next ← console.read_line()
 
-        if next ⊨ none { break }
+        if next ⊨ none {
+            break
+        }
 
         let string line ↤ next
         lines.append("§\n"(line))
@@ -82,10 +116,12 @@ fn read_all_stdin() → string {
     return lines.join("")
 }
 
-@ public
+@ public {}
 fn write_output(string output_path, string content) → void ⇥ string {
     if output_path ≡ "" or output_path ≡ "-" {
-        do { console.write_bytes(content ↦ list<b8>) }
+        do {
+            console.write_bytes(content ↦ list<b8>)
+        }
         catch err {
             let _ ? ← err
             throw "failed to write stdout"
@@ -94,17 +130,23 @@ fn write_output(string output_path, string content) → void ⇥ string {
         return
     }
 
-    do { fs.write_file(output_path, content) }
+    do {
+        fs.write_file(output_path, content)
+    }
     catch err {
         let _ ? ← err
         throw "failed to write output file §"(output_path)
     }
 }
 
-@ public
+@ public {}
 fn write_refusal(string kind, string category, string issue, string shape, string message) → void {
     let string line ← «{"kind":§{kind},"category":§{cat},"issue":§{issue},"target":"metal","shape":§{shape},"message":§{msg}}»(kind: json_string(kind), cat: json_string(category), issue: json_string(issue), shape: json_string(shape), msg: json_string(message))
 
-    do { console.warn_line(line) }
-    catch err { let _ ? ← err }
+    do {
+        console.warn_line(line)
+    }
+    catch err {
+        let _ ? ← err
+    }
 }

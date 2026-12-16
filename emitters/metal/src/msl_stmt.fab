@@ -5,22 +5,22 @@
 #             norma:kir/check, norma:kir/record, ./protocol, ./msl_types,
 #             ./msl_helpers, ./msl_bindings, ./msl_typing, ./msl_writer,
 #             ./msl_policy, ./msl_expr
-import from "norma:sexp" let sexp
-import from "norma:kir/program" let program
-import from "norma:kir/body" let body
-import from "norma:kir/body_decode" let body_decode
+import from "norma:sexp"
+import from "norma:kir/program"
+import from "norma:kir/body"
+import from "norma:kir/body_decode"
 import from "norma:kir/check" let checker
-import from "norma:kir/record" let record
-import from "./protocol" let protocol
-import from "./msl_types" let msl_types
-import from "./msl_helpers" let msl_helpers
-import from "./msl_bindings" let msl_bindings
-import from "./msl_typing" let msl_typing
-import from "./msl_writer" let msl_writer
-import from "./msl_policy" let msl_policy
-import from "./msl_expr" let msl_expr
+import from "norma:kir/record"
+import from "./protocol"
+import from "./msl_types"
+import from "./msl_helpers"
+import from "./msl_bindings"
+import from "./msl_typing"
+import from "./msl_writer"
+import from "./msl_policy"
+import from "./msl_expr"
 
-@ public
+@ public {}
 class PrintedStage {
     let string entry
     let string msl_body
@@ -41,50 +41,76 @@ class StoreOp {
 
 fn lane_suffix(int idx) → string {
     switch idx {
-        case 0 ∴ "x"
-        case 1 ∴ "y"
-        case 2 ∴ "z"
-        default ∴ "w"
+        case 0 {
+            return "x"
+        }
+        case 1 {
+            return "y"
+        }
+        case 2 {
+            return "z"
+        }
+        default {
+            return "w"
+        }
     }
 }
 
 fn emit_private_const(program.Constant c) → string ⇥ protocol.EmitError {
     switch c.kind {
-        case "Bool" ∴ c.value
-        case "Int" ∴ msl_types.int_literal(c.scalar, c.value)
-        case "Float" ∴ msl_types.float_literal(c.scalar, c.value)
-        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← c.kind, message ← "metal printer: private initializer constant `§` is not implemented"(c.kind) } }
+        case "Bool" {
+            return c.value
+        }
+        case "Int" {
+            return msl_types.int_literal(c.scalar, c.value)
+        }
+        case "Float" {
+            return msl_types.float_literal(c.scalar, c.value)
+        }
+        default {
+            throw protocol.not_yet(c.kind, "metal printer: private initializer constant `§` is not implemented"(c.kind))
+        }
     }
 }
 
 fn resolve_private_length(sexp.Tree tree, program.ArrayMetadata arr) → string ⇥ protocol.EmitError {
     mut _ len ← program.MetadataSize { kind ← "", literal ← "", buffer ← "", axis ← 0, left ← -1, right ← -1 }
 
-    do { len ← program.decode_metadata_size(tree, arr.length_node) }
+    do {
+        len ← program.decode_metadata_size(tree, arr.length_node)
+    }
     catch err {
         let _ ? ← err
-        throw variant Refusal { category ← "kir", issue ← "metal_invalid_private", shape ← arr.name, message ← "failed to decode private array length" }
+        throw protocol.refusal("kir", "metal_invalid_private", arr.name, "failed to decode private array length")
     }
 
-    if len.kind ≡ "Literal" ∴ len.literal
+    if len.kind ≡ "Literal" {
+        return len.literal
+    }
 
-    if arr.max_len ≢ "" ∴ arr.max_len
+    if arr.max_len ≢ "" {
+        return arr.max_len
+    }
 
-    throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← arr.name, message ← "metal printer: dynamic private array length without max_len is not supported" }
+    throw protocol.not_yet(arr.name, "metal printer: dynamic private array length without max_len is not supported")
 }
 
 fn emit_private_arrays(mut msl_writer.Emitter em, list<program.ArrayMetadata> privs) → void ⇥ protocol.EmitError {
     for from privs let arr {
-        let msl_types.ValueType vt ← em.ctx.schema.privates.get(arr.name) coalesce msl_types.scalar_type("")
+        let msl_types.ValueType vt ← em.ctx.schema.privates.get(arr.name) ⁇ msl_types.scalar_type("")
         let string msl_ty ← msl_types.msl_value_type(vt)
         let string ident ← msl_types.private_ident(arr.name)
         let string len ← resolve_private_length(em.tree, arr)
 
-        if ¬ arr.has_init { em.line("§{ty} §{ident}[§{len}];"(ty: msl_ty, ident: ident, len: len)) }
+        if ¬ arr.has_init {
+            em.line("§{ty} §{ident}[§{len}];"(ty: msl_ty, ident: ident, len: len))
+        }
         else {
             mut list<string> vals ← empty
 
-            for from arr.init let c { vals.append(emit_private_const(c)) }
+            for from arr.init let c {
+                vals.append(emit_private_const(c))
+            }
 
             em.line("const §{ty} §{ident}[§{len}] = { §{vals} };"(ty: msl_ty, ident: ident, len: len, vals: vals.join(", ")))
         }
@@ -151,7 +177,9 @@ fn emit_block(mut msl_writer.Emitter em, int block_id) → void ⇥ protocol.Emi
     em.depth ← em.depth + 1
     let body.Node blk ← em.node(block_id)
 
-    for from blk.children let stmt_id { emit_stmt(mut em, stmt_id) }
+    for from blk.children let stmt_id {
+        emit_stmt(mut em, stmt_id)
+    }
 
     em.depth ← em.depth - 1
 }
@@ -211,18 +239,32 @@ fn emit_stmt(mut msl_writer.Emitter em, int stmt_id) → void ⇥ protocol.EmitE
             em.flush_pre()
             em.line("v§{id} = §{val};"(id: stmt.var, val: val))
         }
-        case "Store" { emit_store(mut em, stmt) }
-        case "If" { emit_if(mut em, stmt) }
-        case "For" { emit_for(mut em, stmt) }
+        case "Store" {
+            emit_store(mut em, stmt)
+        }
+        case "If" {
+            emit_if(mut em, stmt)
+        }
+        case "For" {
+            emit_for(mut em, stmt)
+        }
         case "Loop" {
             em.line("while (true) {")
             emit_block(mut em, stmt.children[0])
             em.line("}")
         }
-        case "Break" { em.line("break;") }
-        case "Return" { em.line("return;") }
-        case "Fault" { emit_fault_stmt(mut em, stmt) }
-        default { throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← stmt.kind, message ← "metal printer: statement `§` is not implemented yet"(stmt.kind) } }
+        case "Break" {
+            em.line("break;")
+        }
+        case "Return" {
+            em.line("return;")
+        }
+        case "Fault" {
+            emit_fault_stmt(mut em, stmt)
+        }
+        default {
+            throw protocol.not_yet(stmt.kind, "metal printer: statement `§` is not implemented yet"(stmt.kind))
+        }
     }
 }
 
@@ -231,10 +273,12 @@ fn decode_stage_body(sexp.Tree tree, program.Stage stage, int max_nodes, int max
     let list<int> empty_roots ← empty
     mut _ decoded ← body.Body { nodes ← empty_nodes, roots ← empty_roots, folds ← empty, scans ← empty, frags ← empty, epilogues ← empty, matmuls ← empty, atomics ← empty }
 
-    do { decoded ← body_decode.decode(tree, stage.work.body, body.Limits { nodes ← max_nodes, depth ← max_depth }) }
+    do {
+        decoded ← body_decode.decode(tree, stage.work.body, body.Limits { nodes ← max_nodes, depth ← max_depth })
+    }
     catch err {
         let _ ? ← err
-        throw variant Refusal { category ← "kir", issue ← "metal_body_decode", shape ← stage.work.name, message ← "failed to decode KIR kernel body" }
+        throw protocol.refusal("kir", "metal_body_decode", stage.work.name, "failed to decode KIR kernel body")
     }
 
     return decoded
@@ -243,7 +287,9 @@ fn decode_stage_body(sexp.Tree tree, program.Stage stage, int max_nodes, int max
 fn kernel_signature(string entry_name, list<string> kernel_params) → string {
     mut list<string> params ← empty
 
-    for from kernel_params let p { params.append("    §"(p)) }
+    for from kernel_params let p {
+        params.append("    §"(p))
+    }
 
     params.append("    uint3 kir_tid [[thread_position_in_threadgroup]]")
     params.append("    uint3 kir_gid [[threadgroup_position_in_grid]]")
@@ -251,13 +297,13 @@ fn kernel_signature(string entry_name, list<string> kernel_params) → string {
     return "kernel void §{entry}(\n§{params})\n{"(entry: entry_name, params: params.join(",\n"))
 }
 
-@ public
+@ public {}
 fn emit_stage(program.Program prog, program.Stage stage, string entry_name, int max_nodes, int max_depth) → PrintedStage ⇥ protocol.EmitError {
     if stage.work.kind ≡ "Routine" {
-        throw variant Refusal { category ← "unsupported_routine", issue ← "metal_unsupported_routine", shape ← stage.work.routine_op.kind, message ← "metal printer: routine stage `§{name}` (§{op}) is not supported on Metal"(name: stage.work.name, op: stage.work.routine_op.kind) }
+        throw protocol.refusal("unsupported_routine", "metal_unsupported_routine", stage.work.routine_op.kind, "metal printer: routine stage `§{name}` (§{op}) is not supported on Metal"(name: stage.work.name, op: stage.work.routine_op.kind))
     }
 
-    require stage.work.shared_arrays.length() ≡ 0 throw variant Refusal { category ← "not_yet", issue ← "metal_not_yet", shape ← "SharedArray", message ← "metal printer: shared arrays are not implemented yet" }
+    require stage.work.shared_arrays.length() ≡ 0 throw protocol.not_yet("SharedArray", "metal printer: shared arrays are not implemented yet")
     let body.Body decoded ← decode_stage_body(prog.tree, stage, max_nodes, max_depth)
     let msl_bindings.StageSchema schema ← msl_bindings.decode_stage_schema(prog, stage)
     let msl_typing.StageAnalysis typing ← msl_typing.analyze_stage(prog.tree, schema, decoded)
@@ -265,11 +311,15 @@ fn emit_stage(program.Program prog, program.Stage stage, string entry_name, int 
     mut msl_writer.Emitter em ← msl_writer.new_emitter(prog.tree, decoded, ctx, typing)
     em.lines.append(kernel_signature(entry_name, ctx.kernel_params))
 
-    if prog.determinism ≡ "Deterministic" { em.line("#pragma clang fp contract(off)") }
+    if prog.determinism ≡ "Deterministic" {
+        em.line("#pragma clang fp contract(off)")
+    }
 
     emit_private_arrays(mut em, stage.work.private_arrays)
 
-    for from decoded.roots let stmt_id { emit_stmt(mut em, stmt_id) }
+    for from decoded.roots let stmt_id {
+        emit_stmt(mut em, stmt_id)
+    }
 
     em.lines.append("}\n")
     let _ spec ← record.StageSpec { entry ← entry_name, bindings ← ctx.bindings, no_buffer_reads ← checker.stage_has_no_buffer_reads(decoded) }
