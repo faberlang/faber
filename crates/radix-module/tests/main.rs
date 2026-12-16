@@ -50,6 +50,8 @@ mod optional_nested_shared_clif_test;
 #[cfg(feature = "hir-faber")]
 mod common_style_test;
 #[cfg(feature = "hir-faber")]
+mod format_norma_invariants_test;
+#[cfg(feature = "hir-faber")]
 mod open_and_direct_call_test;
 #[cfg(feature = "hir-faber")]
 mod preserve_surface;

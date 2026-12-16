@@ -294,6 +294,7 @@ fn witness_bitflags_keep_every_flag_bit_independent() {
         ModuleDefFlags::SELF_DEF,
         ModuleDefFlags::VARIANT_DEF,
         ModuleDefFlags::IMPORTED_VARIANT_UNION_PATH,
+        ModuleDefFlags::BARE_IMPORTED_VARIANT_SAFE,
     ];
     for mask in 0u8..(1u8 << mod_bits.len()) {
         let mut flags = ModuleDefFlags::default();

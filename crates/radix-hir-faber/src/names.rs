@@ -106,6 +106,71 @@ impl super::FaberCodegen<'_> {
         )
     }
 
+    /// Resolve the emitted spelling for a local or imported union/enum variant reference.
+    ///
+    /// Precedence:
+    /// 1. Authored qualified path witness (`authored_variant_spellings`), projecting builtin
+    ///    fault-family heads through `surface`.
+    /// 2. Ambiguous local variant qualifier (`Union.VARIANT`).
+    /// 3. Unambiguous bare imported variant terminal name (`VARIANT`) when the source wrote
+    ///    it bare (no qualified witness recorded) and it is safe in this module.
+    /// 4. Required three-part imported union path (`ns.Union.VARIANT`) in pattern position.
+    /// 5. Installed imported or local definition spelling (`name_for_def_imported`).
+    pub(super) fn resolve_variant_spelling_for(
+        &self,
+        def_id: DefId,
+        is_pattern: bool,
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &impl crate::surface::KeywordSurface,
+    ) -> String {
+        self.presentation
+            .decls
+            .authored_variant_spellings
+            .get(&def_id)
+            .and_then(|spelling| {
+                self.localize_fault_variant_path(spelling, names, surface)
+                    .or_else(|| Some(spelling.clone()))
+            })
+            .or_else(|| {
+                self.module_defs
+                    .qualified_local_variants
+                    .get(&def_id)
+                    .cloned()
+            })
+            .or_else(|| {
+                self.module_defs
+                    .is_bare_imported_variant_safe(def_id)
+                    .then(|| {
+                        self.bare_imported_variant_spelling(def_id)
+                            .map(str::to_owned)
+                    })
+                    .flatten()
+            })
+            .or_else(|| {
+                (is_pattern && self.module_defs.needs_imported_variant_union_path(def_id))
+                    .then(|| {
+                        self.imported
+                            .patterns
+                            .get(&def_id)
+                            .cloned()
+                            .unwrap_or_default()
+                    })
+                    .filter(|spelling| !spelling.is_empty())
+            })
+            .unwrap_or_else(|| self.name_for_def_imported(def_id, names))
+    }
+
+    /// Bare terminal variant name (`VARIANT`) extracted from the target-projected imported
+    /// spelling for `def_id`.
+    fn bare_imported_variant_spelling(&self, def_id: DefId) -> Option<&str> {
+        let spelling = self
+            .imported
+            .defs
+            .get(&def_id)
+            .or_else(|| self.imported.patterns.get(&def_id))?;
+        spelling.rsplit('.').next().filter(|s| !s.is_empty())
+    }
+
     /// Spelling for a resolved reference that may be imported: imported
     /// nominals and union variants carry their qualified source spelling
     /// (`base.Vector3`, `manifestum.Cognita`) from the import contract, since
