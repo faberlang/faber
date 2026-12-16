@@ -344,36 +344,24 @@ pub(crate) fn emit(
     package: bool,
     emit_library: bool,
 ) -> Result<(), Failure> {
-    if emit_library && (canonical_external_target(target) != "stablehlo" || package) {
-        return Err(Failure::new(
-            faber_cli::exit_status::USAGE,
-            "--library is not supported for this target",
-        ));
-    }
-    let rational = preflight_external_input(
-        canonical_external_target(target),
-        input,
-        stdin,
-        library_home,
-        emit_library,
-    )?;
-    emit_with_mode_checked(
-        target,
-        input,
-        stdin,
-        output,
-        None,
-        package,
-        library_home,
-        rational,
-        Tier::preparation_available,
-        &|tier, request| {
-            let selected = TierInput {
-                emit_library,
-                ..*request
-            };
-            spawn_prepare(tier, &selected, library_home, target == "rust")
+    let canonical = canonical_external_target(target);
+    let air_library = emit_library && canonical == "stablehlo" && !package;
+    let rational = preflight_external_input(canonical, input, stdin, library_home, air_library)?;
+    emit_with_options(
+        EmitRequest {
+            target,
+            input,
+            stdin,
+            output,
+            build_dir: None,
+            cache: false,
+            package,
+            emit_library,
+            library_home,
+            rational,
         },
+        Tier::preparation_available,
+        &|tier, request| spawn_prepare(tier, request, library_home, target == "rust"),
     )
 }
 
@@ -423,6 +411,7 @@ pub(crate) fn emit_cache(
             build_dir: None,
             cache: true,
             package: false,
+            emit_library: false,
             library_home,
             rational,
         },
@@ -447,6 +436,7 @@ pub(crate) fn emit_cache_with(
             build_dir: None,
             cache: true,
             package: false,
+            emit_library: false,
             library_home: None,
             rational: None,
         },
@@ -463,6 +453,7 @@ struct EmitRequest<'a> {
     build_dir: Option<&'a Path>,
     cache: bool,
     package: bool,
+    emit_library: bool,
     library_home: Option<&'a Path>,
     rational: Option<radix_codegen_shared::CodegenError>,
 }
@@ -668,6 +659,7 @@ fn emit_with_mode(
     )
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn emit_with_mode_checked(
     target: &str,
@@ -690,6 +682,7 @@ fn emit_with_mode_checked(
             build_dir,
             cache: false,
             package,
+            emit_library: false,
             library_home,
             rational,
         },
@@ -801,6 +794,7 @@ fn emit_with_artifact(
         build_dir,
         cache,
         package,
+        emit_library,
         library_home,
         rational,
     } = request;
@@ -808,6 +802,15 @@ fn emit_with_artifact(
     let path = discover(target)
         .map_err(|message| Failure::new(faber_cli::exit_status::UNAVAILABLE, message))?;
     let caps = capabilities(&path, target)?;
+    if emit_library
+        && !(caps.supports_emit_library && build_dir.is_none())
+        && !(caps.standalone_air && !package)
+    {
+        return Err(Failure::new(
+            faber_cli::exit_status::USAGE,
+            "--library is not supported for this target",
+        ));
+    }
     let extension = caps.check_dispatch(package, build_dir.is_some(), tier_available)?;
     if runnable {
         caps.check_host_run(package, tier_available)?;
@@ -986,7 +989,7 @@ fn emit_with_artifact(
                 input,
                 stdin,
                 standalone_air: request.tier == Tier::Air && caps.standalone_air,
-                emit_library: false,
+                emit_library: emit_library && request.tier == Tier::Air && caps.standalone_air,
                 host_float_widen: request.tier == Tier::Hir && caps.host_float_widen,
                 omit_mir_edge_guard: request.tier == Tier::Mir && caps.omit_mir_edge_guard(),
                 mir_arena: request.tier == Tier::Mir
@@ -1068,6 +1071,9 @@ fn emit_with_artifact(
     let files = package && build_dir.is_some() && caps.package_files_v1;
     let verb = if files { "build-files" } else { verb };
     command.arg(verb);
+    if emit_library && caps.supports_emit_library && build_dir.is_none() {
+        command.arg("--library");
+    }
     if let Some(transport) = &package_transport {
         command.arg(transport.path());
     }
@@ -1527,6 +1533,7 @@ fn external_build(
             build_dir: Some(dir),
             cache: false,
             package,
+            emit_library: false,
             library_home,
             rational,
         },
