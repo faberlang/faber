@@ -1,0 +1,22 @@
+[package]
+name = "radix-device-cuda"
+version = "0.1.0"
+edition = "2024"
+description = "CUDA Driver API device runtime behind radix-device-core's DeviceRuntime"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# The in-process CUDA lane. The driver library (`libcuda`) is dynamically loaded
+# at run time through `radix_device_core::dylib`, so the crate builds on every
+# platform and needs no CUDA toolkit; a machine without a driver fails closed at discovery.
+[lints]
+workspace = true
+
+[dependencies]
+radix-device-core = { path = "../radix-device-core" }
+
+[dev-dependencies]
+radix-lexer = { path = "../radix-lexer" }
+radix-mir = { path = "../radix-mir" }
+radix-mir-values = { path = "../radix-mir-values" }
+serde_json = "1"

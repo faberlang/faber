@@ -226,7 +226,7 @@ fn emitter_rows(emitter_dirs: &[PathBuf]) -> Vec<DoctorPluginRow> {
         .collect()
 }
 
-/// Build sorted device runtime plugin availability rows for common backends plus any extras.
+/// Build sorted device runtime availability rows for common backends plus any installed extras.
 fn device_rows(device_dirs: &[PathBuf]) -> Vec<DoctorPluginRow> {
     let mut names = BTreeSet::new();
     for name in common_device_plugins() {
@@ -239,13 +239,18 @@ fn device_rows(device_dirs: &[PathBuf]) -> Vec<DoctorPluginRow> {
         .into_iter()
         .map(|name| {
             let path = device_plugin::find_exact_device_plugin_in(device_dirs, &name);
+            let availability = if path.is_some() {
+                "installed"
+            } else if cfg!(feature = "device-runtime")
+                && common_device_plugins().contains(&name.as_str())
+            {
+                "built-in"
+            } else {
+                "not-found"
+            };
             DoctorPluginRow {
                 name,
-                availability: if path.is_some() {
-                    "installed"
-                } else {
-                    "not-found"
-                },
+                availability,
                 path,
             }
         })
@@ -295,8 +300,10 @@ fn collect_doctor_warnings(
         ));
     }
 
-    let any_device_installed = devices.iter().any(|row| row.availability == "installed");
-    if !any_device_installed {
+    let any_device_available = devices
+        .iter()
+        .any(|row| matches!(row.availability, "installed" | "built-in"));
+    if !any_device_available {
         warnings.push(
             "no device runtime plugin installed (`faber-device-runtime` or platform `faber-device-<backend>` in ~/.faber/devices or PATH); install with `faber library install @faberlang/faber-device-runtime`"
                 .to_owned(),

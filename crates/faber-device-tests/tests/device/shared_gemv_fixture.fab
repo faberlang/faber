@@ -1,0 +1,57 @@
+# Unequal row tiles and a K % 4 tail, compared with separate glyph launches.
+
+@ public
+kernel fill<size N, size K>(mut tf32[N, K] w) → void {
+    for from w at [r, c] thread lane let old {
+        w[[r, c]] ← ((r * 7 + c * 3) % 11 ↦ f32) * 0.1 - 0.5
+    }
+}
+
+@ public
+kernel project<size N, size K>(tf32[N, K] w, tf32[K] x, mut tf32[N] y) → void {
+    y ⇇ w ⋅ x
+}
+
+@ public
+kernel shared(mut tf32[9] y, tf32[9, 7] a, tf32[7] x, mut tf32[3] z, tf32[3, 7] b) → void {
+    y ⇇ a ⋅ x
+    z ⇇ b ⋅ x
+}
+
+main {
+    mut tf32[9, 7] a ← empty
+    mut tf32[3, 7] b ← empty
+    fill(mut a)
+    fill(mut b)
+    let tf32[7] x ← [0.1, -0.2, 0.3, -0.4, 0.5, -0.6, 0.7] ↦ tensor<f32, [7]>
+    mut tf32[9] y ← empty
+    mut tf32[3] z ← empty
+    mut tf32[9] separate_y ← empty
+    mut tf32[3] separate_z ← empty
+    shared(mut y, a, x, mut z, b)
+    project(a, x, mut separate_y)
+    project(b, x, mut separate_z)
+    mut int misses ← 0
+
+    for from y at [i] let value {
+        let f32 reference ← separate_y[[i]]
+        let f32 difference ← value - reference
+        let f32 tolerance ← 0.00001 + 0.0001 * reference.abs()
+
+        if ¬ (difference ≽ -tolerance and difference ≼ tolerance) {
+            misses ← misses + 1
+        }
+    }
+
+    for from z at [i] let value {
+        let f32 reference ← separate_z[[i]]
+        let f32 difference ← value - reference
+        let f32 tolerance ← 0.00001 + 0.0001 * reference.abs()
+
+        if ¬ (difference ≽ -tolerance and difference ≼ tolerance) {
+            misses ← misses + 1
+        }
+    }
+
+    print misses
+}

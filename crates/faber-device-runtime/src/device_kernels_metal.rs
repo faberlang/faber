@@ -1,0 +1,506 @@
+//! Print already-lowered Metal programs through the installed Metal plugin.
+use radix_kir::printer::{Artifact, PrintError, Printed, PrintedStage, RefusalClass};
+use radix_kir::{DispatchRecord, Program, Target, TargetKind};
+use serde::Deserialize;
+use std::collections::BTreeSet;
+
+#[allow(dead_code, unused_imports)]
+mod protocol {
+    use std::io::Write;
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+
+    pub(crate) use faber_emitter_protocol::{Tier, capabilities, discover, parse_refusals};
+
+    pub(super) enum Mode<'a> {
+        ProgramJson { taken: &'a [String] },
+        ModuleJson,
+    }
+
+    #[derive(Debug)]
+    pub(super) struct StructuredRefusal {
+        pub(super) category: String,
+        pub(super) issue: Option<String>,
+        pub(super) shape: Option<String>,
+        pub(super) message: String,
+    }
+
+    #[derive(Debug)]
+    pub(super) enum InvokeError {
+        Refusal(StructuredRefusal),
+        MissingPlugin(String),
+        Other(String),
+    }
+
+    fn has_malformed_refusal(stderr: &str) -> bool {
+        stderr.lines().any(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                return false;
+            }
+            let (parsed, _) = parse_refusals(trimmed);
+            if !parsed.is_empty() {
+                return false;
+            }
+            serde_json::from_str::<serde_json::Value>(trimmed)
+                .ok()
+                .is_some_and(|value| match value.get("kind") {
+                    Some(kind) => match kind.as_str() {
+                        Some(kind) => {
+                            kind.is_empty() || matches!(kind, "refusal" | "target_refusal")
+                        }
+                        None => value.get("category").is_some() && value.get("message").is_some(),
+                    },
+                    None => value.get("category").is_some() && value.get("message").is_some(),
+                })
+        })
+    }
+
+    pub fn invoke(profile: &str, document: String, mode: Mode<'_>) -> Result<String, InvokeError> {
+        #[cfg(feature = "test-device")]
+        if super::replay::active() {
+            return invoke_at(&super::replay::path(), profile, document, mode);
+        }
+        let path = discover("metal").map_err(InvokeError::MissingPlugin)?;
+        invoke_at(&path, profile, document, mode)
+    }
+
+    pub fn invoke_at(
+        path: &Path,
+        profile: &str,
+        document: String,
+        mode: Mode<'_>,
+    ) -> Result<String, InvokeError> {
+        let caps = capabilities(path, "metal").map_err(|e| InvokeError::Other(e.to_string()))?;
+        if caps.input_tiers.len() != 1
+            || caps.input_tiers[0].tier != Tier::Kir
+            || caps.kir_profile() != Some("metal")
+            || !matches!(profile, "metal" | "metal4")
+        {
+            return Err(InvokeError::Other(format!(
+                "Metal emitter requires an incompatible KIR tier or profile for {profile}"
+            )));
+        }
+        let mut cmd = Command::new(path);
+        cmd.arg("emit");
+        match mode {
+            Mode::ProgramJson { taken } => {
+                cmd.arg("--json");
+                for entry in taken {
+                    cmd.args(["--taken", entry]);
+                }
+            }
+            Mode::ModuleJson => {
+                cmd.args(["--module", "--json"]);
+            }
+        }
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| InvokeError::Other(e.to_string()))?;
+        let mut pipe = child
+            .stdin
+            .take()
+            .ok_or_else(|| InvokeError::Other("Metal emitter stdin unavailable".to_owned()))?;
+        let writer = std::thread::spawn(move || pipe.write_all(document.as_bytes()));
+        let output = child.wait_with_output();
+        let written = writer
+            .join()
+            .map_err(|_| InvokeError::Other("Metal emitter stdin writer panicked".to_owned()))?;
+        let output = output.map_err(|e| InvokeError::Other(e.to_string()))?;
+        let stderr_text = String::from_utf8_lossy(&output.stderr);
+        let (refusals, _) = parse_refusals(&stderr_text);
+        if let Some(refusal) = refusals.into_iter().next() {
+            return Err(InvokeError::Refusal(StructuredRefusal {
+                category: refusal.category,
+                issue: refusal.issue.as_str().map(str::to_owned),
+                shape: refusal.shape,
+                message: refusal.message,
+            }));
+        }
+        if has_malformed_refusal(&stderr_text) || !output.status.success() {
+            return Err(InvokeError::Other(format!(
+                "Metal emitter refused KIR ({}): {stderr_text}",
+                output.status
+            )));
+        }
+        written.map_err(|e| InvokeError::Other(e.to_string()))?;
+        String::from_utf8(output.stdout).map_err(|e| InvokeError::Other(e.to_string()))
+    }
+}
+
+#[allow(dead_code)]
+pub fn installed() -> bool {
+    #[cfg(feature = "test-device")]
+    if replay::active() {
+        return true;
+    }
+    protocol::discover("metal").is_ok()
+}
+
+#[derive(Deserialize)]
+struct ProgramResponse {
+    msl: String,
+    dispatch: DispatchRecord,
+}
+
+#[derive(Deserialize)]
+struct ModuleProgramResponse {
+    isolated_msl: String,
+    dispatch: DispatchRecord,
+    entries: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct ModuleResponse {
+    msl: String,
+    entries: Vec<String>,
+    programs: Vec<ModuleProgramResponse>,
+}
+
+#[allow(dead_code)]
+pub struct EmittedMetalProgram {
+    pub isolated_msl: String,
+    pub dispatch: DispatchRecord,
+    pub entries: Vec<String>,
+}
+
+#[allow(dead_code)]
+pub struct EmittedMetalModule {
+    pub msl: String,
+    pub entries: Vec<String>,
+    pub programs: Vec<EmittedMetalProgram>,
+}
+
+fn refusal_to_print_error(
+    program: &Program,
+    target: &Target,
+    error: protocol::InvokeError,
+) -> PrintError {
+    match error {
+        protocol::InvokeError::MissingPlugin(message) => PrintError::not_yet(message, "metal"),
+        protocol::InvokeError::Other(message) => PrintError::internal(message, "metal"),
+        protocol::InvokeError::Refusal(refusal) => match refusal.category.as_str() {
+            "not_yet" => {
+                let feature = refusal
+                    .shape
+                    .filter(|shape| !shape.is_empty())
+                    .unwrap_or(refusal.message);
+                let issue = refusal.issue.unwrap_or_else(|| "metal_not_yet".to_owned());
+                PrintError::NotImplemented {
+                    feature,
+                    printer: "metal",
+                    issue,
+                    class: RefusalClass::NotYet,
+                }
+            }
+            "unsupported" => {
+                if refusal.issue.as_deref() == Some("msl_capability_refused") {
+                    let missing = radix_kir::capability::report(program, target);
+                    if !missing.is_supported() {
+                        return PrintError::Refused { missing };
+                    }
+                }
+                let feature = refusal
+                    .shape
+                    .filter(|shape| !shape.is_empty())
+                    .unwrap_or(refusal.message);
+                let issue = refusal
+                    .issue
+                    .unwrap_or_else(|| "metal_unsupported".to_owned());
+                PrintError::NotImplemented {
+                    feature,
+                    printer: "metal",
+                    issue,
+                    class: RefusalClass::Impossible,
+                }
+            }
+            _ => {
+                let feature = if refusal.message.is_empty() {
+                    refusal
+                        .shape
+                        .unwrap_or_else(|| "Metal emitter failure".to_owned())
+                } else {
+                    refusal.message
+                };
+                let issue = refusal
+                    .issue
+                    .unwrap_or_else(|| "metal_unsupported".to_owned());
+                PrintError::NotImplemented {
+                    feature,
+                    printer: "metal",
+                    issue,
+                    class: RefusalClass::Internal,
+                }
+            }
+        },
+    }
+}
+
+fn scan_msl_entries(msl: &str) -> Result<BTreeSet<String>, String> {
+    let mut actual = BTreeSet::new();
+    let mut input = msl;
+    // State machine over non-comment, non-string tokens:
+    // 0 = idle, 1 = saw `kernel`, 2 = saw `kernel void`, 3 = saw `kernel void <ident>`
+    let mut state = 0u8;
+    let mut candidate = String::new();
+    while !input.is_empty() {
+        if let Some(line) = input.strip_prefix("//") {
+            input = line.split_once('\n').map_or("", |(_, rest)| rest);
+        } else if let Some(block) = input.strip_prefix("/*") {
+            input = block
+                .split_once("*/")
+                .ok_or("unterminated Metal block comment")?
+                .1;
+        } else if let Some(string) = input.strip_prefix('"') {
+            let mut escaped = false;
+            let end = string
+                .char_indices()
+                .find(|(_, c)| {
+                    let closes = *c == '"' && !escaped;
+                    escaped = *c == '\\' && !escaped;
+                    closes
+                })
+                .ok_or("unterminated Metal string literal")?
+                .0;
+            input = &string[end + 1..];
+            state = 0;
+        } else if let Some(ch) = input.chars().next() {
+            if ch.is_whitespace() {
+                input = &input[ch.len_utf8()..];
+            } else if ch.is_ascii_alphabetic() || ch == '_' {
+                let end = input
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .unwrap_or(input.len());
+                let (token, rest) = input.split_at(end);
+                match state {
+                    0 if token == "kernel" => state = 1,
+                    1 if token == "void" => state = 2,
+                    2 => {
+                        candidate.clear();
+                        candidate.push_str(token);
+                        state = 3;
+                    }
+                    _ => state = u8::from(token == "kernel"),
+                }
+                input = rest;
+            } else {
+                if state == 3 && ch == '(' && !actual.insert(candidate.clone()) {
+                    return Err(format!("duplicate Metal kernel entry `{candidate}`"));
+                }
+                state = 0;
+                input = &input[ch.len_utf8()..];
+            }
+        }
+    }
+    Ok(actual)
+}
+
+fn validate_msl_entries(expected: &BTreeSet<&str>, msl: &str) -> Result<(), String> {
+    let actual = scan_msl_entries(msl)?;
+    let expected_owned: BTreeSet<String> = expected.iter().map(|s| (*s).to_owned()).collect();
+    if actual != expected_owned {
+        return Err(format!(
+            "Metal emitter entries disagree with dispatch stages: expected {expected_owned:?}, received {actual:?}"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_dispatch_entries(dispatch: &DispatchRecord, msl: &str) -> Result<(), String> {
+    let mut expected = BTreeSet::new();
+    for stage in &dispatch.stages {
+        if !expected.insert(stage.entry.as_str()) {
+            return Err(format!("duplicate Metal dispatch entry `{}`", stage.entry));
+        }
+    }
+    validate_msl_entries(&expected, msl)
+}
+
+fn build_printed(
+    program: &Program,
+    artifact: Artifact,
+    dispatch: &DispatchRecord,
+) -> Result<Printed, PrintError> {
+    let printed = Printed {
+        artifact,
+        stages: dispatch
+            .stages
+            .iter()
+            .map(|stage| PrintedStage {
+                entry: stage.entry.clone(),
+                launch: stage.launch.clone(),
+                bindings: stage.bindings.clone(),
+            })
+            .collect(),
+        extent_map: dispatch.extent_map.clone(),
+        scratch: dispatch.scratch.clone(),
+    };
+    let checked = DispatchRecord::new(program, &printed)
+        .map_err(|error| PrintError::internal(error.to_string(), "metal"))?;
+    if checked != *dispatch {
+        return Err(PrintError::internal(
+            "Metal emitter dispatch record differs from lowered KIR",
+            "metal",
+        ));
+    }
+    Ok(printed)
+}
+
+/// Print one Metal KIR program with no prior reserved entries.
+#[allow(dead_code)]
+pub fn print(program: &Program, target: &Target) -> Result<Printed, PrintError> {
+    print_with_taken(program, target, &[])
+}
+
+/// Print one Metal KIR program, disambiguating stage entries against `taken`.
+#[allow(dead_code)]
+pub fn print_with_taken(
+    program: &Program,
+    target: &Target,
+    taken: &[String],
+) -> Result<Printed, PrintError> {
+    radix_kir::printer::admit(program, target, TargetKind::Metal, "metal")?;
+    let doc = radix_kir::program_codec::encode_program(program, target)
+        .map_err(|error| PrintError::internal(error.to_string(), "metal"))?;
+    let text = protocol::invoke(
+        &target.id.0,
+        format!("+++ sexp kir\n{doc}\n"),
+        protocol::Mode::ProgramJson { taken },
+    )
+    .map_err(|error| refusal_to_print_error(program, target, error))?;
+    let [reply]: [ProgramResponse; 1] = serde_json::from_str(&text).map_err(|error| {
+        PrintError::internal(
+            format!("invalid Metal emitter dispatch response: {error}"),
+            "metal",
+        )
+    })?;
+    validate_dispatch_entries(&reply.dispatch, &reply.msl)
+        .map_err(|error| PrintError::internal(error, "metal"))?;
+    build_printed(program, Artifact::Text(reply.msl), &reply.dispatch)
+}
+
+/// Emit a batched Metal library holding all `items` in one combined MSL source
+/// plus per-program dispatch records and isolated per-program libraries.
+#[allow(dead_code)]
+pub fn emit_module(items: &[(Program, Target)]) -> Result<EmittedMetalModule, PrintError> {
+    let Some((first_program, first_target)) = items.first() else {
+        return Err(PrintError::internal(
+            "Metal module batch requires at least one program",
+            "metal",
+        ));
+    };
+    for (program, target) in items {
+        radix_kir::printer::admit(program, target, TargetKind::Metal, "metal")?;
+    }
+    let doc = radix_kir::program_codec::encode_programs(items)
+        .map_err(|error| PrintError::internal(error.to_string(), "metal"))?;
+    let text = protocol::invoke(
+        &first_target.id.0,
+        format!("+++ sexp kir\n{doc}\n"),
+        protocol::Mode::ModuleJson,
+    )
+    .map_err(|error| refusal_to_print_error(first_program, first_target, error))?;
+    let reply: ModuleResponse = serde_json::from_str(&text).map_err(|error| {
+        PrintError::internal(
+            format!("invalid Metal emitter module response: {error}"),
+            "metal",
+        )
+    })?;
+    if reply.programs.len() != items.len() {
+        return Err(PrintError::internal(
+            format!(
+                "Metal emitter module response returned {} programs, expected {}",
+                reply.programs.len(),
+                items.len()
+            ),
+            "metal",
+        ));
+    }
+    let mut expected_all = BTreeSet::new();
+    let mut programs = Vec::with_capacity(items.len());
+    for ((program, _), item) in items.iter().zip(reply.programs) {
+        validate_dispatch_entries(&item.dispatch, &item.isolated_msl)
+            .map_err(|error| PrintError::internal(error, "metal"))?;
+        let dispatch_entries: Vec<String> = item
+            .dispatch
+            .stages
+            .iter()
+            .map(|stage| stage.entry.clone())
+            .collect();
+        if item.entries != dispatch_entries {
+            return Err(PrintError::internal(
+                "Metal emitter module item entries disagree with dispatch stages",
+                "metal",
+            ));
+        }
+        build_printed(
+            program,
+            Artifact::Text(item.isolated_msl.clone()),
+            &item.dispatch,
+        )?;
+        for entry in &item.entries {
+            if !expected_all.insert(entry.clone()) {
+                return Err(PrintError::internal(
+                    format!("duplicate Metal module entry `{entry}`"),
+                    "metal",
+                ));
+            }
+        }
+        programs.push(EmittedMetalProgram {
+            isolated_msl: item.isolated_msl,
+            dispatch: item.dispatch,
+            entries: item.entries,
+        });
+    }
+    let expected_refs: BTreeSet<&str> = expected_all.iter().map(String::as_str).collect();
+    validate_msl_entries(&expected_refs, &reply.msl)
+        .map_err(|error| PrintError::internal(error, "metal"))?;
+    let reply_entry_set: BTreeSet<String> = reply.entries.iter().cloned().collect();
+    if reply.entries.len() != reply_entry_set.len() || reply_entry_set != expected_all {
+        return Err(PrintError::internal(
+            "Metal emitter module entry list disagrees with program stages",
+            "metal",
+        ));
+    }
+    Ok(EmittedMetalModule {
+        msl: reply.msl,
+        entries: reply.entries,
+        programs,
+    })
+}
+
+/// Test-only replay selector for recorded standalone Metal emitter replies.
+#[cfg(feature = "test-device")]
+pub mod replay {
+    use std::cell::Cell;
+    use std::path::{Path, PathBuf};
+
+    thread_local! { static REPLAY: Cell<bool> = const { Cell::new(false) }; }
+
+    pub fn active() -> bool {
+        REPLAY.get()
+    }
+
+    pub fn path() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/metal-emitter/faber-emit-metal")
+    }
+
+    pub struct Guard(bool);
+
+    pub fn enter() -> Guard {
+        Guard(REPLAY.replace(true))
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            REPLAY.set(self.0);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "device_kernels_metal_replay_test.rs"]
+mod replay_tests;

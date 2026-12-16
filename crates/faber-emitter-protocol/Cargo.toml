@@ -1,0 +1,28 @@
+[package]
+name = "faber-emitter-protocol"
+version = "1.38.0"
+edition = "2024"
+description = "Shared external emitter plugin protocol (faber-emit-*) for Faber"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+radix = { path = "../radix", default-features = false }
+radix-codegen-shared = { path = "../radix-codegen-shared" }
+radix-hir-fhir = { path = "../radix-hir-fhir" }
+radix-mir = { path = "../radix-mir" }
+radix-lir = { path = "../radix-lir", optional = true }
+radix-kir = { path = "../radix-kir", optional = true }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1"
+
+[features]
+default = []
+hir-fhir = ["radix/hir-fhir"]
+device = ["radix/device"]
+run = []
+lir = ["radix/lir", "dep:radix-lir"]
+kir = ["dep:radix-kir"]

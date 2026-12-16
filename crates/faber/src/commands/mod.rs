@@ -454,9 +454,18 @@ fn dispatch_debug_command(command: crate::cli::DebugCommand) {
     }
 }
 
-/// Inspect compiler artifacts through the external device runtime plugin.
-fn cmd_device_kernels(_args: &crate::cli::DeviceKernelsArgs) {
-    device_plugin::forward_to_device_plugin(None, &device_plugin::raw_cli_args());
+/// Inspect lowered device kernels in-tree (or via plugin when built without `device-runtime`).
+fn cmd_device_kernels(args: &crate::cli::DeviceKernelsArgs) {
+    #[cfg(all(feature = "run", feature = "device-runtime"))]
+    {
+        faber_cli::device_cli::commands::cmd_debug_device_kernels(args);
+        return;
+    }
+    #[cfg(not(all(feature = "run", feature = "device-runtime")))]
+    {
+        let _args = args;
+        device_plugin::forward_to_device_plugin(None, &device_plugin::raw_cli_args());
+    }
 }
 
 /// Refuse emit-only document spellings where an artifact target is required.
@@ -612,7 +621,15 @@ fn dispatch(command: Command) {
                 std::slice::from_ref(&args.input),
                 args.routing.package,
             );
-            #[cfg(feature = "mir-metal")]
+            #[cfg(all(feature = "mir-metal", feature = "run", feature = "device-runtime"))]
+            if target == Some(crate::cli::FaberCliTarget::MirMetal) {
+                faber_cli::device_cli::commands::cmd_build_metal_text(&args);
+                return;
+            }
+            #[cfg(all(
+                feature = "mir-metal",
+                not(all(feature = "run", feature = "device-runtime"))
+            ))]
             if target == Some(crate::cli::FaberCliTarget::MirMetal) {
                 device_plugin::forward_to_device_plugin(
                     Some("metal"),
@@ -691,11 +708,20 @@ fn dispatch(command: Command) {
         #[cfg(not(feature = "run"))]
         Command::Run(_) => exit_runner_feature_unavailable("run"),
         Command::Shell(args) => shell::cmd_shell_from_raw("faber shell", &args.raw),
-        Command::Worker(_) => {
-            device_plugin::forward_to_device_plugin(
-                Some("cluster"),
-                &device_plugin::raw_cli_args(),
-            );
+        Command::Worker(args) => {
+            #[cfg(all(feature = "run", feature = "device-runtime"))]
+            {
+                faber_cli::device_cli::commands::cmd_worker(&args);
+                return;
+            }
+            #[cfg(not(all(feature = "run", feature = "device-runtime")))]
+            {
+                let _args = args;
+                device_plugin::forward_to_device_plugin(
+                    Some("cluster"),
+                    &device_plugin::raw_cli_args(),
+                );
+            }
         }
         Command::Repl(_) => exit_interpreter_feature_unavailable("repl"),
         #[cfg(feature = "run")]
@@ -880,12 +906,26 @@ fn dispatch(command: Command) {
                     );
                     exit_status::exit_usage();
                 }
+                #[cfg(all(feature = "run", feature = "device-runtime"))]
+                {
+                    faber_cli::device_cli::commands::cmd_emit_ptx(&args, &diagnostic_policy);
+                    return;
+                }
+                #[cfg(not(all(feature = "run", feature = "device-runtime")))]
                 device_plugin::forward_to_device_plugin(
                     Some("cuda"),
                     &device_plugin::raw_cli_args(),
                 );
             }
-            #[cfg(feature = "mir-metal")]
+            #[cfg(all(feature = "mir-metal", feature = "run", feature = "device-runtime"))]
+            if target == crate::cli::FaberCliTarget::MirMetal {
+                faber_cli::device_cli::commands::cmd_emit_metal_text(&args, &diagnostic_policy);
+                return;
+            }
+            #[cfg(all(
+                feature = "mir-metal",
+                not(all(feature = "run", feature = "device-runtime"))
+            ))]
             if target == crate::cli::FaberCliTarget::MirMetal {
                 device_plugin::forward_to_device_plugin(
                     Some("metal"),
@@ -1295,15 +1335,23 @@ fn cmd_check(args: crate::cli::CheckArgs) {
         eprintln!("error: `check --device` needs a file or package path, not stdin");
         exit_status::exit_usage();
     }
-    if let Some(device) = args.device {
-        device_plugin::forward_to_device_plugin(
-            device_plugin::backend_name_for(device),
-            &device_plugin::raw_cli_args(),
-        );
+    #[cfg(all(feature = "run", feature = "device-runtime"))]
+    if args.device.is_some() || args.target == Some(crate::cli::FaberCliTarget::MirMetal) {
+        faber_cli::device_cli::commands::cmd_check_device(args);
+        return;
     }
-    #[cfg(feature = "mir-metal")]
-    if args.target == Some(crate::cli::FaberCliTarget::MirMetal) {
-        device_plugin::forward_to_device_plugin(Some("metal"), &device_plugin::raw_cli_args());
+    #[cfg(not(all(feature = "run", feature = "device-runtime")))]
+    {
+        if let Some(device) = args.device {
+            device_plugin::forward_to_device_plugin(
+                device_plugin::backend_name_for(device),
+                &device_plugin::raw_cli_args(),
+            );
+        }
+        #[cfg(feature = "mir-metal")]
+        if args.target == Some(crate::cli::FaberCliTarget::MirMetal) {
+            device_plugin::forward_to_device_plugin(Some("metal"), &device_plugin::raw_cli_args());
+        }
     }
     let kernel = package::KernelPolicy {
         device_mode: args.kernel.device_mode.to_compiler(),

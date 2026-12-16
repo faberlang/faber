@@ -1,0 +1,24 @@
+[package]
+name = "radix-device-metal"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+# The integration tests build as one binary (tests/main.rs declares every file
+# beside it as a module), so the crate is linked once for all of them.
+autotests = false
+
+[dependencies]
+radix-device-core = { path = "../radix-device-core" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+metal = "0.33"
+
+[dev-dependencies]
+radix-kir = { path = "../radix-kir" }
+# metal_return_forms compiles Faber source to MSL through the product path.
+radix-module = { path = "../radix-module", default-features = false, features = ["mir-metal", "test-support"] }
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

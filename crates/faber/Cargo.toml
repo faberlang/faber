@@ -85,6 +85,8 @@ handroll = { path = "../handroll" }
 radix-runtime-contract = { path = "../radix-runtime-contract" }
 # Shared native leaves (core-norma N2): plan-time `solum:*` classification.
 faber-leaf = { path = "../faber-leaf" }
+faber-emitter-protocol = { path = "../faber-emitter-protocol" }
+faber-device-runtime = { path = "../faber-device-runtime", default-features = false, optional = true }
 # `faber run --target clif-jit` runs the program in this process: the CLIF
 # runtime is linked as an rlib and its entry points are registered with the JIT
 # from an explicit table. `faber build --target clif` uses only its embedded archive.
@@ -117,8 +119,10 @@ radix-semantic = { path = "../radix-semantic" }
 radix-target = { path = "../radix-target" }
 
 [features]
-private-tests = []
+private-tests = ["faber-device-runtime?/private-tests"]
 default = ["run", "prebuilt-clif-runtime", "hir-faber", "hir-fhir"]
+device-runtime = ["dep:faber-device-runtime", "faber-device-runtime?/device-runtime"]
+test-device = ["device-runtime", "faber-device-runtime?/test-device"]
 # Embeds the host-target `runtime/clif` archive for `faber build --target clif`;
 # without a matching archive, that command refuses instead of building a fallback.
 prebuilt-clif-runtime = []
@@ -140,28 +144,26 @@ full-targets = [
 ]
 hir-faber = ["radix/hir-faber", "dep:radix-hir-faber"]
 # RP5: the FHIR writer half is cfg-gated on the façade's `hir-fhir`.
-hir-fhir = ["radix/hir-fhir"]
+hir-fhir = ["radix/hir-fhir", "faber-emitter-protocol/hir-fhir"]
 # RP5: the package-MIR/FMIR subset uses the façade's matching target feature.
 mir-fmir = ["radix/mir-fmir"]
-mir-metal = ["radix/mir-metal"]
+mir-metal = ["radix/mir-metal", "faber-device-runtime?/mir-metal"]
 # AMD through KIR: external `faber-emit-amd` plugin (LLVM IR + HSACO via clang/ld.lld).
-kir-amdgcn = ["device"]
+kir-amdgcn = ["device", "faber-device-runtime?/kir-amdgcn"]
 # AMD through the direct gfx942 mode of `faber-emit-amd`: the HSACO code object is the
 # printed artifact itself, so no LLVM IR is printed and no external toolchain runs.
 # An explicit opt-in that selects this producer for the AMDGCN target and never
 # falls back to `kir-amdgcn`.
-kir-amdgcn-direct = ["device"]
-mir-clif = ["radix/mir-clif", "dep:faber-host-clif", "dep:radix-kir-clif", "dep:radix-mir-clif"]
-# Feature-granularity axes (U8): `faber run` executes host programs on the Cranelift JIT
-# and hands off device/cluster execution to an external `faber-device-*` plugin; `faber test`
-# runs each host case on the JIT and hands off `--device cpu` to the device plugin.
-run = ["mir-clif", "mir-metal", "device", "dep:radix-mir-values", "dep:proba"]
-# The private KIR lowering crates; `device` implies it, and the
-# public export removes the feature together with the dependencies.
-kir = ["dep:radix-kir", "dep:radix-kir-lower"]
-device = ["radix/device", "kir"]
+kir-amdgcn-direct = ["device", "faber-device-runtime?/kir-amdgcn-direct"]
+mir-clif = ["radix/mir-clif", "dep:faber-host-clif", "dep:radix-kir-clif", "dep:radix-mir-clif", "faber-device-runtime?/mir-clif"]
+# Feature-granularity axes: `faber run` executes host, CPU, GPU, and cluster programs in-process
+# on the Cranelift JIT and in-tree `faber-device-runtime`; `faber test` runs host and CPU device
+# cases directly in-process.
+run = ["mir-clif", "mir-metal", "device", "device-runtime", "test-device", "faber-emitter-protocol/run", "faber-device-runtime?/run", "dep:radix-mir-values", "dep:proba"]
+kir = ["dep:radix-kir", "dep:radix-kir-lower", "faber-emitter-protocol/kir", "faber-device-runtime?/kir"]
+device = ["radix/device", "kir", "faber-emitter-protocol/device", "faber-device-runtime?/device"]
 # `faber emit --target lir`. Follows radix-lir-lower: MIR lane plus the LIR crates.
-lir = ["radix/lir"]
+lir = ["radix/lir", "faber-emitter-protocol/lir", "faber-device-runtime?/lir"]
 
 [lints.clippy]
 pedantic = { level = "deny", priority = -1 }

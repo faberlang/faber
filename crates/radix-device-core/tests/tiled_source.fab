@@ -1,0 +1,44 @@
+@ public
+kernel part<size WFlat, size B>(tensor<u32, [WFlat]> w_slab, mut tensor<f32, [B]> partials) unsafe → void {
+    for from partials at [b] thread lane {
+        let i32 bi ← b ↦ i32
+        let i32 tile ← bi / 32
+        let i32 r ← bi ∧ 31
+        mut u32 sum ← 0
+
+        for exclusive 64 let blk ↦ i32 {
+            let i32 idx ← tile * 4096 + blk * 64 + r
+            let i32 idx2 ← idx + 32
+            sum ← sum + w_slab[[idx]] + w_slab[[idx2]]
+        }
+
+        partials[[b]] ← sum ↦ f32
+    }
+}
+@ public
+kernel combine<size B, size Out>(tensor<f32, [B]> partials, mut tensor<f32, [Out]> output) unsafe → void {
+    for from output at [n] thread lane {
+        let i32 ni ← n ↦ i32
+        let i32 tile ← ni / 32
+        let i32 r ← ni ∧ 31
+        let i32 base ← tile * 512 + r
+        mut f32 sum ← 0.0
+
+        for exclusive 16 let kp ↦ i32 {
+            let i32 idx ← base + kp * 32
+            sum ← sum + partials[[idx]]
+        }
+
+        output[[n]] ← sum
+    }
+}
+main {
+    let size W ← 65536
+    let size B ← 512
+    let size O ← 32
+    let tensor<u32, [W]> w ← tu32[W] {}
+    mut tensor<f32, [B]> p ← tf32[B] {}
+    mut tensor<f32, [O]> o ← tf32[O] {}
+    part(w, mut p)
+    combine(p, mut o)
+}

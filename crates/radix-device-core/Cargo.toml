@@ -1,0 +1,39 @@
+[package]
+name = "radix-device-core"
+version = "0.84.0"
+edition = "2024"
+description = "Platform-neutral device runtime facade: coordinator identity/discovery/partition vocabulary, DeviceRuntime, DeviceRegistry"
+license = "MIT OR Apache-2.0"
+publish = false
+# The integration tests build as one binary (tests/main.rs declares every file
+# beside it as a module), so the crate is linked once for all of them.
+autotests = false
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_LibraryLoader"] }
+
+# `[dev-dependencies]` below exist solely for compiler-to-device integration tests.
+[dev-dependencies]
+radix-hir = { path = "../radix-hir" }
+radix-kir = { path = "../radix-kir" }
+radix-kir-lower = { path = "../radix-kir-lower" }
+radix-kir-oracle = { path = "../radix-kir-oracle" }
+radix-lexer = { path = "../radix-lexer" }
+radix-mir = { path = "../radix-mir" }
+radix-mir-lower = { path = "../radix-mir-lower" }
+radix-mir-values = { path = "../radix-mir-values" }
+radix-parser = { path = "../radix-parser" }
+radix-runtime-contract = { path = "../radix-runtime-contract" }
+radix-semantic = { path = "../radix-semantic" }
+radix-target = { path = "../radix-target" }
+radix-types = { path = "../radix-types" }
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"
+
+[lints]
+workspace = true

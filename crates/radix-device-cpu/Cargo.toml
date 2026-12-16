@@ -1,0 +1,17 @@
+[package]
+name = "radix-device-cpu"
+version = "0.84.0"
+edition = "2024"
+description = "CPU device runtime: a DeviceRuntime over byte buffers, a byte budget, a FIFO queue and an N-worker pool"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# std plus libc: no compiler crates, no faber dependency. The kernel engine is
+# a trait the later FMIR engine implements; libc carries the reduced worker
+# priority class (Utility QoS on macOS, nice + 10 on Linux).
+[dependencies]
+libc = "0.2"
+radix-device-core = { path = "../radix-device-core" }
+
+[lints]
+workspace = true

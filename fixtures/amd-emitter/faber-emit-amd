@@ -1,0 +1,8 @@
+#!/bin/sh
+for py in "$(command -v python3 2>/dev/null)" /usr/bin/python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+    if [ -n "$py" ] && [ -x "$py" ]; then
+        exec "$py" "$0.py" "$@"
+    fi
+done
+echo "python3 not found" >&2
+exit 127

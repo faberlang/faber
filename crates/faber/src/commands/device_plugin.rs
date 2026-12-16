@@ -1,3 +1,4 @@
+#![cfg_attr(feature = "device-runtime", allow(dead_code))]
 //! External plugin discovery helpers for `faber`.
 //!
 //! Resolves installed `faber-device-*` and `faber-emit-*` executables across standard search

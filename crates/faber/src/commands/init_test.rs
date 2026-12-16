@@ -72,7 +72,9 @@ fn init_hints_are_suppressed_when_norma_and_any_plugin_are_present() {
         init_environment_hints(Some(&libraries), &[emitters], &[devices.clone()]);
     assert!(hints_with_emitter.is_empty(), "{hints_with_emitter:?}");
 
-    write_executable(&devices, "faber-device-runtime");
-    let hints_with_device = init_environment_hints(Some(&libraries), &[], &[devices]);
-    assert!(hints_with_device.is_empty(), "{hints_with_device:?}");
+    if !cfg!(feature = "device-runtime") {
+        write_executable(&devices, "faber-device-runtime");
+        let hints_with_device = init_environment_hints(Some(&libraries), &[], &[devices]);
+        assert!(hints_with_device.is_empty(), "{hints_with_device:?}");
+    }
 }

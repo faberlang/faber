@@ -1,3 +1,4 @@
+#![cfg_attr(feature = "device-runtime", allow(dead_code, unused_imports))]
 //! Product orchestration for `faber test`: discovery, selection, JIT execution, and reporting.
 //!
 //! Available with the binary's `run` feature. The CLI supplies parsed options and a package path
@@ -113,6 +114,19 @@ pub(super) struct RunMetadata {
 /// adapter can resume a worker panic, and device-dispatcher opening is outside proba's runner
 /// unwind catcher; this entry point does not intercept either.
 pub(super) fn cmd_test(args: &TestArgs) {
+    #[cfg(feature = "device-runtime")]
+    {
+        faber_cli::device_cli::test_cmd::cmd_test(args);
+        return;
+    }
+    #[cfg(not(feature = "device-runtime"))]
+    {
+        cmd_test_host_only(args);
+    }
+}
+
+#[cfg(not(feature = "device-runtime"))]
+fn cmd_test_host_only(args: &TestArgs) {
     crate::commands::validate_diagnostic_args(&args.diagnostics);
     if let Some(name) = args.only_in.as_deref() {
         proba::set_solum_in_environment(name);
