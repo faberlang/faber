@@ -2416,3 +2416,40 @@ fn air_probe_distinguishes_available_disabled_and_unknown() {
         resolve_target_compatibility(&binary, &version, None, &Version::new(1, 35, 0), false);
     assert!(compat.check_schema("air", 7).is_err());
 }
+
+#[test]
+fn active_status_lines_match_two_space_column_twelve_alignment() {
+    let release = format_active_release_line("faber-1.38.0", false);
+    let release_same = format_active_release_line("faber-1.38.0", true);
+    let rolling = format_active_rolling_line("faber-edge", "faber-edge-ef77850abee1", false);
+    let rolling_same = format_active_rolling_line("faber-edge", "faber-edge-ef77850abee1", true);
+
+    assert_eq!(release, "  active:   faber-1.38.0");
+    assert_eq!(release_same, "  active:   faber-1.38.0 (already active)");
+    assert_eq!(rolling, "  active:   faber-edge -> faber-edge-ef77850abee1");
+    assert_eq!(
+        rolling_same,
+        "  active:   faber-edge -> faber-edge-ef77850abee1 (already active)"
+    );
+
+    // Every update status row indents two spaces and starts its value at column 12.
+    let progress = super::update_progress::format_progress_line(
+        1024,
+        Some(1024),
+        std::time::Duration::from_secs(1),
+        true,
+        0,
+    );
+    for (line, value_start) in [
+        (release.as_str(), "faber-1.38.0"),
+        (rolling.as_str(), "faber-edge"),
+        (progress.as_str(), "["),
+    ] {
+        assert!(line.starts_with("  "), "missing two-space indent: {line:?}");
+        assert_eq!(
+            line.find(value_start),
+            Some(12),
+            "value must start at column 12: {line:?}"
+        );
+    }
+}

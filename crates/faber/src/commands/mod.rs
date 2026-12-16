@@ -146,6 +146,10 @@ mod type_range_format_test;
 mod typed_zero_format_test;
 /// Release lookup, installation, version listing, and removal commands.
 pub(crate) mod update;
+mod update_progress;
+#[cfg(test)]
+#[path = "update_progress_test.rs"]
+mod update_progress_test;
 #[cfg(test)]
 #[path = "update_test.rs"]
 mod update_test;
