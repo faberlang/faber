@@ -797,7 +797,27 @@ pub fn fetch(
     headers: &[(String, String)],
     max_body: usize,
 ) -> Result<Fetched, LeafError> {
-    fetch_inner(url, headers, max_body, false)
+    fetch_inner(url, headers, max_body, false, None)
+}
+
+/// Perform a blocking GET like [`fetch`], reporting decoded response-body progress for the final
+/// 2xx response.
+///
+/// The callback receives `(received_bytes, total_bytes)`, where `total_bytes` is the parsed
+/// `Content-Length` when present and non-chunked, or `None` for chunked or EOF-delimited bodies.
+/// Redirect responses (`301`/`302`/`303`/`307`/`308`) and non-2xx responses do not invoke the
+/// callback.
+///
+/// # Errors
+///
+/// Returns the same [`LeafError`] failures as [`fetch`].
+pub fn fetch_with_progress(
+    url: &str,
+    headers: &[(String, String)],
+    max_body: usize,
+    on_progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<Fetched, LeafError> {
+    fetch_inner(url, headers, max_body, false, Some(on_progress))
 }
 
 /// Fetch over HTTPS only, including every redirect. Suitable for bearer credentials.
@@ -809,7 +829,7 @@ pub fn fetch_https(
     headers: &[(String, String)],
     max_body: usize,
 ) -> Result<Fetched, LeafError> {
-    fetch_inner(url, headers, max_body, true)
+    fetch_inner(url, headers, max_body, true, None)
 }
 
 fn fetch_inner(
@@ -817,6 +837,7 @@ fn fetch_inner(
     headers: &[(String, String)],
     max_body: usize,
     https_only: bool,
+    mut on_progress: Option<&mut dyn FnMut(u64, Option<u64>)>,
 ) -> Result<Fetched, LeafError> {
     const ROUTE: &str = "http:fetch";
     if https_only && !url.starts_with("https://") {
@@ -835,7 +856,18 @@ fn fetch_inner(
             body: Vec::new(),
         };
         let mut stream = send_request(&opener)?;
-        let parsed = read_http_message(&mut stream, max_body, true, true)?;
+        let hop_progress: Option<&mut dyn FnMut(u64, Option<u64>)> = match &mut on_progress {
+            Some(cb) => Some(&mut **cb),
+            None => None,
+        };
+        let parsed = read_http_message_pending_with_progress(
+            &mut stream,
+            max_body,
+            true,
+            true,
+            &mut Vec::new(),
+            hop_progress,
+        )?;
         if matches!(parsed.status, 301 | 302 | 303 | 307 | 308) {
             let location = parsed
                 .headers
@@ -1646,6 +1678,17 @@ fn read_http_message_pending(
     drain_body: bool,
     pending: &mut Vec<u8>,
 ) -> Result<ParsedMessage, LeafError> {
+    read_http_message_pending_with_progress(stream, max_body, response, drain_body, pending, None)
+}
+
+fn read_http_message_pending_with_progress(
+    stream: &mut impl Read,
+    max_body: usize,
+    response: bool,
+    drain_body: bool,
+    pending: &mut Vec<u8>,
+    on_progress: Option<&mut dyn FnMut(u64, Option<u64>)>,
+) -> Result<ParsedMessage, LeafError> {
     // A client reads a response on behalf of an `http:request*` call; a server
     // reads a request for `http:accept`. Every failure names its own side.
     let route = if response {
@@ -1768,10 +1811,15 @@ fn read_http_message_pending(
             "body exceeds max_body_bytes",
         ));
     }
+    let progress = if response && (200..300).contains(&status) {
+        on_progress
+    } else {
+        None
+    };
     let body = if !drain_body {
         leftover
     } else if chunked {
-        read_chunked_body(stream, leftover, max_body, route, pending)?
+        read_chunked_body(stream, leftover, max_body, route, pending, progress)?
     } else if content_length.is_some() || response {
         let mut leftover = leftover;
         if !response && let Some(length) = content_length {
@@ -1780,7 +1828,7 @@ fn read_http_message_pending(
                 *pending = leftover.split_off(length);
             }
         }
-        read_length_body(stream, leftover, content_length, max_body, route)?
+        read_length_body_with_progress(stream, leftover, content_length, max_body, route, progress)?
     } else {
         *pending = leftover;
         Vec::new()
@@ -1826,9 +1874,21 @@ fn find_header_end(buf: &[u8]) -> Option<usize> {
         .map(|index| index + 4)
 }
 
+/// Forward decoded body byte counts to an optional progress listener.
+fn report_progress(
+    on_progress: &mut Option<&mut dyn FnMut(u64, Option<u64>)>,
+    received: usize,
+    total: Option<u64>,
+) {
+    if let Some(callback) = on_progress.as_deref_mut() {
+        callback(u64::try_from(received).unwrap_or(u64::MAX), total);
+    }
+}
+
 /// With a declared length, retain exactly that many bytes and error on a short socket read.
 /// Without one, append through EOF and check the ceiling after each new socket read. Initial
 /// over-read bytes are already buffered; this function does not separately check their size.
+#[cfg_attr(not(test), allow(dead_code))]
 fn read_length_body(
     stream: &mut impl Read,
     leftover: Vec<u8>,
@@ -1836,18 +1896,32 @@ fn read_length_body(
     max_body: usize,
     route: &'static str,
 ) -> Result<Vec<u8>, LeafError> {
+    read_length_body_with_progress(stream, leftover, length, max_body, route, None)
+}
+
+fn read_length_body_with_progress(
+    stream: &mut impl Read,
+    leftover: Vec<u8>,
+    length: Option<u64>,
+    max_body: usize,
+    route: &'static str,
+    mut on_progress: Option<&mut dyn FnMut(u64, Option<u64>)>,
+) -> Result<Vec<u8>, LeafError> {
     let mut body = leftover;
     let already = body.len();
     if let Some(length) = length {
         let target = usize::try_from(length).unwrap_or(max_body);
         if already >= target {
             body.truncate(target);
+            report_progress(&mut on_progress, body.len(), Some(length));
             return Ok(body);
         }
-        let mut scratch = [0_u8; 4096];
+        report_progress(&mut on_progress, body.len(), Some(length));
+        let mut scratch = [0_u8; 16 * 1024];
         while body.len() < target {
             let remaining = target - body.len();
-            let n = match stream.read(&mut scratch[..remaining.min(4096)]) {
+            let cap = remaining.min(scratch.len());
+            let n = match stream.read(&mut scratch[..cap]) {
                 Ok(n) => n,
                 Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(err) => return Err(LeafError::from_io(route, "", &err)),
@@ -1863,10 +1937,12 @@ fn read_length_body(
                 ));
             }
             body.extend_from_slice(&scratch[..n]);
+            report_progress(&mut on_progress, body.len(), Some(length));
         }
         return Ok(body);
     }
-    let mut scratch = [0_u8; 4096];
+    report_progress(&mut on_progress, body.len(), None);
+    let mut scratch = [0_u8; 16 * 1024];
     loop {
         let n = stream
             .read(&mut scratch)
@@ -1881,6 +1957,7 @@ fn read_length_body(
                 "body exceeds max_body_bytes",
             ));
         }
+        report_progress(&mut on_progress, body.len(), None);
     }
     Ok(body)
 }
@@ -1893,9 +1970,11 @@ fn read_chunked_body(
     max_body: usize,
     route: &'static str,
     remaining: &mut Vec<u8>,
+    mut on_progress: Option<&mut dyn FnMut(u64, Option<u64>)>,
 ) -> Result<Vec<u8>, LeafError> {
     let mut pending = leftover;
     let mut body = Vec::new();
+    report_progress(&mut on_progress, 0, None);
     loop {
         // A chunk-size line is only parseable once its closing `\r\n` has
         // arrived; anything shorter reads more bytes, and a line longer than
@@ -1993,7 +2072,7 @@ fn read_chunked_body(
             .checked_add(2)
             .ok_or_else(|| LeafError::invalid_argument(route, "invalid chunk size"))?;
         while pending.len() < want {
-            let mut scratch = [0_u8; 4096];
+            let mut scratch = [0_u8; 16 * 1024];
             let n = stream
                 .read(&mut scratch)
                 .map_err(|err| LeafError::from_io(route, "", &err))?;
@@ -2001,6 +2080,11 @@ fn read_chunked_body(
                 return Err(LeafError::closed(route, "truncated chunk"));
             }
             pending.extend_from_slice(&scratch[..n]);
+            report_progress(
+                &mut on_progress,
+                body.len().saturating_add(pending.len().min(size)),
+                None,
+            );
         }
         if route == "http:accept" && &pending[size..size + 2] != b"\r\n" {
             return Err(LeafError::invalid_argument(
@@ -2016,6 +2100,7 @@ fn read_chunked_body(
                 "body exceeds max_body_bytes",
             ));
         }
+        report_progress(&mut on_progress, body.len(), None);
     }
     Ok(body)
 }

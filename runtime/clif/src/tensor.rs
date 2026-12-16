@@ -82,7 +82,8 @@ const TAG_B8: i32 = crate::TAG_BITS;
 /// The cell tag of a `list<b32>` element (see `words.rs`).
 const TAG_B32: i32 = crate::TAG_BITS + 2;
 
-/// Dense element kinds, mirroring the ABI kind codes (`abi::device::DENSE_KIND_*`).
+/// Dense element kinds, mirroring the ABI kind codes (`abi::device::DENSE_KIND_*`
+/// plus boxed text, optional, and complex carriers).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DenseKind {
     /// IEEE binary32, read as a widened binary64.
@@ -101,6 +102,14 @@ pub(crate) enum DenseKind {
     U64,
     /// Boolean byte, exactly 0 or 1.
     Bool,
+    /// Boxed owned text pointer (`TENSOR_KIND_TEXT = 9`).
+    Text,
+    /// Boxed optional pointer (`TENSOR_KIND_OPT = 13`), `0` for `none`.
+    Opt,
+    /// Boxed binary32 complex pointer (`TENSOR_KIND_CF32 = 16`).
+    Cf32,
+    /// Boxed binary64 complex pointer (`TENSOR_KIND_CF64 = 17`).
+    Cf64,
 }
 
 impl DenseKind {
@@ -115,6 +124,10 @@ impl DenseKind {
             5 => Some(Self::U32),
             6 => Some(Self::U64),
             7 => Some(Self::Bool),
+            9 => Some(Self::Text),
+            13 => Some(Self::Opt),
+            16 => Some(Self::Cf32),
+            17 => Some(Self::Cf64),
             _ => None,
         }
     }
@@ -123,12 +136,17 @@ impl DenseKind {
     pub(crate) fn is_float(self) -> bool {
         matches!(self, Self::F32 | Self::F64)
     }
+
+    /// Whether the kind is boxed complex (`cf32` / `cf64`).
+    pub(crate) fn is_complex(self) -> bool {
+        matches!(self, Self::Cf32 | Self::Cf64)
+    }
 }
 
 /// Decode a parameterized/narrow float bridge kind code into the packed `i32` format
 /// descriptor expected by `crate::param_float`: `(signed << 16) | (exp_bits << 8) | mant_bits`.
 fn float_format_from_code(code: i64) -> Option<i32> {
-    if code == 11 {
+    if code == 8 {
         // TENSOR_KIND_BF16
         return Some((1 << 16) | (8 << 8) | 7);
     }
@@ -659,6 +677,7 @@ pub(crate) enum Cells {
     U32(RegionVec<u32>, HashMap<usize, u64>),
     U64(RegionVec<u64>),
     Bool(RegionVec<u8>, HashMap<usize, u64>),
+    Raw(DenseKind, RegionVec<u64>),
 }
 impl Cells {
     fn new(kind: DenseKind, alloc: RegionAllocator, capacity: usize) -> Self {
@@ -676,6 +695,9 @@ impl Cells {
             DenseKind::U32 => Self::U32(vec![u32], HashMap::new()),
             DenseKind::U64 => Self::U64(vec![u64]),
             DenseKind::Bool => Self::Bool(vec![u8], HashMap::new()),
+            DenseKind::Text | DenseKind::Opt | DenseKind::Cf32 | DenseKind::Cf64 => {
+                Self::Raw(kind, vec![u64])
+            }
         }
     }
     fn kind(&self) -> DenseKind {
@@ -688,6 +710,7 @@ impl Cells {
             Self::U32(..) => DenseKind::U32,
             Self::U64(..) => DenseKind::U64,
             Self::Bool(..) => DenseKind::Bool,
+            Self::Raw(kind, _) => *kind,
         }
     }
     fn len(&self) -> usize {
@@ -698,7 +721,7 @@ impl Cells {
             Self::I64(v, _) => v.len(),
             Self::U8(v, _) => v.len(),
             Self::U32(v, _) => v.len(),
-            Self::U64(v) => v.len(),
+            Self::U64(v) | Self::Raw(_, v) => v.len(),
             Self::Bool(v, _) => v.len(),
         }
     }
@@ -710,7 +733,7 @@ impl Cells {
             Self::I64(v, s) => v[i] as u64 | s.get(&i).copied().unwrap_or(0),
             Self::U8(v, s) => u64::from(v[i]) | s.get(&i).copied().unwrap_or(0),
             Self::U32(v, s) => u64::from(v[i]) | s.get(&i).copied().unwrap_or(0),
-            Self::U64(v) => v[i],
+            Self::U64(v) | Self::Raw(_, v) => v[i],
             Self::Bool(v, s) => u64::from(v[i]) | s.get(&i).copied().unwrap_or(0),
         }
     }
@@ -749,7 +772,7 @@ impl Cells {
                 v[i] = raw as u32;
                 extra!(s, raw & !u64::from(u32::MAX));
             }
-            Self::U64(v) => v[i] = raw,
+            Self::U64(v) | Self::Raw(_, v) => v[i] = raw,
             Self::Bool(v, s) => {
                 v[i] = raw as u8;
                 extra!(s, raw & !0xff);
@@ -800,7 +823,7 @@ impl Cells {
                     *v.get_unchecked_mut(i) = raw as u32;
                     extra!(s, raw & !u64::from(u32::MAX));
                 }
-                Self::U64(v) => *v.get_unchecked_mut(i) = raw,
+                Self::U64(v) | Self::Raw(_, v) => *v.get_unchecked_mut(i) = raw,
                 Self::Bool(v, s) => {
                     *v.get_unchecked_mut(i) = raw as u8;
                     extra!(s, raw & !0xff);
@@ -816,7 +839,7 @@ impl Cells {
             Self::I64(v, _) => v.push(raw as i64),
             Self::U8(v, _) => v.push(raw as u8),
             Self::U32(v, _) => v.push(raw as u32),
-            Self::U64(v) => v.push(raw),
+            Self::U64(v) | Self::Raw(_, v) => v.push(raw),
             Self::Bool(v, _) => v.push(raw as u8),
         }
         self.set_raw(self.len() - 1, raw);
@@ -829,7 +852,7 @@ impl Cells {
             Self::I64(v, _) => v.allocator(),
             Self::U8(v, _) => v.allocator(),
             Self::U32(v, _) => v.allocator(),
-            Self::U64(v) => v.allocator(),
+            Self::U64(v) | Self::Raw(_, v) => v.allocator(),
             Self::Bool(v, _) => v.allocator(),
         }
     }
@@ -847,7 +870,7 @@ impl Cells {
             Self::U8(values, _) => CellsView::U8(&values[..]),
             Self::U32(values, _) => CellsView::U32(&values[..]),
             Self::U64(values) => CellsView::U64(&values[..]),
-            Self::Bool(..) => CellsView::Bool,
+            Self::Bool(..) | Self::Raw(..) => CellsView::Bool,
         }
     }
     fn checked_sum_raw(&self) -> Option<u128> {
@@ -879,7 +902,7 @@ impl Cells {
             Self::U32(values, sidecar) => {
                 add_narrow!(values, sidecar, value => u64::from(value));
             }
-            Self::U64(values) => {
+            Self::U64(values) | Self::Raw(_, values) => {
                 for &value in values {
                     total = total.checked_add(u128::from(value))?;
                 }
@@ -938,7 +961,7 @@ impl Cells {
                 values.resize(len, raw as u32);
                 Self::fill_sidecar(sidecar, len, raw & !u64::from(u32::MAX));
             }
-            Self::U64(values) => values.resize(len, raw),
+            Self::U64(values) | Self::Raw(_, values) => values.resize(len, raw),
             Self::Bool(values, sidecar) => {
                 values.resize(len, raw as u8);
                 Self::fill_sidecar(sidecar, len, raw & !0xff);
@@ -974,9 +997,22 @@ impl Cells {
                 Self::copy_sidecar(ds, ss);
             }
             (Self::U64(dst), Self::U64(src)) => dst.copy_from_slice(src),
+            (Self::Raw(_, dst), Self::Raw(_, src)) => dst.copy_from_slice(src),
             (Self::Bool(dst, ds), Self::Bool(src, ss)) => {
                 dst.copy_from_slice(src);
                 Self::copy_sidecar(ds, ss);
+            }
+            (Self::F32(dst, ds), Self::F64(src, _)) => {
+                for (d, &s) in dst.iter_mut().zip(src.iter()) {
+                    *d = s as f32;
+                }
+                ds.clear();
+            }
+            (Self::F64(dst, ds), Self::F32(src, _)) => {
+                for (d, &s) in dst.iter_mut().zip(src.iter()) {
+                    *d = f64::from(s);
+                }
+                ds.clear();
             }
             (destination, source) => {
                 for index in 0..source.len() {
@@ -1031,6 +1067,7 @@ impl Cells {
                 Self::repeat_sidecar(sidecar, repeats),
             ),
             Self::U64(values) => Self::U64(repeat_values!(values)),
+            Self::Raw(kind, values) => Self::Raw(*kind, repeat_values!(values)),
             Self::Bool(values, sidecar) => Self::Bool(
                 repeat_values!(values),
                 Self::repeat_sidecar(sidecar, repeats),
@@ -1053,6 +1090,7 @@ impl Cells {
             Self::U8(values, sidecar) => Self::U8(clone_cells!(values), sidecar.clone()),
             Self::U32(values, sidecar) => Self::U32(clone_cells!(values), sidecar.clone()),
             Self::U64(values) => Self::U64(clone_cells!(values)),
+            Self::Raw(kind, values) => Self::Raw(*kind, clone_cells!(values)),
             Self::Bool(values, sidecar) => Self::Bool(clone_cells!(values), sidecar.clone()),
         }
     }
@@ -1082,7 +1120,7 @@ impl Cells {
                 values.fill(raw as u32);
                 Self::fill_sidecar(sidecar, values.len(), raw & !u64::from(u32::MAX));
             }
-            Self::U64(values) => values.fill(raw),
+            Self::U64(values) | Self::Raw(_, values) => values.fill(raw),
             Self::Bool(values, sidecar) => {
                 values.fill(raw as u8);
                 Self::fill_sidecar(sidecar, values.len(), raw & !0xff);
@@ -1099,13 +1137,31 @@ impl Cells {
             Self::U8(values, _) => values.iter().map(|&value| f64::from(value)).collect(),
             Self::U32(values, _) => values.iter().map(|&value| f64::from(value)).collect(),
             Self::U64(values) => values.iter().map(|&value| value as f64).collect(),
-            Self::Bool(..) => exit_trap("tensor row element type mismatch", TrapKind::ProgramLogic),
+            Self::Bool(..) | Self::Raw(..) => {
+                exit_trap("tensor row element type mismatch", TrapKind::ProgramLogic)
+            }
         }
     }
 }
 
 /// Failure text when transposing a tensor layout that cannot be viewed (packed storage).
 const ERR_TENSOR_TRANSPOSE_INVALID: &str = "tensor transpose view is invalid";
+
+/// Built-in edge resolution policy for a shifted tensor view (`0` clamp, `1` reflect, `2` wrap).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BuiltinEdgePolicy {
+    Clamp,
+    Reflect,
+    Wrap,
+}
+
+/// One lazy shift layer recorded on a tensor view, resolved optionally (`None`) or under a
+/// built-in policy (`Some`).
+#[derive(Clone, Debug)]
+pub(crate) struct EdgeShift {
+    pub(crate) shift: Vec<i128>,
+    pub(crate) policy: Option<BuiltinEdgePolicy>,
+}
 
 /// One dense host tensor backed by shared typed cells and an affine strided layout.
 pub(crate) struct Tensor {
@@ -1117,6 +1173,9 @@ pub(crate) struct Tensor {
     /// scalars. Lane tensors are kernel-adjacent: only creation, shape, the
     /// coordinate read/write of one lane vector and flatten are served.
     pub(crate) lanes: Option<Rc<RefCell<RegionVec<RegionVec<(i32, i64)>>>>>,
+    /// Optional stack of lazy coordinate shifts pushed by `tensor_shift` / resolved by
+    /// `tensor_limes_builtin`. `None` for ordinary views (zero allocation).
+    pub(crate) edges: Option<Vec<EdgeShift>>,
 }
 
 impl Tensor {
@@ -1146,6 +1205,7 @@ impl Tensor {
             offset: 0,
             cells: Rc::new(RefCell::new(cells)),
             lanes: lanes.map(|storage| Rc::new(RefCell::new(storage))),
+            edges: None,
         }
     }
 
@@ -1164,7 +1224,59 @@ impl Tensor {
             offset: self.offset,
             cells: Rc::clone(&self.cells),
             lanes: self.lanes.as_ref().map(Rc::clone),
+            edges: self.edges.clone(),
         }
+    }
+
+    /// Whether any lazy shift layer on this view remains unresolved.
+    pub(crate) fn has_unresolved_edge_shift(&self) -> bool {
+        self.edges
+            .as_ref()
+            .is_some_and(|edges| edges.iter().any(|edge| edge.policy.is_none()))
+    }
+
+    /// Resolve a logical coordinate tuple through any lazy edge-shift layers.
+    /// Returns `Some(mapped)` if in-bounds or mapped by a policy, `None` for an absent
+    /// unresolved shift hole.
+    fn resolve_edge_coords(&self, coords: &[i64]) -> Option<Vec<i64>> {
+        let Some(edges) = self.edges.as_ref() else {
+            return Some(coords.to_vec());
+        };
+        let mut current: Vec<i128> = coords.iter().map(|&c| i128::from(c)).collect();
+        for edge in edges.iter().rev() {
+            if edge.shift.len() != self.shape.len() {
+                return None;
+            }
+            for axis in 0..self.shape.len() {
+                let extent = i128::from(self.shape[axis]);
+                if extent <= 0 {
+                    return None;
+                }
+                let displaced = current[axis].checked_add(edge.shift[axis])?;
+                current[axis] = if displaced >= 0 && displaced < extent {
+                    displaced
+                } else {
+                    match edge.policy? {
+                        BuiltinEdgePolicy::Clamp => displaced.clamp(0, extent - 1),
+                        BuiltinEdgePolicy::Wrap => displaced.rem_euclid(extent),
+                        BuiltinEdgePolicy::Reflect => {
+                            if extent == 1 {
+                                0
+                            } else {
+                                let period = (extent - 1).checked_mul(2)?;
+                                let folded = displaced.rem_euclid(period);
+                                if folded < extent {
+                                    folded
+                                } else {
+                                    period - folded
+                                }
+                            }
+                        }
+                    }
+                };
+            }
+        }
+        current.into_iter().map(|c| i64::try_from(c).ok()).collect()
     }
 
     pub(crate) fn kind(&self) -> DenseKind {
@@ -1184,7 +1296,7 @@ impl Tensor {
 
     /// Whether logical row-major indices map identically to `0..self.backing_len()`.
     fn is_contiguous(&self) -> bool {
-        if self.offset != 0 {
+        if self.offset != 0 || self.edges.is_some() {
             return false;
         }
         let logical = self.logical_len();
@@ -1216,6 +1328,19 @@ impl Tensor {
         if coords.len() != self.shape.len() || self.shape.len() != self.strides.len() {
             return None;
         }
+        for (&coord, &dim) in coords.iter().zip(&self.shape) {
+            if coord < 0 || coord >= dim {
+                return None;
+            }
+        }
+        if self.edges.is_some() {
+            let mapped = self.resolve_edge_coords(coords)?;
+            return self.raw_physical_offset_for_coords(&mapped);
+        }
+        self.raw_physical_offset_for_coords(coords)
+    }
+
+    fn raw_physical_offset_for_coords(&self, coords: &[i64]) -> Option<usize> {
         let mut physical = self.offset;
         for ((&coord, &dim), &stride) in coords.iter().zip(&self.shape).zip(&self.strides) {
             if coord < 0 || coord >= dim {
@@ -1239,6 +1364,26 @@ impl Tensor {
         let logical_len = if backing_len == 0 { 0 } else { count };
         if logical_index >= logical_len {
             return None;
+        }
+        if self.edges.is_some() {
+            let mut remaining = logical_index;
+            let mut coords = vec![0_i64; self.shape.len()];
+            for axis in (0..self.shape.len()).rev() {
+                let dim = usize::try_from(self.shape[axis]).ok()?;
+                if dim == 0 {
+                    return None;
+                }
+                coords[axis] = (remaining % dim) as i64;
+                remaining /= dim;
+            }
+            let mapped = self.resolve_edge_coords(&coords)?;
+            let mut physical = self.offset;
+            for (&coord, &stride) in mapped.iter().zip(&self.strides) {
+                let coord = isize::try_from(coord).ok()?;
+                physical = physical.checked_add(coord.checked_mul(stride)?)?;
+            }
+            let offset = usize::try_from(physical).ok()?;
+            return (offset < backing_len).then_some(offset);
         }
         let mut remaining = logical_index;
         let mut physical = self.offset;
@@ -1339,7 +1484,7 @@ impl Tensor {
     fn store_cell(kind: DenseKind, (tag, bits): (i32, i64)) -> Result<u64, String> {
         let float = u64::from_ne_bytes(bits.to_ne_bytes());
         match kind {
-            DenseKind::F64 if tag == TAG_FLOAT => Ok(float),
+            DenseKind::F64 if tag == TAG_FLOAT || tag == TAG_FLOAT32 => Ok(float),
             DenseKind::F32 if tag == TAG_FLOAT || tag == TAG_FLOAT32 => {
                 let value = f64::from_bits(float);
                 Ok(u64::from((value as f32).to_bits()))
@@ -1367,6 +1512,9 @@ impl Tensor {
                 0 | 1 => Ok(bits as u64),
                 _ => Err(trap_text::TENSOR_STORE_ELEMENT_RANGE.to_owned()),
             },
+            DenseKind::Text if tag == crate::TAG_TEXT => Ok(bits as u64),
+            DenseKind::Opt if tag == crate::TAG_OPT => Ok(bits as u64),
+            DenseKind::Cf32 | DenseKind::Cf64 if tag == crate::TAG_COMPLEX => Ok(bits as u64),
             _ => Err(trap_text::TENSOR_STORE_ELEMENT_KIND.to_owned()),
         }
     }
@@ -1376,7 +1524,13 @@ impl Tensor {
     fn store_cell_untagged(kind: DenseKind, bits: i64) -> Result<u64, String> {
         let raw = u64::from_ne_bytes(bits.to_ne_bytes());
         match kind {
-            DenseKind::F64 | DenseKind::I64 | DenseKind::U64 => Ok(raw),
+            DenseKind::F64
+            | DenseKind::I64
+            | DenseKind::U64
+            | DenseKind::Text
+            | DenseKind::Opt
+            | DenseKind::Cf32
+            | DenseKind::Cf64 => Ok(raw),
             DenseKind::F32 => {
                 let value = f64::from_bits(raw);
                 Ok(u64::from((value as f32).to_bits()))
@@ -1407,7 +1561,7 @@ impl Tensor {
             Cells::I32(values, _) => i64::from(values[physical]),
             Cells::I64(values, _) => values[physical],
             Cells::U8(..) | Cells::U32(..) | Cells::Bool(..) => cells.raw(physical) as i64,
-            Cells::U64(values) => values[physical] as i64,
+            Cells::U64(values) | Cells::Raw(_, values) => values[physical] as i64,
         }
     }
 
@@ -1445,7 +1599,9 @@ impl Tensor {
                     };
                     (base | extra) as i64
                 }
-                Cells::U64(values) => *values.get_unchecked(physical) as i64,
+                Cells::U64(values) | Cells::Raw(_, values) => {
+                    *values.get_unchecked(physical) as i64
+                }
                 Cells::Bool(values, sparse) => {
                     let base = u64::from(*values.get_unchecked(physical));
                     let extra = if sparse.is_empty() {
@@ -1503,7 +1659,11 @@ impl Tensor {
             DenseKind::I32 | DenseKind::I64 | DenseKind::U8 | DenseKind::U32 => {
                 (i128::from(raw), "numerus")
             }
-            DenseKind::Bool => return Err(trap_text::TENSOR_STORE_ELEMENT_KIND.to_owned()),
+            DenseKind::Bool
+            | DenseKind::Text
+            | DenseKind::Opt
+            | DenseKind::Cf32
+            | DenseKind::Cf64 => return Err(trap_text::TENSOR_STORE_ELEMENT_KIND.to_owned()),
         };
         if !(low..=high).contains(&exact) {
             return Err(trap_text::conversion_out_of_range(source_kind, "numerus"));
@@ -1531,6 +1691,9 @@ impl Tensor {
             DenseKind::F32 | DenseKind::F64 => TAG_FLOAT,
             DenseKind::Bool => TAG_BOOL,
             DenseKind::U64 => TAG_U64,
+            DenseKind::Text => crate::TAG_TEXT,
+            DenseKind::Opt => crate::TAG_OPT,
+            DenseKind::Cf32 | DenseKind::Cf64 => crate::TAG_COMPLEX,
             _ => TAG_INT,
         }
     }
@@ -1547,7 +1710,7 @@ impl Tensor {
             Cells::U8(values, _) => Some(i128::from(values[physical])),
             Cells::U32(values, _) => Some(i128::from(values[physical])),
             Cells::U64(values) => Some(i128::from(values[physical])),
-            Cells::F32(..) | Cells::F64(..) | Cells::Bool(..) => None,
+            Cells::F32(..) | Cells::F64(..) | Cells::Bool(..) | Cells::Raw(..) => None,
         }
     }
 }
@@ -1857,9 +2020,18 @@ fn kind_from_code(code: i64) -> DenseKind {
         8 | 15 => DenseKind::F64,
         // `abi::device::TENSOR_KIND_I8 / I16 / U16`
         10..=12 => DenseKind::I64,
-        _ => DenseKind::from_code(code).unwrap_or_else(|| {
-            exit_trap(trap_text::clif::TENSOR_ELEMENT_KIND, TrapKind::ProgramLogic)
-        }),
+        _ => {
+            if let Some((_, signed, _, _)) = packed_narrowing_of(code) {
+                return if signed {
+                    DenseKind::I64
+                } else {
+                    DenseKind::U64
+                };
+            }
+            DenseKind::from_code(code).unwrap_or_else(|| {
+                exit_trap(trap_text::clif::TENSOR_ELEMENT_KIND, TrapKind::ProgramLogic)
+            })
+        }
     }
 }
 
@@ -1903,7 +2075,9 @@ fn exact_integer_cell(tensor: &Tensor, raw: i64) -> Result<i128, String> {
         }
         DenseKind::U64 => Ok(i128::from(raw as u64)),
         DenseKind::I32 | DenseKind::I64 | DenseKind::U8 | DenseKind::U32 => Ok(i128::from(raw)),
-        DenseKind::Bool => Err(trap_text::TENSOR_STORE_ELEMENT_KIND.to_owned()),
+        DenseKind::Bool | DenseKind::Text | DenseKind::Opt | DenseKind::Cf32 | DenseKind::Cf64 => {
+            Err(trap_text::TENSOR_STORE_ELEMENT_KIND.to_owned())
+        }
     }
 }
 
@@ -2935,13 +3109,26 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_copy_into(
             } else {
                 let len = source_cells.len();
                 let mut cells = destination.cells.borrow_mut();
+                let dst_kind = cells.kind();
+                let src_kind = source_cells.kind();
                 for logical in 0..len {
                     let physical = destination
                         .physical_offset_in_backing(logical, dst_backing_len)
                         .unwrap_or_else(|| {
                             exit_trap(ERR_INDEX_OUT_OF_BOUNDS, TrapKind::ProgramLogic)
                         });
-                    cells.set_raw(physical, source_cells.raw(logical));
+                    let raw = match (dst_kind, src_kind) {
+                        (DenseKind::F32, DenseKind::F64) => {
+                            let val = f64::from_bits(source_cells.raw(logical));
+                            u64::from((val as f32).to_bits())
+                        }
+                        (DenseKind::F64, DenseKind::F32) => {
+                            let val = f32::from_bits(source_cells.raw(logical) as u32);
+                            f64::from(val).to_bits()
+                        }
+                        _ => source_cells.raw(logical),
+                    };
+                    cells.set_raw(physical, raw);
                 }
             }
         }
@@ -2955,6 +3142,20 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_copy_into(
 #[path = "tensor_window.rs"]
 mod window;
 pub use window::__faber_clif_v1_tensor_slice_view_copy_into;
+
+#[path = "tensor_views.rs"]
+mod views;
+pub use views::{
+    __faber_clif_v1_sparse_nonzero_count, __faber_clif_v1_tensor_expand,
+    __faber_clif_v1_tensor_limes_builtin, __faber_clif_v1_tensor_materialize,
+    __faber_clif_v1_tensor_rank, __faber_clif_v1_tensor_reshape, __faber_clif_v1_tensor_select,
+    __faber_clif_v1_tensor_shift, __faber_clif_v1_tensor_slice, __faber_clif_v1_tensor_slice_nd,
+    __faber_clif_v1_tensor_whole_eq,
+};
+
+#[path = "tensor_ops.rs"]
+mod ops;
+pub use ops::{__faber_clif_v1_tensor_arithmetic, __faber_clif_v1_tensor_method};
 
 /// Read one axis extent: dense and packed handles both serve their shape.
 #[unsafe(no_mangle)]
@@ -3038,7 +3239,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_mean(arena: *const Arena, handle
         Cells::U8(values, _) => sum_mean!(values, f64::from),
         Cells::U32(values, _) => sum_mean!(values, f64::from),
         Cells::U64(values) => sum_mean!(values, |x: u64| x as f64),
-        Cells::Bool(_, _) => exit_trap(
+        Cells::Bool(_, _) | Cells::Raw(_, _) => exit_trap(
             trap_text::TENSOR_NUMERIC_ELEMENT_TYPE_MISMATCH,
             TrapKind::ProgramLogic,
         ),
@@ -3156,10 +3357,12 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_sum(
                 .unwrap_or_else(|_| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
             i64::from_ne_bytes(total.to_ne_bytes())
         }
-        DenseKind::Bool => exit_trap(
-            trap_text::TENSOR_SUM_REQUIRES_NUMERIC_ELEMENTS,
-            TrapKind::ProgramLogic,
-        ),
+        DenseKind::Bool | DenseKind::Text | DenseKind::Opt | DenseKind::Cf32 | DenseKind::Cf64 => {
+            exit_trap(
+                trap_text::TENSOR_SUM_REQUIRES_NUMERIC_ELEMENTS,
+                TrapKind::ProgramLogic,
+            )
+        }
     }
 }
 
@@ -3226,7 +3429,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_extremum(
         Cells::U8(values, _) => fold_extremum!(values, |x: u8| f64::from(x)),
         Cells::U32(values, _) => fold_extremum!(values, |x: u32| f64::from(x)),
         Cells::U64(values) => fold_extremum!(values, |x: u64| x as f64),
-        Cells::Bool(_, _) => exit_trap(
+        Cells::Bool(_, _) | Cells::Raw(_, _) => exit_trap(
             trap_text::TENSOR_EXTREMUM_ELEMENT_TYPE,
             TrapKind::ProgramLogic,
         ),
@@ -3486,7 +3689,13 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_list_tensor(
 fn dense_element_width(kind: DenseKind) -> usize {
     match kind {
         DenseKind::F32 | DenseKind::I32 | DenseKind::U32 => 4,
-        DenseKind::F64 | DenseKind::I64 | DenseKind::U64 => 8,
+        DenseKind::F64
+        | DenseKind::I64
+        | DenseKind::U64
+        | DenseKind::Text
+        | DenseKind::Opt
+        | DenseKind::Cf32
+        | DenseKind::Cf64 => 8,
         DenseKind::U8 | DenseKind::Bool => 1,
     }
 }
@@ -5385,12 +5594,35 @@ fn shape_expr(bytes: &[u8], at: &mut usize) -> ShapeExpr {
     }
 }
 
-/// One shape argument: a scalar cell, a registry tensor handle, or an
-/// unreadable cell whose reads fail by name.
+/// One shape argument: a scalar cell, a registry tensor handle, an absent optional (`none`),
+/// or an unreadable cell whose reads fail by name.
 enum ShapeArgument {
     Scalar(i64),
     Tensor(i64),
+    None,
     Unreadable,
+}
+
+/// Decode one tagged shape argument cell, unwrapping a present optional wrapper when needed.
+///
+/// # Safety
+///
+/// A non-null `TAG_OPT` cell points to a live `Present` box for the duration of the call.
+unsafe fn decode_shape_argument(tag: i32, bits: i64) -> ShapeArgument {
+    match tag {
+        TAG_INT => ShapeArgument::Scalar(bits),
+        TAG_TENSOR => ShapeArgument::Tensor(bits),
+        crate::TAG_OPT => {
+            if bits == 0 {
+                ShapeArgument::None
+            } else {
+                // SAFETY: non-null optional cell points to a live `Present` payload.
+                let present = unsafe { &*(bits as *const crate::Present) };
+                unsafe { decode_shape_argument(present.tag, present.bits) }
+            }
+        }
+        _ => ShapeArgument::Unreadable,
+    }
 }
 
 /// The shape-check argument list from a runtime list of tagged cells.
@@ -5402,12 +5634,23 @@ unsafe fn shape_arguments(list: *mut List) -> Vec<ShapeArgument> {
     // SAFETY: live list handle for the call.
     unsafe { cells_of(list) }
         .into_iter()
-        .map(|(tag, bits)| match tag {
-            TAG_INT => ShapeArgument::Scalar(bits),
-            TAG_TENSOR => ShapeArgument::Tensor(bits),
-            _ => ShapeArgument::Unreadable,
-        })
+        .map(|(tag, bits)| unsafe { decode_shape_argument(tag, bits) })
         .collect()
+}
+
+/// Whether `expression` references an absent (`none`) optional argument.
+fn shape_expr_uses_none(expression: &ShapeExpr, arguments: &[ShapeArgument]) -> bool {
+    match expression {
+        ShapeExpr::Literal(_) => false,
+        ShapeExpr::ScalarArgument(argument) | ShapeExpr::TensorAxis { argument, .. } => {
+            matches!(arguments.get(*argument as usize), Some(ShapeArgument::None))
+        }
+        ShapeExpr::Product(factors) => factors
+            .iter()
+            .any(|factor| shape_expr_uses_none(factor, arguments)),
+        ShapeExpr::Affine { base, .. } => shape_expr_uses_none(base, arguments),
+        ShapeExpr::Divide { numerator, .. } => shape_expr_uses_none(numerator, arguments),
+    }
 }
 
 /// Evaluate one shape expression to an extent, with the interpreter's failure
@@ -5506,11 +5749,17 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_shape_check(
         binding_exprs.push(shape_expr(bytes, &mut at));
     }
     for witness in &binding_exprs {
+        if shape_expr_uses_none(witness, &arguments) {
+            continue;
+        }
         if let Err(message) = shape_value(arena, witness, &arguments) {
             return text_new(arena, message.as_bytes()) as i64;
         }
     }
     for (left, right) in &relation_exprs {
+        if shape_expr_uses_none(left, &arguments) || shape_expr_uses_none(right, &arguments) {
+            continue;
+        }
         let left = match shape_value(arena, left, &arguments) {
             Ok(value) => value,
             Err(message) => return text_new(arena, message.as_bytes()) as i64,
@@ -5777,12 +6026,212 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_map(
         let shape = clone_copy(&source.shape);
         let source_kind = source.kind();
         match op {
+            0 => {
+                // Elementwise abs (`abs`).
+                let target_kind = kind_from_code(code);
+                let cells = from_fn(alloc, len, |offset| {
+                    let raw = source.load_cell(offset);
+                    match source_kind {
+                        DenseKind::F32 | DenseKind::F64 => {
+                            let val = f64::from_bits(raw as u64).abs();
+                            match target_kind {
+                                DenseKind::F32 => u64::from((val as f32).to_bits()),
+                                DenseKind::F64 => val.to_bits(),
+                                _ => exit_trap(
+                                    trap_text::TENSOR_STORE_ELEMENT_KIND,
+                                    TrapKind::ProgramLogic,
+                                ),
+                            }
+                        }
+                        DenseKind::I32 | DenseKind::I64 => {
+                            if target_kind == DenseKind::U64 {
+                                raw.unsigned_abs()
+                            } else {
+                                let abs = raw.checked_abs().unwrap_or_else(|| {
+                                    exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic)
+                                });
+                                match target_kind {
+                                    DenseKind::I32 => {
+                                        let v = i32::try_from(abs).unwrap_or_else(|_| {
+                                            exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic)
+                                        });
+                                        u64::from(v as u32)
+                                    }
+                                    DenseKind::I64 => abs as u64,
+                                    DenseKind::U32 => {
+                                        let v = u32::try_from(abs).unwrap_or_else(|_| {
+                                            exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic)
+                                        });
+                                        u64::from(v)
+                                    }
+                                    DenseKind::U8 => {
+                                        let v = u8::try_from(abs).unwrap_or_else(|_| {
+                                            exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic)
+                                        });
+                                        u64::from(v)
+                                    }
+                                    _ => exit_trap(
+                                        trap_text::TENSOR_STORE_ELEMENT_KIND,
+                                        TrapKind::ProgramLogic,
+                                    ),
+                                }
+                            }
+                        }
+                        DenseKind::U8 | DenseKind::U32 | DenseKind::U64 => raw as u64,
+                        _ => {
+                            exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic)
+                        }
+                    }
+                });
+                Tensor::contiguous(
+                    alloc,
+                    shape,
+                    Cells::from_raw(target_kind, alloc, cells),
+                    None,
+                )
+            }
+            1..=26 | 100 | 101 | 103 | 105 | 106 | 107 => {
+                if op == 100 && !source_kind.is_float() {
+                    let target_kind = kind_from_code(code);
+                    let cells = from_fn(alloc, len, |offset| {
+                        let raw = source.load_cell(offset);
+                        let val = match source_kind {
+                            DenseKind::I32 | DenseKind::I64 => raw.max(0) as u64,
+                            DenseKind::U8 | DenseKind::U32 | DenseKind::U64 => raw as u64,
+                            _ => exit_trap(
+                                trap_text::TENSOR_STORE_ELEMENT_KIND,
+                                TrapKind::ProgramLogic,
+                            ),
+                        };
+                        match target_kind {
+                            DenseKind::I32 => u64::from((val as i32) as u32),
+                            DenseKind::I64 | DenseKind::U64 => val,
+                            DenseKind::U32 => u64::from(val as u32),
+                            DenseKind::U8 => u64::from(val as u8),
+                            _ => exit_trap(
+                                trap_text::TENSOR_STORE_ELEMENT_KIND,
+                                TrapKind::ProgramLogic,
+                            ),
+                        }
+                    });
+                    Tensor::contiguous(
+                        alloc,
+                        shape,
+                        Cells::from_raw(target_kind, alloc, cells),
+                        None,
+                    )
+                } else {
+                    let (target_kind, packed_fmt) = float_target_kind_and_format(code);
+                    let is_packed_float = float_format_from_code(code).is_some();
+                    // Mirror `clif_device_lift::tensor_map`: MIR unary activations/transcendentals
+                    // (`101 | 103 | 105 | 106 | 107`) keep the binary64 carrier on `f32` so chains
+                    // (such as reverse-mode AD companions) round once at typed boundaries rather
+                    // than after every intermediate op.
+                    let storage_kind = if target_kind == DenseKind::F32
+                        && !is_packed_float
+                        && matches!(op, 101 | 103 | 105 | 106 | 107)
+                    {
+                        DenseKind::F64
+                    } else {
+                        target_kind
+                    };
+                    let cells = from_fn(alloc, len, |offset| {
+                        let value = cell_f64(source_kind, source.load_cell(offset));
+                        let out = match op {
+                            1 => value.sqrt(),
+                            2 => value.cbrt(),
+                            3 => value.exp(),
+                            4 => value.ln(),
+                            5 => value.log10(),
+                            6 => value.sin(),
+                            7 => value.cos(),
+                            8 => value.tan(),
+                            9 => value.asin(),
+                            10 => value.acos(),
+                            11 => value.atan(),
+                            12 => value.sinh(),
+                            13 => value.cosh(),
+                            14 => value.tanh(),
+                            15 => value.asinh(),
+                            16 => value.acosh(),
+                            17 => value.atanh(),
+                            18 => value.exp2(),
+                            19 => value.log2(),
+                            20 => value.exp_m1(),
+                            21 => value.ln_1p(),
+                            22 => value.signum(),
+                            23 => value.floor(),
+                            24 => value.ceil(),
+                            25 => value.round_ties_even(),
+                            26 => value.trunc(),
+                            100 => value.max(0.0),
+                            101 => {
+                                let alpha = (2.0 / std::f64::consts::PI).sqrt();
+                                let beta = 0.044_715;
+                                0.5 * value
+                                    * (1.0
+                                        + (alpha * (value + beta * (value * value * value))).tanh())
+                            }
+                            103 => {
+                                let res = value.exp();
+                                if !res.is_finite() {
+                                    exit_trap("tensor exp overflow", TrapKind::ProgramLogic);
+                                }
+                                res
+                            }
+                            105 => {
+                                if !(value > 0.0) {
+                                    exit_trap(
+                                        "tensor log requires positive input",
+                                        TrapKind::ProgramLogic,
+                                    );
+                                }
+                                let res = value.ln();
+                                if !res.is_finite() {
+                                    exit_trap(
+                                        "tensor log produced non-finite result",
+                                        TrapKind::ProgramLogic,
+                                    );
+                                }
+                                res
+                            }
+                            106 => {
+                                if value < 0.0 {
+                                    exit_trap(
+                                        "tensor sqrt of negative float",
+                                        TrapKind::ProgramLogic,
+                                    );
+                                }
+                                value.sqrt()
+                            }
+                            107 => value.tanh(),
+                            _ => unreachable!(),
+                        };
+                        let out = if is_packed_float {
+                            crate::param_float::round(out, packed_fmt)
+                        } else {
+                            out
+                        };
+                        match storage_kind {
+                            DenseKind::F32 => u64::from((out as f32).to_bits()),
+                            DenseKind::F64 => out.to_bits(),
+                            _ => exit_trap(
+                                trap_text::TENSOR_STORE_ELEMENT_KIND,
+                                TrapKind::ProgramLogic,
+                            ),
+                        }
+                    });
+                    Tensor::contiguous(
+                        alloc,
+                        shape,
+                        Cells::from_raw(storage_kind, alloc, cells),
+                        None,
+                    )
+                }
+            }
             102 => {
-                let target_kind = match code {
-                    0 => DenseKind::F32,
-                    1 => DenseKind::F64,
-                    _ => exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic),
-                };
+                let (target_kind, packed_fmt) = float_target_kind_and_format(code);
+                let is_packed_float = float_format_from_code(code).is_some();
                 let cells = from_fn(alloc, len, |offset| {
                     let raw = source.load_cell(offset);
                     let float = match source_kind {
@@ -5791,9 +6240,18 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_map(
                         DenseKind::I32 | DenseKind::I64 | DenseKind::U8 | DenseKind::U32 => {
                             raw as f64
                         }
-                        DenseKind::Bool => {
+                        DenseKind::Bool
+                        | DenseKind::Text
+                        | DenseKind::Opt
+                        | DenseKind::Cf32
+                        | DenseKind::Cf64 => {
                             exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic)
                         }
+                    };
+                    let float = if is_packed_float {
+                        crate::param_float::round(float, packed_fmt)
+                    } else {
+                        float
                     };
                     match target_kind {
                         DenseKind::F32 => u64::from((float as f32).to_bits()),
@@ -6026,11 +6484,12 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_fma(
 #[allow(clippy::cast_precision_loss)]
 fn cell_f64(kind: DenseKind, raw: i64) -> f64 {
     match kind {
-        DenseKind::F32 => f64::from(f32::from_bits(raw as u32)),
-        DenseKind::F64 => f64::from_bits(raw as u64),
+        DenseKind::F32 | DenseKind::F64 => f64::from_bits(raw as u64),
         DenseKind::U64 => (raw as u64) as f64,
         DenseKind::I32 | DenseKind::I64 | DenseKind::U8 | DenseKind::U32 => raw as f64,
-        DenseKind::Bool => exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic),
+        DenseKind::Bool | DenseKind::Text | DenseKind::Opt | DenseKind::Cf32 | DenseKind::Cf64 => {
+            exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic)
+        }
     }
 }
 
@@ -6344,7 +6803,9 @@ fn row_number(kind: DenseKind, raw: u64) -> f64 {
         DenseKind::U8 => f64::from(raw as u8),
         DenseKind::U32 => f64::from(raw as u32),
         DenseKind::U64 => raw as f64,
-        DenseKind::Bool => exit_trap("tensor row element type mismatch", TrapKind::ProgramLogic),
+        DenseKind::Bool | DenseKind::Text | DenseKind::Opt | DenseKind::Cf32 | DenseKind::Cf64 => {
+            exit_trap("tensor row element type mismatch", TrapKind::ProgramLogic)
+        }
     }
 }
 
@@ -6364,8 +6825,14 @@ fn row_numbers_from_raw(kind: DenseKind, cells: &[u64]) -> Vec<f64> {
         DenseKind::U8 => cells.iter().map(|&raw| f64::from(raw as u8)).collect(),
         DenseKind::U32 => cells.iter().map(|&raw| f64::from(raw as u32)).collect(),
         DenseKind::U64 => cells.iter().map(|&raw| raw as f64).collect(),
-        DenseKind::Bool if cells.is_empty() => Vec::new(),
-        DenseKind::Bool => exit_trap("tensor row element type mismatch", TrapKind::ProgramLogic),
+        DenseKind::Bool | DenseKind::Text | DenseKind::Opt | DenseKind::Cf32 | DenseKind::Cf64
+            if cells.is_empty() =>
+        {
+            Vec::new()
+        }
+        DenseKind::Bool | DenseKind::Text | DenseKind::Opt | DenseKind::Cf32 | DenseKind::Cf64 => {
+            exit_trap("tensor row element type mismatch", TrapKind::ProgramLogic)
+        }
     }
 }
 
@@ -6406,7 +6873,13 @@ fn row_id(kind: DenseKind, raw: u64) -> i64 {
         DenseKind::U8 => i64::from(raw as u8),
         DenseKind::U32 => i64::from(raw as u32),
         DenseKind::U64 => i64::try_from(raw).unwrap_or_else(|_| not_numerus()),
-        DenseKind::F32 | DenseKind::F64 | DenseKind::Bool => not_numerus(),
+        DenseKind::F32
+        | DenseKind::F64
+        | DenseKind::Bool
+        | DenseKind::Text
+        | DenseKind::Opt
+        | DenseKind::Cf32
+        | DenseKind::Cf64 => not_numerus(),
     }
 }
 
@@ -6959,3 +7432,7 @@ mod store_test;
 #[cfg(test)]
 #[path = "tensor_transpose_test.rs"]
 mod transpose_test;
+
+#[cfg(test)]
+#[path = "tensor_views_ops_test.rs"]
+mod views_ops_test;
