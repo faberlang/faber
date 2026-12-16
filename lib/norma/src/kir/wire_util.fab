@@ -20,7 +20,9 @@ fn fields(sexp.Tree tree, int id, list<string> names) → void ⇥ wire.WireErro
 }
 
 @ public
-fn field(sexp.Tree tree, int id, string name, int count) → int ⇥ wire.WireError ∴ wire.string_field(tree, id, 1, name, count)
+fn field(sexp.Tree tree, int id, string name, int count) → int ⇥ wire.WireError {
+    return wire.string_field(tree, id, 1, name, count)
+}
 
 @ public
 fn text(sexp.Tree tree, int id) → string ⇥ wire.WireError {
@@ -79,10 +81,14 @@ fn tag(sexp.Tree tree, int id) → string ⇥ wire.WireError {
 }
 
 @ public
-fn payload(sexp.Tree tree, int id) → int ⇥ wire.WireError ∴ wire.child(tree, wire.child(tree, id, 1), 1)
+fn payload(sexp.Tree tree, int id) → int ⇥ wire.WireError {
+    return wire.child(tree, wire.child(tree, id, 1), 1)
+}
 
 @ public
-fn scalar(sexp.Tree tree, int id) → string ⇥ wire.WireError ∴ choice(tree, id, ["F32", "F64", "F16", "Bf16", "I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64", "Bool", "B8", "B16", "B32", "B64"])
+fn scalar(sexp.Tree tree, int id) → string ⇥ wire.WireError {
+    return choice(tree, id, ["F32", "F64", "F16", "Bf16", "I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64", "Bool", "B8", "B16", "B32", "B64"])
+}
 
 @ public
 fn boolean_value(sexp.Tree tree, int id) → bool ⇥ wire.WireError {

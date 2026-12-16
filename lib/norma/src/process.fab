@@ -29,7 +29,9 @@ import from "norma:fault"
 # Boundary row: the leaf's `{kind, path}` crossing record becomes the
 # declared IoFault; the reporting bodies stay canonical `call` one-liners.
 @ conversion
-fn io_fault(value raw) → fault.IoFault ∴ fault.io_fault_from(raw)
+fn io_fault(value raw) → fault.IoFault {
+    return fault.io_fault_from(raw)
+}
 
 # =============================================================================
 # TYPES
@@ -104,7 +106,9 @@ fn spawn_with(list<string> args, SpawnOptions options) → Subprocess ⇥ fault.
 
 # Block until the child exits; returns its exit code (-1 if signal-killed)
 @ public
-fn wait(Subprocess child) → int ⇥ fault.IoFault ∴ call 'processus:exspecta' (child.pid) ↦ int
+fn wait(Subprocess child) → int ⇥ fault.IoFault {
+    return call 'processus:exspecta' (child.pid) ↦ int
+}
 
 # =========================================================================
 # Verb: kill from "necare" (to kill)
@@ -131,7 +135,9 @@ fn kill(Subprocess child) → void ⇥ fault.IoFault {
 # lista<string | nihil | tabula> is untyped, so they stay off the
 # surface until a later typed record (R1: one meaning).
 @ public
-fn detach(list<string> args) → int ⇥ fault.IoFault ∴ call 'processus:dimitte' (args) ↦ int
+fn detach(list<string> args) → int ⇥ fault.IoFault {
+    return call 'processus:dimitte' (args) ↦ int
+}
 
 # Execute an argv vector directly and capture status, stdout, and stderr.
 #
@@ -149,7 +155,9 @@ fn detach(list<string> args) → int ⇥ fault.IoFault ∴ call 'processus:dimit
 # decoded as UTF-8 with each invalid sequence replaced by U+FFFD, so binary
 # output must be encoded in the child (for example as base64) to survive.
 @ public
-fn capture(list<string> args) → value ⇥ fault.IoFault ∴ call 'processus:captura' (args) ↦ value
+fn capture(list<string> args) → value ⇥ fault.IoFault {
+    return call 'processus:captura' (args) ↦ value
+}
 
 # Capture with options: pipe `stdin` to the child, run it in `cwd`, apply
 # `env` over the inherited environment, kill it once `timeout_ms` elapses (-1
@@ -171,11 +179,15 @@ fn capture_with(list<string> args, CaptureOptions options) → value ⇥ fault.I
 
 # Execute shell command, block until complete, return stdout (sync)
 @ public
-fn exec(string command) → string ⇥ fault.IoFault ∴ call 'processus:exsequi' (command) ↦ string
+fn exec(string command) → string ⇥ fault.IoFault {
+    return call 'processus:exsequi' (command) ↦ string
+}
 
 # Execute shell command, return stdout when complete (async route; Faber blocks)
 @ public
-fn exec_async(string command) → string ⇥ fault.IoFault ∴ call 'processus:exsequetur' (command) ↦ string
+fn exec_async(string command) → string ⇥ fault.IoFault {
+    return call 'processus:exsequetur' (command) ↦ string
+}
 
 # =========================================================================
 # ENVIRONMENT - Read
@@ -212,7 +224,9 @@ fn read_env(string name) → string ∪ none {
 
 # Get current working directory (where the process dwells)
 @ public
-fn cwd() → string ∴ call 'processus:sedes' ↦ string
+fn cwd() → string {
+    return call 'processus:sedes' ↦ string
+}
 
 # =========================================================================
 # PROCESS INFO - Change Directory
@@ -235,7 +249,9 @@ fn chdir(string path) → void ⇥ fault.IoFault {
 
 # Get process ID
 @ public
-fn pid() → int ∴ call 'processus:identitas' ↦ int
+fn pid() → int {
+    return call 'processus:identitas' ↦ int
+}
 
 # =========================================================================
 # PROCESS INFO - Arguments
@@ -246,7 +262,9 @@ fn pid() → int ∴ call 'processus:identitas' ↦ int
 
 # Get command line arguments (excludes runtime and script path)
 @ public
-fn argv() → list<string> ∴ call 'processus:argumenta' ↦ list<string>
+fn argv() → list<string> {
+    return call 'processus:argumenta' ↦ list<string>
+}
 
 # =========================================================================
 # EXIT

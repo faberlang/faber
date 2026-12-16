@@ -20,7 +20,9 @@ import from "norma:net/listener"
 # Boundary row: a leaf failure crosses as the `{kind, path}` record and this
 # `@ conversion` row turns it into the typed `IoFault` at the `⇥` edge.
 @ conversion
-fn fault_from(value raw) → fault.IoFault ∴ fault.io_fault_from(raw)
+fn fault_from(value raw) → fault.IoFault {
+    return fault.io_fault_from(raw)
+}
 
 @ public
 fn listen(int port) → listener.Listener ⇥ fault.IoFault {

@@ -15,9 +15,13 @@ class Selection {
     let string digest
 }
 
-fn valid_tier(string tier) → bool ∴ tier ≡ "hir" or tier ≡ "mir" or tier ≡ "kir" or tier ≡ "air" or tier ≡ "lir"
+fn valid_tier(string tier) → bool {
+    return tier ≡ "hir" or tier ≡ "mir" or tier ≡ "kir" or tier ≡ "air" or tier ≡ "lir"
+}
 
-fn hex(int b) → bool ∴ (b ≽ 48 and b ≼ 57) or (b ≽ 97 and b ≼ 102)
+fn hex(int b) → bool {
+    return (b ≽ 48 and b ≼ 57) or (b ≽ 97 and b ≼ 102)
+}
 
 fn blank(list<b8> bytes, int start, int end) → bool {
     let string text ↤ bytes[start ‥ end] ⊥ ""

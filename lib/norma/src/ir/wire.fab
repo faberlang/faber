@@ -125,10 +125,14 @@ fn field(sexp.Tree tree, int id, string name, int max_fields) → int ⇥ WireEr
 # native grammar. In particular HIR decimal floats and reserved numeric atoms,
 # and KIR tagged-value structure, need validation by their callers.
 @ public
-fn parse_hir(list<b8> raw, sexp.Limits limits) → sexp.Tree ⇥ sexp.SexpError ∴ sexp.parse_profile(raw, limits, 1)
+fn parse_hir(list<b8> raw, sexp.Limits limits) → sexp.Tree ⇥ sexp.SexpError {
+    return sexp.parse_profile(raw, limits, 1)
+}
 
 @ public
-fn parse_kir(list<b8> raw, sexp.Limits limits) → sexp.Tree ⇥ sexp.SexpError ∴ sexp.parse_profile(raw, limits, 2)
+fn parse_kir(list<b8> raw, sexp.Limits limits) → sexp.Tree ⇥ sexp.SexpError {
+    return sexp.parse_profile(raw, limits, 2)
+}
 
 # Read fields with string keys (the KIR object-entry representation).
 @ public
@@ -163,7 +167,9 @@ fn string_field(sexp.Tree tree, int id, int start, string name, int max_fields) 
 # The default cap bounds allocation for caller-constructed trees; callers that
 # admit longer leading-zero spellings can supply an explicit cap instead.
 @ public
-fn integer(sexp.Tree tree, int id, bool signed) → string ⇥ WireError ∴ integer_bounded(tree, id, signed, 40)
+fn integer(sexp.Tree tree, int id, bool signed) → string ⇥ WireError {
+    return integer_bounded(tree, id, signed, 40)
+}
 
 @ public
 fn integer_bounded(sexp.Tree tree, int id, bool signed, int max_chars) → string ⇥ WireError {

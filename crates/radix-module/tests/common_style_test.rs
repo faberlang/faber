@@ -38,9 +38,7 @@ class Metric {
 
     mut f32 y # vertical axis
 
-    fn length(lb8 raw) → int {
-        return raw.length()
-    }
+    fn length(lb8 raw) → int ∴ raw.length()
 
     fn reset() → void {
         pass
@@ -78,8 +76,8 @@ fn greet(f32 c) → string {
         "inline comment must stay inline:\n{output}"
     );
     assert!(
-        output.contains("fn length(list<b8> raw) → int ∴ raw.length()\n"),
-        "non-void single-return fn uses ∴ and expands lb8:\n{output}"
+        output.contains("fn length(list<b8> raw) → int {\n        return raw.length()\n    }\n"),
+        "methods stay braced (even when authored with ∴) and expand lb8:\n{output}"
     );
     assert!(
         output.contains("fn reset() → void {}\n"),
@@ -275,8 +273,8 @@ fn work(list<int> xs, tensor<f32, [4]> t) → f32 {
 "#;
     let output = format_common_idempotent(source, "en");
     assert!(
-        output.contains("fn apply((int) → int f, int x) → int ∴ f(x)\n"),
-        "got:\n{output}"
+        output.contains("fn apply((int) → int f, int x) → int {\n    return f(x)\n}\n"),
+        "single-return functions stay braced in --common:\n{output}"
     );
     assert!(
         output.contains("fn run_void((int) capture → void f, int x) → void {\n    f(x)\n}\n"),

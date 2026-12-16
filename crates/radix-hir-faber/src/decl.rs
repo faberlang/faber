@@ -492,15 +492,8 @@ impl super::FaberCodegen<'_> {
             self.write_callable_posture(func.posture, surface, writer);
         }
         self.write_function_result_types(func.ret_ty, func.err_ty, owner, names, surface, writer);
-        let is_non_void_return = func.ret_ty.is_some_and(|ty| {
-            !matches!(
-                self.types.get(ty),
-                radix_types::Type::Primitive(radix_types::Primitive::Void)
-            )
-        });
         let compact_mode = match self.format_style {
             FormatStyle::Compact => Some(CompactBlockMode::ThereforeOrThen),
-            FormatStyle::Common if is_non_void_return => Some(CompactBlockMode::ThereforeOnly),
             FormatStyle::Preserve | FormatStyle::Canonical | FormatStyle::Common => None,
         };
         self.write_optional_block_body(func.body.as_ref(), compact_mode, names, surface, writer);

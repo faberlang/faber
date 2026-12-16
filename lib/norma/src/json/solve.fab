@@ -19,7 +19,9 @@ import from "norma:json/lexer"
 
 # Keep byte-list helpers private so executable Rust packages can borrow the
 # shared input rather than cloning it at every recursive call.
-fn byte_at(list<b8> data, int i) → int ∴ (data[i] ↦ u8) ↦ int
+fn byte_at(list<b8> data, int i) → int {
+    return (data[i] ↦ u8) ↦ int
+}
 
 fn skip_whitespace(list<b8> s, int i) → int {
     let int s_size ← s.length()
@@ -74,7 +76,9 @@ fn try_parse(string wire) → json ∪ none {
     }
 }
 
-fn result(value payload, int index) → cursor.ScanResult ∴ cursor.ScanResult { payload ← payload, index ← index }
+fn result(value payload, int index) → cursor.ScanResult {
+    return cursor.ScanResult { payload ← payload, index ← index }
+}
 
 fn parse_value(list<b8> wire, int start) → cursor.ScanResult ⇥ string {
     let int wire_size ← wire.length()

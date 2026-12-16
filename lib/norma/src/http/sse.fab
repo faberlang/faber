@@ -18,7 +18,9 @@ class Event {
     mut string retry = ""
 }
 
-fn byte_at(list<b8> data, int i) → int ∴ (data[i] ↦ u8) ↦ int
+fn byte_at(list<b8> data, int i) → int {
+    return (data[i] ↦ u8) ↦ int
+}
 
 @ public
 fn stringify(Event event) → string {

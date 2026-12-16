@@ -7,7 +7,9 @@ locale = "en"
 # Ordinary Faber. Renders a codec-neutral value tree as TOML text.
 # Nested maps become [tables]; lists of maps become [[array of tables]].
 
-fn as_b8(int value) → b8 ∴ (value ↦ u8 ⊥ 0) ↦ b8
+fn as_b8(int value) → b8 {
+    return (value ↦ u8 ⊥ 0) ↦ b8
+}
 
 @ public
 fn stringify(value document) → string ⇥ string {
@@ -18,13 +20,21 @@ fn stringify(value document) → string ⇥ string {
     throw "norma:toml.stringify: document must be a table"
 }
 
-fn as_text(value node) → string ∴ node ↦ string ⊥ ""
+fn as_text(value node) → string {
+    return node ↦ string ⊥ ""
+}
 
-fn as_bool(value node) → bool ∴ node ↦ bool ⊥ false
+fn as_bool(value node) → bool {
+    return node ↦ bool ⊥ false
+}
 
-fn as_integer(value node) → inf ∴ node ↦ inf ⊥ 0
+fn as_integer(value node) → inf {
+    return node ↦ inf ⊥ 0
+}
 
-fn as_float(value node) → float ∴ node ↦ float ⊥ 0.0
+fn as_float(value node) → float {
+    return node ↦ float ⊥ 0.0
+}
 
 fn hex_digit(int nibble) → b8 {
     if nibble ≺ 10 then return as_b8(48 + nibble)
