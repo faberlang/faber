@@ -15,16 +15,22 @@ import from "norma:value"
 # Boundary row: a leaf failure crosses as the `{kind, path}` record and this
 # `@ conversion` row turns it into the typed `IoFault` at the `⇥` edge.
 @ conversion
-fn fault_from(value raw) → fault.IoFault ∴ fault.io_fault_from(raw)
+fn fault_from(value raw) → fault.IoFault {
+    return fault.io_fault_from(raw)
+}
 
 @ public
 class Socket {
     mut int id = 0
 
     # A clean close is an empty read today (not a `Closed` error).
-    fn read_bytes(int ∪ none n coalesce null) → list<b8> ∪ none ⇥ fault.IoFault ∴ socket_read(self, n)
+    fn read_bytes(int ∪ none n coalesce null) → list<b8> ∪ none ⇥ fault.IoFault {
+        return socket_read(self, n)
+    }
 
-    fn read_bytes_async(int ∪ none n coalesce null) async → list<b8> ∪ none ⇥ fault.IoFault ∴ socket_read(self, n)
+    fn read_bytes_async(int ∪ none n coalesce null) async → list<b8> ∪ none ⇥ fault.IoFault {
+        return socket_read(self, n)
+    }
 
     fn write_bytes(list<b8> data) → void ⇥ fault.IoFault {
         return socket_write(self, data)
@@ -38,9 +44,13 @@ class Socket {
         return socket_close(self)
     }
 
-    fn remote() → endpoint.Endpoint ∴ socket_remote(self)
+    fn remote() → endpoint.Endpoint {
+        return socket_remote(self)
+    }
 
-    fn local() → endpoint.Endpoint ∴ socket_local(self)
+    fn local() → endpoint.Endpoint {
+        return socket_local(self)
+    }
 }
 
 fn socket_read(Socket socket, int ∪ none n coalesce null) → list<b8> ∪ none ⇥ fault.IoFault {
@@ -67,8 +77,14 @@ fn socket_close(Socket socket) → void {
     return call 'caelum:claude' (socket.id) ↦ void
 }
 
-fn socket_remote(Socket socket) → endpoint.Endpoint ∴ endpoint_from(call 'caelum:remotus' (socket.id) ↦ value)
+fn socket_remote(Socket socket) → endpoint.Endpoint {
+    return endpoint_from(call 'caelum:remotus' (socket.id) ↦ value)
+}
 
-fn socket_local(Socket socket) → endpoint.Endpoint ∴ endpoint_from(call 'caelum:locus' (socket.id) ↦ value)
+fn socket_local(Socket socket) → endpoint.Endpoint {
+    return endpoint_from(call 'caelum:locus' (socket.id) ↦ value)
+}
 
-fn endpoint_from(value raw) → endpoint.Endpoint ∴ endpoint.Endpoint { host ↤ (value.get(raw, "host")) ⊥ "", port ↤ (value.get(raw, "port")) ⊥ 0 }
+fn endpoint_from(value raw) → endpoint.Endpoint {
+    return endpoint.Endpoint { host ↤ (value.get(raw, "host")) ⊥ "", port ↤ (value.get(raw, "port")) ⊥ 0 }
+}

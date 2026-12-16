@@ -22,9 +22,13 @@ class Request {
     mut headers.Headers headers = headers.Headers {}
     mut string body = ""
 
-    fn header(string name) → string ∪ none ∴ self.headers.get(name)
+    fn header(string name) → string ∪ none {
+        return self.headers.get(name)
+    }
 
-    fn query_field(string name) → string ∪ none ∴ decode_query_field(self.query, name)
+    fn query_field(string name) → string ∪ none {
+        return decode_query_field(self.query, name)
+    }
 }
 
 # Build a Request from a raw request-target (`path` or `path?query`).
@@ -35,9 +39,13 @@ fn from_target(string method, string target, headers.Headers headers, string bod
     return Request { method ← method, path ← path, query ← query, headers ← headers, body ← body }
 }
 
-fn byte_at(list<b8> data, int i) → int ∴ (data[i] ↦ u8) ↦ int
+fn byte_at(list<b8> data, int i) → int {
+    return (data[i] ↦ u8) ↦ int
+}
 
-fn as_b8(int value) → b8 ∴ (value ↦ u8 ⊥ 0) ↦ b8
+fn as_b8(int value) → b8 {
+    return (value ↦ u8 ⊥ 0) ↦ b8
+}
 
 fn target_path(string target) → string {
     let list<b8> bytes ↤ target

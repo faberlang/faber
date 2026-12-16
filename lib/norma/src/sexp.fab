@@ -31,7 +31,9 @@ locale = "en"
 
 # Maximum nesting depth accepted by the reader; deeper documents are refused.
 @ public
-fn max_depth() → int ∴ 1024
+fn max_depth() → int {
+    return 1024
+}
 
 # Why a document is not a valid s-expression, with where reading stopped.
 # line and column are one-based. Generic parsing counts characters; wire
@@ -82,7 +84,9 @@ class Tree {
 # The node stored at id. Ids come from the reader; an out-of-range id is a
 # corrupt tree, not malformed input.
 @ public
-fn node(Tree tree, int id) → SexpNode ∴ tree.nodes[id]
+fn node(Tree tree, int id) → SexpNode {
+    return tree.nodes[id]
+}
 
 # Node kind probe: 0 list, 1 symbol, 2 string. Dispatch floor for the
 # predicates below.
@@ -132,13 +136,19 @@ fn text(Tree tree, int id) → string {
 
 # Node-kind predicates, for callers that prefer probes over match.
 @ public
-fn is_list(Tree tree, int id) → bool ∴ atom_kind(tree, id) ≡ 0
+fn is_list(Tree tree, int id) → bool {
+    return atom_kind(tree, id) ≡ 0
+}
 
 @ public
-fn is_symbol(Tree tree, int id) → bool ∴ atom_kind(tree, id) ≡ 1
+fn is_symbol(Tree tree, int id) → bool {
+    return atom_kind(tree, id) ≡ 1
+}
 
 @ public
-fn is_string(Tree tree, int id) → bool ∴ atom_kind(tree, id) ≡ 2
+fn is_string(Tree tree, int id) → bool {
+    return atom_kind(tree, id) ≡ 2
+}
 
 # Human-readable location and reason for a structured error:
 # "line 3, column 7 (offset 24): unexpected ')'".
@@ -180,7 +190,9 @@ class Limits {
 }
 
 @ public
-fn parse_bounded(list<b8> raw, Limits limits) → Tree ⇥ SexpError ∴ parse_profile(raw, limits, 0)
+fn parse_bounded(list<b8> raw, Limits limits) → Tree ⇥ SexpError {
+    return parse_profile(raw, limits, 0)
+}
 
 # Profiles: 0 generic, 1 HIR handroll quoting, 2 KIR JSON quoting.
 # Profiles tokenize; they do not validate native numeric or tagged schemas.
@@ -448,7 +460,9 @@ fn quote_text(string raw) → string {
 # =============================================================================
 # PARSER STATE
 # =============================================================================
-fn byte_at(list<b8> data, int i) → int ∴ (data[i] ↦ u8) ↦ int
+fn byte_at(list<b8> data, int i) → int {
+    return (data[i] ↦ u8) ↦ int
+}
 
 fn append_bytes_range(mut list<b8> out, list<b8> src, int start, int end) → void {
     mut int i ← start
@@ -1025,7 +1039,9 @@ class Parser {
     }
 
     # One-form finisher: the parsed form is the root.
-    fn finish_one(int id) → Tree ∴ Tree { nodes = self.nodes, kids = self.kids, root = id, quoted_symbols = self.quoted_symbols }
+    fn finish_one(int id) → Tree {
+        return Tree { nodes = self.nodes, kids = self.kids, root = id, quoted_symbols = self.quoted_symbols }
+    }
 
     # All-forms finisher: append the collected form ids to the child list and
     # point a synthetic root List at them, so the document's forms stay its
@@ -1057,7 +1073,9 @@ class Parser {
 }
 
 # Whether a byte ends a bare symbol.
-fn is_delimiter_byte(int c) → bool ∴ c ≡ 40 or c ≡ 41 or c ≡ 34 or c ≡ 59 or c ≡ 32 or c ≡ 9 or c ≡ 10 or c ≡ 13
+fn is_delimiter_byte(int c) → bool {
+    return c ≡ 40 or c ≡ 41 or c ≡ 34 or c ≡ 59 or c ≡ 32 or c ≡ 9 or c ≡ 10 or c ≡ 13
+}
 
 +++ faber test
 # Colocated behavior tests for the pure-Faber S-expression codec.

@@ -13,21 +13,29 @@ locale = "en"
 # of the input instead of slicing a fresh one-character textus per byte.
 
 @ public
-fn is_whitespace(int c) → bool ∴ c ≡ 32 or c ≡ 9 or c ≡ 10 or c ≡ 13
+fn is_whitespace(int c) → bool {
+    return c ≡ 32 or c ≡ 9 or c ≡ 10 or c ≡ 13
+}
 
 # =========================================================================
 # DIGITS / NUMBER TERMINATORS
 # =========================================================================
 @ public
-fn is_digit(int c) → bool ∴ c ≽ 48 and c ≼ 57
+fn is_digit(int c) → bool {
+    return c ≽ 48 and c ≼ 57
+}
 
 # A value terminator: the bytes that legally end a scanned token.
 @ public
-fn is_terminator(int c) → bool ∴ c ≡ 44 or c ≡ 125 or c ≡ 93 or is_whitespace(c)
+fn is_terminator(int c) → bool {
+    return c ≡ 44 or c ≡ 125 or c ≡ 93 or is_whitespace(c)
+}
 
 # JSON strings may not contain an unescaped U+0000..U+001F codepoint.
 @ public
-fn is_control(int c) → bool ∴ c ≺ 32
+fn is_control(int c) → bool {
+    return c ≺ 32
+}
 
 # =========================================================================
 # SERIALIZER ESCAPE TABLES

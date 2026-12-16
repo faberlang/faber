@@ -4,20 +4,6 @@ version = 1
 cases_dir = "."
 group = "language"
 
-[targets.c]
-product = true
-emit = "c"
-extension = "c"
-run = ["{artifact}"]
-
-[targets.ts]
-product = true
-emit = "ts"
-extension = "ts"
-emit_threads = true
-run = ["node", "{case_dir}/main.js"]
-package_run = ["node", "{artifact}"]
-
 [domains]
 numerics = ["arithmetic", "comparison", "conversion", "bits", "integer"]
 text = ["text", "literal", "format", "regex"]

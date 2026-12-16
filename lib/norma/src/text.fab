@@ -20,7 +20,9 @@ locale = "en"
 # =========================================================================
 
 @ private
-fn byte_at(list<b8> data, int i) → int ∴ (data[i] ↦ u8) ↦ int
+fn byte_at(list<b8> data, int i) → int {
+    return (data[i] ↦ u8) ↦ int
+}
 
 @ private
 fn utf8_char_len(int lead) → int {
@@ -168,7 +170,9 @@ fn reverse(string s) → string {
 # join helpers for every naming convention.
 # Edge: An empty partes list returns the empty cord.
 @ public
-fn join(list<string> segments, string separator) → string ∴ segments.join(separator)
+fn join(list<string> segments, string separator) → string {
+    return segments.join(separator)
+}
 
 # Name: count (Latin locale: reputat) from reputare, "to reckon" or "to count."
 # Morphologia: Praesens active verb; this observes the cord and reports a
@@ -222,7 +226,9 @@ fn count(string s, string pattern) → int {
 # Why: Public palindrome test built on reverse rather than duplicating the
 # reverse walk.
 @ public
-fn is_palindrome(string s) → bool ∴ s ≡ reverse(s)
+fn is_palindrome(string s) → bool {
+    return s ≡ reverse(s)
+}
 
 # =========================================================================
 # CORD FILTERING (scalar retention — filter ≠ numeric clamp)
@@ -536,7 +542,9 @@ fn collapse_spaces(string s) → string {
 # Why: Trust-boundary narrowing from textus to ascii.
 # Edge: Throws textus when any codepoint cannot be represented as ascii.
 @ public
-fn to_ascii(string s) → ascii ⇥ string ∴ s ↦ ascii
+fn to_ascii(string s) → ascii ⇥ string {
+    return s ↦ ascii
+}
 
 # Name: try_to_ascii (Latin locale: temptat) from temptare, "to try."
 # Morphologia: Praesens active verb; it attempts narrowing and reports
@@ -618,14 +626,18 @@ fn split_n(string s, string separator, int limit) → list<string> {
 # Morphologia: Imperativus mechanical verb shared with structured codecs.
 # Why: Materialize textus as UTF-8 list<b8> for outward or storable byte form.
 @ public
-fn encode(string s) → list<b8> ∴ s ↦ list<b8>
+fn encode(string s) → list<b8> {
+    return s ↦ list<b8>
+}
 
 # Name: decode (Latin locale: solve) from solvere, "to loosen" or "to untangle."
 # Morphologia: Imperativus mechanical verb paired with encode.
 # Why: Interpret UTF-8 list<b8> as textus.
 # Edge: Invalid UTF-8 throws through the backing runtime.
 @ public
-fn decode(list<b8> data) → string ⇥ string ∴ data ↦ string
+fn decode(list<b8> data) → string ⇥ string {
+    return data ↦ string
+}
 
 # Name: try_decode (Latin locale: tempta) from temptare, "to try" or "to attempt."
 # Morphologia: Imperativus mechanical verb; try decode without alternate

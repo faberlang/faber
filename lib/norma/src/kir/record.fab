@@ -66,34 +66,54 @@ class StageSpec {
     let bool no_buffer_reads
 }
 
-fn empty_constants() → ConstantsBlock ∴ ConstantsBlock { name ← "", entries ← empty, size ← 0 }
+fn empty_constants() → ConstantsBlock {
+    return ConstantsBlock { name ← "", entries ← empty, size ← 0 }
+}
 
 @ public
-fn constant_extent(string buffer, int axis) → ConstantValue ∴ ConstantValue { kind ← "Extent", name ← buffer, axis ← axis, ty ← "" }
+fn constant_extent(string buffer, int axis) → ConstantValue {
+    return ConstantValue { kind ← "Extent", name ← buffer, axis ← axis, ty ← "" }
+}
 
 @ public
-fn constant_scalar(string name, string ty) → ConstantValue ∴ ConstantValue { kind ← "Scalar", name ← name, axis ← 0, ty ← ty }
+fn constant_scalar(string name, string ty) → ConstantValue {
+    return ConstantValue { kind ← "Scalar", name ← name, axis ← 0, ty ← ty }
+}
 
 @ public
-fn constant_window(string name) → ConstantValue ∴ ConstantValue { kind ← "Window", name ← name, axis ← 0, ty ← "" }
+fn constant_window(string name) → ConstantValue {
+    return ConstantValue { kind ← "Window", name ← name, axis ← 0, ty ← "" }
+}
 
 @ public
-fn constant_slab_origin(string buffer) → ConstantValue ∴ ConstantValue { kind ← "SlabOrigin", name ← buffer, axis ← 0, ty ← "" }
+fn constant_slab_origin(string buffer) → ConstantValue {
+    return ConstantValue { kind ← "SlabOrigin", name ← buffer, axis ← 0, ty ← "" }
+}
 
 @ public
-fn binding_buffer(int slot, program.Param p) → Binding ∴ Binding { slot ← slot, kind ← "Buffer", name ← p.name, access ← p.access, align ← p.align, align_bytes ← p.align_bytes, type_node ← p.type_node, constants ← empty_constants() }
+fn binding_buffer(int slot, program.Param p) → Binding {
+    return Binding { slot ← slot, kind ← "Buffer", name ← p.name, access ← p.access, align ← p.align, align_bytes ← p.align_bytes, type_node ← p.type_node, constants ← empty_constants() }
+}
 
 @ public
-fn binding_record_scalar(int slot, program.Param p) → Binding ∴ Binding { slot ← slot, kind ← "RecordScalar", name ← p.name, access ← "", align ← "", align_bytes ← 0, type_node ← p.type_node, constants ← empty_constants() }
+fn binding_record_scalar(int slot, program.Param p) → Binding {
+    return Binding { slot ← slot, kind ← "RecordScalar", name ← p.name, access ← "", align ← "", align_bytes ← 0, type_node ← p.type_node, constants ← empty_constants() }
+}
 
 @ public
-fn binding_scratch(int slot, string name) → Binding ∴ Binding { slot ← slot, kind ← "Scratch", name ← name, access ← "", align ← "", align_bytes ← 0, type_node ← -1, constants ← empty_constants() }
+fn binding_scratch(int slot, string name) → Binding {
+    return Binding { slot ← slot, kind ← "Scratch", name ← name, access ← "", align ← "", align_bytes ← 0, type_node ← -1, constants ← empty_constants() }
+}
 
 @ public
-fn binding_fault_record(int slot) → Binding ∴ Binding { slot ← slot, kind ← "FaultRecord", name ← "", access ← "", align ← "", align_bytes ← 0, type_node ← -1, constants ← empty_constants() }
+fn binding_fault_record(int slot) → Binding {
+    return Binding { slot ← slot, kind ← "FaultRecord", name ← "", access ← "", align ← "", align_bytes ← 0, type_node ← -1, constants ← empty_constants() }
+}
 
 @ public
-fn binding_constants(int slot, ConstantsBlock block) → Binding ∴ Binding { slot ← slot, kind ← "Constants", name ← block.name, access ← "", align ← "", align_bytes ← 0, type_node ← -1, constants ← block }
+fn binding_constants(int slot, ConstantsBlock block) → Binding {
+    return Binding { slot ← slot, kind ← "Constants", name ← block.name, access ← "", align ← "", align_bytes ← 0, type_node ← -1, constants ← block }
+}
 
 fn hex_nibble(int v) → string {
     let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
@@ -139,7 +159,9 @@ fn json_bool(bool b) → string {
     return when b then "true" else "false"
 }
 
-fn json_array(list<string> items) → string ∴ "[§]"(items.join(","))
+fn json_array(list<string> items) → string {
+    return "[§]"(items.join(","))
+}
 
 fn encode_size_expr(sexp.Tree tree, program.SizeExpr item) → string ⇥ target.TargetError {
     switch item.kind {
@@ -363,7 +385,9 @@ fn encode_binding_source(sexp.Tree tree, Binding b) → string ⇥ target.Target
     }
 }
 
-fn encode_binding(sexp.Tree tree, Binding b) → string ⇥ target.TargetError ∴ «{"slot":§{slot},"source":§{src}}»(slot: b.slot, src: encode_binding_source(tree, b))
+fn encode_binding(sexp.Tree tree, Binding b) → string ⇥ target.TargetError {
+    return «{"slot":§{slot},"source":§{src}}»(slot: b.slot, src: encode_binding_source(tree, b))
+}
 
 fn encode_extent_map(list<program.ExtentBinding> extents) → string {
     mut list<string> entries ← empty

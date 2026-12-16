@@ -174,7 +174,9 @@ class Reader {
 }
 
 @ public
-fn reader(fs.Reader source, int chunk_size) → Reader ∴ Reader { source ← source, chunk_size ← chunk_size }
+fn reader(fs.Reader source, int chunk_size) → Reader {
+    return Reader { source ← source, chunk_size ← chunk_size }
+}
 
 # Verb: stringify (rows of fields → text)
 # Why: Quote special characters and the ambiguous single empty field.

@@ -13,7 +13,9 @@ import from "norma:fault"
 # Boundary row: a leaf failure crosses as the `{kind, path}` record and this
 # `@ conversion` row turns it into the typed `IoFault` at the `⇥` edge.
 @ conversion
-fn fault_from(value raw) → fault.IoFault ∴ fault.io_fault_from(raw)
+fn fault_from(value raw) → fault.IoFault {
+    return fault.io_fault_from(raw)
+}
 
 @ public
 union Message {
@@ -38,9 +40,13 @@ class Socket {
         return send_binary_frame(self, data)
     }
 
-    fn receive_message() → Message ⇥ fault.IoFault ∴ receive_frame(self)
+    fn receive_message() → Message ⇥ fault.IoFault {
+        return receive_frame(self)
+    }
 
-    fn receive() → string ∪ none ⇥ fault.IoFault ∴ receive_text(self)
+    fn receive() → string ∪ none ⇥ fault.IoFault {
+        return receive_text(self)
+    }
 
     fn close() → void {
         return close_socket(self)
@@ -99,7 +105,9 @@ fn send_binary_frame(Socket socket, list<b8> data) → void ⇥ fault.IoFault {
 }
 
 @ public
-fn receive_message(Socket socket) → Message ⇥ fault.IoFault ∴ receive_frame(socket)
+fn receive_message(Socket socket) → Message ⇥ fault.IoFault {
+    return receive_frame(socket)
+}
 
 fn receive_frame(Socket socket) → Message ⇥ fault.IoFault {
     let value raw ↤ call 'websocket:receive' ([socket.id ↦ value])

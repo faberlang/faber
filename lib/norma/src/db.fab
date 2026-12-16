@@ -34,9 +34,13 @@ fn optional_integer(value raw) → int ∪ none {
 }
 
 @ conversion
-fn db_fault_from_value(value raw) → DbFault ∴ DbFault { kind ↤ (value.get(raw, "kind")) ⊥ "Admission", operation ↤ (value.get(raw, "operation")) ⊥ "db:fault", source ← optional_text(value.get(raw, "source")), row ← optional_integer(value.get(raw, "row")), column ← optional_text(value.get(raw, "column")), expected ← optional_text(value.get(raw, "expected")), observed ← optional_text(value.get(raw, "observed")), primary_code ← optional_integer(value.get(raw, "primary_code")), extended_code ← optional_integer(value.get(raw, "extended_code")), message ← optional_text(value.get(raw, "message")) }
+fn db_fault_from_value(value raw) → DbFault {
+    return DbFault { kind ↤ (value.get(raw, "kind")) ⊥ "Admission", operation ↤ (value.get(raw, "operation")) ⊥ "db:fault", source ← optional_text(value.get(raw, "source")), row ← optional_integer(value.get(raw, "row")), column ← optional_text(value.get(raw, "column")), expected ← optional_text(value.get(raw, "expected")), observed ← optional_text(value.get(raw, "observed")), primary_code ← optional_integer(value.get(raw, "primary_code")), extended_code ← optional_integer(value.get(raw, "extended_code")), message ← optional_text(value.get(raw, "message")) }
+}
 
-fn parse_integer(value raw) → int ⇥ string ∴ raw ↦ int
+fn parse_integer(value raw) → int ⇥ string {
+    return raw ↦ int
+}
 
 fn checked_integer(value raw, string operation) → int ⇥ DbFault {
     do {
@@ -97,9 +101,13 @@ class Connection {
     let channel lease
 
     @ internal
-    fn native_id(string operation) → int ⇥ DbFault ∴ identity(self.lease, "Connection", operation)
+    fn native_id(string operation) → int ⇥ DbFault {
+        return identity(self.lease, "Connection", operation)
+    }
 
-    fn close() → bool ⇥ string ∴ self.lease.close()
+    fn close() → bool ⇥ string {
+        return self.lease.close()
+    }
 
     fn execute(string sql, list<value> parameters) → int ⇥ DbFault {
         let int connection ← self.native_id("db:execute")
@@ -134,7 +142,9 @@ class RowCursor {
     let Connection connection
     let value columns
 
-    fn close() → bool ⇥ string ∴ self.connection.close()
+    fn close() → bool ⇥ string {
+        return self.connection.close()
+    }
 
     fn next() → list<value> ∪ none ⇥ DbFault {
         let int connection ← self.connection.native_id("db:next")
@@ -181,9 +191,13 @@ class Transaction {
     let Connection connection
 
     @ internal
-    fn native_id(string operation) → int ⇥ DbFault ∴ identity(self.lease, "Transaction", operation)
+    fn native_id(string operation) → int ⇥ DbFault {
+        return identity(self.lease, "Transaction", operation)
+    }
 
-    fn close() → bool ⇥ string ∴ self.lease.close()
+    fn close() → bool ⇥ string {
+        return self.lease.close()
+    }
 
     fn prepare(string sql) → PreparedWrite ⇥ DbFault {
         let int connection ← self.connection.native_id("db:prepare")
@@ -214,7 +228,9 @@ class PreparedWrite {
     @ private
     let Transaction ∪ none transaction
 
-    fn close() → bool ⇥ string ∴ self.lease.close()
+    fn close() → bool ⇥ string {
+        return self.lease.close()
+    }
 
     @ private
     fn owner_id(string operation) → int ⇥ DbFault {

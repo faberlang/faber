@@ -15,15 +15,21 @@ locale = "en"
 
 # Why: Ratio of a circle's circumference to its diameter (f64 catalog constant).
 @ public
-fn PI() → float ∴ 3.141592653589793
+fn PI() → float {
+    return 3.141592653589793
+}
 
 # Why: Base of natural logarithms (f64 catalog constant).
 @ public
-fn E() → float ∴ 2.718281828459045
+fn E() → float {
+    return 2.718281828459045
+}
 
 # Why: Full circle radians — 2π (composed from PI).
 @ public
-fn TAU() → float ∴ PI() * 2.0
+fn TAU() → float {
+    return PI() * 2.0
+}
 
 # -------------------------------------------------------------------------
 # Clamp (present participle)
@@ -32,7 +38,9 @@ fn TAU() → float ∴ PI() * 2.0
 # Verb: clamp from "constringere" (to bind tight) — present participle
 # Why: Clamp x to the closed interval [lo, hi] via maximus/minimus.
 @ public
-fn clamp(float x, float lo, float hi) → float ∴ x ⊔ lo ⊓ hi
+fn clamp(float x, float lo, float hi) → float {
+    return x ⊔ lo ⊓ hi
+}
 
 # -------------------------------------------------------------------------
 # Arithmetic catalog (Perfectum — glyph twins)
@@ -40,27 +48,39 @@ fn clamp(float x, float lo, float hi) → float ∴ x ⊔ lo ⊓ hi
 
 # Why: Perfectum twin of `+` — returns a + b without mutating operands.
 @ public
-fn add(float a, float b) → float ∴ a + b
+fn add(float a, float b) → float {
+    return a + b
+}
 
 # Why: Perfectum twin of `−` — returns a − b.
 @ public
-fn subtract(float a, float b) → float ∴ a - b
+fn subtract(float a, float b) → float {
+    return a - b
+}
 
 # Why: Perfectum twin of `×` — returns a × b.
 @ public
-fn multiply(float a, float b) → float ∴ a * b
+fn multiply(float a, float b) → float {
+    return a * b
+}
 
 # Why: Perfectum twin of `÷` — returns a ÷ b.
 @ public
-fn divide(float a, float b) → float ∴ a / b
+fn divide(float a, float b) → float {
+    return a / b
+}
 
 # Why: Perfectum twin of `%` — returns a mod b.
 @ public
-fn modulo(float a, float b) → float ∴ a % b
+fn modulo(float a, float b) → float {
+    return a % b
+}
 
 # Why: Perfectum twin of unary `−` — returns negated a.
 @ public
-fn negate(float a) → float ∴ -a
+fn negate(float a) → float {
+    return -a
+}
 
 # -------------------------------------------------------------------------
 # Ordering catalog (Perfectum queries)
@@ -68,19 +88,27 @@ fn negate(float a) → float ∴ -a
 
 # Why: Perfectum twin of `<` — returns whether a is less than b.
 @ public
-fn less(float a, float b) → bool ∴ a ≺ b
+fn less(float a, float b) → bool {
+    return a ≺ b
+}
 
 # Why: Perfectum twin of `>` — returns whether a is greater than b.
 @ public
-fn greater(float a, float b) → bool ∴ a ≻ b
+fn greater(float a, float b) → bool {
+    return a ≻ b
+}
 
 # Why: Perfectum twin of `≼` — returns whether a is at most b.
 @ public
-fn at_most(float a, float b) → bool ∴ a ≼ b
+fn at_most(float a, float b) → bool {
+    return a ≼ b
+}
 
 # Why: Perfectum twin of `≽` — returns whether a is at least b.
 @ public
-fn at_least(float a, float b) → bool ∴ a ≽ b
+fn at_least(float a, float b) → bool {
+    return a ≽ b
+}
 
 # -------------------------------------------------------------------------
 # Bitwise catalog (integer numerus only — v1)
@@ -88,19 +116,27 @@ fn at_least(float a, float b) → bool ∴ a ≽ b
 
 # Why: Perfectum twin of `∧` — bitwise AND on integer numerus operands.
 @ public
-fn bit_and(int a, int b) → int ∴ a ∧ b
+fn bit_and(int a, int b) → int {
+    return a ∧ b
+}
 
 # Why: Perfectum twin of `∨` — bitwise OR on integer numerus operands.
 @ public
-fn bit_or(int a, int b) → int ∴ a ∨ b
+fn bit_or(int a, int b) → int {
+    return a ∨ b
+}
 
 # Why: Perfectum twin of `⊻` — bitwise XOR on integer numerus operands.
 @ public
-fn bit_xor(int a, int b) → int ∴ a ⊻ b
+fn bit_xor(int a, int b) → int {
+    return a ⊻ b
+}
 
 # Why: Perfectum twin of `∼` — bitwise complement of integer numerus a.
 @ public
-fn bit_not(int a) → int ∴ ∼ a
+fn bit_not(int a) → int {
+    return ∼ a
+}
 
 # -------------------------------------------------------------------------
 # Shift catalog (integer numerus only — v1)
@@ -108,11 +144,15 @@ fn bit_not(int a) → int ∴ ∼ a
 
 # Why: Perfectum twin of `⇐` — left-shift a by b bit positions.
 @ public
-fn shift_left(int a, int b) → int ∴ a ⇐ b
+fn shift_left(int a, int b) → int {
+    return a ⇐ b
+}
 
 # Why: Perfectum twin of `⇒` — right-shift a by b bit positions.
 @ public
-fn shift_right(int a, int b) → int ∴ a ⇒ b
+fn shift_right(int a, int b) → int {
+    return a ⇒ b
+}
 
 # -------------------------------------------------------------------------
 # Transcendentals (nominal catalog — range reduction + short series in Faber)
@@ -203,7 +243,9 @@ fn exp_impl(float x) → float {
 }
 
 @ public
-fn exp(float x) → float ∴ exp_impl(x)
+fn exp(float x) → float {
+    return exp_impl(x)
+}
 
 # Why: Natural logarithm — x = m·2^e with m in [√½, √2], series on m, plus e·ln2.
 # ln(0) → -∞; ln(x < 0) → NaN; ln(∞) → ∞.
@@ -239,11 +281,15 @@ fn ln_impl(float x) → float {
 }
 
 @ public
-fn ln(float x) → float ∴ ln_impl(x)
+fn ln(float x) → float {
+    return ln_impl(x)
+}
 
 # Why: Base-10 logarithm via ln(x) / ln(10); same domain as ln.
 @ public
-fn log10(float x) → float ∴ ln_impl(x) / 2.302585092994046
+fn log10(float x) → float {
+    return ln_impl(x) / 2.302585092994046
+}
 
 # Why: Square root — x = m·4^k with m in [1, 4), Newton on m, scale by 2^k.
 # sqrt(x < 0) → NaN; sqrt(±0) → ±0; sqrt(∞) → ∞.
@@ -281,7 +327,9 @@ fn sqrt(float x) → float {
 # 0^y → ±0 (y > 0) or ±∞ (y < 0); negative base → signed result for integral
 # exponent, NaN otherwise; exact for small integral exponents (2^3 = 8).
 @ public
-fn pow(float base, float exponent) → float ∴ base.power(exponent) ⊥ NaN
+fn pow(float base, float exponent) → float {
+    return base.power(exponent) ⊥ NaN
+}
 
 # -------------------------------------------------------------------------
 # Private IEEE bit helpers
@@ -289,11 +337,15 @@ fn pow(float base, float exponent) → float ∴ base.power(exponent) ⊥ NaN
 
 # Why: High part of ln2 (32 significant bits) so k·hi is exact for |k| < 2^21.
 @ private
-fn LN2_HI() → float ∴ 0.6931471803691238
+fn LN2_HI() → float {
+    return 0.6931471803691238
+}
 
 # Why: Low part of ln2 — ln2 − LN2_HI().
 @ private
-fn LN2_LO() → float ∴ 1.9082149292705877e-10
+fn LN2_LO() → float {
+    return 1.9082149292705877e-10
+}
 
 # Why: Raw IEEE binary64 payload of x.
 @ private
@@ -320,7 +372,9 @@ fn is_nan(float x) → bool {
 
 # Why: Finite test on the exponent field (excludes ±∞ and NaN).
 @ private
-fn is_finite(float x) → bool ∴ biased_exponent(x) ≢ 2047
+fn is_finite(float x) → bool {
+    return biased_exponent(x) ≢ 2047
+}
 
 # Why: Replace the exponent of normal x with 0 — mantissa in [1, 2).
 @ private
@@ -377,7 +431,9 @@ class AngleReduction {
 # Why: 2/π as 24-bit big-endian chunks: 2/π = Σ c[i]·2^(−24(i+1)); 1296 bits
 # cover the largest f64 exponent.
 @ private
-fn two_over_pi() → list<int> ∴ [10680707, 7228996, 1387004, 2578385, 16069853, 12639074, 9804092, 4427841, 16666979, 11263675, 12935607, 2387514, 4345298, 14681673, 3074569, 13734428, 16653803, 1880361, 10960616, 8533493, 3062596, 8710556, 7349940, 6258241, 3772886, 3769171, 3798172, 8675211, 12450088, 3874808, 9961438, 366607, 15675153, 9132554, 7151469, 3571407, 2607881, 12013382, 4155038, 6285869, 7677882, 13102053, 15825725, 473591, 9065106, 15363067, 6271263, 9264392, 5636912, 4652155, 7056368, 13614112, 10155062, 1944035]
+fn two_over_pi() → list<int> {
+    return [10680707, 7228996, 1387004, 2578385, 16069853, 12639074, 9804092, 4427841, 16666979, 11263675, 12935607, 2387514, 4345298, 14681673, 3074569, 13734428, 16653803, 1880361, 10960616, 8533493, 3062596, 8710556, 7349940, 6258241, 3772886, 3769171, 3798172, 8675211, 12450088, 3874808, 9961438, 366607, 15675153, 9132554, 7151469, 3571407, 2607881, 12013382, 4155038, 6285869, 7677882, 13102053, 15825725, 473591, 9065106, 15363067, 6271263, 9264392, 5636912, 4652155, 7056368, 13614112, 10155062, 1944035]
+}
 
 # Why: Reduce finite a > π/4 modulo π/2 exactly: a·(2/π) is formed in 24-bit
 # integer limbs (only the limbs that reach the integer part mod 8 or the first

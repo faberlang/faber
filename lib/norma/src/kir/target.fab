@@ -147,7 +147,9 @@ fn array(value v) → list<value> ⇥ TargetError {
     return v ↦ list<value> ⊥ empty
 }
 
-fn scalar(value v) → string ⇥ TargetError ∴ tag(v, ["f32", "f64", "f16", "bf16", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "bool", "b8", "b16", "b32", "b64"])
+fn scalar(value v) → string ⇥ TargetError {
+    return tag(v, ["f32", "f64", "f16", "bf16", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "bool", "b8", "b16", "b32", "b64"])
+}
 
 fn validate_launch_limits(map<string, value> f) → void ⇥ TargetError {
     let inf subgroup ← integer(f.get("subgroup_width"), 4294967295)

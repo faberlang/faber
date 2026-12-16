@@ -416,6 +416,7 @@ jobs:
           import json, pathlib, sys
           suite, path, rc = sys.argv[1], pathlib.Path(sys.argv[2]), int(sys.argv[3])
           summaries = []
+          errors = []
           fails = []
           for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
               if not line.strip():
@@ -426,10 +427,14 @@ jobs:
                   continue
               if row.get("type") == "summary":
                   summaries.append(row)
+              elif row.get("type") == "error":
+                  errors.append(str(row.get("message") or row.get("reason") or row))
               elif row.get("type") == "case" and row.get("status") == "fail":
                   fails.append((row.get("case", "?"), row.get("reason") or row.get("detail") or ""))
           if len(summaries) != 1:
               print(f"ERROR: corpus/{suite} emitted {len(summaries)} summary rows (rc={rc})")
+              for msg in errors:
+                  print(f"  ERROR: {msg}")
               sys.exit(1)
           s = summaries[0]
           print(
@@ -463,10 +468,12 @@ jobs:
           print("| Suite | Cases | Passed | Refused | N/A | Failed | Time | Status |")
           print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
           all_fails = []
+          all_errors = []
           for suite in suites:
               p = out_dir / f"{suite}.jsonl"
               rc = int((out_dir / f"{suite}.rc").read_text().strip())
               summary = None
+              errors = []
               fails = []
               for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
                   if not line.strip():
@@ -477,6 +484,8 @@ jobs:
                       continue
                   if row.get("type") == "summary":
                       summary = row
+                  elif row.get("type") == "error":
+                      errors.append(str(row.get("message") or row.get("reason") or row))
                   elif row.get("type") == "case" and row.get("status") == "fail":
                       fails.append((row.get("case", "?"), row.get("reason") or row.get("detail") or ""))
               if summary is None:
@@ -489,8 +498,15 @@ jobs:
                       f"{summary.get('refused', 0)} | {summary.get('not_applicable', 0)} | "
                       f"**{summary.get('failed', 0)}** | {secs:.1f}s | {st} |"
                   )
+              if errors:
+                  all_errors.append((suite, errors))
               if fails:
                   all_fails.append((suite, fails))
+          for suite, errors in all_errors:
+              print(f"\n### Errors in `corpus/{suite}`\n")
+              for msg in errors:
+                  clean = str(msg).replace("\n", " ").replace("|", "\\|")[:300]
+                  print(f"- {clean}")
           for suite, fails in all_fails:
               print(f"\n### Failures in `corpus/{suite}` ({len(fails)})\n")
               for case_id, reason in fails[:30]:

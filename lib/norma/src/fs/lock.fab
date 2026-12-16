@@ -5,14 +5,18 @@ locale = "en"
 import from "norma:fault"
 
 @ conversion
-fn io_fault_from(value raw) → fault.IoFault ∴ fault.io_fault_from(raw)
+fn io_fault_from(value raw) → fault.IoFault {
+    return fault.io_fault_from(raw)
+}
 
 # Advisory locks are associated with an open sidecar file, not the replaced
 # destination inode. All cooperating writers must use the same sidecar path.
 # Timeout is in milliseconds; zero attempts acquisition once. Close explicitly
 # or use with_lock for release on both normal return and a propagated fault.
 @ public
-fn acquire(string path, bool shared, int timeout_ms) → int ⇥ fault.IoFault ∴ call 'seratura:acquire' ([path ↦ value, shared ↦ value, timeout_ms ↦ value]) ↦ int
+fn acquire(string path, bool shared, int timeout_ms) → int ⇥ fault.IoFault {
+    return call 'seratura:acquire' ([path ↦ value, shared ↦ value, timeout_ms ↦ value]) ↦ int
+}
 
 @ public
 fn release(int guard) → void ⇥ fault.IoFault {

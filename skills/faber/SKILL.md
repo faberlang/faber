@@ -454,9 +454,9 @@ exclusive and override `[format] style` in `faber.toml`, which accepts
   braced key-value annotations when carrying values (`@ faber deprecated { since = "1.0", note = "msg" }`),
   empty and `pass`-only blocks collapsed to same-line `{}`, inline comments kept
   inline, keyword `then <stmt>` (la `ergo <stmt>`) on standalone `if` guards and
-  `switch`/`match`/`guard` arms (no `∴`), braced multi-branch `if`/`elif`/`else`
-  chains and `void` functions, `∴ expr` on single-return non-void functions,
-  expression closures, and single-return reductions, integer `↑`/`↓` updates,
+  `switch`/`match`/`guard` arms (no `∴`), braced functions/methods and
+  multi-branch `if`/`elif`/`else` chains, `∴ expr` on expression closures and
+  single-return reductions, integer `↑`/`↓` updates,
   shared non-preserve glyphs (`√`, `⌊⌋`, `⊔`/`⊓`, `⊺`, `⊂`/`⊏`, `∑`/`∏`, `↤`,
   `«…»`, `kernel` heads, `"…"(x)` template sugar), and author-preserved await
   (`← await`/`↢`) and math-prefix (`sin x`/`x.sin()`) spellings.

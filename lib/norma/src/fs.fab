@@ -26,7 +26,9 @@ import from "norma:fault"
 # declared fault. A `@ conversion` row does not cross a file interface, so the
 # importer re-declares it here and delegates to the norma:fault boundary.
 @ conversion
-fn io_fault_from(value raw) → fault.IoFault ∴ fault.io_fault_from(raw)
+fn io_fault_from(value raw) → fault.IoFault {
+    return fault.io_fault_from(raw)
+}
 
 # =============================================================================
 # TYPES
@@ -103,12 +105,16 @@ fn reader(string path) → Reader ⇥ fault.IoFault {
 # Read entire file as text (sync)
 @ public
 @ radix { param = T, allowed = string, allowed = list<string>, allowed = list<b8> }
-fn read_file<T>(string path) → T ⇥ fault.IoFault ∴ call 'solum:lege' (path) ↦ T
+fn read_file<T>(string path) → T ⇥ fault.IoFault {
+    return call 'solum:lege' (path) ↦ T
+}
 
 # Read entire file as text with async caller materialization.
 @ public
 @ radix { param = T, allowed = string, allowed = list<string>, allowed = list<b8> }
-fn read_file_async<T>(string path) async → T ⇥ fault.IoFault ∴ call 'solum:lege' (path) ↦ T
+fn read_file_async<T>(string path) async → T ⇥ fault.IoFault {
+    return call 'solum:lege' (path) ↦ T
+}
 
 # =========================================================================
 # READING - Bytes
@@ -117,11 +123,15 @@ fn read_file_async<T>(string path) async → T ⇥ fault.IoFault ∴ call 'solum
 
 # Draw entire file as bytes (sync)
 @ public
-fn read_bytes(string path) → list<b8> ⇥ fault.IoFault ∴ call 'solum:hauri' (path) ↦ list<b8>
+fn read_bytes(string path) → list<b8> ⇥ fault.IoFault {
+    return call 'solum:hauri' (path) ↦ list<b8>
+}
 
 # Draw entire file as bytes (async route; Faber blocks on the frame)
 @ public
-fn read_bytes_async(string path) async → list<b8> ⇥ fault.IoFault ∴ call 'solum:hauriet' (path) ↦ list<b8>
+fn read_bytes_async(string path) async → list<b8> ⇥ fault.IoFault {
+    return call 'solum:hauriet' (path) ↦ list<b8>
+}
 
 # Draw a bounded byte range from a file.
 @ public
@@ -144,11 +154,15 @@ fn find(string path, string pattern, int offset, int length) → int ⇥ fault.I
 
 # Pluck lines from file (sync)
 @ public
-fn read_lines(string path) → list<string> ⇥ fault.IoFault ∴ call 'solum:carpe' (path) ↦ list<string>
+fn read_lines(string path) → list<string> ⇥ fault.IoFault {
+    return call 'solum:carpe' (path) ↦ list<string>
+}
 
 # Pluck lines from file (async route; Faber blocks on the frame)
 @ public
-fn read_lines_async(string path) async → list<string> ⇥ fault.IoFault ∴ call 'solum:carpiet' (path) ↦ list<string>
+fn read_lines_async(string path) async → list<string> ⇥ fault.IoFault {
+    return call 'solum:carpiet' (path) ↦ list<string>
+}
 
 # =========================================================================
 # WRITING - Text
@@ -237,53 +251,79 @@ fn append_async(string path, string data) async → void ⇥ fault.IoFault {
 
 # Check if path exists (sync)
 @ public
-fn exists(string path) → bool ∴ call 'solum:exstat' (path) ↦ bool
+fn exists(string path) → bool {
+    return call 'solum:exstat' (path) ↦ bool
+}
 
 # Check if path exists (async route; Faber blocks)
 @ public
-fn exists_async(string path) async → bool ∴ call 'solum:exstabit' (path) ↦ bool
+fn exists_async(string path) async → bool {
+    return call 'solum:exstabit' (path) ↦ bool
+}
 
 # True when path metadata says directory.
 @ public
-fn is_directory(string path) → bool ∴ call 'solum:directoriumne' (path) ↦ bool
+fn is_directory(string path) → bool {
+    return call 'solum:directoriumne' (path) ↦ bool
+}
 
 # True when path metadata says regular file.
 @ public
-fn is_regular(string path) → bool ∴ call 'solum:regularene' (path) ↦ bool
+fn is_regular(string path) → bool {
+    return call 'solum:regularene' (path) ↦ bool
+}
 
 # True when path is a regular file and can be opened for reading.
 @ public
-fn is_readable(string path) → bool ∴ call 'solum:legibilene' (path) ↦ bool
+fn is_readable(string path) → bool {
+    return call 'solum:legibilene' (path) ↦ bool
+}
 
 # True when path itself is a symbolic link.
 @ public
-fn is_symlink(string path) → bool ∴ call 'solum:vinculumne' (path) ↦ bool
+fn is_symlink(string path) → bool {
+    return call 'solum:vinculumne' (path) ↦ bool
+}
 
 # File size in bytes.
 @ public
-fn byte_length(string path) → int ⇥ fault.IoFault ∴ call 'solum:mensura' (path) ↦ int
+fn byte_length(string path) → int ⇥ fault.IoFault {
+    return call 'solum:mensura' (path) ↦ int
+}
 
 # Permission/mode bits as a numeric value.
 @ public
-fn mode(string path) → int ⇥ fault.IoFault ∴ call 'solum:modus' (path) ↦ int
+fn mode(string path) → int ⇥ fault.IoFault {
+    return call 'solum:modus' (path) ↦ int
+}
 
 # =========================================================================
 # FILE INFO - Details
 # =========================================================================
 # Maps to: fs.statSync(path) / fs.stat(path) - uses lstat to not follow symlinks
-fn status_int(value raw, string key) → int ∴ value.get(raw, key) ↦ int ⊥ 0
+fn status_int(value raw, string key) → int {
+    return value.get(raw, key) ↦ int ⊥ 0
+}
 
-fn status_bool(value raw, string key) → bool ∴ value.get(raw, key) ↦ bool ⊥ false
+fn status_bool(value raw, string key) → bool {
+    return value.get(raw, key) ↦ bool ⊥ false
+}
 
-fn status_from(value raw) → FileStatus ∴ FileStatus { mode ← status_int(raw, "mode"), link_count ← status_int(raw, "link_count"), owner ← status_int(raw, "owner"), group ← status_int(raw, "group"), byte_length ← status_int(raw, "byte_length"), modified ← status_int(raw, "modified"), is_directory ← status_bool(raw, "is_directory"), is_symlink ← status_bool(raw, "is_symlink") }
+fn status_from(value raw) → FileStatus {
+    return FileStatus { mode ← status_int(raw, "mode"), link_count ← status_int(raw, "link_count"), owner ← status_int(raw, "owner"), group ← status_int(raw, "group"), byte_length ← status_int(raw, "byte_length"), modified ← status_int(raw, "modified"), is_directory ← status_bool(raw, "is_directory"), is_symlink ← status_bool(raw, "is_symlink") }
+}
 
 # Get file details (sync). lstat: does not follow the last symlink.
 @ public
-fn stat(string path) → FileStatus ⇥ fault.IoFault ∴ status_from(call 'solum:status' (path) ↦ value)
+fn stat(string path) → FileStatus ⇥ fault.IoFault {
+    return status_from(call 'solum:status' (path) ↦ value)
+}
 
 # Get file details (async route; Faber blocks on the same leaf).
 @ public
-fn stat_async(string path) async → FileStatus ⇥ fault.IoFault ∴ status_from(call 'solum:status_async' (path) ↦ value)
+fn stat_async(string path) async → FileStatus ⇥ fault.IoFault {
+    return status_from(call 'solum:status_async' (path) ↦ value)
+}
 
 # =========================================================================
 # FILE INFO - Symlinks
@@ -292,11 +332,15 @@ fn stat_async(string path) async → FileStatus ⇥ fault.IoFault ∴ status_fro
 
 # Follow symlink to get target path (sync)
 @ public
-fn read_link(string path) → string ⇥ fault.IoFault ∴ call 'solum:sequere' (path) ↦ string
+fn read_link(string path) → string ⇥ fault.IoFault {
+    return call 'solum:sequere' (path) ↦ string
+}
 
 # Follow symlink to get target path (async route; Faber blocks)
 @ public
-fn read_link_async(string path) async → string ⇥ fault.IoFault ∴ call 'solum:sequetur' (path) ↦ string
+fn read_link_async(string path) async → string ⇥ fault.IoFault {
+    return call 'solum:sequetur' (path) ↦ string
+}
 
 # Create a symbolic link pointing from destinatio to fons.
 @ public
@@ -404,11 +448,15 @@ fn create_dir_async(string path) async → void ⇥ fault.IoFault {
 
 # List directory contents (sync)
 @ public
-fn list_dir(string path) → list<string> ⇥ fault.IoFault ∴ call 'solum:enumera' (path) ↦ list<string>
+fn list_dir(string path) → list<string> ⇥ fault.IoFault {
+    return call 'solum:enumera' (path) ↦ list<string>
+}
 
 # List directory contents (async route; Faber blocks)
 @ public
-fn list_dir_async(string path) async → list<string> ⇥ fault.IoFault ∴ call 'solum:enumerabit' (path) ↦ list<string>
+fn list_dir_async(string path) async → list<string> ⇥ fault.IoFault {
+    return call 'solum:enumerabit' (path) ↦ list<string>
+}
 
 # =========================================================================
 # DIRECTORY OPERATIONS - Prune/Remove
@@ -435,31 +483,45 @@ fn remove_tree_async(string path) async → void ⇥ fault.IoFault {
 
 # Join path segments
 @ public
-fn join(list<string> parts) → string ∴ call 'solum:iunge' (parts) ↦ string
+fn join(list<string> parts) → string {
+    return call 'solum:iunge' (parts) ↦ string
+}
 
 # Parent path segment (directory part)
 @ public
-fn parent(string path) → string ∴ call 'solum:parens' (path) ↦ string
+fn parent(string path) → string {
+    return call 'solum:parens' (path) ↦ string
+}
 
 # Final path segment (filename)
 @ public
-fn file_name(string path) → string ∴ call 'solum:nomen' (path) ↦ string
+fn file_name(string path) → string {
+    return call 'solum:nomen' (path) ↦ string
+}
 
 # File extension (includes dot)
 @ public
-fn extension(string path) → string ∴ call 'solum:suffixum' (path) ↦ string
+fn extension(string path) → string {
+    return call 'solum:suffixum' (path) ↦ string
+}
 
 # Resolve to absolute path
 @ public
-fn resolve(string path) → string ∴ call 'solum:absolve' (path) ↦ string
+fn resolve(string path) → string {
+    return call 'solum:absolve' (path) ↦ string
+}
 
 # Get user's home directory
 @ public
-fn home() → string ∴ call 'solum:domus' ↦ string
+fn home() → string {
+    return call 'solum:domus' ↦ string
+}
 
 # Get system temp directory
 @ public
-fn temp_dir() → string ∴ call 'solum:temporarium' ↦ string
+fn temp_dir() → string {
+    return call 'solum:temporarium' ↦ string
+}
 
 @ private
 fn join_two(string base, string segment) → string {
@@ -535,4 +597,6 @@ fn glob(string root, string pattern) → list<string> ⇥ string {
 # the one digest that crosses an effect leaf, so it lives in the file device:
 # the in-memory digests of norma:crypto stay leaf-free for every target.
 @ public
-fn digest_file(string path) → string ⇥ fault.IoFault ∴ call 'solum:digere' (path) ↦ string
+fn digest_file(string path) → string ⇥ fault.IoFault {
+    return call 'solum:digere' (path) ↦ string
+}

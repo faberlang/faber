@@ -69,10 +69,14 @@ fn modules(Package package) → list<ModuleHandle> ⇥ PackageError {
 }
 
 @ public
-fn manifest(Package package) → value ⇥ PackageError ∴ nullable_text(package.metadata, "manifest")
+fn manifest(Package package) → value ⇥ PackageError {
+    return nullable_text(package.metadata, "manifest")
+}
 
 @ public
-fn entry(Package package) → value ⇥ PackageError ∴ nullable_text(package.metadata, "entry")
+fn entry(Package package) → value ⇥ PackageError {
+    return nullable_text(package.metadata, "entry")
+}
 
 @ public
 fn device(Package package) → list<DocumentHandle> ⇥ PackageError {
@@ -88,23 +92,35 @@ fn device(Package package) → list<DocumentHandle> ⇥ PackageError {
 }
 
 @ public
-fn module_segments(ModuleHandle module) → list<string> ⇥ PackageError ∴ segments(module.record, "segments")
+fn module_segments(ModuleHandle module) → list<string> ⇥ PackageError {
+    return segments(module.record, "segments")
+}
 
 # Imports and provider bindings remain JSON values, scoped to this module.
 @ public
-fn module_imports(ModuleHandle module) → list<value> ⇥ PackageError ∴ array(module.record, "imports")
+fn module_imports(ModuleHandle module) → list<value> ⇥ PackageError {
+    return array(module.record, "imports")
+}
 
 @ public
-fn module_providers(ModuleHandle module) → list<value> ⇥ PackageError ∴ array(module.record, "providers")
+fn module_providers(ModuleHandle module) → list<value> ⇥ PackageError {
+    return array(module.record, "providers")
+}
 
 @ public
-fn module_source(ModuleHandle module) → string ⇥ PackageError ∴ text(module.record, "source")
+fn module_source(ModuleHandle module) → string ⇥ PackageError {
+    return text(module.record, "source")
+}
 
 @ public
-fn module_document(ModuleHandle module) → DocumentHandle ⇥ PackageError ∴ DocumentHandle { path = text(module.record, "document") }
+fn module_document(ModuleHandle module) → DocumentHandle ⇥ PackageError {
+    return DocumentHandle { path = text(module.record, "document") }
+}
 
 @ public
-fn document_path(DocumentHandle handle) → string ∴ handle.path
+fn document_path(DocumentHandle handle) → string {
+    return handle.path
+}
 
 @ public
 fn select_document(DocumentHandle handle, list<b8> bytes, string tier, int max_bytes, int max_sections) → document.Selection ⇥ string {

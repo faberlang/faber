@@ -1,6 +1,7 @@
 use super::standard_targets::{
-    RecipeProfile, default_recipe_in, default_recipe_in_profile, has_default,
-    require_runtime_tool_in,
+    RecipeProfile, default_recipe_in, default_recipe_in_profile,
+    default_recipe_in_profile_with_clif, has_default, require_runtime_tool_in,
+    requires_external_emitter,
 };
 use std::fs;
 
@@ -27,7 +28,7 @@ fn embedded_with(runtime: &str) -> tempfile::TempDir {
 
 #[test]
 fn emitted_host_default_recipes_fix_the_worker_count_at_emit() {
-    for target in ["python"] {
+    for target in ["python", "ts"] {
         let embedded = embedded_with(target);
         let recipe = default_recipe_in(target, None, Some(embedded.path()))
             .expect("no error")
@@ -35,16 +36,6 @@ fn emitted_host_default_recipes_fix_the_worker_count_at_emit() {
         assert!(
             recipe.emit_threads,
             "{target} must sweep by emitting per worker count"
-        );
-    }
-    for (target, plugin) in [("swift", "faber-emit-swift")] {
-        let message = match default_recipe_in(target, None, None) {
-            Err(message) => message,
-            Ok(_) => panic!("{target} default must refuse by name after the in-tree host retired"),
-        };
-        assert!(
-            message.contains(plugin),
-            "the refusal names the external plugin: {message}"
         );
     }
 }
@@ -116,11 +107,12 @@ fn missing_wasm_runtime_refuses_by_the_runtime_name() {
 
 #[test]
 fn the_embedded_cache_serves_runtimes_the_checkout_cannot() {
-    // The Rust lanes carry only the runtime crate path.
+    // The workspace Rust lane (`canonical`, and `rust` under `corpus-rust`)
+    // carries only the runtime crate path.
     let embedded = embedded_with("rust");
-    let recipe = default_recipe_in("rust", None, Some(embedded.path()))
+    let recipe = default_recipe_in("canonical", None, Some(embedded.path()))
         .expect("no error")
-        .expect("rust default");
+        .expect("canonical default");
     assert_eq!(
         recipe.runtime.as_deref(),
         Some(embedded.path().join("runtime/rust").as_path())
@@ -133,9 +125,9 @@ fn the_checkout_is_preferred_over_the_embedded_cache() {
     let checkout = tempfile::tempdir().expect("tempdir");
     fs::create_dir_all(checkout.path().join("runtime/rust")).expect("checkout runtime");
     let embedded = embedded_with("rust");
-    let recipe = default_recipe_in("rust", Some(checkout.path()), Some(embedded.path()))
+    let recipe = default_recipe_in("canonical", Some(checkout.path()), Some(embedded.path()))
         .expect("no error")
-        .expect("rust default");
+        .expect("canonical default");
     assert_eq!(
         recipe.runtime.as_deref(),
         Some(checkout.path().join("runtime/rust").as_path())
@@ -143,16 +135,34 @@ fn the_checkout_is_preferred_over_the_embedded_cache() {
 }
 
 #[test]
-fn clif_needs_the_checkout_and_says_so_without_one() {
+fn clif_uses_checkout_or_embedded_runtime_and_refuses_when_neither_exists() {
     let embedded = embedded_with("clif");
     let Err(error) = default_recipe_in("clif", None, Some(embedded.path())) else {
-        panic!("clif is not embedded away from a checkout");
+        panic!("clif without checkout or prebuilt archive must refuse");
     };
     assert!(error.contains("clif"), "names the target: {error}");
     assert!(
         error.contains("[targets.clif]"),
         "asks for a suite table: {error}"
     );
+
+    // Without a checkout, a binary carrying an embedded clif runtime archive
+    // falls back to the product build (`faber build -t clif`).
+    let prebuilt = default_recipe_in_profile_with_clif(
+        "clif",
+        None,
+        Some(embedded.path()),
+        RecipeProfile::Correctness,
+        true,
+    )
+    .expect("no error")
+    .expect("clif prebuilt product default");
+    assert_eq!(prebuilt.mode.as_deref(), Some("external"));
+    assert_eq!(prebuilt.emit.as_deref(), Some("clif"));
+    assert_eq!(prebuilt.extension.as_deref(), Some("o"));
+    assert!(prebuilt.product);
+    assert_eq!(prebuilt.run, ["{artifact}"]);
+    assert!(prebuilt.runtime.is_none() && prebuilt.prepare.is_empty() && prebuilt.build.is_empty());
 
     // With a checkout the recipe pins both checkout-only assets absolutely.
     let checkout = tempfile::tempdir().expect("tempdir");
@@ -177,41 +187,64 @@ fn clif_needs_the_checkout_and_says_so_without_one() {
 }
 
 #[test]
-fn ts_default_recipe_refuses_in_tree_after_extraction() {
-    let err = default_recipe_in("ts", None, None)
-        .err()
-        .expect("ts has no in-tree default after extraction");
-    assert!(err.contains("faber-emit-ts"), "{err}");
+fn ts_default_is_a_node_plugin_product_recipe() {
+    let recipe = default_recipe_in("ts", None, None)
+        .expect("ts default")
+        .expect("ts recipe");
+    assert_eq!(recipe.mode.as_deref(), Some("external"));
+    assert_eq!(recipe.emit.as_deref(), Some("ts"));
+    assert_eq!(recipe.extension.as_deref(), Some("ts"));
+    assert!(recipe.product);
+    assert!(recipe.emit_threads);
+    assert_eq!(recipe.runtime_tool.as_deref(), Some("node"));
+    assert_eq!(recipe.run, ["node", "{artifact}"]);
+    assert_eq!(recipe.package_run, ["node", "{artifact}"]);
+    assert!(recipe.runtime.is_none() && recipe.build.is_empty());
+    assert!(requires_external_emitter("ts"));
 }
 
 #[test]
-fn release_profile_optimizes_rust_default_recipes() {
+fn release_profile_optimizes_native_default_recipes() {
     let rust_embedded = embedded_with("rust");
-    let rust_debug = default_recipe_in_profile(
-        "rust",
-        None,
-        Some(rust_embedded.path()),
-        RecipeProfile::Correctness,
-    )
-    .expect("no error")
-    .expect("rust correctness");
-    assert!(!rust_debug.release);
-    let rust_release = default_recipe_in_profile(
-        "rust",
-        None,
-        Some(rust_embedded.path()),
-        RecipeProfile::Release,
-    )
-    .expect("no error")
-    .expect("rust release");
-    assert!(rust_release.release);
-
-    for (target, plugin) in [("c", "faber-emit-c"), ("swift", "faber-emit-swift")] {
-        let err = default_recipe_in_profile(target, None, None, RecipeProfile::Correctness)
-            .err()
-            .unwrap_or_else(|| panic!("{target} has no in-tree default after extraction"));
-        assert!(err.contains(plugin), "{err}");
+    for target in ["canonical", "c", "swift"] {
+        let debug = default_recipe_in_profile(
+            target,
+            None,
+            Some(rust_embedded.path()),
+            RecipeProfile::Correctness,
+        )
+        .expect("no error")
+        .unwrap_or_else(|| panic!("{target} correctness"));
+        assert!(!debug.release, "{target} correctness must not set release");
+        let release = default_recipe_in_profile(
+            target,
+            None,
+            Some(rust_embedded.path()),
+            RecipeProfile::Release,
+        )
+        .expect("no error")
+        .unwrap_or_else(|| panic!("{target} release"));
+        assert!(release.release, "{target} release must set release");
     }
+
+    #[cfg(not(feature = "corpus-rust"))]
+    {
+        for (target, ext) in [("rust", "rs"), ("c", "c"), ("swift", "swift")] {
+            let recipe = default_recipe_in(target, None, None)
+                .expect("no error")
+                .unwrap_or_else(|| panic!("{target} default"));
+            assert_eq!(recipe.mode.as_deref(), Some("external"));
+            assert_eq!(recipe.emit.as_deref(), Some(target));
+            assert_eq!(recipe.extension.as_deref(), Some(ext));
+            assert!(recipe.product);
+            assert_eq!(recipe.run, ["{artifact}"]);
+            assert!(recipe.runtime.is_none() && recipe.build.is_empty());
+            assert!(requires_external_emitter(target));
+        }
+    }
+    assert!(!requires_external_emitter("clif"));
+    assert!(!requires_external_emitter("mir"));
+    assert!(!requires_external_emitter("roundtrip"));
 }
 
 #[test]
