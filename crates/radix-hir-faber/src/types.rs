@@ -416,6 +416,9 @@ impl super::FaberCodegen<'_> {
             Type::Enum(def_id) if let Some(binding) = self.builtin_fault_family(*def_id, names) => {
                 surface.type_surface(binding).to_owned()
             }
+            Type::Struct(def_id) if self.module_defs.is_variant(*def_id) => {
+                self.resolve_variant_spelling_for(*def_id, false, names, surface)
+            }
             Type::Struct(def_id) | Type::Enum(def_id) | Type::Interface(def_id) => self
                 .imported
                 .types

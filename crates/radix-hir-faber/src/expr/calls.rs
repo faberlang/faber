@@ -521,27 +521,14 @@ impl crate::FaberCodegen<'_> {
         }
     }
 
-    /// Resolve a variant constructor's spelling: authored path, qualified local, or imported/def name.
+    /// Resolve a variant constructor's spelling: authored path, qualified local, bare safe
+    /// imported, or imported/def name.
     fn resolve_variant_spelling<S: KeywordSurface>(
         &self,
         variant_def: DefId,
         env: &EmitEnv<'_, S>,
     ) -> String {
-        self.presentation
-            .decls
-            .authored_variant_spellings
-            .get(&variant_def)
-            .and_then(|spelling| {
-                self.localize_fault_variant_path(spelling, env.names, env.surface)
-                    .or_else(|| Some(spelling.clone()))
-            })
-            .or_else(|| {
-                self.module_defs
-                    .qualified_local_variants
-                    .get(&variant_def)
-                    .cloned()
-            })
-            .unwrap_or_else(|| self.name_for_def_imported(variant_def, env.names))
+        self.resolve_variant_spelling_for(variant_def, false, env.names, env.surface)
     }
 
     /// Re-emit a `finge` variant construction or positional call-form variant construction.

@@ -480,17 +480,13 @@ impl crate::FaberCodegen<'_> {
         }
         if let Type::Struct(def_id) = self.types.get(spec.ty)
             && self.module_defs.is_variant(*def_id)
-            && let Some(spelling) = self
-                .presentation
-                .decls
-                .authored_variant_spellings
-                .get(def_id)
         {
-            writer.write(
-                &self
-                    .localize_fault_variant_path(spelling, env.names, env.surface)
-                    .unwrap_or_else(|| spelling.clone()),
-            );
+            writer.write(&self.resolve_variant_spelling_for(
+                *def_id,
+                false,
+                env.names,
+                env.surface,
+            ));
             return;
         }
         let site = HirTypeSite {

@@ -689,21 +689,21 @@ impl super::FaberCodegen<'_> {
             writer.write(env.surface.keyword(TokenKind::Ego));
             return;
         }
-        if let Some(spelling) = self
-            .presentation
-            .decls
-            .authored_variant_spellings
-            .get(&def_id)
-            .or_else(|| self.module_defs.qualified_local_variants.get(&def_id))
+        if self.module_defs.is_variant(def_id)
+            || self
+                .presentation
+                .decls
+                .authored_variant_spellings
+                .contains_key(&def_id)
+            || self
+                .module_defs
+                .qualified_local_variants
+                .contains_key(&def_id)
         {
             // Lowering keeps only the resolved variant `DefId`; use the
-            // captured source path when present, or the necessary union
-            // qualifier when a local variant name is ambiguous.
-            writer.write(
-                &self
-                    .localize_fault_variant_path(spelling, env.names, env.surface)
-                    .unwrap_or_else(|| spelling.clone()),
-            );
+            // captured source path when present, the necessary union qualifier
+            // when ambiguous, or the bare imported variant name when authored bare.
+            writer.write(&self.resolve_variant_spelling_for(def_id, false, env.names, env.surface));
             return;
         }
         writer.write(&self.name_for_def_imported(def_id, env.names));

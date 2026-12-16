@@ -465,6 +465,10 @@ impl ModuleDefFlags {
     pub(crate) const VARIANT_DEF: Self = Self(1 << 1);
     /// Imported variant whose pattern spelling requires the three-part `ns.Union.VARIANT` form.
     pub(crate) const IMPORTED_VARIANT_UNION_PATH: Self = Self(1 << 2);
+    /// Imported variant whose bare terminal name is unambiguous and unshadowed in this module,
+    /// so an unwitnessed reference (authored bare, absent from `authored_variant_spellings`)
+    /// re-emits bare instead of widening to `ns.VARIANT`.
+    pub(crate) const BARE_IMPORTED_VARIANT_SAFE: Self = Self(1 << 3);
 
     /// Record a role bit in this mask.
     pub(crate) fn insert(&mut self, flag: Self) {
@@ -522,6 +526,14 @@ impl ModuleDefIndex {
         self.flags
             .get(&def_id)
             .is_some_and(|bits| bits.contains(ModuleDefFlags::IMPORTED_VARIANT_UNION_PATH))
+    }
+
+    /// Whether `def_id` is an imported variant whose bare terminal name is unambiguous and
+    /// unshadowed in this module.
+    pub(crate) fn is_bare_imported_variant_safe(&self, def_id: DefId) -> bool {
+        self.flags
+            .get(&def_id)
+            .is_some_and(|bits| bits.contains(ModuleDefFlags::BARE_IMPORTED_VARIANT_SAFE))
     }
 }
 

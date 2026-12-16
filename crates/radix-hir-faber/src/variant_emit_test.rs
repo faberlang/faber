@@ -140,3 +140,75 @@ fn variant_value_paths_with_authored_spellings_stay_bare() {
         }
     }
 }
+
+#[test]
+fn bare_safe_imported_variant_emits_bare_unless_authored_qualified() {
+    let types = TypeTable::new();
+    let interner = Interner::new();
+    let variant_def = DefId(USER_DEF_ID_BASE);
+    let construction = expr(HirExpressionKind::Call(
+        Box::new(expr(HirExpressionKind::Path(variant_def))),
+        Vec::new(),
+        Vec::new(),
+        None,
+    ));
+
+    let imported_defs = FxHashMap::from_iter([(variant_def, "wire.Invalid".to_owned())]);
+    let imported_patterns =
+        FxHashMap::from_iter([(variant_def, "wire.WireError.Invalid".to_owned())]);
+
+    // Safe bare imported variant without an authored qualified path emits bare.
+    let mut codegen = FaberCodegen::new(&types, &interner).with_imported_spellings(
+        &FxHashMap::default(),
+        &imported_defs,
+        &imported_patterns,
+    );
+    codegen
+        .module_defs
+        .mark(variant_def, crate::state::ModuleDefFlags::VARIANT_DEF);
+    codegen.module_defs.mark(
+        variant_def,
+        crate::state::ModuleDefFlags::BARE_IMPORTED_VARIANT_SAFE,
+    );
+    let mut writer = CodeWriter::new();
+    codegen.write_expr(
+        &construction,
+        &FxHashMap::default(),
+        &VariantSurface("variant"),
+        &mut writer,
+    );
+    assert_eq!(writer.as_str(), "variant Invalid");
+
+    // Authored qualified spelling still takes precedence over bare fallback.
+    codegen
+        .presentation
+        .decls
+        .authored_variant_spellings
+        .insert(variant_def, "wire.Invalid".to_owned());
+    let mut writer = CodeWriter::new();
+    codegen.write_expr(
+        &construction,
+        &FxHashMap::default(),
+        &VariantSurface("variant"),
+        &mut writer,
+    );
+    assert_eq!(writer.as_str(), "variant wire.Invalid");
+
+    // Without BARE_IMPORTED_VARIANT_SAFE (e.g. ambiguous or shadowed), falls back to qualified.
+    let mut unsafe_codegen = FaberCodegen::new(&types, &interner).with_imported_spellings(
+        &FxHashMap::default(),
+        &imported_defs,
+        &imported_patterns,
+    );
+    unsafe_codegen
+        .module_defs
+        .mark(variant_def, crate::state::ModuleDefFlags::VARIANT_DEF);
+    let mut writer = CodeWriter::new();
+    unsafe_codegen.write_expr(
+        &construction,
+        &FxHashMap::default(),
+        &VariantSurface("variant"),
+        &mut writer,
+    );
+    assert_eq!(writer.as_str(), "variant wire.Invalid");
+}

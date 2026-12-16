@@ -303,22 +303,25 @@ impl FaberCodegen<'_> {
             index.mark(def_id, ModuleDefFlags::IMPORTED_VARIANT_UNION_PATH);
         }
         self.populate_selective_import_renames(&mut index, hir, names, surface);
-        self.populate_shadowed_math_keys(&mut index, hir, names, surface);
+        let bound_names = self.collect_bound_names(&index, hir, names);
+        let bare_safe = self.bare_safe_imported_variants(&bound_names);
+        let shadowed_math = self.shadowed_math_keys(&bound_names, surface);
+        drop(bound_names);
+        for def_id in bare_safe {
+            index.mark(def_id, ModuleDefFlags::BARE_IMPORTED_VARIANT_SAFE);
+        }
+        index.shadowed_math_keys.extend(shadowed_math);
         index
     }
 
-    /// Record every math prefix word whose output surface spelling collides with a lexical
-    /// binding in this module so `--compact` never emits a shadowed prefix word.
-    ///
-    /// Member-only definitions (struct fields, struct methods, interface sizes/methods) are
-    /// accessed only via receiver dot syntax and do not shadow bare math prefix words.
-    fn populate_shadowed_math_keys(
-        &self,
-        index: &mut ModuleDefIndex,
+    /// Collect lexical binding names in scope (excluding dot-accessed struct/interface members)
+    /// so emitter ambiguity checks can tell when a bare word or variant name would be shadowed.
+    fn collect_bound_names<'b>(
+        &'b self,
+        index: &'b ModuleDefIndex,
         hir: &HirModule,
         names: &FxHashMap<DefId, Symbol>,
-        surface: &impl KeywordSurface,
-    ) {
+    ) -> handroll::FxHashSet<&'b str> {
         let mut member_only_defs: handroll::FxHashSet<DefId> = handroll::FxHashSet::default();
         for item in &hir.items {
             match &item.kind {
@@ -341,7 +344,7 @@ impl FaberCodegen<'_> {
                 _ => {}
             }
         }
-        let mut bound_names: handroll::FxHashSet<&str> = names
+        let mut bound_names: handroll::FxHashSet<&'b str> = names
             .iter()
             .filter(|(def_id, _)| !member_only_defs.contains(def_id))
             .map(|(_, sym)| self.interner.resolve(*sym))
@@ -362,13 +365,56 @@ impl FaberCodegen<'_> {
                 bound_names.insert(head);
             }
         }
+        bound_names
+    }
+
+    /// Return imported variants whose bare terminal name (`VARIANT`) is unique across all
+    /// imported variants and unshadowed by any lexical binding in this module.
+    ///
+    /// WHY: Lowering records only qualified variant paths (`ns.VARIANT`, `ns.Union.VARIANT`)
+    /// in `presentation.decls.variant_paths`. When an author writes an unambiguous imported
+    /// variant bare, `authored_variant_spellings` has no entry for it; re-emitting bare keeps
+    /// the authored form and prevents `E0048` variant-path multiset divergence on revalidation.
+    fn bare_safe_imported_variants(&self, bound_names: &handroll::FxHashSet<&str>) -> Vec<DefId> {
+        let mut counts_by_bare: handroll::FxHashMap<&str, usize> = handroll::FxHashMap::default();
+        let mut defs_by_bare: Vec<(DefId, &str)> = Vec::new();
+        for (&def_id, pattern_spelling) in &self.imported.patterns {
+            let source = self
+                .imported
+                .defs
+                .get(&def_id)
+                .map_or(pattern_spelling.as_str(), String::as_str);
+            let Some(bare) = source.rsplit('.').next().filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            *counts_by_bare.entry(bare).or_default() += 1;
+            defs_by_bare.push((def_id, bare));
+        }
+        defs_by_bare
+            .into_iter()
+            .filter(|(_, bare)| {
+                counts_by_bare.get(bare).copied().unwrap_or(0) == 1 && !bound_names.contains(bare)
+            })
+            .map(|(def_id, _)| def_id)
+            .collect()
+    }
+
+    /// Collect every math prefix word whose output surface spelling collides with a lexical
+    /// binding in this module so `--compact` never emits a shadowed prefix word.
+    fn shadowed_math_keys(
+        &self,
+        bound_names: &handroll::FxHashSet<&str>,
+        surface: &impl KeywordSurface,
+    ) -> Vec<&'static str> {
+        let mut shadowed = Vec::new();
         for &canonical in &radix_lexer::MATH_PREFIX_KEYS {
             let localized = surface.intrinsic_surface(canonical);
             let word = localized.as_deref().unwrap_or(canonical);
             if bound_names.contains(word) {
-                index.shadowed_math_keys.insert(canonical);
+                shadowed.push(canonical);
             }
         }
+        shadowed
     }
 
     /// Compute collision-free target-locale renames for unaliased selective imports.

@@ -199,33 +199,7 @@ impl super::FaberCodegen<'_> {
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,
     ) -> String {
-        self.presentation
-            .decls
-            .authored_variant_spellings
-            .get(&def_id)
-            .and_then(|spelling| {
-                self.localize_fault_variant_path(spelling, names, surface)
-                    .or_else(|| Some(spelling.clone()))
-            })
-            .or_else(|| {
-                self.module_defs
-                    .qualified_local_variants
-                    .get(&def_id)
-                    .cloned()
-            })
-            .or_else(|| {
-                self.module_defs
-                    .needs_imported_variant_union_path(def_id)
-                    .then(|| {
-                        self.imported
-                            .patterns
-                            .get(&def_id)
-                            .cloned()
-                            .unwrap_or_default()
-                    })
-                    .filter(|spelling| !spelling.is_empty())
-            })
-            .unwrap_or_else(|| self.name_for_def_imported(def_id, names))
+        self.resolve_variant_spelling_for(def_id, true, names, surface)
     }
 
     /// Append arm-head patterns in subject order, separated by localized `cum`.

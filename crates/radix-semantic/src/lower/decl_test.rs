@@ -214,6 +214,38 @@ fn control_flow_without_mutation_stays_pure() {
 }
 
 #[test]
+fn immutable_let_conversion_assign_stays_pure() {
+    let fixture = analyze_en(
+        "\
+class Boxed {
+    let string text
+}
+
+@ conversion
+fn box_value(value raw) → Boxed {
+    let string text ↤ raw ⊥ \"\"
+    return Boxed { text ← text }
+}
+",
+    );
+    assert!(
+        fixture
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.diagnostic_id
+                != Some(radix_diagnostics::DiagnosticId::ConversionImpureBody)),
+        "immutable `let T x ↤ expr` initializer must stay pure: {:?}",
+        fixture.diagnostics
+    );
+}
+
+#[test]
+fn mutable_and_reassignment_conversion_assign_remain_impure() {
+    assert_body_is_impure("    mut int n ↤ c.degrees via trunc ⊥ 0\n    print n");
+    assert_body_is_impure("    c.degrees ↤ 1");
+}
+
+#[test]
 fn readonly_modifier_is_explicit_in_callable_qualifiers() {
     use radix_syntax::FuncModifier;
 
