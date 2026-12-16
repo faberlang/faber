@@ -21,4 +21,8 @@ kernel repro<size Out, size Groups, size KParts>(tensor<f32, [Out, Groups]> scal
         }
     }
 }
-main {}
+main {
+    mut tensor<f32, [2, 4]> scales ← tf32[2, 4] {}
+    mut tensor<f32, [2, 2]> partials ← tf32[2, 2] {}
+    repro(scales, mut partials)
+}

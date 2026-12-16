@@ -24,7 +24,7 @@ functio tracta(i32 n) → i32 ⇥ textus {
 }
 
 # helper-begin
-functio probatio_bene() → i32 {
+functio probatio_bene() → i32 ⇥ textus {
     redde ad 'numeri:verifica' (2) ↦ i32
 }
 
