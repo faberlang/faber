@@ -227,7 +227,14 @@ impl super::FaberCodegen<'_> {
             // Lowering stores the binding as the assignment target, so only
             // the source, conversion parameters, and recovery follow `↤` here.
             writer.write(" ↤ ");
-            self.write_expr_prec(source, 1, names, surface, writer);
+            self.write_conversion_assign_source(
+                source,
+                params,
+                recovery.is_some(),
+                names,
+                surface,
+                writer,
+            );
             self.write_conversion_assign_via(params, surface, writer);
             if let Some(recovery) = recovery {
                 writer.write(" ⊥ ");

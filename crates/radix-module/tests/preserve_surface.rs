@@ -63,3 +63,62 @@ main {
     assert!(compact.contains("i32 dividend"), "{compact}");
     assert!(compact.contains("vf32[4]"), "{compact}");
 }
+
+#[test]
+fn format_call_escaped_quote_reemits_across_all_styles() {
+    let source = r#"@ public
+fn render_issue(string n, string title) → string {
+    let string open ← "<issue number=\"§\">"(n)
+    let string pair ← "<entry id=\"§\" title=\"§\"/>"(n, title)
+    return open + pair
+}
+"#;
+    for style in [FormatStyle::Preserve, FormatStyle::Canonical, FormatStyle::Compact] {
+        let once = format(source, style);
+        if !style.is_preserve() {
+            assert!(once.contains("«<issue number=\"§\">»(n)"), "{style:?}:\n{once}");
+            assert!(once.contains("«<entry id=\"§\" title=\"§\"/>»(n, title)"), "{style:?}:\n{once}");
+        }
+        assert_eq!(once, format(&once, style), "{style:?} idempotence");
+    }
+}
+
+#[test]
+fn conversion_assign_call_source_with_default_reemits_across_all_styles() {
+    let source = r#"class Box {
+    mut int count = 0
+}
+
+fn fetch() → string {
+    return "42"
+}
+
+@ public
+fn run(bool flag) → int {
+    mut int status ← 0
+    status ← fetch() ↦ int ⊥ -1
+    let int local_status ← fetch() ↦ int ⊥ 0
+    let int formatted ← "§"(fetch()) ↦ int ⊥ 0
+    let int branched ← (flag ✓ "1" ✗ fetch()) ↦ int ⊥ 0
+    mut int direct ← 0
+    direct ↤ (fetch()) ⊥ -1
+    let Box b ← Box { count ← fetch() ↦ int ⊥ 0 }
+    return status + local_status + formatted + branched + direct + b.count
+}
+"#;
+    for style in [FormatStyle::Preserve, FormatStyle::Canonical, FormatStyle::Compact] {
+        let once = format(source, style);
+        assert!(once.contains("direct ↤ (fetch()) ⊥ -1"), "{style:?}:\n{once}");
+        if !style.is_preserve() {
+            assert!(once.contains("status ↤ (fetch()) ⊥ -1"), "{style:?}:\n{once}");
+            assert!(once.contains("let int local_status ↤ (fetch()) ⊥ 0"), "{style:?}:\n{once}");
+            assert!(once.contains("let int formatted ↤ (\"§\"(fetch())) ⊥ 0"), "{style:?}:\n{once}");
+            assert!(
+                once.contains("let int branched ↤ (when flag then \"1\" else fetch()) ⊥ 0"),
+                "{style:?}:\n{once}"
+            );
+            assert!(once.contains("count ↤ (fetch()) ⊥ 0"), "{style:?}:\n{once}");
+        }
+        assert_eq!(once, format(&once, style), "{style:?} idempotence");
+    }
+}
