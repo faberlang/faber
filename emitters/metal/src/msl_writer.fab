@@ -24,9 +24,34 @@ class Emitter {
     mut list<string> lines
     mut list<string> pre_stmts
     mut map<string, bool> helpers
-    mut map<int, bool> declared_frags
+    mut list<map<int, bool>> frag_scopes
     mut int depth
     mut int next_tmp
+
+    fn push_frag_scope() → void {
+        let map<int, bool> fresh ← empty
+        self.frag_scopes.append(fresh)
+    }
+
+    fn pop_frag_scope() → void {
+        let int n ← self.frag_scopes.length()
+
+        if n ≻ 1 {
+            self.frag_scopes ← self.frag_scopes[0 ‥ n - 1]
+        }
+    }
+
+    fn declare_frag(int frag_id) → bool {
+        for from self.frag_scopes let scope {
+            if scope.has(frag_id) {
+                return false
+            }
+        }
+
+        let int top ← self.frag_scopes.length() - 1
+        self.frag_scopes[top].put(frag_id, true)
+        return true
+    }
 
     fn pad() → string {
         mut list<string> out ← empty
@@ -137,7 +162,8 @@ class Emitter {
 
 @ public {}
 fn new_emitter(sexp.Tree tree, body.Body decoded, msl_bindings.StageContext ctx, msl_typing.StageAnalysis typing) → Emitter {
-    return Emitter { tree ← tree, decoded ← decoded, ctx ← ctx, typing ← typing, lines ← empty, pre_stmts ← empty, helpers ← empty, declared_frags ← empty, depth ← 1, next_tmp ← 0 }
+    let map<int, bool> root_scope ← empty
+    return Emitter { tree ← tree, decoded ← decoded, ctx ← ctx, typing ← typing, lines ← empty, pre_stmts ← empty, helpers ← empty, frag_scopes ← [root_scope], depth ← 1, next_tmp ← 0 }
 }
 
 @ public {}

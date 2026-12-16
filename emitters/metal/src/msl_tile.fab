@@ -1,4 +1,4 @@
-# Apple Metal `simdgroup_matrix` fragments, fused tile epilogues, and Metal 4 `Matmul2d` lowering.
+# Apple Metal `simdgroup_matrix` fragments, in-register tile epilogues, and Metal 4 `Matmul2d` lowering.
 #
 # Public import: import from "./msl_tile" let msl_tile
 # Depends on: norma:kir/body, ./protocol, ./msl_types, ./msl_helpers,
@@ -47,13 +47,12 @@ fn emit_frag_fill(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ protoc
     let string ident ← frag_ident(meta.frag)
     em.flush_pre()
 
-    if em.declared_frags.has(meta.frag) {
-        em.line("§{id} = make_filled_simdgroup_matrix<float, 8>(§{v});"(id: ident, v: val))
+    if em.declare_frag(meta.frag) {
+        em.line("§{ty} §{id} = make_filled_simdgroup_matrix<float, 8>(§{v});"(ty: mat_ty, id: ident, v: val))
         return
     }
 
-    em.declared_frags.put(meta.frag, true)
-    em.line("§{ty} §{id} = make_filled_simdgroup_matrix<float, 8>(§{v});"(ty: mat_ty, id: ident, v: val))
+    em.line("§{id} = make_filled_simdgroup_matrix<float, 8>(§{v});"(id: ident, v: val))
 }
 
 @ public {}
@@ -67,13 +66,12 @@ fn emit_frag_load(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ protoc
     let string ident ← frag_ident(meta.frag)
     em.flush_pre()
 
-    if ¬ em.declared_frags.has(meta.frag) {
-        em.declared_frags.put(meta.frag, true)
+    if em.declare_frag(meta.frag) {
         em.line("§{ty} §{id};"(ty: mat_ty, id: ident))
     }
 
     if meta.transpose {
-        em.line("simdgroup_load(§{id}, &§{b}[§{i}], static_cast<ulong>(§{p}), ulong2(0), true);"(id: ident, b: base, i: idx, p: pitch))
+        em.line("simdgroup_load(§{id}, &§{b}[§{i}], static_cast<ulong>(§{p}), ulong2(0, 0), true);"(id: ident, b: base, i: idx, p: pitch))
         return
     }
 
@@ -98,48 +96,104 @@ fn emit_exp_call(mut msl_writer.Emitter em, string arg) → string {
     return "kir_math_exp(§)"(arg)
 }
 
-fn emit_optional_bias(mut msl_writer.Emitter em, int bias_place_id, string val_expr, string col_expr) → string ⇥ protocol.EmitError {
+# Loads an 8-element column bias vector into every row of a fragment using a
+# zero-stride hardware `simdgroup_load`, avoiding threadgroup staging and barriers.
+fn emit_bias_frag(mut msl_writer.Emitter em, int bias_place_id, string frag_var, string iter_var) → string ⇥ protocol.EmitError {
     if bias_place_id ≺ 0 {
-        return val_expr
+        return ""
     }
 
     let body.Node bp ← em.node(bias_place_id)
     let string bbase ← em.place_ident(bp)
     let string bidx ← em.place_index(bp, msl_expr.emit(mut em, bp.children[0]))
+    let string b_sc ← em.node_type(bias_place_id).scalar
     em.flush_pre()
-    return "((§{v}) + static_cast<float>(§{b}[(§{i}) + §{c}]))"(v: val_expr, b: bbase, i: bidx, c: col_expr)
+
+    if b_sc ≡ "F16" {
+        em.line("simdgroup_half8x8 §;"(frag_var))
+        em.line("simdgroup_load(§{f}, &§{b}[§{i}], 0ul);"(f: frag_var, b: bbase, i: bidx))
+        return "float(§{f}.thread_elements()[§{it}])"(f: frag_var, it: iter_var)
+    }
+
+    em.line("simdgroup_float8x8 §;"(frag_var))
+    em.line("simdgroup_load(§{f}, &§{b}[§{i}], 0ul);"(f: frag_var, b: bbase, i: bidx))
+    return "§{f}.thread_elements()[§{it}]"(f: frag_var, it: iter_var)
 }
 
-fn emit_epilogue_value(mut msl_writer.Emitter em, body.EpilogueMeta ep, string tag, string val_expr, string gate_expr, string col_expr) → string ⇥ protocol.EmitError {
+fn add_optional_bias(string val_expr, string bias_expr) → string {
+    if bias_expr ≡ "" {
+        return val_expr
+    }
+
+    return "(§{v} + §{b})"(v: val_expr, b: bias_expr)
+}
+
+fn emit_scaled_residual(mut msl_writer.Emitter em, string acc_id, body.EpilogueMeta ep, string pitch, string tag) → void ⇥ protocol.EmitError {
+    let body.Node rp ← em.node(ep.residual)
+    let string rbase ← em.place_ident(rp)
+    let string ridx ← em.place_index(rp, msl_expr.emit(mut em, rp.children[0]))
+    let string sc_val ← msl_expr.emit(mut em, ep.scale)
+    let string r_sc ← em.node_type(ep.residual).scalar
+    let string res_id ← "§_r"(tag)
+    let string iter_id ← "§_i"(tag)
+    em.flush_pre()
+    em.line("{")
+    em.depth ← em.depth + 1
+
+    if r_sc ≡ "F16" {
+        em.line("simdgroup_half8x8 §;"(res_id))
+        em.line("simdgroup_load(§{r}, &§{b}[§{i}], static_cast<ulong>(§{p}));"(r: res_id, b: rbase, i: ridx, p: pitch))
+        em.line("for (uint §{it} = 0u; §{it} < 2u; ++§{it}) {"(it: iter_id))
+        em.depth ← em.depth + 1
+        em.line("§{r}.thread_elements()[§{it}] = half(float(§{r}.thread_elements()[§{it}]) + (§{s}) * §{a}.thread_elements()[§{it}]);"(r: res_id, it: iter_id, s: sc_val, a: acc_id))
+        em.depth ← em.depth - 1
+        em.line("}")
+    }
+    else {
+        em.line("simdgroup_float8x8 §;"(res_id))
+        em.line("simdgroup_load(§{r}, &§{b}[§{i}], static_cast<ulong>(§{p}));"(r: res_id, b: rbase, i: ridx, p: pitch))
+        em.line("for (uint §{it} = 0u; §{it} < 2u; ++§{it}) {"(it: iter_id))
+        em.depth ← em.depth + 1
+        em.line("§{r}.thread_elements()[§{it}] += (§{s}) * §{a}.thread_elements()[§{it}];"(r: res_id, it: iter_id, s: sc_val, a: acc_id))
+        em.depth ← em.depth - 1
+        em.line("}")
+    }
+
+    em.line("simdgroup_store(§{r}, &§{b}[§{i}], static_cast<ulong>(§{p}));"(r: res_id, b: rbase, i: ridx, p: pitch))
+    em.depth ← em.depth - 1
+    em.line("}")
+}
+
+fn emit_epilogue_elem(mut msl_writer.Emitter em, body.EpilogueMeta ep, string tag, string acc_id, string iter_id, string bias_a, string bias_b) → void ⇥ protocol.EmitError {
+    let string elem_ref ← "§{a}.thread_elements()[§{it}]"(a: acc_id, it: iter_id)
+
     switch ep.kind {
         case "Silu" {
-            let string ex ← emit_exp_call(mut em, "-(§)"(val_expr))
-            return "((§{v}) / (1.0f + §{e}))"(v: val_expr, e: ex)
+            em.line("const float §{t}_v = §{el};"(t: tag, el: elem_ref))
+            let string ex ← emit_exp_call(mut em, "-§_v"(tag))
+            em.line("§{el} = §{t}_v / (1.0f + §{e});"(el: elem_ref, t: tag, e: ex))
         }
         case "Bias" {
-            return emit_optional_bias(mut em, ep.place, val_expr, col_expr)
+            em.line("§{el} = §{el} + §{b};"(el: elem_ref, b: bias_a))
         }
         case "BiasSilu" {
-            let string sum ← "§_s"(tag)
-            em.line("const float §{s} = §{v};"(s: sum, v: emit_optional_bias(mut em, ep.place, val_expr, col_expr)))
-            let string ex ← emit_exp_call(mut em, "-(§)"(sum))
-            return "(§{s} / (1.0f + §{e}))"(s: sum, e: ex)
+            em.line("const float §{t}_v = §{el} + §{b};"(t: tag, el: elem_ref, b: bias_a))
+            let string ex ← emit_exp_call(mut em, "-§_v"(tag))
+            em.line("§{el} = §{t}_v / (1.0f + §{e});"(el: elem_ref, t: tag, e: ex))
         }
         case "PairedSwiGLU" {
-            let string xa ← "§_xa"(tag)
-            let string xb ← "§_xb"(tag)
-            em.line("const float §{xa} = §{v};"(xa: xa, v: emit_optional_bias(mut em, ep.bias_a, val_expr, col_expr)))
-            em.line("const float §{xb} = §{v};"(xb: xb, v: emit_optional_bias(mut em, ep.bias_b, gate_expr, col_expr)))
-            let string ex ← emit_exp_call(mut em, "-(§)"(xa))
-            return "((§{xa} / (1.0f + §{e})) * §{xb})"(xa: xa, e: ex, xb: xb)
+            let string gate_ref ← "§{g}.thread_elements()[§{it}]"(g: frag_ident(ep.gate), it: iter_id)
+            em.line("const float §{t}_va = §{va};"(t: tag, va: add_optional_bias(elem_ref, bias_a)))
+            em.line("const float §{t}_vb = §{vb};"(t: tag, vb: add_optional_bias(gate_ref, bias_b)))
+            let string ex ← emit_exp_call(mut em, "-§_va"(tag))
+            em.line("§{el} = (§{t}_va / (1.0f + §{e})) * §{t}_vb;"(el: elem_ref, t: tag, e: ex))
         }
         case "PairedGlu" {
-            let string xa ← "§_xa"(tag)
-            let string xb ← "§_xb"(tag)
-            em.line("const float §{xa} = §{v};"(xa: xa, v: emit_optional_bias(mut em, ep.bias_a, val_expr, col_expr)))
-            em.line("const float §{xb} = §{v};"(xb: xb, v: emit_optional_bias(mut em, ep.bias_b, gate_expr, col_expr)))
-            let string ex ← emit_exp_call(mut em, "-(§)"(xb))
-            return "(§{xa} * (1.0f / (1.0f + §{e})))"(xa: xa, e: ex)
+            let string gate_ref ← "§{g}.thread_elements()[§{it}]"(g: frag_ident(ep.gate), it: iter_id)
+            em.line("const float §{t}_va = §{va};"(t: tag, va: add_optional_bias(elem_ref, bias_a)))
+            em.line("const float §{t}_vb = §{vb};"(t: tag, vb: add_optional_bias(gate_ref, bias_b)))
+            let string ex ← emit_exp_call(mut em, "-§_vb"(tag))
+            em.line("§{el} = §{t}_va * (1.0f / (1.0f + §{e}));"(el: elem_ref, t: tag, e: ex))
         }
         default {
             throw protocol.not_yet(ep.kind, "metal printer: fragment epilogue `§` is not implemented"(ep.kind))
@@ -147,61 +201,47 @@ fn emit_epilogue_value(mut msl_writer.Emitter em, body.EpilogueMeta ep, string t
     }
 }
 
-fn emit_frag_store_narrow(string dst_sc, string val_expr) → string {
+fn emit_frag_store_raw(mut msl_writer.Emitter em, string acc_id, string dst_sc, string base, string idx, string pitch, string tag) → void ⇥ protocol.EmitError {
     if dst_sc ≡ "F16" {
-        return "half(§)"(val_expr)
+        let string h_id ← "§_h"(tag)
+        let string it_id ← "§_hi"(tag)
+        em.line("simdgroup_half8x8 §;"(h_id))
+        em.line("for (uint §{it} = 0u; §{it} < 2u; ++§{it}) {"(it: it_id))
+        em.depth ← em.depth + 1
+        em.line("§{h}.thread_elements()[§{it}] = half(§{a}.thread_elements()[§{it}]);"(h: h_id, it: it_id, a: acc_id))
+        em.depth ← em.depth - 1
+        em.line("}")
+        em.line("simdgroup_store(§{h}, &§{b}[§{i}], static_cast<ulong>(§{p}));"(h: h_id, b: base, i: idx, p: pitch))
+        return
     }
 
-    if dst_sc ≡ "Bf16" {
-        return "bfloat(§)"(val_expr)
+    if dst_sc ≢ "F32" {
+        throw protocol.refusal("unsupported", "metal_unsupported_frag_store_elem", dst_sc, "metal printer: simdgroup_store element type `§` is not supported"(dst_sc))
     }
 
-    return val_expr
+    em.line("simdgroup_store(§{f}, &§{b}[§{i}], static_cast<ulong>(§{p}));"(f: acc_id, b: base, i: idx, p: pitch))
 }
 
-fn emit_frag_epilogue(mut msl_writer.Emitter em, body.FragMeta meta, body.EpilogueMeta ep, string to_base, string to_idx, string dst_sc, string pitch, int stmt_id) → void ⇥ protocol.EmitError {
+fn emit_frag_epilogue(mut msl_writer.Emitter em, string acc_id, body.EpilogueMeta ep, string to_base, string to_idx, string dst_sc, string pitch, int stmt_id) → void ⇥ protocol.EmitError {
     let string tag ← "ep§"(stmt_id)
-    let bool paired ← ep.kind ≡ "PairedSwiGLU" or ep.kind ≡ "PairedGlu"
-    em.line("{")
-    em.depth ← em.depth + 1
-    em.line("const uint §{t}_off = kir_sg * 64u;"(t: tag))
-    em.line("simdgroup_store(§{f}, &kir_ep_stage[§{t}_off], 8ul);"(f: frag_ident(meta.frag), t: tag))
-
-    if paired {
-        em.line("simdgroup_store(§{g}, &kir_ep_gate[§{t}_off], 8ul);"(g: frag_ident(ep.gate), t: tag))
-    }
-
-    em.line("simdgroup_barrier(mem_flags::mem_threadgroup);")
-    em.line("const ulong §{t}_pitch = static_cast<ulong>(§{p});"(t: tag, p: pitch))
-    em.line("for (uint §{t}_k = 0u; §{t}_k < 2u; ++§{t}_k) {"(t: tag))
-    em.depth ← em.depth + 1
-    em.line("const uint §{t}_e = kir_sl + §{t}_k * 32u;"(t: tag))
-    em.line("const uint §{t}_r = §{t}_e >> 3u;"(t: tag))
-    em.line("const uint §{t}_c = §{t}_e & 7u;"(t: tag))
-    em.line("const float §{t}_v = kir_ep_stage[§{t}_off + §{t}_e];"(t: tag))
 
     if ep.kind ≡ "ScaledResidual" {
-        let body.Node rp ← em.node(ep.residual)
-        let string rbase ← em.place_ident(rp)
-        let string ridx ← em.place_index(rp, msl_expr.emit(mut em, rp.children[0]))
-        let string sc_val ← msl_expr.emit(mut em, ep.scale)
-        let string r_sc ← em.node_type(ep.residual).scalar
-        em.flush_pre()
-        let string elem_off ← "(§{i}) + static_cast<ulong>(§{t}_r) * §{t}_pitch + static_cast<ulong>(§{t}_c)"(i: ridx, t: tag)
-        let string updated ← "(static_cast<float>(§{b}[§{o}]) + (§{s}) * §{t}_v)"(b: rbase, o: elem_off, s: sc_val, t: tag)
-        let string stored ← emit_frag_store_narrow(r_sc, updated)
-        em.line("§{b}[§{o}] = §{v};"(b: rbase, o: elem_off, v: stored))
-    }
-    else {
-        let string gate_expr ← when paired then "kir_ep_gate[§{t}_off + §{t}_e]"(t: tag) else "0.0f"
-        let string out_f ← emit_epilogue_value(mut em, ep, tag, "§_v"(tag), gate_expr, "§_c"(tag))
-        let string stored ← emit_frag_store_narrow(dst_sc, out_f)
-        em.line("§{b}[(§{i}) + static_cast<ulong>(§{t}_r) * §{t}_pitch + static_cast<ulong>(§{t}_c)] = §{v};"(b: to_base, i: to_idx, t: tag, v: stored))
+        emit_scaled_residual(mut em, acc_id, ep, pitch, tag)
+        return
     }
 
+    let string iter_id ← "§_i"(tag)
+    let int bias_a_id ← when ep.kind ≡ "Bias" or ep.kind ≡ "BiasSilu" then ep.place else ep.bias_a
+    em.line("{")
+    em.depth ← em.depth + 1
+    let string bias_a ← emit_bias_frag(mut em, bias_a_id, "§_ba"(tag), iter_id)
+    let string bias_b ← emit_bias_frag(mut em, ep.bias_b, "§_bb"(tag), iter_id)
+    em.line("for (uint §{it} = 0u; §{it} < 2u; ++§{it}) {"(it: iter_id))
+    em.depth ← em.depth + 1
+    emit_epilogue_elem(mut em, ep, tag, acc_id, iter_id, bias_a, bias_b)
     em.depth ← em.depth - 1
     em.line("}")
-    em.line("simdgroup_barrier(mem_flags::mem_threadgroup);")
+    emit_frag_store_raw(mut em, acc_id, dst_sc, to_base, to_idx, pitch, tag)
     em.depth ← em.depth - 1
     em.line("}")
 }
@@ -215,15 +255,25 @@ fn emit_frag_store(mut msl_writer.Emitter em, body.Node stmt, int stmt_id) → v
     let string idx ← em.place_index(place, msl_expr.emit(mut em, place.children[0]))
     let string pitch ← msl_expr.emit(mut em, stmt.children[1])
     let string dst_sc ← em.node_type(place_id).scalar
+    let string acc_id ← frag_ident(meta.frag)
     em.flush_pre()
 
     if meta.epilogue ≽ 0 {
         let body.EpilogueMeta ep ← em.decoded.epilogues[meta.epilogue]
-        emit_frag_epilogue(mut em, meta, ep, base, idx, dst_sc, pitch, stmt_id)
+        emit_frag_epilogue(mut em, acc_id, ep, base, idx, dst_sc, pitch, stmt_id)
         return
     }
 
-    em.line("simdgroup_store(§{f}, &§{b}[§{i}], static_cast<ulong>(§{p}));"(f: frag_ident(meta.frag), b: base, i: idx, p: pitch))
+    if dst_sc ≡ "F16" {
+        em.line("{")
+        em.depth ← em.depth + 1
+        emit_frag_store_raw(mut em, acc_id, dst_sc, base, idx, pitch, "st§"(stmt_id))
+        em.depth ← em.depth - 1
+        em.line("}")
+        return
+    }
+
+    emit_frag_store_raw(mut em, acc_id, dst_sc, base, idx, pitch, "st§"(stmt_id))
 }
 
 @ public {}
@@ -251,15 +301,17 @@ fn emit_matmul2d(mut msl_writer.Emitter em, body.Node stmt, int stmt_id) → voi
     em.flush_pre()
     em.line("{")
     em.depth ← em.depth + 1
-    em.line("constexpr auto §{t}_desc = mpp::tensor_ops::matmul2d_descriptor(§{tm}, §{tn}, dynamic_length_v<int>, false, §{tr}, false, mpp::tensor_ops::matmul2d_descriptor::mode::multiply);"(t: tag, tm: meta.tile_m, tn: meta.tile_n, tr: tr_flag))
-    em.line("mpp::tensor_ops::matmul2d<§{t}_desc, execution_simdgroups<§{sg}>> §{t}_op;"(t: tag, sg: meta.simdgroups))
-    em.line("auto §{t}_a = tensor<device const half, dextents<int, 2>, tensor_inline>(&§{ab}[§{ai}], dextents<int, 2>(static_cast<int>(§{k}), static_cast<int>(§{m})));"(t: tag, ab: a_base, ai: a_idx, k: k_v, m: m_v))
-    em.line("auto §{t}_b = tensor<device const half, dextents<int, 2>, tensor_inline>(&§{bb}[§{bi}], dextents<int, 2>(static_cast<int>(§{b0}), static_cast<int>(§{b1})));"(t: tag, bb: b_base, bi: b_idx, b0: when meta.transpose_right then k_v else n_v, b1: when meta.transpose_right then n_v else k_v))
-    em.line("auto §{t}_c = tensor<device §{cty}, dextents<int, 2>, tensor_inline>(&§{cb}[§{ci}], dextents<int, 2>(static_cast<int>(§{n}), static_cast<int>(§{m})));"(t: tag, cty: c_ty, cb: c_base, ci: c_idx, n: n_v, m: m_v))
-    em.line("auto §{t}_sa = §{t}_a.slice(0, static_cast<int>(§{tr}));"(t: tag, tr: tr_v))
-    em.line("auto §{t}_sb = §{t}_b.slice(static_cast<int>(§{s0}), static_cast<int>(§{s1}));"(t: tag, s0: when meta.transpose_right then "0" else tc_v, s1: when meta.transpose_right then tc_v else "0"))
-    em.line("auto §{t}_sc = §{t}_c.slice(static_cast<int>(§{tc}), static_cast<int>(§{tr}));"(t: tag, tc: tc_v, tr: tr_v))
-    em.line("§{t}_op.run(§{t}_sa, §{t}_sb, §{t}_sc);"(t: tag))
+    em.line("using namespace mpp::tensor_ops;")
+    em.line("mpp::tensor_ops::matmul2d<matmul2d_descriptor(§{tm}, §{tn}, dynamic_extent, false, §{tr}, false, matmul2d_descriptor::mode::multiply), execution_simdgroups<§{sg}>> §{t}_op;"(tm: meta.tile_m, tn: meta.tile_n, tr: tr_flag, sg: meta.simdgroups, t: tag))
+    em.line("auto §{t}_a = tensor<device half, dextents<int, 2>, tensor_inline>(const_cast<device half*>(&§{ab}[§{ai}]), dextents<int, 2>(int(§{k}), int(§{m})));"(t: tag, ab: a_base, ai: a_idx, k: k_v, m: m_v))
+    em.line("auto §{t}_b = tensor<device half, dextents<int, 2>, tensor_inline>(const_cast<device half*>(&§{bb}[§{bi}]), dextents<int, 2>(int(§{b0}), int(§{b1})));"(t: tag, bb: b_base, bi: b_idx, b0: when meta.transpose_right then k_v else n_v, b1: when meta.transpose_right then n_v else k_v))
+    em.line("auto §{t}_c = tensor<device §{cty}, dextents<int, 2>, tensor_inline>(&§{cb}[§{ci}], dextents<int, 2>(int(§{n}), int(§{m})));"(t: tag, cty: c_ty, cb: c_base, ci: c_idx, n: n_v, m: m_v))
+    em.line("auto §{t}_a_tile = §{t}_a.slice(0, int(§{tr}));"(t: tag, tr: tr_v))
+    em.line("auto §{t}_b_tile = §{t}_b.slice(int(§{s0}), int(§{s1}));"(t: tag, s0: when meta.transpose_right then "0" else tc_v, s1: when meta.transpose_right then tc_v else "0"))
+    em.line("auto §{t}_c_tile = §{t}_c.slice(int(§{tc}), int(§{tr}));"(t: tag, tc: tc_v, tr: tr_v))
+    em.line("auto §{t}_acc = §{t}_op.get_destination_cooperative_tensor<decltype(§{t}_a_tile), decltype(§{t}_b_tile), float>();"(t: tag))
+    em.line("§{t}_op.run(§{t}_a_tile, §{t}_b_tile, §{t}_acc);"(t: tag))
+    em.line("§{t}_acc.store(§{t}_c_tile);"(t: tag))
     em.depth ← em.depth - 1
     em.line("}")
 }
