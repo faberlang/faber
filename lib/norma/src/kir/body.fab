@@ -13,6 +13,79 @@ import from "norma:ir/wire" let wire
 import from "norma:kir/target" let target
 
 @ public
+class FoldMeta {
+    let string op
+    let string ty
+    let string scope
+    let int domain_count
+    let int domain_index
+    let string order_kind
+    let int partials
+    let bool has_grid
+    let int grid_partials
+    let string grid_combine
+    let int result
+}
+
+@ public
+class ScanMeta {
+    let string op
+    let string total
+    let int domain_count
+    let int domain_index
+    let string order_kind
+    let int block_size
+    let int group_size
+    let string carry_order
+}
+
+@ public
+class EpilogueMeta {
+    let string kind
+    let int gate
+    let int place
+    let int residual
+    let int scale
+    let int bias_a
+    let int bias_b
+}
+
+@ public
+class FragMeta {
+    let int frag
+    let string elem
+    let int m
+    let int n
+    let int k
+    let bool transpose
+    let int a
+    let int b
+    let int acc
+    let int epilogue
+}
+
+@ public
+class Matmul2dMeta {
+    let int tile_m
+    let int tile_n
+    let int simdgroups
+    let bool transpose_right
+    let string elem
+    let string acc
+    let string out_elem
+}
+
+@ public
+class AtomicMeta {
+    let string op
+    let string scope
+    let string order
+    let bool has_expected
+    let bool has_result
+    let int result
+}
+
+@ public
 class Node {
     let string kind
     let string role
@@ -31,6 +104,10 @@ class Node {
     let int var
     let int type_node
     let int axis
+    let int meta
+    let int size_node
+    let bool flag_a
+    let bool flag_b
     let list<int> children
 }
 
@@ -38,6 +115,21 @@ class Node {
 class Body {
     let list<Node> nodes
     let list<int> roots
+    let list<FoldMeta> folds
+    let list<ScanMeta> scans
+    let list<FragMeta> frags
+    let list<EpilogueMeta> epilogues
+    let list<Matmul2dMeta> matmuls
+    let list<AtomicMeta> atomics
+}
+
+class Tables {
+    mut list<FoldMeta> folds
+    mut list<ScanMeta> scans
+    mut list<FragMeta> frags
+    mut list<EpilogueMeta> epilogues
+    mut list<Matmul2dMeta> matmuls
+    mut list<AtomicMeta> atomics
 }
 
 @ public
@@ -201,37 +293,6 @@ fn bits(sexp.Tree tree, int id) → string ⇥ wire.WireError {
     return result
 }
 
-fn expr_shape(sexp.Tree tree, int id) → void ⇥ wire.WireError {
-    let string form ← wire.symbol(tree, wire.child(tree, id, 0))
-
-    if form ≡ "string" {
-        choice(tree, id, ["SubgroupLane", "SubgroupWidth"])
-        return
-    }
-
-    let string kind ← tag(tree, id)
-
-    for from ["Const", "Var", "ScalarOf", "FieldOf", "Unary", "Arith", "Fma", "Compare", "Select", "Convert", "Math", "Load", "PackedLoad", "IntDot", "Bitcast", "FloatFromBits", "FloatToBits", "Extract", "Pack", "Dot", "MulHi", "Word", "Overflows", "Decimal", "SubgroupBroadcast", "WorkgroupBroadcast", "SubgroupShuffle", "ThreadId", "GroupId", "GroupSize", "ExtentOf", "RangeOf", "SlabOriginOf"] let allowed {
-        if kind ≡ allowed { return }
-    }
-
-    throw variant Invalid { reason = "unknown expression", node = id }
-}
-
-fn place_shape(sexp.Tree tree, int id) → void ⇥ wire.WireError {
-    let string kind ← tag(tree, id)
-    let int p ← payload(tree, id)
-    mut string name ← "param"
-
-    if kind ≡ "Shared" or kind ≡ "Private" { name ← "array" }
-    elif kind ≡ "Scratch" { name ← "name" }
-    elif kind ≢ "Buffer" { throw variant Invalid { reason = "unknown place", node = id } }
-
-    fields(tree, p, [name, "index"])
-    text(tree, field(tree, p, name, 2))
-    expr_shape(tree, field(tree, p, "index", 2))
-}
-
 # Validate recursive wire-only metadata iteratively, without allocating host values.
 fn size_shape(sexp.Tree tree, int id, Pending item, int queued) → int ⇥ wire.WireError {
     mut list<int> pending ← [id]
@@ -330,35 +391,56 @@ fn type_shape(sexp.Tree tree, int id, Pending item, int queued) → void ⇥ wir
     }
 }
 
-fn fold_order_shape(sexp.Tree tree, int id, Pending item, int queued) → int ⇥ wire.WireError {
+class FoldOrderInfo {
+    let string kind
+    let int partials
+    let bool has_grid
+    let int grid_partials
+    let string grid_combine
+    let int used
+}
+
+fn decode_fold_order(sexp.Tree tree, int id, Pending item, int queued) → FoldOrderInfo ⇥ wire.WireError {
     if wire.symbol(tree, wire.child(tree, id, 0)) ≡ "string" {
         choice(tree, id, ["Target"])
-        return 0
+        return FoldOrderInfo { kind = "Target", partials = 0, has_grid = false, grid_partials = -1, grid_combine = "", used = 0 }
     }
 
     if tag(tree, id) ≢ "Defined" { throw variant Invalid { reason = "invalid fold order", node = id } }
 
     let int p ← payload(tree, id)
     fields(tree, p, ["partials", "tree", "grid"])
-    number(tree, field(tree, p, "partials", 3), 4294967295)
+    let int partials ← number(tree, field(tree, p, "partials", 3), 4294967295)
     let int tree_id ← field(tree, p, "tree", 3)
     wire.expect_tag(tree, tree_id, "null")
     wire.expect_arity(tree, tree_id, 1)
     let int grid ← field(tree, p, "grid", 3)
-
+    mut bool has_grid ← false
+    mut int grid_partials ← -1
+    mut string grid_combine ← ""
     mut int used ← 0
 
     if wire.symbol(tree, wire.child(tree, grid, 0)) ≡ "null" { wire.expect_arity(tree, grid, 1) }
     else {
         fields(tree, grid, ["partials", "combine"])
-        used ← size_shape(tree, field(tree, grid, "partials", 2), item, queued)
-        choice(tree, field(tree, grid, "combine", 2), ["Ascending", "Halving"])
+        has_grid ← true
+        grid_partials ← field(tree, grid, "partials", 2)
+        used ← size_shape(tree, grid_partials, item, queued)
+        grid_combine ← choice(tree, field(tree, grid, "combine", 2), ["Ascending", "Halving"])
     }
 
-    return used
+    return FoldOrderInfo { kind = "Defined", partials = partials, has_grid = has_grid, grid_partials = grid_partials, grid_combine = grid_combine, used = used }
 }
 
-fn scan_order_shape(sexp.Tree tree, int id, Pending item, int queued) → int ⇥ wire.WireError {
+class ScanOrderInfo {
+    let string kind
+    let int block_size
+    let int group_size
+    let string carry_order
+    let int used
+}
+
+fn decode_scan_order(sexp.Tree tree, int id, Pending item, int queued) → ScanOrderInfo ⇥ wire.WireError {
     let string kind ← tag(tree, id)
     let int p ← payload(tree, id)
 
@@ -368,29 +450,51 @@ fn scan_order_shape(sexp.Tree tree, int id, Pending item, int queued) → int �
 
     mut int count ← 2
     mut int used ← 0
+    mut int group_size ← -1
 
     if kind ≡ "TwoLevel" {
         count ← 3
-        used ← size_shape(tree, field(tree, p, "group", count), item, queued)
+        group_size ← field(tree, p, "group", count)
+        used ← size_shape(tree, group_size, item, queued)
     }
 
-    used ← used + size_shape(tree, field(tree, p, "block", count), item, queued + used)
-    choice(tree, field(tree, p, "carry_order", count), ["Ascending", "Halving"])
-    return used
+    let int block_size ← field(tree, p, "block", count)
+    used ← used + size_shape(tree, block_size, item, queued + used)
+    let string carry_order ← choice(tree, field(tree, p, "carry_order", count), ["Ascending", "Halving"])
+    return ScanOrderInfo { kind = kind, block_size = block_size, group_size = group_size, carry_order = carry_order, used = used }
 }
 
-# Return the number of places and expressions in an optional epilogue.
-fn epilogue_shape(sexp.Tree tree, int id) → int ⇥ wire.WireError {
+class FragSpecInfo {
+    let string elem
+    let int m
+    let int n
+    let int k
+}
+
+fn decode_frag_spec(sexp.Tree tree, int id) → FragSpecInfo ⇥ wire.WireError {
+    fields(tree, id, ["elem", "shape"])
+    let string elem ← scalar(tree, field(tree, id, "elem", 2))
+    let int shape ← field(tree, id, "shape", 2)
+    fields(tree, shape, ["m", "n", "k"])
+    let int m ← number(tree, field(tree, shape, "m", 3), 255)
+    let int n ← number(tree, field(tree, shape, "n", 3), 255)
+    let int k ← number(tree, field(tree, shape, "k", 3), 255)
+    return FragSpecInfo { elem = elem, m = m, n = n, k = k }
+}
+
+fn decode_epilogue(sexp.Tree tree, int id, int depth, int budget, int max_depth, mut list<Pending> queue, mut list<int> children, mut Tables tables) → int ⇥ wire.WireError {
     let string form ← wire.symbol(tree, wire.child(tree, id, 0))
 
     if form ≡ "null" {
         wire.expect_arity(tree, id, 1)
-        return 0
+        return -1
     }
 
     if form ≡ "string" {
         choice(tree, id, ["Silu"])
-        return 0
+        let int idx ← tables.epilogues.length()
+        tables.epilogues.append(EpilogueMeta { kind = "Silu", gate = -1, place = -1, residual = -1, scale = -1, bias_a = -1, bias_b = -1 })
+        return idx
     }
 
     let string kind ← tag(tree, id)
@@ -398,95 +502,99 @@ fn epilogue_shape(sexp.Tree tree, int id) → int ⇥ wire.WireError {
 
     if kind ≡ "Bias" or kind ≡ "BiasSilu" {
         fields(tree, p, ["place"])
-        place_shape(tree, field(tree, p, "place", 1))
-        return 2
+        let int place_idx ← queue.length()
+        add_field(tree, p, "place", 1, "place", depth, budget, max_depth, mut queue, mut children)
+        let int idx ← tables.epilogues.length()
+        tables.epilogues.append(EpilogueMeta { kind = kind, gate = -1, place = place_idx, residual = -1, scale = -1, bias_a = -1, bias_b = -1 })
+        return idx
     }
 
     if kind ≡ "ScaledResidual" {
         fields(tree, p, ["residual", "scale"])
-        place_shape(tree, field(tree, p, "residual", 2))
-        expr_shape(tree, field(tree, p, "scale", 2))
-        return 3
+        let int residual_idx ← queue.length()
+        add_field(tree, p, "residual", 2, "place", depth, budget, max_depth, mut queue, mut children)
+        let int scale_idx ← queue.length()
+        add_field(tree, p, "scale", 2, "expr", depth, budget, max_depth, mut queue, mut children)
+        let int idx ← tables.epilogues.length()
+        tables.epilogues.append(EpilogueMeta { kind = kind, gate = -1, place = -1, residual = residual_idx, scale = scale_idx, bias_a = -1, bias_b = -1 })
+        return idx
     }
 
     if kind ≡ "PairedSwiGLU" or kind ≡ "PairedGlu" {
         fields(tree, p, ["gate", "bias_a", "bias_b"])
-        number(tree, field(tree, p, "gate", 3), 4294967295)
-        mut int count ← 0
+        let int gate ← number(tree, field(tree, p, "gate", 3), 4294967295)
+        let int a_node ← field(tree, p, "bias_a", 3)
+        let int b_node ← field(tree, p, "bias_b", 3)
+        mut int bias_a_idx ← -1
+        mut int bias_b_idx ← -1
 
-        for from ["bias_a", "bias_b"] let name {
-            let int place ← field(tree, p, name, 3)
-
-            if wire.symbol(tree, wire.child(tree, place, 0)) ≡ "null" { wire.expect_arity(tree, place, 1) }
-            else {
-                place_shape(tree, place)
-                count ← count + 2
-            }
+        if wire.symbol(tree, wire.child(tree, a_node, 0)) ≡ "null" { wire.expect_arity(tree, a_node, 1) }
+        else {
+            bias_a_idx ← queue.length()
+            push(mut queue, mut children, a_node, "place", depth, budget, max_depth)
         }
 
-        return count
+        if wire.symbol(tree, wire.child(tree, b_node, 0)) ≡ "null" { wire.expect_arity(tree, b_node, 1) }
+        else {
+            bias_b_idx ← queue.length()
+            push(mut queue, mut children, b_node, "place", depth, budget, max_depth)
+        }
+
+        let int idx ← tables.epilogues.length()
+        tables.epilogues.append(EpilogueMeta { kind = kind, gate = gate, place = -1, residual = -1, scale = -1, bias_a = bias_a_idx, bias_b = bias_b_idx })
+        return idx
     }
 
     throw variant Invalid { reason = "invalid epilogue", node = id }
 }
 
-fn operand_limit(Pending item, int queued, int count, bool has_place, int id) → void ⇥ wire.WireError {
-    if count ≻ item.budget - queued or (count ≻ 0 and item.depth + 1 ≻ item.max_depth) or (has_place and item.depth + 2 ≻ item.max_depth) {
-        throw variant Invalid { reason = "body limit exceeded", node = id }
-    }
+class DecimalOpInfo {
+    let string op
+    let string compare
+    let string mode
+    let string ty
 }
 
-fn fragment_spec(sexp.Tree tree, int id) → void ⇥ wire.WireError {
-    fields(tree, id, ["elem", "shape"])
-    scalar(tree, field(tree, id, "elem", 2))
-    let int shape ← field(tree, id, "shape", 2)
-    fields(tree, shape, ["m", "n", "k"])
-
-    for from ["m", "n", "k"] let name { number(tree, field(tree, shape, name, 3), 255) }
-}
-
-fn optional_expr(sexp.Tree tree, int id) → void ⇥ wire.WireError {
-    let string form ← wire.symbol(tree, wire.child(tree, id, 0))
-
-    if form ≡ "null" { wire.expect_arity(tree, id, 1) }
-    else { expr_shape(tree, id) }
-}
-
-fn optional_number(sexp.Tree tree, int id) → void ⇥ wire.WireError {
-    let string form ← wire.symbol(tree, wire.child(tree, id, 0))
-
-    if form ≡ "null" { wire.expect_arity(tree, id, 1) }
-    else { number(tree, id, 4294967295) }
-}
-
-fn decimal_op(sexp.Tree tree, int id) → void ⇥ wire.WireError {
+fn decode_decimal_op(sexp.Tree tree, int id) → DecimalOpInfo ⇥ wire.WireError {
     let string form ← wire.symbol(tree, wire.child(tree, id, 0))
 
     if form ≡ "string" {
-        choice(tree, id, ["Widen", "FromInt", "Add", "Sub", "Mul", "Div", "Neg", "Sqrt", "IsBad", "Store"])
-        return
+        let string op ← choice(tree, id, ["Widen", "FromInt", "Add", "Sub", "Mul", "Div", "Neg", "Sqrt", "IsBad", "Store"])
+        return DecimalOpInfo { op = op, compare = "", mode = "", ty = "" }
     }
 
     let string kind ← tag(tree, id)
     let int p ← payload(tree, id)
 
-    if kind ≡ "Compare" { choice(tree, p, ["Eq", "Ne", "Lt", "Le", "Gt", "Ge"]) }
-    elif kind ≡ "Mantissa" { scalar(tree, p) }
-    elif kind ≡ "ToInt" {
-        fields(tree, p, ["mode", "to"])
-        choice(tree, field(tree, p, "mode", 2), ["Trunc", "Floor", "Ceil", "HalfEven"])
-        scalar(tree, field(tree, p, "to", 2))
+    if kind ≡ "Compare" {
+        let string cmp ← choice(tree, p, ["Eq", "Ne", "Lt", "Le", "Gt", "Ge"])
+        return DecimalOpInfo { op = "Compare", compare = cmp, mode = "", ty = "" }
     }
-    else { throw variant Invalid { reason = "invalid decimal op", node = id } }
+
+    if kind ≡ "Mantissa" {
+        let string sc ← scalar(tree, p)
+        return DecimalOpInfo { op = "Mantissa", compare = "", mode = "", ty = sc }
+    }
+
+    if kind ≡ "ToInt" {
+        fields(tree, p, ["mode", "to"])
+        let string mode ← choice(tree, field(tree, p, "mode", 2), ["Trunc", "Floor", "Ceil", "HalfEven"])
+        let string sc ← scalar(tree, field(tree, p, "to", 2))
+        return DecimalOpInfo { op = "ToInt", compare = "", mode = mode, ty = sc }
+    }
+
+    throw variant Invalid { reason = "invalid decimal op", node = id }
 }
 
-fn boolean(sexp.Tree tree, int id) → void ⇥ wire.WireError {
+fn boolean_value(sexp.Tree tree, int id) → bool ⇥ wire.WireError {
     wire.expect_tag(tree, id, "bool")
     wire.expect_arity(tree, id, 2)
     let int atom ← wire.child(tree, id, 1)
     let string value ← wire.symbol(tree, atom)
 
     if tree.quoted_symbols.has(atom) or (value ≢ "true" and value ≢ "false") { throw variant Invalid { reason = "invalid bool", node = id } }
+
+    return value ≡ "true"
 }
 
 fn alignment(sexp.Tree tree, int id) → int ⇥ wire.WireError {
@@ -536,7 +644,7 @@ fn add_field(sexp.Tree tree, int obj, string name, int count, string role, int d
 
 # Decode breadth first so child references are stable arena indices. The queue
 # and the returned arena share the same node budget, including block nodes.
-fn one(sexp.Tree tree, Pending item, mut list<Pending> queue) → Node ⇥ wire.WireError {
+fn one(sexp.Tree tree, Pending item, mut list<Pending> queue, mut Tables tables) → Node ⇥ wire.WireError {
     let int id ← item.wire_node
     let int depth ← item.depth + 1
     mut string kind ← ""
@@ -555,6 +663,10 @@ fn one(sexp.Tree tree, Pending item, mut list<Pending> queue) → Node ⇥ wire.
     mut int var ← -1
     mut int type_node ← -1
     mut int axis ← -1
+    mut int meta ← -1
+    mut int size_node ← -1
+    mut bool flag_a ← false
+    mut bool flag_b ← false
     mut list<int> children ← []
 
     if item.role ≡ "block" {
@@ -570,9 +682,13 @@ fn one(sexp.Tree tree, Pending item, mut list<Pending> queue) → Node ⇥ wire.
         if outer ≡ "string" {
             kind ← text(tree, id)
 
-            if item.role ≡ "stmt" and (kind ≡ "Break" or kind ≡ "Return" or kind ≡ "Barrier") { throw variant Invalid { reason = "unsupported construct", node = id } }
+            if item.role ≡ "stmt" and (kind ≡ "Break" or kind ≡ "Return" or kind ≡ "Barrier") {
+                return Node { kind = kind, role = item.role, text = data, op = op, ty = ty, type_kind = type_kind, policy = policy, policy_ranged = policy_ranged, policy_lo = policy_lo, policy_hi = policy_hi, rounding = rounding, width = width, align = align, align_bytes = align_bytes, var = var, type_node = type_node, axis = axis, meta = meta, size_node = size_node, flag_a = flag_a, flag_b = flag_b, children = children }
+            }
 
-            if item.role ≡ "expr" and (kind ≡ "SubgroupLane" or kind ≡ "SubgroupWidth") { throw variant Invalid { reason = "unsupported construct", node = id } }
+            if item.role ≡ "expr" and (kind ≡ "SubgroupLane" or kind ≡ "SubgroupWidth") {
+                return Node { kind = kind, role = item.role, text = data, op = op, ty = ty, type_kind = type_kind, policy = policy, policy_ranged = policy_ranged, policy_lo = policy_lo, policy_hi = policy_hi, rounding = rounding, width = width, align = align, align_bytes = align_bytes, var = var, type_node = type_node, axis = axis, meta = meta, size_node = size_node, flag_a = flag_a, flag_b = flag_b, children = children }
+            }
 
             throw variant Invalid { reason = "invalid variant", node = id }
         }
@@ -593,26 +709,25 @@ fn one(sexp.Tree tree, Pending item, mut list<Pending> queue) → Node ⇥ wire.
                 let string type_form ← wire.symbol(tree, wire.child(tree, type_id, 0))
 
                 if type_form ≡ "string" {
-                    if text(tree, type_id) ≡ "Decimal128" { throw variant Invalid { reason = "unsupported construct", node = type_id } }
+                    let string scalar_name ← text(tree, type_id)
 
-                    throw variant Invalid { reason = "unknown type", node = type_id }
+                    if scalar_name ≢ "Decimal128" { throw variant Invalid { reason = "unknown type", node = type_id } }
+
+                    type_kind ← "Decimal128"
                 }
+                else {
+                    type_kind ← tag(tree, type_id)
+                    let int type_payload ← payload(tree, type_id)
 
-                type_kind ← tag(tree, type_id)
-                let int type_payload ← payload(tree, type_id)
-
-                if type_kind ≡ "Vector" {
-                    fields(tree, type_payload, ["elem", "width"])
-                    ty ← scalar(tree, field(tree, type_payload, "elem", 2))
-                    width ← choice(tree, field(tree, type_payload, "width", 2), ["W2", "W4"])
+                    if type_kind ≡ "Vector" {
+                        fields(tree, type_payload, ["elem", "width"])
+                        ty ← scalar(tree, field(tree, type_payload, "elem", 2))
+                        width ← choice(tree, field(tree, type_payload, "width", 2), ["W2", "W4"])
+                    }
+                    elif type_kind ≡ "Record" { type_shape(tree, type_id, item, queue.length()) }
+                    elif type_kind ≡ "Scalar" { ty ← scalar(tree, type_payload) }
+                    else { throw variant Invalid { reason = "unknown type", node = type_id } }
                 }
-                elif type_kind ≡ "Record" {
-                    type_shape(tree, type_id, item, queue.length())
-
-                    throw variant Invalid { reason = "unsupported construct", node = type_id }
-                }
-                elif type_kind ≡ "Scalar" { ty ← scalar(tree, type_payload) }
-                else { throw variant Invalid { reason = "unknown type", node = type_id } }
 
                 type_node ← type_id
             }
@@ -649,165 +764,173 @@ fn one(sexp.Tree tree, Pending item, mut list<Pending> queue) → Node ⇥ wire.
             }
             elif kind ≡ "Loop" {
                 fields(tree, p, ["body"])
-                # Visit the block before rejecting the loop so malformed children
-                # and body limits are not hidden by its unsupported variant.
                 add_field(tree, p, "body", 1, "block", depth, item.budget, item.max_depth, mut queue, mut children)
             }
             elif kind ≡ "For" {
                 fields(tree, p, ["var", "from", "to", "step", "law", "body"])
-                size_shape(tree, field(tree, p, "step", 6), item, queue.length())
-                expr_shape(tree, field(tree, p, "from", 6))
-                expr_shape(tree, field(tree, p, "to", 6))
+                size_node ← field(tree, p, "step", 6)
+                size_shape(tree, size_node, item, queue.length())
                 let int law ← field(tree, p, "law", 6)
                 let string law_form ← wire.symbol(tree, wire.child(tree, law, 0))
 
                 if law_form ≡ "null" { wire.expect_arity(tree, law, 1) }
-                else { choice(tree, law, ["StreamingSoftmax"]) }
+                else { op ← choice(tree, law, ["StreamingSoftmax"]) }
 
-                number(tree, field(tree, p, "var", 6), 4294967295)
-                let int block ← field(tree, p, "body", 6)
-                wire.expect_tag(tree, block, "array")
-                let int statements ← wire.arity(tree, block) - 1
-                operand_limit(item, queue.length(), 3 + statements, statements ≻ 0, id)
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                var ← number(tree, field(tree, p, "var", 6), 4294967295)
+                add_field(tree, p, "from", 6, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
+                add_field(tree, p, "to", 6, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
+                add_field(tree, p, "body", 6, "block", depth, item.budget, item.max_depth, mut queue, mut children)
             }
             elif kind ≡ "Fence" {
                 fields(tree, p, ["scope", "order"])
-                choice(tree, field(tree, p, "scope", 2), ["Workgroup", "Device"])
-                choice(tree, field(tree, p, "order", 2), ["Relaxed", "Acquire", "Release", "AcquireRelease"])
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                data ← choice(tree, field(tree, p, "scope", 2), ["Workgroup", "Device"])
+                op ← choice(tree, field(tree, p, "order", 2), ["Relaxed", "Acquire", "Release", "AcquireRelease"])
             }
             elif kind ≡ "Atomic" {
                 fields(tree, p, ["op", "target", "value", "expected", "scope", "order", "result"])
-                choice(tree, field(tree, p, "op", 7), ["Add", "Min", "Max", "And", "Or", "Xor", "Exchange", "CompareExchange"])
-                choice(tree, field(tree, p, "scope", 7), ["Workgroup", "Device"])
-                choice(tree, field(tree, p, "order", 7), ["Relaxed", "Acquire", "Release", "AcquireRelease"])
-                place_shape(tree, field(tree, p, "target", 7))
-                expr_shape(tree, field(tree, p, "value", 7))
-                optional_expr(tree, field(tree, p, "expected", 7))
-                optional_number(tree, field(tree, p, "result", 7))
-                mut int atomic_count ← 3
+                op ← choice(tree, field(tree, p, "op", 7), ["Add", "Min", "Max", "And", "Or", "Xor", "Exchange", "CompareExchange"])
+                data ← choice(tree, field(tree, p, "scope", 7), ["Workgroup", "Device"])
+                policy ← choice(tree, field(tree, p, "order", 7), ["Relaxed", "Acquire", "Release", "AcquireRelease"])
+                add_field(tree, p, "target", 7, "place", depth, item.budget, item.max_depth, mut queue, mut children)
+                add_field(tree, p, "value", 7, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
+                let int expected_node ← field(tree, p, "expected", 7)
+                mut bool has_expected ← false
 
-                if wire.symbol(tree, wire.child(tree, field(tree, p, "expected", 7), 0)) ≢ "null" { atomic_count ← 4 }
+                if wire.symbol(tree, wire.child(tree, expected_node, 0)) ≡ "null" { wire.expect_arity(tree, expected_node, 1) }
+                else {
+                    has_expected ← true
+                    push(mut queue, mut children, expected_node, "expr", depth, item.budget, item.max_depth)
+                }
 
-                operand_limit(item, queue.length(), atomic_count, true, id)
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                let int result_node ← field(tree, p, "result", 7)
+                mut bool has_result ← false
+
+                if wire.symbol(tree, wire.child(tree, result_node, 0)) ≡ "null" { wire.expect_arity(tree, result_node, 1) }
+                else {
+                    has_result ← true
+                    var ← number(tree, result_node, 4294967295)
+                }
+
+                meta ← tables.atomics.length()
+                tables.atomics.append(AtomicMeta { op = op, scope = data, order = policy, has_expected = has_expected, has_result = has_result, result = var })
             }
             elif kind ≡ "Fold" {
                 fields(tree, p, ["op", "ty", "domain", "scope", "order", "result"])
-                choice(tree, field(tree, p, "op", 6), ["Sum", "Product", "Max", "Min", "ArgMax", "ArgMin", "All", "Any", "Count", "Mean"])
-                scalar(tree, field(tree, p, "ty", 6))
-                choice(tree, field(tree, p, "scope", 6), ["Serial", "Subgroup", "Workgroup", "Grid"])
-                let int metadata ← fold_order_shape(tree, field(tree, p, "order", 6), item, queue.length())
-                fields(tree, field(tree, p, "domain", 6), ["count", "index", "elem"])
-                size_shape(tree, field(tree, field(tree, p, "domain", 6), "count", 3), item, queue.length() + metadata)
-                number(tree, field(tree, field(tree, p, "domain", 6), "index", 3), 4294967295)
-                expr_shape(tree, field(tree, field(tree, p, "domain", 6), "elem", 3))
-                number(tree, field(tree, p, "result", 6), 4294967295)
-                operand_limit(item, queue.length(), 1, false, id)
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                op ← choice(tree, field(tree, p, "op", 6), ["Sum", "Product", "Max", "Min", "ArgMax", "ArgMin", "All", "Any", "Count", "Mean"])
+                ty ← scalar(tree, field(tree, p, "ty", 6))
+                data ← choice(tree, field(tree, p, "scope", 6), ["Serial", "Subgroup", "Workgroup", "Grid"])
+                let FoldOrderInfo order_info ← decode_fold_order(tree, field(tree, p, "order", 6), item, queue.length())
+                let int dom ← field(tree, p, "domain", 6)
+                fields(tree, dom, ["count", "index", "elem"])
+                let int dom_count ← field(tree, dom, "count", 3)
+                size_shape(tree, dom_count, item, queue.length() + order_info.used)
+                let int dom_index ← number(tree, field(tree, dom, "index", 3), 4294967295)
+                var ← number(tree, field(tree, p, "result", 6), 4294967295)
+                size_node ← dom_count
+                add_field(tree, dom, "elem", 3, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
+                meta ← tables.folds.length()
+                tables.folds.append(FoldMeta { op = op, ty = ty, scope = data, domain_count = dom_count, domain_index = dom_index, order_kind = order_info.kind, partials = order_info.partials, has_grid = order_info.has_grid, grid_partials = order_info.grid_partials, grid_combine = order_info.grid_combine, result = var })
             }
             elif kind ≡ "Scan" {
                 fields(tree, p, ["op", "total", "domain", "order", "output"])
-                choice(tree, field(tree, p, "op", 5), ["Sum", "Product", "Max", "Min"])
-                choice(tree, field(tree, p, "total", 5), ["Inclusive", "Exclusive"])
-                let int metadata ← scan_order_shape(tree, field(tree, p, "order", 5), item, queue.length())
-                fields(tree, field(tree, p, "domain", 5), ["count", "index", "elem"])
-                size_shape(tree, field(tree, field(tree, p, "domain", 5), "count", 3), item, queue.length() + metadata)
-                number(tree, field(tree, field(tree, p, "domain", 5), "index", 3), 4294967295)
-                expr_shape(tree, field(tree, field(tree, p, "domain", 5), "elem", 3))
-                place_shape(tree, field(tree, p, "output", 5))
-                operand_limit(item, queue.length(), 3, true, id)
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                op ← choice(tree, field(tree, p, "op", 5), ["Sum", "Product", "Max", "Min"])
+                data ← choice(tree, field(tree, p, "total", 5), ["Inclusive", "Exclusive"])
+                let ScanOrderInfo order_info ← decode_scan_order(tree, field(tree, p, "order", 5), item, queue.length())
+                let int dom ← field(tree, p, "domain", 5)
+                fields(tree, dom, ["count", "index", "elem"])
+                let int dom_count ← field(tree, dom, "count", 3)
+                size_shape(tree, dom_count, item, queue.length() + order_info.used)
+                let int dom_index ← number(tree, field(tree, dom, "index", 3), 4294967295)
+                size_node ← dom_count
+                add_field(tree, dom, "elem", 3, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
+                add_field(tree, p, "output", 5, "place", depth, item.budget, item.max_depth, mut queue, mut children)
+                meta ← tables.scans.length()
+                tables.scans.append(ScanMeta { op = op, total = data, domain_count = dom_count, domain_index = dom_index, order_kind = order_info.kind, block_size = order_info.block_size, group_size = order_info.group_size, carry_order = order_info.carry_order })
             }
             elif kind ≡ "FragFill" {
                 fields(tree, p, ["frag", "spec", "value"])
-                fragment_spec(tree, field(tree, p, "spec", 3))
-                number(tree, field(tree, p, "frag", 3), 4294967295)
-                expr_shape(tree, field(tree, p, "value", 3))
-                operand_limit(item, queue.length(), 1, false, id)
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                let FragSpecInfo spec ← decode_frag_spec(tree, field(tree, p, "spec", 3))
+                var ← number(tree, field(tree, p, "frag", 3), 4294967295)
+                ty ← spec.elem
+                add_field(tree, p, "value", 3, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
+                meta ← tables.frags.length()
+                tables.frags.append(FragMeta { frag = var, elem = spec.elem, m = spec.m, n = spec.n, k = spec.k, transpose = false, a = -1, b = -1, acc = -1, epilogue = -1 })
             }
             elif kind ≡ "FragLoad" {
                 fields(tree, p, ["frag", "spec", "from", "pitch", "transpose"])
-                fragment_spec(tree, field(tree, p, "spec", 5))
-                number(tree, field(tree, p, "frag", 5), 4294967295)
-                boolean(tree, field(tree, p, "transpose", 5))
-                place_shape(tree, field(tree, p, "from", 5))
-                expr_shape(tree, field(tree, p, "pitch", 5))
-                operand_limit(item, queue.length(), 3, true, id)
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                let FragSpecInfo spec ← decode_frag_spec(tree, field(tree, p, "spec", 5))
+                var ← number(tree, field(tree, p, "frag", 5), 4294967295)
+                ty ← spec.elem
+                let bool transpose ← boolean_value(tree, field(tree, p, "transpose", 5))
+                add_field(tree, p, "from", 5, "place", depth, item.budget, item.max_depth, mut queue, mut children)
+                add_field(tree, p, "pitch", 5, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
+                meta ← tables.frags.length()
+                tables.frags.append(FragMeta { frag = var, elem = spec.elem, m = spec.m, n = spec.n, k = spec.k, transpose = transpose, a = -1, b = -1, acc = -1, epilogue = -1 })
             }
             elif kind ≡ "FragStore" {
                 fields(tree, p, ["frag", "to", "pitch", "epilogue"])
-                number(tree, field(tree, p, "frag", 4), 4294967295)
-                let int epilogue_count ← epilogue_shape(tree, field(tree, p, "epilogue", 4))
-                place_shape(tree, field(tree, p, "to", 4))
-                expr_shape(tree, field(tree, p, "pitch", 4))
-                operand_limit(item, queue.length(), 3 + epilogue_count, true, id)
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                var ← number(tree, field(tree, p, "frag", 4), 4294967295)
+                add_field(tree, p, "to", 4, "place", depth, item.budget, item.max_depth, mut queue, mut children)
+                add_field(tree, p, "pitch", 4, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
+                let int epilogue ← decode_epilogue(tree, field(tree, p, "epilogue", 4), depth, item.budget, item.max_depth, mut queue, mut children, mut tables)
+                meta ← tables.frags.length()
+                tables.frags.append(FragMeta { frag = var, elem = "", m = 0, n = 0, k = 0, transpose = false, a = -1, b = -1, acc = -1, epilogue = epilogue })
             }
             elif kind ≡ "TileMma" {
                 fields(tree, p, ["spec", "a", "b", "acc"])
-                fragment_spec(tree, field(tree, p, "spec", 4))
-                number(tree, field(tree, p, "a", 4), 4294967295)
-                number(tree, field(tree, p, "b", 4), 4294967295)
-                number(tree, field(tree, p, "acc", 4), 4294967295)
-                operand_limit(item, queue.length(), 1, false, id)
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                let FragSpecInfo spec ← decode_frag_spec(tree, field(tree, p, "spec", 4))
+                let int a ← number(tree, field(tree, p, "a", 4), 4294967295)
+                let int b ← number(tree, field(tree, p, "b", 4), 4294967295)
+                let int acc ← number(tree, field(tree, p, "acc", 4), 4294967295)
+                ty ← spec.elem
+                meta ← tables.frags.length()
+                tables.frags.append(FragMeta { frag = -1, elem = spec.elem, m = spec.m, n = spec.n, k = spec.k, transpose = false, a = a, b = b, acc = acc, epilogue = -1 })
             }
             elif kind ≡ "Matmul2d" {
                 fields(tree, p, ["tile_m", "tile_n", "simdgroups", "transpose_right", "elem", "acc", "out_elem", "a", "b", "c", "m", "n", "k", "tile_row", "tile_col"])
-                number(tree, field(tree, p, "tile_m", 15), 65535)
-                number(tree, field(tree, p, "tile_n", 15), 65535)
-                number(tree, field(tree, p, "simdgroups", 15), 255)
-                boolean(tree, field(tree, p, "transpose_right", 15))
-                scalar(tree, field(tree, p, "elem", 15))
-                scalar(tree, field(tree, p, "acc", 15))
-                scalar(tree, field(tree, p, "out_elem", 15))
+                let int tile_m ← number(tree, field(tree, p, "tile_m", 15), 65535)
+                let int tile_n ← number(tree, field(tree, p, "tile_n", 15), 65535)
+                let int simdgroups ← number(tree, field(tree, p, "simdgroups", 15), 255)
+                let bool transpose_right ← boolean_value(tree, field(tree, p, "transpose_right", 15))
+                let string elem ← scalar(tree, field(tree, p, "elem", 15))
+                let string acc ← scalar(tree, field(tree, p, "acc", 15))
+                let string out_elem ← scalar(tree, field(tree, p, "out_elem", 15))
+                ty ← out_elem
 
-                for from ["a", "b", "c"] let name { place_shape(tree, field(tree, p, name, 15)) }
+                for from ["a", "b", "c"] let name { add_field(tree, p, name, 15, "place", depth, item.budget, item.max_depth, mut queue, mut children) }
 
-                for from ["m", "n", "k", "tile_row", "tile_col"] let name { expr_shape(tree, field(tree, p, name, 15)) }
+                for from ["m", "n", "k", "tile_row", "tile_col"] let name { add_field(tree, p, name, 15, "expr", depth, item.budget, item.max_depth, mut queue, mut children) }
 
-                operand_limit(item, queue.length(), 11, true, id)
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                meta ← tables.matmuls.length()
+                tables.matmuls.append(Matmul2dMeta { tile_m = tile_m, tile_n = tile_n, simdgroups = simdgroups, transpose_right = transpose_right, elem = elem, acc = acc, out_elem = out_elem })
             }
             elif kind ≡ "Fault" {
                 fields(tree, p, ["code", "detail"])
-                number(tree, field(tree, p, "code", 2), 4294967295)
-                optional_expr(tree, field(tree, p, "detail", 2))
+                var ← number(tree, field(tree, p, "code", 2), 4294967295)
+                let int detail_node ← field(tree, p, "detail", 2)
 
-                if wire.symbol(tree, wire.child(tree, field(tree, p, "detail", 2), 0)) ≢ "null" { operand_limit(item, queue.length(), 1, false, id) }
-
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                if wire.symbol(tree, wire.child(tree, detail_node, 0)) ≡ "null" { wire.expect_arity(tree, detail_node, 1) }
+                else { push(mut queue, mut children, detail_node, "expr", depth, item.budget, item.max_depth) }
             }
             else { throw variant Invalid { reason = "unknown statement", node = id } }
         }
         elif item.role ≡ "place" {
-            if kind ≢ "Buffer" {
-                if kind ≡ "Shared" or kind ≡ "Private" {
-                    fields(tree, p, ["array", "index"])
-                    text(tree, field(tree, p, "array", 2))
-                    expr_shape(tree, field(tree, p, "index", 2))
-                    operand_limit(item, queue.length(), 1, false, id)
-                    throw variant Invalid { reason = "unsupported construct", node = id }
-                }
-
-                if kind ≡ "Scratch" {
-                    fields(tree, p, ["name", "index"])
-                    text(tree, field(tree, p, "name", 2))
-                    expr_shape(tree, field(tree, p, "index", 2))
-                    operand_limit(item, queue.length(), 1, false, id)
-                    throw variant Invalid { reason = "unsupported construct", node = id }
-                }
-
-                throw variant Invalid { reason = "unknown place", node = id }
+            if kind ≡ "Buffer" {
+                fields(tree, p, ["param", "index"])
+                data ← text(tree, field(tree, p, "param", 2))
+                add_field(tree, p, "index", 2, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
             }
-
-            fields(tree, p, ["param", "index"])
-            data ← text(tree, field(tree, p, "param", 2))
-            add_field(tree, p, "index", 2, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
+            elif kind ≡ "Shared" or kind ≡ "Private" {
+                fields(tree, p, ["array", "index"])
+                data ← text(tree, field(tree, p, "array", 2))
+                add_field(tree, p, "index", 2, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
+            }
+            elif kind ≡ "Scratch" {
+                fields(tree, p, ["name", "index"])
+                data ← text(tree, field(tree, p, "name", 2))
+                add_field(tree, p, "index", 2, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
+            }
+            else { throw variant Invalid { reason = "unknown place", node = id } }
         }
         else {
             if kind ≡ "Var" { var ← number(tree, p, 4294967295) }
@@ -825,24 +948,32 @@ fn one(sexp.Tree tree, Pending item, mut list<Pending> queue) → Node ⇥ wire.
                         check_integer_width(data, ty, cp)
                     }
                     else {
-                        if ty ≢ "F32" and ty ≢ "F64" { throw variant Invalid { reason = "invalid float type", node = cp } }
+                        if ty ≢ "F16" and ty ≢ "Bf16" and ty ≢ "F32" and ty ≢ "F64" { throw variant Invalid { reason = "invalid float type", node = cp } }
 
                         data ← bits(tree, field(tree, cp, "value", 2))
                     }
                 }
                 elif ct ≡ "Bool" {
-                    boolean(tree, cp)
-                    data ← wire.symbol(tree, wire.child(tree, cp, 1))
+                    let bool bv ← boolean_value(tree, cp)
+
+                    if bv { data ← "true" }
+                    else { data ← "false" }
                 }
                 else { throw variant Invalid { reason = "unknown constant", node = p } }
             }
-            elif kind ≡ "ThreadId" or kind ≡ "GroupId" { op ← choice(tree, p, ["X", "Y", "Z"]) }
+            elif kind ≡ "ThreadId" or kind ≡ "GroupId" or kind ≡ "GroupSize" { op ← choice(tree, p, ["X", "Y", "Z"]) }
             elif kind ≡ "ExtentOf" {
                 fields(tree, p, ["buffer", "axis"])
                 data ← text(tree, field(tree, p, "buffer", 2))
                 axis ← number(tree, field(tree, p, "axis", 2), 255)
             }
-            elif kind ≡ "Load" {
+            elif kind ≡ "ScalarOf" or kind ≡ "RangeOf" or kind ≡ "SlabOriginOf" { data ← text(tree, p) }
+            elif kind ≡ "FieldOf" {
+                fields(tree, p, ["param", "field"])
+                data ← text(tree, field(tree, p, "param", 2))
+                op ← text(tree, field(tree, p, "field", 2))
+            }
+            elif kind ≡ "Load" or kind ≡ "PackedLoad" {
                 fields(tree, p, ["from", "width", "align"])
                 width ← choice(tree, field(tree, p, "width", 3), ["W1", "W2", "W4"])
                 align_bytes ← alignment(tree, field(tree, p, "align", 3))
@@ -851,6 +982,12 @@ fn one(sexp.Tree tree, Pending item, mut list<Pending> queue) → Node ⇥ wire.
                 if align_bytes ≽ 0 { align ← "Bytes" }
 
                 add_field(tree, p, "from", 3, "place", depth, item.budget, item.max_depth, mut queue, mut children)
+            }
+            elif kind ≡ "Unary" {
+                wire.expect_tag(tree, p, "array")
+                wire.expect_arity(tree, p, 3)
+                op ← choice(tree, wire.child(tree, p, 1), ["Neg", "Not", "BitNot"])
+                push(mut queue, mut children, wire.child(tree, p, 2), "expr", depth, item.budget, item.max_depth)
             }
             elif kind ≡ "Arith" or kind ≡ "Compare" or kind ≡ "Fma" {
                 wire.expect_tag(tree, p, "array")
@@ -869,6 +1006,12 @@ fn one(sexp.Tree tree, Pending item, mut list<Pending> queue) → Node ⇥ wire.
 
                 for range start ‥ 4 let i { push(mut queue, mut children, wire.child(tree, p, i), "expr", depth, item.budget, item.max_depth) }
             }
+            elif kind ≡ "Select" {
+                fields(tree, p, ["cond", "then", "otherwise"])
+                add_field(tree, p, "cond", 3, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
+                add_field(tree, p, "then", 3, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
+                add_field(tree, p, "otherwise", 3, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
+            }
             elif kind ≡ "Convert" {
                 fields(tree, p, ["value", "to", "policy", "rounding"])
                 ty ← scalar(tree, field(tree, p, "to", 4))
@@ -882,49 +1025,13 @@ fn one(sexp.Tree tree, Pending item, mut list<Pending> queue) → Node ⇥ wire.
             }
             elif kind ≡ "Extract" {
                 fields(tree, p, ["vector", "lane"])
-
-                if depth ≻ item.max_depth or queue.length() ≽ item.budget { throw variant Invalid { reason = "body limit exceeded", node = id } }
-
-                number(tree, field(tree, p, "lane", 2), 255)
-                expr_shape(tree, field(tree, p, "vector", 2))
-                throw variant Invalid { reason = "unsupported construct", node = id }
-            }
-            elif kind ≡ "FieldOf" {
-                fields(tree, p, ["param", "field"])
-                text(tree, field(tree, p, "param", 2))
-                text(tree, field(tree, p, "field", 2))
-                throw variant Invalid { reason = "unsupported construct", node = id }
-            }
-            elif kind ≡ "ScalarOf" or kind ≡ "RangeOf" or kind ≡ "SlabOriginOf" {
-                text(tree, p)
-                throw variant Invalid { reason = "unsupported construct", node = id }
-            }
-            elif kind ≡ "GroupSize" {
-                choice(tree, p, ["X", "Y", "Z"])
-                throw variant Invalid { reason = "unsupported construct", node = id }
-            }
-            elif kind ≡ "Unary" {
-                wire.expect_tag(tree, p, "array")
-                wire.expect_arity(tree, p, 3)
-                choice(tree, wire.child(tree, p, 1), ["Neg", "Not", "BitNot"])
-                expr_shape(tree, wire.child(tree, p, 2))
-                operand_limit(item, queue.length(), 1, false, id)
-                throw variant Invalid { reason = "unsupported construct", node = id }
-            }
-            elif kind ≡ "PackedLoad" {
-                fields(tree, p, ["from", "width", "align"])
-                choice(tree, field(tree, p, "width", 3), ["W1", "W2", "W4"])
-                alignment(tree, field(tree, p, "align", 3))
-                place_shape(tree, field(tree, p, "from", 3))
-                operand_limit(item, queue.length(), 2, true, id)
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                axis ← number(tree, field(tree, p, "lane", 2), 255)
+                add_field(tree, p, "vector", 2, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
             }
             elif kind ≡ "Bitcast" {
                 fields(tree, p, ["value", "to"])
-                scalar(tree, field(tree, p, "to", 2))
-                expr_shape(tree, field(tree, p, "value", 2))
-                operand_limit(item, queue.length(), 1, false, id)
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                ty ← scalar(tree, field(tree, p, "to", 2))
+                add_field(tree, p, "value", 2, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
             }
             elif kind ≡ "FloatFromBits" or kind ≡ "FloatToBits" {
                 mut string value_field ← "value"
@@ -932,10 +1039,8 @@ fn one(sexp.Tree tree, Pending item, mut list<Pending> queue) → Node ⇥ wire.
                 if kind ≡ "FloatFromBits" { value_field ← "bits" }
 
                 fields(tree, p, [value_field, "format"])
-                choice(tree, field(tree, p, "format", 2), ["Half", "Brain"])
-                expr_shape(tree, field(tree, p, value_field, 2))
-                operand_limit(item, queue.length(), 1, false, id)
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                op ← choice(tree, field(tree, p, "format", 2), ["Half", "Brain"])
+                add_field(tree, p, value_field, 2, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
             }
             elif kind ≡ "Pack" {
                 fields(tree, p, ["lanes"])
@@ -943,113 +1048,76 @@ fn one(sexp.Tree tree, Pending item, mut list<Pending> queue) → Node ⇥ wire.
                 wire.expect_tag(tree, lanes, "array")
                 let int count ← wire.arity(tree, lanes)
 
-                operand_limit(item, queue.length(), count - 1, false, lanes)
-
-                for range 1 ‥ count let i { expr_shape(tree, wire.child(tree, lanes, i)) }
-
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                for range 1 ‥ count let i { push(mut queue, mut children, wire.child(tree, lanes, i), "expr", depth, item.budget, item.max_depth) }
             }
             elif kind ≡ "MulHi" {
                 wire.expect_tag(tree, p, "array")
                 wire.expect_arity(tree, p, 3)
-                expr_shape(tree, wire.child(tree, p, 1))
-                expr_shape(tree, wire.child(tree, p, 2))
-                operand_limit(item, queue.length(), 2, false, id)
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                push(mut queue, mut children, wire.child(tree, p, 1), "expr", depth, item.budget, item.max_depth)
+                push(mut queue, mut children, wire.child(tree, p, 2), "expr", depth, item.budget, item.max_depth)
             }
             elif kind ≡ "Math" {
                 fields(tree, p, ["func", "args"])
-                choice(tree, field(tree, p, "func", 2), ["PointwiseExtremum", "Abs", "Floor", "Ceil", "Trunc", "Sqrt", "Rsqrt", "Exp", "Exp2", "Log", "Log2", "Sin", "Cos", "Tanh", "Erf", "Pow", "Fmod", "Atan2", "Hypot", "Ldexp", "SinCos"])
+                op ← choice(tree, field(tree, p, "func", 2), ["PointwiseExtremum", "Abs", "Floor", "Ceil", "Trunc", "Sqrt", "Rsqrt", "Exp", "Exp2", "Log", "Log2", "Sin", "Cos", "Tanh", "Erf", "Pow", "Fmod", "Atan2", "Hypot", "Ldexp", "SinCos"])
                 let int args ← field(tree, p, "args", 2)
                 wire.expect_tag(tree, args, "array")
                 let int count ← wire.arity(tree, args)
 
-                operand_limit(item, queue.length(), count - 1, false, args)
-
-                for range 1 ‥ count let i { expr_shape(tree, wire.child(tree, args, i)) }
-
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                for range 1 ‥ count let i { push(mut queue, mut children, wire.child(tree, args, i), "expr", depth, item.budget, item.max_depth) }
             }
             elif kind ≡ "IntDot" {
                 fields(tree, p, ["a", "b", "acc", "a_signed", "b_signed"])
+                flag_a ← boolean_value(tree, field(tree, p, "a_signed", 5))
+                flag_b ← boolean_value(tree, field(tree, p, "b_signed", 5))
 
-                for from ["a", "b", "acc"] let name { expr_shape(tree, field(tree, p, name, 5)) }
-
-                for from ["a_signed", "b_signed"] let name {
-                    let int flag ← field(tree, p, name, 5)
-                    boolean(tree, flag)
-                }
-
-                operand_limit(item, queue.length(), 3, false, id)
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                for from ["a", "b", "acc"] let name { add_field(tree, p, name, 5, "expr", depth, item.budget, item.max_depth, mut queue, mut children) }
             }
             elif kind ≡ "Dot" {
                 fields(tree, p, ["a", "b", "width", "order"])
-                choice(tree, field(tree, p, "width", 4), ["W1", "W2", "W4"])
-                choice(tree, field(tree, p, "order", 4), ["Target"])
-                expr_shape(tree, field(tree, p, "a", 4))
-                expr_shape(tree, field(tree, p, "b", 4))
-                operand_limit(item, queue.length(), 2, false, id)
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                width ← choice(tree, field(tree, p, "width", 4), ["W1", "W2", "W4"])
+                op ← choice(tree, field(tree, p, "order", 4), ["Target"])
+                add_field(tree, p, "a", 4, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
+                add_field(tree, p, "b", 4, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
             }
             elif kind ≡ "Word" or kind ≡ "Overflows" {
                 fields(tree, p, ["op", "carrier", "a", "b"])
-                choice(tree, field(tree, p, "op", 4), ["Add", "Sub", "Mul", "Shl"])
-                scalar(tree, field(tree, p, "carrier", 4))
-                expr_shape(tree, field(tree, p, "a", 4))
-                expr_shape(tree, field(tree, p, "b", 4))
-                operand_limit(item, queue.length(), 2, false, id)
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                op ← choice(tree, field(tree, p, "op", 4), ["Add", "Sub", "Mul", "Shl"])
+                ty ← scalar(tree, field(tree, p, "carrier", 4))
+                add_field(tree, p, "a", 4, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
+                add_field(tree, p, "b", 4, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
             }
             elif kind ≡ "Decimal" {
                 fields(tree, p, ["op", "args"])
-                decimal_op(tree, field(tree, p, "op", 2))
+                let DecimalOpInfo dec ← decode_decimal_op(tree, field(tree, p, "op", 2))
+                op ← dec.op
+                data ← dec.compare
+                rounding ← dec.mode
+                ty ← dec.ty
                 let int args ← field(tree, p, "args", 2)
                 wire.expect_tag(tree, args, "array")
                 let int count ← wire.arity(tree, args)
 
-                operand_limit(item, queue.length(), count - 1, false, args)
-
-                for range 1 ‥ count let i { expr_shape(tree, wire.child(tree, args, i)) }
-
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                for range 1 ‥ count let i { push(mut queue, mut children, wire.child(tree, args, i), "expr", depth, item.budget, item.max_depth) }
             }
             elif kind ≡ "SubgroupBroadcast" {
                 fields(tree, p, ["value", "lane"])
-                expr_shape(tree, field(tree, p, "value", 2))
-                expr_shape(tree, field(tree, p, "lane", 2))
-                operand_limit(item, queue.length(), 2, false, id)
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                add_field(tree, p, "value", 2, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
+                add_field(tree, p, "lane", 2, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
             }
             elif kind ≡ "WorkgroupBroadcast" {
                 fields(tree, p, ["value"])
-                expr_shape(tree, field(tree, p, "value", 1))
-                operand_limit(item, queue.length(), 1, false, id)
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                add_field(tree, p, "value", 1, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
             }
             elif kind ≡ "SubgroupShuffle" {
                 fields(tree, p, ["value", "src_lane"])
-                expr_shape(tree, field(tree, p, "value", 2))
-                expr_shape(tree, field(tree, p, "src_lane", 2))
-                operand_limit(item, queue.length(), 2, false, id)
-                throw variant Invalid { reason = "unsupported construct", node = id }
-            }
-            elif kind ≡ "Select" {
-                # Recognize the variant only after checking its object shape.
-                fields(tree, p, ["cond", "then", "otherwise"])
-
-                if depth ≻ item.max_depth or 3 ≻ item.budget - queue.length() { throw variant Invalid { reason = "body limit exceeded", node = id } }
-
-                expr_shape(tree, field(tree, p, "cond", 3))
-                expr_shape(tree, field(tree, p, "then", 3))
-                expr_shape(tree, field(tree, p, "otherwise", 3))
-                throw variant Invalid { reason = "unsupported construct", node = id }
+                add_field(tree, p, "value", 2, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
+                add_field(tree, p, "src_lane", 2, "expr", depth, item.budget, item.max_depth, mut queue, mut children)
             }
             else { throw variant Invalid { reason = "unknown expression", node = id } }
         }
     }
 
-    return Node { kind = kind, role = item.role, text = data, op = op, ty = ty, type_kind = type_kind, policy = policy, policy_ranged = policy_ranged, policy_lo = policy_lo, policy_hi = policy_hi, rounding = rounding, width = width, align = align, align_bytes = align_bytes, var = var, type_node = type_node, axis = axis, children = children }
+    return Node { kind = kind, role = item.role, text = data, op = op, ty = ty, type_kind = type_kind, policy = policy, policy_ranged = policy_ranged, policy_lo = policy_lo, policy_hi = policy_hi, rounding = rounding, width = width, align = align, align_bytes = align_bytes, var = var, type_node = type_node, axis = axis, meta = meta, size_node = size_node, flag_a = flag_a, flag_b = flag_b, children = children }
 }
 
 @ public
@@ -1058,9 +1126,9 @@ fn decode(sexp.Tree tree, int id, Limits limits) → Body ⇥ target.TargetError
 
     mut list<Pending> queue ← [Pending { wire_node = id, role = "block", depth = 0, budget = limits.nodes, max_depth = limits.depth }]
     mut list<Node> nodes ← []
+    mut Tables tables ← Tables { folds = [], scans = [], frags = [], epilogues = [], matmuls = [], atomics = [] }
     mut map<int, bool> seen ← empty
     mut int i ← 0
-    mut bool unsupported_loop ← false
 
     for ∞ while i ≺ queue.length() {
         if queue.length() ≻ limits.nodes or queue[i].depth ≻ limits.depth { throw variant LimitExceeded { reason = "body limit exceeded" } }
@@ -1069,7 +1137,7 @@ fn decode(sexp.Tree tree, int id, Limits limits) → Body ⇥ target.TargetError
 
         seen.put(queue[i].wire_node, true)
 
-        do { nodes.append(one(tree, queue[i], mut queue)) }
+        do { nodes.append(one(tree, queue[i], mut queue, mut tables)) }
         catch err {
             match err {
                 case Invalid let reason, node {
@@ -1082,12 +1150,8 @@ fn decode(sexp.Tree tree, int id, Limits limits) → Body ⇥ target.TargetError
             }
         }
 
-        if nodes[i].kind ≡ "Loop" and nodes[i].role ≡ "stmt" { unsupported_loop ← true }
-
         i ← i + 1
     }
 
-    if unsupported_loop { throw variant UnsupportedConstruct { reason = "unsupported construct" } }
-
-    return Body { nodes = nodes, roots = nodes[0].children }
+    return Body { nodes = nodes, roots = nodes[0].children, folds = tables.folds, scans = tables.scans, frags = tables.frags, epilogues = tables.epilogues, matmuls = tables.matmuls, atomics = tables.atomics }
 }
