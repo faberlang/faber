@@ -208,6 +208,7 @@ fn uninstall_one_version_keeps_the_other() {
     run_uninstall(&UninstallArgs {
         version: Some("1.1.0".to_owned()),
         edge: false,
+        danger_zone: false,
         all: false,
         prefix: Some(temp.path().to_path_buf()),
     })
@@ -229,6 +230,7 @@ fn uninstall_all_removes_a_dangling_link_without_installed_versions() {
     run_uninstall(&UninstallArgs {
         version: None,
         edge: false,
+        danger_zone: false,
         all: true,
         prefix: Some(temp.path().to_path_buf()),
     })
@@ -250,6 +252,7 @@ fn uninstall_all_removes_every_version_and_link() {
     run_uninstall(&UninstallArgs {
         version: None,
         edge: false,
+        danger_zone: false,
         all: true,
         prefix: Some(temp.path().to_path_buf()),
     })
@@ -280,6 +283,7 @@ fn point_symlink_creates_fsh_link_and_uninstall_all_removes_it() {
     run_uninstall(&UninstallArgs {
         version: None,
         edge: false,
+        danger_zone: false,
         all: true,
         prefix: Some(temp.path().to_path_buf()),
     })
@@ -303,34 +307,41 @@ fn ensure_fsh_symlink_preserves_unrelated_regular_file() {
     );
 }
 
-fn edge_release_json(draft: bool, assets: &[&str]) -> EdgeReleaseJson {
+fn rolling_release_json(channel: RollingChannel, draft: bool, assets: &[&str]) -> EdgeReleaseJson {
     let asset_rows: Vec<_> = assets
         .iter()
         .map(|name| serde_json::json!({ "name": name }))
         .collect();
+    let tag = channel.release_tag();
     serde_json::from_value(serde_json::json!({
-        "tag_name": "faber-edge",
+        "tag_name": tag,
         "draft": draft,
-        "html_url": "https://example.invalid/releases/tag/faber-edge",
+        "html_url": format!("https://example.invalid/releases/tag/{tag}"),
         "assets": asset_rows,
     }))
-    .expect("edge release fixture")
+    .expect("rolling release fixture")
 }
 
-fn write_edge_mirror(
+fn edge_release_json(draft: bool, assets: &[&str]) -> EdgeReleaseJson {
+    rolling_release_json(RollingChannel::Edge, draft, assets)
+}
+
+fn write_rolling_mirror(
+    channel: RollingChannel,
     mirror: &Path,
     version: &str,
     triple: &str,
     binary: &[u8],
     commit: &str,
 ) -> EdgeRelease {
-    let dir = mirror.join("faber-edge");
-    fs::create_dir_all(&dir).expect("edge mirror dir");
+    let tag = channel.release_tag();
+    let dir = mirror.join(tag);
+    fs::create_dir_all(&dir).expect("rolling mirror dir");
     let archive_name = format!("faber-v{version}-{triple}.tar.gz");
     let checksum_name = format!("{archive_name}.sha256");
     let archive_path = dir.join(&archive_name);
 
-    let file = fs::File::create(&archive_path).expect("edge archive file");
+    let file = fs::File::create(&archive_path).expect("rolling archive file");
     let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
     let mut builder = tar::Builder::new(encoder);
     let mut header = tar::Header::new_gnu();
@@ -339,22 +350,23 @@ fn write_edge_mirror(
     header.set_cksum();
     builder
         .append_data(&mut header, "bin/faber", binary)
-        .expect("edge archive entry");
-    let encoder = builder.into_inner().expect("finish edge tar");
-    encoder.finish().expect("finish edge gzip");
+        .expect("rolling archive entry");
+    let encoder = builder.into_inner().expect("finish rolling tar");
+    encoder.finish().expect("finish rolling gzip");
 
-    let archive_sha256 = sha256_hex(&fs::read(&archive_path).expect("read edge archive"));
+    let archive_sha256 = sha256_hex(&fs::read(&archive_path).expect("read rolling archive"));
     let binary_sha256 = sha256_hex(binary);
     fs::write(
         dir.join(&checksum_name),
         format!("{archive_sha256}  {archive_name}\n"),
     )
-    .expect("edge checksum");
+    .expect("rolling checksum");
 
     EdgeRelease {
+        channel,
         version: Version::parse(version).expect("semver"),
-        tag: "faber-edge".to_owned(),
-        url: "https://example.invalid/releases/tag/faber-edge".to_owned(),
+        tag: tag.to_owned(),
+        url: format!("https://example.invalid/releases/tag/{tag}"),
         archive_name,
         checksum_name,
         commit: commit.to_owned(),
@@ -364,6 +376,23 @@ fn write_edge_mirror(
         schema_versions: BTreeMap::new(),
         protocol_version: None,
     }
+}
+
+fn write_edge_mirror(
+    mirror: &Path,
+    version: &str,
+    triple: &str,
+    binary: &[u8],
+    commit: &str,
+) -> EdgeRelease {
+    write_rolling_mirror(
+        RollingChannel::Edge,
+        mirror,
+        version,
+        triple,
+        binary,
+        commit,
+    )
 }
 
 #[test]
@@ -622,7 +651,10 @@ fn edge_binary_file_name_and_parser_validate_twelve_char_lowercase_hex() {
     assert_eq!(parse_edge_cached_hash(&name), Some("a1b2c3d4e5f6"));
     assert_eq!(
         InstalledTarget::from_file_name(&name),
-        Some(InstalledTarget::EdgeBuild("a1b2c3d4e5f6".to_owned()))
+        Some(InstalledTarget::RollingBuild(
+            RollingChannel::Edge,
+            "a1b2c3d4e5f6".to_owned()
+        ))
     );
 
     assert_eq!(parse_edge_cached_hash("faber-edge"), None);
@@ -737,9 +769,9 @@ fn install_edge_release_caches_hashed_binaries_and_updates_symlink() {
     assert_eq!(
         installed_targets(&bin_dir),
         vec![
-            InstalledTarget::Edge,
-            InstalledTarget::EdgeBuild(expected_hashes[0].clone()),
-            InstalledTarget::EdgeBuild(expected_hashes[1].clone()),
+            InstalledTarget::Rolling(RollingChannel::Edge),
+            InstalledTarget::RollingBuild(RollingChannel::Edge, expected_hashes[0].clone()),
+            InstalledTarget::RollingBuild(RollingChannel::Edge, expected_hashes[1].clone()),
             InstalledTarget::Release(Version::new(1, 28, 0)),
         ]
     );
@@ -919,6 +951,7 @@ fn uninstall_supports_edge_flag_active_edge_and_all() {
     run_uninstall(&UninstallArgs {
         version: None,
         edge: false,
+        danger_zone: false,
         all: false,
         prefix: Some(temp.path().to_path_buf()),
     })
@@ -938,6 +971,7 @@ fn uninstall_supports_edge_flag_active_edge_and_all() {
     run_uninstall(&UninstallArgs {
         version: None,
         edge: true,
+        danger_zone: false,
         all: false,
         prefix: Some(temp.path().to_path_buf()),
     })
@@ -955,6 +989,7 @@ fn uninstall_supports_edge_flag_active_edge_and_all() {
     run_uninstall(&UninstallArgs {
         version: None,
         edge: false,
+        danger_zone: false,
         all: true,
         prefix: Some(temp.path().to_path_buf()),
     })
@@ -978,6 +1013,20 @@ fn cli_parses_update_and_uninstall_edge_flags_and_rejects_conflicts() {
         Some(Command::Update(UpdateArgs {
             check: false,
             edge: true,
+            danger_zone: false,
+            version: None,
+            ..
+        }))
+    ));
+
+    let parsed =
+        Cli::try_parse_from(["faber", "update", "--danger-zone"]).expect("update --danger-zone");
+    assert!(matches!(
+        parsed.command,
+        Some(Command::Update(UpdateArgs {
+            check: false,
+            edge: false,
+            danger_zone: true,
             version: None,
             ..
         }))
@@ -990,6 +1039,20 @@ fn cli_parses_update_and_uninstall_edge_flags_and_rejects_conflicts() {
         Some(Command::Update(UpdateArgs {
             check: true,
             edge: true,
+            danger_zone: false,
+            version: None,
+            ..
+        }))
+    ));
+
+    let parsed = Cli::try_parse_from(["faber", "update", "--danger-zone", "--check"])
+        .expect("update --danger-zone --check");
+    assert!(matches!(
+        parsed.command,
+        Some(Command::Update(UpdateArgs {
+            check: true,
+            edge: false,
+            danger_zone: true,
             version: None,
             ..
         }))
@@ -999,6 +1062,14 @@ fn cli_parses_update_and_uninstall_edge_flags_and_rejects_conflicts() {
         Cli::try_parse_from(["faber", "update", "--edge", "--version", "1.28.0"]).is_err(),
         "--edge must conflict with --version"
     );
+    assert!(
+        Cli::try_parse_from(["faber", "update", "--danger-zone", "--version", "1.28.0"]).is_err(),
+        "--danger-zone must conflict with --version"
+    );
+    assert!(
+        Cli::try_parse_from(["faber", "update", "--edge", "--danger-zone"]).is_err(),
+        "--edge must conflict with --danger-zone"
+    );
 
     let parsed = Cli::try_parse_from(["faber", "uninstall", "--edge"]).expect("uninstall --edge");
     assert!(matches!(
@@ -1006,6 +1077,19 @@ fn cli_parses_update_and_uninstall_edge_flags_and_rejects_conflicts() {
         Some(Command::Uninstall(UninstallArgs {
             version: None,
             edge: true,
+            danger_zone: false,
+            all: false,
+            ..
+        }))
+    ));
+    let parsed = Cli::try_parse_from(["faber", "uninstall", "--danger-zone"])
+        .expect("uninstall --danger-zone");
+    assert!(matches!(
+        parsed.command,
+        Some(Command::Uninstall(UninstallArgs {
+            version: None,
+            edge: false,
+            danger_zone: true,
             all: false,
             ..
         }))
@@ -1015,9 +1099,168 @@ fn cli_parses_update_and_uninstall_edge_flags_and_rejects_conflicts() {
         "uninstall --edge must conflict with --all"
     );
     assert!(
+        Cli::try_parse_from(["faber", "uninstall", "--danger-zone", "--all"]).is_err(),
+        "uninstall --danger-zone must conflict with --all"
+    );
+    assert!(
         Cli::try_parse_from(["faber", "uninstall", "--edge", "--version", "1.28.0"]).is_err(),
         "uninstall --edge must conflict with --version"
     );
+    assert!(
+        Cli::try_parse_from(["faber", "uninstall", "--danger-zone", "--version", "1.28.0"])
+            .is_err(),
+        "uninstall --danger-zone must conflict with --version"
+    );
+    assert!(
+        Cli::try_parse_from(["faber", "uninstall", "--edge", "--danger-zone"]).is_err(),
+        "uninstall --edge must conflict with --danger-zone"
+    );
+}
+
+#[test]
+fn danger_zone_asset_selection_and_rotation_errors_reference_danger_zone() {
+    let release = rolling_release_json(
+        RollingChannel::DangerZone,
+        false,
+        &[
+            "danger-zone-aarch64-apple-darwin.json",
+            "faber-v1.39.0-aarch64-apple-darwin.tar.gz",
+            "faber-v1.39.0-aarch64-apple-darwin.tar.gz.sha256",
+            "faber-v1.39.0-aarch64-apple-darwin.identity.json",
+        ],
+    );
+    let selection =
+        select_rolling_assets(RollingChannel::DangerZone, &release, "aarch64-apple-darwin")
+            .expect("danger-zone selection");
+    assert_eq!(selection.channel, RollingChannel::DangerZone);
+    assert_eq!(selection.tag, "faber-danger-zone");
+    assert_eq!(
+        selection.metadata_name.as_deref(),
+        Some("danger-zone-aarch64-apple-darwin.json")
+    );
+
+    let sha_a = "a".repeat(40);
+    let sha_b = "b".repeat(40);
+    let metadata = EdgeMetadataJson {
+        sha: sha_a,
+        built_at: "2026-12-16T12:00:00Z".to_owned(),
+    };
+    let identity = IdentityJson {
+        archive: selection.archive_name.clone(),
+        archive_sha256: "1".repeat(64),
+        binary_sha256: "2".repeat(64),
+        source_commit: sha_b,
+        schema_versions: BTreeMap::new(),
+        protocol_version: None,
+    };
+    let err = build_edge_release(selection, Some(metadata), identity)
+        .expect_err("danger-zone rotation must fail");
+    assert!(err.contains("faber-danger-zone"), "{err}");
+    assert!(err.contains("retry faber update --danger-zone"), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn danger_zone_install_versions_and_uninstall_coexist_with_edge() {
+    let temp = tempfile::tempdir().expect("tmp");
+    let mirror = temp.path().join("mirror");
+    let prefix = temp.path().join("prefix");
+    let bin_dir = prefix.join("bin");
+    let mirror_str = mirror.to_str().expect("mirror path");
+
+    let edge = write_rolling_mirror(
+        RollingChannel::Edge,
+        &mirror,
+        "1.39.0",
+        "aarch64-apple-darwin",
+        b"verified edge binary",
+        "1111111111111111111111111111111111111111",
+    );
+    let danger = write_rolling_mirror(
+        RollingChannel::DangerZone,
+        &mirror,
+        "1.39.0",
+        "aarch64-apple-darwin",
+        b"raw hourly danger-zone binary",
+        "2222222222222222222222222222222222222222",
+    );
+
+    let edge_cached = rolling_binary_file_name(RollingChannel::Edge, &edge.binary_sha256);
+    let danger_cached = rolling_binary_file_name(RollingChannel::DangerZone, &danger.binary_sha256);
+    assert!(danger_cached.starts_with("faber-danger-zone-"));
+
+    assert_eq!(
+        install_edge_release(mirror_str, &edge, &bin_dir).expect("install edge"),
+        EdgeInstallOutcome::Installed
+    );
+    let danger_args = UpdateArgs {
+        check: false,
+        edge: false,
+        danger_zone: true,
+        version: None,
+        base_url: Some(mirror_str.to_owned()),
+        prefix: Some(prefix.clone()),
+        with_emitters: None,
+        no_emitters: true,
+    };
+    let mut transport = LiveTransport::new();
+    run_update_edge_with(
+        &danger_args,
+        &danger,
+        Some("aarch64-apple-darwin"),
+        &mut transport,
+    )
+    .expect("update --danger-zone");
+    assert_eq!(
+        fs::read_link(bin_dir.join("faber")).expect("faber danger-zone link"),
+        PathBuf::from(DANGER_ZONE_BINARY_NAME)
+    );
+    assert_eq!(
+        fs::read_link(bin_dir.join(DANGER_ZONE_BINARY_NAME)).expect("danger-zone target link"),
+        PathBuf::from(&danger_cached)
+    );
+    fs::write(bin_dir.join("faber-1.38.0"), b"stable").expect("stable");
+
+    assert_eq!(
+        format_versions_lines(&bin_dir),
+        vec![
+            format!("  edge -> {edge_cached}"),
+            format!("* danger-zone -> {danger_cached}"),
+            "  1.38.0".to_owned(),
+        ]
+    );
+
+    // Explicit --danger-zone removes only danger-zone slot, cached danger-zone build, and active
+    // faber link, leaving edge and stable untouched.
+    run_uninstall(&UninstallArgs {
+        version: None,
+        edge: false,
+        danger_zone: true,
+        all: false,
+        prefix: Some(prefix.clone()),
+    })
+    .expect("uninstall --danger-zone");
+    assert!(fs::symlink_metadata(bin_dir.join(DANGER_ZONE_BINARY_NAME)).is_err());
+    assert!(!bin_dir.join(&danger_cached).exists());
+    assert!(fs::symlink_metadata(bin_dir.join("faber")).is_err());
+    assert!(bin_dir.join(EDGE_BINARY_NAME).is_file());
+    assert!(bin_dir.join(&edge_cached).is_file());
+    assert!(bin_dir.join("faber-1.38.0").is_file());
+
+    // --all removes both edge and a dangling danger-zone symlink along with semver releases.
+    std::os::unix::fs::symlink(&danger_cached, bin_dir.join(DANGER_ZONE_BINARY_NAME))
+        .expect("dangling danger-zone");
+    run_uninstall(&UninstallArgs {
+        version: None,
+        edge: false,
+        danger_zone: false,
+        all: true,
+        prefix: Some(prefix),
+    })
+    .expect("uninstall --all");
+    assert_eq!(installed_targets(&bin_dir), Vec::<InstalledTarget>::new());
+    assert!(fs::symlink_metadata(bin_dir.join(DANGER_ZONE_BINARY_NAME)).is_err());
+    assert!(fs::symlink_metadata(bin_dir.join(EDGE_BINARY_NAME)).is_err());
 }
 
 #[test]
@@ -1269,6 +1512,7 @@ mod phase3_sync_tests {
         UpdateArgs {
             check: false,
             edge: false,
+            danger_zone: false,
             version: Some(version.to_owned()),
             base_url: Some(mirror.to_str().expect("mirror str").to_owned()),
             prefix: Some(prefix.to_path_buf()),
@@ -1924,6 +2168,7 @@ mod phase3_sync_tests {
         let edge_args = UpdateArgs {
             check: false,
             edge: true,
+            danger_zone: false,
             version: None,
             base_url: Some(mirror.to_str().expect("mirror str").to_owned()),
             prefix: Some(prefix.clone()),

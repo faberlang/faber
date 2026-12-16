@@ -1,39 +1,48 @@
-# Build Faber Edge — manual `workflow_dispatch` runner for the rolling `faber-edge` prerelease.
+# Build Faber Rolling — manual `workflow_dispatch` runner for the rolling
+# `faber-danger-zone` (default) or `faber-edge` prerelease.
 #
 #   plan     resolve & validate commit on `main`; read `crates/faber/Cargo.toml`;
-#            check `edge.json` in `faberlang/releases` to skip already-published commits
+#            check `<channel>.json` in `faberlang/releases` to skip already-published commits
 #   build    locked release build per target (macOS arm64 & Linux x86_64 glibc 2.28),
 #            leakage scan, dev-kit verify, package, archive smoke test
 #   publish  verify downloaded artifacts, upload both platforms synchronously to
-#            `faber-edge` in `faberlang/releases`, prune stale archives, and upload
-#            `edge-<triple>.json` + `edge.json` last for atomic updates
+#            `faber-<channel>` in `faberlang/releases`, prune stale archives, and upload
+#            `<channel>-<triple>.json` + `<channel>.json` last for atomic updates
 #
 # Uses org GitHub App (`FABER_APP_ID` / `FABER_APP_PRIVATE_KEY`, short-lived token scoped
 # to `releases`) with `secrets.FABER_PUBLISH_TOKEN` fallback.
 name: Build Faber Edge
-run-name: "Build Faber Edge (${{ inputs.commit || 'main' }}${{ inputs.dry_run && ', dry-run' || '' }})"
+run-name: "Build Faber ${{ inputs.channel || 'danger-zone' }} (${{ inputs.commit || 'main' }}${{ inputs.dry_run && ', dry-run' || '' }})"
 
 on:
   workflow_dispatch:
     inputs:
+      channel:
+        description: Rolling release channel to publish to (danger-zone = unverified, edge = verified)
+        required: false
+        type: choice
+        default: danger-zone
+        options:
+          - danger-zone
+          - edge
       commit:
         description: 40-char commit SHA on main to build synchronously on macOS and Linux (defaults to HEAD of main)
         required: false
         type: string
         default: ""
       dry_run:
-        description: Build, verify, and upload workflow artifacts without publishing to faber-edge
+        description: Build, verify, and upload workflow artifacts without publishing
         required: false
         type: boolean
         default: false
       force:
-        description: Build and publish even if faber-edge already points at this commit
+        description: Build and publish even if the target channel already points at this commit
         required: false
         type: boolean
         default: false
 
 concurrency:
-  group: faber-edge-build
+  group: faber-rolling-build-${{ inputs.channel || 'danger-zone' }}
   cancel-in-progress: false
 
 permissions:
@@ -41,7 +50,8 @@ permissions:
 
 env:
   RELEASE_REPO: faberlang/releases
-  EDGE_TAG: faber-edge
+  CHANNEL: ${{ inputs.channel || 'danger-zone' }}
+  TARGET_TAG: faber-${{ inputs.channel || 'danger-zone' }}
 
 jobs:
   plan:
@@ -101,12 +111,12 @@ jobs:
 
           prev_sha=""
           prev_epoch=0
-          if assets_list="$(gh api "repos/${RELEASE_REPO}/releases/tags/${EDGE_TAG}" -q '.assets[].name' 2>/dev/null)"; then
-            if grep -qxF "edge.json" <<<"$assets_list"; then
+          if assets_list="$(gh api "repos/${RELEASE_REPO}/releases/tags/${TARGET_TAG}" -q '.assets[].name' 2>/dev/null)"; then
+            if grep -qxF "${CHANNEL}.json" <<<"$assets_list"; then
               mkdir -p "$RUNNER_TEMP/edge-prev"
-              gh release download "$EDGE_TAG" --repo "$RELEASE_REPO" --pattern "edge.json" --dir "$RUNNER_TEMP/edge-prev" --clobber
-              prev_sha="$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1])).get("sha", "")).strip())' "$RUNNER_TEMP/edge-prev/edge.json")"
-              prev_epoch="$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1])).get("commit_epoch", 0)))' "$RUNNER_TEMP/edge-prev/edge.json")"
+              gh release download "$TARGET_TAG" --repo "$RELEASE_REPO" --pattern "${CHANNEL}.json" --dir "$RUNNER_TEMP/edge-prev" --clobber
+              prev_sha="$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1])).get("sha", "")).strip())' "$RUNNER_TEMP/edge-prev/${CHANNEL}.json")"
+              prev_epoch="$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1])).get("commit_epoch", 0)))' "$RUNNER_TEMP/edge-prev/${CHANNEL}.json")"
             fi
           fi
 
@@ -117,15 +127,15 @@ jobs:
             reason="dry_run requested"
           elif [[ "$FORCE" != "true" && -n "$prev_sha" && "$prev_sha" == "$sha" ]]; then
             should_build=false
-            reason="faber-edge already holds ${sha10}"
+            reason="${TARGET_TAG} already holds ${sha10}"
           elif [[ "$prev_epoch" -gt "$epoch" ]]; then
             should_build=false
-            reason="faber-edge already holds a newer commit (epoch ${prev_epoch} > ${epoch})"
+            reason="${TARGET_TAG} already holds a newer commit (epoch ${prev_epoch} > ${epoch})"
           elif [[ "$FORCE" == "true" ]]; then
             reason="force requested"
           fi
 
-          echo "Faber ${version} edge @ ${sha10} (epoch=${epoch}, main=${status}): should_build=${should_build} (${reason})" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Faber ${version} ${CHANNEL} @ ${sha10} (epoch=${epoch}, main=${status}): should_build=${should_build} (${reason})" | tee -a "$GITHUB_STEP_SUMMARY"
           {
             echo "sha=${sha}"
             echo "sha10=${sha10}"
@@ -208,7 +218,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Publish faber-edge
+    name: Publish faber-${{ inputs.channel || 'danger-zone' }}
     needs: [plan, build]
     if: needs.plan.outputs.should_build == 'true' && needs.plan.outputs.dry_run != 'true'
     runs-on: ubuntu-latest
@@ -238,7 +248,7 @@ jobs:
           repositories: releases
           permission-contents: write
 
-      - name: Verify artifacts and publish faber-edge
+      - name: Verify artifacts and publish ${{ env.TARGET_TAG }}
         env:
           GH_TOKEN: ${{ steps.publish_token.outputs.token || secrets.FABER_PUBLISH_TOKEN }}
         shell: bash
@@ -277,28 +287,35 @@ jobs:
                       basename != archive.name or
                       identity["verification"] != "dev-kit verification and release archive smoke test passed" or
                       not identity["toolchain"]["rustc"].startswith("rustc 1.99.1 ")):
-                  raise SystemExit(f"edge identity verification failed: {identity_path.name}")
-              print(f"verified edge identity: {archive.name} sha256:{digest}")
+                  raise SystemExit(f"rolling identity verification failed: {identity_path.name}")
+              print(f"verified rolling identity: {archive.name} sha256:{digest}")
           if seen != expected_targets:
               raise SystemExit(f"missing native target identities: {expected_targets - seen}")
           PY
 
-          if ! gh release view "$EDGE_TAG" --repo "$RELEASE_REPO" >/dev/null 2>&1; then
-            gh release create "$EDGE_TAG" --repo "$RELEASE_REPO" --prerelease --latest=false \
-              --title "Faber edge (rolling build of main)" \
-              --notes "Rolling build of faber's main branch, published synchronously for macOS arm64 and Linux x86_64 at the same commit. Install or refresh with \`faber update --edge\`."
+          if ! gh release view "$TARGET_TAG" --repo "$RELEASE_REPO" >/dev/null 2>&1; then
+            if [[ "$CHANNEL" == "danger-zone" ]]; then
+              rel_title="Faber danger-zone (rolling build of main)"
+              rel_notes="Unverified rolling build of faber's main branch, published synchronously for macOS arm64 and Linux x86_64 at the same commit. Install or refresh with \`faber update --danger-zone\`."
+            else
+              rel_title="Faber edge (corpus-verified rolling build of main)"
+              rel_notes="Corpus-verified rolling build of faber's main branch, published synchronously for macOS arm64 and Linux x86_64 at the same commit. Install or refresh with \`faber update --edge\`."
+            fi
+            gh release create "$TARGET_TAG" --repo "$RELEASE_REPO" --prerelease --latest=false \
+              --title "$rel_title" \
+              --notes "$rel_notes"
           fi
 
           # Re-check monotonic commit_epoch right before uploading to avoid clobbering a newer run.
-          assets_list="$(gh api "repos/${RELEASE_REPO}/releases/tags/${EDGE_TAG}" -q '.assets[].name')"
+          assets_list="$(gh api "repos/${RELEASE_REPO}/releases/tags/${TARGET_TAG}" -q '.assets[].name')"
           prev_epoch=0
-          if grep -qxF "edge.json" <<<"$assets_list"; then
+          if grep -qxF "${CHANNEL}.json" <<<"$assets_list"; then
             mkdir -p "$RUNNER_TEMP/edge-prev"
-            gh release download "$EDGE_TAG" --repo "$RELEASE_REPO" --pattern "edge.json" --dir "$RUNNER_TEMP/edge-prev" --clobber
-            prev_epoch="$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1])).get("commit_epoch", 0)))' "$RUNNER_TEMP/edge-prev/edge.json")"
+            gh release download "$TARGET_TAG" --repo "$RELEASE_REPO" --pattern "${CHANNEL}.json" --dir "$RUNNER_TEMP/edge-prev" --clobber
+            prev_epoch="$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1])).get("commit_epoch", 0)))' "$RUNNER_TEMP/edge-prev/${CHANNEL}.json")"
           fi
           if [[ "$COMMIT_EPOCH" -lt "$prev_epoch" ]]; then
-            echo "faber-edge already holds a newer commit (epoch ${prev_epoch} > ${COMMIT_EPOCH}); leaving untouched" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "${TARGET_TAG} already holds a newer commit (epoch ${prev_epoch} > ${COMMIT_EPOCH}); leaving untouched" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
@@ -311,12 +328,12 @@ jobs:
             "$dist/faber-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz.sha256"
             "$dist/faber-v${VERSION}-x86_64-unknown-linux-gnu.identity.json"
           )
-          gh release upload "$EDGE_TAG" --repo "$RELEASE_REPO" --clobber "${archive_files[@]}"
+          gh release upload "$TARGET_TAG" --repo "$RELEASE_REPO" --clobber "${archive_files[@]}"
 
           # 2. Write metadata naming exact asset filenames.
-          python3 - "$dist" "$VERSION" "$SHA" "$COMMIT_EPOCH" <<'PY'
+          python3 - "$dist" "$CHANNEL" "$VERSION" "$SHA" "$COMMIT_EPOCH" <<'PY'
           import datetime, json, sys
-          dist, version, sha, epoch = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+          dist, channel, version, sha, epoch = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5])
           now_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
           platforms = {}
           for triple in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu"):
@@ -333,10 +350,10 @@ jobs:
                   "identity": identity,
               }
               platforms[triple] = entry
-              with open(f"{dist}/edge-{triple}.json", "w", encoding="utf-8") as f:
+              with open(f"{dist}/{channel}-{triple}.json", "w", encoding="utf-8") as f:
                   json.dump(entry, f, indent=2, sort_keys=True)
                   f.write("\n")
-          with open(f"{dist}/edge.json", "w", encoding="utf-8") as f:
+          with open(f"{dist}/{channel}.json", "w", encoding="utf-8") as f:
               json.dump(
                   {
                       "sha": sha,
@@ -352,14 +369,14 @@ jobs:
           PY
 
           meta_files=(
-            "$dist/edge-aarch64-apple-darwin.json"
-            "$dist/edge-x86_64-unknown-linux-gnu.json"
-            "$dist/edge.json"
+            "$dist/${CHANNEL}-aarch64-apple-darwin.json"
+            "$dist/${CHANNEL}-x86_64-unknown-linux-gnu.json"
+            "$dist/${CHANNEL}.json"
           )
 
           # 3. Prune stale versioned archive assets from previous versions.
           keep="$(for f in "${archive_files[@]}"; do basename "$f"; done)"
-          gh api "repos/${RELEASE_REPO}/releases/tags/${EDGE_TAG}" \
+          gh api "repos/${RELEASE_REPO}/releases/tags/${TARGET_TAG}" \
             -q '.assets[] | select(.name | test("^faber-v.*-(aarch64-apple-darwin|x86_64-unknown-linux-gnu)\\.(tar\\.gz|tar\\.gz\\.sha256|identity\\.json)$")) | "\(.id) \(.name)"' \
             | while read -r id name; do
                 [[ -n "$id" ]] || continue
@@ -367,6 +384,6 @@ jobs:
               done
 
           # 4. Upload metadata JSONs LAST so readers only observe the new SHA once exact assets are live.
-          gh release upload "$EDGE_TAG" --repo "$RELEASE_REPO" --clobber "${meta_files[@]}"
+          gh release upload "$TARGET_TAG" --repo "$RELEASE_REPO" --clobber "${meta_files[@]}"
 
-          echo "Published faber-edge (${VERSION}+edge) for macOS arm64 + Linux x86_64 at ${SHA10}" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Published ${TARGET_TAG} (${VERSION}+edge) for macOS arm64 + Linux x86_64 at ${SHA10}" | tee -a "$GITHUB_STEP_SUMMARY"

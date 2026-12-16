@@ -1,21 +1,22 @@
-# Build faber: hourly synchronous macOS + Linux edge build for one pinned commit on `main`.
+# Build faber: hourly synchronous macOS + Linux danger-zone build for one pinned commit on `main`.
 #
 # Dispatched hourly (:00) by hub's `build-radix` script with `commit=<sha>` (or manually via
 # workflow_dispatch). Both platforms build that exact commit in parallel on dedicated `faber-build`
 # lanes (`build runner` / `build runner` for macOS, `build runner` for Linux).
 #
-# Only when BOTH macOS and Linux succeed does `publish-edge` upload both platforms together to the
-# `faber-edge` prerelease in `faberlang/releases`, open `Corpus Lean @ <sha10>`, and dispatch
-# `needs-corpus-lean.yml` pinned to that exact edge commit. When Cranelift lean corpus and both platforms’ emitter checks pass with
-# zero regressions, `needs-corpus-lean.yml` updates `edge-green.json` on `faber-edge`, making that
-# commit eligible as the nightly minor release cut point.
+# Only when BOTH macOS and Linux succeed does `publish-danger-zone` upload both platforms together
+# to the `faber-danger-zone` prerelease in `faberlang/releases`, open `Corpus Lean @ <sha10>`, and
+# dispatch `needs-corpus-lean.yml` pinned to that exact commit. When Cranelift lean corpus and both
+# platforms’ emitter checks pass with zero regressions, `needs-corpus-lean.yml` promotes those
+# exact verified archives and receipts to `faber-edge` (updating `edge.json` and `edge-green.json`),
+# making `faber-edge` the verified cut point for the nightly minor release.
 #
 # Two builds per platform, separate warm target dirs:
 #   full  the release build (scripta/locked-release-build: release features, path remaps,
-#         leakage scan, packaging, archive smoke test), uploaded to faber-edge
+#         leakage scan, packaging, archive smoke test), uploaded to faber-danger-zone
 #   lean  `cargo build --release -p faber`, the default (Cranelift) feature set for studio tools
 name: Build faber
-run-name: "Build faber edge (${{ inputs.commit && format('{0}', inputs.commit) || github.sha }})"
+run-name: "Build faber danger-zone (${{ inputs.commit && format('{0}', inputs.commit) || github.sha }})"
 
 on:
   workflow_dispatch:
@@ -230,16 +231,16 @@ jobs:
           python3 .github/faber-build/check-emitters.py "$CACHE/full/$SHA/faber" "$SHA" "$TRIPLE" \
             "$RUNNER_TEMP/edge-dist/emitters-$TRIPLE.json" "$RUNNER_TEMP/emitter-plan" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload platform edge artifact
+      - name: Upload platform danger-zone artifact
         uses: actions/upload-artifact@v4
         with:
-          name: faber-edge-${{ matrix.triple }}
+          name: faber-danger-zone-${{ matrix.triple }}
           path: ${{ runner.temp }}/edge-dist/*
-          retention-days: 1
+          retention-days: 2
           if-no-files-found: error
 
   publish-edge:
-    name: Publish faber-edge & trigger lean corpus
+    name: Publish faber-danger-zone & trigger lean corpus
     needs: [prepare, build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -247,17 +248,18 @@ jobs:
       SHA: ${{ needs.prepare.outputs.sha }}
       SHA10: ${{ needs.prepare.outputs.sha10 }}
       COMMIT_EPOCH: ${{ needs.prepare.outputs.commit_epoch }}
+      BUILD_RUN_ID: ${{ github.run_id }}
       RELEASE_REPO: faberlang/releases
-      TAG: faber-edge
+      TAG: faber-danger-zone
     steps:
-      - name: Download macOS and Linux edge artifacts
+      - name: Download macOS and Linux danger-zone artifacts
         uses: actions/download-artifact@v4
         with:
-          pattern: faber-edge-*
+          pattern: faber-danger-zone-*
           path: ${{ runner.temp }}/edge-dist
           merge-multiple: true
 
-      - name: Publish both platforms synchronously to faber-edge
+      - name: Publish both platforms synchronously to faber-danger-zone
         id: publish
         env:
           GH_TOKEN: ${{ secrets.FABER_PUBLISH_TOKEN }}
@@ -280,29 +282,29 @@ jobs:
 
           if ! gh release view "$TAG" --repo "$RELEASE_REPO" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$RELEASE_REPO" --prerelease --latest=false \
-              --title "Faber edge (hourly synchronous build of main)" \
-              --notes "Rolling hourly build of faber's main branch, published synchronously for both macOS and Linux at the same commit. edge.json records the latest published edge commit, and edge-green.json records the latest commit that also passed Cranelift lean corpus and native emitter verification (used as the nightly release cut point)."
+              --title "Faber danger-zone (hourly synchronous build of main)" \
+              --notes "Unverified rolling hourly build of faber's main branch, published synchronously for both macOS and Linux at the same commit ahead of corpus verification. Install with \`faber update --danger-zone\`. Builds that pass Cranelift lean corpus and native emitter checks are promoted to \`faber-edge\` (\`faber update --edge\`)."
           fi
 
           # Query asset inventory loudly so transient API errors never masquerade as missing assets (prev=0).
           assets_list=$(gh api "repos/$RELEASE_REPO/releases/tags/$TAG" -q '.assets[].name')
           prev=0
           mkdir -p "$RUNNER_TEMP/edge-prev"
-          if grep -qxF "edge.json" <<<"$assets_list"; then
-            gh release download "$TAG" --repo "$RELEASE_REPO" --pattern "edge.json" --dir "$RUNNER_TEMP/edge-prev" --clobber
-            prev=$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1])).get("commit_epoch", 0)))' "$RUNNER_TEMP/edge-prev/edge.json")
+          if grep -qxF "danger-zone.json" <<<"$assets_list"; then
+            gh release download "$TAG" --repo "$RELEASE_REPO" --pattern "danger-zone.json" --dir "$RUNNER_TEMP/edge-prev" --clobber
+            prev=$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1])).get("commit_epoch", 0)))' "$RUNNER_TEMP/edge-prev/danger-zone.json")
           else
             for triple in aarch64-apple-darwin x86_64-unknown-linux-gnu; do
-              if grep -qxF "edge-${triple}.json" <<<"$assets_list"; then
-                gh release download "$TAG" --repo "$RELEASE_REPO" --pattern "edge-${triple}.json" --dir "$RUNNER_TEMP/edge-prev" --clobber
-                t_prev=$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1])).get("commit_epoch", 0)))' "$RUNNER_TEMP/edge-prev/edge-${triple}.json")
+              if grep -qxF "danger-zone-${triple}.json" <<<"$assets_list"; then
+                gh release download "$TAG" --repo "$RELEASE_REPO" --pattern "danger-zone-${triple}.json" --dir "$RUNNER_TEMP/edge-prev" --clobber
+                t_prev=$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1])).get("commit_epoch", 0)))' "$RUNNER_TEMP/edge-prev/danger-zone-${triple}.json")
                 if [ "$t_prev" -gt "$prev" ]; then prev="$t_prev"; fi
               fi
             done
           fi
 
           if [ "$COMMIT_EPOCH" -lt "$prev" ]; then
-            echo "faber-edge already holds a newer commit (epoch ${prev} > ${COMMIT_EPOCH}); leaving untouched" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "faber-danger-zone already holds a newer commit (epoch ${prev} > ${COMMIT_EPOCH}); leaving untouched" | tee -a "$GITHUB_STEP_SUMMARY"
             echo "published=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -341,10 +343,10 @@ jobs:
                   "identity": identity,
               }
               platforms[triple] = entry
-              with open(f"{dist}/edge-{triple}.json", "w", encoding="utf-8") as f:
+              with open(f"{dist}/danger-zone-{triple}.json", "w", encoding="utf-8") as f:
                   json.dump(entry, f, indent=2, sort_keys=True)
                   f.write("\n")
-          with open(f"{dist}/edge.json", "w", encoding="utf-8") as f:
+          with open(f"{dist}/danger-zone.json", "w", encoding="utf-8") as f:
               json.dump(
                   {
                       "sha": sha,
@@ -360,12 +362,12 @@ jobs:
           PY
 
           meta_files=(
-            "$dist/edge-aarch64-apple-darwin.json"
-            "$dist/edge-x86_64-unknown-linux-gnu.json"
-            "$dist/edge.json"
+            "$dist/danger-zone-aarch64-apple-darwin.json"
+            "$dist/danger-zone-x86_64-unknown-linux-gnu.json"
+            "$dist/danger-zone.json"
           )
 
-          # 3. Prune stale versioned assets for either triple (preserving edge-green.json and metadata).
+          # 3. Prune stale versioned assets for either triple (preserving pinned receipts and metadata).
           keep=$(for f in "${archive_files[@]}" "${meta_files[@]}"; do basename "$f"; done)
           for triple in aarch64-apple-darwin x86_64-unknown-linux-gnu; do
             gh api "repos/$RELEASE_REPO/releases/tags/$TAG" \
@@ -377,15 +379,15 @@ jobs:
           done
 
           # Keep a commit-specific copy for queued Lean jobs and retries. The
-          # rolling edge.json can change while another verification is running.
+          # rolling danger-zone.json can change while another verification is running.
           pinned="$dist/edge-emitters-$SHA.json"
-          cp "$dist/edge.json" "$pinned"
+          cp "$dist/danger-zone.json" "$pinned"
           gh release upload "$TAG" --repo "$RELEASE_REPO" --clobber "$pinned"
 
           # 4. Upload metadata JSONs LAST so readers only observe the new SHA once exact assets are live.
           gh release upload "$TAG" --repo "$RELEASE_REPO" --clobber "${meta_files[@]}"
 
-          echo "faber-edge: macOS + Linux published synchronously at ${SHA10}" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "faber-danger-zone: macOS + Linux published synchronously at ${SHA10}" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "published=true" >> "$GITHUB_OUTPUT"
 
       - name: Mint repo-scoped App token for corpus trigger
@@ -427,6 +429,7 @@ jobs:
           meta=$(python3 -c '
           import json, os
           print(json.dumps({
+              "build_run_id": int(os.environ["BUILD_RUN_ID"]),
               "kind": "lean",
               "sha": os.environ["SHA"],
               "commit_epoch": int(os.environ["COMMIT_EPOCH"]),
@@ -440,15 +443,15 @@ jobs:
           body=$(cat <<EOF
           <!-- corpus-meta ${meta} -->
 
-          Automated **Corpus Lean** edge gate verification at \`${SHA10}\` (${now_utc}).
+          Automated **Corpus Lean** edge promotion gate at \`${SHA10}\` (${now_utc}).
 
-          - **Edge Build:** Synchronous macOS + Linux \`faber-edge\` ([run](${RUN_URL}))
+          - **Danger-Zone Build:** Synchronous macOS + Linux \`faber-danger-zone\` ([run](${RUN_URL}))
           - **Targets:** \`clif-jit\`
           - **Suites:** \`reference\`, \`product\`, \`behavior\`
           - **Stable emission:** Rust, Python, TypeScript, Go, Metal and CUDA on macOS and Linux
           - **Device:** \`cpu\`
 
-          > Triggered by \`build-faber.yml\` after both macOS and Linux published to \`faber-edge\`. If both native emitter checks and Cranelift pass with zero suite errors and zero regressions (including against the last green edge baseline), \`needs-corpus-lean.yml\` updates \`edge-green.json\` on \`faber-edge\`, making \`${SHA10}\` eligible for the nightly minor release.
+          > Triggered by \`build-faber.yml\` after both macOS and Linux published to \`faber-danger-zone\`. If both native emitter checks and Cranelift pass with zero suite errors and zero regressions (including against the last green edge baseline), \`needs-corpus-lean.yml\` promotes these verified macOS + Linux archives and receipts to \`faber-edge\` (updating \`edge.json\` and \`edge-green.json\`), making \`${SHA10}\` the verified cut point for the nightly minor release.
           EOF
           )
 

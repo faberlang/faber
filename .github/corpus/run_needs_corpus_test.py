@@ -1376,6 +1376,23 @@ class DeterministicLeanFlowTest(unittest.TestCase):
         self.assertIn('--pattern "edge-emitters-$COMMIT.json" --output "$out"', consumer)
         self.assertNotIn('--pattern edge.json --output', consumer)
 
+    def test_hourly_publishes_danger_zone_and_green_lean_promotes_to_edge(self):
+        producer = (WORKFLOW_DIR / "build-faber.yml").read_text()
+        consumer = (WORKFLOW_DIR / "needs-corpus-lean.yml").read_text()
+        self.assertIn("TAG: faber-danger-zone", producer)
+        self.assertIn('"build_run_id": int(os.environ["BUILD_RUN_ID"])', producer)
+        self.assertIn('$dist/danger-zone.json', producer)
+        self.assertIn('DANGER_ZONE_TAG: faber-danger-zone', consumer)
+        self.assertIn('EDGE_TAG: faber-edge', consumer)
+        self.assertIn('permission-actions: read', consumer)
+        self.assertIn('gh release upload "$EDGE_TAG" --repo "$RELEASE_REPO" --clobber "${archive_files[@]}"', consumer)
+        self.assertIn('gh release upload "$EDGE_TAG" --repo "$RELEASE_REPO" --clobber "${meta_files[@]}"', consumer)
+        self.assertLess(
+            consumer.index('gh release upload "$EDGE_TAG" --repo "$RELEASE_REPO" --clobber "${archive_files[@]}"'),
+            consumer.index('gh release upload "$EDGE_TAG" --repo "$RELEASE_REPO" --clobber "${meta_files[@]}"'),
+        )
+        self.assertNotIn("mapfile", consumer)
+
     def test_in_tree_emitter_receipts_must_match_compiler_revision(self):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "edge.json"
