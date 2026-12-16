@@ -10,18 +10,26 @@ import from "norma:kir/target" let target
 import from "norma:sexp" let sexp
 import from "norma:value" let value
 
-fn descriptor() → string {
-    return "{\"schema\":1,\"id\":\"metal\",\"kind\":\"metal\",\"subgroup_width\":32,\"max_workgroup\":1024,\"max_grid\":[1,2,18446744073709551615],\"shared_bytes\":32768,\"shared_banks\":null,\"shared_pad\":0,\"vector_width_bytes\":16,\"vector_align\":\"element\",\"uniform_control_required\":false,\"fragments\":[{\"elem\":\"i4\",\"bits\":4,\"acc\":\"i32\",\"tier\":\"default\",\"shape\":{\"m\":8,\"n\":8,\"k\":8},\"precision\":\"exact\"},{\"elem\":\"f32\",\"bits\":32,\"acc\":\"f32\",\"tier\":\"relaxed\",\"shape\":{\"m\":8,\"n\":8,\"k\":8},\"precision\":\"nvidia_tf32\"}],\"routines\":[],\"math_library\":\"metal-precise-fast\",\"fill\":{\"grid_partial_cap\":1024,\"gemv_rows_per_workgroup\":8},\"max_private_bytes\":null,\"features\":[\"scan\",\"dot\"]}"
-}
+fn descriptor() → string ∴ «{"schema":1,"id":"metal","kind":"metal","subgroup_width":32,"max_workgroup":1024,"max_grid":[1,2,18446744073709551615],"shared_bytes":32768,"shared_banks":null,"shared_pad":0,"vector_width_bytes":16,"vector_align":"element","uniform_control_required":false,"fragments":[{"elem":"i4","bits":4,"acc":"i32","tier":"default","shape":{"m":8,"n":8,"k":8},"precision":"exact"},{"elem":"f32","bits":32,"acc":"f32","tier":"relaxed","shape":{"m":8,"n":8,"k":8},"precision":"nvidia_tf32"}],"routines":[],"math_library":"metal-precise-fast","fill":{"grid_partial_cap":1024,"gemv_rows_per_workgroup":8},"max_private_bytes":null,"features":["scan","dot"]}»
 
 fn limits() → kir.KirLimits {
-    let sexp.Limits wire ← sexp.Limits { bytes = 16384, nodes = 4096, children = 4096, atom_bytes = 4096, depth = 128 }
-    return kir.KirLimits { wire = wire, sections = 10, target_bytes = 4096, target_depth = 16 }
+    let _ wire ← sexp.Limits { bytes ← 16384, nodes ← 4096, children ← 4096, atom_bytes ← 4096, depth ← 128 }
+    return kir.KirLimits { wire ← wire, sections ← 10, target_bytes ← 4096, target_depth ← 16 }
 }
 
 fn envelope(string desc, string schema) → string {
-    let string quoted ← desc.replace("\\", "\\\\").replace("\"", "\\\"")
-    return "(kir (object (\"schema\" (number " + schema + ")) (\"program\" (object)) (\"target\" (string \"" + quoted + "\"))))"
+    let string quoted ← desc.replace("\\", "\\\\").replace(«"», «\"»)
+    return «(kir (object ("schema" (number §{schema})) ("program" (object)) ("target" (string "§{desc}"))))»(schema: schema, desc: quoted)
+}
+
+fn classify_error(target.TargetError err) → string {
+    match err {
+        case Malformed let ? ∴ "malformed"
+        case UnsupportedSchema let ? ∴ "schema"
+        case LimitExceeded let ? ∴ "limit"
+        case InvalidReference let ? ∴ "reference"
+        case UnsupportedConstruct let ? ∴ "construct"
+    }
 }
 
 fn outcome(string source, kir.KirLimits budget) → string {
@@ -29,15 +37,7 @@ fn outcome(string source, kir.KirLimits budget) → string {
         kir.decode(source ↦ list<b8>, budget)
         return "ok"
     }
-    catch err {
-        match err {
-            case Malformed let reason { return "malformed" }
-            case UnsupportedSchema let reason { return "schema" }
-            case LimitExceeded let reason { return "limit" }
-            case InvalidReference let reason { return "reference" }
-            case UnsupportedConstruct let reason { return "construct" }
-        }
-    }
+    catch err { return classify_error(err) }
 }
 
 fn target_outcome(string source, int bytes, int depth) → string {
@@ -45,15 +45,7 @@ fn target_outcome(string source, int bytes, int depth) → string {
         target.decode(source, bytes, depth)
         return "ok"
     }
-    catch err {
-        match err {
-            case Malformed let reason { return "malformed" }
-            case UnsupportedSchema let reason { return "schema" }
-            case LimitExceeded let reason { return "limit" }
-            case InvalidReference let reason { return "reference" }
-            case UnsupportedConstruct let reason { return "construct" }
-        }
-    }
+    catch err { return classify_error(err) }
 }
 
 main {
@@ -61,60 +53,60 @@ main {
     let string single ← envelope(desc, "1")
     let kir.KirLimits budget ← limits()
     assert outcome(single, budget) ≡ "ok"
-    assert outcome("(kir-programs " + single + " " + single + ")", budget) ≡ "ok"
-    assert outcome("+++ sexp kir\n" + single + "\n", budget) ≡ "ok"
+    assert outcome("(kir-programs §{first} §{second})"(first: single, second: single), budget) ≡ "ok"
+    assert outcome("+++ sexp kir\n§\n"(single), budget) ≡ "ok"
     assert outcome("(kir-programs)", budget) ≡ "malformed"
-    assert outcome("(kir-programs " + single + " " + envelope(desc, "2") + ")", budget) ≡ "schema"
-    assert outcome(single + " trailing", budget) ≡ "malformed"
-    assert outcome(single.replace("(\"program\" (object))", "(\"program\" (object (\"x\" (bogus))))"), budget) ≡ "malformed"
-    assert outcome(single.replace("(\"program\" (object))", "(\"program\" (object (\"x\" (null)) (\"x\" (null))))"), budget) ≡ "malformed"
-    let sexp.Limits tiny_wire ← sexp.Limits { bytes = 16384, nodes = 3, children = 4096, atom_bytes = 4096, depth = 128 }
-    let kir.KirLimits tiny ← kir.KirLimits { wire = tiny_wire, sections = 10, target_bytes = 4096, target_depth = 16 }
+    assert outcome("(kir-programs §{first} §{second})"(first: single, second: envelope(desc, "2")), budget) ≡ "schema"
+    assert outcome("§ trailing"(single), budget) ≡ "malformed"
+    assert outcome(single.replace(«("program" (object))», «("program" (object ("x" (bogus))))»), budget) ≡ "malformed"
+    assert outcome(single.replace(«("program" (object))», «("program" (object ("x" (null)) ("x" (null))))»), budget) ≡ "malformed"
+    let _ tiny_wire ← sexp.Limits { bytes ← 16384, nodes ← 3, children ← 4096, atom_bytes ← 4096, depth ← 128 }
+    let _ tiny ← kir.KirLimits { wire ← tiny_wire, sections ← 10, target_bytes ← 4096, target_depth ← 16 }
     assert outcome(single, tiny) ≡ "limit"
-    let sexp.Limits shallow_wire ← sexp.Limits { bytes = 16384, nodes = 4096, children = 4096, atom_bytes = 4096, depth = 2 }
-    let kir.KirLimits shallow ← kir.KirLimits { wire = shallow_wire, sections = 10, target_bytes = 4096, target_depth = 16 }
+    let _ shallow_wire ← sexp.Limits { bytes ← 16384, nodes ← 4096, children ← 4096, atom_bytes ← 4096, depth ← 2 }
+    let _ shallow ← kir.KirLimits { wire ← shallow_wire, sections ← 10, target_bytes ← 4096, target_depth ← 16 }
     assert outcome(single, shallow) ≡ "limit"
-    let kir.KirLimits short_target ← kir.KirLimits { wire = budget.wire, sections = 10, target_bytes = 2, target_depth = 16 }
+    let _ short_target ← kir.KirLimits { wire ← budget.wire, sections ← 10, target_bytes ← 2, target_depth ← 16 }
     assert outcome(single, short_target) ≡ "limit"
     assert outcome(envelope(desc, "2"), budget) ≡ "schema"
     assert outcome(envelope(desc, "18446744073709551616"), budget) ≡ "malformed"
-    assert outcome(single.replace("(\"program\"", "(\"unknown\""), budget) ≡ "malformed"
-    assert outcome(single.replace("(\"program\" (object))", "(\"schema\" (number 1))"), budget) ≡ "malformed"
-    assert target_outcome(desc.replace("\"schema\":1", "\"schema\":2"), 4096, 16) ≡ "schema"
-    assert outcome(envelope(desc.replace("\"schema\":1", "\"schema\":2"), "1"), budget) ≡ "schema"
+    assert outcome(single.replace(«("program"», «("unknown"»), budget) ≡ "malformed"
+    assert outcome(single.replace(«("program" (object))», «("schema" (number 1))»), budget) ≡ "malformed"
+    assert target_outcome(desc.replace(«"schema":1», «"schema":2»), 4096, 16) ≡ "schema"
+    assert outcome(envelope(desc.replace(«"schema":1», «"schema":2»), "1"), budget) ≡ "schema"
     assert outcome(envelope("{", "1"), budget) ≡ "malformed"
-    assert outcome(envelope(desc.replace("\"kind\":\"metal\"", "\"kind\":\"other\""), "1"), budget) ≡ "construct"
-    assert target_outcome(desc.replace("\"id\":", "\"extra\":1,\"id\":"), 4096, 16) ≡ "malformed"
-    assert target_outcome(desc.replace("\"id\":", "\"id\":\"duplicate\",\"id\":"), 4096, 16) ≡ "malformed"
+    assert outcome(envelope(desc.replace(«"kind":"metal"», «"kind":"other"»), "1"), budget) ≡ "construct"
+    assert target_outcome(desc.replace(«"id":», «"extra":1,"id":»), 4096, 16) ≡ "malformed"
+    assert target_outcome(desc.replace(«"id":», «"id":"duplicate","id":»), 4096, 16) ≡ "malformed"
     assert target_outcome(desc.replace("18446744073709551615", "18446744073709551616"), 4096, 16) ≡ "malformed"
-    assert target_outcome(desc.replace("\"subgroup_width\":32", "\"subgroup_width\":4294967296"), 4096, 16) ≡ "malformed"
-    assert target_outcome(desc.replace("\"schema\":1", "\"schema\":4294967296"), 4096, 16) ≡ "schema"
-    assert target_outcome(desc.replace("\"schema\":1", "\"schema\":1.0"), 4096, 16) ≡ "malformed"
+    assert target_outcome(desc.replace(«"subgroup_width":32», «"subgroup_width":4294967296»), 4096, 16) ≡ "malformed"
+    assert target_outcome(desc.replace(«"schema":1», «"schema":4294967296»), 4096, 16) ≡ "schema"
+    assert target_outcome(desc.replace(«"schema":1», «"schema":1.0»), 4096, 16) ≡ "malformed"
     assert target_outcome("{", 4096, 16) ≡ "malformed"
-    assert target_outcome(desc.replace("\"kind\":\"metal\"", "\"kind\":\"other\""), 4096, 16) ≡ "construct"
-    assert target_outcome(desc.replace("\"i4\",\"bits\":4", "\"i4\",\"bits\":8"), 4096, 16) ≡ "malformed"
-    assert target_outcome(desc.replace("\"scan\",\"dot\"", "\"scan\",\"scan\""), 4096, 16) ≡ "malformed"
+    assert target_outcome(desc.replace(«"kind":"metal"», «"kind":"other"»), 4096, 16) ≡ "construct"
+    assert target_outcome(desc.replace(«"i4","bits":4», «"i4","bits":8»), 4096, 16) ≡ "malformed"
+    assert target_outcome(desc.replace(«"scan","dot"», «"scan","scan"»), 4096, 16) ≡ "malformed"
     assert target_outcome("[[[0]]]", 4096, 2) ≡ "limit"
     assert target_outcome(desc, 5, 16) ≡ "limit"
     assert target_outcome(desc, 4096, 129) ≡ "limit"
-    assert target_outcome(desc.replace("\"kind\":\"metal\"", "\"kind\":\"metal\\\"[\\\\]\""), 4096, 16) ≡ "construct"
-    assert target_outcome(desc.replace("\"id\":\"metal\"", "\"id\":\"id\\\"[[[[\\\\]\""), 4096, 4) ≡ "ok"
+    assert target_outcome(desc.replace(«"kind":"metal"», «"kind":"metal\"[\\]"»), 4096, 16) ≡ "construct"
+    assert target_outcome(desc.replace(«"id":"metal"», «"id":"id\"[[[[\\]"»), 4096, 4) ≡ "ok"
 
     do {
         let list<kir.Envelope> decoded ← kir.decode(single ↦ list<b8>, budget)
-        let list<kir.Envelope> multiple ← kir.decode(("(kir-programs " + single + " " + single + ")") ↦ list<b8>, budget)
+        let list<kir.Envelope> multiple ← kir.decode("(kir-programs §{first} §{second})"(first: single, second: single) ↦ list<b8>, budget)
         assert multiple.length() ≡ 2
         assert decoded.length() ≡ 1
-        let value root ← decoded[0].descriptor ↦ value
+        let value root ↤ decoded[0].descriptor
         let value fragment_value ← value.get(root, "fragments")
         assert value.is_list(fragment_value)
-        let list<value> fragments ← fragment_value ↦ list<value> ⊥ empty
+        let list<value> fragments ↤ fragment_value ⊥ empty
         assert fragments.length() ≡ 2
         assert (value.get(fragments[0], "elem") ↦ string ⊥ "") ≡ "i4"
         assert (value.get(fragments[1], "precision") ↦ string ⊥ "") ≡ "nvidia_tf32"
         let value feature_value ← value.get(root, "features")
         assert value.is_list(feature_value)
-        let list<value> features ← feature_value ↦ list<value> ⊥ empty
+        let list<value> features ↤ feature_value ⊥ empty
         assert features.length() ≡ 2
         assert (features[0] ↦ string ⊥ "") ≡ "scan"
         assert (features[1] ↦ string ⊥ "") ≡ "dot"

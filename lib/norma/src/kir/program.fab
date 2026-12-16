@@ -2,8 +2,14 @@
 locale = "en"
 
 +++ faber
-# Checked access to physical-v1 symbolic launch metadata. Child expressions
-# retain arena handles so callers can traverse without recursive value types.
+# Checked access to physical-v1 KIR program, launch, parameter, type, span,
+# and routine metadata.
+#
+# Public import: import from "norma:kir/program" let program
+# Depends on: norma:sexp, norma:ir/wire, norma:kir/target, norma:kir/wire_util
+#
+# Child expressions and type nodes retain arena handles so callers can traverse
+# without recursive Faber value types.
 import from "norma:sexp" let sexp
 import from "norma:ir/wire" let wire
 import from "norma:kir/target" let target
@@ -25,56 +31,35 @@ class Launch {
     let list<SizeExpr> workgroup
 }
 
-fn fields(sexp.Tree tree, int id, list<string> names) → void ⇥ wire.WireError {
-    wu.fields(tree, id, names)
-}
-
-fn field(sexp.Tree tree, int id, string name, int count) → int ⇥ wire.WireError {
-    return wu.field(tree, id, name, count)
-}
-
-fn text(sexp.Tree tree, int id) → string ⇥ wire.WireError {
-    return wu.text(tree, id)
-}
-
-fn number(sexp.Tree tree, int id, int max) → int ⇥ wire.WireError {
-    return wu.number(tree, id, max)
+fn size_binary(sexp.Tree tree, string kind, int p) → SizeExpr ⇥ wire.WireError {
+    wire.expect_tag(tree, p, "array")
+    wire.expect_arity(tree, p, 3)
+    return SizeExpr { kind ← kind, literal ← 0, buffer ← "", axis ← 0, left ← wire.child(tree, p, 1), right ← wire.child(tree, p, 2) }
 }
 
 # Parse one node; the iterative traversal below checks all descendants.
 fn size_node(sexp.Tree tree, int id) → SizeExpr ⇥ wire.WireError {
-    wire.expect_tag(tree, id, "object")
-    wire.expect_arity(tree, id, 2)
-    let int entry ← wire.child(tree, id, 1)
-    wire.expect_arity(tree, entry, 2)
-    let string kind ← wire.string_atom(tree, wire.child(tree, entry, 0))
-    let int payload ← wire.child(tree, entry, 1)
-    mut int literal ← 0
-    mut string buffer ← ""
-    mut int axis ← 0
-    mut int left ← -1
-    mut int right ← -1
+    let string kind ← wu.tag(tree, id)
+    let int p ← wu.payload(tree, id)
 
-    if kind ≡ "Literal" { literal ← number(tree, payload, 4294967295) }
-    elif kind ≡ "Extent" {
-        fields(tree, payload, ["buffer", "axis"])
-        buffer ← text(tree, field(tree, payload, "buffer", 2))
-        axis ← number(tree, field(tree, payload, "axis", 2), 255)
+    switch kind {
+        case "Literal" ∴ SizeExpr { kind ← kind, literal ← wu.number(tree, p, 4294967295), buffer ← "", axis ← 0, left ← -1, right ← -1 }
+        case "Extent" {
+            wu.fields(tree, p, ["buffer", "axis"])
+            return SizeExpr { kind ← kind, literal ← 0, buffer ← wu.text(tree, wu.field(tree, p, "buffer", 2)), axis ← wu.number(tree, wu.field(tree, p, "axis", 2), 255), left ← -1, right ← -1 }
+        }
+        case "RoundDown" {
+            wu.fields(tree, p, ["value", "multiple"])
+            return SizeExpr { kind ← kind, literal ← 0, buffer ← "", axis ← 0, left ← wu.field(tree, p, "value", 2), right ← wu.field(tree, p, "multiple", 2) }
+        }
+        case "Add" ∴ size_binary(tree, kind, p)
+        case "Sub" ∴ size_binary(tree, kind, p)
+        case "Mul" ∴ size_binary(tree, kind, p)
+        case "DivCeil" ∴ size_binary(tree, kind, p)
+        case "Min" ∴ size_binary(tree, kind, p)
+        case "Max" ∴ size_binary(tree, kind, p)
+        default { throw variant Invalid { reason ← "unsupported size expression", node ← id } }
     }
-    elif kind ≡ "RoundDown" {
-        fields(tree, payload, ["value", "multiple"])
-        left ← field(tree, payload, "value", 2)
-        right ← field(tree, payload, "multiple", 2)
-    }
-    elif kind ≡ "Add" or kind ≡ "Sub" or kind ≡ "Mul" or kind ≡ "DivCeil" or kind ≡ "Min" or kind ≡ "Max" {
-        wire.expect_tag(tree, payload, "array")
-        wire.expect_arity(tree, payload, 3)
-        left ← wire.child(tree, payload, 1)
-        right ← wire.child(tree, payload, 2)
-    }
-    else { throw variant Invalid { reason = "unsupported size expression", node = id } }
-
-    return SizeExpr { kind = kind, literal = literal, buffer = buffer, axis = axis, left = left, right = right }
 }
 
 # Caller-constructed arenas can contain cycles or aliases. Reject them rather
@@ -87,9 +72,7 @@ fn size(sexp.Tree tree, int id) → SizeExpr ⇥ wire.WireError {
 
     for ∞ while index ≺ pending.length() {
         let int current ← pending[index]
-
-        if seen.has(current) { throw variant Invalid { reason = "repeated size node", node = current } }
-
+        reject seen.has(current) throw variant Invalid { reason ← "repeated size node", node ← current }
         seen.put(current, true)
         let SizeExpr item ← size_node(tree, current)
 
@@ -107,7 +90,7 @@ fn size(sexp.Tree tree, int id) → SizeExpr ⇥ wire.WireError {
 fn vector(sexp.Tree tree, int id) → list<SizeExpr> ⇥ wire.WireError {
     wire.expect_tag(tree, id, "array")
     wire.expect_arity(tree, id, 4)
-    mut list<SizeExpr> result ← []
+    mut list<SizeExpr> result ← empty
 
     for range 1 ‥ 4 let i { result.append(size(tree, wire.child(tree, id, i))) }
 
@@ -117,18 +100,18 @@ fn vector(sexp.Tree tree, int id) → list<SizeExpr> ⇥ wire.WireError {
 @ public
 fn decode_size(sexp.Tree tree, int id) → SizeExpr ⇥ target.TargetError {
     do { return size(tree, id) }
-    catch err { throw variant Malformed { reason = "invalid launch size" } }
+    catch err { throw variant Malformed { reason ← "invalid launch size" } }
 }
 
 @ public
 fn decode_launch(sexp.Tree tree, int id) → Launch ⇥ target.TargetError {
     do {
-        fields(tree, id, ["grid", "workgroup"])
-        let list<SizeExpr> grid ← vector(tree, field(tree, id, "grid", 2))
-        let list<SizeExpr> workgroup ← vector(tree, field(tree, id, "workgroup", 2))
-        return Launch { grid = grid, workgroup = workgroup }
+        wu.fields(tree, id, ["grid", "workgroup"])
+        let list<SizeExpr> grid ← vector(tree, wu.field(tree, id, "grid", 2))
+        let list<SizeExpr> workgroup ← vector(tree, wu.field(tree, id, "workgroup", 2))
+        return Launch { grid ← grid, workgroup ← workgroup }
     }
-    catch err { throw variant Malformed { reason = "invalid launch" } }
+    catch err { throw variant Malformed { reason ← "invalid launch" } }
 }
 
 @ public
@@ -142,37 +125,33 @@ class ExtentBinding {
 fn pair_buffer(sexp.Tree tree, int id) → string ⇥ wire.WireError {
     wire.expect_tag(tree, id, "array")
     wire.expect_arity(tree, id, 3)
-    return text(tree, wire.child(tree, id, 1))
+    return wu.text(tree, wire.child(tree, id, 1))
 }
 
-fn pair_axis(sexp.Tree tree, int id) → int ⇥ wire.WireError {
-    return number(tree, wire.child(tree, id, 2), 255)
-}
+fn pair_axis(sexp.Tree tree, int id) → int ⇥ wire.WireError ∴ wu.number(tree, wire.child(tree, id, 2), 255)
 
 fn extents(sexp.Tree tree, int id) → list<ExtentBinding> ⇥ wire.WireError {
-    fields(tree, id, ["entries"])
-    let int entries ← field(tree, id, "entries", 1)
+    wu.fields(tree, id, ["entries"])
+    let int entries ← wu.field(tree, id, "entries", 1)
     wire.expect_tag(tree, entries, "array")
     let int count ← wire.arity(tree, entries)
-    mut list<ExtentBinding> result ← []
+    mut list<ExtentBinding> result ← empty
     mut map<string, bool> seen ← empty
 
     for range 1 ‥ count let i {
         let int entry ← wire.child(tree, entries, i)
-        fields(tree, entry, ["logical", "physical"])
-        let int logical ← field(tree, entry, "logical", 2)
-        let int physical ← field(tree, entry, "physical", 2)
+        wu.fields(tree, entry, ["logical", "physical"])
+        let int logical ← wu.field(tree, entry, "logical", 2)
+        let int physical ← wu.field(tree, entry, "physical", 2)
         let string logical_buffer ← pair_buffer(tree, logical)
         let int logical_axis ← pair_axis(tree, logical)
         let string physical_buffer ← pair_buffer(tree, physical)
         let int physical_axis ← pair_axis(tree, physical)
         let string axis_digits ← wire.unsigned_bits(tree, wire.child(tree, wire.child(tree, logical, 2), 1))
-        let string key ← "§:§"(logical_buffer, axis_digits)
-
-        if seen.has(key) { throw variant Invalid { reason = "duplicate logical extent", node = entry } }
-
+        let string key ← "§{buf}:§{axis}"(buf: logical_buffer, axis: axis_digits)
+        reject seen.has(key) throw variant Invalid { reason ← "duplicate logical extent", node ← entry }
         seen.put(key, true)
-        result.append(ExtentBinding { logical_buffer = logical_buffer, logical_axis = logical_axis, physical_buffer = physical_buffer, physical_axis = physical_axis })
+        result.append(ExtentBinding { logical_buffer ← logical_buffer, logical_axis ← logical_axis, physical_buffer ← physical_buffer, physical_axis ← physical_axis })
     }
 
     return result
@@ -181,7 +160,7 @@ fn extents(sexp.Tree tree, int id) → list<ExtentBinding> ⇥ wire.WireError {
 @ public
 fn decode_extents(sexp.Tree tree, int id) → list<ExtentBinding> ⇥ target.TargetError {
     do { return extents(tree, id) }
-    catch err { throw variant Malformed { reason = "invalid extent map" } }
+    catch err { throw variant Malformed { reason ← "invalid extent map" } }
 }
 
 # Parameter order and wire type handles are preserved independently for the
@@ -206,14 +185,6 @@ class Param {
     let list<ConstantSlot> slots
 }
 
-fn variant_name(sexp.Tree tree, int id) → string ⇥ wire.WireError {
-    return wu.tag(tree, id)
-}
-
-fn variant_payload(sexp.Tree tree, int id) → int ⇥ wire.WireError {
-    return wu.payload(tree, id)
-}
-
 @ public
 class TypeField {
     let string name
@@ -232,56 +203,45 @@ class TypeInfo {
     let list<TypeField> fields
 }
 
-fn scalar_name(sexp.Tree tree, int id) → string ⇥ wire.WireError {
-    return wu.scalar(tree, id)
+fn type_record(sexp.Tree tree, int p) → TypeInfo ⇥ wire.WireError {
+    wu.fields(tree, p, ["name", "size", "align", "fields"])
+    let string name ← wu.text(tree, wu.field(tree, p, "name", 4))
+    let int size ← wu.number(tree, wu.field(tree, p, "size", 4), 4294967295)
+    let int align ← wu.number(tree, wu.field(tree, p, "align", 4), 4294967295)
+    let int list_node ← wu.field(tree, p, "fields", 4)
+    wire.expect_tag(tree, list_node, "array")
+    mut list<TypeField> members ← empty
+
+    for range 1 ‥ wire.arity(tree, list_node) let i {
+        let int f ← wire.child(tree, list_node, i)
+        wu.fields(tree, f, ["name", "offset", "ty"])
+        members.append(TypeField { name ← wu.text(tree, wu.field(tree, f, "name", 3)), offset ← wu.number(tree, wu.field(tree, f, "offset", 3), 4294967295), type_node ← wu.field(tree, f, "ty", 3) })
+    }
+
+    return TypeInfo { kind ← "Record", scalar ← "", width ← "", name ← name, size ← size, align ← align, fields ← members }
 }
 
 fn type_one(sexp.Tree tree, int id) → TypeInfo ⇥ wire.WireError {
-    let string tag ← wire.symbol(tree, wire.child(tree, id, 0))
-    mut string kind ← ""
-    mut string scalar ← ""
-    mut string width ← ""
-    mut string name ← ""
-    mut int size ← 0
-    mut int align ← 0
-    mut list<TypeField> members ← []
-
-    if tag ≡ "string" {
-        kind ← text(tree, id)
-
-        if kind ≢ "Decimal128" { throw variant Invalid { reason = "unknown type", node = id } }
-    }
-    else {
-        kind ← variant_name(tree, id)
-        let int p ← variant_payload(tree, id)
-
-        if kind ≡ "Scalar" { scalar ← scalar_name(tree, p) }
-        elif kind ≡ "Vector" {
-            fields(tree, p, ["elem", "width"])
-            scalar ← scalar_name(tree, field(tree, p, "elem", 2))
-            width ← text(tree, field(tree, p, "width", 2))
-
-            if width ≢ "W2" and width ≢ "W4" { throw variant Invalid { reason = "unknown vector width", node = p } }
-        }
-        elif kind ≡ "Record" {
-            fields(tree, p, ["name", "size", "align", "fields"])
-            name ← text(tree, field(tree, p, "name", 4))
-            size ← number(tree, field(tree, p, "size", 4), 4294967295)
-            align ← number(tree, field(tree, p, "align", 4), 4294967295)
-            let int list_node ← field(tree, p, "fields", 4)
-            wire.expect_tag(tree, list_node, "array")
-            let int count ← wire.arity(tree, list_node)
-
-            for range 1 ‥ count let i {
-                let int f ← wire.child(tree, list_node, i)
-                fields(tree, f, ["name", "offset", "ty"])
-                members.append(TypeField { name = text(tree, field(tree, f, "name", 3)), offset = number(tree, field(tree, f, "offset", 3), 4294967295), type_node = field(tree, f, "ty", 3) })
-            }
-        }
-        else { throw variant Invalid { reason = "unknown type", node = id } }
+    if wire.symbol(tree, wire.child(tree, id, 0)) ≡ "string" {
+        let string kind ← wu.text(tree, id)
+        require kind ≡ "Decimal128" throw variant Invalid { reason ← "unknown type", node ← id }
+        return TypeInfo { kind ← kind, scalar ← "", width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
     }
 
-    return TypeInfo { kind = kind, scalar = scalar, width = width, name = name, size = size, align = align, fields = members }
+    let string kind ← wu.tag(tree, id)
+    let int p ← wu.payload(tree, id)
+
+    switch kind {
+        case "Scalar" ∴ TypeInfo { kind ← kind, scalar ← wu.scalar(tree, p), width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
+        case "Vector" {
+            wu.fields(tree, p, ["elem", "width"])
+            let string sc ← wu.scalar(tree, wu.field(tree, p, "elem", 2))
+            let string w ← wu.choice(tree, wu.field(tree, p, "width", 2), ["W2", "W4"])
+            return TypeInfo { kind ← kind, scalar ← sc, width ← w, name ← "", size ← 0, align ← 0, fields ← empty }
+        }
+        case "Record" ∴ type_record(tree, p)
+        default { throw variant Invalid { reason ← "unknown type", node ← id } }
+    }
 }
 
 fn type_info(sexp.Tree tree, int id) → TypeInfo ⇥ wire.WireError {
@@ -292,9 +252,7 @@ fn type_info(sexp.Tree tree, int id) → TypeInfo ⇥ wire.WireError {
 
     for ∞ while index ≺ pending.length() {
         let int node ← pending[index]
-
-        if seen.has(node) { throw variant Invalid { reason = "repeated type node", node = node } }
-
+        reject seen.has(node) throw variant Invalid { reason ← "repeated type node", node ← node }
         seen.put(node, true)
         let TypeInfo info ← type_one(tree, node)
 
@@ -309,7 +267,7 @@ fn type_info(sexp.Tree tree, int id) → TypeInfo ⇥ wire.WireError {
 @ public
 fn decode_type(sexp.Tree tree, int id) → TypeInfo ⇥ target.TargetError {
     do { return type_info(tree, id) }
-    catch err { throw variant Malformed { reason = "invalid type" } }
+    catch err { throw variant Malformed { reason ← "invalid type" } }
 }
 
 @ public
@@ -321,101 +279,101 @@ class ElementType {
 }
 
 fn element(sexp.Tree tree, int id) → ElementType ⇥ wire.WireError {
-    let string kind ← variant_name(tree, id)
-    let int p ← variant_payload(tree, id)
-    mut int type_node ← -1
-    mut int bits ← 0
-    mut int block ← 0
+    let string kind ← wu.tag(tree, id)
+    let int p ← wu.payload(tree, id)
 
-    if kind ≡ "Value" { type_info(tree, p)
-        type_node ← p }
-    elif kind ≡ "Packed" {
-        fields(tree, p, ["bits", "block"])
-        bits ← number(tree, field(tree, p, "bits", 2), 255)
-        block ← number(tree, field(tree, p, "block", 2), 4294967295)
+    switch kind {
+        case "Value" {
+            type_info(tree, p)
+            return ElementType { kind ← kind, type_node ← p, bits ← 0, block ← 0 }
+        }
+        case "Packed" {
+            wu.fields(tree, p, ["bits", "block"])
+            return ElementType { kind ← kind, type_node ← -1, bits ← wu.number(tree, wu.field(tree, p, "bits", 2), 255), block ← wu.number(tree, wu.field(tree, p, "block", 2), 4294967295) }
+        }
+        default { throw variant Invalid { reason ← "unknown element type", node ← id } }
     }
-    else { throw variant Invalid { reason = "unknown element type", node = id } }
-
-    return ElementType { kind = kind, type_node = type_node, bits = bits, block = block }
 }
 
 @ public
 fn decode_element(sexp.Tree tree, int id) → ElementType ⇥ target.TargetError {
     do { return element(tree, id) }
-    catch err { throw variant Malformed { reason = "invalid element type" } }
+    catch err { throw variant Malformed { reason ← "invalid element type" } }
 }
 
 fn param_buffer(sexp.Tree tree, int p) → Param ⇥ wire.WireError {
-    fields(tree, p, ["name", "elem", "access", "align"])
-    let string name ← text(tree, field(tree, p, "name", 4))
-    let string access ← wu.choice(tree, field(tree, p, "access", 4), ["Read", "Write", "ReadWrite"])
-    let int type_node ← field(tree, p, "elem", 4)
+    wu.fields(tree, p, ["name", "elem", "access", "align"])
+    let string name ← wu.text(tree, wu.field(tree, p, "name", 4))
+    let string access ← wu.choice(tree, wu.field(tree, p, "access", 4), ["Read", "Write", "ReadWrite"])
+    let int type_node ← wu.field(tree, p, "elem", 4)
     element(tree, type_node)
-    let int align_bytes ← wu.alignment(tree, field(tree, p, "align", 4))
+    let int align_bytes ← wu.alignment(tree, wu.field(tree, p, "align", 4))
     let string align ← when align_bytes ≽ 0 then "Bytes" else "Element"
     let int stored_bytes ← when align_bytes ≽ 0 then align_bytes else 0
-    return Param { kind = "Buffer", name = name, buffer = "", axis = 0, access = access, align = align, align_bytes = stored_bytes, type_node = type_node, slots_node = -1, slots = [] }
+    return Param { kind ← "Buffer", name ← name, buffer ← "", axis ← 0, access ← access, align ← align, align_bytes ← stored_bytes, type_node ← type_node, slots_node ← -1, slots ← empty }
 }
 
 fn param_constants(sexp.Tree tree, int p) → Param ⇥ wire.WireError {
-    fields(tree, p, ["name", "slots"])
-    let string name ← text(tree, field(tree, p, "name", 2))
-    let int slots_node ← field(tree, p, "slots", 2)
+    wu.fields(tree, p, ["name", "slots"])
+    let string name ← wu.text(tree, wu.field(tree, p, "name", 2))
+    let int slots_node ← wu.field(tree, p, "slots", 2)
     wire.expect_tag(tree, slots_node, "array")
-    mut list<ConstantSlot> slots ← []
+    mut list<ConstantSlot> slots ← empty
 
     for range 1 ‥ wire.arity(tree, slots_node) let i {
         let int slot ← wire.child(tree, slots_node, i)
-        let string slot_kind ← variant_name(tree, slot)
-        let int payload ← variant_payload(tree, slot)
+        let string slot_kind ← wu.tag(tree, slot)
+        let int sp ← wu.payload(tree, slot)
         mut string slot_name ← ""
 
-        if slot_kind ≡ "Window" { slot_name ← text(tree, payload) }
-        elif slot_kind ≡ "SlabOrigin" {
-            fields(tree, payload, ["buffer"])
-            slot_name ← text(tree, field(tree, payload, "buffer", 1))
+        switch slot_kind {
+            case "Window" { slot_name ← wu.text(tree, sp) }
+            case "SlabOrigin" {
+                wu.fields(tree, sp, ["buffer"])
+                slot_name ← wu.text(tree, wu.field(tree, sp, "buffer", 1))
+            }
+            default { throw variant Invalid { reason ← "unknown constant slot", node ← slot } }
         }
-        else { throw variant Invalid { reason = "unknown constant slot", node = slot } }
 
-        slots.append(ConstantSlot { kind = slot_kind, name = slot_name })
+        slots.append(ConstantSlot { kind ← slot_kind, name ← slot_name })
     }
 
-    return Param { kind = "Constants", name = name, buffer = "", axis = 0, access = "", align = "", align_bytes = 0, type_node = -1, slots_node = slots_node, slots = slots }
+    return Param { kind ← "Constants", name ← name, buffer ← "", axis ← 0, access ← "", align ← "", align_bytes ← 0, type_node ← -1, slots_node ← slots_node, slots ← slots }
 }
 
 fn param(sexp.Tree tree, int id) → Param ⇥ wire.WireError {
-    let string kind ← variant_name(tree, id)
-    let int p ← variant_payload(tree, id)
+    let string kind ← wu.tag(tree, id)
+    let int p ← wu.payload(tree, id)
 
     switch kind {
-        case "Buffer" { return param_buffer(tree, p) }
+        case "Buffer" ∴ param_buffer(tree, p)
         case "Extent" {
-            fields(tree, p, ["buffer", "axis"])
-            return Param { kind = kind, name = "", buffer = text(tree, field(tree, p, "buffer", 2)), axis = number(tree, field(tree, p, "axis", 2), 255), access = "", align = "", align_bytes = 0, type_node = -1, slots_node = -1, slots = [] }
+            wu.fields(tree, p, ["buffer", "axis"])
+            return Param { kind ← kind, name ← "", buffer ← wu.text(tree, wu.field(tree, p, "buffer", 2)), axis ← wu.number(tree, wu.field(tree, p, "axis", 2), 255), access ← "", align ← "", align_bytes ← 0, type_node ← -1, slots_node ← -1, slots ← empty }
         }
         case "Scalar" {
-            fields(tree, p, ["name", "ty"])
-            let int type_node ← field(tree, p, "ty", 2)
+            wu.fields(tree, p, ["name", "ty"])
+            let int type_node ← wu.field(tree, p, "ty", 2)
             type_info(tree, type_node)
-            return Param { kind = kind, name = text(tree, field(tree, p, "name", 2)), buffer = "", axis = 0, access = "", align = "", align_bytes = 0, type_node = type_node, slots_node = -1, slots = [] }
+            return Param { kind ← kind, name ← wu.text(tree, wu.field(tree, p, "name", 2)), buffer ← "", axis ← 0, access ← "", align ← "", align_bytes ← 0, type_node ← type_node, slots_node ← -1, slots ← empty }
         }
         case "Range" {
-            fields(tree, p, ["name"])
-            return Param { kind = kind, name = text(tree, field(tree, p, "name", 1)), buffer = "", axis = 0, access = "", align = "", align_bytes = 0, type_node = -1, slots_node = -1, slots = [] }
+            wu.fields(tree, p, ["name"])
+            return Param { kind ← kind, name ← wu.text(tree, wu.field(tree, p, "name", 1)), buffer ← "", axis ← 0, access ← "", align ← "", align_bytes ← 0, type_node ← -1, slots_node ← -1, slots ← empty }
         }
         case "SlabOrigin" {
-            fields(tree, p, ["buffer"])
-            return Param { kind = kind, name = "", buffer = text(tree, field(tree, p, "buffer", 1)), axis = 0, access = "", align = "", align_bytes = 0, type_node = -1, slots_node = -1, slots = [] }
+            wu.fields(tree, p, ["buffer"])
+            return Param { kind ← kind, name ← "", buffer ← wu.text(tree, wu.field(tree, p, "buffer", 1)), axis ← 0, access ← "", align ← "", align_bytes ← 0, type_node ← -1, slots_node ← -1, slots ← empty }
         }
-        case "Constants" { return param_constants(tree, p) }
-        default { throw variant Invalid { reason = "unknown parameter", node = id } }
+        case "Constants" ∴ param_constants(tree, p)
+        default { throw variant Invalid { reason ← "unknown parameter", node ← id } }
     }
 }
 
 fn params(sexp.Tree tree, int id) → list<Param> ⇥ wire.WireError {
     wire.expect_tag(tree, id, "array")
     let int count ← wire.arity(tree, id)
-    mut list<Param> result ← []
+    mut list<Param> result ← empty
 
     for range 1 ‥ count let i { result.append(param(tree, wire.child(tree, id, i))) }
 
@@ -425,7 +383,7 @@ fn params(sexp.Tree tree, int id) → list<Param> ⇥ wire.WireError {
 @ public
 fn decode_params(sexp.Tree tree, int id) → list<Param> ⇥ target.TargetError {
     do { return params(tree, id) }
-    catch err { throw variant Malformed { reason = "invalid parameters" } }
+    catch err { throw variant Malformed { reason ← "invalid parameters" } }
 }
 
 @ public
@@ -439,23 +397,23 @@ class RoutineOp {
     let int n
 }
 
+fn empty_routine_op() → RoutineOp ∴ RoutineOp { kind ← "", left ← "", right ← "", out ← "", m ← -1, k ← -1, n ← -1 }
+
 fn decode_routine_op(sexp.Tree tree, int id) → RoutineOp ⇥ wire.WireError {
-    let string kind ← variant_name(tree, id)
-    let int p ← variant_payload(tree, id)
-
-    if kind ≢ "Gemm" { throw variant Invalid { reason = "unknown routine op", node = id } }
-
-    fields(tree, p, ["left", "right", "out", "m", "k", "n"])
-    let string left ← text(tree, field(tree, p, "left", 6))
-    let string right ← text(tree, field(tree, p, "right", 6))
-    let string out ← text(tree, field(tree, p, "out", 6))
-    let int m ← field(tree, p, "m", 6)
-    let int k ← field(tree, p, "k", 6)
-    let int n ← field(tree, p, "n", 6)
+    let string kind ← wu.tag(tree, id)
+    let int p ← wu.payload(tree, id)
+    require kind ≡ "Gemm" throw variant Invalid { reason ← "unknown routine op", node ← id }
+    wu.fields(tree, p, ["left", "right", "out", "m", "k", "n"])
+    let string left ← wu.text(tree, wu.field(tree, p, "left", 6))
+    let string right ← wu.text(tree, wu.field(tree, p, "right", 6))
+    let string out ← wu.text(tree, wu.field(tree, p, "out", 6))
+    let int m ← wu.field(tree, p, "m", 6)
+    let int k ← wu.field(tree, p, "k", 6)
+    let int n ← wu.field(tree, p, "n", 6)
     metadata_size(tree, m)
     metadata_size(tree, k)
     metadata_size(tree, n)
-    return RoutineOp { kind = kind, left = left, right = right, out = out, m = m, k = k, n = n }
+    return RoutineOp { kind ← kind, left ← left, right ← right, out ← out, m ← m, k ← k, n ← n }
 }
 
 @ public
@@ -472,48 +430,42 @@ class Work {
     let RoutineOp routine_op
 }
 
+fn work_kernel(sexp.Tree tree, int p) → Work ⇥ wire.WireError {
+    wu.fields(tree, p, ["name", "domain", "params", "signature", "assumptions", "private", "shared", "body"])
+    let string name ← wu.text(tree, wu.field(tree, p, "name", 8))
+    let string domain ← wu.choice(tree, wu.field(tree, p, "domain", 8), ["Cooperative", "CooperativeOuter", "Lane"])
+    let list<Param> parameters ← params(tree, wu.field(tree, p, "params", 8))
+    let list<Param> signature ← params(tree, wu.field(tree, p, "signature", 8))
+    let int assumption_nodes ← wu.field(tree, p, "assumptions", 8)
+    wire.expect_tag(tree, assumption_nodes, "array")
+    mut list<int> assumptions ← empty
+
+    for range 1 ‥ wire.arity(tree, assumption_nodes) let i { assumptions.append(wire.child(tree, assumption_nodes, i)) }
+
+    let list<ArrayMetadata> private_arrays ← arrays(tree, wu.field(tree, p, "private", 8), false)
+    let list<ArrayMetadata> shared_arrays ← arrays(tree, wu.field(tree, p, "shared", 8), true)
+    let int body_id ← wu.field(tree, p, "body", 8)
+    wire.expect_tag(tree, body_id, "array")
+    return Work { kind ← "Kernel", name ← name, domain ← domain, params ← parameters, signature ← signature, assumptions ← assumptions, private_arrays ← private_arrays, shared_arrays ← shared_arrays, body ← body_id, routine_op ← empty_routine_op() }
+}
+
+fn work_routine(sexp.Tree tree, int p) → Work ⇥ wire.WireError {
+    wu.fields(tree, p, ["name", "params", "op"])
+    let string name ← wu.text(tree, wu.field(tree, p, "name", 3))
+    let list<Param> parameters ← params(tree, wu.field(tree, p, "params", 3))
+    let RoutineOp op ← decode_routine_op(tree, wu.field(tree, p, "op", 3))
+    return Work { kind ← "Routine", name ← name, domain ← "", params ← parameters, signature ← empty, assumptions ← empty, private_arrays ← empty, shared_arrays ← empty, body ← -1, routine_op ← op }
+}
+
 fn work(sexp.Tree tree, int id) → Work ⇥ wire.WireError {
-    let string kind ← variant_name(tree, id)
-    let int p ← variant_payload(tree, id)
-    mut string name ← ""
-    mut string domain ← ""
-    mut list<Param> parameters ← []
-    mut list<Param> signature ← []
-    mut list<int> assumptions ← []
-    mut list<ArrayMetadata> private_arrays ← []
-    mut list<ArrayMetadata> shared_arrays ← []
-    mut int body ← -1
-    mut RoutineOp routine_op ← RoutineOp { kind = "", left = "", right = "", out = "", m = -1, k = -1, n = -1 }
+    let string kind ← wu.tag(tree, id)
+    let int p ← wu.payload(tree, id)
 
-    if kind ≡ "Kernel" {
-        fields(tree, p, ["name", "domain", "params", "signature", "assumptions", "private", "shared", "body"])
-        name ← text(tree, field(tree, p, "name", 8))
-        domain ← text(tree, field(tree, p, "domain", 8))
-
-        if domain ≢ "Cooperative" and domain ≢ "CooperativeOuter" and domain ≢ "Lane" { throw variant Invalid { reason = "unknown domain", node = p } }
-
-        parameters ← params(tree, field(tree, p, "params", 8))
-        signature ← params(tree, field(tree, p, "signature", 8))
-        let int assumption_nodes ← field(tree, p, "assumptions", 8)
-        wire.expect_tag(tree, assumption_nodes, "array")
-        let int assumption_count ← wire.arity(tree, assumption_nodes)
-
-        for range 1 ‥ assumption_count let i { assumptions.append(wire.child(tree, assumption_nodes, i)) }
-
-        private_arrays ← arrays(tree, field(tree, p, "private", 8), false)
-        shared_arrays ← arrays(tree, field(tree, p, "shared", 8), true)
-        body ← field(tree, p, "body", 8)
-        wire.expect_tag(tree, body, "array")
+    switch kind {
+        case "Kernel" ∴ work_kernel(tree, p)
+        case "Routine" ∴ work_routine(tree, p)
+        default { throw variant Invalid { reason ← "unknown stage work", node ← id } }
     }
-    elif kind ≡ "Routine" {
-        fields(tree, p, ["name", "params", "op"])
-        name ← text(tree, field(tree, p, "name", 3))
-        parameters ← params(tree, field(tree, p, "params", 3))
-        routine_op ← decode_routine_op(tree, field(tree, p, "op", 3))
-    }
-    else { throw variant Invalid { reason = "unknown stage work", node = id } }
-
-    return Work { kind = kind, name = name, domain = domain, params = parameters, signature = signature, assumptions = assumptions, private_arrays = private_arrays, shared_arrays = shared_arrays, body = body, routine_op = routine_op }
 }
 
 # Nested expression and type handles refer to the retained arena and can be
@@ -542,9 +494,9 @@ class Program {
 fn string_list(sexp.Tree tree, int id) → list<string> ⇥ wire.WireError {
     wire.expect_tag(tree, id, "array")
     let int count ← wire.arity(tree, id)
-    mut list<string> result ← []
+    mut list<string> result ← empty
 
-    for range 1 ‥ count let i { result.append(text(tree, wire.child(tree, id, i))) }
+    for range 1 ‥ count let i { result.append(wu.text(tree, wire.child(tree, id, i))) }
 
     return result
 }
@@ -552,59 +504,49 @@ fn string_list(sexp.Tree tree, int id) → list<string> ⇥ wire.WireError {
 fn stage(sexp.Tree tree, int id) → Stage ⇥ wire.WireError {
     let int count ← wire.arity(tree, id)
 
-    if count ≡ 4 { fields(tree, id, ["launch", "span", "work"]) }
-    elif count ≡ 5 { fields(tree, id, ["launch", "span", "work", "wide_buffers"]) }
-    else { throw variant Invalid { reason = "wrong stage fields", node = id } }
+    if count ≡ 4 { wu.fields(tree, id, ["launch", "span", "work"]) }
+    elif count ≡ 5 { wu.fields(tree, id, ["launch", "span", "work", "wide_buffers"]) }
+    else { throw variant Invalid { reason ← "wrong stage fields", node ← id } }
 
-    let int launch_node ← field(tree, id, "launch", count - 1)
-    fields(tree, launch_node, ["grid", "workgroup"])
-    let list<SizeExpr> grid ← vector(tree, field(tree, launch_node, "grid", 2))
-    let list<SizeExpr> workgroup ← vector(tree, field(tree, launch_node, "workgroup", 2))
-    let Launch launch ← Launch { grid = grid, workgroup = workgroup }
-    let Span span_item ← span(tree, field(tree, id, "span", count - 1))
-    let Work work_item ← work(tree, field(tree, id, "work", count - 1))
-    mut list<string> wide_buffers ← []
+    let int launch_node ← wu.field(tree, id, "launch", count - 1)
+    wu.fields(tree, launch_node, ["grid", "workgroup"])
+    let list<SizeExpr> grid ← vector(tree, wu.field(tree, launch_node, "grid", 2))
+    let list<SizeExpr> workgroup ← vector(tree, wu.field(tree, launch_node, "workgroup", 2))
+    let _ launch ← Launch { grid ← grid, workgroup ← workgroup }
+    let Span span_item ← span(tree, wu.field(tree, id, "span", count - 1))
+    let Work work_item ← work(tree, wu.field(tree, id, "work", count - 1))
+    mut list<string> wide_buffers ← empty
 
-    if count ≡ 5 { wide_buffers ← string_list(tree, field(tree, id, "wide_buffers", 4)) }
+    if count ≡ 5 { wide_buffers ← string_list(tree, wu.field(tree, id, "wide_buffers", 4)) }
 
-    return Stage { launch = launch, span = span_item, work = work_item, wide_buffers = wide_buffers }
+    return Stage { launch ← launch, span ← span_item, work ← work_item, wide_buffers ← wide_buffers }
 }
 
 fn program_node(sexp.Tree tree, int id, string target_id) → Program ⇥ wire.WireError {
-    fields(tree, id, ["name", "target", "tier", "determinism", "extent_map", "scratch", "selection", "stages"])
-    let string name ← text(tree, field(tree, id, "name", 8))
-    let string target ← text(tree, field(tree, id, "target", 8))
-
-    if target ≢ target_id { throw variant Invalid { reason = "target mismatch", node = id } }
-
-    let string tier ← text(tree, field(tree, id, "tier", 8))
-
-    if tier ≢ "Default" and tier ≢ "Relaxed" and tier ≢ "Unsafe" { throw variant Invalid { reason = "unknown tier", node = id } }
-
-    let string determinism ← text(tree, field(tree, id, "determinism", 8))
-
-    if determinism ≢ "Bounded" and determinism ≢ "Deterministic" { throw variant Invalid { reason = "unknown determinism", node = id } }
-
-    let list<ExtentBinding> bindings ← extents(tree, field(tree, id, "extent_map", 8))
-    let list<Scratch> scratch ← scratch_entries(tree, field(tree, id, "scratch", 8))
-    let int selection_node ← field(tree, id, "selection", 8)
+    wu.fields(tree, id, ["name", "target", "tier", "determinism", "extent_map", "scratch", "selection", "stages"])
+    let string name ← wu.text(tree, wu.field(tree, id, "name", 8))
+    let string target ← wu.text(tree, wu.field(tree, id, "target", 8))
+    require target ≡ target_id throw variant Invalid { reason ← "target mismatch", node ← id }
+    let string tier ← wu.choice(tree, wu.field(tree, id, "tier", 8), ["Default", "Relaxed", "Unsafe"])
+    let string determinism ← wu.choice(tree, wu.field(tree, id, "determinism", 8), ["Bounded", "Deterministic"])
+    let list<ExtentBinding> bindings ← extents(tree, wu.field(tree, id, "extent_map", 8))
+    let list<Scratch> scratch ← scratch_entries(tree, wu.field(tree, id, "scratch", 8))
+    let int selection_node ← wu.field(tree, id, "selection", 8)
     let string selection_tag ← wire.symbol(tree, wire.child(tree, selection_node, 0))
-    mut Predicate selection ← Predicate { kind = "None", op = "", lhs = -1, rhs = -1, children = [] }
+    mut _ selection ← Predicate { kind ← "None", op ← "", lhs ← -1, rhs ← -1, children ← empty }
 
     if selection_tag ≡ "null" { wire.expect_arity(tree, selection_node, 1) }
     else { selection ← predicate(tree, selection_node) }
 
-    let int stages_node ← field(tree, id, "stages", 8)
+    let int stages_node ← wu.field(tree, id, "stages", 8)
     wire.expect_tag(tree, stages_node, "array")
     let int count ← wire.arity(tree, stages_node)
-
-    if count ≼ 1 { throw variant Invalid { reason = "empty stages", node = stages_node } }
-
-    mut list<Stage> stages ← []
+    require count ≻ 1 throw variant Invalid { reason ← "empty stages", node ← stages_node }
+    mut list<Stage> stages ← empty
 
     for range 1 ‥ count let i { stages.append(stage(tree, wire.child(tree, stages_node, i))) }
 
-    return Program { tree = tree, name = name, target = target, tier = tier, determinism = determinism, extents = bindings, scratch = scratch, selection = selection, stages = stages }
+    return Program { tree ← tree, name ← name, target ← target, tier ← tier, determinism ← determinism, extents ← bindings, scratch ← scratch, selection ← selection, stages ← stages }
 }
 
 @ public
@@ -612,10 +554,9 @@ fn decode_program(sexp.Tree tree, int id, string target_id) → Program ⇥ targ
     do { return program_node(tree, id, target_id) }
     catch err {
         match err {
-            case Invalid let reason, node {
-                if reason ≡ "target mismatch" { throw variant InvalidReference { reason = reason } }
-
-                throw variant Malformed { reason = "invalid program metadata" }
+            case Invalid let reason, ? {
+                reject reason ≡ "target mismatch" throw variant InvalidReference { reason ← reason }
+                throw variant Malformed { reason ← "invalid program metadata" }
             }
         }
     }
@@ -633,39 +574,38 @@ class MetadataSize {
     let int right
 }
 
+fn metadata_size_binary(sexp.Tree tree, string kind, int p) → MetadataSize ⇥ wire.WireError {
+    wire.expect_tag(tree, p, "array")
+    wire.expect_arity(tree, p, 3)
+    return MetadataSize { kind ← kind, literal ← "", buffer ← "", axis ← 0, left ← wire.child(tree, p, 1), right ← wire.child(tree, p, 2) }
+}
+
 fn metadata_size_node(sexp.Tree tree, int id) → MetadataSize ⇥ wire.WireError {
-    let string kind ← variant_name(tree, id)
-    let int p ← variant_payload(tree, id)
-    mut string literal ← ""
-    mut string buffer ← ""
-    mut int axis ← 0
-    mut int left ← -1
-    mut int right ← -1
+    let string kind ← wu.tag(tree, id)
+    let int p ← wu.payload(tree, id)
 
-    if kind ≡ "Literal" {
-        wire.expect_tag(tree, p, "number")
-        wire.expect_arity(tree, p, 2)
-        literal ← wire.unsigned_bits(tree, wire.child(tree, p, 1))
+    switch kind {
+        case "Literal" {
+            wire.expect_tag(tree, p, "number")
+            wire.expect_arity(tree, p, 2)
+            return MetadataSize { kind ← kind, literal ← wire.unsigned_bits(tree, wire.child(tree, p, 1)), buffer ← "", axis ← 0, left ← -1, right ← -1 }
+        }
+        case "Extent" {
+            wu.fields(tree, p, ["buffer", "axis"])
+            return MetadataSize { kind ← kind, literal ← "", buffer ← wu.text(tree, wu.field(tree, p, "buffer", 2)), axis ← wu.number(tree, wu.field(tree, p, "axis", 2), 255), left ← -1, right ← -1 }
+        }
+        case "RoundDown" {
+            wu.fields(tree, p, ["value", "multiple"])
+            return MetadataSize { kind ← kind, literal ← "", buffer ← "", axis ← 0, left ← wu.field(tree, p, "value", 2), right ← wu.field(tree, p, "multiple", 2) }
+        }
+        case "Add" ∴ metadata_size_binary(tree, kind, p)
+        case "Sub" ∴ metadata_size_binary(tree, kind, p)
+        case "Mul" ∴ metadata_size_binary(tree, kind, p)
+        case "DivCeil" ∴ metadata_size_binary(tree, kind, p)
+        case "Min" ∴ metadata_size_binary(tree, kind, p)
+        case "Max" ∴ metadata_size_binary(tree, kind, p)
+        default { throw variant Invalid { reason ← "unknown metadata size", node ← id } }
     }
-    elif kind ≡ "Extent" {
-        fields(tree, p, ["buffer", "axis"])
-        buffer ← text(tree, field(tree, p, "buffer", 2))
-        axis ← number(tree, field(tree, p, "axis", 2), 255)
-    }
-    elif kind ≡ "RoundDown" {
-        fields(tree, p, ["value", "multiple"])
-        left ← field(tree, p, "value", 2)
-        right ← field(tree, p, "multiple", 2)
-    }
-    elif kind ≡ "Add" or kind ≡ "Sub" or kind ≡ "Mul" or kind ≡ "DivCeil" or kind ≡ "Min" or kind ≡ "Max" {
-        wire.expect_tag(tree, p, "array")
-        wire.expect_arity(tree, p, 3)
-        left ← wire.child(tree, p, 1)
-        right ← wire.child(tree, p, 2)
-    }
-    else { throw variant Invalid { reason = "unknown metadata size", node = id } }
-
-    return MetadataSize { kind = kind, literal = literal, buffer = buffer, axis = axis, left = left, right = right }
 }
 
 fn metadata_size(sexp.Tree tree, int id) → MetadataSize ⇥ wire.WireError {
@@ -676,9 +616,7 @@ fn metadata_size(sexp.Tree tree, int id) → MetadataSize ⇥ wire.WireError {
 
     for ∞ while index ≺ pending.length() {
         let int current ← pending[index]
-
-        if seen.has(current) { throw variant Invalid { reason = "repeated size node", node = current } }
-
+        reject seen.has(current) throw variant Invalid { reason ← "repeated size node", node ← current }
         seen.put(current, true)
         let MetadataSize item ← metadata_size_node(tree, current)
 
@@ -696,7 +634,7 @@ fn metadata_size(sexp.Tree tree, int id) → MetadataSize ⇥ wire.WireError {
 @ public
 fn decode_metadata_size(sexp.Tree tree, int id) → MetadataSize ⇥ target.TargetError {
     do { return metadata_size(tree, id) }
-    catch err { throw variant Malformed { reason = "invalid metadata size" } }
+    catch err { throw variant Malformed { reason ← "invalid metadata size" } }
 }
 
 @ public
@@ -721,9 +659,7 @@ class ArrayMetadata {
 }
 
 fn optional_unsigned(sexp.Tree tree, int id, int max_digits) → string ⇥ wire.WireError {
-    let string tag ← wire.symbol(tree, wire.child(tree, id, 0))
-
-    if tag ≡ "null" {
+    if wire.symbol(tree, wire.child(tree, id, 0)) ≡ "null" {
         wire.expect_arity(tree, id, 1)
         return ""
     }
@@ -732,7 +668,7 @@ fn optional_unsigned(sexp.Tree tree, int id, int max_digits) → string ⇥ wire
     wire.expect_arity(tree, id, 2)
     let string digits ← wire.unsigned_bits(tree, wire.child(tree, id, 1))
 
-    if max_digits ≡ 32 { number(tree, id, 4294967295) }
+    if max_digits ≡ 32 { wu.number(tree, id, 4294967295) }
 
     return digits
 }
@@ -740,21 +676,18 @@ fn optional_unsigned(sexp.Tree tree, int id, int max_digits) → string ⇥ wire
 fn scratch_entries(sexp.Tree tree, int id) → list<Scratch> ⇥ wire.WireError {
     wire.expect_tag(tree, id, "array")
     let int count ← wire.arity(tree, id)
-    mut list<Scratch> result ← []
+    mut list<Scratch> result ← empty
 
     for range 1 ‥ count let i {
         let int item ← wire.child(tree, id, i)
-        fields(tree, item, ["name", "elem", "len", "init"])
-        let string name ← text(tree, field(tree, item, "name", 4))
-        let int ty ← field(tree, item, "elem", 4)
+        wu.fields(tree, item, ["name", "elem", "len", "init"])
+        let string name ← wu.text(tree, wu.field(tree, item, "name", 4))
+        let int ty ← wu.field(tree, item, "elem", 4)
         type_info(tree, ty)
-        let int length ← field(tree, item, "len", 4)
+        let int length ← wu.field(tree, item, "len", 4)
         metadata_size(tree, length)
-        let string init ← text(tree, field(tree, item, "init", 4))
-
-        if init ≢ "Zero" and init ≢ "Undefined" { throw variant Invalid { reason = "unknown scratch initialization", node = item } }
-
-        result.append(Scratch { name = name, type_node = ty, length_node = length, init = init })
+        let string init ← wu.choice(tree, wu.field(tree, item, "init", 4), ["Zero", "Undefined"])
+        result.append(Scratch { name ← name, type_node ← ty, length_node ← length, init ← init })
     }
 
     return result
@@ -763,41 +696,40 @@ fn scratch_entries(sexp.Tree tree, int id) → list<Scratch> ⇥ wire.WireError 
 fn arrays(sexp.Tree tree, int id, bool shared) → list<ArrayMetadata> ⇥ wire.WireError {
     wire.expect_tag(tree, id, "array")
     let int count ← wire.arity(tree, id)
-    mut list<ArrayMetadata> result ← []
+    mut list<ArrayMetadata> result ← empty
 
     for range 1 ‥ count let i {
         let int item ← wire.child(tree, id, i)
 
-        if shared { fields(tree, item, ["name", "elem", "len", "stride", "max_len"]) }
-        else { fields(tree, item, ["name", "elem", "len", "max_len", "init"]) }
+        if shared { wu.fields(tree, item, ["name", "elem", "len", "stride", "max_len"]) }
+        else { wu.fields(tree, item, ["name", "elem", "len", "max_len", "init"]) }
 
-        let string name ← text(tree, field(tree, item, "name", 5))
-        let int ty ← field(tree, item, "elem", 5)
+        let string name ← wu.text(tree, wu.field(tree, item, "name", 5))
+        let int ty ← wu.field(tree, item, "elem", 5)
         type_info(tree, ty)
-        let int length ← field(tree, item, "len", 5)
+        let int length ← wu.field(tree, item, "len", 5)
         metadata_size(tree, length)
-        let string max_len ← optional_unsigned(tree, field(tree, item, "max_len", 5), 64)
+        let string max_len ← optional_unsigned(tree, wu.field(tree, item, "max_len", 5), 64)
         mut string stride ← ""
         mut int init ← -1
         mut bool has_init ← false
-        mut list<Constant> constants ← []
+        mut list<Constant> constants ← empty
 
-        if shared { stride ← optional_unsigned(tree, field(tree, item, "stride", 5), 32) }
+        if shared { stride ← optional_unsigned(tree, wu.field(tree, item, "stride", 5), 32) }
         else {
-            init ← field(tree, item, "init", 5)
+            init ← wu.field(tree, item, "init", 5)
             let string tag ← wire.symbol(tree, wire.child(tree, init, 0))
 
             if tag ≡ "null" { wire.expect_arity(tree, init, 1) }
             elif tag ≡ "array" {
                 has_init ← true
-                let int init_count ← wire.arity(tree, init)
 
-                for range 1 ‥ init_count let j { constants.append(constant(tree, wire.child(tree, init, j))) }
+                for range 1 ‥ wire.arity(tree, init) let j { constants.append(constant(tree, wire.child(tree, init, j))) }
             }
-            else { throw variant Invalid { reason = "invalid private initializer", node = init } }
+            else { throw variant Invalid { reason ← "invalid private initializer", node ← init } }
         }
 
-        result.append(ArrayMetadata { name = name, type_node = ty, length_node = length, max_len = max_len, stride = stride, init_node = init, has_init = has_init, init = constants })
+        result.append(ArrayMetadata { name ← name, type_node ← ty, length_node ← length, max_len ← max_len, stride ← stride, init_node ← init, has_init ← has_init, init ← constants })
     }
 
     return result
@@ -812,39 +744,36 @@ class Predicate {
     let list<int> children
 }
 
-fn predicate_one(sexp.Tree tree, int id) → Predicate ⇥ wire.WireError {
-    if wire.symbol(tree, wire.child(tree, id, 0)) ≡ "string" {
-        let string kind ← wu.choice(tree, id, ["Always"])
-        return Predicate { kind = kind, op = "", lhs = -1, rhs = -1, children = [] }
-    }
-
-    let string kind ← variant_name(tree, id)
-    let int p ← variant_payload(tree, id)
-
-    switch kind {
-        case "Compare" {
-            fields(tree, p, ["lhs", "op", "rhs"])
-            let int lhs ← field(tree, p, "lhs", 3)
-            let int rhs ← field(tree, p, "rhs", 3)
-            metadata_size(tree, lhs)
-            metadata_size(tree, rhs)
-            let string op ← wu.choice(tree, field(tree, p, "op", 3), ["Eq", "Ne", "Lt", "Le", "Gt", "Ge"])
-            return Predicate { kind = kind, op = op, lhs = lhs, rhs = rhs, children = [] }
-        }
-        case "Not" { return Predicate { kind = kind, op = "", lhs = -1, rhs = -1, children = [p] } }
-        case "All" { return predicate_list(tree, kind, p) }
-        case "Any" { return predicate_list(tree, kind, p) }
-        default { throw variant Invalid { reason = "unknown predicate", node = id } }
-    }
-}
-
 fn predicate_list(sexp.Tree tree, string kind, int p) → Predicate ⇥ wire.WireError {
     wire.expect_tag(tree, p, "array")
-    mut list<int> children ← []
+    mut list<int> children ← empty
 
     for range 1 ‥ wire.arity(tree, p) let i { children.append(wire.child(tree, p, i)) }
 
-    return Predicate { kind = kind, op = "", lhs = -1, rhs = -1, children = children }
+    return Predicate { kind ← kind, op ← "", lhs ← -1, rhs ← -1, children ← children }
+}
+
+fn predicate_one(sexp.Tree tree, int id) → Predicate ⇥ wire.WireError {
+    if wire.symbol(tree, wire.child(tree, id, 0)) ≡ "string" ∴ Predicate { kind ← wu.choice(tree, id, ["Always"]), op ← "", lhs ← -1, rhs ← -1, children ← empty }
+
+    let string kind ← wu.tag(tree, id)
+    let int p ← wu.payload(tree, id)
+
+    switch kind {
+        case "Compare" {
+            wu.fields(tree, p, ["lhs", "op", "rhs"])
+            let int lhs ← wu.field(tree, p, "lhs", 3)
+            let int rhs ← wu.field(tree, p, "rhs", 3)
+            metadata_size(tree, lhs)
+            metadata_size(tree, rhs)
+            let string op ← wu.choice(tree, wu.field(tree, p, "op", 3), ["Eq", "Ne", "Lt", "Le", "Gt", "Ge"])
+            return Predicate { kind ← kind, op ← op, lhs ← lhs, rhs ← rhs, children ← empty }
+        }
+        case "Not" ∴ Predicate { kind ← kind, op ← "", lhs ← -1, rhs ← -1, children ← [p] }
+        case "All" ∴ predicate_list(tree, kind, p)
+        case "Any" ∴ predicate_list(tree, kind, p)
+        default { throw variant Invalid { reason ← "unknown predicate", node ← id } }
+    }
 }
 
 fn predicate(sexp.Tree tree, int id) → Predicate ⇥ wire.WireError {
@@ -855,9 +784,7 @@ fn predicate(sexp.Tree tree, int id) → Predicate ⇥ wire.WireError {
 
     for ∞ while index ≺ pending.length() {
         let int current ← pending[index]
-
-        if seen.has(current) { throw variant Invalid { reason = "repeated predicate node", node = current } }
-
+        reject seen.has(current) throw variant Invalid { reason ← "repeated predicate node", node ← current }
         seen.put(current, true)
         let Predicate item ← predicate_one(tree, current)
 
@@ -872,7 +799,7 @@ fn predicate(sexp.Tree tree, int id) → Predicate ⇥ wire.WireError {
 @ public
 fn decode_predicate(sexp.Tree tree, int id) → Predicate ⇥ target.TargetError {
     do { return predicate(tree, id) }
-    catch err { throw variant Malformed { reason = "invalid selection" } }
+    catch err { throw variant Malformed { reason ← "invalid selection" } }
 }
 
 @ public
@@ -895,80 +822,75 @@ class Span {
     let list<ReadWindow> reads
 }
 
-fn empty_tile() → WriteTile {
-    return WriteTile { present = false, rows = 0, columns = 0, stride_bytes = -1 }
-}
+fn empty_tile() → WriteTile ∴ WriteTile { present ← false, rows ← 0, columns ← 0, stride_bytes ← -1 }
 
 fn span_split_lanes(sexp.Tree tree, int p, int count) → Span ⇥ wire.WireError {
-    if count ≡ 3 { fields(tree, p, ["range", "lanes", "owned"]) }
-    else { fields(tree, p, ["range", "lanes", "owned", "reads"]) }
+    if count ≡ 3 { wu.fields(tree, p, ["range", "lanes", "owned"]) }
+    else { wu.fields(tree, p, ["range", "lanes", "owned", "reads"]) }
 
-    let string range_name ← text(tree, field(tree, p, "range", count))
-    let int lanes ← field(tree, p, "lanes", count)
+    let string range_name ← wu.text(tree, wu.field(tree, p, "range", count))
+    let int lanes ← wu.field(tree, p, "lanes", count)
     metadata_size(tree, lanes)
-    let list<OwnedWrite> owned ← owned_writes(tree, field(tree, p, "owned", count))
-    mut list<ReadWindow> reads ← []
+    let list<OwnedWrite> owned ← owned_writes(tree, wu.field(tree, p, "owned", count))
+    mut list<ReadWindow> reads ← empty
 
-    if count ≡ 4 { reads ← read_windows(tree, field(tree, p, "reads", count)) }
+    if count ≡ 4 { reads ← read_windows(tree, wu.field(tree, p, "reads", count)) }
 
-    return Span { kind = "SplitLanes", range_name = range_name, reason = "", lanes = lanes, workgroups_per_unit = 0, tile = empty_tile(), owned = owned, reads = reads }
+    return Span { kind ← "SplitLanes", range_name ← range_name, reason ← "", lanes ← lanes, workgroups_per_unit ← 0, tile ← empty_tile(), owned ← owned, reads ← reads }
 }
 
 fn span_split_workgroups(sexp.Tree tree, int p, int count) → Span ⇥ wire.WireError {
-    if count ≡ 3 { fields(tree, p, ["range", "workgroups_per_unit", "owned"]) }
-    else { fields(tree, p, ["range", "workgroups_per_unit", "owned", "reads"]) }
+    if count ≡ 3 { wu.fields(tree, p, ["range", "workgroups_per_unit", "owned"]) }
+    else { wu.fields(tree, p, ["range", "workgroups_per_unit", "owned", "reads"]) }
 
-    let string range_name ← text(tree, field(tree, p, "range", count))
-    let int units ← number(tree, field(tree, p, "workgroups_per_unit", count), 4294967295)
-    let list<OwnedWrite> owned ← owned_writes(tree, field(tree, p, "owned", count))
-    mut list<ReadWindow> reads ← []
+    let string range_name ← wu.text(tree, wu.field(tree, p, "range", count))
+    let int units ← wu.number(tree, wu.field(tree, p, "workgroups_per_unit", count), 4294967295)
+    let list<OwnedWrite> owned ← owned_writes(tree, wu.field(tree, p, "owned", count))
+    mut list<ReadWindow> reads ← empty
 
-    if count ≡ 4 { reads ← read_windows(tree, field(tree, p, "reads", count)) }
+    if count ≡ 4 { reads ← read_windows(tree, wu.field(tree, p, "reads", count)) }
 
-    return Span { kind = "SplitWorkgroups", range_name = range_name, reason = "", lanes = -1, workgroups_per_unit = units, tile = empty_tile(), owned = owned, reads = reads }
+    return Span { kind ← "SplitWorkgroups", range_name ← range_name, reason ← "", lanes ← -1, workgroups_per_unit ← units, tile ← empty_tile(), owned ← owned, reads ← reads }
 }
 
 fn span_split_workgroups_tiled(sexp.Tree tree, int p, int count) → Span ⇥ wire.WireError {
-    if count ≡ 4 { fields(tree, p, ["range", "workgroups_per_unit", "tile", "owned"]) }
-    else { fields(tree, p, ["range", "workgroups_per_unit", "tile", "owned", "reads"]) }
+    if count ≡ 4 { wu.fields(tree, p, ["range", "workgroups_per_unit", "tile", "owned"]) }
+    else { wu.fields(tree, p, ["range", "workgroups_per_unit", "tile", "owned", "reads"]) }
 
-    let int tile_node ← field(tree, p, "tile", count)
-    fields(tree, tile_node, ["rows", "columns", "stride_bytes"])
-    let int rows ← number(tree, field(tree, tile_node, "rows", 3), 4294967295)
-    let int columns ← number(tree, field(tree, tile_node, "columns", 3), 4294967295)
-    let int stride ← field(tree, tile_node, "stride_bytes", 3)
+    let int tile_node ← wu.field(tree, p, "tile", count)
+    wu.fields(tree, tile_node, ["rows", "columns", "stride_bytes"])
+    let int rows ← wu.number(tree, wu.field(tree, tile_node, "rows", 3), 4294967295)
+    let int columns ← wu.number(tree, wu.field(tree, tile_node, "columns", 3), 4294967295)
+    let int stride ← wu.field(tree, tile_node, "stride_bytes", 3)
     metadata_size(tree, stride)
-    let WriteTile tile ← WriteTile { present = true, rows = rows, columns = columns, stride_bytes = stride }
-    let string range_name ← text(tree, field(tree, p, "range", count))
-    let int units ← number(tree, field(tree, p, "workgroups_per_unit", count), 4294967295)
-    let list<OwnedWrite> owned ← owned_writes(tree, field(tree, p, "owned", count))
-    mut list<ReadWindow> reads ← []
+    let _ tile ← WriteTile { present ← true, rows ← rows, columns ← columns, stride_bytes ← stride }
+    let string range_name ← wu.text(tree, wu.field(tree, p, "range", count))
+    let int units ← wu.number(tree, wu.field(tree, p, "workgroups_per_unit", count), 4294967295)
+    let list<OwnedWrite> owned ← owned_writes(tree, wu.field(tree, p, "owned", count))
+    mut list<ReadWindow> reads ← empty
 
-    if count ≡ 5 { reads ← read_windows(tree, field(tree, p, "reads", count)) }
+    if count ≡ 5 { reads ← read_windows(tree, wu.field(tree, p, "reads", count)) }
 
-    return Span { kind = "SplitWorkgroupsTiled", range_name = range_name, reason = "", lanes = -1, workgroups_per_unit = units, tile = tile, owned = owned, reads = reads }
+    return Span { kind ← "SplitWorkgroupsTiled", range_name ← range_name, reason ← "", lanes ← -1, workgroups_per_unit ← units, tile ← tile, owned ← owned, reads ← reads }
 }
 
 fn span(sexp.Tree tree, int id) → Span ⇥ wire.WireError {
-    if wire.symbol(tree, wire.child(tree, id, 0)) ≡ "string" {
-        let string kind ← wu.choice(tree, id, ["Replicate"])
-        return Span { kind = kind, range_name = "", reason = "", lanes = -1, workgroups_per_unit = 0, tile = empty_tile(), owned = [], reads = [] }
-    }
+    if wire.symbol(tree, wire.child(tree, id, 0)) ≡ "string" ∴ Span { kind ← wu.choice(tree, id, ["Replicate"]), range_name ← "", reason ← "", lanes ← -1, workgroups_per_unit ← 0, tile ← empty_tile(), owned ← empty, reads ← empty }
 
-    let string kind ← variant_name(tree, id)
-    let int p ← variant_payload(tree, id)
+    let string kind ← wu.tag(tree, id)
+    let int p ← wu.payload(tree, id)
     let int count ← wire.arity(tree, p) - 1
 
     switch kind {
         case "First" {
-            fields(tree, p, ["reason"])
-            let string reason ← wu.choice(tree, field(tree, p, "reason", 1), ["WritesNotLaneLocal", "Recipe", "Staged", "NoLaneRange", "NotLinear", "Unstated"])
-            return Span { kind = kind, range_name = "", reason = reason, lanes = -1, workgroups_per_unit = 0, tile = empty_tile(), owned = [], reads = [] }
+            wu.fields(tree, p, ["reason"])
+            let string reason ← wu.choice(tree, wu.field(tree, p, "reason", 1), ["WritesNotLaneLocal", "Recipe", "Staged", "NoLaneRange", "NotLinear", "Unstated"])
+            return Span { kind ← kind, range_name ← "", reason ← reason, lanes ← -1, workgroups_per_unit ← 0, tile ← empty_tile(), owned ← empty, reads ← empty }
         }
-        case "SplitLanes" { return span_split_lanes(tree, p, count) }
-        case "SplitWorkgroups" { return span_split_workgroups(tree, p, count) }
-        case "SplitWorkgroupsTiled" { return span_split_workgroups_tiled(tree, p, count) }
-        default { throw variant Invalid { reason = "unknown span", node = id } }
+        case "SplitLanes" ∴ span_split_lanes(tree, p, count)
+        case "SplitWorkgroups" ∴ span_split_workgroups(tree, p, count)
+        case "SplitWorkgroupsTiled" ∴ span_split_workgroups_tiled(tree, p, count)
+        default { throw variant Invalid { reason ← "unknown span", node ← id } }
     }
 }
 
@@ -1003,96 +925,91 @@ class ReadWindow {
 }
 
 fn write_target(sexp.Tree tree, int id) → WriteTarget ⇥ wire.WireError {
-    let string kind ← variant_name(tree, id)
-
-    if kind ≢ "Buffer" and kind ≢ "Scratch" { throw variant Invalid { reason = "unknown write target", node = id } }
-
-    return WriteTarget { kind = kind, name = text(tree, variant_payload(tree, id)) }
+    let string kind ← wu.tag(tree, id)
+    require kind ≡ "Buffer" or kind ≡ "Scratch" throw variant Invalid { reason ← "unknown write target", node ← id }
+    return WriteTarget { kind ← kind, name ← wu.text(tree, wu.payload(tree, id)) }
 }
 
 fn owned_writes(sexp.Tree tree, int id) → list<OwnedWrite> ⇥ wire.WireError {
     wire.expect_tag(tree, id, "array")
     let int count ← wire.arity(tree, id)
-    mut list<OwnedWrite> result ← []
+    mut list<OwnedWrite> result ← empty
 
     for range 1 ‥ count let i {
         let int item ← wire.child(tree, id, i)
         let int count_fields ← wire.arity(tree, item) - 1
 
-        if count_fields ≡ 3 { fields(tree, item, ["target", "bytes_per_unit", "total_bytes"]) }
-        else { fields(tree, item, ["target", "bytes_per_unit", "total_bytes", "order"]) }
+        if count_fields ≡ 3 { wu.fields(tree, item, ["target", "bytes_per_unit", "total_bytes"]) }
+        else { wu.fields(tree, item, ["target", "bytes_per_unit", "total_bytes", "order"]) }
 
-        let WriteTarget target ← write_target(tree, field(tree, item, "target", count_fields))
-        let int unit ← field(tree, item, "bytes_per_unit", count_fields)
-        let int total ← field(tree, item, "total_bytes", count_fields)
+        let WriteTarget target ← write_target(tree, wu.field(tree, item, "target", count_fields))
+        let int unit ← wu.field(tree, item, "bytes_per_unit", count_fields)
+        let int total ← wu.field(tree, item, "total_bytes", count_fields)
         metadata_size(tree, unit)
         metadata_size(tree, total)
-        mut string order ← "Ascending"
-
-        if count_fields ≡ 4 { order ← text(tree, field(tree, item, "order", 4)) }
-
-        if order ≢ "Ascending" and order ≢ "Mirrored" { throw variant Invalid { reason = "unknown unit order", node = item } }
-
-        result.append(OwnedWrite { target = target, bytes_per_unit = unit, total_bytes = total, order = order })
+        let string order ← when count_fields ≡ 4 then wu.choice(tree, wu.field(tree, item, "order", 4), ["Ascending", "Mirrored"]) else "Ascending"
+        result.append(OwnedWrite { target ← target, bytes_per_unit ← unit, total_bytes ← total, order ← order })
     }
 
     return result
 }
 
+fn decode_relative_read(sexp.Tree tree, int relative_node) → RelativeRead ⇥ wire.WireError {
+    if wire.symbol(tree, wire.child(tree, relative_node, 0)) ≡ "null" {
+        wire.expect_arity(tree, relative_node, 1)
+        return RelativeRead { present ← false, bytes_per_unit ← -1, before_bytes ← -1, after_bytes ← -1, align_rows ← "" }
+    }
+
+    let int n ← wire.arity(tree, relative_node) - 1
+
+    if n ≡ 3 { wu.fields(tree, relative_node, ["bytes_per_unit", "before_bytes", "after_bytes"]) }
+    else { wu.fields(tree, relative_node, ["bytes_per_unit", "before_bytes", "after_bytes", "align_rows"]) }
+
+    let int per_unit ← wu.field(tree, relative_node, "bytes_per_unit", n)
+    let int before ← wu.field(tree, relative_node, "before_bytes", n)
+    let int after ← wu.field(tree, relative_node, "after_bytes", n)
+    metadata_size(tree, per_unit)
+    metadata_size(tree, before)
+    metadata_size(tree, after)
+    mut string alignment ← "1"
+
+    if n ≡ 4 {
+        let int alignment_node ← wu.field(tree, relative_node, "align_rows", 4)
+        wire.expect_tag(tree, alignment_node, "number")
+        wire.expect_arity(tree, alignment_node, 2)
+        alignment ← wire.unsigned_bits(tree, wire.child(tree, alignment_node, 1))
+    }
+
+    return RelativeRead { present ← true, bytes_per_unit ← per_unit, before_bytes ← before, after_bytes ← after, align_rows ← alignment }
+}
+
+fn decode_absolute_read(sexp.Tree tree, int absolute_node) → list<int> ⇥ wire.WireError {
+    if wire.symbol(tree, wire.child(tree, absolute_node, 0)) ≡ "null" {
+        wire.expect_arity(tree, absolute_node, 1)
+        return empty
+    }
+
+    wire.expect_tag(tree, absolute_node, "array")
+    wire.expect_arity(tree, absolute_node, 3)
+    let int offset ← wire.child(tree, absolute_node, 1)
+    let int length ← wire.child(tree, absolute_node, 2)
+    metadata_size(tree, offset)
+    metadata_size(tree, length)
+    return [offset, length]
+}
+
 fn read_windows(sexp.Tree tree, int id) → list<ReadWindow> ⇥ wire.WireError {
     wire.expect_tag(tree, id, "array")
     let int count ← wire.arity(tree, id)
-    mut list<ReadWindow> result ← []
+    mut list<ReadWindow> result ← empty
 
     for range 1 ‥ count let i {
         let int item ← wire.child(tree, id, i)
-        fields(tree, item, ["target", "relative", "absolute"])
-        let WriteTarget target ← write_target(tree, field(tree, item, "target", 3))
-        let int relative_node ← field(tree, item, "relative", 3)
-        let int absolute_node ← field(tree, item, "absolute", 3)
-        let string rel_tag ← wire.symbol(tree, wire.child(tree, relative_node, 0))
-        let string abs_tag ← wire.symbol(tree, wire.child(tree, absolute_node, 0))
-        mut RelativeRead relative ← RelativeRead { present = false, bytes_per_unit = -1, before_bytes = -1, after_bytes = -1, align_rows = "" }
-        mut list<int> absolute ← []
-
-        if rel_tag ≡ "null" { wire.expect_arity(tree, relative_node, 1) }
-        else {
-            let int n ← wire.arity(tree, relative_node) - 1
-
-            if n ≡ 3 { fields(tree, relative_node, ["bytes_per_unit", "before_bytes", "after_bytes"]) }
-            else { fields(tree, relative_node, ["bytes_per_unit", "before_bytes", "after_bytes", "align_rows"]) }
-
-            let int per_unit ← field(tree, relative_node, "bytes_per_unit", n)
-            let int before ← field(tree, relative_node, "before_bytes", n)
-            let int after ← field(tree, relative_node, "after_bytes", n)
-            metadata_size(tree, per_unit)
-            metadata_size(tree, before)
-            metadata_size(tree, after)
-            mut string alignment ← "1"
-
-            if n ≡ 4 {
-                let int alignment_node ← field(tree, relative_node, "align_rows", 4)
-                wire.expect_tag(tree, alignment_node, "number")
-                wire.expect_arity(tree, alignment_node, 2)
-                alignment ← wire.unsigned_bits(tree, wire.child(tree, alignment_node, 1))
-            }
-
-            relative ← RelativeRead { present = true, bytes_per_unit = per_unit, before_bytes = before, after_bytes = after, align_rows = alignment }
-        }
-
-        if abs_tag ≡ "null" { wire.expect_arity(tree, absolute_node, 1) }
-        else {
-            wire.expect_tag(tree, absolute_node, "array")
-            wire.expect_arity(tree, absolute_node, 3)
-            let int offset ← wire.child(tree, absolute_node, 1)
-            let int length ← wire.child(tree, absolute_node, 2)
-            metadata_size(tree, offset)
-            metadata_size(tree, length)
-            absolute.append(offset)
-            absolute.append(length)
-        }
-
-        result.append(ReadWindow { target = target, relative = relative, absolute = absolute })
+        wu.fields(tree, item, ["target", "relative", "absolute"])
+        let WriteTarget target ← write_target(tree, wu.field(tree, item, "target", 3))
+        let RelativeRead relative ← decode_relative_read(tree, wu.field(tree, item, "relative", 3))
+        let list<int> absolute ← decode_absolute_read(tree, wu.field(tree, item, "absolute", 3))
+        result.append(ReadWindow { target ← target, relative ← relative, absolute ← absolute })
     }
 
     return result
@@ -1106,39 +1023,29 @@ class Constant {
     let string value
 }
 
-fn integer_text(string value, int id) → void ⇥ wire.WireError {
-    wu.check_i128_spelling(value, id)
-}
-
 fn constant(sexp.Tree tree, int id) → Constant ⇥ wire.WireError {
-    let string kind ← variant_name(tree, id)
-    let int p ← variant_payload(tree, id)
-    mut string scalar ← ""
-    mut string value ← ""
+    let string kind ← wu.tag(tree, id)
+    let int p ← wu.payload(tree, id)
 
-    if kind ≡ "Bool" {
-        wire.expect_tag(tree, p, "bool")
-        wire.expect_arity(tree, p, 2)
-        value ← wire.symbol(tree, wire.child(tree, p, 1))
-
-        if value ≢ "true" and value ≢ "false" { throw variant Invalid { reason = "invalid boolean", node = p } }
-    }
-    elif kind ≡ "Int" or kind ≡ "Float" {
-        fields(tree, p, ["ty", "value"])
-        scalar ← scalar_name(tree, field(tree, p, "ty", 2))
-        let int value_node ← field(tree, p, "value", 2)
-
-        if kind ≡ "Int" {
-            value ← text(tree, value_node)
-            integer_text(value, value_node)
+    switch kind {
+        case "Bool" {
+            let string value ← when wu.boolean_value(tree, p) then "true" else "false"
+            return Constant { kind ← kind, scalar ← "", value ← value }
         }
-        else {
+        case "Int" {
+            wu.fields(tree, p, ["ty", "value"])
+            let string sc ← wu.scalar(tree, wu.field(tree, p, "ty", 2))
+            let string value ← wu.integer_text(tree, wu.field(tree, p, "value", 2))
+            return Constant { kind ← kind, scalar ← sc, value ← value }
+        }
+        case "Float" {
+            wu.fields(tree, p, ["ty", "value"])
+            let string sc ← wu.scalar(tree, wu.field(tree, p, "ty", 2))
+            let int value_node ← wu.field(tree, p, "value", 2)
             wire.expect_tag(tree, value_node, "number")
             wire.expect_arity(tree, value_node, 2)
-            value ← wire.unsigned_bits(tree, wire.child(tree, value_node, 1))
+            return Constant { kind ← kind, scalar ← sc, value ← wire.unsigned_bits(tree, wire.child(tree, value_node, 1)) }
         }
+        default { throw variant Invalid { reason ← "unknown constant", node ← id } }
     }
-    else { throw variant Invalid { reason = "unknown constant", node = id } }
-
-    return Constant { kind = kind, scalar = scalar, value = value }
 }

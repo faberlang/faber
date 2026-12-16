@@ -3,6 +3,10 @@ locale = "en"
 
 +++ faber
 # Statement decoders for `norma:kir/body`.
+#
+# Public import: import from "norma:kir/body_stmt" let bs
+# Depends on: norma:sexp, norma:ir/wire, norma:kir/wire_util, norma:kir/body,
+#             norma:kir/body_meta
 import from "norma:sexp" let sexp
 import from "norma:ir/wire" let wire
 import from "norma:kir/wire_util" let wu
@@ -26,8 +30,7 @@ fn decode_var(sexp.Tree tree, int p, body.Pending item, list<body.Pending> queue
     d.type_node ← type_id
 
     if wire.symbol(tree, wire.child(tree, type_id, 0)) ≡ "string" {
-        if wu.text(tree, type_id) ≢ "Decimal128" { throw variant Invalid { reason = "unknown type", node = type_id } }
-
+        require wu.text(tree, type_id) ≡ "Decimal128" throw variant Invalid { reason ← "unknown type", node ← type_id }
         d.type_kind ← "Decimal128"
         return body.freeze_node(d)
     }
@@ -44,7 +47,7 @@ fn decode_var(sexp.Tree tree, int p, body.Pending item, list<body.Pending> queue
             d.width ← wu.choice(tree, wu.field(tree, tp, "width", 2), ["W2", "W4"])
         }
         case "Record" { bm.type_shape(tree, type_id, item, queue.length()) }
-        default { throw variant Invalid { reason = "unknown type", node = type_id } }
+        default { throw variant Invalid { reason ← "unknown type", node ← type_id } }
     }
 
     return body.freeze_node(d)
@@ -148,7 +151,7 @@ fn decode_atomic(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending
     }
 
     d.meta ← tables.atomics.length()
-    tables.atomics.append(body.AtomicMeta { op = d.op, scope = d.text, order = d.policy, has_expected = has_expected, has_result = has_result, result = d.var })
+    tables.atomics.append(body.AtomicMeta { op ← d.op, scope ← d.text, order ← d.policy, has_expected ← has_expected, has_result ← has_result, result ← d.var })
     return body.freeze_node(d)
 }
 
@@ -169,7 +172,7 @@ fn decode_fold(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> 
     d.size_node ← dom_count
     bm.add_field(tree, dom, "elem", 3, "expr", depth, item.budget, item.max_depth, mut queue, mut d.children)
     d.meta ← tables.folds.length()
-    tables.folds.append(body.FoldMeta { op = d.op, ty = d.ty, scope = d.text, domain_count = dom_count, domain_index = dom_index, order_kind = ord.kind, partials = ord.partials, has_grid = ord.has_grid, grid_partials = ord.grid_partials, grid_combine = ord.grid_combine, result = d.var })
+    tables.folds.append(body.FoldMeta { op ← d.op, ty ← d.ty, scope ← d.text, domain_count ← dom_count, domain_index ← dom_index, order_kind ← ord.kind, partials ← ord.partials, has_grid ← ord.has_grid, grid_partials ← ord.grid_partials, grid_combine ← ord.grid_combine, result ← d.var })
     return body.freeze_node(d)
 }
 
@@ -189,7 +192,7 @@ fn decode_scan(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> 
     bm.add_field(tree, dom, "elem", 3, "expr", depth, item.budget, item.max_depth, mut queue, mut d.children)
     bm.add_field(tree, p, "output", 5, "place", depth, item.budget, item.max_depth, mut queue, mut d.children)
     d.meta ← tables.scans.length()
-    tables.scans.append(body.ScanMeta { op = d.op, total = d.text, domain_count = dom_count, domain_index = dom_index, order_kind = ord.kind, block_size = ord.block_size, group_size = ord.group_size, carry_order = ord.carry_order })
+    tables.scans.append(body.ScanMeta { op ← d.op, total ← d.text, domain_count ← dom_count, domain_index ← dom_index, order_kind ← ord.kind, block_size ← ord.block_size, group_size ← ord.group_size, carry_order ← ord.carry_order })
     return body.freeze_node(d)
 }
 
@@ -202,7 +205,7 @@ fn decode_frag_fill(sexp.Tree tree, int p, body.Pending item, mut list<body.Pend
     d.ty ← spec.elem
     bm.add_field(tree, p, "value", 3, "expr", depth, item.budget, item.max_depth, mut queue, mut d.children)
     d.meta ← tables.frags.length()
-    tables.frags.append(body.FragMeta { frag = d.var, elem = spec.elem, m = spec.m, n = spec.n, k = spec.k, transpose = false, a = -1, b = -1, acc = -1, epilogue = -1 })
+    tables.frags.append(body.FragMeta { frag ← d.var, elem ← spec.elem, m ← spec.m, n ← spec.n, k ← spec.k, transpose ← false, a ← -1, b ← -1, acc ← -1, epilogue ← -1 })
     return body.freeze_node(d)
 }
 
@@ -217,7 +220,7 @@ fn decode_frag_load(sexp.Tree tree, int p, body.Pending item, mut list<body.Pend
     bm.add_field(tree, p, "from", 5, "place", depth, item.budget, item.max_depth, mut queue, mut d.children)
     bm.add_field(tree, p, "pitch", 5, "expr", depth, item.budget, item.max_depth, mut queue, mut d.children)
     d.meta ← tables.frags.length()
-    tables.frags.append(body.FragMeta { frag = d.var, elem = spec.elem, m = spec.m, n = spec.n, k = spec.k, transpose = transpose, a = -1, b = -1, acc = -1, epilogue = -1 })
+    tables.frags.append(body.FragMeta { frag ← d.var, elem ← spec.elem, m ← spec.m, n ← spec.n, k ← spec.k, transpose ← transpose, a ← -1, b ← -1, acc ← -1, epilogue ← -1 })
     return body.freeze_node(d)
 }
 
@@ -230,7 +233,7 @@ fn decode_frag_store(sexp.Tree tree, int p, body.Pending item, mut list<body.Pen
     bm.add_field(tree, p, "pitch", 4, "expr", depth, item.budget, item.max_depth, mut queue, mut d.children)
     let int epilogue ← bm.decode_epilogue(tree, wu.field(tree, p, "epilogue", 4), depth, item.budget, item.max_depth, mut queue, mut d.children, mut tables)
     d.meta ← tables.frags.length()
-    tables.frags.append(body.FragMeta { frag = d.var, elem = "", m = 0, n = 0, k = 0, transpose = false, a = -1, b = -1, acc = -1, epilogue = epilogue })
+    tables.frags.append(body.FragMeta { frag ← d.var, elem ← "", m ← 0, n ← 0, k ← 0, transpose ← false, a ← -1, b ← -1, acc ← -1, epilogue ← epilogue })
     return body.freeze_node(d)
 }
 
@@ -243,7 +246,7 @@ fn decode_tile_mma(sexp.Tree tree, int p, mut body.Tables tables) → body.Node 
     let int acc ← wu.number(tree, wu.field(tree, p, "acc", 4), 4294967295)
     d.ty ← spec.elem
     d.meta ← tables.frags.length()
-    tables.frags.append(body.FragMeta { frag = -1, elem = spec.elem, m = spec.m, n = spec.n, k = spec.k, transpose = false, a = a, b = b, acc = acc, epilogue = -1 })
+    tables.frags.append(body.FragMeta { frag ← -1, elem ← spec.elem, m ← spec.m, n ← spec.n, k ← spec.k, transpose ← false, a ← a, b ← b, acc ← acc, epilogue ← -1 })
     return body.freeze_node(d)
 }
 
@@ -265,7 +268,7 @@ fn decode_matmul2d(sexp.Tree tree, int p, body.Pending item, mut list<body.Pendi
     for from ["m", "n", "k", "tile_row", "tile_col"] let name { bm.add_field(tree, p, name, 15, "expr", depth, item.budget, item.max_depth, mut queue, mut d.children) }
 
     d.meta ← tables.matmuls.length()
-    tables.matmuls.append(body.Matmul2dMeta { tile_m = tile_m, tile_n = tile_n, simdgroups = simdgroups, transpose_right = transpose_right, elem = elem, acc = acc, out_elem = out_elem })
+    tables.matmuls.append(body.Matmul2dMeta { tile_m ← tile_m, tile_n ← tile_n, simdgroups ← simdgroups, transpose_right ← transpose_right, elem ← elem, acc ← acc, out_elem ← out_elem })
     return body.freeze_node(d)
 }
 
@@ -285,13 +288,11 @@ fn decode_fault(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending>
 @ public
 fn decode(sexp.Tree tree, int id, body.Pending item, mut list<body.Pending> queue, mut body.Tables tables) → body.Node ⇥ wire.WireError {
     if wire.symbol(tree, wire.child(tree, id, 0)) ≡ "string" {
-        let string unit_kind ← wu.text(tree, id)
-
-        switch unit_kind {
-            case "Break" { return body.leaf_node("Break", "stmt") }
-            case "Return" { return body.leaf_node("Return", "stmt") }
-            case "Barrier" { return body.leaf_node("Barrier", "stmt") }
-            default { throw variant Invalid { reason = "invalid variant", node = id } }
+        switch wu.text(tree, id) {
+            case "Break" ∴ body.leaf_node("Break", "stmt")
+            case "Return" ∴ body.leaf_node("Return", "stmt")
+            case "Barrier" ∴ body.leaf_node("Barrier", "stmt")
+            default { throw variant Invalid { reason ← "invalid variant", node ← id } }
         }
     }
 
@@ -299,23 +300,23 @@ fn decode(sexp.Tree tree, int id, body.Pending item, mut list<body.Pending> queu
     let int p ← wu.payload(tree, id)
 
     switch kind {
-        case "Let" { return decode_let_or_assign(tree, kind, p, item, mut queue) }
-        case "Assign" { return decode_let_or_assign(tree, kind, p, item, mut queue) }
-        case "Var" { return decode_var(tree, p, item, queue) }
-        case "Store" { return decode_store(tree, p, item, mut queue) }
-        case "If" { return decode_if(tree, p, item, mut queue) }
-        case "Loop" { return decode_loop(tree, p, item, mut queue) }
-        case "For" { return decode_for(tree, p, item, mut queue) }
-        case "Fence" { return decode_fence(tree, p) }
-        case "Atomic" { return decode_atomic(tree, p, item, mut queue, mut tables) }
-        case "Fold" { return decode_fold(tree, p, item, mut queue, mut tables) }
-        case "Scan" { return decode_scan(tree, p, item, mut queue, mut tables) }
-        case "FragFill" { return decode_frag_fill(tree, p, item, mut queue, mut tables) }
-        case "FragLoad" { return decode_frag_load(tree, p, item, mut queue, mut tables) }
-        case "FragStore" { return decode_frag_store(tree, p, item, mut queue, mut tables) }
-        case "TileMma" { return decode_tile_mma(tree, p, mut tables) }
-        case "Matmul2d" { return decode_matmul2d(tree, p, item, mut queue, mut tables) }
-        case "Fault" { return decode_fault(tree, p, item, mut queue) }
-        default { throw variant Invalid { reason = "unknown statement", node = id } }
+        case "Let" ∴ decode_let_or_assign(tree, kind, p, item, mut queue)
+        case "Assign" ∴ decode_let_or_assign(tree, kind, p, item, mut queue)
+        case "Var" ∴ decode_var(tree, p, item, queue)
+        case "Store" ∴ decode_store(tree, p, item, mut queue)
+        case "If" ∴ decode_if(tree, p, item, mut queue)
+        case "Loop" ∴ decode_loop(tree, p, item, mut queue)
+        case "For" ∴ decode_for(tree, p, item, mut queue)
+        case "Fence" ∴ decode_fence(tree, p)
+        case "Atomic" ∴ decode_atomic(tree, p, item, mut queue, mut tables)
+        case "Fold" ∴ decode_fold(tree, p, item, mut queue, mut tables)
+        case "Scan" ∴ decode_scan(tree, p, item, mut queue, mut tables)
+        case "FragFill" ∴ decode_frag_fill(tree, p, item, mut queue, mut tables)
+        case "FragLoad" ∴ decode_frag_load(tree, p, item, mut queue, mut tables)
+        case "FragStore" ∴ decode_frag_store(tree, p, item, mut queue, mut tables)
+        case "TileMma" ∴ decode_tile_mma(tree, p, mut tables)
+        case "Matmul2d" ∴ decode_matmul2d(tree, p, item, mut queue, mut tables)
+        case "Fault" ∴ decode_fault(tree, p, item, mut queue)
+        default { throw variant Invalid { reason ← "unknown statement", node ← id } }
     }
 }
