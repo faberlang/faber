@@ -1,11 +1,12 @@
 use super::derive_failable_defs;
 use crate::{
-    DefId, HirBlock, HirCatch, HirExpression, HirExpressionKind, HirFunction, HirId, HirItem,
-    HirItemKind, HirLiteral, HirMethod, HirModule, HirReceiver, HirStatement, HirStatementKind,
+    DefId, HirBlock, HirCatch, HirConversionTarget, HirExpression, HirExpressionKind, HirFunction,
+    HirId, HirItem, HirItemKind, HirLiteral, HirMethod, HirModule, HirReceiver, HirStatement,
+    HirStatementKind,
 };
 use radix_lexer::{Interner, Span};
 use radix_syntax::CallablePosture;
-use radix_types::{Type, TypeTable};
+use radix_types::{Primitive, Type, TypeTable};
 
 fn throw_expr(
     id: u32,
@@ -294,4 +295,199 @@ fn method_call_to_failable_method_propagates() {
     let failable = derive_failable_defs(&hir, None);
     assert!(failable.contains(&method_def));
     assert!(!failable.contains(&caller_def));
+}
+
+#[test]
+fn locally_recovered_route_conversion_is_not_failable_while_unrecovered_and_throwing_children_are()
+{
+    let mut interner = Interner::new();
+    let span = Span::new(0, 0);
+    let types = TypeTable::new();
+    let string_ty = types.primitive(Primitive::String);
+
+    let route_expr =
+        |id: u32, opener: Option<HirExpression>, interner: &mut Interner| HirExpression {
+            id: HirId(id),
+            kind: HirExpressionKind::Route {
+                route: interner.intern("host:home_dir"),
+                opener: opener.map(Box::new),
+            },
+            ty: None,
+            span,
+        };
+    let empty_str = |id: u32, interner: &mut Interner| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Literal(HirLiteral::String(interner.intern(""))),
+        ty: Some(string_ty),
+        span,
+    };
+
+    // 1. `call 'host:home_dir' ↦ string ⊥ ""` — locally recovered, not failable.
+    let recovered_conv = HirExpression {
+        id: HirId(10),
+        kind: HirExpressionKind::Conversion {
+            source: Box::new(route_expr(11, None, &mut interner)),
+            target: HirConversionTarget::Type(string_ty),
+            params: Vec::new(),
+            recovery: Some(Box::new(empty_str(12, &mut interner))),
+            route: None,
+            implicit: None,
+        },
+        ty: Some(string_ty),
+        span,
+    };
+
+    // 2. `dst ↤ call 'host:home_dir' ⊥ ""` — locally recovered, not failable.
+    let recovered_assign = HirExpression {
+        id: HirId(20),
+        kind: HirExpressionKind::ConversionAssign {
+            target: Box::new(HirExpression {
+                id: HirId(21),
+                kind: HirExpressionKind::Path(DefId(90)),
+                ty: Some(string_ty),
+                span,
+            }),
+            source: Box::new(route_expr(22, None, &mut interner)),
+            params: Vec::new(),
+            recovery: Some(Box::new(empty_str(23, &mut interner))),
+        },
+        ty: Some(string_ty),
+        span,
+    };
+
+    // 3. `call 'host:home_dir' ↦ string` (no recovery) — failable (`direct_ad`).
+    let unrecovered_conv = HirExpression {
+        id: HirId(30),
+        kind: HirExpressionKind::Conversion {
+            source: Box::new(route_expr(31, None, &mut interner)),
+            target: HirConversionTarget::Type(string_ty),
+            params: Vec::new(),
+            recovery: None,
+            route: None,
+            implicit: None,
+        },
+        ty: Some(string_ty),
+        span,
+    };
+
+    // 4. `call 'host:home_dir' (throw "bad") ↦ string ⊥ ""` — opener throw still escapes.
+    let throwing_opener_conv = HirExpression {
+        id: HirId(40),
+        kind: HirExpressionKind::Conversion {
+            source: Box::new(route_expr(
+                41,
+                Some(throw_expr(42, "bad", &mut interner, span)),
+                &mut interner,
+            )),
+            target: HirConversionTarget::Type(string_ty),
+            params: Vec::new(),
+            recovery: Some(Box::new(empty_str(44, &mut interner))),
+            route: None,
+            implicit: None,
+        },
+        ty: Some(string_ty),
+        span,
+    };
+
+    // 5. `call 'host:home_dir' ↦ string ⊥ (throw "bad")` — recovery throw still escapes.
+    let throwing_recovery_conv = HirExpression {
+        id: HirId(50),
+        kind: HirExpressionKind::Conversion {
+            source: Box::new(route_expr(51, None, &mut interner)),
+            target: HirConversionTarget::Type(string_ty),
+            params: Vec::new(),
+            recovery: Some(Box::new(throw_expr(52, "bad", &mut interner, span))),
+            route: None,
+            implicit: None,
+        },
+        ty: Some(string_ty),
+        span,
+    };
+
+    let mk_item =
+        |item_id: u32, def_id: DefId, name: &str, expr: HirExpression, interner: &mut Interner| {
+            HirItem {
+                annotations: Vec::new(),
+                id: HirId(item_id),
+                def_id,
+                kind: HirItemKind::Function(Box::new(func(
+                    name,
+                    def_id,
+                    Some(HirBlock::simple(
+                        vec![statement(item_id + 1, expr, span)],
+                        None,
+                        span,
+                    )),
+                    interner,
+                    span,
+                ))),
+                span,
+            }
+        };
+
+    let hir = HirModule {
+        items: vec![
+            mk_item(
+                100,
+                DefId(1),
+                "recovered_conv",
+                recovered_conv,
+                &mut interner,
+            ),
+            mk_item(
+                110,
+                DefId(2),
+                "recovered_assign",
+                recovered_assign,
+                &mut interner,
+            ),
+            mk_item(
+                120,
+                DefId(3),
+                "unrecovered_conv",
+                unrecovered_conv,
+                &mut interner,
+            ),
+            mk_item(
+                130,
+                DefId(4),
+                "throwing_opener",
+                throwing_opener_conv,
+                &mut interner,
+            ),
+            mk_item(
+                140,
+                DefId(5),
+                "throwing_recovery",
+                throwing_recovery_conv,
+                &mut interner,
+            ),
+        ],
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+
+    let failable = derive_failable_defs(&hir, Some(&types));
+    assert!(
+        !failable.contains(&DefId(1)),
+        "locally recovered `call '...' ↦ T ⊥ fallback` must not mark function failable"
+    );
+    assert!(
+        !failable.contains(&DefId(2)),
+        "locally recovered `dst ↤ call '...' ⊥ fallback` must not mark function failable"
+    );
+    assert!(
+        failable.contains(&DefId(3)),
+        "unrecovered `call '...' ↦ T` must remain failable"
+    );
+    assert!(
+        failable.contains(&DefId(4)),
+        "throw inside opener of recovered route conversion must remain failable"
+    );
+    assert!(
+        failable.contains(&DefId(5)),
+        "throw inside recovery fallback must remain failable"
+    );
 }

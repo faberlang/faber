@@ -466,6 +466,17 @@ impl BodyVisitor<'_> {
         f(self);
         self.suppressed = previous;
     }
+
+    fn visit_recovered_conversion_source(&mut self, source: &HirExpression) {
+        match &source.kind {
+            HirExpressionKind::Route { opener, .. } => {
+                if let Some(opener) = opener {
+                    self.visit_expr(opener);
+                }
+            }
+            _ => self.visit_expr(source),
+        }
+    }
 }
 
 impl HirVisitor for BodyVisitor<'_> {
@@ -531,6 +542,30 @@ impl HirVisitor for BodyVisitor<'_> {
             HirExpressionKind::CallDefault { body, default, .. } => {
                 self.with_suppressed(true, |visitor| visitor.visit_block(body));
                 self.visit_expr(default);
+            }
+            HirExpressionKind::Conversion {
+                source, recovery, ..
+            } => {
+                if let Some(recovery) = recovery {
+                    self.visit_recovered_conversion_source(source);
+                    self.visit_expr(recovery);
+                } else {
+                    walk_expr(self, expr);
+                }
+            }
+            HirExpressionKind::ConversionAssign {
+                target,
+                source,
+                recovery,
+                ..
+            } => {
+                if let Some(recovery) = recovery {
+                    self.visit_expr(target);
+                    self.visit_recovered_conversion_source(source);
+                    self.visit_expr(recovery);
+                } else {
+                    walk_expr(self, expr);
+                }
             }
             HirExpressionKind::If {
                 cond,

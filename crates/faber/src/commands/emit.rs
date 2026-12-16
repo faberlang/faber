@@ -467,6 +467,12 @@ pub fn cmd_emit_with_locale(
         emit_locale_base().with_diagnostic_policy(effective_policy),
         input_path,
     );
+    let locale_base = match input_path {
+        Some(path) => {
+            faber_cli::package::apply_manifest_check_budgets(locale_base, path, None, None)
+        }
+        None => locale_base,
+    };
     let locale_input: &[String] = if no_package { &[] } else { &command.input };
     let code_pack = match faber_cli::package::locale_pack_for_emit_with_diagnostic(
         locale_input,
