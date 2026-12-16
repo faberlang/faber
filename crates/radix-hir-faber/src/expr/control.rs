@@ -36,6 +36,27 @@ pub(super) struct ClausuraSpec<'a> {
 }
 
 impl crate::FaberCodegen<'_> {
+    /// Whether `block` is the synthetic unbraced `pass` (`tacet`) unit value literal.
+    ///
+    /// Authored brace blocks always populate `block.end` via `Lowerer::lower_block`, so an
+    /// unbreakable, trivia-free `[Pass]` block with `end.is_none()` and `expr.is_none()`
+    /// uniquely identifies the value-position `pass` literal while preserving FHIR compatibility.
+    #[must_use]
+    pub(crate) fn is_unit_pass_literal(&self, block: &HirBlock) -> bool {
+        block.breakable.is_none()
+            && block.end.is_none()
+            && block.expr.is_none()
+            && block.discipline == Default::default()
+            && matches!(
+                block.statements.as_slice(),
+                [radix_hir::HirStatement {
+                    id,
+                    kind: radix_hir::HirStatementKind::Pass,
+                    ..
+                }] if self.presentation.trivia.for_hir(*id).is_none()
+            )
+    }
+
     /// Emit a block expression, preserving `fac [modifier]` on breakable scopes.
     pub(super) fn write_block_expr<S: KeywordSurface>(
         &self,
@@ -43,6 +64,13 @@ impl crate::FaberCodegen<'_> {
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
+        if self.is_unit_pass_literal(block) {
+            writer.write(
+                env.surface
+                    .contextual_keyword(radix_lexer::KeywordId::Tacet),
+            );
+            return;
+        }
         // A plain `fac { }` body is a breakable scope: `rumpe` exits
         // the block, not the enclosing loop. Dropping the keyword
         // would change what `rumpe`/`perge` target.
@@ -492,7 +520,8 @@ impl crate::FaberCodegen<'_> {
                 }
             }
             HirExpressionKind::Block(block)
-                if self.format_style.is_compact()
+                if !self.is_unit_pass_literal(block)
+                    && self.format_style.is_compact()
                     && block.breakable.is_none()
                     && self.try_write_compact_block_body(
                         block,
@@ -501,11 +530,21 @@ impl crate::FaberCodegen<'_> {
                         env.surface,
                         writer,
                     ) => {}
-            HirExpressionKind::Block(block) if block.breakable.is_none() => {
+            HirExpressionKind::Block(block)
+                if !self.is_unit_pass_literal(block) && block.breakable.is_none() =>
+            {
                 writer.write(" ");
                 self.write_expr_env(spec.body, env, writer);
             }
-            HirExpressionKind::Block(_) | HirExpressionKind::Handled { .. } => {
+            HirExpressionKind::Block(block) if !self.is_unit_pass_literal(block) => {
+                writer.writeln(" {");
+                writer.indented(|writer| {
+                    self.write_expr_env(spec.body, env, writer);
+                    writer.writeln("");
+                });
+                writer.write("}");
+            }
+            HirExpressionKind::Handled { .. } => {
                 writer.writeln(" {");
                 writer.indented(|writer| {
                     self.write_expr_env(spec.body, env, writer);

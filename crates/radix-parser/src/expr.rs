@@ -1679,6 +1679,7 @@ impl Parser {
                 | TokenKind::FloorOpen
                 | TokenKind::CeilOpen
                 | TokenKind::Nulla
+                | TokenKind::Tacet
                 | TokenKind::Cede
         )
     }
@@ -4222,13 +4223,16 @@ impl Parser {
                 if self.check_keyword_ident(TokenKind::Verum)
                     || self.check_keyword_ident(TokenKind::Falsum)
                     || self.check_keyword_ident(TokenKind::Nulla)
+                    || self.check_keyword_ident(TokenKind::Tacet)
                 {
                     let literal = if self.check_keyword_ident(TokenKind::Verum) {
                         Literal::Bool(true)
                     } else if self.check_keyword_ident(TokenKind::Falsum) {
                         Literal::Bool(false)
-                    } else {
+                    } else if self.check_keyword_ident(TokenKind::Nulla) {
                         Literal::Nil
+                    } else {
+                        Literal::Unit
                     };
                     self.record_deprecated_keyword_at_current();
                     let ident = self.parse_primary_ident()?;

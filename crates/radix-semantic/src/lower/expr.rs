@@ -186,7 +186,7 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
                     );
                 }
             }
-            lower_literal(lowerer, lit)
+            lower_literal(lowerer, lit, expr.span)
         }
         ExprKind::Empty(ident) => {
             lowerer.intern_typed_zero_crea_names();
@@ -197,7 +197,7 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         ExprKind::KeywordLiteral(keyword) => {
             match lowerer.lower_shadowed_builtin(expr.id, keyword.ident.name) {
                 Some(shadowed) => shadowed,
-                None => lower_literal(lowerer, &keyword.literal),
+                None => lower_literal(lowerer, &keyword.literal, expr.span),
             }
         }
         ExprKind::Ident(ident) => lowerer.lower_nomen(ident),
@@ -938,7 +938,22 @@ fn lower_call_default(
 /// and given no arguments; they do not become string literals or rendered text.
 /// Every other literal uses `lower/literal.rs`'s shared mapping. A mapping
 /// failure becomes a lowering diagnostic and an `Error` expression.
-fn lower_literal(lowerer: &mut Lowerer, lit: &Literal) -> HirExpressionKind {
+fn lower_literal(
+    lowerer: &mut Lowerer,
+    lit: &Literal,
+    span: radix_lexer::Span,
+) -> HirExpressionKind {
+    if matches!(lit, Literal::Unit) {
+        return HirExpressionKind::Block(radix_hir::HirBlock::simple(
+            vec![radix_hir::HirStatement {
+                id: lowerer.next_hir_id(),
+                kind: radix_hir::HirStatementKind::Pass,
+                span,
+            }],
+            None,
+            span,
+        ));
+    }
     if let Literal::Template(template) = lit {
         return lowerer.lower_forma_capture(*template, Vec::new());
     }

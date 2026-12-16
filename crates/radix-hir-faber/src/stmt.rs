@@ -602,7 +602,7 @@ impl super::FaberCodegen<'_> {
         if block.expr.is_none() && block.statements.len() == 1 {
             if self.format_style.is_compact()
                 && let HirStatementKind::Return(Some(expr)) = &block.statements[0].kind
-                && Self::is_compact_therefore_expr(expr)
+                && self.is_compact_therefore_expr(expr)
             {
                 writer.write(" ∴ ");
                 self.write_expr(expr, names, surface, writer);
@@ -624,7 +624,7 @@ impl super::FaberCodegen<'_> {
             && block.statements.is_empty()
             && let Some(tail) = block.expr.as_deref()
         {
-            if self.format_style.is_compact() && Self::is_compact_therefore_expr(tail) {
+            if self.format_style.is_compact() && self.is_compact_therefore_expr(tail) {
                 writer.write(" ∴ ");
                 self.write_expr(tail, names, surface, writer);
                 return true;
@@ -642,8 +642,8 @@ impl super::FaberCodegen<'_> {
 
     /// Whether `expr` can stand cleanly after a compact `∴` joint without multi-line block
     /// ambiguity or statement-only `exspecta` return syntax.
-    pub(super) fn is_compact_therefore_expr(expr: &HirExpression) -> bool {
-        !matches!(expr.kind, HirExpressionKind::ReturnAwait(_)) && Self::is_compact_then_expr(expr)
+    pub(super) fn is_compact_therefore_expr(&self, expr: &HirExpression) -> bool {
+        !matches!(expr.kind, HirExpressionKind::ReturnAwait(_)) && self.is_compact_then_expr(expr)
     }
 
     /// Whether a single statement in an authored `ergo` (`then`) branch is safe to keep inline
@@ -660,7 +660,7 @@ impl super::FaberCodegen<'_> {
             HirStatementKind::Pass => !self.format_style.is_compact(),
             HirStatementKind::Expr(expr) => {
                 !self.presentation.bindings.discards.contains_key(&expr.id)
-                    && Self::is_compact_then_expr(expr)
+                    && self.is_compact_then_expr(expr)
             }
             HirStatementKind::Local(_)
             | HirStatementKind::Guard(_)
@@ -668,23 +668,23 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    fn is_compact_then_expr(expr: &HirExpression) -> bool {
-        !matches!(
-            expr.kind,
-            HirExpressionKind::Block(_)
-                | HirExpressionKind::If { .. }
-                | HirExpressionKind::Handled { .. }
-                | HirExpressionKind::Trap(_)
-                | HirExpressionKind::Match { .. }
-                | HirExpressionKind::PolicyDispatch { .. }
-                | HirExpressionKind::For { .. }
-                | HirExpressionKind::ForLockstep { .. }
-                | HirExpressionKind::ForFields { .. }
-                | HirExpressionKind::ForRange { .. }
-                | HirExpressionKind::CarriedReduce { .. }
-                | HirExpressionKind::CarriedReduction { .. }
-                | HirExpressionKind::Reduction { .. }
-        )
+    fn is_compact_then_expr(&self, expr: &HirExpression) -> bool {
+        match &expr.kind {
+            HirExpressionKind::Block(block) => self.is_unit_pass_literal(block),
+            HirExpressionKind::If { .. }
+            | HirExpressionKind::Handled { .. }
+            | HirExpressionKind::Trap(_)
+            | HirExpressionKind::Match { .. }
+            | HirExpressionKind::PolicyDispatch { .. }
+            | HirExpressionKind::For { .. }
+            | HirExpressionKind::ForLockstep { .. }
+            | HirExpressionKind::ForFields { .. }
+            | HirExpressionKind::ForRange { .. }
+            | HirExpressionKind::CarriedReduce { .. }
+            | HirExpressionKind::CarriedReduction { .. }
+            | HirExpressionKind::Reduction { .. } => false,
+            _ => true,
+        }
     }
 
     /// Write a `cape` handler body, using `binding_name` when HIR carries it
