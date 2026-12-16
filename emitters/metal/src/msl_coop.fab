@@ -239,7 +239,25 @@ fn emit_atomic(mut msl_writer.Emitter em, body.Node stmt) → void ⇥ protocol.
     }
 }
 
-fn is_ordered_fold(body.FoldMeta meta, string determinism, string val_sc) → bool {
+fn is_pow2(int n) → bool {
+    if n ≼ 0 {
+        return false
+    }
+
+    mut int v ← n
+
+    for ∞ while v ≻ 1 {
+        if v % 2 ≢ 0 {
+            return false
+        }
+
+        v ← v / 2
+    }
+
+    return true
+}
+
+fn carries_fold_index(body.FoldMeta meta, string determinism, string val_sc) → bool {
     if meta.op ≡ "ArgMax" or meta.op ≡ "ArgMin" {
         return true
     }
@@ -248,11 +266,7 @@ fn is_ordered_fold(body.FoldMeta meta, string determinism, string val_sc) → bo
         return false
     }
 
-    if msl_types.is_int(val_sc) {
-        return true
-    }
-
-    return determinism ≡ "Deterministic"
+    return msl_types.is_float(val_sc) and determinism ≡ "Deterministic"
 }
 
 fn build_fold_spec(msl_writer.Emitter em, body.Node stmt, int stmt_id) → FoldSpec ⇥ protocol.EmitError {
@@ -262,7 +276,7 @@ fn build_fold_spec(msl_writer.Emitter em, body.Node stmt, int stmt_id) → FoldS
     let string val_sc ← when meta.op ≡ "ArgMax" or meta.op ≡ "ArgMin" then em.node_type(elem_id).scalar else meta.ty
     let string val_msl ← when is_bool_op then "uint" else msl_types.msl_scalar(val_sc)
     let string res_msl ← msl_types.msl_scalar(meta.ty)
-    let bool ordered ← is_ordered_fold(meta, em.ctx.determinism, val_sc)
+    let bool ordered ← carries_fold_index(meta, em.ctx.determinism, val_sc)
     let bool is_float_val ← msl_types.is_float(val_sc)
     let bool is_64bit_val ← msl_types.is_64bit_scalar(val_sc)
     return FoldSpec { meta ← meta, elem_id ← elem_id, tag ← "f§"(stmt_id), val_sc ← val_sc, val_msl ← val_msl, acc_msl ← val_msl, res_msl ← res_msl, ordered ← ordered, is_bool_op ← is_bool_op, is_float_val ← is_float_val, is_64bit_val ← is_64bit_val }
@@ -280,18 +294,32 @@ fn fold_identity(FoldSpec spec) → string {
             return when spec.is_float_val then "1.0f" else "static_cast<§>(1)"(spec.acc_msl)
         }
         case "Max" {
-            if spec.is_float_val and ¬ spec.ordered {
-                return "as_type<float>(0x7fc00000u)"
+            if spec.is_float_val {
+                return when spec.ordered then "0.0f" else "as_type<float>(0x7fc00000u)"
             }
 
-            return when spec.is_float_val then "0.0f" else "static_cast<§>(0)"(spec.acc_msl)
+            return "static_cast<§{ty}>(§{v})"(ty: spec.acc_msl, v: msl_types.int_min_literal(spec.val_sc))
+        }
+        case "ArgMax" {
+            if spec.is_float_val {
+                return "0.0f"
+            }
+
+            return "static_cast<§{ty}>(§{v})"(ty: spec.acc_msl, v: msl_types.int_min_literal(spec.val_sc))
         }
         case "Min" {
-            if spec.is_float_val and ¬ spec.ordered {
-                return "as_type<float>(0x7fc00000u)"
+            if spec.is_float_val {
+                return when spec.ordered then "0.0f" else "as_type<float>(0x7fc00000u)"
             }
 
-            return when spec.is_float_val then "0.0f" else "static_cast<§>(0)"(spec.acc_msl)
+            return "static_cast<§{ty}>(§{v})"(ty: spec.acc_msl, v: msl_types.int_max_literal(spec.val_sc))
+        }
+        case "ArgMin" {
+            if spec.is_float_val {
+                return "0.0f"
+            }
+
+            return "static_cast<§{ty}>(§{v})"(ty: spec.acc_msl, v: msl_types.int_max_literal(spec.val_sc))
         }
         default {
             return when spec.is_float_val then "0.0f" else "static_cast<§>(0)"(spec.acc_msl)
@@ -326,6 +354,16 @@ fn emit_ordered_combine(mut msl_writer.Emitter em, FoldSpec spec, string av, str
     em.line("if (§{bi} != 0xffffffffu && (§{ai} == 0xffffffffu || §{bv} §{cmp} §{av} || (§{bv} == §{av} && §{bi} < §{ai}))) { §{av} = §{bv}; §{ai} = §{bi}; }"(av: av, ai: ai, bv: bv, bi: bi, cmp: cmp))
 }
 
+fn emit_ring_combine(mut msl_writer.Emitter em, FoldSpec spec, string av, string bv, string op_sym) → void {
+    if msl_types.is_int(spec.val_sc) {
+        let string u_ty ← msl_types.unsigned_msl_for_width(msl_types.scalar_bit_width(spec.val_sc))
+        em.line("§{a} = as_type<§{ty}>(static_cast<§{u}>(static_cast<§{u}>(§{a}) §{op} static_cast<§{u}>(§{b})));"(a: av, b: bv, ty: spec.acc_msl, u: u_ty, op: op_sym))
+        return
+    }
+
+    em.line("§{a} = (§{a} §{op} §{b});"(a: av, b: bv, op: op_sym))
+}
+
 fn emit_fold_combine(mut msl_writer.Emitter em, FoldSpec spec, string av, string ai, string bv, string bi) → void {
     if spec.ordered {
         emit_ordered_combine(mut em, spec, av, ai, bv, bi)
@@ -340,22 +378,26 @@ fn emit_fold_combine(mut msl_writer.Emitter em, FoldSpec spec, string av, string
             em.line("§{a} = (§{a} != 0u || §{b} != 0u) ? 1u : 0u;"(a: av, b: bv))
         }
         case "Product" {
-            em.line("§{a} = (§{a} * §{b});"(a: av, b: bv))
+            emit_ring_combine(mut em, spec, av, bv, "*")
         }
         case "Max" {
-            em.line("§{a} = fmax(§{a}, §{b});"(a: av, b: bv))
-        }
-        case "Min" {
-            em.line("§{a} = fmin(§{a}, §{b});"(a: av, b: bv))
-        }
-        default {
-            if msl_types.is_int(spec.val_sc) {
-                let string u_ty ← msl_types.unsigned_msl_for_width(msl_types.scalar_bit_width(spec.val_sc))
-                em.line("§{a} = as_type<§{ty}>(static_cast<§{u}>(static_cast<§{u}>(§{a}) + static_cast<§{u}>(§{b})));"(a: av, b: bv, ty: spec.acc_msl, u: u_ty))
+            if spec.is_float_val {
+                em.line("§{a} = fmax(§{a}, §{b});"(a: av, b: bv))
             }
             else {
-                em.line("§{a} = (§{a} + §{b});"(a: av, b: bv))
+                em.line("§{a} = (§{b} > §{a}) ? §{b} : §{a};"(a: av, b: bv))
             }
+        }
+        case "Min" {
+            if spec.is_float_val {
+                em.line("§{a} = fmin(§{a}, §{b});"(a: av, b: bv))
+            }
+            else {
+                em.line("§{a} = (§{b} < §{a}) ? §{b} : §{a};"(a: av, b: bv))
+            }
+        }
+        default {
+            emit_ring_combine(mut em, spec, av, bv, "+")
         }
     }
 }
@@ -466,8 +508,140 @@ fn emit_fold_serial(mut msl_writer.Emitter em, FoldSpec spec, string count_var, 
     em.line("const §{ty} v§{res} = §{val};"(ty: spec.res_msl, res: spec.meta.result, val: final_val))
 }
 
-fn emit_fold_subgroup(mut msl_writer.Emitter em, FoldSpec spec, string count_var, int partials) → void ⇥ protocol.EmitError {
-    let int p ← when partials ≻ 0 then partials else 32
+fn emit_bool_fold_wg_reduce(mut msl_writer.Emitter em, FoldSpec spec, string acc, int lanes) → void {
+    let bool is_all ← spec.meta.op ≡ "All"
+    let string simd_op ← when is_all then "simd_all" else "simd_any"
+    let string identity ← when is_all then "true" else "false"
+    let string sg ← "§_sg"(spec.tag)
+    em.line("const bool §{sg} = §{op}(§{a});"(sg: sg, op: simd_op, a: acc))
+
+    if lanes ≡ 32 {
+        em.line("const bool v§{res} = §{sg};"(res: spec.meta.result, sg: sg))
+        return
+    }
+
+    let int groups ← lanes / 32
+    em.line("if (kir_sl == 0u) { kir_fold_v_bool[kir_tid.x / 32u] = §; }"(sg))
+    em.line("threadgroup_barrier(mem_flags::mem_threadgroup);")
+    em.line("if (kir_tid.x < 32u) {")
+    em.depth ← em.depth + 1
+    em.line("const bool §{t}_part = (kir_tid.x < §{g}u) ? kir_fold_v_bool[kir_tid.x] : §{id};"(t: spec.tag, g: groups, id: identity))
+    em.line("const bool §{t}_wg = §{op}(§{t}_part);"(t: spec.tag, op: simd_op))
+    em.line("if (kir_tid.x == 0u) { kir_fold_v_bool[0] = §_wg; }"(spec.tag))
+    em.depth ← em.depth - 1
+    em.line("}")
+    em.line("threadgroup_barrier(mem_flags::mem_threadgroup);")
+    em.line("const bool v§ = kir_fold_v_bool[0];"(spec.meta.result))
+    em.line("threadgroup_barrier(mem_flags::mem_threadgroup);")
+}
+
+fn emit_bool_fold(mut msl_writer.Emitter em, FoldSpec spec, string count_var, int lanes, string start_expr) → void ⇥ protocol.EmitError {
+    let bool is_all ← spec.meta.op ≡ "All"
+    let string identity ← when is_all then "true" else "false"
+    let string comb_op ← when is_all then "&&" else "||"
+    let string simd_op ← when is_all then "simd_all" else "simd_any"
+    let string acc ← "§_v0"(spec.tag)
+    let string idx ← "§_i"(spec.tag)
+    em.line("bool §{a} = §{id};"(a: acc, id: identity))
+    em.line("for (uint §{i} = §{s}; §{i} < §{c}; ) {"(i: idx, s: start_expr, c: count_var))
+    em.depth ← em.depth + 1
+    em.line("const uint v§{id} = §{i};"(id: spec.meta.domain_index, i: idx))
+    let string raw ← msl_expr.emit(mut em, spec.elem_id)
+    em.flush_pre()
+    em.line("const bool §{t}_e = §{val};"(t: spec.tag, val: raw))
+    em.line("§{a} = §{a} §{op} §{t}_e;"(a: acc, op: comb_op, t: spec.tag))
+
+    if is_all {
+        em.line("if (!§) { break; }"(acc))
+    }
+    else {
+        em.line("if (§) { break; }"(acc))
+    }
+
+    em.line("if (§{c} - §{i} <= §{l}u) { break; }"(c: count_var, i: idx, l: lanes))
+    em.line("§{i} += §{l}u;"(i: idx, l: lanes))
+    em.depth ← em.depth - 1
+    em.line("}")
+
+    if spec.meta.scope ≡ "Serial" {
+        em.line("const bool v§{res} = §{a};"(res: spec.meta.result, a: acc))
+    }
+    elif spec.meta.scope ≡ "Subgroup" {
+        em.line("const bool v§{res} = §{op}(§{a});"(res: spec.meta.result, op: simd_op, a: acc))
+    }
+    else {
+        emit_bool_fold_wg_reduce(mut em, spec, acc, lanes)
+    }
+}
+
+fn emit_reg_partials(mut msl_writer.Emitter em, FoldSpec spec, string count_var, int lanes, string lane_expr, int partials, int per_lane) → void ⇥ protocol.EmitError {
+    let string id_val ← fold_identity(spec)
+
+    for range 0 ‥ per_lane let j {
+        em.line("§{ty} §{t}_v§{j} = §{id};"(ty: spec.acc_msl, t: spec.tag, j: j, id: id_val))
+
+        if spec.ordered {
+            em.line("uint §{t}_i§{j} = 0xffffffffu;"(t: spec.tag, j: j))
+        }
+    }
+
+    let string base ← "§_base"(spec.tag)
+    em.line("for (uint §{b} = 0u; §{b} < §{c}; §{b} += §{p}u) {"(b: base, c: count_var, p: partials))
+    em.depth ← em.depth + 1
+
+    for range 0 ‥ per_lane let j {
+        let int off ← j * lanes
+        let string idx_expr ← when off ≡ 0 then "§{b} + §{l}"(b: base, l: lane_expr) else "§{b} + §{l} + §{o}u"(b: base, l: lane_expr, o: off)
+        em.line("{")
+        em.depth ← em.depth + 1
+        em.line("const uint v§{id} = §{idx};"(id: spec.meta.domain_index, idx: idx_expr))
+        em.line("if (v§{id} < §{c}) {"(id: spec.meta.domain_index, c: count_var))
+        em.depth ← em.depth + 1
+        let string raw ← msl_expr.emit(mut em, spec.elem_id)
+        em.flush_pre()
+        let string ev ← "§_e"(spec.tag)
+        em.line("const §{ty} §{ev} = §{val};"(ty: spec.acc_msl, ev: ev, val: fold_elem_value(spec, raw)))
+        emit_fold_combine(mut em, spec, "§{t}_v§{j}"(t: spec.tag, j: j), "§{t}_i§{j}"(t: spec.tag, j: j), ev, "v§"(spec.meta.domain_index))
+        em.depth ← em.depth - 1
+        em.line("}")
+        em.depth ← em.depth - 1
+        em.line("}")
+    }
+
+    em.depth ← em.depth - 1
+    em.line("}")
+    mut int step ← per_lane / 2
+
+    for ∞ while step ≽ 1 {
+        for range 0 ‥ step let j {
+            let int hi ← j + step
+            emit_fold_combine(mut em, spec, "§{t}_v§{j}"(t: spec.tag, j: j), "§{t}_i§{j}"(t: spec.tag, j: j), "§{t}_v§{h}"(t: spec.tag, h: hi), "§{t}_i§{h}"(t: spec.tag, h: hi))
+        }
+
+        step ← step / 2
+    }
+}
+
+fn emit_fold_subgroup_target_sum(mut msl_writer.Emitter em, FoldSpec spec, string count_var) → void ⇥ protocol.EmitError {
+    let string acc ← "§_v0"(spec.tag)
+    let string base ← "§_base"(spec.tag)
+    em.line("float § = 0.0f;"(acc))
+    em.line("for (uint §{b} = 0u; §{b} < §{c}; §{b} += 32u) {"(b: base, c: count_var))
+    em.depth ← em.depth + 1
+    em.line("const uint v§{id} = §{b} + kir_sl;"(id: spec.meta.domain_index, b: base))
+    em.line("if (v§{id} < §{c}) {"(id: spec.meta.domain_index, c: count_var))
+    em.depth ← em.depth + 1
+    let string raw ← msl_expr.emit(mut em, spec.elem_id)
+    em.flush_pre()
+    em.line("§{a} = §{a} + §{v};"(a: acc, v: raw))
+    em.depth ← em.depth - 1
+    em.line("}")
+    em.depth ← em.depth - 1
+    em.line("}")
+    em.line("const float v§{res} = simd_sum(§{a});"(res: spec.meta.result, a: acc))
+}
+
+fn emit_fold_subgroup_fallback(mut msl_writer.Emitter em, FoldSpec spec, string count_var, int p) → void ⇥ protocol.EmitError {
     let int k ← when p ≻ 32 then p / 32 else 1
     let int active_lanes ← when p ≺ 32 then p else 32
     let string arr_v ← "§_v"(spec.tag)
@@ -532,6 +706,29 @@ fn emit_fold_subgroup(mut msl_writer.Emitter em, FoldSpec spec, string count_var
     em.line("const §{ty} v§{res} = §{val};"(ty: spec.res_msl, res: spec.meta.result, val: final_val))
 }
 
+fn emit_fold_subgroup(mut msl_writer.Emitter em, FoldSpec spec, string count_var, int partials) → void ⇥ protocol.EmitError {
+    if spec.meta.order_kind ≡ "Target" and spec.meta.op ≡ "Sum" and spec.val_sc ≡ "F32" {
+        emit_fold_subgroup_target_sum(mut em, spec, count_var)
+        return
+    }
+
+    let int p ← when partials ≻ 0 then partials else 32
+
+    if p ≽ 32 and is_pow2(p) and p / 32 ≼ 16 {
+        emit_reg_partials(mut em, spec, count_var, 32, "kir_sl", p, p / 32)
+        let string v0 ← "§_v0"(spec.tag)
+        let string i0 ← "§_i0"(spec.tag)
+        emit_simd_halving(mut em, spec, v0, i0, 16)
+        let string bv ← emit_broadcast_first_expr(mut em, spec, v0)
+        let string bi ← when spec.ordered then "simd_broadcast_first(§)"(i0) else "0u"
+        let string final_val ← fold_final_expr(spec, bv, bi, count_var)
+        em.line("const §{ty} v§{res} = §{val};"(ty: spec.res_msl, res: spec.meta.result, val: final_val))
+        return
+    }
+
+    emit_fold_subgroup_fallback(mut em, spec, count_var, p)
+}
+
 fn emit_wg_tree(mut msl_writer.Emitter em, FoldSpec spec, string sh_v, string sh_i, int p) → void {
     let bool use_simd_tail ← em.ctx.wg_x ≽ 32 and p ≽ 2
     let int tree_floor ← when use_simd_tail then 32 else 1
@@ -590,8 +787,144 @@ fn resolve_wg_partials(int partials, int wg_x) → int {
     return 256
 }
 
+fn emit_wg_fast_tree(mut msl_writer.Emitter em, FoldSpec spec, string sh_v, string sh_i, int wg_x) → void {
+    mut int step ← wg_x / 2
+
+    for ∞ while step ≽ 64 {
+        em.line("if (kir_tid.x < §u) {"(step))
+        em.depth ← em.depth + 1
+        let string lv ← "§_lv"(spec.tag)
+        let string hv ← "§_hv"(spec.tag)
+        let string li ← "§_li"(spec.tag)
+        let string hi ← "§_hi"(spec.tag)
+        em.line("§{ty} §{lv} = §{v}[kir_tid.x];"(ty: spec.acc_msl, lv: lv, v: sh_v))
+        em.line("const §{ty} §{hv} = §{v}[kir_tid.x + §{s}u];"(ty: spec.acc_msl, hv: hv, v: sh_v, s: step))
+
+        if spec.ordered {
+            em.line("uint §{li} = §{i}[kir_tid.x];"(li: li, i: sh_i))
+            em.line("const uint §{hi} = §{i}[kir_tid.x + §{s}u];"(hi: hi, i: sh_i, s: step))
+        }
+
+        emit_fold_combine(mut em, spec, lv, li, hv, hi)
+        em.line("§{v}[kir_tid.x] = §{lv};"(v: sh_v, lv: lv))
+
+        if spec.ordered {
+            em.line("§{i}[kir_tid.x] = §{li};"(i: sh_i, li: li))
+        }
+
+        em.depth ← em.depth - 1
+        em.line("}")
+        em.line("threadgroup_barrier(mem_flags::mem_threadgroup);")
+        step ← step / 2
+    }
+
+    let string sv ← "§_sv"(spec.tag)
+    let string uv ← "§_uv"(spec.tag)
+    let string si ← "§_si"(spec.tag)
+    let string ui ← "§_ui"(spec.tag)
+    em.line("if (kir_tid.x < 32u) {")
+    em.depth ← em.depth + 1
+    em.line("§{ty} §{sv} = §{v}[kir_tid.x];"(ty: spec.acc_msl, sv: sv, v: sh_v))
+    em.line("const §{ty} §{uv} = §{v}[kir_tid.x + 32u];"(ty: spec.acc_msl, uv: uv, v: sh_v))
+
+    if spec.ordered {
+        em.line("uint §{si} = §{i}[kir_tid.x];"(si: si, i: sh_i))
+        em.line("const uint §{ui} = §{i}[kir_tid.x + 32u];"(ui: ui, i: sh_i))
+    }
+
+    emit_fold_combine(mut em, spec, sv, si, uv, ui)
+    emit_simd_halving(mut em, spec, sv, si, 16)
+    em.line("if (kir_tid.x == 0u) {")
+    em.depth ← em.depth + 1
+    em.line("§{v}[0] = §{sv};"(v: sh_v, sv: sv))
+
+    if spec.ordered {
+        em.line("§{i}[0] = §{si};"(i: sh_i, si: si))
+    }
+
+    em.depth ← em.depth - 1
+    em.line("}")
+    em.depth ← em.depth - 1
+    em.line("}")
+    em.line("threadgroup_barrier(mem_flags::mem_threadgroup);")
+}
+
+fn emit_fold_workgroup_fast(mut msl_writer.Emitter em, FoldSpec spec, string count_var, int p, int wg_x) → void ⇥ protocol.EmitError {
+    emit_reg_partials(mut em, spec, count_var, wg_x, "kir_tid.x", p, p / wg_x)
+    let string v0 ← "§_v0"(spec.tag)
+    let string i0 ← "§_i0"(spec.tag)
+
+    if wg_x ≡ 32 {
+        emit_simd_halving(mut em, spec, v0, i0, 16)
+        let string bv ← emit_broadcast_first_expr(mut em, spec, v0)
+        let string bi ← when spec.ordered then "simd_broadcast_first(§)"(i0) else "0u"
+        let string final_val ← fold_final_expr(spec, bv, bi, count_var)
+        em.line("const §{ty} v§{res} = §{val};"(ty: spec.res_msl, res: spec.meta.result, val: final_val))
+        return
+    }
+
+    let string sh_v ← "kir_fold_v_§"(spec.acc_msl)
+    let string sh_i ← "kir_fold_i"
+    em.line("§{v}[kir_tid.x] = §{a};"(v: sh_v, a: v0))
+
+    if spec.ordered {
+        em.line("§{i}[kir_tid.x] = §{ai};"(i: sh_i, ai: i0))
+    }
+
+    em.line("threadgroup_barrier(mem_flags::mem_threadgroup);")
+    emit_wg_fast_tree(mut em, spec, sh_v, sh_i, wg_x)
+    let string final_val ← fold_final_expr(spec, "§[0]"(sh_v), "§[0]"(sh_i), count_var)
+    em.line("const §{ty} v§{res} = §{val};"(ty: spec.res_msl, res: spec.meta.result, val: final_val))
+    em.line("threadgroup_barrier(mem_flags::mem_threadgroup);")
+}
+
+fn emit_fold_workgroup_serial1(mut msl_writer.Emitter em, FoldSpec spec, string count_var) → void ⇥ protocol.EmitError {
+    let string sh_v ← "kir_fold_v_§"(spec.acc_msl)
+    let string sh_i ← "kir_fold_i"
+    let string v0 ← "§_v0"(spec.tag)
+    let string i0 ← "§_i0"(spec.tag)
+    em.line("if (kir_tid.x == 0u) {")
+    em.depth ← em.depth + 1
+    em.line("§{ty} §{v} = §{id};"(ty: spec.acc_msl, v: v0, id: fold_identity(spec)))
+
+    if spec.ordered {
+        em.line("uint § = 0xffffffffu;"(i0))
+    }
+
+    em.line("for (uint §{t}_b = 0u; §{t}_b < §{c}; ++§{t}_b) {"(t: spec.tag, c: count_var))
+    em.depth ← em.depth + 1
+    emit_fold_elem_step(mut em, spec, v0, i0, "§_b"(spec.tag))
+    em.depth ← em.depth - 1
+    em.line("}")
+    em.line("§{sh}[0] = §{v};"(sh: sh_v, v: v0))
+
+    if spec.ordered {
+        em.line("§{sh}[0] = §{i};"(sh: sh_i, i: i0))
+    }
+
+    em.depth ← em.depth - 1
+    em.line("}")
+    em.line("threadgroup_barrier(mem_flags::mem_threadgroup);")
+    let string final_val ← fold_final_expr(spec, "§[0]"(sh_v), "§[0]"(sh_i), count_var)
+    em.line("const §{ty} v§{res} = §{val};"(ty: spec.res_msl, res: spec.meta.result, val: final_val))
+    em.line("threadgroup_barrier(mem_flags::mem_threadgroup);")
+}
+
 fn emit_fold_workgroup(mut msl_writer.Emitter em, FoldSpec spec, string count_var, int partials) → void ⇥ protocol.EmitError {
     let int p ← resolve_wg_partials(partials, em.ctx.wg_x)
+    let int wg_x ← em.ctx.wg_x
+    let bool pow2_wg ← wg_x ≽ 32 and is_pow2(wg_x)
+
+    if p ≡ 1 and pow2_wg {
+        emit_fold_workgroup_serial1(mut em, spec, count_var)
+        return
+    }
+
+    if pow2_wg and is_pow2(p) and p ≽ wg_x and p / wg_x ≼ 16 {
+        emit_fold_workgroup_fast(mut em, spec, count_var, p, wg_x)
+        return
+    }
+
     let string sh_v ← "kir_fold_v_§"(spec.acc_msl)
     let string sh_i ← "kir_fold_i"
     let string acc_v ← "§_acc"(spec.tag)
@@ -630,6 +963,26 @@ fn emit_fold(mut msl_writer.Emitter em, body.Node stmt, int stmt_id) → void �
     let string count_expr ← em.size_expr(spec.meta.domain_count)
     let string count_var ← "§_n"(spec.tag)
     em.line("const uint §{c} = §{ex};"(c: count_var, ex: count_expr))
+
+    if spec.is_bool_op {
+        if spec.meta.scope ≡ "Serial" {
+            emit_bool_fold(mut em, spec, count_var, 1, "0u")
+            return
+        }
+
+        if spec.meta.scope ≡ "Subgroup" {
+            emit_bool_fold(mut em, spec, count_var, 32, "kir_sl")
+            return
+        }
+
+        let int wg_x ← em.ctx.wg_x
+
+        if wg_x ≽ 32 and is_pow2(wg_x) and wg_x ≼ 1024 {
+            emit_bool_fold(mut em, spec, count_var, wg_x, "kir_tid.x")
+            return
+        }
+    }
+
     let int partials ← when spec.meta.order_kind ≡ "Defined" then spec.meta.partials else 0
 
     switch spec.meta.scope {
