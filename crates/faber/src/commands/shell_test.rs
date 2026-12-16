@@ -88,7 +88,7 @@ fn pre_source_options_parse_before_script_and_inline_modes() {
     let eq_action = parse_shell_args(&os(&[
         "--locale=zh-Hans",
         "--library-home=/opt/libs",
-        "--device=auto",
+        "--device=metal",
         "-c",
         "打印 \"你好\"",
         "-e",
@@ -102,9 +102,16 @@ fn pre_source_options_parse_before_script_and_inline_modes() {
             source: ShellSource::InlineWrap("打印 \"你好\"".to_owned()),
             locale: Some("zh-Hans".to_owned()),
             library_home: Some(PathBuf::from("/opt/libs")),
-            device: Some(DeviceChoice::Auto),
+            device: Some(DeviceChoice::Metal),
             args: vec!["-e".to_owned(), "trailing".to_owned()],
         })
+    );
+
+    let err = parse_shell_args(&os(&["--device=auto", "-c", "print \"hi\""]))
+        .expect_err("retired --device=auto must be rejected");
+    assert!(
+        err.contains("cpu, metal, cuda, amd"),
+        "expected supported devices in error: {err}"
     );
 }
 

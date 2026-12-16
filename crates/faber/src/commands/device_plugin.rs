@@ -30,16 +30,14 @@ pub(crate) fn raw_cli_args() -> Vec<OsString> {
     std::env::args_os().skip(1).collect()
 }
 
-/// Map a CLI `--device` choice to its backend plugin suffix (`None` for auto/generic).
+/// Map a CLI `--device` choice to its backend plugin suffix (`None` for interpreter).
 pub(crate) fn backend_name_for(choice: faber_cli::package::DeviceChoice) -> Option<&'static str> {
     match choice {
         faber_cli::package::DeviceChoice::Metal => Some("metal"),
         faber_cli::package::DeviceChoice::Cuda => Some("cuda"),
         faber_cli::package::DeviceChoice::Amd => Some("amd"),
         faber_cli::package::DeviceChoice::Cpu => Some("cpu"),
-        faber_cli::package::DeviceChoice::Auto | faber_cli::package::DeviceChoice::Interpreter => {
-            None
-        }
+        faber_cli::package::DeviceChoice::Interpreter => None,
     }
 }
 

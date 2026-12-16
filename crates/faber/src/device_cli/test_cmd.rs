@@ -162,12 +162,12 @@ pub fn cmd_test(args: &TestArgs) {
         exit_status::exit_for_diagnostic(&diagnostic);
     }
 
-    // `--device` > manifest `[device] device` > `auto`, the same precedence as
+    // `--device` > manifest `[device] device` > `cpu`, the same precedence as
     // `faber run`. Under `--no-package`, skip manifest discovery and resolve only
     // from CLI flags so a nearby manifest cannot override single-file testing.
     let selection = if args.routing.no_package {
         args.device
-            .map_or(DeviceSelection::Auto, package::DeviceChoice::selection)
+            .map_or(DeviceSelection::Cpu, package::DeviceChoice::selection)
     } else {
         match package::resolve_device_selection(args.device, &input_path) {
             Ok(selection) => selection,
@@ -414,18 +414,19 @@ pub(crate) fn partition_selection_refusal(
 }
 
 /// The fail-closed message for a device selection `faber test` does not serve, or `None` for
-/// `cpu` (a CPU device session per case) and `auto` (no session). This checks route policy, not whether the host has a compatible device.
+/// `cpu` (a CPU device session per case). This checks route policy, not whether the host has a compatible device.
 fn device_selection_refusal(selection: DeviceSelection) -> Option<String> {
     match selection {
-        DeviceSelection::Auto => None,
-        DeviceSelection::Cpu if true => None,
-        DeviceSelection::Cpu => Some("CPU device sessions require device-runtime".to_owned()),
+        DeviceSelection::Cpu => None,
+        DeviceSelection::Auto => Some(
+            "error: `--device auto` is retired; `faber test` defaults to `--device cpu`".to_owned(),
+        ),
         DeviceSelection::Interpreter => Some(
-            "error: faber test runs cases on the Cranelift JIT and never on the MIR interpreter; `--device` accepts `cpu` or `auto`"
+            "error: faber test runs cases on the Cranelift JIT and never on the MIR interpreter; `--device` accepts `cpu`"
                 .to_owned(),
         ),
         DeviceSelection::Metal | DeviceSelection::Cuda | DeviceSelection::Amd => Some(
-            "error: faber test runs cases on the Cranelift JIT; `--device` accepts `cpu` or `auto`; device dispatch of proba cases is a follow-on"
+            "error: faber test runs cases on the Cranelift JIT; `--device` accepts `cpu`; device dispatch of proba cases is a follow-on"
                 .to_owned(),
         ),
     }

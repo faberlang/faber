@@ -133,9 +133,6 @@ pub struct FaberManifest {
 /// Neither is a silent fallback for an unavailable explicit GPU request.
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceChoice {
-    /// Resolve kernel execution against host capability probes; fail closed if no unique
-    /// device is admitted. Kernel-free packages need not open a device at all.
-    Auto,
     /// Select the reference route explicitly: plain sequential code on the
     /// MIR runner; the oracle device results are checked against.
     Interpreter,
@@ -156,7 +153,6 @@ impl DeviceChoice {
     #[must_use]
     pub fn from_spelling(spelling: &str) -> Option<Self> {
         match spelling {
-            "auto" => Some(Self::Auto),
             "interpreter" => Some(Self::Interpreter),
             "cpu" => Some(Self::Cpu),
             "metal" => Some(Self::Metal),
@@ -168,14 +164,14 @@ impl DeviceChoice {
 
     /// Emit-target spelling associated with an explicit GPU run route.
     ///
-    /// `None` for `auto`, `interpreter`, and `cpu` means there is no single named emit target
-    /// associated with that choice; `auto` can still admit a GPU. Capability reporting uses
-    /// this mapping to relate run choices to targets. It neither checks feature availability
-    /// nor promises that every program accepted by the emitter can execute on that route.
+    /// `None` for `interpreter` and `cpu` means there is no single named emit target
+    /// associated with that choice. Capability reporting uses this mapping to relate run
+    /// choices to targets. It neither checks feature availability nor promises that every
+    /// program accepted by the emitter can execute on that route.
     #[must_use]
     pub const fn run_target_spelling(self) -> Option<&'static str> {
         match self {
-            Self::Auto | Self::Interpreter | Self::Cpu | Self::Cuda | Self::Amd => None,
+            Self::Interpreter | Self::Cpu | Self::Cuda | Self::Amd => None,
             Self::Metal => Some("metal-text"),
         }
     }
@@ -184,7 +180,6 @@ impl DeviceChoice {
     #[must_use]
     pub const fn spelling(self) -> &'static str {
         match self {
-            Self::Auto => "auto",
             Self::Interpreter => "interpreter",
             Self::Cpu => "cpu",
             Self::Metal => "metal",
@@ -199,7 +194,6 @@ impl DeviceChoice {
     #[must_use]
     pub const fn selection(self) -> DeviceSelection {
         match self {
-            Self::Auto => DeviceSelection::Auto,
             Self::Interpreter => DeviceSelection::Interpreter,
             Self::Cpu => DeviceSelection::Cpu,
             Self::Metal => DeviceSelection::Metal,
@@ -212,13 +206,13 @@ impl DeviceChoice {
 /// `[device]` runner defaults and optional portable-image inputs.
 ///
 /// Most fields remain raw until validated or projected for a consumer. Missing selection
-/// means `auto`; a CLI selection takes precedence. Inputs describe image payload
+/// defaults explicitly to `cpu`; a CLI selection takes precedence. Inputs describe image payload
 /// construction, while worker count and safe-kernel policy configure product execution.
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestDevice {
-    /// Device selection default: `"auto"` | `"interpreter"` | `"cpu"` | `"metal"` | `"cuda"` | `"amd"`.
-    /// `None` selects the portable default `auto`.
+    /// Device selection default: `"cpu"` | `"metal"` | `"cuda"` | `"amd"` | `"interpreter"`.
+    /// `None` selects the default `cpu` device.
     #[serde(default)]
     pub device: Option<String>,
 
@@ -708,7 +702,7 @@ pub fn resolve_format_style(
 /// # Errors
 ///
 /// Fails when the manifest names a device spelling outside the supported set
-/// (`auto`, `interpreter`, `cpu`, `metal`, `cuda`).
+/// (`cpu`, `metal`, `cuda`, `amd`, `interpreter`).
 pub fn manifest_device_choice(
     device: Option<&str>,
     path: &Path,
@@ -719,7 +713,7 @@ pub fn manifest_device_choice(
             Some(choice) => Ok(Some(choice)),
             None => Err(Box::new(
                 crate::package_diagnostic_error(format!(
-                    "faber.toml device.device '{spelling}' is not supported; use 'auto', 'reference', 'cpu', 'metal', 'cuda', or 'amd'"
+                    "faber.toml device.device '{spelling}' is not supported; use 'cpu', 'metal', 'cuda', 'amd', or 'interpreter'"
                 ))
                 .with_file(path.display().to_string())
                 .with_arg("issue", "package_device_unsupported")
@@ -807,12 +801,36 @@ pub fn manifest_product_for_input(
     Ok(Some((layout.package_root, entry_path, product)))
 }
 
-/// Resolve a device request: CLI `--device` > manifest `[device] device` > `auto`.
+/// Return the manifest's explicit `[device] device` selection when present, or `Ok(None)` when
+/// discovery fails, no manifest exists, or the key is omitted.
+///
+/// # Errors
+///
+/// Propagates product-read failures after successful discovery, or an unsupported
+/// `[device] device` diagnostic.
+#[cfg(feature = "run")]
+pub fn resolve_manifest_device_selection(
+    input_path: &Path,
+) -> Result<Option<DeviceSelection>, Box<Diagnostic>> {
+    let Ok(layout) = super::discover_build_layout(input_path) else {
+        return Ok(None);
+    };
+    if !layout.manifest_path.exists() {
+        return Ok(None);
+    }
+    let manifest = read_manifest(&layout.manifest_path)?;
+    let manifest_device =
+        manifest_device_choice(manifest.device.device.as_deref(), &layout.manifest_path)?;
+    Ok(manifest_device.map(DeviceChoice::selection))
+}
+
+/// Resolve a device request: CLI `--device` > manifest `[device] device` > `cpu`.
 ///
 /// A CLI choice returns immediately without reading the manifest. Without it, failed
-/// discovery or an absent manifest chooses `auto`. Discovery includes a compiler-view read,
-/// whose errors are suppressed; only after that succeeds is the product view read strictly.
-/// This resolves a request, not a capability probe, admission decision, or open device.
+/// discovery or an absent manifest defaults explicitly to `cpu`. Discovery includes a
+/// compiler-view read, whose errors are suppressed; only after that succeeds is the product
+/// view read strictly. This resolves a request, not a capability probe, admission decision,
+/// or open device.
 ///
 /// # Errors
 ///
@@ -826,24 +844,15 @@ pub fn resolve_device_selection(
     if let Some(device) = cli {
         return Ok(device.selection());
     }
-    let Ok(layout) = super::discover_build_layout(input_path) else {
-        return Ok(DeviceSelection::Auto);
-    };
-    if !layout.manifest_path.exists() {
-        return Ok(DeviceSelection::Auto);
-    }
-    let manifest = read_manifest(&layout.manifest_path)?;
-    let manifest_device =
-        manifest_device_choice(manifest.device.device.as_deref(), &layout.manifest_path)?;
-    Ok(manifest_device.map_or(DeviceSelection::Auto, DeviceChoice::selection))
+    Ok(resolve_manifest_device_selection(input_path)?.unwrap_or(DeviceSelection::Cpu))
 }
 
 /// Map a manifest `[device] threads` value to a CPU worker count.
 ///
 /// `None` when the key is absent: the caller applies the device default, and this helper
 /// does not validate the selection. A present count requires a positive integer and an
-/// absent or explicit `cpu` selection; even explicit `auto` is rejected. Numeric validation
-/// precedes device validation, so a bad count takes diagnostic priority. No file is read.
+/// absent or explicit `cpu` selection. Numeric validation precedes device validation, so a
+/// bad count takes diagnostic priority. No file is read.
 ///
 /// # Errors
 /// Fails when the count is zero, negative, not an integer or above `u32::MAX`,
@@ -1217,7 +1226,7 @@ pub fn read_manifest(path: &Path) -> Result<FaberManifest, Box<Diagnostic>> {
     if manifest.device.backend.is_some() {
         return Err(Box::new(
             crate::package_diagnostic_error(
-                "faber.toml [device] backend was renamed: use `device = \"auto\" | \"cpu\" | \"metal\" | \"cuda\" | \"amd\"` under [device]",
+                "faber.toml [device] backend was renamed: use `device = \"cpu\" | \"metal\" | \"cuda\" | \"amd\"` under [device]",
             )
             .with_file(path.display().to_string())
             .with_arg("issue", "package_device_backend_renamed")

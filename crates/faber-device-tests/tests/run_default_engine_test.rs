@@ -429,12 +429,10 @@ fn kernel_free_files_and_packages_run_in_host_mode_under_explicit_devices() {
     }
 }
 
-/// A kernel-declaring input keeps the `auto` device route (the in-process
-/// device session, whose host lane is the runner): the clif lane would run
-/// the kernel-less exemplar to a silent success, so any nonzero plain run
-/// proves the default engine did not take it. On a Metal host the device
-/// session answers (`PKG001` no entry function); on a host with no admitted
-/// device `auto` fails closed — both nonzero, never the JIT's silent 0.
+/// A kernel-declaring input takes the default `cpu` device route: the plain
+/// kernel-less host lane would run the exemplar to a silent success, so any
+/// nonzero plain run proves the default engine kept the device route (`PKG001`
+/// no entry function), never a silent 0.
 // The device route and the `corpus/cuda` exemplum are device-lane surface,
 // so the probe compiles out of the public cut with that lane.
 #[test]
