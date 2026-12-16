@@ -1357,26 +1357,37 @@ def verify_tiles_epilogues_and_matmul2d(generated_units: list[tuple[str, str]]):
             s_var("FragLoad", s_obj(("frag", s_num(5)), ("spec", spec_f16), ("from", place_shared("sh16", zero)), ("pitch", pitch8), ("transpose", s_bool(False)))),
             s_var("TileMma", s_obj(("a", s_num(5)), ("b", s_num(5)), ("acc", s_num(4)), ("spec", spec_f16))),
             s_var("FragStore", s_obj(("frag", s_num(4)), ("to", place_buf("out_f16", zero)), ("pitch", pitch8), ("epilogue", s_str("Silu")))),
+            s_var(
+                "If",
+                s_obj(
+                    ("cond", s_var("Compare", s_arr(s_str("Eq"), s_var("ThreadId", s_str("X")), zero))),
+                    ("then_block", s_arr(s_var("FragFill", s_obj(("frag", s_num(6)), ("spec", spec_f32), ("value", expr_const_f32_bits(0)))))),
+                    ("else_block", s_arr(s_var("FragFill", s_obj(("frag", s_num(6)), ("spec", spec_f32), ("value", expr_const_f32_bits(4607182418800017408)))))),
+                ),
+            ),
         ],
     )
     tile_msl = run_plugin("emit", stdin_bytes=make_batch_doc([tile_env])).stdout.decode("utf-8")
     generated_units.append(("tile_gemm", tile_msl))
 
     for snippet in (
-        "uint kir_sg [[simdgroup_index_in_threadgroup]]",
-        "threadgroup float kir_ep_stage[256];",
-        "threadgroup float kir_ep_gate[256];",
         "simdgroup_float8x8 kir_frag0 = make_filled_simdgroup_matrix<float, 8>(",
         "simdgroup_half8x8 kir_frag5;",
         "simdgroup_load(kir_frag2, &sh_sa[0u], static_cast<ulong>(8u));",
-        "simdgroup_load(kir_frag3, &sh_sb[0u], static_cast<ulong>(8u), ulong2(0), true);",
+        "simdgroup_load(kir_frag3, &sh_sb[0u], static_cast<ulong>(8u), ulong2(0, 0), true);",
         "simdgroup_multiply_accumulate(kir_frag0, kir_frag2, kir_frag3, kir_frag0);",
         "simdgroup_store(kir_frag0, &b_out_f32[static_cast<uint>(0u)], static_cast<ulong>(8u));",
-        "simdgroup_barrier(mem_flags::mem_threadgroup);",
+        ".thread_elements()[",
+        ", 0ul);",
         "kir_math_exp(",
-        "half(",
+        "simdgroup_half8x8 ",
+        "half(kir_frag4.thread_elements()[",
     ):
-        assert snippet in tile_msl, f"missing {snippet!r} in tile_gemm MSL"
+        assert snippet in tile_msl, f"missing {snippet!r} in tile_gemm MSL:\n{tile_msl}"
+    assert "kir_ep_stage" not in tile_msl, tile_msl
+    assert "kir_ep_gate" not in tile_msl, tile_msl
+    assert "simdgroup_barrier(" not in tile_msl, tile_msl
+    assert tile_msl.count("simdgroup_float8x8 kir_frag6 =") == 2, tile_msl
 
     # Metal 4 Matmul2d
     mm_stmt = s_var(
@@ -1414,8 +1425,11 @@ def verify_tiles_epilogues_and_matmul2d(generated_units: list[tuple[str, str]]):
     )
     mm_msl = run_plugin("emit", stdin_bytes=make_batch_doc([mm_env])).stdout.decode("utf-8")
     assert "#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>" in mm_msl
-    assert "mpp::tensor_ops::matmul2d_descriptor(32, 32," in mm_msl
+    assert "using namespace mpp::tensor_ops;" in mm_msl
+    assert "matmul2d_descriptor(32, 32, dynamic_extent, false, true, false, matmul2d_descriptor::mode::multiply)" in mm_msl
     assert "execution_simdgroups<4>" in mm_msl
+    assert "get_destination_cooperative_tensor<" in mm_msl
+    assert "_acc.store(" in mm_msl
 
     # Matmul2d refused on Metal 3 target
     mm_bad = build_kernel_envelope(

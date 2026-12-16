@@ -25,8 +25,6 @@ class StageAnalysis {
     let map<string, int> fold_shared_max
     let int fold_index_max
     let list<WbSlot> wb_slots
-    let bool needs_epilogue_stage
-    let bool needs_epilogue_gate
     let bool needs_sg_idx
 }
 
@@ -49,8 +47,6 @@ class TypeChecker {
     mut map<string, int> fold_shared_max
     mut int fold_index_max
     mut list<WbSlot> wb_slots
-    mut bool needs_epilogue_stage
-    mut bool needs_epilogue_gate
     mut bool needs_sg_idx
 
     fn place(int id) → msl_types.ValueType ⇥ protocol.EmitError {
@@ -416,13 +412,6 @@ class TypeChecker {
     }
 
     fn visit_epilogue(body.EpilogueMeta ep) → void ⇥ protocol.EmitError {
-        self.needs_epilogue_stage ← true
-        self.needs_sg_idx ← true
-
-        if ep.kind ≡ "PairedSwiGLU" or ep.kind ≡ "PairedGlu" {
-            self.needs_epilogue_gate ← true
-        }
-
         if ep.place ≽ 0 {
             let _ ? ← self.place(ep.place)
         }
@@ -592,11 +581,11 @@ fn analyze_stage(sexp.Tree tree, msl_bindings.StageSchema schema, body.Body deco
         node_types.append(unknown_type())
     }
 
-    mut _ checker ← TypeChecker { tree ← tree, decoded ← decoded, schema ← schema, determinism ← determinism, wg_x ← wg_x, node_types ← node_types, var_types ← empty, used_scratch ← empty, needs_fault ← false, uses_decimal ← schema.uses_decimal, fold_shared_types ← empty, fold_shared_max ← empty, fold_index_max ← 0, wb_slots ← empty, needs_epilogue_stage ← false, needs_epilogue_gate ← false, needs_sg_idx ← false }
+    mut _ checker ← TypeChecker { tree ← tree, decoded ← decoded, schema ← schema, determinism ← determinism, wg_x ← wg_x, node_types ← node_types, var_types ← empty, used_scratch ← empty, needs_fault ← false, uses_decimal ← schema.uses_decimal, fold_shared_types ← empty, fold_shared_max ← empty, fold_index_max ← 0, wb_slots ← empty, needs_sg_idx ← false }
 
     for from decoded.roots let stmt_id {
         checker.stmt(stmt_id)
     }
 
-    return StageAnalysis { node_types ← checker.node_types, var_types ← checker.var_types, used_scratch ← checker.used_scratch, needs_fault ← checker.needs_fault, uses_decimal ← checker.uses_decimal, fold_shared_types ← checker.fold_shared_types, fold_shared_max ← checker.fold_shared_max, fold_index_max ← checker.fold_index_max, wb_slots ← checker.wb_slots, needs_epilogue_stage ← checker.needs_epilogue_stage, needs_epilogue_gate ← checker.needs_epilogue_gate, needs_sg_idx ← checker.needs_sg_idx }
+    return StageAnalysis { node_types ← checker.node_types, var_types ← checker.var_types, used_scratch ← checker.used_scratch, needs_fault ← checker.needs_fault, uses_decimal ← checker.uses_decimal, fold_shared_types ← checker.fold_shared_types, fold_shared_max ← checker.fold_shared_max, fold_index_max ← checker.fold_index_max, wb_slots ← checker.wb_slots, needs_sg_idx ← checker.needs_sg_idx }
 }

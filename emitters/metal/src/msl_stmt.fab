@@ -131,17 +131,6 @@ fn emit_shared_arrays(mut msl_writer.Emitter em, list<program.ArrayMetadata> sha
     for from em.typing.wb_slots let wb {
         em.line("threadgroup §{ty} kir_wb§{id}[1];"(ty: wb.msl_ty, id: wb.node_id))
     }
-
-    if em.typing.needs_epilogue_stage {
-        let int wg_tot ← when em.ctx.wg_total ≻ 0 then em.ctx.wg_total else 32
-        let int num_sg ← (wg_tot + 31) / 32
-        let int stage_sz ← num_sg * 64
-        em.line("threadgroup float kir_ep_stage[§];"(stage_sz))
-
-        if em.typing.needs_epilogue_gate {
-            em.line("threadgroup float kir_ep_gate[§];"(stage_sz))
-        }
-    }
 }
 
 fn emit_const_privates(mut msl_writer.Emitter em, list<program.ArrayMetadata> privs, string entry_name) → void ⇥ protocol.EmitError {
@@ -450,8 +439,10 @@ fn emit_stmt_list(mut msl_writer.Emitter em, list<int> stmts, int start_idx) →
 
 fn emit_block(mut msl_writer.Emitter em, int block_id) → void ⇥ protocol.EmitError {
     em.depth ← em.depth + 1
+    em.push_frag_scope()
     let body.Node blk ← em.node(block_id)
     emit_stmt_list(mut em, blk.children, 0)
+    em.pop_frag_scope()
     em.depth ← em.depth - 1
 }
 
