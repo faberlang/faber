@@ -6,9 +6,11 @@ diagnostics = ["E1765"]
 
 +++ faber
 import from "norma:fs" let fs
+import from "norma:json" let json_codec
 import from "norma:kir" let kir
 import from "norma:kir/program" let program
-import from "norma:kir/body" let kir_body
+import from "norma:kir/body" let body
+import from "norma:kir/record" let record
 import from "norma:sexp" let sexp
 import from "norma:ir/wire" let wire
 
@@ -48,7 +50,7 @@ fn headers_ok(string source) → bool {
 fn structural_outcome(string source, kir.KirLimits limits) → string {
     do {
         let list<kir.DecodedProgram> decoded ← kir.decode_structural(source ↦ list<b8>, limits)
-        kir.check(decoded, kir_body.Limits { nodes = 100, depth = 32 })
+        kir.check(decoded, body.Limits { nodes = 100, depth = 32 })
         return "ok"
     }
     catch err {
@@ -141,19 +143,17 @@ fn compiler_fixture(string path, list<string> buffers, list<string> accesses, li
     }
     catch err { panic "compiler fixture metadata rejected" }
 
-    # Lowered lane bodies contain Return, deliberately outside the body reader's
-    # current supported subset. Structural checking must refuse, not authorize.
+    # Lowered lane bodies contain Return and now pass full structural checking.
     do {
         let list<kir.DecodedProgram> decoded ← kir.decode_structural(source ↦ list<b8>, limits)
-        kir.check(decoded, kir_body.Limits { nodes = 4096, depth = 128 })
-        panic "unsupported lane body accepted"
+        let list<kir.CheckedProgram> checked ← kir.check(decoded, body.Limits { nodes = 4096, depth = 128 })
+        assert checked.length() ≡ 1
+        let body.Body stage_body ← kir.decode_body(checked[0].value.tree, checked[0].value.stages[0].work.body, body.Limits { nodes = 4096, depth = 128 })
+
+        if path ≡ "fill.kir" { assert kir.stage_has_no_buffer_reads(stage_body) }
+        else { assert ¬ kir.stage_has_no_buffer_reads(stage_body) }
     }
-    catch err {
-        match err {
-            case UnsupportedConstruct let reason { assert reason ≡ "unsupported construct" }
-            case _ { panic "unexpected structural refusal" }
-        }
-    }
+    catch err { panic "compiler fixture structural check failed" }
 }
 
 main {
@@ -189,6 +189,10 @@ main {
     assert ¬ valid(input.replace("\"workgroup\"", "\"unknown\""))
     let string product ← "(object (\"Mul\" (array " + ext + " " + lit + ")))"
     assert valid(input.replace(ext, product))
+    let string capped ← "(object (\"Min\" (array " + div + " (object (\"Literal\" (number 1024))))))"
+    assert valid(input.replace(div, capped))
+    let string rounded ← "(object (\"RoundDown\" (object (\"value\" (object (\"Add\" (array " + ext + " " + lit + ")))) (\"multiple\" " + lit + "))))"
+    assert valid(input.replace(div, rounded))
     assert ¬ valid(input.replace(ext, product.replace("\"Extent\"", "\"Unknown\"")))
     assert ¬ valid(input.replace("\"DivCeil\"", "\"Unknown\""))
     assert ¬ valid(input.replace("(array " + ext + " " + lit + ")", "(array " + ext + ")"))
@@ -247,8 +251,8 @@ main {
     catch err { panic "parameter variants rejected" }
 
     let string stage ← "(object (\"launch\" " + input + ") (\"span\" (string \"Replicate\")) (\"work\" (object (\"Kernel\" (object (\"name\" (string \"k\")) (\"domain\" (string \"Lane\")) (\"params\" (array " + parameter + ")) (\"signature\" (array " + parameter + ")) (\"assumptions\" (array)) (\"private\" (array)) (\"shared\" (array)) (\"body\" (array)))))))"
-    let string body ← "(object (\"name\" (string \"sample\")) (\"target\" (string \"metal\")) (\"tier\" (string \"Default\")) (\"determinism\" (string \"Bounded\")) (\"extent_map\" " + extent_map + ") (\"scratch\" (array)) (\"selection\" (null)) (\"stages\" (array " + stage + ")))"
-    let string single ← envelope(body)
+    let string prog_body ← "(object (\"name\" (string \"sample\")) (\"target\" (string \"metal\")) (\"tier\" (string \"Default\")) (\"determinism\" (string \"Bounded\")) (\"extent_map\" " + extent_map + ") (\"scratch\" (array)) (\"selection\" (null)) (\"stages\" (array " + stage + ")))"
+    let string single ← envelope(prog_body)
     assert headers_ok(kir_fixture())
     assert headers_ok(kir_fixture().replace("4294967295", "18446744073709551615"))
     assert ¬ headers_ok(kir_fixture().replace("4294967295", "18446744073709551616"))
@@ -277,21 +281,24 @@ main {
 
     do {
         let list<kir.DecodedProgram> decoded ← kir.decode_structural(single ↦ list<b8>, limits)
-        let list<kir.CheckedProgram> checked ← kir.check(decoded, kir_body.Limits { nodes = 100, depth = 32 })
+        let list<kir.CheckedProgram> checked ← kir.check(decoded, body.Limits { nodes = 100, depth = 32 })
         assert checked.length() ≡ 1
+        let list<kir.DecodedProgram> native_dec ← kir.decode_structural(kir_fixture() ↦ list<b8>, limits)
+        let list<kir.CheckedProgram> native_chk ← kir.check(native_dec, body.Limits { nodes = 100, depth = 32 })
+        assert native_chk.length() ≡ 1
     }
     catch err { panic "structural check rejected valid program" }
 
     assert ¬ structurally_ok("(kir-programs " + single + " " + single + ")", limits)
     let string use_var ← «(object ("Let" (object ("var" (number 1)) ("value" (object ("Var" (number 0)))))))»
-    assert ¬ structurally_ok(envelope(body.replace("(\"body\" (array))", "(\"body\" (array " + use_var + "))")), limits)
+    assert ¬ structurally_ok(envelope(prog_body.replace("(\"body\" (array))", "(\"body\" (array " + use_var + "))")), limits)
     let string use_buffer ← «(object ("Let" (object ("var" (number 1)) ("value" (object ("ExtentOf" (object ("buffer" (string "missing")) ("axis" (number 0)))))))))»
-    assert ¬ structurally_ok(envelope(body.replace("(\"body\" (array))", "(\"body\" (array " + use_buffer + "))")), limits)
-    assert ¬ structurally_ok(envelope(body.replace("(\"signature\" (array " + parameter + "))", "(\"signature\" (array))")), limits)
-    assert structural_outcome(envelope(body.replace("(\"body\" (array))", "(\"body\" (array " + use_var + "))")), limits) ≡ "reference"
-    assert structural_outcome(envelope(body.replace("(\"body\" (array))", "(\"body\" (array " + use_buffer + "))")), limits) ≡ "reference"
-    assert structural_outcome(envelope(body.replace("(\"signature\" (array " + parameter + "))", "(\"signature\" (array))")), limits) ≡ "reference"
-    assert structural_outcome(envelope(body.replace("(string \"metal\")", "(string \"other\")")), limits) ≡ "reference"
+    assert ¬ structurally_ok(envelope(prog_body.replace("(\"body\" (array))", "(\"body\" (array " + use_buffer + "))")), limits)
+    assert ¬ structurally_ok(envelope(prog_body.replace("(\"signature\" (array " + parameter + "))", "(\"signature\" (array))")), limits)
+    assert structural_outcome(envelope(prog_body.replace("(\"body\" (array))", "(\"body\" (array " + use_var + "))")), limits) ≡ "reference"
+    assert structural_outcome(envelope(prog_body.replace("(\"body\" (array))", "(\"body\" (array " + use_buffer + "))")), limits) ≡ "reference"
+    assert structural_outcome(envelope(prog_body.replace("(\"signature\" (array " + parameter + "))", "(\"signature\" (array))")), limits) ≡ "reference"
+    assert structural_outcome(envelope(prog_body.replace("(string \"metal\")", "(string \"other\")")), limits) ≡ "reference"
     assert structural_outcome("(kir-programs " + single + " " + single + ")", limits) ≡ "reference"
     assert structural_outcome(single + " trailing", limits) ≡ "malformed"
     assert structural_outcome(single.replace("(\"schema\" (number 1))", "(\"schema\" (number 2))"), limits) ≡ "schema"
@@ -310,42 +317,51 @@ main {
     assert structural_outcome(single.replace("(\"schema\" (number 1))", "(\"schema\" (number 1)) (\"schema\" (number 1))"), limits) ≡ "malformed"
     # The entire collection is decoded before checking references: a malformed
     # second member wins over a dangling reference in the first member.
-    let string dangling ← envelope(body.replace("(\"body\" (array))", "(\"body\" (array " + use_var + "))"))
+    let string dangling ← envelope(prog_body.replace("(\"body\" (array))", "(\"body\" (array " + use_var + "))"))
     assert structural_outcome("(kir-programs " + dangling + " " + bad_target_json + ")", limits) ≡ "malformed"
-    let string malformed_nested ← body.replace("(\"body\" (array))", "(\"body\" (array " + use_var + "))").replace("(\"var\" (number 1))", "(\"var\" (number 1)) (\"var\" (number 2))")
+    let string malformed_nested ← prog_body.replace("(\"body\" (array))", "(\"body\" (array " + use_var + "))").replace("(\"var\" (number 1))", "(\"var\" (number 1)) (\"var\" (number 2))")
     assert structural_outcome(envelope(malformed_nested), limits) ≡ "malformed"
     assert structural_outcome("(kir-programs " + single + " " + envelope(malformed_nested) + ")", limits) ≡ "malformed"
     let string reordered ← "(object (\"Buffer\" (object (\"name\" (string \"out\")) (\"elem\" (object (\"Value\" (object (\"Scalar\" (string \"U32\")))))) (\"align\" (string \"Element\")) (\"access\" (string \"Write\")))))"
-    assert structurally_ok(envelope(body.replace("(\"signature\" (array " + parameter + "))", "(\"signature\" (array " + reordered + "))")), limits)
-    let string unsupported_body ← «(object ("Loop" (object ("body" (array)))))»
-    assert structural_outcome(envelope(body.replace("(\"body\" (array))", "(\"body\" (array " + unsupported_body + "))")), limits) ≡ "unsupported"
-    assert structural_outcome(envelope(body.replace("(\"Kernel\"", "(\"Routine\"")), limits) ≡ "unsupported"
+    assert structurally_ok(envelope(prog_body.replace("(\"signature\" (array " + parameter + "))", "(\"signature\" (array " + reordered + "))")), limits)
+    let string loop_body ← «(object ("Loop" (object ("body" (array (string "Break"))))))»
+    assert structural_outcome(envelope(prog_body.replace("(\"body\" (array))", "(\"body\" (array " + loop_body + "))")), limits) ≡ "ok"
+    assert structural_outcome(envelope(prog_body.replace("(\"Kernel\"", "(\"Routine\"")), limits) ≡ "malformed"
     let string declared ← «(object ("Var" (object ("var" (number 0)) ("ty" (object ("Scalar" (string "U32")))))))»
     let string assign ← «(object ("Assign" (object ("var" (number 0)) ("value" (object ("Var" (number 0)))))))»
-    let string valid_body ← body.replace("(\"body\" (array))", "(\"body\" (array " + declared + " " + assign + "))")
+    let string valid_body ← prog_body.replace("(\"body\" (array))", "(\"body\" (array " + declared + " " + assign + "))")
     assert structurally_ok(envelope(valid_body), limits)
     assert ¬ structurally_ok(envelope(valid_body.replace(declared, declared + " " + declared)), limits)
     let string nested ← «(object ("If" (object ("cond" (object ("Const" (object ("Bool" (bool true)))))) ("then_block" (array » + declared + «)) ("else_block" (array)))))»
-    assert ¬ structurally_ok(envelope(body.replace("(\"body\" (array))", "(\"body\" (array " + nested + " " + assign + "))")), limits)
+    assert ¬ structurally_ok(envelope(prog_body.replace("(\"body\" (array))", "(\"body\" (array " + nested + " " + assign + "))")), limits)
     let string let_zero ← use_var.replace("(number 1)", "(number 0)").replace(«(object ("Var" (number 0)))», «(object ("ThreadId" (string "X")))»)
-    assert ¬ structurally_ok(envelope(body.replace("(\"body\" (array))", "(\"body\" (array " + let_zero + " " + assign + "))")), limits)
+    assert ¬ structurally_ok(envelope(prog_body.replace("(\"body\" (array))", "(\"body\" (array " + let_zero + " " + assign + "))")), limits)
     let string shared_scope ← «(object ("If" (object ("cond" (object ("Const" (object ("Bool" (bool true)))))) ("then_block" (array » + declared + «)) ("else_block" (array » + assign + «)))))»
-    assert ¬ structurally_ok(envelope(body.replace("(\"body\" (array))", "(\"body\" (array " + shared_scope + "))")), limits)
+    assert ¬ structurally_ok(envelope(prog_body.replace("(\"body\" (array))", "(\"body\" (array " + shared_scope + "))")), limits)
     let string changed_type ← parameter.replace("U32", "I32")
-    assert ¬ structurally_ok(envelope(body.replace("(\"signature\" (array " + parameter + "))", "(\"signature\" (array " + changed_type + "))")), limits)
+    assert ¬ structurally_ok(envelope(prog_body.replace("(\"signature\" (array " + parameter + "))", "(\"signature\" (array " + changed_type + "))")), limits)
     let string missing_place ← «(object ("Store" (object ("target" (object ("Buffer" (object ("param" (string "missing")) ("index" (object ("ThreadId" (string "X")))))))) ("value" (object ("ThreadId" (string "X")))) ("width" (string "W1")) ("policy" (string "Plain")))))»
-    assert ¬ structurally_ok(envelope(body.replace("(\"body\" (array))", "(\"body\" (array " + missing_place + "))")), limits)
+    assert ¬ structurally_ok(envelope(prog_body.replace("(\"body\" (array))", "(\"body\" (array " + missing_place + "))")), limits)
 
-    assert ¬ headers_ok(envelope(body.replace("\"tier\"", "\"unknown\"")))
-    assert ¬ headers_ok(envelope(body.replace("\"tier\"", "\"name\"")))
-    assert ¬ headers_ok(envelope(body.replace("\"Write\"", "\"Unknown\"")))
-    assert ¬ headers_ok(envelope(body.replace("\"domain\"", "\"name\"")))
-    assert ¬ headers_ok(envelope(body.replace("\"domain\"", "\"unknown\"")))
-    assert ¬ headers_ok(envelope(body.replace("\"workgroup\"", "\"grid\"")))
-    assert ¬ headers_ok("(kir-programs " + single + " " + envelope(body.replace("\"Write\"", "\"Unknown\"")) + ")")
+    # Scoped Fold and For checks + Shared/Private/Scratch place checks.
+    let string for_stmt ← «(object ("For" (object ("var" (number 5)) ("from" (object ("Const" (object ("Int" (object ("ty" (string "U32")) ("value" (string "0")))))))) ("to" (object ("Const" (object ("Int" (object ("ty" (string "U32")) ("value" (string "4")))))))) ("step" (object ("Literal" (number 1)))) ("law" (null)) ("body" (array (object ("Let" (object ("var" (number 6)) ("value" (object ("Var" (number 5))))))))))))»
+    assert structurally_ok(envelope(prog_body.replace("(\"body\" (array))", "(\"body\" (array " + for_stmt + "))")), limits)
+    let string fold_stmt ← «(object ("Fold" (object ("op" (string "Sum")) ("ty" (string "U32")) ("domain" (object ("count" (object ("Literal" (number 4)))) ("index" (number 8)) ("elem" (object ("Var" (number 8)))))) ("scope" (string "Serial")) ("order" (string "Target")) ("result" (number 9)))))»
+    let string use_fold ← «(object ("Let" (object ("var" (number 10)) ("value" (object ("Var" (number 9)))))))»
+    assert structurally_ok(envelope(prog_body.replace("(\"body\" (array))", "(\"body\" (array " + fold_stmt + " " + use_fold + "))")), limits)
+    let string missing_shared ← «(object ("Store" (object ("target" (object ("Shared" (object ("array" (string "no_such_shared")) ("index" (object ("ThreadId" (string "X")))))))) ("value" (object ("ThreadId" (string "X")))) ("width" (string "W1")) ("policy" (string "Plain")))))»
+    assert structural_outcome(envelope(prog_body.replace("(\"body\" (array))", "(\"body\" (array " + missing_shared + "))")), limits) ≡ "reference"
+
+    assert ¬ headers_ok(envelope(prog_body.replace("\"tier\"", "\"unknown\"")))
+    assert ¬ headers_ok(envelope(prog_body.replace("\"tier\"", "\"name\"")))
+    assert ¬ headers_ok(envelope(prog_body.replace("\"Write\"", "\"Unknown\"")))
+    assert ¬ headers_ok(envelope(prog_body.replace("\"domain\"", "\"name\"")))
+    assert ¬ headers_ok(envelope(prog_body.replace("\"domain\"", "\"unknown\"")))
+    assert ¬ headers_ok(envelope(prog_body.replace("\"workgroup\"", "\"grid\"")))
+    assert ¬ headers_ok("(kir-programs " + single + " " + envelope(prog_body.replace("\"Write\"", "\"Unknown\"")) + ")")
     let string scratch ← "(object (\"name\" (string \"temp\")) (\"elem\" (object (\"Scalar\" (string \"U32\")))) (\"len\" (object (\"Literal\" (number 18446744073709551615)))) (\"init\" (string \"Zero\")))"
     let string selection ← "(object (\"Compare\" (object (\"lhs\" " + ext + ") (\"op\" (string \"Ge\")) (\"rhs\" " + lit + "))))"
-    let string metadata ← body.replace("(\"scratch\" (array))", "(\"scratch\" (array " + scratch + "))").replace("(\"selection\" (null))", "(\"selection\" " + selection + ")")
+    let string metadata ← prog_body.replace("(\"scratch\" (array))", "(\"scratch\" (array " + scratch + "))").replace("(\"selection\" (null))", "(\"selection\" " + selection + ")")
 
     do {
         let list<program.Program> result ← kir.decode_programs(envelope(metadata) ↦ list<b8>, limits)
@@ -365,7 +381,7 @@ main {
     assert ¬ headers_ok(envelope(metadata.replace("\"Zero\"", "\"Unknown\"")))
     assert ¬ headers_ok("(kir-programs " + single + " " + envelope(metadata.replace("\"Zero\"", "\"Unknown\"")) + ")")
     let string split ← "(object (\"SplitLanes\" (object (\"range\" (string \"window\")) (\"lanes\" " + ext + ") (\"owned\" (array)) (\"reads\" (array)))))"
-    let string split_body ← body.replace("(\"span\" (string \"Replicate\"))", "(\"span\" " + split + ")")
+    let string split_body ← prog_body.replace("(\"span\" (string \"Replicate\"))", "(\"span\" " + split + ")")
 
     do {
         let list<program.Program> result ← kir.decode_programs(envelope(split_body) ↦ list<b8>, limits)
@@ -376,23 +392,35 @@ main {
     }
     catch err { panic "span metadata rejected" }
 
+    # Typed Routine stage decoding and structural checking.
     let string op ← "(object (\"Gemm\" (object (\"left\" (string \"a\")) (\"right\" (string \"b\")) (\"out\" (string \"c\")) (\"m\" " + lit + ") (\"k\" " + lit + ") (\"n\" " + lit + "))))"
-    let string routine ← "(object (\"Routine\" (object (\"name\" (string \"r\")) (\"params\" (array)) (\"op\" " + op + "))))"
-    let string routine_stage ← "(object (\"launch\" " + input + ") (\"span\" (string \"Replicate\")) (\"work\" " + routine + "))"
-    mut bool unsupported ← false
+    let string param_a ← parameter.replace("\"out\"", "\"a\"").replace("\"Write\"", "\"Read\"")
+    let string param_b ← parameter.replace("\"out\"", "\"b\"").replace("\"Write\"", "\"Read\"")
+    let string param_c ← parameter.replace("\"out\"", "\"c\"")
+    let string routine_empty ← "(object (\"Routine\" (object (\"name\" (string \"r\")) (\"params\" (array)) (\"op\" " + op + "))))"
+    let string routine_full ← "(object (\"Routine\" (object (\"name\" (string \"r\")) (\"params\" (array " + param_a + " " + param_b + " " + param_c + ")) (\"op\" " + op + "))))"
+    let string routine_stage_empty ← "(object (\"launch\" " + input + ") (\"span\" (string \"Replicate\")) (\"work\" " + routine_empty + "))"
+    let string routine_stage_full ← "(object (\"launch\" " + input + ") (\"span\" (string \"Replicate\")) (\"work\" " + routine_full + "))"
 
-    do { kir.decode_programs(envelope(body.replace(stage, routine_stage)) ↦ list<b8>, limits) }
-    catch err {
-        match err {
-            case UnsupportedConstruct let reason { unsupported ← true }
-            case _ { }
-        }
+    do {
+        let list<program.Program> result ← kir.decode_programs(envelope(prog_body.replace(stage, routine_stage_empty)) ↦ list<b8>, limits)
+        assert result.length() ≡ 1
+        assert result[0].stages[0].work.kind ≡ "Routine"
+        assert result[0].stages[0].work.name ≡ "r"
+        assert result[0].stages[0].work.routine_op.kind ≡ "Gemm"
+        assert result[0].stages[0].work.routine_op.left ≡ "a"
+        assert result[0].stages[0].work.routine_op.right ≡ "b"
+        assert result[0].stages[0].work.routine_op.out ≡ "c"
+        let program.MetadataSize rm ← kir.decode_metadata_size(result[0].tree, result[0].stages[0].work.routine_op.m)
+        assert rm.literal ≡ "1"
     }
+    catch err { panic "routine stage decode failed" }
 
-    assert unsupported
+    assert structural_outcome(envelope(prog_body.replace(stage, routine_stage_empty)), limits) ≡ "reference"
+    assert structural_outcome(envelope(prog_body.replace(stage, routine_stage_full)), limits) ≡ "ok"
     let string private_array ← "(object (\"name\" (string \"local\")) (\"elem\" (object (\"Scalar\" (string \"I32\")))) (\"len\" " + lit + ") (\"max_len\" (null)) (\"init\" (array (object (\"Int\" (object (\"ty\" (string \"I32\")) (\"value\" (string \"-1\"))))))))"
     let string shared_array ← "(object (\"name\" (string \"shared\")) (\"elem\" (object (\"Scalar\" (string \"U32\")))) (\"len\" " + lit + ") (\"stride\" (number 4)) (\"max_len\" (number 8)))"
-    let string storage ← body.replace("(\"private\" (array))", "(\"private\" (array " + private_array + "))").replace("(\"shared\" (array))", "(\"shared\" (array " + shared_array + "))")
+    let string storage ← prog_body.replace("(\"private\" (array))", "(\"private\" (array " + private_array + "))").replace("(\"shared\" (array))", "(\"shared\" (array " + shared_array + "))")
 
     do {
         let list<program.Program> result ← kir.decode_programs(envelope(storage) ↦ list<b8>, limits)
@@ -405,7 +433,7 @@ main {
     let string wide_stage ← stage.replace("(\"span\" (string \"Replicate\"))", "(\"wide_buffers\" (array (string \"out\") (string \"input\"))) (\"span\" (string \"Replicate\"))")
 
     do {
-        let list<program.Program> result ← kir.decode_programs(envelope(body.replace(stage, wide_stage)) ↦ list<b8>, limits)
+        let list<program.Program> result ← kir.decode_programs(envelope(prog_body.replace(stage, wide_stage)) ↦ list<b8>, limits)
         assert result[0].stages[0].wide_buffers.length() ≡ 2
         assert result[0].stages[0].wide_buffers[0] ≡ "out"
         assert result[0].stages[0].wide_buffers[1] ≡ "input"
@@ -413,7 +441,7 @@ main {
     catch err { panic "wide buffer metadata rejected" }
 
     let string second_stage ← stage.replace("(\"name\" (string \"k\"))", "(\"name\" (string \"k2\"))")
-    let string two_stages ← body.replace("(array " + stage + ")", "(array " + stage + " " + second_stage + ")")
+    let string two_stages ← prog_body.replace("(array " + stage + ")", "(array " + stage + " " + second_stage + ")")
 
     do {
         let list<program.Program> result ← kir.decode_programs(envelope(two_stages) ↦ list<b8>, limits)
@@ -423,10 +451,43 @@ main {
     }
     catch err { panic "stage order rejected" }
 
-    assert ¬ headers_ok(envelope(body.replace("(array " + stage + ")", "(array)")))
-    assert ¬ headers_ok(envelope(body.replace("(string \"metal\")", "(string \"other\")")))
-    assert ¬ headers_ok(envelope(body.replace(extent_map, extent_map.replace(entry, entry + " " + entry))))
-    assert ¬ headers_ok("(kir-programs " + single + " " + envelope(body.replace("(array " + stage + ")", "(array)")) + ")")
+    assert ¬ headers_ok(envelope(prog_body.replace("(array " + stage + ")", "(array)")))
+    assert ¬ headers_ok(envelope(prog_body.replace("(string \"metal\")", "(string \"other\")")))
+    assert ¬ headers_ok(envelope(prog_body.replace(extent_map, extent_map.replace(entry, entry + " " + entry))))
+    assert ¬ headers_ok("(kir-programs " + single + " " + envelope(prog_body.replace("(array " + stage + ")", "(array)")) + ")")
+
+    # Target-neutral DispatchRecord JSON serialization checks.
+    do {
+        let list<program.Program> progs ← kir.decode_programs(envelope(metadata) ↦ list<b8>, limits)
+        let program.Program p ← progs[0]
+        let record.ConstantsBlock cblock ← record.ConstantsBlock { name = "constants", entries = [record.ConstantEntry { offset = 0, value = record.constant_extent("input", 2) }, record.ConstantEntry { offset = 8, value = record.constant_window("window") }, record.ConstantEntry { offset = 16, value = record.constant_slab_origin("out") }, record.ConstantEntry { offset = 32, value = record.constant_scalar("alpha", "F32") }], size = 40 }
+        let list<record.Binding> binds ← [record.binding_buffer(0, p.stages[0].work.params[0]), record.binding_scratch(1, "temp"), record.binding_constants(2, cblock), record.binding_fault_record(3)]
+        let string encoded ← kir.encode_dispatch_record(p, [record.StageSpec { entry = "sample_k_s0", bindings = binds, no_buffer_reads = true }])
+        do { let json ? ← json_codec.parse(encoded) }
+        catch err { panic "invalid dispatch record json" }
+        assert encoded.contains(«"program":"sample"»)
+        assert encoded.contains(«"target":"metal"»)
+        assert encoded.contains(«"entry":"sample_k_s0"»)
+        assert encoded.contains(«"no_buffer_reads":true»)
+        assert encoded.contains(«"source":"FaultRecord"»)
+        assert encoded.contains(«"Scratch":"temp"»)
+        assert encoded.contains(«"Window":"window"»)
+        assert encoded.contains(«"SlabOrigin":{"buffer":"out"}»)
+        assert encoded.contains(«"Scalar":{"name":"alpha","ty":"F32"}»)
+
+        let list<program.Program> default_sel ← kir.decode_programs(single ↦ list<b8>, limits)
+        let string default_json ← kir.encode_dispatch_record(default_sel[0], [record.StageSpec { entry = "k", bindings = [], no_buffer_reads = false }])
+        assert default_json.contains(«"selection":"Always"»)
+        assert default_json.contains(«"span":"Replicate"»)
+
+        mut bool mismatch_rejected ← false
+
+        do { kir.encode_dispatch_record(p, []) }
+        catch err { mismatch_rejected ← true }
+
+        assert mismatch_rejected
+    }
+    catch err { panic "dispatch record encoding failed" }
 }
 
 +++ text stdout

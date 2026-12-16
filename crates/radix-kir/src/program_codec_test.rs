@@ -318,3 +318,21 @@ fn program_codec_wire_atom_sample() {
         "(array (string \"-170141183460469231731687303715884105728\") (string \"é\\n\\u0001\") (number 9223372036854775808) (number 9221120237041095220) (number 18446744073709551615))"
     );
 }
+
+// This exact JSON sample is produced by `norma:kir/record::encode_json` and
+// must deserialize and round-trip byte-for-byte with `radix_kir::DispatchRecord`.
+#[test]
+fn norma_dispatch_record_json_matches_radix_kir_schema() {
+    let norma_json = r#"{"program":"demo","target":"metal","selection":{"All":[{"Compare":{"lhs":{"Extent":{"buffer":"a","axis":0}},"op":"Ge","rhs":{"Literal":4}}},{"Not":{"Compare":{"lhs":{"Extent":{"buffer":"a","axis":0}},"op":"Eq","rhs":{"Literal":1}}}}]},"stages":[{"entry":"demo_k_0","launch":{"workgroup":[{"Literal":128},{"Literal":1},{"Literal":1}],"grid":[{"Min":[{"DivCeil":[{"Extent":{"buffer":"a","axis":0}},{"Literal":128}]},{"Literal":1024}]},{"Literal":1},{"Literal":1}]},"bindings":[{"slot":0,"source":{"Param":{"Buffer":{"name":"a","elem":{"Packed":{"bits":4,"block":32}},"access":"Read","align":{"Bytes":16}}}}},{"slot":1,"source":{"Param":{"Buffer":{"name":"out","elem":{"Value":{"Scalar":"F32"}},"access":"Write","align":"Element"}}}},{"slot":2,"source":{"Param":{"Scalar":{"name":"cfg","record":{"name":"Params","size":8,"align":4,"fields":[{"name":"x","offset":0,"ty":{"Scalar":"F32"}},{"name":"n","offset":4,"ty":{"Scalar":"U32"}}]}}}}},{"slot":3,"source":{"Scratch":"tmp"}},{"slot":4,"source":{"Constants":{"name":"constants","entries":[{"offset":0,"value":{"Extent":{"buffer":"a","axis":0}}},{"offset":8,"value":{"Window":"win"}},{"offset":16,"value":{"SlabOrigin":{"buffer":"out"}}},{"offset":32,"value":{"Scalar":{"name":"alpha","ty":"F32"}}}],"size":40}}},{"slot":5,"source":"FaultRecord"}],"span":{"SplitWorkgroupsTiled":{"range":"win","workgroups_per_unit":2,"tile":{"rows":8,"columns":16,"stride_bytes":{"Literal":16}},"owned":[{"target":{"Buffer":"out"},"bytes_per_unit":{"Literal":4},"order":"Mirrored","total_bytes":{"Literal":16}}],"reads":[{"target":{"Buffer":"a"},"relative":{"bytes_per_unit":{"Literal":4},"before_bytes":{"Literal":16},"after_bytes":{"Literal":16},"align_rows":8},"absolute":[{"Literal":1},{"Literal":4}]}]}},"wide_buffers":["out"],"no_buffer_reads":true}],"extent_map":{"entries":[{"logical":["a",0],"physical":["a",1]}]},"scratch":[{"name":"tmp","elem":"Decimal128","len":{"Literal":16},"init":"Zero"}]}"#;
+    let decoded: crate::DispatchRecord =
+        serde_json::from_str(norma_json).expect("norma DispatchRecord JSON must deserialize");
+    assert_eq!(decoded.program, "demo");
+    assert_eq!(decoded.target.0, "metal");
+    assert_eq!(decoded.stages.len(), 1);
+    assert_eq!(decoded.stages[0].entry, "demo_k_0");
+    assert_eq!(decoded.stages[0].bindings.len(), 6);
+    assert!(decoded.stages[0].no_buffer_reads);
+    assert_eq!(decoded.stages[0].wide_buffers, vec!["out".to_owned()]);
+    let roundtripped = serde_json::to_string(&decoded).expect("re-serialize DispatchRecord");
+    assert_eq!(roundtripped, norma_json);
+}

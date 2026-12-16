@@ -79,7 +79,12 @@ fn size_node(sexp.Tree tree, int id) → SizeExpr ⇥ wire.WireError {
         buffer ← text(tree, field(tree, payload, "buffer", 2))
         axis ← number(tree, field(tree, payload, "axis", 2), 255)
     }
-    elif kind ≡ "DivCeil" or kind ≡ "Mul" {
+    elif kind ≡ "RoundDown" {
+        fields(tree, payload, ["value", "multiple"])
+        left ← field(tree, payload, "value", 2)
+        right ← field(tree, payload, "multiple", 2)
+    }
+    elif kind ≡ "Add" or kind ≡ "Sub" or kind ≡ "Mul" or kind ≡ "DivCeil" or kind ≡ "Min" or kind ≡ "Max" {
         wire.expect_tag(tree, payload, "array")
         wire.expect_arity(tree, payload, 3)
         left ← wire.child(tree, payload, 1)
@@ -106,7 +111,7 @@ fn size(sexp.Tree tree, int id) → SizeExpr ⇥ wire.WireError {
         seen.put(current, true)
         let SizeExpr item ← size_node(tree, current)
 
-        if item.kind ≡ "DivCeil" or item.kind ≡ "Mul" {
+        if item.left ≽ 0 {
             pending.append(item.left)
             pending.append(item.right)
         }
@@ -470,6 +475,36 @@ fn decode_params(sexp.Tree tree, int id) → list<Param> ⇥ target.TargetError 
 }
 
 @ public
+class RoutineOp {
+    let string kind
+    let string left
+    let string right
+    let string out
+    let int m
+    let int k
+    let int n
+}
+
+fn decode_routine_op(sexp.Tree tree, int id) → RoutineOp ⇥ wire.WireError {
+    let string kind ← variant_name(tree, id)
+    let int p ← variant_payload(tree, id)
+
+    if kind ≢ "Gemm" { throw variant Invalid { reason = "unknown routine op", node = id } }
+
+    fields(tree, p, ["left", "right", "out", "m", "k", "n"])
+    let string left ← text(tree, field(tree, p, "left", 6))
+    let string right ← text(tree, field(tree, p, "right", 6))
+    let string out ← text(tree, field(tree, p, "out", 6))
+    let int m ← field(tree, p, "m", 6)
+    let int k ← field(tree, p, "k", 6)
+    let int n ← field(tree, p, "n", 6)
+    metadata_size(tree, m)
+    metadata_size(tree, k)
+    metadata_size(tree, n)
+    return RoutineOp { kind = kind, left = left, right = right, out = out, m = m, k = k, n = n }
+}
+
+@ public
 class Work {
     let string kind
     let string name
@@ -480,6 +515,7 @@ class Work {
     let list<ArrayMetadata> private_arrays
     let list<ArrayMetadata> shared_arrays
     let int body
+    let RoutineOp routine_op
 }
 
 fn work(sexp.Tree tree, int id) → Work ⇥ wire.WireError {
@@ -493,6 +529,7 @@ fn work(sexp.Tree tree, int id) → Work ⇥ wire.WireError {
     mut list<ArrayMetadata> private_arrays ← []
     mut list<ArrayMetadata> shared_arrays ← []
     mut int body ← -1
+    mut RoutineOp routine_op ← RoutineOp { kind = "", left = "", right = "", out = "", m = -1, k = -1, n = -1 }
 
     if kind ≡ "Kernel" {
         fields(tree, p, ["name", "domain", "params", "signature", "assumptions", "private", "shared", "body"])
@@ -514,10 +551,15 @@ fn work(sexp.Tree tree, int id) → Work ⇥ wire.WireError {
         body ← field(tree, p, "body", 8)
         wire.expect_tag(tree, body, "array")
     }
-    elif kind ≡ "Routine" { throw variant Invalid { reason = "unsupported routine stage", node = id } }
+    elif kind ≡ "Routine" {
+        fields(tree, p, ["name", "params", "op"])
+        name ← text(tree, field(tree, p, "name", 3))
+        parameters ← params(tree, field(tree, p, "params", 3))
+        routine_op ← decode_routine_op(tree, field(tree, p, "op", 3))
+    }
     else { throw variant Invalid { reason = "unknown stage work", node = id } }
 
-    return Work { kind = kind, name = name, domain = domain, params = parameters, signature = signature, assumptions = assumptions, private_arrays = private_arrays, shared_arrays = shared_arrays, body = body }
+    return Work { kind = kind, name = name, domain = domain, params = parameters, signature = signature, assumptions = assumptions, private_arrays = private_arrays, shared_arrays = shared_arrays, body = body, routine_op = routine_op }
 }
 
 # Nested expression and type handles refer to the retained arena and can be
@@ -617,8 +659,6 @@ fn decode_program(sexp.Tree tree, int id, string target_id) → Program ⇥ targ
     catch err {
         match err {
             case Invalid let reason, node {
-                if reason ≡ "unsupported routine stage" { throw variant UnsupportedConstruct { reason = reason } }
-
                 if reason ≡ "target mismatch" { throw variant InvalidReference { reason = reason } }
 
                 throw variant Malformed { reason = "invalid program metadata" }

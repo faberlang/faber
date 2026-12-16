@@ -7,6 +7,7 @@ locale = "en"
 import from "norma:kir/target" let target
 import from "norma:kir/program" public let program
 import from "norma:kir/body" public let body
+import from "norma:kir/record" public let record
 import from "norma:ir/document" let document
 import from "norma:ir/wire" let wire
 import from "norma:sexp" let sexp
@@ -58,6 +59,11 @@ fn decode_metadata_size(sexp.Tree tree, int id) → program.MetadataSize ⇥ tar
 @ public
 fn decode_predicate(sexp.Tree tree, int id) → program.Predicate ⇥ target.TargetError {
     return program.decode_predicate(tree, id)
+}
+
+@ public
+fn encode_dispatch_record(program.Program prog, list<record.StageSpec> stages) → string ⇥ target.TargetError {
+    return record.encode_json(prog, stages)
 }
 
 @ public
@@ -294,39 +300,108 @@ fn contains_var(list<int> vars, int id) → bool {
     return false
 }
 
-fn expression(body.Body decoded, int id, list<int> vars, map<string, bool> buffers) → void ⇥ target.TargetError {
+class StagePlaces {
+    let map<string, bool> buffers
+    let map<string, bool> shared_arrays
+    let map<string, bool> private_arrays
+    let map<string, bool> scratch
+}
+
+fn expression(body.Body decoded, int id, list<int> vars, StagePlaces places) → void ⇥ target.TargetError {
     let body.Node node ← decoded.nodes[id]
 
     if node.kind ≡ "Var" and node.role ≡ "expr" and ¬ contains_var(vars, node.var) {
         throw variant InvalidReference { reason = "undefined variable" }
     }
 
-    if (node.kind ≡ "ExtentOf" or (node.role ≡ "place" and node.kind ≡ "Buffer")) and ¬ buffers.has(node.text) {
+    if (node.kind ≡ "ExtentOf" or (node.role ≡ "place" and node.kind ≡ "Buffer")) and ¬ places.buffers.has(node.text) {
         throw variant InvalidReference { reason = "undefined buffer" }
     }
 
-    for from node.children let child { expression(decoded, child, vars, buffers) }
+    if node.role ≡ "place" and node.kind ≡ "Shared" and ¬ places.shared_arrays.has(node.text) {
+        throw variant InvalidReference { reason = "undefined shared array" }
+    }
+
+    if node.role ≡ "place" and node.kind ≡ "Private" and ¬ places.private_arrays.has(node.text) {
+        throw variant InvalidReference { reason = "undefined private array" }
+    }
+
+    if node.role ≡ "place" and node.kind ≡ "Scratch" and ¬ places.scratch.has(node.text) {
+        throw variant InvalidReference { reason = "undefined scratch buffer" }
+    }
+
+    for from node.children let child { expression(decoded, child, vars, places) }
 }
 
-fn block(body.Body decoded, int id, list<int> inherited, list<int> inherited_mutable, map<string, bool> buffers) → void ⇥ target.TargetError {
-    mut list<int> vars ← []
+fn copy_ints(list<int> source) → list<int> {
+    mut list<int> out ← []
 
-    for from inherited let var { vars.append(var) }
+    for from source let item { out.append(item) }
 
-    mut list<int> mutable_vars ← []
+    return out
+}
 
-    for from inherited_mutable let var { mutable_vars.append(var) }
+fn block(body.Body decoded, int id, list<int> inherited, list<int> inherited_mutable, StagePlaces places) → void ⇥ target.TargetError {
+    mut list<int> vars ← copy_ints(inherited)
+    mut list<int> mutable_vars ← copy_ints(inherited_mutable)
 
     for from decoded.nodes[id].children let stmt_id {
         let body.Node stmt ← decoded.nodes[stmt_id]
 
         if stmt.kind ≡ "If" {
-            expression(decoded, stmt.children[0], vars, buffers)
-            block(decoded, stmt.children[1], vars, mutable_vars, buffers)
-            block(decoded, stmt.children[2], vars, mutable_vars, buffers)
+            expression(decoded, stmt.children[0], vars, places)
+            block(decoded, stmt.children[1], vars, mutable_vars, places)
+            block(decoded, stmt.children[2], vars, mutable_vars, places)
+        }
+        elif stmt.kind ≡ "Loop" {
+            block(decoded, stmt.children[0], vars, mutable_vars, places)
+        }
+        elif stmt.kind ≡ "For" {
+            expression(decoded, stmt.children[0], vars, places)
+            expression(decoded, stmt.children[1], vars, places)
+
+            if contains_var(vars, stmt.var) { throw variant InvalidReference { reason = "duplicate variable" } }
+
+            mut list<int> loop_vars ← copy_ints(vars)
+            loop_vars.append(stmt.var)
+            block(decoded, stmt.children[2], loop_vars, mutable_vars, places)
+        }
+        elif stmt.kind ≡ "Fold" {
+            let body.FoldMeta fold ← decoded.folds[stmt.meta]
+
+            if contains_var(vars, fold.domain_index) { throw variant InvalidReference { reason = "duplicate variable" } }
+
+            mut list<int> domain_vars ← copy_ints(vars)
+            domain_vars.append(fold.domain_index)
+            expression(decoded, stmt.children[0], domain_vars, places)
+
+            if contains_var(vars, fold.result) { throw variant InvalidReference { reason = "duplicate variable" } }
+
+            vars.append(fold.result)
+        }
+        elif stmt.kind ≡ "Scan" {
+            let body.ScanMeta scan ← decoded.scans[stmt.meta]
+
+            if contains_var(vars, scan.domain_index) { throw variant InvalidReference { reason = "duplicate variable" } }
+
+            mut list<int> domain_vars ← copy_ints(vars)
+            domain_vars.append(scan.domain_index)
+            expression(decoded, stmt.children[0], domain_vars, places)
+            expression(decoded, stmt.children[1], domain_vars, places)
+        }
+        elif stmt.kind ≡ "Atomic" {
+            for from stmt.children let child { expression(decoded, child, vars, places) }
+
+            let body.AtomicMeta atomic ← decoded.atomics[stmt.meta]
+
+            if atomic.has_result {
+                if contains_var(vars, atomic.result) { throw variant InvalidReference { reason = "duplicate variable" } }
+
+                vars.append(atomic.result)
+            }
         }
         else {
-            for from stmt.children let child { expression(decoded, child, vars, buffers) }
+            for from stmt.children let child { expression(decoded, child, vars, places) }
 
             if stmt.kind ≡ "Assign" and ¬ contains_var(vars, stmt.var) {
                 throw variant InvalidReference { reason = "undefined variable" }
@@ -345,6 +420,23 @@ fn block(body.Body decoded, int id, list<int> inherited, list<int> inherited_mut
     }
 }
 
+# True only when a decoded kernel body proves it performs no buffer reads.
+# Matches `radix_kir::record::stage_has_no_buffer_reads`.
+@ public
+fn stage_has_no_buffer_reads(body.Body decoded) → bool {
+    for from decoded.nodes let node {
+        if node.role ≡ "stmt" and (node.kind ≡ "Atomic" or node.kind ≡ "FragLoad" or node.kind ≡ "Fold" or node.kind ≡ "Scan") {
+            return false
+        }
+
+        if node.role ≡ "expr" and (node.kind ≡ "Load" or node.kind ≡ "PackedLoad") {
+            return false
+        }
+    }
+
+    return true
+}
+
 # All members are checked before any checked collection is returned.
 @ public
 fn check(list<DecodedProgram> input, body.Limits limits) → list<CheckedProgram> ⇥ target.TargetError {
@@ -358,56 +450,91 @@ fn check(list<DecodedProgram> input, body.Limits limits) → list<CheckedProgram
     mut list<CheckedProgram> result ← []
 
     for from input let item {
+        mut map<string, bool> scratch_names ← empty
+
+        for from item.value.scratch let entry { scratch_names.put(entry.name, true) }
+
         for from item.value.stages let stage {
             if names.has(stage.work.name) { throw variant InvalidReference { reason = "duplicate kernel entry" } }
 
             names.put(stage.work.name, true)
-
-            if stage.work.params.length() ≢ stage.work.signature.length() { throw variant InvalidReference { reason = "parameter signature mismatch" } }
-
             mut map<string, bool> buffers ← empty
 
-            for range 0 ‥ stage.work.params.length() let i {
-                let program.Param a ← stage.work.params[i]
-                let program.Param b ← stage.work.signature[i]
+            if stage.work.kind ≡ "Routine" {
+                for from stage.work.params let param {
+                    if param.kind ≡ "Buffer" {
+                        if buffers.has(param.name) { throw variant InvalidReference { reason = "duplicate buffer" } }
 
-                if a.kind ≢ b.kind or a.name ≢ b.name or a.buffer ≢ b.buffer or a.axis ≢ b.axis or a.access ≢ b.access or a.align ≢ b.align or a.align_bytes ≢ b.align_bytes {
-                    throw variant InvalidReference { reason = "parameter signature mismatch" }
+                        buffers.put(param.name, true)
+                    }
                 }
 
-                if a.kind ≡ "Buffer" {
-                    let bool same ← same_element(item.value.tree, a.type_node, b.type_node)
-
-                    if ¬ same { throw variant InvalidReference { reason = "parameter signature mismatch" } }
+                for from stage.work.params let param {
+                    if (param.kind ≡ "Extent" or param.kind ≡ "SlabOrigin") and ¬ buffers.has(param.buffer) {
+                        throw variant InvalidReference { reason = "undefined parameter buffer" }
+                    }
                 }
 
-                if a.kind ≡ "Scalar" {
-                    let bool same ← same_type(item.value.tree, a.type_node, b.type_node)
-
-                    if ¬ same { throw variant InvalidReference { reason = "parameter signature mismatch" } }
-                }
-
-                if a.slots.length() ≢ b.slots.length() { throw variant InvalidReference { reason = "parameter signature mismatch" } }
-
-                for range 0 ‥ a.slots.length() let j {
-                    if a.slots[j].kind ≢ b.slots[j].kind or a.slots[j].name ≢ b.slots[j].name { throw variant InvalidReference { reason = "parameter signature mismatch" } }
-                }
-
-                if a.kind ≡ "Buffer" {
-                    if buffers.has(a.name) { throw variant InvalidReference { reason = "duplicate buffer" } }
-
-                    buffers.put(a.name, true)
+                if stage.work.routine_op.kind ≡ "Gemm" {
+                    if ¬ buffers.has(stage.work.routine_op.left) or ¬ buffers.has(stage.work.routine_op.right) or ¬ buffers.has(stage.work.routine_op.out) {
+                        throw variant InvalidReference { reason = "undefined routine buffer" }
+                    }
                 }
             }
+            else {
+                if stage.work.params.length() ≢ stage.work.signature.length() { throw variant InvalidReference { reason = "parameter signature mismatch" } }
 
-            for from stage.work.params let param {
-                if (param.kind ≡ "Extent" or param.kind ≡ "SlabOrigin") and ¬ buffers.has(param.buffer) {
-                    throw variant InvalidReference { reason = "undefined parameter buffer" }
+                for range 0 ‥ stage.work.params.length() let i {
+                    let program.Param a ← stage.work.params[i]
+                    let program.Param b ← stage.work.signature[i]
+
+                    if a.kind ≢ b.kind or a.name ≢ b.name or a.buffer ≢ b.buffer or a.axis ≢ b.axis or a.access ≢ b.access or a.align ≢ b.align or a.align_bytes ≢ b.align_bytes {
+                        throw variant InvalidReference { reason = "parameter signature mismatch" }
+                    }
+
+                    if a.kind ≡ "Buffer" {
+                        let bool same ← same_element(item.value.tree, a.type_node, b.type_node)
+
+                        if ¬ same { throw variant InvalidReference { reason = "parameter signature mismatch" } }
+                    }
+
+                    if a.kind ≡ "Scalar" {
+                        let bool same ← same_type(item.value.tree, a.type_node, b.type_node)
+
+                        if ¬ same { throw variant InvalidReference { reason = "parameter signature mismatch" } }
+                    }
+
+                    if a.slots.length() ≢ b.slots.length() { throw variant InvalidReference { reason = "parameter signature mismatch" } }
+
+                    for range 0 ‥ a.slots.length() let j {
+                        if a.slots[j].kind ≢ b.slots[j].kind or a.slots[j].name ≢ b.slots[j].name { throw variant InvalidReference { reason = "parameter signature mismatch" } }
+                    }
+
+                    if a.kind ≡ "Buffer" {
+                        if buffers.has(a.name) { throw variant InvalidReference { reason = "duplicate buffer" } }
+
+                        buffers.put(a.name, true)
+                    }
                 }
-            }
 
-            let body.Body decoded ← body.decode(item.value.tree, stage.work.body, limits)
-            block(decoded, 0, [], [], buffers)
+                for from stage.work.params let param {
+                    if (param.kind ≡ "Extent" or param.kind ≡ "SlabOrigin") and ¬ buffers.has(param.buffer) {
+                        throw variant InvalidReference { reason = "undefined parameter buffer" }
+                    }
+                }
+
+                mut map<string, bool> shared_arrays ← empty
+
+                for from stage.work.shared_arrays let arr { shared_arrays.put(arr.name, true) }
+
+                mut map<string, bool> private_arrays ← empty
+
+                for from stage.work.private_arrays let arr { private_arrays.put(arr.name, true) }
+
+                let StagePlaces places ← StagePlaces { buffers = buffers, shared_arrays = shared_arrays, private_arrays = private_arrays, scratch = scratch_names }
+                let body.Body decoded ← body.decode(item.value.tree, stage.work.body, limits)
+                block(decoded, 0, [], [], places)
+            }
         }
 
         result.append(CheckedProgram { value = item.value })

@@ -144,13 +144,17 @@ main {
 
     let string record_type ← «(object ("Record" (object ("name" (string "R")) ("size" (number 0)) ("align" (number 1)) ("fields" (array)))))»
     let string record_decl ← declaration.replace(«(object ("Scalar" (string "I32")))», record_type)
-    assert classify("(array " + record_decl + ")", 20, 10) ≡ "unsupported"
+    assert classify("(array " + record_decl + ")", 20, 10) ≡ "ok"
     assert classify("(array " + record_decl.replace(«("size" (number 0))», "") + ")", 20, 10) ≡ "malformed"
     let string nested_record ← record_type.replace(«("fields" (array))», «("fields" (array (object ("name" (string "f")) ("offset" (number 0)) ("ty" » + record_type + «))))»)
     let string nested_decl ← declaration.replace(«(object ("Scalar" (string "I32")))», nested_record)
-    assert classify("(array " + nested_decl + ")", 20, 10) ≡ "unsupported"
+    assert classify("(array " + nested_decl + ")", 20, 10) ≡ "ok"
     assert classify("(array " + nested_decl + ")", 3, 10) ≡ "limit"
     assert classify("(array " + nested_decl + ")", 20, 2) ≡ "limit"
+    let string dec128_decl ← declaration.replace(«(object ("Scalar" (string "I32")))», «(string "Decimal128")»)
+    assert classify("(array " + dec128_decl + ")", 20, 10) ≡ "ok"
+    assert classify("(array " + binding(flt.replace(«(string "F64")», «(string "F16")»)) + ")", 20, 10) ≡ "ok"
+    assert classify("(array " + binding(flt.replace(«(string "F64")», «(string "Bf16")»)) + ")", 20, 10) ≡ "ok"
     let string float_zero ← flt.replace("18446744073709551615", "9223372036854775808")
     let string float_nan ← flt.replace("18446744073709551615", "9221120237041090629")
     let sexp.Tree bits_tree ← parse("(array " + binding(float_zero) + " " + binding(float_nan) + ")")
@@ -197,141 +201,145 @@ main {
     let string bool_const ← «(object ("Const" (object ("Bool" (bool true)))))»
     assert classify("(array " + binding(bool_const) + ")", 20, 10) ≡ "ok"
     assert classify_quoted("(array " + binding(bool_const.replace("(bool true)", "(bool |true|)")) + ")") ≡ "malformed"
-    assert classify(«(array (string "Break"))», 20, 10) ≡ "unsupported"
-    assert classify("(array " + binding(«(object ("ScalarOf" (string "x")))») + ")", 20, 10) ≡ "unsupported"
+    assert classify(«(array (string "Break"))», 20, 10) ≡ "ok"
+    assert classify(«(array (string "Return") (string "Barrier"))», 20, 10) ≡ "ok"
+    assert classify("(array " + binding(«(string "SubgroupLane")») + " " + binding(«(string "SubgroupWidth")») + ")", 20, 10) ≡ "ok"
+    assert classify("(array " + binding(«(object ("ScalarOf" (string "x")))») + ")", 20, 10) ≡ "ok"
+    assert classify("(array " + binding(«(object ("RangeOf" (string "win")))») + " " + binding(«(object ("SlabOriginOf" (string "src")))») + ")", 20, 10) ≡ "ok"
+    assert classify("(array " + binding(«(object ("GroupSize" (string "X")))») + ")", 20, 10) ≡ "ok"
     let string loop_stmt ← «(object ("Loop" (object ("body" (array)))))»
-    assert classify("(array " + loop_stmt + ")", 20, 10) ≡ "unsupported"
+    assert classify("(array " + loop_stmt + ")", 20, 10) ≡ "ok"
     assert classify("(array " + loop_stmt.replace(«("body" (array))», "") + ")", 20, 10) ≡ "malformed"
     assert classify("(array " + loop_stmt.replace(«("body" (array))», «("body" (null))») + ")", 20, 10) ≡ "malformed"
     let string nested_loop ← loop_stmt.replace(«("body" (array))», «("body" (array » + binding(integer) + «))»)
-    assert classify("(array " + nested_loop + ")", 20, 10) ≡ "unsupported"
+    assert classify("(array " + nested_loop + ")", 20, 10) ≡ "ok"
     assert classify("(array " + nested_loop.replace(«("var" (number 0))», "") + ")", 20, 10) ≡ "malformed"
     assert classify("(array " + nested_loop + ")", 4, 10) ≡ "limit"
     assert classify("(array " + nested_loop + ")", 20, 3) ≡ "limit"
     let string fence ← «(object ("Fence" (object ("scope" (string "Device")) ("order" (string "Acquire")))))»
-    assert classify("(array " + fence + ")", 20, 10) ≡ "unsupported"
+    assert classify("(array " + fence + ")", 20, 10) ≡ "ok"
     assert classify("(array " + fence.replace(«(string "Acquire")», «(string "Invalid")») + ")", 20, 10) ≡ "malformed"
     let string spec ← «(object ("elem" (string "F32")) ("shape" (object ("m" (number 8)) ("n" (number 8)) ("k" (number 8)))))»
     let string frag ← «(object ("FragFill" (object ("frag" (number 0)) ("spec" » + spec + «) ("value" » + flt + «))))»
-    assert classify("(array " + frag + ")", 20, 10) ≡ "unsupported"
+    assert classify("(array " + frag + ")", 20, 10) ≡ "ok"
     assert classify("(array " + frag.replace(«("m" (number 8))», "") + ")", 20, 10) ≡ "malformed"
     let string tile_mma ← «(object ("TileMma" (object ("spec" » + spec + «) ("a" (number 0)) ("b" (number 1)) ("acc" (number 2)))))»
-    assert classify("(array " + tile_mma + ")", 20, 10) ≡ "unsupported"
-    assert classify("(array " + tile_mma + ")", 2, 10) ≡ "limit"
-    assert classify("(array " + tile_mma + ")", 20, 1) ≡ "limit"
+    assert classify("(array " + tile_mma + ")", 20, 10) ≡ "ok"
+    assert classify("(array " + tile_mma + ")", 1, 10) ≡ "limit"
+    assert classify("(array " + tile_mma + ")", 20, 0) ≡ "limit"
     let string fault ← «(object ("Fault" (object ("code" (number 1)) ("detail" (null)))))»
-    assert classify("(array " + fault + ")", 20, 10) ≡ "unsupported"
+    assert classify("(array " + fault + ")", 20, 10) ≡ "ok"
     assert classify("(array " + fault.replace(«("detail" (null))», «("detail" (number 1))») + ")", 20, 10) ≡ "malformed"
     assert classify("(array " + fault.replace(«("code" (number 1))», "") + ")", 20, 10) ≡ "malformed"
     assert classify("(array " + fault.replace(«("detail" (null))», «("detail" (null)) ("extra" (null))») + ")", 20, 10) ≡ "malformed"
     let string size ← «(object ("Literal" (number 4)))»
     let string loop_for ← «(object ("For" (object ("var" (number 0)) ("from" » + var + «) ("to" » + var + «) ("step" » + size + «) ("law" (null)) ("body" (array)))))»
-    assert classify("(array " + loop_for + ")", 50, 20) ≡ "unsupported"
+    assert classify("(array " + loop_for + ")", 50, 20) ≡ "ok"
     assert classify("(array " + loop_for.replace(size, «(number 1)») + ")", 50, 20) ≡ "malformed"
     let string compound_size ← «(object ("RoundDown" (object ("value" (object ("Add" (array » + size + " " + size + «)))) ("multiple" » + size + «))))»
-    assert classify("(array " + loop_for.replace(size, compound_size) + ")", 50, 20) ≡ "unsupported"
+    assert classify("(array " + loop_for.replace(size, compound_size) + ")", 50, 20) ≡ "ok"
     assert classify("(array " + loop_for.replace(size, compound_size) + ")", 5, 20) ≡ "limit"
     assert classify("(array " + loop_for.replace(size, compound_size) + ")", 50, 3) ≡ "limit"
     assert classify("(array " + loop_for.replace(size, compound_size.replace(«("multiple" » + size + «)», "")) + ")", 50, 20) ≡ "malformed"
     assert classify("(array " + loop_for + ")", 4, 20) ≡ "limit"
     let string domain ← «(object ("count" » + size + «) ("index" (number 0)) ("elem" » + var + «))»
     let string fold ← «(object ("Fold" (object ("op" (string "Sum")) ("ty" (string "F32")) ("domain" » + domain + «) ("scope" (string "Serial")) ("order" (string "Target")) ("result" (number 0)))))»
-    assert classify("(array " + fold + ")", 50, 20) ≡ "unsupported"
+    assert classify("(array " + fold + ")", 50, 20) ≡ "ok"
     assert classify("(array " + fold.replace(size, «(string "Bogus")») + ")", 50, 20) ≡ "malformed"
     assert classify("(array " + fold.replace(«(string "Target")», «(string "Bogus")») + ")", 50, 20) ≡ "malformed"
     let string defined_order ← «(object ("Defined" (object ("partials" (number 4)) ("tree" (null)) ("grid" (object ("partials" » + size + «) ("combine" (string "Halving")))))))»
-    assert classify("(array " + fold.replace(«(string "Target")», defined_order) + ")", 50, 20) ≡ "unsupported"
+    assert classify("(array " + fold.replace(«(string "Target")», defined_order) + ")", 50, 20) ≡ "ok"
     assert classify("(array " + fold.replace(«(string "Target")», defined_order.replace(«(string "Halving")», «(string "Bogus")»)) + ")", 50, 20) ≡ "malformed"
     assert classify("(array " + fold + ")", 2, 20) ≡ "limit"
     assert classify("(array " + fold + ")", 50, 1) ≡ "limit"
     let string scan_order ← «(object ("Blocked" (object ("block" » + size + «) ("carry_order" (string "Ascending")))))»
     let string scan ← «(object ("Scan" (object ("op" (string "Sum")) ("total" (string "Inclusive")) ("domain" » + domain + «) ("order" » + scan_order + «) ("output" » + place + «))))»
-    assert classify("(array " + scan + ")", 50, 20) ≡ "unsupported"
+    assert classify("(array " + scan + ")", 50, 20) ≡ "ok"
     assert classify("(array " + scan.replace(scan_order, «(number 1)») + ")", 50, 20) ≡ "malformed"
     assert classify("(array " + scan.replace(domain, domain.replace(size, «(number 1)»)) + ")", 50, 20) ≡ "malformed"
     let string two_level ← «(object ("TwoLevel" (object ("block" » + size + «) ("group" » + size + «) ("carry_order" (string "Halving")))))»
-    assert classify("(array " + scan.replace(scan_order, two_level) + ")", 50, 20) ≡ "unsupported"
+    assert classify("(array " + scan.replace(scan_order, two_level) + ")", 50, 20) ≡ "ok"
     assert classify("(array " + scan + ")", 4, 20) ≡ "limit"
     assert classify("(array " + scan + ")", 50, 2) ≡ "limit"
     # Each five-node size fits alone; their aggregate must share the statement budget.
     let string large_fold ← fold.replace(«(string "Target")», defined_order).replace(size, compound_size)
     assert classify("(array " + large_fold + ")", 11, 20) ≡ "limit"
-    assert classify("(array " + large_fold + ")", 12, 20) ≡ "unsupported"
+    assert classify("(array " + large_fold + ")", 12, 20) ≡ "ok"
     let string large_blocked ← scan.replace(size, compound_size)
     assert classify("(array " + large_blocked + ")", 11, 20) ≡ "limit"
-    assert classify("(array " + large_blocked + ")", 12, 20) ≡ "unsupported"
+    assert classify("(array " + large_blocked + ")", 12, 20) ≡ "ok"
     let string large_two_level ← scan.replace(scan_order, two_level).replace(size, compound_size)
     assert classify("(array " + large_two_level + ")", 11, 20) ≡ "limit"
     assert classify("(array " + large_two_level + ")", 16, 20) ≡ "limit"
-    assert classify("(array " + large_two_level + ")", 17, 20) ≡ "unsupported"
+    assert classify("(array " + large_two_level + ")", 17, 20) ≡ "ok"
     let string frag_store ← «(object ("FragStore" (object ("frag" (number 0)) ("to" » + place + «) ("pitch" » + var + «) ("epilogue" (null)))))»
-    assert classify("(array " + frag_store + ")", 50, 20) ≡ "unsupported"
+    assert classify("(array " + frag_store + ")", 50, 20) ≡ "ok"
     assert classify("(array " + frag_store.replace(«(null)», «(number 1)») + ")", 50, 20) ≡ "malformed"
     assert classify("(array " + frag_store.replace(«(null)», «(string "Bogus")») + ")", 50, 20) ≡ "malformed"
     let string epilogue ← «(object ("ScaledResidual" (object ("residual" » + place + «) ("scale" » + var + «))))»
-    assert classify("(array " + frag_store.replace(«(null)», epilogue) + ")", 50, 20) ≡ "unsupported"
+    assert classify("(array " + frag_store.replace(«(null)», epilogue) + ")", 50, 20) ≡ "ok"
     assert classify("(array " + frag_store.replace(«(null)», epilogue.replace(«("scale" » + var + «)», "")) + ")", 50, 20) ≡ "malformed"
     assert classify("(array " + frag_store.replace(«(null)», epilogue) + ")", 7, 20) ≡ "limit"
     let string bias_epilogue ← «(object ("Bias" (object ("place" » + place + «))))»
     let string paired_epilogue ← «(object ("PairedGlu" (object ("gate" (number 1)) ("bias_a" » + place + «) ("bias_b" (null)))))»
-    assert classify("(array " + frag_store.replace(«(null)», «(string "Silu")») + ")", 50, 20) ≡ "unsupported"
-    assert classify("(array " + frag_store.replace(«(null)», bias_epilogue) + ")", 50, 20) ≡ "unsupported"
-    assert classify("(array " + frag_store.replace(«(null)», paired_epilogue) + ")", 50, 20) ≡ "unsupported"
+    assert classify("(array " + frag_store.replace(«(null)», «(string "Silu")») + ")", 50, 20) ≡ "ok"
+    assert classify("(array " + frag_store.replace(«(null)», bias_epilogue) + ")", 50, 20) ≡ "ok"
+    assert classify("(array " + frag_store.replace(«(null)», paired_epilogue) + ")", 50, 20) ≡ "ok"
     assert classify("(array " + frag_store.replace(«(null)», paired_epilogue.replace(«("gate" (number 1))», "")) + ")", 50, 20) ≡ "malformed"
     let string record ← «(object ("Var" (object ("var" (number 0)) ("ty" (object ("Record" (object ("name" (string "r")) ("size" (number 4)) ("align" (number 4)) ("fields" (array (object ("name" (string "x")) ("offset" (number 0)) ("ty" (object ("Scalar" (string "F32"))))))))))))))»
-    assert classify("(array " + record + ")", 50, 20) ≡ "unsupported"
+    assert classify("(array " + record + ")", 50, 20) ≡ "ok"
     assert classify("(array " + record.replace(«("offset" (number 0))», "") + ")", 50, 20) ≡ "malformed"
     assert classify("(array " + record.replace(«(string "F32")», «(string "Bogus")») + ")", 50, 20) ≡ "malformed"
     let string extract ← «(object ("Extract" (object ("vector" » + var + «) ("lane" (number 0)))))»
-    assert classify("(array " + binding(extract) + ")", 50, 20) ≡ "unsupported"
+    assert classify("(array " + binding(extract) + ")", 50, 20) ≡ "ok"
     assert classify("(array " + binding(extract.replace(«("lane" (number 0))», "")) + ")", 50, 20) ≡ "malformed"
     assert classify("(array " + binding(extract.replace(«("vector" » + var + «)», «("vector" (null))»)) + ")", 50, 20) ≡ "malformed"
     assert classify("(array " + binding(extract.replace(«("vector" » + var + «)», «("vector" (object ("Bogus" (null))))»)) + ")", 50, 20) ≡ "malformed"
     assert classify("(array " + binding(extract.replace(«("lane" (number 0))», «("lane" (number 256))»)) + ")", 50, 20) ≡ "malformed"
     let string field_of ← «(object ("FieldOf" (object ("param" (string "p")) ("field" (string "f")))))»
-    assert classify("(array " + binding(field_of) + ")", 20, 10) ≡ "unsupported"
+    assert classify("(array " + binding(field_of) + ")", 20, 10) ≡ "ok"
     assert classify("(array " + binding(field_of.replace(«("field" (string "f"))», "")) + ")", 20, 10) ≡ "malformed"
     let string shared ← «(object ("Shared" (object ("array" (string "tmp")) ("index" » + tid + «))))»
-    assert classify("(array " + copy_store.replace(place, shared) + ")", 50, 20) ≡ "unsupported"
+    assert classify("(array " + copy_store.replace(place, shared) + ")", 50, 20) ≡ "ok"
     assert classify("(array " + copy_store.replace(place, shared.replace(«("array" (string "tmp"))», "")) + ")", 50, 20) ≡ "malformed"
     assert classify("(array " + binding(«(object ("ScalarOf" (number 1)))») + ")", 20, 10) ≡ "malformed"
     let string unary ← «(object ("Unary" (array (string "Neg") » + var + «)))»
-    assert classify("(array " + binding(unary) + ")", 20, 10) ≡ "unsupported"
+    assert classify("(array " + binding(unary) + ")", 20, 10) ≡ "ok"
     assert classify("(array " + binding(unary.replace(«(string "Neg")», «(string "Bad")»)) + ")", 20, 10) ≡ "malformed"
     let string packed ← load.replace(«"Load"», «"PackedLoad"»)
-    assert classify("(array " + binding(packed) + ")", 20, 10) ≡ "unsupported"
+    assert classify("(array " + binding(packed) + ")", 20, 10) ≡ "ok"
     assert classify("(array " + binding(packed.replace(«("align" (string "Element"))», "")) + ")", 20, 10) ≡ "malformed"
     assert classify("(array " + binding(packed) + ")", 4, 20) ≡ "limit"
     assert classify("(array " + binding(packed) + ")", 20, 3) ≡ "limit"
     let string word ← «(object ("Word" (object ("op" (string "Add")) ("carrier" (string "U32")) ("a" » + var + «) ("b" » + var + «))))»
     let string intdot ← «(object ("IntDot" (object ("a" » + var + «) ("b" » + var + «) ("acc" » + var + «) ("a_signed" (bool true)) ("b_signed" (bool false)))))»
-    assert classify("(array " + binding(word) + ")", 20, 10) ≡ "unsupported"
+    assert classify("(array " + binding(word) + ")", 20, 10) ≡ "ok"
     assert classify("(array " + binding(word) + ")", 4, 10) ≡ "limit"
     assert classify("(array " + binding(word) + ")", 20, 2) ≡ "limit"
-    assert classify("(array " + binding(intdot) + ")", 20, 10) ≡ "unsupported"
+    assert classify("(array " + binding(intdot) + ")", 20, 10) ≡ "ok"
     assert classify_quoted("(array " + binding(intdot.replace("(bool true)", "(bool |true|)")) + ")") ≡ "malformed"
     assert classify("(array " + binding(intdot) + ")", 5, 10) ≡ "limit"
     assert classify("(array " + binding(intdot) + ")", 20, 2) ≡ "limit"
     let string cast ← «(object ("Bitcast" (object ("value" » + var + «) ("to" (string "U32")))))»
-    assert classify("(array " + binding(cast) + ")", 20, 10) ≡ "unsupported"
+    assert classify("(array " + binding(cast) + ")", 20, 10) ≡ "ok"
     assert classify("(array " + binding(cast.replace(«(string "U32")», «(string "Bad")»)) + ")", 20, 10) ≡ "malformed"
     let string math ← «(object ("Math" (object ("func" (string "Sqrt")) ("args" (array » + var + «)))))»
-    assert classify("(array " + binding(math) + ")", 20, 10) ≡ "unsupported"
+    assert classify("(array " + binding(math) + ")", 20, 10) ≡ "ok"
     assert classify("(array " + binding(math) + ")", 2, 10) ≡ "limit"
     assert classify("(array " + binding(math) + ")", 20, 2) ≡ "limit"
     assert classify("(array " + binding(math.replace(«("args" (array » + var + «))», "")) + ")", 20, 10) ≡ "malformed"
     let string shuffle ← «(object ("SubgroupShuffle" (object ("value" » + var + «) ("src_lane" » + tid + «))))»
-    assert classify("(array " + binding(shuffle) + ")", 20, 10) ≡ "unsupported"
+    assert classify("(array " + binding(shuffle) + ")", 20, 10) ≡ "ok"
     assert classify("(array " + binding(shuffle.replace(«("src_lane" » + tid + «)», "")) + ")", 20, 10) ≡ "malformed"
     let string decimal ← «(object ("Decimal" (object ("op" (string "Neg")) ("args" (array » + var + «)))))»
-    assert classify("(array " + binding(decimal) + ")", 20, 10) ≡ "unsupported"
+    assert classify("(array " + binding(decimal) + ")", 20, 10) ≡ "ok"
     assert classify("(array " + binding(decimal) + ")", 20, 2) ≡ "limit"
     let string pack ← «(object ("Pack" (object ("lanes" (array » + var + «)))))»
-    assert classify("(array " + binding(pack) + ")", 20, 10) ≡ "unsupported"
+    assert classify("(array " + binding(pack) + ")", 20, 10) ≡ "ok"
     assert classify("(array " + binding(pack) + ")", 20, 2) ≡ "limit"
     assert classify("(array " + binding(decimal.replace(«(string "Neg")», «(string "Nope")»)) + ")", 20, 10) ≡ "malformed"
     let string select ← «(object ("Select" (object ("cond" » + compare + «) ("then" » + var + «) ("otherwise" » + var + «))))»
-    assert classify("(array " + binding(select) + ")", 50, 20) ≡ "unsupported"
+    assert classify("(array " + binding(select) + ")", 50, 20) ≡ "ok"
     assert classify("(array " + binding(select) + ")", 50, 2) ≡ "limit"
     assert classify("(array " + binding(select) + ")", 5, 20) ≡ "limit"
     let string otherwise_field ← «("otherwise" » + var + «)»
@@ -339,6 +347,49 @@ main {
     assert classify("(array " + binding(select.replace(otherwise_field, otherwise_field + « ("extra" (null))»)) + ")", 50, 20) ≡ "malformed"
     assert classify("(array " + binding(select.replace(otherwise_field, «("then" » + var + «)»)) + ")", 50, 20) ≡ "malformed"
     assert classify(«(array (object ("Unknown" (null))))», 20, 10) ≡ "malformed"
+
+    # Verify decoded side-table metadata and `stage_has_no_buffer_reads`.
+    do {
+        let sexp.Tree fold_tree ← parse("(array " + fold.replace(«(string "Target")», defined_order) + ")")
+        let body.Body fold_body ← kir.decode_body(fold_tree, fold_tree.root, body.Limits { nodes = 50, depth = 20 })
+        let body.Node fold_node ← fold_body.nodes[fold_body.roots[0]]
+        assert fold_node.kind ≡ "Fold" and fold_node.meta ≡ 0
+        let body.FoldMeta fm ← fold_body.folds[0]
+        assert fm.op ≡ "Sum" and fm.ty ≡ "F32" and fm.scope ≡ "Serial"
+        assert fm.order_kind ≡ "Defined" and fm.partials ≡ 4 and fm.has_grid and fm.grid_combine ≡ "Halving"
+        assert ¬ kir.stage_has_no_buffer_reads(fold_body)
+
+        let sexp.Tree epi_tree ← parse("(array " + frag_store.replace(«(null)», paired_epilogue) + ")")
+        let body.Body epi_body ← kir.decode_body(epi_tree, epi_tree.root, body.Limits { nodes = 50, depth = 20 })
+        let body.Node fs_node ← epi_body.nodes[epi_body.roots[0]]
+        assert fs_node.kind ≡ "FragStore" and fs_node.meta ≡ 0
+        let body.FragMeta frag_m ← epi_body.frags[0]
+        assert frag_m.frag ≡ 0 and frag_m.epilogue ≡ 0
+        let body.EpilogueMeta em ← epi_body.epilogues[0]
+        assert em.kind ≡ "PairedGlu" and em.gate ≡ 1 and em.bias_a ≽ 0 and em.bias_b ≡ -1
+        assert kir.stage_has_no_buffer_reads(epi_body)
+
+        let sexp.Tree idot_tree ← parse("(array " + binding(intdot) + ")")
+        let body.Body idot_body ← kir.decode_body(idot_tree, idot_tree.root, body.Limits { nodes = 20, depth = 10 })
+        let body.Node idot_node ← idot_body.nodes[idot_body.nodes[idot_body.roots[0]].children[0]]
+        assert idot_node.kind ≡ "IntDot" and idot_node.flag_a and ¬ idot_node.flag_b
+        assert kir.stage_has_no_buffer_reads(idot_body)
+
+        let string dec_to_int ← «(object ("Decimal" (object ("op" (object ("ToInt" (object ("mode" (string "HalfEven")) ("to" (string "I64")))))) ("args" (array » + var + «)))))»
+        let sexp.Tree dec_tree ← parse("(array " + binding(dec_to_int) + ")")
+        let body.Body dec_body ← kir.decode_body(dec_tree, dec_tree.root, body.Limits { nodes = 20, depth = 10 })
+        let body.Node dec_node ← dec_body.nodes[dec_body.nodes[dec_body.roots[0]].children[0]]
+        assert dec_node.kind ≡ "Decimal" and dec_node.op ≡ "ToInt" and dec_node.rounding ≡ "HalfEven" and dec_node.ty ≡ "I64"
+
+        let sexp.Tree fill_tree ← parse("(array " + fill_store + ")")
+        let body.Body fill_body ← kir.decode_body(fill_tree, fill_tree.root, body.Limits { nodes = 50, depth = 20 })
+        assert kir.stage_has_no_buffer_reads(fill_body)
+
+        let sexp.Tree copy_tree ← parse("(array " + copy_store + ")")
+        let body.Body copy_body ← kir.decode_body(copy_tree, copy_tree.root, body.Limits { nodes = 50, depth = 20 })
+        assert ¬ kir.stage_has_no_buffer_reads(copy_body)
+    }
+    catch err { panic "decoded body inspection failed" }
 }
 
 +++ text stdout
