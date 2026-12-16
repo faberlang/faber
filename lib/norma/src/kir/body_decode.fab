@@ -1,0 +1,72 @@
++++ toml
+locale = "en"
+
++++ faber
+# Breadth-first schema-1 KIR body decoder.
+#
+# Statement, place, expression, and metadata decoders live in sibling modules;
+# public data types (`Body`, `Node`, `Limits`, side-tables) live in `norma:kir/body`.
+import from "norma:sexp" let sexp
+import from "norma:ir/wire" let wire
+import from "norma:kir/target" let target
+import from "norma:kir/body" let body
+import from "norma:kir/body_meta" let bm
+import from "norma:kir/body_stmt" let bs
+import from "norma:kir/body_expr" let be
+
+fn decode_block(sexp.Tree tree, int id, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+    mut body.NodeDraft d ← body.new_draft("Block", "block")
+    wire.expect_tag(tree, id, "array")
+    let int count ← wire.arity(tree, id)
+
+    for range 1 ‥ count let i { bm.push(mut queue, mut d.children, wire.child(tree, id, i), "stmt", item.depth + 1, item.budget, item.max_depth) }
+
+    return body.freeze_node(d)
+}
+
+fn decode_item(sexp.Tree tree, body.Pending item, mut list<body.Pending> queue, mut body.Tables tables) → body.Node ⇥ wire.WireError {
+    switch item.role {
+        case "block" { return decode_block(tree, item.wire_node, item, mut queue) }
+        case "stmt" { return bs.decode(tree, item.wire_node, item, mut queue, mut tables) }
+        case "place" { return be.decode_place(tree, item.wire_node, item, mut queue) }
+        default { return be.decode_expr(tree, item.wire_node, item, mut queue) }
+    }
+}
+
+fn classify_wire_error(wire.WireError err) → target.TargetError {
+    match err {
+        case Invalid let reason, node {
+            if reason ≡ "unsupported construct" { return variant UnsupportedConstruct { reason = reason } }
+
+            if reason ≡ "body limit exceeded" { return variant LimitExceeded { reason = reason } }
+
+            return variant Malformed { reason = reason }
+        }
+    }
+}
+
+@ public
+fn decode(sexp.Tree tree, int id, body.Limits limits) → body.Body ⇥ target.TargetError {
+    if limits.nodes ≺ 1 or limits.depth ≺ 0 { throw variant LimitExceeded { reason = "invalid body limits" } }
+
+    mut list<body.Pending> queue ← [body.Pending { wire_node = id, role = "block", depth = 0, budget = limits.nodes, max_depth = limits.depth }]
+    mut list<body.Node> nodes ← []
+    mut body.Tables tables ← body.Tables { folds = [], scans = [], frags = [], epilogues = [], matmuls = [], atomics = [] }
+    mut map<int, bool> seen ← empty
+    mut int i ← 0
+
+    for ∞ while i ≺ queue.length() {
+        if queue.length() ≻ limits.nodes or queue[i].depth ≻ limits.depth { throw variant LimitExceeded { reason = "body limit exceeded" } }
+
+        if seen.has(queue[i].wire_node) { throw variant Malformed { reason = "repeated body node" } }
+
+        seen.put(queue[i].wire_node, true)
+
+        do { nodes.append(decode_item(tree, queue[i], mut queue, mut tables)) }
+        catch err { throw classify_wire_error(err) }
+
+        i ← i + 1
+    }
+
+    return body.Body { nodes = nodes, roots = nodes[0].children, folds = tables.folds, scans = tables.scans, frags = tables.frags, epilogues = tables.epilogues, matmuls = tables.matmuls, atomics = tables.atomics }
+}

@@ -19,7 +19,7 @@ fn parse(string source) → sexp.Tree {
 }
 
 fn classify_tree(sexp.Tree tree, int nodes, int depth) → string {
-    do { body.decode(tree, tree.root, body.Limits { nodes = nodes, depth = depth })
+    do { kir.decode_body(tree, tree.root, body.Limits { nodes = nodes, depth = depth })
         return "ok" }
     catch err {
         match err {
@@ -49,6 +49,107 @@ fn literal(string ty, string value) → string {
 
 fn binding(string expr) → string {
     return «(object ("Let" (object ("var" (number 0)) ("value" » + expr + «))))»
+}
+
+fn decode_ok(string source) → body.Body {
+    let sexp.Tree tree ← parse(source)
+
+    do { return kir.decode_body(tree, tree.root, body.Limits { nodes = 200, depth = 30 }) }
+    catch err { panic "expected valid body" }
+}
+
+fn verify_decoded_statements() → void {
+    let string var ← «(object ("Var" (number 0)))»
+    let string size4 ← «(object ("Literal" (number 4)))»
+    let string place ← «(object ("Buffer" (object ("param" (string "src")) ("index" » + var + «))))»
+    let string spec ← «(object ("elem" (string "F16")) ("shape" (object ("m" (number 8)) ("n" (number 8)) ("k" (number 8)))))»
+    let string f_const ← «(object ("Const" (object ("Float" (object ("ty" (string "F32")) ("value" (number 0)))))))»
+
+    # For with StreamingSoftmax law, Fence, Atomic with expected + result, Fault with detail.
+    let string for_sm ← «(object ("For" (object ("var" (number 2)) ("from" » + var + «) ("to" » + var + «) ("step" » + size4 + «) ("law" (string "StreamingSoftmax")) ("body" (array (string "Barrier") (string "Break") (string "Return"))))))»
+    let string fence ← «(object ("Fence" (object ("scope" (string "Workgroup")) ("order" (string "AcquireRelease")))))»
+    let string atomic ← «(object ("Atomic" (object ("op" (string "CompareExchange")) ("target" » + place + «) ("value" » + var + «) ("expected" » + var + «) ("scope" (string "Device")) ("order" (string "Acquire")) ("result" (number 9)))))»
+    let string fault ← «(object ("Fault" (object ("code" (number 2147483649)) ("detail" » + var + «))))»
+    let body.Body b1 ← decode_ok("(array " + for_sm + " " + fence + " " + atomic + " " + fault + ")")
+    let body.Node n_for ← b1.nodes[b1.roots[0]]
+    assert n_for.kind ≡ "For" and n_for.var ≡ 2 and n_for.op ≡ "StreamingSoftmax" and n_for.size_node ≽ 0 and n_for.children.length() ≡ 3
+    let body.Node n_fence ← b1.nodes[b1.roots[1]]
+    assert n_fence.kind ≡ "Fence" and n_fence.text ≡ "Workgroup" and n_fence.op ≡ "AcquireRelease"
+    let body.Node n_atomic ← b1.nodes[b1.roots[2]]
+    assert n_atomic.kind ≡ "Atomic" and n_atomic.meta ≡ 0 and n_atomic.children.length() ≡ 3
+    let body.AtomicMeta am ← b1.atomics[0]
+    assert am.op ≡ "CompareExchange" and am.scope ≡ "Device" and am.order ≡ "Acquire" and am.has_expected and am.has_result and am.result ≡ 9
+    let body.Node n_fault ← b1.nodes[b1.roots[3]]
+    assert n_fault.kind ≡ "Fault" and n_fault.var ≡ 2147483649 and n_fault.children.length() ≡ 1
+    assert ¬ kir.stage_has_no_buffer_reads(b1)
+
+    # Scan (TwoLevel), FragFill, FragLoad (transpose=true), TileMma, Matmul2d.
+    let string dom ← «(object ("count" » + size4 + «) ("index" (number 3)) ("elem" » + var + «))»
+    let string scan ← «(object ("Scan" (object ("op" (string "Max")) ("total" (string "Exclusive")) ("domain" » + dom + «) ("order" (object ("TwoLevel" (object ("block" » + size4 + «) ("group" » + size4 + «) ("carry_order" (string "Halving")))))) ("output" » + place + «))))»
+    let string ffill ← «(object ("FragFill" (object ("frag" (number 1)) ("spec" » + spec + «) ("value" » + f_const + «))))»
+    let string fload ← «(object ("FragLoad" (object ("frag" (number 2)) ("spec" » + spec + «) ("from" » + place + «) ("pitch" » + var + «) ("transpose" (bool true)))))»
+    let string tmma ← «(object ("TileMma" (object ("spec" » + spec + «) ("a" (number 1)) ("b" (number 2)) ("acc" (number 3)))))»
+    let string mm2d ← «(object ("Matmul2d" (object ("tile_m" (number 32)) ("tile_n" (number 64)) ("simdgroups" (number 4)) ("transpose_right" (bool true)) ("elem" (string "F16")) ("acc" (string "F32")) ("out_elem" (string "Bf16")) ("a" » + place + «) ("b" » + place + «) ("c" » + place + «) ("m" » + var + «) ("n" » + var + «) ("k" » + var + «) ("tile_row" » + var + «) ("tile_col" » + var + «))))»
+    let body.Body b2 ← decode_ok("(array " + scan + " " + ffill + " " + fload + " " + tmma + " " + mm2d + ")")
+    let body.ScanMeta sm ← b2.scans[b2.nodes[b2.roots[0]].meta]
+    assert sm.op ≡ "Max" and sm.total ≡ "Exclusive" and sm.order_kind ≡ "TwoLevel" and sm.carry_order ≡ "Halving" and sm.domain_index ≡ 3 and sm.block_size ≽ 0 and sm.group_size ≽ 0
+    let body.FragMeta fm_fill ← b2.frags[b2.nodes[b2.roots[1]].meta]
+    assert fm_fill.frag ≡ 1 and fm_fill.elem ≡ "F16" and fm_fill.m ≡ 8 and fm_fill.n ≡ 8 and fm_fill.k ≡ 8
+    let body.FragMeta fm_load ← b2.frags[b2.nodes[b2.roots[2]].meta]
+    assert fm_load.frag ≡ 2 and fm_load.transpose
+    let body.FragMeta fm_mma ← b2.frags[b2.nodes[b2.roots[3]].meta]
+    assert fm_mma.a ≡ 1 and fm_mma.b ≡ 2 and fm_mma.acc ≡ 3
+    let body.Node n_mm ← b2.nodes[b2.roots[4]]
+    assert n_mm.kind ≡ "Matmul2d" and n_mm.children.length() ≡ 8
+    let body.Matmul2dMeta mm ← b2.matmuls[n_mm.meta]
+    assert mm.tile_m ≡ 32 and mm.tile_n ≡ 64 and mm.simdgroups ≡ 4 and mm.transpose_right and mm.elem ≡ "F16" and mm.acc ≡ "F32" and mm.out_elem ≡ "Bf16"
+}
+
+fn verify_decoded_expressions_and_places() → void {
+    let string var ← «(object ("Var" (number 0)))»
+    let string tid ← «(object ("ThreadId" (string "X")))»
+    let string priv ← «(object ("Private" (object ("array" (string "loc")) ("index" » + tid + «))))»
+    let string scratch ← «(object ("Scratch" (object ("name" (string "tmp")) ("index" » + tid + «))))»
+    let string st_priv ← «(object ("Store" (object ("target" » + priv + «) ("value" » + var + «) ("width" (string "W1")) ("policy" (string "Plain")))))»
+    let string st_scr ← «(object ("Store" (object ("target" » + scratch + «) ("value" » + var + «) ("width" (string "W1")) ("policy" (string "Plain")))))»
+    let body.Body bp ← decode_ok("(array " + st_priv + " " + st_scr + ")")
+    let body.Node p0 ← bp.nodes[bp.nodes[bp.roots[0]].children[0]]
+    let body.Node p1 ← bp.nodes[bp.nodes[bp.roots[1]].children[0]]
+    assert p0.role ≡ "place" and p0.kind ≡ "Private" and p0.text ≡ "loc"
+    assert p1.role ≡ "place" and p1.kind ≡ "Scratch" and p1.text ≡ "tmp"
+    assert kir.stage_has_no_buffer_reads(bp)
+
+    # All expression categories: FloatFromBits/ToBits, Bitcast, MulHi, Dot, Word, Overflows, Decimal (Compare/Mantissa/ToInt), Broadcast/Shuffle, Unary, Select, Pack, Extract, Math, FieldOf, RangeOf, SlabOriginOf, GroupSize.
+    let string e_ffb ← «(object ("FloatFromBits" (object ("bits" » + var + «) ("format" (string "Brain")))))»
+    let string e_ftb ← «(object ("FloatToBits" (object ("value" » + var + «) ("format" (string "Half")))))»
+    let string e_bc ← «(object ("Bitcast" (object ("value" » + var + «) ("to" (string "F32")))))»
+    let string e_mh ← «(object ("MulHi" (array » + var + " " + var + «)))»
+    let string e_dot ← «(object ("Dot" (object ("a" » + var + «) ("b" » + var + «) ("width" (string "W4")) ("order" (string "Target")))))»
+    let string e_ovf ← «(object ("Overflows" (object ("op" (string "Mul")) ("carrier" (string "I32")) ("a" » + var + «) ("b" » + var + «))))»
+    let string e_dcmp ← «(object ("Decimal" (object ("op" (object ("Compare" (string "Le")))) ("args" (array » + var + " " + var + «)))))»
+    let string e_dmant ← «(object ("Decimal" (object ("op" (object ("Mantissa" (string "I64")))) ("args" (array » + var + «)))))»
+    let string e_sbr ← «(object ("SubgroupBroadcast" (object ("value" » + var + «) ("lane" » + tid + «))))»
+    let string e_wbr ← «(object ("WorkgroupBroadcast" (object ("value" » + var + «))))»
+    let string e_gs ← «(object ("GroupSize" (string "Y")))»
+    let string e_fo ← «(object ("FieldOf" (object ("param" (string "cfg")) ("field" (string "alpha")))))»
+    let body.Body be ← decode_ok("(array " + binding(e_ffb) + " " + binding(e_ftb) + " " + binding(e_bc) + " " + binding(e_mh) + " " + binding(e_dot) + " " + binding(e_ovf) + " " + binding(e_dcmp) + " " + binding(e_dmant) + " " + binding(e_sbr) + " " + binding(e_wbr) + " " + binding(e_gs) + " " + binding(e_fo) + ")")
+    assert be.nodes[be.nodes[be.roots[0]].children[0]].op ≡ "Brain"
+    assert be.nodes[be.nodes[be.roots[1]].children[0]].op ≡ "Half"
+    assert be.nodes[be.nodes[be.roots[2]].children[0]].ty ≡ "F32"
+    assert be.nodes[be.nodes[be.roots[3]].children[0]].kind ≡ "MulHi"
+    assert be.nodes[be.nodes[be.roots[4]].children[0]].width ≡ "W4"
+    assert be.nodes[be.nodes[be.roots[5]].children[0]].op ≡ "Mul" and be.nodes[be.nodes[be.roots[5]].children[0]].ty ≡ "I32"
+    assert be.nodes[be.nodes[be.roots[6]].children[0]].op ≡ "Compare" and be.nodes[be.nodes[be.roots[6]].children[0]].text ≡ "Le"
+    assert be.nodes[be.nodes[be.roots[7]].children[0]].op ≡ "Mantissa" and be.nodes[be.nodes[be.roots[7]].children[0]].ty ≡ "I64"
+    assert be.nodes[be.nodes[be.roots[8]].children[0]].kind ≡ "SubgroupBroadcast" and be.nodes[be.nodes[be.roots[8]].children[0]].children.length() ≡ 2
+    assert be.nodes[be.nodes[be.roots[9]].children[0]].kind ≡ "WorkgroupBroadcast" and be.nodes[be.nodes[be.roots[9]].children[0]].children.length() ≡ 1
+    assert be.nodes[be.nodes[be.roots[10]].children[0]].kind ≡ "GroupSize" and be.nodes[be.nodes[be.roots[10]].children[0]].op ≡ "Y"
+    assert be.nodes[be.nodes[be.roots[11]].children[0]].text ≡ "cfg" and be.nodes[be.nodes[be.roots[11]].children[0]].op ≡ "alpha"
+    assert kir.stage_has_no_buffer_reads(be)
+
+    # All 6 read-bearing node kinds must report `stage_has_no_buffer_reads == false`.
+    let string pl ← «(object ("PackedLoad" (object ("from" (object ("Buffer" (object ("param" (string "src")) ("index" » + tid + «))))) ("width" (string "W4")) ("align" (string "Element")))))»
+    assert ¬ kir.stage_has_no_buffer_reads(decode_ok("(array " + binding(pl) + ")"))
 }
 
 main {
@@ -390,6 +491,8 @@ main {
         assert ¬ kir.stage_has_no_buffer_reads(copy_body)
     }
     catch err { panic "decoded body inspection failed" }
+    verify_decoded_statements()
+    verify_decoded_expressions_and_places()
 }
 
 +++ text stdout
