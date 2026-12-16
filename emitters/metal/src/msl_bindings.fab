@@ -23,6 +23,7 @@ class FieldLayout {
 @ public {}
 class StageSchema {
     let map<string, msl_types.ValueType> buffers
+    let map<string, bool> packed_buffers
     let map<string, msl_types.ValueType> scalars
     let map<string, FieldLayout> record_fields
     let map<string, msl_types.ValueType> privates
@@ -129,19 +130,29 @@ fn align_up(int offset, int align) → int {
     return when rem ≡ 0 then offset else offset + (align - rem)
 }
 
-fn decode_buffer_elem(sexp.Tree tree, int elem_node) → msl_types.ValueType ⇥ protocol.EmitError {
+fn decode_buffer_param(sexp.Tree tree, program.Param p, mut map<string, msl_types.ValueType> buffers, mut map<string, bool> packed_buffers) → void ⇥ protocol.EmitError {
     mut _ elem ← program.ElementType { kind ← "", type_node ← -1, bits ← 0, block ← 0 }
 
     do {
-        elem ← program.decode_element(tree, elem_node)
+        elem ← program.decode_element(tree, p.type_node)
     }
     catch err {
         let _ ? ← err
         throw protocol.refusal("kir", "metal_invalid_elem", "ElemType", "failed to decode buffer element type")
     }
 
-    require elem.kind ≡ "Value" throw protocol.not_yet(elem.kind, "metal printer: packed buffer elements are not implemented yet")
-    return msl_types.decode_value_type(tree, elem.type_node)
+    if elem.kind ≡ "Value" {
+        buffers.put(p.name, msl_types.decode_value_type(tree, elem.type_node))
+        return
+    }
+
+    if elem.kind ≡ "Packed" {
+        packed_buffers.put(p.name, true)
+        buffers.put(p.name, msl_types.scalar_type("U8"))
+        return
+    }
+
+    throw protocol.not_yet(elem.kind, "metal printer: buffer element kind `§` is not implemented"(elem.kind))
 }
 
 fn decode_record_fields(sexp.Tree tree, string param_name, int type_node, mut map<string, FieldLayout> out) → void ⇥ protocol.EmitError {
@@ -164,6 +175,7 @@ fn decode_record_fields(sexp.Tree tree, string param_name, int type_node, mut ma
 @ public {}
 fn decode_stage_schema(program.Program prog, program.Stage stage) → StageSchema ⇥ protocol.EmitError {
     mut map<string, msl_types.ValueType> buffers ← empty
+    mut map<string, bool> packed_buffers ← empty
     mut map<string, msl_types.ValueType> scalars ← empty
     mut map<string, FieldLayout> record_fields ← empty
     mut map<string, msl_types.ValueType> privates ← empty
@@ -171,7 +183,7 @@ fn decode_stage_schema(program.Program prog, program.Stage stage) → StageSchem
 
     for from stage.work.params let p {
         if p.kind ≡ "Buffer" {
-            buffers.put(p.name, decode_buffer_elem(prog.tree, p.type_node))
+            decode_buffer_param(prog.tree, p, mut buffers, mut packed_buffers)
         }
         elif p.kind ≡ "Scalar" {
             let msl_types.ValueType vt ← msl_types.decode_value_type(prog.tree, p.type_node)
@@ -194,7 +206,7 @@ fn decode_stage_schema(program.Program prog, program.Stage stage) → StageSchem
         scratches.put(sc.name, msl_types.decode_value_type(prog.tree, sc.type_node))
     }
 
-    return StageSchema { buffers ← buffers, scalars ← scalars, record_fields ← record_fields, privates ← privates, scratches ← scratches }
+    return StageSchema { buffers ← buffers, packed_buffers ← packed_buffers, scalars ← scalars, record_fields ← record_fields, privates ← privates, scratches ← scratches }
 }
 
 fn find_constants_block_name(list<program.Param> params) → string {

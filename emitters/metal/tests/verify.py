@@ -99,6 +99,49 @@ def param_buf(name: str, val_ty: str, access: str = "Read", align: str | None = 
     )
 
 
+def param_packed_buf(name: str, bits: int, block: int, access: str = "Read", align: str | None = None) -> str:
+    align_node = s_str("Element") if align is None else align
+    return s_var(
+        "Buffer",
+        s_obj(
+            ("name", s_str(name)),
+            ("elem", s_var("Packed", s_obj(("bits", s_num(bits)), ("block", s_num(block))))),
+            ("access", s_str(access)),
+            ("align", align_node),
+        ),
+    )
+
+
+def expr_packed_load(place: str, width: str = "W1", align: str | None = None) -> str:
+    align_node = s_str("Element") if align is None else align
+    return s_var("PackedLoad", s_obj(("from", place), ("width", s_str(width)), ("align", align_node)))
+
+
+def expr_math(func: str, *args: str) -> str:
+    return s_var("Math", s_obj(("func", s_str(func)), ("args", s_arr(*args))))
+
+
+def expr_int_dot(a: str, b: str, acc: str, a_signed: bool, b_signed: bool) -> str:
+    return s_var(
+        "IntDot",
+        s_obj(
+            ("a", a),
+            ("b", b),
+            ("acc", acc),
+            ("a_signed", s_bool(a_signed)),
+            ("b_signed", s_bool(b_signed)),
+        ),
+    )
+
+
+def expr_float_from_bits(bits: str, fmt: str) -> str:
+    return s_var("FloatFromBits", s_obj(("bits", bits), ("format", s_str(fmt))))
+
+
+def expr_float_to_bits(val: str, fmt: str) -> str:
+    return s_var("FloatToBits", s_obj(("value", val), ("format", s_str(fmt))))
+
+
 def param_extent(buf: str, axis: int) -> str:
     return s_var("Extent", s_obj(("buffer", s_str(buf)), ("axis", s_num(axis))))
 
@@ -453,7 +496,7 @@ def verify_bindings_records_scratch_private(generated_units: list[tuple[str, str
     assert "(*(constant float*)(r_cfg + 0))" in msl
     assert "((*(constant uchar*)(r_cfg + 4)) != 0u)" in msl
     assert "(*(constant long*)(r_cfg + 8))" in msl
-    assert "fma(v9, v6, v3)" in msl
+    assert "metal::fma(v9, v6, v3)" in msl
 
     bindings = p["dispatch"]["stages"][0]["bindings"]
     # Slots: 0 wide_in, 1 narrow_out, 2 rec_buf, 3 Constants(lanes), 4 RecordScalar(cfg), 5 Scratch(work)
@@ -649,6 +692,308 @@ def verify_arith_control_flow_and_policies(generated_units: list[tuple[str, str]
     generated_units.append(("lane_full_module", mod["msl"]))
 
 
+def verify_math_tiers_and_determinism(generated_units: list[tuple[str, str]]):
+    tid = s_var("ThreadId", s_str("X"))
+
+    def make_math_env(prog_name: str, tier: str, determinism: str) -> str:
+        x = expr_var(0)
+        y = expr_var(1)
+        ks = expr_var(2)
+        ku = expr_var(3)
+        return build_kernel_envelope(
+            prog_name=prog_name,
+            stage_name=prog_name,
+            tier=tier,
+            determinism=determinism,
+            params=[
+                param_buf("in_x", ty_scalar("F32"), "Read"),
+                param_buf("in_y", ty_scalar("F32"), "Read"),
+                param_buf("in_ks", ty_scalar("I32"), "Read"),
+                param_buf("in_ku", ty_scalar("U32"), "Read"),
+                param_buf("out", ty_scalar("F32"), "Write"),
+            ],
+            body=[
+                stmt_let(0, expr_load(place_buf("in_x", tid))),
+                stmt_let(1, expr_load(place_buf("in_y", tid))),
+                stmt_let(2, expr_load(place_buf("in_ks", tid))),
+                stmt_let(3, expr_load(place_buf("in_ku", tid))),
+                stmt_let(4, expr_math("PointwiseExtremum", x)),
+                stmt_let(5, expr_math("Abs", expr_var(4))),
+                stmt_let(6, expr_math("Floor", expr_var(5))),
+                stmt_let(7, expr_math("Ceil", expr_var(6))),
+                stmt_let(8, expr_math("Trunc", expr_var(7))),
+                stmt_let(9, expr_math("Sqrt", expr_var(8))),
+                stmt_let(10, expr_math("Rsqrt", expr_var(9))),
+                stmt_let(11, expr_math("Exp", expr_var(10))),
+                stmt_let(12, expr_math("Exp2", expr_var(11))),
+                stmt_let(13, expr_math("Log", expr_var(12))),
+                stmt_let(14, expr_math("Log2", expr_var(13))),
+                stmt_let(15, expr_math("Sin", expr_var(14))),
+                stmt_let(16, expr_math("Cos", expr_var(15))),
+                stmt_let(17, expr_math("Tanh", expr_var(16))),
+                stmt_let(18, expr_math("Erf", expr_var(17))),
+                stmt_let(19, expr_math("Pow", expr_var(18), y)),
+                stmt_let(20, expr_math("Fmod", expr_var(19), y)),
+                stmt_let(21, expr_math("Atan2", expr_var(20), y)),
+                stmt_let(22, expr_math("Hypot", expr_var(21), y)),
+                stmt_let(23, expr_math("Ldexp", expr_var(22), ks)),
+                stmt_let(24, expr_math("Ldexp", expr_var(23), ku)),
+                stmt_let(25, expr_math("SinCos", expr_var(24))),
+                stmt_let(26, s_var("Pack", s_obj(("lanes", s_arr(x, y))))),
+                stmt_let(27, s_var("Fma", s_arr(expr_var(24), expr_var(25), expr_var(26)))),
+                stmt_let(28, s_var("Extract", s_obj(("vector", expr_var(27)), ("lane", s_num(0))))),
+                stmt_let(29, s_var("Extract", s_obj(("vector", expr_var(27)), ("lane", s_num(1))))),
+                stmt_store(place_buf("out", tid), s_var("Arith", s_arr(s_str("Add"), expr_var(28), expr_var(29)))),
+            ],
+        )
+
+    env_default = make_math_env("math_default", "Default", "Bounded")
+    env_det = make_math_env("math_det", "Default", "Deterministic")
+    env_relaxed = make_math_env("math_relaxed", "Relaxed", "Bounded")
+
+    msl_default = run_plugin("emit", stdin_bytes=make_batch_doc([env_default])).stdout.decode("utf-8")
+    msl_det = run_plugin("emit", stdin_bytes=make_batch_doc([env_det])).stdout.decode("utf-8")
+    msl_relaxed = run_plugin("emit", stdin_bytes=make_batch_doc([env_relaxed])).stdout.decode("utf-8")
+    generated_units.extend([("math_default", msl_default), ("math_det", msl_det), ("math_relaxed", msl_relaxed)])
+
+    for snippet in (
+        "fabs(",
+        "floor(",
+        "ceil(",
+        "trunc(",
+        "precise::sqrt(",
+        "(1.0f / precise::sqrt(",
+        "kir_math_exp(",
+        "kir_math_exp2(",
+        "kir_math_log(",
+        "kir_math_log2(",
+        "precise::sin(",
+        "precise::cos(",
+        "kir_math_tanh(",
+        "kir_math_erf(",
+        "kir_math_pow(",
+        "fmod(",
+        "precise::atan2(",
+        "kir_math_hypot(",
+        "kir_math_ldexp_s(",
+        "kir_math_ldexp_u(",
+        "kir_math_sincos_precise(",
+        "metal::fma(float2(",
+    ):
+        assert snippet in msl_default, f"missing {snippet!r} in Default/Bounded MSL"
+    assert msl_default.index("KIR_HELPER_MATH_SCALE") < msl_default.index("KIR_HELPER_MATH_EXP")
+    assert msl_default.index("KIR_HELPER_MATH_LOG_PARTS") < msl_default.index("KIR_HELPER_MATH_LOG\n")
+    assert "fast::" not in msl_default
+
+    for snippet in (
+        "#pragma clang fp contract(off)",
+        "kir_math_sincos(v14).x",
+        "kir_math_sincos(v15).y",
+        "kir_math_sincos(v24)",
+        "kir_math_atan2(",
+        "KIR_HELPER_MATH_SINCOS",
+        "KIR_HELPER_MATH_ATAN2",
+    ):
+        assert snippet in msl_det, f"missing {snippet!r} in Deterministic MSL"
+    assert "fast::" not in msl_det
+
+    for snippet in (
+        "fast::sqrt(",
+        "fast::rsqrt(",
+        "fast::exp(",
+        "fast::exp2(",
+        "fast::log(",
+        "fast::log2(",
+        "fast::sin(",
+        "fast::cos(",
+        "fast::tanh(",
+        "kir_math_erf(",
+        "fast::pow(",
+        "kir_math_sincos_fast(",
+    ):
+        assert snippet in msl_relaxed, f"missing {snippet!r} in Relaxed/Bounded MSL"
+    assert "kir_math_exp(" not in msl_relaxed
+
+    mod = json.loads(
+        run_plugin("emit", "--json", "--module", stdin_bytes=make_batch_doc([env_default, env_det])).stdout
+    )
+    assert mod["entries"] == ["kir_math_default", "kir_math_det"]
+    for guard in (
+        "#ifndef KIR_HELPER_MATH_SCALE\n",
+        "#ifndef KIR_HELPER_MATH_EXP\n",
+        "#ifndef KIR_HELPER_MATH_EXP2\n",
+        "#ifndef KIR_HELPER_MATH_LOG_PARTS\n",
+        "#ifndef KIR_HELPER_MATH_POW\n",
+        "#ifndef KIR_HELPER_MATH_SINCOS\n",
+        "#ifndef KIR_HELPER_MATH_HYPOT\n",
+        "#ifndef KIR_HELPER_MATH_LDEXP\n",
+    ):
+        assert mod["msl"].count(guard) == 1, f"expected single {guard!r} in merged module"
+    generated_units.append(("math_module", mod["msl"]))
+
+
+def verify_f16_bf16_and_narrowing(generated_units: list[tuple[str, str]]):
+    tid = s_var("ThreadId", s_str("X"))
+    env = build_kernel_envelope(
+        prog_name="narrow_floats",
+        stage_name="narrow_floats",
+        params=[
+            param_buf("in_f16", ty_scalar("F16"), "Read"),
+            param_buf("in_bf16", ty_scalar("Bf16"), "Read"),
+            param_buf("in_u32", ty_scalar("U32"), "Read"),
+            param_buf("out_f16", ty_scalar("F16"), "Write"),
+            param_buf("out_bf16", ty_scalar("Bf16"), "Write"),
+            param_buf("out_f32", ty_scalar("F32"), "Write"),
+            param_buf("out_u32", ty_scalar("U32"), "Write"),
+        ],
+        body=[
+            stmt_let(0, expr_load(place_buf("in_f16", tid))),
+            stmt_let(1, expr_load(place_buf("in_f16", tid), width="W4", align=s_var("Bytes", s_num(8)))),
+            stmt_let(2, expr_load(place_buf("in_bf16", tid))),
+            stmt_let(3, expr_load(place_buf("in_bf16", tid), width="W2", align=s_str("Element"))),
+            stmt_let(
+                4,
+                s_var(
+                    "Convert",
+                    s_obj(
+                        ("value", expr_var(0)),
+                        ("to", s_str("F16")),
+                        ("policy", s_str("Plain")),
+                        ("rounding", s_str("NearestEven")),
+                    ),
+                ),
+            ),
+            stmt_let(
+                5,
+                s_var(
+                    "Convert",
+                    s_obj(
+                        ("value", expr_var(0)),
+                        ("to", s_str("F16")),
+                        ("policy", s_str("Trapping")),
+                        ("rounding", s_str("TowardZero")),
+                    ),
+                ),
+            ),
+            stmt_let(
+                6,
+                s_var(
+                    "Convert",
+                    s_obj(
+                        ("value", expr_var(2)),
+                        ("to", s_str("Bf16")),
+                        ("policy", s_str("Trapping")),
+                        ("rounding", s_str("NearestEven")),
+                    ),
+                ),
+            ),
+            stmt_let(
+                7,
+                s_var(
+                    "Convert",
+                    s_obj(
+                        ("value", expr_var(6)),
+                        ("to", s_str("F32")),
+                        ("policy", s_str("Plain")),
+                        ("rounding", s_str("NearestEven")),
+                    ),
+                ),
+            ),
+            stmt_let(8, expr_float_from_bits(expr_load(place_buf("in_u32", tid)), "Half")),
+            stmt_let(9, expr_float_from_bits(expr_load(place_buf("in_u32", tid)), "Brain")),
+            stmt_let(10, expr_float_to_bits(expr_var(8), "Half")),
+            stmt_let(11, expr_float_to_bits(expr_var(9), "Brain")),
+            stmt_store(place_buf("out_f16", tid), expr_var(1), width="W4", align=s_var("Bytes", s_num(8))),
+            stmt_store(place_buf("out_bf16", tid), expr_var(3), width="W2"),
+            stmt_store(place_buf("out_f32", tid), s_var("Arith", s_arr(s_str("Add"), expr_var(7), expr_var(8)))),
+            stmt_store(place_buf("out_u32", tid), s_var("Arith", s_arr(s_str("BitXor"), expr_var(10), expr_var(11)))),
+            stmt_store(place_buf("out_f16", tid), expr_var(4)),
+            stmt_store(place_buf("out_f16", tid), expr_var(5)),
+        ],
+    )
+    progs = json.loads(run_plugin("emit", "--json", stdin_bytes=make_batch_doc([env])).stdout)
+    msl = progs[0]["msl"]
+    generated_units.append(("narrow_floats", msl))
+
+    for snippet in (
+        "device const half* b_in_f16 [[buffer(0)]]",
+        "device const bfloat* b_in_bf16 [[buffer(1)]]",
+        "device half* b_out_f16 [[buffer(3)]]",
+        "device bfloat* b_out_bf16 [[buffer(4)]]",
+        "KIR_HELPER_FLOAT16",
+        "static_cast<float>(b_in_f16[",
+        "static_cast<float4>((*(device const half4*)(b_in_f16 + (",
+        "kir_bf16_bits_to_f32(as_type<ushort>(b_in_bf16[",
+        "float2(kir_bf16_bits_to_f32(as_type<ushort>(b_in_bf16[",
+        "as_type<half>(kir_f32_to_f16_rne(",
+        "kir_f32_to_f16_rtz(",
+        "kir_f32_to_bf16_rne(",
+        "0x7c00u",
+        "0x7f80u",
+        "kir_f16_bits_to_f32(static_cast<ushort>((",
+        "as_type<bfloat>(kir_f32_to_bf16_rne(",
+    ):
+        assert snippet in msl, f"missing {snippet!r} in narrow_floats MSL:\n{msl}"
+
+    bindings = progs[0]["dispatch"]["stages"][0]["bindings"]
+    assert bindings[-1]["source"] == "FaultRecord", bindings[-1]
+
+
+def verify_packed_buffers_and_int_dot(generated_units: list[tuple[str, str]]):
+    tid = s_var("ThreadId", s_str("X"))
+    env = build_kernel_envelope(
+        prog_name="packed_dot",
+        stage_name="packed_dot",
+        params=[
+            param_packed_buf("weights", bits=4, block=32, access="Read"),
+            param_packed_buf("q8", bits=8, block=32, access="Read"),
+            param_buf("out_i32", ty_scalar("I32"), "Write"),
+        ],
+        body=[
+            stmt_let(0, expr_packed_load(place_buf("weights", tid), width="W1")),
+            stmt_let(1, expr_packed_load(place_buf("weights", tid), width="W2", align=s_var("Bytes", s_num(2)))),
+            stmt_let(2, expr_packed_load(place_buf("weights", tid), width="W2", align=s_str("Element"))),
+            stmt_let(3, expr_packed_load(place_buf("q8", tid), width="W4", align=s_var("Bytes", s_num(4)))),
+            stmt_let(4, expr_packed_load(place_buf("q8", tid), width="W4", align=s_str("Element"))),
+            stmt_let(5, expr_int_dot(expr_var(3), expr_var(4), expr_const_int("I32", "0"), True, True)),
+            stmt_let(6, expr_int_dot(expr_var(1), expr_var(2), expr_var(5), True, False)),
+            stmt_let(7, expr_int_dot(expr_var(0), expr_var(3), expr_var(6), False, True)),
+            stmt_let(8, expr_int_dot(expr_var(0), expr_var(4), expr_var(7), False, False)),
+            stmt_store(place_buf("out_i32", tid), expr_var(8)),
+        ],
+    )
+    progs = json.loads(run_plugin("emit", "--json", stdin_bytes=make_batch_doc([env])).stdout)
+    p = progs[0]
+    msl = p["msl"]
+    generated_units.append(("packed_dot", msl))
+
+    for snippet in (
+        "device const uchar* b_weights [[buffer(0)]]",
+        "device const uchar* b_q8 [[buffer(1)]]",
+        "KIR_HELPER_PACKED_LOAD",
+        "KIR_HELPER_INT_DOT",
+        "static_cast<uint>(b_weights[",
+        "static_cast<uint>(*(device const ushort*)(b_weights + (",
+        "kir_packed_load_u16(b_weights, static_cast<ulong>(",
+        "(*(device const uint*)(b_q8 + (",
+        "kir_packed_load_u32(b_q8, static_cast<ulong>(",
+        "kir_int_dot_ss(",
+        "kir_int_dot_su(",
+        "kir_int_dot_us(",
+        "kir_int_dot_uu(",
+    ):
+        assert snippet in msl, f"missing {snippet!r} in packed_dot MSL:\n{msl}"
+
+    bindings = p["dispatch"]["stages"][0]["bindings"]
+    assert bindings[0]["source"]["Param"]["Buffer"]["elem"] == {"Packed": {"bits": 4, "block": 32}}, bindings[0]
+    assert bindings[1]["source"]["Param"]["Buffer"]["elem"] == {"Packed": {"bits": 8, "block": 32}}, bindings[1]
+
+    mod = json.loads(run_plugin("emit", "--json", "--module", stdin_bytes=make_batch_doc([env, env])).stdout)
+    assert mod["msl"].count("#ifndef KIR_HELPER_PACKED_LOAD") == 1
+    assert mod["msl"].count("#ifndef KIR_HELPER_INT_DOT") == 1
+    generated_units.append(("packed_dot_module", mod["msl"]))
+
+
 def verify_refusals_and_exit_codes(fixture_bytes: bytes, single_envelope: str):
     for bad_args in (
         (),
@@ -725,14 +1070,61 @@ def verify_refusals_and_exit_codes(fixture_bytes: bytes, single_envelope: str):
     )
     assert parse_refusal(run_plugin("emit", stdin_bytes=make_batch_doc([float_wrap]), expected=2).stderr)["issue"] == "metal_unsupported_float_wrapping"
 
-    # Unimplemented #87/#84/#85 nodes fail closed with metal_not_yet
-    math_env = build_kernel_envelope(
-        prog_name="math_stub",
-        stage_name="math_stub",
-        params=[param_buf("out", ty_scalar("F32"), "Write")],
-        body=[stmt_store(place_buf("out", s_var("ThreadId", s_str("X"))), s_var("Math", s_obj(("func", s_str("Exp")), ("args", s_arr(expr_const_f32_bits(0))))))],
+    # Direct integer -> narrow float conversion refusal
+    narrow_int_conv = build_kernel_envelope(
+        prog_name="bad_narrow_int",
+        stage_name="bad_narrow_int",
+        params=[param_buf("out", ty_scalar("F16"), "Write")],
+        body=[
+            stmt_store(
+                place_buf("out", s_var("ThreadId", s_str("X"))),
+                s_var(
+                    "Convert",
+                    s_obj(
+                        ("value", expr_const_int("I32", "7")),
+                        ("to", s_str("F16")),
+                        ("policy", s_str("Plain")),
+                        ("rounding", s_str("NearestEven")),
+                    ),
+                ),
+            )
+        ],
     )
-    assert parse_refusal(run_plugin("emit", stdin_bytes=make_batch_doc([math_env]), expected=2).stderr)["issue"] == "metal_not_yet"
+    assert parse_refusal(run_plugin("emit", stdin_bytes=make_batch_doc([narrow_int_conv]), expected=2).stderr)["issue"] == "metal_unsupported_narrow_int_conv"
+
+    # Plain Load/Store on packed buffer and PackedLoad on regular buffer refusals
+    packed_plain_load = build_kernel_envelope(
+        prog_name="bad_packed_load",
+        stage_name="bad_packed_load",
+        params=[param_packed_buf("w", 4, 32, "Read"), param_buf("out", ty_scalar("U8"), "Write")],
+        body=[stmt_store(place_buf("out", s_var("ThreadId", s_str("X"))), expr_load(place_buf("w", s_var("ThreadId", s_str("X")))))],
+    )
+    assert parse_refusal(run_plugin("emit", stdin_bytes=make_batch_doc([packed_plain_load]), expected=2).stderr)["issue"] == "metal_packed_plain_load"
+
+    packed_plain_store = build_kernel_envelope(
+        prog_name="bad_packed_store",
+        stage_name="bad_packed_store",
+        params=[param_packed_buf("w", 4, 32, "Write")],
+        body=[stmt_store(place_buf("w", s_var("ThreadId", s_str("X"))), expr_const_int("U8", "0"))],
+    )
+    assert parse_refusal(run_plugin("emit", stdin_bytes=make_batch_doc([packed_plain_store]), expected=2).stderr)["issue"] == "metal_packed_plain_store"
+
+    non_packed_load = build_kernel_envelope(
+        prog_name="bad_nonpacked_load",
+        stage_name="bad_nonpacked_load",
+        params=[param_buf("a", ty_scalar("U8"), "Read"), param_buf("out", ty_scalar("U32"), "Write")],
+        body=[stmt_store(place_buf("out", s_var("ThreadId", s_str("X"))), expr_packed_load(place_buf("a", s_var("ThreadId", s_str("X")))))],
+    )
+    assert parse_refusal(run_plugin("emit", stdin_bytes=make_batch_doc([non_packed_load]), expected=2).stderr)["issue"] == "metal_invalid_packed_load"
+
+    # Unimplemented #84/#85 nodes fail closed with metal_not_yet
+    barrier_env = build_kernel_envelope(
+        prog_name="barrier_stub",
+        stage_name="barrier_stub",
+        params=[param_buf("out", ty_scalar("F32"), "Write")],
+        body=[s_str("Barrier")],
+    )
+    assert parse_refusal(run_plugin("emit", stdin_bytes=make_batch_doc([barrier_env]), expected=2).stderr)["issue"] == "metal_not_yet"
 
 
 def find_faber_bin() -> str | None:
@@ -769,7 +1161,17 @@ def verify_edge_probe_and_corpus(generated_units: list[tuple[str, str]]):
         assert probe["contains"] in emitted, f"edge-probe missing {probe['contains']!r}"
         generated_units.append(("edge_probe", emitted))
 
-    for case in ("c2-device-scalar", "c4-kernel-throw", "c4-lane-inner-loop", "kir-lane-records", "c4-vector-expr"):
+    for case in (
+        "c2-device-scalar",
+        "c4-kernel-throw",
+        "c4-lane-inner-loop",
+        "kir-lane-records",
+        "c4-vector-expr",
+        "c4-lane-extrema",
+        "c4-scalar-extrema",
+        "device-function-floor",
+        "metal-lifted-select",
+    ):
         src_path = REPO_ROOT / "corpus" / "device" / case / "src" / "main.fab"
         if not src_path.is_file():
             continue
@@ -823,10 +1225,13 @@ def main():
     verify_json_and_module(single_envelope, plain_msl)
     verify_bindings_records_scratch_private(generated_units)
     verify_arith_control_flow_and_policies(generated_units)
+    verify_math_tiers_and_determinism(generated_units)
+    verify_f16_bf16_and_narrowing(generated_units)
+    verify_packed_buffers_and_int_dot(generated_units)
     verify_refusals_and_exit_codes(fixture_bytes, single_envelope)
     verify_edge_probe_and_corpus(generated_units)
     maybe_compile_msl_units(generated_units)
-    print(f"PASS faber-emit-metal core Lane codegen & protocol v1 ({len(generated_units)} MSL units verified)")
+    print(f"PASS faber-emit-metal Lane + math/f16/packed & protocol v1 ({len(generated_units)} MSL units verified)")
 
 
 if __name__ == "__main__":

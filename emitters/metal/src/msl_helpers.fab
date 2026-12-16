@@ -65,13 +65,21 @@ fn int_to_float_rtz_helper() → HelperBlock {
 }
 
 @ public {}
-fn collect_standard_helpers(list<HelperBlock> record_helpers, map<string, bool> flags) → list<HelperBlock> {
-    mut list<HelperBlock> out ← empty
+fn float16_helper() → HelperBlock {
+    return HelperBlock { key ← "KIR_HELPER_FLOAT16", code ← «#ifndef KIR_HELPER_FLOAT16↵#define KIR_HELPER_FLOAT16↵static inline float kir_bf16_bits_to_f32(ushort bits) {↵    return as_type<float>(static_cast<uint>(bits) << 16u);↵}↵static inline float kir_f16_bits_to_f32(ushort bits) {↵    uint sign = static_cast<uint>(bits >> 15u) << 31u;↵    uint exponent = static_cast<uint>((bits >> 10u) & 0x1fu);↵    uint mantissa = static_cast<uint>(bits & 0x3ffu);↵    if (exponent == 0u) {↵        float mag = as_type<float>(0x33800000u) * static_cast<float>(mantissa);↵        return (sign == 0u) ? mag : -mag;↵    }↵    if (exponent == 0x1fu) {↵        return as_type<float>(sign | 0x7f800000u | (mantissa << 13u));↵    }↵    return as_type<float>(sign | ((exponent + 112u) << 23u) | (mantissa << 13u));↵}↵static inline ushort kir_f32_to_f16_rne(float x) {↵    uint bits = as_type<uint>(x);↵    ushort sign = static_cast<ushort>((bits >> 16u) & 0x8000u);↵    if (isnan(x)) {↵        uint payload = (bits >> 13u) & 0x03ffu;↵        return static_cast<ushort>(sign | 0x7c00u | (payload > 0x0200u ? payload : 0x0200u));↵    }↵    int exponent = static_cast<int>((bits >> 23u) & 0xffu);↵    uint mantissa = bits & 0x7fffffu;↵    if (exponent == 0xff) { return static_cast<ushort>(sign | 0x7c00u); }↵    int biased = exponent - 127 + 15;↵    if (biased >= 0x1f) { return static_cast<ushort>(sign | 0x7c00u); }↵    if (biased <= 0) {↵        if (biased < -10) { return sign; }↵        uint shift = static_cast<uint>(14 - biased);↵        uint half_m = mantissa | 0x800000u;↵        uint rounded = half_m + (1u << (shift - 1u)) - 1u + ((half_m >> shift) & 1u);↵        return static_cast<ushort>(sign | static_cast<ushort>(rounded >> shift));↵    }↵    ushort hm = static_cast<ushort>(mantissa >> 13u);↵    uint rbits = mantissa & 0x1fffu;↵    if (rbits > 0x1000u || (rbits == 0x1000u && (hm & 1u) == 1u)) {↵        hm = static_cast<ushort>(hm + 1u);↵        if (hm == 0x400u) { return static_cast<ushort>(sign | static_cast<ushort>((biased + 1) << 10)); }↵    }↵    return static_cast<ushort>(sign | static_cast<ushort>(biased << 10) | hm);↵}↵static inline ushort kir_f32_to_f16_rtz(float x) {↵    uint bits = as_type<uint>(x);↵    ushort sign = static_cast<ushort>((bits >> 16u) & 0x8000u);↵    if (isnan(x)) {↵        uint payload = (bits >> 13u) & 0x03ffu;↵        return static_cast<ushort>(sign | 0x7c00u | (payload > 0x0200u ? payload : 0x0200u));↵    }↵    int exponent = static_cast<int>((bits >> 23u) & 0xffu);↵    uint mantissa = bits & 0x7fffffu;↵    if (exponent == 0xff) { return static_cast<ushort>(sign | 0x7c00u); }↵    int biased = exponent - 127 + 15;↵    if (biased >= 0x1f) { return static_cast<ushort>(sign | 0x7bffu); }↵    if (biased <= 0) {↵        if (biased < -10) { return sign; }↵        uint shift = static_cast<uint>(14 - biased);↵        uint half_m = mantissa | 0x800000u;↵        return static_cast<ushort>(sign | static_cast<ushort>(half_m >> shift));↵    }↵    return static_cast<ushort>(sign | static_cast<ushort>(biased << 10) | static_cast<ushort>(mantissa >> 13u));↵}↵static inline ushort kir_f32_to_bf16_rne(float x) {↵    uint bits = as_type<uint>(x);↵    if (isnan(x)) { return static_cast<ushort>((bits >> 16u) | 0x0040u); }↵    uint half_up = 0x7fffu + ((bits >> 16u) & 1u);↵    return static_cast<ushort>((bits + half_up) >> 16u);↵}↵static inline ushort kir_f32_to_bf16_rtz(float x) {↵    uint bits = as_type<uint>(x);↵    if (isnan(x)) { return static_cast<ushort>((bits >> 16u) | 0x0040u); }↵    return static_cast<ushort>(bits >> 16u);↵}↵#endif» }
+}
 
-    for from record_helpers let rh {
-        out.append(rh)
-    }
+@ public {}
+fn packed_load_helper() → HelperBlock {
+    return HelperBlock { key ← "KIR_HELPER_PACKED_LOAD", code ← «#ifndef KIR_HELPER_PACKED_LOAD↵#define KIR_HELPER_PACKED_LOAD↵static inline uint kir_packed_load_u16(device const uchar* base, ulong off) {↵    return static_cast<uint>(base[off]) | (static_cast<uint>(base[off + 1ul]) << 8u);↵}↵static inline uint kir_packed_load_u32(device const uchar* base, ulong off) {↵    return static_cast<uint>(base[off])↵        | (static_cast<uint>(base[off + 1ul]) << 8u)↵        | (static_cast<uint>(base[off + 2ul]) << 16u)↵        | (static_cast<uint>(base[off + 3ul]) << 24u);↵}↵#endif» }
+}
 
+@ public {}
+fn int_dot_helper() → HelperBlock {
+    return HelperBlock { key ← "KIR_HELPER_INT_DOT", code ← «#ifndef KIR_HELPER_INT_DOT↵#define KIR_HELPER_INT_DOT↵static inline int kir_int_dot_ss(uint a, uint b, int acc) {↵    int s = acc;↵    for (uint i = 0u; i < 4u; ++i) {↵        int la = static_cast<int>(as_type<char>(static_cast<uchar>((a >> (8u * i)) & 0xffu)));↵        int lb = static_cast<int>(as_type<char>(static_cast<uchar>((b >> (8u * i)) & 0xffu)));↵        s += la * lb;↵    }↵    return s;↵}↵static inline int kir_int_dot_su(uint a, uint b, int acc) {↵    int s = acc;↵    for (uint i = 0u; i < 4u; ++i) {↵        int la = static_cast<int>(as_type<char>(static_cast<uchar>((a >> (8u * i)) & 0xffu)));↵        int lb = static_cast<int>((b >> (8u * i)) & 0xffu);↵        s += la * lb;↵    }↵    return s;↵}↵static inline int kir_int_dot_us(uint a, uint b, int acc) { return kir_int_dot_su(b, a, acc); }↵static inline int kir_int_dot_uu(uint a, uint b, int acc) {↵    int s = acc;↵    for (uint i = 0u; i < 4u; ++i) {↵        int la = static_cast<int>((a >> (8u * i)) & 0xffu);↵        int lb = static_cast<int>((b >> (8u * i)) & 0xffu);↵        s += la * lb;↵    }↵    return s;↵}↵#endif» }
+}
+
+fn collect_numeric_helpers(map<string, bool> flags, mut list<HelperBlock> out) → void {
     if flags.has("fault_write") {
         out.append(fault_write_helper())
     }
@@ -95,7 +103,9 @@ fn collect_standard_helpers(list<HelperBlock> record_helpers, map<string, bool> 
     if flags.has("ranged_wrap") {
         out.append(ranged_wrap_helper())
     }
+}
 
+fn collect_conversion_helpers(map<string, bool> flags, mut list<HelperBlock> out) → void {
     if flags.has("float_to_int") {
         out.append(float_to_int_helper())
     }
@@ -104,9 +114,32 @@ fn collect_standard_helpers(list<HelperBlock> record_helpers, map<string, bool> 
         out.append(int_to_float_rtz_helper())
     }
 
+    if flags.has("float16") {
+        out.append(float16_helper())
+    }
+
+    if flags.has("packed_load") {
+        out.append(packed_load_helper())
+    }
+
+    if flags.has("int_dot") {
+        out.append(int_dot_helper())
+    }
+
     if flags.has("div_ceil") {
         out.append(div_ceil_helper())
     }
+}
 
+@ public {}
+fn collect_standard_helpers(list<HelperBlock> record_helpers, map<string, bool> flags) → list<HelperBlock> {
+    mut list<HelperBlock> out ← empty
+
+    for from record_helpers let rh {
+        out.append(rh)
+    }
+
+    collect_numeric_helpers(flags, mut out)
+    collect_conversion_helpers(flags, mut out)
     return out
 }

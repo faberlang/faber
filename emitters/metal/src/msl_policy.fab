@@ -46,20 +46,76 @@ fn effective_hi(string dst_ty, PolicySpec pol) → string {
     return when pol.ranged then bound_literal(pol.hi, msl_types.is_unsigned_int(dst_ty)) else msl_types.int_max_literal(dst_ty)
 }
 
+fn narrow_float_helper(string dst_ty, string rounding) → string {
+    let bool rtz ← rounding ≡ "TowardZero"
+
+    if dst_ty ≡ "F16" {
+        return when rtz then "kir_f32_to_f16_rtz" else "kir_f32_to_f16_rne"
+    }
+
+    return when rtz then "kir_f32_to_bf16_rtz" else "kir_f32_to_bf16_rne"
+}
+
+fn to_narrow_float(mut msl_writer.Emitter em, ConvertRequest req) → string ⇥ protocol.EmitError {
+    reject msl_types.is_int(req.src_ty) throw protocol.refusal("unsupported", "metal_unsupported_narrow_int_conv", req.dst_ty, "metal printer: direct integer conversion to `§` is unsupported"(req.dst_ty))
+    let string dst_msl ← msl_types.msl_scalar(req.dst_ty)
+    let string mask ← when req.dst_ty ≡ "F16" then "0x7c00u" else "0x7f80u"
+
+    if req.src_ty ≡ req.dst_ty {
+        if req.policy.kind ≢ "Trapping" {
+            return req.val
+        }
+
+        let string tmp ← em.tmp()
+        em.pre("const §{ty} §{tmp} = §{v};"(ty: dst_msl, tmp: tmp, v: req.val))
+        em.fault_guard("((as_type<ushort>(§{tmp}) & §{m}) == §{m})"(tmp: tmp, m: mask))
+        return tmp
+    }
+
+    em.need("float16")
+    let string helper ← narrow_float_helper(req.dst_ty, req.policy.rounding)
+
+    if req.policy.kind ≢ "Trapping" {
+        return "as_type<§{ty}>(§{fn}(§{v}))"(ty: dst_msl, fn: helper, v: req.val)
+    }
+
+    let string bits_tmp ← em.tmp()
+    em.pre("const ushort §{bt} = §{fn}(§{v});"(bt: bits_tmp, fn: helper, v: req.val))
+    em.fault_guard("((§{bt} & §{m}) == §{m})"(bt: bits_tmp, m: mask))
+    return "as_type<§{ty}>(§{bt})"(ty: dst_msl, bt: bits_tmp)
+}
+
+fn convert_to_f32(mut msl_writer.Emitter em, ConvertRequest req) → string {
+    if req.src_ty ≡ "F32" {
+        return req.val
+    }
+
+    if req.src_ty ≡ "F16" {
+        return "static_cast<float>(§)"(req.val)
+    }
+
+    if req.src_ty ≡ "Bf16" {
+        em.need("float16")
+        return "kir_bf16_bits_to_f32(as_type<ushort>(§))"(req.val)
+    }
+
+    if req.policy.rounding ≡ "TowardZero" and msl_types.is_int(req.src_ty) {
+        em.need("int_to_float_rtz")
+        return when msl_types.is_signed_int(req.src_ty) then "kir_i64_to_f32_rtz(static_cast<long>(§))"(req.val) else "kir_u64_to_f32_rtz(static_cast<ulong>(§))"(req.val)
+    }
+
+    return "static_cast<float>(§)"(req.val)
+}
+
 fn to_float(mut msl_writer.Emitter em, ConvertRequest req) → string ⇥ protocol.EmitError {
     reject req.policy.kind ≡ "Wrapping" throw protocol.refusal("unsupported", "metal_unsupported_float_wrapping", "Wrapping", "metal printer: Wrapping policy is invalid for float destination")
-    let string dst_msl ← msl_types.msl_scalar(req.dst_ty)
-    mut string converted ← req.val
 
-    if req.src_ty ≢ req.dst_ty {
-        if req.policy.rounding ≡ "TowardZero" and msl_types.is_int(req.src_ty) {
-            em.need("int_to_float_rtz")
-            converted ← when msl_types.is_signed_int(req.src_ty) then "kir_i64_to_f32_rtz(static_cast<long>(§))"(req.val) else "kir_u64_to_f32_rtz(static_cast<ulong>(§))"(req.val)
-        }
-        else {
-            converted ← "static_cast<§{ty}>(§{v})"(ty: dst_msl, v: req.val)
-        }
+    if msl_types.is_narrow_float(req.dst_ty) {
+        return to_narrow_float(mut em, req)
     }
+
+    let string dst_msl ← msl_types.msl_scalar(req.dst_ty)
+    let string converted ← convert_to_f32(mut em, req)
 
     if req.policy.kind ≢ "Trapping" {
         return converted
@@ -72,6 +128,7 @@ fn to_float(mut msl_writer.Emitter em, ConvertRequest req) → string ⇥ protoc
 }
 
 fn float_to_int(mut msl_writer.Emitter em, ConvertRequest req) → string ⇥ protocol.EmitError {
+    reject msl_types.is_narrow_float(req.src_ty) throw protocol.refusal("unsupported", "metal_unsupported_narrow_int_conv", req.src_ty, "metal printer: direct conversion from `§` to integer is unsupported"(req.src_ty))
     let string dst_msl ← msl_types.msl_scalar(req.dst_ty)
     let bool dst_u ← msl_types.is_unsigned_int(req.dst_ty)
     let string lo ← effective_lo(req.dst_ty, req.policy)

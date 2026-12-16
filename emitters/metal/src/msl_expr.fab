@@ -9,6 +9,7 @@ import from "./msl_types"
 import from "./msl_bindings"
 import from "./msl_writer"
 import from "./msl_policy"
+import from "./msl_math"
 
 fn axis_field(string axis) → string ⇥ protocol.EmitError {
     switch axis {
@@ -130,27 +131,143 @@ fn emit_const(body.Node node) → string ⇥ protocol.EmitError {
     }
 }
 
+fn emit_bf16_wide_load(mut msl_writer.Emitter em, string base, string idx, string width) → string ⇥ protocol.EmitError {
+    em.need("float16")
+    let string itmp ← em.tmp()
+    em.pre("const auto §{tmp} = §{idx};"(tmp: itmp, idx: idx))
+    let int lanes ← when width ≡ "W2" then 2 else 4
+    mut list<string> parts ← empty
+
+    for range 0 ‥ lanes let i {
+        parts.append("kir_bf16_bits_to_f32(as_type<ushort>(§{base}[§{tmp} + §{off}]))"(base: base, tmp: itmp, off: i))
+    }
+
+    let string vec_ty ← msl_types.msl_vector("float", width, false)
+    return "§{vty}(§{args})"(vty: vec_ty, args: parts.join(", "))
+}
+
 fn emit_load(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.EmitError {
     let int place_id ← node.children[0]
     let body.Node place ← em.node(place_id)
     let string base ← em.place_ident(place)
     let string idx ← em.place_index(place, emit(mut em, place.children[0]))
+    let msl_types.ValueType elem_vt ← em.node_type(place_id)
 
     if node.width ≡ "W1" {
-        return "§{base}[§{idx}]"(base: base, idx: idx)
+        let string raw ← "§{base}[§{idx}]"(base: base, idx: idx)
+
+        if elem_vt.kind ≡ "Scalar" and elem_vt.scalar ≡ "F16" {
+            return "static_cast<float>(§)"(raw)
+        }
+
+        if elem_vt.kind ≡ "Scalar" and elem_vt.scalar ≡ "Bf16" {
+            em.need("float16")
+            return "kir_bf16_bits_to_f32(as_type<ushort>(§))"(raw)
+        }
+
+        return raw
     }
 
-    let msl_types.ValueType elem_vt ← em.node_type(place_id)
+    if elem_vt.scalar ≡ "Bf16" {
+        return emit_bf16_wide_load(mut em, base, idx, node.width)
+    }
+
     let string elem_msl ← msl_types.msl_scalar(elem_vt.scalar)
     let string vec_ty ← msl_types.msl_vector(elem_msl, node.width, false)
     let string addr_space ← when place.kind ≡ "Private" then "thread const " else "device const "
+    mut string loaded ← ""
 
     if msl_writer.vector_aligned(node, elem_vt.scalar) {
-        return "(*(§{as}§{vty}*)(§{base} + (§{idx})))"(as: addr_space, vty: vec_ty, base: base, idx: idx)
+        loaded ← "(*(§{as}§{vty}*)(§{base} + (§{idx})))"(as: addr_space, vty: vec_ty, base: base, idx: idx)
+    }
+    else {
+        let string packed_ty ← msl_types.msl_vector(elem_msl, node.width, true)
+        loaded ← "§{vty}(*(§{as}§{pty}*)(§{base} + (§{idx})))"(vty: vec_ty, as: addr_space, pty: packed_ty, base: base, idx: idx)
     }
 
-    let string packed_ty ← msl_types.msl_vector(elem_msl, node.width, true)
-    return "§{vty}(*(§{as}§{pty}*)(§{base} + (§{idx})))"(vty: vec_ty, as: addr_space, pty: packed_ty, base: base, idx: idx)
+    if elem_vt.scalar ≡ "F16" {
+        return "static_cast<§{fvec}>(§{v})"(fvec: msl_types.msl_vector("float", node.width, false), v: loaded)
+    }
+
+    return loaded
+}
+
+fn emit_packed_load(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.EmitError {
+    let body.Node place ← em.node(node.children[0])
+    let string base ← em.place_ident(place)
+    let string idx ← em.place_index(place, emit(mut em, place.children[0]))
+
+    if node.width ≡ "W1" {
+        return "static_cast<uint>(§{base}[§{idx}])"(base: base, idx: idx)
+    }
+
+    if node.width ≡ "W2" {
+        if node.align ≡ "Bytes" and node.align_bytes ≽ 2 {
+            return "static_cast<uint>(*(device const ushort*)(§{base} + (§{idx})))"(base: base, idx: idx)
+        }
+
+        em.need("packed_load")
+        return "kir_packed_load_u16(§{base}, static_cast<ulong>(§{idx}))"(base: base, idx: idx)
+    }
+
+    if node.align ≡ "Bytes" and node.align_bytes ≽ 4 {
+        return "(*(device const uint*)(§{base} + (§{idx})))"(base: base, idx: idx)
+    }
+
+    em.need("packed_load")
+    return "kir_packed_load_u32(§{base}, static_cast<ulong>(§{idx}))"(base: base, idx: idx)
+}
+
+fn emit_float_from_bits(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.EmitError {
+    em.need("float16")
+    let string bits ← emit(mut em, node.children[0])
+    let string helper ← when node.op ≡ "Half" then "kir_f16_bits_to_f32" else "kir_bf16_bits_to_f32"
+    return "§{fn}(static_cast<ushort>((§{v}) & 0xffffu))"(fn: helper, v: bits)
+}
+
+fn emit_float_to_bits(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.EmitError {
+    em.need("float16")
+    let string val ← emit(mut em, node.children[0])
+    let string helper ← when node.op ≡ "Half" then "kir_f32_to_f16_rne" else "kir_f32_to_bf16_rne"
+    return "static_cast<uint>(§{fn}(§{v}))"(fn: helper, v: val)
+}
+
+fn emit_int_dot(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.EmitError {
+    em.need("int_dot")
+    let string a ← emit(mut em, node.children[0])
+    let string b ← emit(mut em, node.children[1])
+    let string acc ← emit(mut em, node.children[2])
+    let string sa ← when node.flag_a then "s" else "u"
+    let string sb ← when node.flag_b then "s" else "u"
+    return "kir_int_dot_§{sa}§{sb}(§{a}, §{b}, §{acc})"(sa: sa, sb: sb, a: a, b: b, acc: acc)
+}
+
+fn emit_math_expr(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.EmitError {
+    mut list<string> args ← empty
+
+    for from node.children let cid {
+        args.append(emit(mut em, cid))
+    }
+
+    let string arg1_sc ← when node.children.length() ≻ 1 then em.node_type(node.children[1]).scalar else ""
+    return msl_math.emit_math(mut em, node, args, arg1_sc)
+}
+
+fn emit_fma(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.EmitError {
+    let int a_id ← node.children[0]
+    let int b_id ← node.children[1]
+    let string a ← emit(mut em, a_id)
+    let string b ← emit(mut em, b_id)
+    let string c ← emit(mut em, node.children[2])
+    let msl_types.ValueType a_vt ← em.node_type(a_id)
+    let msl_types.ValueType b_vt ← em.node_type(b_id)
+
+    if a_vt.kind ≡ "Scalar" and b_vt.kind ≡ "Vector" {
+        let string vec_ty ← msl_types.msl_value_type(b_vt)
+        return "metal::fma(§{vty}(§{a}), §{b}, §{c})"(vty: vec_ty, a: a, b: b, c: c)
+    }
+
+    return "metal::fma(§{a}, §{b}, §{c})"(a: a, b: b, c: c)
 }
 
 fn emit_pack(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.EmitError {
@@ -397,6 +514,29 @@ fn emit_convert(mut msl_writer.Emitter em, body.Node node) → string ⇥ protoc
     return msl_policy.apply_policy(mut em, req)
 }
 
+fn emit_special(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.EmitError {
+    switch node.kind {
+        case "PackedLoad" {
+            return emit_packed_load(mut em, node)
+        }
+        case "Math" {
+            return emit_math_expr(mut em, node)
+        }
+        case "FloatFromBits" {
+            return emit_float_from_bits(mut em, node)
+        }
+        case "FloatToBits" {
+            return emit_float_to_bits(mut em, node)
+        }
+        case "IntDot" {
+            return emit_int_dot(mut em, node)
+        }
+        default {
+            throw protocol.not_yet(node.kind, "metal printer: expression `§` is not implemented yet"(node.kind))
+        }
+    }
+}
+
 fn emit_compound(mut msl_writer.Emitter em, int id) → string ⇥ protocol.EmitError {
     let body.Node node ← em.node(id)
 
@@ -420,7 +560,7 @@ fn emit_compound(mut msl_writer.Emitter em, int id) → string ⇥ protocol.Emit
             return "(§{l} §{op} §{r})"(l: emit(mut em, node.children[0]), op: compare_op(node.op), r: emit(mut em, node.children[1]))
         }
         case "Fma" {
-            return "fma(§{a}, §{b}, §{c})"(a: emit(mut em, node.children[0]), b: emit(mut em, node.children[1]), c: emit(mut em, node.children[2]))
+            return emit_fma(mut em, node)
         }
         case "Select" {
             return emit_select(mut em, id)
@@ -441,7 +581,7 @@ fn emit_compound(mut msl_writer.Emitter em, int id) → string ⇥ protocol.Emit
             return emit_overflows(mut em, node)
         }
         default {
-            throw protocol.not_yet(node.kind, "metal printer: expression `§` is not implemented yet"(node.kind))
+            return emit_special(mut em, node)
         }
     }
 }
